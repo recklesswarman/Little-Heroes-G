@@ -425,34 +425,59 @@ export async function dispatchLedgerAction(
     await requireMember(db, code, auth);
     const heroId = String(args.heroId || "").trim();
     const activityType = String(args.activityType || "").trim();
-    const activityId = String(args.activityId || activityType).trim();
-    const cycleId = String(args.cycleId || "").trim();
-    if (!heroId || !activityType || !cycleId) {
+    const isHabitOrTask = activityType === "habit" || activityType === "task";
+    // Habits and chores are identified by their canonical alias-group id, so
+    // "brush_teeth" from the habit card and "morning_brush" from the map are one.
+    const rawActivityId = String(args.activityId || args.taskId || activityType).trim();
+    const activityId = isHabitOrTask ? ids.canonicalTaskId(rawActivityId) : rawActivityId;
+    const clientCycleId = String(args.cycleId || "").trim();
+    if (!heroId || !activityType || (!isHabitOrTask && !clientCycleId)) {
       throw new HttpsError("invalid-argument", "heroId, activityType, and cycleId are required");
     }
 
-    const txnId = ids.activityTxnId(heroId, activityType, activityId, cycleId);
-    const txnRef = hRef.collection("ledger_transactions").doc(txnId);
     const walletRef = hRef.collection("wallets").doc(heroId);
     const lockKey = ids.canonicalTaskId(activityId);
     const lockRef = hRef.collection("activity_locks").doc(ids.activityLockDocId(heroId, lockKey));
 
-    const isHabitOrTask = activityType === "habit" || activityType === "task";
     const specificRuleId = isHabitOrTask ? ids.rewardRuleDocId(activityType, activityId) : null;
     const genericRuleRef = hRef.collection("reward_rules").doc(ids.sanitizeIdSegment(activityType, "activityType"));
     const specificRuleRef = specificRuleId ? hRef.collection("reward_rules").doc(specificRuleId) : null;
 
     return db.runTransaction(async (tx) => {
-      const existing = await tx.get(txnRef);
-      if (existing.exists) {
-        const wSnap = await tx.get(walletRef);
-        return { alreadyDone: true, wallet: wSnap.data(), txnId };
+      const wSnap = await tx.get(walletRef);
+      const timeZone = await readTimeZone(tx, hRef);
+      const day = formatDayInTimeZone(nowMs, timeZone);
+
+      // Once per household day per kid for habits and chores. The server picks
+      // the cycle (the day, or the day plus the Needs Redo request after a
+      // parent rejects), so retries and repeat taps resolve to the same txn.
+      let cycleId = clientCycleId;
+      let claimRef: FirebaseFirestore.DocumentReference | null = null;
+      let claimSnap: FirebaseFirestore.DocumentSnapshot | null = null;
+      if (isHabitOrTask) {
+        const redo = (wSnap.data()?.needsRedo || {})[lockKey];
+        cycleId = redo?.requestId ? `${day}_redo_${ids.sanitizeIdSegment(String(redo.requestId), "requestId")}` : day;
+        claimRef = hRef.collection("daily_claims").doc(ids.activityLockDocId(heroId, `${lockKey}__${day}`));
+        claimSnap = await tx.get(claimRef);
       }
 
-      const wSnap = await tx.get(walletRef);
+      const txnId = ids.activityTxnId(heroId, activityType, activityId, cycleId);
+      const txnRef = hRef.collection("ledger_transactions").doc(txnId);
+      const existing = await tx.get(txnRef);
+      if (existing.exists) {
+        return { alreadyDone: true, wallet: wSnap.data(), txnId };
+      }
+      if (claimSnap?.exists) {
+        // Only a Needs Redo that came after today's claim reopens the habit.
+        const redo = (wSnap.data()?.needsRedo || {})[lockKey];
+        const reopenedByRedo = Boolean(redo) && claimSnap.data()?.cycleId !== cycleId;
+        if (!reopenedByRedo) {
+          return { alreadyDone: true, alreadyPaidToday: true, wallet: wSnap.data(), txnId: String(claimSnap.data()?.txnId || "") };
+        }
+      }
+
       if (!wSnap.exists) throw new HttpsError("not-found", "Wallet not found");
       const curves = await readCurves(tx, hRef);
-      const timeZone = await readTimeZone(tx, hRef);
       const lockSnap = await tx.get(lockRef);
 
       let ruleSnap = specificRuleRef ? await tx.get(specificRuleRef) : null;
@@ -466,7 +491,6 @@ export async function dispatchLedgerAction(
         throw new HttpsError("failed-precondition", `Missing or inactive reward rule for ${activityType}`);
       }
 
-      const day = formatDayInTimeZone(nowMs, timeZone);
       const res = core.plan("recordActivity", {
         wallet: wSnap.data(),
         rule: ruleSnap.data(),
@@ -477,7 +501,7 @@ export async function dispatchLedgerAction(
         buffPercentTokens: Number(args.buffPercentTokens) || 0,
         buffPercentXp: Number(args.buffPercentXp) || 0,
         day,
-        title: String(args.title || activityId),
+        title: String(args.title || rawActivityId),
         existingLock: lockSnap.exists ? lockSnap.data() : null,
         curves,
         txnId,
@@ -488,6 +512,9 @@ export async function dispatchLedgerAction(
 
       tx.create(txnRef, res.txnDoc);
       tx.set(walletRef, res.walletAfter);
+      if (claimRef) {
+        tx.set(claimRef, { heroId, lockKey, day, cycleId, txnId, createdAt: nowIso });
+      }
       await applyExtraWrites(tx, hRef, res.extraWrites);
       return { alreadyDone: false, wallet: res.walletAfter, txnId, txnDoc: res.txnDoc };
     });
