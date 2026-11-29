@@ -45,7 +45,7 @@ async function run() {
   const adminDb = getFirestore(adminApp);
 
   const CODE = 'EMUTEST1';
-  const PARENT_AUTH = { uid: 'uid_parent', email: 'parent@example.com', emailVerified: true };
+  const PARENT_AUTH = { uid: 'uid_parent', email: 'parent@example.com', emailVerified: true, signInProvider: 'google.com' };
   const KID_AUTH = { uid: 'uid_kid', email: null, emailVerified: false };
   const OUTSIDER_AUTH = { uid: 'uid_outsider', email: null, emailVerified: false };
   const BASE_NOW = Date.parse('2026-11-25T15:00:00.000Z');
@@ -174,8 +174,8 @@ async function run() {
     // 4. Passkeys: synced counter=0 allowed on repeat, non-increasing non-zero counter rejected, PIN lockout does NOT block passkey
     await adminDb.doc(`households/${CODE}/private/passkeys`).set({
       credentials: {
-        cred_synced: { id: 'cred_synced', publicKey: Buffer.from('k1').toString('base64url'), counter: 0, label: 'iPhone', rpId: 'app.example.com', createdAt: new Date(BASE_NOW).toISOString() },
-        cred_hw: { id: 'cred_hw', publicKey: Buffer.from('k2').toString('base64url'), counter: 5, label: 'YubiKey', rpId: 'app.example.com', createdAt: new Date(BASE_NOW).toISOString() }
+        cred_synced: { id: 'cred_synced', publicKey: Buffer.from('k1').toString('base64url'), counter: 0, label: 'iPhone', rpId: 'little-heroes-quest-8842.web.app', createdAt: new Date(BASE_NOW).toISOString() },
+        cred_hw: { id: 'cred_hw', publicKey: Buffer.from('k2').toString('base64url'), counter: 5, label: 'YubiKey', rpId: 'little-heroes-quest-8842.web.app', createdAt: new Date(BASE_NOW).toISOString() }
       }
     });
     // Re-trigger PIN lockout via kid
@@ -190,7 +190,7 @@ async function run() {
       await dispatchLedgerAction(adminDb, KID_AUTH, {
         action: 'passkeyAuthBegin',
         code: CODE,
-        args: { rpId: 'app.example.com', origin: 'https://app.example.com' }
+        args: { rpId: 'little-heroes-quest-8842.web.app', origin: 'https://little-heroes-quest-8842.web.app' }
       }, { nowMs: BASE_NOW + 100 });
       const res = await dispatchLedgerAction(
         adminDb,
@@ -198,7 +198,7 @@ async function run() {
         {
           action: 'passkeyAuthFinish',
           code: CODE,
-          args: { rpId: 'app.example.com', origin: 'https://app.example.com', response: { id: 'cred_synced' } }
+          args: { rpId: 'little-heroes-quest-8842.web.app', origin: 'https://little-heroes-quest-8842.web.app', response: { id: 'cred_synced' } }
         },
         {
           nowMs: BASE_NOW + 100,
@@ -212,7 +212,7 @@ async function run() {
       dispatchLedgerAction(adminDb, KID_AUTH, {
         action: 'passkeyAuthFinish',
         code: CODE,
-        args: { rpId: 'app.example.com', origin: 'https://app.example.com', response: { id: 'cred_synced' } }
+        args: { rpId: 'little-heroes-quest-8842.web.app', origin: 'https://little-heroes-quest-8842.web.app', response: { id: 'cred_synced' } }
       }, { nowMs: BASE_NOW + 100, verifyPasskeyAuth: async () => ({ verified: true, authenticationInfo: { newCounter: 0 } }) }),
       'replayed challenge must be rejected'
     );
@@ -220,13 +220,13 @@ async function run() {
     await dispatchLedgerAction(adminDb, KID_AUTH, {
       action: 'passkeyAuthBegin',
       code: CODE,
-      args: { rpId: 'app.example.com', origin: 'https://app.example.com' }
+      args: { rpId: 'little-heroes-quest-8842.web.app', origin: 'https://little-heroes-quest-8842.web.app' }
     }, { nowMs: BASE_NOW + 100 });
     await expectHttpsError(
       dispatchLedgerAction(adminDb, KID_AUTH, {
         action: 'passkeyAuthFinish',
         code: CODE,
-        args: { rpId: 'app.example.com', origin: 'https://app.example.com', response: { id: 'cred_hw' } }
+        args: { rpId: 'little-heroes-quest-8842.web.app', origin: 'https://little-heroes-quest-8842.web.app', response: { id: 'cred_hw' } }
       }, { nowMs: BASE_NOW + 100, verifyPasskeyAuth: async () => ({ verified: true, authenticationInfo: { newCounter: 5 } }) }),
       'non-increasing non-zero counter must be rejected'
     );

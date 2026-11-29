@@ -33,11 +33,43 @@ interface StoredCredential {
   createdAt: string;
 }
 
+// The hosts the app is served from. The rpId and origin come from the device,
+// so only accept ours. LEDGER_PASSKEY_RP_IDS (comma-separated) overrides it.
+export const DEFAULT_PASSKEY_RP_IDS = Object.freeze([
+  "littleheroes-g1--little-heroes-quest-8842.us-east4.hosted.app",
+  "little-heroes-quest-8842.web.app",
+  "little-heroes-quest-8842.firebaseapp.com",
+  "recklesswarman.github.io",
+  "localhost"
+]);
+
+function allowedRpIds(): Set<string> {
+  const fromEnv = String(process.env.LEDGER_PASSKEY_RP_IDS || "")
+    .split(",").map((s) => s.trim().toLowerCase()).filter(Boolean);
+  return new Set(fromEnv.length ? fromEnv : DEFAULT_PASSKEY_RP_IDS);
+}
+
 function getRpParams(args: Record<string, unknown>): { rpId: string; expectedOrigin: string } {
-  const rpId = String(args.rpId || "").trim();
+  const rpId = String(args.rpId || "").trim().toLowerCase();
   const expectedOrigin = String(args.origin || "").trim();
   if (!rpId || !expectedOrigin) {
     throw new HttpsError("invalid-argument", "rpId and origin are required for passkeys");
+  }
+  if (!allowedRpIds().has(rpId)) {
+    throw new HttpsError("permission-denied", "Passkeys are not allowed on this site");
+  }
+  let originHost = "";
+  let originProto = "";
+  try {
+    const u = new URL(expectedOrigin);
+    originHost = u.hostname.toLowerCase();
+    originProto = u.protocol;
+  } catch {
+    throw new HttpsError("invalid-argument", "origin must be a URL");
+  }
+  const secure = originProto === "https:" || (originProto === "http:" && rpId === "localhost");
+  if (!secure || originHost !== rpId) {
+    throw new HttpsError("permission-denied", "origin does not match the passkey site");
   }
   return { rpId, expectedOrigin };
 }

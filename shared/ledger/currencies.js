@@ -80,6 +80,19 @@ export const MEMBER_GRANT_REASONS = new Set([
   "egg_hatch"
 ]);
 
+// What a kid's device may be granted for free, per reason. Anything paid in the
+// catalog (under any kind) stays paid unless its catalog entry lists the reason
+// in grantReasons.
+export const MEMBER_GRANT_KINDS = Object.freeze({
+  hq_milestone: new Set(["hq_furniture"]),
+  boss_trophy: new Set(["badge", "trophy"]),
+  battle_badge: new Set(["badge"]),
+  expedition_drop: new Set(["pet_gear"]),
+  starter_pet: new Set(["pet"]),
+  adopt: new Set(["pet"]),
+  egg_hatch: new Set(["pet"])
+});
+
 export const SPEND_REASONS = new Set([
   "pet_training_reset",
   "pet_evolution_spark_spend",

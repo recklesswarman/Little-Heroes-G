@@ -30,7 +30,7 @@ const [HOST, PORT] = (process.env.FIRESTORE_EMULATOR_HOST || '127.0.0.1:8080').s
 const CODE = 'BRIDGE01';
 // The parent uses the same anonymous tablet as the kids, unlocked with the PIN.
 const TABLET = { uid: 'anon_family_tablet', email: null, emailVerified: false, signInProvider: 'anonymous' };
-const SETUP_PARENT = { uid: 'uid_parent', email: 'parent@example.com', emailVerified: true };
+const SETUP_PARENT = { uid: 'uid_parent', email: 'parent@example.com', emailVerified: true, signInProvider: 'google.com' };
 
 // Errors that mean the request itself was malformed for the server.
 function isShapeError(err) {

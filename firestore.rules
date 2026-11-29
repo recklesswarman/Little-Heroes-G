@@ -163,8 +163,12 @@ service cloud.firestore {
     // ===============================================================
 
     // Identifies whether the current authenticated user is an authorized parent admin
+    // A shared tablet signs in anonymously, so being listed proves nothing there:
+    // parent admin rights need a real account (Google, email...).
     function isParent(householdData) {
-      return isAuthenticated() && (
+      return isAuthenticated()
+        && request.auth.token.get('firebase', {}).get('sign_in_provider', 'anonymous') != 'anonymous'
+        && (
         ('parentUids' in householdData && householdData.parentUids is list && request.auth.uid in householdData.parentUids) ||
         ('parentEmails' in householdData && householdData.parentEmails is list && request.auth.token.email_verified == true && request.auth.token.email != null && request.auth.token.email in householdData.parentEmails)
       );
@@ -386,7 +390,9 @@ service cloud.firestore {
           resource.data.get('ledgerMode', 'legacy') == 'legacy' || (
             !affected.hasAny([
               'heroes', 'heroesMap', 'pendingApprovals', 'resolvedApprovals',
-              'inventory', 'heroHQ', 'selectedHero', 'petXpMap', 'petLevelMap'
+              'inventory', 'heroHQ', 'selectedHero', 'petXpMap', 'petLevelMap', 'petSparkMap',
+              // Who is a parent, and who is revoked, is decided by the ledger Function.
+              'parentUids', 'parentEmails', 'revokedDeviceIds'
             ])
             && (!affected.hasAny(['stateSnapshot']) || !stateSnapshotLedgerFieldsChanged())
             && (!affected.hasAny(['parentSettings', 'stateSnapshot']) || !pinReintroduced())

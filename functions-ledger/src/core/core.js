@@ -9,6 +9,7 @@ import {
   ONE_TIME_INVENTORY_KINDS,
   PARENT_GRANT_REASONS,
   MEMBER_GRANT_REASONS,
+  MEMBER_GRANT_KINDS,
   SPEND_REASONS,
   assertSafeInt,
   assertNonNegInt,
@@ -947,8 +948,18 @@ function planGrantItem(inputs) {
   if (isParentReason && !isParentSession) {
     return fail(`parent session required for grantItem reason: ${reason}`);
   }
-  if (isMemberReason && catalogItem && ((catalogItem.costCoins ?? 0) > 0 || (catalogItem.costSparks ?? 0) > 0 || (catalogItem.costPoints ?? 0) > 0)) {
-    return fail("member grantItem cannot grant paid catalog items");
+  if (isMemberReason) {
+    const allowedKinds = MEMBER_GRANT_KINDS[reason];
+    if (!allowedKinds || !allowedKinds.has(kind)) {
+      return fail(`grantItem reason ${reason} cannot grant kind ${kind}`);
+    }
+    // Every catalog entry for this itemId, whatever kind the client claimed.
+    const entries = [catalogItem, ...(Array.isArray(inputs.catalogEntriesForItem) ? inputs.catalogEntriesForItem : [])].filter(Boolean);
+    const isPaid = (c) => (c.costCoins ?? 0) > 0 || (c.costSparks ?? 0) > 0 || (c.costPoints ?? 0) > 0;
+    const grantable = (c) => Array.isArray(c.grantReasons) && c.grantReasons.includes(reason);
+    if (entries.some(isPaid) && !entries.some(grantable)) {
+      return fail("member grantItem cannot grant paid catalog items");
+    }
   }
   if (ONE_TIME_INVENTORY_KINDS.has(kind) && existingInventory && (existingInventory.qty ?? 0) > 0) {
     return fail(`already owns one-time item: ${itemId}`);
@@ -959,7 +970,7 @@ function planGrantItem(inputs) {
       return fail(`habitat slot limit reached (${ownedPetCount}/${maxPets})`);
     }
   }
-  if (reason === "starter_pet" && ownedPetCount > 0 && !inputs.allowAdditionalStarterSlot) {
+  if (reason === "starter_pet" && ownedPetCount > 0) {
     return fail("starter_pet already claimed");
   }
   if (reason === "egg_hatch") {

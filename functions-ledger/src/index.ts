@@ -32,7 +32,8 @@ export const ledger = onCall(
       ? {
           uid: request.auth.uid,
           email: request.auth.token?.email ?? null,
-          emailVerified: Boolean(request.auth.token?.email_verified)
+          emailVerified: Boolean(request.auth.token?.email_verified),
+          signInProvider: request.auth.token?.firebase?.sign_in_provider ?? null
         }
       : null;
     const data = (request.data && typeof request.data === "object")

@@ -40,7 +40,7 @@ const [HOST, PORT_STR] = EMULATOR_HOST.split(':');
 const PORT = Number(PORT_STR) || 8080;
 
 const CODE = 'REHEARSE4';
-const PARENT_AUTH = { uid: 'parent_p4', email: 'mom@example.com', emailVerified: true };
+const PARENT_AUTH = { uid: 'parent_p4', email: 'mom@example.com', emailVerified: true, signInProvider: 'google.com' };
 const KID_AUTH = { uid: 'kid_p4', email: null, emailVerified: false };
 
 async function run() {

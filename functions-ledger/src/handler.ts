@@ -318,6 +318,13 @@ export async function dispatchLedgerAction(
         ? { servingsPerPurchase: assertBoundedInt(args.servingsPerPurchase, "servingsPerPurchase") }
         : {}),
       ...(args.milestoneRequirement ? { milestoneRequirement: String(args.milestoneRequirement) } : {}),
+      ...(Array.isArray(args.grantReasons)
+        ? {
+          grantReasons: (args.grantReasons as unknown[])
+            .map((r) => String(r))
+            .filter((r) => currenciesMod.MEMBER_GRANT_REASONS.has(r))
+        }
+        : {}),
       active: args.active !== false,
       updatedAt: nowIso
     };
@@ -748,6 +755,11 @@ export async function dispatchLedgerAction(
       if (!wSnap.exists) throw new HttpsError("not-found", "Wallet not found");
       const invSnap = await tx.get(invRef);
       const catSnap = await tx.get(catRef);
+      // Look the item up under every kind, so a device can't dodge the price by
+      // claiming a different kind for a paid itemId.
+      const sameItemSnap = isParentReason
+        ? null
+        : await tx.get(hRef.collection("catalog").where("itemId", "==", itemId));
       const eggSnap = eggRef ? await tx.get(eggRef) : null;
 
       let petSlotInfo = { ownedPetCount: 0, extraHabitatSlots: 0 };
@@ -764,8 +776,8 @@ export async function dispatchLedgerAction(
         existingInventory: invSnap.exists ? invSnap.data() : null,
         eggInventory: eggSnap?.exists ? eggSnap.data() : null,
         ...petSlotInfo,
+        catalogEntriesForItem: sameItemSnap ? sameItemSnap.docs.map((d) => d.data()) : [],
         isParentSession: isParentReason,
-        allowAdditionalStarterSlot: Boolean(args.allowAdditionalStarterSlot),
         uniqueSuffix,
         txnId,
         now: nowIso,
