@@ -552,11 +552,20 @@ async function runSuite() {
       const taskInForest = K1.store.getState().taskForest.find(t => t.id === reqToApprove.taskId);
       assert(taskInForest && taskInForest.completed === false, `Task is reset to completed: false so it can be re-completed`);
 
-      // Child completes task again: succeeds without error
+      // Once per household day per kid: completing the same task again today pays nothing
       const initialCoinBalance = postHeroK1.coins;
+      const initialLogCount = K1.store.getState().taskCompletionLogs.length;
       K1.store.toggleTaskForest(reqToApprove.taskId);
       const reCompletedHero = K1.store.getState().selectedHero;
-      assert(reCompletedHero.coins > initialCoinBalance, `Task successfully completed again after parent approval (earned +tokens)`);
+      assert(reCompletedHero.coins === initialCoinBalance, `Repeat completion of an approved task on the same day earns no tokens`);
+      assert(K1.store.getState().taskCompletionLogs.length === initialLogCount, `Repeat completion on the same day creates no new log or approval`);
+      assert(K1.store.hasTaskPaidOutToday(reqToApprove.taskId, heroK1.id), `hasTaskPaidOutToday reports the approved task as done for today`);
+
+      // A different task that has not paid out today still works (feeds the denial test below)
+      const freshTask = K1.store.getState().taskForest.find((t) => !K1.store.hasTaskPaidOutToday(t.id, heroK1.id) && !K1.store.isTaskPendingApproval(t.id, heroK1.id));
+      assert(Boolean(freshTask), 'Found a task that has not paid out today');
+      K1.store.toggleTaskForest(freshTask.id);
+      assert(K1.store.getState().selectedHero.coins > initialCoinBalance, `A different task not yet done today still earns tokens`);
     }
   }
 

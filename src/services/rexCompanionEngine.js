@@ -14,6 +14,9 @@ import { triggerInteractiveCelebration } from "../components/InteractiveCelebrat
 import { talkToRexAGY } from "./heroAgentService.js";
 import { guardReplyText, householdAvoidTopics, logServerSafetyEvents } from "./companionSafety.js";
 
+// Habits pay out once per household day per kid; this is what Rex says on a repeat claim.
+const ALREADY_DONE_LINE = "You already earned your reward for that today! Amazing job keeping it up, see you tomorrow!";
+
 let functions = existingFunctions;
 if (!functions) {
   try {
@@ -299,27 +302,27 @@ class RexVoiceEngine {
     // 4. DAILY HABITS & CHORE VOICE CLAIMS
     if (/water|drink/i.test(clean) && /drank|done|finished|cup|glass/i.test(clean)) {
       const res = store.claimCompanionHabit('water');
-      this.speak(`Gulp gulp! +${res.coins} Coins! Super hero hydration power! You earned shiny coins!`, activePetId);
+      this.speak(res.isAlreadyDone ? ALREADY_DONE_LINE : `Gulp gulp! +${res.coins} Coins! Super hero hydration power! You earned shiny coins!`, activePetId);
       return true;
     }
     if (/teeth|brush/i.test(clean) && /brushed|done|clean|finished/i.test(clean)) {
       const res = store.claimCompanionHabit('teeth');
-      this.speak(`Sparkle smile! +${res.coins} Coins! Your teeth are super clean and strong!`, activePetId);
+      this.speak(res.isAlreadyDone ? ALREADY_DONE_LINE : `Sparkle smile! +${res.coins} Coins! Your teeth are super clean and strong!`, activePetId);
       return true;
     }
     if (/bed/i.test(clean) && /made|tidy|clean/i.test(clean)) {
       const res = store.claimCompanionHabit('make_bed');
-      this.speak(`Hero bed all made! +${res.coins} Coins! Your room looks incredible!`, activePetId);
+      this.speak(res.isAlreadyDone ? ALREADY_DONE_LINE : `Hero bed all made! +${res.coins} Coins! Your room looks incredible!`, activePetId);
       return true;
     }
     if (/toy|toys|blocks/i.test(clean) && /clean|away|tidy|put/i.test(clean)) {
       const res = store.claimCompanionHabit('toys');
-      this.speak(`Toys all put away! +${res.coins} Coins! Great teamwork, Little Hero!`, activePetId);
+      this.speak(res.isAlreadyDone ? ALREADY_DONE_LINE : `Toys all put away! +${res.coins} Coins! Great teamwork, Little Hero!`, activePetId);
       return true;
     }
     if (/snack|fruit|apple|veggie/i.test(clean) && /ate|eat|healthy/i.test(clean)) {
       const res = store.claimCompanionHabit('snack');
-      this.speak(`Crunch crunch! +${res.coins} Coins! Healthy fuel makes heroes super strong!`, activePetId);
+      this.speak(res.isAlreadyDone ? ALREADY_DONE_LINE : `Crunch crunch! +${res.coins} Coins! Healthy fuel makes heroes super strong!`, activePetId);
       return true;
     }
 
@@ -557,16 +560,16 @@ class RexVoiceEngine {
         fallbackReply = jokes[Math.floor(Math.random() * jokes.length)];
       } else if (/teeth|brush/i.test(clean)) {
         const res = store.claimCompanionHabit('teeth');
-        fallbackReply = `*Sparkle smile!* +${res.coins} Coins! Scrub round and round, top and bottom! Clean teeth give you super hero strength! 🪥✨`;
+        fallbackReply = res.isAlreadyDone ? ALREADY_DONE_LINE : `*Sparkle smile!* +${res.coins} Coins! Scrub round and round, top and bottom! Clean teeth give you super hero strength! 🪥✨`;
       } else if (/water|drink/i.test(clean)) {
         const res = store.claimCompanionHabit('water');
-        fallbackReply = `*Gulp gulp!* +${res.coins} Coins! Super hero hydration! Cold fresh water powers up your brain and muscles! 💧🦖`;
+        fallbackReply = res.isAlreadyDone ? ALREADY_DONE_LINE : `*Gulp gulp!* +${res.coins} Coins! Super hero hydration! Cold fresh water powers up your brain and muscles! 💧🦖`;
       } else if (/toy|clean/i.test(clean)) {
         const res = store.claimCompanionHabit('toys');
-        fallbackReply = `*Tidy champion!* +${res.coins} Coins! All toys safely in their home! Great teamwork, Little Hero! 🧸⭐`;
+        fallbackReply = res.isAlreadyDone ? ALREADY_DONE_LINE : `*Tidy champion!* +${res.coins} Coins! All toys safely in their home! Great teamwork, Little Hero! 🧸⭐`;
       } else if (/snack|fruit|eat/i.test(clean)) {
         const res = store.claimCompanionHabit('snack');
-        fallbackReply = `*Crunch crunch!* +${res.coins} Coins! Yummy vitamins! Healthy snacks give you unstoppable dinosaur energy! 🍎🥦`;
+        fallbackReply = res.isAlreadyDone ? ALREADY_DONE_LINE : `*Crunch crunch!* +${res.coins} Coins! Yummy vitamins! Healthy snacks give you unstoppable dinosaur energy! 🍎🥦`;
       } else if (/bedtime|story|sleep/i.test(clean)) {
         fallbackReply = `Once upon a time, a brave little hero flew across the starry sky with their dinosaur buddy, dreaming happy dreams. Close your eyes, superhero! 🌙⭐`;
       } else if (/hint|help|clue/i.test(clean)) {

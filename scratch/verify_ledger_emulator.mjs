@@ -287,15 +287,25 @@ async function run() {
     );
     const createdCount = parallelActs.filter((r) => !r.alreadyDone).length;
     assert.equal(createdCount, 1, `Expected exactly 1 created txn out of 20 parallel calls, got ${createdCount}`);
-    // Second completion while pending is refused (activity_locks)
-    await expectHttpsError(
-      dispatchLedgerAction(adminDb, KID_AUTH, {
+    // Once per household day per kid: a second completion the same day (any client
+    // cycleId, any alias of the habit, as a habit or a task) pays nothing.
+    for (const [activityType, activityId, cycleId] of [
+      ['habit', 'morning_brush', 'cyc_par_2'],
+      ['habit', 'brush_teeth', 'cyc_alias'],
+      ['task', 'wp_morning_teeth', 'cyc_task_alias']
+    ]) {
+      const repeat = await dispatchLedgerAction(adminDb, KID_AUTH, {
         action: 'recordActivity',
         code: CODE,
-        args: { heroId: 'hero_a', activityType: 'habit', activityId: 'morning_brush', cycleId: 'cyc_par_2', petId: '1' }
-      }, { nowMs: BASE_NOW }),
-      'second pending completion must be refused by activity_locks'
-    );
+        args: { heroId: 'hero_a', activityType, activityId, cycleId, petId: '1' }
+      }, { nowMs: BASE_NOW + 60_000 });
+      assert.equal(repeat.alreadyDone, true, `same-day repeat ${activityType}:${activityId} must not pay again`);
+    }
+    const claimDocs = await adminDb.collection(`households/${CODE}/daily_claims`).get();
+    assert.equal(claimDocs.size, 1, 'one daily claim for hero_a morning brush');
+    const brushTxns = (await adminDb.collection(`households/${CODE}/ledger_transactions`).get()).docs
+      .filter((d) => d.data().type !== 'BACKFILL' && d.data().heroId === 'hero_a' && String(d.id).includes('morning_brush'));
+    assert.equal(brushTxns.length, 1, 'exactly one morning_brush earn txn today');
 
     // Cross-activity alias lock: pending bedtime_story refuses sleep_on_time
     await dispatchLedgerAction(adminDb, KID_AUTH, {
@@ -416,13 +426,21 @@ async function run() {
     assert.equal(rejRes.wallet.balances.HABIT_TOKENS, 0, 'Clamped at 0');
     assert.ok(rejRes.txnDoc.metadata.clampedShortfall.HABIT_TOKENS > 0, 'Shortfall recorded');
     assert.ok(rejRes.wallet.needsRedo.morning_brush, 'needsRedo set');
-    // Next completion on next day clears needsRedo and succeeds
-    const nextDayEarn = await dispatchLedgerAction(adminDb, KID_AUTH, {
+    // Needs Redo reopens the habit for the same day, once
+    const redoEarn = await dispatchLedgerAction(adminDb, KID_AUTH, {
       action: 'recordActivity',
       code: CODE,
-      args: { heroId: 'hero_a', activityType: 'habit', activityId: 'morning_brush', cycleId: 'cyc_next_day', petId: '1' }
-    }, { nowMs: BASE_NOW + 24 * 60 * 60 * 1000 });
-    assert.equal(nextDayEarn.wallet.needsRedo.morning_brush, undefined, 'Next completion clears needsRedo');
+      args: { heroId: 'hero_a', activityType: 'habit', activityId: 'morning_brush', cycleId: 'cyc_redo', petId: '1' }
+    }, { nowMs: BASE_NOW + 120_000 });
+    assert.equal(redoEarn.alreadyDone, false, 'redo after rejection pays the same day');
+    assert.ok(redoEarn.txnId.includes('_redo_'), 'redo uses its own cycle');
+    assert.equal(redoEarn.wallet.needsRedo.morning_brush, undefined, 'Redo completion clears needsRedo');
+    const afterRedo = await dispatchLedgerAction(adminDb, KID_AUTH, {
+      action: 'recordActivity',
+      code: CODE,
+      args: { heroId: 'hero_a', activityType: 'habit', activityId: 'morning_brush', cycleId: 'cyc_after_redo', petId: '1' }
+    }, { nowMs: BASE_NOW + 180_000 });
+    assert.equal(afterRedo.alreadyDone, true, 'no further payout the same day after the redo');
     console.log('  ✅ Per-kid HQ furniture, Pet Sparks petId guard, clamped-at-0 denial, and needsRedo lifecycle verified');
 
     // 10. Timezone daily cap: 11:30 pm vs 12:30 am America/New_York are different days!

@@ -2624,21 +2624,40 @@ class Store {
     if (actualTaskId && !includeRejected && this.isTaskNeedsRedo(actualTaskId, kidId)) {
       return [];
     }
-    const todayStr = new Date().toISOString().split('T')[0];
-    return this.getTaskCompletions(actualTaskId, kidId, includeRejected).filter((l) => {
-      const logDay = (l.completedAt || '').split('T')[0];
-      return logDay === todayStr;
-    });
+    const todayStr = this.householdDayKey();
+    return this.getTaskCompletions(actualTaskId, kidId, includeRejected).filter((l) => (
+      this.householdDayKey(l.completedAt || l.timestamp) === todayStr
+    ));
+  }
+
+  // The household's local calendar day (YYYY-MM-DD) for a time, using the
+  // parent-set time zone so "today" matches the family's clock, not UTC.
+  householdDayKey(when = Date.now()) {
+    if (when === undefined || when === null || when === '') return '';
+    const d = when instanceof Date ? when : new Date(when);
+    if (Number.isNaN(d.getTime())) return '';
+    const tz = this.state?.parentSettings?.timeZone;
+    try {
+      return new Intl.DateTimeFormat('en-CA', tz ? { timeZone: tz } : {}).format(d);
+    } catch {
+      return new Intl.DateTimeFormat('en-CA').format(d);
+    }
+  }
+
+  // A habit or chore pays out at most once per household day per kid (alias
+  // groups count as one). A parent's "Needs Redo" reopens it for that day.
+  hasTaskPaidOutToday(taskId, heroId = null) {
+    return this.getTaskCompletionsToday(taskId, heroId).length > 0;
   }
 
   isTaskNeedsRedo(taskId, heroId = null) {
     const kidId = heroId || this.state.selectedHero?.id;
     const targetIds = this.getTaskAliasGroup(taskId);
-    const todayStr = new Date().toISOString().split('T')[0];
+    const todayStr = this.householdDayKey();
     const logsToday = (this.state.taskCompletionLogs || []).filter(
-      (l) => targetIds.includes(l.taskId) && 
+      (l) => targetIds.includes(l.taskId) &&
              (!kidId || l.heroId === kidId) &&
-             (l.completedAt || '').split('T')[0] === todayStr
+             this.householdDayKey(l.completedAt || l.timestamp) === todayStr
     );
     if (logsToday.length === 0) return false;
     const latest = logsToday[0];
@@ -2647,11 +2666,11 @@ class Store {
 
   getNeedsRedoTasks(heroId = null) {
     const kidId = heroId || this.state.selectedHero?.id;
-    const todayStr = new Date().toISOString().split('T')[0];
+    const todayStr = this.householdDayKey();
     const rejectedToday = (this.state.taskCompletionLogs || []).filter(
       (l) => (!kidId || l.heroId === kidId) &&
              l.status === 'rejected' &&
-             (l.completedAt || '').split('T')[0] === todayStr
+             this.householdDayKey(l.completedAt || l.timestamp) === todayStr
     );
     const result = new Set();
     for (const l of rejectedToday) {
@@ -2751,6 +2770,19 @@ class Store {
         0,
         null,
         'hourglass_top'
+      );
+      return;
+    }
+
+    if (this.hasTaskPaidOutToday(habit.id, heroId)) {
+      Sound.click();
+      this.showReward(
+        'Already Done Today!',
+        `"${habit.title}" already earned its reward today. Come back tomorrow for more! 🌅`,
+        0,
+        0,
+        null,
+        'event_available'
       );
       return;
     }
@@ -2893,6 +2925,19 @@ class Store {
         0,
         null,
         'hourglass_top'
+      );
+      return;
+    }
+
+    if (this.hasTaskPaidOutToday(task.id, heroId)) {
+      Sound.click();
+      this.showReward(
+        'Already Done Today!',
+        `"${task.title}" already earned its reward today. Come back tomorrow for more! 🌅`,
+        0,
+        0,
+        null,
+        'event_available'
       );
       return;
     }
@@ -3064,7 +3109,11 @@ class Store {
 
     // Check if already completed today
     const completionsToday = this.getTaskCompletionsToday(itemId, heroId);
-    const isAlreadyDone = completionsToday.length > 0;
+    const isAlreadyDone = completionsToday.length > 0 || this.isTaskPendingApproval(itemId, heroId);
+    // Once per household day per kid: a repeat claim earns nothing.
+    if (isAlreadyDone) {
+      return { title: itemTitle, coins: 0, xp: 0, isAlreadyDone: true };
+    }
 
     // Factor in Pet Gear Stat Buffs
     const petBuffs = this.getActivePetGearBuffs ? this.getActivePetGearBuffs(currentHero.activePetId) : { coin_boost: 0, xp_boost: 0 };
@@ -3151,6 +3200,18 @@ class Store {
     if (!task) return;
     const currentHero = this.state.selectedHero;
     const heroId = currentHero?.id || 'hero_1';
+
+    if (this.isTaskPendingApproval(task.id, heroId) || this.hasTaskPaidOutToday(task.id, heroId)) {
+      this.showReward(
+        'Already Done Today!',
+        `"${task.title}" already earned its reward today. Come back tomorrow for more! 🌅`,
+        0,
+        0,
+        null,
+        'event_available'
+      );
+      return { alreadyDone: true };
+    }
 
     const logId = generateId('compl_photo_', 7);
     const approvalReqId = 'task_chore_photo_' + task.id + '_' + Date.now();
@@ -3383,7 +3444,12 @@ class Store {
     const hasPendingHabitBrush = (this.state.pendingApprovals || []).some(
       (r) => r.taskId === 'toothbrush_adventure_battle' && (!heroId || r.kidId === heroId) && r.status === 'pending'
     );
-    const hasPendingBattleApproval = this.isTaskPendingApproval(taskIdForLog, heroId) || hasPendingHabitBrush;
+    // "Pending" here also covers a brush that already paid out today: a habit
+    // pays at most once per household day per kid, so a repeat battle is
+    // recorded but earns no tokens, XP, sparks or points.
+    const hasPendingBattleApproval = this.isTaskPendingApproval(taskIdForLog, heroId) ||
+      hasPendingHabitBrush ||
+      this.hasTaskPaidOutToday(taskIdForLog, heroId);
 
     // Escalating Calendar-Day Daily Brush Streak (deduplicated per calendar day; skip on duplicate pending battle)
     // DAILY_STREAK_MILESTONES: one-time escalating bonus coins awarded the day the
