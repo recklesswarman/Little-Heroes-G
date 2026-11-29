@@ -125,6 +125,16 @@ export function catalogDocId(kind, itemId) {
   return `${sanitizeIdSegment(kind, "kind")}:${sanitizeIdSegment(itemId, "itemId")}`;
 }
 
+/**
+ * Per-item rule for any activity type ("toothbrush_battle:sugar_bandit").
+ * Habits and chores use their canonical alias-group id, like rewardRuleDocId.
+ */
+export function rewardRuleItemDocId(activityType, activityId) {
+  const type = sanitizeIdSegment(activityType, "activityType");
+  const id = (type === "habit" || type === "task") ? canonicalTaskId(activityId) : String(activityId);
+  return `${type}:${sanitizeIdSegment(id, "activityId")}`;
+}
+
 export function rewardRuleDocId(activityType, activityId = "") {
   const type = sanitizeIdSegment(activityType, "activityType");
   if ((type === "habit" || type === "task") && activityId) {

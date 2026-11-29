@@ -337,7 +337,7 @@ export async function dispatchLedgerAction(
     const activityType = String(args.activityType || "").trim();
     const activityId = String(args.activityId || "").trim();
     if (!activityType) throw new HttpsError("invalid-argument", "activityType required");
-    const ruleId = String(args.ruleId || ids.rewardRuleDocId(activityType, activityId));
+    const ruleId = String(args.ruleId || (activityId ? ids.rewardRuleItemDocId(activityType, activityId) : ids.rewardRuleDocId(activityType)));
     const entry = {
       ruleId,
       activityType,
@@ -446,7 +446,11 @@ export async function dispatchLedgerAction(
     const lockKey = ids.canonicalTaskId(activityId);
     const lockRef = hRef.collection("activity_locks").doc(ids.activityLockDocId(heroId, lockKey));
 
-    const specificRuleId = isHabitOrTask ? ids.rewardRuleDocId(activityType, activityId) : null;
+    // Habits and chores need their own rule; other activities use the item's rule
+    // (a boss, game or routine) when one is seeded, else the activity type's rule.
+    const specificRuleId = isHabitOrTask
+      ? ids.rewardRuleDocId(activityType, activityId)
+      : (activityId && activityId !== activityType ? ids.rewardRuleItemDocId(activityType, activityId) : null);
     const genericRuleRef = hRef.collection("reward_rules").doc(ids.sanitizeIdSegment(activityType, "activityType"));
     const specificRuleRef = specificRuleId ? hRef.collection("reward_rules").doc(specificRuleId) : null;
 

@@ -196,16 +196,8 @@ export function attachLedgerBridge(store) {
       metadata: { bossId, durationSec, avgCadence, combatStats }
     }, { idemId: actId });
 
-    // Mint Knight Badge grant (Section 3.13)
-    const badgeTxn = `${actId}_badge`;
-    ledgerClient.run('grantItem', {
-      heroId,
-      kind: 'badge',
-      itemId: 'mint_knight_badge',
-      reason: 'battle_badge',
-      uniqueSuffix: badgeTxn
-    }, { idemId: badgeTxn }).catch(() => {});
-
+    // No badge grant here: the Mint Knight Battle Crest is a 90-Token shop item
+    // in the app, not a battle prize, and the server refuses a free grant of it.
     return actPromise;
   });
 
@@ -730,12 +722,14 @@ export function attachLedgerBridge(store) {
   });
 
   _wrap(store, 'startPetExpedition', function (_orig, petId, biomeId = 'fern_woods', durationMinutes = 15, snackPacked = false) {
+    // Expeditions are free; only a packed snack costs 5 Tokens (as in legacy mode).
+    if (!snackPacked) return Promise.resolve({ started: true, fee: 0 });
     const heroId = _heroId(this);
     const clientTxnId = _nextNonce(`fee_exp_${biomeId}`);
     return ledgerClient.run('purchase', {
       heroId,
       kind: 'fee',
-      itemId: 'expedition',
+      itemId: 'expedition_snack',
       petId: _activePetId(this, petId),
       metadata: { biomeId, durationMinutes, snackPacked },
       clientUuid: clientTxnId
