@@ -138,8 +138,13 @@ export function legacyHeroInventory(h, furnitureOwners) {
     const id = typeof it === 'string' ? it : (it?.id || it?.name);
     add(id, BADGE_NAME.test(String(id)) ? 'badge' : 'legacy_item');
   }
-  for (const [id, c] of Object.entries(objOrEmpty(h.consumables))) {
-    const servings = nonNegInt(c?.servingsRemaining ?? c?.quantity ?? 0);
+  // Legacy treats: consumables[treatId] is a count (buyTreatPack), an object with
+  // servingsRemaining, or an array of { id, servingsRemaining|quantity }.
+  const consumableEntries = Array.isArray(h.consumables)
+    ? h.consumables.filter((c) => c && c.id).map((c) => [c.id, c])
+    : Object.entries(objOrEmpty(h.consumables));
+  for (const [id, c] of consumableEntries) {
+    const servings = nonNegInt(typeof c === 'object' && c !== null ? (c.servingsRemaining ?? c.quantity ?? 0) : c);
     if (servings > 0) add(id, 'treat', { servingsRemaining: servings });
   }
   for (const [itemId, owner] of Object.entries(objOrEmpty(furnitureOwners))) {

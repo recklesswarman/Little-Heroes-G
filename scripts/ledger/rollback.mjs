@@ -48,7 +48,10 @@ export function legacyHeroFromLedger(heroId, wallet, profile, heroInv, base = {}
 
   const unlockedPetIds = new Set();
   const unlockedThemes = new Set(Array.isArray(base.unlockedThemes) ? base.unlockedThemes : []);
-  const consumables = { ...(base.consumables && typeof base.consumables === 'object' ? base.consumables : {}) };
+  // Legacy keeps treat stock as a plain count per treat id (see buyTreatPack).
+  const consumables = base.consumables && typeof base.consumables === 'object' && !Array.isArray(base.consumables)
+    ? { ...base.consumables }
+    : {};
   let extraSlots = 0;
   let sawSlotDoc = false;
   for (const item of heroInv) {
@@ -58,7 +61,7 @@ export function legacyHeroFromLedger(heroId, wallet, profile, heroInv, base = {}
     else if (item.kind === 'habitat_slot') { sawSlotDoc = true; extraSlots += qty; }
     else if (item.kind === 'treat') {
       const servings = nonNeg(item.servingsRemaining ?? qty);
-      if (servings > 0) consumables[item.itemId] = { ...(consumables[item.itemId] || {}), servingsRemaining: servings };
+      if (servings > 0) consumables[item.itemId] = servings;
       else delete consumables[item.itemId];
     }
   }

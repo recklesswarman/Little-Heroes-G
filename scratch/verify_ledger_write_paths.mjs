@@ -179,9 +179,12 @@ for (const expected of [
 
 // Verify specific grantItem reasons from Section 3.13
 const grantReasons = new Set(calls.filter((c) => c.action === 'grantItem').map((c) => c.args.reason));
-for (const r of ['battle_badge', 'starter_pet', 'adopt', 'egg_hatch', 'parent_pet', 'parent_gift']) {
+for (const r of ['starter_pet', 'adopt', 'egg_hatch', 'parent_pet', 'parent_gift']) {
   assert.ok(grantReasons.has(r), `Expected grantItem reason "${r}"`);
 }
+// The Mint Knight Battle Crest is a 90-Token shop item, not a free battle prize.
+assert.equal(calls.some((c) => c.action === 'grantItem' && c.args.itemId === 'mint_knight_badge'), false,
+  'toothbrush battles do not hand out the paid crest');
 console.log(`  ✅ All Section 3.13 authoritative write paths invoked (${calls.length} ledger calls, 0 local mutations)`);
 
 // 4. Per-kid Hero HQ isolation

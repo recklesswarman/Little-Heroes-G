@@ -72,7 +72,7 @@ async function run() {
         household: { name: 'Rehearsal Family', syncCode: CODE }
       },
       heroes: [
-        { id: 'hero_a', name: 'Leo', avatar: 'leo_v1', coins: 200, points: 50, level: 5, xp: 120, sparks: 30, activePetId: '1', unlockedPetIds: ['1', '3'], petLevelMap: { 1: 3, 3: 2 }, petXpMap: { 1: 40, 3: 10 }, petSparkMap: { 1: 30, 3: 7 }, habitatSlots: 2, consumables: { apple_pack: { servingsRemaining: 2 } } },
+        { id: 'hero_a', name: 'Leo', avatar: 'leo_v1', coins: 200, points: 50, level: 5, xp: 120, sparks: 30, activePetId: '1', unlockedPetIds: ['1', '3'], petLevelMap: { 1: 3, 3: 2 }, petXpMap: { 1: 40, 3: 10 }, petSparkMap: { 1: 30, 3: 7 }, habitatSlots: 2, consumables: { apple_pack: 2, berry_pack: { servingsRemaining: 1 }, empty_pack: 0 } },
         { id: 'hero_b', name: 'Maya', avatar: 'maya_v1', coins: 80, points: 25, xp: 40, sparks: 10, activePetId: '2', unlockedPetIds: ['2'] }
       ],
       heroHQ: {
@@ -148,7 +148,8 @@ async function run() {
     const byKind = (k) => invA.filter((i) => i.kind === k);
     assert.deepEqual(byKind('pet').map((i) => i.itemId).sort(), ['1', '3']);
     assert.equal(byKind('habitat_slot')[0]?.qty, 1, 'one extra habitat slot');
-    assert.equal(byKind('treat')[0]?.servingsRemaining, 2);
+    const treats = Object.fromEntries(byKind('treat').map((t) => [t.itemId, t.servingsRemaining]));
+    assert.deepEqual(treats, { apple_pack: 2, berry_pack: 1 }, 'legacy treat counts (number or object) carried over; empty ones skipped');
     assert.equal(byKind('hq_furniture')[0]?.itemId, 'galaxy_bed');
     assert.ok(invA.every((i) => i.qty > 0 && !('quantity' in i)));
     const taskReq = (await hRef.collection('approval_requests').doc('legacy_task_1').get()).data();
@@ -265,6 +266,8 @@ async function run() {
     assert.equal(rbHeroA.sparks, wAFinal.pets['1'].PET_SPARKS, 'active pet sparks shown on the hero');
     assert.deepEqual([...rbHeroA.unlockedPetIds].sort(), ['1', '3']);
     assert.equal(rbHeroA.habitatSlots, 2);
+    assert.equal(rbHeroA.consumables.apple_pack, 2, 'rollback writes treat stock as the legacy count');
+    assert.equal(rbHeroA.consumables.berry_pack, 1);
     assert.equal(rbHeroA.fieldStamps.coins > 0, true, 'rollback stamps fields so stale tablets lose the merge');
     assert.equal(hhRolledBack.parentSettings.pin, '5678', 'rollback restores the legacy PIN from the snapshot');
     console.log('  ✅ Rollback rehearsal preserved post-cutover balances, purchase, avatar & pending approval');

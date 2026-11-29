@@ -12,6 +12,23 @@ This directory contains the Phase 4 migration scripts for switching a household 
    - `ledger_transactions`: `(heroId ASC, walletVersionAfter ASC)`
 3. Authenticate with Google Application Default Credentials (`gcloud auth application-default login` or `GOOGLE_APPLICATION_CREDENTIALS=/path/to/service-account.json`).
 
+## Step 0: Seed Reward Rules, Catalog & Time Zone
+
+The ledger only pays and charges what it finds in `reward_rules` and `catalog`.
+Seed them from the household's own habit/chore settings and the app's data files
+(today's amounts and prices). Safe to rerun; anything a parent turned off stays off.
+
+```bash
+node scripts/ledger/seed_ledger.mjs --code <HOUSEHOLD_CODE>          # dry run: counts only
+node scripts/ledger/seed_ledger.mjs --code <HOUSEHOLD_CODE> --apply
+```
+
+Habits and chores get one rule each (`habit:<id>`, `task:<id>`); bosses, games,
+routines, waypoints, shrines, chests and expedition biomes get a rule per item
+(`<activityType>:<itemId>`), and every activity type has a fallback rule.
+Score and streak bonuses beyond the base amount are not paid yet (the app does
+not send a buff percentage).
+
 ## Step 1: Dry Run & Joined-Device Check
 
 ```bash
