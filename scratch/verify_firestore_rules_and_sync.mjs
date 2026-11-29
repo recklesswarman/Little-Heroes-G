@@ -290,7 +290,16 @@ const habitAfterApproval = state.habitIslands.find(h => h.id === 'habit_brush_te
 check(habitAfterApproval?.completed === false || habitAfterApproval?.pointsApproved === false, 'Habit resets to unlocked/uncompleted for future cycles after approval');
 
 // Test Parent Denial with Reversible Currency Clawback
-// Child submits task
+// Once per household day per kid: a same-day repeat of the approved habit pays nothing
+const coinsBeforeSameDay = getHero().coins;
+store.toggleHabitIsland('habit_brush_teeth_am', true);
+check(getHero().coins === coinsBeforeSameDay && state.pendingApprovals.length === 0, 'Same-day repeat of an approved habit pays nothing and queues nothing');
+
+// Move today's logs to yesterday to simulate the next household day
+const yesterdayIso = new Date(Date.now() - 36 * 60 * 60 * 1000).toISOString();
+(state.taskCompletionLogs || []).forEach((l) => { l.completedAt = yesterdayIso; l.timestamp = Date.parse(yesterdayIso); });
+
+// Child submits task on the new day
 store.toggleHabitIsland('habit_brush_teeth_am', true);
 check(state.pendingApprovals.length === 1, 'Habit successfully submitted again for new cycle');
 
