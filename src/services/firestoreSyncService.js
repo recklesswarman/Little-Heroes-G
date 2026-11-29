@@ -6,6 +6,7 @@ import { persistentLink } from "./persistentLinkService.js";
 import { secureRandomHex } from "../utils/secureRandom.js";
 import { walletService } from "./walletService.js";
 import { ledgerClient } from "./ledgerClient.js";
+import { domainSyncService, isSplitHousehold, DOMAIN_STATE_KEY_SET } from "./domainSyncService.js";
 
 const DEVICE_ID_KEY = 'stitch_device_id';
 const QUOTA_EXHAUSTED_KEY = 'firestore_quota_exhausted_until';
@@ -113,6 +114,16 @@ export function sanitizeForFirestore(val, inArray = false) {
     out[k] = sanitizeForFirestore(v, false);
   }
   return out;
+}
+
+/** Drop the lists a split household keeps in subcollections from a household doc snapshot. */
+export function stripDomainLists(cloudData) {
+  if (!cloudData || typeof cloudData !== 'object') return cloudData;
+  for (const key of DOMAIN_STATE_KEY_SET) delete cloudData[key];
+  if (cloudData.stateSnapshot && typeof cloudData.stateSnapshot === 'object') {
+    for (const key of DOMAIN_STATE_KEY_SET) delete cloudData.stateSnapshot[key];
+  }
+  return cloudData;
 }
 
 export function buildCloudStateSnapshot(state, { includeDeletes = true, authoritative = !walletService.isLegacyLedger() } = {}) {
@@ -478,6 +489,11 @@ class FirestoreSyncService {
 
         // Keep walletService in sync with server-owned ledgerMode
         walletService.setLedgerMode(cloudData.ledgerMode || 'legacy');
+
+        // Phase 5: a split household keeps chores, habits, logs and stories in subcollections.
+        // Any copies still in the household doc are stale, so they never reach the store.
+        this._applyDomainSyncMode(code, cloudData);
+        if (this.domainSplit) stripDomainLists(cloudData);
 
         if (cloudData.devices && typeof cloudData.devices === 'object') {
           this.lastKnownDevices = { ...cloudData.devices };
@@ -875,6 +891,15 @@ class FirestoreSyncService {
         pushPayload.inventory = state.inventory || [];
       }
 
+      const split = Boolean(this.domainSplit);
+      if (split) {
+        // The lists live in subcollections; remove the old copies from the household doc.
+        pushPayload.taskForest = deleteField();
+        pushPayload.habitIslands = deleteField();
+        pushPayload.taskCompletionLogs = deleteField();
+        for (const key of DOMAIN_STATE_KEY_SET) pushPayload.stateSnapshot[key] = deleteField();
+      }
+
       const sanitized = sanitizeForFirestore(pushPayload);
 
       // Guard against Firestore's 1 MiB document size ceiling (which throws invalid-argument):
@@ -891,7 +916,7 @@ class FirestoreSyncService {
               return c;
             });
           }
-          if (sanitized.stateSnapshot && Array.isArray(sanitized.stateSnapshot.bedtimeStoryLibrary)) {
+          if (!split && sanitized.stateSnapshot && Array.isArray(sanitized.stateSnapshot.bedtimeStoryLibrary)) {
             sanitized.stateSnapshot.bedtimeStoryLibrary = sanitized.stateSnapshot.bedtimeStoryLibrary.slice(0, 30).map((s) => {
               if (!s || typeof s !== 'object') return s;
               const copy = { ...s };
@@ -908,12 +933,16 @@ class FirestoreSyncService {
               return copy;
             });
           }
-          sanitized.taskCompletionLogs = (sanitized.taskCompletionLogs || []).slice(0, 50);
-          sanitized.taskLedgerLogs = (sanitized.taskLedgerLogs || []).slice(0, 50);
+          if (Array.isArray(sanitized.taskCompletionLogs)) sanitized.taskCompletionLogs = sanitized.taskCompletionLogs.slice(0, 50);
+          if (Array.isArray(sanitized.taskLedgerLogs)) sanitized.taskLedgerLogs = sanitized.taskLedgerLogs.slice(0, 50);
         }
       } catch { /* ignore size check errors */ }
 
       await this._setDoc(docRef, sanitized, { merge: true });
+
+      if (split) {
+        await domainSyncService.pushDomains(state);
+      }
 
       state.household.lastSync = "Synced Just Now";
       this.lastPushError = null;
@@ -1250,9 +1279,35 @@ class FirestoreSyncService {
     });
   }
 
+  /** Start or stop the Phase 5 subcollection sync to match the household doc's mode. */
+  _applyDomainSyncMode(code, cloudData) {
+    if (isSplitHousehold(cloudData)) {
+      if (!this.domainSplit || !domainSyncService.isDomainSyncActive()) {
+        this.domainSplit = true;
+        domainSyncService.start(code, null, { getState: () => store.getState() });
+        if (!this._domainUnsub) {
+          this._domainUnsub = domainSyncService.subscribe(({ stateKey, items }) => {
+            store.applyDomainList(stateKey, items);
+            // Edits this device made that the cloud hasn't seen yet, if any.
+            domainSyncService.pushDomains(store.getState()).catch((err) => {
+              console.warn('[sync] list write failed', err?.code || err?.message);
+            });
+          });
+        }
+      }
+    } else if (this.domainSplit) {
+      this.domainSplit = false;
+      domainSyncService.stop();
+    }
+  }
+
   stopSync() {
     this._ledgerBootGen = (this._ledgerBootGen || 0) + 1;
     walletService.stop();
+    if (this.domainSplit) {
+      this.domainSplit = false;
+      domainSyncService.stop();
+    }
     if (this.unsubscribe) {
       try {
         this.unsubscribe();

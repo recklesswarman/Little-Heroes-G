@@ -224,7 +224,7 @@ service cloud.firestore {
         'hygieneReminders', 'worldAdventureMap', 'bedtimeStoryLibrary',
         'activeBedtimeStory', 'bedtimeSanctuaryState', 'bedtimeConfig',
         'mealPlan', 'fridgeConfig',
-        'taskEngineVersion', 'ledgerMode', 'strictMemberReads', 'createdAt', 'clientSchemaVersion'
+        'taskEngineVersion', 'ledgerMode', 'strictMemberReads', 'domainSyncMode', 'createdAt', 'clientSchemaVersion'
       ];
     }
 
@@ -385,7 +385,7 @@ service cloud.firestore {
 
     function isAllowedAuthoritativeHouseholdUpdate() {
       let affected = request.resource.data.diff(resource.data).affectedKeys();
-      return !affected.hasAny(['ledgerMode', 'strictMemberReads'])
+      return !affected.hasAny(['ledgerMode', 'strictMemberReads', 'domainSyncMode'])
         && (
           resource.data.get('ledgerMode', 'legacy') == 'legacy' || (
             !affected.hasAny([
