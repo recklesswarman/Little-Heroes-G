@@ -1238,7 +1238,12 @@ function planAdjust(inputs) {
   if (targetLevel !== null && targetLevel !== undefined) {
     const lvl = assertNonNegInt(targetLevel, "targetLevel");
     if (lvl < 1) return fail("targetLevel must be >= 1");
-    const targetCum = heroCumFrom(lvl, 0, curves);
+    // Keep the XP already earned into the current level (capped so the hero
+    // stays on the level the parent picked), rather than resetting it to 0.
+    const current = heroLevelFromCum(w.balances.HERO_XP, curves);
+    const span = heroLevelFromCum(heroCumFrom(lvl, 0, curves), curves).xpNext;
+    const keepXp = Math.min(current.xpIntoLevel, Math.max(0, span - 1));
+    const targetCum = heroCumFrom(lvl, keepXp, curves);
     const xpDelta = targetCum - w.balances.HERO_XP;
     w.balances.HERO_XP = targetCum;
     w.heroLevel = heroLevelFromCum(targetCum, curves).level;

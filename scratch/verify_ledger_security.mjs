@@ -22,7 +22,9 @@ import { doc, updateDoc } from 'firebase/firestore';
 const ledgerRequire = createRequire(new URL('../functions-ledger/package.json', import.meta.url));
 const { initializeApp } = ledgerRequire('firebase-admin/app');
 const { getFirestore } = ledgerRequire('firebase-admin/firestore');
-const { dispatchLedgerAction } = ledgerRequire('./lib/handler.js');
+const { dispatchLedgerAction, reconcileWalletIncremental } = ledgerRequire('./lib/handler.js');
+const { plan } = await import('../shared/ledger/core.js');
+const { heroCumFrom, heroLevelFromCum } = await import('../shared/ledger/curves.js');
 
 const PROJECT_ID = 'little-heroes-quest-8842';
 const [HOST, PORT] = (process.env.FIRESTORE_EMULATOR_HOST || '127.0.0.1:8080').split(':');
@@ -137,6 +139,34 @@ async function run() {
     const pk = await call(TABLET, 'passkeyRegisterBegin', { rpId: 'little-heroes-quest-8842.web.app', origin: 'https://little-heroes-quest-8842.web.app' }, T);
     assert.ok(pk, 'passkey registration starts on the app site');
     console.log('  ✅ passkeys only work on the app\'s own sites');
+
+    // --- Balances only move while the household is on the ledger ---
+    await hRef.update({ ledgerMode: 'migrating' });
+    const frozen = await rejects(call(TABLET, 'recordActivity', { heroId: 'hero_a', activityType: 'habit', activityId: 'brush_teeth' }, T), 'failed-precondition', 'earn while migrating');
+    assert.match(frozen.message, /updating/);
+    await rejects(call(TABLET, 'purchase', { heroId: 'hero_a', kind: 'hq_furniture', itemId: 'gold_throne', clientUuid: 'p_frozen' }, T), 'failed-precondition', 'buy while migrating');
+    await hRef.update({ ledgerMode: 'legacy' });
+    await rejects(call(TABLET, 'recordActivity', { heroId: 'hero_a', activityType: 'habit', activityId: 'brush_teeth' }, T), 'failed-precondition', 'earn after a rollback');
+    await hRef.update({ ledgerMode: 'authoritative' });
+    console.log('  ✅ no earns or purchases while migrating or after a rollback');
+
+    // --- Nightly reconcile checks every pet ---
+    const rec = await reconcileWalletIncremental(db, CODE, 'hero_a');
+    assert.equal(rec.ok, true, `clean wallet reconciles (${JSON.stringify(rec.drift)})`);
+    await hRef.collection('wallets').doc('hero_a').update({ 'pets.1.PET_SPARKS': 999 });
+    const rec2 = await reconcileWalletIncremental(db, CODE, 'hero_a');
+    assert.equal(rec2.ok, false);
+    assert.ok('PET_SPARKS:1' in rec2.drift, 'tampered pet sparks are caught');
+    console.log('  ✅ reconcile catches per-pet Sparks drift');
+
+    // --- Setting a level keeps the XP earned into it ---
+    const xpInto = 37;
+    const lvlWallet = { heroId: 'h', version: 1, balances: { GOLD_POINTS: 0, HABIT_TOKENS: 0, HERO_XP: heroCumFrom(3, xpInto) }, held: { GOLD_POINTS: 0 }, heroLevel: 3, pets: {}, activityCounts: {} };
+    const adj = plan('adjust', { wallet: lvlWallet, targetLevel: 5, clientUuid: 'lvl5', now: new Date(T).toISOString(), actor: { uid: 'p' } });
+    assert.equal(adj.error, undefined, adj.error);
+    const lvlAfter = heroLevelFromCum(adj.walletAfter.balances.HERO_XP);
+    assert.deepEqual([lvlAfter.level, lvlAfter.xpIntoLevel], [5, xpInto], 'level set to 5, XP into the level kept');
+    console.log('  ✅ parent level edit keeps XP into the level');
 
     // --- Rules ---
     const anonDb = testEnv.authenticatedContext(TABLET.uid, { firebase: { sign_in_provider: 'anonymous' } }).firestore();

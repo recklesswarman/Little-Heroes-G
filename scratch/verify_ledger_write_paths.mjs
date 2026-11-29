@@ -219,6 +219,36 @@ walletService.setLedgerMode('legacy');
 assert.equal(store.verifyParentPin('9999'), true, 'legacy PIN compare works in legacy mode');
 console.log('  ✅ Legacy/authoritative PIN verification guard verified');
 
+// 7. Server bugs ('internal') are shown, not queued; refusals reach one error handler
+const errors = [];
+ledgerClient.onRunError((e) => errors.push(e));
+ledgerClient.setCallableForTest(async () => {
+  const err = new Error('boom');
+  err.code = 'functions/internal';
+  throw err;
+});
+const outboxBefore = ledgerClient.readOutbox().length;
+await assert.rejects(ledgerClient.run('recordActivity', { heroId: 'hero_a', activityType: 'habit', activityId: 'x' }, { idemId: 'int_1' }));
+assert.equal(ledgerClient.readOutbox().length, outboxBefore, 'internal errors are not queued for 24h of silent retries');
+assert.equal(errors.length, 1);
+assert.equal(errors[0].action, 'recordActivity');
+console.log('  ✅ server errors are reported once and not queued');
+
+// 8. While migrating, nothing that moves balances is sent, and the kid sees a message
+const shown = [];
+const realShow = store.showReward;
+store.showReward = (title, message) => { shown.push({ title, message }); };
+const migratingCalls = [];
+ledgerClient.setCallableForTest(async (payload) => { migratingCalls.push(payload); return { ok: true }; });
+walletService.setLedgerMode('migrating');
+const res = await store.buyPet('2');
+assert.equal(res?.error, 'ledger_migrating');
+assert.equal(migratingCalls.length, 0, 'no ledger call while migrating');
+assert.ok(shown.some((m) => /updated/i.test(m.message)), 'kid sees a "being updated" message');
+store.showReward = realShow;
+console.log('  ✅ migrating mode blocks balance changes with a message');
+
+ledgerClient.onRunError(null);
 walletService._resetForTest();
 ledgerClient._resetForTest();
 console.log('✅ All Phase 3 ledger write path tests passed!');
