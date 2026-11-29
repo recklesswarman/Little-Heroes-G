@@ -1740,6 +1740,23 @@ class Store {
     if (!skipNotify) this.notify();
   }
 
+  /**
+   * Phase 5: put a list synced from its own subcollection (chores, habits, task logs,
+   * bedtime stories) into the state and the local copy, without pushing the household doc.
+   */
+  applyDomainList(stateKey, items) {
+    if (!stateKey || !Array.isArray(items)) return;
+    this.state[stateKey] = items;
+    try {
+      if (typeof localStorage !== 'undefined') {
+        localStorage.setItem(STORAGE_KEY, this._serializeStateForLocalStorage(this.state));
+      }
+    } catch (e) {
+      console.warn('Could not save synced list to localStorage:', e);
+    }
+    this.notify();
+  }
+
   subscribe(fn) {
     this.subscribers.add(fn);
     return () => this.subscribers.delete(fn);

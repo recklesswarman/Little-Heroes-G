@@ -96,3 +96,30 @@ Once production has run smoothly on `authoritative` mode:
 ```bash
 node scripts/ledger/cleanup_snapshot.mjs --code <HOUSEHOLD_CODE>
 ```
+
+## Phase 5: Move Chores, Habits, Task Logs & Stories Into Subcollections
+
+`split_domains.mjs` moves `taskForest`, `habitIslands`, `taskCompletionLogs` and
+`bedtimeStoryLibrary` out of the household document into `tasks`, `habits`, `task_logs`
+and `bedtime_stories` (one document per item), then sets `domainSyncMode: 'subcollections'`.
+The app then syncs each list per item (`src/services/domainSyncService.js`), and each
+device's next save removes the old copies from the household document. It doesn't touch
+balances, approvals, `ledgerMode` or the PIN, and it works in legacy mode. Studio items are
+not moved yet.
+
+Before applying, put the Pi on a service account (`GOOGLE_APPLICATION_CREDENTIALS` in
+`~/apps/little-heroes.env`, see `scripts/pi/little-heroes.env.example`). The public REST
+read can't see subcollections, so the fridge and weekly report would show no chores.
+
+```bash
+node scripts/ledger/split_domains.mjs --code <HOUSEHOLD_CODE>            # dry run: counts only
+node scripts/ledger/split_domains.mjs --code <HOUSEHOLD_CODE> --apply    # back up, copy, switch
+node scripts/ledger/split_domains.mjs --code <HOUSEHOLD_CODE> --rollback # copy back, switch off
+```
+
+`--apply` saves the lists first to `private/preSplitDomains`. `--rollback` saves the
+subcollections to `private/preRollbackDomains`, writes them back into the household doc,
+clears `domainSyncMode` and deletes the subcollection documents.
+
+Don't use `strip_legacy_fields.mjs` for this on a real household: it also strips the ledger
+fields and the PIN.

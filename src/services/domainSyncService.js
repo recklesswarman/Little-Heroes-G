@@ -1,138 +1,115 @@
 /**
  * src/services/domainSyncService.js
  *
- * Phase 5: Dedicated Firestore subcollection sync for large, frequently-mutated
- * non-currency domains under `households/{code}`:
- *   - bedtime_stories/{storyId}
- *   - task_logs/{logId}
- *   - tasks/{taskId}
- *   - habits/{habitId}
- *   - studio_items/{itemId}
+ * Phase 5: chores, habits, task logs and bedtime stories live in their own Firestore
+ * subcollections under `households/{code}` instead of inside the household document:
+ *   - tasks/{taskId}             <-> state.taskForest
+ *   - habits/{habitId}           <-> state.habitIslands
+ *   - task_logs/{logId}          <-> state.taskCompletionLogs
+ *   - bedtime_stories/{storyId}  <-> state.bedtimeStoryLibrary
  *
- * Eliminates the 1 MiB household document ceiling (R7) and session echo-suppression
- * drops (R6) for all non-currency app data.
+ * One document per item keeps the household document far from the 1 MiB limit (R7), and two
+ * devices editing different items no longer overwrite each other's whole list (R6).
+ *
+ * It only runs for a household whose document has `domainSyncMode: 'subcollections'`, which
+ * scripts/ledger/split_domains.mjs sets after copying the lists over. Until then nothing here
+ * runs and the lists stay in the household document as before.
+ *
+ * Studio items (studio_items) are not moved yet; they still sync through the household doc.
  */
 
 import * as firestoreMod from 'firebase/firestore';
 import { db, isFirebaseAvailable } from '../config/firebase.js';
+import {
+  DOMAIN_SYNC_MODE_FIELD,
+  DOMAIN_SYNC_MODE_SPLIT,
+  DOMAIN_STATE_KEYS,
+  DOMAIN_SUBCOLLECTIONS,
+  DOMAIN_STATE_KEY_SET,
+  NON_CURRENCY_SUBCOLLECTIONS,
+  ORDERED_DOMAINS,
+  STAMP_FIELD,
+  isSplitHousehold,
+  contentKey,
+  planDomainWrites,
+  mergeRemoteDomain
+} from '../../shared/domainSync.js';
 
-export const NON_CURRENCY_SUBCOLLECTIONS = Object.freeze([
-  'bedtime_stories',
-  'task_logs',
-  'tasks',
-  'habits',
-  'studio_items'
-]);
+export * from '../../shared/domainSync.js';
 
-export const SUBCOLLECTION_STATE_KEYS = new Set([
-  'bedtimeStoryLibrary',
-  'taskCompletionLogs',
-  'taskForest',
-  'habitIslands',
-  'parentCustomWeapons',
-  'parentCustomGear',
-  'parentCustomFurniture',
-  'parentCustomToys',
-  'parentCustomFood',
-  'parentCustomBosses'
-]);
-
-const STUDIO_CATEGORY_TO_KEY = {
-  weapon: 'parentCustomWeapons',
-  gear: 'parentCustomGear',
-  furniture: 'parentCustomFurniture',
-  toy: 'parentCustomToys',
-  food: 'parentCustomFood',
-  boss: 'parentCustomBosses'
-};
+// ---------------------------------------------------------------------------------------
+// Live sync
 
 let _code = null;
+let _db = null;
 let _unsubs = [];
 let _active = false;
-const _data = {
-  bedtime_stories: new Map(),
-  task_logs: new Map(),
-  tasks: new Map(),
-  habits: new Map(),
-  studio_items: new Map()
-};
+let _retryTimer = null;
+let _getState = null;
+const _seen = Object.fromEntries(DOMAIN_SUBCOLLECTIONS.map((d) => [d, false]));
+const _synced = Object.fromEntries(DOMAIN_SUBCOLLECTIONS.map((d) => [d, new Map()]));
+const _syncedSort = Object.fromEntries(DOMAIN_SUBCOLLECTIONS.map((d) => [d, new Map()]));
 const _listeners = new Set();
+let _writing = Promise.resolve();
 
 export function isDomainSyncActive() {
   return _active;
 }
 
+/** fn({ domain, stateKey, items }) runs with the merged list when a snapshot arrives. */
 export function subscribe(fn) {
   if (typeof fn !== 'function') return () => {};
   _listeners.add(fn);
   return () => _listeners.delete(fn);
 }
 
-function _notify(domain) {
-  for (const fn of _listeners) {
-    try {
-      fn({ domain, code: _code, snapshot: getDomainState() });
-    } catch (err) {
-      console.warn('[domainSyncService] subscriber error:', err?.message || err);
+function _attach(sub) {
+  const ref = firestoreMod.collection(_db, 'households', _code, sub);
+  return firestoreMod.onSnapshot(ref, (snap) => {
+    const remote = [];
+    snap.forEach((docSnap) => remote.push({ ...docSnap.data(), id: docSnap.id }));
+    const stateKey = DOMAIN_STATE_KEYS[sub];
+    const local = _getState ? _getState()?.[stateKey] : [];
+    const merged = mergeRemoteDomain(sub, local, remote, { synced: _synced[sub], firstSnapshot: !_seen[sub] });
+    _synced[sub] = merged.synced;
+    _syncedSort[sub] = merged.syncedSort;
+    _seen[sub] = true;
+    for (const fn of _listeners) {
+      try { fn({ domain: sub, stateKey, items: merged.items }); } catch (err) { console.warn('[domainSync] subscriber error:', err?.message || err); }
     }
-  }
+  }, (err) => {
+    // A device that isn't a member yet is refused; try again shortly instead of going quiet.
+    console.warn(`[domainSync] ${sub} listener error:`, err?.code || err?.message);
+    if (_active && !_retryTimer) {
+      _retryTimer = setTimeout(() => {
+        _retryTimer = null;
+        if (_active && _code) {
+          const code = _code; const dbRef = _db; const getState = _getState;
+          stop();
+          start(code, dbRef, { getState });
+        }
+      }, 30_000);
+    }
+  });
 }
 
-export function getDomainState() {
-  const studio = {
-    parentCustomWeapons: [],
-    parentCustomGear: [],
-    parentCustomFurniture: [],
-    parentCustomToys: [],
-    parentCustomFood: [],
-    parentCustomBosses: []
-  };
-  for (const item of _data.studio_items.values()) {
-    const key = STUDIO_CATEGORY_TO_KEY[item.studioCategory] || 'parentCustomGear';
-    studio[key].push(item);
-  }
-  return {
-    bedtimeStoryLibrary: Array.from(_data.bedtime_stories.values()),
-    taskCompletionLogs: Array.from(_data.task_logs.values()),
-    taskForest: Array.from(_data.tasks.values()),
-    habitIslands: Array.from(_data.habits.values()),
-    ...studio
-  };
-}
-
-export function start(code, firestoreOverride = null) {
+/**
+ * Start listening to a split household's lists.
+ * @param getState  () => the store state, read when a snapshot arrives
+ */
+export function start(code, firestoreOverride = null, { getState = null } = {}) {
   const normalized = String(code || '').trim().toUpperCase();
-  if (!normalized) return;
-  if (_code === normalized && _unsubs.length > 0) return;
-
+  if (!normalized) return false;
+  if (_active && _code === normalized) return true;
   stop();
-  _code = normalized;
-
   const activeDb = firestoreOverride || (isFirebaseAvailable ? db : null);
-  if (
-    !activeDb ||
-    typeof firestoreMod.collection !== 'function' ||
-    typeof firestoreMod.onSnapshot !== 'function' ||
-    typeof firestoreMod.getDocsFromServer !== 'function'
-  ) {
-    return;
-  }
-
+  if (!activeDb || typeof firestoreMod.collection !== 'function' || typeof firestoreMod.onSnapshot !== 'function') return false;
+  _code = normalized;
+  _db = activeDb;
+  _getState = getState;
   _active = true;
-  for (const sub of NON_CURRENCY_SUBCOLLECTIONS) {
-    const ref = firestoreMod.collection(activeDb, 'households', normalized, sub);
-    _unsubs.push(
-      firestoreMod.onSnapshot(ref, (snap) => {
-        _data[sub].clear();
-        snap.forEach((docSnap) => {
-          _data[sub].set(docSnap.id, { id: docSnap.id, ...docSnap.data() });
-        });
-        _notify(sub);
-      }, (err) => {
-        console.warn(`[domainSyncService] ${sub} listener error:`, err?.code || err?.message);
-      })
-    );
-  }
+  for (const sub of DOMAIN_SUBCOLLECTIONS) _unsubs.push(_attach(sub));
+  return true;
 }
 
 export function stop() {
@@ -140,49 +117,78 @@ export function stop() {
     try { unsub(); } catch { /* ignore */ }
   }
   _unsubs = [];
+  if (_retryTimer) { clearTimeout(_retryTimer); _retryTimer = null; }
   _code = null;
+  _db = null;
+  _getState = null;
   _active = false;
-  for (const sub of NON_CURRENCY_SUBCOLLECTIONS) {
-    _data[sub].clear();
+  for (const sub of DOMAIN_SUBCOLLECTIONS) {
+    _seen[sub] = false;
+    _synced[sub] = new Map();
+    _syncedSort[sub] = new Map();
   }
 }
 
-export async function upsertDomainDoc(subcollection, docId, payload, { code = _code, firestoreOverride = null } = {}) {
-  if (!NON_CURRENCY_SUBCOLLECTIONS.includes(subcollection)) {
-    throw new Error(`Invalid subcollection: ${subcollection}`);
-  }
-  const normalized = String(code || '').trim().toUpperCase();
-  if (!normalized || !docId) return false;
-  const activeDb = firestoreOverride || (isFirebaseAvailable ? db : null);
-  if (!activeDb || typeof firestoreMod.doc !== 'function' || typeof firestoreMod.setDoc !== 'function') return false;
-
-  const ref = firestoreMod.doc(activeDb, 'households', normalized, subcollection, String(docId));
-  await firestoreMod.setDoc(ref, { ...payload, id: String(docId), updatedAt: new Date().toISOString() }, { merge: true });
-  return true;
-}
-
-export async function deleteDomainDoc(subcollection, docId, { code = _code, firestoreOverride = null } = {}) {
-  if (!NON_CURRENCY_SUBCOLLECTIONS.includes(subcollection)) {
-    throw new Error(`Invalid subcollection: ${subcollection}`);
-  }
-  const normalized = String(code || '').trim().toUpperCase();
-  if (!normalized || !docId) return false;
-  const activeDb = firestoreOverride || (isFirebaseAvailable ? db : null);
-  if (!activeDb || typeof firestoreMod.doc !== 'function' || typeof firestoreMod.deleteDoc !== 'function') return false;
-
-  const ref = firestoreMod.doc(activeDb, 'households', normalized, subcollection, String(docId));
-  await firestoreMod.deleteDoc(ref);
-  return true;
+/**
+ * Write this device's changes to the subcollections: changed, moved and new items, and
+ * items deleted on this device, in batches (Firestore allows 500 writes per batch). A list
+ * is only written after its first snapshot, so a device never deletes or overwrites what it
+ * hasn't seen. Pushes run one at a time, in order.
+ *
+ * @returns {Promise<{ written: number, deleted: number }>}
+ */
+export function pushDomains(state) {
+  const run = async () => {
+    if (!_active || !_db || !_code) return { written: 0, deleted: 0 };
+    if (typeof firestoreMod.writeBatch !== 'function' || typeof firestoreMod.doc !== 'function') return { written: 0, deleted: 0 };
+    const code = _code;
+    const dbRef = _db;
+    let written = 0;
+    let deleted = 0;
+    const ops = [];
+    const after = [];
+    const stamp = new Date().toISOString();
+    for (const sub of DOMAIN_SUBCOLLECTIONS) {
+      if (!_seen[sub]) continue;
+      const plan = planDomainWrites(sub, state?.[DOMAIN_STATE_KEYS[sub]], { synced: _synced[sub], syncedSort: _syncedSort[sub] });
+      for (const u of plan.upserts) {
+        ops.push((batch) => batch.set(firestoreMod.doc(dbRef, 'households', code, sub, u.id), { ...u.data, id: u.id, [STAMP_FIELD]: stamp }));
+        after.push(() => { _synced[sub].set(u.id, u.key); if (ORDERED_DOMAINS.has(sub)) _syncedSort[sub].set(u.id, u.sort); });
+        written++;
+      }
+      for (const id of plan.deletes) {
+        ops.push((batch) => batch.delete(firestoreMod.doc(dbRef, 'households', code, sub, id)));
+        after.push(() => { _synced[sub].delete(id); _syncedSort[sub].delete(id); });
+        deleted++;
+      }
+    }
+    for (let i = 0; i < ops.length; i += 450) {
+      const batch = firestoreMod.writeBatch(dbRef);
+      ops.slice(i, i + 450).forEach((op) => op(batch));
+      await batch.commit();
+    }
+    if (_code === code) after.forEach((fn) => fn());
+    return { written, deleted };
+  };
+  const next = _writing.then(run, run);
+  _writing = next.catch(() => {});
+  return next;
 }
 
 export const domainSyncService = {
+  DOMAIN_SYNC_MODE_FIELD,
+  DOMAIN_SYNC_MODE_SPLIT,
+  DOMAIN_STATE_KEYS,
+  DOMAIN_SUBCOLLECTIONS,
+  DOMAIN_STATE_KEY_SET,
   NON_CURRENCY_SUBCOLLECTIONS,
-  SUBCOLLECTION_STATE_KEYS,
+  isSplitHousehold,
   isDomainSyncActive,
   subscribe,
-  getDomainState,
   start,
   stop,
-  upsertDomainDoc,
-  deleteDomainDoc
+  pushDomains,
+  contentKey,
+  planDomainWrites,
+  mergeRemoteDomain
 };
