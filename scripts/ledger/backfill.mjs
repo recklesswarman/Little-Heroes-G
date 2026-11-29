@@ -31,6 +31,7 @@ import {
 } from '../../shared/ledger/ids.js';
 import { heroLevelFromCum, heroCumFrom, petCumFrom } from '../../shared/ledger/curves.js';
 import { plan } from '../../shared/ledger/core.js';
+import { TRANSACTION_TYPES } from '../../shared/ledger/currencies.js';
 
 const requireFromLedger = createRequire(new URL('../../functions-ledger/package.json', import.meta.url));
 const { FieldValue, Timestamp } = requireFromLedger('firebase-admin/firestore');
@@ -286,7 +287,7 @@ export async function backfillHousehold(db, rawCode, { mode = 'dry-run', nowMs =
       }
       const batch = db.batch();
       batch.set(walletRef, planned.walletAfter);
-      batch.set(txnRef, { ...planned.txnDoc, type: 'BACKFILL' });
+      batch.set(txnRef, { ...planned.txnDoc, type: TRANSACTION_TYPES.BACKFILL });
       await batch.commit();
       walletNow = planned.walletAfter;
     }
@@ -422,7 +423,7 @@ export async function backfillHousehold(db, rawCode, { mode = 'dry-run', nowMs =
       const batch = db.batch();
       batch.set(hRef.collection('ledger_transactions').doc(earnTxnId), {
         txnId: earnTxnId,
-        type: 'BACKFILL_LEGACY_AWARD',
+        type: TRANSACTION_TYPES.BACKFILL_LEGACY_AWARD,
         heroId,
         ...(petId ? { petId } : {}),
         delta: { GOLD_POINTS: 0, HABIT_TOKENS: 0, HERO_XP: 0, PET_XP: 0, PET_SPARKS: 0 },

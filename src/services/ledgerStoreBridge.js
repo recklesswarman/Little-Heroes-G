@@ -12,7 +12,7 @@
  *   IDs and non-persisted optimistic overlays.
  */
 
-import { walletService, isLegacyLedger } from './walletService.js';
+import { walletService, isLegacyLedger, getLedgerMode } from './walletService.js';
 import { ledgerClient } from './ledgerClient.js';
 import { CURRENCIES } from '../../shared/ledger/currencies.js';
 import { activityTxnId } from '../../shared/ledger/ids.js';
@@ -40,7 +40,8 @@ function _activePetId(store, explicitPetId = null) {
 }
 
 function _tz(store) {
-  return store.state?.parentSettings?.timeZone || 'America/Los_Angeles';
+  // Same default as the ledger server (readTimeZone in functions-ledger/src/handler.ts).
+  return store.state?.parentSettings?.timeZone || 'America/New_York';
 }
 
 function _today(store) {
@@ -58,12 +59,36 @@ function _isRewardRequest(req) {
   return req.kind === 'reward' || req.type === 'reward_redemption' || Boolean(req.holdId);
 }
 
+function _showLedgerMessage(store, title, message) {
+  try {
+    if (typeof store?.showReward === 'function') store.showReward(title, message, 0, 0, null, 'info');
+  } catch { /* the message is best effort */ }
+}
+
+// Server refusals a kid or parent can act on; anything else gets a generic line.
+function _friendlyLedgerError(err) {
+  const code = String(err?.code || '').replace(/^functions\//, '');
+  const msg = String(err?.message || '');
+  if (code === 'failed-precondition' || code === 'resource-exhausted' || code === 'permission-denied') {
+    return msg || 'That can\'t be done right now.';
+  }
+  if (code === 'unauthenticated') return 'Please reconnect this device to your family, then try again.';
+  return 'Something went wrong saving that. Please try again.';
+}
+
 function _wrap(store, methodName, authoritativeHandler) {
   const original = store[methodName];
   if (typeof original !== 'function') return;
   store[methodName] = function (...args) {
     if (isLegacyLedger()) {
       return original.apply(this, args);
+    }
+    // While the household is frozen for the move to the ledger, nothing that
+    // moves balances may run: the legacy copy is already snapshotted and the
+    // wallets don't exist yet.
+    if (getLedgerMode() === 'migrating') {
+      _showLedgerMessage(this, 'One moment! ⏳', 'Your family\'s rewards are being updated. Try again in a few minutes.');
+      return Promise.resolve({ success: false, error: 'ledger_migrating' });
     }
     return authoritativeHandler.call(this, original, ...args);
   };
@@ -75,6 +100,17 @@ function _wrap(store, methodName, authoritativeHandler) {
 export function attachLedgerBridge(store) {
   if (!store || store.__ledgerBridgeAttached) return store;
   store.__ledgerBridgeAttached = true;
+
+  // One place that tells the kid or parent when the server says no, or when a
+  // change made offline couldn't be saved within 24 hours.
+  ledgerClient.onRunError(({ action, err }) => {
+    if (isLegacyLedger()) return;
+    console.warn('[ledgerBridge] ledger call refused:', action, err?.code || err?.message);
+    _showLedgerMessage(store, 'Hmm, that didn\'t work 🤔', _friendlyLedgerError(err));
+  });
+  ledgerClient.onOutboxExpired((entry) => {
+    _showLedgerMessage(store, 'Couldn\'t save a change', `A change from this device (${entry?.action || 'update'}) couldn't reach the server for 24 hours and was dropped.`);
+  });
 
   // Keep UI and store state in sync whenever authoritative walletService listeners update
   let _notifyingFromWallet = false;

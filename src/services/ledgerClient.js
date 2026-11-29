@@ -22,6 +22,7 @@ let _activeHouseholdCode = null;
 let _callableOverride = null;
 let _flushing = false;
 let _outboxExpiredHandler = null;
+let _runErrorHandler = null;
 let _initializedListeners = false;
 
 const NETWORK_ERROR_CODES = new Set([
@@ -29,8 +30,7 @@ const NETWORK_ERROR_CODES = new Set([
   'functions/unavailable',
   'deadline-exceeded',
   'functions/deadline-exceeded',
-  'internal',
-  'functions/internal',
+  // 'internal' is a server bug, not a network problem: show it, don't queue it.
   'network-request-failed'
 ]);
 
@@ -44,6 +44,16 @@ export function getActiveHouseholdCode() {
 
 export function setCallableForTest(fn) {
   _callableOverride = fn;
+}
+
+/** Called with { action, err } whenever the server refuses a call (not for queued network errors). */
+export function onRunError(fn) {
+  _runErrorHandler = typeof fn === 'function' ? fn : null;
+}
+
+function _reportRunError(action, err) {
+  if (typeof _runErrorHandler !== 'function') return;
+  try { _runErrorHandler({ action, err }); } catch { /* ignore */ }
 }
 
 export function onOutboxExpired(fn) {
@@ -158,6 +168,7 @@ export async function run(action, args = {}, opts = {}) {
     if (opts.optimistic && opts.optimistic.heroId) {
       walletService.clearOptimistic(opts.optimistic.heroId, opts.optimistic.txnId || idemId);
     }
+    if (!opts.silent) _reportRunError(action, err);
     throw err;
   }
 }
@@ -202,6 +213,7 @@ export async function flushOutbox(nowMs = Date.now()) {
         }
         // Deterministic server rejection (e.g., already processed / invalid) — drop entry
         console.warn('[ledgerClient] dropping rejected outbox entry:', entry.action, err?.code || err?.message);
+        _reportRunError(entry.action, err);
       }
     }
     _writeOutbox(remaining);
@@ -294,6 +306,7 @@ export const ledgerClient = {
   getActiveHouseholdCode,
   setCallableForTest,
   onOutboxExpired,
+  onRunError,
   readOutbox,
   run,
   flushOutbox,

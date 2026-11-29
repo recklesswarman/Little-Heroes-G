@@ -79,7 +79,8 @@ async function readCurves(tx: Transaction, hRef: FirebaseFirestore.DocumentRefer
 
 async function readTimeZone(tx: Transaction, hRef: FirebaseFirestore.DocumentReference): Promise<string> {
   const snap = await tx.get(hRef.collection("ledger_config").doc("household"));
-  return String(snap.data()?.timeZone || "UTC");
+  // Same default as the app (src/services/ledgerStoreBridge.js _tz) and the plan.
+  return String(snap.data()?.timeZone || "America/New_York");
 }
 
 async function countOwnedPetsAndSlots(
@@ -122,7 +123,8 @@ export async function reconcileWalletIncremental(
   const ck = ckSnap.data()?.wallets?.[heroId] || {
     version: 0,
     balances: { GOLD_POINTS: 0, HABIT_TOKENS: 0, HERO_XP: 0 },
-    held: { GOLD_POINTS: 0 }
+    held: { GOLD_POINTS: 0 },
+    pets: {}
   };
 
   const txnsSnap = await hRef
@@ -138,6 +140,14 @@ export async function reconcileWalletIncremental(
     HERO_XP: Number(ck.balances?.HERO_XP) || 0
   };
   let runningHeld = Number(ck.held?.GOLD_POINTS) || 0;
+  // Per-pet Sparks and Pet XP. Opening and backfill txns carry every pet in
+  // metadata.pets; every other pet change names its pet in petId.
+  const runningPets: Record<string, { PET_SPARKS: number; PET_XP: number }> = {};
+  for (const [pid, v] of Object.entries((ck.pets || {}) as Record<string, { PET_SPARKS?: number; PET_XP?: number }>)) {
+    runningPets[pid] = { PET_SPARKS: Number(v?.PET_SPARKS) || 0, PET_XP: Number(v?.PET_XP) || 0 };
+  }
+  let unattributedPetDelta = false;
+  const petEntry = (pid: string) => (runningPets[pid] ||= { PET_SPARKS: 0, PET_XP: 0 });
   let expectedPrevVersion = Number(ck.version) || 0;
   let versionGap = false;
 
@@ -151,6 +161,24 @@ export async function reconcileWalletIncremental(
     running.HABIT_TOKENS += Number(t.delta?.HABIT_TOKENS) || 0;
     running.HERO_XP += Number(t.delta?.HERO_XP) || 0;
     runningHeld += Number(t.heldDelta?.GOLD_POINTS) || 0;
+    const metaPets = t.metadata?.pets;
+    if (metaPets && typeof metaPets === "object") {
+      for (const [pid, v] of Object.entries(metaPets as Record<string, { PET_SPARKS?: number; PET_XP?: number }>)) {
+        petEntry(pid).PET_SPARKS += Number(v?.PET_SPARKS) || 0;
+        petEntry(pid).PET_XP += Number(v?.PET_XP) || 0;
+      }
+    } else {
+      const ds = Number(t.delta?.PET_SPARKS) || 0;
+      const dx = Number(t.delta?.PET_XP) || 0;
+      if (ds !== 0 || dx !== 0) {
+        if (t.petId === undefined || t.petId === null) {
+          unattributedPetDelta = true;
+        } else {
+          petEntry(String(t.petId)).PET_SPARKS += ds;
+          petEntry(String(t.petId)).PET_XP += dx;
+        }
+      }
+    }
   });
 
   const drift: Record<string, number> = {};
@@ -166,6 +194,14 @@ export async function reconcileWalletIncremental(
   if (runningHeld !== (wallet.held?.GOLD_POINTS ?? 0)) {
     drift.HELD_GOLD_POINTS = (wallet.held?.GOLD_POINTS ?? 0) - runningHeld;
   }
+  const walletPets = (wallet.pets || {}) as Record<string, { PET_SPARKS?: number; PET_XP?: number }>;
+  for (const pid of new Set([...Object.keys(walletPets), ...Object.keys(runningPets)])) {
+    const w = walletPets[pid] || {};
+    const r = runningPets[pid] || { PET_SPARKS: 0, PET_XP: 0 };
+    if ((Number(w.PET_SPARKS) || 0) !== r.PET_SPARKS) drift[`PET_SPARKS:${pid}`] = (Number(w.PET_SPARKS) || 0) - r.PET_SPARKS;
+    if ((Number(w.PET_XP) || 0) !== r.PET_XP) drift[`PET_XP:${pid}`] = (Number(w.PET_XP) || 0) - r.PET_XP;
+  }
+  if (unattributedPetDelta) drift.PET_UNATTRIBUTED = 1;
   if (versionGap || expectedPrevVersion !== (wallet.version ?? 0)) {
     drift.VERSION = (wallet.version ?? 0) - expectedPrevVersion;
   }
@@ -178,7 +214,8 @@ export async function reconcileWalletIncremental(
           [heroId]: {
             version: expectedPrevVersion,
             balances: running,
-            held: { GOLD_POINTS: runningHeld }
+            held: { GOLD_POINTS: runningHeld },
+            pets: runningPets
           }
         }
       },
@@ -187,6 +224,11 @@ export async function reconcileWalletIncremental(
   }
   return { ok, drift, checkedCount: txnsSnap.size, newVersion: expectedPrevVersion };
 }
+
+const LEDGER_MONEY_ACTIONS = new Set([
+  "openWallet", "closeWallet", "recordActivity", "approveTaskPoints", "rejectTask", "requestReward",
+  "approveReward", "rejectReward", "purchase", "grantItem", "revokeItem", "consume", "spend", "adjust"
+]);
 
 export async function dispatchLedgerAction(
   db: Firestore,
@@ -298,6 +340,19 @@ export async function dispatchLedgerAction(
       }
       return { created: true, code };
     });
+  }
+
+  // Balances only move while the household is on the ledger. During a freeze
+  // ("migrating") or after a rollback ("legacy") the household doc is the source
+  // of truth, so a call here would be lost or paid twice.
+  if (LEDGER_MONEY_ACTIONS.has(action)) {
+    const mode = String((await hRef.get()).data()?.ledgerMode || "legacy");
+    if (mode !== "authoritative") {
+      throw new HttpsError(
+        "failed-precondition",
+        mode === "migrating" ? "The family ledger is updating. Try again in a few minutes." : "This household is not using the ledger."
+      );
+    }
   }
 
   // --- Parent-only catalog & reward_rules upserts ---
