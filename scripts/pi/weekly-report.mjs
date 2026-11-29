@@ -26,7 +26,7 @@ export async function runWeeklyReport({ env = process.env, dryRun = false, fetch
   const timeZone = env.REPORT_TIME_ZONE || DEFAULT_TIME_ZONE;
   const results = [];
   for (const code of codes) {
-    const state = await fetchHousehold(code, { fetchImpl });
+    const state = await fetchHousehold(code, { fetchImpl, env });
     const report = buildWeeklyReport(state, { now, timeZone });
     if (codes.length > 1 && state.householdName) report.title = `${report.title} - ${String(state.householdName).slice(0, 40)}`;
     if (dryRun) {

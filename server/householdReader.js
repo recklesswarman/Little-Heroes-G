@@ -1,9 +1,13 @@
-// Reads a household's synced document from Firestore over the public REST API, the same
-// read any family device makes with the household code (no service account needed).
-// Used by the Pi's weekly report, the fridge display and the calendar prep job.
+// Reads a household's synced document from Firestore for the Pi's weekly report, the fridge
+// display, the calendar prep job and the meal planner.
+//
+// With Google credentials (server/adminFirestore.js) it reads and writes with the Admin SDK,
+// which keeps working once `strictMemberReads` locks the household to members. Without them
+// it uses the public REST API, the same read any family device makes with the household code.
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
+import { getAdminDb } from './adminFirestore.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 
@@ -43,7 +47,11 @@ export function decodeFields(fields = {}) {
 
 /** The household document's fields in store shape (top-level fields win over stateSnapshot). */
 export function householdStateFromDoc(doc) {
-  const data = decodeFields(doc?.fields || {});
+  return householdStateFromData(decodeFields(doc?.fields || {}));
+}
+
+/** Same as householdStateFromDoc, for already-decoded document data (the Admin SDK's). */
+export function householdStateFromData(data = {}) {
   const snap = data.stateSnapshot && typeof data.stateSnapshot === 'object' ? data.stateSnapshot : {};
   const state = { ...snap };
   for (const [k, v] of Object.entries(data)) {
@@ -90,7 +98,23 @@ export function mergeWalletSummaryIntoState(state, summaryData) {
   };
 }
 
-export async function fetchHousehold(code, { config = readFirebaseConfig(), fetchImpl = globalThis.fetch } = {}) {
+/**
+ * The Admin Firestore to use for this call: the one passed in, none when the caller passed
+ * its own stand-in fetch (tests), else this process's (or null without credentials).
+ */
+async function pickAdminDb(opts) {
+  if (opts.adminDb !== undefined) return opts.adminDb;
+  if (opts.fetchImpl && opts.fetchImpl !== globalThis.fetch) return null;
+  return getAdminDb(opts.env || process.env);
+}
+
+export async function fetchHousehold(code, opts = {}) {
+  const adminDb = await pickAdminDb(opts);
+  if (adminDb) return fetchHouseholdWithAdmin(adminDb, code);
+  return fetchHouseholdRest(code, opts);
+}
+
+async function fetchHouseholdRest(code, { config = readFirebaseConfig(), fetchImpl = globalThis.fetch } = {}) {
   const clean = String(code).trim().toUpperCase();
   if (!/^[A-Z0-9_-]{4,32}$/.test(clean)) throw new Error(`Invalid household code "${code}"`);
   const base = `https://firestore.googleapis.com/v1/projects/${config.projectId}/databases/${encodeURIComponent(config.databaseId)}/documents/households/${clean}`;
@@ -155,7 +179,13 @@ function householdDocUrl(code, config) {
  * @param update     (currentValue, state) => newValue
  * @param extra      other top-level fields to set in the same write (e.g. lastWriterSessionId)
  */
-export async function updateHouseholdField(code, fieldPath, update, { extra = {}, config = readFirebaseConfig(), fetchImpl = globalThis.fetch, attempts = 4 } = {}) {
+export async function updateHouseholdField(code, fieldPath, update, opts = {}) {
+  const adminDb = await pickAdminDb(opts);
+  if (adminDb) return updateHouseholdFieldWithAdmin(adminDb, code, fieldPath, update, { extra: opts.extra || {} });
+  return updateHouseholdFieldRest(code, fieldPath, update, opts);
+}
+
+async function updateHouseholdFieldRest(code, fieldPath, update, { extra = {}, config = readFirebaseConfig(), fetchImpl = globalThis.fetch, attempts = 4 } = {}) {
   if (!/^[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)*$/.test(fieldPath)) throw new Error('Invalid field path');
   const base = householdDocUrl(code, config);
   const key = config.apiKey ? `key=${encodeURIComponent(config.apiKey)}` : '';
@@ -191,9 +221,25 @@ export async function updateHouseholdField(code, fieldPath, update, { extra = {}
   throw new Error('The household kept changing; try again');
 }
 
+/** Admin SDK values -> the plain JSON the REST reader returns (Timestamps become ISO strings). */
+export function plainFirestoreData(v) {
+  if (v === null || v === undefined) return v ?? null;
+  if (Array.isArray(v)) return v.map(plainFirestoreData);
+  if (typeof v === 'object') {
+    if (typeof v.toDate === 'function') return v.toDate().toISOString();
+    if (typeof v.latitude === 'number' && typeof v.longitude === 'number' && Object.keys(v).length <= 2) return { latitude: v.latitude, longitude: v.longitude };
+    if (typeof v.path === 'string' && typeof v.firestore === 'object') return v.path;
+    const out = {};
+    for (const [k, val] of Object.entries(v)) out[k] = plainFirestoreData(val);
+    return out;
+  }
+  return v;
+}
+
 /**
- * Phase 5: Admin SDK household reader for Pi/server services after strictMemberReads is enabled.
- * Reads households/{code}, public/walletSummary, and non-currency subcollections directly.
+ * Phase 5: Admin SDK household reader for Pi/server services. Returns the same shape as the
+ * REST reader: the household in store shape, with the wallet summary's balances when the
+ * household is on the ledger, and the split subcollections once they hold the data.
  */
 export async function fetchHouseholdWithAdmin(adminDb, code) {
   const clean = String(code || '').trim().toUpperCase();
@@ -202,34 +248,36 @@ export async function fetchHouseholdWithAdmin(adminDb, code) {
   const hSnap = await hRef.get();
   if (!hSnap.exists) throw new Error(`Household ${clean} not found`);
 
-  const data = hSnap.data() || {};
-  const snap = data.stateSnapshot && typeof data.stateSnapshot === 'object' ? data.stateSnapshot : {};
-  let state = { ...snap, ...data };
-  delete state.stateSnapshot;
+  let state = householdStateFromData(plainFirestoreData(hSnap.data() || {}));
 
-  // Overlay authoritative walletSummary if present
-  const sumSnap = await hRef.collection('public').doc('walletSummary').get();
-  if (sumSnap.exists) {
-    state = mergeWalletSummaryIntoState(state, sumSnap.data() || {});
+  // Balances come from public/walletSummary only once the ledger owns them. A household back
+  // in legacy mode can still have an old summary from an earlier cutover.
+  if (state.ledgerMode === 'authoritative') {
+    const sumSnap = await hRef.collection('public').doc('walletSummary').get();
+    if (sumSnap.exists) {
+      state = mergeWalletSummaryIntoState(state, plainFirestoreData(sumSnap.data() || {}));
+    }
   }
 
-  // Hydrate split Phase 5 non-currency subcollections if present
+  // Split Phase 5 non-currency subcollections, when they hold data
   const [tasksSnap, habitsSnap, storiesSnap, logsSnap] = await Promise.all([
     hRef.collection('tasks').get(),
     hRef.collection('habits').get(),
     hRef.collection('bedtime_stories').get(),
     hRef.collection('task_logs').get()
   ]);
-  if (!tasksSnap.empty) state.taskForest = tasksSnap.docs.map((d) => ({ id: d.id, ...d.data() }));
-  if (!habitsSnap.empty) state.habitIslands = habitsSnap.docs.map((d) => ({ id: d.id, ...d.data() }));
-  if (!storiesSnap.empty) state.bedtimeStoryLibrary = storiesSnap.docs.map((d) => ({ id: d.id, ...d.data() }));
-  if (!logsSnap.empty) state.taskCompletionLogs = logsSnap.docs.map((d) => ({ id: d.id, ...d.data() }));
+  const rows = (snap) => snap.docs.map((d) => ({ id: d.id, ...plainFirestoreData(d.data()) }));
+  if (!tasksSnap.empty) state.taskForest = rows(tasksSnap);
+  if (!habitsSnap.empty) state.habitIslands = rows(habitsSnap);
+  if (!storiesSnap.empty) state.bedtimeStoryLibrary = rows(storiesSnap);
+  if (!logsSnap.empty) state.taskCompletionLogs = rows(logsSnap);
 
   return state;
 }
 
 /**
- * Phase 5: Transactional Admin SDK field update (used by server/mealsService.js once locked).
+ * Phase 5: Transactional Admin SDK field update (the meal planner's write). `update` gets the
+ * field's current value and the household in store shape, like the REST version.
  */
 export async function updateHouseholdFieldWithAdmin(adminDb, code, fieldPath, update, { extra = {} } = {}) {
   if (!/^[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)*$/.test(fieldPath)) throw new Error('Invalid field path');
@@ -240,9 +288,9 @@ export async function updateHouseholdFieldWithAdmin(adminDb, code, fieldPath, up
   return adminDb.runTransaction(async (tx) => {
     const hSnap = await tx.get(hRef);
     if (!hSnap.exists) throw new Error(`Household ${clean} not found`);
-    const raw = hSnap.data() || {};
+    const raw = plainFirestoreData(hSnap.data() || {});
     const current = fieldPath.split('.').reduce((o, k) => (o && typeof o === 'object' ? o[k] : undefined), raw);
-    const next = await update(current, raw);
+    const next = await update(current, householdStateFromData(raw));
     tx.update(hRef, { [fieldPath]: next, ...extra });
     return next;
   });
