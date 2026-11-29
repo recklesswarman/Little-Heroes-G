@@ -12,6 +12,7 @@
  */
 
 import './setup_mock_env.js';
+import fs from 'node:fs';
 import assert from 'node:assert/strict';
 import { walletService } from '../src/services/walletService.js';
 import { ledgerClient, OUTBOX_STORAGE_KEY, OUTBOX_MAX_AGE_MS } from '../src/services/ledgerClient.js';
@@ -53,7 +54,7 @@ ledgerClient.setCallableForTest(async (payload) => {
 });
 
 const q1 = await ledgerClient.run('recordActivity', { heroId: 'hero_a', activityType: 'habit', activityId: 'act_1' }, { idemId: 'act_1' });
-const q2 = await ledgerClient.run('purchaseItem', { heroId: 'hero_a', kind: 'pet', itemId: 'pet_2', clientTxnId: 'buy_2' }, { idemId: 'buy_2' });
+const q2 = await ledgerClient.run('purchase', { heroId: 'hero_a', kind: 'pet', itemId: 'pet_2', clientUuid: 'buy_2' }, { idemId: 'buy_2' });
 assert.equal(q1.queued, true);
 assert.equal(q2.queued, true);
 assert.equal(ledgerClient.readOutbox().length, 2);
@@ -73,7 +74,7 @@ assert.equal(flushRes.flushed, 2);
 assert.equal(flushRes.remaining, 0);
 assert.equal(expiredEntries.length, 1);
 assert.equal(calls[0].args.activityId, 'act_1', 'FIFO order preserved');
-assert.equal(calls[1].args.clientTxnId, 'buy_2', 'FIFO order preserved');
+assert.equal(calls[1].args.clientUuid, 'buy_2', 'FIFO order preserved');
 console.log('  ✅ Persistent localStorage outbox FIFO retry & 24h expiry verified');
 
 // 3. Authoritative mode: Section 3.13 store mutations route through ledgerClient.run with zero local mutation
@@ -161,11 +162,17 @@ assert.equal(heroA.points, snapBefore.points, 'hero.points must not mutate local
 assert.equal(heroA.xp, snapBefore.xp, 'hero.xp must not mutate locally in authoritative mode');
 
 const calledActions = new Set(calls.map((c) => c.action));
+// Every action the bridge sends must exist on the server (functions-ledger/src/handler.ts).
+const serverSrc = fs.readFileSync(new URL('../functions-ledger/src/handler.ts', import.meta.url), 'utf8');
+const SERVER_ACTIONS = new Set([...serverSrc.matchAll(/action === "([a-zA-Z]+)"/g)].map((m) => m[1]));
+for (const a of calledActions) {
+  assert.ok(SERVER_ACTIONS.has(a), `Bridge sent "${a}", which the ledger server does not handle`);
+}
 for (const expected of [
-  'recordActivity', 'approveActivity', 'denyActivity',
-  'captureRewardHold', 'voidRewardHold', 'purchaseItem',
-  'authorizeRewardHold', 'grantItem', 'revokeItem',
-  'consumeItem', 'openWallet', 'closeWallet'
+  'recordActivity', 'approveTaskPoints', 'rejectTask',
+  'approveReward', 'rejectReward', 'purchase',
+  'requestReward', 'grantItem', 'revokeItem',
+  'consume', 'openWallet', 'closeWallet'
 ]) {
   assert.ok(calledActions.has(expected), `Expected ledger action "${expected}" to be invoked`);
 }
