@@ -29,7 +29,7 @@ async function householdFromEnv(env, fetchImpl) {
   const [code] = householdCodesFromEnv(env);
   if (!code) return null;
   try {
-    return await fetchHousehold(code, { fetchImpl });
+    return await fetchHousehold(code, { fetchImpl, env });
   } catch (err) {
     console.warn(`Could not read the household (${err.message}); naming no kids.`);
     return null;
