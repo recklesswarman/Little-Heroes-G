@@ -53,6 +53,25 @@ node scripts/ledger/rollback.mjs --code <HOUSEHOLD_CODE>
 
 Projects all post-cutover wallet balances, purchases, avatar changes, and pending approvals back onto `households/<CODE>` and sets `ledgerMode: 'legacy'`.
 
+## Restore From the Pre-Cutover Snapshot
+
+Use this instead of `rollback.mjs` when the ledger wallets themselves are wrong
+(for example a backfill that lost levels or pets). It puts the ledger-owned keys
+back exactly as `--freeze` captured them in `private/preCutoverSnapshot`,
+restores the parent PIN for the legacy lock, stamps the restored fields so
+stale tablets lose the merge, and sets `ledgerMode: 'legacy'`.
+
+```bash
+# Dry run: per-hero snapshot values vs current wallets, post-cutover ledger activity. No writes.
+node scripts/ledger/restore_from_snapshot.mjs --code <HOUSEHOLD_CODE> --report restore-report.json
+# Apply (backs up the current doc to private/preRestoreBackup_<time> first)
+node scripts/ledger/restore_from_snapshot.mjs --code <HOUSEHOLD_CODE> --apply
+```
+
+Non-ledger keys (tasks, settings, meals...) keep their current values, and the
+ledger subcollections are left in place for audit. Do not run
+`cleanup_snapshot.mjs` or `strip_legacy_fields.mjs` before this.
+
 ## Post-Cutover Cleanup
 
 Once production has run smoothly on `authoritative` mode:
