@@ -1,0 +1,166 @@
+/**
+ * scratch/verify_ledger_security.mjs
+ *
+ * Emulator checks for the ledger security fixes:
+ *  - grantItem: a kid's device can't get a paid item free by claiming another
+ *    kind or reason, and can't claim a second starter pet.
+ *  - Parent identity: being listed in parentUids from an anonymous tablet does not
+ *    skip the PIN lockout or let it change the PIN without the current one; a real
+ *    signed-in parent still can. The anonymous parent tablet keeps working with the PIN.
+ *  - Device revoke is by uid, so a revoked tablet can't rejoin with a new deviceId.
+ *  - Rules: parent lists can't be changed by an anonymous tablet, nor by anyone
+ *    from the client once the household is on the ledger.
+ *
+ * Run inside `firebase emulators:exec --only firestore`.
+ */
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import { initializeTestEnvironment, assertFails, assertSucceeds } from '@firebase/rules-unit-testing';
+import { doc, updateDoc } from 'firebase/firestore';
+
+const ledgerRequire = createRequire(new URL('../functions-ledger/package.json', import.meta.url));
+const { initializeApp } = ledgerRequire('firebase-admin/app');
+const { getFirestore } = ledgerRequire('firebase-admin/firestore');
+const { dispatchLedgerAction } = ledgerRequire('./lib/handler.js');
+
+const PROJECT_ID = 'little-heroes-quest-8842';
+const [HOST, PORT] = (process.env.FIRESTORE_EMULATOR_HOST || '127.0.0.1:8080').split(':');
+const CODE = 'SECURE01';
+const NOW = Date.parse('2026-11-29T15:00:00.000Z');
+
+// The family tablet created the household anonymously, so its uid is in parentUids.
+const TABLET = { uid: 'anon_tablet', email: null, emailVerified: false, signInProvider: 'anonymous' };
+const KID = { uid: 'anon_kid', email: null, emailVerified: false, signInProvider: 'anonymous' };
+const GOOGLE_PARENT = { uid: 'google_parent', email: 'parent@example.com', emailVerified: true, signInProvider: 'google.com' };
+
+async function rejects(promise, codeWanted, label) {
+  try {
+    await promise;
+  } catch (err) {
+    if (codeWanted) assert.equal(err.code, codeWanted, `${label}: wrong error (${err.message})`);
+    return err;
+  }
+  assert.fail(`${label}: expected an error`);
+}
+
+async function run() {
+  console.log(`🧪 Running ledger security suite against ${HOST}:${PORT}...`);
+  const testEnv = await initializeTestEnvironment({
+    projectId: PROJECT_ID,
+    firestore: { host: HOST, port: Number(PORT) || 8080, rules: readFileSync('firestore.rules', 'utf8') }
+  });
+  await testEnv.clearFirestore();
+  const db = getFirestore(initializeApp({ projectId: PROJECT_ID }, 'security-admin'));
+  const hRef = db.collection('households').doc(CODE);
+  const call = (auth, action, args = {}, nowMs = NOW) => dispatchLedgerAction(db, auth, { action, code: CODE, args }, { nowMs });
+
+  try {
+    await call(TABLET, 'createHousehold', {
+      name: 'Secure Family', timeZone: 'America/New_York',
+      firstHero: { id: 'hero_a', name: 'Hero A', coins: 500, points: 100, level: 1 }
+    });
+    await hRef.update({ parentEmails: ['parent@example.com'] });
+    const tabletJoin = await call(TABLET, 'joinHousehold', { deviceId: 'tablet_1', deviceLabel: 'Family Tablet' });
+    assert.equal(tabletJoin.role, 'device', 'an anonymous uid in parentUids joins as a device');
+    await call(KID, 'joinHousehold', { deviceId: 'kid_1', deviceLabel: 'Kid Tablet' });
+    const gJoin = await call(GOOGLE_PARENT, 'joinHousehold', { deviceId: 'phone_1', deviceLabel: 'Parent Phone' });
+    assert.equal(gJoin.role, 'device');
+    console.log('  ✅ anonymous creator is not treated as a signed-in parent');
+
+    // --- PIN: first-time setup from the anonymous tablet still works ---
+    await call(TABLET, 'setParentPin', { newPin: '2580' });
+    await call(TABLET, 'verifyParentPin', { pin: '2580' });
+    console.log('  ✅ family tablet can set the first PIN and unlock the Parent Portal with it');
+
+    // Changing an existing PIN needs the current one (a parent session) or a real parent account.
+    await rejects(call(KID, 'setParentPin', { newPin: '1111' }), 'permission-denied', 'kid changes PIN');
+    await call(TABLET, 'setParentPin', { newPin: '3690' });
+    await call(GOOGLE_PARENT, 'setParentPin', { newPin: '2580' });
+    console.log('  ✅ only an unlocked session or a signed-in parent can change the PIN');
+
+    // Lockout: 5 wrong guesses lock everyone on an anonymous device, including the creator tablet.
+    for (let i = 0; i < 5; i++) {
+      await rejects(call(KID, 'verifyParentPin', { pin: '0000' }, NOW + 1000 + i), null, 'wrong PIN');
+    }
+    await rejects(call(TABLET, 'verifyParentPin', { pin: '2580' }, NOW + 2000), 'resource-exhausted', 'tablet during lockout');
+    const g = await call(GOOGLE_PARENT, 'verifyParentPin', { pin: '2580' }, NOW + 2000);
+    assert.equal(g.unlocked, true, 'signed-in parent can get past the lockout');
+    const after = await call(TABLET, 'verifyParentPin', { pin: '2580' }, NOW + 16 * 60 * 1000);
+    assert.equal(after.unlocked, true, 'tablet works again after the 15-minute lockout');
+    console.log('  ✅ lockout bypass needs a real parent sign-in; tablet recovers after the lockout');
+
+    // --- grantItem ---
+    const T = NOW + 16 * 60 * 1000;
+    await call(TABLET, 'upsertCatalog', { kind: 'hq_furniture', itemId: 'gold_throne', title: 'Gold Throne', costCoins: 100 }, T);
+    await call(TABLET, 'upsertCatalog', { kind: 'pet_gear', itemId: 'royal_cape', title: 'Royal Cape', costSparks: 40 }, T);
+
+    await rejects(call(KID, 'grantItem', { heroId: 'hero_a', kind: 'badge', itemId: 'gold_throne', reason: 'battle_badge' }, T),
+      'failed-precondition', 'paid furniture claimed as a badge');
+    await rejects(call(KID, 'grantItem', { heroId: 'hero_a', kind: 'hq_furniture', itemId: 'sofa_free', reason: 'battle_badge' }, T),
+      'failed-precondition', 'battle badge reason granting furniture');
+    await rejects(call(KID, 'grantItem', { heroId: 'hero_a', kind: 'hq_furniture', itemId: 'gold_throne', reason: 'hq_milestone' }, T),
+      'failed-precondition', 'paid furniture as a milestone without grantReasons');
+    await rejects(call(KID, 'grantItem', { heroId: 'hero_a', kind: 'pet_gear', itemId: 'royal_cape', reason: 'expedition_drop' }, T),
+      'failed-precondition', 'paid gear as an expedition drop');
+    await rejects(call(KID, 'grantItem', { heroId: 'hero_a', kind: 'hq_furniture', itemId: 'gold_throne', reason: 'parent_gift' }, T),
+      'permission-denied', 'kid uses a parent-only reason');
+
+    const badge = await call(KID, 'grantItem', { heroId: 'hero_a', kind: 'badge', itemId: 'mint_knight_badge', reason: 'battle_badge', uniqueSuffix: 'b1' }, T);
+    assert.equal(badge.alreadyDone, false, 'a free badge is granted');
+    // A parent can mark a paid item as a milestone reward.
+    await call(TABLET, 'upsertCatalog', { kind: 'hq_furniture', itemId: 'gold_throne', title: 'Gold Throne', costCoins: 100, grantReasons: ['hq_milestone', 'bogus'] }, T);
+    const cat = (await hRef.collection('catalog').doc('hq_furniture:gold_throne').get()).data();
+    assert.deepEqual(cat.grantReasons, ['hq_milestone'], 'unknown grant reasons are dropped');
+    const ms = await call(KID, 'grantItem', { heroId: 'hero_a', kind: 'hq_furniture', itemId: 'gold_throne', reason: 'hq_milestone', uniqueSuffix: 'm1' }, T);
+    assert.equal(ms.alreadyDone, false, 'milestone furniture listed for hq_milestone is granted');
+    console.log('  ✅ kid devices cannot get paid items free through grantItem');
+
+    const starter = await call(KID, 'grantItem', { heroId: 'hero_a', kind: 'pet', itemId: '1', reason: 'starter_pet', uniqueSuffix: 's1' }, T);
+    assert.equal(starter.alreadyDone, false);
+    await rejects(call(KID, 'grantItem', { heroId: 'hero_a', kind: 'pet', itemId: '4', reason: 'starter_pet', uniqueSuffix: 's2', allowAdditionalStarterSlot: true }, T),
+      'failed-precondition', 'second starter pet');
+    console.log('  ✅ only one starter pet, whatever the device sends');
+
+    // --- Device revoke by uid ---
+    await rejects(call(TABLET, 'revokeDevice', { targetUid: TABLET.uid }, T), 'invalid-argument', 'revoke own device');
+    await call(TABLET, 'revokeDevice', { deviceId: 'kid_1' }, T);
+    const hAfter = (await hRef.get()).data();
+    assert.ok(hAfter.revokedUids.includes(KID.uid), 'revoking a device records its uid');
+    await rejects(call(KID, 'joinHousehold', { deviceId: 'kid_new_id', deviceLabel: 'Kid Tablet' }, T), 'permission-denied', 'rejoin with a new deviceId');
+    await rejects(call(KID, 'recordActivity', { heroId: 'hero_a', activityType: 'habit', activityId: 'brush_teeth' }, T), 'permission-denied', 'revoked device earns');
+    console.log('  ✅ a revoked tablet cannot rejoin by changing its deviceId');
+
+    // --- Passkeys only for the app's own sites ---
+    await rejects(call(TABLET, 'passkeyRegisterBegin', { rpId: 'evil.example', origin: 'https://evil.example' }, T), 'permission-denied', 'passkey on another site');
+    await rejects(call(TABLET, 'passkeyRegisterBegin', { rpId: 'little-heroes-quest-8842.web.app', origin: 'https://evil.example' }, T), 'permission-denied', 'origin not matching rpId');
+    const pk = await call(TABLET, 'passkeyRegisterBegin', { rpId: 'little-heroes-quest-8842.web.app', origin: 'https://little-heroes-quest-8842.web.app' }, T);
+    assert.ok(pk, 'passkey registration starts on the app site');
+    console.log('  ✅ passkeys only work on the app\'s own sites');
+
+    // --- Rules ---
+    const anonDb = testEnv.authenticatedContext(TABLET.uid, { firebase: { sign_in_provider: 'anonymous' } }).firestore();
+    const googleDb = testEnv.authenticatedContext(GOOGLE_PARENT.uid, {
+      email: 'parent@example.com', email_verified: true, firebase: { sign_in_provider: 'google.com' }
+    }).firestore();
+    await hRef.update({ ledgerMode: 'legacy' });
+    await assertFails(updateDoc(doc(anonDb, 'households', CODE), { parentEmails: ['someone@example.com'] }));
+    await assertFails(updateDoc(doc(anonDb, 'households', CODE), { parentUids: [TABLET.uid, 'anon_friend'] }));
+    await assertSucceeds(updateDoc(doc(anonDb, 'households', CODE), { mealPlan: { monday: 'tacos' } }));
+    await assertSucceeds(updateDoc(doc(googleDb, 'households', CODE), { parentEmails: ['parent@example.com', 'other@example.com'] }));
+    await hRef.update({ ledgerMode: 'authoritative' });
+    await assertFails(updateDoc(doc(googleDb, 'households', CODE), { parentEmails: ['parent@example.com'] }));
+    await assertFails(updateDoc(doc(googleDb, 'households', CODE), { revokedDeviceIds: [] }));
+    await assertFails(updateDoc(doc(anonDb, 'households', CODE), { petSparkMap: { hero_a: { 1: 999 } } }));
+    console.log('  ✅ rules: anonymous tablets cannot edit parent lists; nobody can from the client on the ledger');
+
+    console.log('🎉 Ledger security suite passed.');
+  } finally {
+    await testEnv.cleanup();
+  }
+}
+
+run().then(() => process.exit(0)).catch((err) => {
+  console.error('❌ Ledger security suite failed:', err);
+  process.exit(1);
+});

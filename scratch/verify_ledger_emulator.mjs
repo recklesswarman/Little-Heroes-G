@@ -45,7 +45,7 @@ async function run() {
   const adminDb = getFirestore(adminApp);
 
   const CODE = 'EMUTEST1';
-  const PARENT_AUTH = { uid: 'uid_parent', email: 'parent@example.com', emailVerified: true };
+  const PARENT_AUTH = { uid: 'uid_parent', email: 'parent@example.com', emailVerified: true, signInProvider: 'google.com' };
   const KID_AUTH = { uid: 'uid_kid', email: null, emailVerified: false };
   const OUTSIDER_AUTH = { uid: 'uid_outsider', email: null, emailVerified: false };
   const BASE_NOW = Date.parse('2026-11-25T15:00:00.000Z');

@@ -10,6 +10,17 @@ export interface AuthContext {
   uid: string;
   email?: string | null;
   emailVerified?: boolean;
+  // Firebase sign-in provider (token.firebase.sign_in_provider), e.g. "google.com"
+  // or "anonymous". Unknown is treated like anonymous.
+  signInProvider?: string | null;
+}
+
+// A shared family tablet signs in anonymously, so anything it can claim by
+// itself (being in parentUids, or a bare uid) proves nothing. Only a real
+// account sign-in counts as the parent's own identity.
+export function isRealAccount(auth: AuthContext): boolean {
+  const p = String(auth.signInProvider || "");
+  return p !== "" && p !== "anonymous" && p !== "custom";
 }
 
 export function normalizeCode(raw: unknown): string {
@@ -46,6 +57,7 @@ export async function isGoogleParent(
   const snap = await householdRef(db, code).get();
   if (!snap.exists) return false;
   const data = snap.data() || {};
+  if (!isRealAccount(auth)) return false;
   const parentUids: string[] = Array.isArray(data.parentUids) ? data.parentUids : [];
   if (parentUids.includes(auth.uid)) return true;
   if (auth.emailVerified && auth.email && Array.isArray(data.parentEmails)) {
@@ -116,12 +128,13 @@ export async function handleJoinHousehold(
   }
   const hData = hSnap.data() || {};
   const revoked: string[] = Array.isArray(hData.revokedDeviceIds) ? hData.revokedDeviceIds : [];
-  if (deviceId && revoked.includes(deviceId)) {
+  const revokedUids: string[] = Array.isArray(hData.revokedUids) ? hData.revokedUids : [];
+  if ((deviceId && revoked.includes(deviceId)) || revokedUids.includes(auth.uid)) {
     throw new HttpsError("permission-denied", "Device has been revoked");
   }
 
   const parentUids: string[] = Array.isArray(hData.parentUids) ? hData.parentUids : [];
-  const role = parentUids.includes(auth.uid) ? "parent" : "device";
+  const role = isRealAccount(auth) && parentUids.includes(auth.uid) ? "parent" : "device";
   const nowTs = Timestamp.now();
   const memRef = hRef.collection("members").doc(auth.uid);
   const existing = await memRef.get();
@@ -164,23 +177,32 @@ export async function handleRevokeDevice(
   const hRef = householdRef(db, code);
   const batch = db.batch();
 
-  if (targetUid) {
-    batch.delete(hRef.collection("members").doc(targetUid));
-    batch.delete(hRef.collection("parent_sessions").doc(targetUid));
-  } else if (targetDeviceId) {
+  if (targetUid && targetUid === auth.uid) {
+    throw new HttpsError("invalid-argument", "Cannot revoke the device you are using");
+  }
+  // The uid is what Firebase Auth vouches for; a deviceId is whatever the
+  // device said when it joined. Block by uid so a revoked tablet can't rejoin
+  // by sending a new deviceId.
+  const uidsToRevoke = new Set<string>();
+  if (targetUid) uidsToRevoke.add(targetUid);
+  if (targetDeviceId) {
     const membersSnap = await hRef.collection("members").where("deviceId", "==", targetDeviceId).get();
     membersSnap.forEach((docSnap) => {
-      batch.delete(docSnap.ref);
-      batch.delete(hRef.collection("parent_sessions").doc(docSnap.id));
+      if (docSnap.id !== auth.uid) uidsToRevoke.add(docSnap.id);
     });
   }
-
-  if (targetDeviceId) {
-    const hSnap = await hRef.get();
-    const prev: string[] = Array.isArray(hSnap.data()?.revokedDeviceIds) ? hSnap.data()?.revokedDeviceIds : [];
-    const next = Array.from(new Set([...prev, targetDeviceId]));
-    batch.update(hRef, { revokedDeviceIds: next });
+  for (const uid of uidsToRevoke) {
+    batch.delete(hRef.collection("members").doc(uid));
+    batch.delete(hRef.collection("parent_sessions").doc(uid));
   }
+
+  const hSnap = await hRef.get();
+  const prevDevices: string[] = Array.isArray(hSnap.data()?.revokedDeviceIds) ? hSnap.data()?.revokedDeviceIds : [];
+  const prevUids: string[] = Array.isArray(hSnap.data()?.revokedUids) ? hSnap.data()?.revokedUids : [];
+  batch.update(hRef, {
+    revokedDeviceIds: targetDeviceId ? Array.from(new Set([...prevDevices, targetDeviceId])).slice(-150) : prevDevices,
+    revokedUids: Array.from(new Set([...prevUids, ...uidsToRevoke])).slice(-150)
+  });
 
   await batch.commit();
   return { revoked: true };
@@ -262,15 +284,23 @@ export async function handleSetParentPin(
     throw new HttpsError("invalid-argument", "PIN must be 4 to 8 digits");
   }
 
+  const authRef = householdRef(db, code).collection("private").doc("parentAuth");
   const googleParent = await isGoogleParent(db, code, auth);
-  if (!googleParent) {
-    await requireParentSession(db, code, auth, nowMs);
-  } else {
+  if (googleParent) {
     await requireMember(db, code, auth);
+  } else {
+    // First-time setup on the family tablet: no PIN exists yet, so any member
+    // may set the first one (as in legacy mode). Changing an existing PIN needs
+    // the current one (a parent session) or a real parent account.
+    await requireMember(db, code, auth);
+    const existing = await authRef.get();
+    if (existing.exists && existing.data()?.pinHash) {
+      await requireParentSession(db, code, auth, nowMs);
+    }
   }
 
   const { hash, salt } = hashPin(newPin);
-  await householdRef(db, code).collection("private").doc("parentAuth").set({
+  await authRef.set({
     pinHash: hash,
     pinSalt: salt,
     algo: "scrypt",
