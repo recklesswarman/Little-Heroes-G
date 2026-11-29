@@ -72,7 +72,7 @@ async function run() {
         household: { name: 'Rehearsal Family', syncCode: CODE }
       },
       heroes: [
-        { id: 'hero_a', name: 'Leo', avatar: 'leo_v1', coins: 200, points: 50, xp: 120, sparks: 30, activePetId: '1', unlockedPetIds: ['1'] },
+        { id: 'hero_a', name: 'Leo', avatar: 'leo_v1', coins: 200, points: 50, level: 5, xp: 120, sparks: 30, activePetId: '1', unlockedPetIds: ['1', '3'], petLevelMap: { 1: 3, 3: 2 }, petXpMap: { 1: 40, 3: 10 }, petSparkMap: { 1: 30, 3: 7 }, habitatSlots: 2, consumables: { apple_pack: { servingsRemaining: 2 } } },
         { id: 'hero_b', name: 'Maya', avatar: 'maya_v1', coins: 80, points: 25, xp: 40, sparks: 10, activePetId: '2', unlockedPetIds: ['2'] }
       ],
       heroHQ: {
@@ -125,10 +125,38 @@ async function run() {
     assert.equal((await hRef.collection('private').doc('preCutoverSnapshot').get()).exists, true);
     console.log('  ✅ backfill --freeze sets ledgerMode="migrating" and saves preCutoverSnapshot');
 
+    await assert.rejects(backfillHousehold(adminDb, CODE, { mode: 'freeze' }), /already/, 'a second freeze never overwrites the snapshot');
+    await assert.rejects(backfillHousehold(adminDb, CODE, { mode: 'cutover' }), /Wait at least/, 'cutover waits for tablets to see the freeze');
+
     // 4. Cutover (and idempotent re-run)
-    const cutoverRes = await backfillHousehold(adminDb, CODE, { mode: 'cutover' });
+    const later = Date.now() + 61_000;
+    const cutoverRes = await backfillHousehold(adminDb, CODE, { mode: 'cutover', nowMs: later });
     assert.equal(cutoverRes.newLedgerMode, 'authoritative');
-    await backfillHousehold(adminDb, CODE, { mode: 'cutover' }); // Idempotency check
+    assert.deepEqual(cutoverRes.warnings, [], `cutover warnings: ${JSON.stringify(cutoverRes.warnings)}`);
+    const again = await backfillHousehold(adminDb, CODE, { mode: 'cutover', nowMs: later }); // Idempotency check
+    assert.equal(again.alreadyCutover, true);
+
+    // Levels, pets and items carry over in the server's shape.
+    const wA = (await hRef.collection('wallets').doc('hero_a').get()).data();
+    assert.equal(wA.heroLevel >= 5, true, `hero level kept (got ${wA.heroLevel})`);
+    assert.deepEqual(Object.keys(wA.pets).sort(), ['1', '3']);
+    assert.equal(wA.pets['1'].level, 3);
+    assert.equal(wA.pets['1'].PET_SPARKS, 30);
+    assert.equal(wA.pets['1'].PET_XP, 300 + 40, 'pet XP is cumulative (level 3 = 300) + xp into level');
+    assert.equal(wA.pets['3'].PET_SPARKS, 7);
+    const invA = (await hRef.collection('inventory').where('ownerId', '==', 'hero_a').get()).docs.map((d) => d.data());
+    const byKind = (k) => invA.filter((i) => i.kind === k);
+    assert.deepEqual(byKind('pet').map((i) => i.itemId).sort(), ['1', '3']);
+    assert.equal(byKind('habitat_slot')[0]?.qty, 1, 'one extra habitat slot');
+    assert.equal(byKind('treat')[0]?.servingsRemaining, 2);
+    assert.equal(byKind('hq_furniture')[0]?.itemId, 'galaxy_bed');
+    assert.ok(invA.every((i) => i.qty > 0 && !('quantity' in i)));
+    const taskReq = (await hRef.collection('approval_requests').doc('legacy_task_1').get()).data();
+    assert.equal(taskReq.kind, 'task_points');
+    assert.equal(taskReq.amount, 10);
+    const rewardReq = (await hRef.collection('approval_requests').doc('legacy_reward_1').get()).data();
+    assert.equal(rewardReq.kind, 'reward');
+    assert.equal((await hRef.collection('wallets').doc('hero_b').get()).data().held.GOLD_POINTS, 15, 'reward hold migrated');
 
     const hhAfterCutover = (await hRef.get()).data();
     assert.equal(hhAfterCutover.ledgerMode, 'authoritative');
@@ -149,7 +177,18 @@ async function run() {
       args: { pin: '5678' }
     });
     assert.equal(pinUnlock.unlocked, true);
-    console.log('  ✅ backfill --cutover (idempotent, PIN hashed & deleted, per-kid HQ filtered) verified');
+    // Migrated requests work with the server actions.
+    const tokensBefore = wA.balances.HABIT_TOKENS;
+    await dispatchLedgerAction(adminDb, PARENT_AUTH, { action: 'rejectTask', code: CODE, args: { requestId: 'legacy_task_1' } });
+    assert.equal((await hRef.collection('wallets').doc('hero_a').get()).data().balances.HABIT_TOKENS, tokensBefore - 15,
+      'rejecting a migrated task takes back the legacy award');
+    await dispatchLedgerAction(adminDb, PARENT_AUTH, { action: 'approveReward', code: CODE, args: { requestId: 'legacy_reward_1' } });
+    const wB = (await hRef.collection('wallets').doc('hero_b').get()).data();
+    assert.equal(wB.balances.GOLD_POINTS, 10);
+    assert.equal(wB.held.GOLD_POINTS, 0);
+    // Put hero_a's tokens back so the later balance checks keep their numbers.
+    await dispatchLedgerAction(adminDb, PARENT_AUTH, { action: 'adjust', code: CODE, args: { heroId: 'hero_a', currency: 'HABIT_TOKENS', amount: 15, memo: 'test', clientUuid: 'restore_tokens' } });
+    console.log('  ✅ backfill --cutover (idempotent, levels, pets, inventory, approvals, holds, PIN) verified');
 
     // 5. Post-cutover mutations: earn, purchase, avatar change, authoritative household push
     await dispatchLedgerAction(adminDb, PARENT_AUTH, {
@@ -217,6 +256,17 @@ async function run() {
     assert.equal(rbHeroA.avatar, 'leo_astronaut_v2', 'post-cutover avatar edit preserved on rollback');
     assert.equal(hhRolledBack.heroHQ.furnitureOwners.space_lamp, 'hero_a', 'post-cutover furniture purchase preserved on rollback');
     assert.ok(hhRolledBack.pendingApprovals.some((r) => r.taskId === 'drink_water'), 'post-cutover pending approval preserved on rollback');
+    const wAFinal = (await hRef.collection('wallets').doc('hero_a').get()).data();
+    assert.equal(rbHeroA.level, wAFinal.heroLevel, 'rollback keeps the hero level');
+    assert.ok(rbHeroA.xp < 1000, 'rollback writes XP into the level, not cumulative XP');
+    assert.equal(rbHeroA.petLevelMap['1'], 3, 'rollback keeps pet levels');
+    assert.equal(rbHeroA.petSparkMap['1'], wAFinal.pets['1'].PET_SPARKS, 'rollback keeps pet sparks, post-cutover earns included');
+    assert.equal(rbHeroA.petSparkMap['3'], 7);
+    assert.equal(rbHeroA.sparks, wAFinal.pets['1'].PET_SPARKS, 'active pet sparks shown on the hero');
+    assert.deepEqual([...rbHeroA.unlockedPetIds].sort(), ['1', '3']);
+    assert.equal(rbHeroA.habitatSlots, 2);
+    assert.equal(rbHeroA.fieldStamps.coins > 0, true, 'rollback stamps fields so stale tablets lose the merge');
+    assert.equal(hhRolledBack.parentSettings.pin, '5678', 'rollback restores the legacy PIN from the snapshot');
     console.log('  ✅ Rollback rehearsal preserved post-cutover balances, purchase, avatar & pending approval');
 
     // 9. Cleanup preCutoverSnapshot

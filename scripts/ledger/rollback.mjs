@@ -13,12 +13,115 @@
 
 import { createRequire } from 'node:module';
 import { pathToFileURL } from 'node:url';
-import { CURRENCIES } from '../../shared/ledger/currencies.js';
+import { heroLevelFromCum, petLevelFromCum } from '../../shared/ledger/curves.js';
+import { stampHero } from './restore_from_snapshot.mjs';
 
 const requireFromLedger = createRequire(new URL('../../functions-ledger/package.json', import.meta.url));
 const { Timestamp } = requireFromLedger('firebase-admin/firestore');
 
-export async function rollbackHousehold(db, rawCode) {
+function nonNeg(v) {
+  const n = Math.floor(Number(v));
+  return Number.isFinite(n) && n > 0 ? n : 0;
+}
+
+/**
+ * Pure: one hero in the legacy shape, from its wallet, profile and inventory docs.
+ * Legacy keeps XP as "into the current level", pets in per-hero maps, and owned
+ * pets, themes, habitat slots and treats on the hero itself.
+ */
+export function legacyHeroFromLedger(heroId, wallet, profile, heroInv, base = {}) {
+  const w = wallet || {};
+  const p = profile || {};
+  const balances = w.balances || {};
+  const hero = heroLevelFromCum(nonNeg(balances.HERO_XP));
+
+  const petSparkMap = { ...(base.petSparkMap || {}) };
+  const petLevelMap = { ...(base.petLevelMap || {}) };
+  const petXpMap = { ...(base.petXpMap || {}) };
+  for (const [pid, pet] of Object.entries(w.pets || {})) {
+    const cum = nonNeg(pet?.PET_XP);
+    const lv = petLevelFromCum(cum);
+    petSparkMap[pid] = nonNeg(pet?.PET_SPARKS);
+    petLevelMap[pid] = lv.level;
+    petXpMap[pid] = lv.xpIntoLevel;
+  }
+
+  const unlockedPetIds = new Set();
+  const unlockedThemes = new Set(Array.isArray(base.unlockedThemes) ? base.unlockedThemes : []);
+  const consumables = { ...(base.consumables && typeof base.consumables === 'object' ? base.consumables : {}) };
+  let extraSlots = 0;
+  let sawSlotDoc = false;
+  for (const item of heroInv) {
+    const qty = nonNeg(item.qty ?? item.quantity);
+    if (item.kind === 'pet' && qty > 0) unlockedPetIds.add(String(item.itemId));
+    else if (item.kind === 'theme' && qty > 0) unlockedThemes.add(item.itemId);
+    else if (item.kind === 'habitat_slot') { sawSlotDoc = true; extraSlots += qty; }
+    else if (item.kind === 'treat') {
+      const servings = nonNeg(item.servingsRemaining ?? qty);
+      if (servings > 0) consumables[item.itemId] = { ...(consumables[item.itemId] || {}), servingsRemaining: servings };
+      else delete consumables[item.itemId];
+    }
+  }
+
+  const activePetId = p.activePetId ?? base.activePetId ?? null;
+  const activeSparks = activePetId != null ? nonNeg(petSparkMap[String(activePetId)]) : nonNeg(base.sparks);
+
+  const merged = {
+    ...base,
+    ...p,
+    id: heroId,
+    name: p.name || base.name || heroId,
+    points: nonNeg(balances.GOLD_POINTS),
+    coins: nonNeg(balances.HABIT_TOKENS),
+    level: hero.level,
+    xp: hero.xpIntoLevel,
+    xpNext: hero.xpNext,
+    sparks: activeSparks,
+    evolutionSparks: activeSparks,
+    petSparkMap,
+    petLevelMap,
+    petXpMap,
+    unlockedPetIds: unlockedPetIds.size > 0 ? Array.from(unlockedPetIds) : (p.unlockedPetIds || base.unlockedPetIds || []),
+    unlockedThemes: Array.from(unlockedThemes),
+    consumables,
+    habitatSlots: sawSlotDoc ? 1 + extraSlots : (base.habitatSlots ?? p.habitatSlots ?? 1)
+  };
+  if (activePetId != null) merged.activePetId = activePetId;
+  return merged;
+}
+
+/** Pure: one pending approval_requests doc in the legacy pendingApprovals shape. */
+export function legacyApprovalFromLedger(id, r, earnTxn) {
+  if (r.kind === 'reward' || r.type === 'reward_redemption') {
+    return {
+      id,
+      kidId: r.heroId,
+      type: 'reward',
+      rewardId: r.rewardId || id,
+      title: r.title || 'Reward',
+      costPoints: nonNeg(r.amount ?? r.costPoints),
+      status: 'pending'
+    };
+  }
+  const award = earnTxn?.metadata?.legacyAward || null;
+  const delta = earnTxn?.delta || {};
+  const pick = (key) => nonNeg(award ? award[key] : delta[key]);
+  return {
+    id,
+    kidId: r.heroId,
+    type: 'task_point_approval',
+    taskId: r.taskId || r.lockKey || id,
+    taskTitle: r.title || r.taskId || id,
+    pendingPoints: nonNeg(r.amount ?? r.pendingPoints),
+    tokensAwarded: pick('HABIT_TOKENS'),
+    xpAwarded: pick('HERO_XP'),
+    sparksAwarded: pick('PET_SPARKS'),
+    petTrainingXpAwarded: pick('PET_XP'),
+    status: 'pending'
+  };
+}
+
+export async function rollbackHousehold(db, rawCode, { nowMs = Date.now() } = {}) {
   const code = String(rawCode || '').trim().toUpperCase();
   if (!/^[A-Z0-9_-]{4,32}$/.test(code)) {
     throw new Error(`Invalid household code: ${rawCode}`);
@@ -29,17 +132,28 @@ export async function rollbackHousehold(db, rawCode) {
   if (!hSnap.exists) {
     throw new Error(`Household ${code} not found`);
   }
+  const existingData = hSnap.data() || {};
 
-  const [walletsSnap, heroesSnap, approvalsSnap, inventorySnap] = await Promise.all([
+  const [walletsSnap, heroesSnap, approvalsSnap, inventorySnap, preSnap] = await Promise.all([
     hRef.collection('wallets').get(),
     hRef.collection('heroes').get(),
     hRef.collection('approval_requests').where('status', '==', 'pending').get(),
-    hRef.collection('inventory').get()
+    hRef.collection('inventory').get(),
+    hRef.collection('private').doc('preCutoverSnapshot').get()
   ]);
 
   const walletsById = new Map(walletsSnap.docs.map((d) => [d.id, d.data() || {}]));
   const profilesById = new Map(heroesSnap.docs.map((d) => [d.id, d.data() || {}]));
   const inventoryDocs = inventorySnap.docs.map((d) => ({ docId: d.id, ...(d.data() || {}) }));
+
+  // Legacy heroes as they were on this doc, so fields the ledger doesn't hold survive.
+  const legacyById = new Map();
+  for (const h of Array.isArray(existingData.heroes) ? existingData.heroes : []) {
+    if (h && h.id) legacyById.set(String(h.id), h);
+  }
+  for (const [id, h] of Object.entries(existingData.heroesMap || {})) {
+    if (h && !legacyById.has(String(id))) legacyById.set(String(id), { id, ...h });
+  }
 
   const heroIds = Array.from(new Set([...walletsById.keys(), ...profilesById.keys()]));
   const heroes = [];
@@ -48,74 +162,33 @@ export async function rollbackHousehold(db, rawCode) {
   const mergedUnlockedFurniture = new Set();
 
   for (const heroId of heroIds) {
-    const w = walletsById.get(heroId) || {};
-    const p = profilesById.get(heroId) || {};
-    const balances = w.balances || {};
-    const petSparks = w.petSparks || {};
-    const petXp = w.petXp || {};
-
-    const heroInv = inventoryDocs.filter(
-      (i) => (i.ownerId || i.heroId) === heroId && (Number(i.qty ?? i.quantity ?? 0)) > 0
-    );
-    const unlockedPetIds = [];
+    const heroInv = inventoryDocs.filter((i) => (i.ownerId || i.heroId) === heroId);
     for (const item of heroInv) {
-      if (item.kind === 'pet') unlockedPetIds.push(item.itemId);
-      if (item.kind === 'hq_furniture') {
+      if (item.kind === 'hq_furniture' && nonNeg(item.qty ?? item.quantity) > 0) {
         mergedUnlockedFurniture.add(item.itemId);
         mergedFurnitureOwners[item.itemId] = heroId;
       }
     }
-
-    const activePetId = p.activePetId != null ? String(p.activePetId) : null;
-    const activeSparks = activePetId ? (Number(petSparks[activePetId]) || 0) : 0;
-
-    const mergedHero = {
-      ...p,
-      id: heroId,
-      name: p.name || heroId,
-      points: Math.max(0, Number(balances[CURRENCIES.GOLD_POINTS]) || 0),
-      coins: Math.max(0, Number(balances[CURRENCIES.HABIT_TOKENS]) || 0),
-      tokens: Math.max(0, Number(balances[CURRENCIES.HABIT_TOKENS]) || 0),
-      xp: Math.max(0, Number(balances[CURRENCIES.HERO_XP]) || 0),
-      level: Math.max(1, Number(w.heroLevel ?? w.level) || 1),
-      sparks: activeSparks,
-      evolutionSparks: activeSparks,
-      petSparkMap: { ...petSparks },
-      petXpMap: { ...petXp },
-      unlockedPetIds: unlockedPetIds.length > 0 ? unlockedPetIds : (p.unlockedPetIds || [])
-    };
-    heroes.push(mergedHero);
-    heroesMap[heroId] = mergedHero;
+    const merged = stampHero(
+      legacyHeroFromLedger(heroId, walletsById.get(heroId), profilesById.get(heroId), heroInv, legacyById.get(heroId)),
+      nowMs
+    );
+    heroes.push(merged);
+    heroesMap[heroId] = merged;
   }
 
-  const pendingApprovals = approvalsSnap.docs.map((d) => {
-    const r = d.data() || {};
-    if (r.type === 'reward_redemption') {
-      return {
-        id: d.id,
-        kidId: r.heroId,
-        type: 'reward_redemption',
-        rewardId: r.rewardId || d.id,
-        title: r.title || 'Reward',
-        costPoints: Number(r.costPoints) || 0,
-        status: 'pending'
-      };
+  const approvals = approvalsSnap.docs.map((d) => ({ id: d.id, r: d.data() || {} }));
+  const earnRefs = approvals
+    .filter(({ r }) => r.kind === 'task_points' && r.earnTxnId)
+    .map(({ r }) => hRef.collection('ledger_transactions').doc(String(r.earnTxnId)));
+  const earnTxns = new Map();
+  if (earnRefs.length > 0) {
+    for (const snap of await db.getAll(...earnRefs)) {
+      if (snap.exists) earnTxns.set(snap.id, snap.data());
     }
-    return {
-      id: d.id,
-      kidId: r.heroId,
-      type: 'task_point_approval',
-      taskId: r.taskId || r.lockKey || d.id,
-      taskTitle: r.title || r.taskId || d.id,
-      pendingPoints: Number(r.pendingPoints) || 0,
-      tokensAwarded: Number(r.tokensAwarded ?? r.metadata?.legacyAward?.tokensAwarded ?? 0),
-      xpAwarded: Number(r.xpAwarded ?? r.metadata?.legacyAward?.xpAwarded ?? 0),
-      sparksAwarded: Number(r.sparksAwarded ?? r.metadata?.legacyAward?.sparksAwarded ?? 0),
-      status: 'pending'
-    };
-  });
+  }
+  const pendingApprovals = approvals.map(({ id, r }) => legacyApprovalFromLedger(id, r, earnTxns.get(String(r.earnTxnId || ''))));
 
-  const existingData = hSnap.data() || {};
   const existingHQ = existingData.heroHQ && typeof existingData.heroHQ === 'object' ? existingData.heroHQ : {};
   const updatedHQ = {
     ...existingHQ,
@@ -123,22 +196,50 @@ export async function rollbackHousehold(db, rawCode) {
     furnitureOwners: { ...(existingHQ.furnitureOwners || {}), ...mergedFurnitureOwners }
   };
 
-  await hRef.update({
+  const selectedId = existingData.selectedHero?.id;
+  const selectedHero = (selectedId && heroesMap[selectedId]) || heroes[0] || null;
+  const nowIso = new Date(nowMs).toISOString();
+  const patch = {
     ledgerMode: 'legacy',
     heroes,
     heroesMap,
-    selectedHero: heroes[0] || null,
+    selectedHero,
     pendingApprovals,
     heroHQ: updatedHQ,
-    updatedAt: Timestamp.now().toDate().toISOString()
-  });
+    updatedAt: nowIso
+  };
+
+  // The ledger keeps the PIN hashed; legacy tablets compare the plain PIN, which
+  // only the pre-cutover snapshot still has.
+  const snapData = preSnap.exists ? (preSnap.data()?.data || {}) : {};
+  const legacyPin = snapData.parentSettings?.pin ?? snapData.stateSnapshot?.parentSettings?.pin ?? null;
+  let pinRestored = false;
+  if (legacyPin != null && existingData.parentSettings?.pin == null) {
+    patch['parentSettings.pin'] = legacyPin;
+    patch['parentSettings.fieldStamps.pin'] = nowMs;
+    pinRestored = true;
+  }
+
+  // Tablets read stateSnapshot too; keep it in step so it doesn't bring back old balances.
+  if (existingData.stateSnapshot && typeof existingData.stateSnapshot === 'object') {
+    patch['stateSnapshot.heroes'] = heroes;
+    patch['stateSnapshot.heroesMap'] = heroesMap;
+    patch['stateSnapshot.selectedHero'] = selectedHero;
+    patch['stateSnapshot.pendingApprovals'] = pendingApprovals;
+    patch['stateSnapshot.heroHQ'] = updatedHQ;
+    if (pinRestored) patch['stateSnapshot.parentSettings.pin'] = legacyPin;
+  }
+
+  await hRef.update(patch);
 
   return {
     code,
     rolledBack: true,
     newLedgerMode: 'legacy',
     heroCount: heroes.length,
-    pendingApprovalsCount: pendingApprovals.length
+    pendingApprovalsCount: pendingApprovals.length,
+    pinRestored,
+    at: Timestamp.fromMillis(nowMs).toDate().toISOString()
   };
 }
 

@@ -78,7 +78,7 @@ function heroList(data) {
   return out;
 }
 
-function stampHero(hero, nowMs) {
+export function stampHero(hero, nowMs) {
   if (!hero || typeof hero !== 'object') return hero;
   const stamps = { ...(hero.fieldStamps || {}) };
   for (const f of HERO_STAMPED_FIELDS) {
