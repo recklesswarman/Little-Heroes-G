@@ -187,11 +187,27 @@ function planOpenWallet(inputs) {
     : heroCumFrom(Math.max(1, startLevel), startXpIntoLevel, curves);
   const { level } = heroLevelFromCum(cumXp, curves);
 
+  // Optional opening pet balances (backfill): { [petId]: { PET_XP (cumulative), PET_SPARKS } }
+  const pets = {};
+  let petXpTotal = 0;
+  let petSparksTotal = 0;
+  if (starting.pets && typeof starting.pets === "object") {
+    for (const [pid, p] of Object.entries(starting.pets)) {
+      const petXp = assertNonNegInt(p?.PET_XP ?? 0, `starting.pets.${pid}.PET_XP`);
+      const petSparks = assertNonNegInt(p?.PET_SPARKS ?? 0, `starting.pets.${pid}.PET_SPARKS`);
+      pets[String(pid)] = { PET_XP: petXp, PET_SPARKS: petSparks, level: petLevelFromCum(petXp).level };
+      petXpTotal += petXp;
+      petSparksTotal += petSparks;
+    }
+  }
+
   const txnId = inputs.txnId || openWalletTxnId(heroId);
   const delta = emptyDelta();
   delta.GOLD_POINTS = points;
   delta.HABIT_TOKENS = tokens;
   delta.HERO_XP = cumXp;
+  delta.PET_XP = petXpTotal;
+  delta.PET_SPARKS = petSparksTotal;
 
   const walletAfter = cloneWallet({
     heroId,
@@ -205,7 +221,7 @@ function planOpenWallet(inputs) {
     },
     held: { GOLD_POINTS: 0 },
     heroLevel: level,
-    pets: {},
+    pets,
     activityCounts: {},
     needsRedo: {}
   });
@@ -218,6 +234,7 @@ function planOpenWallet(inputs) {
     counterAccount: COUNTER_ACCOUNTS.OPENING_BALANCE,
     levelBefore: 1,
     levelAfter: level,
+    ...(Object.keys(pets).length ? { metadata: { pets } } : {}),
     actor,
     walletVersionBefore: 0,
     walletVersionAfter: 1,
