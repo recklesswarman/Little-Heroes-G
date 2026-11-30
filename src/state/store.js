@@ -726,6 +726,10 @@ class Store {
       const prev = baseline[h.id];
       if (!prev) return;
       HERO_STAMPED_FIELDS.forEach((f) => {
+        // A field this device had no value for (e.g. balances left out of a save made
+        // while the household was on the ledger) is being filled in, not changed:
+        // stamping it would make a default 0 beat the real value in the cloud.
+        if (prev[f] === undefined || prev[f] === null) return;
         if (String(h[f] ?? '') !== String(prev[f] ?? '')) {
           h.fieldStamps = { ...(h.fieldStamps || {}), [f]: now };
         }
@@ -1541,19 +1545,23 @@ class Store {
     const idx = this.state.heroes.findIndex((h) => h.id === heroId);
 
     const sHero = this.state.selectedHero;
+    // A balance missing from selectedHero (a save made in ledger mode leaves them out)
+    // falls back to the hero list's value instead of becoming 0.
+    const listHero = idx !== -1 ? this.state.heroes[idx] : {};
+    const bal = (f) => (sHero[f] !== undefined && sHero[f] !== null ? sHero[f] : listHero?.[f]);
     const updatedHero = {
-      ...(idx !== -1 ? this.state.heroes[idx] : {}),
+      ...listHero,
       id: heroId,
       name: sHero.name || 'Little Hero',
       role: sHero.title || sHero.role || 'Adventurer',
       title: sHero.title || sHero.role || 'Adventurer',
       avatar: sHero.avatar,
       level: sHero.level ?? 1,
-      xp: sHero.xp ?? 0,
+      xp: bal('xp') ?? 0,
       xpNext: sHero.xpNext || 100,
-      coins: Math.max(0, Number(sHero.coins) || 0),
-      points: Math.max(0, Number(sHero.points) || 0),
-      tokens: Math.max(0, Number(sHero.tokens ?? sHero.coins) || 0),
+      coins: Math.max(0, Number(bal('coins')) || 0),
+      points: Math.max(0, Number(bal('points')) || 0),
+      tokens: Math.max(0, Number(bal('tokens') ?? bal('coins')) || 0),
       activePetId: sHero.activePetId ? String(sHero.activePetId) : null,
       unlockedPetIds: (sHero.unlockedPetIds || []).map(String),
       hasChosenStarterPet: sHero.hasChosenStarterPet ?? ((sHero.unlockedPetIds || []).length > 0),
