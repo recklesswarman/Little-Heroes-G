@@ -1,0 +1,1091 @@
+[
+ {
+  "kind": "image-req",
+  "id": 1,
+  "prompt": "Character reference sheet for a children's bedtime storybook, soft 3D clay toy art style like a gentle animated film. On the left, a cheerful young child with straight black hair, round rosy cheeks and a big happy smile, wearing a soft green dragon-hood with small cream horns and a rounded scaly tail, a cozy green explorer jacket and little brown boots, standing and facing the viewer, full body, head to toe. On the right, their best friend, a cute small t-rex with sunny golden yellow skin and a soft cream belly, big kind eyes, standing and facing the viewer, full body. Both are fully visible, side by side, evenly lit, plain warm cream background, no scenery, no text, no letters. Calm cozy colours: blues, greens, warm yellows and creams, no pink or purple.",
+  "shortPrompt": "3D clay storybook character sheet, happy child with straight black hair in a green dragon-hood explorer outfit, beside a cute t-rex, full body, plain cream background",
+  "model": "@cf/black-forest-labs/flux-1-schnell",
+  "refs": 0,
+  "seed": 1317225464,
+  "t": 1795930481121
+ },
+ {
+  "kind": "story-req",
+  "actNumber": 1,
+  "hasBible": false,
+  "previous": [],
+  "body": {
+   "heroName": "Little Hero",
+   "heroId": "hero_1",
+   "petId": "1",
+   "petName": "Rex",
+   "petSpecies": "T-Rex",
+   "heroLook": "in a green dragon-hood explorer outfit",
+   "heroHair": "straight black hair",
+   "petSkin": "sunny golden yellow",
+   "ageBand": "5-6",
+   "tone": "calm",
+   "pronouns": "they",
+   "petPronouns": "they",
+   "avoidTopics": [],
+   "researchEnabled": true,
+   "parentIdeas": [],
+   "realmId": "space",
+   "moralId": "brave_dark",
+   "customWish": "",
+   "actNumber": 1,
+   "previousChoice": "",
+   "userChoices": [],
+   "recentTitles": [],
+   "recentArchetypes": [],
+   "storyBible": null,
+   "previousChapters": [],
+   "ledgerDigest": [],
+   "recurringCharacters": []
+  },
+  "t": 1795930481121
+ },
+ {
+  "kind": "image-res",
+  "id": 1,
+  "status": 200,
+  "model": "@cf/black-forest-labs/flux-1-schnell",
+  "usedReferences": 0,
+  "t": 1795930483162
+ },
+ {
+  "kind": "story-res",
+  "status": 200,
+  "actNumber": 1,
+  "source": "llm",
+  "issues": [],
+  "ledgerCheck": {
+   "attempts": 1,
+   "planned": true,
+   "typed": true,
+   "closestScore": 0,
+   "repeated": false
+  },
+  "title": "Chapter 1: A Glow in the Asteroid Meadow",
+  "text": "The Moonlit Asteroid Meadow drifted in deep blue stillness. Smooth stones floated like sleepy pillows upon the calm dark, bobbing near quiet resting stations. Little Hero walked across a silver pathway, feeling the steady surface beneath cozy pale yellow boots. Beside the little hero, Rex took huge, cushioned steps, moving with quiet care. The moss-green T-Rex swung a friendly tail and hummed a drowsy tune that sounded like warm tea in a cup. Little Hero held a brass starlight lantern close, letting its round panes catch tiny specks of glimmering dust. Farther out, a small silver shape dipped softly between two gray stones. It was Cinder, drifting slowly off course. The round little comet wobbled through the velvet air, shedding sleepy ribbons of golden dust, looking for a place to rest.",
+  "summary": "Little Hero and Rex spot sleepy Cinder wobbling off course near the quiet Asteroid Meadow.",
+  "bible": {
+   "title": "Lantern of the Night Sky",
+   "tone": "calm",
+   "characters": [
+    {
+     "id": "hero",
+     "name": "Little Hero",
+     "role": "hero",
+     "pronouns": "they",
+     "motivation": "to guide a tired comet back into its resting orbit",
+     "traits": [
+      "gentle",
+      "observant",
+      "patient"
+     ],
+     "visualSheet": "mint green spacesuit with cozy pale yellow boots"
+    },
+    {
+     "id": "rex",
+     "name": "Rex",
+     "role": "companion",
+     "pronouns": "they",
+     "motivation": "to share the gentle path and keep their friend company",
+     "traits": [
+      "steady",
+      "caring",
+      "soft-stepping"
+     ],
+     "visualSheet": "tall moss-green T-Rex with a wide warm smile"
+    },
+    {
+     "id": "cinder",
+     "name": "Cinder",
+     "role": "friend",
+     "pronouns": "it",
+     "motivation": "to find a soft place in space to dim down and sleep",
+     "traits": [
+      "sleepy",
+      "glimmering",
+      "drifting"
+     ],
+     "visualSheet": "small round silver comet leaving trails of golden dust"
+    }
+   ],
+   "plotDNA": {
+    "setting": "Cosmic Starlight Space, filled with moonlit comets and softly twinkling blue neb",
+    "conflict": "A wandering comet named Cinder is flying alone and cannot find the quiet resting",
+    "helper": "Rex, who gently takes turns leading the floating pathway thr",
+    "twist": "The dark cosmic shadows are not empty spaces to avoid, but soft blankets that re",
+    "resolution": "Taking turns at the front lets everyone rest, guiding Cinder into its cozy night",
+    "centralObject": "A brass starlight lantern that catches falling cosmic dust",
+    "arc": "Little Hero and Rex venture into peaceful darkness, discover comfort in the shad",
+    "problemType": "journey-or-way-home",
+    "twistType": "fear-was-friend"
+   },
+   "beats": [
+    {
+     "summary": "While watching floating moonlit stations, Little Hero and Rex notice tired little Cinder floating off course in the bright sky.",
+     "characters": [
+      "Little Hero",
+      "Rex",
+      "Cinder"
+     ]
+    },
+    {
+     "summary": "Little Hero leads the way across the starlight path, but Rex gently steps in front to guide when Little Hero needs a rest.",
+     "characters": [
+      "Little Hero",
+      "Rex",
+      "Cinder"
+     ]
+    },
+    {
+     "summary": "They drift into a deep cool shadow of a quiet moon, realizing the velvet dark allows Cinder's true glowing path to shine clearly.",
+     "characters": [
+      "Little Hero",
+      "Rex",
+      "Cinder"
+     ]
+    },
+    {
+     "summary": "Cinder nestles safely into its soft blue nebula cradle, while Little Hero and Rex settle into their quiet cabin for peaceful sleep.",
+     "characters": [
+      "Little Hero",
+      "Rex",
+      "Cinder"
+     ]
+    }
+   ],
+   "archetypeId": "bible:a-wandering-comet--the-dark-cosmic-sh"
+  },
+  "scenePlan": {
+   "version": 1,
+   "seed": 71275041,
+   "negativePrompt": "pink, purple, magenta, violet, neon pink, scary, dark, deformed, blurry, text, letters, words, watermark, logo",
+   "scenes": [
+    {
+     "id": "scene_a",
+     "focus": "The moss-green T-Rex swung a friendly tail and hummed a drowsy tune that sounded like warm tea in a cup",
+     "prompt": "a cheerful toddler in a green dragon-hood explorer outfit and a cute baby t-rex, The moss-green T-Rex swung a friendly tail and hummed a drowsy tune that sounded, Cosmic Starlight Space, filled, soft 3D clay claymation storybook render, amber and cyan glow",
+     "detailedPrompt": "A soft 3D clay claymation children's storybook illustration with rounded friendly shapes, fuzzy felt and clay textures, shallow depth of field and soft volumetric light, shown as a wide establishing shot at eye level, the characters small in the lower third and the place filling the frame. What is happening: The moss-green T-Rex swung a friendly tail and hummed a drowsy tune that sounded like warm tea in a cup. The hero is a cheerful toddler with straight black hair and a big happy smile, wearing a soft green dragon-hood with small cream horns and a rounded scaly tail, a cozy. Beside the hero is a cute tall moss-green T-Rex with a wide warm smile. It is dusk with the very first stars appearing. Lighting: warm golden afterglow low on the horizon under a cool teal sky. In the air: a few drifting fireflies. The mood is curious and welcoming, with bright wide-open eyes. Color palette: deep midnight teal, glowing starlight cyan, warm amber orange and fresh emerald green; every glow, spark and symbol is cyan, amber or green."
+    },
+    {
+     "id": "scene_b",
+     "focus": "the toddler held a brass starlight lantern close, letting its round panes catch tiny specks of glimmering dust",
+     "prompt": "a cheerful toddler in a green dragon-hood explorer outfit and a cute baby t-rex, the toddler held a brass starlight lantern close, letting its round panes catch tiny, Cosmic Starlight Space, filled, soft 3D clay claymation storybook render, amber and cyan glow",
+     "detailedPrompt": "A soft 3D clay claymation children's storybook illustration with rounded friendly shapes, fuzzy felt and clay textures, shallow depth of field and soft volumetric light, shown as a close medium shot at the characters' eye level, focused on their happy faces and what they hold. What is happening: the toddler held a brass starlight lantern close, letting its round panes catch tiny specks of glimmering dust. Farther out,. The hero is a cheerful toddler with straight black hair and a big happy smile, wearing a soft green dragon-hood with small cream horns and a rounded scaly tail, a cozy green explorer jacket and little brown boots. Beside the hero is a cute tall moss-green T-Rex with a wide warm smile. It is dusk with the very first stars appearing. Lighting: warm golden afterglow low on the horizon under a cool teal sky. In the air: a few drifting fireflies. The mood is curious and welcoming, with bright wide-open eyes. Color palette: deep midnight teal, glowing starlight cyan, warm amber orange and fresh emerald green; every glow, spark and symbol is cyan, amber or green."
+    }
+   ]
+  },
+  "safetyEvents": [],
+  "t": 1795930495865
+ },
+ {
+  "kind": "image-req",
+  "id": 2,
+  "prompt": "A soft 3D clay claymation children's storybook illustration with rounded friendly shapes, fuzzy felt and clay textures, shallow depth of field and soft volumetric light, shown as a close medium shot at the characters' eye level, focused on their happy faces and what they hold. What is happening: the toddler held a brass starlight lantern close, letting its round panes catch tiny specks of glimmering dust. Farther out,. The hero is a cheerful toddler with straight black hair and a big happy smile, wearing a soft green dragon-hood with small cream horns and a rounded scaly tail, a cozy green explorer jacket and little brown boots. Beside the hero is a cute tall moss-green T-Rex with a wide warm smile. It is dusk with the very first stars appearing. Lighting: warm golden afterglow low on the horizon under a cool teal sky. In the air: a few drifting fireflies. The mood is curious and welcoming, with bright wide-open eyes. Color palette: deep midnight teal, glowing starlight cyan, warm amber orange and fresh emerald green; every glow, spark and symbol is cyan, amber or green.",
+  "shortPrompt": "a cheerful toddler in a green dragon-hood explorer outfit and a cute baby t-rex, the toddler held a brass starlight lantern close, letting its round panes catch tiny, Cosmic Starlight Space, filled, soft 3D clay claymation storybook render, amber and cyan glow",
+  "model": "@cf/black-forest-labs/flux-1-schnell",
+  "refs": 1,
+  "seed": 71275041,
+  "t": 1795930495875
+ },
+ {
+  "kind": "image-req",
+  "id": 3,
+  "prompt": "A soft 3D clay claymation children's storybook illustration with rounded friendly shapes, fuzzy felt and clay textures, shallow depth of field and soft volumetric light, shown as a wide establishing shot at eye level, the characters small in the lower third and the place filling the frame. What is happening: The moss-green T-Rex swung a friendly tail and hummed a drowsy tune that sounded like warm tea in a cup. The hero is a cheerful toddler with straight black hair and a big happy smile, wearing a soft green dragon-hood with small cream horns and a rounded scaly tail, a cozy. Beside the hero is a cute tall moss-green T-Rex with a wide warm smile. It is dusk with the very first stars appearing. Lighting: warm golden afterglow low on the horizon under a cool teal sky. In the air: a few drifting fireflies. The mood is curious and welcoming, with bright wide-open eyes. Color palette: deep midnight teal, glowing starlight cyan, warm amber orange and fresh emerald green; every glow, spark and symbol is cyan, amber or green.",
+  "shortPrompt": "a cheerful toddler in a green dragon-hood explorer outfit and a cute baby t-rex, The moss-green T-Rex swung a friendly tail and hummed a drowsy tune that sounded, Cosmic Starlight Space, filled, soft 3D clay claymation storybook render, amber and cyan glow",
+  "model": "@cf/black-forest-labs/flux-1-schnell",
+  "refs": 1,
+  "seed": 71275041,
+  "t": 1795930495881
+ },
+ {
+  "kind": "image-res",
+  "id": 3,
+  "status": 200,
+  "model": "@cf/black-forest-labs/flux-2-klein-4b",
+  "usedReferences": 1,
+  "t": 1795930501437
+ },
+ {
+  "kind": "image-res",
+  "id": 2,
+  "status": 200,
+  "model": "@cf/black-forest-labs/flux-2-klein-4b",
+  "usedReferences": 1,
+  "t": 1795930502478
+ },
+ {
+  "kind": "story-req",
+  "actNumber": 2,
+  "hasBible": true,
+  "previous": [
+   "Little Hero and Rex spot sleepy Cinder wobbling off course near the quiet Asteroid Meadow."
+  ],
+  "body": {
+   "heroName": "Little Hero",
+   "heroId": "hero_1",
+   "petId": "1",
+   "petName": "Rex",
+   "petSpecies": "T-Rex",
+   "heroLook": "in a green dragon-hood explorer outfit",
+   "heroHair": "straight black hair",
+   "petSkin": "sunny golden yellow",
+   "ageBand": "5-6",
+   "tone": "calm",
+   "pronouns": "they",
+   "petPronouns": "they",
+   "avoidTopics": [],
+   "researchEnabled": true,
+   "parentIdeas": [],
+   "realmId": "space",
+   "moralId": "brave_dark",
+   "customWish": "",
+   "actNumber": 2,
+   "previousChoice": "",
+   "userChoices": [],
+   "recentTitles": [
+    "Little Hero's Adventure in Cosmic Starlight Space"
+   ],
+   "recentArchetypes": [],
+   "storyBible": {
+    "title": "Lantern of the Night Sky",
+    "tone": "calm",
+    "characters": [
+     {
+      "id": "hero",
+      "name": "Little Hero",
+      "role": "hero",
+      "pronouns": "they",
+      "motivation": "to guide a tired comet back into its resting orbit",
+      "traits": [
+       "gentle",
+       "observant",
+       "patient"
+      ],
+      "visualSheet": "mint green spacesuit with cozy pale yellow boots"
+     },
+     {
+      "id": "rex",
+      "name": "Rex",
+      "role": "companion",
+      "pronouns": "they",
+      "motivation": "to share the gentle path and keep their friend company",
+      "traits": [
+       "steady",
+       "caring",
+       "soft-stepping"
+      ],
+      "visualSheet": "tall moss-green T-Rex with a wide warm smile"
+     },
+     {
+      "id": "cinder",
+      "name": "Cinder",
+      "role": "friend",
+      "pronouns": "it",
+      "motivation": "to find a soft place in space to dim down and sleep",
+      "traits": [
+       "sleepy",
+       "glimmering",
+       "drifting"
+      ],
+      "visualSheet": "small round silver comet leaving trails of golden dust"
+     }
+    ],
+    "plotDNA": {
+     "setting": "Cosmic Starlight Space, filled with moonlit comets and softly twinkling blue neb",
+     "conflict": "A wandering comet named Cinder is flying alone and cannot find the quiet resting",
+     "helper": "Rex, who gently takes turns leading the floating pathway thr",
+     "twist": "The dark cosmic shadows are not empty spaces to avoid, but soft blankets that re",
+     "resolution": "Taking turns at the front lets everyone rest, guiding Cinder into its cozy night",
+     "centralObject": "A brass starlight lantern that catches falling cosmic dust",
+     "arc": "Little Hero and Rex venture into peaceful darkness, discover comfort in the shad",
+     "problemType": "journey-or-way-home",
+     "twistType": "fear-was-friend"
+    },
+    "beats": [
+     {
+      "summary": "While watching floating moonlit stations, Little Hero and Rex notice tired little Cinder floating off course in the bright sky.",
+      "characters": [
+       "Little Hero",
+       "Rex",
+       "Cinder"
+      ]
+     },
+     {
+      "summary": "Little Hero leads the way across the starlight path, but Rex gently steps in front to guide when Little Hero needs a rest.",
+      "characters": [
+       "Little Hero",
+       "Rex",
+       "Cinder"
+      ]
+     },
+     {
+      "summary": "They drift into a deep cool shadow of a quiet moon, realizing the velvet dark allows Cinder's true glowing path to shine clearly.",
+      "characters": [
+       "Little Hero",
+       "Rex",
+       "Cinder"
+      ]
+     },
+     {
+      "summary": "Cinder nestles safely into its soft blue nebula cradle, while Little Hero and Rex settle into their quiet cabin for peaceful sleep.",
+      "characters": [
+       "Little Hero",
+       "Rex",
+       "Cinder"
+      ]
+     }
+    ],
+    "archetypeId": "bible:a-wandering-comet--the-dark-cosmic-sh"
+   },
+   "previousChapters": [
+    "Little Hero and Rex spot sleepy Cinder wobbling off course near the quiet Asteroid Meadow."
+   ]
+  },
+  "t": 1795930544670
+ },
+ {
+  "kind": "image-req",
+  "id": 4,
+  "prompt": "A soft 3D clay claymation children's storybook illustration with rounded friendly shapes, fuzzy felt and clay textures, shallow depth of field and soft volumetric light, shown as an over-the-shoulder medium shot looking toward what they have just discovered. What is happening: the toddler let out a soft sigh, resting their fingers against the t-rex's green tail, glad to share the lovely, road. The hero is a cheerful toddler with straight black hair and a big happy smile, wearing a soft green dragon-hood with small cream horns and a rounded scaly tail, a cozy green explorer jacket and little brown boots. Beside the hero is a cute tall moss-green T-Rex with a wide warm smile. It is a calm starlit night. Lighting: bright silver-cyan starlight with a soft amber lantern glow on the characters. In the air: glowing fireflies and ribbons of soft aurora. The mood is full of wonder, with gentle excited smiles. Color palette: deep midnight teal, glowing starlight cyan, warm amber orange and fresh emerald green; every glow, spark and symbol is cyan, amber or green.",
+  "shortPrompt": "a cheerful toddler in a green dragon-hood explorer outfit and a cute baby t-rex, the toddler let out a soft sigh, resting their fingers against the t-rex's green, Cosmic Starlight Space, filled, soft 3D clay claymation storybook render, amber and cyan glow",
+  "model": "@cf/black-forest-labs/flux-1-schnell",
+  "refs": 2,
+  "seed": 71275041,
+  "t": 1795930551145
+ },
+ {
+  "kind": "image-req",
+  "id": 5,
+  "prompt": "A soft 3D clay claymation children's storybook illustration with rounded friendly shapes, fuzzy felt and clay textures, shallow depth of field and soft volumetric light, shown as a wide three-quarter view from slightly above, a winding path leading the eye into the scene. What is happening: The Floating Starlight Station glowed like a silver teacup resting in the deep dark. the toddler walked along the glowing. The hero is a cheerful toddler with straight black hair and a big happy smile, wearing a soft green dragon-hood with small cream horns and a rounded scaly tail, a cozy green explorer jacket and little brown boots. Beside the hero is a cute tall moss-green T-Rex with a wide warm smile. It is a calm starlit night. Lighting: bright silver-cyan starlight with a soft amber lantern glow on the characters. In the air: glowing fireflies and ribbons of soft aurora. The mood is full of wonder, with gentle excited smiles. Color palette: deep midnight teal, glowing starlight cyan, warm amber orange and fresh emerald green; every glow, spark and symbol is cyan, amber or green.",
+  "shortPrompt": "a cheerful toddler in a green dragon-hood explorer outfit and a cute baby t-rex, The Floating Starlight Station glowed like a silver teacup resting in the deep dark, Cosmic Starlight Space, filled, soft 3D clay claymation storybook render, amber and cyan glow",
+  "model": "@cf/black-forest-labs/flux-1-schnell",
+  "refs": 2,
+  "seed": 71275041,
+  "t": 1795930551149
+ },
+ {
+  "kind": "story-res",
+  "status": 200,
+  "actNumber": 2,
+  "source": "llm",
+  "issues": [],
+  "title": "Chapter 2: Stepping Softly Together",
+  "text": "The Floating Starlight Station glowed like a silver teacup resting in the deep dark. Little Hero walked along the glowing pearl pathway, cozy pale yellow boots humming faintly against the cool light. In one hand, they held the brass starlight lantern, catching little flakes of golden comet dust that floated through the dark. Cinder bobbed behind them, yawning silver shimmer into the quiet breeze. Soon, Little Hero felt their shoulders grow warm and heavy with sweet tiredness. Sensing this, Rex took a soft, slow step forward. The tall moss-green T-Rex dipped its gentle snout, nudging Little Hero with a steady shoulder so they could walk side by side. Rex padded to the front, guiding the way through the drifting blue nebulae with slow, safe footprints. Little Hero let out a soft sigh, resting their fingers against Rex's green tail, glad to share the lovely, quiet road.",
+  "summary": "Rex gently takes the lead along the starlight path so Little Hero can rest while guiding Cinder.",
+  "bible": {
+   "title": "Lantern of the Night Sky",
+   "tone": "calm",
+   "characters": [
+    {
+     "id": "hero",
+     "name": "Little Hero",
+     "role": "hero",
+     "pronouns": "they",
+     "motivation": "to guide a tired comet back into its resting orbit",
+     "traits": [
+      "gentle",
+      "observant",
+      "patient"
+     ],
+     "visualSheet": "mint green spacesuit with cozy pale yellow boots"
+    },
+    {
+     "id": "rex",
+     "name": "Rex",
+     "role": "companion",
+     "pronouns": "they",
+     "motivation": "to share the gentle path and keep their friend company",
+     "traits": [
+      "steady",
+      "caring",
+      "soft-stepping"
+     ],
+     "visualSheet": "tall moss-green T-Rex with a wide warm smile"
+    },
+    {
+     "id": "cinder",
+     "name": "Cinder",
+     "role": "friend",
+     "pronouns": "it",
+     "motivation": "to find a soft place in space to dim down and sleep",
+     "traits": [
+      "sleepy",
+      "glimmering",
+      "drifting"
+     ],
+     "visualSheet": "small round silver comet leaving trails of golden dust"
+    }
+   ],
+   "plotDNA": {
+    "setting": "Cosmic Starlight Space, filled with moonlit comets and softly twinkling blue neb",
+    "conflict": "A wandering comet named Cinder is flying alone and cannot find the quiet resting",
+    "helper": "Rex, who gently takes turns leading the floating pathway thr",
+    "twist": "The dark cosmic shadows are not empty spaces to avoid, but soft blankets that re",
+    "resolution": "Taking turns at the front lets everyone rest, guiding Cinder into its cozy night",
+    "centralObject": "A brass starlight lantern that catches falling cosmic dust",
+    "arc": "Little Hero and Rex venture into peaceful darkness, discover comfort in the shad",
+    "problemType": "journey-or-way-home",
+    "twistType": "fear-was-friend"
+   },
+   "beats": [
+    {
+     "summary": "While watching floating moonlit stations, Little Hero and Rex notice tired little Cinder floating off course in the bright sky.",
+     "characters": [
+      "Little Hero",
+      "Rex",
+      "Cinder"
+     ]
+    },
+    {
+     "summary": "Little Hero leads the way across the starlight path, but Rex gently steps in front to guide when Little Hero needs a rest.",
+     "characters": [
+      "Little Hero",
+      "Rex",
+      "Cinder"
+     ]
+    },
+    {
+     "summary": "They drift into a deep cool shadow of a quiet moon, realizing the velvet dark allows Cinder's true glowing path to shine clearly.",
+     "characters": [
+      "Little Hero",
+      "Rex",
+      "Cinder"
+     ]
+    },
+    {
+     "summary": "Cinder nestles safely into its soft blue nebula cradle, while Little Hero and Rex settle into their quiet cabin for peaceful sleep.",
+     "characters": [
+      "Little Hero",
+      "Rex",
+      "Cinder"
+     ]
+    }
+   ],
+   "archetypeId": "bible:a-wandering-comet--the-dark-cosmic-sh"
+  },
+  "scenePlan": {
+   "version": 1,
+   "seed": 71275041,
+   "negativePrompt": "pink, purple, magenta, violet, neon pink, scary, dark, deformed, blurry, text, letters, words, watermark, logo",
+   "scenes": [
+    {
+     "id": "scene_a",
+     "focus": "The Floating Starlight Station glowed like a silver teacup resting in the deep dark",
+     "prompt": "a cheerful toddler in a green dragon-hood explorer outfit and a cute baby t-rex, The Floating Starlight Station glowed like a silver teacup resting in the deep dark, Cosmic Starlight Space, filled, soft 3D clay claymation storybook render, amber and cyan glow",
+     "detailedPrompt": "A soft 3D clay claymation children's storybook illustration with rounded friendly shapes, fuzzy felt and clay textures, shallow depth of field and soft volumetric light, shown as a wide three-quarter view from slightly above, a winding path leading the eye into the scene. What is happening: The Floating Starlight Station glowed like a silver teacup resting in the deep dark. the toddler walked along the glowing. The hero is a cheerful toddler with straight black hair and a big happy smile, wearing a soft green dragon-hood with small cream horns and a rounded scaly tail, a cozy green explorer jacket and little brown boots. Beside the hero is a cute tall moss-green T-Rex with a wide warm smile. It is a calm starlit night. Lighting: bright silver-cyan starlight with a soft amber lantern glow on the characters. In the air: glowing fireflies and ribbons of soft aurora. The mood is full of wonder, with gentle excited smiles. Color palette: deep midnight teal, glowing starlight cyan, warm amber orange and fresh emerald green; every glow, spark and symbol is cyan, amber or green."
+    },
+    {
+     "id": "scene_b",
+     "focus": "the toddler let out a soft sigh, resting their fingers against the t-rex's green tail, glad to share the lovely, road",
+     "prompt": "a cheerful toddler in a green dragon-hood explorer outfit and a cute baby t-rex, the toddler let out a soft sigh, resting their fingers against the t-rex's green, Cosmic Starlight Space, filled, soft 3D clay claymation storybook render, amber and cyan glow",
+     "detailedPrompt": "A soft 3D clay claymation children's storybook illustration with rounded friendly shapes, fuzzy felt and clay textures, shallow depth of field and soft volumetric light, shown as an over-the-shoulder medium shot looking toward what they have just discovered. What is happening: the toddler let out a soft sigh, resting their fingers against the t-rex's green tail, glad to share the lovely, road. The hero is a cheerful toddler with straight black hair and a big happy smile, wearing a soft green dragon-hood with small cream horns and a rounded scaly tail, a cozy green explorer jacket and little brown boots. Beside the hero is a cute tall moss-green T-Rex with a wide warm smile. It is a calm starlit night. Lighting: bright silver-cyan starlight with a soft amber lantern glow on the characters. In the air: glowing fireflies and ribbons of soft aurora. The mood is full of wonder, with gentle excited smiles. Color palette: deep midnight teal, glowing starlight cyan, warm amber orange and fresh emerald green; every glow, spark and symbol is cyan, amber or green."
+    }
+   ]
+  },
+  "safetyEvents": [],
+  "t": 1795930551149
+ },
+ {
+  "kind": "image-res",
+  "id": 4,
+  "status": 200,
+  "model": "@cf/black-forest-labs/flux-2-klein-4b",
+  "usedReferences": 2,
+  "t": 1795930556689
+ },
+ {
+  "kind": "image-res",
+  "id": 5,
+  "status": 200,
+  "model": "@cf/black-forest-labs/flux-2-klein-4b",
+  "usedReferences": 2,
+  "t": 1795930556913
+ },
+ {
+  "kind": "story-req",
+  "actNumber": 3,
+  "hasBible": true,
+  "previous": [
+   "Little Hero and Rex spot sleepy Cinder wobbling off course near the quiet Asteroid Meadow.",
+   "Rex gently takes the lead along the starlight path so Little Hero can rest while guiding Cinder."
+  ],
+  "body": {
+   "heroName": "Little Hero",
+   "heroId": "hero_1",
+   "petId": "1",
+   "petName": "Rex",
+   "petSpecies": "T-Rex",
+   "heroLook": "in a green dragon-hood explorer outfit",
+   "heroHair": "straight black hair",
+   "petSkin": "sunny golden yellow",
+   "ageBand": "5-6",
+   "tone": "calm",
+   "pronouns": "they",
+   "petPronouns": "they",
+   "avoidTopics": [],
+   "researchEnabled": true,
+   "parentIdeas": [],
+   "realmId": "space",
+   "moralId": "brave_dark",
+   "customWish": "",
+   "actNumber": 3,
+   "previousChoice": "",
+   "userChoices": [],
+   "recentTitles": [
+    "Little Hero's Adventure in Cosmic Starlight Space"
+   ],
+   "recentArchetypes": [],
+   "storyBible": {
+    "title": "Lantern of the Night Sky",
+    "tone": "calm",
+    "characters": [
+     {
+      "id": "hero",
+      "name": "Little Hero",
+      "role": "hero",
+      "pronouns": "they",
+      "motivation": "to guide a tired comet back into its resting orbit",
+      "traits": [
+       "gentle",
+       "observant",
+       "patient"
+      ],
+      "visualSheet": "mint green spacesuit with cozy pale yellow boots"
+     },
+     {
+      "id": "rex",
+      "name": "Rex",
+      "role": "companion",
+      "pronouns": "they",
+      "motivation": "to share the gentle path and keep their friend company",
+      "traits": [
+       "steady",
+       "caring",
+       "soft-stepping"
+      ],
+      "visualSheet": "tall moss-green T-Rex with a wide warm smile"
+     },
+     {
+      "id": "cinder",
+      "name": "Cinder",
+      "role": "friend",
+      "pronouns": "it",
+      "motivation": "to find a soft place in space to dim down and sleep",
+      "traits": [
+       "sleepy",
+       "glimmering",
+       "drifting"
+      ],
+      "visualSheet": "small round silver comet leaving trails of golden dust"
+     }
+    ],
+    "plotDNA": {
+     "setting": "Cosmic Starlight Space, filled with moonlit comets and softly twinkling blue neb",
+     "conflict": "A wandering comet named Cinder is flying alone and cannot find the quiet resting",
+     "helper": "Rex, who gently takes turns leading the floating pathway thr",
+     "twist": "The dark cosmic shadows are not empty spaces to avoid, but soft blankets that re",
+     "resolution": "Taking turns at the front lets everyone rest, guiding Cinder into its cozy night",
+     "centralObject": "A brass starlight lantern that catches falling cosmic dust",
+     "arc": "Little Hero and Rex venture into peaceful darkness, discover comfort in the shad",
+     "problemType": "journey-or-way-home",
+     "twistType": "fear-was-friend"
+    },
+    "beats": [
+     {
+      "summary": "While watching floating moonlit stations, Little Hero and Rex notice tired little Cinder floating off course in the bright sky.",
+      "characters": [
+       "Little Hero",
+       "Rex",
+       "Cinder"
+      ]
+     },
+     {
+      "summary": "Little Hero leads the way across the starlight path, but Rex gently steps in front to guide when Little Hero needs a rest.",
+      "characters": [
+       "Little Hero",
+       "Rex",
+       "Cinder"
+      ]
+     },
+     {
+      "summary": "They drift into a deep cool shadow of a quiet moon, realizing the velvet dark allows Cinder's true glowing path to shine clearly.",
+      "characters": [
+       "Little Hero",
+       "Rex",
+       "Cinder"
+      ]
+     },
+     {
+      "summary": "Cinder nestles safely into its soft blue nebula cradle, while Little Hero and Rex settle into their quiet cabin for peaceful sleep.",
+      "characters": [
+       "Little Hero",
+       "Rex",
+       "Cinder"
+      ]
+     }
+    ],
+    "archetypeId": "bible:a-wandering-comet--the-dark-cosmic-sh"
+   },
+   "previousChapters": [
+    "Little Hero and Rex spot sleepy Cinder wobbling off course near the quiet Asteroid Meadow.",
+    "Rex gently takes the lead along the starlight path so Little Hero can rest while guiding Cinder."
+   ]
+  },
+  "t": 1795930592268
+ },
+ {
+  "kind": "image-req",
+  "id": 6,
+  "prompt": "A soft 3D clay claymation children's storybook illustration with rounded friendly shapes, fuzzy felt and clay textures, shallow depth of field and soft volumetric light, shown as a close, slightly low-angle shot of the characters working together, hands and faces large in the frame. What is happening: Together, they looked toward a graceful circle ahead: the Ring of Sleeping Comets. The shadowy cool had not hidden their. The hero is a cheerful toddler with straight black hair and a big happy smile, wearing a soft green dragon-hood with small cream horns and a rounded scaly tail, a cozy green explorer jacket and little brown boots. Beside the hero is a cute tall moss-green T-Rex with a wide warm smile. It is a deep starry night with a bright round moon. Lighting: cool moonbeams with warm amber highlights and tiny glowing magic motes. In the air: slowly drifting aurora ribbons. The mood is kind and cooperative, with warm proud smiles. Color palette: deep midnight teal, glowing starlight cyan, warm amber orange and fresh emerald green; every glow, spark and symbol is cyan, amber or green.",
+  "shortPrompt": "a cheerful toddler in a green dragon-hood explorer outfit and a cute baby t-rex, Together, they looked toward a graceful circle ahead: the Ring of Sleeping Comets, Cosmic Starlight Space, filled, soft 3D clay claymation storybook render, amber and cyan glow",
+  "model": "@cf/black-forest-labs/flux-1-schnell",
+  "refs": 2,
+  "seed": 71275041,
+  "t": 1795930598149
+ },
+ {
+  "kind": "image-req",
+  "id": 7,
+  "prompt": "A soft 3D clay claymation children's storybook illustration with rounded friendly shapes, fuzzy felt and clay textures, shallow depth of field and soft volumetric light, shown as a wide low-angle shot looking up at the setting, with the characters in the foreground. What is happening: the toddler drifted close, their mint green spacesuit floating softly through the hushed blue space. In this velvet dark, the. The hero is a cheerful toddler with straight black hair and a big happy smile, wearing a soft green dragon-hood with small cream horns and a rounded scaly tail, a cozy green explorer jacket and little brown boots. Beside the hero is a cute tall moss-green T-Rex with a wide warm smile. It is a deep starry night with a bright round moon. Lighting: cool moonbeams with warm amber highlights and tiny glowing magic motes. In the air: slowly drifting aurora ribbons. The mood is kind and cooperative, with warm proud smiles. Color palette: deep midnight teal, glowing starlight cyan, warm amber orange and fresh emerald green; every glow, spark and symbol is cyan, amber or green.",
+  "shortPrompt": "a cheerful toddler in a green dragon-hood explorer outfit and a cute baby t-rex, the toddler drifted close, their mint green spacesuit floating softly through the hushed blue, Cosmic Starlight Space, filled, soft 3D clay claymation storybook render, amber and cyan glow",
+  "model": "@cf/black-forest-labs/flux-1-schnell",
+  "refs": 2,
+  "seed": 71275041,
+  "t": 1795930598150
+ },
+ {
+  "kind": "story-res",
+  "status": 200,
+  "actNumber": 3,
+  "source": "llm",
+  "issues": [],
+  "title": "Chapter 3: The Moon's Velvet Shadow",
+  "text": "Rex stepped with broad, pillowy feet into the deep, cool shadow of a resting moon. Little Hero drifted close, their mint green spacesuit floating softly through the hushed blue space. In this velvet dark, the brightness of the wide galaxy seemed to dim down, like a cozy blanket drawn across a bed. Cinder sighed, floating between the friends. Without the glare of distant suns, the small silver comet began to glow with a true, warm light. Its tail spilled pure honey-colored dust directly into the brass starlight lantern Little Hero held. Together, they looked toward a graceful circle ahead: the Ring of Sleeping Comets. The shadowy cool had not hidden their way at all. By walking together in the calm dark, Rex and Little Hero could see the path shining clearly ahead, welcoming tired travelers home.",
+  "summary": "Rex and Little Hero guide sleepy Cinder through the cool shadow of a moon, discovering that the velvet dark reveals the true glowing path to the Ring of Sleeping Comets.",
+  "bible": {
+   "title": "Lantern of the Night Sky",
+   "tone": "calm",
+   "characters": [
+    {
+     "id": "hero",
+     "name": "Little Hero",
+     "role": "hero",
+     "pronouns": "they",
+     "motivation": "to guide a tired comet back into its resting orbit",
+     "traits": [
+      "gentle",
+      "observant",
+      "patient"
+     ],
+     "visualSheet": "mint green spacesuit with cozy pale yellow boots"
+    },
+    {
+     "id": "rex",
+     "name": "Rex",
+     "role": "companion",
+     "pronouns": "they",
+     "motivation": "to share the gentle path and keep their friend company",
+     "traits": [
+      "steady",
+      "caring",
+      "soft-stepping"
+     ],
+     "visualSheet": "tall moss-green T-Rex with a wide warm smile"
+    },
+    {
+     "id": "cinder",
+     "name": "Cinder",
+     "role": "friend",
+     "pronouns": "it",
+     "motivation": "to find a soft place in space to dim down and sleep",
+     "traits": [
+      "sleepy",
+      "glimmering",
+      "drifting"
+     ],
+     "visualSheet": "small round silver comet leaving trails of golden dust"
+    }
+   ],
+   "plotDNA": {
+    "setting": "Cosmic Starlight Space, filled with moonlit comets and softly twinkling blue neb",
+    "conflict": "A wandering comet named Cinder is flying alone and cannot find the quiet resting",
+    "helper": "Rex, who gently takes turns leading the floating pathway thr",
+    "twist": "The dark cosmic shadows are not empty spaces to avoid, but soft blankets that re",
+    "resolution": "Taking turns at the front lets everyone rest, guiding Cinder into its cozy night",
+    "centralObject": "A brass starlight lantern that catches falling cosmic dust",
+    "arc": "Little Hero and Rex venture into peaceful darkness, discover comfort in the shad",
+    "problemType": "journey-or-way-home",
+    "twistType": "fear-was-friend"
+   },
+   "beats": [
+    {
+     "summary": "While watching floating moonlit stations, Little Hero and Rex notice tired little Cinder floating off course in the bright sky.",
+     "characters": [
+      "Little Hero",
+      "Rex",
+      "Cinder"
+     ]
+    },
+    {
+     "summary": "Little Hero leads the way across the starlight path, but Rex gently steps in front to guide when Little Hero needs a rest.",
+     "characters": [
+      "Little Hero",
+      "Rex",
+      "Cinder"
+     ]
+    },
+    {
+     "summary": "They drift into a deep cool shadow of a quiet moon, realizing the velvet dark allows Cinder's true glowing path to shine clearly.",
+     "characters": [
+      "Little Hero",
+      "Rex",
+      "Cinder"
+     ]
+    },
+    {
+     "summary": "Cinder nestles safely into its soft blue nebula cradle, while Little Hero and Rex settle into their quiet cabin for peaceful sleep.",
+     "characters": [
+      "Little Hero",
+      "Rex",
+      "Cinder"
+     ]
+    }
+   ],
+   "archetypeId": "bible:a-wandering-comet--the-dark-cosmic-sh"
+  },
+  "scenePlan": {
+   "version": 1,
+   "seed": 71275041,
+   "negativePrompt": "pink, purple, magenta, violet, neon pink, scary, dark, deformed, blurry, text, letters, words, watermark, logo",
+   "scenes": [
+    {
+     "id": "scene_a",
+     "focus": "the toddler drifted close, their mint green spacesuit floating softly through the hushed blue space",
+     "prompt": "a cheerful toddler in a green dragon-hood explorer outfit and a cute baby t-rex, the toddler drifted close, their mint green spacesuit floating softly through the hushed blue, Cosmic Starlight Space, filled, soft 3D clay claymation storybook render, amber and cyan glow",
+     "detailedPrompt": "A soft 3D clay claymation children's storybook illustration with rounded friendly shapes, fuzzy felt and clay textures, shallow depth of field and soft volumetric light, shown as a wide low-angle shot looking up at the setting, with the characters in the foreground. What is happening: the toddler drifted close, their mint green spacesuit floating softly through the hushed blue space. In this velvet dark, the. The hero is a cheerful toddler with straight black hair and a big happy smile, wearing a soft green dragon-hood with small cream horns and a rounded scaly tail, a cozy green explorer jacket and little brown boots. Beside the hero is a cute tall moss-green T-Rex with a wide warm smile. It is a deep starry night with a bright round moon. Lighting: cool moonbeams with warm amber highlights and tiny glowing magic motes. In the air: slowly drifting aurora ribbons. The mood is kind and cooperative, with warm proud smiles. Color palette: deep midnight teal, glowing starlight cyan, warm amber orange and fresh emerald green; every glow, spark and symbol is cyan, amber or green."
+    },
+    {
+     "id": "scene_b",
+     "focus": "Together, they looked toward a graceful circle ahead: the Ring of Sleeping Comets",
+     "prompt": "a cheerful toddler in a green dragon-hood explorer outfit and a cute baby t-rex, Together, they looked toward a graceful circle ahead: the Ring of Sleeping Comets, Cosmic Starlight Space, filled, soft 3D clay claymation storybook render, amber and cyan glow",
+     "detailedPrompt": "A soft 3D clay claymation children's storybook illustration with rounded friendly shapes, fuzzy felt and clay textures, shallow depth of field and soft volumetric light, shown as a close, slightly low-angle shot of the characters working together, hands and faces large in the frame. What is happening: Together, they looked toward a graceful circle ahead: the Ring of Sleeping Comets. The shadowy cool had not hidden their. The hero is a cheerful toddler with straight black hair and a big happy smile, wearing a soft green dragon-hood with small cream horns and a rounded scaly tail, a cozy green explorer jacket and little brown boots. Beside the hero is a cute tall moss-green T-Rex with a wide warm smile. It is a deep starry night with a bright round moon. Lighting: cool moonbeams with warm amber highlights and tiny glowing magic motes. In the air: slowly drifting aurora ribbons. The mood is kind and cooperative, with warm proud smiles. Color palette: deep midnight teal, glowing starlight cyan, warm amber orange and fresh emerald green; every glow, spark and symbol is cyan, amber or green."
+    }
+   ]
+  },
+  "safetyEvents": [],
+  "t": 1795930598151
+ },
+ {
+  "kind": "image-res",
+  "id": 6,
+  "status": 200,
+  "model": "@cf/black-forest-labs/flux-2-klein-4b",
+  "usedReferences": 2,
+  "t": 1795930603487
+ },
+ {
+  "kind": "image-res",
+  "id": 7,
+  "status": 200,
+  "model": "@cf/black-forest-labs/flux-2-klein-4b",
+  "usedReferences": 2,
+  "t": 1795930605087
+ },
+ {
+  "kind": "story-req",
+  "actNumber": 4,
+  "hasBible": true,
+  "previous": [
+   "Little Hero and Rex spot sleepy Cinder wobbling off course near the quiet Asteroid Meadow.",
+   "Rex gently takes the lead along the starlight path so Little Hero can rest while guiding Cinder.",
+   "Rex and Little Hero guide sleepy Cinder through the cool shadow of a moon, discovering that the velvet dark reveals the true glowing path to the Ring of Sleeping Comets."
+  ],
+  "body": {
+   "heroName": "Little Hero",
+   "heroId": "hero_1",
+   "petId": "1",
+   "petName": "Rex",
+   "petSpecies": "T-Rex",
+   "heroLook": "in a green dragon-hood explorer outfit",
+   "heroHair": "straight black hair",
+   "petSkin": "sunny golden yellow",
+   "ageBand": "5-6",
+   "tone": "calm",
+   "pronouns": "they",
+   "petPronouns": "they",
+   "avoidTopics": [],
+   "researchEnabled": true,
+   "parentIdeas": [],
+   "realmId": "space",
+   "moralId": "brave_dark",
+   "customWish": "",
+   "actNumber": 4,
+   "previousChoice": "",
+   "userChoices": [],
+   "recentTitles": [
+    "Little Hero's Adventure in Cosmic Starlight Space"
+   ],
+   "recentArchetypes": [],
+   "storyBible": {
+    "title": "Lantern of the Night Sky",
+    "tone": "calm",
+    "characters": [
+     {
+      "id": "hero",
+      "name": "Little Hero",
+      "role": "hero",
+      "pronouns": "they",
+      "motivation": "to guide a tired comet back into its resting orbit",
+      "traits": [
+       "gentle",
+       "observant",
+       "patient"
+      ],
+      "visualSheet": "mint green spacesuit with cozy pale yellow boots"
+     },
+     {
+      "id": "rex",
+      "name": "Rex",
+      "role": "companion",
+      "pronouns": "they",
+      "motivation": "to share the gentle path and keep their friend company",
+      "traits": [
+       "steady",
+       "caring",
+       "soft-stepping"
+      ],
+      "visualSheet": "tall moss-green T-Rex with a wide warm smile"
+     },
+     {
+      "id": "cinder",
+      "name": "Cinder",
+      "role": "friend",
+      "pronouns": "it",
+      "motivation": "to find a soft place in space to dim down and sleep",
+      "traits": [
+       "sleepy",
+       "glimmering",
+       "drifting"
+      ],
+      "visualSheet": "small round silver comet leaving trails of golden dust"
+     }
+    ],
+    "plotDNA": {
+     "setting": "Cosmic Starlight Space, filled with moonlit comets and softly twinkling blue neb",
+     "conflict": "A wandering comet named Cinder is flying alone and cannot find the quiet resting",
+     "helper": "Rex, who gently takes turns leading the floating pathway thr",
+     "twist": "The dark cosmic shadows are not empty spaces to avoid, but soft blankets that re",
+     "resolution": "Taking turns at the front lets everyone rest, guiding Cinder into its cozy night",
+     "centralObject": "A brass starlight lantern that catches falling cosmic dust",
+     "arc": "Little Hero and Rex venture into peaceful darkness, discover comfort in the shad",
+     "problemType": "journey-or-way-home",
+     "twistType": "fear-was-friend"
+    },
+    "beats": [
+     {
+      "summary": "While watching floating moonlit stations, Little Hero and Rex notice tired little Cinder floating off course in the bright sky.",
+      "characters": [
+       "Little Hero",
+       "Rex",
+       "Cinder"
+      ]
+     },
+     {
+      "summary": "Little Hero leads the way across the starlight path, but Rex gently steps in front to guide when Little Hero needs a rest.",
+      "characters": [
+       "Little Hero",
+       "Rex",
+       "Cinder"
+      ]
+     },
+     {
+      "summary": "They drift into a deep cool shadow of a quiet moon, realizing the velvet dark allows Cinder's true glowing path to shine clearly.",
+      "characters": [
+       "Little Hero",
+       "Rex",
+       "Cinder"
+      ]
+     },
+     {
+      "summary": "Cinder nestles safely into its soft blue nebula cradle, while Little Hero and Rex settle into their quiet cabin for peaceful sleep.",
+      "characters": [
+       "Little Hero",
+       "Rex",
+       "Cinder"
+      ]
+     }
+    ],
+    "archetypeId": "bible:a-wandering-comet--the-dark-cosmic-sh"
+   },
+   "previousChapters": [
+    "Little Hero and Rex spot sleepy Cinder wobbling off course near the quiet Asteroid Meadow.",
+    "Rex gently takes the lead along the starlight path so Little Hero can rest while guiding Cinder.",
+    "Rex and Little Hero guide sleepy Cinder through the cool shadow of a moon, discovering that the velvet dark reveals the true glowing path to the Ring of Sleeping Comets."
+   ]
+  },
+  "t": 1795930639725
+ },
+ {
+  "kind": "image-req",
+  "id": 8,
+  "prompt": "A soft 3D clay claymation children's storybook illustration with rounded friendly shapes, fuzzy felt and clay textures, shallow depth of field and soft volumetric light, shown as a very close, soft-focus shot of the characters curled up together and nearly asleep. What is happening: the toddler slipped off their pale yellow boots, feeling how warm and safe the floating cabin felt. Together, they watched. The hero is a cheerful toddler with straight black hair and a big happy smile, wearing a soft green dragon-hood with small cream horns and a rounded scaly tail, a cozy. Also in the scene is a friendly small round silver comet leaving trails of golden dust. It is the sleepiest hour of the night. Lighting: a very soft, dim amber glow with a gentle halo of starlight and low contrast. In the air: slowly falling starlight snow. The mood is peaceful and drowsy, with eyes half closed and tiny content smiles. Color palette: deep midnight teal, glowing starlight cyan, warm amber orange and fresh emerald green; every glow, spark and symbol is cyan, amber or green.",
+  "shortPrompt": "a cheerful toddler in a green dragon-hood explorer outfit and a cute baby t-rex, the toddler slipped off their pale yellow boots, feeling how warm and safe the, Cosmic Starlight Space, filled, soft 3D clay claymation storybook render, amber and cyan glow",
+  "model": "@cf/black-forest-labs/flux-1-schnell",
+  "refs": 2,
+  "seed": 71275041,
+  "t": 1795930644971
+ },
+ {
+  "kind": "image-req",
+  "id": 9,
+  "prompt": "A soft 3D clay claymation children's storybook illustration with rounded friendly shapes, fuzzy felt and clay textures, shallow depth of field and soft volumetric light, shown as a wide, calm, symmetrical shot of the sleepy place, the characters centered and small. What is happening: At the Soft Nebula Cloud Dock, misty blue light curled like a warm blanket. a friend drifted into the center. The hero is a cheerful toddler with straight black hair and a big happy smile, wearing a soft green dragon-hood with small cream horns and a rounded scaly tail, a cozy. Also in the scene is a friendly small round silver comet leaving trails of golden dust. It is the sleepiest hour of the night. Lighting: a very soft, dim amber glow with a gentle halo of starlight and low contrast. In the air: slowly falling starlight snow. The mood is peaceful and drowsy, with eyes half closed and tiny content smiles. Color palette: deep midnight teal, glowing starlight cyan, warm amber orange and fresh emerald green; every glow, spark and symbol is cyan, amber or green.",
+  "shortPrompt": "a cheerful toddler in a green dragon-hood explorer outfit and a cute baby t-rex, At the Soft Nebula Cloud Dock, misty blue light curled like a warm blanket, Cosmic Starlight Space, filled, soft 3D clay claymation storybook render, amber and cyan glow",
+  "model": "@cf/black-forest-labs/flux-1-schnell",
+  "refs": 2,
+  "seed": 71275041,
+  "t": 1795930644973
+ },
+ {
+  "kind": "story-res",
+  "status": 200,
+  "actNumber": 4,
+  "source": "llm",
+  "issues": [],
+  "title": "Chapter 4: The Soft Cloud Dock",
+  "text": "At the Soft Nebula Cloud Dock, misty blue light curled like a warm blanket. Cinder drifted into the center of the puff, spinning one slow, sleepy circle before dimming to a soft gray glow. Its golden dust settled into a cozy ring of rest. Little Hero set the brass starlight lantern on the cabin floor, letting its amber gleam soften down to a tiny ember. Rex sat with a long, contented sigh, tucking large moss-green toes under a fleecy quilt. Little Hero slipped off their pale yellow boots, feeling how warm and safe the floating cabin felt. Together, they watched Cinder sleep. Breathe in slow and deep for four quiet counts... one, two, three, four. Now gently breathe out into the dark... one, two, three, four. Rex yawned a wide, friendly dinosaur yawn. Sleep well, Little Hero, goodnight.",
+  "summary": "Little Hero and Rex watch Cinder settle into its cloud cradle before drifting to sleep inside their cozy cabin.",
+  "bible": {
+   "title": "Lantern of the Night Sky",
+   "tone": "calm",
+   "characters": [
+    {
+     "id": "hero",
+     "name": "Little Hero",
+     "role": "hero",
+     "pronouns": "they",
+     "motivation": "to guide a tired comet back into its resting orbit",
+     "traits": [
+      "gentle",
+      "observant",
+      "patient"
+     ],
+     "visualSheet": "mint green spacesuit with cozy pale yellow boots"
+    },
+    {
+     "id": "rex",
+     "name": "Rex",
+     "role": "companion",
+     "pronouns": "they",
+     "motivation": "to share the gentle path and keep their friend company",
+     "traits": [
+      "steady",
+      "caring",
+      "soft-stepping"
+     ],
+     "visualSheet": "tall moss-green T-Rex with a wide warm smile"
+    },
+    {
+     "id": "cinder",
+     "name": "Cinder",
+     "role": "friend",
+     "pronouns": "it",
+     "motivation": "to find a soft place in space to dim down and sleep",
+     "traits": [
+      "sleepy",
+      "glimmering",
+      "drifting"
+     ],
+     "visualSheet": "small round silver comet leaving trails of golden dust"
+    }
+   ],
+   "plotDNA": {
+    "setting": "Cosmic Starlight Space, filled with moonlit comets and softly twinkling blue neb",
+    "conflict": "A wandering comet named Cinder is flying alone and cannot find the quiet resting",
+    "helper": "Rex, who gently takes turns leading the floating pathway thr",
+    "twist": "The dark cosmic shadows are not empty spaces to avoid, but soft blankets that re",
+    "resolution": "Taking turns at the front lets everyone rest, guiding Cinder into its cozy night",
+    "centralObject": "A brass starlight lantern that catches falling cosmic dust",
+    "arc": "Little Hero and Rex venture into peaceful darkness, discover comfort in the shad",
+    "problemType": "journey-or-way-home",
+    "twistType": "fear-was-friend"
+   },
+   "beats": [
+    {
+     "summary": "While watching floating moonlit stations, Little Hero and Rex notice tired little Cinder floating off course in the bright sky.",
+     "characters": [
+      "Little Hero",
+      "Rex",
+      "Cinder"
+     ]
+    },
+    {
+     "summary": "Little Hero leads the way across the starlight path, but Rex gently steps in front to guide when Little Hero needs a rest.",
+     "characters": [
+      "Little Hero",
+      "Rex",
+      "Cinder"
+     ]
+    },
+    {
+     "summary": "They drift into a deep cool shadow of a quiet moon, realizing the velvet dark allows Cinder's true glowing path to shine clearly.",
+     "characters": [
+      "Little Hero",
+      "Rex",
+      "Cinder"
+     ]
+    },
+    {
+     "summary": "Cinder nestles safely into its soft blue nebula cradle, while Little Hero and Rex settle into their quiet cabin for peaceful sleep.",
+     "characters": [
+      "Little Hero",
+      "Rex",
+      "Cinder"
+     ]
+    }
+   ],
+   "archetypeId": "bible:a-wandering-comet--the-dark-cosmic-sh"
+  },
+  "scenePlan": {
+   "version": 1,
+   "seed": 71275041,
+   "negativePrompt": "pink, purple, magenta, violet, neon pink, scary, dark, deformed, blurry, text, letters, words, watermark, logo",
+   "scenes": [
+    {
+     "id": "scene_a",
+     "focus": "At the Soft Nebula Cloud Dock, misty blue light curled like a warm blanket",
+     "prompt": "a cheerful toddler in a green dragon-hood explorer outfit and a cute baby t-rex, At the Soft Nebula Cloud Dock, misty blue light curled like a warm blanket, Cosmic Starlight Space, filled, soft 3D clay claymation storybook render, amber and cyan glow",
+     "detailedPrompt": "A soft 3D clay claymation children's storybook illustration with rounded friendly shapes, fuzzy felt and clay textures, shallow depth of field and soft volumetric light, shown as a wide, calm, symmetrical shot of the sleepy place, the characters centered and small. What is happening: At the Soft Nebula Cloud Dock, misty blue light curled like a warm blanket. a friend drifted into the center. The hero is a cheerful toddler with straight black hair and a big happy smile, wearing a soft green dragon-hood with small cream horns and a rounded scaly tail, a cozy. Also in the scene is a friendly small round silver comet leaving trails of golden dust. It is the sleepiest hour of the night. Lighting: a very soft, dim amber glow with a gentle halo of starlight and low contrast. In the air: slowly falling starlight snow. The mood is peaceful and drowsy, with eyes half closed and tiny content smiles. Color palette: deep midnight teal, glowing starlight cyan, warm amber orange and fresh emerald green; every glow, spark and symbol is cyan, amber or green."
+    },
+    {
+     "id": "scene_b",
+     "focus": "the toddler slipped off their pale yellow boots, feeling how warm and safe the floating cabin felt",
+     "prompt": "a cheerful toddler in a green dragon-hood explorer outfit and a cute baby t-rex, the toddler slipped off their pale yellow boots, feeling how warm and safe the, Cosmic Starlight Space, filled, soft 3D clay claymation storybook render, amber and cyan glow",
+     "detailedPrompt": "A soft 3D clay claymation children's storybook illustration with rounded friendly shapes, fuzzy felt and clay textures, shallow depth of field and soft volumetric light, shown as a very close, soft-focus shot of the characters curled up together and nearly asleep. What is happening: the toddler slipped off their pale yellow boots, feeling how warm and safe the floating cabin felt. Together, they watched. The hero is a cheerful toddler with straight black hair and a big happy smile, wearing a soft green dragon-hood with small cream horns and a rounded scaly tail, a cozy. Also in the scene is a friendly small round silver comet leaving trails of golden dust. It is the sleepiest hour of the night. Lighting: a very soft, dim amber glow with a gentle halo of starlight and low contrast. In the air: slowly falling starlight snow. The mood is peaceful and drowsy, with eyes half closed and tiny content smiles. Color palette: deep midnight teal, glowing starlight cyan, warm amber orange and fresh emerald green; every glow, spark and symbol is cyan, amber or green."
+    }
+   ]
+  },
+  "safetyEvents": [],
+  "t": 1795930644973
+ },
+ {
+  "kind": "image-res",
+  "id": 9,
+  "status": 200,
+  "model": "@cf/black-forest-labs/flux-2-klein-4b",
+  "usedReferences": 2,
+  "t": 1795930650326
+ },
+ {
+  "kind": "image-res",
+  "id": 8,
+  "status": 200,
+  "model": "@cf/black-forest-labs/flux-2-klein-4b",
+  "usedReferences": 2,
+  "t": 1795930651752
+ }
+]
