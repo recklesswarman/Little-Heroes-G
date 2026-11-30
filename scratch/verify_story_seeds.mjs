@@ -89,7 +89,7 @@ await check('only the seed text reaches the planner prompt; inspiredBy and ids s
 await check('planBible draws seeds from the pool, reports their ids, and keeps the same seeds across re-plans', async () => {
   const request = buildRequest({ heroName: 'Zephyrina', ledgerDigest: [{ id: 's0', t: 1, title: 'T', pt: 'lost-thing', tt: 'swap-roles', fp: { conflict: 'a lost kite' } }] }, { realm, moral });
   const prompts = [];
-  const plan = (c, t, pt, tt) => JSON.stringify({ characters: [{ name: 'Zephyrina' }, { name: 'Pip' }], plotDNA: { setting: 's', conflict: c, helper: 'owl', twist: t, resolution: 'r', centralObject: 'o', arc: 'a', problemType: pt, twistType: tt } });
+  const plan = (c, t, pt, tt) => JSON.stringify({ characters: [{ name: 'Zephyrina' }, { name: 'Pip' }], plotDNA: { setting: 's', conflict: c, helper: 'owl', twist: t, resolution: 'r', centralObject: 'o', arc: 'a', problemType: pt, twistType: tt, want: 'a concrete goal', obstacle: 'a gentle obstacle', locations: [{ name: 'a first place', visual: 'a place you can see' }, { name: 'a second place', visual: 'another place you can see' }] } });
   const answers = [plan('a lost kite', 'swap', 'lost-thing', 'swap-roles'), plan('a humming garden', 'sharing', 'garden-or-growing-thing', 'sharing-fixes-it')];
   let i = 0;
   const generate = async (p) => { prompts.push(p); return answers[Math.min(i++, 1)]; };
@@ -103,7 +103,7 @@ await check('planBible draws seeds from the pool, reports their ids, and keeps t
 await check('caller-supplied research wins and no pool seeds are added; offline plan reports none', async () => {
   const request = buildRequest({ heroName: 'Zephyrina' }, { realm, moral });
   const prompts = [];
-  const generate = async (p) => { prompts.push(p); return JSON.stringify({ characters: [{ name: 'Zephyrina' }], plotDNA: { setting: 's', conflict: 'c', helper: 'h', twist: 't', resolution: 'r', centralObject: 'o', arc: 'a' } }); };
+  const generate = async (p) => { prompts.push(p); return JSON.stringify({ characters: [{ name: 'Zephyrina' }], plotDNA: { setting: 's', conflict: 'c', helper: 'h', twist: 't', resolution: 'r', centralObject: 'o', arc: 'a', want: 'a concrete goal', obstacle: 'a gentle obstacle', locations: [{ name: 'a first place', visual: 'a place you can see' }, { name: 'a second place', visual: 'another place you can see' }] } }); };
   const out = await planBible({ generate, request, research: ['my own idea'] });
   assert.deepStrictEqual(out.researchUsed, []);
   assert.ok(prompts[0].includes('my own idea') && (prompts[0].match(/Fresh spark/g) || []).length === 1);

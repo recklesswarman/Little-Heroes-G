@@ -58,7 +58,7 @@ THE HERO IS "${request.heroName}". Name ${request.heroName} in this chapter, spe
 CAST (keep names, looks and motivations exactly consistent; do not invent new named characters):
 ${cast}
 
-LOOKS ARE FIXED${looks ? `: ${looks}` : ''} Never describe other clothes or colours for ${request.heroName}${request.petName ? ` or ${request.petName}` : ''}.
+LOOKS ARE FIXED${looks ? `: ${looks}` : ''} Never describe other clothes or colours for ${request.heroName}${request.petName ? ` or ${request.petName}` : ''}. These looks are for your reference: ${chapterIndex === 0 ? 'mention each at most once, in passing' : 'do not repeat the outfit or the colours in this chapter unless it matters to the action'}.
 
 PLOT: setting ${plot.setting}; problem ${plot.conflict}; key object ${plot.centralObject}; resolved through ${plot.resolution}.${spine ? `\nSPINE: ${spine}` : ''}
 
@@ -74,6 +74,7 @@ ${tail}
 RULES:
 - About ${words} words of calm, vivid, fresh prose. Read-aloud rhythm. Use concrete things the child can picture (what ${request.heroName} sees, holds and does), and use only words that belong in this story's world.
 - Always kid-appropriate and gentle. Nothing scary, dangerous or violent.
+- Write the story in the past tense (only the breathing lines of the last chapter may be spoken to the child in the present).
 - Do NOT ask any questions. Tell the story as continuous narration.
 - Never use pink or purple. Never use these stock phrases: ${BANNED_PHRASES.join('; ')}.
 ${issues.length ? `\nFIX THESE PROBLEMS FROM YOUR LAST ATTEMPT: ${issues.join(', ')}.\n` : ''}

@@ -105,6 +105,7 @@ function checkAgainstLedger(bible, ledger) {
 
 // `planned`: the model's plan was used (false = the offline plan was). `typed`: it carried valid
 // theme labels, which the ledger needs to see repeated themes.
+const hasSpine = (bible) => !!(bible?.plotDNA?.want && bible.plotDNA.obstacle && (bible.plotDNA.locations || []).length >= 2);
 const typedOf = (bible) => !!(bible?.plotDNA?.problemType && bible?.plotDNA?.twistType);
 
 /**
@@ -137,6 +138,7 @@ export async function planBible({ generate, request, recentTitles = [], recentAr
   let avoid = buildAvoidList(ledger);
   let recentTypes = buildRecentTypes(ledger);
   let best = null;
+  let incomplete = null; // a usable plan that lacks the story spine (goal, obstacle, places); kept in case no attempt has one
   let attempts = 0;
   while (attempts < MAX_PLAN_ATTEMPTS) {
     attempts++;
@@ -153,6 +155,8 @@ export async function planBible({ generate, request, recentTitles = [], recentAr
       break;
     }
     if (!bible) break;
+    // A plan without a goal, an obstacle and places makes a mood, not a story: ask again (the last attempt is kept as it is).
+    if (!hasSpine(bible) && attempts < MAX_PLAN_ATTEMPTS) { incomplete = incomplete || bible; continue; }
 
     const entry = fingerprintFromBible(bible);
     const match = findNearDuplicate(entry, ledger);
@@ -175,6 +179,9 @@ export async function planBible({ generate, request, recentTitles = [], recentAr
       researchUsed,
       ledgerCheck: { attempts, planned: true, typed: typedOf(best.bible), closestScore: round2(best.score), repeated: best.score >= REPEAT_THRESHOLD }
     };
+  }
+  if (incomplete) {
+    return { bible: incomplete, planned: true, researchUsed, ledgerCheck: { attempts, planned: true, typed: typedOf(incomplete), spine: false, ...checkAgainstLedger(incomplete, ledger) } };
   }
   console.warn('Story bible planning produced no usable plan, using deterministic bible');
   const bible = fallbackBible(request);

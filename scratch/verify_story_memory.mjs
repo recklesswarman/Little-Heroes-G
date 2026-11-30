@@ -150,7 +150,7 @@ await check('seam: a story the app remembers makes the server planner avoid it n
   assert.strictEqual(request.ledgerDigest.length, 1);
   const plan = (conflict, twist, pt, tt) => JSON.stringify({
     characters: [{ name: 'Zephyrina' }, { name: 'Pip' }],
-    plotDNA: { setting: 's', conflict, helper: 'owl', twist, resolution: 'r', centralObject: 'o', arc: 'a', problemType: pt, twistType: tt }
+    plotDNA: { setting: 's', conflict, helper: 'owl', twist, resolution: 'r', centralObject: 'o', arc: 'a', problemType: pt, twistType: tt, want: 'a concrete goal', obstacle: 'a gentle obstacle', locations: [{ name: 'a first place', visual: 'a place you can see' }, { name: 'a second place', visual: 'another place you can see' }] }
   });
   const prompts = [];
   const answers = [plan('a comet nursery glows too much', 'the folds are a quilt', 'too-bright-or-loud', 'fear-was-friend'), plan('a kite that cannot find home', 'it was hiding in plain sight', 'journey-or-way-home', 'hidden-in-plain-sight')];
