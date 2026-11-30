@@ -263,14 +263,16 @@ await check('offline weaver no longer repeats one fixed wise line every story', 
   assert.ok(seen.size >= 4, `only ${seen.size} distinct lines in 40 stories`);
 });
 
-await check('prompt asks for shorter chapters than before', async () => {
+await check('prompt asks for 130-170 words in chapters 1 and 4 and 170-220 in the two middle chapters (the plot needs room)', async () => {
   const prompts = [];
   const request = buildRequest({ heroName: HERO }, { realm, moral });
   const generate = scripted([bibleJson, chapterJson(chapterText(`${HERO} walked.`))], prompts);
   await generateBedtimeChapter({ generate, request, chapterIndex: 0, proceduralChapter: proc(request) });
   const chapterPrompt = prompts[1];
-  assert.ok(chapterPrompt.includes('120-170 words'));
+  assert.ok(chapterPrompt.includes('130-170 words'));
   assert.ok(!chapterPrompt.includes('170-230'));
+  const mid = await (async () => { const pr = []; await generateBedtimeChapter({ generate: scripted([bibleJson, chapterJson(chapterText(`${HERO} walked.`))], pr), request, chapterIndex: 1, proceduralChapter: proc(request) }); return pr[1]; })();
+  assert.ok(mid.includes('170-220 words'));
 });
 
 await check('pronouns: neutral by default, never guessed from the name, parent choice honored, hostile value ignored', async () => {

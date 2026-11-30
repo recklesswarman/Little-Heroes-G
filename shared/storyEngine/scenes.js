@@ -357,7 +357,11 @@ export function buildScenePlan(args) {
     const petDesc = `a cute baby ${species || 'pet'}${petLookRaw && !petLookRaw.toLowerCase().includes(species) ? `, ${petLookRaw}` : (petLookRaw && !species ? petLookRaw : '')}`.replace(/,\s*$/, '');
 
     const names = { heroName: hero?.name, petName: pet?.name || request.petName, petNoun, friendNames: friends.map(f => f.name) };
-    const beat = bible.beats?.[Math.max(0, Math.min(3, chapterIndex))]?.summary || '';
+    const beatObj = bible.beats?.[Math.max(0, Math.min(3, chapterIndex))] || {};
+    const beat = beatObj.summary || '';
+    // The planner's own storyboard (what to draw, and where): used instead of guessing from the prose.
+    const board = Array.isArray(beatObj.scenes) && beatObj.scenes.length === 2 ? beatObj.scenes : null;
+    const place = (bible.plotDNA?.locations || []).find(l => l.name === beatObj.place) || null;
     const setting = compressLook(bible.plotDNA?.setting, 5);
 
     const scenes = ['scene_a', 'scene_b'].map(id => {
@@ -371,7 +375,10 @@ export function buildScenePlan(args) {
         const look = compressLook(f.visualSheet);
         descriptors.push(look ? `a friendly ${look}` : 'a gentle friend');
       }
-      const momentRaw = extractSceneMoment(chapterText, id) || cleanField(beat, 160) || focusRaw;
+      const boardScene = board ? board[id === 'scene_b' ? 1 : 0] : null;
+      const momentRaw = boardScene?.moment
+        ? `${boardScene.moment}${boardScene.props?.length ? `, with ${boardScene.props.join(', ')}` : ''}`
+        : (extractSceneMoment(chapterText, id) || cleanField(beat, 160) || focusRaw);
       const moment = scrubColors(genericizeNames(momentRaw, names));
       const friendsInMoment = friends.filter(f => f.name && new RegExp(`\\b${escapeRe(f.name)}\\b`, 'i').test(momentRaw));
       const friendLook = friendsInMoment.length ? fullLook(friendsInMoment[0].visualSheet) : '';
@@ -381,7 +388,7 @@ export function buildScenePlan(args) {
         heroDesc: heroDetailed,
         petDesc: petInMoment ? petDetailed : '',
         friendDesc: friendsInMoment.length ? `a friendly ${friendLook || 'gentle friend'}` : '',
-        setting: cleanField(bible.plotDNA?.setting, 140),
+        setting: place ? cleanField(`${place.name}, ${place.visual}`, 200) : cleanField(bible.plotDNA?.setting, 140),
         centralObject: cleanField(bible.plotDNA?.centralObject, 80),
         chapterIndex,
         realmId: request.realm?.id,

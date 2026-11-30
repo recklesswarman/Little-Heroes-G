@@ -103,6 +103,7 @@ const testFiles = [
   'scratch/verify_story_seeds.mjs',
   'scratch/verify_story_seed_refresh.mjs',
   'scratch/verify_story_scenes.mjs',
+  'scratch/verify_story_spine.mjs',
   'scratch/verify_image_worker.mjs',
   'scratch/verify_worker_contract.mjs',
   'scratch/verify_real_models.mjs',
