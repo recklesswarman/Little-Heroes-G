@@ -160,7 +160,7 @@ await check('every detailed prompt is 110-185 words, name-free, on-palette and s
       assert.ok(!/(?<![\w-])(Zephyrina|Rex|Pip)(?![\w-])/.test(p), `names leaked: ${p}`);
       assert.ok(!/\bnamed\b|\bcalled\b/.test(p), 'an introduction like "named a friend" was left behind');
       assert.ok(!NEGATIVE_WORDS.test(p), `off-palette or negative wording: ${p.match(NEGATIVE_WORDS)}`);
-      assert.ok(/midnight teal/.test(p) && /amber orange/.test(p), 'the palette is stated');
+      assert.ok(/midnight teal/.test(p) && /warm amber/.test(p), 'the palette is stated');
       assert.ok(p.length < 1900);
     }
   }
@@ -197,7 +197,7 @@ await check('all 8 pictures of a story are different: two moments and two camera
     all.push(a, b);
   });
   assert.strictEqual(new Set(all).size, 8, 'eight different prompts');
-  assert.strictEqual(new Set(all.map(t => t.match(/It is ([^.]+)\./)[1])).size, 4, 'four atmospheres, one per chapter');
+  assert.strictEqual(new Set(all.map(t => t.match(/Lighting: ([^.]+)\./)[1])).size, 4, 'four atmospheres, one per chapter');
 });
 await check('the short prompt is unchanged (70-token cap) next to the detailed one, and a friend "named Pip" becomes a plain noun', () => {
   const r = req({ heroLook: wizard });
@@ -268,6 +268,62 @@ await check('the app sends the long prompt to FLUX with the short one for fallba
     assert.ok(!NEGATIVE_WORDS.test(body.prompt));
   }
   assert.notStrictEqual(sent[1].prompt, sent[2].prompt, 'the two scenes of a chapter differ even without a plan');
+});
+
+
+// ---- Picture prompt v3: the picture shows the realm and the place, not a default forest ----
+import { REALM_ART, clipAtClause, plainPlace } from '../shared/storyEngine/scenes.js';
+await check('every realm draws its own world; no realm gets hills, dusk or horizon scenery by default', () => {
+  const EARTH = /\b(hill|hills|meadow|forest|horizon|dusk|sunset)\b/i;
+  for (const [id, art] of Object.entries(REALM_ART)) {
+    for (let ch = 0; ch < 4; ch++) {
+      for (const sceneType of ['scene_a', 'scene_b']) {
+        const p = buildDetailedPrompt({
+          moment: 'the toddler held a glowing lantern high while the baby dinosaur waved to a sleepy friend',
+          heroDesc: 'a cheerful toddler with straight black hair and a big happy smile, wearing a green dragon-hood explorer outfit with soft yellow spikes',
+          petDesc: 'a cute baby T-Rex with sunny golden yellow skin and a soft cream belly',
+          setting: 'The Ring of Sleeping Comets', centralObject: 'brass lantern', chapterIndex: ch, realmId: id, sceneType
+        });
+        assert.ok(p.includes(art.world), `${id} ch${ch + 1}: the realm world is kept`);
+        assert.ok(/the ring of sleeping comets/.test(p), `${id} ch${ch + 1}: the place is always named, in plain lower case`);
+        assert.ok(!/Ring of Sleeping Comets/.test(p), 'a title-cased place name would get painted as lettering');
+        if (id === 'space') assert.ok(!EARTH.test(p.replace(/storybook/gi, '')), `space ch${ch + 1} has Earth scenery: ${p.match(EARTH)}`);
+        assert.ok(!/firefl/i.test(id === 'space' ? p : ''), 'no fireflies in space');
+        const w = (p.match(/\S+/g) || []).length;
+        assert.ok(w >= DETAILED_MIN_WORDS && w <= DETAILED_MAX_WORDS, `${id}: ${w} words`);
+      }
+    }
+  }
+});
+await check('the place and the hero outfit survive a very long moment (they are cut last, the moment first)', () => {
+  const long = 'the toddler and the dinosaur ' + 'walked slowly past the glowing comet and waved at the sleepy star '.repeat(8);
+  const p = buildDetailedPrompt({ moment: long, heroDesc: 'a cheerful toddler with short wavy brown hair, wearing a tall floppy midnight-blue wizard hat dotted with tiny gold stars', petDesc: 'a cute round green T-Rex', friendDesc: 'a friendly fluffy brown owl with gold round glasses', setting: 'the floating lantern station above the clouds', chapterIndex: 1, realmId: 'space', sceneType: 'scene_a' });
+  assert.ok(/floating lantern station/.test(p) && /wizard hat/.test(p) && /open starry cosmos/.test(p));
+  assert.ok((p.match(/\S+/g) || []).length <= DETAILED_MAX_WORDS);
+});
+await check('clipAtClause and plainPlace never leave a cut-off or title-cased phrase', () => {
+  assert.equal(clipAtClause('one two three', 5), 'one two three');
+  const clipped = clipAtClause('a cheerful toddler with a big smile, wearing a tall hat and the', 9);
+  assert.ok(!/\b(the|and|a)$/.test(clipped), clipped);
+  assert.equal(plainPlace('The Ring of Sleeping Comets'), 'the ring of sleeping comets');
+  assert.equal(plainPlace('brass lantern'), 'the brass lantern');
+  assert.equal(plainPlace(''), '');
+});
+await check('the plan carries the realm: a space story never gets a pirate or jungle world', () => {
+  const r = req({ heroLook: wizard });
+  const plan = buildScenePlan({ chapterText: storyText, bible: bibleFor(r), request: r, chapterIndex: 2 });
+  const a = scenePromptFromPlan(plan, 'scene_a').detailedPrompt;
+  assert.ok(a.includes(REALM_ART[r.realm.id].world), `realm ${r.realm.id}`);
+  for (const [id, art] of Object.entries(REALM_ART)) if (id !== r.realm.id) assert.ok(!a.includes(art.world), `${id} world leaked`);
+});
+
+
+await check('title-cased place names in the moment are written plainly so they are not painted as lettering', async () => {
+  const { lowerTitleCase } = await import('../shared/storyEngine/scenes.js');
+  assert.equal(lowerTitleCase('they drifted toward the Ring of Sleeping Comets at last'), 'they drifted toward the ring of sleeping comets at last');
+  assert.equal(lowerTitleCase('The toddler waved'), 'The toddler waved', 'a sentence start is left alone');
+  const p = buildDetailedPrompt({ moment: 'they floated toward the Ring of Sleeping Comets together', heroDesc: 'a toddler', setting: 'a quiet place', chapterIndex: 2, realmId: 'space', sceneType: 'scene_b' });
+  assert.ok(!/Ring of Sleeping/.test(p) && /ring of sleeping comets/.test(p));
 });
 
 if (failed) { console.error(`${failed} check(s) failed`); process.exit(1); }

@@ -7,6 +7,7 @@ import { secureRandomHex } from "../utils/secureRandom.js";
 import { walletService } from "./walletService.js";
 import { ledgerClient } from "./ledgerClient.js";
 import { domainSyncService, isSplitHousehold, DOMAIN_STATE_KEY_SET } from "./domainSyncService.js";
+import { stripStoryImages, stripHeroStoryImages } from "../../shared/domainSync.js";
 
 const DEVICE_ID_KEY = 'stitch_device_id';
 const QUOTA_EXHAUSTED_KEY = 'firestore_quota_exhausted_until';
@@ -902,6 +903,10 @@ class FirestoreSyncService {
 
       const sanitized = sanitizeForFirestore(pushPayload);
 
+      // Each hero also carries its own copy of its stories (with the same base64 pictures).
+      // Those duplicates are never worth the document budget: drop their pictures always.
+      stripHeroStoryImages(sanitized);
+
       // Guard against Firestore's 1 MiB document size ceiling (which throws invalid-argument):
       // if payload > 850 KB, strip inline data:image/ blobs from savedHeroCards & bedtimeStoryLibrary.
       try {
@@ -917,21 +922,9 @@ class FirestoreSyncService {
             });
           }
           if (!split && sanitized.stateSnapshot && Array.isArray(sanitized.stateSnapshot.bedtimeStoryLibrary)) {
-            sanitized.stateSnapshot.bedtimeStoryLibrary = sanitized.stateSnapshot.bedtimeStoryLibrary.slice(0, 30).map((s) => {
-              if (!s || typeof s !== 'object') return s;
-              const copy = { ...s };
-              if (typeof copy.coverImage === 'string' && copy.coverImage.startsWith('data:')) delete copy.coverImage;
-              if (Array.isArray(copy.pages)) {
-                copy.pages = copy.pages.map((p) => {
-                  if (p && typeof p === 'object' && typeof p.image === 'string' && p.image.startsWith('data:')) {
-                    const { image: _omitImg, ...restP } = p;
-                    return restP;
-                  }
-                  return p;
-                });
-              }
-              return copy;
-            });
+            sanitized.stateSnapshot.bedtimeStoryLibrary = sanitized.stateSnapshot.bedtimeStoryLibrary
+              .slice(0, 30)
+              .map(stripStoryImages);
           }
           if (Array.isArray(sanitized.taskCompletionLogs)) sanitized.taskCompletionLogs = sanitized.taskCompletionLogs.slice(0, 50);
           if (Array.isArray(sanitized.taskLedgerLogs)) sanitized.taskLedgerLogs = sanitized.taskLedgerLogs.slice(0, 50);

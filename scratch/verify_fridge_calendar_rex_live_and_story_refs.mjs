@@ -411,10 +411,8 @@ await test('worker: klein failure falls back to the normal text-only chain; no r
   assert.deepEqual(models, ['@cf/black-forest-labs/flux-1-schnell'], 'no references: FLUX.1 schnell only');
 });
 
-await test('app: chapter 2+ sends the story\'s first real picture; the proxy forwards it; no other image service', () => {
-  const session = { acts: [{ imageUrl: 'data:image/svg+xml;utf8,<svg/>', imageUrlB: jpeg() }, { imageUrl: jpeg(4000) }] };
-  assert.equal(bedtimeStoryService.storyReferenceImage(session, 1), '', 'chapter 1 sets the look');
-  assert.equal(bedtimeStoryService.storyReferenceImage(session, 2), session.acts[0].imageUrlB, 'SVG placeholder skipped');
+await test('app: pictures send only the character sheet (not the story\'s first picture); the proxy forwards references; no other image service', () => {
+  assert.equal(typeof bedtimeStoryService.storyReferenceImage, 'undefined', 'the first-picture reference is gone');
   assert.equal(isReferenceCandidate('https://x/y.png'), false);
   const client = readFileSync('src/services/bedtimeIllustrationService.js', 'utf8');
   assert.ok(client.includes('referenceImages,') && client.includes('this.apiUrl'));
@@ -422,7 +420,7 @@ await test('app: chapter 2+ sends the story\'s first real picture; the proxy for
   const proxy = readFileSync('server/imageGenService.js', 'utf8');
   assert.ok(proxy.includes('referenceImages.length ? { referenceImages }'));
   const story = readFileSync('src/services/bedtimeStoryService.js', 'utf8');
-  assert.equal((story.match(/referenceImageUrls: this\.storyReferenceImages\(session, actNumber\)/g) || []).length, 2, 'both pictures send the sheet + first picture');
+  assert.equal((story.match(/referenceImageUrls: this\.storyReferenceImages\(session, actNumber\)/g) || []).length, 2, 'both pictures send the character sheet');
 });
 
 if (failures) {

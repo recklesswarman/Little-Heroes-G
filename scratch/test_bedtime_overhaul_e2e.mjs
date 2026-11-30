@@ -243,7 +243,7 @@ runTest('tier1', 'F1', 'T1_F1_1: buildBedtimeIllustrationPrompt includes full ch
     chapterText: sampleNarrativeCh1
   });
   assertTrue(prompt.length > 300, `Expected prompt length > 300, got ${prompt.length}`);
-  assertTrue(prompt.includes('Starlight Threshold') || prompt.includes('Starlight Lantern'), 'Prompt must contain narrative landmarks from full chapter text');
+  assertTrue(/starlight threshold|starlight lantern/i.test(prompt), 'Prompt must contain narrative landmarks from full chapter text (place names are written in plain lower case so they are not painted as lettering)');
   assertTrue(!prompt.includes('slice(0, 150)'), 'Prompt must not be sliced to 150 characters');
 });
 
@@ -282,8 +282,8 @@ runTest('tier1', 'F1', 'T1_F1_4: Multi-chapter prompt generation produces distin
   const ch4Prompt = buildBedtimeIllustrationPrompt({ chapterNumber: 4, chapterText: 'Chapter 4: Curling up in a cozy starlight nest, breathing softly.' });
   assertTrue(ch1Prompt !== ch4Prompt, 'Prompts for different chapters must differ');
   // The prompt carries the chapter's own time of night and a different shot, not the raw chapter text.
-  assertTrue(ch1Prompt.includes('dusk') && ch1Prompt.includes('first stars'), 'Ch 1 prompt must reflect arrival (dusk, first stars)');
-  assertTrue(ch4Prompt.includes('sleepiest hour') && ch4Prompt.includes('drowsy'), 'Ch 4 prompt must reflect the sleepy ending');
+  assertTrue(ch1Prompt.includes('warm golden light') && ch1Prompt.includes('welcoming'), 'Ch 1 prompt must reflect arrival (warm golden light, welcoming mood)');
+  assertTrue(ch4Prompt.includes('dim amber glow') && ch4Prompt.includes('drowsy'), 'Ch 4 prompt must reflect the sleepy ending');
 });
 
 runTest('tier1', 'F1', 'T1_F1_5: Prompt sanitization preserves narrative paragraphs without JSON-breaking corruption', () => {
@@ -904,7 +904,7 @@ runTest('tier2', 'F1', 'T2_F1_2: Empty or null chapter text gracefully defaults 
     chapterText: null,
     realmName: 'Whispering Woods'
   });
-  assertTrue(prompt.includes('Whispering Woods') || prompt.includes('Hero'), 'Prompt must default safely');
+  assertTrue(/whispering woods/i.test(prompt) || prompt.includes('Hero'), 'Prompt must default safely');
   assertTrue(!prompt.includes('null') && !prompt.includes('undefined'), 'Prompt must not contain null/undefined tokens');
 });
 
