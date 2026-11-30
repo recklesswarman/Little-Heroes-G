@@ -160,5 +160,15 @@ await check('the chapter prompt tells the writer to use the fixed looks once, in
   assert.ok(/past tense/.test(buildChapterPrompt({ request, bible, chapterIndex: 3 })));
 });
 
+await check('a friend in a picture moment is named by what it is, not "a friend" (which was drawn as a second child)', async () => {
+  const { genericizeNames, buildScenePlan, scenePromptFromPlan } = await import('../shared/storyEngine/scenes.js');
+  assert.strictEqual(genericizeNames('Cinder drifts past Zephyrina', { heroName: HERO, friendNames: [{ name: 'Cinder', noun: 'a small round grey comet' }] }), 'a small round grey comet drifts past the toddler');
+  assert.strictEqual(genericizeNames('Pip waves', { friendNames: ['Pip'] }), 'a friend waves', 'plain names still work');
+  const bible = normalizeBible(raw, request);
+  const plan = buildScenePlan({ chapterText: 'Zephyrina met Cinder. Cinder glowed.', bible, request, chapterIndex: 0 });
+  const a = scenePromptFromPlan(plan, 'scene_a').detailedPrompt;
+  assert.ok(!/Cinder/.test(a));
+});
+
 if (failed) { console.error(`${failed} check(s) failed`); process.exit(1); }
 console.log('all passed');
