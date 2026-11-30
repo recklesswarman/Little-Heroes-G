@@ -74,22 +74,52 @@ export function firestoreSafe(val, inArray = false) {
   return out;
 }
 
+const isInlineImage = (v) => typeof v === 'string' && v.startsWith('data:');
+
+/**
+ * A saved story without its inline (base64) pictures. Covers every shape a story is saved
+ * in: `coverImage`, `pages[].image` (picture books) and `acts[].imageUrl` / `imageUrlB`
+ * (generated bedtime stories, about 450 KB per picture). Text and non-inline URLs stay.
+ */
+export function stripStoryImages(story) {
+  if (!story || typeof story !== 'object') return story;
+  const copy = { ...story };
+  if (isInlineImage(copy.coverImage)) delete copy.coverImage;
+  const dropFrom = (list, keys) => list.map((item) => {
+    if (!item || typeof item !== 'object') return item;
+    if (!keys.some((k) => isInlineImage(item[k]))) return item;
+    const rest = { ...item };
+    for (const k of keys) if (isInlineImage(rest[k])) delete rest[k];
+    return rest;
+  });
+  if (Array.isArray(copy.pages)) copy.pages = dropFrom(copy.pages, ['image']);
+  if (Array.isArray(copy.acts)) copy.acts = dropFrom(copy.acts, ['imageUrl', 'imageUrlB', 'image']);
+  return copy;
+}
+
+/**
+ * Drops the inline pictures from the copy of the story library each hero carries
+ * (`heroes[]`, `heroesMap{}`, `selectedHero`) in a household payload. Mutates `payload`.
+ */
+export function stripHeroStoryImages(payload) {
+  if (!payload || typeof payload !== 'object') return payload;
+  const fixHero = (h) => {
+    if (!h || typeof h !== 'object' || !Array.isArray(h.bedtimeStoryLibrary)) return h;
+    return { ...h, bedtimeStoryLibrary: h.bedtimeStoryLibrary.map(stripStoryImages) };
+  };
+  if (Array.isArray(payload.heroes)) payload.heroes = payload.heroes.map(fixHero);
+  if (payload.heroesMap && typeof payload.heroesMap === 'object') {
+    for (const k of Object.keys(payload.heroesMap)) payload.heroesMap[k] = fixHero(payload.heroesMap[k]);
+  }
+  if (payload.selectedHero) payload.selectedHero = fixHero(payload.selectedHero);
+  return payload;
+}
+
 /** A story too big for one document keeps its text and drops its inline pictures. */
 export function fitStoryInDoc(story) {
   if (!story || typeof story !== 'object') return story;
   if (JSON.stringify(story).length <= MAX_DOC_BYTES) return story;
-  const copy = { ...story };
-  if (typeof copy.coverImage === 'string' && copy.coverImage.startsWith('data:')) delete copy.coverImage;
-  if (Array.isArray(copy.pages)) {
-    copy.pages = copy.pages.map((p) => {
-      if (p && typeof p === 'object' && typeof p.image === 'string' && p.image.startsWith('data:')) {
-        const { image: _img, ...rest } = p;
-        return rest;
-      }
-      return p;
-    });
-  }
-  return copy;
+  return stripStoryImages(story);
 }
 
 /** What the cloud would hold for an item (without the order), to compare versions. */

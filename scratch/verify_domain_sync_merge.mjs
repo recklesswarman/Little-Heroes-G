@@ -111,3 +111,26 @@ assert.equal(fitStoryInDoc({ id: 's2', pages: [{ image: 'data:image/png;base64,A
 console.log('  ✅ oversized stories drop inline pictures, keep text');
 
 console.log('🎉 Domain sync merge suite passed.');
+
+// Generated bedtime stories keep pictures in acts[].imageUrl/imageUrlB (about 450 KB each).
+{
+  const { stripStoryImages, stripHeroStoryImages } = await import('../shared/domainSync.js');
+  const pic = 'data:image/jpeg;base64,' + 'A'.repeat(450_000);
+  const story = { id: 's9', title: 'T', coverImage: pic, acts: [
+    { text: 'one', imageUrl: pic, imageUrlB: pic },
+    { text: 'two', imageUrl: 'https://x/y.png' }
+  ] };
+  const slim = stripStoryImages(story);
+  assert.equal(slim.acts[0].imageUrl, undefined);
+  assert.equal(slim.acts[0].imageUrlB, undefined);
+  assert.equal(slim.acts[0].text, 'one', 'text stays');
+  assert.equal(slim.acts[1].imageUrl, 'https://x/y.png', 'non-inline urls stay');
+  assert.equal(slim.coverImage, undefined);
+  assert.ok(JSON.stringify(slim).length < 2000);
+  assert.ok(story.acts[0].imageUrl, 'input is not mutated');
+  const payload = { heroes: [{ id: 'h', bedtimeStoryLibrary: [story] }], heroesMap: { h: { bedtimeStoryLibrary: [story] } }, selectedHero: { bedtimeStoryLibrary: [story] } };
+  stripHeroStoryImages(payload);
+  assert.ok(JSON.stringify(payload).length < 6000, 'hero copies carry no pictures');
+  assert.ok(JSON.stringify(fitStoryInDoc({ ...story, acts: [story.acts[0], story.acts[0], story.acts[0]] })).length < 5000, 'oversized story fits');
+  console.log('✅ story pictures stay out of synced documents');
+}

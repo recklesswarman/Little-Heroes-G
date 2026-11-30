@@ -22,7 +22,7 @@ import {
   generateFullBedtimeStory
 } from '../data/bedtimeStoryData.js';
 import { PETS_DATABASE } from '../data/petsData.js';
-import { bedtimeIllustrationService, isReferenceCandidate, randomPictureSeed } from './bedtimeIllustrationService.js';
+import { bedtimeIllustrationService, randomPictureSeed } from './bedtimeIllustrationService.js';
 import { sanitizeWish } from '../../shared/storyEngine/safety.js';
 import { petSpeciesFromName, buildRequest, generateBedtimeChapter } from '../../shared/storyEngine/engine.js';
 import { makeFirebaseGenerate } from './firebaseEngineAdapter.js';
@@ -713,27 +713,14 @@ class BedtimeStoryService {
   }
 
   /**
-   * Reference pictures for a page: the kid's character sheet (same hero in every story) and, from
-   * chapter 2 on, the story's first picture (same scene style within the story). At most 2.
+   * The references a story picture is drawn with: only the kid's character sheet (their hero and pet).
+   * The story's own first picture is NOT sent any more: the picture model copied its scenery into every
+   * later picture, which is why chapters kept coming out in the same place.
    */
-  storyReferenceImages(session, actNumber = 1) {
+  storyReferenceImages(session) {
     let sheet = '';
     try { sheet = session?.heroId ? getCharacterSheet(this.sheetLookFor(session)) : ''; } catch { sheet = ''; }
-    return [sheet, this.storyReferenceImage(session, actNumber)].filter(Boolean).slice(0, 2);
-  }
-
-  /**
-   * The story's first picture, used as the character reference for chapter 2 on, so the hero and
-   * companion look the same on every page. Chapter 1 has none (its pictures set the look).
-   */
-  storyReferenceImage(session, actNumber = 1) {
-    if (!session || Number(actNumber) <= 1 || !Array.isArray(session.acts)) return '';
-    for (const act of session.acts) {
-      for (const url of [act?.imageUrl, act?.imageUrlB]) {
-        if (isReferenceCandidate(url)) return url;
-      }
-    }
-    return '';
+    return [sheet].filter(Boolean);
   }
 
   /**

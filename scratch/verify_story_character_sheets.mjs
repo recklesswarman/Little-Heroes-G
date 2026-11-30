@@ -78,7 +78,7 @@ await test('drawn once on the Worker, kept on the device, redrawn on request or 
   assert.equal(getCharacterSheet(look), b, 'a failed redraw keeps the old sheet');
 });
 
-await test('story pictures send the sheet (chapter 1) and the sheet + first picture (chapter 2 on)', () => {
+await test('story pictures send only the character sheet (never the story\'s first picture, which leaked its scenery)', () => {
   const hero = store.getState().selectedHero;
   const session = { heroId: hero.id, petId: '1', petName: 'Rex', childContext: { activePet: { name: 'Rex the T-Rex' } }, acts: [] };
   localStorage.clear();
@@ -89,7 +89,7 @@ await test('story pictures send the sheet (chapter 1) and the sheet + first pict
   assert.deepEqual(bedtimeStoryService.storyReferenceImages(session, 1), [sheet]);
   const first = fakeImage('page1');
   session.acts = [{ imageUrl: first }];
-  assert.deepEqual(bedtimeStoryService.storyReferenceImages(session, 2), [sheet, first]);
+  assert.deepEqual(bedtimeStoryService.storyReferenceImages(session, 2), [sheet], 'chapter 2 sends the sheet only');
   const body = bedtimeStoryService.buildStoryRequestBody(session, 1, '', { realm: { id: 'space' }, moral: { id: 'kindness' } });
   assert.equal(body.heroHair, heroHairFor(hero.id));
   assert.equal(body.petSkin, petSkinFor(hero.id, '1'));

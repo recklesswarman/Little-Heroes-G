@@ -23,7 +23,7 @@ const LOOK_WORDS = 9;
 
 const CLOSING_LINE_PATTERN = /(close your eyes|your eyes|sweet dreams|sleep tight|good\s?night|drift(?:ing)? (?:off )?(?:in)?to (?:sleep|dreams)|^once upon a time|^chapter \d+)/i;
 const INSTRUCTION_PATTERN = /\b(breath\w*|inhale|exhale|counts?)\b/i;
-const DANGLING_END_WORDS = new Set(['the', 'a', 'an', 'of', 'and', 'to', 'with', 'in', 'on', 'as', 'by', 'at', 'for', 'into', 'over']);
+const DANGLING_END_WORDS = new Set(['the', 'a', 'an', 'of', 'and', 'to', 'with', 'in', 'on', 'as', 'by', 'at', 'for', 'into', 'over', 'beside', 'under', 'near', 'above', 'toward', 'through', 'along', 'across', 'around', 'behind', 'while', 'but', 'or']);
 const SPATIAL_WORDS = new Set([
   'under', 'beneath', 'beside', 'across', 'upon', 'among', 'atop', 'along', 'inside', 'behind',
   'above', 'through', 'around', 'toward', 'near', 'over', 'within', 'between', 'on', 'in'
@@ -189,36 +189,82 @@ function composePrompt(focus, descriptors, setting) {
 // nouns, there are no negatives (FLUX has no negative prompt, and naming a colour to avoid can bring it in), and
 // the palette is stated positively so pink and purple never appear.
 
-const DETAILED_STYLE = "A soft 3D clay claymation children's storybook illustration with rounded friendly shapes, fuzzy felt and clay textures, shallow depth of field and soft volumetric light";
+const DETAILED_STYLE = "A soft 3D clay claymation children's storybook illustration with rounded friendly shapes, felt and clay textures and soft volumetric light";
 const DETAILED_FINISH = 'Everything has gentle rounded edges, tiny hand-made details, soft shadows and a cozy, safe, dreamy feeling.';
-const DETAILED_PALETTE = 'Color palette: deep midnight teal, glowing starlight cyan, warm amber orange and fresh emerald green; every glow, spark and symbol is cyan, amber or green.';
+const DETAILED_PALETTE = 'Color palette: midnight teal, starlight cyan, warm amber and emerald green; every glow is cyan, amber or green.';
 
-// Time, light and mood by chapter (the story has four).
+// What each realm LOOKS like. Written as things to draw (never "no trees"): a picture model paints whatever the
+// prompt names, so an Earth-nature default (hills, fireflies, dusk) would leak into every realm.
+export const REALM_ART = {
+  space: {
+    world: 'an open starry cosmos of floating platforms, glowing ringed planets and soft comets in deep blue space',
+    air: ['tiny drifting stars', 'slow trails of cyan star dust', 'a few softly glowing comets']
+  },
+  dino_jungle: {
+    world: 'a warm prehistoric jungle of giant ferns, huge glowing leaves, mossy boulders and steaming hot springs',
+    air: ['floating glowing spores', 'soft rising steam', 'a few drifting fireflies']
+  },
+  pirate_lagoon: {
+    world: 'a calm starlit lagoon with glassy turquoise water, white sand, shells, palm trees and a small wooden sloop',
+    air: ['sparkles floating on the water', 'a few drifting fireflies over the sand', 'soft sea mist']
+  },
+  enchanted_castle: {
+    world: 'a cozy storybook castle of warm stone walls, arched windows, glowing hearths, tapestries and star-topped towers',
+    air: ['rising hearth sparks', 'drifting candle glow', 'tiny floating lanterns']
+  }
+};
+const NEUTRAL_ART = { world: '', air: ['soft floating sparkles', 'gentle glowing motes', 'drifting starlight'] };
+
+// Light and mood by chapter (the story has four). Light only: the place comes from the realm and the plot.
 const CHAPTER_ATMOSPHERE = [
-  { time: 'dusk with the very first stars appearing', light: 'warm golden afterglow low on the horizon under a cool teal sky', air: 'a few drifting fireflies', mood: 'curious and welcoming, with bright wide-open eyes' },
-  { time: 'a calm starlit night', light: 'bright silver-cyan starlight with a soft amber lantern glow on the characters', air: 'glowing fireflies and ribbons of soft aurora', mood: 'full of wonder, with gentle excited smiles' },
-  { time: 'a deep starry night with a bright round moon', light: 'cool moonbeams with warm amber highlights and tiny glowing magic motes', air: 'slowly drifting aurora ribbons', mood: 'kind and cooperative, with warm proud smiles' },
-  { time: 'the sleepiest hour of the night', light: 'a very soft, dim amber glow with a gentle halo of starlight and low contrast', air: 'slowly falling starlight snow', mood: 'peaceful and drowsy, with eyes half closed and tiny content smiles' }
+  { light: 'warm golden light with a cool teal sky', mood: 'curious and welcoming, with bright wide-open eyes' },
+  { light: 'bright silver-cyan light with a soft amber lantern glow on the characters', mood: 'full of wonder, with gentle excited smiles' },
+  { light: 'cool moonlight with warm amber highlights and tiny glowing magic motes', mood: 'kind and cooperative, with warm proud smiles' },
+  { light: 'a very soft, dim amber glow with a gentle halo of starlight and low contrast', mood: 'peaceful and drowsy, with eyes half closed and tiny content smiles' }
 ];
 
 // Two different camera positions per chapter so the two pictures of a chapter never look alike.
 const SHOTS = {
   scene_a: [
-    'a wide establishing shot at eye level, the characters small in the lower third and the place filling the frame',
-    'a wide three-quarter view from slightly above, a winding path leading the eye into the scene',
-    'a wide low-angle shot looking up at the setting, with the characters in the foreground',
-    'a wide, calm, symmetrical shot of the sleepy place, the characters centered and small'
+    'a wide establishing shot at eye level, the characters small and the place filling the frame',
+    'a wide three-quarter view from slightly above, a winding path leading into the scene',
+    'a wide low-angle shot looking up at the setting, the characters in the foreground',
+    'a wide, calm, symmetrical shot of the sleepy place, the characters small and centered'
   ],
   scene_b: [
-    'a close medium shot at the characters\' eye level, focused on their happy faces and what they hold',
+    'a close medium shot at eye level, focused on their happy faces and what they hold',
     'an over-the-shoulder medium shot looking toward what they have just discovered',
-    'a close, slightly low-angle shot of the characters working together, hands and faces large in the frame',
+    'a close, slightly low-angle shot of the characters working together, hands and faces large',
     'a very close, soft-focus shot of the characters curled up together and nearly asleep'
   ]
 };
 
 // A picture model repaints anything the prompt leaves open, so the child's hair and the pet's colour would change from
 // picture to picture. When no look sheet fixes them, one of each is picked from the story's seed and used in all eight.
+
+/** At most `max` words, ending at a comma or full stop when one is near, so a look never stops mid-phrase ("a cozy."). */
+export function clipAtClause(text, max) {
+  const words = String(text || '').split(' ').filter(Boolean);
+  if (words.length <= max) return words.join(' ');
+  const cut = words.slice(0, max);
+  for (let i = cut.length - 1; i >= Math.floor(max * 0.8); i--) {
+    if (/[,;.]$/.test(cut[i])) return cut.slice(0, i + 1).join(' ').replace(/[,;.]$/, '');
+  }
+  while (cut.length > 3 && DANGLING_END_WORDS.has(cut[cut.length - 1].toLowerCase().replace(/[^a-z]/g, ''))) cut.pop();
+  return cut.join(' ');
+}
+
+/** "the Ring of Sleeping Comets" -> "the ring of sleeping comets": a run of title-cased words is painted as lettering. */
+export function lowerTitleCase(text) {
+  return String(text || '').replace(/(?<=\S\s)([A-Z][a-z']+(?:\s+(?:of|the|and|in|on)(?=\s+[A-Z]))?(?:\s+[A-Z][a-z']+)+)/g, (m) => m.toLowerCase());
+}
+
+/** A place or object written as plain words ("a ring of sleeping comets"): a title-cased name gets painted as lettering. */
+export function plainPlace(text) {
+  const t = String(text || '').replace(/\s+/g, ' ').trim().toLowerCase().split(/\s+(?:that|which|who|where)\s+/)[0];
+  if (!t) return '';
+  return /^(the|a|an)\b/.test(t) ? t : `the ${t}`;
+}
 
 const wordCount = (t) => (String(t).match(/\S+/g) || []).length;
 
@@ -231,12 +277,14 @@ export function buildDetailedPrompt(parts = {}) {
   const sceneType = parts.sceneType === 'scene_b' ? 'scene_b' : 'scene_a';
   const atmo = CHAPTER_ATMOSPHERE[idx];
   // Every field is cleaned and capped on its own, so no single long input can push the prompt out of its window.
-  const clean = (t, max) => scrubColors(String(t || '').replace(/[\u0000-\u001f\u007f<>{}`"]/g, ' ').replace(/\s+/g, ' ').trim().split(' ').filter(Boolean).slice(0, max).join(' ')).replace(/[.\s]+$/, '');
+  const clean = (t, max) => scrubColors(clipAtClause(String(t || '').replace(/[\u0000-\u001f\u007f<>{}`"]/g, ' ').replace(/\s+/g, ' ').trim(), max)).replace(/[.\s]+$/, '');
 
-  const assemble = (caps, { finish, place }) => {
-    const moment = clean(parts.moment, caps.moment);
-    const setting = clean(parts.setting, 20);
-    const centralObject = clean(parts.centralObject, 10);
+  const art = REALM_ART[parts.realmId] || NEUTRAL_ART;
+  const air = art.air[(Number.isInteger(parts.chapterIndex) ? parts.chapterIndex : 0) % art.air.length];
+  const assemble = (caps, { finish, place, extra, pose }) => {
+    const moment = lowerTitleCase(clean(parts.moment, caps.moment));
+    const setting = plainPlace(clean(parts.setting, caps.setting));
+    const centralObject = plainPlace(clean(parts.centralObject, caps.object));
     const cast = [`The hero is ${clean(parts.heroDesc, caps.hero) || 'a cheerful toddler with a big happy smile'}.`];
     if (parts.petDesc) cast.push(`Beside the hero is ${clean(parts.petDesc, caps.pet)}.`);
     if (parts.friendDesc) cast.push(`Also in the scene is ${clean(parts.friendDesc, caps.friend)}.`);
@@ -244,8 +292,10 @@ export function buildDetailedPrompt(parts = {}) {
       `${DETAILED_STYLE}, shown as ${SHOTS[sceneType][idx]}.`,
       moment ? `What is happening: ${moment}.` : '',
       cast.join(' '),
-      place && setting ? `The setting is ${setting}${centralObject ? `, with ${centralObject} as a glowing focal detail` : ''}.` : '',
-      `It is ${atmo.time}. Lighting: ${atmo.light}. In the air: ${atmo.air}. The mood is ${atmo.mood}.`,
+      pose ? 'They are busy with the action, turned toward it, not posing for the camera.' : '',
+      setting ? `The place is ${setting}${centralObject ? `, with ${plainPlace(centralObject)} as a glowing focal detail` : ''}.` : '',
+      place && art.world ? `Everything around them is ${art.world}.` : '',
+      `Lighting: ${atmo.light}.${extra && air ? ` In the air: ${air}.` : ''}${extra ? ` The mood is ${atmo.mood}.` : ''}`,
       finish ? DETAILED_FINISH : '',
       DETAILED_PALETTE
     ].filter(Boolean).join(' ').replace(/\s{2,}/g, ' ').trim();
@@ -254,12 +304,13 @@ export function buildDetailedPrompt(parts = {}) {
   // Over budget: give up the least important things first, one step at a time, and stop as soon as it fits.
   // The moment and the cast are cut last and never removed.
   const steps = [
-    { finish: false },
-    { place: false },
-    { moment: 30 }, { friend: 14 }, { moment: 20 }, { pet: 16 }, { hero: 28 }, { moment: 12 }, { friend: 9 }, { hero: 20 }, { pet: 10 }
+    { finish: false }, { extra: false }, { pose: false }, { object: 6 },
+    { moment: 30 }, { friend: 14 }, { setting: 14 }, { moment: 20 }, { pet: 16 },
+    { moment: 12 }, { friend: 9 }, { setting: 10 }, { pet: 10 },
+    { hero: 40 }, { moment: 8 }, { place: false }, { hero: 28 }, { friend: 6 }, { pet: 7 }, { hero: 20 }, { setting: 7 }
   ];
-  const caps = { moment: 46, hero: 38, pet: 24, friend: 20 };
-  const keep = { finish: true, place: true };
+  const caps = { moment: 40, hero: 52, pet: 24, friend: 20, setting: 20, object: 10 };
+  const keep = { finish: true, place: true, extra: true, pose: true };
   let text = assemble(caps, keep);
   for (const step of steps) {
     if (wordCount(text) <= DETAILED_MAX_WORDS) break;
@@ -295,7 +346,11 @@ export function buildScenePlan(args) {
     const petSheetFull = fullLook(pet?.visualSheet);
     const hasColour = /\b(green|orange|blue|teal|yellow|golden|gold|amber|brown|red|cream|white|gr[ae]y|silver|black|emerald|tan)\b/i.test(petSheetFull);
     const seededSkin = `${pickSkin(request.petSkin) || PET_SKINS[(seed >> 3) % PET_SKINS.length]} skin and a soft cream belly`;
-    const petDetailed = petSheetFull && species && petSheetFull.toLowerCase().includes(species)
+    // The kid's character sheet fixes the pet's colour; the planner's own colour for the pet must not override it.
+    const sheetSkin = pickSkin(request.petSkin);
+    const petDetailed = sheetSkin
+      ? `a cute baby ${petSpeciesWords} with ${seededSkin}`
+      : petSheetFull && species && petSheetFull.toLowerCase().includes(species)
       ? `a cute ${petSheetFull}${hasColour ? '' : ` with ${seededSkin}`}`
       : `a cute baby ${petSpeciesWords}${petSheetFull ? `, ${petSheetFull}` : ''}${hasColour ? '' : ` with ${seededSkin}`}`;
     const heroDesc = `a cheerful toddler ${heroLook}`;
@@ -329,6 +384,7 @@ export function buildScenePlan(args) {
         setting: cleanField(bible.plotDNA?.setting, 140),
         centralObject: cleanField(bible.plotDNA?.centralObject, 80),
         chapterIndex,
+        realmId: request.realm?.id,
         sceneType: id
       });
       return { id, focus, prompt: composePrompt(focus, descriptors, setting), detailedPrompt };
