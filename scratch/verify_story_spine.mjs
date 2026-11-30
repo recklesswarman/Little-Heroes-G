@@ -136,5 +136,29 @@ await check('pictures follow the planner\'s storyboard and place when it has one
   assert.ok(scenePromptFromPlan(plan2, 'scene_a').detailedPrompt.length > 200, 'no storyboard: still a full prompt from the prose');
 });
 
+await check('a plan without the spine (no goal, obstacle or places) is asked for again; if none has one, the last plan is still used', async () => {
+  const { planBible } = await import('../shared/storyEngine/engine.js');
+  const bare = JSON.stringify({ title: 'Bare', characters: [{ name: HERO, role: 'hero' }], plotDNA: { setting: 'a quiet place', conflict: 'a small puzzle', helper: 'a friend', twist: 'a surprise', resolution: 'teamwork', centralObject: 'a lantern', arc: 'a calm arc', problemType: 'lost-thing', twistType: 'small-kindness-grows' }, beats: [] });
+  const full = JSON.stringify(raw);
+  let calls = 0;
+  const gen = (...texts) => async () => texts[Math.min(calls++, texts.length - 1)];
+  const r1 = await planBible({ generate: gen(bare, full), request });
+  assert.strictEqual(calls, 2, 'asked again once');
+  assert.strictEqual(r1.bible.plotDNA.want, 'bring Cinder to a quiet place to rest');
+  calls = 0;
+  const r2 = await planBible({ generate: gen(bare), request });
+  assert.strictEqual(calls, 3, 'every attempt used');
+  assert.strictEqual(r2.planned, true, 'the model\'s plan is still used, not the offline plan');
+  assert.strictEqual(r2.bible.title, 'Bare');
+  assert.strictEqual(r2.ledgerCheck.planned, true);
+});
+
+await check('the chapter prompt tells the writer to use the fixed looks once, in passing, and to write in the past tense', () => {
+  const bible = normalizeBible(raw, request);
+  assert.ok(/mention each at most once, in passing/.test(buildChapterPrompt({ request, bible, chapterIndex: 0 })));
+  assert.ok(/do not repeat the outfit or the colours/.test(buildChapterPrompt({ request, bible, chapterIndex: 2 })));
+  assert.ok(/past tense/.test(buildChapterPrompt({ request, bible, chapterIndex: 3 })));
+});
+
 if (failed) { console.error(`${failed} check(s) failed`); process.exit(1); }
 console.log('all passed');

@@ -50,7 +50,7 @@ const bibleJson = JSON.stringify({
     { name: HERO, role: 'hero', motivation: 'to help Pip find the way home', traits: ['kind'] },
     { name: 'Pip', role: 'friend', motivation: 'to find a lost lullaby', traits: ['shy'], visualSheet: 'a small round owl with amber eyes' }
   ],
-  plotDNA: { setting: 'moon meadow', conflict: 'a lost lullaby', helper: 'Pip', twist: 'the lantern hums', resolution: 'sharing the song', centralObject: 'humming lantern', arc: 'search to sleep' },
+  plotDNA: { setting: 'moon meadow', conflict: 'a lost lullaby', helper: 'Pip', twist: 'the lantern hums', resolution: 'sharing the song', centralObject: 'humming lantern', arc: 'search to sleep', want: 'a concrete goal', obstacle: 'a gentle obstacle', locations: [{ name: 'a first place', visual: 'a place you can see' }, { name: 'a second place', visual: 'another place you can see' }] },
   beats: [
     { summary: 'Zephyrina hears a faint hum.', characters: [HERO] },
     { summary: 'They meet Pip who lost a song.', characters: [HERO, 'Pip'] },

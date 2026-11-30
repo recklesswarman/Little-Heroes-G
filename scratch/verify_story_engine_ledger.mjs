@@ -78,7 +78,7 @@ await check('findNearDuplicate returns the offending entry; empty ledger never c
 const bibleOf = (conflict, twist, object, extra = {}) => normalizeBible({
   title: extra.title || 'A Sleepy Tale',
   characters: [{ name: HERO, role: 'hero' }, { name: 'Pip', role: 'friend' }],
-  plotDNA: { setting: 'moon meadow', conflict, helper: 'a kind owl', twist, resolution: 'sharing', centralObject: object, arc: 'worry to sleep' }
+  plotDNA: { setting: 'moon meadow', conflict, helper: 'a kind owl', twist, resolution: 'sharing', centralObject: object, arc: 'worry to sleep', want: 'a concrete goal', obstacle: 'a gentle obstacle', locations: [{ name: 'a first place', visual: 'a place you can see' }, { name: 'a second place', visual: 'another place you can see' }] }
 }, buildRequest({ heroName: HERO }, { realm, moral }));
 
 await check('a fingerprint is compact: every field trimmed, worst-case entry under 700 bytes', () => {
@@ -136,7 +136,7 @@ await check('buildRequest carries the cleaned digest and friends; avoid list and
 // ---------- planner re-plan loop with a scripted model
 const planJson = (conflict, twist, object) => JSON.stringify({
   title: 'T', characters: [{ name: HERO, role: 'hero' }, { name: 'Pip', role: 'friend' }],
-  plotDNA: { setting: 'moon meadow', conflict, helper: 'a kind owl', twist, resolution: 'sharing', centralObject: object, arc: 'worry to sleep' }
+  plotDNA: { setting: 'moon meadow', conflict, helper: 'a kind owl', twist, resolution: 'sharing', centralObject: object, arc: 'worry to sleep', want: 'a concrete goal', obstacle: 'a gentle obstacle', locations: [{ name: 'a first place', visual: 'a place you can see' }, { name: 'a second place', visual: 'another place you can see' }] }
 });
 function scripted(responses, prompts = []) {
   let i = 0;
@@ -237,7 +237,7 @@ await check('the one-shot story reports ledgerCheck from planning; later chapter
 // ---------- theme labels: the live test found five stories with different words and the same idea
 const typedPlan = (conflict, twist, object, problemType, twistType) => JSON.stringify({
   title: 'T', characters: [{ name: HERO, role: 'hero' }, { name: 'Pip', role: 'friend' }],
-  plotDNA: { setting: 'moon meadow', conflict, helper: 'a kind owl', twist, resolution: 'sharing', centralObject: object, arc: 'worry to sleep', problemType, twistType }
+  plotDNA: { setting: 'moon meadow', conflict, helper: 'a kind owl', twist, resolution: 'sharing', centralObject: object, arc: 'worry to sleep', problemType, twistType, want: 'a concrete goal', obstacle: 'a gentle obstacle', locations: [{ name: 'a first place', visual: 'a place you can see' }, { name: 'a second place', visual: 'another place you can see' }] }
 });
 const entryOf = (bible, i) => fingerprintFromBible(bible, { id: `t${i}`, t: i + 1 });
 
