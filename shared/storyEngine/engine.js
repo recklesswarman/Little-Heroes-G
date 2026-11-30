@@ -94,7 +94,7 @@ export function offlineChapter(proceduralChapter, idx, request) {
 
 function cleanSummaries(list) {
   return (Array.isArray(list) ? list : [])
-    .map(s => cleanField(typeof s === 'string' ? s : (s && s.summary) || '', 240))
+    .map(s => cleanField(typeof s === 'string' ? s : (s && s.summary) || '', 560))
     .filter(Boolean).slice(0, 3);
 }
 
@@ -144,7 +144,7 @@ export async function planBible({ generate, request, recentTitles = [], recentAr
     try {
       const text = await generate(
         buildBiblePrompt(request, { recentTitles, recentArchetypes, research, avoid, recentTypes }),
-        { json: true, temperature: 0.9, maxOutputTokens: 3000 }
+        { json: true, temperature: 0.9, maxOutputTokens: 5000 }
       );
       const raw = parseJsonLoose(text);
       if (raw && Array.isArray(raw.characters) && raw.plotDNA) bible = normalizeBible(raw, request);

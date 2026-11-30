@@ -61,6 +61,21 @@ function field(value, max, fallback = '') {
   return cleanField(value, max) || fallback;
 }
 
+/**
+ * A plan sentence kept whole: safety checks run on the full text (cleanField), then it is cut at a
+ * word end (or a clause end) instead of mid-word, so the writer never sees "...tired because the
+ * leader has been glowing bright at".
+ */
+export function sentenceField(value, max, fallback = '') {
+  const full = cleanField(value, 600);
+  if (!full) return fallback;
+  if (full.length <= max) return full.replace(/[\s,;:]+$/, '');
+  const cut = full.slice(0, max + 1);
+  const clause = Math.max(cut.lastIndexOf('. '), cut.lastIndexOf('; '), cut.lastIndexOf(', '));
+  const end = clause > max * 0.6 ? clause : cut.lastIndexOf(' ');
+  return (end > 20 ? cut.slice(0, end) : full.slice(0, max)).replace(/[\s,;:.-]+$/, '').replace(/\b(a|an|the|of|and|to|with|in|on|at|for|because|that)$/i, '').trim() || fallback;
+}
+
 function cleanTraits(traits) {
   if (!Array.isArray(traits)) return [];
   return traits.map(t => field(t, 24)).filter(Boolean).slice(0, 4);
@@ -109,14 +124,25 @@ export function normalizeBible(raw, request) {
   }
 
   const dna = src.plotDNA && typeof src.plotDNA === 'object' ? src.plotDNA : {};
+  const locations = (Array.isArray(dna.locations) ? dna.locations : []).slice(0, 3).map(l => {
+    const o = l && typeof l === 'object' ? l : {};
+    return { name: sentenceField(o.name, 50), visual: sentenceField(o.visual, 180) };
+  }).filter(l => l.name && l.visual);
   const plotDNA = {
-    setting: field(dna.setting, 80, request.realm?.name || 'a quiet moonlit place'),
-    conflict: field(dna.conflict, 80, 'a small gentle puzzle'),
-    helper: field(dna.helper, 60, 'a kind new friend'),
-    twist: field(dna.twist, 80, 'a surprising kindness'),
-    resolution: field(dna.resolution, 80, 'teamwork and patience'),
-    centralObject: field(dna.centralObject, 60, 'a glowing lantern'),
-    arc: field(dna.arc, 80, 'from curiosity to cozy sleep'),
+    setting: sentenceField(dna.setting, 140, request.realm?.name || 'a quiet moonlit place'),
+    conflict: sentenceField(dna.conflict, 200, 'a small gentle puzzle'),
+    helper: sentenceField(dna.helper, 120, 'a kind new friend'),
+    twist: sentenceField(dna.twist, 200, 'a surprising kindness'),
+    resolution: sentenceField(dna.resolution, 200, 'teamwork and patience'),
+    centralObject: sentenceField(dna.centralObject, 100, 'a glowing lantern'),
+    arc: sentenceField(dna.arc, 160, 'from curiosity to cozy sleep'),
+    // The spine: something the hero wants, what gently stands in the way, a detail planted early that pays off later.
+    want: sentenceField(dna.want, 160),
+    obstacle: sentenceField(dna.obstacle, 160),
+    plant: sentenceField(dna.plant, 160),
+    payoff: sentenceField(dna.payoff, 160),
+    // 2-3 places chosen for THIS plot (what you can see there); the realm only supplies the look.
+    locations,
     // Labels from fixed lists only; anything else (including hostile text) becomes empty.
     problemType: cleanProblemType(dna.problemType),
     twistType: cleanTwistType(dna.twistType)
@@ -124,12 +150,28 @@ export function normalizeBible(raw, request) {
 
   const srcBeats = Array.isArray(src.beats) ? src.beats : [];
   const knownNames = new Set(characters.map(c => c.name.toLowerCase()));
+  const placeNames = new Map(locations.map(l => [l.name.toLowerCase(), l.name]));
   const beats = [0, 1, 2, 3].map(i => {
     const b = srcBeats[i] && typeof srcBeats[i] === 'object' ? srcBeats[i] : {};
     const names = (Array.isArray(b.characters) ? b.characters : [])
       .map(n => field(n, 30)).filter(n => n && knownNames.has(n.toLowerCase()));
     if (!names.some(n => n.toLowerCase() === heroName.toLowerCase())) names.unshift(heroName);
-    return { summary: field(b.summary, 200, beatStage(i)), characters: names.slice(0, 4) };
+    const events = (Array.isArray(b.events) ? b.events : []).map(e => sentenceField(e, 140)).filter(Boolean).slice(0, 3);
+    const scenes = (Array.isArray(b.scenes) ? b.scenes : []).slice(0, 2).map(sc => {
+      const o = sc && typeof sc === 'object' ? sc : {};
+      return {
+        moment: sentenceField(o.moment, 200),
+        props: (Array.isArray(o.props) ? o.props : []).map(p => sentenceField(p, 40)).filter(Boolean).slice(0, 3)
+      };
+    });
+    return {
+      summary: sentenceField(b.summary, 200, beatStage(i)),
+      characters: names.slice(0, 4),
+      goal: sentenceField(b.goal, 140),
+      events,
+      place: placeNames.get(String(b.place || '').trim().toLowerCase()) || '',
+      scenes: scenes.length === 2 && scenes.every(sc => sc.moment) ? scenes : []
+    };
   });
 
   const tone = TONES.includes(src.tone) ? src.tone : (TONES.includes(request.tone) ? request.tone : 'calm');
@@ -216,7 +258,11 @@ ${avoid.map(a => `- ${a}`).join('\n')}` : ''}${recentTypes.problemTypes?.length 
 RECENT THEMES FOR THIS CHILD (choose a different problemType and a different twistType): problem types ${JSON.stringify(recentTypes.problemTypes || [])}; twist types ${JSON.stringify(recentTypes.twistTypes || [])}.` : ''}
 THEME LABELS: label the story with exactly one problemType from ${JSON.stringify(PROBLEM_TYPES)} and exactly one twistType from ${JSON.stringify(TWIST_TYPES)}. Use the values exactly as written.
 
-RULES: Always kid-appropriate and gentle: no danger, no scary beings, no violence. Never use pink or purple.${avoidRule(request) ? ` ${avoidRule(request)}` : ''} Give every recurring character a fixed name, a clear kind motivation, and a short fixed visual description.
+STORY SPINE (what makes it a story, not a mood): ${request.heroName} WANTS something concrete and visible (an object to return, a friend to reach, a light to relight). Something gentle STANDS IN THE WAY (a small worry such as a dim light, a lost thing, a shy friend; never danger, never frightening). A small detail is PLANTED in chapter 1 and PAYS OFF in chapter 3 or 4. ${request.heroName}'s own kind action solves it. Each chapter's events cause the next chapter's; say where everyone is at the end of each chapter. Chapter 4 pays off the plant and then winds down to sleep.
+PLACES: choose 2-3 places that fit THIS plot, each described by what you can SEE there in plain words (no made-up proper names such as "Ring of Sleeping Comets"; write "a huge glowing ring of tiny sleeping comets"). Stay inside the world of the setting idea: use only things that belong in it. Chapters may share a place.
+PICTURES: for each chapter write two scenes to draw: the visible action (who does what, where) and 1-3 props.
+
+RULES: Always kid-appropriate and gentle: no danger, no scary beings, no violence. Never use pink or purple.${avoidRule(request) ? ` ${avoidRule(request)}` : ''} Give every recurring character a fixed name, a clear kind motivation, and a short fixed visual description. Write every plan field as one complete sentence or phrase, never trailing off.${request.heroLook ? ` ${request.heroName}'s outfit is fixed: ${request.heroLook}; do not invent a different outfit for ${request.heroName}.` : ''}${request.petName && request.petSkin ? ` ${request.petName}'s colour is fixed: ${request.petSkin}.` : ''}
 
 Return ONLY raw JSON (no markdown):
 {
@@ -226,12 +272,19 @@ Return ONLY raw JSON (no markdown):
     { "name": "${request.heroName}", "role": "hero", "pronouns": "${request.pronouns}", "motivation": "...", "traits": ["..."], "visualSheet": "fixed look in 6-10 words: colors, clothes, shape (no pink or purple)" },
     { "name": "friend name", "role": "friend|companion|helper", "pronouns": "they|she|he|it", "motivation": "...", "traits": ["..."], "visualSheet": "6-10 words: colors and shape (no pink or purple)" }
   ],
-  "plotDNA": { "setting": "...", "conflict": "...", "helper": "...", "twist": "...", "resolution": "...", "centralObject": "...", "arc": "...", "problemType": "one value from the list", "twistType": "one value from the list" },
+  "plotDNA": {
+    "setting": "...", "conflict": "...", "helper": "...", "twist": "...", "resolution": "...", "centralObject": "...", "arc": "...",
+    "want": "what the hero wants, concrete and visible", "obstacle": "what gently stands in the way",
+    "plant": "a small detail shown in chapter 1", "payoff": "how that detail pays off in chapter 3 or 4",
+    "locations": [ { "name": "short plain name", "visual": "what you can see there, in plain words" } ],
+    "problemType": "one value from the list", "twistType": "one value from the list"
+  },
   "beats": [
-    { "summary": "chapter 1 beat", "characters": ["names present"] },
-    { "summary": "chapter 2 beat", "characters": ["..."] },
-    { "summary": "chapter 3 beat", "characters": ["..."] },
-    { "summary": "chapter 4 beat (cozy slumber)", "characters": ["..."] }
+    { "summary": "chapter 1: what happens and where everyone ends up", "goal": "what the hero tries in this chapter", "place": "a location name from above", "events": ["2-3 concrete events"], "characters": ["names present"],
+      "scenes": [ { "moment": "visible action to draw", "props": ["..."] }, { "moment": "another visible action", "props": ["..."] } ] },
+    { "summary": "chapter 2 ... (caused by chapter 1)", "goal": "...", "place": "...", "events": ["..."], "characters": ["..."], "scenes": [ { "moment": "...", "props": ["..."] }, { "moment": "...", "props": ["..."] } ] },
+    { "summary": "chapter 3 ... the hero's kind action solves it", "goal": "...", "place": "...", "events": ["..."], "characters": ["..."], "scenes": [ { "moment": "...", "props": ["..."] }, { "moment": "...", "props": ["..."] } ] },
+    { "summary": "chapter 4 ... pays off the plant, then cozy slumber", "goal": "...", "place": "...", "events": ["..."], "characters": ["..."], "scenes": [ { "moment": "...", "props": ["..."] }, { "moment": "...", "props": ["..."] } ] }
   ]
 }`;
 }

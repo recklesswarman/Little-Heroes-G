@@ -7,7 +7,7 @@ import { toneGuide, beatStage, heroPronounRule, petRule, avoidRule } from './bib
 
 const PALETTE_RE = /\b(pink|purple|magenta|violet|lavender)\b/i;
 const MIN_WORDS = 70;
-const MAX_WORDS = 260;
+const MAX_WORDS = 320;
 
 // Problems that make a chapter unusable. Anything else ("soft") is accepted on the last attempt
 // rather than discarding a good chapter for the repetitive offline text.
@@ -24,7 +24,30 @@ export function buildChapterPrompt({ request, bible, chapterIndex, previous = []
   const cast = bible.characters.map(c =>
     `- ${c.name} (${c.role}${c.pronouns ? `, ${c.pronouns}` : ''}): wants ${c.motivation}${c.traits.length ? `; traits: ${c.traits.join(', ')}` : ''}${c.visualSheet ? `; looks: ${c.visualSheet}` : ''}`
   ).join('\n');
-  const biome = request.realm?.subBiomes?.[chapterIndex % (request.realm.subBiomes.length || 1)] || '';
+  // The architect's own place for this chapter (what you can see there). Old bibles without places fall back to the realm's fixed list.
+  const loc = (bible.plotDNA.locations || []).find(l => l.name === beat.place) || null;
+  const place = loc ? `${loc.name}: ${loc.visual}` : (bible.plotDNA.locations?.length ? '' : (request.realm?.subBiomes?.[chapterIndex % (request.realm.subBiomes.length || 1)] || ''));
+  const looks = [
+    request.heroLook ? `${request.heroName} wears ${request.heroLook}${request.heroHair ? ` and has ${request.heroHair}` : ''}.` : '',
+    request.petName && request.petSkin ? `${request.petName} is ${request.petSkin}.` : ''
+  ].filter(Boolean).join(' ');
+  const plot = bible.plotDNA;
+  const spine = [
+    plot.want ? `${request.heroName} wants: ${plot.want}.` : '',
+    plot.obstacle ? `What gently stands in the way: ${plot.obstacle}.` : '',
+    plot.plant ? `A small detail planted early: ${plot.plant}${plot.payoff ? ` It pays off later: ${plot.payoff}` : ''}.` : ''
+  ].filter(Boolean).join(' ');
+  const steps = chapterIndex === 0
+    ? `Make clear in the first paragraph what ${request.heroName} wants, and let the small obstacle appear (a gentle worry, never danger). Show the planted detail.`
+    : chapterIndex === 1
+      ? `Raise the stakes a little (the obstacle makes the first attempt fall short), then let the helper or a clue appear.`
+      : chapterIndex === 2
+        ? `${request.heroName}'s own kind action solves the problem, using the key object. This is the story's turning point and happy moment.`
+        : `Pay off the planted detail in one warm moment, then wind everything down to sleep.`;
+  const tail = chapterIndex === 3
+    ? `End with 4-second inhale / 4-second exhale breathing, sleepy yawns and a whispered goodnight to ${request.heroName}.`
+    : `Start exactly where the last chapter ended (same place, same people, same objects in hand).`;
+  const words = chapterIndex === 1 || chapterIndex === 2 ? '170-220' : '130-170';
   const lastChoice = request.userChoices?.[chapterIndex - 1];
 
   return `You are a gentle children's bedtime author writing chapter ${chapterIndex + 1} of 4 for a child aged ${request.ageBand}.
@@ -35,18 +58,21 @@ THE HERO IS "${request.heroName}". Name ${request.heroName} in this chapter, spe
 CAST (keep names, looks and motivations exactly consistent; do not invent new named characters):
 ${cast}
 
-PLOT: setting ${bible.plotDNA.setting}; problem ${bible.plotDNA.conflict}; key object ${bible.plotDNA.centralObject}; resolved through ${bible.plotDNA.resolution}.
+LOOKS ARE FIXED${looks ? `: ${looks}` : ''} Never describe other clothes or colours for ${request.heroName}${request.petName ? ` or ${request.petName}` : ''}.
+
+PLOT: setting ${plot.setting}; problem ${plot.conflict}; key object ${plot.centralObject}; resolved through ${plot.resolution}.${spine ? `\nSPINE: ${spine}` : ''}
 
 STORY SO FAR:
 ${previous.length ? previous.map((p, i) => `Chapter ${i + 1}: ${p}`).join('\n') : '(this is the first chapter)'}
 
-THIS CHAPTER: ${beat.summary}
-Stage: ${beatStage(chapterIndex)}${biome ? ` Place: ${biome}.` : ''}
+THIS CHAPTER: ${beat.summary}${beat.goal ? `\nGoal of this chapter: ${beat.goal}.` : ''}${beat.events?.length ? `\nThings that happen, in order: ${beat.events.join(' Then ')}` : ''}
+Stage: ${beatStage(chapterIndex)}${place ? `\nPlace: ${place}. Open on what ${request.heroName} is doing, not on a description of the place.` : ''}
 Characters present: ${beat.characters.join(', ')}.${lastChoice ? `\nThe child chose: "${lastChoice}". Honor it gently.` : ''}
-${chapterIndex === 3 ? 'End with 4-second inhale / 4-second exhale breathing, sleepy yawns and a whispered goodnight to ' + request.heroName + '.' : 'Continue smoothly from the story so far.'}
+${steps}
+${tail}
 
 RULES:
-- About 120-170 words of calm, vivid, fresh prose (short enough for a sleepy child). Read-aloud rhythm.
+- About ${words} words of calm, vivid, fresh prose. Read-aloud rhythm. Use concrete things the child can picture (what ${request.heroName} sees, holds and does), and use only words that belong in this story's world.
 - Always kid-appropriate and gentle. Nothing scary, dangerous or violent.
 - Do NOT ask any questions. Tell the story as continuous narration.
 - Never use pink or purple. Never use these stock phrases: ${BANNED_PHRASES.join('; ')}.
@@ -55,7 +81,7 @@ Return ONLY raw JSON (no markdown):
 {
   "title": "short chapter title",
   "chapterText": "the chapter",
-  "summary": "one sentence recap with character names",
+  "summary": "one or two sentences with character names: what happened, where everyone is now, what each holds, and what is still unsolved",
   "whisperLine": "a short comforting whisper",
   "sleepyCue": "a gentle relaxation cue",
   "moralReflection": "one sweet sentence",
@@ -80,6 +106,13 @@ export function validateWritten(text, { request, bible, chapterIndex }) {
     if (!lower.includes(name.toLowerCase())) issues.push(`missing-character:${name}`);
   }
   return issues;
+}
+
+/** The last two sentences of a chapter: the next chapter must open exactly where these leave off. */
+export function lastSentences(text, count = 2, max = 220) {
+  const parts = String(text || '').replace(/\s+/g, ' ').trim().split(/(?<=[.!])\s+/).filter(Boolean);
+  const tail = parts.slice(-count).join(' ');
+  return tail.length > max ? tail.slice(tail.length - max).replace(/^\S*\s/, '') : tail;
 }
 
 function firstSentence(text, max = 200) {
@@ -129,7 +162,8 @@ export async function writeChapter({ generate, request, bible, chapterIndex, pre
       chapter: {
         title: noQ(parsed.title, 60, ''),
         chapterText,
-        summary: noQ(parsed.summary, 220, firstSentence(chapterText)),
+        // Recap plus the chapter's real last lines: the only memory the next chapter gets (the server is stateless).
+        summary: `${noQ(parsed.summary, 280, firstSentence(chapterText))} It ended: "${lastSentences(chapterText).replace(/["?]/g, '')}"`,
         whisperLine: noQ(parsed.whisperLine, 140, ''),
         sleepyCue: noQ(parsed.sleepyCue, 140, ''),
         moralReflection: noQ(parsed.moralReflection, 200, ''),
