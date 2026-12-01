@@ -35,23 +35,27 @@ await test('only small jpeg/png/webp data pictures are accepted', () => {
   for (const bad of ['https://x/y.png', 'data:image/svg+xml;utf8,<svg/>', 'data:image/jpeg;base64,not base64!', '', null, 5, `data:image/jpeg;base64,${'A'.repeat(MAX_CHECK_IMAGE_CHARS)}`]) assert.equal(splitPictureDataUri(bad), null, String(bad).slice(0, 30));
 });
 
-await test('server side: the Gemini call carries the question and the picture, and fails open on every kind of trouble', async () => {
+await test('server side: the Gemini call carries the question and the picture; every failure is a null verdict with a reason code', async () => {
   let seen;
   const ai = { models: { generateContent: async (args) => { seen = args; return { text: '{"characters":2,"standingFacingViewer":true,"hasLettering":false}' }; } } };
-  const v = await checkPictureWithGemini(ai, img('p'));
-  assert.equal(v.standingFacingViewer, true);
-  assert.equal(seen.model, 'gemini-2.5-flash-lite');
+  const ok = await checkPictureWithGemini(ai, img('p'));
+  assert.equal(ok.verdict.standingFacingViewer, true);
+  assert.equal(ok.reason, '');
+  assert.equal(seen.model, 'gemini-3.7-flash', 'the model the story engine already uses');
   assert.equal(seen.contents[0].parts[0].text, POSE_CHECK_PROMPT);
   assert.equal(seen.contents[0].parts[1].inlineData.mimeType, 'image/jpeg');
   assert.ok(!seen.contents[0].parts[1].inlineData.data.startsWith('data:'));
   assert.equal(seen.config.temperature, 0);
   assert.equal(seen.config.responseMimeType, 'application/json');
-  assert.equal((await checkPictureWithGemini(ai, img('p'), { model: 'other-model' })) && seen.model, 'other-model');
-  assert.equal(await checkPictureWithGemini(null, img('p')), null, 'no client');
-  assert.equal(await checkPictureWithGemini({}, img('p')), null, 'client without models');
-  assert.equal(await checkPictureWithGemini(ai, 'https://x/y.png'), null, 'not a data picture');
-  assert.equal(await checkPictureWithGemini({ models: { generateContent: async () => { throw new Error('quota'); } } }, img('p')), null, 'error');
-  assert.equal(await checkPictureWithGemini({ models: { generateContent: async () => ({ text: 'garbled' }) } }, img('p')), null, 'unreadable');
+  await checkPictureWithGemini(ai, img('p'), { model: 'other-model' });
+  assert.equal(seen.model, 'other-model');
+  assert.deepEqual(await checkPictureWithGemini(null, img('p')), { verdict: null, reason: 'no-client' });
+  assert.deepEqual(await checkPictureWithGemini({}, img('p')), { verdict: null, reason: 'no-client' });
+  assert.deepEqual(await checkPictureWithGemini(ai, 'https://x/y.png'), { verdict: null, reason: 'bad-picture' });
+  const quota = await checkPictureWithGemini({ models: { generateContent: async () => { const e = new Error('secret details: key=abc'); e.status = 429; throw e; } } }, img('p'));
+  assert.deepEqual(quota, { verdict: null, reason: 'model-error:429' }, 'a status code, never the message text');
+  assert.deepEqual(await checkPictureWithGemini({ models: { generateContent: async () => { throw new Error('boom'); } } }, img('p')), { verdict: null, reason: 'model-error:unknown' });
+  assert.deepEqual(await checkPictureWithGemini({ models: { generateContent: async () => ({ text: 'garbled' }) } }, img('p')), { verdict: null, reason: 'unreadable' });
 });
 
 await test('the server route answers { verdict: null } with no key, is rate limited, and never throws', async () => {
@@ -61,10 +65,10 @@ await test('the server route answers { verdict: null } with no key, is rate limi
   try {
     const res = mkRes();
     await handlePictureCheckRequest({ body: { image: img('p') }, ip: '203.0.113.9', socket: {}, headers: {} }, res);
-    assert.deepEqual(res.body, { verdict: null });
+    assert.deepEqual(res.body, { verdict: null, reason: 'no-key' });
     const res2 = mkRes();
     await handlePictureCheckRequest({ body: null, ip: '203.0.113.9', socket: {}, headers: {} }, res2);
-    assert.deepEqual(res2.body, { verdict: null }, 'no body');
+    assert.deepEqual(res2.body, { verdict: null, reason: 'no-key' }, 'no body');
     let limited = null;
     for (let i = 0; i < 100 && !limited; i++) { const r = mkRes(); await handlePictureCheckRequest({ body: {}, ip: '203.0.113.77', socket: {}, headers: {} }, r); if (r.code === 429) limited = r; }
     assert.ok(limited, 'more than 90 requests a minute from one address are refused');

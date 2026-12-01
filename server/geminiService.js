@@ -670,7 +670,7 @@ export async function offlineBedtimeResponse(rawBody) {
 /**
  * POST /api/gemini/picture-check { image: <data URI> } -> { verdict }. A vision model looks at one story picture (are the
  * characters standing in a row facing the viewer? is lettering painted in?). `verdict` is null whenever there is nothing
- * to say (no key, bad picture, model trouble): the app then simply keeps the picture. No picture is stored or logged.
+ * to say (no key, bad picture, model trouble; `reason` is a short code, never message text): the app then simply keeps the picture. No picture is stored or logged.
  */
 export async function handlePictureCheckRequest(req, res) {
   try {
@@ -678,12 +678,12 @@ export async function handlePictureCheckRequest(req, res) {
       return res.status(429).json({ error: 'Too many requests, please slow down.', verdict: null });
     }
     const aiClient = getGeminiClient();
-    if (!aiClient || !aiClient._apiKey) return res.json({ verdict: null });
-    const verdict = await checkPictureWithGemini(aiClient, req.body?.image, { model: process.env.GEMINI_PICTURE_MODEL || undefined });
-    return res.json({ verdict });
+    if (!aiClient || !aiClient._apiKey) return res.json({ verdict: null, reason: 'no-key' });
+    const result = await checkPictureWithGemini(aiClient, req.body?.image, { model: process.env.GEMINI_PICTURE_MODEL || undefined });
+    return res.json(result);
   } catch (error) {
     console.warn('Picture check error:', error?.message || error);
-    return res.json({ verdict: null });
+    return res.json({ verdict: null, reason: 'error' });
   }
 }
 
