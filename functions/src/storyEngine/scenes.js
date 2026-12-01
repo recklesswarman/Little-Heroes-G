@@ -165,7 +165,11 @@ export function genericizeNames(text, { heroName = '', petName = '', petNoun = '
   };
   swap(heroName, 'the toddler');
   swap(petName, `the ${petNoun}`);
-  for (const f of friendNames) swap(f, 'a friend');
+  // A friend is named by what it is ("a pearly white comet") when its look is known: "a friend" got drawn as a second child.
+  for (const f of friendNames) {
+    if (f && typeof f === 'object') swap(f.name, f.noun ? f.noun : 'a friend');
+    else swap(f, 'a friend');
+  }
   return out.replace(/\b(the|a)\s+(the|a)\b/gi, '$2').replace(/\s{2,}/g, ' ').trim();
 }
 
@@ -189,9 +193,9 @@ function composePrompt(focus, descriptors, setting) {
 // nouns, there are no negatives (FLUX has no negative prompt, and naming a colour to avoid can bring it in), and
 // the palette is stated positively so pink and purple never appear.
 
-const DETAILED_STYLE = "A soft 3D clay claymation children's storybook illustration with rounded friendly shapes, felt and clay textures and soft volumetric light";
+const DETAILED_STYLE = "A soft 3D clay claymation children's storybook illustration, rounded shapes, felt and clay textures";
 const DETAILED_FINISH = 'Everything has gentle rounded edges, tiny hand-made details, soft shadows and a cozy, safe, dreamy feeling.';
-const DETAILED_PALETTE = 'Color palette: midnight teal, starlight cyan, warm amber and emerald green; every glow is cyan, amber or green.';
+const DETAILED_PALETTE = 'Color palette: midnight teal, starlight cyan, warm amber, emerald green; every glow is cyan, amber or green.';
 
 // What each realm LOOKS like. Written as things to draw (never "no trees"): a picture model paints whatever the
 // prompt names, so an Earth-nature default (hills, fireflies, dusk) would leak into every realm.
@@ -217,25 +221,25 @@ const NEUTRAL_ART = { world: '', air: ['soft floating sparkles', 'gentle glowing
 
 // Light and mood by chapter (the story has four). Light only: the place comes from the realm and the plot.
 const CHAPTER_ATMOSPHERE = [
-  { light: 'warm golden light with a cool teal sky', mood: 'curious and welcoming, with bright wide-open eyes' },
-  { light: 'bright silver-cyan light with a soft amber lantern glow on the characters', mood: 'full of wonder, with gentle excited smiles' },
-  { light: 'cool moonlight with warm amber highlights and tiny glowing magic motes', mood: 'kind and cooperative, with warm proud smiles' },
-  { light: 'a very soft, dim amber glow with a gentle halo of starlight and low contrast', mood: 'peaceful and drowsy, with eyes half closed and tiny content smiles' }
+  { light: 'warm golden light, cool teal sky', mood: 'curious and welcoming, with bright wide-open eyes' },
+  { light: 'bright silver-cyan light, soft amber lantern glow', mood: 'full of wonder, with gentle excited smiles' },
+  { light: 'cool moonlight, warm amber highlights', mood: 'kind and cooperative, with warm proud smiles' },
+  { light: 'a very soft, dim amber glow, low contrast', mood: 'peaceful and drowsy, with eyes half closed and tiny content smiles' }
 ];
 
 // Two different camera positions per chapter so the two pictures of a chapter never look alike.
 const SHOTS = {
   scene_a: [
-    'a wide establishing shot at eye level, the characters small and the place filling the frame',
-    'a wide three-quarter view from slightly above, a winding path leading into the scene',
-    'a wide low-angle shot looking up at the setting, the characters in the foreground',
-    'a wide, calm, symmetrical shot of the sleepy place, the characters small and centered'
+    'a wide establishing shot, the characters small, the place filling the frame',
+    'a wide three-quarter view from slightly above',
+    'a wide low-angle shot looking up at the setting',
+    'a wide, calm, symmetrical shot of the sleepy place'
   ],
   scene_b: [
-    'a close medium shot at eye level, focused on their happy faces and what they hold',
-    'an over-the-shoulder medium shot looking toward what they have just discovered',
-    'a close, slightly low-angle shot of the characters working together, hands and faces large',
-    'a very close, soft-focus shot of the characters curled up together and nearly asleep'
+    'a close medium shot on their faces and what they hold',
+    'an over-the-shoulder medium shot toward what they found',
+    'a close, slightly low-angle shot of them working together',
+    'a very close, soft-focus shot of them curled up, nearly asleep'
   ]
 };
 
@@ -266,6 +270,19 @@ export function plainPlace(text) {
   return /^(the|a|an)\b/.test(t) ? t : `the ${t}`;
 }
 
+/**
+ * One short pose sentence chosen from what the moment says the characters are doing. A picture model copies the
+ * front-on, standing pose of the character sheet unless the prompt says how the bodies and faces are turned.
+ */
+export function poseCue(moment) {
+  const m = String(moment || '').toLowerCase();
+  if (/\b(curl|curled|nest|nests|sleep|sleeps|asleep|cuddl|snuggl|rest|rests|resting|yawn)\w*/.test(m)) return 'They are curled up close together, eyes closed, not facing the camera.';
+  if (/\b(walk|tiptoe|step|stroll|float|drift|paddle|wade|climb|hop|cross|follow)\w*/.test(m)) return 'They are mid-step, walking in three-quarter view, looking ahead, not at the camera.';
+  if (/\b(look|looks|looking|gaze|watch|watches|peer|peek|stare|spot|notice|discover)\w*/.test(m)) return 'Their faces are turned sideways and up toward what they see, not toward the camera.';
+  if (/\b(kneel|crouch|bend|lean|reach|pick|place|tuck|hand|drape|polish|push|turn|rub|hold|lift|point|tap|pass|carry|click|steady)\w*/.test(m)) return 'They lean into the action in three-quarter view, hands busy, faces turned to the task, not to the camera.';
+  return 'They are mid-action in three-quarter view, turned toward what they do, not posing for the camera.';
+}
+
 const wordCount = (t) => (String(t).match(/\S+/g) || []).length;
 
 /**
@@ -281,7 +298,7 @@ export function buildDetailedPrompt(parts = {}) {
 
   const art = REALM_ART[parts.realmId] || NEUTRAL_ART;
   const air = art.air[(Number.isInteger(parts.chapterIndex) ? parts.chapterIndex : 0) % art.air.length];
-  const assemble = (caps, { finish, place, extra, pose }) => {
+  const assemble = (caps, { finish, place, extra, pose, light }) => {
     const moment = lowerTitleCase(clean(parts.moment, caps.moment));
     const setting = plainPlace(clean(parts.setting, caps.setting));
     const centralObject = plainPlace(clean(parts.centralObject, caps.object));
@@ -292,10 +309,10 @@ export function buildDetailedPrompt(parts = {}) {
       `${DETAILED_STYLE}, shown as ${SHOTS[sceneType][idx]}.`,
       moment ? `What is happening: ${moment}.` : '',
       cast.join(' '),
-      pose ? 'They are busy with the action, turned toward it, not posing for the camera.' : '',
+      pose ? poseCue(parts.moment) : '',
       setting ? `The place is ${setting}${centralObject ? `, with ${plainPlace(centralObject)} as a glowing focal detail` : ''}.` : '',
       place && art.world ? `Everything around them is ${art.world}.` : '',
-      `Lighting: ${atmo.light}.${extra && air ? ` In the air: ${air}.` : ''}${extra ? ` The mood is ${atmo.mood}.` : ''}`,
+      light ? `Lighting: ${atmo.light}.${extra && air ? ` In the air: ${air}.` : ''}${extra ? ` The mood is ${atmo.mood}.` : ''}` : '',
       finish ? DETAILED_FINISH : '',
       DETAILED_PALETTE
     ].filter(Boolean).join(' ').replace(/\s{2,}/g, ' ').trim();
@@ -303,14 +320,14 @@ export function buildDetailedPrompt(parts = {}) {
 
   // Over budget: give up the least important things first, one step at a time, and stop as soon as it fits.
   // The moment and the cast are cut last and never removed.
+  // The moment is what makes a picture an action (a pose, a place, a prop): it is cut last of all.
   const steps = [
-    { finish: false }, { extra: false }, { pose: false }, { object: 6 },
-    { moment: 30 }, { friend: 14 }, { setting: 14 }, { moment: 20 }, { pet: 16 },
-    { moment: 12 }, { friend: 9 }, { setting: 10 }, { pet: 10 },
-    { hero: 40 }, { moment: 8 }, { place: false }, { hero: 28 }, { friend: 6 }, { pet: 7 }, { hero: 20 }, { setting: 7 }
+    { finish: false }, { extra: false }, { object: 6 },
+    { friend: 14 }, { setting: 9 }, { friend: 9 }, { object: 0 }, { light: false },
+    { hero: 40 }, { pose: false }, { moment: 34 }, { place: false }, { pet: 16 }, { hero: 28 }, { moment: 26 }, { friend: 6 }, { pet: 10 }, { hero: 20 }, { moment: 18 }, { setting: 7 }, { moment: 10 }
   ];
-  const caps = { moment: 40, hero: 52, pet: 24, friend: 20, setting: 20, object: 10 };
-  const keep = { finish: true, place: true, extra: true, pose: true };
+  const caps = { moment: 40, hero: 52, pet: 24, friend: 20, setting: 12, object: 10 };
+  const keep = { finish: true, place: true, extra: true, pose: true, light: true };
   let text = assemble(caps, keep);
   for (const step of steps) {
     if (wordCount(text) <= DETAILED_MAX_WORDS) break;
@@ -356,7 +373,11 @@ export function buildScenePlan(args) {
     const heroDesc = `a cheerful toddler ${heroLook}`;
     const petDesc = `a cute baby ${species || 'pet'}${petLookRaw && !petLookRaw.toLowerCase().includes(species) ? `, ${petLookRaw}` : (petLookRaw && !species ? petLookRaw : '')}`.replace(/,\s*$/, '');
 
-    const names = { heroName: hero?.name, petName: pet?.name || request.petName, petNoun, friendNames: friends.map(f => f.name) };
+    const friendNoun = (f) => {
+      const look = compressLook(f.visualSheet, 4);
+      return look ? `a ${look.replace(/^(a|an|the)\s+/i, '')}` : '';
+    };
+    const names = { heroName: hero?.name, petName: pet?.name || request.petName, petNoun, friendNames: friends.map(f => ({ name: f.name, noun: friendNoun(f) })) };
     const beatObj = bible.beats?.[Math.max(0, Math.min(3, chapterIndex))] || {};
     const beat = beatObj.summary || '';
     // The planner's own storyboard (what to draw, and where): used instead of guessing from the prose.
@@ -377,7 +398,7 @@ export function buildScenePlan(args) {
       }
       const boardScene = board ? board[id === 'scene_b' ? 1 : 0] : null;
       const momentRaw = boardScene?.moment
-        ? `${boardScene.moment}${boardScene.props?.length ? `, with ${boardScene.props.join(', ')}` : ''}`
+        ? `${String(boardScene.moment).replace(/[.\s]+$/, '')}${boardScene.props?.length ? `, with ${boardScene.props.join(', ')}` : ''}`
         : (extractSceneMoment(chapterText, id) || cleanField(beat, 160) || focusRaw);
       const moment = scrubColors(genericizeNames(momentRaw, names));
       const friendsInMoment = friends.filter(f => f.name && new RegExp(`\\b${escapeRe(f.name)}\\b`, 'i').test(momentRaw));

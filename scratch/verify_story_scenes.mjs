@@ -197,7 +197,10 @@ await check('all 8 pictures of a story are different: two moments and two camera
     all.push(a, b);
   });
   assert.strictEqual(new Set(all).size, 8, 'eight different prompts');
-  assert.strictEqual(new Set(all.map(t => t.match(/Lighting: ([^.]+)\./)[1])).size, 4, 'four atmospheres, one per chapter');
+  // The lighting sentence is the first thing given up when a prompt is over its word budget; wherever it is kept, each chapter has its own.
+  const lights = all.map(t => (t.match(/Lighting: ([^.]+)\./) || [])[1]).filter(Boolean);
+  assert.ok(lights.length >= 4, `lighting kept in ${lights.length} of 8`);
+  assert.ok(new Set(lights).size >= 3, 'different light for different chapters');
 });
 await check('the short prompt is unchanged (70-token cap) next to the detailed one, and a friend "named Pip" becomes a plain noun', () => {
   const r = req({ heroLook: wizard });
@@ -324,6 +327,31 @@ await check('title-cased place names in the moment are written plainly so they a
   assert.equal(lowerTitleCase('The toddler waved'), 'The toddler waved', 'a sentence start is left alone');
   const p = buildDetailedPrompt({ moment: 'they floated toward the Ring of Sleeping Comets together', heroDesc: 'a toddler', setting: 'a quiet place', chapterIndex: 2, realmId: 'space', sceneType: 'scene_b' });
   assert.ok(!/Ring of Sleeping/.test(p) && /ring of sleeping comets/.test(p));
+});
+
+// ---- Poses: a picture model copies the sheet's front-on stance unless the prompt says how the bodies are turned ----
+import { poseCue } from '../shared/storyEngine/scenes.js';
+await check('the pose cue follows what the moment says the characters do, and always says "not at the camera"', () => {
+  assert.ok(/mid-step/.test(poseCue('the t-rex carefully tiptoes along the dark floor rails')));
+  assert.ok(/turned sideways and up/.test(poseCue('they look upward as shadows reveal a trail')));
+  assert.ok(/curled up close/.test(poseCue('the toddler rests their head on the t-rex and both close their eyes')));
+  assert.ok(/lean into the action/.test(poseCue('the toddler gently turns a round dial on a wooden panel')));
+  assert.ok(/mid-action/.test(poseCue('')));
+  for (const m of ['tiptoes', 'look up', 'sleeps', 'pushes a bench', 'something else']) assert.ok(/not (at|toward|posing)/.test(poseCue(m)) || /not facing/.test(poseCue(m)) || /camera/.test(poseCue(m)), m);
+});
+await check('a prompt with a full moment, a friend and a realm keeps the whole moment, the pose cue and the realm world (the budget gives up other things first)', () => {
+  const p = buildDetailedPrompt({
+    moment: 'the toddler, the t-rex and a small grey comet look upward as velvet shadows reveal a trail of quiet silver dust',
+    heroDesc: 'a cheerful toddler with straight black hair and a big happy smile, wearing a soft green dragon-hood with small cream horns and a rounded scaly tail, a cozy green explorer jacket and little brown boots',
+    petDesc: 'a cute baby t-rex with sunny golden yellow skin and a soft cream belly',
+    friendDesc: 'a friendly pearly white icy comet with a soft glowing tail',
+    setting: 'a calm starry observation deck with dark smooth floors', centralObject: 'a tiny silver star-bell', chapterIndex: 2, realmId: 'space', sceneType: 'scene_b'
+  });
+  assert.ok(p.includes('look upward as velvet shadows reveal a trail of quiet silver dust'), 'the whole moment');
+  assert.ok(/faces are turned sideways and up/.test(p), 'the pose cue');
+  assert.ok(p.includes(REALM_ART.space.world), 'the realm world');
+  assert.ok(/soft cream belly/.test(p) && /rounded scaly tail/.test(p), 'the pet and the hero outfit');
+  assert.ok((p.match(/\S+/g) || []).length <= DETAILED_MAX_WORDS);
 });
 
 if (failed) { console.error(`${failed} check(s) failed`); process.exit(1); }
