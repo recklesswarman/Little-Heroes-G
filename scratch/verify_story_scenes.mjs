@@ -257,7 +257,7 @@ await check('the app sends the long prompt to FLUX with the short one for fallba
   const realFetch = globalThis.fetch;
   globalThis.fetch = async (url, init) => { sent.push(JSON.parse(init.body)); return { ok: true, headers: { get: () => 'application/json' }, json: async () => ({ dataUri: 'data:image/jpeg;base64,/9j/4AAQ' }) }; };
   try {
-    const base = { sessionId: 's-detail', chapterIndex: 0, chapterNumber: 1, chapterText: storyText, realmName: 'Starlight Woods', heroName: 'Ada', petName: 'Rex', petArchetype: 'dino', magicItem: 'Starlight Lantern' };
+    const base = { sessionId: 's-detail', chapterIndex: 0, chapterNumber: 1, chapterText: storyText, realmName: 'Starlight Woods', heroName: 'Ada', petName: 'Rex', petArchetype: 'dino', magicItem: 'Starlight Lantern', poseCheck: false };
     await bedtimeIllustrationService.generateChapterIllustration({ ...base, sceneType: 'scene_a', prompt: 'LONG PLANNED PROMPT', shortPrompt: 'short planned', seed: 5 });
     await bedtimeIllustrationService.generateChapterIllustration({ ...base, sceneType: 'scene_b' });
     await bedtimeIllustrationService.generateChapterIllustration({ ...base, sessionId: 's-detail-2', sceneType: 'scene_a' });

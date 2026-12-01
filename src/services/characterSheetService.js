@@ -14,7 +14,7 @@ import {
   heroHairFor,
   petSkinFor
 } from '../../shared/storyEngine/characterSheet.js';
-import { bedtimeIllustrationService, prepareReferenceImage, isReferenceCandidate, IMAGE_MODEL } from './bedtimeIllustrationService.js';
+import { bedtimeIllustrationService, prepareReferenceImage, cropReferenceImage, isReferenceCandidate, IMAGE_MODEL } from './bedtimeIllustrationService.js';
 
 const KEY_PREFIX = 'lh_story_sheet_';
 const inFlight = new Map();
@@ -56,6 +56,18 @@ export function getCharacterSheet(look) {
   return saved && saved.signature === characterSheetSignature(l) ? saved.image : '';
 }
 
+/**
+ * The picture story pictures are drawn with: the upper body of the sheet (faces, hair, colours, outfit, no legs), so the
+ * model is not handed a full-body, front-on pose to copy. The whole sheet when no crop was made yet; '' when there is none.
+ */
+export function getCharacterReference(look) {
+  const l = sheetLook(look);
+  if (!l.heroId) return '';
+  const saved = readSaved(l.heroId);
+  if (!saved || saved.signature !== characterSheetSignature(l)) return '';
+  return isReferenceCandidate(saved.crop) ? saved.crop : saved.image;
+}
+
 /** Any saved sheet for this kid (even for an older look), with when it was drawn. */
 export function getSavedSheetInfo(heroId) {
   const saved = heroId ? readSaved(String(heroId)) : null;
@@ -89,14 +101,27 @@ async function drawSheet(look, attempt, fetchImpl) {
  * The sheet for this kid, drawing it when there is none for the current look (or `redraw` is set).
  * Resolves to a small JPEG data URI, or '' if the Worker could not draw it. Never throws.
  */
-export function ensureCharacterSheet(look, { redraw = false, fetchImpl = globalThis.fetch, shrink = prepareReferenceImage, now = Date.now } = {}) {
+export function ensureCharacterSheet(look, { redraw = false, fetchImpl = globalThis.fetch, shrink = prepareReferenceImage, crop = cropReferenceImage, now = Date.now } = {}) {
   const l = sheetLook(look);
   if (!l.heroId) return Promise.resolve('');
   // Shrinking needs a browser canvas; without one (tests, the Pi scripts) there is nothing to draw.
   if (shrink === prepareReferenceImage && (typeof Image === 'undefined' || typeof document === 'undefined')) return Promise.resolve('');
   if (!redraw) {
     const existing = getCharacterSheet(l);
-    if (existing) return Promise.resolve(existing);
+    if (existing) {
+      // A sheet saved before crops existed gets its crop once, now.
+      const saved = readSaved(l.heroId);
+      if (saved && !isReferenceCandidate(saved.crop)) {
+        return (async () => {
+          try {
+            const c = await crop(saved.image);
+            if (isReferenceCandidate(c)) save(l.heroId, { ...saved, crop: c });
+          } catch { /* the whole sheet is used */ }
+          return existing;
+        })();
+      }
+      return Promise.resolve(existing);
+    }
   }
   const signature = characterSheetSignature(l);
   const key = `${signature}|${redraw ? 'redraw' : ''}`;
@@ -108,7 +133,9 @@ export function ensureCharacterSheet(look, { redraw = false, fetchImpl = globalT
       const full = await drawSheet(l, attempt, fetchImpl);
       const small = full ? await shrink(full) : '';
       if (!isReferenceCandidate(small)) return '';
-      save(l.heroId, { signature, image: small, attempt, createdAt: now() });
+      let cropped = '';
+      try { cropped = await crop(small); } catch { cropped = ''; }
+      save(l.heroId, { signature, image: small, ...(isReferenceCandidate(cropped) ? { crop: cropped } : {}), attempt, createdAt: now() });
       return small;
     } catch (err) {
       console.warn('Character sheet not drawn:', err?.message || err);

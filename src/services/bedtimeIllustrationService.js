@@ -13,8 +13,29 @@ import {
   estimatePromptTokens
 } from '../../shared/storyEngine/scenes.js';
 import { DEFAULT_HERO_LOOK_DETAILED } from '../../shared/storyEngine/avatarLook.js';
+import { checkPicturePose, shouldRedrawForPose, poseCheckEnabled, POSE_RETRY_LINE } from './picturePoseCheck.js';
 
 const clientIllustrationCache = new Map();
+
+// The pose redraw is skipped when the first drawing was already slow, so a page never waits much longer than it does today.
+const POSE_REDRAW_BUDGET_MS = 20000;
+const POSE_CHECK_GUARD_MS = 12000;
+const retrySeed = (seed) => ((Number(seed) || 1) + 7919) % 2147483646 || 1;
+
+/** The picture check with the app's vision model: a verdict, or null (no model, off, error, slow). */
+async function defaultPoseChecker(imageUrl) {
+  if (!poseCheckEnabled()) return null;
+  try {
+    const { firebaseAI } = await import('./firebaseAILogicService.js');
+    const model = firebaseAI?.getPictureCheckModel?.();
+    if (!model) return null;
+    // A small JPEG is enough to see a pose and is quicker to send than the full picture.
+    const small = (await prepareReferenceImage(imageUrl)) || imageUrl;
+    return await checkPicturePose(small, { model });
+  } catch {
+    return null;
+  }
+}
 const inFlightRequests = new Map();
 
 // The SDXL family reads only the first ~77 tokens of a prompt; anything later is dropped. FLUX reads long text.
@@ -77,6 +98,56 @@ export async function prepareReferenceImage(url) {
   return value;
 }
 
+/** How much of the top of a character sheet is kept as the story reference: head, jacket and hands, no legs or stance. */
+export const SHEET_CROP_FRACTION = 0.72;
+
+/** The source rectangle { sx, sy, sw, sh } of the top `fraction` of a picture. Pure, so it can be tested without a canvas. */
+export function referenceCropBox(width, height, fraction = SHEET_CROP_FRACTION) {
+  const w = Math.max(1, Math.round(Number(width) || 1));
+  const h = Math.max(1, Math.round(Number(height) || 1));
+  const f = Math.min(1, Math.max(0.2, Number(fraction) || SHEET_CROP_FRACTION));
+  return { sx: 0, sy: 0, sw: w, sh: Math.max(1, Math.round(h * f)) };
+}
+
+/**
+ * The upper part of a character sheet as a small JPEG data URI. A picture model copies the full-body, front-on
+ * standing pose of the whole sheet into every picture; the top of it still carries the faces, hair, skin colours and
+ * outfit but leaves the pose open. '' when that is not possible (no canvas, not a real picture).
+ */
+export async function cropReferenceImage(url, fraction = SHEET_CROP_FRACTION) {
+  if (!isReferenceCandidate(url)) return '';
+  if (typeof document === 'undefined' || typeof Image === 'undefined') return '';
+  const out = await new Promise((resolve) => {
+    // A picture that never loads must not hold the story back.
+    const giveUp = setTimeout(() => resolve(''), 5000);
+    const done = resolve;
+    resolve = (value) => { clearTimeout(giveUp); done(value); };
+    try {
+      const img = new Image();
+      img.onload = () => {
+        try {
+          const { sx, sy, sw, sh } = referenceCropBox(img.naturalWidth, img.naturalHeight, fraction);
+          const scale = Math.min(1, REFERENCE_MAX_SIDE / Math.max(sw, sh));
+          const canvas = document.createElement('canvas');
+          canvas.width = Math.max(1, Math.round(sw * scale));
+          canvas.height = Math.max(1, Math.round(sh * scale));
+          const ctx = canvas.getContext('2d');
+          if (!ctx) return resolve('');
+          ctx.drawImage(img, sx, sy, sw, sh, 0, 0, canvas.width, canvas.height);
+          resolve(canvas.toDataURL('image/jpeg', 0.82));
+        } catch {
+          resolve('');
+        }
+      };
+      img.onerror = () => resolve('');
+      img.src = url;
+    } catch {
+      resolve('');
+    }
+  });
+  return isReferenceCandidate(out) ? out : '';
+}
+
 /** Up to 2 distinct, shrunk reference pictures for the Worker; undefined when there are none. */
 export async function prepareReferenceList(urls = []) {
   const out = [];
@@ -94,6 +165,10 @@ export class BedtimeIllustrationService {
                   'https://little-heroes-free-image-api.recklesswarman.workers.dev';
     // No API key: anything shipped to the browser is public. The Worker authorizes by Origin + rate limit.
     this.illustrationCache = clientIllustrationCache;
+    // Looks at a drawn picture: resolves to a verdict or null. Replaceable (tests, or a different checker).
+    this.poseChecker = defaultPoseChecker;
+    // Counts since the page loaded, for checking how often the pose check redraws (read them in the console).
+    this.poseStats = { checked: 0, skipped: 0, redrawn: 0, redrawFailed: 0 };
   }
 
   getCacheKey(params = {}) {
@@ -240,76 +315,106 @@ export class BedtimeIllustrationService {
           format: 'base64'
         };
 
-        let imageUrl = '';
+        // One drawing: the direct Worker call, then the server route as the backup. '' when neither answers.
+        const render = async (promptText, shortText, seedValue) => {
+          let imageUrl = '';
 
-        // 1. Client-Direct Cloudflare Workers AI call (Primary Path across all 3 hosts: GitHub Pages, Firebase Hosting, App Hosting)
-        if (this.apiUrl) {
-          try {
-            const cleanUrl = this.apiUrl.endsWith('/') ? this.apiUrl : `${this.apiUrl}/`;
+          // 1. Client-Direct Cloudflare Workers AI call (Primary Path across all 3 hosts: GitHub Pages, Firebase Hosting, App Hosting)
+          if (this.apiUrl) {
+            try {
+              const cleanUrl = this.apiUrl.endsWith('/') ? this.apiUrl : `${this.apiUrl}/`;
 
-            const directRes = await fetch(cleanUrl, {
-              method: 'POST',
-              headers: {
-                'Content-Type': 'application/json'
-              },
-              body: JSON.stringify({
-                prompt: cfPrompt,
-                shortPrompt: cfShortPrompt,
-                model: IMAGE_MODEL,
-                seed,
-                negative_prompt,
-                referenceImages,
-                format: 'base64'
-              }),
-              // Reference pictures take FLUX.2 klein a little longer.
-              signal: AbortSignal.timeout(referenceImages ? 35000 : 22000)
-            });
+              const directRes = await fetch(cleanUrl, {
+                method: 'POST',
+                headers: {
+                  'Content-Type': 'application/json'
+                },
+                body: JSON.stringify({
+                  prompt: promptText,
+                  shortPrompt: shortText,
+                  model: IMAGE_MODEL,
+                  seed: seedValue,
+                  negative_prompt,
+                  referenceImages,
+                  format: 'base64'
+                }),
+                // Reference pictures take FLUX.2 klein a little longer.
+                signal: AbortSignal.timeout(referenceImages ? 35000 : 22000)
+              });
 
-            if (directRes.ok) {
-              const contentType = directRes.headers.get('content-type') || '';
-              if (contentType.includes('application/json')) {
-                const cfData = await directRes.json();
-                imageUrl = cfData.dataUri || cfData.imageUrl || '';
-              } else {
-                // Raw binary image (JPEG/PNG) from Cloudflare Workers AI
-                const arrayBuffer = await directRes.arrayBuffer();
-                if (typeof btoa !== 'undefined') {
-                  let binary = '';
-                  const bytes = new Uint8Array(arrayBuffer);
-                  const len = bytes.byteLength;
-                  for (let i = 0; i < len; i += 8192) {
-                    binary += String.fromCharCode.apply(null, bytes.subarray(i, Math.min(i + 8192, len)));
+              if (directRes.ok) {
+                const contentType = directRes.headers.get('content-type') || '';
+                if (contentType.includes('application/json')) {
+                  const cfData = await directRes.json();
+                  imageUrl = cfData.dataUri || cfData.imageUrl || '';
+                } else {
+                  // Raw binary image (JPEG/PNG) from Cloudflare Workers AI
+                  const arrayBuffer = await directRes.arrayBuffer();
+                  if (typeof btoa !== 'undefined') {
+                    let binary = '';
+                    const bytes = new Uint8Array(arrayBuffer);
+                    const len = bytes.byteLength;
+                    for (let i = 0; i < len; i += 8192) {
+                      binary += String.fromCharCode.apply(null, bytes.subarray(i, Math.min(i + 8192, len)));
+                    }
+                    imageUrl = `data:${contentType || 'image/jpeg'};base64,${btoa(binary)}`;
+                  } else if (typeof Buffer !== 'undefined') {
+                    imageUrl = `data:${contentType || 'image/jpeg'};base64,${Buffer.from(arrayBuffer).toString('base64')}`;
                   }
-                  imageUrl = `data:${contentType || 'image/jpeg'};base64,${btoa(binary)}`;
-                } else if (typeof Buffer !== 'undefined') {
-                  imageUrl = `data:${contentType || 'image/jpeg'};base64,${Buffer.from(arrayBuffer).toString('base64')}`;
                 }
               }
+            } catch (cfErr) {
+              console.warn('Direct Cloudflare Workers AI call note:', cfErr.message);
             }
-          } catch (cfErr) {
-            console.warn('Direct Cloudflare Workers AI call note:', cfErr.message);
           }
-        }
 
-        // 2. Secondary fallback: backend proxy route if direct call failed
-        if (!imageUrl) {
-          try {
-            const baseUrl = typeof window !== 'undefined' && window.location?.origin ? '' : '';
-            const proxyRes = await fetch(`${baseUrl}/api/story/illustration`, {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify(payload),
-              signal: AbortSignal.timeout(referenceImages ? 38000 : 18000)
-            });
+          // 2. Secondary fallback: backend proxy route if direct call failed
+          if (!imageUrl) {
+            try {
+              const baseUrl = typeof window !== 'undefined' && window.location?.origin ? '' : '';
+              const proxyRes = await fetch(`${baseUrl}/api/story/illustration`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ ...payload, prompt: promptText, shortPrompt: shortText, seed: seedValue }),
+                signal: AbortSignal.timeout(referenceImages ? 38000 : 18000)
+              });
 
-            if (proxyRes.ok) {
-              const data = await proxyRes.json();
-              if (data && data.imageUrl && !data.imageUrl.includes('<svg') && !data.imageUrl.includes('image/svg+xml')) {
-                imageUrl = data.imageUrl;
+              if (proxyRes.ok) {
+                const data = await proxyRes.json();
+                if (data && data.imageUrl && !data.imageUrl.includes('<svg') && !data.imageUrl.includes('image/svg+xml')) {
+                  imageUrl = data.imageUrl;
+                }
               }
+            } catch (proxyErr) {
+              // Ignored
             }
-          } catch (proxyErr) {
-            // Ignored
+          }
+          return imageUrl;
+        };
+
+        const drawStart = Date.now();
+        let imageUrl = await render(cfPrompt, cfShortPrompt, seed);
+        const drawMs = Date.now() - drawStart;
+
+        // Pose check: a vision model looks at the picture; if the characters stand in a row facing the viewer (or lettering was
+        // painted in) it is drawn once more, with a stronger pose line and another seed. Any trouble keeps the first picture.
+        if (imageUrl && params.poseCheck !== false) {
+          // Whatever the checker does (throws, hangs), the picture that is already drawn is kept.
+          let verdict = null;
+          let guard;
+          try {
+            verdict = await Promise.race([
+              Promise.resolve(this.poseChecker(imageUrl)),
+              new Promise((resolve) => { guard = setTimeout(() => resolve(null), POSE_CHECK_GUARD_MS); })
+            ]);
+          } catch { verdict = null; } finally { clearTimeout(guard); }
+          this.poseStats.checked += verdict ? 1 : 0;
+          if (!verdict) this.poseStats.skipped += 1;
+          if (shouldRedrawForPose(verdict) && drawMs < POSE_REDRAW_BUDGET_MS) {
+            this.poseStats.redrawn += 1;
+            const second = await render(`${POSE_RETRY_LINE} ${cfPrompt}`, cfShortPrompt, retrySeed(seed));
+            if (second) imageUrl = second;
+            else this.poseStats.redrawFailed += 1;
           }
         }
 
