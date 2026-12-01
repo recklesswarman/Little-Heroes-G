@@ -101,13 +101,14 @@ await test('an action picture is kept: one drawing, one check', async () => {
 });
 
 await test('no vision model (or any trouble) keeps the first picture with no extra drawing', async () => {
+  let caseNo = 0;
   for (const checker of [async () => null, async () => { throw new Error('boom'); }]) {
     const sent = [];
     globalThis.fetch = workerStub(sent);
     try {
       const svc = new BedtimeIllustrationService();
       svc.poseChecker = checker;
-      const r = await svc.generateChapterIllustration(params(3 + sent.length + Math.random()));
+      const r = await svc.generateChapterIllustration(params(`trouble${++caseNo}`));
       assert.equal(sent.length, 1);
       assert.equal(r.success, true);
     } finally { globalThis.fetch = realFetch; }
