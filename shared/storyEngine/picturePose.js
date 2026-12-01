@@ -52,7 +52,7 @@ export function splitPictureDataUri(uri) {
 /**
  * Looks at one picture with a @google/genai client. Resolves to { verdict, reason }: `verdict` is null whenever there is
  * nothing to say, and `reason` is then a short code (never message text) so a failure can be diagnosed from outside:
- * 'no-client', 'bad-picture', 'model-error:<http status>' or 'unreadable'. Never throws.
+ * 'no-client', 'bad-picture', 'model-error:<http status>' or 'unreadable[:<finish reason>]'. Never throws.
  */
 export async function checkPictureWithGemini(ai, imageUrl, { model = DEFAULT_PICTURE_CHECK_MODEL } = {}) {
   const part = splitPictureDataUri(imageUrl);
@@ -62,10 +62,14 @@ export async function checkPictureWithGemini(ai, imageUrl, { model = DEFAULT_PIC
     const response = await ai.models.generateContent({
       model,
       contents: [{ parts: [{ text: POSE_CHECK_PROMPT }, { inlineData: part }] }],
-      config: { temperature: 0, maxOutputTokens: 100, responseMimeType: 'application/json', thinkingConfig: { thinkingBudget: 0 } }
+      // The JSON answer is about 25 tokens, but newer models count hidden reasoning against this limit: a small cap cut the answer off.
+      config: { temperature: 0, maxOutputTokens: 1024, responseMimeType: 'application/json', thinkingConfig: { thinkingBudget: 0 } }
     });
     const verdict = parsePoseVerdict(response?.text || '');
-    return verdict ? { verdict, reason: '' } : { verdict: null, reason: 'unreadable' };
+    if (verdict) return { verdict, reason: '' };
+    // finishReason is an enum (STOP, MAX_TOKENS, SAFETY...), never text from the model.
+    const finish = String(response?.candidates?.[0]?.finishReason || '').replace(/[^A-Z_]/g, '').slice(0, 24);
+    return { verdict: null, reason: finish ? `unreadable:${finish}` : 'unreadable' };
   } catch (err) {
     console.warn(`Picture check failed (${model}):`, err?.message || err);
     const status = Number(err?.status ?? err?.code);
