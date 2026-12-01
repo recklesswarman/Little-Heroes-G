@@ -22,20 +22,18 @@ const POSE_REDRAW_BUDGET_MS = 20000;
 const POSE_CHECK_GUARD_MS = 12000;
 const retrySeed = (seed) => ((Number(seed) || 1) + 7919) % 2147483646 || 1;
 
-/** The picture check with the app's vision model: a verdict, or null (no model, off, error, slow). */
+/** The picture check through the app's server (a vision model there): a verdict, or null (off, no route, error, slow). */
 async function defaultPoseChecker(imageUrl) {
   if (!poseCheckEnabled()) return null;
   try {
-    const { firebaseAI } = await import('./firebaseAILogicService.js');
-    const model = firebaseAI?.getPictureCheckModel?.();
-    if (!model) return null;
     // A small JPEG is enough to see a pose and is quicker to send than the full picture.
     const small = (await prepareReferenceImage(imageUrl)) || imageUrl;
-    return await checkPicturePose(small, { model });
+    return await checkPicturePose(small);
   } catch {
     return null;
   }
 }
+
 const inFlightRequests = new Map();
 
 // The SDXL family reads only the first ~77 tokens of a prompt; anything later is dropped. FLUX reads long text.

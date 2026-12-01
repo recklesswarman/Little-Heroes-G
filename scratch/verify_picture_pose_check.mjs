@@ -2,15 +2,18 @@
 // lettering) mean one redraw with a stronger pose line and another seed. Everything fails open.
 import './setup_mock_env.js';
 import assert from 'node:assert/strict';
-import { parsePoseVerdict, shouldRedrawForPose, checkPicturePose, poseCheckEnabled, POSE_RETRY_LINE, POSE_CHECK_PROMPT } from '../src/services/picturePoseCheck.js';
+import { readFileSync } from 'node:fs';
+import { parsePoseVerdict, shouldRedrawForPose, POSE_RETRY_LINE, POSE_CHECK_PROMPT, checkPictureWithGemini, splitPictureDataUri, MAX_CHECK_IMAGE_CHARS } from '../shared/storyEngine/picturePose.js';
+import { checkPicturePose, poseCheckEnabled } from '../src/services/picturePoseCheck.js';
 import { BedtimeIllustrationService } from '../src/services/bedtimeIllustrationService.js';
+import { handlePictureCheckRequest } from '../server/geminiService.js';
 
 let failures = 0;
 async function test(name, fn) {
   try { await fn(); console.log(`  ✅ ${name}`); } catch (err) { failures++; console.error(`  ❌ ${name}\n     ${err.stack || err.message}`); }
 }
 const img = (tag) => `data:image/jpeg;base64,${Buffer.from(`${tag}-`.repeat(400)).toString('base64')}`;
-const model = (reply) => ({ generateContent: async () => ({ response: { text: () => reply } }) });
+const reply = (verdict) => ({ ok: true, headers: { get: () => 'application/json' }, json: async () => ({ verdict }) });
 
 await test('the verdict is read from plain, fenced and noisy replies; junk gives null', () => {
   assert.deepEqual(parsePoseVerdict('{"characters":2,"standingFacingViewer":true,"hasLettering":false}'), { characters: 2, standingFacingViewer: true, hasLettering: false });
@@ -27,21 +30,77 @@ await test('a redraw is wanted for a lineup or lettering, never for an action pi
   assert.equal(shouldRedrawForPose(null), false);
 });
 
-await test('checkPicturePose sends the picture and the question, and fails open on every kind of trouble', async () => {
+await test('only small jpeg/png/webp data pictures are accepted', () => {
+  assert.deepEqual(Object.keys(splitPictureDataUri(img('p'))), ['mimeType', 'data']);
+  for (const bad of ['https://x/y.png', 'data:image/svg+xml;utf8,<svg/>', 'data:image/jpeg;base64,not base64!', '', null, 5, `data:image/jpeg;base64,${'A'.repeat(MAX_CHECK_IMAGE_CHARS)}`]) assert.equal(splitPictureDataUri(bad), null, String(bad).slice(0, 30));
+});
+
+await test('server side: the Gemini call carries the question and the picture, and fails open on every kind of trouble', async () => {
   let seen;
-  const spy = { generateContent: async (parts) => { seen = parts; return { response: { text: () => '{"characters":2,"standingFacingViewer":true,"hasLettering":false}' } }; } };
-  const v = await checkPicturePose(img('p'), { model: spy });
+  const ai = { models: { generateContent: async (args) => { seen = args; return { text: '{"characters":2,"standingFacingViewer":true,"hasLettering":false}' }; } } };
+  const v = await checkPictureWithGemini(ai, img('p'));
   assert.equal(v.standingFacingViewer, true);
-  assert.equal(seen[0].text, POSE_CHECK_PROMPT);
-  assert.equal(seen[1].inlineData.mimeType, 'image/jpeg');
-  assert.ok(seen[1].inlineData.data.length > 100 && !seen[1].inlineData.data.startsWith('data:'));
-  assert.equal(await checkPicturePose(img('p'), {}), null, 'no model');
-  assert.equal(await checkPicturePose('https://x/y.png', { model: spy }), null, 'not a data picture');
-  assert.equal(await checkPicturePose('data:image/svg+xml;utf8,<svg/>', { model: spy }), null, 'svg placeholder');
-  assert.equal(await checkPicturePose(img('p'), { model: { generateContent: async () => { throw new Error('quota'); } } }), null, 'error');
-  assert.equal(await checkPicturePose(img('p'), { model: model('garbled') }), null, 'unreadable');
+  assert.equal(seen.model, 'gemini-2.5-flash-lite');
+  assert.equal(seen.contents[0].parts[0].text, POSE_CHECK_PROMPT);
+  assert.equal(seen.contents[0].parts[1].inlineData.mimeType, 'image/jpeg');
+  assert.ok(!seen.contents[0].parts[1].inlineData.data.startsWith('data:'));
+  assert.equal(seen.config.temperature, 0);
+  assert.equal(seen.config.responseMimeType, 'application/json');
+  assert.equal((await checkPictureWithGemini(ai, img('p'), { model: 'other-model' })) && seen.model, 'other-model');
+  assert.equal(await checkPictureWithGemini(null, img('p')), null, 'no client');
+  assert.equal(await checkPictureWithGemini({}, img('p')), null, 'client without models');
+  assert.equal(await checkPictureWithGemini(ai, 'https://x/y.png'), null, 'not a data picture');
+  assert.equal(await checkPictureWithGemini({ models: { generateContent: async () => { throw new Error('quota'); } } }, img('p')), null, 'error');
+  assert.equal(await checkPictureWithGemini({ models: { generateContent: async () => ({ text: 'garbled' }) } }, img('p')), null, 'unreadable');
+});
+
+await test('the server route answers { verdict: null } with no key, is rate limited, and never throws', async () => {
+  const mkRes = () => { const r = { code: 200, body: null, status(c) { r.code = c; return r; }, json(b) { r.body = b; return r; } }; return r; };
+  const savedKey = { a: process.env.GEMINI_API_KEY, b: process.env.VITE_GEMINI_API_KEY };
+  delete process.env.GEMINI_API_KEY; delete process.env.VITE_GEMINI_API_KEY;
+  try {
+    const res = mkRes();
+    await handlePictureCheckRequest({ body: { image: img('p') }, ip: '203.0.113.9', socket: {}, headers: {} }, res);
+    assert.deepEqual(res.body, { verdict: null });
+    const res2 = mkRes();
+    await handlePictureCheckRequest({ body: null, ip: '203.0.113.9', socket: {}, headers: {} }, res2);
+    assert.deepEqual(res2.body, { verdict: null }, 'no body');
+    let limited = null;
+    for (let i = 0; i < 100 && !limited; i++) { const r = mkRes(); await handlePictureCheckRequest({ body: {}, ip: '203.0.113.77', socket: {}, headers: {} }, r); if (r.code === 429) limited = r; }
+    assert.ok(limited, 'more than 90 requests a minute from one address are refused');
+    assert.equal(limited.body.verdict, null);
+  } finally {
+    if (savedKey.a !== undefined) process.env.GEMINI_API_KEY = savedKey.a;
+    if (savedKey.b !== undefined) process.env.VITE_GEMINI_API_KEY = savedKey.b;
+  }
+});
+
+await test('the route is wired on both servers and the Functions copy of the shared module exists', () => {
+  assert.match(readFileSync('server.js', 'utf8'), /app\.post\('\/api\/gemini\/picture-check', handlePictureCheckRequest\)/);
+  const fn = readFileSync('functions/src/voiceApi.ts', 'utf8');
+  assert.ok(fn.includes('"/api/gemini/picture-check"') && fn.includes('checkPictureWithGemini') && fn.includes('./storyEngine/picturePose'));
+  assert.equal(readFileSync('functions/src/storyEngine/picturePose.js', 'utf8'), readFileSync('shared/storyEngine/picturePose.js', 'utf8'), 'synced copy');
+  const fb = JSON.parse(readFileSync('firebase.json', 'utf8'));
+  const rewrites = JSON.stringify(fb.hosting?.rewrites || fb.hosting || []);
+  assert.ok(rewrites.includes('/api/gemini/**'), 'classic hosting sends /api/gemini/** to the function');
+});
+
+await test('the browser asks the server and fails open on every kind of trouble', async () => {
+  let call;
+  const ok = async (url, init) => { call = { url, body: JSON.parse(init.body) }; return reply({ characters: 2, standingFacingViewer: true, hasLettering: false }); };
+  const v = await checkPicturePose(img('p'), { fetchImpl: ok, url: '/api/gemini/picture-check' });
+  assert.equal(v.standingFacingViewer, true);
+  assert.equal(call.url, '/api/gemini/picture-check');
+  assert.equal(call.body.image, img('p'));
+  const opts = { url: '/x' };
+  assert.equal(await checkPicturePose(img('p'), { ...opts, fetchImpl: async () => reply(null) }), null, 'server has nothing to say');
+  assert.equal(await checkPicturePose(img('p'), { ...opts, fetchImpl: async () => ({ ok: false, headers: { get: () => '' } }) }), null, 'http error');
+  assert.equal(await checkPicturePose(img('p'), { ...opts, fetchImpl: async () => ({ ok: true, headers: { get: () => 'text/html' }, json: async () => { throw new Error('x'); } }) }), null, 'a static host answering with an HTML page');
+  assert.equal(await checkPicturePose(img('p'), { ...opts, fetchImpl: async () => { throw new Error('offline'); } }), null, 'network error');
+  assert.equal(await checkPicturePose(img('p'), { ...opts, fetchImpl: async () => reply({ standingFacingViewer: 'yes' }) }), null, 'a malformed verdict');
+  assert.equal(await checkPicturePose('https://x/y.png', { ...opts, fetchImpl: ok }), null, 'not a data picture');
   const t0 = Date.now();
-  assert.equal(await checkPicturePose(img('p'), { model: { generateContent: () => new Promise(() => {}) }, timeoutMs: 50 }), null, 'slow answer');
+  assert.equal(await checkPicturePose(img('p'), { ...opts, timeoutMs: 50, fetchImpl: (u, init) => new Promise((resolve, reject) => init.signal.addEventListener('abort', () => reject(new Error('aborted')))) }), null, 'slow answer');
   assert.ok(Date.now() - t0 < 1500);
 });
 

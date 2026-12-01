@@ -4,7 +4,7 @@ import { ipKeyGenerator, rateLimit } from 'express-rate-limit';
 import http from 'http';
 import path from 'path';
 import { fileURLToPath } from 'url';
-import { handleChatRequest, handleBedtimeStoryRequest, attachGeminiLiveWebSocket, getRequestIp } from './server/geminiService.js';
+import { handleChatRequest, handleBedtimeStoryRequest, handlePictureCheckRequest, attachGeminiLiveWebSocket, getRequestIp } from './server/geminiService.js';
 import { handleStoryIllustrationRequest } from './server/imageGenService.js';
 import { createLocalAiHandlers } from './server/localAiService.js';
 import { createApiCors } from './server/corsPolicy.js';
@@ -66,6 +66,7 @@ app.get('/healthz', (req, res) => {
 app.post('/api/gemini/chat', handleChatRequest);
 app.post('/api/gemini/bedtime-story', handleBedtimeStoryRequest);
 app.post('/api/rex/bedtime-story', handleBedtimeStoryRequest);
+app.post('/api/gemini/picture-check', handlePictureCheckRequest);
 // Rex with Gemini function calling over the kid's app snapshot (server/rexAgentService.js)
 app.post('/api/rex/agent', handleRexAgentRequest);
 
