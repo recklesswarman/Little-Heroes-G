@@ -22,6 +22,7 @@ import express, { Request, Response } from "express";
 import { cleanName } from "./storyEngine/safety";
 import { buildRequest, generateBedtimeChapter, generateBedtimeStory } from "./storyEngine/engine";
 import { makeGeminiGenerate } from "./storyEngine/gemini";
+import { checkPictureWithGemini } from "./storyEngine/picturePose";
 
 const app = express();
 app.use((req: Request, res: Response, next) => {
@@ -179,6 +180,28 @@ function buildFallbackChapters(heroName: string, petName: string, realmId: strin
   ];
   return chapters;
 }
+
+// POST /api/gemini/picture-check { image } -> { verdict }: a vision model looks at one story picture (characters standing in a
+// row facing the viewer? lettering painted in?). verdict is null when there is nothing to say; the app then keeps the picture.
+app.post("/api/gemini/picture-check", async (req: Request, res: Response) => {
+  try {
+    if (isRateLimited(`picture-check:${getRequestIp(req)}`, 90, 60_000)) {
+      res.status(429).json({ error: "Too many requests, please slow down.", verdict: null });
+      return;
+    }
+    const apiKey = process.env.GEMINI_API_KEY;
+    if (!apiKey) {
+      res.json({ verdict: null });
+      return;
+    }
+    const { GoogleGenAI } = await import("@google/genai");
+    const verdict = await checkPictureWithGemini(new GoogleGenAI({ apiKey }), (req.body || {}).image, { model: process.env.GEMINI_PICTURE_MODEL || undefined });
+    res.json({ verdict });
+  } catch (error) {
+    console.warn("Picture check error:", errorMessage(error, "unknown"));
+    res.json({ verdict: null });
+  }
+});
 
 app.post(["/api/rex/bedtime-story", "/api/gemini/bedtime-story"], async (req: Request, res: Response) => {
   try {

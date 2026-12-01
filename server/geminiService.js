@@ -7,6 +7,7 @@ import {
 import { cleanName } from '../shared/storyEngine/safety.js';
 import { buildRequest, generateBedtimeChapter, generateBedtimeStory } from '../shared/storyEngine/engine.js';
 import { makeGeminiGenerate } from '../shared/storyEngine/gemini.js';
+import { checkPictureWithGemini } from '../shared/storyEngine/picturePose.js';
 
 let WebSocketServer = null;
 let GoogleGenAI = null;
@@ -663,6 +664,26 @@ export async function offlineBedtimeResponse(rawBody) {
     };
   } catch {
     return generateFullBedtimeStory(realm.id, moral.id, heroName, petName);
+  }
+}
+
+/**
+ * POST /api/gemini/picture-check { image: <data URI> } -> { verdict }. A vision model looks at one story picture (are the
+ * characters standing in a row facing the viewer? is lettering painted in?). `verdict` is null whenever there is nothing
+ * to say (no key, bad picture, model trouble): the app then simply keeps the picture. No picture is stored or logged.
+ */
+export async function handlePictureCheckRequest(req, res) {
+  try {
+    if (isRateLimited(`picture-check:${getRequestIp(req)}`, 90, 60_000)) {
+      return res.status(429).json({ error: 'Too many requests, please slow down.', verdict: null });
+    }
+    const aiClient = getGeminiClient();
+    if (!aiClient || !aiClient._apiKey) return res.json({ verdict: null });
+    const verdict = await checkPictureWithGemini(aiClient, req.body?.image, { model: process.env.GEMINI_PICTURE_MODEL || undefined });
+    return res.json({ verdict });
+  } catch (error) {
+    console.warn('Picture check error:', error?.message || error);
+    return res.json({ verdict: null });
   }
 }
 

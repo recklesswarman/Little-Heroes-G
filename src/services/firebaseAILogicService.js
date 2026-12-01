@@ -62,26 +62,6 @@ class FirebaseAILogicService {
   }
 
   /**
-   * A small, cheap vision model for looking at one generated storybook picture (pose and lettering check). JSON replies,
-   * temperature 0. null when AI is not ready.
-   */
-  getPictureCheckModel() {
-    if (!this.isAiReady || !this.ai || typeof this._getGenerativeModel !== 'function') return null;
-    if (!this._pictureCheckModel) {
-      try {
-        this._pictureCheckModel = this._getGenerativeModel(this.ai, {
-          model: 'gemini-2.5-flash-lite',
-          generationConfig: { temperature: 0, responseMimeType: 'application/json', maxOutputTokens: 80 }
-        });
-      } catch (e) {
-        console.warn('Picture check model unavailable:', e?.message || e);
-        return null;
-      }
-    }
-    return this._pictureCheckModel;
-  }
-
-  /**
    * Calls the app's own free Cloudflare Workers AI image generator directly from the browser
    * (same worker + no-API-key pattern as bedtimeIllustrationService). Returns a data: URI, or
    * null on failure/timeout so callers fall back to the procedural generate3DIcon() vector art.
