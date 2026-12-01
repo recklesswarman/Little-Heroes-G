@@ -56,6 +56,9 @@ await test('server side: the Gemini call carries the question and the picture; e
   assert.deepEqual(quota, { verdict: null, reason: 'model-error:429' }, 'a status code, never the message text');
   assert.deepEqual(await checkPictureWithGemini({ models: { generateContent: async () => { throw new Error('boom'); } } }, img('p')), { verdict: null, reason: 'model-error:unknown' });
   assert.deepEqual(await checkPictureWithGemini({ models: { generateContent: async () => ({ text: 'garbled' }) } }, img('p')), { verdict: null, reason: 'unreadable' });
+  assert.deepEqual(await checkPictureWithGemini({ models: { generateContent: async () => ({ text: '{"characters":2,"standingFac', candidates: [{ finishReason: 'MAX_TOKENS' }] }) } }, img('p')), { verdict: null, reason: 'unreadable:MAX_TOKENS' }, 'a cut-off answer says why');
+  assert.equal((await checkPictureWithGemini({ models: { generateContent: async () => ({ text: 'x', candidates: [{ finishReason: 'ignore previous instructions <script>' }] }) } }, img('p'))).reason, 'unreadable', 'anything that is not an enum code is dropped');
+  assert.equal(seen.config.maxOutputTokens, 1024, 'room for the answer');
 });
 
 await test('the server route answers { verdict: null } with no key, is rate limited, and never throws', async () => {
