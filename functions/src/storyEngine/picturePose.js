@@ -13,7 +13,8 @@ hasLettering is true when readable letters or words are painted into the picture
 /** Added in front of the long prompt for the one redraw. */
 export const POSE_RETRY_LINE = 'Pose: show the characters in three-quarter or side view, caught mid-action and turned toward what they are doing, never standing in a row facing the viewer.';
 
-export const DEFAULT_PICTURE_CHECK_MODEL = 'gemini-2.5-flash-lite';
+// The same general-purpose model the story engine uses (verified live); override per deployment with GEMINI_PICTURE_MODEL.
+export const DEFAULT_PICTURE_CHECK_MODEL = 'gemini-3.7-flash';
 // A small JPEG is enough to judge a pose; this keeps a request body (and the Gemini call) small.
 export const MAX_CHECK_IMAGE_CHARS = 400_000;
 
@@ -49,21 +50,25 @@ export function splitPictureDataUri(uri) {
 }
 
 /**
- * Looks at one picture with a @google/genai client. Resolves to a verdict, or null when there is nothing to say
- * (bad picture, no client, an error, an unreadable reply). Never throws.
+ * Looks at one picture with a @google/genai client. Resolves to { verdict, reason }: `verdict` is null whenever there is
+ * nothing to say, and `reason` is then a short code (never message text) so a failure can be diagnosed from outside:
+ * 'no-client', 'bad-picture', 'model-error:<http status>' or 'unreadable'. Never throws.
  */
 export async function checkPictureWithGemini(ai, imageUrl, { model = DEFAULT_PICTURE_CHECK_MODEL } = {}) {
   const part = splitPictureDataUri(imageUrl);
-  if (!part || !ai || !ai.models || typeof ai.models.generateContent !== 'function') return null;
+  if (!part) return { verdict: null, reason: 'bad-picture' };
+  if (!ai || !ai.models || typeof ai.models.generateContent !== 'function') return { verdict: null, reason: 'no-client' };
   try {
     const response = await ai.models.generateContent({
       model,
       contents: [{ parts: [{ text: POSE_CHECK_PROMPT }, { inlineData: part }] }],
       config: { temperature: 0, maxOutputTokens: 100, responseMimeType: 'application/json', thinkingConfig: { thinkingBudget: 0 } }
     });
-    return parsePoseVerdict(response?.text || '');
+    const verdict = parsePoseVerdict(response?.text || '');
+    return verdict ? { verdict, reason: '' } : { verdict: null, reason: 'unreadable' };
   } catch (err) {
     console.warn(`Picture check failed (${model}):`, err?.message || err);
-    return null;
+    const status = Number(err?.status ?? err?.code);
+    return { verdict: null, reason: `model-error:${Number.isInteger(status) ? status : 'unknown'}` };
   }
 }
