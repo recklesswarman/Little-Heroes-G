@@ -77,6 +77,56 @@ export async function prepareReferenceImage(url) {
   return value;
 }
 
+/** How much of the top of a character sheet is kept as the story reference: head, jacket and hands, no legs or stance. */
+export const SHEET_CROP_FRACTION = 0.72;
+
+/** The source rectangle { sx, sy, sw, sh } of the top `fraction` of a picture. Pure, so it can be tested without a canvas. */
+export function referenceCropBox(width, height, fraction = SHEET_CROP_FRACTION) {
+  const w = Math.max(1, Math.round(Number(width) || 1));
+  const h = Math.max(1, Math.round(Number(height) || 1));
+  const f = Math.min(1, Math.max(0.2, Number(fraction) || SHEET_CROP_FRACTION));
+  return { sx: 0, sy: 0, sw: w, sh: Math.max(1, Math.round(h * f)) };
+}
+
+/**
+ * The upper part of a character sheet as a small JPEG data URI. A picture model copies the full-body, front-on
+ * standing pose of the whole sheet into every picture; the top of it still carries the faces, hair, skin colours and
+ * outfit but leaves the pose open. '' when that is not possible (no canvas, not a real picture).
+ */
+export async function cropReferenceImage(url, fraction = SHEET_CROP_FRACTION) {
+  if (!isReferenceCandidate(url)) return '';
+  if (typeof document === 'undefined' || typeof Image === 'undefined') return '';
+  const out = await new Promise((resolve) => {
+    // A picture that never loads must not hold the story back.
+    const giveUp = setTimeout(() => resolve(''), 5000);
+    const done = resolve;
+    resolve = (value) => { clearTimeout(giveUp); done(value); };
+    try {
+      const img = new Image();
+      img.onload = () => {
+        try {
+          const { sx, sy, sw, sh } = referenceCropBox(img.naturalWidth, img.naturalHeight, fraction);
+          const scale = Math.min(1, REFERENCE_MAX_SIDE / Math.max(sw, sh));
+          const canvas = document.createElement('canvas');
+          canvas.width = Math.max(1, Math.round(sw * scale));
+          canvas.height = Math.max(1, Math.round(sh * scale));
+          const ctx = canvas.getContext('2d');
+          if (!ctx) return resolve('');
+          ctx.drawImage(img, sx, sy, sw, sh, 0, 0, canvas.width, canvas.height);
+          resolve(canvas.toDataURL('image/jpeg', 0.82));
+        } catch {
+          resolve('');
+        }
+      };
+      img.onerror = () => resolve('');
+      img.src = url;
+    } catch {
+      resolve('');
+    }
+  });
+  return isReferenceCandidate(out) ? out : '';
+}
+
 /** Up to 2 distinct, shrunk reference pictures for the Worker; undefined when there are none. */
 export async function prepareReferenceList(urls = []) {
   const out = [];

@@ -28,7 +28,7 @@ import { petSpeciesFromName, buildRequest, generateBedtimeChapter } from '../../
 import { makeFirebaseGenerate } from './firebaseEngineAdapter.js';
 import { memoryForRequest } from '../../shared/storyEngine/memory.js';
 import { lookForAvatarId } from '../../shared/storyEngine/avatarLook.js';
-import { sheetLook, sheetPromptFields, getCharacterSheet, waitForCharacterSheet } from './characterSheetService.js';
+import { sheetLook, sheetPromptFields, getCharacterReference, waitForCharacterSheet } from './characterSheetService.js';
 import { scenePromptFromPlan } from '../../shared/storyEngine/scenes.js';
 import { getServerApiBase } from './serverApi.js';
 
@@ -713,13 +713,14 @@ class BedtimeStoryService {
   }
 
   /**
-   * The references a story picture is drawn with: only the kid's character sheet (their hero and pet).
+   * The references a story picture is drawn with: only the upper body of the kid's character sheet (their hero and pet:
+   * faces, hair, colours, outfit, but no full-body front-on stance for the model to copy into every picture).
    * The story's own first picture is NOT sent any more: the picture model copied its scenery into every
    * later picture, which is why chapters kept coming out in the same place.
    */
   storyReferenceImages(session) {
     let sheet = '';
-    try { sheet = session?.heroId ? getCharacterSheet(this.sheetLookFor(session)) : ''; } catch { sheet = ''; }
+    try { sheet = session?.heroId ? getCharacterReference(this.sheetLookFor(session)) : ''; } catch { sheet = ''; }
     return [sheet].filter(Boolean);
   }
 
