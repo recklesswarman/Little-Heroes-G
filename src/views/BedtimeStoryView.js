@@ -61,7 +61,7 @@ function renderHeroWithPetBadge(hero, pet) {
   const heroAvatar = escapeHtml(safeImageUrl(hero?.avatar, KID_AVATARS[0].url));
   const heroName = escapeHtml(hero?.name || 'Hero');
   
-  const petAvatar = pet?.avatar || pet?.image || `assets/pets/${pet?.key || 'rex'}.png`;
+  const petAvatar = pet?.avatar || pet?.image || `assets/pets/${pet?.key || 'rex'}.webp`;
   const petEmoji = escapeHtml(pet?.emoji || '🦖');
   const isPetImg = typeof petAvatar === 'string' && (petAvatar.startsWith('http') || petAvatar.startsWith('data:') || petAvatar.startsWith('assets/') || petAvatar.includes('/'));
 

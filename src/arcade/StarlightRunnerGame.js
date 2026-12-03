@@ -85,7 +85,7 @@ export class StarlightRunnerGame {
 
   loadPetImage() {
     if (typeof window === 'undefined' || !this.pet) return;
-    const src = this.pet.avatar || (this.pet.key ? `assets/pets/${this.pet.key}.png` : null);
+    const src = this.pet.avatar || (this.pet.key ? `assets/pets/${this.pet.key}.webp` : null);
     if (src) {
       const img = new Image();
       img.src = src;

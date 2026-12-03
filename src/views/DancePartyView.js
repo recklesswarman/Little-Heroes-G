@@ -87,8 +87,8 @@ const ECHO_PADS = [
 
 // Helper to reliably get the pet's 3D figurine graphic
 export function getPetDisplayAvatar(pet) {
-  if (!pet) return 'assets/pets/rex.png';
-  return pet.avatar || (pet.key ? `assets/pets/${pet.key}.png` : null) || PETS_DATABASE[0].avatar || 'assets/pets/rex.png';
+  if (!pet) return 'assets/pets/rex.webp';
+  return pet.avatar || (pet.key ? `assets/pets/${pet.key}.webp` : null) || PETS_DATABASE[0].avatar || 'assets/pets/rex.webp';
 }
 
 // -------------------------------------------------------------
@@ -1780,7 +1780,7 @@ function initMemoryGame(hero) {
     const cardData = {
       id: pet.id,
       name: pet.name,
-      img: pet.avatar || `assets/pets/${pet.key || 'rex'}.png`,
+      img: pet.avatar || `assets/pets/${pet.key || 'rex'}.webp`,
       emoji: pet.emoji || '🐾'
     };
     deck.push(cardData);

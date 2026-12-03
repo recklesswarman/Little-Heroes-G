@@ -439,7 +439,7 @@ export class PetSkeletalFaceCanvas {
 
     const rawPetKey = String(this.petId || 'rex').toLowerCase();
     const safePetKey = (rawPetKey === '1' || /^\d+$/.test(rawPetKey)) ? (this.profile?.id || 'rex') : rawPetKey;
-    const petImgSrc = resolvePublicAssetUrl(`assets/pets/${safePetKey}.png`);
+    const petImgSrc = resolvePublicAssetUrl(`assets/pets/${safePetKey}.webp`);
     if (!this.petImg || this.petImgSrc !== petImgSrc) {
       this.petImgSrc = petImgSrc;
       this.petImg = new Image();

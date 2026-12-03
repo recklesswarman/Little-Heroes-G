@@ -70,7 +70,7 @@ export function renderPetSanctuaryView() {
 
           <div class="flex items-center gap-2">
             <div class="w-11 h-11 rounded-2xl bg-surface-container-high border-2 border-primary/50 flex items-center justify-center overflow-hidden shadow-inner p-1">
-              <img src="${activePet.avatar || `assets/pets/${activePet.key || 'rex'}.png`}" alt="${escapeHtml(activePet.name)}" class="w-full h-full object-contain">
+              <img src="${activePet.avatar || `assets/pets/${activePet.key || 'rex'}.webp`}" alt="${escapeHtml(activePet.name)}" class="w-full h-full object-contain">
             </div>
             <div class="flex flex-col">
               <div class="flex items-center gap-1.5">
@@ -742,7 +742,7 @@ function renderWorkoutDrawer(pet) {
       <div class="p-4 rounded-3xl bg-linear-to-br from-surface-container-high via-surface-container to-surface-container-lowest border-2 border-amber-400/50 shadow-xl flex flex-col sm:flex-row items-center gap-4 relative overflow-hidden">
         <div class="absolute -right-8 -top-8 w-28 h-28 bg-amber-400/10 rounded-full blur-xl pointer-events-none"></div>
         <div class="w-20 h-20 rounded-2xl bg-surface-container-lowest border-2 border-amber-400/60 flex items-center justify-center p-1.5 shadow-md shrink-0">
-          <img src="${dailyCoach.avatar || `assets/pets/${dailyCoach.key || 'rex'}.png`}" alt="${dailyCoach.name}" class="w-full h-full object-contain filter drop-shadow-sm">
+          <img src="${dailyCoach.avatar || `assets/pets/${dailyCoach.key || 'rex'}.webp`}" alt="${dailyCoach.name}" class="w-full h-full object-contain filter drop-shadow-sm">
         </div>
         <div class="flex flex-col min-w-0 flex-1 text-center sm:text-left">
           <div class="flex items-center justify-center sm:justify-start gap-2">
@@ -827,7 +827,7 @@ function renderWorkoutDrawer(pet) {
                 <div class="flex items-center gap-3 mb-2.5">
                   <div class="w-12 h-12 rounded-xl bg-surface-container border border-surface-container-highest flex items-center justify-center p-1 shrink-0 overflow-hidden shadow-inner">
                     <img 
-                      src="${coachPet.avatar || `assets/pets/${coachPet.key || 'rex'}.png`}" 
+                      src="${coachPet.avatar || `assets/pets/${coachPet.key || 'rex'}.webp`}" 
                       alt="${w.coachName}" 
                       class="w-full h-full object-contain filter drop-shadow-xs"
                       onerror="this.onerror=null; this.outerHTML='<span class=\"text-2xl\">${w.visualDemo || '🦖'}</span>';"
@@ -928,7 +928,7 @@ function renderRosterDrawer(activePet) {
           const level = store.getPetLevel(pet.id);
           const levelData = getPetLevelData(level);
           const statBonus = calculatePetStatBonus(pet, level);
-          const petImg = pet.avatar || `assets/pets/${pet.key || 'rex'}.png`;
+          const petImg = pet.avatar || `assets/pets/${pet.key || 'rex'}.webp`;
 
           return `
             <div 

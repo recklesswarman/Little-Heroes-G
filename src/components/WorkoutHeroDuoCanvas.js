@@ -384,7 +384,7 @@ export class WorkoutHeroDuoCanvas {
    */
   renderDinoCoach(ctx, x, floorY) {
     const coach = getPetById(this.coachId) || PETS_DATABASE[0];
-    const img = getOrLoadPetImage(coach.avatar || `assets/pets/${coach.key || 'rex'}.png`);
+    const img = getOrLoadPetImage(coach.avatar || `assets/pets/${coach.key || 'rex'}.webp`);
     const progress = this.clock * (this.tempoBpm / 60) * Math.PI * 2;
 
     ctx.save();

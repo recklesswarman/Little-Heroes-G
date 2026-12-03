@@ -82,7 +82,7 @@ export function renderHeroHQView() {
   const currentTheme = getHQTheme(heroHQ.themeId || heroHQ.activeTheme);
   const isNight = Boolean(heroHQ.isNightMode);
   const coins = (store.getHeroBalance ? store.getHeroBalance(hero.id, 'HABIT_TOKENS') : hero.coins) ?? 0;
-  const activePet = store.getActivePet ? store.getActivePet() : { id: '1', key: 'rex', name: 'Rex the T-Rex', shortName: 'Rex', avatar: 'assets/pets/rex.png', emoji: '🦖' };
+  const activePet = store.getActivePet ? store.getActivePet() : { id: '1', key: 'rex', name: 'Rex the T-Rex', shortName: 'Rex', avatar: 'assets/pets/rex.webp', emoji: '🦖' };
   const petLevel = store.getPetLevel ? store.getPetLevel(activePet.id) : 1;
   const petLevelData = getPetLevelData(petLevel);
   const petStatBonus = calculatePetStatBonus(activePet, petLevel);
@@ -301,7 +301,7 @@ export function renderHeroHQView() {
                 
                 <!-- 3D Chunky Figurine Image -->
                 <img 
-                  src="${resolvePublicAssetUrl(activePet.avatar || `assets/pets/${activePet.key || 'rex'}.png`)}" 
+                  src="${resolvePublicAssetUrl(activePet.avatar || `assets/pets/${activePet.key || 'rex'}.webp`)}" 
                   alt="${escapeHtml(activePet.name)}"
                   class="w-28 h-28 sm:w-36 sm:h-36 object-contain drop-shadow-[0_12px_24px_rgba(0,0,0,0.7)] animate-float-gentle transition-transform group-hover:scale-110"
                 />
