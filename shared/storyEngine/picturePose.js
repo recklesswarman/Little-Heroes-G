@@ -6,9 +6,10 @@
 // Gemini client as an argument so it runs anywhere.
 
 export const POSE_CHECK_PROMPT = `You are checking one children's storybook picture of a child and their companion animal. Answer with ONLY this JSON:
-{"characters": <how many of the two main characters, the child and the animal, are visible: 0, 1 or 2>, "standingFacingViewer": <true or false>, "hasLettering": <true or false>, "petColour": <the main colour of the animal's own skin or fur, not its belly, one word from: yellow, orange, green, teal, blue, red, brown, grey, white, black, other; or "none" if the animal is not visible>}
+{"characters": <how many of the two main characters, the child and the animal, are visible: 0, 1 or 2>, "standingFacingViewer": <true or false>, "hasLettering": <true or false>, "hasPinkOrPurple": <true or false>, "petColour": <the main colour of the animal's own skin or fur, not its belly, one word from: yellow, orange, green, teal, blue, red, brown, grey, white, black, other; or "none" if the animal is not visible>}
 standingFacingViewer is true when the characters stand upright side by side with their bodies and faces turned toward the viewer, like a posed group portrait or character line-up. It is false when they are caught mid-action or turned toward each other or toward something in the scene: walking, kneeling, reaching, pointing, looking up or sideways, sitting, curled up or asleep.
 hasLettering is true when readable letters or words are painted into the picture. A clock face or plain symbols do not count.
+hasPinkOrPurple is true when pink, magenta, lavender or purple is a prominent colour anywhere in the picture (a band, background, clothes or the animal); small sparkles do not count.
 petColour is about the animal only: ignore the child's clothes, the lighting and the background.`;
 
 /** Added in front of the long prompt for the one redraw. */
@@ -21,7 +22,7 @@ export const MAX_CHECK_IMAGE_CHARS = 400_000;
 
 export const PET_COLOURS = ['yellow', 'orange', 'green', 'teal', 'blue', 'red', 'brown', 'grey', 'white', 'black', 'other', 'none'];
 
-/** { characters, standingFacingViewer, hasLettering, petColour } from the model's reply, or null when it cannot be read. */
+/** { characters, standingFacingViewer, hasLettering, hasPinkOrPurple, petColour } from the model's reply, or null when it cannot be read. */
 export function parsePoseVerdict(text) {
   if (typeof text !== 'string') return null;
   const cleaned = text.replace(/```(?:json)?/gi, '').trim();
@@ -38,6 +39,7 @@ export function parsePoseVerdict(text) {
     characters: Number.isFinite(n) ? Math.max(0, Math.min(2, Math.round(n))) : null,
     standingFacingViewer: raw.standingFacingViewer === true,
     hasLettering: raw.hasLettering === true,
+    hasPinkOrPurple: raw.hasPinkOrPurple === true,
     // Only a word from the fixed list; anything else (or no answer) is "not known".
     petColour: PET_COLOURS.includes(colour) ? colour : null
   };
@@ -80,14 +82,20 @@ export function petColourLock(skin) {
  * known) the animal came out clearly the wrong colour.
  */
 export function shouldRedrawForPose(verdict, { petSkin = '' } = {}) {
-  return !!verdict && (verdict.standingFacingViewer === true || verdict.hasLettering === true || !!petColourMismatch(verdict, petSkin));
+  return !!verdict && (verdict.standingFacingViewer === true || verdict.hasLettering === true || verdict.hasPinkOrPurple === true || !!petColourMismatch(verdict, petSkin));
+}
+
+/** A drawn character sheet is unusable as a reference when its pet is the wrong colour, or it has painted text or pink/purple. */
+export function sheetRejected(verdict, { petSkin = '' } = {}) {
+  return !!verdict && (verdict.hasLettering === true || verdict.hasPinkOrPurple === true || !!petColourMismatch(verdict, petSkin));
 }
 
 /** The line put in front of the long prompt for the one redraw; says what to fix. */
 export function redrawLine(verdict, { petSkin = '', petNoun = 'dinosaur' } = {}) {
   const wrong = petColourMismatch(verdict, petSkin);
   const noun = String(petNoun || 'dinosaur').replace(/[^A-Za-z -]/g, '').slice(0, 30) || 'dinosaur';
-  return wrong ? `${POSE_RETRY_LINE} The baby ${noun} is ${petSkin}, exactly like the reference picture, never ${wrong}.` : POSE_RETRY_LINE;
+  const palette = verdict && verdict.hasPinkOrPurple ? ' Use only blue, teal, green, amber and gold tones; no pink or purple anywhere.' : '';
+  return (wrong ? `${POSE_RETRY_LINE} The baby ${noun} is ${petSkin}, exactly like the reference picture, never ${wrong}.` : POSE_RETRY_LINE) + palette;
 }
 
 /** { mimeType, data } from a base64 picture data URI (jpeg, png or webp, within the size limit), else null. */
