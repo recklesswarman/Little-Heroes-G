@@ -161,6 +161,14 @@ await test('a new sheet whose pet is clearly the wrong colour is drawn again; tr
     assert.equal(draws.length, 1);
     assert.equal(r, fakeImage('draw1'));
   }
+  // painted text or a purple band rejects a sheet even when the pet colour is right
+  for (const flag of [{ hasLettering: true }, { hasPinkOrPurple: true }]) {
+    localStorage.clear(); draws.length = 0;
+    let k = 0;
+    const r = await ensureCharacterSheet(look, { fetchImpl, shrink, crop, inspect: async () => (++k === 1 ? { petColour: petColourOf(YELLOW), ...flag } : { petColour: petColourOf(YELLOW) }) });
+    assert.equal(draws.length, 2, JSON.stringify(flag));
+    assert.equal(r, fakeImage('draw2'));
+  }
   // a failed second draw keeps the first sheet
   localStorage.clear(); draws.length = 0;
   let calls = 0;

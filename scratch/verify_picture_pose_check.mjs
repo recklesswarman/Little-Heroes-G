@@ -3,7 +3,7 @@
 import './setup_mock_env.js';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { petColourMismatch, petColourLock, redrawLine, skinFamily, PET_COLOURS, parsePoseVerdict, shouldRedrawForPose, POSE_RETRY_LINE, POSE_CHECK_PROMPT, checkPictureWithGemini, splitPictureDataUri, MAX_CHECK_IMAGE_CHARS } from '../shared/storyEngine/picturePose.js';
+import { sheetRejected, petColourMismatch, petColourLock, redrawLine, skinFamily, PET_COLOURS, parsePoseVerdict, shouldRedrawForPose, POSE_RETRY_LINE, POSE_CHECK_PROMPT, checkPictureWithGemini, splitPictureDataUri, MAX_CHECK_IMAGE_CHARS } from '../shared/storyEngine/picturePose.js';
 import { checkPicturePose, poseCheckEnabled } from '../src/services/picturePoseCheck.js';
 import { BedtimeIllustrationService } from '../src/services/bedtimeIllustrationService.js';
 import { handlePictureCheckRequest } from '../server/geminiService.js';
@@ -16,7 +16,7 @@ const img = (tag) => `data:image/jpeg;base64,${Buffer.from(`${tag}-`.repeat(400)
 const reply = (verdict) => ({ ok: true, headers: { get: () => 'application/json' }, json: async () => ({ verdict }) });
 
 await test('the verdict is read from plain, fenced and noisy replies; junk gives null', () => {
-  assert.deepEqual(parsePoseVerdict('{"characters":2,"standingFacingViewer":true,"hasLettering":false}'), { characters: 2, standingFacingViewer: true, hasLettering: false, petColour: null });
+  assert.deepEqual(parsePoseVerdict('{"characters":2,"standingFacingViewer":true,"hasLettering":false}'), { characters: 2, standingFacingViewer: true, hasLettering: false, hasPinkOrPurple: false, petColour: null });
   assert.equal(parsePoseVerdict('```json\n{"characters":1,"standingFacingViewer":false,"hasLettering":true}\n```').hasLettering, true);
   assert.equal(parsePoseVerdict('Sure! {"characters":2,"standingFacingViewer":false,"hasLettering":false} Hope that helps').standingFacingViewer, false);
   assert.equal(parsePoseVerdict('{"characters":9,"standingFacingViewer":true}').characters, 2, 'count is clamped');
@@ -272,6 +272,23 @@ await test('in the app a wrong pet colour redraws once, with the colour line; a 
     await svc.generateChapterIllustration({ ...params('colour3') });
     assert.equal(sent3.length, 1, 'no pet colour known: no colour redraw');
   } finally { globalThis.fetch = realFetch; }
+});
+
+
+await test('pink or purple is read, is a reason to redraw, and a sheet with it, with painted text or the wrong pet colour is rejected', () => {
+  const clean = { characters: 2, standingFacingViewer: true, hasLettering: false, hasPinkOrPurple: false, petColour: 'yellow' };
+  assert.equal(parsePoseVerdict('{"standingFacingViewer":false,"hasPinkOrPurple":true}').hasPinkOrPurple, true);
+  assert.equal(parsePoseVerdict('{"standingFacingViewer":false}').hasPinkOrPurple, false, 'an older reply without it');
+  assert.equal(shouldRedrawForPose({ ...clean, standingFacingViewer: false, hasPinkOrPurple: true }), true);
+  assert.ok(redrawLine({ ...clean, hasPinkOrPurple: true }).includes('no pink or purple anywhere'));
+  assert.ok(!redrawLine(clean).includes('pink'));
+  // a sheet always has the characters standing facing the viewer: that alone never rejects it
+  assert.equal(sheetRejected(clean, { petSkin: 'sunny golden yellow' }), false);
+  assert.equal(sheetRejected({ ...clean, hasLettering: true }, { petSkin: 'sunny golden yellow' }), true, 'painted text');
+  assert.equal(sheetRejected({ ...clean, hasPinkOrPurple: true }, { petSkin: 'sunny golden yellow' }), true, 'a purple band');
+  assert.equal(sheetRejected({ ...clean, petColour: 'green' }, { petSkin: 'sunny golden yellow' }), true, 'wrong pet colour');
+  assert.equal(sheetRejected({ ...clean, petColour: 'orange' }, { petSkin: 'sunny golden yellow' }), false, 'amber is fine');
+  assert.equal(sheetRejected(null, { petSkin: 'sunny golden yellow' }), false, 'no verdict keeps the sheet');
 });
 
 if (failures) { console.error(`\n❌ ${failures} pose check test(s) failed`); process.exit(1); }

@@ -15,10 +15,10 @@ import {
   petSkinFor
 } from '../../shared/storyEngine/characterSheet.js';
 import { bedtimeIllustrationService, prepareReferenceImage, cropReferenceImage, isReferenceCandidate, IMAGE_MODEL } from './bedtimeIllustrationService.js';
-import { checkPicturePose, petColourMismatch, poseCheckEnabled } from './picturePoseCheck.js';
+import { checkPicturePose, sheetRejected, poseCheckEnabled } from './picturePoseCheck.js';
 
 const KEY_PREFIX = 'lh_story_sheet_';
-// A new sheet whose pet came out clearly the wrong colour is drawn again (new seed), at most this many times in all.
+// A new sheet whose pet came out clearly the wrong colour, or that has painted text or pink/purple, is drawn again (new seed), at most this many times in all.
 const MAX_SHEET_DRAWS = 3;
 const inFlight = new Map();
 
@@ -152,7 +152,7 @@ export function ensureCharacterSheet(look, { redraw = false, fetchImpl = globalT
         if (!small) { small = candidate; attempt = tryAttempt; }
         let verdict = null;
         try { verdict = await inspect(candidate); } catch { verdict = null; }
-        if (!petColourMismatch(verdict, expectedSkin)) { small = candidate; attempt = tryAttempt; break; }
+        if (!sheetRejected(verdict, { petSkin: expectedSkin })) { small = candidate; attempt = tryAttempt; break; }
       }
       let cropped = '';
       try { cropped = await crop(small); } catch { cropped = ''; }
