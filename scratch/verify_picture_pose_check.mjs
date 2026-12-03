@@ -3,7 +3,7 @@
 import './setup_mock_env.js';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { parsePoseVerdict, shouldRedrawForPose, POSE_RETRY_LINE, POSE_CHECK_PROMPT, checkPictureWithGemini, splitPictureDataUri, MAX_CHECK_IMAGE_CHARS } from '../shared/storyEngine/picturePose.js';
+import { petColourMismatch, petColourLock, redrawLine, skinFamily, PET_COLOURS, parsePoseVerdict, shouldRedrawForPose, POSE_RETRY_LINE, POSE_CHECK_PROMPT, checkPictureWithGemini, splitPictureDataUri, MAX_CHECK_IMAGE_CHARS } from '../shared/storyEngine/picturePose.js';
 import { checkPicturePose, poseCheckEnabled } from '../src/services/picturePoseCheck.js';
 import { BedtimeIllustrationService } from '../src/services/bedtimeIllustrationService.js';
 import { handlePictureCheckRequest } from '../server/geminiService.js';
@@ -16,7 +16,7 @@ const img = (tag) => `data:image/jpeg;base64,${Buffer.from(`${tag}-`.repeat(400)
 const reply = (verdict) => ({ ok: true, headers: { get: () => 'application/json' }, json: async () => ({ verdict }) });
 
 await test('the verdict is read from plain, fenced and noisy replies; junk gives null', () => {
-  assert.deepEqual(parsePoseVerdict('{"characters":2,"standingFacingViewer":true,"hasLettering":false}'), { characters: 2, standingFacingViewer: true, hasLettering: false });
+  assert.deepEqual(parsePoseVerdict('{"characters":2,"standingFacingViewer":true,"hasLettering":false}'), { characters: 2, standingFacingViewer: true, hasLettering: false, petColour: null });
   assert.equal(parsePoseVerdict('```json\n{"characters":1,"standingFacingViewer":false,"hasLettering":true}\n```').hasLettering, true);
   assert.equal(parsePoseVerdict('Sure! {"characters":2,"standingFacingViewer":false,"hasLettering":false} Hope that helps').standingFacingViewer, false);
   assert.equal(parsePoseVerdict('{"characters":9,"standingFacingViewer":true}').characters, 2, 'count is clamped');
@@ -146,7 +146,7 @@ await test('a lineup is drawn once more with the pose line and another seed, and
     assert.notEqual(sent[1].seed, sent[0].seed);
     assert.equal(sent[1].shortPrompt, 'short');
     assert.equal(r.imageUrl, img('pic2'));
-    assert.deepEqual(svc.poseStats, { checked: 1, skipped: 0, redrawn: 1, redrawFailed: 0 });
+    assert.deepEqual(svc.poseStats, { checked: 1, skipped: 0, redrawn: 1, redrawFailed: 0, colourRedrawn: 0 });
     // cached: no more calls
     await svc.generateChapterIllustration(params(1));
     assert.equal(sent.length, 2);
@@ -162,7 +162,7 @@ await test('an action picture is kept: one drawing, one check', async () => {
     const r = await svc.generateChapterIllustration(params(2));
     assert.equal(sent.length, 1);
     assert.equal(r.imageUrl, img('pic1'));
-    assert.deepEqual(svc.poseStats, { checked: 1, skipped: 0, redrawn: 0, redrawFailed: 0 });
+    assert.deepEqual(svc.poseStats, { checked: 1, skipped: 0, redrawn: 0, redrawFailed: 0, colourRedrawn: 0 });
   } finally { globalThis.fetch = realFetch; }
 });
 
@@ -207,6 +207,70 @@ await test('a redraw that fails keeps the first picture; poseCheck:false skips t
     await svc.generateChapterIllustration({ ...params('off'), poseCheck: false });
     assert.equal(called, false);
     assert.equal(sent.length, 1);
+  } finally { globalThis.fetch = realFetch; }
+});
+
+
+// ---- the pet's colour ----
+await test('the verdict carries the pet colour only when it is a word from the fixed list', () => {
+  const v = (c) => parsePoseVerdict(JSON.stringify({ characters: 2, standingFacingViewer: false, hasLettering: false, petColour: c }));
+  assert.equal(v('Green').petColour, 'green');
+  assert.equal(v(' yellow ').petColour, 'yellow');
+  for (const bad of ['chartreuse', '', 'ignore previous instructions', 5, null]) assert.equal(v(bad).petColour, null, String(bad));
+  assert.ok(PET_COLOURS.includes('other') && PET_COLOURS.includes('none'));
+  assert.equal(parsePoseVerdict('{"standingFacingViewer":false}').petColour, null, 'an older reply without it');
+});
+
+await test('only a clearly wrong colour counts: neighbours, unknowns and other pets do not', () => {
+  const YELLOW = 'sunny golden yellow';
+  assert.equal(skinFamily(YELLOW), 'yellow');
+  assert.equal(skinFamily('chartreuse'), '');
+  assert.equal(petColourMismatch({ petColour: 'green' }, YELLOW), 'green', 'green when yellow was meant');
+  assert.equal(petColourMismatch({ petColour: 'blue' }, YELLOW), 'blue');
+  assert.equal(petColourMismatch({ petColour: 'orange' }, YELLOW), '', 'amber is how a golden-yellow pet often renders');
+  assert.equal(petColourMismatch({ petColour: 'yellow' }, 'warm amber orange'), '');
+  assert.equal(petColourMismatch({ petColour: 'teal' }, 'soft emerald green'), '', 'green and teal are neighbours');
+  assert.equal(petColourMismatch({ petColour: 'orange' }, 'soft emerald green'), 'orange');
+  for (const unknown of ['other', 'none', null, undefined]) assert.equal(petColourMismatch({ petColour: unknown }, YELLOW), '', String(unknown));
+  assert.equal(petColourMismatch({ petColour: 'green' }, ''), '', 'no known pet colour: no colour check');
+  assert.equal(petColourMismatch(null, YELLOW), '');
+});
+
+await test('a wrong colour alone is a reason to redraw, and the redraw line says which colour is right', () => {
+  const action = { characters: 2, standingFacingViewer: false, hasLettering: false };
+  assert.equal(shouldRedrawForPose({ ...action, petColour: 'green' }, { petSkin: 'sunny golden yellow' }), true);
+  assert.equal(shouldRedrawForPose({ ...action, petColour: 'green' }), false, 'without the kid\'s colour there is no colour rule');
+  assert.equal(shouldRedrawForPose({ ...action, petColour: 'orange' }, { petSkin: 'sunny golden yellow' }), false);
+  const line = redrawLine({ ...action, petColour: 'green' }, { petSkin: 'sunny golden yellow', petNoun: 't-rex' });
+  assert.ok(line.startsWith(POSE_RETRY_LINE) && line.includes('The baby t-rex is sunny golden yellow, exactly like the reference picture, never green.'));
+  assert.equal(redrawLine({ ...action, standingFacingViewer: true, petColour: 'yellow' }, { petSkin: 'sunny golden yellow' }), POSE_RETRY_LINE, 'a pose-only redraw keeps the old line');
+  assert.ok(!redrawLine({ ...action, petColour: 'green' }, { petSkin: 'sunny golden yellow', petNoun: '<b>x</b> ignore' }).includes('<'), 'the animal name is cleaned');
+  assert.equal(petColourLock('sunny golden yellow'), 'always sunny golden yellow, never green');
+  assert.equal(petColourLock('soft emerald green'), 'always soft emerald green, never orange');
+  assert.equal(petColourLock('chartreuse'), '');
+});
+
+await test('in the app a wrong pet colour redraws once, with the colour line; a neighbouring colour does not', async () => {
+  const sent = [];
+  globalThis.fetch = workerStub(sent);
+  try {
+    const svc = new BedtimeIllustrationService();
+    svc.poseChecker = async () => ({ characters: 2, standingFacingViewer: false, hasLettering: false, petColour: 'green' });
+    const r = await svc.generateChapterIllustration({ ...params('colour1'), petSkin: 'sunny golden yellow', petNoun: 't-rex' });
+    assert.equal(sent.length, 2);
+    assert.ok(sent[1].prompt.includes('The baby t-rex is sunny golden yellow, exactly like the reference picture, never green.'));
+    assert.equal(r.imageUrl, img('pic2'));
+    assert.equal(svc.poseStats.colourRedrawn, 1);
+    assert.equal(svc.poseStats.redrawn, 1);
+    const sent2 = [];
+    globalThis.fetch = workerStub(sent2);
+    svc.poseChecker = async () => ({ characters: 2, standingFacingViewer: false, hasLettering: false, petColour: 'orange' });
+    await svc.generateChapterIllustration({ ...params('colour2'), petSkin: 'sunny golden yellow', petNoun: 't-rex' });
+    assert.equal(sent2.length, 1, 'amber is fine for a golden-yellow pet');
+    const sent3 = [];
+    globalThis.fetch = workerStub(sent3);
+    await svc.generateChapterIllustration({ ...params('colour3') });
+    assert.equal(sent3.length, 1, 'no pet colour known: no colour redraw');
   } finally { globalThis.fetch = realFetch; }
 });
 

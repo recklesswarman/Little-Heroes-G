@@ -15,8 +15,11 @@ import {
   petSkinFor
 } from '../../shared/storyEngine/characterSheet.js';
 import { bedtimeIllustrationService, prepareReferenceImage, cropReferenceImage, isReferenceCandidate, IMAGE_MODEL } from './bedtimeIllustrationService.js';
+import { checkPicturePose, petColourMismatch, poseCheckEnabled } from './picturePoseCheck.js';
 
 const KEY_PREFIX = 'lh_story_sheet_';
+// A new sheet whose pet came out clearly the wrong colour is drawn again (new seed), at most this many times in all.
+const MAX_SHEET_DRAWS = 3;
 const inFlight = new Map();
 
 function storage() {
@@ -74,6 +77,12 @@ export function getSavedSheetInfo(heroId) {
   return saved ? { image: saved.image, createdAt: saved.createdAt || 0 } : null;
 }
 
+/** The vision check of a drawn sheet (the same server route as the story pictures): a verdict or null. Never throws. */
+async function inspectSheet(imageUrl) {
+  if (!poseCheckEnabled()) return null;
+  try { return await checkPicturePose(imageUrl); } catch { return null; }
+}
+
 async function drawSheet(look, attempt, fetchImpl) {
   const apiUrl = bedtimeIllustrationService.apiUrl;
   if (!apiUrl || typeof fetchImpl !== 'function') return '';
@@ -101,7 +110,7 @@ async function drawSheet(look, attempt, fetchImpl) {
  * The sheet for this kid, drawing it when there is none for the current look (or `redraw` is set).
  * Resolves to a small JPEG data URI, or '' if the Worker could not draw it. Never throws.
  */
-export function ensureCharacterSheet(look, { redraw = false, fetchImpl = globalThis.fetch, shrink = prepareReferenceImage, crop = cropReferenceImage, now = Date.now } = {}) {
+export function ensureCharacterSheet(look, { redraw = false, fetchImpl = globalThis.fetch, shrink = prepareReferenceImage, crop = cropReferenceImage, inspect = inspectSheet, now = Date.now } = {}) {
   const l = sheetLook(look);
   if (!l.heroId) return Promise.resolve('');
   // Shrinking needs a browser canvas; without one (tests, the Pi scripts) there is nothing to draw.
@@ -129,10 +138,22 @@ export function ensureCharacterSheet(look, { redraw = false, fetchImpl = globalT
   const job = (async () => {
     try {
       const previous = readSaved(l.heroId);
-      const attempt = redraw ? (Number(previous?.attempt) || 0) + 1 : 0;
-      const full = await drawSheet(l, attempt, fetchImpl);
-      const small = full ? await shrink(full) : '';
-      if (!isReferenceCandidate(small)) return '';
+      const firstAttempt = redraw ? (Number(previous?.attempt) || 0) + 1 : 0;
+      // Draw, look at the pet's colour, and draw again (another seed) while it is clearly not the kid's pet colour. The
+      // first good sheet wins; if none is, the first sheet is kept. Any trouble with the check keeps the sheet it looked at.
+      const expectedSkin = petSkinFor(l.heroId, l.petId);
+      let small = '';
+      let attempt = firstAttempt;
+      for (let draw = 0; draw < MAX_SHEET_DRAWS; draw++) {
+        const tryAttempt = firstAttempt + draw;
+        const full = await drawSheet(l, tryAttempt, fetchImpl);
+        const candidate = full ? await shrink(full) : '';
+        if (!isReferenceCandidate(candidate)) { if (!small) return ''; break; }
+        if (!small) { small = candidate; attempt = tryAttempt; }
+        let verdict = null;
+        try { verdict = await inspect(candidate); } catch { verdict = null; }
+        if (!petColourMismatch(verdict, expectedSkin)) { small = candidate; attempt = tryAttempt; break; }
+      }
       let cropped = '';
       try { cropped = await crop(small); } catch { cropped = ''; }
       save(l.heroId, { signature, image: small, ...(isReferenceCandidate(cropped) ? { crop: cropped } : {}), attempt, createdAt: now() });

@@ -857,6 +857,8 @@ class BedtimeStoryService {
     return {
       prompt: planned.detailedPrompt || planned.prompt,
       shortPrompt: planned.prompt,
+      // The kid's fixed pet colour, so the picture check can tell when the pet came out the wrong colour.
+      ...(planned.petSkin ? { petSkin: planned.petSkin, petNoun: planned.petNoun || '' } : {}),
       ...(planned.seed !== undefined ? { seed: planned.seed } : {})
     };
   }

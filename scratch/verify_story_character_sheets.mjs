@@ -61,22 +61,23 @@ await test('drawn once on the Worker, kept on the device, redrawn on request or 
   };
   const shrink = async (u) => u.replace('full', 'small');
   const noCrop = async () => '';
-  const a = await ensureCharacterSheet(look, { fetchImpl, shrink, crop: noCrop, now: () => 1000 });
+  const noCheck = async () => null;
+  const a = await ensureCharacterSheet(look, { fetchImpl, shrink, crop: noCrop, inspect: noCheck, now: () => 1000 });
   assert.ok(a.includes('data:image/jpeg'));
   assert.equal(calls.length, 1);
   assert.ok(calls[0].prompt.includes('Character reference sheet') && calls[0].seed > 0 && !calls[0].referenceImages);
   assert.equal(getCharacterSheet(look), a);
-  assert.equal(await ensureCharacterSheet(look, { fetchImpl, shrink, crop: noCrop }), a, 'cached');
+  assert.equal(await ensureCharacterSheet(look, { fetchImpl, shrink, crop: noCrop, inspect: noCheck }), a, 'cached');
   assert.equal(calls.length, 1);
   assert.equal(getCharacterSheet({ ...look, heroLook: 'in a golden lion-mane hood' }), '', 'look changed');
   assert.ok(getSavedSheetInfo('hero_milo').createdAt === 1000);
-  const b = await ensureCharacterSheet(look, { redraw: true, fetchImpl, shrink, crop: noCrop });
+  const b = await ensureCharacterSheet(look, { redraw: true, fetchImpl, shrink, crop: noCrop, inspect: noCheck });
   assert.notEqual(b, a);
   assert.notEqual(calls[1].seed, calls[0].seed, 'redraw uses a new seed');
-  const failed = await ensureCharacterSheet({ ...look, heroId: 'hero_nova' }, { fetchImpl: async () => ({ ok: false }), shrink, crop: noCrop });
+  const failed = await ensureCharacterSheet({ ...look, heroId: 'hero_nova' }, { fetchImpl: async () => ({ ok: false }), shrink, crop: noCrop, inspect: noCheck });
   assert.equal(failed, '');
   assert.equal(getSavedSheetInfo('hero_nova'), null);
-  assert.equal(await ensureCharacterSheet(look, { fetchImpl: async () => { throw new Error('offline'); }, shrink, crop: noCrop, redraw: true }), '', 'never throws');
+  assert.equal(await ensureCharacterSheet(look, { fetchImpl: async () => { throw new Error('offline'); }, shrink, crop: noCrop, inspect: noCheck, redraw: true }), '', 'never throws');
   assert.equal(getCharacterSheet(look), b, 'a failed redraw keeps the old sheet');
 });
 
@@ -106,26 +107,68 @@ await test('story pictures are drawn with the upper body of the sheet, not the f
   const fetchImpl = async (_url, init) => { calls.push(JSON.parse(init.body)); return { ok: true, headers: { get: () => 'application/json' }, json: async () => ({ dataUri: fakeImage('full') }) }; };
   const shrink = async (u) => u.replace('full', 'small');
   const crop = async (u) => fakeImage('crop');
-  const sheet = await ensureCharacterSheet(look, { fetchImpl, shrink, crop });
+  const sheet = await ensureCharacterSheet(look, { fetchImpl, shrink, crop, inspect: async () => null });
   assert.equal(getCharacterSheet(look), sheet, 'the profile still shows the whole sheet');
   assert.equal(getCharacterReference(look), fakeImage('crop'), 'pictures get the crop');
   // a sheet saved before crops existed gets its crop once, with no new drawing
   localStorage.clear();
   localStorage.setItem('lh_story_sheet_hero_milo', JSON.stringify({ signature: characterSheetSignature(look), image: fakeImage('old') }));
   assert.equal(getCharacterReference(look), fakeImage('old'), 'whole sheet until the crop exists');
-  await ensureCharacterSheet(look, { fetchImpl, shrink, crop });
+  await ensureCharacterSheet(look, { fetchImpl, shrink, crop, inspect: async () => null });
   assert.equal(calls.length, 1, 'no second drawing');
   assert.equal(getCharacterReference(look), fakeImage('crop'));
   assert.equal(getCharacterSheet(look), fakeImage('old'), 'the whole sheet is untouched');
   // a crop that fails (no canvas) leaves the whole sheet in use
   localStorage.clear();
-  await ensureCharacterSheet(look, { fetchImpl, shrink, crop: async () => '' });
+  await ensureCharacterSheet(look, { fetchImpl, shrink, crop: async () => '', inspect: async () => null });
   assert.equal(getCharacterReference(look), getCharacterSheet(look));
-  await ensureCharacterSheet(look, { fetchImpl, shrink, crop: async () => { throw new Error('boom'); }, redraw: true });
+  await ensureCharacterSheet(look, { fetchImpl, shrink, crop: async () => { throw new Error('boom'); }, inspect: async () => null, redraw: true });
   assert.ok(getCharacterReference(look), 'a throwing crop never loses the sheet');
   // another look: no reference at all
   assert.equal(getCharacterReference({ ...look, heroLook: 'in a golden lion-mane hood' }), '');
   assert.equal(getCharacterReference({}), '');
+});
+
+const petColourOf = (skin) => ({ 'soft emerald green': 'green', 'warm amber orange': 'orange', 'gentle teal': 'teal', 'sunny golden yellow': 'yellow' }[skin]);
+
+await test('a new sheet whose pet is clearly the wrong colour is drawn again; trouble with the check never loses the sheet', async () => {
+  const YELLOW = petSkinFor('hero_milo', '1'); // this kid's pet colour, whatever it is
+  const draws = [];
+  const fetchImpl = async (_url, init) => { const b = JSON.parse(init.body); draws.push(b.seed); return { ok: true, headers: { get: () => 'application/json' }, json: async () => ({ dataUri: fakeImage(`draw${draws.length}`) }) }; };
+  const shrink = async (u) => u;
+  const crop = async () => '';
+  const wrong = { yellow: 'green', orange: 'blue', green: 'orange', teal: 'orange' }[petColourOf(YELLOW)]; // clearly not this kid's pet colour
+  // 1st sheet wrong, 2nd right: the 2nd is kept
+  localStorage.clear();
+  const seen = [];
+  let n = 0;
+  const inspect = async (img) => { seen.push(img); return { characters: 2, standingFacingViewer: true, hasLettering: false, petColour: ++n === 1 ? wrong : petColourOf(YELLOW) }; };
+  const sheet = await ensureCharacterSheet(look, { fetchImpl, shrink, crop, inspect });
+  assert.equal(draws.length, 2, 'drawn twice');
+  assert.notEqual(draws[0], draws[1], 'another seed');
+  assert.equal(sheet, fakeImage('draw2'));
+  assert.equal(getSavedSheetInfo('hero_milo').image, fakeImage('draw2'));
+  assert.equal(JSON.parse(localStorage.getItem('lh_story_sheet_hero_milo')).attempt, 1, 'the attempt that was kept');
+  // always wrong: three draws in all, the first sheet is kept
+  localStorage.clear(); draws.length = 0;
+  const always = await ensureCharacterSheet(look, { fetchImpl, shrink, crop, inspect: async () => ({ petColour: wrong }) });
+  assert.equal(draws.length, 3);
+  assert.equal(always, fakeImage('draw1'));
+  // a right colour, no verdict, a throwing check: one draw
+  for (const check of [async () => ({ petColour: petColourOf(YELLOW) }), async () => null, async () => { throw new Error('offline'); }, async () => ({ petColour: 'other' })]) {
+    localStorage.clear(); draws.length = 0;
+    const r = await ensureCharacterSheet(look, { fetchImpl, shrink, crop, inspect: check });
+    assert.equal(draws.length, 1);
+    assert.equal(r, fakeImage('draw1'));
+  }
+  // a failed second draw keeps the first sheet
+  localStorage.clear(); draws.length = 0;
+  let calls = 0;
+  const flaky = async (u, i) => (++calls === 1 ? fetchImpl(u, i) : { ok: false });
+  const kept = await ensureCharacterSheet(look, { fetchImpl: flaky, shrink, crop, inspect: async () => ({ petColour: wrong }) });
+  assert.equal(kept, fakeImage('draw1'));
+  // the sheet prompt asks for the colour the check compares with
+  assert.ok(characterSheetPrompt(look).includes(YELLOW));
 });
 
 await test('Profile shows the Story look card with a draw button', () => {

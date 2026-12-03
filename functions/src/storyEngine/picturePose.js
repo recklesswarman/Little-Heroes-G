@@ -6,9 +6,10 @@
 // Gemini client as an argument so it runs anywhere.
 
 export const POSE_CHECK_PROMPT = `You are checking one children's storybook picture of a child and their companion animal. Answer with ONLY this JSON:
-{"characters": <how many of the two main characters, the child and the animal, are visible: 0, 1 or 2>, "standingFacingViewer": <true or false>, "hasLettering": <true or false>}
+{"characters": <how many of the two main characters, the child and the animal, are visible: 0, 1 or 2>, "standingFacingViewer": <true or false>, "hasLettering": <true or false>, "petColour": <the main colour of the animal's own skin or fur, not its belly, one word from: yellow, orange, green, teal, blue, red, brown, grey, white, black, other; or "none" if the animal is not visible>}
 standingFacingViewer is true when the characters stand upright side by side with their bodies and faces turned toward the viewer, like a posed group portrait or character line-up. It is false when they are caught mid-action or turned toward each other or toward something in the scene: walking, kneeling, reaching, pointing, looking up or sideways, sitting, curled up or asleep.
-hasLettering is true when readable letters or words are painted into the picture. A clock face or plain symbols do not count.`;
+hasLettering is true when readable letters or words are painted into the picture. A clock face or plain symbols do not count.
+petColour is about the animal only: ignore the child's clothes, the lighting and the background.`;
 
 /** Added in front of the long prompt for the one redraw. */
 export const POSE_RETRY_LINE = 'Pose: show the characters in three-quarter or side view, caught mid-action and turned toward what they are doing, never standing in a row facing the viewer.';
@@ -18,7 +19,9 @@ export const DEFAULT_PICTURE_CHECK_MODEL = 'gemini-3.7-flash';
 // A small JPEG is enough to judge a pose; this keeps a request body (and the Gemini call) small.
 export const MAX_CHECK_IMAGE_CHARS = 400_000;
 
-/** { characters, standingFacingViewer, hasLettering } from the model's reply, or null when it cannot be read. */
+export const PET_COLOURS = ['yellow', 'orange', 'green', 'teal', 'blue', 'red', 'brown', 'grey', 'white', 'black', 'other', 'none'];
+
+/** { characters, standingFacingViewer, hasLettering, petColour } from the model's reply, or null when it cannot be read. */
 export function parsePoseVerdict(text) {
   if (typeof text !== 'string') return null;
   const cleaned = text.replace(/```(?:json)?/gi, '').trim();
@@ -30,16 +33,61 @@ export function parsePoseVerdict(text) {
   if (!raw || typeof raw !== 'object') return null;
   if (typeof raw.standingFacingViewer !== 'boolean' && typeof raw.hasLettering !== 'boolean') return null;
   const n = Number(raw.characters);
+  const colour = String(raw.petColour || '').trim().toLowerCase();
   return {
     characters: Number.isFinite(n) ? Math.max(0, Math.min(2, Math.round(n))) : null,
     standingFacingViewer: raw.standingFacingViewer === true,
-    hasLettering: raw.hasLettering === true
+    hasLettering: raw.hasLettering === true,
+    // Only a word from the fixed list; anything else (or no answer) is "not known".
+    petColour: PET_COLOURS.includes(colour) ? colour : null
   };
 }
 
-/** Draw it once more when the characters stand facing the viewer or lettering was painted in. */
-export function shouldRedrawForPose(verdict) {
-  return !!verdict && (verdict.standingFacingViewer === true || verdict.hasLettering === true);
+// The pet colours a kid can have (characterSheet.js PET_SKINS) and the colour words a vision model may answer.
+// Neighbouring colours count as the same: a golden-yellow pet often renders amber, a teal one green, and that is not drift.
+const SKIN_FAMILY = { 'soft emerald green': 'green', 'warm amber orange': 'orange', 'gentle teal': 'teal', 'sunny golden yellow': 'yellow' };
+const COMPATIBLE = {
+  yellow: ['yellow', 'orange', 'brown'],
+  orange: ['orange', 'yellow', 'brown', 'red'],
+  green: ['green', 'teal'],
+  teal: ['teal', 'green', 'blue']
+};
+
+/** 'yellow' for 'sunny golden yellow', ... ('' for anything that is not one of the kid's pet colours). */
+export function skinFamily(skin) {
+  return SKIN_FAMILY[String(skin || '')] || '';
+}
+
+/**
+ * The colour the picture shows when it is clearly NOT the pet's colour, else ''. 'other', 'none' and unknown answers never count.
+ */
+export function petColourMismatch(verdict, expectedSkin) {
+  const family = skinFamily(expectedSkin);
+  const seen = verdict && verdict.petColour;
+  if (!family || !seen || seen === 'other' || seen === 'none') return '';
+  return COMPATIBLE[family].includes(seen) ? '' : seen;
+}
+
+/** A short "keep its colour" phrase for the picture prompt: the pet stays its colour, never the usual bleed (green next to a green hood). */
+export function petColourLock(skin) {
+  const family = skinFamily(skin);
+  if (!family) return '';
+  return `always ${skin}, never ${family === 'green' || family === 'teal' ? 'orange' : 'green'}`;
+}
+
+/**
+ * Draw it once more when the characters stand facing the viewer, lettering was painted in, or (when the kid's pet colour is
+ * known) the animal came out clearly the wrong colour.
+ */
+export function shouldRedrawForPose(verdict, { petSkin = '' } = {}) {
+  return !!verdict && (verdict.standingFacingViewer === true || verdict.hasLettering === true || !!petColourMismatch(verdict, petSkin));
+}
+
+/** The line put in front of the long prompt for the one redraw; says what to fix. */
+export function redrawLine(verdict, { petSkin = '', petNoun = 'dinosaur' } = {}) {
+  const wrong = petColourMismatch(verdict, petSkin);
+  const noun = String(petNoun || 'dinosaur').replace(/[^A-Za-z -]/g, '').slice(0, 30) || 'dinosaur';
+  return wrong ? `${POSE_RETRY_LINE} The baby ${noun} is ${petSkin}, exactly like the reference picture, never ${wrong}.` : POSE_RETRY_LINE;
 }
 
 /** { mimeType, data } from a base64 picture data URI (jpeg, png or webp, within the size limit), else null. */

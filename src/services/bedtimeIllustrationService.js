@@ -13,7 +13,7 @@ import {
   estimatePromptTokens
 } from '../../shared/storyEngine/scenes.js';
 import { DEFAULT_HERO_LOOK_DETAILED } from '../../shared/storyEngine/avatarLook.js';
-import { checkPicturePose, shouldRedrawForPose, poseCheckEnabled, POSE_RETRY_LINE } from './picturePoseCheck.js';
+import { checkPicturePose, shouldRedrawForPose, redrawLine, petColourMismatch, poseCheckEnabled } from './picturePoseCheck.js';
 
 const clientIllustrationCache = new Map();
 
@@ -166,7 +166,7 @@ export class BedtimeIllustrationService {
     // Looks at a drawn picture: resolves to a verdict or null. Replaceable (tests, or a different checker).
     this.poseChecker = defaultPoseChecker;
     // Counts since the page loaded, for checking how often the pose check redraws (read them in the console).
-    this.poseStats = { checked: 0, skipped: 0, redrawn: 0, redrawFailed: 0 };
+    this.poseStats = { checked: 0, skipped: 0, redrawn: 0, redrawFailed: 0, colourRedrawn: 0 };
   }
 
   getCacheKey(params = {}) {
@@ -249,7 +249,9 @@ export class BedtimeIllustrationService {
       shortPrompt: customShortPrompt,
       seed: paramSeed,
       referenceImageUrl = '',
-      referenceImageUrls
+      referenceImageUrls,
+      petSkin = '',
+      petNoun = ''
     } = params;
 
     const cacheKey = this.getCacheKey(params);
@@ -408,9 +410,10 @@ export class BedtimeIllustrationService {
           } catch { verdict = null; } finally { clearTimeout(guard); }
           this.poseStats.checked += verdict ? 1 : 0;
           if (!verdict) this.poseStats.skipped += 1;
-          if (shouldRedrawForPose(verdict) && drawMs < POSE_REDRAW_BUDGET_MS) {
+          if (shouldRedrawForPose(verdict, { petSkin }) && drawMs < POSE_REDRAW_BUDGET_MS) {
             this.poseStats.redrawn += 1;
-            const second = await render(`${POSE_RETRY_LINE} ${cfPrompt}`, cfShortPrompt, retrySeed(seed));
+            if (petColourMismatch(verdict, petSkin)) this.poseStats.colourRedrawn += 1;
+            const second = await render(`${redrawLine(verdict, { petSkin, petNoun })} ${cfPrompt}`, cfShortPrompt, retrySeed(seed));
             if (second) imageUrl = second;
             else this.poseStats.redrawFailed += 1;
           }
