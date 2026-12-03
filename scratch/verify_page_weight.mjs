@@ -97,6 +97,37 @@ await test('an icon name from the AI (or saved data) that is not in the font fal
   assert.equal((ai.match(/safeIconName\(parsed\.(icon|iconSymbol)/g) || []).length, 5);
 });
 
+await test('the heavy libraries load on the screens that use them, not with the app script', async () => {
+  const charts = readFileSync('src/components/ParentAnalyticsCharts.js', 'utf8');
+  assert.ok(!/^import [^;]*from 'echarts/m.test(charts), 'no static ECharts import');
+  assert.ok(charts.includes("import('echarts/core')"));
+  const battle = readFileSync('src/services/hanaBattle3DService.js', 'utf8');
+  assert.ok(!/^import [^;]*from '@splinetool\/runtime'/m.test(battle), 'no static Spline import');
+  assert.ok(battle.includes("await import('@splinetool/runtime')"));
+  const profile = readFileSync('src/views/ProfileView.js', 'utf8');
+  assert.ok(!/^import [^;]*heroAvatarMaker/m.test(profile), 'the avatar maker is not imported up front');
+  assert.ok(profile.includes("import('../services/heroAvatarMaker.js')"));
+  // anything else that imports these up front would pull them back into the main script
+  const walk = (dir) => readdirSync(dir, { withFileTypes: true }).flatMap(d => d.isDirectory() ? walk(`${dir}/${d.name}`) : (d.name.endsWith('.js') ? [`${dir}/${d.name}`] : []));
+  for (const f of walk('src')) {
+    if (f.endsWith('heroAvatarMaker.js')) continue;
+    const t = readFileSync(f, 'utf8');
+    assert.ok(!/^import [^;]*from '(echarts[^']*|@splinetool\/runtime|@dicebear\/[^']*)'/m.test(t), `${f} imports a heavy library up front`);
+    assert.ok(!/^import [^;]*heroAvatarMaker/m.test(t), `${f} imports the avatar maker up front`);
+  }
+});
+
+await test('chart options need no ECharts code (plain gradients), so they can be built before the library loads', async () => {
+  const mod = await import('../src/components/ParentAnalyticsCharts.js');
+  const opt = mod.getRoutineConsistencyOption({ dates: ['a', 'b'], completionRates: [50, 80], streaks: [1, 2], milestones: [], is30d: false });
+  const bar = opt.series.find(x => x.type === 'bar');
+  assert.deepEqual(bar.itemStyle.color, { type: 'linear', x: 0, y: 0, x2: 0, y2: 1, colorStops: [{ offset: 0, color: '#54e98a' }, { offset: 1, color: '#16a34a' }] });
+  assert.equal(typeof mod.loadEcharts, 'function');
+  const echarts = await mod.loadEcharts();
+  assert.equal(typeof echarts.init, 'function', 'the library still loads');
+  assert.equal(await mod.loadEcharts(), echarts, 'once');
+});
+
 if (failures) { console.error(`\n❌ ${failures} page weight check(s) failed`); process.exit(1); }
 console.log('\n✅ Page weight checks passed');
 process.exit(0);

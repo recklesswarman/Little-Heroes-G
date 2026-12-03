@@ -4,16 +4,40 @@ import { Sound } from '../audio/sfx.js';
 import { processProfilePhoto } from '../utils/photoUploader.js';
 import { escapeHtml } from '../utils/escapeHtml.js';
 import { safeImageUrl } from '../utils/safeImageUrl.js';
-import { AVATAR_STYLES, avatarChoices, heroAvatarDataUrl } from '../services/heroAvatarMaker.js';
 import { sheetLook, getCharacterSheet, getSavedSheetInfo, ensureCharacterSheet } from '../services/characterSheetService.js';
 import { lookForAvatarId } from '../../shared/storyEngine/avatarLook.js';
 import { petSpeciesFromName } from '../../shared/storyEngine/engine.js';
 
 // "Design your hero" panel state (this screen only).
-const designer = { open: false, style: '', roll: 0 };
+const designer = { open: false, style: '', roll: 0, loadFailed: false };
+
+// The DiceBear avatar maker (about 0.5 MB of drawing code) is only needed while this panel is open, so it is
+// downloaded when the panel is first opened, not with the app.
+let avatarMaker = null;
+let avatarMakerLoading = null;
+function loadAvatarMaker() {
+  if (avatarMaker) return Promise.resolve(avatarMaker);
+  if (!avatarMakerLoading) {
+    avatarMakerLoading = import('../services/heroAvatarMaker.js')
+      .then((m) => { avatarMaker = m; return m; })
+      .catch((err) => { avatarMakerLoading = null; throw err; });
+  }
+  return avatarMakerLoading;
+}
 
 function renderHeroDesigner(hero) {
   if (!designer.open) return '';
+  if (!avatarMaker) {
+    // Shown for the moment it takes to download the avatar maker; the screen redraws when it arrives.
+    // After a failed download it waits for the panel to be opened again (no retry on every redraw).
+    if (!designer.loadFailed) loadAvatarMaker().then(() => store.notify()).catch(() => { designer.loadFailed = true; store.notify(); });
+    return `
+      <div class="bg-surface-container rounded-4xl p-5 border-3 border-primary/40 card-shadow" data-hero-designer data-hero-designer-loading>
+        <p class="font-black text-sm text-on-surface-variant">${designer.loadFailed ? 'Could not load the hero designer. Check the connection and try again.' : '🎨 Getting the hero designer ready…'}</p>
+      </div>`;
+  }
+  designer.loadFailed = false;
+  const { AVATAR_STYLES, avatarChoices } = avatarMaker;
   const style = designer.style || hero.avatarDesign?.style || 'adventurer';
   const choices = avatarChoices(hero.name || 'hero', style, designer.roll);
   const credit = AVATAR_STYLES.find((s) => s.id === style)?.credit || '';
@@ -495,6 +519,7 @@ export function attachProfileListeners() {
   document.getElementById('profile-design-hero-btn')?.addEventListener('click', () => {
     Sound.click();
     designer.open = !designer.open;
+    designer.loadFailed = false;
     store.notify();
   });
   document.querySelectorAll('[data-designer-style]').forEach((btn) => btn.addEventListener('click', () => {
@@ -510,7 +535,8 @@ export function attachProfileListeners() {
   document.querySelectorAll('[data-designer-pick]').forEach((btn) => btn.addEventListener('click', () => {
     const hero = store.getState().selectedHero;
     const design = { style: btn.getAttribute('data-style'), seed: btn.getAttribute('data-seed'), background: btn.getAttribute('data-bg') };
-    store.editHero(hero.id, { avatar: safeImageUrl(heroAvatarDataUrl(design), KID_AVATARS[0].url), avatarDesign: design });
+    if (!avatarMaker) return; // the faces are only on screen once the maker has loaded
+    store.editHero(hero.id, { avatar: safeImageUrl(avatarMaker.heroAvatarDataUrl(design), KID_AVATARS[0].url), avatarDesign: design });
     Sound.fanfare();
     designer.open = false;
     store.notify();

@@ -10,38 +10,48 @@
  * - Responsive ResizeObserver lifecycle with safe disposeAnalyticsCharts()
  */
 
-import * as echarts from 'echarts/core';
-import { BarChart, LineChart, HeatmapChart } from 'echarts/charts';
-import {
-  TitleComponent,
-  TooltipComponent,
-  GridComponent,
-  LegendComponent,
-  MarkLineComponent,
-  MarkPointComponent,
-  DataZoomComponent,
-  VisualMapComponent
-} from 'echarts/components';
-import { CanvasRenderer } from 'echarts/renderers';
 import { store, KID_AVATARS } from '../state/store.js';
 import { escapeHtml } from '../utils/escapeHtml.js';
 import { safeImageUrl } from '../utils/safeImageUrl.js';
 
-// Register modular ECharts components
-echarts.use([
-  BarChart,
-  LineChart,
-  HeatmapChart,
-  TitleComponent,
-  TooltipComponent,
-  GridComponent,
-  LegendComponent,
-  MarkLineComponent,
-  MarkPointComponent,
-  DataZoomComponent,
-  VisualMapComponent,
-  CanvasRenderer
-]);
+// ECharts (about 1 MB) is only needed on the parent analytics screen, so it is downloaded the first time the
+// charts are drawn instead of being part of the app's main script.
+let echartsPromise = null;
+export function loadEcharts() {
+  if (!echartsPromise) {
+    echartsPromise = Promise.all([
+      import('echarts/core'),
+      import('echarts/charts'),
+      import('echarts/components'),
+      import('echarts/renderers')
+    ]).then(([core, charts, components, renderers]) => {
+      core.use([
+        charts.BarChart,
+        charts.LineChart,
+        charts.HeatmapChart,
+        components.TitleComponent,
+        components.TooltipComponent,
+        components.GridComponent,
+        components.LegendComponent,
+        components.MarkLineComponent,
+        components.MarkPointComponent,
+        components.DataZoomComponent,
+        components.VisualMapComponent,
+        renderers.CanvasRenderer
+      ]);
+      return core;
+    }).catch((err) => {
+      echartsPromise = null; // try again next time (offline, or a chunk gone after a deploy)
+      throw err;
+    });
+  }
+  return echartsPromise;
+}
+
+/** A vertical gradient as a plain ECharts option (what the library's LinearGradient class makes, without the library). */
+function verticalGradient(top, bottom) {
+  return { type: 'linear', x: 0, y: 0, x2: 0, y2: 1, colorStops: [{ offset: 0, color: top }, { offset: 1, color: bottom }] };
+}
 
 // Module-level chart instances and observer references
 let routineChartInstance = null;
@@ -49,6 +59,8 @@ let screenTimeChartInstance = null;
 let routineResizeObserver = null;
 let screenTimeResizeObserver = null;
 let windowResizeListener = null;
+// Bumped by every dispose, so a draw that was waiting for ECharts to download knows it is out of date.
+let chartsGeneration = 0;
 
 /**
  * Generates the HTML layout for the charts section.
@@ -369,10 +381,7 @@ export function getRoutineConsistencyOption({ dates, completionRates, streaks, m
         barWidth: is30d ? '45%' : '32%',
         itemStyle: {
           borderRadius: [6, 6, 0, 0],
-          color: new echarts.graphic.LinearGradient(0, 0, 0, 1, [
-            { offset: 0, color: '#54e98a' },
-            { offset: 1, color: '#16a34a' }
-          ])
+          color: verticalGradient('#54e98a', '#16a34a')
         },
         data: completionRates
       },
@@ -465,10 +474,7 @@ export function getScreenTimeBalanceOption({ dates, earnedMinutes, redeemedMinut
         barWidth: is30d ? '30%' : '26%',
         itemStyle: {
           borderRadius: [6, 6, 0, 0],
-          color: new echarts.graphic.LinearGradient(0, 0, 0, 1, [
-            { offset: 0, color: '#54e98a' },
-            { offset: 1, color: '#059669' }
-          ])
+          color: verticalGradient('#54e98a', '#059669')
         },
         markLine: {
           symbol: 'none',
@@ -486,10 +492,7 @@ export function getScreenTimeBalanceOption({ dates, earnedMinutes, redeemedMinut
         barWidth: is30d ? '30%' : '26%',
         itemStyle: {
           borderRadius: [6, 6, 0, 0],
-          color: new echarts.graphic.LinearGradient(0, 0, 0, 1, [
-            { offset: 0, color: '#f43f5e' },
-            { offset: 1, color: '#be123c' }
-          ])
+          color: verticalGradient('#f43f5e', '#be123c')
         },
         data: redeemedMinutes
       },
@@ -520,6 +523,7 @@ export function getScreenTimeBalanceOption({ dates, earnedMinutes, redeemedMinut
  * Safely disposes existing chart instances and observer handles to prevent memory leaks.
  */
 export function disposeAnalyticsCharts() {
+  chartsGeneration += 1;
   if (routineResizeObserver) {
     try { routineResizeObserver.disconnect(); } catch {}
     routineResizeObserver = null;
@@ -545,9 +549,20 @@ export function disposeAnalyticsCharts() {
 /**
  * Initializes or refreshes both ECharts instances with responsive observers.
  */
+/**
+ * Draws (or redraws) both charts. ECharts is downloaded on first use, so this returns a promise; a dispose or a newer
+ * call made while it loads wins, and a failed download leaves the chart boxes empty instead of breaking the screen.
+ */
 export function initAnalyticsCharts({ selectedKidId = 'all', timeframe = '7d' } = {}) {
   // Always cleanup prior instances first
   disposeAnalyticsCharts();
+  const generation = chartsGeneration;
+  return loadEcharts()
+    .then((echarts) => { if (generation === chartsGeneration) drawAnalyticsCharts(echarts, { selectedKidId, timeframe }); })
+    .catch((err) => { console.warn('Analytics charts could not load:', err?.message || err); });
+}
+
+function drawAnalyticsCharts(echarts, { selectedKidId, timeframe }) {
 
   if (typeof document === 'undefined') return;
 
