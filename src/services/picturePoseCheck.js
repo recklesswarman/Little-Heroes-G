@@ -6,9 +6,9 @@
  * mean "keep the picture".
  */
 import { serverApiUrl } from './serverApi.js';
-import { parsePoseVerdict, shouldRedrawForPose, POSE_RETRY_LINE, POSE_CHECK_PROMPT, splitPictureDataUri } from '../../shared/storyEngine/picturePose.js';
+import { parsePoseVerdict, shouldRedrawForPose, redrawLine, petColourMismatch, POSE_RETRY_LINE, POSE_CHECK_PROMPT, splitPictureDataUri } from '../../shared/storyEngine/picturePose.js';
 
-export { parsePoseVerdict, shouldRedrawForPose, POSE_RETRY_LINE, POSE_CHECK_PROMPT };
+export { parsePoseVerdict, shouldRedrawForPose, redrawLine, petColourMismatch, POSE_RETRY_LINE, POSE_CHECK_PROMPT };
 
 const CHECK_TIMEOUT_MS = 9000;
 

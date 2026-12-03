@@ -10,6 +10,7 @@ import { cleanField } from './safety.js';
 import { hashString } from './seeds.js';
 import { HAIR_LOOKS, PET_SKINS, pickHair, pickSkin } from './characterSheet.js';
 import { DEFAULT_HERO_LOOK, DEFAULT_HERO_LOOK_DETAILED, detailedLook } from './avatarLook.js';
+import { skinFamily } from './picturePose.js';
 
 export const MAX_PROMPT_TOKENS = 70;
 // The detailed prompt is for models that read long text (FLUX). Size window in words.
@@ -365,8 +366,10 @@ export function buildScenePlan(args) {
     const seededSkin = `${pickSkin(request.petSkin) || PET_SKINS[(seed >> 3) % PET_SKINS.length]} skin and a soft cream belly`;
     // The kid's character sheet fixes the pet's colour; the planner's own colour for the pet must not override it.
     const sheetSkin = pickSkin(request.petSkin);
+    // The colour is said once and locked: next to a green hood or in a teal scene the model otherwise tints the pet.
+    const lockAvoid = ['green', 'teal'].includes(skinFamily(sheetSkin)) ? 'orange' : 'green';
     const petDetailed = sheetSkin
-      ? `a cute baby ${petSpeciesWords} with ${seededSkin}`
+      ? `a cute baby ${petSpeciesWords} with ${sheetSkin} skin, never ${lockAvoid}, and a soft cream belly`
       : petSheetFull && species && petSheetFull.toLowerCase().includes(species)
       ? `a cute ${petSheetFull}${hasColour ? '' : ` with ${seededSkin}`}`
       : `a cute baby ${petSpeciesWords}${petSheetFull ? `, ${petSheetFull}` : ''}${hasColour ? '' : ` with ${seededSkin}`}`;
@@ -418,7 +421,8 @@ export function buildScenePlan(args) {
       return { id, focus, prompt: composePrompt(focus, descriptors, setting), detailedPrompt };
     });
 
-    return { version: 1, seed, negativePrompt: NEGATIVE_PROMPT, scenes };
+    // What the picture check compares with: the kid's fixed pet colour and the animal's name for a redraw.
+    return { version: 1, seed, negativePrompt: NEGATIVE_PROMPT, petSkin: pickSkin(request.petSkin), petNoun: species, scenes };
   } catch {
     return null;
   }
@@ -434,9 +438,13 @@ export function scenePromptFromPlan(plan, sceneType = 'scene_a') {
   const detailed = typeof scene.detailedPrompt === 'string'
     ? scrubColors(scene.detailedPrompt.replace(/[\u0000-\u001f\u007f<>{}`]/g, ' ').replace(/\s+/g, ' ').trim()).slice(0, 1900)
     : '';
+  const petSkin = pickSkin(plan.petSkin);
+  const petNoun = typeof plan.petNoun === 'string' ? plan.petNoun.replace(/[^A-Za-z -]/g, '').trim().slice(0, 30) : '';
   return {
     prompt,
     ...(detailed ? { detailedPrompt: detailed } : {}),
+    ...(petSkin ? { petSkin } : {}),
+    ...(petNoun ? { petNoun } : {}),
     seed: Number.isFinite(plan.seed) ? Math.abs(Math.floor(plan.seed)) % 2147483647 : undefined
   };
 }
