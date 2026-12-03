@@ -1,6 +1,8 @@
 name = "little-heroes-free-image-api"
 main = "worker.js"
-compatibility_date = "2024-09-23"
+# Reviewed against Cloudflare's compatibility-flag list on 2026-12-03: nothing between 2024-09-23 and this date changes
+# what this Worker uses (FormData packed into a Response, JSON responses, the AI and Images bindings).
+compatibility_date = "2026-11-01"
 account_id = "938feaeb0d1bd6758765519c032e9bb3"
 
 # Cloudflare Workers AI Binding
@@ -24,5 +26,15 @@ name = "RATE_LIMITER"
 namespace_id = "1001"
 simple = { limit = 30, period = 60 }
 
+# Workers Logs (the Worker writes one JSON line per event: image_generated, model_failed, edit_failed, request_failed)
+# and traces. The top-level setting alone does not turn traces on.
 [observability]
 enabled = true
+
+[observability.logs]
+enabled = true
+head_sampling_rate = 1
+
+[observability.traces]
+enabled = true
+head_sampling_rate = 0.1
