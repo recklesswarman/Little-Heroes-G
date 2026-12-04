@@ -28,7 +28,8 @@ import {
   SEASONS_DATA
 } from '../data/worldMapData.js';
 import { PETS_DATABASE } from '../data/petsData.js';
-import { renderStoryControlsTab, bindStoryControlsTab } from './StoryControlsPanel.js';
+import { renderStoryControlsTab, bindStoryControlsTab, storyLooksToRedraw, checkStoryLooks } from './StoryControlsPanel.js';
+
 import { renderMealPlannerTab, bindMealPlannerTab } from './MealPlannerPanel.js';
 import { renderWeeklyReportCard, bindWeeklyReportCard } from './WeeklyReportCard.js';
 import { renderTabletInternetCard, bindTabletInternetCard, refreshTabletInternetCard } from './TabletInternetCard.js';
@@ -43,6 +44,14 @@ import {
   streamChatWithData,
   parseHabitDeepLinks
 } from '../services/aiDataAssistantService.js';
+
+// The Portal re-renders on every change; the story-look checks only need starting once per app session (each sheet is checked once, ever).
+let storyLooksChecked = false;
+function checkStoryLooksOnce() {
+  if (storyLooksChecked) return;
+  storyLooksChecked = true;
+  checkStoryLooks().catch(() => {});
+}
 
 let activeAdminTab = 'approvals'; // approvals, screentime, reports, kids, tasks, rewards, pricing, studio, analytics, story, meals, settings
 let editingCompanionPhraseId = null;
@@ -264,7 +273,7 @@ export function renderParentPortalView() {
     { id: 'pricing', label: 'Pricing Editor', icon: 'payments', count: 0 },
     { id: 'studio', label: '3D Studio & AI Crafting', icon: 'auto_awesome', count: 0 },
     { id: 'analytics', label: 'Analytics & Ledger', icon: 'monitoring', count: 0 },
-    { id: 'story', label: 'Story Controls', icon: 'auto_stories', count: 0 },
+    { id: 'story', label: 'Story Controls', icon: 'auto_stories', count: storyLooksToRedraw(heroes).length },
     { id: 'meals', label: 'Meal Planner', icon: 'restaurant', count: 0 },
     { id: 'settings', label: 'Safety & Sliders', icon: 'tune', count: 0 }
   ];
@@ -4872,6 +4881,8 @@ export function attachParentPortalListeners() {
   preserveScrollBarPosition('admin-tab-bar');
 
   if (activeAdminTab === 'story') bindStoryControlsTab();
+  // Story looks saved before the picture check existed are checked once (the Story Controls tab lists any to redraw).
+  checkStoryLooksOnce();
   if (activeAdminTab === 'meals') bindMealPlannerTab();
   if (activeAdminTab === 'reports') bindWeeklyReportCard();
   if (activeAdminTab === 'screentime') bindTabletInternetCard();

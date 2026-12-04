@@ -31,13 +31,15 @@ const K = new Uint32Array([
   0xf7537e82, 0xbd3af235, 0x2ad7d2bb, 0xeb86d391
 ]);
 
-const utf8Encoder = new TextEncoder();
+// Made on first use, so importing this file needs no TextEncoder (some test sandboxes have none).
+let utf8Encoder = null;
 
 function rotateLeft(x, n) {
   return (x << n) | (x >>> (32 - n));
 }
 
 function stringToUtf8Bytes(str) {
+  utf8Encoder = utf8Encoder || new TextEncoder();
   return utf8Encoder.encode(str);
 }
 
