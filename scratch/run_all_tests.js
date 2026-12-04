@@ -159,6 +159,8 @@ const testFiles = [
   'scratch/verify_story_character_sheets.mjs',
   'scratch/verify_picture_pose_check.mjs',
   'scratch/verify_page_weight.mjs',
+  'scratch/verify_lazy_views.mjs',
+  'scratch/verify_sheet_refresh.mjs',
   'scratch/verify_worker_hardening.mjs',
   // Number Dash pictures (ten frames, number lines, base-ten blocks) and the PhET Math Lab:
   'scratch/verify_number_dash_pictures.mjs',

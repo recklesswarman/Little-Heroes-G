@@ -19,6 +19,38 @@ import { bedtimeIllustrationService } from '../services/bedtimeIllustrationServi
 import { noteBedtimeStarted } from '../services/netGuardClient.js';
 import { stopCompanionAudio, prefetchCompanionAudio, unlockVoiceAudio } from '../services/voiceService.js';
 import { speakStoryChapter, stopStoryAudio, prepareStoryAudio, matchSpokenWord } from '../services/storyAudioService.js';
+import { checkCharacterSheet, getSheetCheck, sheetRefreshAdvice, dismissSheetAdvice, ensureCharacterSheet } from '../services/characterSheetService.js';
+import { heroSheetLook, storyPetName } from '../services/storySheetLook.js';
+
+// The "story look needs a redraw" banner on the hub (its Draw button's state).
+const sheetRefresh = { drawing: false, failed: false };
+
+/**
+ * Shown before a story when the kid's character sheet failed the picture check (wrong pet colour, painted words, pink or
+ * purple): what is off, "Draw it again" and "Not now". Hidden once dismissed; a new sheet brings it back if it fails too.
+ */
+function renderSheetRefreshBanner(hero) {
+  let advice = null;
+  try { advice = sheetRefreshAdvice(heroSheetLook(hero), { petName: storyPetName(hero) }); } catch { advice = null; }
+  if (!advice || advice.dismissed) return '';
+  const what = advice.reasons.join(', and ');
+  const status = sheetRefresh.drawing
+    ? 'Drawing a new look… this takes a few seconds.'
+    : sheetRefresh.failed
+      ? 'The picture maker is busy. Try again in a minute.'
+      : `Tonight's pictures use ${escapeHtml(hero.name || 'your hero')}'s story look, and ${escapeHtml(what)}.`;
+  return `
+      <div class="bg-[#09141e] border-2 border-[#ffb961]/50 rounded-2xl p-3.5 sm:p-4 flex flex-col sm:flex-row items-start sm:items-center gap-3" data-sheet-refresh role="status">
+        <div class="text-2xl shrink-0" aria-hidden="true">🖍️</div>
+        <p class="text-xs text-slate-200 font-bold flex-1 leading-relaxed" data-sheet-refresh-status>${status}</p>
+        <div class="flex gap-2 shrink-0">
+          <button type="button" data-sheet-refresh-draw ${sheetRefresh.drawing ? 'disabled' : ''}
+            class="px-3.5 py-2 rounded-xl bg-[#ffb961] text-black font-headline font-black text-xs min-h-[44px] active:scale-95 disabled:opacity-60">🔄 Draw it again</button>
+          <button type="button" data-sheet-refresh-dismiss ${sheetRefresh.drawing ? 'disabled' : ''}
+            class="px-3.5 py-2 rounded-xl bg-[#0f2334] text-slate-300 border border-surface-container-highest font-headline font-black text-xs min-h-[44px] active:scale-95 disabled:opacity-60">Not now</button>
+        </div>
+      </div>`;
+}
 
 const STORY_BLOCK_TYPES = ['paragraph', 'dialogue', 'whisper', 'breathCue'];
 
@@ -228,6 +260,8 @@ function renderSanctuaryHub(library, sanctuary, hero, pet, availableMorals) {
         </button>
         </div>
       </div>
+
+      ${renderSheetRefreshBanner(hero)}
 
       <!-- 3-STEP EVENING WIND-DOWN PROGRESSION (Responsive: stacks neatly on phone, 3-cols on tablet) -->
       <div class="grid grid-cols-1 sm:grid-cols-3 gap-3 sm:gap-4">
@@ -820,6 +854,7 @@ export function setupBedtimeStoryListeners() {
   // Opening the Bedtime Sanctuary in the evening starts bedtime on this kid's tablet: the Pi's
   // Pi-hole turns its internet off (the app keeps working) until morning. Once per evening.
   noteBedtimeStarted(store.getState().selectedHero?.id);
+  bindSheetRefreshBanner();
   // Tap any word in the story to hear it and see a short meaning.
   attachWordHelper(document.getElementById('main-content') || document.body);
   // Navigation / Back
@@ -1318,4 +1353,36 @@ export function setupBedtimeStoryListeners() {
       }
     }
   }
+}
+
+/** The story-look banner's buttons, and the once-only background check of a sheet saved before checks existed. */
+function bindSheetRefreshBanner() {
+  const hero = store.getState().selectedHero;
+  if (!hero?.id) return;
+  const look = heroSheetLook(hero);
+  // Looks at an unchecked sheet once (one vision call); shows the banner only if it fails. A sheet that already has a
+  // result is skipped here: re-rendering for a saved result would bind this again and loop.
+  if (!getSheetCheck(look)) {
+    checkCharacterSheet(look).then((check) => {
+      if (check && !check.ok && activeViewMode === 'sanctuary' && store.getState().selectedHero?.id === hero.id) store.notify();
+    }).catch(() => {});
+  }
+
+  document.querySelector('[data-sheet-refresh-draw]')?.addEventListener('click', async () => {
+    if (sheetRefresh.drawing) return;
+    Sound.click();
+    sheetRefresh.drawing = true;
+    sheetRefresh.failed = false;
+    store.notify();
+    const image = await ensureCharacterSheet(look, { redraw: true });
+    sheetRefresh.drawing = false;
+    sheetRefresh.failed = !image;
+    if (image) Sound.fanfare();
+    store.notify();
+  });
+  document.querySelector('[data-sheet-refresh-dismiss]')?.addEventListener('click', () => {
+    Sound.bloop();
+    dismissSheetAdvice(look);
+    store.notify();
+  });
 }

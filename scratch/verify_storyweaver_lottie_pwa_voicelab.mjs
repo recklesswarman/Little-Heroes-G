@@ -132,7 +132,7 @@ await test('library view shows seed books with escaped credits and license link'
 
 await test('main.js routes story_library and bedtime hub links to it', () => {
   const main = fs.readFileSync('src/main.js', 'utf8');
-  assert.ok(main.includes("case 'story_library':") && main.includes('renderStoryLibraryView()'));
+  assert.ok(main.includes("case 'story_library':") && main.includes("lazyView('story_library', 'renderStoryLibraryView'"));
   const bedtime = fs.readFileSync('src/views/BedtimeStoryView.js', 'utf8');
   assert.ok(bedtime.includes('hub-open-picture-books-btn') && bedtime.includes("store.navigate('story_library')"));
 });

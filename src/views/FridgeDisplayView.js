@@ -60,7 +60,7 @@ export function setMealView(view) {
   } catch {}
 }
 
-export const FRIDGE_VIEW_NAMES = ['fridge', 'fridge_display', 'fridge-display', 'kiosk'];
+export { FRIDGE_VIEW_NAMES } from './fridgeViewNames.js';
 
 /** Night (dim "Goodnight" screen) runs from the parent's bedtime (Safety tab, default 8 PM) to 6 AM. */
 export function isNightTime(date = new Date(), bedtimeHour = 20) {

@@ -11,6 +11,8 @@ import { TONES } from '../../shared/storyEngine/bible.js';
 import {
   AGE_BANDS, PRONOUN_CHOICES, PET_PRONOUN_CHOICES, AVOID_MAX, IDEAS_MAX, SAFETY_LOG_MAX, cleanTopic, checkParentIdea
 } from '../../shared/storyEngine/controls.js';
+import { checkCharacterSheet, getSheetCheck, sheetRefreshAdvice, ensureCharacterSheet } from '../services/characterSheetService.js';
+import { heroSheetLook, storyPetName } from '../services/storySheetLook.js';
 
 const AGE_LABELS = { '3-4': 'Ages 3-4 (very simple)', '5-6': 'Ages 5-6 (simple)', '7-8': 'Ages 7-8 (richer)' };
 const TONE_LABELS = { calm: 'Calm and sleepy', cozy: 'Cozy and warm', silly: 'Gently silly', adventurous: 'Gentle adventure' };
@@ -45,6 +47,58 @@ function renderChild(hero) {
   </div>`;
 }
 
+// Story looks being redrawn from this tab (hero id -> 'drawing' | 'failed').
+const lookRedraw = new Map();
+
+/** Kids whose story look (character sheet) failed the picture check, with what is off. Dismissing on Story Time doesn't hide them here. */
+export function storyLooksToRedraw(heroes = store.getState().heroes || []) {
+  const out = [];
+  for (const hero of heroes) {
+    let advice = null;
+    try { advice = sheetRefreshAdvice(heroSheetLook(hero), { petName: storyPetName(hero) }); } catch { advice = null; }
+    if (advice) out.push({ hero, reasons: advice.reasons });
+  }
+  return out;
+}
+
+/**
+ * Checks each kid's saved story look once (sheets drawn before the check existed); re-renders if one needs a redraw.
+ * Called when the Parent Portal opens. Each sheet is looked at once, ever: the result is saved with it.
+ */
+export function checkStoryLooks(heroes = store.getState().heroes || []) {
+  // Only sheets without a saved result: re-rendering for a result that was already on screen is not needed.
+  const jobs = heroes.filter((h) => h?.id && !getSheetCheck(heroSheetLook(h))).map((h) => checkCharacterSheet(heroSheetLook(h)).catch(() => null));
+  return Promise.all(jobs).then((checks) => {
+    if (checks.some((c) => c && !c.ok)) store.notify();
+    return checks;
+  });
+}
+
+function renderStoryLooks(heroes) {
+  const rows = storyLooksToRedraw(heroes);
+  if (!rows.length) return '';
+  return `
+    <div class="bg-surface-container rounded-3xl p-6 border-2 border-tertiary/60 card-shadow flex flex-col gap-3" id="story-looks-redraw">
+      <div>
+        <h2 class="font-headline text-xl font-black text-tertiary">Story looks to redraw</h2>
+        <p class="text-xs text-on-surface-variant font-medium">Every story picture copies a child's story look. These came out wrong, so their pictures can too.</p>
+      </div>
+      ${rows.map(({ hero, reasons }) => {
+        const state = lookRedraw.get(hero.id);
+        const note = state === 'drawing' ? 'Drawing a new look… a few seconds.' : state === 'failed' ? 'The picture maker is busy. Try again in a minute.' : `${reasons.join(', and ')}.`;
+        return `
+      <div class="bg-surface rounded-2xl border-2 border-tertiary/30 p-4 flex flex-col sm:flex-row sm:items-center gap-3" data-story-look="${escapeHtml(hero.id)}">
+        <div class="flex-1 min-w-0">
+          <div class="font-headline font-black text-tertiary">${escapeHtml(hero.name || 'Hero')}</div>
+          <p class="text-xs text-on-surface-variant font-bold">${escapeHtml(note)}</p>
+        </div>
+        <button type="button" data-story-look-redraw="${escapeHtml(hero.id)}" ${state === 'drawing' ? 'disabled' : ''}
+          class="self-start sm:self-auto bg-tertiary text-on-tertiary font-headline font-black text-xs px-4 rounded-xl min-h-[44px] active:scale-95 disabled:opacity-60">🔄 Draw it again</button>
+      </div>`;
+      }).join('')}
+    </div>`;
+}
+
 function chip(text, attr) {
   return `<span class="inline-flex items-center gap-1 bg-secondary/15 text-secondary border border-secondary/30 rounded-full pl-3 pr-1 py-1 text-xs font-bold">
     ${escapeHtml(text)}
@@ -60,6 +114,7 @@ export function renderStoryControlsTab() {
   const nameOf = (id) => heroes.find(h => h.id === id)?.name || '';
   return `
   <section id="story-controls-tab" class="flex flex-col gap-6 animate-fade-in">
+    ${renderStoryLooks(heroes)}
     <div class="bg-surface-container rounded-3xl p-6 border-2 border-secondary-container card-shadow flex flex-col gap-4">
       <div>
         <h2 class="font-headline text-xl font-black text-secondary">Story Controls: each child</h2>
@@ -120,6 +175,20 @@ export function renderStoryControlsTab() {
 export function bindStoryControlsTab(root = document) {
   const q = (sel) => root.querySelector(sel);
   const refresh = () => store.notify();
+
+  root.querySelectorAll('[data-story-look-redraw]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const heroId = btn.getAttribute('data-story-look-redraw');
+      const hero = (store.getState().heroes || []).find((h) => h.id === heroId);
+      if (!hero || lookRedraw.get(heroId) === 'drawing') return;
+      Sound.click();
+      lookRedraw.set(heroId, 'drawing');
+      refresh();
+      const image = await ensureCharacterSheet(heroSheetLook(hero), { redraw: true });
+      if (image) { lookRedraw.delete(heroId); Sound.fanfare(); } else lookRedraw.set(heroId, 'failed');
+      refresh();
+    });
+  });
 
   root.querySelectorAll('[data-story-field]').forEach((el) => {
     el.addEventListener('change', () => {

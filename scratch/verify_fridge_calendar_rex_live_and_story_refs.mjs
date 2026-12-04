@@ -220,7 +220,7 @@ await test('view: escapes names, day mode lists heroes, night mode dims; #fridge
   assert.ok(renderFridgeBody(null).includes('HOUSEHOLD_CODES'));
   assert.ok(FRIDGE_VIEW_NAMES.includes('fridge'));
   const main = readFileSync('src/main.js', 'utf8');
-  assert.ok(main.includes("hash === 'fridge'") && main.includes('renderFridgeDisplayView()') && main.includes('startFamilyCalendarSync()'));
+  assert.ok(main.includes("hash === 'fridge'") && main.includes('fridge.renderFridgeDisplayView()') && main.includes('startFamilyCalendarSync()'));
   assert.ok(main.indexOf('FRIDGE_VIEW_NAMES.includes(activeView)') < main.indexOf('Strict Auth Wall Gate'), 'fridge renders before the auth wall (no sign-in on the Pi)');
 });
 

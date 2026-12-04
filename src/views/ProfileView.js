@@ -4,9 +4,8 @@ import { Sound } from '../audio/sfx.js';
 import { processProfilePhoto } from '../utils/photoUploader.js';
 import { escapeHtml } from '../utils/escapeHtml.js';
 import { safeImageUrl } from '../utils/safeImageUrl.js';
-import { sheetLook, getCharacterSheet, getSavedSheetInfo, ensureCharacterSheet } from '../services/characterSheetService.js';
-import { lookForAvatarId } from '../../shared/storyEngine/avatarLook.js';
-import { petSpeciesFromName } from '../../shared/storyEngine/engine.js';
+import { getCharacterSheet, getSavedSheetInfo, ensureCharacterSheet, checkCharacterSheet, getSheetCheck, sheetRefreshAdvice } from '../services/characterSheetService.js';
+import { storyPetFor, heroSheetLook, storyPetName } from '../services/storySheetLook.js';
 
 // "Design your hero" panel state (this screen only).
 const designer = { open: false, style: '', roll: 0, loadFailed: false };
@@ -61,37 +60,30 @@ function renderHeroDesigner(hero) {
 }
 
 // "Story look" card: the kid's character sheet that keeps their hero the same in every story picture.
-const sheetState = { drawing: false, failed: false };
+// checking/checkFailed: the "Check this look" button (the same vision check new sheets get).
+const sheetState = { drawing: false, failed: false, checking: false, checkFailed: false };
 
-/** The companion the bedtime story uses (same lookup as buildChildStoryContext). */
-function storyPetFor(hero) {
-  const petId = String(hero?.activePetId || '1');
-  return PETS_DATABASE.find((p) => String(p.id) === petId || p.key === petId) || PETS_DATABASE[0];
-}
+const storySheetLook = (hero, pet) => heroSheetLook(hero, pet);
 
-function storySheetLook(hero, pet) {
-  const avatar = KID_AVATARS.find((a) => a.url === hero?.avatar);
-  return sheetLook({
-    heroId: hero?.id,
-    heroLook: avatar ? lookForAvatarId(avatar.id) : '',
-    petId: pet?.id || 'rex',
-    petSpecies: petSpeciesFromName(pet?.name || '')
-  });
+/** The status line after a check: what is off, or that the look is fine; '' when it was never checked. */
+function sheetCheckStatus(hero, look) {
+  const advice = sheetRefreshAdvice(look, { petName: storyPetName(hero) });
+  if (advice) return `Checked: ${advice.reasons.join(', and ')}. Tap "Draw it again" to fix it.`;
+  return getSheetCheck(look)?.ok ? 'Checked: this look is good. Every bedtime story picture uses it.' : '';
 }
 
 function renderStorySheet(hero, pet) {
   const look = storySheetLook(hero, pet);
   const image = getCharacterSheet(look);
   const old = !image && getSavedSheetInfo(hero?.id);
-  const status = sheetState.drawing
-    ? 'Drawing your story look… this takes a few seconds.'
-    : sheetState.failed
-      ? 'The picture maker is busy. Try again in a minute.'
-      : image
-        ? 'Every bedtime story picture uses this look, so your hero looks the same in every story.'
-        : old
-          ? 'Your hero or companion changed, so the next story draws a new look.'
-          : 'Your first bedtime story draws this look, or tap the button to draw it now.';
+  let status;
+  if (sheetState.drawing) status = 'Drawing your story look… this takes a few seconds.';
+  else if (sheetState.failed) status = 'The picture maker is busy. Try again in a minute.';
+  else if (sheetState.checking) status = 'Checking this look… a few seconds.';
+  else if (sheetState.checkFailed) status = "The check couldn't run right now. Try again in a minute.";
+  else if (image) status = sheetCheckStatus(hero, look) || 'Every bedtime story picture uses this look, so your hero looks the same in every story.';
+  else if (old) status = 'Your hero or companion changed, so the next story draws a new look.';
+  else status = 'Your first bedtime story draws this look, or tap the button to draw it now.';
   return `
       <div class="bg-surface-container rounded-4xl p-5 border-3 border-tertiary/40 card-shadow flex flex-col sm:flex-row items-center gap-4" data-story-sheet>
         <div class="w-full sm:w-56 aspect-[4/3] rounded-3xl bg-surface-container-high border-2 border-tertiary/40 overflow-hidden flex items-center justify-center shrink-0">
@@ -105,6 +97,9 @@ function renderStorySheet(hero, pet) {
           <button type="button" data-story-sheet-draw ${sheetState.drawing ? 'disabled' : ''}
             class="self-start px-4 py-2 rounded-xl bg-tertiary text-on-tertiary font-black text-xs min-h-[44px] active:scale-95 disabled:opacity-60">
             ${image ? '🔄 Draw it again' : '🖍️ Draw my story look'}</button>
+          ${image ? `<button type="button" data-story-sheet-check ${sheetState.drawing || sheetState.checking ? 'disabled' : ''}
+            class="self-start px-4 py-2 rounded-xl bg-surface-container-high text-on-surface border-2 border-tertiary/40 font-black text-xs min-h-[44px] active:scale-95 disabled:opacity-60">
+            🔍 Check this look</button>` : ''}
         </div>
       </div>`;
 }
@@ -551,11 +546,26 @@ export function attachProfileListeners() {
     const look = storySheetLook(hero, storyPetFor(hero));
     sheetState.drawing = true;
     sheetState.failed = false;
+    sheetState.checkFailed = false;
     store.notify();
     const image = await ensureCharacterSheet(look, { redraw: Boolean(getCharacterSheet(look)) });
     sheetState.drawing = false;
     sheetState.failed = !image;
     if (image) Sound.fanfare();
+    store.notify();
+  });
+
+  // Story look: run the vision check on the saved sheet now (wrong pet colour, painted words, pink or purple).
+  document.querySelector('[data-story-sheet-check]')?.addEventListener('click', async () => {
+    if (sheetState.checking || sheetState.drawing) return;
+    Sound.click();
+    const hero = store.getState().selectedHero;
+    sheetState.checking = true;
+    sheetState.checkFailed = false;
+    store.notify();
+    const check = await checkCharacterSheet(storySheetLook(hero, storyPetFor(hero)), { force: true });
+    sheetState.checking = false;
+    sheetState.checkFailed = !check;
     store.notify();
   });
 
