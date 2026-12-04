@@ -881,9 +881,12 @@ class FirestoreSyncService {
       }
 
       if (!isAuthoritative) {
-        pushPayload.heroes = state.heroes || [];
+        // heroesMap is the one cloud copy of the kids. The old heroes[] array and the
+        // selectedHero copy (which kid this device has open; never read from the cloud)
+        // repeated the same data and filled most of the 1 MiB household document.
         pushPayload.heroesMap = heroesMap;
-        pushPayload.selectedHero = state.selectedHero || null;
+        pushPayload.heroes = deleteField();
+        pushPayload.selectedHero = deleteField();
         pushPayload.pendingApprovals = state.pendingApprovals || [];
         pushPayload.resolvedApprovals = (state.resolvedApprovals || []).slice(0, 200);
         pushPayload.petLevelMap = state.petLevelMap || {};

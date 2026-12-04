@@ -59,6 +59,10 @@ export function householdStateFromData(data = {}) {
     if (Array.isArray(v) && v.length === 0 && Array.isArray(snap[k]) && snap[k].length) continue;
     state[k] = v;
   }
+  // Devices now keep the kids only in heroesMap; give readers the list they expect.
+  if ((!Array.isArray(state.heroes) || state.heroes.length === 0) && state.heroesMap && typeof state.heroesMap === 'object') {
+    state.heroes = Object.values(state.heroesMap).filter((h) => h && h.id);
+  }
   return state;
 }
 
