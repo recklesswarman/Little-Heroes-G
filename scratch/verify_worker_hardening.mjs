@@ -77,6 +77,21 @@ await test('wrangler.toml: a reviewed compatibility date, logs and traces on', (
   for (const binding of ['[ai]', '[images]', 'name = "RATE_LIMITER"']) assert.ok(toml.includes(binding), binding);
 });
 
+await test('the Worker deploys from GitHub Actions on main, after a build, unit checks and a token check', () => {
+  const wf = readFileSync('.github/workflows/deploy-worker.yml', 'utf8');
+  assert.match(wf, /push:\n    branches: \["main"\]\n    paths:\n      - "cloudflare-worker\/\*\*"/);
+  assert.ok(wf.includes('pull_request:'), 'pull requests run the checks');
+  assert.ok(wf.includes("if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')"), 'only main deploys');
+  assert.ok(wf.includes('needs: check'));
+  assert.ok(wf.includes('npx wrangler deploy --dry-run'));
+  assert.ok(wf.includes('CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}'));
+  assert.ok(wf.includes('tokens/verify'), 'the token secret is checked');
+  assert.ok(!/\$\{\{\s*github\.event\.(pull_request\.(title|body|head\.ref)|head_commit|comment)/.test(wf), 'no untrusted text in run steps');
+  assert.ok(wf.includes('permissions:\n  contents: read'));
+  const lock = JSON.parse(readFileSync('cloudflare-worker/package-lock.json', 'utf8'));
+  assert.ok(lock.packages['node_modules/wrangler'].version.startsWith('4.'), 'Wrangler is pinned by the lockfile');
+});
+
 if (failures) { console.error(`\n❌ ${failures} worker hardening check(s) failed`); process.exit(1); }
 console.log('\n✅ Worker hardening checks passed');
 process.exit(0);
