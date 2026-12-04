@@ -158,6 +158,8 @@ const testFiles = [
   // Story character sheets: one hero + companion picture per kid, used as the reference for every story picture:
   'scratch/verify_story_character_sheets.mjs',
   'scratch/verify_picture_pose_check.mjs',
+  'scratch/verify_page_weight.mjs',
+  'scratch/verify_worker_hardening.mjs',
   // Number Dash pictures (ten frames, number lines, base-ten blocks) and the PhET Math Lab:
   'scratch/verify_number_dash_pictures.mjs',
   // Pi voices: Kokoro bedtime story voice with words lighting up, Moonshine fast reading check:

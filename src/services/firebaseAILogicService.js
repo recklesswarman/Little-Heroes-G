@@ -3,6 +3,7 @@ import { app, isFirebaseAvailable } from '../config/firebase.js';
 import { generate3DIcon } from '../utils/graphicsGenerator.js';
 import { THREE_D_ASSETS, getThreeDAssetsByCategory, matchBestThreeDAsset } from '../data/threeDAssetCatalog.js';
 import { serverApiUrl } from './serverApi.js';
+import { safeIconName } from '../data/materialIconSubset.js';
 
 class FirebaseAILogicService {
   constructor() {
@@ -240,7 +241,7 @@ Return ONLY a valid JSON object with these exact keys (no markdown code blocks, 
         if (parsed.description) description = parsed.description;
         if (parsed.suggestedPrice) costCoins = parsed.suggestedPrice;
         if (parsed.themeColor) colorTheme = parsed.themeColor;
-        if (parsed.iconSymbol) iconName = parsed.iconSymbol;
+        if (parsed.iconSymbol) iconName = safeIconName(parsed.iconSymbol, iconName);
       } catch (err) {
         console.warn("AI Logic generation fallback:", err.message);
       }
@@ -394,7 +395,8 @@ Generate a creative, epic, and encouraging gear item. Return ONLY a valid JSON o
         if (parsed.statBonusType) statBonusType = parsed.statBonusType;
         if (parsed.statBonusPercent) statBonusPercent = Math.min(50, Math.max(10, parseInt(parsed.statBonusPercent) || 25));
         if (parsed.costCoins) costCoins = Math.max(25, parseInt(parsed.costCoins) || costCoins);
-        if (parsed.icon) icon = parsed.icon;
+        // The model may name any icon; only the ones in the downloaded icon font can be shown.
+        if (parsed.icon) icon = safeIconName(parsed.icon, icon);
         if (parsed.petVoiceLine) petVoiceLine = parsed.petVoiceLine;
       } catch (err) {
         console.warn("AI 3D Gear generation fallback:", err.message);
@@ -503,7 +505,8 @@ Generate a whimsical, comforting 3D furniture piece. Return ONLY valid JSON:
         if (parsed.furnitureType) furnitureType = parsed.furnitureType;
         if (parsed.comfortBuffPercent) comfortBuffPercent = Math.min(50, Math.max(10, parseInt(parsed.comfortBuffPercent) || 25));
         if (parsed.costCoins) costCoins = Math.max(50, parseInt(parsed.costCoins) || costCoins);
-        if (parsed.icon) icon = parsed.icon;
+        // The model may name any icon; only the ones in the downloaded icon font can be shown.
+        if (parsed.icon) icon = safeIconName(parsed.icon, icon);
         if (parsed.petInteraction) petInteraction = parsed.petInteraction;
         if (parsed.petVoiceLine) petVoiceLine = parsed.petVoiceLine;
       } catch (err) {
@@ -607,7 +610,8 @@ Generate an exciting 3D pet playground toy. Return ONLY valid JSON:
         if (parsed.toyType) toyType = parsed.toyType;
         if (parsed.statRefillAmount) statRefillAmount = Math.min(50, Math.max(15, parseInt(parsed.statRefillAmount) || 25));
         if (parsed.costCoins) costCoins = Math.max(40, parseInt(parsed.costCoins) || costCoins);
-        if (parsed.icon) icon = parsed.icon;
+        // The model may name any icon; only the ones in the downloaded icon font can be shown.
+        if (parsed.icon) icon = safeIconName(parsed.icon, icon);
         if (parsed.petAnimation) petAnimation = parsed.petAnimation;
         if (parsed.petVoiceLine) petVoiceLine = parsed.petVoiceLine;
       } catch (err) {
@@ -710,7 +714,8 @@ Generate a fun, healthy-sounding pet snack pack. Return ONLY valid JSON (no mark
         if (parsed.joyBoost) joyBoost = Math.min(50, Math.max(5, parseInt(parsed.joyBoost) || joyBoost));
         if (parsed.quantityPerPurchase) quantityPerPurchase = Math.min(10, Math.max(1, parseInt(parsed.quantityPerPurchase) || quantityPerPurchase));
         if (parsed.costCoins) costCoins = Math.max(5, parseInt(parsed.costCoins) || costCoins);
-        if (parsed.icon) icon = parsed.icon;
+        // The model may name any icon; only the ones in the downloaded icon font can be shown.
+        if (parsed.icon) icon = safeIconName(parsed.icon, icon);
       } catch (err) {
         console.warn("AI Pet Food generation fallback:", err.message);
       }

@@ -59,6 +59,50 @@ const MAX_REFERENCE_BYTES = 400 * 1024; // each; the client sends ~40-80 KB, 512
 const KLEIN_WIDTH = 1024;
 const KLEIN_HEIGHT = 768;
 const MAX_EDIT_BYTES = 2 * 1024 * 1024; // picture to edit / cut out
+// Largest request body read: a 2 MB picture to edit is about 2.7 MB as base64, plus the prompt. Anything bigger is
+// refused before it is read into memory.
+const MAX_BODY_BYTES = 3.5 * 1024 * 1024; // not exported: every named export of a Worker entry module must be a function or class
+
+/**
+ * The request's JSON body, read with a size cap: { body } or { tooLarge: true }. A declared Content-Length over the cap
+ * is refused without reading; a body sent without one is read in chunks and abandoned as soon as it goes over. A body
+ * that is not JSON gives {} (as before).
+ */
+export async function readJsonBody(request, maxBytes = MAX_BODY_BYTES) {
+  const declared = Number(request.headers.get("Content-Length"));
+  if (Number.isFinite(declared) && declared > maxBytes) return { tooLarge: true };
+  if (!request.body) return { body: {} };
+  const reader = request.body.getReader();
+  const chunks = [];
+  let total = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    total += value.byteLength;
+    if (total > maxBytes) {
+      try { await reader.cancel(); } catch { /* already closed */ }
+      return { tooLarge: true };
+    }
+    chunks.push(value);
+  }
+  const bytes = new Uint8Array(total);
+  let offset = 0;
+  for (const c of chunks) { bytes.set(c, offset); offset += c.byteLength; }
+  try {
+    const parsed = JSON.parse(new TextDecoder().decode(bytes));
+    return { body: parsed && typeof parsed === "object" ? parsed : {} };
+  } catch {
+    return { body: {} };
+  }
+}
+
+/** One structured log line (Workers Logs indexes the JSON fields): logEvent("warn", "model_failed", { model, message }). */
+export function logEvent(level, event, fields = {}) {
+  const line = JSON.stringify({ event, ...fields });
+  if (level === "error") console.error(line);
+  else if (level === "warn") console.warn(line);
+  else console.log(line);
+}
 const CUTOUT_SIZE = 512;
 
 /** One picture (data URI) to edit or cut out, as { bytes, type }, or null if it is missing or too big. */
@@ -107,7 +151,7 @@ export async function cutoutBytes(env, bytes) {
     if (result.byteLength < 200) return { bytes, cutout: false };
     return { bytes: result, cutout: true };
   } catch (err) {
-    console.warn(`Cutout failed: ${String(err && err.message ? err.message : err).slice(0, 200)}`);
+    logEvent("warn", "cutout_failed", { message: String(err && err.message ? err.message : err).slice(0, 200) });
     return { bytes, cutout: false };
   }
 }
@@ -253,7 +297,9 @@ export default {
 
     // Stand-alone background removal: POST /cutout { image: "data:image/...;base64,..." }
     if (url.pathname === "/cutout") {
-      const cutBody = await request.json().catch(() => ({}));
+      const cutRead = await readJsonBody(request);
+      if (cutRead.tooLarge) return json({ error: "Request body is too large" }, 413, corsHeaders);
+      const cutBody = cutRead.body;
       const img = parseEditImage(cutBody.image);
       if (!img) return json({ error: "image must be a PNG/JPEG/WebP data URI of at most 2 MB" }, 400, corsHeaders);
       const cut = await cutoutBytes(env, img.bytes);
@@ -267,7 +313,9 @@ export default {
     }
 
     try {
-      const body = await request.json().catch(() => ({}));
+      const read = await readJsonBody(request);
+      if (read.tooLarge) return json({ error: "Request body is too large" }, 413, corsHeaders);
+      const body = read.body;
       const prompt = body.prompt;
       const shortPrompt = typeof body.shortPrompt === "string" ? body.shortPrompt : "";
       const requestedModel = body.model || MODEL_CHAIN[0];
@@ -327,7 +375,7 @@ export default {
             break;
           } catch (editErr) {
             const message = String(editErr && editErr.message ? editErr.message : editErr).slice(0, 300);
-            console.warn(`Edit with ${model} failed: ${message}`);
+            logEvent("warn", "edit_failed", { model, message });
             attempts.push({ model, error: message });
           }
         }
@@ -355,7 +403,7 @@ export default {
           usedModel = FLUX2_KLEIN;
         } catch (kleinErr) {
           const message = String(kleinErr && kleinErr.message ? kleinErr.message : kleinErr).slice(0, 300);
-          console.warn(`Model ${FLUX2_KLEIN} (with references) failed: ${message}`);
+          logEvent("warn", "model_failed", { model: FLUX2_KLEIN, withReferences: true, message });
           attempts.push({ model: FLUX2_KLEIN, error: message });
         }
       }
@@ -370,7 +418,7 @@ export default {
           break;
         } catch (aiErr) {
           const message = String(aiErr && aiErr.message ? aiErr.message : aiErr).slice(0, 300);
-          console.warn(`Model ${model} failed: ${message}`);
+          logEvent("warn", "model_failed", { model, message });
           attempts.push({ model, error: message });
         }
       }
@@ -384,6 +432,7 @@ export default {
       }
 
       const done = await finish(bytes, usedModel);
+      logEvent("log", "image_generated", { model: usedModel, references: usedModel === FLUX2_KLEIN ? references.length : 0, failedModels: attempts.length, bytes: done.finalBytes.byteLength });
       return imageResponse(done.finalBytes, done.cutDone ? "image/webp" : sniffMime(done.finalBytes), format, {
         model: usedModel,
         cutout: wantCutout ? done.cutDone : undefined,
@@ -394,10 +443,9 @@ export default {
       }, corsHeaders);
 
     } catch (err) {
-      return json({
-        error: "Failed to generate image",
-        details: err.message
-      }, 500, corsHeaders);
+      // The details go to the logs, not to the caller.
+      logEvent("error", "request_failed", { message: String(err && err.message ? err.message : err).slice(0, 300) });
+      return json({ error: "Failed to generate image" }, 500, corsHeaders);
     }
   }
 };

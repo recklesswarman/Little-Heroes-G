@@ -1890,7 +1890,7 @@ class Store {
     const levelData = getPetLevelData(level);
     const statBonus = calculatePetStatBonus(petData, level);
     const stats = this.getPetStats(petData.id);
-    const avatar = petData.avatar || `assets/pets/${petData.key || 'rex'}.png`;
+    const avatar = petData.avatar || `assets/pets/${petData.key || 'rex'}.webp`;
     return { ...petData, level, xp, levelData, statBonus, ...stats, image: avatar, avatar };
   }
 
@@ -1903,7 +1903,7 @@ class Store {
     const levelData = getPetLevelData(level);
     const statBonus = calculatePetStatBonus(petData, level);
     const stats = this.getPetStats(petData.id);
-    const avatar = petData.avatar || `assets/pets/${petData.key || 'rex'}.png`;
+    const avatar = petData.avatar || `assets/pets/${petData.key || 'rex'}.webp`;
     return { ...petData, level, xp, levelData, statBonus, ...stats, image: avatar, avatar };
   }
 

@@ -19,7 +19,6 @@
  *    - 3D Purification Transformation: Boss turns into a radiant, sparkling happy companion at 00:00!
  */
 
-import { Application } from '@splinetool/runtime';
 import { Sound } from '../audio/sfx.js';
 import { HYGIENE_BOSSES, SUGAR_ATTACK_HAZARDS } from '../data/hygieneBossesData.js';
 import { resolvePublicAssetUrl } from '../utils/assetUrl.js';
@@ -402,6 +401,8 @@ class HanaBattle3DService {
   async loadSplineScene(url) {
     if (!this.canvas) return;
     try {
+      // The Spline runtime (about 1 MB) is only needed for a 3D battle, so it is downloaded here, not with the app.
+      const { Application } = await import('@splinetool/runtime');
       this.splineApp = new Application(this.canvas, { renderer: 'webgl' });
       await this.splineApp.load(url, {
         BossHP: this.bossHp,

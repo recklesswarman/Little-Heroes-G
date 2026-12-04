@@ -13,6 +13,7 @@
     1. **GitHub Pages** (`https://recklesswarman.github.io/Little-Heroes-G/`): Deployed via `.github/workflows/deploy.yml` (publishes `./redirect`).
     2. **Classic Firebase Hosting** (`https://little-heroes-quest-8842.web.app`): Deployed via `.github/workflows/firebase-hosting-deploy.yml` (publishes `./redirect` + 301 `hosting.redirects` in `firebase.json`; preserves `/api/rex/**` and `/api/gemini/**` rewrites).
   - **Family Raspberry Pi**: Stays a back-end (voice relay, Pi-hole, meals, weekly report, calendar prep) deployed via `.github/workflows/deploy-pi.yml`; the Fridge Display kiosk (`scripts/pi/fridge-display.sh`) opens the canonical App Hosting URL.
+  - **Cloudflare image Worker** (`cloudflare-worker/`, `little-heroes-free-image-api`): deployed by `.github/workflows/deploy-worker.yml` when a change to it reaches `main` (needs the `CLOUDFLARE_API_TOKEN` repository secret; pull requests run the build, the Worker unit checks and a token check without deploying). Manual deploy if ever needed: `cd cloudflare-worker && npx wrangler deploy`.
   - Confirm GitHub Actions deploy workflows finish successfully against the merge commit before concluding the task.
 - **Standalone Python microservice (manual deploy, not in this checklist)**:
   `little-heroes-agy-service/` (AI companion agents, Cloud Run service

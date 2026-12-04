@@ -222,7 +222,7 @@ export function renderDinoWorkoutView() {
             <div class="flex items-center gap-3">
               <div class="w-12 h-12 rounded-2xl bg-surface-container border border-amber-400/50 flex items-center justify-center p-1 shrink-0 overflow-hidden shadow-inner">
                 <img 
-                  src="${coachPet.avatar || `assets/pets/${coachPet.key || 'rex'}.png`}" 
+                  src="${coachPet.avatar || `assets/pets/${coachPet.key || 'rex'}.webp`}" 
                   alt="${workout.coachName}" 
                   class="w-full h-full object-contain filter drop-shadow-sm"
                   onerror="this.onerror=null; this.outerHTML='<span class=\"text-2xl\">${workout.visualDemo || '🦖'}</span>';"

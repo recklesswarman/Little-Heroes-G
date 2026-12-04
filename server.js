@@ -1,5 +1,6 @@
 import 'dotenv/config';
 import express from 'express';
+import compression from 'compression';
 import { ipKeyGenerator, rateLimit } from 'express-rate-limit';
 import http from 'http';
 import path from 'path';
@@ -30,6 +31,10 @@ const __dirname = path.dirname(__filename);
 
 const app = express();
 const PORT = process.env.PORT || 3000;
+
+// gzip/brotli for text responses: the app script (about 5.5 MB) goes over the wire as about 1.5 MB. The default
+// filter skips responses that are already compressed (images, audio) and anything a client asks not to compress.
+app.use(compression());
 const staticRequestLimiter = rateLimit({
   windowMs: 60 * 1000,
   limit: 600,

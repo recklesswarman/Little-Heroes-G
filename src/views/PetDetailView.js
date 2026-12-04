@@ -13,7 +13,7 @@ export function renderPetDetailView() {
   const levelData = getPetLevelData(level);
   const statBonus = calculatePetStatBonus(pet, level);
   const isEquipped = String(hero.activePetId || '1') === String(pet.id);
-  const currentAvatar = pet.avatar || `assets/pets/${pet.key || 'rex'}.png`;
+  const currentAvatar = pet.avatar || `assets/pets/${pet.key || 'rex'}.webp`;
   const stats = store.getPetStats(pet.id, { hunger: 75, hygiene: 85, energy: 90, joy: 80 });
   const exclusiveGear = pet.exclusiveGear || [
     { name: `${escapeHtml(pet.name)}'s Crest`, desc: `Empowers ${escapeHtml(pet.name)}'s signature moves`, icon: 'shield' }

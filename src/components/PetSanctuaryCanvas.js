@@ -18,13 +18,16 @@ import { store } from '../state/store.js';
 import { getPetArchetype, getPetBondBonus, PETS_DATABASE, getPetById } from '../data/petsData.js';
 import { Sound } from '../audio/sfx.js';
 
-// Preload all 24 pet 3D designer toy figurine images into a static memory cache
+// All 24 pet figurine images in a static memory cache, filled the first time a sanctuary is drawn.
+// (It used to run when this module loaded, which downloaded every pet picture on every screen of the app.)
 const PET_SPRITE_CACHE = new Map();
+let petSpritesRequested = false;
 
-function preloadPetSprites() {
-  if (typeof window === 'undefined') return;
+export function preloadPetSprites() {
+  if (typeof window === 'undefined' || petSpritesRequested) return;
+  petSpritesRequested = true;
   PETS_DATABASE.forEach(pet => {
-    const src = pet.avatar || `assets/pets/${pet.key || 'rex'}.png`;
+    const src = pet.avatar || `assets/pets/${pet.key || 'rex'}.webp`;
     if (!PET_SPRITE_CACHE.has(src)) {
       const img = new Image();
       img.src = src;
@@ -32,10 +35,10 @@ function preloadPetSprites() {
     }
   });
 }
-preloadPetSprites();
 
 export class PetSanctuaryCanvas {
   constructor(container, options = {}) {
+    preloadPetSprites();
     this.container = container;
     this.options = options;
     const activePet = store.getActivePet();
@@ -747,7 +750,7 @@ export class PetSanctuaryCanvas {
   }
 
   renderCreatureMesh(ctx, pet, archetype) {
-    const petImgSrc = pet.avatar || `assets/pets/${pet.key || 'rex'}.png`;
+    const petImgSrc = pet.avatar || `assets/pets/${pet.key || 'rex'}.webp`;
     let img = PET_SPRITE_CACHE.get(petImgSrc);
     if (!img) {
       img = new Image();

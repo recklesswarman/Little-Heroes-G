@@ -1,0 +1,120 @@
+name: Deploy image Worker
+
+# The Cloudflare image Worker (cloudflare-worker/) used to be deployed by hand. This deploys it whenever a change to it
+# reaches main, the same way the app, Functions and Pi deploys work.
+#
+# Needs the repository secret CLOUDFLARE_API_TOKEN (a Cloudflare token made from the "Edit Cloudflare Workers" template;
+# the account id is in cloudflare-worker/wrangler.toml).
+#
+# Pull requests that touch the Worker get the same checks without deploying: the build, and that the token secret is
+# present and accepted by Cloudflare.
+
+on:
+  push:
+    branches: ["main"]
+    paths:
+      - "cloudflare-worker/**"
+      - ".github/workflows/deploy-worker.yml"
+  pull_request:
+    paths:
+      - "cloudflare-worker/**"
+      - ".github/workflows/deploy-worker.yml"
+  workflow_dispatch:
+
+concurrency:
+  group: "deploy-image-worker-${{ github.ref }}"
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: cloudflare-worker
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: "npm"
+          cache-dependency-path: cloudflare-worker/package-lock.json
+
+      - name: Install Wrangler
+        run: npm ci
+
+      - name: Build without deploying
+        run: npx wrangler deploy --dry-run --outdir dist
+
+      - name: Worker unit checks
+        working-directory: .
+        run: |
+          node scratch/verify_worker_hardening.mjs
+          node scratch/verify_worker_contract.mjs
+          node scratch/verify_cloudflare_worker_origin.mjs
+
+      # Secrets are not given to pull requests from forks, so only same-repository pull requests check the token.
+      - name: Check the Cloudflare token secret
+        if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: |
+          if [ -z "$CLOUDFLARE_API_TOKEN" ]; then
+            echo "::error::The CLOUDFLARE_API_TOKEN repository secret is missing (Settings > Secrets and variables > Actions)."
+            exit 1
+          fi
+          ACCOUNT_ID=$(sed -n 's/^account_id = "\([0-9a-f]*\)"/\1/p' wrangler.toml)
+          # A user token and an account-owned token are checked at different addresses; either may be in the secret.
+          for url in "https://api.cloudflare.com/client/v4/user/tokens/verify" "https://api.cloudflare.com/client/v4/accounts/$ACCOUNT_ID/tokens/verify"; do
+            status=$(curl -s -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" "$url" | node -e 'let d="";process.stdin.on("data",c=>d+=c).on("end",()=>{try{const j=JSON.parse(d);process.stdout.write(j.success&&j.result?String(j.result.status):"")}catch{}})')
+            if [ "$status" = "active" ]; then
+              echo "The CLOUDFLARE_API_TOKEN secret is set and Cloudflare accepts it."
+              exit 0
+            fi
+          done
+          echo "::error::The CLOUDFLARE_API_TOKEN secret is set, but Cloudflare does not accept it (expired, revoked or mistyped)."
+          exit 1
+
+  deploy:
+    needs: check
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: cloudflare-worker
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: "npm"
+          cache-dependency-path: cloudflare-worker/package-lock.json
+
+      - name: Install Wrangler
+        run: npm ci
+
+      - name: Deploy
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: npx wrangler deploy
+
+      # No pictures are drawn here (that would spend AI quota): health, the origin check and the size limit.
+      - name: Check the live Worker
+        run: |
+          W="https://little-heroes-free-image-api.recklesswarman.workers.dev"
+          sleep 5
+          curl -sf "$W/health" | grep -q '"status":"ok"' || { echo "::error::health check failed"; exit 1; }
+          code=$(curl -s -o /dev/null -w '%{http_code}' -X POST "$W/" -H 'Origin: https://not-allowed.example' -H 'Content-Type: application/json' -d '{"prompt":"x"}')
+          [ "$code" = "403" ] || { echo "::error::origin check returned $code, expected 403"; exit 1; }
+          head -c 4000000 /dev/zero | tr '\0' 'a' | sed 's/^/{"prompt":"/;s/$/"}/' > big.json
+          code=$(curl -s -o /dev/null -w '%{http_code}' -X POST "$W/" -H 'Origin: https://recklesswarman.github.io' -H 'Content-Type: application/json' --data-binary @big.json)
+          [ "$code" = "413" ] || { echo "::error::size limit returned $code, expected 413"; exit 1; }
+          echo "Live Worker: health ok, origin check 403, size limit 413."
