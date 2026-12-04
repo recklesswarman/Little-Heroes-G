@@ -271,19 +271,33 @@ function getAudioContext() {
   return audioCtx;
 }
 
-// Recorded sample layer: small sound clips by Kenney (kenney.nl), taken from
-// Kenney's official Starter Kit repos (MIT licence, see
-// public/assets/audio/kenney/LICENSE.md). Samples are fetched and decoded
+// Recorded sample layer: small sound clips by Kenney (kenney.nl). Game clips
+// come from Kenney's official Starter Kit repos (MIT licence, see
+// public/assets/audio/kenney/LICENSE.md); interface clips come from his CC0
+// Interface Sounds and UI Audio packs (public/assets/audio/kenney-ui/LICENSE.md).
+// Paths are relative to public/assets/audio/. Samples are fetched and decoded
 // lazily on first use and cached per AudioContext. Every sample call falls
 // back to the procedural synth sound if the file can't be loaded (offline,
 // old browser, or test env), so nothing ever goes silent.
 const SAMPLE_FILES = {
-  correct: 'match.mp3',
-  coin: 'coin.mp3',
-  oops: 'fall.mp3',
-  select: 'swap.mp3',
-  place: 'place.mp3',
-  bounce: 'jump.mp3'
+  correct: 'kenney/match.mp3',
+  coin: 'kenney/coin.mp3',
+  oops: 'kenney/fall.mp3',
+  select: 'kenney/swap.mp3',
+  place: 'kenney/place.mp3',
+  bounce: 'kenney/jump.mp3',
+  // Kenney Interface Sounds (CC0)
+  uiTap: 'kenney-ui/tap.mp3',
+  uiToggle: 'kenney-ui/toggle.mp3',
+  uiOpen: 'kenney-ui/open.mp3',
+  uiClose: 'kenney-ui/close.mp3',
+  uiBack: 'kenney-ui/back.mp3',
+  uiError: 'kenney-ui/error.mp3',
+  uiConfirm: 'kenney-ui/confirm.mp3',
+  uiPluck: 'kenney-ui/pluck.mp3',
+  // Kenney UI Audio (CC0)
+  uiClick: 'kenney-ui/click.mp3',
+  uiSwitch: 'kenney-ui/switch.mp3'
 };
 const sampleBuffers = new Map();
 const sampleLoads = new Map();
@@ -294,7 +308,7 @@ function resolveSampleUrl(file) {
     base = (import.meta && import.meta.env && import.meta.env.BASE_URL) || '/';
   } catch {}
   if (!base.endsWith('/')) base += '/';
-  return `${base}assets/audio/kenney/${file}`;
+  return `${base}assets/audio/${file}`;
 }
 
 function loadSample(ctx, name) {
@@ -390,6 +404,37 @@ export const Sound = {
     playSampleOr('bounce', () => this.boing(), 0.6);
   },
 
+  // Interface sounds (Kenney Interface Sounds and UI Audio, CC0). Each one has
+  // a synth fallback, and any of them can be put on an element with
+  // data-sfx="<name>".
+  toggle() {
+    playSampleOr('uiToggle', () => this.synthLightSwitch(), 0.5);
+  },
+
+  uiClick() {
+    playSampleOr('uiClick', () => this.synthBloop(), 0.5);
+  },
+
+  menuOpen() {
+    playSampleOr('uiOpen', () => this.whoosh(), 0.4);
+  },
+
+  menuClose() {
+    playSampleOr('uiClose', () => this.pop(), 0.4);
+  },
+
+  back() {
+    playSampleOr('uiBack', () => this.whoosh(), 0.45);
+  },
+
+  confirm() {
+    playSampleOr('uiConfirm', () => this.sparkle(), 0.5);
+  },
+
+  pluck() {
+    playSampleOr('uiPluck', () => this.pop(), 0.5, 0.95 + Math.random() * 0.1);
+  },
+
   getAudioContext() {
     return getAudioContext();
   },
@@ -454,13 +499,20 @@ export const Sound = {
     this.bloop();
   },
 
-  // 1. CARTOON BUTTON BLOOP (Tactile juicy rubbery pop for buttons, tabs, micro-interactions)
+  // 1. BUTTON TAP (Kenney Interface Sounds "select" clip for buttons, tabs and
+  // micro-interactions; the synth bloop below plays until the clip has loaded)
   bloop() {
     if (isMuted) return;
     const nowMs = performance.now();
     if (nowMs - lastBloopTime < 45) return; // Debounce rapid micro-triggers
     lastBloopTime = nowMs;
+    // Tiny pitch wobble so repeated taps don't sound robotic.
+    playSampleOr('uiTap', () => this.synthBloop(), 0.45, 0.96 + Math.random() * 0.08);
+  },
 
+  // Procedural cartoon bloop (fallback for bloop() when the clip isn't loaded)
+  synthBloop() {
+    if (isMuted) return;
     const ctx = getAudioContext();
     if (!ctx) return;
 
@@ -1065,6 +1117,11 @@ export const Sound = {
 
   // 9. CARTOON UH-OH / DENY (Springy cartoon negative buzz when tokens/conditions not met)
   deny() {
+    // Kenney Interface Sounds "error" clip: a short, gentle "nope" for kids.
+    playSampleOr('uiError', () => this.synthDeny(), 0.5);
+  },
+
+  synthDeny() {
     if (isMuted) return;
     const ctx = getAudioContext();
     if (!ctx) return;
@@ -1673,6 +1730,11 @@ export const Sound = {
 
   // 21. LIGHT SWITCH (Crisp dual-tone click for starlight lamps and lamps)
   lightSwitch() {
+    // Kenney UI Audio "switch" clip.
+    playSampleOr('uiSwitch', () => this.synthLightSwitch(), 0.6);
+  },
+
+  synthLightSwitch() {
     if (isMuted) return;
     const ctx = getAudioContext();
     if (!ctx) return;
@@ -2413,7 +2475,7 @@ export function initTactileSoundEngine() {
 
     // Bottom Navigation Tabs
     if (target.closest('.nav-tab-btn')) {
-      Sound.whoosh();
+      Sound.menuOpen();
       return;
     }
 
@@ -2431,7 +2493,21 @@ export function initTactileSoundEngine() {
 
     // Modal Close buttons
     if (target.closest('#reward-modal-cool-btn, #parent-modal-close, #link-modal-close-btn, [data-modal-close]')) {
-      Sound.pop();
+      Sound.menuClose();
+      return;
+    }
+
+    // Toggles and switches (settings checkboxes, role="switch")
+    const toggleLabel = target.closest('label, .toggle-label');
+    if (target.closest('input[type="checkbox"], [role="switch"]') ||
+        (toggleLabel && typeof toggleLabel.querySelector === 'function' && toggleLabel.querySelector('input[type="checkbox"]'))) {
+      Sound.toggle();
+      return;
+    }
+
+    // Radio buttons and dropdowns
+    if (target.closest('input[type="radio"], select')) {
+      Sound.uiClick();
       return;
     }
 

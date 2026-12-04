@@ -68,10 +68,21 @@ assert(indexHtml.includes('family=Atkinson+Hyperlegible'), 'index.html loads Atk
 
 console.log('\n--- 4. Recorded sound samples exist and fall back safely ---');
 for (const file of Object.values(SAMPLE_SFX_FILES)) {
-  const p = `public/assets/audio/kenney/${file}`;
+  const p = `public/assets/audio/${file}`;
   assert(fs.existsSync(p) && fs.statSync(p).size > 500, `${p} exists`);
 }
 assert(fs.existsSync('public/assets/audio/kenney/LICENSE.md'), 'Kenney license notice is shipped with the sounds');
+assert(fs.existsSync('public/assets/audio/kenney-ui/LICENSE.md'), 'Kenney UI sounds credits are shipped with the clips');
+const uiFiles = Object.values(SAMPLE_SFX_FILES).filter((f) => f.startsWith('kenney-ui/'));
+assert(uiFiles.length >= 10, 'Interface Sounds and UI Audio clips are registered');
+const uiCredits = fs.readFileSync('public/assets/audio/kenney-ui/LICENSE.md', 'utf8');
+for (const f of uiFiles) assert(uiCredits.includes(f.replace('kenney-ui/', '')), `${f} is listed in the credits`);
+assert(uiCredits.includes('Interface Sounds') && uiCredits.includes('UI Audio') && uiCredits.includes('CC0'), 'Credits name both CC0 packs');
+let uiThrew = false;
+try {
+  for (const m of ['bloop', 'click', 'tap', 'toggle', 'uiClick', 'menuOpen', 'menuClose', 'back', 'confirm', 'pluck', 'deny', 'lightSwitch']) Sound[m]();
+} catch (e) { uiThrew = e; }
+assert(!uiThrew, `Interface sounds never throw when no audio/fetch is available${uiThrew ? ': ' + uiThrew : ''}`);
 let threw = false;
 try { Sound.correctAnswer(); Sound.wrongAnswer(); Sound.answerSelect(); } catch (e) { threw = e; }
 assert(!threw, 'Answer sounds never throw when no audio/fetch is available');
