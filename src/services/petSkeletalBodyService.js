@@ -7,7 +7,6 @@
 import { Sound } from '../audio/sfx.js';
 import { getPetFaceProfile } from './petSkeletalFaceService.js';
 import { getGearItem, COLOR_DYES } from '../data/petGearStudioData.js';
-import { resolvePublicAssetUrl } from '../utils/assetUrl.js';
 
 export const RUNWAY_POSES = {
   IDLE: 'idle',
@@ -499,7 +498,8 @@ export class PetSkeletalBodyCanvas {
 
     const rawPetKey = String(this.petId || 'rex').toLowerCase();
     const safePetKey = (rawPetKey === '1' || /^\d+$/.test(rawPetKey)) ? (this.profile?.id || 'rex') : rawPetKey;
-    const petImgSrc = resolvePublicAssetUrl(`assets/pets/${safePetKey}.webp`);
+    // The same address as every other pet picture, so the browser fetches and caches it once.
+    const petImgSrc = `assets/pets/${safePetKey}.webp`;
     if (!this.petImg || this.petImgSrc !== petImgSrc) {
       this.petImgSrc = petImgSrc;
       this.petImg = new Image();

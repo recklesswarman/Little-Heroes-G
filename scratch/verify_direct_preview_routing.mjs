@@ -265,7 +265,7 @@ console.log('\n--- 4. Testing View Switch Dispatch Cases in src/main.js ---');
 
 // Extract switch cases from main.js
 testAssert(
-  mainJsContent.includes("case 'dance_party':") && mainJsContent.includes('renderDancePartyView()'),
+  mainJsContent.includes("case 'dance_party':") && mainJsContent.includes("lazyView('dance_party', 'renderDancePartyView'"),
   'switch case "dance_party" dispatches to renderDancePartyView()'
 );
 testAssert(
@@ -273,7 +273,7 @@ testAssert(
   'switch cases include "teamwork-preview" and "teamwork_preview" aliases'
 );
 testAssert(
-  mainJsContent.includes("case 'battle':") && mainJsContent.includes('renderBattleView()'),
+  mainJsContent.includes("case 'battle':") && mainJsContent.includes("lazyView('battle', 'renderBattleView'"),
   'switch case "battle" dispatches to renderBattleView()'
 );
 testAssert(
@@ -281,7 +281,7 @@ testAssert(
   'switch cases include "boost" and "/boost" aliases'
 );
 testAssert(
-  mainJsContent.includes("case 'adventures_map':") && mainJsContent.includes('renderWorldAdventureMapView()'),
+  mainJsContent.includes("case 'adventures_map':") && mainJsContent.includes("lazyView('world_map', 'renderWorldAdventureMapView'"),
   'switch case "adventures_map" dispatches to renderWorldAdventureMapView()'
 );
 testAssert(

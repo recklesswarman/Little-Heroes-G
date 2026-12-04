@@ -34,26 +34,9 @@ import { renderGiftCrateWidget, renderGiftCrateModal, attachGiftCrateListeners }
 
 // Views
 import { renderDashboardView, attachDashboardListeners } from './views/DashboardView.js';
-import { renderQuestMapView, attachQuestMapListeners } from './views/QuestMapView.js';
-import { renderWorldAdventureMapView, attachWorldAdventureMapListeners } from './views/WorldAdventureMapView.js';
-import { renderPetSanctuaryView, attachPetSanctuaryListeners, abandonPetSanctuaryExpeditionIfRunning } from './views/PetSanctuaryView.js';
-import { renderPetPenView, attachPetPenListeners } from './views/PetPenView.js';
-import { renderPetRosterView, attachPetRosterListeners } from './views/PetRosterView.js';
-import { renderPetDetailView, attachPetDetailListeners } from './views/PetDetailView.js';
-import { renderPetBathView, attachPetBathListeners } from './views/PetBathView.js';
-import { renderShopView, attachShopListeners } from './views/ShopView.js';
-import { renderBattleView, attachBattleListeners, abandonBattleIfRunning } from './views/BattleView.js';
-import { renderDancePartyView, attachDancePartyListeners, abandonDancePartyIfRunning } from './views/DancePartyView.js';
-import { renderProfileView, attachProfileListeners } from './views/ProfileView.js';
-import { renderParentPortalView, attachParentPortalListeners } from './views/ParentPortalView.js';
-import { renderPetLockerView, attachPetLockerListeners } from './views/PetLockerView.js';
-import { renderHeroHQView, attachHeroHQListeners } from './views/HeroHQView.js';
-import { renderDinoWorkoutView, attachDinoWorkoutListeners, abandonDinoWorkoutIfRunning } from './views/DinoWorkoutView.js';
-import { renderBedtimeStoryView, setupBedtimeStoryListeners } from './views/BedtimeStoryView.js';
-import { renderStoryLibraryView, attachStoryLibraryListeners } from './views/StoryLibraryView.js';
-import { renderLetterSoundsView, attachLetterSoundsListeners } from './views/LetterSoundsView.js';
-import { renderMathLabView, attachMathLabListeners } from './views/MathLabView.js';
-import { renderFridgeDisplayView, attachFridgeDisplayListeners, stopFridgeDisplay, FRIDGE_VIEW_NAMES } from './views/FridgeDisplayView.js';
+// Every other screen loads on first use (see views/viewRegistry.js).
+import { loadedView, loadView, viewLoadFailed, renderViewLoading } from './views/viewRegistry.js';
+import { FRIDGE_VIEW_NAMES } from './views/fridgeViewNames.js';
 import { isFridgeMode } from './services/fridgeModeService.js';
 import { startFamilyCalendarSync } from './services/familyCalendarService.js';
 import { registerServiceWorker } from './pwa/registerServiceWorker.js';
@@ -112,6 +95,48 @@ function restoreFocusedFieldState(saved) {
   el.focus();
 }
 
+// Fetches a screen's script, then renders again (whatever screen is current by then). A failed
+// fetch renders the retry card from renderViewLoading().
+const viewsAwaitingRender = new Set();
+function requestView(key) {
+  if (viewLoadFailed(key) || viewsAwaitingRender.has(key)) return;
+  viewsAwaitingRender.add(key);
+  loadView(key)
+    .then(
+      () => {
+        try { sessionStorage.removeItem('lh_preload_reload'); } catch {}
+      },
+      (err) => console.warn(`Couldn't load the ${key} screen:`, err)
+    )
+    .finally(() => {
+      viewsAwaitingRender.delete(key);
+      renderApp();
+    });
+}
+
+if (app) {
+  app.addEventListener('click', (e) => {
+    const retry = e.target?.closest?.('[data-view-retry]');
+    if (!retry) return;
+    const key = retry.getAttribute('data-view-retry');
+    loadView(key).catch(() => {}); // clears the failure, so the render below waits for it
+    renderApp();
+  });
+}
+
+// After a new release, a tab still running the old build can ask for a screen file that no
+// longer exists. Vite reports that here; reload once to pick up the new build.
+window.addEventListener('vite:preloadError', (event) => {
+  try {
+    if (sessionStorage.getItem('lh_preload_reload') === '1') return;
+    sessionStorage.setItem('lh_preload_reload', '1');
+  } catch {
+    return;
+  }
+  event.preventDefault();
+  window.location.reload();
+});
+
 function renderApp() {
   try {
     _renderAppInternal();
@@ -158,13 +183,17 @@ function _renderAppInternal() {
   // needs no sign-in on the Pi (it reads /api/fridge/snapshot), so it comes before the
   // auth wall, and it is not rebuilt on every store change.
   if (FRIDGE_VIEW_NAMES.includes(activeView)) {
-    if (!document.getElementById('fridge-display-root')) {
-      app.innerHTML = renderFridgeDisplayView();
-      attachFridgeDisplayListeners();
+    const fridge = loadedView('fridge');
+    if (!fridge) {
+      app.innerHTML = renderViewLoading('fridge');
+      requestView('fridge');
+    } else if (!document.getElementById('fridge-display-root')) {
+      app.innerHTML = fridge.renderFridgeDisplayView();
+      fridge.attachFridgeDisplayListeners();
     }
     return;
   }
-  stopFridgeDisplay();
+  loadedView('fridge')?.stopFridgeDisplay();
 
   // The AR Toothbrush Battle keeps its countdown timer, rhythm music and
   // camera/mic sensors running in module-level state that isn't tied to the
@@ -176,7 +205,7 @@ function _renderAppInternal() {
   const wasOnBattleView = BATTLE_VIEW_NAMES.includes(lastActiveViewForBattleCleanup);
   const isLeavingBattleView = wasOnBattleView && !BATTLE_VIEW_NAMES.includes(activeView);
   if (isLeavingBattleView) {
-    abandonBattleIfRunning();
+    loadedView('battle')?.abandonBattleIfRunning();
   }
   lastActiveViewForBattleCleanup = activeView;
 
@@ -189,20 +218,20 @@ function _renderAppInternal() {
   const wasOnDancePartyView = DANCE_PARTY_VIEW_NAMES.includes(lastActiveViewForDancePartyCleanup);
   const isLeavingDancePartyView = wasOnDancePartyView && !DANCE_PARTY_VIEW_NAMES.includes(activeView);
   if (isLeavingDancePartyView) {
-    abandonDancePartyIfRunning();
+    loadedView('dance_party')?.abandonDancePartyIfRunning();
   }
   lastActiveViewForDancePartyCleanup = activeView;
 
   const isLeavingDinoWorkoutView = lastActiveViewForDinoWorkoutCleanup === 'dino_workout' && activeView !== 'dino_workout';
   if (isLeavingDinoWorkoutView) {
-    abandonDinoWorkoutIfRunning();
+    loadedView('dino_workout')?.abandonDinoWorkoutIfRunning();
   }
   lastActiveViewForDinoWorkoutCleanup = activeView;
 
   const wasOnPetSanctuaryView = PET_SANCTUARY_VIEW_NAMES.includes(lastActiveViewForPetSanctuaryCleanup);
   const isLeavingPetSanctuaryView = wasOnPetSanctuaryView && !PET_SANCTUARY_VIEW_NAMES.includes(activeView);
   if (isLeavingPetSanctuaryView) {
-    abandonPetSanctuaryExpeditionIfRunning();
+    loadedView('pet_sanctuary')?.abandonPetSanctuaryExpeditionIfRunning();
   }
   lastActiveViewForPetSanctuaryCleanup = activeView;
 
@@ -295,6 +324,13 @@ function _renderAppInternal() {
 
   let mainContent = '';
   let attachViewListeners = () => {};
+  // A screen that isn't loaded yet shows a loading card and renders again when it arrives.
+  const lazyView = (key, renderName, attachName) => {
+    const mod = loadedView(key);
+    if (mod) return { mainContent: mod[renderName](), attachViewListeners: mod[attachName] };
+    requestView(key);
+    return { mainContent: renderViewLoading(key), attachViewListeners: () => {} };
+  };
 
   switch (activeView) {
     case 'dashboard':
@@ -307,69 +343,56 @@ function _renderAppInternal() {
     case 'adventure_map':
     case 'learn':
     case '/learn':
-      mainContent = renderWorldAdventureMapView();
-      attachViewListeners = attachWorldAdventureMapListeners;
+      ({ mainContent, attachViewListeners } = lazyView('world_map', 'renderWorldAdventureMapView', 'attachWorldAdventureMapListeners'));
       break;
     case 'pet_sanctuary':
     case 'pet-sanctuary':
     case 'pet_pen':
     case 'pet-pen':
-      mainContent = renderPetSanctuaryView();
-      attachViewListeners = attachPetSanctuaryListeners;
+      ({ mainContent, attachViewListeners } = lazyView('pet_sanctuary', 'renderPetSanctuaryView', 'attachPetSanctuaryListeners'));
       break;
     case 'dino_workout':
-      mainContent = renderDinoWorkoutView();
-      attachViewListeners = attachDinoWorkoutListeners;
+      ({ mainContent, attachViewListeners } = lazyView('dino_workout', 'renderDinoWorkoutView', 'attachDinoWorkoutListeners'));
       break;
     case 'pet_roster':
-      mainContent = renderPetRosterView();
-      attachViewListeners = attachPetRosterListeners;
+      ({ mainContent, attachViewListeners } = lazyView('pet_roster', 'renderPetRosterView', 'attachPetRosterListeners'));
       break;
     case 'pet_detail':
-      mainContent = renderPetDetailView();
-      attachViewListeners = attachPetDetailListeners;
+      ({ mainContent, attachViewListeners } = lazyView('pet_detail', 'renderPetDetailView', 'attachPetDetailListeners'));
       break;
     case 'pet_bath':
-      mainContent = renderPetBathView();
-      attachViewListeners = attachPetBathListeners;
+      ({ mainContent, attachViewListeners } = lazyView('pet_bath', 'renderPetBathView', 'attachPetBathListeners'));
       break;
     case 'pet_locker':
-      mainContent = renderPetLockerView();
-      attachViewListeners = attachPetLockerListeners;
+      ({ mainContent, attachViewListeners } = lazyView('pet_locker', 'renderPetLockerView', 'attachPetLockerListeners'));
       break;
     case 'shop':
-      mainContent = renderShopView();
-      attachViewListeners = attachShopListeners;
+      ({ mainContent, attachViewListeners } = lazyView('shop', 'renderShopView', 'attachShopListeners'));
       break;
     case 'battle':
     case 'ar_battle':
     case 'dental_battle':
     case 'boost':
     case '/boost':
-      mainContent = renderBattleView();
-      attachViewListeners = attachBattleListeners;
+      ({ mainContent, attachViewListeners } = lazyView('battle', 'renderBattleView', 'attachBattleListeners'));
       break;
     case 'evolution':
-      mainContent = renderPetSanctuaryView();
-      attachViewListeners = attachPetSanctuaryListeners;
+      ({ mainContent, attachViewListeners } = lazyView('pet_sanctuary', 'renderPetSanctuaryView', 'attachPetSanctuaryListeners'));
       break;
     case 'dance_party':
     case 'teamwork_preview':
     case 'teamwork-preview':
     case '/teamwork-preview':
     case '/teamwork_preview':
-      mainContent = renderDancePartyView();
-      attachViewListeners = attachDancePartyListeners;
+      ({ mainContent, attachViewListeners } = lazyView('dance_party', 'renderDancePartyView', 'attachDancePartyListeners'));
       break;
     case 'profile':
-      mainContent = renderProfileView();
-      attachViewListeners = attachProfileListeners;
+      ({ mainContent, attachViewListeners } = lazyView('profile', 'renderProfileView', 'attachProfileListeners'));
       break;
     case 'hero_hq':
     case 'hero_forge':
     case 'hero-forge':
-      mainContent = renderHeroHQView();
-      attachViewListeners = attachHeroHQListeners;
+      ({ mainContent, attachViewListeners } = lazyView('hero_hq', 'renderHeroHQView', 'attachHeroHQListeners'));
       break;
     case 'parent_portal':
       if (!store.isParentUnlocked()) {
@@ -377,8 +400,7 @@ function _renderAppInternal() {
         mainContent = renderDashboardView();
         attachViewListeners = attachDashboardListeners;
       } else {
-        mainContent = renderParentPortalView();
-        attachViewListeners = attachParentPortalListeners;
+        ({ mainContent, attachViewListeners } = lazyView('parent_portal', 'renderParentPortalView', 'attachParentPortalListeners'));
       }
       break;
     case 'bedtime_sanctuary':
@@ -386,22 +408,18 @@ function _renderAppInternal() {
     case 'bedtime_story':
     case 'bedtime-story':
     case 'storybook':
-      mainContent = renderBedtimeStoryView();
-      attachViewListeners = setupBedtimeStoryListeners;
+      ({ mainContent, attachViewListeners } = lazyView('bedtime_story', 'renderBedtimeStoryView', 'setupBedtimeStoryListeners'));
       break;
     case 'letters':
     case 'letter_sounds':
-      mainContent = renderLetterSoundsView();
-      attachViewListeners = attachLetterSoundsListeners;
+      ({ mainContent, attachViewListeners } = lazyView('letter_sounds', 'renderLetterSoundsView', 'attachLetterSoundsListeners'));
       break;
     case 'math_lab':
-      mainContent = renderMathLabView();
-      attachViewListeners = attachMathLabListeners;
+      ({ mainContent, attachViewListeners } = lazyView('math_lab', 'renderMathLabView', 'attachMathLabListeners'));
       break;
     case 'story_library':
     case 'picture_books':
-      mainContent = renderStoryLibraryView();
-      attachViewListeners = attachStoryLibraryListeners;
+      ({ mainContent, attachViewListeners } = lazyView('story_library', 'renderStoryLibraryView', 'attachStoryLibraryListeners'));
       break;
     default:
       mainContent = renderDashboardView();
