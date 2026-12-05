@@ -52,12 +52,13 @@ export function parsePoseVerdict(text) {
 
 // The pet colours a kid can have (characterSheet.js PET_SKINS) and the colour words a vision model may answer.
 // Neighbouring colours count as the same: a golden-yellow pet often renders amber, a teal one green, and that is not drift.
-const SKIN_FAMILY = { 'soft emerald green': 'green', 'warm amber orange': 'orange', 'gentle teal': 'teal', 'sunny golden yellow': 'yellow' };
+const SKIN_FAMILY = { 'soft emerald green': 'green', 'warm amber orange': 'orange', 'gentle teal': 'teal', 'sunny golden yellow': 'yellow', 'warm honey brown': 'brown' };
 const COMPATIBLE = {
   yellow: ['yellow', 'orange', 'brown'],
   orange: ['orange', 'yellow', 'brown', 'red'],
   green: ['green', 'teal'],
-  teal: ['teal', 'green', 'blue']
+  teal: ['teal', 'green', 'blue'],
+  brown: ['brown', 'orange', 'yellow', 'red']
 };
 
 /** 'yellow' for 'sunny golden yellow', ... ('' for anything that is not one of the kid's pet colours). */
