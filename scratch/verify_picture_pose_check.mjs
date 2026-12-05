@@ -3,7 +3,7 @@
 import './setup_mock_env.js';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { sheetRejected, petColourMismatch, petColourLock, redrawLine, skinFamily, PET_COLOURS, parsePoseVerdict, shouldRedrawForPose, POSE_RETRY_LINE, POSE_CHECK_PROMPT, checkPictureWithGemini, splitPictureDataUri, MAX_CHECK_IMAGE_CHARS } from '../shared/storyEngine/picturePose.js';
+import { sheetRejected, sheetMissingPet, petColourMismatch, petColourLock, redrawLine, skinFamily, PET_COLOURS, parsePoseVerdict, shouldRedrawForPose, POSE_RETRY_LINE, POSE_CHECK_PROMPT, checkPictureWithGemini, splitPictureDataUri, MAX_CHECK_IMAGE_CHARS } from '../shared/storyEngine/picturePose.js';
 import { checkPicturePose, poseCheckEnabled } from '../src/services/picturePoseCheck.js';
 import { BedtimeIllustrationService } from '../src/services/bedtimeIllustrationService.js';
 import { handlePictureCheckRequest } from '../server/geminiService.js';
@@ -15,8 +15,21 @@ async function test(name, fn) {
 const img = (tag) => `data:image/jpeg;base64,${Buffer.from(`${tag}-`.repeat(400)).toString('base64')}`;
 const reply = (verdict) => ({ ok: true, headers: { get: () => 'application/json' }, json: async () => ({ verdict }) });
 
+await test('a sheet without its animal is rejected (the unicorn sheet that showed two children); story pictures are not', () => {
+  const clean = { characters: 2, standingFacingViewer: true, hasLettering: false, hasPinkOrPurple: false, petColour: 'yellow', hasAnimal: true };
+  assert.ok(POSE_CHECK_PROMPT.includes('"hasAnimal": <true or false>') && POSE_CHECK_PROMPT.includes('costume, hat or toy'));
+  assert.equal(parsePoseVerdict(JSON.stringify({ ...clean, hasAnimal: false })).hasAnimal, false);
+  assert.equal(parsePoseVerdict(JSON.stringify({ ...clean, hasAnimal: 'no' })).hasAnimal, null, 'only a real boolean');
+  assert.equal(sheetMissingPet(clean), false);
+  assert.equal(sheetMissingPet({ ...clean, hasAnimal: false }), true);
+  assert.equal(sheetMissingPet({ ...clean, characters: 1 }), true);
+  assert.equal(sheetMissingPet({ ...clean, characters: null, hasAnimal: null }), false, 'an answer that says nothing keeps the sheet');
+  assert.equal(sheetRejected({ ...clean, hasAnimal: false }, { petSkin: 'sunny golden yellow' }), true);
+  assert.equal(shouldRedrawForPose({ ...clean, standingFacingViewer: false, hasAnimal: false, characters: 1 }, { petSkin: 'sunny golden yellow' }), false, 'a story picture may show the child alone');
+});
+
 await test('the verdict is read from plain, fenced and noisy replies; junk gives null', () => {
-  assert.deepEqual(parsePoseVerdict('{"characters":2,"standingFacingViewer":true,"hasLettering":false}'), { characters: 2, standingFacingViewer: true, hasLettering: false, hasPinkOrPurple: false, petColour: null });
+  assert.deepEqual(parsePoseVerdict('{"characters":2,"standingFacingViewer":true,"hasLettering":false}'), { characters: 2, standingFacingViewer: true, hasLettering: false, hasPinkOrPurple: false, petColour: null, hasAnimal: null });
   assert.equal(parsePoseVerdict('```json\n{"characters":1,"standingFacingViewer":false,"hasLettering":true}\n```').hasLettering, true);
   assert.equal(parsePoseVerdict('Sure! {"characters":2,"standingFacingViewer":false,"hasLettering":false} Hope that helps').standingFacingViewer, false);
   assert.equal(parsePoseVerdict('{"characters":9,"standingFacingViewer":true}').characters, 2, 'count is clamped');

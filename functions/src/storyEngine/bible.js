@@ -6,6 +6,7 @@
 import { cleanField } from './safety.js';
 import { slug } from './json.js';
 import { pickUnusedCombo, PROBLEM_TYPES, TWIST_TYPES, cleanProblemType, cleanTwistType } from './ledger.js';
+import { reservedFriendNames, friendNameIdeas } from './friendNames.js';
 
 export const TONES = ['calm', 'cozy', 'silly', 'adventurous'];
 
@@ -85,8 +86,30 @@ function cleanTraits(traits) {
  * Coerce untrusted bible-shaped input into a safe, complete bible.
  * The hero is always characters[0] with the exact requested name.
  */
+/**
+ * A new character the planner gave a reserved name (an app companion, or an overused name such as "Barnaby") gets a fresh
+ * one everywhere in the plan, so the chapters, written from the plan, use it too. Deterministic: the same plan always gets
+ * the same names, and a renamed plan passes through unchanged when the client sends it back.
+ */
+function renameReservedFriends(src, request) {
+  const chars = Array.isArray(src.characters) ? src.characters : [];
+  const reserved = new Set(reservedFriendNames(request).map((n) => n.toLowerCase()));
+  const used = chars.map((c) => String(c?.name || '').trim()).filter(Boolean);
+  const renames = [];
+  for (const c of chars) {
+    const name = String(c?.name || '').trim();
+    if (!name || !reserved.has(name.toLowerCase())) continue;
+    const fresh = friendNameIdeas(`${name}|${src.title || ''}`, { n: 1, taken: [...used, request.heroName, request.petName, ...renames.map((r) => r[1])] })[0];
+    if (fresh) renames.push([name, fresh]);
+  }
+  if (!renames.length) return src;
+  let text = JSON.stringify(src);
+  for (const [from, to] of renames) text = text.replace(new RegExp(`\\b${from.replace(/[^A-Za-z]/g, '')}\\b`, 'g'), to);
+  try { return JSON.parse(text); } catch { return src; }
+}
+
 export function normalizeBible(raw, request) {
-  const src = raw && typeof raw === 'object' ? raw : {};
+  const src = renameReservedFriends(raw && typeof raw === 'object' ? raw : {}, request);
   const heroName = request.heroName;
   const srcChars = Array.isArray(src.characters) ? src.characters : [];
 
@@ -230,7 +253,7 @@ export function fallbackBible(request, { seed = randomSeed() } = {}) {
   return normalizeBible(raw, request);
 }
 
-export function buildBiblePrompt(request, { recentTitles = [], recentArchetypes = [], research = [], avoid = [], recentTypes = {} } = {}) {
+export function buildBiblePrompt(request, { recentTitles = [], recentArchetypes = [], research = [], avoid = [], recentTypes = {}, nameIdeas = [] } = {}) {
   const suggestions = [];
   if (request.petName) suggestions.push(`Companion pet: ${request.petName}${request.petSpecies ? `, a ${request.petSpecies}. Always describe ${request.petName} as a ${request.petSpecies}, never as a different kind of animal` : ''}`);
   if (request.realm) suggestions.push(`Setting idea: ${request.realm.name} (${request.realm.subtitle || ''})`);
@@ -259,6 +282,7 @@ RECENT THEMES FOR THIS CHILD (choose a different problemType and a different twi
 THEME LABELS: label the story with exactly one problemType from ${JSON.stringify(PROBLEM_TYPES)} and exactly one twistType from ${JSON.stringify(TWIST_TYPES)}. Use the values exactly as written.
 
 STORY SPINE (what makes it a story, not a mood): ${request.heroName} WANTS something concrete and visible (an object to return, a friend to reach, a light to relight). Something gentle STANDS IN THE WAY (a small worry such as a dim light, a lost thing, a shy friend; never danger, never frightening). A small detail is PLANTED in chapter 1 and PAYS OFF in chapter 3 or 4. ${request.heroName}'s own kind action solves it. Each chapter's events cause the next chapter's; say where everyone is at the end of each chapter. Chapter 4 pays off the plant and then winds down to sleep.
+NAMES: give every new friend a fresh, easy-to-say name${nameIdeas.length ? ` such as ${nameIdeas.join(', ')} (or another uncommon name)` : ''}. Never name a new character ${reservedFriendNames(request).join(', ')}.
 PLACES: choose 2-3 places that fit THIS plot, each described by what you can SEE there in plain words (no made-up proper names such as "Ring of Sleeping Comets"; write "a huge glowing ring of tiny sleeping comets"). Stay inside the world of the setting idea: use only things that belong in it. Chapters may share a place.
 PICTURES: for each chapter write two scenes to draw: the visible action (who does what, where) and 1-3 props.
 

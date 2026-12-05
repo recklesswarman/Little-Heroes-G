@@ -29,9 +29,9 @@ const saved = () => JSON.parse(localStorage.getItem(KEY));
 await test('a check result says what is off', () => {
   assert.equal(summarizeSheetCheck(null, SKIN), null);
   const good = summarizeSheetCheck({ petColour: RIGHT, hasLettering: false, hasPinkOrPurple: false }, SKIN, 5);
-  assert.deepEqual(good, { at: 5, ok: true, wrongColour: '', lettering: false, pinkPurple: false });
+  assert.deepEqual(good, { at: 5, ok: true, wrongColour: '', lettering: false, pinkPurple: false, missingPet: false });
   const bad = summarizeSheetCheck({ petColour: WRONG, hasLettering: true, hasPinkOrPurple: true }, SKIN, 6);
-  assert.deepEqual(bad, { at: 6, ok: false, wrongColour: WRONG, lettering: true, pinkPurple: true });
+  assert.deepEqual(bad, { at: 6, ok: false, wrongColour: WRONG, lettering: true, pinkPurple: true, missingPet: false });
   assert.equal(summarizeSheetCheck({ petColour: 'other' }, SKIN).ok, true, "'other' is never a wrong colour");
 });
 
@@ -39,7 +39,7 @@ await test('a newly drawn sheet keeps the check of the sheet that was kept', asy
   localStorage.clear();
   const fetchImpl = async () => ({ ok: true, headers: { get: () => 'application/json' }, json: async () => ({ dataUri: fakeImage('new') }) });
   await ensureCharacterSheet(look, { fetchImpl, shrink: async (u) => u, crop: async () => '', inspect: async () => ({ petColour: RIGHT, hasLettering: false }), now: () => 77 });
-  assert.deepEqual(saved().check, { at: 77, ok: true, wrongColour: '', lettering: false, pinkPurple: false });
+  assert.deepEqual(saved().check, { at: 77, ok: true, wrongColour: '', lettering: false, pinkPurple: false, missingPet: false });
   // three wrong sheets: the first is kept, with its (failing) check, so the redraw offer appears
   localStorage.clear();
   await ensureCharacterSheet(look, { fetchImpl, shrink: async (u) => u, crop: async () => '', inspect: async () => ({ petColour: WRONG }), now: () => 78 });
@@ -102,6 +102,9 @@ await test('the advice names what is off; dismissing hides it from Story Time on
   const advice = sheetRefreshAdvice(look, { petName: 'Rex' });
   assert.deepEqual(advice.reasons, [`Rex came out ${WRONG} instead of ${RIGHT}`, 'it has painted words in it', 'it has a lot of pink or purple']);
   assert.equal(advice.dismissed, false);
+  saveOld({ check: summarizeSheetCheck({ characters: 2, hasAnimal: false, petColour: 'none' }, SKIN, 2) });
+  assert.deepEqual(sheetRefreshAdvice(look, { petName: 'Luna' }).reasons, ['Luna is missing from it'], 'a sheet with no animal in it');
+  saveOld({ check: { at: 1, ok: false, wrongColour: WRONG, lettering: true, pinkPurple: true } });
   dismissSheetAdvice(look);
   assert.equal(sheetRefreshAdvice(look).dismissed, true);
   assert.equal(sheetRefreshAdvice({ ...look, petId: '2' }), null, 'a different look has its own sheet');

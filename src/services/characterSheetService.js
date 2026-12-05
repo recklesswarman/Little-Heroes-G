@@ -20,10 +20,10 @@ import {
 } from '../../shared/storyEngine/characterSheet.js';
 import { bedtimeIllustrationService, prepareReferenceImage, cropReferenceImage, isReferenceCandidate, IMAGE_MODEL } from './bedtimeIllustrationService.js';
 import { checkPicturePose, sheetRejected, poseCheckEnabled, petColourMismatch } from './picturePoseCheck.js';
-import { skinFamily } from '../../shared/storyEngine/picturePose.js';
+import { skinFamily, sheetMissingPet } from '../../shared/storyEngine/picturePose.js';
 
 const KEY_PREFIX = 'lh_story_sheet_';
-// A new sheet whose pet came out clearly the wrong colour, or that has painted text or pink/purple, is drawn again (new seed), at most this many times in all.
+// A new sheet whose pet is missing or came out clearly the wrong colour, or that has painted text or pink/purple, is drawn again (new seed), at most this many times in all.
 const MAX_SHEET_DRAWS = 3;
 const inFlight = new Map();
 // Background checks tried this session (signature), so a check that could not run is not retried on every render.
@@ -191,7 +191,7 @@ export async function waitForCharacterSheet(look, ms = 20000) {
 }
 
 /**
- * What the vision check found in a sheet, saved with it: { at, ok, wrongColour, lettering, pinkPurple }.
+ * What the vision check found in a sheet, saved with it: { at, ok, wrongColour, lettering, pinkPurple, missingPet }.
  * `wrongColour` is the colour the pet came out when that is clearly not the kid's pet colour, else ''.
  */
 export function summarizeSheetCheck(verdict, petSkin, at = Date.now()) {
@@ -201,7 +201,8 @@ export function summarizeSheetCheck(verdict, petSkin, at = Date.now()) {
     ok: !sheetRejected(verdict, { petSkin }),
     wrongColour: petColourMismatch(verdict, petSkin) || '',
     lettering: verdict.hasLettering === true,
-    pinkPurple: verdict.hasPinkOrPurple === true
+    pinkPurple: verdict.hasPinkOrPurple === true,
+    missingPet: sheetMissingPet(verdict)
   };
 }
 
@@ -259,6 +260,7 @@ export function sheetRefreshAdvice(look, { petName = 'The companion' } = {}) {
   if (!check || check.ok) return null;
   const l = sheetLook(look);
   const reasons = [];
+  if (check.missingPet) reasons.push(`${petName} is missing from it`);
   if (check.wrongColour) {
     const should = skinFamily(petSkinFor(l.heroId, l.petId));
     reasons.push(`${petName} came out ${check.wrongColour}${should ? ` instead of ${should}` : ''}`);

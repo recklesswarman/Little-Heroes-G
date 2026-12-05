@@ -16,6 +16,7 @@ import {
 } from './ledger.js';
 import { pickHair, pickSkin } from './characterSheet.js';
 import { CLEAN_SEED_POOL, pickSeeds, hashString, SEEDS_PER_STORY } from './seeds.js';
+import { friendNameIdeas } from './friendNames.js';
 import { compressLook } from './scenes.js';
 import { PET_PRONOUN_CHOICES, normalizeStoryControls, cleanReason } from './controls.js';
 
@@ -135,6 +136,10 @@ export async function planBible({ generate, request, recentTitles = [], recentAr
     return { bible, planned: false, researchUsed: [], ledgerCheck: { attempts: 0, planned: false, typed: typedOf(bible), ...checkAgainstLedger(bible, ledger) } };
   }
 
+  // Fresh name ideas for this story's new friends (different for each story the child has).
+  const nameIdeas = friendNameIdeas(`${key}|${(ledger[0] && JSON.stringify(ledger[0])) || ''}`, {
+    taken: [request.heroName, request.petName, ...(request.recurringCharacters || []).map((c) => c?.name)]
+  });
   let avoid = buildAvoidList(ledger);
   let recentTypes = buildRecentTypes(ledger);
   let best = null;
@@ -145,7 +150,7 @@ export async function planBible({ generate, request, recentTitles = [], recentAr
     let bible = null;
     try {
       const text = await generate(
-        buildBiblePrompt(request, { recentTitles, recentArchetypes, research, avoid, recentTypes }),
+        buildBiblePrompt(request, { recentTitles, recentArchetypes, research, avoid, recentTypes, nameIdeas }),
         { json: true, temperature: 0.9, maxOutputTokens: 5000 }
       );
       const raw = parseJsonLoose(text);
