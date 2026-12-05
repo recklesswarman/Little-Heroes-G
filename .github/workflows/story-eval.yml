@@ -1,0 +1,68 @@
+name: Story evaluation
+
+# Started by hand only (Actions > Story evaluation > Run workflow). Writes the 24 fixed stories of
+# scripts/story-eval/cases.js against the live app (story route, image Worker, picture check), scores them, and
+# has Gemini grade each finished story when the GEMINI_API_KEY secret is set. Uses the live app's Gemini quota
+# (about 96 chapter calls) and Workers AI pictures: by default only 6 of the stories get pictures and a run never
+# asks for more than 70, because the free plan's daily allowance (about 100 pictures) is shared with the family.
+#
+# The report (report.md, also shown on the run's summary page), the full results and a picture gallery are
+# saved as the run's "story-eval" artifact. It is compared with docs/story-eval/baseline-summary.json: a
+# watched measure that got worse fails the run so the drop is visible.
+on:
+  workflow_dispatch:
+    inputs:
+      stories:
+        description: 'How many of the 24 stories (an even spread of the grid)'
+        default: '24'
+        required: true
+      picture_stories:
+        description: 'How many of those stories also get pictures (0 = none; 6 uses about half a day of the free picture allowance)'
+        default: '6'
+        required: true
+      base:
+        description: 'App to test'
+        default: 'https://littleheroes-g1--little-heroes-quest-8842.us-east4.hosted.app'
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: story-eval
+  cancel-in-progress: false
+
+jobs:
+  evaluate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: 'npm'
+      - run: npm ci
+      - name: Install Chromium (shrinks and crops pictures like the app)
+        run: npx playwright install --with-deps chromium
+      - name: Run the evaluation
+        env:
+          # Only this step sees the key; it is used for the grading calls only.
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          STORIES: ${{ inputs.stories }}
+          PICTURE_STORIES: ${{ inputs.picture_stories }}
+          BASE: ${{ inputs.base }}
+        run: |
+          node scripts/story-eval/run.mjs --stories "$STORIES" --picture-stories "$PICTURE_STORIES" --max-pictures 70 \
+            --base "$BASE" --out story-eval-out --baseline docs/story-eval/baseline-summary.json
+      - name: Show the report
+        if: always()
+        run: |
+          if [ -f story-eval-out/report.md ]; then cat story-eval-out/report.md >> "$GITHUB_STEP_SUMMARY"; fi
+      - name: Save the report and pictures
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: story-eval
+          path: story-eval-out
+          retention-days: 30
