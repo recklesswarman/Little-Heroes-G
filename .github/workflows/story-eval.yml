@@ -1,0 +1,69 @@
+name: Story evaluation
+
+# Started by hand only (Actions > Story evaluation > Run workflow). Writes the 24 fixed stories of
+# scripts/story-eval/cases.js against the live app (story route, image Worker, picture check), scores them, and
+# has Gemini grade each finished story when the GEMINI_API_KEY secret is set. Uses the live app's Gemini and
+# Workers AI quota (about 24 x 4 chapters and roughly 200 pictures with pictures on).
+#
+# The report (report.md, also shown on the run's summary page), the full results and a picture gallery are
+# saved as the run's "story-eval" artifact. It is compared with docs/story-eval/baseline-summary.json: a
+# watched measure that got worse fails the run so the drop is visible.
+on:
+  workflow_dispatch:
+    inputs:
+      stories:
+        description: 'How many of the 24 stories (an even spread of the grid)'
+        default: '24'
+        required: true
+      pictures:
+        description: 'Draw and check the pictures too'
+        type: boolean
+        default: true
+      base:
+        description: 'App to test'
+        default: 'https://littleheroes-g1--little-heroes-quest-8842.us-east4.hosted.app'
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: story-eval
+  cancel-in-progress: false
+
+jobs:
+  evaluate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: 'npm'
+      - run: npm ci
+      - name: Install Chromium (shrinks and crops pictures like the app)
+        run: npx playwright install --with-deps chromium
+      - name: Run the evaluation
+        env:
+          # Only this step sees the key; it is used for the grading calls only.
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          STORIES: ${{ inputs.stories }}
+          PICTURES: ${{ inputs.pictures }}
+          BASE: ${{ inputs.base }}
+        run: |
+          flags=""
+          if [ "$PICTURES" != "true" ]; then flags="--no-pictures"; fi
+          node scripts/story-eval/run.mjs --stories "$STORIES" --base "$BASE" --out story-eval-out \
+            --baseline docs/story-eval/baseline-summary.json $flags
+      - name: Show the report
+        if: always()
+        run: |
+          if [ -f story-eval-out/report.md ]; then cat story-eval-out/report.md >> "$GITHUB_STEP_SUMMARY"; fi
+      - name: Save the report and pictures
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: story-eval
+          path: story-eval-out
+          retention-days: 30
