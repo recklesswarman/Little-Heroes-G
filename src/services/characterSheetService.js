@@ -55,7 +55,7 @@ export function sheetLook({ heroId = '', heroLook = '', petId = '', petSpecies =
 /** Hair and pet colour the story prompts should use for this kid (fixed, matches the sheet). */
 export function sheetPromptFields(look) {
   const l = sheetLook(look);
-  return { heroHair: heroHairFor(l.heroId), petSkin: petSkinFor(l.heroId, l.petId) };
+  return { heroHair: heroHairFor(l.heroId), petSkin: petSkinFor(l.heroId, l.petId, l.petSpecies) };
 }
 
 /** The saved sheet picture for this kid and look, or '' (none yet, or the look changed). */
@@ -148,7 +148,7 @@ export function ensureCharacterSheet(look, { redraw = false, fetchImpl = globalT
       const firstAttempt = redraw ? (Number(previous?.attempt) || 0) + 1 : 0;
       // Draw, look at the pet's colour, and draw again (another seed) while it is clearly not the kid's pet colour. The
       // first good sheet wins; if none is, the first sheet is kept. Any trouble with the check keeps the sheet it looked at.
-      const expectedSkin = petSkinFor(l.heroId, l.petId);
+      const expectedSkin = petSkinFor(l.heroId, l.petId, l.petSpecies);
       let small = '';
       let smallVerdict = null;
       let attempt = firstAttempt;
@@ -236,7 +236,7 @@ export function checkCharacterSheet(look, { force = false, inspect = inspectShee
     try {
       let verdict = null;
       try { verdict = await inspect(saved.image); } catch { verdict = null; }
-      const check = summarizeSheetCheck(verdict, petSkinFor(l.heroId, l.petId), now());
+      const check = summarizeSheetCheck(verdict, petSkinFor(l.heroId, l.petId, l.petSpecies), now());
       if (!check) return null;
       // Keep it only if the sheet it looked at is still the saved one (a redraw may have finished meanwhile).
       const current = readSaved(l.heroId);
@@ -262,7 +262,7 @@ export function sheetRefreshAdvice(look, { petName = 'The companion' } = {}) {
   const reasons = [];
   if (check.missingPet) reasons.push(`${petName} is missing from it`);
   if (check.wrongColour) {
-    const should = skinFamily(petSkinFor(l.heroId, l.petId));
+    const should = skinFamily(petSkinFor(l.heroId, l.petId, l.petSpecies));
     reasons.push(`${petName} came out ${check.wrongColour}${should ? ` instead of ${should}` : ''}`);
   }
   if (check.lettering) reasons.push('it has painted words in it');

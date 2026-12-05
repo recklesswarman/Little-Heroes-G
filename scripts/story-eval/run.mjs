@@ -193,7 +193,7 @@ async function main() {
   // ---- one story ----
   async function runStory(c, withPictures) {
     const look = { heroId: c.heroId, heroLook: c.avatarId ? lookForAvatarId(c.avatarId) : '', petId: c.petId, petSpecies: petSpeciesFromName(c.petName) };
-    const petSkin = petSkinFor(c.heroId, c.petId);
+    const petSkin = petSkinFor(c.heroId, c.petId, look.petSpecies);
     const result = { case: c, look: { ...look, heroHair: heroHairFor(c.heroId), petSkin }, chapters: [], pictures: [], sheet: null };
 
     // 1. Character sheet (in parallel with chapter 1, like the app).

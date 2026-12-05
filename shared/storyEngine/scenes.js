@@ -8,7 +8,7 @@
 
 import { cleanField } from './safety.js';
 import { hashString } from './seeds.js';
-import { HAIR_LOOKS, PET_SKINS, pickHair, pickSkin } from './characterSheet.js';
+import { HAIR_LOOKS, PET_SKINS, pickHair, pickSkin, naturalSkinsFor } from './characterSheet.js';
 import { DEFAULT_HERO_LOOK, DEFAULT_HERO_LOOK_DETAILED, detailedLook } from './avatarLook.js';
 import { skinFamily } from './picturePose.js';
 
@@ -363,7 +363,8 @@ export function buildScenePlan(args) {
     const petSpeciesWords = species || 'pet';
     const petSheetFull = fullLook(pet?.visualSheet);
     const hasColour = /\b(green|orange|blue|teal|yellow|golden|gold|amber|brown|red|cream|white|gr[ae]y|silver|black|emerald|tan)\b/i.test(petSheetFull);
-    const seededSkin = `${pickSkin(request.petSkin) || PET_SKINS[(seed >> 3) % PET_SKINS.length]} skin and a soft cream belly`;
+    const skinList = naturalSkinsFor(species) || PET_SKINS;
+    const seededSkin = `${pickSkin(request.petSkin) || skinList[(seed >> 3) % skinList.length]} skin and a soft cream belly`;
     // The kid's character sheet fixes the pet's colour; the planner's own colour for the pet must not override it.
     const sheetSkin = pickSkin(request.petSkin);
     // The colour is said once and locked: next to a green hood or in a teal scene the model otherwise tints the pet.
