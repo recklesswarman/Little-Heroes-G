@@ -6,11 +6,12 @@
 // Gemini client as an argument so it runs anywhere.
 
 export const POSE_CHECK_PROMPT = `You are checking one children's storybook picture of a child and their companion animal. Answer with ONLY this JSON:
-{"characters": <how many of the two main characters, the child and the animal, are visible: 0, 1 or 2>, "standingFacingViewer": <true or false>, "hasLettering": <true or false>, "hasPinkOrPurple": <true or false>, "petColour": <the main colour of the animal's own skin or fur, not its belly, one word from: yellow, orange, green, teal, blue, red, brown, grey, white, black, other; or "none" if the animal is not visible>}
+{"characters": <how many of the two main characters, the child and the animal, are visible: 0, 1 or 2>, "standingFacingViewer": <true or false>, "hasLettering": <true or false>, "hasPinkOrPurple": <true or false>, "petColour": <the main colour of the animal's own skin or fur, not its belly, one word from: yellow, orange, green, teal, blue, red, brown, grey, white, black, other; or "none" if the animal is not visible>, "hasAnimal": <true or false>}
 standingFacingViewer is true when the characters stand upright side by side with their bodies and faces turned toward the viewer, like a posed group portrait or character line-up. It is false when they are caught mid-action or turned toward each other or toward something in the scene: walking, kneeling, reaching, pointing, looking up or sideways, sitting, curled up or asleep.
 hasLettering is true when readable letters or words are painted into the picture. A clock face or plain symbols do not count.
 hasPinkOrPurple is true when pink, magenta, lavender or purple is a prominent colour anywhere in the picture (a band, background, clothes or the animal); small sparkles do not count.
-petColour is about the animal only: ignore the child's clothes, the lighting and the background.`;
+petColour is about the animal only: ignore the child's clothes, the lighting and the background.
+hasAnimal is true when the companion is clearly drawn as an animal or creature. It is false when there is no animal, for example when both figures are children or the "animal" is only a costume, hat or toy.`;
 
 /** Added in front of the long prompt for the one redraw. */
 export const POSE_RETRY_LINE = 'Pose: show the characters in three-quarter or side view, caught mid-action and turned toward what they are doing, never standing in a row facing the viewer.';
@@ -22,7 +23,10 @@ export const MAX_CHECK_IMAGE_CHARS = 400_000;
 
 export const PET_COLOURS = ['yellow', 'orange', 'green', 'teal', 'blue', 'red', 'brown', 'grey', 'white', 'black', 'other', 'none'];
 
-/** { characters, standingFacingViewer, hasLettering, hasPinkOrPurple, petColour } from the model's reply, or null when it cannot be read. */
+/**
+ * { characters, standingFacingViewer, hasLettering, hasPinkOrPurple, petColour, hasAnimal } from the model's reply, or null
+ * when it cannot be read. `hasAnimal` is null when the answer did not say (older replies).
+ */
 export function parsePoseVerdict(text) {
   if (typeof text !== 'string') return null;
   const cleaned = text.replace(/```(?:json)?/gi, '').trim();
@@ -41,7 +45,8 @@ export function parsePoseVerdict(text) {
     hasLettering: raw.hasLettering === true,
     hasPinkOrPurple: raw.hasPinkOrPurple === true,
     // Only a word from the fixed list; anything else (or no answer) is "not known".
-    petColour: PET_COLOURS.includes(colour) ? colour : null
+    petColour: PET_COLOURS.includes(colour) ? colour : null,
+    hasAnimal: typeof raw.hasAnimal === 'boolean' ? raw.hasAnimal : null
   };
 }
 
@@ -85,9 +90,17 @@ export function shouldRedrawForPose(verdict, { petSkin = '' } = {}) {
   return !!verdict && (verdict.standingFacingViewer === true || verdict.hasLettering === true || verdict.hasPinkOrPurple === true || !!petColourMismatch(verdict, petSkin));
 }
 
-/** A drawn character sheet is unusable as a reference when its pet is the wrong colour, or it has painted text or pink/purple. */
+/**
+ * The companion is missing from a character sheet: no animal in it (the 24-story evaluation found a unicorn sheet that
+ * showed two children), or fewer than both characters. Only for sheets: a story picture may rightly show the child alone.
+ */
+export function sheetMissingPet(verdict) {
+  return !!verdict && (verdict.hasAnimal === false || (Number.isFinite(verdict.characters) && verdict.characters < 2));
+}
+
+/** A drawn character sheet is unusable as a reference when its pet is missing or the wrong colour, or it has painted text or pink/purple. */
 export function sheetRejected(verdict, { petSkin = '' } = {}) {
-  return !!verdict && (verdict.hasLettering === true || verdict.hasPinkOrPurple === true || !!petColourMismatch(verdict, petSkin));
+  return !!verdict && (verdict.hasLettering === true || verdict.hasPinkOrPurple === true || !!petColourMismatch(verdict, petSkin) || sheetMissingPet(verdict));
 }
 
 /** The line put in front of the long prompt for the one redraw; says what to fix. */
