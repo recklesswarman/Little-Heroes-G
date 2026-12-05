@@ -2,8 +2,9 @@ name: Story evaluation
 
 # Started by hand only (Actions > Story evaluation > Run workflow). Writes the 24 fixed stories of
 # scripts/story-eval/cases.js against the live app (story route, image Worker, picture check), scores them, and
-# has Gemini grade each finished story when the GEMINI_API_KEY secret is set. Uses the live app's Gemini and
-# Workers AI quota (about 24 x 4 chapters and roughly 200 pictures with pictures on).
+# has Gemini grade each finished story when the GEMINI_API_KEY secret is set. Uses the live app's Gemini quota
+# (about 96 chapter calls) and Workers AI pictures: by default only 6 of the stories get pictures and a run never
+# asks for more than 70, because the free plan's daily allowance (about 100 pictures) is shared with the family.
 #
 # The report (report.md, also shown on the run's summary page), the full results and a picture gallery are
 # saved as the run's "story-eval" artifact. It is compared with docs/story-eval/baseline-summary.json: a
@@ -15,10 +16,10 @@ on:
         description: 'How many of the 24 stories (an even spread of the grid)'
         default: '24'
         required: true
-      pictures:
-        description: 'Draw and check the pictures too'
-        type: boolean
-        default: true
+      picture_stories:
+        description: 'How many of those stories also get pictures (0 = none; 6 uses about half a day of the free picture allowance)'
+        default: '6'
+        required: true
       base:
         description: 'App to test'
         default: 'https://littleheroes-g1--little-heroes-quest-8842.us-east4.hosted.app'
@@ -49,13 +50,11 @@ jobs:
           # Only this step sees the key; it is used for the grading calls only.
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           STORIES: ${{ inputs.stories }}
-          PICTURES: ${{ inputs.pictures }}
+          PICTURE_STORIES: ${{ inputs.picture_stories }}
           BASE: ${{ inputs.base }}
         run: |
-          flags=""
-          if [ "$PICTURES" != "true" ]; then flags="--no-pictures"; fi
-          node scripts/story-eval/run.mjs --stories "$STORIES" --base "$BASE" --out story-eval-out \
-            --baseline docs/story-eval/baseline-summary.json $flags
+          node scripts/story-eval/run.mjs --stories "$STORIES" --picture-stories "$PICTURE_STORIES" --max-pictures 70 \
+            --base "$BASE" --out story-eval-out --baseline docs/story-eval/baseline-summary.json
       - name: Show the report
         if: always()
         run: |

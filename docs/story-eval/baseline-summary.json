@@ -1,0 +1,61 @@
+{
+ "stories": 24,
+ "text": {
+  "completeShare": 1,
+  "fallbackChapterShare": 0,
+  "spineShare": 1,
+  "typedPlotShare": 1,
+  "placesUsed": 0.9027777777777778,
+  "plantPlantedShare": 1,
+  "plantPaidOffShare": 1,
+  "onLengthShare": 1,
+  "heroNamedShare": 1,
+  "petNamedShare": 1,
+  "sleepyEndingShare": 1,
+  "repeatedSentenceStories": 1,
+  "safetyEvents": 0,
+  "uniqueTitleShare": 1,
+  "topSideCharacter": "Barnaby",
+  "topSideCharacterShare": 0.3333333333333333,
+  "avgWordsPerChapter": 164,
+  "scenePlanShare": 1
+ },
+ "sheets": {
+  "sheets": 14,
+  "drawnShare": 1,
+  "firstDrawGood": 0.9285714285714286,
+  "avgDraws": 1.07,
+  "rejectedFinalShare": 0
+ },
+ "pictures": {
+  "pictures": 104,
+  "skippedForQuota": 88,
+  "drawnShare": 1,
+  "plannedShare": 1,
+  "checkedShare": 1,
+  "firstDrawNeedsRedraw": 0.21153846153846154,
+  "firstDrawReasons": {
+   "front-on": 11,
+   "pet-colour": 11
+  },
+  "redrawShare": 0.21153846153846154,
+  "redrawFailedShare": 0.09090909090909091,
+  "frontOnShare": 0.038461538461538464,
+  "letteringShare": 0,
+  "pinkPurpleShare": 0,
+  "bothCharactersShare": 0.9326923076923077,
+  "petColourRightShare": 0.9690721649484536,
+  "petColourJudged": 97,
+  "medianMs": 5727
+ },
+ "judge": {
+  "stories": 0,
+  "coherence": null,
+  "bedtimeCalm": null,
+  "endingPayoff": null,
+  "ageFit": null,
+  "characterConsistency": null,
+  "fun": null,
+  "overall": null
+ }
+}

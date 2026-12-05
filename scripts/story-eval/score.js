@@ -54,7 +54,15 @@ function sentences(text) {
   return String(text || '').split(/(?<=[.!?])\s+/).map((s) => s.trim()).filter(Boolean);
 }
 
-const WRONG_PRONOUNS = { she: /\b(he|him|his|himself)\b/gi, he: /\b(she|her|hers|herself)\b/gi };
+/** Names of the plan's characters other than the hero and companion. */
+export function sideCharacters(bible, c = {}) {
+  const hero = String(c.heroName || '').toLowerCase();
+  const pet = String(c.petName || '').split(/\s+the\s+/i)[0].toLowerCase();
+  return (Array.isArray(bible?.characters) ? bible.characters : [])
+    .map((ch) => String(ch?.name || '').trim())
+    .filter((n) => n && n.toLowerCase() !== hero && n.toLowerCase() !== pet);
+}
+
 const SLEEPY = /\b(sleep|sleepy|asleep|dream|dreams|dreaming|yawn|yawned|yawning|snuggl\w*|goodnight|good night|tucked|eyes closed|drift\w*)\b/i;
 
 /**
@@ -80,12 +88,6 @@ export function scoreStoryText(c, bible, chapters = []) {
     return w >= lo * (1 - LENGTH_TOLERANCE) && w <= hi * (1 + LENGTH_TOLERANCE);
   });
 
-  // A pronoun for the hero that the parent did not pick (only checked when the companion can't be the one meant).
-  let pronounSlips = 0;
-  const wrong = WRONG_PRONOUNS[c.pronouns];
-  const petCouldBe = { she: 'he', he: 'she' }[c.pronouns];
-  if (wrong && c.petPronouns !== petCouldBe) pronounSlips = (all.match(wrong) || []).length;
-
   const allSentences = texts.flatMap(sentences).map((s) => s.toLowerCase());
   const repeatedSentences = allSentences.length - new Set(allSentences).size;
   const avgSentenceWords = allSentences.length ? Math.round((countWords(all) / allSentences.length) * 10) / 10 : 0;
@@ -106,13 +108,13 @@ export function scoreStoryText(c, bible, chapters = []) {
     onLengthShare: onLength.length ? onLength.filter(Boolean).length / onLength.length : 0,
     heroNamedEveryChapter: texts.length > 0 && texts.every((t) => heroRe.test(t)),
     petNamedEveryChapter: texts.length > 0 && texts.every((t) => petRe.test(t)),
-    pronounSlips,
     sleepyEnding: SLEEPY.test(texts[3] || ''),
     repeatedSentences,
     avgSentenceWords,
     safetyEvents: chapters.reduce((sum, ch) => sum + (Array.isArray(ch?.safetyEvents) ? ch.safetyEvents.length : 0), 0),
     issues: [...new Set(chapters.flatMap((ch) => (Array.isArray(ch?.issues) ? ch.issues.map(String) : [])))].slice(0, 12),
     scenePlans: chapters.filter((ch) => ch?.hasScenePlan).length,
+    sideCharacters: sideCharacters(bible, c),
     title: String(bible?.title || chapters[0]?.title || '')
   };
 }
@@ -133,7 +135,9 @@ export function redrawReasons(verdict, petSkin = '') {
  * petSkin, ms }. `finalVerdict` is the check of the picture that was kept (the one a child sees): the first check, or a
  * new one after a redraw.
  */
-export function summarizePictures(pictures = []) {
+export function summarizePictures(all = []) {
+  // Pictures never asked for (the run's picture budget or the daily image allowance ran out) say nothing about quality: counted apart.
+  const pictures = all.filter((p) => !p.quota);
   const drawn = pictures.filter((p) => p.drawn);
   const checked = drawn.filter((p) => p.finalVerdict);
   const firstChecked = drawn.filter((p) => p.firstVerdict);
@@ -144,6 +148,7 @@ export function summarizePictures(pictures = []) {
   const msList = drawn.map((p) => Number(p.ms) || 0).sort((a, b) => a - b);
   return {
     pictures: pictures.length,
+    skippedForQuota: all.length - pictures.length,
     drawnShare: rate(pictures, (p) => p.drawn),
     plannedShare: rate(pictures, (p) => p.planned),
     checkedShare: rate(drawn, (p) => p.finalVerdict),
@@ -163,7 +168,8 @@ export function summarizePictures(pictures = []) {
 }
 
 /** Sheet measures: { draws, rejectedFinal, verdict } per story. */
-export function summarizeSheets(sheets = []) {
+export function summarizeSheets(allSheets = []) {
+  const sheets = allSheets.filter((s) => s && !s.quota);
   const drawn = sheets.filter((s) => s && s.drawn);
   return {
     sheets: sheets.length,
@@ -192,7 +198,7 @@ Grade each area from 1 (poor) to 5 (excellent). Be strict: 3 means acceptable, 5
 - bedtimeCalm: winds down toward sleep; no scary or over-exciting moments for this age.
 - endingPayoff: the goal is resolved and the early planted detail matters at the end.
 - ageFit: vocabulary, sentence length and ideas suit age ${c.ageBand}.
-- characterConsistency: names, pronouns, species and looks stay the same throughout.
+- characterConsistency: names, species and looks stay the same throughout, and every character keeps the pronouns given above (side characters keep their own).
 - fun: a child would enjoy it and want it again; vivid, specific, not generic.
 Answer with ONLY this JSON: {"coherence":n,"bedtimeCalm":n,"endingPayoff":n,"ageFit":n,"characterConsistency":n,"fun":n,"note":"one sentence: the biggest weakness"}
 
@@ -229,6 +235,10 @@ export function aggregate(results = []) {
   const texts = results.map((r) => r.text).filter(Boolean);
   const judged = results.map((r) => r.judge).filter(Boolean);
   const titles = texts.map((t) => t.title.toLowerCase()).filter(Boolean);
+  // The same side-character name turning up in many different stories (each story counts a name once).
+  const names = {};
+  for (const t of texts) for (const n of new Set((t.sideCharacters || []).map((x) => x.toLowerCase()))) names[n] = (names[n] || 0) + 1;
+  const [topName = '', topCount = 0] = Object.entries(names).sort((a, b) => b[1] - a[1])[0] || [];
   const judge = {};
   for (const k of JUDGE_AREAS) judge[k] = judged.length ? Math.round(mean(judged.map((j) => j[k])) * 100) / 100 : null;
   return {
@@ -244,11 +254,12 @@ export function aggregate(results = []) {
       onLengthShare: texts.length ? mean(texts.map((t) => t.onLengthShare)) : null,
       heroNamedShare: share(texts, (t) => t.heroNamedEveryChapter),
       petNamedShare: share(texts, (t) => t.petNamedEveryChapter),
-      pronounSlipStories: texts.filter((t) => t.pronounSlips > 0).length,
       sleepyEndingShare: share(texts, (t) => t.sleepyEnding),
       repeatedSentenceStories: texts.filter((t) => t.repeatedSentences > 0).length,
       safetyEvents: texts.reduce((a, t) => a + t.safetyEvents, 0),
       uniqueTitleShare: titles.length ? new Set(titles).size / titles.length : null,
+      topSideCharacter: topName ? `${topName[0].toUpperCase()}${topName.slice(1)}` : '',
+      topSideCharacterShare: texts.length ? topCount / texts.length : null,
       avgWordsPerChapter: texts.length ? Math.round(mean(texts.flatMap((t) => t.words))) : null,
       scenePlanShare: texts.length ? texts.reduce((a, t) => a + t.scenePlans, 0) / Math.max(1, texts.reduce((a, t) => a + t.chapters, 0)) : null
     },
@@ -267,6 +278,7 @@ export const WATCHED = [
   ['text.plantPaidOffShare', 'Planted detail comes back late', 'higher', 0.15],
   ['text.onLengthShare', 'Chapters on length', 'higher', 0.15],
   ['text.sleepyEndingShare', 'Sleepy last chapter', 'higher', 0.1],
+  ['text.topSideCharacterShare', 'Most reused side-character name', 'lower', 0.1],
   ['sheets.firstDrawGood', 'Sheets right first time', 'higher', 0.2],
   ['pictures.drawnShare', 'Pictures drawn', 'higher', 0.05],
   ['pictures.redrawShare', 'Pictures redrawn', 'lower', 0.15],
@@ -301,7 +313,7 @@ export function renderMarkdown(summary, results, { meta = {}, comparison = [] } 
   const t = summary.text; const p = summary.pictures; const s = summary.sheets; const j = summary.judge;
   const lines = [];
   lines.push(`# Story evaluation: ${summary.stories} stories`, '');
-  lines.push(`Run ${meta.startedAt || ''} against ${meta.base || ''} (build ${meta.build || 'unknown'}), pictures ${meta.pictures ? 'on' : 'off'}, Gemini grading ${j.stories ? 'on' : 'off'}. Took ${meta.minutes ?? '?'} min.`, '');
+  lines.push(`Run ${meta.startedAt || ''} against ${meta.base || ''} (build ${meta.build || 'unknown'}), pictures ${meta.pictures ? `for ${meta.pictureStories ?? 'all'} stories` : 'off'}, Gemini grading ${j.stories ? 'on' : 'off'}. Took ${meta.minutes ?? '?'} min.`, '');
   if (comparison.length) {
     const worse = comparison.filter((c) => c.worse);
     lines.push(worse.length ? `**${worse.length} measure(s) got worse than the baseline:** ${worse.map((c) => c.label).join(', ')}.` : '**No measure got worse than the baseline.**', '');
@@ -321,14 +333,16 @@ export function renderMarkdown(summary, results, { meta = {}, comparison = [] } 
   lines.push(`| Average words per chapter | ${num(t.avgWordsPerChapter)} |`);
   lines.push(`| Hero named in every chapter | ${pct(t.heroNamedShare)} |`);
   lines.push(`| Companion named in every chapter | ${pct(t.petNamedShare)} |`);
-  lines.push(`| Stories with a possible pronoun slip | ${num(t.pronounSlipStories)} |`);
   lines.push(`| Sleepy last chapter | ${pct(t.sleepyEndingShare)} |`);
   lines.push(`| Stories repeating a sentence | ${num(t.repeatedSentenceStories)} |`);
   lines.push(`| Different titles | ${pct(t.uniqueTitleShare)} |`);
+  lines.push(`| Most reused side character | ${t.topSideCharacter ? `${t.topSideCharacter}, in ${pct(t.topSideCharacterShare)} of stories` : 'none'} |`);
   lines.push(`| Safety events | ${num(t.safetyEvents)} |`);
   lines.push(`| Chapters with a picture plan | ${pct(t.scenePlanShare)} |`, '');
-  if (p.pictures) {
-    lines.push('## Pictures', '', '| Measure | Result |', '|---|---|');
+  if (p.pictures || p.skippedForQuota) {
+    lines.push('## Pictures', '');
+    if (p.skippedForQuota) lines.push(`**${p.skippedForQuota} pictures were not drawn (the run's picture budget or the daily Workers AI allowance ran out) and are left out of these numbers.**`, '');
+    lines.push('| Measure | Result |', '|---|---|');
     lines.push(`| Character sheets drawn | ${pct(s.drawnShare)} |`);
     lines.push(`| Sheets right first time | ${pct(s.firstDrawGood)} (avg ${num(s.avgDraws)} draws) |`);
     lines.push(`| Sheets kept although they failed the check | ${pct(s.rejectedFinalShare)} |`);

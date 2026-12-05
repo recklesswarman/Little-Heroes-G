@@ -10,10 +10,15 @@
  *
  * Writes report.json, report.md and a picture gallery (index.html + pictures/) to --out.
  *
- *   node scripts/story-eval/run.mjs [--stories 24] [--no-pictures] [--concurrency 2] [--out story-eval-out]
+ *   node scripts/story-eval/run.mjs [--stories 24] [--picture-stories 6] [--max-pictures 70] [--no-pictures]
+ *        [--concurrency 2] [--out story-eval-out]
  *        [--base https://...hosted.app] [--worker https://...workers.dev] [--baseline docs/story-eval/baseline-summary.json]
  *   node scripts/story-eval/run.mjs --rescore story-eval-out/report.json [--out dir] [--baseline ...]
  *        (scores saved results again, e.g. after a scoring change; nothing is fetched)
+ *
+ * Picture budget: Workers AI's free plan allows 10,000 neurons a day (about 100 story pictures), shared with the family's
+ * own story nights. So by default only a fixed set of 6 stories (cases.js) gets pictures (about 55 with redraws), and no run asks
+ * for more than --max-pictures (70) pictures; a run also stops drawing as soon as the Worker says the allowance is used up.
  *
  * Rate limits it stays under (per IP): story route 20/min, picture check 90/min, image Worker 30/min.
  * Uses Playwright's Chromium for HTTP (it honours HTTPS_PROXY) and for shrinking/cropping pictures with the same canvas
@@ -22,7 +27,7 @@
 import { mkdirSync, writeFileSync, readFileSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { chromium } from 'playwright';
-import { evalCases } from './cases.js';
+import { evalCases, pictureCases } from './cases.js';
 import { scoreStoryText, aggregate, judgePrompt, parseJudge, compareToBaseline, renderMarkdown } from './score.js';
 import {
   characterSheetSignature, characterSheetPrompt, characterSheetShortPrompt, characterSheetSeed, heroHairFor, petSkinFor
@@ -51,12 +56,14 @@ const DEFAULT_BASE = 'https://littleheroes-g1--little-heroes-quest-8842.us-east4
 const DEFAULT_WORKER = 'https://little-heroes-free-image-api.recklesswarman.workers.dev';
 
 function parseArgs(argv) {
-  const a = { stories: 24, pictures: true, concurrency: 2, out: 'story-eval-out', base: DEFAULT_BASE, worker: DEFAULT_WORKER, baseline: '', judge: true, rescore: '' };
+  const a = { stories: 24, pictures: true, pictureStories: 6, maxPictures: 70, concurrency: 2, out: 'story-eval-out', base: DEFAULT_BASE, worker: DEFAULT_WORKER, baseline: '', judge: true, rescore: '' };
   for (let i = 0; i < argv.length; i++) {
     const k = argv[i];
     const v = () => argv[++i];
     if (k === '--stories') a.stories = Number(v());
     else if (k === '--no-pictures') a.pictures = false;
+    else if (k === '--picture-stories') a.pictureStories = Math.max(0, Math.min(24, Math.floor(Number(v()) || 0)));
+    else if (k === '--max-pictures') a.maxPictures = Math.max(0, Math.floor(Number(v()) || 0));
     else if (k === '--no-judge') a.judge = false;
     else if (k === '--concurrency') a.concurrency = Math.max(1, Math.min(3, Number(v()) || 2));
     else if (k === '--out') a.out = v();
@@ -118,9 +125,10 @@ async function main() {
       try {
         const res = await http.post(url, { data: body, timeout, headers: { 'Content-Type': 'application/json' } });
         if (res.status() === 429) { await sleep(20000); continue; }
-        if (!res.ok()) return { status: res.status(), json: null };
         const type = res.headers()['content-type'] || '';
-        return { status: res.status(), json: type.includes('json') ? await res.json() : null };
+        const json = type.includes('json') ? await res.json().catch(() => null) : null;
+        if (!res.ok()) return { status: res.status(), json: null, errorJson: json };
+        return { status: res.status(), json };
       } catch (err) {
         if (tryNo === 2) return { status: 0, json: null, error: String(err?.message || err).slice(0, 120) };
         await sleep(3000);
@@ -129,10 +137,27 @@ async function main() {
     return { status: 429, json: null };
   }
 
+  // Workers AI's free plan has a daily allowance (10,000 neurons, about 100 pictures). Once the Worker says it is used up
+  // (error 4006), no more pictures are asked for: every further one would fail, and the family's own pictures share it.
+  let quotaUsedUp = false;
+  let imagesAsked = 0;
   async function drawImage(body, timeout) {
+    if (quotaUsedUp) return { uri: '', ms: 0, quota: true };
+    // The run's own budget, so a run never takes the family's whole daily allowance.
+    if (imagesAsked >= args.maxPictures) {
+      if (imagesAsked === args.maxPictures) log(`Picture budget of ${args.maxPictures} reached; no more pictures this run.`);
+      imagesAsked++;
+      return { uri: '', ms: 0, quota: true, budget: true };
+    }
+    imagesAsked++;
     await imageSlot();
     const t0 = Date.now();
     const r = await postJson(`${args.worker}/`, { ...body, model: APP.IMAGE_MODEL, format: 'base64' }, timeout);
+    if (/\b4006\b|daily free allocation/i.test(String(r.errorJson?.details || r.errorJson?.error || ''))) {
+      if (!quotaUsedUp) log('Image Worker: the daily Workers AI allowance is used up; no more pictures this run.');
+      quotaUsedUp = true;
+      return { uri: '', ms: Date.now() - t0, quota: true };
+    }
     return { uri: r.json?.dataUri || r.json?.imageUrl || '', ms: Date.now() - t0 };
   }
 
@@ -166,13 +191,13 @@ async function main() {
   };
 
   // ---- one story ----
-  async function runStory(c) {
+  async function runStory(c, withPictures) {
     const look = { heroId: c.heroId, heroLook: c.avatarId ? lookForAvatarId(c.avatarId) : '', petId: c.petId, petSpecies: petSpeciesFromName(c.petName) };
     const petSkin = petSkinFor(c.heroId, c.petId);
     const result = { case: c, look: { ...look, heroHair: heroHairFor(c.heroId), petSkin }, chapters: [], pictures: [], sheet: null };
 
     // 1. Character sheet (in parallel with chapter 1, like the app).
-    const sheetJob = args.pictures ? (async () => {
+    const sheetJob = withPictures ? (async () => {
       const sig = characterSheetSignature(look);
       let kept = null;
       let draws = 0;
@@ -182,7 +207,7 @@ async function main() {
           seed: characterSheetSeed(sig, attempt), negative_prompt: APP.SHEET_NEGATIVE
         }, 40000);
         const small = uri ? await canvasJpeg(uri) : '';
-        if (!small) break;
+        if (!small) { if (quotaUsedUp && !kept) return { drawn: false, draws, reference: '', quota: true }; break; }
         draws++;
         const verdict = await check(small);
         if (!kept) kept = { small, verdict };
@@ -232,7 +257,7 @@ async function main() {
       log(`${c.id} chapter ${n}: ${chapter.source || '?'} ${text.split(/\s+/).length} words`);
 
       // 3. Both pictures of the chapter start as soon as its text exists.
-      if (args.pictures) {
+      if (withPictures) {
         for (const scene of ['scene_a', 'scene_b']) {
           pictureJobs.push((async () => {
             const sheet = await sheetJob;
@@ -251,6 +276,7 @@ async function main() {
             const pic = { chapter: n, scene, planned: !!planned, petSkin: pSkin || petSkin, drawn: false, redrawn: false, redrawDrawn: false };
             const first = await drawImage({ prompt, shortPrompt, seed, negative_prompt: APP.PICTURE_NEGATIVE, referenceImages }, referenceImages ? 35000 : 22000);
             pic.ms = first.ms;
+            if (first.quota) { pic.quota = true; return pic; }
             if (!first.uri) return pic;
             pic.drawn = true;
             let kept = first.uri;
@@ -284,16 +310,18 @@ async function main() {
 
   // ---- run all stories, a few at a time ----
   const cases = evalCases(args.stories);
+  // Pictures for a fixed set of the run's stories (cases.js PICTURE_STORY_IDS), the same ones every run.
+  const pictureIds = new Set(args.pictures ? pictureCases(cases, args.pictureStories).map((x) => x.id) : []);
   const build = await (async () => {
     try { const r = await http.get(`${args.base}/`, { timeout: 20000 }); return ((await r.text()).match(/APP_BUILD_VERSION\s*=\s*'([^']+)'/) || [])[1] || ''; } catch { return ''; }
   })();
-  log(`Evaluating ${cases.length} stories against ${args.base} (build ${build || 'unknown'}), pictures ${args.pictures ? 'on' : 'off'}`);
+  log(`Evaluating ${cases.length} stories against ${args.base} (build ${build || 'unknown'}), pictures for ${pictureIds.size} of them (at most ${args.maxPictures})`);
   const results = new Array(cases.length);
   let nextIndex = 0;
   await Promise.all(Array.from({ length: args.concurrency }, async () => {
     while (nextIndex < cases.length) {
       const i = nextIndex++;
-      try { results[i] = await runStory(cases[i]); } catch (err) { results[i] = { case: cases[i], error: String(err?.message || err).slice(0, 200), chapters: [], pictures: [] }; }
+      try { results[i] = await runStory(cases[i], pictureIds.has(cases[i].id)); } catch (err) { results[i] = { case: cases[i], error: String(err?.message || err).slice(0, 200), chapters: [], pictures: [] }; }
       if (!results[i].text) results[i].text = scoreStoryText(cases[i], results[i].bible || null, results[i].chapters || []);
       log(`${cases[i].id} done${results[i].error ? ` (${results[i].error})` : ''}`);
     }
@@ -323,7 +351,7 @@ async function main() {
   }
 
   // ---- report ----
-  const meta = { startedAt: new Date(started).toISOString(), base: args.base, build, pictures: args.pictures, minutes: Math.round((Date.now() - started) / 60000) };
+  const meta = { startedAt: new Date(started).toISOString(), base: args.base, build, pictures: pictureIds.size > 0, pictureStories: pictureIds.size, maxPictures: args.maxPictures, quotaUsedUp, minutes: Math.round((Date.now() - started) / 60000) };
   writeReport(args, results, meta);
   log(`Done in ${meta.minutes} min. Report: ${join(args.out, 'report.md')}`);
 }

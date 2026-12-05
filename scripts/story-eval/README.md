@@ -16,18 +16,21 @@ Optionally, Gemini also grades each finished story. Run it after changing prompt
   - which app to test.
 
   The report appears on the run's summary page. The full results and a picture gallery (`index.html`) are saved as the run's `story-eval` artifact for 30 days. Gemini grading uses the `GEMINI_API_KEY` repository secret.
-- **Locally:** `node scripts/story-eval/run.mjs`. Add `--no-pictures` for text only, or `--stories 6` for a quick spread. Set `GEMINI_API_KEY` to get the grading.
+- **Locally:** `node scripts/story-eval/run.mjs`. Options:
+  - `--picture-stories 0` for text only;
+  - `--stories 6` for a quick spread;
+  - set `GEMINI_API_KEY` to get the grading.
 - **Score saved results again** (after a scoring change; nothing is fetched): `node scripts/story-eval/run.mjs --rescore story-eval-out/report.json`
 
 ### Running time and cost
 
-A full run takes about 20 minutes and makes:
+- **Text:** all 24 stories, about 96 chapter calls on the live app's Gemini quota, plus 24 grading calls.
+- **Pictures:** only a fixed set of 6 stories by default (`PICTURE_STORY_IDS` in `cases.js`), about 55 pictures with redraws.
+  - Workers AI's free plan allows 10,000 neurons a day, about 100 story pictures. That allowance is shared with the family's own story nights (about 9 pictures each), and it resets at 00:00 UTC.
+  - A run never asks for more than 70 pictures (`--max-pictures`), and it stops drawing as soon as the Worker reports the allowance is used up. Pictures it didn't draw are left out of the scores.
+  - All 24 with pictures needs about 23,000 neurons. That is only possible on the Workers Paid plan, at about $0.15 above the free allowance.
 
-- about 96 chapter calls;
-- about 220 pictures with their checks;
-- 24 grading calls.
-
-All of these count against the live app's Gemini and Workers AI quota. It stays under each route's per-minute limit.
+A run takes about 15 minutes and stays under each route's per-minute limit.
 
 ## What it measures
 
@@ -37,7 +40,7 @@ All of these count against the live app's Gemini and Workers AI quota. It stays 
   - whether the planted detail appears early and comes back in chapters 3–4;
   - chapter length against the writer's targets;
   - hero and companion named in every chapter;
-  - possible pronoun slips;
+  - side-character names reused across stories;
   - a sleepy last chapter;
   - repeated sentences, distinct titles and safety events.
 
@@ -48,7 +51,7 @@ All of these count against the live app's Gemini and Workers AI quota. It stays 
   - on the kept picture: front-on poses, lettering, pink or purple, the pet's colour, and both characters visible.
 
   Each kept picture is judged by the same Gemini check the app runs.
-- **Gemini grade (1–5):** coherence, calm for bedtime, ending payoff, fit for the age, character consistency and fun.
+- **Gemini grade (1–5):** coherence, calm for bedtime, ending payoff, fit for the age, character consistency (names, looks and pronouns) and fun.
 
 ## Baseline
 

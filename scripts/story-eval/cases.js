@@ -72,7 +72,27 @@ export function evalCases(count = STORY_COUNT) {
     });
   }
   // A shorter run takes an even spread of the grid, not just its first rows.
-  if (n === STORY_COUNT) return rows;
-  const step = STORY_COUNT / n;
-  return Array.from({ length: n }, (_, k) => rows[Math.floor(k * step)]);
+  return evenSpread(rows, n);
+}
+
+/** `n` items spread evenly over `list` (all of it when n >= its length, none when n <= 0). */
+export function evenSpread(list, n) {
+  const count = Math.max(0, Math.min(list.length, Math.floor(Number(n) || 0)));
+  if (count === list.length) return [...list];
+  const step = list.length / Math.max(1, count);
+  return Array.from({ length: count }, (_, k) => list[Math.floor(k * step)]);
+}
+
+/**
+ * The stories that get pictures when only some do (the free picture allowance is about 100 a day): six realms, all four
+ * pet colours, the unicorn (the most likely to drift pink), the custom avatar and every age band.
+ */
+export const PICTURE_STORY_IDS = ['story_01', 'story_03', 'story_06', 'story_08', 'story_15', 'story_17'];
+
+/** The `n` stories of `cases` that get pictures: the fixed set above first, then an even spread of the rest. */
+export function pictureCases(cases, n) {
+  const count = Math.max(0, Math.min(cases.length, Math.floor(Number(n) || 0)));
+  const fixed = PICTURE_STORY_IDS.map((id) => cases.find((c) => c.id === id)).filter(Boolean);
+  const rest = cases.filter((c) => !PICTURE_STORY_IDS.includes(c.id));
+  return [...fixed, ...evenSpread(rest, Math.max(0, count - fixed.length))].slice(0, count);
 }

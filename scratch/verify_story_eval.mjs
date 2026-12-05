@@ -2,7 +2,7 @@
 // app's picture settings. No network: run.mjs itself talks to the live app and is started by hand (story-eval.yml).
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { evalCases, REALMS, MORALS, PETS, AVATARS, STORY_COUNT } from '../scripts/story-eval/cases.js';
+import { evalCases, evenSpread, pictureCases, REALMS, MORALS, PETS, AVATARS, STORY_COUNT } from '../scripts/story-eval/cases.js';
 import {
   scoreStoryText, summarizePictures, summarizeSheets, parseJudge, judgePrompt, aggregate, compareToBaseline, renderMarkdown,
   placeUsed, mentionShare, redrawReasons, JUDGE_AREAS
@@ -32,6 +32,17 @@ await test('the grid: 24 fixed stories covering every realm, avatar, age band an
   assert.ok(new Set(cases.map((c) => c.petId)).size >= 8, 'companions');
   const families = new Set(cases.map((c) => skinFamily(petSkinFor(c.heroId, c.petId))));
   assert.deepEqual([...families].sort(), ['green', 'orange', 'teal', 'yellow']);
+  const pictureSet = pictureCases(cases, 6);
+  assert.equal(pictureSet.length, 6);
+  assert.deepEqual([...new Set(pictureSet.map((x) => skinFamily(petSkinFor(x.heroId, x.petId))))].sort(), ['green', 'orange', 'teal', 'yellow'], 'the 6 picture stories cover every pet colour');
+  assert.equal(new Set(pictureSet.map((x) => x.realmId)).size, 6);
+  assert.ok(pictureSet.some((x) => x.petName.includes('Unicorn')) && pictureSet.some((x) => !x.avatarId), 'the unicorn and the custom avatar');
+  assert.equal(new Set(pictureSet.map((x) => x.ageBand)).size, 3);
+  assert.deepEqual(pictureCases(evalCases(6), 6).length, 6, 'a short run still gets its pictures');
+  assert.equal(pictureCases(cases, 8).length, 8);
+  assert.deepEqual(pictureCases(cases, 0), []);
+  assert.deepEqual(evenSpread(cases, 0), []);
+  assert.equal(evenSpread(cases, 99).length, 24);
   const short = evalCases(6);
   assert.equal(short.length, 6);
   assert.ok(new Set(short.map((c) => c.realmId)).size >= 5, 'a short run is spread over the grid');
@@ -80,7 +91,7 @@ const chapters = [
   { n: 4, title: 'Four', text: `The crystal scattered moonlight. Milo and Rex yawned and fell asleep. ${words(140)}`, source: 'procedural' }
 ];
 
-await test('text measures: spine, places, planted detail, length, names, sleepy ending, fallbacks', () => {
+await test('text measures: spine, places, planted detail, length, names, side characters, sleepy ending, fallbacks', () => {
   const t = scoreStoryText(c, bible, chapters);
   assert.equal(t.complete, true);
   assert.equal(t.spine, true);
@@ -92,13 +103,12 @@ await test('text measures: spine, places, planted detail, length, names, sleepy 
   assert.equal(t.heroNamedEveryChapter, true);
   assert.equal(t.petNamedEveryChapter, true);
   assert.equal(t.sleepyEnding, true);
-  assert.equal(t.pronounSlips, 0);
   assert.equal(t.scenePlans, 2);
   assert.ok(t.onLengthShare === 1, `lengths ${t.words}`);
   assert.ok(t.repeatedSentences > 0, 'the filler repeats');
-  const slip = scoreStoryText(c, bible, chapters.map((ch) => ({ ...ch, text: `${ch.text} He waved.` })));
-  assert.equal(slip.pronounSlips, 4);
-  assert.equal(scoreStoryText({ ...c, petPronouns: 'he' }, bible, chapters.map((ch) => ({ ...ch, text: `${ch.text} He waved.` }))).pronounSlips, 0, 'could be the companion');
+  const cast = { ...bible, characters: [{ name: 'Milo' }, { name: 'Rex' }, { name: 'Barnaby' }] };
+  const side = scoreStoryText(c, cast, chapters);
+  assert.deepEqual(side.sideCharacters, ['Barnaby']);
   const empty = scoreStoryText(c, null, []);
   assert.equal(empty.complete, false);
   assert.equal(empty.spine, false);
@@ -156,6 +166,9 @@ await test('the run summary, the baseline comparison and the report', () => {
   ];
   const sum = aggregate(results);
   assert.equal(sum.stories, 2);
+  const reuse = aggregate([1, 2, 3, 4].map((i) => ({ case: c, text: { ...scoreStoryText(c, bible, chapters), sideCharacters: i < 4 ? ['Barnaby', 'Pip'] : ['Glim'] } })));
+  assert.equal(reuse.text.topSideCharacter, 'Barnaby');
+  assert.equal(reuse.text.topSideCharacterShare, 0.75);
   assert.equal(sum.text.completeShare, 0.5);
   assert.equal(sum.judge.overall, 4);
   const worse = compareToBaseline(sum, { text: { completeShare: 1 }, pictures: { frontOnShare: 0 } });
@@ -173,6 +186,10 @@ await test('the workflow is started by hand only and the key reaches only the ev
   assert.equal((wf.match(/secrets\.GEMINI_API_KEY/g) || []).length, 1);
   assert.ok(!/\$\{\{ inputs\.[a-z]+ \}\}"?\s*\\?$/m.test(wf.split('run: |')[1] || ''), 'inputs reach the shell through env, not inline');
   assert.ok(wf.includes('docs/story-eval/baseline-summary.json'));
+  assert.ok(/picture_stories:[\s\S]*?default: '6'/.test(wf) && wf.includes('--max-pictures 70'), 'pictures for 6 stories, at most 70, by default');
+  const run = readFileSync('scripts/story-eval/run.mjs', 'utf8');
+  assert.ok(run.includes('pictureStories: 6, maxPictures: 70'), 'the same defaults locally');
+  assert.ok(run.includes('daily free allocation') && run.includes('if (quotaUsedUp) return'), 'stops drawing once the daily allowance is used up');
   assert.ok(readFileSync('scratch/run_all_tests.js', 'utf8').includes("'scratch/verify_story_eval.mjs'"));
 });
 
