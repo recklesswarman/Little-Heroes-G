@@ -557,15 +557,28 @@ export async function dispatchLedgerAction(
         throw new HttpsError("failed-precondition", `Missing or inactive reward rule for ${activityType}`);
       }
 
+      // Bonuses (streaks, pet gear, weekly challenges) arrive as what the app worked
+      // out; the server turns them into a buff on the rule's own amount, capped by
+      // the rule's maxBuffPercent, so a tablet can never pay more than that.
+      const rule = ruleSnap.data() || {};
+      const maxBuff = Math.max(0, Math.trunc(Number(rule.maxBuffPercent ?? 50)) || 0);
+      const buffFor = (explicit: unknown, observed: unknown, base: unknown): number => {
+        const fromArgs = Math.max(0, Math.trunc(Number(explicit)) || 0);
+        const fromObserved = observed === undefined || observed === null
+          ? 0
+          : curvesMod.buffPercentFromObserved(Math.max(0, Math.trunc(Number(base)) || 0), observed, maxBuff);
+        return Math.min(maxBuff, Math.max(fromArgs, fromObserved));
+      };
+
       const res = core.plan("recordActivity", {
         wallet: wSnap.data(),
-        rule: ruleSnap.data(),
+        rule,
         activityType,
         activityId,
         cycleId,
         petId: args.petId ?? null,
-        buffPercentTokens: Number(args.buffPercentTokens) || 0,
-        buffPercentXp: Number(args.buffPercentXp) || 0,
+        buffPercentTokens: buffFor(args.buffPercentTokens, args.observedTokens, rule.tokens ?? 0),
+        buffPercentXp: buffFor(args.buffPercentXp, args.observedXp, rule.xp ?? 0),
         day,
         title: String(args.title || rawActivityId),
         existingLock: lockSnap.exists ? lockSnap.data() : null,

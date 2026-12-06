@@ -19,6 +19,7 @@ import { initializeTestEnvironment } from '@firebase/rules-unit-testing';
 import { walletService } from '../src/services/walletService.js';
 import { ledgerClient } from '../src/services/ledgerClient.js';
 import { store } from '../src/state/store.js';
+import { applyBuffPercent, buffPercentFromObserved } from '../shared/ledger/curves.js';
 
 const ledgerRequire = createRequire(new URL('../functions-ledger/package.json', import.meta.url));
 const { initializeApp } = ledgerRequire('firebase-admin/app');
@@ -64,8 +65,8 @@ async function run() {
     await parent('upsertRewardRules', { activityType: 'habit', activityId: 'brush_teeth', tokens: 10, xp: 10, points: 5 });
     await parent('upsertRewardRules', { activityType: 'task', activityId: 'clean_room', tokens: 10, xp: 10, points: 5, approvalGated: true });
     await parent('upsertCatalog', { kind: 'pet', itemId: '2', title: 'Pet 2', costCoins: 50 });
-    await parent('upsertCatalog', { kind: 'reward', itemId: 'reward_ice_cream', title: 'Ice Cream', costPoints: 30 });
-    await parent('upsertCatalog', { kind: 'treat', itemId: 'apple_pack', title: 'Apple Pack', costCoins: 5 });
+    await parent('upsertCatalog', { kind: 'reward', itemId: 'screen_time_30', title: '30 Mins Screen Time', costPoints: 50 });
+    await parent('upsertCatalog', { kind: 'treat', itemId: 'star_berry', title: 'Cosmic Starberry', costCoins: 10 });
     await parent('upsertCatalog', { kind: 'fee', itemId: 'feed_single_pet', title: 'Feed', costCoins: 2 });
 
     // --- Point the real client at the emulator ---
@@ -96,20 +97,53 @@ async function run() {
         fromCache: false
       });
     };
+    // Wrapped store methods answer right away and send to the server in the background.
+    const op = async (fn) => {
+      store.__lastLedgerOp = null;
+      const out = await fn();
+      await store.__lastLedgerOp?.catch?.(() => {});
+      await new Promise((r) => setTimeout(r, 0));
+      return out;
+    };
     await syncSnapshot();
     const heroA = store.state.heroes[0];
     heroA.id = 'hero_a';
     heroA.activePetId = '1';
     store.state.selectedHero = heroA;
     store.state.parentSettings = { ...(store.state.parentSettings || {}), timeZone: 'America/New_York' };
+    // The app only sends what is on its own lists, so the chore has to be there too.
+    store.state.taskForest = [
+      ...(store.state.taskForest || []).filter((t) => t.id !== 'clean_room'),
+      { id: 'clean_room', title: 'Clean Room', zone: 'Task Forest', icon: 'cleaning_services', coins: 10, points: 5, xp: 10, completed: false, pointsApproved: false }
+    ];
+    // Profile saves go through the rules as the family tablet, like on a real device.
+    const tabletDb = testEnv.authenticatedContext(TABLET.uid, { firebase: { sign_in_provider: 'anonymous' } }).firestore();
+    const profileWrites = [];
+    ledgerClient.updateHeroProfileFields = async (code, heroId, fields) => {
+      try {
+        const patch = Object.fromEntries(Object.entries(fields || {}).filter(([, v]) => v !== undefined));
+        if (!Object.keys(patch).length) return false;
+        await tabletDb.collection('households').doc(String(code || CODE).toUpperCase()).collection('heroes').doc(heroId).update(patch);
+        profileWrites.push({ heroId, fields, ok: true });
+        return true;
+      } catch (err) {
+        profileWrites.push({ heroId, fields, ok: false, err });
+        throw err;
+      }
+    };
 
     const start = (await wallet()).balances;
 
     // Earn: habit pays once per day.
-    await store.toggleHabitIsland('brush_teeth');
+    await op(() => store.toggleHabitIsland('brush_teeth'));
     let w = await wallet();
-    assert.equal(w.balances.HABIT_TOKENS, start.HABIT_TOKENS + 10, 'habit pays tokens');
-    await store.toggleHabitIsland('brush_teeth');
+    // The rule pays 10; a bonus the app gave (a pet's coin boost, say) goes on top, capped at 50%.
+    const habitCall = results.find((r) => r.payload.action === 'recordActivity' && r.payload.args.activityType === 'habit');
+    assert.ok(habitCall, 'habit reached the server');
+    const habitPay = applyBuffPercent(10, buffPercentFromObserved(10, habitCall.payload.args.observedTokens, 50), 50);
+    assert.ok(habitPay >= 10 && habitPay <= 15);
+    assert.equal(w.balances.HABIT_TOKENS, start.HABIT_TOKENS + habitPay, 'habit pays the rule amount plus the app\'s bonus');
+    await op(() => store.toggleHabitIsland('brush_teeth'));
     assert.equal((await wallet()).balances.HABIT_TOKENS, w.balances.HABIT_TOKENS, 'second habit the same day pays nothing');
     console.log('  ✅ recordActivity from the app pays once per day');
 
@@ -120,66 +154,68 @@ async function run() {
     const habitReq = await pendingFor('morning_brush');
     assert.ok(habitReq, 'habit creates a pending points request');
     const pts = (await wallet()).balances.GOLD_POINTS;
-    await store.approveParentRequest(habitReq.id);
+    await op(() => store.approveParentRequest(habitReq.id));
     assert.equal((await wallet()).balances.GOLD_POINTS, pts + 5, 'approving the request pays the points');
 
     // Task: reject takes the earn back and reopens it for a redo the same day.
-    await store.toggleTaskForest('clean_room');
+    const tokensBeforeTask = (await wallet()).balances.HABIT_TOKENS;
+    await op(() => store.toggleTaskForest('clean_room'));
     await syncSnapshot();
     let taskReq = await pendingFor('clean_room');
     assert.ok(taskReq, 'task creates a pending points request');
     const tokensAfterEarn = (await wallet()).balances.HABIT_TOKENS;
-    await store.rejectParentRequest(taskReq.id);
+    await op(() => store.rejectParentRequest(taskReq.id));
     assert.equal((await hRef.collection('approval_requests').doc(taskReq.id).get()).data().status, 'rejected');
-    assert.equal((await wallet()).balances.HABIT_TOKENS, tokensAfterEarn - 10, 'rejected task takes its tokens back');
+    assert.equal((await wallet()).balances.HABIT_TOKENS, tokensBeforeTask, 'rejected task takes its tokens back');
+    assert.ok(tokensAfterEarn >= tokensBeforeTask + 10, 'the task paid at least its rule amount');
     await syncSnapshot();
-    await store.toggleTaskForest('clean_room');
+    await op(() => store.toggleTaskForest('clean_room'));
     assert.equal((await wallet()).balances.HABIT_TOKENS, tokensAfterEarn, 'redo after rejection pays again');
     await syncSnapshot();
     taskReq = await pendingFor('clean_room');
     assert.ok(taskReq, 'redo creates a new pending request');
-    await store.approveParentRequest(taskReq.id);
+    await op(() => store.approveParentRequest(taskReq.id));
     assert.equal((await wallet()).balances.GOLD_POINTS, pts + 10, 'approved redo pays the points');
     console.log('  ✅ task approve / reject / redo from the parent panel reach the server');
 
     // Purchase a pet.
     await syncSnapshot();
     const beforeBuy = (await wallet()).balances.HABIT_TOKENS;
-    await store.buyPet('2');
+    await op(() => store.buyPet('2'));
     assert.equal((await wallet()).balances.HABIT_TOKENS, beforeBuy - 50, 'pet purchase charges the catalog price');
     console.log('  ✅ purchase charges the server catalog price');
 
     // Treats: buy then consume.
     await syncSnapshot();
-    await store.buyTreatPack('apple_pack');
+    await op(() => store.buyTreatPack('star_berry'));
     await syncSnapshot();
-    const inv = (await hRef.collection('inventory').get()).docs.map((d) => d.data()).find((i) => i.itemId === 'apple_pack');
+    const inv = (await hRef.collection('inventory').get()).docs.map((d) => d.data()).find((i) => i.itemId === 'star_berry');
     assert.ok(inv && Number(inv.qty ?? inv.quantity) > 0, 'treat pack lands in inventory');
-    await store.feedPetTreat('1', 'apple_pack');
+    await op(() => store.feedPetTreat('1', 'star_berry'));
     console.log('  ✅ treat purchase lands in inventory');
 
     // Reward: request holds points, reject releases, request + approve captures.
     await syncSnapshot();
     const pts0 = (await wallet()).balances.GOLD_POINTS;
-    await store.redeemRealLifeReward('reward_ice_cream');
+    await op(() => store.redeemRealLifeReward('screen_time_30'));
     await syncSnapshot();
     let rewardReq = (await hRef.collection('approval_requests').where('status', '==', 'pending').get()).docs
       .map((d) => ({ id: d.id, ...d.data() })).find((r) => r.kind === 'reward' || r.holdId);
     assert.ok(rewardReq, 'reward request creates a pending request with a hold');
-    await store.rejectParentRequest(rewardReq.id);
+    await op(() => store.rejectParentRequest(rewardReq.id));
     assert.equal((await wallet()).balances.GOLD_POINTS, pts0, 'rejected reward returns the points');
-    await store.redeemRealLifeReward('reward_ice_cream');
+    await op(() => store.redeemRealLifeReward('screen_time_30'));
     await syncSnapshot();
     rewardReq = (await hRef.collection('approval_requests').where('status', '==', 'pending').get()).docs
       .map((d) => ({ id: d.id, ...d.data() })).find((r) => r.kind === 'reward' || r.holdId);
-    await store.approveParentRequest(rewardReq.id);
-    assert.equal((await wallet()).balances.GOLD_POINTS, pts0 - 30, 'approved reward spends the points');
+    await op(() => store.approveParentRequest(rewardReq.id));
+    assert.equal((await wallet()).balances.GOLD_POINTS, pts0 - 50, 'approved reward spends the points');
     console.log('  ✅ reward request / approve / reject from the app reach the server');
 
     // Parent edit: adjust to new balances and level.
     await syncSnapshot();
     if (typeof store.editHero === 'function') {
-      await store.editHero('hero_a', { coins: 777, points: 123, level: 3 });
+      await op(() => store.editHero('hero_a', { coins: 777, points: 123, level: 3 }));
       w = await wallet();
       assert.equal(w.balances.HABIT_TOKENS, 777, 'parent edit sets tokens');
       assert.equal(w.balances.GOLD_POINTS, 123, 'parent edit sets points');
@@ -207,7 +243,7 @@ async function run() {
       () => store.deleteHero('hero_new')
     ];
     for (const fn of extra) {
-      try { await fn(); } catch { /* business errors are fine here; shape errors are checked below */ }
+      try { await op(fn); } catch { /* business errors are fine here; shape errors are checked below */ }
     }
 
     const shapeErrors = results.filter((r) => !r.ok && isShapeError(r.err));
@@ -215,6 +251,13 @@ async function run() {
       console.error(`  ❌ ${r.payload.action}: ${r.err.message} args=${JSON.stringify(r.payload.args)}`);
     }
     assert.equal(shapeErrors.length, 0, `${shapeErrors.length} app calls were rejected by the server for their shape`);
+    const deniedProfiles = profileWrites.filter((w) => !w.ok);
+    for (const w of deniedProfiles) {
+      console.error(`  ❌ profile save for ${w.heroId} refused: ${w.err?.code || w.err?.message} keys=${Object.keys(w.fields || {}).join(',')}`);
+    }
+    assert.ok(profileWrites.length > 0, 'the app saved kid profile changes');
+    assert.equal(deniedProfiles.length, 0, 'every kid profile save is allowed by the rules');
+    console.log(`  ✅ ${profileWrites.length} kid profile saves accepted by the rules`);
     const actions = [...new Set(results.map((r) => r.payload.action))].sort();
     console.log(`  ✅ ${results.length} app calls across ${actions.length} actions accepted by the server's contract (${actions.join(', ')})`);
     const otherErrors = results.filter((r) => !r.ok);

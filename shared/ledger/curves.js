@@ -131,3 +131,16 @@ export function applyBuffPercent(base, buffPercent, maxBuffPercent = 50) {
   if (base === 0 || buffPercent === 0) return base;
   return base + Math.round((base * buffPercent) / 100);
 }
+
+/**
+ * The buff percent that turns `base` into `observed`: what the app worked out with
+ * streaks, pet gear and other bonuses. Whole percent, rounded down, never above
+ * maxBuffPercent, and 0 when the app saw nothing extra.
+ */
+export function buffPercentFromObserved(base, observed, maxBuffPercent = 50) {
+  assertNonNegInt(base, "base");
+  assertNonNegInt(maxBuffPercent, "maxBuffPercent");
+  const obs = Math.floor(Number(observed));
+  if (!Number.isFinite(obs) || base === 0 || obs <= base) return 0;
+  return Math.min(maxBuffPercent, Math.floor(((obs - base) * 100) / base));
+}

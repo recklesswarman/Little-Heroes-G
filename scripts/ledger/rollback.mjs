@@ -13,7 +13,7 @@
 
 import { createRequire } from 'node:module';
 import { pathToFileURL } from 'node:url';
-import { heroLevelFromCum, petLevelFromCum } from '../../shared/ledger/curves.js';
+import { legacyHeroFromLedger } from '../../shared/ledgerProjection.js';
 import { stampHero } from './restore_from_snapshot.mjs';
 
 const requireFromLedger = createRequire(new URL('../../functions-ledger/package.json', import.meta.url));
@@ -24,74 +24,8 @@ function nonNeg(v) {
   return Number.isFinite(n) && n > 0 ? n : 0;
 }
 
-/**
- * Pure: one hero in the legacy shape, from its wallet, profile and inventory docs.
- * Legacy keeps XP as "into the current level", pets in per-hero maps, and owned
- * pets, themes, habitat slots and treats on the hero itself.
- */
-export function legacyHeroFromLedger(heroId, wallet, profile, heroInv, base = {}) {
-  const w = wallet || {};
-  const p = profile || {};
-  const balances = w.balances || {};
-  const hero = heroLevelFromCum(nonNeg(balances.HERO_XP));
-
-  const petSparkMap = { ...(base.petSparkMap || {}) };
-  const petLevelMap = { ...(base.petLevelMap || {}) };
-  const petXpMap = { ...(base.petXpMap || {}) };
-  for (const [pid, pet] of Object.entries(w.pets || {})) {
-    const cum = nonNeg(pet?.PET_XP);
-    const lv = petLevelFromCum(cum);
-    petSparkMap[pid] = nonNeg(pet?.PET_SPARKS);
-    petLevelMap[pid] = lv.level;
-    petXpMap[pid] = lv.xpIntoLevel;
-  }
-
-  const unlockedPetIds = new Set();
-  const unlockedThemes = new Set(Array.isArray(base.unlockedThemes) ? base.unlockedThemes : []);
-  // Legacy keeps treat stock as a plain count per treat id (see buyTreatPack).
-  const consumables = base.consumables && typeof base.consumables === 'object' && !Array.isArray(base.consumables)
-    ? { ...base.consumables }
-    : {};
-  let extraSlots = 0;
-  let sawSlotDoc = false;
-  for (const item of heroInv) {
-    const qty = nonNeg(item.qty ?? item.quantity);
-    if (item.kind === 'pet' && qty > 0) unlockedPetIds.add(String(item.itemId));
-    else if (item.kind === 'theme' && qty > 0) unlockedThemes.add(item.itemId);
-    else if (item.kind === 'habitat_slot') { sawSlotDoc = true; extraSlots += qty; }
-    else if (item.kind === 'treat') {
-      const servings = nonNeg(item.servingsRemaining ?? qty);
-      if (servings > 0) consumables[item.itemId] = servings;
-      else delete consumables[item.itemId];
-    }
-  }
-
-  const activePetId = p.activePetId ?? base.activePetId ?? null;
-  const activeSparks = activePetId != null ? nonNeg(petSparkMap[String(activePetId)]) : nonNeg(base.sparks);
-
-  const merged = {
-    ...base,
-    ...p,
-    id: heroId,
-    name: p.name || base.name || heroId,
-    points: nonNeg(balances.GOLD_POINTS),
-    coins: nonNeg(balances.HABIT_TOKENS),
-    level: hero.level,
-    xp: hero.xpIntoLevel,
-    xpNext: hero.xpNext,
-    sparks: activeSparks,
-    evolutionSparks: activeSparks,
-    petSparkMap,
-    petLevelMap,
-    petXpMap,
-    unlockedPetIds: unlockedPetIds.size > 0 ? Array.from(unlockedPetIds) : (p.unlockedPetIds || base.unlockedPetIds || []),
-    unlockedThemes: Array.from(unlockedThemes),
-    consumables,
-    habitatSlots: sawSlotDoc ? 1 + extraSlots : (base.habitatSlots ?? p.habitatSlots ?? 1)
-  };
-  if (activePetId != null) merged.activePetId = activePetId;
-  return merged;
-}
+// Moved to shared/ledgerProjection.js so the app can use it too.
+export { legacyHeroFromLedger };
 
 /** Pure: one pending approval_requests doc in the legacy pendingApprovals shape. */
 export function legacyApprovalFromLedger(id, r, earnTxn) {
