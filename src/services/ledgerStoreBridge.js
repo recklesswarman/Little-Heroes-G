@@ -55,6 +55,26 @@ function _today(store) {
 
 // approval_requests written by the server carry kind 'reward' (holds) or 'task';
 // older client copies used type 'reward_redemption'.
+/**
+ * A server approval request in the shape the app's own approve/reject code and the
+ * Parent Portal read (`type`, `kidId`, `rewardPoints`, `costPoints`), so rejecting a
+ * chore marks its log for a redo the same day, as it does in legacy mode.
+ */
+export function legacyApprovalFromServer(req = {}, store = null) {
+  const kidId = req.kidId || req.heroId;
+  const isReward = _isRewardRequest(req);
+  const amount = Number(req.amount ?? req.points ?? 0) || 0;
+  const kid = (store?.state?.heroes || []).find((h) => h && h.id === kidId);
+  return {
+    ...req,
+    kidId,
+    kidName: req.kidName || kid?.name || '',
+    type: req.type || (isReward ? 'reward' : 'task_point_approval'),
+    rewardPoints: req.rewardPoints ?? (isReward ? 0 : amount),
+    ...(isReward ? { costPoints: req.costPoints ?? amount } : {})
+  };
+}
+
 function _isRewardRequest(req) {
   if (!req) return false;
   return req.kind === 'reward' || req.type === 'reward_redemption' || Boolean(req.holdId);
@@ -242,11 +262,7 @@ export function attachLedgerBridge(store) {
       // Sync live pending approval_requests into store.state.pendingApprovals for Parent Portal
       const livePending = walletService.getPendingApprovals();
       if (store.state) {
-        store.state.pendingApprovals = livePending.map((req) => ({
-          ...req,
-          kidId: req.kidId || req.heroId,
-          rewardPoints: req.rewardPoints ?? req.amount ?? req.points ?? 0
-        }));
+        store.state.pendingApprovals = livePending.map((req) => legacyApprovalFromServer(req, store));
       }
 
       if (typeof store.notify === 'function') {
