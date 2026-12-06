@@ -19,6 +19,7 @@ import { initializeTestEnvironment } from '@firebase/rules-unit-testing';
 import { walletService } from '../src/services/walletService.js';
 import { ledgerClient } from '../src/services/ledgerClient.js';
 import { store } from '../src/state/store.js';
+import { applyBuffPercent, buffPercentFromObserved } from '../shared/ledger/curves.js';
 
 const ledgerRequire = createRequire(new URL('../functions-ledger/package.json', import.meta.url));
 const { initializeApp } = ledgerRequire('firebase-admin/app');
@@ -136,7 +137,12 @@ async function run() {
     // Earn: habit pays once per day.
     await op(() => store.toggleHabitIsland('brush_teeth'));
     let w = await wallet();
-    assert.equal(w.balances.HABIT_TOKENS, start.HABIT_TOKENS + 10, 'habit pays tokens');
+    // The rule pays 10; a bonus the app gave (a pet's coin boost, say) goes on top, capped at 50%.
+    const habitCall = results.find((r) => r.payload.action === 'recordActivity' && r.payload.args.activityType === 'habit');
+    assert.ok(habitCall, 'habit reached the server');
+    const habitPay = applyBuffPercent(10, buffPercentFromObserved(10, habitCall.payload.args.observedTokens, 50), 50);
+    assert.ok(habitPay >= 10 && habitPay <= 15);
+    assert.equal(w.balances.HABIT_TOKENS, start.HABIT_TOKENS + habitPay, 'habit pays the rule amount plus the app\'s bonus');
     await op(() => store.toggleHabitIsland('brush_teeth'));
     assert.equal((await wallet()).balances.HABIT_TOKENS, w.balances.HABIT_TOKENS, 'second habit the same day pays nothing');
     console.log('  ✅ recordActivity from the app pays once per day');
@@ -152,6 +158,7 @@ async function run() {
     assert.equal((await wallet()).balances.GOLD_POINTS, pts + 5, 'approving the request pays the points');
 
     // Task: reject takes the earn back and reopens it for a redo the same day.
+    const tokensBeforeTask = (await wallet()).balances.HABIT_TOKENS;
     await op(() => store.toggleTaskForest('clean_room'));
     await syncSnapshot();
     let taskReq = await pendingFor('clean_room');
@@ -159,7 +166,8 @@ async function run() {
     const tokensAfterEarn = (await wallet()).balances.HABIT_TOKENS;
     await op(() => store.rejectParentRequest(taskReq.id));
     assert.equal((await hRef.collection('approval_requests').doc(taskReq.id).get()).data().status, 'rejected');
-    assert.equal((await wallet()).balances.HABIT_TOKENS, tokensAfterEarn - 10, 'rejected task takes its tokens back');
+    assert.equal((await wallet()).balances.HABIT_TOKENS, tokensBeforeTask, 'rejected task takes its tokens back');
+    assert.ok(tokensAfterEarn >= tokensBeforeTask + 10, 'the task paid at least its rule amount');
     await syncSnapshot();
     await op(() => store.toggleTaskForest('clean_room'));
     assert.equal((await wallet()).balances.HABIT_TOKENS, tokensAfterEarn, 'redo after rejection pays again');
