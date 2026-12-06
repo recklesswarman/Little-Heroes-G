@@ -57,6 +57,21 @@ node scripts/ledger/backfill.mjs --code <HOUSEHOLD_CODE> --dry-run
 
 Inspect `joinedMembers` in the JSON output. Wait until every family tablet/phone has opened the updated app at least once (so `joinHouseholdOnStart` has registered its member doc).
 
+### Step 1b: Archive an Earlier Attempt (only if the dry run finds one)
+
+If `previousAttempt.found` is `true`, the household still has wallets, profiles,
+transactions or a `preCutoverSnapshot` from an earlier cutover. `--freeze` refuses
+until they are moved aside, because the cutover would otherwise keep the old wallets:
+
+```bash
+node scripts/ledger/backfill.mjs --code <HOUSEHOLD_CODE> --archive-previous
+```
+
+It only runs on a legacy household. Every document is copied to
+`ledger_archive/<stamp>/<collection>/<id>` (the old snapshot to
+`private/archivedPreCutover_<stamp>`) before the originals are deleted. Catalog,
+reward rules and settings stay.
+
 ## Step 2: Freeze Legacy Writes & Capture Snapshot
 
 ```bash
@@ -76,7 +91,8 @@ This creates:
 - `heroes/{heroId}` (non-currency profiles + per-kid HQ filtered by `furnitureOwners`)
 - `inventory/{heroId}__{itemId}`
 - `approval_requests/{id}` (preserving `metadata.legacyAward` and `holds/{id}`)
-- `private/parentAuth` (scrypt-hashed PIN) and deletes plain-text `pin` from `parentSettings` & `stateSnapshot.parentSettings`
+- `daily_claims/{heroId}__{task}__{day}` for habits and chores already paid today (from the `task_logs` subcollection and the household doc), so they don't pay again on cutover day; a rejected one (Needs Redo) can still be redone
+- `private/parentAuth` (scrypt hash of today's PIN, replacing any older hash) and deletes plain-text `pin` from `parentSettings` & `stateSnapshot.parentSettings`
 - `public/walletSummary` (for Pi fridge display / weekly reports)
 - Flips `ledgerMode: 'authoritative'`
 

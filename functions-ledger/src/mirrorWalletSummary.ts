@@ -32,8 +32,15 @@ export async function mirrorWalletSummaryForHero(
 
   const balances = walletData.balances || {};
   const held = walletData.held || {};
-  const petSparks = walletData.petSparks || {};
-  const petXp = walletData.petXp || {};
+  // The ledger keeps pet balances as pets[petId].{PET_SPARKS, PET_XP}; older wallets
+  // used flat petSparks / petXp maps.
+  const petSparks: Record<string, number> = { ...(walletData.petSparks || {}) };
+  const petXp: Record<string, number> = { ...(walletData.petXp || {}) };
+  for (const [pid, pet] of Object.entries((walletData.pets || {}) as Record<string, any>)) {
+    if (!pet || typeof pet !== "object") continue;
+    if (pet.PET_SPARKS !== undefined) petSparks[pid] = Math.max(0, Number(pet.PET_SPARKS) || 0);
+    if (pet.PET_XP !== undefined) petXp[pid] = Math.max(0, Number(pet.PET_XP) || 0);
+  }
 
   // Total sparks across pets (plus per-pet map for fridge display)
   let totalSparks = 0;

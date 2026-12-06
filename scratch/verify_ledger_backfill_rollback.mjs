@@ -232,6 +232,12 @@ async function run() {
     await mirrorWalletSummaryForHero(adminDb, CODE, 'hero_a', walletAData);
     const summaryData = (await hRef.collection('public').doc('walletSummary').get()).data();
     assert.equal(summaryData.heroes.hero_a.coins, 195); // 200 + 25 - 30
+    const walletPetSparks = Object.values(walletAData.pets || {}).reduce((sum, p) => sum + (Number(p?.PET_SPARKS) || 0), 0);
+    assert.ok(walletPetSparks > 0, 'fixture kid has pet sparks');
+    assert.equal(summaryData.heroes.hero_a.sparks, walletPetSparks, 'the fridge summary shows the pets\' sparks from wallet.pets');
+    for (const [pid, p] of Object.entries(walletAData.pets || {})) {
+      assert.equal(summaryData.heroes.hero_a.petSparks[pid], Number(p.PET_SPARKS) || 0);
+    }
     const mergedForPi = mergeWalletSummaryIntoState({ heroes: [{ id: 'hero_a', name: 'Leo', coins: 0, points: 0 }] }, summaryData);
     assert.equal(mergedForPi.heroes[0].coins, 195);
     console.log('  ✅ mirrorWalletSummaryForHero & server/householdReader.js merge verified');

@@ -187,7 +187,10 @@ export function buildCatalog(householdData) {
   const out = new Map();
   const put = (c) => { if (!out.has(c.docId)) out.set(c.docId, c); };
 
-  for (const p of PETS_DATABASE) {
+  // The built-in pets plus the household's own (custom and AI pets live in its pets list).
+  const householdPets = Array.isArray(s.pets) ? s.pets : [];
+  for (const p of [...PETS_DATABASE, ...householdPets]) {
+    if (p?.id === undefined || p?.id === null || p.id === '') continue;
     put(cat('pet', p.id, p.name, { coins: PET_PRICE_COINS }, { grantReasons: ['starter_pet', 'adopt', 'egg_hatch'] }));
   }
   put(cat('habitat_slot', 'habitat_slot', 'Habitat Slot', { coins: HABITAT_SLOT_COINS }));

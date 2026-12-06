@@ -7,6 +7,8 @@
  *
  * Modes:
  *   --dry-run   Inspect household state, balances, furnitureOwners & joined devices (no writes)
+ *   --archive-previous  Move an earlier attempt's wallets, transactions, profiles and
+ *               snapshot to ledger_archive/{stamp} (legacy households only; copy, then delete)
  *   --freeze    Set ledgerMode='migrating' and snapshot pre-cutover state to private/preCutoverSnapshot
  *   --cutover   Idempotently create wallets, BACKFILL txns, heroes, inventory, approvals, holds,
  *               scrypt-hashed private/parentAuth (deleting plain-text PIN), public/walletSummary,
@@ -88,6 +90,23 @@ function legacyPetValue(h, data, mapName, pid) {
 }
 
 /**
+ * A pet's sparks in the order the app reads them (store.getPetSparks): the kid's own
+ * map, then the household map keyed `${heroId}_${petId}` (or by hero), then the kid's
+ * `sparks` for the active pet, and only then an old flat household entry.
+ */
+function legacyPetSparks(h, data, pid, activePetId) {
+  const own = objOrEmpty(h.petSparkMap);
+  if (own[pid] !== undefined) return own[pid];
+  const top = objOrEmpty(data.petSparkMap ?? data.stateSnapshot?.petSparkMap);
+  if (top[`${h.id}_${pid}`] !== undefined) return top[`${h.id}_${pid}`];
+  const byHero = objOrEmpty(top[h.id]);
+  if (byHero[pid] !== undefined) return byHero[pid];
+  if (pid === activePetId && (h.sparks ?? h.evolutionSparks) !== undefined) return h.sparks ?? h.evolutionSparks;
+  if (top[pid] !== undefined && typeof top[pid] !== 'object') return top[pid];
+  return undefined;
+}
+
+/**
  * Pure: the opening pet balances for one legacy hero, matching how the legacy
  * store reads them (store.getPetSparks / pet level + xp-into-level maps).
  * Returns { [petId]: { PET_XP (cumulative), PET_SPARKS, level, xpIntoLevel } }.
@@ -107,9 +126,7 @@ export function legacyHeroPets(h, data) {
   for (const pid of ids) {
     const level = Math.max(1, nonNegInt(legacyPetValue(h, data, 'petLevelMap', pid) ?? 1));
     const xpIntoLevel = nonNegInt(legacyPetValue(h, data, 'petXpMap', pid) ?? 0);
-    let sparks = legacyPetValue(h, data, 'petSparkMap', pid);
-    // hero.sparks is the active pet's balance when it has no per-pet entry.
-    if (sparks === undefined && pid === activePetId) sparks = h.sparks ?? h.evolutionSparks;
+    const sparks = legacyPetSparks(h, data, pid, activePetId);
     pets[pid] = {
       PET_XP: petCumFrom(level, xpIntoLevel),
       PET_SPARKS: nonNegInt(sparks ?? 0),
@@ -162,6 +179,116 @@ function isRewardRequest(req) {
   return req.type === 'reward' || req.type === 'reward_redemption' || req.kind === 'reward' || Boolean(req.rewardId);
 }
 
+/** What an earlier cutover leaves behind, moved aside by --archive-previous. */
+export const PREVIOUS_ATTEMPT_COLLECTIONS = Object.freeze([
+  'wallets', 'ledger_transactions', 'holds', 'approval_requests', 'inventory',
+  'activity_locks', 'daily_claims', 'heroes'
+]);
+
+/** The household day of a moment, the way the server and the app work it out. */
+export function householdDay(ms, timeZone) {
+  try {
+    return new Intl.DateTimeFormat('en-CA', { timeZone, year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date(ms));
+  } catch {
+    return new Date(ms).toISOString().slice(0, 10);
+  }
+}
+
+/**
+ * Pure: the daily_claims docs for habits and chores the app already paid today, so the
+ * ledger's once-per-day rule counts them and they don't pay again on cutover day.
+ * A rejected log (Needs Redo) gets no claim, so the kid can still redo it.
+ */
+export function todaysClaimsFromLogs(logs, heroIds, nowMs, timeZone) {
+  const today = householdDay(nowMs, timeZone);
+  const known = new Set(heroIds.map(String));
+  const claims = new Map();
+  for (const log of Array.isArray(logs) ? logs : []) {
+    if (!log || !log.taskId || !known.has(String(log.heroId))) continue;
+    if (String(log.status || '') === 'rejected') continue;
+    const at = log.completedAt || log.timestamp;
+    const ms = typeof at === 'number' ? at : Date.parse(at);
+    if (!Number.isFinite(ms) || householdDay(ms, timeZone) !== today) continue;
+    const heroId = sanitizeIdSegment(String(log.heroId), 'heroId');
+    const lockKey = canonicalTaskId(String(log.taskId));
+    const docId = activityLockDocId(heroId, `${lockKey}__${today}`);
+    if (claims.has(docId)) continue;
+    claims.set(docId, {
+      docId,
+      data: { heroId, lockKey, day: today, cycleId: today, txnId: `backfill_v1_legacy_${sanitizeIdSegment(String(log.id || lockKey), 'logId')}`, source: 'backfill' }
+    });
+  }
+  return [...claims.values()];
+}
+
+async function previousAttemptCounts(hRef) {
+  const counts = {};
+  for (const name of PREVIOUS_ATTEMPT_COLLECTIONS) {
+    const agg = await hRef.collection(name).count().get();
+    const n = agg.data().count;
+    if (n > 0) counts[name] = n;
+  }
+  const snap = await hRef.collection('private').doc('preCutoverSnapshot').get();
+  const summary = await hRef.collection('public').doc('walletSummary').get();
+  return {
+    found: Object.keys(counts).length > 0 || snap.exists || summary.exists,
+    counts,
+    preCutoverSnapshot: snap.exists,
+    walletSummary: summary.exists
+  };
+}
+
+/**
+ * Moves an earlier attempt's ledger data out of the way (legacy households only):
+ * every doc is copied to ledger_archive/{stamp}/{collection}/{id} and the old snapshot
+ * to private/archivedPreCutover_{stamp}, then the originals are deleted. Catalog,
+ * reward rules and settings stay, since seed_ledger.mjs keeps them up to date.
+ */
+export async function archivePreviousAttempt(db, hRef, data, nowMs) {
+  if ((data.ledgerMode || 'legacy') !== 'legacy') {
+    throw new Error(`Household is ${data.ledgerMode}; only a legacy household's old ledger data can be archived`);
+  }
+  const stamp = new Date(nowMs).toISOString().replace(/[:.]/g, '-');
+  const archiveRef = hRef.collection('ledger_archive').doc(stamp);
+  const counts = {};
+  const copies = [];
+  const deletes = [];
+  for (const name of PREVIOUS_ATTEMPT_COLLECTIONS) {
+    const qs = await hRef.collection(name).get();
+    if (qs.empty) continue;
+    counts[name] = qs.size;
+    for (const d of qs.docs) {
+      copies.push((b) => b.set(archiveRef.collection(name).doc(d.id), d.data()));
+      deletes.push((b) => b.delete(d.ref));
+    }
+  }
+  const singles = [
+    { from: hRef.collection('private').doc('preCutoverSnapshot'), to: hRef.collection('private').doc(`archivedPreCutover_${stamp}`), label: 'preCutoverSnapshot' },
+    { from: hRef.collection('public').doc('walletSummary'), to: archiveRef.collection('public').doc('walletSummary'), label: 'walletSummary' }
+  ];
+  for (const one of singles) {
+    const snap = await one.from.get();
+    if (!snap.exists) continue;
+    counts[one.label] = 1;
+    copies.push((b) => b.set(one.to, snap.data()));
+    deletes.push((b) => b.delete(one.from));
+  }
+  if (copies.length === 0) return { archived: false, counts };
+  await archiveRef.set({ archivedAt: new Date(nowMs).toISOString(), counts });
+  // Every copy lands before anything is deleted.
+  await commitInBatches(db, copies);
+  await commitInBatches(db, deletes);
+  return { archived: true, archiveId: stamp, counts };
+}
+
+async function commitInBatches(db, ops) {
+  for (let i = 0; i < ops.length; i += 400) {
+    const batch = db.batch();
+    ops.slice(i, i + 400).forEach((op) => op(batch));
+    await batch.commit();
+  }
+}
+
 export const FREEZE_SETTLE_MS = 60 * 1000;
 
 /**
@@ -172,8 +299,8 @@ export async function backfillHousehold(db, rawCode, { mode = 'dry-run', nowMs =
   if (!/^[A-Z0-9_-]{4,32}$/.test(code)) {
     throw new Error(`Invalid household code: ${rawCode}`);
   }
-  if (!['dry-run', 'freeze', 'cutover'].includes(mode)) {
-    throw new Error(`Invalid mode: ${mode}. Expected dry-run | freeze | cutover`);
+  if (!['dry-run', 'archive-previous', 'freeze', 'cutover'].includes(mode)) {
+    throw new Error(`Invalid mode: ${mode}. Expected dry-run | archive-previous | freeze | cutover`);
   }
 
   const hRef = db.collection('households').doc(code);
@@ -208,11 +335,16 @@ export async function backfillHousehold(db, rawCode, { mode = 'dry-run', nowMs =
     furnitureOwnersCount: Object.keys(furnitureOwners).length,
     joinedMembersCount: members.length,
     joinedMembers: members.map((m) => ({ uid: m.uid, deviceLabel: m.deviceLabel || 'Hero Device', role: m.role || 'device' })),
-    hasPlainTextPin: Boolean(data.parentSettings?.pin || data.stateSnapshot?.parentSettings?.pin)
+    hasPlainTextPin: Boolean(data.parentSettings?.pin || data.stateSnapshot?.parentSettings?.pin),
+    previousAttempt: (data.ledgerMode || 'legacy') === 'legacy' ? await previousAttemptCounts(hRef) : null
   };
 
   if (mode === 'dry-run') {
     return report;
+  }
+
+  if (mode === 'archive-previous') {
+    return { ...report, ...(await archivePreviousAttempt(db, hRef, data, nowMs)) };
   }
 
   const nowTs = Timestamp.fromMillis(nowMs);
@@ -222,6 +354,9 @@ export async function backfillHousehold(db, rawCode, { mode = 'dry-run', nowMs =
   if (mode === 'freeze') {
     if ((data.ledgerMode || 'legacy') !== 'legacy') {
       throw new Error(`Household ${code} is already ${data.ledgerMode}; freeze only runs on a legacy household`);
+    }
+    if (report.previousAttempt?.found) {
+      throw new Error(`${code} still has ledger data from an earlier attempt (${JSON.stringify(report.previousAttempt.counts)}${report.previousAttempt.preCutoverSnapshot ? ', preCutoverSnapshot' : ''}). Run --archive-previous first so the cutover starts clean.`);
     }
     const existingSnap = await snapRef.get();
     if (existingSnap.exists) {
@@ -466,13 +601,31 @@ export async function backfillHousehold(db, rawCode, { mode = 'dry-run', nowMs =
     }
   }
 
+  // 3b. Habits and chores already paid today count toward the once-per-day rule.
+  const cfg = (await hRef.collection('ledger_config').doc('household').get()).data() || {};
+  const timeZone = String(cfg.timeZone || data.parentSettings?.timeZone || data.stateSnapshot?.parentSettings?.timeZone || 'America/New_York');
+  const logs = [
+    ...(Array.isArray(data.taskCompletionLogs) ? data.taskCompletionLogs : []),
+    ...(Array.isArray(data.stateSnapshot?.taskCompletionLogs) ? data.stateSnapshot.taskCompletionLogs : []),
+    ...(await hRef.collection('task_logs').get()).docs.map((d) => ({ id: d.id, ...d.data() }))
+  ];
+  const claims = todaysClaimsFromLogs(logs, heroes.map((h) => h.id), nowMs, timeZone);
+  let claimsWritten = 0;
+  for (const c of claims) {
+    const ref = hRef.collection('daily_claims').doc(c.docId);
+    if ((await ref.get()).exists) continue;
+    await ref.set({ ...c.data, createdAt: nowIso });
+    claimsWritten++;
+  }
+
   // 4. Hash parent PIN into private/parentAuth and delete plain-text PIN from both copies
   // No PIN in the household means none is set up: leave parentAuth absent so the
   // family tablet sets the first one (never invent a default PIN).
   const plainPin = String(data.parentSettings?.pin || data.stateSnapshot?.parentSettings?.pin || '').trim();
   const authRef = hRef.collection('private').doc('parentAuth');
   if (plainPin && !/^\d{4,8}$/.test(plainPin)) warnings.push('legacy PIN is not 4-8 digits; not migrated');
-  if (/^\d{4,8}$/.test(plainPin) && !(await authRef.get()).exists) {
+  // Always from today's PIN: a hash left by an earlier attempt may be for an old PIN.
+  if (/^\d{4,8}$/.test(plainPin)) {
     const { hash, salt } = hashPin(plainPin);
     await authRef.set({
       pinHash: hash,
@@ -481,7 +634,7 @@ export async function backfillHousehold(db, rawCode, { mode = 'dry-run', nowMs =
       failedAttempts: 0,
       lockedUntil: null,
       updatedAt: nowTs
-    });
+    }, { merge: true });
   }
 
   // 5. Write public/walletSummary
@@ -505,6 +658,7 @@ export async function backfillHousehold(db, rawCode, { mode = 'dry-run', nowMs =
     cutover: true,
     newLedgerMode: 'authoritative',
     pinMigrated: /^\d{4,8}$/.test(plainPin),
+    todaysClaims: claimsWritten,
     warnings
   };
 }
@@ -515,11 +669,13 @@ if (isMain) {
   const args = process.argv.slice(2);
   const codeIdx = args.indexOf('--code');
   const code = codeIdx >= 0 ? args[codeIdx + 1] : process.env.HOUSEHOLD_CODE;
-  const mode = args.includes('--cutover') ? 'cutover' : (args.includes('--freeze') ? 'freeze' : 'dry-run');
+  const mode = args.includes('--cutover') ? 'cutover'
+    : args.includes('--freeze') ? 'freeze'
+      : args.includes('--archive-previous') ? 'archive-previous' : 'dry-run';
   const skipFreezeWait = args.includes('--skip-freeze-wait');
 
   if (!code) {
-    console.error('Usage: node scripts/ledger/backfill.mjs --code <HOUSEHOLD_CODE> [--dry-run|--freeze|--cutover]');
+    console.error('Usage: node scripts/ledger/backfill.mjs --code <HOUSEHOLD_CODE> [--dry-run|--archive-previous|--freeze|--cutover]');
     process.exit(1);
   }
 
