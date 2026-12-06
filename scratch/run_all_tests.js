@@ -187,6 +187,8 @@ const testFiles = [
   'scratch/verify_no_direct_balance_mutation.mjs',
   'scratch/verify_wallet_service.mjs',
   'scratch/verify_ledger_write_paths.mjs',
+  // Ledger mode runs each action's own code and keeps balances on the server:
+  'scratch/verify_ledger_parity.mjs',
   // Phase 6: One canonical App Hosting link, retired-host redirects, Pi kiosk URL & cache headers:
   'scratch/verify_phase6_one_link.mjs'
 ];

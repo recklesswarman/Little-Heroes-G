@@ -1,0 +1,383 @@
+/**
+ * src/services/ledgerShadow.js
+ *
+ * Ledger mode keeps every action doing what it does in legacy mode. The bridge
+ * (ledgerStoreBridge.js) runs the app's own code for an action inside a "shadow":
+ *
+ *   1. Each kid's balances, levels and owned items are set from the server's
+ *      wallets and inventory, so the app's checks ("enough Tokens?", "already
+ *      own this pet?") see the real numbers.
+ *   2. The app's code runs as usual: logs, streaks, victory screens, equipping,
+ *      new chores, HQ layout and so on.
+ *   3. What it did to the balances is measured (that is what legacy mode would
+ *      have paid, bonuses included) and then put back, because only the server
+ *      moves balances. The bridge sends the action to the server, with the
+ *      measured amounts so it can pay bonuses within each rule's cap.
+ *   4. What it changed on each kid's profile is returned as a patch for
+ *      heroes/{id}; household-level changes (logs, chores, habits) save as usual.
+ *
+ * Nested store calls made by the app's code (addXP, addPetSparks, ...) run their
+ * own legacy code while a shadow is open, so one action makes one server call.
+ */
+
+import { walletService } from './walletService.js';
+import { legacyHeroFromLedger, ledgerTotalsFromLegacyHero } from '../../shared/ledgerProjection.js';
+import { HERO_LEVEL_UP_BONUS_TOKENS } from '../../shared/ledger/curves.js';
+
+// Same list as ledgerHeroFields() in firestore.rules: the server owns these.
+export const LEDGER_HERO_KEYS = Object.freeze([
+  'points', 'coins', 'tokens', 'xp', 'level', 'xpNext', 'sparks', 'evolutionSparks',
+  'petSparkMap', 'petXpMap', 'petLevelMap', 'inventory', 'consumables',
+  'unlockedPetIds', 'habitatSlots', 'unlockedThemes', 'fieldStamps'
+]);
+const LEDGER_KEY_SET = new Set(LEDGER_HERO_KEYS);
+// Never written to a hero profile: its id is fixed, and these are local-only.
+const PROFILE_SKIP_KEYS = new Set(['id', 'hq', 'heroHQ']);
+
+// Household keys an action can change that are put back if the server says no.
+const REVERTIBLE_STATE_KEYS = Object.freeze([
+  'taskCompletionLogs', 'habitIslands', 'taskForest', 'activeExpeditions',
+  'expeditionHistory', 'heroHQ', 'pendingApprovals'
+]);
+
+const DEFAULT_HQ = Object.freeze({ activeTheme: 'dino_treehouse', placedFurniture: {} });
+
+function clone(v) {
+  if (v === undefined) return undefined;
+  try {
+    return JSON.parse(JSON.stringify(v));
+  } catch {
+    return v;
+  }
+}
+
+function same(a, b) {
+  try {
+    return JSON.stringify(a) === JSON.stringify(b);
+  } catch {
+    return a === b;
+  }
+}
+
+/** Every distinct kid object the store holds (the list, and selectedHero when it is a copy). */
+function heroObjects(store) {
+  const out = [];
+  const seen = new Set();
+  const add = (h) => {
+    if (h && typeof h === 'object' && h.id && !seen.has(h)) {
+      seen.add(h);
+      out.push(h);
+    }
+  };
+  add(store.state?.selectedHero);
+  for (const h of store.state?.heroes || []) add(h);
+  return out;
+}
+
+function ownedFurnitureIds(heroId) {
+  return walletService.getInventoryForHero(heroId)
+    .filter((it) => it && it.kind === 'hq_furniture' && (Number(it.qty ?? it.quantity) || 0) > 0)
+    .map((it) => String(it.itemId));
+}
+
+/** Set a kid object's balances and owned items from the server (in place). */
+export function projectHeroFromServer(hero) {
+  if (!hero?.id) return hero;
+  const wallet = walletService.getWallet(hero.id);
+  if (!wallet) return hero;
+  const projected = legacyHeroFromLedger(
+    hero.id,
+    wallet,
+    {},
+    walletService.getInventoryForHero(hero.id),
+    hero
+  );
+  for (const key of LEDGER_HERO_KEYS) {
+    if (key === 'inventory' || key === 'fieldStamps') continue;
+    if (projected[key] !== undefined) hero[key] = projected[key];
+  }
+  hero.tokens = hero.coins;
+  return hero;
+}
+
+// Legacy keeps one HQ for the household ({ themeId, isNightMode, equippedFurniture,
+// unlockedFurnitureIds, featuredTrophyIds }); the ledger keeps one per kid on their
+// profile ({ activeTheme, isNightMode, placedFurniture, featuredTrophyIds }) and
+// furniture ownership in the inventory.
+let _hqOwnerId = null;
+
+/** Which kid state.heroHQ currently stands for (set when a shadow loads it). */
+export function hqOwnerId() {
+  return _hqOwnerId;
+}
+
+/** The profile's HQ in the legacy shape the app's code works with. */
+export function legacyHqFromProfile(profileHq, stateHq, ownedIds, isFreeItem = () => false) {
+  const base = stateHq && typeof stateHq === 'object' ? clone(stateHq) : {};
+  const hq = profileHq && typeof profileHq === 'object' ? profileHq : {};
+  const out = { ...base };
+  if (hq.activeTheme) out.themeId = hq.activeTheme;
+  if (hq.isNightMode !== undefined) out.isNightMode = Boolean(hq.isNightMode);
+  if (hq.placedFurniture && typeof hq.placedFurniture === 'object') out.equippedFurniture = clone(hq.placedFurniture);
+  if (Array.isArray(hq.featuredTrophyIds)) out.featuredTrophyIds = [...hq.featuredTrophyIds];
+  // Free starter pieces stay; anything else only if this kid owns it.
+  const free = (Array.isArray(base.unlockedFurnitureIds) ? base.unlockedFurnitureIds : []).filter((id) => isFreeItem(id));
+  out.unlockedFurnitureIds = Array.from(new Set([...free, ...ownedIds.map(String)]));
+  if (!out.equippedFurniture || typeof out.equippedFurniture !== 'object') out.equippedFurniture = {};
+  return out;
+}
+
+/** The part of a legacy HQ a kid's profile keeps. */
+export function profileHqFromLegacy(stateHq) {
+  const h = stateHq && typeof stateHq === 'object' ? stateHq : {};
+  const out = {
+    activeTheme: h.themeId || h.activeTheme || DEFAULT_HQ.activeTheme,
+    isNightMode: Boolean(h.isNightMode),
+    placedFurniture: clone(h.equippedFurniture || h.placedFurniture || {})
+  };
+  if (Array.isArray(h.featuredTrophyIds)) out.featuredTrophyIds = [...h.featuredTrophyIds];
+  return out;
+}
+
+function ledgerSnapshot(hero) {
+  const out = {};
+  for (const key of LEDGER_HERO_KEYS) {
+    if (hero[key] !== undefined) out[key] = clone(hero[key]);
+  }
+  return out;
+}
+
+function restoreLedgerFields(hero, snap) {
+  for (const key of LEDGER_HERO_KEYS) {
+    if (snap[key] === undefined) delete hero[key];
+    else hero[key] = clone(snap[key]);
+  }
+}
+
+function profileSnapshot(hero) {
+  const out = {};
+  for (const [key, value] of Object.entries(hero)) {
+    if (LEDGER_KEY_SET.has(key) || PROFILE_SKIP_KEYS.has(key)) continue;
+    out[key] = clone(value);
+  }
+  return out;
+}
+
+function profileChanges(before, hero) {
+  const patch = {};
+  const keys = new Set([...Object.keys(before), ...Object.keys(hero)]);
+  for (const key of keys) {
+    if (LEDGER_KEY_SET.has(key) || PROFILE_SKIP_KEYS.has(key)) continue;
+    if (!same(before[key], hero[key])) {
+      // A field the app removed is written as null (updateDoc needs a value).
+      patch[key] = hero[key] === undefined ? null : clone(hero[key]);
+    }
+  }
+  return patch;
+}
+
+function totalsDelta(before, after) {
+  const pets = {};
+  const pids = new Set([...Object.keys(before.pets), ...Object.keys(after.pets)]);
+  for (const pid of pids) {
+    const b = before.pets[pid] || { PET_XP: 0, PET_SPARKS: 0 };
+    const a = after.pets[pid] || { PET_XP: 0, PET_SPARKS: 0 };
+    const d = { PET_XP: a.PET_XP - b.PET_XP, PET_SPARKS: a.PET_SPARKS - b.PET_SPARKS };
+    if (d.PET_XP !== 0 || d.PET_SPARKS !== 0) pets[pid] = d;
+  }
+  const levelsGained = Math.max(0, after.level - before.level);
+  return {
+    GOLD_POINTS: after.GOLD_POINTS - before.GOLD_POINTS,
+    HABIT_TOKENS: after.HABIT_TOKENS - before.HABIT_TOKENS,
+    HERO_XP: after.HERO_XP - before.HERO_XP,
+    levelsGained,
+    // Tokens the action itself paid, without legacy's level-up bonus (the server
+    // adds its own level-up bonus).
+    earnedTokens: after.HABIT_TOKENS - before.HABIT_TOKENS - levelsGained * HERO_LEVEL_UP_BONUS_TOKENS,
+    pets
+  };
+}
+
+function hasAnyChange(delta) {
+  return delta.GOLD_POINTS !== 0 || delta.HABIT_TOKENS !== 0 || delta.HERO_XP !== 0
+    || Object.keys(delta.pets).length > 0;
+}
+
+export function isShadowOpen(store) {
+  return Boolean(store && store.__ledgerShadowDepth > 0);
+}
+
+/**
+ * Run `original` (the app's own code for an action) in a shadow and report what
+ * it did. Synchronous: the app's code is synchronous, and views read its return
+ * value right away.
+ *
+ * Returns {
+ *   result,                       the app's own return value
+ *   heroes: { [heroId]: { delta, patch, ledgerBefore, ledgerAfter } },
+ *   selectedHeroId,
+ *   hqPatch,                      the selected kid's HQ layout, when it changed
+ *   newFurnitureIds,              furniture the app unlocked for the selected kid
+ *   addedHeroIds, removedHeroIds, kids the app added or removed
+ *   stateBefore, stateAfter,      copies of the household keys an action can change
+ *   changed,                      false when the app did nothing (refused, already done)
+ *   revert()                      put the kid profiles and household keys back
+ * }
+ */
+export function runInShadow(store, original, args) {
+  const state = store.state || {};
+  const heroes = heroObjects(store);
+  const selectedHeroId = state.selectedHero?.id || state.heroes?.[0]?.id || null;
+
+  for (const hero of heroes) projectHeroFromServer(hero);
+
+  // Legacy keeps one HQ for the household; the ledger keeps one per kid.
+  const profile = selectedHeroId ? walletService.getHeroProfile(selectedHeroId) : null;
+  const ownedBefore = selectedHeroId ? ownedFurnitureIds(selectedHeroId) : [];
+  if (selectedHeroId) {
+    const isFree = (id) => typeof store.isHQFurnitureOwnedByHero === 'function'
+      && store.isHQFurnitureOwnedByHero(selectedHeroId, id);
+    state.heroHQ = legacyHqFromProfile(profile?.hq, state.heroHQ, ownedBefore, isFree);
+    _hqOwnerId = selectedHeroId;
+  }
+
+  const hqBefore = profileHqFromLegacy(state.heroHQ);
+  const unlockedBefore = new Set((state.heroHQ?.unlockedFurnitureIds || []).map(String));
+
+  const before = heroes.map((hero) => ({
+    hero,
+    ledger: ledgerSnapshot(hero),
+    profile: profileSnapshot(hero),
+    totals: ledgerTotalsFromLegacyHero(hero)
+  }));
+  const stateBefore = {};
+  for (const key of REVERTIBLE_STATE_KEYS) stateBefore[key] = clone(state[key]);
+  const heroIdsBefore = new Set((state.heroes || []).map((h) => h?.id).filter(Boolean));
+  const logsBefore = Array.isArray(state.taskCompletionLogs) ? state.taskCompletionLogs.length : 0;
+  const firstLogBefore = state.taskCompletionLogs?.[0]?.id || null;
+
+  store.__ledgerShadowDepth = (store.__ledgerShadowDepth || 0) + 1;
+  let result;
+  try {
+    result = original.apply(store, args);
+  } finally {
+    store.__ledgerShadowDepth -= 1;
+  }
+
+  // Per kid: what the balances moved by, and what else changed.
+  const byId = {};
+  for (const entry of before) {
+    const { hero } = entry;
+    const delta = totalsDelta(entry.totals, ledgerTotalsFromLegacyHero(hero));
+    const patch = profileChanges(entry.profile, hero);
+    const ledgerAfter = ledgerSnapshot(hero);
+    const prev = byId[hero.id];
+    // selectedHero comes first and is the copy the app edits; a list copy only
+    // adds what it changed on its own.
+    if (!prev) {
+      byId[hero.id] = { delta, patch, ledgerBefore: entry.ledger, ledgerAfter };
+    } else {
+      if (!hasAnyChange(prev.delta) && hasAnyChange(delta)) {
+        prev.delta = delta;
+        prev.ledgerBefore = entry.ledger;
+        prev.ledgerAfter = ledgerAfter;
+      }
+      for (const [k, v] of Object.entries(patch)) {
+        if (!(k in prev.patch)) prev.patch[k] = v;
+      }
+    }
+    restoreLedgerFields(hero, entry.ledger);
+  }
+  // Kid objects the app made while it ran (a new kid, or a fresh copy from
+  // syncSelectedHeroWithHeroes) get the server's balances too.
+  const known = new Set(before.map((e) => e.hero));
+  for (const hero of heroObjects(store)) {
+    if (!known.has(hero)) projectHeroFromServer(hero);
+  }
+  const heroIdsAfter = new Set((state.heroes || []).map((h) => h?.id).filter(Boolean));
+  const addedHeroIds = [...heroIdsAfter].filter((id) => !heroIdsBefore.has(id));
+  const removedHeroIds = [...heroIdsBefore].filter((id) => !heroIdsAfter.has(id));
+
+  const stateAfter = {};
+  for (const key of REVERTIBLE_STATE_KEYS) stateAfter[key] = clone(state[key]);
+
+  let hqPatch = null;
+  let newFurnitureIds = [];
+  if (selectedHeroId && state.heroHQ && typeof state.heroHQ === 'object') {
+    newFurnitureIds = (state.heroHQ.unlockedFurnitureIds || []).filter((id) => id && !unlockedBefore.has(String(id)));
+    const hqAfter = profileHqFromLegacy(state.heroHQ);
+    if (!same(hqAfter, hqBefore)) hqPatch = hqAfter;
+  }
+
+  const logsAfter = Array.isArray(state.taskCompletionLogs) ? state.taskCompletionLogs.length : 0;
+  const firstLogAfter = state.taskCompletionLogs?.[0]?.id || null;
+  const changed = Object.values(byId).some((h) => hasAnyChange(h.delta) || Object.keys(h.patch).length > 0)
+    || logsAfter !== logsBefore || firstLogAfter !== firstLogBefore
+    || REVERTIBLE_STATE_KEYS.some((k) => !same(stateBefore[k], stateAfter[k]))
+    || Boolean(hqPatch) || newFurnitureIds.length > 0
+    || addedHeroIds.length > 0 || removedHeroIds.length > 0;
+
+  const revert = () => {
+    for (const entry of before) {
+      const { hero } = entry;
+      const patch = byId[hero.id]?.patch || {};
+      for (const key of Object.keys(patch)) {
+        // Only put back what nobody changed again since.
+        const now = hero[key] === undefined ? null : hero[key];
+        if (!same(now, patch[key])) continue;
+        if (entry.profile[key] === undefined) delete hero[key];
+        else hero[key] = clone(entry.profile[key]);
+      }
+    }
+    for (const key of REVERTIBLE_STATE_KEYS) {
+      if (same(state[key], stateAfter[key])) state[key] = clone(stateBefore[key]);
+    }
+  };
+
+  return {
+    result,
+    heroes: byId,
+    selectedHeroId,
+    hqPatch,
+    newFurnitureIds,
+    addedHeroIds,
+    removedHeroIds,
+    stateBefore,
+    stateAfter,
+    changed,
+    revert
+  };
+}
+
+/**
+ * Profile changes the app made outside a wrapped action (a pet renamed, the active
+ * pet switched, the HQ theme changed, ...), as patches for heroes/{id}: every
+ * non-balance field whose value differs from the kid's profile on the server.
+ * Kids without a profile (not on the ledger) are skipped.
+ */
+export function profilePatchesFromState(store) {
+  const state = store?.state || {};
+  const selected = state.selectedHero;
+  const out = {};
+  const seen = new Set();
+  const consider = (hero) => {
+    if (!hero?.id || seen.has(hero.id)) return;
+    seen.add(hero.id);
+    const profile = walletService.getHeroProfile(hero.id);
+    if (!profile) return;
+    const patch = {};
+    for (const [key, value] of Object.entries(hero)) {
+      if (LEDGER_KEY_SET.has(key) || PROFILE_SKIP_KEYS.has(key) || value === undefined) continue;
+      if (typeof value === 'function') continue;
+      if (!same(value, profile[key])) patch[key] = clone(value);
+    }
+    if (hero.id === _hqOwnerId && hero.id === selected?.id && state.heroHQ) {
+      const hq = profileHqFromLegacy(state.heroHQ);
+      if (!same(hq, profile.hq ? profileHqFromLegacy(legacyHqFromProfile(profile.hq, {}, [])) : null)) patch.hq = hq;
+    }
+    if (Object.keys(patch).length > 0) out[hero.id] = patch;
+  };
+  consider(selected);
+  for (const hero of state.heroes || []) consider(hero);
+  return out;
+}

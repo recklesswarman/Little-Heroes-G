@@ -177,7 +177,8 @@ export function heroOwnsItem(heroId, kind, itemId) {
   const doc = _inventoryByKey.get(key);
   if (!doc) return false;
   if (kind && doc.kind && doc.kind !== kind) return false;
-  return (Number(doc.quantity) || 0) > 0;
+  // The ledger writes `qty`; `quantity` is only on older test fixtures.
+  return (Number(doc.qty ?? doc.quantity) || 0) > 0;
 }
 
 export function hasPendingLock(heroId, lockKey) {
@@ -284,10 +285,10 @@ export function balanceOf(heroId, currency, petId = null, fallbackHero = null) {
     serverVal = Number(w.balances?.[CURRENCIES.HERO_XP]) || 0;
   } else if (resolvedCurrency === CURRENCIES.PET_SPARKS) {
     const pid = petId != null ? String(petId) : String(fallbackHero?.activePetId || _heroesById.get(heroId)?.activePetId || '');
-    serverVal = pid ? (Number(w.petSparks?.[pid]) || 0) : 0;
+    serverVal = pid ? (Number(w.pets?.[pid]?.PET_SPARKS ?? w.petSparks?.[pid]) || 0) : 0;
   } else if (resolvedCurrency === CURRENCIES.PET_XP) {
     const pid = petId != null ? String(petId) : String(fallbackHero?.activePetId || _heroesById.get(heroId)?.activePetId || '');
-    serverVal = pid ? (Number(w.petXp?.[pid]) || 0) : 0;
+    serverVal = pid ? (Number(w.pets?.[pid]?.PET_XP ?? w.petXp?.[pid]) || 0) : 0;
   }
 
   const delta = _overlayDeltaFor(heroId, resolvedCurrency, petId);

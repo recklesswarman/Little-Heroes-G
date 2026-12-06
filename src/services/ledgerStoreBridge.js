@@ -16,6 +16,7 @@ import { walletService, isLegacyLedger, getLedgerMode } from './walletService.js
 import { ledgerClient } from './ledgerClient.js';
 import { CURRENCIES } from '../../shared/ledger/currencies.js';
 import { activityTxnId } from '../../shared/ledger/ids.js';
+import { runInShadow, isShadowOpen, profilePatchesFromState } from './ledgerShadow.js';
 
 function makeActivityId(activityType, heroId, itemKey, cycleId) {
   return activityTxnId(heroId, activityType, itemKey, cycleId);
@@ -80,7 +81,7 @@ function _wrap(store, methodName, authoritativeHandler) {
   const original = store[methodName];
   if (typeof original !== 'function') return;
   store[methodName] = function (...args) {
-    if (isLegacyLedger()) {
+    if (isLegacyLedger() || isShadowOpen(this)) {
       return original.apply(this, args);
     }
     // While the household is frozen for the move to the ledger, nothing that
@@ -92,6 +93,107 @@ function _wrap(store, methodName, authoritativeHandler) {
     }
     return authoritativeHandler.call(this, original, ...args);
   };
+}
+
+// What an action's own code paid, for the server to turn into a capped bonus.
+function _observed(shadow, heroId) {
+  const d = shadow?.heroes?.[heroId]?.delta;
+  if (!d) return {};
+  return {
+    observedTokens: Math.max(0, Math.trunc(d.earnedTokens) || 0),
+    observedXp: Math.max(0, Math.trunc(d.HERO_XP) || 0)
+  };
+}
+
+function _listAdded(before, after) {
+  const was = new Set((Array.isArray(before) ? before : []).map(String));
+  return (Array.isArray(after) ? after : []).map(String).filter((id) => !was.has(id));
+}
+
+// Save what the action changed on each kid's profile (and the selected kid's HQ).
+function _writeProfiles(store, shadow) {
+  const code = store.state?.household?.syncCode;
+  const writes = [];
+  for (const [heroId, info] of Object.entries(shadow.heroes || {})) {
+    if (shadow.removedHeroIds?.includes(heroId)) continue;
+    const fields = { ...(info.patch || {}) };
+    if (heroId === shadow.selectedHeroId && shadow.hqPatch) fields.hq = shadow.hqPatch;
+    if (Object.keys(fields).length === 0) continue;
+    writes.push(ledgerClient.updateHeroProfileFields(code, heroId, fields).catch((err) => {
+      console.warn('[ledgerBridge] profile save failed:', heroId, err?.code || err?.message);
+    }));
+  }
+  return Promise.all(writes);
+}
+
+/**
+ * Ledger mode for an action: the app's own code runs in a shadow (ledgerShadow.js),
+ * so the screens, logs, streaks and equipping all happen as in legacy mode, and the
+ * view gets the same return value. Then `serverHandler(shadow, ...args)` sends the
+ * balance change to the server. If the server refuses, the action's profile and
+ * household changes are put back. Nothing is sent when the app's code did nothing
+ * (already done today, not enough Tokens, ...), unless `always` is set.
+ */
+function _wrapShadow(store, methodName, serverHandler, { always = false } = {}) {
+  const original = store[methodName];
+  if (typeof original !== 'function') return;
+  store[methodName] = function (...args) {
+    if (isLegacyLedger() || isShadowOpen(this)) {
+      return original.apply(this, args);
+    }
+    if (getLedgerMode() === 'migrating') {
+      _showLedgerMessage(this, 'One moment! ⏳', 'Your family\'s rewards are being updated. Try again in a few minutes.');
+      return { success: false, error: 'ledger_migrating' };
+    }
+    const shadow = runInShadow(this, original, args);
+    let pending = null;
+    if (shadow.changed || always) {
+      try {
+        pending = serverHandler.call(this, shadow, ...args);
+      } catch (err) {
+        pending = Promise.reject(err);
+      }
+    }
+    const op = Promise.resolve(pending).then(
+      (res) => _writeProfiles(this, shadow).then(() => res),
+      (err) => {
+        shadow.revert();
+        if (typeof this.saveState === 'function') {
+          try { this.saveState(true); } catch { /* best effort */ }
+        }
+        if (typeof this.notify === 'function') this.notify();
+        throw err;
+      }
+    );
+    op.catch(() => {});
+    this.__lastLedgerOp = op;
+    return shadow.result;
+  };
+}
+
+function _sendPetSparks(store, shadow, heroId, pid, amt) {
+  const actKey = String(pid || 'pet');
+  const actCycle = String(_nextNonce('sparks'));
+  const actId = makeActivityId('pet_care', heroId, actKey, actCycle);
+  return ledgerClient.run('recordActivity', {
+    heroId,
+    ..._observed(shadow, heroId),
+    activityType: 'pet_care',
+    activityId: actKey,
+    cycleId: actCycle,
+    petId: pid,
+    requestedSparks: amt
+  }, {
+    idemId: actId,
+    optimistic: pid ? {
+      heroId,
+      txnId: actId,
+      deltas: {
+        [`${CURRENCIES.PET_SPARKS}:${pid}`]: amt,
+        [`${CURRENCIES.PET_XP}:${pid}`]: amt * 2
+      }
+    } : undefined
+  });
 }
 
 /**
@@ -155,11 +257,38 @@ export function attachLedgerBridge(store) {
     }
   });
 
+  // Anything else the app changes on a kid (pet names, the active pet, the HQ
+  // theme, ...) can't go in the household document in ledger mode, so it is saved
+  // to that kid's profile shortly after the app saves.
+  let _profileSyncTimer = null;
+  const _syncProfiles = () => {
+    _profileSyncTimer = null;
+    if (isLegacyLedger() || isShadowOpen(store)) return;
+    const code = store.state?.household?.syncCode;
+    for (const [heroId, fields] of Object.entries(profilePatchesFromState(store))) {
+      ledgerClient.updateHeroProfileFields(code, heroId, fields).catch((err) => {
+        console.warn('[ledgerBridge] profile save failed:', heroId, err?.code || err?.message);
+      });
+    }
+  };
+  const _origSaveState = store.saveState;
+  if (typeof _origSaveState === 'function') {
+    store.saveState = function (...args) {
+      const res = _origSaveState.apply(this, args);
+      if (!isLegacyLedger() && !isShadowOpen(this)) {
+        if (_profileSyncTimer) clearTimeout(_profileSyncTimer);
+        _profileSyncTimer = setTimeout(_syncProfiles, 400);
+      }
+      return res;
+    };
+  }
+  store.__syncLedgerProfilesNow = _syncProfiles;
+
   // =========================================================================
   // 1. EARNS (recordActivity)
   // =========================================================================
 
-  _wrap(store, 'toggleHabitIsland', function (_orig, habitId) {
+  _wrapShadow(store, 'toggleHabitIsland', function (shadow, habitId) {
     const heroId = _heroId(this);
     const petId = _activePetId(this);
     const habit = (this.state.habitIslands || []).find((h) => h.id === habitId);
@@ -168,6 +297,7 @@ export function attachLedgerBridge(store) {
     const actId = makeActivityId('habit', heroId, actKey, actCycle);
     return ledgerClient.run('recordActivity', {
       heroId,
+      ..._observed(shadow, heroId),
       activityType: 'habit',
       activityId: actKey,
       cycleId: actCycle,
@@ -187,7 +317,7 @@ export function attachLedgerBridge(store) {
     });
   });
 
-  _wrap(store, 'toggleTaskForest', function (_orig, taskId) {
+  _wrapShadow(store, 'toggleTaskForest', function (shadow, taskId) {
     const heroId = _heroId(this);
     const petId = _activePetId(this);
     const task = (this.state.taskForest || []).find((t) => t.id === taskId);
@@ -196,6 +326,7 @@ export function attachLedgerBridge(store) {
     const actId = makeActivityId('task', heroId, actKey, actCycle);
     return ledgerClient.run('recordActivity', {
       heroId,
+      ..._observed(shadow, heroId),
       activityType: 'task',
       activityId: actKey,
       cycleId: actCycle,
@@ -215,7 +346,7 @@ export function attachLedgerBridge(store) {
     });
   });
 
-  _wrap(store, 'completeToothbrushBattle', function (_orig, bossId = 'sugar_bandit', durationSec = 120, avgCadence = 85, combatStats = {}) {
+  _wrapShadow(store, 'completeToothbrushBattle', function (shadow, bossId = 'sugar_bandit', durationSec = 120, avgCadence = 85, combatStats = {}) {
     const heroId = _heroId(this);
     const petId = _activePetId(this);
     const actKey = String(bossId);
@@ -223,6 +354,7 @@ export function attachLedgerBridge(store) {
     const actId = makeActivityId('toothbrush_battle', heroId, actKey, actCycle);
     const actPromise = ledgerClient.run('recordActivity', {
       heroId,
+      ..._observed(shadow, heroId),
       activityType: 'toothbrush_battle',
       activityId: actKey,
       cycleId: actCycle,
@@ -237,13 +369,14 @@ export function attachLedgerBridge(store) {
     return actPromise;
   });
 
-  _wrap(store, 'completeAiQuest', function (_orig, questId, verifiedResult = null) {
+  _wrapShadow(store, 'completeAiQuest', function (shadow, questId, verifiedResult = null) {
     const heroId = _heroId(this);
     const actKey = String(questId);
     const actCycle = String(_today(this));
     const actId = makeActivityId('ai_quest', heroId, actKey, actCycle);
     return ledgerClient.run('recordActivity', {
       heroId,
+      ..._observed(shadow, heroId),
       activityType: 'ai_quest',
       activityId: actKey,
       cycleId: actCycle,
@@ -253,13 +386,14 @@ export function attachLedgerBridge(store) {
     }, { idemId: actId });
   });
 
-  _wrap(store, 'completeAdventureGame', function (_orig, gameId, score = 3, maxScore = 3) {
+  _wrapShadow(store, 'completeAdventureGame', function (shadow, gameId, score = 3, maxScore = 3) {
     const heroId = _heroId(this);
     const actKey = String(gameId);
     const actCycle = String(_nextNonce('adv'));
     const actId = makeActivityId('adventure_game', heroId, actKey, actCycle);
     return ledgerClient.run('recordActivity', {
       heroId,
+      ..._observed(shadow, heroId),
       activityType: 'adventure_game',
       activityId: actKey,
       cycleId: actCycle,
@@ -269,13 +403,14 @@ export function attachLedgerBridge(store) {
     }, { idemId: actId });
   });
 
-  _wrap(store, 'completeMovementRoutine', function (_orig, routineId, durationMinutes = 2, posesCompleted = 4, feverBursts = 1) {
+  _wrapShadow(store, 'completeMovementRoutine', function (shadow, routineId, durationMinutes = 2, posesCompleted = 4, feverBursts = 1) {
     const heroId = _heroId(this);
     const actKey = String(routineId);
     const actCycle = String(_nextNonce('mov'));
     const actId = makeActivityId('movement_routine', heroId, actKey, actCycle);
     return ledgerClient.run('recordActivity', {
       heroId,
+      ..._observed(shadow, heroId),
       activityType: 'movement_routine',
       activityId: actKey,
       cycleId: actCycle,
@@ -285,13 +420,14 @@ export function attachLedgerBridge(store) {
     }, { idemId: actId });
   });
 
-  _wrap(store, 'unlockParentWorldChest', function (_orig, chestId) {
+  _wrapShadow(store, 'unlockParentWorldChest', function (shadow, chestId) {
     const heroId = _heroId(this);
     const actKey = String(chestId);
     const actCycle = String(_today(this));
     const actId = makeActivityId('world_chest', heroId, actKey, actCycle);
     return ledgerClient.run('recordActivity', {
       heroId,
+      ..._observed(shadow, heroId),
       activityType: 'world_chest',
       activityId: actKey,
       cycleId: actCycle,
@@ -300,13 +436,14 @@ export function attachLedgerBridge(store) {
     }, { idemId: actId });
   });
 
-  _wrap(store, 'completeWaypointChore', function (_orig, waypointId) {
+  _wrapShadow(store, 'completeWaypointChore', function (shadow, waypointId) {
     const heroId = _heroId(this);
     const actKey = String(waypointId);
     const actCycle = String(_today(this));
     const actId = makeActivityId('waypoint_chore', heroId, actKey, actCycle);
     return ledgerClient.run('recordActivity', {
       heroId,
+      ..._observed(shadow, heroId),
       activityType: 'waypoint_chore',
       activityId: actKey,
       cycleId: actCycle,
@@ -315,13 +452,14 @@ export function attachLedgerBridge(store) {
     }, { idemId: actId });
   });
 
-  _wrap(store, 'completePajamasTidyStep', function () {
+  _wrapShadow(store, 'completePajamasTidyStep', function (shadow) {
     const heroId = _heroId(this);
     const actKey = String('pajamas_tidy');
     const actCycle = String(_today(this));
     const actId = makeActivityId('pajamas_tidy', heroId, actKey, actCycle);
     return ledgerClient.run('recordActivity', {
       heroId,
+      ..._observed(shadow, heroId),
       activityType: 'pajamas_tidy',
       activityId: actKey,
       cycleId: actCycle,
@@ -330,7 +468,7 @@ export function attachLedgerBridge(store) {
     }, { idemId: actId });
   });
 
-  _wrap(store, 'completeBedtimeStory', function (_orig, storyData) {
+  _wrapShadow(store, 'completeBedtimeStory', function (shadow, storyData) {
     const heroId = _heroId(this);
     const storyId = storyData?.id || 'bedtime_story';
     const actKey = String(storyId);
@@ -338,6 +476,7 @@ export function attachLedgerBridge(store) {
     const actId = makeActivityId('bedtime_story', heroId, actKey, actCycle);
     return ledgerClient.run('recordActivity', {
       heroId,
+      ..._observed(shadow, heroId),
       activityType: 'bedtime_story',
       activityId: actKey,
       cycleId: actCycle,
@@ -347,39 +486,45 @@ export function attachLedgerBridge(store) {
     }, { idemId: actId });
   });
 
-  _wrap(store, 'claimExpeditionRewards', function (_orig, expeditionId) {
+  _wrapShadow(store, 'claimExpeditionRewards', function (shadow, expeditionId) {
     const heroId = _heroId(this);
-    const exp = (this.state.activeExpeditions || []).find((e) => e.id === expeditionId);
-    const biomeId = exp?.biomeId || expeditionId;
+    // The app's code removes the expedition it claims; find it in the copy from before.
+    const before = shadow.stateBefore?.activeExpeditions || [];
+    const after = shadow.stateAfter?.activeExpeditions || [];
+    const exp = before.find((e) => e && e.id === expeditionId)
+      || before.find((e) => e && !after.some((a) => a && a.id === e.id));
+    if (!exp) return null;
+    const biomeId = exp.biomeId || exp.id;
     const actKey = String(`expedition_${biomeId}`);
-    const actCycle = String(expeditionId);
+    const actCycle = String(exp.id);
     const actId = makeActivityId('expedition', heroId, actKey, actCycle);
     const p = ledgerClient.run('recordActivity', {
       heroId,
+      ..._observed(shadow, heroId),
       activityType: 'expedition',
       activityId: actKey,
       cycleId: actCycle,
       taskId: `expedition_${biomeId}`,
-      petId: exp?.petId ? String(exp.petId) : _activePetId(this)
+      petId: exp.petId ? String(exp.petId) : _activePetId(this)
     }, { idemId: actId });
 
-    if (exp?.gearDropped) {
-      const dropId = typeof exp.gearDropped === 'string' ? exp.gearDropped : exp.gearDropped.id;
-      if (dropId) {
-        const dropTxn = `${actId}_drop_${dropId}`;
-        ledgerClient.run('grantItem', {
-          heroId,
-          kind: 'pet_gear',
-          itemId: dropId,
-          reason: 'expedition_drop',
-          uniqueSuffix: dropTxn
-        }, { idemId: dropTxn }).catch(() => {});
-      }
+    // Gear the expedition dropped (legacy adds it to the kid's inventory by name).
+    const info = shadow.heroes?.[heroId];
+    const drops = _listAdded(info?.ledgerBefore?.inventory, info?.ledgerAfter?.inventory);
+    for (const dropId of drops) {
+      const dropTxn = `${actId}_drop_${dropId}`;
+      ledgerClient.run('grantItem', {
+        heroId,
+        kind: 'pet_gear',
+        itemId: dropId,
+        reason: 'expedition_drop',
+        uniqueSuffix: dropTxn
+      }, { idemId: dropTxn }).catch(() => {});
     }
     return p;
   });
 
-  _wrap(store, 'completePetBathReward', function (_orig, petId) {
+  _wrapShadow(store, 'completePetBathReward', function (shadow, petId) {
     const heroId = _heroId(this);
     const pid = _activePetId(this, petId);
     const actKey = String(pid || 'pet');
@@ -387,6 +532,7 @@ export function attachLedgerBridge(store) {
     const actId = makeActivityId('pet_bath', heroId, actKey, actCycle);
     return ledgerClient.run('recordActivity', {
       heroId,
+      ..._observed(shadow, heroId),
       activityType: 'pet_bath',
       activityId: actKey,
       cycleId: actCycle,
@@ -394,13 +540,14 @@ export function attachLedgerBridge(store) {
     }, { idemId: actId });
   });
 
-  _wrap(store, 'recordArcadeResult', function (_orig, gameId, score = 0, options = {}) {
+  _wrapShadow(store, 'recordArcadeResult', function (shadow, gameId, score = 0, options = {}) {
     const heroId = _heroId(this);
     const actKey = String(gameId);
     const actCycle = String(_nextNonce('arc'));
     const actId = makeActivityId('arcade', heroId, actKey, actCycle);
     return ledgerClient.run('recordActivity', {
       heroId,
+      ..._observed(shadow, heroId),
       activityType: 'arcade',
       activityId: actKey,
       cycleId: actCycle,
@@ -409,13 +556,14 @@ export function attachLedgerBridge(store) {
     }, { idemId: actId });
   });
 
-  _wrap(store, 'discoverWorldSecret', function (_orig, shrineId) {
+  _wrapShadow(store, 'discoverWorldSecret', function (shadow, shrineId) {
     const heroId = _heroId(this);
     const actKey = String(shrineId);
     const actCycle = String(_today(this));
     const actId = makeActivityId('world_secret', heroId, actKey, actCycle);
     return ledgerClient.run('recordActivity', {
       heroId,
+      ..._observed(shadow, heroId),
       activityType: 'world_secret',
       activityId: actKey,
       cycleId: actCycle,
@@ -424,13 +572,14 @@ export function attachLedgerBridge(store) {
     }, { idemId: actId });
   });
 
-  _wrap(store, 'interactWithCustomLandmark', function (_orig, landmarkId) {
+  _wrapShadow(store, 'interactWithCustomLandmark', function (shadow, landmarkId) {
     const heroId = _heroId(this);
     const actKey = String(landmarkId);
     const actCycle = String(_today(this));
     const actId = makeActivityId('custom_landmark', heroId, actKey, actCycle);
     return ledgerClient.run('recordActivity', {
       heroId,
+      ..._observed(shadow, heroId),
       activityType: 'custom_landmark',
       activityId: actKey,
       cycleId: actCycle,
@@ -439,13 +588,14 @@ export function attachLedgerBridge(store) {
     }, { idemId: actId });
   });
 
-  _wrap(store, 'recordToyBoxInteraction', function (_orig, type) {
+  _wrapShadow(store, 'recordToyBoxInteraction', function (shadow, type) {
     const heroId = _heroId(this);
     const actKey = String(type || 'toy');
     const actCycle = String(_nextNonce('toy'));
     const actId = makeActivityId('toy_box', heroId, actKey, actCycle);
     return ledgerClient.run('recordActivity', {
       heroId,
+      ..._observed(shadow, heroId),
       activityType: 'toy_box',
       activityId: actKey,
       cycleId: actCycle,
@@ -454,7 +604,7 @@ export function attachLedgerBridge(store) {
     }, { idemId: actId });
   });
 
-  _wrap(store, 'addCoins', function (_orig, amount) {
+  _wrapShadow(store, 'addCoins', function (shadow, amount) {
     const amt = Math.trunc(Number(amount) || 0);
     if (amt <= 0) return null;
     const heroId = _heroId(this);
@@ -463,6 +613,7 @@ export function attachLedgerBridge(store) {
     const actId = makeActivityId('bonus_coins', heroId, actKey, actCycle);
     return ledgerClient.run('recordActivity', {
       heroId,
+      ..._observed(shadow, heroId),
       activityType: 'toy_box',
       activityId: actKey,
       cycleId: actCycle,
@@ -473,7 +624,7 @@ export function attachLedgerBridge(store) {
     });
   });
 
-  _wrap(store, 'addXP', function (_orig, amount) {
+  _wrapShadow(store, 'addXP', function (shadow, amount) {
     const amt = Math.trunc(Number(amount) || 0);
     if (amt <= 0) return null;
     const heroId = _heroId(this);
@@ -482,6 +633,7 @@ export function attachLedgerBridge(store) {
     const actId = makeActivityId('bonus_xp', heroId, actKey, actCycle);
     return ledgerClient.run('recordActivity', {
       heroId,
+      ..._observed(shadow, heroId),
       activityType: 'toy_box',
       activityId: actKey,
       cycleId: actCycle,
@@ -492,45 +644,27 @@ export function attachLedgerBridge(store) {
     });
   });
 
-  _wrap(store, 'addPetSparks', function (_orig, petId, amount = 15, heroIdArg = null) {
+  _wrapShadow(store, 'addPetSparks', function (shadow, petId, amount = 15, heroIdArg = null) {
     const amt = Math.trunc(Number(amount) || 0);
     if (amt <= 0) return null;
     const heroId = heroIdArg || _heroId(this);
-    const pid = _activePetId(this, petId);
-    const actKey = String(pid || 'pet');
-    const actCycle = String(_nextNonce('sparks'));
-    const actId = makeActivityId('pet_care', heroId, actKey, actCycle);
-    return ledgerClient.run('recordActivity', {
-      heroId,
-      activityType: 'pet_care',
-      activityId: actKey,
-      cycleId: actCycle,
-      petId: pid,
-      requestedSparks: amt
-    }, {
-      idemId: actId,
-      optimistic: pid ? {
-        heroId,
-        txnId: actId,
-        deltas: {
-          [`${CURRENCIES.PET_SPARKS}:${pid}`]: amt,
-          [`${CURRENCIES.PET_XP}:${pid}`]: amt * 2
-        }
-      } : undefined
-    });
+    return _sendPetSparks(this, shadow, heroId, _activePetId(this, petId), amt);
   });
 
-  _wrap(store, 'addEvolutionSparks', function (_orig, petId, amount = 15) {
-    // Evolution Sparks is a display mirror of active pet's PET_SPARKS (no separate currency)
-    return this.addPetSparks(petId, amount);
-  });
+  // Evolution Sparks is a display mirror of the active pet's PET_SPARKS, and habit
+  // pet care pays sparks too: send whatever sparks the app's code added.
+  const _sendShadowSparks = function (shadow) {
+    const heroId = _heroId(this);
+    const pets = shadow.heroes?.[heroId]?.delta?.pets || {};
+    const sends = Object.entries(pets)
+      .filter(([, d]) => d.PET_SPARKS > 0)
+      .map(([pid, d]) => _sendPetSparks(this, shadow, heroId, pid, d.PET_SPARKS));
+    return sends.length > 0 ? Promise.all(sends) : null;
+  };
+  _wrapShadow(store, 'addEvolutionSparks', _sendShadowSparks);
+  _wrapShadow(store, 'syncHabitPetCare', _sendShadowSparks);
 
-  _wrap(store, 'syncHabitPetCare', function (_orig, habitId, type = 'habit', petId = null, awardSparks = true) {
-    if (!awardSparks) return null;
-    return this.addPetSparks(petId, 10);
-  });
-
-  _wrap(store, 'addPetTrainingXp', function (_orig, petId, amount = 25) {
+  _wrapShadow(store, 'addPetTrainingXp', function (shadow, petId, amount = 25) {
     const amt = Math.trunc(Number(amount) || 0);
     if (amt <= 0) return null;
     const heroId = _heroId(this);
@@ -540,6 +674,7 @@ export function attachLedgerBridge(store) {
     const actId = makeActivityId('pet_training', heroId, actKey, actCycle);
     return ledgerClient.run('recordActivity', {
       heroId,
+      ..._observed(shadow, heroId),
       activityType: 'pet_training',
       activityId: actKey,
       cycleId: actCycle,
@@ -551,7 +686,7 @@ export function attachLedgerBridge(store) {
     });
   });
 
-  _wrap(store, 'addPetCareXp', function (_orig, petId, amount = 15) {
+  _wrapShadow(store, 'addPetCareXp', function (shadow, petId, amount = 15) {
     const amt = Math.trunc(Number(amount) || 0) * 2;
     if (amt <= 0) return null;
     const heroId = _heroId(this);
@@ -561,6 +696,7 @@ export function attachLedgerBridge(store) {
     const actId = makeActivityId('pet_care', heroId, actKey, actCycle);
     return ledgerClient.run('recordActivity', {
       heroId,
+      ..._observed(shadow, heroId),
       activityType: 'pet_care',
       activityId: actKey,
       cycleId: actCycle,
@@ -572,27 +708,29 @@ export function attachLedgerBridge(store) {
     });
   });
 
+  // Parent actions (approvals, gifts, deletes) always reach the server, even when
+  // the app's own code finds nothing to change locally.
   // =========================================================================
   // 2. PARENT APPROVALS & DENIALS
   // =========================================================================
 
-  _wrap(store, 'approveParentRequest', function (_orig, reqId) {
+  _wrapShadow(store, 'approveParentRequest', function (shadow, reqId) {
     const pending = walletService.getPendingApprovals().find((r) => r.id === reqId || r.requestId === reqId);
     const requestId = pending?.requestId || reqId;
     if (_isRewardRequest(pending)) {
       return ledgerClient.run('approveReward', { requestId }, { queueOnNetworkError: false });
     }
     return ledgerClient.run('approveTaskPoints', { requestId }, { queueOnNetworkError: false });
-  });
+  }, { always: true });
 
-  _wrap(store, 'rejectParentRequest', function (_orig, reqId) {
+  _wrapShadow(store, 'rejectParentRequest', function (shadow, reqId) {
     const pending = walletService.getPendingApprovals().find((r) => r.id === reqId || r.requestId === reqId);
     const requestId = pending?.requestId || reqId;
     if (_isRewardRequest(pending)) {
       return ledgerClient.run('rejectReward', { requestId }, { queueOnNetworkError: false });
     }
     return ledgerClient.run('rejectTask', { requestId }, { queueOnNetworkError: false });
-  });
+  }, { always: true });
 
   _wrap(store, 'approveAllPendingRequests', function () {
     const pending = walletService.getPendingApprovals();
@@ -603,7 +741,7 @@ export function attachLedgerBridge(store) {
   // 3. SPENDS, PURCHASES, HOLDS, GRANTS & REVOKES
   // =========================================================================
 
-  _wrap(store, 'buyPet', function (_orig, petId) {
+  _wrapShadow(store, 'buyPet', function (shadow, petId) {
     const heroId = _heroId(this);
     const clientTxnId = _nextNonce(`buy_pet_${petId}`);
     return ledgerClient.run('purchase', {
@@ -617,7 +755,7 @@ export function attachLedgerBridge(store) {
     });
   });
 
-  _wrap(store, 'buyHabitatSlot', function () {
+  _wrapShadow(store, 'buyHabitatSlot', function (shadow) {
     const heroId = _heroId(this);
     const clientTxnId = _nextNonce('buy_habitat_slot');
     return ledgerClient.run('purchase', {
@@ -631,7 +769,7 @@ export function attachLedgerBridge(store) {
     });
   });
 
-  _wrap(store, 'buyProfileTheme', function (_orig, themeId) {
+  _wrapShadow(store, 'buyProfileTheme', function (shadow, themeId) {
     const heroId = _heroId(this);
     const clientTxnId = _nextNonce(`buy_theme_${themeId}`);
     return ledgerClient.run('purchase', {
@@ -642,7 +780,7 @@ export function attachLedgerBridge(store) {
     }, { idemId: clientTxnId });
   });
 
-  _wrap(store, 'buyDigitalGear', function (_orig, gearId) {
+  _wrapShadow(store, 'buyDigitalGear', function (shadow, gearId) {
     const heroId = _heroId(this);
     const gear = (this.state.digitalGear || []).find((g) => g.id === gearId);
     const petId = _activePetId(this);
@@ -656,7 +794,7 @@ export function attachLedgerBridge(store) {
     }, { idemId: clientTxnId });
   });
 
-  _wrap(store, 'buyAndEquipGear', function (_orig, petId, slot, item) {
+  _wrapShadow(store, 'buyAndEquipGear', function (shadow, petId, slot, item) {
     const heroId = _heroId(this);
     const itemId = typeof item === 'string' ? item : (item?.id || item?.name);
     const clientTxnId = _nextNonce(`buy_pet_gear_${itemId}`);
@@ -670,7 +808,7 @@ export function attachLedgerBridge(store) {
     }, { idemId: clientTxnId });
   });
 
-  _wrap(store, 'buyTreatPack', function (_orig, treatId) {
+  _wrapShadow(store, 'buyTreatPack', function (shadow, treatId) {
     const heroId = _heroId(this);
     const clientTxnId = _nextNonce(`buy_treat_${treatId}`);
     return ledgerClient.run('purchase', {
@@ -681,15 +819,11 @@ export function attachLedgerBridge(store) {
     }, { idemId: clientTxnId });
   });
 
-  _wrap(store, 'unlockHQFurniture', function (_orig, furnitureId, autoEquip = true) {
+  _wrapShadow(store, 'unlockHQFurniture', function (shadow, furnitureId) {
+    // The app's code checks the Tokens, places the item and shows the screens;
+    // the server charges for it when the app unlocked something new.
+    if (!shadow.newFurnitureIds.map(String).includes(String(furnitureId))) return null;
     const heroId = _heroId(this);
-    if (this.isHQFurnitureOwnedByHero(heroId, furnitureId)) {
-      if (autoEquip) {
-        const slot = (this.state.parentCustomFurniture || []).find((f) => f.id === furnitureId)?.slot;
-        if (slot) this.equipHQFurniture(slot, furnitureId);
-      }
-      return Promise.resolve({ alreadyOwned: true });
-    }
     const clientTxnId = _nextNonce(`buy_hq_${furnitureId}`);
     return ledgerClient.run('purchase', {
       heroId,
@@ -699,23 +833,17 @@ export function attachLedgerBridge(store) {
     }, { idemId: clientTxnId });
   });
 
-  _wrap(store, 'equipHQFurniture', function (_orig, slot, furnitureId) {
-    const heroId = _heroId(this);
-    if (furnitureId && !this.isHQFurnitureOwnedByHero(heroId, furnitureId)) {
-      return { success: false, error: 'You must unlock this item first!' };
-    }
-    const currentHq = this.getHeroHQ(heroId);
-    const placedFurniture = { ...(currentHq.placedFurniture || {}), [slot]: furnitureId || null };
-    const code = this.state.household?.syncCode;
-    return ledgerClient.updateHeroProfileFields(code, heroId, {
-      hq: { ...currentHq, placedFurniture }
-    });
+  // Placing furniture only changes the kid's HQ layout, which the shadow saves to
+  // their profile; ownership was already checked by the app against the inventory.
+  _wrapShadow(store, 'equipHQFurniture', function () {
+    return null;
   });
 
-  _wrap(store, 'checkHQMilestoneUnlocks', function (_orig, milestoneItemIds = []) {
+  _wrapShadow(store, 'checkHQMilestoneUnlocks', function (shadow) {
     const heroId = _heroId(this);
-    if (!Array.isArray(milestoneItemIds) || milestoneItemIds.length === 0) return [];
-    return Promise.all(milestoneItemIds.map((itemId) => {
+    const ids = shadow.newFurnitureIds || [];
+    if (ids.length === 0) return null;
+    return Promise.all(ids.map((itemId) => {
       const clientTxnId = `hq_milestone_${heroId}_${itemId}`;
       return ledgerClient.run('grantItem', {
         heroId,
@@ -727,7 +855,7 @@ export function attachLedgerBridge(store) {
     }));
   });
 
-  _wrap(store, 'publishCustomAIFurniture', function (_orig, item) {
+  _wrapShadow(store, 'publishCustomAIFurniture', function (shadow, item) {
     if (!item) return null;
     const itemId = item.id || `furn_${Date.now()}`;
     const promises = [];
@@ -755,9 +883,9 @@ export function attachLedgerBridge(store) {
       }));
     }
     return Promise.all(promises);
-  });
+  }, { always: true });
 
-  _wrap(store, 'startPetExpedition', function (_orig, petId, biomeId = 'fern_woods', durationMinutes = 15, snackPacked = false) {
+  _wrapShadow(store, 'startPetExpedition', function (shadow, petId, biomeId = 'fern_woods', durationMinutes = 15, snackPacked = false) {
     // Expeditions are free; only a packed snack costs 5 Tokens (as in legacy mode).
     if (!snackPacked) return Promise.resolve({ started: true, fee: 0 });
     const heroId = _heroId(this);
@@ -775,7 +903,7 @@ export function attachLedgerBridge(store) {
     });
   });
 
-  _wrap(store, 'feedAllPetsPicnic', function () {
+  _wrapShadow(store, 'feedAllPetsPicnic', function (shadow) {
     const heroId = _heroId(this);
     const clientTxnId = _nextNonce('fee_picnic');
     return ledgerClient.run('purchase', {
@@ -789,7 +917,7 @@ export function attachLedgerBridge(store) {
     });
   });
 
-  _wrap(store, 'feedSinglePet', function (_orig, petId) {
+  _wrapShadow(store, 'feedSinglePet', function (shadow, petId) {
     const heroId = _heroId(this);
     const clientTxnId = _nextNonce(`fee_feed_${petId}`);
     return ledgerClient.run('purchase', {
@@ -801,7 +929,7 @@ export function attachLedgerBridge(store) {
     }, { idemId: clientTxnId });
   });
 
-  _wrap(store, 'choosePet', function (_orig, petId, type = 'starter') {
+  _wrapShadow(store, 'choosePet', function (shadow, petId, type = 'starter') {
     const heroId = _heroId(this);
     const clientTxnId = `starter_pet_${heroId}_${type}_${petId}`;
     return ledgerClient.run('grantItem', {
@@ -814,38 +942,71 @@ export function attachLedgerBridge(store) {
     }, { idemId: clientTxnId });
   });
 
-  _wrap(store, 'adoptPetIntoSlot', function (_orig, petId) {
+  _wrapShadow(store, 'adoptPetIntoSlot', function (shadow, petId) {
     const heroId = _heroId(this);
-    const clientTxnId = _nextNonce(`adopt_pet_${petId}`);
-    return ledgerClient.run('grantItem', {
-      heroId,
-      kind: 'pet',
-      itemId: String(petId),
-      reason: 'adopt',
-      uniqueSuffix: clientTxnId
-    }, { idemId: clientTxnId });
+    const info = shadow.heroes?.[heroId];
+    const sends = [];
+    // When the slots are full the app offers to buy one first (250 Tokens).
+    const slotsBefore = Number(info?.ledgerBefore?.habitatSlots) || 1;
+    const slotsAfter = Number(info?.ledgerAfter?.habitatSlots) || slotsBefore;
+    for (let i = slotsBefore; i < slotsAfter; i++) {
+      const slotTxn = _nextNonce('buy_habitat_slot');
+      sends.push(ledgerClient.run('purchase', {
+        heroId,
+        kind: 'habitat_slot',
+        itemId: 'habitat_slot',
+        clientUuid: slotTxn
+      }, { idemId: slotTxn }));
+    }
+    if (_listAdded(info?.ledgerBefore?.unlockedPetIds, info?.ledgerAfter?.unlockedPetIds).includes(String(petId))) {
+      const clientTxnId = _nextNonce(`adopt_pet_${petId}`);
+      // The pet is granted after the slot is paid for.
+      return Promise.all(sends).then(() => ledgerClient.run('grantItem', {
+        heroId,
+        kind: 'pet',
+        itemId: String(petId),
+        reason: 'adopt',
+        uniqueSuffix: clientTxnId
+      }, { idemId: clientTxnId }));
+    }
+    return sends.length > 0 ? Promise.all(sends) : null;
   });
 
-  _wrap(store, 'hatchMagicEgg', function (_orig, eggId) {
+  _wrapShadow(store, 'hatchMagicEgg', function (shadow, eggId) {
+    // The egg turns into the pet the app's code unlocked (egg.petId, not the egg id).
     const heroId = _heroId(this);
+    const info = shadow.heroes?.[heroId];
+    const petIds = _listAdded(info?.ledgerBefore?.unlockedPetIds, info?.ledgerAfter?.unlockedPetIds);
+    const petId = petIds[0] || (shadow.result && shadow.result.petId) || null;
+    if (!petId) return null;
     const clientTxnId = `egg_hatch_${heroId}_${eggId}`;
     return ledgerClient.run('grantItem', {
       heroId,
       kind: 'pet',
-      itemId: String(eggId),
+      itemId: String(petId),
       reason: 'egg_hatch',
       eggItemId: String(eggId),
       uniqueSuffix: clientTxnId
     }, { idemId: clientTxnId });
   });
 
-  _wrap(store, 'addCustomAIPet', function (_orig, petConfig, deliveryMode = 'egg') {
+  _wrapShadow(store, 'addCustomAIPet', function (shadow, petConfig, deliveryMode = 'egg') {
     if (!petConfig) return null;
-    const itemId = petConfig.id || `custom_pet_${Date.now()}`;
+    // Use the ids the app's code gave the new pet and its egg, so hatching later
+    // consumes the same egg the server granted.
+    const pets = Array.isArray(this.state.pets) ? this.state.pets : [];
+    const pet = [...pets].reverse().find((p) => p && (p.id === petConfig.id || (petConfig.name && p.name === petConfig.name)));
+    const petId = pet?.id || petConfig.id;
+    if (!petId) return null;
+    let itemId = String(petId);
     const kind = deliveryMode === 'egg' ? 'egg' : 'pet';
-    const targets = petConfig.targetChildProfile === 'all'
-      ? (this.state.heroes || []).map((h) => h.id)
-      : [petConfig.targetChildProfile || _heroId(this)];
+    if (kind === 'egg') {
+      const eggs = this.getPetSanctuaryState?.()?.unhatchedEggs || [];
+      const egg = [...eggs].reverse().find((e) => e && String(e.petId) === String(petId));
+      if (egg?.id) itemId = String(egg.id);
+    }
+    const target = petConfig.targetChildProfile || pet?.targetChildProfile || 'all';
+    const targets = target === 'all' ? (this.state.heroes || []).map((h) => h.id) : [target];
     return Promise.all(targets.map((hid) => {
       const clientTxnId = `parent_pet_${hid}_${itemId}`;
       return ledgerClient.run('grantItem', {
@@ -856,9 +1017,9 @@ export function attachLedgerBridge(store) {
         uniqueSuffix: clientTxnId
       }, { idemId: clientTxnId });
     }));
-  });
+  }, { always: true });
 
-  _wrap(store, 'deleteCustomAIFurniture', function (_orig, furnitureId) {
+  _wrapShadow(store, 'deleteCustomAIFurniture', function (shadow, furnitureId) {
     const heroes = this.state.heroes || [];
     return Promise.all(heroes.map((h) => ledgerClient.run('revokeItem', {
       heroId: h.id,
@@ -866,9 +1027,9 @@ export function attachLedgerBridge(store) {
       itemId: String(furnitureId),
       clientUuid: `delete_${furnitureId}`
     }, { queueOnNetworkError: false }).catch(() => {})));
-  });
+  }, { always: true });
 
-  _wrap(store, 'deleteCustomAIFood', function (_orig, foodId) {
+  _wrapShadow(store, 'deleteCustomAIFood', function (shadow, foodId) {
     const heroes = this.state.heroes || [];
     return Promise.all(heroes.map((h) => ledgerClient.run('revokeItem', {
       heroId: h.id,
@@ -876,9 +1037,9 @@ export function attachLedgerBridge(store) {
       itemId: String(foodId),
       clientUuid: `delete_${foodId}`
     }, { queueOnNetworkError: false }).catch(() => {})));
-  });
+  }, { always: true });
 
-  _wrap(store, 'deductPetSparks', function (_orig, petId, amount = 100, heroIdArg = null) {
+  _wrapShadow(store, 'deductPetSparks', function (shadow, petId, amount = 100, heroIdArg = null) {
     const heroId = heroIdArg || _heroId(this);
     const pid = _activePetId(this, petId);
     const clientUuid = _nextNonce(`spend_sparks_${pid}`);
@@ -892,7 +1053,7 @@ export function attachLedgerBridge(store) {
     }, { idemId: clientUuid });
   });
 
-  _wrap(store, 'deductPetTrainingXp', function (_orig, petId, amount = 0, heroIdArg = null) {
+  _wrapShadow(store, 'deductPetTrainingXp', function (shadow, petId, amount = 0, heroIdArg = null) {
     const heroId = heroIdArg || _heroId(this);
     const pid = _activePetId(this, petId);
     const clientUuid = _nextNonce(`spend_pet_xp_${pid}`);
@@ -906,7 +1067,7 @@ export function attachLedgerBridge(store) {
     }, { idemId: clientUuid });
   });
 
-  _wrap(store, 'feedPetConsumableSnack', function (_orig, snackId) {
+  _wrapShadow(store, 'feedPetConsumableSnack', function (shadow, snackId) {
     const heroId = _heroId(this);
     const clientTxnId = _nextNonce(`consume_snack_${snackId}`);
     return ledgerClient.run('consume', {
@@ -918,7 +1079,7 @@ export function attachLedgerBridge(store) {
     }, { idemId: clientTxnId });
   });
 
-  _wrap(store, 'feedPetTreat', function (_orig, petId = null, treatId = 'crunchy_apple') {
+  _wrapShadow(store, 'feedPetTreat', function (shadow, petId = null, treatId = 'crunchy_apple') {
     const heroId = _heroId(this);
     const clientTxnId = _nextNonce(`consume_treat_${treatId}`);
     return ledgerClient.run('consume', {
@@ -930,7 +1091,7 @@ export function attachLedgerBridge(store) {
     }, { idemId: clientTxnId });
   });
 
-  _wrap(store, 'redeemRealLifeReward', function (_orig, rewardId) {
+  _wrapShadow(store, 'redeemRealLifeReward', function (shadow, rewardId) {
     const heroId = _heroId(this);
     const reward = (this.state.realLifeRewards || []).find((r) => r.id === rewardId);
     const clientTxnId = _nextNonce(`hold_reward_${rewardId}`);
@@ -942,7 +1103,7 @@ export function attachLedgerBridge(store) {
     }, { idemId: clientTxnId });
   });
 
-  _wrap(store, 'grantStudioItemToHero', function (_orig, item, category, heroIdArg) {
+  _wrapShadow(store, 'grantStudioItemToHero', function (shadow, item, category, heroIdArg) {
     const heroId = heroIdArg || _heroId(this);
     const itemId = typeof item === 'string' ? item : (item?.id || `studio_${Date.now()}`);
     const kind = category === 'furniture' ? 'hq_furniture' : 'studio_item';
@@ -954,51 +1115,50 @@ export function attachLedgerBridge(store) {
       reason: 'parent_gift',
       uniqueSuffix: clientTxnId
     }, { idemId: clientTxnId });
-  });
+  }, { always: true });
 
   // =========================================================================
   // 4. HERO LIFECYCLE & PROFILE EDITS
   // =========================================================================
 
-  _wrap(store, 'addHero', function (_orig, data = {}) {
-    const heroId = data.id || `hero_${Date.now()}`;
+  _wrapShadow(store, 'addHero', function (shadow, data = {}) {
+    // The app's code makes the kid (its id, avatar, defaults); the server opens a
+    // wallet and profile for that same id.
+    const heroId = shadow.addedHeroIds[0];
+    if (!heroId) return null;
+    const hero = (this.state.heroes || []).find((h) => h && h.id === heroId) || {};
+    const LEDGER_KEYS = new Set(['points', 'coins', 'tokens', 'xp', 'level', 'xpNext', 'sparks', 'evolutionSparks',
+      'petSparkMap', 'petXpMap', 'petLevelMap', 'inventory', 'consumables', 'unlockedPetIds', 'habitatSlots',
+      'unlockedThemes', 'fieldStamps']);
+    const profile = {};
+    for (const [k, v] of Object.entries(hero)) {
+      if (!LEDGER_KEYS.has(k) && k !== 'id' && v !== undefined) profile[k] = v;
+    }
     return ledgerClient.run('openWallet', {
       heroId,
-      profile: {
-        name: data.name || 'Little Hero',
-        role: data.role || 'Adventurer',
-        avatar: data.avatar || ''
-      },
+      profile: JSON.parse(JSON.stringify(profile)),
       starting: {
-        coins: Number(data.coins) || 0,
-        points: Number(data.points) || 0,
-        level: Number(data.level) || 1
+        coins: Number(data.coins ?? hero.coins) || 0,
+        points: Number(data.points ?? hero.points) || 0,
+        level: Number(data.level ?? hero.level) || 1
       }
     }, { queueOnNetworkError: false });
   });
 
-  _wrap(store, 'deleteHero', function (_orig, heroId) {
+  _wrapShadow(store, 'deleteHero', function (shadow, heroId) {
     return ledgerClient.run('closeWallet', { heroId, clientUuid: _nextNonce(`close_${heroId}`) }, { queueOnNetworkError: false });
-  });
+  }, { always: true });
 
-  _wrap(store, 'editHero', function (_orig, heroId, updatedData = {}) {
+  _wrapShadow(store, 'editHero', function (shadow, heroId, updatedData = {}) {
     const promises = [];
-    const profilePatch = {};
     const ledgerAdjust = {};
     const LEDGER_KEYS = new Set(['coins', 'points', 'xp', 'level', 'sparks', 'evolutionSparks', 'unlockedPetIds', 'habitatSlots']);
 
     for (const [k, v] of Object.entries(updatedData)) {
-      if (LEDGER_KEYS.has(k)) {
-        ledgerAdjust[k] = v;
-      } else {
-        profilePatch[k] = v;
-      }
+      if (LEDGER_KEYS.has(k)) ledgerAdjust[k] = v;
     }
 
-    if (Object.keys(profilePatch).length > 0) {
-      promises.push(ledgerClient.updateHeroProfileFields(this.state.household?.syncCode, heroId, profilePatch));
-    }
-
+    // Name, avatar and other profile fields are saved from the shadow.
     // Parent edits become 'adjust' entries: the difference between the wallet and
     // the value the parent typed, so the ledger keeps a record of every change.
     const wallet = walletService.getWallet(heroId) || {};

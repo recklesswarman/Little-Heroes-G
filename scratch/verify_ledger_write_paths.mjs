@@ -145,13 +145,15 @@ await store.feedAllPetsPicnic();
 await store.feedSinglePet('1');
 await store.choosePet('1', 'starter');
 await store.adoptPetIntoSlot('2');
-await store.hatchMagicEgg('egg_1');
-await store.addCustomAIPet({ id: 'cp_1', targetChildProfile: 'hero_a' }, 'egg');
+// A parent's custom pet arrives as an egg, and the kid hatches that egg.
+await store.addCustomAIPet({ id: 'cp_1', name: 'Comet Pup', targetChildProfile: 'hero_a' }, 'egg');
+await store.hatchMagicEgg('cp_1');
 await store.deleteCustomAIFurniture('furn_del_1');
 await store.deleteCustomAIFood('food_del_1');
 await store.feedPetConsumableSnack('snack_1');
 await store.feedPetTreat('1', 'crunchy_apple');
-await store.redeemRealLifeReward('reward_ice_cream');
+// A real reward the kid can afford (the app's own code refuses unknown rewards).
+await store.redeemRealLifeReward('screen_time_30');
 await store.grantStudioItemToHero({ id: 'stud_1' }, 'furniture', 'hero_a');
 await store.addHero({ id: 'hero_new', name: 'New Kid', coins: 10 });
 await store.deleteHero('hero_new');
@@ -192,7 +194,8 @@ assert.equal(store.isHQFurnitureOwnedByHero('hero_a', 'galaxy_bed'), true);
 assert.equal(store.isHQFurnitureOwnedByHero('hero_b', 'galaxy_bed'), false);
 store.state.selectedHero = { id: 'hero_b', name: 'Hero B' };
 const equipDenied = store.equipHQFurniture('bed', 'galaxy_bed');
-assert.equal(equipDenied.success, false, 'kid B cannot equip kid A paid furniture');
+// The app's own code refuses (it returns false, as in legacy mode).
+assert.ok(equipDenied === false || equipDenied?.success === false, 'kid B cannot equip kid A paid furniture');
 assert.equal(store.getHeroHQ('hero_b').activeTheme, 'hero_loft');
 assert.equal(store.getHeroHQ('hero_a').activeTheme, 'dino_treehouse');
 console.log('  ✅ Per-kid Hero HQ isolation enforced (kid B cannot equip kid A paid item)');
