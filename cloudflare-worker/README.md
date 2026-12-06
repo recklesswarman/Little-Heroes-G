@@ -77,6 +77,15 @@ curl -X POST https://<your-worker-url>/ \
 
 Requests without an allowed `Origin` header return `403`.
 
+## 🔁 Models and fallbacks
+
+A picture request tries FLUX.1 schnell first, then FLUX.2 klein 4B and klein 9B drawing from the prompt alone.
+The response's `model` (or the `X-Image-Model` header) says which one drew it, and `fallbackFrom` lists any model
+that failed first. Cloudflare retired SDXL base, SDXL Lightning and DreamShaper on 2026-11-20; a request that still
+names one of them is drawn with FLUX. Phoenix is only used when asked for by name: it costs many times more of the
+daily free allowance per picture. All models share that allowance (10,000 neurons a day), so when it is used up
+(error 4006) every fallback fails too.
+
 ## ✏️ Edit, cutout and Phoenix (3D Studio)
 
 `GET /health` lists `features` (`reference-images`, `edit`, `cutout`, `phoenix`). The app hides the
