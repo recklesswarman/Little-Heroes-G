@@ -10,15 +10,18 @@
  * and are rate limited per IP (RATE_LIMITER binding, see wrangler.toml). An Origin header can be
  * forged by non-browser clients, so this limits casual abuse; the free-tier quota is the ceiling.
  *
- * Models: Cloudflare retires image models from time to time (the old SDXL base model stopped
- * working on 2026-11-20 and, because it was the only fallback, took every picture down with it).
- * So this Worker keeps an ordered chain. The requested model goes first, then the rest of the
+ * Models: Cloudflare retires image models from time to time (SDXL base, SDXL Lightning and
+ * DreamShaper all stopped working on 2026-11-20; SDXL base was then the only fallback and took every
+ * picture down with it). So this Worker keeps an ordered chain of current models: FLUX.1 schnell,
+ * then FLUX.2 klein 4B and 9B drawing from the prompt alone. Retired names are still accepted and
+ * mapped to FLUX, so an old client keeps working. Phoenix is not a fallback: it costs many times
+ * more of the daily allowance per picture. The requested model goes first, then the rest of the
  * chain, and the response says which model made the picture. If every model fails, the error lists
  * what each one said, so a retired model is visible at once instead of being hidden behind the
  * last fallback.
  *
- * Prompts: models that read long text (FLUX) get `prompt`, the detailed description. Models that only
- * read the first ~77 tokens (SDXL family) get `shortPrompt` when the client sent one.
+ * Prompts: every model in the chain reads long text, so all get `prompt`, the detailed description
+ * (`shortPrompt` is still accepted and ignored).
  *
  * Same characters on every page: when the request carries `referenceImages` (up to 2 small
  * JPEG/PNG data URIs, normally the story's first picture), FLUX.2 [klein] 4B draws the new scene
@@ -35,22 +38,23 @@ const DEFAULT_ALLOWED_ORIGINS = [
 ];
 
 const FLUX = "@cf/black-forest-labs/flux-1-schnell";
-const SDXL_LIGHTNING = "@cf/bytedance/stable-diffusion-xl-lightning";
-const DREAMSHAPER = "@cf/lykon/dreamshaper-8-lcm";
-const SDXL_BASE = "@cf/stabilityai/stable-diffusion-xl-base-1.0";
 const FLUX2_KLEIN = "@cf/black-forest-labs/flux-2-klein-4b";
 const FLUX2_KLEIN_9B = "@cf/black-forest-labs/flux-2-klein-9b"; // higher quality; used for "Change it" edits
 const PHOENIX = "@cf/leonardo/phoenix-1.0"; // best at pictures that contain words
 
 // Order of preference when the requested model is unavailable.
-const MODEL_CHAIN = [FLUX, SDXL_LIGHTNING, DREAMSHAPER, SDXL_BASE];
+const MODEL_CHAIN = [FLUX, FLUX2_KLEIN, FLUX2_KLEIN_9B];
 
-// Names older clients (and the first version of this Worker) used.
+// Names older clients (and the first version of this Worker) used, and models Cloudflare retired on 2026-11-20:
+// all are drawn with FLUX instead of being refused.
 const MODEL_ALIASES = {
-  "@cf/blackforestlabs/flux-1-schnell": FLUX
+  "@cf/blackforestlabs/flux-1-schnell": FLUX,
+  "@cf/bytedance/stable-diffusion-xl-lightning": FLUX,
+  "@cf/lykon/dreamshaper-8-lcm": FLUX,
+  "@cf/stabilityai/stable-diffusion-xl-base-1.0": FLUX
 };
 
-const ALLOWED_MODELS = [...MODEL_CHAIN, FLUX2_KLEIN, FLUX2_KLEIN_9B, PHOENIX, ...Object.keys(MODEL_ALIASES)];
+const ALLOWED_MODELS = [...new Set([...MODEL_CHAIN, PHOENIX, ...Object.keys(MODEL_ALIASES)])];
 
 export const FEATURES = ["reference-images", "edit", "cutout", "phoenix"];
 
@@ -210,14 +214,15 @@ export function buildModelOrder(requested) {
   return [first, ...MODEL_CHAIN.filter(m => m !== first)];
 }
 
-/** Input each model family understands. FLUX takes no negative prompt or seed; the SDXL family does. */
-export function buildModelInput(model, { prompt, shortPrompt, seed, negative_prompt }) {
+/**
+ * Input each model understands. FLUX.1 takes the prompt and steps (no negative prompt or seed); FLUX.2 klein takes
+ * multipart form data (here with no reference picture: drawn from the prompt alone); Phoenix takes JSON with a seed
+ * and negative prompt.
+ */
+export async function buildModelInput(model, { prompt, seed, negative_prompt }) {
   if (model === PHOENIX) return buildPhoenixInput({ prompt, seed, negative_prompt });
-  if (model === FLUX) {
-    return { prompt: String(prompt).slice(0, FLUX_PROMPT_CHARS), steps: FLUX_STEPS };
-  }
-  // CLIP-based models read ~77 tokens: use the compact prompt when the client sent one.
-  return { prompt: String(shortPrompt || prompt).slice(0, 1000), seed, negative_prompt };
+  if (model === FLUX2_KLEIN || model === FLUX2_KLEIN_9B) return buildKleinInput({ prompt, seed, references: [], raw: true });
+  return { prompt: String(prompt).slice(0, FLUX_PROMPT_CHARS), steps: FLUX_STEPS };
 }
 
 /** Normalise what a model returned (binary stream, or JSON with base64) into JPEG/PNG bytes. */
@@ -410,7 +415,7 @@ export default {
 
       for (const model of bytes ? [] : buildModelOrder(requestedModel === FLUX2_KLEIN ? MODEL_CHAIN[0] : requestedModel)) {
         try {
-          const result = await env.AI.run(model, buildModelInput(model, { prompt, shortPrompt, seed, negative_prompt }));
+          const result = await env.AI.run(model, await buildModelInput(model, { prompt, seed, negative_prompt }));
           const out = await resultToBytes(result);
           if (out.byteLength < 1000) throw new Error(`model returned only ${out.byteLength} bytes`);
           bytes = out;

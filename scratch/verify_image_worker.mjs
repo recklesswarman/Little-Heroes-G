@@ -1,6 +1,7 @@
 // The Cloudflare image Worker and the server's illustration route, with no network.
-// Why this exists: on 2026-11-20 Cloudflare retired three image models. The Worker's only fallback was one of
-// them, so every picture failed, and the error shown was the fallback's, not the first model's.
+// Why this exists: on 2026-11-20 Cloudflare retired three image models (SDXL base, SDXL Lightning, DreamShaper).
+// The Worker's only fallback was one of them, so every picture failed, and the error shown was the fallback's, not
+// the first model's. The fallbacks are now FLUX.2 klein 4B and 9B, and the retired names are mapped to FLUX.
 import assert from 'node:assert';
 import worker, { buildModelOrder, buildModelInput, resultToBytes } from '../cloudflare-worker/worker.js';
 
@@ -12,7 +13,11 @@ async function check(desc, fn) {
 console.log('image worker');
 
 const FLUX = '@cf/black-forest-labs/flux-1-schnell';
-const LIGHTNING = '@cf/bytedance/stable-diffusion-xl-lightning';
+const LIGHTNING = '@cf/bytedance/stable-diffusion-xl-lightning'; // retired
+const RETIRED = [LIGHTNING, '@cf/lykon/dreamshaper-8-lcm', '@cf/stabilityai/stable-diffusion-xl-base-1.0'];
+const KLEIN = '@cf/black-forest-labs/flux-2-klein-4b';
+const KLEIN_9B = '@cf/black-forest-labs/flux-2-klein-9b';
+const PHOENIX = '@cf/leonardo/phoenix-1.0';
 const ORIGIN = 'https://little-heroes-quest-8842.web.app';
 const jpeg = () => { const b = new Uint8Array(4000); b[0] = 0xff; b[1] = 0xd8; return b; };
 const b64 = (bytes) => Buffer.from(bytes).toString('base64');
@@ -28,21 +33,27 @@ function fakeAI(models, log = []) {
   return { run: async (model, input) => { log.push({ model, input }); const fn = models[model]; if (!fn) throw new Error(`5028: ${model} was deprecated on 2026-11-20`); return fn(input); } };
 }
 
-await check('the requested model goes first, then the rest of the chain, once each; the old FLUX spelling is mapped', () => {
-  const order = buildModelOrder(LIGHTNING);
-  assert.strictEqual(order[0], LIGHTNING);
-  assert.strictEqual(new Set(order).size, order.length);
-  assert.ok(order.includes(FLUX));
-  assert.strictEqual(buildModelOrder('@cf/blackforestlabs/flux-1-schnell')[0], FLUX);
+await check('the chain is FLUX, then klein 4B and 9B; retired models and the old FLUX spelling are drawn with FLUX', () => {
+  assert.deepStrictEqual(buildModelOrder(FLUX), [FLUX, KLEIN, KLEIN_9B]);
+  for (const retired of [...RETIRED, '@cf/blackforestlabs/flux-1-schnell']) assert.deepStrictEqual(buildModelOrder(retired), [FLUX, KLEIN, KLEIN_9B]);
+  const p = buildModelOrder(PHOENIX);
+  assert.strictEqual(p[0], PHOENIX, 'Phoenix only when asked for');
+  assert.ok(!buildModelOrder(FLUX).includes(PHOENIX), 'Phoenix is never a fallback (it costs far more of the allowance)');
+  const all = buildModelOrder(FLUX).join(' ');
+  for (const retired of RETIRED) assert.ok(!all.includes(retired), `${retired} is not in the chain`);
 });
-await check('FLUX gets the long prompt and steps only; the SDXL family gets the short prompt, seed and negatives', () => {
+await check('FLUX gets the long prompt and steps only; klein gets multipart with no reference picture', async () => {
   const args = { prompt: 'LONG '.repeat(600), shortPrompt: 'short one', seed: 9, negative_prompt: 'bad' };
-  const f = buildModelInput(FLUX, args);
+  const f = await buildModelInput(FLUX, args);
   assert.deepStrictEqual(Object.keys(f).sort(), ['prompt', 'steps']);
   assert.ok(f.prompt.length <= 2000 && f.steps >= 1 && f.steps <= 8);
-  const x = buildModelInput(LIGHTNING, args);
-  assert.deepStrictEqual([x.prompt, x.seed, x.negative_prompt], ['short one', 9, 'bad']);
-  assert.strictEqual(buildModelInput(LIGHTNING, { prompt: 'only long', seed: 1, negative_prompt: 'n' }).prompt, 'only long');
+  for (const model of [KLEIN, KLEIN_9B]) {
+    const k = await buildModelInput(model, args);
+    assert.ok(k.multipart && /multipart\/form-data/.test(k.multipart.contentType));
+    const text = await new Response(k.multipart.body).text();
+    assert.ok(text.includes('name="prompt"') && text.includes('name="seed"') && !text.includes('input_image_0'));
+    assert.ok(!text.includes('Keep the exact same hero'), 'the prompt is used as is, not the reference wording');
+  }
 });
 await check('model output is read both ways: FLUX JSON with base64, and a binary stream', async () => {
   const bytes = jpeg();
@@ -59,28 +70,36 @@ await check('a working first model: a JSON data URI that names the model, no fal
   assert.strictEqual(body.fallbackFrom, undefined);
   assert.strictEqual(log.length, 1);
 });
-await check('a retired requested model falls back to the next one and the response says what happened', async () => {
+await check('a client asking for a retired model gets a FLUX picture, without calling the retired model', async () => {
   const log = [];
   const res = await call({ AI: fakeAI({ [FLUX]: () => ({ image: b64(jpeg()) }) }, log) }, { prompt: 'p', shortPrompt: 's', model: LIGHTNING, format: 'base64' });
   const body = await res.json();
   assert.strictEqual(res.status, 200);
   assert.strictEqual(body.model, FLUX);
-  assert.strictEqual(body.fallbackFrom[0].model, LIGHTNING);
-  assert.ok(/deprecated/.test(body.fallbackFrom[0].error));
-  assert.deepStrictEqual(log.map(l => l.model), [LIGHTNING, FLUX]);
+  assert.strictEqual(body.fallbackFrom, undefined);
+  assert.deepStrictEqual(log.map(l => l.model), [FLUX]);
+});
+await check('FLUX failing falls back to klein 4B, and the response says what happened', async () => {
+  const log = [];
+  const res = await call({ AI: fakeAI({ [KLEIN]: () => new Response(jpeg()).body }, log) }, { prompt: 'p', model: FLUX, format: 'base64' });
+  const body = await res.json();
+  assert.strictEqual(res.status, 200);
+  assert.strictEqual(body.model, KLEIN);
+  assert.strictEqual(body.fallbackFrom[0].model, FLUX);
+  assert.deepStrictEqual(log.map(l => l.model), [FLUX, KLEIN]);
 });
 await check('every model failing returns 502 and lists what EACH model said (not only the last fallback)', async () => {
   const res = await call({ AI: fakeAI({}) }, { prompt: 'p', model: FLUX, format: 'base64' });
   const body = await res.json();
   assert.strictEqual(res.status, 502);
-  assert.ok(body.attempts.length >= 4);
+  assert.strictEqual(body.attempts.length, 3);
   assert.strictEqual(body.attempts[0].model, FLUX);
   for (const a of body.attempts) assert.ok(body.details.includes(a.model), `details mention ${a.model}`);
 });
 await check('a model that returns almost nothing counts as a failure and the next model is tried', async () => {
-  const res = await call({ AI: fakeAI({ [FLUX]: () => ({ image: b64(new Uint8Array(10)) }), [LIGHTNING]: () => new Response(jpeg()).body }) }, { prompt: 'p', model: FLUX, format: 'base64' });
+  const res = await call({ AI: fakeAI({ [FLUX]: () => ({ image: b64(new Uint8Array(10)) }), [KLEIN]: () => new Response(jpeg()).body }) }, { prompt: 'p', model: FLUX, format: 'base64' });
   const body = await res.json();
-  assert.strictEqual(body.model, LIGHTNING);
+  assert.strictEqual(body.model, KLEIN);
 });
 await check('raw image format returns bytes with the real type and the model in a header', async () => {
   const res = await call({ AI: fakeAI({ [FLUX]: () => ({ image: b64(jpeg()) }) }) }, { prompt: 'p', model: FLUX, format: 'image' });
