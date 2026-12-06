@@ -12,6 +12,25 @@ This directory contains the Phase 4 migration scripts for switching a household 
    - `ledger_transactions`: `(heroId ASC, walletVersionAfter ASC)`
 3. Authenticate with Google Application Default Credentials (`gcloud auth application-default login` or `GOOGLE_APPLICATION_CREDENTIALS=/path/to/service-account.json`).
 
+## Practice Run on a Copy (do this first)
+
+Copy the household to a new test code and run Steps 0 to 3 on the copy. The real
+household is only read; it stays in legacy mode.
+
+```bash
+node scripts/ledger/copy_household.mjs --from <HOUSEHOLD_CODE> --to <TEST_CODE>           # dry run: counts only
+node scripts/ledger/copy_household.mjs --from <HOUSEHOLD_CODE> --to <TEST_CODE> --apply
+```
+
+The copy gets the household document (in legacy mode, with its own code), the chore,
+habit, log, story and Studio lists, the joined devices and the parent PIN. It gets no
+wallets or other ledger data, kid profiles or private backups. The script refuses a
+test code that already exists.
+
+Open the copy on a device that is not used for the real household (a spare tablet,
+or a private browser window), so the test never saves into the real one. When done,
+close that window or clear the app's data on that device.
+
 ## Step 0: Seed Reward Rules, Catalog & Time Zone
 
 The ledger only pays and charges what it finds in `reward_rules` and `catalog`.
@@ -26,8 +45,9 @@ node scripts/ledger/seed_ledger.mjs --code <HOUSEHOLD_CODE> --apply
 Habits and chores get one rule each (`habit:<id>`, `task:<id>`); bosses, games,
 routines, waypoints, shrines, chests and expedition biomes get a rule per item
 (`<activityType>:<itemId>`), and every activity type has a fallback rule.
-Score and streak bonuses beyond the base amount are not paid yet (the app does
-not send a buff percentage).
+Each item pays the fixed amount in its rule. The app sends what it would have paid
+(streak, score and gear bonuses included), and the server pays the extra as a
+bonus percentage on top, capped by the rule's `maxBuffPercent` (50% unless set).
 
 ## Step 1: Dry Run & Joined-Device Check
 
