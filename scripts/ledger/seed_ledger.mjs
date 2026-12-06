@@ -35,6 +35,7 @@ import { FURNITURE_ITEMS } from '../../src/data/heroHQData.js';
 import { PET_GEAR_CATALOG } from '../../src/data/petGearStudioData.js';
 import { DIGITAL_REWARDS_CATALOG } from '../../src/data/digitalRewardsCatalog.js';
 
+import { householdWithLists } from './householdLists.mjs';
 const requireFromLedger = createRequire(new URL('../../functions-ledger/package.json', import.meta.url));
 
 // Kept in step with src/state/store.js (not imported: it pulls in browser-only modules).
@@ -253,8 +254,12 @@ export async function seedHousehold(db, rawCode, { apply = false, nowMs = Date.n
   const hSnap = await hRef.get();
   if (!hSnap.exists) throw new Error(`Household ${code} not found`);
 
-  const plan = buildLedgerSeed(hSnap.data());
-  const report = { code, apply, rewardRules: plan.rewardRules.length, catalog: plan.catalog.length, timeZone: plan.timeZone, keptOff: 0 };
+  const { data: household, counts: listCounts } = await householdWithLists(hRef, hSnap.data());
+  const plan = buildLedgerSeed(household);
+  const report = {
+    code, apply, rewardRules: plan.rewardRules.length, catalog: plan.catalog.length, timeZone: plan.timeZone, keptOff: 0,
+    choresFromSubcollection: listCounts.tasks, habitsFromSubcollection: listCounts.habits
+  };
   if (!apply) return report;
 
   const nowIso = new Date(nowMs).toISOString();

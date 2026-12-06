@@ -35,6 +35,7 @@ import { heroLevelFromCum, heroCumFrom, petCumFrom } from '../../shared/ledger/c
 import { plan } from '../../shared/ledger/core.js';
 import { TRANSACTION_TYPES } from '../../shared/ledger/currencies.js';
 
+import { householdWithLists } from './householdLists.mjs';
 const requireFromLedger = createRequire(new URL('../../functions-ledger/package.json', import.meta.url));
 const { FieldValue, Timestamp } = requireFromLedger('firebase-admin/firestore');
 
@@ -112,15 +113,19 @@ function legacyPetSparks(h, data, pid, activePetId) {
  * Returns { [petId]: { PET_XP (cumulative), PET_SPARKS, level, xpIntoLevel } }.
  */
 export function legacyHeroPets(h, data) {
+  // Only the pets the kid has: unlocked, active, or holding sparks. The level and XP
+  // maps carry an entry for every pet in the game, so they don't mean ownership.
   const ids = new Set();
   for (const pid of Array.isArray(h.unlockedPetIds) ? h.unlockedPetIds : []) ids.add(String(pid));
-  for (const m of ['petLevelMap', 'petXpMap', 'petSparkMap']) {
-    for (const k of Object.keys(objOrEmpty(h[m]))) ids.add(String(k));
-    const top = objOrEmpty(data[m] ?? data.stateSnapshot?.[m]);
-    for (const k of Object.keys(objOrEmpty(top[h.id]))) ids.add(String(k));
-  }
   const activePetId = h.activePetId != null ? String(h.activePetId) : null;
   if (activePetId) ids.add(activePetId);
+  const topSparks = objOrEmpty(data.petSparkMap ?? data.stateSnapshot?.petSparkMap);
+  for (const [k, v] of Object.entries(objOrEmpty(h.petSparkMap))) if (nonNegInt(v) > 0) ids.add(String(k));
+  for (const [k, v] of Object.entries(objOrEmpty(topSparks[h.id]))) if (nonNegInt(v) > 0) ids.add(String(k));
+  const prefix = `${h.id}_`;
+  for (const [k, v] of Object.entries(topSparks)) {
+    if (k.startsWith(prefix) && nonNegInt(v) > 0) ids.add(k.slice(prefix.length));
+  }
 
   const pets = {};
   for (const pid of ids) {
@@ -308,7 +313,8 @@ export async function backfillHousehold(db, rawCode, { mode = 'dry-run', nowMs =
   if (!hSnap.exists) {
     throw new Error(`Household ${code} not found`);
   }
-  const data = hSnap.data() || {};
+  const rawData = hSnap.data() || {};
+  const { data } = await householdWithLists(hRef, rawData);
   const heroes = extractHeroes(data);
   const membersSnap = await hRef.collection('members').get();
   const members = membersSnap.docs.map((d) => ({ uid: d.id, ...d.data() }));
@@ -365,7 +371,8 @@ export async function backfillHousehold(db, rawCode, { mode = 'dry-run', nowMs =
     await snapRef.set({
       capturedAt: nowTs,
       ledgerModeBefore: data.ledgerMode || 'legacy',
-      data
+      // The document exactly as stored (lists in subcollections stay there).
+      data: rawData
     });
     await hRef.update({ ledgerMode: 'migrating', frozenAt: nowTs });
     return { ...report, frozen: true, newLedgerMode: 'migrating' };
@@ -604,10 +611,10 @@ export async function backfillHousehold(db, rawCode, { mode = 'dry-run', nowMs =
   // 3b. Habits and chores already paid today count toward the once-per-day rule.
   const cfg = (await hRef.collection('ledger_config').doc('household').get()).data() || {};
   const timeZone = String(cfg.timeZone || data.parentSettings?.timeZone || data.stateSnapshot?.parentSettings?.timeZone || 'America/New_York');
+  // householdWithLists has already filled these from the task_logs subcollection.
   const logs = [
     ...(Array.isArray(data.taskCompletionLogs) ? data.taskCompletionLogs : []),
-    ...(Array.isArray(data.stateSnapshot?.taskCompletionLogs) ? data.stateSnapshot.taskCompletionLogs : []),
-    ...(await hRef.collection('task_logs').get()).docs.map((d) => ({ id: d.id, ...d.data() }))
+    ...(Array.isArray(data.stateSnapshot?.taskCompletionLogs) ? data.stateSnapshot.taskCompletionLogs : [])
   ];
   const claims = todaysClaimsFromLogs(logs, heroes.map((h) => h.id), nowMs, timeZone);
   let claimsWritten = 0;

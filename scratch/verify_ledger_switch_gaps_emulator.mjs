@@ -57,6 +57,12 @@ async function run() {
   );
   assert.equal(pets['1'].PET_SPARKS, 40, 'the active pet uses the kid\'s sparks before an old flat household entry');
   assert.equal(pets.cp_9.PET_SPARKS, 7, 'a per-kid household entry is found');
+  const allLevels = Object.fromEntries(Array.from({ length: 24 }, (_, i) => [String(i + 1), 1]));
+  const owned = legacyHeroPets(
+    { id: 'hero_c', activePetId: '2', unlockedPetIds: ['2'], petLevelMap: allLevels, petXpMap: allLevels, petSparkMap: { 2: 5, 9: 0 } },
+    { petSparkMap: { hero_c_7: 3 }, petLevelMap: allLevels }
+  );
+  assert.deepEqual(Object.keys(owned).sort(), ['2', '7'], 'only unlocked, active or spark-holding pets; not every pet in the level map');
   console.log('  ✅ pet sparks follow the app\'s own read order');
 
   // --- Emulator ---
@@ -76,10 +82,12 @@ async function run() {
     parentSettings: { timeZone: TZ, pin: '2468' },
     petSparkMap: { 1: 999 },
     pets: [{ id: 'cp_9', name: 'Comet Pup', isCustom: true }],
-    habitIslands: [{ id: 'drink_water', title: 'Water', coins: 5, points: 0, xp: 5 }],
-    taskForest: [{ id: 'clean_room', title: 'Clean Room', coins: 20, points: 10, xp: 10 }],
     domainSyncMode: 'subcollections'
   });
+  // Split household: the chores and habits live only in their subcollections.
+  await hRef.collection('habits').doc('drink_water').set({ id: 'drink_water', title: 'Water', coins: 5, points: 0, xp: 5, _sortIndex: 0 });
+  await hRef.collection('habits').doc('feed_fish').set({ id: 'feed_fish', title: 'Feed the Fish', coins: 7, points: 2, xp: 6, _sortIndex: 1 });
+  await hRef.collection('tasks').doc('clean_room').set({ id: 'clean_room', title: 'Clean Room', coins: 20, points: 10, xp: 10, _sortIndex: 0 });
   for (const l of logs.slice(0, 3)) await hRef.collection('task_logs').doc(l.id).set(l);
   await hRef.collection('members').doc(TABLET.uid).set({ deviceId: 'tablet_1', deviceLabel: 'Family Tablet', role: 'device' });
 
@@ -94,7 +102,10 @@ async function run() {
   // 3. Seed: the household's own pets get catalog entries.
   await seedHousehold(db, CODE, { apply: true, nowMs: NOW });
   assert.equal((await hRef.collection('catalog').doc('pet:cp_9').get()).exists, true, 'custom pet is in the catalog');
-  console.log('  ✅ the seed adds the household\'s own pets to the catalog');
+  const fishRule = (await hRef.collection('reward_rules').doc('habit:feed_fish').get()).data();
+  assert.ok(fishRule, 'a custom habit from the habits subcollection gets a reward rule');
+  assert.equal(fishRule.tokens, 7, 'with the household\'s own amount');
+  console.log('  ✅ the seed reads a split household\'s own habits and chores, and adds its own pets to the catalog');
 
   // 1. Leftovers block the freeze until archived.
   const dry = await backfillHousehold(db, CODE, { mode: 'dry-run', nowMs: NOW });
@@ -122,6 +133,8 @@ async function run() {
 
   // Cutover.
   await backfillHousehold(db, CODE, { mode: 'freeze', nowMs: NOW });
+  const frozen = (await hRef.collection('private').doc('preCutoverSnapshot').get()).data().data;
+  assert.equal(frozen.habitIslands, undefined, 'the snapshot is the document as stored, without the subcollection lists');
   await assert.rejects(backfillHousehold(db, CODE, { mode: 'archive-previous', nowMs: NOW }), /legacy/, 'never archives a frozen or live ledger');
   const cut = await backfillHousehold(db, CODE, { mode: 'cutover', nowMs: NOW + 61_000 });
   assert.equal(cut.newLedgerMode, 'authoritative');
