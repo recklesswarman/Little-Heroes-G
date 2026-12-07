@@ -109,7 +109,10 @@ export function redrawLine(verdict, { petSkin = '', petNoun = 'dinosaur' } = {})
   const wrong = petColourMismatch(verdict, petSkin);
   const noun = String(petNoun || 'dinosaur').replace(/[^A-Za-z -]/g, '').slice(0, 30) || 'dinosaur';
   const palette = verdict && verdict.hasPinkOrPurple ? ' Use only blue, teal, green, amber and gold tones; no pink or purple anywhere.' : '';
-  return (wrong ? `${POSE_RETRY_LINE} The baby ${noun} is ${petSkin}, exactly like the reference picture, never ${wrong}.` : POSE_RETRY_LINE) + palette;
+  // A wrong colour is nearly always the scene's coloured glow tinting the pet: say where the light goes.
+  return (wrong
+    ? `${POSE_RETRY_LINE} The baby ${noun} is ${petSkin}, exactly like the reference picture, never ${wrong}: the coloured glow of the place does not touch the ${noun}, a soft warm light falls on it.`
+    : POSE_RETRY_LINE) + palette;
 }
 
 /** { mimeType, data } from a base64 picture data URI (jpeg, png or webp, within the size limit), else null. */
