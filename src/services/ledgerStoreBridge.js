@@ -125,6 +125,18 @@ function _observed(shadow, heroId) {
   };
 }
 
+// A purchase reaches the server only when the app's own code charged for it, or added
+// the item for the first time. Tapping an item the kid already owns just equips it.
+function _charged(shadow, heroId, itemId = null) {
+  const info = shadow?.heroes?.[heroId];
+  const d = info?.delta;
+  if (d && (d.HABIT_TOKENS < 0 || Object.values(d.pets || {}).some((p) => p.PET_SPARKS < 0))) return true;
+  if (itemId === null) return false;
+  const before = info?.ledgerBefore?.inventory;
+  const after = info?.ledgerAfter?.inventory;
+  return _listAdded(before, after).includes(String(itemId));
+}
+
 function _listAdded(before, after) {
   const was = new Set((Array.isArray(before) ? before : []).map(String));
   return (Array.isArray(after) ? after : []).map(String).filter((id) => !was.has(id));
@@ -787,6 +799,7 @@ export function attachLedgerBridge(store) {
 
   _wrapShadow(store, 'buyProfileTheme', function (shadow, themeId) {
     const heroId = _heroId(this);
+    if (!_charged(shadow, heroId)) return null;
     const clientTxnId = _nextNonce(`buy_theme_${themeId}`);
     return ledgerClient.run('purchase', {
       heroId,
@@ -798,6 +811,7 @@ export function attachLedgerBridge(store) {
 
   _wrapShadow(store, 'buyDigitalGear', function (shadow, gearId) {
     const heroId = _heroId(this);
+    if (!_charged(shadow, heroId, gearId)) return null;
     const gear = (this.state.digitalGear || []).find((g) => g.id === gearId);
     const petId = _activePetId(this);
     const clientTxnId = _nextNonce(`buy_gear_${gearId}`);
@@ -812,6 +826,7 @@ export function attachLedgerBridge(store) {
 
   _wrapShadow(store, 'buyAndEquipGear', function (shadow, petId, slot, item) {
     const heroId = _heroId(this);
+    if (!_charged(shadow, heroId)) return null;
     const itemId = typeof item === 'string' ? item : (item?.id || item?.name);
     const clientTxnId = _nextNonce(`buy_pet_gear_${itemId}`);
     return ledgerClient.run('purchase', {

@@ -34,6 +34,7 @@ import { PROFILE_THEMES } from '../../src/data/profileThemesData.js';
 import { FURNITURE_ITEMS } from '../../src/data/heroHQData.js';
 import { PET_GEAR_CATALOG } from '../../src/data/petGearStudioData.js';
 import { DIGITAL_REWARDS_CATALOG } from '../../src/data/digitalRewardsCatalog.js';
+import { THREE_D_ASSETS } from '../../src/data/threeDAssetCatalog.js';
 
 import { householdWithLists } from './householdLists.mjs';
 const requireFromLedger = createRequire(new URL('../../functions-ledger/package.json', import.meta.url));
@@ -195,11 +196,15 @@ export function buildCatalog(householdData) {
     put(cat('pet', p.id, p.name, { coins: PET_PRICE_COINS }, { grantReasons: ['starter_pet', 'adopt', 'egg_hatch'] }));
   }
   put(cat('habitat_slot', 'habitat_slot', 'Habitat Slot', { coins: HABITAT_SLOT_COINS }));
-  const themes = Array.isArray(s.profileThemes) && s.profileThemes.length ? s.profileThemes : PROFILE_THEMES;
-  for (const t of themes) if (t?.id) put(cat('theme', t.id, t.name || t.title, { coins: t.costCoins }));
+  // The household's saved list first (its own prices), then everything the app adds
+  // on start (store.init merges the built-in catalog into every device's list), so an
+  // item a kid can see in the shop always has a catalog entry.
+  const listOr = (v) => (Array.isArray(v) ? v : []);
+  for (const t of [...listOr(s.profileThemes), ...PROFILE_THEMES]) {
+    if (t?.id) put(cat('theme', t.id, t.name || t.title, { coins: t.costCoins }));
+  }
 
-  const gear = Array.isArray(s.digitalGear) && s.digitalGear.length ? s.digitalGear : DIGITAL_REWARDS_CATALOG;
-  for (const g of gear) {
+  for (const g of [...listOr(s.digitalGear), ...DIGITAL_REWARDS_CATALOG, ...THREE_D_ASSETS]) {
     if (!g?.id) continue;
     const sparks = n(g.costSparks);
     const coins = n(g.costCoins ?? g.price ?? g.defaultPrice ?? (sparks > 0 ? 0 : 50));
