@@ -37,7 +37,7 @@ const PROFILE_SKIP_KEYS = new Set(['id', 'hq', 'heroHQ']);
 // Household keys an action can change that are put back if the server says no.
 const REVERTIBLE_STATE_KEYS = Object.freeze([
   'taskCompletionLogs', 'habitIslands', 'taskForest', 'activeExpeditions',
-  'expeditionHistory', 'heroHQ', 'pendingApprovals'
+  'expeditionHistory', 'heroHQ', 'pendingApprovals', 'inventory', 'equippedPetGear'
 ]);
 
 const DEFAULT_HQ = Object.freeze({ activeTheme: 'dino_treehouse', placedFurniture: {} });
@@ -96,6 +96,16 @@ export function projectHeroFromServer(hero) {
     if (key === 'inventory' || key === 'fieldStamps') continue;
     if (projected[key] !== undefined) hero[key] = projected[key];
   }
+  // Items the server says the kid owns (bought on another device, say) show as owned;
+  // the app's own list keeps its titles and starter items.
+  const owned = walletService.getInventoryForHero(hero.id)
+    .filter((it) => it && (Number(it.qty ?? it.quantity) || 0) > 0 && it.kind !== 'pet' && it.kind !== 'treat' && it.kind !== 'habitat_slot')
+    .map((it) => String(it.itemId));
+  if (owned.length) {
+    const list = Array.isArray(hero.inventory) ? hero.inventory : [];
+    const missing = owned.filter((id) => !list.includes(id));
+    if (missing.length || !Array.isArray(hero.inventory)) hero.inventory = [...list, ...missing];
+  }
   hero.tokens = hero.coins;
   return hero;
 }
@@ -147,8 +157,13 @@ function ledgerSnapshot(hero) {
   return out;
 }
 
+// The kid's owned-item list stays as the app left it (a purchase shows as owned right
+// away); it is put back only if the server refuses. Balances always come back.
+const KEPT_AFTER_RUN = new Set(['inventory']);
+
 function restoreLedgerFields(hero, snap) {
   for (const key of LEDGER_HERO_KEYS) {
+    if (KEPT_AFTER_RUN.has(key)) continue;
     if (snap[key] === undefined) delete hero[key];
     else hero[key] = clone(snap[key]);
   }
@@ -286,6 +301,7 @@ export function runInShadow(store, original, args) {
         if (!(k in prev.patch)) prev.patch[k] = v;
       }
     }
+    entry.keptAfter = Object.fromEntries([...KEPT_AFTER_RUN].map((k) => [k, clone(hero[k])]));
     restoreLedgerFields(hero, entry.ledger);
   }
   // Kid objects the app made while it ran (a new kid, or a fresh copy from
@@ -320,6 +336,11 @@ export function runInShadow(store, original, args) {
   const revert = () => {
     for (const entry of before) {
       const { hero } = entry;
+      for (const key of KEPT_AFTER_RUN) {
+        if (!same(hero[key] === undefined ? null : hero[key], entry.keptAfter?.[key] ?? null)) continue;
+        if (entry.ledger[key] === undefined) delete hero[key];
+        else hero[key] = clone(entry.ledger[key]);
+      }
       const patch = byId[hero.id]?.patch || {};
       for (const key of Object.keys(patch)) {
         // Only put back what nobody changed again since.
