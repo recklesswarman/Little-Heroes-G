@@ -5,6 +5,7 @@ import { preserveScrollPosition } from '../utils/scrollPreserve.js';
 import { escapeHtml } from '../utils/escapeHtml.js';
 import { resolvePublicAssetUrl } from '../utils/assetUrl.js';
 import { renderItemVisual } from '../utils/itemVisual.js';
+import { realModelUrl } from '../utils/itemModel.js';
 import { celebrateItem } from '../services/rewardCelebration.js';
 import { renderItemCredit } from '../utils/itemCredit.js';
 import {
@@ -678,7 +679,7 @@ function renderShopItemInspectModal(item, hero, state) {
       <!-- 3D Item Showcase & Model -->
       <div class="relative w-36 h-36 rounded-3xl bg-surface-container-lowest border-2 border-amber-400/60 p-2 flex items-center justify-center overflow-hidden shadow-inner group">
         <div class="absolute inset-0 bg-radial from-amber-400/20 via-transparent to-transparent pointer-events-none"></div>
-        ${item.modelUrl ? `
+        ${realModelUrl(item) ? `
           ${renderItemVisual(item, { size: 'studio' })}
         ` : `
           ${renderRewardImage(item, 'w-28 h-28 object-contain drop-shadow-xl group-hover:scale-105 transition-transform', item.title || item.name)}

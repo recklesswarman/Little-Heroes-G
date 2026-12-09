@@ -6,13 +6,14 @@ import { getRewardAssetUrl } from './rewardGraphics.js';
 import { emojiArtUrl } from './emojiArt.js';
 import { gameIconFor, gameIconUrl } from './gameIcons.js';
 import { modelViewerLightingAttrs } from './modelViewerTint.js';
+import { realModelUrl } from './itemModel.js';
 
 const SIZES = { card: 'w-12 h-12', detail: 'w-40 h-40', studio: 'w-full h-full' };
 
 export function renderItemVisual(item, { size = 'card' } = {}) {
   const cls = SIZES[size] || SIZES.card;
   const alt = escapeHtml(item?.title || item?.name || 'Reward');
-  const model = safeImageUrl(item?.modelUrl || '');
+  const model = safeImageUrl(realModelUrl(item));
   if (model && size !== 'card') {
     const tint = /^#[0-9a-f]{6}$/i.test(item.modelTint || '') ? ` data-tint="${item.modelTint}"` : '';
     const poster = safeImageUrl(item.image || '');

@@ -44,7 +44,9 @@ async function run() {
     digitalGear: [{ id: 'laser_toothbrush', title: 'Laser Toothbrush', category: 'Weapons', costCoins: 30 }]
   });
   await hRef.collection('tasks').doc('clean_room').set({ id: 'clean_room', title: 'Clean Room', zone: 'Task Forest', coins: 20, points: 10, xp: 10, _sortIndex: 0 });
+  await hRef.collection('tasks').doc('feed_fish').set({ id: 'feed_fish', title: 'Feed the Fish', zone: 'Task Forest', coins: 15, points: 6, xp: 10, _sortIndex: 1 });
   await hRef.collection('habits').doc('drink_water').set({ id: 'drink_water', title: 'Drink Water', coins: 5, points: 0, xp: 5, _sortIndex: 0 });
+  await hRef.collection('habits').doc('read_book').set({ id: 'read_book', title: 'Read a Book', coins: 8, points: 0, xp: 5, _sortIndex: 1 });
   await hRef.collection('members').doc(TABLET.uid).set({ deviceId: 'tablet_1', deviceLabel: 'Family Tablet', role: 'device' });
   await hRef.collection('members').doc(SETUP.uid).set({ deviceId: 'parent_phone', deviceLabel: 'Parent Phone', role: 'parent' });
 
@@ -96,8 +98,14 @@ async function run() {
   const failures = () => results.filter((r) => !r.ok && !r.expected).map((r) => `${r.payload.action}: ${r.err.code} ${r.err.message}`);
 
   // The app's lists as a split household shows them.
-  store.state.taskForest = [{ id: 'clean_room', title: 'Clean Room', zone: 'Task Forest', coins: 20, points: 10, xp: 10, completed: false, pointsApproved: false }];
-  store.state.habitIslands = [{ id: 'drink_water', title: 'Drink Water', coins: 5, points: 0, xp: 5, completed: false }];
+  store.state.taskForest = [
+    { id: 'clean_room', title: 'Clean Room', zone: 'Task Forest', coins: 20, points: 10, xp: 10, completed: false, pointsApproved: false },
+    { id: 'feed_fish', title: 'Feed the Fish', zone: 'Task Forest', coins: 15, points: 6, xp: 10, completed: false, pointsApproved: false }
+  ];
+  store.state.habitIslands = [
+    { id: 'drink_water', title: 'Drink Water', coins: 5, points: 0, xp: 5, completed: false },
+    { id: 'read_book', title: 'Read a Book', coins: 8, points: 0, xp: 5, completed: false }
+  ];
   store.state.heroes = [{ ...kid }];
   store.state.selectedHero = store.state.heroes[0];
   store.state.parentSettings = { ...(store.state.parentSettings || {}), timeZone: 'America/New_York' };
@@ -121,6 +129,22 @@ async function run() {
   assert.deepEqual(failures(), [], 'approval accepted');
   assert.equal((await wallet()).balances.GOLD_POINTS, pts + 10, 'approving pays the chore\'s points');
   console.log('  ✅ a chore goes to the parent, and approving pays its points');
+
+  // A second chore and a second habit the same day (a cap of 1 per type refused these).
+  const tokensBefore2 = (await wallet()).balances.HABIT_TOKENS;
+  await op(() => store.toggleTaskForest('feed_fish'));
+  assert.deepEqual(failures(), [], 'second chore accepted');
+  assert.equal(store.state.pendingApprovals.filter((r) => r.taskId === 'feed_fish' && r.status === 'pending').length, 1, 'the second chore goes to the parent');
+  await op(() => store.toggleHabitIsland('read_book'));
+  assert.deepEqual(failures(), [], 'second habit accepted');
+  assert.ok((await wallet()).balances.HABIT_TOKENS >= tokensBefore2 + 15 + 8, 'both pay');
+  // The same chore again today is still once only.
+  const callsAgain = results.length;
+  await op(() => store.toggleTaskForest('feed_fish'));
+  assert.deepEqual(failures(), [], 'repeat tap is not an error');
+  assert.equal((await wallet()).balances.HABIT_TOKENS >= tokensBefore2 + 15 + 8, true);
+  assert.equal(results.slice(callsAgain).filter((r) => r.ok && r.res && r.res.alreadyDone === false).length, 0, 'a chore pays once a day');
+  console.log('  ✅ a second chore and a second habit work the same day; each is still once a day');
 
   // Rewards shop: a sticker
   const before = (await wallet()).balances.HABIT_TOKENS;
