@@ -290,6 +290,19 @@ const wordCount = (t) => (String(t).match(/\S+/g) || []).length;
  * The long prompt for one picture. `parts`: { moment, heroDesc, petDesc, friendDesc, setting, centralObject,
  * chapterIndex, sceneType }. Always on-palette, name-free, between DETAILED_MIN_WORDS and DETAILED_MAX_WORDS words.
  */
+/**
+ * The pet keeps its colour in a strongly lit scene. The palette's teal and green glow otherwise tints a yellow, orange
+ * or brown pet green (the 24-story evaluation of 2026-12-07: a yellow unicorn came out green in 3 of 8 moonlit water
+ * scenes, also after a redraw). Said last, after the palette, and never trimmed. '' without a known pet colour.
+ */
+export function petLightLock(lock) {
+  const skin = String(lock?.skin || '').replace(/[^A-Za-z '\-]/g, '').trim().slice(0, 40);
+  const noun = String(lock?.noun || 'pet').replace(/[^A-Za-z '\-]/g, '').trim().slice(0, 30) || 'pet';
+  const avoid = String(lock?.avoid || '').replace(/[^A-Za-z]/g, '').slice(0, 12);
+  if (!skin) return '';
+  return `The ${noun} stays ${skin} in every light${avoid ? `, never ${avoid}` : ''}: the glow of the place lights the background, never the ${noun}, and a soft warm light falls on the ${noun}.`;
+}
+
 export function buildDetailedPrompt(parts = {}) {
   const idx = Math.max(0, Math.min(3, Number.isInteger(parts.chapterIndex) ? parts.chapterIndex : 0));
   const sceneType = parts.sceneType === 'scene_b' ? 'scene_b' : 'scene_a';
@@ -315,7 +328,8 @@ export function buildDetailedPrompt(parts = {}) {
       place && art.world ? `Everything around them is ${art.world}.` : '',
       light ? `Lighting: ${atmo.light}.${extra && air ? ` In the air: ${air}.` : ''}${extra ? ` The mood is ${atmo.mood}.` : ''}` : '',
       finish ? DETAILED_FINISH : '',
-      DETAILED_PALETTE
+      DETAILED_PALETTE,
+      parts.petDesc ? petLightLock(parts.petLock) : ''
     ].filter(Boolean).join(' ').replace(/\s{2,}/g, ' ').trim();
   };
 
@@ -417,7 +431,8 @@ export function buildScenePlan(args) {
         centralObject: cleanField(bible.plotDNA?.centralObject, 80),
         chapterIndex,
         realmId: request.realm?.id,
-        sceneType: id
+        sceneType: id,
+        petLock: sheetSkin ? { skin: sheetSkin, noun: `baby ${petSpeciesWords}`, avoid: lockAvoid } : null
       });
       return { id, focus, prompt: composePrompt(focus, descriptors, setting), detailedPrompt };
     });
