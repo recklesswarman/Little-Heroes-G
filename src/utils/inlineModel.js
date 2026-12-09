@@ -2,9 +2,10 @@
 import { escapeHtml } from './escapeHtml.js';
 import { safeImageUrl } from './safeImageUrl.js';
 import { modelViewerLightingAttrs } from './modelViewerTint.js';
+import { realModelUrl } from './itemModel.js';
 
 export function renderInlineModel(item, { style = 'width:100%;height:60px;background:transparent;', controls = true } = {}) {
-  const src = safeImageUrl(item?.modelUrl || '');
+  const src = safeImageUrl(realModelUrl(item));
   if (!src) return '';
   const poster = safeImageUrl(item.thumbnail || item.image || '');
   const tint = /^#[0-9a-f]{6}$/i.test(item.modelTint || '') ? ` data-tint="${item.modelTint}"` : '';

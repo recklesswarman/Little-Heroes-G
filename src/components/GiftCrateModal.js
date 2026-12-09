@@ -12,6 +12,7 @@ import { Sound } from '../audio/sfx.js';
 import { celebrateItem } from '../services/rewardCelebration.js';
 import { escapeHtml } from '../utils/escapeHtml.js';
 import { safeImageUrl } from '../utils/safeImageUrl.js';
+import { realModelUrl } from '../utils/itemModel.js';
 import { speakCompanion } from '../services/voiceService.js';
 
 export function renderGiftCrateWidget() {
@@ -127,9 +128,9 @@ export function renderGiftCrateModal() {
             
             <!-- 3D Stage / Model Viewer -->
             <div class="w-full h-56 bg-slate-950/80 rounded-2xl border border-white/10 overflow-hidden relative mb-4 shadow-inner flex items-center justify-center">
-              ${item.modelUrl ? `
+              ${realModelUrl(item) ? `
                 <model-viewer
-                  src="${escapeHtml(safeImageUrl(item.modelUrl))}"
+                  src="${escapeHtml(safeImageUrl(realModelUrl(item)))}"
                   alt="${escapeHtml(item.name) || '3D Model'}"
                   auto-rotate 
                   camera-controls 

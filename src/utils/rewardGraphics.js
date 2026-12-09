@@ -98,6 +98,18 @@ export const REWARD_ASSET_MAP = {
   glowing_moon_melon: `${REWARD_ASSET_BASE_PATH}/glowing_moon_melon.svg`,
   thunderclap_tonic: `${REWARD_ASSET_BASE_PATH}/thunderclap_tonic.svg`,
 
+  // Music tracks
+  turbo_groove_track: `${REWARD_ASSET_BASE_PATH}/turbo_groove_track.svg`,
+  starlight_serenade_track: `${REWARD_ASSET_BASE_PATH}/starlight_serenade_track.svg`,
+
+  // 2026 shop items that would otherwise share an emoji or icon with another item
+  seed26_weapons_bubble_blaster: `${REWARD_ASSET_BASE_PATH}/seed26_weapons_bubble_blaster.svg`,
+  seed26_petgear_ocean_scarf: `${REWARD_ASSET_BASE_PATH}/seed26_petgear_ocean_scarf.svg`,
+  seed26_gear_explorer_cap: `${REWARD_ASSET_BASE_PATH}/seed26_gear_explorer_cap.svg`,
+  seed26_acc_sun_visor: `${REWARD_ASSET_BASE_PATH}/seed26_acc_sun_visor.svg`,
+  seed26_gear_star_boots: `${REWARD_ASSET_BASE_PATH}/seed26_gear_star_boots.svg`,
+  seed26_loot_starlight_toy_chest: `${REWARD_ASSET_BASE_PATH}/seed26_loot_starlight_toy_chest.svg`,
+
   // Default fallback
   reward_fallback: `${REWARD_ASSET_BASE_PATH}/reward_fallback.svg`
 };

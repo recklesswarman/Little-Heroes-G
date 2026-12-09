@@ -3,6 +3,7 @@
 // placeholder 3D model. Palette rule: no pink or purple. Snacks are healthy.
 
 import { THREE_D_ASSETS } from './threeDAssetCatalog.js';
+import { REWARD_ASSET_MAP } from '../utils/rewardGraphics.js';
 
 // Real 3D models for the Shop. The picture on the card is the model's rendered thumbnail; the detail view spins the model.
 const realWeapon = (assetId, rarity, price, percent) => {
@@ -30,6 +31,8 @@ const base = (id, o) => ({
   renderGradient: o.gradient || 'from-cyan-900/60 via-slate-900 to-slate-950',
   isUnlocked: false,
   isSeeded: true,
+  // A drawn picture of its own where the emoji or icon would match another item's.
+  ...(REWARD_ASSET_MAP[`seed26_${id}`] ? { image: REWARD_ASSET_MAP[`seed26_${id}`], assetUrl: REWARD_ASSET_MAP[`seed26_${id}`] } : {}),
   ...o
 });
 

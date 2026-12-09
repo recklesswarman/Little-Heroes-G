@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120" width="100%" height="100%">
+  <defs>
+    <radialGradient id="ss_bg" cx="35%" cy="30%" r="70%">
+      <stop offset="0%" stop-color="#0c4a6e"/>
+      <stop offset="60%" stop-color="#082f49"/>
+      <stop offset="100%" stop-color="#020617"/>
+    </radialGradient>
+  </defs>
+  <circle cx="60" cy="60" r="54" fill="url(#ss_bg)" stroke="#fde047" stroke-width="3.5"/>
+  <!-- Single note under a crescent moon and stars -->
+  <path d="M 30 44 A 16 16 0 1 0 50 28 A 12 12 0 1 1 30 44 Z" fill="#fde047"/>
+  <line x1="74" y1="36" x2="74" y2="78" stroke="#7dd3fc" stroke-width="5"/>
+  <path d="M 74 36 C 84 40, 92 46, 88 58 C 86 50, 80 48, 74 48 Z" fill="#7dd3fc"/>
+  <ellipse cx="66" cy="80" rx="10" ry="7.5" fill="#38bdf8" stroke="#ffffff" stroke-width="2" transform="rotate(-20 66 80)"/>
+  <polygon points="40,74 42,79 47,79 43,82 45,87 40,84 35,87 37,82 33,79 38,79" fill="#ffffff"/>
+  <polygon points="92,78 93.5,81 97,81 94,83 95,86 92,84 89,86 90,83 87,81 90.5,81" fill="#fde047"/>
+  <circle cx="60" cy="24" r="2" fill="#ffffff"/>
+  <circle cx="90" cy="30" r="2.5" fill="#fde047"/>
+</svg>

@@ -75,9 +75,11 @@ function rule(activityType, activityId, amounts, opts = {}) {
   };
 }
 
-// Daily caps per activity type (a habit or chore is once per day via daily_claims).
+// Daily caps per activity type. The server counts the cap across every item of a type,
+// so habits and chores have none (0): each one is once per kid per day through
+// daily_claims, and a cap of 1 would stop every chore after the first.
 const DAILY_CAPS = {
-  habit: 1, task: 1, toothbrush_battle: 3, ai_quest: 10, adventure_game: 10, movement_routine: 5,
+  habit: 0, task: 0, toothbrush_battle: 3, ai_quest: 10, adventure_game: 10, movement_routine: 5,
   world_chest: 10, waypoint_chore: 10, pajamas_tidy: 1, bedtime_story: 1, expedition: 10,
   pet_bath: 5, arcade: 10, world_secret: 20, custom_landmark: 20, toy_box: 30, pet_care: 30, pet_training: 20
 };
@@ -102,7 +104,7 @@ export function buildRewardRules(householdData) {
   const s = state(householdData);
   const habits = Array.isArray(s.habitIslands) && s.habitIslands.length ? s.habitIslands : HABIT_ISLANDS;
   const tasks = Array.isArray(s.taskForest) && s.taskForest.length ? s.taskForest : ROUTINES;
-  const cap = (t) => ({ dailyCap: DAILY_CAPS[t] ?? 20 });
+  const cap = (t) => ({ dailyCap: t in DAILY_CAPS ? DAILY_CAPS[t] : 20 });
   const rules = new Map();
   const put = (r) => { if (!rules.has(r.ruleId)) rules.set(r.ruleId, r); };
 

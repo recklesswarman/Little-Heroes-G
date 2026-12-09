@@ -41,6 +41,7 @@ import { firebaseAI } from '../services/firebaseAILogicService.js';
 import { WORLD_BIOMES, PATH_OF_VALOR_WAYPOINTS, SECRET_SHRINES, TOY_BOX_ENTITIES } from '../data/worldMapData.js';
 import { BEDTIME_MORALS, CONSTELLATION_STICKERS } from '../data/bedtimeStoryData.js';
 import { DIGITAL_REWARDS_CATALOG } from '../data/digitalRewardsCatalog.js';
+import { isStandInModel } from '../utils/itemModel.js';
 import { THREE_D_ASSETS } from '../data/threeDAssetCatalog.js';
 import { DEFAULT_COMPANION_PHRASES } from '../data/companionPhrasesData.js';
 import { getRexVoicePersona } from '../data/rexVoicePersonas.js';
@@ -835,6 +836,8 @@ class Store {
                 ...parsed.digitalGear[existingIdx],
                 assetUrl: catItem.assetUrl,
                 image: catItem.image,
+                // The built-in model, or the saved one unless it is the old stand-in astronaut.
+                modelUrl: catItem.modelUrl || (isStandInModel(parsed.digitalGear[existingIdx].modelUrl) ? undefined : parsed.digitalGear[existingIdx].modelUrl),
                 name: catItem.name,
                 title: catItem.title,
                 category: catItem.category,

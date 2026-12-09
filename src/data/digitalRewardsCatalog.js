@@ -111,7 +111,6 @@ export const DIGITAL_REWARDS_CATALOG = [
     statBonusPercent: 25,
     statBonusLabel: '+25% Solar Blast Damage',
     renderGradient: 'from-amber-900/60 via-slate-900 to-yellow-950/80',
-    modelUrl: 'https://modelviewer.dev/shared-assets/models/Astronaut.glb',
     voiceLine: "Zzap! The Starlight Blaster lights up the dark and vaporizes cavity bugs with solar blasts!",
     isUnlocked: false
   },
@@ -230,7 +229,6 @@ export const DIGITAL_REWARDS_CATALOG = [
     statBonusPercent: 30,
     statBonusLabel: '+30% Meteor Strike Damage',
     renderGradient: 'from-indigo-900/60 via-slate-900 to-blue-950/80',
-    modelUrl: 'https://modelviewer.dev/shared-assets/models/Astronaut.glb',
     voiceLine: "Crack! The Comet Tail Whip streaks through the air like a falling star!",
     isUnlocked: false
   },
@@ -253,7 +251,6 @@ export const DIGITAL_REWARDS_CATALOG = [
     statBonusPercent: 50,
     statBonusLabel: '+50% Storm Strike Damage',
     renderGradient: 'from-emerald-900/60 via-slate-900 to-cyan-950/80',
-    modelUrl: 'https://modelviewer.dev/shared-assets/models/Astronaut.glb',
     voiceLine: "Boom! The Storm Trident Lance channels the power of a thousand thunderclouds!",
     isUnlocked: false
   },
@@ -278,7 +275,6 @@ export const DIGITAL_REWARDS_CATALOG = [
     assetUrl: getRewardAssetUrl('turbo_groove_track'),
     image: getRewardAssetUrl('turbo_groove_track'),
     fallbackSvgDataUri: DEFAULT_FALLBACK_DATA_URI,
-    modelUrl: 'https://modelviewer.dev/shared-assets/models/Astronaut.glb',
     voiceLine: "New beat unlocked! Turbo Groove will pump up your next AR Battle!",
     isUnlocked: false
   },
@@ -297,7 +293,6 @@ export const DIGITAL_REWARDS_CATALOG = [
     assetUrl: getRewardAssetUrl('starlight_serenade_track'),
     image: getRewardAssetUrl('starlight_serenade_track'),
     fallbackSvgDataUri: DEFAULT_FALLBACK_DATA_URI,
-    modelUrl: 'https://modelviewer.dev/shared-assets/models/Astronaut.glb',
     voiceLine: "New beat unlocked! Starlight Serenade will light up your next AR Battle!",
     isUnlocked: false
   },
@@ -325,7 +320,6 @@ export const DIGITAL_REWARDS_CATALOG = [
     statBonusPercent: 20,
     statBonusLabel: '+20% Defense & Focus',
     renderGradient: 'from-emerald-900/60 via-slate-900 to-slate-950',
-    modelUrl: 'https://modelviewer.dev/shared-assets/models/Astronaut.glb',
     voiceLine: "Look sharp, Little Hero! That Guardian Cowl makes you look like a legendary superhero!",
     isStarter: true,
     isUnlocked: true
@@ -350,7 +344,6 @@ export const DIGITAL_REWARDS_CATALOG = [
     statBonusPercent: 25,
     statBonusLabel: '+25% Quest Haste',
     renderGradient: 'from-cyan-900/60 via-slate-900 to-slate-950',
-    modelUrl: 'https://modelviewer.dev/shared-assets/models/Astronaut.glb',
     voiceLine: "Up, up, and away! With your Jet Glide Cape, no daily chore can slow us down!",
     isUnlocked: false
   },
@@ -374,7 +367,6 @@ export const DIGITAL_REWARDS_CATALOG = [
     statBonusPercent: 40,
     statBonusLabel: '+40% Companion Armor',
     renderGradient: 'from-amber-900/60 via-slate-900 to-slate-950',
-    modelUrl: 'https://modelviewer.dev/shared-assets/models/Astronaut.glb',
     voiceLine: "Mighty scales! That Titan Dragon Armor makes your pet companion invincible in battle!",
     isUnlocked: false
   },
@@ -398,7 +390,6 @@ export const DIGITAL_REWARDS_CATALOG = [
     statBonusPercent: 20,
     statBonusLabel: '+20% Speed & Agility',
     renderGradient: 'from-blue-900/60 via-slate-900 to-slate-950',
-    modelUrl: 'https://modelviewer.dev/shared-assets/models/Astronaut.glb',
     voiceLine: "Spring into action! Neon Stride Boots let us dash through chores in record time!",
     isUnlocked: false
   },
@@ -422,7 +413,6 @@ export const DIGITAL_REWARDS_CATALOG = [
     statBonusPercent: 25,
     statBonusLabel: '+25% Focus & Defense',
     renderGradient: 'from-amber-900/60 via-slate-900 to-slate-950',
-    modelUrl: 'https://modelviewer.dev/shared-assets/models/Astronaut.glb',
     voiceLine: "Stand tall! The Ember Ridge Helm keeps your focus burning bright through any quest!",
     isUnlocked: false
   },
@@ -446,7 +436,6 @@ export const DIGITAL_REWARDS_CATALOG = [
     statBonusPercent: 30,
     statBonusLabel: '+30% Quest Stamina',
     renderGradient: 'from-orange-900/60 via-slate-900 to-slate-950',
-    modelUrl: 'https://modelviewer.dev/shared-assets/models/Astronaut.glb',
     voiceLine: "Rise again! Phoenix Ember Wings never run out of heroic energy!",
     isUnlocked: false
   },
@@ -474,7 +463,6 @@ export const DIGITAL_REWARDS_CATALOG = [
     statBonusPercent: 20,
     statBonusLabel: '+20% Habit Coins',
     renderGradient: 'from-amber-900/60 via-slate-900 to-slate-950',
-    modelUrl: 'https://modelviewer.dev/shared-assets/models/Astronaut.glb',
     voiceLine: "Royalty of the sanctuary! That Golden Horn Crown looks magnificent on your companion!",
     isUnlocked: false
   },
@@ -498,7 +486,6 @@ export const DIGITAL_REWARDS_CATALOG = [
     statBonusPercent: 15,
     statBonusLabel: '+15% Quest XP',
     renderGradient: 'from-cyan-900/60 via-slate-900 to-slate-950',
-    modelUrl: 'https://modelviewer.dev/shared-assets/models/Astronaut.glb',
     voiceLine: "Clear skies ahead! Sky-Captain Goggles keep your pet focused on every expedition!",
     isUnlocked: false
   },
@@ -522,7 +509,6 @@ export const DIGITAL_REWARDS_CATALOG = [
     statBonusPercent: 25,
     statBonusLabel: '+25% Battle Power',
     renderGradient: 'from-orange-900/60 via-slate-900 to-slate-950',
-    modelUrl: 'https://modelviewer.dev/shared-assets/models/Astronaut.glb',
     voiceLine: "Blazing bright! The Phoenix Tiara fills your pet with warm fiery bravery!",
     isUnlocked: false
   },
@@ -546,7 +532,6 @@ export const DIGITAL_REWARDS_CATALOG = [
     statBonusPercent: 30,
     statBonusLabel: '+30% Pet Haste',
     renderGradient: 'from-slate-900 via-blue-950 to-slate-950',
-    modelUrl: 'https://modelviewer.dev/shared-assets/models/Astronaut.glb',
     voiceLine: "Silent as the night! The Shadow Wing Cape turns your pet into a stealthy guardian!",
     isUnlocked: false
   },
@@ -570,7 +555,6 @@ export const DIGITAL_REWARDS_CATALOG = [
     statBonusPercent: 20,
     statBonusLabel: '+20% Workout Stamina',
     renderGradient: 'from-amber-900/60 via-slate-900 to-slate-950',
-    modelUrl: 'https://modelviewer.dev/shared-assets/models/Astronaut.glb',
     voiceLine: "Zooming fast! That Meteor Cape leaves a dazzling trail of starlight sparks!",
     isUnlocked: false
   },
@@ -594,7 +578,6 @@ export const DIGITAL_REWARDS_CATALOG = [
     statBonusPercent: 35,
     statBonusLabel: '+35% Boss Resistance',
     renderGradient: 'from-slate-900 via-cyan-950 to-slate-950',
-    modelUrl: 'https://modelviewer.dev/shared-assets/models/Astronaut.glb',
     voiceLine: "Impenetrable! The Obsidian Power Plate deflects every stray cavity blast!",
     isUnlocked: false
   },
@@ -618,7 +601,6 @@ export const DIGITAL_REWARDS_CATALOG = [
     statBonusPercent: 25,
     statBonusLabel: '+25% Island Travel Speed',
     renderGradient: 'from-emerald-900/60 via-slate-900 to-slate-950',
-    modelUrl: 'https://modelviewer.dev/shared-assets/models/Astronaut.glb',
     voiceLine: "Hovering into fun! Jet Hover Boots make puddle jumping a breeze!",
     isUnlocked: false
   },
@@ -645,7 +627,6 @@ export const DIGITAL_REWARDS_CATALOG = [
     statBonusPercent: 35,
     statBonusLabel: '+35% Learning Quest XP',
     renderGradient: 'from-blue-900/60 via-slate-900 to-slate-950',
-    modelUrl: 'https://modelviewer.dev/shared-assets/models/Astronaut.glb',
     voiceLine: "Abracadabra! The Enchanted Wizard Hat fills your mind with magical learning energy!",
     isUnlocked: false
   },
@@ -668,7 +649,6 @@ export const DIGITAL_REWARDS_CATALOG = [
     statBonusPercent: 15,
     statBonusLabel: '+15% Exploration Speed',
     renderGradient: 'from-emerald-900/60 via-slate-900 to-slate-950',
-    modelUrl: 'https://modelviewer.dev/shared-assets/models/Astronaut.glb',
     voiceLine: "Scouts ready! Tie on your Starlight Band and let's explore every trail!",
     isUnlocked: false
   },
@@ -691,7 +671,6 @@ export const DIGITAL_REWARDS_CATALOG = [
     statBonusPercent: 15,
     statBonusLabel: '+15% Extra Loot Drops',
     renderGradient: 'from-cyan-900/60 via-slate-900 to-slate-950',
-    modelUrl: 'https://modelviewer.dev/shared-assets/models/Astronaut.glb',
     voiceLine: "Fully prepared! The Grav-Pulse Belt keeps all your hero tools right at your fingertips!",
     isUnlocked: false
   },
@@ -714,7 +693,6 @@ export const DIGITAL_REWARDS_CATALOG = [
     statBonusPercent: 25,
     statBonusLabel: '+25% Quest Navigation XP',
     renderGradient: 'from-amber-900/60 via-slate-900 to-slate-950',
-    modelUrl: 'https://modelviewer.dev/shared-assets/models/Astronaut.glb',
     voiceLine: "True north to victory! The Galactic Compass guides us to awesome secret treasures!",
     isUnlocked: false
   },
@@ -739,7 +717,6 @@ export const DIGITAL_REWARDS_CATALOG = [
     statBonusPercent: 40,
     statBonusLabel: '+2s Minty Shield Duration',
     renderGradient: 'from-cyan-900/60 via-slate-900 to-blue-950/80',
-    modelUrl: 'https://modelviewer.dev/shared-assets/models/Astronaut.glb',
     voiceLine: "Chill out, sugar bugs! The Minty Frost Guard Brush adds 2 extra seconds to your Minty Shield!",
     isUnlocked: false
   },
@@ -764,7 +741,6 @@ export const DIGITAL_REWARDS_CATALOG = [
     statBonusPercent: 60,
     statBonusLabel: '+3s Minty Shield Duration',
     renderGradient: 'from-sky-900/60 via-slate-900 to-cyan-950/80',
-    modelUrl: 'https://modelviewer.dev/shared-assets/models/Astronaut.glb',
     voiceLine: "Frosty defense! The Glacier Aegis Tooth-Saber reinforces your Minty Shield for 3 extra seconds!",
     isUnlocked: false
   },
@@ -789,7 +765,6 @@ export const DIGITAL_REWARDS_CATALOG = [
     statBonusPercent: 100,
     statBonusLabel: '+5s Minty Shield Duration',
     renderGradient: 'from-emerald-900/60 via-slate-900 to-cyan-950/80',
-    modelUrl: 'https://modelviewer.dev/shared-assets/models/Astronaut.glb',
     voiceLine: "Unbreakable mint armor! The Cryo-Mint Barrier Cannon extends your Minty Shield by 5 whole seconds!",
     isUnlocked: false
   },
@@ -815,7 +790,6 @@ export const DIGITAL_REWARDS_CATALOG = [
     statBonusPercent: 30,
     statBonusLabel: '+30% Habit Consistency',
     renderGradient: 'from-emerald-900/60 via-slate-900 to-slate-950',
-    modelUrl: 'https://modelviewer.dev/shared-assets/models/Astronaut.glb',
     voiceLine: "A badge of supreme honor! The Mint Knight Crest shines brightly in your Hero HQ!",
     isUnlocked: false
   },
@@ -837,7 +811,6 @@ export const DIGITAL_REWARDS_CATALOG = [
     statBonusPercent: 20,
     statBonusLabel: '+20% Streak Coin Bonus',
     renderGradient: 'from-emerald-900/60 via-slate-900 to-slate-950',
-    modelUrl: 'https://modelviewer.dev/shared-assets/models/Astronaut.glb',
     voiceLine: "Unbreakable streak! The Emerald Streak Medal proves your amazing daily dedication!",
     isUnlocked: false
   },
@@ -859,7 +832,6 @@ export const DIGITAL_REWARDS_CATALOG = [
     statBonusPercent: 25,
     statBonusLabel: '+25% Exploration XP',
     renderGradient: 'from-cyan-900/60 via-slate-900 to-slate-950',
-    modelUrl: 'https://modelviewer.dev/shared-assets/models/Astronaut.glb',
     voiceLine: "Explorer extraordinaire! The Cosmic Explorer Badge marks a true island master!",
     isUnlocked: false
   },
@@ -881,7 +853,6 @@ export const DIGITAL_REWARDS_CATALOG = [
     statBonusPercent: 20,
     statBonusLabel: '+20% Chore Speed',
     renderGradient: 'from-blue-900/60 via-slate-900 to-slate-950',
-    modelUrl: 'https://modelviewer.dev/shared-assets/models/Astronaut.glb',
     voiceLine: "3-2-1 Blastoff! The Hero Rocket Badge marks top speed through daily tasks!",
     isUnlocked: false
   },
@@ -903,7 +874,6 @@ export const DIGITAL_REWARDS_CATALOG = [
     statBonusPercent: 20,
     statBonusLabel: '+20% Bedtime XP',
     renderGradient: 'from-indigo-900/60 via-slate-900 to-slate-950',
-    modelUrl: 'https://modelviewer.dev/shared-assets/models/Astronaut.glb',
     voiceLine: "Sweet slumber courage! This medal shines brightly over your cozy bed!",
     isUnlocked: false
   },
@@ -929,7 +899,6 @@ export const DIGITAL_REWARDS_CATALOG = [
     statBonusPercent: 15,
     statBonusLabel: '+15% Daily Reward Multiplier',
     renderGradient: 'from-amber-900/60 via-slate-900 to-slate-950',
-    modelUrl: 'https://modelviewer.dev/shared-assets/models/Astronaut.glb',
     voiceLine: "Awesome job, little hero! Place this shiny star on your HQ pedestal for all to see!",
     isUnlocked: false
   },
@@ -951,7 +920,6 @@ export const DIGITAL_REWARDS_CATALOG = [
     statBonusPercent: 20,
     statBonusLabel: '+20% Bedtime XP',
     renderGradient: 'from-cyan-900/60 via-slate-900 to-slate-950',
-    modelUrl: 'https://modelviewer.dev/shared-assets/models/Astronaut.glb',
     voiceLine: "Blasting into dreamland! This Starlight Trophy celebrates your awesome sleep habits!",
     isUnlocked: false
   },
@@ -973,7 +941,6 @@ export const DIGITAL_REWARDS_CATALOG = [
     statBonusPercent: 30,
     statBonusLabel: '+30% Coin Multiplier',
     renderGradient: 'from-amber-900/60 via-slate-900 to-slate-950',
-    modelUrl: 'https://modelviewer.dev/shared-assets/models/Astronaut.glb',
     voiceLine: "Champions of the universe! Display this golden cup proudly on your HQ pedestal!",
     isUnlocked: false
   },
@@ -995,7 +962,6 @@ export const DIGITAL_REWARDS_CATALOG = [
     statBonusPercent: 35,
     statBonusLabel: '+35% Plaque Defense',
     renderGradient: 'from-emerald-900/60 via-slate-900 to-slate-950',
-    modelUrl: 'https://modelviewer.dev/shared-assets/models/Astronaut.glb',
     voiceLine: "Cavity King was no match for your sparkling toothbrush! Drink victory from this cup!",
     isUnlocked: false
   },
@@ -1017,7 +983,6 @@ export const DIGITAL_REWARDS_CATALOG = [
     statBonusPercent: 25,
     statBonusLabel: '+25% Gum Cleanliness',
     renderGradient: 'from-blue-900/60 via-slate-900 to-slate-950',
-    modelUrl: 'https://modelviewer.dev/shared-assets/models/Astronaut.glb',
     voiceLine: "Spick and span! The Plaque Phantom has run away forever!",
     isUnlocked: false
   },
@@ -1039,7 +1004,6 @@ export const DIGITAL_REWARDS_CATALOG = [
     statBonusPercent: 40,
     statBonusLabel: '+40% Boss Loot Bonus',
     renderGradient: 'from-amber-900/60 via-slate-900 to-slate-950',
-    modelUrl: 'https://modelviewer.dev/shared-assets/models/Astronaut.glb',
     voiceLine: "Pure solid gold! You melted away all that sticky candy and earned the crown!",
     isUnlocked: false
   },
@@ -1065,7 +1029,6 @@ export const DIGITAL_REWARDS_CATALOG = [
     statBonusPercent: 15,
     statBonusLabel: '+15% Bedtime Calm',
     renderGradient: 'from-emerald-900/60 via-slate-900 to-slate-950',
-    modelUrl: 'https://modelviewer.dev/shared-assets/models/Astronaut.glb',
     voiceLine: "Rawr! Slap this Starlight Dino sticker right into your bedtime album!",
     isUnlocked: false
   },
@@ -1087,7 +1050,6 @@ export const DIGITAL_REWARDS_CATALOG = [
     statBonusPercent: 10,
     statBonusLabel: '+10% Dream XP',
     renderGradient: 'from-cyan-900/60 via-slate-900 to-slate-950',
-    modelUrl: 'https://modelviewer.dev/shared-assets/models/Astronaut.glb',
     voiceLine: "Zoom! Comet Hopper keeps your bedtime dreams flying high!",
     isUnlocked: false
   },
@@ -1109,7 +1071,6 @@ export const DIGITAL_REWARDS_CATALOG = [
     statBonusPercent: 15,
     statBonusLabel: '+15% Morning Energy',
     renderGradient: 'from-amber-900/60 via-slate-900 to-slate-950',
-    modelUrl: 'https://modelviewer.dev/shared-assets/models/Astronaut.glb',
     voiceLine: "Feel the warmth! The Solar Ember sticker keeps morning workouts energized!",
     isUnlocked: false
   },
@@ -1131,7 +1092,6 @@ export const DIGITAL_REWARDS_CATALOG = [
     statBonusPercent: 20,
     statBonusLabel: '+20% Sudsy Shine',
     renderGradient: 'from-blue-900/60 via-slate-900 to-slate-950',
-    modelUrl: 'https://modelviewer.dev/shared-assets/models/Astronaut.glb',
     voiceLine: "Pop! Sparkling clean bubbles make your sticker book shine bright!",
     isUnlocked: false
   },
@@ -1157,7 +1117,6 @@ export const DIGITAL_REWARDS_CATALOG = [
     statBonusPercent: 35,
     statBonusLabel: '+35% Coin Multiplier',
     renderGradient: 'from-blue-900/60 via-slate-900 to-slate-950',
-    modelUrl: 'https://modelviewer.dev/shared-assets/models/Astronaut.glb',
     voiceLine: "Gleaming treasure! The Crystal Gem Trove is worth a fortune in hero reputation!",
     isUnlocked: false
   },
@@ -1179,7 +1138,6 @@ export const DIGITAL_REWARDS_CATALOG = [
     statBonusPercent: 30,
     statBonusLabel: '+30% Crate Discovery XP',
     renderGradient: 'from-cyan-900/60 via-slate-900 to-slate-950',
-    modelUrl: 'https://modelviewer.dev/shared-assets/models/Astronaut.glb',
     voiceLine: "Crack it open! Who knows what cosmic powers are locked inside this crate!",
     isUnlocked: false
   },
@@ -1201,7 +1159,6 @@ export const DIGITAL_REWARDS_CATALOG = [
     statBonusPercent: 20,
     statBonusLabel: '+20% Companion Vigor',
     renderGradient: 'from-amber-900/60 via-slate-900 to-slate-950',
-    modelUrl: 'https://modelviewer.dev/shared-assets/models/Astronaut.glb',
     voiceLine: "Prehistoric power! Ancient amber channels primeval dinosaur bravery!",
     isUnlocked: false
   },
@@ -1223,7 +1180,6 @@ export const DIGITAL_REWARDS_CATALOG = [
     statBonusPercent: 40,
     statBonusLabel: '+40% Master Realm XP',
     renderGradient: 'from-emerald-900/60 via-slate-900 to-slate-950',
-    modelUrl: 'https://modelviewer.dev/shared-assets/models/Astronaut.glb',
     voiceLine: "Unbelievable energy! The Prismatic Stardust Core hums with cosmic superhero wonder!",
     isUnlocked: false
   },
@@ -1252,7 +1208,6 @@ export const DIGITAL_REWARDS_CATALOG = [
     servingsMax: 3,
     maxServings: 3,
     renderGradient: 'from-amber-900/60 via-slate-900 to-slate-950',
-    modelUrl: 'https://modelviewer.dev/shared-assets/models/Astronaut.glb',
     voiceLine: "Yum yum! Flame Kibble is full of crunchy power to keep our dinos roaring strong!",
     isUnlocked: true
   },
@@ -1329,7 +1284,6 @@ export const DIGITAL_REWARDS_CATALOG = [
     servingsMax: 4,
     maxServings: 4,
     renderGradient: 'from-cyan-900/60 via-slate-900 to-slate-950',
-    modelUrl: 'https://modelviewer.dev/shared-assets/models/Astronaut.glb',
     voiceLine: "Splish splash! Sudsy bubbles make bath time the most fun part of the day!",
     isUnlocked: true
   },
@@ -1406,7 +1360,6 @@ export const DIGITAL_REWARDS_CATALOG = [
     servingsMax: 3,
     maxServings: 3,
     renderGradient: 'from-cyan-900/60 via-slate-900 to-slate-950',
-    modelUrl: 'https://modelviewer.dev/shared-assets/models/Astronaut.glb',
     voiceLine: "Zap! One sip of Thunderclap Tonic and your companion is bursting with giggles!",
     isUnlocked: true
   }
