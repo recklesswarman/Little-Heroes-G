@@ -28,6 +28,7 @@ import {
   SEASONS_DATA
 } from '../data/worldMapData.js';
 import { PETS_DATABASE } from '../data/petsData.js';
+import { GRADE_LEVEL_GAMES, getStandardsForGame } from '../data/gradeLevelSkillsData.js';
 import { renderStoryControlsTab, bindStoryControlsTab, storyLooksToRedraw, checkStoryLooks } from './StoryControlsPanel.js';
 
 import { renderMealPlannerTab, bindMealPlannerTab } from './MealPlannerPanel.js';
@@ -3535,51 +3536,130 @@ export function renderParentPortalView() {
             <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
               ${heroes.map((h) => {
                 const currentDiff = h.gameDifficulty || 'medium';
+                const autoAdaptive = store.isHeroAutoAdaptive(h.id);
+                const breakdown = store.getStandardsBreakdownForHero(h.id);
+                const tierStandardCount = [...new Set(
+                  GRADE_LEVEL_GAMES.flatMap((g) => getStandardsForGame(g, currentDiff))
+                )].length;
+                const renderStandardRow = (std) => {
+                  const barColor = std.mastery >= 80 ? 'bg-emerald-400' : std.mastery >= 60 ? 'bg-cyan-400' : std.attempts > 0 ? 'bg-amber-400' : 'bg-slate-600';
+                  const pctColor = std.mastery >= 80 ? 'text-emerald-400' : std.mastery >= 60 ? 'text-cyan-400' : std.attempts > 0 ? 'text-amber-400' : 'text-slate-400';
+                  return `
+                    <div class="flex flex-col gap-1 py-1.5 border-b border-slate-800/70 last:border-b-0" data-standard-code="${escapeHtml(std.code)}">
+                      <div class="flex items-center justify-between gap-2 text-[11px]">
+                        <div class="min-w-0 flex items-center gap-1.5">
+                          <span class="font-mono font-extrabold text-cyan-300 shrink-0">${escapeHtml(std.code)}</span>
+                          <span class="text-slate-300 truncate" title="${escapeHtml(std.description)}">${escapeHtml(std.description)}</span>
+                        </div>
+                        <div class="flex items-center gap-1.5 shrink-0">
+                          ${std.isDue ? `<span class="text-[9px] font-extrabold uppercase px-1.5 py-0.5 rounded-full bg-amber-500/15 text-amber-300 border border-amber-400/30">Due</span>` : ''}
+                          <span class="font-extrabold ${pctColor}">${std.mastery}%</span>
+                        </div>
+                      </div>
+                      <div class="w-full h-1.5 bg-slate-800 rounded-full overflow-hidden">
+                        <div class="h-full ${barColor} rounded-full" style="width: ${std.mastery}%;"></div>
+                      </div>
+                    </div>
+                  `;
+                };
                 return `
-                  <div class="bg-surface-container-high rounded-2xl p-4 border-2 border-surface-container-highest flex flex-col gap-3">
-                    <div class="flex items-center justify-between">
+                  <div class="bg-[#121c2e] rounded-2xl p-4 border-2 border-slate-800 flex flex-col gap-3">
+                    <div class="flex items-center justify-between gap-2">
                       <div class="flex items-center gap-2.5">
-                        <img src="${escapeHtml(safeImageUrl(h.avatar, KID_AVATARS[0].url))}" class="w-10 h-10 rounded-full border-2 border-primary object-cover" />
+                        <img src="${escapeHtml(safeImageUrl(h.avatar, KID_AVATARS[0].url))}" class="w-10 h-10 rounded-full border-2 border-emerald-400 object-cover" />
                         <div class="flex flex-col">
-                          <span class="font-headline text-sm font-black text-inverse-surface">${escapeHtml(h.name)}</span>
-                          <span class="text-[10px] text-on-surface-variant font-bold">${escapeHtml(h.role)}</span>
+                          <span class="font-headline text-sm font-black text-white">${escapeHtml(h.name)}</span>
+                          <span class="text-[10px] text-slate-400 font-bold">${escapeHtml(h.role)}</span>
                         </div>
                       </div>
                       <span class="text-[10px] font-black uppercase px-2.5 py-1 rounded-full ${
-                        currentDiff === 'easy' ? 'bg-primary/20 text-primary border border-primary/40' :
-                        currentDiff === 'hard' ? 'bg-error/20 text-error border border-error/40' :
-                        'bg-secondary/20 text-secondary border border-secondary/40'
+                        currentDiff === 'easy' ? 'bg-emerald-500/15 text-emerald-300 border border-emerald-500/40' :
+                        currentDiff === 'hard' ? 'bg-cyan-500/15 text-cyan-300 border border-cyan-400/40' :
+                        'bg-amber-500/15 text-amber-300 border border-amber-400/40'
                       }">
                         ${currentDiff === 'easy' ? '🟢 Easy (Pre-K & K)' : currentDiff === 'hard' ? '🔵 Hard (2nd Grade)' : '🟡 Medium (Kindergarten Stretch)'}
                       </span>
                     </div>
 
-                    <!-- 3 Difficulty Toggle Buttons for this Child -->
-                    <div class="grid grid-cols-3 gap-2 text-center">
-                      <button data-kid-id="${h.id}" data-diff-level="easy" class="kid-diff-btn rounded-xl p-2.5 flex flex-col items-center justify-center gap-1 border-2 transition-all ${
-                        currentDiff === 'easy' ? 'bg-primary text-on-primary border-primary-container shadow-xs font-black' : 'bg-surface-container hover:bg-surface-bright text-on-surface-variant border-surface-container-highest'
-                      }">
-                        <span class="text-xs font-headline font-black">Easy</span>
-                        <span class="text-[9px] leading-tight ${currentDiff === 'easy' ? 'text-on-primary/90' : 'text-on-surface-variant'}">Pre-K & K · Voice Prompts</span>
-                      </button>
-
-                      <button data-kid-id="${h.id}" data-diff-level="medium" class="kid-diff-btn rounded-xl p-2.5 flex flex-col items-center justify-center gap-1 border-2 transition-all ${
-                        currentDiff === 'medium' ? 'bg-secondary text-on-secondary border-secondary-container shadow-xs font-black' : 'bg-surface-container hover:bg-surface-bright text-on-surface-variant border-surface-container-highest'
-                      }">
-                        <span class="text-xs font-headline font-black">Medium</span>
-                        <span class="text-[9px] leading-tight ${currentDiff === 'medium' ? 'text-on-secondary/90' : 'text-on-surface-variant'}">Kindergarten Stretch</span>
-                      </button>
-
-                      <button data-kid-id="${h.id}" data-diff-level="hard" class="kid-diff-btn rounded-xl p-2.5 flex flex-col items-center justify-center gap-1 border-2 transition-all ${
-                        currentDiff === 'hard' ? 'bg-error text-on-error border-error-container shadow-xs font-black' : 'bg-surface-container hover:bg-surface-bright text-on-surface-variant border-surface-container-highest'
-                      }">
-                        <span class="text-xs font-headline font-black">Hard</span>
-                        <span class="text-[9px] leading-tight ${currentDiff === 'hard' ? 'text-on-error/90' : 'text-on-surface-variant'}">2nd Grade · Advanced</span>
+                    <!-- Auto-Adaptive Mode Toggle -->
+                    <div class="flex items-center justify-between gap-3 bg-[#0b121e] rounded-xl p-3 border border-slate-800">
+                      <div class="min-w-0">
+                        <div class="flex items-center gap-1.5">
+                          <span class="font-headline text-xs font-black text-white">Auto-Adaptive Mode</span>
+                          <span class="text-[9px] font-extrabold uppercase px-2 py-0.5 rounded-full ${autoAdaptive ? 'bg-cyan-500/15 text-cyan-300 border border-cyan-400/40' : 'bg-slate-800 text-slate-400 border border-slate-700'}">
+                            ${autoAdaptive ? 'ON' : 'MANUAL'}
+                          </span>
+                        </div>
+                        <p class="text-[10px] text-slate-400 font-semibold mt-0.5">
+                          ${autoAdaptive ? 'Promotes stretch challenges after 3 first-try wins & reviews weak skills.' : 'Stays strictly on the manual tier floor below.'}
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        data-kid-id="${h.id}"
+                        data-adaptive-enabled="${autoAdaptive ? 'off' : 'on'}"
+                        aria-pressed="${autoAdaptive ? 'true' : 'false'}"
+                        class="kid-adaptive-toggle-btn shrink-0 px-3 py-1.5 rounded-xl font-headline text-[11px] font-black border-2 transition-all active:scale-95 cursor-pointer ${
+                          autoAdaptive
+                            ? 'bg-emerald-500 text-slate-950 border-emerald-400'
+                            : 'bg-slate-800 text-slate-200 border-slate-700 hover:border-cyan-400/50'
+                        }"
+                      >
+                        ${autoAdaptive ? 'Auto-Adaptive On' : 'Enable Adaptive'}
                       </button>
                     </div>
 
-                    <div class="flex items-center justify-between pt-2 border-t border-surface-container-highest">
-                      <p class="text-[10px] text-on-surface-variant italic">
+                    <!-- 3 Manual Tier Floor Toggle Buttons for this Child -->
+                    <div class="grid grid-cols-3 gap-2 text-center">
+                      <button data-kid-id="${h.id}" data-diff-level="easy" class="kid-diff-btn rounded-xl p-2.5 flex flex-col items-center justify-center gap-1 border-2 transition-all ${
+                        currentDiff === 'easy' ? 'bg-emerald-500 text-slate-950 border-emerald-400 shadow-xs font-black' : 'bg-[#0b121e] hover:bg-slate-800 text-slate-300 border-slate-700'
+                      }">
+                        <span class="text-xs font-headline font-black">Easy</span>
+                        <span class="text-[9px] leading-tight ${currentDiff === 'easy' ? 'text-slate-900' : 'text-slate-400'}">Pre-K & K · Voice Prompts</span>
+                      </button>
+
+                      <button data-kid-id="${h.id}" data-diff-level="medium" class="kid-diff-btn rounded-xl p-2.5 flex flex-col items-center justify-center gap-1 border-2 transition-all ${
+                        currentDiff === 'medium' ? 'bg-amber-400 text-slate-950 border-amber-300 shadow-xs font-black' : 'bg-[#0b121e] hover:bg-slate-800 text-slate-300 border-slate-700'
+                      }">
+                        <span class="text-xs font-headline font-black">Medium</span>
+                        <span class="text-[9px] leading-tight ${currentDiff === 'medium' ? 'text-slate-900' : 'text-slate-400'}">Kindergarten Stretch</span>
+                      </button>
+
+                      <button data-kid-id="${h.id}" data-diff-level="hard" class="kid-diff-btn rounded-xl p-2.5 flex flex-col items-center justify-center gap-1 border-2 transition-all ${
+                        currentDiff === 'hard' ? 'bg-cyan-400 text-slate-950 border-cyan-300 shadow-xs font-black' : 'bg-[#0b121e] hover:bg-slate-800 text-slate-300 border-slate-700'
+                      }">
+                        <span class="text-xs font-headline font-black">Hard</span>
+                        <span class="text-[9px] leading-tight ${currentDiff === 'hard' ? 'text-slate-900' : 'text-slate-400'}">2nd Grade · Advanced</span>
+                      </button>
+                    </div>
+
+                    <!-- Per-Standard Common Core Mastery Breakdown (All 35 Standards, Reading & Math) -->
+                    <details class="bg-[#0b121e] rounded-xl border border-slate-800 p-3" data-kid-standards-breakdown="${h.id}">
+                      <summary class="cursor-pointer list-none flex items-center justify-between gap-2 text-xs font-headline font-black text-white">
+                        <span class="flex items-center gap-1.5">
+                          <span class="material-symbols-outlined text-base text-emerald-400">monitoring</span>
+                          Common Core Mastery (${breakdown.masteredCount}/${breakdown.totalCount} mastered)
+                        </span>
+                        <span class="text-[10px] font-bold text-cyan-300">${tierStandardCount} active in tier · View all ${breakdown.totalCount}</span>
+                      </summary>
+                      <div class="mt-3 grid grid-cols-1 gap-3 max-h-72 overflow-y-auto pr-1">
+                        <div>
+                          <div class="text-[10px] font-extrabold uppercase tracking-wider text-cyan-300 mb-1">
+                            Reading Foundations (${breakdown.reading.length})
+                          </div>
+                          ${breakdown.reading.map(renderStandardRow).join('')}
+                        </div>
+                        <div>
+                          <div class="text-[10px] font-extrabold uppercase tracking-wider text-amber-300 mb-1">
+                            Math &amp; Operations (${breakdown.math.length})
+                          </div>
+                          ${breakdown.math.map(renderStandardRow).join('')}
+                        </div>
+                      </div>
+                    </details>
+
+                    <div class="flex items-center justify-between pt-2 border-t border-slate-800">
+                      <p class="text-[10px] text-slate-400 italic">
                         ${currentDiff === 'easy' ? '✨ Realistic toddler voice narration.' : currentDiff === 'hard' ? '🧠 Advanced math & logic.' : '📚 Phonics & counting.'}
                       </p>
                       <div class="flex items-center gap-1">
@@ -5747,6 +5827,14 @@ export function attachParentPortalListeners() {
     btn.addEventListener('click', () => {
       const kidId = btn.getAttribute('data-kid-id');
       store.setKidReadingFont(kidId, btn.getAttribute('data-reading-font') === 'on');
+    });
+  });
+
+  // KID AUTO-ADAPTIVE MODE TOGGLE (Settings Tab)
+  document.querySelectorAll('.kid-adaptive-toggle-btn').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const kidId = btn.getAttribute('data-kid-id');
+      store.setHeroAutoAdaptive(kidId, btn.getAttribute('data-adaptive-enabled') === 'on');
     });
   });
 

@@ -6,6 +6,7 @@ import { escapeHtml } from '../utils/escapeHtml.js';
 import { speakCompanion } from '../services/voiceService.js';
 import { Sound } from '../audio/sfx.js';
 import { LETTER_SOUNDS, letterSpeech } from '../../shared/phonics.js';
+import { LETTER_SOUNDS_STANDARDS } from '../services/adaptiveMasteryEngine.js';
 
 const COLORS = ['#ff7eb6', '#ffd166', '#06d6a0', '#4cc9f0', '#a78bfa', '#f4a261'];
 let selected = null;
@@ -50,6 +51,11 @@ export function attachLetterSoundsListeners() {
       if (!card) return;
       Sound.click?.();
       selected = card.letter;
+      store.recordPracticeExposure({
+        skillKeys: LETTER_SOUNDS_STANDARDS,
+        kind: 'letter',
+        itemId: card.letter
+      });
       speakCompanion(letterSpeech(card), { petId: 'rex' });
       store.notify();
     });
