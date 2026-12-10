@@ -1,0 +1,699 @@
+// Verification suite for functions/src/subagents.ts:
+//   - Firebase Auth enforcement (unauthenticated rejection, 0 Gemini calls)
+//   - Strict heroId validation (invalid-argument rejection, 0 Gemini calls)
+//   - Hero ownership & household membership authorization (cross-hero & legacy hijacking prevention)
+//   - Pre-AI cooldown & daily quota enforcement (resource-exhausted, 0 Gemini calls)
+//   - Cooldown reservation release when downstream Gemini calls fail
+//   - Input length bounds and authorized end-to-end flows
+//   - Client caller ensureAuthReady() checks
+//
+// Runs against the real Firestore Emulator when FIRESTORE_EMULATOR_HOST is set,
+// or against a faithful in-memory Firestore mock when run standalone.
+
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { createRequire } from 'node:module';
+import { fileURLToPath } from 'node:url';
+
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const functionsPkgUrl = new URL('../functions/package.json', import.meta.url);
+const subagentsLibPath = path.join(ROOT, 'functions', 'lib', 'subagents.js');
+
+let failed = 0;
+const check = async (name, fn) => {
+  try {
+    await fn();
+    console.log(`  ✅ ${name}`);
+  } catch (err) {
+    failed += 1;
+    console.error(`  ❌ ${name}\n     ${err?.stack || err}`);
+  }
+};
+
+async function expectHttpsError(promise, expectedCode, label) {
+  let caught = null;
+  try {
+    await promise;
+  } catch (err) {
+    caught = err;
+  }
+  assert.ok(caught, `Expected HttpsError(${expectedCode}) for: ${label}`);
+  assert.equal(
+    caught.code,
+    expectedCode,
+    `Expected error code "${expectedCode}" for "${label}", got "${caught.code}" (${caught.message})`
+  );
+  return caught;
+}
+
+// ---------------------------------------------------------------------------
+// Minimal in-memory Firestore mock (used when FIRESTORE_EMULATOR_HOST is unset)
+// ---------------------------------------------------------------------------
+function createInMemoryFirestore(FieldValue) {
+  const store = new Map();
+  let autoId = 0;
+
+  const isDeleteSentinel = (v) =>
+    v && typeof v === 'object' && v.constructor?.name === 'DeleteTransform';
+  const isIncrementSentinel = (v) =>
+    v && typeof v === 'object' && v.constructor?.name === 'NumericIncrementTransform';
+
+  function applyPatch(base, patch) {
+    const out = { ...base };
+    for (const [k, v] of Object.entries(patch)) {
+      if (isDeleteSentinel(v) || (v && typeof v === 'object' && v._methodName === 'FieldValue.delete')) {
+        delete out[k];
+      } else if (isIncrementSentinel(v) || (v && typeof v === 'object' && typeof v.operand === 'number')) {
+        out[k] = (typeof out[k] === 'number' ? out[k] : 0) + v.operand;
+      } else {
+        out[k] = v;
+      }
+    }
+    return out;
+  }
+
+  function makeDocRef(docPath) {
+    return {
+      path: docPath,
+      id: docPath.split('/').pop(),
+      collection(subName) {
+        return makeCollectionRef(`${docPath}/${subName}`);
+      },
+      async get() {
+        const has = store.has(docPath);
+        const val = has ? { ...store.get(docPath) } : undefined;
+        return {
+          exists: has,
+          id: docPath.split('/').pop(),
+          data: () => (has ? { ...val } : undefined)
+        };
+      },
+      async set(data, opts = {}) {
+        const prev = opts.merge && store.has(docPath) ? store.get(docPath) : {};
+        store.set(docPath, applyPatch(prev, data));
+      },
+      async update(data) {
+        if (!store.has(docPath)) {
+          throw new Error(`NOT_FOUND: ${docPath}`);
+        }
+        store.set(docPath, applyPatch(store.get(docPath), data));
+      },
+      async delete() {
+        store.delete(docPath);
+      }
+    };
+  }
+
+  function makeCollectionRef(collPath) {
+    return {
+      path: collPath,
+      doc(id) {
+        const docId = id || `auto_${++autoId}`;
+        return makeDocRef(`${collPath}/${docId}`);
+      },
+      async get() {
+        const prefix = `${collPath}/`;
+        const docs = [];
+        for (const [k, v] of store.entries()) {
+          if (k.startsWith(prefix) && !k.slice(prefix.length).includes('/')) {
+            docs.push({ id: k.slice(prefix.length), exists: true, data: () => ({ ...v }) });
+          }
+        }
+        return { docs, size: docs.length, empty: docs.length === 0 };
+      }
+    };
+  }
+
+  return {
+    _store: store,
+    collection(name) {
+      return makeCollectionRef(name);
+    },
+    async runTransaction(fn) {
+      const staged = [];
+      const tx = {
+        async get(ref) {
+          return ref.get();
+        },
+        set(ref, data, opts = {}) {
+          staged.push({ op: 'set', ref, data, opts });
+        },
+        update(ref, data) {
+          staged.push({ op: 'update', ref, data });
+        },
+        delete(ref) {
+          staged.push({ op: 'delete', ref });
+        }
+      };
+      const result = await fn(tx);
+      for (const s of staged) {
+        if (s.op === 'set') await s.ref.set(s.data, s.opts);
+        else if (s.op === 'update') await s.ref.update(s.data);
+        else if (s.op === 'delete') await s.ref.delete();
+      }
+      return result;
+    },
+    async clear() {
+      store.clear();
+    }
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Spy Gemini client factory
+// ---------------------------------------------------------------------------
+function createSpyAi({ failOnCall = null, unsafe = false } = {}) {
+  const calls = [];
+  let count = 0;
+  return {
+    calls,
+    models: {
+      async generateContent(req) {
+        count += 1;
+        calls.push(req);
+        if (failOnCall !== null && count === failOnCall) {
+          throw new Error('Simulated Gemini upstream outage');
+        }
+        const sys = String(req?.config?.systemInstruction || '');
+        if (sys.includes('Safety Guardian')) {
+          return {
+            text: JSON.stringify({
+              isSafe: !unsafe,
+              feedback: unsafe ? 'Unsafe content detected' : 'All safe!'
+            })
+          };
+        }
+        if (sys.includes('Habit Verification')) {
+          return {
+            text: JSON.stringify({
+              verified: true,
+              confidenceScore: 95,
+              reasoning: 'Great effort!'
+            })
+          };
+        }
+        if (sys.includes('Progression & Reward')) {
+          return {
+            text: JSON.stringify({
+              xpEarned: 30,
+              coinsEarned: 15,
+              petReaction: '*ROAR!* Great job!',
+              parentRecommendation: 'Approve'
+            })
+          };
+        }
+        // Autonomous Quest Architect
+        return {
+          text: JSON.stringify([
+            {
+              id: 'ai_q_1',
+              title: 'Spark Quest 1',
+              description: 'Tidy 3 books',
+              category: 'learning',
+              timeWindow: 'Afternoon',
+              targetAction: 'Tidy books',
+              coinReward: 20,
+              pointReward: 10,
+              xpReward: 25,
+              petCheer: 'Awesome!',
+              icon: 'menu_book'
+            }
+          ])
+        };
+      }
+    }
+  };
+}
+
+// ---------------------------------------------------------------------------
+// 1. Client caller static checks (always run)
+// ---------------------------------------------------------------------------
+console.log('🧪 Verifying client callers await ensureAuthReady()...');
+
+await check('questService.js awaits ensureAuthReady before subagent calls', () => {
+  const src = fs.readFileSync(path.join(ROOT, 'src/services/questService.js'), 'utf8');
+  assert.match(src, /import\s*\{[^}]*ensureAuthReady[^}]*\}\s*from\s*["']\.\.\/config\/firebase\.js["']/);
+  const submitBlock = src.slice(src.indexOf('export async function submitDailyQuest'), src.indexOf('export async function requestAutonomousMicroQuests'));
+  const questBlock = src.slice(src.indexOf('export async function requestAutonomousMicroQuests'));
+  assert.ok(submitBlock.indexOf('await ensureAuthReady()') !== -1, 'submitDailyQuest must await ensureAuthReady()');
+  assert.ok(
+    submitBlock.indexOf('await ensureAuthReady()') < submitBlock.indexOf('httpsCallable'),
+    'submitDailyQuest must await ensureAuthReady() before httpsCallable'
+  );
+  assert.ok(questBlock.indexOf('await ensureAuthReady()') !== -1, 'requestAutonomousMicroQuests must await ensureAuthReady()');
+  assert.ok(
+    questBlock.indexOf('await ensureAuthReady()') < questBlock.indexOf('httpsCallable'),
+    'requestAutonomousMicroQuests must await ensureAuthReady() before httpsCallable'
+  );
+});
+
+await check('cloudFunctionsService.js awaits ensureAuthReady before subagent calls', () => {
+  const src = fs.readFileSync(path.join(ROOT, 'src/services/cloudFunctionsService.js'), 'utf8');
+  assert.match(src, /import\s*\{[^}]*ensureAuthReady[^}]*\}\s*from\s*["']\.\.\/config\/firebase\.js["']/);
+  const verifyStart = src.indexOf('async verifyChoreSubmission(');
+  const verifyEnd = src.indexOf('async getParentInsights(');
+  const verifyBlock = src.slice(verifyStart, verifyEnd);
+  assert.ok(verifyBlock.indexOf('await ensureAuthReady()') !== -1, 'verifyChoreSubmission must await ensureAuthReady()');
+  assert.ok(
+    verifyBlock.indexOf('await ensureAuthReady()') < verifyBlock.indexOf('httpsCallable'),
+    'verifyChoreSubmission must await ensureAuthReady() before httpsCallable'
+  );
+  const microBlock = src.slice(src.indexOf('async generateDailyMicroQuests('));
+  assert.ok(microBlock.indexOf('await ensureAuthReady()') !== -1, 'generateDailyMicroQuests must await ensureAuthReady()');
+  assert.ok(
+    microBlock.indexOf('await ensureAuthReady()') < microBlock.indexOf('httpsCallable'),
+    'generateDailyMicroQuests must await ensureAuthReady() before httpsCallable'
+  );
+});
+
+// ---------------------------------------------------------------------------
+// 2. Backend subagent tests (in-memory or real Firestore emulator)
+// ---------------------------------------------------------------------------
+if (!fs.existsSync(subagentsLibPath)) {
+  console.log('ℹ️  functions/lib/subagents.js not built yet; skipping compiled function tests (run `cd functions && npm run build` first).');
+  if (failed) process.exit(1);
+  process.exit(0);
+}
+
+const fnRequire = createRequire(functionsPkgUrl);
+const { initializeApp, deleteApp } = fnRequire('firebase-admin/app');
+const { getFirestore, FieldValue } = fnRequire('firebase-admin/firestore');
+const {
+  handleVerifyChoreSubmission,
+  handleGenerateDailyMicroQuests,
+  CHORE_SUBMISSION_COOLDOWN_MS,
+  MICRO_QUEST_COOLDOWN_MS,
+  MICRO_QUEST_DAILY_LIMIT
+} = fnRequire('./lib/subagents.js');
+
+const usingEmulator = Boolean(process.env.FIRESTORE_EMULATOR_HOST);
+let adminApp = null;
+let db = null;
+
+if (usingEmulator) {
+  console.log(`🧪 Running subagents backend suite against Firestore Emulator (${process.env.FIRESTORE_EMULATOR_HOST})...`);
+  adminApp = initializeApp({ projectId: 'little-heroes-quest-8842' }, `subagents-test-${Date.now()}`);
+  db = getFirestore(adminApp);
+} else {
+  console.log('🧪 Running subagents backend suite against in-memory Firestore...');
+  db = createInMemoryFirestore(FieldValue);
+}
+
+async function seedHousehold(code, { parentUid, memberUids = [], heroIds = [], legacyHeroInArray = [] }) {
+  await db.collection('households').doc(code).set({
+    syncCode: code,
+    parentUids: parentUid ? [parentUid] : [],
+    heroes: legacyHeroInArray.map((id) => ({ id, name: `Hero ${id}` }))
+  });
+  for (const uid of memberUids) {
+    await db.collection('households').doc(code).collection('members').doc(uid).set({
+      uid,
+      role: uid === parentUid ? 'parent' : 'device'
+    });
+  }
+  for (const heroId of heroIds) {
+    await db.collection('households').doc(code).collection('heroes').doc(heroId).set({
+      id: heroId,
+      name: `Hero ${heroId}`
+    });
+  }
+}
+
+const runId = usingEmulator ? `${Date.now().toString(36)}` : 'u1';
+const FAM_A = `FAMA_${runId}`.slice(0, 20).toUpperCase();
+const FAM_B = `FAMB_${runId}`.slice(0, 20).toUpperCase();
+const HERO_MILO = `hero_milo_${runId}`;
+const HERO_NOVA = `hero_nova_${runId}`;
+const HERO_OWNED = `hero_owned_${runId}`;
+const HERO_LEGACY = `hero_legacy_${runId}`;
+const HERO_OTHER_FAM = `hero_other_${runId}`;
+
+const UID_PARENT = `uid_parent_${runId}`;
+const UID_KID = `uid_kid_${runId}`;
+const UID_KID_2 = `uid_kid2_${runId}`;
+const UID_ATTACKER = `uid_attacker_${runId}`;
+
+try {
+  await seedHousehold(FAM_A, {
+    parentUid: UID_PARENT,
+    memberUids: [UID_PARENT, UID_KID, UID_KID_2],
+    heroIds: [HERO_MILO, HERO_NOVA],
+    legacyHeroInArray: [HERO_LEGACY]
+  });
+  await seedHousehold(FAM_B, {
+    parentUid: UID_ATTACKER,
+    memberUids: [UID_ATTACKER],
+    heroIds: [HERO_OTHER_FAM]
+  });
+
+  // Seed a hero owned by parentUid
+  await db.collection('heroes').doc(HERO_OWNED).set({
+    parentUid: UID_PARENT,
+    xp: 100,
+    coins: 50,
+    streak: 3
+  });
+
+  // Seed a legacy hero doc with NO owner or household fields
+  await db.collection('heroes').doc(HERO_LEGACY).set({
+    xp: 40,
+    coins: 20,
+    streak: 2
+  });
+
+  // Attacker writes a self-asserted user_households link pointing to FAM_A
+  await db.collection('user_households').doc(UID_ATTACKER).set({
+    userId: UID_ATTACKER,
+    householdCode: FAM_A
+  });
+
+  // --- Auth guards ---
+  await check('verifyChoreSubmission rejects unauthenticated callers with 0 Gemini calls', async () => {
+    const ai = createSpyAi();
+    await expectHttpsError(
+      handleVerifyChoreSubmission(db, null, { heroId: HERO_MILO, questTitle: 'Brush teeth' }, { ai }),
+      'unauthenticated',
+      'verifyChoreSubmission unauthenticated'
+    );
+    assert.equal(ai.calls.length, 0);
+  });
+
+  await check('generateDailyMicroQuests rejects unauthenticated callers with 0 Gemini calls', async () => {
+    const ai = createSpyAi();
+    await expectHttpsError(
+      handleGenerateDailyMicroQuests(db, undefined, { heroId: HERO_MILO }, { ai }),
+      'unauthenticated',
+      'generateDailyMicroQuests unauthenticated'
+    );
+    assert.equal(ai.calls.length, 0);
+  });
+
+  // --- Strict heroId validation ---
+  await check('both functions reject invalid heroId (path traversal / slash / whitespace) with 0 Gemini calls', async () => {
+    const ai = createSpyAi();
+    for (const badId of ['../households/FAM', 'a/b', 'hero 1', 'x'.repeat(65)]) {
+      await expectHttpsError(
+        handleVerifyChoreSubmission(db, { uid: UID_KID }, { heroId: badId, householdCode: FAM_A }, { ai }),
+        'invalid-argument',
+        `verify bad heroId=${badId}`
+      );
+      await expectHttpsError(
+        handleGenerateDailyMicroQuests(db, { uid: UID_KID }, { heroId: badId, householdCode: FAM_A }, { ai }),
+        'invalid-argument',
+        `microQuests bad heroId=${badId}`
+      );
+    }
+    assert.equal(ai.calls.length, 0);
+  });
+
+  // --- Cross-hero tampering & legacy hijacking prevention ---
+  await check('verifyChoreSubmission rejects cross-hero tampering on parent-owned hero with 0 Gemini calls', async () => {
+    const ai = createSpyAi();
+    await expectHttpsError(
+      handleVerifyChoreSubmission(
+        db,
+        { uid: UID_ATTACKER },
+        { heroId: HERO_OWNED, householdCode: FAM_B, questTitle: 'Fake chore' },
+        { ai }
+      ),
+      'permission-denied',
+      'cross-hero owned'
+    );
+    assert.equal(ai.calls.length, 0);
+    const snap = await db.collection('heroes').doc(HERO_OWNED).get();
+    assert.equal(snap.data().xp, 100, 'target hero XP must remain untouched');
+  });
+
+  await check('verifyChoreSubmission rejects attacker hijacking legacy hero even with self-asserted user_households', async () => {
+    const ai = createSpyAi();
+    await expectHttpsError(
+      handleVerifyChoreSubmission(
+        db,
+        { uid: UID_ATTACKER },
+        { heroId: HERO_LEGACY, questTitle: 'Hijack attempt' },
+        { ai }
+      ),
+      'permission-denied',
+      'legacy hero hijack via user_households'
+    );
+    assert.equal(ai.calls.length, 0);
+    const snap = await db.collection('heroes').doc(HERO_LEGACY).get();
+    assert.equal(snap.data().xp, 40, 'legacy hero XP must remain untouched');
+    assert.equal(snap.data().householdCode, undefined, 'legacy hero must not be claimed by attacker');
+  });
+
+  await check('verifyChoreSubmission rejects caller accessing hero outside their household', async () => {
+    const ai = createSpyAi();
+    await expectHttpsError(
+      handleVerifyChoreSubmission(
+        db,
+        { uid: UID_KID },
+        { heroId: HERO_OTHER_FAM, householdCode: FAM_A, questTitle: 'Wrong family' },
+        { ai }
+      ),
+      'permission-denied',
+      'hero not in caller household'
+    );
+    assert.equal(ai.calls.length, 0);
+  });
+
+  await check('generateDailyMicroQuests rejects unauthorized heroId with 0 Gemini calls', async () => {
+    const ai = createSpyAi();
+    await expectHttpsError(
+      handleGenerateDailyMicroQuests(
+        db,
+        { uid: UID_ATTACKER },
+        { heroId: HERO_OWNED, householdCode: FAM_B },
+        { ai }
+      ),
+      'permission-denied',
+      'generateDailyMicroQuests cross-hero'
+    );
+    assert.equal(ai.calls.length, 0);
+  });
+
+  // --- Authorized end-to-end & pre-AI cooldown ---
+  const T0 = 1_770_000_000_000;
+
+  await check('authorized anonymous household member can verify chore end-to-end', async () => {
+    const ai = createSpyAi();
+    const res = await handleVerifyChoreSubmission(
+      db,
+      { uid: UID_KID },
+      {
+        heroId: HERO_MILO,
+        householdCode: FAM_A,
+        questTitle: 'Brush teeth',
+        childNotes: 'All sparkly clean!'
+      },
+      { ai, nowMs: () => T0 }
+    );
+    assert.equal(res.approved, true);
+    assert.equal(res.verified, true);
+    assert.equal(res.xpEarned, 30);
+    assert.equal(res.coinsEarned, 15);
+    assert.equal(ai.calls.length, 3);
+
+    const heroSnap = await db.collection('heroes').doc(HERO_MILO).get();
+    assert.equal(heroSnap.exists, true);
+    assert.equal(heroSnap.data().xp, 30);
+    assert.equal(heroSnap.data().coins, 15);
+    assert.equal(heroSnap.data().streak, 1);
+    assert.equal(heroSnap.data().householdCode, FAM_A);
+    assert.equal(heroSnap.data().pendingReservationToken, undefined);
+  });
+
+  await check('pre-AI cooldown blocks repeat submission for same hero with 0 Gemini calls', async () => {
+    const ai = createSpyAi();
+    await expectHttpsError(
+      handleVerifyChoreSubmission(
+        db,
+        { uid: UID_KID_2 }, // Different device in same household hitting same hero
+        { heroId: HERO_MILO, householdCode: FAM_A, questTitle: 'Brush teeth again' },
+        { ai, nowMs: () => T0 + 10_000 }
+      ),
+      'resource-exhausted',
+      'per-hero cooldown'
+    );
+    assert.equal(ai.calls.length, 0, 'must not call Gemini during hero cooldown');
+  });
+
+  await check('pre-AI cooldown blocks same caller submitting for another hero within cooldown with 0 Gemini calls', async () => {
+    const ai = createSpyAi();
+    await expectHttpsError(
+      handleVerifyChoreSubmission(
+        db,
+        { uid: UID_KID },
+        { heroId: HERO_NOVA, householdCode: FAM_A, questTitle: 'Tidy toys' },
+        { ai, nowMs: () => T0 + 15_000 }
+      ),
+      'resource-exhausted',
+      'per-caller cooldown'
+    );
+    assert.equal(ai.calls.length, 0, 'must not call Gemini during caller cooldown');
+  });
+
+  await check('downstream Gemini failure releases cooldown reservation so immediate retry succeeds', async () => {
+    const failingAi = createSpyAi({ failOnCall: 2 }); // Fails during evaluateHabitProof
+    const T_FAIL = T0 + CHORE_SUBMISSION_COOLDOWN_MS + 5_000;
+
+    await expectHttpsError(
+      handleVerifyChoreSubmission(
+        db,
+        { uid: UID_KID },
+        { heroId: HERO_MILO, householdCode: FAM_A, questTitle: 'Make bed' },
+        { ai: failingAi, nowMs: () => T_FAIL }
+      ),
+      'unavailable',
+      'Gemini failure bubbles unavailable'
+    );
+
+    // Rewards must NOT have been incremented
+    const afterFail = await db.collection('heroes').doc(HERO_MILO).get();
+    assert.equal(afterFail.data().xp, 30, 'XP must not increment on Gemini failure');
+    assert.equal(afterFail.data().pendingReservationToken, undefined, 'reservation token must be cleared');
+
+    // Immediate retry at the SAME timestamp succeeds because reservation was released
+    const healthyAi = createSpyAi();
+    const retryRes = await handleVerifyChoreSubmission(
+      db,
+      { uid: UID_KID },
+      { heroId: HERO_MILO, householdCode: FAM_A, questTitle: 'Make bed' },
+      { ai: healthyAi, nowMs: () => T_FAIL }
+    );
+    assert.equal(retryRes.approved, true);
+    assert.equal(healthyAi.calls.length, 3);
+    const afterRetry = await db.collection('heroes').doc(HERO_MILO).get();
+    assert.equal(afterRetry.data().xp, 60);
+  });
+
+  await check('authorized household member can verify legacy hero and backfill householdCode', async () => {
+    const ai = createSpyAi();
+    const T_LEG = T0 + CHORE_SUBMISSION_COOLDOWN_MS * 3;
+    const res = await handleVerifyChoreSubmission(
+      db,
+      { uid: UID_KID_2 },
+      { heroId: HERO_LEGACY, householdCode: FAM_A, questTitle: 'Put away shoes' },
+      { ai, nowMs: () => T_LEG }
+    );
+    assert.equal(res.approved, true);
+    const snap = await db.collection('heroes').doc(HERO_LEGACY).get();
+    assert.equal(snap.data().xp, 70);
+    assert.equal(snap.data().householdCode, FAM_A);
+  });
+
+  await check('parent owner can verify their parentUid-owned hero', async () => {
+    const ai = createSpyAi();
+    const T_PAR = T0 + CHORE_SUBMISSION_COOLDOWN_MS * 4;
+    const res = await handleVerifyChoreSubmission(
+      db,
+      { uid: UID_PARENT },
+      { heroId: HERO_OWNED, questTitle: 'Read 15 minutes' },
+      { ai, nowMs: () => T_PAR }
+    );
+    assert.equal(res.approved, true);
+    const snap = await db.collection('heroes').doc(HERO_OWNED).get();
+    assert.equal(snap.data().xp, 130);
+  });
+
+  // --- generateDailyMicroQuests: cooldown, daily quota, reservation release, length bounds ---
+  await check('generateDailyMicroQuests enforces length bounds and succeeds for authorized caller', async () => {
+    const ai = createSpyAi();
+    const res = await handleGenerateDailyMicroQuests(
+      db,
+      { uid: UID_KID },
+      {
+        heroId: HERO_MILO,
+        householdCode: FAM_A,
+        childName: 'M'.repeat(200),
+        completedHabits: Array.from({ length: 40 }, (_, i) => `habit_${i}_` + 'x'.repeat(200)),
+        focusAreas: Array.from({ length: 25 }, (_, i) => `focus_${i}_` + 'y'.repeat(200))
+      },
+      { ai, nowMs: () => T0 }
+    );
+    assert.equal(res.success, true);
+    assert.equal(res.quests.length, 1);
+    assert.equal(ai.calls.length, 1);
+    const prompt = String(ai.calls[0].contents);
+    assert.ok(!prompt.includes('M'.repeat(65)), 'childName must be clamped to <= 64 chars');
+    assert.ok(!prompt.includes('habit_25_'), 'completedHabits must be capped to <= 20 items');
+    assert.ok(!prompt.includes('focus_15_'), 'focusAreas must be capped to <= 10 items');
+  });
+
+  await check('generateDailyMicroQuests enforces pre-AI cooldown with 0 Gemini calls', async () => {
+    const ai = createSpyAi();
+    await expectHttpsError(
+      handleGenerateDailyMicroQuests(
+        db,
+        { uid: UID_KID },
+        { heroId: HERO_MILO, householdCode: FAM_A },
+        { ai, nowMs: () => T0 + 5_000 }
+      ),
+      'resource-exhausted',
+      'micro-quest cooldown'
+    );
+    assert.equal(ai.calls.length, 0);
+  });
+
+  await check('generateDailyMicroQuests releases reservation on Gemini failure so retry succeeds immediately', async () => {
+    const T_MQ_FAIL = T0 + MICRO_QUEST_COOLDOWN_MS + 5_000;
+    const failingAi = createSpyAi({ failOnCall: 1 });
+    const fallbackRes = await handleGenerateDailyMicroQuests(
+      db,
+      { uid: UID_KID },
+      { heroId: HERO_MILO, householdCode: FAM_A },
+      { ai: failingAi, nowMs: () => T_MQ_FAIL }
+    );
+    assert.equal(fallbackRes.success, true);
+    assert.equal(fallbackRes.quests.length, 3, 'fallback returns 3 static quests');
+
+    const healthyAi = createSpyAi();
+    const retryRes = await handleGenerateDailyMicroQuests(
+      db,
+      { uid: UID_KID },
+      { heroId: HERO_MILO, householdCode: FAM_A },
+      { ai: healthyAi, nowMs: () => T_MQ_FAIL }
+    );
+    assert.equal(retryRes.success, true);
+    assert.equal(healthyAi.calls.length, 1, 'immediate retry succeeds after reservation release');
+  });
+
+  await check('generateDailyMicroQuests enforces daily quota with 0 Gemini calls once exhausted', async () => {
+    const UID_QUOTA = `uid_quota_${runId}`;
+    const baseDayMs = Date.parse('2026-12-09T01:00:00.000Z');
+    const ai = createSpyAi();
+    for (let i = 0; i < MICRO_QUEST_DAILY_LIMIT; i += 1) {
+      const res = await handleGenerateDailyMicroQuests(
+        db,
+        { uid: UID_QUOTA },
+        { childName: 'Leo' },
+        { ai, nowMs: () => baseDayMs + i * (MICRO_QUEST_COOLDOWN_MS + 1000) }
+      );
+      assert.equal(res.success, true);
+    }
+    assert.equal(ai.calls.length, MICRO_QUEST_DAILY_LIMIT);
+
+    await expectHttpsError(
+      handleGenerateDailyMicroQuests(
+        db,
+        { uid: UID_QUOTA },
+        { childName: 'Leo' },
+        { ai, nowMs: () => baseDayMs + MICRO_QUEST_DAILY_LIMIT * (MICRO_QUEST_COOLDOWN_MS + 1000) }
+      ),
+      'resource-exhausted',
+      'daily quota exhausted'
+    );
+    assert.equal(ai.calls.length, MICRO_QUEST_DAILY_LIMIT, 'no extra Gemini call after daily quota exhausted');
+  });
+} finally {
+  if (adminApp) {
+    await deleteApp(adminApp);
+  }
+}
+
+if (failed > 0) {
+  console.error(`\n❌ ${failed} subagent auth/cooldown check(s) failed`);
+  process.exit(1);
+}
+console.log(`\n🎉 All subagent auth, ownership, and cooldown checks passed (${usingEmulator ? 'Firestore Emulator' : 'in-memory'})!`);

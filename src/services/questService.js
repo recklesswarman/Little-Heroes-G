@@ -1,7 +1,17 @@
 import { getFunctions, httpsCallable } from "firebase/functions";
-import { app, functions as existingFunctions } from "../config/firebase.js";
+import { app, functions as existingFunctions, ensureAuthReady } from "../config/firebase.js";
+import { store } from "../state/store.js";
 
 const functions = existingFunctions || (app ? getFunctions(app, "us-central1") : getFunctions());
+
+function getActiveHouseholdCode() {
+  try {
+    const code = store.getState()?.household?.syncCode;
+    return typeof code === "string" && code.trim() ? code.trim().toUpperCase() : undefined;
+  } catch {
+    return undefined;
+  }
+}
 
 /**
  * Submits a daily habit or chore quest to the AI Quest Arbiter Subagent for multimodal verification.
@@ -9,16 +19,20 @@ const functions = existingFunctions || (app ? getFunctions(app, "us-central1") :
  * @param {string} questTitle
  * @param {string} [childNotes=""]
  * @param {string|null} [photoBase64=null]
+ * @param {string|null} [householdCode=null]
  * @returns {Promise<{approved: boolean, reasoning: string, xpEarned: number, coinsEarned: number, petReaction: string}>}
  */
-export async function submitDailyQuest(heroId, questTitle, childNotes = "", photoBase64 = null) {
+export async function submitDailyQuest(heroId, questTitle, childNotes = "", photoBase64 = null, householdCode = null) {
   try {
+    await ensureAuthReady();
+    const resolvedHouseholdCode = householdCode || getActiveHouseholdCode();
     const verifyFn = httpsCallable(functions, "verifyChoreSubmission");
     const result = await verifyFn({
       heroId,
       questTitle,
       childNotes,
-      photoBase64
+      photoBase64,
+      ...(resolvedHouseholdCode ? { householdCode: resolvedHouseholdCode } : {})
     });
 
     return result.data; // Returns { approved, reasoning, xpEarned, coinsEarned, petReaction }
@@ -41,6 +55,7 @@ export async function submitDailyQuest(heroId, questTitle, childNotes = "", phot
  * @param {Object} params
  * @param {string} [params.heroId]
  * @param {string} [params.heroName]
+ * @param {string} [params.householdCode]
  * @param {number} [params.childAge]
  * @param {string} [params.ageTier]
  * @param {string} [params.petId]
@@ -49,8 +64,13 @@ export async function submitDailyQuest(heroId, questTitle, childNotes = "", phot
  */
 export async function requestAutonomousMicroQuests(params = {}) {
   try {
+    await ensureAuthReady();
+    const resolvedHouseholdCode = params.householdCode || getActiveHouseholdCode();
     const generateFn = httpsCallable(functions, "generateDailyMicroQuests");
-    const result = await generateFn(params);
+    const result = await generateFn({
+      ...params,
+      ...(resolvedHouseholdCode ? { householdCode: resolvedHouseholdCode } : {})
+    });
     return result.data;
   } catch (err) {
     console.error("Autonomous micro-quest generation error [generateDailyMicroQuests]:", {
