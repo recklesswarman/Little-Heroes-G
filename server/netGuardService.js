@@ -57,8 +57,10 @@ export function extractParentIdToken(req, env = process.env) {
   const rawAuth = headers.authorization ?? headers.Authorization;
   const authHeader = Array.isArray(rawAuth) ? rawAuth[0] : rawAuth;
   if (typeof authHeader !== 'string') return '';
-  const match = authHeader.match(/^Bearer\s+(.+)$/i);
-  return match ? match[1].trim() : '';
+  if (authHeader.length < 8 || authHeader.slice(0, 6).toLowerCase() !== 'bearer') return '';
+  const sep = authHeader[6];
+  if (sep !== ' ' && sep !== '\t') return '';
+  return authHeader.slice(7).trim();
 }
 
 function isRealAccount(decoded) {

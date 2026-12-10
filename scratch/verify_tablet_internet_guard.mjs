@@ -543,6 +543,20 @@ await test('parent authorization rejects all privileged actions without valid pa
     extractParentIdToken({ path: '/api/netguard', headers: { authorization: 'Bearer my-id-token' } }, {}),
     'my-id-token'
   );
+  assert.equal(
+    extractParentIdToken({ path: '/api/netguard', headers: { authorization: 'bearer   my-id-token  ' } }, {}),
+    'my-id-token'
+  );
+  assert.equal(
+    extractParentIdToken({ path: '/api/netguard', headers: { authorization: 'BearerToken' } }, {}),
+    ''
+  );
+  const redosStart = performance.now();
+  assert.equal(
+    extractParentIdToken({ path: '/api/netguard', headers: { authorization: `bearer ${' '.repeat(80000)}\n` } }, {}),
+    ''
+  );
+  assert.ok(performance.now() - redosStart < 250, 'extractParentIdToken must run in linear time on whitespace-heavy Bearer headers');
 
   // 9. CORS allows X-Parent-Id-Token on /netguard
   const cors = createApiCors({ env: {} });
