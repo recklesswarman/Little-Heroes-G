@@ -26,17 +26,23 @@ export async function runWeeklyReport({ env = process.env, dryRun = false, fetch
   const timeZone = env.REPORT_TIME_ZONE || DEFAULT_TIME_ZONE;
   const results = [];
   for (const code of codes) {
-    const state = await fetchHousehold(code, { fetchImpl, env });
-    const report = buildWeeklyReport(state, { now, timeZone });
-    if (codes.length > 1 && state.householdName) report.title = `${report.title} - ${String(state.householdName).slice(0, 40)}`;
-    if (dryRun) {
-      console.log(`${report.title}\n\n${report.message}\n`);
-      results.push({ code, sent: false, dryRun: true });
-      continue;
+    try {
+      const state = await fetchHousehold(code, { fetchImpl, env });
+      const report = buildWeeklyReport(state, { now, timeZone });
+      if (codes.length > 1 && state.householdName) report.title = `${report.title} - ${String(state.householdName).slice(0, 40)}`;
+      if (dryRun) {
+        console.log(`${report.title}\n\n${report.message}\n`);
+        results.push({ code, sent: false, dryRun: true });
+        continue;
+      }
+      const sent = await sendReportToNtfy(report, { config: getNtfyConfig(env), fetchImpl });
+      results.push({ code, ...sent });
+      console.log(`Weekly report for ${code}: ${sent.sent ? 'sent' : `not sent (${sent.reason || sent.status})`}`);
+    } catch (err) {
+      const message = err?.message || String(err);
+      console.error(`Weekly report for ${code} failed: ${message}`);
+      results.push({ code, sent: false, error: message });
     }
-    const sent = await sendReportToNtfy(report, { config: getNtfyConfig(env), fetchImpl });
-    results.push({ code, ...sent });
-    console.log(`Weekly report for ${code}: ${sent.sent ? 'sent' : `not sent (${sent.reason || sent.status})`}`);
   }
   return results;
 }

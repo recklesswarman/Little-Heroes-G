@@ -1,0 +1,7 @@
+[Unit]
+Description=Send pi-alerts notification for failed unit %i
+After=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=%h/bin/notify-pi-alert.sh %i
