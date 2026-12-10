@@ -3871,7 +3871,7 @@ export function renderParentPortalView() {
                 </div>
                 <div>
                   <h3 class="font-headline text-base sm:text-lg font-black text-inverse-surface">Parent Dashboard Security & Lock Settings</h3>
-                  <p class="text-xs text-on-surface-variant font-bold">Turn on or off each of the 3 security gates to choose how you want to unlock adult access.</p>
+                  <p class="text-xs text-on-surface-variant font-bold">Turn on or off either of the 2 security gates to choose how you want to unlock adult access.</p>
                 </div>
               </div>
 
@@ -3946,6 +3946,15 @@ export function renderParentPortalView() {
                     </button>
                   </div>
                   <p class="text-xs text-on-surface-variant">Require entering your secret 4–8 digit PIN code to unlock the Parent Portal.</p>
+                  ${
+                    !isPasskeySupported()
+                      ? `<p id="pin-http-fallback-note" class="text-[10px] font-bold text-secondary bg-secondary/10 border border-secondary/30 rounded-xl px-2.5 py-1.5 leading-snug">${
+                          settings.pinLockEnabled === false
+                            ? 'Plain HTTP device detected: PIN fallback stays active on this device because Fingerprint passkeys require HTTPS.'
+                            : 'Plain HTTP device detected: this device uses PIN fallback when Fingerprint passkeys are unavailable.'
+                        }</p>`
+                      : ''
+                  }
                 </div>
 
                 <div class="flex flex-col gap-2 pt-2 border-t border-surface-container-highest/60">
