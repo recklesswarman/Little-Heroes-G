@@ -54,6 +54,7 @@
 
 ## Testing & Verification
 
+- See **`AGENTS.md`** at the repository root as the canonical source of truth for full local CI parity (prerequisites, pre-commit hooks, root lint/test/build, `functions/` and `functions-ledger/` lint/build, the 12 Firestore emulator verification scripts, and the Cloudflare Worker dry-run build and unit checks).
 - The regression suite lives in `scratch/` and is driven by `scratch/run_all_tests.js` (`node scratch/run_all_tests.js`). Register any new `verify_*.js`/`test_*.cjs` test file added there.
 - `scratch/setup_mock_env.js` provides a mock DOM/`document`/`localStorage` for running view-rendering tests under plain Node.
-- Always run `npm run build` to verify zero bundling or syntax errors prior to pushing.
+- Always run `npm run build` (and any relevant sub-package checks in `AGENTS.md`) to verify zero bundling or syntax errors prior to pushing.
