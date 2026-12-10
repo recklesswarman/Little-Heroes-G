@@ -355,16 +355,22 @@ function _renderAppInternal() {
       ({ mainContent, attachViewListeners } = lazyView('dino_workout', 'renderDinoWorkoutView', 'attachDinoWorkoutListeners'));
       break;
     case 'pet_roster':
-      ({ mainContent, attachViewListeners } = lazyView('pet_roster', 'renderPetRosterView', 'attachPetRosterListeners'));
+      store.state.activeView = 'pet_sanctuary';
+      store.getPetSanctuaryState().activeDrawer = 'roster';
+      ({ mainContent, attachViewListeners } = lazyView('pet_sanctuary', 'renderPetSanctuaryView', 'attachPetSanctuaryListeners'));
       break;
     case 'pet_detail':
       ({ mainContent, attachViewListeners } = lazyView('pet_detail', 'renderPetDetailView', 'attachPetDetailListeners'));
       break;
     case 'pet_bath':
-      ({ mainContent, attachViewListeners } = lazyView('pet_bath', 'renderPetBathView', 'attachPetBathListeners'));
+      store.state.activeView = 'pet_sanctuary';
+      store.getPetSanctuaryState().activeDrawer = 'bath';
+      ({ mainContent, attachViewListeners } = lazyView('pet_sanctuary', 'renderPetSanctuaryView', 'attachPetSanctuaryListeners'));
       break;
     case 'pet_locker':
-      ({ mainContent, attachViewListeners } = lazyView('pet_locker', 'renderPetLockerView', 'attachPetLockerListeners'));
+      store.state.activeView = 'pet_sanctuary';
+      store.getPetSanctuaryState().activeDrawer = 'wardrobe';
+      ({ mainContent, attachViewListeners } = lazyView('pet_sanctuary', 'renderPetSanctuaryView', 'attachPetSanctuaryListeners'));
       break;
     case 'shop':
       ({ mainContent, attachViewListeners } = lazyView('shop', 'renderShopView', 'attachShopListeners'));
