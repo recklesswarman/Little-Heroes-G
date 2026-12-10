@@ -494,7 +494,13 @@ export async function dispatchLedgerAction(
     const walletRef = hRef.collection("wallets").doc(heroId);
     const householdConfigRef = hRef.collection("ledger_config").doc("household");
     const curvesRef = hRef.collection("ledger_config").doc("curves");
-    const lockKey = ids.canonicalTaskId(activityId);
+    // A toothbrush battle is the kid's morning or bedtime brush: it shares that
+    // chore's once-a-day claim and its parent approval, and pays the boss's amounts.
+    const isBrushBattle = activityType === "toothbrush_battle";
+    const brushSlot = isBrushBattle
+      ? (ids.canonicalTaskId(String(args.taskId || "")) === "bedtime_brush" ? "bedtime_brush" : "morning_brush")
+      : null;
+    const lockKey = brushSlot || ids.canonicalTaskId(activityId);
     const lockRef = hRef.collection("activity_locks").doc(ids.activityLockDocId(heroId, lockKey));
 
     // Habits and chores need their own rule; other activities use the item's rule
@@ -520,13 +526,13 @@ export async function dispatchLedgerAction(
       let txnId: string;
       let txnRef: FirebaseFirestore.DocumentReference;
 
-      if (!isHabitOrTask) {
-        // Non-habit/non-task activities know their cycleId and txnId upfront,
+      const includeSpecific = Boolean(specificRuleRef && specificRuleRef.path !== genericRuleRef.path);
+      if (!isHabitOrTask && !isBrushBattle) {
+        // Non-habit/non-task/non-brush-battle activities know their cycleId and txnId upfront,
         // so all required documents are fetched in 1 batched transaction wave.
         cycleId = clientCycleId;
         txnId = ids.activityTxnId(heroId, activityType, activityId, cycleId);
         txnRef = hRef.collection("ledger_transactions").doc(txnId);
-        const includeSpecific = Boolean(specificRuleRef && specificRuleRef.path !== genericRuleRef.path);
         const wave1Refs: FirebaseFirestore.DocumentReference[] = [
           walletRef,
           householdConfigRef,
@@ -549,22 +555,35 @@ export async function dispatchLedgerAction(
         day = formatDayInTimeZone(nowMs, parseTimeZoneSnapshot(householdConfigSnap));
       } else {
         // Wave 1: fetch all upfront documents in a single batch.
-        const wave1Snaps = await tx.getAll(
+        const wave1Refs: FirebaseFirestore.DocumentReference[] = [
           walletRef,
           householdConfigRef,
           curvesRef,
-          lockRef,
-          specificRuleRef!
-        );
+          lockRef
+        ];
+        if (isHabitOrTask) {
+          wave1Refs.push(specificRuleRef!);
+        } else {
+          wave1Refs.push(genericRuleRef);
+          if (includeSpecific && specificRuleRef) {
+            wave1Refs.push(specificRuleRef);
+          }
+        }
+        const wave1Snaps = await tx.getAll(...wave1Refs);
         wSnap = wave1Snaps[0];
         householdConfigSnap = wave1Snaps[1];
         curvesSnap = wave1Snaps[2];
         lockSnap = wave1Snaps[3];
-        specificSnap = wave1Snaps[4];
+        if (isHabitOrTask) {
+          specificSnap = wave1Snaps[4];
+        } else {
+          genericSnap = wave1Snaps[4];
+          specificSnap = includeSpecific ? wave1Snaps[5] : null;
+        }
 
         const timeZone = parseTimeZoneSnapshot(householdConfigSnap);
         day = formatDayInTimeZone(nowMs, timeZone);
-        const specificRule = specificSnap.exists ? specificSnap.data() : null;
+        const specificRule = specificSnap?.exists ? specificSnap.data() : null;
 
         // Habits and brushing are once per household day per kid. Any other chore that
         // goes to a parent can be done again once the parent has approved or rejected
@@ -576,14 +595,15 @@ export async function dispatchLedgerAction(
           Boolean(specificRule?.approvalGated || (Number(specificRule?.points) || 0) > 0) &&
           clientCycleId !== "" && clientCycleId !== day;
 
-        // Once per household day per kid for habits and chores. The server picks
-        // the cycle (the day, or the day plus the Needs Redo request after a
-        // parent rejects), so retries and repeat taps resolve to the same txn.
+        // Once per household day per kid for habits, chores, and toothbrush battles.
+        // The server picks the cycle (the day, or the day plus the Needs Redo request
+        // after a parent rejects), so retries and repeat taps resolve to the same txn.
         if (repeatSubmission) {
           cycleId = `${day}_${ids.sanitizeIdSegment(clientCycleId, "cycleId").slice(0, 60)}`;
         } else {
           const redo = (wSnap.data()?.needsRedo || {})[lockKey];
           cycleId = redo?.requestId ? `${day}_redo_${ids.sanitizeIdSegment(String(redo.requestId), "requestId")}` : day;
+          if (brushSlot) cycleId = `${cycleId}_${brushSlot}`;
           claimRef = hRef.collection("daily_claims").doc(ids.activityLockDocId(heroId, `${lockKey}__${day}`));
         }
 
@@ -649,6 +669,7 @@ export async function dispatchLedgerAction(
         day,
         title: String(args.title || rawActivityId),
         existingLock: lockSnap.exists ? lockSnap.data() : null,
+        lockTaskId: brushSlot,
         curves,
         txnId,
         now: nowIso,

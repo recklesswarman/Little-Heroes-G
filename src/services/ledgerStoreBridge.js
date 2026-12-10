@@ -429,6 +429,8 @@ export function attachLedgerBridge(store) {
     const brushLog = _newCompletionLog(this, heroId, null);
     const slot = brushLog && getTaskAliasGroup(brushLog.taskId).includes('bedtime_brush') ? 'pm' : 'am';
     const actCycle = `${_today(this)}_${slot}`;
+    // The server counts the battle as this brush (once a day, and its points go to a parent).
+    const slotTaskId = slot === 'pm' ? 'bedtime_brush' : 'morning_brush';
     const actId = makeActivityId('toothbrush_battle', heroId, actKey, actCycle);
     const actPromise = ledgerClient.run('recordActivity', {
       heroId,
@@ -436,8 +438,8 @@ export function attachLedgerBridge(store) {
       activityType: 'toothbrush_battle',
       activityId: actKey,
       cycleId: actCycle,
-      taskId: 'brush_teeth',
-      title: 'Toothbrush Adventure Battle',
+      taskId: slotTaskId,
+      title: slot === 'pm' ? 'Evening Toothbrush Battle' : 'Morning Toothbrush Battle',
       petId,
       metadata: { bossId, durationSec, avgCadence, combatStats }
     }, { idemId: actId });
