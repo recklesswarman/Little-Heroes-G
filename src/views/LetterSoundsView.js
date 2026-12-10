@@ -33,10 +33,10 @@ export function renderLetterSoundsView() {
       </div>` : ''}
       <div class="grid grid-cols-4 sm:grid-cols-6 lg:grid-cols-9 gap-2.5">
         ${LETTER_SOUNDS.map((c, i) => `
-        <button type="button" data-letter="${c.letter}" aria-label="Letter ${c.letter}, ${escapeHtml(c.word)}"
+        <button type="button" data-letter="${c.letter}"
           class="kid-read min-h-[84px] rounded-2xl border-3 flex flex-col items-center justify-center gap-0.5 active:scale-95 transition-transform ${c.letter === selected ? 'ring-4 ring-white' : ''}"
           style="background:${COLORS[i % COLORS.length]}22;border-color:${COLORS[i % COLORS.length]}">
-          <span class="text-4xl font-black text-white leading-none">${c.letter}<span class="text-3xl">${c.letter.toLowerCase()}</span></span>
+          <span class="text-4xl font-black text-white leading-none">${c.letter}<span class="text-3xl">${c.letter.toLowerCase()}</span></span><span class="sr-only">, ${escapeHtml(c.word)}</span>
           <span class="text-xl" aria-hidden="true">${c.emoji}</span>
         </button>`).join('')}
       </div>
