@@ -253,6 +253,17 @@ export function runInShadow(store, original, args) {
     const isFree = (id) => typeof store.isHQFurnitureOwnedByHero === 'function'
       && store.isHQFurnitureOwnedByHero(selectedHeroId, id);
     state.heroHQ = legacyHqFromProfile(profile?.hq, state.heroHQ, ownedBefore, isFree);
+    if (state.selectedHero && state.selectedHero.id === selectedHeroId) {
+      state.selectedHero.heroHQ = {
+        themeId: state.heroHQ.themeId || 'dino_treehouse',
+        isNightMode: Boolean(state.heroHQ.isNightMode),
+        equippedFurniture: clone(state.heroHQ.equippedFurniture || {}),
+        unlockedFurnitureIds: [...(state.heroHQ.unlockedFurnitureIds || [])],
+        featuredTrophyIds: Array.isArray(state.heroHQ.featuredTrophyIds)
+          ? [...state.heroHQ.featuredTrophyIds]
+          : (Array.isArray(state.selectedHero.featuredTrophyIds) ? [...state.selectedHero.featuredTrophyIds] : ['rookie_hero_crest'])
+      };
+    }
     _hqOwnerId = selectedHeroId;
   }
 
@@ -392,8 +403,11 @@ export function profilePatchesFromState(store) {
       if (typeof value === 'function') continue;
       if (!same(value, profile[key])) patch[key] = clone(value);
     }
-    if (hero.id === _hqOwnerId && hero.id === selected?.id && state.heroHQ) {
-      const hq = profileHqFromLegacy(state.heroHQ);
+    const hqSource = (hero.id === _hqOwnerId && hero.id === selected?.id && state.heroHQ)
+      ? state.heroHQ
+      : (hero.heroHQ && typeof hero.heroHQ === 'object' ? hero.heroHQ : null);
+    if (hqSource) {
+      const hq = profileHqFromLegacy(hqSource);
       if (!same(hq, profile.hq ? profileHqFromLegacy(legacyHqFromProfile(profile.hq, {}, [])) : null)) patch.hq = hq;
     }
     if (Object.keys(patch).length > 0) out[hero.id] = patch;

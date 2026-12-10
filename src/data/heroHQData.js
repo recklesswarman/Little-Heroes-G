@@ -717,7 +717,11 @@ export function getTrophiesForDisplay(storeState = {}) {
 
   // 5. Pet Companion & Expedition Trophies
   const expeditions = safeState.petExpeditions || {};
-  const completedExp = expeditions.completedExpeditions || [];
+  const completedExp = Array.isArray(safeState.selectedHero?.expeditionHistory)
+    ? safeState.selectedHero.expeditionHistory
+    : (Array.isArray(safeState.expeditionHistory) && safeState.expeditionHistory.length > 0
+      ? safeState.expeditionHistory
+      : (expeditions.completedExpeditions || []));
   if (completedExp.length >= 1 || safeState.expeditionChampion) {
     trophies.push({
       id: 'trophy_explorer_compass',
@@ -732,7 +736,9 @@ export function getTrophiesForDisplay(storeState = {}) {
   }
 
   // 5b. World Map Exploration Trophy: every (non-seasonal) shrine found in at least one biome
-  const discoveredSecrets = safeState.worldAdventureMap?.discoveredSecrets || [];
+  const discoveredSecrets = Array.isArray(safeState.selectedHero?.worldMapProgress?.discoveredSecrets)
+    ? safeState.selectedHero.worldMapProgress.discoveredSecrets
+    : (safeState.worldAdventureMap?.discoveredSecrets || []);
   const shrinesByBiome = {};
   SECRET_SHRINES.filter(s => !s.seasonId).forEach((s) => {
     if (!shrinesByBiome[s.biomeId]) shrinesByBiome[s.biomeId] = [];
@@ -755,7 +761,9 @@ export function getTrophiesForDisplay(storeState = {}) {
   }
 
   // 5c. Learning Realms Hard-Tier Mastery Trophy
-  const gameMastery = safeState.gameMasteryMap || {};
+  const gameMastery = (safeState.selectedHero?.gameMasteryMap && typeof safeState.selectedHero.gameMasteryMap === 'object')
+    ? safeState.selectedHero.gameMasteryMap
+    : (safeState.gameMasteryMap || {});
   const hasHardTierMastery = safeState.selectedHero?.gameDifficulty === 'hard'
     && Object.values(gameMastery).some((g) => (g?.stars || 0) >= 3);
   if (hasHardTierMastery) {

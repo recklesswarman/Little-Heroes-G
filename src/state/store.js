@@ -106,6 +106,60 @@ const HERO_MIRROR_NON_ENUMERABLE_KEYS = [
   'brushStreak'
 ];
 
+const EXPEDITION_HISTORY_CAP = 50;
+
+const DEFAULT_HERO_HQ_EQUIPPED_FURNITURE = Object.freeze({
+  bed: 'dino_leaf_canopy',
+  petLounge: 'giant_beanbag',
+  desk: 'hologram_mission_table',
+  decor: 'starlight_projector_lamp',
+  rug: 'hero_road_rug'
+});
+
+const DEFAULT_HERO_HQ_UNLOCKED_FURNITURE = Object.freeze([
+  'dino_leaf_canopy',
+  'giant_beanbag',
+  'hologram_mission_table',
+  'starlight_projector_lamp',
+  'hero_road_rug'
+]);
+
+function cloneJourneyValue(val) {
+  if (val === undefined) return undefined;
+  try {
+    return JSON.parse(JSON.stringify(val));
+  } catch {
+    return val;
+  }
+}
+
+function createDefaultHeroWorldMapProgress() {
+  return {
+    discoveredSecrets: [],
+    unlockedChestIds: [],
+    claimedLandmarkIds: [],
+    landmarkInteractionCounts: {},
+    season: 'auto',
+    islandTimeOverride: null,
+    bedtimeLullabyActive: false,
+    toyBoxInteractions: {
+      applesHarvested: 0,
+      waterfallSplashes: 0,
+      chimesPlayed: 0
+    }
+  };
+}
+
+function createDefaultHeroHQRecord() {
+  return {
+    themeId: 'dino_treehouse',
+    isNightMode: false,
+    equippedFurniture: { ...DEFAULT_HERO_HQ_EQUIPPED_FURNITURE },
+    unlockedFurnitureIds: [...DEFAULT_HERO_HQ_UNLOCKED_FURNITURE],
+    featuredTrophyIds: ['rookie_hero_crest']
+  };
+}
+
 function getLocalCalendarDateKey(date = new Date()) {
   const d = date instanceof Date ? date : new Date(date);
   const y = d.getFullYear();
@@ -606,7 +660,6 @@ const defaultState = {
         rewardCoins: 100,
         rewardSparks: 50,
         requiredStreak: 3,
-        unlocked: false,
         biomeId: 'whispering_meadows',
         coordinates: { x: -8, y: 1.8, z: -14 },
         createdAt: Date.now()
@@ -1371,6 +1424,175 @@ class Store {
     return hero;
   }
 
+  _normalizeHeroWorldMapProgress(raw, legacyMap = null) {
+    const def = createDefaultHeroWorldMapProgress();
+    const hasRaw = Boolean(raw && typeof raw === 'object' && !Array.isArray(raw));
+    const src = hasRaw ? raw : (legacyMap && typeof legacyMap === 'object' ? legacyMap : {});
+
+    const discoveredSecrets = Array.isArray(src.discoveredSecrets)
+      ? Array.from(new Set(src.discoveredSecrets.filter(Boolean)))
+      : [];
+
+    const legacyUnlockedChestIds = (!hasRaw && legacyMap && Array.isArray(legacyMap.parentHiddenChests))
+      ? legacyMap.parentHiddenChests.filter((c) => c && c.id && c.unlocked).map((c) => c.id)
+      : [];
+    const unlockedChestIds = Array.from(new Set([
+      ...(Array.isArray(src.unlockedChestIds) ? src.unlockedChestIds.filter(Boolean) : []),
+      ...legacyUnlockedChestIds
+    ]));
+
+    const legacyClaimedLandmarkIds = (!hasRaw && legacyMap && Array.isArray(legacyMap.customLandmarks))
+      ? legacyMap.customLandmarks.filter((l) => l && l.id && l.claimed).map((l) => l.id)
+      : [];
+    const claimedLandmarkIds = Array.from(new Set([
+      ...(Array.isArray(src.claimedLandmarkIds) ? src.claimedLandmarkIds.filter(Boolean) : []),
+      ...legacyClaimedLandmarkIds
+    ]));
+
+    const landmarkInteractionCounts = {};
+    if (src.landmarkInteractionCounts && typeof src.landmarkInteractionCounts === 'object' && !Array.isArray(src.landmarkInteractionCounts)) {
+      Object.entries(src.landmarkInteractionCounts).forEach(([k, v]) => {
+        if (k) landmarkInteractionCounts[k] = Math.max(0, Number(v) || 0);
+      });
+    }
+    if (!hasRaw && legacyMap && Array.isArray(legacyMap.customLandmarks)) {
+      legacyMap.customLandmarks.forEach((l) => {
+        if (l && l.id && Number(l.interactedCount) > 0) {
+          landmarkInteractionCounts[l.id] = Math.max(
+            landmarkInteractionCounts[l.id] || 0,
+            Number(l.interactedCount) || 0
+          );
+        }
+      });
+    }
+
+    const rawToyBox = (src.toyBoxInteractions && typeof src.toyBoxInteractions === 'object')
+      ? src.toyBoxInteractions
+      : {};
+
+    return {
+      discoveredSecrets,
+      unlockedChestIds,
+      claimedLandmarkIds,
+      landmarkInteractionCounts,
+      season: src.season || src.islandSeason || def.season,
+      islandTimeOverride: src.islandTimeOverride !== undefined ? src.islandTimeOverride : def.islandTimeOverride,
+      bedtimeLullabyActive: Boolean(src.bedtimeLullabyActive),
+      toyBoxInteractions: {
+        applesHarvested: Math.max(0, Number(rawToyBox.applesHarvested) || 0),
+        waterfallSplashes: Math.max(0, Number(rawToyBox.waterfallSplashes) || 0),
+        chimesPlayed: Math.max(0, Number(rawToyBox.chimesPlayed) || 0)
+      }
+    };
+  }
+
+  _normalizeHeroHQRecord(raw, legacyHQ = null, fallbackFeatured = null, authoritativeHq = null) {
+    const def = createDefaultHeroHQRecord();
+    const hasRaw = Boolean(raw && typeof raw === 'object' && !Array.isArray(raw));
+    const hasAuth = Boolean(authoritativeHq && typeof authoritativeHq === 'object' && !Array.isArray(authoritativeHq));
+    const src = hasRaw
+      ? raw
+      : (hasAuth
+        ? {
+            themeId: authoritativeHq.activeTheme || authoritativeHq.themeId,
+            isNightMode: authoritativeHq.isNightMode,
+            equippedFurniture: authoritativeHq.placedFurniture || authoritativeHq.equippedFurniture,
+            featuredTrophyIds: authoritativeHq.featuredTrophyIds
+          }
+        : (legacyHQ && typeof legacyHQ === 'object' ? legacyHQ : {}));
+
+    const srcEquipped = (src.equippedFurniture && typeof src.equippedFurniture === 'object')
+      ? src.equippedFurniture
+      : ((src.placedFurniture && typeof src.placedFurniture === 'object') ? src.placedFurniture : {});
+    const srcUnlocked = Array.isArray(src.unlockedFurnitureIds)
+      ? src.unlockedFurnitureIds.filter(Boolean)
+      : [];
+    const srcFeatured = Array.isArray(src.featuredTrophyIds)
+      ? [...src.featuredTrophyIds]
+      : (Array.isArray(fallbackFeatured) ? [...fallbackFeatured] : [...def.featuredTrophyIds]);
+
+    return {
+      themeId: src.themeId || src.activeTheme || def.themeId,
+      isNightMode: Boolean(src.isNightMode),
+      equippedFurniture: {
+        ...DEFAULT_HERO_HQ_EQUIPPED_FURNITURE,
+        ...srcEquipped
+      },
+      unlockedFurnitureIds: Array.from(new Set([
+        ...DEFAULT_HERO_HQ_UNLOCKED_FURNITURE,
+        ...srcUnlocked
+      ])),
+      featuredTrophyIds: srcFeatured
+    };
+  }
+
+  _ensureHeroJourneyFields(hero, legacyState = null) {
+    if (!hero || typeof hero !== 'object') return hero;
+
+    hero.worldMapProgress = this._normalizeHeroWorldMapProgress(
+      hero.worldMapProgress,
+      legacyState?.worldAdventureMap || null
+    );
+
+    hero.heroHQ = this._normalizeHeroHQRecord(
+      hero.heroHQ,
+      legacyState?.heroHQ || null,
+      hero.featuredTrophyIds,
+      hero.hq || null
+    );
+    if (Array.isArray(hero.featuredTrophyIds) && hero.featuredTrophyIds.length > 0) {
+      hero.heroHQ.featuredTrophyIds = [...hero.featuredTrophyIds];
+    }
+
+    if (!Array.isArray(hero.activeExpeditions)) {
+      hero.activeExpeditions = (legacyState && Array.isArray(legacyState.activeExpeditions))
+        ? cloneJourneyValue(legacyState.activeExpeditions)
+        : [];
+    }
+
+    if (!Array.isArray(hero.expeditionHistory)) {
+      hero.expeditionHistory = (legacyState && Array.isArray(legacyState.expeditionHistory))
+        ? cloneJourneyValue(legacyState.expeditionHistory).slice(0, EXPEDITION_HISTORY_CAP)
+        : [];
+    } else if (hero.expeditionHistory.length > EXPEDITION_HISTORY_CAP) {
+      hero.expeditionHistory = hero.expeditionHistory.slice(0, EXPEDITION_HISTORY_CAP);
+    }
+
+    if (!Array.isArray(hero.unlockedArtifacts)) {
+      hero.unlockedArtifacts = (legacyState && Array.isArray(legacyState.unlockedArtifacts))
+        ? cloneJourneyValue(legacyState.unlockedArtifacts)
+        : [];
+    }
+
+    if (!hero.gameMasteryMap || typeof hero.gameMasteryMap !== 'object' || Array.isArray(hero.gameMasteryMap)) {
+      hero.gameMasteryMap = (legacyState && legacyState.gameMasteryMap && typeof legacyState.gameMasteryMap === 'object' && !Array.isArray(legacyState.gameMasteryMap))
+        ? cloneJourneyValue(legacyState.gameMasteryMap)
+        : {};
+    }
+
+    return hero;
+  }
+
+  _stripLegacyWorldMapFlags(stateObj = this.state) {
+    const map = stateObj?.worldAdventureMap;
+    if (!map || typeof map !== 'object') return;
+    if (Array.isArray(map.parentHiddenChests)) {
+      map.parentHiddenChests.forEach((chest) => {
+        if (chest && typeof chest === 'object' && 'unlocked' in chest) {
+          delete chest.unlocked;
+        }
+      });
+    }
+    if (Array.isArray(map.customLandmarks)) {
+      map.customLandmarks.forEach((landmark) => {
+        if (!landmark || typeof landmark !== 'object') return;
+        if ('claimed' in landmark) delete landmark.claimed;
+        if ('interactedCount' in landmark) delete landmark.interactedCount;
+        if ('lastInteractedAt' in landmark) delete landmark.lastInteractedAt;
+      });
+    }
+  }
+
   attachHeroStateMirrors(stateObj = this.state) {
     if (!stateObj || typeof stateObj !== 'object') return;
     ['petEconomyMigrationApplied', 'digitalRewardsOverhaulApplied'].forEach((flagKey) => {
@@ -1441,13 +1663,56 @@ class Store {
     const hero = this._getActiveHeroForMirror(stateObj);
     if (!hero) return;
     this._ensureHeroHygieneFields(hero);
+    this._ensureHeroJourneyFields(hero);
     stateObj.dentalBadges = [...hero.dentalBadges];
     stateObj.dentalBattleHistory = [...hero.dentalBattleHistory];
     stateObj.lastBrushedMorning = hero.lastBrushedMorning ?? null;
     stateObj.lastBrushedEvening = hero.lastBrushedEvening ?? null;
-    if (stateObj.heroHQ && typeof stateObj.heroHQ === 'object') {
-      stateObj.heroHQ.featuredTrophyIds = [...hero.featuredTrophyIds];
+
+    // Mirror active hero's Hero HQ while preserving local-only drawer UI state
+    const prevDrawerOpen = Boolean(stateObj.heroHQ?.redecorateDrawerOpen);
+    const prevDrawerCategory = stateObj.heroHQ?.redecorateActiveCategory || 'themes';
+    const prevFurnitureOwners = (stateObj.heroHQ?.furnitureOwners && typeof stateObj.heroHQ.furnitureOwners === 'object')
+      ? stateObj.heroHQ.furnitureOwners
+      : {};
+    const hq = hero.heroHQ;
+    stateObj.heroHQ = {
+      themeId: hq.themeId,
+      isNightMode: Boolean(hq.isNightMode),
+      equippedFurniture: { ...hq.equippedFurniture },
+      unlockedFurnitureIds: [...hq.unlockedFurnitureIds],
+      furnitureOwners: prevFurnitureOwners,
+      featuredTrophyIds: [...hero.featuredTrophyIds],
+      redecorateDrawerOpen: prevDrawerOpen,
+      redecorateActiveCategory: prevDrawerCategory
+    };
+
+    // Mirror active hero's worldMapProgress onto top-level worldAdventureMap
+    // while preserving shared parent definitions and local UI state
+    if (!stateObj.worldAdventureMap || typeof stateObj.worldAdventureMap !== 'object') {
+      stateObj.worldAdventureMap = cloneJourneyValue(defaultState.worldAdventureMap);
     }
+    const wp = hero.worldMapProgress;
+    stateObj.worldAdventureMap.discoveredSecrets = [...wp.discoveredSecrets];
+    stateObj.worldAdventureMap.unlockedChestIds = [...wp.unlockedChestIds];
+    stateObj.worldAdventureMap.claimedLandmarkIds = [...wp.claimedLandmarkIds];
+    stateObj.worldAdventureMap.landmarkInteractionCounts = { ...wp.landmarkInteractionCounts };
+    stateObj.worldAdventureMap.season = wp.season || 'auto';
+    stateObj.worldAdventureMap.islandSeason = wp.season || 'auto';
+    stateObj.worldAdventureMap.islandTimeOverride = wp.islandTimeOverride ?? null;
+    stateObj.worldAdventureMap.bedtimeLullabyActive = Boolean(wp.bedtimeLullabyActive);
+    stateObj.worldAdventureMap.toyBoxInteractions = {
+      applesHarvested: Number(wp.toyBoxInteractions?.applesHarvested) || 0,
+      waterfallSplashes: Number(wp.toyBoxInteractions?.waterfallSplashes) || 0,
+      chimesPlayed: Number(wp.toyBoxInteractions?.chimesPlayed) || 0
+    };
+
+    // Mirror active hero's expeditions, artifacts, and game mastery
+    stateObj.activeExpeditions = cloneJourneyValue(hero.activeExpeditions || []);
+    stateObj.expeditionHistory = cloneJourneyValue((hero.expeditionHistory || []).slice(0, EXPEDITION_HISTORY_CAP));
+    stateObj.unlockedArtifacts = cloneJourneyValue(hero.unlockedArtifacts || []);
+    stateObj.gameMasteryMap = cloneJourneyValue(hero.gameMasteryMap || {});
+
     if (stateObj.bossColosseum && typeof stateObj.bossColosseum === 'object') {
       stateObj.bossColosseum.bossesDefeated = [...hero.colosseumBossesDefeated];
     }
@@ -1520,10 +1785,11 @@ class Store {
     }
     stateObj.pets = PETS_DATABASE;
 
-    // 3. Reconcile per-kid hygiene/progression fields unconditionally (legacy top-level fields migrate ONLY to heroes[0])
+    // 3. Reconcile per-kid hygiene/progression & journey fields unconditionally (legacy top-level fields migrate ONLY to heroes[0])
     if (Array.isArray(stateObj.heroes)) {
       stateObj.heroes.forEach((h, idx) => {
         this._ensureHeroHygieneFields(h, idx === 0 ? stateObj : null);
+        this._ensureHeroJourneyFields(h, idx === 0 ? stateObj : null);
       });
     }
     if (stateObj.selectedHero) {
@@ -1531,7 +1797,9 @@ class Store {
         ? stateObj.heroes.findIndex((h) => h && h.id === stateObj.selectedHero.id)
         : -1;
       this._ensureHeroHygieneFields(stateObj.selectedHero, heroIdx <= 0 ? stateObj : null);
+      this._ensureHeroJourneyFields(stateObj.selectedHero, heroIdx <= 0 ? stateObj : null);
     }
+    this._stripLegacyWorldMapFlags(stateObj);
 
     this.attachHeroStateMirrors(stateObj);
     this.syncActiveHeroMirrorsToState(stateObj);
@@ -1667,6 +1935,34 @@ class Store {
       flawlessZonesBest: sHero.flawlessZonesBest !== undefined
         ? Number(sHero.flawlessZonesBest) || 0
         : (idx !== -1 ? (Number(this.state.heroes[idx].flawlessZonesBest) || 0) : 0),
+      worldMapProgress: this._normalizeHeroWorldMapProgress(
+        sHero.worldMapProgress || (idx !== -1 ? this.state.heroes[idx].worldMapProgress : null)
+      ),
+      heroHQ: this._normalizeHeroHQRecord(
+        sHero.heroHQ || (idx !== -1 ? this.state.heroes[idx].heroHQ : null),
+        null,
+        sHero.featuredTrophyIds || (idx !== -1 ? this.state.heroes[idx].featuredTrophyIds : null)
+      ),
+      activeExpeditions: cloneJourneyValue(
+        Array.isArray(sHero.activeExpeditions)
+          ? sHero.activeExpeditions
+          : (idx !== -1 && Array.isArray(this.state.heroes[idx].activeExpeditions) ? this.state.heroes[idx].activeExpeditions : [])
+      ),
+      expeditionHistory: cloneJourneyValue(
+        Array.isArray(sHero.expeditionHistory)
+          ? sHero.expeditionHistory
+          : (idx !== -1 && Array.isArray(this.state.heroes[idx].expeditionHistory) ? this.state.heroes[idx].expeditionHistory : [])
+      ).slice(0, EXPEDITION_HISTORY_CAP),
+      unlockedArtifacts: cloneJourneyValue(
+        Array.isArray(sHero.unlockedArtifacts)
+          ? sHero.unlockedArtifacts
+          : (idx !== -1 && Array.isArray(this.state.heroes[idx].unlockedArtifacts) ? this.state.heroes[idx].unlockedArtifacts : [])
+      ),
+      gameMasteryMap: cloneJourneyValue(
+        (sHero.gameMasteryMap && typeof sHero.gameMasteryMap === 'object' && !Array.isArray(sHero.gameMasteryMap))
+          ? sHero.gameMasteryMap
+          : (idx !== -1 && this.state.heroes[idx].gameMasteryMap && typeof this.state.heroes[idx].gameMasteryMap === 'object' ? this.state.heroes[idx].gameMasteryMap : {})
+      ),
       lastUpdated: Date.now()
     };
 
@@ -4000,9 +4296,11 @@ class Store {
       this.state.expeditionModal.selectedPetId = petId;
     } else if (!this.state.expeditionModal.selectedPetId) {
       // Pick first idle unlocked pet
-      const unlockedIds = this.state.selectedHero?.unlockedPetIds || [1];
-      const activeExpeditionPetIds = (this.state.activeExpeditions || []).map(e => e.petId);
-      const idlePetId = unlockedIds.find(id => !activeExpeditionPetIds.includes(id));
+      const hero = this.getSelectedHero();
+      this._ensureHeroJourneyFields(hero);
+      const unlockedIds = hero?.unlockedPetIds || [1];
+      const activeExpeditionPetIds = (hero?.activeExpeditions || []).map(e => String(e.petId));
+      const idlePetId = unlockedIds.find(id => !activeExpeditionPetIds.includes(String(id)));
       this.state.expeditionModal.selectedPetId = idlePetId || unlockedIds[0] || 1;
     }
     this.notify();
@@ -4022,37 +4320,52 @@ class Store {
     }
   }
 
+  _syncSanctuaryExpeditionForHero(hero = this.getSelectedHero()) {
+    const sanct = this.getPetSanctuaryState();
+    if (!sanct) return sanct;
+    const active = Array.isArray(hero?.activeExpeditions) ? hero.activeExpeditions : [];
+    if (active.length === 0) {
+      sanct.expedition = { active: false };
+      return sanct;
+    }
+    const currentPetId = sanct.expedition?.active ? String(sanct.expedition.petId) : null;
+    const target = (currentPetId && active.find((e) => e && String(e.petId) === currentPetId)) || active[0];
+    if (target) {
+      const startTime = Number(target.startTime) || Date.now();
+      const endTime = Number(target.endTime) || startTime;
+      sanct.expedition = {
+        active: true,
+        petId: String(target.petId),
+        startTime,
+        durationMs: Math.max(0, endTime - startTime)
+      };
+    } else {
+      sanct.expedition = { active: false };
+    }
+    return sanct;
+  }
+
   startPetExpedition(petId, biomeId = 'fern_woods', durationMinutes = 15, snackPacked = false) {
-    const rawPetId = petId || (this.state.selectedHero && this.state.selectedHero.activePetId) || '1';
+    const hero = this.getSelectedHero();
+    this._ensureHeroJourneyFields(hero);
+    const rawPetId = petId || (hero && hero.activePetId) || '1';
     const durationMs = durationMinutes * 60 * 1000;
     const now = Date.now();
 
-    // Set simplified sanctuary state for PetSanctuaryView
-    const sanct = this.getPetSanctuaryState();
-    sanct.expedition = {
-      active: true,
-      petId: String(rawPetId),
-      startTime: now,
-      durationMs: durationMs
-    };
-
-    if (!this.state.activeExpeditions) {
-      this.state.activeExpeditions = [];
-    }
-
-    const heroLevel = this.state.selectedHero?.level || 1;
+    const activeList = hero.activeExpeditions;
+    const heroLevel = hero?.level || 1;
     const maxSlots = heroLevel >= 3 ? 2 : 1;
 
     const pId = Number(rawPetId) || rawPetId;
-    const isAlreadyExploring = this.state.activeExpeditions.some(e => String(e.petId) === String(pId));
-    if (!isAlreadyExploring && this.state.activeExpeditions.length < maxSlots) {
+    const isAlreadyExploring = activeList.some(e => String(e.petId) === String(pId));
+    if (!isAlreadyExploring && activeList.length < maxSlots) {
       const pet = this.state.pets.find(p => String(p.id) === String(pId)) || PETS_DATABASE.find(p => String(p.id) === String(pId)) || this.state.pets[0] || PETS_DATABASE[0];
       const biome = getExpeditionBiome(biomeId);
       const affinity = calculateExpeditionAffinity(pet, biomeId);
 
       // If snack packed, deduct small treat tokens (free if insufficient)
-      if (snackPacked && (this.state.selectedHero.coins || 0) >= 5) {
-        this.state.selectedHero.coins -= 5;
+      if (snackPacked && (hero.coins || 0) >= 5) {
+        hero.coins -= 5;
       }
 
       const expeditionRecord = {
@@ -4070,13 +4383,16 @@ class Store {
         affinityBonus: affinity.hasAffinity
       };
 
-      this.state.activeExpeditions.push(expeditionRecord);
+      activeList.push(expeditionRecord);
 
       this.logAction(
         `${pet.name} departed for ${biome.name}! 🎒🗺️`,
         `${durationMinutes}-min expedition • ${affinity.hasAffinity ? '+35% Affinity Bonus 🌟' : 'Perimeter Exploration'}`
       );
     }
+
+    const sanct = this._syncSanctuaryExpeditionForHero(hero);
+    this.syncActiveHeroMirrorsToState();
 
     Sound.tap();
     if (this.state.expeditionModal) {
@@ -4092,12 +4408,15 @@ class Store {
   }
 
   applyChoreTurboBoost(minutes = 15, sourceTaskTitle = 'Chore Completion', skipSave = false) {
-    const active = this.state.activeExpeditions || [];
-    const sanct = this.getPetSanctuaryState ? this.getPetSanctuaryState() : this.state.petSanctuary;
+    const hero = this.getSelectedHero();
+    this._ensureHeroJourneyFields(hero);
+    const active = hero?.activeExpeditions || [];
     const now = Date.now();
     let completedAny = false;
-    let boostedCount = active.length;
+    const boostedCount = active.length;
     const cutMs = minutes * 60 * 1000;
+
+    if (boostedCount === 0) return { boostedCount: 0, completedAny: false };
 
     active.forEach(exp => {
       exp.endTime = Math.max(now, exp.endTime - cutMs);
@@ -4106,12 +4425,8 @@ class Store {
       }
     });
 
-    if (sanct && sanct.expedition && sanct.expedition.active) {
-      sanct.expedition.durationMs = Math.max(0, (sanct.expedition.durationMs || 0) - cutMs);
-      boostedCount++;
-    }
-
-    if (boostedCount === 0) return { boostedCount: 0, completedAny: false };
+    this._syncSanctuaryExpeditionForHero(hero);
+    this.syncActiveHeroMirrorsToState();
 
     this.logAction(
       `🚀 Chore Turbo Boost: -${minutes} mins travel time!`,
@@ -4129,19 +4444,29 @@ class Store {
   }
 
   claimExpeditionRewards(expeditionId) {
+    const currentHero = this.getSelectedHero();
+    this._ensureHeroJourneyFields(currentHero);
+    let activeList = currentHero.activeExpeditions;
+    if (Array.isArray(this.state.activeExpeditions) && this.state.activeExpeditions !== activeList) {
+      const hasInMirror = expeditionId
+        ? this.state.activeExpeditions.some(e => e.id === expeditionId)
+        : this.state.activeExpeditions.length > 0;
+      if (hasInMirror && (!expeditionId || !activeList.some(e => e.id === expeditionId))) {
+        currentHero.activeExpeditions = this.state.activeExpeditions;
+        activeList = currentHero.activeExpeditions;
+      }
+    }
     const sanct = this.getPetSanctuaryState();
-    if (!expeditionId && sanct.expedition && sanct.expedition.active) {
+
+    if (!expeditionId && activeList.length === 0 && sanct.expedition && sanct.expedition.active) {
       const exp = sanct.expedition;
       const elapsed = Date.now() - exp.startTime;
       if (elapsed >= exp.durationMs) {
-        if (!this.state.selectedHero) this.state.selectedHero = {};
-        this.state.selectedHero.coins = (this.state.selectedHero.coins || 0) + 100;
+        currentHero.coins = (currentHero.coins || 0) + 100;
         this.addPetCareXp(exp.petId, 20);
         this.addXP(35);
         sanct.expedition = { active: false };
-        if (this.state.activeExpeditions) {
-          this.state.activeExpeditions = this.state.activeExpeditions.filter(e => String(e.petId) !== String(exp.petId));
-        }
+        this.syncActiveHeroMirrorsToState();
         Sound.fanfare();
         confetti({ particleCount: 80, spread: 80, origin: { y: 0.5 } });
         this.saveState(true);
@@ -4150,19 +4475,17 @@ class Store {
       return null;
     }
 
-    if (!expeditionId && this.state.activeExpeditions && this.state.activeExpeditions.length > 0) {
+    if (!expeditionId && activeList.length > 0) {
       const now = Date.now();
-      const ready = this.state.activeExpeditions.find(e => now >= e.endTime);
+      const ready = activeList.find(e => now >= e.endTime);
       if (ready) expeditionId = ready.id;
     }
 
-    if (!this.state.activeExpeditions) return null;
-    const expIdx = this.state.activeExpeditions.findIndex(e => e.id === expeditionId);
+    const expIdx = activeList.findIndex(e => e.id === expeditionId);
     if (expIdx === -1) return null;
 
-    const expedition = this.state.activeExpeditions[expIdx];
-    const pet = this.state.pets.find(p => p.id === expedition.petId) || this.state.pets[0];
-    const currentHero = this.state.selectedHero;
+    const expedition = activeList[expIdx];
+    const pet = this.state.pets.find(p => String(p.id) === String(expedition.petId)) || this.state.pets[0];
 
     const rewards = generateExpeditionRewards(expedition, pet);
 
@@ -4178,12 +4501,11 @@ class Store {
     pStats.joy = Math.min(100, (pStats.joy || 80) + 25);
     pStats.energy = Math.min(100, (pStats.energy || 70) + 15);
 
-    // 4. Artifact Drop
+    // 4. Artifact Drop (scoped to active hero)
     if (rewards.artifactDropped) {
-      if (!this.state.unlockedArtifacts) this.state.unlockedArtifacts = [];
-      const alreadyHas = this.state.unlockedArtifacts.some(a => a.id === rewards.artifactDropped.id);
+      const alreadyHas = currentHero.unlockedArtifacts.some(a => a && a.id === rewards.artifactDropped.id);
       if (!alreadyHas) {
-        this.state.unlockedArtifacts.push(rewards.artifactDropped);
+        currentHero.unlockedArtifacts.push(rewards.artifactDropped);
       }
     }
 
@@ -4199,23 +4521,21 @@ class Store {
       }
     }
 
-    // 6. Save Postcard to Expedition History
-    if (!this.state.expeditionHistory) this.state.expeditionHistory = [];
-    this.state.expeditionHistory.unshift({
+    // 6. Save Postcard to active hero's Expedition History (capped at EXPEDITION_HISTORY_CAP)
+    currentHero.expeditionHistory.unshift({
       ...expedition,
       claimedAt: Date.now(),
       rewards: rewards,
       postcard: rewards.postcard
     });
-    if (this.state.expeditionHistory.length > 100) {
-      this.state.expeditionHistory.pop();
+    if (currentHero.expeditionHistory.length > EXPEDITION_HISTORY_CAP) {
+      currentHero.expeditionHistory.length = EXPEDITION_HISTORY_CAP;
     }
 
-    // Remove from active expeditions
-    this.state.activeExpeditions.splice(expIdx, 1);
-    if (sanct.expedition && String(sanct.expedition.petId) === String(pet.id)) {
-      sanct.expedition = { active: false };
-    }
+    // Remove from active hero's active expeditions and resync sanctuary & mirrors
+    activeList.splice(expIdx, 1);
+    this._syncSanctuaryExpeditionForHero(currentHero);
+    this.syncActiveHeroMirrorsToState();
 
     // 7. Audit Log for Parent Portal. Coins/XP/sparks auto-issue above;
     // Gold Points are queued below for Parent Approval instead of being
@@ -4310,12 +4630,16 @@ class Store {
   }
 
   recallPetExpedition(expeditionId) {
-    if (!this.state.activeExpeditions) return false;
-    const idx = this.state.activeExpeditions.findIndex(e => e.id === expeditionId);
+    const hero = this.getSelectedHero();
+    this._ensureHeroJourneyFields(hero);
+    const activeList = hero.activeExpeditions;
+    const idx = activeList.findIndex(e => e.id === expeditionId);
     if (idx === -1) return false;
 
-    const exp = this.state.activeExpeditions[idx];
-    this.state.activeExpeditions.splice(idx, 1);
+    const exp = activeList[idx];
+    activeList.splice(idx, 1);
+    this._syncSanctuaryExpeditionForHero(hero);
+    this.syncActiveHeroMirrorsToState();
 
     this.logAction(
       `${exp.petName} was safely recalled home 🏡`,
@@ -4327,10 +4651,15 @@ class Store {
     return true;
   }
 
-  getExpeditionStats() {
-    const history = this.state.expeditionHistory || [];
-    const active = this.state.activeExpeditions || [];
-    const artifacts = this.state.unlockedArtifacts || [];
+  getExpeditionStats(heroId = null) {
+    const targetId = heroId || this.state.selectedHero?.id || this.getSelectedKidId();
+    const hero = (this.state.selectedHero?.id === targetId ? this.state.selectedHero : null) ||
+      (this.state.heroes || []).find((h) => h && h.id === targetId) ||
+      this.getSelectedHero();
+    this._ensureHeroJourneyFields(hero);
+    const history = hero?.expeditionHistory || [];
+    const active = hero?.activeExpeditions || [];
+    const artifacts = hero?.unlockedArtifacts || [];
 
     const totalSparksForaged = history.reduce((sum, h) => sum + (h.rewards?.sparksAwarded || 0), 0);
     const totalMinutesExplored = history.reduce((sum, h) => sum + (h.durationMinutes || 0), 0);
@@ -7351,15 +7680,18 @@ class Store {
     };
   }
 
-  getGameMastery(gameId) {
-    if (!this.state.gameMasteryMap) {
-      this.state.gameMasteryMap = {};
-    }
+  getGameMastery(gameId, heroId = null) {
+    const targetId = heroId || this.state.selectedHero?.id || this.getSelectedKidId();
+    const hero = (this.state.selectedHero?.id === targetId ? this.state.selectedHero : null) ||
+      (this.state.heroes || []).find((h) => h && h.id === targetId) ||
+      this.getSelectedHero();
+    this._ensureHeroJourneyFields(hero);
+    const masteryMap = hero?.gameMasteryMap || {};
     return {
       stars: 0,
       completedCount: 0,
       highScore: 0,
-      ...(this.state.gameMasteryMap[gameId] || {})
+      ...(masteryMap[gameId] || {})
     };
   }
 
@@ -7392,17 +7724,16 @@ class Store {
       starsEarned = 2;
     }
 
-    if (!this.state.gameMasteryMap) {
-      this.state.gameMasteryMap = {};
-    }
-    const prevMastery = this.state.gameMasteryMap[gameId] || { stars: 0, completedCount: 0, highScore: 0 };
+    this._ensureHeroJourneyFields(currentHero);
+    const prevMastery = currentHero.gameMasteryMap[gameId] || { stars: 0, completedCount: 0, highScore: 0 };
     const newStars = Math.max(prevMastery.stars || 0, starsEarned);
-    this.state.gameMasteryMap[gameId] = {
+    currentHero.gameMasteryMap[gameId] = {
       stars: newStars,
       completedCount: (prevMastery.completedCount || 0) + 1,
       highScore: Math.max(prevMastery.highScore || 0, score),
       lastPlayed: new Date().toISOString()
     };
+    this.syncActiveHeroMirrorsToState();
 
     // Calculate rewards
     const baseCoins = game.rewardCoins || 25;
@@ -7640,8 +7971,18 @@ class Store {
     };
   }
 
-  getMovementStats() {
-    const history = this.state.movementSessionHistory || [];
+  getMovementStats(heroId = null) {
+    const targetHeroId = heroId || this.state.selectedHero?.id || this.state.heroes?.[0]?.id || null;
+    const primaryHeroId = this.state.heroes?.[0]?.id || null;
+    const allHistory = Array.isArray(this.state.movementSessionHistory) ? this.state.movementSessionHistory : [];
+    const history = targetHeroId
+      ? allHistory.filter((s) => {
+          if (!s) return false;
+          if (s.heroId) return s.heroId === targetHeroId;
+          // Legacy records without heroId attribute only to heroes[0]
+          return Boolean(primaryHeroId && targetHeroId === primaryHeroId);
+        })
+      : allHistory;
     const totalMinutes = history.reduce((acc, s) => acc + (s.durationMinutes || 0), 0);
     const morningCount = history.filter(s => s.routineId === 'morning_wake_up').length;
     const afternoonCount = history.filter(s => s.routineId === 'afternoon_wiggle').length;
@@ -7755,6 +8096,7 @@ class Store {
       this.state.selectedHero.storyMemory = normalizeStoryMemory(hero.storyMemory);
       this.state.selectedHero.storyProfile = normalizeStoryProfile(hero.storyProfile);
       this._ensureHeroHygieneFields(hero);
+      this._ensureHeroJourneyFields(hero);
       this.state.selectedHero.dentalBadges = [...hero.dentalBadges];
       this.state.selectedHero.dentalBattleHistory = [...hero.dentalBattleHistory];
       this.state.selectedHero.cleanseAlbum = Object.fromEntries(
@@ -7776,6 +8118,13 @@ class Store {
       this.state.selectedHero.hazardRotationQueue = [...(hero.hazardRotationQueue || [])];
       this.state.selectedHero.lastHazardId = hero.lastHazardId ?? null;
       this.state.selectedHero.flawlessZonesBest = Number(hero.flawlessZonesBest) || 0;
+      // Restore incoming hero's per-hero journey records
+      this.state.selectedHero.worldMapProgress = this._normalizeHeroWorldMapProgress(hero.worldMapProgress);
+      this.state.selectedHero.heroHQ = this._normalizeHeroHQRecord(hero.heroHQ, null, hero.featuredTrophyIds);
+      this.state.selectedHero.activeExpeditions = cloneJourneyValue(hero.activeExpeditions || []);
+      this.state.selectedHero.expeditionHistory = cloneJourneyValue((hero.expeditionHistory || []).slice(0, EXPEDITION_HISTORY_CAP));
+      this.state.selectedHero.unlockedArtifacts = cloneJourneyValue(hero.unlockedArtifacts || []);
+      this.state.selectedHero.gameMasteryMap = cloneJourneyValue(hero.gameMasteryMap || {});
 
       this.state.selectedHero.inventory = Array.isArray(hero.inventory) ? [...hero.inventory] : [];
       this.state.selectedHero.consumables = Array.isArray(hero.consumables) ? [...hero.consumables] : { ...(hero.consumables || {}) };
@@ -7787,8 +8136,9 @@ class Store {
       this.state.inventory = [...this.state.selectedHero.inventory];
       this.state.equippedPetGear = this.state.selectedHero.equippedPetGear;
 
-      // Restore hero-specific AI Spark Quests & Hygiene Mirrors
+      // Restore hero-specific AI Spark Quests, Sanctuary Expedition & Journey/Hygiene Mirrors
       this.state.aiQuests = this.getAiQuests(hero.id);
+      this._syncSanctuaryExpeditionForHero(this.state.selectedHero);
       this.syncActiveHeroMirrorsToState();
 
       Sound.fanfare();
@@ -7843,6 +8193,7 @@ class Store {
       lastHazardId: null,
       flawlessZonesBest: 0
     };
+    this._ensureHeroJourneyFields(newHero, null);
     if (this.state.deletedHeroIds) {
       this.state.deletedHeroIds = this.state.deletedHeroIds.filter((id) => id !== newHero.id);
     }
@@ -8921,10 +9272,18 @@ class Store {
         'evolutionSparks',
         'petSparkMap',
         // digitalGear and heroHQ have dedicated merges below (digitalGear merges
-        // defaults + cloud overrides/custom items; heroHQ unions unlockedFurnitureIds
-        // and furnitureOwners key-by-key).
+        // defaults + cloud overrides/custom items; heroHQ, worldAdventureMap,
+        // expeditions, artifacts, gameMasteryMap, and movementSessionHistory are
+        // merged per-hero or conflict-safely below so cloud snapshots never
+        // overwrite active-hero mirrors).
         'digitalGear',
-        'heroHQ'
+        'heroHQ',
+        'worldAdventureMap',
+        'activeExpeditions',
+        'expeditionHistory',
+        'unlockedArtifacts',
+        'gameMasteryMap',
+        'movementSessionHistory'
       ]);
       Object.entries(cloudData.stateSnapshot).forEach(([key, value]) => {
         if (!localOnlyKeys.has(key) && value !== undefined && !(value && typeof value === 'object' && (value._methodName || value.__op))) {
@@ -8933,6 +9292,46 @@ class Store {
       });
       if (cloudData.stateSnapshot.mealPlan && typeof cloudData.stateSnapshot.mealPlan === 'object') {
         this.state.mealPlan = mergeMealPlans(this.state.mealPlan, cloudData.stateSnapshot.mealPlan);
+      }
+      // Merge shared household movementSessionHistory audit log by entry id
+      const incomingMovement = Array.isArray(cloudData.stateSnapshot.movementSessionHistory)
+        ? cloudData.stateSnapshot.movementSessionHistory
+        : (Array.isArray(cloudData.movementSessionHistory) ? cloudData.movementSessionHistory : null);
+      if (incomingMovement) {
+        const byMoveId = new Map();
+        [...(Array.isArray(this.state.movementSessionHistory) ? this.state.movementSessionHistory : []), ...incomingMovement].forEach((entry, idx) => {
+          if (!entry || typeof entry !== 'object') return;
+          const k = entry.id || `${entry.heroId || 'legacy'}_${entry.routineId || 'move'}_${entry.timestamp || entry.dateIso || idx}`;
+          if (!byMoveId.has(k)) byMoveId.set(k, entry);
+        });
+        this.state.movementSessionHistory = Array.from(byMoveId.values())
+          .sort((a, b) => (Number(b.timestamp) || new Date(b.dateIso || 0).getTime() || 0) - (Number(a.timestamp) || new Date(a.dateIso || 0).getTime() || 0))
+          .slice(0, 100);
+      }
+      // Merge shared parent definitions (parentHiddenChests & customLandmarks) from cloud worldAdventureMap
+      const incomingWorldMap = cloudData.stateSnapshot.worldAdventureMap || cloudData.worldAdventureMap;
+      if (incomingWorldMap && typeof incomingWorldMap === 'object') {
+        if (!this.state.worldAdventureMap || typeof this.state.worldAdventureMap !== 'object') {
+          this.state.worldAdventureMap = cloneJourneyValue(defaultState.worldAdventureMap);
+        }
+        if (Array.isArray(incomingWorldMap.parentHiddenChests)) {
+          this.state.worldAdventureMap.parentHiddenChests = incomingWorldMap.parentHiddenChests.map((c) => {
+            if (!c || typeof c !== 'object') return c;
+            const copy = cloneJourneyValue(c);
+            delete copy.unlocked;
+            return copy;
+          });
+        }
+        if (Array.isArray(incomingWorldMap.customLandmarks)) {
+          this.state.worldAdventureMap.customLandmarks = incomingWorldMap.customLandmarks.map((l) => {
+            if (!l || typeof l !== 'object') return l;
+            const copy = cloneJourneyValue(l);
+            delete copy.claimed;
+            delete copy.interactedCount;
+            delete copy.lastInteractedAt;
+            return copy;
+          });
+        }
       }
     }
 
@@ -9241,6 +9640,118 @@ class Store {
             : (Array.isArray(cloudH.hazardRotationQueue) ? [...cloudH.hazardRotationQueue] : []),
           lastHazardId: localH?.lastHazardId || cloudH.lastHazardId || null,
           flawlessZonesBest: Math.max(Number(localH?.flawlessZonesBest) || 0, Number(cloudH.flawlessZonesBest) || 0),
+          worldMapProgress: (() => {
+            const l = this._normalizeHeroWorldMapProgress(localH?.worldMapProgress);
+            const c = this._normalizeHeroWorldMapProgress(cloudH.worldMapProgress);
+            const hasCloudProgress = Boolean(cloudH.worldMapProgress && typeof cloudH.worldMapProgress === 'object');
+            const counts = { ...l.landmarkInteractionCounts };
+            Object.entries(c.landmarkInteractionCounts || {}).forEach(([k, v]) => {
+              counts[k] = Math.max(Number(counts[k]) || 0, Number(v) || 0);
+            });
+            return {
+              discoveredSecrets: Array.from(new Set([...l.discoveredSecrets, ...c.discoveredSecrets])),
+              unlockedChestIds: Array.from(new Set([...l.unlockedChestIds, ...c.unlockedChestIds])),
+              claimedLandmarkIds: Array.from(new Set([...l.claimedLandmarkIds, ...c.claimedLandmarkIds])),
+              landmarkInteractionCounts: counts,
+              season: preferLocalRewards
+                ? (l.season || c.season || 'auto')
+                : (hasCloudProgress ? (c.season || l.season || 'auto') : (l.season || 'auto')),
+              islandTimeOverride: preferLocalRewards
+                ? (l.islandTimeOverride ?? c.islandTimeOverride ?? null)
+                : (hasCloudProgress && cloudH.worldMapProgress.islandTimeOverride !== undefined
+                  ? cloudH.worldMapProgress.islandTimeOverride
+                  : (l.islandTimeOverride ?? null)),
+              bedtimeLullabyActive: preferLocalRewards
+                ? Boolean(l.bedtimeLullabyActive)
+                : (hasCloudProgress && cloudH.worldMapProgress.bedtimeLullabyActive !== undefined
+                  ? Boolean(cloudH.worldMapProgress.bedtimeLullabyActive)
+                  : Boolean(l.bedtimeLullabyActive)),
+              toyBoxInteractions: {
+                applesHarvested: Math.max(Number(l.toyBoxInteractions?.applesHarvested) || 0, Number(c.toyBoxInteractions?.applesHarvested) || 0),
+                waterfallSplashes: Math.max(Number(l.toyBoxInteractions?.waterfallSplashes) || 0, Number(c.toyBoxInteractions?.waterfallSplashes) || 0),
+                chimesPlayed: Math.max(Number(l.toyBoxInteractions?.chimesPlayed) || 0, Number(c.toyBoxInteractions?.chimesPlayed) || 0)
+              }
+            };
+          })(),
+          heroHQ: (() => {
+            const hasCloudHQ = Boolean(
+              (cloudH.heroHQ && typeof cloudH.heroHQ === 'object') ||
+              (cloudH.hq && typeof cloudH.hq === 'object')
+            );
+            const l = this._normalizeHeroHQRecord(localH?.heroHQ, null, localH?.featuredTrophyIds, localH?.hq);
+            const c = this._normalizeHeroHQRecord(cloudH.heroHQ, null, cloudH.featuredTrophyIds, cloudH.hq);
+            const preferLocal = preferLocalRewards || !hasCloudHQ;
+            return {
+              themeId: preferLocal ? (l.themeId || c.themeId) : (c.themeId || l.themeId),
+              isNightMode: preferLocal ? Boolean(l.isNightMode) : Boolean(c.isNightMode),
+              equippedFurniture: preferLocal
+                ? { ...c.equippedFurniture, ...l.equippedFurniture }
+                : { ...l.equippedFurniture, ...c.equippedFurniture },
+              unlockedFurnitureIds: Array.from(new Set([...l.unlockedFurnitureIds, ...c.unlockedFurnitureIds])),
+              featuredTrophyIds: Array.isArray(cloudH.featuredTrophyIds)
+                ? [...cloudH.featuredTrophyIds]
+                : (Array.isArray(localH?.featuredTrophyIds) ? [...localH.featuredTrophyIds] : ['rookie_hero_crest'])
+            };
+          })(),
+          expeditionHistory: (() => {
+            const byId = new Map();
+            const merged = [...(Array.isArray(localH?.expeditionHistory) ? localH.expeditionHistory : []), ...(Array.isArray(cloudH.expeditionHistory) ? cloudH.expeditionHistory : [])];
+            merged.forEach((entry, idx) => {
+              if (!entry || typeof entry !== 'object') return;
+              const k = entry.id || `${entry.petId || 'pet'}_${entry.claimedAt || entry.endTime || idx}`;
+              if (!byId.has(k)) byId.set(k, cloneJourneyValue(entry));
+            });
+            return Array.from(byId.values())
+              .sort((a, b) => (Number(b.claimedAt || b.endTime || b.startTime) || 0) - (Number(a.claimedAt || a.endTime || a.startTime) || 0))
+              .slice(0, EXPEDITION_HISTORY_CAP);
+          })(),
+          activeExpeditions: (() => {
+            const claimedIds = new Set([
+              ...(Array.isArray(localH?.expeditionHistory) ? localH.expeditionHistory : []),
+              ...(Array.isArray(cloudH.expeditionHistory) ? cloudH.expeditionHistory : [])
+            ].map((e) => e && e.id).filter(Boolean));
+            const byId = new Map();
+            const primary = preferLocalRewards
+              ? (Array.isArray(localH?.activeExpeditions) ? localH.activeExpeditions : [])
+              : (Array.isArray(cloudH.activeExpeditions) ? cloudH.activeExpeditions : []);
+            const secondary = preferLocalRewards
+              ? (Array.isArray(cloudH.activeExpeditions) ? cloudH.activeExpeditions : [])
+              : (Array.isArray(localH?.activeExpeditions) ? localH.activeExpeditions : []);
+            [...primary, ...secondary].forEach((exp) => {
+              if (!exp || typeof exp !== 'object' || !exp.id) return;
+              if (claimedIds.has(exp.id)) return;
+              if (!byId.has(exp.id)) byId.set(exp.id, cloneJourneyValue(exp));
+            });
+            return Array.from(byId.values());
+          })(),
+          unlockedArtifacts: (() => {
+            const byId = new Map();
+            [...(Array.isArray(localH?.unlockedArtifacts) ? localH.unlockedArtifacts : []), ...(Array.isArray(cloudH.unlockedArtifacts) ? cloudH.unlockedArtifacts : [])].forEach((art, idx) => {
+              if (!art) return;
+              const k = typeof art === 'object' ? (art.id || `art_${idx}`) : String(art);
+              if (!byId.has(k)) byId.set(k, cloneJourneyValue(art));
+            });
+            return Array.from(byId.values());
+          })(),
+          gameMasteryMap: (() => {
+            const lMap = (localH?.gameMasteryMap && typeof localH.gameMasteryMap === 'object' && !Array.isArray(localH.gameMasteryMap)) ? localH.gameMasteryMap : {};
+            const cMap = (cloudH.gameMasteryMap && typeof cloudH.gameMasteryMap === 'object' && !Array.isArray(cloudH.gameMasteryMap)) ? cloudH.gameMasteryMap : {};
+            const merged = {};
+            const keys = new Set([...Object.keys(lMap), ...Object.keys(cMap)]);
+            keys.forEach((gameId) => {
+              const l = lMap[gameId] || {};
+              const c = cMap[gameId] || {};
+              const lAt = l.lastPlayed || '';
+              const cAt = c.lastPlayed || '';
+              merged[gameId] = {
+                stars: Math.max(Number(l.stars) || 0, Number(c.stars) || 0),
+                completedCount: Math.max(Number(l.completedCount) || 0, Number(c.completedCount) || 0),
+                highScore: Math.max(Number(l.highScore) || 0, Number(c.highScore) || 0),
+                lastPlayed: cAt > lAt ? cAt : (lAt || cAt || null)
+              };
+            });
+            return merged;
+          })(),
           aiQuests: (localH?.aiQuests && localH.aiQuests.length > 0)
             ? localH.aiQuests
             : (this.state.heroAiQuestsMap?.[cloudH.id]?.length > 0)
@@ -9390,32 +9901,101 @@ class Store {
         }
       };
     }
-    if (cloudData.heroHQ && typeof cloudData.heroHQ === 'object') {
-      const cloudOwners = (cloudData.heroHQ.furnitureOwners && typeof cloudData.heroHQ.furnitureOwners === 'object')
-        ? cloudData.heroHQ.furnitureOwners
-        : {};
-      const localOwners = (this.state.heroHQ?.furnitureOwners && typeof this.state.heroHQ.furnitureOwners === 'object')
-        ? this.state.heroHQ.furnitureOwners
-        : {};
-      this.state.heroHQ = {
-        ...(this.state.heroHQ || {}),
-        ...cloudData.heroHQ,
-        equippedFurniture: {
-          ...(this.state.heroHQ?.equippedFurniture || {}),
-          ...(cloudData.heroHQ.equippedFurniture || {})
-        },
-        unlockedFurnitureIds: Array.from(new Set([
-          ...(this.state.heroHQ?.unlockedFurnitureIds || []),
-          ...(cloudData.heroHQ.unlockedFurnitureIds || [])
-        ])),
-        furnitureOwners: {
-          ...cloudOwners,
-          ...localOwners
-        },
-        featuredTrophyIds: Array.from(new Set([
-          ...(this.state.heroHQ?.featuredTrophyIds || []),
-          ...(cloudData.heroHQ.featuredTrophyIds || [])
-        ]))
+    // Legacy top-level cloud journey fields (pre-per-hero schema): migrate ONLY to
+    // heroes[0] when the incoming cloud hero_0 did not already carry per-hero journey fields,
+    // so they never clobber per-hero records or leak across siblings.
+    const primaryHero = Array.isArray(this.state.heroes) ? this.state.heroes[0] : null;
+    const cloudHero0 = primaryHero ? incomingHeroes.find((h) => h && h.id === primaryHero.id) : null;
+    if (primaryHero) {
+      const legacyCloudMap = cloudData.stateSnapshot?.worldAdventureMap || cloudData.worldAdventureMap;
+      if (legacyCloudMap && typeof legacyCloudMap === 'object' && !cloudHero0?.worldMapProgress) {
+        const migrated = this._normalizeHeroWorldMapProgress(null, legacyCloudMap);
+        const cur = this._normalizeHeroWorldMapProgress(primaryHero.worldMapProgress);
+        const counts = { ...cur.landmarkInteractionCounts };
+        Object.entries(migrated.landmarkInteractionCounts || {}).forEach(([k, v]) => {
+          counts[k] = Math.max(Number(counts[k]) || 0, Number(v) || 0);
+        });
+        primaryHero.worldMapProgress = {
+          discoveredSecrets: Array.from(new Set([...cur.discoveredSecrets, ...migrated.discoveredSecrets])),
+          unlockedChestIds: Array.from(new Set([...cur.unlockedChestIds, ...migrated.unlockedChestIds])),
+          claimedLandmarkIds: Array.from(new Set([...cur.claimedLandmarkIds, ...migrated.claimedLandmarkIds])),
+          landmarkInteractionCounts: counts,
+          season: cur.season !== 'auto' ? cur.season : migrated.season,
+          islandTimeOverride: cur.islandTimeOverride ?? migrated.islandTimeOverride ?? null,
+          bedtimeLullabyActive: Boolean(cur.bedtimeLullabyActive || migrated.bedtimeLullabyActive),
+          toyBoxInteractions: {
+            applesHarvested: Math.max(cur.toyBoxInteractions.applesHarvested, migrated.toyBoxInteractions.applesHarvested),
+            waterfallSplashes: Math.max(cur.toyBoxInteractions.waterfallSplashes, migrated.toyBoxInteractions.waterfallSplashes),
+            chimesPlayed: Math.max(cur.toyBoxInteractions.chimesPlayed, migrated.toyBoxInteractions.chimesPlayed)
+          }
+        };
+      }
+      if (cloudData.heroHQ && typeof cloudData.heroHQ === 'object' && !cloudHero0?.heroHQ && !cloudHero0?.hq) {
+        const migratedHQ = this._normalizeHeroHQRecord(null, cloudData.heroHQ, primaryHero.featuredTrophyIds);
+        const curHQ = this._normalizeHeroHQRecord(primaryHero.heroHQ, null, primaryHero.featuredTrophyIds);
+        primaryHero.heroHQ = {
+          themeId: curHQ.themeId !== 'dino_treehouse' ? curHQ.themeId : migratedHQ.themeId,
+          isNightMode: curHQ.isNightMode || migratedHQ.isNightMode,
+          equippedFurniture: { ...migratedHQ.equippedFurniture, ...curHQ.equippedFurniture },
+          unlockedFurnitureIds: Array.from(new Set([...curHQ.unlockedFurnitureIds, ...migratedHQ.unlockedFurnitureIds])),
+          featuredTrophyIds: Array.from(new Set([...(curHQ.featuredTrophyIds || []), ...(migratedHQ.featuredTrophyIds || [])]))
+        };
+      }
+      if (Array.isArray(cloudData.activeExpeditions) && cloudData.activeExpeditions.length > 0 && !Array.isArray(cloudHero0?.activeExpeditions)) {
+        const existingIds = new Set((primaryHero.activeExpeditions || []).map((e) => e && e.id));
+        const claimedIds = new Set((primaryHero.expeditionHistory || []).map((e) => e && e.id));
+        cloudData.activeExpeditions.forEach((e) => {
+          if (e && e.id && !existingIds.has(e.id) && !claimedIds.has(e.id)) {
+            primaryHero.activeExpeditions.push(cloneJourneyValue(e));
+          }
+        });
+      }
+      if (Array.isArray(cloudData.expeditionHistory) && cloudData.expeditionHistory.length > 0 && !Array.isArray(cloudHero0?.expeditionHistory)) {
+        const byId = new Map();
+        [...(primaryHero.expeditionHistory || []), ...cloudData.expeditionHistory].forEach((entry, idx) => {
+          if (!entry || typeof entry !== 'object') return;
+          const k = entry.id || `legacy_exp_${idx}`;
+          if (!byId.has(k)) byId.set(k, cloneJourneyValue(entry));
+        });
+        primaryHero.expeditionHistory = Array.from(byId.values()).slice(0, EXPEDITION_HISTORY_CAP);
+      }
+      if (Array.isArray(cloudData.unlockedArtifacts) && cloudData.unlockedArtifacts.length > 0 && !Array.isArray(cloudHero0?.unlockedArtifacts)) {
+        const byId = new Map();
+        [...(primaryHero.unlockedArtifacts || []), ...cloudData.unlockedArtifacts].forEach((art, idx) => {
+          if (!art) return;
+          const k = typeof art === 'object' ? (art.id || `art_${idx}`) : String(art);
+          if (!byId.has(k)) byId.set(k, cloneJourneyValue(art));
+        });
+        primaryHero.unlockedArtifacts = Array.from(byId.values());
+      }
+      if (cloudData.gameMasteryMap && typeof cloudData.gameMasteryMap === 'object' && !cloudHero0?.gameMasteryMap) {
+        const curMap = primaryHero.gameMasteryMap || {};
+        Object.entries(cloudData.gameMasteryMap).forEach(([gameId, c]) => {
+          if (!c || typeof c !== 'object') return;
+          const l = curMap[gameId] || {};
+          curMap[gameId] = {
+            stars: Math.max(Number(l.stars) || 0, Number(c.stars) || 0),
+            completedCount: Math.max(Number(l.completedCount) || 0, Number(c.completedCount) || 0),
+            highScore: Math.max(Number(l.highScore) || 0, Number(c.highScore) || 0),
+            lastPlayed: (c.lastPlayed || '') > (l.lastPlayed || '') ? c.lastPlayed : (l.lastPlayed || c.lastPlayed || null)
+          };
+        });
+        primaryHero.gameMasteryMap = curMap;
+      }
+      if (this.state.selectedHero && this.state.selectedHero.id === primaryHero.id) {
+        this.state.selectedHero.worldMapProgress = cloneJourneyValue(primaryHero.worldMapProgress);
+        this.state.selectedHero.heroHQ = cloneJourneyValue(primaryHero.heroHQ);
+        this.state.selectedHero.activeExpeditions = cloneJourneyValue(primaryHero.activeExpeditions);
+        this.state.selectedHero.expeditionHistory = cloneJourneyValue(primaryHero.expeditionHistory);
+        this.state.selectedHero.unlockedArtifacts = cloneJourneyValue(primaryHero.unlockedArtifacts);
+        this.state.selectedHero.gameMasteryMap = cloneJourneyValue(primaryHero.gameMasteryMap);
+      }
+    }
+    if (cloudData.heroHQ?.furnitureOwners && typeof cloudData.heroHQ.furnitureOwners === 'object') {
+      if (!this.state.heroHQ) this.state.heroHQ = cloneJourneyValue(defaultState.heroHQ);
+      this.state.heroHQ.furnitureOwners = {
+        ...cloudData.heroHQ.furnitureOwners,
+        ...(this.state.heroHQ.furnitureOwners || {})
       };
     }
     if (cloudData.heroForge && typeof cloudData.heroForge === 'object') {
@@ -9431,18 +10011,6 @@ class Store {
           ...(cloudData.heroForge.craftedHistory || [])
         ]))
       };
-    }
-    if (cloudData.activeExpeditions && Array.isArray(cloudData.activeExpeditions)) {
-      this.state.activeExpeditions = cloudData.activeExpeditions;
-    }
-    if (cloudData.expeditionHistory && Array.isArray(cloudData.expeditionHistory)) {
-      this.state.expeditionHistory = cloudData.expeditionHistory;
-    }
-    if (cloudData.unlockedArtifacts && Array.isArray(cloudData.unlockedArtifacts)) {
-      this.state.unlockedArtifacts = Array.from(new Set([...(this.state.unlockedArtifacts || []), ...cloudData.unlockedArtifacts]));
-    }
-    if (cloudData.gameMasteryMap && typeof cloudData.gameMasteryMap === 'object') {
-      this.state.gameMasteryMap = { ...(this.state.gameMasteryMap || {}), ...cloudData.gameMasteryMap };
     }
 
     // 6. Autonomous Micro-Quests (AI Spark) & Badges/Trophies
@@ -9918,38 +10486,40 @@ class Store {
 
   // --- HERO HQ & SUPERHERO HIDEOUT STUDIO ACTIONS ---
   setHQTheme(themeId) {
-    if (!this.state.heroHQ) {
-      this.state.heroHQ = JSON.parse(JSON.stringify(defaultState.heroHQ));
-    }
+    const hero = this.getSelectedHero();
+    this._ensureHeroJourneyFields(hero);
     const theme = getHQTheme(themeId);
-    this.state.heroHQ.themeId = theme.id;
+    hero.heroHQ.themeId = theme.id;
+    this.syncActiveHeroMirrorsToState();
     Sound.sparkle();
     this.saveState();
     return theme;
   }
 
   toggleHQNightMode(forceState = null) {
-    if (!this.state.heroHQ) {
-      this.state.heroHQ = JSON.parse(JSON.stringify(defaultState.heroHQ));
-    }
-    this.state.heroHQ.isNightMode = forceState !== null ? Boolean(forceState) : !this.state.heroHQ.isNightMode;
+    const hero = this.getSelectedHero();
+    this._ensureHeroJourneyFields(hero);
+    hero.heroHQ.isNightMode = forceState !== null ? Boolean(forceState) : !hero.heroHQ.isNightMode;
+    this.syncActiveHeroMirrorsToState();
     Sound.lightSwitch();
     this.saveState();
-    return this.state.heroHQ.isNightMode;
+    return hero.heroHQ.isNightMode;
   }
 
   equipHQFurniture(slot, furnitureId) {
-    if (!this.state.heroHQ) {
-      this.state.heroHQ = JSON.parse(JSON.stringify(defaultState.heroHQ));
-    }
+    const hero = this.getSelectedHero();
+    this._ensureHeroJourneyFields(hero);
     const item = getFurnitureItem(furnitureId);
     if (!item) return false;
 
-    if (!this.state.heroHQ.unlockedFurnitureIds.includes(furnitureId)) {
+    const unlockedIds = hero.heroHQ.unlockedFurnitureIds || [];
+    const owned = unlockedIds.includes(furnitureId) || this.isHQFurnitureOwnedByHero(hero?.id, furnitureId);
+    if (!owned) {
       return false;
     }
 
-    this.state.heroHQ.equippedFurniture[slot] = furnitureId;
+    hero.heroHQ.equippedFurniture[slot] = furnitureId;
+    this.syncActiveHeroMirrorsToState();
     Sound.placeFurniture();
     this.saveState();
     return true;
@@ -9971,20 +10541,19 @@ class Store {
   }
 
   unlockHQFurniture(furnitureId, autoEquip = true) {
-    if (!this.state.heroHQ) {
-      this.state.heroHQ = JSON.parse(JSON.stringify(defaultState.heroHQ));
-    }
+    const hero = this.getSelectedHero();
+    this._ensureHeroJourneyFields(hero);
     const item = getFurnitureItem(furnitureId);
     if (!item) return { success: false, reason: 'Item not found' };
 
-    if (this.state.heroHQ.unlockedFurnitureIds.includes(furnitureId)) {
+    if (hero.heroHQ.unlockedFurnitureIds.includes(furnitureId)) {
       if (autoEquip && item.slot) {
         this.equipHQFurniture(item.slot, furnitureId);
       }
       return { success: true, reason: 'Already unlocked' };
     }
 
-    const currentCoins = this.state.selectedHero?.coins || 0;
+    const currentCoins = hero?.coins || 0;
     const cost = item.costCoins || 0;
 
     if (cost > 0 && currentCoins < cost) {
@@ -9993,14 +10562,15 @@ class Store {
     }
 
     if (cost > 0) {
-      this.state.selectedHero.coins = Math.max(0, currentCoins - cost);
+      hero.coins = Math.max(0, currentCoins - cost);
     }
 
-    this.state.heroHQ.unlockedFurnitureIds.push(furnitureId);
-    this._recordFurnitureOwner(furnitureId, this.state.selectedHero?.id);
+    hero.heroHQ.unlockedFurnitureIds.push(furnitureId);
+    this._recordFurnitureOwner(furnitureId, hero?.id);
     if (autoEquip && item.slot) {
-      this.state.heroHQ.equippedFurniture[item.slot] = furnitureId;
+      hero.heroHQ.equippedFurniture[item.slot] = furnitureId;
     }
+    this.syncActiveHeroMirrorsToState();
 
     Sound.fanfare();
     Sound.placeFurniture();
@@ -10026,13 +10596,11 @@ class Store {
   }
 
   setFeaturedTrophy(slotIndex, trophyId) {
-    if (!this.state.heroHQ) {
-      this.state.heroHQ = JSON.parse(JSON.stringify(defaultState.heroHQ));
-    }
     const hero = this.getSelectedHero();
+    this._ensureHeroJourneyFields(hero);
     const baseList = Array.isArray(hero?.featuredTrophyIds)
       ? hero.featuredTrophyIds
-      : (Array.isArray(this.state.heroHQ.featuredTrophyIds) ? this.state.heroHQ.featuredTrophyIds : ['rookie_hero_crest']);
+      : (Array.isArray(hero?.heroHQ?.featuredTrophyIds) ? hero.heroHQ.featuredTrophyIds : ['rookie_hero_crest']);
     const list = [...baseList];
     while (list.length < 4) {
       list.push(null);
@@ -10042,12 +10610,16 @@ class Store {
     }
     if (hero) {
       hero.featuredTrophyIds = [...list];
+      hero.heroHQ.featuredTrophyIds = [...list];
       const match = (this.state.heroes || []).find((h) => h && h.id === hero.id);
       if (match && match !== hero) {
         match.featuredTrophyIds = [...list];
+        if (match.heroHQ && typeof match.heroHQ === 'object') {
+          match.heroHQ.featuredTrophyIds = [...list];
+        }
       }
     }
-    this.state.heroHQ.featuredTrophyIds = [...list];
+    this.syncActiveHeroMirrorsToState();
     Sound.sparkle();
     this.saveState();
     return true;
@@ -10066,16 +10638,16 @@ class Store {
   }
 
   getHQStats() {
-    const heroHQ = this.state.heroHQ || defaultState.heroHQ;
-    const theme = getHQTheme(heroHQ.themeId);
+    const heroHQ = this.getHeroHQ();
+    const theme = getHQTheme(heroHQ.themeId || heroHQ.activeTheme);
     const trophies = getTrophiesForDisplay(this.state);
     const unlockedCount = (heroHQ.unlockedFurnitureIds || []).length;
     const totalFurnitureCount = FURNITURE_ITEMS.length;
     return {
       theme,
-      themeId: heroHQ.themeId,
+      themeId: heroHQ.themeId || heroHQ.activeTheme,
       isNightMode: Boolean(heroHQ.isNightMode),
-      equippedFurniture: heroHQ.equippedFurniture || {},
+      equippedFurniture: heroHQ.equippedFurniture || heroHQ.placedFurniture || {},
       unlockedCount,
       totalFurnitureCount,
       trophiesCount: trophies.length,
@@ -10084,18 +10656,18 @@ class Store {
   }
 
   checkHQMilestoneUnlocks() {
-    if (!this.state.heroHQ) {
-      this.state.heroHQ = JSON.parse(JSON.stringify(defaultState.heroHQ));
-    }
-    const unlocked = new Set(this.state.heroHQ.unlockedFurnitureIds || []);
+    const hero = this.getSelectedHero();
+    this._ensureHeroJourneyFields(hero);
+    const unlocked = new Set(hero.heroHQ.unlockedFurnitureIds || []);
     const newlyUnlocked = [];
 
-    const brushStreak = this.state.brushStreak || this.state.selectedHero?.streak || 0;
+    const brushStreak = this.state.brushStreak || hero?.streak || 0;
     const choreCount = (this.state.choresCompletedCount || 0) + (this.state.taskCompletionLogs?.length || 0);
-    const danceCount = this.state.movementSessionHistory?.length || 0;
-    const expCount = this.state.expeditionHistory?.length || 0;
+    const danceCount = this.getMovementStats(hero?.id).totalSessions || 0;
+    const expCount = hero.expeditionHistory?.length || 0;
     const bossDefeatCount = (this.state.dentalBattleHistory?.length || 0) + (this.state.hygieneBattle?.bossesDefeated?.length || 0);
     const learningStars = this.state.learningGames?.totalStars || 0;
+    const masteryMap = hero.gameMasteryMap || {};
 
     FURNITURE_ITEMS.forEach(item => {
       if (unlocked.has(item.id)) return;
@@ -10137,7 +10709,7 @@ class Store {
           qualifies = expCount >= 2;
           break;
         case 'pet_level_5':
-          qualifies = (this.state.selectedHero?.level || 1) >= 5;
+          qualifies = (hero?.level || 1) >= 5;
           break;
         case 'learning_streak_3':
           qualifies = learningStars >= 3;
@@ -10146,10 +10718,10 @@ class Store {
           qualifies = learningStars >= 5;
           break;
         case 'learning_math_1':
-          qualifies = Boolean(this.state.learningGames?.mathPassed || this.state.gameMasteryMap?.math);
+          qualifies = Boolean(this.state.learningGames?.mathPassed || masteryMap?.math);
           break;
         case 'learning_science_1':
-          qualifies = Boolean(this.state.learningGames?.sciencePassed || this.state.gameMasteryMap?.science);
+          qualifies = Boolean(this.state.learningGames?.sciencePassed || masteryMap?.science);
           break;
         case 'boss_defeat_1':
           qualifies = bossDefeatCount >= 1;
@@ -10165,14 +10737,15 @@ class Store {
       }
 
       if (qualifies) {
-        this.state.heroHQ.unlockedFurnitureIds.push(item.id);
-        this._recordFurnitureOwner(item.id, this.state.selectedHero?.id);
+        hero.heroHQ.unlockedFurnitureIds.push(item.id);
+        this._recordFurnitureOwner(item.id, hero?.id);
         unlocked.add(item.id);
         newlyUnlocked.push(item);
       }
     });
 
     if (newlyUnlocked.length > 0) {
+      this.syncActiveHeroMirrorsToState();
       this.saveState(true);
     }
     return newlyUnlocked;
@@ -11153,6 +11726,36 @@ class Store {
   // 3D WORLD ADVENTURE MAP & WAYPOINT QUESTS
   // =========================================================================
 
+  getHeroWorldMapProgress(heroId = null) {
+    const targetId = heroId || this.state.selectedHero?.id || this.getSelectedKidId();
+    const hero = (this.state.selectedHero?.id === targetId ? this.state.selectedHero : null) ||
+      (this.state.heroes || []).find((h) => h && h.id === targetId) ||
+      this.getSelectedHero();
+    if (!hero) return createDefaultHeroWorldMapProgress();
+    if (!hero.worldMapProgress || typeof hero.worldMapProgress !== 'object') {
+      hero.worldMapProgress = this._normalizeHeroWorldMapProgress(hero.worldMapProgress);
+    }
+    return hero.worldMapProgress;
+  }
+
+  isParentChestUnlocked(chestId, heroId = null) {
+    if (!chestId) return false;
+    const progress = this.getHeroWorldMapProgress(heroId);
+    return (progress.unlockedChestIds || []).includes(chestId);
+  }
+
+  isCustomLandmarkClaimed(landmarkId, heroId = null) {
+    if (!landmarkId) return false;
+    const progress = this.getHeroWorldMapProgress(heroId);
+    return (progress.claimedLandmarkIds || []).includes(landmarkId);
+  }
+
+  getCustomLandmarkInteractionCount(landmarkId, heroId = null) {
+    if (!landmarkId) return 0;
+    const progress = this.getHeroWorldMapProgress(heroId);
+    return Number(progress.landmarkInteractionCounts?.[landmarkId]) || 0;
+  }
+
   getWorldAdventureMapState() {
     if (!this.state.worldAdventureMap) {
       this.state.worldAdventureMap = {
@@ -11167,7 +11770,6 @@ class Store {
             rewardCoins: 100,
             rewardSparks: 50,
             requiredStreak: 3,
-            unlocked: false,
             biomeId: 'whispering_meadows',
             coordinates: { x: -8, y: 1.8, z: -14 },
             createdAt: Date.now()
@@ -11204,9 +11806,10 @@ class Store {
   }
 
   discoverWorldSecret(shrineId) {
-    const mapState = this.getWorldAdventureMapState();
-    if (!mapState.discoveredSecrets) mapState.discoveredSecrets = [];
-    if (mapState.discoveredSecrets.includes(shrineId)) {
+    const hero = this.getSelectedHero();
+    this._ensureHeroJourneyFields(hero);
+    const progress = hero.worldMapProgress;
+    if (progress.discoveredSecrets.includes(shrineId)) {
       return { alreadyDiscovered: true };
     }
     const shrine = SECRET_SHRINES.find(s => s.id === shrineId);
@@ -11215,11 +11818,11 @@ class Store {
       return { success: false, outOfSeason: true };
     }
 
-    mapState.discoveredSecrets.push(shrineId);
+    progress.discoveredSecrets.push(shrineId);
+    this.syncActiveHeroMirrorsToState();
 
     // Award Rewards (coins/stars/sparks auto-issue immediately; Gold Points
     // are queued below for Parent Approval instead of self-granting)
-    const hero = this.state.selectedHero;
     const pendingPoints = Math.round(shrine.rewardCoins / 2);
     hero.coins = (hero.coins || 0) + shrine.rewardCoins;
     hero.stars = (hero.stars || 0) + 1;
@@ -11298,7 +11901,6 @@ class Store {
       rewardCoins: Number(chestData.rewardCoins) || 100,
       rewardSparks: Number(chestData.rewardSparks) || 50,
       requiredStreak: Number(chestData.requiredStreak) || 3,
-      unlocked: false,
       biomeId: chestData.biomeId || 'whispering_meadows',
       coordinates: chestData.coordinates || { x: 0, y: 2, z: 0 },
       createdAt: Date.now()
@@ -11312,9 +11914,14 @@ class Store {
   unlockParentWorldChest(chestId) {
     const mapState = this.getWorldAdventureMapState();
     const chest = (mapState.parentHiddenChests || []).find(c => c.id === chestId);
-    if (!chest || chest.unlocked) return { success: false, reason: 'Already unlocked or not found' };
+    const hero = this.getSelectedHero();
+    this._ensureHeroJourneyFields(hero);
+    const progress = hero.worldMapProgress;
 
-    const hero = this.state.selectedHero;
+    if (!chest || progress.unlockedChestIds.includes(chestId)) {
+      return { success: false, reason: 'Already unlocked or not found' };
+    }
+
     const currentStreak = hero.streak || 1;
 
     if (currentStreak < chest.requiredStreak) {
@@ -11325,7 +11932,8 @@ class Store {
       };
     }
 
-    chest.unlocked = true;
+    progress.unlockedChestIds.push(chestId);
+    this.syncActiveHeroMirrorsToState();
     // Coins/sparks auto-issue immediately; Gold Points are queued below for
     // Parent Approval instead of self-granting.
     const pendingPoints = Math.round(chest.rewardCoins / 2);
@@ -11386,12 +11994,12 @@ class Store {
     safeConfetti({ particleCount: 75, spread: 80, origin: { y: 0.5 } });
 
     this.saveState(true);
-    return { success: true, chest };
+    return { success: true, chest: { ...chest, unlocked: true, unlockedAt: Date.now() } };
   }
 
   getEffectiveSeason() {
-    const mapState = this.getWorldAdventureMapState();
-    const season = mapState.season || mapState.islandSeason || 'auto';
+    const progress = this.getHeroWorldMapProgress();
+    const season = progress?.season || this.getWorldAdventureMapState().season || 'auto';
     if (season !== 'auto') return season;
     const month = new Date().getMonth();
     if (month >= 2 && month <= 4) return 'spring';
@@ -11401,9 +12009,10 @@ class Store {
   }
 
   setIslandSeason(season = 'auto') {
-    const mapState = this.getWorldAdventureMapState();
-    mapState.season = season;
-    mapState.islandSeason = season;
+    const hero = this.getSelectedHero();
+    this._ensureHeroJourneyFields(hero);
+    hero.worldMapProgress.season = season;
+    this.syncActiveHeroMirrorsToState();
     if (typeof Sound?.chirp === 'function') Sound.chirp();
     else if (typeof Sound?.tap === 'function') Sound.tap();
     this.saveState(true);
@@ -11426,9 +12035,6 @@ class Store {
       rewardCoins: Number(landmarkData.rewardCoins) || 40,
       rewardSparks: Number(landmarkData.rewardSparks) || 15,
       voiceLine: landmarkData.voiceLine || 'Welcome to our secret hero landmark!',
-      interactedCount: 0,
-      claimed: false,
-      lastInteractedAt: null,
       createdAt: Date.now()
     };
 
@@ -11454,11 +12060,15 @@ class Store {
     const landmark = (mapState.customLandmarks || []).find(l => l.id === landmarkId);
     if (!landmark) return { success: false, reason: 'Landmark not found' };
 
-    const wasClaimed = Boolean(landmark.claimed);
-    landmark.interactedCount = (landmark.interactedCount || 0) + 1;
-    landmark.lastInteractedAt = Date.now();
+    const hero = this.getSelectedHero();
+    this._ensureHeroJourneyFields(hero);
+    const progress = hero.worldMapProgress;
+
+    const wasClaimed = progress.claimedLandmarkIds.includes(landmarkId);
+    progress.landmarkInteractionCounts[landmarkId] = (Number(progress.landmarkInteractionCounts[landmarkId]) || 0) + 1;
 
     if (wasClaimed) {
+      this.syncActiveHeroMirrorsToState();
       if (typeof Sound?.tap === 'function') Sound.tap();
       return {
         success: true,
@@ -11470,8 +12080,8 @@ class Store {
       };
     }
 
-    landmark.claimed = true;
-    const hero = this.state.selectedHero;
+    progress.claimedLandmarkIds.push(landmarkId);
+    this.syncActiveHeroMirrorsToState();
     const coinsAwarded = landmark.rewardCoins || 25;
     const sparksAwarded = landmark.rewardSparks || 10;
     // Coins/sparks auto-issue immediately; Gold Points are queued below for
@@ -11547,15 +12157,20 @@ class Store {
   }
 
   setIslandTimeOverride(override) {
-    const mapState = this.getWorldAdventureMapState();
-    mapState.islandTimeOverride = override; // null, 'morning', 'day', 'sunset', 'bedtime'
-    this.notify();
+    const hero = this.getSelectedHero();
+    this._ensureHeroJourneyFields(hero);
+    hero.worldMapProgress.islandTimeOverride = override; // null, 'morning', 'day', 'sunset', 'bedtime'
+    this.syncActiveHeroMirrorsToState();
+    this.saveState();
   }
 
   toggleBedtimeLullaby(active = null) {
-    const mapState = this.getWorldAdventureMapState();
-    mapState.bedtimeLullabyActive = active !== null ? Boolean(active) : !mapState.bedtimeLullabyActive;
-    if (mapState.bedtimeLullabyActive) {
+    const hero = this.getSelectedHero();
+    this._ensureHeroJourneyFields(hero);
+    hero.worldMapProgress.bedtimeLullabyActive = active !== null ? Boolean(active) : !hero.worldMapProgress.bedtimeLullabyActive;
+    const isActive = hero.worldMapProgress.bedtimeLullabyActive;
+    this.syncActiveHeroMirrorsToState();
+    if (isActive) {
       if (typeof Sound?.startLullaby === 'function') {
         Sound.startLullaby();
       } else if (typeof Sound?.chirp === 'function') {
@@ -11566,24 +12181,23 @@ class Store {
         Sound.stopLullaby();
       }
     }
-    this.notify();
-    return mapState.bedtimeLullabyActive;
+    this.saveState();
+    return isActive;
   }
 
   recordToyBoxInteraction(type) {
-    const mapState = this.getWorldAdventureMapState();
-    if (!mapState.toyBoxInteractions) {
-      mapState.toyBoxInteractions = { applesHarvested: 0, waterfallSplashes: 0, chimesPlayed: 0 };
-    }
+    const hero = this.getSelectedHero();
+    this._ensureHeroJourneyFields(hero);
+    const toyBox = hero.worldMapProgress.toyBoxInteractions;
     if (type === 'apple') {
-      mapState.toyBoxInteractions.applesHarvested = (mapState.toyBoxInteractions.applesHarvested || 0) + 1;
-      const hero = this.state.selectedHero;
+      toyBox.applesHarvested = (toyBox.applesHarvested || 0) + 1;
       hero.coins = (hero.coins || 0) + 2;
     } else if (type === 'splash') {
-      mapState.toyBoxInteractions.waterfallSplashes = (mapState.toyBoxInteractions.waterfallSplashes || 0) + 1;
+      toyBox.waterfallSplashes = (toyBox.waterfallSplashes || 0) + 1;
     } else if (type === 'chime') {
-      mapState.toyBoxInteractions.chimesPlayed = (mapState.toyBoxInteractions.chimesPlayed || 0) + 1;
+      toyBox.chimesPlayed = (toyBox.chimesPlayed || 0) + 1;
     }
+    this.syncActiveHeroMirrorsToState();
     this.saveState(true);
   }
 
@@ -12439,12 +13053,51 @@ class Store {
   }
 
   getHeroHQ(heroId = null) {
-    if (isLegacyLedger()) {
-      return this.state.heroHQ || { activeTheme: 'hero_loft', placedFurniture: {}, unlockedFurnitureIds: [] };
-    }
     const hid = heroId || this.state.selectedHero?.id || this.state.heroes?.[0]?.id;
+    const isActiveHero = !heroId || heroId === this.state.selectedHero?.id;
+    const hero = (this.state.selectedHero?.id === hid ? this.state.selectedHero : null) ||
+      (this.state.heroes || []).find((h) => h && h.id === hid) ||
+      this.state.selectedHero ||
+      this.state.heroes?.[0] ||
+      null;
+    if (hero && (!hero.heroHQ || typeof hero.heroHQ !== 'object')) {
+      hero.heroHQ = this._normalizeHeroHQRecord(hero.heroHQ, null, hero.featuredTrophyIds);
+    }
+    const base = hero?.heroHQ ? cloneJourneyValue(hero.heroHQ) : createDefaultHeroHQRecord();
+    if (isLegacyLedger()) {
+      return {
+        ...base,
+        redecorateDrawerOpen: isActiveHero ? Boolean(this.state.heroHQ?.redecorateDrawerOpen) : false,
+        redecorateActiveCategory: isActiveHero ? (this.state.heroHQ?.redecorateActiveCategory || 'themes') : 'themes'
+      };
+    }
     const profile = walletService.getHeroProfile(hid);
-    return profile?.hq || { activeTheme: 'hero_loft', placedFurniture: {} };
+    const hq = profile?.hq;
+    if (!hq || typeof hq !== 'object') {
+      return {
+        ...base,
+        activeTheme: base.themeId,
+        placedFurniture: { ...base.equippedFurniture },
+        redecorateDrawerOpen: isActiveHero ? Boolean(this.state.heroHQ?.redecorateDrawerOpen) : false,
+        redecorateActiveCategory: isActiveHero ? (this.state.heroHQ?.redecorateActiveCategory || 'themes') : 'themes'
+      };
+    }
+    const themeId = hq.activeTheme || hq.themeId || base.themeId;
+    const equippedFurniture = {
+      ...base.equippedFurniture,
+      ...(hq.placedFurniture || hq.equippedFurniture || {})
+    };
+    return {
+      ...base,
+      themeId,
+      activeTheme: themeId,
+      isNightMode: hq.isNightMode !== undefined ? Boolean(hq.isNightMode) : Boolean(base.isNightMode),
+      equippedFurniture,
+      placedFurniture: equippedFurniture,
+      featuredTrophyIds: Array.isArray(hq.featuredTrophyIds) ? [...hq.featuredTrophyIds] : base.featuredTrophyIds,
+      redecorateDrawerOpen: isActiveHero ? Boolean(this.state.heroHQ?.redecorateDrawerOpen) : false,
+      redecorateActiveCategory: isActiveHero ? (this.state.heroHQ?.redecorateActiveCategory || 'themes') : 'themes'
+    };
   }
 
   isHQFurnitureOwnedByHero(heroId, itemId) {
@@ -12453,11 +13106,17 @@ class Store {
     if (item && (item.isStarter || (Number(item.cost) || 0) === 0)) {
       return true;
     }
+    const hid = heroId || this.state.selectedHero?.id || this.state.heroes?.[0]?.id;
     if (isLegacyLedger()) {
+      const hero = (this.state.selectedHero?.id === hid ? this.state.selectedHero : null) ||
+        (this.state.heroes || []).find((h) => h && h.id === hid);
+      if (hero) {
+        this._ensureHeroJourneyFields(hero);
+        return (hero.heroHQ?.unlockedFurnitureIds || []).includes(itemId);
+      }
       const unlocked = this.state.heroHQ?.unlockedFurnitureIds || [];
       return unlocked.includes(itemId);
     }
-    const hid = heroId || this.state.selectedHero?.id || this.state.heroes?.[0]?.id;
     return walletService.heroOwnsItem(hid, 'hq_furniture', itemId);
   }
 

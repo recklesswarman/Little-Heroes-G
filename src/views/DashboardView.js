@@ -24,6 +24,8 @@ export function renderDashboardView() {
   const taskForest = (state.taskForest || []).filter((t) => isChoreForHeroToday(t, hero?.id, todayKey, choreOpts));
   const aiQuests = store.getAiQuests(hero?.id);
   const activePet = store.getActivePet();
+  const activeExpeditions = Array.isArray(hero?.activeExpeditions) ? hero.activeExpeditions : (state.activeExpeditions || []);
+  const activeHeroHQ = store.getHeroHQ ? store.getHeroHQ(hero?.id) : (hero?.heroHQ || state.heroHQ || {});
   const pendingCount = state.pendingApprovals.filter(r => r.kidId === hero.id).length;
   const isEasyMode = store.isEasyMode();
 
@@ -141,7 +143,7 @@ export function renderDashboardView() {
       </section>
 
       <!-- Active Expeditions Mini-Tracker -->
-      ${state.activeExpeditions && state.activeExpeditions.length > 0 ? `
+      ${activeExpeditions.length > 0 ? `
         <div class="bg-linear-to-r from-emerald-950/70 via-surface-container to-teal-950/70 border-2 border-emerald-500/50 rounded-2xl p-3 flex items-center justify-between gap-3 shadow-md w-full max-w-full min-w-0">
           <div class="flex items-center gap-2.5 min-w-0 flex-1">
             <span class="text-2xl animate-bounce shrink-0">🎒🧭</span>
@@ -149,11 +151,11 @@ export function renderDashboardView() {
               <div class="flex items-center gap-1.5 flex-wrap">
                 <span class="font-headline text-xs font-black text-emerald-300 truncate">Companion Pet Exploring</span>
                 <span class="bg-emerald-500/20 text-emerald-300 text-[9px] font-black px-2 py-0.5 rounded-full border border-emerald-500/40 whitespace-nowrap">
-                  ${state.activeExpeditions.length} Out
+                  ${activeExpeditions.length} Out
                 </span>
               </div>
               <div class="text-[11px] text-on-surface-variant font-bold mt-0.5 truncate">
-                ${state.activeExpeditions.map(e => `${e.petName} (${e.biomeName})`).join(' • ')}
+                ${activeExpeditions.map(e => `${e.petName} (${e.biomeName})`).join(' • ')}
               </div>
             </div>
           </div>
@@ -176,7 +178,7 @@ export function renderDashboardView() {
                 Secret Hideout Studio
               </span>
               <span class="text-[10px] bg-amber-400/20 text-amber-300 font-black px-2 py-0.5 rounded-full border border-amber-400/30">
-                ${state.heroHQ?.isNightMode ? '🌙 Starlight Night' : '☀️ Daytime Glow'}
+                ${activeHeroHQ?.isNightMode ? '🌙 Starlight Night' : '☀️ Daytime Glow'}
               </span>
             </div>
             <h2 class="font-headline text-base sm:text-lg md:text-xl font-black text-white mt-0.5 truncate">
