@@ -39,6 +39,9 @@ import { generateId } from '../utils/idGenerator.js';
 import { secureRandomHex, secureRandomInteger } from '../utils/secureRandom.js';
 import { firebaseAI } from '../services/firebaseAILogicService.js';
 import { WORLD_BIOMES, PATH_OF_VALOR_WAYPOINTS, SECRET_SHRINES, TOY_BOX_ENTITIES } from '../data/worldMapData.js';
+import { buildDynamicWaypoints } from '../utils/dynamicWaypoints.js';
+import { dayKey } from '../../shared/familyInsights.js';
+import { BUNDLED_SCHOOL_CALENDAR } from '../../shared/schoolCalendar.js';
 import { BEDTIME_MORALS, CONSTELLATION_STICKERS } from '../data/bedtimeStoryData.js';
 import { DIGITAL_REWARDS_CATALOG } from '../data/digitalRewardsCatalog.js';
 import { isStandInModel } from '../utils/itemModel.js';
@@ -2756,25 +2759,97 @@ class Store {
     this.saveState(true);
   }
 
-  getWaypointRewards(waypointId) {
-    const waypoint = PATH_OF_VALOR_WAYPOINTS.find(w => w.id === waypointId);
+  setActiveSchoolCalendar(schoolCalendar) {
+    if (schoolCalendar && typeof schoolCalendar === 'object') {
+      this._activeSchoolCalendar = schoolCalendar;
+    }
+  }
+
+  getActiveSchoolCalendar() {
+    return this._activeSchoolCalendar || BUNDLED_SCHOOL_CALENDAR;
+  }
+
+  getDynamicWaypoints(heroOrId = null, opts = {}) {
+    let hero = null;
+    if (heroOrId && typeof heroOrId === 'object') {
+      hero = heroOrId;
+    } else if (typeof heroOrId === 'string') {
+      hero = (this.state.heroes || []).find((h) => h && h.id === heroOrId) || null;
+    }
+    if (!hero) {
+      hero = this.state.selectedHero || (this.state.heroes || [])[0] || null;
+    }
+
+    const now = opts.now ?? Date.now();
+    const todayKey = opts.todayKey || this.householdDayKey(now) || dayKey(now);
+    const schoolCalendar = opts.schoolCalendar || this.getActiveSchoolCalendar();
+    const customLandmarks = this.state.worldAdventureMap?.customLandmarks || [];
+
+    return buildDynamicWaypoints({
+      habitIslands: this.state.habitIslands || [],
+      taskForest: this.state.taskForest || [],
+      hero,
+      todayKey,
+      schoolCalendar,
+      getTaskAliasGroup: (id) => this.getTaskAliasGroup(id),
+      customLandmarks
+    });
+  }
+
+  resolveDynamicWaypoint(waypointIdOrChoreId, heroOrId = null, opts = {}) {
+    if (!waypointIdOrChoreId) return null;
+    const waypoints = this.getDynamicWaypoints(heroOrId, opts);
+    const exact = waypoints.find(
+      (w) => w.id === waypointIdOrChoreId || w.choreId === waypointIdOrChoreId || w.choreKey === waypointIdOrChoreId
+    );
+    if (exact) return exact;
+    const aliases = this.getTaskAliasGroup(waypointIdOrChoreId);
+    return waypoints.find(
+      (w) => aliases.includes(w.id) || aliases.includes(w.choreId) || aliases.includes(w.choreKey)
+    ) || null;
+  }
+
+  getWaypointRewards(waypointId, heroOrId = null, opts = {}) {
+    const dynamicWp = this.resolveDynamicWaypoint(waypointId, heroOrId, opts);
+    const staticWp = dynamicWp?.staticTemplateId
+      ? PATH_OF_VALOR_WAYPOINTS.find((w) => w.id === dynamicWp.staticTemplateId)
+      : PATH_OF_VALOR_WAYPOINTS.find((w) => w.id === waypointId);
+    const waypoint = dynamicWp || staticWp;
     if (!waypoint) return null;
-    const taskConfig = this.getTaskConfig(waypoint.choreKey);
-    const defaultRoutine = ROUTINES.find(r => r.id === waypoint.choreKey || (this.getTaskAliasGroup(waypoint.choreKey).includes(r.id)));
-    const isCoinsCustom = taskConfig?.coins !== undefined && (!defaultRoutine || taskConfig.coins !== defaultRoutine.coins);
-    const isPointsCustom = taskConfig?.points !== undefined && (!defaultRoutine || taskConfig.points !== defaultRoutine.points);
-    const isXpCustom = taskConfig?.xp !== undefined && (!defaultRoutine || taskConfig.xp !== defaultRoutine.xp);
-    const isSparksCustom = taskConfig?.sparks !== undefined && (!defaultRoutine || taskConfig.sparks !== defaultRoutine.sparks);
 
-    const defaultCoins = waypointId === 'wp_bedtime' ? 30 : waypoint.rewardCoins;
-    const defaultSparks = waypointId === 'wp_bedtime' ? 15 : waypoint.rewardSparks;
-    const defaultXp = waypointId === 'wp_bedtime' ? 20 : waypoint.rewardXp;
-    const defaultPoints = waypointId === 'wp_bedtime' ? 15 : Math.round(waypoint.rewardCoins / 2);
+    const lookupKey = dynamicWp?.choreId || waypoint.choreKey || waypoint.id;
+    const taskConfig = this.getTaskConfig(lookupKey);
 
-    const coins = isCoinsCustom ? Number(taskConfig.coins) : defaultCoins;
-    const points = isPointsCustom ? Number(taskConfig.points) : (isCoinsCustom ? Math.round(coins / 2) : defaultPoints);
-    const xp = isXpCustom ? Number(taskConfig.xp) : defaultXp;
-    const sparks = isSparksCustom ? Number(taskConfig.sparks) : defaultSparks;
+    if (staticWp) {
+      const aliases = this.getTaskAliasGroup(lookupKey);
+      const defaultRoutine =
+        ROUTINES.find((r) => r.id === lookupKey || aliases.includes(r.id)) ||
+        HABIT_ISLANDS.find((h) => h.id === lookupKey || aliases.includes(h.id));
+      const isCoinsCustom = taskConfig?.coins !== undefined && (!defaultRoutine || taskConfig.coins !== defaultRoutine.coins);
+      const isPointsCustom = taskConfig?.points !== undefined && (!defaultRoutine || taskConfig.points !== defaultRoutine.points);
+      const isXpCustom = taskConfig?.xp !== undefined && (!defaultRoutine || taskConfig.xp !== defaultRoutine.xp);
+      const isSparksCustom = taskConfig?.sparks !== undefined && (!defaultRoutine || taskConfig.sparks !== defaultRoutine.sparks);
+
+      const defaultCoins = staticWp.id === 'wp_bedtime' ? 30 : staticWp.rewardCoins;
+      const defaultSparks = staticWp.id === 'wp_bedtime' ? 15 : staticWp.rewardSparks;
+      const defaultXp = staticWp.id === 'wp_bedtime' ? 20 : staticWp.rewardXp;
+      const defaultPoints = staticWp.id === 'wp_bedtime' ? 15 : Math.round(staticWp.rewardCoins / 2);
+
+      const coins = isCoinsCustom ? Number(taskConfig.coins) : defaultCoins;
+      const points = isPointsCustom ? Number(taskConfig.points) : (isCoinsCustom ? Math.round(coins / 2) : defaultPoints);
+      const xp = isXpCustom ? Number(taskConfig.xp) : defaultXp;
+      const sparks = isSparksCustom ? Number(taskConfig.sparks) : defaultSparks;
+      return { coins, points, xp, sparks };
+    }
+
+    const coins = taskConfig?.coins !== undefined ? Number(taskConfig.coins) : Number(waypoint.rewardCoins || 15);
+    const points = taskConfig?.points !== undefined
+      ? Number(taskConfig.points)
+      : (waypoint.rewardPoints !== undefined ? Number(waypoint.rewardPoints) : Math.round(coins / 2));
+    const xp = taskConfig?.xp !== undefined ? Number(taskConfig.xp) : Number(waypoint.rewardXp || 20);
+    const sparks = taskConfig?.sparks !== undefined
+      ? Number(taskConfig.sparks)
+      : Number(waypoint.rewardSparks || Math.max(5, Math.round(coins / 2)));
     return { coins, points, xp, sparks };
   }
 
@@ -3481,9 +3556,10 @@ class Store {
     // Morning vs Evening detection (consumes activeWaypointChoreKey)
     const waypointChoreKey = this.state.activeWaypointChoreKey;
     this.state.activeWaypointChoreKey = null;
-    const isEveningBattle = waypointChoreKey === 'brush_teeth_pm'
+    const waypointAliases = waypointChoreKey ? this.getTaskAliasGroup(waypointChoreKey) : [];
+    const isEveningBattle = waypointAliases.includes('brush_teeth_pm')
       ? true
-      : waypointChoreKey === 'brush_teeth_am'
+      : waypointAliases.includes('brush_teeth_am')
         ? false
         : (this.isNighttimeToothbrushBattle() || bossId === 'sugar_boss' || this.state.previousView === 'bedtime_story');
     const isMorning = !isEveningBattle;
@@ -11587,24 +11663,25 @@ class Store {
     this.saveState(true);
   }
 
-  completeWaypointChore(waypointId) {
-    const waypoint = PATH_OF_VALOR_WAYPOINTS.find(w => w.id === waypointId);
-    if (!waypoint) return { success: false };
-
+  completeWaypointChore(waypointId, opts = {}) {
     const hero = this.state.selectedHero;
     const heroId = hero?.id || this.getSelectedKidId() || 'hero_1';
+    const waypoint = this.resolveDynamicWaypoint(waypointId, hero, opts);
+    if (!waypoint) return { success: false, ineligible: true };
+
+    const realTaskId = waypoint.choreId || waypoint.choreKey;
 
     // Prevent duplicate submission while already pending approval OR already done today
-    if (this.isTaskPendingApproval(waypoint.choreKey, heroId)) {
+    if (this.isTaskPendingApproval(realTaskId, heroId)) {
       return { success: false, alreadyPending: true, waypoint };
     }
-    if (this.isChoreClosedForNow(waypoint.choreKey, heroId)) {
+    if (this.isChoreClosedForNow(realTaskId, heroId)) {
       return { success: false, alreadyCompleted: true, waypoint };
     }
 
-    const rewards = this.getWaypointRewards(waypointId) || {
+    const rewards = this.getWaypointRewards(waypoint.id, hero, opts) || {
       coins: waypoint.rewardCoins,
-      points: Math.round(waypoint.rewardCoins / 2),
+      points: waypoint.rewardPoints ?? Math.round(waypoint.rewardCoins / 2),
       xp: waypoint.rewardXp,
       sparks: waypoint.rewardSparks
     };
@@ -11621,7 +11698,7 @@ class Store {
     this.addPetSparks(pId, sparksToAward, heroId);
 
     // 1:1 Parity: Also set matching aliases in habitIslands and taskForest as completed
-    const aliases = this.getTaskAliasGroup(waypoint.choreKey);
+    const aliases = this.getTaskAliasGroup(realTaskId);
     (this.state.habitIslands || []).forEach(h => {
       if (aliases.includes(h.id)) {
         h.completed = true;
@@ -11642,7 +11719,7 @@ class Store {
     if (!this.state.taskCompletionLogs) this.state.taskCompletionLogs = [];
     this.state.taskCompletionLogs.unshift({
       id: logId,
-      taskId: waypoint.choreKey,
+      taskId: realTaskId,
       taskTitle: waypoint.title,
       zone: "Today's Path",
       heroId,
@@ -11669,7 +11746,7 @@ class Store {
       kidId: heroId,
       kidName: hero.name,
       type: 'task_point_approval',
-      taskId: waypoint.choreKey,
+      taskId: realTaskId,
       taskTitle: waypoint.title,
       title: waypoint.title,
       zone: "Today's Path",
@@ -11683,7 +11760,7 @@ class Store {
     });
 
     // Sync habit care & pearly gleam if dental
-    if (waypoint.choreKey && waypoint.choreKey.includes('brush')) {
+    if (aliases.some((a) => String(a).includes('brush'))) {
       this.syncHabitPetCare('brush_teeth', 'daily_routine');
     }
 
@@ -11696,7 +11773,16 @@ class Store {
     safeConfetti({ particleCount: 45, spread: 60, origin: { y: 0.6 } });
 
     this.saveState(true);
-    return { success: true, waypoint };
+    return {
+      success: true,
+      waypoint: {
+        ...waypoint,
+        rewardCoins: coinsToAward,
+        rewardPoints: pendingPoints,
+        rewardXp: xpToAward,
+        rewardSparks: sparksToAward
+      }
+    };
   }
 
   // --- Bedtime AI Storybook Adventure & Bookshelf Library Methods ---
