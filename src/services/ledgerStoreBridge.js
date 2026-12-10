@@ -16,7 +16,7 @@ import { walletService, isLegacyLedger, getLedgerMode } from './walletService.js
 import { ledgerClient } from './ledgerClient.js';
 import { CURRENCIES } from '../../shared/ledger/currencies.js';
 import { activityTxnId, canonicalTaskId, getTaskAliasGroup, ONCE_A_DAY_CHORE_KEYS } from '../../shared/ledger/ids.js';
-import { runInShadow, isShadowOpen, profilePatchesFromState } from './ledgerShadow.js';
+import { runInShadow, isShadowOpen, profilePatchesFromState, projectHeroFromServer } from './ledgerShadow.js';
 
 function makeActivityId(activityType, heroId, itemKey, cycleId) {
   return activityTxnId(heroId, activityType, itemKey, cycleId);
@@ -246,6 +246,19 @@ function _sendPetSparks(store, shadow, heroId, pid, amt) {
   });
 }
 
+// Every kid on this device shows the server's balances, levels and owned items.
+// The household copy of the kids stops at the switch, so anything read from it
+// (a cloud sync, a reload) is put right here.
+function _projectBalances(store) {
+  if (isLegacyLedger() || isShadowOpen(store)) return;
+  const seen = new Set();
+  for (const hero of [store.state?.selectedHero, ...(store.state?.heroes || [])]) {
+    if (!hero?.id || seen.has(hero)) continue;
+    seen.add(hero);
+    projectHeroFromServer(hero);
+  }
+}
+
 /**
  * Attach authoritative-mode ledger wrappers to the singleton store instance.
  */
@@ -288,6 +301,7 @@ export function attachLedgerBridge(store) {
           Object.assign(store.state.selectedHero, byId.get(store.state.selectedHero.id));
         }
       }
+      _projectBalances(store);
 
       // Sync live pending approval_requests into store.state.pendingApprovals for Parent Portal
       const livePending = walletService.getPendingApprovals();
@@ -329,6 +343,20 @@ export function attachLedgerBridge(store) {
     };
   }
   store.__syncLedgerProfilesNow = _syncProfiles;
+
+  // A cloud sync rebuilds the kids from the household copy; put the server's
+  // balances back before anything shows them.
+  const _origHydrate = store.hydrateFromCloud;
+  if (typeof _origHydrate === 'function') {
+    store.hydrateFromCloud = function (...args) {
+      const res = _origHydrate.apply(this, args);
+      if (!isLegacyLedger()) {
+        _projectBalances(this);
+        if (typeof this.notify === 'function') this.notify();
+      }
+      return res;
+    };
+  }
 
   // =========================================================================
   // 1. EARNS (recordActivity)
