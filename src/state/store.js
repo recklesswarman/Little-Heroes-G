@@ -2080,16 +2080,20 @@ class Store {
     return getDailyRotatingPetCoach();
   }
 
+  isPetUnlocked(petId) {
+    if (petId === null || petId === undefined || petId === '') return false;
+    const unlocked = this.state.selectedHero?.unlockedPetIds;
+    if (!Array.isArray(unlocked)) return false;
+    return unlocked.map(String).includes(String(petId));
+  }
+
   setActivePet(petId) {
     const pId = String(petId);
-    if (!this.state.selectedHero) this.state.selectedHero = {};
-    if (!this.state.selectedHero.unlockedPetIds) {
-      this.state.selectedHero.unlockedPetIds = ['1'];
+    if (!this.state.selectedHero || !this.isPetUnlocked(pId)) {
+      Sound.hit();
+      return false;
     }
     const unlockedIds = this.state.selectedHero.unlockedPetIds.map(String);
-    if (!unlockedIds.includes(pId)) {
-      unlockedIds.push(pId);
-    }
     this.state.selectedHero.unlockedPetIds = unlockedIds;
     this.state.selectedHero.activePetId = pId;
     this.state.selectedHero.hasChosenStarterPet = true;
@@ -2115,7 +2119,7 @@ class Store {
   }
 
   selectHeroPet(petId) {
-    this.setActivePet(petId);
+    return this.setActivePet(petId);
   }
 
   // Pet Economy: purchase an individual companion with Habit Coins.
