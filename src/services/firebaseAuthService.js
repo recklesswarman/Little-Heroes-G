@@ -14,6 +14,7 @@ import { Sound } from "../audio/sfx.js";
 import { persistentLink } from "./persistentLinkService.js";
 import { firestoreSync } from "./firestoreSyncService.js";
 import { isExistingActiveHousehold } from "../utils/householdHeuristics.js";
+import { trackEvent } from "./analyticsService.js";
 
 class FirebaseAuthService {
   constructor() {
@@ -41,6 +42,11 @@ class FirebaseAuthService {
       .then((result) => {
         if (result && result.user) {
           console.log("✅ Google redirect sign-in completed for:", result.user.email);
+          trackEvent('auth_google_redirect_completed', {
+            step: 'auth',
+            method: 'google_redirect',
+            outcome: 'success'
+          });
           Sound.fanfare();
           store.showReward("Google Account Linked!", `Welcome, ${result.user.displayName || 'Parent'}!`, 0, 0);
           this.handleAuthUser(result.user);
@@ -48,6 +54,12 @@ class FirebaseAuthService {
       })
       .catch((err) => {
         console.warn("Redirect result notice:", err.message);
+        trackEvent('auth_google_redirect_error', {
+          step: 'auth',
+          method: 'google_redirect',
+          outcome: 'error',
+          error_code: err?.code || 'redirect_failed'
+        });
       });
 
     // 2. Listen to real-time auth state changes
@@ -79,6 +91,11 @@ class FirebaseAuthService {
 
       if (isRevoked) {
         console.warn("Firebase Auth: Device is revoked by household parent. Keeping locked to Auth Wall.");
+        trackEvent('auth_device_revoked_blocked', {
+          step: 'auth',
+          outcome: 'blocked',
+          is_revoked: true
+        });
         state.isAuthenticated = false;
         state.isHouseholdConfigured = false;
         state.householdSetupStep = 'auth';
@@ -120,6 +137,12 @@ class FirebaseAuthService {
             displayName: user.displayName,
             householdCode: targetCode
           });
+          trackEvent('auth_outcome', {
+            step: 'ready',
+            method: 'google',
+            outcome: 'existing_cloud_household',
+            is_revoked: false
+          });
         } else {
           // Check if this device already has an active household locally
           const localCode = (state.household?.syncCode || (persistentLink.isLinked() ? persistentLink.getSession()?.householdCode : '')).trim().toUpperCase();
@@ -144,15 +167,33 @@ class FirebaseAuthService {
 
             firestoreSync.startSync(targetCode);
             firestoreSync.pushStateToCloud(true);
+            trackEvent('auth_outcome', {
+              step: 'ready',
+              method: 'google',
+              outcome: 'existing_local_household',
+              is_revoked: false
+            });
           } else {
             // Brand-new Google user: route to 2-Card Choice Screen (Create vs Join)!
             state.isAuthenticated = true;
             state.isHouseholdConfigured = false;
             state.householdSetupStep = 'choice';
+            trackEvent('auth_outcome', {
+              step: 'choice',
+              method: 'google',
+              outcome: 'new_user_choice',
+              is_revoked: false
+            });
           }
         }
       } catch (e) {
         console.warn("Error establishing persistent link on auth:", e.message);
+        trackEvent('auth_outcome', {
+          step: state.householdSetupStep || 'auth',
+          method: 'google',
+          outcome: 'link_error',
+          error_code: e?.code || 'persistent_link_error'
+        });
       }
 
       store.saveState(false);
@@ -202,6 +243,11 @@ class FirebaseAuthService {
   async signInWithGoogle() {
     if (!isFirebaseAvailable || !auth) {
       this.simulateLocalParentAuth("Parent Explorer");
+      trackEvent('auth_google_signin_outcome', {
+        step: store.getState().householdSetupStep || 'choice',
+        method: 'local_simulated',
+        outcome: 'success'
+      });
       return;
     }
 
@@ -215,6 +261,11 @@ class FirebaseAuthService {
         0
       );
       await this.handleAuthUser(result.user);
+      trackEvent('auth_google_signin_outcome', {
+        step: store.getState().householdSetupStep || 'choice',
+        method: 'google_popup',
+        outcome: 'success'
+      });
       return result.user;
     } catch (error) {
       console.warn("Google sign-in popup notice:", error.code, error.message);
@@ -225,21 +276,45 @@ class FirebaseAuthService {
         error.code === 'auth/cancelled-popup-request'
       ) {
         console.log("Popup blocked by browser, switching to signInWithRedirect...");
+        trackEvent('auth_google_popup_fallback', {
+          step: 'auth',
+          method: 'google_redirect',
+          outcome: 'fallback',
+          error_code: error.code
+        });
         try {
           await signInWithRedirect(auth, googleProvider);
           return;
         } catch (redirErr) {
           console.warn("Redirect sign-in error:", redirErr.message);
+          trackEvent('auth_google_signin_outcome', {
+            step: 'auth',
+            method: 'google_redirect',
+            outcome: 'error',
+            error_code: redirErr?.code || 'redirect_failed'
+          });
         }
       }
 
       if (error.code === 'auth/popup-closed-by-user') {
         console.log("Sign-in popup closed by user.");
+        trackEvent('auth_google_popup_closed', {
+          step: 'auth',
+          method: 'google_popup',
+          outcome: 'cancelled',
+          error_code: error.code
+        });
         return;
       }
       
       // If domain is unauthorized in Firebase console, offer immediate Parent Email Linking
       if (error.code === 'auth/unauthorized-domain') {
+        trackEvent('auth_google_unauthorized_domain', {
+          step: 'auth',
+          method: 'google_popup',
+          outcome: 'error',
+          error_code: error.code
+        });
         const domain = window.location.hostname;
         console.warn(`Domain ${domain} not in Firebase Authorized Domains. Offering direct Email Persistent Link.`);
         const state = store.getState();
@@ -254,6 +329,12 @@ class FirebaseAuthService {
       }
 
       // Other Firebase errors
+      trackEvent('auth_google_signin_outcome', {
+        step: 'auth',
+        method: 'google_popup',
+        outcome: 'error',
+        error_code: error?.code || 'unknown_error'
+      });
       store.showReward(
         "Sign-In Note",
         `${error.message || 'Authentication note'}. You can sync your devices using your Household Sync Code!`,

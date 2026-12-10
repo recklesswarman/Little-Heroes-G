@@ -42,7 +42,7 @@ import { startFamilyCalendarSync } from './services/familyCalendarService.js';
 import { registerServiceWorker } from './pwa/registerServiceWorker.js';
 import { initRewardAnimations } from './services/rewardAnimationService.js';
 import { initParentNotifications } from './services/parentNotifyService.js';
-import { initAnalytics } from './services/analyticsService.js';
+import { initAnalytics, syncVirtualRoute, getOnboardingRoute, getCanonicalViewRoute } from './services/analyticsService.js';
 import { destroyActiveCanvas } from './utils/activeViewCanvasRegistry.js';
 import { isExistingActiveHousehold } from './utils/householdHeuristics.js';
 
@@ -52,6 +52,7 @@ let lastActiveViewForBattleCleanup = null;
 let lastActiveViewForDancePartyCleanup = null;
 let lastActiveViewForDinoWorkoutCleanup = null;
 let lastActiveViewForPetSanctuaryCleanup = null;
+let isHandlingPopState = false;
 
 // 'pet_sanctuary' is reached under several aliases (see the view switch below) --
 // keep this list in sync with that case so the leave-check doesn't false-positive.
@@ -183,6 +184,7 @@ function _renderAppInternal() {
   // needs no sign-in on the Pi (it reads /api/fridge/snapshot), so it comes before the
   // auth wall, and it is not rebuilt on every store change.
   if (FRIDGE_VIEW_NAMES.includes(activeView)) {
+    syncVirtualRoute(getCanonicalViewRoute('fridge'), { replace: isHandlingPopState });
     const fridge = loadedView('fridge');
     if (!fridge) {
       app.innerHTML = renderViewLoading('fridge');
@@ -312,6 +314,10 @@ function _renderAppInternal() {
   );
 
   if ((!state.isAuthenticated || !state.isHouseholdConfigured) && !isDirectPreview) {
+    const onboardingStep = (!state.isAuthenticated || !state.isHouseholdConfigured) && state.householdSetupStep === 'ready'
+      ? 'auth'
+      : (state.householdSetupStep || 'auth');
+    syncVirtualRoute(getOnboardingRoute(onboardingStep), { replace: isHandlingPopState });
     app.innerHTML = `
       <div class="min-h-screen bg-background text-on-surface flex flex-col font-body selection:bg-primary selection:text-on-primary">
         ${renderLandingAuthModal()}
@@ -426,6 +432,9 @@ function _renderAppInternal() {
       attachViewListeners = attachDashboardListeners;
       break;
   }
+
+  // Emit virtual page view and synchronize hash-safe browser URL for the active app view
+  syncVirtualRoute(getCanonicalViewRoute(state.activeView), { replace: isHandlingPopState });
 
   // Render Full Application Shell
   app.innerHTML = `
@@ -618,8 +627,11 @@ function resolveRouteFromUrl() {
     return 'fridge';
   }
   // Parent alert deep link (ntfy "Open Action Inbox"): the parent PIN opens the portal on its Action Inbox.
-  if (path === '/approvals' || hash === 'approvals' || hash === 'parent-approvals') {
+  if (path === '/approvals' || hash === 'approvals' || hash === 'parent-approvals' || hash === 'parent-portal') {
     return 'parent_portal';
+  }
+  if (hash === 'dashboard') {
+    return 'dashboard';
   }
   if (path === '/learn' || path === 'learn' || hash === 'learn') {
     return 'adventures_map';
@@ -640,6 +652,21 @@ function resolveRouteFromUrl() {
   return null;
 }
 
+function resolveOnboardingStepFromUrl() {
+  if (typeof window === 'undefined') return null;
+  let rawHash = (window.location.hash || '').toLowerCase();
+  try {
+    rawHash = decodeURIComponent(rawHash);
+  } catch (e) {}
+  rawHash = rawHash.replace(/^#+/, '').replace(/^\/+/, '');
+  const hash = rawHash.split('?')[0].split('&')[0].split('#')[0].replace(/\/+$/, '');
+  if (hash === 'onboarding/auth') return 'auth';
+  if (hash === 'onboarding/choice') return 'choice';
+  if (hash === 'onboarding/create') return 'create';
+  if (hash === 'onboarding/join') return 'join';
+  return null;
+}
+
 // A tablet switched to fridge mode (header 🧊 button) opens straight to the Fridge Display.
 const initialRoute = resolveRouteFromUrl() || (isFridgeMode() ? 'fridge' : null);
 if (initialRoute && store.getState().activeView !== initialRoute) {
@@ -647,9 +674,26 @@ if (initialRoute && store.getState().activeView !== initialRoute) {
 }
 
 window.addEventListener('popstate', () => {
-  const route = resolveRouteFromUrl();
-  if (route && store.getState().activeView !== route) {
-    store.navigate(route);
+  isHandlingPopState = true;
+  try {
+    const state = store.getState();
+    const onboardingStep = resolveOnboardingStepFromUrl();
+    if (onboardingStep && (!state.isAuthenticated || !state.isHouseholdConfigured)) {
+      const hasParent = Boolean(state.household?.parentUser?.uid);
+      const safeStep = (onboardingStep === 'choice' || onboardingStep === 'create') && !hasParent
+        ? 'auth'
+        : onboardingStep;
+      if (state.householdSetupStep !== safeStep) {
+        store.setHouseholdSetupStep(safeStep);
+      }
+      return;
+    }
+    const route = resolveRouteFromUrl();
+    if (route && state.activeView !== route) {
+      store.navigate(route);
+    }
+  } finally {
+    isHandlingPopState = false;
   }
 });
 

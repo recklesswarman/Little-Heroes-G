@@ -2,10 +2,33 @@ import { store, KID_AVATARS } from '../state/store.js';
 import { firebaseAuth } from '../services/firebaseAuthService.js';
 import { Sound } from '../audio/sfx.js';
 import { speakRex } from '../services/voiceService.js';
+import { trackEvent } from '../services/analyticsService.js';
 
 let selectedAvatar = KID_AVATARS[0].url;
 let authErrorMessage = '';
 let isAuthLoading = false;
+let lastTrackedOnboardingStep = null;
+
+function getEffectiveOnboardingStep(state) {
+  return (!state.isAuthenticated || !state.isHouseholdConfigured) && state.householdSetupStep === 'ready'
+    ? 'auth'
+    : (state.householdSetupStep || 'auth');
+}
+
+function getIsDeviceRevoked(state) {
+  const myDeviceId = (typeof localStorage !== 'undefined') ? localStorage.getItem('stitch_device_id') : null;
+  return Boolean(
+    state.isDeviceRevoked === true ||
+    (myDeviceId && (
+      state.devices?.[myDeviceId]?.revoked === true ||
+      (Array.isArray(state.revokedDeviceIds) && state.revokedDeviceIds.includes(myDeviceId))
+    ))
+  );
+}
+
+export function resetOnboardingStepTracking() {
+  lastTrackedOnboardingStep = null;
+}
 
 export function renderLandingAuthModal() {
   const state = store.getState();
@@ -439,6 +462,18 @@ function renderJoinHouseholdScreen() {
  * Attach interactive event listeners for all screens
  */
 export function attachLandingAuthModalListeners() {
+  const state = store.getState();
+  const currentStep = getEffectiveOnboardingStep(state);
+  const isRevoked = getIsDeviceRevoked(state);
+  if (currentStep !== lastTrackedOnboardingStep) {
+    trackEvent('onboarding_step_viewed', {
+      step: currentStep,
+      ...(lastTrackedOnboardingStep ? { previous_step: lastTrackedOnboardingStep } : {}),
+      is_revoked: isRevoked
+    });
+    lastTrackedOnboardingStep = currentStep;
+  }
+
   const authErrorMessageEl = document.querySelector('[data-auth-error-message]');
   if (authErrorMessageEl) authErrorMessageEl.textContent = authErrorMessage;
 
@@ -447,6 +482,12 @@ export function attachLandingAuthModalListeners() {
   if (resumeBtn) {
     resumeBtn.addEventListener('click', () => {
       Sound.fanfare();
+      trackEvent('onboarding_resume_clicked', {
+        step: 'auth',
+        method: 'resume_local',
+        outcome: 'success'
+      });
+      lastTrackedOnboardingStep = null;
       const state = store.getState();
       state.isAuthenticated = true;
       state.isHouseholdConfigured = true;
@@ -464,6 +505,10 @@ export function attachLandingAuthModalListeners() {
   if (enterCodeDirectBtn) {
     enterCodeDirectBtn.addEventListener('click', () => {
       Sound.click();
+      trackEvent('onboarding_setup_choice_selected', {
+        step: 'auth',
+        method: 'sync_code_direct'
+      });
       store.setHouseholdSetupStep('join');
     });
   }
@@ -473,6 +518,10 @@ export function attachLandingAuthModalListeners() {
   if (googleBtn) {
     googleBtn.addEventListener('click', async () => {
       Sound.click();
+      trackEvent('auth_google_signin_started', {
+        step: 'auth',
+        method: 'google'
+      });
       isAuthLoading = true;
       authErrorMessage = '';
       store.notify();
@@ -481,6 +530,12 @@ export function attachLandingAuthModalListeners() {
         await firebaseAuth.signInWithGoogle();
       } catch (err) {
         console.warn("Sign-in error:", err);
+        trackEvent('auth_google_signin_error', {
+          step: 'auth',
+          method: 'google',
+          outcome: 'error',
+          error_code: err?.code || 'signin_failed'
+        });
         authErrorMessage = err?.message || 'Google sign-in could not be completed. Please try again.';
       } finally {
         isAuthLoading = false;
@@ -494,6 +549,10 @@ export function attachLandingAuthModalListeners() {
   if (choiceCreateBtn) {
     choiceCreateBtn.addEventListener('click', () => {
       Sound.click();
+      trackEvent('onboarding_setup_choice_selected', {
+        step: 'choice',
+        method: 'create_household'
+      });
       store.setHouseholdSetupStep('create');
     });
   }
@@ -502,6 +561,10 @@ export function attachLandingAuthModalListeners() {
   if (choiceJoinBtn) {
     choiceJoinBtn.addEventListener('click', () => {
       Sound.click();
+      trackEvent('onboarding_setup_choice_selected', {
+        step: 'choice',
+        method: 'join_household'
+      });
       store.setHouseholdSetupStep('join');
     });
   }
@@ -512,11 +575,12 @@ export function attachLandingAuthModalListeners() {
     backBtn.addEventListener('click', () => {
       Sound.click();
       const parentUser = store.getState().household?.parentUser;
-      if (parentUser && parentUser.uid) {
-        store.setHouseholdSetupStep('choice');
-      } else {
-        store.setHouseholdSetupStep('auth');
-      }
+      const targetStep = (parentUser && parentUser.uid) ? 'choice' : 'auth';
+      trackEvent('onboarding_back_clicked', {
+        step: targetStep,
+        previous_step: currentStep
+      });
+      store.setHouseholdSetupStep(targetStep);
     });
   }
 
@@ -540,6 +604,12 @@ export function attachLandingAuthModalListeners() {
       const familyName = familyNameInput?.value?.trim() || 'The Hero Family';
       const childName = childNameInput?.value?.trim() || 'Little Hero';
 
+      trackEvent('onboarding_create_submitted', {
+        step: 'create',
+        method: 'create_household'
+      });
+      lastTrackedOnboardingStep = null;
+
       Sound.fanfare();
       await store.initNewHousehold({
         familyName,
@@ -561,9 +631,15 @@ export function attachLandingAuthModalListeners() {
 
       if (!syncCode) return;
 
+      trackEvent('onboarding_join_submitted', {
+        step: 'join',
+        method: 'sync_code'
+      });
+
       Sound.click();
       const result = await store.joinExistingHousehold(syncCode);
       if (result?.success) {
+        lastTrackedOnboardingStep = null;
         Sound.fanfare();
         speakRex(`Hooray! Connected to ${result.householdName || 'your household'}! All devices are in sync!`);
       } else {
