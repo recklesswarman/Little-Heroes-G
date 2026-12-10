@@ -821,6 +821,14 @@ export function attachLedgerBridge(store) {
     return Promise.all(pending.map((req) => this.approveParentRequest(req.id)));
   });
 
+  // "Clear stuck approvals": the pending list comes from the server, so clearing it
+  // locally would be undone by the next update. Reject each request on the server
+  // instead (a rejected chore reopens for a redo, a reward request is refunded).
+  _wrap(store, 'clearAllPendingApprovals', function () {
+    const pending = walletService.getPendingApprovals();
+    return Promise.all(pending.map((req) => this.rejectParentRequest(req.id)));
+  });
+
   // =========================================================================
   // 3. SPENDS, PURCHASES, HOLDS, GRANTS & REVOKES
   // =========================================================================
