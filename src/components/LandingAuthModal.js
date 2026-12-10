@@ -306,7 +306,7 @@ function renderCreateHouseholdScreen(parentDisplayName) {
           value="${defaultFamilyName}" 
           placeholder="e.g. The Hero Family"
           required
-          class="bg-surface-container-high border-2 border-surface-container-highest focus:border-primary rounded-2xl px-4 py-3 text-sm font-bold text-white w-full focus:outline-hidden transition-all shadow-inner min-h-[50px]"
+          class="bg-surface-container-high border-2 border-surface-container-highest focus:border-primary rounded-2xl px-4 py-3 text-sm font-bold text-white w-full transition-all shadow-inner min-h-[50px]"
         />
       </div>
 
@@ -320,7 +320,7 @@ function renderCreateHouseholdScreen(parentDisplayName) {
           type="text" 
           placeholder="e.g. Leo or Milo" 
           required
-          class="bg-surface-container-high border-2 border-surface-container-highest focus:border-primary rounded-2xl px-4 py-3 text-sm font-bold text-white w-full focus:outline-hidden transition-all shadow-inner min-h-[50px]"
+          class="bg-surface-container-high border-2 border-surface-container-highest focus:border-primary rounded-2xl px-4 py-3 text-sm font-bold text-white w-full transition-all shadow-inner min-h-[50px]"
         />
       </div>
 
@@ -414,7 +414,7 @@ function renderJoinHouseholdScreen() {
           placeholder="HERO-XXXX" 
           required
           maxlength="12"
-          class="bg-surface-container-high border-2 border-surface-container-highest focus:border-secondary rounded-2xl px-4 py-3 text-center text-xl sm:text-2xl font-headline tracking-widest font-black text-secondary uppercase w-full focus:outline-hidden transition-all shadow-inner min-h-[56px]"
+          class="bg-surface-container-high border-2 border-surface-container-highest focus:border-secondary rounded-2xl px-4 py-3 text-center text-xl sm:text-2xl font-headline tracking-widest font-black text-secondary uppercase w-full transition-all shadow-inner min-h-[56px]"
         />
         <p class="text-[11px] text-slate-400 font-medium text-center mt-1">
           Example format: <span class="text-secondary font-bold font-mono">HERO-8842</span>
