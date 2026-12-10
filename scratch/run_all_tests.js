@@ -32,6 +32,7 @@ const testFiles = [
   'scratch/verify_approval_sync_across_devices.js',
   'scratch/verify_parent_settings_sync.mjs',
   'scratch/verify_parent_pin_validation.mjs',
+  'scratch/verify_guided_pin_and_mobile_portal.mjs',
   'scratch/verify_screen_time_rules.mjs',
   'scratch/verify_rex_voice_persona.mjs',
   'scratch/verify_companion_rules_gate.mjs',

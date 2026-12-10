@@ -34,9 +34,19 @@ await check('saving a PIN stamps it for sync', async () => {
   expect(Number(store.getState().parentSettings.fieldStamps?.pin) > 0, 'pin has no change stamp');
 });
 
-await check('lock screen no longer shows the default PIN', async () => {
+await check('pinConfigured defaults to false and turns true when setParentPin succeeds', async () => {
+  const fresh = makeDevice(makeFS(1), { sync: false });
+  expect(fresh.store.getState().parentSettings.pinConfigured === false, 'fresh household should start with pinConfigured=false');
+  const bad = fresh.store.setParentPin('12');
+  expect(bad.success === false && fresh.store.getState().parentSettings.pinConfigured === false, 'failed setParentPin must not mark pinConfigured=true');
+  const ok = fresh.store.setParentPin('4821');
+  expect(ok.success && fresh.store.getState().parentSettings.pinConfigured === true, 'successful setParentPin should set pinConfigured=true');
+});
+
+await check('lock screen only discloses default PIN 1234 in first-time setup mode', async () => {
   const src = fs.readFileSync(new URL('../src/components/ParentLockModal.js', import.meta.url), 'utf8');
-  expect(!/1234/.test(src), 'ParentLockModal.js still mentions 1234');
+  expect(/isFirstTimePinSetup/.test(src), 'ParentLockModal.js should gate first-time setup via isFirstTimePinSetup');
+  expect(/Use default PIN 1234 for now/.test(src), 'ParentLockModal.js should offer default PIN 1234 option during first-time setup');
   expect(/verifyParentPin\(/.test(src), 'ParentLockModal.js should check the PIN with store.verifyParentPin');
 });
 

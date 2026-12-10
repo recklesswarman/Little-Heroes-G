@@ -536,6 +536,7 @@ const defaultState = {
   // Parent Settings & Difficulty Sliders
   parentSettings: {
     pin: '1234',
+    pinConfigured: false,
     pinLockEnabled: true,
     biometricsEnabled: true,
     arBattleDuration: 120,
@@ -1260,6 +1261,10 @@ class Store {
         }
         if (!parsed.parentSettings || typeof parsed.parentSettings !== 'object') {
           parsed.parentSettings = { ...defaultState.parentSettings };
+        }
+        if (typeof parsed.parentSettings.pinConfigured !== 'boolean') {
+          const savedPin = String(parsed.parentSettings.pin ?? '').trim();
+          parsed.parentSettings.pinConfigured = savedPin.length > 0 && savedPin !== '1234';
         }
         if (!Array.isArray(parsed.parentSettings.companionPhrases) || parsed.parentSettings.companionPhrases.length === 0) {
           parsed.parentSettings.companionPhrases = Array.isArray(parsed.companionPhrases) && parsed.companionPhrases.length > 0
@@ -8308,9 +8313,12 @@ class Store {
       return { success: false, error: 'PIN must be 4 to 8 digits (numbers only).' };
     }
     if (!isLegacyLedger()) {
-      return ledgerClient.run('setParentPin', { newPin: pin }, { queueOnNetworkError: false });
+      return ledgerClient.run('setParentPin', { newPin: pin }, { queueOnNetworkError: false }).then((res) => {
+        this.updateParentSettings({ pinLockEnabled: true, pinConfigured: true });
+        return res;
+      });
     }
-    this.updateParentSettings({ pin, pinLockEnabled: true });
+    this.updateParentSettings({ pin, pinLockEnabled: true, pinConfigured: true });
     return { success: true };
   }
 
@@ -9728,6 +9736,15 @@ class Store {
         if (!(k in cloudPS) && (Number(ls[k]) || 0) > 0) repairPushNeeded = true;
       });
       merged.fieldStamps = stamps;
+      if (typeof merged.pinConfigured !== 'boolean') {
+        const mergedPin = String(merged.pin ?? '').trim();
+        merged.pinConfigured = mergedPin.length > 0 && mergedPin !== '1234';
+      } else if (!('pinConfigured' in cloudPS) && merged.pinConfigured === false) {
+        const cloudPin = String(cloudPS.pin ?? '').trim();
+        if (cloudPin.length > 0 && cloudPin !== '1234') {
+          merged.pinConfigured = true;
+        }
+      }
       merged.storyControls = normalizeStoryControls(merged.storyControls);
       // The safety log is history: two devices' events are unioned, never overwritten.
       merged.storySafetyLog = mergeSafetyLogs(localPS.storySafetyLog, cloudPS.storySafetyLog);
