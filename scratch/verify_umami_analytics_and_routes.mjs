@@ -376,7 +376,7 @@ await test('LandingAuthModal emits step views, resume clicks, and direct sync co
   state.isDeviceRevoked = false;
   state.household = { ...state.household, syncCode: 'HERO-8842', name: 'Returning Family' };
 
-  document.body.innerHTML = renderLandingAuthModal();
+  document.body.setMockHtml(renderLandingAuthModal());
   attachLandingAuthModalListeners();
 
   const stepViews = tracked.filter((t) => t.kind === 'event' && t.name === 'onboarding_step_viewed');
