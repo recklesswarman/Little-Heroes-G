@@ -15,8 +15,8 @@ Endpoints:
 from __future__ import annotations
 
 import json
+import logging
 import os
-import traceback
 from typing import Any, Optional
 
 import uvicorn
@@ -24,6 +24,12 @@ from dotenv import load_dotenv
 from fastapi import FastAPI, HTTPException, UploadFile, File, Form
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
+
+from logging_config import (
+    build_uvicorn_log_config,
+    configure_logging,
+    install_request_logging,
+)
 
 from agents import (
     chat_with_rex,
@@ -41,12 +47,17 @@ from agents import (
 from triggers import evaluate_proactive_trigger, ProactiveTriggerResult
 
 load_dotenv()
+configure_logging()
+logger = logging.getLogger("little_heroes.main")
 
 app = FastAPI(
     title="Little Heroes AGY Rex Multi-Agent Service",
     description="Persistent AI Companions and Multi-Agent Orchestration powered by Google Antigravity SDK",
     version="2.0.0",
 )
+
+# ── Structured HTTP Request Logging & Correlation ────────────────────────────
+install_request_logging(app)
 
 # ── CORS ──────────────────────────────────────────────────────────────────────
 app.add_middleware(
@@ -184,8 +195,11 @@ async def rex_chat(req: RexChatRequest):
     except HTTPException:
         raise
     except Exception as exc:
-        traceback.print_exc()
-        print(f"❌ [Rex] Unhandled error: {exc}")
+        logger.error(
+            "Rex chat unhandled error",
+            exc_info=True,
+            extra={"event": "rex_chat_error", "status": 503, "error": str(exc)[:300]},
+        )
         raise HTTPException(
             status_code=503,
             detail=f"Rex companion service unavailable: {str(exc)[:200]}",
@@ -246,8 +260,11 @@ async def rex_audio(
     except HTTPException:
         raise
     except Exception as exc:
-        traceback.print_exc()
-        print(f"❌ [Rex Audio] Unhandled error: {exc}")
+        logger.error(
+            "Rex audio unhandled error",
+            exc_info=True,
+            extra={"event": "rex_audio_error", "status": 200, "error": str(exc)[:300]},
+        )
         effective_name = kid_name or "Little Hero"
         return RexChatResponse(
             reply=f"Rawr! Rex heard your super voice, {effective_name}! Let's have fun adventures together! 🦖✨",
@@ -327,4 +344,11 @@ async def proactive_checkin(req: ProactiveCheckinRequest):
 if __name__ == "__main__":
     port = int(os.environ.get("PORT", 8080))
     is_dev = os.environ.get("ENVIRONMENT", "production") == "development"
-    uvicorn.run("main:app", host="0.0.0.0", port=port, reload=is_dev)
+    uvicorn.run(
+        "main:app",
+        host="0.0.0.0",
+        port=port,
+        reload=is_dev,
+        log_config=build_uvicorn_log_config(),
+        access_log=False,
+    )

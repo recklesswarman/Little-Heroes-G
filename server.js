@@ -25,6 +25,7 @@ import { mountMealsRoutes } from './server/mealsService.js';
 import { mountPhet } from './server/phetService.js';
 import { createStoryAudioService } from './server/storyAudioService.js';
 import { handleVoiceSttRequest, handleVoiceTtsRequest, handleVoiceStatusRequest, MAX_AUDIO_BYTES } from './server/voiceLabService.js';
+import { logger, createRequestLoggerMiddleware } from './server/logger.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -35,6 +36,7 @@ const PORT = process.env.PORT || 3000;
 // gzip/brotli for text responses: the app script (about 5.5 MB) goes over the wire as about 1.5 MB. The default
 // filter skips responses that are already compressed (images, audio) and anything a client asks not to compress.
 app.use(compression());
+app.use(createRequestLoggerMiddleware());
 const staticRequestLimiter = rateLimit({
   windowMs: 60 * 1000,
   limit: 600,
@@ -250,5 +252,5 @@ const server = http.createServer(app);
 attachGeminiLiveWebSocket(server);
 
 server.listen(PORT, '0.0.0.0', () => {
-  console.log(`Production server running on port ${PORT}`);
+  logger.info(`Production server running on port ${PORT}`, { event: 'server_started', port: Number(PORT) || PORT });
 });

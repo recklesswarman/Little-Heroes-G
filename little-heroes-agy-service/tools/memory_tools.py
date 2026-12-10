@@ -11,6 +11,9 @@ endpoint (see tools/request_state.py) before the agent turn begins.
 from __future__ import annotations
 
 import json
+import logging
+
+logger = logging.getLogger(__name__)
 
 from google.antigravity import ToolContext
 from persistence import save_rex_fact
@@ -45,7 +48,10 @@ def remember_rex_fact(key: str, value: str, ctx: ToolContext) -> str:
         try:
             save_rex_fact(hero_id, household_id, key, value)
         except Exception as exc:  # noqa: BLE001
-            print(f"⚠️  [Rex] Could not persist memory fact: {exc}")
+            logger.warning(
+                "Rex could not persist memory fact",
+                extra={"event": "rex_memory_fact_save_error", "error": str(exc)[:300]},
+            )
 
     return f"✅ I'll remember that: {key} = {value}"
 

@@ -19,6 +19,7 @@ import { CLEAN_SEED_POOL, pickSeeds, hashString, SEEDS_PER_STORY } from './seeds
 import { friendNameIdeas } from './friendNames.js';
 import { compressLook } from './scenes.js';
 import { PET_PRONOUN_CHOICES, normalizeStoryControls, cleanReason } from './controls.js';
+import { emitStoryWarning } from './log.js';
 
 const MAX_PLAN_ATTEMPTS = 3;
 const round2 = (n) => Math.round(n * 100) / 100;
@@ -115,7 +116,7 @@ const typedOf = (bible) => !!(bible?.plotDNA?.problemType && bible?.plotDNA?.twi
  * least similar one: a slightly familiar story beats failing or falling back to offline text.
  * `ledgerCheck` is numbers and flags only, safe to return to the client.
  */
-export async function planBible({ generate, request, recentTitles = [], recentArchetypes = [], research = [], seedPool = CLEAN_SEED_POOL, now = new Date() }) {
+export async function planBible({ generate, request, recentTitles = [], recentArchetypes = [], research = [], seedPool = CLEAN_SEED_POOL, now = new Date(), logger }) {
   const ledger = request.ledgerDigest || [];
   // Fresh story sparks: caller-supplied ideas win. Otherwise the parent's own ideas come first (up to 2),
   // then reviewed seeds fill the rest unless the parent turned research off. Only suggestions.
@@ -156,7 +157,7 @@ export async function planBible({ generate, request, recentTitles = [], recentAr
       const raw = parseJsonLoose(text);
       if (raw && Array.isArray(raw.characters) && raw.plotDNA) bible = normalizeBible(raw, request);
     } catch (err) {
-      console.warn('Story bible planning failed:', err?.message || err);
+      emitStoryWarning(logger, 'story_bible_plan_error', 'Story bible planning failed', { error: String(err?.message || err).slice(0, 300) });
       break;
     }
     if (!bible) break;
@@ -188,7 +189,7 @@ export async function planBible({ generate, request, recentTitles = [], recentAr
   if (incomplete) {
     return { bible: incomplete, planned: true, researchUsed, ledgerCheck: { attempts, planned: true, typed: typedOf(incomplete), spine: false, ...checkAgainstLedger(incomplete, ledger) } };
   }
-  console.warn('Story bible planning produced no usable plan, using deterministic bible');
+  emitStoryWarning(logger, 'story_bible_fallback', 'Story bible planning produced no usable plan, using deterministic bible');
   const bible = fallbackBible(request);
   return { bible, planned: false, researchUsed: [], ledgerCheck: { attempts, planned: false, typed: typedOf(bible), ...checkAgainstLedger(bible, ledger) } };
 }
@@ -206,7 +207,8 @@ export async function generateBedtimeChapter({
   recentTitles = [],
   recentArchetypes = [],
   research = [],
-  proceduralChapter
+  proceduralChapter,
+  logger
 }) {
   const idx = Math.max(0, Math.min(3, Number(chapterIndex) || 0));
   let bible = suppliedBible ? normalizeBible(suppliedBible, request) : null;
@@ -215,14 +217,14 @@ export async function generateBedtimeChapter({
   const safetyEvents = [];
   if (!bible) {
     if (request.wishDropped) safetyEvents.push({ kind: 'wish-blocked', reason: 'wish-filtered' });
-    ({ bible, ledgerCheck, researchUsed } = await planBible({ generate, request, recentTitles, recentArchetypes, research }));
+    ({ bible, ledgerCheck, researchUsed } = await planBible({ generate, request, recentTitles, recentArchetypes, research, logger }));
   }
   const previous = cleanSummaries(previousSummaries);
 
   if (generate) {
     // The model's plan was unusable and the offline plan was used (only known when this call planned).
     if (ledgerCheck && ledgerCheck.planned === false) safetyEvents.push({ kind: 'plan-fallback', reason: 'plan-unusable' });
-    const result = await writeChapter({ generate, request, bible, chapterIndex: idx, previous });
+    const result = await writeChapter({ generate, request, bible, chapterIndex: idx, previous, logger });
     if (result.ok) {
       return {
         bible,

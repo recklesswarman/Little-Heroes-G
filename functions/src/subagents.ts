@@ -10,6 +10,7 @@ import { onCall, HttpsError } from "firebase-functions/v2/https";
 import { GoogleGenAI, Type } from "@google/genai";
 import { getApps, initializeApp } from "firebase-admin/app";
 import { FieldValue, getFirestore } from "firebase-admin/firestore";
+import { errorSummary, logWarn } from "./logging";
 
 if (!getApps().length) {
   initializeApp();
@@ -84,7 +85,9 @@ async function moderateSubmission(
       return { isSafe: Boolean(parsed.isSafe), feedback: parsed.feedback || "Content checked." };
     }
   } catch (err) {
-    console.warn("Safety subagent notice, defaulting to safe:", err);
+    logWarn("safety_subagent_fallback", "Safety subagent notice, defaulting to safe", {
+      error: errorSummary(err),
+    });
   }
   return { isSafe: true, feedback: "Safe" };
 }
@@ -143,7 +146,9 @@ async function evaluateHabitProof(
       };
     }
   } catch (err) {
-    console.warn("Habit verification subagent notice:", err);
+    logWarn("habit_verification_subagent_fallback", "Habit verification subagent notice", {
+      error: errorSummary(err),
+    });
   }
   return { verified: true, confidenceScore: 88, reasoning: `Great job on ${title}!` };
 }
@@ -199,7 +204,9 @@ async function calculateRewardsAndProgression(
       };
     }
   } catch (err) {
-    console.warn("Reward subagent notice:", err);
+    logWarn("reward_subagent_fallback", "Reward subagent notice", {
+      error: errorSummary(err),
+    });
   }
   return {
     xpEarned: 25,
@@ -296,7 +303,9 @@ export const verifyChoreSubmission = onCall(
         if (txErr instanceof HttpsError) {
           throw txErr;
         }
-        console.warn("Chore submission Firestore transaction notice:", txErr);
+        logWarn("chore_submission_tx_error", "Chore submission Firestore transaction notice", {
+          error: errorSummary(txErr),
+        });
       }
     }
 
@@ -402,7 +411,9 @@ Tailor the tasks to be fun, actionable, and age-appropriate (e.g. for toddlers, 
         generatedAt: new Date().toISOString()
       };
     } catch (err: any) {
-      console.warn("Autonomous quest generation notice, using fallback set:", err);
+      logWarn("autonomous_quest_fallback", "Autonomous quest generation notice, using fallback set", {
+        error: errorSummary(err),
+      });
       return {
         success: true,
         quests: [

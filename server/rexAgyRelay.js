@@ -13,6 +13,8 @@
 //                        Set to "off" to disable the relay (routes answer 503).
 //
 // /api/rex/bedtime-story is not relayed: server.js answers it with Gemini directly.
+import { logger, getRequestId, getTraceContext } from './logger.js';
+
 export const DEFAULT_AGY_REX_SERVICE_URL = 'https://little-heroes-rex-agy-bnocc5pgdq-uc.a.run.app';
 export const REX_RELAY_MAX_BYTES = 8 * 1024 * 1024;
 
@@ -63,10 +65,16 @@ export function createRexRelay({ env = process.env, fetchImpl = globalThis.fetch
 
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), timeoutMs);
+    const requestId = req.requestId || req.headers?.['x-request-id'] || getRequestId();
+    const traceContext = req.traceContext || req.headers?.['x-cloud-trace-context'] || getTraceContext();
+    const upstreamHeaders = {};
+    if (body) upstreamHeaders['Content-Type'] = req.headers['content-type'];
+    if (requestId) upstreamHeaders['X-Request-Id'] = String(requestId);
+    if (traceContext) upstreamHeaders['X-Cloud-Trace-Context'] = String(traceContext);
     try {
       const upstream = await fetchImpl(`${cfg.url}/api/rex${routePath}`, {
         method: req.method,
-        headers: body ? { 'Content-Type': req.headers['content-type'] } : {},
+        headers: upstreamHeaders,
         body,
         signal: controller.signal
       });
@@ -77,8 +85,16 @@ export function createRexRelay({ env = process.env, fetchImpl = globalThis.fetch
       return res.send(text);
     } catch (err) {
       const timedOut = err?.name === 'AbortError';
-      console.warn('[rexAgyRelay] %s %s: %s', routePath, timedOut ? 'timed out' : 'failed', String(err?.message || err));
-      return res.status(timedOut ? 504 : 502).json({ error: 'AI hero agent unavailable' });
+      const status = timedOut ? 504 : 502;
+      logger.warn(`[rexAgyRelay] ${routePath} ${timedOut ? 'timed out' : 'failed'}`, {
+        event: 'rex_relay_error',
+        routePath,
+        timedOut,
+        status,
+        requestId: requestId || null,
+        error: String(err?.message || err).slice(0, 300)
+      });
+      return res.status(status).json({ error: 'AI hero agent unavailable' });
     } finally {
       clearTimeout(timer);
     }

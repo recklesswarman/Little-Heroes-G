@@ -9,6 +9,7 @@ import { computeMd5 } from '../src/utils/md5.js';
 import { extractSceneMoment, buildDetailedPrompt, estimatePromptTokens } from '../shared/storyEngine/scenes.js';
 import { DEFAULT_HERO_LOOK_DETAILED } from '../shared/storyEngine/avatarLook.js';
 import { isRateLimited, getRequestIp } from './geminiService.js';
+import { logger } from './logger.js';
 
 // Each picture spends the family's Cloudflare/Gemini allowance, so cap callers per IP
 // (a story night is ~2 pictures per chapter plus a character sheet).
@@ -182,7 +183,7 @@ export async function handleStoryIllustrationRequest(req, res) {
           }
         }
       } catch (cfErr) {
-        console.warn('Cloudflare Workers AI generation notice:', cfErr.message);
+        logger.warn('Cloudflare Workers AI generation notice', { event: 'cloudflare_image_fallback', error: String(cfErr?.message || cfErr).slice(0, 300) });
       }
     }
 

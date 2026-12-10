@@ -8,6 +8,7 @@ import { cleanName } from '../shared/storyEngine/safety.js';
 import { buildRequest, generateBedtimeChapter, generateBedtimeStory } from '../shared/storyEngine/engine.js';
 import { makeGeminiGenerate } from '../shared/storyEngine/gemini.js';
 import { checkPictureWithGemini } from '../shared/storyEngine/picturePose.js';
+import { logger } from './logger.js';
 
 let WebSocketServer = null;
 let GoogleGenAI = null;
@@ -239,7 +240,7 @@ export function getGeminiClient(overrideKey = null) {
   const apiKey = overrideKey || process.env.GEMINI_API_KEY || process.env.VITE_GEMINI_API_KEY;
   if (!cachedAiClient || (overrideKey && overrideKey !== cachedAiClient._apiKey)) {
     if (!apiKey) {
-      console.warn('GEMINI_API_KEY is not configured in server environment.');
+      logger.warn('GEMINI_API_KEY is not configured in server environment', { event: 'gemini_key_missing' });
     }
     const client = new GoogleGenAI({
       apiKey: apiKey || '',
@@ -329,7 +330,7 @@ export async function handleChatRequest(req, res) {
       awardedHabit
     });
   } catch (error) {
-    console.error('Server Chat request error:', error?.message || error);
+    logger.error('Server Chat request error', { event: 'gemini_chat_error', status: 500, error: String(error?.message || error).slice(0, 300) });
     return res.status(500).json({
       error: error?.message || 'Failed to generate chat response'
     });
@@ -420,7 +421,7 @@ export async function connectRexLive(ai, { voiceName, systemText, callbacks, env
       return { session, model: option.model, features: { affectiveDialog: option.affectiveDialog, proactiveAudio: option.proactiveAudio } };
     } catch (err) {
       lastError = err;
-      console.warn(`Rex Live model unavailable, trying the next one: ${err?.message || err}`);
+      logger.warn('Rex Live model unavailable, trying the next one', { event: 'gemini_live_model_fallback', error: String(err?.message || err).slice(0, 300) });
     }
   }
   throw lastError || new Error('No Live model available');
@@ -450,7 +451,7 @@ export function attachGeminiLiveWebSocket(httpServer) {
   });
 
   wss.on('connection', async (clientWs, request) => {
-    console.log('Gemini Live client connected');
+    logger.info('Gemini Live client connected', { event: 'gemini_live_connected' });
     const url = new URL(request.url, `http://${request.headers.host || 'localhost'}`);
     const petId = url.searchParams.get('pet') || 'rex';
     const normalizedPetId = String(petId).toLowerCase();
@@ -510,14 +511,14 @@ export function attachGeminiLiveWebSocket(httpServer) {
             }
           },
           onclose: () => {
-            console.log('Gemini Live upstream session closed');
+            logger.info('Gemini Live upstream session closed', { event: 'gemini_live_closed' });
             if (clientWs.readyState === clientWs.OPEN) {
               clientWs.send(JSON.stringify({ status: 'closed' }));
               clientWs.close();
             }
           },
           onerror: (err) => {
-            console.warn('Gemini Live session error:', err?.message || err);
+            logger.warn('Gemini Live session error', { event: 'gemini_live_session_error', error: String(err?.message || err).slice(0, 300) });
             if (clientWs.readyState === clientWs.OPEN) {
               clientWs.send(JSON.stringify({ error: err?.message || 'Live session error' }));
             }
@@ -572,7 +573,7 @@ export function attachGeminiLiveWebSocket(httpServer) {
               try {
                 session.sendClientContent({ turns: [{ role: 'user', parts: [{ text: note }] }], turnComplete: false });
               } catch (ctxErr) {
-                console.warn('Quiet quest note not sent:', ctxErr?.message || ctxErr);
+                logger.warn('Quiet quest note not sent', { event: 'gemini_live_context_error', error: String(ctxErr?.message || ctxErr).slice(0, 300) });
               }
             }
           } else if (msg.text) {
@@ -590,7 +591,7 @@ export function attachGeminiLiveWebSocket(httpServer) {
             }
           }
         } catch (msgErr) {
-          console.warn('Error handling client message in Gemini Live:', msgErr);
+          logger.warn('Error handling client message in Gemini Live', { event: 'gemini_live_client_message_error', error: String(msgErr?.message || msgErr).slice(0, 300) });
         }
       });
 
@@ -605,7 +606,7 @@ export function attachGeminiLiveWebSocket(httpServer) {
       });
 
       clientWs.on('error', (err) => {
-        console.warn('Client WebSocket error:', err);
+        logger.warn('Client WebSocket error', { event: 'gemini_live_ws_error', error: String(err?.message || err).slice(0, 300) });
         isSessionAlive = false;
         if (session) {
           try {
@@ -616,7 +617,7 @@ export function attachGeminiLiveWebSocket(httpServer) {
       });
 
     } catch (connectError) {
-      console.error('Failed to establish Gemini Live session:', connectError?.message || connectError);
+      logger.error('Failed to establish Gemini Live session', { event: 'gemini_live_connect_error', error: String(connectError?.message || connectError).slice(0, 300) });
       if (clientWs.readyState === clientWs.OPEN) {
         clientWs.send(JSON.stringify({
           error: connectError?.message || 'Could not connect to Gemini Live session'
@@ -679,10 +680,10 @@ export async function handlePictureCheckRequest(req, res) {
     }
     const aiClient = getGeminiClient();
     if (!aiClient || !aiClient._apiKey) return res.json({ verdict: null, reason: 'no-key' });
-    const result = await checkPictureWithGemini(aiClient, req.body?.image, { model: process.env.GEMINI_PICTURE_MODEL || undefined });
+    const result = await checkPictureWithGemini(aiClient, req.body?.image, { model: process.env.GEMINI_PICTURE_MODEL || undefined, logger });
     return res.json(result);
   } catch (error) {
-    console.warn('Picture check error:', error?.message || error);
+    logger.warn('Picture check error', { event: 'picture_check_error', error: String(error?.message || error).slice(0, 300) });
     return res.json({ verdict: null, reason: 'error' });
   }
 }
@@ -712,7 +713,7 @@ export async function handleBedtimeStoryRequest(req, res) {
     // straight to the offline weaver instead of making calls that can only fail.
     const aiClient = getGeminiClient(body.apiKey);
     const generate = aiClient && aiClient._apiKey
-      ? makeGeminiGenerate(aiClient, { model: process.env.GEMINI_STORY_MODEL || undefined })
+      ? makeGeminiGenerate(aiClient, { model: process.env.GEMINI_STORY_MODEL || undefined, logger })
       : null;
 
     const proceduralChapter = (idx) => generateProceduralBedtimeStory(
@@ -738,7 +739,8 @@ export async function handleBedtimeStoryRequest(req, res) {
       request,
       recentTitles: Array.isArray(recentTitles) ? recentTitles : [],
       recentArchetypes: Array.isArray(recentArchetypes) ? recentArchetypes : [],
-      proceduralChapter
+      proceduralChapter,
+      logger
     };
 
     if (reqIdx !== undefined && Number.isInteger(reqIdx) && reqIdx >= 0 && reqIdx <= 3) {
@@ -749,7 +751,7 @@ export async function handleBedtimeStoryRequest(req, res) {
         previousSummaries: body.previousChapters
       });
       if (generate && out.source === 'procedural') {
-        console.warn('Bedtime chapter used offline fallback:', out.issues);
+        logger.warn('Bedtime chapter used offline fallback', { event: 'bedtime_chapter_fallback', issues: out.issues });
       }
       return res.json({
         ...envelope,
@@ -776,7 +778,7 @@ export async function handleBedtimeStoryRequest(req, res) {
       chapters: story.chapters
     });
   } catch (error) {
-    console.error('Server Bedtime Story error:', error);
+    logger.error('Server Bedtime Story error', { event: 'bedtime_story_error', error: String(error?.message || error).slice(0, 300) });
     return res.json(await offlineBedtimeResponse(req.body));
   }
 }

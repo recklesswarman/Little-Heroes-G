@@ -1,6 +1,7 @@
 import { Firestore, Timestamp } from "firebase-admin/firestore";
 import { onSchedule } from "firebase-functions/v2/scheduler";
 import { reconcileWalletIncremental } from "./handler";
+import { extractRequestId, logLedgerError, logLedgerInfo, logLedgerWarn } from "./logging";
 
 export interface NightlyReconcileSummary {
   dateKey: string;
@@ -16,8 +17,10 @@ export interface NightlyReconcileSummary {
  */
 export async function runNightlyReconcile(
   db: Firestore,
-  dateKey: string = new Date().toISOString().slice(0, 10)
+  dateKey: string = new Date().toISOString().slice(0, 10),
+  requestId: string = extractRequestId()
 ): Promise<NightlyReconcileSummary> {
+  const startMs = Date.now();
   const hhSnap = await db
     .collection("households")
     .where("ledgerMode", "==", "authoritative")
@@ -42,7 +45,16 @@ export async function runNightlyReconcile(
       const mismatches = Object.entries(res.drift || {}).map(([k, v]) => `${k}:${v}`);
       if (drifted) {
         driftsFound++;
-        console.error(`[reconcileNightly] DRIFT detected in ${code}/${heroId}:`, mismatches);
+        logLedgerError("reconcile_drift", `Nightly reconcile drift detected in ${code}/${heroId}`, {
+          requestId,
+          householdCode: code,
+          heroId,
+          dateKey,
+          mismatches,
+          driftCount: mismatches.length,
+          status: 500,
+          latencyMs: Date.now() - startMs,
+        });
       }
       hhResults.push({
         heroId,
@@ -86,10 +98,25 @@ export function createNightlyReconcileJob(getDb: () => Firestore) {
       memory: "256MiB"
     },
     async () => {
-      const summary = await runNightlyReconcile(getDb());
-      console.log(
-        `[reconcileNightly] ${summary.dateKey}: checked ${summary.householdsChecked} household(s), ${summary.walletsChecked} wallet(s), drifts=${summary.driftsFound}`
-      );
+      const requestId = extractRequestId();
+      const startMs = Date.now();
+      const summary = await runNightlyReconcile(getDb(), undefined, requestId);
+      const latencyMs = Date.now() - startMs;
+      const fields = {
+        requestId,
+        dateKey: summary.dateKey,
+        householdsChecked: summary.householdsChecked,
+        walletsChecked: summary.walletsChecked,
+        driftsFound: summary.driftsFound,
+        status: 200,
+        latencyMs,
+      };
+      const message = `Nightly reconcile ${summary.dateKey}: checked ${summary.householdsChecked} household(s), ${summary.walletsChecked} wallet(s), drifts=${summary.driftsFound}`;
+      if (summary.driftsFound > 0) {
+        logLedgerWarn("reconcile_nightly_complete", message, fields);
+      } else {
+        logLedgerInfo("reconcile_nightly_complete", message, fields);
+      }
     }
   );
 }

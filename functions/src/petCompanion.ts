@@ -7,6 +7,7 @@ import { FieldValue, getFirestore, Timestamp } from "firebase-admin/firestore";
 import {
   CHAT_SAFETY_SETTINGS, TECHNICAL_REASONS, cleanTopics, describeReplyShape, companionSafetyRule, guardChildMessage, guardCompanionReply, safeCompanionLine,
 } from "./storyEngine/companionGuard";
+import { errorSummary, extractRequestIdFromHeaders, logInfo, logWarn } from "./logging";
 
 if (!getApps().length) {
   initializeApp();
@@ -29,6 +30,7 @@ export interface ChatWithPetData {
 export const chatWithPet = onCall(
   { secrets: ["GEMINI_API_KEY"], cors: true },
   async (request) => {
+    const requestId = extractRequestIdFromHeaders(request.rawRequest?.headers as Record<string, unknown> | undefined);
     // Initialize Gemini using the secret from process.env inside the request
     const ai = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY });
     const db = getFirestore();
@@ -130,7 +132,10 @@ export const chatWithPet = onCall(
         }
       }
     } catch (parentErr) {
-      console.warn("Parent rules retrieval notice:", parentErr);
+      logWarn("parent_rules_lookup_error", "Parent rules retrieval notice", {
+        requestId,
+        error: errorSummary(parentErr),
+      });
     }
 
     // GUARDRAIL A: Master Companion Switch
@@ -175,7 +180,10 @@ export const chatWithPet = onCall(
           };
         }
       } catch (turnsErr) {
-        console.warn("Turns lookup notice:", turnsErr);
+        logWarn("chat_turns_lookup_error", "Turns lookup notice", {
+          requestId,
+          error: errorSummary(turnsErr),
+        });
       }
     }
 
@@ -222,7 +230,10 @@ You are ${pet.name}, a ${pet.personality} talking to ${childName} (ages 5–8).
         contents.push(...historyTurns);
       }
     } catch (histErr) {
-      console.warn("Chat history lookup notice:", histErr);
+      logWarn("chat_history_lookup_error", "Chat history lookup notice", {
+        requestId,
+        error: errorSummary(histErr),
+      });
     }
 
     // Contextual prompt injection if a specific habit quest is active
@@ -254,14 +265,18 @@ You are ${pet.name}, a ${pet.personality} talking to ${childName} (ages 5–8).
       try {
         return await callModel(true, maxOutputTokens);
       } catch (thinkingErr) {
-        console.warn("Chat model rejected the no-thinking setting; retrying with plain options:", thinkingErr);
+        logWarn("chat_model_thinking_retry", "Chat model rejected the no-thinking setting; retrying with plain options", {
+          requestId,
+          error: errorSummary(thinkingErr),
+        });
         return callModel(false, maxOutputTokens);
       }
     };
     type ModelReply = Awaited<ReturnType<typeof generateReply>>;
     // One diagnostic line per attempt: how the reply looked (never its text) and why the model stopped.
     const logReply = (attempt: string, reply: ModelReply, check: { ok: boolean; reason: string }) => {
-      console.log(JSON.stringify({
+      logInfo("chat_reply_diagnostics", "Pet companion reply diagnostics", {
+        requestId,
         chatReply: {
           attempt,
           ok: check.ok,
@@ -274,7 +289,7 @@ You are ${pet.name}, a ${pet.personality} talking to ${childName} (ages 5–8).
           thoughtTokens: reply.usageMetadata?.thoughtsTokenCount ?? null,
           ageTier: isToddler ? "toddler" : "kid",
         },
-      }));
+      });
     };
 
     // Check the reply before a child sees or hears it. A failed reply is replaced by a kind fixed line and
@@ -294,7 +309,10 @@ You are ${pet.name}, a ${pet.personality} talking to ${childName} (ages 5–8).
         response = again;
         checked = recheck;
       } catch (retryErr) {
-        console.warn("Chat retry failed; using the fixed line:", retryErr);
+        logWarn("chat_retry_failed", "Chat retry failed; using the fixed line", {
+          requestId,
+          error: errorSummary(retryErr),
+        });
       }
     }
     let replyText: string;
@@ -326,7 +344,10 @@ You are ${pet.name}, a ${pet.personality} talking to ${childName} (ages 5–8).
         });
       }
     } catch (saveErr) {
-      console.warn("Could not save chat history to Firestore:", saveErr);
+      logWarn("chat_history_save_error", "Could not save chat history to Firestore", {
+        requestId,
+        error: errorSummary(saveErr),
+      });
     }
 
     return { reply: replyText, petName: pet.name, safetyEvents };
