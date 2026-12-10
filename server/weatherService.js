@@ -19,25 +19,33 @@ export function weatherPlaceFromEnv(env = process.env) {
 
 export function createWeatherService({ env = process.env, fetchImpl = globalThis.fetch, now = () => Date.now() } = {}) {
   let cache = { at: 0, body: null, failedAt: 0 };
+  let inFlight = null;
 
   /** The parsed forecast, or null when it is off or unavailable. Never throws. */
   async function get() {
     if (env.WEATHER_DISABLED === 'true' || typeof fetchImpl !== 'function') return null;
     if (cache.body && now() - cache.at < TTL_MS) return cache.body;
     if (cache.failedAt && now() - cache.failedAt < FAIL_RETRY_MS) return cache.body && now() - cache.at < STALE_MS ? cache.body : null;
-    try {
-      const timeZone = env.CALENDAR_TIME_ZONE || env.REPORT_TIME_ZONE || 'America/New_York';
-      const res = await fetchImpl(openMeteoUrl({ ...weatherPlaceFromEnv(env), timeZone }), { headers: { Accept: 'application/json' }, signal: AbortSignal.timeout(10000) });
-      if (!res.ok) throw new Error(`Open-Meteo returned ${res.status}`);
-      const body = { ...parseOpenMeteo(await res.json()), fetchedAt: new Date(now()).toISOString() };
-      if (!body.days.length) throw new Error('Open-Meteo sent no days');
-      cache = { at: now(), body, failedAt: 0 };
-      return body;
-    } catch (err) {
-      console.warn('Weather unavailable:', err?.message || err);
-      cache.failedAt = now();
-      return cache.body && now() - cache.at < STALE_MS ? cache.body : null;
-    }
+    if (inFlight) return inFlight;
+    const p = (async () => {
+      try {
+        const timeZone = env.CALENDAR_TIME_ZONE || env.REPORT_TIME_ZONE || 'America/New_York';
+        const res = await fetchImpl(openMeteoUrl({ ...weatherPlaceFromEnv(env), timeZone }), { headers: { Accept: 'application/json' }, signal: AbortSignal.timeout(10000) });
+        if (!res.ok) throw new Error(`Open-Meteo returned ${res.status}`);
+        const body = { ...parseOpenMeteo(await res.json()), fetchedAt: new Date(now()).toISOString() };
+        if (!body.days.length) throw new Error('Open-Meteo sent no days');
+        cache = { at: now(), body, failedAt: 0 };
+        return body;
+      } catch (err) {
+        console.warn('Weather unavailable:', err?.message || err);
+        cache.failedAt = now();
+        return cache.body && now() - cache.at < STALE_MS ? cache.body : null;
+      } finally {
+        if (inFlight === p) inFlight = null;
+      }
+    })();
+    inFlight = p;
+    return p;
   }
 
   return { get };

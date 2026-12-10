@@ -35,20 +35,28 @@ async function geminiKidFact(events) {
 export function createFridgeExtrasService({ env = process.env, fetchImpl = globalThis.fetch, now = () => Date.now(), kidFact = geminiKidFact } = {}) {
   // One slot per extra: { day, value, failedAt }
   const slots = { space: {}, history: {}, sun: {} };
+  const inFlight = { space: null, history: null, sun: null };
 
   async function daily(name, today, load) {
     const slot = slots[name];
     if (slot.day === today && slot.value) return slot.value;
     if (slot.day === today && slot.failedAt && now() - slot.failedAt < FAIL_RETRY_MS) return slot.stale || null;
-    try {
-      const value = await load();
-      slots[name] = { day: today, value, stale: value || slot.stale || null };
-      return value;
-    } catch (err) {
-      console.warn(`Fridge ${name} unavailable:`, err?.message || err);
-      slots[name] = { day: today, value: null, failedAt: now(), stale: slot.value || slot.stale || null };
-      return slots[name].stale;
-    }
+    if (inFlight[name] && inFlight[name].day === today) return inFlight[name].promise;
+    const promise = (async () => {
+      try {
+        const value = await load();
+        slots[name] = { day: today, value, stale: value || slot.stale || null };
+        return value;
+      } catch (err) {
+        console.warn(`Fridge ${name} unavailable:`, err?.message || err);
+        slots[name] = { day: today, value: null, failedAt: now(), stale: slot.value || slot.stale || null };
+        return slots[name].stale;
+      } finally {
+        if (inFlight[name]?.promise === promise) inFlight[name] = null;
+      }
+    })();
+    inFlight[name] = { day: today, promise };
+    return promise;
   }
 
   /** { space, history, sun } for today; any of them may be null. Never throws. */

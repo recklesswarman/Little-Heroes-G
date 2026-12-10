@@ -256,20 +256,19 @@ export async function fetchHouseholdWithAdmin(adminDb, code) {
 
   // Balances come from public/walletSummary only once the ledger owns them. A household back
   // in legacy mode can still have an old summary from an earlier cutover.
-  if (state.ledgerMode === 'authoritative') {
-    const sumSnap = await hRef.collection('public').doc('walletSummary').get();
-    if (sumSnap.exists) {
-      state = mergeWalletSummaryIntoState(state, plainFirestoreData(sumSnap.data() || {}));
-    }
-  }
-
-  // Split Phase 5 non-currency subcollections, when they hold data
-  const [tasksSnap, habitsSnap, storiesSnap, logsSnap] = await Promise.all([
+  // Batch walletSummary with the split Phase 5 non-currency subcollections in one parallel round-trip.
+  const [sumSnap, tasksSnap, habitsSnap, storiesSnap, logsSnap] = await Promise.all([
+    state.ledgerMode === 'authoritative' ? hRef.collection('public').doc('walletSummary').get() : null,
     hRef.collection('tasks').get(),
     hRef.collection('habits').get(),
     hRef.collection('bedtime_stories').get(),
     hRef.collection('task_logs').get()
   ]);
+
+  if (sumSnap?.exists) {
+    state = mergeWalletSummaryIntoState(state, plainFirestoreData(sumSnap.data() || {}));
+  }
+
   const rows = (snap) => snap.docs.map((d) => ({ id: d.id, ...plainFirestoreData(d.data()) }));
   if (!tasksSnap.empty) state.taskForest = rows(tasksSnap);
   if (!habitsSnap.empty) state.habitIslands = rows(habitsSnap);
