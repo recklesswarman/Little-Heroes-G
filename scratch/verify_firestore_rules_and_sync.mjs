@@ -86,6 +86,9 @@ console.log('\n🔑 --- Suite 2: Client Auth Initialization & ensureAuthReady() 
 
 const { auth, isFirebaseAvailable, ensureAuthReady, firebaseConfig } = await import('../src/config/firebase.js');
 
+const firebaseConfigSrc = fs.readFileSync(path.join(REPO_ROOT, 'src/config/firebase.js'), 'utf8');
+check(!/^\s*ensureAuthReady\s*\(/m.test(firebaseConfigSrc), 'src/config/firebase.js does not eagerly call ensureAuthReady() at module top level (lazy anonymous auth)');
+
 check(typeof ensureAuthReady === 'function', 'ensureAuthReady is exported as a function from src/config/firebase.js');
 check(typeof firebaseConfig === 'object' && firebaseConfig.projectId === 'little-heroes-quest-8842', 'firebaseConfig points to projectId "little-heroes-quest-8842"');
 

@@ -15,39 +15,79 @@ import { persistentLink } from "./persistentLinkService.js";
 import { firestoreSync } from "./firestoreSyncService.js";
 import { isExistingActiveHousehold } from "../utils/householdHeuristics.js";
 
+export const OAUTH_REDIRECT_PENDING_KEY = 'lh_oauth_redirect_pending';
+const OAUTH_REDIRECT_TTL_MS = 5 * 60 * 1000;
+
+export function isOAuthRedirectPending() {
+  try {
+    if (typeof sessionStorage === 'undefined') return false;
+    const raw = sessionStorage.getItem(OAUTH_REDIRECT_PENDING_KEY);
+    if (!raw) return false;
+    const ts = Number(raw);
+    if (!Number.isFinite(ts) || Date.now() - ts > OAUTH_REDIRECT_TTL_MS) {
+      sessionStorage.removeItem(OAUTH_REDIRECT_PENDING_KEY);
+      return false;
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function setOAuthRedirectPending() {
+  try {
+    if (typeof sessionStorage !== 'undefined') {
+      sessionStorage.setItem(OAUTH_REDIRECT_PENDING_KEY, String(Date.now()));
+    }
+  } catch {}
+}
+
+function clearOAuthRedirectPending() {
+  try {
+    if (typeof sessionStorage !== 'undefined') {
+      sessionStorage.removeItem(OAUTH_REDIRECT_PENDING_KEY);
+    }
+  } catch {}
+}
+
 class FirebaseAuthService {
   constructor() {
     this.currentUser = null;
     this.init();
   }
 
+  isRedirectSignInPending() {
+    return isOAuthRedirectPending();
+  }
+
   init() {
+    store.getState().isAuthReady = true;
     if (!isFirebaseAvailable || !auth) {
-      store.getState().isAuthReady = true;
+      clearOAuthRedirectPending();
       return;
     }
 
-    // Safety timeout: Ensure isAuthReady flips to true within 1200ms even if network hangs
-    setTimeout(() => {
-      const state = store.getState();
-      if (!state.isAuthReady) {
-        state.isAuthReady = true;
-        store.notify();
-      }
-    }, 1200);
+    const hadPendingRedirect = isOAuthRedirectPending();
 
     // 1. Handle returning from redirect sign-in (mobile / popup-blocked fallback)
     getRedirectResult(auth)
       .then((result) => {
+        clearOAuthRedirectPending();
         if (result && result.user) {
           console.log("✅ Google redirect sign-in completed for:", result.user.email);
           Sound.fanfare();
           store.showReward("Google Account Linked!", `Welcome, ${result.user.displayName || 'Parent'}!`, 0, 0);
           this.handleAuthUser(result.user);
+        } else if (hadPendingRedirect) {
+          store.notify();
         }
       })
       .catch((err) => {
+        clearOAuthRedirectPending();
         console.warn("Redirect result notice:", err.message);
+        if (hadPendingRedirect) {
+          store.notify();
+        }
       });
 
     // 2. Listen to real-time auth state changes
@@ -64,7 +104,7 @@ class FirebaseAuthService {
     const state = store.getState();
     state.isAuthReady = true;
 
-    if (user) {
+    if (user && !user.isAnonymous) {
       console.log("Firebase Auth: User authenticated as", user.displayName || user.email || user.uid);
 
       // REVOCATION BARRIER: If device is revoked, prohibit auto-healing into active household
@@ -158,7 +198,11 @@ class FirebaseAuthService {
       store.saveState(false);
       store.notify();
     } else {
-      console.log("Firebase Auth: No active Google session (offline or child/household device)");
+      if (user?.isAnonymous) {
+        console.log("Firebase Auth: Anonymous device session active (skipping parent household lookup)");
+      } else {
+        console.log("Firebase Auth: No active Google session (offline or child/household device)");
+      }
       
       const activeHouseholdCode = (state.household?.syncCode || (persistentLink.isLinked() ? persistentLink.getSession()?.householdCode : '')).trim().toUpperCase();
       const hasConfiguredHousehold = isExistingActiveHousehold({
@@ -226,9 +270,11 @@ class FirebaseAuthService {
       ) {
         console.log("Popup blocked by browser, switching to signInWithRedirect...");
         try {
+          setOAuthRedirectPending();
           await signInWithRedirect(auth, googleProvider);
           return;
         } catch (redirErr) {
+          clearOAuthRedirectPending();
           console.warn("Redirect sign-in error:", redirErr.message);
         }
       }
