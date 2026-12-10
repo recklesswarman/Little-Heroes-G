@@ -1,4 +1,4 @@
-import { Firestore, Timestamp, Transaction } from "firebase-admin/firestore";
+import { Firestore, QueryDocumentSnapshot, Timestamp, Transaction } from "firebase-admin/firestore";
 import { HttpsError } from "firebase-functions/v2/https";
 import {
   AuthContext,
@@ -103,36 +103,89 @@ async function countOwnedPetsAndSlots(
   return { ownedPetCount, extraHabitatSlots };
 }
 
+const DEFAULT_RECONCILE_TXN_PAGE_SIZE = 500;
+
+export interface ReconcileWalletCheckpoint {
+  version: number;
+  balances: {
+    GOLD_POINTS: number;
+    HABIT_TOKENS: number;
+    HERO_XP: number;
+  };
+  held: {
+    GOLD_POINTS: number;
+  };
+  pets: Record<string, { PET_SPARKS: number; PET_XP: number }>;
+}
+
+export interface ReconcileWalletOptions {
+  /** Preloaded wallet document data; skips reading wallets/{heroId} when provided. */
+  walletData?: Record<string, any>;
+  /**
+   * Preloaded checkpoint entry for this hero from ledger_config/reconcile.
+   * Pass `null` when ledger_config/reconcile was already read and has no entry for this hero.
+   * Leave `undefined` to read ledger_config/reconcile from Firestore.
+   */
+  checkpoint?: Partial<ReconcileWalletCheckpoint> | null;
+  /** Maximum transactions fetched per page when streaming ledger_transactions. */
+  txnPageSize?: number;
+  /** When true, skips writing ledger_config/reconcile and returns `nextCheckpoint` for caller batching. */
+  deferCheckpointWrite?: boolean;
+}
+
+export interface ReconcileWalletResult {
+  ok: boolean;
+  drift: Record<string, number>;
+  checkedCount: number;
+  newVersion: number;
+  nextCheckpoint?: ReconcileWalletCheckpoint;
+}
+
 /**
  * Incremental wallet reconciliation helper (used by ledgerReconcileNightly and emulator tests).
- * Queries transactions by (heroId ASC, walletVersionAfter ASC) strictly above checkpointVersion.
+ * Queries transactions by (heroId ASC, walletVersionAfter ASC) strictly above checkpointVersion
+ * in fixed-size cursor pages.
  */
 export async function reconcileWalletIncremental(
   db: Firestore,
   code: string,
-  heroId: string
-): Promise<{ ok: boolean; drift: Record<string, number>; checkedCount: number; newVersion: number }> {
+  heroId: string,
+  opts: ReconcileWalletOptions = {}
+): Promise<ReconcileWalletResult> {
   const hRef = householdRef(db, code);
-  const walletSnap = await hRef.collection("wallets").doc(heroId).get();
-  if (!walletSnap.exists) {
-    throw new HttpsError("not-found", `Wallet ${heroId} not found`);
+  let wallet: Record<string, any>;
+  if (opts.walletData !== undefined) {
+    wallet = opts.walletData || {};
+  } else {
+    const walletSnap = await hRef.collection("wallets").doc(heroId).get();
+    if (!walletSnap.exists) {
+      throw new HttpsError("not-found", `Wallet ${heroId} not found`);
+    }
+    wallet = walletSnap.data() || {};
   }
-  const wallet = walletSnap.data() || {};
+
   const ckRef = hRef.collection("ledger_config").doc("reconcile");
-  const ckSnap = await ckRef.get();
-  const ck = ckSnap.data()?.wallets?.[heroId] || {
+  let rawCk: Partial<ReconcileWalletCheckpoint> | null | undefined;
+  if (opts.checkpoint !== undefined) {
+    rawCk = opts.checkpoint;
+  } else {
+    const ckSnap = await ckRef.get();
+    rawCk = ckSnap.data()?.wallets?.[heroId];
+  }
+  const ck = rawCk || {
     version: 0,
     balances: { GOLD_POINTS: 0, HABIT_TOKENS: 0, HERO_XP: 0 },
     held: { GOLD_POINTS: 0 },
     pets: {}
   };
 
-  const txnsSnap = await hRef
+  const ckVersion = Number(ck.version) || 0;
+  const pageSize = Math.max(1, Math.trunc(opts.txnPageSize ?? DEFAULT_RECONCILE_TXN_PAGE_SIZE));
+  const baseQuery = hRef
     .collection("ledger_transactions")
     .where("heroId", "==", heroId)
-    .where("walletVersionAfter", ">", ck.version)
-    .orderBy("walletVersionAfter", "asc")
-    .get();
+    .where("walletVersionAfter", ">", ckVersion)
+    .orderBy("walletVersionAfter", "asc");
 
   const running = {
     GOLD_POINTS: Number(ck.balances?.GOLD_POINTS) || 0,
@@ -148,38 +201,53 @@ export async function reconcileWalletIncremental(
   }
   let unattributedPetDelta = false;
   const petEntry = (pid: string) => (runningPets[pid] ||= { PET_SPARKS: 0, PET_XP: 0 });
-  let expectedPrevVersion = Number(ck.version) || 0;
+  let expectedPrevVersion = ckVersion;
   let versionGap = false;
+  let checkedCount = 0;
 
-  txnsSnap.forEach((docSnap) => {
-    const t = docSnap.data();
-    if (t.walletVersionBefore !== expectedPrevVersion || t.walletVersionAfter !== expectedPrevVersion + 1) {
-      versionGap = true;
+  let lastDoc: QueryDocumentSnapshot | null = null;
+  for (;;) {
+    let pageQuery = baseQuery.limit(pageSize);
+    if (lastDoc) {
+      pageQuery = pageQuery.startAfter(lastDoc);
     }
-    expectedPrevVersion = Number(t.walletVersionAfter) || expectedPrevVersion + 1;
-    running.GOLD_POINTS += Number(t.delta?.GOLD_POINTS) || 0;
-    running.HABIT_TOKENS += Number(t.delta?.HABIT_TOKENS) || 0;
-    running.HERO_XP += Number(t.delta?.HERO_XP) || 0;
-    runningHeld += Number(t.heldDelta?.GOLD_POINTS) || 0;
-    const metaPets = t.metadata?.pets;
-    if (metaPets && typeof metaPets === "object") {
-      for (const [pid, v] of Object.entries(metaPets as Record<string, { PET_SPARKS?: number; PET_XP?: number }>)) {
-        petEntry(pid).PET_SPARKS += Number(v?.PET_SPARKS) || 0;
-        petEntry(pid).PET_XP += Number(v?.PET_XP) || 0;
+    const pageSnap = await pageQuery.get();
+    if (pageSnap.empty) break;
+
+    for (const docSnap of pageSnap.docs) {
+      checkedCount++;
+      const t = docSnap.data();
+      if (t.walletVersionBefore !== expectedPrevVersion || t.walletVersionAfter !== expectedPrevVersion + 1) {
+        versionGap = true;
       }
-    } else {
-      const ds = Number(t.delta?.PET_SPARKS) || 0;
-      const dx = Number(t.delta?.PET_XP) || 0;
-      if (ds !== 0 || dx !== 0) {
-        if (t.petId === undefined || t.petId === null) {
-          unattributedPetDelta = true;
-        } else {
-          petEntry(String(t.petId)).PET_SPARKS += ds;
-          petEntry(String(t.petId)).PET_XP += dx;
+      expectedPrevVersion = Number(t.walletVersionAfter) || expectedPrevVersion + 1;
+      running.GOLD_POINTS += Number(t.delta?.GOLD_POINTS) || 0;
+      running.HABIT_TOKENS += Number(t.delta?.HABIT_TOKENS) || 0;
+      running.HERO_XP += Number(t.delta?.HERO_XP) || 0;
+      runningHeld += Number(t.heldDelta?.GOLD_POINTS) || 0;
+      const metaPets = t.metadata?.pets;
+      if (metaPets && typeof metaPets === "object") {
+        for (const [pid, v] of Object.entries(metaPets as Record<string, { PET_SPARKS?: number; PET_XP?: number }>)) {
+          petEntry(pid).PET_SPARKS += Number(v?.PET_SPARKS) || 0;
+          petEntry(pid).PET_XP += Number(v?.PET_XP) || 0;
+        }
+      } else {
+        const ds = Number(t.delta?.PET_SPARKS) || 0;
+        const dx = Number(t.delta?.PET_XP) || 0;
+        if (ds !== 0 || dx !== 0) {
+          if (t.petId === undefined || t.petId === null) {
+            unattributedPetDelta = true;
+          } else {
+            petEntry(String(t.petId)).PET_SPARKS += ds;
+            petEntry(String(t.petId)).PET_XP += dx;
+          }
         }
       }
     }
-  });
+
+    if (pageSnap.size < pageSize) break;
+    lastDoc = pageSnap.docs[pageSnap.docs.length - 1];
+  }
 
   const drift: Record<string, number> = {};
   if (running.GOLD_POINTS !== (wallet.balances?.GOLD_POINTS ?? 0)) {
@@ -208,21 +276,25 @@ export async function reconcileWalletIncremental(
 
   const ok = Object.keys(drift).length === 0;
   if (ok) {
+    const nextCheckpoint: ReconcileWalletCheckpoint = {
+      version: expectedPrevVersion,
+      balances: running,
+      held: { GOLD_POINTS: runningHeld },
+      pets: runningPets
+    };
+    if (opts.deferCheckpointWrite) {
+      return { ok, drift, checkedCount, newVersion: expectedPrevVersion, nextCheckpoint };
+    }
     await ckRef.set(
       {
         wallets: {
-          [heroId]: {
-            version: expectedPrevVersion,
-            balances: running,
-            held: { GOLD_POINTS: runningHeld },
-            pets: runningPets
-          }
+          [heroId]: nextCheckpoint
         }
       },
       { merge: true }
     );
   }
-  return { ok, drift, checkedCount: txnsSnap.size, newVersion: expectedPrevVersion };
+  return { ok, drift, checkedCount, newVersion: expectedPrevVersion };
 }
 
 const LEDGER_MONEY_ACTIONS = new Set([
