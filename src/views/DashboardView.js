@@ -471,7 +471,7 @@ export function renderDashboardView() {
                   </div>
                   <div class="flex flex-col min-w-0 flex-1">
                     <h3 class="font-headline text-sm sm:text-base font-bold text-inverse-surface leading-snug truncate">
-                      <button type="button" data-habit-card-id="${h.id}" class="stretched-action btn-reset habit-card-primary-btn w-full truncate text-left">${escapeHtml(h.title)}</button>
+                      <button type="button" data-habit-card-id="${h.id}" data-is-ar="${isToothbrushHabit ? 'true' : 'false'}" class="stretched-action btn-reset habit-card-primary-btn w-full truncate text-left">${escapeHtml(h.title)}</button>
                     </h3>
                     <p class="text-xs text-on-surface-variant line-clamp-1 mt-0.5">${escapeHtml(h.desc)}</p>
                     ${isNeedsRedo ? `
@@ -598,7 +598,7 @@ export function renderDashboardView() {
                       ${t.isAR ? `<span class="text-[9px] font-black uppercase text-error bg-error/15 px-2 py-0.5 rounded-md">AR Mode</span>` : ''}
                     </div>
                     <h3 class="font-headline text-sm sm:text-base font-bold text-inverse-surface leading-snug truncate mt-0.5">
-                      <button type="button" data-task-card-id="${t.id}" class="stretched-action btn-reset task-card-primary-btn w-full truncate text-left">${escapeHtml(t.title)}</button>
+                      <button type="button" data-task-card-id="${t.id}" data-is-ar="${t.isAR ? 'true' : 'false'}" class="stretched-action btn-reset task-card-primary-btn w-full truncate text-left">${escapeHtml(t.title)}</button>
                     </h3>
                     ${isNeedsRedo ? `
                       <p class="text-[11px] text-amber-300 font-bold mt-1 flex items-center gap-1">
@@ -915,10 +915,11 @@ export function attachDashboardListeners() {
   document.querySelectorAll('.habit-card-primary-btn').forEach((btn) => {
     btn.addEventListener('click', () => {
       const habitId = btn.getAttribute('data-habit-card-id');
-      const card = btn.closest('.habit-card-item');
       const habit = (store.getState().habitIslands || []).find((h) => h.id === habitId);
       triggerQuestVoice(habit?.title || '', habitId || '', habit?.desc || '');
-      const isAR = card?.querySelector('.habit-ar-launch-btn');
+      const isAR =
+        btn.getAttribute('data-is-ar') === 'true' ||
+        Boolean(habit?.isAR || habit?.id?.includes('brush') || habit?.id === 'toothbrush_adventure_battle');
       if (isAR) {
         launchToothbrushBattle();
       } else if (habitId) {
@@ -947,10 +948,9 @@ export function attachDashboardListeners() {
   document.querySelectorAll('.task-card-primary-btn').forEach((btn) => {
     btn.addEventListener('click', () => {
       const taskId = btn.getAttribute('data-task-card-id');
-      const card = btn.closest('.task-card-item');
       const task = (store.getState().taskForest || []).find((t) => t.id === taskId);
       triggerQuestVoice(task?.title || '', taskId || '', task?.desc || '');
-      const isAR = card?.querySelector('.task-ar-launch-btn');
+      const isAR = btn.getAttribute('data-is-ar') === 'true' || Boolean(task?.isAR);
       if (isAR) {
         launchToothbrushBattle();
       } else if (taskId) {
