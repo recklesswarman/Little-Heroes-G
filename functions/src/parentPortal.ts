@@ -1,6 +1,7 @@
 // Parent Portal Insights & Controls Cloud Function powered by Google Gemini SDK (@google/genai)
 
 import { onCall, HttpsError } from "firebase-functions/v2/https";
+import * as logger from "firebase-functions/logger";
 import { GoogleGenAI, Type } from "@google/genai";
 import { getApps, initializeApp } from "firebase-admin/app";
 import { FieldValue, getFirestore } from "firebase-admin/firestore";
@@ -145,9 +146,17 @@ Generate a concise, uplifting Parent Insight report in valid JSON:
     });
 
     let insights: any = null;
+    let degraded = false;
     try {
       insights = JSON.parse(response.text || "{}");
-    } catch {
+    } catch (parseErr) {
+      degraded = true;
+      logger.warn("Parent insights JSON parse failed; using static fallback", {
+        event: "parent_insights_parse_fallback",
+        reason: "parse_error",
+        errorMessage: parseErr instanceof Error ? parseErr.message : String(parseErr),
+        responseLength: typeof response.text === "string" ? response.text.length : 0
+      });
       insights = {
         executiveSummary: "Your little heroes are building strong daily habits and demonstrating great consistency!",
         praiseHighlights: ["Consistent daily routine completion", "Great enthusiasm for learning quests"],
@@ -160,10 +169,14 @@ Generate a concise, uplifting Parent Insight report in valid JSON:
     return {
       household,
       insights,
+      ...(degraded ? { degraded: true } : {}),
       generatedAt: new Date().toISOString()
     };
   } catch (error: any) {
-    console.error("Error in getParentInsights:", error);
+    logger.error("Error in getParentInsights", {
+      event: "parent_insights_error",
+      errorMessage: error instanceof Error ? error.message : String(error)
+    });
     throw new HttpsError("internal", error.message || "Failed to generate parent insights.");
   }
 });
