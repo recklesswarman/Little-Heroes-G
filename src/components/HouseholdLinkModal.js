@@ -9,7 +9,10 @@ import { persistentLink } from '../services/persistentLinkService.js';
 let isHouseholdModalOpen = false;
 
 export function renderHouseholdLinkModal() {
-  if (!isHouseholdModalOpen) return '';
+  if (!isHouseholdModalOpen || !store.isParentUnlocked()) {
+    isHouseholdModalOpen = false;
+    return '';
+  }
 
   const state = store.getState();
   const household = state.household;
@@ -182,6 +185,7 @@ export function renderHouseholdLinkModal() {
 
 export function initHouseholdModal() {
   window.addEventListener('open-household-modal', () => {
+    if (!store.isParentUnlocked()) return;
     isHouseholdModalOpen = true;
     store.notify();
   });
