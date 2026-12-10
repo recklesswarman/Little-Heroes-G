@@ -20,6 +20,7 @@ import { normalizeMealPlan, buildMealDays, MEAL_LABELS, MEAL_EMOJI } from '../..
 import { EXTRA_GROUP_LABELS } from '../../shared/schoolMenu.js';
 import { openMeteoUrl, parseOpenMeteo } from '../../shared/weather.js';
 import { eveningState, formatCountdown } from '../../shared/fridgeExtras.js';
+import { renderAppShell } from '../components/AppShell.js';
 
 const REFRESH_MS = 60 * 1000;
 const CLOCK_MS = 15 * 1000;
@@ -336,6 +337,7 @@ export function renderFridgeBody(snapshot, { now = new Date(), calendarView = ge
     : '';
   if (night) {
     return `
+      <h1 class="sr-only">Fridge Display</h1>
       <div class="flex-1 flex flex-col items-center justify-center text-center gap-6 p-8 opacity-80">
         <div class="text-6xl">🌙</div>
         <div class="fridge-clock font-headline text-8xl font-black text-slate-200" data-fridge-clock></div>
@@ -348,6 +350,7 @@ export function renderFridgeBody(snapshot, { now = new Date(), calendarView = ge
   const cols = Math.min(Math.max(snapshot.heroes.length, 1), 3);
   const monthView = calendarView === 'month';
   return `
+    <h1 class="sr-only">Fridge Display</h1>
     ${renderBedtimeCountdown(snapshot, now)}
     <div class="flex-1 grid gap-4 p-4 min-h-0${evening ? ' fridge-evening' : ''}"${evening ? ' data-fridge-evening' : ''} style="grid-template-columns: repeat(${cols}, minmax(0, 1fr)) ${monthView ? 'minmax(420px, 1.8fr)' : 'minmax(280px, 0.8fr)'};">
       ${snapshot.heroes.map(renderHero).join('') || '<p class="text-2xl text-slate-300 font-bold">No hero profiles yet.</p>'}
@@ -377,24 +380,35 @@ export function renderFridgeBody(snapshot, { now = new Date(), calendarView = ge
 }
 
 export function renderFridgeDisplayView() {
-  return `
-    <div id="fridge-display-root" class="fixed inset-0 z-[200] bg-slate-950 text-white flex flex-col font-body select-none overflow-hidden">
-      <header class="flex items-center justify-between px-6 pt-4">
-        <div class="flex items-baseline gap-4">
-          <span class="fridge-clock font-headline text-5xl font-black" data-fridge-clock></span>
-          <span class="text-2xl font-bold text-slate-300" data-fridge-date></span>
-        </div>
-        <div class="flex items-center gap-3">
-          <span class="text-sm font-bold text-slate-500" data-fridge-updated></span>
-          ${isFridgeMode() ? `<button type="button" data-fridge-exit class="h-11 px-4 rounded-full bg-slate-800/60 text-slate-300 flex items-center gap-2 font-bold" aria-label="Turn off fridge mode">
-            <span class="material-symbols-outlined text-lg" aria-hidden="true">kitchen</span><span>Fridge mode off</span>
-          </button>` : `<button type="button" data-fridge-exit class="w-11 h-11 rounded-full bg-slate-800/60 text-slate-400 flex items-center justify-center" aria-label="Leave fridge display">
-            <span class="text-xl font-black" aria-hidden="true">✕</span>
-          </button>`}
-        </div>
-      </header>
-      <div class="flex-1 flex flex-col min-h-0" data-fridge-body>${renderFridgeBody(lastSnapshot)}</div>
-    </div>`;
+  const headerHtml = `
+    <header class="flex items-center justify-between px-6 pt-4">
+      <div class="flex items-baseline gap-4">
+        <span class="fridge-clock font-headline text-5xl font-black" data-fridge-clock></span>
+        <span class="text-2xl font-bold text-slate-300" data-fridge-date></span>
+      </div>
+      <div class="flex items-center gap-3">
+        <span class="text-sm font-bold text-slate-500" data-fridge-updated></span>
+        ${isFridgeMode() ? `<button type="button" data-fridge-exit class="h-11 px-4 rounded-full bg-slate-800/60 text-slate-300 flex items-center gap-2 font-bold" aria-label="Turn off fridge mode">
+          <span class="material-symbols-outlined text-lg" aria-hidden="true">kitchen</span><span>Fridge mode off</span>
+        </button>` : `<button type="button" data-fridge-exit class="w-11 h-11 rounded-full bg-slate-800/60 text-slate-400 flex items-center justify-center" aria-label="Leave fridge display">
+          <span class="text-xl font-black" aria-hidden="true">✕</span>
+        </button>`}
+      </div>
+    </header>
+  `;
+
+  return renderAppShell({
+    mode: 'standalone',
+    rootId: 'fridge-display-root',
+    rootClass: 'fixed inset-0 z-[200] bg-slate-950 text-white flex flex-col font-body select-none overflow-hidden',
+    showSkipLink: true,
+    headerHtml,
+    mainClass: 'flex-1 flex flex-col min-h-0 focus:outline-none',
+    mainAttrs: 'data-fridge-body',
+    content: renderFridgeBody(lastSnapshot),
+    pageTitle: 'Fridge Display',
+    srOnlyHeading: false
+  });
 }
 
 function updateClock(root) {

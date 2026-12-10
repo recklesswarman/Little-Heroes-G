@@ -95,6 +95,64 @@ const LOADING_LABELS = {
   fridge: 'the Fridge Display'
 };
 
+export const VIEW_TITLES = Object.freeze({
+  dashboard: 'Hero Dashboard',
+  world_map: 'Adventure Map',
+  quest_map: 'Adventure Map',
+  adventures_map: 'Adventure Map',
+  adventure_map: 'Adventure Map',
+  learn: 'Adventure Map',
+  '/learn': 'Adventure Map',
+  pet_sanctuary: 'Pet Sanctuary',
+  'pet-sanctuary': 'Pet Sanctuary',
+  pet_pen: 'Pet Sanctuary',
+  'pet-pen': 'Pet Sanctuary',
+  evolution: 'Pet Sanctuary',
+  dino_workout: 'Prehistoric Hero Workout',
+  pet_roster: 'The 24 Pet Roster',
+  pet_detail: 'Pet Details',
+  pet_bath: 'Pet Bath Time',
+  pet_locker: 'Pet Gear Locker',
+  shop: 'The Hero Shop',
+  battle: 'Brushing Battle',
+  ar_battle: 'Brushing Battle',
+  dental_battle: 'Brushing Battle',
+  boost: 'Brushing Battle',
+  '/boost': 'Brushing Battle',
+  dance_party: 'Dance Party & Arcade',
+  teamwork_preview: 'Dance Party & Arcade',
+  'teamwork-preview': 'Dance Party & Arcade',
+  '/teamwork-preview': 'Dance Party & Arcade',
+  '/teamwork_preview': 'Dance Party & Arcade',
+  profile: 'Hero Profile',
+  hero_hq: 'Hero HQ',
+  hero_forge: 'Hero HQ',
+  'hero-forge': 'Hero HQ',
+  parent_portal: 'Parent Admin Portal',
+  bedtime_sanctuary: 'Bedtime AI Storybook',
+  'bedtime-sanctuary': 'Bedtime AI Storybook',
+  bedtime_story: 'Bedtime AI Storybook',
+  'bedtime-story': 'Bedtime AI Storybook',
+  storybook: 'Bedtime AI Storybook',
+  letters: 'Letter Sounds',
+  letter_sounds: 'Letter Sounds',
+  math_lab: 'Math Lab',
+  story_library: 'Picture Book Library',
+  picture_books: 'Picture Book Library',
+  fridge: 'Fridge Display',
+  'fridge-display': 'Fridge Display',
+  kiosk: 'Fridge Display'
+});
+
+/** Returns a human-readable screen title for any route key or alias. */
+export function getViewTitle(viewKey) {
+  if (viewKey && VIEW_TITLES[viewKey]) return VIEW_TITLES[viewKey];
+  if (viewKey && LOADING_LABELS[viewKey]) {
+    return LOADING_LABELS[viewKey].replace(/^the\s+/i, '');
+  }
+  return 'Little Hero Adventures';
+}
+
 /** The card shown while a screen loads, or with a retry button if it couldn't be fetched. */
 export function renderViewLoading(key) {
   const label = LOADING_LABELS[key] || 'this screen';
