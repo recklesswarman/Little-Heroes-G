@@ -15,13 +15,11 @@ await test('the label is the short commit id of the build', () => {
   assert.equal(getBuildLabel(''), 'build');
   assert.ok(!/[<>"'() ]/.test(getBuildLabel('<img src=x onerror=alert(1)>')));
 });
-await test('the header badge shows the real build from tablets up, with no old static label', () => {
+await test('the raw build hash badge is permanently removed from TopHeader', () => {
   const src = fs.readFileSync(new URL('../src/components/TopHeader.js', import.meta.url), 'utf8');
-  const button = src.slice(src.indexOf('id="header-version-btn"'), src.indexOf('</button>', src.indexOf('id="header-version-btn"')));
-  assert.ok(!button.includes('hidden lg:flex'), 'badge must be visible below the lg breakpoint');
-  assert.ok(!button.includes('v3.1 3D') && button.includes('${buildLabel}'));
+  assert.ok(!src.includes('id="header-version-btn"'), 'header-version-btn must not be rendered in TopHeader');
 });
-await test('phones get the build and a "Reload latest" button in the parent portal settings', () => {
+await test('the build version and "Reload latest" button live in the parent portal diagnostics/settings', () => {
   const src = fs.readFileSync(new URL('../src/views/ParentPortalView.js', import.meta.url), 'utf8');
   assert.ok(src.includes('parent-reload-latest-btn') && src.includes('getBuildLabel()'));
   assert.ok(/getElementById\('parent-reload-latest-btn'\)\?\.addEventListener\('click'/.test(src));

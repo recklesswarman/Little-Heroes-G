@@ -1,4 +1,4 @@
-import { store } from '../state/store.js';
+import { store, KID_AVATARS } from '../state/store.js';
 import { escapeHtml } from '../utils/escapeHtml.js';
 import { safeImageUrl } from '../utils/safeImageUrl.js';
 import { getTaskVisualSvg } from '../utils/taskVisuals.js';
@@ -12,6 +12,129 @@ import { getCurrentWeeklyChallenge } from '../data/hygieneBossesData.js';
 import { isChoreForHeroToday, dayKey } from '../../shared/familyInsights.js';
 import { getLastCalendarPlan } from '../services/familyCalendarService.js';
 import { BUNDLED_SCHOOL_CALENDAR } from '../../shared/schoolCalendar.js';
+import * as LiveRexWidget from '../components/LiveRexWidget.js';
+
+const PREFERRED_STARTER_IDS = ['drink_water', 'gentle_words', 'toothbrush_adventure_battle'];
+
+function selectStarterQuests(habitIslands = [], taskForest = []) {
+  const picked = [];
+  const seen = new Set();
+
+  const tryAdd = (item, source) => {
+    if (!item || !item.id || seen.has(item.id) || picked.length >= 3) return;
+    seen.add(item.id);
+    picked.push({ item, source });
+  };
+
+  for (const id of PREFERRED_STARTER_IDS) {
+    const foundHabit = habitIslands.find((h) => h && h.id === id);
+    if (foundHabit) tryAdd(foundHabit, 'habit');
+  }
+  for (const h of habitIslands) {
+    tryAdd(h, 'habit');
+  }
+  for (const t of taskForest) {
+    tryAdd(t, 'task');
+  }
+  return picked;
+}
+
+function renderStarterDashboardView({ hero, starterQuests }) {
+  const avatarUrl = safeImageUrl(hero.avatar, KID_AVATARS[0].url);
+
+  return `
+    <div class="max-w-5xl mx-auto px-3 sm:px-6 pt-3 sm:pt-6 pb-24 flex flex-col gap-4 sm:gap-6 animate-fade-in w-full max-w-full min-w-0 overflow-x-hidden">
+      <!-- COMPACT HERO BANNER & PLAIN-LANGUAGE CURRENCY GUIDE -->
+      <section data-purpose="compact-hero-greeting" class="w-full rounded-2xl sm:rounded-3xl bg-surface-container border-2 border-surface-container-highest px-4 py-3 sm:px-6 sm:py-4 flex flex-wrap lg:flex-nowrap items-center justify-between gap-3 sm:gap-4 card-shadow min-w-0">
+        <!-- Left: Hero Avatar & Level -->
+        <div class="order-1 flex items-center gap-3 shrink-0 min-w-0">
+          <div id="dash-hero-avatar-trigger" class="w-11 h-11 sm:w-12 sm:h-12 rounded-xl bg-surface-container-high border-2 border-primary overflow-hidden flex items-center justify-center shadow-inner shrink-0 cursor-pointer hover:scale-105 active:scale-95 transition-transform" title="Tap your hero to giggle or do a backflip!">
+            <img id="dash-hero-avatar-img" class="w-full h-full object-cover select-none" src="${escapeHtml(avatarUrl)}" alt="${escapeHtml(hero.name)}" onerror="this.onerror=null; this.src='${KID_AVATARS[0].url}';" />
+          </div>
+          <div class="min-w-0">
+            <h1 class="font-headline text-base sm:text-lg font-black text-inverse-surface leading-tight truncate">${escapeHtml(hero.name)}</h1>
+            <p class="text-xs font-bold text-on-surface-variant truncate">Level ${hero.level || 1} • ${escapeHtml(hero.title || 'Brave Adventurer')}</p>
+          </div>
+        </div>
+
+        <!-- Right: Docked Companion Cheer Button (zero floating overlap) -->
+        <div class="order-2 lg:order-3 flex items-center gap-2 shrink-0">
+          ${typeof LiveRexWidget.renderLiveRexWidget === 'function' ? LiveRexWidget.renderLiveRexWidget({ docked: true }) : ''}
+        </div>
+
+        <!-- Center/Inline: Plain-Language Tokens & Points Guide -->
+        <p class="order-3 lg:order-2 w-full lg:w-auto lg:flex-1 text-xs sm:text-sm text-on-surface-variant text-left lg:text-center font-bold leading-snug">
+          Complete a quest to earn <span class="text-secondary font-black">Tokens</span> for fun gear and <span class="text-tertiary font-black">Points</span> for family rewards
+        </p>
+      </section>
+
+      <!-- TODAY'S STARTER QUESTS (ABOVE THE FOLD) -->
+      <section data-purpose="starter-quests-section" class="flex flex-col gap-3 sm:gap-4 w-full min-w-0">
+        <div class="flex items-center justify-between px-1">
+          <h2 class="font-headline text-lg sm:text-xl font-black text-inverse-surface tracking-tight">Today's Starter Quests</h2>
+        </div>
+
+        <div class="grid grid-cols-1 md:grid-cols-3 gap-3 sm:gap-5 w-full min-w-0">
+          ${starterQuests
+            .map(({ item, source }) => {
+              const isHabit = source === 'habit';
+              const isToothbrushQuest = Boolean(item.isAR || item.id?.includes('brush') || item.id === 'toothbrush_adventure_battle');
+              const isWater = item.id === 'drink_water';
+
+              const iconBoxClass = isToothbrushQuest
+                ? 'bg-rose-500/15 border-rose-500/30 text-rose-400'
+                : isWater
+                ? 'bg-sky-500/15 border-sky-500/30 text-sky-400'
+                : 'bg-emerald-500/15 border-emerald-500/30 text-emerald-400';
+
+              const cardAttr = isHabit ? `data-habit-card-id="${item.id}"` : `data-task-card-id="${item.id}"`;
+              const cardClass = isHabit ? 'habit-card-item' : 'task-card-item';
+
+              const actionBtnHtml = isToothbrushQuest
+                ? `<button ${isHabit ? `data-habit-ar-id="${item.id}"` : `data-task-ar-id="${item.id}"`} type="button" class="${isHabit ? 'habit-ar-launch-btn' : 'task-ar-launch-btn'} min-w-[84px] md:w-full min-h-[44px] px-4 py-2 rounded-full bg-rose-500 hover:bg-rose-400 text-white font-headline font-black text-xs sm:text-sm flex items-center justify-center gap-1.5 shrink-0 transition-all active:scale-95 shadow-sm cursor-pointer" title="Launch Toothbrush AR Battle">
+                    <span class="material-symbols-outlined text-base">bolt</span>
+                    <span>Battle</span>
+                  </button>`
+                : `<button ${isHabit ? `data-habit-id="${item.id}"` : `data-task-id="${item.id}"`} type="button" aria-label="Complete ${escapeHtml(item.title)}" class="${isHabit ? 'habit-check-btn' : 'task-check-btn'} w-12 h-12 md:w-full min-w-[48px] min-h-[44px] md:px-4 rounded-full bg-primary hover:brightness-110 text-on-primary font-headline font-black text-sm flex items-center justify-center gap-1.5 shrink-0 transition-all active:scale-95 shadow-sm cursor-pointer" title="Complete Quest">
+                    <span class="material-symbols-outlined text-xl font-black" style="font-variation-settings: 'FILL' 1;">check</span>
+                    <span class="hidden md:inline">Complete</span>
+                  </button>`;
+
+              return `
+                <article ${cardAttr} class="${cardClass} rounded-2xl bg-surface-container border-2 border-surface-container-highest hover:border-primary/50 p-3.5 sm:p-5 flex flex-row md:flex-col items-center md:items-stretch justify-between gap-3 md:gap-5 transition-all card-shadow cursor-pointer min-w-0">
+                  <div class="flex flex-col gap-2 md:gap-3.5 min-w-0 flex-1">
+                    <div class="flex items-center gap-3 min-w-0">
+                      <div class="w-11 h-11 sm:w-12 sm:h-12 rounded-xl border ${iconBoxClass} flex items-center justify-center shrink-0">
+                        <span class="material-symbols-outlined text-2xl select-none" style="font-variation-settings: 'FILL' 1;">${item.icon || 'star'}</span>
+                      </div>
+                      <h3 class="font-headline text-sm sm:text-base md:text-lg font-black text-inverse-surface leading-snug line-clamp-2">${escapeHtml(item.title)}</h3>
+                    </div>
+
+                    <div class="flex flex-wrap items-center gap-1.5 sm:gap-2">
+                      <span class="px-2.5 py-0.5 rounded-full bg-amber-500/15 border border-amber-500/30 text-secondary text-[11px] sm:text-xs font-black whitespace-nowrap">+${item.coins || 15} Tokens</span>
+                      <span class="px-2.5 py-0.5 rounded-full bg-sky-500/15 border border-sky-500/30 text-tertiary text-[11px] sm:text-xs font-black whitespace-nowrap">+${item.points || 5} Points</span>
+                    </div>
+                  </div>
+
+                  <div class="flex items-center shrink-0 md:pt-1">
+                    ${actionBtnHtml}
+                  </div>
+                </article>
+              `;
+            })
+            .join('')}
+        </div>
+      </section>
+
+      <!-- UNLOCK FOOTER: EXPLORE ALL ACTIVITIES -->
+      <div class="flex justify-center pt-1" data-purpose="explore-activities-footer">
+        <button id="dash-explore-all-btn" type="button" class="px-6 py-2.5 min-w-[44px] min-h-[44px] rounded-full bg-surface-container border-2 border-surface-container-highest hover:border-primary/50 text-on-surface-variant hover:text-inverse-surface font-headline text-sm font-bold transition-all active:scale-95 cursor-pointer">
+          Explore all activities
+        </button>
+      </div>
+    </div>
+  `;
+}
 
 export function renderDashboardView() {
   const state = store.getState();
@@ -22,6 +145,11 @@ export function renderDashboardView() {
   const choreOpts = { hero, schoolCalendar: getLastCalendarPlan()?.schoolCalendar || BUNDLED_SCHOOL_CALENDAR };
   const habitIslands = (state.habitIslands || []).filter((t) => isChoreForHeroToday(t, hero?.id, todayKey, choreOpts));
   const taskForest = (state.taskForest || []).filter((t) => isChoreForHeroToday(t, hero?.id, todayKey, choreOpts));
+
+  if (typeof store.isOnboardingFirstQuest === 'function' && store.isOnboardingFirstQuest()) {
+    const starterQuests = selectStarterQuests(habitIslands, taskForest);
+    return renderStarterDashboardView({ hero, starterQuests });
+  }
   const aiQuests = store.getAiQuests(hero?.id);
   const activePet = store.getActivePet();
   const pendingCount = state.pendingApprovals.filter(r => r.kidId === hero.id).length;
@@ -392,7 +520,7 @@ export function renderDashboardView() {
           </div>
         </div>
 
-        <button id="dashboard-goto-bedtime-btn" class="w-full sm:w-auto px-4 py-2.5 rounded-xl bg-linear-to-r from-[#00d2d3] to-primary-container text-surface-container-lowest font-headline font-black text-xs flex items-center justify-center gap-1.5 shadow-sm active:scale-95 transition-all shrink-0 cursor-pointer">
+        <button id="dashboard-goto-bedtime-btn" class="w-full sm:w-auto px-4 py-2.5 min-w-[44px] min-h-[44px] rounded-xl bg-linear-to-r from-[#00d2d3] to-primary-container text-surface-container-lowest font-headline font-black text-xs flex items-center justify-center gap-1.5 shadow-sm active:scale-95 transition-all shrink-0 cursor-pointer">
           <span class="material-symbols-outlined text-sm">auto_stories</span>
           <span>Open Bedtime Sanctuary 🌙</span>
         </button>
@@ -485,7 +613,7 @@ export function renderDashboardView() {
                       <span class="text-tertiary flex items-center gap-0.5 whitespace-nowrap">
                         <span class="material-symbols-outlined text-sm">star</span> +${h.points} Points
                       </span>
-                      <button data-habit-proof-id="${h.id}" class="habit-proof-btn inline-flex items-center gap-1 ${isPending ? 'bg-amber-500/25 border-amber-500/50 text-amber-300' : 'bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 border-amber-500/40'} border font-headline text-[10px] sm:text-xs font-bold px-2 py-0.5 rounded-xl min-h-[36px] active:scale-95 shadow-xs transition-all shrink-0" title="Snap photo proof for +5 bonus tokens!">
+                      <button data-habit-proof-id="${h.id}" class="habit-proof-btn inline-flex items-center gap-1 ${isPending ? 'bg-amber-500/25 border-amber-500/50 text-amber-300' : 'bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 border-amber-500/40'} border font-headline text-[10px] sm:text-xs font-bold px-3 py-1.5 rounded-xl min-w-[44px] min-h-[44px] active:scale-95 shadow-xs transition-all shrink-0" title="Snap photo proof for +5 bonus tokens!">
                         <span class="material-symbols-outlined text-sm">photo_camera</span>
                         <span>${isPending ? 'Photo Added 📸' : 'Photo +5🪙'}</span>
                       </button>
@@ -610,7 +738,7 @@ export function renderDashboardView() {
                         <span class="material-symbols-outlined text-sm">star</span> +${t.points} Points
                       </span>
                       ${!t.isAR ? `
-                        <button data-task-proof-id="${t.id}" class="task-proof-btn inline-flex items-center gap-1 ${isPending ? 'bg-amber-500/25 border-amber-500/50 text-amber-300' : 'bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 border-amber-500/40'} border font-headline text-[10px] sm:text-xs font-bold px-2 py-0.5 rounded-xl min-h-[36px] active:scale-95 shadow-xs transition-all shrink-0" title="Snap photo proof for +5 bonus tokens!">
+                        <button data-task-proof-id="${t.id}" class="task-proof-btn inline-flex items-center gap-1 ${isPending ? 'bg-amber-500/25 border-amber-500/50 text-amber-300' : 'bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 border-amber-500/40'} border font-headline text-[10px] sm:text-xs font-bold px-3 py-1.5 rounded-xl min-w-[44px] min-h-[44px] active:scale-95 shadow-xs transition-all shrink-0" title="Snap photo proof for +5 bonus tokens!">
                           <span class="material-symbols-outlined text-sm">photo_camera</span>
                           <span>${isPending ? 'Photo Added 📸' : 'Photo +5🪙'}</span>
                         </button>
@@ -647,16 +775,16 @@ export function renderDashboardView() {
         </div>
       </section>
  
-      <!-- ZONE 3: AI Spark Autonomous Micro-Quests (Powered by Gemini 2.5 Flash Subagents) -->
+      <!-- ZONE 3: AI Spark Quests (Rex's Quest Ideas) -->
       <section class="flex flex-col gap-3.5 w-full max-w-full min-w-0">
-        <div class="flex justify-between items-center px-1">
-          <div class="flex items-center gap-2">
-            <span class="material-symbols-outlined text-tertiary text-2xl" style="font-variation-settings: 'FILL' 1;">auto_awesome</span>
+        <div class="flex flex-wrap justify-between items-center gap-2 px-1">
+          <div class="flex items-center flex-wrap gap-2 min-w-0">
+            <span class="material-symbols-outlined text-tertiary text-2xl shrink-0" style="font-variation-settings: 'FILL' 1;">auto_awesome</span>
             <h2 class="font-headline text-xl font-black text-inverse-surface">AI Spark Quests</h2>
-            <span class="bg-tertiary/20 text-tertiary text-[9px] font-black uppercase px-2 py-0.5 rounded-full border border-tertiary/40">Subagent Powered</span>
+            <span class="bg-tertiary/20 text-tertiary text-[9px] font-black uppercase px-2 py-0.5 rounded-full border border-tertiary/40 whitespace-nowrap">Rex's Quest Ideas</span>
           </div>
-          <button id="dash-generate-ai-quests-btn" class="bg-linear-to-r from-tertiary to-amber-500 text-slate-900 font-headline text-xs font-black px-3.5 py-2 min-h-[44px] rounded-xl chunky-btn-sm border border-tertiary shadow-xs hover:brightness-110 active:scale-95 flex items-center gap-1.5 transition-transform shrink-0" title="Use Gemini 2.5 Flash to generate custom daily micro-quests tailored to your hero">
-            <span id="ai-quest-btn-icon" class="material-symbols-outlined text-sm">sparkles</span>
+          <button id="dash-generate-ai-quests-btn" class="bg-linear-to-r from-tertiary to-amber-500 text-slate-900 font-headline text-xs font-black px-3.5 py-2 min-w-[44px] min-h-[44px] rounded-xl chunky-btn-sm border border-tertiary shadow-xs hover:brightness-110 active:scale-95 flex items-center gap-1.5 transition-transform shrink-0 max-w-full" title="Get fun daily quest ideas from Rex tailored to your hero">
+            <span id="ai-quest-btn-icon" class="material-symbols-outlined text-sm">auto_awesome</span>
             <span id="ai-quest-btn-text">Generate Quests</span>
           </button>
         </div>
@@ -667,7 +795,7 @@ export function renderDashboardView() {
               <span class="material-symbols-outlined text-2xl" style="font-variation-settings: 'FILL' 1;">psychology</span>
             </div>
             <h4 class="font-headline text-sm font-black text-inverse-surface">No Spark Quests Generated Yet</h4>
-            <p class="text-xs text-on-surface-variant max-w-md">Tap "Generate Quests" above to let your companion subagent create custom micro-challenges adapted to your hero's age and habits!</p>
+            <p class="text-xs text-on-surface-variant max-w-md">Tap "Generate Quests" above for Rex's Quest Ideas tailored to your hero's age and daily habits!</p>
           </div>
         ` : `
           <div class="grid grid-cols-1 md:grid-cols-2 gap-3.5 w-full min-w-0">
@@ -833,9 +961,18 @@ export function attachDashboardListeners() {
     });
   }
 
+  const exploreAllBtn = document.getElementById('dash-explore-all-btn');
+  if (exploreAllBtn) {
+    exploreAllBtn.addEventListener('click', () => {
+      Sound.whoosh();
+      store.completeOnboarding();
+    });
+  }
+
   // ── Proactive AGY Companion Check-In Nudge ────────────────────────────────
+  const isFirstQuest = typeof store.isOnboardingFirstQuest === 'function' ? store.isOnboardingFirstQuest() : false;
   const heroObj = store.getState().selectedHero || {};
-  checkProactiveTriggerAGY({
+  if (!isFirstQuest) checkProactiveTriggerAGY({
     triggerType: 'bedtime_checkin',
     heroName: heroObj.name || 'Little Hero',
     streak: heroObj.streak || 1,
@@ -858,7 +995,7 @@ export function attachDashboardListeners() {
                 <p class="text-xs sm:text-sm font-bold text-inverse-surface truncate mt-0.5">${escapeHtml(proactiveResult.rex_message.reply)}</p>
               </div>
             </div>
-            <button id="rex-proactive-action-btn" class="px-4 py-2 rounded-xl bg-linear-to-r from-emerald-500 to-[#00d2d3] text-slate-950 font-headline font-black text-xs shrink-0 shadow-chunky-sm active:scale-95 cursor-pointer hover:brightness-110 transition-all">
+            <button id="rex-proactive-action-btn" class="px-4 py-2 min-w-[44px] min-h-[44px] rounded-xl bg-linear-to-r from-emerald-500 to-[#00d2d3] text-slate-950 font-headline font-black text-xs shrink-0 shadow-chunky-sm active:scale-95 cursor-pointer hover:brightness-110 transition-all">
               Let's Go! ✨
             </button>
           </div>

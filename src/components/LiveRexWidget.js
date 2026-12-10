@@ -99,7 +99,7 @@ export function renderRexAvatarSvg({ isListening = false, isThinking = false, is
   `;
 }
 
-export function renderLiveRexWidget() {
+export function renderLiveRexWidget({ docked = false } = {}) {
   const state = store.getState();
   const liveRex = state.liveRex || {};
   const isSpeaking = Boolean(liveRex.isSpeaking) || isRexSpeaking();
@@ -107,14 +107,21 @@ export function renderLiveRexWidget() {
   const petName = escapeHtml(activePet.name || 'Rex the Dino');
   const petId = String(activePet.id || 'rex');
 
+  const containerClass = docked
+    ? 'relative flex items-center justify-center select-none shrink-0'
+    : 'fixed bottom-20 right-3 sm:bottom-24 sm:right-5 z-50 flex items-center justify-center select-none';
+  const btnSizeClass = docked
+    ? 'w-11 h-11 min-w-[44px] min-h-[44px]'
+    : 'w-12 h-12 sm:w-13 sm:h-13 min-w-[44px] min-h-[44px]';
+
   return `
-    <div id="live-rex-container" class="fixed bottom-20 right-3 sm:bottom-24 sm:right-5 z-50 flex items-center justify-center select-none">
+    <div id="live-rex-container" class="${containerClass}">
       <button
         id="live-rex-floating-btn"
         type="button"
         aria-label="Tap ${petName} for a hero cheer"
         title="Tap ${petName}"
-        class="relative w-12 h-12 sm:w-13 sm:h-13 rounded-full bg-[#09141e] border-3 ${
+        class="relative ${btnSizeClass} rounded-full bg-[#09141e] border-3 ${
           isSpeaking
             ? 'border-[#00d2d3] ring-4 ring-[#10b981]/50 shadow-[0_0_24px_rgba(0,210,211,0.65)] scale-105'
             : 'border-[#10b981]/80 hover:border-[#00d2d3] shadow-[0_6px_16px_rgba(0,0,0,0.55)] hover:scale-105'

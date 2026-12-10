@@ -10,7 +10,9 @@ export function renderBottomNav() {
     return '';
   }
 
-  const navItems = [
+  const isFirstQuest = typeof store.isOnboardingFirstQuest === 'function' ? store.isOnboardingFirstQuest() : false;
+
+  const allNavItems = [
     { id: 'dashboard', label: 'Quests', icon: 'swords', color: 'primary' },
     { id: 'quest_map', label: 'Map', icon: 'map', color: 'secondary' },
     { id: 'pet_sanctuary', label: 'Sanctuary', icon: 'pets', color: 'tertiary' },
@@ -18,9 +20,13 @@ export function renderBottomNav() {
     { id: 'dance_party', label: 'Arcade', icon: 'sports_esports', color: 'primary' }
   ];
 
+  const navItems = isFirstQuest
+    ? allNavItems.filter((item) => ['dashboard', 'pet_sanctuary', 'shop'].includes(item.id))
+    : allNavItems;
+
   return `
     <nav class="bg-surface-container/95 backdrop-blur-lg fixed bottom-0 left-0 right-0 border-t-4 border-surface-container-highest shadow-[0_-8px_20px_rgba(0,0,0,0.5)] z-40 px-2 py-1.5 select-none">
-      <div class="max-w-xl mx-auto grid grid-cols-5 gap-1 items-center">
+      <div class="${isFirstQuest ? 'max-w-md mx-auto grid grid-cols-3 gap-2' : 'max-w-xl mx-auto grid grid-cols-5 gap-1'} items-center">
         ${navItems
           .map((item) => {
             const isTabActive =
@@ -30,7 +36,7 @@ export function renderBottomNav() {
               (item.id === 'dashboard' && ['profile', 'ar_battle', 'hero_hq'].includes(activeView));
 
             return `
-            <button data-nav-id="${item.id}" class="nav-tab-btn min-h-[50px] flex flex-col items-center justify-center py-1.5 px-1 rounded-2xl transition-all active:scale-90 ${
+            <button data-nav-id="${item.id}" class="nav-tab-btn min-w-[44px] min-h-[50px] flex flex-col items-center justify-center py-1.5 px-1 rounded-2xl transition-all active:scale-90 ${
               isTabActive
                 ? 'bg-surface-container-high text-primary -translate-y-1 shadow-chunky-sm border-2 border-primary/40'
                 : 'text-on-surface-variant hover:text-primary hover:bg-surface-container-high/50'
