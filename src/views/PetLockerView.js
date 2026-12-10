@@ -1,6 +1,6 @@
 import { store } from '../state/store.js';
 import { Sound } from '../audio/sfx.js';
-import confetti from 'canvas-confetti';
+import { safeConfetti as confetti } from '../utils/safeConfetti.js';
 import { escapeHtml } from '../utils/escapeHtml.js';
 import { speakRex } from '../services/voiceService.js';
 import { renderPetGearStudioViewer, initPetGearStudioViewer } from '../components/PetGearStudioViewer.js';

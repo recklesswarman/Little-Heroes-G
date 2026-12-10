@@ -10,9 +10,9 @@
  * - Provides `updateHeroProfileFields()` for field-level `updateDoc` + `increment()` on `heroes/{heroId}`.
  */
 
-import * as functionsMod from 'firebase/functions';
 import * as firestoreMod from 'firebase/firestore';
-import { db, functions, isFirebaseAvailable, ensureAuthReady } from '../config/firebase.js';
+import * as firebaseConfigMod from '../config/firebase.js';
+const { db, isFirebaseAvailable, ensureAuthReady } = firebaseConfigMod;
 import { walletService } from './walletService.js';
 
 export const OUTBOX_STORAGE_KEY = 'ledger_outbox_v1';
@@ -116,13 +116,24 @@ async function _invokeCallable(payload) {
   if (_callableOverride) {
     return await _callableOverride(payload);
   }
-  if (!isFirebaseAvailable || !functions || typeof functionsMod.httpsCallable !== 'function') {
+  if (!isFirebaseAvailable) {
+    const err = new Error('Firebase Functions unavailable');
+    err.code = 'unavailable';
+    throw err;
+  }
+  const [fns, functionsMod] = await Promise.all([
+    typeof firebaseConfigMod.getFunctionsAsync === 'function'
+      ? firebaseConfigMod.getFunctionsAsync()
+      : Promise.resolve(firebaseConfigMod.functions || null),
+    import('firebase/functions')
+  ]);
+  if (!fns || typeof functionsMod.httpsCallable !== 'function') {
     const err = new Error('Firebase Functions unavailable');
     err.code = 'unavailable';
     throw err;
   }
   await ensureAuthReady();
-  const fn = functionsMod.httpsCallable(functions, 'ledger');
+  const fn = functionsMod.httpsCallable(fns, 'ledger');
   const res = await fn(payload);
   return res?.data;
 }

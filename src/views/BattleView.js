@@ -2,13 +2,12 @@ import { hanaBattle3DService } from '../services/hanaBattle3DService.js';
 import { store } from '../state/store.js';
 import { Sound } from '../audio/sfx.js';
 import { escapeHtml } from '../utils/escapeHtml.js';
-import confetti from 'canvas-confetti';
+import { safeConfetti as confetti } from '../utils/safeConfetti.js';
 import { voicePrompts } from '../utils/voicePrompts.js';
 import { HYGIENE_BOSSES, DENTAL_BADGES, DENTAL_QUADRANTS, getDentalQuadrant, SUGAR_ATTACK_HAZARDS, getSugarHazardById } from '../data/hygieneBossesData.js';
 import { brushAudioAnalyzer } from '../audio/brushAudioAnalyzer.js';
 import { brushVisionTracker } from '../services/brushVisionTracker.js';
 import { DIGITAL_REWARDS_CATALOG } from '../data/digitalRewardsCatalog.js';
-import { getBattleCoachAdvice } from '../services/heroAgentService.js';
 import { resolvePublicAssetUrl } from '../utils/assetUrl.js';
 import { safeConfetti } from '../utils/safeConfetti.js';
 import { speakHype } from '../services/announcerService.js';
@@ -1481,7 +1480,8 @@ function triggerDeflectFlurry() {
   const colState = store.getState().bossColosseum || {};
   const hpPercent = colState.maxHp > 0 ? (colState.currentHp / colState.maxHp) * 100 : 80;
   const activeQuad = getDentalQuadrant(secondsRemaining, totalDuration);
-  getBattleCoachAdvice(selectedBossId, hpPercent, activeQuad.number, micCadenceScore, getActiveCombatWeapon().id)
+  import('../services/heroAgentService.js')
+    .then(({ getBattleCoachAdvice }) => getBattleCoachAdvice(selectedBossId, hpPercent, activeQuad.number, micCadenceScore, getActiveCombatWeapon().id))
     .then(advice => {
       if (advice?.coach_text && isBattleRunning && !isBattlePaused && isDeflectFlurryActive) {
         currentRexCoachText = advice.coach_text;

@@ -1,5 +1,4 @@
 import { rexUrl } from './serverApi.js';
-import { cloudFunctionsService } from './cloudFunctionsService.js';
 
 /**
  * Service to aggregate multi-kid activity logs, pet care, games, and routines
@@ -172,6 +171,7 @@ class AIDevelopmentalReportService {
     // 2. Try legacy cloud function parent insights if available
     try {
       if (typeof navigator !== 'undefined' && navigator.onLine) {
+        const { cloudFunctionsService } = await import('./cloudFunctionsService.js');
         const cloudData = await cloudFunctionsService.getParentInsights({
           householdName: childName,
           completedHabitsCount: totalChores,

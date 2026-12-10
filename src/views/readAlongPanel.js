@@ -17,7 +17,7 @@ import { voicePrompts } from '../utils/voicePrompts.js';
 import { speakCompanion, stopCompanionAudio } from '../services/voiceService.js';
 import { getLocalAiStatus, recordAndTranscribe } from '../services/localVoiceService.js';
 import { scoreReading, listenWithBrowserSpeech } from '../services/readAlongService.js';
-import confetti from 'canvas-confetti';
+import { safeConfetti as confetti } from '../utils/safeConfetti.js';
 
 const RECORD_SECONDS = { easy: 6, medium: 8, hard: 10 };
 const WORD_BASE = 'ra-word font-headline font-black rounded-2xl px-3 py-2 border-2 transition-colors active:scale-95';

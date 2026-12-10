@@ -162,6 +162,7 @@ const testFiles = [
   'scratch/verify_picture_pose_check.mjs',
   'scratch/verify_page_weight.mjs',
   'scratch/verify_lazy_views.mjs',
+  'scratch/verify_bundle_pruning_and_lazy_modals.mjs',
   'scratch/verify_sheet_refresh.mjs',
   'scratch/verify_story_eval.mjs',
   'scratch/verify_friend_names.mjs',

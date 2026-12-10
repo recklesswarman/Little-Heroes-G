@@ -2,7 +2,7 @@ import { renderPet3DViewer, initPet3DViewer, getActivePet3DInstance } from '../c
 import { registerActiveCanvas } from '../utils/activeViewCanvasRegistry.js';
 import { store } from '../state/store.js';
 import { Sound } from '../audio/sfx.js';
-import confetti from 'canvas-confetti';
+import { safeConfetti as confetti } from '../utils/safeConfetti.js';
 import { speakRex } from '../services/voiceService.js';
 import { escapeHtml } from '../utils/escapeHtml.js';
 

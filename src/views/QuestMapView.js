@@ -8,7 +8,7 @@ import { geminiLiveService } from '../services/geminiLiveService.js';
 import { renderRexAvatarSvg } from '../components/LiveRexWidget.js';
 import { rexEngine } from '../services/rexCompanionEngine.js';
 import { speakCompanion } from '../services/voiceService.js';
-import confetti from 'canvas-confetti';
+import { safeConfetti as confetti } from '../utils/safeConfetti.js';
 
 let activeGame = null;
 let currentChallengeIdx = 0;

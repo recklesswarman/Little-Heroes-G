@@ -389,6 +389,34 @@ export default defineConfig({
       input: {
         index: fileURLToPath(new URL('./index.html', import.meta.url)),
         voiceLab: fileURLToPath(new URL('./voice-lab.html', import.meta.url))
+      },
+      output: {
+        manualChunks(id) {
+          if (!id.includes('node_modules')) return undefined;
+          const normalized = id.replace(/\\/g, '/');
+          if (normalized.includes('/node_modules/@firebase/firestore/') || normalized.includes('/node_modules/firebase/firestore/')) {
+            return 'vendor-firebase-firestore';
+          }
+          if (normalized.includes('/node_modules/@firebase/auth/') || normalized.includes('/node_modules/firebase/auth/')) {
+            return 'vendor-firebase-auth';
+          }
+          if (normalized.includes('/node_modules/re2js/')) {
+            return 'vendor-re2js';
+          }
+          if (normalized.includes('/node_modules/@firebase/storage/') || normalized.includes('/node_modules/firebase/storage/')) {
+            return 'vendor-firebase-storage';
+          }
+          if (normalized.includes('/node_modules/@firebase/functions/') || normalized.includes('/node_modules/firebase/functions/')) {
+            return 'vendor-firebase-functions';
+          }
+          if (normalized.includes('/node_modules/@firebase/ai/') || normalized.includes('/node_modules/firebase/ai/')) {
+            return 'vendor-firebase-ai';
+          }
+          if (normalized.includes('/node_modules/@firebase/') || normalized.includes('/node_modules/firebase/')) {
+            return 'vendor-firebase-core';
+          }
+          return undefined;
+        }
       }
     }
   },

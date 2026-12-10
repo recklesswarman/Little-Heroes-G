@@ -10,27 +10,16 @@ import { firestoreSync } from './services/firestoreSyncService.js';
 // Connect centralized Firestore Sync Service to Store
 store.setSyncService(firestoreSync);
 import { firebaseAuth } from './services/firebaseAuthService.js';
-import { firebaseStorageService } from './services/firebaseStorageService.js';
 import { isFirebaseAvailable } from './config/firebase.js';
 
 // Layout Components
 import { renderLandingAuthModal, attachLandingAuthModalListeners } from './components/LandingAuthModal.js';
 import { renderTopHeader, attachTopHeaderListeners } from './components/TopHeader.js';
 import { renderBottomNav, attachBottomNavListeners } from './components/BottomNav.js';
-import { renderRewardModal, attachRewardModalListeners } from './components/RewardModal.js';
-import { renderParentLockModal, initParentLockModal, attachParentLockListeners } from './components/ParentLockModal.js';
-import { renderHouseholdLinkModal, initHouseholdModal, attachHouseholdLinkModalListeners } from './components/HouseholdLinkModal.js';
-import { renderPetSelectionModal, attachPetSelectionModalListeners } from './components/PetSelectionModal.js';
-import { renderPetLockerModal, attachPetLockerModalListeners } from './components/PetLockerModal.js';
-import { renderMysterySurpriseModal, attachMysterySurpriseModalListeners } from './components/MysterySurpriseModal.js';
-import { renderHygieneReminderModal, attachHygieneReminderModalListeners } from './components/HygieneReminderModal.js';
-import { renderLiveRexWidget, attachLiveRexWidgetListeners } from './components/LiveRexWidget.js';
-import { geminiLiveService } from './services/geminiLiveService.js';
-import { rexEngine } from './services/rexCompanionEngine.js';
-import { stopRex, warmUpVoiceEngine } from './services/voiceService.js';
+// Modals and floating widgets load on demand (see components/modalRegistry.js).
+import { loadedModal, loadModal, modalLoadFailed } from './components/modalRegistry.js';
 import { ensureModelViewerIfUsed } from './utils/modelViewerLoader.js';
 import { applyModelTints } from './utils/modelViewerTint.js';
-import { renderGiftCrateWidget, renderGiftCrateModal, attachGiftCrateListeners } from './components/GiftCrateModal.js';
 
 // Views
 import { renderDashboardView, attachDashboardListeners } from './views/DashboardView.js';
@@ -112,6 +101,47 @@ function requestView(key) {
       viewsAwaitingRender.delete(key);
       renderApp();
     });
+}
+
+// Fetches a modal or widget script on demand, then renders again when it arrives.
+const modalsAwaitingRender = new Set();
+function requestModal(key) {
+  if (modalLoadFailed(key) || modalsAwaitingRender.has(key)) return;
+  modalsAwaitingRender.add(key);
+  loadModal(key)
+    .then(
+      () => {
+        try { sessionStorage.removeItem('lh_preload_reload'); } catch {}
+      },
+      (err) => console.warn(`Couldn't load the ${key} modal:`, err)
+    )
+    .finally(() => {
+      modalsAwaitingRender.delete(key);
+      renderApp();
+    });
+}
+
+function renderLazyModal(key, shouldLoad, renderFn) {
+  const mod = loadedModal(key);
+  if (mod) return renderFn(mod);
+  if (shouldLoad) requestModal(key);
+  return '';
+}
+
+const initializedModals = new Set();
+function wireLazyEventModal(key, openEventName, initExportName) {
+  window.addEventListener(openEventName, () => {
+    if (initializedModals.has(key)) return;
+    loadModal(key)
+      .then((mod) => {
+        if (!initializedModals.has(key)) {
+          initializedModals.add(key);
+          mod[initExportName]?.();
+          window.dispatchEvent(new CustomEvent(openEventName));
+        }
+      })
+      .catch((err) => console.warn(`Couldn't load the ${key} modal:`, err));
+  });
 }
 
 if (app) {
@@ -427,6 +457,11 @@ function _renderAppInternal() {
       break;
   }
 
+  const currentHeroId = state.selectedHero?.id || 'hero_1';
+  const hasGiftCrate = state.activeView !== 'parent_portal' && (
+    store.getGiftCratesForHero(currentHeroId).length > 0 || Boolean(state.activeUnboxingCrateId)
+  );
+
   // Render Full Application Shell
   app.innerHTML = `
     <div class="min-h-screen bg-background text-on-surface flex flex-col font-body selection:bg-primary selection:text-on-primary">
@@ -435,31 +470,30 @@ function _renderAppInternal() {
         ${mainContent}
       </main>
       ${renderBottomNav()}
-      ${renderRewardModal()}
-      ${renderParentLockModal()}
-      ${renderHouseholdLinkModal()}
-      ${renderPetSelectionModal()}
-      ${renderPetLockerModal()}
-      ${renderMysterySurpriseModal()}
-      ${renderHygieneReminderModal()}
-      ${renderLiveRexWidget()}
-      ${renderGiftCrateWidget()}
-      ${renderGiftCrateModal()}
+      ${renderLazyModal('reward', Boolean(state.rewardModal) && state.activeView !== 'parent_portal', (m) => m.renderRewardModal())}
+      ${renderLazyModal('parent_lock', false, (m) => m.renderParentLockModal())}
+      ${renderLazyModal('household_link', false, (m) => m.renderHouseholdLinkModal())}
+      ${renderLazyModal('pet_selection', Boolean(state.petSelectionModal?.isOpen), (m) => m.renderPetSelectionModal())}
+      ${renderLazyModal('pet_locker', Boolean(state.petLockerModal?.isOpen), (m) => m.renderPetLockerModal())}
+      ${renderLazyModal('mystery_surprise', Boolean(state.mysterySurprise?.isOpen), (m) => m.renderMysterySurpriseModal())}
+      ${renderLazyModal('hygiene_reminder', Boolean(state.activeHygieneReminder), (m) => m.renderHygieneReminderModal())}
+      ${renderLazyModal('live_rex', Boolean(state.liveRex?.isOpen), (m) => m.renderLiveRexWidget())}
+      ${renderLazyModal('gift_crate', hasGiftCrate, (m) => `${m.renderGiftCrateWidget()}${m.renderGiftCrateModal()}`)}
     </div>
   `;
 
   // Attach All Component Listeners
   attachTopHeaderListeners();
   attachBottomNavListeners();
-  attachRewardModalListeners();
-  attachParentLockListeners();
-  attachHouseholdLinkModalListeners();
-  attachPetSelectionModalListeners();
-  attachPetLockerModalListeners();
-  attachMysterySurpriseModalListeners();
-  attachHygieneReminderModalListeners();
-  attachLiveRexWidgetListeners();
-  attachGiftCrateListeners();
+  loadedModal('reward')?.attachRewardModalListeners();
+  loadedModal('parent_lock')?.attachParentLockListeners();
+  loadedModal('household_link')?.attachHouseholdLinkModalListeners();
+  loadedModal('pet_selection')?.attachPetSelectionModalListeners();
+  loadedModal('pet_locker')?.attachPetLockerModalListeners();
+  loadedModal('mystery_surprise')?.attachMysterySurpriseModalListeners();
+  loadedModal('hygiene_reminder')?.attachHygieneReminderModalListeners();
+  loadedModal('live_rex')?.attachLiveRexWidgetListeners();
+  loadedModal('gift_crate')?.attachGiftCrateListeners();
   attachViewListeners();
   restoreFocusedFieldState(savedFocusedField);
   ensureModelViewerIfUsed(app);
@@ -540,11 +574,25 @@ window.addEventListener('keydown', (e) => {
     window.dispatchEvent(new CustomEvent('close-household-modal'));
     if (store.getState().liveRex?.isOpen) {
       store.toggleLiveRexModal(false);
-      if (geminiLiveService.isActive) {
-        geminiLiveService.disconnect();
-      }
-      rexEngine.stop();
-      stopRex();
+      Promise.all([
+        import('./services/geminiLiveService.js')
+          .then(({ geminiLiveService }) => {
+            if (geminiLiveService.isActive) {
+              geminiLiveService.disconnect();
+            }
+          })
+          .catch(() => {}),
+        import('./services/rexCompanionEngine.js')
+          .then(({ rexEngine }) => {
+            rexEngine.stop();
+          })
+          .catch(() => {}),
+        import('./services/voiceService.js')
+          .then(({ stopRex }) => {
+            stopRex();
+          })
+          .catch(() => {})
+      ]);
     }
   }
 });
@@ -554,8 +602,8 @@ initTactileSoundEngine();
 initRewardAnimations();
 initParentNotifications();
 initAnalytics();
-initParentLockModal();
-initHouseholdModal();
+wireLazyEventModal('parent_lock', 'open-parent-modal', 'initParentLockModal');
+wireLazyEventModal('household_link', 'open-household-modal', 'initHouseholdModal');
 store.subscribe(handleStateUpdate);
 applyReadingFontMode();
 
@@ -662,17 +710,32 @@ registerServiceWorker();
 // Family calendar "get ready" chores (shared/calendarPrep.js), refreshed every 30 minutes.
 startFamilyCalendarSync();
 
-// Initialize client-side voice synthesis so voices are populated and ready instantly.
-warmUpVoiceEngine();
-
-// Expose Live Rex Companion Service & Firebase Storage Service on window for convenient console testing
-import('./services/heroAgentService.js').then(({ talkToRex, playRexVoice }) => {
-  window.talkToRex = talkToRex;
-  window.playRexVoice = playRexVoice;
-  console.log('🦖 Rex the Dino Agent Service active! Test anytime in console: await talkToRex("Hello Rex!")');
-});
-
-if (typeof window !== 'undefined') {
-  window.firebaseStorage = firebaseStorageService;
+// Defer non-critical companion widgets, voice warm-up, and console helpers until post-mount idle
+function schedulePostMountIdle(task) {
+  if (typeof window !== 'undefined' && typeof window.requestIdleCallback === 'function') {
+    window.requestIdleCallback(task, { timeout: 1500 });
+  } else {
+    setTimeout(task, 150);
+  }
 }
+
+schedulePostMountIdle(() => {
+  if (!loadedModal('live_rex')) {
+    requestModal('live_rex');
+  }
+
+  // Initialize client-side voice synthesis so voices are populated and ready.
+  import('./services/voiceService.js')
+    .then(({ warmUpVoiceEngine }) => warmUpVoiceEngine())
+    .catch(() => {});
+
+  // Expose Live Rex Companion Service on window for convenient console testing
+  import('./services/heroAgentService.js')
+    .then(({ talkToRex, playRexVoice }) => {
+      window.talkToRex = talkToRex;
+      window.playRexVoice = playRexVoice;
+      console.log('🦖 Rex the Dino Agent Service active! Test anytime in console: await talkToRex("Hello Rex!")');
+    })
+    .catch(() => {});
+});
 

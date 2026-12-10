@@ -9,7 +9,6 @@ import { ledgerClient } from '../services/ledgerClient.js';
 import { walletService } from '../services/walletService.js';
 import { getTaskVisualSvg } from '../utils/taskVisuals.js';
 import { firestoreSync, getDeviceFriendlyName, getDeviceIcon } from '../services/firestoreSyncService.js';
-import { cloudFunctionsService } from '../services/cloudFunctionsService.js';
 import { aiDevelopmentalReportService } from '../services/aiDevelopmentalReportService.js';
 import { PetSkeletalBodyCanvas, RUNWAY_POSES } from '../services/petSkeletalBodyService.js';
 import { firebaseAI, SPLINE_3D_PRESETS } from '../services/firebaseAILogicService.js';
@@ -7475,6 +7474,7 @@ export function attachParentPortalListeners() {
         pendingApprovalsCount: state.pendingApprovals?.length || 0
       };
 
+      const { cloudFunctionsService } = await import('../services/cloudFunctionsService.js');
       const result = await cloudFunctionsService.getParentInsights(payload);
       if (result && result.insights) {
         activeParentInsights = result.insights;
@@ -7747,6 +7747,7 @@ export function attachParentPortalListeners() {
       // saved under each kid's id so the chatWithPet fallback finds them.
       const rules = store.getCompanionRules();
       const heroes = (store.getState().heroes || []).filter((h) => h && h.id);
+      const { cloudFunctionsService } = await import('../services/cloudFunctionsService.js');
       const results = await Promise.all(heroes.map((h) =>
         cloudFunctionsService.updateCompanionSettings({ heroId: h.id, settings: rules }).catch(() => null)
       ));

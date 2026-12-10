@@ -1,6 +1,5 @@
 import { Sound } from '../audio/sfx.js';
-import confetti from 'canvas-confetti';
-import { safeConfetti } from '../utils/safeConfetti.js';
+import { safeConfetti, safeConfetti as confetti } from '../utils/safeConfetti.js';
 import { walletService, isLegacyLedger } from '../services/walletService.js';
 import { ledgerClient } from '../services/ledgerClient.js';
 import { attachLedgerBridge } from '../services/ledgerStoreBridge.js';
@@ -37,7 +36,6 @@ import { speakCompanion } from '../services/voiceService.js';
 import { isExistingActiveHousehold, generateHouseholdCodeSuffix } from '../utils/householdHeuristics.js';
 import { generateId } from '../utils/idGenerator.js';
 import { secureRandomHex, secureRandomInteger } from '../utils/secureRandom.js';
-import { firebaseAI } from '../services/firebaseAILogicService.js';
 import { WORLD_BIOMES, PATH_OF_VALOR_WAYPOINTS, SECRET_SHRINES, TOY_BOX_ENTITIES } from '../data/worldMapData.js';
 import { BEDTIME_MORALS, CONSTELLATION_STICKERS } from '../data/bedtimeStoryData.js';
 import { DIGITAL_REWARDS_CATALOG } from '../data/digitalRewardsCatalog.js';
@@ -2467,6 +2465,7 @@ class Store {
   // 6. AI REWARD GENERATOR STUDIO WITH 3D GRAPHIC ENGINE
   async generateAIReward(name, type, description, costCoins) {
     try {
+      const { firebaseAI } = await import('../services/firebaseAILogicService.js');
       const newItem = await firebaseAI.generateRewardItem(name, type, costCoins);
       if (description && description.trim()) {
         newItem.desc = description.trim();

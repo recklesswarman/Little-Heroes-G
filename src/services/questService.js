@@ -1,7 +1,17 @@
-import { getFunctions, httpsCallable } from "firebase/functions";
-import { app, functions as existingFunctions } from "../config/firebase.js";
+import * as firebaseConfigMod from "../config/firebase.js";
 
-const functions = existingFunctions || (app ? getFunctions(app, "us-central1") : getFunctions());
+async function getCallable(name) {
+  const [fns, { httpsCallable }] = await Promise.all([
+    typeof firebaseConfigMod.getFunctionsAsync === 'function'
+      ? firebaseConfigMod.getFunctionsAsync()
+      : Promise.resolve(firebaseConfigMod.functions || null),
+    import("firebase/functions")
+  ]);
+  if (!fns) {
+    throw new Error("Firebase Functions unavailable");
+  }
+  return httpsCallable(fns, name);
+}
 
 /**
  * Submits a daily habit or chore quest to the AI Quest Arbiter Subagent for multimodal verification.
@@ -13,7 +23,7 @@ const functions = existingFunctions || (app ? getFunctions(app, "us-central1") :
  */
 export async function submitDailyQuest(heroId, questTitle, childNotes = "", photoBase64 = null) {
   try {
-    const verifyFn = httpsCallable(functions, "verifyChoreSubmission");
+    const verifyFn = await getCallable("verifyChoreSubmission");
     const result = await verifyFn({
       heroId,
       questTitle,
@@ -49,7 +59,7 @@ export async function submitDailyQuest(heroId, questTitle, childNotes = "", phot
  */
 export async function requestAutonomousMicroQuests(params = {}) {
   try {
-    const generateFn = httpsCallable(functions, "generateDailyMicroQuests");
+    const generateFn = await getCallable("generateDailyMicroQuests");
     const result = await generateFn(params);
     return result.data;
   } catch (err) {
