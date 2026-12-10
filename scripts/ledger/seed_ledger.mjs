@@ -69,7 +69,7 @@ function rule(activityType, activityId, amounts, opts = {}) {
     points,
     dailyCap: n(opts.dailyCap ?? 20),
     maxBuffPercent: n(opts.maxBuffPercent ?? 50),
-    approvalGated: points > 0,
+    approvalGated: points > 0 || opts.approvalGated === true,
     active: true,
     source: 'seed_v1'
   };
@@ -79,7 +79,7 @@ function rule(activityType, activityId, amounts, opts = {}) {
 // so habits and chores have none (0): each one is once per kid per day through
 // daily_claims, and a cap of 1 would stop every chore after the first.
 const DAILY_CAPS = {
-  habit: 0, task: 0, toothbrush_battle: 3, ai_quest: 10, adventure_game: 10, movement_routine: 5,
+  habit: 0, task: 0, toothbrush_battle: 2, ai_quest: 10, adventure_game: 10, movement_routine: 5,
   world_chest: 10, waypoint_chore: 10, pajamas_tidy: 1, bedtime_story: 1, expedition: 10,
   pet_bath: 5, arcade: 10, world_secret: 20, custom_landmark: 20, toy_box: 30, pet_care: 30, pet_training: 20
 };
@@ -115,7 +115,9 @@ export function buildRewardRules(householdData) {
   }
   for (const t of tasks) {
     if (!t?.id) continue;
-    put(rule('task', t.id, { tokens: t.coins ?? 10, xp: t.xp ?? 15, sparks: t.sparks ?? 15, points: t.points ?? 0 }, cap('task')));
+    // Every chore goes to a parent in the app, even one worth 0 points, so it is
+    // approval-gated: one waiting at a time, and it can be done again once approved.
+    put(rule('task', t.id, { tokens: t.coins ?? 10, xp: t.xp ?? 15, sparks: t.sparks ?? 15, points: t.points ?? 0 }, { ...cap('task'), approvalGated: true }));
   }
 
   for (const b of HYGIENE_BOSSES) {

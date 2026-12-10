@@ -514,13 +514,28 @@ export async function dispatchLedgerAction(
       const timeZone = await readTimeZone(tx, hRef);
       const day = formatDayInTimeZone(nowMs, timeZone);
 
+      const specificSnap = specificRuleRef ? await tx.get(specificRuleRef) : null;
+      const specificRule = specificSnap?.exists ? specificSnap.data() : null;
+
+      // Habits and brushing are once per household day per kid. Any other chore that
+      // goes to a parent can be done again once the parent has approved or rejected
+      // the last one: the app sends each completion's own id, and the activity lock
+      // allows one waiting at a time. A client that sends just the day keeps the
+      // once-a-day rule.
+      const repeatSubmission = activityType === "task" &&
+        !ids.ONCE_A_DAY_CHORE_KEYS.has(lockKey) &&
+        Boolean(specificRule?.approvalGated || (Number(specificRule?.points) || 0) > 0) &&
+        clientCycleId !== "" && clientCycleId !== day;
+
       // Once per household day per kid for habits and chores. The server picks
       // the cycle (the day, or the day plus the Needs Redo request after a
       // parent rejects), so retries and repeat taps resolve to the same txn.
       let cycleId = clientCycleId;
       let claimRef: FirebaseFirestore.DocumentReference | null = null;
       let claimSnap: FirebaseFirestore.DocumentSnapshot | null = null;
-      if (isHabitOrTask) {
+      if (repeatSubmission) {
+        cycleId = `${day}_${ids.sanitizeIdSegment(clientCycleId, "cycleId").slice(0, 60)}`;
+      } else if (isHabitOrTask) {
         const redo = (wSnap.data()?.needsRedo || {})[lockKey];
         cycleId = redo?.requestId ? `${day}_redo_${ids.sanitizeIdSegment(String(redo.requestId), "requestId")}` : day;
         claimRef = hRef.collection("daily_claims").doc(ids.activityLockDocId(heroId, `${lockKey}__${day}`));
@@ -546,7 +561,7 @@ export async function dispatchLedgerAction(
       const curves = await readCurves(tx, hRef);
       const lockSnap = await tx.get(lockRef);
 
-      let ruleSnap = specificRuleRef ? await tx.get(specificRuleRef) : null;
+      let ruleSnap = specificSnap;
       if (!ruleSnap || !ruleSnap.exists) {
         if (isHabitOrTask) {
           throw new HttpsError("failed-precondition", `Missing reward rule for ${specificRuleId}`);

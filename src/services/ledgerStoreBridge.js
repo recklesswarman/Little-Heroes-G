@@ -15,7 +15,7 @@
 import { walletService, isLegacyLedger, getLedgerMode } from './walletService.js';
 import { ledgerClient } from './ledgerClient.js';
 import { CURRENCIES } from '../../shared/ledger/currencies.js';
-import { activityTxnId } from '../../shared/ledger/ids.js';
+import { activityTxnId, canonicalTaskId, getTaskAliasGroup, ONCE_A_DAY_CHORE_KEYS } from '../../shared/ledger/ids.js';
 import { runInShadow, isShadowOpen, profilePatchesFromState } from './ledgerShadow.js';
 
 function makeActivityId(activityType, heroId, itemKey, cycleId) {
@@ -51,6 +51,24 @@ function _today(store) {
   } catch {
     return new Date().toISOString().slice(0, 10);
   }
+}
+
+// The completion log the app just wrote for this kid and chore (newest first), if any.
+function _newCompletionLog(store, heroId, taskId) {
+  const group = taskId ? getTaskAliasGroup(taskId) : null;
+  const log = (store.state?.taskCompletionLogs || []).find((l) => l && l.heroId === heroId && (!group || group.includes(l.taskId)));
+  const at = Number(log?.timestamp) || Date.parse(log?.completedAt || '') || 0;
+  return log && Date.now() - at < 60_000 ? log : null;
+}
+
+// The cycle for a chore: the day for brushing (once a day); for any other chore the id
+// of this completion, so it can be done again after the parent approves it and a retry
+// of the same completion is still one payment.
+function _choreCycle(store, heroId, taskId) {
+  const day = String(_today(store));
+  if (ONCE_A_DAY_CHORE_KEYS.has(canonicalTaskId(taskId))) return day;
+  const log = _newCompletionLog(store, heroId, taskId);
+  return log?.id ? String(log.id) : day;
 }
 
 // approval_requests written by the server carry kind 'reward' (holds) or 'task';
@@ -350,7 +368,7 @@ export function attachLedgerBridge(store) {
     const petId = _activePetId(this);
     const task = (this.state.taskForest || []).find((t) => t.id === taskId);
     const actKey = String(taskId);
-    const actCycle = String(_today(this));
+    const actCycle = _choreCycle(this, heroId, taskId);
     const actId = makeActivityId('task', heroId, actKey, actCycle);
     return ledgerClient.run('recordActivity', {
       heroId,
@@ -378,7 +396,11 @@ export function attachLedgerBridge(store) {
     const heroId = _heroId(this);
     const petId = _activePetId(this);
     const actKey = String(bossId);
-    const actCycle = String(_nextNonce('tb'));
+    // One morning and one evening brush per kid per day: the cycle is the day and
+    // the brush the app just logged (am or pm).
+    const brushLog = _newCompletionLog(this, heroId, null);
+    const slot = brushLog && getTaskAliasGroup(brushLog.taskId).includes('bedtime_brush') ? 'pm' : 'am';
+    const actCycle = `${_today(this)}_${slot}`;
     const actId = makeActivityId('toothbrush_battle', heroId, actKey, actCycle);
     const actPromise = ledgerClient.run('recordActivity', {
       heroId,
@@ -467,7 +489,11 @@ export function attachLedgerBridge(store) {
   _wrapShadow(store, 'completeWaypointChore', function (shadow, waypointId) {
     const heroId = _heroId(this);
     const actKey = String(waypointId);
-    const actCycle = String(_today(this));
+    const day = String(_today(this));
+    // Brushing is once a day; any other map chore can be done again after approval.
+    const log = _newCompletionLog(this, heroId, null);
+    const onceADay = !log || ONCE_A_DAY_CHORE_KEYS.has(canonicalTaskId(log.taskId)) || ONCE_A_DAY_CHORE_KEYS.has(canonicalTaskId(waypointId));
+    const actCycle = onceADay ? day : `${day}_${log.id}`;
     const actId = makeActivityId('waypoint_chore', heroId, actKey, actCycle);
     return ledgerClient.run('recordActivity', {
       heroId,

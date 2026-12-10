@@ -2678,6 +2678,20 @@ class Store {
     return this.getTaskCompletionsToday(taskId, heroId).length > 0;
   }
 
+  // Morning and bedtime brushing are once per kid per day. Every other chore can be
+  // done again once the parent has approved (or rejected) the last one.
+  isOncePerDayChore(taskId) {
+    const group = this.getTaskAliasGroup(taskId);
+    return group.includes('morning_brush') || group.includes('bedtime_brush');
+  }
+
+  // True when a kid can't do this chore again right now: one is waiting for the
+  // parent, or it is a brush that's already done today.
+  isChoreClosedForNow(taskId, heroId = null) {
+    if (this.isTaskPendingApproval(taskId, heroId)) return true;
+    return this.isOncePerDayChore(taskId) && this.hasTaskPaidOutToday(taskId, heroId);
+  }
+
   isTaskNeedsRedo(taskId, heroId = null) {
     const kidId = heroId || this.state.selectedHero?.id;
     const targetIds = this.getTaskAliasGroup(taskId);
@@ -2957,7 +2971,7 @@ class Store {
       return;
     }
 
-    if (this.hasTaskPaidOutToday(task.id, heroId)) {
+    if (this.isOncePerDayChore(task.id) && this.hasTaskPaidOutToday(task.id, heroId)) {
       Sound.click();
       this.showReward(
         'Already Done Today!',
@@ -3136,9 +3150,11 @@ class Store {
     const pointsToQueue = item?.points || points;
 
     // Check if already completed today
-    const completionsToday = this.getTaskCompletionsToday(itemId, heroId);
-    const isAlreadyDone = completionsToday.length > 0 || this.isTaskPendingApproval(itemId, heroId);
-    // Once per household day per kid: a repeat claim earns nothing.
+    // Habits and brushing are once per household day per kid; any other chore can be
+    // claimed again once the parent has approved the last one.
+    const isAlreadyDone = habit
+      ? (this.getTaskCompletionsToday(itemId, heroId).length > 0 || this.isTaskPendingApproval(itemId, heroId))
+      : this.isChoreClosedForNow(itemId, heroId);
     if (isAlreadyDone) {
       return { title: itemTitle, coins: 0, xp: 0, isAlreadyDone: true };
     }
@@ -3229,10 +3245,13 @@ class Store {
     const currentHero = this.state.selectedHero;
     const heroId = currentHero?.id || 'hero_1';
 
-    if (this.isTaskPendingApproval(task.id, heroId) || this.hasTaskPaidOutToday(task.id, heroId)) {
+    if (this.isChoreClosedForNow(task.id, heroId)) {
+      const waiting = this.isTaskPendingApproval(task.id, heroId);
       this.showReward(
-        'Already Done Today!',
-        `"${task.title}" already earned its reward today. Come back tomorrow for more! 🌅`,
+        waiting ? 'Waiting for Parent Sign-Off' : 'Already Done Today!',
+        waiting
+          ? `"${task.title}" is waiting for a parent to check it. Once it's approved you can do it again!`
+          : `"${task.title}" already earned its reward today. Come back tomorrow for more! 🌅`,
         0,
         0,
         null,
@@ -11575,7 +11594,7 @@ class Store {
     if (this.isTaskPendingApproval(waypoint.choreKey, heroId)) {
       return { success: false, alreadyPending: true, waypoint };
     }
-    if (this.getTaskCompletionsToday(waypoint.choreKey, heroId).length > 0) {
+    if (this.isChoreClosedForNow(waypoint.choreKey, heroId)) {
       return { success: false, alreadyCompleted: true, waypoint };
     }
 
