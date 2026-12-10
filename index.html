@@ -91,16 +91,46 @@
 </head>
 <body class="bg-background text-on-background font-body select-none overflow-x-hidden min-h-screen antialiased" style="background-color: #0b0f19; color: #f8fafc;">
   <div id="app" class="relative min-h-screen flex flex-col justify-between">
-    <div style="min-height: 100vh; display: flex; flex-direction: column; align-items: center; justify-content: center; background: #0b0f19; color: white; font-family: system-ui, -apple-system, sans-serif; text-align: center; padding: 24px;">
-      <div style="font-size: 56px; margin-bottom: 16px;">🦖</div>
-      <h1 style="font-size: 22px; font-weight: 800; margin: 0 0 8px 0; letter-spacing: -0.5px;">Little Hero Adventures</h1>
-      <p style="font-size: 14px; color: #94a3b8; margin: 0 0 20px 0;">Loading your hero headquarters...</p>
-      <div style="width: 140px; height: 6px; background: #1e293b; border-radius: 9999px; overflow: hidden; margin-bottom: 24px;">
-        <div style="width: 100%; height: 100%; background: linear-gradient(90deg, #10b981, #06b6d4); border-radius: 9999px;"></div>
+    <div style="min-height: 100vh; display: flex; flex-direction: column; align-items: center; justify-content: center; background: radial-gradient(circle at top, #102438 0%, #0b0f19 60%); color: #f8fafc; font-family: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif; text-align: center; padding: 24px;">
+      <div style="max-width: 420px; width: 100%; display: flex; flex-direction: column; align-items: center;">
+        <div style="width: 72px; height: 72px; border-radius: 22px; background: linear-gradient(135deg, #10b981, #06b6d4); display: flex; align-items: center; justify-content: center; font-size: 40px; margin-bottom: 16px; box-shadow: 0 12px 28px -8px rgba(16, 185, 129, 0.45);">🦖</div>
+        <h1 style="font-size: 24px; font-weight: 800; margin: 0 0 8px 0; letter-spacing: -0.4px; color: #ffffff;">Little Hero Adventures</h1>
+        <p style="font-size: 14px; color: #cbd5e1; margin: 0 0 20px 0; line-height: 1.5; max-width: 340px;">
+          Turn daily habits into playful 3D adventures with companion pets, chore quests, and real-time family sync.
+        </p>
+
+        <div style="width: 100%; display: grid; grid-template-columns: 1fr; gap: 10px; margin-bottom: 22px; text-align: left;">
+          <div style="display: flex; align-items: center; gap: 12px; background: rgba(19, 29, 46, 0.85); border: 1px solid rgba(51, 65, 85, 0.8); border-radius: 14px; padding: 10px 14px;">
+            <span style="font-size: 20px; flex-shrink: 0;">🪥</span>
+            <div>
+              <div style="font-size: 13px; font-weight: 700; color: #f8fafc;">2-Minute Toothbrush Battles</div>
+              <div style="font-size: 12px; color: #94a3b8;">Dentist-approved brushing quests that defeat Sugar Monsters.</div>
+            </div>
+          </div>
+          <div style="display: flex; align-items: center; gap: 12px; background: rgba(19, 29, 46, 0.85); border: 1px solid rgba(51, 65, 85, 0.8); border-radius: 14px; padding: 10px 14px;">
+            <span style="font-size: 20px; flex-shrink: 0;">🏆</span>
+            <div>
+              <div style="font-size: 13px; font-weight: 700; color: #f8fafc;">Daily Chores &amp; 3D Companion Pets</div>
+              <div style="font-size: 12px; color: #94a3b8;">Kids earn coins and evolve Rex &amp; friends for real-world habits.</div>
+            </div>
+          </div>
+          <div style="display: flex; align-items: center; gap: 12px; background: rgba(19, 29, 46, 0.85); border: 1px solid rgba(51, 65, 85, 0.8); border-radius: 14px; padding: 10px 14px;">
+            <span style="font-size: 20px; flex-shrink: 0;">📱</span>
+            <div>
+              <div style="font-size: 13px; font-weight: 700; color: #f8fafc;">Multi-Device Family Sync</div>
+              <div style="font-size: 12px; color: #94a3b8;">Link parents' phones and kids' tablets with one private family code.</div>
+            </div>
+          </div>
+        </div>
+
+        <p style="font-size: 13px; color: #94a3b8; margin: 0 0 10px 0;">Loading your hero headquarters...</p>
+        <div style="width: 160px; height: 6px; background: #1e293b; border-radius: 9999px; overflow: hidden; margin-bottom: 18px;">
+          <div style="width: 100%; height: 100%; background: linear-gradient(90deg, #10b981, #06b6d4); border-radius: 9999px;"></div>
+        </div>
+        <button onclick="window.forceAppHardRefresh()" style="background: #1e293b; color: #94a3b8; border: 1px solid #334155; padding: 8px 16px; border-radius: 8px; font-size: 12px; cursor: pointer;">
+          Tap to Refresh
+        </button>
       </div>
-      <button onclick="window.forceAppHardRefresh()" style="background: #1e293b; color: #94a3b8; border: 1px solid #334155; padding: 8px 16px; border-radius: 8px; font-size: 12px; cursor: pointer;">
-        Tap to Refresh
-      </button>
     </div>
   </div>
   <script type="module" src="/src/main.js"></script>

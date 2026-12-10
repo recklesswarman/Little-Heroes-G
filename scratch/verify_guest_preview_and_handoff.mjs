@@ -1,0 +1,297 @@
+import './setup_mock_env.js';
+import fs from 'fs';
+import { store, KID_AVATARS, STORAGE_KEY } from '../src/state/store.js';
+import {
+  renderLandingAuthModal,
+  attachLandingAuthModalListeners,
+  resetCreateHouseholdDraft
+} from '../src/components/LandingAuthModal.js';
+import { renderBottomNav, attachBottomNavListeners } from '../src/components/BottomNav.js';
+import {
+  renderPreviewBanner,
+  attachPreviewBannerListeners,
+  renderPreviewSignUpSheet,
+  attachPreviewSignUpSheetListeners
+} from '../src/components/PreviewOverlay.js';
+import {
+  isIosSafariBrowser,
+  getInstallPromptState,
+  __setMockInstallPrompt
+} from '../src/pwa/installPrompt.js';
+
+let passed = 0;
+let failed = 0;
+
+function check(condition, message) {
+  if (condition) {
+    console.log(`  ✅ PASS: ${message}`);
+    passed++;
+  } else {
+    console.error(`  ❌ FAIL: ${message}`);
+    failed++;
+  }
+}
+
+console.log('\n🚀 === Guest Preview Mode & Post-Setup Family Handoff Verification === 🚀\n');
+
+// ---------------------------------------------------------------------------
+// 1. Pre-boot shell in index.html
+// ---------------------------------------------------------------------------
+console.log('--- 1. Pre-boot shell in index.html ---');
+const indexHtml = fs.readFileSync('index.html', 'utf8');
+check(indexHtml.includes('Little Hero Adventures'), 'index.html displays app title');
+check(
+  indexHtml.includes('Turn daily habits into playful 3D adventures'),
+  'index.html displays concise product tagline'
+);
+check(
+  indexHtml.includes('2-Minute Toothbrush Battles') &&
+  indexHtml.includes('Daily Chores &amp; 3D Companion Pets') &&
+  indexHtml.includes('Multi-Device Family Sync'),
+  'index.html displays three core family habit highlights'
+);
+check(
+  indexHtml.includes('Loading your hero headquarters...'),
+  'index.html preserves diagnostic loading text for 3.5s stale-cache check'
+);
+
+// ---------------------------------------------------------------------------
+// 2. Welcome Auth Modal -> Try Interactive Preview (read-only, no Firestore)
+// ---------------------------------------------------------------------------
+console.log('\n--- 2. Try Interactive Preview & Read-Only Isolation ---');
+localStorage.clear();
+store.state.isAuthenticated = false;
+store.state.isHouseholdConfigured = false;
+store.state.isPreviewMode = false;
+store.state.previewSignUpPrompt = null;
+store.state.householdSetupStep = 'auth';
+store.state.activeView = 'dashboard';
+
+let syncPushCalls = 0;
+let syncStartCalls = 0;
+store.setSyncService({
+  startSync: () => { syncStartCalls++; },
+  pushStateToCloud: () => { syncPushCalls++; },
+  broadcastState: () => {},
+  joinHousehold: async () => ({ success: true })
+});
+
+document.body.setMockHtml(renderLandingAuthModal());
+attachLandingAuthModalListeners();
+
+const tryPreviewBtn = document.getElementById('auth-try-preview-btn');
+check(Boolean(tryPreviewBtn), 'Welcome modal renders #auth-try-preview-btn');
+tryPreviewBtn.click();
+
+check(store.state.isPreviewMode === true, 'Clicking Try Interactive Preview sets isPreviewMode=true');
+check(store.state.activeView === 'adventures_map', 'Clicking Try Interactive Preview opens adventures_map');
+check(syncPushCalls === 0 && syncStartCalls === 0, 'Guest preview never starts or writes to Firestore sync');
+
+// Attempt saveState during guest preview -> must NOT write to localStorage or Firestore
+store.saveState(true);
+check(
+  localStorage.getItem(STORAGE_KEY) === null && syncPushCalls === 0,
+  'saveState() during guest preview does not write to localStorage or Firestore'
+);
+
+// Render Preview Banner
+document.body.setMockHtml(renderPreviewBanner());
+attachPreviewBannerListeners();
+const bannerHtml = document.body.innerHTML;
+check(bannerHtml.includes('Guest Preview'), 'Preview banner renders Guest Preview badge');
+check(bannerHtml.includes('preview-create-account-btn'), 'Preview banner renders Create Family Account button');
+
+// ---------------------------------------------------------------------------
+// 3. BottomNav in Preview Mode: switch preview routes & inline sign-up sheet
+// ---------------------------------------------------------------------------
+console.log('\n--- 3. BottomNav Preview Switching & Inline Sign-Up Sheet ---');
+document.body.setMockHtml(renderBottomNav());
+attachBottomNavListeners();
+
+// Tap Arcade (dance_party) -> switches cleanly without clearing preview
+const arcadeBtn = document.querySelector('[data-nav-id="dance_party"]');
+check(Boolean(arcadeBtn), 'BottomNav renders Arcade tab');
+arcadeBtn.click();
+check(
+  store.state.activeView === 'dance_party' && store.state.isPreviewMode === true,
+  'Tapping Arcade in preview navigates to dance_party while preserving preview mode'
+);
+
+// Tap Map (quest_map) -> switches cleanly to adventures_map
+document.body.setMockHtml(renderBottomNav());
+attachBottomNavListeners();
+const mapBtn = document.querySelector('[data-nav-id="quest_map"]');
+mapBtn.click();
+check(
+  store.state.activeView === 'adventures_map' && store.state.isPreviewMode === true,
+  'Tapping Map in preview navigates to adventures_map while preserving preview mode'
+);
+
+// Tap Quests (dashboard), Sanctuary (pet_sanctuary), Shop (shop) -> inline sign-up sheet
+for (const [tabId, expectedLabel] of [
+  ['dashboard', 'Quests'],
+  ['pet_sanctuary', 'Sanctuary'],
+  ['shop', 'Shop']
+]) {
+  document.body.setMockHtml(renderBottomNav());
+  attachBottomNavListeners();
+  const gatedBtn = document.querySelector(`[data-nav-id="${tabId}"]`);
+  check(Boolean(gatedBtn), `BottomNav renders gated tab ${tabId}`);
+  gatedBtn.click();
+  check(
+    store.state.isPreviewMode === true && store.state.activeView === 'adventures_map',
+    `Tapping ${expectedLabel} keeps visitor in preview mode on adventures_map without ejecting`
+  );
+  check(
+    store.state.previewSignUpPrompt?.feature === expectedLabel,
+    `Tapping ${expectedLabel} opens inline sign-up prompt for ${expectedLabel}`
+  );
+
+  document.body.setMockHtml(renderPreviewSignUpSheet());
+  attachPreviewSignUpSheetListeners();
+  check(
+    document.body.innerHTML.includes(`Unlock ${expectedLabel}`),
+    `Inline sign-up sheet displays Unlock ${expectedLabel}`
+  );
+
+  // Dismiss sheet keeps preview intact
+  const dismissBtn = document.getElementById('preview-signup-dismiss-btn');
+  dismissBtn.click();
+  check(
+    store.state.previewSignUpPrompt === null && store.state.isPreviewMode === true,
+    `Dismissing sign-up sheet for ${expectedLabel} preserves guest preview context`
+  );
+}
+
+// ---------------------------------------------------------------------------
+// 4. Multi-Child Household Creation (1 to 4 children) -> `handoff` step
+// ---------------------------------------------------------------------------
+console.log('\n--- 4. Multi-Child Household Creation & Handoff Transition ---');
+resetCreateHouseholdDraft();
+store.exitPreviewMode('create');
+check(store.state.isPreviewMode === false, 'exitPreviewMode clears isPreviewMode');
+
+const initResult = await store.initNewHousehold({
+  familyName: 'The Warman Family',
+  children: [
+    { name: 'Leo', avatar: KID_AVATARS[0].url },
+    { name: 'Maya', avatar: KID_AVATARS[1].url }
+  ]
+});
+
+check(initResult.success === true, 'initNewHousehold succeeds with 2 children');
+check(/^HERO-\d{4}$/.test(initResult.syncCode), `initNewHousehold returns valid HERO-XXXX sync code (${initResult.syncCode})`);
+check(store.state.heroes.length === 2, 'store.state.heroes contains both created children');
+check(
+  store.state.heroes[0].name === 'Leo' && store.state.heroes[1].name === 'Maya',
+  'Created heroes match submitted names Leo and Maya'
+);
+check(
+  store.state.heroes[0].avatar === KID_AVATARS[0].url && store.state.heroes[1].avatar === KID_AVATARS[1].url,
+  'Created heroes preserve selected starter avatars'
+);
+check(store.state.householdSetupStep === 'handoff', 'initNewHousehold transitions householdSetupStep to handoff');
+
+// Cap at 4 children even if 6 passed
+const cappedRes = await store.initNewHousehold({
+  familyName: 'Big Crew',
+  children: [
+    { name: 'Kid 1' },
+    { name: 'Kid 2' },
+    { name: 'Kid 3' },
+    { name: 'Kid 4' },
+    { name: 'Kid 5' },
+    { name: 'Kid 6' }
+  ]
+});
+check(cappedRes.success && store.state.heroes.length === 4, 'initNewHousehold caps initial setup at 4 children');
+
+// Restore 2-child household for handoff UI checks
+const handoffRes = await store.initNewHousehold({
+  familyName: 'The Hero Family',
+  children: [
+    { name: 'Leo', avatar: KID_AVATARS[0].url },
+    { name: 'Maya', avatar: KID_AVATARS[1].url }
+  ]
+});
+
+// ---------------------------------------------------------------------------
+// 5. Post-Setup Family Handoff UI: Sync Code, Copy/Share, Install Card, Actions
+// ---------------------------------------------------------------------------
+console.log('\n--- 5. Post-Setup Family Handoff Screen ---');
+let promptCalled = false;
+__setMockInstallPrompt({
+  prompt: async () => { promptCalled = true; },
+  userChoice: Promise.resolve({ outcome: 'accepted' })
+});
+
+let copiedText = '';
+Object.defineProperty(globalThis, 'navigator', {
+  configurable: true,
+  value: {
+    userAgent: 'Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/120.0.0.0 Mobile Safari/537.36',
+    clipboard: {
+      writeText: async (text) => { copiedText = text; }
+    }
+  }
+});
+
+document.body.setMockHtml(renderLandingAuthModal());
+attachLandingAuthModalListeners();
+const handoffHtml = document.body.innerHTML;
+
+check(handoffHtml.includes('Your Family HQ is Ready!'), 'Handoff screen renders ready headline');
+check(handoffHtml.includes(handoffRes.syncCode), `Handoff screen renders exact sync code ${handoffRes.syncCode}`);
+check(handoffHtml.includes('Leo') && handoffHtml.includes('Maya'), 'Handoff screen renders created child chips');
+check(handoffHtml.includes('Install on Home Screen'), 'Handoff screen renders Install App card');
+check(
+  isIosSafariBrowser('Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1') === true,
+  'iOS Safari detector accurately identifies iOS Safari for manual Add to Home Screen guidance'
+);
+
+// Copy Code button copies exact sync code
+const copyBtn = document.getElementById('handoff-copy-code-btn');
+check(Boolean(copyBtn), 'Handoff screen renders Copy Code button');
+await copyBtn.click();
+check(copiedText === handoffRes.syncCode, `Copy Code button copies exact sync code (${copiedText})`);
+
+// Install App button invokes deferred beforeinstallprompt
+const installBtn = document.getElementById('handoff-install-app-btn');
+check(Boolean(installBtn), 'Handoff screen renders Install App button');
+await installBtn.click();
+check(promptCalled === true, 'Install App button triggers captured beforeinstallprompt event');
+
+// Hand to Child -> dashboard
+store.state.householdSetupStep = 'handoff';
+document.body.setMockHtml(renderLandingAuthModal());
+attachLandingAuthModalListeners();
+const toChildBtn = document.getElementById('handoff-to-child-btn');
+check(Boolean(toChildBtn), 'Handoff screen renders Hand to Child button');
+toChildBtn.click();
+check(
+  store.state.householdSetupStep === 'ready' && store.state.activeView === 'dashboard',
+  'Hand to Child completes handoff and routes to dashboard'
+);
+
+// Continue as Parent -> parent_portal (unlocked)
+store.state.householdSetupStep = 'handoff';
+document.body.setMockHtml(renderLandingAuthModal());
+attachLandingAuthModalListeners();
+const toParentBtn = document.getElementById('handoff-to-parent-btn');
+check(Boolean(toParentBtn), 'Handoff screen renders Continue as Parent button');
+toParentBtn.click();
+check(
+  store.state.householdSetupStep === 'ready' &&
+  store.state.activeView === 'parent_portal' &&
+  store.isParentUnlocked() === true,
+  'Continue as Parent completes handoff, unlocks parent session, and routes to parent_portal'
+);
+
+// Check installPrompt state cleared after acceptance
+check(getInstallPromptState().canPrompt === false, 'Install prompt state clears after acceptance');
+
+console.log(`\n=============================================================`);
+console.log(`TEST RESULTS: ${passed} PASSED, ${failed} FAILED`);
+console.log(`=============================================================\n`);
+
+process.exit(failed > 0 ? 1 : 0);

@@ -5,6 +5,7 @@ import { safeImageUrl } from '../utils/safeImageUrl.js';
 import { setFridgeMode } from '../services/fridgeModeService.js';
 import { walletService } from '../services/walletService.js';
 import { CURRENCIES } from '../../shared/ledger/currencies.js';
+import { isGuestPreviewSession } from './PreviewOverlay.js';
 
 /** Short build id for the header badge, e.g. 'v1.0.0-6f8c88f' -> '6f8c88f'. */
 export function getBuildLabel(raw = (typeof window !== 'undefined' ? window.__LITTLE_HEROES_VERSION__ : '')) {
@@ -105,9 +106,16 @@ export function renderTopHeader() {
 }
 
 export function attachTopHeaderListeners() {
+  const isGuestPreview = () => isGuestPreviewSession(store.getState());
+
   const profileBtn = document.getElementById('header-profile-btn');
   if (profileBtn) {
     profileBtn.addEventListener('click', () => {
+      if (isGuestPreview()) {
+        Sound.click();
+        store.openPreviewSignUpPrompt('Hero Profiles');
+        return;
+      }
       store.navigate('profile');
     });
   }
@@ -115,6 +123,11 @@ export function attachTopHeaderListeners() {
   const heroHQBtn = document.getElementById('header-hero-hq-btn');
   if (heroHQBtn) {
     heroHQBtn.addEventListener('click', () => {
+      if (isGuestPreview()) {
+        Sound.click();
+        store.openPreviewSignUpPrompt('Hero HQ');
+        return;
+      }
       Sound.whoosh();
       store.navigate('hero_hq');
     });
@@ -123,6 +136,11 @@ export function attachTopHeaderListeners() {
   const bedtimeBtn = document.getElementById('header-bedtime-btn');
   if (bedtimeBtn) {
     bedtimeBtn.addEventListener('click', () => {
+      if (isGuestPreview()) {
+        Sound.click();
+        store.openPreviewSignUpPrompt('Bedtime Sanctuary');
+        return;
+      }
       Sound.bloop();
       store.navigate('bedtime_sanctuary');
     });
@@ -132,6 +150,10 @@ export function attachTopHeaderListeners() {
   if (syncBtn) {
     syncBtn.addEventListener('click', () => {
       Sound.click();
+      if (isGuestPreview()) {
+        store.openPreviewSignUpPrompt('Family Device Sync');
+        return;
+      }
       window.dispatchEvent(new CustomEvent('open-household-modal'));
     });
   }
@@ -140,6 +162,10 @@ export function attachTopHeaderListeners() {
   if (fridgeBtn) {
     fridgeBtn.addEventListener('click', () => {
       Sound.click();
+      if (isGuestPreview()) {
+        store.openPreviewSignUpPrompt('Fridge Display');
+        return;
+      }
       setFridgeMode(true);
       store.navigate('fridge');
     });
@@ -158,6 +184,10 @@ export function attachTopHeaderListeners() {
   if (lockBtn) {
     lockBtn.addEventListener('click', () => {
       Sound.click();
+      if (isGuestPreview()) {
+        store.openPreviewSignUpPrompt('Parent Portal');
+        return;
+      }
       // Security Enforcement: Header button ALWAYS locks and requires fresh adult authentication
       store.lockParentSession();
       window.dispatchEvent(new CustomEvent('open-parent-modal'));
