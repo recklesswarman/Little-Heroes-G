@@ -47,15 +47,16 @@ console.log('  ✅ PASS: Server-side Gemini configuration and pet voices verifie
 console.log('▶️ Test 2: Verifying Zero-Lag Floating Companion Widget Markup');
 
 store.state.isAuthenticated = true;
+store.state.activeView = 'dashboard';
 const renderedHtml = renderLiveRexWidget();
 
 assert.ok(
-  renderedHtml.includes('id="live-rex-container"'),
-  'Must render floating companion container'
+  !renderedHtml.includes('id="live-rex-container"'),
+  'Fixed floating container MUST be removed in favor of TopHeader docking'
 );
 assert.ok(
   renderedHtml.includes('id="live-rex-floating-btn"'),
-  'Must render floating companion button'
+  'Must render docked companion button'
 );
 assert.ok(
   renderedHtml.includes('id="floating-mascot-skeletal-canvas"'),
@@ -66,8 +67,8 @@ assert.ok(
   'Must render aura speaking ripple rings'
 );
 assert.ok(
-  renderedHtml.includes('z-50'),
-  'LiveRexWidget container must have z-50'
+  !renderedHtml.includes('fixed bottom-20'),
+  'Docked companion button must NOT use fixed bottom-right positioning'
 );
 
 // Verify Live Chat Modal and Speech Bubbles are completely removed

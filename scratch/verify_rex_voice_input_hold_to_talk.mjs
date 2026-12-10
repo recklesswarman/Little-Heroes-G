@@ -57,9 +57,10 @@ console.log('✓ Emotion-synchronized Dino SFX verified');
 // 4. Zero-Lag Floating Companion Widget Markup (Live Chat Modal Removed)
 console.log('4. Testing Zero-Lag Floating Companion Widget Markup...');
 store.state.isAuthenticated = true;
+store.state.activeView = 'dashboard';
 const html = renderLiveRexWidget();
-assert(html.includes('id="live-rex-container"'), 'Floating container rendered');
-assert(html.includes('id="live-rex-floating-btn"'), 'Floating companion button rendered');
+assert(!html.includes('id="live-rex-container"'), 'Fixed floating container removed');
+assert(html.includes('id="live-rex-floating-btn"'), 'Docked companion button rendered');
 assert(html.includes('id="floating-mascot-skeletal-canvas"'), 'Animated skeletal face viewer rendered');
 assert(html.includes('id="live-rex-speaking-rings"'), 'Aura ripple ring indicator rendered');
 assert(!html.includes('id="live-rex-modal-card"'), 'Live chat modal card completely removed');

@@ -194,7 +194,9 @@ const testFiles = [
   // Ledger mode runs each action's own code and keeps balances on the server:
   'scratch/verify_ledger_parity.mjs',
   // Phase 6: One canonical App Hosting link, retired-host redirects, Pi kiosk URL & cache headers:
-  'scratch/verify_phase6_one_link.mjs'
+  'scratch/verify_phase6_one_link.mjs',
+  // Docked companion cheer in TopHeader & shell accessibility guards:
+  'scratch/verify_shell_a11y_and_docked_companion.mjs'
 ];
 
 let allPassed = true;

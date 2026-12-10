@@ -5,6 +5,7 @@ import { safeImageUrl } from '../utils/safeImageUrl.js';
 import { setFridgeMode } from '../services/fridgeModeService.js';
 import { walletService } from '../services/walletService.js';
 import { CURRENCIES } from '../../shared/ledger/currencies.js';
+import { renderLiveRexWidget, attachLiveRexWidgetListeners } from './LiveRexWidget.js';
 
 /** Short build id for the header badge, e.g. 'v1.0.0-6f8c88f' -> '6f8c88f'. */
 export function getBuildLabel(raw = (typeof window !== 'undefined' ? window.__LITTLE_HEROES_VERSION__ : '')) {
@@ -55,6 +56,9 @@ export function renderTopHeader() {
           <span class="text-sm sm:text-base">🌙</span>
           <span class="font-headline text-xs font-black text-[#ffb961] hidden sm:inline">Bedtime</span>
         </button>
+
+        <!-- Docked Companion Cheer Avatar (hidden on battle & parent views) -->
+        ${renderLiveRexWidget()}
       </div>
 
       <!-- Right: Dual Currencies (Points ⭐ & Coins 🪙), Household Sync & Parent Gate -->
@@ -175,4 +179,6 @@ export function attachTopHeaderListeners() {
       }
     });
   }
+
+  attachLiveRexWidgetListeners();
 }

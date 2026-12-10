@@ -166,7 +166,7 @@
   filter: brightness(1.1);
   transform: translateY(-1px);
 }
-.chunky-btn:active {
+.chunky-btn:not(:disabled):not([aria-disabled="true"]):active {
   border-bottom-width: 1px !important;
   transform: translateY(5px) scale(0.98);
   box-shadow: 0 1px 0 0 rgba(0, 0, 0, 0.5) !important;
@@ -183,7 +183,7 @@
   filter: brightness(1.1);
   transform: translateY(-2px);
 }
-.chunky-btn-lg:active {
+.chunky-btn-lg:not(:disabled):not([aria-disabled="true"]):active {
   border-bottom-width: 2px !important;
   transform: translateY(6px) scale(0.98);
   box-shadow: 0 2px 0 0 rgba(0, 0, 0, 0.5) !important;
@@ -200,7 +200,7 @@
   filter: brightness(1.1);
   transform: translateY(-1px);
 }
-.chunky-btn-sm:active {
+.chunky-btn-sm:not(:disabled):not([aria-disabled="true"]):active {
   border-bottom-width: 1px !important;
   transform: translateY(3px) scale(0.97);
   box-shadow: 0 1px 0 0 rgba(0, 0, 0, 0.5) !important;
@@ -219,7 +219,7 @@
   filter: brightness(1.12);
   transform: translateY(-1px);
 }
-.tactile-check-btn:active {
+.tactile-check-btn:not(:disabled):not([aria-disabled="true"]):active {
   border-bottom-width: 1px !important;
   transform: translateY(4px) scale(0.96);
   box-shadow: 0 1px 0 0 rgba(0, 0, 0, 0.5) !important;
@@ -703,7 +703,7 @@ input[type="range"]::-webkit-slider-thumb:active {
 .chunky-button-primary:hover {
   filter: brightness(1.08);
 }
-.chunky-button-primary:active {
+.chunky-button-primary:not(:disabled):not([aria-disabled="true"]):active {
   transform: translateY(4px);
   border-bottom-width: 4px;
   filter: brightness(0.95);
@@ -742,14 +742,19 @@ button:not(.no-squish), .tactile-check-btn, .nav-tab-btn, .squishy-toy-btn {
   -webkit-tap-highlight-color: transparent;
 }
 
-.chunky-btn:active, .chunky-btn-sm:active, .chunky-btn-lg:active, .chunky-button-primary:active,
-button:not(.no-squish):active, .tactile-check-btn:active, .squishy-toy-btn:active {
+.chunky-btn:not(:disabled):not([aria-disabled="true"]):active,
+.chunky-btn-sm:not(:disabled):not([aria-disabled="true"]):active,
+.chunky-btn-lg:not(:disabled):not([aria-disabled="true"]):active,
+.chunky-button-primary:not(:disabled):not([aria-disabled="true"]):active,
+button:not(.no-squish):not(:disabled):not([aria-disabled="true"]):active,
+.tactile-check-btn:not(:disabled):not([aria-disabled="true"]):active,
+.squishy-toy-btn:not(:disabled):not([aria-disabled="true"]):active {
   transform: scale(0.91, 0.85) translateY(5px) !important;
   transition: transform 0.05s ease-in-out !important;
   filter: brightness(0.96);
 }
 
-.nav-tab-btn:active {
+.nav-tab-btn:not(:disabled):not([aria-disabled="true"]):active {
   transform: scale(0.88, 0.84) translateY(3px) !important;
   transition: transform 0.05s ease-in-out !important;
 }
@@ -918,4 +923,52 @@ html [data-word-phonics] {
   border-radius: 0.35rem;
   box-shadow: 0 0 0 2px rgba(255, 185, 97, 0.28);
   transition: background 120ms ease;
+}
+
+/* Reduced Motion Accessibility Guard
+   Matches JS prefers-reduced-motion checks in src/main.js, itemConfetti.js,
+   and rewardAnimationService.js by pausing all 27 infinite keyframe loops
+   and shortening decorative transitions. */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    scroll-behavior: auto !important;
+    transition-duration: 0.01ms !important;
+    transition-delay: 0ms !important;
+  }
+
+  .animate-float,
+  .animate-pulse-glow,
+  .animate-bounce-slow,
+  .animate-coin,
+  .animate-caramel-pulse,
+  .animate-hero-bubble,
+  .animate-dino-scrub,
+  .animate-tongue-scrub,
+  .animate-villain-hover,
+  .animate-villain-chomp,
+  .animate-villain-lunge,
+  .animate-minion-wiggle,
+  .animate-minion-drill,
+  .animate-minion-chomp,
+  .animate-sugar-drip,
+  .animate-mouth-glow,
+  .animate-bubble-fall,
+  .animate-bubble-float,
+  .animate-wind-gust,
+  .animate-pet-fluff,
+  .animate-water-ripple,
+  .animate-suds-wobble,
+  .animate-sparkle-spin,
+  .glow-effect,
+  .animate-idle-bob,
+  .animate-butterfly,
+  .animate-foot-tap,
+  .animate-bounce,
+  .animate-pulse,
+  .animate-ping,
+  .animate-spin {
+    animation: none !important;
+  }
 }

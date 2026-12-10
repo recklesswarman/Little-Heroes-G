@@ -134,15 +134,19 @@ canvas.dispatchEvent(tapEvent);
 assert(hanaBattle3DService.caramelBombs.length === 0, 'Canvas pointerdown event successfully deflected falling sugar bomb');
 
 // =========================================================================
-// 7. APP-WIDE LIVE REX WIDGET SIZE REDUCTION
+// 7. APP-WIDE DOCKED LIVE REX HEADER BUTTON & BATTLE HIDING
 // =========================================================================
-console.log('\n--- 7. Testing App-Wide Live Rex Widget Size Reduction ---');
+console.log('\n--- 7. Testing Docked Live Rex Header Button & Battle Hiding ---');
+store.state.activeView = 'dashboard';
 const rexHtml = renderLiveRexWidget();
 
-assert(rexHtml.includes('w-12 h-12 sm:w-13 sm:h-13'), 'Live Rex mascot button has compact w-12 h-12 sm:w-13 sm:h-13 footprint');
-assert(rexHtml.includes('width="48"') && rexHtml.includes('height="48"'), 'Skeletal face viewer canvas sized to 48x48');
-assert(rexHtml.includes('w-5 h-5'), 'Status pill badge sized to compact w-5 h-5');
-assert(rexHtml.includes('bottom-20 right-3 sm:bottom-24 sm:right-5'), 'Live Rex container neatly positioned with compact offsets');
+assert(rexHtml.includes('w-10 h-10 sm:w-11 sm:h-11'), 'Docked Live Rex mascot button has compact w-10 h-10 sm:w-11 sm:h-11 header footprint');
+assert(rexHtml.includes('width="40"') && rexHtml.includes('height="40"'), 'Skeletal face viewer canvas sized to 40x40');
+assert(rexHtml.includes('w-4 h-4'), 'Status pill badge sized to compact w-4 h-4');
+assert(!rexHtml.includes('fixed bottom-20'), 'Live Rex widget no longer uses fixed bottom-right overlay positioning');
+store.state.activeView = 'battle';
+assert(renderLiveRexWidget() === '', 'Docked Live Rex button is hidden during battle view');
+store.state.activeView = 'dashboard';
 
 console.log('\n=============================================');
 console.log(`TEST RESULTS: ${passed} PASSED, ${failed} FAILED`);
