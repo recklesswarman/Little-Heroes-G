@@ -1,0 +1,154 @@
+// Verifies the 5-domain Parent Portal reorganization, consolidated controls,
+// unified household blocked topics, and lazy-loaded standalone 3D Studio.
+import './setup_mock_env.js';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import { store } from '../src/state/store.js';
+import { renderParentPortalView, setActiveAdminTab } from '../src/views/ParentPortalView.js';
+import { renderStoryControlsTab } from '../src/views/StoryControlsPanel.js';
+import { LAZY_VIEW_KEYS, loadView } from '../src/views/viewRegistry.js';
+
+let passed = 0;
+let failed = 0;
+async function test(name, fn) {
+  try {
+    await fn();
+    console.log(`  ✅ PASS: ${name}`);
+    passed++;
+  } catch (err) {
+    failed++;
+    console.error(`  ❌ FAIL: ${name}\n     ${err.stack || err.message}`);
+  }
+}
+
+console.log('🏛️ --- Verifying 5-Domain Parent Portal & Extracted 3D Studio --- 🏛️');
+
+await test('renders exactly 5 domain tabs in #admin-tab-bar without horizontal scrolling', () => {
+  setActiveAdminTab('approvals');
+  const html = renderParentPortalView();
+  const navStart = html.indexOf('id="admin-tab-bar"');
+  const navEnd = html.indexOf('</nav>', navStart);
+  assert.ok(navStart > 0 && navEnd > navStart, '#admin-tab-bar nav exists');
+  const navHtml = html.slice(navStart, navEnd);
+  const buttons = navHtml.match(/data-admin-domain="[^"]+"/g) || [];
+  assert.equal(buttons.length, 5, `expected 5 domain tabs, got ${buttons.length}`);
+  assert.ok(navHtml.includes('lg:grid-cols-5'), '5-column desktop grid fits on one row');
+  assert.ok(!navHtml.includes('overflow-x-auto'), 'no horizontal scroll container on #admin-tab-bar');
+  for (const label of ['Inbox', 'Family & Habits', 'Rewards & Shop', 'Safety & Screen Time', 'Insights']) {
+    assert.ok(navHtml.includes(label), `contains domain label: ${label}`);
+  }
+  assert.ok(html.includes('id="admin-open-studio-header-btn"'), 'header has Open 3D Studio button');
+});
+
+await test('currency policy explainer is Inbox-only and hidden in all other domains', () => {
+  setActiveAdminTab('approvals');
+  const inboxHtml = renderParentPortalView();
+  assert.ok(inboxHtml.includes('id="inbox-currency-info-toggle"'), 'Inbox shows compact How Tokens & Points work toggle');
+  assert.ok(!inboxHtml.includes('Verified Currency &amp; Parent Approval System'), 'Currency policy starts collapsed');
+
+  for (const tab of ['kids', 'tasks', 'meals', 'rewards', 'pricing', 'screentime', 'settings', 'story', 'analytics', 'reports']) {
+    setActiveAdminTab(tab);
+    const html = renderParentPortalView();
+    assert.ok(!html.includes('inbox-currency-info-toggle'), `${tab} hides currency policy toggle`);
+    assert.ok(!html.includes('Verified Currency &amp; Parent Approval System'), `${tab} hides currency policy panel`);
+  }
+});
+
+await test('only one Clear Pending button exists in the entire portal (Safety & Screen Time Troubleshooting)', () => {
+  const portalSrc = fs.readFileSync('src/views/ParentPortalView.js', 'utf8');
+  assert.ok(!portalSrc.includes('admin-clear-all-pending-btn'), 'toolbar Clear Pending button removed');
+  assert.ok(!portalSrc.includes('admin-clear-all-pending-empty-btn'), 'empty-state Clear Pending button removed');
+
+  setActiveAdminTab('approvals');
+  const inboxHtml = renderParentPortalView();
+  assert.ok(!inboxHtml.includes('Clear All Pending'), 'Inbox has no Clear Pending buttons');
+
+  setActiveAdminTab('settings');
+  const settingsHtml = renderParentPortalView();
+  const matches = settingsHtml.match(/id="admin-settings-clear-pending-btn"/g) || [];
+  assert.equal(matches.length, 1, 'exactly one Clear Pending recovery button in Troubleshooting');
+});
+
+await test('Bedtime Curfew Lock and Rex Bedtime Hour are co-located in one Bedtime Schedule card', () => {
+  setActiveAdminTab('screentime');
+  const html = renderParentPortalView();
+  const cardStart = html.indexOf('id="bedtime-schedule-card"');
+  assert.ok(cardStart > 0, 'Bedtime Schedule card exists in Safety & Screen Time');
+  const cardSlice = html.slice(cardStart, cardStart + 4000);
+  assert.ok(cardSlice.includes('id="screentime-curfew-input"'), 'Bedtime Curfew Lock input inside Bedtime Schedule card');
+  assert.ok(cardSlice.includes('id="screentime-curfew-off"'), 'No curfew checkbox inside Bedtime Schedule card');
+  assert.ok(cardSlice.includes('data-companion-bedtime="20"'), 'Rex Bedtime Hour buttons inside Bedtime Schedule card');
+});
+
+await test('Rewards & Shop merges Real-Life Rewards, Shop Pricing Editor, and Open 3D Studio launch card', () => {
+  for (const tab of ['rewards', 'pricing']) {
+    setActiveAdminTab(tab);
+    const html = renderParentPortalView();
+    assert.ok(html.includes('id="new-reward-title"'), `${tab} renders Real-Life Rewards editor`);
+    assert.ok(html.includes('id="admin-save-pricing-btn"'), `${tab} renders Shop Pricing Editor`);
+    assert.ok(html.includes('id="rewards-studio-launch-card"'), `${tab} renders 3D Studio launch card`);
+    assert.ok(html.includes('id="admin-open-studio-card-btn"'), `${tab} renders Open 3D Studio CTA`);
+  }
+});
+
+await test('unified blocked topics update both Rex restrictedTopics and Story Controls avoidTopics immediately', () => {
+  store.setUnifiedBlockedTopics([]);
+  assert.deepEqual(store.getStoryControls().avoidTopics, []);
+  assert.deepEqual(store.getCompanionRules().restrictedTopics, []);
+
+  store.addBlockedTopic('Spooky Clowns');
+  assert.deepEqual(store.getStoryControls().avoidTopics, ['spooky clowns']);
+  assert.deepEqual(store.getCompanionRules().restrictedTopics, ['spooky clowns']);
+
+  setActiveAdminTab('settings');
+  const settingsHtml = renderParentPortalView();
+  assert.ok(settingsHtml.includes('id="blocked-topics-chips"') && settingsHtml.includes('spooky clowns'), 'Safety tab renders unified blocked topic chip');
+  const storyHtml = renderStoryControlsTab();
+  assert.ok(storyHtml.includes('id="story-avoid-chips"') && storyHtml.includes('spooky clowns'), 'Story Controls renders the same unified blocked topic chip');
+
+  store.removeBlockedTopic('spooky clowns');
+  assert.deepEqual(store.getStoryControls().avoidTopics, []);
+  assert.deepEqual(store.getCompanionRules().restrictedTopics, []);
+});
+
+await test('ParentStudioView is lazily registered, PIN-guarded, and not statically imported by ParentPortalView', async () => {
+  const portalSrc = fs.readFileSync('src/views/ParentPortalView.js', 'utf8');
+  assert.ok(!/^import [^;]*ParentStudioView/m.test(portalSrc), 'ParentPortalView.js must not statically import ParentStudioView.js');
+  assert.ok(LAZY_VIEW_KEYS.includes('parent_studio'), 'parent_studio registered in viewRegistry');
+
+  const lockSrc = fs.readFileSync('src/components/ParentLockModal.js', 'utf8');
+  assert.ok(lockSrc.includes("'parent_studio'"), 'ParentLockModal guards parent_studio');
+
+  const mainSrc = fs.readFileSync('src/main.js', 'utf8');
+  assert.ok(mainSrc.includes("case 'parent_studio':"), 'main.js routes parent_studio');
+
+  store.isParentSessionUnlocked = false;
+  store.state.activeView = 'dashboard';
+  store.navigate('parent_studio');
+  assert.equal(store.getState().activeView, 'dashboard', 'locked parent_studio navigation stays blocked');
+
+  const studioMod = await loadView('parent_studio');
+  const studioHtml = studioMod.renderParentStudioView();
+  assert.ok(studioHtml.includes('id="studio-back-to-portal-btn"'), 'ParentStudioView renders Back to Parent Portal button');
+  assert.ok(studioHtml.includes('Back to Parent Portal'), 'Back to Parent Portal label visible');
+});
+
+await test('inline sub-navigation pills render inside multi-panel domains', () => {
+  setActiveAdminTab('kids');
+  const familyHtml = renderParentPortalView();
+  assert.ok(familyHtml.includes('id="admin-subtab-bar"'), 'Family & Habits shows inline sub-navigation');
+  assert.ok(familyHtml.includes('data-admin-subtab="tasks"') && familyHtml.includes('data-admin-subtab="meals"'));
+
+  setActiveAdminTab('analytics');
+  const insightsHtml = renderParentPortalView();
+  assert.ok(insightsHtml.includes('id="admin-subtab-bar"'), 'Insights shows inline sub-navigation');
+  assert.ok(insightsHtml.includes('data-admin-subtab="reports"'));
+
+  setActiveAdminTab('approvals');
+  const inboxHtml = renderParentPortalView();
+  assert.ok(!inboxHtml.includes('id="admin-subtab-bar"'), 'Inbox does not show redundant sub-navigation');
+});
+
+setActiveAdminTab('approvals');
+console.log(`\nTEST RESULTS: ${passed} PASSED, ${failed} FAILED`);
+process.exit(failed ? 1 : 0);

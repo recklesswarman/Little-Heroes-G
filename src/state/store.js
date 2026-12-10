@@ -48,7 +48,7 @@ import { getRexVoicePersona } from '../data/rexVoicePersonas.js';
 import { defaultMealPlan, normalizeMealPlan, mergeMealPlans, upsertMealEntry, removeMealEntry, updateMealSettings } from '../../shared/mealPlan.js';
 import { normalizeStoryMemory, mergeStoryMemory, commitStory } from '../../shared/storyEngine/memory.js';
 import {
-  normalizeStoryProfile, normalizeStoryControls, normalizeSafetyLog, appendSafetyEvent, mergeSafetyLogs, requestFromControls
+  normalizeStoryProfile, normalizeStoryControls, normalizeSafetyLog, appendSafetyEvent, mergeSafetyLogs, requestFromControls, cleanTopic
 } from '../../shared/storyEngine/controls.js';
 
 export const KID_AVATARS = [
@@ -932,8 +932,8 @@ class Store {
           if (!parsed.selectedHero.arcadeCoinsLastDate) parsed.selectedHero.arcadeCoinsLastDate = '';
         }
 
-        // Never restore to parent_portal while locked on reload
-        if (parsed.activeView === 'parent_portal') {
+        // Never restore to parent_portal or parent_studio while locked on reload
+        if (parsed.activeView === 'parent_portal' || parsed.activeView === 'parent_studio') {
           parsed.activeView = 'dashboard';
         }
         parsed.parentUnlocked = false;
@@ -1813,7 +1813,7 @@ class Store {
       targetView = 'hero_hq';
     }
 
-    if (targetView === 'parent_portal' && !this.isParentUnlocked()) {
+    if ((targetView === 'parent_portal' && !this.isParentUnlocked()) || (targetView === 'parent_studio' && !this.isParentUnlocked())) {
       if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function') {
         window.dispatchEvent(new CustomEvent('open-parent-modal'));
       }
@@ -8280,7 +8280,7 @@ class Store {
   lockParentSession() {
     this.isParentSessionUnlocked = false;
     this.parentSessionExpiresAtMs = null;
-    if (this.state.activeView === 'parent_portal') {
+    if (this.state.activeView === 'parent_portal' || this.state.activeView === 'parent_studio') {
       this.navigate('dashboard');
     } else {
       this.notify();
@@ -12048,6 +12048,47 @@ class Store {
     const next = normalizeStoryControls({ ...this.getStoryControls(), ...(patch && typeof patch === 'object' ? patch : {}) });
     this.updateParentSettings({ storyControls: next });
     return next;
+  }
+
+  /** Unified household blocked topics across both Rex companion rules and bedtime story controls. */
+  getUnifiedBlockedTopics() {
+    const storyTopics = this.getStoryControls().avoidTopics || [];
+    const rexTopics = Array.isArray(this.state.parentSettings?.restrictedTopics)
+      ? this.state.parentSettings.restrictedTopics
+      : [];
+    const out = [];
+    const seen = new Set();
+    for (const raw of [...storyTopics, ...rexTopics]) {
+      const cleaned = cleanTopic(raw);
+      if (cleaned && !seen.has(cleaned)) {
+        seen.add(cleaned);
+        out.push(cleaned);
+      }
+    }
+    return out;
+  }
+
+  /** Persist a unified blocked topics list to both parentSettings.restrictedTopics and storyControls.avoidTopics. */
+  setUnifiedBlockedTopics(topics = []) {
+    const normalized = normalizeStoryControls({ ...this.getStoryControls(), avoidTopics: topics });
+    this.updateParentSettings({
+      restrictedTopics: [...normalized.avoidTopics],
+      storyControls: normalized
+    });
+    return normalized.avoidTopics;
+  }
+
+  addBlockedTopic(rawTopic) {
+    const topic = cleanTopic(rawTopic);
+    if (!topic) return this.getUnifiedBlockedTopics();
+    return this.setUnifiedBlockedTopics([...this.getUnifiedBlockedTopics(), topic]);
+  }
+
+  removeBlockedTopic(topic) {
+    const cleaned = cleanTopic(topic);
+    return this.setUnifiedBlockedTopics(
+      this.getUnifiedBlockedTopics().filter((t) => t !== cleaned && t !== topic)
+    );
   }
 
   getStorySafetyLog() {

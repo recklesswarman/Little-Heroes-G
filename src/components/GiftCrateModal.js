@@ -17,7 +17,7 @@ import { speakCompanion } from '../services/voiceService.js';
 
 export function renderGiftCrateWidget() {
   const state = store.getState();
-  if (state.activeView === 'parent_portal') return ''; // the parent's screen never shows a kid's surprise
+  if (state.activeView === 'parent_portal' || state.activeView === 'parent_studio') return ''; // the parent's screen never shows a kid's surprise
   const currentHeroId = state.selectedHero?.id || 'hero_1';
   const crates = store.getGiftCratesForHero(currentHeroId);
 
@@ -57,7 +57,7 @@ export function renderGiftCrateModal() {
   if (!crate) return '';
   const currentHeroId = state.selectedHero?.id || 'hero_1';
   const forThisKid = !crate.targetChildProfile || crate.targetChildProfile === 'all' || crate.targetChildProfile === currentHeroId;
-  if (state.activeView === 'parent_portal' || !forThisKid) return '';
+  if (state.activeView === 'parent_portal' || state.activeView === 'parent_studio' || !forThisKid) return '';
 
   const item = crate.item || {};
   const isOpened = store.isGiftCrateOpenFor(crate, currentHeroId);
