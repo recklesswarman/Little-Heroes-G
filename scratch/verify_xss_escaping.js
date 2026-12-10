@@ -8,6 +8,7 @@ import { renderTopHeader } from '../src/components/TopHeader.js';
 import { renderPetGearStudioViewer } from '../src/components/PetGearStudioViewer.js';
 import { getAllGearForSocket } from '../src/data/petGearStudioData.js';
 import { renderLandingAuthModal, attachLandingAuthModalListeners } from '../src/components/LandingAuthModal.js';
+import { renderGiftCrateWidget, renderGiftCrateModal, attachGiftCrateListeners } from '../src/components/GiftCrateModal.js';
 import { firebaseAuth } from '../src/services/firebaseAuthService.js';
 
 let passed = 0, failed = 0;
@@ -90,6 +91,128 @@ attachLandingAuthModalListeners();
 const authErrorMessageElement = document.querySelector('[data-auth-error-message]');
 assert(authErrorMessageElement.textContent === XSS_PAYLOAD, 'LandingAuthModal displays exception text as inert text');
 firebaseAuth.signInWithGoogle = originalSignInWithGoogle;
+
+console.log('\n--- 6. GiftCrateModal escapes cloud-synced fields and removes inline onclick handlers ---');
+const CRATE_ID_MARKER = 'c1" data-canary="crate-id-breakout';
+const COMFORT_MARKER = '<span data-canary="comfort-tag">x</span>';
+const REFILL_MARKER = '<span data-canary="refill-tag">y</span>';
+const CATEGORY_MARKER = 'gear" data-canary="cat-attr"><span data-canary="cat-tag">g</span>';
+
+store.state.activeView = 'dashboard';
+store.state.pendingGiftCrates = [{
+  id: CRATE_ID_MARKER,
+  targetChildProfile: 'all',
+  unboxed: false,
+  openedByHeroIds: [],
+  category: CATEGORY_MARKER,
+  item: {
+    name: 'Gift Item',
+    category: CATEGORY_MARKER,
+    comfortBuffLabel: COMFORT_MARKER,
+    statRefillTarget: REFILL_MARKER,
+    petVoiceLine: 'Yay!'
+  }
+}];
+store.state.activeUnboxingCrateId = CRATE_ID_MARKER;
+
+const widgetHtml = renderGiftCrateWidget();
+assert(widgetHtml.length > 0, 'renderGiftCrateWidget renders banner for pending crate');
+assert(!widgetHtml.includes(CRATE_ID_MARKER), 'renderGiftCrateWidget escapes activeCrate.id attribute breakout');
+assert(!widgetHtml.includes('onclick='), 'renderGiftCrateWidget emits no inline onclick handlers');
+assert(widgetHtml.includes('data-gift-crate-action="open"'), 'renderGiftCrateWidget uses data-gift-crate-action="open"');
+
+const unopenedModalHtml = renderGiftCrateModal();
+assert(unopenedModalHtml.length > 0, 'renderGiftCrateModal renders unopened crate modal');
+assert(!unopenedModalHtml.includes(CRATE_ID_MARKER), 'unopened GiftCrateModal escapes crate.id attribute breakout');
+assert(!unopenedModalHtml.includes(CATEGORY_MARKER), 'unopened GiftCrateModal normalizes/escapes category');
+assert(!unopenedModalHtml.includes('onclick='), 'unopened GiftCrateModal emits no inline onclick handlers');
+assert(unopenedModalHtml.includes('data-gift-crate-action="unbox"'), 'unopened GiftCrateModal uses data-gift-crate-action="unbox"');
+
+// Opened state
+store.state.pendingGiftCrates[0].unboxed = true;
+store.state.pendingGiftCrates[0].openedByHeroIds = [store.state.selectedHero.id];
+const openedModalHtml = renderGiftCrateModal();
+assert(openedModalHtml.length > 0, 'renderGiftCrateModal renders opened crate modal');
+assert(!openedModalHtml.includes(CRATE_ID_MARKER), 'opened GiftCrateModal escapes crate.id in data-crate-id');
+assert(!openedModalHtml.includes(COMFORT_MARKER), 'opened GiftCrateModal escapes item.comfortBuffLabel');
+assert(!openedModalHtml.includes(REFILL_MARKER), 'opened GiftCrateModal escapes item.statRefillTarget');
+assert(!openedModalHtml.includes(REFILL_MARKER.toUpperCase()), 'opened GiftCrateModal escapes uppercased item.statRefillTarget');
+assert(!openedModalHtml.includes(CATEGORY_MARKER), 'opened GiftCrateModal does not emit raw category marker');
+assert(!openedModalHtml.includes('onclick='), 'opened GiftCrateModal emits no inline onclick handlers');
+assert(openedModalHtml.includes('data-crate-category="gear"'), 'opened GiftCrateModal falls back unknown category to gear');
+assert(openedModalHtml.includes('Use My New 3D GEAR!'), 'opened GiftCrateModal renders safe normalized category label');
+assert(openedModalHtml.includes(escapeHtml(COMFORT_MARKER)), 'opened GiftCrateModal includes escaped comfortBuffLabel');
+assert(openedModalHtml.includes(escapeHtml(REFILL_MARKER.toUpperCase())), 'opened GiftCrateModal includes escaped uppercased statRefillTarget');
+
+// Malformed non-string values for statRefillTarget and category must not throw TypeError
+store.state.pendingGiftCrates = [{
+  id: 'crate_malformed',
+  targetChildProfile: 'all',
+  unboxed: true,
+  openedByHeroIds: [store.state.selectedHero.id],
+  category: { bad: true },
+  item: {
+    name: 'Malformed Item',
+    category: 42,
+    statRefillTarget: 12345,
+    petVoiceLine: 'Hello!'
+  }
+}];
+store.state.activeUnboxingCrateId = 'crate_malformed';
+let malformedHtml = '';
+let malformedThrew = false;
+try {
+  malformedHtml = renderGiftCrateModal();
+} catch (err) {
+  malformedThrew = true;
+}
+assert(!malformedThrew, 'renderGiftCrateModal handles non-string category and statRefillTarget without throwing');
+assert(malformedHtml.includes('data-crate-category="gear"'), 'non-string category falls back safely to gear');
+
+// Delegated click listeners work for open, unbox, replay-voice, claim, and close
+store.state.pendingGiftCrates = [{
+  id: 'crate_click_test',
+  targetChildProfile: 'all',
+  unboxed: false,
+  openedByHeroIds: [],
+  category: 'furniture',
+  item: {
+    name: 'Magic Lamp',
+    category: 'furniture',
+    petVoiceLine: 'Woohoo!'
+  }
+}];
+store.state.activeUnboxingCrateId = null;
+document.body.innerHTML = renderGiftCrateWidget();
+attachGiftCrateListeners();
+document.querySelector('[data-gift-crate-action="open"]').click();
+assert(store.state.activeUnboxingCrateId === 'crate_click_test', 'clicking widget banner opens gift crate modal');
+
+document.body.innerHTML = renderGiftCrateModal();
+attachGiftCrateListeners();
+document.querySelector('[data-gift-crate-action="unbox"]').click();
+assert(store.isGiftCrateOpenFor(store.state.pendingGiftCrates[0], store.state.selectedHero.id), 'clicking unbox opens the gift crate');
+
+document.body.innerHTML = renderGiftCrateModal();
+attachGiftCrateListeners();
+let replayedText = null;
+window.speakCompanionText = (text) => { replayedText = text; };
+document.querySelector('[data-gift-crate-action="replay-voice"]').click();
+assert(replayedText === 'Woohoo!', 'clicking replay-voice replays companion voice line');
+
+let navigatedTo = null;
+const originalNavigate = store.navigate;
+store.navigate = (dest) => { navigatedTo = dest; };
+document.querySelector('[data-gift-crate-action="claim"]').click();
+assert(store.state.activeUnboxingCrateId === null, 'clicking claim closes gift crate modal');
+assert(navigatedTo === 'hero_hq', 'clicking claim navigates furniture crate to hero_hq');
+store.navigate = originalNavigate;
+
+store.state.activeUnboxingCrateId = 'crate_click_test';
+document.body.innerHTML = renderGiftCrateModal();
+attachGiftCrateListeners();
+document.querySelector('[data-gift-crate-action="close"]').click();
+assert(store.state.activeUnboxingCrateId === null, 'clicking close button closes gift crate modal');
 
 console.log('\n(ParentPortalView.js:3775 and ShopView.js:491 were fixed the same way -- verified by direct');
 console.log(' code inspection; not re-exercised here since both require simulating extra UI state/clicks.)');
