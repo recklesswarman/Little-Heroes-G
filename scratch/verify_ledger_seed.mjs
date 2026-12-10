@@ -46,7 +46,7 @@ async function run() {
     { t: 12, x: 22, p: 4, s: 6 }, 'habit rule uses the parent\'s own amounts'
   );
   assert.equal(rule('habit:drink_water').approvalGated, true, 'gold points wait for a parent');
-  assert.equal(rule('task:clean_room').approvalGated, false, 'a chore with no points pays at once');
+  assert.equal(rule('task:clean_room').approvalGated, true, 'every chore goes to a parent (one waiting at a time), even one with no points');
   assert.ok(rule('toothbrush_battle:sugar_bandit'), 'per-boss rule');
   assert.ok(rule('toothbrush_battle'), 'generic fallback rule');
   assert.ok(rule('world_chest:chest_x'), 'household chest rule');
@@ -104,7 +104,15 @@ async function run() {
   if (bossTwo) {
     assert.equal(await earned({ activityType: 'toothbrush_battle', activityId: bossTwo.activityId, cycleId: 'tb_3' }), bossTwo.tokens, 'each boss pays its own amount');
   }
-  assert.equal(await earned({ activityType: 'toothbrush_battle', activityId: 'unknown_boss', cycleId: 'tb_2' }),
+  // Two brushes a day (morning and evening): a third battle that day is refused.
+  if (bossTwo) {
+    await assert.rejects(call(TABLET, 'recordActivity', { heroId: 'hero_a', petId: '1', activityType: 'toothbrush_battle', activityId: 'unknown_boss', cycleId: 'tb_2' }), /daily cap/, 'only two brushes a day');
+  }
+  const DAY = 24 * 60 * 60 * 1000;
+  const bBefore = await wallet();
+  await call(TABLET, 'recordActivity', { heroId: 'hero_a', petId: '1', activityType: 'toothbrush_battle', activityId: 'unknown_boss', cycleId: 'tb_2' }, NOW + DAY);
+  const bAfter = await wallet();
+  assert.equal((bAfter.balances.HABIT_TOKENS - bBefore.balances.HABIT_TOKENS) - 50 * (bAfter.heroLevel - bBefore.heroLevel),
     rule('toothbrush_battle').tokens, 'unknown item falls back to the activity type rule');
 
   for (const [type, id] of [['ai_quest', 'q1'], ['movement_routine', 'morning_wake_up'], ['pet_care', '1'], ['pet_training', '1'], ['toy_box', 'tree_apple_1'], ['expedition', 'expedition_fern_woods'], ['bedtime_story', 'story_1'], ['arcade', 'snake']]) {

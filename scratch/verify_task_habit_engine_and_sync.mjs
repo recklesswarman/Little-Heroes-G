@@ -552,13 +552,24 @@ async function runSuite() {
       const taskInForest = K1.store.getState().taskForest.find(t => t.id === reqToApprove.taskId);
       assert(taskInForest && taskInForest.completed === false, `Task is reset to completed: false so it can be re-completed`);
 
-      // Once per household day per kid: completing the same task again today pays nothing
+      // After the parent approves it, a chore can be done again the same day (brushing
+      // is the exception: once a day). It pays again and goes back to the parent.
       const initialCoinBalance = postHeroK1.coins;
       const initialLogCount = K1.store.getState().taskCompletionLogs.length;
+      const onceADay = K1.store.isOncePerDayChore(reqToApprove.taskId);
       K1.store.toggleTaskForest(reqToApprove.taskId);
       const reCompletedHero = K1.store.getState().selectedHero;
-      assert(reCompletedHero.coins === initialCoinBalance, `Repeat completion of an approved task on the same day earns no tokens`);
-      assert(K1.store.getState().taskCompletionLogs.length === initialLogCount, `Repeat completion on the same day creates no new log or approval`);
+      if (onceADay) {
+        assert(reCompletedHero.coins === initialCoinBalance, `Repeat brush on the same day earns no tokens`);
+        assert(K1.store.getState().taskCompletionLogs.length === initialLogCount, `Repeat brush on the same day creates no new log`);
+      } else {
+        assert(reCompletedHero.coins > initialCoinBalance, `Doing an approved chore again the same day earns its tokens again`);
+        assert(K1.store.getState().taskCompletionLogs.length === initialLogCount + 1 && K1.store.isTaskPendingApproval(reqToApprove.taskId, heroK1.id),
+          `Doing it again logs it and sends it to the parent again`);
+        const coinsWhilePending = K1.store.getState().selectedHero.coins;
+        K1.store.toggleTaskForest(reqToApprove.taskId);
+        assert(K1.store.getState().selectedHero.coins === coinsWhilePending, `While it waits for the parent, tapping it again pays nothing`);
+      }
       assert(K1.store.hasTaskPaidOutToday(reqToApprove.taskId, heroK1.id), `hasTaskPaidOutToday reports the approved task as done for today`);
 
       // A different task that has not paid out today still works (feeds the denial test below)

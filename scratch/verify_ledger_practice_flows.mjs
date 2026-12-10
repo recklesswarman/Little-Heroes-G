@@ -45,6 +45,7 @@ async function run() {
   });
   await hRef.collection('tasks').doc('clean_room').set({ id: 'clean_room', title: 'Clean Room', zone: 'Task Forest', coins: 20, points: 10, xp: 10, _sortIndex: 0 });
   await hRef.collection('tasks').doc('feed_fish').set({ id: 'feed_fish', title: 'Feed the Fish', zone: 'Task Forest', coins: 15, points: 6, xp: 10, _sortIndex: 1 });
+  await hRef.collection('tasks').doc('morning_brush').set({ id: 'morning_brush', title: 'Brush Teeth', zone: 'Task Forest', coins: 10, points: 15, xp: 10, _sortIndex: 2 });
   await hRef.collection('habits').doc('drink_water').set({ id: 'drink_water', title: 'Drink Water', coins: 5, points: 0, xp: 5, _sortIndex: 0 });
   await hRef.collection('habits').doc('read_book').set({ id: 'read_book', title: 'Read a Book', coins: 8, points: 0, xp: 5, _sortIndex: 1 });
   await hRef.collection('members').doc(TABLET.uid).set({ deviceId: 'tablet_1', deviceLabel: 'Family Tablet', role: 'device' });
@@ -100,7 +101,8 @@ async function run() {
   // The app's lists as a split household shows them.
   store.state.taskForest = [
     { id: 'clean_room', title: 'Clean Room', zone: 'Task Forest', coins: 20, points: 10, xp: 10, completed: false, pointsApproved: false },
-    { id: 'feed_fish', title: 'Feed the Fish', zone: 'Task Forest', coins: 15, points: 6, xp: 10, completed: false, pointsApproved: false }
+    { id: 'feed_fish', title: 'Feed the Fish', zone: 'Task Forest', coins: 15, points: 6, xp: 10, completed: false, pointsApproved: false },
+    { id: 'morning_brush', title: 'Brush Teeth', zone: 'Task Forest', coins: 10, points: 15, xp: 10, completed: false, pointsApproved: false }
   ];
   store.state.habitIslands = [
     { id: 'drink_water', title: 'Drink Water', coins: 5, points: 0, xp: 5, completed: false },
@@ -144,7 +146,37 @@ async function run() {
   assert.deepEqual(failures(), [], 'repeat tap is not an error');
   assert.equal((await wallet()).balances.HABIT_TOKENS >= tokensBefore2 + 15 + 8, true);
   assert.equal(results.slice(callsAgain).filter((r) => r.ok && r.res && r.res.alreadyDone === false).length, 0, 'a chore pays once a day');
-  console.log('  ✅ a second chore and a second habit work the same day; each is still once a day');
+  console.log('  ✅ a second chore and a second habit work the same day; a chore waiting for a parent can\'t be sent again');
+
+  // Once the parent approves it, the same chore can be done again that day.
+  const fish = store.state.pendingApprovals.find((r) => r.taskId === 'feed_fish' && r.status === 'pending');
+  await op(() => store.approveParentRequest(fish.id));
+  assert.deepEqual(failures(), [], 'second approval accepted');
+  const tokensBefore3 = (await wallet()).balances.HABIT_TOKENS;
+  // Logs a moment apart, as a kid would.
+  await new Promise((r) => setTimeout(r, 5));
+  await op(() => store.toggleTaskForest('feed_fish'));
+  assert.deepEqual(failures(), [], 'the approved chore can be done again');
+  assert.ok((await wallet()).balances.HABIT_TOKENS >= tokensBefore3 + 15, 'doing it again pays again');
+  assert.equal(store.state.pendingApprovals.filter((r) => r.taskId === 'feed_fish' && r.status === 'pending').length, 1, 'and goes to the parent again');
+  console.log('  ✅ after the parent approves a chore, the kid can do it again the same day');
+
+  // A habit stays once a day.
+  const habitCalls = results.length;
+  await op(() => store.toggleHabitIsland('read_book'));
+  assert.equal(results.slice(habitCalls).filter((r) => r.ok && r.res && r.res.alreadyDone === false).length, 0, 'a habit pays once a day');
+
+  // Brushing is once a day, even after the parent approves it.
+  await op(() => store.toggleTaskForest('morning_brush'));
+  assert.deepEqual(failures(), [], 'brush accepted');
+  const brush = store.state.pendingApprovals.find((r) => r.taskId === 'morning_brush' && r.status === 'pending');
+  await op(() => store.approveParentRequest(brush.id));
+  const tokensBefore4 = (await wallet()).balances.HABIT_TOKENS;
+  messages.length = 0;
+  await op(() => store.toggleTaskForest('morning_brush'));
+  assert.equal((await wallet()).balances.HABIT_TOKENS, tokensBefore4, 'a second morning brush pays nothing');
+  assert.ok(messages.some((m) => m.startsWith('Already Done Today')), 'the kid is told it is done for today');
+  console.log('  ✅ habits and the morning brush stay once a day');
 
   // Rewards shop: a sticker
   const before = (await wallet()).balances.HABIT_TOKENS;

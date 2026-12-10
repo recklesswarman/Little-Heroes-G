@@ -13,6 +13,10 @@ export const TASK_ALIAS_GROUPS = Object.freeze([
   Object.freeze(["sleep_on_time", "night_bedtime", "wp_bedtime", "bedtime_story", "sleep"])
 ]);
 
+// Chores that stay once per kid per household day (a morning and a bedtime brush);
+// every other chore can be done again after the parent approves the last one.
+export const ONCE_A_DAY_CHORE_KEYS = Object.freeze(new Set(["morning_brush", "bedtime_brush"]));
+
 const ALIAS_LOOKUP = new Map();
 for (const group of TASK_ALIAS_GROUPS) {
   for (const id of group) {
