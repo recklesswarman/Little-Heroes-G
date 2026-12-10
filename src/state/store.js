@@ -8435,10 +8435,10 @@ class Store {
 
   /**
    * Initialize a fresh, isolated household for a verified parent user.
-   * Generates a unique sync code (HERO-XXXX) and dentists/parents approved starter habits.
+   * Generates a unique sync code (HERO-XXXXXXXX) and dentists/parents approved starter habits.
    */
   async initNewHousehold({ familyName, childName, avatar, parentUser }) {
-    const randomCode = `HERO-${secureRandomInteger(1000, 9999)}`;
+    const randomCode = 'HERO-' + generateHouseholdCodeSuffix(8);
     const user = parentUser || this.state.household?.parentUser;
 
     const ownerRecord = user ? {
@@ -8627,7 +8627,20 @@ class Store {
   async joinExistingHousehold(syncCode) {
     const cleanCode = (syncCode || '').trim().toUpperCase();
     if (!cleanCode || cleanCode.length < 4) {
-      return { success: false, error: 'Please enter a valid household sync code (e.g. HERO-XXXX).' };
+      return { success: false, error: 'Please enter a valid household sync code (e.g. HERO-XXXXXXXX).' };
+    }
+
+    if (!this.syncService || typeof this.syncService.joinHousehold !== 'function') {
+      return { success: false, error: 'Cloud sync is unavailable right now. Please connect to the internet and try again.' };
+    }
+
+    const joinRes = await this.syncService.joinHousehold(cleanCode);
+    if (!joinRes || joinRes.success !== true || joinRes.isNew === true) {
+      return {
+        success: false,
+        notFound: Boolean(joinRes?.notFound || joinRes?.isNew),
+        error: joinRes?.error || `No household was found for sync code "${cleanCode}". Please verify the code on your family device and try again.`
+      };
     }
 
     this.lastRejoinedTimestamp = Date.now();
@@ -8641,13 +8654,6 @@ class Store {
       }
       if (Array.isArray(this.state.revokedDeviceIds)) {
         this.state.revokedDeviceIds = this.state.revokedDeviceIds.filter(id => id !== myDeviceId);
-      }
-    }
-
-    if (this.syncService) {
-      const joinRes = await this.syncService.joinHousehold(cleanCode);
-      if (joinRes && joinRes.success === false) {
-        return joinRes;
       }
     }
 
@@ -8672,7 +8678,8 @@ class Store {
     }
 
     this.saveState(true);
-    return { success: true, householdName: this.state.household.name || cleanCode };
+    this.notify();
+    return { success: true, householdName: joinRes.householdName || this.state.household.name || cleanCode };
   }
 
   /**
