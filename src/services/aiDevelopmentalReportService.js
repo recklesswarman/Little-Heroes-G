@@ -1,5 +1,6 @@
 import { rexUrl } from './serverApi.js';
 import { cloudFunctionsService } from './cloudFunctionsService.js';
+import { auth } from '../config/firebase.js';
 
 /**
  * Service to aggregate multi-kid activity logs, pet care, games, and routines
@@ -115,10 +116,24 @@ class AIDevelopmentalReportService {
     // 1. Try Google Antigravity (AGY) Parent Intelligence Agent
     try {
       const agyEndpoint = rexUrl('/api/rex/parent-report');
+      const headers = { 'Content-Type': 'application/json' };
+      try {
+        if (auth && !auth.currentUser && typeof auth.authStateReady === 'function') {
+          await auth.authStateReady();
+        }
+        if (auth?.currentUser && typeof auth.currentUser.getIdToken === 'function') {
+          const token = await auth.currentUser.getIdToken();
+          if (token) {
+            headers.Authorization = `Bearer ${token}`;
+          }
+        }
+      } catch (tokenErr) {
+        console.warn('Could not obtain Firebase ID token for parent report:', tokenErr?.message || tokenErr);
+      }
 
       const res = await fetch(agyEndpoint, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers,
         body: JSON.stringify({
           childName,
           weekLabel,

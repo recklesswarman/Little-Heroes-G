@@ -30,12 +30,13 @@ export function createApiCors({ env = process.env } = {}) {
     const origin = typeof req.headers?.origin === 'string' ? req.headers.origin : '';
     const path = String(req.path || req.url || '');
     const mealsApi = path.startsWith('/meals/v1');
+    const rexApi = path.startsWith('/rex');
     const ok = Boolean(origin) && (allowed.has(origin) || (mealsApi && mealsOrigins.has(origin)));
     res.setHeader('Vary', 'Origin');
     if (ok) {
       res.setHeader('Access-Control-Allow-Origin', origin);
       res.setHeader('Access-Control-Allow-Methods', mealsApi ? 'GET, POST, PUT, PATCH, DELETE, OPTIONS' : 'GET, POST, OPTIONS');
-      res.setHeader('Access-Control-Allow-Headers', mealsApi ? 'Content-Type, Authorization' : 'Content-Type');
+      res.setHeader('Access-Control-Allow-Headers', (mealsApi || rexApi) ? 'Content-Type, Authorization' : 'Content-Type');
       res.setHeader('Access-Control-Max-Age', '600');
     }
     if (req.method === 'OPTIONS') {

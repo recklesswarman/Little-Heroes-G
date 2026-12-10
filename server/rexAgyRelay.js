@@ -28,6 +28,7 @@ const ROUTES = Object.freeze({
 });
 
 const FORWARDED_TYPES = /^(application\/json|multipart\/form-data)/i;
+const BEARER_AUTH_HEADER = /^Bearer\s+\S+$/i;
 
 export function getRexRelayConfig(env = process.env) {
   const raw = String(env.AGY_REX_SERVICE_URL ?? '').trim();
@@ -51,7 +52,12 @@ export function createRexRelay({ env = process.env, fetchImpl = globalThis.fetch
     if (!cfg) return res.status(503).json({ error: 'AI hero agent relay is turned off' });
 
     let body;
+    let authHeader = '';
     if (req.method === 'POST') {
+      authHeader = String(req.headers?.authorization || req.headers?.Authorization || '').trim();
+      if (!BEARER_AUTH_HEADER.test(authHeader)) {
+        return res.status(401).json({ error: 'Authentication required' });
+      }
       const type = String(req.headers?.['content-type'] || '');
       if (!FORWARDED_TYPES.test(type)) return res.status(415).json({ error: 'Unsupported content type' });
       try {
@@ -64,9 +70,12 @@ export function createRexRelay({ env = process.env, fetchImpl = globalThis.fetch
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), timeoutMs);
     try {
+      const headers = {};
+      if (body) headers['Content-Type'] = req.headers['content-type'];
+      if (authHeader) headers.Authorization = authHeader;
       const upstream = await fetchImpl(`${cfg.url}/api/rex${routePath}`, {
         method: req.method,
-        headers: body ? { 'Content-Type': req.headers['content-type'] } : {},
+        headers,
         body,
         signal: controller.signal
       });

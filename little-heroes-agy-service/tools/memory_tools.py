@@ -41,11 +41,12 @@ def remember_rex_fact(key: str, value: str, ctx: ToolContext) -> str:
     # Persist to Firestore for future sessions (never fail the turn on this)
     hero_id = request_state.get(ctx, "hero_id", "")
     household_id = request_state.get(ctx, "household_id", None)
+    uid = request_state.get(ctx, "uid", None)
     if hero_id:
         try:
-            save_rex_fact(hero_id, household_id, key, value)
+            save_rex_fact(hero_id, household_id, key, value, uid=uid)
         except Exception as exc:  # noqa: BLE001
-            print(f"⚠️  [Rex] Could not persist memory fact: {exc}")
+            print(f"⚠️  [Rex] Could not persist memory fact: {type(exc).__name__}")
 
     return f"✅ I'll remember that: {key} = {value}"
 

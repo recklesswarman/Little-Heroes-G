@@ -26,6 +26,28 @@ if (!functions) {
 const AGY_REX_URL = import.meta.env?.VITE_AGY_REX_URL || '';
 
 /**
+ * Returns request headers with the current Firebase user's ID token attached
+ * as `Authorization: Bearer <token>` when available.
+ */
+async function getRexAuthHeaders(extraHeaders = {}) {
+  const headers = { ...extraHeaders };
+  try {
+    if (auth && !auth.currentUser && typeof auth.authStateReady === 'function') {
+      await auth.authStateReady();
+    }
+    if (auth?.currentUser && typeof auth.currentUser.getIdToken === 'function') {
+      const token = await auth.currentUser.getIdToken();
+      if (token) {
+        headers.Authorization = `Bearer ${token}`;
+      }
+    }
+  } catch (err) {
+    console.warn("[heroAgentService] Could not obtain Firebase ID token:", err?.message || err);
+  }
+  return headers;
+}
+
+/**
  * Builds the app-state snapshot the AGY Rex service needs to be app-aware.
  * Reads live state from the store so Rex knows exactly what the child has done.
  */
@@ -138,9 +160,10 @@ export async function talkToRexAGY(message, heroId = null, petId = null) {
   const agyEndpoint = rexUrl('/api/rex/chat');
 
   try {
+    const headers = await getRexAuthHeaders({ 'Content-Type': 'application/json' });
     const res = await fetch(agyEndpoint, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers,
       body: JSON.stringify({
         message,
         heroId: effectiveHeroId,
@@ -235,8 +258,10 @@ export async function sendRexAudioAGY(audioBlob, heroId = null, petId = null) {
     formData.append('petId', effectivePetId);
     formData.append('appState', JSON.stringify(appState));
 
+    const headers = await getRexAuthHeaders();
     const res = await fetch(agyAudioEndpoint, {
       method: 'POST',
+      headers,
       body: formData,
       signal: AbortSignal.timeout(15000), // 15s timeout
     });
@@ -301,9 +326,10 @@ export async function getBattleCoachAdvice(bossId, bossHpPercent, currentQuadran
   if (!isLocalStaticPreview) {
     const endpoint = rexUrl('/api/rex/battle-coach');
     try {
+      const headers = await getRexAuthHeaders({ 'Content-Type': 'application/json' });
       const res = await fetch(endpoint, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers,
         body: JSON.stringify({
           bossId,
           bossHpPercent,
@@ -339,9 +365,10 @@ export async function getQuestGuideDirections(heroName = null, level = 1, comple
   const effectiveHeroName = heroName || currentHero.name || "Little Hero";
   const endpoint = rexUrl('/api/rex/quest-guide');
   try {
+    const headers = await getRexAuthHeaders({ 'Content-Type': 'application/json' });
     const res = await fetch(endpoint, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers,
       body: JSON.stringify({
         heroName: effectiveHeroName,
         childName: effectiveHeroName,
@@ -371,9 +398,10 @@ export async function getQuestGuideDirections(heroName = null, level = 1, comple
 export async function generateBedtimeChapterAGY(params) {
   const endpoint = rexUrl('/api/rex/bedtime-story');
   try {
+    const headers = await getRexAuthHeaders({ 'Content-Type': 'application/json' });
     const res = await fetch(endpoint, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers,
       body: JSON.stringify(params),
       signal: AbortSignal.timeout(10000)
     });
@@ -400,9 +428,10 @@ export async function checkProactiveTriggerAGY(params) {
   }
   const endpoint = rexUrl('/api/rex/proactive');
   try {
+    const headers = await getRexAuthHeaders({ 'Content-Type': 'application/json' });
     const res = await fetch(endpoint, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers,
       body: JSON.stringify(params),
       signal: AbortSignal.timeout(6000)
     });

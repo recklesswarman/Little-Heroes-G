@@ -1,0 +1,623 @@
+"""
+tests/test_auth_and_security.py
+───────────────────────────────
+Verifies Firebase ID token authentication, householdId format validation,
+Firestore household membership checks, uid-scoped anonymous persistence,
+and chunked 8 MB upload limits on /api/rex/audio.
+
+Uses FastAPI's TestClient when httpx is available, and falls back to a
+lightweight in-process ASGI runner so the real FastAPI app (routing,
+Depends, Header, UploadFile streaming, HTTPException) is always exercised
+even in minimal environments without httpx/firebase_admin/google-antigravity.
+"""
+from __future__ import annotations
+
+import asyncio
+import json
+import sys
+import tempfile
+import types as pytypes
+import unittest
+from pathlib import Path
+from unittest.mock import AsyncMock, MagicMock, patch
+
+SERVICE_DIR = Path(__file__).resolve().parent.parent
+if str(SERVICE_DIR) not in sys.path:
+    sys.path.insert(0, str(SERVICE_DIR))
+
+
+def _install_optional_stubs() -> None:
+    """Stub optional third-party modules if not installed in the test environment."""
+    if "dotenv" not in sys.modules:
+        try:
+            import dotenv  # noqa: F401
+        except ImportError:
+            dotenv_mod = pytypes.ModuleType("dotenv")
+            dotenv_mod.load_dotenv = lambda *a, **kw: False
+            sys.modules["dotenv"] = dotenv_mod
+
+    if "firebase_admin" not in sys.modules:
+        try:
+            import firebase_admin  # noqa: F401
+        except ImportError:
+            fb_mod = pytypes.ModuleType("firebase_admin")
+            fb_mod._apps = {}
+            fb_mod.initialize_app = lambda *a, **kw: fb_mod._apps.setdefault("default", object())
+            fb_auth = pytypes.ModuleType("firebase_admin.auth")
+            fb_auth.verify_id_token = lambda token: {"uid": "stub_uid"}
+            fb_cred = pytypes.ModuleType("firebase_admin.credentials")
+            fb_cred.Certificate = lambda path: object()
+            fb_fs = pytypes.ModuleType("firebase_admin.firestore")
+            fb_fs.client = lambda: None
+            fb_mod.auth = fb_auth
+            fb_mod.credentials = fb_cred
+            fb_mod.firestore = fb_fs
+            sys.modules["firebase_admin"] = fb_mod
+            sys.modules["firebase_admin.auth"] = fb_auth
+            sys.modules["firebase_admin.credentials"] = fb_cred
+            sys.modules["firebase_admin.firestore"] = fb_fs
+
+    if "google.antigravity" not in sys.modules:
+        try:
+            import google.antigravity  # noqa: F401
+        except ImportError:
+            google_pkg = sys.modules.setdefault("google", pytypes.ModuleType("google"))
+            agy_mod = pytypes.ModuleType("google.antigravity")
+            agy_types = pytypes.ModuleType("google.antigravity.types")
+
+            class _DummyMeta(type):
+                def __getattr__(cls, name):
+                    return name
+
+            class _Dummy(metaclass=_DummyMeta):
+                def __init__(self, *args, **kwargs):
+                    self.args = args
+                    self.kwargs = kwargs
+
+            class _StopReason:
+                MAX_MODEL_CALLS_EXCEEDED = "MAX_MODEL_CALLS_EXCEEDED"
+                MAX_TOOL_CALLS_EXCEEDED = "MAX_TOOL_CALLS_EXCEEDED"
+                MAX_INPUT_TOKENS_EXCEEDED = "MAX_INPUT_TOKENS_EXCEEDED"
+                MAX_OUTPUT_TOKENS_EXCEEDED = "MAX_OUTPUT_TOKENS_EXCEEDED"
+                MAX_TOTAL_TOKENS_EXCEEDED = "MAX_TOTAL_TOKENS_EXCEEDED"
+
+            agy_types.CapabilitiesConfig = _Dummy
+            agy_types.BudgetConfig = _Dummy
+            agy_types.SubagentConfig = _Dummy
+            agy_types.SubagentCapabilities = _Dummy
+            agy_types.Audio = _Dummy
+            agy_types.StopReason = _StopReason
+            agy_types.__getattr__ = lambda _name: _Dummy
+
+            agy_mod.Agent = _Dummy
+            agy_mod.LocalAgentConfig = _Dummy
+            agy_mod.SubagentDefinition = _Dummy
+            agy_mod.ToolContext = _Dummy
+            agy_mod.types = agy_types
+            google_pkg.antigravity = agy_mod
+            sys.modules["google.antigravity"] = agy_mod
+            sys.modules["google.antigravity.types"] = agy_types
+
+
+_install_optional_stubs()
+
+import auth as agy_auth  # noqa: E402
+import main as agy_main  # noqa: E402
+from persistence import firestore_store  # noqa: E402
+from agents import (  # noqa: E402
+    BattleCoachResponse,
+    BedtimeChapterResponse,
+    DevelopmentalReportResponse,
+    QuestGuideResponse,
+)
+from agents.parent_intelligence import PillarScore  # noqa: E402
+from schemas import RexAgentResponse  # noqa: E402
+from triggers import ProactiveTriggerResult  # noqa: E402
+
+
+class _SimpleResponse:
+    def __init__(self, status_code: int, headers: dict[str, str], body: bytes):
+        self.status_code = status_code
+        self.headers = headers
+        self.content = body
+
+    def json(self):
+        return json.loads(self.content.decode("utf-8"))
+
+
+class _ASGIClient:
+    """Minimal ASGI client used when httpx is not installed for starlette.testclient."""
+
+    def __init__(self, app):
+        self.app = app
+
+    def request(
+        self,
+        method: str,
+        path: str,
+        *,
+        headers: dict[str, str] | None = None,
+        json_body=None,
+        raw_body: bytes | None = None,
+        content_type: str | None = None,
+    ) -> _SimpleResponse:
+        req_headers = {k.lower(): v for k, v in (headers or {}).items()}
+        body = b""
+        if json_body is not None:
+            body = json.dumps(json_body).encode("utf-8")
+            req_headers.setdefault("content-type", "application/json")
+        elif raw_body is not None:
+            body = raw_body
+            if content_type:
+                req_headers["content-type"] = content_type
+
+        raw_headers = [(k.encode("latin-1"), v.encode("latin-1")) for k, v in req_headers.items()]
+        scope = {
+            "type": "http",
+            "asgi": {"version": "3.0"},
+            "http_version": "1.1",
+            "method": method.upper(),
+            "scheme": "http",
+            "path": path,
+            "raw_path": path.encode("ascii"),
+            "query_string": b"",
+            "headers": raw_headers,
+            "client": ("127.0.0.1", 12345),
+            "server": ("testserver", 80),
+        }
+        return asyncio.run(self._call(scope, body))
+
+    async def _call(self, scope, body: bytes) -> _SimpleResponse:
+        sent_body = False
+        status_code = 500
+        resp_headers: dict[str, str] = {}
+        chunks: list[bytes] = []
+
+        async def receive():
+            nonlocal sent_body
+            if not sent_body:
+                sent_body = True
+                return {"type": "http.request", "body": body, "more_body": False}
+            return {"type": "http.disconnect"}
+
+        async def send(message):
+            nonlocal status_code
+            if message["type"] == "http.response.start":
+                status_code = message["status"]
+                resp_headers.update(
+                    {k.decode("latin-1").lower(): v.decode("latin-1") for k, v in message.get("headers", [])}
+                )
+            elif message["type"] == "http.response.body":
+                chunks.append(message.get("body", b""))
+
+        await self.app(scope, receive, send)
+        return _SimpleResponse(status_code, resp_headers, b"".join(chunks))
+
+    def get(self, path: str, headers: dict[str, str] | None = None) -> _SimpleResponse:
+        return self.request("GET", path, headers=headers)
+
+    def post(
+        self,
+        path: str,
+        *,
+        headers: dict[str, str] | None = None,
+        json=None,
+        data: dict[str, str] | None = None,
+        files: dict[str, tuple[str, bytes, str]] | None = None,
+    ) -> _SimpleResponse:
+        if files is not None:
+            boundary = "----LittleHeroesTestBoundary"
+            parts: list[bytes] = []
+            for k, v in (data or {}).items():
+                parts.append(
+                    f"--{boundary}\r\nContent-Disposition: form-data; name=\"{k}\"\r\n\r\n{v}\r\n".encode("utf-8")
+                )
+            for field_name, (filename, content, mime) in files.items():
+                parts.append(
+                    (
+                        f"--{boundary}\r\n"
+                        f"Content-Disposition: form-data; name=\"{field_name}\"; filename=\"{filename}\"\r\n"
+                        f"Content-Type: {mime}\r\n\r\n"
+                    ).encode("utf-8")
+                    + content
+                    + b"\r\n"
+                )
+            parts.append(f"--{boundary}--\r\n".encode("utf-8"))
+            return self.request(
+                "POST",
+                path,
+                headers=headers,
+                raw_body=b"".join(parts),
+                content_type=f"multipart/form-data; boundary={boundary}",
+            )
+        return self.request("POST", path, headers=headers, json_body=json)
+
+
+def _make_client():
+    try:
+        from fastapi.testclient import TestClient  # noqa: WPS433
+
+        return TestClient(agy_main.app)
+    except RuntimeError:
+        return _ASGIClient(agy_main.app)
+
+
+class _FakeDocSnap:
+    def __init__(self, doc_id: str, data: dict | None):
+        self.id = doc_id
+        self._data = data
+        self.exists = data is not None
+
+    def to_dict(self):
+        return dict(self._data) if self._data is not None else None
+
+
+class _FakeDocRef:
+    def __init__(self, store: dict[tuple[str, ...], dict], path: tuple[str, ...], reads: list[tuple[str, ...]]):
+        self._store = store
+        self._path = path
+        self._reads = reads
+
+    def collection(self, name: str) -> "_FakeCollectionRef":
+        return _FakeCollectionRef(self._store, self._path + (name,), self._reads)
+
+    def get(self) -> _FakeDocSnap:
+        self._reads.append(self._path)
+        return _FakeDocSnap(self._path[-1], self._store.get(self._path))
+
+    def set(self, data: dict, merge: bool = False) -> None:
+        if merge and self._path in self._store:
+            self._store[self._path].update(data)
+        else:
+            self._store[self._path] = dict(data)
+
+
+class _FakeCollectionRef:
+    def __init__(self, store: dict[tuple[str, ...], dict], path: tuple[str, ...], reads: list[tuple[str, ...]]):
+        self._store = store
+        self._path = path
+        self._reads = reads
+
+    def document(self, doc_id: str) -> _FakeDocRef:
+        return _FakeDocRef(self._store, self._path + (doc_id,), self._reads)
+
+    def stream(self):
+        self._reads.append(self._path)
+        prefix_len = len(self._path)
+        out = []
+        for path, data in self._store.items():
+            if len(path) == prefix_len + 1 and path[:prefix_len] == self._path:
+                out.append(_FakeDocSnap(path[-1], data))
+        return out
+
+
+class _FakeFirestoreDB:
+    def __init__(self, initial: dict[tuple[str, ...], dict] | None = None):
+        self.store: dict[tuple[str, ...], dict] = dict(initial or {})
+        self.reads: list[tuple[str, ...]] = []
+
+    def collection(self, name: str) -> _FakeCollectionRef:
+        return _FakeCollectionRef(self.store, (name,), self.reads)
+
+
+class AgyAuthAndSecurityTests(unittest.TestCase):
+    def setUp(self):
+        self.client = _make_client()
+        self.db = _FakeFirestoreDB(
+            {
+                ("households", "FAM_1234", "members", "uid_alice"): {"role": "parent"},
+                ("households", "FAM_1234", "heroes", "hero_1", "rexMemory", "favorite_color"): {
+                    "value": "green"
+                },
+            }
+        )
+        firestore_store._admin_initialised = True
+
+        self.valid_tokens = {
+            "valid-alice-token": {"uid": "uid_alice"},
+            "valid-bob-token": {"uid": "uid_bob"},
+        }
+
+        def fake_verify(token: str):
+            if token in self.valid_tokens:
+                return self.valid_tokens[token]
+            raise ValueError("Invalid token")
+
+        self.verify_patch = patch.object(agy_auth.firebase_auth, "verify_id_token", side_effect=fake_verify)
+        self.fs_patch = patch.object(firestore_store.firestore, "client", return_value=self.db)
+        self.verify_patch.start()
+        self.fs_patch.start()
+
+    def tearDown(self):
+        self.verify_patch.stop()
+        self.fs_patch.stop()
+
+    def test_health_endpoints_remain_unauthenticated(self):
+        for path in ("/health", "/api/rex/health"):
+            res = self.client.get(path)
+            self.assertEqual(res.status_code, 200, f"{path} should be unauthenticated")
+            self.assertEqual(res.json()["status"], "ok")
+
+    def test_all_seven_post_routes_return_401_without_token_and_make_zero_calls(self):
+        routes = [
+            ("/api/rex/chat", {"message": "hi", "heroId": "hero_1", "householdId": "FAM_1234"}),
+            ("/api/rex/battle-coach", {"bossId": "plaque_monster"}),
+            ("/api/rex/quest-guide", {"heroName": "Leo"}),
+            ("/api/rex/bedtime-story", {"heroName": "Leo"}),
+            ("/api/rex/parent-report", {"childName": "Leo"}),
+            ("/api/rex/proactive", {"triggerType": "bedtime_checkin"}),
+        ]
+        with (
+            patch.object(agy_main, "chat_with_rex", new_callable=AsyncMock) as m_chat,
+            patch.object(agy_main, "chat_with_rex_audio", new_callable=AsyncMock) as m_audio,
+            patch.object(agy_main, "get_battle_coach_advice", new_callable=AsyncMock) as m_battle,
+            patch.object(agy_main, "get_quest_guidance", new_callable=AsyncMock) as m_quest,
+            patch.object(agy_main, "generate_bedtime_chapter", new_callable=AsyncMock) as m_story,
+            patch.object(agy_main, "generate_developmental_report", new_callable=AsyncMock) as m_report,
+            patch.object(agy_main, "evaluate_proactive_trigger", new_callable=AsyncMock) as m_proactive,
+        ):
+            for path, payload in routes:
+                res_missing = self.client.post(path, json=payload)
+                self.assertEqual(res_missing.status_code, 401, f"{path} without auth must return 401")
+                res_bad = self.client.post(
+                    path,
+                    json=payload,
+                    headers={"Authorization": "Bearer invalid-token"},
+                )
+                self.assertEqual(res_bad.status_code, 401, f"{path} with invalid token must return 401")
+
+            res_audio_missing = self.client.post(
+                "/api/rex/audio",
+                data={"heroId": "hero_1", "householdId": "FAM_1234"},
+                files={"audio": ("voice.webm", b"hello", "audio/webm")},
+            )
+            self.assertEqual(res_audio_missing.status_code, 401)
+
+            res_audio_bad = self.client.post(
+                "/api/rex/audio",
+                headers={"Authorization": "Bearer forged-token"},
+                data={"heroId": "hero_1", "householdId": "FAM_1234"},
+                files={"audio": ("voice.webm", b"hello", "audio/webm")},
+            )
+            self.assertEqual(res_audio_bad.status_code, 401)
+
+            self.assertEqual(self.db.reads, [], "Unauthenticated calls must make zero Firestore lookups")
+            for mock_fn in (m_chat, m_audio, m_battle, m_quest, m_story, m_report, m_proactive):
+                mock_fn.assert_not_called()
+
+    def test_malformed_household_id_returns_400_before_firestore_lookup(self):
+        bad_ids = [
+            "abc",  # < 4 chars
+            "a" * 33,  # > 32 chars
+            "../other_household",
+            "FAM_1234/heroes/x",
+            "FAM 1234",
+            "FAM$1234",
+        ]
+        headers = {"Authorization": "Bearer valid-alice-token"}
+        with (
+            patch.object(agy_main, "chat_with_rex", new_callable=AsyncMock) as m_chat,
+            patch.object(agy_main, "chat_with_rex_audio", new_callable=AsyncMock) as m_audio,
+        ):
+            # Empty string in JSON body must also return 400
+            res_empty = self.client.post(
+                "/api/rex/chat",
+                headers=headers,
+                json={"message": "hi", "heroId": "hero_1", "householdId": ""},
+            )
+            self.assertEqual(res_empty.status_code, 400)
+
+            for bad_id in bad_ids:
+                res = self.client.post(
+                    "/api/rex/chat",
+                    headers=headers,
+                    json={"message": "hi", "heroId": "hero_1", "householdId": bad_id},
+                )
+                self.assertEqual(res.status_code, 400, f"Malformed householdId {bad_id!r} must return 400")
+
+                res_audio = self.client.post(
+                    "/api/rex/audio",
+                    headers=headers,
+                    data={"heroId": "hero_1", "householdId": bad_id},
+                    files={"audio": ("voice.webm", b"abc", "audio/webm")},
+                )
+                self.assertEqual(res_audio.status_code, 400, f"Malformed audio householdId {bad_id!r} must return 400")
+
+            self.assertEqual(self.db.reads, [], "Malformed householdId must be rejected before Firestore lookup")
+            m_chat.assert_not_called()
+            m_audio.assert_not_called()
+
+    def test_non_member_household_returns_403_without_invoking_agent(self):
+        headers = {"Authorization": "Bearer valid-bob-token"}
+        with (
+            patch.object(agy_main, "chat_with_rex", new_callable=AsyncMock) as m_chat,
+            patch.object(agy_main, "chat_with_rex_audio", new_callable=AsyncMock) as m_audio,
+        ):
+            res_chat = self.client.post(
+                "/api/rex/chat",
+                headers=headers,
+                json={"message": "steal memory", "heroId": "hero_1", "householdId": "FAM_1234"},
+            )
+            self.assertEqual(res_chat.status_code, 403)
+
+            res_audio = self.client.post(
+                "/api/rex/audio",
+                headers=headers,
+                data={"heroId": "hero_1", "householdId": "FAM_1234"},
+                files={"audio": ("voice.webm", b"abc", "audio/webm")},
+            )
+            self.assertEqual(res_audio.status_code, 403)
+
+            m_chat.assert_not_called()
+            m_audio.assert_not_called()
+            # Only membership lookup should have occurred, never rexMemory/rexAgent
+            for read_path in self.db.reads:
+                self.assertEqual(read_path, ("households", "FAM_1234", "members", "uid_bob"))
+
+    def test_member_household_succeeds_and_preserves_firestore_paths(self):
+        headers = {"Authorization": "Bearer valid-alice-token"}
+        reply = RexAgentResponse(reply="Rawr Leo!", emotion="excited", voice_tone="energetic")
+        with patch.object(agy_main, "chat_with_rex", new_callable=AsyncMock, return_value=reply) as m_chat:
+            res = self.client.post(
+                "/api/rex/chat",
+                headers=headers,
+                json={"message": "hi", "heroId": "hero_1", "householdId": "FAM_1234"},
+            )
+            self.assertEqual(res.status_code, 200)
+            self.assertEqual(res.json()["reply"], "Rawr Leo!")
+            m_chat.assert_awaited_once()
+            self.assertEqual(m_chat.call_args.kwargs["uid"], "uid_alice")
+            self.assertEqual(m_chat.call_args.kwargs["household_id"], "FAM_1234")
+
+        # Verify persistence preserves households/{householdId}/heroes/{heroId}/...
+        with tempfile.TemporaryDirectory() as tmpdir:
+            mem = firestore_store.load_rex_memory("hero_1", "FAM_1234", uid="uid_alice")
+            self.assertEqual(mem, {"favorite_color": "green"})
+            firestore_store.save_conversation_id("hero_1", "FAM_1234", "conv-1", tmpdir, uid="uid_alice")
+            self.assertIn(("households", "FAM_1234", "heroes", "hero_1", "rexAgent", "state"), self.db.store)
+
+    def test_omitted_household_scopes_memory_strictly_by_uid(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            firestore_store.save_rex_fact("hero_1", None, "favorite_dino", "T-Rex", uid="uid_alice")
+            firestore_store.save_conversation_id("hero_1", None, "conv-alice", tmpdir, uid="uid_alice")
+
+            self.assertIn(("users", "uid_alice", "heroes", "hero_1", "rexMemory", "favorite_dino"), self.db.store)
+            self.assertIn(("users", "uid_alice", "heroes", "hero_1", "rexAgent", "state"), self.db.store)
+            # Global heroes/{heroId} must never be written
+            for path in self.db.store:
+                self.assertNotEqual(path[0], "heroes", "Global heroes/ namespace must never be used")
+
+            # Another user (uid_bob) with the same hero_id sees empty memory
+            self.assertEqual(firestore_store.load_rex_memory("hero_1", None, uid="uid_bob"), {})
+            self.assertEqual(
+                firestore_store.load_rex_memory("hero_1", None, uid="uid_alice"),
+                {"favorite_dino": "T-Rex"},
+            )
+
+    def test_audio_upload_over_8mb_returns_413_via_chunked_read(self):
+        # Verify _read_bounded_upload stops reading immediately once > max_bytes
+        chunks_read = 0
+        chunk = b"x" * (1024 * 1024)  # 1 MB per chunk
+
+        class _StreamingUpload:
+            content_type = "audio/webm"
+            closed = False
+
+            async def read(self, size: int = -1) -> bytes:
+                nonlocal chunks_read
+                chunks_read += 1
+                if chunks_read > 20:
+                    return b""
+                return chunk
+
+            async def close(self) -> None:
+                self.closed = True
+
+        upload = _StreamingUpload()
+        with self.assertRaises(agy_main.HTTPException) as ctx:
+            asyncio.run(agy_main._read_bounded_upload(upload, agy_main.MAX_AUDIO_UPLOAD_BYTES))
+        self.assertEqual(ctx.exception.status_code, 413)
+        self.assertTrue(upload.closed)
+        self.assertEqual(chunks_read, 9, "Must stop reading at 9 MB (first chunk past 8 MB), not read all 20 MB")
+
+        # Also test full HTTP endpoint returns 413 for > 8 MB payload
+        headers = {"Authorization": "Bearer valid-alice-token"}
+        oversized = b"a" * (agy_main.MAX_AUDIO_UPLOAD_BYTES + 1)
+        with patch.object(agy_main, "chat_with_rex_audio", new_callable=AsyncMock) as m_audio:
+            res = self.client.post(
+                "/api/rex/audio",
+                headers=headers,
+                data={"heroId": "hero_1", "householdId": "FAM_1234"},
+                files={"audio": ("huge.webm", oversized, "audio/webm")},
+            )
+            self.assertEqual(res.status_code, 413)
+            m_audio.assert_not_called()
+
+    def test_other_five_authenticated_routes_succeed_with_valid_token(self):
+        headers = {"Authorization": "Bearer valid-alice-token"}
+        with (
+            patch.object(
+                agy_main,
+                "get_battle_coach_advice",
+                new_callable=AsyncMock,
+                return_value=BattleCoachResponse(
+                    coach_text="Scrub!", suggested_move="scrub", target_quadrant=1, urgency="normal"
+                ),
+            ),
+            patch.object(
+                agy_main,
+                "get_quest_guidance",
+                new_callable=AsyncMock,
+                return_value=QuestGuideResponse(
+                    guidance_text="Go!",
+                    recommended_waypoint_id="wp_1",
+                    unlocked_biome="Meadow",
+                    required_habit_or_chore="Brush",
+                ),
+            ),
+            patch.object(
+                agy_main,
+                "generate_bedtime_chapter",
+                new_callable=AsyncMock,
+                return_value=BedtimeChapterResponse(
+                    title="Stars",
+                    text="Once upon a time under the calm starlight.",
+                ),
+            ),
+            patch.object(
+                agy_main,
+                "generate_developmental_report",
+                new_callable=AsyncMock,
+                return_value=DevelopmentalReportResponse(
+                    child_or_household_name="Leo",
+                    week_label="This Week",
+                    executive_summary="Great week",
+                    routine_mastery_pillar=PillarScore(
+                        title="Routine", score=92, status="Thriving", key_achievement="Bedtime", actionable_tip="Nice job"
+                    ),
+                    cognitive_pillar=PillarScore(
+                        title="Cognitive", score=85, status="Thriving", key_achievement="Read", actionable_tip="More books"
+                    ),
+                    hygiene_pillar=PillarScore(
+                        title="Hygiene", score=90, status="Thriving", key_achievement="Brushed", actionable_tip="Keep going"
+                    ),
+                    emotional_pillar=PillarScore(
+                        title="Emotional", score=88, status="Thriving", key_achievement="Kindness", actionable_tip="Keep caring"
+                    ),
+                    standout_milestone="7-day streak",
+                    coach_recommendation_for_next_week="Celebrate",
+                ),
+            ),
+            patch.object(
+                agy_main,
+                "evaluate_proactive_trigger",
+                new_callable=AsyncMock,
+                return_value=ProactiveTriggerResult(
+                    should_notify=True,
+                    trigger_type="bedtime_checkin",
+                    rex_message=RexAgentResponse(
+                        reply="Time to brush!", emotion="excited", voice_tone="energetic"
+                    ),
+                ),
+            ),
+        ):
+            self.assertEqual(
+                self.client.post("/api/rex/battle-coach", headers=headers, json={"bossId": "plaque"}).status_code, 200
+            )
+            self.assertEqual(
+                self.client.post("/api/rex/quest-guide", headers=headers, json={"heroName": "Leo"}).status_code, 200
+            )
+            self.assertEqual(
+                self.client.post("/api/rex/bedtime-story", headers=headers, json={"heroName": "Leo"}).status_code, 200
+            )
+            self.assertEqual(
+                self.client.post("/api/rex/parent-report", headers=headers, json={"childName": "Leo"}).status_code, 200
+            )
+            self.assertEqual(
+                self.client.post("/api/rex/proactive", headers=headers, json={"triggerType": "bedtime_checkin"}).status_code,
+                200,
+            )
+
+
+if __name__ == "__main__":
+    unittest.main()
