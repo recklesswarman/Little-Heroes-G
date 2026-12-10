@@ -108,7 +108,7 @@ export function parseHabitDeepLinks(text) {
   if (!text) return '';
 
   // Match [Label](type:id) where type is habit, log, approval, nav, or task
-  const linkRegex = /\[([^\]]+)\]\((habit|log|approval|nav|task):([^\)]+)\)/g;
+  const linkRegex = /\[([^\]]+)\]\((habit|log|approval|nav|task):([^)]+)\)/g;
   let formatted = text.replace(linkRegex, (match, label, type, id) => {
     let icon = 'open_in_new';
     if (type === 'habit' || type === 'task') icon = 'task_alt';
@@ -180,7 +180,6 @@ function generateHeuristicResponse(userQuery, context) {
         response += `• **${h.name}**: ${h.screenTimeMinutes}m banked, ${h.screenTimeUsedToday}m used today (Cap: ${h.dailyMaxScreenTime}m). Net: ${net >= 0 ? '+' : ''}${net}m.\n`;
       });
     } else {
-      const net = (primaryHero.points * primaryHero.screenTimeRate) - primaryHero.screenTimeUsedToday;
       response += `• **${primaryHero.name}** currently has **${primaryHero.screenTimeMinutes} minutes** in the ${screenBankLink}.\n`;
       response += `• Screen time used today: **${primaryHero.screenTimeUsedToday}m** of the **${primaryHero.dailyMaxScreenTime}m daily cap**.\n`;
       response += `• Current conversion: 1 Point ⭐ earns **${primaryHero.screenTimeRate} minutes** of screen time.\n`;
@@ -310,7 +309,7 @@ INSTRUCTIONS:
           return;
         }
       }
-    } catch (serverErr) {
+    } catch {
       // Server not running or offline (e.g. static hosting)
     }
   }

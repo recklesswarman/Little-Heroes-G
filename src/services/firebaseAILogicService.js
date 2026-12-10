@@ -284,7 +284,7 @@ Return ONLY a valid JSON object with these exact keys (no markdown code blocks, 
    * elemental aura VFX, gameplay stat bonuses, and companion voice reactions.
    */
   async generate3DPetGear(options = {}, maybePetId, maybeSocket, maybeNotes) {
-    let opts = {};
+    let opts;
     if (typeof options === 'string') {
       opts = {
         promptText: options,
@@ -295,7 +295,7 @@ Return ONLY a valid JSON object with these exact keys (no markdown code blocks, 
     } else {
       opts = options || {};
     }
-    const { promptText = '', theme = 'cyber', socket = 'back', petId = 'rex', defaultPrice = 200 } = opts;
+    const { promptText = '', theme = 'cyber', socket = 'back', defaultPrice = 200 } = opts;
     const validSockets = ['head', 'back', 'chest', 'feet'];
     const targetSocket = validSockets.includes(socket) ? socket : 'back';
 
@@ -346,7 +346,6 @@ Return ONLY a valid JSON object with these exact keys (no markdown code blocks, 
 
     let name = promptText.trim() || `${capitalize(activeThemeKey)} Hero ${capitalize(targetSocket)}`;
     let desc = `Legendary 3D superhero gear radiating pure hero power across daily quests!`;
-    let socketType = targetSocket;
     let meshArchetype = defaults.archetype;
     let primaryColor = defaults.color;
     let secondaryColor = defaults.accent;
@@ -422,11 +421,6 @@ Generate a creative, epic, and encouraging gear item. Return ONLY a valid JSON o
       meshArchetype,
       defaultColor: primaryColor,
       primaryColor,
-      modelUrl: options.modelUrl || 'https://raw.githubusercontent.com/KhronosGroup/glTF-Sample-Assets/main/Models/DragonAttenuation/glTF-Binary/DragonAttenuation.glb',
-      threeDAssetId: options.threeDAssetId || '',
-      deliveryMethod: options.deliveryMethod || 'instant_gift',
-      targetChildProfile: options.targetChildProfile || 'all',
-      bountyRequirement: options.bountyRequirement || null,
       secondaryColor,
       accentColor: secondaryColor,
       aura,

@@ -17,7 +17,7 @@ async function loadDependencies() {
     try {
       const wsModule = await import('ws');
       WebSocketServer = wsModule.WebSocketServer || wsModule.default?.WebSocketServer;
-    } catch (err) {
+    } catch {
       // Optional dev server dependency
     }
   }
@@ -25,7 +25,7 @@ async function loadDependencies() {
     try {
       const genai = await import('@google/genai');
       GoogleGenAI = genai.GoogleGenAI;
-    } catch (err) {
+    } catch {
       // Optional dev server dependency
     }
   }
@@ -464,7 +464,7 @@ export function attachGeminiLiveWebSocket(httpServer) {
     let session = null;
     let isSessionAlive = true;
     let liveReady = false;
-    let liveModel = '';
+    let liveModel;
     let liveFeatures = { affectiveDialog: false, proactiveAudio: false };
 
     try {
@@ -599,7 +599,7 @@ export function attachGeminiLiveWebSocket(httpServer) {
         if (session) {
           try {
             session.close();
-          } catch {}
+          } catch { /* ignore */ }
           session = null;
         }
       });
@@ -610,7 +610,7 @@ export function attachGeminiLiveWebSocket(httpServer) {
         if (session) {
           try {
             session.close();
-          } catch {}
+          } catch { /* ignore */ }
           session = null;
         }
       });

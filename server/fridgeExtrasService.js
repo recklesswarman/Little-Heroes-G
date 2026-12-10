@@ -61,7 +61,7 @@ export function createFridgeExtrasService({ env = process.env, fetchImpl = globa
       daily('space', today, async () => parseApod(await getJson(fetchImpl, apodUrl(env.NASA_API_KEY || 'DEMO_KEY')))),
       daily('history', today, async () => {
         const events = pickOnThisDay(await getJson(fetchImpl, onThisDayUrl(mm, dd)));
-        let fact = null;
+        let fact;
         try { fact = cleanKidFact(await kidFact(events)); } catch { fact = null; }
         const pick = events[0];
         const text = fact || plainKidFact(pick);

@@ -198,7 +198,7 @@ try {
       APP_REDIRECT_ORIGIN = parsed.origin;
     }
   }
-} catch (_) {
+} catch {
   APP_REDIRECT_ORIGIN = '';
 }
 if (APP_REDIRECT_ORIGIN) {

@@ -18,7 +18,7 @@ export function renderDance3DViewer({
   bpm = 118,
   showBadge = true
 } = {}) {
-  const profile = getPet3DProfile(petId);
+  getPet3DProfile(petId);
   const moveData = DANCE_MOVES[currentMove] || DANCE_MOVES.dino_march;
 
   return `
@@ -69,7 +69,7 @@ export function initDance3DViewer(canvasId, options = {}) {
     activeDanceInstances.delete(canvasId);
   }
 
-  let controller = null;
+  let controller;
   try {
     controller = new Dance3DInteractiveCanvas(canvas, {
       petId: options.petId || canvas.getAttribute('data-pet-id') || 'rex',

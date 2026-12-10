@@ -42,7 +42,7 @@ export function getCalendarView() {
 export function setCalendarView(view) {
   try {
     globalThis.localStorage?.setItem(CAL_VIEW_KEY, view === 'month' ? 'month' : 'week');
-  } catch {}
+  } catch { /* ignore */ }
 }
 
 const MEAL_VIEW_KEY = 'lh-fridge-meal-view';
@@ -57,7 +57,7 @@ export function getMealView() {
 export function setMealView(view) {
   try {
     globalThis.localStorage?.setItem(MEAL_VIEW_KEY, view === 'week' ? 'week' : 'today');
-  } catch {}
+  } catch { /* ignore */ }
 }
 
 export { FRIDGE_VIEW_NAMES } from './fridgeViewNames.js';
@@ -261,7 +261,7 @@ export function renderMeals(snapshot, view = getMealView()) {
   const meals = snapshot.meals;
   if (!meals) return '';
   const today = snapshot.today;
-  let body = '';
+  let body;
   if (view === 'week') {
     body = meals.days.length
       ? `<div class="flex flex-col gap-2">${meals.days.map((d) => `
@@ -430,7 +430,7 @@ export async function loadDeviceWeather({ fetchImpl = globalThis.fetch, now = Da
     if (!res.ok) return deviceWeather.body;
     const body = parseOpenMeteo(await res.json());
     if (body.days.length) deviceWeather = { at: now, body };
-  } catch {}
+  } catch { /* ignore */ }
   return deviceWeather.body;
 }
 
@@ -445,7 +445,7 @@ export async function loadFridgeSnapshot({ fetchImpl = globalThis.fetch } = {}) 
         return body;
       }
     }
-  } catch {}
+  } catch { /* ignore */ }
   const state = store.getState();
   if (!state.isHouseholdConfigured && !(state.heroes || []).length) return null;
   const plan = getLastCalendarPlan() || await refreshFamilyCalendar();
@@ -455,7 +455,7 @@ export async function loadFridgeSnapshot({ fetchImpl = globalThis.fetch } = {}) 
   try {
     const res = await fetchImpl(serverApiUrl('/api/fridge/extras'));
     if (res.ok) extras = await res.json();
-  } catch {}
+  } catch { /* ignore */ }
   return buildFridgeSnapshot(state, { calendar: plan, challenge: getCurrentWeeklyChallenge(new Date())?.challenge || null, meals: await loadDeviceMeals(state, { fetchImpl }), weather, extras });
 }
 
@@ -479,7 +479,7 @@ export function stopFridgeDisplay() {
   clearInterval(clockTimer);
   refreshTimer = null;
   clockTimer = null;
-  try { wakeLock?.release?.(); } catch {}
+  try { wakeLock?.release?.(); } catch { /* ignore */ }
   wakeLock = null;
   if (typeof document !== 'undefined') document.removeEventListener('visibilitychange', onVisibility);
 }
@@ -533,7 +533,7 @@ export function attachFridgeDisplayListeners() {
   root.querySelector('[data-fridge-exit]')?.addEventListener('click', () => {
     setFridgeMode(false);
     stopFridgeDisplay();
-    try { if (location.hash.replace(/^#\/?/, '').startsWith('fridge')) history.replaceState(null, '', location.pathname + location.search); } catch {}
+    try { if (location.hash.replace(/^#\/?/, '').startsWith('fridge')) history.replaceState(null, '', location.pathname + location.search); } catch { /* ignore */ }
     store.navigate('dashboard');
   });
 }

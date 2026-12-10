@@ -131,7 +131,7 @@ export class ArcadeModal {
     this.stopScreenTimeTracking();
     try {
       if (typeof stopCompanionAudio === 'function') stopCompanionAudio();
-    } catch (e) {}
+    } catch { /* ignore */ }
     if (this.gameInstance) {
       this.gameInstance.destroy();
       this.gameInstance = null;
@@ -390,7 +390,7 @@ export class ArcadeModal {
     const gameOptions = {
       pet: this.activePet,
       toddlerMode: this.toddlerMode,
-      onScoreUpdate: (score, streak) => {
+      onScoreUpdate: (score) => {
         this.currentScore = score;
       },
       onGameOver: (finalScore, stats) => {
@@ -401,7 +401,7 @@ export class ArcadeModal {
         try {
           const petId = this.activePet ? this.activePet.id : 'rex';
           speakCompanion(phrase, petId).catch(() => {});
-        } catch (e) {}
+        } catch { /* ignore */ }
       }
     };
 
@@ -523,12 +523,12 @@ export class ArcadeModal {
         origin: { y: 0.5 },
         colors: ['#10b981', '#00d2d3', '#f59e0b', '#ffb961', '#ffffff']
       });
-    } catch (e) {}
+    } catch { /* ignore */ }
 
     this.renderGameOverOverlay(finalScore, result, stats);
   }
 
-  renderGameOverOverlay(finalScore, result, stats) {
+  renderGameOverOverlay(finalScore, result) {
     const overlay = this.modalEl.querySelector('#arcade-gameover-overlay');
     if (!overlay) return;
 

@@ -20,7 +20,6 @@ export function renderMysterySurpriseModal() {
 
   const isEgg = surprise.type === 'egg';
   const remainingTaps = Math.max(0, 5 - currentTaps);
-  const progressPercent = Math.min(100, Math.round((currentTaps / 5) * 100));
 
   // Visual crack intensity levels (0 to 5)
   const crackLevel = Math.min(5, currentTaps);

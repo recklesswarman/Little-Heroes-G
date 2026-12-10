@@ -75,7 +75,7 @@ export const REX_TOOL_DECLARATIONS = [
 ];
 
 function clip(value, max) {
-  return typeof value === 'string' ? value.replace(/[\u0000-\u001f\u007f]/g, ' ').trim().slice(0, max) : '';
+  return typeof value === 'string' ? value.replace(/\p{Cc}/gu, ' ').trim().slice(0, max) : '';
 }
 
 /** Keep only the fields the tools use, with size caps (the body is untrusted). */

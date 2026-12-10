@@ -53,7 +53,7 @@ export async function handleNotifyRequest(req, res) {
   try {
     const result = await sendNtfy(body.kind, body);
     return res.status(200).json({ ok: true, ...result });
-  } catch (err) {
+  } catch {
     return res.status(502).json({ ok: false, error: 'ntfy is unreachable.' });
   }
 }

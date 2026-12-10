@@ -104,7 +104,7 @@ export function fridgeWeather(weather, today) {
 }
 
 const WEATHER_PREP = {
-  snow: { key: 'snow', title: 'Put your snow boots by the door', emoji: '🥾', icon: 'ac_unit', why: (d) => `Snow tomorrow` },
+  snow: { key: 'snow', title: 'Put your snow boots by the door', emoji: '🥾', icon: 'ac_unit', why: () => `Snow tomorrow` },
   rain: { key: 'umbrella', title: 'Pack your umbrella and raincoat', emoji: '☔', icon: 'umbrella', why: (d) => `Rain tomorrow (${d.rainChance}%)` },
   winter: { key: 'mittens', title: 'Lay out your hat and mittens', emoji: '🧤', icon: 'checkroom', why: (d) => `Cold tomorrow (low ${d.low}°)` }
 };

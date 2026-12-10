@@ -403,7 +403,7 @@ export class StarlightRunnerGame {
     );
   }
 
-  handleObstacleHit(obs) {
+  handleObstacleHit() {
     if (this.invincibleTimer > 0) return;
 
     if (this.toddlerMode) {

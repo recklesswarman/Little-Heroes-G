@@ -163,7 +163,7 @@ export function createLocalAiHandlers({ env = process.env, fetchImpl = globalThi
       res.setHeader('Content-Type', 'audio/wav');
       res.setHeader('Cache-Control', 'no-store');
       return res.send(audio);
-    } catch (err) {
+    } catch {
       return res.status(502).json({ error: 'Local voice is unavailable', fallback: 'web-speech' });
     }
   }
@@ -217,7 +217,7 @@ export function createLocalAiHandlers({ env = process.env, fetchImpl = globalThi
       if (!upstream.ok) return res.status(502).json({ error: `Whisper returned ${upstream.status}`, fallback: 'web-speech' });
       const text = String(data?.text || '').replace(/\s+/g, ' ').trim();
       return res.json({ text });
-    } catch (err) {
+    } catch {
       return res.status(502).json({ error: 'Local speech recognition is unavailable', fallback: 'web-speech' });
     }
   }

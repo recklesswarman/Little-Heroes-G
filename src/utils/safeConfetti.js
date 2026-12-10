@@ -10,5 +10,5 @@ export function safeConfetti(options) {
     if (typeof confetti === 'function' && typeof document !== 'undefined' && document.body) {
       confetti(options);
     }
-  } catch (e) {}
+  } catch { /* ignore */ }
 }

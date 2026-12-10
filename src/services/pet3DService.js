@@ -3,7 +3,6 @@
 // and procedural real-time 3D canvas rendering for all 5 companion pets.
 
 import { Sound } from '../audio/sfx.js';
-import { speakRex } from './voiceService.js';
 import confetti from 'canvas-confetti';
 
 export function isWebGLSupported() {
@@ -14,7 +13,7 @@ export function isWebGLSupported() {
       window.WebGLRenderingContext &&
       (canvas.getContext('webgl') || canvas.getContext('experimental-webgl'))
     );
-  } catch (e) {
+  } catch {
     return false;
   }
 }
@@ -315,7 +314,6 @@ export class Pet3DInteractiveCanvas {
     const rect = this.canvas.getBoundingClientRect();
     const x = e.clientX - rect.left;
     const y = e.clientY - rect.top;
-    const w = rect.width;
     const h = rect.height;
 
     // Check hit areas:
@@ -440,7 +438,7 @@ export class Pet3DInteractiveCanvas {
         spread: 90,
         origin: { y: 0.6 }
       });
-    } catch (e) {}
+    } catch { /* ignore */ }
   }
 
   startLoop() {

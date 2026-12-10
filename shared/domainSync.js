@@ -49,7 +49,9 @@ export function stableStringify(value) {
 /** A remote item without the fields this service adds. */
 export function stripDomainMeta(data) {
   if (!data || typeof data !== 'object') return data;
-  const { [SORT_FIELD]: _s, [STAMP_FIELD]: _u, ...rest } = data;
+  const rest = { ...data };
+  delete rest[SORT_FIELD];
+  delete rest[STAMP_FIELD];
   return rest;
 }
 

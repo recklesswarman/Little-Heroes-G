@@ -281,7 +281,7 @@ export function renderShopView() {
                   }
 
                   const isOwned = heroInventory.includes(item.id) || heroInventory.includes(item.title) || heroInventory.includes(item.name);
-                  let isEquipped = false;
+                  let isEquipped;
                   if (isWeapon) {
                     isEquipped = (hero.equippedWeapon === item.id) || (hero.equippedWeapon === item.title) || (hero.equippedWeapon === item.name);
                   } else if (item.targetPetSocket || item.equipSlot) {
@@ -652,7 +652,7 @@ function renderShopItemInspectModal(item, hero, state) {
     servingsCount = typeof cons === 'object' ? (cons.servingsRemaining || 0) : cons;
   }
   const isOwned = heroInventory.includes(item.id) || heroInventory.includes(item.title) || heroInventory.includes(item.name);
-  let isEquipped = false;
+  let isEquipped;
   if (isWeapon) {
     isEquipped = (hero?.equippedWeapon === item.id) || (hero?.equippedWeapon === item.title) || (hero?.equippedWeapon === item.name);
   } else if (item.targetPetSocket || item.equipSlot) {

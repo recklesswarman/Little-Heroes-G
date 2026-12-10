@@ -846,7 +846,7 @@ export function attachQuestMapListeners() {
       const challenge = challenges[currentChallengeIdx] || challenges[0];
 
       // Rex stays quiet while the kid thinks; misses tell him when to step in.
-      try { geminiLiveService.reportQuestAnswer?.(chosenIdx === challenge.answer); } catch {}
+      try { geminiLiveService.reportQuestAnswer?.(chosenIdx === challenge.answer); } catch { /* ignore */ }
 
       if (chosenIdx === challenge.answer) {
         Sound.correctAnswer();

@@ -246,7 +246,6 @@ class AIDevelopmentalReportService {
     petJoy = 88,
     petHygiene = 92,
     executiveSummary,
-    praisePoints,
     tips,
     recommendedReward
   }) {

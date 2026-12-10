@@ -24,8 +24,6 @@ let _ledgerMode = 'legacy'; // 'legacy' | 'migrating' | 'authoritative'
 let _householdCode = null;
 let _status = 'idle'; // 'idle' | 'connecting' | 'live' | 'reconnecting' | 'stale'
 let _hasServerWalletSnapshot = false;
-let _hasServerApprovalSnapshot = false;
-let _hasServerInventorySnapshot = false;
 
 const _walletsById = new Map();       // heroId -> wallet doc
 const _pendingApprovals = new Map();  // approvalId -> approval doc
@@ -451,9 +449,6 @@ function _attachListeners(normalized, token) {
         snap.forEach((docSnap) => {
           _pendingApprovals.set(docSnap.id, { id: docSnap.id, ...docSnap.data() });
         });
-        if (!snap.metadata?.fromCache) {
-          _hasServerApprovalSnapshot = true;
-        }
         _notify();
       }, (err) => {
         if (_startToken !== token) return;
@@ -472,9 +467,6 @@ function _attachListeners(normalized, token) {
       snap.forEach((docSnap) => {
         _inventoryByKey.set(docSnap.id, { docId: docSnap.id, ...docSnap.data() });
       });
-      if (!snap.metadata?.fromCache) {
-        _hasServerInventorySnapshot = true;
-      }
       _notify();
     }, (err) => {
       if (_startToken !== token) return;
@@ -533,8 +525,6 @@ export function start(code, opts = {}) {
   _beforeReconnectFn = typeof opts?.onBeforeReconnect === 'function' ? opts.onBeforeReconnect : _beforeReconnectFn;
   _status = 'connecting';
   _hasServerWalletSnapshot = false;
-  _hasServerApprovalSnapshot = false;
-  _hasServerInventorySnapshot = false;
   _reconnectAttempt = 0;
   _startToken += 1;
   const token = _startToken;
@@ -574,8 +564,6 @@ export function stop() {
   _householdCode = null;
   _status = 'idle';
   _hasServerWalletSnapshot = false;
-  _hasServerApprovalSnapshot = false;
-  _hasServerInventorySnapshot = false;
   _walletsById.clear();
   _pendingApprovals.clear();
   _inventoryByKey.clear();
@@ -615,7 +603,6 @@ export function _injectSnapshotForTest({
     for (const req of approvals) {
       _pendingApprovals.set(req.id, req);
     }
-    if (!fromCache) _hasServerApprovalSnapshot = true;
   }
   if (inventory) {
     _inventoryByKey.clear();
@@ -623,7 +610,6 @@ export function _injectSnapshotForTest({
       const key = item.docId || `${item.heroId}__${item.itemId}`;
       _inventoryByKey.set(key, { docId: key, ...item });
     }
-    if (!fromCache) _hasServerInventorySnapshot = true;
   }
   if (heroes) {
     _heroesById.clear();

@@ -307,8 +307,8 @@ const wordCount = (t) => (String(t).match(/\S+/g) || []).length;
  * scenes, also after a redraw). Said last, after the palette, and never trimmed. '' without a known pet colour.
  */
 export function petLightLock(lock) {
-  const skin = String(lock?.skin || '').replace(/[^A-Za-z '\-]/g, '').trim().slice(0, 40);
-  const noun = String(lock?.noun || 'pet').replace(/[^A-Za-z '\-]/g, '').trim().slice(0, 30) || 'pet';
+  const skin = String(lock?.skin || '').replace(/[^A-Za-z '-]/g, '').trim().slice(0, 40);
+  const noun = String(lock?.noun || 'pet').replace(/[^A-Za-z '-]/g, '').trim().slice(0, 30) || 'pet';
   const avoid = String(lock?.avoid || '').replace(/[^A-Za-z]/g, '').slice(0, 12);
   if (!skin) return '';
   return `The ${noun} stays ${skin} from head to tail in every light${avoid ? `, never ${avoid}` : ''}: the glow of the place lights the background, never the ${noun}, and a soft warm light falls on the ${noun}.`;
@@ -319,7 +319,7 @@ export function buildDetailedPrompt(parts = {}) {
   const sceneType = parts.sceneType === 'scene_b' ? 'scene_b' : 'scene_a';
   const atmo = CHAPTER_ATMOSPHERE[idx];
   // Every field is cleaned and capped on its own, so no single long input can push the prompt out of its window.
-  const clean = (t, max) => scrubColors(clipAtClause(String(t || '').replace(/[\u0000-\u001f\u007f<>{}`"]/g, ' ').replace(/\s+/g, ' ').trim(), max)).replace(/[.\s]+$/, '');
+  const clean = (t, max) => scrubColors(clipAtClause(String(t || '').replace(/[\p{Cc}<>{}`"]/gu, ' ').replace(/\s+/g, ' ').trim(), max)).replace(/[.\s]+$/, '');
 
   const art = REALM_ART[parts.realmId] || NEUTRAL_ART;
   const air = art.air[(Number.isInteger(parts.chapterIndex) ? parts.chapterIndex : 0) % art.air.length];
@@ -460,10 +460,10 @@ export function scenePromptFromPlan(plan, sceneType = 'scene_a') {
   const scene = plan && Array.isArray(plan.scenes) ? plan.scenes.find(s => s?.id === sceneType) : null;
   if (!scene || typeof scene.prompt !== 'string' || !scene.prompt.trim()) return null;
   // The plan arrives over the network: keep it short and on-palette before it reaches the image model.
-  const prompt = scrubColors(scene.prompt.replace(/[\u0000-\u001f\u007f<>{}`]/g, ' ').replace(/\s+/g, ' ').trim()).slice(0, 400);
+  const prompt = scrubColors(scene.prompt.replace(/[\p{Cc}<>{}`]/gu, ' ').replace(/\s+/g, ' ').trim()).slice(0, 400);
   if (!prompt) return null;
   const detailed = typeof scene.detailedPrompt === 'string'
-    ? scrubColors(scene.detailedPrompt.replace(/[\u0000-\u001f\u007f<>{}`]/g, ' ').replace(/\s+/g, ' ').trim()).slice(0, 1900)
+    ? scrubColors(scene.detailedPrompt.replace(/[\p{Cc}<>{}`]/gu, ' ').replace(/\s+/g, ' ').trim()).slice(0, 1900)
     : '';
   const petSkin = pickSkin(plan.petSkin);
   const petNoun = typeof plan.petNoun === 'string' ? plan.petNoun.replace(/[^A-Za-z -]/g, '').trim().slice(0, 30) : '';

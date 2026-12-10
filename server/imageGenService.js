@@ -77,7 +77,6 @@ export async function handleStoryIllustrationRequest(req, res) {
       petName = 'Rex',
       petArchetype = 'dino',
       magicItem = 'Starlight Lantern',
-      format = 'base64',
       seed: reqSeed,
       negative_prompt: reqNegPrompt,
       prompt: customPrompt,
@@ -218,7 +217,7 @@ export async function handleStoryIllustrationRequest(req, res) {
 /**
  * High-resolution Storybook fallback illustration in Explorer Palette
  */
-function generateStorybookSvgDataUri({ realmId, realmName, chapterNumber, heroName, petName, chapterTitle }) {
+function generateStorybookSvgDataUri({ realmId, realmName, chapterNumber, heroName, petName }) {
   const bgColors = {
     space: ['#07131d', '#00253d', '#00d2d3'],
     woods: ['#09141e', '#0b2b1a', '#2ecc71'],

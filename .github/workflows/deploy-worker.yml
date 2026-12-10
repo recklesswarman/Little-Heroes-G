@@ -43,7 +43,16 @@ jobs:
         with:
           node-version: 22
           cache: "npm"
-          cache-dependency-path: cloudflare-worker/package-lock.json
+          cache-dependency-path: |
+            package-lock.json
+            cloudflare-worker/package-lock.json
+
+      - name: Install root lint dependencies
+        working-directory: .
+        run: npm ci
+
+      - name: Lint worker
+        run: npm run lint
 
       - name: Install Wrangler
         run: npm ci

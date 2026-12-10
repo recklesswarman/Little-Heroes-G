@@ -54,7 +54,7 @@ const lookRedraw = new Map();
 export function storyLooksToRedraw(heroes = store.getState().heroes || []) {
   const out = [];
   for (const hero of heroes) {
-    let advice = null;
+    let advice;
     try { advice = sheetRefreshAdvice(heroSheetLook(hero), { petName: storyPetName(hero) }); } catch { advice = null; }
     if (advice) out.push({ hero, reasons: advice.reasons });
   }

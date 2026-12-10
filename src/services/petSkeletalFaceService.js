@@ -5,7 +5,7 @@
 // ear/crest spring physics, and tactile touch gestures.
 
 import { Sound } from '../audio/sfx.js';
-import { getPet3DProfile, isWebGLSupported } from './pet3DService.js';
+import { isWebGLSupported } from './pet3DService.js';
 
 export { isWebGLSupported };
 
@@ -219,7 +219,7 @@ export class PetSkeletalFaceCanvas {
     window.removeEventListener('companion-speech-end', this.handleSpeechEnd);
   }
 
-  handleSpeechStart(e) {
+  handleSpeechStart() {
     this.isSpeaking = true;
     this.bones.eyebrows.height = 0.35; // alert, expressive raised eyebrows
     this.bones.eyebrows.tilt = -0.15;
@@ -232,7 +232,7 @@ export class PetSkeletalFaceCanvas {
     }, 115);
   }
 
-  handleSpeechSyllable(e) {
+  handleSpeechSyllable() {
     this.advanceSpeechSyllable();
   }
 
@@ -367,7 +367,7 @@ export class PetSkeletalFaceCanvas {
     }
   }
 
-  update(dt) {
+  update() {
     // 1. Natural Breathing Bob
     this.bones.head.y = Math.sin(this.time * 2) * 2.5;
 

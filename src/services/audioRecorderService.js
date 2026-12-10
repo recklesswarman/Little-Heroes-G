@@ -65,7 +65,7 @@ class AudioRecorderService {
       return this.mediaStream;
     } catch (err) {
       if (err.name === 'NotAllowedError' || err.name === 'PermissionDeniedError') {
-        throw new Error('PERMISSION_DENIED');
+        throw new Error('PERMISSION_DENIED', { cause: err });
       }
       throw err;
     }
@@ -186,13 +186,13 @@ class AudioRecorderService {
       this.volumeAnimId = null;
     }
     if (this.audioContext && this.audioContext.state !== 'closed') {
-      try { await this.audioContext.close(); } catch {}
+      try { await this.audioContext.close(); } catch { /* ignore */ }
       this.audioContext = null;
     }
     this.analyser = null;
 
     if (this.recognition) {
-      try { this.recognition.stop(); } catch {}
+      try { this.recognition.stop(); } catch { /* ignore */ }
     }
 
     return new Promise((resolve) => {
@@ -234,14 +234,14 @@ class AudioRecorderService {
       this.volumeAnimId = null;
     }
     if (this.audioContext && this.audioContext.state !== 'closed') {
-      try { this.audioContext.close(); } catch {}
+      try { this.audioContext.close(); } catch { /* ignore */ }
       this.audioContext = null;
     }
     if (this.recognition) {
-      try { this.recognition.stop(); } catch {}
+      try { this.recognition.stop(); } catch { /* ignore */ }
     }
     if (this.mediaRecorder && this.mediaRecorder.state !== 'inactive') {
-      try { this.mediaRecorder.stop(); } catch {}
+      try { this.mediaRecorder.stop(); } catch { /* ignore */ }
     }
     this.dataChunks = [];
   }

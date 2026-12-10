@@ -53,12 +53,6 @@ const DISCO_DIFFICULTY = {
   medium: { goal: 8, timeLimit: 30 },
   hard: { goal: 12, timeLimit: 22 }
 };
-const WORKOUT_DIFFICULTY = {
-  easy: { duration: 20, coins: 40, xp: 40 },
-  medium: { duration: 30, coins: 50, xp: 50 },
-  hard: { duration: 45, coins: 65, xp: 65 }
-};
-const BATH_PROGRESS_STEP = { easy: 34, medium: 25, hard: 17 };
 const COLOR_DASH_DIFFICULTY = {
   easy: { choices: 3, roundSeconds: 8, rounds: 6 },
   medium: { choices: 5, roundSeconds: 5, rounds: 8 },
@@ -107,7 +101,6 @@ let feverBurstsCount = 0;
 let isFeverActive = false;
 let isFreezeActive = false;
 let routineCompleted = false;
-let routineRewards = null;
 let isMusicMuted = false;
 
 // 2. Treat Popper State (Berry Popper)
@@ -127,7 +120,6 @@ let memoryPairsTarget = 4;
 
 // 4. Disco Party State
 let isDancing = false;
-let discoStep = 0;
 let discoChallengeActive = false;
 let discoChallengeTarget = null;
 let discoChallengeHits = 0;
@@ -156,7 +148,6 @@ let echoLost = false;
 let echoWon = false;
 
 // 7. Pet Companion Interaction State
-let petMood = 'Happy';
 let petSpeech = 'Hi Hero! Pick a movement routine to stretch, dance, and earn Training XP together! ⚡';
 let petAnimation = 'animate-bounce-slow';
 let petHearts = false;
@@ -806,7 +797,7 @@ function renderTreatCatchGame(hero, activePet, petAvatarUrl, petName) {
 // -------------------------------------------------------------
 // SUB-VIEW 2: HERO MEMORY MATCH GAME
 // -------------------------------------------------------------
-function renderMemoryMatchGame(hero, activePet, petAvatarUrl, petName) {
+function renderMemoryMatchGame() {
   return `
     <div class="max-w-2xl mx-auto px-4 pt-4 pb-28 flex flex-col gap-5 animate-fade-in select-none">
       
@@ -859,7 +850,7 @@ function renderMemoryMatchGame(hero, activePet, petAvatarUrl, petName) {
 // -------------------------------------------------------------
 // SUB-VIEW 5: COLOR DASH (reflex color-matching game)
 // -------------------------------------------------------------
-function renderColorDashGame(hero, activePet, petAvatarUrl, petName) {
+function renderColorDashGame(hero) {
   const cfg = COLOR_DASH_DIFFICULTY[getDifficultyTier(hero)];
   return `
     <div class="max-w-2xl mx-auto px-4 pt-4 pb-28 flex flex-col gap-5 animate-fade-in select-none">
@@ -906,7 +897,7 @@ function renderColorDashGame(hero, activePet, petAvatarUrl, petName) {
 // -------------------------------------------------------------
 // SUB-VIEW 6: ECHO MATCH (Simon-says sequence memory game)
 // -------------------------------------------------------------
-function renderEchoMatchGame(hero, activePet, petAvatarUrl, petName) {
+function renderEchoMatchGame(hero) {
   const cfg = ECHO_MATCH_DIFFICULTY[getDifficultyTier(hero)];
   const pads = ECHO_PADS.slice(0, cfg.pads);
   return `
@@ -953,7 +944,7 @@ function renderEchoMatchGame(hero, activePet, petAvatarUrl, petName) {
 // -------------------------------------------------------------
 // SUB-VIEW 4: DISCO DANCE PARTY
 // -------------------------------------------------------------
-function renderDiscoParty(hero, activePet, petAvatarUrl, petName, state) {
+function renderDiscoParty(hero, activePet, petAvatarUrl, petName) {
   return `
     <div class="max-w-3xl mx-auto px-4 pt-4 pb-28 flex flex-col gap-5 animate-fade-in select-none">
       
@@ -1101,7 +1092,6 @@ export function attachDancePartyEvents() {
   if (petActor) {
     petActor.addEventListener('click', () => {
       Sound.chirp();
-      petMood = 'Ecstatic! ❤️';
       petSpeech = 'Hehehe! That tickles! Let\'s stretch our superhero muscles!';
       petHearts = true;
       petAnimation = 'animate-bounce';
@@ -1364,7 +1354,6 @@ export function attachDancePartyEvents() {
       } else {
         isDancing = true;
         Sound.startDisco((step) => {
-          discoStep = step;
           const hActor = document.getElementById('disco-hero-actor');
           const pActor = document.getElementById('disco-pet-actor');
           if (hActor && pActor) {
@@ -1499,7 +1488,6 @@ function startMovementRoutine(routineId) {
   isFeverActive = false;
   isFreezeActive = false;
   routineCompleted = false;
-  routineRewards = null;
   arcadeMode = 'movement_session';
 
   const firstPose = activeRoutine.poses[0];
@@ -1654,7 +1642,7 @@ function finishMovementRoutine() {
   const posesCompleted = (activeRoutine.poses || []).length;
 
   // Award rewards through store and sync with Parent Portal
-  routineRewards = store.completeMovementRoutine(
+  store.completeMovementRoutine(
     activeRoutine.id,
     durationMinutes,
     posesCompleted,

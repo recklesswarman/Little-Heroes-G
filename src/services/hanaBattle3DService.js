@@ -346,7 +346,7 @@ class HanaBattle3DService {
           if (h.image) this.loadImage(h.image);
         });
       }
-    } catch (e) {
+    } catch {
       // Non-blocking asset preload
     }
 
@@ -436,7 +436,7 @@ class HanaBattle3DService {
         this.canvas.parentElement.replaceChild(newCanvas, this.canvas);
         this.canvas = newCanvas;
         this.ctx = typeof this.canvas.getContext === 'function' ? this.canvas.getContext('2d') : null;
-      } catch (e) {}
+      } catch { /* ignore */ }
     }
 
     if (this.ctx) {
@@ -506,7 +506,7 @@ class HanaBattle3DService {
         this.imageCache['.' + src] = img;
       }
       return img;
-    } catch (e) {
+    } catch {
       return null;
     }
   }
@@ -731,7 +731,7 @@ class HanaBattle3DService {
           this.splineApp.setVariable('ActiveQuadrant', qNum);
           this.splineApp.setVariable('LaserEquipped', Boolean(this.hasLaserEquipped || this.equippedWeapon));
         }
-      } catch (e) {}
+      } catch { /* ignore */ }
     }
   }
 
@@ -3717,7 +3717,7 @@ class HanaBattle3DService {
   /**
    * F5. Render Sweet Tooth Sprites & Sugary Residue Trails
    */
-  renderSweetToothSprites(ctx, w, h, dt) {
+  renderSweetToothSprites(ctx, w, h) {
     if (this.isVictory || !Array.isArray(this.sweetToothSprites) || this.sweetToothSprites.length === 0) return;
     const bx = w * 0.5;
     const by = h * 0.40;
@@ -3780,7 +3780,7 @@ class HanaBattle3DService {
       window.removeEventListener('resize', this.handleResize);
     }
     if (this.splineApp && typeof this.splineApp.dispose === 'function') {
-      try { this.splineApp.dispose(); } catch (e) {}
+      try { this.splineApp.dispose(); } catch { /* ignore */ }
       this.splineApp = null;
     }
     this.resetBattleState();

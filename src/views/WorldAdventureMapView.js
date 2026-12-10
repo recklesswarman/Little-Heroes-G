@@ -17,17 +17,13 @@ import { mathVisualSvg } from '../../shared/mathVisuals.js';
 import { Sound } from '../audio/sfx.js';
 import { escapeHtml } from '../utils/escapeHtml.js';
 import {
-  WORLD_BIOMES,
   PATH_OF_VALOR_WAYPOINTS,
   SECRET_SHRINES,
-  TOY_BOX_ENTITIES,
   LANDMARK_ARCHETYPES,
   SEASONS_DATA
 } from '../data/worldMapData.js';
 import { WorldAdventureMapCanvas } from '../components/WorldAdventureMapCanvas.js';
 import { ADVENTURE_GAMES, getGameChallenges, shuffleChallenges } from '../data/learningGamesData.js';
-import { geminiLiveService } from '../services/geminiLiveService.js';
-import { renderRexAvatarSvg } from '../components/LiveRexWidget.js';
 import { voicePrompts } from '../utils/voicePrompts.js';
 import confetti from 'canvas-confetti';
 import { renderReadAlongPanel, attachReadAlongPanel, stopReadAlong } from './readAlongPanel.js';
@@ -196,7 +192,7 @@ function getTimeOfDayDefault() {
   return 'bedtime';
 }
 
-function renderTodaysPathTab(hero, activePet, mapState) {
+function renderTodaysPathTab(hero) {
   const waypoints = PATH_OF_VALOR_WAYPOINTS;
   const nextWaypoint = waypoints.find(w => !isWaypointDone(w, hero)) || waypoints[0];
   const nextNeedsRedo = store.isTaskNeedsRedo ? store.isTaskNeedsRedo(nextWaypoint.choreKey, hero?.id) : false;
@@ -259,8 +255,6 @@ function renderTodaysPathTab(hero, activePet, mapState) {
             sparks: wp.rewardSparks
           };
           const rewardCoins = rewards.coins;
-          const rewardPoints = rewards.points;
-          const rewardXp = rewards.xp;
           const rewardSparks = rewards.sparks;
 
           return `
@@ -440,7 +434,7 @@ function renderIslandSandboxTab(hero, activePet, mapState, timeOfDay) {
   `;
 }
 
-function renderLandmarkModal(landmark, hero) {
+function renderLandmarkModal(landmark) {
   const archetype = LANDMARK_ARCHETYPES.find(a => a.type === landmark.type) || { emoji: '🏰', name: 'Hero Landmark' };
   const coinsReward = landmark.rewardCoins || 35;
   const sparksReward = landmark.rewardSparks || 15;

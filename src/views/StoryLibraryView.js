@@ -154,7 +154,7 @@ export async function loadMoreStoryWeaverBooks(fetchImpl = globalThis.fetch) {
     libraryState.liveBooks.push(...(json.books || []));
     libraryState.totalPages = json.totalPages || libraryState.totalPages;
     libraryState.nextPage += 1;
-  } catch (err) {
+  } catch {
     libraryState.error = "Couldn't reach StoryWeaver just now. The books on the shelf still work.";
   } finally {
     libraryState.loading = false;

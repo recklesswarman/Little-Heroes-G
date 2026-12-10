@@ -10,9 +10,7 @@ let hasSpokenBathIntro = false;
 
 let washProgress = 0; // 0 to 100
 let dryProgress = 0; // 0 to 100
-let isScrubbing = false;
 let isBlowingDry = false;
-let poppedBubblesCount = 0;
 let isRewardClaimed = false;
 
 // Difficulty tiers reuse each kid's existing gameDifficulty
@@ -28,7 +26,6 @@ function isToddlerHero(hero) {
 }
 
 export function renderPetBathView() {
-  const state = store.getState();
   const activePet = store.getActivePet();
   const hygiene = activePet.hygiene || 60;
   const isFullyWashed = washProgress >= 100;
@@ -36,11 +33,8 @@ export function renderPetBathView() {
   const isBathComplete = isFullyWashed && isFullyDried;
 
   // Foam size calculations based on wash progress
-  const foamOpacity = isFullyDried ? 0 : Math.min(1, washProgress / 60);
-  const foamScale = isFullyDried ? 0.3 : Math.min(1.2, 0.4 + washProgress / 100);
 
   // Sparkle gleam for clean & dry pet
-  const sparkleCount = isFullyDried ? 6 : Math.floor(dryProgress / 20);
 
   return `
     <div class="max-w-4xl mx-auto px-4 pt-3 pb-24 flex flex-col gap-4 animate-fade-in select-none">
@@ -279,7 +273,6 @@ function spawnFallingBubbles() {
   const container = document.getElementById('bath-bubbles-container');
   if (!container) return;
 
-  const bubbleEmojis = ['🫧', '🧼', '🫧', '🫧', '💧'];
   for (let i = 0; i < 14; i++) {
     const bubble = document.createElement('div');
     const size = Math.floor(Math.random() * 26) + 24; // 24px to 50px
@@ -308,7 +301,6 @@ function spawnFallingBubbles() {
     bubble.addEventListener('click', (e) => {
       e.stopPropagation();
       Sound.pop();
-      poppedBubblesCount++;
       bubble.style.transform = 'scale(1.4)';
       bubble.style.opacity = '0';
       setTimeout(() => bubble.remove(), 120);
@@ -487,7 +479,6 @@ function handleScrubAction() {
     return;
   }
 
-  isScrubbing = true;
   Sound.bubble();
   Sound.splash();
   spawnFallingBubbles();

@@ -13,7 +13,6 @@ import { stopCompanionAudio } from './voiceService.js';
 import { speakStoryChapter, stopStoryAudio, prepareStoryAudio } from './storyAudioService.js';
 import { Sound } from '../audio/sfx.js';
 import {
-  BEDTIME_REALMS,
   BEDTIME_MORALS,
   CONSTELLATION_STICKERS,
   getBedtimeRealm,
@@ -39,11 +38,11 @@ import { getServerApiBase } from './serverApi.js';
  * currently has active, so a parent can pick a calmer/different narrator
  * voice without changing the child's active companion.
  */
-export function resolveBedtimeNarratorPetId(fallbackPetId) {
+export function resolveBedtimeNarratorPetId() {
   try {
     const override = store.getBedtimeSanctuaryState?.()?.bedtimeVoicePetId;
     if (override) return override;
-  } catch {}
+  } catch { /* ignore */ }
   // Dedicated unified bedtime narrator (Luna soothing storyteller) for cohesive storybook narration
   return 'luna';
 }
@@ -252,7 +251,7 @@ class BedtimeStoryService {
     if (this.recognition && this.isListening) {
       try {
         this.recognition.stop();
-      } catch (e) {}
+      } catch { /* ignore */ }
     }
     this.isListening = false;
   }
@@ -370,7 +369,7 @@ class BedtimeStoryService {
     // Auto-save active story to history/bookshelf immediately so no story is ever lost
     try {
       store.saveBedtimeStory(this.activeSession, this.activeSession.heroId);
-    } catch {}
+    } catch { /* ignore */ }
 
     // Narrate Chapter 1
     this.narrateAct(act1.text, this.activeSession.petId, 1);
@@ -416,7 +415,7 @@ class BedtimeStoryService {
       // Auto-save updated chapter progress to bookshelf
       try {
         store.saveBedtimeStory(this.activeSession, this.activeSession.heroId);
-      } catch {}
+      } catch { /* ignore */ }
 
       if (nextActNumber === 4 || nextAct.isSleepingEnd) {
         this.activeSession.completed = true;
@@ -568,7 +567,6 @@ class BedtimeStoryService {
     const moral = BEDTIME_MORALS.find(m => m.id === session.moralId) || BEDTIME_MORALS[0];
     const heroName = session.heroName;
     const petName = session.petName;
-    const petId = session.petId || 'rex';
     const customWish = session.customWish || '';
 
     // Collect past titles and archetypes for strict anti-repetition
@@ -586,7 +584,7 @@ class BedtimeStoryService {
       this.isGenerating = true;
       const baseUrl = typeof window !== 'undefined' && window.location?.origin
         ? getServerApiBase()
-        : (process.env.TEST_SERVER_URL || '');
+        : (globalThis.process?.env?.TEST_SERVER_URL || '');
 
       if (baseUrl !== '' || (typeof window !== 'undefined' && window.location?.origin)) {
         const res = await fetch(`${baseUrl}/api/gemini/bedtime-story`, {
@@ -601,7 +599,7 @@ class BedtimeStoryService {
           generatedAct = this.actFromEngineResponse(await res.json(), session, actNumber, realm, previousChoice);
         }
       }
-    } catch (routeErr) {
+    } catch {
       // No server route on this host (or offline): the in-browser engine below takes over.
     } finally {
       this.isGenerating = false;
@@ -662,7 +660,7 @@ class BedtimeStoryService {
           if (session && Array.isArray(session.acts) && session.acts.length > 0) {
             try {
               store.saveBedtimeStory(session, session.heroId);
-            } catch {}
+            } catch { /* ignore */ }
           }
           if (typeof window !== 'undefined') {
             window.dispatchEvent(new CustomEvent('bedtime-story-scene-b-loaded', {
@@ -719,7 +717,7 @@ class BedtimeStoryService {
    * later picture, which is why chapters kept coming out in the same place.
    */
   storyReferenceImages(session) {
-    let sheet = '';
+    let sheet;
     try { sheet = session?.heroId ? getCharacterReference(this.sheetLookFor(session)) : ''; } catch { sheet = ''; }
     return [sheet].filter(Boolean);
   }
@@ -912,7 +910,7 @@ class BedtimeStoryService {
     const moral = BEDTIME_MORALS.find(m => m.id === options.moralId) || BEDTIME_MORALS[0];
 
     try {
-      const baseUrl = typeof window !== 'undefined' && window.location?.origin ? getServerApiBase() : (process.env.TEST_SERVER_URL || '');
+      const baseUrl = typeof window !== 'undefined' && window.location?.origin ? getServerApiBase() : (globalThis.process?.env?.TEST_SERVER_URL || '');
       if (baseUrl !== '' || (typeof window !== 'undefined' && window.location?.origin)) {
         const res = await fetch(`${baseUrl}/api/gemini/bedtime-story`, {
           method: 'POST',
@@ -939,7 +937,7 @@ class BedtimeStoryService {
           }
         }
       }
-    } catch (e) {}
+    } catch { /* ignore */ }
 
     return generateFullBedtimeStory(
       realm.id,

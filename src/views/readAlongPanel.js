@@ -211,8 +211,8 @@ class ReadAlongController {
   destroy() {
     this.destroyed = true;
     clearInterval(this.goneTimer);
-    try { this.listener?.cancel?.(); } catch {}
-    try { this.listener?.stop?.(); } catch {}
+    try { this.listener?.cancel?.(); } catch { /* ignore */ }
+    try { this.listener?.stop?.(); } catch { /* ignore */ }
     this.listener = null;
   }
 }

@@ -122,7 +122,7 @@ class FirebaseAuthService {
           });
         } else {
           // Check if this device already has an active household locally
-          const localCode = (state.household?.syncCode || (persistentLink.isLinked() ? persistentLink.getSession()?.householdCode : '')).trim().toUpperCase();
+          const localCode = (state.household?.syncCode || (persistentLink.isLinked() ? persistentLink.getSession()?.householdCode : '') || '').trim().toUpperCase();
           const isExistingLocalHousehold = isExistingActiveHousehold({
             ...state,
             household: { ...state.household, syncCode: localCode }
@@ -160,7 +160,7 @@ class FirebaseAuthService {
     } else {
       console.log("Firebase Auth: No active Google session (offline or child/household device)");
       
-      const activeHouseholdCode = (state.household?.syncCode || (persistentLink.isLinked() ? persistentLink.getSession()?.householdCode : '')).trim().toUpperCase();
+      const activeHouseholdCode = (state.household?.syncCode || (persistentLink.isLinked() ? persistentLink.getSession()?.householdCode : '') || '').trim().toUpperCase();
       const hasConfiguredHousehold = isExistingActiveHousehold({
         ...state,
         household: { ...state.household, syncCode: activeHouseholdCode }
@@ -398,7 +398,7 @@ class FirebaseAuthService {
       if (typeof localStorage !== 'undefined') {
         localStorage.removeItem(store.STORAGE_KEY || 'little_heroes_adventure_master_v8');
       }
-    } catch (e) {}
+    } catch { /* ignore */ }
 
     Sound.click();
     store.showReward("Signed Out", "You have signed out. Safe family cloud link disconnected.", 0, 0);

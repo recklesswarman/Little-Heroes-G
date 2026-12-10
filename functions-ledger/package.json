@@ -1,7 +1,7 @@
 {
   "name": "functions-ledger",
   "scripts": {
-    "lint": "eslint --ext .js,.ts src",
+    "lint": "ESLINT_USE_FLAT_CONFIG=false eslint --ext .js,.ts src",
     "build": "tsc",
     "build:watch": "tsc --watch"
   },

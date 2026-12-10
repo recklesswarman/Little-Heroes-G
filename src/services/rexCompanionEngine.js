@@ -6,8 +6,7 @@ import { getFunctions, httpsCallable } from "firebase/functions";
 import { getApp } from "firebase/app";
 import { store } from "../state/store.js";
 import { Sound } from "../audio/sfx.js";
-import { auth, functions as existingFunctions } from "../config/firebase.js";
-import { signInAnonymously } from "firebase/auth";
+import { functions as existingFunctions } from "../config/firebase.js";
 import { geminiLiveService } from "./geminiLiveService.js";
 import { speakCompanion, unlockVoiceAudio, isRexSpeaking } from "./voiceService.js";
 import { triggerInteractiveCelebration } from "../components/InteractiveCelebrationOverlay.js";
@@ -125,7 +124,7 @@ class RexVoiceEngine {
           // Retry again if still active
           if (this.shouldKeepListening) {
             setTimeout(() => {
-              try { if (this.shouldKeepListening) this.recognition.start(); } catch {}
+              try { if (this.shouldKeepListening) this.recognition.start(); } catch { /* ignore */ }
             }, 300);
           }
         }
@@ -361,7 +360,7 @@ class RexVoiceEngine {
           setTimeout(() => {
             if (this.shouldKeepListening) this.recognition.start();
           }, 200);
-        } catch {}
+        } catch { /* ignore */ }
       }
     }
   }
@@ -387,7 +386,7 @@ class RexVoiceEngine {
         setTimeout(() => {
           if (this.shouldKeepListening) this.recognition.start();
         }, 200);
-      } catch {}
+      } catch { /* ignore */ }
     }
   }
 
@@ -396,7 +395,7 @@ class RexVoiceEngine {
     if (this.restartTimeout) clearTimeout(this.restartTimeout);
     try {
       this.recognition?.stop();
-    } catch {}
+    } catch { /* ignore */ }
     this.isListening = false;
     if (this.currentState === "listening") {
       this.setState("idle");
@@ -426,7 +425,7 @@ class RexVoiceEngine {
         setTimeout(() => {
           if (this.isWalkie) this.recognition.start();
         }, 150);
-      } catch {}
+      } catch { /* ignore */ }
     }
   }
 
@@ -436,7 +435,7 @@ class RexVoiceEngine {
     if (this.restartTimeout) clearTimeout(this.restartTimeout);
     try {
       this.recognition?.stop();
-    } catch {}
+    } catch { /* ignore */ }
     this.isListening = false;
     const text = (this.lastWalkieTranscript || "").trim();
     this.lastWalkieTranscript = "";
@@ -459,7 +458,7 @@ class RexVoiceEngine {
     if (this.restartTimeout) clearTimeout(this.restartTimeout);
     try {
       this.recognition?.stop();
-    } catch {}
+    } catch { /* ignore */ }
     this.setState("idle");
   }
 

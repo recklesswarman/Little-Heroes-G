@@ -143,7 +143,7 @@ export async function writeChapter({ generate, request, bible, chapterIndex, pre
       continue;
     }
     const chapterText = parsed && typeof parsed.chapterText === 'string'
-      ? parsed.chapterText.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g, '').trim()
+      ? parsed.chapterText.replace(/\p{Cc}/gu, (ch) => (ch === '\t' || ch === '\n' || ch === '\r' ? ch : '')).trim()
       : '';
     if (!chapterText) {
       issues = ['unparseable-output'];
@@ -152,7 +152,6 @@ export async function writeChapter({ generate, request, bible, chapterIndex, pre
     issues = validateWritten(chapterText, { request, bible, chapterIndex });
     const onlySoft = issues.length > 0 && issues.every(isSoftIssue);
     if (issues.length && !(onlySoft && attempts >= maxAttempts)) continue;
-    issues = [];
 
     const noQ = (v, max, fallback) => (cleanField(v, max, { avoidTopics: request.avoidTopics }) || fallback).replace(/\?/g, '.');
     const props = (Array.isArray(parsed.keyProps) ? parsed.keyProps : [])

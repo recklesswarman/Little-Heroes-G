@@ -20,7 +20,7 @@ export function safeImageUrl(value, fallback = '') {
     !url.startsWith('//') &&
     !url.includes('\\') &&
     !/^[a-z][a-z0-9+.-]*:/i.test(url) &&
-    !/[\u0000-\u001f"'<>]/.test(url)
+    !/[\p{Cc}"'<>]/u.test(url)
   ) {
     return url;
   }

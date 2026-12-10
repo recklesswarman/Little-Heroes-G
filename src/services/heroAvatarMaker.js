@@ -22,8 +22,8 @@ export const AVATAR_STYLES = Object.freeze([
 
 export const AVATAR_BACKGROUNDS = Object.freeze(['b6e3f4', 'c0aede', 'd1d4f9', 'ffd5dc', 'ffdfbf', 'c1f4c5']);
 
-const toBase64 = (text) => (typeof Buffer !== 'undefined'
-  ? Buffer.from(text, 'utf8').toString('base64')
+const toBase64 = (text) => (typeof globalThis.Buffer !== 'undefined'
+  ? globalThis.Buffer.from(text, 'utf8').toString('base64')
   : btoa(String.fromCharCode(...new TextEncoder().encode(text))));
 
 /** One avatar as an SVG data URL (base64, so it passes safeImageUrl and the fridge filter). */

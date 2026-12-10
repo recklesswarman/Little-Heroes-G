@@ -246,7 +246,7 @@ export class Dance3DInteractiveCanvas {
     }
   }
 
-  update(dt) {
+  update() {
     if (this.isFrozen) {
       // Completely motionless in ice statue state
       return;
@@ -255,7 +255,6 @@ export class Dance3DInteractiveCanvas {
     // BPM Beat Phase Clock
     // Beats per second = BPM / 60
     const beatsPerSec = this.bpm / 60;
-    const beatCycleDuration = 1000 / beatsPerSec;
     this.beatPhase = (this.time * beatsPerSec) % 1; // 0 to 1
 
     // Rotating Neon Turntable
