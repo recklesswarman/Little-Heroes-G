@@ -2,6 +2,13 @@ import { doc, setDoc, onSnapshot, updateDoc, deleteField, arrayRemove } from "fi
 import { db, isFirebaseAvailable, ensureAuthReady } from "../config/firebase.js";
 import { store, STORAGE_KEY, HERO_STAMPED_FIELDS } from "../state/store.js";
 import { DIGITAL_REWARDS_CATALOG } from "../data/digitalRewardsCatalog.js";
+import {
+  buildSlimDigitalGear,
+  buildSlimProfileThemes,
+  buildSlimRealLifeRewards,
+  slimCatalogsForPersistence
+} from "../state/catalogSerialization.js";
+export { buildSlimDigitalGear };
 import { persistentLink } from "./persistentLinkService.js";
 import { secureRandomHex } from "../utils/secureRandom.js";
 import { walletService } from "./walletService.js";
@@ -46,6 +53,8 @@ export const REDUNDANT_SNAPSHOT_KEYS = [
   'selectedHero',
   'digitalGear',
   'pets',
+  'profileThemes',
+  'realLifeRewards',
   'heroHQ',
   'savedHeroCards',
   'taskCompletionLogs',
@@ -70,30 +79,6 @@ export const AUTHORITATIVE_FORBIDDEN_KEYS = new Set([
   'petLevelMap',
   'petSparkMap'
 ]);
-
-const DEFAULT_DIGITAL_GEAR_BY_ID = new Map(
-  (DIGITAL_REWARDS_CATALOG || [])
-    .filter((item) => item && item.id)
-    .map((item) => [item.id, JSON.stringify(item)])
-);
-
-/**
- * Return only parent-modified default gear items and custom Studio items.
- * Unmodified defaults from DIGITAL_REWARDS_CATALOG (~136 KB) are reconciled
- * on every device during hydrateFromCloud, so they do not need to be pushed.
- */
-export function buildSlimDigitalGear(digitalGear) {
-  if (!Array.isArray(digitalGear)) return [];
-  const slim = [];
-  for (const item of digitalGear) {
-    if (!item || !item.id) continue;
-    const defaultJson = DEFAULT_DIGITAL_GEAR_BY_ID.get(item.id);
-    if (!defaultJson || JSON.stringify(item) !== defaultJson) {
-      slim.push(item);
-    }
-  }
-  return slim;
-}
 
 export function sanitizeForFirestore(val, inArray = false) {
   if (val === undefined) return null;
@@ -376,7 +361,7 @@ class FirestoreSyncService {
         senderSessionId: this.sessionId,
         senderDeviceId: this.deviceId,
         timestamp: Date.now(),
-        payload: payload
+        payload: slimCatalogsForPersistence(payload)
       });
     } catch (e) {
       console.warn('BroadcastChannel postMessage warning:', e);
@@ -844,7 +829,6 @@ class FirestoreSyncService {
         equippedPetGearMap: state.equippedPetGearMap || {},
         customGearDyesMap: state.customGearDyesMap || {},
         savedHeroCards: state.savedHeroCards || [],
-        pets: state.pets || [],
         petSanctuary: state.petSanctuary || {},
         heroForge: state.heroForge || {},
         petStreakShield: state.petStreakShield || {},
@@ -857,12 +841,12 @@ class FirestoreSyncService {
         aiQuests: state.aiQuests || [],
         heroAiQuestsMap: state.heroAiQuestsMap || {},
         recentlyUnlocked: state.recentlyUnlocked || [],
-        realLifeRewards: state.realLifeRewards || [],
+        realLifeRewards: buildSlimRealLifeRewards(state.realLifeRewards),
         digitalGear: buildSlimDigitalGear(state.digitalGear),
         liveRex: state.liveRex || {},
         parents: state.household?.parents || [],
         parentSettings: pushParentSettings,
-        profileThemes: state.profileThemes || [],
+        profileThemes: buildSlimProfileThemes(state.profileThemes),
         gameProgress: state.gameProgress || {},
         updatedAt: timestamp,
         lastWriterSessionId: this.sessionId,
@@ -1027,6 +1011,18 @@ class FirestoreSyncService {
 
   hasPendingLocalChanges() {
     return Boolean(this.debounceTimer) || Boolean(this.isPushing);
+  }
+
+  /**
+   * Immediately flush any queued debounced cloud push (e.g. on pagehide or
+   * visibilitychange to hidden). No-op if no debounced write is queued.
+   */
+  flushPendingPush() {
+    if (!this.debounceTimer) return false;
+    clearTimeout(this.debounceTimer);
+    this.debounceTimer = null;
+    this._doPush();
+    return true;
   }
 
   /**
