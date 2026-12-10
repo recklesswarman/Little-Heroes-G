@@ -13,6 +13,7 @@
  */
 
 import { store } from '../state/store.js';
+import { registerCatalog } from '../state/storeCatalogs.js';
 import { mathVisualSvg } from '../../shared/mathVisuals.js';
 import { Sound } from '../audio/sfx.js';
 import { escapeHtml } from '../utils/escapeHtml.js';
@@ -24,6 +25,15 @@ import {
   LANDMARK_ARCHETYPES,
   SEASONS_DATA
 } from '../data/worldMapData.js';
+
+registerCatalog('worldMap', {
+  WORLD_BIOMES,
+  PATH_OF_VALOR_WAYPOINTS,
+  SECRET_SHRINES,
+  TOY_BOX_ENTITIES,
+  LANDMARK_ARCHETYPES,
+  SEASONS_DATA
+});
 import { WorldAdventureMapCanvas } from '../components/WorldAdventureMapCanvas.js';
 import { ADVENTURE_GAMES, getGameChallenges, shuffleChallenges } from '../data/learningGamesData.js';
 import { geminiLiveService } from '../services/geminiLiveService.js';

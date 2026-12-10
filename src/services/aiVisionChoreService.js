@@ -1,6 +1,3 @@
-import { cloudFunctionsService } from './cloudFunctionsService.js';
-import { firebaseStorageService } from './firebaseStorageService.js';
-
 /**
  * Service to handle client-side image compression, offline queuing,
  * and AI vision analysis for chore photo proof submissions.
@@ -100,8 +97,9 @@ class AIVisionChoreService {
 
     // Persist photo to Cloud Storage if available (non-blocking)
     let finalPhotoUrl = compressedUrl;
-    if (firebaseStorageService.isReady()) {
-      try {
+    try {
+      const { firebaseStorageService } = await import('./firebaseStorageService.js');
+      if (firebaseStorageService.isReady()) {
         const uploadResult = await firebaseStorageService.uploadChorePhotoProof(
           'demo-household',
           heroName,
@@ -111,9 +109,9 @@ class AIVisionChoreService {
         if (uploadResult?.downloadUrl) {
           finalPhotoUrl = uploadResult.downloadUrl;
         }
-      } catch (storageErr) {
-        console.warn('[AIVisionChoreService] Cloud storage upload notice:', storageErr);
       }
+    } catch (storageErr) {
+      console.warn('[AIVisionChoreService] Cloud storage upload notice:', storageErr);
     }
 
     // Try cloud function verification if online. Whatever it honestly reports
@@ -122,6 +120,7 @@ class AIVisionChoreService {
     // this confidence score / recommendation as if it were a real AI check.
     if (typeof navigator !== 'undefined' && navigator.onLine) {
       try {
+        const { cloudFunctionsService } = await import('./cloudFunctionsService.js');
         const cloudResult = await cloudFunctionsService.verifyChoreSubmission({
           taskId,
           taskTitle,
@@ -182,6 +181,7 @@ class AIVisionChoreService {
       console.log('🌐 Syncing ' + queue.length + ' offline chore proofs...');
       const remaining = [];
 
+      const { cloudFunctionsService } = await import('./cloudFunctionsService.js');
       for (const item of queue) {
         try {
           await cloudFunctionsService.verifyChoreSubmission({

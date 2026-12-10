@@ -1,22 +1,8 @@
-import { getApp } from "firebase/app";
-import { getFunctions, httpsCallable } from "firebase/functions";
-import { auth, functions as existingFunctions } from "../config/firebase.js";
-import { signInAnonymously } from "firebase/auth";
 import { speakCompanion } from "./voiceService.js";
 import { store } from "../state/store.js";
 import { askRexAgent, applyRexActions } from './rexAgentClient.js';
 import { rexUrl } from "./serverApi.js";
 import { guardOutgoingMessage, guardRexData, guardReplyText, guardTextField, householdAvoidTopics, logServerSafetyEvents, admitCompanionTurn } from './companionSafety.js';
-
-// Initialize functions using centralized configuration with explicit us-central1 region
-let functions = existingFunctions;
-if (!functions) {
-  try {
-    functions = getFunctions(getApp(), "us-central1");
-  } catch {
-    functions = getFunctions();
-  }
-}
 
 // ── AGY Rex microservice URL ──────────────────────────────────────────────────
 // In development, VITE_AGY_REX_URL can point at a local uvicorn server (python main.py).
@@ -178,9 +164,18 @@ export async function talkToRexAGY(message, heroId = null, petId = null) {
 
   // ── 2. Cloud Function fallback (chatWithPet directly) ──────────────────────
   try {
-    if (auth && !auth.currentUser) {
-      try { await signInAnonymously(auth); } catch {}
+    const [fb, { httpsCallable }] = await Promise.all([
+      import("../config/firebase.js"),
+      import("firebase/functions")
+    ]);
+    if (fb.auth && !fb.auth.currentUser) {
+      try {
+        const { signInAnonymously } = await import("firebase/auth");
+        await signInAnonymously(fb.auth);
+      } catch {}
     }
+    const functions = await fb.getFirebaseFunctions("us-central1");
+    if (!functions) throw new Error("Firebase Functions unavailable");
     const isToddler = store.isEasyMode?.() ?? true;
     const chatWithPetFn = httpsCallable(functions, "chatWithPet");
     const now = new Date();

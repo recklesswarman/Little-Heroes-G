@@ -1,0 +1,138 @@
+/**
+ * scratch/verify_bundle_budget.mjs
+ *
+ * Verifies the two-stage bootstrap bundle budget and code-splitting invariants:
+ * 1. Production Vite build emits a main entry chunk (dist/assets/index-*.js) <= 200 kB gzip.
+ * 2. Static bundle analysis confirms firebase/firestore, re2js, firebase/storage,
+ *    firebase/functions, geminiLiveService, rexCompanionEngine, firebaseAILogicService,
+ *    and closed modal chunks do NOT appear in the main entry chunk.
+ * 3. Deferred Firebase SDKs are split into independently cacheable chunks via manualChunks.
+ * 4. Lazy getters (getFirebaseStorage, getFirebaseFunctions), cloudBootstrap, modalRegistry,
+ *    1200ms isAuthReady timeout, vite:preloadError recovery, and window proxies remain intact.
+ */
+
+import assert from 'node:assert/strict';
+import { execSync } from 'node:child_process';
+import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
+import path from 'node:path';
+import { gzipSync } from 'node:zlib';
+
+const ROOT = process.cwd();
+const DIST_ASSETS = path.join(ROOT, 'dist', 'assets');
+const MAX_ENTRY_GZIP_KB = 200;
+
+let failures = 0;
+async function test(name, fn) {
+  try {
+    await fn();
+    console.log(`  ✅ ${name}`);
+  } catch (err) {
+    failures++;
+    console.error(`  ❌ ${name}\n     ${err.stack || err.message}`);
+  }
+}
+
+function findEntryChunk() {
+  if (!existsSync(DIST_ASSETS)) return null;
+  const files = readdirSync(DIST_ASSETS).filter((f) => /^index-[A-Za-z0-9_-]+\.js$/.test(f));
+  if (!files.length) return null;
+  // Pick the newest index-*.js chunk
+  files.sort((a, b) => statSync(path.join(DIST_ASSETS, b)).mtimeMs - statSync(path.join(DIST_ASSETS, a)).mtimeMs);
+  return path.join(DIST_ASSETS, files[0]);
+}
+
+function isDistFresh(entryPath) {
+  if (!entryPath || !existsSync(entryPath)) return false;
+  const builtAt = statSync(entryPath).mtimeMs;
+  const watchFiles = [
+    'src/main.js',
+    'src/state/store.js',
+    'src/state/storeCatalogs.js',
+    'src/config/firebase.js',
+    'src/services/cloudBootstrap.js',
+    'src/components/modalRegistry.js',
+    'vite.config.js'
+  ];
+  return watchFiles.every((rel) => {
+    const full = path.join(ROOT, rel);
+    return !existsSync(full) || statSync(full).mtimeMs <= builtAt;
+  });
+}
+
+let entryPath = findEntryChunk();
+if (!isDistFresh(entryPath)) {
+  console.log('🔨 Building production bundle to verify entry chunk budget...');
+  execSync('npm run build', { cwd: ROOT, stdio: 'pipe' });
+  entryPath = findEntryChunk();
+}
+
+await test(`main entry chunk is at or below ${MAX_ENTRY_GZIP_KB} kB gzip`, () => {
+  assert.ok(entryPath && existsSync(entryPath), 'dist/assets/index-*.js must exist');
+  const raw = readFileSync(entryPath);
+  const gz = gzipSync(raw);
+  const rawKb = raw.length / 1024;
+  const gzKb = gz.length / 1024;
+  console.log(`     Entry chunk: ${path.basename(entryPath)} (${rawKb.toFixed(2)} kB raw, ${gzKb.toFixed(2)} kB gzip)`);
+  assert.ok(
+    gzKb <= MAX_ENTRY_GZIP_KB,
+    `Main entry chunk ${gzKb.toFixed(2)} kB gzip exceeds budget of ${MAX_ENTRY_GZIP_KB} kB gzip`
+  );
+});
+
+await test('deferred SDKs, AI services, and closed modals are excluded from the main entry chunk', () => {
+  const code = readFileSync(entryPath, 'utf8');
+  const bodySignatures = [
+    ['firebase/firestore', /firestore\.googleapis\.com|@firebase\/firestore/],
+    ['re2js', /\bRE2JS\b/],
+    ['firebase/storage', /@firebase\/storage|firebasestorage\.googleapis\.com/],
+    ['firebase/functions', /@firebase\/functions|cloudfunctions\.net|httpsCallableFromURL/],
+    ['geminiLiveService', /gemini-2\.5-flash-native-audio/],
+    ['rexCompanionEngine', /You already earned your reward for that today! Amazing job keeping it up/],
+    ['firebaseAILogicService', /Firebase AI Logic running in intelligent local offline mode/],
+    ['ParentLockModal', /Oops! That button is just for grown-ups!/],
+    ['HouseholdLinkModal', /household-modal-close/],
+    ['ChorePhotoProofModal', /chore-photo-modal-root/],
+    ['LandingAuthModal', /landing-google-signin-btn|landing-join-code-input/],
+    ['GiftCrateModal', /floating-gift-crate-banner/]
+  ];
+
+  for (const [label, pattern] of bodySignatures) {
+    assert.ok(!pattern.test(code), `${label} must not be bundled inside the main entry chunk`);
+  }
+});
+
+await test('deferred Firebase SDKs are emitted as separate cacheable chunks', () => {
+  const files = readdirSync(DIST_ASSETS);
+  for (const prefix of ['firebase-firestore-', 'firebase-auth-', 'firebase-storage-', 'firebase-functions-', 'firebase-core-']) {
+    assert.ok(
+      files.some((f) => f.startsWith(prefix) && f.endsWith('.js')),
+      `Expected independently cacheable chunk matching ${prefix}*.js`
+    );
+  }
+});
+
+await test('src/config/firebase.js loads storage and functions lazily via async getters', async () => {
+  const src = readFileSync(path.join(ROOT, 'src/config/firebase.js'), 'utf8');
+  assert.ok(!/^import [^;]*from ["']firebase\/storage["']/m.test(src), 'no static firebase/storage import');
+  assert.ok(!/^import [^;]*from ["']firebase\/functions["']/m.test(src), 'no static firebase/functions import');
+  assert.ok(src.includes('async function getFirebaseStorage('), 'exports getFirebaseStorage');
+  assert.ok(src.includes('async function getFirebaseFunctions('), 'exports getFirebaseFunctions');
+});
+
+await test('src/main.js preserves two-stage bootstrap, 1200ms auth gate, preload recovery, and lazy window proxies', () => {
+  const main = readFileSync(path.join(ROOT, 'src/main.js'), 'utf8');
+  assert.ok(!/^import [^;]*from '\.\/config\/firebase\.js'/m.test(main), 'no static config/firebase import in main.js');
+  assert.ok(!/^import [^;]*from '\.\/services\/firestoreSyncService\.js'/m.test(main), 'no static firestoreSyncService import');
+  assert.ok(!/^import [^;]*from '\.\/services\/firebaseAuthService\.js'/m.test(main), 'no static firebaseAuthService import');
+  assert.ok(!/^import [^;]*from '\.\/services\/firebaseStorageService\.js'/m.test(main), 'no static firebaseStorageService import');
+  assert.ok(!/^import [^;]*from '\.\/services\/geminiLiveService\.js'/m.test(main), 'no static geminiLiveService import');
+  assert.ok(!/^import [^;]*from '\.\/services\/rexCompanionEngine\.js'/m.test(main), 'no static rexCompanionEngine import');
+  assert.ok(main.includes('bootstrapCloudServices()'), 'invokes Stage-2 cloud bootstrap');
+  assert.ok(main.includes('1200'), 'preserves 1200ms auth readiness safety timeout');
+  assert.ok(main.includes('window.firebaseStorage = new Proxy('), 'exposes lazy window.firebaseStorage proxy');
+  assert.ok(main.includes('window.talkToRex = async'), 'exposes lazy window.talkToRex helper');
+  assert.ok(main.includes("'vite:preloadError'"), 'preserves Vite preload recovery');
+});
+
+console.log(`\nBUNDLE BUDGET RESULTS: ${5 - failures} PASSED, ${failures} FAILED`);
+process.exit(failures ? 1 : 0);

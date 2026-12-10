@@ -10,17 +10,7 @@
  * and automatic fallbacks to preserve seamless toddler/parent UX.
  */
 
-import {
-  ref,
-  uploadBytes,
-  uploadBytesResumable,
-  uploadString,
-  getDownloadURL,
-  deleteObject,
-  listAll,
-  getMetadata
-} from "firebase/storage";
-import { storage, isStorageAvailable, firebaseConfig } from "../config/firebase.js";
+import * as firebaseCfg from "../config/firebase.js";
 
 // Attribution tag for Google Cloud Storage operations
 const STORAGE_ATTRIBUTION_METADATA = {
@@ -30,20 +20,54 @@ const STORAGE_ATTRIBUTION_METADATA = {
   version: "1.0.0"
 };
 
+let _storageSdkPromise = null;
+function loadStorageSdk() {
+  if (!_storageSdkPromise) {
+    _storageSdkPromise = import("firebase/storage");
+  }
+  return _storageSdkPromise;
+}
+
 class FirebaseStorageService {
   constructor() {
-    this.storage = storage;
-    this.isAvailable = isStorageAvailable && !!this.storage;
-    this.bucketName = firebaseConfig?.storageBucket || "little-heroes-quest-8842.firebasestorage.app";
+    this.storage = null;
+    this._sdk = null;
+    this.isAvailable = Boolean(firebaseCfg.isStorageAvailable);
+    this.bucketName = firebaseCfg.firebaseConfig?.storageBucket || "little-heroes-quest-8842.firebasestorage.app";
     this.memoryCache = new Map();
   }
 
   /**
-   * Check if Cloud Storage is ready and available
+   * Lazily initializes Firebase Storage SDK and instance on first use.
+   */
+  async _ensureStorage() {
+    if (this.storage && this._sdk) return true;
+    try {
+      const storagePromise = typeof firebaseCfg.getFirebaseStorage === 'function'
+        ? firebaseCfg.getFirebaseStorage()
+        : Promise.resolve(firebaseCfg.storage || null);
+      const [storageInstance, sdk] = await Promise.all([
+        storagePromise,
+        loadStorageSdk()
+      ]);
+      if (storageInstance && sdk) {
+        this.storage = storageInstance;
+        this._sdk = sdk;
+        this.isAvailable = true;
+        return true;
+      }
+    } catch (err) {
+      console.warn('[FirebaseStorage] Lazy initialization notice:', err?.message || err);
+    }
+    return false;
+  }
+
+  /**
+   * Check if Cloud Storage is ready or configured for lazy initialization.
    * @returns {boolean}
    */
   isReady() {
-    return !!this.storage;
+    return Boolean(this.storage || this.isAvailable || isStorageAvailable);
   }
 
   /**
@@ -52,12 +76,12 @@ class FirebaseStorageService {
    * @returns {StorageReference|null}
    */
   getRef(path) {
-    if (!this.storage) {
+    if (!this.storage || !this._sdk) {
       console.warn(`[FirebaseStorage] Storage not initialized for path: ${path}`);
       return null;
     }
     const cleanPath = path.startsWith('/') ? path.slice(1) : path;
-    return ref(this.storage, cleanPath);
+    return this._sdk.ref(this.storage, cleanPath);
   }
 
   /**
@@ -68,13 +92,16 @@ class FirebaseStorageService {
    * @returns {Promise<{ downloadUrl: string, fullPath: string, size: number, name: string }>}
    */
   async uploadFile(path, fileOrBlob, options = {}) {
+    await this._ensureStorage();
     const { onProgress, metadata = {} } = options;
     const storageRef = this.getRef(path);
 
-    if (!storageRef) {
+    if (!storageRef || !this._sdk) {
       console.warn(`[FirebaseStorage] Storage unavailable. Using local fallback for ${path}`);
       return this._handleFallbackUpload(path, fileOrBlob);
     }
+
+    const { uploadBytes, uploadBytesResumable, getDownloadURL } = this._sdk;
 
     const mergedMetadata = {
       contentType: fileOrBlob.type || 'application/octet-stream',
@@ -141,9 +168,10 @@ class FirebaseStorageService {
    * @returns {Promise<{ downloadUrl: string, fullPath: string }>}
    */
   async uploadDataUrl(path, dataUrl, options = {}) {
+    await this._ensureStorage();
     const storageRef = this.getRef(path);
 
-    if (!storageRef || !dataUrl) {
+    if (!storageRef || !dataUrl || !this._sdk) {
       console.warn(`[FirebaseStorage] Storage unavailable or invalid data URL for ${path}`);
       return {
         downloadUrl: dataUrl,
@@ -151,6 +179,8 @@ class FirebaseStorageService {
         isFallback: true
       };
     }
+
+    const { uploadString, getDownloadURL } = this._sdk;
 
     try {
       // Determine format
@@ -218,13 +248,14 @@ class FirebaseStorageService {
    * @returns {Promise<string|null>}
    */
   async getDownloadURL(path) {
+    await this._ensureStorage();
     const storageRef = this.getRef(path);
-    if (!storageRef) {
+    if (!storageRef || !this._sdk) {
       return this.memoryCache.get(path) || null;
     }
 
     try {
-      return await getDownloadURL(storageRef);
+      return await this._sdk.getDownloadURL(storageRef);
     } catch (err) {
       console.warn(`[FirebaseStorage] Failed to get download URL for ${path}:`, err.message);
       return this.memoryCache.get(path) || null;
@@ -237,11 +268,12 @@ class FirebaseStorageService {
    * @returns {Promise<boolean>}
    */
   async deleteFile(path) {
+    await this._ensureStorage();
     const storageRef = this.getRef(path);
-    if (!storageRef) return false;
+    if (!storageRef || !this._sdk) return false;
 
     try {
-      await deleteObject(storageRef);
+      await this._sdk.deleteObject(storageRef);
       this.memoryCache.delete(path);
       return true;
     } catch (err) {
@@ -256,11 +288,12 @@ class FirebaseStorageService {
    * @returns {Promise<{ items: Array<{ name: string, fullPath: string }>, prefixes: string[] }>}
    */
   async listAllFiles(folderPath) {
+    await this._ensureStorage();
     const storageRef = this.getRef(folderPath);
-    if (!storageRef) return { items: [], prefixes: [] };
+    if (!storageRef || !this._sdk) return { items: [], prefixes: [] };
 
     try {
-      const res = await listAll(storageRef);
+      const res = await this._sdk.listAll(storageRef);
       const items = res.items.map(item => ({
         name: item.name,
         fullPath: item.fullPath

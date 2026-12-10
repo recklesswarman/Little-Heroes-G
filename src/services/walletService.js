@@ -16,9 +16,32 @@
  * - Applies non-persisted optimistic balance overlays that clear on server convergence or error.
  */
 
-import * as firestoreMod from 'firebase/firestore';
-import { db, isFirebaseAvailable } from '../config/firebase.js';
 import { CURRENCIES } from '../../shared/ledger/currencies.js';
+
+let _firestoreMod = null;
+let _firebaseCfg = null;
+let _firestoreLoadPromise = null;
+
+async function _ensureFirestoreLoaded() {
+  if (_firestoreMod && (_firestoreOverride || _firebaseCfg)) {
+    return { firestoreMod: _firestoreMod, fb: _firebaseCfg };
+  }
+  if (!_firestoreLoadPromise) {
+    _firestoreLoadPromise = Promise.all([
+      import('firebase/firestore'),
+      import('../config/firebase.js')
+    ]).then(([fsMod, fbMod]) => {
+      _firestoreMod = fsMod;
+      _firebaseCfg = fbMod;
+      return { firestoreMod: fsMod, fb: fbMod };
+    }).catch((err) => {
+      _firestoreLoadPromise = null;
+      console.warn('[walletService] Firestore lazy load notice:', err?.message || err);
+      return { firestoreMod: null, fb: null };
+    });
+  }
+  return _firestoreLoadPromise;
+}
 
 let _ledgerMode = 'legacy'; // 'legacy' | 'migrating' | 'authoritative'
 let _householdCode = null;
@@ -335,8 +358,9 @@ function _legacyBalanceOf(hero, currency, petId) {
  * Trigger a one-shot server fetch of wallets on reconnect / tab resume.
  */
 export async function refreshFromServer() {
-  const activeDb = _firestoreOverride || db;
-  if (!_householdCode || !activeDb || typeof firestoreMod.getDocsFromServer !== 'function' || typeof firestoreMod.collection !== 'function') return;
+  const { firestoreMod, fb } = await _ensureFirestoreLoaded();
+  const activeDb = _firestoreOverride || (fb?.isFirebaseAvailable ? fb.db : null);
+  if (!_householdCode || !activeDb || !firestoreMod || typeof firestoreMod.getDocsFromServer !== 'function' || typeof firestoreMod.collection !== 'function') return;
   if (_status === 'reconnecting' || _unsubs.length === 0) {
     _reconnectNow().catch(() => {});
   }
@@ -400,7 +424,16 @@ async function _reconnectNow() {
 }
 
 function _attachListeners(normalized, token) {
-  const activeDb = _firestoreOverride || (isFirebaseAvailable ? db : null);
+  if (!_firestoreMod || (!_firestoreOverride && !_firebaseCfg)) {
+    _ensureFirestoreLoaded().then(() => {
+      if (_startToken !== token || _householdCode !== normalized) return;
+      if (_firestoreMod) _attachListeners(normalized, token);
+      else _notify();
+    });
+    return;
+  }
+  const firestoreMod = _firestoreMod;
+  const activeDb = _firestoreOverride || (_firebaseCfg?.isFirebaseAvailable ? _firebaseCfg.db : null);
   if (
     !activeDb ||
     typeof firestoreMod.collection !== 'function' ||

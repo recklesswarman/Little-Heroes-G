@@ -11,6 +11,8 @@
  * arrives.
  */
 
+import { ensureCatalog } from '../state/storeCatalogs.js';
+
 const LOADERS = {
   world_map: () => import('./WorldAdventureMapView.js'),
   pet_sanctuary: () => import('./PetSanctuaryView.js'),
@@ -34,6 +36,19 @@ const LOADERS = {
 
 export const LAZY_VIEW_KEYS = Object.freeze(Object.keys(LOADERS));
 
+// Non-Dashboard catalogs registered into storeCatalogs before each lazy screen renders.
+const VIEW_CATALOGS = {
+  world_map: ['worldMap', 'learningGames'],
+  pet_sanctuary: ['petGearStudio', 'petExpeditions'],
+  pet_locker: ['petGearStudio'],
+  shop: ['threeDAssets', 'petGearStudio', 'heroHQ'],
+  battle: ['hygieneBosses', 'petGearStudio'],
+  dance_party: ['movementRoutines'],
+  hero_hq: ['heroHQ', 'petGearStudio', 'hygieneBosses'],
+  parent_portal: ['petGearStudio', 'threeDAssets', 'worldMap', 'heroHQ', 'hygieneBosses', 'storyMemory', 'storyControls'],
+  bedtime_story: ['bedtimeStory', 'storyMemory', 'storyControls']
+};
+
 const loaded = new Map();
 const pending = new Map();
 const failed = new Map();
@@ -55,8 +70,12 @@ export function loadView(key) {
   const loader = LOADERS[key];
   if (!loader) return Promise.reject(new Error(`Unknown view: ${key}`));
   failed.delete(key);
-  const request = loader()
-    .then((mod) => {
+  const catalogKeys = VIEW_CATALOGS[key] || [];
+  const request = Promise.all([
+    loader(),
+    ...catalogKeys.map((c) => ensureCatalog(c))
+  ])
+    .then(([mod]) => {
       // When main.js handles Vite's vite:preloadError (to reload into a new build), the import resolves to undefined
       // instead of failing. That is a failed load, not a screen.
       if (!mod || typeof mod !== 'object') throw new Error(`The ${key} screen did not load`);
