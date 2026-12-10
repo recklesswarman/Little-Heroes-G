@@ -20,7 +20,19 @@ const check = (name, fn) => {
 };
 
 function stripTags(html) {
-  return html.replace(/<[^>]+>/g, '').replace(/\s+/g, ' ').trim();
+  let out = '';
+  let inTag = false;
+  for (let i = 0; i < html.length; i += 1) {
+    const ch = html[i];
+    if (ch === '<') {
+      inTag = true;
+    } else if (ch === '>') {
+      inTag = false;
+    } else if (!inTag) {
+      out += ch;
+    }
+  }
+  return out.replace(/\s+/g, ' ').trim();
 }
 
 function removeAriaHiddenSpans(html) {
