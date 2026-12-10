@@ -12,8 +12,12 @@ import { getCurrentWeeklyChallenge } from '../data/hygieneBossesData.js';
 import { isChoreForHeroToday, dayKey } from '../../shared/familyInsights.js';
 import { getLastCalendarPlan } from '../services/familyCalendarService.js';
 import { BUNDLED_SCHOOL_CALENDAR } from '../../shared/schoolCalendar.js';
+import { getDailyJourneySnapshot, buildAiMicroQuestPayload } from '../services/journeyCoordinator.js';
 
-export function renderDashboardView() {
+let dashboardExploreMoreOpen = false;
+let dashboardPhasePreview = null;
+
+export function renderDashboardView(options = {}) {
   const state = store.getState();
   const hero = state.selectedHero;
   // Calendar "get ready" chores only show for their kids, on their evening, and
@@ -26,6 +30,15 @@ export function renderDashboardView() {
   const activePet = store.getActivePet();
   const pendingCount = state.pendingApprovals.filter(r => r.kidId === hero.id).length;
   const isEasyMode = store.isEasyMode();
+  const journey = getDailyJourneySnapshot(store, {
+    heroId: hero?.id,
+    now: options.now,
+    phaseOverride: options.phaseOverride ?? dashboardPhasePreview
+  });
+  const activePhase = journey.activePhase;
+  const nextAdventure = journey.nextAdventure;
+  const highlightedAiQuest = journey.highlightedAiQuest;
+  const hasOfflineAiQuests = aiQuests.some((q) => q && q.source === 'offline');
 
   // Gentle Pet Needs Nudge: surfaces only when a need has quietly decayed
   // below a friendly threshold since the pet was last tended -- never
@@ -163,86 +176,287 @@ export function renderDashboardView() {
         </div>
       ` : ''}
 
-      <!-- HERO HQ & SUPERHERO HIDEOUT STUDIO QUICK LAUNCH CARD -->
-      <section class="bg-linear-to-r from-emerald-950/80 via-slate-900/90 to-cyan-950/80 rounded-3xl p-4 sm:p-5 border-2 border-emerald-400/40 shadow-xl flex flex-col sm:flex-row items-center justify-between gap-4 relative overflow-hidden group w-full max-w-full min-w-0">
-        <div class="absolute -right-10 -bottom-10 w-48 h-48 rounded-full bg-emerald-500/10 blur-3xl pointer-events-none"></div>
-        <div class="flex items-center gap-3.5 sm:gap-4 w-full sm:w-auto z-10 min-w-0 flex-1">
-          <div class="w-14 h-14 sm:w-18 sm:h-18 rounded-2xl bg-surface-container border-2 border-emerald-400 flex items-center justify-center shrink-0 text-3xl sm:text-4xl shadow-[0_0_20px_rgba(16,185,129,0.3)] group-hover:scale-105 transition-transform animate-pulse">
-            🏠✨
-          </div>
-          <div class="flex flex-col min-w-0 flex-1">
-            <div class="flex items-center gap-2 flex-wrap">
-              <span class="text-[10px] font-black uppercase tracking-wider text-emerald-400 font-headline bg-emerald-950/70 px-2 py-0.5 rounded-full border border-emerald-500/30">
-                Secret Hideout Studio
-              </span>
-              <span class="text-[10px] bg-amber-400/20 text-amber-300 font-black px-2 py-0.5 rounded-full border border-amber-400/30">
-                ${state.heroHQ?.isNightMode ? '🌙 Starlight Night' : '☀️ Daytime Glow'}
-              </span>
-            </div>
-            <h2 class="font-headline text-base sm:text-lg md:text-xl font-black text-white mt-0.5 truncate">
-              Hero HQ Playroom
+      <!-- TODAY'S ADVENTURE ARC (Guided Daily Journey Coordinator) -->
+      <section id="dash-adventure-arc-card" data-purpose="today-adventure-arc" data-time-phase="${escapeHtml(activePhase.id)}" class="bg-slate-900 border-2 border-emerald-500/35 rounded-3xl p-4 sm:p-5 shadow-xl w-full max-w-full min-w-0">
+        <!-- Kicker & Title -->
+        <div class="flex items-start justify-between gap-2">
+          <div>
+            <p class="text-[11px] font-headline font-black uppercase tracking-wider text-emerald-400">
+              ${escapeHtml(activePhase.label.toUpperCase())} · STEP ${activePhase.stepDisplay} OF ${activePhase.totalSteps}
+            </p>
+            <h2 class="font-headline text-xl sm:text-2xl font-black text-white tracking-tight mt-0.5">
+              Today's Adventure Arc
             </h2>
-            <p class="text-xs text-slate-300 font-medium line-clamp-1">
-              Decorate your bedroom, showcase trophies & chill with companion pets!
+          </div>
+          <span class="bg-slate-950/80 border border-cyan-400/35 text-cyan-300 font-headline text-[10px] font-black px-2.5 py-1 rounded-full whitespace-nowrap">
+            ${journey.completedStopsCount} / ${journey.totalStopsCount} Map Stops
+          </span>
+        </div>
+
+        <!-- Four-Stop Horizontal Progress Stepper -->
+        <div class="mt-4 relative flex items-center justify-between px-1" data-purpose="adventure-stepper" role="tablist" aria-label="Daily adventure phases">
+          <div class="absolute left-7 right-7 top-5 h-0.5 bg-slate-800 pointer-events-none"></div>
+          ${journey.phases.map((phase) => {
+            const isPhaseActive = phase.isActive;
+            const isPhaseDone = phase.isCompleted && !isPhaseActive;
+            const circleClass = isPhaseActive
+              ? 'bg-emerald-400 text-slate-950 ring-2 ring-emerald-400/40 shadow-[0_0_16px_rgba(52,211,153,0.3)]'
+              : isPhaseDone
+              ? 'bg-emerald-500/20 border border-emerald-400/60 text-emerald-300'
+              : 'bg-slate-800 border border-slate-700 text-slate-400';
+            const labelClass = isPhaseActive
+              ? 'text-emerald-300 font-black'
+              : isPhaseDone
+              ? 'text-emerald-400/90 font-bold'
+              : 'text-slate-400 font-semibold';
+            return `
+              <button type="button" data-phase-step="${phase.id}" role="tab" aria-selected="${isPhaseActive ? 'true' : 'false'}" class="dash-phase-step-btn relative z-10 flex flex-col items-center justify-center gap-1 min-w-[56px] min-h-[48px] px-1 rounded-xl focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400 cursor-pointer transition-transform active:scale-95">
+                <span class="w-10 h-10 rounded-full flex items-center justify-center ${circleClass}">
+                  <span class="material-symbols-outlined text-lg" style="font-variation-settings: 'FILL' ${isPhaseActive || isPhaseDone ? 1 : 0};">${isPhaseDone ? 'check' : phase.icon}</span>
+                </span>
+                <span class="text-[11px] leading-tight ${labelClass}">${escapeHtml(phase.shortLabel)}</span>
+              </button>
+            `;
+          }).join('')}
+        </div>
+
+        <!-- Focused Next Adventure Highlight Box -->
+        <div class="mt-4 bg-slate-950/85 border border-cyan-400/30 rounded-2xl p-3.5 sm:p-4" data-purpose="next-adventure-box">
+          <div class="flex items-center justify-between gap-2">
+            <span class="text-[10px] font-headline font-black uppercase tracking-wider text-cyan-300">Next Adventure</span>
+            <span class="w-2.5 h-2.5 rounded-full bg-emerald-400 animate-pulse" aria-hidden="true"></span>
+          </div>
+          <h3 class="font-headline text-base sm:text-lg font-black text-white mt-1">
+            ${escapeHtml(nextAdventure.title)}
+          </h3>
+          <p class="text-xs sm:text-sm text-slate-300 leading-relaxed mt-0.5">
+            ${escapeHtml(nextAdventure.description)}
+          </p>
+          <div class="flex flex-wrap items-center gap-2 mt-2.5">
+            <span class="inline-flex items-center gap-1 bg-amber-500/15 border border-amber-500/40 text-amber-300 text-[11px] font-black px-2.5 py-0.5 rounded-full">
+              +${nextAdventure.rewardCoins} Tokens
+            </span>
+            ${nextAdventure.mapStopDelta > 0 ? `
+              <span class="inline-flex items-center gap-1 bg-cyan-500/15 border border-cyan-400/40 text-cyan-300 text-[11px] font-black px-2.5 py-0.5 rounded-full">
+                +${nextAdventure.mapStopDelta} Map Stop
+              </span>
+            ` : ''}
+          </div>
+        </div>
+
+        <!-- Single Primary Action CTA Button (44px+ touch target) -->
+        <button id="dash-adventure-arc-cta-btn" type="button" data-arc-action-type="${escapeHtml(nextAdventure.actionType)}" data-arc-action-target="${escapeHtml(nextAdventure.actionTarget)}" class="mt-3.5 w-full min-h-[48px] bg-emerald-400 hover:bg-emerald-300 active:scale-[0.99] text-slate-950 font-headline font-black text-sm sm:text-base py-3.5 px-4 rounded-2xl shadow-[0_0_16px_rgba(52,211,153,0.28)] transition-all flex items-center justify-center gap-2 cursor-pointer">
+          <span>${escapeHtml(nextAdventure.ctaLabel)}</span>
+          <span class="material-symbols-outlined text-lg">arrow_forward</span>
+        </button>
+      </section>
+
+      <!-- Highlighted AI Spark Quest Spotlight Card -->
+      ${highlightedAiQuest ? `
+        <section data-purpose="ai-spark-quest-spotlight" class="bg-slate-900 border-2 border-amber-500/55 rounded-2xl p-3.5 sm:p-4 shadow-[0_0_14px_rgba(245,158,11,0.14)] flex items-center justify-between gap-3 w-full max-w-full min-w-0">
+          <div class="min-w-0 flex-1">
+            <div class="flex items-center gap-2 flex-wrap">
+              <p class="text-[10px] font-headline font-black uppercase tracking-wider text-amber-400">
+                ✨ AI Spark Quest for ${escapeHtml(hero.name)}
+              </p>
+              ${highlightedAiQuest.source === 'offline' ? `
+                <span class="text-[9px] font-black uppercase px-2 py-0.5 rounded-full bg-cyan-500/15 border border-cyan-400/40 text-cyan-300">
+                  Local Mode
+                </span>
+              ` : ''}
+            </div>
+            <h3 class="font-headline text-sm sm:text-base font-black text-white mt-0.5 truncate">
+              ${escapeHtml(highlightedAiQuest.title)}
+            </h3>
+            <p class="text-xs text-slate-300 mt-0.5 leading-snug line-clamp-2">
+              ${escapeHtml(highlightedAiQuest.description || '')}
+            </p>
+            <span class="inline-block mt-1.5 text-[11px] font-black text-amber-300">
+              +${highlightedAiQuest.coinReward || 25} Tokens
+            </span>
+          </div>
+          <button type="button" data-ai-quest-id="${escapeHtml(highlightedAiQuest.id)}" aria-label="Complete ${escapeHtml(highlightedAiQuest.title)}" class="ai-quest-check-btn shrink-0 w-12 h-12 min-w-[44px] min-h-[44px] rounded-xl bg-emerald-400 hover:bg-emerald-300 active:scale-95 text-slate-950 flex items-center justify-center transition-all shadow-[0_0_14px_rgba(52,211,153,0.25)] cursor-pointer">
+            <span class="material-symbols-outlined text-2xl font-black">check</span>
+          </button>
+        </section>
+      ` : ''}
+
+      <!-- Time-Gated Evening Wind-Down Sanctuary Banner (surfaces automatically in evening & bedtime phases) -->
+      ${journey.isEveningOrBedtime ? `
+      <div id="dashboard-evening-sanctuary-banner" class="bg-linear-to-r from-[#091e2b] via-[#0f2d40] to-[#091e2b] border-2 border-[#00d2d3]/50 rounded-2xl p-4 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 animate-fade-in card-shadow">
+        <div class="flex items-center gap-3">
+          <div class="w-12 h-12 rounded-2xl bg-surface-container-lowest text-[#00d2d3] border-2 border-[#00d2d3] flex items-center justify-center text-2xl shrink-0 shadow-inner">
+            🌙
+          </div>
+          <div>
+            <div class="flex items-center gap-2">
+              <span class="px-2 py-0.5 rounded-full text-[9px] font-black uppercase tracking-wider bg-[#00d2d3]/20 text-[#00d2d3] border border-[#00d2d3]/40">
+                Evening Wind-Down
+              </span>
+              <span class="text-xs text-amber-300 font-bold">✨ Bedtime Sanctuary</span>
+            </div>
+            <h3 class="font-headline text-sm font-black text-white mt-0.5">
+              Ready for bedtime, ${escapeHtml(hero.name)}?
+            </h3>
+            <p class="text-[11px] text-slate-300">
+              Brush teeth, put on cozy pajamas, and embark on tonight's 4-chapter AI storybook!
             </p>
           </div>
         </div>
 
-        <button id="dash-to-hero-hq-btn" class="w-full sm:w-auto bg-linear-to-r from-primary to-emerald-500 hover:from-primary/90 hover:to-emerald-400 text-on-primary font-headline text-xs sm:text-sm font-black px-5 py-3 min-h-[48px] rounded-2xl shadow-lg border-2 border-emerald-300 flex items-center justify-center gap-2 chunky-btn shrink-0 z-10 active:scale-95">
-          <span class="material-symbols-outlined text-base sm:text-lg">cottage</span> Enter Hero HQ
+        <button id="dashboard-goto-bedtime-btn" class="w-full sm:w-auto px-4 py-2.5 min-h-[44px] rounded-xl bg-linear-to-r from-[#00d2d3] to-primary-container text-surface-container-lowest font-headline font-black text-xs flex items-center justify-center gap-1.5 shadow-sm active:scale-95 transition-all shrink-0 cursor-pointer">
+          <span class="material-symbols-outlined text-sm">auto_stories</span>
+          <span>Open Bedtime Sanctuary 🌙</span>
         </button>
-      </section>
+      </div>
+      ` : ''}
 
-      <!-- DAILY BRUSH STREAK & ROTATING WEEKLY CHALLENGE BANNER -->
-      <section class="grid grid-cols-1 md:grid-cols-2 gap-3.5 w-full max-w-full min-w-0">
-        <!-- Daily Brush Streak Card -->
-        <div class="bg-surface-container rounded-2xl p-4 border-2 border-cyan-500/40 card-shadow flex items-center justify-between gap-3">
-          <div class="flex items-center gap-3 min-w-0">
-            <div class="w-12 h-12 rounded-2xl bg-cyan-950/80 border-2 border-cyan-400 flex items-center justify-center text-2xl shrink-0">
-              🪥🔥
-            </div>
-            <div class="flex flex-col min-w-0">
-              <span class="text-[10px] font-black uppercase tracking-wider text-cyan-300 font-headline">
-                Daily Brush Streak
-              </span>
-              <span class="font-headline text-base sm:text-lg font-black text-inverse-surface truncate">
-                ${dailyBrushStreakCount} Day Brush Streak
-              </span>
-              <span class="text-[11px] font-bold text-emerald-400">
-                ${brushStreakMultiplier.toFixed(2).replace(/0$/, '')}x Bonus Multiplier Active (+${Math.round((brushStreakMultiplier - 1) * 100)}%)
-              </span>
-            </div>
-          </div>
-          <span class="bg-cyan-500/20 text-cyan-300 border border-cyan-400/50 font-headline text-xs font-black px-3 py-1.5 rounded-xl shrink-0">
-            ${dailyBrushStreakCount} 🔥
+      <!-- COLLAPSIBLE EXPLORE MORE SECTION (Hero HQ, Brush Streak, Labs & Manual Bedtime Access) -->
+      <section class="w-full max-w-full min-w-0" data-purpose="explore-more-section">
+        <button id="dash-explore-more-toggle" type="button" aria-expanded="${dashboardExploreMoreOpen ? 'true' : 'false'}" aria-controls="dash-explore-more-panel" class="w-full min-h-[48px] bg-slate-900/90 hover:bg-slate-800 border border-slate-700/80 rounded-2xl px-4 py-3 flex items-center justify-between gap-2 transition-colors cursor-pointer">
+          <span class="font-headline text-xs sm:text-sm font-bold text-slate-200 tracking-tight text-left">
+            Explore More · Hero HQ, Brush Streak &amp; Labs
           </span>
-        </div>
+          <span id="dash-explore-more-chevron" class="material-symbols-outlined text-slate-400 text-lg transition-transform ${dashboardExploreMoreOpen ? 'rotate-90' : ''}">chevron_right</span>
+        </button>
 
-        <!-- Rotating Weekly Challenge Card -->
-        <div class="bg-surface-container rounded-2xl p-4 border-2 border-amber-500/40 card-shadow flex items-center justify-between gap-3">
-          <div class="flex items-center gap-3 min-w-0">
-            <div class="w-12 h-12 rounded-2xl bg-amber-950/80 border-2 border-amber-400 flex items-center justify-center text-2xl shrink-0">
-              🏆⚡
+        <div id="dash-explore-more-panel" class="${dashboardExploreMoreOpen ? 'flex' : 'hidden'} flex-col gap-3.5 mt-3">
+          <!-- HERO HQ & SUPERHERO HIDEOUT STUDIO QUICK LAUNCH CARD -->
+          <div class="bg-linear-to-r from-emerald-950/80 via-slate-900/90 to-cyan-950/80 rounded-3xl p-4 sm:p-5 border-2 border-emerald-400/40 shadow-xl flex flex-col sm:flex-row items-center justify-between gap-4 relative overflow-hidden group w-full max-w-full min-w-0">
+            <div class="absolute -right-10 -bottom-10 w-48 h-48 rounded-full bg-emerald-500/10 blur-3xl pointer-events-none"></div>
+            <div class="flex items-center gap-3.5 sm:gap-4 w-full sm:w-auto z-10 min-w-0 flex-1">
+              <div class="w-14 h-14 sm:w-18 sm:h-18 rounded-2xl bg-surface-container border-2 border-emerald-400 flex items-center justify-center shrink-0 text-3xl sm:text-4xl shadow-[0_0_20px_rgba(16,185,129,0.3)] group-hover:scale-105 transition-transform">
+                🏠✨
+              </div>
+              <div class="flex flex-col min-w-0 flex-1">
+                <div class="flex items-center gap-2 flex-wrap">
+                  <span class="text-[10px] font-black uppercase tracking-wider text-emerald-400 font-headline bg-emerald-950/70 px-2 py-0.5 rounded-full border border-emerald-500/30">
+                    Secret Hideout Studio
+                  </span>
+                  <span class="text-[10px] bg-amber-400/20 text-amber-300 font-black px-2 py-0.5 rounded-full border border-amber-400/30">
+                    ${state.heroHQ?.isNightMode ? '🌙 Starlight Night' : '☀️ Daytime Glow'}
+                  </span>
+                </div>
+                <h2 class="font-headline text-base sm:text-lg md:text-xl font-black text-white mt-0.5 truncate">
+                  Hero HQ Playroom
+                </h2>
+                <p class="text-xs text-slate-300 font-medium line-clamp-1">
+                  Decorate your bedroom, showcase trophies &amp; chill with companion pets!
+                </p>
+              </div>
             </div>
-            <div class="flex flex-col min-w-0">
-              <span class="text-[10px] font-black uppercase tracking-wider text-amber-300 font-headline">
-                Weekly Challenge • ${escapeHtml(activeWeeklyChallengeInfo?.weekKey || '')}
+
+            <button id="dash-to-hero-hq-btn" class="w-full sm:w-auto bg-linear-to-r from-primary to-emerald-500 hover:from-primary/90 hover:to-emerald-400 text-on-primary font-headline text-xs sm:text-sm font-black px-5 py-3 min-h-[48px] rounded-2xl shadow-lg border-2 border-emerald-300 flex items-center justify-center gap-2 chunky-btn shrink-0 z-10 active:scale-95">
+              <span class="material-symbols-outlined text-base sm:text-lg">cottage</span> Enter Hero HQ
+            </button>
+          </div>
+
+          <!-- DAILY BRUSH STREAK & ROTATING WEEKLY CHALLENGE BANNER -->
+          <div class="grid grid-cols-1 md:grid-cols-2 gap-3.5 w-full max-w-full min-w-0">
+            <!-- Daily Brush Streak Card -->
+            <div class="bg-surface-container rounded-2xl p-4 border-2 border-cyan-500/40 card-shadow flex items-center justify-between gap-3">
+              <div class="flex items-center gap-3 min-w-0">
+                <div class="w-12 h-12 rounded-2xl bg-cyan-950/80 border-2 border-cyan-400 flex items-center justify-center text-2xl shrink-0">
+                  🪥🔥
+                </div>
+                <div class="flex flex-col min-w-0">
+                  <span class="text-[10px] font-black uppercase tracking-wider text-cyan-300 font-headline">
+                    Daily Brush Streak
+                  </span>
+                  <span class="font-headline text-base sm:text-lg font-black text-inverse-surface truncate">
+                    ${dailyBrushStreakCount} Day Brush Streak
+                  </span>
+                  <span class="text-[11px] font-bold text-emerald-400">
+                    ${brushStreakMultiplier.toFixed(2).replace(/0$/, '')}x Bonus Multiplier Active (+${Math.round((brushStreakMultiplier - 1) * 100)}%)
+                  </span>
+                </div>
+              </div>
+              <span class="bg-cyan-500/20 text-cyan-300 border border-cyan-400/50 font-headline text-xs font-black px-3 py-1.5 rounded-xl shrink-0">
+                ${dailyBrushStreakCount} 🔥
               </span>
-              <span class="font-headline text-sm sm:text-base font-black text-inverse-surface truncate">
-                ${escapeHtml(activeWeeklyChallenge?.title || 'Minty Shield Defender')}
-              </span>
-              <span class="text-[11px] text-on-surface-variant font-medium line-clamp-1">
-                ${escapeHtml(activeWeeklyChallenge?.description || 'Complete toothbrush boss battles this week!')}
-              </span>
+            </div>
+
+            <!-- Rotating Weekly Challenge Card -->
+            <div class="bg-surface-container rounded-2xl p-4 border-2 border-amber-500/40 card-shadow flex items-center justify-between gap-3">
+              <div class="flex items-center gap-3 min-w-0">
+                <div class="w-12 h-12 rounded-2xl bg-amber-950/80 border-2 border-amber-400 flex items-center justify-center text-2xl shrink-0">
+                  🏆⚡
+                </div>
+                <div class="flex flex-col min-w-0">
+                  <span class="text-[10px] font-black uppercase tracking-wider text-amber-300 font-headline">
+                    Weekly Challenge • ${escapeHtml(activeWeeklyChallengeInfo?.weekKey || '')}
+                  </span>
+                  <span class="font-headline text-sm sm:text-base font-black text-inverse-surface truncate">
+                    ${escapeHtml(activeWeeklyChallenge?.title || 'Minty Shield Defender')}
+                  </span>
+                  <span class="text-[11px] text-on-surface-variant font-medium line-clamp-1">
+                    ${escapeHtml(activeWeeklyChallenge?.description || 'Complete toothbrush boss battles this week!')}
+                  </span>
+                </div>
+              </div>
+              <div class="flex flex-col items-end shrink-0">
+                <span class="bg-amber-500/20 text-amber-300 border border-amber-400/50 font-headline text-xs font-black px-3 py-1 rounded-xl">
+                  ${weeklyChallengeState.progress} / ${weeklyChallengeState.target}
+                </span>
+                <span class="text-[9px] font-black text-emerald-400 mt-1">
+                  ${weeklyChallengeState.completed ? 'Completed ✓' : `+${activeWeeklyChallenge?.rewardCoins || 75} 🪙`}
+                </span>
+              </div>
             </div>
           </div>
-          <div class="flex flex-col items-end shrink-0">
-            <span class="bg-amber-500/20 text-amber-300 border border-amber-400/50 font-headline text-xs font-black px-3 py-1 rounded-xl">
-              ${weeklyChallengeState.progress} / ${weeklyChallengeState.target}
+
+          ${isEasyMode || Number(hero.age) <= 5 ? `
+          <!-- Letter Sounds (Pre-K phonics pack - Explorer Palette) -->
+          <button id="dashboard-goto-letters-btn" class="w-full min-h-[56px] rounded-2xl p-4 flex items-center gap-3 bg-linear-to-r from-slate-900 to-cyan-950/90 border-2 border-cyan-400/55 text-left active:scale-[0.99] transition-transform card-shadow cursor-pointer">
+            <span class="kid-read w-12 h-12 rounded-2xl bg-cyan-400 text-slate-950 flex items-center justify-center text-2xl font-black shrink-0">Aa</span>
+            <span class="flex-1">
+              <span class="block font-headline text-sm font-black text-white">Letter Sounds with Rex</span>
+              <span class="block text-[11px] text-slate-300">Tap a letter to hear its sound, then take Rex's quiz!</span>
             </span>
-            <span class="text-[9px] font-black text-emerald-400 mt-1">
-              ${weeklyChallengeState.completed ? 'Completed ✓' : `+${activeWeeklyChallenge?.rewardCoins || 75} 🪙`}
+            <span class="text-2xl" aria-hidden="true">🔤</span>
+          </button>` : ''}
+
+          <!-- Math Lab (free PhET number games, Number Dash) -->
+          <button id="dashboard-goto-math-lab-btn" class="w-full min-h-[56px] rounded-2xl p-4 flex items-center gap-3 bg-linear-to-r from-[#0b2a24] to-[#0f2d40] border-2 border-[#34d399]/60 text-left active:scale-[0.99] transition-transform card-shadow cursor-pointer">
+            <span class="w-12 h-12 rounded-2xl bg-[#34d399] text-slate-950 flex items-center justify-center text-2xl font-black shrink-0">🧪</span>
+            <span class="flex-1">
+              <span class="block font-headline text-sm font-black text-white">Math Lab</span>
+              <span class="block text-[11px] text-slate-300">Play with ten frames and numbers, then race in Number Dash!</span>
             </span>
+            <span class="text-2xl" aria-hidden="true">🔢</span>
+          </button>
+
+          ${!journey.isEveningOrBedtime ? `
+          <!-- Manual Bedtime Sanctuary Access inside Explore More during daytime -->
+          <button id="dashboard-goto-bedtime-btn" class="w-full min-h-[56px] rounded-2xl p-4 flex items-center gap-3 bg-linear-to-r from-[#091e2b] to-[#0f2d40] border-2 border-[#00d2d3]/45 text-left active:scale-[0.99] transition-transform card-shadow cursor-pointer">
+            <span class="w-12 h-12 rounded-2xl bg-slate-950 text-[#00d2d3] border-2 border-[#00d2d3] flex items-center justify-center text-2xl shrink-0">🌙</span>
+            <span class="flex-1">
+              <span class="block font-headline text-sm font-black text-white">Bedtime Sanctuary</span>
+              <span class="block text-[11px] text-slate-300">Open tonight's 4-chapter AI storybook anytime</span>
+            </span>
+            <span class="material-symbols-outlined text-cyan-300">auto_stories</span>
+          </button>` : ''}
+
+          <!-- Screen Time Bank & Currency Status Bar -->
+          <div class="bg-surface-container/70 border-2 ${hero.isScreenTimePaused ? 'border-amber-500/50 bg-amber-500/10' : 'border-surface-container-highest'} px-4 py-3 rounded-2xl flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3 text-xs font-bold card-shadow">
+            <div class="flex items-center gap-3 flex-wrap">
+              <span class="text-secondary flex items-center gap-1">
+                <span class="material-symbols-outlined text-sm">monetization_on</span>
+                Tokens: <strong>${hero.coins || 0} 🪙</strong>
+              </span>
+              <span class="text-tertiary flex items-center gap-1">
+                <span class="material-symbols-outlined text-sm">star</span>
+                Points: <strong>${hero.points || 0} ⭐</strong>
+              </span>
+              <span class="flex items-center gap-1.5 ${hero.isScreenTimePaused ? 'text-amber-300 bg-amber-500/20 border-amber-500/40' : 'text-sky-300 bg-sky-500/15 border-sky-500/30'} px-3 py-1 rounded-xl border">
+                <span class="material-symbols-outlined text-sm">${hero.isScreenTimePaused ? 'pause_circle' : 'schedule'}</span>
+                Screen Time: <strong>${hero.screenTimeMinutes || 0}m</strong>
+                ${hero.isScreenTimePaused ? '<span class="text-[9px] bg-amber-400 text-slate-900 uppercase px-1.5 py-0.2 rounded font-black">Locked</span>' : ''}
+              </span>
+            </div>
+            <div class="flex items-center gap-2">
+              ${pendingCount > 0 ? `<span class="text-tertiary text-[11px] font-black bg-tertiary/15 px-2.5 py-1 rounded-full border border-tertiary/30">⭐ ${pendingCount} Point Request(s) Pending</span>` : ''}
+            </div>
           </div>
         </div>
       </section>
@@ -271,30 +485,6 @@ export function renderDashboardView() {
       `
           : ''
       }
-
-      <!-- Screen Time Bank & Currency Status Bar -->
-      <div class="bg-surface-container/70 border-2 ${hero.isScreenTimePaused ? 'border-amber-500/50 bg-amber-500/10' : 'border-surface-container-highest'} px-4 py-3 rounded-2xl flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3 text-xs font-bold card-shadow">
-        <div class="flex items-center gap-3 flex-wrap">
-          <span class="text-secondary flex items-center gap-1">
-            <span class="material-symbols-outlined text-sm">monetization_on</span>
-            Tokens: <strong>${hero.coins || 0} 🪙</strong>
-          </span>
-          <span class="text-tertiary flex items-center gap-1">
-            <span class="material-symbols-outlined text-sm">star</span>
-            Points: <strong>${hero.points || 0} ⭐</strong>
-          </span>
-          <!-- Screen Time Bank Balance Pill -->
-          <span class="flex items-center gap-1.5 ${hero.isScreenTimePaused ? 'text-amber-300 bg-amber-500/20 border-amber-500/40' : 'text-sky-300 bg-sky-500/15 border-sky-500/30'} px-3 py-1 rounded-xl border">
-            <span class="material-symbols-outlined text-sm">${hero.isScreenTimePaused ? 'pause_circle' : 'schedule'}</span>
-            Screen Time: <strong>${hero.screenTimeMinutes || 0}m</strong>
-            ${hero.isScreenTimePaused ? '<span class="text-[9px] bg-amber-400 text-slate-900 uppercase px-1.5 py-0.2 rounded font-black">Locked</span>' : ''}
-          </span>
-        </div>
-
-        <div class="flex items-center gap-2">
-          ${pendingCount > 0 ? `<span class="text-tertiary text-[11px] font-black bg-tertiary/15 px-2.5 py-1 rounded-full border border-tertiary/30">⭐ ${pendingCount} Point Request(s) Pending</span>` : ''}
-        </div>
-      </div>
 
       <!-- Rex AGY Proactive Check-In Nudge Container -->
       <div id="rex-proactive-container" class="hidden"></div>
@@ -348,55 +538,6 @@ export function renderDashboardView() {
       `
           : ''
       }
-
-      ${isEasyMode || Number(hero.age) <= 5 ? `
-      <!-- Letter Sounds (Pre-K phonics pack) -->
-      <button id="dashboard-goto-letters-btn" class="w-full rounded-2xl p-4 flex items-center gap-3 bg-linear-to-r from-[#2a1d4a] to-[#3b1d3a] border-2 border-[#a78bfa]/60 text-left active:scale-[0.99] transition-transform card-shadow">
-        <span class="kid-read w-12 h-12 rounded-2xl bg-[#a78bfa] text-slate-950 flex items-center justify-center text-2xl font-black shrink-0">Aa</span>
-        <span class="flex-1">
-          <span class="block font-headline text-sm font-black text-white">Letter Sounds with Rex</span>
-          <span class="block text-[11px] text-slate-300">Tap a letter to hear its sound, then take Rex's quiz!</span>
-        </span>
-        <span class="text-2xl" aria-hidden="true">🔤</span>
-      </button>` : ''}
-
-      <!-- Math Lab (free PhET number games, Number Dash) -->
-      <button id="dashboard-goto-math-lab-btn" class="w-full rounded-2xl p-4 flex items-center gap-3 bg-linear-to-r from-[#0b2a24] to-[#0f2d40] border-2 border-[#34d399]/60 text-left active:scale-[0.99] transition-transform card-shadow">
-        <span class="w-12 h-12 rounded-2xl bg-[#34d399] text-slate-950 flex items-center justify-center text-2xl font-black shrink-0">🧪</span>
-        <span class="flex-1">
-          <span class="block font-headline text-sm font-black text-white">Math Lab</span>
-          <span class="block text-[11px] text-slate-300">Play with ten frames and numbers, then race in Number Dash!</span>
-        </span>
-        <span class="text-2xl" aria-hidden="true">🔢</span>
-      </button>
-
-      <!-- Evening Wind-Down Sanctuary Banner -->
-      <div id="dashboard-evening-sanctuary-banner" class="bg-linear-to-r from-[#091e2b] via-[#0f2d40] to-[#091e2b] border-2 border-[#00d2d3]/50 rounded-2xl p-4 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 animate-fade-in card-shadow">
-        <div class="flex items-center gap-3">
-          <div class="w-12 h-12 rounded-2xl bg-surface-container-lowest text-[#00d2d3] border-2 border-[#00d2d3] flex items-center justify-center text-2xl shrink-0 shadow-inner">
-            🌙
-          </div>
-          <div>
-            <div class="flex items-center gap-2">
-              <span class="px-2 py-0.5 rounded-full text-[9px] font-black uppercase tracking-wider bg-[#00d2d3]/20 text-[#00d2d3] border border-[#00d2d3]/40">
-                Evening Wind-Down
-              </span>
-              <span class="text-xs text-amber-300 font-bold">✨ Bedtime Sanctuary</span>
-            </div>
-            <h3 class="font-headline text-sm font-black text-white mt-0.5">
-              Ready for bedtime, ${escapeHtml(hero.name)}?
-            </h3>
-            <p class="text-[11px] text-slate-300">
-              Brush teeth, put on cozy pajamas, and embark on tonight's 4-chapter AI storybook!
-            </p>
-          </div>
-        </div>
-
-        <button id="dashboard-goto-bedtime-btn" class="w-full sm:w-auto px-4 py-2.5 rounded-xl bg-linear-to-r from-[#00d2d3] to-primary-container text-surface-container-lowest font-headline font-black text-xs flex items-center justify-center gap-1.5 shadow-sm active:scale-95 transition-all shrink-0 cursor-pointer">
-          <span class="material-symbols-outlined text-sm">auto_stories</span>
-          <span>Open Bedtime Sanctuary 🌙</span>
-        </button>
-      </div>
 
       <!-- ZONE 1: Habit Islands (Preset Positive Behaviors) -->
       <section class="flex flex-col gap-3.5">
@@ -653,7 +794,7 @@ export function renderDashboardView() {
           <div class="flex items-center gap-2">
             <span class="material-symbols-outlined text-tertiary text-2xl" style="font-variation-settings: 'FILL' 1;">auto_awesome</span>
             <h2 class="font-headline text-xl font-black text-inverse-surface">AI Spark Quests</h2>
-            <span class="bg-tertiary/20 text-tertiary text-[9px] font-black uppercase px-2 py-0.5 rounded-full border border-tertiary/40">Subagent Powered</span>
+            <span class="${hasOfflineAiQuests ? 'bg-cyan-500/20 text-cyan-300 border-cyan-400/40' : 'bg-tertiary/20 text-tertiary border-tertiary/40'} text-[9px] font-black uppercase px-2 py-0.5 rounded-full border">${hasOfflineAiQuests ? 'Local Mode' : 'Subagent Powered'}</span>
           </div>
           <button id="dash-generate-ai-quests-btn" class="bg-linear-to-r from-tertiary to-amber-500 text-slate-900 font-headline text-xs font-black px-3.5 py-2 min-h-[44px] rounded-xl chunky-btn-sm border border-tertiary shadow-xs hover:brightness-110 active:scale-95 flex items-center gap-1.5 transition-transform shrink-0" title="Use Gemini 2.5 Flash to generate custom daily micro-quests tailored to your hero">
             <span id="ai-quest-btn-icon" class="material-symbols-outlined text-sm">sparkles</span>
@@ -717,8 +858,9 @@ export function renderDashboardView() {
                     </div>
                     <div class="flex flex-col min-w-0 flex-1">
                       <div class="flex items-center gap-1.5 flex-wrap">
-                        <span class="text-[9px] font-black uppercase text-tertiary bg-tertiary/10 px-2 py-0.5 rounded-md border border-tertiary/20">${q.timeWindow || 'Daily'}</span>
-                        <span class="text-[9px] font-bold text-on-surface-variant italic truncate max-w-[140px]">${q.petCheer || 'Let\'s do it!'}</span>
+                        <span class="text-[9px] font-black uppercase text-tertiary bg-tertiary/10 px-2 py-0.5 rounded-md border border-tertiary/20">${escapeHtml(q.timeWindow || 'Daily')}</span>
+                        ${q.source === 'offline' ? `<span class="text-[9px] font-black uppercase text-cyan-300 bg-cyan-500/15 px-2 py-0.5 rounded-md border border-cyan-400/35">Local Mode</span>` : ''}
+                        <span class="text-[9px] font-bold text-on-surface-variant italic truncate max-w-[140px]">${escapeHtml(q.petCheer || "Let's do it!")}</span>
                       </div>
                       <h3 class="font-headline text-sm sm:text-base font-bold text-inverse-surface leading-snug truncate mt-0.5">${escapeHtml(q.title)}</h3>
                       <p class="text-xs text-on-surface-variant line-clamp-1 mt-0.5">${escapeHtml(q.description)}</p>
@@ -880,6 +1022,64 @@ export function attachDashboardListeners() {
       }
     }
   }).catch(() => {});
+
+  // Adventure Arc Phase Stepper & Primary CTA
+  document.querySelectorAll('.dash-phase-step-btn').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const clickedPhase = btn.getAttribute('data-phase-step');
+      Sound.tap();
+      dashboardPhasePreview = dashboardPhasePreview === clickedPhase ? null : clickedPhase;
+      store.notify();
+    });
+  });
+
+  const arcCtaBtn = document.getElementById('dash-adventure-arc-cta-btn');
+  if (arcCtaBtn) {
+    arcCtaBtn.addEventListener('click', () => {
+      const actionType = arcCtaBtn.getAttribute('data-arc-action-type');
+      const actionTarget = arcCtaBtn.getAttribute('data-arc-action-target');
+      Sound.click();
+      if (actionType === 'navigate' && actionTarget) {
+        if (actionTarget === 'ar_battle') {
+          launchToothbrushBattle();
+        } else {
+          store.navigate(actionTarget);
+        }
+      } else if (actionType === 'complete_waypoint' && actionTarget) {
+        const res = store.completeWaypointChore(actionTarget);
+        if (res?.success) {
+          Sound.fanfare();
+          speakRex(`Awesome job finishing ${res.waypoint?.title || 'your adventure stop'}!`);
+        } else {
+          store.navigate('world_map');
+        }
+      } else if (actionType === 'complete_ai_quest' && actionTarget) {
+        store.completeAiQuest(actionTarget);
+        speakRex('Hooray! Spark quest complete!');
+      } else {
+        store.navigate('world_map');
+      }
+    });
+  }
+
+  // Collapsible Explore More Toggle
+  const exploreMoreToggle = document.getElementById('dash-explore-more-toggle');
+  if (exploreMoreToggle) {
+    exploreMoreToggle.addEventListener('click', () => {
+      Sound.tap();
+      dashboardExploreMoreOpen = !dashboardExploreMoreOpen;
+      const panel = document.getElementById('dash-explore-more-panel');
+      const chevron = document.getElementById('dash-explore-more-chevron');
+      exploreMoreToggle.setAttribute('aria-expanded', dashboardExploreMoreOpen ? 'true' : 'false');
+      if (panel) {
+        panel.classList.toggle('hidden', !dashboardExploreMoreOpen);
+        panel.classList.toggle('flex', dashboardExploreMoreOpen);
+      }
+      if (chevron) {
+        chevron.classList.toggle('rotate-90', dashboardExploreMoreOpen);
+      }
+    });
+  }
 
   document.getElementById('dashboard-goto-letters-btn')?.addEventListener('click', () => {
     Sound.bloop();
@@ -1059,24 +1259,25 @@ export function attachDashboardListeners() {
       if (btnText) btnText.textContent = 'Sparking...';
       generateQuestsBtn.disabled = true;
 
-      // Extract recently completed habit titles to inform personalized quest generation
-      const logs = store.getState().taskCompletionLogs || [];
-      const completedHabits = logs.slice(0, 10).map((l) => l.taskTitle).filter(Boolean);
+      // Build repaired hero-filtered payload with real age, pet archetype, focus areas, learning gaps, and time phase
+      const payload = buildAiMicroQuestPayload(store, {
+        heroId: hero?.id,
+        phaseOverride: dashboardPhasePreview
+      });
 
       try {
-        const res = await requestAutonomousMicroQuests({
-          heroId: hero?.id || 'hero_1',
-          heroName: hero?.name || 'Little Hero',
-          childAge: isEasy ? 3 : 6,
-          ageTier: isEasy ? 'toddler' : 'kid',
-          petId: activePet?.id || 'rex',
-          completedHabits
-        });
+        const res = await requestAutonomousMicroQuests(payload);
 
         if (res?.quests && res.quests.length > 0) {
-          store.setAiQuests(res.quests, hero?.id);
+          const source = res.source || 'cloud';
+          const taggedQuests = res.quests.map((q) => ({ ...q, source: q.source || source }));
+          store.setAiQuests(taggedQuests, hero?.id);
           Sound.fanfare();
-          speakRex(`*Happy giggle!* Hooray! I created ${res.quests.length} new spark quests for you!`);
+          speakRex(
+            source === 'offline'
+              ? `*Happy giggle!* I crafted ${taggedQuests.length} local spark quests for you, ${payload.heroName}!`
+              : `*Happy giggle!* Hooray! I created ${taggedQuests.length} new spark quests for you, ${payload.heroName}!`
+          );
         }
       } catch (err) {
         console.warn("Failed to generate AI quests:", err);

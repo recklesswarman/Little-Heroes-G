@@ -1,5 +1,6 @@
 import { getFunctions, httpsCallable } from "firebase/functions";
 import { app, functions as existingFunctions } from "../config/firebase.js";
+import { generateOfflineMicroQuests } from "./journeyCoordinator.js";
 
 const functions = existingFunctions || (app ? getFunctions(app, "us-central1") : getFunctions());
 
@@ -47,11 +48,26 @@ export async function submitDailyQuest(heroId, questTitle, childNotes = "", phot
  * @param {Array<string>} [params.completedHabits]
  * @returns {Promise<{success: boolean, quests: Array<Object>}>}
  */
-export async function requestAutonomousMicroQuests(params = {}) {
+export async function requestAutonomousMicroQuests(params = {}, options = {}) {
   try {
-    const generateFn = httpsCallable(functions, "generateDailyMicroQuests");
+    const generateFn = typeof options.callableFn === "function"
+      ? options.callableFn
+      : httpsCallable(functions, "generateDailyMicroQuests");
     const result = await generateFn(params);
-    return result.data;
+    const data = result?.data || {};
+    const source = data.source || "cloud";
+    const quests = Array.isArray(data.quests)
+      ? data.quests.map((q) => ({ ...q, source: q.source || source }))
+      : [];
+    if (quests.length > 0) {
+      return {
+        ...data,
+        success: true,
+        source,
+        quests
+      };
+    }
+    return generateOfflineMicroQuests(params);
   } catch (err) {
     console.error("Autonomous micro-quest generation error [generateDailyMicroQuests]:", {
       code: err?.code,
@@ -59,50 +75,6 @@ export async function requestAutonomousMicroQuests(params = {}) {
       details: err?.details,
       region: "us-central1"
     });
-    const isToddler = params.ageTier === "toddler" || (params.childAge && params.childAge <= 4);
-    return {
-      success: true,
-      quests: [
-        {
-          id: `ai_quest_water_${Date.now()}`,
-          title: isToddler ? "Dino Water Splash!" : "Hydration Hero Checkpoint",
-          description: "Drink a full fresh cup of cool water to supercharge your hero energy!",
-          category: "active",
-          timeWindow: "Anytime",
-          targetAction: "Drink water",
-          coinReward: 25,
-          pointReward: 10,
-          xpReward: 35,
-          petCheer: "*Splish splash!* High five for drinking water!",
-          icon: "local_drink"
-        },
-        {
-          id: `ai_quest_toys_${Date.now()}`,
-          title: isToddler ? "5-Toy Tidy Race!" : "Toy Chest Speed Clear",
-          description: "Put away 5 toys or blocks neatly into the hero toy bin!",
-          category: "afternoon",
-          timeWindow: "Afternoon",
-          targetAction: "Clean toys",
-          coinReward: 30,
-          pointReward: 15,
-          xpReward: 40,
-          petCheer: "*Happy stomp!* The playroom looks amazing!",
-          icon: "toys"
-        },
-        {
-          id: `ai_quest_story_${Date.now()}`,
-          title: isToddler ? "Picture Book Explorer" : "Storybook Scholar",
-          description: "Flip through a favorite hero book and discover 3 colorful pictures!",
-          category: "learning",
-          timeWindow: "Evening",
-          targetAction: "Read book",
-          coinReward: 35,
-          pointReward: 20,
-          xpReward: 45,
-          petCheer: "*Flap flap!* Reading makes your brain so strong!",
-          icon: "menu_book"
-        }
-      ]
-    };
+    return generateOfflineMicroQuests(params);
   }
 }

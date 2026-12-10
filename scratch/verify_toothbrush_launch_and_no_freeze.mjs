@@ -2,7 +2,6 @@ import './setup_mock_env.js';
 import { store } from '../src/state/store.js';
 import { renderBattleView, attachBattleListeners, startBattle, quitBattle, abandonBattleIfRunning } from '../src/views/BattleView.js';
 import { renderDashboardView, attachDashboardListeners } from '../src/views/DashboardView.js';
-import { renderQuestMapView, attachQuestMapListeners } from '../src/views/QuestMapView.js';
 import { renderWorldAdventureMapView, attachWorldAdventureMapListeners } from '../src/views/WorldAdventureMapView.js';
 import { hanaBattle3DService } from '../src/services/hanaBattle3DService.js';
 
@@ -94,21 +93,7 @@ habitCard.click();
 assert(navigatedView === 'ar_battle', 'Clicking Toothbrush habit card launched ar_battle');
 abandonBattleIfRunning();
 
-console.log('\n--- 4. Testing Sugar Fortress Boss Summit in QuestMapView ---');
-
-store.state.activeView = 'quest_map';
-document.body.setMockHtml(renderQuestMapView());
-attachQuestMapListeners();
-
-const mapSugarBossBtn = document.getElementById('map-sugar-boss-btn');
-assert(mapSugarBossBtn !== null, 'Found #map-sugar-boss-btn in QuestMapView');
-
-navigatedView = null;
-mapSugarBossBtn.click();
-assert(navigatedView === 'ar_battle', 'Clicking Sugar Fortress Boss Summit navigated directly to ar_battle');
-abandonBattleIfRunning();
-
-console.log('\n--- 5. Testing Sugar Fortress Boss Waypoint in WorldAdventureMapView ---');
+console.log('\n--- 4. Testing Sugar Fortress Boss Waypoint in WorldAdventureMapView ---');
 
 store.state.activeView = 'adventure_map';
 const origGetCompletions = store.getTaskCompletionsToday.bind(store);

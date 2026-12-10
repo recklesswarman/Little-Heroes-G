@@ -31,6 +31,7 @@ import { lookForAvatarId } from '../../shared/storyEngine/avatarLook.js';
 import { sheetLook, sheetPromptFields, getCharacterReference, waitForCharacterSheet } from './characterSheetService.js';
 import { scenePromptFromPlan } from '../../shared/storyEngine/scenes.js';
 import { getServerApiBase } from './serverApi.js';
+import { getDailyStoryHighlights } from './journeyCoordinator.js';
 
 /**
  * Resolves which pet's voice should narrate bedtime stories: a parent-chosen
@@ -66,14 +67,22 @@ export function buildChildStoryContext(heroId = null, options = {}) {
   const title = hero.title || (level >= 10 ? 'Grand Master Hero' : level >= 5 ? 'Brave Starlight Guardian' : 'Little Explorer');
   const streak = Number(hero.streak) || 1;
 
-  // 2. Daytime Accomplishments (Today's completed chores & habits)
+  // 2. Daytime Accomplishments (Today's completed chores, habits, AI Spark Quests & map stops)
   const todayStr = new Date().toISOString().split('T')[0];
   const validLogsToday = (state.taskCompletionLogs || []).filter(log =>
     (!effectiveHeroId || log.heroId === effectiveHeroId) &&
     (log.completedAt || '').startsWith(todayStr) &&
     log.status !== 'rejected'
   );
-  const taskTitles = Array.from(new Set(validLogsToday.map(l => l.taskTitle || l.taskId))).filter(Boolean).slice(0, 4);
+  const journeyHighlights = getDailyStoryHighlights(store, effectiveHeroId);
+  const logTitles = validLogsToday.map(l => l.taskTitle || l.taskId).filter(Boolean);
+  const taskTitles = Array.from(new Set([
+    ...journeyHighlights.aiSparkQuests,
+    ...logTitles,
+    ...journeyHighlights.completedHabits,
+    ...journeyHighlights.learningActivities,
+    ...journeyHighlights.completedMapStops
+  ])).filter(Boolean).slice(0, 6);
   const summarySentence = taskTitles.length > 0
     ? taskTitles.join(', ')
     : 'brushed teeth sparkling clean and tidied up toys';
@@ -113,6 +122,8 @@ export function buildChildStoryContext(heroId = null, options = {}) {
     daytimeAccomplishments: {
       taskIds: validLogsToday.map(l => l.taskId).filter(Boolean),
       taskTitles,
+      aiSparkQuests: journeyHighlights.aiSparkQuests,
+      completedMapStops: journeyHighlights.completedMapStops,
       summarySentence,
       celebrationHook
     },
