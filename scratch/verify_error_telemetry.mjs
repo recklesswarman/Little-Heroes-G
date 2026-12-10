@@ -263,8 +263,12 @@ await test('server handler forwards deduplicated and rate-limited ntfy ops alert
 // ---------------------------------------------------------------------------
 await test('index.html captures non-chunk boot errors, sends immediate beacon, and shows diagnostic card instead of cache-purge copy', () => {
   const html = fs.readFileSync(path.resolve('index.html'), 'utf8');
-  const scriptMatch = html.match(/<script>([\s\S]*?)<\/script>/);
-  assert.ok(scriptMatch, 'inline bootstrap script must exist in index.html');
+  const openTag = '<script>';
+  const closeTag = '</script>';
+  const scriptStart = html.indexOf(openTag);
+  const scriptEnd = scriptStart !== -1 ? html.indexOf(closeTag, scriptStart + openTag.length) : -1;
+  assert.ok(scriptStart !== -1 && scriptEnd !== -1, 'inline bootstrap script must exist in index.html');
+  const inlineScript = html.slice(scriptStart + openTag.length, scriptEnd);
 
   const beacons = [];
   const listeners = {};
@@ -301,7 +305,7 @@ await test('index.html captures non-chunk boot errors, sends immediate beacon, a
     addEventListener(type, fn) { listeners[type] = fn; }
   };
 
-  vm.runInNewContext(scriptMatch[1], sandbox);
+  vm.runInNewContext(inlineScript, sandbox);
 
   // Simulate a non-chunk runtime error during boot
   listeners.error({

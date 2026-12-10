@@ -111,8 +111,11 @@ function shouldForwardToNtfy(record, now) {
 }
 
 function parseRawBody(body) {
+  if (body == null || Array.isArray(body)) {
+    return { errorStatus: 400 };
+  }
   if (Buffer.isBuffer(body)) {
-    if (body.length > MAX_TELEMETRY_BYTES) return { errorStatus: 413 };
+    if (body.byteLength > MAX_TELEMETRY_BYTES) return { errorStatus: 413 };
     const text = body.toString('utf8').trim();
     if (!text) return { errorStatus: 400 };
     try {
@@ -130,7 +133,7 @@ function parseRawBody(body) {
       return { errorStatus: 400 };
     }
   }
-  if (body && typeof body === 'object' && !Array.isArray(body)) {
+  if (typeof body === 'object') {
     const serialized = JSON.stringify(body);
     if (Buffer.byteLength(serialized, 'utf8') > MAX_TELEMETRY_BYTES) return { errorStatus: 413 };
     return { data: body };

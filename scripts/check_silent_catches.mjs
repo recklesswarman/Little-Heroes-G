@@ -12,7 +12,75 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const defaultServicesDir = path.resolve(__dirname, '../src/services');
 
-const SILENT_CATCH_RE = /(?:\bcatch\s*(?:\([^)]*\))?\s*\{\s*(?:\/\*[\s\S]*?\*\/\s*|\/\/[^\n]*\s*)*\}|\.catch\s*\(\s*(?:\([^)]*\)|[A-Za-z_$][\w$]*)\s*=>\s*\{\s*(?:\/\*[\s\S]*?\*\/\s*|\/\/[^\n]*\s*)*\}\s*\)|\.catch\s*\(\s*function\s*(?:[A-Za-z_$][\w$]*)?\s*\([^)]*\)\s*\{\s*(?:\/\*[\s\S]*?\*\/\s*|\/\/[^\n]*\s*)*\}\s*\))/g;
+const SILENT_CATCH_RE = /(?:\bcatch(?:\s*\([^)]*\))?\s*\{\s*\}|\.catch\s*\(\s*(?:\([^)]*\)|[A-Za-z_$][\w$]*)\s*=>\s*\{\s*\}\s*\)|\.catch\s*\(\s*function(?:\s+[A-Za-z_$][\w$]*)?\s*\([^)]*\)\s*\{\s*\}\s*\))/g;
+
+/**
+ * Strips single-line (//) and block (/* ... *\/) comments in O(N) linear time
+ * while preserving exact string length and newline positions so line numbers
+ * and source slices remain accurate without backtracking regexes.
+ */
+function stripCommentsPreservingLines(source) {
+  const out = [];
+  let i = 0;
+  const len = source.length;
+  let quote = null;
+
+  while (i < len) {
+    const ch = source[i];
+    const next = i + 1 < len ? source[i + 1] : '';
+
+    if (quote) {
+      out.push(ch);
+      if (ch === '\\' && i + 1 < len) {
+        out.push(next);
+        i += 2;
+        continue;
+      }
+      if (ch === quote) {
+        quote = null;
+      }
+      i += 1;
+      continue;
+    }
+
+    if (ch === '\'' || ch === '"' || ch === '`') {
+      quote = ch;
+      out.push(ch);
+      i += 1;
+      continue;
+    }
+
+    if (ch === '/' && next === '/') {
+      out.push(' ', ' ');
+      i += 2;
+      while (i < len && source[i] !== '\n') {
+        out.push(' ');
+        i += 1;
+      }
+      continue;
+    }
+
+    if (ch === '/' && next === '*') {
+      out.push(' ', ' ');
+      i += 2;
+      while (i < len) {
+        if (source[i] === '*' && i + 1 < len && source[i + 1] === '/') {
+          out.push(' ', ' ');
+          i += 2;
+          break;
+        }
+        out.push(source[i] === '\n' ? '\n' : ' ');
+        i += 1;
+      }
+      continue;
+    }
+
+    out.push(ch);
+    i += 1;
+  }
+
+  return out.join('');
+}
 
 function walkJsFiles(dir) {
   const results = [];
@@ -33,11 +101,12 @@ export function scanSilentCatches(targetDir = defaultServicesDir) {
   const files = walkJsFiles(targetDir);
   for (const filePath of files) {
     const source = fs.readFileSync(filePath, 'utf8');
+    const stripped = stripCommentsPreservingLines(source);
     SILENT_CATCH_RE.lastIndex = 0;
     let match;
-    while ((match = SILENT_CATCH_RE.exec(source)) !== null) {
+    while ((match = SILENT_CATCH_RE.exec(stripped)) !== null) {
       const line = source.slice(0, match.index).split('\n').length;
-      const snippet = match[0].replace(/\s+/g, ' ').trim().slice(0, 100);
+      const snippet = source.slice(match.index, match.index + match[0].length).replace(/\s+/g, ' ').trim().slice(0, 100);
       violations.push({
         file: path.relative(process.cwd(), filePath),
         line,
