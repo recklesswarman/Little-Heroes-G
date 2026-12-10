@@ -271,8 +271,9 @@ await test('calendar-prep.mjs records partial warnings and exits 1 on household,
   const sent = [];
   const fetchImpl = async (url, init = {}) => {
     const s = String(url);
-    if (s.includes('firestore')) return { ok: true, json: async () => ({ fields: { heroes: encodeValue([{ id: 'kay', name: 'Nova' }]) } }) };
-    if (s.includes('calendar.google.com')) return { ok: true, text: async () => ICS };
+    const { hostname } = new URL(s);
+    if (hostname === 'firestore.googleapis.com') return { ok: true, json: async () => ({ fields: { heroes: encodeValue([{ id: 'kay', name: 'Nova' }]) } }) };
+    if (hostname === 'calendar.google.com') return { ok: true, text: async () => ICS };
     sent.push({ url: s, body: init.body });
     return { ok: true, status: 200 };
   };
