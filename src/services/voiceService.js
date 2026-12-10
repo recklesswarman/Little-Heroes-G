@@ -416,7 +416,7 @@ function ensureSharedAudioContextReady() {
     ? window
     : (typeof globalThis !== 'undefined' && globalThis.window ? globalThis.window : null);
   if (!win) return null;
-  const AudioCtx = win.AudioContext || win.webkitAudioContext;
+  const AudioCtx = win.AudioContext;
   if (!AudioCtx) return null;
   try {
     // Share Sound's primary AudioContext so Web Audio resamples 24kHz PCM buffers automatically
