@@ -421,6 +421,21 @@ function renderJoinHouseholdScreen() {
         </p>
       </div>
 
+      <div class="flex flex-col gap-1.5 text-left">
+        <label for="input-join-invite-token" class="font-headline text-xs font-black text-slate-200">
+          Parent Invite Token:
+        </label>
+        <input 
+          id="input-join-invite-token" 
+          type="text" 
+          placeholder="Paste 15-min invite token from Parent Portal" 
+          class="bg-surface-container-high border-2 border-surface-container-highest focus:border-secondary rounded-2xl px-4 py-3 text-center text-sm font-mono font-bold text-white w-full focus:outline-hidden transition-all shadow-inner min-h-[48px]"
+        />
+        <p class="text-[11px] text-slate-400 font-medium text-center mt-0.5">
+          Required for new devices. Generate in Household Cloud Sync on a parent device.
+        </p>
+      </div>
+
       <!-- Submit Action Button -->
       <button 
         type="submit" 
@@ -557,12 +572,14 @@ export function attachLandingAuthModalListeners() {
     joinHouseholdForm.addEventListener('submit', async (e) => {
       e.preventDefault();
       const codeInput = document.getElementById('input-join-code');
+      const inviteInput = document.getElementById('input-join-invite-token');
       const syncCode = codeInput?.value?.trim()?.toUpperCase();
+      const inviteToken = inviteInput?.value?.trim() || '';
 
       if (!syncCode) return;
 
       Sound.click();
-      const result = await store.joinExistingHousehold(syncCode);
+      const result = await store.joinExistingHousehold(syncCode, inviteToken);
       if (result?.success) {
         Sound.fanfare();
         speakRex(`Hooray! Connected to ${result.householdName || 'your household'}! All devices are in sync!`);

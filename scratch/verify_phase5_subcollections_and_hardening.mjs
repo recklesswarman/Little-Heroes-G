@@ -40,6 +40,7 @@ const [HOST, PORT_STR] = EMULATOR_HOST.split(':');
 const PORT = Number(PORT_STR) || 8080;
 
 const CODE = 'PHASE5TEST';
+const PARENT_AUTH = { uid: 'parent_p5', email: 'parent@example.com', emailVerified: true, signInProvider: 'google.com' };
 const MEMBER_AUTH = { uid: 'member_p5', email: null, emailVerified: false };
 const OUTSIDER_UID = 'outsider_p5';
 
@@ -76,6 +77,7 @@ async function run() {
       syncCode: CODE,
       householdName: 'Hardened Family',
       ledgerMode: 'authoritative',
+      parentUids: [PARENT_AUTH.uid],
       heroes: [{ id: 'hero_a', coins: 999 }],
       heroesMap: { hero_a: { coins: 999 } },
       pendingApprovals: [],
@@ -96,11 +98,16 @@ async function run() {
       heroes: { hero_a: { coins: 350, points: 75, level: 3 } }
     });
 
-    // Register member
+    // Register member with parent-issued invite token
+    const { inviteToken: memberInvite } = await dispatchLedgerAction(adminDb, PARENT_AUTH, {
+      action: 'createInviteToken',
+      code: CODE,
+      args: {}
+    });
     await dispatchLedgerAction(adminDb, MEMBER_AUTH, {
       action: 'joinHousehold',
       code: CODE,
-      args: { deviceId: 'dev_p5', deviceLabel: 'Phase 5 Tablet' }
+      args: { deviceId: 'dev_p5', deviceLabel: 'Phase 5 Tablet', inviteToken: memberInvite }
     });
 
     // 2. Run stripLegacyAndSplitDomains with lockReads: true

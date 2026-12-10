@@ -565,13 +565,36 @@ class FirestoreSyncService {
   }
 
   /**
-   * Safely join an existing household and immediately subscribe to its live real-time stream
+   * Safely join an existing household and immediately subscribe to its live real-time stream.
+   * Accepts an optional second argument `inviteToken` for pairing a new device.
    */
   async joinHousehold(code) {
     const cleanCode = (code || '').trim().toUpperCase();
     if (!cleanCode) return { success: false, error: 'Please enter a valid household code' };
+    const inviteToken = arguments.length > 1 ? String(arguments[1] || '').trim() : '';
 
     await ensureAuthReady();
+
+    if (isFirebaseAvailable && db) {
+      try {
+        await ledgerClient.joinHouseholdWithInvite(
+          cleanCode,
+          inviteToken,
+          this.deviceId,
+          this.getDeviceName()
+        );
+      } catch (err) {
+        const errCode = String(err?.code || '').toLowerCase();
+        if (errCode === 'permission-denied' || errCode === 'functions/permission-denied') {
+          return {
+            success: false,
+            error: err?.message || 'A valid parent invite token is required to join this household.'
+          };
+        }
+        // Non-fatal for not-found (fresh household) or unavailable (offline/local mode)
+        console.warn('[firestoreSync] joinHousehold ledger notice:', err?.code || err?.message || err);
+      }
+    }
 
     const state = store.getState();
     state.household.syncCode = cleanCode;

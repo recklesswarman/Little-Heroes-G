@@ -8622,14 +8622,15 @@ class Store {
   }
 
   /**
-   * Connect and link this device into an existing household via sync code.
+   * Connect and link this device into an existing household via sync code and optional parent invite token.
    */
-  async joinExistingHousehold(syncCode) {
+  async joinExistingHousehold(syncCode, inviteToken = '') {
     const cleanCode = (syncCode || '').trim().toUpperCase();
     if (!cleanCode || cleanCode.length < 4) {
       return { success: false, error: 'Please enter a valid household sync code (e.g. HERO-XXXX).' };
     }
 
+    const previousSyncCode = this.state.household.syncCode;
     this.lastRejoinedTimestamp = Date.now();
     this.state.household.syncCode = cleanCode;
     this.state.isDeviceRevoked = false;
@@ -8645,8 +8646,9 @@ class Store {
     }
 
     if (this.syncService) {
-      const joinRes = await this.syncService.joinHousehold(cleanCode);
+      const joinRes = await this.syncService.joinHousehold(cleanCode, inviteToken);
       if (joinRes && joinRes.success === false) {
+        this.state.household.syncCode = previousSyncCode;
         return joinRes;
       }
     }

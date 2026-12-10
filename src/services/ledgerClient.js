@@ -226,19 +226,64 @@ export async function flushOutbox(nowMs = Date.now()) {
 
 /**
  * S1: Join household membership on every app start (both legacy and authoritative modes).
+ * Already-enrolled devices and verified Google parents refresh membership without an invite token.
  */
-export async function joinHouseholdOnStart(code, deviceId = '', deviceLabel = 'Hero Device') {
+export async function joinHouseholdOnStart(code, deviceId = '', deviceLabel = 'Hero Device', inviteToken = '') {
   const normalized = String(code || '').trim().toUpperCase();
   if (!normalized) return null;
   setActiveHouseholdCode(normalized);
   _ensureAutoFlushListeners();
+  const cleanInvite = String(inviteToken || '').trim();
+  const args = cleanInvite
+    ? { deviceId, deviceLabel, inviteToken: cleanInvite }
+    : { deviceId, deviceLabel };
   try {
-    return await run('joinHousehold', { deviceId, deviceLabel }, { code: normalized, queueOnNetworkError: false });
+    return await run('joinHousehold', args, { code: normalized, queueOnNetworkError: false });
   } catch (err) {
     // Non-fatal in legacy mode or offline start; will retry next open
     console.warn('[ledgerClient] joinHouseholdOnStart notice:', err?.code || err?.message);
     return null;
   }
+}
+
+/**
+ * Interactive device pairing: calls joinHousehold (passing inviteToken when supplied)
+ * and surfaces server errors (such as permission-denied for missing/expired invite tokens).
+ */
+export async function joinHouseholdWithInvite(code, inviteToken = '', deviceId = '', deviceLabel = 'Hero Device') {
+  const normalized = String(code || '').trim().toUpperCase();
+  if (!normalized) {
+    const err = new Error('Invalid household code');
+    err.code = 'invalid-argument';
+    throw err;
+  }
+  setActiveHouseholdCode(normalized);
+  _ensureAutoFlushListeners();
+  const cleanInvite = String(inviteToken || '').trim();
+  const args = cleanInvite
+    ? { deviceId, deviceLabel, inviteToken: cleanInvite }
+    : { deviceId, deviceLabel };
+  return await run('joinHousehold', args, { code: normalized, queueOnNetworkError: false, silent: true });
+}
+
+/**
+ * Parent-session-gated action to mint a short-lived, single-use invite token for pairing a new device.
+ */
+export async function createInviteToken(code = '', opts = {}) {
+  const normalized = String(code || _activeHouseholdCode || '').trim().toUpperCase();
+  const args = {};
+  if (opts && Number.isFinite(Number(opts.ttlMs))) {
+    args.ttlMs = Number(opts.ttlMs);
+  }
+  return await run('createInviteToken', args, { code: normalized, queueOnNetworkError: false, silent: true });
+}
+
+/**
+ * Parent-session-gated action to immediately invalidate all active invite tokens for the household.
+ */
+export async function revokeInviteTokens(code = '') {
+  const normalized = String(code || _activeHouseholdCode || '').trim().toUpperCase();
+  return await run('revokeInviteTokens', {}, { code: normalized, queueOnNetworkError: false, silent: true });
 }
 
 /**
@@ -311,6 +356,9 @@ export const ledgerClient = {
   run,
   flushOutbox,
   joinHouseholdOnStart,
+  joinHouseholdWithInvite,
+  createInviteToken,
+  revokeInviteTokens,
   updateHeroProfileFields,
   _resetForTest
 };

@@ -108,7 +108,8 @@ async function run() {
 
     // Join both parent and kid devices prior to cutover (S1)
     await dispatchLedgerAction(adminDb, PARENT_AUTH, { action: 'joinHousehold', code: CODE, args: { deviceId: 'dev_mom', deviceLabel: 'Mom Phone' } });
-    await dispatchLedgerAction(adminDb, KID_AUTH, { action: 'joinHousehold', code: CODE, args: { deviceId: 'dev_ipad', deviceLabel: 'Kids iPad' } });
+    const { inviteToken: kidInvite } = await dispatchLedgerAction(adminDb, PARENT_AUTH, { action: 'createInviteToken', code: CODE, args: {} });
+    await dispatchLedgerAction(adminDb, KID_AUTH, { action: 'joinHousehold', code: CODE, args: { deviceId: 'dev_ipad', deviceLabel: 'Kids iPad', inviteToken: kidInvite } });
 
     // 2. Dry-run report
     const dryReport = await backfillHousehold(adminDb, CODE, { mode: 'dry-run' });
