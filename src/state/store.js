@@ -11843,17 +11843,36 @@ class Store {
       title: hero?.title || 'Brave Explorer'
     };
 
-    // 2. Today's completed chores/habits
-    const completions = this.getTaskCompletionsToday(targetHeroId);
+    // 2. Today's completed chores/habits and pet expeditions (household local day)
+    const todayStr = this.householdDayKey(options?.now ?? Date.now());
+    const completions = this.getTaskCompletionsToday(targetHeroId).filter(
+      c => c.category !== 'companion_exploration' && !String(c.taskId || '').startsWith('expedition_')
+    );
     const taskTitles = completions.map(c => c.taskTitle || c.taskId).filter(Boolean);
-    const uniqueTaskTitles = Array.from(new Set(taskTitles));
-    const summarySentence = uniqueTaskTitles.length > 0
-      ? `${child.name} accomplished ${uniqueTaskTitles.join(', ')} today`
-      : `${child.name} had a wonderful day of heroic adventures`;
+    const uniqueTaskTitles = Array.from(new Set(taskTitles)).slice(0, 4);
+
+    const expeditionsToday = (this.state.expeditionHistory || []).filter(entry =>
+      entry &&
+      (!entry.heroId || entry.heroId === targetHeroId) &&
+      this.householdDayKey(entry.claimedAt || entry.endTime || entry.startTime) === todayStr
+    );
+    const expeditions = Array.from(new Set(expeditionsToday.map(entry => {
+      const rawPet = String(entry.petName || '').trim();
+      const shortPet = rawPet ? rawPet.split(/\s+the\s+/i)[0].trim() : '';
+      const biome = String(entry.biomeName || entry.postcard?.title || '').trim();
+      if (!biome) return '';
+      const suffix = /expedition$/i.test(biome) ? '' : ' Expedition';
+      return shortPet ? `${shortPet}'s ${biome}${suffix}` : `${biome}${suffix}`;
+    }))).filter(Boolean).slice(0, 4);
+
+    const summaryItems = [...uniqueTaskTitles, ...expeditions];
+    const summarySentence = summaryItems.length > 0 ? summaryItems.join(', ') : '';
 
     const daytimeAccomplishments = {
+      localDayKey: todayStr,
       completions,
       taskTitles: uniqueTaskTitles,
+      expeditions,
       summarySentence
     };
 
