@@ -21,6 +21,7 @@ import { renderRewardModal, attachRewardModalListeners } from './components/Rewa
 import { renderParentLockModal, initParentLockModal, attachParentLockListeners } from './components/ParentLockModal.js';
 import { renderHouseholdLinkModal, initHouseholdModal, attachHouseholdLinkModalListeners } from './components/HouseholdLinkModal.js';
 import { renderPetSelectionModal, attachPetSelectionModalListeners } from './components/PetSelectionModal.js';
+import { renderOnboardingWizardModal, attachOnboardingWizardModalListeners } from './components/OnboardingWizardModal.js';
 import { renderPetLockerModal, attachPetLockerModalListeners } from './components/PetLockerModal.js';
 import { renderMysterySurpriseModal, attachMysterySurpriseModalListeners } from './components/MysterySurpriseModal.js';
 import { renderHygieneReminderModal, attachHygieneReminderModalListeners } from './components/HygieneReminderModal.js';
@@ -439,6 +440,7 @@ function _renderAppInternal() {
       ${renderParentLockModal()}
       ${renderHouseholdLinkModal()}
       ${renderPetSelectionModal()}
+      ${isDirectPreview ? '' : renderOnboardingWizardModal()}
       ${renderPetLockerModal()}
       ${renderMysterySurpriseModal()}
       ${renderHygieneReminderModal()}
@@ -455,6 +457,7 @@ function _renderAppInternal() {
   attachParentLockListeners();
   attachHouseholdLinkModalListeners();
   attachPetSelectionModalListeners();
+  if (!isDirectPreview) attachOnboardingWizardModalListeners();
   attachPetLockerModalListeners();
   attachMysterySurpriseModalListeners();
   attachHygieneReminderModalListeners();
