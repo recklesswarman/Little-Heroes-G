@@ -35,7 +35,13 @@ export function createApiCors({ env = process.env } = {}) {
     if (ok) {
       res.setHeader('Access-Control-Allow-Origin', origin);
       res.setHeader('Access-Control-Allow-Methods', mealsApi ? 'GET, POST, PUT, PATCH, DELETE, OPTIONS' : 'GET, POST, OPTIONS');
-      res.setHeader('Access-Control-Allow-Headers', mealsApi ? 'Content-Type, Authorization' : 'Content-Type');
+      res.setHeader(
+        'Access-Control-Allow-Headers',
+        mealsApi
+          ? 'Content-Type, Authorization, traceparent, tracestate, X-Request-Id'
+          : 'Content-Type, traceparent, tracestate, X-Request-Id'
+      );
+      res.setHeader('Access-Control-Expose-Headers', 'X-Request-Id, traceparent');
       res.setHeader('Access-Control-Max-Age', '600');
     }
     if (req.method === 'OPTIONS') {
