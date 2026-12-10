@@ -620,11 +620,11 @@ class TestRexCompanionAndMemoryToolsAsync(unittest.IsolatedAsyncioTestCase):
                 reply = memory_tools.remember_rex_fact("favorite_color", "blue", ctx)
                 elapsed_ms = (time.perf_counter() - start) * 1000.0
 
-            self.assertIn("favorite_color = blue", reply)
-            self.assertLess(elapsed_ms, 50.0, "remember_rex_fact blocked the event loop")
-            self.assertEqual(ctx.get_state("rex_memory"), {"favorite_color": "blue"})
-            completed = await asyncio.to_thread(done_event.wait, 2.0)
-            self.assertTrue(completed, "Background save_rex_fact did not run")
+                self.assertIn("favorite_color = blue", reply)
+                self.assertLess(elapsed_ms, 50.0, "remember_rex_fact blocked the event loop")
+                self.assertEqual(ctx.get_state("rex_memory"), {"favorite_color": "blue"})
+                completed = await asyncio.to_thread(done_event.wait, 2.0)
+                self.assertTrue(completed, "Background save_rex_fact did not run")
             self.assertEqual(len(recorded), 1)
             self.assertNotEqual(recorded[0][0], loop_thread_id)
             self.assertEqual(recorded[0][1:], ("hero_1", "hh_1", "favorite_color", "blue"))
@@ -643,11 +643,39 @@ class TestRexCompanionAndMemoryToolsAsync(unittest.IsolatedAsyncioTestCase):
         try:
             with mock.patch.object(memory_tools, "save_rex_fact", side_effect=failing_save):
                 reply = memory_tools.remember_rex_fact("pet", "Rex", ctx)
-            self.assertIn("pet = Rex", reply)
-            self.assertEqual(ctx.get_state("rex_memory"), {"pet": "Rex"})
-            self.assertTrue(await asyncio.to_thread(err_called.wait, 2.0))
+                self.assertIn("pet = Rex", reply)
+                self.assertEqual(ctx.get_state("rex_memory"), {"pet": "Rex"})
+                self.assertTrue(await asyncio.to_thread(err_called.wait, 2.0))
         finally:
             request_state.clear("conv-tool-err")
+
+    def test_ensure_agent_dirs_enforces_path_containment(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            base_real = os.path.realpath(tmpdir)
+            with mock.patch.object(rex_companion, "AGY_SAVE_DIR_BASE", tmpdir):
+                save_dir, app_data_dir = rex_companion._ensure_agent_dirs("hero_safe-1")
+                self.assertEqual(save_dir, os.path.join(base_real, "hero_safe-1", "sessions"))
+                self.assertEqual(app_data_dir, os.path.join(base_real, "hero_safe-1", "artifacts"))
+                self.assertTrue(os.path.isdir(save_dir))
+                self.assertTrue(os.path.isdir(app_data_dir))
+                self.assertEqual(
+                    rex_companion._resolve_agent_dirs("hero_safe-1"),
+                    (save_dir, app_data_dir),
+                )
+
+                for bad_id in ("../escape", "..", "/etc/passwd", "hero/sub"):
+                    with self.assertRaises(ValueError):
+                        rex_companion._ensure_agent_dirs(bad_id)
+                    with self.assertRaises(ValueError):
+                        rex_companion._resolve_agent_dirs(bad_id)
+
+                # Defense in depth: even if validate_hero_id is bypassed, path containment blocks traversal.
+                with mock.patch.object(rex_companion, "validate_hero_id", side_effect=lambda x: x):
+                    for traversal in ("../escape", "../" + os.path.basename(base_real) + "_evil", "/tmp/outside"):
+                        with self.assertRaises(ValueError):
+                            rex_companion._ensure_agent_dirs(traversal)
+                        with self.assertRaises(ValueError):
+                            rex_companion._resolve_agent_dirs(traversal)
 
 
 class TestRememberRexFactSyncFallback(unittest.TestCase):

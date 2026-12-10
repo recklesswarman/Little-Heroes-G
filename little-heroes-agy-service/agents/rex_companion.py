@@ -16,7 +16,6 @@ from __future__ import annotations
 
 import asyncio
 import os
-from pathlib import Path
 from typing import Any, Optional
 
 from google.antigravity import Agent, LocalAgentConfig, types
@@ -84,13 +83,31 @@ FALLBACK_REPLY = RexAgentResponse(
 
 # ── Config factory ────────────────────────────────────────────────────────────
 
+def _resolve_agent_dirs(hero_id: str) -> tuple[str, str]:
+    """Resolve and containment-check session and artifact directories for a hero."""
+    hero_id = validate_hero_id(hero_id)
+    base_dir = os.path.realpath(AGY_SAVE_DIR_BASE)
+    save_dir = os.path.normpath(os.path.join(base_dir, hero_id, "sessions"))
+    if not save_dir.startswith(base_dir + os.sep):
+        raise ValueError("Invalid hero ID")
+    app_data_dir = os.path.normpath(os.path.join(base_dir, hero_id, "artifacts"))
+    if not app_data_dir.startswith(base_dir + os.sep):
+        raise ValueError("Invalid hero ID")
+    return save_dir, app_data_dir
+
+
 def _ensure_agent_dirs(hero_id: str) -> tuple[str, str]:
     """Create session and artifact directories for a hero (blocking disk I/O)."""
     hero_id = validate_hero_id(hero_id)
-    save_dir = str(Path(AGY_SAVE_DIR_BASE) / hero_id / "sessions")
-    app_data_dir = str(Path(AGY_SAVE_DIR_BASE) / hero_id / "artifacts")
-    Path(save_dir).mkdir(parents=True, exist_ok=True)
-    Path(app_data_dir).mkdir(parents=True, exist_ok=True)
+    base_dir = os.path.realpath(AGY_SAVE_DIR_BASE)
+    save_dir = os.path.normpath(os.path.join(base_dir, hero_id, "sessions"))
+    if not save_dir.startswith(base_dir + os.sep):
+        raise ValueError("Invalid hero ID")
+    app_data_dir = os.path.normpath(os.path.join(base_dir, hero_id, "artifacts"))
+    if not app_data_dir.startswith(base_dir + os.sep):
+        raise ValueError("Invalid hero ID")
+    os.makedirs(save_dir, exist_ok=True)
+    os.makedirs(app_data_dir, exist_ok=True)
     return save_dir, app_data_dir
 
 
@@ -105,8 +122,7 @@ def _make_rex_config(
     if create_dirs:
         save_dir, app_data_dir = _ensure_agent_dirs(hero_id)
     else:
-        save_dir = str(Path(AGY_SAVE_DIR_BASE) / hero_id / "sessions")
-        app_data_dir = str(Path(AGY_SAVE_DIR_BASE) / hero_id / "artifacts")
+        save_dir, app_data_dir = _resolve_agent_dirs(hero_id)
 
     use_vertex = os.environ.get("USE_VERTEX", "false").lower() in ("true", "1") or not os.environ.get("GEMINI_API_KEY")
     model_name = os.environ.get(
