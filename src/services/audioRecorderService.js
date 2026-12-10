@@ -1,3 +1,4 @@
+import { ignoreExpectedError } from './telemetryService.js';
 // Toddler-Friendly Audio Recorder & Soundwave Visualizer Service
 // Captures kid microphone audio via MediaRecorder + Web Audio API AnalyserNode,
 // with dual zero-cost Web Speech API transcription and raw audio blob export.
@@ -114,9 +115,7 @@ class AudioRecorderService {
         };
         this.recognition.onerror = () => {};
         this.recognition.start();
-      } catch {
-        // Ignore speech recognition initiation conflicts
-      }
+      } catch (err) { ignoreExpectedError('audioRecorderService_fallback', err); }
     }
 
     // 3. MediaRecorder for clean audio blob capture
@@ -186,13 +185,13 @@ class AudioRecorderService {
       this.volumeAnimId = null;
     }
     if (this.audioContext && this.audioContext.state !== 'closed') {
-      try { await this.audioContext.close(); } catch {}
+      try { await this.audioContext.close(); } catch (err) { ignoreExpectedError('audioRecorderService_fallback', err); }
       this.audioContext = null;
     }
     this.analyser = null;
 
     if (this.recognition) {
-      try { this.recognition.stop(); } catch {}
+      try { this.recognition.stop(); } catch (err) { ignoreExpectedError('audioRecorderService_fallback', err); }
     }
 
     return new Promise((resolve) => {
@@ -234,14 +233,14 @@ class AudioRecorderService {
       this.volumeAnimId = null;
     }
     if (this.audioContext && this.audioContext.state !== 'closed') {
-      try { this.audioContext.close(); } catch {}
+      try { this.audioContext.close(); } catch (err) { ignoreExpectedError('audioRecorderService_fallback', err); }
       this.audioContext = null;
     }
     if (this.recognition) {
-      try { this.recognition.stop(); } catch {}
+      try { this.recognition.stop(); } catch (err) { ignoreExpectedError('audioRecorderService_fallback', err); }
     }
     if (this.mediaRecorder && this.mediaRecorder.state !== 'inactive') {
-      try { this.mediaRecorder.stop(); } catch {}
+      try { this.mediaRecorder.stop(); } catch (err) { ignoreExpectedError('audioRecorderService_fallback', err); }
     }
     this.dataChunks = [];
   }

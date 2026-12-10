@@ -16,6 +16,7 @@ import { store } from '../state/store.js';
 import { DINO_WORKOUTS } from '../data/petsData.js';
 import { Sound } from '../audio/sfx.js';
 import { isLocalVoiceAvailable, fetchLocalSpeechUrl } from './localVoiceService.js';
+import { reportError, ignoreExpectedError } from './telemetryService.js';
 
 // Default voice timeout contract
 export const VOICE_DEFAULT_TIMEOUT_MS = 14000;
@@ -116,8 +117,8 @@ function saveAudioClipToIdb(key, data) {
           };
         }
       };
-    } catch {}
-  }).catch(() => {});
+    } catch (err) { ignoreExpectedError('voice_idb_cache_write', err); }
+  }).catch((err) => reportError(err, { service: 'voiceService', op: 'openAudioCacheDb.write', severity: 'warning' }));
 }
 
 async function hydrateAudioCacheFromIdb() {
@@ -142,16 +143,16 @@ async function hydrateAudioCacheFromIdb() {
         }
       }
     };
-  } catch {}
+  } catch (err) { ignoreExpectedError('voice_idb_hydrate', err); }
 }
 
 if (typeof window !== 'undefined' && typeof indexedDB !== 'undefined') {
-  hydrateAudioCacheFromIdb().catch(() => {});
+  hydrateAudioCacheFromIdb().catch((err) => reportError(err, { service: 'voiceService', op: 'hydrateAudioCacheFromIdb', severity: 'warning' }));
   window.addEventListener('companion-phrases-updated', (e) => {
     const phrases = e?.detail?.phrases;
     const petId = e?.detail?.petId || store?.getActivePet?.()?.id || 'rex';
     if (Array.isArray(phrases) && phrases.length > 0) {
-      prewarmPhrasesAudio(phrases, petId).catch(() => {});
+      prewarmPhrasesAudio(phrases, petId).catch((err) => reportError(err, { service: 'voiceService', op: 'prewarmPhrasesAudio', severity: 'warning' }));
     }
   });
 }
@@ -282,7 +283,7 @@ function dispatchSpeechEvent(eventName, detail = {}) {
       if (CustomEventClass) {
         win.dispatchEvent(new CustomEventClass(eventName, { detail }));
       }
-    } catch {}
+    } catch (err) { ignoreExpectedError('voiceService_fallback', err); }
   }
 }
 
@@ -436,11 +437,11 @@ function ensureSharedAudioContextReady() {
         if (sharedAudioContext && sharedAudioContext.state === 'running') {
           audioContextUnlocked = true;
         }
-      }).catch(() => {});
+      }).catch((err) => ignoreExpectedError('voiceService_fallback', err));
     } else if (sharedAudioContext && sharedAudioContext.state === 'running') {
       audioContextUnlocked = true;
     }
-  } catch {}
+  } catch (err) { ignoreExpectedError('voiceService_fallback', err); }
   return sharedAudioContext;
 }
 
@@ -455,7 +456,7 @@ function notifyVoicesChanged() {
   if (voicesChangedWaiters.length > 0) {
     const waiters = voicesChangedWaiters.splice(0, voicesChangedWaiters.length);
     for (const resolve of waiters) {
-      try { resolve(); } catch {}
+      try { resolve(); } catch (err) { ignoreExpectedError('voiceService_fallback', err); }
     }
   }
 }
@@ -505,7 +506,7 @@ async function ensureVoicesReady(synth, maxWaitMs = 90) {
         const prev = synth.onvoiceschanged;
         const wrapped = (ev) => {
           if (typeof prev === 'function') {
-            try { prev(ev); } catch {}
+            try { prev(ev); } catch (err) { ignoreExpectedError('voiceService_fallback', err); }
           }
           notifyVoicesChanged();
         };
@@ -530,7 +531,7 @@ if (typeof window !== 'undefined') {
       window.removeEventListener('touchstart', handleFirstInteraction);
       window.removeEventListener('click', handleFirstInteraction);
       window.removeEventListener('keydown', handleFirstInteraction);
-    } catch {}
+    } catch (err) { ignoreExpectedError('voiceService_fallback', err); }
   };
 
   function handleFirstInteraction() {
@@ -542,7 +543,7 @@ if (typeof window !== 'undefined') {
       const { text, petId, onEnded, options } = pendingUnlockSpeech;
       pendingUnlockSpeech = null;
       if (!isRexSpeaking()) {
-        speakCompanion(text, petId, onEnded, options).catch(() => {});
+        speakCompanion(text, petId, onEnded, options).catch((err) => ignoreExpectedError('voiceService_fallback', err));
       }
     }
   }
@@ -558,7 +559,7 @@ if (typeof window !== 'undefined') {
       if (typeof window.speechSynthesis.getVoices === 'function') {
         window.speechSynthesis.getVoices();
       }
-    } catch {}
+    } catch (err) { ignoreExpectedError('voiceService_fallback', err); }
   }
 }
 
@@ -577,7 +578,7 @@ export function unlockVoiceAudio() {
       if (typeof synth.getVoices === 'function') {
         synth.getVoices();
       }
-    } catch {}
+    } catch (err) { ignoreExpectedError('voiceService_fallback', err); }
   }
 
   ensureSharedAudioContextReady();
@@ -610,7 +611,7 @@ export const stopRex = () => {
       currentAudioSource.onended = null;
       currentAudioSource.stop();
       currentAudioSource.disconnect();
-    } catch {}
+    } catch (err) { ignoreExpectedError('voiceService_fallback', err); }
     currentAudioSource = null;
   }
 
@@ -623,7 +624,7 @@ export const stopRex = () => {
     try {
       currentAudio.pause();
       currentAudio.currentTime = 0;
-    } catch {}
+    } catch (err) { ignoreExpectedError('voiceService_fallback', err); }
     currentAudio = null;
   }
 
@@ -632,7 +633,7 @@ export const stopRex = () => {
   if (synth) {
     try {
       synth.cancel();
-    } catch {}
+    } catch (err) { ignoreExpectedError('voiceService_fallback', err); }
   }
   activeUtterance = null;
   store.setLiveRexState({ isSpeaking: false, status: 'idle' }, true);
@@ -965,7 +966,7 @@ function speakWithSpeechSynthesis(text, petId = 'rex', onEnded = null, options =
           try {
             synth.pause();
             synth.resume();
-          } catch {}
+          } catch (err) { ignoreExpectedError('voiceService_fallback', err); }
         }
       }, 9000);
       if (currentKeepAliveInterval && typeof currentKeepAliveInterval.unref === 'function') {
@@ -1130,7 +1131,7 @@ async function playPcmTtsResponse(data, cleanSpoken, petId, callback, myGenerati
   if (!ctx) return false;
 
   if (ctx.state === 'suspended') {
-    await ctx.resume().catch(() => {});
+    await ctx.resume().catch((err) => ignoreExpectedError('voiceService_fallback', err));
   }
 
   if (typeof myGeneration === 'number' && myGeneration !== speechGeneration) {
@@ -1142,7 +1143,7 @@ async function playPcmTtsResponse(data, cleanSpoken, petId, callback, myGenerati
       currentAudioSource.onended = null;
       currentAudioSource.stop();
       currentAudioSource.disconnect();
-    } catch {}
+    } catch (err) { ignoreExpectedError('voiceService_fallback', err); }
     currentAudioSource = null;
   }
 
@@ -1260,7 +1261,7 @@ export function warmUpVoiceEngine() {
   if (synth && typeof synth.getVoices === 'function') {
     try {
       synth.getVoices();
-    } catch {}
+    } catch (err) { ignoreExpectedError('voiceService_fallback', err); }
   }
 }
 
@@ -1499,7 +1500,7 @@ export async function prefetchCompanionAudio(text, petIdOrOptions = 'rex', optio
           const buffer = ctx.createBuffer(1, float32.length, existing.sampleRate || 24000);
           buffer.copyToChannel(float32, 0);
           existing.audioBuffer = buffer;
-        } catch {}
+        } catch (err) { ignoreExpectedError('voiceService_fallback', err); }
       }
     }
     if (!existing.prewarmed && existing.audioBuffer) {
@@ -1605,7 +1606,7 @@ async function playLocalPiperSpeech(cleanSpoken, petId, callback, myGeneration) 
   const url = await fetchLocalSpeechUrl(cleanSpoken);
   if (!url) return false;
   if (myGeneration !== speechGeneration) {
-    try { URL.revokeObjectURL(url); } catch {}
+    try { URL.revokeObjectURL(url); } catch (err) { ignoreExpectedError('voiceService_fallback', err); }
     return false;
   }
 
@@ -1622,9 +1623,9 @@ async function playLocalPiperSpeech(cleanSpoken, petId, callback, myGeneration) 
       if (watchdog) clearTimeout(watchdog);
       audio.onended = audio.onerror = audio.onpause = audio.onplaying = null;
       if (!played) {
-        try { audio.pause(); } catch {}
+        try { audio.pause(); } catch (err) { ignoreExpectedError('voiceService_fallback', err); }
       }
-      try { URL.revokeObjectURL(url); } catch {}
+      try { URL.revokeObjectURL(url); } catch (err) { ignoreExpectedError('voiceService_fallback', err); }
       if (currentAudio === audio) currentAudio = null;
       // Once Rex has started talking, never replay the line with Web Speech.
       const handled = played || started;
@@ -1644,7 +1645,7 @@ async function playLocalPiperSpeech(cleanSpoken, petId, callback, myGeneration) 
       if (settled || started) return;
       started = true;
       if (watchdog) clearTimeout(watchdog);
-      watchdog = setTimeout(() => { try { audio.pause(); } catch {} finish(true); }, LOCAL_VOICE_MAX_PLAY_MS);
+      watchdog = setTimeout(() => { try { audio.pause(); } catch (err) { ignoreExpectedError('voiceService_fallback', err); } finish(true); }, LOCAL_VOICE_MAX_PLAY_MS);
       store.setLiveRexState({ isSpeaking: true, status: 'speaking' }, true);
       dispatchSpeechEvent('companion-speech-start', { text: cleanSpoken, petId, voice: 'piper' });
       syllableTimer = setInterval(() => {
@@ -1717,7 +1718,7 @@ export const speakCompanion = async (text, petIdOrOptions = null, onEndedOrOptio
     try {
       const active = store?.getActivePet?.();
       if (active?.id) petId = String(active.id);
-    } catch {}
+    } catch (err) { ignoreExpectedError('voiceService_fallback', err); }
   }
   if (!petId) {
     petId = 'rex';

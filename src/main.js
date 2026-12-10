@@ -43,6 +43,7 @@ import { registerServiceWorker } from './pwa/registerServiceWorker.js';
 import { initRewardAnimations } from './services/rewardAnimationService.js';
 import { initParentNotifications } from './services/parentNotifyService.js';
 import { initAnalytics } from './services/analyticsService.js';
+import { reportError, flushQueuedErrors, ignoreExpectedError } from './services/telemetryService.js';
 import { destroyActiveCanvas } from './utils/activeViewCanvasRegistry.js';
 import { isExistingActiveHousehold } from './utils/householdHeuristics.js';
 
@@ -104,9 +105,12 @@ function requestView(key) {
   loadView(key)
     .then(
       () => {
-        try { sessionStorage.removeItem('lh_preload_reload'); } catch {}
+        try { sessionStorage.removeItem('lh_preload_reload'); } catch (err) { ignoreExpectedError('session_storage_clear', err); }
       },
-      (err) => console.warn(`Couldn't load the ${key} screen:`, err)
+      (err) => {
+        console.warn(`Couldn't load the ${key} screen:`, err);
+        reportError(err, { service: 'main', op: `loadView:${key}` });
+      }
     )
     .finally(() => {
       viewsAwaitingRender.delete(key);
@@ -119,7 +123,7 @@ if (app) {
     const retry = e.target?.closest?.('[data-view-retry]');
     if (!retry) return;
     const key = retry.getAttribute('data-view-retry');
-    loadView(key).catch(() => {}); // clears the failure, so the render below waits for it
+    loadView(key).catch((err) => reportError(err, { service: 'main', op: `retryView:${key}` })); // clears the failure, so the render below waits for it
     renderApp();
   });
 }
@@ -140,8 +144,12 @@ window.addEventListener('vite:preloadError', (event) => {
 function renderApp() {
   try {
     _renderAppInternal();
+    if (typeof window !== 'undefined') {
+      window.__lhAppMounted = true;
+    }
   } catch (renderErr) {
     console.error('Fatal renderApp error:', renderErr);
+    reportError(renderErr, { service: 'main', op: 'renderApp', fatal: true, severity: 'fatal' });
     if (app) {
       app.innerHTML = `
         <div class="min-h-screen bg-slate-950 flex flex-col items-center justify-center p-6 text-center select-none font-body text-white">
@@ -550,6 +558,7 @@ window.addEventListener('keydown', (e) => {
 });
 
 // Initial Listeners & Store Subscription
+flushQueuedErrors();
 initTactileSoundEngine();
 initRewardAnimations();
 initParentNotifications();
@@ -563,19 +572,19 @@ applyReadingFontMode();
 const activeHouseholdCode = store.getState().household.syncCode;
 if (store.getState().isHouseholdConfigured && activeHouseholdCode) {
   firestoreSync.startSync(activeHouseholdCode);
-  firestoreSync.syncNow().catch(() => {});
+  firestoreSync.syncNow().catch((err) => reportError(err, { service: 'main', op: 'firestoreSync.syncNow', trigger: 'launch' }));
 }
 
 // Auto-resync when returning to the tab, gaining window focus, or coming online
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'visible' && store.getState().isHouseholdConfigured) {
-    firestoreSync.syncNow().catch(() => {});
+    firestoreSync.syncNow().catch((err) => reportError(err, { service: 'main', op: 'firestoreSync.syncNow', trigger: 'visibilitychange' }));
   }
 });
 
 window.addEventListener('focus', () => {
   if (store.getState().isHouseholdConfigured) {
-    firestoreSync.syncNow().catch(() => {});
+    firestoreSync.syncNow().catch((err) => reportError(err, { service: 'main', op: 'firestoreSync.syncNow', trigger: 'focus' }));
   }
 });
 
@@ -583,7 +592,7 @@ window.addEventListener('online', () => {
   const code = store.getState().household.syncCode;
   if (store.getState().isHouseholdConfigured && code) {
     firestoreSync.startSync(code);
-    firestoreSync.syncNow().catch(() => {});
+    firestoreSync.syncNow().catch((err) => reportError(err, { service: 'main', op: 'firestoreSync.syncNow', trigger: 'online' }));
   }
 });
 

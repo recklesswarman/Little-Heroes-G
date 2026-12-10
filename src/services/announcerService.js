@@ -11,6 +11,7 @@
  * collide with a companion's narration.
  */
 import { selectPreferredVoice } from './voiceService.js';
+import { ignoreExpectedError } from './telemetryService.js';
 
 const HYPE_LINES = {
   hit: ['Nice hit!', 'Boom!', 'Scrub power!', 'Take that!', 'Direct hit!'],
@@ -82,9 +83,7 @@ export function speakHype(trigger) {
     utterance.volume = 0.85;
     lastHypeAt = nowMs;
     window.speechSynthesis.speak(utterance);
-  } catch (e) {
-    // Fail silently -- hype lines are a non-critical polish layer.
-  }
+  } catch (e) { ignoreExpectedError('announcerService_fallback', e); }
 }
 
 export function resetAnnouncerHitCounter() {

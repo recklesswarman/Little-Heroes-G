@@ -17,6 +17,7 @@ import { ledgerClient } from './ledgerClient.js';
 import { CURRENCIES } from '../../shared/ledger/currencies.js';
 import { activityTxnId, canonicalTaskId, getTaskAliasGroup, ONCE_A_DAY_CHORE_KEYS } from '../../shared/ledger/ids.js';
 import { runInShadow, isShadowOpen, profilePatchesFromState, projectHeroFromServer } from './ledgerShadow.js';
+import { reportError, ignoreExpectedError } from './telemetryService.js';
 
 function makeActivityId(activityType, heroId, itemKey, cycleId) {
   return activityTxnId(heroId, activityType, itemKey, cycleId);
@@ -101,7 +102,7 @@ function _isRewardRequest(req) {
 function _showLedgerMessage(store, title, message) {
   try {
     if (typeof store?.showReward === 'function') store.showReward(title, message, 0, 0, null, 'info');
-  } catch { /* the message is best effort */ }
+  } catch (err) { ignoreExpectedError('ledger_message_toast', err); }
 }
 
 // Server refusals a kid or parent can act on; anything else gets a generic line.
@@ -209,13 +210,13 @@ function _wrapShadow(store, methodName, serverHandler, { always = false } = {}) 
       (err) => {
         shadow.revert();
         if (typeof this.saveState === 'function') {
-          try { this.saveState(true); } catch { /* best effort */ }
+          try { this.saveState(true); } catch (saveErr) { ignoreExpectedError('ledger_revert_save_state', saveErr); }
         }
         if (typeof this.notify === 'function') this.notify();
         throw err;
       }
     );
-    op.catch(() => {});
+    op.catch((err) => reportError(err, { service: 'ledgerStoreBridge', op: methodName }));
     this.__lastLedgerOp = op;
     return shadow.result;
   };
@@ -601,7 +602,7 @@ export function attachLedgerBridge(store) {
         itemId: dropId,
         reason: 'expedition_drop',
         uniqueSuffix: dropTxn
-      }, { idemId: dropTxn }).catch(() => {});
+      }, { idemId: dropTxn }).catch((err) => reportError(err, { service: 'ledgerStoreBridge', op: 'grantItem.expedition_drop' }));
     }
     return p;
   });
@@ -1111,7 +1112,7 @@ export function attachLedgerBridge(store) {
       kind: 'hq_furniture',
       itemId: String(furnitureId),
       clientUuid: `delete_${furnitureId}`
-    }, { queueOnNetworkError: false }).catch(() => {})));
+    }, { queueOnNetworkError: false }).catch((err) => reportError(err, { service: 'ledgerStoreBridge', op: 'revokeItem.hq_furniture' }))));
   }, { always: true });
 
   _wrapShadow(store, 'deleteCustomAIFood', function (shadow, foodId) {
@@ -1121,7 +1122,7 @@ export function attachLedgerBridge(store) {
       kind: 'treat',
       itemId: String(foodId),
       clientUuid: `delete_${foodId}`
-    }, { queueOnNetworkError: false }).catch(() => {})));
+    }, { queueOnNetworkError: false }).catch((err) => reportError(err, { service: 'ledgerStoreBridge', op: 'revokeItem.treat' }))));
   }, { always: true });
 
   _wrapShadow(store, 'deductPetSparks', function (shadow, petId, amount = 100, heroIdArg = null) {
@@ -1298,7 +1299,7 @@ export function attachLedgerBridge(store) {
         points: Math.max(0, Math.trunc(Number(taskData?.points) || 0)),
         approvalGated: true,
         active: true
-      }).catch(() => {});
+      }).catch((err) => reportError(err, { service: 'ledgerStoreBridge', op: 'upsertRewardRules.addNewTask' }));
     }
     return res;
   });
@@ -1311,7 +1312,7 @@ export function attachLedgerBridge(store) {
         activityType: isHabit ? 'habit' : 'task',
         activityId: String(taskId),
         active: false
-      }).catch(() => {});
+      }).catch((err) => reportError(err, { service: 'ledgerStoreBridge', op: 'upsertRewardRules.deleteTask' }));
     }
     return res;
   });
@@ -1319,7 +1320,7 @@ export function attachLedgerBridge(store) {
   _wrap(store, 'deleteRealLifeReward', function (orig, rewardId) {
     const res = orig.call(this, rewardId);
     if (rewardId) {
-      ledgerClient.run('upsertCatalog', { kind: 'reward', itemId: String(rewardId), active: false }).catch(() => {});
+      ledgerClient.run('upsertCatalog', { kind: 'reward', itemId: String(rewardId), active: false }).catch((err) => reportError(err, { service: 'ledgerStoreBridge', op: 'upsertCatalog.deleteRealLifeReward' }));
     }
     return res;
   });
@@ -1333,7 +1334,7 @@ export function attachLedgerBridge(store) {
         kind: 'reward',
         costPoints: Math.max(1, parseInt(cost, 10) || 1),
         active: true
-      }).catch(() => {}));
+      }).catch((err) => reportError(err, { service: 'ledgerStoreBridge', op: 'upsertCatalog.updateAllPricing.reward' })));
     }
     for (const [id, cost] of Object.entries(digitalMap || {})) {
       updates.push(ledgerClient.run('upsertCatalog', {
@@ -1341,7 +1342,7 @@ export function attachLedgerBridge(store) {
         kind: 'digital_gear',
         costCoins: Math.max(1, parseInt(cost, 10) || 1),
         active: true
-      }).catch(() => {}));
+      }).catch((err) => reportError(err, { service: 'ledgerStoreBridge', op: 'upsertCatalog.updateAllPricing.digital_gear' })));
     }
     for (const [id, cost] of Object.entries(themesMap || {})) {
       updates.push(ledgerClient.run('upsertCatalog', {
@@ -1349,7 +1350,7 @@ export function attachLedgerBridge(store) {
         kind: 'theme',
         costCoins: Math.max(1, parseInt(cost, 10) || 1),
         active: true
-      }).catch(() => {}));
+      }).catch((err) => reportError(err, { service: 'ledgerStoreBridge', op: 'upsertCatalog.updateAllPricing.theme' })));
     }
     return Promise.all(updates).then(() => res);
   });

@@ -19,6 +19,7 @@
 import * as firestoreMod from 'firebase/firestore';
 import { db, isFirebaseAvailable } from '../config/firebase.js';
 import { CURRENCIES } from '../../shared/ledger/currencies.js';
+import { reportError, ignoreExpectedError } from './telemetryService.js';
 
 let _ledgerMode = 'legacy'; // 'legacy' | 'migrating' | 'authoritative'
 let _householdCode = null;
@@ -338,7 +339,7 @@ export async function refreshFromServer() {
   const activeDb = _firestoreOverride || db;
   if (!_householdCode || !activeDb || typeof firestoreMod.getDocsFromServer !== 'function' || typeof firestoreMod.collection !== 'function') return;
   if (_status === 'reconnecting' || _unsubs.length === 0) {
-    _reconnectNow().catch(() => {});
+    _reconnectNow().catch((err) => reportError(err, { service: 'walletService', op: 'reconnectNow.refresh' }));
   }
   try {
     const snap = await firestoreMod.getDocsFromServer(firestoreMod.collection(activeDb, 'households', _householdCode, 'wallets'));
@@ -356,7 +357,7 @@ export async function refreshFromServer() {
 
 function _clearUnsubs() {
   for (const unsub of _unsubs) {
-    try { unsub(); } catch { /* ignore */ }
+    try { unsub(); } catch (err) { ignoreExpectedError('wallet_unsubscribe', err); }
   }
   _unsubs = [];
 }
@@ -375,7 +376,7 @@ function _scheduleReconnect() {
   _reconnectAttempt += 1;
   _reconnectTimer = setTimeout(() => {
     _reconnectTimer = null;
-    _reconnectNow().catch(() => {});
+    _reconnectNow().catch((err) => reportError(err, { service: 'walletService', op: 'reconnectNow.timer' }));
   }, delay);
 }
 

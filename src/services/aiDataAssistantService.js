@@ -15,6 +15,7 @@ import { store } from '../state/store.js';
 import { firebaseAI } from './firebaseAILogicService.js';
 import { escapeHtml } from '../utils/escapeHtml.js';
 import { serverApiUrl } from './serverApi.js';
+import { ignoreExpectedError } from './telemetryService.js';
 
 /**
  * Extracts and synthesizes grounded household state for the given kid (or all kids).
@@ -310,9 +311,7 @@ INSTRUCTIONS:
           return;
         }
       }
-    } catch (serverErr) {
-      // Server not running or offline (e.g. static hosting)
-    }
+    } catch (serverErr) { ignoreExpectedError('aiDataAssistantService_fallback', serverErr); }
   }
 
   // Tier 3: Intelligent Grounded Local Rule Synthesizer (Offline / Static Hosting / Tests)

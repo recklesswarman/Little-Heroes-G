@@ -4,6 +4,7 @@ import { generate3DIcon } from '../utils/graphicsGenerator.js';
 import { THREE_D_ASSETS, getThreeDAssetsByCategory, matchBestThreeDAsset } from '../data/threeDAssetCatalog.js';
 import { serverApiUrl } from './serverApi.js';
 import { safeIconName } from '../data/materialIconSubset.js';
+import { ignoreExpectedError } from './telemetryService.js';
 
 class FirebaseAILogicService {
   constructor() {
@@ -202,7 +203,7 @@ class FirebaseAILogicService {
    * unavailable, rate-limited, or fails.
    */
   async resolveItemGraphic({ iconPrompt, shortPrompt, icon, colorTheme, label, referenceImages, seed }) {
-    try { this._phaseHandler?.('painting'); } catch { /* the UI hook must never break generation */ }
+    try { this._phaseHandler?.('painting'); } catch (err) { ignoreExpectedError('firebaseAILogicService_fallback', err); }
     const image = await this.generateCloudflareImage({
       prompt: iconPrompt,
       shortPrompt: shortPrompt || SHORT_PROMPTS.get(iconPrompt) || iconPrompt,

@@ -23,6 +23,7 @@ function computeBuildVersion() {
   return `v${pkgVersion}-${sha || Date.now().toString(36)}`;
 }
 process.env.VITE_APP_BUILD_VERSION = computeBuildVersion();
+process.env.VITE_SERVER_API_BASE = process.env.VITE_SERVER_API_BASE || '';
 
 async function setupGeminiMiddleware(server) {
   let geminiService = null;
@@ -153,6 +154,12 @@ async function setupFamilyApiMiddleware(server) {
   let calendar = null;
   let fridge = null;
   let netGuard = null;
+  let telemetry = null;
+  try {
+    telemetry = await import('./server/telemetryService.js');
+  } catch (err) {
+    console.warn('Telemetry middleware notice:', err.message);
+  }
   try {
     netGuard = await import('./server/netGuardService.js');
   } catch (err) {
@@ -236,6 +243,11 @@ async function setupFamilyApiMiddleware(server) {
         const raw = await readRawBody(req, 8 * 1024);
         req.body = raw.length ? JSON.parse(raw.toString('utf8')) : {};
         return await ntfy.handleNotifyRequest(req, res);
+      }
+      if (telemetry && url === '/api/telemetry/errors' && req.method === 'POST') {
+        shim(res);
+        req.body = await readRawBody(req, telemetry.MAX_TELEMETRY_BYTES);
+        return telemetry.handleTelemetryErrorRequest(req, res);
       }
       if (rexAgent && url === '/api/rex/agent' && req.method === 'POST') {
         shim(res);

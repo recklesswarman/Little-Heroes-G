@@ -11,6 +11,7 @@
 // Turn off on a build with VITE_PARENT_NOTIFY=false.
 import { buildNtfyRequest, NTFY_EVENT_KINDS } from './ntfyEvents.js';
 import { serverApiUrl } from './serverApi.js';
+import { reportError } from './telemetryService.js';
 
 function readEnv(name) {
   try {
@@ -41,7 +42,10 @@ async function postViaAppServer(payload, fetchImpl) {
     if (!res.ok) return false;
     const type = res.headers?.get?.('content-type') || '';
     if (!type.includes('json')) return false; // static host served index.html
-    const data = await res.json().catch(() => null);
+    const data = await res.json().catch((err) => {
+      reportError(err, { service: 'parentNotifyService', op: 'postViaAppServer.parseJson', severity: 'warning' });
+      return null;
+    });
     return data?.ok === true && data?.sent === true;
   } catch {
     return false;
@@ -76,6 +80,6 @@ export function initParentNotifications() {
   window.addEventListener('lh:parent-notify', e => {
     const detail = e?.detail || {};
     if (!detail.kind) return;
-    sendParentAlert(detail).catch(() => {});
+    sendParentAlert(detail).catch((err) => reportError(err, { service: 'parentNotifyService', op: 'sendParentAlert' }));
   });
 }

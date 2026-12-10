@@ -8,6 +8,7 @@ import { walletService } from "./walletService.js";
 import { ledgerClient } from "./ledgerClient.js";
 import { domainSyncService, isSplitHousehold, DOMAIN_STATE_KEY_SET } from "./domainSyncService.js";
 import { stripStoryImages, stripHeroStoryImages } from "../../shared/domainSync.js";
+import { reportError, ignoreExpectedError } from "./telemetryService.js";
 
 const DEVICE_ID_KEY = 'stitch_device_id';
 const QUOTA_EXHAUSTED_KEY = 'firestore_quota_exhausted_until';
@@ -171,8 +172,8 @@ export function isQuotaExhaustedGlobal() {
       }
       localStorage.removeItem(QUOTA_EXHAUSTED_KEY);
     }
-  } catch {
-    // Ignore storage errors
+  } catch (err) {
+    ignoreExpectedError('quota_storage_read', err);
   }
   return false;
 }
@@ -187,8 +188,8 @@ export function markQuotaExhaustedGlobal(cooldownMs) {
     const until = Date.now() + duration;
     localStorage.setItem(QUOTA_EXHAUSTED_KEY, String(until));
     console.info(`🛡️ Firestore write quota protected until ${new Date(until).toLocaleTimeString()}. Using local-first storage.`);
-  } catch {
-    // Ignore storage errors
+  } catch (err) {
+    ignoreExpectedError('quota_storage_write', err);
   }
 }
 
@@ -344,8 +345,8 @@ class FirestoreSyncService {
         const remaining = Number(raw) - Date.now();
         if (remaining > 0) delay = remaining + 50;
       }
-    } catch {
-      // ignore storage errors
+    } catch (err) {
+      ignoreExpectedError('quota_retry_storage_read', err);
     }
     this.quotaRetryTimer = setTimeout(() => {
       this.quotaRetryTimer = null;
@@ -416,8 +417,8 @@ class FirestoreSyncService {
         state.household.lastSync = "Live Read-Only (Write Quota Paused)";
         store.notify();
       }
-    } catch {
-      // store update fallback
+    } catch (err) {
+      ignoreExpectedError('quota_store_notify_fallback', err);
     }
   }
 
@@ -527,7 +528,7 @@ class FirestoreSyncService {
 
         // Slide the persistent link window forward (RFC 6749 Section 6)
         if (!this.isQuotaExhausted()) {
-          persistentLink.slideWindow().catch(() => {});
+          persistentLink.slideWindow().catch((err) => reportError(err, { service: 'firestoreSyncService', op: 'persistentLink.slideWindow.snapshot' }));
         }
 
         if (isFirstSnapshot) {
@@ -606,9 +607,9 @@ class FirestoreSyncService {
         [`devices.${this.deviceId}.name`]: this.getDeviceName(),
         [`devices.${this.deviceId}.deviceId`]: this.deviceId,
         revokedDeviceIds: arrayRemove(this.deviceId)
-      }).catch(() => {});
-    } catch {
-      // Ignore initial updateDoc error if doc doesn't exist yet
+      }).catch((err) => ignoreExpectedError('initial_join_doc_not_found', err));
+    } catch (err) {
+      ignoreExpectedError('initial_join_update_doc', err);
     }
 
     this.stopSync();
@@ -802,8 +803,8 @@ class FirestoreSyncService {
         if (deletedId) {
           try {
             heroesMap[deletedId] = deleteField();
-          } catch {
-            // fallback
+          } catch (err) {
+            ignoreExpectedError('firestore_delete_field_fallback', err);
           }
         }
       });
@@ -932,7 +933,9 @@ class FirestoreSyncService {
           if (Array.isArray(sanitized.taskCompletionLogs)) sanitized.taskCompletionLogs = sanitized.taskCompletionLogs.slice(0, 50);
           if (Array.isArray(sanitized.taskLedgerLogs)) sanitized.taskLedgerLogs = sanitized.taskLedgerLogs.slice(0, 50);
         }
-      } catch { /* ignore size check errors */ }
+      } catch (err) {
+        reportError(err, { service: 'firestoreSyncService', op: 'payloadSizeCheck', severity: 'warning' });
+      }
 
       await this._setDoc(docRef, sanitized, { merge: true });
 
@@ -947,7 +950,7 @@ class FirestoreSyncService {
       this._clearRetryTimer();
 
       // Slide persistent link window forward (RFC 6749 Section 6)
-      persistentLink.slideWindow().catch(() => {});
+      persistentLink.slideWindow().catch((err) => reportError(err, { service: 'firestoreSyncService', op: 'persistentLink.slideWindow.push' }));
     } catch (error) {
       if (isQuotaError(error)) {
         this.lastPushError = 'quota';
@@ -1307,8 +1310,8 @@ class FirestoreSyncService {
     if (this.unsubscribe) {
       try {
         this.unsubscribe();
-      } catch {
-        // Safe unsubscribe
+      } catch (err) {
+        ignoreExpectedError('firestore_unsubscribe', err);
       }
       this.unsubscribe = null;
       this.currentCode = null;

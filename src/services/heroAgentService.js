@@ -7,6 +7,7 @@ import { store } from "../state/store.js";
 import { askRexAgent, applyRexActions } from './rexAgentClient.js';
 import { rexUrl } from "./serverApi.js";
 import { guardOutgoingMessage, guardRexData, guardReplyText, guardTextField, householdAvoidTopics, logServerSafetyEvents, admitCompanionTurn } from './companionSafety.js';
+import { ignoreExpectedError } from './telemetryService.js';
 
 // Initialize functions using centralized configuration with explicit us-central1 region
 let functions = existingFunctions;
@@ -179,7 +180,7 @@ export async function talkToRexAGY(message, heroId = null, petId = null) {
   // ── 2. Cloud Function fallback (chatWithPet directly) ──────────────────────
   try {
     if (auth && !auth.currentUser) {
-      try { await signInAnonymously(auth); } catch {}
+      try { await signInAnonymously(auth); } catch (err) { ignoreExpectedError('heroAgentService_fallback', err); }
     }
     const isToddler = store.isEasyMode?.() ?? true;
     const chatWithPetFn = httpsCallable(functions, "chatWithPet");

@@ -42,6 +42,42 @@ export async function sendNtfy(kind, data, { config = getNtfyConfig(), fetchImpl
   }
 }
 
+/**
+ * Server-internal ops alert helper (e.g., fatal client crashes and ledger failures from
+ * server/telemetryService.js). Not exposed to POST /api/notify so the browser whitelist
+ * in NTFY_EVENT_KINDS remains unchanged.
+ */
+export async function sendOpsAlert(
+  { title = 'Little Heroes Ops Alert', message = '', priority = '4', tags = 'rotating_light' } = {},
+  { config = getNtfyConfig(), fetchImpl = globalThis.fetch } = {}
+) {
+  if (!config.enabled) return { sent: false, reason: 'disabled' };
+  if (typeof fetchImpl !== 'function') return { sent: false, reason: 'no-fetch' };
+  const cleanTitle = String(title || 'Little Heroes Ops Alert').replace(/[\u0000-\u001f\u007f]/g, ' ').trim().slice(0, 120);
+  const cleanMsg = String(message || '').replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, ' ').trim().slice(0, 500);
+  if (!cleanMsg) return { sent: false, reason: 'empty-message' };
+  const headers = {
+    Title: cleanTitle,
+    Tags: String(tags || 'rotating_light').replace(/[^A-Za-z0-9_,+-]/g, '').slice(0, 64) || 'rotating_light',
+    Priority: ['1', '2', '3', '4', '5'].includes(String(priority)) ? String(priority) : '4',
+    'Content-Type': 'text/plain; charset=utf-8'
+  };
+  if (config.token) headers.Authorization = `Bearer ${config.token}`;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 5000);
+  try {
+    const resp = await fetchImpl(`${config.url}/${config.topic}`, {
+      method: 'POST',
+      headers,
+      body: cleanMsg,
+      signal: controller.signal
+    });
+    return { sent: resp.ok, status: resp.status };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 export async function handleNotifyRequest(req, res) {
   const body = req.body && typeof req.body === 'object' && !Array.isArray(req.body) ? req.body : {};
   if (typeof body.kind !== 'string' || !NTFY_EVENT_KINDS.includes(body.kind)) {

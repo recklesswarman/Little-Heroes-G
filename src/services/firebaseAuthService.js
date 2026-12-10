@@ -14,6 +14,7 @@ import { Sound } from "../audio/sfx.js";
 import { persistentLink } from "./persistentLinkService.js";
 import { firestoreSync } from "./firestoreSyncService.js";
 import { isExistingActiveHousehold } from "../utils/householdHeuristics.js";
+import { reportError, ignoreExpectedError } from "./telemetryService.js";
 
 class FirebaseAuthService {
   constructor() {
@@ -140,7 +141,7 @@ class FirebaseAuthService {
               email: user.email,
               displayName: user.displayName,
               householdCode: targetCode
-            }).catch(() => {});
+            }).catch((err) => reportError(err, { service: 'firebaseAuthService', op: 'establishPersistentLink.signedIn' }));
 
             firestoreSync.startSync(targetCode);
             firestoreSync.pushStateToCloud(true);
@@ -180,7 +181,7 @@ class FirebaseAuthService {
           persistentLink.establishPersistentLink({
             householdCode: resolvedCode,
             displayName: state.household?.name || 'Household Device'
-          }).catch(() => {});
+          }).catch((err) => reportError(err, { service: 'firebaseAuthService', op: 'establishPersistentLink.retained' }));
         }
         firestoreSync.startSync(resolvedCode);
       } else {
@@ -398,7 +399,7 @@ class FirebaseAuthService {
       if (typeof localStorage !== 'undefined') {
         localStorage.removeItem(store.STORAGE_KEY || 'little_heroes_adventure_master_v8');
       }
-    } catch (e) {}
+    } catch (err) { ignoreExpectedError('auth_signout_storage_clear', err); }
 
     Sound.click();
     store.showReward("Signed Out", "You have signed out. Safe family cloud link disconnected.", 0, 0);

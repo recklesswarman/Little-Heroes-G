@@ -6,6 +6,7 @@
 // link in the household data.
 
 import { firebaseStorageService } from './firebaseStorageService.js';
+import { ignoreExpectedError } from './telemetryService.js';
 
 /** A raster picture the Studio can keep: a raster data URI or an https URL (not the SVG icon). */
 export function isGeneratedPicture(url) {
@@ -66,7 +67,7 @@ export async function toThumbnail(src, { size = 256, type = 'image/webp', qualit
     return '';
   } finally {
     if (url.startsWith('blob:')) {
-      try { URL.revokeObjectURL(url); } catch { /* ignore */ }
+      try { URL.revokeObjectURL(url); } catch (err) { ignoreExpectedError('studioArtService_fallback', err); }
     }
   }
 }

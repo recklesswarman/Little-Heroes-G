@@ -2,6 +2,7 @@
 // Every call carries the household sync code; the Pi checks it against HOUSEHOLD_CODES.
 import { serverApiUrl } from './serverApi.js';
 import { store } from '../state/store.js';
+import { reportError, ignoreExpectedError } from './telemetryService.js';
 
 function householdCode(state) {
   return String(state?.household?.syncCode || '').trim().toUpperCase();
@@ -42,9 +43,10 @@ export function noteBedtimeStarted(heroId, { nowMs = Date.now(), storage = globa
   try {
     if (storage?.getItem(key) === todayKey(nowMs)) return false;
     storage?.setItem(key, todayKey(nowMs));
-  } catch {
+  } catch (err) {
     // Private mode: just send it.
+    ignoreExpectedError('netguard_private_storage', err);
   }
-  Promise.resolve(request('bedtime', { heroId: String(heroId) })).catch(() => {});
+  Promise.resolve(request('bedtime', { heroId: String(heroId) })).catch((err) => reportError(err, { service: 'netGuardClient', op: 'noteBedtimeStarted', severity: 'warning' }));
   return true;
 }

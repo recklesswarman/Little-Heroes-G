@@ -20,6 +20,7 @@
 
 import * as firestoreMod from 'firebase/firestore';
 import { db, isFirebaseAvailable } from '../config/firebase.js';
+import { reportError, ignoreExpectedError } from './telemetryService.js';
 import {
   DOMAIN_SYNC_MODE_FIELD,
   DOMAIN_SYNC_MODE_SPLIT,
@@ -114,7 +115,7 @@ export function start(code, firestoreOverride = null, { getState = null } = {}) 
 
 export function stop() {
   for (const unsub of _unsubs) {
-    try { unsub(); } catch { /* ignore */ }
+    try { unsub(); } catch (err) { ignoreExpectedError('domain_sync_unsubscribe', err); }
   }
   _unsubs = [];
   if (_retryTimer) { clearTimeout(_retryTimer); _retryTimer = null; }
@@ -171,7 +172,7 @@ export function pushDomains(state) {
     return { written, deleted };
   };
   const next = _writing.then(run, run);
-  _writing = next.catch(() => {});
+  _writing = next.catch((err) => reportError(err, { service: 'domainSyncService', op: 'pushDomains' }));
   return next;
 }
 
