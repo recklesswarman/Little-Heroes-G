@@ -89,9 +89,10 @@ export function createCalendarService({ env = process.env, fetchImpl = globalThi
     if (!events) return { configured: false, events: [], prepTasks: [] };
     const { timeZone } = getCalendarConfig(env);
     const forecast = weather ? await weather.get().catch(() => null) : null;
+    const schoolCal = await schoolCalendar();
     return {
       configured: true,
-      ...buildCalendarPlan(events, sanitizeHeroes(heroes), { now: now(), days, timeZone, month, weather: forecast, schoolCalendar: schoolCalendar() })
+      ...buildCalendarPlan(events, sanitizeHeroes(heroes), { now: now(), days, timeZone, month, weather: forecast, schoolCalendar: schoolCal })
     };
   }
 
