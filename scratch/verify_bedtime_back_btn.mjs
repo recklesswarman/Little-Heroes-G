@@ -38,7 +38,7 @@ mainEl.id = 'main-content';
 document.body.appendChild(mainEl);
 
 function mountBedtimeView() {
-  mainEl.innerHTML = renderBedtimeStoryView();
+  mainEl.setMockHtml(renderBedtimeStoryView());
   setupBedtimeStoryListeners();
 }
 
