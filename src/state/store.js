@@ -1511,8 +1511,8 @@ class Store {
       ? [...src.featuredTrophyIds]
       : (Array.isArray(fallbackFeatured) ? [...fallbackFeatured] : [...def.featuredTrophyIds]);
 
-    return {
-      themeId: src.themeId || src.activeTheme || def.themeId,
+    const normalized = {
+      themeId: src.themeId || src.activeTheme || src.hqTheme || def.themeId,
       isNightMode: Boolean(src.isNightMode),
       equippedFurniture: {
         ...DEFAULT_HERO_HQ_EQUIPPED_FURNITURE,
@@ -1524,6 +1524,10 @@ class Store {
       ])),
       featuredTrophyIds: srcFeatured
     };
+    if (src.hqTheme !== undefined) {
+      normalized.hqTheme = src.hqTheme;
+    }
+    return normalized;
   }
 
   _ensureHeroJourneyFields(hero, legacyState = null) {
@@ -1686,6 +1690,9 @@ class Store {
       redecorateDrawerOpen: prevDrawerOpen,
       redecorateActiveCategory: prevDrawerCategory
     };
+    if (hq.hqTheme !== undefined) {
+      stateObj.heroHQ.hqTheme = hq.hqTheme;
+    }
 
     // Mirror active hero's worldMapProgress onto top-level worldAdventureMap
     // while preserving shared parent definitions and local UI state
@@ -4410,6 +4417,13 @@ class Store {
   applyChoreTurboBoost(minutes = 15, sourceTaskTitle = 'Chore Completion', skipSave = false) {
     const hero = this.getSelectedHero();
     this._ensureHeroJourneyFields(hero);
+    if (hero && Array.isArray(this.state.activeExpeditions)) {
+      const heroIds = (hero.activeExpeditions || []).map(e => e && e.id).join(',');
+      const mirrorIds = this.state.activeExpeditions.map(e => e && e.id).join(',');
+      if (heroIds !== mirrorIds) {
+        hero.activeExpeditions = cloneJourneyValue(this.state.activeExpeditions);
+      }
+    }
     const active = hero?.activeExpeditions || [];
     const now = Date.now();
     let completedAny = false;
@@ -9301,7 +9315,7 @@ class Store {
         const byMoveId = new Map();
         [...(Array.isArray(this.state.movementSessionHistory) ? this.state.movementSessionHistory : []), ...incomingMovement].forEach((entry, idx) => {
           if (!entry || typeof entry !== 'object') return;
-          const k = entry.id || `${entry.heroId || 'legacy'}_${entry.routineId || 'move'}_${entry.timestamp || entry.dateIso || idx}`;
+          const k = entry.id || `${entry.heroId || 'legacy'}_${entry.routineId || 'movement_entry'}_${entry.timestamp || entry.dateIso || idx}`;
           if (!byMoveId.has(k)) byMoveId.set(k, entry);
         });
         this.state.movementSessionHistory = Array.from(byMoveId.values())
@@ -9681,7 +9695,7 @@ class Store {
             const l = this._normalizeHeroHQRecord(localH?.heroHQ, null, localH?.featuredTrophyIds, localH?.hq);
             const c = this._normalizeHeroHQRecord(cloudH.heroHQ, null, cloudH.featuredTrophyIds, cloudH.hq);
             const preferLocal = preferLocalRewards || !hasCloudHQ;
-            return {
+            const mergedHQ = {
               themeId: preferLocal ? (l.themeId || c.themeId) : (c.themeId || l.themeId),
               isNightMode: preferLocal ? Boolean(l.isNightMode) : Boolean(c.isNightMode),
               equippedFurniture: preferLocal
@@ -9692,6 +9706,11 @@ class Store {
                 ? [...cloudH.featuredTrophyIds]
                 : (Array.isArray(localH?.featuredTrophyIds) ? [...localH.featuredTrophyIds] : ['rookie_hero_crest'])
             };
+            const mergedLegacyTheme = preferLocal ? (l.hqTheme ?? c.hqTheme) : (c.hqTheme ?? l.hqTheme);
+            if (mergedLegacyTheme !== undefined) {
+              mergedHQ.hqTheme = mergedLegacyTheme;
+            }
+            return mergedHQ;
           })(),
           expeditionHistory: (() => {
             const byId = new Map();
@@ -9739,8 +9758,14 @@ class Store {
             const merged = {};
             const keys = new Set([...Object.keys(lMap), ...Object.keys(cMap)]);
             keys.forEach((gameId) => {
-              const l = lMap[gameId] || {};
-              const c = cMap[gameId] || {};
+              const lRaw = lMap[gameId];
+              const cRaw = cMap[gameId];
+              if ((lRaw === undefined || typeof lRaw === 'number') && (cRaw === undefined || typeof cRaw === 'number')) {
+                merged[gameId] = Math.max(Number(lRaw) || 0, Number(cRaw) || 0);
+                return;
+              }
+              const l = (lRaw && typeof lRaw === 'object') ? lRaw : {};
+              const c = (cRaw && typeof cRaw === 'object') ? cRaw : {};
               const lAt = l.lastPlayed || '';
               const cAt = c.lastPlayed || '';
               merged[gameId] = {
@@ -9907,8 +9932,10 @@ class Store {
     const primaryHero = Array.isArray(this.state.heroes) ? this.state.heroes[0] : null;
     const cloudHero0 = primaryHero ? incomingHeroes.find((h) => h && h.id === primaryHero.id) : null;
     if (primaryHero) {
+      let migratedLegacyFlat = false;
       const legacyCloudMap = cloudData.stateSnapshot?.worldAdventureMap || cloudData.worldAdventureMap;
       if (legacyCloudMap && typeof legacyCloudMap === 'object' && !cloudHero0?.worldMapProgress) {
+        migratedLegacyFlat = true;
         const migrated = this._normalizeHeroWorldMapProgress(null, legacyCloudMap);
         const cur = this._normalizeHeroWorldMapProgress(primaryHero.worldMapProgress);
         const counts = { ...cur.landmarkInteractionCounts };
@@ -9931,6 +9958,7 @@ class Store {
         };
       }
       if (cloudData.heroHQ && typeof cloudData.heroHQ === 'object' && !cloudHero0?.heroHQ && !cloudHero0?.hq) {
+        migratedLegacyFlat = true;
         const migratedHQ = this._normalizeHeroHQRecord(null, cloudData.heroHQ, primaryHero.featuredTrophyIds);
         const curHQ = this._normalizeHeroHQRecord(primaryHero.heroHQ, null, primaryHero.featuredTrophyIds);
         primaryHero.heroHQ = {
@@ -9940,8 +9968,12 @@ class Store {
           unlockedFurnitureIds: Array.from(new Set([...curHQ.unlockedFurnitureIds, ...migratedHQ.unlockedFurnitureIds])),
           featuredTrophyIds: Array.from(new Set([...(curHQ.featuredTrophyIds || []), ...(migratedHQ.featuredTrophyIds || [])]))
         };
+        if (curHQ.hqTheme !== undefined || migratedHQ.hqTheme !== undefined) {
+          primaryHero.heroHQ.hqTheme = curHQ.hqTheme ?? migratedHQ.hqTheme;
+        }
       }
       if (Array.isArray(cloudData.activeExpeditions) && cloudData.activeExpeditions.length > 0 && !Array.isArray(cloudHero0?.activeExpeditions)) {
+        migratedLegacyFlat = true;
         const existingIds = new Set((primaryHero.activeExpeditions || []).map((e) => e && e.id));
         const claimedIds = new Set((primaryHero.expeditionHistory || []).map((e) => e && e.id));
         cloudData.activeExpeditions.forEach((e) => {
@@ -9951,6 +9983,7 @@ class Store {
         });
       }
       if (Array.isArray(cloudData.expeditionHistory) && cloudData.expeditionHistory.length > 0 && !Array.isArray(cloudHero0?.expeditionHistory)) {
+        migratedLegacyFlat = true;
         const byId = new Map();
         [...(primaryHero.expeditionHistory || []), ...cloudData.expeditionHistory].forEach((entry, idx) => {
           if (!entry || typeof entry !== 'object') return;
@@ -9960,6 +9993,7 @@ class Store {
         primaryHero.expeditionHistory = Array.from(byId.values()).slice(0, EXPEDITION_HISTORY_CAP);
       }
       if (Array.isArray(cloudData.unlockedArtifacts) && cloudData.unlockedArtifacts.length > 0 && !Array.isArray(cloudHero0?.unlockedArtifacts)) {
+        migratedLegacyFlat = true;
         const byId = new Map();
         [...(primaryHero.unlockedArtifacts || []), ...cloudData.unlockedArtifacts].forEach((art, idx) => {
           if (!art) return;
@@ -9969,10 +10003,18 @@ class Store {
         primaryHero.unlockedArtifacts = Array.from(byId.values());
       }
       if (cloudData.gameMasteryMap && typeof cloudData.gameMasteryMap === 'object' && !cloudHero0?.gameMasteryMap) {
+        migratedLegacyFlat = true;
         const curMap = primaryHero.gameMasteryMap || {};
         Object.entries(cloudData.gameMasteryMap).forEach(([gameId, c]) => {
+          if (typeof c === 'number') {
+            const l = curMap[gameId];
+            if (l === undefined || typeof l === 'number') {
+              curMap[gameId] = Math.max(Number(l) || 0, c);
+            }
+            return;
+          }
           if (!c || typeof c !== 'object') return;
-          const l = curMap[gameId] || {};
+          const l = (curMap[gameId] && typeof curMap[gameId] === 'object') ? curMap[gameId] : {};
           curMap[gameId] = {
             stars: Math.max(Number(l.stars) || 0, Number(c.stars) || 0),
             completedCount: Math.max(Number(l.completedCount) || 0, Number(c.completedCount) || 0),
@@ -9982,7 +10024,11 @@ class Store {
         });
         primaryHero.gameMasteryMap = curMap;
       }
-      if (this.state.selectedHero && this.state.selectedHero.id === primaryHero.id) {
+      const selectedIsInCloud = Boolean(
+        this.state.selectedHero &&
+        incomingHeroes.some((h) => h && h.id === this.state.selectedHero.id)
+      );
+      if (this.state.selectedHero && (this.state.selectedHero.id === primaryHero.id || (migratedLegacyFlat && !selectedIsInCloud))) {
         this.state.selectedHero.worldMapProgress = cloneJourneyValue(primaryHero.worldMapProgress);
         this.state.selectedHero.heroHQ = cloneJourneyValue(primaryHero.heroHQ);
         this.state.selectedHero.activeExpeditions = cloneJourneyValue(primaryHero.activeExpeditions);
