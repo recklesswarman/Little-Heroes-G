@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
 import sys
 import tempfile
 import types as pytypes
@@ -617,6 +618,21 @@ class AgyAuthAndSecurityTests(unittest.TestCase):
                 self.client.post("/api/rex/proactive", headers=headers, json={"triggerType": "bedtime_checkin"}).status_code,
                 200,
             )
+
+    def test_local_storage_paths_reject_traversal(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            real_base = os.path.realpath(tmpdir)
+            hh_dir = firestore_store._local_hero_dir(tmpdir, "hero_1", "FAM_1234", "uid_alice")
+            self.assertTrue(str(hh_dir).startswith(real_base + os.sep))
+            user_dir = firestore_store._local_hero_dir(tmpdir, "hero_1", None, "uid_alice")
+            self.assertTrue(str(user_dir).startswith(real_base + os.sep))
+
+            with self.assertRaises(ValueError):
+                firestore_store._resolve_safe_subpath(tmpdir, "..", "escape")
+            with self.assertRaises(ValueError):
+                firestore_store._resolve_safe_subpath(tmpdir, "/etc/passwd")
+            with self.assertRaises(ValueError):
+                firestore_store._local_hero_dir(tmpdir, "../escape", "FAM_1234", "uid_alice")
 
 
 if __name__ == "__main__":

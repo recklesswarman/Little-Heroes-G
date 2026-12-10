@@ -105,12 +105,22 @@ def _hero_doc_ref(db, hero_id: str, household_id: Optional[str], uid: Optional[s
     )
 
 
+def _resolve_safe_subpath(base_dir: str, *parts: str) -> Path:
+    """Resolve a subpath under base_dir, rejecting any traversal outside base_dir."""
+    base_path = os.path.realpath(base_dir)
+    candidate = os.path.normpath(os.path.join(base_path, *parts))
+    if not candidate.startswith(base_path + os.sep):
+        raise ValueError("Invalid local storage path")
+    return Path(candidate)
+
+
 def _local_hero_dir(save_dir_base: str, hero_id: str, household_id: Optional[str], uid: Optional[str]) -> Path:
+    hero_id = validate_hero_id(hero_id)
     if household_id is not None:
         household_id = validate_household_id(household_id)
-        return Path(save_dir_base) / "households" / household_id / hero_id
+        return _resolve_safe_subpath(save_dir_base, "households", household_id, hero_id)
     uid = validate_uid(uid or "")
-    return Path(save_dir_base) / "users" / uid / hero_id
+    return _resolve_safe_subpath(save_dir_base, "users", uid, hero_id)
 
 
 # ── Public API ──────────────────────────────────────────────────────────────

@@ -88,10 +88,15 @@ def _make_rex_config(
 ) -> LocalAgentConfig:
     """Build the LocalAgentConfig for this child's Rex agent."""
     hero_id = validate_hero_id(hero_id)
+    base_path = os.path.realpath(AGY_SAVE_DIR_BASE)
     if household_id is not None:
-        scope_root = Path(AGY_SAVE_DIR_BASE) / "households" / validate_household_id(household_id) / hero_id
+        raw_scope = os.path.join(base_path, "households", validate_household_id(household_id), hero_id)
     else:
-        scope_root = Path(AGY_SAVE_DIR_BASE) / "users" / validate_uid(uid or "") / hero_id
+        raw_scope = os.path.join(base_path, "users", validate_uid(uid or ""), hero_id)
+    normalized_scope = os.path.normpath(raw_scope)
+    if not normalized_scope.startswith(base_path + os.sep):
+        raise ValueError("Invalid local agent storage path")
+    scope_root = Path(normalized_scope)
     save_dir = str(scope_root / "sessions")
     app_data_dir = str(scope_root / "artifacts")
     Path(save_dir).mkdir(parents=True, exist_ok=True)
