@@ -162,7 +162,8 @@ class ChorePhotoProofModal {
         taskTitle: this.task.title,
         heroName: hero.name,
         childAge: 5,
-        photoDataUrl: this.photoDataUrl
+        photoDataUrl: this.photoDataUrl,
+        householdId: state.household?.syncCode || ''
       });
 
       // Submit into store with photo evidence & +5 bonus tokens!

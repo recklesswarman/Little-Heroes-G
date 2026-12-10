@@ -89,7 +89,7 @@ class AIVisionChoreService {
    * @param {string} params.photoDataUrl
    * @returns {Promise<{verified: boolean, confidenceScore: number, feedbackForKid: string, parentRecommendation: string, badgeEarned: string, photoUrl: string}>}
    */
-  async analyzeChorePhoto({ taskId, taskTitle, heroName = 'Little Hero', childAge = 5, photoDataUrl }) {
+  async analyzeChorePhoto({ taskId, taskTitle, heroName = 'Little Hero', childAge = 5, photoDataUrl, householdId = '' }) {
     // Compress first to minimize memory & upload bandwidth
     let compressedUrl = photoDataUrl;
     try {
@@ -98,12 +98,13 @@ class AIVisionChoreService {
       console.warn('Image compression skipped, using original:', e);
     }
 
-    // Persist photo to Cloud Storage if available (non-blocking)
+    // Persist photo to Cloud Storage if available and linked to a household (non-blocking)
     let finalPhotoUrl = compressedUrl;
-    if (firebaseStorageService.isReady()) {
+    const activeHouseholdId = String(householdId || '').trim();
+    if (activeHouseholdId && firebaseStorageService.isReady()) {
       try {
         const uploadResult = await firebaseStorageService.uploadChorePhotoProof(
-          'demo-household',
+          activeHouseholdId,
           heroName,
           taskId,
           compressedUrl
