@@ -366,7 +366,7 @@ export function attachPetBathListeners() {
     stage: 1,
     mode: 'bath'
   });
-  // See PetPenView.js's identical registration for why this is needed --
+  // See src/utils/activeViewCanvasRegistry.js (registerActiveCanvas) for why this is needed --
   // Pet3DViewer.js alone never stops this canvas's RAF loop on navigate-away.
   if (bathPetController) registerActiveCanvas(bathPetController);
 

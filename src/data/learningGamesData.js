@@ -289,7 +289,7 @@ export const ADVENTURE_GAMES = [
   }
 ];
 
-// Backwards-compatibility aliases for QuestMapView & existing links -- these
+// Backwards-compatibility aliases for existing links -- these
 // share the SAME challenge arrays as their parent realm by reference (not a
 // copy) so expanding/fixing the parent's question bank never risks the two
 // silently drifting out of sync again.

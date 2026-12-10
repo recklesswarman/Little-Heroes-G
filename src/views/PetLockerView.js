@@ -341,7 +341,7 @@ export function attachPetLockerListeners() {
   const activePet = store.getActivePet();
 
   // Initialize Interactive 3D Skeletal Pet Gear Studio
-  // See PetPenView.js's identical registration for why this is needed --
+  // See src/utils/activeViewCanvasRegistry.js (registerActiveCanvas) for why this is needed --
   // PetGearStudioViewer.js alone never stops this canvas's RAF loop on navigate-away.
   const gearStudioController = initPetGearStudioViewer('pet-gear-studio-container', { petId: activePet.id });
   if (gearStudioController) registerActiveCanvas(gearStudioController);

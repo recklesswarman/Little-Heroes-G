@@ -116,7 +116,7 @@ await test('word wall patterns: the right word has the pattern and no distractor
   CVC.forEach(([word, others]) => { assert.equal(word.length, 3); others.forEach((o) => { assert.equal(o.length, 3); assert.notEqual(o, word); }); });
 });
 await test('the world adventure map lists the new games and has a read-along branch', () => {
-  // The live mini-game list is every gradeAligned game (WorldAdventureMapView.js); QuestMapView.js is not routed.
+  // The live mini-game list is every gradeAligned game (WorldAdventureMapView.js).
   for (const id of ['rex_read_along', 'rex_word_wall', 'rex_number_dash']) {
     assert.equal(GRADE_LEVEL_GAMES.find((g) => g.id === id).gradeAligned, true, id);
   }
