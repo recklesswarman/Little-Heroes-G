@@ -4,6 +4,7 @@ import { speakRex } from '../services/voiceService.js';
 import { triggerInteractiveCelebration, closeInteractiveCelebration } from './InteractiveCelebrationOverlay.js';
 import { escapeHtml } from '../utils/escapeHtml.js';
 import { resolvePublicAssetUrl } from '../utils/assetUrl.js';
+import { modalDialogAttrs } from '../utils/modalDialogA11y.js';
 
 let shaderAnimationId = null;
 
@@ -116,7 +117,7 @@ export function renderRewardModal() {
       <div class="relative z-10 w-full max-w-md px-margin-mobile flex flex-col items-center justify-center h-full">
         
         <!-- Reward Card Container (Stitch Design Specification) -->
-        <div class="bg-surface-container-high rounded-4xl p-6 sm:p-8 w-full max-h-[90vh] overflow-y-auto my-auto flex flex-col items-center justify-center shadow-[0_12px_0_0_#121d26] border-2 border-outline-variant relative text-center animate-scale-up">
+        <div ${modalDialogAttrs('reward', 'reward-modal-title')} class="bg-surface-container-high rounded-4xl p-6 sm:p-8 w-full max-h-[90vh] overflow-y-auto my-auto flex flex-col items-center justify-center shadow-[0_12px_0_0_#121d26] border-2 border-outline-variant relative text-center animate-scale-up">
           
           <!-- Confetti/Stars Decorative Elements (Purely CSS/HTML) -->
           <div class="absolute top-4 left-4 text-secondary rotate-12 pointer-events-none">
@@ -133,7 +134,7 @@ export function renderRewardModal() {
           </div>
 
           <!-- Headline -->
-          <h1 class="font-headline-lg-mobile text-2xl sm:text-3xl font-black ${titleColor} mb-6 text-center uppercase tracking-wide drop-shadow-lg">
+          <h1 id="reward-modal-title" class="font-headline-lg-mobile text-2xl sm:text-3xl font-black ${titleColor} mb-6 text-center uppercase tracking-wide drop-shadow-lg">
             ${escapeHtml(reward.title) || 'AWESOME JOB!'}
           </h1>
 
@@ -325,6 +326,17 @@ function clearRewardAutoCloseTimers() {
     clearInterval(rewardCountdownInterval);
     rewardCountdownInterval = null;
   }
+}
+
+export function dismissRewardModal() {
+  clearRewardAutoCloseTimers();
+  if (shaderAnimationId) {
+    cancelAnimationFrame(shaderAnimationId);
+    shaderAnimationId = null;
+  }
+  closeInteractiveCelebration();
+  store.closeReward();
+  return true;
 }
 
 export function attachRewardModalListeners() {

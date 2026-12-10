@@ -4,6 +4,7 @@ import { Sound } from '../audio/sfx.js';
 import { escapeHtml } from '../utils/escapeHtml.js';
 import { speakRex } from '../services/voiceService.js';
 import { preserveScrollPosition } from '../utils/scrollPreserve.js';
+import { modalDialogAttrs } from '../utils/modalDialogA11y.js';
 
 let activeElementFilter = 'All';
 
@@ -55,7 +56,7 @@ export function renderPetSelectionModal() {
 
   return `
     <div id="pet-selection-backdrop" class="fixed inset-0 bg-background/90 backdrop-blur-md z-50 flex items-center justify-center p-3 sm:p-5 animate-fade-in select-none">
-      <div class="bg-surface-container border-4 border-primary/50 rounded-3xl p-4 sm:p-6 max-w-3xl w-full h-[90vh] max-h-[92vh] card-shadow-lg flex flex-col gap-3 sm:gap-4 relative overflow-hidden">
+      <div ${modalDialogAttrs('pet-selection', 'pet-selection-modal-title')} class="bg-surface-container border-4 border-primary/50 rounded-3xl p-4 sm:p-6 max-w-3xl w-full h-[90vh] max-h-[92vh] card-shadow-lg flex flex-col gap-3 sm:gap-4 relative overflow-hidden">
         
         <!-- Header -->
         <div class="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-2 border-b-2 border-surface-container-highest pb-3 shrink-0">
@@ -65,7 +66,7 @@ export function renderPetSelectionModal() {
             </div>
             <div>
               <div class="flex items-center gap-2 flex-wrap">
-                <h2 class="font-headline text-lg sm:text-xl font-black text-inverse-surface">${title}</h2>
+                <h2 id="pet-selection-modal-title" class="font-headline text-lg sm:text-xl font-black text-inverse-surface">${title}</h2>
                 <span class="text-[10px] font-black uppercase px-2.5 py-0.5 rounded-full border ${badgeColor}">
                   ${badgeText}
                 </span>
@@ -77,8 +78,8 @@ export function renderPetSelectionModal() {
           ${
             modalType !== 'starter'
               ? `
-            <button id="pet-selection-close-btn" class="text-on-surface-variant hover:text-error text-2xl p-1 active:scale-95 transition-transform" title="Dismiss">
-              <span class="material-symbols-outlined">close</span>
+            <button id="pet-selection-close-btn" type="button" aria-label="Close Companion Selection" class="text-on-surface-variant hover:text-error text-2xl p-1 active:scale-95 transition-transform" title="Dismiss">
+              <span class="material-symbols-outlined" aria-hidden="true">close</span>
             </button>
           `
               : ''

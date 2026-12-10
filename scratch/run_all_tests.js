@@ -194,7 +194,9 @@ const testFiles = [
   // Ledger mode runs each action's own code and keeps balances on the server:
   'scratch/verify_ledger_parity.mjs',
   // Phase 6: One canonical App Hosting link, retired-host redirects, Pi kiosk URL & cache headers:
-  'scratch/verify_phase6_one_link.mjs'
+  'scratch/verify_phase6_one_link.mjs',
+  // Shared ARIA dialog controller & 10 modal WCAG 2.2 Level A checks:
+  'scratch/verify_modal_dialog_a11y.mjs'
 ];
 
 let allPassed = true;

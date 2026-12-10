@@ -2,6 +2,7 @@ import { store, KID_AVATARS } from '../state/store.js';
 import { firebaseAuth } from '../services/firebaseAuthService.js';
 import { Sound } from '../audio/sfx.js';
 import { speakRex } from '../services/voiceService.js';
+import { modalDialogAttrs } from '../utils/modalDialogA11y.js';
 
 let selectedAvatar = KID_AVATARS[0].url;
 let authErrorMessage = '';
@@ -22,7 +23,7 @@ export function renderLandingAuthModal() {
       <div class="fixed -top-20 -left-20 w-96 h-96 rounded-full bg-primary/20 blur-3xl pointer-events-none"></div>
       <div class="fixed -bottom-20 -right-20 w-96 h-96 rounded-full bg-secondary/20 blur-3xl pointer-events-none"></div>
 
-      <div class="relative w-full max-w-lg bg-surface-container border-4 border-surface-container-highest/80 rounded-3xl p-5 sm:p-8 card-shadow-lg shadow-2xl flex flex-col gap-5 my-auto overflow-hidden">
+      <div ${modalDialogAttrs('landing-auth', 'landing-auth-modal-title')} class="relative w-full max-w-lg bg-surface-container border-4 border-surface-container-highest/80 rounded-3xl p-5 sm:p-8 card-shadow-lg shadow-2xl flex flex-col gap-5 my-auto overflow-hidden">
         
         ${step === 'auth' ? renderWelcomeAuthScreen() : ''}
         ${step === 'choice' ? renderHouseholdChoiceScreen(parentDisplayName) : ''}
@@ -83,7 +84,7 @@ function renderWelcomeAuthScreen() {
       </div>
 
       <div class="flex flex-col gap-1">
-        <h1 class="font-headline text-2xl sm:text-3xl font-black text-white tracking-tight">
+        <h1 id="landing-auth-modal-title" class="font-headline text-2xl sm:text-3xl font-black text-white tracking-tight">
           Little Hero Adventures
         </h1>
         <p class="text-xs sm:text-sm text-slate-300 font-bold max-w-sm mx-auto leading-relaxed">
@@ -207,7 +208,7 @@ function renderHouseholdChoiceScreen(parentDisplayName) {
       <div class="w-14 h-14 rounded-2xl bg-secondary/20 text-secondary border border-secondary/40 flex items-center justify-center text-2xl shadow-xs">
         👋
       </div>
-      <h2 class="font-headline text-xl sm:text-2xl font-black text-white">
+      <h2 id="landing-auth-modal-title" class="font-headline text-xl sm:text-2xl font-black text-white">
         Welcome, ${parentDisplayName}!
       </h2>
       <p class="text-xs sm:text-sm text-slate-300 font-bold max-w-sm mx-auto">
@@ -285,7 +286,7 @@ function renderCreateHouseholdScreen(parentDisplayName) {
     </div>
 
     <div class="flex flex-col gap-1 text-center">
-      <h2 class="font-headline text-xl sm:text-2xl font-black text-white">
+      <h2 id="landing-auth-modal-title" class="font-headline text-xl sm:text-2xl font-black text-white">
         Name Your Household 🏰
       </h2>
       <p class="text-xs text-slate-300 font-bold">
@@ -394,7 +395,7 @@ function renderJoinHouseholdScreen() {
     </div>
 
     <div class="flex flex-col gap-1 text-center">
-      <h2 class="font-headline text-xl sm:text-2xl font-black text-white">
+      <h2 id="landing-auth-modal-title" class="font-headline text-xl sm:text-2xl font-black text-white">
         Enter Family Sync Code 🔗
       </h2>
       <p class="text-xs text-slate-300 font-bold">
@@ -433,6 +434,28 @@ function renderJoinHouseholdScreen() {
 
     </form>
   `;
+}
+
+/**
+ * Handles Escape key in LandingAuthModal: steps back from create/join sub-steps,
+ * while keeping mandatory auth/choice gates open.
+ */
+export function handleLandingAuthEscape() {
+  const state = store.getState();
+  const step = (!state.isAuthenticated || !state.isHouseholdConfigured) && state.householdSetupStep === 'ready'
+    ? 'auth'
+    : (state.householdSetupStep || 'auth');
+  if (step === 'create' || step === 'join') {
+    Sound.click();
+    const parentUser = state.household?.parentUser;
+    if (parentUser && parentUser.uid) {
+      store.setHouseholdSetupStep('choice');
+    } else {
+      store.setHouseholdSetupStep('auth');
+    }
+    return true;
+  }
+  return false;
 }
 
 /**
