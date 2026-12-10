@@ -44,14 +44,14 @@ export function renderTopHeader() {
           <span class="material-symbols-outlined text-xs sm:text-sm text-on-surface-variant hidden sm:inline-block shrink-0">expand_more</span>
         </button>
 
-        <!-- Hero HQ Bedroom & Secret Base Quick Shortcut (Tablet/Desktop) -->
-        <button id="header-hero-hq-btn" title="Hero HQ Bedroom & Secret Base" aria-label="Hero HQ" class="hidden md:flex bg-surface-container hover:bg-surface-bright text-primary rounded-2xl px-2.5 py-1.5 sm:px-3 sm:py-2 border-2 border-emerald-400/40 chunky-btn-sm transition-all items-center gap-1 active:scale-95 min-h-[44px] shrink-0">
+        <!-- Hero HQ Bedroom & Secret Base Quick Shortcut -->
+        <button id="header-hero-hq-btn" title="Hero HQ Bedroom & Secret Base" aria-label="Hero HQ" class="flex bg-surface-container hover:bg-surface-bright text-primary rounded-2xl px-2 py-1.5 sm:px-3 sm:py-2 border-2 border-emerald-400/40 chunky-btn-sm transition-all items-center justify-center gap-1 active:scale-95 min-w-[44px] min-h-[44px] shrink-0">
           <span class="text-sm sm:text-base">🏠</span>
           <span class="font-headline text-xs font-black text-emerald-400 hidden lg:inline">HQ</span>
         </button>
 
         <!-- Bedtime Sanctuary Quick Shortcut -->
-        <button id="header-bedtime-btn" title="Bedtime Wind-Down Sanctuary & AI Storybook" aria-label="Bedtime Sanctuary" class="bg-surface-container hover:bg-surface-bright text-[#ffb961] rounded-2xl px-2 py-1.5 sm:px-3 sm:py-2 border-2 border-[#ffb961]/40 chunky-btn-sm transition-all flex items-center gap-1 active:scale-95 min-h-lg sm:min-h-[44px] shrink-0">
+        <button id="header-bedtime-btn" title="Bedtime Wind-Down Sanctuary & AI Storybook" aria-label="Bedtime Sanctuary" class="bg-surface-container hover:bg-surface-bright text-[#ffb961] rounded-2xl px-2 py-1.5 sm:px-3 sm:py-2 border-2 border-[#ffb961]/40 chunky-btn-sm transition-all flex items-center justify-center gap-1 active:scale-95 min-w-[44px] min-h-[44px] shrink-0">
           <span class="text-sm sm:text-base">🌙</span>
           <span class="font-headline text-xs font-black text-[#ffb961] hidden sm:inline">Bedtime</span>
         </button>
