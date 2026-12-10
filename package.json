@@ -50,6 +50,7 @@
     "@tailwindcss/forms": "^0.5.10",
     "@tailwindcss/postcss": "^4.3.3",
     "@types/ws": "^8.18.1",
+    "firebase-tools": "15.39.0",
     "postcss": "^8.5.3",
     "tailwindcss": "^4.3.3",
     "vite": "^6.2.0",
