@@ -18,20 +18,29 @@ async function deleteLegacyCaches() {
 
 export function registerServiceWorker() {
   if (typeof window === 'undefined' || !('serviceWorker' in navigator)) return;
-  deleteLegacyCaches();
-  registerSW({
-    immediate: true,
-    onOfflineReady() {
-      console.log('[PWA] Ready to work offline.');
-    },
-    onRegisteredSW(swUrl, registration) {
-      // Check for a fresh build every hour while the app stays open on a tablet.
-      if (registration) {
-        setInterval(() => registration.update().catch(() => {}), 60 * 60 * 1000);
+
+  const startRegistration = () => {
+    deleteLegacyCaches();
+    registerSW({
+      immediate: false,
+      onOfflineReady() {
+        console.log('[PWA] Ready to work offline.');
+      },
+      onRegisteredSW(swUrl, registration) {
+        // Check for a fresh build every hour while the app stays open on a tablet.
+        if (registration) {
+          setInterval(() => registration.update().catch(() => {}), 60 * 60 * 1000);
+        }
+      },
+      onRegisterError(err) {
+        console.warn('[PWA] Service Worker registration skipped:', err);
       }
-    },
-    onRegisterError(err) {
-      console.warn('[PWA] Service Worker registration skipped:', err);
-    }
-  });
+    });
+  };
+
+  if (typeof document !== 'undefined' && document.readyState === 'complete') {
+    startRegistration();
+  } else {
+    window.addEventListener('load', startRegistration, { once: true });
+  }
 }

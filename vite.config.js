@@ -303,28 +303,105 @@ function geminiServerPlugin() {
   };
 }
 
-// Offline support via vite-plugin-pwa (Workbox generateSW). The app shell (JS,
-// CSS, HTML, icons) is precached with content hashes; the large public/ media
-// (3D models, audio, images, ~45 MB) is cached on first use instead so the
-// first install stays small. Old precaches are removed on activate
-// (cleanupOutdatedCaches) and the new worker takes over open tabs at once
-// (skipWaiting + clientsClaim).
-function pwaPlugin() {
+function normalizeShellAssetUrl(rawUrl, basePath = '/') {
+  if (!rawUrl) return null;
+  const trimmed = rawUrl.trim();
+  if (!trimmed || /^(?:https?:)?\/\//i.test(trimmed) || trimmed.startsWith('data:')) return null;
+  let clean = trimmed.split(/[?#]/)[0];
+  const normalizedBase = basePath.endsWith('/') ? basePath : `${basePath}/`;
+  if (normalizedBase !== '/' && clean.startsWith(normalizedBase)) {
+    clean = clean.slice(normalizedBase.length);
+  }
+  clean = clean.replace(/^\.\//, '').replace(/^\/+/, '');
+  return clean || null;
+}
+
+function extractAppShellAssets(distIndexHtmlPath, basePath = '/') {
+  const html = readFileSync(distIndexHtmlPath, 'utf8');
+  const assets = new Set();
+
+  for (const match of html.matchAll(/<script\b[^>]*\bsrc=["']([^"']+)["'][^>]*>/gi)) {
+    const normalized = normalizeShellAssetUrl(match[1], basePath);
+    if (normalized) assets.add(normalized);
+  }
+
+  for (const match of html.matchAll(/<link\b[^>]*>/gi)) {
+    const tag = match[0];
+    const relMatch = tag.match(/\brel=["']([^"']+)["']/i);
+    if (!relMatch) continue;
+    const relTokens = relMatch[1].toLowerCase().split(/\s+/);
+    if (!relTokens.includes('modulepreload') && !relTokens.includes('stylesheet')) continue;
+    const hrefMatch = tag.match(/\bhref=["']([^"']+)["']/i);
+    if (!hrefMatch) continue;
+    const normalized = normalizeShellAssetUrl(hrefMatch[1], basePath);
+    if (normalized) assets.add(normalized);
+  }
+
+  return assets;
+}
+
+// Offline support via vite-plugin-pwa (Workbox generateSW). Only the core app
+// shell (index.html, manifest, icon-192, Andika fonts, and entry assets linked
+// from built dist/index.html) is precached on install; lazy views, 3D runtimes,
+// Lottie reward JSONs, and public/ media are cached on first use via
+// runtimeCaching so first visits stay fast. Old precaches are removed on
+// activate (cleanupOutdatedCaches) and the new worker takes over open tabs at
+// once (skipWaiting + clientsClaim).
+function pwaPlugin(basePath = '/') {
+  const distIndexHtmlPath = fileURLToPath(new URL('./dist/index.html', import.meta.url));
   return VitePWA({
     registerType: 'autoUpdate',
     injectRegister: false, // registered from src/pwa/registerServiceWorker.js
     filename: 'sw.js',
     manifest: false, // keep the hand-written public/manifest.json
     workbox: {
-      globPatterns: ['**/*.{js,css,html,ico,woff2}', 'icon-*.png', 'manifest.json', 'lottie/*.json'],
+      globPatterns: ['assets/*.{js,css}', 'assets/andika-*.woff2', 'index.html', 'icon-192.png', 'manifest.json'],
       globIgnores: ['**/node_modules/**', 'assets/3d/**'],
-      maximumFileSizeToCacheInBytes: 6 * 1024 * 1024,
+      maximumFileSizeToCacheInBytes: 3 * 1024 * 1024,
+      manifestTransforms: [
+        async (manifestEntries) => {
+          const entryAssets = extractAppShellAssets(distIndexHtmlPath, basePath);
+          const allowedStatic = new Set(['index.html', 'manifest.json', 'icon-192.png']);
+          const manifest = manifestEntries.filter((entry) => (
+            allowedStatic.has(entry.url) ||
+            entryAssets.has(entry.url) ||
+            /^assets\/andika-[^/]+\.woff2$/i.test(entry.url)
+          ));
+          const precachedUrls = new Set(manifest.map((entry) => entry.url));
+          const missing = [...entryAssets].filter((url) => !precachedUrls.has(url));
+          if (missing.length > 0) {
+            throw new Error(`Workbox precache manifest is missing entry shell asset(s) from dist/index.html: ${missing.join(', ')}`);
+          }
+          return { manifest, warnings: [] };
+        }
+      ],
       navigateFallback: 'index.html',
       navigateFallbackDenylist: [/^\/api\//, /\/voice-lab\.html$/],
       cleanupOutdatedCaches: true,
       clientsClaim: true,
       skipWaiting: true,
       runtimeCaching: [
+        {
+          // Lazy code-split JS/CSS chunks (18 views, 3D runtimes, charts, etc.) --
+          // cached on first use so visited screens open offline without bloating install.
+          urlPattern: ({ url, sameOrigin }) => sameOrigin && /\/assets\/.+\.(?:js|css)$/i.test(url.pathname),
+          handler: 'CacheFirst',
+          options: {
+            cacheName: 'lh-lazy-chunks',
+            expiration: { maxEntries: 150, maxAgeSeconds: 60 * 60 * 24 * 30 },
+            cacheableResponse: { statuses: [0, 200] }
+          }
+        },
+        {
+          // Reward Lottie JSON animations under public/lottie/ -- cached on first use.
+          urlPattern: ({ url, sameOrigin }) => sameOrigin && /\/lottie\/[^/]+\.json$/i.test(url.pathname),
+          handler: 'CacheFirst',
+          options: {
+            cacheName: 'lh-lottie',
+            expiration: { maxEntries: 30, maxAgeSeconds: 60 * 60 * 24 * 60 },
+            cacheableResponse: { statuses: [0, 200] }
+          }
+        },
         {
           // 3D models, sounds and images under public/ -- cache-first so the
           // bathroom / bedtime screens work offline after one online visit.
@@ -382,7 +459,7 @@ const isGitHubActions = process.env.GITHUB_ACTIONS === 'true';
 const base = process.env.VITE_BASE_PATH || (process.env.TARGET_HOST === 'firebase' ? '/' : (isGitHubActions ? '/Little-Heroes-G/' : '/'));
 
 export default defineConfig({
-  plugins: [geminiServerPlugin(), pwaPlugin()],
+  plugins: [geminiServerPlugin(), pwaPlugin(base)],
   base,
   build: {
     rollupOptions: {
