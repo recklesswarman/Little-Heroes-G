@@ -1,6 +1,6 @@
 import { getApp } from "firebase/app";
 import { getFunctions, httpsCallable } from "firebase/functions";
-import { auth, functions as existingFunctions } from "../config/firebase.js";
+import { auth, ensureAuthReady, functions as existingFunctions } from "../config/firebase.js";
 import { signInAnonymously } from "firebase/auth";
 import { speakCompanion } from "./voiceService.js";
 import { store } from "../state/store.js";
@@ -111,6 +111,7 @@ export async function talkToRexAGY(message, heroId = null, petId = null) {
   const activePet = store.getActivePet?.();
   const effectivePetId = petId || activePet?.id || "rex";
   const householdId = state.household?.id || null;
+  const householdCode = String(state.household?.syncCode || "").trim().toUpperCase();
   const appState = buildAppState(effectiveHeroId);
   const heroName = appState.hero.name || "Little Hero";
   const safetyCtx = { petName: activePet?.shortName || activePet?.name || 'Rex', childName: heroName, heroId: effectiveHeroId };
@@ -178,13 +179,21 @@ export async function talkToRexAGY(message, heroId = null, petId = null) {
 
   // ── 2. Cloud Function fallback (chatWithPet directly) ──────────────────────
   try {
-    if (auth && !auth.currentUser) {
+    if (!householdCode) {
+      throw new Error("No active household code for chatWithPet");
+    }
+    const user = (await ensureAuthReady?.()) || auth?.currentUser || null;
+    if (!user && auth) {
       try { await signInAnonymously(auth); } catch {}
+    }
+    if (auth && !auth.currentUser) {
+      throw new Error("Firebase auth required for chatWithPet");
     }
     const isToddler = store.isEasyMode?.() ?? true;
     const chatWithPetFn = httpsCallable(functions, "chatWithPet");
     const now = new Date();
     const result = await chatWithPetFn({
+      householdCode,
       heroId: effectiveHeroId,
       message,
       petId: effectivePetId,

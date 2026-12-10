@@ -1,6 +1,7 @@
 import { httpsCallable } from "firebase/functions";
 import { guardReplyText, householdAvoidTopics, logServerSafetyEvents } from './companionSafety.js';
-import { functions } from "../config/firebase.js";
+import { auth, ensureAuthReady, functions } from "../config/firebase.js";
+import { store } from "../state/store.js";
 
 /**
  * Service to call server-side Firebase Cloud Functions powered by Gemini 3.7 Flash (@google/genai).
@@ -20,8 +21,9 @@ class CloudFunctionsService {
    * @param {number} [params.childAge]
    * @returns {Promise<{reply: string, petName: string, timestamp: string}>}
    */
-  async chatWithPet({ petId, petName, message, petStats, childAge, heroId }) {
-    if (!this.functionsInstance) {
+  async chatWithPet({ petId, petName, message, petStats, childAge, heroId, householdCode }) {
+    const resolvedHouseholdCode = String(householdCode || store.getState?.()?.household?.syncCode || "").trim().toUpperCase();
+    if (!this.functionsInstance || !resolvedHouseholdCode) {
       return {
         reply: `*${petName || "Your pet"} gives a warm happy purr!* (Offline mode)`,
         petName: petName || "Hero Pet",
@@ -30,8 +32,21 @@ class CloudFunctionsService {
     }
 
     try {
+      const user = (await ensureAuthReady?.()) || auth?.currentUser || null;
+      if (auth && !user && !auth.currentUser) {
+        throw new Error("Firebase auth required for chatWithPet");
+      }
       const callable = httpsCallable(this.functionsInstance, "chatWithPet");
-      const result = await callable({ petId, petName, message, petStats, childAge, heroId, avoidTopics: householdAvoidTopics() });
+      const result = await callable({
+        householdCode: resolvedHouseholdCode,
+        petId,
+        petName,
+        message,
+        petStats,
+        childAge,
+        heroId,
+        avoidTopics: householdAvoidTopics()
+      });
       logServerSafetyEvents(result.data?.safetyEvents);
       // Checked again here so a reply from any version of the function is safe to show and speak.
       return { ...result.data, reply: guardReplyText(result.data?.reply, { petName }).text };
