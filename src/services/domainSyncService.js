@@ -56,7 +56,7 @@ export function isDomainSyncActive() {
   return _active;
 }
 
-/** fn({ domain, stateKey, items }) runs with the merged list when a snapshot arrives. */
+/** fn({ domain, stateKey, items, hasLocalPending }) runs with the merged list when a snapshot arrives. */
 export function subscribe(fn) {
   if (typeof fn !== 'function') return () => {};
   _listeners.add(fn);
@@ -75,7 +75,7 @@ function _attach(sub) {
     _syncedSort[sub] = merged.syncedSort;
     _seen[sub] = true;
     for (const fn of _listeners) {
-      try { fn({ domain: sub, stateKey, items: merged.items }); } catch (err) { console.warn('[domainSync] subscriber error:', err?.message || err); }
+      try { fn({ domain: sub, stateKey, items: merged.items, hasLocalPending: merged.hasLocalPending }); } catch (err) { console.warn('[domainSync] subscriber error:', err?.message || err); }
     }
   }, (err) => {
     // A device that isn't a member yet is refused; try again shortly instead of going quiet.
@@ -135,9 +135,16 @@ export function stop() {
  * is only written after its first snapshot, so a device never deletes or overwrites what it
  * hasn't seen. Pushes run one at a time, in order.
  *
+ * @param state    store state
+ * @param options  optional `{ domains?: Iterable<string>, onCommitted?: (domains: string[]) => void }`
  * @returns {Promise<{ written: number, deleted: number }>}
  */
-export function pushDomains(state) {
+export function pushDomains(state, options = {}) {
+  const requested = options && options.domains != null
+    ? Array.from(new Set(Array.from(options.domains).filter((d) => DOMAIN_SUBCOLLECTIONS.includes(d))))
+    : DOMAIN_SUBCOLLECTIONS;
+  const onCommitted = typeof options?.onCommitted === 'function' ? options.onCommitted : null;
+  if (requested.length === 0) return Promise.resolve({ written: 0, deleted: 0 });
   const run = async () => {
     if (!_active || !_db || !_code) return { written: 0, deleted: 0 };
     if (typeof firestoreMod.writeBatch !== 'function' || typeof firestoreMod.doc !== 'function') return { written: 0, deleted: 0 };
@@ -147,10 +154,12 @@ export function pushDomains(state) {
     let deleted = 0;
     const ops = [];
     const after = [];
+    const processedDomains = [];
     const stamp = new Date().toISOString();
-    for (const sub of DOMAIN_SUBCOLLECTIONS) {
+    for (const sub of requested) {
       if (!_seen[sub]) continue;
-      const plan = planDomainWrites(sub, state?.[DOMAIN_STATE_KEYS[sub]], { synced: _synced[sub], syncedSort: _syncedSort[sub] });
+      processedDomains.push(sub);
+      const plan = domainSyncService.planDomainWrites(sub, state?.[DOMAIN_STATE_KEYS[sub]], { synced: _synced[sub], syncedSort: _syncedSort[sub] });
       for (const u of plan.upserts) {
         ops.push((batch) => batch.set(firestoreMod.doc(dbRef, 'households', code, sub, u.id), { ...u.data, id: u.id, [STAMP_FIELD]: stamp }));
         after.push(() => { _synced[sub].set(u.id, u.key); if (ORDERED_DOMAINS.has(sub)) _syncedSort[sub].set(u.id, u.sort); });
@@ -167,7 +176,10 @@ export function pushDomains(state) {
       ops.slice(i, i + 450).forEach((op) => op(batch));
       await batch.commit();
     }
-    if (_code === code) after.forEach((fn) => fn());
+    if (_code === code) {
+      after.forEach((fn) => fn());
+      if (onCommitted && processedDomains.length > 0) onCommitted(processedDomains);
+    }
     return { written, deleted };
   };
   const next = _writing.then(run, run);

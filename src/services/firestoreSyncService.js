@@ -937,7 +937,20 @@ class FirestoreSyncService {
       await this._setDoc(docRef, sanitized, { merge: true });
 
       if (split) {
-        await domainSyncService.pushDomains(state);
+        const dirtySnapshot = store.getDirtyDomainVersions();
+        const dirtyDomains = Array.from(dirtySnapshot.keys());
+        if (dirtyDomains.length > 0) {
+          await domainSyncService.pushDomains(state, {
+            domains: dirtyDomains,
+            onCommitted: (committed) => {
+              const committedSnapshot = new Map();
+              for (const d of committed) {
+                if (dirtySnapshot.has(d)) committedSnapshot.set(d, dirtySnapshot.get(d));
+              }
+              store.clearDirtyDomains(committedSnapshot);
+            }
+          });
+        }
       }
 
       state.household.lastSync = "Synced Just Now";
@@ -1282,12 +1295,22 @@ class FirestoreSyncService {
         this.domainSplit = true;
         domainSyncService.start(code, null, { getState: () => store.getState() });
         if (!this._domainUnsub) {
-          this._domainUnsub = domainSyncService.subscribe(({ stateKey, items }) => {
+          this._domainUnsub = domainSyncService.subscribe(({ domain, stateKey, items, hasLocalPending }) => {
             store.applyDomainList(stateKey, items);
             // Edits this device made that the cloud hasn't seen yet, if any.
-            domainSyncService.pushDomains(store.getState()).catch((err) => {
-              console.warn('[sync] list write failed', err?.code || err?.message);
-            });
+            if (hasLocalPending) {
+              const dirtyVer = store.getDirtyDomainVersions().get(domain);
+              domainSyncService.pushDomains(store.getState(), {
+                domains: [domain],
+                onCommitted: (committed) => {
+                  if (dirtyVer !== undefined && committed.includes(domain)) {
+                    store.clearDirtyDomains(new Map([[domain, dirtyVer]]));
+                  }
+                }
+              }).catch((err) => {
+                console.warn('[sync] list write failed', err?.code || err?.message);
+              });
+            }
           });
         }
       }
