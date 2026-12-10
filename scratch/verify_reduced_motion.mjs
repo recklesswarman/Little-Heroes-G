@@ -80,7 +80,7 @@ store.toggleSelectedHeroReducedMotion();
 
 console.log('\n--- 3. TopHeader Calm Motion toggle button ---');
 const headerContainer = document.createElement('div');
-headerContainer.innerHTML = renderTopHeader();
+headerContainer.setMockHtml(renderTopHeader());
 const motionBtn = document.getElementById('header-motion-btn');
 assert(Boolean(motionBtn), 'TopHeader renders #header-motion-btn');
 assert(motionBtn?.getAttribute('type') === 'button', '#header-motion-btn has type="button"');
@@ -91,14 +91,14 @@ attachTopHeaderListeners();
 motionBtn.click();
 assert(store.state.selectedHero.reducedMotion === true, 'Clicking #header-motion-btn toggles selectedHero.reducedMotion on');
 
-headerContainer.innerHTML = renderTopHeader();
+headerContainer.setMockHtml(renderTopHeader());
 const motionBtnOn = document.getElementById('header-motion-btn');
 assert(motionBtnOn?.getAttribute('aria-pressed') === 'true', '#header-motion-btn aria-pressed="true" when Calm Motion is active');
 
 // OS override check: even when hero.reducedMotion is false, aria-pressed reflects OS reduced-motion
 store.setKidReducedMotion('k1', false);
 window.matchMedia = (q) => ({ matches: q === '(prefers-reduced-motion: reduce)' });
-headerContainer.innerHTML = renderTopHeader();
+headerContainer.setMockHtml(renderTopHeader());
 const motionBtnOs = document.getElementById('header-motion-btn');
 assert(motionBtnOs?.getAttribute('aria-pressed') === 'true', '#header-motion-btn aria-pressed="true" when OS prefers-reduced-motion is active');
 assert((motionBtnOs?.getAttribute('title') || '').includes('System Reduced Motion'), '#header-motion-btn tooltip notes OS override');
@@ -107,11 +107,11 @@ window.matchMedia = () => ({ matches: false });
 console.log('\n--- 4. ParentPortalView per-kid Calm Motion toggle ---');
 store.state.isParentUnlocked = true;
 const portalContainer = document.createElement('div');
-portalContainer.innerHTML = renderParentPortalView();
+portalContainer.setMockHtml(renderParentPortalView());
 attachParentPortalListeners();
 const settingsTabBtn = document.querySelector('[data-admin-tab="settings"]');
 if (settingsTabBtn) settingsTabBtn.click();
-portalContainer.innerHTML = renderParentPortalView();
+portalContainer.setMockHtml(renderParentPortalView());
 const portalMotionBtns = document.querySelectorAll('.kid-reduced-motion-btn');
 assert(portalMotionBtns.length === 2, 'ParentPortalView renders one .kid-reduced-motion-btn per hero');
 assert(portalMotionBtns[0]?.getAttribute('aria-pressed') === 'false', 'Kid 1 Calm Motion button starts with aria-pressed="false"');
