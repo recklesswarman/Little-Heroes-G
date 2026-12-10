@@ -53,6 +53,16 @@ export function renderWorldAdventureMapView() {
   const timeOfDay = store.getWorldAdventureMapState().islandTimeOverride || getTimeOfDayDefault();
   const kidDifficulty = hero.gameDifficulty || 'medium';
 
+  if (state.selectedAdventureGameId) {
+    const requestedGame = ADVENTURE_GAMES.find((g) => g.id === state.selectedAdventureGameId);
+    store.state.selectedAdventureGameId = null;
+    if (requestedGame) {
+      activeMiniGame = requestedGame;
+      currentMiniGameIdx = 0;
+      activeChallengeSet = shuffleChallenges(getGameChallenges(requestedGame, kidDifficulty));
+    }
+  }
+
   // 1. IF PLAYING AN ADVENTURE MINI-GAME (Phonics, Math, etc.)
   if (activeMiniGame) {
     const challenges = activeChallengeSet || getGameChallenges(activeMiniGame, kidDifficulty);
@@ -146,7 +156,7 @@ export function renderWorldAdventureMapView() {
           <!-- Total Stars -->
           <div class="bg-[#0f2334] px-3.5 py-1.5 rounded-2xl border-2 border-surface-container-highest flex items-center gap-1.5 shadow-xs">
             <span class="text-[#ffb961] text-base">⭐</span>
-            <span class="font-headline text-xs font-black text-white">${hero.stars || 14} Stars</span>
+            <span class="font-headline text-xs font-black text-white">${hero.stars ?? 0} Stars</span>
           </div>
         </div>
       </div>

@@ -143,7 +143,7 @@ const defaultState = {
   activeView: 'dashboard', // dashboard, quest_map, pet_pen, pet_roster, pet_detail, pet_bath, shop, ar_battle, evolution, dance_party, profile, parent_portal, adventures_map, adventure_game
   previousView: 'dashboard',
   selectedPetDetailId: 1,
-  selectedAdventureGameId: 'phonics_forest',
+  selectedAdventureGameId: null,
   parentCustomWeapons: [],
   parentCustomGear: [],
   parentCustomFurniture: [],
@@ -244,6 +244,7 @@ const defaultState = {
     petSparkMap: {},
     streak: 1,
     stars: 0,
+    practicedLetters: [],
     activePetId: '1',
     unlockedPetIds: ['1'],
     hasChosenStarterPet: true,
@@ -312,6 +313,8 @@ const defaultState = {
       petLevelMap: { ...DEFAULT_PET_LEVEL_MAP },
       petXpMap: { ...DEFAULT_PET_XP_MAP },
       streak: 1,
+      stars: 0,
+      practicedLetters: [],
       completionRate: 100,
       gameDifficulty: 'medium',
       equippedProfileTheme: 'theme_dragon_emerald',
@@ -1570,7 +1573,10 @@ class Store {
       hasChosenStarterPet: sHero.hasChosenStarterPet ?? ((sHero.unlockedPetIds || []).length > 0),
       habitatSlots: sHero.habitatSlots || 1,
       streak: sHero.streak || 1,
-      stars: sHero.stars || 0,
+      stars: sHero.stars ?? listHero?.stars ?? 0,
+      practicedLetters: Array.isArray(sHero.practicedLetters)
+        ? [...sHero.practicedLetters]
+        : (Array.isArray(listHero?.practicedLetters) ? [...listHero.practicedLetters] : []),
       completionRate: sHero.completionRate ?? 100,
       gameDifficulty: sHero.gameDifficulty || 'medium',
       readingFont: Boolean(sHero.readingFont),
@@ -2387,6 +2393,28 @@ class Store {
     this.logAction(`Parent turned ${hero.readingFont ? 'on' : 'off'} easy-reading font for ${hero.name}`, 'Reading Font');
     Sound.click();
     this.saveState(true);
+  }
+
+  recordLetterPractice(letter) {
+    const normalized = String(letter || '').trim().toUpperCase();
+    if (!/^[A-Z]$/.test(normalized)) return false;
+    const hero = this.state?.selectedHero;
+    if (!hero) return false;
+    const current = Array.isArray(hero.practicedLetters) ? hero.practicedLetters : [];
+    if (current.includes(normalized)) {
+      if (!Array.isArray(hero.practicedLetters)) hero.practicedLetters = [...current];
+      return false;
+    }
+    const next = [...current, normalized];
+    hero.practicedLetters = next;
+    const listHero = Array.isArray(this.state.heroes)
+      ? this.state.heroes.find((h) => h.id === hero.id)
+      : null;
+    if (listHero) {
+      listHero.practicedLetters = [...next];
+    }
+    this.saveState(true);
+    return true;
   }
 
   // 4. PER-KID DIFFICULTY CONTROLS (Parent Portal)
@@ -7723,6 +7751,8 @@ class Store {
       this.state.selectedHero.hasChosenStarterPet = hero.hasChosenStarterPet ?? (this.state.selectedHero.unlockedPetIds.length > 0);
       this.state.selectedHero.habitatSlots = hero.habitatSlots || 1;
       this.state.selectedHero.streak = hero.streak || 1;
+      this.state.selectedHero.stars = hero.stars ?? 0;
+      this.state.selectedHero.practicedLetters = Array.isArray(hero.practicedLetters) ? [...hero.practicedLetters] : [];
       this.state.selectedHero.gameDifficulty = hero.gameDifficulty || 'medium';
       this.state.selectedHero.readingFont = Boolean(hero.readingFont);
       this.state.selectedHero.equippedProfileTheme = hero.equippedProfileTheme || 'theme_dragon_emerald';
@@ -7816,6 +7846,8 @@ class Store {
       hasChosenStarterPet: false,
       habitatSlots: 1,
       streak: 1,
+      stars: 0,
+      practicedLetters: [],
       completionRate: 100,
       gameDifficulty: gameDifficulty || 'medium',
       equippedProfileTheme: 'theme_dragon_emerald',
