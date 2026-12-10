@@ -63,13 +63,13 @@ taskArBtn.click();
 assert(navigatedView === 'ar_battle', 'Clicking .task-ar-launch-btn navigated directly to ar_battle');
 abandonBattleIfRunning();
 
-// Click task card itself
+// Click task card body itself (should play voice guidance only, NOT launch ar_battle)
 navigatedView = null;
 const taskCard = document.querySelector('.task-card-item[data-task-card-id="morning_brush"]');
 assert(taskCard !== null, 'Found .task-card-item for morning_brush');
 taskCard.click();
-assert(navigatedView === 'ar_battle', 'Clicking Morning Toothbrush task card launched ar_battle');
-abandonBattleIfRunning();
+assert(navigatedView === null, 'Clicking Morning Toothbrush task card body plays voice guidance without launching ar_battle');
+assert(taskCard.classList.contains('quest-card-speaking'), 'Clicking Morning Toothbrush task card body activates speaking highlight');
 
 console.log('\n--- 3. Testing Toothbrush Adventure Battle in Habit Islands (DashboardView) ---');
 
@@ -86,13 +86,13 @@ habitArBtn.click();
 assert(navigatedView === 'ar_battle', 'Clicking .habit-ar-launch-btn navigated directly to ar_battle');
 abandonBattleIfRunning();
 
-// Click habit card itself
+// Click habit card body itself (should play voice guidance only, NOT launch ar_battle)
 navigatedView = null;
 const habitCard = document.querySelector('.habit-card-item[data-habit-card-id="toothbrush_adventure_battle"]');
 assert(habitCard !== null, 'Found .habit-card-item for toothbrush_adventure_battle');
 habitCard.click();
-assert(navigatedView === 'ar_battle', 'Clicking Toothbrush habit card launched ar_battle');
-abandonBattleIfRunning();
+assert(navigatedView === null, 'Clicking Toothbrush habit card body plays voice guidance without launching ar_battle');
+assert(habitCard.classList.contains('quest-card-speaking'), 'Clicking Toothbrush habit card body activates speaking highlight');
 
 console.log('\n--- 4. Testing Sugar Fortress Boss Summit in QuestMapView ---');
 
