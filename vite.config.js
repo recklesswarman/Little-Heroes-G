@@ -316,7 +316,7 @@ function pwaPlugin() {
     filename: 'sw.js',
     manifest: false, // keep the hand-written public/manifest.json
     workbox: {
-      globPatterns: ['**/*.{js,css,html,ico,woff2}', 'icon-*.png', 'manifest.json', 'lottie/*.json'],
+      globPatterns: ['**/*.{js,css,html,ico}', 'icon-*.png', 'manifest.json', 'lottie/*.json'],
       globIgnores: ['**/node_modules/**', 'assets/3d/**'],
       maximumFileSizeToCacheInBytes: 6 * 1024 * 1024,
       navigateFallback: 'index.html',
@@ -325,6 +325,17 @@ function pwaPlugin() {
       clientsClaim: true,
       skipWaiting: true,
       runtimeCaching: [
+        {
+          // Self-hosted optional fonts (e.g. Andika .woff2) -- cached on first use so
+          // reading views work offline without precaching them on every startup.
+          urlPattern: ({ url, sameOrigin }) => sameOrigin && /\.woff2$/i.test(url.pathname),
+          handler: 'CacheFirst',
+          options: {
+            cacheName: 'lh-fonts',
+            expiration: { maxEntries: 30, maxAgeSeconds: 60 * 60 * 24 * 365 },
+            cacheableResponse: { statuses: [0, 200] }
+          }
+        },
         {
           // 3D models, sounds and images under public/ -- cache-first so the
           // bathroom / bedtime screens work offline after one online visit.

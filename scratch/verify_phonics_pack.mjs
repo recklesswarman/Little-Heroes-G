@@ -170,7 +170,9 @@ await test('Letter Sounds screen shows 26 cards and is routed', () => {
 });
 await test('Andika is self-hosted and used for reading text', () => {
   const main = fs.readFileSync(new URL('../src/main.js', import.meta.url), 'utf8');
-  assert.ok(main.includes("@fontsource/andika/latin-400.css") && main.includes("@fontsource/andika/latin-700.css"));
+  assert.ok(main.includes('ensureAndikaIfUsed'), 'src/main.js loads Andika on demand after render');
+  const loader = fs.readFileSync(new URL('../src/utils/readingFontLoader.js', import.meta.url), 'utf8');
+  assert.ok(loader.includes("@fontsource/andika/latin-400.css") && loader.includes("@fontsource/andika/latin-700.css"));
   const css = fs.readFileSync(new URL('../src/styles/index.css', import.meta.url), 'utf8');
   assert.match(css, /html \.kid-read[\s\S]*'Andika'/);
   assert.ok(css.includes('html .lh-tap-word') && css.includes('html .ra-word'));
