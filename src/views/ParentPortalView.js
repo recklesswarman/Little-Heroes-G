@@ -7746,9 +7746,11 @@ export function attachParentPortalListeners() {
       // Only the companion rules go to the Cloud Function (never the PIN),
       // saved under each kid's id so the chatWithPet fallback finds them.
       const rules = store.getCompanionRules();
-      const heroes = (store.getState().heroes || []).filter((h) => h && h.id);
+      const state = store.getState();
+      const householdCode = state.household?.syncCode || '';
+      const heroes = (state.heroes || []).filter((h) => h && h.id);
       const results = await Promise.all(heroes.map((h) =>
-        cloudFunctionsService.updateCompanionSettings({ heroId: h.id, settings: rules }).catch(() => null)
+        cloudFunctionsService.updateCompanionSettings({ householdCode, heroId: h.id, settings: rules }).catch(() => null)
       ));
       const anyCloud = results.some((r) => r && r.status === 'success');
       flashFeedback('companion-rules-feedback', anyCloud ? '✓ Rules saved' : `✓ Rules ${savedLabel()}`);
