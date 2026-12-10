@@ -25,16 +25,31 @@ const app = getApps().length > 0 ? getApps()[0] : initializeApp();
 const db = getFirestore(app);
 const hRef = db.collection('households').doc(code);
 
-const short = (v) => {
-  const s = JSON.stringify(v);
-  return s === undefined ? 'undefined' : (s.length > 120 ? `${s.slice(0, 117)}...` : s);
+// Firestore can hand map keys back in any order, so compare with keys sorted.
+const canon = (v) => {
+  if (Array.isArray(v)) return v.map(canon);
+  if (v && typeof v === 'object' && typeof v.toDate !== 'function') {
+    return Object.fromEntries(Object.keys(v).sort().map((k) => [k, canon(v[k])]));
+  }
+  return v;
 };
-const diff = (before = {}, after = {}) => {
+const str = (v) => JSON.stringify(canon(v));
+const short = (v) => {
+  const s = str(v);
+  return s === undefined ? 'undefined' : (s.length > 160 ? `${s.slice(0, 157)}...` : s);
+};
+// Changed paths, two levels deep (heroesMap.<kid>.<field>, stateSnapshot.<key>.<field>).
+const diff = (before = {}, after = {}, prefix = '', depth = 0) => {
   const keys = new Set([...Object.keys(before || {}), ...Object.keys(after || {})]);
   const out = [];
-  for (const k of keys) {
-    if (k === 'updatedAt') continue;
-    if (JSON.stringify(before?.[k]) !== JSON.stringify(after?.[k])) out.push(`${k}: ${short(before?.[k])} -> ${short(after?.[k])}`);
+  for (const k of [...keys].sort()) {
+    if (k === 'updatedAt' && depth === 0) continue;
+    const a = before?.[k];
+    const b = after?.[k];
+    if (str(a) === str(b)) continue;
+    const isObj = (x) => x && typeof x === 'object' && !Array.isArray(x);
+    if (depth < 2 && isObj(a) && isObj(b)) out.push(...diff(a, b, `${prefix}${k}.`, depth + 1));
+    else out.push(`${prefix}${k}: ${short(a)} -> ${short(b)}`);
   }
   return out;
 };
@@ -53,7 +68,7 @@ const watch = (label, ref, isDoc = false) => {
     if (changes.length === 0) return;
     counts.set(key, (counts.get(key) || 0) + 1);
     console.log(`${stamp()} ${key}${data?.lastWriterDeviceId ? ` (device ${data.lastWriterDeviceId})` : ''}`);
-    for (const c of changes.slice(0, 15)) console.log(`    ${c}`);
+    for (const c of changes.slice(0, 25)) console.log(`    ${c}`);
   };
   return isDoc
     ? ref.onSnapshot((snap) => onDoc(snap.id, snap.data() || {}))
