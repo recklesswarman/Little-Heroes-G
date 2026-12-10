@@ -15,7 +15,7 @@ const words = (t) => t.split(/\s+/).filter(Boolean).length;
 const lock = { skin: 'sunny golden yellow', noun: 'baby unicorn', avoid: 'green' };
 
 await test('the sentence names the colour, the colour to avoid, and keeps the glow off the pet', () => {
-  assert.equal(petLightLock(lock), 'The baby unicorn stays sunny golden yellow in every light, never green: the glow of the place lights the background, never the baby unicorn, and a soft warm light falls on the baby unicorn.');
+  assert.equal(petLightLock(lock), 'The baby unicorn stays sunny golden yellow from head to tail in every light, never green: the glow of the place lights the background, never the baby unicorn, and a soft warm light falls on the baby unicorn.');
   assert.equal(petLightLock(null), '');
   assert.equal(petLightLock({ skin: '' }), '');
   assert.ok(!petLightLock({ skin: 'yellow<script>', noun: '"x"{}' }).match(/[<>{}"]/), 'cleaned');
@@ -44,7 +44,7 @@ await test('the scene plan passes the kid\'s sheet colour through to both pictur
   };
   const plan = buildScenePlan({ chapterText: 'Mia and Luna splashed in the moonlit pools. Luna found a shell.', bible, request: { petSpecies: 'Unicorn', petSkin: 'sunny golden yellow', realm: { id: 'starlight_cove' } }, chapterIndex: 1 });
   for (const sc of plan.scenes) {
-    if (sc.detailedPrompt.includes('unicorn with sunny golden yellow')) assert.ok(sc.detailedPrompt.includes('The baby unicorn stays sunny golden yellow in every light, never green'));
+    if (sc.detailedPrompt.includes('unicorn with sunny golden yellow')) assert.ok(sc.detailedPrompt.includes('The baby unicorn stays sunny golden yellow from head to tail in every light, never green'));
   }
   assert.ok(plan.scenes.some((sc) => sc.detailedPrompt.includes('in every light')));
 });

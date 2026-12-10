@@ -108,10 +108,16 @@ export function sheetRejected(verdict, { petSkin = '' } = {}) {
 export function redrawLine(verdict, { petSkin = '', petNoun = 'dinosaur' } = {}) {
   const wrong = petColourMismatch(verdict, petSkin);
   const noun = String(petNoun || 'dinosaur').replace(/[^A-Za-z -]/g, '').slice(0, 30) || 'dinosaur';
-  const palette = verdict && verdict.hasPinkOrPurple ? ' Use only blue, teal, green, amber and gold tones; no pink or purple anywhere.' : '';
+  // No green in the palette for a pet that is not green: the word alone pulls a dinosaur green.
+  const tones = petSkin && !['green', 'teal'].includes(skinFamily(petSkin)) ? 'blue, teal, amber and gold' : 'blue, teal, green, amber and gold';
+  const palette = verdict && verdict.hasPinkOrPurple ? ` Use only ${tones} tones; no pink or purple anywhere.` : '';
   // A wrong colour is nearly always the scene's coloured glow tinting the pet: say where the light goes.
   return (wrong
     ? `${POSE_RETRY_LINE} The baby ${noun} is ${petSkin}, exactly like the reference picture, never ${wrong}: the coloured glow of the place does not touch the ${noun}, a soft warm light falls on it.`
+    : petSkin
+    // A redraw for the pose alone also repeats the colour: on 2026-12-10 a right-coloured yellow unicorn that faced the
+    // viewer came back blue from its pose redraw.
+    ? `${POSE_RETRY_LINE} The baby ${noun} stays ${petSkin}, exactly like the reference picture.`
     : POSE_RETRY_LINE) + palette;
 }
 

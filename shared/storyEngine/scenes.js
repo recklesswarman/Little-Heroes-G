@@ -197,6 +197,17 @@ function composePrompt(focus, descriptors, setting) {
 const DETAILED_STYLE = "A soft 3D clay claymation children's storybook illustration, rounded shapes, felt and clay textures";
 const DETAILED_FINISH = 'Everything has gentle rounded edges, tiny hand-made details, soft shadows and a cozy, safe, dreamy feeling.';
 const DETAILED_PALETTE = 'Color palette: midnight teal, starlight cyan, warm amber, emerald green; every glow is cyan, amber or green.';
+// The palette for a picture with a pet that is not green or teal. The word green anywhere in the prompt pulls a
+// dinosaur green: the 24-story evaluation of 2026-12-10 kept an amber orange velociraptor green in 2 of 8 pictures,
+// in warm gold light and after a redraw, although its description already said never green.
+const DETAILED_PALETTE_NO_GREEN = 'Color palette: midnight teal, starlight cyan, warm amber, soft gold; every glow is cyan, amber or gold.';
+
+/** The palette line for one picture: without green when the pet has a known colour that is not green or teal. */
+export function detailedPalette(petLock) {
+  const skin = String(petLock?.skin || '');
+  if (!skin) return DETAILED_PALETTE;
+  return ['green', 'teal'].includes(skinFamily(skin)) ? DETAILED_PALETTE : DETAILED_PALETTE_NO_GREEN;
+}
 
 // What each realm LOOKS like. Written as things to draw (never "no trees"): a picture model paints whatever the
 // prompt names, so an Earth-nature default (hills, fireflies, dusk) would leak into every realm.
@@ -300,7 +311,7 @@ export function petLightLock(lock) {
   const noun = String(lock?.noun || 'pet').replace(/[^A-Za-z '\-]/g, '').trim().slice(0, 30) || 'pet';
   const avoid = String(lock?.avoid || '').replace(/[^A-Za-z]/g, '').slice(0, 12);
   if (!skin) return '';
-  return `The ${noun} stays ${skin} in every light${avoid ? `, never ${avoid}` : ''}: the glow of the place lights the background, never the ${noun}, and a soft warm light falls on the ${noun}.`;
+  return `The ${noun} stays ${skin} from head to tail in every light${avoid ? `, never ${avoid}` : ''}: the glow of the place lights the background, never the ${noun}, and a soft warm light falls on the ${noun}.`;
 }
 
 export function buildDetailedPrompt(parts = {}) {
@@ -328,7 +339,7 @@ export function buildDetailedPrompt(parts = {}) {
       place && art.world ? `Everything around them is ${art.world}.` : '',
       light ? `Lighting: ${atmo.light}.${extra && air ? ` In the air: ${air}.` : ''}${extra ? ` The mood is ${atmo.mood}.` : ''}` : '',
       finish ? DETAILED_FINISH : '',
-      DETAILED_PALETTE,
+      parts.petDesc ? detailedPalette(parts.petLock) : DETAILED_PALETTE,
       parts.petDesc ? petLightLock(parts.petLock) : ''
     ].filter(Boolean).join(' ').replace(/\s{2,}/g, ' ').trim();
   };

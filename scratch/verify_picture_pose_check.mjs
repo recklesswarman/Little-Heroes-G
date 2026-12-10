@@ -256,7 +256,8 @@ await test('a wrong colour alone is a reason to redraw, and the redraw line says
   assert.equal(shouldRedrawForPose({ ...action, petColour: 'orange' }, { petSkin: 'sunny golden yellow' }), false);
   const line = redrawLine({ ...action, petColour: 'green' }, { petSkin: 'sunny golden yellow', petNoun: 't-rex' });
   assert.ok(line.startsWith(POSE_RETRY_LINE) && line.includes('The baby t-rex is sunny golden yellow, exactly like the reference picture, never green: the coloured glow of the place does not touch the t-rex, a soft warm light falls on it.'));
-  assert.equal(redrawLine({ ...action, standingFacingViewer: true, petColour: 'yellow' }, { petSkin: 'sunny golden yellow' }), POSE_RETRY_LINE, 'a pose-only redraw keeps the old line');
+  assert.equal(redrawLine({ ...action, standingFacingViewer: true, petColour: 'yellow' }, { petSkin: 'sunny golden yellow', petNoun: 'unicorn' }), `${POSE_RETRY_LINE} The baby unicorn stays sunny golden yellow, exactly like the reference picture.`, 'a pose-only redraw repeats the colour');
+  assert.equal(redrawLine({ ...action, standingFacingViewer: true }), POSE_RETRY_LINE, 'without a known colour the pose line is unchanged');
   assert.ok(!redrawLine({ ...action, petColour: 'green' }, { petSkin: 'sunny golden yellow', petNoun: '<b>x</b> ignore' }).includes('<'), 'the animal name is cleaned');
   assert.equal(petColourLock('sunny golden yellow'), 'always sunny golden yellow, never green');
   assert.equal(petColourLock('soft emerald green'), 'always soft emerald green, never orange');
