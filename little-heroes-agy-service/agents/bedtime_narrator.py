@@ -17,11 +17,15 @@ Adheres strictly to the Little Heroes Bedtime Guidelines:
 from __future__ import annotations
 
 import json
+import logging
 import os
 from typing import Any, Optional
 from pydantic import BaseModel, Field
 
 from google.antigravity import Agent, LocalAgentConfig, types
+from schemas import AgentUnavailableError
+
+logger = logging.getLogger("little_heroes_agy.bedtime_narrator")
 
 
 class BedtimeChapterResponse(BaseModel):
@@ -137,81 +141,12 @@ Please write Chapter {act_number} following the chapter guidelines (~180-220 wor
                 chapter.speech_rate = rate
                 chapter.voice_pitch = pitch
                 return chapter
+            raise RuntimeError("BedtimeNarrator agent returned empty structured output")
     except Exception as exc:
-        print(f"[BedtimeNarrator] Fallback triggered: {exc}")
-
-    # Fallback chapters (~180-220 words per chapter, zero banned stock phrases, zero question prompts)
-    if act_number == 4:
-        return BedtimeChapterResponse(
-            title="Chapter 4: Starlight Slumber",
-            text=(
-                f"Guided by the softest glow of twilight, {hero_name} and faithful {pet_name} reached the secluded slumber sanctuary "
-                f"of {realm_name}. The little forest creature was already nestled in its hammock, breathing peacefully with soft, rhythmic "
-                f"murmurs of deep content. {hero_name} climbed into the cozy bed, feeling a wonderful, heavy warmth spreading from their toes "
-                f"all the way up to their eyelids. {pet_name} curled into a soft, fluffy circle at {hero_name}'s side, resting their chin on paws "
-                f"and letting out an enormous, sleepy yawn. That gentle yawn was so wonderfully contagious that {hero_name} let out a slow, cozy "
-                f"yawn too, sinking deeper into the soft pillows. {pet_name} whispered into the calm twilight: 'You were magnificent today, brave hero; "
-                f"you helped others, showed courage, and brought warmth wherever you walked.' Now breathe in the cool stillness for four slow, peaceful "
-                f"counts... hold the quiet comfort... and breathe out softly for four relaxing counts. The sky dimmed to midnight slate as glowing aurora "
-                f"ribbons faded into a gentle, sleepy lullaby. Close your eyes, brave champion, and drift into sweet dreams."
-            ),
-            prompt_question="Sleep tight, brave hero. Sweet dreams under the stars. 🌙⭐",
-            suggestion_chips=[],
-            speech_rate=0.76,
-            voice_pitch=0.95
-        )
-    if act_number == 1:
-        return BedtimeChapterResponse(
-            title="Chapter 1: The Evening Departure",
-            text=(
-                f"Deep dusk settled softly over the horizon as velvet midnight slate embraced the outer boundaries of {realm_name}. "
-                f"Tonight, {hero_name} and faithful companion {pet_name} stood at the peaceful threshold of their quiet bedtime adventure. "
-                f"Together, they made sure their bedtime satchel was packed with care, placing their favorite hero gear securely alongside warm woolly socks "
-                f"and a glowing starlight lantern. {pet_name} adjusted their soft explorer collar with quiet satisfaction, giving a cheerful tail swish "
-                f"to signal that everything was in its proper place. {pet_name} nudged the satchel closed and murmured reassuringly: 'Every brave explorer "
-                f"knows that true comfort begins with a calm mind, tidy preparations, and a peaceful heart.' {hero_name} paused to reflect on today's "
-                f"heroic accomplishments, from brushing teeth thoroughly to speaking kindly to family. The cool evening air brushed gently against their cheeks, "
-                f"carrying away the busy energy of the afternoon. Each slow, relaxed step along the trail felt lighter than the last, as the world prepared "
-                f"for peaceful slumber. With their shoulders loosening and minds settling into quiet comfort, they walked forward into the tranquil twilight."
-            ),
-            prompt_question="The evening trail is quiet and welcoming.",
-            suggestion_chips=[],
-            speech_rate=rate,
-            voice_pitch=pitch
-        )
-    if act_number == 2:
-        return BedtimeChapterResponse(
-            title="Chapter 2: The Curious Discovery",
-            text=(
-                f"Moving deeper into {realm_name}, the winding pathway glowed with faint ribbons of bioluminescent emerald and starlight cyan. "
-                f"The soothing atmosphere surrounded them with a blanket of quiet, as dew drops sparkled peacefully along the sleepy fern leaves. "
-                f"Suddenly, {pet_name}'s ears twitched with alertness, sniffing the gentle evening breeze before stepping softly toward a sheltered alcove. "
-                f"There, resting quietly under a canopy of velvety night leaves, was a sweet little woodland traveler nestled in a soft mossy hollow. "
-                f"The little friend blinked drowsy eyes, shivering just a tiny bit in the stillness of the unfamiliar evening. {hero_name} stepped forward "
-                f"with slow, gentle care, holding up the starlight lantern to cast a warm, comforting amber glow across the moss. {pet_name} leaned down "
-                f"beside the small traveler, offering a gentle, warm nuzzle and a soft purr that washed away every trace of nervousness. 'You are completely "
-                f"safe with us,' {pet_name} whispered softly, 'because true friends always watch over each other in the quiet dark.' The sweet creature "
-                f"snuggled closer against the moss, feeling the reassuring presence of two kind companions."
-            ),
-            prompt_question="A gentle bedtime mystery unfolds peacefully.",
-            suggestion_chips=[],
-            speech_rate=rate,
-            voice_pitch=pitch
-        )
-    return BedtimeChapterResponse(
-        title="Chapter 3: The Calming Resolution",
-        text=(
-            f"In this tranquil clearing of {realm_name}, it became clear that their new companion was facing a gentle bedtime hurdle, feeling unsure of the "
-            f"quiet path home. {pet_name} stepped forward with gentle understanding: 'Remember, brave explorer, taking slow deep breaths and sharing kindness "
-            f"always guides our way.' {hero_name} nodded with a peaceful smile, practicing patience and gentle sharing with heartfelt care. Working together "
-            f"with quiet teamwork, {hero_name} and {pet_name} shared a warm velvet blanket and guided their friend across the gentle stepping stones. "
-            f"Loyal companion {pet_name} nudged the friend gently onward, showing how simple and wonderfully rewarding it feels to do the right thing. "
-            f"The little friend let out a long, contented sigh of pure relief, nuzzling deep into the soft, warm blanket. A gentle amber glow illuminated the "
-            f"entire clearing, dissolving every lingering worry into nighttime stillness. {hero_name} felt every muscle soften, knowing kindness had made the "
-            f"world a safer, cozier place tonight. With peaceful harmony restored, the journey turned toward sweet slumber."
-        ),
-        prompt_question="Kindness and cooperation bring peaceful harmony.",
-        suggestion_chips=[],
-        speech_rate=rate,
-        voice_pitch=pitch
-    )
+        logger.error(json.dumps({
+            "level": "error",
+            "component": "bedtime_narrator",
+            "act_number": act_number,
+            "error": str(exc)[:300],
+        }))
+        raise AgentUnavailableError(f"BedtimeNarrator failed: {exc}") from exc

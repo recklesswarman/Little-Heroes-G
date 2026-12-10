@@ -18,7 +18,7 @@
 // locally and then fail at runtime once deployed.
 
 import { onRequest } from "firebase-functions/v2/https";
-import express, { Request, Response } from "express";
+import express, { NextFunction, Request, Response } from "express";
 import { cleanName } from "./storyEngine/safety";
 import { buildRequest, generateBedtimeChapter, generateBedtimeStory } from "./storyEngine/engine";
 import { makeGeminiGenerate } from "./storyEngine/gemini";
@@ -37,6 +37,18 @@ app.use((req: Request, res: Response, next) => {
   next();
 });
 app.use(express.json({ limit: "2mb" }));
+
+app.get(["/health", "/api/gemini/health"], (_req: Request, res: Response) => {
+  const geminiConfigured = Boolean(process.env.GEMINI_API_KEY && process.env.GEMINI_API_KEY.trim());
+  res.setHeader("Cache-Control", "no-store");
+  res.status(geminiConfigured ? 200 : 503).json({
+    status: geminiConfigured ? "ok" : "degraded",
+    service: "little-heroes-voice-api",
+    checks: {
+      gemini: geminiConfigured
+    }
+  });
+});
 
 // --- Minimal in-memory per-IP rate limiter (same shape as server/geminiService.js) ---
 const rateLimitHits = new Map<string, number[]>();
@@ -282,6 +294,33 @@ app.post(["/api/rex/bedtime-story", "/api/gemini/bedtime-story"], async (req: Re
     res.status(500).json({ error: message });
   }
 });
+
+// Global 4-argument Express error middleware (catches malformed JSON and unhandled errors)
+app.use((err: unknown, req: Request, res: Response, next: NextFunction) => {
+  if (res.headersSent) {
+    next(err);
+    return;
+  }
+  const errObj = err as { type?: string; status?: number; statusCode?: number };
+  const isBadRequest =
+    errObj?.type === "entity.parse.failed" ||
+    errObj?.status === 400 ||
+    errObj?.statusCode === 400;
+  const status = isBadRequest ? 400 : 500;
+  console.error(JSON.stringify({
+    level: "error",
+    event: "voice_api_error",
+    method: req.method,
+    path: req.originalUrl || req.path,
+    status,
+    message: errorMessage(err, "Unexpected error")
+  }));
+  res.status(status).json({
+    error: status === 400 ? "Invalid request payload" : "Internal server error"
+  });
+});
+
+export const voiceApiApp = app;
 
 export const api = onRequest(
   { secrets: ["GEMINI_API_KEY"] },

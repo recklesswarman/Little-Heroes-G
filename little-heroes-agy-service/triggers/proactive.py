@@ -16,11 +16,14 @@ from __future__ import annotations
 
 import os
 import json
+import logging
 from typing import Any, Optional
 from pydantic import BaseModel, Field
 
 from google.antigravity import Agent, LocalAgentConfig, types
-from schemas import RexAgentResponse
+from schemas import AgentUnavailableError, RexAgentResponse
+
+logger = logging.getLogger("little_heroes_agy.proactive")
 
 
 class ProactiveTriggerResult(BaseModel):
@@ -97,19 +100,15 @@ async def evaluate_proactive_trigger(
                     res = RexAgentResponse(**data)
                     res.suggested_action = "launch:battle"
                     return ProactiveTriggerResult(should_notify=True, trigger_type=trigger_type, rex_message=res)
-        except Exception:
-            pass
-
-        return ProactiveTriggerResult(
-            should_notify=True,
-            trigger_type=trigger_type,
-            rex_message=RexAgentResponse(
-                reply=f"Rawr! Time for our evening brush battle, {hero_name}! Let's protect our pearly whites before bedtime! 🪥🌙",
-                emotion="curious",
-                voice_tone="energetic",
-                suggested_action="launch:battle"
-            )
-        )
+                raise RuntimeError("Proactive bedtime_checkin agent returned empty structured output")
+        except Exception as exc:
+            logger.error(json.dumps({
+                "level": "error",
+                "component": "proactive",
+                "trigger_type": trigger_type,
+                "error": str(exc)[:300],
+            }))
+            raise AgentUnavailableError(f"Proactive bedtime_checkin failed: {exc}") from exc
 
     # ── Morning Streak ───────────────────────────────────────────────
     elif trigger_type == "morning_streak":
@@ -129,19 +128,15 @@ async def evaluate_proactive_trigger(
                     res = RexAgentResponse(**data)
                     res.suggested_action = "navigate:quest_map"
                     return ProactiveTriggerResult(should_notify=True, trigger_type=trigger_type, rex_message=res)
-        except Exception:
-            pass
-
-        return ProactiveTriggerResult(
-            should_notify=True,
-            trigger_type=trigger_type,
-            rex_message=RexAgentResponse(
-                reply=f"Good morning Little Hero! You're on an awesome {streak}-day streak! Let's conquer today's adventure! 🦖☀️",
-                emotion="excited",
-                voice_tone="energetic",
-                suggested_action="navigate:quest_map"
-            )
-        )
+                raise RuntimeError("Proactive morning_streak agent returned empty structured output")
+        except Exception as exc:
+            logger.error(json.dumps({
+                "level": "error",
+                "component": "proactive",
+                "trigger_type": trigger_type,
+                "error": str(exc)[:300],
+            }))
+            raise AgentUnavailableError(f"Proactive morning_streak failed: {exc}") from exc
 
     # ── Weekly Recap ─────────────────────────────────────────────────
     else:

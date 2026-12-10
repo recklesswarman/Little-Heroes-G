@@ -12,11 +12,15 @@ Roles:
 from __future__ import annotations
 
 import json
+import logging
 import os
 from typing import Any, Optional
 from pydantic import BaseModel, Field
 
 from google.antigravity import Agent, LocalAgentConfig, types
+from schemas import AgentUnavailableError
+
+logger = logging.getLogger("little_heroes_agy.quest_guide")
 
 
 class QuestGuideResponse(BaseModel):
@@ -116,12 +120,11 @@ async def get_quest_guidance(
             data = await resp.structured_output()
             if data:
                 return QuestGuideResponse(**data)
+            raise RuntimeError("QuestGuide agent returned empty structured output")
     except Exception as exc:
-        print(f"[QuestGuide] Fallback triggered: {exc}")
-
-    return QuestGuideResponse(
-        guidance_text=f"Onward {hero_name}! The Path of Valor awaits your courage. Check the quest map for your next shiny badge!",
-        recommended_waypoint_id=current_waypoint_id or "wp_night_teeth",
-        unlocked_biome="Dino Meadow",
-        required_habit_or_chore="Daily Adventure Quest"
-    )
+        logger.error(json.dumps({
+            "level": "error",
+            "component": "quest_guide",
+            "error": str(exc)[:300],
+        }))
+        raise AgentUnavailableError(f"QuestGuide failed: {exc}") from exc

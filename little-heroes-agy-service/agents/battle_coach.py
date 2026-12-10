@@ -12,12 +12,16 @@ Roles:
 from __future__ import annotations
 
 import json
+import logging
 import os
 from typing import Any, Optional
 from pydantic import BaseModel, Field
 
 from google.antigravity import Agent, LocalAgentConfig, types
+from schemas import AgentUnavailableError
 from tools import get_dental_streaks, get_battle_history
+
+logger = logging.getLogger("little_heroes_agy.battle_coach")
 
 
 class BattleCoachResponse(BaseModel):
@@ -117,12 +121,12 @@ async def get_battle_coach_advice(
             data = await resp.structured_output()
             if data:
                 return BattleCoachResponse(**data)
+            raise RuntimeError("BattleCoach agent returned empty structured output")
     except Exception as exc:
-        print(f"[BattleCoach] Fallback triggered: {exc}")
-
-    return BattleCoachResponse(
-        coach_text=f"ENAMEL POWER SURGE! Keep those circles moving, {hero_name}!",
-        suggested_move="scrub",
-        target_quadrant=current_quadrant,
-        urgency="normal"
-    )
+        logger.error(json.dumps({
+            "level": "error",
+            "component": "battle_coach",
+            "boss_id": boss_id,
+            "error": str(exc)[:300],
+        }))
+        raise AgentUnavailableError(f"BattleCoach failed: {exc}") from exc

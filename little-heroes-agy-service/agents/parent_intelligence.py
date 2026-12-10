@@ -17,11 +17,15 @@ and pet companion interactions to produce:
 from __future__ import annotations
 
 import json
+import logging
 import os
 from typing import Any, Optional
 from pydantic import BaseModel, Field
 
 from google.antigravity import Agent, LocalAgentConfig, types
+from schemas import AgentUnavailableError
+
+logger = logging.getLogger("little_heroes_agy.parent_intelligence")
 
 
 class PillarScore(BaseModel):
@@ -110,42 +114,11 @@ Please synthesize the 4-Pillar Developmental Growth Report for this family.
             data = await resp.structured_output()
             if data:
                 return DevelopmentalReportResponse(**data)
+            raise RuntimeError("ParentIntelligence agent returned empty structured output")
     except Exception as exc:
-        print(f"[ParentIntelligence] Fallback triggered: {exc}")
-
-    # Fallback response
-    return DevelopmentalReportResponse(
-        child_or_household_name=child_name,
-        week_label=week_label,
-        executive_summary=f"{child_name} demonstrated wonderful curiosity and enthusiasm this week, maintaining positive momentum across morning and bedtime routines!",
-        routine_mastery_pillar=PillarScore(
-            title="Daily Routine Mastery & Independence",
-            score=88,
-            status="Thriving",
-            key_achievement="Consistently engaged with morning & evening adventure tasks.",
-            actionable_tip="Celebrate their self-starter attitude with positive verbal praise!"
-        ),
-        cognitive_pillar=PillarScore(
-            title="Cognitive Focus & Learning Agility",
-            score=82,
-            status="Thriving",
-            key_achievement="Explored phonics and puzzle adventure games.",
-            actionable_tip="Introduce 5 minutes of Math Mountain during weekend wind-down."
-        ),
-        hygiene_pillar=PillarScore(
-            title="Hygiene Defense & Physical Health",
-            score=90,
-            status="Thriving",
-            key_achievement="Defeated sugar villains with strong brushing combos.",
-            actionable_tip="Keep maintaining the 2-minute cadence twice daily!"
-        ),
-        emotional_pillar=PillarScore(
-            title="Emotional Resilience & Companion Empathy",
-            score=85,
-            status="Thriving",
-            key_achievement="Cared for companion pet with regular treats and affection.",
-            actionable_tip="Ask them how their pet felt after being fed today."
-        ),
-        standout_milestone="Master Defender of Pearly Whites",
-        coach_recommendation_for_next_week="Try letting them choose their morning adventure quest independently."
-    )
+        logger.error(json.dumps({
+            "level": "error",
+            "component": "parent_intelligence",
+            "error": str(exc)[:300],
+        }))
+        raise AgentUnavailableError(f"ParentIntelligence failed: {exc}") from exc

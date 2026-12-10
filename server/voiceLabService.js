@@ -166,6 +166,12 @@ export async function handleVoiceTtsRequest(req, res) {
   }
 }
 
-export async function handleVoiceStatusRequest(req, res) {
-  return res.status(200).json({ ok: true, ...(await checkVoiceLabStatus()) });
+export function createVoiceStatusHandler(deps) {
+  return async function handleVoiceStatusRequest(req, res) {
+    const status = await checkVoiceLabStatus(deps);
+    const ok = Boolean(status.whisper?.reachable && status.piper?.reachable);
+    return res.status(ok ? 200 : 503).json({ ok, ...status });
+  };
 }
+
+export const handleVoiceStatusRequest = createVoiceStatusHandler();
