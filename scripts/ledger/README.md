@@ -159,3 +159,46 @@ clears `domainSyncMode` and deletes the subcollection documents.
 
 Don't use `strip_legacy_fields.mjs` for this on a real household: it also strips the ledger
 fields and the PIN.
+
+## Monitoring & Alerting
+
+`ledgerReconcileNightly` and `ledgerMirrorWalletSummary` emit structured JSON logs via `firebase-functions/logger` (with no child names, email addresses, or PIN hashes) and support two independent alert channels:
+
+### 1. Optional ntfy Webhook (Primary)
+
+Configure the following environment variables on `ledgerReconcileNightly` (matching `server/ntfyService.js`):
+
+- `NTFY_URL`: Base URL of the ntfy server (e.g. `https://ntfy.example.com`). If unset, ntfy delivery is skipped cleanly.
+- `NTFY_TOPIC`: Topic to publish to (default `little-heroes`).
+- `NTFY_TOKEN`: Optional bearer token if the topic requires auth.
+- `NTFY_ENABLED`: Set to `false` to disable ntfy alerts.
+
+Whenever `driftsFound > 0` or `errorsFound > 0`, `ledgerReconcileNightly` sends a POST alert with a 5-second timeout and includes `consecutiveDriftDays` when drift persists across nights. If ntfy is unreachable or times out, it logs a structured `ledger_alert_delivery_error` without aborting the job.
+
+### 2. Cloud Monitoring Log-Based Alert Policy (Backup)
+
+An independent Cloud Monitoring log-based alert policy is defined in `scripts/ledger/monitoring/ledger-alert-policy.json`. It matches:
+
+```
+jsonPayload.event="ledger_reconcile_drift" OR jsonPayload.event="ledger_reconcile_error" OR jsonPayload.event="ledger_mirror_error"
+```
+
+Deploy it to the Firebase/GCP project (attach your notification channel IDs via `--notification-channels`):
+
+```bash
+gcloud monitoring policies create \
+  --project=little-heroes-quest-8842 \
+  --policy-from-file=scripts/ledger/monitoring/ledger-alert-policy.json \
+  --notification-channels="<CHANNEL_RESOURCE_NAME>"
+```
+
+Verify the alert policy with a test structured log entry:
+
+```bash
+gcloud logging write ledger-reconcile-test \
+  '{"event":"ledger_reconcile_error","code":"TEST","heroId":"hero_test","errorsFound":1}' \
+  --payload-type=json \
+  --severity=ERROR \
+  --project=little-heroes-quest-8842
+```
+

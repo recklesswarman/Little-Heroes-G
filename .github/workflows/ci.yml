@@ -57,6 +57,9 @@ jobs:
       - name: Build ledger functions
         working-directory: functions-ledger
         run: npm run build
+      - name: Test ledger functions
+        working-directory: functions-ledger
+        run: npm test
 
   ledger-emulator:
     permissions:

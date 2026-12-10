@@ -3,7 +3,8 @@
   "scripts": {
     "lint": "eslint --ext .js,.ts src",
     "build": "tsc",
-    "build:watch": "tsc --watch"
+    "build:watch": "tsc --watch",
+    "test": "node --test test/*.test.js"
   },
   "engines": {
     "node": "22"

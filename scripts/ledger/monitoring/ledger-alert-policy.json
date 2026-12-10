@@ -1,0 +1,23 @@
+{
+  "displayName": "Little Heroes Ledger Drift & Mirror Errors",
+  "documentation": {
+    "content": "Triggers whenever `ledgerReconcileNightly` logs balance drift (`ledger_reconcile_drift`) or a reconciliation failure (`ledger_reconcile_error`), or when `ledgerMirrorWalletSummary` logs a mirror failure (`ledger_mirror_error`).\n\n### Operator Triage\n1. Open Cloud Logging and filter by `jsonPayload.event=(\"ledger_reconcile_drift\" OR \"ledger_reconcile_error\" OR \"ledger_mirror_error\")`.\n2. Inspect `jsonPayload.code`, `jsonPayload.heroId`, `jsonPayload.mismatches`, and `jsonPayload.consecutiveDriftDays`.\n3. Check `households/{code}/ledger_reports/{dateKey}` in Firestore for the full reconciliation report.\n4. Note: drifted wallets freeze `ledger_config/reconcile` until reconciled; investigate immediately if `consecutiveDriftDays >= 2`.",
+    "mimeType": "text/markdown"
+  },
+  "combiner": "OR",
+  "enabled": true,
+  "conditions": [
+    {
+      "displayName": "Ledger reconcile drift, reconcile error, or mirror error logged",
+      "conditionMatchedLog": {
+        "filter": "jsonPayload.event=\"ledger_reconcile_drift\" OR jsonPayload.event=\"ledger_reconcile_error\" OR jsonPayload.event=\"ledger_mirror_error\""
+      }
+    }
+  ],
+  "alertStrategy": {
+    "notificationRateLimit": {
+      "period": "300s"
+    },
+    "autoClose": "604800s"
+  }
+}
