@@ -13,6 +13,7 @@ import {
   ROOM_THEMES,
   FURNITURE_SLOTS,
   FURNITURE_ITEMS,
+  createDefaultHeroHQ,
   getHQTheme,
   getFurnitureItem,
   getFurnitureForSlot,
@@ -48,35 +49,16 @@ export function renderHeroHQView() {
   const state = store.getState();
   const hero = state.selectedHero || {};
   const baseHQ = store.getHeroHQ ? store.getHeroHQ(hero.id) : state.heroHQ;
+  const defaultHQ = createDefaultHeroHQ();
   const heroHQ = {
-    themeId: 'dino_treehouse',
-    isNightMode: false,
-    equippedFurniture: {
-      bed: 'dino_leaf_canopy',
-      petLounge: 'giant_beanbag',
-      desk: 'hologram_mission_table',
-      decor: 'starlight_projector_lamp',
-      rug: 'hero_road_rug'
-    },
-    unlockedFurnitureIds: [
-      'dino_leaf_canopy',
-      'giant_beanbag',
-      'hologram_mission_table',
-      'starlight_projector_lamp',
-      'hero_road_rug'
-    ],
-    featuredTrophyIds: ['rookie_hero_crest'],
-    redecorateDrawerOpen: false,
-    redecorateActiveCategory: 'themes',
+    ...defaultHQ,
     ...(state.heroHQ || {}),
     ...(baseHQ || {}),
-    equippedFurniture: baseHQ?.placedFurniture || baseHQ?.equippedFurniture || state.heroHQ?.equippedFurniture || {
-      bed: 'dino_leaf_canopy',
-      petLounge: 'giant_beanbag',
-      desk: 'hologram_mission_table',
-      decor: 'starlight_projector_lamp',
-      rug: 'hero_road_rug'
-    }
+    equippedFurniture:
+      baseHQ?.placedFurniture ||
+      baseHQ?.equippedFurniture ||
+      state.heroHQ?.equippedFurniture ||
+      defaultHQ.equippedFurniture
   };
 
   const currentTheme = getHQTheme(heroHQ.themeId || heroHQ.activeTheme);
