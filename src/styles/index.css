@@ -919,3 +919,134 @@ html [data-word-phonics] {
   box-shadow: 0 0 0 2px rgba(255, 185, 97, 0.28);
   transition: background 120ms ease;
 }
+
+/* ==========================================================================
+   Calm Motion / Reduced Motion Mode (WCAG 2.2 SC 2.2.2 & SC 2.3.3)
+   Applies identically via the in-app html.reduced-motion-mode toggle and
+   the OS prefers-reduced-motion: reduce media query.
+   ========================================================================== */
+html.reduced-motion-mode {
+  scroll-behavior: auto !important;
+}
+
+html.reduced-motion-mode .animate-float,
+html.reduced-motion-mode .animate-pulse-glow,
+html.reduced-motion-mode .animate-bounce-slow,
+html.reduced-motion-mode .animate-coin,
+html.reduced-motion-mode .animate-caramel-pulse,
+html.reduced-motion-mode .animate-hero-bubble,
+html.reduced-motion-mode .animate-dino-scrub,
+html.reduced-motion-mode .animate-tongue-scrub,
+html.reduced-motion-mode .animate-villain-hover,
+html.reduced-motion-mode .animate-villain-chomp,
+html.reduced-motion-mode .animate-villain-lunge,
+html.reduced-motion-mode .animate-minion-wiggle,
+html.reduced-motion-mode .animate-minion-drill,
+html.reduced-motion-mode .animate-minion-chomp,
+html.reduced-motion-mode .animate-sugar-drip,
+html.reduced-motion-mode .animate-mouth-glow,
+html.reduced-motion-mode .animate-bubble-fall,
+html.reduced-motion-mode .animate-bubble-float,
+html.reduced-motion-mode .animate-wind-gust,
+html.reduced-motion-mode .animate-pet-fluff,
+html.reduced-motion-mode .animate-water-ripple,
+html.reduced-motion-mode .animate-suds-wobble,
+html.reduced-motion-mode .animate-sparkle-spin,
+html.reduced-motion-mode .glow-effect,
+html.reduced-motion-mode .animate-idle-bob,
+html.reduced-motion-mode .animate-butterfly,
+html.reduced-motion-mode .animate-foot-tap,
+html.reduced-motion-mode .animate-bounce,
+html.reduced-motion-mode .animate-pulse,
+html.reduced-motion-mode .animate-spin,
+html.reduced-motion-mode .animate-ping {
+  animation: none !important;
+}
+
+html.reduced-motion-mode .chunky-btn,
+html.reduced-motion-mode .chunky-btn-sm,
+html.reduced-motion-mode .chunky-btn-lg,
+html.reduced-motion-mode .chunky-button-primary,
+html.reduced-motion-mode button:not(.no-squish),
+html.reduced-motion-mode .tactile-check-btn,
+html.reduced-motion-mode .nav-tab-btn,
+html.reduced-motion-mode .squishy-toy-btn {
+  transition: none !important;
+  will-change: auto;
+}
+
+html.reduced-motion-mode .chunky-btn:active,
+html.reduced-motion-mode .chunky-btn-sm:active,
+html.reduced-motion-mode .chunky-btn-lg:active,
+html.reduced-motion-mode .chunky-button-primary:active,
+html.reduced-motion-mode button:not(.no-squish):active,
+html.reduced-motion-mode .tactile-check-btn:active,
+html.reduced-motion-mode .nav-tab-btn:active,
+html.reduced-motion-mode .squishy-toy-btn:active {
+  transform: none !important;
+  transition: none !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto !important;
+  }
+
+  .animate-float,
+  .animate-pulse-glow,
+  .animate-bounce-slow,
+  .animate-coin,
+  .animate-caramel-pulse,
+  .animate-hero-bubble,
+  .animate-dino-scrub,
+  .animate-tongue-scrub,
+  .animate-villain-hover,
+  .animate-villain-chomp,
+  .animate-villain-lunge,
+  .animate-minion-wiggle,
+  .animate-minion-drill,
+  .animate-minion-chomp,
+  .animate-sugar-drip,
+  .animate-mouth-glow,
+  .animate-bubble-fall,
+  .animate-bubble-float,
+  .animate-wind-gust,
+  .animate-pet-fluff,
+  .animate-water-ripple,
+  .animate-suds-wobble,
+  .animate-sparkle-spin,
+  .glow-effect,
+  .animate-idle-bob,
+  .animate-butterfly,
+  .animate-foot-tap,
+  .animate-bounce,
+  .animate-pulse,
+  .animate-spin,
+  .animate-ping {
+    animation: none !important;
+  }
+
+  .chunky-btn,
+  .chunky-btn-sm,
+  .chunky-btn-lg,
+  .chunky-button-primary,
+  button:not(.no-squish),
+  .tactile-check-btn,
+  .nav-tab-btn,
+  .squishy-toy-btn {
+    transition: none !important;
+    will-change: auto;
+  }
+
+  .chunky-btn:active,
+  .chunky-btn-sm:active,
+  .chunky-btn-lg:active,
+  .chunky-button-primary:active,
+  button:not(.no-squish):active,
+  .tactile-check-btn:active,
+  .nav-tab-btn:active,
+  .squishy-toy-btn:active {
+    transform: none !important;
+    transition: none !important;
+  }
+}

@@ -5,6 +5,7 @@ import { safeImageUrl } from '../utils/safeImageUrl.js';
 import { setFridgeMode } from '../services/fridgeModeService.js';
 import { walletService } from '../services/walletService.js';
 import { CURRENCIES } from '../../shared/ledger/currencies.js';
+import { osPrefersReducedMotion } from '../utils/reducedMotion.js';
 
 /** Short build id for the header badge, e.g. 'v1.0.0-6f8c88f' -> '6f8c88f'. */
 export function getBuildLabel(raw = (typeof window !== 'undefined' ? window.__LITTLE_HEROES_VERSION__ : '')) {
@@ -18,6 +19,19 @@ export function renderTopHeader() {
   const state = store.getState();
   const hero = state.selectedHero;
   const isMuted = Sound.isMuted();
+  const isHeroReducedMotion = Boolean(hero.reducedMotion);
+  const isOsReducedMotion = osPrefersReducedMotion();
+  const isReducedMotionActive = isHeroReducedMotion || isOsReducedMotion;
+  const motionTitle = isOsReducedMotion && !isHeroReducedMotion
+    ? 'Calm Motion On (System Reduced Motion active)'
+    : isHeroReducedMotion
+      ? 'Calm Motion On • Tap to resume animations'
+      : 'Calm Motion • Tap to pause animations';
+  const motionAriaLabel = isOsReducedMotion && !isHeroReducedMotion
+    ? 'Calm Motion: On via system setting. Activate to also enable for this hero'
+    : isHeroReducedMotion
+      ? 'Calm Motion: On. Activate to resume animations'
+      : 'Calm Motion: Off. Activate to pause animations';
   const avatarUrl = safeImageUrl(hero.avatar, KID_AVATARS[0].url);
   const buildLabel = escapeHtml(getBuildLabel());
   const pointsDisplay = walletService.isLegacyLedger()
@@ -30,18 +44,18 @@ export function renderTopHeader() {
   const showReconnectingPill = !walletService.isLegacyLedger() && walletService.getStatus() !== 'live';
 
   return `
-    <header class="bg-surface/95 backdrop-blur-md font-headline docked sticky top-0 border-b-4 border-surface-container-highest shadow-chunky-sm flex justify-between items-center px-2 sm:px-4 md:px-8 h-16 sm:h-18 md:h-20 w-full z-40 max-w-full select-none overflow-hidden">
+    <header class="bg-surface/95 backdrop-blur-md font-headline docked sticky top-0 border-b-4 border-surface-container-highest shadow-chunky-sm flex justify-between items-center px-1.5 sm:px-4 md:px-8 h-16 sm:h-18 md:h-20 w-full z-40 max-w-full select-none overflow-hidden">
       <!-- Left: App Brand & Hero Avatar -->
-      <div class="flex items-center gap-1 sm:gap-2 md:gap-2.5 shrink-0 min-w-0">
-        <button id="header-profile-btn" class="flex items-center gap-1.5 sm:gap-2 bg-surface-container hover:bg-surface-bright rounded-2xl p-1 sm:p-1.5 pr-2 sm:pr-3 border-2 border-surface-container-highest chunky-btn-sm transition-all group active:scale-95 min-h-[44px] shrink-0">
+      <div class="flex items-center gap-1 sm:gap-2 md:gap-2.5 shrink min-w-0">
+        <button id="header-profile-btn" class="flex items-center gap-1 sm:gap-2 bg-surface-container hover:bg-surface-bright rounded-2xl p-1 sm:p-1.5 pr-1.5 sm:pr-3 border-2 border-surface-container-highest chunky-btn-sm transition-all group active:scale-95 min-h-[44px] shrink min-w-0">
           <div class="w-8 h-8 sm:w-10 sm:h-10 md:w-11 md:h-11 rounded-full overflow-hidden border-2 border-primary bg-surface-variant flex items-center justify-center shadow-inner shrink-0">
             <img class="w-full h-full object-cover group-hover:scale-105 transition-transform" src="${escapeHtml(avatarUrl)}" alt="${escapeHtml(hero.name)}" onerror="this.onerror=null; this.src='${KID_AVATARS[0].url}';" />
           </div>
           <div class="flex flex-col text-left min-w-0">
             <span class="text-[9px] text-on-surface-variant font-black uppercase tracking-wider hidden md:block truncate max-w-[90px]">${escapeHtml(hero.title)}</span>
-            <span class="font-headline text-xs sm:text-sm md:text-base font-black text-secondary leading-tight truncate max-w-[65px] sm:max-w-[110px] md:max-w-none">${escapeHtml(hero.name)}</span>
+            <span class="font-headline text-xs sm:text-sm md:text-base font-black text-secondary leading-tight truncate max-w-[56px] xs:max-w-[72px] sm:max-w-[110px] md:max-w-none">${escapeHtml(hero.name)}</span>
           </div>
-          <span class="material-symbols-outlined text-xs sm:text-sm text-on-surface-variant hidden sm:inline-block shrink-0">expand_more</span>
+          <span class="hidden sm:inline-flex shrink-0"><span class="material-symbols-outlined text-xs sm:text-sm text-on-surface-variant">expand_more</span></span>
         </button>
 
         <!-- Hero HQ Bedroom & Secret Base Quick Shortcut (Tablet/Desktop) -->
@@ -80,6 +94,13 @@ export function renderTopHeader() {
         <!-- Fridge Mode Toggle (tablets): turns this device into the Fridge Display, saved on this device -->
         <button id="header-fridge-btn" type="button" role="switch" aria-checked="false" title="Fridge mode: show the family board on this tablet" aria-label="Turn on fridge mode" class="hidden sm:flex bg-surface-container text-on-surface-variant rounded-xl w-10 h-10 sm:w-11 sm:h-11 min-w-lg sm:min-w-[44px] min-h-lg sm:min-h-[44px] chunky-btn-sm border-surface-container-low hover:bg-surface-bright active:scale-95 items-center justify-center transition-all shrink-0">
           <span class="material-symbols-outlined text-base sm:text-lg md:text-xl text-cyan-300" style="font-variation-settings: 'FILL' 1;">kitchen</span>
+        </button>
+
+        <!-- Calm Motion Toggle Button -->
+        <button id="header-motion-btn" type="button" aria-pressed="${isReducedMotionActive ? 'true' : 'false'}" title="${escapeHtml(motionTitle)}" aria-label="${escapeHtml(motionAriaLabel)}" class="bg-surface-container text-on-surface-variant rounded-xl w-10 h-10 sm:w-11 sm:h-11 min-w-lg sm:min-w-[44px] min-h-lg sm:min-h-[44px] chunky-btn-sm ${isReducedMotionActive ? 'border-primary/60' : 'border-surface-container-low'} hover:bg-surface-bright active:scale-95 flex items-center justify-center transition-all shrink-0">
+          <span class="material-symbols-outlined text-base sm:text-lg md:text-xl ${isReducedMotionActive ? 'text-primary' : 'text-tertiary'}" style="font-variation-settings: 'FILL' 1;">
+            ${isReducedMotionActive ? 'motion_photos_off' : 'animation'}
+          </span>
         </button>
 
         <!-- Sound Toggle Button -->
@@ -142,6 +163,13 @@ export function attachTopHeaderListeners() {
       Sound.click();
       setFridgeMode(true);
       store.navigate('fridge');
+    });
+  }
+
+  const motionBtn = document.getElementById('header-motion-btn');
+  if (motionBtn) {
+    motionBtn.addEventListener('click', () => {
+      store.toggleSelectedHeroReducedMotion();
     });
   }
 

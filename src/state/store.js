@@ -1574,6 +1574,7 @@ class Store {
       completionRate: sHero.completionRate ?? 100,
       gameDifficulty: sHero.gameDifficulty || 'medium',
       readingFont: Boolean(sHero.readingFont),
+      reducedMotion: Boolean(sHero.reducedMotion),
       equippedProfileTheme: sHero.equippedProfileTheme || 'theme_dragon_emerald',
       unlockedThemes: [...(sHero.unlockedThemes || ['theme_dragon_emerald'])],
       equippedGear: Array.isArray(sHero.equippedGear) ? [...sHero.equippedGear] : { ...(sHero.equippedGear || {}) },
@@ -2387,6 +2388,37 @@ class Store {
     this.logAction(`Parent turned ${hero.readingFont ? 'on' : 'off'} easy-reading font for ${hero.name}`, 'Reading Font');
     Sound.click();
     this.saveState(true);
+  }
+
+  // Per-kid calm motion (reduced animations) toggle (Parent Portal & Top Header)
+  setKidReducedMotion(kidId, enabled) {
+    const hero = this.state.heroes.find(h => h.id === kidId);
+    if (!hero) return;
+    hero.reducedMotion = Boolean(enabled);
+    if (this.state.selectedHero.id === kidId) {
+      this.state.selectedHero.reducedMotion = hero.reducedMotion;
+    }
+    this.logAction(`Parent turned ${hero.reducedMotion ? 'on' : 'off'} calm motion for ${hero.name}`, 'Calm Motion');
+    Sound.click();
+    this.saveState(true);
+  }
+
+  // Quick-toggle calm motion for the currently selected hero (Top Header)
+  toggleSelectedHeroReducedMotion() {
+    const selectedId = this.state.selectedHero?.id;
+    const hero = this.state.heroes.find(h => h.id === selectedId);
+    const next = !Boolean(hero ? hero.reducedMotion : this.state.selectedHero?.reducedMotion);
+    if (hero) {
+      hero.reducedMotion = next;
+    }
+    if (this.state.selectedHero) {
+      this.state.selectedHero.reducedMotion = next;
+    }
+    const heroName = hero?.name || this.state.selectedHero?.name || 'Hero';
+    this.logAction(`Turned ${next ? 'on' : 'off'} calm motion for ${heroName}`, 'Calm Motion');
+    Sound.click();
+    this.saveState(true);
+    return next;
   }
 
   // 4. PER-KID DIFFICULTY CONTROLS (Parent Portal)
@@ -7725,6 +7757,7 @@ class Store {
       this.state.selectedHero.streak = hero.streak || 1;
       this.state.selectedHero.gameDifficulty = hero.gameDifficulty || 'medium';
       this.state.selectedHero.readingFont = Boolean(hero.readingFont);
+      this.state.selectedHero.reducedMotion = Boolean(hero.reducedMotion);
       this.state.selectedHero.equippedProfileTheme = hero.equippedProfileTheme || 'theme_dragon_emerald';
       this.state.selectedHero.unlockedThemes = hero.unlockedThemes || ['theme_dragon_emerald'];
       // This kid's own pet training level/XP, hunger/hygiene/joy/energy, bond

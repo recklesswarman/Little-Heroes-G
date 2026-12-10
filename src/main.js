@@ -45,6 +45,7 @@ import { initParentNotifications } from './services/parentNotifyService.js';
 import { initAnalytics } from './services/analyticsService.js';
 import { destroyActiveCanvas } from './utils/activeViewCanvasRegistry.js';
 import { isExistingActiveHousehold } from './utils/householdHeuristics.js';
+import { prefersReducedMotion } from './utils/reducedMotion.js';
 
 const app = document.getElementById('app');
 
@@ -476,8 +477,16 @@ function applyReadingFontMode() {
   } catch {}
 }
 
+function applyReducedMotionMode() {
+  try {
+    const on = Boolean(store.getState().selectedHero?.reducedMotion);
+    document.documentElement?.classList?.toggle('reduced-motion-mode', on);
+  } catch {}
+}
+
 function handleStateUpdate() {
   applyReadingFontMode();
+  applyReducedMotionMode();
   const currentView = store.getState().activeView;
   const isViewChange = lastRenderedView !== null && lastRenderedView !== currentView;
   lastRenderedView = currentView;
@@ -487,7 +496,7 @@ function handleStateUpdate() {
   if (
     isViewChange &&
     typeof document.startViewTransition === 'function' &&
-    !window.matchMedia('(prefers-reduced-motion: reduce)').matches
+    !prefersReducedMotion()
   ) {
     // If a previous view transition is still in progress, skip it safely
     if (activeTransition && typeof activeTransition.skipTransition === 'function') {
@@ -558,6 +567,7 @@ initParentLockModal();
 initHouseholdModal();
 store.subscribe(handleStateUpdate);
 applyReadingFontMode();
+applyReducedMotionMode();
 
 // Start Real-Time Live Multi-Device Sync on App Launch ONLY if household is configured
 const activeHouseholdCode = store.getState().household.syncCode;
