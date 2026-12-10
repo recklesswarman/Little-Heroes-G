@@ -9904,7 +9904,11 @@ class Store {
     // The cloud copy was stale somewhere -- a hero field older than ours, or a
     // request that's already resolved (another device re-saved an old copy).
     // Push ours back so every device and the cloud converge.
-    if (repairPushNeeded && typeof this.syncService?.pushStateToCloud === 'function') {
+    // On the ledger, kids' balances and profiles live on the server and the
+    // household copy of the kids is never pushed, so it always looks older than
+    // ours: a repair push would never fix it and two open devices would answer
+    // each other's push forever. Only a legacy household repairs.
+    if (repairPushNeeded && isLegacyLedger() && typeof this.syncService?.pushStateToCloud === 'function') {
       this.syncService.pushStateToCloud(true);
     }
 
