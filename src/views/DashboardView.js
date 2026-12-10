@@ -13,6 +13,52 @@ import { isChoreForHeroToday, dayKey } from '../../shared/familyInsights.js';
 import { getLastCalendarPlan } from '../services/familyCalendarService.js';
 import { BUNDLED_SCHOOL_CALENDAR } from '../../shared/schoolCalendar.js';
 
+let aiQuestGenState = { status: 'idle', heroId: null }; // 'idle' | 'loading' | 'error'
+const proactiveCheckinCache = new Map(); // heroId -> { status: 'pending' | 'ready' | 'none', result: object | null }
+
+export function resetDashboardAsyncState() {
+  aiQuestGenState = { status: 'idle', heroId: null };
+  proactiveCheckinCache.clear();
+}
+
+function renderProactiveCheckinContent(cached) {
+  if (cached?.status === 'ready' && cached.result?.should_notify && cached.result?.rex_message?.reply) {
+    return `
+      <div class="min-h-[68px] px-3.5 py-2.5 bg-linear-to-r from-emerald-500/20 via-surface-container-high to-emerald-500/10 border-2 border-emerald-400/50 rounded-2xl flex items-center justify-between gap-3 shadow-md card-shadow">
+        <div class="flex items-center gap-3 min-w-0">
+          <div class="w-10 h-10 rounded-full bg-emerald-500/15 border border-emerald-400/40 flex items-center justify-center shrink-0 text-xl">
+            🦖
+          </div>
+          <div class="min-w-0">
+            <span class="text-[10px] font-black uppercase tracking-wider text-emerald-400 flex items-center gap-1">
+              <span>Rex Proactive Check-In</span>
+              <span class="material-symbols-outlined text-[12px]">auto_awesome</span>
+            </span>
+            <p class="text-xs sm:text-sm font-bold text-inverse-surface line-clamp-2 leading-snug mt-0.5">${escapeHtml(cached.result.rex_message.reply)}</p>
+          </div>
+        </div>
+        <button id="rex-proactive-action-btn" type="button" class="px-4 py-2 min-h-[44px] rounded-full bg-primary hover:brightness-110 text-on-primary font-headline font-black text-xs shrink-0 shadow-chunky-sm active:scale-95 cursor-pointer transition-all whitespace-nowrap">
+          Let's Go! ✨
+        </button>
+      </div>
+    `;
+  }
+
+  const isPending = !cached || cached.status === 'pending';
+  return `
+    <div class="min-h-[68px] px-3.5 py-2.5 bg-surface-container/40 border border-surface-container-highest/60 rounded-2xl flex items-center justify-between gap-3" data-proactive-placeholder="${isPending ? 'loading' : 'idle'}">
+      <div class="flex items-center gap-3 min-w-0">
+        <div class="w-10 h-10 rounded-full bg-emerald-500/10 border border-emerald-400/25 flex items-center justify-center shrink-0 text-xl ${isPending ? 'animate-pulse' : ''}">
+          🦖
+        </div>
+        <p class="text-xs font-bold text-on-surface-variant truncate">
+          ${isPending ? 'Rex is checking in on your quests...' : 'Rex is cheering you on for today\'s quests!'}
+        </p>
+      </div>
+    </div>
+  `;
+}
+
 export function renderDashboardView() {
   const state = store.getState();
   const hero = state.selectedHero;
@@ -296,8 +342,8 @@ export function renderDashboardView() {
         </div>
       </div>
 
-      <!-- Rex AGY Proactive Check-In Nudge Container -->
-      <div id="rex-proactive-container" class="hidden"></div>
+      <!-- Rex AGY Proactive Check-In Nudge Container (fixed-height reserved slot to prevent layout shift) -->
+      <div id="rex-proactive-container" class="min-h-[68px] w-full">${renderProactiveCheckinContent(proactiveCheckinCache.get(hero?.id || 'default'))}</div>
 
       <!-- Gentle Pet Needs Nudge (Sanctuary) -->
       ${
@@ -648,28 +694,51 @@ export function renderDashboardView() {
       </section>
  
       <!-- ZONE 3: AI Spark Autonomous Micro-Quests (Powered by Gemini 2.5 Flash Subagents) -->
-      <section class="flex flex-col gap-3.5 w-full max-w-full min-w-0">
-        <div class="flex justify-between items-center px-1">
-          <div class="flex items-center gap-2">
-            <span class="material-symbols-outlined text-tertiary text-2xl" style="font-variation-settings: 'FILL' 1;">auto_awesome</span>
-            <h2 class="font-headline text-xl font-black text-inverse-surface">AI Spark Quests</h2>
-            <span class="bg-tertiary/20 text-tertiary text-[9px] font-black uppercase px-2 py-0.5 rounded-full border border-tertiary/40">Subagent Powered</span>
+      ${(() => {
+        const aiStatus = aiQuestGenState.heroId === (hero?.id || 'hero_1') ? aiQuestGenState.status : 'idle';
+        const isGeneratingAi = aiStatus === 'loading';
+        const isAiError = aiStatus === 'error';
+        const recoveryBannerHtml = isAiError ? `
+          <div id="dash-ai-quests-error-banner" role="alert" class="bg-surface-container/90 border-2 border-dashed border-amber-500/60 rounded-3xl px-5 py-7 flex flex-col items-center text-center shadow-lg gap-1 w-full max-w-full min-w-0">
+            <div class="w-14 h-14 rounded-2xl bg-amber-500/15 border border-amber-400/35 flex items-center justify-center text-3xl mb-2">
+              🦕
+            </div>
+            <h4 class="font-headline text-base font-extrabold text-inverse-surface tracking-tight">
+              Rex couldn't fetch new quests
+            </h4>
+            <p class="text-xs text-on-surface-variant font-medium mt-1 mb-4 max-w-xs">
+              Check your connection and try again.
+            </p>
+            <button id="dash-retry-ai-quests-btn" type="button" class="w-full max-w-[220px] min-h-[44px] bg-secondary hover:brightness-110 active:scale-[0.98] text-on-secondary font-headline font-extrabold text-sm py-3 px-6 rounded-2xl chunky-btn border-secondary-container transition-all shadow-md">
+              Try Again
+            </button>
           </div>
-          <button id="dash-generate-ai-quests-btn" class="bg-linear-to-r from-tertiary to-amber-500 text-slate-900 font-headline text-xs font-black px-3.5 py-2 min-h-[44px] rounded-xl chunky-btn-sm border border-tertiary shadow-xs hover:brightness-110 active:scale-95 flex items-center gap-1.5 transition-transform shrink-0" title="Use Gemini 2.5 Flash to generate custom daily micro-quests tailored to your hero">
-            <span id="ai-quest-btn-icon" class="material-symbols-outlined text-sm">sparkles</span>
-            <span id="ai-quest-btn-text">Generate Quests</span>
+        ` : '';
+        return `
+      <section class="flex flex-col gap-3.5 w-full max-w-full min-w-0" data-ai-quests-status="${aiStatus}">
+        <div class="flex justify-between items-center px-1 gap-2">
+          <div class="flex items-center gap-2 min-w-0">
+            <span class="material-symbols-outlined text-tertiary text-2xl shrink-0" style="font-variation-settings: 'FILL' 1;">auto_awesome</span>
+            <h2 class="font-headline text-xl font-black text-inverse-surface truncate">AI Spark Quests</h2>
+            <span class="hidden sm:inline-block bg-tertiary/20 text-tertiary text-[9px] font-black uppercase px-2 py-0.5 rounded-full border border-tertiary/40 shrink-0">Subagent Powered</span>
+          </div>
+          <button id="dash-generate-ai-quests-btn" type="button" ${isGeneratingAi ? 'disabled' : ''} class="bg-linear-to-r from-tertiary to-amber-500 text-slate-900 font-headline text-xs font-black px-3.5 py-2 min-h-[44px] rounded-xl chunky-btn-sm border border-tertiary shadow-xs hover:brightness-110 active:scale-95 flex items-center gap-1.5 transition-transform shrink-0 ${isGeneratingAi ? 'opacity-75 cursor-wait' : ''}" title="Use Gemini 2.5 Flash to generate custom daily micro-quests tailored to your hero">
+            <span id="ai-quest-btn-icon" class="material-symbols-outlined text-sm ${isGeneratingAi ? 'animate-spin' : ''}">auto_awesome</span>
+            <span id="ai-quest-btn-text">${isGeneratingAi ? 'Sparking...' : 'Generate Quests'}</span>
           </button>
         </div>
 
-        ${aiQuests.length === 0 ? `
+        ${recoveryBannerHtml}
+
+        ${aiQuests.length === 0 ? (isAiError ? '' : `
           <div class="bg-surface-container/60 border-2 border-dashed border-tertiary/30 rounded-3xl p-5 text-center flex flex-col items-center gap-2.5 w-full max-w-full min-w-0">
             <div class="w-12 h-12 rounded-2xl bg-tertiary/20 text-tertiary flex items-center justify-center text-2xl">
-              <span class="material-symbols-outlined text-2xl" style="font-variation-settings: 'FILL' 1;">psychology</span>
+              <span class="material-symbols-outlined text-2xl ${isGeneratingAi ? 'animate-spin' : ''}" style="font-variation-settings: 'FILL' 1;">${isGeneratingAi ? 'progress_activity' : 'psychology'}</span>
             </div>
-            <h4 class="font-headline text-sm font-black text-inverse-surface">No Spark Quests Generated Yet</h4>
-            <p class="text-xs text-on-surface-variant max-w-md">Tap "Generate Quests" above to let your companion subagent create custom micro-challenges adapted to your hero's age and habits!</p>
+            <h4 class="font-headline text-sm font-black text-inverse-surface">${isGeneratingAi ? 'Rex is crafting new Spark Quests...' : 'No Spark Quests Generated Yet'}</h4>
+            <p class="text-xs text-on-surface-variant max-w-md">${isGeneratingAi ? 'Hang tight! Your companion is picking fun mini-missions for you.' : 'Tap "Generate Quests" above to let your companion subagent create custom micro-challenges adapted to your hero\'s age and habits!'}</p>
           </div>
-        ` : `
+        `) : `
           <div class="grid grid-cols-1 md:grid-cols-2 gap-3.5 w-full min-w-0">
             ${aiQuests.map((q) => {
               const isPending = store.isTaskPendingApproval(q.id, hero.id);
@@ -749,6 +818,8 @@ export function renderDashboardView() {
           </div>
         `}
       </section>
+        `;
+      })()}
 
       <!-- MINI ADVENTURE MAP QUICK LAUNCHER -->
       <section class="bg-linear-to-r from-surface-container to-surface-container-high rounded-3xl p-4 sm:p-5 border-2 border-secondary-container flex flex-col sm:flex-row items-center justify-between gap-4 card-shadow w-full max-w-full min-w-0">
@@ -833,53 +904,63 @@ export function attachDashboardListeners() {
     });
   }
 
-  // ── Proactive AGY Companion Check-In Nudge ────────────────────────────────
+  // ── Proactive AGY Companion Check-In Nudge (session-cached per hero) ──────
   const heroObj = store.getState().selectedHero || {};
-  checkProactiveTriggerAGY({
-    triggerType: 'bedtime_checkin',
-    heroName: heroObj.name || 'Little Hero',
-    streak: heroObj.streak || 1,
-    brushedEveningToday: !!store.getState().lastBrushedEvening,
-    brushedMorningToday: !!store.getState().lastBrushedMorning,
-    completedQuestsCount: (store.getState().completedWaypointIds || []).length
-  }).then((proactiveResult) => {
-    if (proactiveResult?.should_notify && proactiveResult.rex_message?.reply) {
+  const proactiveHeroKey = heroObj.id || 'default';
+  const bindProactiveAction = (proactiveResult) => {
+    document.getElementById('rex-proactive-action-btn')?.addEventListener('click', () => {
+      Sound.click();
+      const action = proactiveResult?.rex_message?.suggested_action;
+      if (action === 'launch:battle') {
+        launchToothbrushBattle();
+      } else if (action === 'navigate:quest_map') {
+        store.navigate('quest_map');
+      } else if (action === 'navigate:hero_hq') {
+        store.navigate('hero_hq');
+      } else {
+        store.navigate('bedtime_sanctuary');
+      }
+    });
+  };
+
+  const cachedProactive = proactiveCheckinCache.get(proactiveHeroKey);
+  if (cachedProactive) {
+    if (cachedProactive.status === 'ready' && cachedProactive.result) {
+      bindProactiveAction(cachedProactive.result);
+    }
+  } else {
+    proactiveCheckinCache.set(proactiveHeroKey, { status: 'pending', result: null });
+    checkProactiveTriggerAGY({
+      triggerType: 'bedtime_checkin',
+      heroName: heroObj.name || 'Little Hero',
+      streak: heroObj.streak || 1,
+      brushedEveningToday: !!store.getState().lastBrushedEvening,
+      brushedMorningToday: !!store.getState().lastBrushedMorning,
+      completedQuestsCount: (store.getState().completedWaypointIds || []).length
+    }).then((proactiveResult) => {
+      const hasNotify = Boolean(proactiveResult?.should_notify && proactiveResult.rex_message?.reply);
+      const nextEntry = hasNotify
+        ? { status: 'ready', result: proactiveResult }
+        : { status: 'none', result: null };
+      proactiveCheckinCache.set(proactiveHeroKey, nextEntry);
+      const activeHeroKey = store.getState().selectedHero?.id || 'default';
+      if (activeHeroKey !== proactiveHeroKey) return;
       const container = document.getElementById('rex-proactive-container');
       if (container) {
-        container.innerHTML = `
-          <div class="p-3.5 bg-linear-to-r from-emerald-500/20 via-surface-container-high to-amber-500/20 border-2 border-emerald-400/50 rounded-2xl flex items-center justify-between gap-3 shadow-md animate-fade-in card-shadow mb-4">
-            <div class="flex items-center gap-3 min-w-0">
-              <span class="text-3xl shrink-0 animate-bounce">🦖</span>
-              <div class="min-w-0">
-                <span class="text-[10px] font-black uppercase tracking-wider text-emerald-400 flex items-center gap-1">
-                  <span>Rex Proactive Check-In</span>
-                  <span class="material-symbols-outlined text-[12px]">sparkles</span>
-                </span>
-                <p class="text-xs sm:text-sm font-bold text-inverse-surface truncate mt-0.5">${escapeHtml(proactiveResult.rex_message.reply)}</p>
-              </div>
-            </div>
-            <button id="rex-proactive-action-btn" class="px-4 py-2 rounded-xl bg-linear-to-r from-emerald-500 to-[#00d2d3] text-slate-950 font-headline font-black text-xs shrink-0 shadow-chunky-sm active:scale-95 cursor-pointer hover:brightness-110 transition-all">
-              Let's Go! ✨
-            </button>
-          </div>
-        `;
-        container.classList.remove('hidden');
-        document.getElementById('rex-proactive-action-btn')?.addEventListener('click', () => {
-          Sound.click();
-          const action = proactiveResult.rex_message.suggested_action;
-          if (action === 'launch:battle') {
-            launchToothbrushBattle();
-          } else if (action === 'navigate:quest_map') {
-            store.navigate('quest_map');
-          } else if (action === 'navigate:hero_hq') {
-            store.navigate('hero_hq');
-          } else {
-            store.navigate('bedtime_sanctuary');
-          }
-        });
+        container.innerHTML = renderProactiveCheckinContent(nextEntry);
+        if (hasNotify) bindProactiveAction(proactiveResult);
       }
-    }
-  }).catch(() => {});
+    }).catch(() => {
+      const nextEntry = { status: 'none', result: null };
+      proactiveCheckinCache.set(proactiveHeroKey, nextEntry);
+      const activeHeroKey = store.getState().selectedHero?.id || 'default';
+      if (activeHeroKey !== proactiveHeroKey) return;
+      const container = document.getElementById('rex-proactive-container');
+      if (container) {
+        container.innerHTML = renderProactiveCheckinContent(nextEntry);
+      }
+    });
+  }
 
   document.getElementById('dashboard-goto-letters-btn')?.addEventListener('click', () => {
     Sound.bloop();
@@ -1044,48 +1125,57 @@ export function attachDashboardListeners() {
     });
   }
 
-  // AI Spark Quests Generation Listener
+  // AI Spark Quests Generation & Retry Listener
+  const triggerAiQuestGeneration = async () => {
+    const hero = store.getState().selectedHero;
+    const heroKey = hero?.id || 'hero_1';
+    if (aiQuestGenState.status === 'loading' && aiQuestGenState.heroId === heroKey) return;
+
+    Sound.sparkle();
+    const activePet = store.getActivePet();
+    const isEasy = store.isEasyMode();
+
+    aiQuestGenState = { status: 'loading', heroId: heroKey };
+    store.notify();
+
+    // Extract recently completed habit titles to inform personalized quest generation
+    const logs = store.getState().taskCompletionLogs || [];
+    const completedHabits = logs.slice(0, 10).map((l) => l.taskTitle).filter(Boolean);
+
+    try {
+      const res = await requestAutonomousMicroQuests({
+        heroId: heroKey,
+        heroName: hero?.name || 'Little Hero',
+        childAge: isEasy ? 3 : 6,
+        ageTier: isEasy ? 'toddler' : 'kid',
+        petId: activePet?.id || 'rex',
+        completedHabits
+      });
+
+      if (res?.quests && res.quests.length > 0) {
+        aiQuestGenState = { status: 'idle', heroId: heroKey };
+        store.setAiQuests(res.quests, hero?.id);
+        Sound.fanfare();
+        speakRex(`*Happy giggle!* Hooray! I created ${res.quests.length} new spark quests for you!`);
+      } else {
+        aiQuestGenState = { status: 'error', heroId: heroKey };
+        store.notify();
+      }
+    } catch (err) {
+      console.warn("Failed to generate AI quests:", err);
+      aiQuestGenState = { status: 'error', heroId: heroKey };
+      store.notify();
+    }
+  };
+
   const generateQuestsBtn = document.getElementById('dash-generate-ai-quests-btn');
   if (generateQuestsBtn) {
-    generateQuestsBtn.addEventListener('click', async () => {
-      Sound.sparkle();
-      const hero = store.getState().selectedHero;
-      const activePet = store.getActivePet();
-      const isEasy = store.isEasyMode();
+    generateQuestsBtn.addEventListener('click', triggerAiQuestGeneration);
+  }
 
-      const btnIcon = document.getElementById('ai-quest-btn-icon');
-      const btnText = document.getElementById('ai-quest-btn-text');
-      if (btnIcon) btnIcon.classList.add('animate-spin');
-      if (btnText) btnText.textContent = 'Sparking...';
-      generateQuestsBtn.disabled = true;
-
-      // Extract recently completed habit titles to inform personalized quest generation
-      const logs = store.getState().taskCompletionLogs || [];
-      const completedHabits = logs.slice(0, 10).map((l) => l.taskTitle).filter(Boolean);
-
-      try {
-        const res = await requestAutonomousMicroQuests({
-          heroId: hero?.id || 'hero_1',
-          heroName: hero?.name || 'Little Hero',
-          childAge: isEasy ? 3 : 6,
-          ageTier: isEasy ? 'toddler' : 'kid',
-          petId: activePet?.id || 'rex',
-          completedHabits
-        });
-
-        if (res?.quests && res.quests.length > 0) {
-          store.setAiQuests(res.quests, hero?.id);
-          Sound.fanfare();
-          speakRex(`*Happy giggle!* Hooray! I created ${res.quests.length} new spark quests for you!`);
-        }
-      } catch (err) {
-        console.warn("Failed to generate AI quests:", err);
-      } finally {
-        if (btnIcon) btnIcon.classList.remove('animate-spin');
-        if (btnText) btnText.textContent = 'Generate Quests';
-        generateQuestsBtn.disabled = false;
-      }
-    });
+  const retryQuestsBtn = document.getElementById('dash-retry-ai-quests-btn');
+  if (retryQuestsBtn) {
+    retryQuestsBtn.addEventListener('click', triggerAiQuestGeneration);
   }
 
   // AI Spark Quest Completion Listener

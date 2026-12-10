@@ -277,7 +277,7 @@ export function renderPetLockerView() {
                     <span class="text-[10px] font-bold text-on-surface-variant flex items-center gap-1">
                       <span class="material-symbols-outlined text-xs">lock</span> Locked in Shop
                     </span>
-                    <button id="locker-go-shop-btn" class="bg-surface-container-high hover:bg-secondary/20 text-secondary font-headline text-[10px] font-black px-3 py-1.5 rounded-xl border border-secondary/30 active:scale-95 flex items-center gap-1 min-h-[44px]">
+                    <button type="button" class="locker-go-shop-btn bg-surface-container-high hover:bg-secondary/20 text-secondary font-headline text-[10px] font-black px-3 py-1.5 rounded-xl border border-secondary/30 active:scale-95 flex items-center gap-1 min-h-[44px]">
                       <span class="material-symbols-outlined text-xs">shopping_bag</span> Unlock
                     </button>
                   </div>
@@ -402,13 +402,12 @@ export function attachPetLockerListeners() {
   }
 
   // Shop redirect buttons
-  const goShopBtn = document.getElementById('locker-go-shop-btn');
-  if (goShopBtn) {
-    goShopBtn.addEventListener('click', () => {
+  document.querySelectorAll('.locker-go-shop-btn').forEach((btn) => {
+    btn.addEventListener('click', () => {
       Sound.click();
       store.navigate('shop');
     });
-  }
+  });
 
   const footerShopBtn = document.getElementById('locker-footer-shop-btn');
   if (footerShopBtn) {
