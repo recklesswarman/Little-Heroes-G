@@ -1,4 +1,5 @@
 import { Sound } from '../audio/sfx.js';
+import { HABIT_COINS, COINS } from '../utils/userCopy.js';
 import confetti from 'canvas-confetti';
 import { safeConfetti } from '../utils/safeConfetti.js';
 import { walletService, isLegacyLedger } from '../services/walletService.js';
@@ -2262,7 +2263,7 @@ class Store {
       this.state.taskForest.push(newItem);
     }
 
-    this.logAction(`Parent created new chore: '${newItem.title}'`, `+${newItem.coins} Tokens 🪙, +${newItem.points} Points ⭐`);
+    this.logAction(`Parent created new chore: '${newItem.title}'`, `+${newItem.coins} ${COINS} 🪙, +${newItem.points} Points ⭐`);
     Sound.fanfare();
     confetti({ particleCount: 60, spread: 70 });
     this.showReward(
@@ -2421,7 +2422,7 @@ class Store {
 
     if (this.state.selectedHero.coins < theme.costCoins) {
       Sound.hit();
-      this.showReward('Need More Tokens!', `You need ${theme.costCoins - this.state.selectedHero.coins} more Habit Tokens to unlock this profile theme!`, 0, 0, null, 'palette');
+      this.showReward(`Need More ${COINS}!`, `You need ${theme.costCoins - this.state.selectedHero.coins} more ${HABIT_COINS} to unlock this profile theme!`, 0, 0, null, 'palette');
       return;
     }
 
@@ -2496,12 +2497,12 @@ class Store {
       }
 
       this.state.digitalGear.unshift(newItem);
-      this.logAction(`Parent AI Studio generated new ${type}: '${newItem.title}'`, `Price: ${newItem.costCoins} Tokens 🪙`);
+      this.logAction(`Parent AI Studio generated new ${type}: '${newItem.title}'`, `Price: ${newItem.costCoins} ${COINS} 🪙`);
       Sound.fanfare();
       confetti({ particleCount: 80, spread: 90 });
       this.showReward(
         '✨ AI Item Published Live!',
-        `"${newItem.title}" is now live in the Hero Shop for ${newItem.costCoins} Habit Tokens!`,
+        `"${newItem.title}" is now live in the Hero Shop for ${newItem.costCoins} ${HABIT_COINS}!`,
         0,
         0,
         newItem.image,
@@ -2542,7 +2543,7 @@ class Store {
       this.state.digitalGear.unshift(newItem);
       this.showReward(
         '✨ AI Item Published Live!',
-        `"${newItem.title}" is now live in the Hero Shop for ${newItem.costCoins} Habit Tokens!`,
+        `"${newItem.title}" is now live in the Hero Shop for ${newItem.costCoins} ${HABIT_COINS}!`,
         0,
         0,
         newItem.image,
@@ -2923,10 +2924,10 @@ class Store {
     });
 
     const buffMsg = bonusCoins > 0 ? ` (Includes +${bonusCoins} Pet Gear Buff! 🐾)` : '';
-    this.logAction(`${currentHero.name} logged '${habit.title}'`, `+${finalCoins} Tokens 🪙 auto-issued${buffMsg}. (${habit.points} Points ⭐ pending Parent Approval)`);
+    this.logAction(`${currentHero.name} logged '${habit.title}'`, `+${finalCoins} ${COINS} 🪙 auto-issued${buffMsg}. (${habit.points} Points ⭐ pending Parent Approval)`);
     this.showReward(
       `Habit Logged!`,
-      `🪙 +${finalCoins} Habit Tokens auto-added to wallet!${buffMsg}\n⭐ +${habit.points} Gold Points sent to Parent for approval.`,
+      `🪙 +${finalCoins} ${HABIT_COINS} auto-added to wallet!${buffMsg}\n⭐ +${habit.points} Gold Points sent to Parent for approval.`,
       finalCoins,
       finalXP,
       habit.image,
@@ -3078,10 +3079,10 @@ class Store {
     });
 
     const buffMsg = bonusCoins > 0 ? ` (Includes +${bonusCoins} Pet Gear Buff! 🐾)` : '';
-    this.logAction(`${currentHero.name} finished '${task.title}'`, `+${finalCoins} Tokens 🪙 auto-issued${buffMsg}. (${task.points} Points ⭐ pending Parent Approval)`);
+    this.logAction(`${currentHero.name} finished '${task.title}'`, `+${finalCoins} ${COINS} 🪙 auto-issued${buffMsg}. (${task.points} Points ⭐ pending Parent Approval)`);
     this.showReward(
       `Chore Done: ${task.title}!`,
-      `🪙 +${finalCoins} Habit Tokens auto-added to wallet!${buffMsg}\n⭐ +${task.points} Gold Points sent to Parent for approval.`,
+      `🪙 +${finalCoins} ${HABIT_COINS} auto-added to wallet!${buffMsg}\n⭐ +${task.points} Gold Points sent to Parent for approval.`,
       finalCoins,
       finalXP,
       task.image,
@@ -3341,12 +3342,12 @@ class Store {
 
     this.logAction(
       `${currentHero.name} snapped photo proof for '${task.title}'`,
-      `+${totalCoins} Tokens 🪙 auto-issued (incl. +5 bonus!). AI Verified: ${aiConfidence}% confidence.`
+      `+${totalCoins} ${COINS} 🪙 auto-issued (incl. +5 bonus!). AI Verified: ${aiConfidence}% confidence.`
     );
 
     this.showReward(
       '📸 Proof Sent to Rex & Parents!',
-      `${kidFeedback || `Rex says: Incredible job, ${currentHero.name}!`} \n\n🪙 +${totalCoins} Tokens (Includes +5 Photo Bonus!)\n⭐ +${task.points || 10} Gold Points sent to Parent Inbox!`,
+      `${kidFeedback || `Rex says: Incredible job, ${currentHero.name}!`} \n\n🪙 +${totalCoins} ${COINS} (Includes +5 Photo Bonus!)\n⭐ +${task.points || 10} Gold Points sent to Parent Inbox!`,
       totalCoins,
       (task.xp || 20) + 15,
       photoUrl,
@@ -3944,7 +3945,7 @@ class Store {
     this.applyChoreTurboBoost(15, 'Toothbrush AR Battle', true);
     this.logAction(
       `${currentHero?.name || 'Little Hero'} defeated ${boss.name} in Toothbrush Battle! 🪥🦷`,
-      `+${finalCoinsEarned} Tokens 🪙, +${finalXpEarned} XP, +${finalSparksEarned} Sparks ⚡ for active companion pet, 100% Hygiene!`
+      `+${finalCoinsEarned} ${COINS} 🪙, +${finalXpEarned} XP, +${finalSparksEarned} Sparks ⚡ for active companion pet, 100% Hygiene!`
     );
 
     // 8. Audio & Confetti Celebration
@@ -4293,7 +4294,7 @@ class Store {
 
     this.showReward(
       `${pet.name.toUpperCase()} RETURNED! 🎒🎉`,
-      `⚡ +${rewards.sparksAwarded * 2} Training XP for ${pet.name}!\n🪙 +${rewards.coinsAwarded} Habit Tokens & +${rewards.xpAwarded} XP!\n💌 New illustrated postcard added to your Journal!${dropMessage}${gearMessage}`,
+      `⚡ +${rewards.sparksAwarded * 2} Training XP for ${pet.name}!\n🪙 +${rewards.coinsAwarded} ${HABIT_COINS} & +${rewards.xpAwarded} XP!\n💌 New illustrated postcard added to your Journal!${dropMessage}${gearMessage}`,
       rewards.coinsAwarded,
       rewards.xpAwarded,
       null,
@@ -4504,10 +4505,10 @@ class Store {
       status: 'pending'
     });
 
-    this.logAction(`${currentHero.name} completed AI Spark Quest: '${quest.title}'`, `+${coins} Tokens 🪙 auto-issued. (${points} Points ⭐ pending Parent Approval)`);
+    this.logAction(`${currentHero.name} completed AI Spark Quest: '${quest.title}'`, `+${coins} ${COINS} 🪙 auto-issued. (${points} Points ⭐ pending Parent Approval)`);
     this.showReward(
       `Spark Quest Done!`,
-      `🪙 +${coins} Habit Tokens auto-added to wallet!\n⭐ +${points} Gold Points sent to Parent for approval.`,
+      `🪙 +${coins} ${HABIT_COINS} auto-added to wallet!\n⭐ +${points} Gold Points sent to Parent for approval.`,
       coins,
       xp,
       null,
@@ -4546,8 +4547,8 @@ class Store {
       this.showReward(
         `LEVEL UP! Hero Level ${hero.level}!`,
         levelsGained > 1
-          ? `You unlocked new equipment and earned +${bonusCoinsEarned} Bonus Tokens across ${levelsGained} levels!`
-          : 'You unlocked new equipment and earned +50 Bonus Tokens!',
+          ? `You unlocked new equipment and earned +${bonusCoinsEarned} Bonus ${COINS} across ${levelsGained} levels!`
+          : `You unlocked new equipment and earned +50 Bonus ${COINS}!`,
         bonusCoinsEarned,
         0,
         hero.avatar,
@@ -5698,14 +5699,14 @@ class Store {
 
     this.logAction(
       `Parent crafted 3D AR Boss: '${boss.name}'`,
-      `Ready for battle in Toothbrush AR Arena! (HP: ${boss.maxHp}, 🪙 ${boss.rewardCoins} Tokens)`
+      `Ready for battle in Toothbrush AR Arena! (HP: ${boss.maxHp}, 🪙 ${boss.rewardCoins} ${COINS})`
     );
 
     Sound.fanfare();
     confetti({ particleCount: 70, spread: 80, origin: { y: 0.6 } });
     this.showReward(
       '👾 AR Quest Boss Published!',
-      `"${boss.name}" has invaded the AR Battle Arena!\n⚔️ Boss HP: ${boss.maxHp}\n🪙 Bounty: ${boss.rewardCoins} Tokens & ${boss.rewardXP} XP!\n🦷 Grab your toothbrush and defeat the villain!`,
+      `"${boss.name}" has invaded the AR Battle Arena!\n⚔️ Boss HP: ${boss.maxHp}\n🪙 Bounty: ${boss.rewardCoins} ${COINS} & ${boss.rewardXP} XP!\n🦷 Grab your toothbrush and defeat the villain!`,
       0,
       0,
       boss.image,
@@ -5874,8 +5875,8 @@ class Store {
     if (hero.coins < cost) {
       Sound.hit();
       this.showReward(
-        'Need 15 Habit Tokens! 🧺',
-        `You need 15 Tokens 🪙 to host a Group Treat Picnic! Complete a chore or brush teeth to earn more tokens!`,
+        `Need 15 ${HABIT_COINS}! 🧺`,
+        `You need 15 ${COINS} 🪙 to host a Group Treat Picnic! Complete a chore or brush teeth to earn more coins!`,
         0,
         0,
         null,
@@ -5934,8 +5935,8 @@ class Store {
     if (hero.coins < cost) {
       Sound.hit();
       this.showReward(
-        'Need 5 Habit Tokens! 🍎',
-        `You need 5 Tokens 🪙 for a crunchy snack treat! Complete a chore to earn tokens!`,
+        `Need 5 ${HABIT_COINS}! 🍎`,
+        `You need 5 ${COINS} 🪙 for a crunchy snack treat! Complete a chore to earn coins!`,
         0,
         0,
         null,
@@ -6050,12 +6051,12 @@ class Store {
 
     this.logAction(
       `${this.state.selectedHero?.name || 'Hero'} washed and blow-dried ${activePet.name}`,
-      `+25 Tokens 🪙 & +35 XP awarded! Pet is 100% clean and fluffy warm.`
+      `+25 ${COINS} 🪙 & +35 XP awarded! Pet is 100% clean and fluffy warm.`
     );
 
     this.showReward(
       'Sparkling Squeaky Clean & Fluffy!',
-      `You fully washed and blow-dried ${activePet.name}!\n🪙 +25 Habit Tokens auto-added to your wallet!\n⭐ +35 Adventure XP!`,
+      `You fully washed and blow-dried ${activePet.name}!\n🪙 +25 ${HABIT_COINS} auto-added to your wallet!\n⭐ +35 Adventure XP!`,
       25,
       35,
       activePet.avatar || activePet.image,
@@ -6362,8 +6363,8 @@ class Store {
       if (currentCoins < coinCost) {
         Sound.deny();
         this.showReward(
-          'Not Enough Habit Tokens!',
-          `You need ${coinCost - currentCoins} more Habit Tokens for ${item.title || item.name}!`,
+          `Not Enough ${HABIT_COINS}!`,
+          `You need ${coinCost - currentCoins} more ${HABIT_COINS} for ${item.title || item.name}!`,
           0,
           0,
           item.image
@@ -9989,7 +9990,7 @@ class Store {
 
     if (cost > 0 && currentCoins < cost) {
       Sound.pop();
-      return { success: false, reason: `Need ${cost - currentCoins} more Tokens 🪙` };
+      return { success: false, reason: `Need ${cost - currentCoins} more ${COINS} 🪙` };
     }
 
     if (cost > 0) {
@@ -10014,7 +10015,7 @@ class Store {
 
     this.showReward(
       `Unlocked: ${item.name}!`,
-      `Your new ${item.name} is ready in Hero HQ!\n🪙 Spent ${cost} Tokens. Tap to interact anytime!`,
+      `Your new ${item.name} is ready in Hero HQ!\n🪙 Spent ${cost} ${COINS}. Tap to interact anytime!`,
       cost,
       25,
       item.emoji,

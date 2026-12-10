@@ -497,7 +497,7 @@ export function renderQuestMapView() {
                         <span class="material-symbols-outlined text-xs">bolt</span> ${game?.energyCost || 15} Energy
                       </span>
                       <span class="text-primary flex items-center gap-0.5">
-                        <span class="material-symbols-outlined text-xs">monetization_on</span> +${game?.rewardCoins || 25} Tokens
+                        <span class="material-symbols-outlined text-xs">monetization_on</span> +${game?.rewardCoins || 25} Coins
                       </span>
                     </div>
                   </div>

@@ -2,6 +2,7 @@ import { store } from '../state/store.js';
 import { Sound } from '../audio/sfx.js';
 import confetti from 'canvas-confetti';
 import { escapeHtml } from '../utils/escapeHtml.js';
+import { HABIT_COINS, COINS } from '../utils/userCopy.js';
 import { speakRex } from '../services/voiceService.js';
 import { renderPetGearStudioViewer, initPetGearStudioViewer } from '../components/PetGearStudioViewer.js';
 import { preserveScrollPosition } from '../utils/scrollPreserve.js';
@@ -87,7 +88,7 @@ export function renderPetLockerView() {
           <!-- Token Wallet -->
           <div class="bg-surface-container-high px-4 py-2 rounded-full border-2 border-secondary-container flex items-center gap-2 shadow-md min-h-[44px]">
             <span class="material-symbols-outlined text-secondary text-base">monetization_on</span>
-            <span class="font-headline text-xs font-black text-inverse-surface">${coins} Tokens</span>
+            <span class="font-headline text-xs font-black text-inverse-surface">${coins} ${COINS}</span>
           </div>
         </div>
       </div>
@@ -300,7 +301,7 @@ export function renderPetLockerView() {
           </div>
           <div>
             <h4 class="font-headline text-sm font-black text-inverse-surface">Looking for More Outfits & Gear?</h4>
-            <p class="text-xs text-on-surface-variant">Spend your earned Habit Tokens in the Hero Shop to unlock legendary capes, wands, and armor!</p>
+            <p class="text-xs text-on-surface-variant">Spend your earned ${HABIT_COINS} in the Hero Shop to unlock legendary capes, wands, and armor!</p>
           </div>
         </div>
 
@@ -317,7 +318,7 @@ export function renderPetLockerView() {
 function getStatBonusLabel(percent, type) {
   switch (type) {
     case 'coin_boost':
-      return 'Token Payouts';
+      return 'Coin Payouts';
     case 'xp_boost':
       return 'Adventure XP';
     case 'defense_boost':

@@ -11,6 +11,7 @@
  */
 
 import { store } from '../state/store.js';
+import { HABIT_COINS } from '../utils/userCopy.js';
 import { Sound } from '../audio/sfx.js';
 import { speakCompanion, stopCompanionAudio } from '../services/voiceService.js';
 import { escapeHtml } from '../utils/escapeHtml.js';
@@ -590,7 +591,7 @@ export class ArcadeModal {
           <div class="bg-surface-container p-2.5 rounded-xl border border-secondary/30 flex flex-col items-center">
             <span class="text-xl">🪙</span>
             <span class="font-headline text-sm font-black text-secondary">+${coinsWon} Coins</span>
-            <span class="text-[9px] text-on-surface-variant">${result.coinsCapped ? 'Daily Cap Reached (50🪙/day)' : 'Hero Tokens'}</span>
+            <span class="text-[9px] text-on-surface-variant">${result.coinsCapped ? 'Daily Cap Reached (50🪙/day)' : HABIT_COINS}</span>
           </div>
 
           <div class="bg-surface-container p-2.5 rounded-xl border border-amber-500/30 flex flex-col items-center">

@@ -3,6 +3,7 @@ import { registerActiveCanvas } from '../utils/activeViewCanvasRegistry.js';
 import { store } from '../state/store.js';
 import { Sound } from '../audio/sfx.js';
 import { escapeHtml } from '../utils/escapeHtml.js';
+import { HABIT_COINS } from '../utils/userCopy.js';
 import { safeImageUrl } from '../utils/safeImageUrl.js';
 import { renderInlineModel } from '../utils/inlineModel.js';
 import { speakRex } from '../services/voiceService.js';
@@ -357,7 +358,7 @@ export function renderHeroHQView() {
                 <span class="font-black text-yellow-300">${totalTrophies} Cups</span>
               </div>
               <div class="flex justify-between">
-                <span>🪙 Habit Tokens:</span>
+                <span>🪙 ${HABIT_COINS}:</span>
                 <span class="font-black text-cyan-300">${coins}</span>
               </div>
             </div>
@@ -1319,7 +1320,7 @@ export function attachHeroHQListeners() {
       const res = store.unlockHQFurniture(itemId, true);
       if (!res.success) {
         Sound.pop();
-        speakRex(res.reason || 'Not enough Habit Tokens yet! Complete chores to earn more!');
+        speakRex(res.reason || `Not enough ${HABIT_COINS} yet! Complete chores to earn more!`);
       }
     });
   });

@@ -80,8 +80,8 @@ export const PET_GEAR_CATALOG = {
       title: 'Sparkling Starlight Aura',
       icon: 'stars',
       emoji: '🌟',
-      perk: '+5 Bonus Tokens on Chores',
-      desc: 'Swirling star particles reward extra tokens upon chore verification.'
+      perk: '+5 Bonus Coins on Chores',
+      desc: 'Swirling star particles reward extra coins upon chore verification.'
     },
     {
       id: 'flame_core',

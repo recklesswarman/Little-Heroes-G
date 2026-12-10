@@ -383,7 +383,13 @@ await test('Parent Portal card shows each tablet, its status and the setup steps
   assert.ok(html.includes('data-netguard-action="on"'));
   assert.ok(html.includes('milo-tab'));
   assert.ok(html.includes('Private DNS'));
-  assert.ok(html.includes('192.168.1.163'));
+  assert.ok(!html.includes('192.168.1.163'), 'never hardcodes a personal LAN IP');
+  assert.ok(html.includes('Family Internet Filter address'), 'falls back to generic home network text when dnsServerIp is unset');
+  _resetTabletInternetCard({
+    configured: true, now: at('20:10'), dnsServerIp: '10.0.0.5', settings: { youtube: 'strict', safeSearch: true, alerts: true }, skipped: [],
+    tablets: [], devices: []
+  });
+  assert.ok(renderTabletInternetCard().includes('10.0.0.5'), 'renders dnsServerIp from server config when provided');
   _resetTabletInternetCard({ configured: false, error: 'The family Pi did not answer' });
   assert.ok(renderTabletInternetCard().includes('The family Pi did not answer'));
   _resetTabletInternetCard(null);

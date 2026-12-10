@@ -185,7 +185,7 @@ export function renderProfileView() {
             <div class="flex items-center gap-3 mt-2 text-xs font-black">
               <span class="text-secondary flex items-center gap-1">
                 <span class="material-symbols-outlined text-sm" style="font-variation-settings: 'FILL' 1;">monetization_on</span>
-                ${escapeHtml(currentHero.coins)} Tokens
+                ${escapeHtml(currentHero.coins)} Coins
               </span>
               <span class="text-tertiary flex items-center gap-1">
                 <span class="material-symbols-outlined text-sm">star</span>

@@ -72,22 +72,22 @@ export function renderHouseholdLinkModal() {
                 </button>
               </div>
 
-              <!-- Persistent Linking Sliding Window Badge (RFC 6749 Section 6) -->
+              <!-- Automatic Stay-Signed-In Status Badge -->
               <div class="bg-surface-container-lowest p-2.5 rounded-xl border border-primary/30 flex flex-col gap-1 text-[10px]">
                 <div class="flex items-center justify-between text-primary font-black">
                   <span class="flex items-center gap-1">
                     <span class="material-symbols-outlined text-xs">verified_user</span>
-                    Persistent Linking (RFC 6749 §6)
+                    Automatic Stay-Signed-In
                   </span>
-                  <span class="text-on-surface-variant font-mono text-[9px]">Sliding Window</span>
+                  <span class="text-on-surface-variant font-mono text-[9px]">Auto-Renew</span>
                 </div>
                 <p class="text-on-surface-variant text-[9px] font-medium leading-tight">
-                  Account remains linked across transient network drops and periodic refreshes. Active token expiration auto-extends on activity.
+                  This device stays linked across brief Wi-Fi drops and page refreshes, renewing automatically whenever your family uses the app.
                 </p>
                 ${
                   linkSession?.expiresAt
                     ? `<span class="text-[9px] text-on-surface-variant font-bold">
-                         Window Valid Through: <strong class="text-primary">${new Date(linkSession.expiresAt).toLocaleDateString()}</strong>
+                         Stay Signed In Through: <strong class="text-primary">${new Date(linkSession.expiresAt).toLocaleDateString()}</strong>
                        </span>`
                     : ''
                 }

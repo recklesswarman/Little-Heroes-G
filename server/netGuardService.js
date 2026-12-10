@@ -41,7 +41,8 @@ export function getNetGuardConfig(env = process.env) {
     local: !off && hasPihole,
     off,
     file: String(env.NETGUARD_FILE || path.join(os.homedir(), 'apps', 'little-heroes-netguard.json')),
-    timeZone: String(env.REPORT_TIME_ZONE || env.CALENDAR_TIME_ZONE || 'America/New_York').trim()
+    timeZone: String(env.REPORT_TIME_ZONE || env.CALENDAR_TIME_ZONE || 'America/New_York').trim(),
+    dnsServerIp: String(env.NETGUARD_DNS_IP || env.PIHOLE_DNS_IP || '').trim()
   };
 }
 
@@ -270,6 +271,7 @@ export function createNetGuardService({
       error: lastError,
       now: t,
       timeZone: config.timeZone,
+      ...(config.dnsServerIp ? { dnsServerIp: config.dnsServerIp } : {}),
       settings: state.settings,
       skipped: state.skipped || [],
       tablets: state.tablets.map((tablet) => {
