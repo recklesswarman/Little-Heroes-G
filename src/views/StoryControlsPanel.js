@@ -13,6 +13,7 @@ import {
 } from '../../shared/storyEngine/controls.js';
 import { checkCharacterSheet, getSheetCheck, sheetRefreshAdvice, ensureCharacterSheet } from '../services/characterSheetService.js';
 import { heroSheetLook, storyPetName } from '../services/storySheetLook.js';
+import { renderIcon } from '../utils/icon.js';
 
 const AGE_LABELS = { '3-4': 'Ages 3-4 (very simple)', '5-6': 'Ages 5-6 (simple)', '7-8': 'Ages 7-8 (richer)' };
 const TONE_LABELS = { calm: 'Calm and sleepy', cozy: 'Cozy and warm', silly: 'Gently silly', adventurous: 'Gentle adventure' };
@@ -103,7 +104,7 @@ function chip(text, attr) {
   return `<span class="inline-flex items-center gap-1 bg-secondary/15 text-secondary border border-secondary/30 rounded-full pl-3 pr-1 py-1 text-xs font-bold">
     ${escapeHtml(text)}
     <button type="button" ${attr}="${escapeHtml(text)}" class="w-8 h-8 rounded-full hover:bg-secondary/20 flex items-center justify-center" aria-label="Remove ${escapeHtml(text)}">
-      <span class="material-symbols-outlined text-base">close</span></button>
+      ${renderIcon('close', { className: 'text-base' })}</button>
   </span>`;
 }
 

@@ -20,6 +20,7 @@ import { StarlightRunnerGame } from './StarlightRunnerGame.js';
 import { GermBustersGame } from './GermBustersGame.js';
 import { BubbleCannonGame } from './BubbleCannonGame.js';
 import { MazeExplorerGame } from './MazeExplorerGame.js';
+import { renderIcon, renderIconButton } from '../utils/icon.js';
 
 export const ARCADE_GAMES_METADATA = {
   starlight_runner: {
@@ -205,7 +206,7 @@ export class ArcadeModal {
         
         <!-- Left: Exit Button -->
         <button id="arcade-exit-btn" class="bg-surface-container hover:bg-surface-bright text-on-surface-variant font-headline text-xs font-black px-3.5 py-2 rounded-xl border border-surface-container-highest flex items-center gap-1.5 chunky-btn-sm active:scale-95">
-          <span class="material-symbols-outlined text-base">arrow_back</span>
+          ${renderIcon('arrow_back', { className: 'text-base' })}
           <span class="hidden sm:inline">Exit</span>
         </button>
 
@@ -227,14 +228,10 @@ export class ArcadeModal {
           </button>
 
           <!-- Audio Mute Toggle -->
-          <button id="arcade-sound-btn" class="bg-surface-container hover:bg-surface-bright p-2 rounded-xl border border-surface-container-highest text-inverse-surface flex items-center justify-center active:scale-95" title="Toggle Sound">
-            <span class="material-symbols-outlined text-base">${this.isMuted ? 'volume_off' : 'volume_up'}</span>
-          </button>
+          ${renderIconButton({ icon: this.isMuted ? 'volume_off' : 'volume_up', label: 'Toggle Sound', id: 'arcade-sound-btn', className: 'bg-surface-container hover:bg-surface-bright p-2 rounded-xl border border-surface-container-highest text-inverse-surface flex items-center justify-center active:scale-95', title: 'Toggle Sound', iconClass: 'text-base' })}
 
           <!-- Pause Button -->
-          <button id="arcade-pause-btn" class="bg-surface-container hover:bg-surface-bright p-2 rounded-xl border border-surface-container-highest text-inverse-surface flex items-center justify-center active:scale-95" title="Pause Game">
-            <span class="material-symbols-outlined text-base">pause</span>
-          </button>
+          ${renderIconButton({ icon: 'pause', label: 'Pause Game', id: 'arcade-pause-btn', className: 'bg-surface-container hover:bg-surface-bright p-2 rounded-xl border border-surface-container-highest text-inverse-surface flex items-center justify-center active:scale-95', title: 'Pause Game', iconClass: 'text-base' })}
         </div>
       </header>
 

@@ -6,6 +6,7 @@ import { Pet3DInteractiveCanvas, getPet3DProfile } from '../services/pet3DServic
 import { Sound } from '../audio/sfx.js';
 import { speakRex } from '../services/voiceService.js';
 import { escapeHtml } from '../utils/escapeHtml.js';
+import { renderIcon } from '../utils/icon.js';
 
 // Cache active 3D instances by canvas ID
 const activeInstances = new Map();
@@ -53,7 +54,7 @@ export function renderPet3DViewer({
       <!-- Drag to Rotate 3D Hint Badge -->
       <div class="absolute bottom-2 inset-x-0 flex justify-center pointer-events-none opacity-80 group-hover:opacity-100 transition-opacity">
         <span class="bg-black/50 backdrop-blur-xs text-white/90 text-[10px] font-headline font-black px-2.5 py-0.5 rounded-full border border-white/20 flex items-center gap-1 shadow-sm">
-          <span class="material-symbols-outlined text-[12px] animate-spin">360</span> Drag to rotate 3D
+          ${renderIcon('360', { className: 'text-[12px] animate-spin' })} Drag to rotate 3D
         </span>
       </div>
 

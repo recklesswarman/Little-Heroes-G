@@ -9,6 +9,7 @@ import { renderRexAvatarSvg } from '../components/LiveRexWidget.js';
 import { rexEngine } from '../services/rexCompanionEngine.js';
 import { speakCompanion } from '../services/voiceService.js';
 import confetti from 'canvas-confetti';
+import { renderIcon } from '../utils/icon.js';
 
 let activeGame = null;
 let currentChallengeIdx = 0;
@@ -31,7 +32,7 @@ export function renderQuestMapView() {
         <!-- Game Header -->
         <div class="flex items-center justify-between">
           <button id="map-game-exit-btn" class="bg-surface-container hover:bg-surface-bright text-on-surface-variant font-headline text-xs font-bold px-4 py-2.5 rounded-2xl border-2 border-surface-container-highest flex items-center gap-1.5 chunky-btn-sm active:scale-95">
-            <span class="material-symbols-outlined text-base">arrow_back</span> Return to Quest Map
+            ${renderIcon('arrow_back', { className: 'text-base' })} Return to Quest Map
           </button>
           <div class="flex items-center gap-2">
             <span class="text-xs font-black uppercase text-secondary">${activeGame.subject}</span>
@@ -48,11 +49,11 @@ export function renderQuestMapView() {
             ? `
           <div class="bg-secondary/15 border-2 border-secondary/40 rounded-2xl p-3 flex items-center justify-between gap-3 text-xs animate-fade-in">
             <div class="flex items-center gap-2 text-secondary font-black">
-              <span class="material-symbols-outlined text-lg" style="font-variation-settings: 'FILL' 1;">record_voice_over</span>
+              ${renderIcon('record_voice_over', { className: 'text-lg', filled: true })}
               <span>Toddler Easy Voice Guide: Listen and follow along!</span>
             </div>
             <button id="map-voice-replay-btn" class="bg-secondary text-on-secondary font-headline text-[11px] font-black px-3.5 py-1.5 rounded-xl chunky-btn-sm flex items-center gap-1 hover:brightness-110 active:scale-95 shadow-sm">
-              <span class="material-symbols-outlined text-sm">volume_up</span> Hear Aloud
+              ${renderIcon('volume_up', { className: 'text-sm' })} Hear Aloud
             </button>
           </div>
         `
@@ -68,7 +69,7 @@ export function renderQuestMapView() {
               <div id="arena-rex-face" class="w-14 h-14 rounded-2xl bg-surface-container-high border-2 border-primary flex items-center justify-center p-1 shadow-md relative transition-transform ${geminiLiveService.isSpeaking ? 'scale-105 ring-4 ring-emerald-400' : geminiLiveService.isListening ? 'ring-2 ring-emerald-300' : ''}">
                 ${renderRexAvatarSvg({ isListening: geminiLiveService.isListening, isSpeaking: geminiLiveService.isSpeaking, isThinking: false })}
                 <div class="absolute -bottom-1 -right-1 w-5 h-5 rounded-full flex items-center justify-center text-[10px] shadow-sm border border-surface ${geminiLiveService.isConnected ? 'bg-emerald-500 text-white animate-pulse' : 'bg-surface-container-highest text-on-surface-variant'}">
-                  <span class="material-symbols-outlined text-xs">${geminiLiveService.isConnected ? 'mic' : 'mic_off'}</span>
+                  ${renderIcon(geminiLiveService.isConnected ? 'mic' : 'mic_off', { className: 'text-xs' })}
                 </div>
               </div>
 
@@ -110,10 +111,10 @@ export function renderQuestMapView() {
               <span class="text-sm">🦶</span> <span>Dino Stomp</span>
             </button>
             <button id="map-speak-question-btn" class="bg-surface-container-high hover:bg-surface-bright text-sky-400 font-headline text-xs font-black py-2 px-2.5 min-h-[44px] rounded-xl border-2 border-sky-500/30 flex items-center justify-center gap-1.5 chunky-btn-sm active:scale-95 shadow-xs" title="Read the challenge aloud">
-              <span class="material-symbols-outlined text-sm">volume_up</span> <span>Read Aloud</span>
+              ${renderIcon('volume_up', { className: 'text-sm' })} <span>Read Aloud</span>
             </button>
             <button id="map-rex-talk-btn" class="font-headline text-xs font-black py-2 px-2.5 min-h-[44px] rounded-xl border-2 flex items-center justify-center gap-1.5 chunky-btn-sm active:scale-95 shadow-xs ${geminiLiveService.isConnected ? 'bg-emerald-500 text-white border-emerald-600' : 'bg-primary text-on-primary border-primary-container'}" title="Toggle Rex Live Voice">
-              <span class="material-symbols-outlined text-sm">${geminiLiveService.isConnected ? 'mic' : 'mic_none'}</span>
+              ${renderIcon(geminiLiveService.isConnected ? 'mic' : 'mic_none', { className: 'text-sm' })}
               <span>${geminiLiveService.isConnected ? 'Live Active' : 'Wake Rex'}</span>
             </button>
           </div>
@@ -130,7 +131,7 @@ export function renderQuestMapView() {
           <!-- Title & Icon -->
           <div class="flex items-center justify-center gap-3">
             <div class="w-14 h-14 rounded-2xl flex items-center justify-center text-3xl shadow-md border-2 border-surface-bright" style="background-color: ${activeGame.color}25; color: ${activeGame.color};">
-              <span class="material-symbols-outlined text-3xl" style="font-variation-settings: 'FILL' 1;">${activeGame.icon}</span>
+              ${renderIcon(activeGame.icon, { className: 'text-3xl', filled: true })}
             </div>
             <div class="flex flex-col text-left">
               <div class="flex items-center gap-2">
@@ -287,7 +288,7 @@ export function renderQuestMapView() {
         <div>
           <div class="flex items-center gap-2.5">
             <h1 class="font-headline text-2xl sm:text-3xl font-black text-inverse-surface flex items-center gap-2">
-              <span class="material-symbols-outlined text-primary text-3xl" style="font-variation-settings: 'FILL' 1;">explore</span>
+              ${renderIcon('explore', { className: 'text-primary text-3xl', filled: true })}
               Hero Quest Map
             </h1>
             <span class="text-xs font-black uppercase px-2.5 py-1 rounded-full border ${kidDifficulty === 'easy' ? 'bg-primary/20 text-primary border-primary/40' : kidDifficulty === 'hard' ? 'bg-error/20 text-error border-error/40' : 'bg-secondary/20 text-secondary border-secondary/40'}">
@@ -304,7 +305,7 @@ export function renderQuestMapView() {
             <div class="flex flex-col">
               <span class="text-[9px] font-black uppercase text-on-surface-variant">${escapeHtml(activePet.name)}</span>
               <span class="font-headline text-xs font-black text-secondary flex items-center gap-1">
-                <span class="material-symbols-outlined text-xs" style="font-variation-settings: 'FILL' 1;">bolt</span>
+                ${renderIcon('bolt', { className: 'text-xs', filled: true })}
                 ${activePet.energy}% Energy
               </span>
             </div>
@@ -312,7 +313,7 @@ export function renderQuestMapView() {
 
           <!-- Total Quest Stars Counter -->
           <div class="bg-surface-container-high px-4 py-2 rounded-2xl border-2 border-surface-container-highest flex items-center gap-2 card-shadow">
-            <span class="material-symbols-outlined text-secondary text-xl" style="font-variation-settings: 'FILL' 1;">stars</span>
+            ${renderIcon('stars', { className: 'text-secondary text-xl', filled: true })}
             <div class="flex flex-col">
               <span class="text-[9px] font-black uppercase text-on-surface-variant">Realm Stars</span>
               <span class="font-headline text-xs font-black text-secondary">14 / 18 ★</span>
@@ -440,14 +441,14 @@ export function renderQuestMapView() {
           <div class="flex justify-center">
             <button id="map-sugar-boss-btn" class="bg-error text-on-error rounded-3xl p-4 sm:p-5 border-4 border-error-container shadow-[0_8px_0_0_#4a0008] flex items-center gap-3.5 active:scale-95 animate-pulse-glow hover:brightness-110">
               <div class="w-12 h-12 rounded-2xl bg-error-container/30 flex items-center justify-center text-3xl font-black">
-                <span class="material-symbols-outlined text-3xl">skull</span>
+                ${renderIcon('skull', { className: 'text-3xl' })}
               </div>
               <div class="flex flex-col text-left">
                 <span class="text-[10px] font-black uppercase text-error-container">Final Summit Boss</span>
                 <span class="font-headline text-base sm:text-lg font-black text-white">Sugar Fortress AR Battle</span>
                 <span class="text-[11px] font-bold text-white/80">Daily 2-Min Toothbrushing Showdown</span>
               </div>
-              <span class="material-symbols-outlined text-2xl font-black text-white ml-2">swords</span>
+              ${renderIcon('swords', { className: 'text-2xl font-black text-white ml-2' })}
             </button>
           </div>
 
@@ -467,7 +468,7 @@ export function renderQuestMapView() {
                   <!-- Stop Number Badge & Game Icon -->
                   <div class="relative shrink-0">
                     <div class="w-14 h-14 sm:w-16 sm:h-16 rounded-2xl flex items-center justify-center text-3xl shadow-inner border-2 border-surface-bright transition-transform group-hover:scale-105" style="background-color: ${stop.color}25; color: ${stop.color};">
-                      <span class="material-symbols-outlined text-3xl sm:text-4xl" style="font-variation-settings: 'FILL' 1;">${stop.icon}</span>
+                      ${renderIcon(stop.icon, { className: 'text-3xl sm:text-4xl', filled: true })}
                     </div>
                     <span class="absolute -top-2 -left-2 bg-secondary text-on-secondary font-headline text-[10px] font-black px-2 py-0.5 rounded-full border border-secondary-container shadow-sm">
                       Stop ${stop.stopNumber}
@@ -494,16 +495,16 @@ export function renderQuestMapView() {
                     <!-- Payout & Energy Cost Tag -->
                     <div class="flex items-center gap-3 mt-1.5 pt-1.5 border-t border-surface-container-highest/60 text-[11px] font-black">
                       <span class="text-secondary flex items-center gap-0.5">
-                        <span class="material-symbols-outlined text-xs">bolt</span> ${game?.energyCost || 15} Energy
+                        ${renderIcon('bolt', { className: 'text-xs' })} ${game?.energyCost || 15} Energy
                       </span>
                       <span class="text-primary flex items-center gap-0.5">
-                        <span class="material-symbols-outlined text-xs">monetization_on</span> +${game?.rewardCoins || 25} Tokens
+                        ${renderIcon('monetization_on', { className: 'text-xs' })} +${game?.rewardCoins || 25} Tokens
                       </span>
                     </div>
                   </div>
 
                   <div class="w-10 h-10 rounded-xl bg-primary/20 text-primary flex items-center justify-center shrink-0 group-hover:bg-primary group-hover:text-on-primary transition-colors border border-primary/40">
-                    <span class="material-symbols-outlined text-xl">play_arrow</span>
+                    ${renderIcon('play_arrow', { className: 'text-xl' })}
                   </div>
 
                 </button>
@@ -519,7 +520,7 @@ export function renderQuestMapView() {
         <div class="relative z-10 bg-surface-container/90 rounded-3xl p-4 border-2 border-surface-container-highest flex flex-col sm:flex-row items-center justify-between gap-3 text-xs">
           <div class="flex items-center gap-3">
             <div class="w-10 h-10 rounded-xl bg-primary text-on-primary flex items-center justify-center text-xl shadow-sm">
-              <span class="material-symbols-outlined">flag</span>
+              ${renderIcon('flag')}
             </div>
             <div class="flex flex-col">
               <span class="font-headline font-black text-inverse-surface">Adventure Trailhead (Stop 1 - 6)</span>
@@ -527,7 +528,7 @@ export function renderQuestMapView() {
             </div>
           </div>
           <button id="map-to-pet-pen-btn" class="bg-surface-container-high hover:bg-surface-bright text-inverse-surface font-headline text-xs font-black px-4 py-2.5 rounded-xl border border-surface-container-highest flex items-center gap-1.5 chunky-btn-sm active:scale-95 self-end sm:self-auto">
-            <span class="material-symbols-outlined text-sm">pets</span> Visit Pet Pen
+            ${renderIcon('pets', { className: 'text-sm' })} Visit Pet Pen
           </button>
         </div>
 

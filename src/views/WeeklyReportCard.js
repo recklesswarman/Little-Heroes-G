@@ -5,6 +5,7 @@ import { store } from '../state/store.js';
 import { escapeHtml } from '../utils/escapeHtml.js';
 import { buildWeeklyReport } from '../../shared/familyInsights.js';
 import { serverApiUrl } from '../services/serverApi.js';
+import { renderIcon } from '../utils/icon.js';
 
 let status = { state: 'idle', text: '' };
 
@@ -31,11 +32,11 @@ export function renderWeeklyReportCard() {
     <div id="weekly-report-card" class="bg-surface-container rounded-3xl p-5 border-2 border-secondary/30 card-shadow flex flex-col gap-3">
       <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div>
-          <h3 class="font-headline font-black text-base text-inverse-surface flex items-center gap-2"><span class="material-symbols-outlined text-secondary">calendar_month</span>Sunday family report</h3>
+          <h3 class="font-headline font-black text-base text-inverse-surface flex items-center gap-2">${renderIcon('calendar_month', { className: 'text-secondary' })}Sunday family report</h3>
           <p class="text-xs text-on-surface-variant font-bold">Last 7 days. Sent to the ntfy app every Sunday at 6 PM. Picture books don't count as reading sessions.</p>
         </div>
         <button id="weekly-report-send-btn" class="bg-secondary text-on-secondary font-headline text-xs font-black px-4 py-2.5 rounded-xl chunky-btn-sm flex items-center justify-center gap-1.5 active:scale-95 ${status.state === 'sending' ? 'opacity-60' : ''}" ${status.state === 'sending' || !report.heroes.length ? 'disabled' : ''}>
-          <span class="material-symbols-outlined text-sm">send_to_mobile</span>
+          ${renderIcon('send_to_mobile', { className: 'text-sm' })}
           <span>${status.state === 'sending' ? 'Sending...' : 'Send to my phone now'}</span>
         </button>
       </div>
@@ -44,7 +45,7 @@ export function renderWeeklyReportCard() {
       <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pt-2 border-t border-surface-container-highest">
         <p class="text-xs text-on-surface-variant font-bold">Fridge Display: a big family board of today's chores, streaks and calendar. The Pi's desktop has a "Fridge Display" shortcut. Calendar chores show up the evening before (📅).</p>
         <button id="open-fridge-display-btn" class="bg-surface-container-high text-inverse-surface font-headline text-xs font-black px-4 py-2.5 rounded-xl border border-surface-container-highest flex items-center justify-center gap-1.5 active:scale-95 shrink-0">
-          <span class="material-symbols-outlined text-sm">kitchen</span>
+          ${renderIcon('kitchen', { className: 'text-sm' })}
           <span>Open Fridge Display</span>
         </button>
       </div>

@@ -13,6 +13,7 @@
 import { store, KID_AVATARS } from '../state/store.js';
 import { escapeHtml } from '../utils/escapeHtml.js';
 import { safeImageUrl } from '../utils/safeImageUrl.js';
+import { renderIcon } from '../utils/icon.js';
 
 // ECharts (about 1 MB) is only needed on the parent analytics screen, so it is downloaded the first time the
 // charts are drawn instead of being part of the app's main script.
@@ -109,7 +110,7 @@ export function renderAnalyticsChartsSection(selectedKidId = 'all', timeframe = 
       <div class="bg-surface-container rounded-3xl p-5 sm:p-6 border-2 border-surface-container-highest card-shadow flex flex-col gap-3">
         <div class="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2 border-b border-surface-container-highest pb-3">
           <div class="flex items-center gap-2.5">
-            <span class="material-symbols-outlined text-primary text-2xl" style="font-variation-settings: 'FILL' 1;">task_alt</span>
+            ${renderIcon('task_alt', { className: 'text-primary text-2xl', filled: true })}
             <div>
               <h3 class="font-headline text-base font-black text-inverse-surface">Routine Consistency & Streak Milestones</h3>
               <p class="text-xs text-on-surface-variant font-bold">Daily habit completion rate (%) alongside cumulative streak tracking</p>
@@ -126,7 +127,7 @@ export function renderAnalyticsChartsSection(selectedKidId = 'all', timeframe = 
       <div class="bg-surface-container rounded-3xl p-5 sm:p-6 border-2 border-surface-container-highest card-shadow flex flex-col gap-3">
         <div class="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2 border-b border-surface-container-highest pb-3">
           <div class="flex items-center gap-2.5">
-            <span class="material-symbols-outlined text-secondary text-2xl" style="font-variation-settings: 'FILL' 1;">schedule</span>
+            ${renderIcon('schedule', { className: 'text-secondary text-2xl', filled: true })}
             <div>
               <h3 class="font-headline text-base font-black text-inverse-surface">Screen Time vs. Responsibility Balance</h3>
               <p class="text-xs text-on-surface-variant font-bold">Minutes earned through positive habits vs. redeemed media time</p>

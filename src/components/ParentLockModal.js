@@ -5,6 +5,7 @@ import { ledgerClient } from '../services/ledgerClient.js';
 import { isLegacyLedger } from '../services/walletService.js';
 import { speakRex } from '../services/voiceService.js';
 import { escapeHtml } from '../utils/escapeHtml.js';
+import { renderIcon, renderIconButton } from '../utils/icon.js';
 
 let isOpen = false;
 let activeAuthTab = 'pin'; // 'fingerprint' | 'pin'
@@ -54,16 +55,14 @@ export function renderParentLockModal() {
         <div class="flex justify-between items-center border-b-2 border-surface-container-highest pb-3">
           <div class="flex items-center gap-2.5">
             <div class="w-10 h-10 rounded-2xl bg-secondary/20 text-secondary border border-secondary/40 flex items-center justify-center text-xl shadow-xs">
-              <span class="material-symbols-outlined" style="font-variation-settings: 'FILL' 1;">shield_person</span>
+              ${renderIcon('shield_person', { filled: true })}
             </div>
             <div>
               <h2 class="font-headline text-lg sm:text-xl font-black text-inverse-surface">Parent Security Gate</h2>
               <p class="text-[11px] text-on-surface-variant font-bold">Adult verification required for dashboard</p>
             </div>
           </div>
-          <button id="parent-modal-close" class="w-11 h-11 min-w-[44px] min-h-[44px] rounded-2xl flex items-center justify-center text-on-surface-variant hover:text-error text-2xl active:scale-95 transition-transform" title="Close Gate">
-            <span class="material-symbols-outlined">close</span>
-          </button>
+          ${renderIconButton({ icon: 'close', label: 'Close Gate', id: 'parent-modal-close', className: 'w-11 h-11 min-w-[44px] min-h-[44px] rounded-2xl flex items-center justify-center text-on-surface-variant hover:text-error text-2xl active:scale-95 transition-transform', title: 'Close Gate' })}
         </div>
 
         <!-- Two-tab selector: Fingerprint & PIN -->
@@ -79,7 +78,7 @@ export function renderParentLockModal() {
                   ? 'bg-secondary text-on-secondary shadow-xs'
                   : 'text-on-surface-variant hover:text-secondary'
               }">
-                <span class="material-symbols-outlined text-base">${tab.icon}</span>
+                ${renderIcon(tab.icon, { className: 'text-base' })}
                 <span>${tab.label}</span>
               </button>
             `
@@ -90,7 +89,7 @@ export function renderParentLockModal() {
             : `
           <div class="bg-surface-container-high py-1.5 px-3 rounded-xl border border-surface-container-highest text-center">
             <span class="text-[11px] font-black uppercase tracking-wider text-secondary flex items-center justify-center gap-1">
-              <span class="material-symbols-outlined text-sm">${enabledTabs[0].icon}</span>
+              ${renderIcon(enabledTabs[0].icon, { className: 'text-sm' })}
               Active Verification: ${enabledTabs[0].label}
             </span>
           </div>
@@ -103,7 +102,7 @@ export function renderParentLockModal() {
             ? `
           <div class="flex flex-col items-center gap-4 py-2 text-center animate-fade-in">
             <div class="w-20 h-20 rounded-full bg-secondary/15 text-secondary border-3 border-secondary/40 flex items-center justify-center text-4xl shadow-inner animate-pulse-glow">
-              <span class="material-symbols-outlined text-5xl">fingerprint</span>
+              ${renderIcon('fingerprint', { className: 'text-5xl' })}
             </div>
 
             <div>
@@ -112,7 +111,7 @@ export function renderParentLockModal() {
             </div>
 
             <button id="parent-biometric-trigger-btn" ${isVerifying ? 'disabled' : ''} class="w-full bg-linear-to-r from-secondary to-primary text-on-secondary font-headline text-sm font-black py-4 px-6 rounded-2xl chunky-btn border-secondary-container shadow-md hover:brightness-110 active:scale-95 flex items-center justify-center gap-2.5 disabled:opacity-60">
-              <span class="material-symbols-outlined text-2xl">fingerprint</span>
+              ${renderIcon('fingerprint', { className: 'text-2xl' })}
               <span>${isVerifying ? 'Verifying…' : 'Scan Fingerprint / Face ID'}</span>
             </button>
 
@@ -143,7 +142,7 @@ export function renderParentLockModal() {
               <input id="parent-new-pin-confirm" type="password" inputmode="numeric" pattern="[0-9]*" autocomplete="new-password" maxlength="8" placeholder="Type it again" aria-label="Type the new PIN again" class="bg-surface-container-high border-2 border-surface-container-highest focus:border-secondary rounded-2xl px-4 py-3 text-center text-xl font-headline tracking-widest text-inverse-surface w-full focus:outline-hidden shadow-inner" />
 
               <button id="parent-create-pin-submit" ${isVerifying ? 'disabled' : ''} class="w-full bg-secondary text-on-secondary font-headline text-sm font-black py-3.5 rounded-2xl chunky-btn border-secondary-container shadow-md hover:brightness-110 active:scale-95 flex items-center justify-center gap-2 disabled:opacity-60">
-                <span class="material-symbols-outlined text-lg">lock</span>
+                ${renderIcon('lock', { className: 'text-lg' })}
                 <span>${isVerifying ? 'Saving…' : 'Save PIN & Unlock'}</span>
               </button>
             </div>
@@ -169,7 +168,7 @@ export function renderParentLockModal() {
               } rounded-2xl px-4 py-3.5 text-center text-2xl font-headline tracking-widest text-inverse-surface w-full focus:outline-hidden transition-all shadow-inner" autofocus />
 
               <button id="parent-pin-submit" ${isVerifying ? 'disabled' : ''} class="w-full bg-secondary text-on-secondary font-headline text-sm font-black py-3.5 rounded-2xl chunky-btn border-secondary-container shadow-md hover:brightness-110 active:scale-95 flex items-center justify-center gap-2 disabled:opacity-60">
-                <span class="material-symbols-outlined text-lg">lock_open</span>
+                ${renderIcon('lock_open', { className: 'text-lg' })}
                 <span>${isVerifying ? 'Checking…' : 'Verify & Unlock'}</span>
               </button>
             </div>

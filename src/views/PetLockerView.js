@@ -7,6 +7,7 @@ import { renderPetGearStudioViewer, initPetGearStudioViewer } from '../component
 import { preserveScrollPosition } from '../utils/scrollPreserve.js';
 import { registerActiveCanvas } from '../utils/activeViewCanvasRegistry.js';
 import { renderRewardImage } from '../utils/rewardGraphics.js';
+import { renderIcon } from '../utils/icon.js';
 
 let activeCategoryFilter = 'all';
 
@@ -75,7 +76,7 @@ export function renderPetLockerView() {
       <!-- Top Navigation Header -->
       <div class="flex items-center justify-between z-20">
         <button id="locker-exit-btn" class="bg-surface-container hover:bg-surface-bright text-on-surface-variant font-headline text-xs font-bold px-3.5 py-2.5 rounded-2xl border-2 border-surface-container-highest flex items-center gap-1.5 chunky-btn-sm active:scale-95 shadow-xs min-h-[44px]">
-          <span class="material-symbols-outlined text-base">arrow_back</span>
+          ${renderIcon('arrow_back', { className: 'text-base' })}
           <span>Back to Pet Pen</span>
         </button>
 
@@ -86,7 +87,7 @@ export function renderPetLockerView() {
           </button>
           <!-- Token Wallet -->
           <div class="bg-surface-container-high px-4 py-2 rounded-full border-2 border-secondary-container flex items-center gap-2 shadow-md min-h-[44px]">
-            <span class="material-symbols-outlined text-secondary text-base">monetization_on</span>
+            ${renderIcon('monetization_on', { className: 'text-secondary text-base' })}
             <span class="font-headline text-xs font-black text-inverse-surface">${coins} Tokens</span>
           </div>
         </div>
@@ -119,10 +120,10 @@ export function renderPetLockerView() {
             
             <div class="mt-2 flex items-center gap-2">
               <span class="text-xs font-black text-secondary flex items-center gap-1">
-                <span class="material-symbols-outlined text-sm">favorite</span> Joy: ${activePet.joy}%
+                ${renderIcon('favorite', { className: 'text-sm' })} Joy: ${activePet.joy}%
               </span>
               <span class="text-xs font-black text-tertiary flex items-center gap-1">
-                <span class="material-symbols-outlined text-sm">bolt</span> Energy: ${activePet.energy}%
+                ${renderIcon('bolt', { className: 'text-sm' })} Energy: ${activePet.energy}%
               </span>
             </div>
           </div>
@@ -132,12 +133,12 @@ export function renderPetLockerView() {
         <div class="bg-surface-container-high/90 backdrop-blur-md rounded-2xl p-4 border-2 border-amber-500/40 flex flex-col items-center sm:items-start gap-2.5 z-10 w-full md:w-auto min-w-[240px]">
           <div class="flex justify-between items-center w-full">
             <span class="text-[10px] font-black uppercase text-amber-400 tracking-wider flex items-center gap-1">
-              <span class="material-symbols-outlined text-sm">checkroom</span> Equipped Gear
+              ${renderIcon('checkroom', { className: 'text-sm' })} Equipped Gear
             </span>
             ${
               equippedGear
                 ? `<button id="locker-unequip-active-btn" class="text-error hover:text-error/80 text-[10px] font-black uppercase flex items-center gap-0.5 min-h-[44px] px-2" title="Remove Gear">
-                     <span class="material-symbols-outlined text-xs">close</span> Unequip
+                     ${renderIcon('close', { className: 'text-xs' })} Unequip
                    </button>`
                 : ''
             }
@@ -148,19 +149,19 @@ export function renderPetLockerView() {
               ? `
             <div class="flex items-center gap-3">
               <div class="w-12 h-12 rounded-xl bg-amber-500/20 text-amber-300 border border-amber-500/50 flex items-center justify-center text-2xl shadow-inner">
-                <span class="material-symbols-outlined">shield</span>
+                ${renderIcon('shield')}
               </div>
               <div class="flex flex-col">
                 <span class="font-headline text-sm font-black text-inverse-surface">${equippedGear}</span>
                 <span class="text-[10px] font-bold text-primary flex items-center gap-0.5">
-                  <span class="material-symbols-outlined text-xs">verified</span> Active Stat Boost Applied!
+                  ${renderIcon('verified', { className: 'text-xs' })} Active Stat Boost Applied!
                 </span>
               </div>
             </div>
           `
               : `
             <div class="flex items-center gap-2.5 py-1 text-on-surface-variant text-xs font-bold">
-              <span class="material-symbols-outlined text-xl text-on-surface-variant/60">lock</span>
+              ${renderIcon('lock', { className: 'text-xl text-on-surface-variant/60' })}
               <span>No gear equipped. Select an unlocked item below!</span>
             </div>
           `
@@ -207,7 +208,7 @@ export function renderPetLockerView() {
           filteredContent.length === 0
             ? `
           <div class="col-span-full bg-surface-container rounded-3xl p-8 text-center border-2 border-surface-container-highest card-shadow flex flex-col items-center gap-2">
-            <span class="material-symbols-outlined text-4xl text-on-surface-variant/50">inventory_2</span>
+            ${renderIcon('inventory_2', { className: 'text-4xl text-on-surface-variant/50' })}
             <h3 class="font-headline text-base font-black text-inverse-surface">No Items Found</h3>
             <p class="text-xs text-on-surface-variant">Complete daily quests or visit the Hero Shop to unlock new pet gear!</p>
           </div>
@@ -245,7 +246,7 @@ export function renderPetLockerView() {
                   <!-- Stat Bonus Badge -->
                   <div class="mt-1 flex items-center gap-1">
                     <span class="text-[10px] font-black uppercase px-2 py-0.5 rounded-md bg-secondary/15 text-secondary border border-secondary/30 flex items-center gap-1">
-                      <span class="material-symbols-outlined text-xs">auto_awesome</span>
+                      ${renderIcon('auto_awesome', { className: 'text-xs' })}
                       <span>+${item.statBonusPercent}% ${statLabel}</span>
                     </span>
                   </div>
@@ -258,7 +259,7 @@ export function renderPetLockerView() {
                   isCurrentlyEquipped
                     ? `
                   <span class="bg-amber-500/20 text-amber-300 font-headline text-xs font-black px-4 py-2 rounded-xl border border-amber-500/50 flex items-center gap-1.5 shadow-xs min-h-[44px]">
-                    <span class="material-symbols-outlined text-sm">check_circle</span>
+                    ${renderIcon('check_circle', { className: 'text-sm' })}
                     <span>EQUIPPED</span>
                   </span>
                   <button data-unequip-title="${escapeHtml(item.title)}" class="locker-unequip-btn text-error hover:bg-error/10 font-headline text-xs font-bold px-3 py-2 rounded-xl border border-error/30 active:scale-95 min-h-[44px] inline-flex items-center justify-center">
@@ -268,17 +269,17 @@ export function renderPetLockerView() {
                     : item.isUnlocked
                     ? `
                   <button data-equip-title="${escapeHtml(item.title)}" class="locker-equip-btn w-full bg-amber-500 text-on-primary font-headline text-xs font-black py-2.5 px-4 rounded-xl chunky-btn-sm active:scale-95 shadow-xs hover:brightness-110 flex items-center justify-center gap-1.5 min-h-[48px]">
-                    <span class="material-symbols-outlined text-sm">checkroom</span>
+                    ${renderIcon('checkroom', { className: 'text-sm' })}
                     <span>EQUIP ON PET</span>
                   </button>
                 `
                     : `
                   <div class="w-full flex items-center justify-between">
                     <span class="text-[10px] font-bold text-on-surface-variant flex items-center gap-1">
-                      <span class="material-symbols-outlined text-xs">lock</span> Locked in Shop
+                      ${renderIcon('lock', { className: 'text-xs' })} Locked in Shop
                     </span>
                     <button id="locker-go-shop-btn" class="bg-surface-container-high hover:bg-secondary/20 text-secondary font-headline text-[10px] font-black px-3 py-1.5 rounded-xl border border-secondary/30 active:scale-95 flex items-center gap-1 min-h-[44px]">
-                      <span class="material-symbols-outlined text-xs">shopping_bag</span> Unlock
+                      ${renderIcon('shopping_bag', { className: 'text-xs' })} Unlock
                     </button>
                   </div>
                 `
@@ -296,7 +297,7 @@ export function renderPetLockerView() {
       <section class="bg-linear-to-r from-surface-container to-surface-container-high rounded-3xl p-5 border-2 border-amber-500/30 flex items-center justify-between card-shadow mt-2">
         <div class="flex items-center gap-3.5">
           <div class="w-12 h-12 rounded-2xl bg-amber-500/20 text-amber-400 flex items-center justify-center text-2xl">
-            <span class="material-symbols-outlined">storefront</span>
+            ${renderIcon('storefront')}
           </div>
           <div>
             <h4 class="font-headline text-sm font-black text-inverse-surface">Looking for More Outfits & Gear?</h4>
@@ -305,7 +306,7 @@ export function renderPetLockerView() {
         </div>
 
         <button id="locker-footer-shop-btn" class="bg-secondary text-on-secondary font-headline text-xs font-black px-4 py-2.5 rounded-xl chunky-btn-sm active:scale-95 shadow-xs hover:brightness-110 flex items-center gap-1 whitespace-nowrap min-h-[44px]">
-          <span class="material-symbols-outlined text-sm">shopping_bag</span>
+          ${renderIcon('shopping_bag', { className: 'text-sm' })}
           <span>Open Shop</span>
         </button>
       </section>

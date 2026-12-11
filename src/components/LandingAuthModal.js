@@ -2,6 +2,7 @@ import { store, KID_AVATARS } from '../state/store.js';
 import { firebaseAuth } from '../services/firebaseAuthService.js';
 import { Sound } from '../audio/sfx.js';
 import { speakRex } from '../services/voiceService.js';
+import { renderIcon } from '../utils/icon.js';
 
 let selectedAvatar = KID_AVATARS[0].url;
 let authErrorMessage = '';
@@ -128,7 +129,7 @@ function renderWelcomeAuthScreen() {
     <!-- Revocation Notice if device was logged out by parent -->
     ${isDeviceRevoked ? `
       <div class="bg-amber-500/20 border-2 border-amber-500/50 rounded-2xl p-3.5 text-amber-300 text-xs font-bold flex items-center gap-2.5 animate-pulse">
-        <span class="material-symbols-outlined text-xl shrink-0">phonelink_erase</span>
+        ${renderIcon('phonelink_erase', { className: 'text-xl shrink-0' })}
         <span><strong class="font-headline font-black">Device Logged Out by Parent:</strong> This device was logged out of the household by a parent. Please enter your family sync code below or sign in to reconnect.</span>
       </div>
     ` : ''}
@@ -136,7 +137,7 @@ function renderWelcomeAuthScreen() {
     <!-- Error Notice if any -->
     ${authErrorMessage ? `
       <div class="bg-rose-500/20 border-2 border-rose-500/50 rounded-2xl p-3 text-rose-300 text-xs font-bold flex items-center gap-2">
-        <span class="material-symbols-outlined text-base">warning</span>
+        ${renderIcon('warning', { className: 'text-base' })}
         <span data-auth-error-message="true"></span>
       </div>
     ` : ''}
@@ -278,7 +279,7 @@ function renderCreateHouseholdScreen(parentDisplayName) {
     <!-- Top Back and Header -->
     <div class="flex items-center justify-between border-b border-surface-container-highest pb-3">
       <button id="auth-back-to-choice-btn" class="text-on-surface-variant hover:text-white font-headline text-xs font-black flex items-center gap-1 min-h-[44px] px-2 active:scale-95">
-        <span class="material-symbols-outlined text-base">arrow_back</span> Back
+        ${renderIcon('arrow_back', { className: 'text-base' })} Back
       </button>
       <span class="text-[11px] font-black uppercase tracking-wider text-primary">Family Setup</span>
       <div class="w-10"></div>
@@ -387,7 +388,7 @@ function renderJoinHouseholdScreen() {
     <!-- Top Back and Header -->
     <div class="flex items-center justify-between border-b border-surface-container-highest pb-3">
       <button id="auth-back-to-choice-btn" class="text-on-surface-variant hover:text-white font-headline text-xs font-black flex items-center gap-1 min-h-[44px] px-2 active:scale-95">
-        <span class="material-symbols-outlined text-base">arrow_back</span> Back
+        ${renderIcon('arrow_back', { className: 'text-base' })} Back
       </button>
       <span class="text-[11px] font-black uppercase tracking-wider text-secondary">Device Link</span>
       <div class="w-10"></div>

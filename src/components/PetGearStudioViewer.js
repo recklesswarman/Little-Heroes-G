@@ -10,6 +10,7 @@ import { Sound } from '../audio/sfx.js';
 import { store } from '../state/store.js';
 import { preserveScrollPosition } from '../utils/scrollPreserve.js';
 import { escapeHtml } from '../utils/escapeHtml.js';
+import { renderIcon } from '../utils/icon.js';
 
 // Cache active gear studio instances
 const activeStudioInstances = new Map();
@@ -80,11 +81,11 @@ export function renderPetGearStudioViewer({
       <!-- Studio Quick Controls: Wind & Reset -->
       <div class="flex items-center gap-2">
         <button id="gear-studio-wind-btn" class="px-3 py-1.5 rounded-xl bg-slate-800/80 hover:bg-slate-700 text-cyan-300 border border-cyan-400/30 text-xs font-bold flex items-center gap-1.5 transition-all active:scale-95 shadow-sm" title="Toggle Cape Wind Breeze">
-          <span class="material-symbols-outlined text-sm">air</span>
+          ${renderIcon('air', { className: 'text-sm' })}
           <span id="gear-wind-label">Wind: Turbo</span>
         </button>
         <button id="gear-studio-reset-btn" class="px-3 py-1.5 rounded-xl bg-slate-800/80 hover:bg-slate-700 text-slate-300 border border-slate-600 text-xs font-bold flex items-center gap-1.5 transition-all active:scale-95 shadow-sm" title="Reset Colors to Default">
-          <span class="material-symbols-outlined text-sm">palette</span>
+          ${renderIcon('palette', { className: 'text-sm' })}
           <span>Reset Dyes</span>
         </button>
       </div>
@@ -116,7 +117,7 @@ export function renderPetGearStudioViewer({
         <!-- Heroic Pose Buttons Bar -->
         <div class="w-full max-w-[340px] mt-4">
           <p class="text-[11px] font-bold text-amber-400 uppercase tracking-wider mb-2 flex items-center gap-1.5">
-            <span class="material-symbols-outlined text-xs">star</span>
+            ${renderIcon('star', { className: 'text-xs' })}
             <span>Test Heroic Poses</span>
           </p>
           <div class="grid grid-cols-3 gap-2">
@@ -170,7 +171,7 @@ export function renderPetGearStudioViewer({
         <div class="p-3 bg-slate-800/50 rounded-2xl border border-slate-700/40">
           <div class="flex items-center justify-between mb-2">
             <span class="text-xs font-bold text-amber-300 flex items-center gap-1.5">
-              <span class="material-symbols-outlined text-sm">colors</span>
+              ${renderIcon('colors', { className: 'text-sm' })}
               <span>Superhero Dye Palette</span>
             </span>
             <span class="text-[11px] text-slate-400">Tint: <strong class="text-white capitalize">${escapeHtml(activeSocket)}</strong></span>
@@ -219,7 +220,7 @@ export function renderPetGearStudioViewer({
                 
                 <div class="flex items-start gap-2.5">
                   <div class="w-10 h-10 rounded-xl flex items-center justify-center text-xl shrink-0 shadow-sm border border-white/20" style="background-color: ${escapeHtml(itemColor)};">
-                    <span class="material-symbols-outlined text-white text-xl">${escapeHtml(item.icon || 'shield')}</span>
+                    ${renderIcon(item.icon || 'shield', { className: 'text-white text-xl' })}
                   </div>
                   <div class="min-w-0 flex-1">
                     <div class="flex items-center justify-between gap-1">
@@ -234,7 +235,7 @@ export function renderPetGearStudioViewer({
                 <div class="flex items-center justify-between pt-2 border-t border-white/10 mt-1">
                   ${isUnlocked ? `
                     <span class="text-[10px] font-bold text-emerald-400 flex items-center gap-1">
-                      <span class="material-symbols-outlined text-xs">check_circle</span>
+                      ${renderIcon('check_circle', { className: 'text-xs' })}
                       <span>Unlocked</span>
                     </span>
                     <button class="gear-equip-btn px-3 py-1 rounded-xl text-xs font-bold transition-all active:scale-95 ${
@@ -246,7 +247,7 @@ export function renderPetGearStudioViewer({
                     </button>
                   ` : `
                     <span class="text-[10px] font-bold text-amber-400/90 flex items-center gap-1">
-                      <span class="material-symbols-outlined text-xs">lock</span>
+                      ${renderIcon('lock', { className: 'text-xs' })}
                       <span>${escapeHtml(item.unlockReq || 'Locked')}</span>
                     </span>
                     <span class="px-2 py-0.5 rounded text-[10px] font-semibold bg-slate-800 text-slate-400 border border-slate-700">Locked</span>
@@ -264,7 +265,7 @@ export function renderPetGearStudioViewer({
           <button id="gear-studio-launch-runway-btn" class="w-full py-3 px-4 rounded-2xl bg-linear-to-r from-amber-400 via-orange-500 to-rose-500 text-slate-950 font-black text-sm tracking-wide shadow-xl hover:shadow-amber-400/25 transition-all transform hover:-translate-y-0.5 active:translate-y-0 flex items-center justify-center gap-2 border-2 border-white/30">
             <span class="text-xl">🌟</span>
             <span>Launch Heroic Runway Showcase & Photo Booth</span>
-            <span class="material-symbols-outlined text-base">arrow_forward</span>
+            ${renderIcon('arrow_forward', { className: 'text-base' })}
           </button>
         </div>
 

@@ -30,6 +30,7 @@ import { preserveScrollPosition } from '../utils/scrollPreserve.js';
 import { HYGIENE_BOSSES, DENTAL_BADGES } from '../data/hygieneBossesData.js';
 import { resolvePublicAssetUrl } from '../utils/assetUrl.js';
 import { setExplicitBossSelection } from './BattleView.js';
+import { renderIcon, renderIconButton } from '../utils/icon.js';
 
 // Local UI state for live previewing and interactive widgets
 let activePreviewItem = null;
@@ -131,9 +132,7 @@ export function renderHeroHQView() {
     <!-- Top Action & Navigation Bar -->
     <div class="flex flex-wrap items-center justify-between gap-3 bg-surface-container/90 backdrop-blur-md px-4 py-3 rounded-3xl border-2 border-surface-container-highest shadow-md z-30">
       <div class="flex items-center gap-3">
-        <button id="hq-back-dashboard-btn" class="bg-surface-bright hover:bg-surface-container-highest text-primary p-2.5 min-w-[44px] min-h-[44px] rounded-2xl border border-primary/30 transition-all flex items-center justify-center chunky-btn-sm" title="Back to Quests">
-          <span class="material-symbols-outlined text-xl">arrow_back</span>
-        </button>
+        ${renderIconButton({ icon: 'arrow_back', label: 'Back to Quests', id: 'hq-back-dashboard-btn', className: 'bg-surface-bright hover:bg-surface-container-highest text-primary p-2.5 min-w-[44px] min-h-[44px] rounded-2xl border border-primary/30 transition-all flex items-center justify-center chunky-btn-sm', title: 'Back to Quests', iconClass: 'text-xl' })}
         <div class="flex flex-col">
           <div class="flex items-center gap-2">
             <span class="text-[11px] font-black uppercase tracking-wider text-primary font-headline flex items-center gap-1">
@@ -152,13 +151,13 @@ export function renderHeroHQView() {
       <div class="flex items-center gap-2">
         <!-- Day/Night Lighting Switch -->
         <button id="hq-toggle-night-btn" class="px-3.5 py-2 min-h-[44px] rounded-2xl font-headline text-xs font-black border-2 transition-all flex items-center gap-1.5 chunky-btn-sm ${isNight ? 'bg-indigo-950 text-cyan-300 border-cyan-400 shadow-[0_0_15px_rgba(34,211,238,0.3)]' : 'bg-amber-100 text-amber-900 border-amber-400 hover:bg-amber-200'}">
-          <span class="material-symbols-outlined text-base">${isNight ? 'bedtime' : 'light_mode'}</span>
+          ${renderIcon(isNight ? 'bedtime' : 'light_mode', { className: 'text-base' })}
           <span class="hidden sm:inline">${isNight ? 'Night Starlight' : 'Daylight Mode'}</span>
         </button>
 
         <!-- Redecorate Studio Button -->
         <button id="hq-open-redecorate-btn" class="bg-linear-to-r from-primary to-emerald-500 hover:from-primary/90 hover:to-emerald-400 text-on-primary px-4 py-2 min-h-[44px] rounded-2xl font-headline text-xs font-black border-2 border-emerald-300 shadow-md flex items-center gap-1.5 chunky-btn-sm">
-          <span class="material-symbols-outlined text-base">palette</span>
+          ${renderIcon('palette', { className: 'text-base' })}
           <span>Redecorate</span>
         </button>
 
@@ -203,7 +202,7 @@ export function renderHeroHQView() {
             </h3>
           </div>
           <button id="hq-view-all-trophies-btn" class="text-xs font-headline font-black text-cyan-300 hover:text-cyan-200 flex items-center gap-1 bg-black/30 px-3 py-1.5 min-h-[44px] rounded-xl border border-cyan-400/30 active:scale-95">
-            <span class="material-symbols-outlined text-sm">military_tech</span>
+            ${renderIcon('military_tech', { className: 'text-sm' })}
             All Trophies (${totalTrophies})
           </button>
         </div>
@@ -231,7 +230,7 @@ export function renderHeroHQView() {
               return `
                 <div class="flex flex-col items-center justify-center cursor-pointer opacity-70 hover:opacity-100 transition-opacity" data-pin-slot="${idx}">
                   <div class="w-11 h-11 sm:w-14 sm:h-14 rounded-2xl bg-white/5 border-2 border-dashed border-white/20 flex flex-col items-center justify-center text-white/50 hover:border-amber-400 hover:text-amber-300 transition-colors">
-                    <span class="material-symbols-outlined text-base sm:text-xl">add</span>
+                    ${renderIcon('add', { className: 'text-base sm:text-xl' })}
                   </div>
                   <span class="text-[8px] sm:text-[9px] text-white/40 font-black mt-1 uppercase">Trophy #${idx + 1}</span>
                 </div>
@@ -338,7 +337,7 @@ export function renderHeroHQView() {
           <div id="hq-hologram-hud" class="absolute top-8 right-6 z-30 bg-cyan-950/90 backdrop-blur-md p-4 rounded-3xl border-2 border-cyan-400 shadow-[0_0_30px_rgba(34,211,238,0.5)] text-cyan-200 max-w-xs animate-scale-up flex flex-col gap-2">
             <div class="flex items-center justify-between border-b border-cyan-500/30 pb-1.5">
               <div class="flex items-center gap-1.5 text-xs font-headline font-black uppercase text-cyan-300">
-                <span class="material-symbols-outlined text-sm animate-spin">cyclone</span>
+                ${renderIcon('cyclone', { className: 'text-sm animate-spin' })}
                 Mission Holo-Status
               </div>
               <button id="hq-close-hologram-btn" class="text-cyan-400 hover:text-white text-xs font-black">✕</button>
@@ -447,7 +446,7 @@ export function renderHeroHQView() {
                   ${escapeHtml(decorItem.name)}
                 </div>
                 <span class="text-[9px] text-yellow-300 font-bold bg-yellow-500/10 px-2 py-0.5 rounded-md mt-0.5 flex items-center gap-1">
-                  <span class="material-symbols-outlined text-[11px]">power_settings_new</span>
+                  ${renderIcon('power_settings_new', { className: 'text-[11px]' })}
                   ${isNight ? 'Turn Day' : 'Night Starlight'}
                 </span>
               </div>
@@ -606,9 +605,7 @@ function renderRedecorateDrawer(state) {
             <span class="text-base">🪙</span>
             <span class="font-headline text-sm font-black text-amber-300">${coins}</span>
           </div>
-          <button id="hq-close-redecorate-btn" class="bg-surface-bright hover:bg-surface-container-highest text-on-surface p-2 rounded-2xl border border-surface-container-highest chunky-btn-sm">
-            <span class="material-symbols-outlined text-lg">close</span>
-          </button>
+          ${renderIconButton({ icon: 'close', label: 'Close Redecorate', id: 'hq-close-redecorate-btn', className: 'bg-surface-bright hover:bg-surface-container-highest text-on-surface p-2 rounded-2xl border border-surface-container-highest chunky-btn-sm', iconClass: 'text-lg' })}
         </div>
       </div>
 
@@ -739,7 +736,7 @@ function renderFurnitureGrid(slotId, heroHQ, userCoins) {
 
         ${!isUnlocked && item.reqLabel ? `
           <div class="text-[10px] text-amber-300/90 font-bold bg-amber-500/10 px-2.5 py-1 rounded-xl flex items-center gap-1">
-            <span class="material-symbols-outlined text-xs">lock</span>
+            ${renderIcon('lock', { className: 'text-xs' })}
             <span>Milestone: ${item.reqLabel}</span>
           </div>
         ` : ''}
@@ -775,9 +772,7 @@ function renderAllTrophiesShowcaseModal(state, equippedWeapon) {
             <p class="text-xs text-on-surface-variant font-medium">Spotlight pedestals, battle weapon, and earned achievements!</p>
           </div>
         </div>
-        <button id="hq-close-all-trophies-btn" class="w-9 h-9 rounded-xl bg-surface-container hover:bg-surface-bright flex items-center justify-center text-white/70 hover:text-white border border-white/20 transition-colors">
-          <span class="material-symbols-outlined text-lg">close</span>
-        </button>
+        ${renderIconButton({ icon: 'close', label: 'Close All Trophies', id: 'hq-close-all-trophies-btn', className: 'w-9 h-9 rounded-xl bg-surface-container hover:bg-surface-bright flex items-center justify-center text-white/70 hover:text-white border border-white/20 transition-colors', iconClass: 'text-lg' })}
       </div>
 
       <!-- HIGHLIGHT SLOT: Dedicated Equipped Combat Weapon -->
@@ -804,7 +799,7 @@ function renderAllTrophiesShowcaseModal(state, equippedWeapon) {
         </div>
 
         <button id="hq-showcase-switch-weapon-btn" class="w-full sm:w-auto shrink-0 bg-cyan-500 hover:bg-cyan-400 text-slate-950 font-headline text-xs font-black px-4 py-2.5 rounded-xl shadow-lg flex items-center justify-center gap-1.5 active:scale-95 transition-all">
-          <span class="material-symbols-outlined text-base">swords</span>
+          ${renderIcon('swords', { className: 'text-base' })}
           <span>Switch Weapon</span>
         </button>
       </div>
@@ -894,7 +889,7 @@ function renderAllTrophiesShowcaseModal(state, equippedWeapon) {
                 </div>
               </div>
               <button class="hq-showcase-inspect-btn bg-surface-bright hover:bg-amber-400 hover:text-slate-950 text-white text-[11px] font-black px-2.5 py-1.5 rounded-xl border border-white/20 transition-all flex items-center gap-1 shrink-0" data-trophy-id="${trophy.id}">
-                <span class="material-symbols-outlined text-sm">visibility</span>
+                ${renderIcon('visibility', { className: 'text-sm' })}
                 <span>Inspect</span>
               </button>
             </div>
@@ -946,7 +941,7 @@ function renderTrophyModal(trophy, state) {
             <span>🦖</span> Rex Companion Praise
           </span>
           <button id="hq-speak-trophy-btn" class="bg-emerald-500 hover:bg-emerald-400 text-white text-xs font-black px-2.5 py-1 rounded-xl flex items-center gap-1 chunky-btn-sm" data-praise="${trophy.rexPraise}">
-            <span class="material-symbols-outlined text-sm">volume_up</span> Hear Rex!
+            ${renderIcon('volume_up', { className: 'text-sm' })} Hear Rex!
           </button>
         </div>
         <p class="text-xs text-emerald-100 italic">
@@ -993,10 +988,10 @@ function renderGearSlotTile(slot) {
       <!-- Squircle Rounded-Corner Gear Tile -->
       <div class="w-12 h-12 sm:w-14 sm:h-14 rounded-2xl ${item ? `${halo.bg} border-2 ${halo.border} ${halo.haloShadow}` : 'bg-surface-container/70 border-2 border-dashed border-white/25 hover:border-cyan-400/80'} flex flex-col items-center justify-center relative overflow-hidden transition-all">
         ${item ? `
-          <span class="material-symbols-outlined text-2xl sm:text-3xl ${halo.text} drop-shadow-sm">${item.icon || slot.icon}</span>
+          ${renderIcon(item.icon || slot.icon, { className: `text-2xl sm:text-3xl ${halo.text} drop-shadow-sm` })}
           <span class="absolute bottom-0.5 text-[8px] font-black px-1 rounded bg-black/80 ${halo.text}">L${item.level || 1}</span>
         ` : `
-          <span class="material-symbols-outlined text-xl sm:text-2xl text-white/40 group-hover:text-cyan-300 transition-colors">${slot.icon}</span>
+          ${renderIcon(slot.icon, { className: 'text-xl sm:text-2xl text-white/40 group-hover:text-cyan-300 transition-colors' })}
           <span class="text-[7px] font-black uppercase tracking-wider text-white/40 group-hover:text-cyan-200 mt-0.5">${slot.label}</span>
         `}
       </div>
@@ -1023,16 +1018,14 @@ function renderQuickGearModal(category, activePet, state) {
         <div class="flex items-center justify-between border-b border-white/10 pb-3">
           <div class="flex items-center gap-2">
             <div class="w-10 h-10 rounded-2xl bg-cyan-950/80 border-2 border-cyan-400 flex items-center justify-center text-cyan-300">
-              <span class="material-symbols-outlined text-2xl">checkroom</span>
+              ${renderIcon('checkroom', { className: 'text-2xl' })}
             </div>
             <div>
               <span class="text-[10px] font-black uppercase tracking-wider text-cyan-400 font-headline">${escapeHtml(activePet.name)}'s Wardrobe</span>
               <h3 class="font-headline text-lg font-black text-white">${catNames[category] || 'Pet Gear'}</h3>
             </div>
           </div>
-          <button id="hq-close-gear-modal-btn" class="w-9 h-9 rounded-xl bg-surface-container hover:bg-surface-bright flex items-center justify-center text-white/70 hover:text-white border border-white/20">
-            <span class="material-symbols-outlined text-lg">close</span>
-          </button>
+          ${renderIconButton({ icon: 'close', label: 'Close Gear Modal', id: 'hq-close-gear-modal-btn', className: 'w-9 h-9 rounded-xl bg-surface-container hover:bg-surface-bright flex items-center justify-center text-white/70 hover:text-white border border-white/20', iconClass: 'text-lg' })}
         </div>
 
         <!-- Gear Grid -->
@@ -1046,7 +1039,7 @@ function renderQuickGearModal(category, activePet, state) {
               <div class="p-3 rounded-2xl border-2 ${isEquipped ? `${halo.border} ${halo.bg} ${halo.haloShadow}` : !isOwned ? 'border-white/10 bg-surface-container/60 opacity-80' : 'border-white/10 bg-surface-container/80 hover:border-white/30'} flex flex-col justify-between gap-2.5 transition-all">
                 <div class="flex items-start gap-2.5">
                   <div class="w-11 h-11 rounded-xl ${halo.bg} border ${halo.border} flex items-center justify-center shrink-0">
-                    <span class="material-symbols-outlined text-2xl ${halo.text}">${!isOwned ? 'lock' : item.icon}</span>
+                    ${renderIcon(!isOwned ? 'lock' : item.icon, { className: `text-2xl ${halo.text}` })}
                   </div>
                   <div class="min-w-0 flex-1">
                     <div class="flex items-center gap-1">
@@ -1069,7 +1062,7 @@ function renderQuickGearModal(category, activePet, state) {
                   ` : `
                     <button class="hq-equip-gear-piece-btn bg-cyan-500 hover:bg-cyan-400 text-slate-950 text-[10px] font-black px-3 py-1.5 rounded-xl shadow-sm w-full active:scale-95 flex items-center justify-center gap-1" data-category="${category}" data-gear-id="${item.id}">
                       <span>Equip</span>
-                      <span class="material-symbols-outlined text-xs">arrow_forward</span>
+                      ${renderIcon('arrow_forward', { className: 'text-xs' })}
                     </button>
                   `}
                 </div>
@@ -1108,9 +1101,7 @@ function renderWeaponModal(state, equippedWeapon) {
             <p class="text-xs text-on-surface-variant font-medium">Equip 1 favorite weapon per AR Toothbrush Battle!</p>
           </div>
         </div>
-        <button id="hq-close-weapon-modal-btn" class="w-9 h-9 rounded-xl bg-surface-container hover:bg-surface-bright flex items-center justify-center text-white/70 hover:text-white border border-white/20">
-          <span class="material-symbols-outlined text-lg">close</span>
-        </button>
+        ${renderIconButton({ icon: 'close', label: 'Close Weapon Modal', id: 'hq-close-weapon-modal-btn', className: 'w-9 h-9 rounded-xl bg-surface-container hover:bg-surface-bright flex items-center justify-center text-white/70 hover:text-white border border-white/20', iconClass: 'text-lg' })}
       </div>
 
       <!-- Currently Equipped Weapon Feature Card -->
@@ -1122,7 +1113,7 @@ function renderWeaponModal(state, equippedWeapon) {
           <span class="text-[10px] font-black uppercase tracking-wider text-cyan-300 font-headline">Currently Equipped in Battle</span>
           <h4 class="font-headline text-base font-black text-white truncate">${escapeHtml(equippedWeapon?.title) || 'Laser Toothbrush Saber'}</h4>
           <span class="text-xs font-bold text-emerald-400 flex items-center gap-1">
-            <span class="material-symbols-outlined text-sm">bolt</span>
+            ${renderIcon('bolt', { className: 'text-sm' })}
             ${equippedWeapon?.statBonus || '+20% Battle Scrub Damage'}
           </span>
         </div>
@@ -1159,12 +1150,12 @@ function renderWeaponModal(state, equippedWeapon) {
 
                 <div class="flex items-center justify-between pt-2 border-t border-white/10">
                   <button class="hq-weapon-voice-preview-btn text-[10px] font-bold text-cyan-300 hover:text-cyan-200 flex items-center gap-1" data-weapon-id="${weapon.id}">
-                    <span class="material-symbols-outlined text-xs">volume_up</span>
+                    ${renderIcon('volume_up', { className: 'text-xs' })}
                     <span>Rex Voice</span>
                   </button>
                   ${isEquipped ? `
                     <span class="text-xs font-black text-emerald-400 flex items-center gap-1">
-                      <span class="material-symbols-outlined text-sm">check_circle</span>
+                      ${renderIcon('check_circle', { className: 'text-sm' })}
                       Equipped
                     </span>
                   ` : isOwned ? `

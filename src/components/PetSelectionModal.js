@@ -4,6 +4,7 @@ import { Sound } from '../audio/sfx.js';
 import { escapeHtml } from '../utils/escapeHtml.js';
 import { speakRex } from '../services/voiceService.js';
 import { preserveScrollPosition } from '../utils/scrollPreserve.js';
+import { renderIcon, renderIconButton } from '../utils/icon.js';
 
 let activeElementFilter = 'All';
 
@@ -61,7 +62,7 @@ export function renderPetSelectionModal() {
         <div class="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-2 border-b-2 border-surface-container-highest pb-3 shrink-0">
           <div class="flex items-center gap-3">
             <div class="w-12 h-12 rounded-2xl bg-primary text-on-primary flex items-center justify-center text-2xl shadow-md shrink-0">
-              <span class="material-symbols-outlined" style="font-variation-settings: 'FILL' 1;">pets</span>
+              ${renderIcon('pets', { filled: true })}
             </div>
             <div>
               <div class="flex items-center gap-2 flex-wrap">
@@ -77,9 +78,7 @@ export function renderPetSelectionModal() {
           ${
             modalType !== 'starter'
               ? `
-            <button id="pet-selection-close-btn" class="text-on-surface-variant hover:text-error text-2xl p-1 active:scale-95 transition-transform" title="Dismiss">
-              <span class="material-symbols-outlined">close</span>
-            </button>
+            ${renderIconButton({ icon: 'close', label: 'Dismiss', id: 'pet-selection-close-btn', className: 'text-on-surface-variant hover:text-error text-2xl p-1 active:scale-95 transition-transform', title: 'Dismiss' })}
           `
               : ''
           }
@@ -149,7 +148,7 @@ export function renderPetSelectionModal() {
                       ? 'bg-surface-container-highest text-slate-300 border-surface-bright cursor-default'
                       : 'bg-primary text-on-primary hover:brightness-110 active:scale-95 border-primary-container shadow-xs'
                   } font-headline text-xs font-black py-2.5 px-3 rounded-xl chunky-btn flex items-center justify-center gap-1.5 transition-all">
-                    <span class="material-symbols-outlined text-base">pets</span>
+                    ${renderIcon('pets', { className: 'text-base' })}
                     <span>${isCurrentActive ? 'Active Companion' : isAlreadyUnlocked ? 'Equip This Pet!' : 'Adopt This Pet!'}</span>
                   </button>
 
@@ -163,7 +162,7 @@ export function renderPetSelectionModal() {
         <!-- Footer Guidance -->
         <div class="bg-surface-container-high rounded-2xl p-2.5 border border-surface-container-highest flex items-center justify-between text-[11px] text-on-surface-variant shrink-0">
           <span class="flex items-center gap-1.5 font-bold">
-            <span class="material-symbols-outlined text-sm text-primary">verified</span>
+            ${renderIcon('verified', { className: 'text-sm text-primary' })}
             All companions start at Stage 1 and grow into legendary Titans as you complete habits and AR battles!
           </span>
           <span class="font-black text-secondary uppercase">${filteredPets.length} Companions Available</span>

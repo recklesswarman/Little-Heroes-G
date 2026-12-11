@@ -31,6 +31,7 @@ import confetti from 'canvas-confetti';
 import { registerActiveCanvas } from '../utils/activeViewCanvasRegistry.js';
 import { Sound } from '../audio/sfx.js';
 import { escapeHtml } from '../utils/escapeHtml.js';
+import { renderIcon } from '../utils/icon.js';
 
 // Module-level persistent workout session state
 let activeDuoCanvas = null;
@@ -93,7 +94,7 @@ export function renderDinoWorkoutView() {
         <!-- Title & Coach Identity -->
         <div class="flex items-center gap-3 w-full sm:w-auto">
           <div class="w-11 h-11 rounded-2xl bg-amber-400/20 border-2 border-amber-400 flex items-center justify-center text-amber-300 shadow-sm shrink-0">
-            <span class="material-symbols-outlined text-2xl">fitness_center</span>
+            ${renderIcon('fitness_center', { className: 'text-2xl' })}
           </div>
           <div class="min-w-0">
             <h2 class="font-headline font-black text-xl sm:text-2xl text-on-surface truncate">Prehistoric Hero Workout</h2>
@@ -115,7 +116,7 @@ export function renderDinoWorkoutView() {
               class="px-3 py-1.5 rounded-xl font-headline font-black text-xs transition-all flex items-center gap-1.5 ${sessionMode === 'circuit' ? 'bg-amber-400 text-slate-950 shadow-sm' : 'text-on-surface-variant hover:text-on-surface'}"
               ${workoutPhase === 'active' ? 'disabled' : ''}
             >
-              <span class="material-symbols-outlined text-base">route</span>
+              ${renderIcon('route', { className: 'text-base' })}
               <span>8-Min Circuit</span>
             </button>
             <button 
@@ -123,7 +124,7 @@ export function renderDinoWorkoutView() {
               class="px-3 py-1.5 rounded-xl font-headline font-black text-xs transition-all flex items-center gap-1.5 ${sessionMode === 'practice' ? 'bg-amber-400 text-slate-950 shadow-sm' : 'text-on-surface-variant hover:text-on-surface'}"
               ${workoutPhase === 'active' ? 'disabled' : ''}
             >
-              <span class="material-symbols-outlined text-base">sports_gymnastics</span>
+              ${renderIcon('sports_gymnastics', { className: 'text-base' })}
               <span>Practice Move</span>
             </button>
           </div>
@@ -135,7 +136,7 @@ export function renderDinoWorkoutView() {
             title="${isMusicEnabled ? 'Workout Music On' : 'Workout Music Muted'}"
             aria-label="Toggle Workout Music"
           >
-            <span class="material-symbols-outlined text-xl">${isMusicEnabled ? 'music_note' : 'music_off'}</span>
+            ${renderIcon(isMusicEnabled ? 'music_note' : 'music_off', { className: 'text-xl' })}
           </button>
 
           <!-- Voice Coach Toggle -->
@@ -145,7 +146,7 @@ export function renderDinoWorkoutView() {
             title="${isVoiceEnabled ? 'Voice Guidance On' : 'Voice Guidance Muted'}"
             aria-label="Toggle Voice Guidance"
           >
-            <span class="material-symbols-outlined text-xl">${isVoiceEnabled ? 'record_voice_over' : 'voice_over_off'}</span>
+            ${renderIcon(isVoiceEnabled ? 'record_voice_over' : 'voice_over_off', { className: 'text-xl' })}
           </button>
 
           <!-- Exit Button -->
@@ -154,7 +155,7 @@ export function renderDinoWorkoutView() {
             class="w-10 h-10 rounded-2xl bg-surface-container hover:bg-surface-bright text-on-surface border-2 border-surface-container-highest flex items-center justify-center shadow-xs active:scale-95 transition-all" 
             aria-label="Exit Workout Studio"
           >
-            <span class="material-symbols-outlined text-xl">close</span>
+            ${renderIcon('close', { className: 'text-xl' })}
           </button>
         </div>
       </div>
@@ -163,7 +164,7 @@ export function renderDinoWorkoutView() {
       ${sessionMode === 'circuit' ? `
         <div class="max-w-3xl mx-auto w-full mb-3 bg-surface-container rounded-2xl p-2.5 border border-surface-container-highest flex items-center justify-between gap-2 overflow-x-auto shadow-inner">
           <div class="flex items-center gap-1.5 shrink-0 pl-1">
-            <span class="material-symbols-outlined text-amber-400 text-sm">flag</span>
+            ${renderIcon('flag', { className: 'text-amber-400 text-sm' })}
             <span class="text-xs font-black uppercase text-amber-300 tracking-wider">Circuit: Move ${currentCircuitIndex + 1}/8</span>
           </div>
           <div class="flex items-center gap-1.5 shrink-0">
@@ -183,7 +184,7 @@ export function renderDinoWorkoutView() {
                   ${workoutPhase === 'active' ? 'disabled' : ''}
                   title="Move ${idx + 1}: ${w.name}"
                 >
-                  ${isPast ? '<span class="material-symbols-outlined text-base font-black">check</span>' : idx + 1}
+                  ${isPast ? renderIcon('check', { className: 'text-base font-black' }) : idx + 1}
                 </button>
               `;
             }).join('')}
@@ -248,7 +249,7 @@ export function renderDinoWorkoutView() {
             <!-- Tempo & Target Muscles Pill -->
             <div class="hidden sm:flex flex-col items-end shrink-0">
               <span class="text-[11px] font-mono font-bold text-emerald-400 flex items-center gap-1">
-                <span class="material-symbols-outlined text-xs">speed</span>
+                ${renderIcon('speed', { className: 'text-xs' })}
                 <span>${workout.tempoBpm || 120} BPM</span>
               </span>
               <span class="text-[10px] font-bold text-on-surface-variant">Focus: ${workout.targetMuscles}</span>
@@ -261,7 +262,7 @@ export function renderDinoWorkoutView() {
               "${escapeHtml(workout.instructions)}"
             </p>
             <p class="text-[11px] font-bold text-amber-300 mt-1 flex items-center gap-1">
-              <span class="material-symbols-outlined text-xs">tips_and_updates</span>
+              ${renderIcon('tips_and_updates', { className: 'text-xs' })}
               <span>Form Tip: ${escapeHtml(workout.formCues || workout.visualPose)}</span>
             </p>
           </div>
@@ -308,7 +309,7 @@ export function renderDinoWorkoutView() {
           <!-- 10-Second Water Break & Rest Screen (Circuit Intermission) -->
           <div id="workout-rest-display" class="absolute inset-0 bg-slate-950/90 backdrop-blur-sm flex flex-col items-center justify-center p-6 text-center hidden z-30">
             <div class="w-16 h-16 rounded-3xl bg-cyan-500/20 border-2 border-cyan-400 flex items-center justify-center text-cyan-300 mb-3 shadow-lg animate-bounce">
-              <span class="material-symbols-outlined text-4xl">local_drink</span>
+              ${renderIcon('local_drink', { className: 'text-4xl' })}
             </div>
             <h4 class="font-headline font-black text-2xl text-on-surface mb-1">Water Break & Deep Breaths!</h4>
             <p class="text-xs text-on-surface-variant max-w-sm mb-4">
@@ -352,7 +353,7 @@ export function renderDinoWorkoutView() {
 
           <!-- Dynamic Rhythm Metronome Pill -->
           <div class="mt-2.5 px-4 py-1.5 rounded-2xl bg-surface-container-lowest border border-surface-container-highest text-xs font-mono font-black text-amber-300 flex items-center gap-2 shadow-xs">
-            <span class="material-symbols-outlined text-sm ${!isPaused ? 'animate-spin' : ''}">music_note</span>
+            ${renderIcon('music_note', { className: `text-sm ${!isPaused ? 'animate-spin' : ''}` })}
             <span id="tempo-indicator">${workout.tempoBpm || 120} BPM • ${workout.signatureMove} Rhythm</span>
           </div>
 
@@ -362,14 +363,14 @@ export function renderDinoWorkoutView() {
               id="btn-pause-resume"
               class="px-5 py-2.5 rounded-2xl bg-surface-container-high hover:bg-surface-bright text-on-surface font-headline font-black text-xs uppercase tracking-wider border border-surface-container-highest flex items-center gap-1.5 shadow-sm active:scale-95"
             >
-              <span class="material-symbols-outlined text-lg" id="pause-resume-icon">pause</span>
+              ${renderIcon('pause', { id: 'pause-resume-icon', className: 'text-lg' })}
               <span id="pause-resume-text">Pause</span>
             </button>
             <button 
               id="btn-repeat-move"
               class="px-5 py-2.5 rounded-2xl bg-surface-container-high hover:bg-surface-bright text-on-surface font-headline font-black text-xs uppercase tracking-wider border border-surface-container-highest flex items-center gap-1.5 shadow-sm active:scale-95"
             >
-              <span class="material-symbols-outlined text-lg">replay</span>
+              ${renderIcon('replay', { className: 'text-lg' })}
               <span>Restart Move</span>
             </button>
             ${sessionMode === 'circuit' ? `
@@ -377,7 +378,7 @@ export function renderDinoWorkoutView() {
                 id="btn-skip-next"
                 class="px-5 py-2.5 rounded-2xl bg-surface-container-high hover:bg-surface-bright text-on-surface font-headline font-black text-xs uppercase tracking-wider border border-surface-container-highest flex items-center gap-1.5 shadow-sm active:scale-95"
               >
-                <span class="material-symbols-outlined text-lg">skip_next</span>
+                ${renderIcon('skip_next', { className: 'text-lg' })}
                 <span>Next Move</span>
               </button>
             ` : ''}
@@ -401,7 +402,7 @@ export function renderDinoWorkoutView() {
             id="btn-start-workout" 
             class="w-full sm:w-80 py-4 px-8 rounded-2xl bg-linear-to-r from-primary to-emerald-400 hover:opacity-95 text-slate-950 font-headline font-black text-lg tracking-wider uppercase border-b-4 border-[#1b7a43] active:translate-y-1 active:border-b-0 transition-all shadow-xl flex items-center justify-center gap-2 ${workoutPhase !== 'idle' ? 'hidden' : ''}"
           >
-            <span class="material-symbols-outlined text-2xl">play_arrow</span>
+            ${renderIcon('play_arrow', { className: 'text-2xl' })}
             <span>${sessionMode === 'circuit' ? `START 8-MIN CIRCUIT (MOVE 1/8)` : `START 1-MIN MOVE`}</span>
           </button>
 
@@ -410,7 +411,7 @@ export function renderDinoWorkoutView() {
             id="btn-finish-workout" 
             class="w-full sm:w-80 py-4 px-8 rounded-2xl bg-linear-to-r from-amber-400 to-yellow-300 hover:opacity-95 text-slate-950 font-headline font-black text-lg tracking-wider uppercase border-b-4 border-amber-600 active:translate-y-1 active:border-b-0 transition-all shadow-xl flex items-center justify-center gap-2 ${workoutPhase === 'finished' ? '' : 'hidden'}"
           >
-            <span class="material-symbols-outlined text-2xl">military_tech</span>
+            ${renderIcon('military_tech', { className: 'text-2xl' })}
             <span>CLAIM REWARDS</span>
           </button>
 
@@ -419,7 +420,7 @@ export function renderDinoWorkoutView() {
             id="btn-finish-circuit" 
             class="w-full sm:w-96 py-4 px-8 rounded-2xl bg-linear-to-r from-emerald-400 via-cyan-300 to-amber-300 hover:opacity-95 text-slate-950 font-headline font-black text-lg tracking-wider uppercase border-b-4 border-emerald-700 active:translate-y-1 active:border-b-0 transition-all shadow-2xl flex items-center justify-center gap-2 ${workoutPhase === 'circuit_complete' ? '' : 'hidden'}"
           >
-            <span class="material-symbols-outlined text-2xl">trophy</span>
+            ${renderIcon('trophy', { className: 'text-2xl' })}
             <span>CLAIM GRAND CIRCUIT TROPHY 🏆</span>
           </button>
         </div>

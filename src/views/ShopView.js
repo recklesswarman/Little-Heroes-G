@@ -13,6 +13,7 @@ import {
   getRewardRarityBorderClass,
   getRewardRarityBadge
 } from '../utils/rewardGraphics.js';
+import { renderIcon, renderIconButton } from '../utils/icon.js';
 
 let selectedCategory = 'all'; 
 // Granular categories:
@@ -146,7 +147,7 @@ export function renderShopView() {
           <!-- Habit Coins (Digital) -->
           <div class="flex-1 sm:flex-none flex items-center bg-surface-container/90 backdrop-blur-md px-4 py-2.5 rounded-full border-2 border-secondary-container gap-2.5 shadow-xs">
             <div class="w-8 h-8 rounded-full bg-secondary-container flex items-center justify-center border-b-2 border-on-secondary-container shadow-inner">
-              <span class="material-symbols-outlined text-secondary text-xl animate-coin" style="font-variation-settings: 'FILL' 1;">monetization_on</span>
+              ${renderIcon('monetization_on', { className: 'text-secondary text-xl animate-coin', filled: true })}
             </div>
             <div class="flex flex-col">
               <span class="text-[9px] text-on-surface-variant uppercase font-black tracking-wider">Habit Tokens</span>
@@ -157,7 +158,7 @@ export function renderShopView() {
           <!-- Pet Sparks (Evolution & Shield Upgrades) -->
           <div class="flex-1 sm:flex-none flex items-center bg-surface-container/90 backdrop-blur-md px-4 py-2.5 rounded-full border-2 border-cyan-500/40 gap-2.5 shadow-xs">
             <div class="w-8 h-8 rounded-full bg-cyan-950 flex items-center justify-center border-b-2 border-cyan-400 shadow-inner">
-              <span class="material-symbols-outlined text-cyan-300 text-xl" style="font-variation-settings: 'FILL' 1;">bolt</span>
+              ${renderIcon('bolt', { className: 'text-cyan-300 text-xl', filled: true })}
             </div>
             <div class="flex flex-col">
               <span class="text-[9px] text-on-surface-variant uppercase font-black tracking-wider">Pet Sparks</span>
@@ -168,7 +169,7 @@ export function renderShopView() {
           <!-- Gold Points (Real Life) -->
           <div class="flex-1 sm:flex-none flex items-center bg-surface-container/90 backdrop-blur-md px-4 py-2.5 rounded-full border-2 border-tertiary-container gap-2.5 shadow-xs">
             <div class="w-8 h-8 rounded-full bg-tertiary-container flex items-center justify-center border-b-2 border-on-tertiary-container shadow-inner">
-              <span class="material-symbols-outlined text-tertiary text-xl" style="font-variation-settings: 'FILL' 1;">star</span>
+              ${renderIcon('star', { className: 'text-tertiary text-xl', filled: true })}
             </div>
             <div class="flex flex-col">
               <span class="text-[9px] text-on-surface-variant uppercase font-black tracking-wider">Gold Points</span>
@@ -184,7 +185,7 @@ export function renderShopView() {
           ? `
       <section class="flex flex-col gap-2">
         <h2 class="text-xs font-black uppercase tracking-wider text-secondary flex items-center gap-1.5">
-          <span class="material-symbols-outlined text-base">workspace_premium</span>
+          ${renderIcon('workspace_premium', { className: 'text-base' })}
           Recently Unlocked Stickers & Trophies
         </h2>
 
@@ -233,7 +234,7 @@ export function renderShopView() {
 
         <!-- Sort Control -->
         <div class="flex items-center gap-2 bg-surface-container-low px-3 py-1.5 rounded-2xl border-2 border-surface-container self-end sm:self-auto min-h-[44px]">
-          <span class="material-symbols-outlined text-on-surface-variant text-sm">sort</span>
+          ${renderIcon('sort', { className: 'text-on-surface-variant text-sm' })}
           <select id="shop-sort-select" class="bg-transparent text-xs font-black text-inverse-surface focus:outline-hidden cursor-pointer">
             <option value="cheapest" ${selectedSort === 'cheapest' ? 'selected' : ''}>Cheapest</option>
             <option value="expensive" ${selectedSort === 'expensive' ? 'selected' : ''}>Most Expensive</option>
@@ -249,7 +250,7 @@ export function renderShopView() {
         <section class="flex flex-col gap-4 animate-fade-in">
           <div class="flex items-center justify-between">
             <h2 class="font-headline text-lg font-black text-inverse-surface flex items-center gap-2">
-              <span class="material-symbols-outlined text-secondary">inventory_2</span>
+              ${renderIcon('inventory_2', { className: 'text-secondary' })}
               Digital Rewards & Gear (${filteredDigital.length})
             </h2>
             <span class="text-xs font-bold text-on-surface-variant">Instant Auto-Unlock</span>
@@ -259,7 +260,7 @@ export function renderShopView() {
             filteredDigital.length === 0
               ? `
             <div class="bg-surface-container/60 rounded-3xl p-8 border border-surface-container-highest text-center flex flex-col items-center justify-center gap-2">
-              <span class="material-symbols-outlined text-4xl text-on-surface-variant">category</span>
+              ${renderIcon('category', { className: 'text-4xl text-on-surface-variant' })}
               <p class="font-headline font-black text-base text-inverse-surface">No items found in this category</p>
               <p class="text-xs text-on-surface-variant">Switch tabs above to view other awesome hero rewards!</p>
             </div>
@@ -344,11 +345,11 @@ export function renderShopView() {
                           ${
                             item.statBonusLabel
                               ? `<span class="text-[9px] font-black uppercase text-emerald-400 bg-emerald-500/15 px-1.5 py-0.5 rounded border border-emerald-500/30 flex items-center gap-0.5">
-                                   <span class="material-symbols-outlined text-[10px]" style="font-variation-settings: 'FILL' 1;">bolt</span> ${item.statBonusLabel}
+                                   ${renderIcon('bolt', { className: 'text-[10px]', filled: true })} ${item.statBonusLabel}
                                  </span>`
                               : item.statBonusPercent
                               ? `<span class="text-[9px] font-black uppercase text-amber-400 bg-amber-500/15 px-1.5 py-0.5 rounded border border-amber-500/30 flex items-center gap-0.5">
-                                   <span class="material-symbols-outlined text-[10px]" style="font-variation-settings: 'FILL' 1;">bolt</span> +${item.statBonusPercent}% ${item.statBonusType ? item.statBonusType.replace('_', ' ') : 'Boost'}
+                                   ${renderIcon('bolt', { className: 'text-[10px]', filled: true })} +${item.statBonusPercent}% ${item.statBonusType ? item.statBonusType.replace('_', ' ') : 'Boost'}
                                  </span>`
                               : ''
                           }
@@ -366,7 +367,7 @@ export function renderShopView() {
                     <div class="flex items-center justify-between pt-3 border-t border-surface-container-highest">
                       <div class="flex items-center gap-2 font-headline text-sm font-black text-secondary flex-wrap">
                         <span class="flex items-center gap-1">
-                          <span class="material-symbols-outlined text-base">monetization_on</span>
+                          ${renderIcon('monetization_on', { className: 'text-base' })}
                           <span>${itemPrice} Tokens</span>
                         </span>
                         ${itemSparks > 0 ? `
@@ -479,7 +480,7 @@ export function renderShopView() {
         <section class="flex flex-col gap-4 animate-fade-in">
           <div class="flex items-center justify-between">
             <h2 class="font-headline text-lg font-black text-inverse-surface flex items-center gap-2">
-              <span class="material-symbols-outlined text-primary">palette</span>
+              ${renderIcon('palette', { className: 'text-primary' })}
               Kids Profile Themes (Tokens 🪙)
             </h2>
             <span class="text-xs font-bold text-on-surface-variant">Customize your hero profile look!</span>
@@ -498,7 +499,7 @@ export function renderShopView() {
                 } flex flex-col justify-between gap-4 card-shadow relative overflow-hidden">
                   <div class="flex items-start justify-between">
                     <div class="w-12 h-12 rounded-2xl bg-surface-container/60 backdrop-blur-md flex items-center justify-center text-2xl shadow-sm border border-surface-bright" style="color: ${theme.primaryColor};">
-                      <span class="material-symbols-outlined">${theme.badgeIcon}</span>
+                      ${renderIcon(theme.badgeIcon)}
                     </div>
                     ${
                       isEquipped
@@ -571,7 +572,7 @@ export function renderShopView() {
         <section class="flex flex-col gap-4 animate-fade-in">
           <div class="flex items-center justify-between">
             <h2 class="font-headline text-lg font-black text-inverse-surface flex items-center gap-2">
-              <span class="material-symbols-outlined text-tertiary">star</span>
+              ${renderIcon('star', { className: 'text-tertiary' })}
               Real-World Rewards & Privileges (Gold Points ⭐)
             </h2>
             <span class="text-xs font-bold text-on-surface-variant">Parent Sign-off Required</span>
@@ -591,7 +592,7 @@ export function renderShopView() {
                       ${
                         reward.image?.startsWith('data:image') || reward.image?.startsWith('http') || reward.image?.startsWith('/')
                           ? `<img src="${resolvePublicAssetUrl(reward.image)}" class="w-12 h-12 object-contain" alt="${escapeHtml(reward.title)}" />`
-                          : `<span class="material-symbols-outlined text-3xl">${reward.icon || 'card_giftcard'}</span>`
+                          : `${renderIcon(reward.icon || 'card_giftcard', { className: 'text-3xl' })}`
                       }
                     </div>
 
@@ -604,7 +605,7 @@ export function renderShopView() {
 
                   <div class="flex items-center justify-between pt-3 border-t border-surface-container-highest">
                     <div class="flex items-center gap-1 font-headline text-sm font-black text-tertiary">
-                      <span class="material-symbols-outlined text-base">star</span>
+                      ${renderIcon('star', { className: 'text-base' })}
                       <span>${reward.costPoints} Points</span>
                     </div>
 
@@ -671,9 +672,7 @@ function renderShopItemInspectModal(item, hero, state) {
       <!-- Modal Header -->
       <div class="w-full flex items-center justify-between border-b border-white/10 pb-3">
         <span class="text-xs font-black uppercase text-secondary font-headline tracking-wider">${escapeHtml(item.category)}</span>
-        <button id="shop-close-inspect-btn" class="w-8 h-8 rounded-xl bg-surface-container hover:bg-surface-bright flex items-center justify-center text-white/70 hover:text-white border border-white/20">
-          <span class="material-symbols-outlined text-base">close</span>
-        </button>
+        ${renderIconButton({ icon: 'close', label: 'Close Item Details', id: 'shop-close-inspect-btn', className: 'w-8 h-8 rounded-xl bg-surface-container hover:bg-surface-bright flex items-center justify-center text-white/70 hover:text-white border border-white/20', iconClass: 'text-base' })}
       </div>
 
       <!-- 3D Item Showcase & Model -->
@@ -700,7 +699,7 @@ function renderShopItemInspectModal(item, hero, state) {
           ` : ''}
           ${item.statBonusLabel || item.statBonus ? `
             <span class="text-[10px] font-black uppercase text-emerald-400 bg-emerald-500/15 px-2.5 py-1 rounded-full border border-emerald-500/30 flex items-center gap-1">
-              <span class="material-symbols-outlined text-xs">bolt</span>
+              ${renderIcon('bolt', { className: 'text-xs' })}
               ${item.statBonusLabel || item.statBonus}
             </span>
           ` : ''}
@@ -724,7 +723,7 @@ function renderShopItemInspectModal(item, hero, state) {
             <span>🦖</span> Rex Voice Companion
           </span>
           <button id="shop-replay-voice-btn" class="text-[10px] font-bold text-amber-300 hover:text-amber-200 flex items-center gap-0.5">
-            <span class="material-symbols-outlined text-xs">volume_up</span> Speak
+            ${renderIcon('volume_up', { className: 'text-xs' })} Speak
           </button>
         </div>
         <p class="text-xs text-white/90 font-medium italic">
@@ -735,7 +734,7 @@ function renderShopItemInspectModal(item, hero, state) {
       <!-- Actions -->
       <div class="w-full pt-2 border-t border-white/10 flex items-center justify-between gap-3">
         <div class="flex items-center gap-1 text-secondary font-headline text-sm font-black">
-          <span class="material-symbols-outlined text-base">monetization_on</span>
+          ${renderIcon('monetization_on', { className: 'text-base' })}
           <span>${itemPrice} Tokens</span>
         </div>
 

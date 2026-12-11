@@ -3,6 +3,7 @@ import { PETS_DATABASE, getPetArchetype, getPetLevelData, calculatePetStatBonus 
 import { Sound } from '../audio/sfx.js';
 import { escapeHtml } from '../utils/escapeHtml.js';
 import { preserveScrollPosition } from '../utils/scrollPreserve.js';
+import { renderIcon } from '../utils/icon.js';
 
 let activeArchetypeFilter = 'all';
 
@@ -31,7 +32,7 @@ export function renderPetRosterView() {
       <!-- Header -->
       <div class="flex items-center justify-between">
         <button id="roster-back-btn" class="bg-surface-container hover:bg-surface-bright text-on-surface-variant font-headline text-xs font-bold px-3.5 py-2.5 rounded-2xl border-2 border-surface-container-highest flex items-center gap-1.5 chunky-btn-sm min-h-[44px]">
-          <span class="material-symbols-outlined text-base">arrow_back</span> Back to Sanctuary
+          ${renderIcon('arrow_back', { className: 'text-base' })} Back to Sanctuary
         </button>
         <div class="flex flex-col items-end">
           <h1 class="font-headline text-2xl font-black text-inverse-surface text-shadow">The 24 Pet Roster</h1>
@@ -43,7 +44,7 @@ export function renderPetRosterView() {
       <div class="bg-surface-container rounded-3xl p-4 sm:p-5 border-2 border-primary/40 card-shadow flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
         <div class="flex items-center gap-3">
           <div class="w-12 h-12 rounded-2xl bg-secondary/20 text-secondary border border-secondary/40 flex items-center justify-center text-2xl shadow-xs shrink-0">
-            <span class="material-symbols-outlined" style="font-variation-settings: 'FILL' 1;">holiday_village</span>
+            ${renderIcon('holiday_village', { filled: true })}
           </div>
           <div>
             <div class="flex items-center gap-2 flex-wrap">
@@ -72,7 +73,7 @@ export function renderPetRosterView() {
                 ? 'bg-primary text-slate-950 font-black shadow-md'
                 : 'bg-surface-container hover:bg-surface-bright text-on-surface-variant border border-surface-container-highest'
             }">
-              <span class="material-symbols-outlined text-sm">${tab.icon}</span>
+              ${renderIcon(tab.icon, { className: 'text-sm' })}
               <span>${tab.label}</span>
             </button>
           `;
@@ -106,7 +107,7 @@ export function renderPetRosterView() {
                 <span class="text-cyan-300 bg-cyan-950/60 px-2 py-0.5 rounded-full border border-cyan-400/30">
                   Lv.${level} • ${levelData.title}
                 </span>
-                ${isEquipped ? `<span class="text-slate-950 bg-primary px-2.5 py-0.5 rounded-full font-black shadow-xs">ACTIVE</span>` : !isOwned ? `<span class="text-amber-300 bg-amber-950/60 px-2 py-0.5 rounded-full border border-amber-400/30 flex items-center gap-0.5"><span class="material-symbols-outlined text-[11px]">lock</span> Locked</span>` : `<span class="text-secondary bg-secondary/20 px-2 py-0.5 rounded-full border border-secondary/40">${archetype.name}</span>`}
+                ${isEquipped ? `<span class="text-slate-950 bg-primary px-2.5 py-0.5 rounded-full font-black shadow-xs">ACTIVE</span>` : !isOwned ? `<span class="text-amber-300 bg-amber-950/60 px-2 py-0.5 rounded-full border border-amber-400/30 flex items-center gap-0.5">${renderIcon('lock', { className: 'text-[11px]' })} Locked</span>` : `<span class="text-secondary bg-secondary/20 px-2 py-0.5 rounded-full border border-secondary/40">${archetype.name}</span>`}
               </div>
 
               <!-- Avatar 3D Toy Figurine Stage -->
@@ -120,7 +121,7 @@ export function renderPetRosterView() {
                   loading="lazy"
                   onerror="this.onerror=null; this.src='assets/pets/${pet.key || 'rex'}.png';"
                 />
-                ${!isOwned ? `<span class="material-symbols-outlined absolute text-4xl text-amber-300/90 drop-shadow-lg">lock</span>` : ''}
+                ${!isOwned ? `${renderIcon('lock', { className: 'absolute text-4xl text-amber-300/90 drop-shadow-lg' })}` : ''}
               </div>
 
               <!-- Pet Info -->
@@ -136,18 +137,18 @@ export function renderPetRosterView() {
                   isEquipped
                     ? `
                   <div class="w-full bg-primary/20 text-primary font-headline text-[11px] font-black py-2.5 rounded-xl border border-primary/40 min-h-[44px] flex items-center justify-center gap-1">
-                    <span class="material-symbols-outlined text-sm">check_circle</span> Active Companion
+                    ${renderIcon('check_circle', { className: 'text-sm' })} Active Companion
                   </div>
                 `
                     : isOwned
                     ? `
                   <button data-equip-pet-id="${pet.id}" class="equip-roster-pet-btn w-full bg-primary text-slate-950 font-headline text-[11px] font-black py-2.5 rounded-xl chunky-btn-sm border-b-2 border-[#1b7a43] shadow-xs hover:brightness-110 active:scale-95 min-h-[44px] flex items-center justify-center gap-1">
-                    <span class="material-symbols-outlined text-sm">pets</span> Equip Companion
+                    ${renderIcon('pets', { className: 'text-sm' })} Equip Companion
                   </button>
                 `
                     : `
                   <button data-buy-pet-id="${pet.id}" class="buy-roster-pet-btn w-full bg-amber-500 text-slate-950 font-headline text-[11px] font-black py-2.5 rounded-xl chunky-btn-sm border-b-2 border-amber-700 shadow-xs hover:brightness-110 active:scale-95 min-h-[44px] flex items-center justify-center gap-1">
-                    <span class="material-symbols-outlined text-sm">lock_open</span> Unlock: ${PET_PRICE_COINS} 🪙
+                    ${renderIcon('lock_open', { className: 'text-sm' })} Unlock: ${PET_PRICE_COINS} 🪙
                   </button>
                 `
                 }

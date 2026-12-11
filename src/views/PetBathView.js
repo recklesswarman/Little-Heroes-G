@@ -5,6 +5,7 @@ import { Sound } from '../audio/sfx.js';
 import confetti from 'canvas-confetti';
 import { speakRex } from '../services/voiceService.js';
 import { escapeHtml } from '../utils/escapeHtml.js';
+import { renderIcon } from '../utils/icon.js';
 
 let hasSpokenBathIntro = false;
 
@@ -48,19 +49,19 @@ export function renderPetBathView() {
       <!-- Top Navigation & Status Bar -->
       <div class="flex items-center justify-between z-20">
         <button id="bath-exit-btn" class="bg-surface-container hover:bg-surface-bright text-on-surface-variant font-headline text-xs font-bold px-3.5 py-2.5 rounded-2xl border-2 border-surface-container-highest flex items-center gap-1.5 chunky-btn-sm active:scale-95 shadow-xs">
-          <span class="material-symbols-outlined text-base">arrow_back</span>
+          ${renderIcon('arrow_back', { className: 'text-base' })}
           <span>Back to Sanctuary</span>
         </button>
 
         <div class="flex items-center gap-2.5">
           <div class="bg-surface-container-high px-4 py-2 rounded-full border-2 border-primary/50 flex items-center gap-2 shadow-md">
-            <span class="material-symbols-outlined text-primary text-lg" style="font-variation-settings: 'FILL' 1;">water_drop</span>
+            ${renderIcon('water_drop', { className: 'text-primary text-lg', filled: true })}
             <span class="font-headline text-xs font-black text-inverse-surface">Hygiene: ${hygiene}%</span>
           </div>
           ${
             isBathComplete
               ? `<span class="bg-primary/20 text-primary border border-primary/50 text-xs font-black px-3 py-1.5 rounded-full flex items-center gap-1 shadow-xs animate-pulse">
-                   <span class="material-symbols-outlined text-sm">stars</span> Squeaky Clean & Fluffy!
+                   ${renderIcon('stars', { className: 'text-sm' })} Squeaky Clean & Fluffy!
                  </span>`
               : ''
           }
@@ -76,7 +77,7 @@ export function renderPetBathView() {
         } card-shadow flex flex-col gap-1.5">
           <div class="flex justify-between items-center text-xs font-black">
             <span class="flex items-center gap-1.5 ${isFullyWashed ? 'text-primary' : 'text-tertiary'}">
-              <span class="material-symbols-outlined text-base">soap</span>
+              ${renderIcon('soap', { className: 'text-base' })}
               <span>1. Wash & Scrub Suds</span>
             </span>
             <span class="font-headline font-black ${isFullyWashed ? 'text-primary' : 'text-tertiary'}">
@@ -100,7 +101,7 @@ export function renderPetBathView() {
         } card-shadow flex flex-col gap-1.5">
           <div class="flex justify-between items-center text-xs font-black">
             <span class="flex items-center gap-1.5 ${isFullyDried ? 'text-primary' : 'text-secondary'}">
-              <span class="material-symbols-outlined text-base">air</span>
+              ${renderIcon('air', { className: 'text-base' })}
               <span>2. Warm Blow Dry</span>
             </span>
             <span class="font-headline font-black ${isFullyDried ? 'text-primary' : 'text-secondary'}">
@@ -149,7 +150,7 @@ export function renderPetBathView() {
         <!-- Top Guidance Banner / Whimsical Voice -->
         <div class="z-10 pt-4 px-4 w-full flex justify-center">
           <div class="bg-surface-container-lowest/85 backdrop-blur-md px-5 py-2 rounded-2xl border border-white/20 flex items-center gap-2 shadow-lg text-center max-w-md">
-            <span class="material-symbols-outlined text-secondary text-lg">record_voice_over</span>
+            ${renderIcon('record_voice_over', { className: 'text-secondary text-lg' })}
             <span id="bath-guidance-text" class="text-xs font-bold text-inverse-surface">
               ${
                 isBathComplete
@@ -234,9 +235,7 @@ export function renderPetBathView() {
               ? 'bg-surface-container-high text-primary border-primary/50'
               : 'bg-tertiary text-on-tertiary border-tertiary-container shadow-chunky-md hover:brightness-110'
           } font-headline text-base font-black py-4 px-6 rounded-2xl chunky-btn active:scale-95 flex items-center justify-center gap-2">
-            <span class="material-symbols-outlined text-2xl" style="font-variation-settings: 'FILL' 1;">
-              ${isFullyWashed ? 'check_circle' : 'cleaning_services'}
-            </span>
+            ${renderIcon(isFullyWashed ? 'check_circle' : 'cleaning_services', { className: 'text-2xl', filled: true })}
             <span>${isFullyWashed ? 'WASH COMPLETE! ✓' : `SCRUB SUDS! (${washProgress}%)`}</span>
           </button>
 
@@ -248,9 +247,7 @@ export function renderPetBathView() {
               ? 'bg-surface-container-high text-primary border-primary/50'
               : 'bg-secondary text-on-secondary border-secondary-container shadow-chunky-md hover:brightness-110 animate-pulse'
           } font-headline text-base font-black py-4 px-6 rounded-2xl chunky-btn active:scale-95 flex items-center justify-center gap-2">
-            <span class="material-symbols-outlined text-2xl" style="font-variation-settings: 'FILL' 1;">
-              ${isFullyDried ? 'verified' : 'air'}
-            </span>
+            ${renderIcon(isFullyDried ? 'verified' : 'air', { className: 'text-2xl', filled: true })}
             <span>${isFullyDried ? 'DRY COMPLETE! ✓' : `BLOW DRY! (${dryProgress}%)`}</span>
           </button>
 
@@ -259,7 +256,7 @@ export function renderPetBathView() {
             isBathComplete
               ? `
             <button id="bath-again-btn" class="w-full sm:w-auto bg-primary text-on-primary font-headline text-xs font-black py-4 px-5 rounded-2xl chunky-btn border-primary-container shadow-chunky-sm flex items-center justify-center gap-1.5 active:scale-95 hover:brightness-110 animate-bounce">
-              <span class="material-symbols-outlined text-base">replay</span>
+              ${renderIcon('replay', { className: 'text-base' })}
               <span>Wash Again</span>
             </button>
           `

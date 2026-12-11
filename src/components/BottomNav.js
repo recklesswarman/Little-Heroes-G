@@ -1,5 +1,6 @@
 import { store } from '../state/store.js';
 import { Sound } from '../audio/sfx.js';
+import { renderIcon } from '../utils/icon.js';
 
 export function renderBottomNav() {
   const state = store.getState();
@@ -35,11 +36,7 @@ export function renderBottomNav() {
                 ? 'bg-surface-container-high text-primary -translate-y-1 shadow-chunky-sm border-2 border-primary/40'
                 : 'text-on-surface-variant hover:text-primary hover:bg-surface-container-high/50'
             }">
-              <span class="material-symbols-outlined text-2xl transition-transform ${isTabActive ? 'scale-110' : ''}" style="font-variation-settings: 'FILL' ${
-              isTabActive ? '1' : '0'
-            };">
-                ${item.icon}
-              </span>
+              ${renderIcon(item.icon, { className: `text-2xl transition-transform ${isTabActive ? 'scale-110' : ''}`, filled: isTabActive })}
               <span class="font-headline text-[11px] font-black tracking-tight leading-tight mt-0.5">
                 ${item.label}
               </span>

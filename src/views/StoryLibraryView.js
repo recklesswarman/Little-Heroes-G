@@ -22,6 +22,7 @@ import {
   storyWeaverAttribution,
   storyWeaverBookUrl
 } from '../../shared/storyweaver/normalize.js';
+import { renderIcon, renderIconButton } from '../utils/icon.js';
 
 const LEVEL_LABELS = {
   1: 'Level 1 · Just starting',
@@ -82,7 +83,7 @@ function renderBookCard(book) {
           <a href="${STORYWEAVER_LICENSE.url}" target="_blank" rel="noopener noreferrer license" class="underline">${STORYWEAVER_LICENSE.name}</a>
         </p>
         <a href="${href}" target="_blank" rel="noopener noreferrer" class="story-library-read-link mt-1 w-full py-2 min-h-[40px] rounded-xl bg-linear-to-r from-[#00d2d3] to-primary-container text-surface-container-lowest font-headline font-black text-xs flex items-center justify-center gap-1.5 active:scale-95 transition-all" data-slug="${escapeHtml(book.slug)}">
-          <span class="material-symbols-outlined text-base">menu_book</span> Read this book
+          ${renderIcon('menu_book', { className: 'text-base' })} Read this book
         </a>
       </div>
     </article>
@@ -103,9 +104,7 @@ export function renderStoryLibraryView() {
   return `
     <div class="min-h-screen bg-[#050f18] px-3 py-3 sm:px-6 sm:py-5 flex flex-col gap-4 pb-28">
       <header class="flex items-center gap-3">
-        <button id="story-library-back-btn" class="w-10 h-10 rounded-2xl bg-[#0f2334] text-slate-300 flex items-center justify-center border border-surface-container-highest active:scale-95 transition-all shrink-0" title="Back">
-          <span class="material-symbols-outlined">arrow_back</span>
-        </button>
+        ${renderIconButton({ icon: 'arrow_back', label: 'Back', id: 'story-library-back-btn', className: 'w-10 h-10 rounded-2xl bg-[#0f2334] text-slate-300 flex items-center justify-center border border-surface-container-highest active:scale-95 transition-all shrink-0', title: 'Back' })}
         <div class="min-w-0">
           <h2 class="font-headline font-black text-xl sm:text-2xl text-white">Picture Book Library</h2>
           <p class="text-xs text-slate-400">Free stories to read together, from StoryWeaver.</p>

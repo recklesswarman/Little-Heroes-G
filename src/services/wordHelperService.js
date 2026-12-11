@@ -5,6 +5,7 @@
 // on the app server (App Hosting for the static sites). If the lookup fails, the word is still
 // spoken, so nothing breaks offline.
 import { escapeHtml } from '../utils/escapeHtml.js';
+import { createIconElement } from '../utils/icon.js';
 import { serverApiUrl } from './serverApi.js';
 import { speakCompanion, isRexSpeaking } from './voiceService.js';
 
@@ -96,7 +97,7 @@ function iconButton(attr, label, icon, className) {
   button.type = 'button';
   button.setAttribute(attr, '');
   button.setAttribute('aria-label', label);
-  button.appendChild(el('span', 'material-symbols-outlined', icon));
+  button.appendChild(createIconElement(icon));
   return button;
 }
 
