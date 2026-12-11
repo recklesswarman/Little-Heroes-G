@@ -29,6 +29,7 @@ import { getPiRelayConfig } from './piRelayService.js';
 import { isKnownHouseholdCode } from './calendarService.js';
 import { sendNtfy } from './ntfyService.js';
 import { getAdminAuth, getAdminDb } from './adminFirestore.js';
+import { tracedFetch } from './tracedFetch.js';
 
 const TICK_MS = 60 * 1000;
 const RULES_REFRESH_MS = 6 * 60 * 60 * 1000;
@@ -219,7 +220,8 @@ export function createNetGuardService({
   fileIo = { readFile, writeFile, rename, mkdir },
   getAdminAuthImpl = getAdminAuth,
   getAdminDbImpl = getAdminDb,
-  verifyParent = null
+  verifyParent = null,
+  logger = null
 } = {}) {
   const config = getNetGuardConfig(env);
   const api = pihole || (config.local ? createPiholeClient({ config: getPiholeConfig(env), fetchImpl }) : null);
@@ -494,17 +496,24 @@ export function createNetGuardService({
   async function relayToPi(body, parentToken = '') {
     const cfg = getPiRelayConfig(env);
     if (!cfg) return null;
-    const controller = new AbortController();
-    const t = setTimeout(() => controller.abort(), RELAY_TIMEOUT_MS);
     try {
       const headers = { 'Content-Type': 'application/json', Authorization: `Bearer ${cfg.token}` };
       if (parentToken) headers['X-Parent-Id-Token'] = parentToken;
-      const res = await fetchImpl(`${cfg.url}/netguard`, {
-        method: 'POST',
-        headers,
-        body: JSON.stringify(body),
-        signal: controller.signal
-      });
+      const res = await tracedFetch(
+        `${cfg.url}/netguard`,
+        {
+          method: 'POST',
+          headers,
+          body: JSON.stringify(body)
+        },
+        {
+          fetchImpl,
+          timeoutMs: RELAY_TIMEOUT_MS,
+          target: 'pi-netguard-relay',
+          env,
+          logger
+        }
+      );
       const data = await res.json().catch(() => null);
       return {
         status: res.ok ? 200 : (res.status === 401 || res.status === 403 || res.status === 404 ? res.status : 502),
@@ -512,8 +521,6 @@ export function createNetGuardService({
       };
     } catch {
       return { status: 502, data: { configured: false, error: 'The family Pi did not answer' } };
-    } finally {
-      clearTimeout(t);
     }
   }
 

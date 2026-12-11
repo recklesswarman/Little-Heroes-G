@@ -39,9 +39,12 @@ export function createApiCors({ env = process.env } = {}) {
       res.setHeader(
         'Access-Control-Allow-Headers',
         mealsApi
-          ? 'Content-Type, Authorization'
-          : (netguardApi ? 'Content-Type, Authorization, X-Parent-Id-Token' : 'Content-Type')
+          ? 'Content-Type, Authorization, traceparent, tracestate, X-Request-Id'
+          : (netguardApi
+            ? 'Content-Type, Authorization, X-Parent-Id-Token, traceparent, tracestate, X-Request-Id'
+            : 'Content-Type, traceparent, tracestate, X-Request-Id')
       );
+      res.setHeader('Access-Control-Expose-Headers', 'X-Request-Id, traceparent');
       res.setHeader('Access-Control-Max-Age', '600');
     }
     if (req.method === 'OPTIONS') {

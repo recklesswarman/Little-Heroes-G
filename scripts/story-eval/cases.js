@@ -84,10 +84,12 @@ export function evenSpread(list, n) {
 }
 
 /**
- * The stories that get pictures when only some do (the free picture allowance is about 100 a day): six realms, all four
- * pet colours, the unicorn (the most likely to drift pink), the custom avatar and every age band.
+ * The stories that get pictures when only some do (the free picture allowance is 10,000 units a day, and a picture story
+ * uses about 1,500): six realms, all four pet colours, the unicorn (the most likely to drift pink or green), the custom
+ * avatar and every age band. The first three are the default run: the unicorn, the amber orange raptor and the honey
+ * brown bear, the pets whose colour has slipped most.
  */
-export const PICTURE_STORY_IDS = ['story_01', 'story_03', 'story_06', 'story_08', 'story_15', 'story_17'];
+export const PICTURE_STORY_IDS = ['story_06', 'story_08', 'story_17', 'story_01', 'story_03', 'story_15'];
 
 /** The `n` stories of `cases` that get pictures: the fixed set above first, then an even spread of the rest. */
 export function pictureCases(cases, n) {
