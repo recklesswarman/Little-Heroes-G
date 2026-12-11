@@ -256,9 +256,13 @@ export function fallbackBible(request, { seed = randomSeed() } = {}) {
 export function buildBiblePrompt(request, { recentTitles = [], recentArchetypes = [], research = [], avoid = [], recentTypes = {}, nameIdeas = [] } = {}) {
   const suggestions = [];
   if (request.petName) suggestions.push(`Companion pet: ${request.petName}${request.petSpecies ? `, a ${request.petSpecies}. Always describe ${request.petName} as a ${request.petSpecies}, never as a different kind of animal` : ''}`);
+  if (request.petName && request.petBackstory) suggestions.push(`Companion backstory: ${request.petBackstory}`);
   if (request.realm) suggestions.push(`Setting idea: ${request.realm.name} (${request.realm.subtitle || ''})`);
   if (request.moral) suggestions.push(`Gentle lesson idea: ${request.moral.name} - ${request.moral.moralGuidance || ''}`);
   if (request.customWish) suggestions.push(`Parent's wish: ${request.customWish}`);
+  if (request.daytimeAccomplishments?.length) suggestions.push(`Today's daytime accomplishments (optional gentle nod): ${request.daytimeAccomplishments.join(', ')}`);
+  if (request.petExpeditions?.length) suggestions.push(`Today's companion expeditions (optional gentle nod): ${request.petExpeditions.join(', ')}`);
+  if (request.equippedGear) suggestions.push(`Hero's equipped gear (optional fun prop): ${request.equippedGear}`);
   if (request.magicItem) suggestions.push(`Special item: ${request.magicItem}`);
   if (request.recurringCharacters?.length) {
     const friends = request.recurringCharacters.map(c => `${c.name}${c.role ? ` (${c.role})` : ''}`).join(', ');
