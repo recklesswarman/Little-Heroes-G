@@ -1,0 +1,224 @@
+import assert from 'node:assert/strict';
+import { readFileSync, writeFileSync, unlinkSync } from 'node:fs';
+import { createServer } from 'node:http';
+import { spawn, spawnSync } from 'node:child_process';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
+let passed = 0;
+let failed = 0;
+
+async function check(name, fn) {
+  try {
+    await fn();
+    console.log(`  ✅ PASS: ${name}`);
+    passed++;
+  } catch (err) {
+    console.error(`  ❌ FAIL: ${name}\n     ${err.message}`);
+    failed++;
+  }
+}
+
+function extractActionBash(actionYml) {
+  const marker = '      run: |\n';
+  const idx = actionYml.indexOf(marker);
+  assert.ok(idx > 0, 'action.yml contains bash run block');
+  return actionYml
+    .slice(idx + marker.length)
+    .split('\n')
+    .map((line) => (line.startsWith('        ') ? line.slice(8) : line))
+    .join('\n');
+}
+
+console.log('🔔 Verifying shared ntfy alert action, decoupled verify jobs, and AGY CI...\n');
+
+await check('.github/actions/notify-ntfy/action.yml warns and exits 0 when NTFY_TOKEN is unset', () => {
+  const yml = readFileSync('.github/actions/notify-ntfy/action.yml', 'utf8');
+  assert.ok(yml.includes('using: composite'), 'composite action');
+  assert.ok(yml.includes('https://meshlink.tail9d175a.ts.net'), 'defaults to apphosting.yaml Tailscale Funnel URL');
+  assert.ok(yml.includes('little-heroes'), 'defaults to little-heroes topic');
+
+  const script = extractActionBash(yml);
+  const res = spawnSync('bash', ['-c', script], {
+    env: {
+      PATH: process.env.PATH,
+      NTFY_URL: 'https://meshlink.tail9d175a.ts.net',
+      NTFY_TOPIC: 'little-heroes',
+      NTFY_TOKEN: '',
+      GITHUB_WORKFLOW: 'Deploy Redirect to GitHub Pages',
+      GITHUB_JOB: 'verify',
+      GITHUB_REF_NAME: 'main',
+      GITHUB_SHA: 'abcdef1234567890',
+      GITHUB_REPOSITORY: 'recklesswarman/Little-Heroes-G',
+      GITHUB_RUN_ID: '123456789',
+      GITHUB_SERVER_URL: 'https://github.com'
+    },
+    encoding: 'utf8'
+  });
+  assert.equal(res.status, 0, `expected exit 0, got ${res.status}: ${res.stderr}`);
+  assert.match(res.stdout, /::warning::.*NTFY_TOKEN/, 'emits GitHub Actions warning when token is missing');
+});
+
+await check('.github/actions/notify-ntfy/action.yml posts formatted ntfy alert with run link to mock server', async () => {
+  const yml = readFileSync('.github/actions/notify-ntfy/action.yml', 'utf8');
+  const script = extractActionBash(yml);
+
+  let received = null;
+  const server = createServer((req, res) => {
+    let body = '';
+    req.on('data', (chunk) => { body += chunk; });
+    req.on('end', () => {
+      received = { method: req.method, url: req.url, headers: req.headers, body };
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end('{"id":"test"}');
+    });
+  });
+
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const { port } = server.address();
+  try {
+    const res = await new Promise((resolve, reject) => {
+      const child = spawn('bash', ['-c', script], {
+        env: {
+          PATH: process.env.PATH,
+          NTFY_URL: `http://127.0.0.1:${port}`,
+          NTFY_TOPIC: 'little-heroes',
+          NTFY_TOKEN: 'tk_test_secret_123',
+          ALERT_PRIORITY: 'high',
+          ALERT_TAGS: 'rotating_light,warning',
+          GITHUB_WORKFLOW: 'Deploy Firebase Functions',
+          GITHUB_JOB: 'verify',
+          GITHUB_REF_NAME: 'main',
+          GITHUB_SHA: '9876543210fedcba',
+          GITHUB_REPOSITORY: 'recklesswarman/Little-Heroes-G',
+          GITHUB_RUN_ID: '555666777',
+          GITHUB_SERVER_URL: 'https://github.com'
+        }
+      });
+      let stdout = '';
+      let stderr = '';
+      child.stdout.on('data', (d) => { stdout += d; });
+      child.stderr.on('data', (d) => { stderr += d; });
+      child.on('error', reject);
+      child.on('close', (status) => resolve({ status, stdout, stderr }));
+    });
+    assert.equal(res.status, 0, `expected exit 0, got ${res.status}: ${res.stderr}`);
+    assert.ok(received, 'mock ntfy server received a request');
+    assert.equal(received.method, 'POST');
+    assert.equal(received.url, '/little-heroes');
+    assert.equal(received.headers.authorization, 'Bearer tk_test_secret_123');
+    assert.equal(received.headers.title, 'CI/CD Failed: Deploy Firebase Functions');
+    assert.equal(received.headers.priority, 'high');
+    assert.equal(
+      received.headers.click,
+      'https://github.com/recklesswarman/Little-Heroes-G/actions/runs/555666777'
+    );
+    assert.ok(received.body.includes('Deploy Firebase Functions'), 'body includes workflow name');
+    assert.ok(received.body.includes('9876543'), 'body includes short commit hash');
+    assert.ok(
+      received.body.includes('https://github.com/recklesswarman/Little-Heroes-G/actions/runs/555666777'),
+      'body includes direct GitHub Actions run link'
+    );
+  } finally {
+    server.close();
+  }
+});
+
+await check('all deploy, eval, scheduled, and verify workflows invoke ./.github/actions/notify-ntfy on failure()', () => {
+  const workflows = [
+    'deploy.yml',
+    'firebase-hosting-deploy.yml',
+    'firebase-functions-deploy.yml',
+    'deploy-worker.yml',
+    'deploy-pi.yml',
+    'story-eval.yml',
+    'refresh-story-seeds.yml',
+    'verify-apphosting.yml'
+  ];
+  for (const wf of workflows) {
+    const text = readFileSync(`.github/workflows/${wf}`, 'utf8');
+    assert.ok(text.includes('./.github/actions/notify-ntfy'), `${wf} uses ./.github/actions/notify-ntfy`);
+    assert.match(text, /if:\s*failure\(\)/, `${wf} triggers alert on failure()`);
+    assert.ok(text.includes('secrets.NTFY_TOKEN'), `${wf} passes secrets.NTFY_TOKEN`);
+  }
+});
+
+await check('deploy-pi.yml defines alert-deploy-failure with needs: deploy and if: failure()', () => {
+  const wf = readFileSync('.github/workflows/deploy-pi.yml', 'utf8');
+  assert.match(wf, /alert-deploy-failure:\n\s+needs:\s*deploy\n\s+if:\s*failure\(\)/);
+  assert.doesNotMatch(wf, /pull_request/);
+});
+
+await check('firebase-functions-deploy.yml has verify job probing /api/gemini/health and ledger callable, and voiceApi.ts exposes /health', () => {
+  const voiceApi = readFileSync('functions/src/voiceApi.ts', 'utf8');
+  assert.match(voiceApi, /app\.get\(\["\/health",\s*"\/api\/gemini\/health"\]/);
+  const wf = readFileSync('.github/workflows/firebase-functions-deploy.yml', 'utf8');
+  assert.match(wf, /^\s{2}verify:\n\s{4}needs:\s*deploy\b/m);
+  assert.ok(wf.includes('/api/gemini/health'));
+  assert.ok(wf.includes('cloudfunctions.net/ledger'));
+  assert.ok(wf.includes('UNAUTHENTICATED'));
+});
+
+await check('verify-apphosting.yml triggers on main push & workflow_dispatch, polls /healthz, and runs PARITY_LIVE=1', () => {
+  const wf = readFileSync('.github/workflows/verify-apphosting.yml', 'utf8');
+  assert.match(wf, /push:\n\s+branches:\s*\["main"\]/);
+  assert.ok(wf.includes('workflow_dispatch:'));
+  assert.ok(wf.includes('https://littleheroes-g1--little-heroes-quest-8842.us-east4.hosted.app/healthz'));
+  assert.ok(wf.includes("PARITY_LIVE: '1'"));
+  assert.ok(wf.includes('node scratch/verify_multi_host_parity.mjs'));
+});
+
+await check('ci.yml defines isolated agy-service job running pytest and docker build', () => {
+  const wf = readFileSync('.github/workflows/ci.yml', 'utf8');
+  assert.match(wf, /^\s{2}agy-service:/m);
+  assert.ok(wf.includes('little-heroes-agy-service/requirements.txt'));
+  assert.ok(wf.includes('pytest'));
+  assert.ok(wf.includes('docker build'));
+  assert.ok(wf.includes('little-heroes-agy-service'));
+});
+
+await check('injecting an HTML response for a JS bundle causes verify_multi_host_parity.mjs to exit with code 1', () => {
+  const stubFile = join(tmpdir(), `parity-html-bundle-stub-${process.pid}.mjs`);
+  const stubCode = `
+    globalThis.fetch = async (url) => {
+      const s = String(url);
+      if (s.includes('/api/rex/health')) {
+        return new Response(JSON.stringify({ status: 'ok', service: 'little-heroes-rex-agy', version: '2.0.0' }), {
+          status: 200,
+          headers: { 'content-type': 'application/json' }
+        });
+      }
+      if (s.includes('github.io') || s.includes('little-heroes-quest-8842.web.app')) {
+        return new Response('', {
+          status: 301,
+          headers: { location: 'https://littleheroes-g1--little-heroes-quest-8842.us-east4.hosted.app/' }
+        });
+      }
+      if (s.includes('/assets/')) {
+        return new Response('<!DOCTYPE html><html><body>404 fallback</body></html>', {
+          status: 200,
+          headers: { 'content-type': 'text/html; charset=utf-8' }
+        });
+      }
+      return new Response(
+        '<!DOCTYPE html><html><head><title>Little Hero Adventures</title></head><body><div id="app"></div><script type="module" crossorigin src="/assets/index-fake.js"></script></body></html>',
+        { status: 200, headers: { 'content-type': 'text/html; charset=utf-8' } }
+      );
+    };
+  `;
+  writeFileSync(stubFile, stubCode, 'utf8');
+  try {
+    const res = spawnSync(
+      'node',
+      ['--import', stubFile, 'scratch/verify_multi_host_parity.mjs'],
+      { env: { ...process.env, PARITY_LIVE: '1' }, encoding: 'utf8', timeout: 30000 }
+    );
+    assert.equal(res.status, 1, `expected exit code 1 on HTML-for-JS defect, got ${res.status}`);
+    assert.match(res.stderr, /LIVE HOST DEFECTS DETECTED|MULTI-HOST PARITY FAILED/);
+  } finally {
+    try { unlinkSync(stubFile); } catch { /* ignore */ }
+  }
+});
+
+console.log(`\nResults: ${passed} passed, ${failed} failed`);
+process.exit(failed ? 1 : 0);

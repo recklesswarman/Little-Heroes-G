@@ -38,13 +38,37 @@ jobs:
       - name: Deploy to GitHub Pages
         id: deployment
         uses: actions/deploy-pages@v4
-      # Check the live sites AFTER deploying (never before: a broken live site must not block the deploy that repairs it).
-      # Shown as a warning when something is off; it does not fail the deployment.
+      - name: Notify failure via ntfy
+        if: failure()
+        uses: ./.github/actions/notify-ntfy
+        with:
+          ntfy_url: ${{ secrets.NTFY_URL }}
+          ntfy_topic: ${{ secrets.NTFY_TOPIC }}
+          ntfy_token: ${{ secrets.NTFY_TOKEN }}
+
+  # Check the live sites AFTER deploying (never before: a broken live site must not block the deploy that repairs it).
+  verify:
+    needs: deploy
+    permissions:
+      contents: read
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
       - name: Verify the live sites
-        if: steps.deployment.outcome == 'success'
-        continue-on-error: true
         env:
           PARITY_LIVE: '1'
         run: |
           sleep 45
           node scratch/verify_multi_host_parity.mjs
+      - name: Notify failure via ntfy
+        if: failure()
+        uses: ./.github/actions/notify-ntfy
+        with:
+          ntfy_url: ${{ secrets.NTFY_URL }}
+          ntfy_topic: ${{ secrets.NTFY_TOPIC }}
+          ntfy_token: ${{ secrets.NTFY_TOKEN }}

@@ -38,6 +38,12 @@ app.use((req: Request, res: Response, next) => {
 });
 app.use(express.json({ limit: "2mb" }));
 
+// Zero-quota health check for direct Cloud Function probes (/health) and
+// Firebase Hosting rewrites (/api/gemini/health).
+app.get(["/health", "/api/gemini/health"], (_req: Request, res: Response) => {
+  res.status(200).json({ status: "ok", service: "little-heroes-functions-api" });
+});
+
 // --- Minimal in-memory per-IP rate limiter (same shape as server/geminiService.js) ---
 const rateLimitHits = new Map<string, number[]>();
 

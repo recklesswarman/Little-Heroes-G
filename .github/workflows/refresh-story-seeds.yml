@@ -65,3 +65,10 @@ jobs:
             echo "Review every line above. To remove a seed, delete its line in \`shared/storyEngine/seedPoolReviewed.js\` only (the pencil icon on the Files changed tab). A 'Sync story engine copies' run then updates the Functions copy by itself within about a minute: wait for that commit from github-actions before merging. Tests and build already passed in the workflow."
           } > "$RUNNER_TEMP/pr-body.md"
           gh pr create --base main --head "$branch" --title "Story seeds: weekly refresh" --body-file "$RUNNER_TEMP/pr-body.md"
+      - name: Notify failure via ntfy
+        if: failure()
+        uses: ./.github/actions/notify-ntfy
+        with:
+          ntfy_url: ${{ secrets.NTFY_URL }}
+          ntfy_topic: ${{ secrets.NTFY_TOPIC }}
+          ntfy_token: ${{ secrets.NTFY_TOKEN }}

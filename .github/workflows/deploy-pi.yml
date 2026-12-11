@@ -52,3 +52,33 @@ jobs:
           name: screen-checks
           path: screen-checks
           retention-days: 14
+
+  alert-deploy-failure:
+    needs: deploy
+    if: failure() && github.repository == 'recklesswarman/Little-Heroes-G'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Notify Pi deploy failure via ntfy
+        uses: ./.github/actions/notify-ntfy
+        with:
+          ntfy_url: ${{ secrets.NTFY_URL }}
+          ntfy_topic: ${{ secrets.NTFY_TOPIC }}
+          ntfy_token: ${{ secrets.NTFY_TOKEN }}
+          title: "Pi deploy failed"
+
+  alert-screens-failure:
+    needs: screens
+    if: failure() && github.repository == 'recklesswarman/Little-Heroes-G'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Notify Pi screen check failure via ntfy
+        uses: ./.github/actions/notify-ntfy
+        with:
+          ntfy_url: ${{ secrets.NTFY_URL }}
+          ntfy_topic: ${{ secrets.NTFY_TOPIC }}
+          ntfy_token: ${{ secrets.NTFY_TOKEN }}
+          title: "Pi screen checks failed"

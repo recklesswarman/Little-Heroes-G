@@ -35,12 +35,37 @@ jobs:
           firebaseServiceAccount: "${{ secrets.FIREBASE_SERVICE_ACCOUNT }}"
           projectId: little-heroes-quest-8842
           channelId: live
-      # Check the live sites AFTER deploying (never before: a broken live site must not block the deploy that repairs it).
+      - name: Notify failure via ntfy
+        if: failure()
+        uses: ./.github/actions/notify-ntfy
+        with:
+          ntfy_url: ${{ secrets.NTFY_URL }}
+          ntfy_topic: ${{ secrets.NTFY_TOPIC }}
+          ntfy_token: ${{ secrets.NTFY_TOKEN }}
+
+  # Check the live sites AFTER deploying (never before: a broken live site must not block the deploy that repairs it).
+  verify:
+    needs: deploy
+    permissions:
+      contents: read
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
       - name: Verify the live sites
-        if: steps.firebase_deploy.outcome == 'success'
-        continue-on-error: true
         env:
           PARITY_LIVE: '1'
         run: |
           sleep 30
           node scratch/verify_multi_host_parity.mjs
+      - name: Notify failure via ntfy
+        if: failure()
+        uses: ./.github/actions/notify-ntfy
+        with:
+          ntfy_url: ${{ secrets.NTFY_URL }}
+          ntfy_topic: ${{ secrets.NTFY_TOPIC }}
+          ntfy_token: ${{ secrets.NTFY_TOKEN }}
