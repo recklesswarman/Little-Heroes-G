@@ -1228,7 +1228,7 @@ export function attachPetSanctuaryListeners() {
       if (wId) {
         store.setActiveWorkoutId(wId);
       }
-      store.saveState(true);
+      store.saveState();
       store.closeSanctuaryDrawer();
       store.navigate('dino_workout');
     });

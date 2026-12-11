@@ -1390,7 +1390,7 @@ export function attachDancePartyEvents() {
         colors: ['#2ecc71', '#ffb961', '#3498db', '#f1c40f', '#ff5252']
       });
       store.awardDancePartyRewards(5, 'disco_confetti');
-      store.saveState(true);
+      store.saveState();
     });
   }
 
@@ -1817,7 +1817,7 @@ function startTreatTimer(hero) {
       if (currentPet) {
         store.addPetTrainingXp(currentPet.id, 25);
       }
-      store.saveState(true);
+      store.saveState();
       if (isToddlerHero(hero)) {
         voicePrompts.speak('Great job feeding your pet!');
       }
@@ -1875,7 +1875,7 @@ function handleMemoryCardClick(idx, hero) {
         if (currentPet) {
           store.addPetTrainingXp(currentPet.id, 25);
         }
-        store.saveState(true);
+        store.saveState();
         if (isToddlerHero(hero)) {
           voicePrompts.speak('Wonderful! You found all the pairs!');
         }
@@ -1961,7 +1961,7 @@ function finishColorDashGame(hero) {
   if (currentPet) {
     store.addPetTrainingXp(currentPet.id, 20 + colorDashScore * 2);
   }
-  store.saveState(true);
+  store.saveState();
   if (isToddlerHero(hero)) {
     voicePrompts.speak('Wow, great color spotting!');
   }
@@ -2104,7 +2104,7 @@ function finishEchoMatchGame(hero, won) {
     if (currentPet) {
       store.addPetTrainingXp(currentPet.id, 25);
     }
-    store.saveState(true);
+    store.saveState();
     if (isToddlerHero(hero)) {
       voicePrompts.speak('Amazing memory! You matched the whole pattern!');
     }
@@ -2164,7 +2164,7 @@ function finishDiscoChallenge(hero) {
   if (currentPet) {
     store.addPetTrainingXp(currentPet.id, 30);
   }
-  store.saveState(true);
+  store.saveState();
   if (isToddlerHero(hero)) {
     voicePrompts.speak('Amazing dancing! You did it!');
   }

@@ -235,7 +235,9 @@ const testFiles = [
   // Unified stream lifecycle supervisor, WebSocket heartbeats, circuit breaking & telemetry endpoints:
   'scratch/verify_stream_lifecycle_supervisor.mjs',
   // Accessibility: native buttons and stretched primary-action cards (WCAG 2.2 SC 2.1.1, 4.1.2, 2.4.7):
-  'scratch/verify_a11y_native_buttons.mjs'
+  'scratch/verify_a11y_native_buttons.mjs',
+  // Slim catalog serialization, lightweight navigate() persistence, and 350ms debounced cloud sync:
+  'scratch/verify_slim_catalog_and_debounced_sync.mjs'
 ];
 
 const TIMEOUT_MS = 180000;

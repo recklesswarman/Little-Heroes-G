@@ -5216,7 +5216,7 @@ export function attachParentPortalListeners() {
       if (id === 'toothbrush_adventure_battle') {
         store.updateParentSettings({ toothbrushBattleTokens: val });
       } else {
-        store.saveState(true);
+        store.saveState();
       }
       syncRateToLedger(id, habit, chore);
     });
@@ -5234,7 +5234,7 @@ export function attachParentPortalListeners() {
       if (id === 'toothbrush_adventure_battle') {
         store.updateParentSettings({ toothbrushBattlePoints: val });
       } else {
-        store.saveState(true);
+        store.saveState();
       }
       syncRateToLedger(id, habit, chore);
     });
@@ -7385,7 +7385,7 @@ export function attachParentPortalListeners() {
         const mapState = store.getWorldAdventureMapState();
         mapState.parentHiddenChests = (mapState.parentHiddenChests || []).filter(c => c.id !== chestId);
         Sound.bloop();
-        store.saveState(true);
+        store.saveState();
         store.notify();
       }
     });
@@ -7782,7 +7782,7 @@ export function attachParentPortalListeners() {
       if (restrictedInput) {
         saveRestrictedTopics(restrictedInput.value, { force: true });
       } else {
-        store.saveState(true);
+        store.saveState();
       }
       Sound.click();
 
