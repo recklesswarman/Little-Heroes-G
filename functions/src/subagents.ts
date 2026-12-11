@@ -7,6 +7,7 @@
 //   4. Autonomous Micro-Quest Generator Subagent
 
 import { onCall, HttpsError } from "firebase-functions/v2/https";
+import * as logger from "firebase-functions/logger";
 import { GoogleGenAI, Type } from "@google/genai";
 import { getApps, initializeApp } from "firebase-admin/app";
 import { FieldValue, getFirestore } from "firebase-admin/firestore";
@@ -37,14 +38,21 @@ export interface VerifyChoreData {
   petId?: string;
 }
 
+export interface ModerationResult {
+  isSafe: boolean;
+  status: "safe" | "unsafe" | "error";
+  feedback: string;
+}
+
 // -------------------------------------------------------------------------
 // SUBAGENT 1: Safety & Topic Moderation Subagent
 // -------------------------------------------------------------------------
-async function moderateSubmission(
+export async function moderateSubmission(
   ai: GoogleGenAI,
   notes: string,
   photo?: string
-): Promise<{ isSafe: boolean; feedback: string }> {
+): Promise<ModerationResult> {
+  const hasPhoto = Boolean(photo);
   try {
     const contents: any[] = [
       {
@@ -81,24 +89,53 @@ async function moderateSubmission(
 
     if (res.text) {
       const parsed = JSON.parse(res.text);
-      return { isSafe: Boolean(parsed.isSafe), feedback: parsed.feedback || "Content checked." };
+      const isSafe = Boolean(parsed.isSafe);
+      return {
+        isSafe,
+        status: isSafe ? "safe" : "unsafe",
+        feedback: parsed.feedback || "Content checked."
+      };
     }
+
+    logger.error("Safety moderation subagent returned empty response; failing closed", {
+      event: "safety_moderation_fallback",
+      reason: "empty_response",
+      errorMessage: "Model returned empty text",
+      hasPhoto
+    });
+    return {
+      isSafe: false,
+      status: "error",
+      feedback: "Safety verification could not be completed; manual parent review required."
+    };
   } catch (err) {
-    console.warn("Safety subagent notice, defaulting to safe:", err);
+    const reason = err instanceof SyntaxError ? "parse_error" : "api_error";
+    const errorMessage = err instanceof Error ? err.message : String(err);
+    logger.error("Safety moderation subagent failed; failing closed", {
+      event: "safety_moderation_fallback",
+      reason,
+      errorMessage,
+      hasPhoto
+    });
+    return {
+      isSafe: false,
+      status: "error",
+      feedback: "Safety verification could not be completed; manual parent review required."
+    };
   }
-  return { isSafe: true, feedback: "Safe" };
 }
 
 // -------------------------------------------------------------------------
 // SUBAGENT 2: Habit Verification Subagent
 // -------------------------------------------------------------------------
-async function evaluateHabitProof(
+export async function evaluateHabitProof(
   ai: GoogleGenAI,
   title: string,
   hero: string,
   notes: string,
   photo?: string
 ): Promise<{ verified: boolean; confidenceScore: number; reasoning: string }> {
+  const hasPhoto = Boolean(photo);
   try {
     const contents: any[] = [
       {
@@ -142,8 +179,19 @@ async function evaluateHabitProof(
         reasoning: parsed.reasoning || `Great effort on ${title}!`
       };
     }
+
+    logger.warn("Habit verification subagent returned empty response; using fallback", {
+      event: "habit_verification_fallback",
+      reason: "empty_response",
+      hasPhoto
+    });
   } catch (err) {
-    console.warn("Habit verification subagent notice:", err);
+    logger.warn("Habit verification subagent failed; using fallback", {
+      event: "habit_verification_fallback",
+      reason: err instanceof SyntaxError ? "parse_error" : "api_error",
+      errorMessage: err instanceof Error ? err.message : String(err),
+      hasPhoto
+    });
   }
   return { verified: true, confidenceScore: 88, reasoning: `Great job on ${title}!` };
 }
@@ -151,7 +199,7 @@ async function evaluateHabitProof(
 // -------------------------------------------------------------------------
 // SUBAGENT 3: Progression & Reward Subagent
 // -------------------------------------------------------------------------
-async function calculateRewardsAndProgression(
+export async function calculateRewardsAndProgression(
   ai: GoogleGenAI,
   title: string,
   hero: string,
@@ -198,8 +246,19 @@ async function calculateRewardsAndProgression(
         parentRecommendation: parsed.parentRecommendation || "Approve"
       };
     }
+
+    logger.warn("Reward subagent returned empty response; using fallback", {
+      event: "reward_calculation_fallback",
+      reason: "empty_response",
+      petId
+    });
   } catch (err) {
-    console.warn("Reward subagent notice:", err);
+    logger.warn("Reward subagent failed; using fallback", {
+      event: "reward_calculation_fallback",
+      reason: err instanceof SyntaxError ? "parse_error" : "api_error",
+      errorMessage: err instanceof Error ? err.message : String(err),
+      petId
+    });
   }
   return {
     xpEarned: 25,
@@ -229,6 +288,19 @@ export const verifyChoreSubmission = onCall(
     // 1. Delegate to Safety Subagent
     const safetyCheck = await moderateSubmission(ai, notes, photo);
     if (!safetyCheck.isSafe) {
+      if (safetyCheck.status === "error") {
+        return {
+          approved: false,
+          verified: false,
+          confidenceScore: 0,
+          reasoning: safetyCheck.feedback,
+          feedbackForKid: "Nice effort, Little Hero! Rex will check this with a grown-up soon!",
+          xpEarned: 0,
+          coinsEarned: 0,
+          petReaction: "*Warm hug!* Rex will check this with a grown-up soon!",
+          parentRecommendation: "Safety verification unavailable -- please review manually."
+        };
+      }
       return {
         approved: false,
         verified: false,
@@ -296,7 +368,10 @@ export const verifyChoreSubmission = onCall(
         if (txErr instanceof HttpsError) {
           throw txErr;
         }
-        console.warn("Chore submission Firestore transaction notice:", txErr);
+        logger.warn("Chore submission Firestore transaction failed", {
+          event: "chore_submission_firestore_error",
+          errorMessage: txErr instanceof Error ? txErr.message : String(txErr)
+        });
       }
     }
 
@@ -394,6 +469,13 @@ Tailor the tasks to be fun, actionable, and age-appropriate (e.g. for toddlers, 
       let quests: any[] = [];
       if (result.text) {
         quests = JSON.parse(result.text);
+      } else {
+        logger.warn("Autonomous micro-quest generation returned empty response", {
+          event: "micro_quest_generation_fallback",
+          reason: "empty_response",
+          ageTier: data.ageTier || "kid",
+          petId: pet
+        });
       }
 
       return {
@@ -402,7 +484,13 @@ Tailor the tasks to be fun, actionable, and age-appropriate (e.g. for toddlers, 
         generatedAt: new Date().toISOString()
       };
     } catch (err: any) {
-      console.warn("Autonomous quest generation notice, using fallback set:", err);
+      logger.warn("Autonomous micro-quest generation failed; using fallback set", {
+        event: "micro_quest_generation_fallback",
+        reason: err instanceof SyntaxError ? "parse_error" : "api_error",
+        errorMessage: err instanceof Error ? err.message : String(err),
+        ageTier: data.ageTier || "kid",
+        petId: pet
+      });
       return {
         success: true,
         quests: [
