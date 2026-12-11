@@ -1,7 +1,7 @@
 {
   "name": "functions-ledger",
   "scripts": {
-    "lint": "eslint --ext .js,.ts src",
+    "lint": "eslint src",
     "build": "tsc",
     "build:watch": "tsc --watch"
   },
@@ -15,11 +15,14 @@
     "firebase-functions": "^7.4.0"
   },
   "devDependencies": {
+    "@eslint/js": "^9.0.0",
     "@typescript-eslint/eslint-plugin": "^8.26.0",
     "@typescript-eslint/parser": "^8.26.0",
-    "eslint": "^8.57.0",
+    "eslint": "^9.0.0",
     "eslint-plugin-import": "^2.31.0",
-    "typescript": "^5.7.3"
+    "globals": "^15.15.0",
+    "typescript": "^5.7.3",
+    "typescript-eslint": "^8.26.0"
   },
   "overrides": {
     "uuid": "^11.1.1",
