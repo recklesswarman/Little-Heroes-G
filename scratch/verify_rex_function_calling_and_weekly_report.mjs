@@ -105,7 +105,7 @@ await test('tools validate actions: chores go to a parent, games and done chores
   assert.equal(runRexTool('open_screen', { screen: 'parent_portal' }, ctx, actions).result.ok, false);
   assert.equal(runRexTool('open_screen', { screen: 'rewards' }, ctx, actions).action.view, 'shop');
   assert.ok(!Object.values(REX_SCREENS).includes('parent_portal'));
-  assert.deepEqual(REX_TOOL_DECLARATIONS.map((d) => d.name), ['get_todays_chores', 'get_points_and_rewards', 'get_my_week', 'mark_chore_done', 'ask_for_reward', 'open_screen']);
+  assert.deepEqual(REX_TOOL_DECLARATIONS.map((d) => d.name), ['get_todays_chores', 'get_points_and_rewards', 'get_my_week', 'get_quest_progress', 'get_pet_vitals', 'mark_chore_done', 'ask_for_reward', 'open_screen']);
 });
 
 await test('function-calling loop feeds tool results back to Gemini', async () => {
@@ -113,7 +113,7 @@ await test('function-calling loop feeds tool results back to Gemini', async () =
   const ai = { models: { generateContent: async (req) => {
     calls.push(req);
     if (calls.length === 1) {
-      assert.ok(req.config.tools[0].functionDeclarations.length === 6);
+      assert.ok(req.config.tools[0].functionDeclarations.length === 8);
       return { functionCalls: [{ id: 'c1', name: 'get_todays_chores', args: {} }, { id: 'c2', name: 'mark_chore_done', args: { chore_id: 'drink_water' } }] };
     }
     const fr = req.contents.at(-1).parts.map((p) => p.functionResponse);

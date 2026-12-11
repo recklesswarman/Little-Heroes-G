@@ -15,7 +15,7 @@ import { safeImageUrl } from '../utils/safeImageUrl.js';
 import { renderToggleButton } from '../utils/ariaControls.js';
 
 import { BEDTIME_REALMS, BEDTIME_MORALS, CONSTELLATION_STICKERS, getBedtimeRealm } from '../data/bedtimeStoryData.js';
-import { bedtimeStoryService, resolveBedtimeNarratorPetId } from '../services/bedtimeStoryService.js';
+import { bedtimeStoryService, resolveBedtimeNarratorPetId, buildTodayAdventureChips } from '../services/bedtimeStoryService.js';
 import { bedtimeIllustrationService } from '../services/bedtimeIllustrationService.js';
 import { noteBedtimeStarted } from '../services/netGuardClient.js';
 import { stopCompanionAudio, prefetchCompanionAudio, unlockVoiceAudio } from '../services/voiceService.js';
@@ -85,6 +85,17 @@ let autoAdvanceSeconds = 3;
 let autoAdvanceActive = false;
 let selectedRealmId = 'space';
 let activeBookshelfFilter = 'all'; // 'all' | 'favorites'
+const deselectedAdventureChips = new Set();
+
+function adventureChipStateKey(heroId, chipId) {
+  const dayKey = typeof store.householdDayKey === 'function' ? store.householdDayKey() : '';
+  return `${heroId || 'hero_1'}:${dayKey}:${chipId}`;
+}
+
+function getSelectedAdventureChips(heroId) {
+  const chips = buildTodayAdventureChips(heroId);
+  return chips.filter(chip => !deselectedAdventureChips.has(adventureChipStateKey(heroId, chip.id)));
+}
 
 /**
  * Helper to render Kid Hero Avatar with active Pet Companion badge overlay
@@ -451,17 +462,64 @@ function renderSanctuaryHub(library, sanctuary, hero, pet, availableMorals) {
           </div>
         </div>
 
-        <!-- 3. CUSTOM BEDTIME WISH / PARENT NOTE -->
+        <!-- 3. FROM TODAY'S ADVENTURES (SELECTABLE STORY CHIPS) -->
+        ${(() => {
+          const adventureChips = buildTodayAdventureChips(hero?.id);
+          if (!adventureChips.length) return '';
+          return `
+            <section aria-labelledby="todays-adventures-heading">
+              <div class="flex items-center justify-between mb-2.5 flex-wrap gap-1">
+                <label id="todays-adventures-heading" class="block text-xs font-headline font-black uppercase text-slate-300 tracking-wider">
+                  3. From Today's Adventures (Tap to Include)
+                </label>
+                <span class="text-[10px] sm:text-[11px] font-bold text-slate-400">
+                  Local day synced
+                </span>
+              </div>
+              <div id="todays-adventure-chips" class="flex flex-wrap items-center gap-2.5">
+                ${adventureChips.map((chip) => {
+                  const isSelected = !deselectedAdventureChips.has(adventureChipStateKey(hero?.id, chip.id));
+                  const isAmber = chip.variant === 'amber';
+                  const chipClass = isSelected
+                    ? (isAmber
+                      ? 'border-[#ffb961] bg-[#ffb961]/12 text-[#fef3c7] shadow-[0_0_12px_rgba(255,185,97,0.16)]'
+                      : 'border-[#00d2d3] bg-[#00d2d3]/12 text-[#ecfeff] shadow-[0_0_12px_rgba(0,210,211,0.16)]')
+                    : 'border-slate-700 bg-[#07131d] text-slate-400 hover:border-slate-500 hover:text-slate-200';
+                  const badgeClass = isSelected
+                    ? (isAmber
+                      ? 'bg-[#ffb961]/20 text-[#ffb961]'
+                      : 'bg-[#00d2d3]/20 text-[#00d2d3]')
+                    : 'bg-slate-800 text-slate-400';
+                  return `
+                    <button
+                      type="button"
+                      data-adventure-chip="${escapeHtml(chip.id)}"
+                      data-chip-kind="${escapeHtml(chip.kind)}"
+                      data-selected="${isSelected ? 'true' : 'false'}"
+                      aria-pressed="${isSelected ? 'true' : 'false'}"
+                      class="flex items-center gap-2 px-4 py-2.5 min-h-[44px] rounded-full border-2 text-xs font-headline font-bold transition-all cursor-pointer active:scale-95 ${chipClass}"
+                    >
+                      <span class="w-4 h-4 rounded-full flex items-center justify-center text-[11px] font-black shrink-0 ${badgeClass}" aria-hidden="true">${isSelected ? '✓' : '+'}</span>
+                      <span>${escapeHtml(chip.label)}</span>
+                    </button>
+                  `;
+                }).join('')}
+              </div>
+            </section>
+          `;
+        })()}
+
+        <!-- 4. CUSTOM BEDTIME WISH / PARENT NOTE -->
         <div>
-          <label class="block text-xs font-headline font-black uppercase text-slate-300 tracking-wider mb-1.5">
-            3. Optional Bedtime Wish or Real-Life Detail:
+          <label class="block text-xs font-headline font-black uppercase text-slate-300 tracking-wider mb-1.5" for="custom-bedtime-wish-input">
+            4. Optional Bedtime Wish or Real-Life Detail:
           </label>
           <div class="relative">
             <input 
               id="custom-bedtime-wish-input" 
               type="text" 
               maxlength="90"
-              placeholder="e.g. Liam was brave at swimming today, or lost his cozy blue socks..." 
+              placeholder="e.g. Mention their cozy blue blanket, a fun trip to the park, or a gentle goodnight..." 
               value="${escapeHtml(sanctuary.customBedtimeWish || '')}"
               class="w-full px-4 py-3 min-h-[48px] rounded-2xl bg-surface-container-lowest border-2 border-surface-container-highest text-sm text-white placeholder-slate-500 focus:outline-hidden focus:border-[#00d2d3] transition-all"
             />
@@ -876,10 +934,6 @@ export function setupBedtimeStoryListeners() {
     stopCompanionAudio();
     stopStoryAudio();
     bedtimeStoryService.cancelAutoAdvance();
-    if (activeStage3D) {
-      activeStage3D.destroy();
-      activeStage3D = null;
-    }
     if (activeViewMode === 'story' || activeViewMode === 'bookshelf') {
       activeViewMode = 'sanctuary';
       readingSavedStory = null;
@@ -1131,6 +1185,23 @@ export function setupBedtimeStoryListeners() {
     });
   });
 
+  // Toggle Today's Adventure Story Chips in Customizer
+  document.querySelectorAll('[data-adventure-chip]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      const chipId = btn.getAttribute('data-adventure-chip');
+      if (!chipId) return;
+      const heroId = store.getState().selectedHero?.id;
+      const key = adventureChipStateKey(heroId, chipId);
+      if (deselectedAdventureChips.has(key)) {
+        deselectedAdventureChips.delete(key);
+      } else {
+        deselectedAdventureChips.add(key);
+      }
+      Sound.tap();
+      store.notify();
+    });
+  });
+
   // Custom Wish Input Sync
   const wishInput = document.getElementById('custom-bedtime-wish-input');
   if (wishInput) {
@@ -1146,12 +1217,14 @@ export function setupBedtimeStoryListeners() {
     const sanctuary = store.getBedtimeSanctuaryState();
     const wish = (document.getElementById('custom-bedtime-wish-input')?.value || sanctuary.customBedtimeWish || '').trim();
     sanctuary.customBedtimeWish = wish;
+    const heroId = store.getState().selectedHero?.id;
+    const selectedChips = getSelectedAdventureChips(heroId);
 
     activeViewMode = 'story';
     isGeneratingScene = true;
     store.notify();
 
-    await bedtimeStoryService.startStory(selectedRealmId, sanctuary.selectedMoralId, wish, sanctuary.narrationMode);
+    await bedtimeStoryService.startStory(selectedRealmId, sanctuary.selectedMoralId, wish, sanctuary.narrationMode, { selectedChips });
     isGeneratingScene = false;
     store.notify();
   });

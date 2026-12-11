@@ -4,6 +4,8 @@
 import './setup_mock_env.js';
 import assert from 'assert';
 import fs from 'fs';
+import http from 'http';
+import { spawn } from 'child_process';
 
 let passed = 0;
 let failed = 0;
@@ -247,20 +249,184 @@ await test('Piper: post-json and get request styles', async () => {
 
 await test('voice handlers reject tampered (array/string) bodies with 400', async () => {
   const mkRes = () => ({ code: 0, body: null, setHeader() {}, status(c) { this.code = c; return this; }, json(d) { this.body = d; } });
+  const localSocket = { remoteAddress: '127.0.0.1' };
   const r1 = mkRes();
-  await voice.handleVoiceTtsRequest({ body: { text: ['a', 'b'] } }, r1);
+  await voice.handleVoiceTtsRequest({ body: { text: ['a', 'b'] }, headers: {}, socket: localSocket }, r1);
   assert.equal(r1.code, 400);
   const r2 = mkRes();
-  await voice.handleVoiceSttRequest({ body: ['RIFF'] }, r2);
+  await voice.handleVoiceSttRequest({ body: ['RIFF'], headers: {}, socket: localSocket }, r2);
   assert.equal(r2.code, 400);
   const r3 = mkRes();
-  await voice.handleVoiceSttRequest({ body: 'RIFF....WAVE' }, r3);
+  await voice.handleVoiceSttRequest({ body: 'RIFF....WAVE', headers: {}, socket: localSocket }, r3);
   assert.equal(r3.code, 400);
+});
+
+await test('voice handlers reject unauthenticated proxied callers with 403 and hide internal URLs', async () => {
+  const mkRes = () => ({ code: 0, body: null, headers: {}, setHeader(k, v) { this.headers[k.toLowerCase()] = v; }, status(c) { this.code = c; return this; }, json(d) { this.body = d; } });
+  const relayToken = 'test-voice-lab-relay-token-1234567890';
+  const env = { LOCAL_AI_RELAY_TOKEN: relayToken };
+  const proxiedBase = { headers: { 'x-forwarded-for': '203.0.113.10' }, socket: { remoteAddress: '127.0.0.1' } };
+
+  const rTts = mkRes();
+  await voice.handleVoiceTtsRequest({ ...proxiedBase, body: { text: 'hello' } }, rTts, { env });
+  assert.equal(rTts.code, 403);
+  assert.equal(rTts.body?.ok, false);
+
+  const rStt = mkRes();
+  await voice.handleVoiceSttRequest({ ...proxiedBase, body: Buffer.from(wav.encodeWav(new Float32Array(160), 16000)) }, rStt, { env });
+  assert.equal(rStt.code, 403);
+  assert.equal(rStt.body?.ok, false);
+
+  const rStatus = mkRes();
+  await voice.handleVoiceStatusRequest({ ...proxiedBase }, rStatus, { env });
+  assert.equal(rStatus.code, 403);
+  assert.equal(rStatus.body?.ok, false);
+  assert.equal(rStatus.body?.whisper?.url, undefined);
+  assert.equal(rStatus.body?.piper?.url, undefined);
+  assert.ok(!JSON.stringify(rStatus.body).includes('127.0.0.1'), 'status must not leak internal loopback URLs');
+
+  // Valid Bearer relay token passes caller check (reaches input validation -> 400, not 403)
+  const rAuthed = mkRes();
+  await voice.handleVoiceTtsRequest({
+    headers: { 'x-forwarded-for': '203.0.113.10', authorization: `Bearer ${relayToken}` },
+    socket: { remoteAddress: '127.0.0.1' },
+    body: { text: ['bad'] }
+  }, rAuthed, { env });
+  assert.equal(rAuthed.code, 400);
+
+  // LOCAL_AI_ALLOW_ANY_NETWORK=true passes caller check
+  const rAnyNet = mkRes();
+  await voice.handleVoiceTtsRequest({
+    ...proxiedBase,
+    body: { text: ['bad'] }
+  }, rAnyNet, { env: { LOCAL_AI_ALLOW_ANY_NETWORK: 'true' } });
+  assert.equal(rAnyNet.code, 400);
+});
+
+await test('local mode server.js enforces caller check and rate-limit headers on /api/voice/*', async () => {
+  const wavBuf = Buffer.from(wav.encodeWav(new Float32Array(160), 16000));
+  const stubCalls = [];
+  const stub = http.createServer((req, res) => {
+    stubCalls.push(`${req.method} ${req.url}`);
+    if (req.url === '/synthesize') {
+      res.writeHead(200, { 'Content-Type': 'audio/wav' });
+      return res.end(wavBuf);
+    }
+    if (req.url === '/inference') {
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      return res.end(JSON.stringify({ text: 'hello rex' }));
+    }
+    res.writeHead(200, { 'Content-Type': 'text/plain' });
+    res.end('ok');
+  });
+  await new Promise(resolve => stub.listen(0, '127.0.0.1', resolve));
+  const stubPort = stub.address().port;
+  const stubUrl = `http://127.0.0.1:${stubPort}`;
+
+  // Pick a free ephemeral port for server.js
+  const portProbe = http.createServer();
+  await new Promise(resolve => portProbe.listen(0, '127.0.0.1', resolve));
+  const appPort = portProbe.address().port;
+  await new Promise(resolve => portProbe.close(resolve));
+
+  const relayToken = 'test-voice-lab-relay-token-1234567890';
+  const child = spawn(process.execPath, ['server.js'], {
+    env: {
+      ...process.env,
+      PORT: String(appPort),
+      PI_RELAY_URL: '',
+      PI_RELAY_TOKEN: '',
+      LOCAL_AI_RELAY_TOKEN: relayToken,
+      LOCAL_AI_ALLOW_ANY_NETWORK: '',
+      PIPER_URL: stubUrl,
+      WHISPER_CPP_URL: stubUrl
+    },
+    stdio: ['ignore', 'pipe', 'pipe']
+  });
+
+  try {
+    // Wait for /healthz
+    const deadline = Date.now() + 10_000;
+    let ready = false;
+    while (Date.now() < deadline) {
+      try {
+        const r = await fetch(`http://127.0.0.1:${appPort}/healthz`);
+        if (r.ok) { ready = true; break; }
+      } catch { /* retry */ }
+      await new Promise(r => setTimeout(r, 100));
+    }
+    assert.ok(ready, 'server.js should become ready on /healthz');
+
+    const hasRateLimitHeaders = (headers) =>
+      Boolean(headers.get('ratelimit-limit') || headers.get('ratelimit') || headers.get('x-ratelimit-limit'));
+
+    // 1. Proxied unauthenticated GET /api/voice/status -> 403, no internal URLs, rate-limit headers present
+    const statusRes = await fetch(`http://127.0.0.1:${appPort}/api/voice/status`, {
+      headers: { 'X-Forwarded-For': '203.0.113.10' }
+    });
+    const statusText = await statusRes.text();
+    assert.equal(statusRes.status, 403, `expected 403 on proxied /api/voice/status, got ${statusRes.status}: ${statusText}`);
+    assert.ok(!statusText.includes(String(stubPort)) && !statusText.includes('127.0.0.1'), `internal URL leaked: ${statusText}`);
+    assert.ok(hasRateLimitHeaders(statusRes.headers), 'GET /api/voice/status missing rate-limit headers');
+
+    // 2. Proxied unauthenticated POST /api/voice/tts -> 403, rate-limit headers present
+    const ttsRes = await fetch(`http://127.0.0.1:${appPort}/api/voice/tts`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Forwarded-For': '203.0.113.10' },
+      body: JSON.stringify({ text: 'hello' })
+    });
+    assert.equal(ttsRes.status, 403, `expected 403 on proxied /api/voice/tts, got ${ttsRes.status}`);
+    assert.ok(hasRateLimitHeaders(ttsRes.headers), 'POST /api/voice/tts missing rate-limit headers');
+
+    // 3. Proxied unauthenticated POST /api/voice/stt -> 403, rate-limit headers present
+    const sttRes = await fetch(`http://127.0.0.1:${appPort}/api/voice/stt`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'audio/wav', 'X-Forwarded-For': '203.0.113.10' },
+      body: wavBuf
+    });
+    assert.equal(sttRes.status, 403, `expected 403 on proxied /api/voice/stt, got ${sttRes.status}`);
+    assert.ok(hasRateLimitHeaders(sttRes.headers), 'POST /api/voice/stt missing rate-limit headers');
+    assert.equal(stubCalls.length, 0, 'blocked callers must not trigger upstream stub calls');
+
+    // 4. Proxied caller WITH valid LOCAL_AI_RELAY_TOKEN succeeds on /api/voice/tts
+    const authedTts = await fetch(`http://127.0.0.1:${appPort}/api/voice/tts`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Forwarded-For': '203.0.113.10',
+        Authorization: `Bearer ${relayToken}`
+      },
+      body: JSON.stringify({ text: 'hello' })
+    });
+    assert.equal(authedTts.status, 200, `expected 200 for authorized relay caller, got ${authedTts.status}`);
+    assert.ok(hasRateLimitHeaders(authedTts.headers), 'authorized POST /api/voice/tts missing rate-limit headers');
+
+    // 5. Direct local caller (no proxy headers) succeeds on /api/voice/status
+    const localStatus = await fetch(`http://127.0.0.1:${appPort}/api/voice/status`);
+    assert.equal(localStatus.status, 200);
+    const localJson = await localStatus.json();
+    assert.equal(localJson.ok, true);
+    assert.equal(localJson.whisper?.reachable, true);
+    assert.equal(localJson.piper?.reachable, true);
+    assert.ok(hasRateLimitHeaders(localStatus.headers), 'local GET /api/voice/status missing rate-limit headers');
+  } finally {
+    child.kill('SIGTERM');
+    await new Promise(resolve => {
+      child.once('exit', resolve);
+      setTimeout(resolve, 2000);
+    });
+    await new Promise(resolve => stub.close(resolve));
+  }
 });
 
 await test('server.js and Vite dev server expose the new routes; voice lab page is a build input', () => {
   const server = fs.readFileSync('server.js', 'utf8');
-  for (const r of ["'/api/storyweaver/books'", "'/api/voice/status'", "'/api/voice/stt'", "'/api/voice/tts'"]) {
+  for (const r of [
+    "'/api/storyweaver/books'",
+    "app.get('/api/voice/status', voiceLimiter, handleVoiceStatusRequest)",
+    "app.post('/api/voice/stt', voiceLimiter,",
+    "app.post('/api/voice/tts', voiceLimiter, handleVoiceTtsRequest)"
+  ]) {
     assert.ok(server.includes(r), `server.js missing ${r}`);
   }
   const cfg = fs.readFileSync('vite.config.js', 'utf8');

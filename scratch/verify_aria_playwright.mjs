@@ -76,7 +76,8 @@ async function main() {
   const stillHasNav = await page.locator('nav[aria-label="Primary navigation"]').isVisible().catch(() => false);
   if (!stillHasNav) {
     await page.evaluate(() => {
-      const raw = localStorage.getItem('little_heroes_state');
+      const storageKey = 'little_heroes_adventure_master_v10';
+      const raw = localStorage.getItem(storageKey);
       const st = raw ? JSON.parse(raw) : {};
       st.household = {
         ...(st.household || {}),
@@ -86,7 +87,7 @@ async function main() {
         setupStep: 'done'
       };
       st.activeView = 'dashboard';
-      localStorage.setItem('little_heroes_state', JSON.stringify(st));
+      localStorage.setItem(storageKey, JSON.stringify(st));
     });
     await page.reload({ waitUntil: 'domcontentloaded' });
     await page.waitForSelector('nav[aria-label="Primary navigation"]', { timeout: 15000 });
