@@ -18,7 +18,6 @@ import { Sound } from '../audio/sfx.js';
 import { escapeHtml } from '../utils/escapeHtml.js';
 import {
   WORLD_BIOMES,
-  PATH_OF_VALOR_WAYPOINTS,
   SECRET_SHRINES,
   TOY_BOX_ENTITIES,
   LANDMARK_ARCHETYPES,
@@ -52,6 +51,13 @@ export function renderWorldAdventureMapView() {
   const activeTab = mapState.activeTab || 'path';
   const timeOfDay = store.getWorldAdventureMapState().islandTimeOverride || getTimeOfDayDefault();
   const kidDifficulty = hero.gameDifficulty || 'medium';
+  const dynamicWaypoints = store.getDynamicWaypoints(hero);
+  if (selectedModalWaypoint) {
+    const refreshedModalWp = dynamicWaypoints.find(
+      (w) => w.id === selectedModalWaypoint.id || w.choreId === selectedModalWaypoint.choreId
+    );
+    selectedModalWaypoint = refreshedModalWp || null;
+  }
 
   if (state.selectedAdventureGameId) {
     const requestedGame = ADVENTURE_GAMES.find((g) => g.id === state.selectedAdventureGameId);
@@ -169,7 +175,7 @@ export function renderWorldAdventureMapView() {
             : 'text-slate-300 hover:text-white hover:bg-surface-container-high/40'
         }">
           <span class="material-symbols-outlined text-base sm:text-lg" style="font-variation-settings: 'FILL' 1;">route</span>
-          <span>TODAY'S PATH (8 STOPS)</span>
+          <span>TODAY'S PATH (${dynamicWaypoints.length} ${dynamicWaypoints.length === 1 ? 'STOP' : 'STOPS'})</span>
         </button>
 
         <button id="tab-btn-island" class="py-3 px-4 rounded-2xl font-headline text-xs sm:text-sm font-black flex items-center justify-center gap-2 transition-all cursor-pointer ${
@@ -183,7 +189,7 @@ export function renderWorldAdventureMapView() {
       </div>
 
       <!-- TAB 1: TODAY'S PATH (SEQUENTIAL ROUTINE TRAIL) -->
-      ${activeTab === 'path' ? renderTodaysPathTab(hero, activePet, mapState) : ''}
+      ${activeTab === 'path' ? renderTodaysPathTab(hero, activePet, mapState, dynamicWaypoints) : ''}
 
       <!-- TAB 2: 3D ADVENTURE ISLAND (360 TURNTABLE SANDBOX) -->
       ${activeTab === 'island' ? renderIslandSandboxTab(hero, activePet, mapState, timeOfDay) : ''}
@@ -206,34 +212,99 @@ function getTimeOfDayDefault() {
   return 'bedtime';
 }
 
-function renderTodaysPathTab(hero, activePet, mapState) {
-  const waypoints = PATH_OF_VALOR_WAYPOINTS;
-  const nextWaypoint = waypoints.find(w => !isWaypointDone(w, hero)) || waypoints[0];
-  const nextNeedsRedo = store.isTaskNeedsRedo ? store.isTaskNeedsRedo(nextWaypoint.choreKey, hero?.id) : false;
+function getCategoryMeta(category) {
+  switch (category) {
+    case 'morning':
+      return { label: 'MORNING', colorClass: 'text-amber-400' };
+    case 'afternoon':
+      return { label: 'AFTERNOON', colorClass: 'text-orange-400' };
+    case 'evening':
+      return { label: 'EVENING', colorClass: 'text-cyan-400' };
+    case 'bedtime':
+      return { label: 'NIGHT', colorClass: 'text-amber-300' };
+    default:
+      return { label: String(category || 'DAILY').toUpperCase(), colorClass: 'text-amber-400' };
+  }
+}
 
-  return `
-    <div class="flex flex-col gap-5 animate-fade-in">
-      
+function renderSourceTag(wp) {
+  if (wp?.sourceType === 'calendar') {
+    return `<span class="px-1.5 py-0.2 rounded-full text-[9px] font-extrabold bg-amber-500/15 text-amber-300 border border-amber-400/40">CALENDAR TONIGHT</span>`;
+  }
+  if (wp?.sourceType === 'custom') {
+    return `<span class="px-1.5 py-0.2 rounded-full text-[9px] font-extrabold bg-cyan-500/15 text-cyan-300 border border-cyan-400/40">CUSTOM</span>`;
+  }
+  return '';
+}
+
+function renderTodaysPathTab(hero, activePet, mapState, waypoints = []) {
+  const totalStops = waypoints.length;
+  const nextWaypoint = waypoints.find(w => !isWaypointDone(w, hero)) || null;
+  const isAllClear = totalStops === 0 || !nextWaypoint;
+  const nextNeedsRedo = nextWaypoint && store.isTaskNeedsRedo ? store.isTaskNeedsRedo(nextWaypoint.choreKey, hero?.id) : false;
+
+  const bannerHtml = isAllClear
+    ? `
+      <!-- ALL-CLEAR CELEBRATION BANNER -->
+      <div class="bg-linear-to-r from-[#0e2a20] via-[#0b1f22] to-[#09141e] border-3 border-primary-container/70 rounded-3xl p-5 shadow-[0_8px_0_0_#050f18] flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4" data-all-clear-banner="true">
+        <div class="flex items-center gap-3.5">
+          <div class="w-14 h-14 rounded-2xl bg-primary-container/20 border-2 border-primary-container flex items-center justify-center text-primary-container shrink-0 shadow-inner">
+            <span class="material-symbols-outlined text-3xl" style="font-variation-settings: 'FILL' 1;">emoji_events</span>
+          </div>
+          <div class="flex flex-col">
+            <div class="flex items-center gap-2 flex-wrap">
+              <span class="text-[10px] font-black uppercase px-2 py-0.5 rounded-full bg-primary-container text-surface-container-lowest">
+                ALL CLEAR
+              </span>
+              <span class="text-xs font-bold text-slate-300">${totalStops === 0 ? '0 stops scheduled today' : `${totalStops} of ${totalStops} stops mastered`}</span>
+              <span class="px-2 py-0.5 rounded-full text-[10px] font-semibold border border-cyan-400/50 text-cyan-300 bg-cyan-500/10">
+                Synced with Dashboard
+              </span>
+            </div>
+            <h2 class="font-headline text-lg sm:text-xl font-black text-white">
+              ${totalStops === 0 ? 'Rest & Explore Day!' : `All ${totalStops} Hero Stops Mastered!`}
+            </h2>
+            <p class="text-xs text-slate-300 font-semibold">
+              ${totalStops === 0
+                ? `No chores are scheduled on Today's Path right now. Explore the 3D Adventure Island with ${escapeHtml(activePet.name)}!`
+                : `Amazing work, ${escapeHtml(hero?.name || 'Little Hero')}! You conquered every stop on Today's Path!`}
+            </p>
+          </div>
+        </div>
+
+        <div class="flex items-center gap-2 w-full sm:w-auto">
+          <button id="path-explore-island-btn" class="w-full sm:w-auto px-5 py-3 rounded-2xl bg-linear-to-r from-[#00d2d3] to-[#01a3a4] text-surface-container-lowest font-headline font-black text-xs sm:text-sm tracking-wide shadow-[0_4px_0_0_#065261] active:translate-y-1 active:shadow-none flex items-center justify-center gap-2 cursor-pointer">
+            <span class="material-symbols-outlined text-base">public</span>
+            <span>EXPLORE 3D ISLAND</span>
+          </button>
+        </div>
+      </div>
+    `
+    : `
       <!-- NEXT UP BANNER (CHUNKY CALLOUT) -->
       <div class="bg-linear-to-r from-[#122838] via-[#0b1b26] to-[#09141e] border-3 border-primary-container/60 rounded-3xl p-5 shadow-[0_8px_0_0_#050f18] flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
         <div class="flex items-center gap-3.5">
           <div class="w-14 h-14 rounded-2xl bg-primary-container/20 border-2 border-primary-container flex items-center justify-center text-primary-container shrink-0 shadow-inner">
-            <span class="material-symbols-outlined text-3xl" style="font-variation-settings: 'FILL' 1;">${nextWaypoint.icon}</span>
+            <span class="material-symbols-outlined text-3xl" style="font-variation-settings: 'FILL' 1;">${escapeHtml(nextWaypoint.icon)}</span>
           </div>
           <div class="flex flex-col">
             <div class="flex items-center gap-2 flex-wrap">
               <span class="text-[10px] font-black uppercase px-2 py-0.5 rounded-full ${nextNeedsRedo ? 'bg-amber-500 text-black animate-pulse' : 'bg-[#f39c12] text-black'}">
                 ${nextNeedsRedo ? '🔄 Needs Redo Stop' : 'Next Hero Stop'}
               </span>
-              <span class="text-xs font-bold text-slate-300">Step ${nextWaypoint.stepNumber} of 8</span>
+              <span class="text-xs font-bold text-slate-300">Step ${nextWaypoint.stepNumber} of ${totalStops}</span>
+              <span class="px-2 py-0.5 rounded-full text-[10px] font-semibold border border-cyan-400/50 text-cyan-300 bg-cyan-500/10">
+                Synced with Dashboard
+              </span>
+              ${renderSourceTag(nextWaypoint)}
               ${nextNeedsRedo ? `
                 <span class="text-[10px] font-black uppercase px-2 py-0.5 rounded-md bg-amber-500/20 text-amber-300 border border-amber-500/40 flex items-center gap-1">
                   <span class="material-symbols-outlined text-xs">restart_alt</span> Needs Redo: Try again today!
                 </span>
               ` : ''}
             </div>
-            <h2 class="font-headline text-lg sm:text-xl font-black text-white">${nextWaypoint.title}</h2>
-            <p class="text-xs text-slate-300 font-semibold">${nextWaypoint.speechPrompt}</p>
+            <h2 class="font-headline text-lg sm:text-xl font-black text-white">${escapeHtml(nextWaypoint.title)}</h2>
+            <p class="text-xs text-slate-300 font-semibold">${escapeHtml(nextWaypoint.speechPrompt)}</p>
           </div>
         </div>
 
@@ -243,35 +314,40 @@ function renderTodaysPathTab(hero, activePet, mapState) {
               <span class="material-symbols-outlined text-base">swords</span>
               <span>BATTLE BOSS!</span>
             </button>
-          ` : nextWaypoint.id === 'wp_bedtime' ? `
+          ` : (nextWaypoint.isBedtimeStory || nextWaypoint.id === 'wp_bedtime') ? `
             <button id="path-launch-bedtime-story-btn" class="w-full sm:w-auto px-5 py-3 rounded-2xl bg-linear-to-r from-[#00d2d3] to-[#0284c7] text-surface-container-lowest font-headline font-black text-xs sm:text-sm tracking-wide shadow-[0_4px_0_0_#05253b] active:translate-y-1 active:shadow-none flex items-center justify-center gap-2 cursor-pointer">
               <span class="text-base">📖</span>
               <span>READ BEDTIME STORY</span>
             </button>
           ` : `
-            <button data-complete-waypoint="${nextWaypoint.id}" class="w-full sm:w-auto px-5 py-3 rounded-2xl bg-linear-to-r from-primary-container to-[#27ae60] text-surface-container-lowest font-headline font-black text-xs sm:text-sm tracking-wide shadow-[0_4px_0_0_#145237] active:translate-y-1 active:shadow-none flex items-center justify-center gap-2 cursor-pointer">
+            <button data-complete-waypoint="${escapeHtml(nextWaypoint.id)}" class="w-full sm:w-auto px-5 py-3 rounded-2xl bg-linear-to-r from-primary-container to-[#27ae60] text-surface-container-lowest font-headline font-black text-xs sm:text-sm tracking-wide shadow-[0_4px_0_0_#145237] active:translate-y-1 active:shadow-none flex items-center justify-center gap-2 cursor-pointer">
               <span class="material-symbols-outlined text-base">${nextNeedsRedo ? 'restart_alt' : 'check_circle'}</span>
               <span>${nextNeedsRedo ? 'REDO HABIT' : 'COMPLETE HABIT'}</span>
             </button>
           `}
         </div>
       </div>
+    `;
 
-      <!-- 8 SEQUENTIAL ROUTINE STOPS LIST -->
+  return `
+    <div class="flex flex-col gap-5 animate-fade-in">
+      ${bannerHtml}
+
+      <!-- SEQUENTIAL ROUTINE STOPS LIST -->
+      ${totalStops > 0 ? `
       <div class="grid grid-cols-1 md:grid-cols-2 gap-3.5">
         ${waypoints.map((wp) => {
           const isDone = isWaypointDone(wp, hero);
           const needsRedo = store.isTaskNeedsRedo ? store.isTaskNeedsRedo(wp.choreKey, hero?.id) : false;
-          const rewards = (store.getWaypointRewards ? store.getWaypointRewards(wp.id) : null) || {
+          const rewards = (store.getWaypointRewards ? store.getWaypointRewards(wp.id, hero) : null) || {
             coins: wp.rewardCoins,
-            points: Math.round(wp.rewardCoins / 2),
+            points: wp.rewardPoints ?? Math.round(wp.rewardCoins / 2),
             xp: wp.rewardXp,
             sparks: wp.rewardSparks
           };
           const rewardCoins = rewards.coins;
-          const rewardPoints = rewards.points;
-          const rewardXp = rewards.xp;
           const rewardSparks = rewards.sparks;
+          const catMeta = getCategoryMeta(wp.category);
 
           return `
             <div class="bg-[#0f2334] rounded-3xl p-4 border-2 ${
@@ -281,7 +357,7 @@ function renderTodaysPathTab(hero, activePet, mapState) {
                 ? 'border-primary-container/40 opacity-90'
                 : 'border-surface-container-highest'
             } shadow-[0_4px_0_0_#050f18] flex items-center justify-between gap-3 hover:border-primary/50 transition-all">
-              <div class="flex items-center gap-3">
+              <div class="flex items-center gap-3 min-w-0">
                 <div class="w-12 h-12 rounded-2xl flex items-center justify-center text-2xl shrink-0 ${
                   needsRedo
                     ? 'bg-amber-500/20 text-amber-400 border border-amber-500/40'
@@ -297,19 +373,20 @@ function renderTodaysPathTab(hero, activePet, mapState) {
                       : `<span class="font-headline font-black">${wp.stepNumber}</span>`
                   }
                 </div>
-                <div class="flex flex-col text-left">
+                <div class="flex flex-col text-left min-w-0">
                   <div class="flex items-center gap-1.5 flex-wrap">
-                    <span class="text-[10px] font-black uppercase text-[#f39c12]">${wp.category}</span>
+                    <span class="text-[10px] font-black uppercase ${catMeta.colorClass}">${catMeta.label}</span>
                     <span class="text-slate-400">•</span>
                     <span class="text-[11px] font-bold text-slate-300">+${rewardCoins} 🪙 +${rewardSparks} ⚡</span>
+                    ${renderSourceTag(wp)}
                     ${needsRedo ? `
                       <span class="text-[9px] font-black uppercase px-2 py-0.2 rounded-md bg-amber-500/20 text-amber-300 border border-amber-500/40 flex items-center gap-1">
                         <span class="material-symbols-outlined text-[11px]">restart_alt</span> Needs Redo
                       </span>
                     ` : ''}
                   </div>
-                  <h3 class="font-headline text-sm sm:text-base font-black text-white leading-tight ${isDone ? 'line-through text-slate-400' : ''}">
-                    ${wp.title}
+                  <h3 class="font-headline text-sm sm:text-base font-black text-white leading-tight truncate ${isDone ? 'line-through text-slate-400' : ''}">
+                    ${escapeHtml(wp.title)}
                   </h3>
                   ${needsRedo ? `
                     <span class="text-[11px] text-amber-300 font-bold mt-0.5 flex items-center gap-1">
@@ -319,13 +396,14 @@ function renderTodaysPathTab(hero, activePet, mapState) {
                 </div>
               </div>
 
-              <button data-view-waypoint="${wp.id}" class="bg-[#1b3d58] hover:bg-[#255073] text-white p-2.5 rounded-xl border border-surface-container-highest chunky-btn-sm active:scale-95 shrink-0" title="Inspect Stop">
+              <button data-view-waypoint="${escapeHtml(wp.id)}" class="bg-[#1b3d58] hover:bg-[#255073] text-white p-2.5 rounded-xl border border-surface-container-highest chunky-btn-sm active:scale-95 shrink-0" title="Inspect Stop">
                 <span class="material-symbols-outlined text-base">arrow_forward</span>
               </button>
             </div>
           `;
         }).join('')}
       </div>
+      ` : ''}
 
       <!-- LEARNING ADVENTURES REALMS SHORTCUT CARDS -->
       <div class="mt-4 bg-[#09141e] rounded-3xl p-5 border-3 border-surface-container-highest shadow-md flex flex-col gap-3">
@@ -541,13 +619,16 @@ function renderWaypointModal(wp, hero) {
 
         <!-- Icon & Title -->
         <div class="w-16 h-16 rounded-2xl mx-auto flex items-center justify-center text-3xl shadow-inner border-2 border-surface-bright" style="background-color: ${wp.color}25; color: ${wp.color};">
-          <span class="material-symbols-outlined text-4xl">${wp.icon}</span>
+          <span class="material-symbols-outlined text-4xl">${escapeHtml(wp.icon)}</span>
         </div>
 
         <div class="flex flex-col gap-1">
-          <span class="text-xs font-black uppercase text-[#f39c12]">Waypoint Stop ${wp.stepNumber}</span>
-          <h2 class="font-headline text-2xl font-black text-white">${wp.title}</h2>
-          <p class="text-xs text-slate-300 font-bold mt-1">${wp.speechPrompt}</p>
+          <div class="flex items-center justify-center gap-1.5 flex-wrap">
+            <span class="text-xs font-black uppercase text-[#f39c12]">Waypoint Stop ${wp.stepNumber}</span>
+            ${renderSourceTag(wp)}
+          </div>
+          <h2 class="font-headline text-2xl font-black text-white">${escapeHtml(wp.title)}</h2>
+          <p class="text-xs text-slate-300 font-bold mt-1">${escapeHtml(wp.speechPrompt)}</p>
         </div>
 
         ${needsRedo ? `
@@ -719,10 +800,20 @@ export function attachWorldAdventureMapListeners() {
   }
 
   // 3. Waypoint Navigation & Completers in Today's Path
+  const exploreIslandBtn = document.getElementById('path-explore-island-btn');
+  if (exploreIslandBtn) {
+    exploreIslandBtn.addEventListener('click', () => {
+      Sound.tap();
+      store.setWorldMapTab('island');
+      store.notify();
+    });
+  }
+
   document.querySelectorAll('[data-view-waypoint]').forEach((btn) => {
     btn.addEventListener('click', () => {
       const wpId = btn.getAttribute('data-view-waypoint');
-      const wp = PATH_OF_VALOR_WAYPOINTS.find(w => w.id === wpId);
+      const waypoints = store.getDynamicWaypoints();
+      const wp = waypoints.find(w => w.id === wpId || w.choreId === wpId);
       if (wp) {
         Sound.tap();
         selectedModalWaypoint = wp;
@@ -738,9 +829,9 @@ export function attachWorldAdventureMapListeners() {
       if (res.success) {
         store.showReward(
           'Chore Waypoint Mastered!',
-          `Awesome job completing ${res.waypoint.title}!`,
+          `Awesome job completing ${escapeHtml(res.waypoint.title)}!`,
           res.waypoint.rewardCoins,
-          Math.round(res.waypoint.rewardCoins / 2)
+          res.waypoint.rewardPoints ?? Math.round(res.waypoint.rewardCoins / 2)
         );
       }
     });
@@ -752,7 +843,8 @@ export function attachWorldAdventureMapListeners() {
       Sound.click();
       voicePrompts.speak("3, 2, 1, BRUSH!", null, null, { instant: true });
       const hero = store.getState().selectedHero;
-      const nextWaypoint = PATH_OF_VALOR_WAYPOINTS.find(w => !isWaypointDone(w, hero)) || PATH_OF_VALOR_WAYPOINTS[0];
+      const waypoints = store.getDynamicWaypoints(hero);
+      const nextWaypoint = waypoints.find(w => !isWaypointDone(w, hero)) || waypoints[0];
       if (nextWaypoint?.linkedBossId) {
         store.setSelectedBossId(nextWaypoint.linkedBossId, true);
         store.state.activeWaypointChoreKey = nextWaypoint.choreKey;
@@ -842,9 +934,9 @@ export function attachWorldAdventureMapListeners() {
       if (res.success) {
         store.showReward(
           'Chore Completed!',
-          `Way to go! You cleared ${wp.title}!`,
-          wp.rewardCoins,
-          Math.round(wp.rewardCoins / 2)
+          `Way to go! You cleared ${escapeHtml(res.waypoint.title)}!`,
+          res.waypoint.rewardCoins,
+          res.waypoint.rewardPoints ?? Math.round(res.waypoint.rewardCoins / 2)
         );
       }
     });
