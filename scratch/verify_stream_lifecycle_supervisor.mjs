@@ -259,7 +259,11 @@ await test('geminiLiveService classifies 1006/1011 as abnormal reconnectable err
 
   const statuses = [];
   const prevCb = geminiLiveService.onStatusCallback;
+  const prevGetHours = Date.prototype.getHours;
   geminiLiveService.onStatusCallback = (status, msg) => statuses.push({ status, msg });
+  // Pin to midday so the default companion bedtime gate (20:00–06:00) does not
+  // block geminiLiveService.connect() when CI runs in UTC evening/night hours.
+  Date.prototype.getHours = () => 12;
 
   try {
     // Abnormal close (1006)
@@ -307,6 +311,7 @@ await test('geminiLiveService classifies 1006/1011 as abnormal reconnectable err
       assert.equal(streamLifecycleMonitor.getPendingQueue().filter((e) => e.type === 'ws_abnormal_close').length, 0);
     }
   } finally {
+    Date.prototype.getHours = prevGetHours;
     geminiLiveService.onStatusCallback = prevCb;
     geminiLiveService.cleanup();
     globalThis.WebSocket = prevWs;
