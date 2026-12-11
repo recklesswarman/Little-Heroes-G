@@ -90,6 +90,10 @@ export const HERO_STAMPED_FIELDS = [
 export const PARENT_SETTINGS_UNSTAMPED = new Set(['storySafetyLog', 'fieldStamps']);
 
 export const PARENT_PIN_PATTERN = /^\d{4,8}$/;
+// The Parent Panel locks after this long without a tap or key press.
+export const PARENT_IDLE_LOCK_MS = 10 * 60 * 1000;
+// Lock a little before the server's parent session ends, so a save never fails on it.
+export const PARENT_SESSION_EXPIRY_MARGIN_MS = 30 * 1000;
 
 export const DEFAULT_SCREEN_TIME_LOCK_MESSAGE = 'Rex says: Great job today! Time to play outside or get cozy for bedtime! 🦖🌙';
 export const SCREEN_TIME_RATES = [1, 2, 3, 5];
@@ -7139,13 +7143,34 @@ class Store {
   }
 
   // SCREEN TIME & PRIVILEGES BANK METHODS
+  // Ledger mode: banked minutes change on more than one device at once (a parent's
+  // +15 on one, a kid's play time on another). Each change goes to the kid's profile
+  // as an increment, so neither overwrites the other. The profile sync skips this
+  // field (PROFILE_INCREMENT_KEYS in ledgerShadow.js). Legacy mode syncs it as before.
+  addScreenTimeMinutesOnServer(heroId, delta) {
+    const d = Math.trunc(Number(delta) || 0);
+    if (!heroId || d === 0 || isLegacyLedger()) return null;
+    try {
+      const p = ledgerClient.updateHeroProfileFields(this.state.household?.syncCode, heroId, {}, { screenTimeMinutes: d });
+      return Promise.resolve(p).catch((err) => {
+        console.warn('[store] screen time change not saved:', heroId, err?.code || err?.message);
+        return false;
+      });
+    } catch (err) {
+      console.warn('[store] screen time change not saved:', heroId, err?.message);
+      return null;
+    }
+  }
+
   grantScreenTimeBonus(heroId, minutes = 15) {
     const hero = this.state.heroes.find(h => h.id === heroId) || this.state.selectedHero;
     if (!hero) return;
-    hero.screenTimeMinutes = (hero.screenTimeMinutes || 0) + minutes;
-    if (this.state.selectedHero.id === hero.id) {
+    const before = Number(hero.screenTimeMinutes) || 0;
+    hero.screenTimeMinutes = before + minutes;
+    if (this.state.selectedHero?.id === hero.id) {
       this.state.selectedHero.screenTimeMinutes = hero.screenTimeMinutes;
     }
+    this.addScreenTimeMinutesOnServer(hero.id, hero.screenTimeMinutes - before);
     this.logAction(`Parent granted +${minutes}m screen time bonus for ${hero.name}`, `New balance: ${hero.screenTimeMinutes} minutes`);
     Sound.coin();
     this.saveState(true);
@@ -7154,10 +7179,12 @@ class Store {
   deductScreenTime(heroId, minutes = 15) {
     const hero = this.state.heroes.find(h => h.id === heroId) || this.state.selectedHero;
     if (!hero) return;
-    hero.screenTimeMinutes = Math.max(0, (hero.screenTimeMinutes || 0) - minutes);
-    if (this.state.selectedHero.id === hero.id) {
+    const before = Number(hero.screenTimeMinutes) || 0;
+    hero.screenTimeMinutes = Math.max(0, before - minutes);
+    if (this.state.selectedHero?.id === hero.id) {
       this.state.selectedHero.screenTimeMinutes = hero.screenTimeMinutes;
     }
+    this.addScreenTimeMinutesOnServer(hero.id, hero.screenTimeMinutes - before);
     this.logAction(`Parent deducted ${minutes}m screen time for ${hero.name}`, `New balance: ${hero.screenTimeMinutes} minutes`);
     Sound.click();
     this.saveState(true);
@@ -7283,7 +7310,9 @@ class Store {
     this.rollScreenTimeDay(h);
     const m = Math.max(0, Number(minutes) || 0);
     h.screenTimeUsedToday = (Number(h.screenTimeUsedToday) || 0) + m;
-    h.screenTimeMinutes = Math.max(0, (Number(h.screenTimeMinutes) || 0) - m);
+    const bankBefore = Number(h.screenTimeMinutes) || 0;
+    h.screenTimeMinutes = Math.max(0, bankBefore - m);
+    this.addScreenTimeMinutesOnServer(h.id, h.screenTimeMinutes - bankBefore);
     if (this.state.selectedHero && this.state.selectedHero.id === h.id) {
       Object.assign(this.state.selectedHero, {
         screenTimeUsedToday: h.screenTimeUsedToday,
@@ -8156,21 +8185,58 @@ class Store {
     return this.state.hygieneReminders[kidId];
   }
 
+  // The day a parent turned a kid's reminder on (date string), or null. The parent's
+  // choice lives in parentSettings.hygieneReminderDates (per-key stamped, so a kid's
+  // device saving its acknowledgement can't switch it back). Older data kept it in
+  // hygieneReminders[kidId].{type}Date, which is still read when there's no new entry.
+  getHygieneReminderDate(kidId, type) {
+    const byKid = this.state.parentSettings?.hygieneReminderDates?.[kidId];
+    if (byKid && Object.prototype.hasOwnProperty.call(byKid, type)) return byKid[type] || null;
+    return this.state.hygieneReminders?.[kidId]?.[`${type}Date`] || null;
+  }
+
   // Turns a kid's floss/mouthwash reminder on (for today) or off.
   setHygieneReminder(kidId, type, enabled) {
     if (!kidId || (type !== 'floss' && type !== 'mouthwash')) return;
+    const today = new Date().toDateString();
     const rec = this.getHygieneReminderRecord(kidId);
-    rec[`${type}Date`] = enabled ? new Date().toDateString() : null;
+    rec[`${type}Date`] = enabled ? today : null;
     if (enabled) {
       rec[`${type}AckDate`] = null;
     }
-    this.saveState();
+    const all = { ...(this.state.parentSettings?.hygieneReminderDates || {}) };
+    all[kidId] = { ...(all[kidId] || {}), [type]: enabled ? today : null };
+    this.updateParentSettings({ hygieneReminderDates: all });
   }
 
   isHygieneReminderActive(kidId, type) {
-    const rec = this.state.hygieneReminders?.[kidId];
-    if (!rec) return false;
-    return rec[`${type}Date`] === new Date().toDateString();
+    return this.getHygieneReminderDate(kidId, type) === new Date().toDateString();
+  }
+
+  // Which companion voice reads bedtime stories ('' / null = the kid's active pet).
+  // A parent setting (parentSettings.bedtimeNarratorPetId); older data kept it in
+  // bedtimeSanctuaryState, which a kid's bedtime routine also saves.
+  getBedtimeNarratorPetId() {
+    const ps = this.state.parentSettings || {};
+    if (Object.prototype.hasOwnProperty.call(ps, 'bedtimeNarratorPetId')) return ps.bedtimeNarratorPetId || null;
+    return this.state.bedtimeSanctuaryState?.bedtimeVoicePetId || null;
+  }
+
+  setBedtimeNarratorPetId(petId) {
+    this.updateParentSettings({ bedtimeNarratorPetId: petId ? String(petId) : null });
+  }
+
+  // Auto-Wake Rex in Easy Mode quests (parentSettings.rexAutoWake; older data: liveRex.autoListenInQuests).
+  getRexAutoWake() {
+    const v = this.state.parentSettings?.rexAutoWake;
+    if (typeof v === 'boolean') return v;
+    return this.state.liveRex?.autoListenInQuests !== false;
+  }
+
+  setRexAutoWake(enabled) {
+    const on = Boolean(enabled);
+    if (this.state.liveRex) this.state.liveRex = { ...this.state.liveRex, autoListenInQuests: on };
+    this.updateParentSettings({ rexAutoWake: on });
   }
 
   hasAcknowledgedHygieneReminderToday(kidId, type) {
@@ -8304,12 +8370,68 @@ class Store {
   unlockParentSession(serverExpiresAtMs = null) {
     this.isParentSessionUnlocked = true;
     this.parentSessionExpiresAtMs = serverExpiresAtMs || null;
+    this.parentLockReason = null;
+    this.touchParentActivity();
+    this._startParentSessionWatch();
     this.navigate('parent_portal');
+  }
+
+  // The Parent Panel locks itself after PARENT_IDLE_LOCK_MS without a tap or key
+  // press, and when the server's parent session ends (ledger mode: 20 minutes after
+  // the PIN), so a tablet left open doesn't stay unlocked for a child.
+  touchParentActivity(nowMs = Date.now()) {
+    this.parentLastActivityMs = nowMs;
+  }
+
+  // 'expired' | 'idle' | null. Pure apart from reading the clock it is given.
+  getParentSessionTimeoutReason(nowMs = Date.now()) {
+    if (!this.isParentSessionUnlocked) return null;
+    const exp = Number(this.parentSessionExpiresAtMs) || 0;
+    if (exp && nowMs >= exp - PARENT_SESSION_EXPIRY_MARGIN_MS) return 'expired';
+    const last = Number(this.parentLastActivityMs) || 0;
+    if (last && nowMs - last >= PARENT_IDLE_LOCK_MS) return 'idle';
+    return null;
+  }
+
+  // Locks when the session has timed out. Returns the reason, or null.
+  checkParentSessionTimeout(nowMs = Date.now()) {
+    const reason = this.getParentSessionTimeoutReason(nowMs);
+    if (reason) {
+      this.lockParentSession();
+      this.parentLockReason = reason;
+    }
+    return reason;
+  }
+
+  _startParentSessionWatch() {
+    if (typeof window === 'undefined' || typeof window.setInterval !== 'function') return;
+    if (!this._parentActivityListenersAdded && typeof window.addEventListener === 'function') {
+      this._parentActivityListenersAdded = true;
+      const touch = () => { if (this.isParentSessionUnlocked) this.touchParentActivity(); };
+      ['pointerdown', 'keydown', 'touchstart', 'wheel'].forEach((type) => {
+        window.addEventListener(type, touch, { capture: true, passive: true });
+      });
+      // A sleeping tablet pauses timers: check as soon as it wakes.
+      if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
+        document.addEventListener('visibilitychange', () => {
+          if (document.visibilityState === 'visible') this.checkParentSessionTimeout();
+        });
+      }
+    }
+    if (this._parentSessionTimer) window.clearInterval(this._parentSessionTimer);
+    this._parentSessionTimer = window.setInterval(() => this.checkParentSessionTimeout(), 15000);
+  }
+
+  _stopParentSessionWatch() {
+    if (this._parentSessionTimer && typeof window !== 'undefined') window.clearInterval(this._parentSessionTimer);
+    this._parentSessionTimer = null;
   }
 
   lockParentSession() {
     this.isParentSessionUnlocked = false;
     this.parentSessionExpiresAtMs = null;
+    this.parentLockReason = null;
+    this._stopParentSessionWatch();
     if (this.state.activeView === 'parent_portal') {
       this.navigate('dashboard');
     } else {
