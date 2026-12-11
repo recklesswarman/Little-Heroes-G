@@ -10,7 +10,7 @@
 //
 // Works wherever server.js runs: the Pi and Firebase App Hosting serve it same-origin, and
 // GitHub Pages / classic Firebase Hosting reach App Hosting via VITE_SERVER_API_BASE.
-import { PET_PERSONAS, getGeminiClient, getRequestIp, isRateLimited } from './geminiService.js';
+import { PET_PERSONAS, ensureGeminiClient, getRequestIp, isRateLimited } from './geminiService.js';
 
 export const REX_SCREENS = {
   chores: 'dashboard',
@@ -310,7 +310,7 @@ export async function runRexAgentTurn({ ai, model, systemInstruction, history = 
   return { reply: '', actions, toolsUsed };
 }
 
-export function createRexAgentHandler({ getClient = getGeminiClient, env = process.env } = {}) {
+export function createRexAgentHandler({ getClient = ensureGeminiClient, env = process.env } = {}) {
   return async function handleRexAgentRequest(req, res) {
     try {
       if (isRateLimited(`rex-agent:${getRequestIp(req)}`, 20, 60_000)) {
@@ -322,7 +322,7 @@ export function createRexAgentHandler({ getClient = getGeminiClient, env = proce
       if (!(env.GEMINI_API_KEY || env.VITE_GEMINI_API_KEY)) {
         return res.status(503).json({ error: 'Rex agent is not configured on this server.' });
       }
-      const ai = getClient();
+      const ai = await getClient();
       if (!ai) return res.status(503).json({ error: 'Gemini is not available on this server.' });
 
       const petId = String(body.petId || 'rex').toLowerCase();
