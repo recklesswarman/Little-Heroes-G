@@ -217,49 +217,65 @@ class FirebaseAuthService {
       await this.handleAuthUser(result.user);
       return result.user;
     } catch (error) {
-      console.warn("Google sign-in popup notice:", error.code, error.message);
+      console.warn("Google sign-in popup notice:", error?.code, error?.message);
 
       // Popup blocked by browser on mobile or tablet: switch to redirect
       if (
-        error.code === 'auth/popup-blocked' ||
-        error.code === 'auth/cancelled-popup-request'
+        error?.code === 'auth/popup-blocked' ||
+        error?.code === 'auth/cancelled-popup-request'
       ) {
         console.log("Popup blocked by browser, switching to signInWithRedirect...");
         try {
           await signInWithRedirect(auth, googleProvider);
-          return;
+          return null;
         } catch (redirErr) {
-          console.warn("Redirect sign-in error:", redirErr.message);
+          console.warn("Redirect sign-in error:", redirErr?.message);
+          const structuredErr = new Error(
+            'Your browser blocked the Google sign-in window. Allow pop-ups and tap Retry, link with your email below, or use a Family Sync Code.'
+          );
+          structuredErr.code = redirErr?.code || error.code;
+          structuredErr.allowEmailFallback = true;
+          throw structuredErr;
         }
       }
 
-      if (error.code === 'auth/popup-closed-by-user') {
+      if (error?.code === 'auth/popup-closed-by-user') {
         console.log("Sign-in popup closed by user.");
-        return;
-      }
-      
-      // If domain is unauthorized in Firebase console, offer immediate Parent Email Linking
-      if (error.code === 'auth/unauthorized-domain') {
-        const domain = window.location.hostname;
-        console.warn(`Domain ${domain} not in Firebase Authorized Domains. Offering direct Email Persistent Link.`);
-        const state = store.getState();
-        const enteredEmail = prompt(
-          `Google OAuth Domain Notice:\nDomain "${domain}" is not in Firebase Console -> Authorized Domains.\n\nTo link your household and sync across all devices right now, please enter your Parent Email:`,
-          state.household.parentUser?.email || ''
-        );
-        if (enteredEmail && enteredEmail.trim()) {
-          await this.linkParentAccountWithEmail(enteredEmail.trim());
-        }
-        return;
+        return null;
       }
 
-      // Other Firebase errors
-      store.showReward(
-        "Sign-In Note",
-        `${error.message || 'Authentication note'}. You can sync your devices using your Household Sync Code!`,
-        0,
-        0
+      // If domain is unauthorized in Firebase console, surface structured error for inline fallback
+      if (error?.code === 'auth/unauthorized-domain') {
+        const domain = (typeof window !== 'undefined' && window.location?.hostname)
+          ? window.location.hostname
+          : 'this domain';
+        console.warn(`Domain ${domain} not in Firebase Authorized Domains. Surfacing inline email-link fallback.`);
+        const structuredErr = new Error(
+          `Google sign-in isn't enabled for "${domain}" yet. Link your family with your email below or use a Family Sync Code.`
+        );
+        structuredErr.code = 'auth/unauthorized-domain';
+        structuredErr.domain = domain;
+        structuredErr.allowEmailFallback = true;
+        throw structuredErr;
+      }
+
+      if (error?.code === 'auth/network-request-failed') {
+        const structuredErr = new Error(
+          'Could not reach Google right now. Check your internet connection and tap Retry, or use a Family Sync Code.'
+        );
+        structuredErr.code = 'auth/network-request-failed';
+        structuredErr.allowEmailFallback = true;
+        throw structuredErr;
+      }
+
+      // Other Firebase auth errors: throw plain-language structured error for inline UI rendering
+      const structuredErr = new Error(
+        'Google sign-in could not be completed right now. Tap Retry, link with your email below, or use a Family Sync Code.'
       );
+      structuredErr.code = error?.code || 'auth/unknown';
+      structuredErr.originalMessage = error?.message || '';
+      structuredErr.allowEmailFallback = true;
+      throw structuredErr;
     }
   }
 
@@ -287,34 +303,39 @@ class FirebaseAuthService {
       const targetCode = existing.householdCode.trim().toUpperCase();
       console.log(`🏠 Multi-Device Sync: Discovered household ${targetCode} for email ${cleanEmail}. Joining...`);
       await firestoreSync.joinHousehold(targetCode);
-    } else {
-      // First device linking with this email: bind current household code
-      const currentCode = state.household.syncCode || 'HERO-8842';
+      state.household.syncCode = targetCode;
+      state.isAuthenticated = true;
+      state.isHouseholdConfigured = true;
+      state.householdSetupStep = 'ready';
+
+      // Slide persistent linking window (RFC 6749 Section 6)
+      await persistentLink.establishPersistentLink({
+        userId: userId,
+        email: cleanEmail,
+        displayName: displayName,
+        householdCode: targetCode
+      });
+    } else if (state.household.syncCode && state.household.syncCode.trim().length >= 4) {
+      // Existing local household linking with this email
+      const currentCode = state.household.syncCode.trim().toUpperCase();
+      state.isAuthenticated = true;
+      state.isHouseholdConfigured = true;
+      state.householdSetupStep = 'ready';
       await persistentLink.establishPersistentLink({
         userId: userId,
         email: cleanEmail,
         displayName: displayName,
         householdCode: currentCode
       });
-      // Push state to cloud immediately to ensure document is created
       await firestoreSync.pushStateToCloud(true);
+    } else {
+      // Brand-new parent linking from the auth wall: let them create or join a household
+      state.isAuthenticated = true;
+      state.isHouseholdConfigured = false;
+      state.householdSetupStep = 'choice';
     }
 
-    // 2. Slide persistent linking window (RFC 6749 Section 6)
-    await persistentLink.establishPersistentLink({
-      userId: userId,
-      email: cleanEmail,
-      displayName: displayName,
-      householdCode: state.household.syncCode
-    });
-
     Sound.fanfare();
-    store.showReward(
-      "Parent Account Linked!",
-      `Family account linked to ${cleanEmail}! All devices using this email or code (${state.household.syncCode}) will now sync in real time.`,
-      0,
-      0
-    );
     store.saveState(true);
     store.notify();
   }
@@ -332,7 +353,9 @@ class FirebaseAuthService {
       return result.user;
     } catch (error) {
       console.warn("Email sign in error:", error.message);
-      alert(`Sign in error: ${error.message}`);
+      const structuredErr = new Error(error?.message || 'Could not sign in with that email and password.');
+      structuredErr.code = error?.code || 'auth/email-signin-failed';
+      throw structuredErr;
     }
   }
 

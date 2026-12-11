@@ -1,4 +1,4 @@
-import { doc, setDoc, onSnapshot, updateDoc, deleteField, arrayRemove } from "firebase/firestore";
+import { doc, getDoc, setDoc, onSnapshot, updateDoc, deleteField, arrayRemove } from "firebase/firestore";
 import { db, isFirebaseAvailable, ensureAuthReady } from "../config/firebase.js";
 import { store, STORAGE_KEY, HERO_STAMPED_FIELDS } from "../state/store.js";
 import { DIGITAL_REWARDS_CATALOG } from "../data/digitalRewardsCatalog.js";
@@ -565,13 +565,86 @@ class FirestoreSyncService {
   }
 
   /**
-   * Safely join an existing household and immediately subscribe to its live real-time stream
+   * Fetch a household document once from Firestore (separated for testability).
+   */
+  async _fetchHouseholdDoc(cleanCode) {
+    const docRef = doc(db, "households", cleanCode);
+    return getDoc(docRef);
+  }
+
+  /**
+   * Safely join an existing household and immediately subscribe to its live real-time stream.
+   * Accepts an optional second options object: { requireExisting?: boolean, timeoutMs?: number }.
    */
   async joinHousehold(code) {
-    const cleanCode = (code || '').trim().toUpperCase();
-    if (!cleanCode) return { success: false, error: 'Please enter a valid household code' };
+    const options = arguments.length > 1 && arguments[1] && typeof arguments[1] === 'object'
+      ? arguments[1]
+      : {};
+    const requireExisting = Boolean(options.requireExisting);
+    const timeoutMs = Number(options.timeoutMs) > 0 ? Number(options.timeoutMs) : 6000;
 
-    await ensureAuthReady();
+    const cleanCode = (code || '').trim().replace(/\s+/g, '').toUpperCase();
+    if (!cleanCode) {
+      return { success: false, code: 'INVALID_CODE', error: 'Please enter a valid household code.' };
+    }
+
+    let verifiedCloudData = null;
+
+    if (requireExisting) {
+      if (!isFirebaseAvailable || !db) {
+        return {
+          success: false,
+          code: 'OFFLINE',
+          error: 'Cloud sync is currently unavailable. Please check your connection and try again.'
+        };
+      }
+
+      let lookupTimer = null;
+      const lookupTimeout = new Promise((_, reject) => {
+        lookupTimer = setTimeout(() => {
+          const timeoutErr = new Error('Household lookup timed out');
+          timeoutErr.code = 'TIMEOUT';
+          reject(timeoutErr);
+        }, timeoutMs);
+      });
+
+      try {
+        const snap = await Promise.race([
+          (async () => {
+            await ensureAuthReady();
+            return this._fetchHouseholdDoc(cleanCode);
+          })(),
+          lookupTimeout
+        ]);
+
+        if (!snap || typeof snap.exists !== 'function' || !snap.exists()) {
+          return {
+            success: false,
+            code: 'NOT_FOUND',
+            error: 'We could not find a household with that code. Check the code in your Parent Portal and try again.'
+          };
+        }
+
+        verifiedCloudData = typeof snap.data === 'function' ? (snap.data() || null) : null;
+      } catch (err) {
+        if (err?.code === 'TIMEOUT' || err?.code === 'deadline-exceeded') {
+          return {
+            success: false,
+            code: 'TIMEOUT',
+            error: 'Connection timed out while checking that sync code. Check your internet connection and tap Retry.'
+          };
+        }
+        return {
+          success: false,
+          code: err?.code || 'NETWORK_ERROR',
+          error: 'Could not reach the family cloud right now. Please check your internet connection and tap Retry.'
+        };
+      } finally {
+        if (lookupTimer) clearTimeout(lookupTimer);
+      }
+    } else {
+      await ensureAuthReady();
+    }
 
     const state = store.getState();
     state.household.syncCode = cleanCode;
@@ -622,7 +695,7 @@ class FirestoreSyncService {
             success: true,
             isNew: false,
             kidCount: store.getState().heroes?.length || 1,
-            householdName: store.getState().household?.name || 'The Hero Family',
+            householdName: verifiedCloudData?.householdName || store.getState().household?.name || 'The Hero Family',
             message: `Subscribed to ${cleanCode} in local mode`
           });
         }
@@ -633,10 +706,10 @@ class FirestoreSyncService {
           resolved = true;
           clearTimeout(timeoutId);
           const exists = snapshot && snapshot.exists && snapshot.exists();
-          const cloudData = exists ? snapshot.data() : null;
+          const cloudData = exists ? snapshot.data() : verifiedCloudData;
           resolve({
             success: true,
-            isNew: !exists,
+            isNew: requireExisting ? false : !exists,
             kidCount: store.getState().heroes?.length || 1,
             householdName: cloudData?.householdName || store.getState().household?.name || 'The Hero Family'
           });

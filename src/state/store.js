@@ -8570,10 +8570,10 @@ class Store {
 
   /**
    * Initialize a fresh, isolated household for a verified parent user.
-   * Generates a unique sync code (HERO-XXXX) and dentists/parents approved starter habits.
+   * Generates a unique 13-character sync code (HERO-XXXXXXXX) and starter habits.
    */
   async initNewHousehold({ familyName, childName, avatar, parentUser }) {
-    const randomCode = `HERO-${secureRandomInteger(1000, 9999)}`;
+    const randomCode = `HERO-${generateHouseholdCodeSuffix()}`;
     const user = parentUser || this.state.household?.parentUser;
 
     const ownerRecord = user ? {
@@ -8758,11 +8758,28 @@ class Store {
 
   /**
    * Connect and link this device into an existing household via sync code.
+   * Verifies the household exists before mutating local auth/household state.
    */
   async joinExistingHousehold(syncCode) {
-    const cleanCode = (syncCode || '').trim().toUpperCase();
+    const cleanCode = (syncCode || '').trim().replace(/\s+/g, '').toUpperCase();
     if (!cleanCode || cleanCode.length < 4) {
-      return { success: false, error: 'Please enter a valid household sync code (e.g. HERO-XXXX).' };
+      return {
+        success: false,
+        code: 'INVALID_CODE',
+        error: 'Please enter a valid household sync code (e.g. HERO-8K4M9P2X or HERO-8842).'
+      };
+    }
+
+    let joinRes = null;
+    if (this.syncService) {
+      joinRes = await this.syncService.joinHousehold(cleanCode, { requireExisting: true });
+      if (!joinRes || joinRes.success !== true || joinRes.isNew === true) {
+        return {
+          success: false,
+          code: joinRes?.code || (joinRes?.isNew ? 'NOT_FOUND' : 'JOIN_FAILED'),
+          error: joinRes?.error || 'We could not find a household with that code. Check the code in your Parent Portal and try again.'
+        };
+      }
     }
 
     this.lastRejoinedTimestamp = Date.now();
@@ -8776,13 +8793,6 @@ class Store {
       }
       if (Array.isArray(this.state.revokedDeviceIds)) {
         this.state.revokedDeviceIds = this.state.revokedDeviceIds.filter(id => id !== myDeviceId);
-      }
-    }
-
-    if (this.syncService) {
-      const joinRes = await this.syncService.joinHousehold(cleanCode);
-      if (joinRes && joinRes.success === false) {
-        return joinRes;
       }
     }
 
@@ -8807,7 +8817,7 @@ class Store {
     }
 
     this.saveState(true);
-    return { success: true, householdName: this.state.household.name || cleanCode };
+    return { success: true, householdName: joinRes?.householdName || this.state.household.name || cleanCode };
   }
 
   /**

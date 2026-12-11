@@ -215,6 +215,14 @@ export function attachHouseholdLinkModalListeners() {
       `;
       try {
         await firebaseAuth.signInWithGoogle();
+      } catch (err) {
+        console.warn('HouseholdLinkModal Google sign-in error:', err);
+        store.showReward(
+          'Sign-In Note',
+          err?.message || 'Google sign-in could not be completed. You can also use your Family Sync Code.',
+          0,
+          0
+        );
       } finally {
         googleBtn.disabled = false;
       }
