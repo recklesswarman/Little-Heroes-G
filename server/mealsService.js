@@ -24,6 +24,7 @@ import {
 } from '../shared/mealPlan.js';
 import { dayKey, DEFAULT_TIME_ZONE } from '../shared/familyInsights.js';
 import { fetchHousehold, householdCodesFromEnv, updateHouseholdField } from './householdReader.js';
+import { getClientIp, logSecurityEvent } from './securityLogger.js';
 
 const SCHOOL_TTL_MS = 3 * 60 * 60 * 1000;
 const SCHOOL_FAIL_TTL_MS = 5 * 60 * 1000;
@@ -125,7 +126,19 @@ export function createMealsHandlers({ env = process.env, fetchHouseholdImpl = fe
     res.setHeader('Cache-Control', 'no-store');
     const expected = String(env.MEALS_API_TOKEN || '');
     if (expected.length < 24) return res.status(503).json({ error: 'The Meal Planner API is off. Set MEALS_API_TOKEN (24+ characters) on this server.' });
-    if (!tokenMatches(readBearer(req), expected)) return res.status(401).json({ error: 'Missing or wrong API token' });
+    if (!tokenMatches(readBearer(req), expected)) {
+      logSecurityEvent({
+        service: 'meals-api',
+        event: 'auth_failed',
+        severity: 'WARNING',
+        route: req?.originalUrl || req?.url || req?.path || '/api/meals/v1',
+        method: req?.method,
+        statusCode: 401,
+        ip: getClientIp(req),
+        reason: readBearer(req) ? 'invalid_token' : 'missing_token'
+      });
+      return res.status(401).json({ error: 'Missing or wrong API token' });
+    }
     if (!household()) return res.status(503).json({ error: 'Set HOUSEHOLD_CODES on this server to use the Meal Planner API' });
     return next();
   }

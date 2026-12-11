@@ -243,6 +243,20 @@ function sniffMime(bytes) {
   return "image/jpeg";
 }
 
+function maskClientIp(ip) {
+  const raw = String(ip || "").trim();
+  if (!raw || raw.toLowerCase() === "unknown") return "unknown";
+  if (raw.includes(".")) {
+    const parts = raw.split(".");
+    if (parts.length === 4) return `${parts[0]}.${parts[1]}.x.x`;
+  }
+  if (raw.includes(":")) {
+    const parts = raw.split(":");
+    return `${parts.slice(0, 3).join(":")}::masked`;
+  }
+  return "masked";
+}
+
 export default {
   async fetch(request, env) {
     const origin = request.headers.get("Origin");
@@ -260,12 +274,35 @@ export default {
       } : {})
     };
 
+    const url = new URL(request.url);
+    const clientIp = request.headers.get("CF-Connecting-IP") || "unknown";
+
+    const logSecurityRejection = (event, statusCode, reason) => {
+      try {
+        logEvent("warn", event, {
+          timestamp: new Date().toISOString(),
+          severity: "WARNING",
+          category: "security",
+          service: "little-heroes-free-image-api",
+          route: url.pathname,
+          method: request.method,
+          statusCode,
+          origin: origin || null,
+          callerIpMasked: maskClientIp(clientIp),
+          reason
+        });
+      } catch {
+        // Best-effort: never disrupt security responses.
+      }
+    };
+
     // Handle CORS preflight
     if (request.method === "OPTIONS") {
+      if (!originAllowed) {
+        logSecurityRejection("origin_blocked", 403, origin ? "disallowed_origin" : "missing_origin");
+      }
       return new Response(null, { status: originAllowed ? 204 : 403, headers: corsHeaders });
     }
-
-    const url = new URL(request.url);
 
     // Health check endpoint
     if (request.method === "GET" && (url.pathname === "/health" || url.pathname === "/")) {
@@ -285,14 +322,15 @@ export default {
 
     // Origin allow-list (replaces the old shared API key)
     if (!originAllowed) {
+      logSecurityRejection("origin_blocked", 403, origin ? "disallowed_origin" : "missing_origin");
       return json({ error: "Forbidden. Origin not allowed." }, 403, corsHeaders);
     }
 
     // Per-IP rate limit (skipped if the binding is not configured)
     if (env.RATE_LIMITER && typeof env.RATE_LIMITER.limit === "function") {
-      const ip = request.headers.get("CF-Connecting-IP") || "unknown";
-      const { success } = await env.RATE_LIMITER.limit({ key: ip });
+      const { success } = await env.RATE_LIMITER.limit({ key: clientIp });
       if (!success) {
+        logSecurityRejection("rate_limit_exceeded", 429, "worker_rate_limit");
         return json({ error: "Too many requests. Please slow down." }, 429, {
           ...corsHeaders,
           "Retry-After": "60"

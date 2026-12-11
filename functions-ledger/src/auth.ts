@@ -1,6 +1,7 @@
 import crypto from "node:crypto";
 import { Firestore, Timestamp } from "firebase-admin/firestore";
 import { HttpsError } from "firebase-functions/v2/https";
+import { markSecurityAudited, recordSecurityEvent } from "./securityAudit";
 
 export const PIN_SESSION_TTL_MS = 20 * 60 * 1000;
 export const LOCKOUT_DURATION_MS = 15 * 60 * 1000;
@@ -117,7 +118,8 @@ export async function handleJoinHousehold(
   db: Firestore,
   code: string,
   auth: AuthContext,
-  args: Record<string, unknown>
+  args: Record<string, unknown>,
+  nowMs: number = Date.now()
 ) {
   const deviceId = String(args.deviceId || "").trim();
   const deviceLabel = String(args.deviceLabel || "Hero Device").trim().slice(0, 80);
@@ -129,22 +131,41 @@ export async function handleJoinHousehold(
   const hData = hSnap.data() || {};
   const revoked: string[] = Array.isArray(hData.revokedDeviceIds) ? hData.revokedDeviceIds : [];
   const revokedUids: string[] = Array.isArray(hData.revokedUids) ? hData.revokedUids : [];
-  if ((deviceId && revoked.includes(deviceId)) || revokedUids.includes(auth.uid)) {
-    throw new HttpsError("permission-denied", "Device has been revoked");
+  const matchedByDeviceId = Boolean(deviceId && revoked.includes(deviceId));
+  const matchedByUid = revokedUids.includes(auth.uid);
+  if (matchedByDeviceId || matchedByUid) {
+    await recordSecurityEvent(db, code, auth, {
+      event: "household_join_revoked",
+      outcome: "denied",
+      severity: "WARNING",
+      deviceId: deviceId || null,
+      nowMs,
+      details: { matchedByDeviceId, matchedByUid }
+    });
+    throw markSecurityAudited(new HttpsError("permission-denied", "Device has been revoked"));
   }
 
   const parentUids: string[] = Array.isArray(hData.parentUids) ? hData.parentUids : [];
   const role = isRealAccount(auth) && parentUids.includes(auth.uid) ? "parent" : "device";
-  const nowTs = Timestamp.now();
+  const nowTs = Timestamp.fromMillis(nowMs);
   const memRef = hRef.collection("members").doc(auth.uid);
   const existing = await memRef.get();
 
   if (existing.exists) {
+    const effectiveDeviceId = deviceId || existing.data()?.deviceId || "";
     await memRef.update({
-      deviceId: deviceId || existing.data()?.deviceId || "",
+      deviceId: effectiveDeviceId,
       deviceLabel,
       role,
       lastSeenAt: nowTs
+    });
+    await recordSecurityEvent(db, code, auth, {
+      event: "household_join",
+      outcome: "allowed",
+      severity: "INFO",
+      deviceId: effectiveDeviceId || null,
+      nowMs,
+      details: { role, alreadyMember: true, deviceLabel }
     });
     return { joined: true, alreadyMember: true, role };
   }
@@ -156,6 +177,14 @@ export async function handleJoinHousehold(
     deviceLabel,
     joinedAt: nowTs,
     lastSeenAt: nowTs
+  });
+  await recordSecurityEvent(db, code, auth, {
+    event: "household_join",
+    outcome: "allowed",
+    severity: "INFO",
+    deviceId: deviceId || null,
+    nowMs,
+    details: { role, alreadyMember: false, deviceLabel }
   });
   return { joined: true, alreadyMember: false, role };
 }
@@ -205,6 +234,19 @@ export async function handleRevokeDevice(
   });
 
   await batch.commit();
+  await recordSecurityEvent(db, code, auth, {
+    event: "device_revoke",
+    outcome: "allowed",
+    severity: "WARNING",
+    deviceId: String(args.actorDeviceId || "").trim() || null,
+    nowMs,
+    details: {
+      targetUid: targetUid || null,
+      targetDeviceId: targetDeviceId || null,
+      revokedUidCount: uidsToRevoke.size,
+      revokedUids: Array.from(uidsToRevoke)
+    }
+  });
   return { revoked: true };
 }
 
@@ -224,6 +266,7 @@ export async function handleVerifyParentPin(
   const bypassLockout = await isGoogleParent(db, code, auth);
   const authRef = householdRef(db, code).collection("private").doc("parentAuth");
 
+  const actorDeviceId = String(args.deviceId || "").trim() || null;
   const result = await db.runTransaction(async (tx) => {
     const authSnap = await tx.get(authRef);
     if (!authSnap.exists) {
@@ -246,10 +289,10 @@ export async function handleVerifyParentPin(
           failedAttempts: 0,
           lockedUntil: Timestamp.fromMillis(nowMs + LOCKOUT_DURATION_MS)
         });
-        return { status: "just_locked" as const };
+        return { status: "just_locked" as const, failedAttempts: nextFails };
       }
       tx.update(authRef, { failedAttempts: nextFails });
-      return { status: "wrong" as const };
+      return { status: "wrong" as const, failedAttempts: nextFails };
     }
 
     tx.update(authRef, { failedAttempts: 0, lockedUntil: null });
@@ -257,19 +300,58 @@ export async function handleVerifyParentPin(
   });
 
   if (result.status === "not_configured") {
+    await recordSecurityEvent(db, code, auth, {
+      event: "pin_verify",
+      outcome: "not_configured",
+      severity: "WARNING",
+      deviceId: actorDeviceId,
+      nowMs
+    });
     throw new HttpsError("failed-precondition", "Parent PIN is not configured");
   }
   if (result.status === "locked") {
+    await recordSecurityEvent(db, code, auth, {
+      event: "pin_verify",
+      outcome: "locked",
+      severity: "WARNING",
+      deviceId: actorDeviceId,
+      nowMs,
+      details: { bypassLockout: false }
+    });
     throw new HttpsError("resource-exhausted", "PIN entry is temporarily locked");
   }
   if (result.status === "just_locked") {
+    await recordSecurityEvent(db, code, auth, {
+      event: "pin_verify",
+      outcome: "just_locked",
+      severity: "WARNING",
+      deviceId: actorDeviceId,
+      nowMs,
+      details: { failedAttempts: result.failedAttempts, lockoutDurationMs: LOCKOUT_DURATION_MS }
+    });
     throw new HttpsError("resource-exhausted", "Too many wrong PIN attempts; locked for 15 minutes");
   }
   if (result.status === "ok") {
     const session = await issueParentSession(db, code, auth.uid, nowMs);
+    await recordSecurityEvent(db, code, auth, {
+      event: "pin_verify",
+      outcome: "ok",
+      severity: "INFO",
+      deviceId: actorDeviceId,
+      nowMs,
+      details: { bypassLockout }
+    });
     return { unlocked: true, ...session };
   }
-  throw new HttpsError("permission-denied", "Incorrect PIN");
+  await recordSecurityEvent(db, code, auth, {
+    event: "pin_verify",
+    outcome: "wrong",
+    severity: "WARNING",
+    deviceId: actorDeviceId,
+    nowMs,
+    details: { failedAttempts: result.failedAttempts }
+  });
+  throw markSecurityAudited(new HttpsError("permission-denied", "Incorrect PIN"));
 }
 
 export async function handleSetParentPin(
@@ -286,17 +368,14 @@ export async function handleSetParentPin(
 
   const authRef = householdRef(db, code).collection("private").doc("parentAuth");
   const googleParent = await isGoogleParent(db, code, auth);
-  if (googleParent) {
-    await requireMember(db, code, auth);
-  } else {
+  await requireMember(db, code, auth);
+  const existing = await authRef.get();
+  const isFirstClaim = !(existing.exists && existing.data()?.pinHash);
+  if (!googleParent && !isFirstClaim) {
     // First-time setup on the family tablet: no PIN exists yet, so any member
     // may set the first one (as in legacy mode). Changing an existing PIN needs
     // the current one (a parent session) or a real parent account.
-    await requireMember(db, code, auth);
-    const existing = await authRef.get();
-    if (existing.exists && existing.data()?.pinHash) {
-      await requireParentSession(db, code, auth, nowMs);
-    }
+    await requireParentSession(db, code, auth, nowMs);
   }
 
   const { hash, salt } = hashPin(newPin);
@@ -307,6 +386,15 @@ export async function handleSetParentPin(
     failedAttempts: 0,
     lockedUntil: null,
     updatedAt: Timestamp.fromMillis(nowMs)
+  });
+
+  await recordSecurityEvent(db, code, auth, {
+    event: isFirstClaim ? "pin_first_claim" : "pin_change",
+    outcome: "allowed",
+    severity: isFirstClaim ? "WARNING" : "INFO",
+    deviceId: String(args.deviceId || "").trim() || null,
+    nowMs,
+    details: { isFirstClaim, googleParent }
   });
 
   return { updated: true };
