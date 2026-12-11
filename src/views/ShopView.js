@@ -398,7 +398,7 @@ export function renderShopView() {
                               </button>
                             `
                               : `
-                              <button class="min-h-[44px] bg-surface-container-highest text-on-surface-variant font-headline text-xs font-black px-4 py-2 rounded-xl border border-surface-container-low opacity-60 cursor-not-allowed">
+                              <button type="button" disabled class="btn-disabled-surface min-h-[44px] font-headline text-xs font-black px-4 py-2 rounded-xl">
                                 Need ${Math.max(0, itemPrice - (hero.coins || 0))} more
                               </button>
                             `
@@ -424,7 +424,7 @@ export function renderShopView() {
                               </button>
                             `
                               : `
-                              <button class="min-h-[44px] bg-surface-container-highest text-on-surface-variant font-headline text-xs font-black px-4 py-2 rounded-xl border border-surface-container-low opacity-60 cursor-not-allowed">
+                              <button type="button" disabled class="btn-disabled-surface min-h-[44px] font-headline text-xs font-black px-4 py-2 rounded-xl">
                                 Need ${Math.max(0, itemPrice - (hero.coins || 0))} more
                               </button>
                             `
@@ -453,7 +453,7 @@ export function renderShopView() {
                           </button>
                         `
                             : `
-                          <button class="min-h-[44px] bg-surface-container-highest text-on-surface-variant font-headline text-xs font-black px-4 py-2 rounded-xl border border-surface-container-low opacity-60 cursor-not-allowed">
+                          <button type="button" disabled class="btn-disabled-surface min-h-[44px] font-headline text-xs font-black px-4 py-2 rounded-xl">
                             Need ${Math.max(0, itemPrice - (hero.coins || 0))} more
                           </button>
                         `
@@ -531,7 +531,7 @@ export function renderShopView() {
                     ${
                       isEquipped
                         ? `
-                      <button class="bg-surface-container text-white/50 text-xs font-black px-4 py-2 rounded-xl cursor-default">
+                      <button type="button" disabled class="bg-surface-container text-on-surface-variant border border-outline-variant text-xs font-black px-4 py-2 rounded-xl cursor-default">
                         Active
                       </button>
                     `
@@ -548,7 +548,7 @@ export function renderShopView() {
                       </button>
                     `
                         : `
-                      <button class="min-h-[44px] bg-surface-container-highest text-white/40 text-xs font-black px-4 py-2 rounded-xl opacity-60 cursor-not-allowed">
+                      <button type="button" disabled class="btn-disabled-surface min-h-[44px] text-xs font-black px-4 py-2 rounded-xl">
                         Need ${theme.costCoins - (hero.coins || 0)} more
                       </button>
                     `
@@ -617,7 +617,7 @@ export function renderShopView() {
                         </button>
                       `
                           : `
-                        <button class="min-h-[44px] bg-surface-container-highest text-on-surface-variant font-headline text-xs font-black px-4 py-2.5 rounded-xl border border-surface-container-low opacity-75 cursor-not-allowed flex-1 sm:flex-none">
+                        <button type="button" disabled class="btn-disabled-surface min-h-[44px] font-headline text-xs font-black px-4 py-2.5 rounded-xl flex-1 sm:flex-none">
                           Need ${pointsNeeded} more
                         </button>
                       `

@@ -111,18 +111,31 @@ function rejectOutsideFamilyNetwork(req, res, env) {
   return true;
 }
 
-async function probe(url, init, fetchImpl) {
+async function probe(url, init, fetchImpl, { logger = console, service = 'unknown' } = {}) {
   if (!url) return false;
   try {
     const res = await fetchWithTimeout(url, init, 2500, fetchImpl);
-    return res.status < 500;
-  } catch {
+    if (res.status >= 500) {
+      logger.warn('Local AI health probe failed', {
+        event: 'local_ai_probe_failed',
+        service,
+        status: res.status
+      });
+      return false;
+    }
+    return true;
+  } catch (err) {
+    logger.warn('Local AI health probe threw error', {
+      event: 'local_ai_probe_failed',
+      service,
+      errorMessage: err instanceof Error ? err.message : String(err)
+    });
     return false;
   }
 }
 
-/** Builds the Express handlers. `fetchImpl` and `env` are injectable for tests. */
-export function createLocalAiHandlers({ env = process.env, fetchImpl = globalThis.fetch } = {}) {
+/** Builds the Express handlers. `fetchImpl`, `env`, and `logger` are injectable for tests. */
+export function createLocalAiHandlers({ env = process.env, fetchImpl = globalThis.fetch, logger = console } = {}) {
   const cfg = () => getLocalAiConfig(env);
 
   async function handleStatus(req, res) {
@@ -132,8 +145,8 @@ export function createLocalAiHandlers({ env = process.env, fetchImpl = globalThi
     }
     const { piperUrl, whisperUrl } = cfg();
     const [tts, stt] = await Promise.all([
-      probe(piperUrl && `${piperUrl}/voices`, { method: 'GET' }, fetchImpl),
-      probe(whisperUrl && `${whisperUrl}/`, { method: 'GET' }, fetchImpl)
+      probe(piperUrl && `${piperUrl}/voices`, { method: 'GET' }, fetchImpl, { logger, service: 'piper' }),
+      probe(whisperUrl && `${whisperUrl}/`, { method: 'GET' }, fetchImpl, { logger, service: 'whisper' })
     ]);
     res.setHeader('Cache-Control', 'no-store');
     res.json({ tts, stt });
@@ -158,12 +171,28 @@ export function createLocalAiHandlers({ env = process.env, fetchImpl = globalThi
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload)
       }, UPSTREAM_TIMEOUT_MS, fetchImpl, (r) => r.arrayBuffer());
-      if (!upstream.ok) return res.status(502).json({ error: `Piper returned ${upstream.status}`, fallback: 'web-speech' });
+      if (!upstream.ok) {
+        logger.warn('Local TTS upstream returned non-OK status; falling back to web-speech', {
+          event: 'local_tts_fallback',
+          service: 'piper',
+          fallback: 'web-speech',
+          status: upstream.status,
+          reason: 'upstream_status'
+        });
+        return res.status(502).json({ error: `Piper returned ${upstream.status}`, fallback: 'web-speech' });
+      }
       const audio = Buffer.from(data);
       res.setHeader('Content-Type', 'audio/wav');
       res.setHeader('Cache-Control', 'no-store');
       return res.send(audio);
     } catch (err) {
+      logger.warn('Local TTS upstream request failed; falling back to web-speech', {
+        event: 'local_tts_fallback',
+        service: 'piper',
+        fallback: 'web-speech',
+        reason: 'request_error',
+        errorMessage: err instanceof Error ? err.message : String(err)
+      });
       return res.status(502).json({ error: 'Local voice is unavailable', fallback: 'web-speech' });
     }
   }
@@ -176,9 +205,32 @@ export function createLocalAiHandlers({ env = process.env, fetchImpl = globalThi
       const { res: upstream, data } = await fetchWithTimeout(`${moonshineUrl}/moonshine`, {
         method: 'POST', headers: { 'Content-Type': contentType }, body
       }, 20000, fetchImpl, (r) => r.json().catch(() => ({})));
-      if (!upstream.ok || typeof data?.text !== 'string') return null;
+      if (!upstream.ok) {
+        logger.warn('Moonshine STT returned non-OK status', {
+          event: 'local_stt_moonshine_failed',
+          service: 'moonshine',
+          status: upstream.status,
+          reason: 'upstream_status'
+        });
+        return null;
+      }
+      if (typeof data?.text !== 'string') {
+        logger.warn('Moonshine STT returned invalid payload', {
+          event: 'local_stt_moonshine_failed',
+          service: 'moonshine',
+          status: upstream.status,
+          reason: 'invalid_payload'
+        });
+        return null;
+      }
       return data.text.replace(/\s+/g, ' ').trim();
-    } catch {
+    } catch (err) {
+      logger.warn('Moonshine STT request failed', {
+        event: 'local_stt_moonshine_failed',
+        service: 'moonshine',
+        reason: 'request_error',
+        errorMessage: err instanceof Error ? err.message : String(err)
+      });
       return null;
     }
   }
@@ -204,7 +256,21 @@ export function createLocalAiHandlers({ env = process.env, fetchImpl = globalThi
     if (fast) {
       const quick = await moonshine(body, contentType);
       if (quick !== null) return res.json({ text: quick, engine: 'moonshine' });
-      if (!whisperUrl) return res.status(502).json({ error: 'Local speech recognition is unavailable', fallback: 'web-speech' });
+      if (!whisperUrl) {
+        logger.warn('Moonshine STT unavailable and Whisper is not configured; falling back to web-speech', {
+          event: 'local_stt_fallback',
+          from: 'moonshine',
+          to: 'web-speech',
+          reason: 'whisper_unconfigured'
+        });
+        return res.status(502).json({ error: 'Local speech recognition is unavailable', fallback: 'web-speech' });
+      }
+      logger.warn('Moonshine STT unavailable; falling back to Whisper', {
+        event: 'local_stt_fallback',
+        from: 'moonshine',
+        to: 'whisper',
+        reason: moonshineUrl ? 'moonshine_unavailable' : 'moonshine_unconfigured'
+      });
     }
     const form = new FormData();
     form.append('file', new Blob([body], { type: contentType }), `speech.${ext}`);
@@ -214,10 +280,26 @@ export function createLocalAiHandlers({ env = process.env, fetchImpl = globalThi
     try {
       const { res: upstream, data } = await fetchWithTimeout(`${whisperUrl}/inference`, { method: 'POST', body: form },
         UPSTREAM_TIMEOUT_MS, fetchImpl, (r) => r.json().catch(() => ({})));
-      if (!upstream.ok) return res.status(502).json({ error: `Whisper returned ${upstream.status}`, fallback: 'web-speech' });
+      if (!upstream.ok) {
+        logger.warn('Whisper STT returned non-OK status; falling back to web-speech', {
+          event: 'local_stt_fallback',
+          from: 'whisper',
+          to: 'web-speech',
+          status: upstream.status,
+          reason: 'upstream_status'
+        });
+        return res.status(502).json({ error: `Whisper returned ${upstream.status}`, fallback: 'web-speech' });
+      }
       const text = String(data?.text || '').replace(/\s+/g, ' ').trim();
       return res.json({ text });
     } catch (err) {
+      logger.warn('Whisper STT request failed; falling back to web-speech', {
+        event: 'local_stt_fallback',
+        from: 'whisper',
+        to: 'web-speech',
+        reason: 'request_error',
+        errorMessage: err instanceof Error ? err.message : String(err)
+      });
       return res.status(502).json({ error: 'Local speech recognition is unavailable', fallback: 'web-speech' });
     }
   }
