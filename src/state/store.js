@@ -6,6 +6,7 @@ import { ledgerClient } from '../services/ledgerClient.js';
 import { attachLedgerBridge } from '../services/ledgerStoreBridge.js';
 import { CURRENCIES } from '../../shared/ledger/currencies.js';
 import { activityTxnId } from '../../shared/ledger/ids.js';
+import { mergeCustomPets, buildPetList, findCustomPet } from './customPets.js';
 import { PETS_DATABASE, getPetById, getPetArchetype, getPetBondBonus, SANCTUARY_TREATS, makePetSvg, getPetLevelData, calculatePetStatBonus, getDailyRotatingPetCoach } from '../data/petsData.js';
 import { ADVENTURE_GAMES } from '../data/learningGamesData.js';
 import { MOVEMENT_ROUTINES, getMovementRoutine } from '../data/movementRoutinesData.js';
@@ -396,6 +397,8 @@ const defaultState = {
 
   // 24 Pets Universe & Active Pet State
   pets: PETS_DATABASE,
+  // Parent Studio pets (isCustom). state.pets is always PETS_DATABASE + these.
+  customPets: [],
   petLevelMap: { ...DEFAULT_PET_LEVEL_MAP },
   petXpMap: { ...DEFAULT_PET_XP_MAP },
   petSelectionModal: { isOpen: false, type: 'starter' },
@@ -763,7 +766,10 @@ class Store {
         }
 
         // Pet Progression: Level/XP maps always present for all 24 pets.
-        parsed.pets = PETS_DATABASE;
+        // Rebuild the pet list from the built-in catalog plus the saved Parent
+        // Studio pets (older saves only had them inside parsed.pets).
+        parsed.customPets = mergeCustomPets(parsed.customPets, parsed.pets);
+        parsed.pets = buildPetList(parsed.customPets);
         if (!parsed.petLevelMap) parsed.petLevelMap = { ...DEFAULT_PET_LEVEL_MAP };
         if (!parsed.petXpMap) parsed.petXpMap = { ...DEFAULT_PET_XP_MAP };
         ALL_24_PET_IDS.forEach((pId) => {
@@ -1536,7 +1542,9 @@ class Store {
       });
       stateObj.profileThemes = existingThemes;
     }
-    stateObj.pets = PETS_DATABASE;
+    // Pets: built-in catalog plus every custom pet, every time (never flag-guarded).
+    stateObj.customPets = mergeCustomPets(stateObj.customPets, stateObj.pets);
+    stateObj.pets = buildPetList(stateObj.customPets);
 
     // 3. Reconcile per-kid hygiene/progression fields unconditionally (legacy top-level fields migrate ONLY to heroes[0])
     if (Array.isArray(stateObj.heroes)) {
@@ -1916,7 +1924,7 @@ class Store {
 
   getPet(id) {
     if (id === undefined || id === null) return this.getActivePet();
-    const petData = getPetById(id) || PETS_DATABASE[0];
+    const petData = findCustomPet(this.state.customPets, id) || getPetById(id) || PETS_DATABASE[0];
     const level = this.getPetLevel(petData.id);
     const xp = this.getPetXp(petData.id);
     const levelData = getPetLevelData(level);
@@ -1929,7 +1937,7 @@ class Store {
   getActivePet() {
     const hero = this.state.selectedHero;
     const petId = hero?.activePetId || '1';
-    const petData = getPetById(petId) || PETS_DATABASE[0];
+    const petData = findCustomPet(this.state.customPets, petId) || getPetById(petId) || PETS_DATABASE[0];
     const level = this.getPetLevel(petData.id);
     const xp = this.getPetXp(petData.id);
     const levelData = getPetLevelData(level);
@@ -9189,7 +9197,10 @@ class Store {
         // defaults + cloud overrides/custom items; heroHQ unions unlockedFurnitureIds
         // and furnitureOwners key-by-key).
         'digitalGear',
-        'heroHQ'
+        'heroHQ',
+        // Custom pets are unioned by id further down (section 4), so another
+        // device's older list can't drop a pet that was just made here.
+        'customPets'
       ]);
       Object.entries(cloudData.stateSnapshot).forEach(([key, value]) => {
         if (!localOnlyKeys.has(key) && value !== undefined && !(value && typeof value === 'object' && (value._methodName || value.__op))) {
@@ -9640,8 +9651,16 @@ class Store {
     if (cloudData.petStreakShield && typeof cloudData.petStreakShield === 'object') {
       this.state.petStreakShield = { ...(this.state.petStreakShield || {}), ...cloudData.petStreakShield };
     }
-    if (cloudData.pets && Array.isArray(cloudData.pets)) {
-      this.state.pets = cloudData.pets;
+    // Custom pets merge by id (local + cloud); the built-in catalog is never taken from the payload.
+    if (Array.isArray(cloudData.pets) || Array.isArray(cloudData.customPets) || Array.isArray(cloudData.stateSnapshot?.customPets)) {
+      this.state.customPets = mergeCustomPets(
+        this.state.customPets,
+        this.state.pets,
+        cloudData.pets,
+        cloudData.customPets,
+        cloudData.stateSnapshot?.customPets
+      );
+      this.state.pets = buildPetList(this.state.customPets);
     }
 
     // 5. Living Pet Sanctuary, Hero HQ, and Hero Forge
@@ -11168,8 +11187,8 @@ class Store {
       customVoiceLines: petConfig.customVoiceLines || []
     };
 
-    if (!this.state.pets) this.state.pets = [];
-    this.state.pets.push(newPet);
+    this.state.customPets = mergeCustomPets(this.state.customPets, this.state.pets, [newPet]);
+    this.state.pets = buildPetList(this.state.customPets);
 
     const sanct = this.getPetSanctuaryState();
     if (deliveryMode === 'egg' || deliveryMode === 'magic_egg') {
@@ -11188,7 +11207,12 @@ class Store {
       const targets = newPet.targetChildProfile && newPet.targetChildProfile !== 'all'
         ? heroes.filter(h => String(h.id) === String(newPet.targetChildProfile))
         : heroes;
-      (targets.length ? targets : [this.state.selectedHero]).forEach(h => {
+      const selected = this.state.selectedHero;
+      const unlockFor = targets.length ? [...targets] : [selected];
+      // selectedHero is a separate copy that saveState() writes back over its
+      // heroes entry, so the selected kid has to be unlocked there as well.
+      if (selected && targets.some(h => h && String(h.id) === String(selected.id))) unlockFor.push(selected);
+      unlockFor.forEach(h => {
         if (!h) return;
         if (!h.unlockedPetIds) h.unlockedPetIds = [];
         if (!h.unlockedPetIds.includes(newPet.id)) h.unlockedPetIds.push(newPet.id);
