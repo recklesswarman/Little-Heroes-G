@@ -8,6 +8,7 @@ import confetti from 'canvas-confetti';
 import { requestAutonomousMicroQuests, submitDailyQuest } from '../services/questService.js';
 import { chorePhotoProofModal } from '../components/ChorePhotoProofModal.js';
 import { checkProactiveTriggerAGY } from '../services/heroAgentService.js';
+import { PATH_OF_VALOR_WAYPOINTS } from '../data/worldMapData.js';
 import { getCurrentWeeklyChallenge } from '../data/hygieneBossesData.js';
 import { isChoreForHeroToday, dayKey } from '../../shared/familyInsights.js';
 import { getLastCalendarPlan } from '../services/familyCalendarService.js';
@@ -814,6 +815,24 @@ function launchToothbrushBattle() {
   store.navigate('ar_battle');
 }
 
+export function buildProactiveCheckinPayload(state = store.getState(), now = new Date()) {
+  const heroObj = state?.selectedHero || {};
+  const todayStr = now.toDateString();
+  const lastBrushedEvening = heroObj.lastBrushedEvening !== undefined ? heroObj.lastBrushedEvening : state?.lastBrushedEvening;
+  const lastBrushedMorning = heroObj.lastBrushedMorning !== undefined ? heroObj.lastBrushedMorning : state?.lastBrushedMorning;
+  const completedQuestsCount = PATH_OF_VALOR_WAYPOINTS.filter(
+    (wp) => (store.getTaskCompletionsToday?.(wp.choreKey, heroObj.id) || []).length > 0
+  ).length;
+  return {
+    triggerType: 'bedtime_checkin',
+    heroName: heroObj.name || 'Little Hero',
+    streak: heroObj.streak || 1,
+    brushedEveningToday: lastBrushedEvening === todayStr,
+    brushedMorningToday: lastBrushedMorning === todayStr,
+    completedQuestsCount
+  };
+}
+
 export function attachDashboardListeners() {
   const isEasy = store.isEasyMode();
   const currentHeroId = store.getState().selectedHero?.id;
@@ -834,15 +853,7 @@ export function attachDashboardListeners() {
   }
 
   // ── Proactive AGY Companion Check-In Nudge ────────────────────────────────
-  const heroObj = store.getState().selectedHero || {};
-  checkProactiveTriggerAGY({
-    triggerType: 'bedtime_checkin',
-    heroName: heroObj.name || 'Little Hero',
-    streak: heroObj.streak || 1,
-    brushedEveningToday: !!store.getState().lastBrushedEvening,
-    brushedMorningToday: !!store.getState().lastBrushedMorning,
-    completedQuestsCount: (store.getState().completedWaypointIds || []).length
-  }).then((proactiveResult) => {
+  checkProactiveTriggerAGY(buildProactiveCheckinPayload(store.getState())).then((proactiveResult) => {
     if (proactiveResult?.should_notify && proactiveResult.rex_message?.reply) {
       const container = document.getElementById('rex-proactive-container');
       if (container) {
