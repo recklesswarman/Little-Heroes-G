@@ -8568,6 +8568,23 @@ class Store {
     this.notify();
   }
 
+  getAuthError() {
+    return this.authError || '';
+  }
+
+  setAuthError(message) {
+    this.authError = message ? String(message) : '';
+    this.notify();
+  }
+
+  clearAuthError(shouldNotify = false) {
+    if (!this.authError) return;
+    this.authError = '';
+    if (shouldNotify) {
+      this.notify();
+    }
+  }
+
   /**
    * Initialize a fresh, isolated household for a verified parent user.
    * Generates a unique sync code (HERO-XXXX) and dentists/parents approved starter habits.

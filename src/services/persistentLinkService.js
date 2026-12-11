@@ -10,6 +10,19 @@ const SLIDING_WINDOW_MS = 30 * 24 * 60 * 60 * 1000;
 // Check and slide interval: 15 minutes
 const SLIDE_CHECK_INTERVAL_MS = 15 * 60 * 1000;
 
+export function isPermissionDeniedError(err) {
+  if (!err) return false;
+  const code = String(err.code || '').toLowerCase();
+  const message = String(err.message || '').toLowerCase();
+  return (
+    code === 'permission-denied' ||
+    code === 'firestore/permission-denied' ||
+    message.includes('permission-denied') ||
+    message.includes('permission_denied') ||
+    message.includes('missing or insufficient permissions')
+  );
+}
+
 /**
  * PersistentLinkService implements Persistent Linking with a "sliding window" approach
  * referencing RFC 6749 Section 6.
@@ -120,7 +133,16 @@ class PersistentLinkService {
     this.saveLocalSession(newSession);
 
     // Sync to Firestore user_households registry
-    await this.syncPersistentLinkToCloud(newSession);
+    try {
+      await this.syncPersistentLinkToCloud(newSession);
+    } catch (err) {
+      if (isPermissionDeniedError(err)) {
+        // Do not leave a rejected link reported as active locally
+        this.clearSession();
+        throw err;
+      }
+      throw err;
+    }
 
     console.log(`🔗 Persistent Linking Active (Sliding Window): User ${email || userId} bound to Household ${newSession.householdCode}`);
     return newSession;
@@ -200,8 +222,16 @@ class PersistentLinkService {
       const userHouseholdRef = doc(db, "user_households", activeUserId);
       await setDoc(userHouseholdRef, payload, { merge: true });
 
-      // 2. Also index by email if available so multiple devices can link by email
-      if (session.email) {
+      // 2. Also index by email only when the authenticated Firebase user has a verified matching email
+      // (firestore.rules requires request.auth.token.email_verified == true for non-UID linkIds)
+      const currentAuthUser = auth?.currentUser;
+      const canWriteEmailIndex = Boolean(
+        session.email &&
+        currentAuthUser?.emailVerified === true &&
+        currentAuthUser?.email &&
+        currentAuthUser.email.trim().toLowerCase() === session.email.trim().toLowerCase()
+      );
+      if (canWriteEmailIndex) {
         const emailKey = 'email_' + session.email.trim().toLowerCase().replace(/[^a-z0-9]/g, '_');
         const emailRef = doc(db, "user_households", emailKey);
         await setDoc(emailRef, payload, { merge: true });
@@ -220,6 +250,9 @@ class PersistentLinkService {
           markQuotaExhaustedGlobal();
           return;
         }
+        if (isPermissionDeniedError(updateErr)) {
+          throw updateErr;
+        }
         await setDoc(householdRef, {
           linkedAccounts: {
             [activeUserId]: {
@@ -235,6 +268,13 @@ class PersistentLinkService {
       if (isQuotaError(e)) {
         markQuotaExhaustedGlobal();
         return;
+      }
+      if (isPermissionDeniedError(e)) {
+        if (this.session && (!session || this.session.userId === session.userId)) {
+          this.clearSession();
+        }
+        console.error("Persistent link cloud sync rejected (permission-denied):", e.message);
+        throw e;
       }
       console.warn("Persistent link cloud ping note (transient offline):", e.message);
     }
