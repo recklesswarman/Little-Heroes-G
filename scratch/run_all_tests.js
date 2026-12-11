@@ -228,12 +228,20 @@ const testFiles = [
   'scratch/verify_canvas_helpers.mjs',
   // Fail-closed safety moderation and structured fallback telemetry across all 5 modules:
   'scratch/verify_fail_closed_safety_telemetry.mjs',
+  // Performance: HTTP revalidation, lazy server imports & parallel wallet hydration:
+  'scratch/verify_perf_revalidation_and_hydration.mjs',
   // Household onboarding validation, 13-char sync codes, and avatar-click draft preservation:
   'scratch/verify_household_onboarding_validation.mjs',
   // W3C Trace Context middleware, tracedFetch relay wrapper, CORS, Worker & frontend trace headers:
   'scratch/verify_trace_middleware_and_relays.mjs',
   // Unified stream lifecycle supervisor, WebSocket heartbeats, circuit breaking & telemetry endpoints:
   'scratch/verify_stream_lifecycle_supervisor.mjs',
+  // Accessibility: native buttons and stretched primary-action cards (WCAG 2.2 SC 2.1.1, 4.1.2, 2.4.7):
+  'scratch/verify_a11y_native_buttons.mjs',
+  // Slim catalog serialization, lightweight navigate() persistence, and 350ms debounced cloud sync:
+  'scratch/verify_slim_catalog_and_debounced_sync.mjs',
+  // Shared form field and accessible image helpers + static accessibility regression scan:
+  'scratch/verify_form_field_and_image_helpers.mjs',
   // Authoritative household bootstrap & full passkey lifecycle:
   'scratch/verify_passkey_lifecycle.mjs'
 ];

@@ -83,6 +83,7 @@ async function run() {
       primaryHero.tokens = primaryHero.coins;
       primaryHero.fieldStamps = { ...(primaryHero.fieldStamps || {}), coins: now, tokens: now };
       store.syncSelectedHeroWithHeroes();
+      store.resetHeroFieldBaseline();
 
       // Device B concurrently started from 100 and added +15 -> 115, stamped 5ms later
       const cloudHeroB = {
