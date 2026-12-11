@@ -1306,13 +1306,30 @@ class FirestoreSyncService {
   }
 
   async _bootLedgerSync(code, bootGen) {
-    const ensureMembership = async () => {
+    try {
       await ensureAuthReady();
+    } catch (err) {
+      console.warn('[firestoreSync] _bootLedgerSync auth notice:', err?.code || err?.message || err);
+    }
+
+    if (this._ledgerBootGen !== bootGen || this.currentCode !== code) return;
+
+    let joinPromise = null;
+    let joinSucceeded = false;
+
+    const runJoinWithRetries = async () => {
       const delays = [1500, 3000, 6000];
       for (let attempt = 0; attempt <= delays.length; attempt++) {
         if (this._ledgerBootGen !== bootGen || this.currentCode !== code) return false;
-        const res = await ledgerClient.joinHouseholdOnStart(code, this.deviceId, this.getDeviceName());
-        if (res && res.joined) return true;
+        try {
+          const res = await ledgerClient.joinHouseholdOnStart(code, this.deviceId, this.getDeviceName());
+          if (res && res.joined) {
+            joinSucceeded = true;
+            return true;
+          }
+        } catch (err) {
+          console.warn('[firestoreSync] _bootLedgerSync notice:', err?.code || err?.message || err);
+        }
         if (attempt < delays.length) {
           await new Promise((r) => setTimeout(r, delays[attempt]));
         }
@@ -1320,16 +1337,27 @@ class FirestoreSyncService {
       return false;
     };
 
-    try {
-      await ensureMembership();
-    } catch (err) {
-      console.warn('[firestoreSync] _bootLedgerSync notice:', err?.code || err?.message || err);
-    }
+    const ensureSharedJoin = () => {
+      if (!joinPromise) {
+        joinPromise = runJoinWithRetries().finally(() => {
+          if (!joinSucceeded) joinPromise = null;
+        });
+      }
+      return joinPromise;
+    };
 
-    if (this._ledgerBootGen !== bootGen || this.currentCode !== code) return;
+    // Launch membership join in the background so returning devices hydrate wallets immediately.
+    ensureSharedJoin().catch(() => {});
+
     walletService.start(code, {
       onBeforeReconnect: async () => {
+        if (this._ledgerBootGen !== bootGen || this.currentCode !== code) return;
         await ensureAuthReady();
+        if (this._ledgerBootGen !== bootGen || this.currentCode !== code) return;
+        if (!joinSucceeded || joinPromise) {
+          await ensureSharedJoin();
+          return;
+        }
         await ledgerClient.joinHouseholdOnStart(code, this.deviceId, this.getDeviceName());
       }
     });

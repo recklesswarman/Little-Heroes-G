@@ -228,6 +228,8 @@ const testFiles = [
   'scratch/verify_canvas_helpers.mjs',
   // Fail-closed safety moderation and structured fallback telemetry across all 5 modules:
   'scratch/verify_fail_closed_safety_telemetry.mjs',
+  // Performance: HTTP revalidation, lazy server imports & parallel wallet hydration:
+  'scratch/verify_perf_revalidation_and_hydration.mjs',
   // Household onboarding validation, 13-char sync codes, and avatar-click draft preservation:
   'scratch/verify_household_onboarding_validation.mjs',
   // W3C Trace Context middleware, tracedFetch relay wrapper, CORS, Worker & frontend trace headers:

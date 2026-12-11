@@ -153,10 +153,11 @@ check('Pi fridge kiosk opens canonical App Hosting URL by default', () => {
   );
 });
 
-check('server.js serves immutable asset cache headers and validates APP_REDIRECT_URL origin', () => {
+check('server.js serves immutable asset cache headers, revalidatable html/json, uncached sw.js, and validates APP_REDIRECT_URL origin', () => {
   const srv = fs.readFileSync('server.js', 'utf8');
   assert.ok(srv.includes('public, max-age=31536000, immutable'), 'server.js must cache /assets/* immutably');
-  assert.ok(srv.includes('no-cache, no-store, must-revalidate'), 'server.js must not cache html/json/sw.js');
+  assert.ok(srv.includes('public, max-age=0, must-revalidate'), 'server.js must allow revalidation for html/json');
+  assert.ok(srv.includes('no-cache, no-store, must-revalidate'), 'server.js must not cache sw.js');
   assert.ok(srv.includes('APP_REDIRECT_URL'), 'server.js must support optional APP_REDIRECT_URL for Pi');
   assert.ok(srv.includes('dest.origin !== APP_REDIRECT_ORIGIN'), 'server.js must guard redirect origin');
 });
