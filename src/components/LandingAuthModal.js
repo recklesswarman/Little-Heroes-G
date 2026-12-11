@@ -2,6 +2,7 @@ import { store, KID_AVATARS } from '../state/store.js';
 import { firebaseAuth } from '../services/firebaseAuthService.js';
 import { Sound } from '../audio/sfx.js';
 import { speakRex } from '../services/voiceService.js';
+import { escapeHtml } from '../utils/escapeHtml.js';
 
 let selectedAvatar = KID_AVATARS[0].url;
 let authErrorMessage = '';
@@ -148,7 +149,7 @@ function renderWelcomeAuthScreen() {
         class="w-full bg-linear-to-r from-emerald-500 via-teal-500 to-primary hover:from-emerald-400 hover:to-teal-400 text-slate-950 font-headline text-base sm:text-lg font-black py-4 px-6 min-h-[56px] rounded-2xl shadow-xl flex items-center justify-center gap-2.5 border-b-4 border-emerald-700 active:translate-y-1 active:border-b-0 transition-all cursor-pointer ring-2 ring-emerald-400/40"
       >
         <span class="text-xl">🏠</span>
-        <span>Resume ${existingName} (${displayCode})</span>
+        <span>Resume ${escapeHtml(existingName)} (${escapeHtml(displayCode)})</span>
         <span class="text-xl">➔</span>
       </button>
 
@@ -208,7 +209,7 @@ function renderHouseholdChoiceScreen(parentDisplayName) {
         👋
       </div>
       <h2 class="font-headline text-xl sm:text-2xl font-black text-white">
-        Welcome, ${parentDisplayName}!
+        Welcome, ${escapeHtml(parentDisplayName)}!
       </h2>
       <p class="text-xs sm:text-sm text-slate-300 font-bold max-w-sm mx-auto">
         Your account is verified. How would you like to set up your family devices?
@@ -303,7 +304,7 @@ function renderCreateHouseholdScreen(parentDisplayName) {
         <input 
           id="input-family-name" 
           type="text" 
-          value="${defaultFamilyName}" 
+          value="${escapeHtml(defaultFamilyName)}" 
           placeholder="e.g. The Hero Family"
           required
           class="bg-surface-container-high border-2 border-surface-container-highest focus:border-primary rounded-2xl px-4 py-3 text-sm font-bold text-white w-full focus:outline-hidden transition-all shadow-inner min-h-[50px]"
