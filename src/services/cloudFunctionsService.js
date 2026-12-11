@@ -1,5 +1,6 @@
 import { guardReplyText, householdAvoidTopics, logServerSafetyEvents } from './companionSafety.js';
-import { getFirebaseFunctions } from "../config/firebase.js";
+import { auth, ensureAuthReady, getFirebaseFunctions } from "../config/firebase.js";
+import { store } from "../state/store.js";
 
 /**
  * Service to call server-side Firebase Cloud Functions powered by Gemini 3.7 Flash (@google/genai).
@@ -35,9 +36,10 @@ class CloudFunctionsService {
    * @param {number} [params.childAge]
    * @returns {Promise<{reply: string, petName: string, timestamp: string}>}
    */
-  async chatWithPet({ petId, petName, message, petStats, childAge, heroId }) {
+  async chatWithPet({ petId, petName, message, petStats, childAge, heroId, householdCode }) {
+    const resolvedHouseholdCode = String(householdCode || store.getState?.()?.household?.syncCode || "").trim().toUpperCase();
     const callable = await this._getCallable("chatWithPet");
-    if (!callable) {
+    if (!callable || !resolvedHouseholdCode) {
       return {
         reply: `*${petName || "Your pet"} gives a warm happy purr!* (Offline mode)`,
         petName: petName || "Hero Pet",
@@ -46,7 +48,20 @@ class CloudFunctionsService {
     }
 
     try {
-      const result = await callable({ petId, petName, message, petStats, childAge, heroId, avoidTopics: householdAvoidTopics() });
+      const user = (await ensureAuthReady?.()) || auth?.currentUser || null;
+      if (auth && !user && !auth.currentUser) {
+        throw new Error("Firebase auth required for chatWithPet");
+      }
+      const result = await callable({
+        householdCode: resolvedHouseholdCode,
+        petId,
+        petName,
+        message,
+        petStats,
+        childAge,
+        heroId,
+        avoidTopics: householdAvoidTopics()
+      });
       logServerSafetyEvents(result.data?.safetyEvents);
       // Checked again here so a reply from any version of the function is safe to show and speak.
       return { ...result.data, reply: guardReplyText(result.data?.reply, { petName }).text };
@@ -143,17 +158,18 @@ class CloudFunctionsService {
   /**
    * Update parental settings and restrictions for the child's companion.
    * @param {Object} params
+   * @param {string} params.householdCode
    * @param {string} params.heroId
    * @param {Object} params.settings
    * @returns {Promise<{status: string, updated: Object}>}
    */
-  async updateCompanionSettings({ heroId, settings }) {
+  async updateCompanionSettings({ householdCode, heroId, settings }) {
     const callable = await this._getCallable("updateCompanionSettings");
     if (!callable) {
       return { status: "offline", updated: settings };
     }
     try {
-      const result = await callable({ heroId, settings });
+      const result = await callable({ householdCode, heroId, settings });
       return result.data;
     } catch (err) {
       console.warn("Cloud function updateCompanionSettings notice, falling back:", err);

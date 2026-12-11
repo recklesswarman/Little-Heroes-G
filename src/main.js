@@ -1,9 +1,6 @@
 import './styles/index.css';
-// Andika (SIL Open Font License): letters shaped the way kids learn them (single-story a and g,
-// clear b/d/p/q). Latin only, self-hosted, used for reading text via .kid-read.
-import '@fontsource/andika/latin-400.css';
-import '@fontsource/andika/latin-700.css';
 import { store } from './state/store.js';
+import { captureFieldDrafts, restoreFieldDrafts } from './utils/fieldDrafts.js';
 import { initTactileSoundEngine } from './audio/sfx.js';
 import { bootstrapCloudServices } from './services/cloudBootstrap.js';
 
@@ -20,6 +17,7 @@ import {
 } from './components/modalRegistry.js';
 import { stopRex, warmUpVoiceEngine } from './services/voiceService.js';
 import { ensureModelViewerIfUsed } from './utils/modelViewerLoader.js';
+import { ensureAndikaIfUsed, ensureAtkinsonHyperlegible } from './utils/readingFontLoader.js';
 import { applyModelTints } from './utils/modelViewerTint.js';
 
 // Views
@@ -160,6 +158,7 @@ function _renderAppInternal() {
   // household join code on the landing screen while Firebase auth state
   // resolves in the background).
   const savedFocusedField = captureFocusedFieldState();
+  const savedFieldDrafts = captureFieldDrafts(app);
 
   // Stop any canvas-backed view's requestAnimationFrame loop from the
   // previous render before tearing down/rebuilding app.innerHTML below --
@@ -237,8 +236,9 @@ function _renderAppInternal() {
 
   // Auto-heal active household devices if valid household signals exist locally AND not revoked
   const isExistingHouseholdDevice = !isRevoked && isExistingActiveHousehold(state);
+  const isInOnboardingFlow = state.householdSetupStep === 'choice' || state.householdSetupStep === 'create' || state.householdSetupStep === 'join';
 
-  if ((!state.isAuthenticated || !state.isHouseholdConfigured) && isExistingHouseholdDevice) {
+  if ((!state.isAuthenticated || !state.isHouseholdConfigured) && isExistingHouseholdDevice && !isInOnboardingFlow) {
     state.isAuthenticated = true;
     state.isHouseholdConfigured = true;
     state.householdSetupStep = 'ready';
@@ -505,8 +505,10 @@ function _renderAppInternal() {
   }
   loadedModal('gift_crate')?.attachGiftCrateListeners();
   attachViewListeners();
+  restoreFieldDrafts(savedFieldDrafts);
   restoreFocusedFieldState(savedFocusedField);
   ensureModelViewerIfUsed(app);
+  ensureAndikaIfUsed(app);
   applyModelTints(app);
 }
 
@@ -517,6 +519,7 @@ function applyReadingFontMode() {
   try {
     const on = Boolean(store.getState().selectedHero?.readingFont);
     document.documentElement?.classList?.toggle('reading-font-mode', on);
+    if (on) ensureAtkinsonHyperlegible();
   } catch {}
 }
 

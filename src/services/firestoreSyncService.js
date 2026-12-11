@@ -859,7 +859,9 @@ class FirestoreSyncService {
         recentlyUnlocked: state.recentlyUnlocked || [],
         realLifeRewards: state.realLifeRewards || [],
         digitalGear: buildSlimDigitalGear(state.digitalGear),
-        liveRex: state.liveRex || {},
+        // Only the setting other devices read back (store merges just this key);
+        // the rest of liveRex (open/status/transcripts) is this device's session.
+        liveRex: { autoListenInQuests: state.liveRex?.autoListenInQuests !== false },
         parents: state.household?.parents || [],
         parentSettings: pushParentSettings,
         profileThemes: state.profileThemes || [],

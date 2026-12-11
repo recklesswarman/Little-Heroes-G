@@ -77,6 +77,8 @@ export const ROOM_THEMES = [
   }
 ];
 
+export { DEFAULT_HQ_THEME_ID, createDefaultHeroHQ } from './heroHQDefaults.js';
+
 export const FURNITURE_SLOTS = [
   { id: 'bed', name: 'Bed & Napping Pod', emoji: '🛏️' },
   { id: 'petLounge', name: 'Pet Play & Lounge', emoji: '🛋️' },
