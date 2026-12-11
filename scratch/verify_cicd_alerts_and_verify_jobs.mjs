@@ -35,7 +35,13 @@ console.log('🔔 Verifying shared ntfy alert action, decoupled verify jobs, and
 await check('.github/actions/notify-ntfy/action.yml warns and exits 0 when NTFY_TOKEN is unset', () => {
   const yml = readFileSync('.github/actions/notify-ntfy/action.yml', 'utf8');
   assert.ok(yml.includes('using: composite'), 'composite action');
-  assert.ok(yml.includes('https://meshlink.tail9d175a.ts.net'), 'defaults to apphosting.yaml Tailscale Funnel URL');
+  const defaultUrlMatch = yml.match(/ntfy_url:[\s\S]*?default:\s*'([^']+)'/);
+  assert.ok(defaultUrlMatch, 'ntfy_url default is defined');
+  assert.equal(
+    new URL(defaultUrlMatch[1]).origin,
+    'https://meshlink.tail9d175a.ts.net',
+    'defaults to apphosting.yaml Tailscale Funnel URL'
+  );
   assert.ok(yml.includes('little-heroes'), 'defaults to little-heroes topic');
 
   const script = extractActionBash(yml);
@@ -115,8 +121,11 @@ await check('.github/actions/notify-ntfy/action.yml posts formatted ntfy alert w
     );
     assert.ok(received.body.includes('Deploy Firebase Functions'), 'body includes workflow name');
     assert.ok(received.body.includes('9876543'), 'body includes short commit hash');
-    assert.ok(
-      received.body.includes('https://github.com/recklesswarman/Little-Heroes-G/actions/runs/555666777'),
+    const runLine = received.body.split('\n').find((line) => line.startsWith('Run: '));
+    assert.ok(runLine, 'body includes Run: line');
+    assert.equal(
+      runLine.slice('Run: '.length).trim(),
+      'https://github.com/recklesswarman/Little-Heroes-G/actions/runs/555666777',
       'body includes direct GitHub Actions run link'
     );
   } finally {
@@ -163,7 +172,12 @@ await check('verify-apphosting.yml triggers on main push & workflow_dispatch, po
   const wf = readFileSync('.github/workflows/verify-apphosting.yml', 'utf8');
   assert.match(wf, /push:\n\s+branches:\s*\["main"\]/);
   assert.ok(wf.includes('workflow_dispatch:'));
-  assert.ok(wf.includes('https://littleheroes-g1--little-heroes-quest-8842.us-east4.hosted.app/healthz'));
+  const healthzMatch = wf.match(/^\s*HEALTHZ_URL:\s*(\S+)\s*$/m);
+  assert.ok(healthzMatch, 'HEALTHZ_URL env var is configured');
+  assert.equal(
+    new URL(healthzMatch[1]).href,
+    'https://littleheroes-g1--little-heroes-quest-8842.us-east4.hosted.app/healthz'
+  );
   assert.ok(wf.includes("PARITY_LIVE: '1'"));
   assert.ok(wf.includes('node scratch/verify_multi_host_parity.mjs'));
 });
@@ -173,7 +187,10 @@ await check('ci.yml defines isolated agy-service job running pytest and docker b
   assert.match(wf, /^\s{2}agy-service:/m);
   assert.ok(wf.includes('little-heroes-agy-service/requirements.txt'));
   assert.ok(wf.includes('pytest'));
-  assert.ok(wf.includes('docker build'));
+  assert.ok(
+    wf.includes('docker/build-push-action') || wf.includes('docker build'),
+    'agy-service builds Docker image'
+  );
   assert.ok(wf.includes('little-heroes-agy-service'));
 });
 
