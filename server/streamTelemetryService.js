@@ -28,6 +28,10 @@ const HIGH_SEVERITY_ALERT_TYPES = new Set([
 const DEFAULT_MAX_BATCH_SIZE = 20;
 const DEFAULT_MAX_RECENT_EVENTS = 50;
 const DEFAULT_ALERT_COOLDOWN_MS = 5 * 60 * 1000;
+// Anyone can post telemetry and the stream name is theirs to choose, so the per-stream cooldown alone
+// can't stop a flood of pushes: cap the total per cooldown window, and the number of names counted.
+const MAX_ALERTS_PER_WINDOW = 5;
+const MAX_TRACKED_STREAMS = 50;
 
 function cleanShortString(value, maxLen = 64) {
   if (typeof value !== 'string') return '';
@@ -137,6 +141,14 @@ export function createStreamTelemetryService({
       return;
     }
 
+    for (const [key, at] of lastAlertByKey) {
+      if (currentNow - at >= alertCooldownMs) lastAlertByKey.delete(key);
+    }
+    if (lastAlertByKey.size >= MAX_ALERTS_PER_WINDOW) {
+      alertsSuppressed += 1;
+      return;
+    }
+
     lastAlertByKey.set(dedupeKey, currentNow);
     alertsSent += 1;
 
@@ -172,7 +184,10 @@ export function createStreamTelemetryService({
 
       totalEvents += 1;
       byType[clean.type] = (byType[clean.type] || 0) + 1;
-      byStream[clean.stream] = (byStream[clean.stream] || 0) + 1;
+      const streamKey = Object.hasOwn(byStream, clean.stream) || Object.keys(byStream).length < MAX_TRACKED_STREAMS
+        ? clean.stream
+        : 'other';
+      byStream[streamKey] = (byStream[streamKey] || 0) + 1;
       recentAnomalies.push(clean);
       if (recentAnomalies.length > maxRecentEvents) {
         recentAnomalies.splice(0, recentAnomalies.length - maxRecentEvents);
@@ -214,7 +229,8 @@ export function createStreamTelemetryService({
         byType: { ...byType },
         byStream: { ...byStream },
         recentCount: recentAnomalies.length,
-        recent: recentAnomalies.slice(-20)
+        // This endpoint is public: session ids and free-text reasons stay in the server log.
+        recent: recentAnomalies.slice(-20).map(({ sessionId, reason, ...event }) => event)
       },
       alerts: {
         sent: alertsSent,

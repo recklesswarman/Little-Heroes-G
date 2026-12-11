@@ -102,6 +102,7 @@ export async function tracedFetch(url, init = {}, options = {}) {
 
   let controller = null;
   let timer = null;
+  let bodyPending = false;
   let signal = init.signal;
 
   if (timeoutMs > 0) {
@@ -124,6 +125,9 @@ export async function tracedFetch(url, init = {}, options = {}) {
     const status = Number(res?.status) || 0;
 
     if (isResponseOk(res)) {
+      // fetch resolves at the headers; the caller still has the body to read, so the timeout stays armed
+      // (a relay that stalls mid-body must not hang the request). Aborting after the body is read does nothing.
+      bodyPending = true;
       structuredLog('INFO', 'relay_request', {
         target: targetLabel,
         method,
@@ -156,6 +160,7 @@ export async function tracedFetch(url, init = {}, options = {}) {
     }, { ctx, env, logger });
     throw err;
   } finally {
-    if (timer) clearTimeout(timer);
+    if (timer && !bodyPending) clearTimeout(timer);
+    else timer?.unref?.();
   }
 }

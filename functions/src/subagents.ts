@@ -32,6 +32,12 @@ export interface VerifyChoreData {
   evidenceImageBase64?: string;
   childAge?: number;
   petId?: string;
+  // Names sent by app versions from before the contract was unified; devices can stay on a cached copy.
+  heroName?: string;
+  questId?: string;
+  questTitle?: string;
+  childNotes?: string;
+  photoBase64?: string;
 }
 
 export interface VerifyChoreResponse {
@@ -42,6 +48,10 @@ export interface VerifyChoreResponse {
   xpEarned: number;
   coinsEarned: number;
   badgeEarned?: string;
+  // Read by app versions from before the contract was unified.
+  approved: boolean;
+  reasoning: string;
+  petReaction: string;
 }
 
 export interface ModerationResult {
@@ -284,11 +294,11 @@ export const verifyChoreSubmission = onCall(
     const db = getFirestore();
 
     const data = (request.data || {}) as VerifyChoreData;
-    const title = data.taskTitle || "Daily Hero Quest";
-    const hero = data.heroId || "Little Hero";
-    const notes = data.evidenceText || "Done!";
-    const photo = data.evidenceImageBase64;
-    const questKey = data.taskId || "custom_quest";
+    const title = data.taskTitle || data.questTitle || "Daily Hero Quest";
+    const hero = data.heroId || data.heroName || "Little Hero";
+    const notes = data.evidenceText || data.childNotes || "Done!";
+    const photo = data.evidenceImageBase64 || data.photoBase64;
+    const questKey = data.taskId || data.questId || "custom_quest";
     const pet = data.petId || "rex";
 
     // 1. Delegate to Safety Subagent
@@ -302,7 +312,10 @@ export const verifyChoreSubmission = onCall(
           parentRecommendation: "Safety verification unavailable -- please review manually.",
           xpEarned: 0,
           coinsEarned: 0,
-          badgeEarned: undefined
+          badgeEarned: undefined,
+          approved: false,
+          reasoning: safetyCheck.feedback,
+          petReaction: "*Warm hug!* Rex will check this with a grown-up soon!"
         };
         return errorResponse;
       }
@@ -313,7 +326,10 @@ export const verifyChoreSubmission = onCall(
         parentRecommendation: safetyCheck.feedback || "Flagged by Safety Subagent",
         xpEarned: 0,
         coinsEarned: 0,
-        badgeEarned: undefined
+        badgeEarned: undefined,
+        approved: false,
+        reasoning: safetyCheck.feedback,
+        petReaction: "*Gentle hug!* Let's stay safe, Little Hero!"
       };
       return flaggedResponse;
     }
@@ -387,7 +403,10 @@ export const verifyChoreSubmission = onCall(
       parentRecommendation: rewards.parentRecommendation,
       xpEarned: rewards.xpEarned,
       coinsEarned: rewards.coinsEarned,
-      badgeEarned: verification.verified ? "Hero Star" : undefined
+      badgeEarned: verification.verified ? "Hero Star" : undefined,
+      approved: verification.verified,
+      reasoning: verification.reasoning,
+      petReaction: rewards.petReaction
     };
     return response;
   }

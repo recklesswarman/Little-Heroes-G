@@ -19,6 +19,7 @@ import { createStoryIllustrationHandler } from '../server/imageGenService.js';
 import { createPiRelayHandlers } from '../server/piRelayService.js';
 import { createCalendarService } from '../server/calendarService.js';
 import { createNetGuardService } from '../server/netGuardService.js';
+import { tracedFetch } from '../server/tracedFetch.js';
 import worker from '../cloudflare-worker/worker.js';
 import { tracedHeaders, createTraceparent, createRequestId } from '../src/services/serverApi.js';
 
@@ -486,6 +487,29 @@ await test('frontend serverApi.tracedHeaders attaches valid W3C traceparent and 
   const preserved = tracedHeaders({ traceparent: VALID_TP, 'X-Request-Id': VALID_REQ_ID });
   assert.equal(preserved.traceparent, VALID_TP);
   assert.equal(preserved['X-Request-Id'], VALID_REQ_ID);
+});
+
+await test('tracedFetch timeout also covers a response body that stalls after the headers', async () => {
+  const alive = setInterval(() => {}, 50);
+  try {
+    const res = await tracedFetch('https://relay.example/slow', {}, {
+      timeoutMs: 60,
+      logger: { log() {}, info() {}, warn() {}, error() {} },
+      fetchImpl: async (_url, init) => new Response(new ReadableStream({
+        start(controller) {
+          controller.enqueue(new TextEncoder().encode('partial'));
+          init.signal.addEventListener('abort', () => controller.error(init.signal.reason), { once: true });
+        }
+      }), { status: 200 })
+    });
+    const outcome = await Promise.race([
+      res.text().then(() => 'finished', (err) => err.name),
+      new Promise((resolve) => setTimeout(() => resolve('still hanging'), 1000))
+    ]);
+    assert.equal(outcome, 'AbortError');
+  } finally {
+    clearInterval(alive);
+  }
 });
 
 if (failures) {

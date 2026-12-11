@@ -293,6 +293,19 @@ await test('geminiLiveService classifies 1006/1011 as abnormal reconnectable err
     assert.equal(lastNormal.status, 'idle', 'code 1000 must set idle resting status');
     assert.match(lastNormal.msg, /resting/i);
     assert.equal(streamLifecycleMonitor.getPendingQueue().filter((e) => e.type === 'ws_abnormal_close').length, 0);
+
+    // The user ends the chat and the browser reports the close later as 1005/1006: not a dropped link
+    for (const code of [1005, 1006]) {
+      streamLifecycleMonitor.reset();
+      const connecting = geminiLiveService.connect('rex').catch(() => {});
+      const sock = createdSockets[createdSockets.length - 1];
+      sock.onmessage({ data: JSON.stringify({ status: 'ready', sessionId: 'sess-manual', model: 'test' }) });
+      await connecting;
+      geminiLiveService.disconnect();
+      sock.onclose({ code, reason: '' });
+      assert.equal(statuses[statuses.length - 1].status, 'idle', `ending the chat (code ${code}) must not show an error`);
+      assert.equal(streamLifecycleMonitor.getPendingQueue().filter((e) => e.type === 'ws_abnormal_close').length, 0);
+    }
   } finally {
     geminiLiveService.onStatusCallback = prevCb;
     geminiLiveService.cleanup();
@@ -453,6 +466,30 @@ await test('0.7s snapshot burst triggers sync_churn_detected within 15s and incr
 
   handle.stop();
   monitor.destroy();
+});
+
+await test('telemetry with made-up stream names cannot flood ntfy, grow without bound, or show private fields publicly', () => {
+  let sent = 0;
+  let clock = 1_000_000;
+  const svc = createStreamTelemetryService({
+    getWsStats: () => ({}),
+    sendNtfyImpl: async () => { sent += 1; },
+    getNtfyConfigImpl: () => ({ enabled: true }),
+    now: () => clock,
+    logger: { warn() {} }
+  });
+  const post = (batch) => svc.handleIngest({
+    body: { events: Array.from({ length: 20 }, (_, i) => ({ type: 'stream_stuck', stream: `fake-${batch}-${i}`, sessionId: 'secret-session', reason: 'free text' })) }
+  }, mockRes());
+  for (let batch = 0; batch < 10; batch += 1) post(batch);
+  assert.equal(sent, 5, 'pushes are capped per cooldown window');
+  const health = svc.getHealthSnapshot();
+  assert.ok(Object.keys(health.anomalies.byStream).length <= 51);
+  assert.equal(health.anomalies.total, 200);
+  assert.ok(!/secret-session|free text/.test(JSON.stringify(health)), 'session ids and reasons are not public');
+  clock += 5 * 60 * 1000;
+  post(99);
+  assert.equal(sent, 10, 'real alerts go out again after the cooldown');
 });
 
 // -----------------------------------------------------------------------------

@@ -322,7 +322,8 @@ class GeminiLiveService {
           : '';
         const wsUrl = customWsUrl || `${protocol}//${host}/api/gemini/live?pet=${encodeURIComponent(activePet)}${rexVoice ? `&voice=${encodeURIComponent(rexVoice)}` : ''}`;
         
-        this.ws = new WebSocket(wsUrl);
+        const socket = new WebSocket(wsUrl);
+        this.ws = socket;
 
         this.ws.onopen = () => {
           // Connected to server bridge, waiting for handshake
@@ -377,7 +378,7 @@ class GeminiLiveService {
         };
 
         this.ws.onclose = (event) => {
-          const closeInfo = classifyWsCloseCode(event?.code, { manual: this._manualDisconnect });
+          const closeInfo = classifyWsCloseCode(event?.code, { manual: this._manualDisconnect || socket._closedByUser === true });
           const sessionId = this.sessionId || '';
           const wasConnected = resolved;
           console.log('Gemini Live WebSocket closed:', closeInfo.code, event?.reason || '');
@@ -717,6 +718,8 @@ class GeminiLiveService {
 
   disconnect() {
     this._manualDisconnect = true;
+    // The close event arrives after cleanup() has reset the flag above, so mark the socket itself too.
+    if (this.ws) this.ws._closedByUser = true;
     this.cleanup();
     const petName = store.getActivePet?.()?.name || 'Rex the Dino';
     this.updateStatus('idle', `${petName} is resting. Tap to talk!`);
