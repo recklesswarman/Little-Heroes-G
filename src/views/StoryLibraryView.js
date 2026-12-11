@@ -130,7 +130,7 @@ export function renderStoryLibraryView() {
         ${libraryState.error ? `<p class="text-xs text-rose-300">${escapeHtml(libraryState.error)}</p>` : ''}
       </div>
 
-      <footer class="text-[10px] text-slate-500 leading-relaxed border-t border-surface-container-highest pt-3">
+      <footer class="text-[10px] text-muted-accessible leading-relaxed border-t border-surface-container-highest pt-3">
         Stories, illustrations and covers come from <a href="${STORYWEAVER_ORIGIN}" target="_blank" rel="noopener noreferrer" class="underline">StoryWeaver</a>,
         a Pratham Books platform, and are shared under the
         <a href="${STORYWEAVER_LICENSE.url}" target="_blank" rel="noopener noreferrer license" class="underline">Creative Commons Attribution 4.0 license</a>.
