@@ -3,6 +3,7 @@ import { Sound } from '../audio/sfx.js';
 import { processProfilePhoto } from '../utils/photoUploader.js';
 import { escapeHtml } from '../utils/escapeHtml.js';
 import { getBuildLabel } from '../components/TopHeader.js';
+import { setFridgeMode } from '../services/fridgeModeService.js';
 import { safeImageUrl } from '../utils/safeImageUrl.js';
 import {
   registerPasskey,
@@ -3569,7 +3570,23 @@ export function renderParentPortalView() {
             </ul>
           </details>
 
-          <!-- App build + clean reload: the header badge is hidden on phones, so it lives here too -->
+          <!-- Fridge Display mode (per-device kiosk board) -->
+          <div class="bg-surface-container rounded-3xl p-4 sm:p-5 border-2 border-surface-container-highest card-shadow flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div class="flex items-center gap-3 min-w-0">
+              <div class="w-10 h-10 rounded-2xl bg-surface-container-high text-cyan-300 flex items-center justify-center shrink-0">
+                <span class="material-symbols-outlined" style="font-variation-settings: 'FILL' 1;">kitchen</span>
+              </div>
+              <div class="min-w-0">
+                <h3 class="font-headline text-sm font-black text-inverse-surface">Fridge Display</h3>
+                <p class="text-[11px] text-on-surface-variant font-bold">Turn this device into the family Fridge Display board. Saved on this device only.</p>
+              </div>
+            </div>
+            <button id="parent-fridge-mode-btn" type="button" class="shrink-0 bg-cyan-500/20 hover:bg-cyan-500/30 text-cyan-300 border border-cyan-400/40 font-headline text-xs font-black px-4 py-2.5 rounded-2xl chunky-btn-sm flex items-center justify-center gap-1.5 active:scale-95">
+              <span class="material-symbols-outlined text-base" style="font-variation-settings: 'FILL' 1;">kitchen</span> Turn on Fridge Mode
+            </button>
+          </div>
+
+          <!-- App build + clean reload -->
           <div class="bg-surface-container rounded-3xl p-4 sm:p-5 border-2 border-surface-container-highest card-shadow flex items-center justify-between gap-3">
             <div class="flex items-center gap-3 min-w-0">
               <div class="w-10 h-10 rounded-2xl bg-surface-container-high text-primary flex items-center justify-center shrink-0">
@@ -4104,11 +4121,19 @@ export function renderParentPortalView() {
                     <span class="px-3 py-1 rounded-full text-[10px] font-black uppercase bg-secondary/15 text-secondary border border-secondary/35 shadow-xs">● Always on</span>
                   </div>
                   <p class="text-xs text-on-surface-variant">Require entering your secret 4–8 digit PIN code to unlock the Parent Portal.</p>
-
                   <div class="bg-surface-container rounded-xl border border-surface-container-highest p-3 flex items-start gap-2.5">
                     <span class="material-symbols-outlined text-secondary text-base shrink-0 mt-0.5">info</span>
                     <p class="text-[11px] text-on-surface-variant leading-relaxed">Your Parent PIN acts as the master fallback if biometric verification is unavailable on a device.</p>
                   </div>
+                  ${
+                    !isPasskeySupported()
+                      ? `<p id="pin-http-fallback-note" class="text-[10px] font-bold text-secondary bg-secondary/10 border border-secondary/30 rounded-xl px-2.5 py-1.5 leading-snug">${
+                          settings.pinLockEnabled === false
+                            ? 'Plain HTTP device detected: PIN fallback stays active on this device because Fingerprint passkeys require HTTPS.'
+                            : 'Plain HTTP device detected: this device uses PIN fallback when Fingerprint passkeys are unavailable.'
+                        }</p>`
+                      : ''
+                  }
                 </div>
 
                 <div class="flex flex-col gap-2 pt-3 border-t border-surface-container-highest/60">
@@ -4766,6 +4791,11 @@ function renderNewHouseholdModal() {
 }
 
 export function attachParentPortalListeners() {
+  document.getElementById('parent-fridge-mode-btn')?.addEventListener('click', () => {
+    Sound.click();
+    setFridgeMode(true);
+    store.navigate('fridge');
+  });
   document.getElementById('parent-reload-latest-btn')?.addEventListener('click', () => {
     Sound.click();
     if (typeof window.forceAppHardRefresh === 'function') window.forceAppHardRefresh();
@@ -7970,9 +8000,11 @@ export function attachParentPortalListeners() {
       // Only the companion rules go to the Cloud Function (never the PIN),
       // saved under each kid's id so the chatWithPet fallback finds them.
       const rules = store.getCompanionRules();
-      const heroes = (store.getState().heroes || []).filter((h) => h && h.id);
+      const state = store.getState();
+      const householdCode = state.household?.syncCode || '';
+      const heroes = (state.heroes || []).filter((h) => h && h.id);
       const results = await Promise.all(heroes.map((h) =>
-        cloudFunctionsService.updateCompanionSettings({ heroId: h.id, settings: rules }).catch(() => null)
+        cloudFunctionsService.updateCompanionSettings({ householdCode, heroId: h.id, settings: rules }).catch(() => null)
       ));
       const anyCloud = results.some((r) => r && r.status === 'success');
       flashFeedback('companion-rules-feedback', anyCloud ? '✓ Rules saved' : `✓ Rules ${savedLabel()}`);
