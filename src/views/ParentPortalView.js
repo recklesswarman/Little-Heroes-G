@@ -4638,7 +4638,7 @@ function renderEditKidModal() {
             id: 'edit-kid-role',
             label: 'Adventurer Title / Role',
             labelClass: 'block text-xs font-black text-on-surface-variant uppercase mb-1',
-            controlHtml: `<input type="text" id="edit-kid-role" value="${editingKid.role}" class="w-full bg-surface-container-high border-2 border-surface-container-highest rounded-xl px-4 py-3 text-sm font-bold text-inverse-surface focus:border-secondary focus:outline-hidden" />`
+            controlHtml: `<input type="text" id="edit-kid-role" value="${escapeHtml(editingKid.role)}" class="w-full bg-surface-container-high border-2 border-surface-container-highest rounded-xl px-4 py-3 text-sm font-bold text-inverse-surface focus:border-secondary focus:outline-hidden" />`
           })}
 
           <!-- Photo Upload Option -->

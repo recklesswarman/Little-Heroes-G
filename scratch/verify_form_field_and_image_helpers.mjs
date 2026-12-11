@@ -206,4 +206,10 @@ assert.equal(
   `Found unlabeled form controls:\n${controlViolations.join('\n')}`
 );
 
+// Kid profile fields are cloud-synced household data: every value attribute must be escaped.
+const portalSrc = fs.readFileSync(path.join(process.cwd(), 'src/views/ParentPortalView.js'), 'utf8');
+for (const id of ['edit-kid-name', 'edit-kid-role']) {
+  assert.match(portalSrc, new RegExp(`id="${id}" value="\\$\\{escapeHtml\\(`), `${id} value must go through escapeHtml`);
+}
+
 console.log(`✅ Static accessibility scan passed across ${files.length} files (0 missing-alt imgs, 0 unlabeled controls).`);

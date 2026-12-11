@@ -23,6 +23,7 @@ import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
+import { pathToFileURL } from 'node:url';
 import { walletService } from '../src/services/walletService.js';
 import { ledgerClient } from '../src/services/ledgerClient.js';
 import { firestoreSync } from '../src/services/firestoreSyncService.js';
@@ -98,6 +99,11 @@ await test('index.html omits meta cache tags and includes preconnect hints for F
 });
 
 // 2 & 3. Cold Node startup without @google/genai or ws + live HTTP 304 revalidation
+await test('server.js lazy module loader retries after a failed import instead of caching the failure', () => {
+  const src = fs.readFileSync('server.js', 'utf8');
+  assert.match(src, /import\(modulePath\)\.catch\(\(err\) => \{ promise = null; throw err; \}\)/, 'a rejected import must clear the cached promise');
+});
+
 await test('server.js cold startup reaches /healthz without loading @google/genai or ws, and serves 304 revalidation + uncached sw.js', async () => {
   const distExists = fs.existsSync('dist/index.html') && fs.existsSync('dist/manifest.json') && fs.existsSync('dist/sw.js');
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'lh-perf-verify-'));
@@ -119,7 +125,7 @@ registerHooks({
   );
 
   const port = await getFreePort();
-  const child = spawn(process.execPath, ['--import', hookFile, 'server.js'], {
+  const child = spawn(process.execPath, ['--import', pathToFileURL(hookFile).href, 'server.js'], {
     env: { ...process.env, PORT: String(port), LH_MODULE_TRACE_FILE: traceFile },
     stdio: ['ignore', 'pipe', 'pipe']
   });
@@ -143,9 +149,7 @@ registerHooks({
       // GET /
       const rootRes = await httpGet(port, '/');
       assert.equal(rootRes.status, 200, 'GET / should return 200');
-      assert.equal(rootRes.headers['cache-control'], 'public, max-age=0, must-revalidate');
-      assert.equal(rootRes.headers['pragma'], undefined, 'GET / must not send Pragma header');
-      assert.equal(rootRes.headers['expires'], undefined, 'GET / must not send Expires header');
+      assert.equal(rootRes.headers['cache-control'], 'no-cache, no-store, must-revalidate');
       const rootEtag = rootRes.headers['etag'];
       assert.ok(rootEtag, 'GET / must include an ETag');
       const root304 = await httpGet(port, '/', { 'If-None-Match': rootEtag });
@@ -154,9 +158,7 @@ registerHooks({
       // GET /manifest.json
       const manifestRes = await httpGet(port, '/manifest.json');
       assert.equal(manifestRes.status, 200, 'GET /manifest.json should return 200');
-      assert.equal(manifestRes.headers['cache-control'], 'public, max-age=0, must-revalidate');
-      assert.equal(manifestRes.headers['pragma'], undefined, 'GET /manifest.json must not send Pragma header');
-      assert.equal(manifestRes.headers['expires'], undefined, 'GET /manifest.json must not send Expires header');
+      assert.equal(manifestRes.headers['cache-control'], 'no-cache, no-store, must-revalidate');
       const manifestEtag = manifestRes.headers['etag'];
       assert.ok(manifestEtag, 'GET /manifest.json must include an ETag');
       const manifest304 = await httpGet(port, '/manifest.json', { 'If-None-Match': manifestEtag });
@@ -170,8 +172,7 @@ registerHooks({
       // SPA fallback route
       const spaRes = await httpGet(port, '/deep/spa/route');
       assert.equal(spaRes.status, 200, 'SPA fallback should return 200');
-      assert.equal(spaRes.headers['cache-control'], 'public, max-age=0, must-revalidate');
-      assert.equal(spaRes.headers['pragma'], undefined, 'SPA fallback must not send Pragma header');
+      assert.equal(spaRes.headers['cache-control'], 'no-cache, no-store, must-revalidate');
     } else {
       console.log('     (dist/ not built yet; skipping live static asset assertions)');
     }

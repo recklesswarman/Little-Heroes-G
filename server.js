@@ -20,7 +20,8 @@ import { handleVoiceSttRequest, handleVoiceTtsRequest, handleVoiceStatusRequest,
 const lazyModule = (modulePath) => {
   let promise = null;
   return () => {
-    if (!promise) promise = import(modulePath);
+    // A failed import must not stay cached, or one transient error breaks the route until restart.
+    if (!promise) promise = import(modulePath).catch((err) => { promise = null; throw err; });
     return promise;
   };
 };
@@ -293,7 +294,10 @@ app.use(express.static(distPath, {
       res.setHeader('Pragma', 'no-cache');
       res.setHeader('Expires', '0');
     } else if (filePath.endsWith('.html') || filePath.endsWith('.json')) {
-      res.setHeader('Cache-Control', 'public, max-age=0, must-revalidate');
+      // HTML and JSON are never cached (CLAUDE.md): a stale index.html would point at removed hashed assets.
+      res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+      res.setHeader('Pragma', 'no-cache');
+      res.setHeader('Expires', '0');
     }
   }
 }));
@@ -304,7 +308,9 @@ app.use(['/assets', '/images', '/icons', '/audio', '/hazards', '/bosses', '/pets
 });
 
 app.use((req, res) => {
-  res.setHeader('Cache-Control', 'public, max-age=0, must-revalidate');
+  res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+  res.setHeader('Pragma', 'no-cache');
+  res.setHeader('Expires', '0');
   res.sendFile(path.join(distPath, 'index.html'));
 });
 
