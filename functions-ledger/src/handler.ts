@@ -4,7 +4,7 @@ import {
   AuthContext,
   normalizeCode,
   householdRef,
-  requireMember,
+  requireLedgerAccess,
   requireParentSession,
   handleJoinHousehold,
   handleCreateInviteToken,
@@ -73,14 +73,12 @@ async function applyExtraWrites(
   }
 }
 
-async function readCurves(tx: Transaction, hRef: FirebaseFirestore.DocumentReference): Promise<number[]> {
-  const snap = await tx.get(hRef.collection("ledger_config").doc("curves"));
+function parseCurvesSnapshot(snap: FirebaseFirestore.DocumentSnapshot): number[] {
   const arr = snap.data()?.heroCumXp;
   return Array.isArray(arr) && arr.length >= 2 ? arr : curvesMod.DEFAULT_HERO_CUM_XP_TABLE;
 }
 
-async function readTimeZone(tx: Transaction, hRef: FirebaseFirestore.DocumentReference): Promise<string> {
-  const snap = await tx.get(hRef.collection("ledger_config").doc("household"));
+function parseTimeZoneSnapshot(snap: FirebaseFirestore.DocumentSnapshot): string {
   // Same default as the app (src/services/ledgerStoreBridge.js _tz) and the plan.
   return String(snap.data()?.timeZone || "America/New_York");
 }
@@ -232,6 +230,11 @@ const LEDGER_MONEY_ACTIONS = new Set([
   "approveReward", "rejectReward", "purchase", "grantItem", "revokeItem", "consume", "spend", "adjust"
 ]);
 
+const LEDGER_PARENT_MONEY_ACTIONS = new Set([
+  "openWallet", "closeWallet", "approveTaskPoints", "rejectTask",
+  "approveReward", "rejectReward", "revokeItem", "adjust"
+]);
+
 export async function dispatchLedgerAction(
   db: Firestore,
   auth: AuthContext | null,
@@ -354,13 +357,9 @@ export async function dispatchLedgerAction(
   // ("migrating") or after a rollback ("legacy") the household doc is the source
   // of truth, so a call here would be lost or paid twice.
   if (LEDGER_MONEY_ACTIONS.has(action)) {
-    const mode = String((await hRef.get()).data()?.ledgerMode || "legacy");
-    if (mode !== "authoritative") {
-      throw new HttpsError(
-        "failed-precondition",
-        mode === "migrating" ? "The family ledger is updating. Try again in a few minutes." : "This household is not using the ledger."
-      );
-    }
+    const needsParentSession = LEDGER_PARENT_MONEY_ACTIONS.has(action) ||
+      (action === "grantItem" && currenciesMod.PARENT_GRANT_REASONS.has(String(args.reason || "").trim()));
+    await requireLedgerAccess(db, code, auth, { requireParent: needsParentSession, nowMs });
   }
 
   // --- Parent-only catalog & reward_rules upserts ---
@@ -421,20 +420,19 @@ export async function dispatchLedgerAction(
 
   // --- Wallet lifecycle (parent session required) ---
   if (action === "openWallet") {
-    await requireParentSession(db, code, auth, nowMs);
     const heroId = String(args.heroId || "").trim();
     if (!heroId) throw new HttpsError("invalid-argument", "heroId is required");
     const txnId = ids.openWalletTxnId(heroId);
     const txnRef = hRef.collection("ledger_transactions").doc(txnId);
     const walletRef = hRef.collection("wallets").doc(heroId);
+    const curvesRef = hRef.collection("ledger_config").doc("curves");
 
     return db.runTransaction(async (tx) => {
-      const existing = await tx.get(txnRef);
+      const [existing, wSnap, curvesSnap] = await tx.getAll(txnRef, walletRef, curvesRef);
       if (existing.exists) {
-        const wSnap = await tx.get(walletRef);
         return { alreadyDone: true, wallet: wSnap.data() };
       }
-      const curves = await readCurves(tx, hRef);
+      const curves = parseCurvesSnapshot(curvesSnap);
       const res = core.plan("openWallet", {
         heroId,
         starting: (args.starting as Record<string, unknown>) || {},
@@ -460,7 +458,6 @@ export async function dispatchLedgerAction(
   }
 
   if (action === "closeWallet") {
-    await requireParentSession(db, code, auth, nowMs);
     const heroId = String(args.heroId || "").trim();
     const clientUuid = String(args.clientUuid || "close");
     if (!heroId) throw new HttpsError("invalid-argument", "heroId is required");
@@ -469,12 +466,10 @@ export async function dispatchLedgerAction(
     const walletRef = hRef.collection("wallets").doc(heroId);
 
     return db.runTransaction(async (tx) => {
-      const existing = await tx.get(txnRef);
+      const [existing, wSnap] = await tx.getAll(txnRef, walletRef);
       if (existing.exists) {
-        const wSnap = await tx.get(walletRef);
         return { alreadyDone: true, wallet: wSnap.data() };
       }
-      const wSnap = await tx.get(walletRef);
       if (!wSnap.exists) throw new HttpsError("not-found", "Wallet not found");
       const res = core.plan("closeWallet", {
         wallet: wSnap.data(),
@@ -492,7 +487,6 @@ export async function dispatchLedgerAction(
 
   // --- Member earn/spend/hold/grant/consume actions ---
   if (action === "recordActivity") {
-    await requireMember(db, code, auth);
     const heroId = String(args.heroId || "").trim();
     const activityType = String(args.activityType || "").trim();
     const isHabitOrTask = activityType === "habit" || activityType === "task";
@@ -506,6 +500,8 @@ export async function dispatchLedgerAction(
     }
 
     const walletRef = hRef.collection("wallets").doc(heroId);
+    const householdConfigRef = hRef.collection("ledger_config").doc("household");
+    const curvesRef = hRef.collection("ledger_config").doc("curves");
     // A toothbrush battle is the kid's morning or bedtime brush: it shares that
     // chore's once-a-day claim and its parent approval, and pays the boss's amounts.
     const isBrushBattle = activityType === "toothbrush_battle";
@@ -524,42 +520,112 @@ export async function dispatchLedgerAction(
     const specificRuleRef = specificRuleId ? hRef.collection("reward_rules").doc(specificRuleId) : null;
 
     return db.runTransaction(async (tx) => {
-      const wSnap = await tx.get(walletRef);
-      const timeZone = await readTimeZone(tx, hRef);
-      const day = formatDayInTimeZone(nowMs, timeZone);
-
-      const specificSnap = specificRuleRef ? await tx.get(specificRuleRef) : null;
-      const specificRule = specificSnap?.exists ? specificSnap.data() : null;
-
-      // Habits and brushing are once per household day per kid. Any other chore that
-      // goes to a parent can be done again once the parent has approved or rejected
-      // the last one: the app sends each completion's own id, and the activity lock
-      // allows one waiting at a time. A client that sends just the day keeps the
-      // once-a-day rule.
-      const repeatSubmission = activityType === "task" &&
-        !ids.ONCE_A_DAY_CHORE_KEYS.has(lockKey) &&
-        Boolean(specificRule?.approvalGated || (Number(specificRule?.points) || 0) > 0) &&
-        clientCycleId !== "" && clientCycleId !== day;
-
-      // Once per household day per kid for habits and chores. The server picks
-      // the cycle (the day, or the day plus the Needs Redo request after a
-      // parent rejects), so retries and repeat taps resolve to the same txn.
-      let cycleId = clientCycleId;
+      let wSnap: FirebaseFirestore.DocumentSnapshot;
+      let householdConfigSnap: FirebaseFirestore.DocumentSnapshot;
+      let curvesSnap: FirebaseFirestore.DocumentSnapshot;
+      let lockSnap: FirebaseFirestore.DocumentSnapshot;
+      let specificSnap: FirebaseFirestore.DocumentSnapshot | null = null;
+      let genericSnap: FirebaseFirestore.DocumentSnapshot | null = null;
+      let existing: FirebaseFirestore.DocumentSnapshot;
       let claimRef: FirebaseFirestore.DocumentReference | null = null;
       let claimSnap: FirebaseFirestore.DocumentSnapshot | null = null;
-      if (repeatSubmission) {
-        cycleId = `${day}_${ids.sanitizeIdSegment(clientCycleId, "cycleId").slice(0, 60)}`;
-      } else if (isHabitOrTask || isBrushBattle) {
-        const redo = (wSnap.data()?.needsRedo || {})[lockKey];
-        cycleId = redo?.requestId ? `${day}_redo_${ids.sanitizeIdSegment(String(redo.requestId), "requestId")}` : day;
-        if (brushSlot) cycleId = `${cycleId}_${brushSlot}`;
-        claimRef = hRef.collection("daily_claims").doc(ids.activityLockDocId(heroId, `${lockKey}__${day}`));
-        claimSnap = await tx.get(claimRef);
+      let day: string;
+      let cycleId: string;
+      let txnId: string;
+      let txnRef: FirebaseFirestore.DocumentReference;
+
+      const includeSpecific = Boolean(specificRuleRef && specificRuleRef.path !== genericRuleRef.path);
+      if (!isHabitOrTask && !isBrushBattle) {
+        // Non-habit/non-task/non-brush-battle activities know their cycleId and txnId upfront,
+        // so all required documents are fetched in 1 batched transaction wave.
+        cycleId = clientCycleId;
+        txnId = ids.activityTxnId(heroId, activityType, activityId, cycleId);
+        txnRef = hRef.collection("ledger_transactions").doc(txnId);
+        const wave1Refs: FirebaseFirestore.DocumentReference[] = [
+          walletRef,
+          householdConfigRef,
+          curvesRef,
+          lockRef,
+          txnRef,
+          genericRuleRef
+        ];
+        if (includeSpecific && specificRuleRef) {
+          wave1Refs.push(specificRuleRef);
+        }
+        const wave1Snaps = await tx.getAll(...wave1Refs);
+        wSnap = wave1Snaps[0];
+        householdConfigSnap = wave1Snaps[1];
+        curvesSnap = wave1Snaps[2];
+        lockSnap = wave1Snaps[3];
+        existing = wave1Snaps[4];
+        genericSnap = wave1Snaps[5];
+        specificSnap = includeSpecific ? wave1Snaps[6] : null;
+        day = formatDayInTimeZone(nowMs, parseTimeZoneSnapshot(householdConfigSnap));
+      } else {
+        // Wave 1: fetch all upfront documents in a single batch.
+        const wave1Refs: FirebaseFirestore.DocumentReference[] = [
+          walletRef,
+          householdConfigRef,
+          curvesRef,
+          lockRef
+        ];
+        if (isHabitOrTask) {
+          wave1Refs.push(specificRuleRef!);
+        } else {
+          wave1Refs.push(genericRuleRef);
+          if (includeSpecific && specificRuleRef) {
+            wave1Refs.push(specificRuleRef);
+          }
+        }
+        const wave1Snaps = await tx.getAll(...wave1Refs);
+        wSnap = wave1Snaps[0];
+        householdConfigSnap = wave1Snaps[1];
+        curvesSnap = wave1Snaps[2];
+        lockSnap = wave1Snaps[3];
+        if (isHabitOrTask) {
+          specificSnap = wave1Snaps[4];
+        } else {
+          genericSnap = wave1Snaps[4];
+          specificSnap = includeSpecific ? wave1Snaps[5] : null;
+        }
+
+        const timeZone = parseTimeZoneSnapshot(householdConfigSnap);
+        day = formatDayInTimeZone(nowMs, timeZone);
+        const specificRule = specificSnap?.exists ? specificSnap.data() : null;
+
+        // Habits and brushing are once per household day per kid. Any other chore that
+        // goes to a parent can be done again once the parent has approved or rejected
+        // the last one: the app sends each completion's own id, and the activity lock
+        // allows one waiting at a time. A client that sends just the day keeps the
+        // once-a-day rule.
+        const repeatSubmission = activityType === "task" &&
+          !ids.ONCE_A_DAY_CHORE_KEYS.has(lockKey) &&
+          Boolean(specificRule?.approvalGated || (Number(specificRule?.points) || 0) > 0) &&
+          clientCycleId !== "" && clientCycleId !== day;
+
+        // Once per household day per kid for habits, chores, and toothbrush battles.
+        // The server picks the cycle (the day, or the day plus the Needs Redo request
+        // after a parent rejects), so retries and repeat taps resolve to the same txn.
+        if (repeatSubmission) {
+          cycleId = `${day}_${ids.sanitizeIdSegment(clientCycleId, "cycleId").slice(0, 60)}`;
+        } else {
+          const redo = (wSnap.data()?.needsRedo || {})[lockKey];
+          cycleId = redo?.requestId ? `${day}_redo_${ids.sanitizeIdSegment(String(redo.requestId), "requestId")}` : day;
+          if (brushSlot) cycleId = `${cycleId}_${brushSlot}`;
+          claimRef = hRef.collection("daily_claims").doc(ids.activityLockDocId(heroId, `${lockKey}__${day}`));
+        }
+
+        txnId = ids.activityTxnId(heroId, activityType, activityId, cycleId);
+        txnRef = hRef.collection("ledger_transactions").doc(txnId);
+
+        // Wave 2: fetch dependent txnRef and optional daily claim doc together.
+        if (claimRef) {
+          [existing, claimSnap] = await tx.getAll(txnRef, claimRef);
+        } else {
+          existing = await tx.get(txnRef);
+        }
       }
 
-      const txnId = ids.activityTxnId(heroId, activityType, activityId, cycleId);
-      const txnRef = hRef.collection("ledger_transactions").doc(txnId);
-      const existing = await tx.get(txnRef);
       if (existing.exists) {
         return { alreadyDone: true, wallet: wSnap.data(), txnId };
       }
@@ -573,17 +639,16 @@ export async function dispatchLedgerAction(
       }
 
       if (!wSnap.exists) throw new HttpsError("not-found", "Wallet not found");
-      const curves = await readCurves(tx, hRef);
-      const lockSnap = await tx.get(lockRef);
+      const curves = parseCurvesSnapshot(curvesSnap);
 
       let ruleSnap = specificSnap;
       if (!ruleSnap || !ruleSnap.exists) {
         if (isHabitOrTask) {
           throw new HttpsError("failed-precondition", `Missing reward rule for ${specificRuleId}`);
         }
-        ruleSnap = await tx.get(genericRuleRef);
+        ruleSnap = genericSnap;
       }
-      if (!ruleSnap.exists || ruleSnap.data()?.active === false) {
+      if (!ruleSnap || !ruleSnap.exists || ruleSnap.data()?.active === false) {
         throw new HttpsError("failed-precondition", `Missing or inactive reward rule for ${activityType}`);
       }
 
@@ -631,17 +696,21 @@ export async function dispatchLedgerAction(
   }
 
   if (action === "approveTaskPoints" || action === "rejectTask") {
-    await requireParentSession(db, code, auth, nowMs);
     const requestId = String(args.requestId || "").trim();
     if (!requestId) throw new HttpsError("invalid-argument", "requestId is required");
 
     const txnId = action === "approveTaskPoints" ? ids.approveTxnId(requestId) : ids.rejectTxnId(requestId);
     const txnRef = hRef.collection("ledger_transactions").doc(txnId);
     const reqRef = hRef.collection("approval_requests").doc(requestId);
+    const curvesRef = hRef.collection("ledger_config").doc("curves");
 
     return db.runTransaction(async (tx) => {
-      const existing = await tx.get(txnRef);
-      const reqSnap = await tx.get(reqRef);
+      // Wave 1: fetch txn, approval request, and (for rejectTask) curves upfront.
+      const wave1Refs: FirebaseFirestore.DocumentReference[] = action === "rejectTask"
+        ? [txnRef, reqRef, curvesRef]
+        : [txnRef, reqRef];
+      const [existing, reqSnap, curvesSnap] = await tx.getAll(...wave1Refs);
+
       if (existing.exists) {
         const heroId = String(reqSnap.data()?.heroId || existing.data()?.heroId || "");
         const wSnap = heroId ? await tx.get(hRef.collection("wallets").doc(heroId)) : null;
@@ -651,18 +720,23 @@ export async function dispatchLedgerAction(
       const reqData = reqSnap.data() || {};
       const heroId = String(reqData.heroId || "");
       const walletRef = hRef.collection("wallets").doc(heroId);
-      const wSnap = await tx.get(walletRef);
+
+      // Wave 2: fetch wallet and (for rejectTask) original earnTxn together.
+      let wSnap: FirebaseFirestore.DocumentSnapshot;
+      let earnTxn = null;
+      if (action === "rejectTask" && reqData.earnTxnId) {
+        const earnRef = hRef.collection("ledger_transactions").doc(String(reqData.earnTxnId));
+        const [fetchedWallet, earnSnap] = await tx.getAll(walletRef, earnRef);
+        wSnap = fetchedWallet;
+        earnTxn = earnSnap.exists ? earnSnap.data() : null;
+      } else {
+        wSnap = await tx.get(walletRef);
+      }
       if (!wSnap.exists) throw new HttpsError("not-found", "Wallet not found");
 
-      let earnTxn = null;
-      let curves = curvesMod.DEFAULT_HERO_CUM_XP_TABLE;
-      if (action === "rejectTask") {
-        curves = await readCurves(tx, hRef);
-        if (reqData.earnTxnId) {
-          const earnSnap = await tx.get(hRef.collection("ledger_transactions").doc(String(reqData.earnTxnId)));
-          earnTxn = earnSnap.exists ? earnSnap.data() : null;
-        }
-      }
+      const curves = action === "rejectTask"
+        ? parseCurvesSnapshot(curvesSnap)
+        : curvesMod.DEFAULT_HERO_CUM_XP_TABLE;
 
       const res = core.plan(action, {
         wallet: wSnap.data(),
@@ -683,7 +757,6 @@ export async function dispatchLedgerAction(
   }
 
   if (action === "requestReward") {
-    await requireMember(db, code, auth);
     const heroId = String(args.heroId || "").trim();
     const rewardId = String(args.rewardId || "").trim();
     const requestId = String(args.requestId || "").trim();
@@ -697,13 +770,10 @@ export async function dispatchLedgerAction(
     const catRef = hRef.collection("catalog").doc(ids.catalogDocId("reward", rewardId));
 
     return db.runTransaction(async (tx) => {
-      const existing = await tx.get(txnRef);
+      const [existing, wSnap, catSnap] = await tx.getAll(txnRef, walletRef, catRef);
       if (existing.exists) {
-        const wSnap = await tx.get(walletRef);
         return { alreadyDone: true, wallet: wSnap.data(), txnId };
       }
-      const wSnap = await tx.get(walletRef);
-      const catSnap = await tx.get(catRef);
       if (!wSnap.exists) throw new HttpsError("not-found", "Wallet not found");
       if (!catSnap.exists) throw new HttpsError("not-found", "Reward not found in catalog");
 
@@ -725,7 +795,6 @@ export async function dispatchLedgerAction(
   }
 
   if (action === "approveReward" || action === "rejectReward") {
-    await requireParentSession(db, code, auth, nowMs);
     const requestId = String(args.requestId || "").trim();
     if (!requestId) throw new HttpsError("invalid-argument", "requestId is required");
 
@@ -735,19 +804,19 @@ export async function dispatchLedgerAction(
     const reqRef = hRef.collection("approval_requests").doc(requestId);
 
     return db.runTransaction(async (tx) => {
-      const existing = await tx.get(txnRef);
-      const holdSnap = await tx.get(holdRef);
+      // Wave 1: fetch txn, hold, and approval request together.
+      const [existing, holdSnap, reqSnap] = await tx.getAll(txnRef, holdRef, reqRef);
       if (existing.exists) {
         const heroId = String(holdSnap.data()?.heroId || existing.data()?.heroId || "");
         const wSnap = heroId ? await tx.get(hRef.collection("wallets").doc(heroId)) : null;
         return { alreadyDone: true, wallet: wSnap?.data(), txnId };
       }
-      const reqSnap = await tx.get(reqRef);
       if (!holdSnap.exists || !reqSnap.exists) {
         throw new HttpsError("not-found", "Reward hold or request not found");
       }
       const heroId = String(holdSnap.data()?.heroId || "");
       const walletRef = hRef.collection("wallets").doc(heroId);
+      // Wave 2: fetch wallet using heroId from the hold document.
       const wSnap = await tx.get(walletRef);
       if (!wSnap.exists) throw new HttpsError("not-found", "Wallet not found");
 
@@ -769,7 +838,6 @@ export async function dispatchLedgerAction(
   }
 
   if (action === "purchase") {
-    await requireMember(db, code, auth);
     const heroId = String(args.heroId || "").trim();
     const kind = String(args.kind || "").trim();
     const itemId = String(args.itemId || "").trim();
@@ -785,21 +853,22 @@ export async function dispatchLedgerAction(
     const invRef = hRef.collection("inventory").doc(ids.inventoryDocId(heroId, itemId));
 
     return db.runTransaction(async (tx) => {
-      const existing = await tx.get(txnRef);
+      const docRefs: FirebaseFirestore.DocumentReference[] = kind === "fee"
+        ? [txnRef, walletRef, catRef]
+        : [txnRef, walletRef, catRef, invRef];
+      const [docSnaps, petSlotInfo] = await Promise.all([
+        tx.getAll(...docRefs),
+        kind === "pet"
+          ? countOwnedPetsAndSlots(tx, hRef, heroId)
+          : Promise.resolve({ ownedPetCount: 0, extraHabitatSlots: 0 })
+      ]);
+      const [existing, wSnap, catSnap, invSnap] = docSnaps;
+
       if (existing.exists) {
-        const wSnap = await tx.get(walletRef);
         return { alreadyDone: true, wallet: wSnap.data(), txnId };
       }
-      const wSnap = await tx.get(walletRef);
-      const catSnap = await tx.get(catRef);
-      const invSnap = kind === "fee" ? null : await tx.get(invRef);
       if (!wSnap.exists) throw new HttpsError("not-found", "Wallet not found");
       if (!catSnap.exists) throw new HttpsError("not-found", "Catalog item not found");
-
-      let petSlotInfo = { ownedPetCount: 0, extraHabitatSlots: 0 };
-      if (kind === "pet") {
-        petSlotInfo = await countOwnedPetsAndSlots(tx, hRef, heroId);
-      }
 
       const res = core.plan("purchase", {
         wallet: wSnap.data(),
@@ -824,11 +893,6 @@ export async function dispatchLedgerAction(
   if (action === "grantItem") {
     const reason = String(args.reason || "").trim();
     const isParentReason = currenciesMod.PARENT_GRANT_REASONS.has(reason);
-    if (isParentReason) {
-      await requireParentSession(db, code, auth, nowMs);
-    } else {
-      await requireMember(db, code, auth);
-    }
 
     const heroId = String(args.heroId || "").trim();
     const itemId = String(args.itemId || "").trim();
@@ -849,26 +913,29 @@ export async function dispatchLedgerAction(
       : null;
 
     return db.runTransaction(async (tx) => {
-      const existing = await tx.get(txnRef);
+      const sameEggAsInv = Boolean(eggRef && eggRef.path === invRef.path);
+      const docRefs: FirebaseFirestore.DocumentReference[] = eggRef && !sameEggAsInv
+        ? [txnRef, walletRef, invRef, catRef, eggRef]
+        : [txnRef, walletRef, invRef, catRef];
+
+      // Look the item up under every kind, so a device can't dodge the price by
+      // claiming a different kind for a paid itemId. Run queries in parallel with tx.getAll.
+      const [docSnaps, sameItemSnap, petSlotInfo] = await Promise.all([
+        tx.getAll(...docRefs),
+        isParentReason
+          ? Promise.resolve(null)
+          : tx.get(hRef.collection("catalog").where("itemId", "==", itemId)),
+        kind === "pet" || reason === "starter_pet"
+          ? countOwnedPetsAndSlots(tx, hRef, heroId)
+          : Promise.resolve({ ownedPetCount: 0, extraHabitatSlots: 0 })
+      ]);
+      const [existing, wSnap, invSnap, catSnap, fetchedEggSnap] = docSnaps;
+      const eggSnap = sameEggAsInv ? invSnap : (fetchedEggSnap ?? null);
+
       if (existing.exists) {
-        const wSnap = await tx.get(walletRef);
         return { alreadyDone: true, wallet: wSnap.data(), txnId };
       }
-      const wSnap = await tx.get(walletRef);
       if (!wSnap.exists) throw new HttpsError("not-found", "Wallet not found");
-      const invSnap = await tx.get(invRef);
-      const catSnap = await tx.get(catRef);
-      // Look the item up under every kind, so a device can't dodge the price by
-      // claiming a different kind for a paid itemId.
-      const sameItemSnap = isParentReason
-        ? null
-        : await tx.get(hRef.collection("catalog").where("itemId", "==", itemId));
-      const eggSnap = eggRef ? await tx.get(eggRef) : null;
-
-      let petSlotInfo = { ownedPetCount: 0, extraHabitatSlots: 0 };
-      if (kind === "pet" || reason === "starter_pet") {
-        petSlotInfo = await countOwnedPetsAndSlots(tx, hRef, heroId);
-      }
 
       const res = core.plan("grantItem", {
         wallet: wSnap.data(),
@@ -896,7 +963,6 @@ export async function dispatchLedgerAction(
   }
 
   if (action === "revokeItem") {
-    await requireParentSession(db, code, auth, nowMs);
     const heroId = String(args.heroId || "").trim();
     const itemId = String(args.itemId || "").trim();
     const clientUuid = String(args.clientUuid || "revoke");
@@ -908,13 +974,10 @@ export async function dispatchLedgerAction(
     const invRef = hRef.collection("inventory").doc(ids.inventoryDocId(heroId, itemId));
 
     return db.runTransaction(async (tx) => {
-      const existing = await tx.get(txnRef);
+      const [existing, wSnap, invSnap] = await tx.getAll(txnRef, walletRef, invRef);
       if (existing.exists) {
-        const wSnap = await tx.get(walletRef);
         return { alreadyDone: true, wallet: wSnap.data(), txnId };
       }
-      const wSnap = await tx.get(walletRef);
-      const invSnap = await tx.get(invRef);
       if (!wSnap.exists) throw new HttpsError("not-found", "Wallet not found");
       if (!invSnap.exists) throw new HttpsError("not-found", "Inventory item not found");
 
@@ -937,7 +1000,6 @@ export async function dispatchLedgerAction(
   }
 
   if (action === "consume") {
-    await requireMember(db, code, auth);
     const heroId = String(args.heroId || "").trim();
     const itemId = String(args.itemId || "").trim();
     const clientUuid = String(args.clientUuid || "").trim();
@@ -951,13 +1013,10 @@ export async function dispatchLedgerAction(
     const invRef = hRef.collection("inventory").doc(ids.inventoryDocId(heroId, itemId));
 
     return db.runTransaction(async (tx) => {
-      const existing = await tx.get(txnRef);
+      const [existing, wSnap, invSnap] = await tx.getAll(txnRef, walletRef, invRef);
       if (existing.exists) {
-        const wSnap = await tx.get(walletRef);
         return { alreadyDone: true, wallet: wSnap.data(), txnId };
       }
-      const wSnap = await tx.get(walletRef);
-      const invSnap = await tx.get(invRef);
       if (!wSnap.exists) throw new HttpsError("not-found", "Wallet not found");
       if (!invSnap.exists) throw new HttpsError("not-found", "Consumable not found");
 
@@ -979,7 +1038,6 @@ export async function dispatchLedgerAction(
   }
 
   if (action === "spend") {
-    await requireMember(db, code, auth);
     const heroId = String(args.heroId || "").trim();
     const reason = String(args.reason || "").trim();
     const clientUuid = String(args.clientUuid || "").trim();
@@ -992,12 +1050,10 @@ export async function dispatchLedgerAction(
     const walletRef = hRef.collection("wallets").doc(heroId);
 
     return db.runTransaction(async (tx) => {
-      const existing = await tx.get(txnRef);
+      const [existing, wSnap] = await tx.getAll(txnRef, walletRef);
       if (existing.exists) {
-        const wSnap = await tx.get(walletRef);
         return { alreadyDone: true, wallet: wSnap.data(), txnId };
       }
-      const wSnap = await tx.get(walletRef);
       if (!wSnap.exists) throw new HttpsError("not-found", "Wallet not found");
 
       const res = core.plan("spend", {
@@ -1020,7 +1076,6 @@ export async function dispatchLedgerAction(
   }
 
   if (action === "adjust") {
-    await requireParentSession(db, code, auth, nowMs);
     const heroId = String(args.heroId || "").trim();
     const clientUuid = String(args.clientUuid || "").trim();
     if (!heroId || !clientUuid) throw new HttpsError("invalid-argument", "heroId and clientUuid required");
@@ -1028,16 +1083,15 @@ export async function dispatchLedgerAction(
     const txnId = ids.adjustTxnId(heroId, clientUuid);
     const txnRef = hRef.collection("ledger_transactions").doc(txnId);
     const walletRef = hRef.collection("wallets").doc(heroId);
+    const curvesRef = hRef.collection("ledger_config").doc("curves");
 
     return db.runTransaction(async (tx) => {
-      const existing = await tx.get(txnRef);
+      const [existing, wSnap, curvesSnap] = await tx.getAll(txnRef, walletRef, curvesRef);
       if (existing.exists) {
-        const wSnap = await tx.get(walletRef);
         return { alreadyDone: true, wallet: wSnap.data(), txnId };
       }
-      const wSnap = await tx.get(walletRef);
       if (!wSnap.exists) throw new HttpsError("not-found", "Wallet not found");
-      const curves = await readCurves(tx, hRef);
+      const curves = parseCurvesSnapshot(curvesSnap);
 
       const res = core.plan("adjust", {
         wallet: wSnap.data(),

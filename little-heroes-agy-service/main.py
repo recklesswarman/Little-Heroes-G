@@ -14,14 +14,20 @@ Endpoints:
 """
 from __future__ import annotations
 
+import contextvars
 import json
 import os
+import re
+import secrets
+import sys
+import time
 import traceback
+import uuid
 from typing import Any, Optional
 
 import uvicorn
 from dotenv import load_dotenv
-from fastapi import FastAPI, HTTPException, UploadFile, File, Form
+from fastapi import FastAPI, HTTPException, Request, UploadFile, File, Form
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 
@@ -48,6 +54,127 @@ app = FastAPI(
     version="2.0.0",
 )
 
+# ── Trace Context & Structured JSON Logging ──────────────────────────────────
+
+_TRACE_CTX: contextvars.ContextVar[dict[str, str]] = contextvars.ContextVar("trace_ctx", default={})
+_W3C_TRACEPARENT_RE = re.compile(r"^00-([0-9a-f]{32})-([0-9a-f]{16})-([0-9a-f]{2})$")
+_CLOUD_TRACE_RE = re.compile(r"^([0-9a-f]{32})(?:/(\d{1,20}))?(?:;o=([01]))?$", re.IGNORECASE)
+_REQUEST_ID_RE = re.compile(r"^[A-Za-z0-9._-]{1,128}$")
+_ZERO_TRACE_ID = "0" * 32
+_ZERO_SPAN_ID = "0" * 16
+
+
+def _format_gcp_trace(trace_id: str) -> str:
+    project = (
+        os.environ.get("GOOGLE_CLOUD_PROJECT")
+        or os.environ.get("GCLOUD_PROJECT")
+        or os.environ.get("GCP_PROJECT")
+        or ""
+    ).strip()
+    return f"projects/{project}/traces/{trace_id}" if project else trace_id
+
+
+def parse_trace_context(headers: Any) -> dict[str, str]:
+    raw_tp = (headers.get("traceparent") or "").strip()
+    raw_gcp = (headers.get("x-cloud-trace-context") or "").strip()
+    raw_req_id = (headers.get("x-request-id") or "").strip()
+
+    tp_match = _W3C_TRACEPARENT_RE.match(raw_tp)
+    if tp_match and tp_match.group(1) != _ZERO_TRACE_ID and tp_match.group(2) != _ZERO_SPAN_ID:
+        trace_id = tp_match.group(1)
+        span_id = tp_match.group(2)
+        traceparent = raw_tp
+    else:
+        gcp_match = _CLOUD_TRACE_RE.match(raw_gcp)
+        if gcp_match and gcp_match.group(1).lower() != _ZERO_TRACE_ID:
+            trace_id = gcp_match.group(1).lower()
+            span_raw = gcp_match.group(2)
+            span_id = ""
+            if span_raw:
+                try:
+                    val = int(span_raw)
+                    if val > 0:
+                        span_id = f"{val & 0xFFFFFFFFFFFFFFFF:016x}"
+                except ValueError:
+                    span_id = ""
+            if not span_id or span_id == _ZERO_SPAN_ID:
+                span_id = secrets.token_hex(8)
+            flags = "00" if gcp_match.group(3) == "0" else "01"
+            traceparent = f"00-{trace_id}-{span_id}-{flags}"
+        else:
+            trace_id = secrets.token_hex(16)
+            span_id = secrets.token_hex(8)
+            traceparent = f"00-{trace_id}-{span_id}-01"
+
+    request_id = raw_req_id if _REQUEST_ID_RE.match(raw_req_id) else str(uuid.uuid4())
+    return {
+        "traceId": trace_id,
+        "spanId": span_id,
+        "traceparent": traceparent,
+        "requestId": request_id,
+        "gcpTrace": _format_gcp_trace(trace_id),
+    }
+
+
+def get_trace_context() -> dict[str, str]:
+    return _TRACE_CTX.get()
+
+
+def log_json(severity: str, event: str, **fields: Any) -> dict[str, Any]:
+    ctx = _TRACE_CTX.get()
+    level = severity.upper()
+    payload: dict[str, Any] = {
+        "severity": level,
+        "event": event,
+    }
+    if ctx:
+        payload["traceId"] = ctx["traceId"]
+        payload["spanId"] = ctx["spanId"]
+        payload["requestId"] = ctx["requestId"]
+        payload["logging.googleapis.com/trace"] = ctx["gcpTrace"]
+    payload.update(fields)
+    stream = sys.stderr if level in ("ERROR", "WARNING") else sys.stdout
+    print(json.dumps(payload, default=str), file=stream, flush=True)
+    return payload
+
+
+@app.middleware("http")
+async def trace_middleware(request: Request, call_next):
+    ctx = parse_trace_context(request.headers)
+    token = _TRACE_CTX.set(ctx)
+    start = time.perf_counter()
+    try:
+        response = await call_next(request)
+        duration_ms = max(0, round((time.perf_counter() - start) * 1000))
+        response.headers["X-Request-Id"] = ctx["requestId"]
+        response.headers["traceparent"] = ctx["traceparent"]
+        severity = "ERROR" if response.status_code >= 500 else ("WARNING" if response.status_code >= 400 else "INFO")
+        log_json(
+            severity,
+            "http_request",
+            method=request.method,
+            path=request.url.path,
+            status=response.status_code,
+            durationMs=duration_ms,
+        )
+        return response
+    except Exception as exc:
+        duration_ms = max(0, round((time.perf_counter() - start) * 1000))
+        log_json(
+            "ERROR",
+            "http_request_error",
+            method=request.method,
+            path=request.url.path,
+            status=500,
+            durationMs=duration_ms,
+            errorType=type(exc).__name__,
+            errorMessage=str(exc)[:512],
+        )
+        raise
+    finally:
+        _TRACE_CTX.reset(token)
+
+
 # ── CORS ──────────────────────────────────────────────────────────────────────
 app.add_middleware(
     CORSMiddleware,
@@ -60,6 +187,7 @@ app.add_middleware(
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
+    expose_headers=["X-Request-Id", "traceparent"],
 )
 
 
@@ -184,8 +312,14 @@ async def rex_chat(req: RexChatRequest):
     except HTTPException:
         raise
     except Exception as exc:
-        traceback.print_exc()
-        print(f"❌ [Rex] Unhandled error: {exc}")
+        log_json(
+            "ERROR",
+            "rex_chat_error",
+            heroId=hero_id,
+            errorType=type(exc).__name__,
+            errorMessage=str(exc)[:512],
+            traceback=traceback.format_exc()[-1024:],
+        )
         raise HTTPException(
             status_code=503,
             detail=f"Rex companion service unavailable: {str(exc)[:200]}",
@@ -246,8 +380,15 @@ async def rex_audio(
     except HTTPException:
         raise
     except Exception as exc:
-        traceback.print_exc()
-        print(f"❌ [Rex Audio] Unhandled error: {exc}")
+        log_json(
+            "ERROR",
+            "rex_audio_error",
+            heroId=hero_id,
+            mimeType=mime_type,
+            errorType=type(exc).__name__,
+            errorMessage=str(exc)[:512],
+            traceback=traceback.format_exc()[-1024:],
+        )
         effective_name = kid_name or "Little Hero"
         return RexChatResponse(
             reply=f"Rawr! Rex heard your super voice, {effective_name}! Let's have fun adventures together! 🦖✨",
