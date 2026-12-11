@@ -1,6 +1,7 @@
 import { httpsCallable } from "firebase/functions";
 import { guardReplyText, householdAvoidTopics, logServerSafetyEvents } from './companionSafety.js';
-import { functions } from "../config/firebase.js";
+import { auth, ensureAuthReady, functions } from "../config/firebase.js";
+import { store } from "../state/store.js";
 
 /**
  * Service to call server-side Firebase Cloud Functions powered by Gemini 3.7 Flash (@google/genai).
@@ -20,8 +21,9 @@ class CloudFunctionsService {
    * @param {number} [params.childAge]
    * @returns {Promise<{reply: string, petName: string, timestamp: string}>}
    */
-  async chatWithPet({ petId, petName, message, petStats, childAge, heroId, focusHabits, interests, readingLevel }) {
-    if (!this.functionsInstance) {
+  async chatWithPet({ petId, petName, message, petStats, childAge, heroId, householdCode, focusHabits, interests, readingLevel }) {
+    const resolvedHouseholdCode = String(householdCode || store.getState?.()?.household?.syncCode || "").trim().toUpperCase();
+    if (!this.functionsInstance || !resolvedHouseholdCode) {
       return {
         reply: `*${petName || "Your pet"} gives a warm happy purr!* (Offline mode)`,
         petName: petName || "Hero Pet",
@@ -30,8 +32,13 @@ class CloudFunctionsService {
     }
 
     try {
+      const user = (await ensureAuthReady?.()) || auth?.currentUser || null;
+      if (auth && !user && !auth.currentUser) {
+        throw new Error("Firebase auth required for chatWithPet");
+      }
       const callable = httpsCallable(this.functionsInstance, "chatWithPet");
       const result = await callable({
+        householdCode: resolvedHouseholdCode,
         petId,
         petName,
         message,
@@ -139,17 +146,18 @@ class CloudFunctionsService {
   /**
    * Update parental settings and restrictions for the child's companion.
    * @param {Object} params
+   * @param {string} params.householdCode
    * @param {string} params.heroId
    * @param {Object} params.settings
    * @returns {Promise<{status: string, updated: Object}>}
    */
-  async updateCompanionSettings({ heroId, settings }) {
+  async updateCompanionSettings({ householdCode, heroId, settings }) {
     if (!this.functionsInstance) {
       return { status: "offline", updated: settings };
     }
     try {
       const callable = httpsCallable(this.functionsInstance, "updateCompanionSettings");
-      const result = await callable({ heroId, settings });
+      const result = await callable({ householdCode, heroId, settings });
       return result.data;
     } catch (err) {
       console.warn("Cloud function updateCompanionSettings notice, falling back:", err);
