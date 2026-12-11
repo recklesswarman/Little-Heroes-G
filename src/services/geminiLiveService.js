@@ -278,7 +278,7 @@ class GeminiLiveService {
       try {
         // 1. Initialize Audio Output Context for 24kHz PCM Playback
         if (!this.audioOutputContext || this.audioOutputContext.state === 'closed') {
-          const AudioContextClass = window.AudioContext || window.webkitAudioContext;
+          const AudioContextClass = window.AudioContext;
           if (AudioContextClass) {
             this.audioOutputContext = new AudioContextClass({ sampleRate: 24000 });
           }
@@ -397,7 +397,7 @@ class GeminiLiveService {
         }
       });
 
-      const AudioContextClass = window.AudioContext || window.webkitAudioContext;
+      const AudioContextClass = window.AudioContext;
       this.audioInputContext = new AudioContextClass();
       this.inputSampleRate = this.audioInputContext.sampleRate;
 
@@ -591,7 +591,7 @@ class GeminiLiveService {
         return;
       }
       if (!this.audioOutputContext || this.audioOutputContext.state === 'closed') {
-        const AudioContextClass = window.AudioContext || window.webkitAudioContext;
+        const AudioContextClass = window.AudioContext;
         this.audioOutputContext = new AudioContextClass({ sampleRate: 24000 });
       }
 
