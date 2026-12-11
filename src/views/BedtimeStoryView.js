@@ -12,6 +12,7 @@ import { Sound } from '../audio/sfx.js';
 import { wrapTappableWords, attachWordHelper } from '../services/wordHelperService.js';
 import { escapeHtml } from '../utils/escapeHtml.js';
 import { safeImageUrl } from '../utils/safeImageUrl.js';
+import { renderFormField } from '../utils/formFieldHelpers.js';
 
 import { BEDTIME_REALMS, BEDTIME_MORALS, CONSTELLATION_STICKERS, getBedtimeRealm } from '../data/bedtimeStoryData.js';
 import { bedtimeStoryService, resolveBedtimeNarratorPetId, buildTodayAdventureChips } from '../services/bedtimeStoryService.js';
@@ -497,11 +498,11 @@ function renderSanctuaryHub(library, sanctuary, hero, pet, availableMorals) {
         })()}
 
         <!-- 4. CUSTOM BEDTIME WISH / PARENT NOTE -->
-        <div>
-          <label class="block text-xs font-headline font-black uppercase text-slate-300 tracking-wider mb-1.5" for="custom-bedtime-wish-input">
-            4. Optional Bedtime Wish or Real-Life Detail:
-          </label>
-          <div class="relative">
+        ${renderFormField({
+          id: 'custom-bedtime-wish-input',
+          label: '4. Optional Bedtime Wish or Real-Life Detail:',
+          labelClass: 'block text-xs font-headline font-black uppercase text-slate-300 tracking-wider mb-1.5',
+          controlHtml: `<div class="relative">
             <input 
               id="custom-bedtime-wish-input" 
               type="text" 
@@ -511,8 +512,8 @@ function renderSanctuaryHub(library, sanctuary, hero, pet, availableMorals) {
               class="w-full px-4 py-3 min-h-[48px] rounded-2xl bg-surface-container-lowest border-2 border-surface-container-highest text-sm text-white placeholder-slate-500 focus:outline-hidden focus:border-[#00d2d3] transition-all"
             />
             <span class="absolute right-3.5 top-3.5 text-xs text-slate-500">✨</span>
-          </div>
-        </div>
+          </div>`
+        })}
 
         <!-- LAUNCH BUTTON -->
         <button id="start-custom-story-btn" class="w-full py-3.5 sm:py-4 min-h-[52px] rounded-2xl bg-linear-to-r from-[#00d2d3] via-primary-container to-[#ffb961] text-surface-container-lowest font-headline font-black text-sm sm:text-base tracking-wide shadow-[0_6px_0_0_#050f18] active:translate-y-1 active:shadow-none transition-all flex items-center justify-center gap-2 cursor-pointer">
@@ -601,7 +602,10 @@ function renderStoryStage(session, pet, hero) {
       ` : ''}
 
       <!-- INTERACTIVE AI ILLUSTRATION STAGE -->
-      <div id="interactive-illustration-container" class="relative bg-surface-container-lowest rounded-3xl sm:rounded-4xl border-3 sm:border-4 border-surface-container-highest shadow-[0_12px_0_0_#030910] min-h-[220px] sm:min-h-[340px] md:min-h-[400px] max-h-[48vh] overflow-hidden flex items-center justify-center transition-all cursor-pointer" title="Tap stars or scenery for gentle lullaby chimes!">
+      <div id="interactive-illustration-container" class="interactive-card relative bg-surface-container-lowest rounded-3xl sm:rounded-4xl border-3 sm:border-4 border-surface-container-highest shadow-[0_12px_0_0_#030910] min-h-[220px] sm:min-h-[340px] md:min-h-[400px] max-h-[48vh] overflow-hidden flex items-center justify-center transition-all cursor-pointer" title="Tap stars or scenery for gentle lullaby chimes!">
+        <button type="button" id="interactive-illustration-trigger" class="stretched-action btn-reset w-0 h-0 shrink-0" aria-label="Tap stars or scenery for gentle lullaby chimes">
+          <span class="sr-only">Tap stars or scenery for gentle lullaby chimes</span>
+        </button>
         
         ${(currentAct.imageUrl || currentAct.imageUrlB) ? `
           <!-- 3D Pixar / Claymation AI Illustration with Ken Burns Subtle Motion -->
@@ -627,7 +631,7 @@ function renderStoryStage(session, pet, hero) {
         <!-- Dual Scene Toggle: Scene 1 (Journey) vs Scene 2 (Climax) -->
         ${(currentAct.imageUrl || currentAct.imageUrlB) ? `
           <div id="dual-scene-toggle-pill" class="absolute bottom-2.5 sm:bottom-3 left-1/2 -translate-x-1/2 flex items-center gap-1 bg-[#09141e]/90 backdrop-blur-xs px-1.5 py-1 rounded-2xl border border-surface-container-highest shadow-lg z-10">
-            <button id="toggle-scene-a-btn" data-scene="scene_a" class="px-2.5 py-0.5 sm:py-1 rounded-xl text-[10px] sm:text-xs font-black transition-all flex items-center gap-1 cursor-pointer ${
+            <button type="button" id="toggle-scene-a-btn" data-scene="scene_a" class="relative z-10 px-2.5 py-0.5 sm:py-1 rounded-xl text-[10px] sm:text-xs font-black transition-all flex items-center gap-1 cursor-pointer ${
               (currentAct.activeScene !== 'scene_b')
                 ? 'bg-[#00d2d3] text-black shadow-sm'
                 : 'text-slate-400 hover:text-white'
@@ -635,7 +639,7 @@ function renderStoryStage(session, pet, hero) {
               <span>🌄</span>
               <span>Scene 1: Journey</span>
             </button>
-            <button id="toggle-scene-b-btn" data-scene="scene_b" class="px-2.5 py-0.5 sm:py-1 rounded-xl text-[10px] sm:text-xs font-black transition-all flex items-center gap-1 cursor-pointer ${
+            <button type="button" id="toggle-scene-b-btn" data-scene="scene_b" class="relative z-10 px-2.5 py-0.5 sm:py-1 rounded-xl text-[10px] sm:text-xs font-black transition-all flex items-center gap-1 cursor-pointer ${
               (currentAct.activeScene === 'scene_b')
                 ? 'bg-[#ffb961] text-black shadow-sm'
                 : 'text-slate-400 hover:text-white'
@@ -1216,10 +1220,10 @@ export function setupBedtimeStoryListeners() {
     store.notify();
   });
 
-  // Interactive Illustration Tap -> Chime SFX
-  const illustrationContainer = document.getElementById('interactive-illustration-container');
-  if (illustrationContainer) {
-    illustrationContainer.addEventListener('click', (e) => {
+  // Interactive Illustration Tap -> Chime SFX (via stretched primary-action button)
+  const illustrationTrigger = document.getElementById('interactive-illustration-trigger');
+  if (illustrationTrigger) {
+    illustrationTrigger.addEventListener('click', (e) => {
       const target = e.target;
       const chimeVal = target.getAttribute('data-chime') || target.closest('[data-chime]')?.getAttribute('data-chime');
       const freq = chimeVal ? parseFloat(chimeVal) : null;
