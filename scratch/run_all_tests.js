@@ -36,6 +36,7 @@ const testFiles = [
   'scratch/verify_rex_voice_persona.mjs',
   'scratch/verify_companion_rules_gate.mjs',
   'scratch/verify_parent_panel_tabs_render.js',
+  'scratch/verify_parent_panel_pr1.mjs',
   'scratch/verify_studio_delivery_targeting.mjs',
   'scratch/verify_studio_image_budget.mjs',
   'scratch/verify_studio_escaping_and_pets.mjs',
