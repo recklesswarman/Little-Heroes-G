@@ -104,17 +104,17 @@ await test('dist/sw.js precaches only the core entry shell within file and byte 
     assert.ok(entrySet.has(asset), `dist/index.html asset missing from precache: ${asset}`);
   }
 
-  // Required core shell static files and Andika fonts.
+  // Required core shell static files.
   for (const required of ['index.html', 'manifest.json', 'icon-192.png']) {
     assert.ok(entrySet.has(required), `core shell file missing from precache: ${required}`);
   }
-  assert.ok(entries.some((u) => /^assets\/andika-[^/]+\.woff2$/i.test(u)), 'Andika woff2 font(s) precached');
 
-  // Disallowed lazy chunks, 3D runtimes, secondary HTML/media, and voice-lab assets.
+  // Disallowed lazy chunks, 3D runtimes, optional fonts, secondary HTML/media, and voice-lab assets.
   const forbiddenPatterns = [
     [/View-[A-Za-z0-9_-]+\.js$/, 'lazy view chunk'],
     [/model-viewer/i, 'model-viewer 3D runtime'],
     [/^assets\/runtime-/i, 'Spline 3D runtime chunk'],
+    [/\.woff2$/i, 'deferred woff2 font'],
     [/voice-?lab/i, 'voice-lab asset'],
     [/^lottie\/.+\.json$/i, 'Lottie JSON'],
     [/^icon-512\.png$/i, 'icon-512.png'],
@@ -130,6 +130,7 @@ await test('dist/sw.js precaches only the core entry shell within file and byte 
   for (const cacheName of [
     'lh-lazy-chunks',
     'lh-lottie',
+    'lh-fonts',
     'lh-media',
     'lh-spline',
     'lh-storyweaver-covers',

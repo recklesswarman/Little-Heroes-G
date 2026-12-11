@@ -341,12 +341,12 @@ function extractAppShellAssets(distIndexHtmlPath, basePath = '/') {
 }
 
 // Offline support via vite-plugin-pwa (Workbox generateSW). Only the core app
-// shell (index.html, manifest, icon-192, Andika fonts, and entry assets linked
-// from built dist/index.html) is precached on install; lazy views, 3D runtimes,
-// Lottie reward JSONs, and public/ media are cached on first use via
-// runtimeCaching so first visits stay fast. Old precaches are removed on
-// activate (cleanupOutdatedCaches) and the new worker takes over open tabs at
-// once (skipWaiting + clientsClaim).
+// shell (index.html, manifest, icon-192, and entry assets linked from built
+// dist/index.html) is precached on install; lazy views, 3D runtimes, optional
+// self-hosted fonts (.woff2), Lottie reward JSONs, and public/ media are cached
+// on first use via runtimeCaching so first visits stay fast. Old precaches are
+// removed on activate (cleanupOutdatedCaches) and the new worker takes over
+// open tabs at once (skipWaiting + clientsClaim).
 function pwaPlugin(basePath = '/') {
   const distIndexHtmlPath = fileURLToPath(new URL('./dist/index.html', import.meta.url));
   return VitePWA({
@@ -355,7 +355,7 @@ function pwaPlugin(basePath = '/') {
     filename: 'sw.js',
     manifest: false, // keep the hand-written public/manifest.json
     workbox: {
-      globPatterns: ['assets/*.{js,css}', 'assets/andika-*.woff2', 'index.html', 'icon-192.png', 'manifest.json'],
+      globPatterns: ['assets/*.{js,css}', 'index.html', 'icon-192.png', 'manifest.json'],
       globIgnores: ['**/node_modules/**', 'assets/3d/**'],
       maximumFileSizeToCacheInBytes: 3 * 1024 * 1024,
       manifestTransforms: [
@@ -364,8 +364,7 @@ function pwaPlugin(basePath = '/') {
           const allowedStatic = new Set(['index.html', 'manifest.json', 'icon-192.png']);
           const manifest = manifestEntries.filter((entry) => (
             allowedStatic.has(entry.url) ||
-            entryAssets.has(entry.url) ||
-            /^assets\/andika-[^/]+\.woff2$/i.test(entry.url)
+            entryAssets.has(entry.url)
           ));
           const precachedUrls = new Set(manifest.map((entry) => entry.url));
           const missing = [...entryAssets].filter((url) => !precachedUrls.has(url));
@@ -399,6 +398,17 @@ function pwaPlugin(basePath = '/') {
           options: {
             cacheName: 'lh-lottie',
             expiration: { maxEntries: 30, maxAgeSeconds: 60 * 60 * 24 * 60 },
+            cacheableResponse: { statuses: [0, 200] }
+          }
+        },
+        {
+          // Self-hosted optional fonts (e.g. Andika .woff2) -- cached on first use so
+          // reading views work offline without precaching them on every startup.
+          urlPattern: ({ url, sameOrigin }) => sameOrigin && /\.woff2$/i.test(url.pathname),
+          handler: 'CacheFirst',
+          options: {
+            cacheName: 'lh-fonts',
+            expiration: { maxEntries: 30, maxAgeSeconds: 60 * 60 * 24 * 365 },
             cacheableResponse: { statuses: [0, 200] }
           }
         },
@@ -462,6 +472,10 @@ export default defineConfig({
   plugins: [geminiServerPlugin(), pwaPlugin(base)],
   base,
   build: {
+    // Keep AudioWorklet modules as standalone hashed files under dist/assets/
+    // rather than data: URIs so audioWorklet.addModule() works under CSP/Safari
+    // and Workbox precaches them cleanly.
+    assetsInlineLimit: (filePath) => (filePath.endsWith('liveCaptureProcessor.js') ? false : undefined),
     rollupOptions: {
       input: {
         index: fileURLToPath(new URL('./index.html', import.meta.url)),
