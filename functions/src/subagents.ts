@@ -10,6 +10,7 @@ import { onCall, HttpsError } from "firebase-functions/v2/https";
 import { GoogleGenAI, Type } from "@google/genai";
 import { getApps, initializeApp } from "firebase-admin/app";
 import { FieldValue, getFirestore } from "firebase-admin/firestore";
+import { buildFallbackMicroQuests, isToddlerProfile } from "./fallbackMicroQuests";
 
 if (!getApps().length) {
   initializeApp();
@@ -24,17 +25,22 @@ const CHORE_SUBMISSION_COOLDOWN_MS = 60_000;
 
 export interface VerifyChoreData {
   heroId?: string;
-  heroName?: string;
-  questId?: string;
   taskId?: string;
-  questTitle?: string;
   taskTitle?: string;
-  childNotes?: string;
   evidenceText?: string;
-  photoBase64?: string;
   evidenceImageBase64?: string;
   childAge?: number;
   petId?: string;
+}
+
+export interface VerifyChoreResponse {
+  verified: boolean;
+  confidenceScore: number;
+  feedbackForKid: string;
+  parentRecommendation: string;
+  xpEarned: number;
+  coinsEarned: number;
+  badgeEarned?: string;
 }
 
 // -------------------------------------------------------------------------
@@ -219,27 +225,26 @@ export const verifyChoreSubmission = onCall(
     const db = getFirestore();
 
     const data = (request.data || {}) as VerifyChoreData;
-    const title = data.questTitle || data.taskTitle || "Daily Hero Quest";
-    const hero = data.heroId || data.heroName || "Little Hero";
-    const notes = data.childNotes || data.evidenceText || "Done!";
-    const photo = data.photoBase64 || data.evidenceImageBase64;
-    const questKey = data.questId || data.taskId || "custom_quest";
+    const title = data.taskTitle || "Daily Hero Quest";
+    const hero = data.heroId || "Little Hero";
+    const notes = data.evidenceText || "Done!";
+    const photo = data.evidenceImageBase64;
+    const questKey = data.taskId || "custom_quest";
     const pet = data.petId || "rex";
 
     // 1. Delegate to Safety Subagent
     const safetyCheck = await moderateSubmission(ai, notes, photo);
     if (!safetyCheck.isSafe) {
-      return {
-        approved: false,
+      const flaggedResponse: VerifyChoreResponse = {
         verified: false,
         confidenceScore: 0,
-        reasoning: safetyCheck.feedback,
         feedbackForKid: "Let's make sure our hero quests stay safe and fun! Ask a parent for help!",
+        parentRecommendation: safetyCheck.feedback || "Flagged by Safety Subagent",
         xpEarned: 0,
         coinsEarned: 0,
-        petReaction: "*Gentle hug!* Let's stay safe, Little Hero!",
-        parentRecommendation: "Flagged by Safety Subagent"
+        badgeEarned: undefined
       };
+      return flaggedResponse;
     }
 
     // 2. Delegate to Habit Verification Subagent
@@ -300,22 +305,17 @@ export const verifyChoreSubmission = onCall(
       }
     }
 
-    // 5. Unified dual-schema output
-    return {
-      // questService.js schema
-      approved: verification.verified,
-      reasoning: verification.reasoning,
-      xpEarned: rewards.xpEarned,
-      coinsEarned: rewards.coinsEarned,
-      petReaction: rewards.petReaction,
-
-      // cloudFunctionsService.js schema
+    // 5. Canonical verification response
+    const response: VerifyChoreResponse = {
       verified: verification.verified,
       confidenceScore: verification.confidenceScore,
       feedbackForKid: rewards.petReaction,
       parentRecommendation: rewards.parentRecommendation,
+      xpEarned: rewards.xpEarned,
+      coinsEarned: rewards.coinsEarned,
       badgeEarned: verification.verified ? "Hero Star" : undefined
     };
+    return response;
   }
 );
 
@@ -324,7 +324,9 @@ export const verifyChoreSubmission = onCall(
 // -------------------------------------------------------------------------
 export interface MicroQuestRequest {
   heroId?: string;
+  heroName?: string;
   childName?: string;
+  childAge?: number;
   ageTier?: "toddler" | "kid";
   completedHabits?: string[];
   focusAreas?: string[];
@@ -337,8 +339,8 @@ export const generateDailyMicroQuests = onCall(
     const ai = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY });
     const data = (request.data || {}) as MicroQuestRequest;
 
-    const child = data.childName || data.heroId || "Little Hero";
-    const isToddler = data.ageTier === "toddler";
+    const child = data.childName || data.heroName || data.heroId || "Little Hero";
+    const isToddler = isToddlerProfile(data);
     const pet = data.petId || "rex";
     const completed = (data.completedHabits || []).join(", ") || "Morning basics";
     const focus = (data.focusAreas || ["brushing_teeth", "cleaning_toys"]).join(", ");
@@ -403,51 +405,7 @@ Tailor the tasks to be fun, actionable, and age-appropriate (e.g. for toddlers, 
       };
     } catch (err: any) {
       console.warn("Autonomous quest generation notice, using fallback set:", err);
-      return {
-        success: true,
-        quests: [
-          {
-            id: `ai_quest_water_${Date.now()}`,
-            title: isToddler ? "Dino Water Splash!" : "Hydration Hero Checkpoint",
-            description: "Drink a full fresh cup of cool water to supercharge your hero energy!",
-            category: "active",
-            timeWindow: "Anytime",
-            targetAction: "Drink water",
-            coinReward: 25,
-            pointReward: 10,
-            xpReward: 35,
-            petCheer: "*Splish splash!* High five for drinking water!",
-            icon: "local_drink"
-          },
-          {
-            id: `ai_quest_toys_${Date.now()}`,
-            title: isToddler ? "5-Toy Tidy Race!" : "Toy Chest Speed Clear",
-            description: "Put away 5 toys or blocks neatly into the hero toy bin!",
-            category: "afternoon",
-            timeWindow: "Afternoon",
-            targetAction: "Clean toys",
-            coinReward: 30,
-            pointReward: 15,
-            xpReward: 40,
-            petCheer: "*Happy stomp!* The playroom looks amazing!",
-            icon: "toys"
-          },
-          {
-            id: `ai_quest_story_${Date.now()}`,
-            title: isToddler ? "Picture Book Explorer" : "Storybook Scholar",
-            description: "Flip through a favorite hero book and discover 3 colorful pictures!",
-            category: "learning",
-            timeWindow: "Evening",
-            targetAction: "Read book",
-            coinReward: 35,
-            pointReward: 20,
-            xpReward: 45,
-            petCheer: "*Flap flap!* Reading makes your brain so strong!",
-            icon: "menu_book"
-          }
-        ],
-        generatedAt: new Date().toISOString()
-      };
+      return buildFallbackMicroQuests(data);
     }
   }
 );
