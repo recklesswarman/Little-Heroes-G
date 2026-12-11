@@ -15,6 +15,7 @@ import { walletService } from "./walletService.js";
 import { ledgerClient } from "./ledgerClient.js";
 import { domainSyncService, isSplitHousehold, DOMAIN_STATE_KEY_SET } from "./domainSyncService.js";
 import { stripStoryImages, stripHeroStoryImages } from "../../shared/domainSync.js";
+import { sendThrottledOpsAlert } from "./parentNotifyService.js";
 import { streamLifecycleMonitor } from "./streamLifecycleMonitor.js";
 
 const DEVICE_ID_KEY = 'stitch_device_id';
@@ -399,6 +400,23 @@ class FirestoreSyncService {
     // CRITICAL: We deliberately do NOT call this.stopSync().
     // The Firestore onSnapshot read stream operates under a separate 50,000 daily read quota
     // and must remain connected so all devices continue to receive live updates.
+
+    const errorCode = String(error?.code || 'resource-exhausted').slice(0, 48);
+    const householdCode = this.currentCode || 'unknown';
+    try {
+      console.warn(JSON.stringify({
+        event: 'firestore_quota_cooldown',
+        householdCode,
+        errorCode,
+        cooldownMs
+      }));
+    } catch {
+      // non-blocking telemetry
+    }
+    // Never put the household code in an alert: it is the join credential, and ntfy shows it on lock screens.
+    sendThrottledOpsAlert('firestore_quota_cooldown', {
+      title: `${errorCode}, ${Math.round(cooldownMs / 1000)}s cooldown`
+    }).catch(() => {});
 
     try {
       const state = store.getState();
@@ -959,28 +977,56 @@ class FirestoreSyncService {
       stripHeroStoryImages(sanitized);
 
       // Guard against Firestore's 1 MiB document size ceiling (which throws invalid-argument):
-      // if payload > 850 KB, strip inline data:image/ blobs from savedHeroCards & bedtimeStoryLibrary.
+      // warn at 750 KB, and if payload > 850 KB strip inline data:image/ blobs from savedHeroCards & bedtimeStoryLibrary.
       try {
         const approxBytes = JSON.stringify(sanitized).length;
-        if (approxBytes > 850_000) {
-          if (Array.isArray(sanitized.savedHeroCards)) {
-            sanitized.savedHeroCards = sanitized.savedHeroCards.map((c) => {
-              if (c && typeof c === 'object' && typeof c.imageData === 'string' && c.imageData.startsWith('data:')) {
-                const { imageData: _omit, ...rest } = c;
-                return rest;
-              }
-              return c;
-            });
+        const householdCode = this.currentCode || 'unknown';
+        if (approxBytes > 750_000) {
+          const trimmed = approxBytes > 850_000;
+          if (trimmed) {
+            if (Array.isArray(sanitized.savedHeroCards)) {
+              sanitized.savedHeroCards = sanitized.savedHeroCards.map((c) => {
+                if (c && typeof c === 'object' && typeof c.imageData === 'string' && c.imageData.startsWith('data:')) {
+                  const { imageData: _omit, ...rest } = c;
+                  return rest;
+                }
+                return c;
+              });
+            }
+            if (!split && sanitized.stateSnapshot && Array.isArray(sanitized.stateSnapshot.bedtimeStoryLibrary)) {
+              sanitized.stateSnapshot.bedtimeStoryLibrary = sanitized.stateSnapshot.bedtimeStoryLibrary
+                .slice(0, 30)
+                .map(stripStoryImages);
+            }
+            if (Array.isArray(sanitized.taskCompletionLogs)) sanitized.taskCompletionLogs = sanitized.taskCompletionLogs.slice(0, 50);
+            if (Array.isArray(sanitized.taskLedgerLogs)) sanitized.taskLedgerLogs = sanitized.taskLedgerLogs.slice(0, 50);
           }
-          if (!split && sanitized.stateSnapshot && Array.isArray(sanitized.stateSnapshot.bedtimeStoryLibrary)) {
-            sanitized.stateSnapshot.bedtimeStoryLibrary = sanitized.stateSnapshot.bedtimeStoryLibrary
-              .slice(0, 30)
-              .map(stripStoryImages);
-          }
-          if (Array.isArray(sanitized.taskCompletionLogs)) sanitized.taskCompletionLogs = sanitized.taskCompletionLogs.slice(0, 50);
-          if (Array.isArray(sanitized.taskLedgerLogs)) sanitized.taskLedgerLogs = sanitized.taskLedgerLogs.slice(0, 50);
+          const trimmedBytes = trimmed ? JSON.stringify(sanitized).length : approxBytes;
+          console.warn(JSON.stringify({
+            event: 'firestore_payload_size_warning',
+            householdCode,
+            approxBytes,
+            trimmedBytes,
+            thresholdBytes: trimmed ? 850_000 : 750_000,
+            trimmed
+          }));
+          const sizeKb = Math.round(approxBytes / 1024);
+          const trimmedKb = Math.round(trimmedBytes / 1024);
+          sendThrottledOpsAlert('firestore_size_warning', {
+            title: trimmed ? `${sizeKb} KB (trimmed to ${trimmedKb} KB)` : `${sizeKb} KB`
+          }).catch(() => {});
         }
-      } catch { /* ignore size check errors */ }
+      } catch (guardErr) {
+        try {
+          console.warn(JSON.stringify({
+            event: 'firestore_size_guard_error',
+            householdCode: this.currentCode || 'unknown',
+            message: String(guardErr?.message || guardErr || 'unknown').slice(0, 120)
+          }));
+        } catch {
+          // non-blocking telemetry
+        }
+      }
 
       await this._setDoc(docRef, sanitized, { merge: true });
 
