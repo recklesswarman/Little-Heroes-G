@@ -8,29 +8,44 @@ import { cleanName } from '../shared/storyEngine/safety.js';
 import { buildRequest, generateBedtimeChapter, generateBedtimeStory } from '../shared/storyEngine/engine.js';
 import { makeGeminiGenerate } from '../shared/storyEngine/gemini.js';
 import { checkPictureWithGemini } from '../shared/storyEngine/picturePose.js';
+import { isRateLimited, getRequestIp } from './requestRateLimit.js';
+export { isRateLimited, getRequestIp };
 
 let WebSocketServer = null;
 let GoogleGenAI = null;
+let wsLoadPromise = null;
+let genAiLoadPromise = null;
 
-async function loadDependencies() {
-  if (!WebSocketServer) {
-    try {
-      const wsModule = await import('ws');
-      WebSocketServer = wsModule.WebSocketServer || wsModule.default?.WebSocketServer;
-    } catch (err) {
-      // Optional dev server dependency
-    }
+async function loadWs() {
+  if (WebSocketServer) return WebSocketServer;
+  if (!wsLoadPromise) {
+    wsLoadPromise = import('ws')
+      .then((wsModule) => {
+        WebSocketServer = wsModule.WebSocketServer || wsModule.default?.WebSocketServer || null;
+        return WebSocketServer;
+      })
+      .catch(() => null);
   }
-  if (!GoogleGenAI) {
-    try {
-      const genai = await import('@google/genai');
-      GoogleGenAI = genai.GoogleGenAI;
-    } catch (err) {
-      // Optional dev server dependency
-    }
-  }
+  return wsLoadPromise;
 }
-await loadDependencies().catch(() => {});
+
+async function loadGenAi() {
+  if (GoogleGenAI) return GoogleGenAI;
+  if (!genAiLoadPromise) {
+    genAiLoadPromise = import('@google/genai')
+      .then((genai) => {
+        GoogleGenAI = genai.GoogleGenAI || null;
+        return GoogleGenAI;
+      })
+      .catch(() => null);
+  }
+  return genAiLoadPromise;
+}
+
+export async function ensureGeminiClient(overrideKey = null) {
+  await loadGenAi();
+  return getGeminiClient(overrideKey);
+}
 
 // Gemini Live voices a parent can choose for Rex (src/data/rexVoicePersonas.js).
 export const LIVE_REX_VOICES = ['Puck', 'Aoede', 'Charon', 'Fenrir', 'Kore'];
@@ -188,33 +203,7 @@ PET_PERSONAS['6'] = PET_PERSONAS.brachio;
 PET_PERSONAS['7'] = PET_PERSONAS.dippy;
 PET_PERSONAS['8'] = PET_PERSONAS.spino;
 
-// --- Minimal in-memory per-IP rate limiter ---
-// These endpoints have no per-user authentication (kid devices in this app
-// are not required to sign in to Firebase Auth), so this is the main guard
-// against a caller spamming the paid Gemini API or using this server as an
-// open relay. Not a substitute for real auth/App Check, but bounds abuse
-// without breaking the app's unauthenticated-by-design device flow.
-const rateLimitHits = new Map();
-
-export function isRateLimited(key, maxHits, windowMs) {
-  const now = Date.now();
-  const hits = (rateLimitHits.get(key) || []).filter((t) => now - t < windowMs);
-  if (hits.length >= maxHits) {
-    rateLimitHits.set(key, hits);
-    return true;
-  }
-  hits.push(now);
-  rateLimitHits.set(key, hits);
-  return false;
-}
-
-export function getRequestIp(req) {
-  const forwarded = req.headers?.['x-forwarded-for'];
-  if (typeof forwarded === 'string' && forwarded.trim()) {
-    return forwarded.split(',')[0].trim();
-  }
-  return req.socket?.remoteAddress || req.ip || 'unknown';
-}
+// Per-IP rate limiting (isRateLimited / getRequestIp) is shared from ./requestRateLimit.js.
 
 export function buildChatPrompt(personaPrompt, childName, message) {
   return {
@@ -284,7 +273,7 @@ export async function handleChatRequest(req, res) {
 
     const { systemInstruction, userMessage } = buildChatPrompt(persona.prompt, childName, message);
 
-    const ai = getGeminiClient(req.body?.apiKey);
+    const ai = await ensureGeminiClient(req.body?.apiKey);
     if (!ai) {
       return res.status(503).json({ error: 'Gemini service is not initialized in server environment.' });
     }
@@ -430,25 +419,10 @@ export async function connectRexLive(ai, { voiceName, systemText, callbacks, env
  * Attaches the Gemini Live WebSocket server to the HTTP server
  * Bridges audio between browser client and gemini-3.8-live
  */
-export function attachGeminiLiveWebSocket(httpServer) {
-  if (!WebSocketServer) return;
-  const wss = new WebSocketServer({ noServer: true });
+let liveWss = null;
 
-  httpServer.on('upgrade', (request, socket, head) => {
-    const url = new URL(request.url, `http://${request.headers.host || 'localhost'}`);
-    if (url.pathname === '/api/gemini/live' || url.pathname === '/live') {
-      const ip = getRequestIp(request);
-      if (isRateLimited(`live:${ip}`, 10, 60_000)) {
-        socket.write('HTTP/1.1 429 Too Many Requests\r\n\r\n');
-        socket.destroy();
-        return;
-      }
-      wss.handleUpgrade(request, socket, head, (ws) => {
-        wss.emit('connection', ws, request);
-      });
-    }
-  });
-
+function createLiveWss(WssCtor) {
+  const wss = new WssCtor({ noServer: true });
   wss.on('connection', async (clientWs, request) => {
     console.log('Gemini Live client connected');
     const url = new URL(request.url, `http://${request.headers.host || 'localhost'}`);
@@ -468,7 +442,7 @@ export function attachGeminiLiveWebSocket(httpServer) {
     let liveFeatures = { affectiveDialog: false, proactiveAudio: false };
 
     try {
-      const ai = getGeminiClient();
+      const ai = await ensureGeminiClient();
       if (!ai) {
         clientWs.close(1011, 'Gemini service not initialized on server');
         return;
@@ -629,6 +603,38 @@ export function attachGeminiLiveWebSocket(httpServer) {
   return wss;
 }
 
+export async function handleGeminiLiveUpgrade(request, socket, head) {
+  const url = new URL(request.url, `http://${request.headers.host || 'localhost'}`);
+  if (url.pathname !== '/api/gemini/live' && url.pathname !== '/live') return;
+  const ip = getRequestIp(request);
+  if (isRateLimited(`live:${ip}`, 10, 60_000)) {
+    socket.write('HTTP/1.1 429 Too Many Requests\r\n\r\n');
+    socket.destroy();
+    return;
+  }
+  const WssCtor = await loadWs();
+  if (!WssCtor) {
+    socket.write('HTTP/1.1 503 Service Unavailable\r\n\r\n');
+    socket.destroy();
+    return;
+  }
+  if (!liveWss) {
+    liveWss = createLiveWss(WssCtor);
+  }
+  liveWss.handleUpgrade(request, socket, head, (ws) => {
+    liveWss.emit('connection', ws, request);
+  });
+}
+
+export function attachGeminiLiveWebSocket(httpServer) {
+  httpServer.on('upgrade', (request, socket, head) => {
+    handleGeminiLiveUpgrade(request, socket, head).catch((err) => {
+      console.warn('Gemini Live upgrade error:', err?.message || err);
+      try { socket.destroy(); } catch {}
+    });
+  });
+}
+
 /**
  * Handle HTTP POST /api/rex/bedtime-story and /api/gemini/bedtime-story
  * Generates structured 3-chapter bedtime story with plot-coherent sceneDescriptor.
@@ -677,7 +683,10 @@ export async function handlePictureCheckRequest(req, res) {
     if (isRateLimited(`picture-check:${getRequestIp(req)}`, 90, 60_000)) {
       return res.status(429).json({ error: 'Too many requests, please slow down.', verdict: null });
     }
-    const aiClient = getGeminiClient();
+    if (!(process.env.GEMINI_API_KEY || process.env.VITE_GEMINI_API_KEY)) {
+      return res.json({ verdict: null, reason: 'no-key' });
+    }
+    const aiClient = await ensureGeminiClient();
     if (!aiClient || !aiClient._apiKey) return res.json({ verdict: null, reason: 'no-key' });
     const result = await checkPictureWithGemini(aiClient, req.body?.image, { model: process.env.GEMINI_PICTURE_MODEL || undefined });
     return res.json(result);
@@ -710,7 +719,8 @@ export async function handleBedtimeStoryRequest(req, res) {
     const petName = cleanName(body.petName, 'Rex');
     // getGeminiClient() returns a client even with no API key; without a key there is no model, so skip
     // straight to the offline weaver instead of making calls that can only fail.
-    const aiClient = getGeminiClient(body.apiKey);
+    const hasKey = Boolean(body.apiKey || process.env.GEMINI_API_KEY || process.env.VITE_GEMINI_API_KEY);
+    const aiClient = hasKey ? await ensureGeminiClient(body.apiKey) : null;
     const generate = aiClient && aiClient._apiKey
       ? makeGeminiGenerate(aiClient, { model: process.env.GEMINI_STORY_MODEL || undefined })
       : null;
