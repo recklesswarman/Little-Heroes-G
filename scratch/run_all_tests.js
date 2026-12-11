@@ -87,6 +87,7 @@ const testFiles = [
   'scratch/verify_routine_approvals_pipeline.mjs',
   'scratch/verify_fragmentation_and_rewards_fixes.mjs',
   'scratch/verify_storyweaver_lottie_pwa_voicelab.mjs',
+  'scratch/verify_hero_picture_book_library.mjs',
   // 3 Existing Offline Suites (49-51):
   'scratch/verify_agy_persistent_fixes.mjs',
   'scratch/verify_name_and_memory_retention.mjs',
@@ -198,6 +199,7 @@ const testFiles = [
   // Phase 1: Shared ledger core (curves, ids, double-entry planner, no-float check, functions-ledger sync):
   'scratch/verify_ledger_core.mjs',
   'scratch/verify_ledger_core_sync.mjs',
+  'scratch/verify_fallback_micro_quests_sync.mjs',
   // Phase 3: Client wallet service, ledger write paths, outbox, per-kid HQ & static balance-mutation guard:
   'scratch/verify_no_direct_balance_mutation.mjs',
   'scratch/verify_wallet_service.mjs',
@@ -225,7 +227,13 @@ const testFiles = [
   // Composable canvas lifecycle & rendering helpers (WebGL detection, RAF loop, sprite cache, cartoon eyes):
   'scratch/verify_canvas_helpers.mjs',
   // Fail-closed safety moderation and structured fallback telemetry across all 5 modules:
-  'scratch/verify_fail_closed_safety_telemetry.mjs'
+  'scratch/verify_fail_closed_safety_telemetry.mjs',
+  // Household onboarding validation, 13-char sync codes, and avatar-click draft preservation:
+  'scratch/verify_household_onboarding_validation.mjs',
+  // W3C Trace Context middleware, tracedFetch relay wrapper, CORS, Worker & frontend trace headers:
+  'scratch/verify_trace_middleware_and_relays.mjs',
+  // Unified stream lifecycle supervisor, WebSocket heartbeats, circuit breaking & telemetry endpoints:
+  'scratch/verify_stream_lifecycle_supervisor.mjs'
 ];
 
 const TIMEOUT_MS = 180000;
