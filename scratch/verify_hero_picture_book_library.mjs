@@ -185,6 +185,7 @@ await test('switching heroes resets live pagination and passes audioOnly=1 when 
   __resetStoryLibraryStateForTests();
   const h1 = store.addHero({ name: 'Sam', gameDifficulty: 'easy' });
   const h2 = store.addHero({ name: 'Alex', gameDifficulty: 'hard' });
+  assert.notEqual(h1.id, h2.id, 'two heroes added back-to-back get different ids');
   store.switchHero(h1.id);
 
   const requestedUrls = [];
