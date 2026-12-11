@@ -125,7 +125,7 @@ export function renderMealPlannerTab() {
       ${toggle('meal-show-all', s.showAllSchoolItems, 'Show all school items', 'Off: only the main dishes. On: also sides, veggies, fruit, milk and sauces, on the fridge card and here.')}
       ${toggle('meal-lunch-alert', s.tomorrowLunchAlert, "Tomorrow's lunch in the 6:30 PM alert", `Adds tomorrow's school lunch (or your packed lunch) to the "Get ready for tomorrow" notification.`)}
       <div class="flex flex-col gap-2">
-        <div class="font-headline font-black text-sm">School</div>
+        <label for="meal-school-input" class="font-headline font-black text-sm">School</label>
         <p class="text-xs text-on-surface-variant">Paste the school's MealViewer link (schools.mealviewer.com/school/…). Now: <strong>${escapeHtml(s.schoolName)}</strong></p>
         <div class="flex gap-2">
           <input id="meal-school-input" type="text" maxlength="200" placeholder="https://schools.mealviewer.com/school/CanterburyStreetMagnet" class="flex-1 bg-surface rounded-xl border-2 border-secondary-container px-3 py-2 text-sm min-h-[44px]" />

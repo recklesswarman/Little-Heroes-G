@@ -16,6 +16,7 @@ import { store } from '../state/store.js';
 import { mathVisualSvg } from '../../shared/mathVisuals.js';
 import { Sound } from '../audio/sfx.js';
 import { escapeHtml } from '../utils/escapeHtml.js';
+import { renderAccessibleImage } from '../utils/formFieldHelpers.js';
 import {
   WORLD_BIOMES,
   SECRET_SHRINES,
@@ -151,7 +152,11 @@ export function renderWorldAdventureMapView() {
         <div class="flex items-center gap-2.5 self-end sm:self-auto">
           <!-- Active Companion Badge -->
           <div class="bg-[#0f2334] px-3.5 py-1.5 rounded-2xl border-2 border-primary/30 flex items-center gap-2 shadow-xs">
-            <img src="${activePet.avatar}" class="w-7 h-7 rounded-full border-2 border-primary-container object-cover" />
+            ${renderAccessibleImage({
+              src: activePet.avatar,
+              decorative: true,
+              className: 'w-7 h-7 rounded-full border-2 border-primary-container object-cover'
+            })}
             <div class="flex flex-col">
               <span class="text-[9px] font-black uppercase text-slate-300">${escapeHtml(activePet.name)}</span>
               <span class="font-headline text-[11px] font-black text-[#f39c12] flex items-center gap-0.5">

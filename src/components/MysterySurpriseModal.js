@@ -105,7 +105,7 @@ export function renderMysterySurpriseModal() {
             </div>
 
             <!-- Big Clickable Egg / Chest Object -->
-            <div id="mystery-tap-target" class="relative w-48 h-48 sm:w-56 sm:h-56 flex items-center justify-center cursor-pointer group active:scale-95 transition-transform duration-100">
+            <button type="button" id="mystery-tap-target" class="btn-reset relative w-48 h-48 sm:w-56 sm:h-56 flex items-center justify-center cursor-pointer group active:scale-95 transition-transform duration-100 rounded-3xl" aria-label="${isEgg ? 'Tap to hatch mystery companion egg' : 'Tap to crack mystery treasure chest'}, ${remainingTaps} tap${remainingTaps === 1 ? '' : 's'} remaining">
               
               <!-- Radiant Aura Rings -->
               <div class="absolute inset-0 rounded-full ${
@@ -154,7 +154,7 @@ export function renderMysterySurpriseModal() {
                 <span>👆</span> TAP RAPIDLY!
               </div>
 
-            </div>
+            </button>
 
           </div>
         `
@@ -200,7 +200,7 @@ export function renderMysterySurpriseModal() {
             </div>
 
             <!-- Claim / Equip Call to Action -->
-            <button id="mystery-claim-reward-btn" class="w-full py-4 rounded-2xl font-headline text-base sm:text-lg font-black text-on-primary ${
+            <button type="button" id="mystery-claim-reward-btn" class="w-full py-4 rounded-2xl font-headline text-base sm:text-lg font-black text-on-primary ${
               isEgg ? 'bg-primary text-on-primary hover:brightness-110' : 'bg-secondary text-on-secondary hover:brightness-110'
             } chunky-btn shadow-chunky flex items-center justify-center gap-2 active:scale-95 transition-all">
               ${renderIcon('check_circle', { className: 'text-2xl' })}
@@ -223,10 +223,10 @@ export function attachMysterySurpriseModalListeners() {
   const target = document.getElementById('mystery-tap-target');
   const claimBtn = document.getElementById('mystery-claim-reward-btn');
 
-  // Handle rapid tap on egg/chest
+  // Handle rapid tap on egg/chest (mouse, touch, Enter, and Space via click)
   if (target && !isRevealed) {
-    target.addEventListener('pointerdown', (e) => {
-      e.preventDefault();
+    target.addEventListener('click', (e) => {
+      const wasFocused = document.activeElement === target;
       currentTaps++;
 
       const core = document.getElementById('mystery-target-core');
@@ -265,8 +265,11 @@ export function attachMysterySurpriseModalListeners() {
           colors: surprise?.type === 'egg' ? ['#54e98a', '#3498db', '#ffffff'] : ['#ffb961', '#f1c40f', '#ffffff']
         });
 
-        // Re-render tap state
+        // Re-render tap state and keep keyboard focus on target
         store.notify();
+        if (wasFocused) {
+          document.getElementById('mystery-tap-target')?.focus();
+        }
       } else {
         // 5TH TAP: CRACK OPEN & REVEAL!
         isRevealed = true;
@@ -302,6 +305,7 @@ export function attachMysterySurpriseModalListeners() {
         }
 
         store.notify();
+        document.getElementById('mystery-claim-reward-btn')?.focus();
       }
     });
   }

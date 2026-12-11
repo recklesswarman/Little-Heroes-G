@@ -69,12 +69,12 @@ export function renderPetPenView() {
           </p>
         </div>
 
-        <div id="pen-choose-starter-trigger" class="relative z-10 w-44 h-44 flex flex-col items-center justify-center cursor-pointer group my-2">
+        <button type="button" id="pen-choose-starter-trigger" class="btn-reset relative z-10 w-44 h-44 flex flex-col items-center justify-center cursor-pointer group my-2 rounded-3xl" aria-label="Choose your first companion">
           <div class="w-36 h-36 rounded-full bg-linear-to-tr from-primary/25 to-secondary/25 border-3 border-dashed border-primary flex items-center justify-center text-6xl text-primary animate-pulse shadow-xl group-hover:scale-105 transition-transform">
             ${renderIcon('egg', { className: 'text-7xl', filled: true })}
           </div>
           <span class="mt-2 text-[11px] font-black uppercase tracking-wider text-secondary">Tap to Choose Companion</span>
-        </div>
+        </button>
 
         <div class="z-10">
           <button id="pen-choose-starter-btn" class="bg-linear-to-r from-primary to-secondary text-on-primary font-headline text-sm sm:text-base font-black px-8 py-4 rounded-2xl chunky-btn shadow-chunky-sm flex items-center gap-2.5 hover:brightness-110 active:scale-95">
@@ -500,7 +500,7 @@ function renderRoamingPetCard(pet, idx) {
   const capeEmoji = pet.gearSlots?.cape ? '🦸' : '';
 
   return `
-    <div data-open-radial-pet="${pet.id}" class="relative flex flex-col items-center cursor-pointer group transition-all duration-300 hover:scale-105 select-none">
+    <button type="button" data-open-radial-pet="${pet.id}" class="btn-reset no-squish relative flex flex-col items-center cursor-pointer group transition-all duration-300 hover:scale-105 select-none rounded-3xl" aria-label="Open care ring for ${escapeHtml(pet.name)}, Level ${pet.level}">
       
       <!-- Speech Banter Bubble -->
       <div class="bg-surface-container-high/95 text-on-surface px-3 py-1.5 rounded-2xl text-[11px] font-bold border border-surface-container-highest shadow-md mb-1 max-w-[190px] text-center animate-bounce-slow">
@@ -536,7 +536,7 @@ function renderRoamingPetCard(pet, idx) {
       </div>
 
       <span class="text-[9px] font-bold text-primary mt-0.5 opacity-90 group-hover:opacity-100">Tap for Care Ring ⭕</span>
-    </div>
+    </button>
   `;
 }
 

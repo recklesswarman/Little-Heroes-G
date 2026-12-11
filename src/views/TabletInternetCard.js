@@ -4,6 +4,7 @@
 // Bedtime off time = the kid's Bedtime Curfew (the setting below this card); morning time is per tablet.
 import { store } from '../state/store.js';
 import { escapeHtml } from '../utils/escapeHtml.js';
+import { renderFormField } from '../utils/formFieldHelpers.js';
 import { netGuardRequest } from '../services/netGuardClient.js';
 import { formatTime, REASON_TEXT, MAX_TABLETS, DEFAULT_MORNING } from '../../shared/netGuard.js';
 import { renderIcon } from '../utils/icon.js';
@@ -82,14 +83,36 @@ function addTabletForm(data) {
     <div class="rounded-2xl border border-dashed border-surface-container-highest p-3 flex flex-col gap-2">
       <div class="font-headline font-black text-xs text-inverse-surface">Add a kid's tablet</div>
       <div class="grid grid-cols-1 sm:grid-cols-4 gap-2">
-        <select id="netguard-add-device" class="sm:col-span-2 bg-surface-container-lowest border-2 border-surface-container-highest rounded-xl px-2 py-2 text-xs font-bold text-inverse-surface">
+        ${renderFormField({
+          id: 'netguard-add-device',
+          label: 'Tablet device',
+          srOnlyLabel: true,
+          wrapperClass: 'sm:col-span-2',
+          controlHtml: `<select id="netguard-add-device" class="w-full bg-surface-container-lowest border-2 border-surface-container-highest rounded-xl px-2 py-2 text-xs font-bold text-inverse-surface">
           ${options || '<option value="">No devices yet. Open the app on the tablet, then refresh.</option>'}
-        </select>
-        <select id="netguard-add-hero" class="bg-surface-container-lowest border-2 border-surface-container-highest rounded-xl px-2 py-2 text-xs font-bold text-inverse-surface">${heroOptions}</select>
-        <input id="netguard-add-name" maxlength="30" placeholder="Tablet name" class="bg-surface-container-lowest border-2 border-surface-container-highest rounded-xl px-2 py-2 text-xs font-bold text-inverse-surface" />
+        </select>`
+        })}
+        ${renderFormField({
+          id: 'netguard-add-hero',
+          label: 'Child profile for tablet',
+          srOnlyLabel: true,
+          controlHtml: `<select id="netguard-add-hero" class="w-full bg-surface-container-lowest border-2 border-surface-container-highest rounded-xl px-2 py-2 text-xs font-bold text-inverse-surface">${heroOptions}</select>`
+        })}
+        ${renderFormField({
+          id: 'netguard-add-name',
+          label: 'Tablet name',
+          srOnlyLabel: true,
+          controlHtml: `<input id="netguard-add-name" maxlength="30" placeholder="Tablet name" class="w-full bg-surface-container-lowest border-2 border-surface-container-highest rounded-xl px-2 py-2 text-xs font-bold text-inverse-surface" />`
+        })}
       </div>
       <div class="flex flex-wrap items-center gap-2">
-        <input id="netguard-add-client" maxlength="17" placeholder="or type its IP / MAC" class="bg-surface-container-lowest border-2 border-surface-container-highest rounded-xl px-2 py-2 text-xs font-bold text-inverse-surface" />
+        ${renderFormField({
+          id: 'netguard-add-client',
+          label: 'Tablet IP or MAC address',
+          srOnlyLabel: true,
+          wrapperClass: null,
+          controlHtml: `<input id="netguard-add-client" maxlength="17" placeholder="or type its IP / MAC" class="bg-surface-container-lowest border-2 border-surface-container-highest rounded-xl px-2 py-2 text-xs font-bold text-inverse-surface" />`
+        })}
         <button id="netguard-add-btn" class="bg-secondary text-on-secondary font-headline text-xs font-black px-4 py-2.5 rounded-xl chunky-btn-sm active:scale-95">Add tablet</button>
         <button id="netguard-refresh-btn" class="text-on-surface-variant font-headline text-xs font-black px-3 py-2.5 rounded-xl">Refresh devices</button>
       </div>
