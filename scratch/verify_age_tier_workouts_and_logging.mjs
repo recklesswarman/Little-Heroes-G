@@ -335,21 +335,26 @@ async function main() {
     `toddler=${toddlerSummary.workouts}/${toddlerSummary.workoutMinutes}m, titan=${titanSummary.workouts}/${titanSummary.workoutMinutes}m`
   );
 
-  const toddlerLogs = store.state.taskCompletionLogs.filter(l => l.heroId === toddler.id);
+  const toddlerMetrics = aiDevelopmentalReportService.computeWindowMetrics({
+    state: store.state,
+    hero: toddler
+  });
   const devReport = await aiDevelopmentalReportService.synthesizeReport({
     hero: toddler,
     heroes: store.state.heroes,
-    logs: toddlerLogs,
+    metrics: toddlerMetrics,
     petStats: { joy: 100, hygiene: 90 },
     weekKey: '2026-W50',
     weekLabel: 'This Week'
   });
   const cognitivePillar = devReport?.pillars?.find(p => p.id === 'pillar_cognitive');
-  const grossMotorMetric = cognitivePillar?.metrics?.find(m => m.label === 'Gross Motor Activity');
+  const activeMinsMetric = cognitivePillar?.metrics?.find(m => m.label === 'active mins');
   assert(
-    Boolean(grossMotorMetric) && grossMotorMetric.value === '4 Mins (1 Quests)',
+    devReport?.summaryMetrics?.workoutMinutes === 4 &&
+    devReport?.summaryMetrics?.workouts === 1 &&
+    Boolean(activeMinsMetric) && activeMinsMetric.value === '4',
     'aiDevelopmentalReportService.synthesizeReport counts completed Dino Workouts in gross-motor metrics',
-    `Gross Motor Activity=${grossMotorMetric?.value}`
+    `summaryMetrics=${devReport?.summaryMetrics?.workoutMinutes}m/${devReport?.summaryMetrics?.workouts}, active mins=${activeMinsMetric?.value}`
   );
 
   // -------------------------------------------------------------------------
