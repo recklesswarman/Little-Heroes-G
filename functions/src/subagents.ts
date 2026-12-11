@@ -10,6 +10,7 @@ import { onCall, HttpsError } from "firebase-functions/v2/https";
 import { GoogleGenAI, Type } from "@google/genai";
 import { getApps, initializeApp } from "firebase-admin/app";
 import { FieldValue, getFirestore } from "firebase-admin/firestore";
+import { logGeminiUsage } from "./storyEngine/geminiUsage";
 
 if (!getApps().length) {
   initializeApp();
@@ -78,6 +79,12 @@ async function moderateSubmission(
         maxOutputTokens: 80
       }
     });
+    logGeminiUsage({
+      feature: "subagent_moderation",
+      model: "gemini-3.8-flash",
+      response: res,
+      extra: { hasPhoto: Boolean(photo) }
+    });
 
     if (res.text) {
       const parsed = JSON.parse(res.text);
@@ -133,6 +140,12 @@ async function evaluateHabitProof(
         maxOutputTokens: 100
       }
     });
+    logGeminiUsage({
+      feature: "subagent_habit_verification",
+      model: "gemini-3.8-flash",
+      response: res,
+      extra: { hasPhoto: Boolean(photo) }
+    });
 
     if (res.text) {
       const parsed = JSON.parse(res.text);
@@ -187,6 +200,12 @@ async function calculateRewardsAndProgression(
         },
         maxOutputTokens: 120
       }
+    });
+    logGeminiUsage({
+      feature: "subagent_reward_progression",
+      model: "gemini-3.8-flash",
+      response: res,
+      extra: { petId }
     });
 
     if (res.text) {
@@ -389,6 +408,12 @@ Tailor the tasks to be fun, actionable, and age-appropriate (e.g. for toddlers, 
           },
           maxOutputTokens: 600
         }
+      });
+      logGeminiUsage({
+        feature: "subagent_micro_quests",
+        model: "gemini-3.8-flash",
+        response: result,
+        extra: { ageTier: isToddler ? "toddler" : "kid" }
       });
 
       let quests: any[] = [];

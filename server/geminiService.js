@@ -7,6 +7,7 @@ import {
 import { cleanName } from '../shared/storyEngine/safety.js';
 import { buildRequest, generateBedtimeChapter, generateBedtimeStory } from '../shared/storyEngine/engine.js';
 import { makeGeminiGenerate } from '../shared/storyEngine/gemini.js';
+import { logGeminiUsage } from '../shared/storyEngine/geminiUsage.js';
 import { checkPictureWithGemini } from '../shared/storyEngine/picturePose.js';
 
 let WebSocketServer = null;
@@ -307,6 +308,13 @@ export async function handleChatRequest(req, res) {
 
     const response = await chat.sendMessage({
       message: userMessage
+    });
+
+    logGeminiUsage({
+      feature: 'express_chat',
+      model,
+      response,
+      extra: { petId: normalizedPetId, speedMode: String(speedMode || 'smart') }
     });
 
     const replyText = response.text || '';
