@@ -8194,7 +8194,7 @@ class Store {
     if (petId) {
       this.choosePet(String(petId), 'starter');
     } else {
-      this.saveState(true);
+      this.saveState();
       this.notify();
     }
   }
@@ -8218,7 +8218,7 @@ class Store {
     }
     hero.hasCompletedOnboarding = true;
     this.state.selectedHero.hasCompletedOnboarding = true;
-    this.saveState(true);
+    this.saveState();
     this.notify();
   }
 
