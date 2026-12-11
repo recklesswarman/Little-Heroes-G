@@ -15,7 +15,7 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  test:
+  root-tests:
     permissions:
       contents: read
     runs-on: ubuntu-latest
@@ -28,10 +28,7 @@ jobs:
         with:
           node-version: 22
           cache: 'npm'
-          cache-dependency-path: |
-            package-lock.json
-            functions/package-lock.json
-            functions-ledger/package-lock.json
+          cache-dependency-path: package-lock.json
       # The Pi voice service check (scratch/fixtures/check_voice_extras.py) runs the real
       # Python service with stub models; it needs numpy.
       - name: Set up Python
@@ -42,14 +39,44 @@ jobs:
         run: python -m pip install --quiet numpy
       - name: Install dependencies
         run: npm ci
-      - name: Lint
-        run: npm run lint
       - name: Test
         run: npm test
+
+  root-lint-build:
+    permissions:
+      contents: read
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: 'npm'
+          cache-dependency-path: package-lock.json
+      - name: Install dependencies
+        run: npm ci
+      - name: Lint
+        run: npm run lint
       - name: Build
         run: npm run build
-      # Same steps the "Deploy Firebase Functions" workflow runs on main, so a Functions
-      # lint/type failure shows up on the PR instead of breaking the deploy after merge.
+
+  # Same steps the "Deploy Firebase Functions" workflow runs on main, so a Functions
+  # lint/type failure shows up on the PR instead of breaking the deploy after merge.
+  functions:
+    permissions:
+      contents: read
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: 'npm'
+          cache-dependency-path: functions/package-lock.json
       - name: Install function dependencies
         working-directory: functions
         run: npm ci
@@ -59,6 +86,20 @@ jobs:
       - name: Build functions
         working-directory: functions
         run: npm run build
+
+  functions-ledger:
+    permissions:
+      contents: read
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: 'npm'
+          cache-dependency-path: functions-ledger/package-lock.json
       - name: Install ledger function dependencies
         working-directory: functions-ledger
         run: npm ci
@@ -68,6 +109,37 @@ jobs:
       - name: Build ledger functions
         working-directory: functions-ledger
         run: npm run build
+
+  # Required status check gate for branch protection on main.
+  test:
+    permissions:
+      contents: read
+    runs-on: ubuntu-latest
+    needs:
+      - root-tests
+      - root-lint-build
+      - functions
+      - functions-ledger
+    if: always()
+    steps:
+      - name: Verify required CI jobs succeeded
+        env:
+          ROOT_TESTS_RESULT: ${{ needs.root-tests.result }}
+          ROOT_LINT_BUILD_RESULT: ${{ needs.root-lint-build.result }}
+          FUNCTIONS_RESULT: ${{ needs.functions.result }}
+          FUNCTIONS_LEDGER_RESULT: ${{ needs.functions-ledger.result }}
+        run: |
+          echo "root-tests: ${ROOT_TESTS_RESULT}"
+          echo "root-lint-build: ${ROOT_LINT_BUILD_RESULT}"
+          echo "functions: ${FUNCTIONS_RESULT}"
+          echo "functions-ledger: ${FUNCTIONS_LEDGER_RESULT}"
+          if [ "${ROOT_TESTS_RESULT}" != "success" ] || \
+             [ "${ROOT_LINT_BUILD_RESULT}" != "success" ] || \
+             [ "${FUNCTIONS_RESULT}" != "success" ] || \
+             [ "${FUNCTIONS_LEDGER_RESULT}" != "success" ]; then
+            echo "One or more required CI jobs did not succeed."
+            exit 1
+          fi
 
   ledger-emulator:
     permissions:
