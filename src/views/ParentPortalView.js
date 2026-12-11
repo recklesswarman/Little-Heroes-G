@@ -3,6 +3,7 @@ import { Sound } from '../audio/sfx.js';
 import { processProfilePhoto } from '../utils/photoUploader.js';
 import { escapeHtml } from '../utils/escapeHtml.js';
 import { getBuildLabel } from '../components/TopHeader.js';
+import { setFridgeMode } from '../services/fridgeModeService.js';
 import { safeImageUrl } from '../utils/safeImageUrl.js';
 import { registerPasskey, isPasskeySupported } from '../services/passkeyClient.js';
 import { ledgerClient } from '../services/ledgerClient.js';
@@ -1126,18 +1127,24 @@ export function renderParentPortalView() {
 
           <!-- Collapsed Household & Devices Accordion -->
           <div class="bg-surface-container/80 rounded-3xl border-2 border-surface-container-highest overflow-hidden">
-            <button id="admin-household-devices-toggle" type="button" aria-expanded="${isHouseholdDevicesExpanded ? 'true' : 'false'}" class="w-full px-5 py-4 min-h-[52px] flex items-center justify-between gap-3 text-left hover:bg-surface-bright/40 transition-colors">
-              <div class="flex items-center gap-3 min-w-0">
-                <div class="w-9 h-9 rounded-xl bg-secondary/20 text-secondary border border-secondary/40 flex items-center justify-center shrink-0">
-                  <span class="material-symbols-outlined text-lg" style="font-variation-settings: 'FILL' 1;">home</span>
+            <div class="px-4 sm:px-5 py-3 flex items-center justify-between gap-2">
+              <button id="admin-household-devices-toggle" type="button" aria-expanded="${isHouseholdDevicesExpanded ? 'true' : 'false'}" class="flex-1 min-w-0 min-h-[44px] flex items-center justify-between gap-3 text-left hover:bg-surface-bright/40 rounded-2xl px-1.5 py-1 transition-colors">
+                <div class="flex items-center gap-3 min-w-0">
+                  <div class="w-9 h-9 rounded-xl bg-secondary/20 text-secondary border border-secondary/40 flex items-center justify-center shrink-0">
+                    <span class="material-symbols-outlined text-lg" style="font-variation-settings: 'FILL' 1;">home</span>
+                  </div>
+                  <div class="min-w-0">
+                    <h3 class="font-headline text-sm sm:text-base font-black text-inverse-surface truncate">Household &amp; Devices</h3>
+                    <p class="text-[11px] text-on-surface-variant font-bold truncate">${escapeHtml(state.household.name)} • Code ${state.household.syncCode} • ${(state.household.parents || []).length} Admin(s) • ${Object.values(state.devices || {}).filter(d => d && !d.revoked).length || 1} Device(s)</p>
+                  </div>
                 </div>
-                <div class="min-w-0">
-                  <h3 class="font-headline text-sm sm:text-base font-black text-inverse-surface truncate">Household &amp; Devices</h3>
-                  <p class="text-[11px] text-on-surface-variant font-bold truncate">${escapeHtml(state.household.name)} • Code ${state.household.syncCode} • ${(state.household.parents || []).length} Admin(s) • ${Object.values(state.devices || {}).filter(d => d && !d.revoked).length || 1} Device(s)</p>
-                </div>
-              </div>
-              <span class="material-symbols-outlined text-xl text-on-surface-variant transition-transform duration-200 shrink-0 ${isHouseholdDevicesExpanded ? 'rotate-180' : ''}">expand_more</span>
-            </button>
+                <span class="material-symbols-outlined text-xl text-on-surface-variant transition-transform duration-200 shrink-0 ${isHouseholdDevicesExpanded ? 'rotate-180' : ''}">expand_more</span>
+              </button>
+              <button id="admin-link-household-btn" type="button" class="shrink-0 min-h-[44px] bg-surface-container-high hover:bg-surface-bright text-inverse-surface font-headline text-xs font-black px-3 py-2 rounded-xl border border-surface-container-highest flex items-center gap-1.5 active:scale-95 transition-colors">
+                <span class="material-symbols-outlined text-sm">devices</span>
+                <span>Device Link</span>
+              </button>
+            </div>
 
             ${
               isHouseholdDevicesExpanded
@@ -1182,10 +1189,6 @@ export function renderParentPortalView() {
                   <button id="admin-sync-now-btn" class="bg-primary/20 hover:bg-primary/30 text-primary border border-primary/40 font-headline text-xs font-black px-3.5 py-2.5 rounded-xl flex items-center gap-1.5 active:scale-95 transition-all shadow-xs" title="Perform a real-time data pull to verify device data is synced across all family devices">
                     <span class="material-symbols-outlined text-sm">sync</span>
                     Sync Now
-                  </button>
-                  <button id="admin-link-household-btn" class="bg-surface-container-high hover:bg-surface-bright text-inverse-surface font-headline text-xs font-black px-3.5 py-2.5 rounded-xl border border-surface-container-highest flex items-center gap-1.5 active:scale-95">
-                    <span class="material-symbols-outlined text-sm">devices</span>
-                    Device Link
                   </button>
                   <button id="admin-remove-test-data-btn" class="bg-surface-container-high hover:bg-error/20 hover:text-error text-on-surface-variant font-headline text-xs font-black px-3.5 py-2.5 rounded-xl border border-surface-container-highest flex items-center gap-1.5 active:scale-95 transition-colors" title="Remove all default test kids and start with fresh family">
                     <span class="material-symbols-outlined text-sm">mop</span>
@@ -3627,7 +3630,23 @@ export function renderParentPortalView() {
             </ul>
           </details>
 
-          <!-- App build + clean reload: the header badge is hidden on phones, so it lives here too -->
+          <!-- Fridge Display mode (per-device kiosk board) -->
+          <div class="bg-surface-container rounded-3xl p-4 sm:p-5 border-2 border-surface-container-highest card-shadow flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div class="flex items-center gap-3 min-w-0">
+              <div class="w-10 h-10 rounded-2xl bg-surface-container-high text-cyan-300 flex items-center justify-center shrink-0">
+                <span class="material-symbols-outlined" style="font-variation-settings: 'FILL' 1;">kitchen</span>
+              </div>
+              <div class="min-w-0">
+                <h3 class="font-headline text-sm font-black text-inverse-surface">Fridge Display</h3>
+                <p class="text-[11px] text-on-surface-variant font-bold">Turn this device into the family Fridge Display board. Saved on this device only.</p>
+              </div>
+            </div>
+            <button id="parent-fridge-mode-btn" type="button" class="shrink-0 bg-cyan-500/20 hover:bg-cyan-500/30 text-cyan-300 border border-cyan-400/40 font-headline text-xs font-black px-4 py-2.5 rounded-2xl chunky-btn-sm flex items-center justify-center gap-1.5 active:scale-95">
+              <span class="material-symbols-outlined text-base" style="font-variation-settings: 'FILL' 1;">kitchen</span> Turn on Fridge Mode
+            </button>
+          </div>
+
+          <!-- App build + clean reload -->
           <div class="bg-surface-container rounded-3xl p-4 sm:p-5 border-2 border-surface-container-highest card-shadow flex items-center justify-between gap-3">
             <div class="flex items-center gap-3 min-w-0">
               <div class="w-10 h-10 rounded-2xl bg-surface-container-high text-primary flex items-center justify-center shrink-0">
@@ -4076,6 +4095,15 @@ export function renderParentPortalView() {
                     <span class="px-3 py-1 rounded-full text-[10px] font-black uppercase bg-secondary text-on-secondary border-secondary-container shadow-xs">✓ Always on</span>
                   </div>
                   <p class="text-xs text-on-surface-variant">Require entering your secret 4–8 digit PIN code to unlock the Parent Portal.</p>
+                  ${
+                    !isPasskeySupported()
+                      ? `<p id="pin-http-fallback-note" class="text-[10px] font-bold text-secondary bg-secondary/10 border border-secondary/30 rounded-xl px-2.5 py-1.5 leading-snug">${
+                          settings.pinLockEnabled === false
+                            ? 'Plain HTTP device detected: PIN fallback stays active on this device because Fingerprint passkeys require HTTPS.'
+                            : 'Plain HTTP device detected: this device uses PIN fallback when Fingerprint passkeys are unavailable.'
+                        }</p>`
+                      : ''
+                  }
                 </div>
 
                 <div class="flex flex-col gap-2 pt-2 border-t border-surface-container-highest/60">
@@ -4730,6 +4758,11 @@ function renderNewHouseholdModal() {
 }
 
 export function attachParentPortalListeners() {
+  document.getElementById('parent-fridge-mode-btn')?.addEventListener('click', () => {
+    Sound.click();
+    setFridgeMode(true);
+    store.navigate('fridge');
+  });
   document.getElementById('parent-reload-latest-btn')?.addEventListener('click', () => {
     Sound.click();
     if (typeof window.forceAppHardRefresh === 'function') window.forceAppHardRefresh();
@@ -7949,9 +7982,11 @@ export function attachParentPortalListeners() {
       // Only the companion rules go to the Cloud Function (never the PIN),
       // saved under each kid's id so the chatWithPet fallback finds them.
       const rules = store.getCompanionRules();
-      const heroes = (store.getState().heroes || []).filter((h) => h && h.id);
+      const state = store.getState();
+      const householdCode = state.household?.syncCode || '';
+      const heroes = (state.heroes || []).filter((h) => h && h.id);
       const results = await Promise.all(heroes.map((h) =>
-        cloudFunctionsService.updateCompanionSettings({ heroId: h.id, settings: rules }).catch(() => null)
+        cloudFunctionsService.updateCompanionSettings({ householdCode, heroId: h.id, settings: rules }).catch(() => null)
       ));
       const anyCloud = results.some((r) => r && r.status === 'success');
       flashFeedback('companion-rules-feedback', anyCloud ? '✓ Rules saved' : `✓ Rules ${savedLabel()}`);
