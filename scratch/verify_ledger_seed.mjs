@@ -98,16 +98,26 @@ async function run() {
     const a = await wallet();
     return (a.balances.HABIT_TOKENS - b.balances.HABIT_TOKENS) - 50 * (a.heroLevel - b.heroLevel);
   };
-  assert.equal(await earned({ activityType: 'toothbrush_battle', activityId: 'sugar_bandit', cycleId: 'tb_1' }),
+  assert.equal(await earned({ activityType: 'toothbrush_battle', activityId: 'sugar_bandit', cycleId: 'tb_1', taskId: 'morning_brush' }),
     rule('toothbrush_battle:sugar_bandit').tokens, 'boss rule pays the boss amount');
   const bossTwo = plan.rewardRules.find((r) => r.activityType === 'toothbrush_battle' && r.activityId && r.tokens !== rule('toothbrush_battle').tokens);
   if (bossTwo) {
-    assert.equal(await earned({ activityType: 'toothbrush_battle', activityId: bossTwo.activityId, cycleId: 'tb_3' }), bossTwo.tokens, 'each boss pays its own amount');
+    assert.equal(await earned({ activityType: 'toothbrush_battle', activityId: bossTwo.activityId, cycleId: 'tb_3', taskId: 'bedtime_brush' }), bossTwo.tokens, 'each boss pays its own amount');
   }
-  // Two brushes a day (morning and evening): a third battle that day is refused.
+  // Two brushes a day (morning and evening): a third battle that day pays nothing.
   if (bossTwo) {
-    await assert.rejects(call(TABLET, 'recordActivity', { heroId: 'hero_a', petId: '1', activityType: 'toothbrush_battle', activityId: 'unknown_boss', cycleId: 'tb_2' }), /daily cap/, 'only two brushes a day');
+    assert.equal(await earned({ activityType: 'toothbrush_battle', activityId: 'unknown_boss', cycleId: 'tb_2', taskId: 'bedtime_brush' }), 0, 'only one evening brush a day');
+    assert.equal(await earned({ activityType: 'toothbrush_battle', activityId: 'unknown_boss', cycleId: 'tb_2', taskId: 'morning_brush' }), 0, 'only one morning brush a day');
   }
+  // Each battle sends its points to a parent.
+  const brushReqs = (await hRef.collection('approval_requests').where('heroId', '==', 'hero_a').get()).docs.map((d) => d.data()).filter((r) => /brush/.test(r.taskId));
+  assert.deepEqual(brushReqs.map((r) => r.taskId).sort(), bossTwo ? ['bedtime_brush', 'morning_brush'] : ['morning_brush'], 'each brush goes to a parent once');
+  assert.ok(brushReqs.every((r) => r.amount === rule('toothbrush_battle').points && r.amount > 0), 'with the brush points');
+  // The parent approves them, so the next day's brushes are open again.
+  await hRef.collection('parent_sessions').doc(PARENT.uid).set({ expiresAt: NOW + 10 * 24 * 60 * 60 * 1000 });
+  const ptsBefore = (await wallet()).balances.GOLD_POINTS;
+  for (const r of brushReqs) await call(PARENT, 'approveTaskPoints', { requestId: r.requestId });
+  assert.equal((await wallet()).balances.GOLD_POINTS, ptsBefore + brushReqs.reduce((a, r) => a + r.amount, 0), 'approving pays the brush points');
   const DAY = 24 * 60 * 60 * 1000;
   const bBefore = await wallet();
   await call(TABLET, 'recordActivity', { heroId: 'hero_a', petId: '1', activityType: 'toothbrush_battle', activityId: 'unknown_boss', cycleId: 'tb_2' }, NOW + DAY);
