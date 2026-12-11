@@ -259,7 +259,10 @@ await test('geminiLiveService classifies 1006/1011 as abnormal reconnectable err
 
   const statuses = [];
   const prevCb = geminiLiveService.onStatusCallback;
+  const prevGetHours = Date.prototype.getHours;
   geminiLiveService.onStatusCallback = (status, msg) => statuses.push({ status, msg });
+  // Keep checkCompanionRules() outside the bedtime window (20:00-05:59) regardless of runner clock/timezone.
+  Date.prototype.getHours = () => 12;
 
   try {
     // Abnormal close (1006)
@@ -307,6 +310,7 @@ await test('geminiLiveService classifies 1006/1011 as abnormal reconnectable err
       assert.equal(streamLifecycleMonitor.getPendingQueue().filter((e) => e.type === 'ws_abnormal_close').length, 0);
     }
   } finally {
+    Date.prototype.getHours = prevGetHours;
     geminiLiveService.onStatusCallback = prevCb;
     geminiLiveService.cleanup();
     globalThis.WebSocket = prevWs;
