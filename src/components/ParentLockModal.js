@@ -10,6 +10,7 @@ import { ledgerClient } from '../services/ledgerClient.js';
 import { isLegacyLedger } from '../services/walletService.js';
 import { speakRex } from '../services/voiceService.js';
 import { escapeHtml } from '../utils/escapeHtml.js';
+import { renderTabList, attachTabListKeyboard } from '../utils/ariaControls.js';
 import { renderFormField } from '../utils/formFieldHelpers.js';
 
 let isOpen = false;
@@ -85,24 +86,26 @@ export function renderParentLockModal() {
         <!-- Two-tab selector: Fingerprint & PIN -->
         ${
           enabledTabs.length > 1
-            ? `
-          <div class="grid ${tabGridClass} gap-2 bg-surface-container-high p-1.5 rounded-2xl border border-surface-container-highest">
-            ${enabledTabs
-              .map(
-                (tab) => `
-              <button data-auth-tab="${tab.id}" class="parent-auth-tab-btn min-h-[44px] flex items-center justify-center gap-1.5 py-2 px-2 rounded-xl font-headline text-xs font-black transition-all ${
-                activeAuthTab === tab.id
-                  ? 'bg-secondary text-on-secondary shadow-xs'
-                  : 'text-on-surface-variant hover:text-secondary'
-              }">
+            ? renderTabList({
+                id: 'parent-auth-tab-bar',
+                ariaLabel: 'Parent verification methods',
+                className: `grid ${tabGridClass} gap-2 bg-surface-container-high p-1.5 rounded-2xl border border-surface-container-highest`,
+                items: enabledTabs.map((tab) => ({
+                  id: `parent-auth-tab-${tab.id}`,
+                  controls: `parent-auth-tabpanel-${tab.id}`,
+                  selected: activeAuthTab === tab.id,
+                  dataAttrs: { 'data-auth-tab': tab.id },
+                  className: `parent-auth-tab-btn min-h-[44px] flex items-center justify-center gap-1.5 py-2 px-2 rounded-xl font-headline text-xs font-black transition-all ${
+                    activeAuthTab === tab.id
+                      ? 'bg-secondary text-on-secondary shadow-xs'
+                      : 'text-on-surface-variant hover:text-secondary'
+                  }`,
+                  content: `
                 <span class="material-symbols-outlined text-base">${tab.icon}</span>
                 <span>${tab.label}</span>
-              </button>
-            `
-              )
-              .join('')}
-          </div>
-        `
+              `
+                }))
+              })
             : `
           <div class="flex flex-col gap-2.5">
             <div class="bg-surface-container-high py-2 px-4 rounded-full border border-surface-container-highest text-center">
@@ -129,7 +132,7 @@ export function renderParentLockModal() {
         ${
           activeAuthTab === 'fingerprint' && allowFingerprint
             ? `
-          <div class="flex flex-col items-center gap-4 py-2 text-center animate-fade-in">
+          <div${enabledTabs.length > 1 ? ' id="parent-auth-tabpanel-fingerprint" role="tabpanel" aria-labelledby="parent-auth-tab-fingerprint"' : ''} class="flex flex-col items-center gap-4 py-2 text-center animate-fade-in">
             <div class="w-20 h-20 rounded-full bg-secondary/15 text-secondary border-3 border-secondary/40 flex items-center justify-center text-4xl shadow-inner animate-pulse-glow">
               <span class="material-symbols-outlined text-5xl">fingerprint</span>
             </div>
@@ -160,7 +163,7 @@ export function renderParentLockModal() {
         ${
           activeAuthTab === 'pin' && allowPin && needsFirstPin
             ? `
-          <div class="flex flex-col items-center gap-4 py-2 text-center animate-fade-in">
+          <div${enabledTabs.length > 1 ? ' id="parent-auth-tabpanel-pin" role="tabpanel" aria-labelledby="parent-auth-tab-pin"' : ''} class="flex flex-col items-center gap-4 py-2 text-center animate-fade-in">
             <div>
               <h3 class="font-headline text-base font-black text-inverse-surface">Create a Parent PIN</h3>
               <p class="text-xs text-on-surface-variant mt-1">Your family doesn't have a parent PIN yet. Choose 4 to 8 digits.</p>
@@ -185,7 +188,7 @@ export function renderParentLockModal() {
         `
             : activeAuthTab === 'pin' && allowPin
             ? `
-          <div class="flex flex-col items-center gap-4 py-1 text-center animate-fade-in">
+          <div${enabledTabs.length > 1 ? ' id="parent-auth-tabpanel-pin" role="tabpanel" aria-labelledby="parent-auth-tab-pin"' : ''} class="flex flex-col items-center gap-4 py-1 text-center animate-fade-in">
             <div>
               <h3 class="font-headline text-base font-black text-inverse-surface">Enter Parent PIN</h3>
               <p class="text-xs text-on-surface-variant mt-1">Enter your parent security code.</p>
@@ -317,17 +320,24 @@ export function attachParentLockListeners() {
     });
   }
 
+  const selectAuthTab = (tab) => {
+    if (tab) {
+      activeAuthTab = tab;
+      pinErrorMsg = '';
+      passkeyStatusMsg = '';
+      Sound.click();
+      store.notify();
+    }
+  };
+
   document.querySelectorAll('.parent-auth-tab-btn').forEach((btn) => {
     btn.addEventListener('click', () => {
-      const tab = btn.getAttribute('data-auth-tab');
-      if (tab) {
-        activeAuthTab = tab;
-        pinErrorMsg = '';
-        passkeyStatusMsg = '';
-        Sound.click();
-        store.notify();
-      }
+      selectAuthTab(btn.getAttribute('data-auth-tab'));
     });
+  });
+
+  attachTabListKeyboard('parent-auth-tab-bar', (tabEl) => {
+    selectAuthTab(tabEl.getAttribute('data-auth-tab'));
   });
 
   const forgotFingerprintBtn = document.getElementById('parent-pin-forgot-fingerprint-btn');
