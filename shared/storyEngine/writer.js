@@ -50,6 +50,13 @@ export function buildChapterPrompt({ request, bible, chapterIndex, previous = []
     : `Start exactly where the last chapter ended (same place, same people, same objects in hand).`;
   const words = chapterIndex === 1 || chapterIndex === 2 ? '170-220' : '130-170';
   const lastChoice = request.userChoices?.[chapterIndex - 1];
+  const daytimeSparks = [
+    request.daytimeAccomplishments?.length ? `today's accomplishments: ${request.daytimeAccomplishments.join(', ')}` : '',
+    request.petExpeditions?.length ? `companion expedition: ${request.petExpeditions.join(', ')}` : '',
+    request.equippedGear ? `equipped gear: ${request.equippedGear}` : '',
+    request.magicItem ? `special item: ${request.magicItem}` : '',
+    request.petName && request.petBackstory ? `${request.petName}'s backstory: ${request.petBackstory}` : ''
+  ].filter(Boolean);
 
   return `You are a gentle children's bedtime author writing chapter ${chapterIndex + 1} of 4 for a child aged ${request.ageBand}.
 
@@ -61,7 +68,7 @@ ${cast}
 
 LOOKS ARE FIXED${looks ? `: ${looks}` : ''} Never describe other clothes or colours for ${request.heroName}${request.petName ? ` or ${request.petName}` : ''}. These looks are for your reference: ${chapterIndex === 0 ? 'mention each at most once, in passing' : 'do not repeat the outfit or the colours in this chapter unless it matters to the action'}.
 
-PLOT: setting ${plot.setting}; problem ${plot.conflict}; key object ${plot.centralObject}; resolved through ${plot.resolution}.${spine ? `\nSPINE: ${spine}` : ''}
+PLOT: setting ${plot.setting}; problem ${plot.conflict}; key object ${plot.centralObject}; resolved through ${plot.resolution}.${spine ? `\nSPINE: ${spine}` : ''}${daytimeSparks.length ? `\nOPTIONAL DAYTIME SPARKS (weave in lightly only if they fit this chapter naturally; skip if not): ${daytimeSparks.join('; ')}.` : ''}
 
 STORY SO FAR:
 ${previous.length ? previous.map((p, i) => `Chapter ${i + 1}: ${p}`).join('\n') : '(this is the first chapter)'}

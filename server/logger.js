@@ -3,6 +3,7 @@
 // directly to stdout/stderr with automatic request correlation and secret/privacy redaction.
 import crypto from 'node:crypto';
 import { AsyncLocalStorage } from 'node:async_hooks';
+import { getTraceContext as getW3cTraceContext } from './traceContext.js';
 
 export const SERVICE_NAME = process.env.K_SERVICE || 'little-heroes-web';
 
@@ -21,7 +22,17 @@ const REDACTED_KEY_RE = /^(authorization|cookie|set-cookie|pin|newpin|currentpin
 export const requestContext = new AsyncLocalStorage();
 
 export function getRequestContext() {
-  return requestContext.getStore() || null;
+  const store = requestContext.getStore();
+  if (store) return store;
+  const w3c = getW3cTraceContext();
+  if (w3c) {
+    return {
+      requestId: w3c.requestId,
+      traceContext: w3c.traceId,
+      trace: w3c.gcpTrace
+    };
+  }
+  return null;
 }
 
 export function getRequestId() {

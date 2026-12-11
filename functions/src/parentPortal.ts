@@ -1,9 +1,10 @@
 // Parent Portal Insights & Controls Cloud Function powered by Google Gemini SDK (@google/genai)
 
 import { onCall, HttpsError } from "firebase-functions/v2/https";
+import * as logger from "firebase-functions/logger";
 import { GoogleGenAI, Type } from "@google/genai";
 import { getApps, initializeApp } from "firebase-admin/app";
-import { FieldValue, getFirestore } from "firebase-admin/firestore";
+import { Firestore, getFirestore, Timestamp } from "firebase-admin/firestore";
 import { errorSummary, extractRequestIdFromHeaders, logError } from "./logging";
 
 if (!getApps().length) {
@@ -19,31 +20,332 @@ export interface ParentSettings {
   tone: "gentle" | "energetic" | "focused";
 }
 
-export const updateCompanionSettings = onCall({ cors: true }, async (request) => {
-  if (!request.auth) {
+export interface ParentAuthContext {
+  uid: string;
+  email?: string | null;
+  emailVerified?: boolean;
+  signInProvider?: string | null;
+}
+
+const HOUSEHOLD_CODE_RE = /^[A-Za-z0-9_-]{4,32}$/;
+const HERO_ID_RE = /^[A-Za-z0-9_-]{1,128}$/;
+const ALLOWED_TONES = new Set<ParentSettings["tone"]>(["gentle", "energetic", "focused"]);
+const ALLOWED_SETTINGS_KEYS = new Set<keyof ParentSettings>([
+  "companionEnabled",
+  "maxDailyTurns",
+  "bedtimeHour",
+  "restrictedTopics",
+  "focusAreas",
+  "tone",
+]);
+const RESTRICTED_TOPIC_RE = /^[A-Za-z0-9 _'-]{1,40}$/;
+const FOCUS_AREA_RE = /^[a-z0-9_-]{1,40}$/;
+const MAX_DAILY_TURNS_MIN = 1;
+const MAX_DAILY_TURNS_MAX = 999; // 999 represents "Unlimited" in ParentPortalView and petCompanion
+const MAX_RESTRICTED_TOPICS = 30;
+const MAX_FOCUS_AREAS = 10;
+
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  if (value === null || typeof value !== "object" || Array.isArray(value)) {
+    return false;
+  }
+  const proto = Object.getPrototypeOf(value);
+  return proto === Object.prototype || proto === null;
+}
+
+export function normalizeHouseholdCode(raw: unknown): string {
+  if (typeof raw !== "string") {
+    throw new HttpsError("invalid-argument", "Invalid householdCode.");
+  }
+  const code = raw.trim().toUpperCase();
+  if (!HOUSEHOLD_CODE_RE.test(code)) {
+    throw new HttpsError("invalid-argument", "Invalid householdCode.");
+  }
+  return code;
+}
+
+export function validateHeroId(raw: unknown): string {
+  if (typeof raw !== "string") {
+    throw new HttpsError("invalid-argument", "Invalid heroId.");
+  }
+  const heroId = raw.trim();
+  if (!HERO_ID_RE.test(heroId)) {
+    throw new HttpsError("invalid-argument", "Invalid heroId.");
+  }
+  return heroId;
+}
+
+export function validateCompanionSettings(raw: unknown): Partial<ParentSettings> {
+  if (!isPlainObject(raw)) {
+    throw new HttpsError("invalid-argument", "Settings must be a plain object.");
+  }
+
+  const keys = Object.keys(raw);
+  if (keys.length === 0) {
+    throw new HttpsError("invalid-argument", "Settings must include at least one allowed field.");
+  }
+
+  for (const key of keys) {
+    if (!ALLOWED_SETTINGS_KEYS.has(key as keyof ParentSettings)) {
+      throw new HttpsError("invalid-argument", `Unexpected settings key: ${key}`);
+    }
+  }
+
+  const validated: Partial<ParentSettings> = {};
+
+  if ("companionEnabled" in raw) {
+    if (typeof raw.companionEnabled !== "boolean") {
+      throw new HttpsError("invalid-argument", "companionEnabled must be a boolean.");
+    }
+    validated.companionEnabled = raw.companionEnabled;
+  }
+
+  if ("maxDailyTurns" in raw) {
+    const val = raw.maxDailyTurns;
+    if (
+      typeof val !== "number" ||
+      !Number.isInteger(val) ||
+      val < MAX_DAILY_TURNS_MIN ||
+      val > MAX_DAILY_TURNS_MAX
+    ) {
+      throw new HttpsError(
+        "invalid-argument",
+        `maxDailyTurns must be an integer between ${MAX_DAILY_TURNS_MIN} and ${MAX_DAILY_TURNS_MAX}.`
+      );
+    }
+    validated.maxDailyTurns = val;
+  }
+
+  if ("bedtimeHour" in raw) {
+    const val = raw.bedtimeHour;
+    if (typeof val !== "number" || !Number.isInteger(val) || val < 0 || val > 23) {
+      throw new HttpsError("invalid-argument", "bedtimeHour must be an integer between 0 and 23.");
+    }
+    validated.bedtimeHour = val;
+  }
+
+  if ("tone" in raw) {
+    const val = raw.tone;
+    if (typeof val !== "string" || !ALLOWED_TONES.has(val as ParentSettings["tone"])) {
+      throw new HttpsError("invalid-argument", "tone must be one of: gentle, energetic, focused.");
+    }
+    validated.tone = val as ParentSettings["tone"];
+  }
+
+  if ("restrictedTopics" in raw) {
+    const val = raw.restrictedTopics;
+    if (!Array.isArray(val) || val.length > MAX_RESTRICTED_TOPICS) {
+      throw new HttpsError(
+        "invalid-argument",
+        `restrictedTopics must be an array of at most ${MAX_RESTRICTED_TOPICS} items.`
+      );
+    }
+    const topics: string[] = [];
+    for (const item of val) {
+      if (typeof item !== "string") {
+        throw new HttpsError("invalid-argument", "Each restricted topic must be a string.");
+      }
+      const trimmed = item.trim();
+      if (!RESTRICTED_TOPIC_RE.test(trimmed)) {
+        throw new HttpsError("invalid-argument", "Invalid restricted topic value.");
+      }
+      if (!topics.includes(trimmed)) {
+        topics.push(trimmed);
+      }
+    }
+    validated.restrictedTopics = topics;
+  }
+
+  if ("focusAreas" in raw) {
+    const val = raw.focusAreas;
+    if (!Array.isArray(val) || val.length > MAX_FOCUS_AREAS) {
+      throw new HttpsError(
+        "invalid-argument",
+        `focusAreas must be an array of at most ${MAX_FOCUS_AREAS} items.`
+      );
+    }
+    const areas: string[] = [];
+    for (const item of val) {
+      if (typeof item !== "string") {
+        throw new HttpsError("invalid-argument", "Each focus area must be a string.");
+      }
+      const trimmed = item.trim();
+      if (!FOCUS_AREA_RE.test(trimmed)) {
+        throw new HttpsError("invalid-argument", "Invalid focus area value.");
+      }
+      if (!areas.includes(trimmed)) {
+        areas.push(trimmed);
+      }
+    }
+    validated.focusAreas = areas;
+  }
+
+  return validated;
+}
+
+export function isRealParentAccount(
+  auth: ParentAuthContext,
+  householdData: Record<string, unknown>
+): boolean {
+  const provider = String(auth.signInProvider || "");
+  if (provider === "" || provider === "anonymous" || provider === "custom") {
+    return false;
+  }
+
+  const parentUids = Array.isArray(householdData.parentUids) ? householdData.parentUids : [];
+  if (parentUids.includes(auth.uid)) {
+    return true;
+  }
+
+  if (auth.emailVerified === true && typeof auth.email === "string" && auth.email.trim().length > 0) {
+    const normalizedEmail = auth.email.trim().toLowerCase();
+    const parentEmails = Array.isArray(householdData.parentEmails) ? householdData.parentEmails : [];
+    if (
+      parentEmails.some(
+        (entry) => typeof entry === "string" && entry.trim().toLowerCase() === normalizedEmail
+      )
+    ) {
+      return true;
+    }
+  }
+
+  return false;
+}
+
+export async function hasActiveParentSession(
+  db: Firestore,
+  householdCode: string,
+  uid: string,
+  nowMs: number = Date.now()
+): Promise<boolean> {
+  const sessSnap = await db
+    .collection("households")
+    .doc(householdCode)
+    .collection("parent_sessions")
+    .doc(uid)
+    .get();
+  if (!sessSnap.exists) {
+    return false;
+  }
+  const expiresAt = sessSnap.data()?.expiresAt;
+  let expMs: number;
+  if (expiresAt instanceof Timestamp) {
+    expMs = expiresAt.toMillis();
+  } else if (expiresAt && typeof (expiresAt as { toMillis?: unknown }).toMillis === "function") {
+    expMs = (expiresAt as { toMillis: () => number }).toMillis();
+  } else if (typeof expiresAt === "number") {
+    expMs = expiresAt;
+  } else {
+    expMs = Date.parse(String(expiresAt || ""));
+  }
+  return Number.isFinite(expMs) && expMs > nowMs;
+}
+
+export async function householdContainsHero(
+  db: Firestore,
+  householdCode: string,
+  householdData: Record<string, unknown>,
+  heroId: string
+): Promise<boolean> {
+  if (Array.isArray(householdData.heroes)) {
+    const foundInArray = householdData.heroes.some(
+      (entry) =>
+        entry !== null &&
+        typeof entry === "object" &&
+        ((entry as Record<string, unknown>).id === heroId ||
+          (entry as Record<string, unknown>).heroId === heroId)
+    );
+    if (foundInArray) {
+      return true;
+    }
+  }
+
+  const heroesMap = householdData.heroesMap;
+  if (
+    heroesMap !== null &&
+    typeof heroesMap === "object" &&
+    !Array.isArray(heroesMap) &&
+    Object.prototype.hasOwnProperty.call(heroesMap, heroId) &&
+    (heroesMap as Record<string, unknown>)[heroId] != null
+  ) {
+    return true;
+  }
+
+  const heroSubdoc = await db
+    .collection("households")
+    .doc(householdCode)
+    .collection("heroes")
+    .doc(heroId)
+    .get();
+  return heroSubdoc.exists;
+}
+
+export async function handleUpdateCompanionSettings(
+  db: Firestore,
+  auth: ParentAuthContext | null | undefined,
+  rawData: unknown,
+  nowMs: number = Date.now()
+): Promise<{ status: "success"; updated: Partial<ParentSettings> }> {
+  if (!auth || !auth.uid) {
     throw new HttpsError("unauthenticated", "Only parents can update settings.");
   }
 
-  const { heroId, settings } = (request.data || {}) as { heroId: string; settings: Partial<ParentSettings> };
-  if (!heroId) {
-    throw new HttpsError("invalid-argument", "Missing heroId.");
+  if (!isPlainObject(rawData)) {
+    throw new HttpsError("invalid-argument", "Invalid request payload.");
   }
 
-  const db = getFirestore();
-  // Verify caller has parental permission over this hero doc
-  const heroRef = db.collection("heroes").doc(heroId);
-  const heroSnap = await heroRef.get();
+  const householdCode = normalizeHouseholdCode(rawData.householdCode);
+  const heroId = validateHeroId(rawData.heroId);
+  const validatedSettings = validateCompanionSettings(rawData.settings);
 
-  if (!heroSnap.exists) {
-    await heroRef.set({ parentUid: request.auth.uid, createdAt: FieldValue.serverTimestamp() }, { merge: true });
-  } else if (heroSnap.data()?.parentUid && heroSnap.data()?.parentUid !== request.auth.uid) {
+  const householdRef = db.collection("households").doc(householdCode);
+  const householdSnap = await householdRef.get();
+  if (!householdSnap.exists) {
     throw new HttpsError("permission-denied", "Unauthorized parent account.");
-  } else if (!heroSnap.data()?.parentUid) {
-    await heroRef.set({ parentUid: request.auth.uid }, { merge: true });
   }
 
-  await heroRef.collection("settings").doc("aiCompanion").set(settings, { merge: true });
-  return { status: "success", updated: settings };
+  const householdData = (householdSnap.data() || {}) as Record<string, unknown>;
+  const revokedUids = Array.isArray(householdData.revokedUids) ? householdData.revokedUids : [];
+  if (revokedUids.includes(auth.uid)) {
+    throw new HttpsError("permission-denied", "Device has been revoked.");
+  }
+
+  const authorized =
+    isRealParentAccount(auth, householdData) ||
+    (await hasActiveParentSession(db, householdCode, auth.uid, nowMs));
+  if (!authorized) {
+    throw new HttpsError("permission-denied", "Unauthorized parent account.");
+  }
+
+  const heroInHousehold = await householdContainsHero(db, householdCode, householdData, heroId);
+  if (!heroInHousehold) {
+    throw new HttpsError("permission-denied", "Hero does not belong to this household.");
+  }
+
+  await db
+    .collection("heroes")
+    .doc(heroId)
+    .collection("settings")
+    .doc("aiCompanion")
+    .set(validatedSettings, { merge: true });
+
+  return { status: "success", updated: validatedSettings };
+}
+
+export const updateCompanionSettings = onCall({ cors: true }, async (request) => {
+  const auth: ParentAuthContext | null = request.auth
+    ? {
+        uid: request.auth.uid,
+        email: typeof request.auth.token?.email === "string" ? request.auth.token.email : null,
+        emailVerified: request.auth.token?.email_verified === true,
+        signInProvider:
+          typeof request.auth.token?.firebase?.sign_in_provider === "string"
+            ? request.auth.token.firebase.sign_in_provider
+            : null,
+      }
+    : null;
+
+  return handleUpdateCompanionSettings(getFirestore(), auth, request.data);
 });
 
 export interface ParentInsightsRequest {
@@ -146,9 +448,17 @@ Generate a concise, uplifting Parent Insight report in valid JSON:
     });
 
     let insights: any = null;
+    let degraded = false;
     try {
       insights = JSON.parse(response.text || "{}");
-    } catch {
+    } catch (parseErr) {
+      degraded = true;
+      logger.warn("Parent insights JSON parse failed; using static fallback", {
+        event: "parent_insights_parse_fallback",
+        reason: "parse_error",
+        errorMessage: parseErr instanceof Error ? parseErr.message : String(parseErr),
+        responseLength: typeof response.text === "string" ? response.text.length : 0
+      });
       insights = {
         executiveSummary: "Your little heroes are building strong daily habits and demonstrating great consistency!",
         praiseHighlights: ["Consistent daily routine completion", "Great enthusiasm for learning quests"],
@@ -161,6 +471,7 @@ Generate a concise, uplifting Parent Insight report in valid JSON:
     return {
       household,
       insights,
+      ...(degraded ? { degraded: true } : {}),
       generatedAt: new Date().toISOString()
     };
   } catch (error: any) {
@@ -169,6 +480,7 @@ Generate a concise, uplifting Parent Insight report in valid JSON:
       requestId,
       status: 500,
       error: errorSummary(error),
+      errorMessage: error instanceof Error ? error.message : String(error),
     });
     throw new HttpsError("internal", error.message || "Failed to generate parent insights.");
   }

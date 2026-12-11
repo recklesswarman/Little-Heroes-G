@@ -65,7 +65,25 @@ export function buildRequest(body = {}, { realm, moral } = {}) {
     customWish,
     // True when a wish was given but could not be used (filtered or against an avoid-topic): for the safety log.
     wishDropped: typeof body.customWish === 'string' && body.customWish.trim().length > 0 && !customWish,
-    magicItem: cleanField(body.magicItem, 40) || '',
+    magicItem: cleanField(body.magicItem, 40, { avoidTopics }) || '',
+    daytimeAccomplishments: (Array.isArray(body.daytimeAccomplishments) ? body.daytimeAccomplishments : [])
+      .map(item => cleanField(typeof item === 'string' ? item : '', 80, { avoidTopics }))
+      .filter(Boolean)
+      .slice(0, 4),
+    petExpeditions: (Array.isArray(body.petExpeditions) ? body.petExpeditions : [])
+      .map(item => cleanField(typeof item === 'string' ? item : '', 80, { avoidTopics }))
+      .filter(Boolean)
+      .slice(0, 4),
+    equippedGear: cleanField(
+      typeof body.equippedGear === 'string'
+        ? body.equippedGear
+        : (typeof body.equippedWeapon === 'string'
+          ? body.equippedWeapon
+          : (body.equippedWeapon?.title || body.equippedWeapon?.name || '')),
+      60,
+      { avoidTopics }
+    ) || '',
+    petBackstory: cleanField(body.petBackstory, 160, { avoidTopics }) || '',
     tone: TONES.includes(body.tone) ? body.tone : 'calm',
     ageBand: AGE_BANDS.includes(body.ageBand) ? body.ageBand : '5-6',
     avoidTopics,

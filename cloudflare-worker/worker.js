@@ -102,6 +102,44 @@ export async function readJsonBody(request, maxBytes = MAX_BODY_BYTES) {
 
 const WORKER_SERVICE_NAME = "little-heroes-image-worker";
 const SEVERITY_BY_LEVEL = { debug: "DEBUG", log: "INFO", info: "INFO", warn: "WARNING", error: "ERROR" };
+const W3C_TRACEPARENT_RE = /^00-([0-9a-f]{32})-([0-9a-f]{16})-([0-9a-f]{2})$/;
+const REQUEST_ID_RE = /^[A-Za-z0-9._-]{1,128}$/;
+const ZERO_TRACE_ID = "0".repeat(32);
+const ZERO_SPAN_ID = "0".repeat(16);
+
+function randomHex(byteCount) {
+  const buf = new Uint8Array(byteCount);
+  globalThis.crypto.getRandomValues(buf);
+  let out = "";
+  for (let i = 0; i < buf.length; i++) out += buf[i].toString(16).padStart(2, "0");
+  return out;
+}
+
+/** Validates incoming W3C traceparent and X-Request-Id, generating fresh valid IDs when absent or invalid. */
+export function parseWorkerTraceContext(request) {
+  const rawTp = (request.headers.get("traceparent") || "").trim();
+  const rawReqId = (request.headers.get("X-Request-Id") || request.headers.get("CF-Ray") || "").trim();
+
+  let traceId = "";
+  let spanId = "";
+  let traceparent = "";
+  const m = W3C_TRACEPARENT_RE.exec(rawTp);
+  if (m && m[1] !== ZERO_TRACE_ID && m[2] !== ZERO_SPAN_ID) {
+    traceId = m[1];
+    spanId = m[2];
+    traceparent = rawTp;
+  } else {
+    traceId = randomHex(16);
+    spanId = randomHex(8);
+    traceparent = `00-${traceId}-${spanId}-01`;
+  }
+
+  const requestId = REQUEST_ID_RE.test(rawReqId)
+    ? rawReqId
+    : (typeof globalThis.crypto.randomUUID === "function" ? globalThis.crypto.randomUUID() : randomHex(16));
+
+  return { traceId, spanId, traceparent, requestId };
+}
 
 /** One structured log line (Workers Logs indexes the JSON fields): logEvent("warn", "model_failed", { model, message }). */
 export function logEvent(level, event, fields = {}) {
@@ -161,7 +199,7 @@ export function buildPhoenixInput({ prompt, seed, negative_prompt }) {
  * Cut the subject out of its background (transparent WebP) with the Images binding.
  * Never throws: on any problem the original picture comes back with cutout:false.
  */
-export async function cutoutBytes(env, bytes, requestId = null) {
+export async function cutoutBytes(env, bytes, traceFields = {}) {
   try {
     if (!env || !env.IMAGES || typeof env.IMAGES.input !== "function") return { bytes, cutout: false };
     const stream = new Response(bytes).body;
@@ -173,7 +211,8 @@ export async function cutoutBytes(env, bytes, requestId = null) {
     if (result.byteLength < 200) return { bytes, cutout: false };
     return { bytes: result, cutout: true };
   } catch (err) {
-    logEvent("warn", "cutout_failed", { requestId, message: String(err && err.message ? err.message : err).slice(0, 200) });
+    const ctx = typeof traceFields === "string" ? { requestId: traceFields } : (traceFields && typeof traceFields === "object" ? traceFields : {});
+    logEvent("warn", "cutout_failed", { ...ctx, message: String(err && err.message ? err.message : err).slice(0, 200) });
     return { bytes, cutout: false };
   }
 }
@@ -264,9 +303,9 @@ function sniffMime(bytes) {
 export default {
   async fetch(request, env) {
     const startMs = Date.now();
-    const rawReqId = request.headers.get("X-Request-Id") || request.headers.get("CF-Ray");
-    const requestId = (typeof rawReqId === "string" ? rawReqId.trim().replace(/[\r\n\t\x00-\x1f]/g, "").slice(0, 128) : "")
-      || globalThis.crypto.randomUUID();
+    const trace = parseWorkerTraceContext(request);
+    const requestId = trace.requestId;
+    const traceFields = { traceId: trace.traceId, requestId: trace.requestId };
     const url = new URL(request.url);
     const origin = request.headers.get("Origin");
     const originAllowed = !!origin && getAllowedOrigins(env).includes(origin);
@@ -274,12 +313,13 @@ export default {
     // CORS headers are only ever granted to an allowed origin (never "*").
     const corsHeaders = {
       "Vary": "Origin",
-      "X-Request-Id": requestId,
+      "X-Request-Id": trace.requestId,
+      "traceparent": trace.traceparent,
       ...(originAllowed ? {
         "Access-Control-Allow-Origin": origin,
         "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
-        "Access-Control-Allow-Headers": "Content-Type, X-Requested-With, X-Request-Id",
-        "Access-Control-Expose-Headers": "X-Image-Model, X-Request-Id",
+        "Access-Control-Allow-Headers": "Content-Type, X-Requested-With, traceparent, tracestate, X-Request-Id",
+        "Access-Control-Expose-Headers": "X-Image-Model, X-Request-Id, traceparent",
         "Access-Control-Max-Age": "86400"
       } : {})
     };
@@ -289,7 +329,7 @@ export default {
       const latencyMs = Date.now() - startMs;
       const level = status >= 500 ? "error" : status >= 400 ? "warn" : "log";
       logEvent(level, eventName, {
-        requestId,
+        ...traceFields,
         status,
         latencyMs,
         method: request.method,
@@ -344,7 +384,7 @@ export default {
       const cutBody = cutRead.body;
       const img = parseEditImage(cutBody.image);
       if (!img) return respond(json({ error: "image must be a PNG/JPEG/WebP data URI of at most 2 MB" }, 400, corsHeaders), "invalid_cutout_image");
-      const cut = await cutoutBytes(env, img.bytes, requestId);
+      const cut = await cutoutBytes(env, img.bytes, traceFields);
       const cutMime = cut.cutout ? "image/webp" : img.type;
       return respond(json({
         success: true,
@@ -395,7 +435,7 @@ export default {
       const finish = async (outBytes, model, extra = {}) => {
         let finalBytes = outBytes;
         let cutDone = false;
-        if (wantCutout) ({ bytes: finalBytes, cutout: cutDone } = await cutoutBytes(env, outBytes, requestId));
+        if (wantCutout) ({ bytes: finalBytes, cutout: cutDone } = await cutoutBytes(env, outBytes, traceFields));
         return { finalBytes, cutDone, model, extra };
       };
 
@@ -417,7 +457,7 @@ export default {
             break;
           } catch (editErr) {
             const message = String(editErr && editErr.message ? editErr.message : editErr).slice(0, 300);
-            logEvent("warn", "edit_failed", { requestId, model, message });
+            logEvent("warn", "edit_failed", { ...traceFields, model, message });
             attempts.push({ model, error: message });
           }
         }
@@ -451,7 +491,7 @@ export default {
           usedModel = FLUX2_KLEIN;
         } catch (kleinErr) {
           const message = String(kleinErr && kleinErr.message ? kleinErr.message : kleinErr).slice(0, 300);
-          logEvent("warn", "model_failed", { requestId, model: FLUX2_KLEIN, withReferences: true, message });
+          logEvent("warn", "model_failed", { ...traceFields, model: FLUX2_KLEIN, withReferences: true, message });
           attempts.push({ model: FLUX2_KLEIN, error: message });
         }
       }
@@ -466,7 +506,7 @@ export default {
           break;
         } catch (aiErr) {
           const message = String(aiErr && aiErr.message ? aiErr.message : aiErr).slice(0, 300);
-          logEvent("warn", "model_failed", { requestId, model, message });
+          logEvent("warn", "model_failed", { ...traceFields, model, message });
           attempts.push({ model, error: message });
         }
       }

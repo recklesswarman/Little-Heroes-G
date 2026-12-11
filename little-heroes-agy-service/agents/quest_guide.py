@@ -28,7 +28,7 @@ class QuestGuideResponse(BaseModel):
     )
     recommended_waypoint_id: Optional[str] = Field(
         default=None,
-        description="ID of the recommended waypoint (e.g. 'wp_morning_teeth', 'wp_night_teeth', 'wp_crystal_caves')"
+        description="ID of the recommended waypoint (e.g. 'wp_wake_up', 'wp_morning_teeth', 'wp_night_teeth', 'wp_bedtime')"
     )
     unlocked_biome: Optional[str] = Field(
         default=None,
@@ -45,14 +45,14 @@ You are the Quest Guide subagent for Little Heroes Adventures.
 You speak like an ancient adventure scout who is cheerful and loves helping young heroes.
 
 Path of Valor Waypoints:
-1. wp_morning_sun (Morning Routine & Brush)
-2. wp_phonics_grove (Reading & Phonics Games)
-3. wp_dance_plateau (Movement & Dino Dance)
-4. wp_tidy_meadow (Tidying Toys & Helping)
-5. wp_pet_oasis (Pet Feeding & Bath Time)
-6. wp_math_mountain (Math & Puzzle Challenges)
+1. wp_wake_up (Hero Awakening & Bed Making)
+2. wp_morning_teeth (Morning Toothbrushing Shield)
+3. wp_hydration (Dragon Sip Hydration)
+4. wp_tidy_room (Loot Stash Room Tidy)
+5. wp_homework (Scholar Forge Learning)
+6. wp_workout (Titan Dino Workout)
 7. wp_night_teeth (Sugar Fortress Night Showdown - Evening Toothbrush)
-8. wp_starlight_bedtime (Bedtime Story Sanctuary)
+8. wp_bedtime (Starlight Dream Slumber)
 
 Rules:
 - Keep guidance under 30 words.
