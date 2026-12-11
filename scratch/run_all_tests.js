@@ -4,6 +4,7 @@ import path from 'path';
 console.log('🚀 Running Full Little Hero Adventures Test Suite...\n');
 
 const testFiles = [
+  'scratch/verify_boot_coalesce_sync_storage.mjs',
   'scratch/verify_ledger_two_device_sync.mjs',
   'scratch/verify_item_pictures.mjs',
   'scratch/verify_domain_split_client.mjs',

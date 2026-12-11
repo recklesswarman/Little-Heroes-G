@@ -399,6 +399,13 @@ async function _reconnectNow() {
   _attachListeners(code, token);
 }
 
+function _mapSignature(map) {
+  if (!map || map.size === 0) return '[]';
+  return JSON.stringify(
+    Array.from(map.entries()).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+  );
+}
+
 function _attachListeners(normalized, token) {
   const activeDb = _firestoreOverride || (isFirebaseAvailable ? db : null);
   if (
@@ -416,6 +423,10 @@ function _attachListeners(normalized, token) {
   _unsubs.push(
     firestoreMod.onSnapshot(walletsRef, { includeMetadataChanges: true }, (snap) => {
       if (_startToken !== token) return;
+      const prevStatus = _status;
+      const prevHasServer = _hasServerWalletSnapshot;
+      const prevWalletsSig = _mapSignature(_walletsById);
+      const prevOverlaysSig = _mapSignature(_overlaysByHero);
       const fromCache = Boolean(snap.metadata?.fromCache);
       snap.forEach((docSnap) => {
         ingestWalletDoc(docSnap.id, docSnap.data());
@@ -428,7 +439,14 @@ function _attachListeners(normalized, token) {
       } else {
         _status = _hasServerWalletSnapshot ? 'stale' : 'connecting';
       }
-      _notify();
+      const changed =
+        _status !== prevStatus ||
+        _hasServerWalletSnapshot !== prevHasServer ||
+        _mapSignature(_walletsById) !== prevWalletsSig ||
+        _mapSignature(_overlaysByHero) !== prevOverlaysSig;
+      if (changed) {
+        _notify();
+      }
     }, (err) => {
       if (_startToken !== token) return;
       console.warn('[walletService] wallets listener error:', err?.code || err?.message);
@@ -447,6 +465,8 @@ function _attachListeners(normalized, token) {
     _unsubs.push(
       firestoreMod.onSnapshot(approvalsQ, { includeMetadataChanges: true }, (snap) => {
         if (_startToken !== token) return;
+        const prevHasServer = _hasServerApprovalSnapshot;
+        const prevSig = _mapSignature(_pendingApprovals);
         _pendingApprovals.clear();
         snap.forEach((docSnap) => {
           _pendingApprovals.set(docSnap.id, { id: docSnap.id, ...docSnap.data() });
@@ -454,7 +474,9 @@ function _attachListeners(normalized, token) {
         if (!snap.metadata?.fromCache) {
           _hasServerApprovalSnapshot = true;
         }
-        _notify();
+        if (_hasServerApprovalSnapshot !== prevHasServer || _mapSignature(_pendingApprovals) !== prevSig) {
+          _notify();
+        }
       }, (err) => {
         if (_startToken !== token) return;
         console.warn('[walletService] approval_requests listener error:', err?.code || err?.message);
@@ -468,6 +490,8 @@ function _attachListeners(normalized, token) {
   _unsubs.push(
     firestoreMod.onSnapshot(invRef, { includeMetadataChanges: true }, (snap) => {
       if (_startToken !== token) return;
+      const prevHasServer = _hasServerInventorySnapshot;
+      const prevSig = _mapSignature(_inventoryByKey);
       _inventoryByKey.clear();
       snap.forEach((docSnap) => {
         _inventoryByKey.set(docSnap.id, { docId: docSnap.id, ...docSnap.data() });
@@ -475,7 +499,9 @@ function _attachListeners(normalized, token) {
       if (!snap.metadata?.fromCache) {
         _hasServerInventorySnapshot = true;
       }
-      _notify();
+      if (_hasServerInventorySnapshot !== prevHasServer || _mapSignature(_inventoryByKey) !== prevSig) {
+        _notify();
+      }
     }, (err) => {
       if (_startToken !== token) return;
       console.warn('[walletService] inventory listener error:', err?.code || err?.message);
@@ -488,11 +514,14 @@ function _attachListeners(normalized, token) {
   _unsubs.push(
     firestoreMod.onSnapshot(heroesRef, { includeMetadataChanges: true }, (snap) => {
       if (_startToken !== token) return;
+      const prevSig = _mapSignature(_heroesById);
       _heroesById.clear();
       snap.forEach((docSnap) => {
         _heroesById.set(docSnap.id, { id: docSnap.id, ...docSnap.data() });
       });
-      _notify();
+      if (_mapSignature(_heroesById) !== prevSig) {
+        _notify();
+      }
     }, (err) => {
       if (_startToken !== token) return;
       console.warn('[walletService] heroes listener error:', err?.code || err?.message);
@@ -505,11 +534,14 @@ function _attachListeners(normalized, token) {
   _unsubs.push(
     firestoreMod.onSnapshot(membersRef, (snap) => {
       if (_startToken !== token) return;
+      const prevSig = _mapSignature(_membersByUid);
       _membersByUid.clear();
       snap.forEach((docSnap) => {
         _membersByUid.set(docSnap.id, { uid: docSnap.id, ...docSnap.data() });
       });
-      _notify();
+      if (_mapSignature(_membersByUid) !== prevSig) {
+        _notify();
+      }
     }, (err) => {
       if (_startToken !== token) return;
       console.warn('[walletService] members listener error:', err?.code || err?.message);

@@ -659,11 +659,62 @@ const defaultState = {
   devices: {}
 };
 
+// Snapshot immutable catalog defaults at module load before runtime custom items
+// are unshifted into DIGITAL_REWARDS_CATALOG, so _serializeStateForLocalStorage
+// can strip static defaults losslessly while preserving parent edits & custom items.
+const INITIAL_DIGITAL_REWARDS_CATALOG = DIGITAL_REWARDS_CATALOG.map((item) => ({ ...item }));
+const DEFAULT_DIGITAL_GEAR_BY_ID = new Map(
+  INITIAL_DIGITAL_REWARDS_CATALOG
+    .filter((item) => item && item.id)
+    .map((item) => [item.id, JSON.stringify(item)])
+);
+const DEFAULT_PROFILE_THEMES_BY_ID = new Map(
+  (PROFILE_THEMES || [])
+    .filter((theme) => theme && theme.id)
+    .map((theme) => [theme.id, JSON.stringify(theme)])
+);
+const DEFAULT_REAL_LIFE_REWARDS = defaultState.realLifeRewards.map((reward) => ({ ...reward }));
+const DEFAULT_REAL_LIFE_REWARDS_BY_ID = new Map(
+  DEFAULT_REAL_LIFE_REWARDS.map((reward) => [reward.id, JSON.stringify(reward)])
+);
+
+function _reconcileRealLifeRewardsList(rewards) {
+  if (!Array.isArray(rewards)) {
+    return DEFAULT_REAL_LIFE_REWARDS.map((reward) => ({ ...reward }));
+  }
+  const deletedIds = new Set();
+  const presentById = new Map();
+  const customRewards = [];
+  for (const reward of rewards) {
+    if (!reward || !reward.id) continue;
+    if (reward._deleted) {
+      deletedIds.add(reward.id);
+      continue;
+    }
+    if (DEFAULT_REAL_LIFE_REWARDS_BY_ID.has(reward.id)) {
+      presentById.set(reward.id, reward);
+    } else {
+      customRewards.push(reward);
+    }
+  }
+  const reconstructed = [];
+  for (const def of DEFAULT_REAL_LIFE_REWARDS) {
+    if (deletedIds.has(def.id)) continue;
+    reconstructed.push(presentById.has(def.id) ? presentById.get(def.id) : { ...def });
+  }
+  for (const custom of customRewards) {
+    reconstructed.push(custom);
+  }
+  return reconstructed;
+}
+
 class Store {
   constructor() {
     this.subscribers = new Set();
     this.isParentSessionUnlocked = false;
     this.syncService = null;
+    this._domainPersistScheduled = false;
+    this._domainPersistDirty = false;
     if (typeof localStorage !== 'undefined') {
       try {
         localStorage.removeItem('gemini_api_key');
@@ -838,7 +889,7 @@ class Store {
           DIGITAL_REWARDS_CATALOG.forEach((catItem) => {
             const existingIdx = parsed.digitalGear.findIndex((d) => d.id === catItem.id);
             if (existingIdx === -1) {
-              parsed.digitalGear.push(catItem);
+              parsed.digitalGear.push({ ...catItem });
             } else {
               // Ensure assetUrl, image, and normalized schema are updated to local SVG assets
               parsed.digitalGear[existingIdx] = {
@@ -857,7 +908,7 @@ class Store {
             }
           });
         } else {
-          parsed.digitalGear = [...DIGITAL_REWARDS_CATALOG];
+          parsed.digitalGear = INITIAL_DIGITAL_REWARDS_CATALOG.map((c) => ({ ...c }));
         }
 
         // Ensure parentCustomWeapons, parentCustomFood, and deletedCustomItemIds arrays exist and are preserved
@@ -1288,6 +1339,12 @@ class Store {
           parsed.parentSettings.rexVoice = getRexVoicePersona(parsed.liveRex?.voiceName).id;
         }
 
+        // Reconstruct slimmed default real-life rewards and profile themes from localStorage
+        parsed.realLifeRewards = _reconcileRealLifeRewardsList(parsed.realLifeRewards);
+        if (!Array.isArray(parsed.profileThemes)) {
+          parsed.profileThemes = PROFILE_THEMES.map((t) => ({ ...t }));
+        }
+
         const loaded = { ...defaultState, ...parsed };
         this.state = loaded;
         this.reconcileCatalogsAndHeroFields(this.state);
@@ -1519,14 +1576,24 @@ class Store {
         }
       });
     }
-    if (!Array.isArray(stateObj.profileThemes) || stateObj.profileThemes.length < PROFILE_THEMES.length) {
-      const existingThemes = Array.isArray(stateObj.profileThemes) ? stateObj.profileThemes : [];
-      PROFILE_THEMES.forEach((theme) => {
-        if (!existingThemes.some((t) => t && t.id === theme.id)) {
-          existingThemes.push({ ...theme });
-        }
-      });
-      stateObj.profileThemes = existingThemes;
+    const existingThemesById = new Map(
+      (Array.isArray(stateObj.profileThemes) ? stateObj.profileThemes : [])
+        .filter((t) => t && t.id)
+        .map((t) => [t.id, t])
+    );
+    const reconciledThemes = PROFILE_THEMES.map((theme) =>
+      existingThemesById.has(theme.id) ? { ...theme, ...existingThemesById.get(theme.id) } : { ...theme }
+    );
+    for (const [id, theme] of existingThemesById.entries()) {
+      if (!DEFAULT_PROFILE_THEMES_BY_ID.has(id)) {
+        reconciledThemes.push(theme);
+      }
+    }
+    stateObj.profileThemes = reconciledThemes;
+    if (!Array.isArray(stateObj.realLifeRewards)) {
+      stateObj.realLifeRewards = DEFAULT_REAL_LIFE_REWARDS.map((r) => ({ ...r }));
+    } else if (stateObj.realLifeRewards.some((r) => r && r._deleted)) {
+      stateObj.realLifeRewards = _reconcileRealLifeRewardsList(stateObj.realLifeRewards);
     }
     stateObj.pets = PETS_DATABASE;
 
@@ -1688,8 +1755,74 @@ class Store {
   }
 
   _serializeStateForLocalStorage(stateObj = this.state) {
+    const cleaned = { ...stateObj };
+
+    // Always omit static pet catalog (reconstructed from PETS_DATABASE on load)
+    delete cleaned.pets;
+
+    // Omit unmodified profileThemes; persist only parent-edited or custom themes
+    if (Array.isArray(cleaned.profileThemes)) {
+      const slimThemes = [];
+      for (const theme of cleaned.profileThemes) {
+        if (!theme || !theme.id) continue;
+        const defaultJson = DEFAULT_PROFILE_THEMES_BY_ID.get(theme.id);
+        if (!defaultJson || JSON.stringify(theme) !== defaultJson) {
+          slimThemes.push(theme);
+        }
+      }
+      if (slimThemes.length === 0) {
+        delete cleaned.profileThemes;
+      } else {
+        cleaned.profileThemes = slimThemes;
+      }
+    }
+
+    // Omit unmodified DIGITAL_REWARDS_CATALOG entries; persist only modified defaults & custom items
+    if (Array.isArray(cleaned.digitalGear)) {
+      const slimGear = [];
+      for (const item of cleaned.digitalGear) {
+        if (!item || !item.id) continue;
+        const defaultJson = DEFAULT_DIGITAL_GEAR_BY_ID.get(item.id);
+        if (!defaultJson || JSON.stringify(item) !== defaultJson) {
+          slimGear.push(item);
+        }
+      }
+      if (slimGear.length === 0) {
+        delete cleaned.digitalGear;
+      } else {
+        cleaned.digitalGear = slimGear;
+      }
+    }
+
+    // Omit unmodified default realLifeRewards; persist modified defaults, custom items, and deletion tombstones
+    if (Array.isArray(cleaned.realLifeRewards)) {
+      const presentIds = new Set();
+      const slimRewards = [];
+      for (const reward of cleaned.realLifeRewards) {
+        if (!reward || !reward.id) continue;
+        if (reward._deleted) {
+          slimRewards.push(reward);
+          continue;
+        }
+        presentIds.add(reward.id);
+        const defaultJson = DEFAULT_REAL_LIFE_REWARDS_BY_ID.get(reward.id);
+        if (!defaultJson || JSON.stringify(reward) !== defaultJson) {
+          slimRewards.push(reward);
+        }
+      }
+      for (const defId of DEFAULT_REAL_LIFE_REWARDS_BY_ID.keys()) {
+        if (!presentIds.has(defId)) {
+          slimRewards.push({ id: defId, _deleted: true });
+        }
+      }
+      if (slimRewards.length === 0) {
+        delete cleaned.realLifeRewards;
+      } else {
+        cleaned.realLifeRewards = slimRewards;
+      }
+    }
+
     if (!isLegacyLedger()) {
-      const cleaned = { ...stateObj };
       delete cleaned.pendingApprovals;
       delete cleaned.resolvedApprovals;
       delete cleaned.inventory;
@@ -1728,14 +1861,10 @@ class Store {
         delete copy.inventory;
         cleaned.selectedHero = copy;
       }
-      return JSON.stringify({
-        ...cleaned,
-        petEconomyMigrationApplied: true,
-        digitalRewardsOverhaulApplied: true
-      });
     }
+
     return JSON.stringify({
-      ...stateObj,
+      ...cleaned,
       petEconomyMigrationApplied: true,
       digitalRewardsOverhaulApplied: true
     });
@@ -1746,6 +1875,7 @@ class Store {
       this.syncSelectedHeroWithHeroes();
       this.stampHeroFieldChanges();
       this.stampParentSettingsChanges();
+      this._domainPersistDirty = false;
       if (typeof localStorage !== 'undefined') {
         localStorage.setItem(STORAGE_KEY, this._serializeStateForLocalStorage(this.state));
       }
@@ -1761,6 +1891,29 @@ class Store {
     if (!skipNotify) this.notify();
   }
 
+  _scheduleDomainListPersist() {
+    this._domainPersistDirty = true;
+    if (this._domainPersistScheduled) return;
+    this._domainPersistScheduled = true;
+    const flush = () => {
+      this._domainPersistScheduled = false;
+      if (!this._domainPersistDirty) return;
+      this._domainPersistDirty = false;
+      try {
+        if (typeof localStorage !== 'undefined') {
+          localStorage.setItem(STORAGE_KEY, this._serializeStateForLocalStorage(this.state));
+        }
+      } catch (e) {
+        console.warn('Could not save synced list to localStorage:', e);
+      }
+    };
+    if (typeof queueMicrotask === 'function') {
+      queueMicrotask(flush);
+    } else {
+      flush();
+    }
+  }
+
   /**
    * Phase 5: put a list synced from its own subcollection (chores, habits, task logs,
    * bedtime stories) into the state and the local copy, without pushing the household doc.
@@ -1768,13 +1921,7 @@ class Store {
   applyDomainList(stateKey, items) {
     if (!stateKey || !Array.isArray(items)) return;
     this.state[stateKey] = items;
-    try {
-      if (typeof localStorage !== 'undefined') {
-        localStorage.setItem(STORAGE_KEY, this._serializeStateForLocalStorage(this.state));
-      }
-    } catch (e) {
-      console.warn('Could not save synced list to localStorage:', e);
-    }
+    this._scheduleDomainListPersist();
     this.notify();
   }
 

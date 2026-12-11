@@ -471,6 +471,16 @@ function _renderAppInternal() {
 
 let lastRenderedView = null;
 let activeTransition = null;
+let renderScheduled = false;
+let renderRafId = null;
+
+function cancelScheduledRender() {
+  if (renderRafId !== null && typeof cancelAnimationFrame === 'function') {
+    cancelAnimationFrame(renderRafId);
+  }
+  renderRafId = null;
+  renderScheduled = false;
+}
 
 function applyReadingFontMode() {
   try {
@@ -479,7 +489,7 @@ function applyReadingFontMode() {
   } catch {}
 }
 
-function handleStateUpdate() {
+function flushStateUpdate() {
   applyReadingFontMode();
   const currentView = store.getState().activeView;
   const isViewChange = lastRenderedView !== null && lastRenderedView !== currentView;
@@ -535,6 +545,20 @@ function handleStateUpdate() {
   renderApp();
 }
 
+function handleStateUpdate() {
+  if (typeof requestAnimationFrame !== 'function') {
+    flushStateUpdate();
+    return;
+  }
+  if (renderScheduled) return;
+  renderScheduled = true;
+  renderRafId = requestAnimationFrame(() => {
+    renderScheduled = false;
+    renderRafId = null;
+    flushStateUpdate();
+  });
+}
+
 // Global Keyboard Escape handler for modals (Modern Web Baseline)
 window.addEventListener('keydown', (e) => {
   if (e.key === 'Escape') {
@@ -566,7 +590,6 @@ applyReadingFontMode();
 const activeHouseholdCode = store.getState().household.syncCode;
 if (store.getState().isHouseholdConfigured && activeHouseholdCode) {
   firestoreSync.startSync(activeHouseholdCode);
-  firestoreSync.syncNow().catch(() => {});
 }
 
 // Auto-resync when returning to the tab, gaining window focus, or coming online
@@ -657,6 +680,7 @@ window.addEventListener('popstate', () => {
 });
 
 // Initial Render
+cancelScheduledRender();
 renderApp();
 
 // Offline support: vite-plugin-pwa service worker (see vite.config.js).
