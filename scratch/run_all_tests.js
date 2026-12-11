@@ -214,7 +214,9 @@ const testFiles = [
   // chatWithPet authentication, household membership, and hero ownership guards:
   'scratch/verify_chat_with_pet_auth.mjs',
   // Daytime context pipeline with selectable story chips:
-  'scratch/verify_daytime_story_chips.mjs'
+  'scratch/verify_daytime_story_chips.mjs',
+  // Scoped householdReader reads, time-bounded task_logs queries, parity & benchmarks:
+  'scratch/verify_household_scoped_reads.mjs'
 ];
 
 let allPassed = true;
