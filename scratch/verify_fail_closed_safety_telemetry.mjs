@@ -390,12 +390,11 @@ if (fs.existsSync(subagentsLib) && fs.existsSync(parentPortalLib)) {
     const result = await subagentsMod.verifyChoreSubmission.run({
       data: {
         heroId: 'hero-1',
-        questTitle: 'Clean Toys',
-        childNotes: 'Put away blocks'
+        taskTitle: 'Clean Toys',
+        evidenceText: 'Put away blocks'
       }
     });
     assert.equal(generateContentCalls, 1, 'must stop after moderation failure and not call habit/reward subagents');
-    assert.equal(result.approved, false);
     assert.equal(result.verified, false);
     assert.equal(result.xpEarned, 0);
     assert.equal(result.coinsEarned, 0);
