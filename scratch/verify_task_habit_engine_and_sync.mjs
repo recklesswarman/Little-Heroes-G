@@ -397,8 +397,8 @@ async function runSuite() {
   // --------------------------------------------------------------------------
   console.log('\n--- 2. Parent Portal Display Verification ---');
   {
-    // Wait for Firestore realtime sync to propagate from K1 to P
-    await sleep(LAT * 12);
+    // Wait for Firestore realtime sync to propagate from K1 to P (350ms debounce + network latency)
+    await sleep(LAT * 15);
 
     P.setActiveAdminTab('approvals');
     const portalHtml = P.renderParentPortalView();
@@ -583,7 +583,7 @@ async function runSuite() {
   // --------------------------------------------------------------------------
   console.log('\n--- 5. Denial Flow (Reversible Clawback & Needs Redo State) ---');
   {
-    await sleep(LAT * 10);
+    await sleep(LAT * 15);
     const stateK1 = K1.store.getState();
     const heroK1 = stateK1.selectedHero;
 
@@ -748,7 +748,7 @@ async function runSuite() {
   {
     // Parent adds a second child "Sam" (hero_2)
     const sam = P.store.addHero({ name: 'Sam' });
-    await sleep(LAT * 8);
+    await sleep(LAT * 15);
 
     // Kid 2 (K2) device starts up and switches to Sam
     const K2 = makeDevice(FS, 'Kid_2_Sam');

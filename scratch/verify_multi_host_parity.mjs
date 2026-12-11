@@ -125,10 +125,24 @@ testAssert(Boolean(spaRewrite), 'firebase.json contains catch-all SPA rewrite { 
 testAssert(Array.isArray(firebaseJson.hosting?.headers), 'firebase.json defines hosting headers array');
 const htmlHeaderRule = firebaseJson.hosting.headers.find(h => h.source === '**/*.@(html|json)' || h.source === '**/*.html');
 testAssert(Boolean(htmlHeaderRule), 'firebase.json contains cache control rule for html/json');
-const noCacheValue = htmlHeaderRule.headers.find(h => h.key === 'Cache-Control')?.value || '';
+const htmlCacheValue = htmlHeaderRule.headers.find(h => h.key === 'Cache-Control')?.value || '';
 testAssert(
-  noCacheValue.includes('no-cache') && noCacheValue.includes('no-store'),
+  htmlCacheValue.includes('no-cache') && htmlCacheValue.includes('no-store'),
   'HTML/JSON cache-control headers enforce no-cache, no-store'
+);
+const swHeaderRule = firebaseJson.hosting.headers.find(h => h.source === 'sw.js');
+testAssert(Boolean(swHeaderRule), 'firebase.json contains cache control rule for sw.js');
+const swCacheValue = swHeaderRule.headers.find(h => h.key === 'Cache-Control')?.value || '';
+testAssert(
+  swCacheValue === 'no-cache, no-store, must-revalidate',
+  'sw.js cache-control headers enforce no-cache, no-store, must-revalidate'
+);
+const assetsHeaderRule = firebaseJson.hosting.headers.find(h => h.source === 'assets/**');
+testAssert(Boolean(assetsHeaderRule), 'firebase.json contains cache control rule for assets/**');
+const assetsCacheValue = assetsHeaderRule.headers.find(h => h.key === 'Cache-Control')?.value || '';
+testAssert(
+  assetsCacheValue === 'public, max-age=31536000, immutable',
+  'assets/** cache-control headers enforce public, max-age=31536000, immutable'
 );
 
 // =========================================================================
