@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import {
   getBedtimeRealm,
   BEDTIME_MORALS,
@@ -16,15 +17,74 @@ let GoogleGenAI = null;
 let wsLoadPromise = null;
 let genAiLoadPromise = null;
 
-async function loadWs() {
+function sanitizeWsLogText(value, max = 160) {
+  if (value === undefined || value === null) return '';
+  const raw = Buffer.isBuffer(value) ? value.toString('utf8') : String(value);
+  return raw.replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, max);
+}
+
+function logWsLifecycle(level, payload, logger = console) {
+  const entry = JSON.stringify({
+    ts: new Date().toISOString(),
+    component: 'gemini_live_ws',
+    ...payload
+  });
+  const fn = logger?.[level] || console[level] || console.log;
+  fn(entry);
+}
+
+const wsStreamStats = {
+  activeConnections: 0,
+  totalConnections: 0,
+  totalClosed: 0,
+  totalHeartbeatTimeouts: 0,
+  totalPreReadyFailures: 0,
+  totalUpstreamErrors: 0,
+  totalMessagesIn: 0,
+  totalMessagesOut: 0
+};
+
+export function getGeminiLiveStreamStats() {
+  return {
+    available: Boolean(WebSocketServer),
+    ...wsStreamStats
+  };
+}
+
+export function resetGeminiLiveStreamStats() {
+  wsStreamStats.activeConnections = 0;
+  wsStreamStats.totalConnections = 0;
+  wsStreamStats.totalClosed = 0;
+  wsStreamStats.totalHeartbeatTimeouts = 0;
+  wsStreamStats.totalPreReadyFailures = 0;
+  wsStreamStats.totalUpstreamErrors = 0;
+  wsStreamStats.totalMessagesIn = 0;
+  wsStreamStats.totalMessagesOut = 0;
+}
+
+async function loadWs({ logger = console } = {}) {
   if (WebSocketServer) return WebSocketServer;
   if (!wsLoadPromise) {
     wsLoadPromise = import('ws')
       .then((wsModule) => {
-        WebSocketServer = wsModule.WebSocketServer || wsModule.default?.WebSocketServer || null;
+        WebSocketServer = wsModule?.WebSocketServer || wsModule?.default?.WebSocketServer || null;
+        if (!WebSocketServer) {
+          logWsLifecycle('error', {
+            event: 'ws_dependency_load_failed',
+            error: 'ws module loaded without WebSocketServer export'
+          }, logger);
+        }
         return WebSocketServer;
       })
-      .catch(() => null);
+      .catch((err) => {
+        WebSocketServer = null;
+        wsLoadPromise = null;
+        logWsLifecycle('error', {
+          event: 'ws_dependency_load_failed',
+          error: sanitizeWsLogText(err?.message || err)
+        }, logger);
+        return null;
+      });
   }
   return wsLoadPromise;
 }
@@ -34,10 +94,14 @@ async function loadGenAi() {
   if (!genAiLoadPromise) {
     genAiLoadPromise = import('@google/genai')
       .then((genai) => {
-        GoogleGenAI = genai.GoogleGenAI || null;
+        GoogleGenAI = genai?.GoogleGenAI || null;
         return GoogleGenAI;
       })
-      .catch(() => null);
+      .catch(() => {
+        GoogleGenAI = null;
+        genAiLoadPromise = null;
+        return null;
+      });
   }
   return genAiLoadPromise;
 }
@@ -45,6 +109,39 @@ async function loadGenAi() {
 export async function ensureGeminiClient(overrideKey = null) {
   await loadGenAi();
   return getGeminiClient(overrideKey);
+}
+
+export async function loadDependencies({ importFn = (spec) => import(spec), logger = console, force = false } = {}) {
+  if (!WebSocketServer || force) {
+    wsLoadPromise = null;
+    try {
+      const wsModule = await importFn('ws');
+      WebSocketServer = wsModule?.WebSocketServer || wsModule?.default?.WebSocketServer || null;
+      if (!WebSocketServer) {
+        logWsLifecycle('error', {
+          event: 'ws_dependency_load_failed',
+          error: 'ws module loaded without WebSocketServer export'
+        }, logger);
+      }
+    } catch (err) {
+      WebSocketServer = null;
+      logWsLifecycle('error', {
+        event: 'ws_dependency_load_failed',
+        error: sanitizeWsLogText(err?.message || err)
+      }, logger);
+    }
+  }
+  if (!GoogleGenAI || force) {
+    genAiLoadPromise = null;
+    try {
+      const genai = await importFn('@google/genai');
+      GoogleGenAI = genai?.GoogleGenAI || null;
+    } catch (err) {
+      GoogleGenAI = null;
+      // Optional dev server dependency
+    }
+  }
+  return { hasWebSocketServer: Boolean(WebSocketServer), hasGoogleGenAI: Boolean(GoogleGenAI) };
 }
 
 // Gemini Live voices a parent can choose for Rex (src/data/rexVoicePersonas.js).
@@ -417,14 +514,22 @@ export async function connectRexLive(ai, { voiceName, systemText, callbacks, env
 
 /**
  * Attaches the Gemini Live WebSocket server to the HTTP server
- * Bridges audio between browser client and gemini-3.8-live
+ * Bridges audio between browser client and Gemini Live API
  */
 let liveWss = null;
 
-function createLiveWss(WssCtor) {
+function createLiveWss(WssCtor, options = {}) {
+  const logger = options.logger || console;
+  const heartbeatIntervalMs = typeof options.heartbeatIntervalMs === 'number' && options.heartbeatIntervalMs > 0
+    ? options.heartbeatIntervalMs
+    : 30_000;
+  const getClientFn = options.getGeminiClientFn || ensureGeminiClient;
+  const connectFn = options.connectRexLiveFn || connectRexLive;
+
   const wss = new WssCtor({ noServer: true });
   wss.on('connection', async (clientWs, request) => {
-    console.log('Gemini Live client connected');
+    const sessionId = randomUUID();
+    const connectedAt = Date.now();
     const url = new URL(request.url, `http://${request.headers.host || 'localhost'}`);
     const petId = url.searchParams.get('pet') || 'rex';
     const normalizedPetId = String(petId).toLowerCase();
@@ -440,92 +545,289 @@ function createLiveWss(WssCtor) {
     let liveReady = false;
     let liveModel = '';
     let liveFeatures = { affectiveDialog: false, proactiveAudio: false };
+    let messagesIn = 0;
+    let messagesOut = 0;
+    let isHeartbeatAlive = true;
+    let heartbeatTimer = null;
+    let closedRecorded = false;
+
+    wsStreamStats.activeConnections += 1;
+    wsStreamStats.totalConnections += 1;
+
+    logWsLifecycle('log', {
+      event: 'ws_connect',
+      sessionId,
+      petId: normalizedPetId,
+      voice: voiceName,
+      activeConnections: wsStreamStats.activeConnections
+    }, logger);
+
+    const sendToClient = (payload) => {
+      if (clientWs.readyState !== clientWs.OPEN) return false;
+      clientWs.send(JSON.stringify(payload));
+      messagesOut += 1;
+      wsStreamStats.totalMessagesOut += 1;
+      return true;
+    };
+
+    const stopHeartbeat = () => {
+      if (heartbeatTimer) {
+        clearInterval(heartbeatTimer);
+        heartbeatTimer = null;
+      }
+    };
+
+    const closeUpstreamSession = () => {
+      if (session) {
+        try {
+          session.close();
+        } catch {}
+        session = null;
+      }
+    };
+
+    const recordClose = (code, reason) => {
+      if (closedRecorded) return;
+      closedRecorded = true;
+      isSessionAlive = false;
+      stopHeartbeat();
+      closeUpstreamSession();
+      wsStreamStats.activeConnections = Math.max(0, wsStreamStats.activeConnections - 1);
+      wsStreamStats.totalClosed += 1;
+      logWsLifecycle('log', {
+        event: 'ws_close',
+        sessionId,
+        petId: normalizedPetId,
+        model: liveModel || null,
+        code: typeof code === 'number' ? code : null,
+        reason: sanitizeWsLogText(reason),
+        durationMs: Date.now() - connectedAt,
+        messagesIn,
+        messagesOut,
+        activeConnections: wsStreamStats.activeConnections
+      }, logger);
+    };
+
+    clientWs.on('pong', () => {
+      isHeartbeatAlive = true;
+    });
+
+    clientWs.on('close', (code, reason) => {
+      recordClose(code, reason);
+    });
+
+    clientWs.on('error', (err) => {
+      logWsLifecycle('warn', {
+        event: 'ws_client_error',
+        sessionId,
+        petId: normalizedPetId,
+        error: sanitizeWsLogText(err?.message || err)
+      }, logger);
+      isSessionAlive = false;
+      stopHeartbeat();
+      closeUpstreamSession();
+    });
+
+    heartbeatTimer = setInterval(() => {
+      if (!isSessionAlive || clientWs.readyState !== clientWs.OPEN) {
+        stopHeartbeat();
+        return;
+      }
+      if (!isHeartbeatAlive) {
+        wsStreamStats.totalHeartbeatTimeouts += 1;
+        logWsLifecycle('warn', {
+          event: 'ws_heartbeat_timeout',
+          sessionId,
+          petId: normalizedPetId,
+          code: 1006,
+          reason: 'heartbeat_timeout',
+          durationMs: Date.now() - connectedAt,
+          messagesIn,
+          messagesOut
+        }, logger);
+        stopHeartbeat();
+        closeUpstreamSession();
+        if (typeof clientWs.terminate === 'function') {
+          clientWs.terminate();
+        } else if (typeof clientWs.close === 'function') {
+          clientWs.close(1011, 'Heartbeat timeout');
+        }
+        return;
+      }
+      isHeartbeatAlive = false;
+      try {
+        if (typeof clientWs.ping === 'function') {
+          clientWs.ping();
+        }
+      } catch (pingErr) {
+        logWsLifecycle('warn', {
+          event: 'ws_heartbeat_ping_failed',
+          sessionId,
+          petId: normalizedPetId,
+          error: sanitizeWsLogText(pingErr?.message || pingErr)
+        }, logger);
+      }
+    }, heartbeatIntervalMs);
+    if (typeof heartbeatTimer?.unref === 'function') {
+      heartbeatTimer.unref();
+    }
 
     try {
-      const ai = await ensureGeminiClient();
+      const ai = await getClientFn();
       if (!ai) {
+        logWsLifecycle('error', {
+          event: 'ws_setup_failed',
+          sessionId,
+          petId: normalizedPetId,
+          setupLatencyMs: Date.now() - connectedAt,
+          error: 'Gemini service not initialized on server'
+        }, logger);
+        wsStreamStats.totalPreReadyFailures += 1;
         clientWs.close(1011, 'Gemini service not initialized on server');
         return;
       }
 
       const callbacks = {
-          onmessage: (message) => {
-            if (!isSessionAlive || clientWs.readyState !== clientWs.OPEN) return;
+        onmessage: (message) => {
+          if (!isSessionAlive || clientWs.readyState !== clientWs.OPEN) return;
 
-            const content = message.serverContent;
-            if (content?.modelTurn?.parts) {
-              for (const part of content.modelTurn.parts) {
-                if (part.inlineData?.data) {
-                  clientWs.send(JSON.stringify({ audio: part.inlineData.data }));
-                }
-                if (part.text) {
-                  clientWs.send(JSON.stringify({ text: part.text }));
-                }
+          const content = message.serverContent;
+          if (content?.modelTurn?.parts) {
+            for (const part of content.modelTurn.parts) {
+              if (part.inlineData?.data) {
+                sendToClient({ audio: part.inlineData.data });
+              }
+              if (part.text) {
+                sendToClient({ text: part.text });
               }
             }
-
-            // Output transcription
-            if (content?.outputTranscription?.text) {
-              clientWs.send(JSON.stringify({ text: content.outputTranscription.text }));
-            }
-
-            // Input user transcription
-            if (content?.inputTranscription?.text) {
-              clientWs.send(JSON.stringify({ userText: content.inputTranscription.text }));
-            }
-
-            // Barge-in interruption from user speech
-            if (content?.interrupted) {
-              clientWs.send(JSON.stringify({ interrupted: true }));
-            }
-
-            if (content?.turnComplete) {
-              clientWs.send(JSON.stringify({ turnComplete: true }));
-            }
-          },
-          onclose: () => {
-            console.log('Gemini Live upstream session closed');
-            if (clientWs.readyState === clientWs.OPEN) {
-              clientWs.send(JSON.stringify({ status: 'closed' }));
-              clientWs.close();
-            }
-          },
-          onerror: (err) => {
-            console.warn('Gemini Live session error:', err?.message || err);
-            if (clientWs.readyState === clientWs.OPEN) {
-              clientWs.send(JSON.stringify({ error: err?.message || 'Live session error' }));
-            }
           }
-        };
 
-      const live = await connectRexLive(ai, {
+          // Output transcription
+          if (content?.outputTranscription?.text) {
+            sendToClient({ text: content.outputTranscription.text });
+          }
+
+          // Input user transcription
+          if (content?.inputTranscription?.text) {
+            sendToClient({ userText: content.inputTranscription.text });
+          }
+
+          // Barge-in interruption from user speech
+          if (content?.interrupted) {
+            sendToClient({ interrupted: true });
+          }
+
+          if (content?.turnComplete) {
+            sendToClient({ turnComplete: true });
+          }
+        },
+        onclose: (evt) => {
+          logWsLifecycle('log', {
+            event: 'ws_upstream_close',
+            sessionId,
+            petId: normalizedPetId,
+            model: liveModel || null,
+            code: evt?.code ?? null,
+            reason: sanitizeWsLogText(evt?.reason),
+            durationMs: Date.now() - connectedAt
+          }, logger);
+          if (clientWs.readyState === clientWs.OPEN) {
+            sendToClient({ status: 'closed' });
+            clientWs.close(1000, 'Upstream session closed');
+          }
+        },
+        onerror: (err) => {
+          wsStreamStats.totalUpstreamErrors += 1;
+          logWsLifecycle('warn', {
+            event: 'ws_upstream_error',
+            sessionId,
+            petId: normalizedPetId,
+            model: liveModel || null,
+            error: sanitizeWsLogText(err?.message || err)
+          }, logger);
+          if (clientWs.readyState === clientWs.OPEN) {
+            sendToClient({ error: err?.message || 'Live session error' });
+          }
+        }
+      };
+
+      const live = await connectFn(ai, {
         voiceName,
         systemText: `${persona.prompt}\n${REX_LIVE_GUIDELINES}`,
         callbacks: {
           ...callbacks,
-          onclose: (...args) => { if (!liveReady) return; callbacks.onclose(...args); },
-          onerror: (...args) => { if (!liveReady) return; callbacks.onerror(...args); }
+          onclose: (...args) => {
+            if (!liveReady) {
+              wsStreamStats.totalPreReadyFailures += 1;
+              const evt = args[0];
+              logWsLifecycle('warn', {
+                event: 'ws_pre_ready_upstream_close',
+                sessionId,
+                petId: normalizedPetId,
+                code: evt?.code ?? null,
+                reason: sanitizeWsLogText(evt?.reason),
+                setupLatencyMs: Date.now() - connectedAt
+              }, logger);
+              return;
+            }
+            callbacks.onclose(...args);
+          },
+          onerror: (...args) => {
+            if (!liveReady) {
+              wsStreamStats.totalPreReadyFailures += 1;
+              const err = args[0];
+              logWsLifecycle('warn', {
+                event: 'ws_pre_ready_upstream_error',
+                sessionId,
+                petId: normalizedPetId,
+                error: sanitizeWsLogText(err?.message || err),
+                setupLatencyMs: Date.now() - connectedAt
+              }, logger);
+              return;
+            }
+            callbacks.onerror(...args);
+          }
         }
       });
+
+      if (!isSessionAlive || clientWs.readyState !== clientWs.OPEN) {
+        try { live.session?.close?.(); } catch {}
+        return;
+      }
+
       session = live.session;
       liveModel = live.model;
       liveFeatures = live.features;
       liveReady = true;
 
+      logWsLifecycle('log', {
+        event: 'ws_setup_complete',
+        sessionId,
+        petId: normalizedPetId,
+        model: liveModel,
+        setupLatencyMs: Date.now() - connectedAt,
+        proactive: liveFeatures.proactiveAudio,
+        affective: liveFeatures.affectiveDialog
+      }, logger);
+
       // Send initial handshake success to client
-      clientWs.send(JSON.stringify({
+      sendToClient({
         status: 'ready',
+        sessionId,
         petId: normalizedPetId,
         voice: voiceName,
         model: liveModel,
         // Proactive audio: Rex may choose to stay quiet (quest context is sent as quiet notes).
         proactive: liveFeatures.proactiveAudio,
         affective: liveFeatures.affectiveDialog
-      }));
+      });
 
       clientWs.on('message', (data) => {
         try {
           if (!session) return;
+          messagesIn += 1;
+          wsStreamStats.totalMessagesIn += 1;
           const msg = JSON.parse(data.toString());
 
           // User microphone PCM (16kHz little-endian base64)
@@ -546,7 +848,11 @@ function createLiveWss(WssCtor) {
               try {
                 session.sendClientContent({ turns: [{ role: 'user', parts: [{ text: note }] }], turnComplete: false });
               } catch (ctxErr) {
-                console.warn('Quiet quest note not sent:', ctxErr?.message || ctxErr);
+                logWsLifecycle('warn', {
+                  event: 'ws_quiet_context_failed',
+                  sessionId,
+                  error: sanitizeWsLogText(ctxErr?.message || ctxErr)
+                }, logger);
               }
             }
           } else if (msg.text) {
@@ -564,38 +870,28 @@ function createLiveWss(WssCtor) {
             }
           }
         } catch (msgErr) {
-          console.warn('Error handling client message in Gemini Live:', msgErr);
-        }
-      });
-
-      clientWs.on('close', () => {
-        isSessionAlive = false;
-        if (session) {
-          try {
-            session.close();
-          } catch {}
-          session = null;
-        }
-      });
-
-      clientWs.on('error', (err) => {
-        console.warn('Client WebSocket error:', err);
-        isSessionAlive = false;
-        if (session) {
-          try {
-            session.close();
-          } catch {}
-          session = null;
+          logWsLifecycle('warn', {
+            event: 'ws_client_message_error',
+            sessionId,
+            error: sanitizeWsLogText(msgErr?.message || msgErr)
+          }, logger);
         }
       });
 
     } catch (connectError) {
-      console.error('Failed to establish Gemini Live session:', connectError?.message || connectError);
+      wsStreamStats.totalPreReadyFailures += 1;
+      logWsLifecycle('error', {
+        event: 'ws_setup_failed',
+        sessionId,
+        petId: normalizedPetId,
+        setupLatencyMs: Date.now() - connectedAt,
+        error: sanitizeWsLogText(connectError?.message || connectError)
+      }, logger);
       if (clientWs.readyState === clientWs.OPEN) {
-        clientWs.send(JSON.stringify({
+        sendToClient({
           error: connectError?.message || 'Could not connect to Gemini Live session'
-        }));
-        clientWs.close();
+        });
+        clientWs.close(1011, 'Gemini Live setup failed');
       }
     }
   });
@@ -603,7 +899,7 @@ function createLiveWss(WssCtor) {
   return wss;
 }
 
-export async function handleGeminiLiveUpgrade(request, socket, head) {
+export async function handleGeminiLiveUpgrade(request, socket, head, options = {}) {
   const url = new URL(request.url, `http://${request.headers.host || 'localhost'}`);
   if (url.pathname !== '/api/gemini/live' && url.pathname !== '/live') return;
   const ip = getRequestIp(request);
@@ -612,27 +908,55 @@ export async function handleGeminiLiveUpgrade(request, socket, head) {
     socket.destroy();
     return;
   }
-  const WssCtor = await loadWs();
+  const logger = options.logger || console;
+  const WssCtor = await loadWs({ logger });
   if (!WssCtor) {
+    logWsLifecycle('error', {
+      event: 'ws_server_unavailable',
+      error: 'WebSocketServer is null; Gemini Live WebSocket bridge cannot attach'
+    }, logger);
     socket.write('HTTP/1.1 503 Service Unavailable\r\n\r\n');
     socket.destroy();
     return;
   }
   if (!liveWss) {
-    liveWss = createLiveWss(WssCtor);
+    liveWss = createLiveWss(WssCtor, options);
   }
   liveWss.handleUpgrade(request, socket, head, (ws) => {
     liveWss.emit('connection', ws, request);
   });
 }
 
-export function attachGeminiLiveWebSocket(httpServer) {
+export function attachGeminiLiveWebSocket(httpServer, options = {}) {
+  const WsServerClass = options.WebSocketServer !== undefined ? options.WebSocketServer : WebSocketServer;
+  const logger = options.logger || console;
+
+  if (!WsServerClass) {
+    logWsLifecycle('error', {
+      event: 'ws_server_unavailable',
+      error: 'WebSocketServer is null; Gemini Live WebSocket bridge cannot attach'
+    }, logger);
+    return null;
+  }
+
+  const wss = createLiveWss(WsServerClass, options);
+
   httpServer.on('upgrade', (request, socket, head) => {
-    handleGeminiLiveUpgrade(request, socket, head).catch((err) => {
-      console.warn('Gemini Live upgrade error:', err?.message || err);
-      try { socket.destroy(); } catch {}
-    });
+    const url = new URL(request.url, `http://${request.headers.host || 'localhost'}`);
+    if (url.pathname === '/api/gemini/live' || url.pathname === '/live') {
+      const ip = getRequestIp(request);
+      if (isRateLimited(`live:${ip}`, 10, 60_000)) {
+        socket.write('HTTP/1.1 429 Too Many Requests\r\n\r\n');
+        socket.destroy();
+        return;
+      }
+      wss.handleUpgrade(request, socket, head, (ws) => {
+        wss.emit('connection', ws, request);
+      });
+    }
   });
+
+  return wss;
 }
 
 /**
