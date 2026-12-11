@@ -210,7 +210,9 @@ const testFiles = [
   // AudioWorklet off-thread DSP live voice capture pipeline:
   'scratch/verify_audioworklet_live_capture.mjs',
   // Dance Party in-place DOM updates (rhythm pads, Color Dash, Disco Challenge, Echo Match):
-  'scratch/verify_dance_party_in_place_updates.mjs'
+  'scratch/verify_dance_party_in_place_updates.mjs',
+  // chatWithPet authentication, household membership, and hero ownership guards:
+  'scratch/verify_chat_with_pet_auth.mjs'
 ];
 
 let allPassed = true;
