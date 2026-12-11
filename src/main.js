@@ -4,6 +4,7 @@ import './styles/index.css';
 import '@fontsource/andika/latin-400.css';
 import '@fontsource/andika/latin-700.css';
 import { store } from './state/store.js';
+import { captureFieldDrafts, restoreFieldDrafts } from './utils/fieldDrafts.js';
 import { initTactileSoundEngine } from './audio/sfx.js';
 import { firestoreSync } from './services/firestoreSyncService.js';
 
@@ -145,6 +146,7 @@ function _renderAppInternal() {
   // household join code on the landing screen while Firebase auth state
   // resolves in the background).
   const beforeRenderFocus = captureFocusBeforeRender(app);
+  const savedFieldDrafts = captureFieldDrafts(app);
 
   // Stop any canvas-backed view's requestAnimationFrame loop from the
   // previous render before tearing down/rebuilding app.innerHTML below --
@@ -436,6 +438,7 @@ function _renderAppInternal() {
   attachLiveRexWidgetListeners();
   attachGiftCrateListeners();
   attachViewListeners();
+  restoreFieldDrafts(savedFieldDrafts);
   syncModalDialogA11y({ appRoot: app, beforeRenderFocus });
   ensureModelViewerIfUsed(app);
   applyModelTints(app);

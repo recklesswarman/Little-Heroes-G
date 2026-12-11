@@ -33,6 +33,11 @@ export const LEDGER_HERO_KEYS = Object.freeze([
 const LEDGER_KEY_SET = new Set(LEDGER_HERO_KEYS);
 // Never written to a hero profile: its id is fixed, and these are local-only.
 const PROFILE_SKIP_KEYS = new Set(['id', 'hq', 'heroHQ']);
+// Counters more than one device changes at once (a parent's bonus minutes, a kid's
+// play time). They are sent as increments (store.js, addScreenTimeMinutesOnServer),
+// so the profile sync only writes them when the profile doesn't have them yet.
+export const PROFILE_INCREMENT_KEYS = Object.freeze(['screenTimeMinutes']);
+const PROFILE_INCREMENT_KEY_SET = new Set(PROFILE_INCREMENT_KEYS);
 
 // Household keys an action can change that are put back if the server says no.
 const REVERTIBLE_STATE_KEYS = Object.freeze([
@@ -390,6 +395,7 @@ export function profilePatchesFromState(store) {
     for (const [key, value] of Object.entries(hero)) {
       if (LEDGER_KEY_SET.has(key) || PROFILE_SKIP_KEYS.has(key) || value === undefined) continue;
       if (typeof value === 'function') continue;
+      if (PROFILE_INCREMENT_KEY_SET.has(key) && profile[key] !== undefined) continue;
       if (!same(value, profile[key])) patch[key] = clone(value);
     }
     if (hero.id === _hqOwnerId && hero.id === selected?.id && state.heroHQ) {
