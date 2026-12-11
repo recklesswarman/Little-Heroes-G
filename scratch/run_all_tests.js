@@ -202,7 +202,9 @@ const testFiles = [
   // Accessibility: Ensure entry HTML documents allow native pinch zoom (WCAG 2.2 SC 1.4.4):
   'scratch/verify_viewport_zoom.mjs',
   // Admin controls moved from kid TopHeader to Parent Portal & HouseholdLinkModal parent lock guard:
-  'scratch/verify_admin_controls_parent_portal.mjs'
+  'scratch/verify_admin_controls_parent_portal.mjs',
+  // Pet ownership store guard & inline Habit Coin unlock in PetDetailView and PetSanctuaryView:
+  'scratch/verify_pet_store_guard_inline_unlock.mjs'
 ];
 
 let allPassed = true;
