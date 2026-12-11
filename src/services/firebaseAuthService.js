@@ -9,7 +9,7 @@ import {
   onAuthStateChanged 
 } from "firebase/auth";
 import { auth, googleProvider, isFirebaseAvailable } from "../config/firebase.js";
-import { store } from "../state/store.js";
+import { store, STORAGE_KEY } from "../state/store.js";
 import { Sound } from "../audio/sfx.js";
 import { persistentLink } from "./persistentLinkService.js";
 import { firestoreSync } from "./firestoreSyncService.js";
@@ -76,44 +76,55 @@ class FirebaseAuthService {
     const state = store.getState();
     state.isAuthReady = true;
 
-    if (user) {
+    // REVOCATION BARRIER: If device is revoked, prohibit auto-healing into active household
+    const myDeviceId = firestoreSync.getDeviceId ? firestoreSync.getDeviceId() : (typeof localStorage !== 'undefined' ? localStorage.getItem('stitch_device_id') : null);
+    const isRevoked = Boolean(
+      state.isDeviceRevoked === true ||
+      (myDeviceId && (
+        state.devices?.[myDeviceId]?.revoked === true ||
+        (Array.isArray(state.revokedDeviceIds) && state.revokedDeviceIds.includes(myDeviceId))
+      ))
+    );
+
+    if (isRevoked) {
+      console.warn("Firebase Auth: Device is revoked by household parent. Keeping locked to Auth Wall.");
+      trackEvent('auth_device_revoked_blocked', {
+        step: 'auth',
+        outcome: 'blocked',
+        is_revoked: true
+      });
+      state.isAuthenticated = false;
+      state.isHouseholdConfigured = false;
+      state.householdSetupStep = 'auth';
+      state.isDeviceRevoked = true;
+      if (state.household) {
+        state.household.syncCode = '';
+        if (state.household.parentUser?.isAnonymous) {
+          delete state.household.parentUser;
+        }
+      }
+      store.saveState(false);
+      store.notify();
+      return;
+    }
+
+    if (user && !user.isAnonymous) {
       console.log("Firebase Auth: User authenticated as", user.displayName || user.email || user.uid);
 
-      // REVOCATION BARRIER: If device is revoked, prohibit auto-healing into active household
-      const myDeviceId = firestoreSync.getDeviceId ? firestoreSync.getDeviceId() : (typeof localStorage !== 'undefined' ? localStorage.getItem('stitch_device_id') : null);
-      const isRevoked = Boolean(
-        state.isDeviceRevoked === true ||
-        (myDeviceId && (
-          state.devices?.[myDeviceId]?.revoked === true ||
-          (Array.isArray(state.revokedDeviceIds) && state.revokedDeviceIds.includes(myDeviceId))
-        ))
-      );
-
-      if (isRevoked) {
-        console.warn("Firebase Auth: Device is revoked by household parent. Keeping locked to Auth Wall.");
-        trackEvent('auth_device_revoked_blocked', {
-          step: 'auth',
-          outcome: 'blocked',
-          is_revoked: true
-        });
-        state.isAuthenticated = false;
-        state.isHouseholdConfigured = false;
-        state.householdSetupStep = 'auth';
-        state.isDeviceRevoked = true;
-        if (state.household) {
-          state.household.syncCode = '';
-        }
-        store.saveState(false);
-        store.notify();
-        return;
-      }
+      // Evaluate local household status BEFORE writing state.household.parentUser
+      // so brand-new non-anonymous parents are routed to the choice screen instead of HERO-8842.
+      const localCode = (state.household?.syncCode || (persistentLink.isLinked() ? persistentLink.getSession()?.householdCode : '')).trim().toUpperCase();
+      const isExistingLocalHousehold = isExistingActiveHousehold({
+        ...state,
+        household: { ...state.household, syncCode: localCode }
+      });
 
       state.household.parentUser = {
         uid: user.uid,
         email: user.email,
         displayName: user.displayName || "Parent Admin",
         photoURL: user.photoURL || null,
-        isAnonymous: user.isAnonymous
+        isAnonymous: false
       };
       state.household.lastSync = "Cloud Connected";
 
@@ -143,48 +154,39 @@ class FirebaseAuthService {
             outcome: 'existing_cloud_household',
             is_revoked: false
           });
-        } else {
-          // Check if this device already has an active household locally
-          const localCode = (state.household?.syncCode || (persistentLink.isLinked() ? persistentLink.getSession()?.householdCode : '')).trim().toUpperCase();
-          const isExistingLocalHousehold = isExistingActiveHousehold({
-            ...state,
-            household: { ...state.household, syncCode: localCode }
+        } else if (isExistingLocalHousehold) {
+          const targetCode = (localCode && localCode.length >= 4) ? localCode : 'HERO-8842';
+          state.household.syncCode = targetCode;
+          state.isAuthenticated = true;
+          state.isHouseholdConfigured = true;
+          state.householdSetupStep = 'ready';
+
+          await persistentLink.establishPersistentLink({
+            userId: user.uid,
+            email: user.email,
+            displayName: user.displayName,
+            householdCode: targetCode
+          }).catch(() => {});
+
+          firestoreSync.startSync(targetCode);
+          firestoreSync.pushStateToCloud(true);
+          trackEvent('auth_outcome', {
+            step: 'ready',
+            method: 'google',
+            outcome: 'existing_local_household',
+            is_revoked: false
           });
-
-          if (isExistingLocalHousehold) {
-            const targetCode = (localCode && localCode.length >= 4) ? localCode : 'HERO-8842';
-            state.household.syncCode = targetCode;
-            state.isAuthenticated = true;
-            state.isHouseholdConfigured = true;
-            state.householdSetupStep = 'ready';
-
-            await persistentLink.establishPersistentLink({
-              userId: user.uid,
-              email: user.email,
-              displayName: user.displayName,
-              householdCode: targetCode
-            }).catch(() => {});
-
-            firestoreSync.startSync(targetCode);
-            firestoreSync.pushStateToCloud(true);
-            trackEvent('auth_outcome', {
-              step: 'ready',
-              method: 'google',
-              outcome: 'existing_local_household',
-              is_revoked: false
-            });
-          } else {
-            // Brand-new Google user: route to 2-Card Choice Screen (Create vs Join)!
-            state.isAuthenticated = true;
-            state.isHouseholdConfigured = false;
-            state.householdSetupStep = 'choice';
-            trackEvent('auth_outcome', {
-              step: 'choice',
-              method: 'google',
-              outcome: 'new_user_choice',
-              is_revoked: false
-            });
-          }
+        } else {
+          // Brand-new Google user: route to 2-Card Choice Screen (Create vs Join)!
+          state.isAuthenticated = true;
+          state.isHouseholdConfigured = false;
+          state.householdSetupStep = 'choice';
+          trackEvent('auth_outcome', {
+            step: 'choice',
+            method: 'google',
+            outcome: 'new_user_choice',
+            is_revoked: false
+          });
         }
       } catch (e) {
         console.warn("Error establishing persistent link on auth:", e.message);
@@ -199,8 +201,16 @@ class FirebaseAuthService {
       store.saveState(false);
       store.notify();
     } else {
-      console.log("Firebase Auth: No active Google session (offline or child/household device)");
-      
+      if (user?.isAnonymous) {
+        console.log("Firebase Auth: Anonymous session active (treating as unlinked device session, not a parent account)");
+      } else {
+        console.log("Firebase Auth: No active Google session (offline or child/household device)");
+      }
+
+      if (state.household?.parentUser?.isAnonymous) {
+        delete state.household.parentUser;
+      }
+
       const activeHouseholdCode = (state.household?.syncCode || (persistentLink.isLinked() ? persistentLink.getSession()?.householdCode : '')).trim().toUpperCase();
       const hasConfiguredHousehold = isExistingActiveHousehold({
         ...state,
@@ -477,7 +487,7 @@ class FirebaseAuthService {
 
     try {
       if (typeof localStorage !== 'undefined') {
-        localStorage.removeItem(store.STORAGE_KEY || 'little_heroes_adventure_master_v8');
+        localStorage.removeItem(STORAGE_KEY);
       }
     } catch (e) {}
 

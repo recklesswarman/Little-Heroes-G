@@ -4,7 +4,7 @@
 // The Pi's own kiosk browser has no household joined, so this is how the fridge screen gets
 // the kids' chores without anyone signing in on it. It only answers the family network
 // (the Pi itself, the LAN and the tailnet), never a request that came through a proxy.
-import { fetchHousehold, householdCodesFromEnv } from './householdReader.js';
+import { fetchHousehold, householdCodesFromEnv, startOfLocalDayMs } from './householdReader.js';
 import { isFamilyNetworkRequest } from './localAiService.js';
 import { calendarService as defaultCalendar } from './calendarService.js';
 import { listHeroes, DEFAULT_TIME_ZONE, dayKey } from '../shared/familyInsights.js';
@@ -15,6 +15,7 @@ import { weatherService as defaultWeather } from './weatherService.js';
 import { fridgeExtrasService } from './fridgeExtrasService.js';
 
 const CACHE_MS = 30 * 1000;
+const DAY_MS = 24 * 60 * 60 * 1000;
 
 export function createFridgeHandler({ env = process.env, fetchHouseholdImpl = fetchHousehold, calendar = defaultCalendar, schoolMenu = getSchoolMenu, weather = defaultWeather, extras = fridgeExtrasService, now = () => Date.now() } = {}) {
   let cache = { at: 0, body: null };
@@ -28,8 +29,15 @@ export function createFridgeHandler({ env = process.env, fetchHouseholdImpl = fe
     if (!codes.length) return res.status(404).json({ error: 'Set HOUSEHOLD_CODES on this server to use the fridge display', configured: false });
     if (cache.body && now() - cache.at < CACHE_MS) return res.json(cache.body);
     try {
-      const state = await fetchHouseholdImpl(codes[0]);
+      const currentNow = now();
       const timeZone = env.REPORT_TIME_ZONE || DEFAULT_TIME_ZONE;
+      const taskLogsSince = new Date(startOfLocalDayMs(currentNow, timeZone) - DAY_MS).toISOString();
+      const state = await fetchHouseholdImpl(codes[0], {
+        env,
+        includeWalletSummary: true,
+        subcollections: ['tasks', 'habits', 'task_logs'],
+        taskLogsSince
+      });
       let plan = null;
       try {
         plan = await calendar.plan(listHeroes(state), { days: 7, month: true });
