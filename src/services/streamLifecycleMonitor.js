@@ -253,7 +253,8 @@ export function createStreamLifecycleMonitor({
   function computeBackoffMs(attempt, baseDelayMs, maxDelayMs) {
     const exp = Math.min(maxDelayMs, baseDelayMs * Math.pow(2, Math.max(0, attempt - 1)));
     const jitterFactor = 0.75 + random() * 0.5;
-    return Math.min(maxDelayMs, Math.max(50, Math.round(exp * jitterFactor)));
+    const minFloor = Math.min(50, Math.max(0, baseDelayMs));
+    return Math.min(maxDelayMs, Math.max(minFloor, Math.round(exp * jitterFactor)));
   }
 
   /**

@@ -139,9 +139,9 @@ if (getPiRelayConfig()) {
   app.get('/api/local/story-audio/:id.wav', voiceLimiter, relay.handleStoryAudioFile);
 } else {
   // Voice lab page (server/voiceLabService.js)
-  app.get('/api/voice/status', handleVoiceStatusRequest);
-  app.post('/api/voice/stt', express.raw({ type: ['audio/wav', 'audio/x-wav', 'application/octet-stream'], limit: MAX_AUDIO_BYTES }), handleVoiceSttRequest);
-  app.post('/api/voice/tts', handleVoiceTtsRequest);
+  app.get('/api/voice/status', voiceLimiter, handleVoiceStatusRequest);
+  app.post('/api/voice/stt', voiceLimiter, express.raw({ type: ['audio/wav', 'audio/x-wav', 'application/octet-stream'], limit: MAX_AUDIO_BYTES }), handleVoiceSttRequest);
+  app.post('/api/voice/tts', voiceLimiter, handleVoiceTtsRequest);
   // Rex's everyday voice (server/localAiService.js): family network, or the relay token from App Hosting
   const localAi = createLocalAiHandlers();
   app.get('/api/local/status', voiceLimiter, localAi.handleStatus);
