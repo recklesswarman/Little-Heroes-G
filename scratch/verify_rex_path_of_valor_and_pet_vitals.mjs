@@ -150,7 +150,7 @@ store.completeWaypointChore('wp_morning_teeth');
 const heroAPetLevel = store.getPetLevel(PET_ID);
 const heroAPetStats = { ...store.getPetStats(PET_ID) };
 
-// Add Hero B and give them distinct pet stats, level, brushing dates, and all 8 waypoints completed
+// Add Hero B and give them distinct pet stats, level, brushing dates, and every waypoint completed
 const heroB = store.addHero({ name: 'Leo' });
 const heroBSelected = store.getState().selectedHero;
 heroBSelected.activePetId = PET_ID;
@@ -160,20 +160,24 @@ heroBSelected.lastBrushedEvening = yesterdayStr;
 heroBSelected.dentalBadges = ['enamel_guardian'];
 heroBSelected.dentalBattleHistory = [];
 
-// Complete all 8 waypoints for Hero B today
-for (const wp of PATH_OF_VALOR_WAYPOINTS) {
-  store.completeWaypointChore(wp.id);
+// Complete every waypoint on Hero B's own map today. The list is built from the
+// child's chores (store.getDynamicWaypoints), so its length depends on the day.
+const heroBWaypoints = store.getDynamicWaypoints(heroB.id);
+for (const wp of heroBWaypoints) {
+  assert.equal(store.completeWaypointChore(wp.id).success, true, `${wp.id} must be completable`);
 }
 const heroBPetStats = { ...store.getPetStats(PET_ID) };
 const heroBPetLevel = store.getPetLevel(PET_ID);
 
 // Switch back to Hero A so Hero B is NOT the selected hero
 store.switchHero(heroAId);
+const heroAWaypoints = store.getDynamicWaypoints(heroAId);
+assert.ok(heroAWaypoints.length > 2 && heroBWaypoints.length > 2, 'both heroes have waypoints today');
 
 await check('buildAppState derives live Path of Valor progress and per-hero pet vitals for selected hero', () => {
   const snapA = buildAppState(heroAId);
   assert.equal(snapA.hero.id, heroAId);
-  assert.equal(snapA.questProgress.totalWaypoints, 8);
+  assert.equal(snapA.questProgress.totalWaypoints, heroAWaypoints.length);
   assert.equal(snapA.questProgress.completedWaypointCount, 2);
   assert.deepEqual(Array.from(snapA.questProgress.completedQuestIds), ['wp_wake_up', 'wp_morning_teeth']);
   assert.equal(snapA.questProgress.currentWaypointId, 'wp_hydration');
@@ -189,14 +193,14 @@ await check('buildAppState derives live Path of Valor progress and per-hero pet 
   assert.equal(snapA.dentalBattleHistory.length, 1);
 });
 
-await check('buildAppState isolates non-selected hero (heroId !== selectedHero.id) and handles all 8 waypoints done', () => {
+await check('buildAppState isolates non-selected hero (heroId !== selectedHero.id) and handles every waypoint done', () => {
   // Currently Hero A is selected, but we ask for Hero B's snapshot
   const snapB = buildAppState(heroB.id);
   assert.equal(snapB.hero.id, heroB.id);
   assert.equal(snapB.hero.name, 'Leo');
-  assert.equal(snapB.questProgress.totalWaypoints, 8);
-  assert.equal(snapB.questProgress.completedWaypointCount, 8);
-  assert.equal(snapB.questProgress.completedQuestIds.length, 8);
+  assert.equal(snapB.questProgress.totalWaypoints, heroBWaypoints.length);
+  assert.equal(snapB.questProgress.completedWaypointCount, heroBWaypoints.length);
+  assert.equal(snapB.questProgress.completedQuestIds.length, heroBWaypoints.length);
   assert.equal(snapB.questProgress.currentWaypointId, null);
   assert.equal(snapB.questProgress.currentWaypointTitle, null);
   assert.equal(snapB.questProgress.nextQuestTitle, null);
@@ -278,11 +282,11 @@ await check('server/rexAgentService exposes get_quest_progress & get_pet_vitals 
         const qpResp = responses.find((r) => r.name === 'get_quest_progress').response;
         const pvResp = responses.find((r) => r.name === 'get_pet_vitals').response;
         assert.equal(qpResp.completedWaypointCount, 2);
-        assert.equal(qpResp.totalWaypoints, 8);
+        assert.equal(qpResp.totalWaypoints, heroAWaypoints.length);
         assert.equal(qpResp.currentWaypointId, 'wp_hydration');
         assert.equal(pvResp.hunger, heroAPetStats.hunger);
         assert.equal(pvResp.level, heroAPetLevel);
-        return { text: 'You finished 2 of 8 quests! Next is Dragon Sip Hydration, and Raptor is full and happy!' };
+        return { text: 'You finished 2 quests! Next is Dragon Sip Hydration, and Raptor is full and happy!' };
       }
     }
   };
@@ -320,13 +324,13 @@ await check('DashboardView proactive payload compares brushing dates to today an
   assert.equal(payloadA.brushedEveningToday, false);
   assert.equal(payloadA.completedQuestsCount, 2);
 
-  // Switch to Hero B: brushed YESTERDAY (truthy string, must evaluate to false!), completed 8 waypoints today
+  // Switch to Hero B: brushed YESTERDAY (truthy string, must evaluate to false!), completed every waypoint today
   store.switchHero(heroB.id);
   const payloadB = buildProactiveCheckinPayload(store.getState());
   assert.equal(payloadB.heroName, 'Leo');
   assert.equal(payloadB.brushedMorningToday, false, 'yesterday brushing date must not count as today');
   assert.equal(payloadB.brushedEveningToday, false, 'yesterday brushing date must not count as today');
-  assert.equal(payloadB.completedQuestsCount, 8);
+  assert.equal(payloadB.completedQuestsCount, heroBWaypoints.length);
 });
 
 await check('AGY hero_tools.py defaults totalWaypoints to 8 and quest_guide.py aligns all 8 waypoint IDs', () => {

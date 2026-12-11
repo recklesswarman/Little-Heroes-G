@@ -301,6 +301,7 @@ pass("isExistingActiveHousehold() ignores anonymous parentUser and loadState() d
 
 // TEST 14: HouseholdLinkModal shows #auth-google-signin-btn for anonymous parentUser
 initHouseholdModal();
+store.unlockParentSession(); // the household window only opens for an unlocked parent
 window.dispatchEvent({ type: 'open-household-modal' });
 state = store.getState();
 state.household.syncCode = 'HERO-1234';

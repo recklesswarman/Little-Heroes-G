@@ -820,8 +820,9 @@ export function buildProactiveCheckinPayload(state = store.getState(), now = new
   const todayStr = now.toDateString();
   const lastBrushedEvening = heroObj.lastBrushedEvening !== undefined ? heroObj.lastBrushedEvening : state?.lastBrushedEvening;
   const lastBrushedMorning = heroObj.lastBrushedMorning !== undefined ? heroObj.lastBrushedMorning : state?.lastBrushedMorning;
-  const completedQuestsCount = PATH_OF_VALOR_WAYPOINTS.filter(
-    (wp) => (store.getTaskCompletionsToday?.(wp.choreKey, heroObj.id) || []).length > 0
+  const waypoints = store.getDynamicWaypoints?.(heroObj) || PATH_OF_VALOR_WAYPOINTS;
+  const completedQuestsCount = waypoints.filter(
+    (wp) => (store.getTaskCompletionsToday?.(wp.choreId || wp.choreKey, heroObj.id) || []).length > 0
   ).length;
   return {
     triggerType: 'bedtime_checkin',

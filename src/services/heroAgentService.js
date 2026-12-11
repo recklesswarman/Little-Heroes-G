@@ -62,16 +62,18 @@ export function buildAppState(heroId) {
   }
 
   // Quest progress snapshot derived from live per-hero daily task completions
-  const completedQuestIds = PATH_OF_VALOR_WAYPOINTS
-    .filter(wp => (store.getTaskCompletionsToday?.(wp.choreKey, effectiveHeroId) || []).length > 0)
+  // (the same per-child waypoints the World Adventure Map shows today)
+  const waypoints = store.getDynamicWaypoints?.(hero) || PATH_OF_VALOR_WAYPOINTS;
+  const completedQuestIds = waypoints
+    .filter(wp => (store.getTaskCompletionsToday?.(wp.choreId || wp.choreKey, effectiveHeroId) || []).length > 0)
     .map(wp => wp.id);
   const completedSet = new Set(completedQuestIds);
-  const nextWaypoint = PATH_OF_VALOR_WAYPOINTS.find(wp => !completedSet.has(wp.id)) || null;
+  const nextWaypoint = waypoints.find(wp => !completedSet.has(wp.id)) || null;
   const questProgress = {
     currentWaypointId: nextWaypoint ? nextWaypoint.id : null,
     currentWaypointTitle: nextWaypoint ? nextWaypoint.title : null,
     completedWaypointCount: completedQuestIds.length,
-    totalWaypoints: PATH_OF_VALOR_WAYPOINTS.length,
+    totalWaypoints: waypoints.length,
     completedQuestIds,
     nextQuestTitle: nextWaypoint ? nextWaypoint.title : null,
     nextQuestDescription: nextWaypoint ? nextWaypoint.speechPrompt : null,
