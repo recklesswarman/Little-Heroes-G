@@ -208,7 +208,9 @@ const testFiles = [
   // Pet ownership store guard & inline Habit Coin unlock in PetDetailView and PetSanctuaryView:
   'scratch/verify_pet_store_guard_inline_unlock.mjs',
   // AudioWorklet off-thread DSP live voice capture pipeline:
-  'scratch/verify_audioworklet_live_capture.mjs'
+  'scratch/verify_audioworklet_live_capture.mjs',
+  // Dance Party in-place DOM updates (rhythm pads, Color Dash, Disco Challenge, Echo Match):
+  'scratch/verify_dance_party_in_place_updates.mjs'
 ];
 
 let allPassed = true;
