@@ -227,7 +227,9 @@ const testFiles = [
   // Household onboarding validation, 13-char sync codes, and avatar-click draft preservation:
   'scratch/verify_household_onboarding_validation.mjs',
   // W3C Trace Context middleware, tracedFetch relay wrapper, CORS, Worker & frontend trace headers:
-  'scratch/verify_trace_middleware_and_relays.mjs'
+  'scratch/verify_trace_middleware_and_relays.mjs',
+  // Unified stream lifecycle supervisor, WebSocket heartbeats, circuit breaking & telemetry endpoints:
+  'scratch/verify_stream_lifecycle_supervisor.mjs'
 ];
 
 let allPassed = true;
