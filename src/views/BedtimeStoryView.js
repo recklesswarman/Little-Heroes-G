@@ -863,10 +863,6 @@ export function setupBedtimeStoryListeners() {
     stopCompanionAudio();
     stopStoryAudio();
     bedtimeStoryService.cancelAutoAdvance();
-    if (activeStage3D) {
-      activeStage3D.destroy();
-      activeStage3D = null;
-    }
     if (activeViewMode === 'story' || activeViewMode === 'bookshelf') {
       activeViewMode = 'sanctuary';
       readingSavedStory = null;
