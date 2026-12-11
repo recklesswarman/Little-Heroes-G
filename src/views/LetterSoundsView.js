@@ -52,7 +52,7 @@ export function renderLetterSoundsView() {
           const isPracticed = practiced.has(c.letter);
           const color = COLORS[i % COLORS.length];
           return `
-        <button type="button" data-letter="${c.letter}" aria-label="Letter ${c.letter}, ${escapeHtml(c.word)}${isPracticed ? ', practiced' : ''}"
+        <button type="button" data-letter="${c.letter}"
           class="relative kid-read min-h-[88px] rounded-2xl border-2 p-2 flex flex-col items-center justify-center gap-0.5 active:scale-95 transition-transform ${c.letter === selected ? 'ring-3 ring-white shadow-lg scale-[1.02]' : ''}"
           style="background:${color}1f;border-color:${color}99">
           ${isPracticed ? `
@@ -61,7 +61,7 @@ export function renderLetterSoundsView() {
           </span>` : ''}
           <span class="text-3xl sm:text-4xl font-black text-white leading-none">${c.letter}<span class="text-2xl sm:text-3xl">${c.letter.toLowerCase()}</span></span>
           <span class="text-lg leading-none mt-0.5" aria-hidden="true">${c.emoji}</span>
-          <span class="text-[11px] font-bold text-slate-300 leading-tight">${escapeHtml(c.word)}</span>
+          <span class="text-[11px] font-bold text-slate-300 leading-tight">${escapeHtml(c.word)}</span>${isPracticed ? '<span class="sr-only">, practiced</span>' : ''}
         </button>`;
         }).join('')}
       </div>
