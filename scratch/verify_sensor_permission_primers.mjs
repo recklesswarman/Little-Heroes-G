@@ -356,6 +356,54 @@ try {
     check(streamContainer && !streamContainer.classList.contains('hidden'), '#chore-stream-container is visible for granted user');
     chorePhotoProofModal.close();
   }
+
+  // =========================================================================
+  // 6. A microphone-only denial must not mark the camera blocked; a second
+  //    startCamera() that resolves late must not leave the first camera on.
+  // =========================================================================
+  console.log('\n--- 6. Testing combined camera+mic denial classification and stale streams ---');
+  {
+    sensorPermissionService.resetCache();
+    let gumCalls = 0;
+    setPermissions({ query: async ({ name }) => ({ state: name === 'camera' ? 'granted' : 'denied' }) });
+    setMediaDevices({
+      getUserMedia: async () => {
+        gumCalls++;
+        const e = new Error('Permission denied');
+        e.name = 'NotAllowedError';
+        throw e;
+      }
+    });
+    await sensorPermissionService.requestCamera({ video: true, audio: true }, 'Camera');
+    check(gumCalls === 1, 'Combined denial classification adds no extra getUserMedia prompt');
+    check(sensorPermissionService.getCachedState('camera') === 'granted', 'Mic-only denial leaves the camera usable');
+    check(sensorPermissionService.getCachedState('microphone') === 'denied', 'Mic-only denial records the microphone as denied');
+
+    sensorPermissionService.resetCache();
+    setPermissions(undefined);
+    await sensorPermissionService.requestCamera({ video: true, audio: true }, 'Camera');
+    check(sensorPermissionService.getCachedState('camera') === 'denied' && sensorPermissionService.getCachedState('microphone') === 'denied', 'Without the Permissions API a combined denial still blocks both');
+
+    sensorPermissionService.resetCache();
+    setPermissions({ query: async () => ({ state: 'granted' }) });
+    const streams = [];
+    setMediaDevices({
+      getUserMedia: async () => {
+        const st = makeMockStream({ video: true, audio: false });
+        streams.push(st);
+        await new Promise((r) => setTimeout(r, 5));
+        return st;
+      }
+    });
+    chorePhotoProofModal.open({ id: 'make_bed', title: 'Make Your Hero Bed' });
+    await new Promise((r) => setTimeout(r, 0));
+    const second = chorePhotoProofModal.startCamera();
+    await second;
+    await new Promise((r) => setTimeout(r, 25));
+    const live = streams.filter((st) => st.getTracks().some((t) => t.readyState === 'live'));
+    check(streams.length >= 2 && live.length === 1, `Overlapping startCamera() calls leave exactly one live camera stream (got ${live.length} of ${streams.length})`);
+    chorePhotoProofModal.close();
+  }
 } finally {
   abandonBattleIfRunning();
   chorePhotoProofModal.close();

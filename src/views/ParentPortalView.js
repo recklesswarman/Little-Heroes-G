@@ -3738,7 +3738,7 @@ export function renderParentPortalView() {
               <!-- Executive Summary -->
               <div class="bg-surface-container-lowest/80 p-4 rounded-2xl border border-surface-container-highest">
                 <span class="text-[10px] font-black uppercase text-secondary tracking-wider block mb-1">Family Momentum Summary</span>
-                <p class="text-xs sm:text-sm font-bold text-inverse-surface leading-relaxed">${activeParentInsights.executiveSummary || 'Your little heroes are making steady progress!'}</p>
+                <p class="text-xs sm:text-sm font-bold text-inverse-surface leading-relaxed">${escapeHtml(activeParentInsights.executiveSummary || 'Your little heroes are making steady progress!')}</p>
               </div>
 
               <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -3749,7 +3749,7 @@ export function renderParentPortalView() {
                     <span>Praise & Celebrate</span>
                   </span>
                   <ul class="flex flex-col gap-1.5 text-xs font-semibold text-inverse-surface">
-                    ${(activeParentInsights.praiseHighlights || ['Consistent daily habit completion']).map(p => `<li class="flex items-start gap-1.5"><span class="text-emerald-400">✓</span><span>${p}</span></li>`).join('')}
+                    ${(activeParentInsights.praiseHighlights || ['Consistent daily habit completion']).map(p => `<li class="flex items-start gap-1.5"><span class="text-emerald-400">✓</span><span>${escapeHtml(p)}</span></li>`).join('')}
                   </ul>
                 </div>
 
@@ -3760,7 +3760,7 @@ export function renderParentPortalView() {
                     <span>Pediatric Advice</span>
                   </span>
                   <ul class="flex flex-col gap-1.5 text-xs font-semibold text-inverse-surface">
-                    ${(activeParentInsights.parentTips || ['Praise small daily efforts']).map(t => `<li class="flex items-start gap-1.5"><span class="text-sky-400">💡</span><span>${t}</span></li>`).join('')}
+                    ${(activeParentInsights.parentTips || ['Praise small daily efforts']).map(t => `<li class="flex items-start gap-1.5"><span class="text-sky-400">💡</span><span>${escapeHtml(t)}</span></li>`).join('')}
                   </ul>
                 </div>
               </div>

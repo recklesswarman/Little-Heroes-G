@@ -413,8 +413,8 @@ class FirestoreSyncService {
     } catch {
       // non-blocking telemetry
     }
+    // Never put the household code in an alert: it is the join credential, and ntfy shows it on lock screens.
     sendThrottledOpsAlert('firestore_quota_cooldown', {
-      kidName: householdCode,
       title: `${errorCode}, ${Math.round(cooldownMs / 1000)}s cooldown`
     }).catch(() => {});
 
@@ -1013,7 +1013,6 @@ class FirestoreSyncService {
           const sizeKb = Math.round(approxBytes / 1024);
           const trimmedKb = Math.round(trimmedBytes / 1024);
           sendThrottledOpsAlert('firestore_size_warning', {
-            kidName: householdCode,
             title: trimmed ? `${sizeKb} KB (trimmed to ${trimmedKb} KB)` : `${sizeKb} KB`
           }).catch(() => {});
         }

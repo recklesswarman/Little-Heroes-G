@@ -39,11 +39,10 @@ function syncDraftWithHero(hero) {
     wizardDraft.step = 1;
     wizardDraft.name = hero.name && hero.name !== 'Little Hero' ? hero.name : '';
     wizardDraft.avatar = hero.avatar || KID_AVATARS[0].url;
-    wizardDraft.gameDifficulty = hero.gameDifficulty === 'hard'
-      ? 'hard'
-      : hero.gameDifficulty === 'easy'
-        ? 'easy'
-        : 'easy';
+    // Keep the hero's current tier (medium is the addHero default); only unknown values start at easy.
+    wizardDraft.gameDifficulty = ['easy', 'medium', 'hard'].includes(hero.gameDifficulty)
+      ? hero.gameDifficulty
+      : 'easy';
     wizardDraft.selectedPetId = String(PETS_DATABASE[0]?.id || '1');
   }
 }

@@ -41,13 +41,13 @@ export const NTFY_EVENTS = {
     title: 'Firestore payload size warning',
     tags: 'warning,floppy_disk',
     priority: '4',
-    message: d => `Household ${d.kidName} sync payload reached ${d.title || 'the size warning threshold'}.`
+    message: d => `Your household's sync payload reached ${d.title || 'the size warning threshold'}.`
   },
   firestore_quota_cooldown: {
     title: 'Firestore write quota paused',
     tags: 'rotating_light,hourglass',
     priority: '4',
-    message: d => `Household ${d.kidName} paused cloud writes${d.title ? ` (${d.title})` : ''}. Live reads remain active.`
+    message: d => `Your household paused cloud writes${d.title ? ` (${d.title})` : ''}. Live reads remain active.`
   },
   firebase_storage_fallback: {
     title: 'Cloud Storage upload fallback',

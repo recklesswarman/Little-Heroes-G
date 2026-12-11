@@ -151,4 +151,22 @@ assert.strictEqual(state.heroes[0].hasCompletedOnboarding, true, 'Legacy heroes[
 assert.strictEqual(renderOnboardingWizardModal(), '', 'Legacy household loads directly without wizard');
 console.log('  ✅ PASS: Requirement 8 — Legacy localStorage migration skips onboarding and preserves hero state');
 
+// 7. A new device joining an existing household: cloud heroes saved before onboarding existed
+// have no hasCompletedOnboarding field and must not be sent through the first-visit wizard.
+localStorage.clear();
+store.loadState();
+store.hydrateFromCloud({
+  heroes: [
+    { id: 'hero_cloud_old', name: 'Maya', activePetId: '2', unlockedPetIds: ['2'], hasChosenStarterPet: true, gameDifficulty: 'hard' },
+    { id: 'hero_cloud_new', name: 'Little Hero', unlockedPetIds: [], hasCompletedOnboarding: false }
+  ]
+});
+state = store.getState();
+const cloudOld = state.heroes.find((h) => h.id === 'hero_cloud_old');
+const cloudNew = state.heroes.find((h) => h.id === 'hero_cloud_new');
+assert.ok(cloudOld, 'cloud hero is merged in');
+assert.strictEqual(cloudOld.hasCompletedOnboarding, true, 'established cloud hero without the field counts as onboarded');
+assert.strictEqual(cloudNew?.hasCompletedOnboarding, false, 'a cloud hero explicitly not onboarded keeps the wizard');
+console.log('  ✅ PASS: Requirement 9 — Cloud heroes from before onboarding skip the wizard on a new device');
+
 console.log('\n🎉 ALL ONBOARDING & INLINE PROFILE EDITING TESTS PASSED!\n');

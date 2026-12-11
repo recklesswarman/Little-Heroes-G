@@ -280,9 +280,30 @@ async function requestCamera(
   } catch (err) {
     const classification = classifySensorError(err, sensorLabel);
     if (classification.kind === 'denied') {
-      recordDenial('camera');
-      if (constraints?.audio) {
+      if (constraints?.audio && constraints?.video) {
+        // A combined request does not say which sensor was refused. Ask the Permissions API (no new
+        // prompt) so a microphone-only denial never marks the camera blocked; without that API,
+        // both are treated as refused, as before.
+        let cameraState = null;
+        let micState = null;
+        if (hasPermissionsApi()) {
+          try { cameraState = (await navigator.permissions.query({ name: 'camera' }))?.state || null; } catch { cameraState = null; }
+          try { micState = (await navigator.permissions.query({ name: 'microphone' }))?.state || null; } catch { micState = null; }
+        }
+        if (cameraState === 'granted' && micState !== 'granted') {
+          recordGrant('camera');
+          recordDenial('microphone');
+        } else if (micState === 'granted' && cameraState !== 'granted') {
+          recordGrant('microphone');
+          recordDenial('camera');
+        } else {
+          recordDenial('camera');
+          recordDenial('microphone');
+        }
+      } else if (constraints?.audio) {
         recordDenial('microphone');
+      } else {
+        recordDenial('camera');
       }
     }
     return { stream: null, error: err, classification };

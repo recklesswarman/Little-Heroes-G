@@ -420,7 +420,9 @@ await test('NTFY_EVENTS stays closed to arbitrary text and enforces >= 15-minute
   for (const kind of ['firestore_size_warning', 'firestore_quota_cooldown', 'firebase_storage_fallback', 'ai_quota_warning']) {
     assert.ok(NTFY_EVENT_KINDS.includes(kind), `${kind} is whitelisted`);
     const built = buildNtfyRequest(kind, { kidName: 'HERO-1234', title: '860 KB (trimmed)' }, { url: 'https://ntfy.test', topic: 'ops' });
-    assert.ok(built && built.init.body.includes('HERO-1234'));
+    // Household-level alerts never echo the sync code (the join credential), even if a caller passes it.
+    const householdKind = kind.startsWith('firestore_');
+    assert.ok(built && built.init.body.includes('HERO-1234') === !householdKind, `${kind}: ${built?.init.body}`);
   }
   assert.equal(buildNtfyRequest('arbitrary_custom_text', { title: 'spam' }, { url: 'https://ntfy.test', topic: 'ops' }), null);
 
@@ -550,6 +552,15 @@ await test('firebaseStorageService records fallback reason and sends one throttl
     assert.equal(storageAlerts.length, 1, 'only one storage fallback alert within 15-min cooldown');
   } finally {
     globalThis.fetch = origFetch;
+  }
+});
+
+await test('Firestore ops alerts never carry the household sync code (it is the join credential)', () => {
+  const sync = readFileSync('src/services/firestoreSyncService.js', 'utf8');
+  assert.ok(!/kidName:\s*householdCode/.test(sync), 'firestoreSyncService must not pass householdCode into an alert');
+  for (const kind of ['firestore_size_warning', 'firestore_quota_cooldown']) {
+    const req = buildNtfyRequest(kind, { title: '812 KB' }, { url: 'https://ntfy.example', topic: 't', appUrl: '' });
+    assert.ok(req && !/HERO-|Your hero/.test(req.init.body), `${kind} message reads as a household-level alert: ${req?.init.body}`);
   }
 });
 

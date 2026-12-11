@@ -9526,6 +9526,17 @@ class Store {
           unlockedPetIds,
           habitatSlots: Math.max(cloudH.habitatSlots || 1, localH?.habitatSlots || 1, unlockedPetIds.length || 1),
           hasChosenStarterPet: cloudH.hasChosenStarterPet ?? (unlockedPetIds.length > 0),
+          // Older cloud heroes have no hasCompletedOnboarding. Derive it the way loadState() does,
+          // so an established kid never sees the first-visit wizard on a new device; once done, it stays done.
+          hasCompletedOnboarding: Boolean(
+            cloudH.hasCompletedOnboarding === true ||
+            localH?.hasCompletedOnboarding === true ||
+            (cloudH.hasCompletedOnboarding === undefined && (
+              cloudH.hasChosenStarterPet === true ||
+              unlockedPetIds.length > 0 ||
+              Boolean((cloudH.name || '').trim() && (cloudH.name || '').trim() !== 'Little Hero')
+            ))
+          ),
           activePetId: resolvedActivePet,
           fieldStamps,
           streak: Math.max(cloudH.streak || 1, localH?.streak || 1),

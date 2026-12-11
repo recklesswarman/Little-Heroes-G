@@ -258,6 +258,10 @@ class ChorePhotoProofModal {
     }
 
     if (stream) {
+      // Two quick startCamera() calls can both resolve: stop the older stream so the camera never stays on.
+      if (this.stream && this.stream !== stream && typeof this.stream.getTracks === 'function') {
+        this.stream.getTracks().forEach((track) => { try { track.stop(); } catch {} });
+      }
       this.stream = stream;
       this.hasActiveStream = true;
       this.permissionState = 'granted';
