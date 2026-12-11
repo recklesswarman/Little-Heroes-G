@@ -12,6 +12,21 @@ let hasPasskey = false;
 let passkeyStatusMsg = '';
 let pinErrorMsg = '';
 let isVerifying = false;
+// Ledger mode with no PIN saved yet: the PIN tab asks for a new PIN instead.
+let needsFirstPin = false;
+let lockNotice = '';
+
+const LOCK_NOTICES = {
+  idle: 'Locked after 10 minutes without use. Enter your PIN to continue.',
+  expired: 'Your parent session ended. Enter your PIN to continue.'
+};
+
+// The server's answer when this household has no PIN yet (functions-ledger auth.ts).
+export function isPinNotConfiguredError(err) {
+  const code = String(err?.code || '').replace(/^functions\//, '');
+  const msg = String(err?.message || '').toLowerCase();
+  return msg.includes('not configured') && (code === '' || code === 'failed-precondition');
+}
 
 function isFirstTimePinSetup(settings = {}) {
   if (settings.pinConfigured === true) return false;
@@ -29,13 +44,14 @@ export function renderParentLockModal() {
 
   const settings = store.getState().parentSettings || {};
   const firstTimeSetup = isFirstTimePinSetup(settings);
+  const showPinSetup = firstTimeSetup || needsFirstPin;
   // WebAuthn passkeys require HTTPS; plain HTTP (e.g. Pi kiosk) shows PIN tab only.
   const allowFingerprint = hasPasskey && settings.biometricsEnabled !== false;
   const allowPin = true;
 
   const enabledTabs = [];
   if (allowFingerprint) enabledTabs.push({ id: 'fingerprint', label: 'Fingerprint', icon: 'fingerprint' });
-  if (allowPin) enabledTabs.push({ id: 'pin', label: firstTimeSetup ? 'Set PIN' : 'PIN', icon: 'pin' });
+  if (allowPin) enabledTabs.push({ id: 'pin', label: showPinSetup ? 'Set PIN' : 'PIN', icon: 'pin' });
 
   if (enabledTabs.length > 0 && !enabledTabs.some((t) => t.id === activeAuthTab)) {
     activeAuthTab = enabledTabs[0].id;
@@ -54,8 +70,8 @@ export function renderParentLockModal() {
               <span class="material-symbols-outlined" style="font-variation-settings: 'FILL' 1;">shield_person</span>
             </div>
             <div>
-              <h2 class="font-headline text-lg sm:text-xl font-black text-inverse-surface">${firstTimeSetup ? 'Parent Portal Setup' : 'Parent Security Gate'}</h2>
-              <p class="text-[11px] text-on-surface-variant font-bold">${firstTimeSetup ? 'Create a parent PIN to protect adult controls' : 'Adult verification required for dashboard'}</p>
+              <h2 class="font-headline text-lg sm:text-xl font-black text-inverse-surface">${showPinSetup ? 'Parent Portal Setup' : 'Parent Security Gate'}</h2>
+              <p class="text-[11px] text-on-surface-variant font-bold">${showPinSetup ? 'Create a parent PIN to protect adult controls' : 'Adult verification required for dashboard'}</p>
             </div>
           </div>
           <button id="parent-modal-close" class="w-11 h-11 min-w-[44px] min-h-[44px] rounded-2xl flex items-center justify-center text-on-surface-variant hover:text-error text-2xl active:scale-95 transition-transform" title="Close Gate">
@@ -88,7 +104,7 @@ export function renderParentLockModal() {
           <div class="bg-surface-container-high py-1.5 px-3 rounded-xl border border-surface-container-highest text-center">
             <span class="text-[11px] font-black uppercase tracking-wider text-secondary flex items-center justify-center gap-1">
               <span class="material-symbols-outlined text-sm">${enabledTabs[0].icon}</span>
-              ${firstTimeSetup ? 'First-Time Setup: Create Parent PIN' : `Active Verification: ${enabledTabs[0].label}`}
+              ${showPinSetup ? 'First-Time Setup: Create Parent PIN' : `Active Verification: ${enabledTabs[0].label}`}
             </span>
           </div>
         `
@@ -116,7 +132,9 @@ export function renderParentLockModal() {
             ${
               passkeyStatusMsg
                 ? `<p class="text-xs font-bold text-error bg-error/10 border border-error/30 rounded-xl py-2 px-3 w-full">${escapeHtml(passkeyStatusMsg)}</p>`
-                : `<p class="text-[11px] text-on-surface-variant font-medium">Server-verified WebAuthn passkey (set up in Parent Portal Settings)</p>`
+                : lockNotice
+                  ? `<p role="status" class="text-xs text-secondary font-bold bg-secondary/10 border border-secondary/30 rounded-xl py-1.5 px-3 w-full">${escapeHtml(lockNotice)}</p>`
+                  : `<p class="text-[11px] text-on-surface-variant font-medium">Server-verified WebAuthn passkey (set up in Parent Portal Settings)</p>`
             }
           </div>
         `
@@ -126,12 +144,16 @@ export function renderParentLockModal() {
         <!-- TAB 2: PIN CODE GATE -->
         ${
           activeAuthTab === 'pin'
-            ? firstTimeSetup
+            ? showPinSetup
               ? `
           <div class="flex flex-col items-center gap-4 py-1 text-center animate-fade-in">
             <div>
-              <h3 class="font-headline text-base font-black text-inverse-surface">Set Your Parent PIN</h3>
-              <p class="text-xs text-on-surface-variant mt-1">Choose a 4 to 8 digit PIN to secure parent settings, or continue with the default PIN below.</p>
+              <h3 class="font-headline text-base font-black text-inverse-surface">${needsFirstPin ? 'Create a Parent PIN' : 'Set Your Parent PIN'}</h3>
+              <p class="text-xs text-on-surface-variant mt-1">${
+                needsFirstPin
+                  ? "Your family doesn't have a parent PIN yet. Choose 4 to 8 digits."
+                  : 'Choose a 4 to 8 digit PIN to secure parent settings, or continue with the default PIN below.'
+              }</p>
             </div>
 
             <div class="flex flex-col gap-2.5 w-full max-w-xs">
@@ -148,9 +170,15 @@ export function renderParentLockModal() {
                 <span>${isVerifying ? 'Saving…' : 'Save PIN & Unlock'}</span>
               </button>
 
+              ${
+                !needsFirstPin
+                  ? `
               <button id="parent-pin-use-default-btn" type="button" ${isVerifying ? 'disabled' : ''} class="w-full min-h-[44px] bg-surface-container-high hover:bg-surface-bright text-on-surface-variant hover:text-inverse-surface font-headline text-xs font-black py-2.5 px-3 rounded-xl border border-surface-container-highest active:scale-95 transition-all disabled:opacity-60">
                 Use default PIN 1234 for now
               </button>
+              `
+                  : ''
+              }
             </div>
 
             ${
@@ -181,7 +209,9 @@ export function renderParentLockModal() {
             ${
               pinErrorMsg
                 ? `<p class="text-xs text-error font-bold bg-error/10 border border-error/30 rounded-xl py-1.5 px-3">${escapeHtml(pinErrorMsg)}</p>`
-                : `<p class="text-[11px] text-on-surface-variant font-medium">Tip: PIN can be customized inside the Parent Portal settings.</p>`
+                : lockNotice
+                  ? `<p role="status" class="text-xs text-secondary font-bold bg-secondary/10 border border-secondary/30 rounded-xl py-1.5 px-3">${escapeHtml(lockNotice)}</p>`
+                  : `<p class="text-[11px] text-on-surface-variant font-medium">Tip: PIN can be customized inside the Parent Portal settings.</p>`
             }
           </div>
         `
@@ -198,6 +228,8 @@ export function closeParentModal() {
   pinErrorMsg = '';
   passkeyStatusMsg = '';
   isVerifying = false;
+  needsFirstPin = false;
+  lockNotice = '';
   if (store.getState().activeView === 'parent_portal' && !store.isParentUnlocked()) {
     store.state.activeView = 'dashboard';
     store.saveState();
@@ -217,6 +249,9 @@ export function initParentLockModal() {
     pinErrorMsg = '';
     passkeyStatusMsg = '';
     isVerifying = false;
+    needsFirstPin = false;
+    lockNotice = LOCK_NOTICES[store.parentLockReason] || '';
+    store.parentLockReason = null;
     speakRex("Oops! That button is just for grown-ups!");
     store.notify();
   });
@@ -347,8 +382,16 @@ export function attachParentLockListeners() {
           throw new Error('Incorrect PIN.');
         }
       } catch (err) {
-        Sound.hit();
         isVerifying = false;
+        if (isPinNotConfiguredError(err)) {
+          // No PIN on the server yet: offer to create one instead of a dead end.
+          needsFirstPin = true;
+          pinErrorMsg = '';
+          lockNotice = '';
+          store.notify();
+          return;
+        }
+        Sound.hit();
         pinErrorMsg = err?.message || 'Incorrect PIN. Try again.';
         store.notify();
       }
@@ -360,15 +403,15 @@ export function attachParentLockListeners() {
     });
   }
 
-  // FIRST-TIME PIN SETUP SUBMISSION
+  // FIRST-TIME PIN SETUP SUBMISSION (legacy or ledger mode, including when server has no PIN yet)
   const setupPinInput = document.getElementById('parent-pin-setup-input');
   const setupConfirmInput = document.getElementById('parent-pin-confirm-input');
   const setupSubmitBtn = document.getElementById('parent-pin-setup-submit');
   if (setupSubmitBtn && setupPinInput && setupConfirmInput) {
     const handleSetupPin = async () => {
       if (isVerifying) return;
-      const newPin = setupPinInput.value.trim();
-      const confirmPin = setupConfirmInput.value.trim();
+      const newPin = String(setupPinInput.value || '').trim();
+      const confirmPin = String(setupConfirmInput.value || '').trim();
       if (!/^\d{4,8}$/.test(newPin)) {
         Sound.hit();
         pinErrorMsg = 'PIN must be 4 to 8 digits (numbers only).';
@@ -388,6 +431,7 @@ export function attachParentLockListeners() {
           Sound.fanfare();
           isOpen = false;
           pinErrorMsg = '';
+          needsFirstPin = false;
           store.unlockParentSession();
         } else {
           Sound.hit();
@@ -404,24 +448,52 @@ export function attachParentLockListeners() {
         store.getState().household?.syncCode || ledgerClient.getActiveHouseholdCode() || ''
       ).trim().toUpperCase();
       try {
-        let verifyRes;
-        try {
-          verifyRes = await ledgerClient.run('verifyParentPin', { pin: '1234' }, { code: householdCode, queueOnNetworkError: false });
-        } catch (firstErr) {
-          const msg = String(firstErr?.message || '').toLowerCase();
-          if (householdCode && (msg.includes('not a household member') || msg.includes('household member'))) {
-            await ledgerClient.joinHouseholdOnStart(householdCode);
+        let expiresAtMs = null;
+        if (needsFirstPin) {
+          // Server has no PIN yet: any family device can set the first PIN directly.
+          await ledgerClient.run('setParentPin', { newPin }, { code: householdCode, queueOnNetworkError: false });
+          const verifyNew = await ledgerClient.run('verifyParentPin', { pin: newPin }, { code: householdCode, queueOnNetworkError: false });
+          if (!verifyNew || !verifyNew.unlocked) throw new Error('PIN saved. Enter it again to unlock.');
+          expiresAtMs = verifyNew.expiresAtMs || null;
+        } else {
+          let noServerPinYet = false;
+          let verifyRes;
+          try {
             verifyRes = await ledgerClient.run('verifyParentPin', { pin: '1234' }, { code: householdCode, queueOnNetworkError: false });
+          } catch (firstErr) {
+            const msg = String(firstErr?.message || '').toLowerCase();
+            if (isPinNotConfiguredError(firstErr)) {
+              noServerPinYet = true;
+            } else if (householdCode && (msg.includes('not a household member') || msg.includes('household member'))) {
+              await ledgerClient.joinHouseholdOnStart(householdCode);
+              try {
+                verifyRes = await ledgerClient.run('verifyParentPin', { pin: '1234' }, { code: householdCode, queueOnNetworkError: false });
+              } catch (retryErr) {
+                if (isPinNotConfiguredError(retryErr)) {
+                  noServerPinYet = true;
+                } else {
+                  throw retryErr;
+                }
+              }
+            } else {
+              throw firstErr;
+            }
+          }
+          await ledgerClient.run('setParentPin', { newPin }, { code: householdCode, queueOnNetworkError: false });
+          if (noServerPinYet) {
+            const verifyNew = await ledgerClient.run('verifyParentPin', { pin: newPin }, { code: householdCode, queueOnNetworkError: false });
+            if (!verifyNew || !verifyNew.unlocked) throw new Error('PIN saved. Enter it again to unlock.');
+            expiresAtMs = verifyNew.expiresAtMs || null;
           } else {
-            throw firstErr;
+            expiresAtMs = verifyRes?.expiresAtMs || null;
           }
         }
-        await ledgerClient.run('setParentPin', { newPin }, { code: householdCode, queueOnNetworkError: false });
         store.updateParentSettings({ pinLockEnabled: true, pinConfigured: true });
         Sound.fanfare();
         isOpen = false;
         isVerifying = false;
-        store.unlockParentSession(verifyRes?.expiresAtMs || null);
+        needsFirstPin = false;
+        store.unlockParentSession(expiresAtMs);
       } catch (err) {
         Sound.hit();
         isVerifying = false;
@@ -486,8 +558,15 @@ export function attachParentLockListeners() {
           throw new Error('Could not unlock with default PIN.');
         }
       } catch (err) {
-        Sound.hit();
         isVerifying = false;
+        if (isPinNotConfiguredError(err)) {
+          needsFirstPin = true;
+          pinErrorMsg = '';
+          lockNotice = '';
+          store.notify();
+          return;
+        }
+        Sound.hit();
         pinErrorMsg = err?.message || 'Could not unlock with default PIN.';
         store.notify();
       }

@@ -3964,7 +3964,7 @@ export function renderParentPortalView() {
             <div class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-2.5">
               ${(() => {
                 const sanctuary = store.getBedtimeSanctuaryState();
-                const selectedVoicePetId = sanctuary.bedtimeVoicePetId || '';
+                const selectedVoicePetId = store.getBedtimeNarratorPetId() || '';
                 const options = [
                   { id: '', emoji: '🔄', name: 'Match Active Companion', desc: 'Default' },
                   ...PETS_DATABASE.map(p => ({ id: p.id, emoji: p.emoji || '🦖', name: p.shortName || p.name, desc: p.archetype || '' }))
@@ -3994,14 +3994,14 @@ export function renderParentPortalView() {
                 </div>
                 <div>
                   <h3 class="font-headline text-base sm:text-lg font-black text-inverse-surface">Parent Dashboard Security & Lock Settings</h3>
-                  <p class="text-xs text-on-surface-variant font-bold">Turn on or off each of the 3 security gates to choose how you want to unlock adult access.</p>
+                  <p class="text-xs text-on-surface-variant font-bold">The PIN always unlocks the Parent Panel. Fingerprint is an optional faster way in. The panel locks itself after 10 minutes without use.</p>
                 </div>
               </div>
 
               <!-- Quick Status Badge -->
               <span class="text-[10px] font-black uppercase px-3 py-1.5 rounded-full bg-secondary/15 text-secondary border border-secondary/30 flex items-center gap-1.5 shadow-xs">
                 <span class="w-2 h-2 rounded-full bg-secondary animate-pulse"></span>
-                ${[settings.biometricsEnabled !== false ? 'Fingerprint' : '', settings.pinLockEnabled !== false ? 'PIN' : ''].filter(Boolean).length} of 2 Gates Active
+                ${settings.biometricsEnabled !== false ? 'PIN + Fingerprint' : 'PIN only'}
               </span>
             </div>
 
@@ -4047,11 +4047,7 @@ export function renderParentPortalView() {
               </div>
 
               <!-- OPTION 2: Security PIN -->
-              <div class="bg-surface-container-high rounded-2xl p-4.5 border-2 ${
-                settings.pinLockEnabled !== false
-                  ? 'border-secondary/60 bg-secondary/5 shadow-xs'
-                  : 'border-surface-container-highest opacity-70'
-              } flex flex-col justify-between gap-4 transition-all">
+              <div class="bg-surface-container-high rounded-2xl p-4.5 border-2 border-secondary/60 bg-secondary/5 shadow-xs flex flex-col justify-between gap-4 transition-all">
                 <div class="flex flex-col gap-2">
                   <div class="flex items-center justify-between">
                     <span class="font-headline text-sm font-black text-inverse-surface flex items-center gap-1.5">
@@ -4059,26 +4055,15 @@ export function renderParentPortalView() {
                       Parent PIN Gate
                     </span>
 
-                    <!-- Toggle Button -->
-                    <button data-lock-toggle="pin" class="lock-option-toggle-btn px-3 py-1 rounded-full text-[10px] font-black uppercase transition-all chunky-btn-sm ${
-                      settings.pinLockEnabled !== false
-                        ? 'bg-secondary text-on-secondary border-secondary-container shadow-xs'
-                        : 'bg-surface-container-lowest text-on-surface-variant border-surface-container'
-                    }">
-                      ${settings.pinLockEnabled !== false ? '✓ Active' : 'Off'}
-                    </button>
+                    <span class="px-3 py-1 rounded-full text-[10px] font-black uppercase bg-secondary text-on-secondary border-secondary-container shadow-xs">✓ Always on</span>
                   </div>
                   <p class="text-xs text-on-surface-variant">Require entering your secret 4–8 digit PIN code to unlock the Parent Portal.</p>
                 </div>
 
                 <div class="flex flex-col gap-2 pt-2 border-t border-surface-container-highest/60">
                   <div class="flex items-center gap-2">
-                    <input type="password" inputmode="numeric" pattern="[0-9]*" autocomplete="new-password" aria-label="New parent PIN (4 to 8 digits)" id="parent-setting-pin-input" maxlength="8" placeholder="${walletService.isLegacyLedger() ? '••••' : 'New 4–8 digit PIN'}" value="${walletService.isLegacyLedger() ? escapeHtml(settings.pin || '1234') : ''}" ${settings.pinLockEnabled === false ? 'disabled' : ''} class="w-full bg-surface-container border-2 border-surface-container-highest rounded-xl px-3 py-2 text-sm font-headline font-black text-secondary tracking-widest text-center focus:border-secondary focus:outline-hidden ${settings.pinLockEnabled === false ? 'opacity-50 cursor-not-allowed' : ''}" />
-                    <button id="save-parent-pin-btn" ${settings.pinLockEnabled === false ? 'disabled' : ''} class="${
-                      settings.pinLockEnabled !== false
-                        ? 'bg-secondary text-on-secondary border-secondary-container active:scale-95'
-                        : 'bg-surface-container-lowest text-on-surface-variant/40 border-transparent cursor-not-allowed'
-                    } font-headline text-xs font-black px-3.5 py-2 rounded-xl chunky-btn-sm whitespace-nowrap">
+                    <input type="password" inputmode="numeric" pattern="[0-9]*" autocomplete="new-password" aria-label="New parent PIN (4 to 8 digits)" id="parent-setting-pin-input" maxlength="8" placeholder="New 4–8 digit PIN" value="" class="w-full bg-surface-container border-2 border-surface-container-highest rounded-xl px-3 py-2 text-sm font-headline font-black text-secondary tracking-widest text-center focus:border-secondary focus:outline-hidden" />
+                    <button id="save-parent-pin-btn" class="bg-secondary text-on-secondary border-secondary-container active:scale-95 font-headline text-xs font-black px-3.5 py-2 rounded-xl chunky-btn-sm whitespace-nowrap">
                       Save PIN
                     </button>
                   </div>
@@ -4173,11 +4158,11 @@ export function renderParentPortalView() {
                 <span class="text-[11px] text-on-surface-variant">Automatically activates Rex's microphone & live voice when a toddler starts any Quest Map mini-game.</span>
               </div>
               <button id="admin-rex-autolisten-toggle" class="px-3.5 py-1.5 rounded-full text-xs font-black uppercase transition-all chunky-btn-sm ${
-                state.liveRex?.autoListenInQuests !== false
+                store.getRexAutoWake()
                   ? 'bg-primary text-on-primary border-primary-container shadow-xs'
                   : 'bg-surface-container-lowest text-on-surface-variant border-surface-container'
               }">
-                ${state.liveRex?.autoListenInQuests !== false ? '✓ Enabled' : 'Disabled'}
+                ${store.getRexAutoWake() ? '✓ Enabled' : 'Disabled'}
               </button>
             </div>
 
@@ -4718,27 +4703,11 @@ export function attachParentPortalListeners() {
       const type = btn.getAttribute('data-lock-toggle');
       const settings = store.getState().parentSettings || {};
 
-      const currentBio = settings.biometricsEnabled !== false;
-      const currentPin = settings.pinLockEnabled !== false;
-
-      let newBio = currentBio;
-      let newPin = currentPin;
-
-      if (type === 'biometrics') newBio = !currentBio;
-      if (type === 'pin') newPin = !currentPin;
-
-      // Safety check: ensure at least 1 lock option remains active!
-      if (!newBio && !newPin) {
-        Sound.hit();
-        alert('At least one security gate (Fingerprint or PIN) must remain active to protect the Parent Dashboard!');
-        return;
-      }
-
+      // The PIN is always on (it is the way in on every device, and the only one
+      // on plain-HTTP devices like the Pi). Only Fingerprint can be switched off.
+      if (type !== 'biometrics') return;
       Sound.click();
-      store.updateParentSettings({
-        biometricsEnabled: newBio,
-        pinLockEnabled: newPin
-      });
+      store.updateParentSettings({ biometricsEnabled: settings.biometricsEnabled === false });
     });
   });
 
@@ -4864,8 +4833,7 @@ export function attachParentPortalListeners() {
     btn.addEventListener('click', () => {
       const petId = btn.getAttribute('data-bedtime-voice-pet-id') || '';
       Sound.click();
-      store.updateBedtimeSanctuaryState({ bedtimeVoicePetId: petId || null });
-      store.notify();
+      store.setBedtimeNarratorPetId(petId || null);
     });
   });
 
@@ -4978,9 +4946,7 @@ export function attachParentPortalListeners() {
   if (autoListenToggle) {
     autoListenToggle.addEventListener('click', () => {
       Sound.click();
-      const current = store.getState().liveRex?.autoListenInQuests !== false;
-      store.setLiveRexState({ autoListenInQuests: !current });
-      store.saveState();
+      store.setRexAutoWake(!store.getRexAutoWake());
     });
   }
 
@@ -5081,25 +5047,13 @@ export function attachParentPortalListeners() {
 
   // APPROVALS TAB
   const clearAllPendingBtn = document.getElementById('admin-clear-all-pending-btn');
-  if (clearAllPendingBtn) {
-    clearAllPendingBtn.addEventListener('click', () => {
-      store.clearAllPendingApprovals();
-    });
-  }
+  if (clearAllPendingBtn) attachTwoTapConfirm(clearAllPendingBtn, () => store.clearAllPendingApprovals());
 
   const clearAllPendingEmptyBtn = document.getElementById('admin-clear-all-pending-empty-btn');
-  if (clearAllPendingEmptyBtn) {
-    clearAllPendingEmptyBtn.addEventListener('click', () => {
-      store.clearAllPendingApprovals();
-    });
-  }
+  if (clearAllPendingEmptyBtn) attachTwoTapConfirm(clearAllPendingEmptyBtn, () => store.clearAllPendingApprovals());
 
   const settingsClearPendingBtn = document.getElementById('admin-settings-clear-pending-btn');
-  if (settingsClearPendingBtn) {
-    settingsClearPendingBtn.addEventListener('click', () => {
-      store.clearAllPendingApprovals();
-    });
-  }
+  if (settingsClearPendingBtn) attachTwoTapConfirm(settingsClearPendingBtn, () => store.clearAllPendingApprovals());
 
   const approveAllBtn = document.getElementById('admin-approve-all-btn');
   if (approveAllBtn) {
@@ -7946,4 +7900,32 @@ export function attachParentPortalListeners() {
       flashFeedback('companion-rules-feedback', anyCloud ? '✓ Rules saved' : `✓ Rules ${savedLabel()}`);
     });
   }
+}
+
+/**
+ * Two-tap confirmation for destructive buttons (no browser dialogs). The
+ * first tap arms the button and changes its label; a second tap within
+ * `windowMs` runs the action. The button disarms itself after the window.
+ */
+export function attachTwoTapConfirm(btn, action, { windowMs = 4000, armedLabel = 'Tap again to confirm' } = {}) {
+  if (!btn) return;
+  const labelEl = btn.querySelector('span:not(.material-symbols-outlined)') || btn;
+  const originalLabel = labelEl.textContent;
+  let timer = null;
+  const disarm = () => {
+    if (timer) clearTimeout(timer);
+    timer = null;
+    delete btn.dataset.confirmArmed;
+    labelEl.textContent = originalLabel;
+  };
+  btn.addEventListener('click', () => {
+    if (btn.dataset.confirmArmed === '1') {
+      disarm();
+      action();
+      return;
+    }
+    btn.dataset.confirmArmed = '1';
+    labelEl.textContent = armedLabel;
+    timer = setTimeout(disarm, windowMs);
+  });
 }
