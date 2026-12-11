@@ -6,7 +6,7 @@ import { ledgerClient } from '../services/ledgerClient.js';
 import { attachLedgerBridge } from '../services/ledgerStoreBridge.js';
 import { CURRENCIES } from '../../shared/ledger/currencies.js';
 import { activityTxnId } from '../../shared/ledger/ids.js';
-import { PETS_DATABASE, getPetById, getPetArchetype, getPetBondBonus, SANCTUARY_TREATS, makePetSvg, getPetLevelData, calculatePetStatBonus, getDailyRotatingPetCoach } from '../data/petsData.js';
+import { PETS_DATABASE, getPetById, getPetArchetype, getPetBondBonus, SANCTUARY_TREATS, makePetSvg, getPetLevelData, calculatePetStatBonus, getDailyRotatingPetCoach, getWorkoutById } from '../data/petsData.js';
 import { ADVENTURE_GAMES } from '../data/learningGamesData.js';
 import { MOVEMENT_ROUTINES, getMovementRoutine } from '../data/movementRoutinesData.js';
 import { PROFILE_THEMES } from '../data/profileThemesData.js';
@@ -7675,8 +7675,9 @@ class Store {
     };
   }
 
-  getMovementStats() {
-    const history = this.state.movementSessionHistory || [];
+  getMovementStats(heroId = this.state.selectedHero?.id) {
+    const allHistory = this.state.movementSessionHistory || [];
+    const history = heroId ? allHistory.filter(s => s && s.heroId === heroId) : allHistory;
     const totalMinutes = history.reduce((acc, s) => acc + (s.durationMinutes || 0), 0);
     const morningCount = history.filter(s => s.routineId === 'morning_wake_up').length;
     const afternoonCount = history.filter(s => s.routineId === 'afternoon_wiggle').length;
@@ -11220,7 +11221,7 @@ class Store {
     this.notify();
   }
 
-  recordWorkoutCompletion(workoutId, xpAwarded = 50, coinsAwarded = 50, sparksAwarded = 15) {
+  recordWorkoutCompletion(workoutId, xpAwarded = 50, coinsAwarded = 50, sparksAwarded = 15, meta = {}) {
     const hero = this.state.selectedHero;
     const petId = hero?.activePetId || '1';
 
@@ -11232,21 +11233,110 @@ class Store {
     // 2. Boost Pet Joy to 100%
     this.boostPetJoy(petId);
 
-    // 3. Update 7-Day Workout Streak Stamp Card
+    // 3. Update 7-Day Workout Streak Stamp Card using local calendar dates so lastDate matches getDay()
+    const formatLocalDate = (d) => {
+      const year = d.getFullYear();
+      const month = String(d.getMonth() + 1).padStart(2, '0');
+      const day = String(d.getDate()).padStart(2, '0');
+      return `${year}-${month}-${day}`;
+    };
+    const now = new Date();
     const streakData = this.getWorkoutStreak();
-    const todayStr = new Date().toISOString().split('T')[0];
+    const todayStr = formatLocalDate(now);
     if (streakData.lastDate !== todayStr) {
-      const yesterday = new Date(Date.now() - 86400000).toISOString().split('T')[0];
-      if (streakData.lastDate === yesterday) {
+      const yesterdayDate = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1);
+      const yesterdayStr = formatLocalDate(yesterdayDate);
+      if (streakData.lastDate === yesterdayStr) {
         streakData.currentStreak = (streakData.currentStreak || 0) + 1;
       } else {
         streakData.currentStreak = 1;
       }
       streakData.lastDate = todayStr;
-      const dayIdx = new Date().getDay(); // 0-6 (Sun-Sat)
+      const dayIdx = now.getDay(); // 0-6 (Sun-Sat)
       if (streakData.stamps && streakData.stamps.length === 7) {
         streakData.stamps[dayIdx] = true;
       }
+    }
+
+    // 4. Append per-hero movement session & task completion logs (without pendingApprovals)
+    const isCircuit = workoutId === 'circuit_full';
+    const workoutInfo = isCircuit ? null : getWorkoutById(workoutId);
+    const rawDurationSec = Number(meta?.durationSeconds);
+    const durationSeconds = Number.isFinite(rawDurationSec) && rawDurationSec > 0
+      ? rawDurationSec
+      : (isCircuit ? 480 : 60);
+    const rawDurationMin = Number(meta?.durationMinutes);
+    const durationMinutes = Number.isFinite(rawDurationMin) && rawDurationMin > 0
+      ? rawDurationMin
+      : Math.max(1, Math.round(durationSeconds / 60));
+    const workoutTitle = meta?.title
+      || (isCircuit ? `${durationMinutes}-Min Dino Circuit` : (workoutInfo?.name || 'Dino Workout'));
+    const posesCompleted = Number.isFinite(Number(meta?.movesCompleted)) && Number(meta.movesCompleted) > 0
+      ? Number(meta.movesCompleted)
+      : (isCircuit ? 8 : 1);
+
+    const nowMs = now.getTime();
+    const nowIso = now.toISOString();
+    const dateString = now.toLocaleDateString();
+    const timeString = now.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+    const heroId = hero?.id || null;
+    const heroName = hero?.name || 'Little Hero';
+
+    if (!Array.isArray(this.state.movementSessionHistory)) {
+      this.state.movementSessionHistory = [];
+    }
+    this.state.movementSessionHistory.unshift({
+      id: generateId('move_', 6),
+      heroId,
+      routineId: workoutId,
+      title: workoutTitle,
+      category: 'gross_motor',
+      badge: isCircuit ? '🦖 Dino Circuit' : `🦖 ${workoutInfo?.coachName || 'Dino'} Workout`,
+      durationMinutes,
+      durationSeconds,
+      durationTier: meta?.tier || null,
+      posesCompleted,
+      feverBursts: 0,
+      pediatricMarker: workoutInfo?.targetMuscles || 'Gross Motor Strength & Coordination',
+      timestamp: nowMs,
+      dateIso: nowIso,
+      dateString,
+      timeString
+    });
+    if (this.state.movementSessionHistory.length > 100) {
+      this.state.movementSessionHistory.pop();
+    }
+
+    if (!Array.isArray(this.state.taskCompletionLogs)) {
+      this.state.taskCompletionLogs = [];
+    }
+    this.state.taskCompletionLogs.unshift({
+      id: generateId('dino_log_', 6),
+      taskId: workoutId,
+      taskTitle: workoutTitle,
+      zone: 'Gross Motor & Dance Party',
+      category: 'gross_motor',
+      pediatricMarker: workoutInfo?.targetMuscles || 'Gross Motor Strength & Coordination',
+      durationMinutes,
+      durationSeconds,
+      posesCompleted,
+      feverBursts: 0,
+      heroId,
+      heroName,
+      completedAt: nowIso,
+      timestamp: nowMs,
+      dateString,
+      timeString,
+      coinsAwarded,
+      pointsAwarded: 0,
+      xpAwarded,
+      sparksAwarded,
+      status: 'approved',
+      approvedAt: nowIso,
+      rejectedAt: null
+    });
+    if (this.state.taskCompletionLogs.length > 200) {
+      this.state.taskCompletionLogs.pop();
     }
 
     this.saveState(true);
