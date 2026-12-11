@@ -44,7 +44,7 @@ const stubs = {
   'voice.js': `export const COMPANION_VOICE_PROFILES = {}; export const cleanDialogueText = (t) => t; export const unlockVoiceAudio = () => {}; export const stopRex = () => {}; export const stopCompanionAudio = () => {}; export const isRexSpeaking = () => false; export const isCompanionSpeaking = () => false; export const selectPreferredVoice = () => null; export const getCompanionVoiceParams = () => ({}); export const speakCompanion = async () => {}; export const speakRex = () => {};`,
   'celebration.js': `export function triggerInteractiveCelebration() {} export function closeInteractiveCelebration() {}`,
   'firebaseai.js': `export const SPLINE_3D_PRESETS = {}; export const firebaseAI = {}; export const THREE_D_ASSETS = []; export const getThreeDAssetsByCategory = () => []; export const matchBestThreeDAsset = () => null;`,
-  'quest-service.js': `export const requestAutonomousMicroQuests = async () => []; export const submitDailyQuest = async () => ({});`,
+  'cloud-functions.js': `export const cloudFunctionsService = { chatWithPet: async () => ({}), verifyChoreSubmission: async () => ({}), getParentInsights: async () => ({}), updateCompanionSettings: async () => ({}), generateDailyMicroQuests: async () => ({ success: true, quests: [] }) }; export const cloudFunctions = cloudFunctionsService;`,
   'chore-photo-modal.js': `export const chorePhotoProofModal = { open: () => {} };`,
   'family-calendar.js': `export const getLastCalendarPlan = () => null;`,
   'entry.js': `
@@ -69,7 +69,7 @@ const stubMap = [
   [/services\/voiceService\.js$/, 'voice.js'],
   [/InteractiveCelebrationOverlay\.js$/, 'celebration.js'],
   [/firebaseAILogicService\.js$/, 'firebaseai.js'],
-  [/services\/questService\.js$/, 'quest-service.js'],
+  [/services\/cloudFunctionsService\.js$/, 'cloud-functions.js'],
   [/components\/ChorePhotoProofModal\.js$/, 'chore-photo-modal.js'],
   [/services\/familyCalendarService\.js$/, 'family-calendar.js'],
 ];
