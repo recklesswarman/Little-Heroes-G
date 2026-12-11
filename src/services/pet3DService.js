@@ -4,19 +4,9 @@
 
 import { Sound } from '../audio/sfx.js';
 import confetti from 'canvas-confetti';
+import { isWebGLSupported } from '../utils/webglSupport.js';
 
-export function isWebGLSupported() {
-  if (typeof window === 'undefined') return false;
-  try {
-    const canvas = document.createElement('canvas');
-    return Boolean(
-      window.WebGLRenderingContext &&
-      (canvas.getContext('webgl') || canvas.getContext('experimental-webgl'))
-    );
-  } catch {
-    return false;
-  }
-}
+export { isWebGLSupported };
 
 export const PETS_3D_CATALOG = {
   rex: {

@@ -8,6 +8,56 @@ import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 import { getAdminDb } from './adminFirestore.js';
+import { dayKey, DEFAULT_TIME_ZONE } from '../shared/familyInsights.js';
+
+export const ALL_SUBCOLLECTIONS = ['tasks', 'habits', 'bedtime_stories', 'task_logs'];
+const SUBCOLLECTION_STATE_KEYS = {
+  tasks: 'taskForest',
+  habits: 'habitIslands',
+  bedtime_stories: 'bedtimeStoryLibrary',
+  task_logs: 'taskCompletionLogs'
+};
+
+/** Normalize a taskLogsSince cutoff (ISO string, epoch ms, or Date) to a UTC ISO-8601 string. */
+export function normalizeTaskLogsSince(value) {
+  if (value === undefined || value === null || value === '') return null;
+  let ms;
+  if (typeof value === 'number') {
+    ms = value;
+  } else if (value instanceof Date) {
+    ms = value.getTime();
+  } else if (typeof value === 'string') {
+    ms = Date.parse(value);
+  } else {
+    ms = NaN;
+  }
+  if (!Number.isFinite(ms)) throw new Error(`Invalid taskLogsSince "${value}"`);
+  return new Date(ms).toISOString();
+}
+
+/** UTC epoch milliseconds for local midnight (00:00:00) of the day containing `ms` in `timeZone`. */
+export function startOfLocalDayMs(ms, timeZone = DEFAULT_TIME_ZONE) {
+  const today = dayKey(ms, timeZone);
+  const utcMidnight = Date.parse(`${today}T00:00:00.000Z`);
+  try {
+    const parts = new Intl.DateTimeFormat('en-CA', {
+      timeZone,
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+      second: '2-digit',
+      hourCycle: 'h23'
+    }).formatToParts(new Date(utcMidnight));
+    const get = (t) => parts.find((p) => p.type === t)?.value;
+    const asUtc = Date.parse(`${get('year')}-${get('month')}-${get('day')}T${get('hour')}:${get('minute')}:${get('second')}.000Z`);
+    if (Number.isFinite(asUtc)) {
+      return utcMidnight - (asUtc - utcMidnight);
+    }
+  } catch { /* ignore */ }
+  return utcMidnight;
+}
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 
@@ -114,11 +164,11 @@ async function pickAdminDb(opts) {
 
 export async function fetchHousehold(code, opts = {}) {
   const adminDb = await pickAdminDb(opts);
-  if (adminDb) return fetchHouseholdWithAdmin(adminDb, code);
+  if (adminDb) return fetchHouseholdWithAdmin(adminDb, code, opts);
   return fetchHouseholdRest(code, opts);
 }
 
-async function fetchHouseholdRest(code, { config = readFirebaseConfig(), fetchImpl = globalThis.fetch } = {}) {
+async function fetchHouseholdRest(code, { config = readFirebaseConfig(), fetchImpl = globalThis.fetch, includeWalletSummary = true } = {}) {
   const clean = String(code).trim().toUpperCase();
   if (!/^[A-Z0-9_-]{4,32}$/.test(clean)) throw new Error(`Invalid household code "${code}"`);
   const base = `https://firestore.googleapis.com/v1/projects/${config.projectId}/databases/${encodeURIComponent(config.databaseId)}/documents/households/${clean}`;
@@ -128,7 +178,7 @@ async function fetchHouseholdRest(code, { config = readFirebaseConfig(), fetchIm
   const state = householdStateFromDoc(await res.json());
 
   // Phase 4: In authoritative mode, read balances from public/walletSummary (falls back to legacy fields if absent)
-  if (state.ledgerMode === 'authoritative') {
+  if (includeWalletSummary !== false && state.ledgerMode === 'authoritative') {
     try {
       const sumRes = await fetchImpl(`${base}/public/walletSummary${keyQ}`, { signal: AbortSignal.timeout(10000) });
       if (sumRes.ok) {
@@ -245,9 +295,15 @@ export function plainFirestoreData(v) {
  * REST reader: the household in store shape, with the wallet summary's balances when the
  * household is on the ledger, and the split subcollections once they hold the data.
  */
-export async function fetchHouseholdWithAdmin(adminDb, code) {
+export async function fetchHouseholdWithAdmin(adminDb, code, opts = {}) {
   const clean = String(code || '').trim().toUpperCase();
   if (!/^[A-Z0-9_-]{4,32}$/.test(clean)) throw new Error(`Invalid household code "${code}"`);
+  const includeWalletSummary = opts.includeWalletSummary !== false;
+  const requestedSubcollections = Array.isArray(opts.subcollections)
+    ? [...new Set(opts.subcollections.filter((name) => Object.prototype.hasOwnProperty.call(SUBCOLLECTION_STATE_KEYS, name)))]
+    : ALL_SUBCOLLECTIONS;
+  const cutoffIso = normalizeTaskLogsSince(opts.taskLogsSince);
+
   const hRef = adminDb.collection('households').doc(clean);
   const hSnap = await hRef.get();
   if (!hSnap.exists) throw new Error(`Household ${clean} not found`);
@@ -256,25 +312,33 @@ export async function fetchHouseholdWithAdmin(adminDb, code) {
 
   // Balances come from public/walletSummary only once the ledger owns them. A household back
   // in legacy mode can still have an old summary from an earlier cutover.
-  if (state.ledgerMode === 'authoritative') {
-    const sumSnap = await hRef.collection('public').doc('walletSummary').get();
-    if (sumSnap.exists) {
-      state = mergeWalletSummaryIntoState(state, plainFirestoreData(sumSnap.data() || {}));
+  const needsWalletSummary = includeWalletSummary && state.ledgerMode === 'authoritative';
+  const walletPromise = needsWalletSummary
+    ? hRef.collection('public').doc('walletSummary').get()
+    : Promise.resolve(null);
+
+  const subPromises = requestedSubcollections.map((name) => {
+    const col = hRef.collection(name);
+    if (name === 'task_logs' && cutoffIso) {
+      return col.where('completedAt', '>=', cutoffIso).get();
     }
+    return col.get();
+  });
+
+  const [sumSnap, ...subSnaps] = await Promise.all([walletPromise, ...subPromises]);
+  if (sumSnap && sumSnap.exists) {
+    state = mergeWalletSummaryIntoState(state, plainFirestoreData(sumSnap.data() || {}));
   }
 
   // Split Phase 5 non-currency subcollections, when they hold data
-  const [tasksSnap, habitsSnap, storiesSnap, logsSnap] = await Promise.all([
-    hRef.collection('tasks').get(),
-    hRef.collection('habits').get(),
-    hRef.collection('bedtime_stories').get(),
-    hRef.collection('task_logs').get()
-  ]);
   const rows = (snap) => snap.docs.map((d) => ({ id: d.id, ...plainFirestoreData(d.data()) }));
-  if (!tasksSnap.empty) state.taskForest = rows(tasksSnap);
-  if (!habitsSnap.empty) state.habitIslands = rows(habitsSnap);
-  if (!storiesSnap.empty) state.bedtimeStoryLibrary = rows(storiesSnap);
-  if (!logsSnap.empty) state.taskCompletionLogs = rows(logsSnap);
+  for (let i = 0; i < requestedSubcollections.length; i++) {
+    const name = requestedSubcollections[i];
+    const snap = subSnaps[i];
+    if (!snap.empty) {
+      state[SUBCOLLECTION_STATE_KEYS[name]] = rows(snap);
+    }
+  }
 
   return state;
 }

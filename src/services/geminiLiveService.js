@@ -8,6 +8,7 @@ import { speakCompanion, isRexSpeaking } from './voiceService.js';
 import { triggerInteractiveCelebration } from '../components/InteractiveCelebrationOverlay.js';
 import { lacksLiveWebSocketBridge } from '../utils/hostUtils.js';
 import { checkCompanionRules } from './companionSafety.js';
+import { streamLifecycleMonitor, classifyWsCloseCode } from './streamLifecycleMonitor.js';
 
 // How long a kid can think about a quest question before Rex offers a hint.
 const STUCK_IDLE_MS = 25000;
@@ -15,6 +16,8 @@ const STUCK_IDLE_MS = 25000;
 class GeminiLiveService {
   constructor() {
     this.ws = null;
+    this.sessionId = null;
+    this._manualDisconnect = false;
     this.isConnected = false;
     this.isConnecting = false;
     this.isListening = false;
@@ -23,7 +26,9 @@ class GeminiLiveService {
     // Audio contexts & processing nodes
     this.audioInputContext = null;
     this.mediaStream = null;
-    this.scriptProcessor = null;
+    this.mediaStreamSource = null;
+    this.audioWorkletNode = null;
+    this.silentGainNode = null;
     this.audioOutputContext = null;
     this.nextAudioPlayTime = 0;
     this.activeAudioSources = [];
@@ -248,6 +253,8 @@ class GeminiLiveService {
     if (this.isConnected) return true;
     if (this.isConnecting) return false;
     this.isConnecting = true;
+    this._manualDisconnect = false;
+    this.sessionId = null;
 
     const activePet = preferredPetId || store.getActivePet?.()?.id || 'rex';
     const petName = store.getActivePet?.()?.name || 'Rex the Dino';
@@ -278,7 +285,7 @@ class GeminiLiveService {
       try {
         // 1. Initialize Audio Output Context for 24kHz PCM Playback
         if (!this.audioOutputContext || this.audioOutputContext.state === 'closed') {
-          const AudioContextClass = window.AudioContext || window.webkitAudioContext;
+          const AudioContextClass = window.AudioContext;
           if (AudioContextClass) {
             this.audioOutputContext = new AudioContextClass({ sampleRate: 24000 });
           }
@@ -315,7 +322,8 @@ class GeminiLiveService {
           : '';
         const wsUrl = customWsUrl || `${protocol}//${host}/api/gemini/live?pet=${encodeURIComponent(activePet)}${rexVoice ? `&voice=${encodeURIComponent(rexVoice)}` : ''}`;
         
-        this.ws = new WebSocket(wsUrl);
+        const socket = new WebSocket(wsUrl);
+        this.ws = socket;
 
         this.ws.onopen = () => {
           // Connected to server bridge, waiting for handshake
@@ -327,6 +335,7 @@ class GeminiLiveService {
             if (typeof data === 'string') data = JSON.parse(data);
             if (data && data.status === 'ready') {
               clearTimeout(timer);
+              this.sessionId = data.sessionId || null;
               this.liveModel = data.model || '';
               this.liveProactive = data.proactive === true;
               this.liveAffective = data.affective === true;
@@ -355,20 +364,37 @@ class GeminiLiveService {
 
         this.ws.onerror = (error) => {
           console.warn('Gemini Live WebSocket error:', error);
+          streamLifecycleMonitor.recordWsEvent('ws_error', {
+            sessionId: this.sessionId || '',
+            phase: resolved ? 'active' : 'connecting'
+          });
           clearTimeout(timer);
           if (!resolved) {
             resolved = true;
             this.cleanup();
-            this.updateStatus('error', 'Voice connection encountered a hiccup.');
+            this.updateStatus('error', 'Voice connection encountered a hiccup. Tap to reconnect!');
             reject(new Error('WebSocket connection error'));
           }
         };
 
         this.ws.onclose = (event) => {
-          console.log('Gemini Live WebSocket closed:', event.code, event.reason);
+          const closeInfo = classifyWsCloseCode(event?.code, { manual: this._manualDisconnect || socket._closedByUser === true });
+          const sessionId = this.sessionId || '';
+          const wasConnected = resolved;
+          console.log('Gemini Live WebSocket closed:', closeInfo.code, event?.reason || '');
           clearTimeout(timer);
           this.cleanup();
-          this.updateStatus('idle', `${petName} is resting. Tap to talk!`);
+          if (closeInfo.isNormal) {
+            this.updateStatus('idle', `${petName} is resting. Tap to talk!`);
+          } else {
+            this.updateStatus('error', `Voice link dropped (code ${closeInfo.code}). Tap to reconnect to ${petName}!`);
+            streamLifecycleMonitor.recordWsEvent('ws_abnormal_close', {
+              sessionId,
+              code: closeInfo.code,
+              reason: typeof event?.reason === 'string' ? event.reason : '',
+              wasConnected
+            });
+          }
           if (!resolved) {
             resolved = true;
             reject(new Error('WebSocket closed before ready'));
@@ -397,25 +423,25 @@ class GeminiLiveService {
         }
       });
 
-      const AudioContextClass = window.AudioContext || window.webkitAudioContext;
+      const AudioContextClass = window.AudioContext;
       this.audioInputContext = new AudioContextClass();
       this.inputSampleRate = this.audioInputContext.sampleRate;
 
-      const source = this.audioInputContext.createMediaStreamSource(this.mediaStream);
-      // Process chunks of 4096 samples (~90ms at 44.1k/48k)
-      this.scriptProcessor = this.audioInputContext.createScriptProcessor(4096, 1, 1);
+      const workletUrl = new URL('../audio/liveCaptureProcessor.js', import.meta.url);
+      await this.audioInputContext.audioWorklet.addModule(workletUrl.href);
 
-      this.scriptProcessor.onaudioprocess = (e) => {
+      this.mediaStreamSource = this.audioInputContext.createMediaStreamSource(this.mediaStream);
+      const AudioWorkletNodeClass = window.AudioWorkletNode || globalThis.AudioWorkletNode;
+      this.audioWorkletNode = new AudioWorkletNodeClass(this.audioInputContext, 'live-capture-processor');
+      this.silentGainNode = this.audioInputContext.createGain();
+      this.silentGainNode.gain.value = 0;
+
+      this.audioWorkletNode.port.onmessage = (event) => {
         if (!this.isConnected || !this.isListening) return;
 
-        const inputChannelData = e.inputBuffer.getChannelData(0);
-        
-        // Calculate RMS volume for visualizer
-        let sumSquares = 0;
-        for (let i = 0; i < inputChannelData.length; i++) {
-          sumSquares += inputChannelData[i] * inputChannelData[i];
-        }
-        const rms = Math.sqrt(sumSquares / inputChannelData.length);
+        const { rms, pcm16Buffer } = event.data || {};
+        if (typeof rms !== 'number' || !pcm16Buffer) return;
+
         const volumeLevel = Math.min(1, rms * 5);
         if (this.onVolumeCallback) {
           this.onVolumeCallback(volumeLevel, 'input');
@@ -458,9 +484,6 @@ class GeminiLiveService {
           }
         }
 
-        // Downsample input from hardware sample rate to 16,000 Hz PCM
-        const downsampled = this.downsampleBuffer(inputChannelData, this.inputSampleRate, 16000);
-        const pcm16Buffer = this.floatTo16BitPCM(downsampled);
         const base64Audio = this.arrayBufferToBase64(pcm16Buffer);
 
         if (this.ws && this.ws.readyState === WebSocket.OPEN) {
@@ -468,10 +491,12 @@ class GeminiLiveService {
         }
       };
 
-      source.connect(this.scriptProcessor);
-      this.scriptProcessor.connect(this.audioInputContext.destination);
+      this.mediaStreamSource.connect(this.audioWorkletNode);
+      this.audioWorkletNode.connect(this.silentGainNode);
+      this.silentGainNode.connect(this.audioInputContext.destination);
       this.isListening = true;
     } catch (err) {
+      this.stopMicrophone();
       console.error('Microphone capture error:', err);
       throw new Error('Microphone permission required for Live Voice.', { cause: err });
     }
@@ -479,11 +504,27 @@ class GeminiLiveService {
 
   stopMicrophone() {
     this.isListening = false;
-    if (this.scriptProcessor) {
+    if (this.audioWorkletNode) {
       try {
-        this.scriptProcessor.disconnect();
+        this.audioWorkletNode.port.onmessage = null;
+        this.audioWorkletNode.port.close();
       } catch { /* ignore */ }
-      this.scriptProcessor = null;
+      try {
+        this.audioWorkletNode.disconnect();
+      } catch { /* ignore */ }
+      this.audioWorkletNode = null;
+    }
+    if (this.mediaStreamSource) {
+      try {
+        this.mediaStreamSource.disconnect();
+      } catch { /* ignore */ }
+      this.mediaStreamSource = null;
+    }
+    if (this.silentGainNode) {
+      try {
+        this.silentGainNode.disconnect();
+      } catch { /* ignore */ }
+      this.silentGainNode = null;
     }
     if (this.mediaStream) {
       this.mediaStream.getTracks().forEach((track) => track.stop());
@@ -591,7 +632,7 @@ class GeminiLiveService {
         return;
       }
       if (!this.audioOutputContext || this.audioOutputContext.state === 'closed') {
-        const AudioContextClass = window.AudioContext || window.webkitAudioContext;
+        const AudioContextClass = window.AudioContext;
         this.audioOutputContext = new AudioContextClass({ sampleRate: 24000 });
       }
 
@@ -676,6 +717,9 @@ class GeminiLiveService {
   }
 
   disconnect() {
+    this._manualDisconnect = true;
+    // The close event arrives after cleanup() has reset the flag above, so mark the socket itself too.
+    if (this.ws) this.ws._closedByUser = true;
     this.cleanup();
     const petName = store.getActivePet?.()?.name || 'Rex the Dino';
     this.updateStatus('idle', `${petName} is resting. Tap to talk!`);
@@ -689,12 +733,14 @@ class GeminiLiveService {
     this.isConnecting = false;
     this.isListening = false;
     this.isSpeaking = false;
+    this.sessionId = null;
     if (this.ws) {
       try {
         this.ws.close();
       } catch { /* ignore */ }
       this.ws = null;
     }
+    this._manualDisconnect = false;
   }
 
   updateStatus(status, message) {
@@ -813,40 +859,6 @@ class GeminiLiveService {
       this.updateStatus('idle', `${petName} is ready!`);
       return fallback;
     }
-  }
-
-  // Linear resampling helper from input rate to 16kHz
-  downsampleBuffer(buffer, inputSampleRate, outputSampleRate = 16000) {
-    if (inputSampleRate === outputSampleRate) return buffer;
-    const sampleRateRatio = inputSampleRate / outputSampleRate;
-    const newLength = Math.round(buffer.length / sampleRateRatio);
-    const result = new Float32Array(newLength);
-    let offsetResult = 0;
-    let offsetBuffer = 0;
-    while (offsetResult < result.length) {
-      const nextOffsetBuffer = Math.round((offsetResult + 1) * sampleRateRatio);
-      let accum = 0;
-      let count = 0;
-      for (let i = offsetBuffer; i < nextOffsetBuffer && i < buffer.length; i++) {
-        accum += buffer[i];
-        count++;
-      }
-      result[offsetResult] = count > 0 ? accum / count : 0;
-      offsetResult++;
-      offsetBuffer = nextOffsetBuffer;
-    }
-    return result;
-  }
-
-  floatTo16BitPCM(float32Array) {
-    const buffer = new ArrayBuffer(float32Array.length * 2);
-    const view = new DataView(buffer);
-    let offset = 0;
-    for (let i = 0; i < float32Array.length; i++, offset += 2) {
-      const s = Math.max(-1, Math.min(1, float32Array[i]));
-      view.setInt16(offset, s < 0 ? s * 0x8000 : s * 0x7fff, true);
-    }
-    return buffer;
   }
 
   arrayBufferToBase64(buffer) {

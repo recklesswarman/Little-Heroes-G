@@ -6,6 +6,8 @@
 
 import { Sound } from '../audio/sfx.js';
 import { isWebGLSupported } from './pet3DService.js';
+import { createCanvasAnimationLoop } from '../utils/canvasAnimationLoop.js';
+import { createPetSpriteCache, drawCartoonEye } from '../utils/petCanvasRendering.js';
 
 export { isWebGLSupported };
 
@@ -154,12 +156,20 @@ export class PetSkeletalFaceCanvas {
     this.hearts = [];
     this.sparkles = [];
 
+    // Lazy Pet Sprite Cache
+    this.petSpriteCache = createPetSpriteCache();
+
     // Animation Loop
     this.time = 0;
-    this.rafId = null;
-    this.isRunning = true;
-    this.lastTimestamp = performance.now();
-    this.loop = this.loop.bind(this);
+    this.animationLoop = createCanvasAnimationLoop({
+      maxDt: 32,
+      unit: 'ms',
+      onFrame: (dt) => {
+        this.time += dt * 0.002;
+        this.update(dt);
+        this.render();
+      }
+    });
 
     // Event Listeners for Voice Synchronization
     this.handleSpeechStart = this.handleSpeechStart.bind(this);
@@ -170,19 +180,24 @@ export class PetSkeletalFaceCanvas {
     this.start();
   }
 
+  get isRunning() {
+    return this.animationLoop.isRunning;
+  }
+
+  get rafId() {
+    return this.animationLoop.rafId;
+  }
+
+  get lastTimestamp() {
+    return this.animationLoop.lastTimestamp;
+  }
+
   start() {
-    this.isRunning = true;
-    if (typeof requestAnimationFrame !== 'undefined') {
-      this.rafId = requestAnimationFrame(this.loop);
-    }
+    this.animationLoop.start();
   }
 
   stop() {
-    this.isRunning = false;
-    if (this.rafId && typeof cancelAnimationFrame !== 'undefined') {
-      cancelAnimationFrame(this.rafId);
-      this.rafId = null;
-    }
+    this.animationLoop.stop();
   }
 
   destroy() {
@@ -354,17 +369,7 @@ export class PetSkeletalFaceCanvas {
   // -------------------------------------------------------------------------
 
   loop(timestamp) {
-    if (!this.isRunning) return;
-    const dt = Math.min(32, timestamp - this.lastTimestamp);
-    this.lastTimestamp = timestamp;
-    this.time += dt * 0.002;
-
-    this.update(dt);
-    this.render();
-
-    if (this.isRunning && typeof requestAnimationFrame !== 'undefined') {
-      this.rafId = requestAnimationFrame(this.loop);
-    }
+    this.animationLoop.tick(timestamp);
   }
 
   update() {
@@ -436,21 +441,10 @@ export class PetSkeletalFaceCanvas {
     const p = this.profile;
     const radius = Math.min(this.width, this.height) * 0.44;
 
-    const rawPetKey = String(this.petId || 'rex').toLowerCase();
-    const safePetKey = (rawPetKey === '1' || /^\d+$/.test(rawPetKey)) ? (this.profile?.id || 'rex') : rawPetKey;
-    // The same address as every other pet picture, so the browser fetches and caches it once.
-    const petImgSrc = `assets/pets/${safePetKey}.webp`;
-    if (!this.petImg || this.petImgSrc !== petImgSrc) {
-      this.petImgSrc = petImgSrc;
-      this.petImg = new Image();
-      this.petImg.src = petImgSrc;
-      this.petImgLoaded = false;
-      this.petImg.onload = () => { this.petImgLoaded = true; };
-    }
-
-    if (this.petImgLoaded && this.petImg.complete && this.petImg.naturalWidth > 0) {
+    const readySprite = this.petSpriteCache.getReadySprite(this.petId, this.profile?.id);
+    if (readySprite) {
       const size = Math.min(this.width, this.height) * 0.92;
-      ctx.drawImage(this.petImg, -size / 2, -size / 2, size, size);
+      ctx.drawImage(readySprite, -size / 2, -size / 2, size, size);
       this.renderHeartParticles(ctx);
       ctx.restore();
       return;
@@ -667,75 +661,30 @@ export class PetSkeletalFaceCanvas {
     const eyeR = radius * 0.18;
 
     // Left Eye
-    ctx.save();
-    ctx.translate(-radius * 0.28, eyeY);
-
-    if (this.bones.eyelids.left >= 0.8) {
-      // Closed Eye Arc (Blink or happy squint)
-      ctx.strokeStyle = '#0f172a';
-      ctx.lineWidth = radius * 0.09;
-      ctx.beginPath();
-      ctx.arc(0, 0, eyeR * 0.8, 0.2 * Math.PI, 0.8 * Math.PI);
-      ctx.stroke();
-    } else {
-      // Open Eye
-      ctx.fillStyle = '#ffffff';
-      ctx.beginPath();
-      ctx.arc(0, 0, eyeR, 0, Math.PI * 2);
-      ctx.fill();
-
-      // Iris
-      ctx.fillStyle = p.eyeColor;
-      ctx.beginPath();
-      ctx.arc(0, 0, eyeR * 0.65, 0, Math.PI * 2);
-      ctx.fill();
-
-      // Pupil
-      ctx.fillStyle = '#0f172a';
-      ctx.beginPath();
-      ctx.arc(0, 0, eyeR * 0.35, 0, Math.PI * 2);
-      ctx.fill();
-
-      // Gleam Highlight
-      ctx.fillStyle = '#ffffff';
-      ctx.beginPath();
-      ctx.arc(-eyeR * 0.25, -eyeR * 0.25, eyeR * 0.2, 0, Math.PI * 2);
-      ctx.fill();
-    }
-    ctx.restore();
+    drawCartoonEye(ctx, {
+      x: -radius * 0.28,
+      y: eyeY,
+      radius: eyeR,
+      eyeColor: p.eyeColor,
+      isClosed: this.bones.eyelids.left >= 0.8,
+      blinkLineWidth: radius * 0.09,
+      blinkStartAngle: 0.2 * Math.PI,
+      blinkEndAngle: 0.8 * Math.PI,
+      gleamRatio: 0.2
+    });
 
     // Right Eye
-    ctx.save();
-    ctx.translate(radius * 0.28, eyeY);
-
-    if (this.bones.eyelids.right >= 0.8) {
-      ctx.strokeStyle = '#0f172a';
-      ctx.lineWidth = radius * 0.09;
-      ctx.beginPath();
-      ctx.arc(0, 0, eyeR * 0.8, 0.2 * Math.PI, 0.8 * Math.PI);
-      ctx.stroke();
-    } else {
-      ctx.fillStyle = '#ffffff';
-      ctx.beginPath();
-      ctx.arc(0, 0, eyeR, 0, Math.PI * 2);
-      ctx.fill();
-
-      ctx.fillStyle = p.eyeColor;
-      ctx.beginPath();
-      ctx.arc(0, 0, eyeR * 0.65, 0, Math.PI * 2);
-      ctx.fill();
-
-      ctx.fillStyle = '#0f172a';
-      ctx.beginPath();
-      ctx.arc(0, 0, eyeR * 0.35, 0, Math.PI * 2);
-      ctx.fill();
-
-      ctx.fillStyle = '#ffffff';
-      ctx.beginPath();
-      ctx.arc(-eyeR * 0.25, -eyeR * 0.25, eyeR * 0.2, 0, Math.PI * 2);
-      ctx.fill();
-    }
-    ctx.restore();
+    drawCartoonEye(ctx, {
+      x: radius * 0.28,
+      y: eyeY,
+      radius: eyeR,
+      eyeColor: p.eyeColor,
+      isClosed: this.bones.eyelids.right >= 0.8,
+      blinkLineWidth: radius * 0.09,
+      blinkStartAngle: 0.2 * Math.PI,
+      blinkEndAngle: 0.8 * Math.PI,
+      gleamRatio: 0.2
+    });
   }
 
   renderMouth(ctx, p, radius) {

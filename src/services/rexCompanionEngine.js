@@ -6,7 +6,8 @@ import { getFunctions, httpsCallable } from "firebase/functions";
 import { getApp } from "firebase/app";
 import { store } from "../state/store.js";
 import { Sound } from "../audio/sfx.js";
-import { functions as existingFunctions } from "../config/firebase.js";
+import { auth, ensureAuthReady, functions as existingFunctions } from "../config/firebase.js";
+import { signInAnonymously } from "firebase/auth";
 import { geminiLiveService } from "./geminiLiveService.js";
 import { speakCompanion, unlockVoiceAudio, isRexSpeaking } from "./voiceService.js";
 import { triggerInteractiveCelebration } from "../components/InteractiveCelebrationOverlay.js";
@@ -512,36 +513,44 @@ class RexVoiceEngine {
 
       // Try Firebase Cloud Functions if available
       try {
-        if (functions) {
-          const chatCallable = httpsCallable(functions, 'chatWithPet');
-          const fnRes = await chatCallable({
-            message,
-            heroId: activeHero?.id,
-            petId: activePetId,
-            speedMode: 'smart',
-            childName: heroName,
-            avoidTopics: householdAvoidTopics()
-          });
-          const fnData = fnRes?.data ? { ...fnRes.data } : fnRes?.data;
-          if (fnData?.reply) {
-            logServerSafetyEvents(fnData.safetyEvents, activeHero?.id);
-            const safeFn = guardReplyText(fnData.reply, { petName: activePetName, childName: heroName, heroId: activeHero?.id });
-            if (safeFn.blocked) delete fnData.awardedHabit;
-            fnData.reply = safeFn.text;
-            store.setLiveRexState({ lastRexTranscript: fnData.reply }, true);
-            if (fnData.awardedHabit) {
-              const res = store.claimCompanionHabit(fnData.awardedHabit);
-              if (res?.isNew) {
-                triggerInteractiveCelebration({
-                  text: `+${res.coins} Coins! Habit Complete!`,
-                  subtext: 'Awesome job!',
-                  coins: res.coins,
-                  emojis: ['⭐', '🦖', '✨']
-                });
+        const householdCode = String(store.getState?.()?.household?.syncCode || '').trim().toUpperCase();
+        if (functions && householdCode) {
+          const user = (await ensureAuthReady?.()) || auth?.currentUser || null;
+          if (!user && auth) {
+            try { await signInAnonymously(auth); } catch { /* ignore */ }
+          }
+          if (!auth || auth.currentUser) {
+            const chatCallable = httpsCallable(functions, 'chatWithPet');
+            const fnRes = await chatCallable({
+              householdCode,
+              message,
+              heroId: activeHero?.id,
+              petId: activePetId,
+              speedMode: 'smart',
+              childName: heroName,
+              avoidTopics: householdAvoidTopics()
+            });
+            const fnData = fnRes?.data ? { ...fnRes.data } : fnRes?.data;
+            if (fnData?.reply) {
+              logServerSafetyEvents(fnData.safetyEvents, activeHero?.id);
+              const safeFn = guardReplyText(fnData.reply, { petName: activePetName, childName: heroName, heroId: activeHero?.id });
+              if (safeFn.blocked) delete fnData.awardedHabit;
+              fnData.reply = safeFn.text;
+              store.setLiveRexState({ lastRexTranscript: fnData.reply }, true);
+              if (fnData.awardedHabit) {
+                const res = store.claimCompanionHabit(fnData.awardedHabit);
+                if (res?.isNew) {
+                  triggerInteractiveCelebration({
+                    text: `+${res.coins} Coins! Habit Complete!`,
+                    subtext: 'Awesome job!',
+                    coins: res.coins,
+                    emojis: ['⭐', '🦖', '✨']
+                  });
+                }
               }
+              this.speak(fnData.reply, activePetId);
+              return fnData.reply;
             }
-            this.speak(fnData.reply, activePetId);
-            return fnData.reply;
           }
         }
       } catch (fnErr) {

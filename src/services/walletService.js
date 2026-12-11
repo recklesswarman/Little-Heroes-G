@@ -19,6 +19,7 @@
 import * as firestoreMod from 'firebase/firestore';
 import { db, isFirebaseAvailable } from '../config/firebase.js';
 import { CURRENCIES } from '../../shared/ledger/currencies.js';
+import { streamLifecycleMonitor } from './streamLifecycleMonitor.js';
 
 let _ledgerMode = 'legacy'; // 'legacy' | 'migrating' | 'authoritative'
 let _householdCode = null;
@@ -34,13 +35,11 @@ const _overlaysByHero = new Map();    // heroId -> Array<{ txnId, deltas, create
 const _listeners = new Set();
 
 let _unsubs = [];
+let _streamHandles = [];
 let _onlineHandler = null;
 let _visibilityHandler = null;
 let _firestoreOverride = null;
 let _beforeReconnectFn = null;
-let _reconnectTimer = null;
-let _reconnectAttempt = 0;
-let _isReconnecting = false;
 let _startToken = 0;
 
 export function getLedgerMode() {
@@ -335,8 +334,17 @@ function _legacyBalanceOf(hero, currency, petId) {
 export async function refreshFromServer() {
   const activeDb = _firestoreOverride || db;
   if (!_householdCode || !activeDb || typeof firestoreMod.getDocsFromServer !== 'function' || typeof firestoreMod.collection !== 'function') return;
-  if (_status === 'reconnecting' || _unsubs.length === 0) {
-    _reconnectNow().catch(() => {});
+  if (_status === 'reconnecting' || _status === 'stale' || _streamHandles.length === 0) {
+    if (_streamHandles.length === 0) {
+      _attachListeners(_householdCode, _startToken);
+    } else {
+      for (const handle of _streamHandles) {
+        const st = handle.getState();
+        if (st.status === 'circuit_open' || st.status === 'reconnecting') {
+          handle.reconnectNow({ resetCircuit: true }).catch(() => {});
+        }
+      }
+    }
   }
   try {
     const snap = await firestoreMod.getDocsFromServer(firestoreMod.collection(activeDb, 'households', _householdCode, 'wallets'));
@@ -345,7 +353,6 @@ export async function refreshFromServer() {
     });
     _hasServerWalletSnapshot = true;
     _status = 'live';
-    _reconnectAttempt = 0;
     _notify();
   } catch (err) {
     console.warn('[walletService] refreshFromServer error:', err?.message || err);
@@ -357,44 +364,7 @@ function _clearUnsubs() {
     try { unsub(); } catch { /* ignore */ }
   }
   _unsubs = [];
-}
-
-function _clearReconnectTimer() {
-  if (_reconnectTimer) {
-    clearTimeout(_reconnectTimer);
-    _reconnectTimer = null;
-  }
-}
-
-function _scheduleReconnect() {
-  if (!_householdCode || _reconnectTimer || _isReconnecting) return;
-  const delays = [1500, 3000, 6000, 12000, 20000];
-  const delay = delays[Math.min(_reconnectAttempt, delays.length - 1)];
-  _reconnectAttempt += 1;
-  _reconnectTimer = setTimeout(() => {
-    _reconnectTimer = null;
-    _reconnectNow().catch(() => {});
-  }, delay);
-}
-
-async function _reconnectNow() {
-  const code = _householdCode;
-  const token = _startToken;
-  if (!code || _isReconnecting) return;
-  _isReconnecting = true;
-  _clearReconnectTimer();
-  try {
-    if (typeof _beforeReconnectFn === 'function') {
-      await _beforeReconnectFn(code);
-    }
-  } catch (err) {
-    console.warn('[walletService] beforeReconnect notice:', err?.code || err?.message || err);
-  } finally {
-    _isReconnecting = false;
-  }
-  if (_householdCode !== code || _startToken !== token) return;
-  _clearUnsubs();
-  _attachListeners(code, token);
+  _streamHandles = [];
 }
 
 function _attachListeners(normalized, token) {
@@ -409,30 +379,55 @@ function _attachListeners(normalized, token) {
     return;
   }
 
+  const runBeforeReconnect = async () => {
+    if (_householdCode !== normalized || _startToken !== token) return;
+    if (typeof _beforeReconnectFn === 'function') {
+      try {
+        await _beforeReconnectFn(normalized);
+      } catch (err) {
+        console.warn('[walletService] beforeReconnect notice:', err?.code || err?.message || err);
+      }
+    }
+  };
+
+  const registerHandle = (handle) => {
+    _streamHandles.push(handle);
+    _unsubs.push(() => handle.stop());
+  };
+
   // 1. Wallets listener
   const walletsRef = firestoreMod.collection(activeDb, 'households', normalized, 'wallets');
-  _unsubs.push(
-    firestoreMod.onSnapshot(walletsRef, { includeMetadataChanges: true }, (snap) => {
-      if (_startToken !== token) return;
-      const fromCache = Boolean(snap.metadata?.fromCache);
-      snap.forEach((docSnap) => {
-        ingestWalletDoc(docSnap.id, docSnap.data());
-      });
-      if (!fromCache) {
-        _hasServerWalletSnapshot = true;
-        _status = 'live';
-        _reconnectAttempt = 0;
-        _clearReconnectTimer();
-      } else {
-        _status = _hasServerWalletSnapshot ? 'stale' : 'connecting';
+  registerHandle(
+    streamLifecycleMonitor.superviseSnapshot('wallets', {
+      attach: (onData, onErr) => firestoreMod.onSnapshot(walletsRef, { includeMetadataChanges: true }, onData, onErr),
+      beforeReconnect: runBeforeReconnect,
+      onSnapshot: (snap) => {
+        if (_startToken !== token) return;
+        const fromCache = Boolean(snap.metadata?.fromCache);
+        snap.forEach((docSnap) => {
+          ingestWalletDoc(docSnap.id, docSnap.data());
+        });
+        if (!fromCache) {
+          _hasServerWalletSnapshot = true;
+          _status = 'live';
+        } else {
+          _status = _hasServerWalletSnapshot ? 'stale' : 'connecting';
+        }
+        _notify();
+      },
+      onError: (err) => {
+        if (_startToken !== token) return;
+        console.warn('[walletService] wallets listener error:', err?.code || err?.message);
+        _status = 'reconnecting';
+        _notify();
+      },
+      onStateChange: (nextState) => {
+        if (_startToken !== token) return;
+        if (nextState === 'circuit_open') {
+          _status = 'stale';
+          _notify();
+        }
       }
-      _notify();
-    }, (err) => {
-      if (_startToken !== token) return;
-      console.warn('[walletService] wallets listener error:', err?.code || err?.message);
-      _status = 'reconnecting';
-      _notify();
-      _scheduleReconnect();
     })
   );
 
@@ -442,70 +437,86 @@ function _attachListeners(normalized, token) {
       firestoreMod.collection(activeDb, 'households', normalized, 'approval_requests'),
       firestoreMod.where('status', '==', 'pending')
     );
-    _unsubs.push(
-      firestoreMod.onSnapshot(approvalsQ, { includeMetadataChanges: true }, (snap) => {
-        if (_startToken !== token) return;
-        _pendingApprovals.clear();
-        snap.forEach((docSnap) => {
-          _pendingApprovals.set(docSnap.id, { id: docSnap.id, ...docSnap.data() });
-        });
-        _notify();
-      }, (err) => {
-        if (_startToken !== token) return;
-        console.warn('[walletService] approval_requests listener error:', err?.code || err?.message);
-        _scheduleReconnect();
+    registerHandle(
+      streamLifecycleMonitor.superviseSnapshot('approval_requests', {
+        attach: (onData, onErr) => firestoreMod.onSnapshot(approvalsQ, { includeMetadataChanges: true }, onData, onErr),
+        beforeReconnect: runBeforeReconnect,
+        onSnapshot: (snap) => {
+          if (_startToken !== token) return;
+          _pendingApprovals.clear();
+          snap.forEach((docSnap) => {
+            _pendingApprovals.set(docSnap.id, { id: docSnap.id, ...docSnap.data() });
+          });
+          _notify();
+        },
+        onError: (err) => {
+          if (_startToken !== token) return;
+          console.warn('[walletService] approval_requests listener error:', err?.code || err?.message);
+        }
       })
     );
   }
 
   // 3. Inventory listener
   const invRef = firestoreMod.collection(activeDb, 'households', normalized, 'inventory');
-  _unsubs.push(
-    firestoreMod.onSnapshot(invRef, { includeMetadataChanges: true }, (snap) => {
-      if (_startToken !== token) return;
-      _inventoryByKey.clear();
-      snap.forEach((docSnap) => {
-        _inventoryByKey.set(docSnap.id, { docId: docSnap.id, ...docSnap.data() });
-      });
-      _notify();
-    }, (err) => {
-      if (_startToken !== token) return;
-      console.warn('[walletService] inventory listener error:', err?.code || err?.message);
-      _scheduleReconnect();
+  registerHandle(
+    streamLifecycleMonitor.superviseSnapshot('inventory', {
+      attach: (onData, onErr) => firestoreMod.onSnapshot(invRef, { includeMetadataChanges: true }, onData, onErr),
+      beforeReconnect: runBeforeReconnect,
+      onSnapshot: (snap) => {
+        if (_startToken !== token) return;
+        _inventoryByKey.clear();
+        snap.forEach((docSnap) => {
+          _inventoryByKey.set(docSnap.id, { docId: docSnap.id, ...docSnap.data() });
+        });
+        _notify();
+      },
+      onError: (err) => {
+        if (_startToken !== token) return;
+        console.warn('[walletService] inventory listener error:', err?.code || err?.message);
+      }
     })
   );
 
   // 4. Heroes profile listener (non-currency fields + per-kid HQ layout)
   const heroesRef = firestoreMod.collection(activeDb, 'households', normalized, 'heroes');
-  _unsubs.push(
-    firestoreMod.onSnapshot(heroesRef, { includeMetadataChanges: true }, (snap) => {
-      if (_startToken !== token) return;
-      _heroesById.clear();
-      snap.forEach((docSnap) => {
-        _heroesById.set(docSnap.id, { id: docSnap.id, ...docSnap.data() });
-      });
-      _notify();
-    }, (err) => {
-      if (_startToken !== token) return;
-      console.warn('[walletService] heroes listener error:', err?.code || err?.message);
-      _scheduleReconnect();
+  registerHandle(
+    streamLifecycleMonitor.superviseSnapshot('heroes', {
+      attach: (onData, onErr) => firestoreMod.onSnapshot(heroesRef, { includeMetadataChanges: true }, onData, onErr),
+      beforeReconnect: runBeforeReconnect,
+      onSnapshot: (snap) => {
+        if (_startToken !== token) return;
+        _heroesById.clear();
+        snap.forEach((docSnap) => {
+          _heroesById.set(docSnap.id, { id: docSnap.id, ...docSnap.data() });
+        });
+        _notify();
+      },
+      onError: (err) => {
+        if (_startToken !== token) return;
+        console.warn('[walletService] heroes listener error:', err?.code || err?.message);
+      }
     })
   );
 
   // 5. Members listener (Parent Portal "Devices" list)
   const membersRef = firestoreMod.collection(activeDb, 'households', normalized, 'members');
-  _unsubs.push(
-    firestoreMod.onSnapshot(membersRef, (snap) => {
-      if (_startToken !== token) return;
-      _membersByUid.clear();
-      snap.forEach((docSnap) => {
-        _membersByUid.set(docSnap.id, { uid: docSnap.id, ...docSnap.data() });
-      });
-      _notify();
-    }, (err) => {
-      if (_startToken !== token) return;
-      console.warn('[walletService] members listener error:', err?.code || err?.message);
-      _scheduleReconnect();
+  registerHandle(
+    streamLifecycleMonitor.superviseSnapshot('members', {
+      attach: (onData, onErr) => firestoreMod.onSnapshot(membersRef, onData, onErr),
+      beforeReconnect: runBeforeReconnect,
+      onSnapshot: (snap) => {
+        if (_startToken !== token) return;
+        _membersByUid.clear();
+        snap.forEach((docSnap) => {
+          _membersByUid.set(docSnap.id, { uid: docSnap.id, ...docSnap.data() });
+        });
+        _notify();
+      },
+      onError: (err) => {
+        if (_startToken !== token) return;
+        console.warn('[walletService] members listener error:', err?.code || err?.message);
+      }
     })
   );
 
@@ -525,7 +536,6 @@ export function start(code, opts = {}) {
   _beforeReconnectFn = typeof opts?.onBeforeReconnect === 'function' ? opts.onBeforeReconnect : _beforeReconnectFn;
   _status = 'connecting';
   _hasServerWalletSnapshot = false;
-  _reconnectAttempt = 0;
   _startToken += 1;
   const token = _startToken;
 
@@ -549,10 +559,7 @@ export function start(code, opts = {}) {
 
 export function stop() {
   _startToken += 1;
-  _clearReconnectTimer();
   _clearUnsubs();
-  _isReconnecting = false;
-  _reconnectAttempt = 0;
   if (typeof window !== 'undefined' && _onlineHandler) {
     window.removeEventListener('online', _onlineHandler);
     _onlineHandler = null;

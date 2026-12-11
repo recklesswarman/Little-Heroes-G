@@ -7,6 +7,8 @@
 import { Sound } from '../audio/sfx.js';
 import { getPetFaceProfile } from './petSkeletalFaceService.js';
 import { getGearItem } from '../data/petGearStudioData.js';
+import { createCanvasAnimationLoop } from '../utils/canvasAnimationLoop.js';
+import { createPetSpriteCache, drawCartoonEye } from '../utils/petCanvasRendering.js';
 
 export const RUNWAY_POSES = {
   IDLE: 'idle',
@@ -85,13 +87,32 @@ export class PetSkeletalBodyCanvas {
     this.particles = [];
     this.shockwaves = [];
 
+    // Lazy Pet Sprite Cache
+    this.petSpriteCache = createPetSpriteCache();
+
     // Animation Loop
-    this.isRunning = true;
-    this.rafId = null;
-    this.lastTimestamp = performance.now();
-    this.loop = this.loop.bind(this);
+    this.animationLoop = createCanvasAnimationLoop({
+      maxDt: 0.032,
+      unit: 'seconds',
+      onFrame: (dt) => {
+        this.update(dt);
+        this.render();
+      }
+    });
 
     this.start();
+  }
+
+  get isRunning() {
+    return this.animationLoop.isRunning;
+  }
+
+  get rafId() {
+    return this.animationLoop.rafId;
+  }
+
+  get lastTimestamp() {
+    return this.animationLoop.lastTimestamp;
   }
 
   initCapeCloth() {
@@ -110,18 +131,11 @@ export class PetSkeletalBodyCanvas {
   }
 
   start() {
-    this.isRunning = true;
-    if (typeof requestAnimationFrame !== 'undefined') {
-      this.rafId = requestAnimationFrame(this.loop);
-    }
+    this.animationLoop.start();
   }
 
   stop() {
-    this.isRunning = false;
-    if (this.rafId && typeof cancelAnimationFrame !== 'undefined') {
-      cancelAnimationFrame(this.rafId);
-      this.rafId = null;
-    }
+    this.animationLoop.stop();
   }
 
   destroy() {
@@ -475,16 +489,7 @@ export class PetSkeletalBodyCanvas {
   // -------------------------------------------------------------------------
 
   loop(timestamp) {
-    if (!this.isRunning) return;
-    const dt = Math.min(0.032, (timestamp - this.lastTimestamp) / 1000);
-    this.lastTimestamp = timestamp;
-
-    this.update(dt);
-    this.render();
-
-    if (this.isRunning && typeof requestAnimationFrame !== 'undefined') {
-      this.rafId = requestAnimationFrame(this.loop);
-    }
+    this.animationLoop.tick(timestamp);
   }
 
   render() {
@@ -496,24 +501,13 @@ export class PetSkeletalBodyCanvas {
     // 1. Draw Runway Floor Shockwaves & Pedestal
     this.renderFloorPedestal(ctx);
 
-    const rawPetKey = String(this.petId || 'rex').toLowerCase();
-    const safePetKey = (rawPetKey === '1' || /^\d+$/.test(rawPetKey)) ? (this.profile?.id || 'rex') : rawPetKey;
-    // The same address as every other pet picture, so the browser fetches and caches it once.
-    const petImgSrc = `assets/pets/${safePetKey}.webp`;
-    if (!this.petImg || this.petImgSrc !== petImgSrc) {
-      this.petImgSrc = petImgSrc;
-      this.petImg = new Image();
-      this.petImg.src = petImgSrc;
-      this.petImgLoaded = false;
-      this.petImg.onload = () => { this.petImgLoaded = true; };
-    }
-
-    if (this.petImgLoaded && this.petImg.complete && this.petImg.naturalWidth > 0) {
+    const readySprite = this.petSpriteCache.getReadySprite(this.petId, this.profile?.id);
+    if (readySprite) {
       ctx.save();
       ctx.translate(this.bones.root.x, this.bones.root.y);
       ctx.scale(this.bones.root.scale, this.bones.root.scale);
       const imgSize = 160;
-      ctx.drawImage(this.petImg, -imgSize / 2, -imgSize + 20, imgSize, imgSize);
+      ctx.drawImage(readySprite, -imgSize / 2, -imgSize + 20, imgSize, imgSize);
       ctx.restore();
       this.renderParticles(ctx);
       return;
@@ -973,39 +967,17 @@ export class PetSkeletalBodyCanvas {
     const eyeOffsetY = -headRadius * 0.15;
 
     for (const side of [-1, 1]) {
-      ctx.save();
-      ctx.translate(side * eyeOffsetX, eyeOffsetY);
-
-      if (this.bones.eyelids.blink > 0.5) {
-        // Blink line
-        ctx.strokeStyle = '#0f172a';
-        ctx.lineWidth = 3;
-        ctx.beginPath();
-        ctx.arc(0, 0, eyeR * 0.8, 0.15 * Math.PI, 0.85 * Math.PI);
-        ctx.stroke();
-      } else {
-        // Wide eye
-        ctx.fillStyle = '#ffffff';
-        ctx.beginPath();
-        ctx.arc(0, 0, eyeR, 0, Math.PI * 2);
-        ctx.fill();
-
-        ctx.fillStyle = p.eyeColor;
-        ctx.beginPath();
-        ctx.arc(0, 0, eyeR * 0.65, 0, Math.PI * 2);
-        ctx.fill();
-
-        ctx.fillStyle = '#0f172a';
-        ctx.beginPath();
-        ctx.arc(0, 0, eyeR * 0.35, 0, Math.PI * 2);
-        ctx.fill();
-
-        ctx.fillStyle = '#ffffff';
-        ctx.beginPath();
-        ctx.arc(-eyeR * 0.25, -eyeR * 0.25, eyeR * 0.22, 0, Math.PI * 2);
-        ctx.fill();
-      }
-      ctx.restore();
+      drawCartoonEye(ctx, {
+        x: side * eyeOffsetX,
+        y: eyeOffsetY,
+        radius: eyeR,
+        eyeColor: p.eyeColor,
+        isClosed: this.bones.eyelids.blink > 0.5,
+        blinkLineWidth: 3,
+        blinkStartAngle: 0.15 * Math.PI,
+        blinkEndAngle: 0.85 * Math.PI,
+        gleamRatio: 0.22
+      });
     }
 
     // Rosie cheeks
