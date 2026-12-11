@@ -2,6 +2,7 @@ import { store } from '../state/store.js';
 import { speakRex } from '../services/voiceService.js';
 import { Sound } from '../audio/sfx.js';
 import { preserveScrollPosition } from '../utils/scrollPreserve.js';
+import { renderToggleGroup } from '../utils/ariaControls.js';
 import { escapeHtml } from '../utils/escapeHtml.js';
 import { resolvePublicAssetUrl } from '../utils/assetUrl.js';
 import { renderItemVisual } from '../utils/itemVisual.js';
@@ -215,21 +216,23 @@ export function renderShopView() {
       <div class="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3 pt-2">
         
         <!-- Filter Pills Bar -->
-        <div id="shop-category-pill-bar" class="flex overflow-x-auto gap-2 pb-1 hide-scrollbar w-full sm:w-auto -mx-4 px-4 sm:mx-0 sm:px-0">
-          ${CATEGORY_TABS.map(
-            (tab) => `
-            <button data-cat="${tab.id}" class="cat-pill-btn shrink-0 font-headline text-xs font-black px-4 py-2 rounded-full border transition-all min-h-[44px] inline-flex items-center justify-center ${
+        ${renderToggleGroup({
+          id: 'shop-category-pill-bar',
+          ariaLabel: 'Shop categories',
+          className: 'flex overflow-x-auto gap-2 pb-1 hide-scrollbar w-full sm:w-auto -mx-4 px-4 sm:mx-0 sm:px-0',
+          items: CATEGORY_TABS.map((tab) => ({
+            pressed: selectedCategory === tab.id,
+            dataAttrs: { 'data-cat': tab.id },
+            className: `cat-pill-btn shrink-0 font-headline text-xs font-black px-4 py-2 rounded-full border transition-all min-h-[44px] inline-flex items-center justify-center ${
               selectedCategory === tab.id
                 ? tab.id === 'real_life'
                   ? 'bg-tertiary text-on-tertiary border-tertiary-container shadow-md'
                   : 'bg-primary text-on-primary border-primary-container shadow-md'
                 : 'bg-surface-container-low text-on-surface-variant border-surface-container hover:bg-surface-variant'
-            }">
-              ${tab.label}
-            </button>
-          `
-          ).join('')}
-        </div>
+            }`,
+            content: tab.label
+          }))
+        })}
 
         <!-- Sort Control -->
         <div class="flex items-center gap-2 bg-surface-container-low px-3 py-1.5 rounded-2xl border-2 border-surface-container self-end sm:self-auto min-h-[44px]">
