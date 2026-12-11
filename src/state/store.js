@@ -7982,7 +7982,7 @@ class Store {
   }) {
     if (!name || !name.trim()) return;
     const newHero = {
-      id: 'hero_' + Date.now(),
+      id: 'hero_' + Date.now() + '_' + Math.random().toString(36).slice(2, 8),
       name: name.trim(),
       role: role.trim() || 'Adventurer',
       avatar: avatar || KID_AVATARS[0].url,
