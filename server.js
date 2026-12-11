@@ -5,28 +5,75 @@ import { ipKeyGenerator, rateLimit } from 'express-rate-limit';
 import http from 'http';
 import path from 'path';
 import { fileURLToPath } from 'url';
-import { handleChatRequest, handleBedtimeStoryRequest, handlePictureCheckRequest, attachGeminiLiveWebSocket, getRequestIp } from './server/geminiService.js';
-import { handleStoryIllustrationRequest } from './server/imageGenService.js';
+import { getRequestIp } from './server/requestRateLimit.js';
 import { createLocalAiHandlers } from './server/localAiService.js';
 import { createApiCors } from './server/corsPolicy.js';
 import { traceMiddleware } from './server/traceContext.js';
-import { handleDictionaryRequest } from './server/dictionaryService.js';
-import { handlePhonicsRequest } from './server/phonicsService.js';
 import { createPiRelayHandlers, getPiRelayConfig, RELAY_MAX_AUDIO_BYTES } from './server/piRelayService.js';
-import { handleStoryWeaverBooksRequest } from './server/storyweaverService.js';
-import { handleNotifyRequest } from './server/ntfyService.js';
-import { handleRexAgentRequest } from './server/rexAgentService.js';
-import { handleWeeklyReportRequest } from './server/weeklyReportService.js';
 import { createRexRelay } from './server/rexAgyRelay.js';
-import { calendarService } from './server/calendarService.js';
-import { handleFridgeSnapshot } from './server/fridgeService.js';
-import { fridgeExtrasService } from './server/fridgeExtrasService.js';
 import { netGuardService } from './server/netGuardService.js';
 import { mountMealsRoutes } from './server/mealsService.js';
 import { mountPhet } from './server/phetService.js';
 import { createStoryAudioService } from './server/storyAudioService.js';
 import { handleVoiceSttRequest, handleVoiceTtsRequest, handleVoiceStatusRequest, MAX_AUDIO_BYTES } from './server/voiceLabService.js';
-import { streamTelemetryService } from './server/streamTelemetryService.js';
+
+const lazyModule = (modulePath) => {
+  let promise = null;
+  return () => {
+    // A failed import must not stay cached, or one transient error breaks the route until restart.
+    if (!promise) promise = import(modulePath).catch((err) => { promise = null; throw err; });
+    return promise;
+  };
+};
+
+const lazyHandler = (modulePath, exportName) => {
+  const load = lazyModule(modulePath);
+  return async (req, res, next) => {
+    try {
+      const mod = await load();
+      return await mod[exportName](req, res, next);
+    } catch (err) {
+      if (typeof next === 'function') return next(err);
+      if (!res.headersSent) res.status(500).json({ error: 'Internal server error' });
+    }
+  };
+};
+
+const lazyMethod = (modulePath, exportName, methodName) => {
+  const load = lazyModule(modulePath);
+  return async (req, res, next) => {
+    try {
+      const mod = await load();
+      return await mod[exportName][methodName](req, res, next);
+    } catch (err) {
+      if (typeof next === 'function') return next(err);
+      if (!res.headersSent) res.status(500).json({ error: 'Internal server error' });
+    }
+  };
+};
+
+const loadGeminiService = lazyModule('./server/geminiService.js');
+const handleChatRequest = lazyHandler('./server/geminiService.js', 'handleChatRequest');
+const handleBedtimeStoryRequest = lazyHandler('./server/geminiService.js', 'handleBedtimeStoryRequest');
+const handlePictureCheckRequest = lazyHandler('./server/geminiService.js', 'handlePictureCheckRequest');
+const handleStoryIllustrationRequest = lazyHandler('./server/imageGenService.js', 'handleStoryIllustrationRequest');
+const handleDictionaryRequest = lazyHandler('./server/dictionaryService.js', 'handleDictionaryRequest');
+const handlePhonicsRequest = lazyHandler('./server/phonicsService.js', 'handlePhonicsRequest');
+const handleStoryWeaverBooksRequest = lazyHandler('./server/storyweaverService.js', 'handleStoryWeaverBooksRequest');
+const handleNotifyRequest = lazyHandler('./server/ntfyService.js', 'handleNotifyRequest');
+const handleRexAgentRequest = lazyHandler('./server/rexAgentService.js', 'handleRexAgentRequest');
+const handleWeeklyReportRequest = lazyHandler('./server/weeklyReportService.js', 'handleWeeklyReportRequest');
+const handleFridgeSnapshot = lazyHandler('./server/fridgeService.js', 'handleFridgeSnapshot');
+const calendarService = {
+  handlePlanRequest: lazyMethod('./server/calendarService.js', 'calendarService', 'handlePlanRequest')
+};
+const fridgeExtrasService = {
+  handleExtrasRequest: lazyMethod('./server/fridgeExtrasService.js', 'fridgeExtrasService', 'handleExtrasRequest')
+};
+const streamTelemetryService = {
+  handleIngest: lazyMethod('./server/streamTelemetryService.js', 'streamTelemetryService', 'handleIngest'),
+  handleHealth: lazyMethod('./server/streamTelemetryService.js', 'streamTelemetryService', 'handleHealth')
+};
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -241,8 +288,13 @@ app.use(express.static(distPath, {
   setHeaders: (res, filePath) => {
     if (filePath.includes(path.sep + 'assets' + path.sep)) {
       res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
-    } else if (filePath.endsWith('.html') || filePath.endsWith('.json') || path.basename(filePath) === 'sw.js') {
+    } else if (path.basename(filePath) === 'sw.js') {
       // The vite-plugin-pwa service worker must never be HTTP-cached, or updates stall.
+      res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+      res.setHeader('Pragma', 'no-cache');
+      res.setHeader('Expires', '0');
+    } else if (filePath.endsWith('.html') || filePath.endsWith('.json')) {
+      // HTML and JSON are never cached (CLAUDE.md): a stale index.html would point at removed hashed assets.
       res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
       res.setHeader('Pragma', 'no-cache');
       res.setHeader('Expires', '0');
@@ -263,7 +315,21 @@ app.use((req, res) => {
 });
 
 const server = http.createServer(app);
-attachGeminiLiveWebSocket(server);
+server.on('upgrade', (request, socket, head) => {
+  let pathname = '';
+  try {
+    pathname = new URL(request.url, `http://${request.headers.host || 'localhost'}`).pathname;
+  } catch {
+    return;
+  }
+  if (pathname !== '/api/gemini/live' && pathname !== '/live') return;
+  loadGeminiService()
+    .then((mod) => mod.handleGeminiLiveUpgrade(request, socket, head))
+    .catch((err) => {
+      console.warn('Gemini Live upgrade error:', err?.message || err);
+      try { socket.destroy(); } catch {}
+    });
+});
 
 server.listen(PORT, '0.0.0.0', () => {
   console.log(`Production server running on port ${PORT}`);
