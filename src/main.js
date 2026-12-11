@@ -4,6 +4,7 @@ import './styles/index.css';
 import '@fontsource/andika/latin-400.css';
 import '@fontsource/andika/latin-700.css';
 import { store } from './state/store.js';
+import { captureFieldDrafts, restoreFieldDrafts } from './utils/fieldDrafts.js';
 import { initTactileSoundEngine } from './audio/sfx.js';
 import { firestoreSync } from './services/firestoreSyncService.js';
 
@@ -187,6 +188,7 @@ function _renderAppInternal({ isViewChange = false, deferRouteFocus = false } = 
   // household join code on the landing screen while Firebase auth state
   // resolves in the background).
   const savedFocusedField = captureFocusedFieldState();
+  const savedFieldDrafts = captureFieldDrafts(app);
 
   const finalizeFocus = (pageTitle) => {
     if (savedFocusedField) {
@@ -521,6 +523,7 @@ function _renderAppInternal({ isViewChange = false, deferRouteFocus = false } = 
   attachLiveRexWidgetListeners();
   attachGiftCrateListeners();
   attachViewListeners();
+  restoreFieldDrafts(savedFieldDrafts);
   finalizeFocus(pageTitle);
   ensureModelViewerIfUsed(app);
   applyModelTints(app);

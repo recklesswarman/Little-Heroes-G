@@ -13,6 +13,15 @@ import { resolvePublicAssetUrl } from '../utils/assetUrl.js';
 import { safeConfetti } from '../utils/safeConfetti.js';
 import { speakHype } from '../services/announcerService.js';
 
+// How long a brushing battle lasts. A boss crafted in the Studio keeps the
+// length the parent picked for it; every other boss uses the household default
+// from the Parent Panel (parentSettings.arBattleDuration).
+export function getBattleDurationSec(boss, parentSettings = store.getState().parentSettings) {
+  const own = Number(boss?.battleDurationSec);
+  if (own > 0) return own;
+  return Number(parentSettings?.arBattleDuration) || 120;
+}
+
 const sugarVillainEscapedImg = new URL('../assets/sugar_villain_escaped.jpg', import.meta.url).href;
 
 // Difficulty tiers reuse each kid's existing gameDifficulty
@@ -279,7 +288,8 @@ export function getBattleBoss(bossId) {
       rewardXP: foundCustom.rewardXP || 120,
       rewardSparks: 20,
       cleansedTitle: `Friendly Cleansed ${foundCustom.name} 🌟`,
-      battleDurationSec: foundCustom.battleDurationSec || 120,
+      // The length the parent picked when crafting this boss (null = household default).
+      battleDurationSec: Number(foundCustom.battleDurationSec) || null,
       attackType: foundCustom.attackType || 'caramel_bomb'
     };
   }
@@ -396,7 +406,7 @@ export function renderBattleView() {
       totalDuration = 120;
     } else {
       battlePhase = 'brush';
-      const bossDuration = store.getState().parentSettings?.arBattleDuration || currentBoss.battleDurationSec || 120;
+      const bossDuration = getBattleDurationSec(currentBoss);
       secondsRemaining = bossDuration;
       totalDuration = bossDuration;
     }
@@ -1555,7 +1565,7 @@ export function advanceToBrushPhase() {
   if (!isBattleRunning || battlePhase !== 'floss') return;
   battlePhase = 'brush';
   const currentBoss = getBattleBoss(selectedBossId);
-  const bossDuration = store.getState().parentSettings?.arBattleDuration || currentBoss.battleDurationSec || 120;
+  const bossDuration = getBattleDurationSec(currentBoss);
   secondsRemaining = bossDuration;
   totalDuration = bossDuration;
 
@@ -1700,7 +1710,7 @@ export function startBattle() {
   // The Parent Panel's "Toothbrush AR Battle Duration Slider" is the single
   // source of truth for every kid's timer, so it always wins over a
   // boss-specific default.
-  const bossDuration = store.getState().parentSettings?.arBattleDuration || currentBoss.battleDurationSec || 120;
+  const bossDuration = getBattleDurationSec(currentBoss);
   
   const kidId = hero?.id || (store.getSelectedKidId ? store.getSelectedKidId() : store.getState().selectedKidId);
   const needsFloss = kidId && store.shouldShowHygieneReminder(kidId, 'floss');
