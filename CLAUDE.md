@@ -16,10 +16,13 @@
   - **Cloudflare image Worker** (`cloudflare-worker/`, `little-heroes-free-image-api`): deployed by `.github/workflows/deploy-worker.yml` when a change to it reaches `main` (needs the `CLOUDFLARE_API_TOKEN` repository secret; pull requests run the build, the Worker unit checks and a token check without deploying). Manual deploy if ever needed: `cd cloudflare-worker && npx wrangler deploy`.
   - **Firebase Functions, Firestore & Storage Rules** (`functions/`, `functions-ledger/`, `firestore.rules`, `firestore.indexes.json`, `storage.rules`): deployed via `.github/workflows/firebase-functions-deploy.yml` on pushes to `main` (or manually via `workflow_dispatch`), deploying `--only functions,firestore:rules,firestore:indexes,storage` to `little-heroes-quest-8842`. Local Storage rules validation/dry-run: `npx firebase-tools deploy --only storage --project little-heroes-quest-8842 --dry-run`.
   - Confirm GitHub Actions deploy workflows finish successfully against the merge commit before concluding the task.
-- **Standalone Python microservice (manual deploy, not in this checklist)**:
+- **Standalone Python microservice (CI-verified, manual deploy)**:
   `little-heroes-agy-service/` (AI companion agents, Cloud Run service
-  `little-heroes-rex-agy`) is deployed manually (`gcloud run deploy`, see its
-  own README) -- there is no CI automation for it, and "Deploy Everywhere" above
+  `little-heroes-rex-agy`) is verified on pull requests by the `agy-service` job
+  in `.github/workflows/ci.yml` (Python compilation, dependency installation,
+  FastAPI import/route smoke check, and Docker image build; see `AGENTS.md` for
+  the matching local commands). Cloud Run deployment remains manual
+  (`gcloud run deploy`, see its own README) and "Deploy Everywhere" above
   doesn't cover it. The client calls `/api/rex/*` on the app's own server
   (`rexUrl()` in `src/services/serverApi.js`), and `server.js` relays it to Cloud Run
   server-side (`server/rexAgyRelay.js`, `AGY_REX_SERVICE_URL` to override), so it works
@@ -55,6 +58,9 @@
 
 ## Testing & Verification
 
-- The regression suite lives in `scratch/` and is driven by `scratch/run_all_tests.js` (`node scratch/run_all_tests.js`). Register any new `verify_*.js`/`test_*.cjs` test file added there.
+- The regression suite lives in `scratch/` and is driven by `scratch/run_all_tests.js` (`npm test` runs all registered scripts and prints a consolidated failure summary; use `npm test -- --fail-fast` to stop on the first failure during local debugging). Register any new `verify_*.js`/`verify_*.mjs`/`test_*.cjs` test file added there. Note that `scratch/verify_pi_voice_extras.mjs` requires Python 3.12 with `numpy`.
 - `scratch/setup_mock_env.js` provides a mock DOM/`document`/`localStorage` for running view-rendering tests under plain Node.
-- Always run `npm run build` to verify zero bundling or syntax errors prior to pushing.
+- Always run the root and Firebase Functions checks matching `.github/workflows/ci.yml` (see `AGENTS.md`) prior to pushing:
+  - Root: `npm run lint`, `npm test`, and `npm run build`
+  - Functions: `cd functions && npm ci && npm run lint && npm run build`
+  - Ledger functions: `cd functions-ledger && npm ci && npm run lint && npm run build`

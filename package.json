@@ -30,7 +30,6 @@
     "@google/genai": "^2.23.0",
     "@google/model-viewer": "4.4.0",
     "@splinetool/runtime": "^2.0.55",
-    "@types/express": "^5.0.6",
     "canvas-confetti": "^1.9.4",
     "cmu-pronouncing-dictionary": "^3.0.0",
     "compression": "^1.8.1",
@@ -46,10 +45,7 @@
   "devDependencies": {
     "@firebase/rules-unit-testing": "^5.0.2",
     "@playwright/test": "1.63.0",
-    "@tailwindcss/container-queries": "^0.1.1",
-    "@tailwindcss/forms": "^0.5.10",
     "@tailwindcss/postcss": "^4.3.3",
-    "@types/ws": "^8.18.1",
     "postcss": "^8.5.3",
     "tailwindcss": "^4.3.3",
     "vite": "^6.2.0",
