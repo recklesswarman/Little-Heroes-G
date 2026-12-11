@@ -8,6 +8,7 @@ const testFiles = [
   'scratch/verify_item_pictures.mjs',
   'scratch/verify_domain_split_client.mjs',
   'scratch/verify_domain_sync_merge.mjs',
+  'scratch/verify_domain_task_logs_bound.mjs',
   'scratch/verify_stripped_save_balances.mjs',
   'scratch/verify_single_hero_copy.mjs',
   'scratch/verify_static_path_containment.mjs',
