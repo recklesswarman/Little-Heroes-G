@@ -2,6 +2,7 @@
 // PetSanctuaryView, and FridgeDisplayView.
 import './setup_mock_env.js';
 import assert from 'node:assert/strict';
+import { store } from '../src/state/store.js';
 import { LETTER_SOUNDS } from '../shared/phonics.js';
 import { renderLetterSoundsView } from '../src/views/LetterSoundsView.js';
 import { renderPetSanctuaryView } from '../src/views/PetSanctuaryView.js';
@@ -54,41 +55,49 @@ function normalizeLabel(str) {
 
 console.log('\n♿ WCAG 2.2 SC 2.5.3 Label in Name regression checks');
 
-check('LetterSoundsView: all 26 alphabet buttons start accessible name with visible letter pair', () => {
-  const html = renderLetterSoundsView();
-  const buttons = [...html.matchAll(/<button\b([^>]*)>([\s\S]*?)<\/button>/gi)]
-    .filter(([, attrs]) => /\bdata-letter="/.test(attrs));
+check('LetterSoundsView: all 26 alphabet buttons start accessible name with visible label (unpracticed and practiced)', () => {
+  const hero = store.state.selectedHero;
+  const prevPracticed = Array.isArray(hero?.practicedLetters) ? [...hero.practicedLetters] : [];
+  try {
+    if (hero) hero.practicedLetters = ['A'];
+    const html = renderLetterSoundsView();
+    const buttons = [...html.matchAll(/<button\b([^>]*)>([\s\S]*?)<\/button>/gi)]
+      .filter(([, attrs]) => /\bdata-letter="/.test(attrs));
 
-  assert.equal(buttons.length, 26, `expected 26 alphabet buttons, got ${buttons.length}`);
+    assert.equal(buttons.length, 26, `expected 26 alphabet buttons, got ${buttons.length}`);
 
-  for (const [, attrs, inner] of buttons) {
-    const letter = extractAttr(attrs, 'data-letter');
-    const card = LETTER_SOUNDS.find((c) => c.letter === letter);
-    assert.ok(card, `unknown letter card ${letter}`);
+    for (const [, attrs, inner] of buttons) {
+      const letter = extractAttr(attrs, 'data-letter');
+      const card = LETTER_SOUNDS.find((c) => c.letter === letter);
+      assert.ok(card, `unknown letter card ${letter}`);
 
-    assert.equal(
-      extractAttr(attrs, 'aria-label'),
-      null,
-      `button[data-letter="${letter}"] must not override visible text with aria-label`
-    );
+      assert.equal(
+        extractAttr(attrs, 'aria-label'),
+        null,
+        `button[data-letter="${letter}"] must not override visible text with aria-label`
+      );
 
-    const emojiSpan = inner.match(/<span\b[^>]*>[^<]*<\/span>/gi)?.find((s) => s.includes(card.emoji));
-    assert.ok(
-      emojiSpan && /aria-hidden="true"/.test(emojiSpan),
-      `button[data-letter="${letter}"] emoji span must have aria-hidden="true"`
-    );
+      const emojiSpan = inner.match(/<span\b[^>]*>[^<]*<\/span>/gi)?.find((s) => s.includes(card.emoji));
+      assert.ok(
+        emojiSpan && /aria-hidden="true"/.test(emojiSpan),
+        `button[data-letter="${letter}"] emoji span must have aria-hidden="true"`
+      );
 
-    const visibleText = stripTags(removeSrOnlySpans(removeAriaHiddenSpans(inner)));
-    const accessibleName = stripTags(removeAriaHiddenSpans(inner));
-    const expectedVisible = `${card.letter}${card.letter.toLowerCase()}`;
-    const expectedAccessible = `${expectedVisible}, ${card.word}`;
+      const isPracticed = letter === 'A';
+      const visibleText = stripTags(removeSrOnlySpans(removeAriaHiddenSpans(inner)));
+      const accessibleName = stripTags(removeAriaHiddenSpans(inner));
+      const expectedVisible = `${card.letter}${card.letter.toLowerCase()} ${card.word}`;
+      const expectedAccessible = isPracticed ? `${expectedVisible}, practiced` : expectedVisible;
 
-    assert.equal(visibleText, expectedVisible, `visible text for ${letter}`);
-    assert.equal(accessibleName, expectedAccessible, `accessible name for ${letter}`);
-    assert.ok(
-      normalizeLabel(accessibleName).startsWith(normalizeLabel(visibleText)),
-      `accessible name "${accessibleName}" must start with visible label "${visibleText}"`
-    );
+      assert.equal(visibleText, expectedVisible, `visible text for ${letter}`);
+      assert.equal(accessibleName, expectedAccessible, `accessible name for ${letter}`);
+      assert.ok(
+        normalizeLabel(accessibleName).startsWith(normalizeLabel(visibleText)),
+        `accessible name "${accessibleName}" must start with visible label "${visibleText}"`
+      );
+    }
+  } finally {
+    if (hero) hero.practicedLetters = prevPracticed;
   }
 });
 
