@@ -2,6 +2,12 @@ import { store, KID_AVATARS, UNLIMITED_COMPANION_TURNS, MAX_COMPANION_PHRASES } 
 import { Sound } from '../audio/sfx.js';
 import { processProfilePhoto } from '../utils/photoUploader.js';
 import { escapeHtml } from '../utils/escapeHtml.js';
+import {
+  renderTabList,
+  renderToggleButton,
+  renderToggleGroup,
+  attachTabListKeyboard
+} from '../utils/ariaControls.js';
 import { getBuildLabel } from '../components/TopHeader.js';
 import { setFridgeMode } from '../services/fridgeModeService.js';
 import { safeImageUrl } from '../utils/safeImageUrl.js';
@@ -324,24 +330,32 @@ export function renderParentPortalView() {
       </div>
 
       <!-- Admin Tab Navigation Pills -->
-      <div id="admin-tab-bar" class="flex overflow-x-auto gap-2 pb-1 hide-scrollbar -mx-4 px-4 sm:mx-0 sm:px-0">
-        ${tabs
-          .map((tab) => {
-            const isTabActive = activeAdminTab === tab.id;
-            return `
-            <button data-admin-tab="${tab.id}" class="admin-tab-btn shrink-0 px-4 py-2.5 rounded-2xl font-headline text-xs font-black flex items-center gap-2 whitespace-nowrap transition-all min-h-[44px] ${
+      ${renderTabList({
+        id: 'admin-tab-bar',
+        ariaLabel: 'Parent Portal sections',
+        className: 'flex overflow-x-auto gap-2 pb-1 hide-scrollbar -mx-4 px-4 sm:mx-0 sm:px-0',
+        items: tabs.map((tab) => {
+          const isTabActive = activeAdminTab === tab.id;
+          return {
+            id: `admin-tab-${tab.id}`,
+            controls: `admin-tabpanel-${tab.id}`,
+            selected: isTabActive,
+            dataAttrs: { 'data-admin-tab': tab.id },
+            className: `admin-tab-btn shrink-0 px-4 py-2.5 rounded-2xl font-headline text-xs font-black flex items-center gap-2 whitespace-nowrap transition-all min-h-[44px] ${
               isTabActive
                 ? 'bg-secondary text-on-secondary chunky-btn-sm border-secondary-container shadow-xs'
                 : 'bg-surface-container hover:bg-surface-bright text-on-surface-variant border border-surface-container-highest'
-            }">
+            }`,
+            content: `
               <span class="material-symbols-outlined text-base">${tab.icon}</span>
               <span>${tab.label}</span>
               ${tab.count > 0 ? `<span class="bg-error text-on-error text-[10px] font-black px-1.5 py-0.2 rounded-full">${tab.count}</span>` : ''}
-            </button>
-          `;
-          })
-          .join('')}
-      </div>
+            `
+          };
+        })
+      })}
+
+      <div id="admin-tabpanel-${escapeHtml(activeAdminTab)}" role="tabpanel" aria-labelledby="admin-tab-${escapeHtml(activeAdminTab)}">
 
       <!-- TAB 1: Approval Queue & Action Inbox -->
       ${
@@ -640,11 +654,16 @@ export function renderParentPortalView() {
                     <button data-screentime-deduct="${h.id}" class="admin-screentime-deduct-btn bg-error/15 hover:bg-error/25 text-error font-headline text-xs font-black py-2 rounded-xl border border-error/30 active:scale-95 flex items-center justify-center gap-1 shadow-xs" title="Deduct 15 minutes">
                       <span class="material-symbols-outlined text-sm">remove_circle</span> -15m
                     </button>
-                    <button data-screentime-toggle="${h.id}" class="admin-screentime-toggle-btn ${
-                      isPaused ? 'bg-sky-500/20 text-sky-300 border-sky-500/40' : 'bg-amber-500/20 text-amber-300 border-amber-500/40'
-                    } font-headline text-xs font-black py-2 rounded-xl border active:scale-95 flex items-center justify-center gap-1 shadow-xs" title="${isPaused ? 'Resume screen time' : 'Pause screen time'}">
-                      <span class="material-symbols-outlined text-sm">${isPaused ? 'play_arrow' : 'lock'}</span> ${isPaused ? 'Resume' : 'Pause'}
-                    </button>
+                    ${renderToggleButton({
+                      pressed: Boolean(isPaused),
+                      dataAttrs: { 'data-screentime-toggle': h.id },
+                      title: isPaused ? 'Resume screen time' : 'Pause screen time',
+                      ariaLabel: `${isPaused ? 'Resume' : 'Pause'} screen time for ${h.name}`,
+                      className: `admin-screentime-toggle-btn ${
+                        isPaused ? 'bg-sky-500/20 text-sky-300 border-sky-500/40' : 'bg-amber-500/20 text-amber-300 border-amber-500/40'
+                      } font-headline text-xs font-black py-2 rounded-xl border active:scale-95 flex items-center justify-center gap-1 shadow-xs`,
+                      content: `<span class="material-symbols-outlined text-sm">${isPaused ? 'play_arrow' : 'lock'}</span> ${isPaused ? 'Resume' : 'Pause'}`
+                    })}
                   </div>
                 </div>
               `;
@@ -3690,28 +3709,45 @@ export function renderParentPortalView() {
                     </div>
 
                     <!-- 3 Difficulty Toggle Buttons for this Child -->
-                    <div class="grid grid-cols-3 gap-2 text-center">
-                      <button data-kid-id="${h.id}" data-diff-level="easy" class="kid-diff-btn rounded-xl p-2.5 flex flex-col items-center justify-center gap-1 border-2 transition-all ${
-                        currentDiff === 'easy' ? 'bg-primary text-on-primary border-primary-container shadow-xs font-black' : 'bg-surface-container hover:bg-surface-bright text-on-surface-variant border-surface-container-highest'
-                      }">
+                    ${renderToggleGroup({
+                      ariaLabel: `Difficulty level for ${h.name}`,
+                      className: 'grid grid-cols-3 gap-2 text-center',
+                      items: [
+                        {
+                          pressed: currentDiff === 'easy',
+                          dataAttrs: { 'data-kid-id': h.id, 'data-diff-level': 'easy' },
+                          className: `kid-diff-btn rounded-xl p-2.5 flex flex-col items-center justify-center gap-1 border-2 transition-all ${
+                            currentDiff === 'easy' ? 'bg-primary text-on-primary border-primary-container shadow-xs font-black' : 'bg-surface-container hover:bg-surface-bright text-on-surface-variant border-surface-container-highest'
+                          }`,
+                          content: `
                         <span class="text-xs font-headline font-black">Easy</span>
                         <span class="text-[9px] leading-tight ${currentDiff === 'easy' ? 'text-on-primary/90' : 'text-on-surface-variant'}">Pre-K & K · Voice Prompts</span>
-                      </button>
-
-                      <button data-kid-id="${h.id}" data-diff-level="medium" class="kid-diff-btn rounded-xl p-2.5 flex flex-col items-center justify-center gap-1 border-2 transition-all ${
-                        currentDiff === 'medium' ? 'bg-secondary text-on-secondary border-secondary-container shadow-xs font-black' : 'bg-surface-container hover:bg-surface-bright text-on-surface-variant border-surface-container-highest'
-                      }">
+                      `
+                        },
+                        {
+                          pressed: currentDiff === 'medium',
+                          dataAttrs: { 'data-kid-id': h.id, 'data-diff-level': 'medium' },
+                          className: `kid-diff-btn rounded-xl p-2.5 flex flex-col items-center justify-center gap-1 border-2 transition-all ${
+                            currentDiff === 'medium' ? 'bg-secondary text-on-secondary border-secondary-container shadow-xs font-black' : 'bg-surface-container hover:bg-surface-bright text-on-surface-variant border-surface-container-highest'
+                          }`,
+                          content: `
                         <span class="text-xs font-headline font-black">Medium</span>
                         <span class="text-[9px] leading-tight ${currentDiff === 'medium' ? 'text-on-secondary/90' : 'text-on-surface-variant'}">Kindergarten Stretch</span>
-                      </button>
-
-                      <button data-kid-id="${h.id}" data-diff-level="hard" class="kid-diff-btn rounded-xl p-2.5 flex flex-col items-center justify-center gap-1 border-2 transition-all ${
-                        currentDiff === 'hard' ? 'bg-error text-on-error border-error-container shadow-xs font-black' : 'bg-surface-container hover:bg-surface-bright text-on-surface-variant border-surface-container-highest'
-                      }">
+                      `
+                        },
+                        {
+                          pressed: currentDiff === 'hard',
+                          dataAttrs: { 'data-kid-id': h.id, 'data-diff-level': 'hard' },
+                          className: `kid-diff-btn rounded-xl p-2.5 flex flex-col items-center justify-center gap-1 border-2 transition-all ${
+                            currentDiff === 'hard' ? 'bg-error text-on-error border-error-container shadow-xs font-black' : 'bg-surface-container hover:bg-surface-bright text-on-surface-variant border-surface-container-highest'
+                          }`,
+                          content: `
                         <span class="text-xs font-headline font-black">Hard</span>
                         <span class="text-[9px] leading-tight ${currentDiff === 'hard' ? 'text-on-error/90' : 'text-on-surface-variant'}">2nd Grade · Advanced</span>
-                      </button>
-                    </div>
+                      `
+                        }
+                      ]
+                    })}
 
                     <div class="flex items-center justify-between pt-2 border-t border-surface-container-highest">
                       <p class="text-[10px] text-on-surface-variant italic">
@@ -3742,17 +3778,36 @@ export function renderParentPortalView() {
               <p class="text-xs text-on-surface-variant font-medium">The default for every boss. A boss you craft in the Studio keeps the length you picked for it.</p>
             </div>
 
-            <div class="flex gap-3">
-              <button data-duration="60" class="ar-duration-btn flex-1 py-3 rounded-xl font-headline text-xs font-black ${
-                settings.arBattleDuration === 60 ? 'bg-primary text-on-primary chunky-btn-sm' : 'bg-surface-container-high text-on-surface-variant'
-              }">1 Minute</button>
-              <button data-duration="120" class="ar-duration-btn flex-1 py-3 rounded-xl font-headline text-xs font-black ${
-                settings.arBattleDuration === 120 ? 'bg-primary text-on-primary chunky-btn-sm' : 'bg-surface-container-high text-on-surface-variant'
-              }">2 Minutes (Recommended)</button>
-              <button data-duration="180" class="ar-duration-btn flex-1 py-3 rounded-xl font-headline text-xs font-black ${
-                settings.arBattleDuration === 180 ? 'bg-primary text-on-primary chunky-btn-sm' : 'bg-surface-container-high text-on-surface-variant'
-              }">3 Minutes</button>
-            </div>
+            ${renderToggleGroup({
+              ariaLabel: 'Toothbrush battle length',
+              className: 'flex gap-3',
+              items: [
+                {
+                  pressed: settings.arBattleDuration === 60,
+                  dataAttrs: { 'data-duration': '60' },
+                  className: `ar-duration-btn flex-1 py-3 rounded-xl font-headline text-xs font-black ${
+                    settings.arBattleDuration === 60 ? 'bg-primary text-on-primary chunky-btn-sm' : 'bg-surface-container-high text-on-surface-variant'
+                  }`,
+                  content: '1 Minute'
+                },
+                {
+                  pressed: settings.arBattleDuration === 120,
+                  dataAttrs: { 'data-duration': '120' },
+                  className: `ar-duration-btn flex-1 py-3 rounded-xl font-headline text-xs font-black ${
+                    settings.arBattleDuration === 120 ? 'bg-primary text-on-primary chunky-btn-sm' : 'bg-surface-container-high text-on-surface-variant'
+                  }`,
+                  content: '2 Minutes (Recommended)'
+                },
+                {
+                  pressed: settings.arBattleDuration === 180,
+                  dataAttrs: { 'data-duration': '180' },
+                  className: `ar-duration-btn flex-1 py-3 rounded-xl font-headline text-xs font-black ${
+                    settings.arBattleDuration === 180 ? 'bg-primary text-on-primary chunky-btn-sm' : 'bg-surface-container-high text-on-surface-variant'
+                  }`,
+                  content: '3 Minutes'
+                }
+              ]
+            })}
 
             <div class="flex flex-col gap-2 pt-3 border-t border-surface-container-highest">
               <div class="flex flex-col gap-0.5">
@@ -3801,19 +3856,31 @@ export function renderParentPortalView() {
                     </div>
 
                     <div class="grid grid-cols-2 gap-2">
-                      <button data-kid-id="${h.id}" data-reminder-type="floss" class="hygiene-reminder-toggle-btn rounded-xl p-2.5 flex flex-col items-center justify-center gap-1 border-2 transition-all ${
-                        flossOn ? 'bg-primary text-on-primary border-primary-container shadow-xs font-black' : 'bg-surface-container hover:bg-surface-bright text-on-surface-variant border-surface-container-highest'
-                      }">
+                      ${renderToggleButton({
+                        pressed: Boolean(flossOn),
+                        dataAttrs: { 'data-kid-id': h.id, 'data-reminder-type': 'floss' },
+                        ariaLabel: `Floss reminder for ${h.name}`,
+                        className: `hygiene-reminder-toggle-btn rounded-xl p-2.5 flex flex-col items-center justify-center gap-1 border-2 transition-all ${
+                          flossOn ? 'bg-primary text-on-primary border-primary-container shadow-xs font-black' : 'bg-surface-container hover:bg-surface-bright text-on-surface-variant border-surface-container-highest'
+                        }`,
+                        content: `
                         <span class="material-symbols-outlined text-lg" style="font-variation-settings: 'FILL' 1;">health_and_safety</span>
                         <span class="text-[11px] font-headline font-black">Floss${flossOn ? ' ✓' : ''}</span>
-                      </button>
+                      `
+                      })}
 
-                      <button data-kid-id="${h.id}" data-reminder-type="mouthwash" class="hygiene-reminder-toggle-btn rounded-xl p-2.5 flex flex-col items-center justify-center gap-1 border-2 transition-all ${
-                        mouthwashOn ? 'bg-secondary text-on-secondary border-secondary-container shadow-xs font-black' : 'bg-surface-container hover:bg-surface-bright text-on-surface-variant border-surface-container-highest'
-                      }">
+                      ${renderToggleButton({
+                        pressed: Boolean(mouthwashOn),
+                        dataAttrs: { 'data-kid-id': h.id, 'data-reminder-type': 'mouthwash' },
+                        ariaLabel: `Mouthwash reminder for ${h.name}`,
+                        className: `hygiene-reminder-toggle-btn rounded-xl p-2.5 flex flex-col items-center justify-center gap-1 border-2 transition-all ${
+                          mouthwashOn ? 'bg-secondary text-on-secondary border-secondary-container shadow-xs font-black' : 'bg-surface-container hover:bg-surface-bright text-on-surface-variant border-surface-container-highest'
+                        }`,
+                        content: `
                         <span class="material-symbols-outlined text-lg" style="font-variation-settings: 'FILL' 1;">water_drop</span>
                         <span class="text-[11px] font-headline font-black">Mouthwash${mouthwashOn ? ' ✓' : ''}</span>
-                      </button>
+                      `
+                      })}
                     </div>
                   </div>
                 `;
@@ -4059,13 +4126,18 @@ export function renderParentPortalView() {
                     </span>
 
                     <!-- Toggle Button -->
-                    <button data-lock-toggle="biometrics" class="lock-option-toggle-btn px-3 py-1 rounded-full text-[10px] font-black uppercase transition-all chunky-btn-sm ${
-                      settings.biometricsEnabled !== false
-                        ? 'bg-primary text-on-primary border-primary-container shadow-xs'
-                        : 'bg-surface-container-lowest text-on-surface-variant border-surface-container'
-                    }">
-                      ${settings.biometricsEnabled !== false ? '✓ Active' : 'Off'}
-                    </button>
+                    ${renderToggleButton({
+                      role: 'switch',
+                      checked: settings.biometricsEnabled !== false,
+                      dataAttrs: { 'data-lock-toggle': 'biometrics' },
+                      ariaLabel: 'Fingerprint / Passkey unlock',
+                      className: `lock-option-toggle-btn px-3 py-1 rounded-full text-[10px] font-black uppercase transition-all chunky-btn-sm ${
+                        settings.biometricsEnabled !== false
+                          ? 'bg-primary text-on-primary border-primary-container shadow-xs'
+                          : 'bg-surface-container-lowest text-on-surface-variant border-surface-container'
+                      }`,
+                      content: settings.biometricsEnabled !== false ? '✓ Active' : 'Off'
+                    })}
                   </div>
                   <p class="text-xs text-on-surface-variant">Server-verified Touch ID, Face ID, fingerprint, or Windows Hello passkey.</p>
                 </div>
@@ -4205,13 +4277,18 @@ export function renderParentPortalView() {
                 <span class="font-headline text-xs font-black text-inverse-surface">Auto-Wake Rex in Easy Mode</span>
                 <span class="text-[11px] text-on-surface-variant">Automatically activates Rex's microphone & live voice when a toddler starts any Quest Map mini-game.</span>
               </div>
-              <button id="admin-rex-autolisten-toggle" class="px-3.5 py-1.5 rounded-full text-xs font-black uppercase transition-all chunky-btn-sm ${
-                store.getRexAutoWake()
-                  ? 'bg-primary text-on-primary border-primary-container shadow-xs'
-                  : 'bg-surface-container-lowest text-on-surface-variant border-surface-container'
-              }">
-                ${store.getRexAutoWake() ? '✓ Enabled' : 'Disabled'}
-              </button>
+              ${renderToggleButton({
+                id: 'admin-rex-autolisten-toggle',
+                role: 'switch',
+                checked: Boolean(store.getRexAutoWake()),
+                ariaLabel: 'Auto-Wake Rex in Easy Mode',
+                className: `px-3.5 py-1.5 rounded-full text-xs font-black uppercase transition-all chunky-btn-sm ${
+                  store.getRexAutoWake()
+                    ? 'bg-primary text-on-primary border-primary-container shadow-xs'
+                    : 'bg-surface-container-lowest text-on-surface-variant border-surface-container'
+                }`,
+                content: store.getRexAutoWake() ? '✓ Enabled' : 'Disabled'
+              })}
             </div>
 
             <!-- DEDICATED PARENTAL CONTROLS SUITE (Bedtime, Tone, Chat Limits & Topic Restrictions) -->
@@ -4386,6 +4463,8 @@ export function renderParentPortalView() {
       `
           : ''
       }
+
+      </div>
 
       <!-- Modals for Kids & Household Management -->
       ${renderAddKidModal()}
@@ -5082,12 +5161,21 @@ export function attachParentPortalListeners() {
     });
   }
 
+  const selectAdminTab = (tabId) => {
+    if (!tabId) return;
+    activeAdminTab = tabId;
+    Sound.click();
+    store.notify();
+  };
+
   document.querySelectorAll('.admin-tab-btn').forEach((btn) => {
     btn.addEventListener('click', () => {
-      activeAdminTab = btn.getAttribute('data-admin-tab');
-      Sound.click();
-      store.notify();
+      selectAdminTab(btn.getAttribute('data-admin-tab'));
     });
+  });
+
+  attachTabListKeyboard('admin-tab-bar', (tabEl) => {
+    selectAdminTab(tabEl.getAttribute('data-admin-tab'));
   });
 
   preserveScrollBarPosition('admin-tab-bar');

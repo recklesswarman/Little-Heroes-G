@@ -241,7 +241,9 @@ const testFiles = [
   // Slim catalog serialization, lightweight navigate() persistence, and 350ms debounced cloud sync:
   'scratch/verify_slim_catalog_and_debounced_sync.mjs',
   // Shared form field and accessible image helpers + static accessibility regression scan:
-  'scratch/verify_form_field_and_image_helpers.mjs'
+  'scratch/verify_form_field_and_image_helpers.mjs',
+  // Shared vanilla JS ARIA primitives with roving tabindex:
+  'scratch/verify_aria_controls.mjs'
 ];
 
 const TIMEOUT_MS = 180000;
