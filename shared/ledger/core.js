@@ -301,6 +301,7 @@ function planRecordActivity(inputs) {
     day,
     title = "",
     existingLock = null,
+    lockTaskId = null,
     curves = DEFAULT_HERO_CUM_XP_TABLE,
     now,
     actor
@@ -329,7 +330,10 @@ function planRecordActivity(inputs) {
   const pendingPoints = assertNonNegInt(rule.points ?? 0, "rule.points");
   const approvalGated = Boolean(rule.approvalGated || pendingPoints > 0);
 
-  const lockKey = approvalGated ? canonicalTaskId(activityId || activityType) : null;
+  // The chore a parent approves: the activity itself, or the chore it stands for
+  // (a toothbrush battle is the morning or the bedtime brush).
+  const lockTaskId0 = String(lockTaskId || activityId || activityType);
+  const lockKey = approvalGated ? canonicalTaskId(lockTaskId0) : null;
   if (approvalGated && existingLock) {
     return fail(`activity already pending approval: ${lockKey}`);
   }
@@ -399,7 +403,7 @@ function planRecordActivity(inputs) {
         requestId,
         kind: "task_points",
         heroId: w.heroId,
-        taskId: String(activityId || activityType),
+        taskId: lockTaskId0,
         lockKey,
         title: title || String(activityId || activityType),
         amount: pendingPoints,
@@ -416,7 +420,7 @@ function planRecordActivity(inputs) {
       op: "set",
       data: {
         heroId: w.heroId,
-        taskId: String(activityId || activityType),
+        taskId: lockTaskId0,
         lockKey,
         cycleId: String(cycleId),
         requestId,
