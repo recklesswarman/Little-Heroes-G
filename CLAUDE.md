@@ -42,7 +42,11 @@
   `%VITE_APP_BUILD_VERSION%` (package version + git commit, see
   `computeBuildVersion` in `vite.config.js`). Keep the defensive diagnostic
   prompt if the initial app mount placeholder stays stuck for more than 3.5 seconds.
-  Big media in `public/` is runtime-cached on first use rather than precached.
+  Only the initial app shell (`index.html`, `manifest.json`, icons, entry
+  JS/CSS, and `workbox-window`) is precached after `load` + idle;
+  lazy JS/CSS chunks (`CacheFirst`), optional self-hosted `.woff2` fonts
+  (`CacheFirst`), Lottie reward animations (`StaleWhileRevalidate`), and big
+  media in `public/` are runtime-cached on first use rather than precached.
 - **Non-Destructive Catalog & Store Merging**: Never guard catalog
   synchronization behind a one-time boolean flag in `localStorage` that
   prevents future items from appearing on existing devices. Always perform
