@@ -8,6 +8,7 @@ import { speakCompanion, isRexSpeaking } from './voiceService.js';
 import { triggerInteractiveCelebration } from '../components/InteractiveCelebrationOverlay.js';
 import { lacksLiveWebSocketBridge } from '../utils/hostUtils.js';
 import { checkCompanionRules } from './companionSafety.js';
+import { streamLifecycleMonitor, classifyWsCloseCode } from './streamLifecycleMonitor.js';
 
 // How long a kid can think about a quest question before Rex offers a hint.
 const STUCK_IDLE_MS = 25000;
@@ -15,6 +16,8 @@ const STUCK_IDLE_MS = 25000;
 class GeminiLiveService {
   constructor() {
     this.ws = null;
+    this.sessionId = null;
+    this._manualDisconnect = false;
     this.isConnected = false;
     this.isConnecting = false;
     this.isListening = false;
@@ -248,6 +251,8 @@ class GeminiLiveService {
     if (this.isConnected) return true;
     if (this.isConnecting) return false;
     this.isConnecting = true;
+    this._manualDisconnect = false;
+    this.sessionId = null;
 
     const activePet = preferredPetId || store.getActivePet?.()?.id || 'rex';
     const petName = store.getActivePet?.()?.name || 'Rex the Dino';
@@ -327,6 +332,7 @@ class GeminiLiveService {
             if (typeof data === 'string') data = JSON.parse(data);
             if (data && data.status === 'ready') {
               clearTimeout(timer);
+              this.sessionId = data.sessionId || null;
               this.liveModel = data.model || '';
               this.liveProactive = data.proactive === true;
               this.liveAffective = data.affective === true;
@@ -355,20 +361,37 @@ class GeminiLiveService {
 
         this.ws.onerror = (error) => {
           console.warn('Gemini Live WebSocket error:', error);
+          streamLifecycleMonitor.recordWsEvent('ws_error', {
+            sessionId: this.sessionId || '',
+            phase: resolved ? 'active' : 'connecting'
+          });
           clearTimeout(timer);
           if (!resolved) {
             resolved = true;
             this.cleanup();
-            this.updateStatus('error', 'Voice connection encountered a hiccup.');
+            this.updateStatus('error', 'Voice connection encountered a hiccup. Tap to reconnect!');
             reject(new Error('WebSocket connection error'));
           }
         };
 
         this.ws.onclose = (event) => {
-          console.log('Gemini Live WebSocket closed:', event.code, event.reason);
+          const closeInfo = classifyWsCloseCode(event?.code, { manual: this._manualDisconnect });
+          const sessionId = this.sessionId || '';
+          const wasConnected = resolved;
+          console.log('Gemini Live WebSocket closed:', closeInfo.code, event?.reason || '');
           clearTimeout(timer);
           this.cleanup();
-          this.updateStatus('idle', `${petName} is resting. Tap to talk!`);
+          if (closeInfo.isNormal) {
+            this.updateStatus('idle', `${petName} is resting. Tap to talk!`);
+          } else {
+            this.updateStatus('error', `Voice link dropped (code ${closeInfo.code}). Tap to reconnect to ${petName}!`);
+            streamLifecycleMonitor.recordWsEvent('ws_abnormal_close', {
+              sessionId,
+              code: closeInfo.code,
+              reason: typeof event?.reason === 'string' ? event.reason : '',
+              wasConnected
+            });
+          }
           if (!resolved) {
             resolved = true;
             reject(new Error('WebSocket closed before ready'));
@@ -676,6 +699,7 @@ class GeminiLiveService {
   }
 
   disconnect() {
+    this._manualDisconnect = true;
     this.cleanup();
     const petName = store.getActivePet?.()?.name || 'Rex the Dino';
     this.updateStatus('idle', `${petName} is resting. Tap to talk!`);
@@ -689,12 +713,14 @@ class GeminiLiveService {
     this.isConnecting = false;
     this.isListening = false;
     this.isSpeaking = false;
+    this.sessionId = null;
     if (this.ws) {
       try {
         this.ws.close();
       } catch {}
       this.ws = null;
     }
+    this._manualDisconnect = false;
   }
 
   updateStatus(status, message) {

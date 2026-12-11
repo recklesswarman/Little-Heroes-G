@@ -25,6 +25,7 @@ import { mountMealsRoutes } from './server/mealsService.js';
 import { mountPhet } from './server/phetService.js';
 import { createStoryAudioService } from './server/storyAudioService.js';
 import { handleVoiceSttRequest, handleVoiceTtsRequest, handleVoiceStatusRequest, MAX_AUDIO_BYTES } from './server/voiceLabService.js';
+import { streamTelemetryService } from './server/streamTelemetryService.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -66,6 +67,18 @@ app.use(express.json({ limit: '2mb' }));
 app.get('/healthz', (req, res) => {
   res.status(200).send('OK');
 });
+
+// Stream lifecycle telemetry & live health endpoints (server/streamTelemetryService.js)
+const streamTelemetryLimiter = rateLimit({
+  windowMs: 60 * 1000,
+  limit: 30,
+  standardHeaders: true,
+  legacyHeaders: false,
+  keyGenerator: (req) => ipKeyGenerator(getRequestIp(req)),
+  validate: { xForwardedForHeader: false }
+});
+app.post('/api/telemetry/streams', streamTelemetryLimiter, streamTelemetryService.handleIngest);
+app.get('/api/health/streams', streamTelemetryLimiter, streamTelemetryService.handleHealth);
 
 // Gemini API Endpoints
 app.post('/api/gemini/chat', handleChatRequest);

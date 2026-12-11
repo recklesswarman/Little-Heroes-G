@@ -8,6 +8,7 @@ import { walletService } from "./walletService.js";
 import { ledgerClient } from "./ledgerClient.js";
 import { domainSyncService, isSplitHousehold, DOMAIN_STATE_KEY_SET } from "./domainSyncService.js";
 import { stripStoryImages, stripHeroStoryImages } from "../../shared/domainSync.js";
+import { streamLifecycleMonitor } from "./streamLifecycleMonitor.js";
 
 const DEVICE_ID_KEY = 'stitch_device_id';
 const QUOTA_EXHAUSTED_KEY = 'firestore_quota_exhausted_until';
@@ -473,82 +474,91 @@ class FirestoreSyncService {
     let isFirstSnapshot = true;
 
     try {
-      this.unsubscribe = onSnapshot(docRef, (snapshot) => {
-        if (!snapshot.exists()) {
-          console.log(`ℹ️ Household ${code} does not exist yet on cloud. Will push on next save.`);
-          if (isFirstSnapshot) {
-            isFirstSnapshot = false;
-            const cbs = [...this.initialSyncCallbacks];
-            this.initialSyncCallbacks = [];
-            cbs.forEach(cb => { try { cb(snapshot); } catch (e) { console.warn(e); } });
-          }
-          return;
-        }
-
-        const cloudData = snapshot.data();
-        if (!cloudData) return;
-
-        // Keep walletService in sync with server-owned ledgerMode
-        walletService.setLedgerMode(cloudData.ledgerMode || 'legacy');
-
-        // Phase 5: a split household keeps chores, habits, logs and stories in subcollections.
-        // Any copies still in the household doc are stale, so they never reach the store.
-        this._applyDomainSyncMode(code, cloudData);
-        if (this.domainSplit) stripDomainLists(cloudData);
-
-        if (cloudData.devices && typeof cloudData.devices === 'object') {
-          this.lastKnownDevices = { ...cloudData.devices };
-        }
-
-        this.lastCloudTimestamp = cloudData.updatedAt || new Date().toISOString();
-
-        // If the write was pushed from this exact session in this window, avoid redundant re-hydrating
-        if (cloudData.lastWriterSessionId === this.sessionId) {
-          if (cloudData.devices && typeof cloudData.devices === 'object') {
-            const count = Object.keys(cloudData.devices).length;
-            if (store.getState().household.linkedDevices !== count) {
-              store.getState().household.linkedDevices = Math.max(1, count);
-              store.notify();
+      const handle = streamLifecycleMonitor.superviseSnapshot('household', {
+        attach: (onData, onErr) => onSnapshot(docRef, onData, onErr),
+        beforeReconnect: async () => {
+          await this._ensureAuthReady();
+        },
+        onSnapshot: (snapshot) => {
+          if (!snapshot.exists()) {
+            console.log(`ℹ️ Household ${code} does not exist yet on cloud. Will push on next save.`);
+            if (isFirstSnapshot) {
+              isFirstSnapshot = false;
+              const cbs = [...this.initialSyncCallbacks];
+              this.initialSyncCallbacks = [];
+              cbs.forEach(cb => { try { cb(snapshot); } catch (e) { console.warn(e); } });
             }
+            return;
           }
+
+          const cloudData = snapshot.data();
+          if (!cloudData) return;
+
+          // Keep walletService in sync with server-owned ledgerMode
+          walletService.setLedgerMode(cloudData.ledgerMode || 'legacy');
+
+          // Phase 5: a split household keeps chores, habits, logs and stories in subcollections.
+          // Any copies still in the household doc are stale, so they never reach the store.
+          this._applyDomainSyncMode(code, cloudData);
+          if (this.domainSplit) stripDomainLists(cloudData);
+
+          if (cloudData.devices && typeof cloudData.devices === 'object') {
+            this.lastKnownDevices = { ...cloudData.devices };
+          }
+
+          this.lastCloudTimestamp = cloudData.updatedAt || new Date().toISOString();
+
+          // If the write was pushed from this exact session in this window, avoid redundant re-hydrating
+          if (cloudData.lastWriterSessionId === this.sessionId) {
+            if (cloudData.devices && typeof cloudData.devices === 'object') {
+              const count = Object.keys(cloudData.devices).length;
+              if (store.getState().household.linkedDevices !== count) {
+                store.getState().household.linkedDevices = Math.max(1, count);
+                store.notify();
+              }
+            }
+            if (isFirstSnapshot) {
+              isFirstSnapshot = false;
+              const cbs = [...this.initialSyncCallbacks];
+              this.initialSyncCallbacks = [];
+              cbs.forEach(cb => { try { cb(snapshot); } catch (e) { console.warn(e); } });
+            }
+            return;
+          }
+
+          console.log(`⚡ Real-time cloud sync received from session ${cloudData.lastWriterSessionId || cloudData.lastWriterDeviceId || 'remote'} for household: ${code}`);
+          
+          // Hydrate store state immediately with cloud data
+          store.hydrateFromCloud(cloudData);
+
+          // Slide the persistent link window forward (RFC 6749 Section 6)
+          if (!this.isQuotaExhausted()) {
+            persistentLink.slideWindow().catch(() => {});
+          }
+
           if (isFirstSnapshot) {
             isFirstSnapshot = false;
             const cbs = [...this.initialSyncCallbacks];
             this.initialSyncCallbacks = [];
             cbs.forEach(cb => { try { cb(snapshot); } catch (e) { console.warn(e); } });
           }
-          return;
-        }
-
-        console.log(`⚡ Real-time cloud sync received from session ${cloudData.lastWriterSessionId || cloudData.lastWriterDeviceId || 'remote'} for household: ${code}`);
-        
-        // Hydrate store state immediately with cloud data
-        store.hydrateFromCloud(cloudData);
-
-        // Slide the persistent link window forward (RFC 6749 Section 6)
-        if (!this.isQuotaExhausted()) {
-          persistentLink.slideWindow().catch(() => {});
-        }
-
-        if (isFirstSnapshot) {
-          isFirstSnapshot = false;
-          const cbs = [...this.initialSyncCallbacks];
-          this.initialSyncCallbacks = [];
-          cbs.forEach(cb => { try { cb(snapshot); } catch (e) { console.warn(e); } });
-        }
-      }, (error) => {
-        if (isQuotaError(error)) {
-          console.warn("Firestore snapshot listener quota warning (listener remains resilient):", error?.message || error);
-        } else {
-          console.warn("Firestore snapshot listener error:", error?.message || error);
-        }
-        if (isFirstSnapshot) {
-          isFirstSnapshot = false;
-          const cbs = [...this.initialSyncCallbacks];
-          this.initialSyncCallbacks = [];
-          cbs.forEach(cb => { try { cb(null); } catch (e) { console.warn(e); } });
+        },
+        onError: (error) => {
+          if (isQuotaError(error)) {
+            console.warn("Firestore snapshot listener quota warning (listener remains resilient):", error?.message || error);
+          } else {
+            console.warn("Firestore snapshot listener error:", error?.message || error);
+          }
+          if (isFirstSnapshot) {
+            isFirstSnapshot = false;
+            const cbs = [...this.initialSyncCallbacks];
+            this.initialSyncCallbacks = [];
+            cbs.forEach(cb => { try { cb(null); } catch (e) { console.warn(e); } });
+          }
         }
       });
+      this._householdStreamHandle = handle;
+      this.unsubscribe = () => handle.stop();
 
       // Register this device's presence if quota is healthy
       if (!this.isQuotaExhausted()) {
@@ -1313,6 +1323,7 @@ class FirestoreSyncService {
         // Safe unsubscribe
       }
       this.unsubscribe = null;
+      this._householdStreamHandle = null;
       this.currentCode = null;
     }
   }

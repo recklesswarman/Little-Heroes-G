@@ -20,6 +20,7 @@
 
 import * as firestoreMod from 'firebase/firestore';
 import { db, isFirebaseAvailable } from '../config/firebase.js';
+import { streamLifecycleMonitor } from './streamLifecycleMonitor.js';
 import {
   DOMAIN_SYNC_MODE_FIELD,
   DOMAIN_SYNC_MODE_SPLIT,
@@ -44,7 +45,6 @@ let _code = null;
 let _db = null;
 let _unsubs = [];
 let _active = false;
-let _retryTimer = null;
 let _getState = null;
 const _seen = Object.fromEntries(DOMAIN_SUBCOLLECTIONS.map((d) => [d, false]));
 const _synced = Object.fromEntries(DOMAIN_SUBCOLLECTIONS.map((d) => [d, new Map()]));
@@ -65,32 +65,27 @@ export function subscribe(fn) {
 
 function _attach(sub) {
   const ref = firestoreMod.collection(_db, 'households', _code, sub);
-  return firestoreMod.onSnapshot(ref, (snap) => {
-    const remote = [];
-    snap.forEach((docSnap) => remote.push({ ...docSnap.data(), id: docSnap.id }));
-    const stateKey = DOMAIN_STATE_KEYS[sub];
-    const local = _getState ? _getState()?.[stateKey] : [];
-    const merged = mergeRemoteDomain(sub, local, remote, { synced: _synced[sub], firstSnapshot: !_seen[sub] });
-    _synced[sub] = merged.synced;
-    _syncedSort[sub] = merged.syncedSort;
-    _seen[sub] = true;
-    for (const fn of _listeners) {
-      try { fn({ domain: sub, stateKey, items: merged.items }); } catch (err) { console.warn('[domainSync] subscriber error:', err?.message || err); }
-    }
-  }, (err) => {
-    // A device that isn't a member yet is refused; try again shortly instead of going quiet.
-    console.warn(`[domainSync] ${sub} listener error:`, err?.code || err?.message);
-    if (_active && !_retryTimer) {
-      _retryTimer = setTimeout(() => {
-        _retryTimer = null;
-        if (_active && _code) {
-          const code = _code; const dbRef = _db; const getState = _getState;
-          stop();
-          start(code, dbRef, { getState });
-        }
-      }, 30_000);
+  const handle = streamLifecycleMonitor.superviseSnapshot(sub, {
+    attach: (onData, onErr) => firestoreMod.onSnapshot(ref, onData, onErr),
+    onSnapshot: (snap) => {
+      const remote = [];
+      snap.forEach((docSnap) => remote.push({ ...docSnap.data(), id: docSnap.id }));
+      const stateKey = DOMAIN_STATE_KEYS[sub];
+      const local = _getState ? _getState()?.[stateKey] : [];
+      const merged = mergeRemoteDomain(sub, local, remote, { synced: _synced[sub], firstSnapshot: !_seen[sub] });
+      _synced[sub] = merged.synced;
+      _syncedSort[sub] = merged.syncedSort;
+      _seen[sub] = true;
+      for (const fn of _listeners) {
+        try { fn({ domain: sub, stateKey, items: merged.items }); } catch (err) { console.warn('[domainSync] subscriber error:', err?.message || err); }
+      }
+    },
+    onError: (err) => {
+      // A device that isn't a member yet is refused; supervisor handles bounded backoff & circuit breaking.
+      console.warn(`[domainSync] ${sub} listener error:`, err?.code || err?.message);
     }
   });
+  return () => handle.stop();
 }
 
 /**
@@ -117,7 +112,6 @@ export function stop() {
     try { unsub(); } catch { /* ignore */ }
   }
   _unsubs = [];
-  if (_retryTimer) { clearTimeout(_retryTimer); _retryTimer = null; }
   _code = null;
   _db = null;
   _getState = null;
