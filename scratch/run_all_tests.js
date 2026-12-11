@@ -212,7 +212,9 @@ const testFiles = [
   // Dance Party in-place DOM updates (rhythm pads, Color Dash, Disco Challenge, Echo Match):
   'scratch/verify_dance_party_in_place_updates.mjs',
   // chatWithPet authentication, household membership, and hero ownership guards:
-  'scratch/verify_chat_with_pet_auth.mjs'
+  'scratch/verify_chat_with_pet_auth.mjs',
+  // Daytime context pipeline with selectable story chips:
+  'scratch/verify_daytime_story_chips.mjs'
 ];
 
 let allPassed = true;
