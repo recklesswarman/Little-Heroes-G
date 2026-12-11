@@ -160,10 +160,14 @@ await test('tap-a-word card fetches phonics (and shrugs off failures)', async ()
 });
 
 console.log('\n🖼️ Screens and font');
-await test('Letter Sounds screen shows 26 cards and is routed', () => {
+await test('Letter Sounds screen shows 26 cards, Explorer Palette, practiced counter, and is routed', () => {
   const html = renderLetterSoundsView();
   assert.equal((html.match(/data-letter="/g) || []).length, 26);
   assert.ok(html.includes('data-letters-quiz'));
+  assert.ok(html.includes('data-letters-practiced-count') && html.includes('/ 26 practiced'));
+  const letterViewSrc = fs.readFileSync(new URL('../src/views/LetterSoundsView.js', import.meta.url), 'utf8');
+  assert.ok(!/#ff7eb6/i.test(letterViewSrc), 'no forbidden pink #ff7eb6 in LetterSoundsView.js');
+  assert.ok(!/#a78bfa/i.test(letterViewSrc), 'no forbidden purple #a78bfa in LetterSoundsView.js');
   const main = fs.readFileSync(new URL('../src/main.js', import.meta.url), 'utf8');
   assert.ok(main.includes("case 'letters':") && main.includes('renderLetterSoundsView'));
   assert.ok(fs.readFileSync(new URL('../src/views/DashboardView.js', import.meta.url), 'utf8').includes('dashboard-goto-letters-btn'));
