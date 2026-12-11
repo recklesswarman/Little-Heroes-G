@@ -26,8 +26,8 @@ async function checkLocalSims() {
 }
 
 /** Kindergarten sims first for a younger kid, the rest after. */
-function orderedSims(hero) {
-  const young = Number(hero?.age) <= 5 || hero?.difficulty === 'easy';
+export function orderedSims(hero) {
+  const young = hero?.gameDifficulty === 'easy';
   return young ? [...PHET_SIMS].sort((a, b) => Number(b.grade.startsWith('K')) - Number(a.grade.startsWith('K'))) : PHET_SIMS;
 }
 
@@ -88,6 +88,6 @@ export function attachMathLabListeners() {
   }));
   document.getElementById('math-lab-dash-btn')?.addEventListener('click', () => {
     Sound.bloop();
-    store.navigate('world_map');
+    store.navigate('world_map', { gameId: 'rex_number_dash' });
   });
 }
