@@ -266,7 +266,8 @@ export class DailyImageCounter {
 
       return json({ date, count, limit, remaining, pct, warningThreshold, shouldAlert }, 200);
     } catch (err) {
-      return json({ error: String(err && err.message ? err.message : err).slice(0, 200) }, 500);
+      logEvent("warn", "daily_counter_do_failed", { message: String(err && err.message ? err.message : err).slice(0, 200) });
+      return json({ error: "Failed to update daily image counter" }, 500);
     }
   }
 }
@@ -353,7 +354,10 @@ export async function dispatchWorkerQuotaAlert(env, usage, { fetchImpl = globalT
       });
       return Boolean(resp && resp.ok);
     }
-    const ntfyUrl = typeof env.NTFY_URL === "string" ? env.NTFY_URL.trim().replace(/\/+$/, "") : "";
+    let ntfyUrl = typeof env.NTFY_URL === "string" ? env.NTFY_URL.trim() : "";
+    while (ntfyUrl.endsWith("/")) {
+      ntfyUrl = ntfyUrl.slice(0, -1);
+    }
     if (!ntfyUrl || !/^https:\/\//i.test(ntfyUrl)) return false;
     const topic = String(env.NTFY_TOPIC || "little-heroes").replace(/[^A-Za-z0-9_-]/g, "").slice(0, 64) || "little-heroes";
     const headers = {
