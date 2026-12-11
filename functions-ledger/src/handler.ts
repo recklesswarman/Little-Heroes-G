@@ -506,7 +506,13 @@ export async function dispatchLedgerAction(
     }
 
     const walletRef = hRef.collection("wallets").doc(heroId);
-    const lockKey = ids.canonicalTaskId(activityId);
+    // A toothbrush battle is the kid's morning or bedtime brush: it shares that
+    // chore's once-a-day claim and its parent approval, and pays the boss's amounts.
+    const isBrushBattle = activityType === "toothbrush_battle";
+    const brushSlot = isBrushBattle
+      ? (ids.canonicalTaskId(String(args.taskId || "")) === "bedtime_brush" ? "bedtime_brush" : "morning_brush")
+      : null;
+    const lockKey = brushSlot || ids.canonicalTaskId(activityId);
     const lockRef = hRef.collection("activity_locks").doc(ids.activityLockDocId(heroId, lockKey));
 
     // Habits and chores need their own rule; other activities use the item's rule
@@ -543,9 +549,10 @@ export async function dispatchLedgerAction(
       let claimSnap: FirebaseFirestore.DocumentSnapshot | null = null;
       if (repeatSubmission) {
         cycleId = `${day}_${ids.sanitizeIdSegment(clientCycleId, "cycleId").slice(0, 60)}`;
-      } else if (isHabitOrTask) {
+      } else if (isHabitOrTask || isBrushBattle) {
         const redo = (wSnap.data()?.needsRedo || {})[lockKey];
         cycleId = redo?.requestId ? `${day}_redo_${ids.sanitizeIdSegment(String(redo.requestId), "requestId")}` : day;
+        if (brushSlot) cycleId = `${cycleId}_${brushSlot}`;
         claimRef = hRef.collection("daily_claims").doc(ids.activityLockDocId(heroId, `${lockKey}__${day}`));
         claimSnap = await tx.get(claimRef);
       }
@@ -605,6 +612,7 @@ export async function dispatchLedgerAction(
         day,
         title: String(args.title || rawActivityId),
         existingLock: lockSnap.exists ? lockSnap.data() : null,
+        lockTaskId: brushSlot,
         curves,
         txnId,
         now: nowIso,
