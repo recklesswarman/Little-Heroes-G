@@ -9,11 +9,10 @@
  *  - cloudflare-worker/worker.js (403 disallowed-origin blocks and 429 RATE_LIMITER rejections)
  */
 import assert from 'node:assert/strict';
-import { EventEmitter } from 'node:events';
 import { readFileSync } from 'node:fs';
 import { logSecurityEvent, createRateLimitHandler, hashIp, sanitizeDetails } from '../server/securityLogger.js';
 import { createMealsHandlers } from '../server/mealsService.js';
-import { isRateLimited, handleChatRequest, attachGeminiLiveWebSocket } from '../server/geminiService.js';
+import { isRateLimited, handleChatRequest, handleGeminiLiveUpgrade } from '../server/geminiService.js';
 import worker from '../cloudflare-worker/worker.js';
 
 let failed = 0;
@@ -202,13 +201,11 @@ await check('geminiService handleChatRequest logs structured 429 when chat rate 
   assert.equal(parsed.statusCode, 429);
 });
 
-await check('geminiService attachGeminiLiveWebSocket logs structured 429 on rate-limited upgrade', async () => {
+await check('geminiService handleGeminiLiveUpgrade logs structured 429 on rate-limited upgrade', async () => {
   const ip = '198.51.100.202';
   for (let i = 0; i < 10; i++) {
     isRateLimited(`live:${ip}`, 10, 60_000);
   }
-  const fakeServer = new EventEmitter();
-  attachGeminiLiveWebSocket(fakeServer);
 
   let written = '';
   let destroyed = false;
@@ -217,9 +214,8 @@ await check('geminiService attachGeminiLiveWebSocket logs structured 429 on rate
     destroy() { destroyed = true; }
   };
 
-  const logs = await captureConsoleWarn(() => {
-    fakeServer.emit(
-      'upgrade',
+  const logs = await captureConsoleWarn(async () => {
+    await handleGeminiLiveUpgrade(
       { url: '/api/gemini/live?pet=rex', headers: { host: 'localhost:3000', 'x-forwarded-for': ip } },
       fakeSocket,
       Buffer.alloc(0)
@@ -324,7 +320,8 @@ await check('cloudflare-worker/worker.js emits structured JSON via console.warn 
   assert.equal(logs429.length, 1);
   assert.ok(!logs429[0].includes('203.0.113.99'));
   const parsed429 = JSON.parse(logs429[0]);
-  assert.equal(parsed429.event, 'rate_limit_exceeded');
+  assert.equal(parsed429.category, 'security');
+  assert.equal(parsed429.event, 'rate_limited');
   assert.equal(parsed429.statusCode, 429);
   assert.equal(parsed429.reason, 'worker_rate_limit');
   assert.equal(parsed429.callerIpMasked, '203.0.x.x');

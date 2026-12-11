@@ -5,7 +5,7 @@
  * the chapter being read, not from a fixed prompt. Verifies that different
  * stories give different prompts, each carrying its own imagery; that quoted
  * speech, goodnight filler and breathing instructions never reach the image
- * model; that every prompt fits the model's ~77-token window; and that the
+ * model; that every prompt fits FLUX's 2000-character limit; and that the
  * backup route receives the same summary as the direct call.
  */
 import './setup_mock_env.js';
@@ -23,12 +23,6 @@ async function check(desc, fn) {
     console.error(`  ❌ FAIL: ${desc} -> ${err.message}`);
     failed++;
   }
-}
-
-function estimateTokens(text) {
-  const words = (text.match(/[A-Za-z0-9'-]+/g) || []).length;
-  const punctuation = (text.match(/[^\sA-Za-z0-9'-]/g) || []).length;
-  return Math.ceil(words * 1.35 + punctuation);
 }
 
 const hedgehogStory = [
@@ -59,14 +53,14 @@ async function run() {
   const base = { heroName: 'Mia', petName: 'Rex', petArchetype: 'dino', realmName: 'Starlight Woods', chapterNumber: 2 };
 
   await check('different stories produce different prompts for the same chapter number and scene', () => {
-    const a = service.buildPrompt({ ...base, chapterText: hedgehogStory, sceneType: 'scene_a' });
-    const b = service.buildPrompt({ ...base, chapterText: whaleStory, sceneType: 'scene_a' });
+    const a = service.buildDetailedPrompt({ ...base, chapterText: hedgehogStory, sceneType: 'scene_a' });
+    const b = service.buildDetailedPrompt({ ...base, chapterText: whaleStory, sceneType: 'scene_a' });
     assert.notStrictEqual(a, b);
   });
 
   await check('each story prompt carries that story\'s own imagery across its two scenes', () => {
-    const hedgehog = ['scene_a', 'scene_b'].map(sceneType => service.buildPrompt({ ...base, chapterText: hedgehogStory, sceneType }).toLowerCase()).join(' ');
-    const whale = ['scene_a', 'scene_b'].map(sceneType => service.buildPrompt({ ...base, chapterText: whaleStory, sceneType }).toLowerCase()).join(' ');
+    const hedgehog = ['scene_a', 'scene_b'].map(sceneType => service.buildDetailedPrompt({ ...base, chapterText: hedgehogStory, sceneType }).toLowerCase()).join(' ');
+    const whale = ['scene_a', 'scene_b'].map(sceneType => service.buildDetailedPrompt({ ...base, chapterText: whaleStory, sceneType }).toLowerCase()).join(' ');
     assert.ok(/hedgehog|bell|log/.test(hedgehog), 'hedgehog story prompt should mention its imagery');
     assert.ok(/whale|lighthouse|clouds/.test(whale), 'whale story prompt should mention its imagery');
     assert.ok(!/whale/.test(hedgehog) && !/hedgehog/.test(whale), 'prompts must not leak the other story');
@@ -82,7 +76,7 @@ async function run() {
 
   await check('quoted speech and goodnight filler never reach the prompt', () => {
     for (const sceneType of ['scene_a', 'scene_b']) {
-      const prompt = service.buildPrompt({ ...base, chapterText: hedgehogStory, sceneType });
+      const prompt = service.buildDetailedPrompt({ ...base, chapterText: hedgehogStory, sceneType });
       assert.ok(!/looked everywhere|feel so sad/i.test(prompt), 'dialogue leaked');
       assert.ok(!/sleep tight|goodnight/i.test(prompt), 'goodnight filler leaked');
       assert.ok(!/\bwhispered,\s/i.test(prompt), 'leftover words from removed dialogue leaked');
@@ -116,19 +110,19 @@ async function run() {
     }
   });
 
-  await check('every prompt fits the image model\'s 77-token window', () => {
+  await check('every prompt fits FLUX\'s 2000-character limit', () => {
     for (const { text, chapterNumber } of generated) {
       for (const sceneType of ['scene_a', 'scene_b']) {
-        const prompt = service.buildPrompt({ ...base, realmName: 'The Floating Starlight Station', chapterNumber, chapterText: text, sceneType });
-        assert.ok(estimateTokens(prompt) <= 77, `prompt too long (${estimateTokens(prompt)} tokens): ${prompt}`);
+        const prompt = service.buildDetailedPrompt({ ...base, realmName: 'The Floating Starlight Station', chapterNumber, chapterText: text, sceneType });
+        assert.ok(prompt.length > 0 && prompt.length <= 2000, `prompt length out of bounds (${prompt.length} chars): ${prompt}`);
       }
     }
   });
 
-  await check('the story scene comes first in the prompt, before the style text', () => {
-    const prompt = service.buildPrompt({ ...base, chapterText: whaleStory, sceneType: 'scene_a' });
-    const sceneBeforeStyle = prompt.split('Pixar')[0];
-    assert.ok(/whale|lighthouse|clouds|fireflies/i.test(sceneBeforeStyle), `story imagery must precede the style text: ${prompt}`);
+  await check('the story scene imagery appears in the detailed prompt moment', () => {
+    const prompt = service.buildDetailedPrompt({ ...base, chapterText: whaleStory, sceneType: 'scene_a' });
+    const momentMatch = prompt.match(/What is happening: ([^.]+)/i);
+    assert.ok(momentMatch && /whale|lighthouse|clouds|fireflies/i.test(momentMatch[1]), `story imagery must appear in the scene moment: ${prompt}`);
   });
 
   await check('the generic next-chapter prefetch (a fixed prompt with no story text) is gone', () => {
@@ -158,9 +152,7 @@ async function run() {
       assert.ok(res.imageUrl, 'backup route should supply the image');
       const proxy = requests.find(r => r.url.includes('/api/story/illustration'));
       assert.ok(proxy, 'backup route should have been called');
-      // The long prompt (for FLUX) and the compact one (for the SDXL fallbacks) both travel to the backup route.
       assert.ok(proxy.body.prompt && /claymation/.test(proxy.body.prompt) && proxy.body.prompt.split(/\s+/).length >= 110, 'backup route must receive the built, detailed prompt');
-      assert.ok(proxy.body.shortPrompt && /Pixar/.test(proxy.body.shortPrompt), 'backup route must receive the compact prompt too');
       assert.ok(!proxy.body.prompt.includes(whaleStory), 'backup route must not receive the full chapter text');
     } finally {
       globalThis.fetch = realFetch;

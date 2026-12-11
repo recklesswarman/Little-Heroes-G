@@ -802,11 +802,16 @@ class GeminiLiveService {
         const { cloudFunctions, cloudFunctionsService } = await import('./cloudFunctionsService.js');
         const cf = cloudFunctions || cloudFunctionsService;
         if (cf) {
+          const activeHero = store.getSelectedHero?.() || store.getState().selectedHero || {};
+          const heroRules = store.getCompanionRules?.(activeHero.id) || {};
           const cfRes = await cf.chatWithPet({
             petId,
             petName,
             message: promptText,
-            heroId: store.getSelectedHero?.()?.id || store.getState().selectedHero?.id
+            heroId: activeHero.id,
+            focusHabits: heroRules.focusAreas,
+            interests: Array.isArray(activeHero.interests) ? activeHero.interests : [],
+            readingLevel: activeHero.readingLevel || 'early'
           });
           if (cfRes && cfRes.reply && !cfRes.reply.includes('Offline mode')) {
             store.setLiveRexState({ lastRexTranscript: cfRes.reply }, true);
