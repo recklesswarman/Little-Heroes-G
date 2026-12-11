@@ -216,7 +216,9 @@ const testFiles = [
   // Daytime context pipeline with selectable story chips:
   'scratch/verify_daytime_story_chips.mjs',
   // Scoped householdReader reads, time-bounded task_logs queries, parity & benchmarks:
-  'scratch/verify_household_scoped_reads.mjs'
+  'scratch/verify_household_scoped_reads.mjs',
+  // Composable canvas lifecycle & rendering helpers (WebGL detection, RAF loop, sprite cache, cartoon eyes):
+  'scratch/verify_canvas_helpers.mjs'
 ];
 
 let allPassed = true;
