@@ -131,7 +131,11 @@ export function createMealsHandlers({ env = process.env, fetchHouseholdImpl = fe
   }
 
   async function readPlanState() {
-    return fetchHouseholdImpl(household());
+    return fetchHouseholdImpl(household(), {
+      env,
+      includeWalletSummary: false,
+      subcollections: []
+    });
   }
 
   /** Apply fn(plan) -> { plan, ...result } to the stored plan and return the result. */
