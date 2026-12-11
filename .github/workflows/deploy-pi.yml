@@ -47,7 +47,7 @@ jobs:
         id: pictures
       - name: Upload before/after pictures
         if: always() && steps.pictures.outputs.count != '0'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: screen-checks
           path: screen-checks
@@ -59,7 +59,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - name: Notify Pi deploy failure via ntfy
         uses: ./.github/actions/notify-ntfy
         with:
@@ -74,7 +74,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - name: Notify Pi screen check failure via ntfy
         uses: ./.github/actions/notify-ntfy
         with:
