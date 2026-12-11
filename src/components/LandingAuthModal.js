@@ -12,7 +12,7 @@ export function renderLandingAuthModal() {
   const step = (!state.isAuthenticated || !state.isHouseholdConfigured) && state.householdSetupStep === 'ready'
     ? 'auth'
     : (state.householdSetupStep || 'auth');
-  const parentUser = state.household?.parentUser;
+  const parentUser = state.household?.parentUser && !state.household.parentUser.isAnonymous ? state.household.parentUser : null;
   const parentDisplayName = parentUser?.displayName || 'Parent';
 
   return `
@@ -43,8 +43,9 @@ function renderWelcomeAuthScreen() {
   const existingCode = (state.household?.syncCode || '').trim().toUpperCase();
   const existingName = state.household?.name || 'My Family';
   const hasParent = Boolean(
-    state.household?.parentUser?.uid ||
-    state.household?.parentUser?.email ||
+    (state.household?.parentUser &&
+      !state.household.parentUser.isAnonymous &&
+      (state.household.parentUser.uid || state.household.parentUser.email)) ||
     (state.household?.parents && state.household.parents.length > 0) ||
     (state.household?.parentEmails && state.household.parentEmails.length > 0)
   );
@@ -512,7 +513,7 @@ export function attachLandingAuthModalListeners() {
     backBtn.addEventListener('click', () => {
       Sound.click();
       const parentUser = store.getState().household?.parentUser;
-      if (parentUser && parentUser.uid) {
+      if (parentUser && !parentUser.isAnonymous && parentUser.uid) {
         store.setHouseholdSetupStep('choice');
       } else {
         store.setHouseholdSetupStep('auth');
