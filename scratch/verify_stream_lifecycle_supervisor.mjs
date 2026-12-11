@@ -256,13 +256,23 @@ await test('geminiLiveService classifies 1006/1011 as abnormal reconnectable err
   }
   FakeBrowserWs.OPEN = 1;
   globalThis.WebSocket = FakeBrowserWs;
+  // connect() checks the parent's Rex rules first, and Rex sleeps from the bedtime hour (20:00 by default) until 06:00.
+  // CI runs on UTC, so pin new Date() to midday: this test must not depend on when the suite runs.
+  const RealDate = globalThis.Date;
+  const noon = new RealDate();
+  noon.setHours(12, 0, 0, 0);
+  const noonMs = noon.getTime();
+  globalThis.Date = class extends RealDate {
+    constructor(...args) { super(...(args.length ? args : [noonMs])); }
+  };
 
   const statuses = [];
   const prevCb = geminiLiveService.onStatusCallback;
   const prevGetHours = Date.prototype.getHours;
-  // Pin local hour to midday so companionSafety bedtime gating (20:00-05:59) does not block connect() in UTC CI runs.
-  Date.prototype.getHours = () => 12;
   geminiLiveService.onStatusCallback = (status, msg) => statuses.push({ status, msg });
+  // Pin local clock hour to daytime (noon) so companion bedtime rules (20:00–05:59)
+  // do not block geminiLiveService.connect() when CI runs during evening/night UTC.
+  Date.prototype.getHours = () => 12;
 
   try {
     // Abnormal close (1006)
@@ -314,6 +324,7 @@ await test('geminiLiveService classifies 1006/1011 as abnormal reconnectable err
     geminiLiveService.onStatusCallback = prevCb;
     geminiLiveService.cleanup();
     globalThis.WebSocket = prevWs;
+    globalThis.Date = RealDate;
     streamLifecycleMonitor.reset();
   }
 });

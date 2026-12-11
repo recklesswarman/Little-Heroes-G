@@ -6,7 +6,7 @@
 
 import crypto from 'node:crypto';
 import { computeMd5 } from '../src/utils/md5.js';
-import { extractSceneMoment, buildDetailedPrompt, estimatePromptTokens } from '../shared/storyEngine/scenes.js';
+import { extractSceneMoment, buildDetailedPrompt } from '../shared/storyEngine/scenes.js';
 import { DEFAULT_HERO_LOOK_DETAILED } from '../shared/storyEngine/avatarLook.js';
 import { isRateLimited, getRequestIp } from './geminiService.js';
 import { tracedFetch } from './tracedFetch.js';
@@ -15,8 +15,7 @@ import { tracedFetch } from './tracedFetch.js';
 // (a story night is ~2 pictures per chapter plus a character sheet).
 const ILLUSTRATION_LIMIT_PER_MIN = 30;
 
-// FLUX.1 schnell reads long prompts. Cloudflare retired the SDXL models on 2026-11-20; the Worker keeps its own
-// fallback chain, so this is just the model asked for first.
+// FLUX.1 schnell reads long prompts; the Worker keeps its own fallback chain, so this is the model asked for first.
 const DEFAULT_IMAGE_MODEL = '@cf/black-forest-labs/flux-1-schnell';
 
 const imageCache = new Map();
@@ -51,13 +50,6 @@ export function buildBedtimeIllustrationPrompt(params = {}) {
   });
 }
 
-/** The compact prompt for models that only read the first ~77 tokens. */
-export function buildCompactIllustrationPrompt(params = {}) {
-  const { heroName = 'Little Hero', petName = 'Rex', petArchetype = 'dino', realmName = 'Starlight Woods' } = params;
-  const text = `cute 3D toddler ${heroName} and baby ${petArchetype} ${petName}, cozy night in ${realmName}, soft 3D clay claymation storybook render, amber and cyan glow`;
-  return estimatePromptTokens(text) > 70 ? text.split(' ').slice(0, 40).join(' ') : text;
-}
-
 /**
  * Factory for POST /api/story/illustration (supports fetchImpl/env/logger injection in tests).
  */
@@ -83,7 +75,6 @@ export function createStoryIllustrationHandler({ fetchImpl = null, env = process
         seed: reqSeed,
         negative_prompt: reqNegPrompt,
         prompt: customPrompt,
-        shortPrompt: customShortPrompt,
         sceneType: reqSceneType,
         referenceImages: reqReferences
       } = req.body || {};
@@ -97,14 +88,12 @@ export function createStoryIllustrationHandler({ fetchImpl = null, env = process
       const safeChapterText = typeof chapterText === 'string' ? chapterText.slice(0, 20000) : '';
       const sceneType = reqSceneType === 'scene_b' ? 'scene_b' : 'scene_a';
       const safePrompt = typeof customPrompt === 'string' ? customPrompt.slice(0, 4000) : '';
-      const safeShort = typeof customShortPrompt === 'string' ? customShortPrompt.slice(0, 1000) : '';
       // The two pictures of a chapter share a session and chapter text: the key must tell them apart (and follow the
       // prompt), or the second picture would come back as the first one's cached image.
       const cacheKey = `${safeSessionId}_ch${chIdx}_${sceneType}_${computeMd5(safeChapterText)}_${computeMd5(safePrompt)}`;
 
       const promptParams = { chapterTitle, chapterText: safeChapterText, chapterNumber, realmName, realmId, heroName, petName, petArchetype, magicItem, sceneType };
       const prompt = safePrompt || buildBedtimeIllustrationPrompt(promptParams);
-      const shortPrompt = safeShort || buildCompactIllustrationPrompt(promptParams);
 
       const seed = reqSeed !== undefined && reqSeed !== null
         ? Number(reqSeed)
@@ -143,7 +132,6 @@ export function createStoryIllustrationHandler({ fetchImpl = null, env = process
               },
               body: JSON.stringify({
                 prompt,
-                shortPrompt,
                 model: env.CLOUDFLARE_AI_MODEL || DEFAULT_IMAGE_MODEL,
                 seed,
                 negative_prompt,
