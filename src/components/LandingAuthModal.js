@@ -175,6 +175,7 @@ function renderWelcomeAuthScreen() {
 
         <!-- Inline Email-Link Fallback (no browser prompt) -->
         <form id="auth-email-fallback-form" class="flex flex-col sm:flex-row gap-2 pt-2.5 border-t border-secondary/20">
+          <label for="input-auth-fallback-email" class="sr-only">Parent email address</label>
           <input
             id="input-auth-fallback-email"
             type="email"

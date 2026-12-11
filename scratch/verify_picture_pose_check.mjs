@@ -142,7 +142,7 @@ function workerStub(sent, { failSecond = false } = {}) {
     return { ok: true, headers: { get: () => 'application/json' }, json: async () => ({ dataUri: img(`pic${sent.length}`) }) };
   };
 }
-const params = (n) => ({ sessionId: `s_pose_${n}`, chapterIndex: 0, chapterNumber: 1, chapterText: 'x', prompt: 'LONG PROMPT', shortPrompt: 'short', seed: 1000, sceneType: 'scene_a' });
+const params = (n) => ({ sessionId: `s_pose_${n}`, chapterIndex: 0, chapterNumber: 1, chapterText: 'x', prompt: 'LONG PROMPT', seed: 1000, sceneType: 'scene_a' });
 
 await test('a lineup is drawn once more with the pose line and another seed, and the new picture is used', async () => {
   const sent = [];
@@ -157,7 +157,7 @@ await test('a lineup is drawn once more with the pose line and another seed, and
     assert.equal(sent[0].prompt, 'LONG PROMPT');
     assert.ok(sent[1].prompt.startsWith(POSE_RETRY_LINE) && sent[1].prompt.endsWith('LONG PROMPT'));
     assert.notEqual(sent[1].seed, sent[0].seed);
-    assert.equal(sent[1].shortPrompt, 'short');
+    assert.deepEqual(Object.keys(sent[1]).sort(), ['format', 'model', 'negative_prompt', 'prompt', 'seed']);
     assert.equal(r.imageUrl, img('pic2'));
     assert.deepEqual(svc.poseStats, { checked: 1, skipped: 0, redrawn: 1, redrawFailed: 0, colourRedrawn: 0 });
     // cached: no more calls
