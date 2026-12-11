@@ -87,6 +87,45 @@ export async function readJsonBody(request, maxBytes = MAX_BODY_BYTES) {
   }
 }
 
+const W3C_TRACEPARENT_RE = /^00-([0-9a-f]{32})-([0-9a-f]{16})-([0-9a-f]{2})$/;
+const REQUEST_ID_RE = /^[A-Za-z0-9._-]{1,128}$/;
+const ZERO_TRACE_ID = "0".repeat(32);
+const ZERO_SPAN_ID = "0".repeat(16);
+
+function randomHex(byteCount) {
+  const buf = new Uint8Array(byteCount);
+  globalThis.crypto.getRandomValues(buf);
+  let out = "";
+  for (let i = 0; i < buf.length; i++) out += buf[i].toString(16).padStart(2, "0");
+  return out;
+}
+
+/** Validates incoming W3C traceparent and X-Request-Id, generating fresh valid IDs when absent or invalid. */
+export function parseWorkerTraceContext(request) {
+  const rawTp = (request.headers.get("traceparent") || "").trim();
+  const rawReqId = (request.headers.get("X-Request-Id") || "").trim();
+
+  let traceId = "";
+  let spanId = "";
+  let traceparent = "";
+  const m = W3C_TRACEPARENT_RE.exec(rawTp);
+  if (m && m[1] !== ZERO_TRACE_ID && m[2] !== ZERO_SPAN_ID) {
+    traceId = m[1];
+    spanId = m[2];
+    traceparent = rawTp;
+  } else {
+    traceId = randomHex(16);
+    spanId = randomHex(8);
+    traceparent = `00-${traceId}-${spanId}-01`;
+  }
+
+  const requestId = REQUEST_ID_RE.test(rawReqId)
+    ? rawReqId
+    : (typeof globalThis.crypto.randomUUID === "function" ? globalThis.crypto.randomUUID() : randomHex(16));
+
+  return { traceId, spanId, traceparent, requestId };
+}
+
 /** One structured log line (Workers Logs indexes the JSON fields): logEvent("warn", "model_failed", { model, message }). */
 export function logEvent(level, event, fields = {}) {
   const line = JSON.stringify({ event, ...fields });
@@ -130,7 +169,7 @@ export function buildPhoenixInput({ prompt, seed, negative_prompt }) {
  * Cut the subject out of its background (transparent WebP) with the Images binding.
  * Never throws: on any problem the original picture comes back with cutout:false.
  */
-export async function cutoutBytes(env, bytes) {
+export async function cutoutBytes(env, bytes, traceFields = {}) {
   try {
     if (!env || !env.IMAGES || typeof env.IMAGES.input !== "function") return { bytes, cutout: false };
     const stream = new Response(bytes).body;
@@ -142,7 +181,7 @@ export async function cutoutBytes(env, bytes) {
     if (result.byteLength < 200) return { bytes, cutout: false };
     return { bytes: result, cutout: true };
   } catch (err) {
-    logEvent("warn", "cutout_failed", { message: String(err && err.message ? err.message : err).slice(0, 200) });
+    logEvent("warn", "cutout_failed", { ...traceFields, message: String(err && err.message ? err.message : err).slice(0, 200) });
     return { bytes, cutout: false };
   }
 }
@@ -231,17 +270,21 @@ function sniffMime(bytes) {
 
 export default {
   async fetch(request, env) {
+    const trace = parseWorkerTraceContext(request);
+    const traceFields = { traceId: trace.traceId, requestId: trace.requestId };
     const origin = request.headers.get("Origin");
     const originAllowed = !!origin && getAllowedOrigins(env).includes(origin);
 
     // CORS headers are only ever granted to an allowed origin (never "*").
     const corsHeaders = {
       "Vary": "Origin",
+      "X-Request-Id": trace.requestId,
+      "traceparent": trace.traceparent,
       ...(originAllowed ? {
         "Access-Control-Allow-Origin": origin,
         "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
-        "Access-Control-Allow-Headers": "Content-Type, X-Requested-With",
-        "Access-Control-Expose-Headers": "X-Image-Model",
+        "Access-Control-Allow-Headers": "Content-Type, X-Requested-With, traceparent, tracestate, X-Request-Id",
+        "Access-Control-Expose-Headers": "X-Image-Model, X-Request-Id, traceparent",
         "Access-Control-Max-Age": "86400"
       } : {})
     };
@@ -293,7 +336,7 @@ export default {
       const cutBody = cutRead.body;
       const img = parseEditImage(cutBody.image);
       if (!img) return json({ error: "image must be a PNG/JPEG/WebP data URI of at most 2 MB" }, 400, corsHeaders);
-      const cut = await cutoutBytes(env, img.bytes);
+      const cut = await cutoutBytes(env, img.bytes, traceFields);
       const cutMime = cut.cutout ? "image/webp" : img.type;
       return json({
         success: true,
@@ -343,7 +386,7 @@ export default {
       const finish = async (outBytes, model, extra = {}) => {
         let finalBytes = outBytes;
         let cutDone = false;
-        if (wantCutout) ({ bytes: finalBytes, cutout: cutDone } = await cutoutBytes(env, outBytes));
+        if (wantCutout) ({ bytes: finalBytes, cutout: cutDone } = await cutoutBytes(env, outBytes, traceFields));
         return { finalBytes, cutDone, model, extra };
       };
 
@@ -365,7 +408,7 @@ export default {
             break;
           } catch (editErr) {
             const message = String(editErr && editErr.message ? editErr.message : editErr).slice(0, 300);
-            logEvent("warn", "edit_failed", { model, message });
+            logEvent("warn", "edit_failed", { ...traceFields, model, message });
             attempts.push({ model, error: message });
           }
         }
@@ -393,7 +436,7 @@ export default {
           usedModel = FLUX2_KLEIN;
         } catch (kleinErr) {
           const message = String(kleinErr && kleinErr.message ? kleinErr.message : kleinErr).slice(0, 300);
-          logEvent("warn", "model_failed", { model: FLUX2_KLEIN, withReferences: true, message });
+          logEvent("warn", "model_failed", { ...traceFields, model: FLUX2_KLEIN, withReferences: true, message });
           attempts.push({ model: FLUX2_KLEIN, error: message });
         }
       }
@@ -408,7 +451,7 @@ export default {
           break;
         } catch (aiErr) {
           const message = String(aiErr && aiErr.message ? aiErr.message : aiErr).slice(0, 300);
-          logEvent("warn", "model_failed", { model, message });
+          logEvent("warn", "model_failed", { ...traceFields, model, message });
           attempts.push({ model, error: message });
         }
       }
@@ -422,7 +465,7 @@ export default {
       }
 
       const done = await finish(bytes, usedModel);
-      logEvent("log", "image_generated", { model: usedModel, references: usedModel === FLUX2_KLEIN ? references.length : 0, failedModels: attempts.length, bytes: done.finalBytes.byteLength });
+      logEvent("log", "image_generated", { ...traceFields, model: usedModel, references: usedModel === FLUX2_KLEIN ? references.length : 0, failedModels: attempts.length, bytes: done.finalBytes.byteLength });
       return imageResponse(done.finalBytes, done.cutDone ? "image/webp" : sniffMime(done.finalBytes), format, {
         model: usedModel,
         cutout: wantCutout ? done.cutDone : undefined,
@@ -434,7 +477,7 @@ export default {
 
     } catch (err) {
       // The details go to the logs, not to the caller.
-      logEvent("error", "request_failed", { message: String(err && err.message ? err.message : err).slice(0, 300) });
+      logEvent("error", "request_failed", { ...traceFields, message: String(err && err.message ? err.message : err).slice(0, 300) });
       return json({ error: "Failed to generate image" }, 500, corsHeaders);
     }
   }
