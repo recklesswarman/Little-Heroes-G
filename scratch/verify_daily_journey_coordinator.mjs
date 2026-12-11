@@ -8,7 +8,6 @@ import {
   buildAiMicroQuestPayload,
   generateOfflineMicroQuests
 } from '../src/services/journeyCoordinator.js';
-import { requestAutonomousMicroQuests } from '../src/services/questService.js';
 import { cloudFunctionsService } from '../src/services/cloudFunctionsService.js';
 import { buildChildStoryContext } from '../src/services/bedtimeStoryService.js';
 import { renderDashboardView } from '../src/views/DashboardView.js';
@@ -148,8 +147,8 @@ await test('4. Offline fallback returns 3 age-appropriate quests excluding compl
     assert.ok(!combined.includes('toy') && !combined.includes('tidy'), `Completed habit clean_toys must be excluded (got ${q.title})`);
   }
 
-  // Simulate cloud failure via requestAutonomousMicroQuests
-  const cloudFailRes = await requestAutonomousMicroQuests(
+  // Simulate cloud failure via cloudFunctionsService.generateDailyMicroQuests
+  const cloudFailRes = await cloudFunctionsService.generateDailyMicroQuests(
     {
       heroName: 'Maya',
       childAge: 7,
@@ -230,9 +229,9 @@ await test('5. Completing an AI Spark Quest updates Adventure Arc, advances link
   );
 });
 
-await test('6. Orphaned QuestMapView.js and duplicate cloudFunctionsService.generateDailyMicroQuests are removed; subagents.ts uses gemini-3.7-flash', () => {
+await test('6. Orphaned QuestMapView.js is removed, Cloud Functions client is consolidated, and subagents.ts uses gemini-3.7-flash', () => {
   assert.equal(fs.existsSync('src/views/QuestMapView.js'), false, 'src/views/QuestMapView.js must be deleted');
-  assert.equal(typeof cloudFunctionsService.generateDailyMicroQuests, 'undefined', 'Duplicate generateDailyMicroQuests wrapper removed');
+  assert.equal(typeof cloudFunctionsService.generateDailyMicroQuests, 'function', 'Consolidated generateDailyMicroQuests exists on cloudFunctionsService');
   const subagentsSrc = fs.readFileSync('functions/src/subagents.ts', 'utf8');
   const microQuestFnIdx = subagentsSrc.indexOf('export const generateDailyMicroQuests');
   const microQuestSection = subagentsSrc.slice(microQuestFnIdx);

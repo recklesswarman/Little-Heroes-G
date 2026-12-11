@@ -1,6 +1,9 @@
 import { httpsCallable } from "firebase/functions";
 import { guardReplyText, householdAvoidTopics, logServerSafetyEvents } from './companionSafety.js';
-import { functions } from "../config/firebase.js";
+import { auth, ensureAuthReady, functions } from "../config/firebase.js";
+import { store } from "../state/store.js";
+import { buildFallbackMicroQuests } from "../../shared/fallbackMicroQuests.js";
+import { generateOfflineMicroQuests } from "./journeyCoordinator.js";
 
 /**
  * Service to call server-side Firebase Cloud Functions powered by Gemini 3.7 Flash (@google/genai).
@@ -20,8 +23,9 @@ class CloudFunctionsService {
    * @param {number} [params.childAge]
    * @returns {Promise<{reply: string, petName: string, timestamp: string}>}
    */
-  async chatWithPet({ petId, petName, message, petStats, childAge, heroId }) {
-    if (!this.functionsInstance) {
+  async chatWithPet({ petId, petName, message, petStats, childAge, heroId, householdCode }) {
+    const resolvedHouseholdCode = String(householdCode || store.getState?.()?.household?.syncCode || "").trim().toUpperCase();
+    if (!this.functionsInstance || !resolvedHouseholdCode) {
       return {
         reply: `*${petName || "Your pet"} gives a warm happy purr!* (Offline mode)`,
         petName: petName || "Hero Pet",
@@ -30,8 +34,21 @@ class CloudFunctionsService {
     }
 
     try {
+      const user = (await ensureAuthReady?.()) || auth?.currentUser || null;
+      if (auth && !user && !auth.currentUser) {
+        throw new Error("Firebase auth required for chatWithPet");
+      }
       const callable = httpsCallable(this.functionsInstance, "chatWithPet");
-      const result = await callable({ petId, petName, message, petStats, childAge, heroId, avoidTopics: householdAvoidTopics() });
+      const result = await callable({
+        householdCode: resolvedHouseholdCode,
+        petId,
+        petName,
+        message,
+        petStats,
+        childAge,
+        heroId,
+        avoidTopics: householdAvoidTopics()
+      });
       logServerSafetyEvents(result.data?.safetyEvents);
       // Checked again here so a reply from any version of the function is safe to show and speak.
       return { ...result.data, reply: guardReplyText(result.data?.reply, { petName }).text };
@@ -47,24 +64,22 @@ class CloudFunctionsService {
 
   /**
    * Verify chore completion using the AI Chore Supervisor subagent.
+   * Throws on unavailable Functions or backend errors so callers can apply their
+   * own fallback policy (e.g. quest reward fallback in DashboardView or unverified
+   * manual-review payload in aiVisionChoreService).
    * @param {Object} params
-   * @param {string} params.taskId
-   * @param {string} params.taskTitle
-   * @param {string} [params.heroName]
+   * @param {string} [params.heroId]
+   * @param {string} [params.taskId]
+   * @param {string} [params.taskTitle]
    * @param {number} [params.childAge]
+   * @param {string} [params.petId]
    * @param {string} [params.evidenceText]
    * @param {string} [params.evidenceImageBase64]
-   * @returns {Promise<{verified: boolean, confidenceScore: number, feedbackForKid: string, parentRecommendation: string, badgeEarned?: string}>}
+   * @returns {Promise<{verified: boolean, confidenceScore: number, feedbackForKid: string, parentRecommendation: string, xpEarned: number, coinsEarned: number, badgeEarned?: string}>}
    */
   async verifyChoreSubmission(params) {
     if (!this.functionsInstance) {
-      return {
-        verified: false,
-        confidenceScore: 0,
-        feedbackForKid: `Nice work on "${params.taskTitle}", ${params.heroName || "Little Hero"}! Rex will check with a grown-up!`,
-        parentRecommendation: "AI verification unavailable (offline mode) -- please review manually.",
-        badgeEarned: undefined
-      };
+      throw new Error("Cloud function verifyChoreSubmission unavailable (offline mode)");
     }
 
     try {
@@ -72,14 +87,12 @@ class CloudFunctionsService {
       const result = await callable(params);
       return result.data;
     } catch (err) {
-      console.warn("Cloud function verifyChoreSubmission error, falling back:", err);
-      return {
-        verified: false,
-        confidenceScore: 0,
-        feedbackForKid: `Great work on "${params.taskTitle}"! Rex will check with a grown-up!`,
-        parentRecommendation: "AI verification unavailable (connection error) -- please review manually.",
-        badgeEarned: undefined
-      };
+      console.error("Cloud function verifyChoreSubmission error:", {
+        code: err?.code,
+        message: err?.message,
+        details: err?.details
+      });
+      throw err;
     }
   }
 
@@ -128,21 +141,86 @@ class CloudFunctionsService {
   /**
    * Update parental settings and restrictions for the child's companion.
    * @param {Object} params
+   * @param {string} params.householdCode
    * @param {string} params.heroId
    * @param {Object} params.settings
    * @returns {Promise<{status: string, updated: Object}>}
    */
-  async updateCompanionSettings({ heroId, settings }) {
+  async updateCompanionSettings({ householdCode, heroId, settings }) {
     if (!this.functionsInstance) {
       return { status: "offline", updated: settings };
     }
     try {
       const callable = httpsCallable(this.functionsInstance, "updateCompanionSettings");
-      const result = await callable({ heroId, settings });
+      const result = await callable({ householdCode, heroId, settings });
       return result.data;
     } catch (err) {
       console.warn("Cloud function updateCompanionSettings notice, falling back:", err);
       return { status: "local", updated: settings };
+    }
+  }
+  /**
+   * Autonomous Quest Generation via Gemini 3.7 Flash SDK subagent.
+   * Dynamically generates personalized micro-quests based on child age tier, pet archetype,
+   * time phase, focus areas, learning gaps, and hero-filtered habit history.
+   * @param {Object} params
+   * @param {string} [params.heroId]
+   * @param {string} [params.heroName]
+   * @param {string} [params.childName]
+   * @param {number} [params.childAge]
+   * @param {string} [params.ageTier]
+   * @param {string} [params.petId]
+   * @param {string} [params.petName]
+   * @param {string} [params.petArchetype]
+   * @param {Array<string>} [params.completedHabits]
+   * @param {Array<string>} [params.completedTaskIds]
+   * @param {Array<string>} [params.focusAreas]
+   * @param {Array<string>} [params.learningGaps]
+   * @param {string} [params.timePhase]
+   * @param {Object} [options]
+   * @param {Function} [options.callableFn]
+   * @returns {Promise<{success: boolean, source: string, quests: Array<Object>, generatedAt: string}>}
+   */
+  async generateDailyMicroQuests(params = {}, options = {}) {
+    const buildOfflineResult = () => {
+      const hasJourneyContext =
+        (Array.isArray(params?.completedHabits) && params.completedHabits.length > 0) ||
+        (Array.isArray(params?.completedTaskIds) && params.completedTaskIds.length > 0) ||
+        Boolean(params?.petArchetype) ||
+        Boolean(params?.timePhase);
+      if (hasJourneyContext) {
+        return generateOfflineMicroQuests(params);
+      }
+      const canonical = buildFallbackMicroQuests(params);
+      return {
+        ...canonical,
+        source: "offline",
+        quests: (canonical.quests || []).map((q) => ({ ...q, source: "offline" }))
+      };
+    };
+
+    const callable = options?.callableFn || (this.functionsInstance ? httpsCallable(this.functionsInstance, "generateDailyMicroQuests") : null);
+    if (!callable) {
+      return buildOfflineResult();
+    }
+
+    try {
+      const result = await callable(params);
+      const data = result?.data || result || {};
+      if (Array.isArray(data.quests) && data.quests.length > 0) {
+        const source = data.source || "cloud";
+        return {
+          ...data,
+          success: data.success !== false,
+          source,
+          quests: data.quests.map((q) => ({ ...q, source: q.source || source })),
+          generatedAt: data.generatedAt || new Date().toISOString()
+        };
+      }
+      return buildOfflineResult();
+    } catch (err) {
+      console.warn("Cloud function generateDailyMicroQuests error, falling back:", err);
+      return buildOfflineResult();
     }
   }
 }

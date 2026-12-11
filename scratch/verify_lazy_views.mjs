@@ -72,9 +72,12 @@ await test('the fridge route names live outside the fridge screen (still re-expo
 });
 
 await test('Rex is fetched from one address: the face and body canvases match the rest of the app', () => {
+  const helperSrc = readFileSync('src/utils/petCanvasRendering.js', 'utf8');
+  assert.ok(helperSrc.includes('const petImgSrc = `assets/pets/${safePetKey}.webp`;'), 'src/utils/petCanvasRendering.js');
+  assert.ok(!helperSrc.includes('resolvePublicAssetUrl('), 'src/utils/petCanvasRendering.js adds no ?v= version tag');
   for (const file of ['src/services/petSkeletalFaceService.js', 'src/services/petSkeletalBodyService.js']) {
     const src = readFileSync(file, 'utf8');
-    assert.ok(src.includes('const petImgSrc = `assets/pets/${safePetKey}.webp`;'), file);
+    assert.ok(src.includes('createPetSpriteCache('), `${file} uses shared pet sprite cache`);
     assert.ok(!src.includes('resolvePublicAssetUrl('), `${file} adds no ?v= version tag`);
   }
 });

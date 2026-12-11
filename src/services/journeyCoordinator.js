@@ -403,6 +403,7 @@ export function getDailyStoryHighlights(storeOrState, heroId = null, dayKeyStr =
 
   const logsToday = (state.taskCompletionLogs || []).filter((log) => {
     if (!log || log.status === 'rejected') return false;
+    if (log.category === 'companion_exploration' || String(log.taskId || '').startsWith('expedition_')) return false;
     if (effectiveHeroId && log.heroId !== effectiveHeroId) return false;
     return getLocalDayKey(log.completedAt || log.timestamp, storeOrState) === todayStr;
   });
@@ -452,7 +453,7 @@ export function getDailyStoryHighlights(storeOrState, heroId = null, dayKeyStr =
 }
 
 /**
- * Builds the repaired payload for requestAutonomousMicroQuests:
+ * Builds the repaired payload for cloudFunctionsService.generateDailyMicroQuests:
  * - Filters taskCompletionLogs strictly by active hero.id
  * - Sends heroName + childName (never raw heroId)
  * - Sends real hero.age, petArchetype, focusAreas, learningGaps, and timePhase

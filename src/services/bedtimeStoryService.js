@@ -51,10 +51,30 @@ export function resolveBedtimeNarratorPetId(fallbackPetId) {
   return 'luna';
 }
 
+function localDayKey(when = Date.now()) {
+  if (typeof store.householdDayKey === 'function') {
+    return store.householdDayKey(when);
+  }
+  if (when === undefined || when === null || when === '') return '';
+  const d = when instanceof Date ? when : new Date(when);
+  if (Number.isNaN(d.getTime())) return '';
+  return new Intl.DateTimeFormat('en-CA').format(d);
+}
+
+function formatExpeditionChipLabel(entry) {
+  if (!entry || typeof entry !== 'object') return '';
+  const rawPet = String(entry.petName || '').trim();
+  const shortPet = rawPet ? rawPet.split(/\s+the\s+/i)[0].trim() : '';
+  const biome = String(entry.biomeName || entry.postcard?.title || '').trim();
+  if (!biome) return '';
+  const suffix = /expedition$/i.test(biome) ? '' : ' Expedition';
+  return shortPet ? `${shortPet}'s ${biome}${suffix}` : `${biome}${suffix}`;
+}
+
 /**
  * Builds a comprehensive real-time child story context snapshot.
- * Integrates child profile, daytime habits/tasks completed today, active pet companion
- * from PETS_DATABASE, equipped hero gear, and anti-repetition negative constraints.
+ * Integrates child profile, local-day habits/tasks and pet expeditions completed today,
+ * active pet companion from PETS_DATABASE, equipped hero gear, and anti-repetition constraints.
  */
 export function buildChildStoryContext(heroId = null, options = {}) {
   const state = store.getState ? store.getState() : (store.state || {});
@@ -69,38 +89,60 @@ export function buildChildStoryContext(heroId = null, options = {}) {
   const title = hero.title || (level >= 10 ? 'Grand Master Hero' : level >= 5 ? 'Brave Starlight Guardian' : 'Little Explorer');
   const streak = Number(hero.streak) || 1;
 
-  // 2. Daytime Accomplishments (Today's completed chores, habits, AI Spark Quests & map stops)
-  const todayStr = new Date().toISOString().split('T')[0];
+  // 2. Daytime Accomplishments (Today's completed chores, AI Spark Quests, map stops & pet expeditions using household local day)
+  const todayStr = localDayKey(options.now ?? Date.now());
   const validLogsToday = (state.taskCompletionLogs || []).filter(log =>
     (!effectiveHeroId || log.heroId === effectiveHeroId) &&
-    (log.completedAt || '').startsWith(todayStr) &&
+    localDayKey(log.completedAt || log.timestamp) === todayStr &&
     log.status !== 'rejected'
   );
-  const journeyHighlights = getDailyStoryHighlights(store, effectiveHeroId);
-  const logTitles = validLogsToday.map(l => l.taskTitle || l.taskId).filter(Boolean);
+  const choreLogsToday = validLogsToday.filter(log =>
+    log.category !== 'companion_exploration' && !String(log.taskId || '').startsWith('expedition_')
+  );
+  const journeyHighlights = getDailyStoryHighlights(store, effectiveHeroId, todayStr);
+  const logTitles = choreLogsToday.map(l => l.taskTitle || l.taskId).filter(Boolean);
   const taskTitles = Array.from(new Set([
-    ...journeyHighlights.aiSparkQuests,
     ...logTitles,
-    ...journeyHighlights.completedHabits,
-    ...journeyHighlights.learningActivities,
-    ...journeyHighlights.completedMapStops
-  ])).filter(Boolean).slice(0, 6);
-  const summarySentence = taskTitles.length > 0
-    ? taskTitles.join(', ')
-    : 'brushed teeth sparkling clean and tidied up toys';
-  const celebrationHook = `Today in daytime adventures, ${hero.name || 'our little hero'} heroically ${summarySentence}.`;
+    ...journeyHighlights.aiSparkQuests,
+    ...journeyHighlights.learningActivities
+  ])).filter(Boolean).slice(0, 4);
+
+  const expeditionsToday = (state.expeditionHistory || []).filter(entry =>
+    entry &&
+    (!entry.heroId || entry.heroId === effectiveHeroId) &&
+    localDayKey(entry.claimedAt || entry.endTime || entry.startTime) === todayStr
+  );
+  const expeditions = Array.from(new Set(expeditionsToday.map(formatExpeditionChipLabel))).filter(Boolean).slice(0, 4);
+
+  const summaryItems = [...taskTitles, ...expeditions];
+  const summarySentence = summaryItems.length > 0 ? summaryItems.join(', ') : '';
+  const celebrationHook = summarySentence
+    ? `Today in daytime adventures, ${hero.name || 'our little hero'} heroically ${summarySentence}.`
+    : '';
 
   // 3. Active Companion Pet (from PETS_DATABASE)
   const petId = String(hero.activePetId || '1');
   const petData = PETS_DATABASE.find(p => String(p.id) === petId || p.key === petId) || PETS_DATABASE[0];
 
   // 4. Equipped Hero Gear & Story Choices
-  const equippedWeapon = (store.getEquippedHeroWeapon && store.getEquippedHeroWeapon(true)) || {
-    id: 'laser_toothbrush',
-    title: 'Laser Toothbrush Saber',
-    description: 'A glowing photon saber that brushes away nighttime shadows',
-    icon: 'cleaning_services'
+  const resolveHeroWeapon = () => {
+    if (hero?.equippedWeapon) {
+      const fromCatalog = (state.digitalGear || []).find(g => g.id === hero.equippedWeapon)
+        || (state.parentCustomWeapons || []).find(g => g.id === hero.equippedWeapon);
+      if (fromCatalog) return fromCatalog;
+    }
+    if (typeof store.getEquippedHeroWeapon === 'function' && (!hero?.id || hero.id === state.selectedHero?.id)) {
+      const active = store.getEquippedHeroWeapon(true);
+      if (active) return active;
+    }
+    return {
+      id: hero?.equippedWeapon || 'laser_toothbrush',
+      title: 'Laser Toothbrush Saber',
+      description: 'A glowing photon saber that brushes away nighttime shadows',
+      icon: 'cleaning_services'
+    };
   };
+  const equippedWeapon = resolveHeroWeapon();
 
   const realm = getBedtimeRealm(options.realmId || 'space');
   const moral = BEDTIME_MORALS.find(m => m.id === options.moralId) || BEDTIME_MORALS[0];
@@ -122,10 +164,12 @@ export function buildChildStoryContext(heroId = null, options = {}) {
       streak
     },
     daytimeAccomplishments: {
-      taskIds: validLogsToday.map(l => l.taskId).filter(Boolean),
+      localDayKey: todayStr,
+      taskIds: choreLogsToday.map(l => l.taskId).filter(Boolean),
       taskTitles,
       aiSparkQuests: journeyHighlights.aiSparkQuests,
       completedMapStops: journeyHighlights.completedMapStops,
+      expeditions,
       summarySentence,
       celebrationHook
     },
@@ -169,12 +213,54 @@ export function buildChildStoryContext(heroId = null, options = {}) {
   };
 }
 
-// Attach to store if not already defined
-if (typeof store.buildChildStoryContext !== 'function') {
-  store.buildChildStoryContext = function(heroId = null, options = {}) {
-    return buildChildStoryContext(heroId, options);
-  };
+/**
+ * Builds up to 4 selectable Adventure Sparks chips for the Bedtime Sanctuary customizer
+ * from the child's local-day chores, pet expeditions, and equipped hero gear.
+ */
+export function buildTodayAdventureChips(heroId = null, options = {}) {
+  const context = buildChildStoryContext(heroId, options);
+  const slugify = (s) => String(s || '').toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '').slice(0, 36);
+  const chores = (context.daytimeAccomplishments?.taskTitles || []).map(title => ({
+    id: `chore:${slugify(title)}`,
+    kind: 'chore',
+    label: title,
+    value: title,
+    variant: 'cyan'
+  }));
+  const expeditions = (context.daytimeAccomplishments?.expeditions || []).map(label => ({
+    id: `expedition:${slugify(label)}`,
+    kind: 'expedition',
+    label,
+    value: label,
+    variant: 'cyan'
+  }));
+  const gearTitle = context.gearAndChoices?.equippedWeapon?.title || context.gearAndChoices?.equippedWeapon?.name || '';
+  const gearChip = gearTitle
+    ? {
+        id: `gear:${slugify(context.gearAndChoices?.equippedWeapon?.id || gearTitle)}`,
+        kind: 'gear',
+        label: gearTitle,
+        value: gearTitle,
+        variant: 'amber'
+      }
+    : null;
+
+  const chips = [];
+  if (chores[0]) chips.push(chores[0]);
+  if (expeditions[0]) chips.push(expeditions[0]);
+  if (gearChip) chips.push(gearChip);
+  const remaining = [...chores.slice(1), ...expeditions.slice(1)];
+  for (const item of remaining) {
+    if (chips.length >= 4) break;
+    chips.push(item);
+  }
+  return chips.slice(0, 4);
 }
+
+// Attach to store so store.buildChildStoryContext and service buildChildStoryContext share one source
+store.buildChildStoryContext = function(heroId = null, options = {}) {
+  return buildChildStoryContext(heroId, options);
+};
 
 class BedtimeStoryService {
   constructor() {
@@ -344,6 +430,18 @@ class BedtimeStoryService {
     const stickerIdx = Math.floor(Math.random() * CONSTELLATION_STICKERS.length);
     const sticker = CONSTELLATION_STICKERS[stickerIdx] || CONSTELLATION_STICKERS[0];
 
+    const selectedDaytimeContext = Array.isArray(options.selectedChips)
+      ? {
+          chores: options.selectedChips.filter(c => c && c.kind === 'chore').map(c => c.value || c.label).filter(Boolean),
+          expeditions: options.selectedChips.filter(c => c && c.kind === 'expedition').map(c => c.value || c.label).filter(Boolean),
+          equippedGear: options.selectedChips.find(c => c && c.kind === 'gear')?.value || options.selectedChips.find(c => c && c.kind === 'gear')?.label || ''
+        }
+      : {
+          chores: context.daytimeAccomplishments?.taskTitles || [],
+          expeditions: context.daytimeAccomplishments?.expeditions || [],
+          equippedGear: context.gearAndChoices?.equippedWeapon?.title || context.gearAndChoices?.equippedWeapon?.name || ''
+        };
+
     this.activeSession = {
       id: `story_${Date.now()}`,
       heroId: context.child.heroId,
@@ -366,6 +464,7 @@ class BedtimeStoryService {
       acts: [],
       userChoices: [],
       childContext: context,
+      selectedDaytimeContext,
       completed: false,
       createdAt: Date.now()
     };
@@ -746,6 +845,18 @@ class BedtimeStoryService {
     const petName = session.petName;
     const petId = session.petId || 'rex';
     const customWish = session.customWish || '';
+    const daytimeSelection = session.selectedDaytimeContext;
+    const daytimeAccomplishments = Array.isArray(daytimeSelection?.chores)
+      ? daytimeSelection.chores
+      : (session.childContext?.daytimeAccomplishments?.taskTitles || []);
+    const petExpeditions = Array.isArray(daytimeSelection?.expeditions)
+      ? daytimeSelection.expeditions
+      : (session.childContext?.daytimeAccomplishments?.expeditions || []);
+    const equippedGear = daytimeSelection
+      ? (daytimeSelection.equippedGear || '')
+      : (session.childContext?.gearAndChoices?.equippedWeapon?.title || session.childContext?.gearAndChoices?.equippedWeapon?.name || '');
+    const magicItem = session.childContext?.gearAndChoices?.magicItem || '';
+    const petBackstory = session.childContext?.activePet?.backstory || '';
     return {
       heroName,
       heroId: session.heroId,
@@ -753,6 +864,7 @@ class BedtimeStoryService {
       // Short name ("Rex") reads naturally in prose; the species ("T-Rex") keeps the pet accurate.
       petName: session.childContext?.activePet?.shortName || petName,
       petSpecies: petSpeciesFromName(session.childContext?.activePet?.name || petName),
+      petBackstory,
       // How the child's chosen avatar looks (a fixed phrase for built-in avatars, '' for custom ones).
       heroLook: this.getHeroLook(session),
       // Fixed hair and pet colour, the same as on the kid's character sheet.
@@ -762,6 +874,10 @@ class BedtimeStoryService {
       realmId: realm.id,
       moralId: moral.id,
       customWish,
+      daytimeAccomplishments,
+      petExpeditions,
+      equippedGear,
+      magicItem,
       actNumber,
       previousChoice: previousChoice || '',
       userChoices: session.userChoices || [],
@@ -935,8 +1051,12 @@ class BedtimeStoryService {
             heroId: context.child.heroId,
             petId: context.activePet.id,
             petName: context.activePet.name,
+            petBackstory: context.activePet.backstory || '',
             realmId: realm.id,
             moralId: moral.id,
+            daytimeAccomplishments: context.daytimeAccomplishments?.taskTitles || [],
+            petExpeditions: context.daytimeAccomplishments?.expeditions || [],
+            equippedGear: context.gearAndChoices?.equippedWeapon?.title || context.gearAndChoices?.equippedWeapon?.name || '',
             magicItem: context.gearAndChoices.magicItem,
             gentleObstacle: context.gearAndChoices.gentleObstacle,
             customWish: options.customWish || '',
