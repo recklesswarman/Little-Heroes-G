@@ -55,7 +55,14 @@ export async function askRexAgent({ message, hero, petId = 'rex', childName, app
         petId,
         childName: childName || targetHero.name || 'Little Hero',
         history: history.slice(-HISTORY_LIMIT),
-        appState: appState ? { hero: appState.hero, activePet: appState.activePet } : { hero: { gameDifficulty: targetHero.gameDifficulty || 'medium' } },
+        appState: appState
+          ? {
+              hero: appState.hero,
+              activePet: appState.activePet,
+              questProgress: appState.questProgress,
+              petVitals: appState.petVitals
+            }
+          : { hero: { gameDifficulty: targetHero.gameDifficulty || 'medium' } },
         agentContext,
         parentRules
       }),

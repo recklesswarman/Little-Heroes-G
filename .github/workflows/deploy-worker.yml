@@ -22,8 +22,8 @@ on:
   workflow_dispatch:
 
 concurrency:
-  group: "deploy-image-worker-${{ github.ref }}"
-  cancel-in-progress: false
+  group: "deploy-image-worker-${{ github.event.pull_request.number || github.ref }}"
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read
@@ -31,6 +31,7 @@ permissions:
 jobs:
   check:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     defaults:
       run:
         working-directory: cloudflare-worker
@@ -84,6 +85,7 @@ jobs:
     needs: check
     if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     defaults:
       run:
         working-directory: cloudflare-worker

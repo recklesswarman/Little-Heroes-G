@@ -107,8 +107,13 @@ export function renderLiveRexWidget() {
   const petName = escapeHtml(activePet.name || 'Rex the Dino');
   const petId = String(activePet.id || 'rex');
 
+  const isBattleView = ['battle', 'ar_battle', 'dental_battle', 'boost', '/boost'].includes(state.activeView);
+  const positionClasses = isBattleView
+    ? 'bottom-[42%] right-2 sm:bottom-24 sm:right-5'
+    : 'bottom-20 right-3 sm:bottom-24 sm:right-5';
+
   return `
-    <div id="live-rex-container" class="fixed bottom-20 right-3 sm:bottom-24 sm:right-5 z-50 flex items-center justify-center select-none">
+    <div id="live-rex-container" class="fixed ${positionClasses} z-50 flex items-center justify-center select-none">
       <button
         id="live-rex-floating-btn"
         type="button"
