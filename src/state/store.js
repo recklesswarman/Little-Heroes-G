@@ -137,7 +137,8 @@ const HERO_MIRROR_NON_ENUMERABLE_KEYS = [
   'featuredTrophyIds',
   'lastBossId',
   'bossRotationQueue',
-  'brushStreak'
+  'brushStreak',
+  'hasCompletedOnboarding'
 ];
 
 function getLocalCalendarDateKey(date = new Date()) {
@@ -279,9 +280,10 @@ const defaultState = {
     streak: 1,
     stars: 0,
     practicedLetters: [],
-    activePetId: '1',
-    unlockedPetIds: ['1'],
-    hasChosenStarterPet: true,
+    activePetId: null,
+    unlockedPetIds: [],
+    hasChosenStarterPet: false,
+    hasCompletedOnboarding: false,
     habitatSlots: 24,
     petLevelMap: { ...DEFAULT_PET_LEVEL_MAP },
     petXpMap: { ...DEFAULT_PET_XP_MAP },
@@ -343,9 +345,10 @@ const defaultState = {
       sparks: 0,
       evolutionSparks: 0,
       petSparkMap: {},
-      activePetId: '1',
-      unlockedPetIds: ['1'],
-      hasChosenStarterPet: true,
+      activePetId: null,
+      unlockedPetIds: [],
+      hasChosenStarterPet: false,
+      hasCompletedOnboarding: false,
       habitatSlots: 24,
       petLevelMap: { ...DEFAULT_PET_LEVEL_MAP },
       petXpMap: { ...DEFAULT_PET_XP_MAP },
@@ -854,17 +857,32 @@ class Store {
         if (parsed.heroes && parsed.heroes.length > 0) {
           parsed.heroes.forEach((h) => {
             const validActive = h.activePetId ? getPetById(h.activePetId) : null;
-            h.activePetId = validActive ? String(validActive.id) : '1';
-            // A hero with no ownership record at all starts owning just
-            // their active pet as their free first pick.
-            if (!Array.isArray(h.unlockedPetIds) || h.unlockedPetIds.length === 0) {
-              h.unlockedPetIds = [h.activePetId];
-            } else if (!h.unlockedPetIds.map(String).includes(h.activePetId)) {
-              h.unlockedPetIds.push(h.activePetId);
+            if (h.hasChosenStarterPet === false) {
+              h.activePetId = validActive ? String(validActive.id) : null;
+              h.unlockedPetIds = Array.isArray(h.unlockedPetIds) ? h.unlockedPetIds.map(String) : [];
+            } else {
+              h.activePetId = validActive ? String(validActive.id) : '1';
+              // A hero with no ownership record at all starts owning just
+              // their active pet as their free first pick.
+              if (!Array.isArray(h.unlockedPetIds) || h.unlockedPetIds.length === 0) {
+                h.unlockedPetIds = [h.activePetId];
+              } else if (!h.unlockedPetIds.map(String).includes(h.activePetId)) {
+                h.unlockedPetIds.push(h.activePetId);
+              }
+              h.unlockedPetIds = h.unlockedPetIds.map(String);
+              if (h.hasChosenStarterPet === undefined) {
+                h.hasChosenStarterPet = h.unlockedPetIds.length > 0;
+              }
             }
-            h.unlockedPetIds = h.unlockedPetIds.map(String);
-            if (h.hasChosenStarterPet === undefined) {
-              h.hasChosenStarterPet = h.unlockedPetIds.length > 0;
+            if (h.hasCompletedOnboarding === undefined) {
+              const hasUnlockedPets = Array.isArray(h.unlockedPetIds) && h.unlockedPetIds.length > 0;
+              const hasCustomHeroName = Boolean(h.name && h.name.trim() !== '' && h.name.trim() !== 'Little Hero');
+              h.hasCompletedOnboarding = Boolean(
+                parsed.hasCompletedOnboarding === true ||
+                h.hasChosenStarterPet === true ||
+                hasUnlockedPets ||
+                hasCustomHeroName
+              );
             }
             if (!h.petLevelMap) h.petLevelMap = { ...DEFAULT_PET_LEVEL_MAP };
             if (!h.petXpMap) h.petXpMap = { ...DEFAULT_PET_XP_MAP };
@@ -896,15 +914,40 @@ class Store {
 
         if (parsed.selectedHero) {
           const validActive = parsed.selectedHero.activePetId ? getPetById(parsed.selectedHero.activePetId) : null;
-          parsed.selectedHero.activePetId = validActive ? String(validActive.id) : '1';
-          if (!Array.isArray(parsed.selectedHero.unlockedPetIds) || parsed.selectedHero.unlockedPetIds.length === 0) {
-            parsed.selectedHero.unlockedPetIds = [parsed.selectedHero.activePetId];
-          } else if (!parsed.selectedHero.unlockedPetIds.map(String).includes(parsed.selectedHero.activePetId)) {
-            parsed.selectedHero.unlockedPetIds.push(parsed.selectedHero.activePetId);
+          if (parsed.selectedHero.hasChosenStarterPet === false) {
+            parsed.selectedHero.activePetId = validActive ? String(validActive.id) : null;
+            parsed.selectedHero.unlockedPetIds = Array.isArray(parsed.selectedHero.unlockedPetIds)
+              ? parsed.selectedHero.unlockedPetIds.map(String)
+              : [];
+          } else {
+            parsed.selectedHero.activePetId = validActive ? String(validActive.id) : '1';
+            if (!Array.isArray(parsed.selectedHero.unlockedPetIds) || parsed.selectedHero.unlockedPetIds.length === 0) {
+              parsed.selectedHero.unlockedPetIds = [parsed.selectedHero.activePetId];
+            } else if (!parsed.selectedHero.unlockedPetIds.map(String).includes(parsed.selectedHero.activePetId)) {
+              parsed.selectedHero.unlockedPetIds.push(parsed.selectedHero.activePetId);
+            }
+            parsed.selectedHero.unlockedPetIds = parsed.selectedHero.unlockedPetIds.map(String);
+            if (parsed.selectedHero.hasChosenStarterPet === undefined) {
+              parsed.selectedHero.hasChosenStarterPet = parsed.selectedHero.unlockedPetIds.length > 0;
+            }
           }
-          parsed.selectedHero.unlockedPetIds = parsed.selectedHero.unlockedPetIds.map(String);
-          if (parsed.selectedHero.hasChosenStarterPet === undefined) {
-            parsed.selectedHero.hasChosenStarterPet = parsed.selectedHero.unlockedPetIds.length > 0;
+          if (parsed.selectedHero.hasCompletedOnboarding === undefined) {
+            const hasUnlockedPets = Array.isArray(parsed.selectedHero.unlockedPetIds) && parsed.selectedHero.unlockedPetIds.length > 0;
+            const hasCustomHeroName = Boolean(
+              parsed.selectedHero.name &&
+              parsed.selectedHero.name.trim() !== '' &&
+              parsed.selectedHero.name.trim() !== 'Little Hero'
+            );
+            const matchingHero = Array.isArray(parsed.heroes)
+              ? parsed.heroes.find((h) => h && h.id === parsed.selectedHero.id)
+              : null;
+            parsed.selectedHero.hasCompletedOnboarding = Boolean(
+              parsed.hasCompletedOnboarding === true ||
+              matchingHero?.hasCompletedOnboarding === true ||
+              parsed.selectedHero.hasChosenStarterPet === true ||
+              hasUnlockedPets ||
+              hasCustomHeroName
+            );
           }
           if (!parsed.selectedHero.petLevelMap) parsed.selectedHero.petLevelMap = { ...DEFAULT_PET_LEVEL_MAP };
           if (!parsed.selectedHero.petXpMap) parsed.selectedHero.petXpMap = { ...DEFAULT_PET_XP_MAP };
@@ -1419,6 +1462,7 @@ class Store {
                 if (prop === 'unlockedTrophyIds' || prop === 'featuredTrophyIds') return ['rookie_hero_crest'];
                 if (prop === 'bossRotationQueue') return [];
                 if (prop === 'brushStreak') return 0;
+                if (prop === 'hasCompletedOnboarding') return false;
                 return null;
               }
               this._ensureHeroHygieneFields(hero);
@@ -1592,6 +1636,7 @@ class Store {
       activePetId: sHero.activePetId ? String(sHero.activePetId) : null,
       unlockedPetIds: (sHero.unlockedPetIds || []).map(String),
       hasChosenStarterPet: sHero.hasChosenStarterPet ?? ((sHero.unlockedPetIds || []).length > 0),
+      hasCompletedOnboarding: Boolean(sHero.hasCompletedOnboarding ?? listHero?.hasCompletedOnboarding),
       habitatSlots: sHero.habitatSlots || 1,
       streak: sHero.streak || 1,
       stars: sHero.stars ?? listHero?.stars ?? 0,
@@ -7903,10 +7948,17 @@ class Store {
       this.state.selectedHero.sparks = hero.sparks || 0;
       this.state.selectedHero.evolutionSparks = hero.evolutionSparks || hero.sparks || 0;
       this.state.selectedHero.petSparkMap = hero.petSparkMap ? { ...hero.petSparkMap } : {};
-      const rawPetId = hero.activePetId || (hero.unlockedPetIds?.[0] || '1');
-      this.state.selectedHero.activePetId = rawPetId ? String(rawPetId) : '1';
-      this.state.selectedHero.unlockedPetIds = (hero.unlockedPetIds || ['1']).map(String);
-      this.state.selectedHero.hasChosenStarterPet = hero.hasChosenStarterPet ?? (this.state.selectedHero.unlockedPetIds.length > 0);
+      if (hero.hasChosenStarterPet === false) {
+        this.state.selectedHero.activePetId = hero.activePetId ? String(hero.activePetId) : null;
+        this.state.selectedHero.unlockedPetIds = Array.isArray(hero.unlockedPetIds) ? hero.unlockedPetIds.map(String) : [];
+        this.state.selectedHero.hasChosenStarterPet = false;
+      } else {
+        const rawPetId = hero.activePetId || (hero.unlockedPetIds?.[0] || '1');
+        this.state.selectedHero.activePetId = rawPetId ? String(rawPetId) : '1';
+        this.state.selectedHero.unlockedPetIds = (hero.unlockedPetIds || ['1']).map(String);
+        this.state.selectedHero.hasChosenStarterPet = hero.hasChosenStarterPet ?? (this.state.selectedHero.unlockedPetIds.length > 0);
+      }
+      this.state.selectedHero.hasCompletedOnboarding = Boolean(hero.hasCompletedOnboarding);
       this.state.selectedHero.habitatSlots = hero.habitatSlots || 1;
       this.state.selectedHero.streak = hero.streak || 1;
       this.state.selectedHero.stars = hero.stars ?? 0;
@@ -8091,6 +8143,7 @@ class Store {
       hero.unlockedPetIds = Array.from(new Set(updatedData.unlockedPetIds.map(String)));
     }
     if (updatedData.hasChosenStarterPet !== undefined) hero.hasChosenStarterPet = Boolean(updatedData.hasChosenStarterPet);
+    if (updatedData.hasCompletedOnboarding !== undefined) hero.hasCompletedOnboarding = Boolean(updatedData.hasCompletedOnboarding);
     if (updatedData.habitatSlots !== undefined) hero.habitatSlots = Math.max(1, Number(updatedData.habitatSlots));
 
     // If currently active hero was edited, synchronize selectedHero
@@ -8110,11 +8163,63 @@ class Store {
       if (hero.activePetId) this.state.selectedHero.activePetId = hero.activePetId;
       if (hero.unlockedPetIds) this.state.selectedHero.unlockedPetIds = [...hero.unlockedPetIds];
       if (hero.hasChosenStarterPet !== undefined) this.state.selectedHero.hasChosenStarterPet = hero.hasChosenStarterPet;
+      if (hero.hasCompletedOnboarding !== undefined) this.state.selectedHero.hasCompletedOnboarding = hero.hasCompletedOnboarding;
       if (hero.habitatSlots !== undefined) this.state.selectedHero.habitatSlots = hero.habitatSlots;
     }
 
     this.saveState();
     Sound.fanfare();
+  }
+
+  // Complete first-visit onboarding wizard (name, optional avatar, learning tier, starter pet)
+  completeOnboarding({ name, avatar, gameDifficulty, petId } = {}) {
+    const hero = this.state.heroes.find((h) => h.id === this.state.selectedHero.id) || this.state.selectedHero;
+    if (!hero) return;
+    const trimmedName = typeof name === 'string' ? name.trim() : '';
+    if (trimmedName) {
+      hero.name = trimmedName;
+      this.state.selectedHero.name = trimmedName;
+    }
+    if (avatar) {
+      hero.avatar = avatar;
+      this.state.selectedHero.avatar = avatar;
+    }
+    if (gameDifficulty && ['easy', 'medium', 'hard'].includes(gameDifficulty)) {
+      hero.gameDifficulty = gameDifficulty;
+      this.state.selectedHero.gameDifficulty = gameDifficulty;
+    }
+    hero.hasCompletedOnboarding = true;
+    this.state.selectedHero.hasCompletedOnboarding = true;
+
+    if (petId) {
+      this.choosePet(String(petId), 'starter');
+    } else {
+      this.saveState(true);
+      this.notify();
+    }
+  }
+
+  // Skip first-visit onboarding while keeping hasChosenStarterPet=false so Sanctuary still prompts
+  skipOnboarding({ name, avatar, gameDifficulty } = {}) {
+    const hero = this.state.heroes.find((h) => h.id === this.state.selectedHero.id) || this.state.selectedHero;
+    if (!hero) return;
+    const trimmedName = typeof name === 'string' ? name.trim() : '';
+    if (trimmedName) {
+      hero.name = trimmedName;
+      this.state.selectedHero.name = trimmedName;
+    }
+    if (avatar) {
+      hero.avatar = avatar;
+      this.state.selectedHero.avatar = avatar;
+    }
+    if (gameDifficulty && ['easy', 'medium', 'hard'].includes(gameDifficulty)) {
+      hero.gameDifficulty = gameDifficulty;
+      this.state.selectedHero.gameDifficulty = gameDifficulty;
+    }
+    hero.hasCompletedOnboarding = true;
+    this.state.selectedHero.hasCompletedOnboarding = true;
+    this.saveState(true);
+    this.notify();
   }
 
   // Delete a Kid Profile

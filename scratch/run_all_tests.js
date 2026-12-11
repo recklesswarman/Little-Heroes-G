@@ -253,7 +253,9 @@ const testFiles = [
   // PWA app-shell precaching, runtime chunk/Lottie caching, and deferred SW registration:
   'scratch/verify_pwa_shell_precache.mjs',
   // WCAG 2.2 SC 2.5.3 Label in Name regression checks:
-  'scratch/verify_label_in_name.mjs'
+  'scratch/verify_label_in_name.mjs',
+  // Guided first-visit hero setup wizard & inline profile editing:
+  'scratch/verify_onboarding_and_inline_profile_edit.mjs'
 ];
 
 const TIMEOUT_MS = 180000;
