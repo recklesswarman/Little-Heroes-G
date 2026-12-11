@@ -48,10 +48,10 @@ await check('lock screen no longer shows the default PIN or circular settings ti
   expect(!/customized inside the Parent Portal settings/i.test(src), 'ParentLockModal.js still contains the circular Parent Portal settings tip');
 });
 
-await check('ParentPortalView references 2 security gates and includes plain HTTP PIN fallback note', async () => {
+await check('ParentPortalView omits outdated 3-gates copy and includes plain HTTP PIN fallback note', async () => {
   const portalSrc = fs.readFileSync(new URL('../src/views/ParentPortalView.js', import.meta.url), 'utf8');
   expect(!/3 security gates/i.test(portalSrc), 'ParentPortalView.js still references 3 security gates');
-  expect(/either of the 2 security gates/i.test(portalSrc), 'ParentPortalView.js should reference either of the 2 security gates');
+  expect(/The PIN always unlocks the Parent Panel/i.test(portalSrc), 'ParentPortalView.js should describe the always-on PIN and optional Fingerprint gate');
   expect(/pin-http-fallback-note/.test(portalSrc), 'ParentPortalView.js should render an inline plain HTTP PIN fallback note');
 });
 
