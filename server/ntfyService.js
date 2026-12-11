@@ -23,8 +23,37 @@ export function getNtfyConfig(env = process.env) {
   };
 }
 
+const SERVER_ONLY_NTFY_EVENTS = {
+  stream_alert: {
+    title: 'Stream health alert',
+    tags: 'warning',
+    priority: '4',
+    message: (d) => {
+      const stream = String(d.stream || 'unknown').replace(/[\u0000-\u001f\u007f]/g, ' ').trim().slice(0, 40);
+      const alertType = String(d.alertType || 'anomaly').replace(/[\u0000-\u001f\u007f]/g, ' ').trim().slice(0, 40);
+      const detail = String(d.detail || '').replace(/[\u0000-\u001f\u007f]/g, ' ').trim().slice(0, 120);
+      return `Stream alert (${alertType}) on "${stream}"${detail ? `: ${detail}` : ''}.`;
+    }
+  }
+};
+
 /** Build the ntfy request for an event, or null if the event is unknown. */
 export function buildNtfyRequest(kind, data = {}, config = getNtfyConfig()) {
+  if (typeof kind === 'string' && Object.prototype.hasOwnProperty.call(SERVER_ONLY_NTFY_EVENTS, kind)) {
+    const event = SERVER_ONLY_NTFY_EVENTS[kind];
+    const headers = {
+      Title: event.title,
+      Tags: event.tags,
+      Priority: event.priority,
+      'Content-Type': 'text/plain; charset=utf-8'
+    };
+    if (config.token) headers.Authorization = `Bearer ${config.token}`;
+    const url = String(config.url || '').replace(/\/+$/, '');
+    return {
+      url: `${url}/${config.topic}`,
+      init: { method: 'POST', headers, body: event.message(data || {}) }
+    };
+  }
   return buildSharedNtfyRequest(kind, data, config);
 }
 

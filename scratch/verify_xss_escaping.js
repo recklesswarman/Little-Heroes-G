@@ -9,6 +9,7 @@ import { renderPetGearStudioViewer } from '../src/components/PetGearStudioViewer
 import { getAllGearForSocket } from '../src/data/petGearStudioData.js';
 import { renderLandingAuthModal, attachLandingAuthModalListeners } from '../src/components/LandingAuthModal.js';
 import { firebaseAuth } from '../src/services/firebaseAuthService.js';
+import { parseHabitDeepLinks } from '../src/services/aiDataAssistantService.js';
 
 let passed = 0, failed = 0;
 function assert(cond, msg) {
@@ -90,6 +91,62 @@ attachLandingAuthModalListeners();
 const authErrorMessageElement = document.querySelector('[data-auth-error-message]');
 assert(authErrorMessageElement.textContent === XSS_PAYLOAD, 'LandingAuthModal displays exception text as inert text');
 firebaseAuth.signInWithGoogle = originalSignInWithGoogle;
+
+console.log('\n--- 6. parseHabitDeepLinks escapes all untrusted text while preserving safe markdown and deep-links ---');
+const canary = '<span data-xss-canary="1">Hero</span>';
+const directHtml = parseHabitDeepLinks(`Streak report for ${canary}: [Morning Brush](habit:brush_1)`);
+assert(
+  directHtml.includes('&lt;span data-xss-canary=&quot;1&quot;&gt;Hero&lt;/span&gt;'),
+  'parseHabitDeepLinks escapes raw HTML canary in surrounding text'
+);
+assert(
+  !directHtml.includes(canary),
+  'parseHabitDeepLinks does not emit raw unescaped HTML canary'
+);
+assert(
+  directHtml.includes('data-deep-link-type="habit"') && directHtml.includes('data-deep-link-id="brush_1"') && directHtml.includes('<span>Morning Brush</span>'),
+  'parseHabitDeepLinks still renders valid deep-link button alongside escaped text'
+);
+
+const xssReply = parseHabitDeepLinks(`**${XSS_PAYLOAD}** and *<b>italic</b>*\n\nLine 2\nLine 3 [Action Inbox](nav:approvals)`);
+assert(!xssReply.includes('<img src=x onerror'), 'parseHabitDeepLinks escapes HTML payloads inside bold markdown');
+assert(!xssReply.includes('<b>italic</b>'), 'parseHabitDeepLinks escapes HTML tags inside italic markdown');
+assert(xssReply.includes(`<strong>${escapeHtml(XSS_PAYLOAD)}</strong>`), 'parseHabitDeepLinks preserves <strong> around escaped text');
+assert(xssReply.includes('<em>&lt;b&gt;italic&lt;/b&gt;</em>'), 'parseHabitDeepLinks preserves <em> around escaped text');
+assert(xssReply.includes('<div class="h-2"></div>') && xssReply.includes('<br/>'), 'parseHabitDeepLinks preserves paragraph and line breaks');
+assert(xssReply.includes('data-deep-link-type="nav"') && xssReply.includes('data-deep-link-id="approvals"'), 'parseHabitDeepLinks preserves nav deep-link button');
+
+const specialCharsLink = parseHabitDeepLinks(`Check [Kid's Chores & "Fun" Tasks](habit:a&b'c)`);
+assert(
+  specialCharsLink.includes('<span>Kid&#39;s Chores &amp; &quot;Fun&quot; Tasks</span>'),
+  'parseHabitDeepLinks escapes label entities once without double-escaping'
+);
+assert(
+  !specialCharsLink.includes('&amp;amp;') && !specialCharsLink.includes('&amp;#39;') && !specialCharsLink.includes('&amp;quot;'),
+  'parseHabitDeepLinks does not double-escape &, apostrophe, or quotes in deep-link labels/IDs'
+);
+assert(
+  specialCharsLink.includes('data-deep-link-id="a&amp;b&#39;c"'),
+  'parseHabitDeepLinks escapes deep-link id once without double-escaping'
+);
+
+const asteriskLink = parseHabitDeepLinks(`Try [**Star** *Hero* $1 $&](task:star*id*1) and **bold**`);
+assert(
+  asteriskLink.includes('title="Jump to **Star** *Hero* $1 $&amp;"') &&
+  asteriskLink.includes('data-deep-link-id="star*id*1"') &&
+  asteriskLink.includes('<span>**Star** *Hero* $1 $&amp;</span>'),
+  'parseHabitDeepLinks does not let asterisks or $ sequences inside deep-links corrupt button markup'
+);
+assert(
+  asteriskLink.includes('<strong>bold</strong>'),
+  'parseHabitDeepLinks still formats bold text outside deep-link buttons'
+);
+
+const forgedToken = parseHabitDeepLinks('LHDEEPLINKTOKEN0END <img src=x> [Real](habit:ok)');
+assert(
+  forgedToken.includes('LHDEEPLINKTOKEN0END &lt;img src=x&gt; <button'),
+  'parseHabitDeepLinks prevents placeholder token collisions with user input'
+);
 
 console.log('\n(ParentPortalView.js:3775 and ShopView.js:491 were fixed the same way -- verified by direct');
 console.log(' code inspection; not re-exercised here since both require simulating extra UI state/clicks.)');
