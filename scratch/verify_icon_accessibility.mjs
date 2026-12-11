@@ -45,6 +45,33 @@ function stripRenderIconCalls(str) {
   return out;
 }
 
+function stripHtmlMarkup(str) {
+  let out = '';
+  let i = 0;
+  let inIconSpan = false;
+  while (i < str.length) {
+    if (str.startsWith('<!--', i)) {
+      const end = str.indexOf('-->', i + 4);
+      if (end === -1) break;
+      i = end + 3;
+    } else if (str[i] === '<') {
+      const end = str.indexOf('>', i + 1);
+      if (end === -1) break;
+      const tag = str.slice(i + 1, end);
+      if (/^span\b/i.test(tag) && tag.includes('material-symbols-outlined')) {
+        inIconSpan = true;
+      } else if (inIconSpan && /^\/span\b/i.test(tag.trim())) {
+        inIconSpan = false;
+      }
+      i = end + 1;
+    } else {
+      if (!inIconSpan) out += str[i];
+      i++;
+    }
+  }
+  return out;
+}
+
 await test('renderIcon generates aria-hidden="true" spans and supports className, filled, style, id, and safeIconName', () => {
   const basic = renderIcon('swords');
   assert.equal(basic, '<span class="material-symbols-outlined" aria-hidden="true">swords</span>');
@@ -149,11 +176,7 @@ await test('every icon-only <button> in src/ has aria-label or aria-labelledby',
       const hasIcon = body.includes('renderIcon(') || body.includes('material-symbols-outlined');
       if (!hasIcon) continue;
 
-      const stripped = stripRenderIconCalls(body)
-        .replace(/<span\b[^>]*material-symbols-outlined[^>]*>[\s\S]*?<\/span>/g, '')
-        .replace(/<!--[\s\S]*?-->/g, '')
-        .replace(/<[^>]+>/g, '')
-        .trim();
+      const stripped = stripHtmlMarkup(stripRenderIconCalls(body)).trim();
 
       if (stripped === '') {
         const hasAccessibleName = /\baria-label\s*=/.test(attrs) || /\baria-labelledby\s*=/.test(attrs);
@@ -166,6 +189,14 @@ await test('every icon-only <button> in src/ has aria-label or aria-labelledby',
   }
 
   assert.deepEqual(offenders, [], `Icon-only <button> elements missing aria-label/aria-labelledby:\n${offenders.join('\n')}`);
+});
+
+await test('stripHtmlMarkup removes icon spans, HTML comments, tags, and malformed markup without leaving comment or tag starts', () => {
+  assert.equal(stripHtmlMarkup('<span class="material-symbols-outlined">close</span>').trim(), '');
+  assert.equal(stripHtmlMarkup('<!-- comment --> <span class="label">Save</span>').trim(), 'Save');
+  assert.ok(!stripHtmlMarkup('<!<!---->-- foo -->').includes('<!--'));
+  assert.ok(!stripHtmlMarkup('<script ').includes('<script'));
+  assert.ok(!stripHtmlMarkup('<scr<script>ipt>').includes('<script'));
 });
 
 if (failures) {
