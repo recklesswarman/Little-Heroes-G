@@ -158,15 +158,24 @@ async function runAll() {
     assert.strictEqual(String(heroInArray.activePetId), '2', 'hero in heroes array must have activePetId 2');
   });
 
-  it('setActivePet auto-unlocks pet and closes modal without throwing locked modal', () => {
+  it('setActivePet rejects unowned pets and closes modal cleanly for owned pets', () => {
     store.openPetSelectionModal('switch');
     assert.strictEqual(store.getState().petSelectionModal.isOpen, true);
 
-    // Equip Pet 5 (even if not yet unlocked)
-    const success = store.setActivePet('5');
-    assert.strictEqual(success, true, 'setActivePet must succeed');
-    assert.strictEqual(String(store.getState().selectedHero.activePetId), '5');
-    assert.ok(store.getState().selectedHero.unlockedPetIds.includes('5'), 'unlockedPetIds must contain 5');
+    const prevActivePetId = String(store.getState().selectedHero.activePetId);
+    const prevUnlocked = [...store.getState().selectedHero.unlockedPetIds];
+
+    // Attempting to equip unowned Pet 5 must be rejected without mutating state
+    const rejected = store.setActivePet('5');
+    assert.strictEqual(rejected, false, 'setActivePet must reject unowned pet');
+    assert.strictEqual(String(store.getState().selectedHero.activePetId), prevActivePetId, 'activePetId must remain unchanged');
+    assert.ok(!store.getState().selectedHero.unlockedPetIds.includes('5'), 'unlockedPetIds must not contain unowned pet 5');
+    assert.deepStrictEqual(store.getState().selectedHero.unlockedPetIds, prevUnlocked);
+
+    // Equipping an owned pet closes the modal cleanly
+    const success = store.setActivePet('2');
+    assert.strictEqual(success, true, 'setActivePet must succeed for owned pet');
+    assert.strictEqual(String(store.getState().selectedHero.activePetId), '2');
     assert.strictEqual(store.getState().petSelectionModal.isOpen, false, 'Modal must close cleanly on setActivePet');
   });
 

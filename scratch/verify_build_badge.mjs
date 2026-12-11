@@ -15,11 +15,12 @@ await test('the label is the short commit id of the build', () => {
   assert.equal(getBuildLabel(''), 'build');
   assert.ok(!/[<>"'() ]/.test(getBuildLabel('<img src=x onerror=alert(1)>')));
 });
-await test('the raw build hash badge is permanently removed from TopHeader', () => {
+await test('the kid header no longer exposes the raw build SHA cache-purge button', () => {
   const src = fs.readFileSync(new URL('../src/components/TopHeader.js', import.meta.url), 'utf8');
-  assert.ok(!src.includes('id="header-version-btn"'), 'header-version-btn must not be rendered in TopHeader');
+  assert.ok(!src.includes('id="header-version-btn"'), 'header-version-btn must not render in TopHeader');
+  assert.ok(!src.includes('forceAppHardRefresh'), 'TopHeader must not invoke forceAppHardRefresh');
 });
-await test('the build version and "Reload latest" button live in the parent portal diagnostics/settings', () => {
+await test('parents get the build and a "Reload latest" button in the parent portal settings', () => {
   const src = fs.readFileSync(new URL('../src/views/ParentPortalView.js', import.meta.url), 'utf8');
   assert.ok(src.includes('parent-reload-latest-btn') && src.includes('getBuildLabel()'));
   assert.ok(/getElementById\('parent-reload-latest-btn'\)\?\.addEventListener\('click'/.test(src));

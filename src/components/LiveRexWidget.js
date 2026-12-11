@@ -107,9 +107,13 @@ export function renderLiveRexWidget({ docked = false } = {}) {
   const petName = escapeHtml(activePet.name || 'Rex the Dino');
   const petId = String(activePet.id || 'rex');
 
+  const isBattleView = ['battle', 'ar_battle', 'dental_battle', 'boost', '/boost'].includes(state.activeView);
+  const positionClasses = isBattleView
+    ? 'bottom-[42%] right-2 sm:bottom-24 sm:right-5'
+    : 'bottom-20 right-3 sm:bottom-24 sm:right-5';
   const containerClass = docked
     ? 'relative flex items-center justify-center select-none shrink-0'
-    : 'fixed bottom-20 right-3 sm:bottom-24 sm:right-5 z-50 flex items-center justify-center select-none';
+    : `fixed ${positionClasses} z-50 flex items-center justify-center select-none`;
   const btnSizeClass = docked
     ? 'w-11 h-11 min-w-[44px] min-h-[44px]'
     : 'w-12 h-12 sm:w-13 sm:h-13 min-w-[44px] min-h-[44px]';

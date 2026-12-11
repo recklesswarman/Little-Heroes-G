@@ -97,8 +97,8 @@ await test('tapping "Explore all activities" persists onboardingStage: completed
   assert.ok(fullDashHtml.includes('flex-wrap justify-between'), 'AI Spark Quests header allows wrapping on mobile');
   assert.ok(!fullDashHtml.includes('min-h-[36px]'), 'Photo proof buttons upgraded from 36px to 44px');
   assert.ok(fullHeaderHtml.includes('id="header-hero-hq-btn"'));
-  assert.ok(fullHeaderHtml.includes('id="header-sync-btn"'));
-  assert.ok(fullHeaderHtml.includes('id="header-fridge-btn"'));
+  assert.ok(!fullHeaderHtml.includes('id="header-sync-btn"'));
+  assert.ok(!fullHeaderHtml.includes('id="header-fridge-btn"'));
   assert.ok(!fullHeaderHtml.includes('id="header-version-btn"'));
 
   const navMatches = fullNavHtml.match(/class="nav-tab-btn/g) || [];
