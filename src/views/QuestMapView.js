@@ -579,7 +579,7 @@ export function attachQuestMapListeners() {
 
     // Auto-connect Rex in toddler easy mode if not already connected
     // ...unless the parent turned off "Auto-Wake Rex in Easy Mode" (Safety tab).
-    if (kidDiff === 'easy' && store.getState().liveRex?.autoListenInQuests !== false && !geminiLiveService.isConnected && !geminiLiveService.isConnecting) {
+    if (kidDiff === 'easy' && store.getRexAutoWake() && !geminiLiveService.isConnected && !geminiLiveService.isConnecting) {
       geminiLiveService.connect().catch(() => {});
     }
 
