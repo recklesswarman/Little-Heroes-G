@@ -245,7 +245,9 @@ const testFiles = [
   // Shared form field and accessible image helpers + static accessibility regression scan:
   'scratch/verify_form_field_and_image_helpers.mjs',
   // Shared vanilla JS ARIA primitives with roving tabindex:
-  'scratch/verify_aria_controls.mjs'
+  'scratch/verify_aria_controls.mjs',
+  // Per-hero personalization profile & closed-loop report steering:
+  'scratch/verify_per_hero_personalization_and_steering.mjs'
 ];
 
 const TIMEOUT_MS = 180000;
