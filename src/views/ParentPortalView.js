@@ -3,6 +3,7 @@ import { Sound } from '../audio/sfx.js';
 import { processProfilePhoto } from '../utils/photoUploader.js';
 import { escapeHtml } from '../utils/escapeHtml.js';
 import { getBuildLabel } from '../components/TopHeader.js';
+import { setFridgeMode } from '../services/fridgeModeService.js';
 import { safeImageUrl } from '../utils/safeImageUrl.js';
 import { registerPasskey, isPasskeySupported } from '../services/passkeyClient.js';
 import { ledgerClient } from '../services/ledgerClient.js';
@@ -3504,7 +3505,23 @@ export function renderParentPortalView() {
             </ul>
           </details>
 
-          <!-- App build + clean reload: the header badge is hidden on phones, so it lives here too -->
+          <!-- Fridge Display mode (per-device kiosk board) -->
+          <div class="bg-surface-container rounded-3xl p-4 sm:p-5 border-2 border-surface-container-highest card-shadow flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div class="flex items-center gap-3 min-w-0">
+              <div class="w-10 h-10 rounded-2xl bg-surface-container-high text-cyan-300 flex items-center justify-center shrink-0">
+                <span class="material-symbols-outlined" style="font-variation-settings: 'FILL' 1;">kitchen</span>
+              </div>
+              <div class="min-w-0">
+                <h3 class="font-headline text-sm font-black text-inverse-surface">Fridge Display</h3>
+                <p class="text-[11px] text-on-surface-variant font-bold">Turn this device into the family Fridge Display board. Saved on this device only.</p>
+              </div>
+            </div>
+            <button id="parent-fridge-mode-btn" type="button" class="shrink-0 bg-cyan-500/20 hover:bg-cyan-500/30 text-cyan-300 border border-cyan-400/40 font-headline text-xs font-black px-4 py-2.5 rounded-2xl chunky-btn-sm flex items-center justify-center gap-1.5 active:scale-95">
+              <span class="material-symbols-outlined text-base" style="font-variation-settings: 'FILL' 1;">kitchen</span> Turn on Fridge Mode
+            </button>
+          </div>
+
+          <!-- App build + clean reload -->
           <div class="bg-surface-container rounded-3xl p-4 sm:p-5 border-2 border-surface-container-highest card-shadow flex items-center justify-between gap-3">
             <div class="flex items-center gap-3 min-w-0">
               <div class="w-10 h-10 rounded-2xl bg-surface-container-high text-primary flex items-center justify-center shrink-0">
@@ -4607,6 +4624,11 @@ function renderNewHouseholdModal() {
 }
 
 export function attachParentPortalListeners() {
+  document.getElementById('parent-fridge-mode-btn')?.addEventListener('click', () => {
+    Sound.click();
+    setFridgeMode(true);
+    store.navigate('fridge');
+  });
   document.getElementById('parent-reload-latest-btn')?.addEventListener('click', () => {
     Sound.click();
     if (typeof window.forceAppHardRefresh === 'function') window.forceAppHardRefresh();

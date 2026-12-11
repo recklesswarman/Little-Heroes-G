@@ -198,7 +198,9 @@ const testFiles = [
   // Phase 6: One canonical App Hosting link, retired-host redirects, Pi kiosk URL & cache headers:
   'scratch/verify_phase6_one_link.mjs',
   // Accessibility: Ensure entry HTML documents allow native pinch zoom (WCAG 2.2 SC 1.4.4):
-  'scratch/verify_viewport_zoom.mjs'
+  'scratch/verify_viewport_zoom.mjs',
+  // Admin controls moved from kid TopHeader to Parent Portal & HouseholdLinkModal parent lock guard:
+  'scratch/verify_admin_controls_parent_portal.mjs'
 ];
 
 let allPassed = true;
@@ -225,3 +227,4 @@ if (!allPassed) {
   console.log('\n🎉 ALL TEST SUITES PASSED SUCCESSFULLY!');
   process.exit(0);
 }
+
