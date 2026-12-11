@@ -26,6 +26,13 @@ import { DEFAULT_COMPANION_PHRASES } from '../data/companionPhrasesData.js';
 import { getRexVoicePersona } from '../data/rexVoicePersonas.js';
 import { defaultMealPlan, normalizeMealPlan, mergeMealPlans, upsertMealEntry, removeMealEntry, updateMealSettings } from '../../shared/mealPlan.js';
 import { getCatalog, ensureCatalog, onCatalogRegistered } from './storeCatalogs.js';
+import {
+  PICTURE_BOOK_SAVED_MAX,
+  PICTURE_BOOK_RECENT_MAX,
+  normalizePictureBookLibrary,
+  normalizeRecentPictureBook,
+  mergePictureBookLibrary
+} from '../../shared/storyweaver/library.js';
 
 // Lazy catalog accessors (non-Dashboard catalogs load via view injection or Stage-2 preload)
 const _getAdventureGames = () => getCatalog('learningGames')?.ADVENTURE_GAMES || [];
@@ -935,6 +942,10 @@ class Store {
             h.storyMemory = normalizeStoryMemory(h.storyMemory);
             // Per-child story profile (reading level, tone, pronouns). Always reconciled.
             h.storyProfile = normalizeStoryProfile(h.storyProfile);
+            // Per-child Picture Book Library preferences, bookmarks, and recent reads.
+            if (h.pictureBookLibrary && typeof h.pictureBookLibrary === 'object') {
+              h.pictureBookLibrary = normalizePictureBookLibrary(h.pictureBookLibrary, h);
+            }
             if (!h.arcadeHighScores || typeof h.arcadeHighScores !== 'object') h.arcadeHighScores = {};
             if (h.arcadeCoinsEarnedToday === undefined) h.arcadeCoinsEarnedToday = 0;
             if (!h.arcadeCoinsLastDate) h.arcadeCoinsLastDate = '';
@@ -968,6 +979,9 @@ class Store {
           if (!parsed.selectedHero.screenTimeLockMessage) parsed.selectedHero.screenTimeLockMessage = 'Rex says: Great job today! Time to play outside or get cozy for bedtime! 🦖🌙';
           parsed.selectedHero.storyMemory = normalizeStoryMemory(parsed.selectedHero.storyMemory);
           parsed.selectedHero.storyProfile = normalizeStoryProfile(parsed.selectedHero.storyProfile);
+          if (parsed.selectedHero.pictureBookLibrary && typeof parsed.selectedHero.pictureBookLibrary === 'object') {
+            parsed.selectedHero.pictureBookLibrary = normalizePictureBookLibrary(parsed.selectedHero.pictureBookLibrary, parsed.selectedHero);
+          }
           if (!parsed.selectedHero.arcadeHighScores || typeof parsed.selectedHero.arcadeHighScores !== 'object') parsed.selectedHero.arcadeHighScores = {};
           if (parsed.selectedHero.arcadeCoinsEarnedToday === undefined) parsed.selectedHero.arcadeCoinsEarnedToday = 0;
           if (!parsed.selectedHero.arcadeCoinsLastDate) parsed.selectedHero.arcadeCoinsLastDate = '';
@@ -1663,6 +1677,14 @@ class Store {
       // Story memory is per child: flush this child's copy into their own record (union, never overwrite).
       storyMemory: mergeStoryMemory(idx !== -1 ? this.state.heroes[idx].storyMemory : undefined, sHero.storyMemory),
       storyProfile: normalizeStoryProfile(sHero.storyProfile ?? (idx !== -1 ? this.state.heroes[idx].storyProfile : undefined)),
+      ...(sHero.pictureBookLibrary || (idx !== -1 && this.state.heroes[idx].pictureBookLibrary)
+        ? {
+            pictureBookLibrary: normalizePictureBookLibrary(
+              sHero.pictureBookLibrary ?? (idx !== -1 ? this.state.heroes[idx].pictureBookLibrary : undefined),
+              sHero
+            )
+          }
+        : {}),
       dentalBadges: Array.isArray(sHero.dentalBadges)
         ? [...sHero.dentalBadges]
         : (idx !== -1 && Array.isArray(this.state.heroes[idx].dentalBadges) ? [...this.state.heroes[idx].dentalBadges] : ['enamel_guardian']),
@@ -7957,6 +7979,7 @@ class Store {
       }
       this.state.selectedHero.storyMemory = normalizeStoryMemory(hero.storyMemory);
       this.state.selectedHero.storyProfile = normalizeStoryProfile(hero.storyProfile);
+      this.state.selectedHero.pictureBookLibrary = normalizePictureBookLibrary(hero.pictureBookLibrary, hero);
       this._ensureHeroHygieneFields(hero);
       this.state.selectedHero.dentalBadges = [...hero.dentalBadges];
       this.state.selectedHero.dentalBattleHistory = [...hero.dentalBattleHistory];
@@ -8003,7 +8026,7 @@ class Store {
   addHero({ name, role = 'Adventurer', avatar, gameDifficulty = 'medium', level = 1, coins = 0, points = 0 }) {
     if (!name || !name.trim()) return;
     const newHero = {
-      id: 'hero_' + Date.now(),
+      id: 'hero_' + Date.now() + '_' + Math.random().toString(36).slice(2, 8),
       name: name.trim(),
       role: role.trim() || 'Adventurer',
       avatar: avatar || KID_AVATARS[0].url,
@@ -8740,10 +8763,10 @@ class Store {
 
   /**
    * Initialize a fresh, isolated household for a verified parent user.
-   * Generates a unique sync code (HERO-XXXX) and dentists/parents approved starter habits.
+   * Generates a unique sync code (HERO-XXXXXXXX) and dentists/parents approved starter habits.
    */
   async initNewHousehold({ familyName, childName, avatar, parentUser }) {
-    const randomCode = `HERO-${secureRandomInteger(1000, 9999)}`;
+    const randomCode = 'HERO-' + generateHouseholdCodeSuffix(8);
     const user = parentUser || this.state.household?.parentUser;
 
     const ownerRecord = user ? {
@@ -8932,7 +8955,20 @@ class Store {
   async joinExistingHousehold(syncCode) {
     const cleanCode = (syncCode || '').trim().toUpperCase();
     if (!cleanCode || cleanCode.length < 4) {
-      return { success: false, error: 'Please enter a valid household sync code (e.g. HERO-XXXX).' };
+      return { success: false, error: 'Please enter a valid household sync code (e.g. HERO-XXXXXXXX).' };
+    }
+
+    if (!this.syncService || typeof this.syncService.joinHousehold !== 'function') {
+      return { success: false, error: 'Cloud sync is unavailable right now. Please connect to the internet and try again.' };
+    }
+
+    const joinRes = await this.syncService.joinHousehold(cleanCode);
+    if (!joinRes || joinRes.success !== true || joinRes.isNew === true) {
+      return {
+        success: false,
+        notFound: Boolean(joinRes?.notFound || joinRes?.isNew),
+        error: joinRes?.error || `No household was found for sync code "${cleanCode}". Please verify the code on your family device and try again.`
+      };
     }
 
     this.lastRejoinedTimestamp = Date.now();
@@ -8946,13 +8982,6 @@ class Store {
       }
       if (Array.isArray(this.state.revokedDeviceIds)) {
         this.state.revokedDeviceIds = this.state.revokedDeviceIds.filter(id => id !== myDeviceId);
-      }
-    }
-
-    if (this.syncService) {
-      const joinRes = await this.syncService.joinHousehold(cleanCode);
-      if (joinRes && joinRes.success === false) {
-        return joinRes;
       }
     }
 
@@ -8977,7 +9006,8 @@ class Store {
     }
 
     this.saveState(true);
-    return { success: true, householdName: this.state.household.name || cleanCode };
+    this.notify();
+    return { success: true, householdName: joinRes.householdName || this.state.household.name || cleanCode };
   }
 
   /**
@@ -9382,6 +9412,10 @@ class Store {
           storyMemory: mergeStoryMemory(localH?.storyMemory, cloudH.storyMemory),
           // Settings, not history: the cloud copy wins when it has one, otherwise keep this device's.
           storyProfile: normalizeStoryProfile(cloudH.storyProfile ?? localH?.storyProfile),
+          pictureBookLibrary: mergePictureBookLibrary(localH?.pictureBookLibrary, cloudH.pictureBookLibrary, {
+            gameDifficulty: cloudH.gameDifficulty || localH?.gameDifficulty || 'medium',
+            storyProfile: normalizeStoryProfile(cloudH.storyProfile ?? localH?.storyProfile)
+          }),
           unlockedPetIds,
           habitatSlots: Math.max(cloudH.habitatSlots || 1, localH?.habitatSlots || 1, unlockedPetIds.length || 1),
           hasChosenStarterPet: cloudH.hasChosenStarterPet ?? (unlockedPetIds.length > 0),
@@ -12351,6 +12385,99 @@ class Store {
     if (inArray && inArray === target && sel && sel.id === heroId) sel.storyProfile = { ...next };
     this.saveState(true);
     return next;
+  }
+
+  /** This child's Picture Book Library state (level, read-along, bookmarks, recent reads). */
+  getPictureBookLibrary(heroId = null) {
+    const id = heroId || this.state.selectedHero?.id;
+    const sel = this.state.selectedHero;
+    const hero = sel && sel.id === id ? sel : (this.state.heroes || []).find((h) => h.id === id);
+    return normalizePictureBookLibrary(hero?.pictureBookLibrary, hero);
+  }
+
+  /** Persist a hero's pictureBookLibrary to both selectedHero and heroes[] without touching top-level keys. */
+  _writePictureBookLibrary(heroId, next) {
+    const id = heroId || this.state.selectedHero?.id;
+    const sel = this.state.selectedHero;
+    const inArray = (this.state.heroes || []).find((h) => h.id === id);
+    const clone = {
+      preferredLevel: next.preferredLevel,
+      readAlongOnly: next.readAlongOnly,
+      savedSlugs: [...next.savedSlugs],
+      recentlyOpened: next.recentlyOpened.map((item) => ({ ...item }))
+    };
+    if (sel && sel.id === id) sel.pictureBookLibrary = clone;
+    if (inArray) {
+      inArray.pictureBookLibrary = {
+        preferredLevel: next.preferredLevel,
+        readAlongOnly: next.readAlongOnly,
+        savedSlugs: [...next.savedSlugs],
+        recentlyOpened: next.recentlyOpened.map((item) => ({ ...item }))
+      };
+    }
+    this.saveState(true);
+    return clone;
+  }
+
+  /** Update a child's Picture Book Library filter preferences (preferredLevel / readAlongOnly). */
+  setPictureBookLibraryPrefs(heroId, patch = {}) {
+    const id = heroId || this.state.selectedHero?.id;
+    const sel = this.state.selectedHero;
+    const inArray = (this.state.heroes || []).find((h) => h.id === id);
+    const target = sel && sel.id === id ? sel : inArray;
+    if (!target) return null;
+    const current = normalizePictureBookLibrary(target.pictureBookLibrary, target);
+    const next = normalizePictureBookLibrary(
+      { ...current, ...(patch && typeof patch === 'object' ? patch : {}) },
+      target
+    );
+    return this._writePictureBookLibrary(id, next);
+  }
+
+  /** Bookmark or unbookmark a StoryWeaver picture book for the active (or specified) hero. */
+  toggleSavedPictureBook(slug, heroId = null) {
+    const id = heroId || this.state.selectedHero?.id;
+    const sel = this.state.selectedHero;
+    const inArray = (this.state.heroes || []).find((h) => h.id === id);
+    const target = sel && sel.id === id ? sel : inArray;
+    if (!target || typeof slug !== 'string') return { saved: false, savedSlugs: [] };
+    const cleanSlug = slug.trim();
+    if (!/^[0-9]+-[a-z0-9-]+$/i.test(cleanSlug)) return { saved: false, savedSlugs: [] };
+
+    const current = normalizePictureBookLibrary(target.pictureBookLibrary, target);
+    const exists = current.savedSlugs.includes(cleanSlug);
+    const savedSlugs = exists
+      ? current.savedSlugs.filter((s) => s !== cleanSlug)
+      : [cleanSlug, ...current.savedSlugs].slice(0, PICTURE_BOOK_SAVED_MAX);
+
+    const next = normalizePictureBookLibrary({ ...current, savedSlugs }, target);
+    this._writePictureBookLibrary(id, next);
+    return { saved: !exists, savedSlugs: next.savedSlugs };
+  }
+
+  /** Record a recently opened StoryWeaver picture book on the hero's shelf (never touches taskCompletionLogs). */
+  recordPictureBookOpen(book, heroId = null) {
+    const id = heroId || this.state.selectedHero?.id;
+    const sel = this.state.selectedHero;
+    const inArray = (this.state.heroes || []).find((h) => h.id === id);
+    const target = sel && sel.id === id ? sel : inArray;
+    if (!target) return null;
+
+    const entry = normalizeRecentPictureBook({
+      ...(book && typeof book === 'object' ? book : {}),
+      openedAt: Number.isFinite(Number(book?.openedAt)) && Number(book?.openedAt) > 0 ? Number(book.openedAt) : Date.now()
+    });
+    if (!entry) return null;
+
+    const current = normalizePictureBookLibrary(target.pictureBookLibrary, target);
+    const recentlyOpened = [
+      entry,
+      ...current.recentlyOpened.filter((item) => item.slug !== entry.slug)
+    ].slice(0, PICTURE_BOOK_RECENT_MAX);
+
+    const next = normalizePictureBookLibrary({ ...current, recentlyOpened }, target);
+    this._writePictureBookLibrary(id, next);
+    return entry;
   }
 
   // ---- Meal planner (shared/mealPlan.js) ----
