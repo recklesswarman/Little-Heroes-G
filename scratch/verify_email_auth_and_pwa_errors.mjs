@@ -179,6 +179,7 @@ assert(landingWithRedirectErr.includes('data-auth-error-message="true"'), 'Landi
 assert(landingWithRedirectErr.includes('auth-error-try-email-btn'), 'LandingAuthModal must offer Try Email Sign-In recovery button');
 assert(landingWithRedirectErr.includes('auth-error-use-code-btn'), 'LandingAuthModal must offer Use Sync Code recovery button');
 
+store.isParentSessionUnlocked = true;
 setHouseholdLinkModalState({ isOpen: true, authTab: 'google', authError: '' });
 delete store.state.household.parentUser;
 const householdWithRedirectErr = renderHouseholdLinkModal();
@@ -293,6 +294,7 @@ setLandingAuthUiState({
 const landingResetSuccessHtml = renderLandingAuthModal();
 assert(landingResetSuccessHtml.includes('data-auth-success-message="true"'), 'LandingAuthModal renders inline password reset confirmation notice');
 
+store.isParentSessionUnlocked = true;
 delete store.state.household.parentUser;
 setHouseholdLinkModalState({ isOpen: true, authTab: 'email', emailMode: 'signup', authError: '', authSuccess: '' });
 const householdEmailHtml = renderHouseholdLinkModal();

@@ -87,7 +87,7 @@ class AudioRecorderService {
 
     // 1. Audio Analyser for live bouncing soundwave bars
     try {
-      const AudioCtx = window.AudioContext || window.webkitAudioContext;
+      const AudioCtx = window.AudioContext;
       if (AudioCtx) {
         this.audioContext = new AudioCtx();
         const source = this.audioContext.createMediaStreamSource(stream);

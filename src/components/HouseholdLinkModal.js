@@ -25,12 +25,15 @@ export function setHouseholdLinkModalState(next = {}) {
 }
 
 export function renderHouseholdLinkModal() {
-  if (!isHouseholdModalOpen) return '';
+  if (!isHouseholdModalOpen || !store.isParentUnlocked()) {
+    isHouseholdModalOpen = false;
+    return '';
+  }
 
   const state = store.getState();
   const household = state.household;
-  const parentUser = household.parentUser;
-  const hasLinkedParentAccount = Boolean(parentUser && !parentUser.isAnonymous);
+  const parentUser = household.parentUser && !household.parentUser.isAnonymous ? household.parentUser : null;
+  const hasLinkedParentAccount = Boolean(parentUser);
   const linkSession = persistentLink.getSession();
   const isPersistentLinked = persistentLink.isLinked();
   const activeAuthError = householdAuthError || store.getAuthError();
@@ -321,6 +324,7 @@ export function renderHouseholdLinkModal() {
 
 export function initHouseholdModal() {
   window.addEventListener('open-household-modal', () => {
+    if (!store.isParentUnlocked()) return;
     isHouseholdModalOpen = true;
     store.notify();
   });
