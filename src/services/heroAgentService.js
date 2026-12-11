@@ -89,8 +89,8 @@ export function buildAppState(heroId) {
     dentalBadges: Array.isArray(hero.dentalBadges)
       ? hero.dentalBadges
       : (isSelectedHero ? (state.dentalBadges || []) : []),
-    lastFlossDate: (state.hygieneReminders?.[effectiveHeroId]?.flossDate) || null,
-    lastMouthwashDate: (state.hygieneReminders?.[effectiveHeroId]?.mouthwashDate) || null,
+    lastFlossDate: (store.getHygieneReminderDate ? store.getHygieneReminderDate(effectiveHeroId, 'floss') : state.hygieneReminders?.[effectiveHeroId]?.flossDate) || null,
+    lastMouthwashDate: (store.getHygieneReminderDate ? store.getHygieneReminderDate(effectiveHeroId, 'mouthwash') : state.hygieneReminders?.[effectiveHeroId]?.mouthwashDate) || null,
   };
 
   return {
