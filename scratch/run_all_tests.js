@@ -196,7 +196,9 @@ const testFiles = [
   // Ledger mode runs each action's own code and keeps balances on the server:
   'scratch/verify_ledger_parity.mjs',
   // Phase 6: One canonical App Hosting link, retired-host redirects, Pi kiosk URL & cache headers:
-  'scratch/verify_phase6_one_link.mjs'
+  'scratch/verify_phase6_one_link.mjs',
+  // Accessibility: Ensure entry HTML documents allow native pinch zoom (WCAG 2.2 SC 1.4.4):
+  'scratch/verify_viewport_zoom.mjs'
 ];
 
 let allPassed = true;
