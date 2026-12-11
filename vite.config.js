@@ -24,6 +24,10 @@ function computeBuildVersion() {
 }
 process.env.VITE_APP_BUILD_VERSION = computeBuildVersion();
 
+const bundleBudgets = JSON.parse(
+  readFileSync(new URL('./bundle-budgets.json', import.meta.url), 'utf8')
+);
+
 async function setupGeminiMiddleware(server) {
   let geminiService = null;
   let imageGenService = null;
@@ -318,7 +322,7 @@ function pwaPlugin() {
     workbox: {
       globPatterns: ['**/*.{js,css,html,ico}', 'icon-*.png', 'manifest.json', 'lottie/*.json'],
       globIgnores: ['**/node_modules/**', 'assets/3d/**'],
-      maximumFileSizeToCacheInBytes: 6 * 1024 * 1024,
+      maximumFileSizeToCacheInBytes: bundleBudgets.maxPrecacheFileBytes,
       navigateFallback: 'index.html',
       navigateFallbackDenylist: [/^\/api\//, /\/voice-lab\.html$/],
       cleanupOutdatedCaches: true,
@@ -400,6 +404,7 @@ export default defineConfig({
     // rather than data: URIs so audioWorklet.addModule() works under CSP/Safari
     // and Workbox precaches them cleanly.
     assetsInlineLimit: (filePath) => (filePath.endsWith('liveCaptureProcessor.js') ? false : undefined),
+    chunkSizeWarningLimit: Math.ceil(bundleBudgets.maxChunkBytes / 1000),
     rollupOptions: {
       input: {
         index: fileURLToPath(new URL('./index.html', import.meta.url)),
