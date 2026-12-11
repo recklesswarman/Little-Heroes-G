@@ -3,7 +3,7 @@ fastapi
 uvicorn[standard]
 firebase-admin
 python-dotenv
-pydantic>=2.0
+pydantic>=2.14.4
 httpx
 
 # Not a direct dependency of this service -- setuptools is pulled in
