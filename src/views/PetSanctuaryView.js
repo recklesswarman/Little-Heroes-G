@@ -200,10 +200,12 @@ export function renderPetSanctuaryView() {
           const eggTaps = eggCrackTaps[egg.id] || 0;
           const remaining = 3 - eggTaps;
           return `
-            <div 
+            <button 
+              type="button"
               id="magic-egg-pedestal" 
-              class="absolute z-20 bottom-8 px-6 py-4 rounded-3xl bg-surface-container/95 backdrop-blur-lg border-2 border-tertiary shadow-2xl flex flex-col items-center gap-2 animate-bounce cursor-pointer active:scale-95 transition-all max-w-xs"
+              class="btn-reset absolute z-20 bottom-8 px-6 py-4 rounded-3xl bg-surface-container/95 backdrop-blur-lg border-2 border-tertiary shadow-2xl flex flex-col items-center gap-2 animate-bounce cursor-pointer active:scale-95 transition-all max-w-xs"
               data-egg-id="${egg.id}"
+              aria-label="Crack mysterious magic egg, ${remaining} tap${remaining === 1 ? '' : 's'} left"
             >
               <div class="relative w-16 h-20 flex items-center justify-center">
                 <span class="text-5xl filter drop-shadow-[0_0_12px_#00d2d3] ${eggTaps > 0 ? 'animate-pulse' : ''}">🥚</span>
@@ -215,7 +217,7 @@ export function renderPetSanctuaryView() {
                 <span class="font-headline font-black text-sm text-tertiary-fixed block">Mysterious Magic Egg!</span>
                 <span class="text-[11px] font-bold text-on-surface-variant block">Tap to crack & hatch (${remaining} taps left)</span>
               </div>
-            </div>
+            </button>
           `;
         })() : ''}
 
@@ -1226,7 +1228,7 @@ export function attachPetSanctuaryListeners() {
       if (wId) {
         store.setActiveWorkoutId(wId);
       }
-      store.saveState(true);
+      store.saveState();
       store.closeSanctuaryDrawer();
       store.navigate('dino_workout');
     });
@@ -1361,6 +1363,7 @@ export function attachPetSanctuaryListeners() {
   const eggEl = document.getElementById('magic-egg-pedestal');
   if (eggEl) {
     eggEl.addEventListener('click', () => {
+      const wasFocused = document.activeElement === eggEl;
       const eggId = eggEl.getAttribute('data-egg-id');
       eggCrackTaps[eggId] = (eggCrackTaps[eggId] || 0) + 1;
       
@@ -1369,6 +1372,9 @@ export function attachPetSanctuaryListeners() {
         eggEl.classList.add('animate-ping');
         setTimeout(() => { eggEl.classList.remove('animate-ping'); }, 300);
         store.notify();
+        if (wasFocused) {
+          document.getElementById('magic-egg-pedestal')?.focus();
+        }
       } else {
         // Hatch!
         Sound.fanfare();
