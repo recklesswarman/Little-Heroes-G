@@ -126,8 +126,8 @@ await test('library view shows seed books with escaped credits and license link'
   const hrefs = [...html.matchAll(/href="([^"]+)"/g)].map(m => m[1]);
   assert.ok(hrefs.some(h => {
     const u = new URL(h);
-    return u.origin === 'https://storyweaver.org.in' && u.pathname === '/en/stories/16411-too-big-too-small';
-  }), 'links the book on storyweaver.org.in');
+    return u.origin === 'https://storyweaver.org.in' && u.pathname === '/en/stories/10118-ammachi-s-amazing-machines';
+  }), 'links the default Level 2 seed book on storyweaver.org.in');
   assert.ok(html.includes('rel="noopener noreferrer"'));
   assert.ok(!html.includes('<script'), 'no raw script tags');
 });

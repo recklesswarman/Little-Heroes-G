@@ -251,7 +251,7 @@ export function renderDancePartyView() {
           </div>
 
           <!-- Pet Avatar Actor -->
-          <div id="arcade-pet-actor" class="relative cursor-pointer group select-none">
+          <button type="button" id="arcade-pet-actor" class="btn-reset relative cursor-pointer group select-none rounded-full" aria-label="Tap ${petName} to warm up">
             <div class="w-32 h-32 sm:w-36 sm:h-36 rounded-full bg-linear-to-b from-primary/20 to-surface-container-highest/80 border-4 border-primary p-2 flex items-center justify-center shadow-[0_0_30px_rgba(46,204,113,0.35)] transition-transform group-hover:scale-105 active:scale-95 ${petAnimation}">
               <img src="${escapeHtml(petAvatarUrl)}" alt="${petName}" class="w-full h-full object-contain drop-shadow-xl" />
             </div>
@@ -263,10 +263,10 @@ export function renderDancePartyView() {
                 : ''
             }
 
-            <div class="absolute -bottom-1.5 left-1/2 -translate-x-1/2 bg-surface-container-high px-2.5 py-0.5 rounded-full border border-primary/40 text-[9px] font-black uppercase text-primary tracking-wider shadow-sm">
+            <div class="absolute -bottom-1.5 left-1/2 -translate-x-1/2 bg-surface-container-high px-2.5 py-0.5 rounded-full border border-primary/40 text-[9px] font-black uppercase text-primary tracking-wider shadow-sm whitespace-nowrap">
               Tap to Warm Up!
             </div>
-          </div>
+          </button>
 
           <!-- Quick Warmup Actions -->
           <div class="flex flex-wrap items-center justify-center gap-2 pt-2 z-10">
@@ -1393,7 +1393,7 @@ export function attachDancePartyEvents() {
         colors: ['#2ecc71', '#ffb961', '#3498db', '#f1c40f', '#ff5252']
       });
       store.awardDancePartyRewards(5, 'disco_confetti');
-      store.saveState(true);
+      store.saveState();
     });
   }
 
@@ -1824,7 +1824,7 @@ function startTreatTimer(hero) {
       if (currentPet) {
         store.addPetTrainingXp(currentPet.id, 25);
       }
-      store.saveState(true);
+      store.saveState();
       if (isToddlerHero(hero)) {
         voicePrompts.speak('Great job feeding your pet!');
       }
@@ -1882,7 +1882,7 @@ function handleMemoryCardClick(idx, hero) {
         if (currentPet) {
           store.addPetTrainingXp(currentPet.id, 25);
         }
-        store.saveState(true);
+        store.saveState();
         if (isToddlerHero(hero)) {
           voicePrompts.speak('Wonderful! You found all the pairs!');
         }
@@ -1968,7 +1968,7 @@ function finishColorDashGame(hero) {
   if (currentPet) {
     store.addPetTrainingXp(currentPet.id, 20 + colorDashScore * 2);
   }
-  store.saveState(true);
+  store.saveState();
   if (isToddlerHero(hero)) {
     voicePrompts.speak('Wow, great color spotting!');
   }
@@ -2111,7 +2111,7 @@ function finishEchoMatchGame(hero, won) {
     if (currentPet) {
       store.addPetTrainingXp(currentPet.id, 25);
     }
-    store.saveState(true);
+    store.saveState();
     if (isToddlerHero(hero)) {
       voicePrompts.speak('Amazing memory! You matched the whole pattern!');
     }
@@ -2171,7 +2171,7 @@ function finishDiscoChallenge(hero) {
   if (currentPet) {
     store.addPetTrainingXp(currentPet.id, 30);
   }
-  store.saveState(true);
+  store.saveState();
   if (isToddlerHero(hero)) {
     voicePrompts.speak('Amazing dancing! You did it!');
   }

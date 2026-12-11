@@ -1,8 +1,52 @@
-# Agent Verification Guide
+# Agent Guidelines & Verification Guide
 
-For general repository conventions, deployment architecture, and Node/Firebase workflows, see `CLAUDE.md`.
+For general repository conventions, deployment architecture, PWA caching, store migration conventions, and Node/Firebase workflows, see `CLAUDE.md`.
 
-## AGY Python Microservice (`little-heroes-agy-service/`)
+This repository enforces local parity with GitHub Actions CI so changes are verified before pushing.
+
+## Local CI Verification Commands
+
+Pull requests targeting `main` run `.github/workflows/ci.yml`, which executes `root-tests`, `root-lint-build`, `functions`, `functions-ledger`, `ledger-emulator`, and `agy-service` in parallel and aggregates the first four under the required `test` status check.
+
+Run the equivalent checks locally from the repository root before opening or updating a pull request:
+
+### 1. Root Tests (`root-tests`)
+- **Full suite (default, continue-and-summarize)**:
+  ```bash
+  npm test
+  ```
+  Runs all scripts registered in `scratch/run_all_tests.js` (180s timeout per script), prints a consolidated summary of passed, failed, and timed-out scripts, and exits with status `1` if any script fails or times out.
+- **Fail-fast mode (stop on first failure for rapid local debugging)**:
+  ```bash
+  npm test -- --fail-fast
+  ```
+  (Equivalently: `node scratch/run_all_tests.js --fail-fast`.)
+- **Python prerequisite**: `scratch/verify_pi_voice_extras.mjs` invokes `python3 scratch/fixtures/check_voice_extras.py`, which requires Python 3.12 with `numpy` (`python -m pip install --quiet numpy`).
+
+### 2. Root Lint & Build (`root-lint-build`)
+```bash
+npm ci
+node scripts/verify-workflow-action-pins.mjs
+npm run lint
+npm run build
+```
+
+### 3. Firebase Functions (`functions`)
+```bash
+(cd functions && npm ci && npm run lint && npm run build)
+```
+
+### 4. Firebase Ledger Functions (`functions-ledger`)
+```bash
+(cd functions-ledger && npm ci && npm run lint && npm run build)
+```
+
+### 5. Ledger Firestore Emulator Suite (`ledger-emulator`, requires Java 21)
+```bash
+npx firebase-tools emulators:exec --only firestore --project little-heroes-quest-8842 "node scratch/verify_ledger_emulator.mjs && node scratch/verify_ledger_backfill_rollback.mjs && node scratch/verify_ledger_restore_snapshot.mjs && node scratch/verify_ledger_bridge_contract.mjs && node scratch/verify_ledger_security.mjs && node scratch/verify_ledger_seed.mjs && node scratch/verify_household_admin_reader.mjs && node scratch/verify_domain_split_emulator.mjs && node scratch/verify_phase5_subcollections_and_hardening.mjs && node scratch/verify_household_copy_emulator.mjs && node scratch/verify_ledger_switch_gaps_emulator.mjs && node scratch/verify_ledger_practice_flows.mjs && node scratch/verify_ledger_read_batching.mjs"
+```
+
+### 6. AGY Python Microservice (`agy-service`, `little-heroes-agy-service/`)
 
 Pull requests targeting `main` run the `agy-service` job in `.github/workflows/ci.yml` on Python 3.12. Run these exact commands from the repository root to reproduce the CI checks locally before pushing:
 
@@ -29,3 +73,24 @@ Pull requests targeting `main` run the `agy-service` job in `.github/workflows/c
    ```bash
    docker buildx build -f little-heroes-agy-service/Dockerfile little-heroes-agy-service
    ```
+
+### 7. Cloudflare Image Worker (`cloudflare-worker/`)
+
+When modifying the Cloudflare image Worker (`cloudflare-worker/`), also run:
+```bash
+node scratch/verify_worker_hardening.mjs
+node scratch/verify_worker_contract.mjs
+node scratch/verify_cloudflare_worker_origin.mjs
+```
+
+## GitHub Actions Pinning Policy
+
+- Every remote `uses:` reference in `.github/workflows/*.yml` **must** be pinned to an exact 40-character lowercase hexadecimal commit SHA with a trailing version comment (for example, `uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0`).
+- The `root-lint-build` job in `.github/workflows/ci.yml` runs `node scripts/verify-workflow-action-pins.mjs` on every pull request targeting `main` and fails fast if any unpinned tag is introduced.
+- Weekly dependency and GitHub Actions SHA updates are automated via `.github/dependabot.yml`.
+
+## Testing Conventions
+
+- Register any new `scratch/verify_*.js`, `scratch/verify_*.mjs`, or `scratch/test_*.cjs` script in `scratch/run_all_tests.js`.
+- Use `scratch/setup_mock_env.js` when writing view-rendering tests that need a mock DOM/`document`/`localStorage` under plain Node.
+- Keep `CLAUDE.md` aligned whenever CI or local testing commands change.
