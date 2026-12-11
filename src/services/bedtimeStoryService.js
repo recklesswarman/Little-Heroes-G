@@ -34,14 +34,16 @@ import { getServerApiBase } from './serverApi.js';
 
 /**
  * Resolves which pet's voice should narrate bedtime stories: a parent-chosen
- * override (store.getBedtimeSanctuaryState().bedtimeVoicePetId, set from the
+ * override (store.getBedtimeNarratorPetId(), set from the
  * Parent Portal settings tab) takes precedence over whichever pet the child
  * currently has active, so a parent can pick a calmer/different narrator
  * voice without changing the child's active companion.
  */
 export function resolveBedtimeNarratorPetId(fallbackPetId) {
   try {
-    const override = store.getBedtimeSanctuaryState?.()?.bedtimeVoicePetId;
+    const override = store.getBedtimeNarratorPetId
+      ? store.getBedtimeNarratorPetId()
+      : store.getBedtimeSanctuaryState?.()?.bedtimeVoicePetId;
     if (override) return override;
   } catch {}
   // Dedicated unified bedtime narrator (Luna soothing storyteller) for cohesive storybook narration
