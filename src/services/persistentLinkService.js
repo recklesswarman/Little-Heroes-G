@@ -247,18 +247,18 @@ class PersistentLinkService {
   async lookupHouseholdForUser(userIdOrEmail) {
     if (!isFirebaseAvailable || !db || !userIdOrEmail || isQuotaExhaustedGlobal()) return null;
 
+    const rawInput = String(userIdOrEmail).trim();
+    if (!rawInput) return null;
+
+    const isEmail = rawInput.includes('@');
+    const lookupKey = isEmail
+      ? 'email_' + rawInput.toLowerCase().replace(/[^a-z0-9]/g, '_')
+      : rawInput;
+
     try {
       await ensureAuthReady();
-      // 1. Direct lookup by ID
-      const userHouseholdRef = doc(db, "user_households", userIdOrEmail);
-      let snap = await getDoc(userHouseholdRef);
-
-      // 2. If not found and it might be an email, check email key
-      if (!snap.exists() && userIdOrEmail.includes('@')) {
-        const emailKey = 'email_' + userIdOrEmail.trim().toLowerCase().replace(/[^a-z0-9]/g, '_');
-        const emailRef = doc(db, "user_households", emailKey);
-        snap = await getDoc(emailRef);
-      }
+      const lookupRef = doc(db, "user_households", lookupKey);
+      const snap = await getDoc(lookupRef);
 
       if (snap.exists()) {
         const data = snap.data();
@@ -274,6 +274,11 @@ class PersistentLinkService {
       if (isQuotaError(e)) {
         markQuotaExhaustedGlobal();
       } else {
+        const code = String(e?.code || '').toLowerCase();
+        const msg = String(e?.message || '').toLowerCase();
+        if (code === 'permission-denied' || msg.includes('permission-denied') || msg.includes('insufficient permissions')) {
+          return null;
+        }
         console.warn("Could not lookup user household:", e.message);
       }
     }

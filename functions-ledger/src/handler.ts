@@ -7,6 +7,8 @@ import {
   requireMember,
   requireParentSession,
   handleJoinHousehold,
+  handleAddParent,
+  handleRemoveParent,
   handleRevokeDevice,
   handleVerifyParentPin,
   handleSetParentPin
@@ -251,7 +253,13 @@ export async function dispatchLedgerAction(
 
   // --- Auth & membership actions ---
   if (action === "joinHousehold") {
-    return handleJoinHousehold(db, code, auth, args);
+    return handleJoinHousehold(db, code, auth, args, nowMs);
+  }
+  if (action === "addParent") {
+    return handleAddParent(db, code, auth, args, nowMs);
+  }
+  if (action === "removeParent") {
+    return handleRemoveParent(db, code, auth, args, nowMs);
   }
   if (action === "revokeDevice") {
     return handleRevokeDevice(db, code, auth, args, nowMs);
