@@ -249,7 +249,9 @@ const testFiles = [
   // Per-hero personalization profile & closed-loop report steering:
   'scratch/verify_per_hero_personalization_and_steering.mjs',
   // Shared sensor permission service with pre-flight primers & recovery (Toothbrush Battle + Chore Photo Proof):
-  'scratch/verify_sensor_permission_primers.mjs'
+  'scratch/verify_sensor_permission_primers.mjs',
+  // PWA app-shell precaching, runtime chunk/Lottie caching, and deferred SW registration:
+  'scratch/verify_pwa_shell_precache.mjs'
 ];
 
 const TIMEOUT_MS = 180000;
