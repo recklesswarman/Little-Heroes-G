@@ -269,6 +269,21 @@ tools_mod.ALL_REX_TOOLS = []
 tools_mod.request_state = types.SimpleNamespace(seed=lambda *a, **k: None, clear=lambda *a, **k: None)
 sys.modules['tools'] = tools_mod
 
+class FakeRexAgentResponse:
+    def __init__(self, reply='', emotion='excited', voice_tone='energetic', parent_note=None, **kw):
+        self.reply = reply
+        self.emotion = emotion
+        self.voice_tone = voice_tone
+        self.parent_note = parent_note
+        for k, v in kw.items():
+            setattr(self, k, v)
+    def model_copy(self):
+        return FakeRexAgentResponse(**self.__dict__)
+
+schemas_mod = types.ModuleType('schemas')
+schemas_mod.RexAgentResponse = FakeRexAgentResponse
+sys.modules['schemas'] = schemas_mod
+
 import importlib
 rc = importlib.import_module('agents.rex_companion')
 
