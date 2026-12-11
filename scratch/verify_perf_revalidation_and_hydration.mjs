@@ -85,13 +85,15 @@ await test('index.html omits meta cache tags and includes preconnect hints for F
   assert.ok(!/http-equiv=["']Cache-Control["']/i.test(html), 'index.html must not contain meta Cache-Control');
   assert.ok(!/http-equiv=["']Pragma["']/i.test(html), 'index.html must not contain meta Pragma');
   assert.ok(!/http-equiv=["']Expires["']/i.test(html), 'index.html must not contain meta Expires');
+  const preconnectHrefs = new Set(
+    [...html.matchAll(/<link\s+rel="preconnect"\s+href="([^"]+)"\s+crossorigin\s*\/>/g)].map((m) => m[1])
+  );
   for (const origin of [
     'https://firestore.googleapis.com',
     'https://identitytoolkit.googleapis.com',
     'https://lh3.googleusercontent.com'
   ]) {
-    const re = new RegExp(`<link\\s+rel="preconnect"\\s+href="${origin.replace(/\./g, '\\.')}"\\s+crossorigin\\s*/>`);
-    assert.match(html, re, `index.html missing preconnect hint for ${origin}`);
+    assert.ok(preconnectHrefs.has(origin), `index.html missing preconnect hint for ${origin}`);
   }
 });
 
