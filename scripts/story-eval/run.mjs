@@ -30,7 +30,7 @@ import { chromium } from 'playwright';
 import { evalCases, pictureCases } from './cases.js';
 import { scoreStoryText, aggregate, judgePrompt, parseJudge, compareToBaseline, renderMarkdown } from './score.js';
 import {
-  characterSheetSignature, characterSheetPrompt, characterSheetShortPrompt, characterSheetSeed, heroHairFor, petSkinFor
+  characterSheetSignature, characterSheetPrompt, characterSheetSeed, heroHairFor, petSkinFor
 } from '../../shared/storyEngine/characterSheet.js';
 import { parsePoseVerdict, sheetRejected, shouldRedrawForPose, redrawLine } from '../../shared/storyEngine/picturePose.js';
 import { scenePromptFromPlan, buildDetailedPrompt, extractSceneMoment } from '../../shared/storyEngine/scenes.js';
@@ -203,7 +203,7 @@ async function main() {
       let draws = 0;
       for (let attempt = 0; attempt < APP.MAX_SHEET_DRAWS; attempt++) {
         const { uri } = await drawImage({
-          prompt: characterSheetPrompt(look), shortPrompt: characterSheetShortPrompt(look),
+          prompt: characterSheetPrompt(look),
           seed: characterSheetSeed(sig, attempt), negative_prompt: APP.SHEET_NEGATIVE
         }, 40000);
         const small = uri ? await canvasJpeg(uri) : '';
@@ -269,12 +269,11 @@ async function main() {
               setting: 'a magical bedtime realm', centralObject: 'a softly glowing Starlight Lantern',
               chapterIndex: n - 1, sceneType: scene, realmId: c.realmId
             });
-            const shortPrompt = planned ? planned.prompt : prompt.slice(0, 300);
             const pSkin = planned?.petSkin || '';
             const seed = planned?.seed ?? ((Math.floor(Math.random() * 2147483646)) + 1);
             const referenceImages = sheet?.reference ? [sheet.reference] : undefined;
             const pic = { chapter: n, scene, planned: !!planned, petSkin: pSkin || petSkin, drawn: false, redrawn: false, redrawDrawn: false };
-            const first = await drawImage({ prompt, shortPrompt, seed, negative_prompt: APP.PICTURE_NEGATIVE, referenceImages }, referenceImages ? 35000 : 22000);
+            const first = await drawImage({ prompt, seed, negative_prompt: APP.PICTURE_NEGATIVE, referenceImages }, referenceImages ? 35000 : 22000);
             pic.ms = first.ms;
             if (first.quota) { pic.quota = true; return pic; }
             if (!first.uri) return pic;
@@ -286,7 +285,7 @@ async function main() {
               pic.redrawn = true;
               const second = await drawImage({
                 prompt: `${redrawLine(pic.firstVerdict, { petSkin: pSkin, petNoun: planned?.petNoun || '' })} ${prompt}`,
-                shortPrompt, seed: retrySeed(seed), negative_prompt: APP.PICTURE_NEGATIVE, referenceImages
+                seed: retrySeed(seed), negative_prompt: APP.PICTURE_NEGATIVE, referenceImages
               }, referenceImages ? 35000 : 22000);
               if (second.uri) {
                 pic.redrawDrawn = true;

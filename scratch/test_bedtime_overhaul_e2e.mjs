@@ -247,9 +247,9 @@ runTest('tier1', 'F1', 'T1_F1_1: buildBedtimeIllustrationPrompt includes full ch
   assertTrue(!prompt.includes('slice(0, 150)'), 'Prompt must not be sliced to 150 characters');
 });
 
-runTest('tier1', 'F1', 'T1_F1_2: bedtimeIllustrationService.buildPrompt embeds chapterText into generated prompt', () => {
+runTest('tier1', 'F1', 'T1_F1_2: bedtimeIllustrationService.buildDetailedPrompt embeds chapterText into generated prompt', () => {
   const service = new BedtimeIllustrationService();
-  const prompt = service.buildPrompt({
+  const prompt = service.buildDetailedPrompt({
     heroName: 'Leo',
     petName: 'Luna',
     petArchetype: 'dragon',
@@ -258,9 +258,10 @@ runTest('tier1', 'F1', 'T1_F1_2: bedtimeIllustrationService.buildPrompt embeds c
     magicItem: 'Starlight Lantern',
     chapterText: sampleNarrativeCh1
   });
-  assertTrue(prompt.includes('Leo') && prompt.includes('Luna'), 'Prompt must contain hero and pet names');
-  assertTrue(prompt.includes('Starlight Lantern') || prompt.includes('Starlight Threshold'), 'Prompt must incorporate chapter narrative elements');
-  assertTrue(prompt.includes('3D Pixar') || prompt.includes('Pixar'), 'Prompt must specify 3D Pixar style');
+  assertTrue(prompt.length > 300, `Expected detailed prompt length > 300, got ${prompt.length}`);
+  assertTrue(/dragon/i.test(prompt), 'Prompt must contain companion archetype');
+  assertTrue(/starlight lantern|starlight threshold/i.test(prompt), 'Prompt must incorporate chapter narrative elements');
+  assertTrue(/clay|claymation/i.test(prompt), 'Prompt must specify 3D clay storybook style');
 });
 
 runTest('tier1', 'F1', 'T1_F1_3: Chapter narrative characters and landmarks appear verbatim in prompt', () => {
