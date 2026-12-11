@@ -14,6 +14,7 @@ if (!getApps().length) {
 }
 
 export interface ChatWithPetData {
+  householdCode?: string;
   heroId?: string;
   childName?: string;
   heroName?: string;
@@ -43,32 +44,120 @@ export function resolveAgeTier(ageTier?: unknown, childAge?: unknown): "toddler"
   return "toddler";
 }
 
-export const chatWithPet = onCall(
-  { secrets: ["GEMINI_API_KEY"], cors: true },
-  async (request) => {
-    // Initialize Gemini using the secret from process.env inside the request
-    const ai = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY });
-    const db = getFirestore();
+export interface ChatWithPetDeps {
+  db?: ReturnType<typeof getFirestore>;
+  createAI?: () => { models: { generateContent: (...args: any[]) => Promise<any> } };
+}
 
-    const {
-      heroId = "Little Hero",
-      childName: passedChildName,
-      heroName: passedHeroName,
-      message,
-      currentHabit,
-      petId,
-      ageTier,
-      childAge,
-      clientHour,
-      timezoneOffsetMinutes,
-      avoidTopics: clientAvoidTopics,
-    } = (request.data || {}) as ChatWithPetData;
-    if (!message || !message.trim()) {
-      throw new HttpsError("invalid-argument", "Missing message.");
+const HOUSEHOLD_CODE_PATTERN = /^[A-Za-z0-9_-]{4,32}$/;
+
+export function normalizeHouseholdCode(raw: unknown): string {
+  const code = String(raw || "").trim().toUpperCase();
+  if (!HOUSEHOLD_CODE_PATTERN.test(code)) {
+    throw new HttpsError("invalid-argument", "Invalid household code.");
+  }
+  return code;
+}
+
+export function validateHeroId(raw: unknown): string {
+  if (typeof raw !== "string") {
+    throw new HttpsError("invalid-argument", "Invalid heroId.");
+  }
+  const heroId = raw.trim();
+  if (
+    !heroId ||
+    heroId.length > 128 ||
+    heroId === "." ||
+    heroId.includes("/") ||
+    heroId.includes("..")
+  ) {
+    throw new HttpsError("invalid-argument", "Invalid heroId.");
+  }
+  return heroId;
+}
+
+function heroListContains(list: unknown, heroId: string): boolean {
+  if (!Array.isArray(list)) return false;
+  return list.some((entry) => {
+    if (typeof entry === "string") return entry === heroId;
+    return Boolean(entry && typeof entry === "object" && (entry as { id?: unknown }).id === heroId);
+  });
+}
+
+function heroMapContains(map: unknown, heroId: string): boolean {
+  if (!map || typeof map !== "object" || Array.isArray(map)) return false;
+  return Object.prototype.hasOwnProperty.call(map, heroId) && Boolean((map as Record<string, unknown>)[heroId]);
+}
+
+function householdHasHero(householdData: Record<string, unknown> | undefined, heroId: string): boolean {
+  if (!householdData) return false;
+  if (heroMapContains(householdData.heroesMap, heroId)) return true;
+  if (heroListContains(householdData.heroes, heroId)) return true;
+  const snapshot = householdData.stateSnapshot as Record<string, unknown> | undefined;
+  if (snapshot && typeof snapshot === "object") {
+    if (heroMapContains(snapshot.heroesMap, heroId)) return true;
+    if (heroListContains(snapshot.heroes, heroId)) return true;
+  }
+  return false;
+}
+
+export async function handleChatWithPet(
+  request: { auth?: { uid?: string } | null; data?: unknown },
+  deps: ChatWithPetDeps = {}
+) {
+  const uid = request.auth?.uid;
+  if (!request.auth || !uid) {
+    throw new HttpsError("unauthenticated", "Sign in to chat with your pet.");
+  }
+
+  const {
+    householdCode: rawHouseholdCode,
+    heroId: rawHeroId,
+    childName: passedChildName,
+    heroName: passedHeroName,
+    message,
+    currentHabit,
+    petId,
+    ageTier,
+    childAge,
+    clientHour,
+    timezoneOffsetMinutes,
+    avoidTopics: clientAvoidTopics,
+  } = (request.data || {}) as ChatWithPetData;
+  if (!message || !message.trim()) {
+    throw new HttpsError("invalid-argument", "Missing message.");
+  }
+  if (message.length > 500) {
+    throw new HttpsError("invalid-argument", "Message is too long.");
+  }
+
+  const householdCode = normalizeHouseholdCode(rawHouseholdCode);
+  const heroId = validateHeroId(rawHeroId);
+
+  const db = deps.db || getFirestore();
+  const householdRef = db.collection("households").doc(householdCode);
+
+  const memberSnap = await householdRef.collection("members").doc(uid).get();
+  if (!memberSnap.exists) {
+    throw new HttpsError("permission-denied", "Caller is not a household member.");
+  }
+
+  const householdHeroSnap = await householdRef.collection("heroes").doc(heroId).get();
+  let ownsHero = householdHeroSnap.exists;
+  if (!ownsHero) {
+    const householdSnap = await householdRef.get();
+    const householdData = householdSnap.exists ? (householdSnap.data() as Record<string, unknown>) : undefined;
+    ownsHero = householdHasHero(householdData, heroId);
+  }
+  if (!ownsHero) {
+    const legacyHeroSnap = await db.collection("heroes").doc(heroId).get();
+    if (legacyHeroSnap.exists && legacyHeroSnap.data()?.parentUid === uid) {
+      ownsHero = true;
     }
-    if (message.length > 500) {
-      throw new HttpsError("invalid-argument", "Message is too long.");
-    }
+  }
+  if (!ownsHero) {
+    throw new HttpsError("permission-denied", "Hero does not belong to this household.");
+  }
 
     const childName = (passedChildName && passedChildName.trim())
       || (passedHeroName && passedHeroName.trim())
@@ -208,6 +297,8 @@ You are ${pet.name}, a ${pet.personality} talking to ${childName} (ages 5–8).
     contents.push({ role: "user", parts: [{ text: promptContext }] });
 
     // 5. Query Gemini with configured persona & token limit
+    // Initialize Gemini only after auth, ownership, and guardrail checks pass.
+    const ai = deps.createAI ? deps.createAI() : new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY });
     // The model's thinking tokens count against maxOutputTokens: with a budget of 60-100 tokens the reply used
     // to come back empty or cut off mid-sentence. Thinking is switched off (plain retry if the model rejects
     // that) and the limit leaves room for the 1-2 sentences the persona asks for.
@@ -221,7 +312,6 @@ You are ${pet.name}, a ${pet.personality} talking to ${childName} (ages 5–8).
         maxOutputTokens,
         ...(withoutThinking ? { thinkingConfig: { thinkingBudget: 0 } } : {}),
         // Strictest filter level on all four categories.
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any
         safetySettings: CHAT_SAFETY_SETTINGS as any,
       },
     });
@@ -306,6 +396,10 @@ You are ${pet.name}, a ${pet.personality} talking to ${childName} (ages 5–8).
     }
 
     return { reply: replyText, petName: pet.name, safetyEvents };
-  }
+}
+
+export const chatWithPet = onCall(
+  { secrets: ["GEMINI_API_KEY"], cors: true },
+  async (request) => handleChatWithPet(request)
 );
 

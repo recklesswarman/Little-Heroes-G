@@ -4,6 +4,7 @@
 
 import { store } from "../state/store.js";
 import { Sound } from "../audio/sfx.js";
+import { ensureAuthReady } from "../config/firebase.js";
 import { geminiLiveService } from "./geminiLiveService.js";
 import { speakCompanion, unlockVoiceAudio, isRexSpeaking } from "./voiceService.js";
 import { triggerInteractiveCelebration } from "../components/InteractiveCelebrationOverlay.js";
@@ -500,28 +501,33 @@ class RexVoiceEngine {
 
       // Try Firebase Cloud Functions via unified adapter
       try {
-        const fnData = await cloudFunctionsService.chatWithPet({
-          message,
-          heroId: activeHero?.id,
-          petId: activePetId,
-          petName: activePetName,
-          childName: heroName
-        });
-        if (fnData?.reply && !fnData.offline && !fnData.fallback) {
-          store.setLiveRexState({ lastRexTranscript: fnData.reply }, true);
-          if (fnData.awardedHabit) {
-            const res = store.claimCompanionHabit(fnData.awardedHabit);
-            if (res?.isNew) {
-              triggerInteractiveCelebration({
-                text: `+${res.coins} Coins! Habit Complete!`,
-                subtext: 'Awesome job!',
-                coins: res.coins,
-                emojis: ['⭐', '🦖', '✨']
-              });
+        const householdCode = String(store.getState?.()?.household?.syncCode || '').trim().toUpperCase();
+        if (householdCode) {
+          await ensureAuthReady?.();
+          const fnData = await cloudFunctionsService.chatWithPet({
+            householdCode,
+            message,
+            heroId: activeHero?.id,
+            petId: activePetId,
+            petName: activePetName,
+            childName: heroName
+          });
+          if (fnData?.reply && !fnData.offline && !fnData.fallback) {
+            store.setLiveRexState({ lastRexTranscript: fnData.reply }, true);
+            if (fnData.awardedHabit) {
+              const res = store.claimCompanionHabit(fnData.awardedHabit);
+              if (res?.isNew) {
+                triggerInteractiveCelebration({
+                  text: `+${res.coins} Coins! Habit Complete!`,
+                  subtext: 'Awesome job!',
+                  coins: res.coins,
+                  emojis: ['⭐', '🦖', '✨']
+                });
+              }
             }
+            this.speak(fnData.reply, activePetId);
+            return fnData.reply;
           }
-          this.speak(fnData.reply, activePetId);
-          return fnData.reply;
         }
       } catch (fnErr) {
         console.warn("Cloud Functions chat notice, switching to resilient local fallback:", fnErr?.message || fnErr);

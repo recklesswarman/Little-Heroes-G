@@ -127,7 +127,7 @@ await check('server/rexAgentService.js resolves all 24 numeric pet IDs to their 
 await check('buildChatWithPetPayload derives ageTier from store.isEasyMode() and includes full contract', () => {
   const fixedNow = new Date(2026, 5, 10, 14, 30, 0);
   const mockStoreKid = {
-    getState: () => ({ selectedHero: { id: 'hero_7', name: 'Sam' } }),
+    getState: () => ({ household: { syncCode: 'hero-8842' }, selectedHero: { id: 'hero_7', name: 'Sam' } }),
     getSelectedHero: () => ({ id: 'hero_7', name: 'Sam' }),
     getActivePet: () => ({ id: '23', name: 'Barnaby the Bear' }),
     isEasyMode: () => false
@@ -137,6 +137,7 @@ await check('buildChatWithPetPayload derives ageTier from store.isEasyMode() and
     { store: mockStoreKid, now: fixedNow, householdAvoidTopics: () => ['spiders'] }
   );
   assert.deepStrictEqual(kidPayload, {
+    householdCode: 'HERO-8842',
     heroId: 'hero_7',
     petId: '23',
     childName: 'Sam',
@@ -161,10 +162,12 @@ await check('cloudFunctionsService, heroAgentService, rexCompanionEngine, and ge
   const capturedPayloads = [];
   const origFunctions = cloudFunctionsService.functionsInstance;
   const origFactory = cloudFunctionsService.callableFactory;
+  const origEnsureAuthReady = cloudFunctionsService.ensureAuthReady;
   const origFetch = globalThis.fetch;
   const origIsEasyMode = store.isEasyMode;
   const origGetActivePet = store.getActivePet;
   const origSelectedHero = store.state.selectedHero;
+  const origHousehold = store.state.household;
   const origLiveSpeak = rexEngine.speak;
 
   // Pin clock to midday so bedtime gate never fires during test
@@ -178,12 +181,14 @@ await check('cloudFunctionsService, heroAgentService, rexCompanionEngine, and ge
   };
 
   try {
+    store.state.household = { ...(origHousehold || {}), syncCode: 'HERO-8842' };
     store.state.selectedHero = { ...(origSelectedHero || {}), id: 'hero_kid_7', name: 'Sam', activePetId: '23', gameDifficulty: 'medium' };
     store.isEasyMode = () => false;
     store.getActivePet = () => ({ id: '23', key: 'barnaby', name: 'Barnaby the Bear', shortName: 'Barnaby' });
     store.updateStoryControls({ avoidTopics: ['spiders'] });
 
     cloudFunctionsService.functionsInstance = { _mock: true };
+    cloudFunctionsService.ensureAuthReady = async () => ({ uid: 'test_uid' });
     cloudFunctionsService.callableFactory = (_fn, name) => {
       assert.strictEqual(name, 'chatWithPet');
       return async (payload) => {
@@ -210,6 +215,7 @@ await check('cloudFunctionsService, heroAgentService, rexCompanionEngine, and ge
 
     assert.ok(capturedPayloads.length >= 4, `Expected >= 4 unified chatWithPet calls, got ${capturedPayloads.length}`);
     for (const p of capturedPayloads) {
+      assert.strictEqual(p.householdCode, 'HERO-8842');
       assert.strictEqual(p.heroId, 'hero_kid_7');
       assert.strictEqual(p.petId, '23');
       assert.strictEqual(p.childName, 'Sam');
@@ -225,9 +231,11 @@ await check('cloudFunctionsService, heroAgentService, rexCompanionEngine, and ge
     globalThis.fetch = origFetch;
     cloudFunctionsService.functionsInstance = origFunctions;
     cloudFunctionsService.callableFactory = origFactory;
+    cloudFunctionsService.ensureAuthReady = origEnsureAuthReady;
     store.isEasyMode = origIsEasyMode;
     store.getActivePet = origGetActivePet;
     store.state.selectedHero = origSelectedHero;
+    store.state.household = origHousehold;
     rexEngine.speak = origLiveSpeak;
   }
 });

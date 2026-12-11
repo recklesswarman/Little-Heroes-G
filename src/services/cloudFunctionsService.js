@@ -1,13 +1,12 @@
 import { httpsCallable } from "firebase/functions";
-import { signInAnonymously } from "firebase/auth";
 import { guardReplyText, householdAvoidTopics, logServerSafetyEvents } from './companionSafety.js';
-import { auth, functions } from "../config/firebase.js";
+import { auth, ensureAuthReady, functions } from "../config/firebase.js";
 import { store } from "../state/store.js";
 
 /**
  * Build the unified payload sent to the chatWithPet Cloud Function so every client caller
- * sends the same contract (heroId, petId, childName, ageTier, clientHour, timezoneOffsetMinutes,
- * avoidTopics, and message).
+ * sends the same contract (householdCode, heroId, petId, childName, ageTier, clientHour,
+ * timezoneOffsetMinutes, avoidTopics, and message).
  * @param {Object} [params]
  * @param {Object} [deps]
  */
@@ -20,6 +19,7 @@ export function buildChatWithPetPayload(params = {}, deps = {}) {
   const currentHero = storeRef?.getSelectedHero?.() || state.selectedHero || {};
   const activePet = storeRef?.getActivePet?.() || {};
 
+  const householdCode = String(params.householdCode || state?.household?.syncCode || "").trim().toUpperCase();
   const heroId = params.heroId || currentHero.id || storeRef?.getSelectedKidId?.() || "hero_1";
   const petId = params.petId !== undefined && params.petId !== null && String(params.petId).trim() !== ""
     ? String(params.petId).trim()
@@ -46,6 +46,7 @@ export function buildChatWithPetPayload(params = {}, deps = {}) {
   const avoidTopics = Array.isArray(params.avoidTopics) ? params.avoidTopics : avoidTopicsFn();
 
   const payload = {
+    householdCode,
     heroId,
     petId,
     childName,
@@ -69,11 +70,13 @@ class CloudFunctionsService {
   constructor() {
     this.functionsInstance = functions;
     this.callableFactory = httpsCallable;
+    this.ensureAuthReady = ensureAuthReady;
   }
 
   /**
    * Interact with the child's pet companion.
    * @param {Object} params
+   * @param {string} [params.householdCode]
    * @param {string} [params.petId]
    * @param {string} [params.petName]
    * @param {string} params.message
@@ -91,7 +94,7 @@ class CloudFunctionsService {
     const payload = buildChatWithPetPayload(params);
     const fallbackPetName = params.petName || store.getActivePet?.()?.name || "Hero Pet";
 
-    if (!this.functionsInstance) {
+    if (!this.functionsInstance || !payload.householdCode) {
       return {
         reply: `*${fallbackPetName} gives a warm happy purr!* (Offline mode)`,
         petName: fallbackPetName,
@@ -102,8 +105,9 @@ class CloudFunctionsService {
     }
 
     try {
-      if (auth && !auth.currentUser) {
-        try { await signInAnonymously(auth); } catch {}
+      const user = (await this.ensureAuthReady?.()) || auth?.currentUser || null;
+      if (auth && !user && !auth.currentUser) {
+        throw new Error("Firebase auth required for chatWithPet");
       }
       const callable = this.callableFactory(this.functionsInstance, "chatWithPet");
       const result = await callable(payload);
@@ -212,17 +216,18 @@ class CloudFunctionsService {
   /**
    * Update parental settings and restrictions for the child's companion.
    * @param {Object} params
+   * @param {string} params.householdCode
    * @param {string} params.heroId
    * @param {Object} params.settings
    * @returns {Promise<{status: string, updated: Object}>}
    */
-  async updateCompanionSettings({ heroId, settings }) {
+  async updateCompanionSettings({ householdCode, heroId, settings }) {
     if (!this.functionsInstance) {
       return { status: "offline", updated: settings };
     }
     try {
       const callable = httpsCallable(this.functionsInstance, "updateCompanionSettings");
-      const result = await callable({ heroId, settings });
+      const result = await callable({ householdCode, heroId, settings });
       return result.data;
     } catch (err) {
       console.warn("Cloud function updateCompanionSettings notice, falling back:", err);
