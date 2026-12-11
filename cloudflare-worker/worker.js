@@ -10,18 +10,14 @@
  * and are rate limited per IP (RATE_LIMITER binding, see wrangler.toml). An Origin header can be
  * forged by non-browser clients, so this limits casual abuse; the free-tier quota is the ceiling.
  *
- * Models: Cloudflare retires image models from time to time (SDXL base, SDXL Lightning and
- * DreamShaper all stopped working on 2026-11-20; SDXL base was then the only fallback and took every
- * picture down with it). So this Worker keeps an ordered chain of current models: FLUX.1 schnell,
- * then FLUX.2 klein 4B and 9B drawing from the prompt alone. Retired names are still accepted and
- * mapped to FLUX, so an old client keeps working. Phoenix is not a fallback: it costs many times
- * more of the daily allowance per picture. The requested model goes first, then the rest of the
- * chain, and the response says which model made the picture. If every model fails, the error lists
- * what each one said, so a retired model is visible at once instead of being hidden behind the
- * last fallback.
+ * Models: this Worker keeps an ordered chain of active models: FLUX.1 schnell, then FLUX.2 klein
+ * 4B and 9B drawing from the prompt alone. Phoenix is not a fallback: it costs many times more of
+ * the daily allowance per picture and is only used when explicitly requested. The requested model
+ * goes first, then the rest of the chain, and the response says which model made the picture. If
+ * every model fails, the error lists what each one said, so a failing model is visible at once
+ * instead of being hidden behind the last fallback.
  *
- * Prompts: every model in the chain reads long text, so all get `prompt`, the detailed description
- * (`shortPrompt` is still accepted and ignored).
+ * Prompts: every active model reads long text, so all receive `prompt`, the detailed description.
  *
  * Same characters on every page: when the request carries `referenceImages` (up to 2 small
  * JPEG/PNG data URIs, normally the story's first picture), FLUX.2 [klein] 4B draws the new scene
@@ -45,16 +41,7 @@ const PHOENIX = "@cf/leonardo/phoenix-1.0"; // best at pictures that contain wor
 // Order of preference when the requested model is unavailable.
 const MODEL_CHAIN = [FLUX, FLUX2_KLEIN, FLUX2_KLEIN_9B];
 
-// Names older clients (and the first version of this Worker) used, and models Cloudflare retired on 2026-11-20:
-// all are drawn with FLUX instead of being refused.
-const MODEL_ALIASES = {
-  "@cf/blackforestlabs/flux-1-schnell": FLUX,
-  "@cf/bytedance/stable-diffusion-xl-lightning": FLUX,
-  "@cf/lykon/dreamshaper-8-lcm": FLUX,
-  "@cf/stabilityai/stable-diffusion-xl-base-1.0": FLUX
-};
-
-const ALLOWED_MODELS = [...new Set([...MODEL_CHAIN, PHOENIX, ...Object.keys(MODEL_ALIASES)])];
+const ALLOWED_MODELS = [...new Set([...MODEL_CHAIN, PHOENIX])];
 
 export const FEATURES = ["reference-images", "edit", "cutout", "phoenix"];
 
@@ -249,8 +236,7 @@ function getAllowedOrigins(env) {
 
 /** Requested model first, then every other model of the chain, no repeats. */
 export function buildModelOrder(requested) {
-  const first = MODEL_ALIASES[requested] || requested;
-  return [first, ...MODEL_CHAIN.filter(m => m !== first)];
+  return [requested, ...MODEL_CHAIN.filter(m => m !== requested)];
 }
 
 /**
@@ -365,7 +351,6 @@ export default {
       if (read.tooLarge) return json({ error: "Request body is too large" }, 413, corsHeaders);
       const body = read.body;
       const prompt = body.prompt;
-      const shortPrompt = typeof body.shortPrompt === "string" ? body.shortPrompt : "";
       const requestedModel = body.model || MODEL_CHAIN[0];
       const format = body.format || "image"; // "image" | "base64" | "json"
       const seed = body.seed !== undefined && body.seed !== null
@@ -377,7 +362,7 @@ export default {
         return json({ error: "Prompt is required and must be a string" }, 400, corsHeaders);
       }
 
-      if (prompt.length > MAX_PROMPT_CHARS || shortPrompt.length > MAX_PROMPT_CHARS) {
+      if (prompt.length > MAX_PROMPT_CHARS) {
         return json({ error: `Prompt is too long (max ${MAX_PROMPT_CHARS} characters)` }, 400, corsHeaders);
       }
 
