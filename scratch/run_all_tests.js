@@ -233,7 +233,9 @@ const testFiles = [
   // W3C Trace Context middleware, tracedFetch relay wrapper, CORS, Worker & frontend trace headers:
   'scratch/verify_trace_middleware_and_relays.mjs',
   // Unified stream lifecycle supervisor, WebSocket heartbeats, circuit breaking & telemetry endpoints:
-  'scratch/verify_stream_lifecycle_supervisor.mjs'
+  'scratch/verify_stream_lifecycle_supervisor.mjs',
+  // Accessibility: native buttons and stretched primary-action cards (WCAG 2.2 SC 2.1.1, 4.1.2, 2.4.7):
+  'scratch/verify_a11y_native_buttons.mjs'
 ];
 
 const TIMEOUT_MS = 180000;
