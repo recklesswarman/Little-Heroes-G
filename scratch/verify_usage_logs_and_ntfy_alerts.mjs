@@ -242,11 +242,25 @@ for name in ['agents.battle_coach', 'agents.quest_guide', 'agents.bedtime_narrat
     setattr(m, 'subagent_' + name.split('.')[-1], object())
     sys.modules[name] = m
 
+async def _noop_async(*a, **k):
+    return None
+
+async def _empty_dict_async(*a, **k):
+    return {}
+
+async def _run_exec(fn, *a, **k):
+    return fn(*a, **k)
+
 pers = types.ModuleType('persistence')
 pers.load_conversation_id = lambda *a, **k: None
+pers.load_conversation_id_async = _noop_async
 pers.save_conversation_id = lambda *a, **k: None
+pers.save_conversation_id_async = _noop_async
 pers.load_rex_memory = lambda *a, **k: {}
+pers.load_rex_memory_async = _empty_dict_async
 pers.save_rex_fact = lambda *a, **k: None
+pers.save_rex_fact_async = _noop_async
+pers.run_in_persistence_executor = _run_exec
 pers.validate_hero_id = lambda h: h
 sys.modules['persistence'] = pers
 

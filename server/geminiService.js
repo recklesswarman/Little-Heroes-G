@@ -646,17 +646,19 @@ export function attachGeminiLiveWebSocket(httpServer) {
  * name, realm, moral and parent controls), never a canned story for someone else. Last resort is the
  * full offline story with the child's cleaned name.
  */
-export async function offlineBedtimeResponse(rawBody) {
+export async function offlineBedtimeResponse(rawBody, deps = {}) {
   const body = rawBody && typeof rawBody === 'object' ? rawBody : {};
   const heroName = cleanName(body.heroName, 'Little Hero');
   const petName = cleanName(body.petName, 'Rex');
   const realm = getBedtimeRealm(body.realmId || 'space');
   const moral = BEDTIME_MORALS.find(m => m.id === body.moralId) || BEDTIME_MORALS[0];
+  const runChapter = typeof deps?.generateChapter === 'function' ? deps.generateChapter : generateBedtimeChapter;
+  const log = deps?.logger || console;
   try {
     const request = buildRequest(body, { realm, moral });
     const asked = body.actNumber !== undefined ? Number(body.actNumber) - 1 : Number(body.chapterIndex);
     const idx = Number.isInteger(asked) && asked >= 0 && asked <= 3 ? asked : 0;
-    const out = await generateBedtimeChapter({
+    const out = await runChapter({
       generate: null,
       request,
       chapterIndex: idx,
@@ -670,7 +672,13 @@ export async function offlineBedtimeResponse(rawBody) {
       ...out.chapter, storyBible: out.bible, generationSource: 'procedural', generationIssues: out.issues,
       ledgerCheck: out.ledgerCheck, researchUsed: out.researchUsed, safetyEvents: out.safetyEvents
     };
-  } catch {
+  } catch (err) {
+    log.warn('Bedtime offline chapter generation failed; falling back to full bedtime story', {
+      event: 'bedtime_story_offline_fallback_error',
+      realmId: realm.id,
+      moralId: moral.id,
+      errorMessage: err instanceof Error ? err.message : String(err)
+    });
     return generateFullBedtimeStory(realm.id, moral.id, heroName, petName);
   }
 }
@@ -756,8 +764,15 @@ export async function handleBedtimeStoryRequest(req, res) {
         bible: body.storyBible || null,
         previousSummaries: body.previousChapters
       });
-      if (generate && out.source === 'procedural') {
-        console.warn('Bedtime chapter used offline fallback:', out.issues);
+      if (out.source === 'procedural') {
+        console.warn('Bedtime chapter used procedural fallback', {
+          event: 'bedtime_chapter_procedural_fallback',
+          reason: generate ? 'generation_fallback' : 'no_api_key',
+          realmId: realm.id,
+          moralId: moral.id,
+          chapterIndex: reqIdx,
+          issues: out.issues
+        });
       }
       return res.json({
         ...envelope,
@@ -772,6 +787,20 @@ export async function handleBedtimeStoryRequest(req, res) {
     }
 
     const story = await generateBedtimeStory(common);
+    const proceduralChapters = Array.isArray(story.sources)
+      ? story.sources.filter(source => source === 'procedural').length
+      : 0;
+    if (proceduralChapters > 0) {
+      console.warn('Bedtime full story used procedural fallback', {
+        event: 'bedtime_full_story_procedural_fallback',
+        reason: generate ? 'generation_fallback' : 'no_api_key',
+        realmId: realm.id,
+        moralId: moral.id,
+        proceduralChapters,
+        totalChapters: Array.isArray(story.sources) ? story.sources.length : 0,
+        sources: story.sources
+      });
+    }
     return res.json({
       ...envelope,
       title: story.bible.title,
