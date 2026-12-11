@@ -1,4 +1,5 @@
 import { store, KID_AVATARS } from '../state/store.js';
+import { renderToggleGroup } from '../utils/ariaControls.js';
 import { firebaseAuth } from '../services/firebaseAuthService.js';
 import { Sound } from '../audio/sfx.js';
 import { speakRex } from '../services/voiceService.js';
@@ -386,25 +387,26 @@ function renderCreateHouseholdScreen(parentDisplayName) {
         <label class="font-headline text-xs font-black text-slate-200">
           Choose Starter Hero Avatar:
         </label>
-        <div class="grid grid-cols-4 gap-2.5">
-          ${KID_AVATARS.map((av) => {
+        ${renderToggleGroup({
+          ariaLabel: 'Choose starter hero avatar',
+          className: 'grid grid-cols-4 gap-2.5',
+          items: KID_AVATARS.map((av) => {
             const isSelected = selectedAvatar === av.url;
-            return `
-              <button 
-                type="button" 
-                data-avatar-url="${av.url}" 
-                class="${AVATAR_BTN_BASE_CLASS} ${isSelected ? AVATAR_BTN_SELECTED_CLASS : AVATAR_BTN_UNSELECTED_CLASS}"
-                title="${escapeHtml(av.label)}"
-                aria-pressed="${isSelected ? 'true' : 'false'}"
-              >
+            return {
+              pressed: isSelected,
+              dataAttrs: { 'data-avatar-url': av.url },
+              title: av.label,
+              ariaLabel: av.label,
+              className: `${AVATAR_BTN_BASE_CLASS} ${isSelected ? AVATAR_BTN_SELECTED_CLASS : AVATAR_BTN_UNSELECTED_CLASS}`,
+              content: `
                 <img src="${av.url}" alt="${escapeHtml(av.label)}" class="w-12 h-12 rounded-xl object-cover" />
                 <div data-avatar-check="true" class="landing-avatar-check absolute -top-1.5 -right-1.5 w-5 h-5 rounded-full bg-primary text-slate-950 flex items-center justify-center text-xs font-black shadow-sm ${isSelected ? '' : 'hidden'}">
                   ✓
                 </div>
-              </button>
-            `;
-          }).join('')}
-        </div>
+              `
+            };
+          })
+        })}
       </div>
 
       <!-- Included Starter Pack Preview -->

@@ -228,6 +228,8 @@ const testFiles = [
   'scratch/verify_canvas_helpers.mjs',
   // Fail-closed safety moderation and structured fallback telemetry across all 5 modules:
   'scratch/verify_fail_closed_safety_telemetry.mjs',
+  // Structured usage logs and threshold ntfy alerts across all 5 runtimes:
+  'scratch/verify_usage_logs_and_ntfy_alerts.mjs',
   // Auth wall modal & join validation hardening:
   'scratch/verify_auth_wall_hardening.mjs',
   // Performance: HTTP revalidation, lazy server imports & parallel wallet hydration:
@@ -243,7 +245,19 @@ const testFiles = [
   // Slim catalog serialization, lightweight navigate() persistence, and 350ms debounced cloud sync:
   'scratch/verify_slim_catalog_and_debounced_sync.mjs',
   // Shared form field and accessible image helpers + static accessibility regression scan:
-  'scratch/verify_form_field_and_image_helpers.mjs'
+  'scratch/verify_form_field_and_image_helpers.mjs',
+  // Shared vanilla JS ARIA primitives with roving tabindex:
+  'scratch/verify_aria_controls.mjs',
+  // Per-hero personalization profile & closed-loop report steering:
+  'scratch/verify_per_hero_personalization_and_steering.mjs',
+  // Shared sensor permission service with pre-flight primers & recovery (Toothbrush Battle + Chore Photo Proof):
+  'scratch/verify_sensor_permission_primers.mjs',
+  // PWA app-shell precaching, runtime chunk/Lottie caching, and deferred SW registration:
+  'scratch/verify_pwa_shell_precache.mjs',
+  // WCAG 2.2 SC 2.5.3 Label in Name regression checks:
+  'scratch/verify_label_in_name.mjs',
+  // Guided first-visit hero setup wizard & inline profile editing:
+  'scratch/verify_onboarding_and_inline_profile_edit.mjs'
 ];
 
 const TIMEOUT_MS = 180000;
