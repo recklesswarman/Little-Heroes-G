@@ -8,6 +8,7 @@ on:
       - "functions-ledger/**"
       - "firestore.rules"
       - "firestore.indexes.json"
+      - "storage.rules"
       - "firebase.json"
       - ".firebaserc"
   workflow_dispatch:
@@ -67,5 +68,5 @@ jobs:
         run: |
           echo "Deploying as: $(jq -r '.client_email // "unknown"' "$GOOGLE_APPLICATION_CREDENTIALS")"
 
-      - name: Deploy Firebase Functions, Firestore Rules & Indexes
-        run: npx firebase-tools@latest deploy --only functions,firestore:rules,firestore:indexes --project little-heroes-quest-8842 --non-interactive
+      - name: Deploy Firebase Functions, Firestore Rules & Indexes, and Storage Rules
+        run: npx firebase-tools@latest deploy --only functions,firestore:rules,firestore:indexes,storage --project little-heroes-quest-8842 --non-interactive
