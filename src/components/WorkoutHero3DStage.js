@@ -47,6 +47,7 @@ import {
 } from '../services/workoutKinematicsEngine.js';
 
 import { WorkoutHeroDuoCanvas } from './WorkoutHeroDuoCanvas.js';
+import { isWebGLSupported } from '../utils/webglSupport.js';
 
 // =============================================================================
 // WEBGL SHADERS
@@ -121,20 +122,7 @@ const FS_SOURCE = `
 // WEBGL SUPPORT DETECTION
 // =============================================================================
 
-export function isWebGLSupported() {
-  if (typeof window === 'undefined' || typeof document === 'undefined') {
-    return false;
-  }
-  try {
-    const canvas = document.createElement('canvas');
-    return !!(
-      window.WebGLRenderingContext &&
-      (canvas.getContext('webgl2') || canvas.getContext('webgl') || canvas.getContext('experimental-webgl'))
-    );
-  } catch (e) {
-    return false;
-  }
-}
+export { isWebGLSupported };
 
 // =============================================================================
 // 3D STAGE CLASS
