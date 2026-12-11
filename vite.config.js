@@ -304,8 +304,8 @@ function geminiServerPlugin() {
 }
 
 // Offline support via vite-plugin-pwa (Workbox generateSW). Only the initial
-// app shell (index.html, manifest, icons, entry JS/CSS, workbox-window, and
-// self-hosted Andika fonts) is precached with content hashes; lazy view chunks,
+// app shell (index.html, manifest, icons, entry JS/CSS, and workbox-window) is
+// precached with content hashes; lazy view chunks, optional self-hosted fonts,
 // Lottie animations, and large public/ media (3D models, audio, images, ~45 MB)
 // are runtime-cached on first use so the first install stays small. Old
 // precaches are removed on activate (cleanupOutdatedCaches) and the new worker
@@ -323,8 +323,7 @@ function pwaPlugin() {
         'icon-*.png',
         'assets/index-*.{js,css}',
         'assets/serverApi-*.js',
-        'assets/workbox-window*.js',
-        'assets/andika-*.woff2'
+        'assets/workbox-window*.js'
       ],
       globIgnores: ['**/node_modules/**', 'assets/3d/**', 'voice-lab.html', '404.html'],
       maximumFileSizeToCacheInBytes: 2.5 * 1024 * 1024,
@@ -354,6 +353,17 @@ function pwaPlugin() {
           options: {
             cacheName: 'lh-lottie',
             expiration: { maxEntries: 20, maxAgeSeconds: 60 * 60 * 24 * 30 },
+            cacheableResponse: { statuses: [0, 200] }
+          }
+        },
+        {
+          // Self-hosted optional fonts (e.g. Andika .woff2) -- cached on first use so
+          // reading views work offline without precaching them on every startup.
+          urlPattern: ({ url, sameOrigin }) => sameOrigin && /\.woff2$/i.test(url.pathname),
+          handler: 'CacheFirst',
+          options: {
+            cacheName: 'lh-fonts',
+            expiration: { maxEntries: 30, maxAgeSeconds: 60 * 60 * 24 * 365 },
             cacheableResponse: { statuses: [0, 200] }
           }
         },
@@ -417,6 +427,10 @@ export default defineConfig({
   plugins: [geminiServerPlugin(), pwaPlugin()],
   base,
   build: {
+    // Keep AudioWorklet modules as standalone hashed files under dist/assets/
+    // rather than data: URIs so audioWorklet.addModule() works under CSP/Safari
+    // and Workbox precaches them cleanly.
+    assetsInlineLimit: (filePath) => (filePath.endsWith('liveCaptureProcessor.js') ? false : undefined),
     rollupOptions: {
       input: {
         index: fileURLToPath(new URL('./index.html', import.meta.url)),

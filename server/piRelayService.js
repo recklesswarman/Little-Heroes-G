@@ -8,6 +8,7 @@
 // The browser only ever talks to this server; the token never reaches it. When the Pi
 // is off or slow, every route answers so the client falls back to Web Speech.
 import { STORY_AUDIO_ID_RE, STORY_AUDIO_MAX_CHARS } from './storyAudioService.js';
+import { tracedFetch } from './tracedFetch.js';
 
 const STATUS_TIMEOUT_MS = 4000;
 const TTS_TIMEOUT_MS = 30000;
@@ -23,19 +24,22 @@ export function getPiRelayConfig(env = process.env) {
   return { url, token };
 }
 
-async function relayFetch(cfg, path, init, timeoutMs, read, fetchImpl) {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
-  try {
-    const res = await fetchImpl(`${cfg.url}${path}`, {
+async function relayFetch(cfg, path, init, timeoutMs, read, fetchImpl, { env = process.env, logger = null } = {}) {
+  const res = await tracedFetch(
+    `${cfg.url}${path}`,
+    {
       ...init,
-      headers: { ...(init.headers || {}), Authorization: `Bearer ${cfg.token}` },
-      signal: controller.signal
-    });
-    return { res, data: res.ok ? await read(res) : null };
-  } finally {
-    clearTimeout(timer);
-  }
+      headers: { ...(init.headers || {}), Authorization: `Bearer ${cfg.token}` }
+    },
+    {
+      fetchImpl,
+      timeoutMs,
+      target: `pi-relay:${path}`,
+      env,
+      logger
+    }
+  );
+  return { res, data: res.ok ? await read(res) : null };
 }
 
 function cleanText(value) {
@@ -59,8 +63,9 @@ function audioType(req) {
 const RELAY_BUDGET_PER_HOUR = 300;
 const RELAY_MAX_CONCURRENT = 2;
 
-export function createPiRelayHandlers({ env = process.env, fetchImpl = globalThis.fetch, now = () => Date.now() } = {}) {
+export function createPiRelayHandlers({ env = process.env, fetchImpl = globalThis.fetch, now = () => Date.now(), logger = null } = {}) {
   const cfg = () => getPiRelayConfig(env);
+  const fetchOpts = { env, logger };
   let windowStart = now();
   let usedThisHour = 0;
   let inFlight = 0;
@@ -76,7 +81,7 @@ export function createPiRelayHandlers({ env = process.env, fetchImpl = globalThi
     const c = cfg();
     if (!c) return { tts: false, stt: false };
     try {
-      const { res, data } = await relayFetch(c, '/status', { method: 'GET' }, STATUS_TIMEOUT_MS, (r) => r.json(), fetchImpl);
+      const { res, data } = await relayFetch(c, '/status', { method: 'GET' }, STATUS_TIMEOUT_MS, (r) => r.json(), fetchImpl, fetchOpts);
       if (!res.ok || !data) return { tts: false, stt: false };
       return { tts: data.tts === true, stt: data.stt === true };
     } catch {
@@ -93,7 +98,7 @@ export function createPiRelayHandlers({ env = process.env, fetchImpl = globalThi
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ text })
-      }, TTS_TIMEOUT_MS, (r) => r.arrayBuffer(), fetchImpl);
+      }, TTS_TIMEOUT_MS, (r) => r.arrayBuffer(), fetchImpl, fetchOpts);
       return res.ok ? { status: 200, audio: Buffer.from(data) } : { status: 502 };
     } catch {
       return { status: 502 };
@@ -111,7 +116,7 @@ export function createPiRelayHandlers({ env = process.env, fetchImpl = globalThi
         method: 'POST',
         headers: { 'Content-Type': type },
         body
-      }, STT_TIMEOUT_MS, (r) => r.json(), fetchImpl);
+      }, STT_TIMEOUT_MS, (r) => r.json(), fetchImpl, fetchOpts);
       return res.ok ? { status: 200, text: cleanText(data?.text) } : { status: 502 };
     } catch {
       return { status: 502 };
@@ -158,7 +163,7 @@ export function createPiRelayHandlers({ env = process.env, fetchImpl = globalThi
     try {
       const { res: up, data } = await relayFetch(c, '/story-audio', {
         method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text })
-      }, STATUS_TIMEOUT_MS * 3, (r) => r.json(), fetchImpl);
+      }, STATUS_TIMEOUT_MS * 3, (r) => r.json(), fetchImpl, fetchOpts);
       if (!up.ok && up.status !== 202) return res.json({ status: 'off' });
       const out = data && typeof data === 'object' ? data : {};
       const status = ['ready', 'rendering', 'failed', 'off'].includes(out.status) ? out.status : 'off';
@@ -176,7 +181,7 @@ export function createPiRelayHandlers({ env = process.env, fetchImpl = globalThi
     if (!STORY_AUDIO_ID_RE.test(id)) return res.status(400).json({ error: 'Bad id' });
     if (!takeSlot()) return res.status(429).json({ error: 'Busy' });
     try {
-      const { res: up, data } = await relayFetch(c, `/story-audio/${id}.wav`, { method: 'GET' }, TTS_TIMEOUT_MS * 2, (r) => r.arrayBuffer(), fetchImpl);
+      const { res: up, data } = await relayFetch(c, `/story-audio/${id}.wav`, { method: 'GET' }, TTS_TIMEOUT_MS * 2, (r) => r.arrayBuffer(), fetchImpl, fetchOpts);
       if (!up.ok) return res.status(up.status === 404 ? 404 : 502).json({ error: 'Not available' });
       res.setHeader('Content-Type', 'audio/wav');
       res.setHeader('Cache-Control', 'private, max-age=86400');
