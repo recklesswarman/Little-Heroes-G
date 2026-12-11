@@ -178,6 +178,37 @@ async function run() {
   assert.ok(messages.some((m) => m.startsWith('Already Done Today')), 'the kid is told it is done for today');
   console.log('  ✅ habits and the morning brush stay once a day');
 
+  // Toothbrush battle (the brush timer): the evening brush pays its Tokens and goes to
+  // the parent for its points, like the app did before the switch.
+  {
+    const col = store.getBossColosseumState();
+    col.hasAwardedVictory = false; col.victoryReward = null;
+    store.state.activeWaypointChoreKey = 'brush_teeth_pm';
+    const w0 = (await wallet()).balances;
+    const calls0 = results.length;
+    await op(() => store.completeToothbrushBattle('sugar_bandit', 120, 85, {}));
+    console.log('    battle calls:', JSON.stringify(results.slice(calls0).map((r) => ({ a: r.payload.action, t: r.payload.args?.activityType, ok: r.ok, err: r.err?.message, done: r.res?.alreadyDone }))));
+    assert.deepEqual(failures(), [], 'battle accepted');
+    const w1 = (await wallet()).balances;
+    assert.ok(w1.HABIT_TOKENS > w0.HABIT_TOKENS, 'the battle pays Tokens');
+    const req = store.state.pendingApprovals.find((r) => r.kidId === 'hero_k' && r.status === 'pending' && /brush/i.test(String(r.taskId)));
+    assert.ok(req, 'the evening brush goes to the parent');
+    assert.equal(store.state.pendingApprovals.filter((r) => r.kidId === 'hero_k' && r.status === 'pending' && /brush/i.test(String(r.taskId))).length, 1, 'the brush shows once in the parent\'s approvals');
+    assert.equal(req.taskId, 'bedtime_brush', 'as the evening brush');
+    await op(() => store.approveParentRequest(req.id));
+    assert.deepEqual(failures(), [], 'brush approval accepted');
+    assert.equal((await wallet()).balances.GOLD_POINTS, w1.GOLD_POINTS + 15, 'approving pays the brush points');
+    // A second evening battle today pays nothing.
+    const col2 = store.getBossColosseumState();
+    col2.hasAwardedVictory = false; col2.victoryReward = null;
+    store.state.activeWaypointChoreKey = 'brush_teeth_pm';
+    const w2 = (await wallet()).balances;
+    await op(() => store.completeToothbrushBattle('sugar_bandit', 120, 85, {}));
+    assert.deepEqual(failures(), [], 'a repeat battle is not an error');
+    assert.equal((await wallet()).balances.HABIT_TOKENS, w2.HABIT_TOKENS, 'a second evening brush pays nothing');
+    console.log('  ✅ the brush battle pays Tokens, sends its points to the parent, and stays once per evening');
+  }
+
   // Rewards shop: a sticker
   const before = (await wallet()).balances.HABIT_TOKENS;
   messages.length = 0;
