@@ -9,11 +9,14 @@ import { persistentLink } from '../services/persistentLinkService.js';
 let isHouseholdModalOpen = false;
 
 export function renderHouseholdLinkModal() {
-  if (!isHouseholdModalOpen) return '';
+  if (!isHouseholdModalOpen || !store.isParentUnlocked()) {
+    isHouseholdModalOpen = false;
+    return '';
+  }
 
   const state = store.getState();
   const household = state.household;
-  const parentUser = household.parentUser;
+  const parentUser = household.parentUser && !household.parentUser.isAnonymous ? household.parentUser : null;
   const linkSession = persistentLink.getSession();
   const isPersistentLinked = persistentLink.isLinked();
 
@@ -182,6 +185,7 @@ export function renderHouseholdLinkModal() {
 
 export function initHouseholdModal() {
   window.addEventListener('open-household-modal', () => {
+    if (!store.isParentUnlocked()) return;
     isHouseholdModalOpen = true;
     store.notify();
   });
@@ -300,20 +304,18 @@ export function attachHouseholdLinkModalListeners() {
         joinBtn.disabled = false;
         joinBtn.textContent = 'Join';
 
-        if (res.success) {
+        if (res?.success && !res.isNew) {
           Sound.fanfare();
           store.showReward(
             "Household Linked!",
-            res.isNew
-              ? `Created new Household Cloud Sync for code ${code}! Other devices can now join with this code.`
-              : `Successfully linked to Household ${code}! Synced all kids and family data.`,
+            `Successfully linked to Household ${code}! Synced all kids and family data.`,
             0,
             0
           );
           isHouseholdModalOpen = false;
           store.notify();
         } else {
-          store.showReward("Could Not Link", res.error || 'Please check the code and try again.', 0, 0);
+          store.showReward("Could Not Link", res?.error || 'Please check the code and try again.', 0, 0);
         }
       }
     });
