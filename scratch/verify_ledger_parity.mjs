@@ -19,6 +19,7 @@ import { store } from '../src/state/store.js';
 import { buffPercentFromObserved, applyBuffPercent } from '../shared/ledger/curves.js';
 import { legacyHeroFromLedger, ledgerTotalsFromLegacyHero } from '../shared/ledgerProjection.js';
 import { legacyHqFromProfile, profileHqFromLegacy } from '../src/services/ledgerShadow.js';
+import { ROOM_THEMES, DEFAULT_HQ_THEME_ID, createDefaultHeroHQ } from '../src/data/heroHQData.js';
 
 console.log('🧪 Running ledger parity suite...');
 
@@ -45,8 +46,44 @@ console.log('  ✅ bonuses become a buff on the rule\'s amount, capped by the ru
 }
 console.log('  ✅ wallet ↔ legacy hero projection round-trips');
 
-// --- HQ shapes ---
+// --- HQ shapes & shared default factory ---
 {
+  const validThemeIds = new Set(ROOM_THEMES.map((t) => t.id));
+  assert.ok(validThemeIds.has(DEFAULT_HQ_THEME_ID), 'DEFAULT_HQ_THEME_ID must exist in ROOM_THEMES');
+
+  const first = createDefaultHeroHQ();
+  const second = createDefaultHeroHQ();
+  assert.notEqual(first, second, 'createDefaultHeroHQ returns a fresh top-level object');
+  assert.notEqual(first.equippedFurniture, second.equippedFurniture, 'equippedFurniture is not shared');
+  assert.notEqual(first.unlockedFurnitureIds, second.unlockedFurnitureIds, 'unlockedFurnitureIds is not shared');
+  assert.notEqual(first.furnitureOwners, second.furnitureOwners, 'furnitureOwners is not shared');
+  assert.notEqual(first.featuredTrophyIds, second.featuredTrophyIds, 'featuredTrophyIds is not shared');
+
+  first.equippedFurniture.bed = 'mutated_bed';
+  first.unlockedFurnitureIds.push('mutated_item');
+  first.furnitureOwners.mutated_item = 'hero_1';
+  first.featuredTrophyIds.push('mutated_trophy');
+  assert.equal(second.equippedFurniture.bed, 'dino_leaf_canopy', 'mutations to equippedFurniture do not leak');
+  assert.equal(second.unlockedFurnitureIds.includes('mutated_item'), false, 'mutations to unlockedFurnitureIds do not leak');
+  assert.deepEqual(second.furnitureOwners, {}, 'mutations to furnitureOwners do not leak');
+  assert.equal(second.featuredTrophyIds.includes('mutated_trophy'), false, 'mutations to featuredTrophyIds do not leak');
+  assert.equal(second.themeId, DEFAULT_HQ_THEME_ID);
+
+  // Missing-state legacy getHeroHQ() returns canonical defaults with a valid themeId.
+  walletService.setLedgerMode('legacy');
+  const savedHeroHQ = store.state.heroHQ;
+  store.state.heroHQ = null;
+  const legacyFallback = store.getHeroHQ();
+  store.state.heroHQ = savedHeroHQ;
+  assert.ok(validThemeIds.has(legacyFallback.themeId), 'legacy getHeroHQ fallback uses a valid ROOM_THEMES id');
+  assert.equal(legacyFallback.themeId, DEFAULT_HQ_THEME_ID);
+  assert.deepEqual(legacyFallback, createDefaultHeroHQ());
+
+  // profileHqFromLegacy falls back to DEFAULT_HQ_THEME_ID when theme is missing.
+  const emptyProfileHq = profileHqFromLegacy({});
+  assert.ok(validThemeIds.has(emptyProfileHq.activeTheme), 'profileHqFromLegacy fallback uses a valid ROOM_THEMES id');
+  assert.equal(emptyProfileHq.activeTheme, DEFAULT_HQ_THEME_ID);
+
   const legacy = legacyHqFromProfile(
     { activeTheme: 'space_station', isNightMode: true, placedFurniture: { bed: 'rocket_bed' } },
     { themeId: 'dino_treehouse', unlockedFurnitureIds: ['starter_rug', 'other_kids_bed'], equippedFurniture: {} },
@@ -220,6 +257,15 @@ console.log('  ✅ adding and editing kids work through the profile and wallet')
   assert.equal(profileWrites.some((x) => 'coins' in x.fields), false, 'never a balance');
 }
 console.log('  ✅ other kid changes are saved to the kid\'s profile');
+
+// 7. Missing profile.hq in authoritative mode falls back to a valid ROOM_THEMES id and profile shape.
+{
+  const validThemeIds = new Set(ROOM_THEMES.map((t) => t.id));
+  const missingProfileFallback = store.getHeroHQ('hero_without_profile');
+  assert.ok(validThemeIds.has(missingProfileFallback.activeTheme), 'authoritative getHeroHQ fallback uses a valid ROOM_THEMES id');
+  assert.deepEqual(missingProfileFallback, { activeTheme: DEFAULT_HQ_THEME_ID, placedFurniture: {} });
+}
+console.log('  ✅ missing profile HQ in ledger mode falls back to a valid theme and profile contract');
 
 walletService.setLedgerMode('legacy');
 console.log('✅ Ledger parity suite passed.');

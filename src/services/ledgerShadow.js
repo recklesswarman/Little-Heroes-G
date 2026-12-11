@@ -23,6 +23,7 @@
 import { walletService } from './walletService.js';
 import { legacyHeroFromLedger, ledgerTotalsFromLegacyHero } from '../../shared/ledgerProjection.js';
 import { HERO_LEVEL_UP_BONUS_TOKENS } from '../../shared/ledger/curves.js';
+import { DEFAULT_HQ_THEME_ID } from '../data/heroHQData.js';
 
 // Same list as ledgerHeroFields() in firestore.rules: the server owns these.
 export const LEDGER_HERO_KEYS = Object.freeze([
@@ -33,14 +34,17 @@ export const LEDGER_HERO_KEYS = Object.freeze([
 const LEDGER_KEY_SET = new Set(LEDGER_HERO_KEYS);
 // Never written to a hero profile: its id is fixed, and these are local-only.
 const PROFILE_SKIP_KEYS = new Set(['id', 'hq', 'heroHQ']);
+// Counters more than one device changes at once (a parent's bonus minutes, a kid's
+// play time). They are sent as increments (store.js, addScreenTimeMinutesOnServer),
+// so the profile sync only writes them when the profile doesn't have them yet.
+export const PROFILE_INCREMENT_KEYS = Object.freeze(['screenTimeMinutes']);
+const PROFILE_INCREMENT_KEY_SET = new Set(PROFILE_INCREMENT_KEYS);
 
 // Household keys an action can change that are put back if the server says no.
 const REVERTIBLE_STATE_KEYS = Object.freeze([
   'taskCompletionLogs', 'habitIslands', 'taskForest', 'activeExpeditions',
   'expeditionHistory', 'heroHQ', 'pendingApprovals', 'inventory', 'equippedPetGear'
 ]);
-
-const DEFAULT_HQ = Object.freeze({ activeTheme: 'dino_treehouse', placedFurniture: {} });
 
 function clone(v) {
   if (v === undefined) return undefined;
@@ -141,7 +145,7 @@ export function legacyHqFromProfile(profileHq, stateHq, ownedIds, isFreeItem = (
 export function profileHqFromLegacy(stateHq) {
   const h = stateHq && typeof stateHq === 'object' ? stateHq : {};
   const out = {
-    activeTheme: h.themeId || h.activeTheme || DEFAULT_HQ.activeTheme,
+    activeTheme: h.themeId || h.activeTheme || DEFAULT_HQ_THEME_ID,
     isNightMode: Boolean(h.isNightMode),
     placedFurniture: clone(h.equippedFurniture || h.placedFurniture || {})
   };
@@ -401,6 +405,7 @@ export function profilePatchesFromState(store) {
     for (const [key, value] of Object.entries(hero)) {
       if (LEDGER_KEY_SET.has(key) || PROFILE_SKIP_KEYS.has(key) || value === undefined) continue;
       if (typeof value === 'function') continue;
+      if (PROFILE_INCREMENT_KEY_SET.has(key) && profile[key] !== undefined) continue;
       if (!same(value, profile[key])) patch[key] = clone(value);
     }
     const hqSource = (hero.id === _hqOwnerId && hero.id === selected?.id && state.heroHQ)

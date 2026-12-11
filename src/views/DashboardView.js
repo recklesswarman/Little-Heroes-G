@@ -5,9 +5,10 @@ import { getTaskVisualSvg } from '../utils/taskVisuals.js';
 import { speakRex } from '../services/voiceService.js';
 import { Sound } from '../audio/sfx.js';
 import confetti from 'canvas-confetti';
-import { requestAutonomousMicroQuests, submitDailyQuest } from '../services/questService.js';
+import { cloudFunctionsService } from '../services/cloudFunctionsService.js';
 import { chorePhotoProofModal } from '../components/ChorePhotoProofModal.js';
 import { checkProactiveTriggerAGY } from '../services/heroAgentService.js';
+import { PATH_OF_VALOR_WAYPOINTS } from '../data/worldMapData.js';
 import { getCurrentWeeklyChallenge } from '../data/hygieneBossesData.js';
 import { isChoreForHeroToday, dayKey } from '../../shared/familyInsights.js';
 import { getLastCalendarPlan } from '../services/familyCalendarService.js';
@@ -72,7 +73,7 @@ export function renderDashboardView() {
               <h1 class="font-headline text-2xl sm:text-3xl font-black text-inverse-surface truncate">${escapeHtml(hero.name)}</h1>
               <span class="text-xs bg-secondary-container/40 text-secondary font-black px-2.5 py-0.5 rounded-full border border-secondary-container flex items-center gap-1 whitespace-nowrap">
                 <span>🔥 ${hero.streak} Day Streak</span>
-                ${store.getPetStreakShield().isActive ? '<span class="text-[9px] bg-primary/25 text-primary px-1.5 py-0.5 rounded-full border border-primary/40 font-black" title="Pet Streak Shield Active! Joyful companions protect your streak">🛡️ Shield</span>' : ''}
+                ${store.getPetStreakShield().isActive ? '<span class="text-[9px] badge-opaque-primary px-1.5 py-0.5 rounded-full font-black" title="Pet Streak Shield Active! Joyful companions protect your streak">🛡️ Shield</span>' : ''}
               </span>
             </div>
             <span class="text-xs font-bold text-on-surface-variant truncate">${escapeHtml(hero.title)}</span>
@@ -500,7 +501,7 @@ export function renderDashboardView() {
                   isToothbrushHabit
                     ? `
                   <div class="flex items-center justify-center shrink-0">
-                    <button data-habit-ar-id="${h.id}" class="habit-ar-launch-btn ${isPending ? 'bg-amber-600 border-amber-800' : 'bg-error border-error-container'} text-white font-headline text-xs font-black min-h-[56px] px-4 py-2.5 rounded-2xl chunky-btn shadow-chunky-sm flex items-center gap-1.5 hover:brightness-110 active:scale-95 shrink-0" title="${isPending ? 'Toothbrush Battle Submitted (Pending Parent)' : 'Launch Toothbrush AR Battle'}">
+                    <button data-habit-ar-id="${h.id}" class="habit-ar-launch-btn ${isPending ? 'bg-amber-400 border-amber-700 text-slate-950' : 'bg-error-container border-red-950 text-on-error-container'} font-headline text-xs font-black min-h-[56px] px-4 py-2.5 rounded-2xl chunky-btn shadow-chunky-sm flex items-center gap-1.5 hover:brightness-110 active:scale-95 shrink-0" title="${isPending ? 'Toothbrush Battle Submitted (Pending Parent)' : 'Launch Toothbrush AR Battle'}">
                       <span class="material-symbols-outlined text-base">${isPending ? 'hourglass_top' : 'play_arrow'}</span> ${isPending ? 'Pending' : 'Battle'}
                     </button>
                   </div>
@@ -626,7 +627,7 @@ export function renderDashboardView() {
                   t.isAR
                     ? `
                   <div class="flex items-center justify-center shrink-0">
-                    <button data-task-ar-id="${t.id}" class="task-ar-launch-btn ${isPending ? 'bg-amber-600 border-amber-800' : 'bg-error border-error-container'} text-white font-headline text-xs font-black min-h-[56px] px-4 py-2.5 rounded-2xl chunky-btn shadow-chunky-sm flex items-center gap-1.5 hover:brightness-110 active:scale-95 shrink-0" title="${isPending ? 'Toothbrush Battle Submitted (Pending Parent)' : 'Launch Toothbrush AR Battle'}">
+                    <button data-task-ar-id="${t.id}" class="task-ar-launch-btn ${isPending ? 'bg-amber-400 border-amber-700 text-slate-950' : 'bg-error-container border-red-950 text-on-error-container'} font-headline text-xs font-black min-h-[56px] px-4 py-2.5 rounded-2xl chunky-btn shadow-chunky-sm flex items-center gap-1.5 hover:brightness-110 active:scale-95 shrink-0" title="${isPending ? 'Toothbrush Battle Submitted (Pending Parent)' : 'Launch Toothbrush AR Battle'}">
                       <span class="material-symbols-outlined text-base">${isPending ? 'hourglass_top' : 'play_arrow'}</span> ${isPending ? 'Pending' : 'Battle'}
                     </button>
                   </div>
@@ -816,6 +817,25 @@ function launchToothbrushBattle() {
   store.navigate('ar_battle');
 }
 
+export function buildProactiveCheckinPayload(state = store.getState(), now = new Date()) {
+  const heroObj = state?.selectedHero || {};
+  const todayStr = now.toDateString();
+  const lastBrushedEvening = heroObj.lastBrushedEvening !== undefined ? heroObj.lastBrushedEvening : state?.lastBrushedEvening;
+  const lastBrushedMorning = heroObj.lastBrushedMorning !== undefined ? heroObj.lastBrushedMorning : state?.lastBrushedMorning;
+  const waypoints = store.getDynamicWaypoints?.(heroObj) || PATH_OF_VALOR_WAYPOINTS;
+  const completedQuestsCount = waypoints.filter(
+    (wp) => (store.getTaskCompletionsToday?.(wp.choreId || wp.choreKey, heroObj.id) || []).length > 0
+  ).length;
+  return {
+    triggerType: 'bedtime_checkin',
+    heroName: heroObj.name || 'Little Hero',
+    streak: heroObj.streak || 1,
+    brushedEveningToday: lastBrushedEvening === todayStr,
+    brushedMorningToday: lastBrushedMorning === todayStr,
+    completedQuestsCount
+  };
+}
+
 export function attachDashboardListeners() {
   const isEasy = store.isEasyMode();
   const currentHeroId = store.getState().selectedHero?.id;
@@ -836,15 +856,7 @@ export function attachDashboardListeners() {
   }
 
   // ── Proactive AGY Companion Check-In Nudge ────────────────────────────────
-  const heroObj = store.getState().selectedHero || {};
-  checkProactiveTriggerAGY({
-    triggerType: 'bedtime_checkin',
-    heroName: heroObj.name || 'Little Hero',
-    streak: heroObj.streak || 1,
-    brushedEveningToday: !!store.getState().lastBrushedEvening,
-    brushedMorningToday: !!store.getState().lastBrushedMorning,
-    completedQuestsCount: (store.getState().completedWaypointIds || []).length
-  }).then((proactiveResult) => {
+  checkProactiveTriggerAGY(buildProactiveCheckinPayload(store.getState())).then((proactiveResult) => {
     if (proactiveResult?.should_notify && proactiveResult.rex_message?.reply) {
       const container = document.getElementById('rex-proactive-container');
       if (container) {
@@ -1066,7 +1078,7 @@ export function attachDashboardListeners() {
       const completedHabits = logs.slice(0, 10).map((l) => l.taskTitle).filter(Boolean);
 
       try {
-        const res = await requestAutonomousMicroQuests({
+        const res = await cloudFunctionsService.generateDailyMicroQuests({
           heroId: hero?.id || 'hero_1',
           heroName: hero?.name || 'Little Hero',
           childAge: isEasy ? 3 : 6,
@@ -1103,13 +1115,15 @@ export function attachDashboardListeners() {
 
       // Submit to Gemini subagent verification pipeline
       try {
-        const result = await submitDailyQuest(
-          hero.id,
-          quest.title,
-          `Completed AI Spark Quest: ${quest.description}`
-        );
+        const result = await cloudFunctionsService.verifyChoreSubmission({
+          heroId: hero?.id,
+          taskId: quest.id,
+          taskTitle: quest.title,
+          evidenceText: `Completed AI Spark Quest: ${quest.description}`,
+          petId: store.getActivePet()?.id || 'rex'
+        });
         store.completeAiQuest(questId, result);
-        speakRex(result.petReaction || quest.petCheer || "Super job on your spark quest!");
+        speakRex(result.feedbackForKid || quest.petCheer || "Super job on your spark quest!");
       } catch (subagentErr) {
         console.warn("Subagent verification fallback:", subagentErr);
         store.completeAiQuest(questId);

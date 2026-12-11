@@ -13,6 +13,7 @@ import {
   ROOM_THEMES,
   FURNITURE_SLOTS,
   FURNITURE_ITEMS,
+  createDefaultHeroHQ,
   getHQTheme,
   getFurnitureItem,
   getFurnitureForSlot,
@@ -48,34 +49,16 @@ export function renderHeroHQView() {
   const state = store.getState();
   const hero = state.selectedHero || {};
   const baseHQ = store.getHeroHQ ? store.getHeroHQ(hero.id) : (hero.heroHQ || state.heroHQ);
+  const defaultHQ = createDefaultHeroHQ();
   const heroHQ = {
-    themeId: 'dino_treehouse',
-    isNightMode: false,
-    equippedFurniture: {
-      bed: 'dino_leaf_canopy',
-      petLounge: 'giant_beanbag',
-      desk: 'hologram_mission_table',
-      decor: 'starlight_projector_lamp',
-      rug: 'hero_road_rug'
-    },
-    unlockedFurnitureIds: [
-      'dino_leaf_canopy',
-      'giant_beanbag',
-      'hologram_mission_table',
-      'starlight_projector_lamp',
-      'hero_road_rug'
-    ],
-    featuredTrophyIds: ['rookie_hero_crest'],
+    ...defaultHQ,
     ...(baseHQ || {}),
     redecorateDrawerOpen: Boolean(state.heroHQ?.redecorateDrawerOpen),
-    redecorateActiveCategory: state.heroHQ?.redecorateActiveCategory || 'themes',
-    equippedFurniture: baseHQ?.placedFurniture || baseHQ?.equippedFurniture || {
-      bed: 'dino_leaf_canopy',
-      petLounge: 'giant_beanbag',
-      desk: 'hologram_mission_table',
-      decor: 'starlight_projector_lamp',
-      rug: 'hero_road_rug'
-    }
+    redecorateActiveCategory: state.heroHQ?.redecorateActiveCategory || defaultHQ.redecorateActiveCategory,
+    equippedFurniture:
+      baseHQ?.placedFurniture ||
+      baseHQ?.equippedFurniture ||
+      defaultHQ.equippedFurniture
   };
 
   const currentTheme = getHQTheme(heroHQ.themeId || heroHQ.activeTheme);
@@ -506,11 +489,11 @@ function renderDentalBadgesAndCleanseAlbumSection(state, hero) {
           ${DENTAL_BADGES.map(badge => {
             const isUnlocked = unlockedBadges.has(badge.id);
             return `
-              <div class="rounded-2xl p-2.5 border ${isUnlocked ? 'bg-cyan-950/50 border-cyan-400/70 shadow-[0_0_12px_rgba(34,211,238,0.2)]' : 'bg-surface-container-low/60 border-white/10 opacity-60'} flex flex-col items-center text-center gap-1">
+              <div class="rounded-2xl p-2.5 border ${isUnlocked ? 'bg-cyan-950/50 border-cyan-400/70 shadow-[0_0_12px_rgba(34,211,238,0.2)]' : 'bg-surface-container-low border-dashed border-outline-variant'} flex flex-col items-center text-center gap-1">
                 <span class="text-2xl">${badge.icon || '🏅'}</span>
                 <span class="font-headline text-[11px] font-black ${isUnlocked ? 'text-cyan-200' : 'text-on-surface-variant'} leading-tight">${escapeHtml(badge.title || badge.name)}</span>
                 <span class="text-[9px] text-on-surface-variant line-clamp-2">${escapeHtml(badge.desc)}</span>
-                <span class="text-[8px] font-black uppercase px-2 py-0.5 rounded-full mt-auto ${isUnlocked ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-400/40' : 'bg-slate-800 text-slate-400'}">
+                <span class="text-[8px] font-black uppercase px-2 py-0.5 rounded-full mt-auto ${isUnlocked ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-400/40' : 'bg-slate-800 text-slate-300 border border-slate-700'}">
                   ${isUnlocked ? 'Unlocked ✓' : 'Locked'}
                 </span>
               </div>
