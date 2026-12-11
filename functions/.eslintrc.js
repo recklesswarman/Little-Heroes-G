@@ -17,6 +17,8 @@ module.exports = {
     "/lib/**/*",
     // Generated copy of shared/storyEngine (scripts/sync-story-engine.mjs); edit the source there.
     "/src/storyEngine/**/*",
+    // Generated copy of shared/petPersonas.js (scripts/sync-pet-personas.mjs); edit the source there.
+    "/src/petPersonas.js",
     ".eslintrc.js",
   ],
   plugins: [

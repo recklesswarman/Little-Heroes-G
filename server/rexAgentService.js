@@ -10,7 +10,8 @@
 //
 // Works wherever server.js runs: the Pi and Firebase App Hosting serve it same-origin, and
 // GitHub Pages / classic Firebase Hosting reach App Hosting via VITE_SERVER_API_BASE.
-import { PET_PERSONAS, getGeminiClient, getRequestIp, isRateLimited } from './geminiService.js';
+import { getGeminiClient, getRequestIp, isRateLimited } from './geminiService.js';
+import { resolvePetPersona } from '../shared/petPersonas.js';
 
 export const REX_SCREENS = {
   chores: 'dashboard',
@@ -245,8 +246,8 @@ export function createRexAgentHandler({ getClient = getGeminiClient, env = proce
       const ai = getClient();
       if (!ai) return res.status(503).json({ error: 'Gemini is not available on this server.' });
 
-      const petId = String(body.petId || 'rex').toLowerCase();
-      const persona = PET_PERSONAS[petId] || PET_PERSONAS.rex;
+      const persona = resolvePetPersona(body.petId);
+      const petId = persona.id;
       const childName = clip(body.childName || body.heroName, 30) || 'Little Hero';
       const difficulty = clip(body.appState?.hero?.gameDifficulty, 10);
       const ageNote = difficulty === 'easy' ? 'a pre-K child (about 4), so use very simple words' : (difficulty === 'hard' ? 'a 2nd grader (about 7)' : '');

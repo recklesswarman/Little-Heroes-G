@@ -759,10 +759,11 @@ class GeminiLiveService {
           const cfRes = await cf.chatWithPet({
             petId,
             petName,
+            childName,
             message: promptText,
             heroId: store.getSelectedHero?.()?.id || store.getState().selectedHero?.id
           });
-          if (cfRes && cfRes.reply && !cfRes.reply.includes('Offline mode')) {
+          if (cfRes && cfRes.reply && !cfRes.offline && !cfRes.fallback && !cfRes.reply.includes('Offline mode')) {
             store.setLiveRexState({ lastRexTranscript: cfRes.reply }, true);
             speakCompanion(cfRes.reply, petId, () => {
               if (this.isConnected && this.isListening) {
