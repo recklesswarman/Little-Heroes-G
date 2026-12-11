@@ -8103,7 +8103,7 @@ class Store {
   addHero({ name, role = 'Adventurer', avatar, gameDifficulty = 'medium', level = 1, coins = 0, points = 0 }) {
     if (!name || !name.trim()) return;
     const newHero = {
-      id: 'hero_' + Date.now(),
+      id: 'hero_' + Date.now() + '_' + Math.random().toString(36).slice(2, 8),
       name: name.trim(),
       role: role.trim() || 'Adventurer',
       avatar: avatar || KID_AVATARS[0].url,
