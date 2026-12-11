@@ -15,10 +15,13 @@
   - **Family Raspberry Pi**: Stays a back-end (voice relay, Pi-hole, meals, weekly report, calendar prep) deployed via `.github/workflows/deploy-pi.yml`; the Fridge Display kiosk (`scripts/pi/fridge-display.sh`) opens the canonical App Hosting URL.
   - **Cloudflare image Worker** (`cloudflare-worker/`, `little-heroes-free-image-api`): deployed by `.github/workflows/deploy-worker.yml` when a change to it reaches `main` (needs the `CLOUDFLARE_API_TOKEN` repository secret; pull requests run the build, the Worker unit checks and a token check without deploying). Manual deploy if ever needed: `cd cloudflare-worker && npx wrangler deploy`.
   - Confirm GitHub Actions deploy workflows finish successfully against the merge commit before concluding the task.
-- **Standalone Python microservice (manual deploy, not in this checklist)**:
+- **Standalone Python microservice (CI-verified, manual deploy)**:
   `little-heroes-agy-service/` (AI companion agents, Cloud Run service
-  `little-heroes-rex-agy`) is deployed manually (`gcloud run deploy`, see its
-  own README) -- there is no CI automation for it, and "Deploy Everywhere" above
+  `little-heroes-rex-agy`) is verified on pull requests by the `agy-service` job
+  in `.github/workflows/ci.yml` (Python compilation, dependency installation,
+  FastAPI import/route smoke check, and Docker image build; see `AGENTS.md` for
+  the matching local commands). Cloud Run deployment remains manual
+  (`gcloud run deploy`, see its own README) and "Deploy Everywhere" above
   doesn't cover it. The client calls `/api/rex/*` on the app's own server
   (`rexUrl()` in `src/services/serverApi.js`), and `server.js` relays it to Cloud Run
   server-side (`server/rexAgyRelay.js`, `AGY_REX_SERVICE_URL` to override), so it works
