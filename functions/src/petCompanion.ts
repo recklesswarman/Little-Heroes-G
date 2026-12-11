@@ -337,7 +337,6 @@ You are ${pet.name}, a ${pet.personality} talking to ${childName} (ages 5–8).
         maxOutputTokens,
         ...(withoutThinking ? { thinkingConfig: { thinkingBudget: 0 } } : {}),
         // Strictest filter level on all four categories.
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any
         safetySettings: CHAT_SAFETY_SETTINGS as any,
       },
     });
