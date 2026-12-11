@@ -830,8 +830,26 @@ export function getCompanionVoiceParams(petId = 'rex') {
   return profile;
 }
 
+// While the Parent Panel previews a persona, Rex speaks with it without
+// saving it as the household's choice (undefined = no preview running).
+let _rexPersonaPreview;
+
+/**
+ * Speaks `text` as Rex with `persona` (an entry of REX_VOICE_PERSONAS) for this
+ * one line only. The saved voice choice is left alone.
+ */
+export async function previewRexPersona(persona, text) {
+  _rexPersonaPreview = persona?.webSpeech || null;
+  try {
+    return await speakCompanion(text, 'rex', { engine: 'web-speech' });
+  } finally {
+    _rexPersonaPreview = undefined;
+  }
+}
+
 /** Web Speech settings of Rex's chosen persona, or null for Rex's normal voice. */
 export function getActiveRexPersonaWebSpeech() {
+  if (_rexPersonaPreview !== undefined) return _rexPersonaPreview;
   try {
     return store?.getRexVoicePersona?.()?.webSpeech || null;
   } catch {
