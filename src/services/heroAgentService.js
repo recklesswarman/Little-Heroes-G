@@ -60,8 +60,8 @@ function buildAppState(heroId) {
     lastBrushedEvening: state.lastBrushedEvening || null,
     consecutiveStreak: hero.streak || 0,
     dentalBadges: state.dentalBadges || [],
-    lastFlossDate: (state.hygieneReminders?.[effectiveHeroId]?.flossDate) || null,
-    lastMouthwashDate: (state.hygieneReminders?.[effectiveHeroId]?.mouthwashDate) || null,
+    lastFlossDate: (store.getHygieneReminderDate ? store.getHygieneReminderDate(effectiveHeroId, 'floss') : state.hygieneReminders?.[effectiveHeroId]?.flossDate) || null,
+    lastMouthwashDate: (store.getHygieneReminderDate ? store.getHygieneReminderDate(effectiveHeroId, 'mouthwash') : state.hygieneReminders?.[effectiveHeroId]?.mouthwashDate) || null,
   };
 
   return {
