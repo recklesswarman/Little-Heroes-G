@@ -1194,6 +1194,10 @@ class Store {
           ))
         );
 
+        if (parsed.household?.parentUser?.isAnonymous) {
+          delete parsed.household.parentUser;
+        }
+
         const isExistingHousehold = !isDeviceRevoked && isExistingActiveHousehold(parsed);
 
         if (isExistingHousehold) {
@@ -1212,6 +1216,9 @@ class Store {
           parsed.isHouseholdConfigured = false;
           parsed.householdSetupStep = 'auth';
           parsed.household.syncCode = '';
+          if (parsed.household?.parentUser?.isAnonymous) {
+            delete parsed.household.parentUser;
+          }
           if (isDeviceRevoked) {
             parsed.isDeviceRevoked = true;
           }

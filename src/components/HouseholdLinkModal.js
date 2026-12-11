@@ -16,7 +16,7 @@ export function renderHouseholdLinkModal() {
 
   const state = store.getState();
   const household = state.household;
-  const parentUser = household.parentUser;
+  const parentUser = household.parentUser && !household.parentUser.isAnonymous ? household.parentUser : null;
   const linkSession = persistentLink.getSession();
   const isPersistentLinked = persistentLink.isLinked();
 
