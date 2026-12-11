@@ -180,7 +180,7 @@ const initResult = await store.initNewHousehold({
 });
 
 check(initResult.success === true, 'initNewHousehold succeeds with 2 children');
-check(/^HERO-\d{4}$/.test(initResult.syncCode), `initNewHousehold returns valid HERO-XXXX sync code (${initResult.syncCode})`);
+check(/^HERO-[ABCDEFGHJKLMNPQRSTUVWXYZ23456789]{8}$/.test(initResult.syncCode), `initNewHousehold returns valid 13-char HERO-XXXXXXXX sync code (${initResult.syncCode})`);
 check(store.state.heroes.length === 2, 'store.state.heroes contains both created children');
 check(
   store.state.heroes[0].name === 'Leo' && store.state.heroes[1].name === 'Maya',

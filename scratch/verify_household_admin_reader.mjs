@@ -93,6 +93,32 @@ async function run() {
   assert.equal(after.strictMemberReads, true);
   console.log('  ✅ meal planner write lands on a locked household');
 
+  // --- Scoped reads & time-bounded task_logs range query against real Firestore emulator ---
+  await hRef.update({ ledgerMode: 'authoritative' });
+  await hRef.collection('tasks').doc('t1').set({ title: 'Subcollection Task' });
+  await hRef.collection('bedtime_stories').doc('s1').set({ title: 'Secret Bedtime Story' });
+  await hRef.collection('task_logs').doc('old_log').set({ heroId: 'hero_a', taskId: 't1', completedAt: '2026-10-01T10:00:00.000Z' });
+  await hRef.collection('task_logs').doc('new_log').set({ heroId: 'hero_a', taskId: 't1', completedAt: '2026-11-29T10:00:00.000Z' });
+
+  const rootOnly = await fetchHousehold(CODE, { env, includeWalletSummary: false, subcollections: [] });
+  assert.equal(rootOnly.heroes[0].coins, 120, 'includeWalletSummary: false skips walletSummary even in authoritative mode');
+  assert.equal(rootOnly.bedtimeStoryLibrary, undefined, 'subcollections: [] skips bedtime_stories');
+  assert.equal(rootOnly.taskForest[0].id, 'clean_room', 'subcollections: [] skips tasks subcollection');
+
+  const bounded = await fetchHousehold(CODE, {
+    env,
+    includeWalletSummary: true,
+    subcollections: ['tasks', 'task_logs'],
+    taskLogsSince: '2026-11-20T00:00:00.000Z'
+  });
+  assert.equal(bounded.heroes[0].coins, 999, 'includeWalletSummary: true overlays walletSummary');
+  assert.equal(bounded.taskForest.length, 1);
+  assert.equal(bounded.taskForest[0].id, 't1');
+  assert.equal(bounded.bedtimeStoryLibrary, undefined, 'bedtime_stories skipped when not requested');
+  assert.equal(bounded.taskCompletionLogs.length, 1, 'where(completedAt >= cutoff) returns only recent logs');
+  assert.equal(bounded.taskCompletionLogs[0].id, 'new_log');
+  console.log('  ✅ scoped reads and time-bounded task_logs queries work on Firestore emulator');
+
   console.log('🎉 Household Admin reader suite passed.');
 }
 
