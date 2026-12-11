@@ -10,6 +10,7 @@ import { createRateLimitHandler } from './server/securityLogger.js';
 import { handleStoryIllustrationRequest } from './server/imageGenService.js';
 import { createLocalAiHandlers } from './server/localAiService.js';
 import { createApiCors } from './server/corsPolicy.js';
+import { traceMiddleware } from './server/traceContext.js';
 import { handleDictionaryRequest } from './server/dictionaryService.js';
 import { handlePhonicsRequest } from './server/phonicsService.js';
 import { createPiRelayHandlers, getPiRelayConfig, RELAY_MAX_AUDIO_BYTES } from './server/piRelayService.js';
@@ -26,6 +27,7 @@ import { mountMealsRoutes } from './server/mealsService.js';
 import { mountPhet } from './server/phetService.js';
 import { createStoryAudioService } from './server/storyAudioService.js';
 import { handleVoiceSttRequest, handleVoiceTtsRequest, handleVoiceStatusRequest, MAX_AUDIO_BYTES } from './server/voiceLabService.js';
+import { streamTelemetryService } from './server/streamTelemetryService.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -36,6 +38,8 @@ const PORT = process.env.PORT || 3000;
 // gzip/brotli for text responses: the app script (about 5.5 MB) goes over the wire as about 1.5 MB. The default
 // filter skips responses that are already compressed (images, audio) and anything a client asks not to compress.
 app.use(compression());
+// W3C Trace Context + X-Request-Id middleware (AsyncLocalStorage) mounted before CORS, /api/rex, and express.json().
+app.use(traceMiddleware());
 const staticRequestLimiter = rateLimit({
   windowMs: 60 * 1000,
   limit: 600,
@@ -69,6 +73,18 @@ app.use(express.json({ limit: '2mb' }));
 app.get('/healthz', (req, res) => {
   res.status(200).send('OK');
 });
+
+// Stream lifecycle telemetry & live health endpoints (server/streamTelemetryService.js)
+const streamTelemetryLimiter = rateLimit({
+  windowMs: 60 * 1000,
+  limit: 30,
+  standardHeaders: true,
+  legacyHeaders: false,
+  keyGenerator: (req) => ipKeyGenerator(getRequestIp(req)),
+  validate: { xForwardedForHeader: false }
+});
+app.post('/api/telemetry/streams', streamTelemetryLimiter, streamTelemetryService.handleIngest);
+app.get('/api/health/streams', streamTelemetryLimiter, streamTelemetryService.handleHealth);
 
 // Gemini API Endpoints
 app.post('/api/gemini/chat', handleChatRequest);
@@ -130,9 +146,9 @@ if (getPiRelayConfig()) {
   app.get('/api/local/story-audio/:id.wav', voiceLimiter, relay.handleStoryAudioFile);
 } else {
   // Voice lab page (server/voiceLabService.js)
-  app.get('/api/voice/status', handleVoiceStatusRequest);
-  app.post('/api/voice/stt', express.raw({ type: ['audio/wav', 'audio/x-wav', 'application/octet-stream'], limit: MAX_AUDIO_BYTES }), handleVoiceSttRequest);
-  app.post('/api/voice/tts', handleVoiceTtsRequest);
+  app.get('/api/voice/status', voiceLimiter, handleVoiceStatusRequest);
+  app.post('/api/voice/stt', voiceLimiter, express.raw({ type: ['audio/wav', 'audio/x-wav', 'application/octet-stream'], limit: MAX_AUDIO_BYTES }), handleVoiceSttRequest);
+  app.post('/api/voice/tts', voiceLimiter, handleVoiceTtsRequest);
   // Rex's everyday voice (server/localAiService.js): family network, or the relay token from App Hosting
   const localAi = createLocalAiHandlers();
   app.get('/api/local/status', voiceLimiter, localAi.handleStatus);
