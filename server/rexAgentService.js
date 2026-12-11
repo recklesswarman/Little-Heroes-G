@@ -182,19 +182,59 @@ const PARENT_TONES = {
   focused: 'calm and focused on study and habits'
 };
 
-// The parent's Rex tone and focus habits (Parent Panel > Safety tab), whitelisted
-// so nothing a client sends can inject instructions into the system prompt.
+const READING_LEVEL_NOTES = {
+  pre_reader: 'pre-reader (keep words very simple and playful)',
+  early: 'early reader (use short, clear, encouraging words)',
+  independent: 'independent reader (can follow rich adventure stories)'
+};
+
+function sanitizePromptInterests(list) {
+  if (!Array.isArray(list)) return [];
+  const seen = new Set();
+  const out = [];
+  for (const item of list) {
+    if (typeof item !== 'string') continue;
+    const clean = item
+      .replace(/[\u0000-\u001f\u007f]/g, ' ')
+      .replace(/[^A-Za-z0-9 &'\-]/g, '')
+      .replace(/\s+/g, ' ')
+      .trim()
+      .slice(0, 24)
+      .trim();
+    if (!clean) continue;
+    const key = clean.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(clean);
+    if (out.length >= 8) break;
+  }
+  return out;
+}
+
+// The parent's Rex tone, per-hero focus habits, interests, and reading level,
+// whitelisted so nothing a client sends can inject instructions into the system prompt.
 export function parentRulesPromptSuffix(rules) {
   if (!rules || typeof rules !== 'object') return '';
   const lines = [];
   if (Object.prototype.hasOwnProperty.call(PARENT_TONES, rules.tone)) {
     lines.push(`TONE (set by the child's parent): be ${PARENT_TONES[rules.tone]}.`);
   }
-  const focus = (Array.isArray(rules.focusAreas) ? rules.focusAreas : [])
+  const rawFocus = Array.isArray(rules.focusHabits) && rules.focusHabits.length > 0
+    ? rules.focusHabits
+    : rules.focusAreas;
+  const focus = (Array.isArray(rawFocus) ? rawFocus : [])
     .filter((f) => typeof f === 'string' && /^[a-z_]{2,32}$/.test(f))
     .slice(0, 6)
     .map((f) => f.replace(/_/g, ' '));
   if (focus.length) lines.push(`PRIORITY FOCUS HABITS (set by the parent): ${focus.join(', ')}.`);
+  const interests = sanitizePromptInterests(rules.interests);
+  if (interests.length) {
+    lines.push(`CHILD ADVENTURE INTERESTS (weave gently into themes): ${interests.join(', ')}.`);
+  }
+  const readingKey = typeof rules.readingLevel === 'string' ? rules.readingLevel.trim().toLowerCase() : '';
+  if (Object.prototype.hasOwnProperty.call(READING_LEVEL_NOTES, readingKey)) {
+    lines.push(`READING LEVEL: ${READING_LEVEL_NOTES[readingKey]}.`);
+  }
   return lines.length ? `\n\n${lines.join('\n')}` : '';
 }
 

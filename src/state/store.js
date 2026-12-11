@@ -6,6 +6,12 @@ import { ledgerClient } from '../services/ledgerClient.js';
 import { attachLedgerBridge } from '../services/ledgerStoreBridge.js';
 import { CURRENCIES } from '../../shared/ledger/currencies.js';
 import { activityTxnId } from '../../shared/ledger/ids.js';
+import {
+  sanitizeInterests,
+  sanitizeReadingLevel,
+  sanitizeFocusHabits,
+  resolveEffectiveFocusHabits
+} from '../../shared/heroPersonalization.js';
 import { PETS_DATABASE, getPetById, getPetArchetype, getPetBondBonus, SANCTUARY_TREATS, makePetSvg, getPetLevelData, calculatePetStatBonus, getDailyRotatingPetCoach } from '../data/petsData.js';
 import { ADVENTURE_GAMES } from '../data/learningGamesData.js';
 import { MOVEMENT_ROUTINES, getMovementRoutine } from '../data/movementRoutinesData.js';
@@ -261,6 +267,9 @@ const defaultState = {
     petLevelMap: { ...DEFAULT_PET_LEVEL_MAP },
     petXpMap: { ...DEFAULT_PET_XP_MAP },
     gameDifficulty: 'medium', // 'easy' (Toddler 3-4), 'medium' (Kids 5-6), 'hard' (Kids 7-9)
+    readingLevel: 'early', // 'pre_reader' | 'early' | 'independent'
+    interests: [],
+    focusHabits: [],
     equippedProfileTheme: 'theme_dragon_emerald',
     unlockedThemes: ['theme_dragon_emerald'],
     equippedWeapon: 'laser_toothbrush',
@@ -324,6 +333,9 @@ const defaultState = {
       streak: 1,
       completionRate: 100,
       gameDifficulty: 'medium',
+      readingLevel: 'early',
+      interests: [],
+      focusHabits: [],
       equippedProfileTheme: 'theme_dragon_emerald',
       unlockedThemes: ['theme_dragon_emerald'],
       equippedWeapon: 'laser_toothbrush',
@@ -7759,6 +7771,9 @@ class Store {
       this.state.selectedHero.habitatSlots = hero.habitatSlots || 1;
       this.state.selectedHero.streak = hero.streak || 1;
       this.state.selectedHero.gameDifficulty = hero.gameDifficulty || 'medium';
+      this.state.selectedHero.readingLevel = sanitizeReadingLevel(hero.readingLevel);
+      this.state.selectedHero.interests = sanitizeInterests(hero.interests);
+      this.state.selectedHero.focusHabits = sanitizeFocusHabits(hero.focusHabits);
       this.state.selectedHero.readingFont = Boolean(hero.readingFont);
       this.state.selectedHero.equippedProfileTheme = hero.equippedProfileTheme || 'theme_dragon_emerald';
       this.state.selectedHero.unlockedThemes = hero.unlockedThemes || ['theme_dragon_emerald'];
@@ -7832,7 +7847,18 @@ class Store {
   }
 
   // Add a new Kid Profile
-  addHero({ name, role = 'Adventurer', avatar, gameDifficulty = 'medium', level = 1, coins = 0, points = 0 }) {
+  addHero({
+    name,
+    role = 'Adventurer',
+    avatar,
+    gameDifficulty = 'medium',
+    readingLevel = 'early',
+    interests = [],
+    focusHabits = [],
+    level = 1,
+    coins = 0,
+    points = 0
+  }) {
     if (!name || !name.trim()) return;
     const newHero = {
       id: 'hero_' + Date.now(),
@@ -7853,6 +7879,9 @@ class Store {
       streak: 1,
       completionRate: 100,
       gameDifficulty: gameDifficulty || 'medium',
+      readingLevel: sanitizeReadingLevel(readingLevel),
+      interests: sanitizeInterests(interests),
+      focusHabits: sanitizeFocusHabits(focusHabits),
       equippedProfileTheme: 'theme_dragon_emerald',
       unlockedThemes: ['theme_dragon_emerald'],
       equippedGear: {},
@@ -7898,6 +7927,9 @@ class Store {
       hero.avatarDesign = { style: String(d.style || '').slice(0, 20), seed: String(d.seed || '').slice(0, 40), background: String(d.background || '').slice(0, 6) };
     }
     if (updatedData.gameDifficulty !== undefined) hero.gameDifficulty = updatedData.gameDifficulty;
+    if (updatedData.readingLevel !== undefined) hero.readingLevel = sanitizeReadingLevel(updatedData.readingLevel);
+    if (updatedData.interests !== undefined) hero.interests = sanitizeInterests(updatedData.interests);
+    if (updatedData.focusHabits !== undefined) hero.focusHabits = sanitizeFocusHabits(updatedData.focusHabits);
     if (updatedData.level !== undefined) hero.level = Math.max(1, Number(updatedData.level));
     if (updatedData.coins !== undefined) {
       hero.coins = Math.max(0, Number(updatedData.coins));
@@ -7924,6 +7956,9 @@ class Store {
       this.state.selectedHero.avatar = hero.avatar;
       if (hero.avatarDesign) this.state.selectedHero.avatarDesign = { ...hero.avatarDesign };
       this.state.selectedHero.gameDifficulty = hero.gameDifficulty;
+      this.state.selectedHero.readingLevel = sanitizeReadingLevel(hero.readingLevel);
+      this.state.selectedHero.interests = sanitizeInterests(hero.interests);
+      this.state.selectedHero.focusHabits = sanitizeFocusHabits(hero.focusHabits);
       this.state.selectedHero.level = hero.level;
       this.state.selectedHero.coins = hero.coins;
       this.state.selectedHero.tokens = hero.coins;
@@ -8458,16 +8493,28 @@ class Store {
     return pin.length > 0 && pin === current;
   }
 
-  // Rex companion rules from the Safety tab, with defaults applied.
-  getCompanionRules() {
+  // Rex companion rules from the Safety tab, with optional per-hero personalization.
+  getCompanionRules(heroId = null) {
     const ps = this.state?.parentSettings || {};
+    const targetHero = heroId
+      ? (this.state?.heroes || []).find((h) => h && h.id === heroId)
+      : null;
+    const focusAreas = targetHero
+      ? resolveEffectiveFocusHabits(targetHero, ps)
+      : (Array.isArray(ps.focusAreas) ? [...ps.focusAreas] : ['brushing_teeth', 'cleaning_toys']);
     return {
       companionEnabled: ps.companionEnabled !== false,
       bedtimeHour: Number.isInteger(ps.bedtimeHour) ? ps.bedtimeHour : 20,
       tone: ['energetic', 'gentle', 'focused'].includes(ps.tone) ? ps.tone : 'energetic',
       maxDailyTurns: Number.isInteger(ps.maxDailyTurns) ? ps.maxDailyTurns : 30,
-      focusAreas: Array.isArray(ps.focusAreas) ? [...ps.focusAreas] : ['brushing_teeth', 'cleaning_toys'],
-      restrictedTopics: Array.isArray(ps.restrictedTopics) ? [...ps.restrictedTopics] : []
+      focusAreas,
+      restrictedTopics: Array.isArray(ps.restrictedTopics) ? [...ps.restrictedTopics] : [],
+      ...(targetHero
+        ? {
+            interests: sanitizeInterests(targetHero.interests),
+            readingLevel: sanitizeReadingLevel(targetHero.readingLevel)
+          }
+        : {})
     };
   }
 
@@ -12614,18 +12661,34 @@ class Store {
   updateHeroProfile(heroId, fields = {}, counters = {}) {
     const hid = heroId || this.state.selectedHero?.id;
     if (!hid) return Promise.resolve(false);
+    const sanitizedFields = { ...(fields || {}) };
+    if ('readingLevel' in sanitizedFields) {
+      sanitizedFields.readingLevel = sanitizeReadingLevel(sanitizedFields.readingLevel);
+    }
+    if ('interests' in sanitizedFields) {
+      sanitizedFields.interests = sanitizeInterests(sanitizedFields.interests);
+    }
+    if ('focusHabits' in sanitizedFields) {
+      sanitizedFields.focusHabits = sanitizeFocusHabits(sanitizedFields.focusHabits);
+    }
     if (isLegacyLedger()) {
       const hero = (this.state.heroes || []).find((h) => h && h.id === hid);
       if (hero) {
-        Object.assign(hero, fields);
+        Object.assign(hero, sanitizedFields);
         for (const [k, delta] of Object.entries(counters || {})) {
           hero[k] = (Number(hero[k]) || 0) + (Number(delta) || 0);
+        }
+        if (this.state.selectedHero && this.state.selectedHero.id === hid) {
+          Object.assign(this.state.selectedHero, sanitizedFields);
+          for (const [k, delta] of Object.entries(counters || {})) {
+            this.state.selectedHero[k] = (Number(this.state.selectedHero[k]) || 0) + (Number(delta) || 0);
+          }
         }
         this.saveState(true);
       }
       return Promise.resolve(true);
     }
-    return ledgerClient.updateHeroProfileFields(this.state.household?.syncCode, hid, fields, counters);
+    return ledgerClient.updateHeroProfileFields(this.state.household?.syncCode, hid, sanitizedFields, counters);
   }
 
   resetAllProgress() {

@@ -11,6 +11,20 @@ import { getTaskVisualSvg } from '../utils/taskVisuals.js';
 import { firestoreSync, getDeviceFriendlyName, getDeviceIcon } from '../services/firestoreSyncService.js';
 import { cloudFunctionsService } from '../services/cloudFunctionsService.js';
 import { aiDevelopmentalReportService } from '../services/aiDevelopmentalReportService.js';
+import {
+  HERO_FOCUS_HABIT_OPTIONS,
+  READING_LEVEL_OPTIONS,
+  MAX_HERO_INTERESTS,
+  MAX_HERO_INTEREST_LENGTH,
+  MAX_HERO_FOCUS_HABITS,
+  sanitizeInterests,
+  sanitizeInterestTag,
+  sanitizeReadingLevel,
+  sanitizeFocusHabits,
+  mapSuggestedHabitToSlug,
+  formatFocusHabitLabel,
+  resolveEffectiveFocusHabits
+} from '../../shared/heroPersonalization.js';
 import { PetSkeletalBodyCanvas, RUNWAY_POSES } from '../services/petSkeletalBodyService.js';
 import { firebaseAI, SPLINE_3D_PRESETS } from '../services/firebaseAILogicService.js';
 import { applyModelTints, tintModelViewer, modelViewerLightingAttrs, LIGHTING_PRESETS } from '../utils/modelViewerTint.js';
@@ -244,6 +258,69 @@ let selectedReportWeekOffset = 0;
 let currentDevelopmentalReport = null;
 let isLoadingReport = false;
 let zoomedProofPhotoUrl = null;
+let steeringDraftHeroId = null;
+let steeringDraft = null;
+let steeringSaveFeedback = '';
+
+export function setSelectedReportKidIdForTest(kidId) {
+  selectedReportKidId = kidId || 'all';
+  currentDevelopmentalReport = null;
+  steeringDraftHeroId = null;
+  steeringDraft = null;
+}
+
+export function setSelectedReportWeekOffsetForTest(offset) {
+  selectedReportWeekOffset = Number(offset) || 0;
+  currentDevelopmentalReport = null;
+}
+
+function getOrInitSteeringDraft(hero, parentSettings) {
+  if (!hero || !hero.id) return null;
+  if (steeringDraftHeroId !== hero.id || !steeringDraft) {
+    steeringDraftHeroId = hero.id;
+    const heroHabits = sanitizeFocusHabits(hero.focusHabits);
+    steeringDraft = {
+      focusHabits: heroHabits.length > 0 ? heroHabits : resolveEffectiveFocusHabits(hero, parentSettings),
+      gameDifficulty: ['easy', 'medium', 'hard'].includes(hero.gameDifficulty) ? hero.gameDifficulty : 'medium',
+      readingLevel: sanitizeReadingLevel(hero.readingLevel),
+      interests: sanitizeInterests(hero.interests),
+      hasExplicitFocusHabits: heroHabits.length > 0
+    };
+  }
+  return steeringDraft;
+}
+
+function isRewardInHeroShop(title, realLifeRewards = []) {
+  const target = String(title || '').trim().toLowerCase();
+  if (!target) return false;
+  return (Array.isArray(realLifeRewards) ? realLifeRewards : []).some(
+    (r) => String(r?.title || '').trim().toLowerCase() === target
+  );
+}
+
+function addRecommendedRewardToShopOnce(rewardTitle) {
+  const cleanTitle = String(rewardTitle || '').trim();
+  if (!cleanTitle) return false;
+  const currentRewards = store.getState().realLifeRewards || [];
+  if (isRewardInHeroShop(cleanTitle, currentRewards)) return false;
+  store.addNewRealLifeReward({
+    title: cleanTitle,
+    costPoints: 50,
+    category: 'Experience',
+    icon: 'camping',
+    desc: 'Added from Weekly Developmental Report recommendation.'
+  });
+  return true;
+}
+
+async function syncHeroCompanionRules(heroId) {
+  if (!heroId) return { status: 'skipped' };
+  const rules = store.getCompanionRules(heroId);
+  return cloudFunctionsService.updateCompanionSettings({
+    heroId,
+    settings: rules
+  }).catch(() => ({ status: 'local', updated: rules }));
+}
 
 // Parent & Developmental Analytics State
 let selectedAnalyticsKidId = 'all';
@@ -802,121 +879,350 @@ export function renderParentPortalView() {
             </div>
           </div>
 
-          <!-- 4 Pillars Cards -->
+          <!-- 4 Pillars Cards & Per-Child Journey Steering Sidebar -->
           ${(() => {
             const reportHero = selectedReportKidId === 'all' ? null : heroes.find((h) => h.id === selectedReportKidId);
-            const gameLogs = completionLogs.filter(l => l.zone === 'Adventure Learning Games');
-            const totalGames = gameLogs.length;
-            const totalGameStars = gameLogs.reduce((acc, l) => acc + (l.starsEarned || 1), 0);
-            const uniqueSubjects = Array.from(new Set(gameLogs.map(l => l.subject).filter(Boolean)));
-
-            const movementLogs = completionLogs.filter(l => l.zone === 'Gross Motor & Dance Party' || l.category === 'gross_motor');
-            const totalMovementMinutes = movementLogs.reduce((acc, l) => acc + (l.durationMinutes || 2), 0);
-            const totalMovementSessions = movementLogs.length;
-            const feverBursts = movementLogs.reduce((acc, l) => acc + (l.feverBursts || 0), 0);
-
-            // Read directly off reportHero's own pet-stats map -- this report
-            // can be for a sibling kid who isn't the device's selectedHero,
-            // so store.getPetStats() (which always reads selectedHero) would
-            // silently return the wrong kid's (or no kid's) stats here.
             const reportPetId = String(reportHero?.activePetId || '1');
             const reportPetStats = reportHero?.petStatsMap?.[reportPetId] || state.petStatsMap?.[reportPetId] || {};
 
-            const report = currentDevelopmentalReport || aiDevelopmentalReportService.formatFourPillarReport({
-              childName: reportHero ? reportHero.name : 'The Little Heroes Household',
-              weekKey: '2026-W37',
-              weekLabel: selectedReportWeekOffset === 0 ? 'This Week (Current)' : selectedReportWeekOffset === 1 ? 'Last Week' : '2 Weeks Ago',
-              totalChores: completionLogs.length || 14,
-              approvedChores: completionLogs.filter(l => l.status === 'approved').length || 12,
-              morningRoutines: 6,
-              hygieneBattles: 10,
-              totalGames,
-              totalGameStars,
-              uniqueSubjects,
-              totalMovementMinutes,
-              totalMovementSessions,
-              feverBursts,
-              petJoy: reportPetStats.joy || 88,
-              petHygiene: reportPetStats.hygiene || 92
+            const report = currentDevelopmentalReport || aiDevelopmentalReportService.buildLocalWeeklyReport({
+              state,
+              hero: reportHero,
+              heroes,
+              completionLogs,
+              movementSessionHistory: state.movementSessionHistory || [],
+              pendingApprovals: pending,
+              petStats: reportPetStats,
+              weekOffset: selectedReportWeekOffset
             });
 
+            const draft = reportHero ? getOrInitSteeringDraft(reportHero, settings) : null;
+            const suggestedHabits = Array.isArray(report.habitFocusAreas) ? report.habitFocusAreas : [];
+            const suggestedSlugs = new Set(suggestedHabits.map((h) => h?.slug).filter(Boolean));
+            const rewardAlreadyAdded = isRewardInHeroShop(report.recommendedReward, realLifeRewards);
+
+            // Build per-child focus habit chip list (standard options + any active/suggested valid slugs)
+            const habitOptionsMap = new Map(HERO_FOCUS_HABIT_OPTIONS.map((opt) => [opt.id, opt]));
+            for (const slug of [...(draft?.focusHabits || []), ...suggestedSlugs]) {
+              if (slug && !habitOptionsMap.has(slug)) {
+                habitOptionsMap.set(slug, { id: slug, label: formatFocusHabitLabel(slug), emoji: '✨' });
+              }
+            }
+            const allHabitOptions = Array.from(habitOptionsMap.values());
+
             return `
-            <!-- Overall Summary Banner -->
-            <div class="bg-linear-to-r from-secondary/15 via-surface-container to-primary/15 rounded-3xl p-5 border-2 border-secondary-container/60 card-shadow flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
-              <div class="flex items-center gap-3">
-                <span class="text-3xl">🌟</span>
-                <div>
-                  <div class="flex items-center gap-2">
-                    <h3 class="font-headline text-base font-black text-inverse-surface">${report.childName}</h3>
-                    <span class="bg-emerald-500/20 text-emerald-300 text-[10px] font-black px-2.5 py-0.5 rounded-full border border-emerald-500/40">
-                      ${report.overallRating}
-                    </span>
-                  </div>
-                  <p class="text-xs text-on-surface-variant font-bold">${report.weekLabel} • Synthesized ${report.generatedAt}</p>
-                </div>
-              </div>
-
-              <div class="flex items-center gap-3 bg-surface-container-high px-4 py-2 rounded-2xl border border-surface-container-highest self-end sm:self-auto">
-                <span class="text-xs font-bold text-on-surface-variant">Overall Consistency:</span>
-                <span class="font-headline text-lg font-black text-primary">${report.consistencyScore}%</span>
-              </div>
-            </div>
-
-            <!-- 4 Pillar Cards Grid -->
-            <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
-              ${report.pillars.map((pillar) => `
-                <div class="bg-surface-container rounded-3xl p-5 border-2 border-surface-container-highest card-shadow flex flex-col justify-between gap-4">
-                  <div class="flex flex-col gap-3">
-                    <div class="flex items-center justify-between">
-                      <div class="flex items-center gap-2.5">
-                        <div class="w-10 h-10 rounded-xl bg-primary/15 text-primary flex items-center justify-center text-xl">
-                          <span class="material-symbols-outlined">${pillar.icon}</span>
-                        </div>
-                        <h4 class="font-headline text-sm font-black text-inverse-surface">${pillar.name}</h4>
-                      </div>
-                      <span class="bg-secondary/15 text-secondary text-[10px] font-black px-2.5 py-0.5 rounded-full border border-secondary/30">
-                        ${pillar.status}
-                      </span>
+            <div class="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+              <!-- Left Column (~65%): Summary Banner, 2x2 Pillar Cards & Recommended Reward Strip -->
+              <div class="lg:col-span-8 flex flex-col gap-4">
+                <!-- Compact Summary Banner -->
+                <div class="bg-surface-container rounded-2xl px-5 py-4 border border-surface-container-highest card-shadow flex flex-wrap items-center justify-between gap-3">
+                  <div class="flex items-center gap-3 min-w-0">
+                    <span class="w-2.5 h-2.5 rounded-full shrink-0 ${report.isEmpty ? 'bg-on-surface-variant' : 'bg-primary'}"></span>
+                    <div class="min-w-0">
+                      <h3 class="font-headline text-base sm:text-lg font-black text-inverse-surface truncate">
+                        ${escapeHtml(report.childName)} — ${escapeHtml(report.overallRating)}${report.isEmpty ? '' : ` (${report.consistencyScore}% Consistency)`}
+                      </h3>
+                      <p class="text-[11px] text-on-surface-variant font-bold">${escapeHtml(report.weekLabel)} • ${escapeHtml(report.weekKey)} • Verified from 7-day logs</p>
                     </div>
+                  </div>
 
-                    <p class="text-xs text-on-surface-variant font-medium leading-relaxed">
-                      ${pillar.summary}
-                    </p>
+                  <span class="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-black border ${
+                    report.isEmpty
+                      ? 'bg-surface-container-low border-surface-container-highest text-on-surface-variant'
+                      : 'bg-primary/10 border-primary/40 text-primary'
+                  }">
+                    <span class="material-symbols-outlined text-sm">${report.isEmpty ? 'hourglass_empty' : 'verified'}</span>
+                    <span>${report.isEmpty ? 'No Activity Yet' : `${report.consistencyScore}% Consistency`}</span>
+                  </span>
+                </div>
 
-                    ${pillar.metrics ? `
-                      <div class="grid grid-cols-3 gap-2 bg-surface-container-lowest/80 p-2.5 rounded-2xl border border-surface-container-highest text-center">
-                        ${pillar.metrics.map(m => `
-                          <div class="flex flex-col">
-                            <span class="text-[8px] text-on-surface-variant font-black uppercase">${m.label}</span>
-                            <span class="font-headline text-xs font-black text-primary mt-0.5">${m.value}</span>
+                ${report.isEmpty ? `
+                  <div id="report-empty-state" class="bg-surface-container-low border border-dashed border-surface-container-highest rounded-2xl p-4 flex items-start gap-3">
+                    <span class="material-symbols-outlined text-on-surface-variant text-xl shrink-0">info</span>
+                    <div class="text-xs text-on-surface-variant font-semibold leading-relaxed">
+                      <span class="font-black text-inverse-surface block mb-0.5">Quiet week so far for ${escapeHtml(report.childName)}</span>
+                      Zero routines, brushing battles, reading sessions, or workouts were logged in this 7-day window. All counts below reflect real logs — use the Journey Steering panel to pick focus habits and adventure interests for next week.
+                    </div>
+                  </div>
+                ` : ''}
+
+                <!-- 2x2 Grid of 4-Pillar Developmental Cards -->
+                <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+                  ${report.pillars.map((pillar) => {
+                    const isWellness = pillar.id === 'pillar_emotional';
+                    const isCoaching = pillar.id === 'pillar_actionable';
+                    const iconWrapClass = isWellness
+                      ? 'bg-secondary/15 text-secondary border-secondary/30'
+                      : isCoaching
+                        ? 'bg-tertiary/15 text-tertiary border-tertiary/30'
+                        : 'bg-primary/15 text-primary border-primary/30';
+                    const badgeClass = isWellness
+                      ? 'bg-surface-container-low text-secondary border-secondary/30'
+                      : isCoaching
+                        ? 'bg-surface-container-low text-tertiary border-tertiary/30'
+                        : 'bg-surface-container-low text-primary border-primary/30';
+                    return `
+                    <article class="bg-surface-container rounded-2xl p-5 border border-surface-container-highest card-shadow flex flex-col justify-between gap-4">
+                      <div class="flex flex-col gap-3">
+                        <div class="flex items-center justify-between gap-2">
+                          <div class="flex items-center gap-2.5 min-w-0">
+                            <div class="w-9 h-9 rounded-xl border flex items-center justify-center shrink-0 ${iconWrapClass}">
+                              <span class="material-symbols-outlined text-lg">${pillar.icon}</span>
+                            </div>
+                            <h4 class="font-headline text-sm font-black text-inverse-surface truncate">${escapeHtml(pillar.name)}</h4>
                           </div>
+                          <span class="text-[10px] font-black px-2.5 py-0.5 rounded-full border shrink-0 ${badgeClass}">
+                            ${escapeHtml(pillar.status)}
+                          </span>
+                        </div>
+
+                        ${pillar.metrics ? `
+                          <div class="grid ${pillar.metrics.length === 2 ? 'grid-cols-2' : 'grid-cols-3'} gap-2.5">
+                            ${pillar.metrics.map((m, idx) => `
+                              <div class="bg-surface-container-low border border-surface-container-highest rounded-xl p-3">
+                                <p class="font-headline text-lg font-black whitespace-nowrap ${
+                                  isWellness && idx === 0 ? 'text-primary' : isWellness && idx === 2 ? 'text-secondary' : 'text-inverse-surface'
+                                }">${escapeHtml(m.value)}</p>
+                                <p class="text-[11px] text-on-surface-variant font-semibold mt-0.5 leading-tight">${escapeHtml(m.label)}</p>
+                              </div>
+                            `).join('')}
+                          </div>
+                        ` : ''}
+
+                        ${isCoaching ? `
+                          <div class="bg-surface-container-low border border-surface-container-highest rounded-xl p-3.5 flex flex-col gap-2">
+                            <p class="text-xs font-bold text-inverse-surface leading-relaxed">${escapeHtml(pillar.summary)}</p>
+                            ${Array.isArray(pillar.recommendations) && pillar.recommendations.length > 0 ? `
+                              <p class="text-[11px] text-on-surface-variant font-medium leading-relaxed">${escapeHtml(pillar.recommendations[0])}</p>
+                            ` : ''}
+                            ${suggestedHabits.length > 0 ? `
+                              <div class="pt-1.5 border-t border-surface-container-highest flex flex-wrap items-center gap-1.5">
+                                <span class="text-[10px] font-black uppercase text-tertiary mr-1">Focus Next:</span>
+                                ${suggestedHabits.map((item) => {
+                                  const slug = item.slug;
+                                  const alreadyActive = Boolean(slug && draft?.focusHabits?.includes(slug));
+                                  return `
+                                    <button
+                                      type="button"
+                                      class="report-apply-suggested-habit-btn px-2.5 py-1 rounded-full text-[11px] font-bold border transition-all ${
+                                        alreadyActive
+                                          ? 'bg-primary/20 border-primary text-primary'
+                                          : 'bg-surface-container border-tertiary/40 text-tertiary hover:bg-tertiary/10'
+                                      }"
+                                      data-habit-slug="${escapeHtml(slug || '')}"
+                                      ${!reportHero || !slug ? 'disabled' : ''}
+                                      title="${reportHero ? `Apply to ${escapeHtml(reportHero.name)}'s Focus Habits` : 'Select a child above to apply'}"
+                                    >
+                                      ${escapeHtml(formatFocusHabitLabel(slug) || item.label)} ${alreadyActive ? '✓' : '+ Apply'}
+                                    </button>
+                                  `;
+                                }).join('')}
+                              </div>
+                            ` : ''}
+                          </div>
+                        ` : `
+                          <p class="text-[11px] text-on-surface-variant font-medium leading-relaxed">${escapeHtml(pillar.summary)}</p>
+                        `}
+                      </div>
+                    </article>
+                    `;
+                  }).join('')}
+                </div>
+
+                <!-- Recommended Reward Strip -->
+                ${report.recommendedReward ? `
+                  <div class="bg-surface-container border border-secondary/40 rounded-2xl px-5 py-4 flex flex-wrap items-center justify-between gap-3 card-shadow">
+                    <div class="flex items-center gap-3.5 min-w-0">
+                      <div class="w-10 h-10 rounded-xl bg-secondary/15 border border-secondary/30 flex items-center justify-center shrink-0">
+                        <span class="material-symbols-outlined text-secondary text-xl">camping</span>
+                      </div>
+                      <div class="min-w-0">
+                        <p class="text-[10px] font-black uppercase tracking-wider text-secondary">Recommended Reward</p>
+                        <p class="font-headline text-sm sm:text-base font-black text-inverse-surface truncate">${escapeHtml(report.recommendedReward)}</p>
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      id="report-add-reward-btn"
+                      data-reward-title="${escapeHtml(report.recommendedReward)}"
+                      ${rewardAlreadyAdded ? 'disabled' : ''}
+                      class="px-4 py-2 rounded-xl font-headline text-xs font-black transition-all flex items-center gap-1.5 ${
+                        rewardAlreadyAdded
+                          ? 'bg-primary/20 text-primary border border-primary/40 cursor-default'
+                          : 'bg-secondary text-on-secondary hover:brightness-110 active:scale-95 chunky-btn-sm'
+                      }"
+                    >
+                      <span class="material-symbols-outlined text-base">${rewardAlreadyAdded ? 'check_circle' : 'add_shopping_cart'}</span>
+                      <span>${rewardAlreadyAdded ? 'Added to Hero Shop' : 'Add to Hero Shop'}</span>
+                    </button>
+                  </div>
+                ` : ''}
+              </div>
+
+              <!-- Right Column (~35%): Per-Child Journey Steering Sidebar -->
+              <aside class="lg:col-span-4">
+                <div id="journey-steering-panel" class="bg-surface-container border border-surface-container-highest border-t-4 border-t-primary rounded-2xl p-5 flex flex-col gap-5 card-shadow">
+                  ${!reportHero ? `
+                    <div class="flex flex-col gap-3">
+                      <div class="flex items-center gap-2.5">
+                        <div class="w-10 h-10 rounded-xl bg-primary/15 border border-primary/30 flex items-center justify-center text-primary">
+                          <span class="material-symbols-outlined">tune</span>
+                        </div>
+                        <div>
+                          <h3 class="font-headline text-base font-black text-inverse-surface">Steer a Child's Journey</h3>
+                          <p class="text-[11px] text-on-surface-variant font-bold">Personalize Rex coaching per child</p>
+                        </div>
+                      </div>
+                      <p class="text-xs text-on-surface-variant font-medium leading-relaxed">
+                        Select an individual child below to tune their Focus Habits, Learning Level, Reading Level, and Adventure Interests without changing siblings' settings.
+                      </p>
+                      <div class="flex flex-wrap gap-2 pt-1">
+                        ${heroes.map((h) => `
+                          <button type="button" data-report-kid="${escapeHtml(h.id)}" class="report-kid-pill flex items-center gap-2 px-3 py-1.5 rounded-full bg-surface-container-low border border-surface-container-highest hover:border-primary text-xs font-headline font-black text-inverse-surface transition-all">
+                            <img src="${escapeHtml(safeImageUrl(h.avatar, KID_AVATARS[0].url))}" class="w-5 h-5 rounded-full object-cover" />
+                            <span>Steer ${escapeHtml(h.name)}</span>
+                          </button>
                         `).join('')}
                       </div>
-                    ` : ''}
-
-                    ${pillar.recommendations ? `
-                      <div class="flex flex-col gap-1.5 pt-1">
-                        <span class="text-[10px] font-black uppercase text-secondary tracking-wider">Parent Guidance Highlights</span>
-                        <ul class="flex flex-col gap-1.5 text-xs text-on-surface-variant font-medium">
-                          ${pillar.recommendations.map(r => `
-                            <li class="flex items-start gap-1.5"><span class="text-sky-400">💡</span><span>${r}</span></li>
-                          `).join('')}
-                        </ul>
-                      </div>
-                    ` : ''}
-                  </div>
-
-                  ${pillar.recommendedReward ? `
-                    <div class="bg-amber-400/10 border border-amber-400/30 p-3 rounded-2xl flex items-center gap-2.5 text-xs font-bold text-amber-300">
-                      <span class="text-xl">🎁</span>
-                      <div class="flex flex-col">
-                        <span class="text-[9px] uppercase font-black tracking-wider text-amber-400">Recommended Bonding Reward</span>
-                        <span class="text-inverse-surface">${pillar.recommendedReward}</span>
+                    </div>
+                  ` : `
+                    <!-- Header with Child Avatar Badge -->
+                    <div class="flex items-center gap-3 pb-3 border-b border-surface-container-highest">
+                      <img
+                        src="${escapeHtml(safeImageUrl(reportHero.avatar, KID_AVATARS[0].url))}"
+                        alt="${escapeHtml(reportHero.name)}"
+                        class="w-10 h-10 rounded-full object-cover border-2 border-primary shrink-0"
+                      />
+                      <div class="min-w-0">
+                        <h3 class="font-headline text-base font-black text-inverse-surface truncate">Steer ${escapeHtml(reportHero.name)}'s Journey</h3>
+                        <p class="text-[11px] text-on-surface-variant font-bold">Personalize pace &amp; focus</p>
                       </div>
                     </div>
-                  ` : ''}
+
+                    <!-- 1. Per-Child Focus Habits (Rex Coaching) -->
+                    <div class="flex flex-col gap-2">
+                      <div class="flex items-center justify-between">
+                        <h4 class="text-xs font-black text-inverse-surface">Per-Child Focus Habits (Rex Coaching)</h4>
+                        <span class="text-[10px] font-bold text-on-surface-variant">${draft.focusHabits.length}/${MAX_HERO_FOCUS_HABITS}</span>
+                      </div>
+                      <div class="flex flex-wrap gap-2" id="steering-focus-habits-group">
+                        ${allHabitOptions.map((opt) => {
+                          const isActive = draft.focusHabits.includes(opt.id);
+                          const isSuggested = !isActive && suggestedSlugs.has(opt.id);
+                          return `
+                            <button
+                              type="button"
+                              class="steering-habit-chip px-3 py-1.5 rounded-full text-[11px] font-bold border flex items-center gap-1.5 transition-all ${
+                                isActive
+                                  ? 'bg-primary/20 border-primary text-primary'
+                                  : isSuggested
+                                    ? 'bg-surface-container-low border-tertiary/40 text-tertiary hover:bg-tertiary/10'
+                                    : 'bg-surface-container-low border-surface-container-highest text-on-surface-variant hover:text-inverse-surface'
+                              }"
+                              data-habit-slug="${escapeHtml(opt.id)}"
+                              data-active="${isActive ? 'true' : 'false'}"
+                            >
+                              <span>${escapeHtml(opt.label)}</span>
+                              ${isActive ? '<span>✓</span>' : (isSuggested ? '<span>+ Suggested</span>' : '')}
+                            </button>
+                          `;
+                        }).join('')}
+                      </div>
+                      <p class="text-[11px] text-on-surface-variant font-medium">
+                        Applies to ${escapeHtml(reportHero.name)} only${draft.hasExplicitFocusHabits ? '' : ' • starts from household defaults'}
+                      </p>
+                    </div>
+
+                    <!-- 2. Learning Level (gameDifficulty) -->
+                    <div class="flex flex-col gap-2">
+                      <h4 class="text-xs font-black text-inverse-surface">Learning Level</h4>
+                      <div class="grid grid-cols-3 gap-1.5 bg-surface-container-low p-1 rounded-xl border border-surface-container-highest">
+                        ${[
+                          { id: 'easy', label: 'Easy' },
+                          { id: 'medium', label: 'Medium' },
+                          { id: 'hard', label: 'Hard' }
+                        ].map((lvl) => `
+                          <button
+                            type="button"
+                            class="steering-difficulty-btn py-1.5 rounded-lg text-xs font-black transition-all ${
+                              draft.gameDifficulty === lvl.id
+                                ? 'bg-primary text-on-primary shadow-xs'
+                                : 'text-on-surface-variant hover:text-inverse-surface'
+                            }"
+                            data-difficulty="${lvl.id}"
+                          >${lvl.label}</button>
+                        `).join('')}
+                      </div>
+                    </div>
+
+                    <!-- 3. Reading Level (readingLevel) -->
+                    <div class="flex flex-col gap-2">
+                      <h4 class="text-xs font-black text-inverse-surface">Reading Level</h4>
+                      <div class="grid grid-cols-3 gap-1.5 bg-surface-container-low p-1 rounded-xl border border-surface-container-highest">
+                        ${READING_LEVEL_OPTIONS.map((lvl) => `
+                          <button
+                            type="button"
+                            class="steering-reading-btn py-1.5 rounded-lg text-xs font-black transition-all ${
+                              draft.readingLevel === lvl.id
+                                ? 'bg-primary text-on-primary shadow-xs'
+                                : 'text-on-surface-variant hover:text-inverse-surface'
+                            }"
+                            data-reading-level="${lvl.id}"
+                          >${lvl.label}</button>
+                        `).join('')}
+                      </div>
+                    </div>
+
+                    <!-- 4. Adventure Interests -->
+                    <div class="flex flex-col gap-2">
+                      <div class="flex items-center justify-between">
+                        <h4 class="text-xs font-black text-inverse-surface">Adventure Interests</h4>
+                        <span class="text-[10px] font-bold text-on-surface-variant">${draft.interests.length}/${MAX_HERO_INTERESTS}</span>
+                      </div>
+                      <div class="flex flex-wrap gap-2" id="steering-interests-container">
+                        ${draft.interests.length === 0
+                          ? `<span class="text-[11px] text-on-surface-variant italic">No interests added yet (e.g. Dinosaurs, Space, Soccer)</span>`
+                          : draft.interests.map((tag) => `
+                            <span class="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-surface-container-low border border-surface-container-highest text-xs font-bold text-inverse-surface">
+                              <span>${escapeHtml(tag)}</span>
+                              <button type="button" class="steering-remove-interest-btn text-on-surface-variant hover:text-error leading-none" data-interest="${escapeHtml(tag)}" aria-label="Remove ${escapeHtml(tag)}">×</button>
+                            </span>
+                          `).join('')}
+                      </div>
+                      <div class="flex items-center gap-2">
+                        <input
+                          id="steering-add-interest-input"
+                          type="text"
+                          maxlength="${MAX_HERO_INTEREST_LENGTH}"
+                          placeholder="+ Add interest"
+                          ${draft.interests.length >= MAX_HERO_INTERESTS ? 'disabled' : ''}
+                          class="flex-1 bg-surface-container-low border border-surface-container-highest rounded-xl px-3 py-2 text-xs font-bold text-inverse-surface placeholder:text-on-surface-variant focus:outline-hidden focus:border-primary"
+                        />
+                        <button
+                          type="button"
+                          id="steering-add-interest-btn"
+                          ${draft.interests.length >= MAX_HERO_INTERESTS ? 'disabled' : ''}
+                          class="px-3 py-2 rounded-xl bg-surface-container-high hover:bg-surface-bright border border-surface-container-highest text-xs font-black text-inverse-surface"
+                        >Add</button>
+                      </div>
+                    </div>
+
+                    <!-- Save & Sync CTA -->
+                    <div class="flex flex-col gap-1.5 pt-1">
+                      <button
+                        type="button"
+                        id="steering-save-journey-btn"
+                        data-hero-id="${escapeHtml(reportHero.id)}"
+                        class="w-full py-2.5 px-4 rounded-xl bg-primary text-on-primary font-headline text-xs font-black hover:brightness-110 active:scale-95 transition-all chunky-btn-sm flex items-center justify-center gap-1.5"
+                      >
+                        <span class="material-symbols-outlined text-base">sync</span>
+                        <span>Save &amp; Sync ${escapeHtml(reportHero.name)}'s Journey</span>
+                      </button>
+                      <span id="steering-save-feedback" class="text-[11px] font-bold text-primary text-center min-h-4">${escapeHtml(steeringSaveFeedback)}</span>
+                    </div>
+                  `}
                 </div>
-              `).join('')}
+              </aside>
             </div>
             `;
           })()}
@@ -3323,16 +3629,76 @@ export function renderParentPortalView() {
                 </div>
               </div>
 
-              <!-- Recommended Bonding Reward -->
-              ${activeParentInsights.recommendedReward ? `
-                <div class="bg-amber-500/10 border border-amber-500/30 p-3.5 rounded-2xl flex items-center gap-3">
-                  <span class="text-2xl">🎁</span>
-                  <div class="flex flex-col">
-                    <span class="text-[10px] font-black uppercase text-amber-400">Suggested Real-World Bonding Reward</span>
-                    <span class="text-xs font-bold text-inverse-surface">${activeParentInsights.recommendedReward}</span>
+              <!-- Habit Focus Areas (Actionable Steering) -->
+              ${Array.isArray(activeParentInsights.habitFocusAreas) && activeParentInsights.habitFocusAreas.length > 0 ? (() => {
+                const targetInsightsHero = selectedAnalyticsKidId === 'all'
+                  ? (state.selectedHero || heroes[0])
+                  : (heroes.find((h) => h.id === selectedAnalyticsKidId) || state.selectedHero || heroes[0]);
+                const activeHeroFocus = resolveEffectiveFocusHabits(targetInsightsHero, settings);
+                return `
+                  <div class="bg-surface-container-lowest/80 p-4 rounded-2xl border border-primary/30 flex flex-col gap-2.5">
+                    <div class="flex items-center justify-between gap-2">
+                      <span class="text-[10px] font-black uppercase text-primary tracking-wider flex items-center gap-1">
+                        <span class="material-symbols-outlined text-xs">target</span>
+                        <span>Recommended Focus Habits</span>
+                      </span>
+                      ${targetInsightsHero ? `<span class="text-[10px] font-bold text-on-surface-variant">Applies to ${escapeHtml(targetInsightsHero.name)}</span>` : ''}
+                    </div>
+                    <div class="flex flex-wrap gap-2">
+                      ${activeParentInsights.habitFocusAreas.map((area) => {
+                        const slug = mapSuggestedHabitToSlug(String(area));
+                        const isApplied = Boolean(slug && targetInsightsHero?.focusHabits?.includes(slug));
+                        const fallbackApplied = Boolean(slug && !targetInsightsHero?.focusHabits?.length && activeHeroFocus.includes(slug));
+                        return `
+                          <button
+                            type="button"
+                            class="insights-apply-habit-btn px-3 py-1.5 rounded-full text-xs font-bold border transition-all flex items-center gap-1.5 ${
+                              isApplied
+                                ? 'bg-primary/20 border-primary text-primary'
+                                : 'bg-surface-container border-tertiary/40 text-tertiary hover:bg-tertiary/10'
+                            }"
+                            data-habit-slug="${escapeHtml(slug || '')}"
+                            data-hero-id="${escapeHtml(targetInsightsHero?.id || '')}"
+                            ${!slug || !targetInsightsHero ? 'disabled' : ''}
+                          >
+                            <span>${escapeHtml(String(area))}</span>
+                            <span>${isApplied ? '✓ Applied' : (fallbackApplied ? '+ Pin to Child' : '+ Apply')}</span>
+                          </button>
+                        `;
+                      }).join('')}
+                    </div>
                   </div>
-                </div>
-              ` : ''}
+                `;
+              })() : ''}
+
+              <!-- Recommended Bonding Reward -->
+              ${activeParentInsights.recommendedReward ? (() => {
+                const insightsRewardAdded = isRewardInHeroShop(activeParentInsights.recommendedReward, realLifeRewards);
+                return `
+                  <div class="bg-amber-500/10 border border-amber-500/30 p-3.5 rounded-2xl flex flex-wrap items-center justify-between gap-3">
+                    <div class="flex items-center gap-3 min-w-0">
+                      <span class="text-2xl">🎁</span>
+                      <div class="flex flex-col min-w-0">
+                        <span class="text-[10px] font-black uppercase text-amber-400">Suggested Real-World Bonding Reward</span>
+                        <span class="text-xs font-bold text-inverse-surface">${escapeHtml(activeParentInsights.recommendedReward)}</span>
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      class="insights-add-reward-btn px-3.5 py-2 rounded-xl font-headline text-xs font-black flex items-center gap-1.5 transition-all ${
+                        insightsRewardAdded
+                          ? 'bg-primary/20 text-primary border border-primary/40 cursor-default'
+                          : 'bg-secondary text-on-secondary hover:brightness-110 active:scale-95'
+                      }"
+                      data-reward-title="${escapeHtml(activeParentInsights.recommendedReward)}"
+                      ${insightsRewardAdded ? 'disabled' : ''}
+                    >
+                      <span class="material-symbols-outlined text-sm">${insightsRewardAdded ? 'check_circle' : 'add_shopping_cart'}</span>
+                      <span>${insightsRewardAdded ? 'Added to Hero Shop' : 'Add to Hero Shop'}</span>
+                    </button>
+                  </div>
+                `;
+              })() : ''}
             </div>
           `
               : `
@@ -4518,6 +4884,76 @@ function renderEditKidModal() {
               <input type="number" id="edit-kid-points" value="${editingKid.points || 0}" min="0" class="w-full bg-surface-container-high border-2 border-surface-container-highest rounded-xl px-3 py-2 text-sm font-bold text-tertiary focus:border-tertiary focus:outline-hidden" />
             </div>
           </div>
+
+          <!-- Per-Child Reading Level -->
+          <div>
+            <label class="block text-xs font-black text-on-surface-variant uppercase mb-1">Reading Level</label>
+            <div class="grid grid-cols-3 gap-2">
+              ${READING_LEVEL_OPTIONS.map((lvl) => {
+                const currentReading = sanitizeReadingLevel(editingKid.readingLevel);
+                const checked = currentReading === lvl.id;
+                return `
+                  <label class="flex flex-col items-center justify-center p-2.5 rounded-xl border-2 cursor-pointer text-center edit-reading-choice-label ${checked ? 'border-primary bg-primary/20 text-primary' : 'border-surface-container-highest bg-surface-container-high text-on-surface-variant'}">
+                    <input type="radio" name="edit-kid-reading" value="${lvl.id}" class="hidden" ${checked ? 'checked' : ''} />
+                    <span class="text-xs font-black">${lvl.label}</span>
+                    <span class="text-[9px] font-bold">${lvl.shortDesc}</span>
+                  </label>
+                `;
+              }).join('')}
+            </div>
+          </div>
+
+          <!-- Per-Child Focus Habits (Rex Coaching) -->
+          <div>
+            <div class="flex items-center justify-between mb-1">
+              <label class="block text-xs font-black text-on-surface-variant uppercase">Focus Habits (Rex Coaching)</label>
+              <span class="text-[10px] font-bold text-on-surface-variant">Max ${MAX_HERO_FOCUS_HABITS}</span>
+            </div>
+            <div class="flex flex-wrap gap-2" id="edit-kid-focus-habits-group">
+              ${HERO_FOCUS_HABIT_OPTIONS.map((opt) => {
+                const currentHabits = sanitizeFocusHabits(editingKid.focusHabits);
+                const isSelected = currentHabits.includes(opt.id);
+                return `
+                  <button
+                    type="button"
+                    data-edit-habit="${opt.id}"
+                    data-active="${isSelected ? 'true' : 'false'}"
+                    class="edit-kid-habit-chip px-3 py-1.5 rounded-full text-xs font-bold border transition-all ${
+                      isSelected
+                        ? 'bg-primary/20 border-primary text-primary'
+                        : 'bg-surface-container-high border-surface-container-highest text-on-surface-variant hover:text-inverse-surface'
+                    }"
+                  >${opt.emoji} ${opt.label}${isSelected ? ' ✓' : ''}</button>
+                `;
+              }).join('')}
+            </div>
+          </div>
+
+          <!-- Per-Child Adventure Interests -->
+          <div>
+            <div class="flex items-center justify-between mb-1">
+              <label class="block text-xs font-black text-on-surface-variant uppercase">Adventure Interests</label>
+              <span class="text-[10px] font-bold text-on-surface-variant">Max ${MAX_HERO_INTERESTS} tags (${MAX_HERO_INTEREST_LENGTH} chars)</span>
+            </div>
+            <div class="flex flex-wrap gap-1.5 mb-2" id="edit-kid-interests-container">
+              ${sanitizeInterests(editingKid.interests).map((tag) => `
+                <span class="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-surface-container-high border border-surface-container-highest text-xs font-bold text-inverse-surface">
+                  <span>${escapeHtml(tag)}</span>
+                  <button type="button" class="edit-kid-remove-interest-btn text-on-surface-variant hover:text-error leading-none" data-interest="${escapeHtml(tag)}" aria-label="Remove ${escapeHtml(tag)}">×</button>
+                </span>
+              `).join('')}
+            </div>
+            <div class="flex items-center gap-2">
+              <input
+                type="text"
+                id="edit-kid-add-interest-input"
+                maxlength="${MAX_HERO_INTEREST_LENGTH}"
+                placeholder="e.g. Dinosaurs, Space, Soccer"
+                class="flex-1 bg-surface-container-high border-2 border-surface-container-highest rounded-xl px-3 py-2 text-xs font-bold text-inverse-surface focus:border-secondary focus:outline-hidden"
+              />
+              <button type="button" id="edit-kid-add-interest-btn" class="px-3.5 py-2 rounded-xl bg-surface-container-high hover:bg-surface-bright border border-surface-container-highest text-xs font-black text-inverse-surface">Add</button>
+            </div>
+          </div>
         </div>
 
         <div class="flex gap-2.5 pt-3 border-t border-surface-container-highest">
@@ -5032,6 +5468,9 @@ export function attachParentPortalListeners() {
     pill.addEventListener('click', () => {
       selectedReportKidId = pill.getAttribute('data-report-kid');
       currentDevelopmentalReport = null;
+      steeringDraftHeroId = null;
+      steeringDraft = null;
+      steeringSaveFeedback = '';
       Sound.click();
       store.notify();
     });
@@ -5063,10 +5502,13 @@ export function attachParentPortalListeners() {
         const hero = selectedReportKidId === 'all' ? null : state.heroes.find(h => h.id === selectedReportKidId);
         const reportPetId = String(hero?.activePetId || '1');
         const report = await aiDevelopmentalReportService.getWeeklyReport({
+          state,
           hero,
           heroes: state.heroes,
           completionLogs: state.taskCompletionLogs || [],
-          petStats: hero?.petStatsMap?.[reportPetId] || state.petStatsMap?.[reportPetId] || { joy: 88, hygiene: 92 },
+          movementSessionHistory: state.movementSessionHistory || [],
+          pendingApprovals: state.pendingApprovals || [],
+          petStats: hero?.petStatsMap?.[reportPetId] || state.petStatsMap?.[reportPetId] || {},
           weekOffset: selectedReportWeekOffset,
           forceRefresh: true
         });
@@ -5078,6 +5520,153 @@ export function attachParentPortalListeners() {
         isLoadingReport = false;
         store.notify();
       }
+    });
+  }
+
+  // 4-PILLAR AI DEVELOPMENTAL REPORTS: One-tap Add Recommended Reward to Hero Shop
+  const reportAddRewardBtn = document.getElementById('report-add-reward-btn');
+  if (reportAddRewardBtn) {
+    reportAddRewardBtn.addEventListener('click', () => {
+      const title = reportAddRewardBtn.getAttribute('data-reward-title');
+      if (addRecommendedRewardToShopOnce(title)) {
+        store.notify();
+      }
+    });
+  }
+
+  // 4-PILLAR AI DEVELOPMENTAL REPORTS: One-tap Apply Suggested Focus Habit from AI Coaching card
+  document.querySelectorAll('.report-apply-suggested-habit-btn').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const slug = btn.getAttribute('data-habit-slug');
+      const state = store.getState();
+      const reportHero = selectedReportKidId === 'all' ? null : state.heroes.find((h) => h.id === selectedReportKidId);
+      if (!slug || !reportHero) return;
+      const draft = getOrInitSteeringDraft(reportHero, state.parentSettings);
+      const nextHabits = draft.focusHabits.includes(slug)
+        ? draft.focusHabits
+        : sanitizeFocusHabits([...draft.focusHabits, slug]);
+      draft.focusHabits = nextHabits;
+      draft.hasExplicitFocusHabits = true;
+      store.editHero(reportHero.id, { focusHabits: nextHabits });
+      store.updateHeroProfile(reportHero.id, { focusHabits: nextHabits });
+      await syncHeroCompanionRules(reportHero.id);
+      steeringSaveFeedback = `✓ Applied ${formatFocusHabitLabel(slug)} for ${reportHero.name}`;
+      store.notify();
+    });
+  });
+
+  // 4-PILLAR AI DEVELOPMENTAL REPORTS: Journey Steering Sidebar Controls
+  document.querySelectorAll('.steering-habit-chip').forEach((chip) => {
+    chip.addEventListener('click', () => {
+      const slug = chip.getAttribute('data-habit-slug');
+      const state = store.getState();
+      const reportHero = selectedReportKidId === 'all' ? null : state.heroes.find((h) => h.id === selectedReportKidId);
+      if (!slug || !reportHero) return;
+      const draft = getOrInitSteeringDraft(reportHero, state.parentSettings);
+      if (draft.focusHabits.includes(slug)) {
+        draft.focusHabits = draft.focusHabits.filter((h) => h !== slug);
+      } else if (draft.focusHabits.length < MAX_HERO_FOCUS_HABITS) {
+        draft.focusHabits = sanitizeFocusHabits([...draft.focusHabits, slug]);
+      }
+      draft.hasExplicitFocusHabits = true;
+      steeringSaveFeedback = '';
+      Sound.click();
+      store.notify();
+    });
+  });
+
+  document.querySelectorAll('.steering-difficulty-btn').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const diff = btn.getAttribute('data-difficulty');
+      const state = store.getState();
+      const reportHero = selectedReportKidId === 'all' ? null : state.heroes.find((h) => h.id === selectedReportKidId);
+      if (!diff || !reportHero) return;
+      const draft = getOrInitSteeringDraft(reportHero, state.parentSettings);
+      draft.gameDifficulty = diff;
+      steeringSaveFeedback = '';
+      Sound.click();
+      store.notify();
+    });
+  });
+
+  document.querySelectorAll('.steering-reading-btn').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const lvl = btn.getAttribute('data-reading-level');
+      const state = store.getState();
+      const reportHero = selectedReportKidId === 'all' ? null : state.heroes.find((h) => h.id === selectedReportKidId);
+      if (!lvl || !reportHero) return;
+      const draft = getOrInitSteeringDraft(reportHero, state.parentSettings);
+      draft.readingLevel = sanitizeReadingLevel(lvl);
+      steeringSaveFeedback = '';
+      Sound.click();
+      store.notify();
+    });
+  });
+
+  document.querySelectorAll('.steering-remove-interest-btn').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const targetTag = btn.getAttribute('data-interest');
+      const state = store.getState();
+      const reportHero = selectedReportKidId === 'all' ? null : state.heroes.find((h) => h.id === selectedReportKidId);
+      if (!targetTag || !reportHero) return;
+      const draft = getOrInitSteeringDraft(reportHero, state.parentSettings);
+      draft.interests = draft.interests.filter((t) => t !== targetTag);
+      steeringSaveFeedback = '';
+      Sound.click();
+      store.notify();
+    });
+  });
+
+  const addSteeringInterestFromInput = () => {
+    const input = document.getElementById('steering-add-interest-input');
+    const state = store.getState();
+    const reportHero = selectedReportKidId === 'all' ? null : state.heroes.find((h) => h.id === selectedReportKidId);
+    if (!input || !reportHero) return;
+    const clean = sanitizeInterestTag(input.value);
+    if (!clean) return;
+    const draft = getOrInitSteeringDraft(reportHero, state.parentSettings);
+    draft.interests = sanitizeInterests([...draft.interests, clean]);
+    input.value = '';
+    steeringSaveFeedback = '';
+    Sound.click();
+    store.notify();
+  };
+
+  const steeringAddInterestInput = document.getElementById('steering-add-interest-input');
+  if (steeringAddInterestInput) {
+    steeringAddInterestInput.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        addSteeringInterestFromInput();
+      }
+    });
+  }
+  const steeringAddInterestBtn = document.getElementById('steering-add-interest-btn');
+  if (steeringAddInterestBtn) {
+    steeringAddInterestBtn.addEventListener('click', addSteeringInterestFromInput);
+  }
+
+  const saveJourneyBtn = document.getElementById('steering-save-journey-btn');
+  if (saveJourneyBtn) {
+    saveJourneyBtn.addEventListener('click', async () => {
+      const heroId = saveJourneyBtn.getAttribute('data-hero-id');
+      const state = store.getState();
+      const reportHero = state.heroes.find((h) => h.id === heroId);
+      if (!reportHero) return;
+      const draft = getOrInitSteeringDraft(reportHero, state.parentSettings);
+      const patch = {
+        focusHabits: sanitizeFocusHabits(draft.focusHabits),
+        gameDifficulty: draft.gameDifficulty,
+        readingLevel: sanitizeReadingLevel(draft.readingLevel),
+        interests: sanitizeInterests(draft.interests)
+      };
+      store.editHero(reportHero.id, patch);
+      store.updateHeroProfile(reportHero.id, patch);
+      const syncRes = await syncHeroCompanionRules(reportHero.id);
+      steeringSaveFeedback = syncRes?.status === 'success'
+        ? `✓ Synced ${reportHero.name}'s Journey`
+        : `✓ Saved ${reportHero.name}'s Journey (${savedLabel()})`;
+      store.notify();
     });
   }
 
@@ -5504,6 +6093,75 @@ export function attachParentPortalListeners() {
     });
   });
 
+  document.querySelectorAll('.edit-reading-choice-label').forEach((label) => {
+    label.addEventListener('click', () => {
+      document.querySelectorAll('.edit-reading-choice-label').forEach((l) => {
+        l.classList.remove('border-primary', 'bg-primary/20', 'text-primary');
+        l.classList.add('border-surface-container-highest', 'bg-surface-container-high', 'text-on-surface-variant');
+      });
+      const input = label.querySelector('input');
+      if (input) {
+        input.checked = true;
+        if (editingKid) editingKid.readingLevel = sanitizeReadingLevel(input.value);
+        label.classList.add('border-primary', 'bg-primary/20', 'text-primary');
+        label.classList.remove('border-surface-container-highest', 'bg-surface-container-high', 'text-on-surface-variant');
+      }
+      Sound.click();
+    });
+  });
+
+  document.querySelectorAll('.edit-kid-habit-chip').forEach((chip) => {
+    chip.addEventListener('click', () => {
+      if (!editingKid) return;
+      const slug = chip.getAttribute('data-edit-habit');
+      if (!slug) return;
+      const cur = sanitizeFocusHabits(editingKid.focusHabits);
+      if (cur.includes(slug)) {
+        editingKid.focusHabits = cur.filter((h) => h !== slug);
+      } else if (cur.length < MAX_HERO_FOCUS_HABITS) {
+        editingKid.focusHabits = sanitizeFocusHabits([...cur, slug]);
+      }
+      Sound.click();
+      store.notify();
+    });
+  });
+
+  document.querySelectorAll('.edit-kid-remove-interest-btn').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      if (!editingKid) return;
+      const tag = btn.getAttribute('data-interest');
+      editingKid.interests = sanitizeInterests(editingKid.interests).filter((t) => t !== tag);
+      Sound.click();
+      store.notify();
+    });
+  });
+
+  const addEditKidInterestFromInput = () => {
+    if (!editingKid) return;
+    const input = document.getElementById('edit-kid-add-interest-input');
+    if (!input) return;
+    const clean = sanitizeInterestTag(input.value);
+    if (!clean) return;
+    editingKid.interests = sanitizeInterests([...sanitizeInterests(editingKid.interests), clean]);
+    input.value = '';
+    Sound.click();
+    store.notify();
+  };
+
+  const editKidAddInterestInput = document.getElementById('edit-kid-add-interest-input');
+  if (editKidAddInterestInput) {
+    editKidAddInterestInput.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        addEditKidInterestFromInput();
+      }
+    });
+  }
+  const editKidAddInterestBtn = document.getElementById('edit-kid-add-interest-btn');
+  if (editKidAddInterestBtn) {
+    editKidAddInterestBtn.addEventListener('click', addEditKidInterestFromInput);
+  }
+
   const submitEditKidBtn = document.getElementById('edit-kid-submit-btn');
   if (submitEditKidBtn && editingKid) {
     submitEditKidBtn.addEventListener('click', () => {
@@ -5512,19 +6170,33 @@ export function attachParentPortalListeners() {
       const avatar = safeImageUrl(document.getElementById('edit-kid-avatar-val')?.value || editingKid.avatar, KID_AVATARS[0].url);
       const diffInput = document.querySelector('input[name="edit-kid-diff"]:checked');
       const diff = diffInput ? diffInput.value : editingKid.gameDifficulty;
+      const readingInput = document.querySelector('input[name="edit-kid-reading"]:checked');
+      const readingLevel = sanitizeReadingLevel(readingInput ? readingInput.value : editingKid.readingLevel);
+      const focusHabits = sanitizeFocusHabits(editingKid.focusHabits);
+      const interests = sanitizeInterests(editingKid.interests);
       const level = parseInt(document.getElementById('edit-kid-level')?.value || '1', 10);
       const coins = parseInt(document.getElementById('edit-kid-coins')?.value || '0', 10);
       const points = parseInt(document.getElementById('edit-kid-points')?.value || '0', 10);
+      const targetHeroId = editingKid.id;
 
-      store.editHero(editingKid.id, {
+      store.editHero(targetHeroId, {
         name: name || editingKid.name,
         role: role || editingKid.role,
         avatar,
         gameDifficulty: diff,
+        readingLevel,
+        focusHabits,
+        interests,
         level,
         coins,
         points
       });
+      store.updateHeroProfile(targetHeroId, { readingLevel, focusHabits, interests });
+      syncHeroCompanionRules(targetHeroId);
+      if (steeringDraftHeroId === targetHeroId) {
+        steeringDraftHeroId = null;
+        steeringDraft = null;
+      }
 
       editingKid = null;
       store.notify();
@@ -7460,18 +8132,24 @@ export function attachParentPortalListeners() {
 
     try {
       const state = store.getState();
+      const targetHeroes = selectedAnalyticsKidId === 'all'
+        ? (state.heroes || [])
+        : (state.heroes || []).filter((h) => h.id === selectedAnalyticsKidId);
       const payload = {
         householdName: state.household?.name || 'The Hero Family',
-        heroes: (state.heroes || []).map((h) => ({
+        heroes: targetHeroes.map((h) => ({
           name: h.name,
-          level: h.level || 1,
-          points: h.points || 0,
-          coins: h.coins || 0,
-          streak: h.streak || 1,
-          difficulty: h.gameDifficulty || 'medium'
+          level: Number.isFinite(Number(h.level)) ? Number(h.level) : 1,
+          points: Number.isFinite(Number(h.points)) ? Number(h.points) : 0,
+          coins: Number.isFinite(Number(h.coins)) ? Number(h.coins) : 0,
+          streak: Number.isFinite(Number(h.streak)) ? Number(h.streak) : 0,
+          gameDifficulty: h.gameDifficulty || 'medium',
+          readingLevel: sanitizeReadingLevel(h.readingLevel),
+          interests: sanitizeInterests(h.interests),
+          focusHabits: sanitizeFocusHabits(h.focusHabits)
         })),
-        completedHabitsCount: state.taskCompletionLogs?.length || 5,
-        pendingApprovalsCount: state.pendingApprovals?.length || 0
+        completedHabitsCount: (state.taskCompletionLogs || []).filter((l) => l && l.status !== 'rejected').length,
+        pendingApprovalsCount: (state.pendingApprovals || []).length
       };
 
       const result = await cloudFunctionsService.getParentInsights(payload);
@@ -7484,6 +8162,7 @@ export function attachParentPortalListeners() {
       activeParentInsights = {
         executiveSummary: 'Your little heroes are building strong daily habits and demonstrating great consistency across their routines!',
         praiseHighlights: ['Consistent daily task participation', 'Great enthusiasm for learning quests'],
+        habitFocusAreas: ['brushing_teeth', 'bedtime_rest'],
         parentTips: ['Praise effort and consistency rather than perfection', 'Celebrate small milestones together'],
         recommendedReward: 'Family movie night or special weekend outing'
       };
@@ -7502,6 +8181,36 @@ export function attachParentPortalListeners() {
   if (refreshInsightsBtn) {
     refreshInsightsBtn.addEventListener('click', generateInsightsHandler);
   }
+
+  document.querySelectorAll('.insights-apply-habit-btn').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const slug = btn.getAttribute('data-habit-slug');
+      const heroId = btn.getAttribute('data-hero-id');
+      const state = store.getState();
+      const targetHero = (state.heroes || []).find((h) => h.id === heroId);
+      if (!slug || !targetHero) return;
+      const cur = sanitizeFocusHabits(targetHero.focusHabits);
+      const base = cur.length > 0 ? cur : resolveEffectiveFocusHabits(targetHero, state.parentSettings);
+      const next = base.includes(slug) ? base : sanitizeFocusHabits([...base, slug]);
+      store.editHero(targetHero.id, { focusHabits: next });
+      store.updateHeroProfile(targetHero.id, { focusHabits: next });
+      await syncHeroCompanionRules(targetHero.id);
+      if (steeringDraftHeroId === targetHero.id) {
+        steeringDraftHeroId = null;
+        steeringDraft = null;
+      }
+      store.notify();
+    });
+  });
+
+  document.querySelectorAll('.insights-add-reward-btn').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const title = btn.getAttribute('data-reward-title');
+      if (addRecommendedRewardToShopOnce(title)) {
+        store.notify();
+      }
+    });
+  });
 
   // ANALYTICS & ECHARTS DASHBOARD LISTENERS
   if (activeAdminTab === 'analytics') {
@@ -7756,11 +8465,14 @@ export function attachParentPortalListeners() {
       Sound.click();
 
       // Only the companion rules go to the Cloud Function (never the PIN),
-      // saved under each kid's id so the chatWithPet fallback finds them.
-      const rules = store.getCompanionRules();
+      // saved under each kid's id so the chatWithPet fallback finds them
+      // while preserving each child's custom per-hero focusHabits and interests.
       const heroes = (store.getState().heroes || []).filter((h) => h && h.id);
       const results = await Promise.all(heroes.map((h) =>
-        cloudFunctionsService.updateCompanionSettings({ heroId: h.id, settings: rules }).catch(() => null)
+        cloudFunctionsService.updateCompanionSettings({
+          heroId: h.id,
+          settings: store.getCompanionRules(h.id)
+        }).catch(() => null)
       ));
       const anyCloud = results.some((r) => r && r.status === 'success');
       flashFeedback('companion-rules-feedback', anyCloud ? '✓ Rules saved' : `✓ Rules ${savedLabel()}`);
