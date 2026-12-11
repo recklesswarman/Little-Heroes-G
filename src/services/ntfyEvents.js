@@ -35,6 +35,31 @@ export const NTFY_EVENTS = {
     tags: 'sunny',
     priority: '2',
     message: d => `${d.kidName}'s internet is back on${d.title ? ` (${d.title})` : ''}.`
+  },
+  // Operational alerts (Firestore sync, Firebase Storage, AI quota). Closed whitelist: never arbitrary text.
+  firestore_size_warning: {
+    title: 'Firestore payload size warning',
+    tags: 'warning,floppy_disk',
+    priority: '4',
+    message: d => `Household ${d.kidName} sync payload reached ${d.title || 'the size warning threshold'}.`
+  },
+  firestore_quota_cooldown: {
+    title: 'Firestore write quota paused',
+    tags: 'rotating_light,hourglass',
+    priority: '4',
+    message: d => `Household ${d.kidName} paused cloud writes${d.title ? ` (${d.title})` : ''}. Live reads remain active.`
+  },
+  firebase_storage_fallback: {
+    title: 'Cloud Storage upload fallback',
+    tags: 'warning,cloud',
+    priority: '3',
+    message: d => `${d.kidName} fell back to local storage${d.title ? ` (${d.title})` : ''}.`
+  },
+  ai_quota_warning: {
+    title: 'AI daily quota warning',
+    tags: 'warning,robot',
+    priority: '4',
+    message: d => `${d.kidName} reached ${d.title || 'the daily AI quota warning threshold'}.`
   }
 };
 

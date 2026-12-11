@@ -5,6 +5,7 @@ import * as logger from "firebase-functions/logger";
 import { GoogleGenAI, Type } from "@google/genai";
 import { getApps, initializeApp } from "firebase-admin/app";
 import { Firestore, getFirestore, Timestamp } from "firebase-admin/firestore";
+import { logGeminiUsage } from "./storyEngine/geminiUsage";
 
 if (!getApps().length) {
   initializeApp();
@@ -444,6 +445,12 @@ Generate a concise, uplifting Parent Insight report in valid JSON:
         },
         maxOutputTokens: 500
       }
+    });
+    logGeminiUsage({
+      feature: "parent_insights",
+      model: "gemini-3.8-flash",
+      response,
+      extra: { heroCount: Array.isArray(data.heroes) ? data.heroes.length : 0 }
     });
 
     let insights: any = null;

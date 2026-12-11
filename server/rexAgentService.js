@@ -11,6 +11,7 @@
 // Works wherever server.js runs: the Pi and Firebase App Hosting serve it same-origin, and
 // GitHub Pages / classic Firebase Hosting reach App Hosting via VITE_SERVER_API_BASE.
 import { PET_PERSONAS, ensureGeminiClient, getRequestIp, isRateLimited } from './geminiService.js';
+import { logGeminiUsage } from '../shared/storyEngine/geminiUsage.js';
 
 export const REX_SCREENS = {
   chores: 'dashboard',
@@ -294,6 +295,12 @@ export async function runRexAgentTurn({ ai, model, systemInstruction, history = 
       }
     });
     const calls = Array.isArray(response?.functionCalls) ? response.functionCalls : [];
+    logGeminiUsage({
+      feature: 'rex_agent',
+      model,
+      response,
+      extra: { round, toolCalls: calls.length }
+    });
     if (!calls.length || round === MAX_TOOL_ROUNDS) {
       return { reply: String(response?.text || '').trim(), actions, toolsUsed };
     }
