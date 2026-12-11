@@ -326,6 +326,24 @@ assert(linkPermErr && isPermissionDeniedError(linkPermErr), 'establishPersistent
 assert.strictEqual(persistentLink.isLinked(), false, 'Failed permission-denied link must NOT be reported as linked');
 persistentLink.syncPersistentLinkToCloud = origSyncToCloud;
 
+// Verify persistentLinkService does not persist user identity fields (userId/email) in localStorage
+persistentLink.syncPersistentLinkToCloud = async () => {};
+await persistentLink.establishPersistentLink({
+  userId: 'uid_private_check',
+  email: 'private-parent@family.org',
+  displayName: 'Private Parent',
+  householdCode: 'HERO-4242'
+});
+const persistedRaw = localStorage.getItem('stitch_persistent_link_session');
+assert(persistedRaw, 'Persistent link metadata must be stored in localStorage');
+const persistedObj = JSON.parse(persistedRaw);
+assert.strictEqual(persistedObj.householdCode, 'HERO-4242', 'Persisted metadata must retain householdCode');
+assert.strictEqual(persistedObj.userId, undefined, 'Persisted localStorage metadata must not store userId');
+assert.strictEqual(persistedObj.email, undefined, 'Persisted localStorage metadata must not store email');
+assert.strictEqual(persistentLink.getSession().userId, 'uid_private_check', 'In-memory session retains userId');
+persistentLink.clearSession();
+persistentLink.syncPersistentLinkToCloud = origSyncToCloud;
+
 // Verify mapAuthError never leaks internal auth/ codes
 for (const code of ['auth/internal-error', 'auth/unknown-future-code', undefined]) {
   const msg = mapAuthError({ code, message: 'Firebase: Error (auth/internal-error).' });
