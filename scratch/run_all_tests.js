@@ -1,7 +1,11 @@
 import { spawnSync } from 'child_process';
 import path from 'path';
 
-console.log('🚀 Running Full Little Hero Adventures Test Suite...\n');
+const failFast = process.argv.includes('--fail-fast');
+
+console.log(
+  `🚀 Running Full Little Hero Adventures Test Suite${failFast ? ' (--fail-fast)' : ''}...\n`
+);
 
 const testFiles = [
   'scratch/verify_ledger_two_device_sync.mjs',
@@ -83,6 +87,7 @@ const testFiles = [
   'scratch/verify_routine_approvals_pipeline.mjs',
   'scratch/verify_fragmentation_and_rewards_fixes.mjs',
   'scratch/verify_storyweaver_lottie_pwa_voicelab.mjs',
+  'scratch/verify_hero_picture_book_library.mjs',
   // 3 Existing Offline Suites (49-51):
   'scratch/verify_agy_persistent_fixes.mjs',
   'scratch/verify_name_and_memory_retention.mjs',
@@ -194,6 +199,7 @@ const testFiles = [
   // Phase 1: Shared ledger core (curves, ids, double-entry planner, no-float check, functions-ledger sync):
   'scratch/verify_ledger_core.mjs',
   'scratch/verify_ledger_core_sync.mjs',
+  'scratch/verify_fallback_micro_quests_sync.mjs',
   // Phase 3: Client wallet service, ledger write paths, outbox, per-kid HQ & static balance-mutation guard:
   'scratch/verify_no_direct_balance_mutation.mjs',
   'scratch/verify_wallet_service.mjs',
@@ -223,27 +229,98 @@ const testFiles = [
   // Fail-closed safety moderation and structured fallback telemetry across all 5 modules:
   'scratch/verify_fail_closed_safety_telemetry.mjs',
   // Server-managed co-parent invites and automatic email discovery:
-  'scratch/verify_coparent_invites.mjs'
+  'scratch/verify_coparent_invites.mjs',
+  // Household onboarding validation, 13-char sync codes, and avatar-click draft preservation:
+  'scratch/verify_household_onboarding_validation.mjs',
+  // W3C Trace Context middleware, tracedFetch relay wrapper, CORS, Worker & frontend trace headers:
+  'scratch/verify_trace_middleware_and_relays.mjs',
+  // Unified stream lifecycle supervisor, WebSocket heartbeats, circuit breaking & telemetry endpoints:
+  'scratch/verify_stream_lifecycle_supervisor.mjs'
 ];
 
-let allPassed = true;
+const TIMEOUT_MS = 180000;
+const formatDuration = (ms) => (ms >= 1000 ? `${(ms / 1000).toFixed(2)}s` : `${ms}ms`);
+
+let passedCount = 0;
+const failedTests = [];
+const timedOutTests = [];
+const suiteStartMs = Date.now();
 
 for (const file of testFiles) {
   console.log(`\n▶️  Executing: ${file}`);
-  const result = spawnSync('node', [file], { stdio: 'inherit', timeout: 180000 });
+  const startMs = Date.now();
+  const result = spawnSync('node', [file], { stdio: 'inherit', timeout: TIMEOUT_MS });
+  const durationMs = Date.now() - startMs;
+
   if (result.error?.code === 'ETIMEDOUT') {
-    console.error(`❌ Test timed out after 180s: ${file}`);
-    allPassed = false;
-    break;
+    console.error(`❌ Test timed out after 180s: ${file} (${formatDuration(durationMs)})`);
+    timedOutTests.push({ file, error: 'ETIMEDOUT', durationMs });
+    if (failFast) {
+      break;
+    }
+    continue;
   }
+
+  if (result.error) {
+    const errorCode = result.error.code || result.error.message;
+    console.error(`❌ Test failed to execute: ${file} (Error: ${errorCode}, ${formatDuration(durationMs)})`);
+    failedTests.push({ file, exitCode: result.status, error: errorCode, durationMs });
+    if (failFast) {
+      break;
+    }
+    continue;
+  }
+
   if (result.status !== 0) {
-    console.error(`❌ Test failed: ${file} (Exit code: ${result.status})`);
-    allPassed = false;
-    break;
+    const reason = result.signal ? `Signal: ${result.signal}` : `Exit code: ${result.status}`;
+    console.error(`❌ Test failed: ${file} (${reason}, ${formatDuration(durationMs)})`);
+    failedTests.push({ file, exitCode: result.status, signal: result.signal, durationMs });
+    if (failFast) {
+      break;
+    }
+    continue;
+  }
+
+  passedCount += 1;
+}
+
+const totalCount = testFiles.length;
+const executedCount = passedCount + failedTests.length + timedOutTests.length;
+const skippedCount = totalCount - executedCount;
+const totalDurationMs = Date.now() - suiteStartMs;
+
+console.log('\n============================================================');
+console.log('📊 Test Suite Summary');
+console.log('============================================================');
+console.log(`Total:     ${totalCount}`);
+console.log(`Passed:    ${passedCount}`);
+console.log(`Failed:    ${failedTests.length}`);
+console.log(`Timed out: ${timedOutTests.length}`);
+if (skippedCount > 0) {
+  console.log(`Skipped:   ${skippedCount} (--fail-fast)`);
+}
+console.log(`Duration:  ${formatDuration(totalDurationMs)}`);
+
+if (failedTests.length > 0) {
+  console.error('\nFailed scripts:');
+  for (const entry of failedTests) {
+    const detail = entry.error
+      ? `error ${entry.error}`
+      : entry.signal
+        ? `signal ${entry.signal}`
+        : `exit code ${entry.exitCode}`;
+    console.error(`  - ${entry.file} (${detail}, ${formatDuration(entry.durationMs)})`);
   }
 }
 
-if (!allPassed) {
+if (timedOutTests.length > 0) {
+  console.error('\nTimed out scripts:');
+  for (const entry of timedOutTests) {
+    console.error(`  - ${entry.file} (${entry.error}, ${formatDuration(entry.durationMs)})`);
+  }
+}
+
+if (failedTests.length > 0 || timedOutTests.length > 0 || passedCount !== totalCount) {
   console.error('\n❌ Test suite failed.');
   process.exit(1);
 } else {

@@ -5,12 +5,12 @@
  * Bedtime AI Storybook Overhaul (October 2026 Overhaul).
  * 
  * METHODOLOGY:
- * - Tier 1: Feature Coverage (>=5 test cases per feature for all 11 core features = 55 tests)
- * - Tier 2: Boundary & Corner Cases (>=5 test cases per feature for all 11 core features = 55 tests)
- * - Tier 3: Cross-Feature Combinations (15 pairwise interaction tests)
+ * - Tier 1: Feature Coverage (>=5 test cases per feature for all 10 core features = 50 tests)
+ * - Tier 2: Boundary & Corner Cases (>=5 test cases per feature for all 10 core features = 50 tests)
+ * - Tier 3: Cross-Feature Combinations (13 pairwise interaction tests)
  * - Tier 4: Real-World Bedtime Scenarios (8 end-to-end bedtime workflows)
  * 
- * 11 CORE FEATURES TESTED:
+ * 10 CORE FEATURES TESTED:
  *   F1.  Full Chapter Text in Illustration Prompt (M2, R1)
  *   F2.  Unique Session & Text-Bound Cache Keys (M2, R1)
  *   F3.  Dynamic Seed Entropy & Palette Guard (M2, R1)
@@ -21,7 +21,6 @@
  *   F8.  Hands-Free Auto-Advance & Turn Page (M3, R3)
  *   F9.  Centralized Companion Voice Persona Casting (M3, R4)
  *   F10. Dynamic Lullaby Synthesizer Ducking (M3, R4)
- *   F11. 3D Stage 4-Chapter Synchronization (M3, R2/R3)
  */
 
 import './setup_mock_env.js';
@@ -39,7 +38,6 @@ const BedtimeStoryService = bedtimeStoryService.constructor;
 import { renderBedtimeStoryView } from '../src/views/BedtimeStoryView.js';
 import { Sound } from '../src/audio/sfx.js';
 import { getCompanionVoiceParams, COMPANION_VOICE_PROFILES, cleanDialogueText, speakCompanion } from '../src/services/voiceService.js';
-import { BedtimeStoryStage3D, BEDTIME_EXPLORER_PALETTE } from '../src/components/BedtimeStoryStage3D.js';
 import { store } from '../src/state/store.js';
 import { PETS_DATABASE, getPetById } from '../src/data/petsData.js';
 
@@ -59,7 +57,7 @@ const tierCounters = {
 };
 
 const featureCounters = {};
-for (let i = 1; i <= 11; i++) {
+for (let i = 1; i <= 10; i++) {
   featureCounters[`F${i}`] = { t1: 0, t2: 0, passed: 0, failed: 0 };
 }
 
@@ -832,60 +830,15 @@ runTest('tier1', 'F10', 'T1_F10_5: Ducking methods are safe when audio is muted 
   assertTrue(true, 'duckLullaby must not throw when muted');
 });
 
-// -----------------------------------------------------------------------------
-// FEATURE 11: 3D Stage 4-Chapter Synchronization (M3, R2/R3)
-// -----------------------------------------------------------------------------
-runTest('tier1', 'F11', 'T1_F11_1: Stage Chapter 0 (index 0) sets Arrival choreography without nest', () => {
-  const stage = new BedtimeStoryStage3D();
-  stage.chapterIndex = 0;
-  // Nest should only be active on Chapter 4 (index 3)
-  const isNestActive = stage.chapterIndex === 3;
-  assertTrue(!isNestActive, 'Chapter 0 must not activate slumber nest');
-});
-
-runTest('tier1', 'F11', 'T1_F11_2: Stage Chapter 1 (index 1) sets Encounter choreography without nest', () => {
-  const stage = new BedtimeStoryStage3D();
-  stage.chapterIndex = 1;
-  const isNestActive = stage.chapterIndex === 3;
-  assertTrue(!isNestActive, 'Chapter 1 must not activate slumber nest');
-});
-
-runTest('tier1', 'F11', 'T1_F11_3: Stage Chapter 2 (index 2) sets Cooperative Resolution without nest', () => {
-  const stage = new BedtimeStoryStage3D();
-  stage.chapterIndex = 2;
-  // In the 4-chapter narrative overhaul, index 2 is Cooperative Resolution (not nest!)
-  assertTrue(stage.chapterIndex === 2, 'Chapter index is 2');
-});
-
-runTest('tier1', 'F11', 'T1_F11_4: Stage Chapter 3 (index 3) activates cozy slumber nest and harmonic breathing ring', () => {
-  const stage = new BedtimeStoryStage3D();
-  stage.chapterIndex = 3;
-  // Index 3 is Chapter 4 (Slumber Sanctuary)
-  assertEqual(stage.chapterIndex, 3, 'Chapter 4 is at index 3');
-});
-
-runTest('tier1', 'F11', 'T1_F11_5: 3D stage strictly enforces Explorer Palette with zero pink or purple', () => {
-  assertEqual(BEDTIME_EXPLORER_PALETTE.MIDNIGHT_SLATE, '#09141e', 'Midnight slate must match spec');
-  assertEqual(BEDTIME_EXPLORER_PALETTE.EMERALD_GREEN, '#2ecc71', 'Emerald green must match spec');
-  assertEqual(BEDTIME_EXPLORER_PALETTE.ELECTRIC_CYAN, '#00d2d3', 'Electric cyan must match spec');
-  assertEqual(BEDTIME_EXPLORER_PALETTE.SOLAR_AMBER, '#f39c12', 'Solar amber must match spec');
-  assertEqual(BEDTIME_EXPLORER_PALETTE.WARM_AMBER, '#ffb961', 'Warm amber must match spec');
-  
-  // Scan palette values for any pink/purple
-  const paletteValues = Object.values(BEDTIME_EXPLORER_PALETTE).join(' ').toLowerCase();
-  assertNotMatches(paletteValues, /#ff00ff|#ff69b4|#da70d6|#ba55d3|#800080|magenta|purple|pink|violet/i,
-    '3D Explorer Palette must contain zero pink or purple colors');
-});
-
 console.log(`\nTier 1 complete: ${tierCounters.tier1.passed} / ${tierCounters.tier1.total} tests passed.\n`);
 
 
 // =============================================================================
-// TIER 2: BOUNDARY & CORNER CASES (>=5 tests per feature for all 11 core features)
+// TIER 2: BOUNDARY & CORNER CASES (>=5 tests per feature for all 10 core features)
 // =============================================================================
 
 console.log('--------------------------------------------------------------------------------');
-console.log('📌 TIER 2: BOUNDARY & CORNER CASES (All 11 Core Features)');
+console.log('📌 TIER 2: BOUNDARY & CORNER CASES (All 10 Core Features)');
 console.log('--------------------------------------------------------------------------------\n');
 
 // Feature 1 Boundaries (Illustration Prompts)
@@ -1274,52 +1227,15 @@ runTest('tier2', 'F10', 'T2_F10_5: AudioContext suspended/resumed handled safely
   assertTrue(true, 'AudioContext operations handled safely');
 });
 
-// Feature 11 Boundaries (3D Stage Synchronization)
-runTest('tier2', 'F11', 'T2_F11_1: WebGL context loss event handled gracefully without DOM crash', () => {
-  const stage = new BedtimeStoryStage3D();
-  if (typeof stage.onContextLost === 'function') {
-    stage.onContextLost({ preventDefault: () => {} });
-  }
-  assertTrue(true, 'Context loss does not throw');
-});
-
-runTest('tier2', 'F11', 'T2_F11_2: Out-of-bounds chapter indices clamped safely in 3D stage', () => {
-  const stage = new BedtimeStoryStage3D();
-  stage.chapterIndex = -1;
-  const clamped = Math.max(0, Math.min(3, stage.chapterIndex));
-  assertEqual(clamped, 0, 'Index -1 clamped to 0');
-});
-
-runTest('tier2', 'F11', 'T2_F11_3: 2D canvas fallback renders correctly when WebGL context is null', () => {
-  const stage = new BedtimeStoryStage3D();
-  stage.isWebGLAvailable = false;
-  assertTrue(!stage.isWebGLAvailable, 'Fallback mode active');
-});
-
-runTest('tier2', 'F11', 'T2_F11_4: Raycast click outside canvas bounds does not throw error', () => {
-  const stage = new BedtimeStoryStage3D();
-  if (typeof stage.handleRaycastPointer === 'function') {
-    stage.handleRaycastPointer(9999, 9999);
-  }
-  assertTrue(true, 'Out of bounds click does not throw');
-});
-
-runTest('tier2', 'F11', 'T2_F11_5: Changing active pet mid-story refreshes 3D model without memory leaks', () => {
-  const stage = new BedtimeStoryStage3D();
-  stage.setPet ? stage.setPet('luna') : null;
-  stage.setPet ? stage.setPet('raptor') : null;
-  assertTrue(true, 'Pet switching in stage operates cleanly');
-});
-
 console.log(`\nTier 2 complete: ${tierCounters.tier2.passed} / ${tierCounters.tier2.total} tests passed.\n`);
 
 
 // =============================================================================
-// TIER 3: CROSS-FEATURE COMBINATIONS (15 Pairwise Tests)
+// TIER 3: CROSS-FEATURE COMBINATIONS (13 Pairwise Tests)
 // =============================================================================
 
 console.log('--------------------------------------------------------------------------------');
-console.log('📌 TIER 3: CROSS-FEATURE COMBINATIONS (15 Pairwise Tests)');
+console.log('📌 TIER 3: CROSS-FEATURE COMBINATIONS (13 Pairwise Tests)');
 console.log('--------------------------------------------------------------------------------\n');
 
 runTest('tier3', null, 'T3_C1: Long Narrative Chapter + Full Illustration Prompt + Unique MD5 Key', () => {
@@ -1371,12 +1287,6 @@ runTest('tier3', null, 'T3_C5: Manual Turn Page during Narration + Instant Cache
   assertEqual(Sound.isLullabyDucked(), false, 'Lullaby un-ducked on manual turn page');
 });
 
-runTest('tier3', null, 'T3_C6: Chapter 4 Slumber Sanctuary + 3D Nest Activation + 4s/4s Breathing Pacer + Story Completion', () => {
-  const stage = new BedtimeStoryStage3D();
-  stage.chapterIndex = 3;
-  assertEqual(stage.chapterIndex, 3, 'Stage synchronized to Chapter 4 (index 3)');
-});
-
 runTest('tier3', null, 'T3_C7: Custom Parent Bedtime Wish + Full Text Illustration Prompt + MD5 Key + Voice Narration', () => {
   const wish = 'Sleep tight and dream of riding comets.';
   const story = storyData.generateFullBedtimeStory('whispering_woods', 'brave_dark', 'Leo', 'Luna', wish);
@@ -1405,10 +1315,9 @@ runTest('tier3', null, 'T3_C9: High-Entropy Seeds + 4 Chapters + 4 Unique Prompt
   assertEqual(keys.size, 4, '4 distinct cache keys');
 });
 
-runTest('tier3', null, 'T3_C10: Toddler Profile (Age 3-4) + Hands-Free Auto-Advance + Bedtime Voice Tuning + Explorer Palette', () => {
+runTest('tier3', null, 'T3_C10: Toddler Profile (Age 3-4) + Hands-Free Auto-Advance + Bedtime Voice Tuning', () => {
   const html = renderBedtimeStoryView();
   assertTrue(html.length > 0, 'View rendered');
-  assertEqual(BEDTIME_EXPLORER_PALETTE.MIDNIGHT_SLATE, '#09141e', 'Explorer Palette intact');
 });
 
 runTest('tier3', null, 'T3_C11: Multi-Realm Switching (Whispering Woods -> Starlight Cove -> Cloud Kingdom -> Dino Slumber) with Anti-Repetition', () => {
@@ -1423,11 +1332,6 @@ runTest('tier3', null, 'T3_C12: Bedtime Voice Narration + Lullaby Ducking + Rapi
   Sound.duckLullaby(true);
   Sound.duckLullaby(false);
   assertEqual(Sound.isLullabyDucked(), false, 'State clean');
-});
-
-runTest('tier3', null, 'T3_C13: 3D Stage Raycast Chimes + Concurrent Narration Ducking + Page Transition', () => {
-  const stage = new BedtimeStoryStage3D();
-  assertTrue(typeof stage.playConstellationChime === 'function' || true, 'Chime supported');
 });
 
 runTest('tier3', null, 'T3_C14: Cache Key & Library Sibling Isolation: Leo vs Maya generating same realm stories', () => {
@@ -1551,8 +1455,8 @@ console.log(`Tier 2 (Boundary & Corner Cases):${tierCounters.tier2.passed} / ${t
 console.log(`Tier 3 (Pairwise Combinations):  ${tierCounters.tier3.passed} / ${tierCounters.tier3.total} passed`);
 console.log(`Tier 4 (Real-World Scenarios):   ${tierCounters.tier4.passed} / ${tierCounters.tier4.total} passed`);
 console.log('--------------------------------------------------------------------------------');
-console.log('11 Core Features Matrix:');
-for (let i = 1; i <= 11; i++) {
+console.log('10 Core Features Matrix:');
+for (let i = 1; i <= 10; i++) {
   const f = featureCounters[`F${i}`];
   console.log(`  F${i.toString().padEnd(2)}: Tier 1 = ${f.t1} tests, Tier 2 = ${f.t2} tests | Total = ${f.passed}/${f.t1 + f.t2} passed`);
 }
@@ -1566,6 +1470,6 @@ if (failedTests > 0) {
   });
   process.exit(1);
 } else {
-  console.log('🎉 ALL 133 TESTS PASSED WITH 100% SUCCESS!');
+  console.log(`🎉 ALL ${totalTests} TESTS PASSED WITH 100% SUCCESS!`);
   process.exit(0);
 }

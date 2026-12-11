@@ -75,26 +75,26 @@ export async function isGoogleParent(
   return false;
 }
 
-export async function requireMember(
-  db: Firestore,
-  code: string,
-  auth: AuthContext
-): Promise<FirebaseFirestore.DocumentData> {
-  const memSnap = await householdRef(db, code).collection("members").doc(auth.uid).get();
+function assertAuthoritativeLedgerMode(hSnap: FirebaseFirestore.DocumentSnapshot): void {
+  const mode = String(hSnap.data()?.ledgerMode || "legacy");
+  if (mode !== "authoritative") {
+    throw new HttpsError(
+      "failed-precondition",
+      mode === "migrating"
+        ? "The family ledger is updating. Try again in a few minutes."
+        : "This household is not using the ledger."
+    );
+  }
+}
+
+function assertMemberSnapshot(memSnap: FirebaseFirestore.DocumentSnapshot): FirebaseFirestore.DocumentData {
   if (!memSnap.exists) {
     throw new HttpsError("permission-denied", "Caller is not a household member");
   }
   return memSnap.data() || {};
 }
 
-export async function requireParentSession(
-  db: Firestore,
-  code: string,
-  auth: AuthContext,
-  nowMs: number = Date.now()
-): Promise<void> {
-  await requireMember(db, code, auth);
-  const sessSnap = await householdRef(db, code).collection("parent_sessions").doc(auth.uid).get();
+function assertParentSessionSnapshot(sessSnap: FirebaseFirestore.DocumentSnapshot, nowMs: number): void {
   if (!sessSnap.exists) {
     throw new HttpsError("permission-denied", "Parent session required");
   }
@@ -105,6 +105,52 @@ export async function requireParentSession(
   if (!Number.isFinite(expMs) || expMs <= nowMs) {
     throw new HttpsError("permission-denied", "Parent session expired");
   }
+}
+
+export async function requireMember(
+  db: Firestore,
+  code: string,
+  auth: AuthContext
+): Promise<FirebaseFirestore.DocumentData> {
+  const memSnap = await householdRef(db, code).collection("members").doc(auth.uid).get();
+  return assertMemberSnapshot(memSnap);
+}
+
+export async function requireParentSession(
+  db: Firestore,
+  code: string,
+  auth: AuthContext,
+  nowMs: number = Date.now()
+): Promise<void> {
+  const hRef = householdRef(db, code);
+  const [memSnap, sessSnap] = await db.getAll(
+    hRef.collection("members").doc(auth.uid),
+    hRef.collection("parent_sessions").doc(auth.uid)
+  );
+  assertMemberSnapshot(memSnap);
+  assertParentSessionSnapshot(sessSnap, nowMs);
+}
+
+export async function requireLedgerAccess(
+  db: Firestore,
+  code: string,
+  auth: AuthContext,
+  options: { requireParent?: boolean; nowMs?: number } = {}
+): Promise<FirebaseFirestore.DocumentData> {
+  const { requireParent = false, nowMs = Date.now() } = options;
+  const hRef = householdRef(db, code);
+  const memRef = hRef.collection("members").doc(auth.uid);
+  if (requireParent) {
+    const sessRef = hRef.collection("parent_sessions").doc(auth.uid);
+    const [hSnap, memSnap, sessSnap] = await db.getAll(hRef, memRef, sessRef);
+    assertAuthoritativeLedgerMode(hSnap);
+    const memData = assertMemberSnapshot(memSnap);
+    assertParentSessionSnapshot(sessSnap, nowMs);
+    return memData;
+  }
+  const [hSnap, memSnap] = await db.getAll(hRef, memRef);
+  assertAuthoritativeLedgerMode(hSnap);
+  return assertMemberSnapshot(memSnap);
 }
 
 export async function issueParentSession(

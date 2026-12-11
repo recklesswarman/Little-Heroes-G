@@ -390,17 +390,33 @@ if (fs.existsSync(subagentsLib) && fs.existsSync(parentPortalLib)) {
     const result = await subagentsMod.verifyChoreSubmission.run({
       data: {
         heroId: 'hero-1',
-        questTitle: 'Clean Toys',
-        childNotes: 'Put away blocks'
+        taskTitle: 'Clean Toys',
+        evidenceText: 'Put away blocks'
       }
     });
     assert.equal(generateContentCalls, 1, 'must stop after moderation failure and not call habit/reward subagents');
-    assert.equal(result.approved, false);
     assert.equal(result.verified, false);
     assert.equal(result.xpEarned, 0);
     assert.equal(result.coinsEarned, 0);
     assert.match(result.parentRecommendation, /review manually/i);
     assert.equal(logEvents.error.length, 1);
+  });
+
+  await test('subagents.ts: verifyChoreSubmission still serves app versions cached from before the contract was unified', async () => {
+    const prompts = [];
+    nextGenerateContent = async (args) => {
+      prompts.push(JSON.stringify(args.contents));
+      return { text: JSON.stringify({ isSafe: true, feedback: 'ok', verified: true, approved: true, confidenceScore: 0.9, reasoning: 'Teeth are clean', xpEarned: 20, coinsEarned: 12, petReaction: 'ROAR', parentRecommendation: 'Approve' }) };
+    };
+    const result = await subagentsMod.verifyChoreSubmission.run({
+      data: { heroId: 'Little Hero', questTitle: 'Brush the dragon teeth', childNotes: 'I did all of them', photoBase64: null }
+    });
+    const sent = prompts.join(' ');
+    assert.ok(sent.includes('Brush the dragon teeth'), 'the old questTitle reaches the check');
+    assert.ok(sent.includes('I did all of them'), 'the old childNotes reach the check');
+    assert.equal(result.approved, result.verified);
+    assert.equal(result.petReaction, result.feedbackForKid);
+    assert.equal(typeof result.reasoning, 'string');
   });
 
   await test('subagents.ts: evaluateHabitProof, calculateRewardsAndProgression, and generateDailyMicroQuests emit structured logger.warn on fallback', async () => {

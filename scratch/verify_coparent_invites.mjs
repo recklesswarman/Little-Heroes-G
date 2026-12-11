@@ -66,11 +66,17 @@ function createMockFirestore() {
     doc(path) {
       return makeDocRef(path);
     },
+    async getAll(...refs) {
+      return Promise.all(refs.map((ref) => ref.get()));
+    },
     async runTransaction(fn) {
       const stagedWrites = [];
       const tx = {
         async get(ref) {
           return ref.get();
+        },
+        async getAll(...refs) {
+          return Promise.all(refs.map((ref) => ref.get()));
         },
         set(ref, data, opts) {
           stagedWrites.push({ op: 'set', ref, data: clone(data), opts });
