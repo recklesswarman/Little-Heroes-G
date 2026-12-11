@@ -160,6 +160,7 @@ class ChorePhotoProofModal {
       const analysis = await aiVisionChoreService.analyzeChorePhoto({
         taskId: this.task.id,
         taskTitle: this.task.title,
+        heroId: hero.id,
         heroName: hero.name,
         childAge: 5,
         photoDataUrl: this.photoDataUrl

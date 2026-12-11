@@ -80,11 +80,6 @@ try {
   googleProvider.setCustomParameters({ prompt: 'select_account' });
   isFirebaseAvailable = true;
 
-  // Automatically establish an anonymous auth session on startup if unauthenticated
-  ensureAuthReady().catch((err) => {
-    console.warn("Auto anonymous auth startup notice:", err.message);
-  });
-
   console.log(`🔥 Firebase initialized successfully for project: ${firebaseConfig.projectId} (DB: ${firestoreDatabaseId}, Storage: ${firebaseConfig.storageBucket})`);
 } catch (e) {
   console.warn("Firebase initialized with local fallback:", e.message);

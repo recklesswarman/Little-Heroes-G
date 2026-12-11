@@ -1,24 +1,36 @@
 import { guardReplyText, householdAvoidTopics, logServerSafetyEvents } from './companionSafety.js';
 import * as firebaseConfigMod from "../config/firebase.js";
+import { store } from "../state/store.js";
+import { buildFallbackMicroQuests } from "../../shared/fallbackMicroQuests.js";
 
 /**
  * Service to call server-side Firebase Cloud Functions powered by Gemini 3.7 Flash (@google/genai).
  */
 class CloudFunctionsService {
   constructor() {
-    this.functionsInstance = firebaseConfigMod.functions || null;
+    this._functionsInstance = firebaseConfigMod.functions || null;
+    this._functionsExplicitlyCleared = false;
+  }
+
+  get functionsInstance() {
+    return this._functionsInstance;
+  }
+
+  set functionsInstance(value) {
+    this._functionsInstance = value;
+    this._functionsExplicitlyCleared = value === null;
   }
 
   async _getCallable(name) {
-    if (!firebaseConfigMod.isFirebaseAvailable) return null;
-    if (!this.functionsInstance) {
-      this.functionsInstance = typeof firebaseConfigMod.getFunctionsAsync === 'function'
+    if (!firebaseConfigMod.isFirebaseAvailable || this._functionsExplicitlyCleared) return null;
+    if (!this._functionsInstance) {
+      this._functionsInstance = typeof firebaseConfigMod.getFunctionsAsync === 'function'
         ? await firebaseConfigMod.getFunctionsAsync()
         : (firebaseConfigMod.functions || null);
     }
-    if (!this.functionsInstance) return null;
+    if (!this._functionsInstance) return null;
     const { httpsCallable } = await import("firebase/functions");
-    return httpsCallable(this.functionsInstance, name);
+    return httpsCallable(this._functionsInstance, name);
   }
 
   /**
@@ -31,9 +43,10 @@ class CloudFunctionsService {
    * @param {number} [params.childAge]
    * @returns {Promise<{reply: string, petName: string, timestamp: string}>}
    */
-  async chatWithPet({ petId, petName, message, petStats, childAge, heroId }) {
-    const callable = await this._getCallable("chatWithPet");
-    if (!callable) {
+  async chatWithPet({ petId, petName, message, petStats, childAge, heroId, householdCode }) {
+    const resolvedHouseholdCode = String(householdCode || store.getState?.()?.household?.syncCode || "").trim().toUpperCase();
+    const callable = resolvedHouseholdCode ? await this._getCallable("chatWithPet") : null;
+    if (!callable || !resolvedHouseholdCode) {
       return {
         reply: `*${petName || "Your pet"} gives a warm happy purr!* (Offline mode)`,
         petName: petName || "Hero Pet",
@@ -42,7 +55,21 @@ class CloudFunctionsService {
     }
 
     try {
-      const result = await callable({ petId, petName, message, petStats, childAge, heroId, avoidTopics: householdAvoidTopics() });
+      const auth = firebaseConfigMod.auth;
+      const user = (await firebaseConfigMod.ensureAuthReady?.()) || auth?.currentUser || null;
+      if (auth && !user && !auth.currentUser) {
+        throw new Error("Firebase auth required for chatWithPet");
+      }
+      const result = await callable({
+        householdCode: resolvedHouseholdCode,
+        petId,
+        petName,
+        message,
+        petStats,
+        childAge,
+        heroId,
+        avoidTopics: householdAvoidTopics()
+      });
       logServerSafetyEvents(result.data?.safetyEvents);
       // Checked again here so a reply from any version of the function is safe to show and speak.
       return { ...result.data, reply: guardReplyText(result.data?.reply, { petName }).text };
@@ -58,39 +85,35 @@ class CloudFunctionsService {
 
   /**
    * Verify chore completion using the AI Chore Supervisor subagent.
+   * Throws on unavailable Functions or backend errors so callers can apply their
+   * own fallback policy (e.g. quest reward fallback in DashboardView or unverified
+   * manual-review payload in aiVisionChoreService).
    * @param {Object} params
-   * @param {string} params.taskId
-   * @param {string} params.taskTitle
-   * @param {string} [params.heroName]
+   * @param {string} [params.heroId]
+   * @param {string} [params.taskId]
+   * @param {string} [params.taskTitle]
    * @param {number} [params.childAge]
+   * @param {string} [params.petId]
    * @param {string} [params.evidenceText]
    * @param {string} [params.evidenceImageBase64]
-   * @returns {Promise<{verified: boolean, confidenceScore: number, feedbackForKid: string, parentRecommendation: string, badgeEarned?: string}>}
+   * @returns {Promise<{verified: boolean, confidenceScore: number, feedbackForKid: string, parentRecommendation: string, xpEarned: number, coinsEarned: number, badgeEarned?: string}>}
    */
   async verifyChoreSubmission(params) {
     const callable = await this._getCallable("verifyChoreSubmission");
     if (!callable) {
-      return {
-        verified: false,
-        confidenceScore: 0,
-        feedbackForKid: `Nice work on "${params.taskTitle}", ${params.heroName || "Little Hero"}! Rex will check with a grown-up!`,
-        parentRecommendation: "AI verification unavailable (offline mode) -- please review manually.",
-        badgeEarned: undefined
-      };
+      throw new Error("Cloud function verifyChoreSubmission unavailable (offline mode)");
     }
 
     try {
       const result = await callable(params);
       return result.data;
     } catch (err) {
-      console.warn("Cloud function verifyChoreSubmission error, falling back:", err);
-      return {
-        verified: false,
-        confidenceScore: 0,
-        feedbackForKid: `Great work on "${params.taskTitle}"! Rex will check with a grown-up!`,
-        parentRecommendation: "AI verification unavailable (connection error) -- please review manually.",
-        badgeEarned: undefined
-      };
+      console.error("Cloud function verifyChoreSubmission error:", {
+        code: err?.code,
+        message: err?.message,
+        details: err?.details
+      });
+      throw err;
     }
   }
 
@@ -139,17 +162,18 @@ class CloudFunctionsService {
   /**
    * Update parental settings and restrictions for the child's companion.
    * @param {Object} params
+   * @param {string} params.householdCode
    * @param {string} params.heroId
    * @param {Object} params.settings
    * @returns {Promise<{status: string, updated: Object}>}
    */
-  async updateCompanionSettings({ heroId, settings }) {
+  async updateCompanionSettings({ householdCode, heroId, settings }) {
     const callable = await this._getCallable("updateCompanionSettings");
     if (!callable) {
       return { status: "offline", updated: settings };
     }
     try {
-      const result = await callable({ heroId, settings });
+      const result = await callable({ householdCode, heroId, settings });
       return result.data;
     } catch (err) {
       console.warn("Cloud function updateCompanionSettings notice, falling back:", err);
@@ -172,51 +196,7 @@ class CloudFunctionsService {
   async generateDailyMicroQuests(params = {}) {
     const callable = await this._getCallable("generateDailyMicroQuests");
     if (!callable) {
-      return {
-        success: true,
-        quests: [
-          {
-            id: `ai_quest_water_${Date.now()}`,
-            title: "Hydration Hero Checkpoint",
-            description: "Drink a full fresh cup of cool water to supercharge your hero energy!",
-            category: "active",
-            timeWindow: "Anytime",
-            targetAction: "Drink water",
-            coinReward: 25,
-            pointReward: 10,
-            xpReward: 35,
-            petCheer: "*Splish splash!* High five for drinking water!",
-            icon: "local_drink"
-          },
-          {
-            id: `ai_quest_toys_${Date.now()}`,
-            title: "Toy Chest Speed Clear",
-            description: "Put away 5 toys or blocks neatly into the hero toy bin!",
-            category: "afternoon",
-            timeWindow: "Afternoon",
-            targetAction: "Clean toys",
-            coinReward: 30,
-            pointReward: 15,
-            xpReward: 40,
-            petCheer: "*Happy stomp!* The playroom looks amazing!",
-            icon: "toys"
-          },
-          {
-            id: `ai_quest_story_${Date.now()}`,
-            title: "Storybook Scholar",
-            description: "Flip through a favorite hero book and discover 3 colorful pictures!",
-            category: "learning",
-            timeWindow: "Evening",
-            targetAction: "Read book",
-            coinReward: 35,
-            pointReward: 20,
-            xpReward: 45,
-            petCheer: "*Flap flap!* Reading makes your brain so strong!",
-            icon: "menu_book"
-          }
-        ],
-        generatedAt: new Date().toISOString()
-      };
+      return buildFallbackMicroQuests(params);
     }
 
     try {
@@ -224,38 +204,7 @@ class CloudFunctionsService {
       return result.data;
     } catch (err) {
       console.warn("Cloud function generateDailyMicroQuests error, falling back:", err);
-      return {
-        success: true,
-        quests: [
-          {
-            id: `ai_quest_water_${Date.now()}`,
-            title: "Hydration Hero Checkpoint",
-            description: "Drink a full fresh cup of cool water to supercharge your hero energy!",
-            category: "active",
-            timeWindow: "Anytime",
-            targetAction: "Drink water",
-            coinReward: 25,
-            pointReward: 10,
-            xpReward: 35,
-            petCheer: "*Splish splash!* High five for drinking water!",
-            icon: "local_drink"
-          },
-          {
-            id: `ai_quest_toys_${Date.now()}`,
-            title: "Toy Chest Speed Clear",
-            description: "Put away 5 toys or blocks neatly into the hero toy bin!",
-            category: "afternoon",
-            timeWindow: "Afternoon",
-            targetAction: "Clean toys",
-            coinReward: 30,
-            pointReward: 15,
-            xpReward: 40,
-            petCheer: "*Happy stomp!* The playroom looks amazing!",
-            icon: "toys"
-          }
-        ],
-        generatedAt: new Date().toISOString()
-      };
+      return buildFallbackMicroQuests(params);
     }
   }
 }

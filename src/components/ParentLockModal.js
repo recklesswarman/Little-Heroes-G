@@ -5,6 +5,7 @@ import { ledgerClient } from '../services/ledgerClient.js';
 import { isLegacyLedger } from '../services/walletService.js';
 import { speakRex } from '../services/voiceService.js';
 import { escapeHtml } from '../utils/escapeHtml.js';
+import { renderFormField } from '../utils/formFieldHelpers.js';
 
 let isOpen = false;
 let activeAuthTab = 'pin'; // 'fingerprint' | 'pin'
@@ -12,14 +13,37 @@ let hasPasskey = false;
 let passkeyStatusMsg = '';
 let pinErrorMsg = '';
 let isVerifying = false;
+// Ledger mode with no PIN saved yet: the PIN tab asks for a new PIN instead.
+let needsFirstPin = false;
+let lockNotice = '';
+
+const LOCK_NOTICES = {
+  idle: 'Locked after 10 minutes without use. Enter your PIN to continue.',
+  expired: 'Your parent session ended. Enter your PIN to continue.'
+};
+
+// The server's answer when this household has no PIN yet (functions-ledger auth.ts).
+export function isPinNotConfiguredError(err) {
+  const code = String(err?.code || '').replace(/^functions\//, '');
+  const msg = String(err?.message || '').toLowerCase();
+  return msg.includes('not configured') && (code === '' || code === 'failed-precondition');
+}
+
+export function resolveParentLockGates(settings = {}, passkeyAvailable = false) {
+  const biometricsEnabled = settings.biometricsEnabled !== false;
+  const allowFingerprint = Boolean(passkeyAvailable) && biometricsEnabled;
+  const pinEnabled = settings.pinLockEnabled !== false;
+  // WebAuthn passkeys require HTTPS; plain HTTP (e.g. Pi kiosk) falls back to PIN to avoid lockout.
+  const allowPin = pinEnabled || !allowFingerprint;
+  const pinFallbackActive = !allowFingerprint && (!pinEnabled || biometricsEnabled);
+  return { allowFingerprint, allowPin, pinFallbackActive };
+}
 
 export function renderParentLockModal() {
   if (!isOpen) return '';
 
   const settings = store.getState().parentSettings || {};
-  // WebAuthn passkeys require HTTPS; plain HTTP (e.g. Pi kiosk) shows PIN tab only.
-  const allowFingerprint = hasPasskey && settings.biometricsEnabled !== false;
-  const allowPin = true;
+  const { allowFingerprint, allowPin, pinFallbackActive } = resolveParentLockGates(settings, hasPasskey);
 
   const enabledTabs = [];
   if (allowFingerprint) enabledTabs.push({ id: 'fingerprint', label: 'Fingerprint', icon: 'fingerprint' });
@@ -73,11 +97,23 @@ export function renderParentLockModal() {
           </div>
         `
             : `
-          <div class="bg-surface-container-high py-1.5 px-3 rounded-xl border border-surface-container-highest text-center">
-            <span class="text-[11px] font-black uppercase tracking-wider text-secondary flex items-center justify-center gap-1">
-              <span class="material-symbols-outlined text-sm">${enabledTabs[0].icon}</span>
-              Active Verification: ${enabledTabs[0].label}
-            </span>
+          <div class="flex flex-col gap-2.5">
+            <div class="bg-surface-container-high py-2 px-4 rounded-full border border-surface-container-highest text-center">
+              <span class="text-[11px] font-black uppercase tracking-wider text-secondary flex items-center justify-center gap-1.5">
+                <span class="material-symbols-outlined text-sm">${enabledTabs[0].icon}</span>
+                Active Verification: ${enabledTabs[0].label}
+              </span>
+            </div>
+            ${
+              pinFallbackActive
+                ? `
+              <div id="parent-pin-fallback-notice" role="status" class="w-full rounded-xl bg-secondary/10 border border-secondary/30 px-3.5 py-2 flex items-center gap-2.5 text-left">
+                <span class="material-symbols-outlined text-base text-secondary shrink-0">info</span>
+                <p class="text-[11.5px] font-semibold text-inverse-surface/90 leading-snug">Fingerprint is unavailable on this device. PIN fallback is active.</p>
+              </div>
+            `
+                : ''
+            }
           </div>
         `
         }
@@ -104,7 +140,9 @@ export function renderParentLockModal() {
             ${
               passkeyStatusMsg
                 ? `<p class="text-xs font-bold text-error bg-error/10 border border-error/30 rounded-xl py-2 px-3 w-full">${escapeHtml(passkeyStatusMsg)}</p>`
-                : `<p class="text-[11px] text-on-surface-variant font-medium">Server-verified WebAuthn passkey (set up in Parent Portal Settings)</p>`
+                : lockNotice
+                  ? `<p role="status" class="text-xs text-secondary font-bold bg-secondary/10 border border-secondary/30 rounded-xl py-1.5 px-3 w-full">${escapeHtml(lockNotice)}</p>`
+                  : `<p class="text-[11px] text-on-surface-variant font-medium">Server-verified WebAuthn passkey (set up in Parent Portal Settings)</p>`
             }
           </div>
         `
@@ -113,18 +151,49 @@ export function renderParentLockModal() {
 
         <!-- TAB 2: PIN CODE GATE -->
         ${
-          activeAuthTab === 'pin'
+          activeAuthTab === 'pin' && allowPin && needsFirstPin
             ? `
           <div class="flex flex-col items-center gap-4 py-2 text-center animate-fade-in">
+            <div>
+              <h3 class="font-headline text-base font-black text-inverse-surface">Create a Parent PIN</h3>
+              <p class="text-xs text-on-surface-variant mt-1">Your family doesn't have a parent PIN yet. Choose 4 to 8 digits.</p>
+            </div>
+
+            <div class="flex flex-col gap-2 w-full max-w-xs">
+              <input id="parent-new-pin-input" type="password" inputmode="numeric" pattern="[0-9]*" autocomplete="new-password" maxlength="8" placeholder="New PIN" aria-label="New parent PIN (4 to 8 digits)" class="bg-surface-container-high border-2 border-surface-container-highest focus:border-secondary rounded-2xl px-4 py-3 text-center text-xl font-headline tracking-widest text-inverse-surface w-full focus:outline-hidden shadow-inner" autofocus />
+              <input id="parent-new-pin-confirm" type="password" inputmode="numeric" pattern="[0-9]*" autocomplete="new-password" maxlength="8" placeholder="Type it again" aria-label="Type the new PIN again" class="bg-surface-container-high border-2 border-surface-container-highest focus:border-secondary rounded-2xl px-4 py-3 text-center text-xl font-headline tracking-widest text-inverse-surface w-full focus:outline-hidden shadow-inner" />
+
+              <button id="parent-create-pin-submit" ${isVerifying ? 'disabled' : ''} class="w-full bg-secondary text-on-secondary font-headline text-sm font-black py-3.5 rounded-2xl chunky-btn border-secondary-container shadow-md hover:brightness-110 active:scale-95 flex items-center justify-center gap-2 disabled:opacity-60">
+                <span class="material-symbols-outlined text-lg">lock</span>
+                <span>${isVerifying ? 'Saving…' : 'Save PIN & Unlock'}</span>
+              </button>
+            </div>
+
+            ${
+              pinErrorMsg
+                ? `<p role="alert" class="text-xs text-error font-bold bg-error/10 border border-error/30 rounded-xl py-1.5 px-3">${escapeHtml(pinErrorMsg)}</p>`
+                : ''
+            }
+          </div>
+        `
+            : activeAuthTab === 'pin' && allowPin
+            ? `
+          <div class="flex flex-col items-center gap-4 py-1 text-center animate-fade-in">
             <div>
               <h3 class="font-headline text-base font-black text-inverse-surface">Enter Parent PIN</h3>
               <p class="text-xs text-on-surface-variant mt-1">Enter your parent security code.</p>
             </div>
 
-            <div class="flex flex-col gap-2 w-full max-w-xs">
-              <input id="parent-pin-input" type="password" inputmode="numeric" pattern="[0-9]*" autocomplete="off" maxlength="8" placeholder="••••" class="bg-surface-container-high border-2 ${
-                pinErrorMsg ? 'border-error ring-2 ring-error/50' : 'border-surface-container-highest focus:border-secondary'
-              } rounded-2xl px-4 py-3.5 text-center text-2xl font-headline tracking-widest text-inverse-surface w-full focus:outline-hidden transition-all shadow-inner" autofocus />
+            <div class="flex flex-col gap-3 w-full">
+              ${renderFormField({
+                id: 'parent-pin-input',
+                label: 'Parent PIN',
+                srOnlyLabel: true,
+                wrapperClass: null,
+                controlHtml: `<input id="parent-pin-input" type="password" inputmode="numeric" pattern="[0-9]*" autocomplete="off" maxlength="8" placeholder="••••" class="bg-surface-container-high border-2 ${
+                  pinErrorMsg ? 'border-error ring-2 ring-error/50' : 'border-secondary/60 focus:border-secondary'
+                } rounded-2xl px-4 py-3.5 text-center text-2xl font-headline tracking-widest text-inverse-surface w-full focus:outline-hidden transition-all shadow-inner" autofocus />`
+              })}
 
               <button id="parent-pin-submit" ${isVerifying ? 'disabled' : ''} class="w-full bg-secondary text-on-secondary font-headline text-sm font-black py-3.5 rounded-2xl chunky-btn border-secondary-container shadow-md hover:brightness-110 active:scale-95 flex items-center justify-center gap-2 disabled:opacity-60">
                 <span class="material-symbols-outlined text-lg">lock_open</span>
@@ -134,9 +203,27 @@ export function renderParentLockModal() {
 
             ${
               pinErrorMsg
-                ? `<p class="text-xs text-error font-bold bg-error/10 border border-error/30 rounded-xl py-1.5 px-3">${escapeHtml(pinErrorMsg)}</p>`
-                : `<p class="text-[11px] text-on-surface-variant font-medium">Tip: PIN can be customized inside the Parent Portal settings.</p>`
+                ? `<p id="parent-pin-error-msg" role="alert" class="text-xs text-error font-bold bg-error/10 border border-error/30 rounded-xl py-2 px-3 w-full">${escapeHtml(pinErrorMsg)}</p>`
+                : lockNotice
+                  ? `<p role="status" class="text-xs text-secondary font-bold bg-secondary/10 border border-secondary/30 rounded-xl py-1.5 px-3 w-full">${escapeHtml(lockNotice)}</p>`
+                  : ''
             }
+
+            <aside id="parent-pin-recovery-help" class="w-full rounded-xl bg-surface-container-lowest/85 border border-surface-container-highest px-3.5 py-3 text-left">
+              ${
+                allowFingerprint
+                  ? `
+                <button id="parent-pin-forgot-fingerprint-btn" type="button" class="w-full min-h-[40px] rounded-xl bg-secondary/15 hover:bg-secondary/25 border border-secondary/35 text-secondary font-headline text-xs font-black px-3 py-2 flex items-center justify-center gap-1.5 active:scale-95 transition-all">
+                  <span class="material-symbols-outlined text-base">fingerprint</span>
+                  <span>Forgot PIN? Unlock with Fingerprint</span>
+                </button>
+              `
+                  : `
+                <p class="text-xs font-bold text-secondary leading-snug">Forgot PIN?</p>
+                <p class="text-[11px] text-on-surface-variant leading-relaxed mt-1">Unlock with Fingerprint on a linked HTTPS device to set a new PIN, or clear site data in browser settings for a local-only profile.</p>
+              `
+              }
+            </aside>
           </div>
         `
             : ''
@@ -152,6 +239,8 @@ export function closeParentModal() {
   pinErrorMsg = '';
   passkeyStatusMsg = '';
   isVerifying = false;
+  needsFirstPin = false;
+  lockNotice = '';
   if (store.getState().activeView === 'parent_portal' && !store.isParentUnlocked()) {
     store.state.activeView = 'dashboard';
     store.saveState();
@@ -163,14 +252,18 @@ export function initParentLockModal() {
   window.addEventListener('open-parent-modal', async () => {
     hasPasskey = await isPlatformPasskeyAvailable();
     const settings = store.getState().parentSettings || {};
-    const allowFingerprint = hasPasskey && settings.biometricsEnabled !== false;
+    const { allowFingerprint } = resolveParentLockGates(settings, hasPasskey);
 
     activeAuthTab = allowFingerprint ? 'fingerprint' : 'pin';
     isOpen = true;
     pinErrorMsg = '';
     passkeyStatusMsg = '';
     isVerifying = false;
-    speakRex("Oops! That button is just for grown-ups!");
+    needsFirstPin = false;
+    lockNotice = LOCK_NOTICES[store.parentLockReason] || '';
+    store.parentLockReason = null;
+    // Neutral wording: it's usually the grown-up opening this, not a kid.
+    speakRex(lockNotice ? 'The Parent Panel locked itself. Enter the parent PIN to keep going.' : 'Parent Panel. Enter the parent PIN to continue.');
     store.notify();
   });
 
@@ -214,6 +307,17 @@ export function attachParentLockListeners() {
     });
   });
 
+  const forgotFingerprintBtn = document.getElementById('parent-pin-forgot-fingerprint-btn');
+  if (forgotFingerprintBtn) {
+    forgotFingerprintBtn.addEventListener('click', () => {
+      activeAuthTab = 'fingerprint';
+      pinErrorMsg = '';
+      passkeyStatusMsg = '';
+      Sound.click();
+      store.notify();
+    });
+  }
+
   // FINGERPRINT / PASSKEY AUTH TRIGGER
   const bioTriggerBtn = document.getElementById('parent-biometric-trigger-btn');
   if (bioTriggerBtn) {
@@ -237,7 +341,8 @@ export function attachParentLockListeners() {
         console.warn('Passkey auth error:', err);
         Sound.hit();
         isVerifying = false;
-        passkeyStatusMsg = err?.message || 'Fingerprint scan failed or was cancelled. Try your PIN.';
+        const { allowPin } = resolveParentLockGates(store.getState().parentSettings || {}, hasPasskey);
+        passkeyStatusMsg = err?.message || (allowPin ? 'Fingerprint scan failed or was cancelled. Try your PIN.' : 'Fingerprint scan failed or was cancelled. Try again.');
         store.notify();
       }
     });
@@ -300,8 +405,16 @@ export function attachParentLockListeners() {
           throw new Error('Incorrect PIN.');
         }
       } catch (err) {
-        Sound.hit();
         isVerifying = false;
+        if (isPinNotConfiguredError(err)) {
+          // No PIN on the server yet: offer to create one instead of a dead end.
+          needsFirstPin = true;
+          pinErrorMsg = '';
+          lockNotice = '';
+          store.notify();
+          return;
+        }
+        Sound.hit();
         pinErrorMsg = err?.message || 'Incorrect PIN. Try again.';
         store.notify();
       }
@@ -310,6 +423,56 @@ export function attachParentLockListeners() {
     pinSubmit.addEventListener('click', handlePinCheck);
     pinInput.addEventListener('keyup', (e) => {
       if (e.key === 'Enter') handlePinCheck();
+    });
+  }
+
+  // FIRST PIN (ledger mode, no PIN saved yet). The server lets any family device
+  // set the first PIN; changing it later needs the current one.
+  const newPinInput = document.getElementById('parent-new-pin-input');
+  const newPinConfirm = document.getElementById('parent-new-pin-confirm');
+  const createPinBtn = document.getElementById('parent-create-pin-submit');
+  if (createPinBtn && newPinInput && newPinConfirm) {
+    const handleCreatePin = async () => {
+      if (isVerifying) return;
+      const pin = String(newPinInput.value || '').trim();
+      const again = String(newPinConfirm.value || '').trim();
+      if (!/^\d{4,8}$/.test(pin)) {
+        Sound.hit();
+        pinErrorMsg = 'PIN must be 4 to 8 digits (numbers only).';
+        store.notify();
+        return;
+      }
+      if (pin !== again) {
+        Sound.hit();
+        pinErrorMsg = 'The two PINs don\'t match.';
+        store.notify();
+        return;
+      }
+      isVerifying = true;
+      pinErrorMsg = '';
+      store.notify();
+      const householdCode = String(
+        store.getState().household?.syncCode || ledgerClient.getActiveHouseholdCode() || ''
+      ).trim().toUpperCase();
+      try {
+        await ledgerClient.run('setParentPin', { newPin: pin }, { code: householdCode, queueOnNetworkError: false });
+        const res = await ledgerClient.run('verifyParentPin', { pin }, { code: householdCode, queueOnNetworkError: false });
+        if (!res || !res.unlocked) throw new Error('PIN saved. Enter it again to unlock.');
+        Sound.fanfare();
+        isOpen = false;
+        isVerifying = false;
+        needsFirstPin = false;
+        store.unlockParentSession(res.expiresAtMs);
+      } catch (err) {
+        Sound.hit();
+        isVerifying = false;
+        pinErrorMsg = err?.message || 'Could not save the PIN. Try again.';
+        store.notify();
+      }
+    };
+    createPinBtn.addEventListener('click', handleCreatePin);
+    newPinConfirm.addEventListener('keyup', (e) => {
+      if (e.key === 'Enter') handleCreatePin();
     });
   }
 }
