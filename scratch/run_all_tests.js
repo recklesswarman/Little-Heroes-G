@@ -247,7 +247,9 @@ const testFiles = [
   // Shared vanilla JS ARIA primitives with roving tabindex:
   'scratch/verify_aria_controls.mjs',
   // Per-hero personalization profile & closed-loop report steering:
-  'scratch/verify_per_hero_personalization_and_steering.mjs'
+  'scratch/verify_per_hero_personalization_and_steering.mjs',
+  // Shared sensor permission service with pre-flight primers & recovery (Toothbrush Battle + Chore Photo Proof):
+  'scratch/verify_sensor_permission_primers.mjs'
 ];
 
 const TIMEOUT_MS = 180000;
