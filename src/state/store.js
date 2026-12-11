@@ -25,8 +25,10 @@ import {
 } from '../data/petExpeditionsData.js';
 import {
   ROOM_THEMES,
+  DEFAULT_HQ_THEME_ID,
   FURNITURE_SLOTS,
   FURNITURE_ITEMS,
+  createDefaultHeroHQ,
   getHQTheme,
   getFurnitureItem,
   getTrophiesForDisplay
@@ -504,28 +506,7 @@ const defaultState = {
   lastBrushedMorning: null,
   lastBrushedEvening: null,
     // Hero HQ & Superhero Hideout Studio
-  heroHQ: {
-    themeId: 'dino_treehouse',
-    isNightMode: false,
-    equippedFurniture: {
-      bed: 'dino_leaf_canopy',
-      petLounge: 'giant_beanbag',
-      desk: 'hologram_mission_table',
-      decor: 'starlight_projector_lamp',
-      rug: 'hero_road_rug'
-    },
-    unlockedFurnitureIds: [
-      'dino_leaf_canopy',
-      'giant_beanbag',
-      'hologram_mission_table',
-      'starlight_projector_lamp',
-      'hero_road_rug'
-    ],
-    furnitureOwners: {},
-    featuredTrophyIds: ['rookie_hero_crest'],
-    redecorateDrawerOpen: false,
-    redecorateActiveCategory: 'themes'
-  },
+  heroHQ: createDefaultHeroHQ(),
   activeExpeditions: [],
   expeditionHistory: [],
   unlockedArtifacts: [],
@@ -12576,11 +12557,11 @@ class Store {
 
   getHeroHQ(heroId = null) {
     if (isLegacyLedger()) {
-      return this.state.heroHQ || { activeTheme: 'hero_loft', placedFurniture: {}, unlockedFurnitureIds: [] };
+      return this.state.heroHQ || createDefaultHeroHQ();
     }
     const hid = heroId || this.state.selectedHero?.id || this.state.heroes?.[0]?.id;
     const profile = walletService.getHeroProfile(hid);
-    return profile?.hq || { activeTheme: 'hero_loft', placedFurniture: {} };
+    return profile?.hq || { activeTheme: DEFAULT_HQ_THEME_ID, placedFurniture: {} };
   }
 
   isHQFurnitureOwnedByHero(heroId, itemId) {
