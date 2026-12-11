@@ -1,4 +1,4 @@
-import { doc, setDoc, onSnapshot, updateDoc, deleteField, arrayRemove } from "firebase/firestore";
+import { doc, getDoc, setDoc, onSnapshot, updateDoc, deleteField, arrayRemove } from "firebase/firestore";
 import { db, isFirebaseAvailable, ensureAuthReady } from "../config/firebase.js";
 import { store, STORAGE_KEY, HERO_STAMPED_FIELDS } from "../state/store.js";
 import { DIGITAL_REWARDS_CATALOG } from "../data/digitalRewardsCatalog.js";
@@ -281,9 +281,13 @@ class FirestoreSyncService {
     this.retryBaseDelayMs = RETRY_BASE_DELAY_MS;
     this.retryMaxDelayMs = RETRY_MAX_DELAY_MS;
     this.retryDelayMs = RETRY_BASE_DELAY_MS;
-    // Overridable in tests to inject setDoc / ensureAuthReady failures without hitting network
+    // Overridable in tests to inject Firestore / auth behavior without hitting network
     this._setDoc = setDoc;
+    this._getDoc = getDoc;
+    this._doc = doc;
+    this._updateDoc = updateDoc;
     this._ensureAuthReady = ensureAuthReady;
+    this._joinLookupTimeoutMs = 5000;
 
     // Same-origin multi-tab real-time instant sync
     this.broadcastChannel = null;
@@ -571,7 +575,52 @@ class FirestoreSyncService {
     const cleanCode = (code || '').trim().toUpperCase();
     if (!cleanCode) return { success: false, error: 'Please enter a valid household code' };
 
-    await ensureAuthReady();
+    if (!isFirebaseAvailable || !db) {
+      return {
+        success: false,
+        error: 'Cloud sync is unavailable right now. Please connect to the internet and try again.'
+      };
+    }
+
+    const docRef = this._doc(db, "households", cleanCode);
+    let docSnap;
+    let lookupTimer = null;
+    try {
+      await this._ensureAuthReady();
+      const timeoutMs = typeof this._joinLookupTimeoutMs === 'number' && this._joinLookupTimeoutMs > 0
+        ? this._joinLookupTimeoutMs
+        : 5000;
+      const timeoutPromise = new Promise((_, reject) => {
+        lookupTimer = setTimeout(() => {
+          const err = new Error('Timed out while verifying household sync code. Please check your connection and try again.');
+          err.code = 'timeout';
+          reject(err);
+        }, timeoutMs);
+        if (typeof lookupTimer?.unref === 'function') {
+          lookupTimer.unref();
+        }
+      });
+      docSnap = await Promise.race([this._getDoc(docRef), timeoutPromise]);
+    } catch (err) {
+      return {
+        success: false,
+        error: err?.code === 'timeout'
+          ? err.message
+          : `Could not verify household sync code "${cleanCode}". Please check your connection and try again.`
+      };
+    } finally {
+      if (lookupTimer) clearTimeout(lookupTimer);
+    }
+
+    if (!docSnap || typeof docSnap.exists !== 'function' || !docSnap.exists()) {
+      return {
+        success: false,
+        notFound: true,
+        error: `No household was found for sync code "${cleanCode}". Please verify the code on your family device and try again.`
+      };
+    }
+
+    const verifiedCloudData = typeof docSnap.data === 'function' ? docSnap.data() : null;
 
     const state = store.getState();
     state.household.syncCode = cleanCode;
@@ -591,16 +640,10 @@ class FirestoreSyncService {
       state.revokedDeviceIds = state.revokedDeviceIds.filter(id => id !== this.deviceId);
     }
 
-    if (!isFirebaseAvailable || !db) {
-      store.saveState(false);
-      return { success: true, message: `Joined ${cleanCode} in local mode` };
-    }
-
     // Proactively clear revocation in Firestore so immediate snapshots don't re-revoke
     try {
-      const docRef = doc(db, "households", cleanCode);
       const timestamp = new Date().toISOString();
-      await updateDoc(docRef, {
+      await this._updateDoc(docRef, {
         [`devices.${this.deviceId}.revoked`]: false,
         [`devices.${this.deviceId}.lastSeen`]: timestamp,
         [`devices.${this.deviceId}.name`]: this.getDeviceName(),
@@ -608,7 +651,7 @@ class FirestoreSyncService {
         revokedDeviceIds: arrayRemove(this.deviceId)
       }).catch(() => {});
     } catch {
-      // Ignore initial updateDoc error if doc doesn't exist yet
+      // Ignore updateDoc error if write fails; read subscription still proceeds
     }
 
     this.stopSync();
@@ -618,27 +661,36 @@ class FirestoreSyncService {
       const timeoutId = setTimeout(() => {
         if (!resolved) {
           resolved = true;
+          if (verifiedCloudData) {
+            store.hydrateFromCloud(verifiedCloudData);
+          }
           resolve({
             success: true,
             isNew: false,
             kidCount: store.getState().heroes?.length || 1,
-            householdName: store.getState().household?.name || 'The Hero Family',
-            message: `Subscribed to ${cleanCode} in local mode`
+            householdName: verifiedCloudData?.householdName || verifiedCloudData?.household?.name || store.getState().household?.name || 'The Hero Family',
+            message: `Subscribed to ${cleanCode}`
           });
         }
       }, 3500);
+      if (typeof timeoutId?.unref === 'function') {
+        timeoutId.unref();
+      }
 
       this.startSync(cleanCode, (snapshot) => {
         if (!resolved) {
           resolved = true;
           clearTimeout(timeoutId);
           const exists = snapshot && snapshot.exists && snapshot.exists();
-          const cloudData = exists ? snapshot.data() : null;
+          const cloudData = exists ? snapshot.data() : verifiedCloudData;
+          if (!exists && verifiedCloudData) {
+            store.hydrateFromCloud(verifiedCloudData);
+          }
           resolve({
             success: true,
-            isNew: !exists,
+            isNew: false,
             kidCount: store.getState().heroes?.length || 1,
-            householdName: cloudData?.householdName || store.getState().household?.name || 'The Hero Family'
+            householdName: cloudData?.householdName || cloudData?.household?.name || store.getState().household?.name || 'The Hero Family'
           });
         }
       });
