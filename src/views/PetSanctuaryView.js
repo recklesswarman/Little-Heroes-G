@@ -7,7 +7,7 @@
  * Starlight Cyan (#00d2d3), and Midnight Slate (#09141e).
  */
 
-import { store } from '../state/store.js';
+import { store, PET_PRICE_COINS } from '../state/store.js';
 import { escapeHtml } from '../utils/escapeHtml.js';
 import { PETS_DATABASE, getPetArchetype, getPetBondBonus, getPetById, getPetLevelData, calculatePetStatBonus, getDailyRotatingPetCoach, DINO_WORKOUTS } from '../data/petsData.js';
 import { PET_GEAR_CATALOG, getGearHaloStyle, normalizeGearSlot, getGearItem, calculateActiveGearBuffs } from '../data/petGearStudioData.js';
@@ -876,6 +876,7 @@ function renderWorkoutDrawer(pet) {
 // -----------------------------------------------------------------------------
 function renderRosterDrawer(activePet) {
   const filter = selectedRosterFilter || 'all';
+  const heroCoins = Number(store.getState().selectedHero?.coins || 0);
 
   const filterTabs = [
     { id: 'all', label: 'All (24)', icon: 'apps' },
@@ -893,14 +894,20 @@ function renderRosterDrawer(activePet) {
 
   return `
     <div class="flex flex-col gap-4">
-      <div class="flex items-center justify-between">
+      <div class="flex items-center justify-between gap-2 flex-wrap">
         <div>
           <h4 class="font-headline font-black text-sm text-on-surface">24 Companion Heroes</h4>
           <p class="text-[11px] text-on-surface-variant font-bold">Tactile 3D toy figurines • Level 1-25 mastery</p>
         </div>
-        <span class="px-2.5 py-1 rounded-xl bg-secondary/20 text-secondary border border-secondary/40 font-black text-xs">
-          ${filteredPets.length} Companions
-        </span>
+        <div class="flex items-center gap-2">
+          <span id="sanctuary-roster-coin-balance" class="px-2.5 py-1 rounded-xl bg-amber-500/20 text-amber-300 border border-amber-400/40 font-black text-xs inline-flex items-center gap-1">
+            <span>🪙</span>
+            <span>${heroCoins} Coins</span>
+          </span>
+          <span class="px-2.5 py-1 rounded-xl bg-secondary/20 text-secondary border border-secondary/40 font-black text-xs">
+            ${filteredPets.length} Companions
+          </span>
+        </div>
       </div>
 
       <!-- Archetype Filter Pills -->
@@ -923,7 +930,8 @@ function renderRosterDrawer(activePet) {
       <!-- 24 Pet Cards Grid -->
       <div class="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-3 max-h-[50vh] overflow-y-auto pr-1">
         ${filteredPets.map(pet => {
-          const isActive = String(pet.id) === String(activePet.id);
+          const isOwned = store.isPetUnlocked(pet.id);
+          const isActive = isOwned && String(pet.id) === String(activePet.id);
           const archetype = getPetArchetype(pet);
           const level = store.getPetLevel(pet.id);
           const levelData = getPetLevelData(level);
@@ -935,20 +943,23 @@ function renderRosterDrawer(activePet) {
               class="p-3.5 rounded-2xl border-2 flex flex-col justify-between transition-all ${
                 isActive
                   ? 'bg-primary/15 border-primary shadow-lg ring-2 ring-primary/40'
-                  : 'bg-surface-container-high hover:bg-surface-bright border-surface-container-highest'
+                  : !isOwned
+                    ? 'bg-surface-container-high/70 border-amber-500/30 opacity-85'
+                    : 'bg-surface-container-high hover:bg-surface-bright border-surface-container-highest'
               }"
             >
               <div class="flex items-center gap-3">
-                <div class="w-16 h-16 rounded-2xl bg-surface-container-lowest border-2 ${
-                  isActive ? 'border-primary' : 'border-surface-container-highest'
+                <div class="relative w-16 h-16 rounded-2xl bg-surface-container-lowest border-2 ${
+                  isActive ? 'border-primary' : !isOwned ? 'border-amber-400/40' : 'border-surface-container-highest'
                 } flex items-center justify-center p-1 shadow-inner shrink-0">
                   <img 
                     src="${petImg}"
                     alt="${escapeHtml(pet.name)}"
-                    class="w-full h-full object-contain filter drop-shadow-sm hover:scale-105 transition-transform"
+                    class="w-full h-full object-contain filter drop-shadow-sm hover:scale-105 transition-transform ${!isOwned ? 'grayscale opacity-60' : ''}"
                     loading="lazy"
                     onerror="this.onerror=null; this.src='assets/pets/${pet.key || 'rex'}.png';"
                   >
+                  ${!isOwned ? `<span class="material-symbols-outlined absolute text-2xl text-amber-300/95 drop-shadow-md pointer-events-none">lock</span>` : ''}
                 </div>
                 <div class="flex flex-col min-w-0">
                   <div class="flex items-center gap-1.5">
@@ -962,7 +973,7 @@ function renderRosterDrawer(activePet) {
                 </div>
               </div>
 
-              <div class="mt-3 pt-2.5 border-t border-surface-container-highest/60 flex items-center justify-between">
+              <div class="mt-3 pt-2.5 border-t border-surface-container-highest/60 flex items-center justify-between gap-2">
                 <span class="text-[10px] text-on-surface-variant font-medium truncate max-w-[130px]">
                   ${pet.workoutName || 'Hero Stomp'}
                 </span>
@@ -971,12 +982,20 @@ function renderRosterDrawer(activePet) {
                     <span class="material-symbols-outlined text-xs">check_circle</span>
                     <span>ACTIVE</span>
                   </span>
-                ` : `
+                ` : isOwned ? `
                   <button 
                     class="switch-pet-btn px-3 py-1 rounded-xl bg-surface-container hover:bg-primary hover:text-slate-950 text-on-surface font-black text-[11px] uppercase tracking-wider border border-surface-container-highest active:scale-95 transition-all"
                     data-pet-id="${pet.id}"
                   >
                     SELECT
+                  </button>
+                ` : `
+                  <button 
+                    class="unlock-sanctuary-pet-btn px-3 py-1 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-black text-[11px] uppercase tracking-wider border-b-2 border-amber-700 active:scale-95 transition-all inline-flex items-center gap-1 shadow-xs shrink-0"
+                    data-pet-id="${pet.id}"
+                  >
+                    <span class="material-symbols-outlined text-xs">lock_open</span>
+                    <span>UNLOCK ${PET_PRICE_COINS} 🪙</span>
                   </button>
                 `}
               </div>
@@ -1287,8 +1306,22 @@ export function attachPetSanctuaryListeners() {
       const petId = btn.getAttribute('data-pet-id');
       if (petId) {
         Sound.bloop();
-        store.setActivePet(petId);
-        store.closeSanctuaryDrawer();
+        if (store.setActivePet(petId)) {
+          store.closeSanctuaryDrawer();
+        }
+      }
+    });
+  });
+
+  // Roster Unlock Pet Buttons
+  document.querySelectorAll('.unlock-sanctuary-pet-btn').forEach(btn => {
+    btn.addEventListener('click', () => {
+      const petId = btn.getAttribute('data-pet-id');
+      if (petId) {
+        const unlocked = store.buyPet(petId);
+        if (unlocked === true) {
+          store.closeSanctuaryDrawer();
+        }
       }
     });
   });

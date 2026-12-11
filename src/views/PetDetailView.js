@@ -1,4 +1,4 @@
-import { store } from '../state/store.js';
+import { store, PET_PRICE_COINS } from '../state/store.js';
 import { getPetById, getPetArchetype, getPetLevelData, calculatePetStatBonus } from '../data/petsData.js';
 import { Sound } from '../audio/sfx.js';
 import { escapeHtml } from '../utils/escapeHtml.js';
@@ -12,7 +12,8 @@ export function renderPetDetailView() {
   const level = store.getPetLevel(pet.id);
   const levelData = getPetLevelData(level);
   const statBonus = calculatePetStatBonus(pet, level);
-  const isEquipped = String(hero.activePetId || '1') === String(pet.id);
+  const isOwned = store.isPetUnlocked(pet.id);
+  const isEquipped = isOwned && String(hero.activePetId || '1') === String(pet.id);
   const currentAvatar = pet.avatar || `assets/pets/${pet.key || 'rex'}.webp`;
   const stats = store.getPetStats(pet.id, { hunger: 75, hygiene: 85, energy: 90, joy: 80 });
   const exclusiveGear = pet.exclusiveGear || [
@@ -28,9 +29,19 @@ export function renderPetDetailView() {
           <span class="material-symbols-outlined text-base">arrow_back</span> Back to Roster
         </button>
         <div class="flex items-center gap-2">
-          <span class="bg-primary/20 text-primary text-[10px] font-black uppercase px-2.5 py-0.5 rounded-full border border-primary/40">
-            ✓ Available
-          </span>
+          ${
+            isOwned
+              ? `
+            <span class="bg-primary/20 text-primary text-[10px] font-black uppercase px-2.5 py-0.5 rounded-full border border-primary/40">
+              ✓ Available
+            </span>
+          `
+              : `
+            <span class="bg-amber-950/60 text-amber-300 text-[10px] font-black uppercase px-2.5 py-0.5 rounded-full border border-amber-400/40 inline-flex items-center gap-1">
+              <span class="material-symbols-outlined text-xs">lock</span> Locked • ${PET_PRICE_COINS} 🪙
+            </span>
+          `
+          }
           <span class="text-xs font-black uppercase text-secondary tracking-wider">Companion #${pet.id}</span>
         </div>
       </div>
@@ -54,9 +65,15 @@ export function renderPetDetailView() {
               <span class="material-symbols-outlined text-lg">check_circle</span> CURRENT COMPANION
             </div>
           `
-              : `
+              : isOwned
+              ? `
             <button id="pet-detail-equip-btn" class="bg-primary text-slate-950 font-headline text-xs font-black px-6 py-3.5 rounded-2xl chunky-btn border-b-2 border-[#1b7a43] shadow-md flex items-center gap-2 hover:brightness-110 active:scale-95 min-h-[48px]">
               <span class="material-symbols-outlined text-lg">pets</span> EQUIP AS COMPANION
+            </button>
+          `
+              : `
+            <button id="pet-detail-unlock-btn" data-buy-pet-id="${pet.id}" class="bg-amber-500 text-slate-950 font-headline text-xs font-black px-6 py-3.5 rounded-2xl chunky-btn border-b-2 border-amber-700 shadow-md flex items-center gap-2 hover:brightness-110 active:scale-95 min-h-[48px]">
+              <span class="material-symbols-outlined text-lg">lock_open</span> UNLOCK: ${PET_PRICE_COINS} 🪙
             </button>
           `
           }
@@ -67,21 +84,22 @@ export function renderPetDetailView() {
       <div class="relative bg-linear-to-b from-surface-container via-surface-container-low to-[#09141e] rounded-3xl p-6 border-4 border-surface-container-highest min-h-[300px] card-shadow flex flex-col items-center justify-center overflow-hidden">
         
         <!-- Glowing Pedestal Radial Aura -->
-        <div class="absolute inset-0 bg-radial from-primary/20 via-transparent to-transparent pointer-events-none"></div>
+        <div class="absolute inset-0 bg-radial ${isOwned ? 'from-primary/20' : 'from-amber-400/15'} via-transparent to-transparent pointer-events-none"></div>
 
         <!-- 3D Floating Pet Image -->
         <div class="relative z-10 w-52 h-52 flex items-center justify-center animate-float">
           <img 
-            class="w-full h-full object-contain drop-shadow-[0_20px_20px_rgba(0,0,0,0.8)]" 
+            class="w-full h-full object-contain drop-shadow-[0_20px_20px_rgba(0,0,0,0.8)] ${!isOwned ? 'grayscale opacity-60' : ''}" 
             src="${currentAvatar}"
             alt="${escapeHtml(pet.name)}"
             loading="lazy"
             onerror="this.onerror=null; this.src='assets/pets/${pet.key || 'rex'}.png';"
           />
+          ${!isOwned ? `<span class="material-symbols-outlined absolute text-6xl text-amber-300/90 drop-shadow-[0_4px_12px_rgba(0,0,0,0.8)] pointer-events-none">lock</span>` : ''}
         </div>
 
         <!-- 3D Crystal Pedestal Base -->
-        <div class="w-48 h-6 bg-linear-to-r from-surface-container-highest via-surface-bright to-surface-container-highest rounded-full border-2 border-primary/40 shadow-[0_0_25px_rgba(84,233,138,0.3)] mt-2"></div>
+        <div class="w-48 h-6 bg-linear-to-r from-surface-container-highest via-surface-bright to-surface-container-highest rounded-full border-2 ${isOwned ? 'border-primary/40 shadow-[0_0_25px_rgba(84,233,138,0.3)]' : 'border-amber-400/40 shadow-[0_0_25px_rgba(251,191,36,0.2)]'} mt-2"></div>
       </div>
 
       <!-- Story Scroll: Dark Inset Text Box with Backstory -->
@@ -205,6 +223,15 @@ export function attachPetDetailListeners() {
       const state = store.getState();
       store.setActivePet(state.selectedPetDetailId || '1');
       store.notify();
+    });
+  }
+
+  const unlockBtn = document.getElementById('pet-detail-unlock-btn');
+  if (unlockBtn) {
+    unlockBtn.addEventListener('click', () => {
+      const state = store.getState();
+      const petId = unlockBtn.getAttribute('data-buy-pet-id') || state.selectedPetDetailId || '1';
+      store.buyPet(petId);
     });
   }
 
