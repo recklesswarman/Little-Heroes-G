@@ -122,6 +122,65 @@
   ::file-selector-button {
     border-color: var(--color-gray-200, currentcolor);
   }
+
+  button:focus-visible,
+  a:focus-visible,
+  [tabindex]:focus-visible,
+  .focus-ring:focus-visible {
+    outline: 3px solid var(--color-primary, #54e98a);
+    outline-offset: 3px;
+  }
+}
+
+@layer components {
+  .btn-reset {
+    appearance: none;
+    background: transparent;
+    border: 0;
+    color: inherit;
+    cursor: pointer;
+    font: inherit;
+    margin: 0;
+    padding: 0;
+    text-align: left;
+  }
+
+  .interactive-card {
+    position: relative;
+  }
+
+  .interactive-card:focus-within {
+    outline: 3px solid var(--color-primary, #54e98a);
+    outline-offset: 3px;
+  }
+
+  @supports selector(:has(*)) {
+    .interactive-card:focus-within {
+      outline: none;
+    }
+
+    .interactive-card:has(.stretched-action:focus-visible) {
+      outline: 3px solid var(--color-primary, #54e98a);
+      outline-offset: 3px;
+    }
+  }
+
+  .stretched-action {
+    position: static;
+    will-change: auto;
+  }
+
+  .stretched-action:focus-visible {
+    outline: none;
+  }
+
+  .stretched-action::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    z-index: 1;
+    cursor: pointer;
+  }
 }
 
 @utility text-shadow {
@@ -765,7 +824,7 @@ input[type="range"]::-webkit-slider-thumb:active {
    1. BOUNCY UI BUTTONS (Tactile Physical Toy Squish & Spring Physics)
    ========================================================================= */
 .chunky-btn, .chunky-btn-sm, .chunky-btn-lg, .chunky-button-primary,
-button:not(.no-squish), .tactile-check-btn, .nav-tab-btn, .squishy-toy-btn {
+button:not(.no-squish):not(.stretched-action), .tactile-check-btn, .nav-tab-btn, .squishy-toy-btn {
   transition: transform 0.36s cubic-bezier(0.34, 1.56, 0.64, 1), 
               box-shadow 0.22s cubic-bezier(0.34, 1.56, 0.64, 1), 
               border-bottom-width 0.08s ease, 
@@ -776,7 +835,7 @@ button:not(.no-squish), .tactile-check-btn, .nav-tab-btn, .squishy-toy-btn {
 }
 
 .chunky-btn:active, .chunky-btn-sm:active, .chunky-btn-lg:active, .chunky-button-primary:active,
-button:not(.no-squish):active, .tactile-check-btn:active, .squishy-toy-btn:active {
+button:not(.no-squish):not(.stretched-action):active, .tactile-check-btn:active, .squishy-toy-btn:active {
   transform: scale(0.91, 0.85) translateY(5px) !important;
   transition: transform 0.05s ease-in-out !important;
   filter: brightness(0.96);
