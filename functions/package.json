@@ -16,7 +16,7 @@
   },
   "main": "lib/index.js",
   "dependencies": {
-    "@google/genai": "^2.23.0",
+    "@google/genai": "^3.8.0",
     "express": "^5.2.1",
     "firebase-admin": "^14.4.0",
     "firebase-functions": "^7.4.0"
