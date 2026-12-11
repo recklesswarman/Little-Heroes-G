@@ -960,12 +960,14 @@ export function attachLandingAuthModalListeners() {
     btn.addEventListener('click', () => {
       ensureDraftChildrenValid();
       Sound.click();
-      const avatarUrl = btn.getAttribute('data-avatar-url');
+      const rawAvatarUrl = btn.getAttribute('data-avatar-url');
+      const matchedAvatar = KID_AVATARS.find((av) => av.url === rawAvatarUrl);
+      const avatarUrl = matchedAvatar ? matchedAvatar.url : null;
       if (draftChildren[activeChildAvatarIndex] && avatarUrl) {
         draftChildren[activeChildAvatarIndex].avatar = avatarUrl;
       }
       document.querySelectorAll('.landing-avatar-btn').forEach((otherBtn) => {
-        const isNowSelected = otherBtn.getAttribute('data-avatar-url') === avatarUrl;
+        const isNowSelected = Boolean(avatarUrl) && otherBtn.getAttribute('data-avatar-url') === avatarUrl;
         if (otherBtn.setAttribute) {
           otherBtn.setAttribute('aria-pressed', isNowSelected ? 'true' : 'false');
         }
@@ -989,7 +991,7 @@ export function attachLandingAuthModalListeners() {
       });
       const activeThumb = document.querySelector?.(`[data-select-child-index="${activeChildAvatarIndex}"] img`);
       if (activeThumb && avatarUrl) {
-        activeThumb.src = safeImageUrl(avatarUrl, KID_AVATARS[0].url);
+        activeThumb.src = avatarUrl;
       }
     });
   });
