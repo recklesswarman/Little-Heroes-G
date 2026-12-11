@@ -208,7 +208,7 @@ export const GRADE_LEVEL_GAMES = [
     gradeAligned: true,
     energyCost: 10,
     icon: 'spellcheck',
-    color: '#a78bfa',
+    color: '#00d2ff',
     rewardCoins: 30,
     rewardXP: 35,
     desc: 'Find sight words, sound out words, and spot vowel teams and digraphs!',

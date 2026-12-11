@@ -66,7 +66,7 @@ check('runs on the Pi after each deploy, alerts pi-alerts, and keeps before/afte
   const wf = read('.github/workflows/deploy-pi.yml');
   assert.match(wf, /screens:\n\s+needs: deploy/);
   assert.match(wf, /runs-on: \[self-hosted, pi\][\s\S]*run-screens\.sh/);
-  assert.match(wf, /actions\/upload-artifact@v4/);
+  assert.match(wf, /actions\/upload-artifact@[0-9a-f]{40}\b/);
   assert.doesNotMatch(wf, /pull_request/, 'never runs pull request code on the Pi');
 });
 

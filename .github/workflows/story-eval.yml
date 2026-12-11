@@ -17,8 +17,8 @@ on:
         default: '24'
         required: true
       picture_stories:
-        description: 'How many of those stories also get pictures (0 = none; 6 uses about half a day of the free picture allowance)'
-        default: '6'
+        description: 'How many of those stories also get pictures (0 = none; 3, the default, uses about 4,500 of the 10,000 free daily picture units; 6 can use it all)'
+        default: '3'
         required: true
       base:
         description: 'App to test'
@@ -53,7 +53,7 @@ jobs:
           PICTURE_STORIES: ${{ inputs.picture_stories }}
           BASE: ${{ inputs.base }}
         run: |
-          node scripts/story-eval/run.mjs --stories "$STORIES" --picture-stories "$PICTURE_STORIES" --max-pictures 70 \
+          node scripts/story-eval/run.mjs --stories "$STORIES" --picture-stories "$PICTURE_STORIES" --max-pictures 35 \
             --base "$BASE" --out story-eval-out --baseline docs/story-eval/baseline-summary.json
       - name: Show the report
         if: always()
