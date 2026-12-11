@@ -299,7 +299,7 @@ export function renderDancePartyView() {
                 </div>
                 <div class="flex flex-col">
                   <div class="flex items-center gap-2">
-                    <span class="text-[10px] font-black uppercase px-2 py-0.5 rounded-md text-white font-headline" style="background-color: ${routine.color};">${routine.badge}</span>
+                    <span class="text-[10px] font-black uppercase px-2 py-0.5 rounded-md ${routine.color === '#8e44ad' ? 'text-white' : 'text-slate-950'} font-headline" style="background-color: ${routine.color};">${routine.badge}</span>
                     <span class="text-[10px] font-bold text-on-surface-variant">• 2 Mins</span>
                   </div>
                   <h3 class="font-headline text-lg font-black text-inverse-surface leading-tight mt-1">${routine.title}</h3>
