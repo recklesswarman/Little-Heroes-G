@@ -9,6 +9,7 @@ import { handleChatRequest, handleBedtimeStoryRequest, handlePictureCheckRequest
 import { handleStoryIllustrationRequest } from './server/imageGenService.js';
 import { createLocalAiHandlers } from './server/localAiService.js';
 import { createApiCors } from './server/corsPolicy.js';
+import { traceMiddleware } from './server/traceContext.js';
 import { handleDictionaryRequest } from './server/dictionaryService.js';
 import { handlePhonicsRequest } from './server/phonicsService.js';
 import { createPiRelayHandlers, getPiRelayConfig, RELAY_MAX_AUDIO_BYTES } from './server/piRelayService.js';
@@ -35,6 +36,8 @@ const PORT = process.env.PORT || 3000;
 // gzip/brotli for text responses: the app script (about 5.5 MB) goes over the wire as about 1.5 MB. The default
 // filter skips responses that are already compressed (images, audio) and anything a client asks not to compress.
 app.use(compression());
+// W3C Trace Context + X-Request-Id middleware (AsyncLocalStorage) mounted before CORS, /api/rex, and express.json().
+app.use(traceMiddleware());
 const staticRequestLimiter = rateLimit({
   windowMs: 60 * 1000,
   limit: 600,
