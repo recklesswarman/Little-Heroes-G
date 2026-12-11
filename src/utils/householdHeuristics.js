@@ -9,8 +9,9 @@ export function isExistingActiveHousehold(state) {
   const hasActiveSyncCode = Boolean(currentCode && currentCode.length >= 4);
 
   const hasParent = Boolean(
-    state.household?.parentUser?.uid ||
-    state.household?.parentUser?.email ||
+    (state.household?.parentUser &&
+      !state.household.parentUser.isAnonymous &&
+      (state.household.parentUser.uid || state.household.parentUser.email)) ||
     (state.household?.parents && state.household.parents.length > 0) ||
     (state.household?.parentEmails && state.household.parentEmails.length > 0)
   );
