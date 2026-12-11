@@ -592,11 +592,20 @@ if (store.getState().isHouseholdConfigured && activeHouseholdCode) {
   firestoreSync.startSync(activeHouseholdCode);
 }
 
-// Auto-resync when returning to the tab, gaining window focus, or coming online
+// Auto-resync when returning to the tab, gaining window focus, or coming online,
+// and flush any pending debounced cloud writes before tab backgrounding or unload.
 document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'hidden') {
+    firestoreSync.flushPendingPush();
+    return;
+  }
   if (document.visibilityState === 'visible' && store.getState().isHouseholdConfigured) {
     firestoreSync.syncNow().catch(() => {});
   }
+});
+
+window.addEventListener('pagehide', () => {
+  firestoreSync.flushPendingPush();
 });
 
 window.addEventListener('focus', () => {

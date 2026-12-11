@@ -46,6 +46,11 @@ import { dayKey } from '../../shared/familyInsights.js';
 import { BUNDLED_SCHOOL_CALENDAR } from '../../shared/schoolCalendar.js';
 import { BEDTIME_MORALS, CONSTELLATION_STICKERS } from '../data/bedtimeStoryData.js';
 import { DIGITAL_REWARDS_CATALOG } from '../data/digitalRewardsCatalog.js';
+import {
+  DEFAULT_REAL_LIFE_REWARDS,
+  hydrateRealLifeRewards,
+  slimCatalogsForPersistence
+} from './catalogSerialization.js';
 import { isStandInModel } from '../utils/itemModel.js';
 import { THREE_D_ASSETS } from '../data/threeDAssetCatalog.js';
 import { DEFAULT_COMPANION_PHRASES } from '../data/companionPhrasesData.js';
@@ -76,6 +81,7 @@ export const KID_AVATARS = [
 ];
 
 export const STORAGE_KEY = 'little_heroes_adventure_master_v10';
+export const VIEW_STATE_STORAGE_KEY = 'little_heroes_view_state_v1';
 
 export const ALL_24_PET_IDS = Array.from({ length: 24 }, (_, i) => String(i + 1));
 export const DEFAULT_PET_LEVEL_MAP = Object.fromEntries(ALL_24_PET_IDS.map((id) => [id, 1]));
@@ -382,7 +388,7 @@ const defaultState = {
   ],
 
   // Kids Profile Themes Catalog
-  profileThemes: PROFILE_THEMES,
+  profileThemes: PROFILE_THEMES.map((t) => ({ ...t })),
 
   // Habit Islands (Preset Daily Positive Behaviors)
   habitIslands: HABIT_ISLANDS,
@@ -444,51 +450,10 @@ const defaultState = {
   ],
 
   // Real-Life Rewards (Cost Points ⭐ - Require Parent Approval)
-  realLifeRewards: [
-    {
-      id: 'screen_time_30',
-      title: '30 Mins Screen Time',
-      costPoints: 50,
-      category: 'Experience',
-      image: generate3DIcon('tv', 'blue', 'Screen Time'),
-      desc: 'Trade points for 30 minutes of tablet or video game time.'
-    },
-    {
-      id: 'movie_night_choice',
-      title: 'Friday Movie Night Choice',
-      costPoints: 100,
-      category: 'Experience',
-      image: generate3DIcon('movie', 'yellow', 'Movie Night'),
-      desc: 'You get to pick the family movie and have popcorn this Friday!'
-    },
-    {
-      id: 'park_trip',
-      title: 'Adventure Park Outing',
-      costPoints: 120,
-      category: 'Outing',
-      image: generate3DIcon('park', 'green', 'Park Trip'),
-      desc: 'Go play at the playground, swings, and bike paths with parents!'
-    },
-    {
-      id: 'special_treat',
-      title: 'Ice Cream / Smoothie Choice',
-      costPoints: 60,
-      category: 'Treat',
-      image: generate3DIcon('icecream', 'yellow', 'Ice Cream'),
-      desc: 'Pick your favorite ice cream scoop or fruit smoothie flavor.'
-    },
-    {
-      id: 'late_bedtime',
-      title: '30 Mins Weekend Late Bedtime',
-      costPoints: 80,
-      category: 'Privilege',
-      image: generate3DIcon('hotel', 'orange', 'Late Night'),
-      desc: 'Stay up an extra 30 minutes on Friday or Saturday night.'
-    }
-  ],
+  realLifeRewards: DEFAULT_REAL_LIFE_REWARDS.map((r) => ({ ...r })),
 
   // Digital Goods Catalog (Cost Habit Tokens 🪙 - Auto-Issued & Instant Unlock)
-  digitalGear: [...DIGITAL_REWARDS_CATALOG],
+  digitalGear: DIGITAL_REWARDS_CATALOG.map((g) => ({ ...g })),
 
   // Pet Economy: no gear is free -- everything here starts empty and is
   // only populated once a kid actually purchases an item.
@@ -653,55 +618,6 @@ const defaultState = {
   devices: {}
 };
 
-// Snapshot immutable catalog defaults at module load before runtime custom items
-// are unshifted into DIGITAL_REWARDS_CATALOG, so _serializeStateForLocalStorage
-// can strip static defaults losslessly while preserving parent edits & custom items.
-const INITIAL_DIGITAL_REWARDS_CATALOG = DIGITAL_REWARDS_CATALOG.map((item) => ({ ...item }));
-const DEFAULT_DIGITAL_GEAR_BY_ID = new Map(
-  INITIAL_DIGITAL_REWARDS_CATALOG
-    .filter((item) => item && item.id)
-    .map((item) => [item.id, JSON.stringify(item)])
-);
-const DEFAULT_PROFILE_THEMES_BY_ID = new Map(
-  (PROFILE_THEMES || [])
-    .filter((theme) => theme && theme.id)
-    .map((theme) => [theme.id, JSON.stringify(theme)])
-);
-const DEFAULT_REAL_LIFE_REWARDS = defaultState.realLifeRewards.map((reward) => ({ ...reward }));
-const DEFAULT_REAL_LIFE_REWARDS_BY_ID = new Map(
-  DEFAULT_REAL_LIFE_REWARDS.map((reward) => [reward.id, JSON.stringify(reward)])
-);
-
-function _reconcileRealLifeRewardsList(rewards) {
-  if (!Array.isArray(rewards)) {
-    return DEFAULT_REAL_LIFE_REWARDS.map((reward) => ({ ...reward }));
-  }
-  const deletedIds = new Set();
-  const presentById = new Map();
-  const customRewards = [];
-  for (const reward of rewards) {
-    if (!reward || !reward.id) continue;
-    if (reward._deleted) {
-      deletedIds.add(reward.id);
-      continue;
-    }
-    if (DEFAULT_REAL_LIFE_REWARDS_BY_ID.has(reward.id)) {
-      presentById.set(reward.id, reward);
-    } else {
-      customRewards.push(reward);
-    }
-  }
-  const reconstructed = [];
-  for (const def of DEFAULT_REAL_LIFE_REWARDS) {
-    if (deletedIds.has(def.id)) continue;
-    reconstructed.push(presentById.has(def.id) ? presentById.get(def.id) : { ...def });
-  }
-  for (const custom of customRewards) {
-    reconstructed.push(custom);
-  }
-  return reconstructed;
-}
-
 class Store {
   constructor() {
     this.subscribers = new Set();
@@ -744,9 +660,11 @@ class Store {
     const base = this._parentSettingsBaseline;
     const keys = new Set([...Object.keys(ps), ...Object.keys(base)]);
     const stamps = { ...(ps.fieldStamps || {}) };
+    const nextBaseline = {};
     keys.forEach((k) => {
       if (PARENT_SETTINGS_UNSTAMPED.has(k)) return;
-      if (JSON.stringify(ps[k] ?? null) !== (base[k] ?? 'null')) {
+      const serialized = JSON.stringify(ps[k] ?? null);
+      if (serialized !== (base[k] ?? 'null')) {
         stamps[k] = now;
       } else if (!(k in stamps)) {
         // Every key carries a stamp (0 = never changed here). The cloud doc is
@@ -754,9 +672,12 @@ class Store {
         // stamp sitting next to this device's stale value.
         stamps[k] = 0;
       }
+      if (Object.prototype.hasOwnProperty.call(ps, k)) {
+        nextBaseline[k] = serialized;
+      }
     });
     ps.fieldStamps = stamps;
-    this.resetParentSettingsBaseline();
+    this._parentSettingsBaseline = nextBaseline;
   }
 
   // Record the current value of every stamped field for every hero, so the
@@ -902,7 +823,11 @@ class Store {
             }
           });
         } else {
-          parsed.digitalGear = INITIAL_DIGITAL_REWARDS_CATALOG.map((c) => ({ ...c }));
+          parsed.digitalGear = DIGITAL_REWARDS_CATALOG.map((g) => ({ ...g }));
+        }
+
+        if (Array.isArray(parsed.realLifeRewards)) {
+          hydrateRealLifeRewards(parsed.realLifeRewards);
         }
 
         // Ensure parentCustomWeapons, parentCustomFood, and deletedCustomItemIds arrays exist and are preserved
@@ -993,6 +918,9 @@ class Store {
           if (parsed.selectedHero.arcadeCoinsEarnedToday === undefined) parsed.selectedHero.arcadeCoinsEarnedToday = 0;
           if (!parsed.selectedHero.arcadeCoinsLastDate) parsed.selectedHero.arcadeCoinsLastDate = '';
         }
+
+        // Overlay lightweight view-navigation state persisted by navigate()
+        this._applyPersistedViewState(parsed);
 
         // Never restore to parent_portal while locked on reload
         if (parsed.activeView === 'parent_portal') {
@@ -1347,12 +1275,6 @@ class Store {
           parsed.parentSettings.rexVoice = getRexVoicePersona(parsed.liveRex?.voiceName).id;
         }
 
-        // Reconstruct slimmed default real-life rewards and profile themes from localStorage
-        parsed.realLifeRewards = _reconcileRealLifeRewardsList(parsed.realLifeRewards);
-        if (!Array.isArray(parsed.profileThemes)) {
-          parsed.profileThemes = PROFILE_THEMES.map((t) => ({ ...t }));
-        }
-
         const loaded = { ...defaultState, ...parsed };
         this.state = loaded;
         this.reconcileCatalogsAndHeroFields(this.state);
@@ -1362,6 +1284,10 @@ class Store {
       console.warn('Failed to load store state', e);
     }
     const fallback = JSON.parse(JSON.stringify(defaultState));
+    this._applyPersistedViewState(fallback);
+    if (fallback.activeView === 'parent_portal') {
+      fallback.activeView = 'dashboard';
+    }
     this.state = fallback;
     this.reconcileCatalogsAndHeroFields(this.state);
     return this.state;
@@ -1584,24 +1510,27 @@ class Store {
         }
       });
     }
-    const existingThemesById = new Map(
-      (Array.isArray(stateObj.profileThemes) ? stateObj.profileThemes : [])
-        .filter((t) => t && t.id)
-        .map((t) => [t.id, t])
-    );
-    const reconciledThemes = PROFILE_THEMES.map((theme) =>
-      existingThemesById.has(theme.id) ? { ...theme, ...existingThemesById.get(theme.id) } : { ...theme }
-    );
-    for (const [id, theme] of existingThemesById.entries()) {
-      if (!DEFAULT_PROFILE_THEMES_BY_ID.has(id)) {
-        reconciledThemes.push(theme);
+    const existingThemes = Array.isArray(stateObj.profileThemes) ? stateObj.profileThemes : [];
+    const existingThemeById = new Map();
+    const customThemes = [];
+    const defaultThemeIds = new Set(PROFILE_THEMES.map((t) => t.id));
+    existingThemes.forEach((t) => {
+      if (!t || !t.id) return;
+      if (defaultThemeIds.has(t.id)) {
+        existingThemeById.set(t.id, t);
+      } else {
+        customThemes.push(t);
       }
-    }
-    stateObj.profileThemes = reconciledThemes;
-    if (!Array.isArray(stateObj.realLifeRewards)) {
-      stateObj.realLifeRewards = DEFAULT_REAL_LIFE_REWARDS.map((r) => ({ ...r }));
-    } else if (stateObj.realLifeRewards.some((r) => r && r._deleted)) {
-      stateObj.realLifeRewards = _reconcileRealLifeRewardsList(stateObj.realLifeRewards);
+    });
+    stateObj.profileThemes = [
+      ...PROFILE_THEMES.map((theme) => {
+        const override = existingThemeById.get(theme.id);
+        return override ? { ...theme, ...override } : { ...theme };
+      }),
+      ...customThemes
+    ];
+    if (Array.isArray(stateObj.realLifeRewards)) {
+      hydrateRealLifeRewards(stateObj.realLifeRewards);
     }
     stateObj.pets = PETS_DATABASE;
 
@@ -1773,75 +1702,40 @@ class Store {
     }
   }
 
+  _persistViewState() {
+    if (typeof localStorage === 'undefined') return;
+    try {
+      localStorage.setItem(VIEW_STATE_STORAGE_KEY, JSON.stringify({
+        activeView: this.state?.activeView || 'dashboard',
+        selectedPetDetailId: this.state?.selectedPetDetailId ?? null,
+        selectedAdventureGameId: this.state?.selectedAdventureGameId ?? null
+      }));
+    } catch (e) {}
+  }
+
+  _applyPersistedViewState(targetState) {
+    if (!targetState || typeof localStorage === 'undefined') return;
+    try {
+      const raw = localStorage.getItem(VIEW_STATE_STORAGE_KEY);
+      if (!raw) return;
+      const viewState = JSON.parse(raw);
+      if (!viewState || typeof viewState !== 'object') return;
+      if (typeof viewState.activeView === 'string' && viewState.activeView) {
+        targetState.activeView = viewState.activeView;
+      }
+      if ('selectedPetDetailId' in viewState) {
+        targetState.selectedPetDetailId = viewState.selectedPetDetailId;
+      }
+      if ('selectedAdventureGameId' in viewState) {
+        targetState.selectedAdventureGameId = viewState.selectedAdventureGameId;
+      }
+    } catch (e) {}
+  }
+
   _serializeStateForLocalStorage(stateObj = this.state) {
-    const cleaned = { ...stateObj };
-
-    // Always omit static pet catalog (reconstructed from PETS_DATABASE on load)
-    delete cleaned.pets;
-
-    // Omit unmodified profileThemes; persist only parent-edited or custom themes
-    if (Array.isArray(cleaned.profileThemes)) {
-      const slimThemes = [];
-      for (const theme of cleaned.profileThemes) {
-        if (!theme || !theme.id) continue;
-        const defaultJson = DEFAULT_PROFILE_THEMES_BY_ID.get(theme.id);
-        if (!defaultJson || JSON.stringify(theme) !== defaultJson) {
-          slimThemes.push(theme);
-        }
-      }
-      if (slimThemes.length === 0) {
-        delete cleaned.profileThemes;
-      } else {
-        cleaned.profileThemes = slimThemes;
-      }
-    }
-
-    // Omit unmodified DIGITAL_REWARDS_CATALOG entries; persist only modified defaults & custom items
-    if (Array.isArray(cleaned.digitalGear)) {
-      const slimGear = [];
-      for (const item of cleaned.digitalGear) {
-        if (!item || !item.id) continue;
-        const defaultJson = DEFAULT_DIGITAL_GEAR_BY_ID.get(item.id);
-        if (!defaultJson || JSON.stringify(item) !== defaultJson) {
-          slimGear.push(item);
-        }
-      }
-      if (slimGear.length === 0) {
-        delete cleaned.digitalGear;
-      } else {
-        cleaned.digitalGear = slimGear;
-      }
-    }
-
-    // Omit unmodified default realLifeRewards; persist modified defaults, custom items, and deletion tombstones
-    if (Array.isArray(cleaned.realLifeRewards)) {
-      const presentIds = new Set();
-      const slimRewards = [];
-      for (const reward of cleaned.realLifeRewards) {
-        if (!reward || !reward.id) continue;
-        if (reward._deleted) {
-          slimRewards.push(reward);
-          continue;
-        }
-        presentIds.add(reward.id);
-        const defaultJson = DEFAULT_REAL_LIFE_REWARDS_BY_ID.get(reward.id);
-        if (!defaultJson || JSON.stringify(reward) !== defaultJson) {
-          slimRewards.push(reward);
-        }
-      }
-      for (const defId of DEFAULT_REAL_LIFE_REWARDS_BY_ID.keys()) {
-        if (!presentIds.has(defId)) {
-          slimRewards.push({ id: defId, _deleted: true });
-        }
-      }
-      if (slimRewards.length === 0) {
-        delete cleaned.realLifeRewards;
-      } else {
-        cleaned.realLifeRewards = slimRewards;
-      }
-    }
-
+    const slimmed = slimCatalogsForPersistence(stateObj);
     if (!isLegacyLedger()) {
+      const cleaned = { ...slimmed };
       delete cleaned.pendingApprovals;
       delete cleaned.resolvedApprovals;
       delete cleaned.inventory;
@@ -1880,10 +1774,15 @@ class Store {
         delete copy.inventory;
         cleaned.selectedHero = copy;
       }
+      return JSON.stringify({
+        ...cleaned,
+        petEconomyMigrationApplied: true,
+        digitalRewardsOverhaulApplied: true
+      });
     }
 
     return JSON.stringify({
-      ...cleaned,
+      ...slimmed,
       petEconomyMigrationApplied: true,
       digitalRewardsOverhaulApplied: true
     });
@@ -2022,11 +1921,7 @@ class Store {
       if (params.petId) this.state.selectedPetDetailId = params.petId;
       if (params.gameId) this.state.selectedAdventureGameId = params.gameId;
       Sound.click();
-      if (typeof localStorage !== 'undefined') {
-        try {
-          localStorage.setItem(STORAGE_KEY, this._serializeStateForLocalStorage(this.state));
-        } catch (e) {}
-      }
+      this._persistViewState();
       this.notify();
       if (typeof window !== 'undefined' && typeof window.scrollTo === 'function') {
         window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -2058,7 +1953,7 @@ class Store {
 
   setActiveWorkoutId(id) {
     this.state.activeWorkoutId = id;
-    this.saveState(true);
+    this.saveState();
   }
 
   getPet(id) {
@@ -2196,7 +2091,7 @@ class Store {
     }
 
     if (!skipSave) {
-      this.saveState(true);
+      this.saveState();
     }
     return { level: currentLvl, xp: currentXp, leveledUp };
   }
@@ -2247,7 +2142,7 @@ class Store {
     }
 
     if (!skipSave) {
-      this.saveState(true);
+      this.saveState();
     }
     return { level: currentLvl, xp: currentXp };
   }
@@ -2290,7 +2185,7 @@ class Store {
       confetti({ particleCount: 50, spread: 60, origin: { y: 0.6 } });
     } catch {}
 
-    this.saveState(true);
+    this.saveState();
     return true;
   }
 
@@ -2337,7 +2232,7 @@ class Store {
       'pets'
     );
     this.setActivePet(id);
-    this.saveState(true);
+    this.saveState();
     return true;
   }
 
@@ -2395,7 +2290,7 @@ class Store {
       });
       changed = true;
     }
-    if (changed && save) this.saveState(true);
+    if (changed && save) this.saveState();
     return changed;
   }
 
@@ -2407,7 +2302,7 @@ class Store {
     if (!task) return false;
     if (on) task.schoolDaysOnly = true;
     else delete task.schoolDaysOnly;
-    this.saveState(true);
+    this.saveState();
     return true;
   }
 
@@ -2453,7 +2348,7 @@ class Store {
       newItem.image,
       newItem.icon
     );
-    this.saveState(true);
+    this.saveState();
   }
 
   deleteTask(taskId, zone) {
@@ -2464,7 +2359,7 @@ class Store {
     }
     this.state.pendingApprovals = this.state.pendingApprovals.filter(r => r.taskId !== taskId);
     Sound.click();
-    this.saveState(true);
+    this.saveState();
   }
 
   // 2. ADD NEW REAL-LIFE REWARD (Parent Portal)
@@ -2497,14 +2392,14 @@ class Store {
       newReward.image,
       newReward.icon
     );
-    this.saveState(true);
+    this.saveState();
   }
 
   deleteRealLifeReward(rewardId) {
     this.state.realLifeRewards = this.state.realLifeRewards.filter(r => r.id !== rewardId);
     this.state.pendingApprovals = this.state.pendingApprovals.filter(r => r.rewardId !== rewardId);
     Sound.click();
-    this.saveState(true);
+    this.saveState();
   }
 
   // 3. EDIT PRICING & INVENTORY FOR ALL ITEMS (Parent Portal)
@@ -2553,7 +2448,7 @@ class Store {
     this.logAction('Parent updated shop pricing & stat bonuses', 'Shop prices, stat bonus percentages, and food usage rules updated');
     Sound.fanfare();
     this.showReward('Pricing & Settings Updated!', 'All reward prices, stat bonus percentages, and food rules have been updated in the Hero Shop!', 0, 0, null, 'payments');
-    this.saveState(true);
+    this.saveState();
   }
 
   // Per-kid easy-reading font (Atkinson Hyperlegible) toggle (Parent Portal)
@@ -2566,7 +2461,7 @@ class Store {
     }
     this.logAction(`Parent turned ${hero.readingFont ? 'on' : 'off'} easy-reading font for ${hero.name}`, 'Reading Font');
     Sound.click();
-    this.saveState(true);
+    this.saveState();
   }
 
   recordLetterPractice(letter) {
@@ -2587,7 +2482,7 @@ class Store {
     if (listHero) {
       listHero.practicedLetters = [...next];
     }
-    this.saveState(true);
+    this.saveState();
     return true;
   }
 
@@ -2601,7 +2496,7 @@ class Store {
       }
       this.logAction(`Parent set ${hero.name}'s learning level to ${difficultyLevel.toUpperCase()}`, `Learning Level: ${difficultyLevel}`);
       Sound.click();
-      this.saveState(true);
+      this.saveState();
     }
   }
 
@@ -2640,7 +2535,7 @@ class Store {
       h.equippedProfileTheme = themeId;
     }
 
-    this.saveState(true);
+    this.saveState();
 
     // Mystery Surprise Unboxing: Theme arrives in a Glowing Treasure Chest!
     this.openMysterySurprise({
@@ -2662,7 +2557,7 @@ class Store {
       if (h) h.equippedProfileTheme = themeId;
       Sound.click();
       this.showReward('Theme Equipped!', `"${theme.name}" is now styling your hero profile!`, 0, 0, null, 'palette');
-      this.saveState(true);
+      this.saveState();
     }
   }
 
@@ -2709,7 +2604,7 @@ class Store {
         newItem.image,
         'auto_awesome'
       );
-      this.saveState(true);
+      this.saveState();
     } catch (e) {
       console.warn("AI generation fallback:", e);
       const iconName = type === 'badge' ? 'military_tech' : type === 'weapon' ? 'colorize' : type === 'snack' ? 'nutrition' : type === 'theme' ? 'palette' : 'shield';
@@ -2750,7 +2645,7 @@ class Store {
         newItem.image,
         'auto_awesome'
       );
-      this.saveState(true);
+      this.saveState();
     }
   }
 
@@ -2955,7 +2850,7 @@ class Store {
       if (!this.state.taskForest) this.state.taskForest = [];
       this.state.taskForest.push({ id: taskIdOrKey, ...config });
     }
-    this.saveState(true);
+    this.saveState();
   }
 
   setActiveSchoolCalendar(schoolCalendar) {
@@ -3207,7 +3102,7 @@ class Store {
       habit.icon
     );
 
-    this.saveState(true);
+    this.saveState();
   }
 
   // TASK FOREST CHORE COMPLETION
@@ -3362,7 +3257,7 @@ class Store {
       task.icon
     );
 
-    this.saveState(true);
+    this.saveState();
   }
 
   // TODDLER VOICE COMPANION HABIT & CHORE CLAIM
@@ -3503,7 +3398,7 @@ class Store {
 
     try { Sound.coin(); } catch {}
     try { Sound.fanfare(); } catch {}
-    this.saveState(true);
+    this.saveState();
 
     return {
       title: itemTitle,
@@ -3627,7 +3522,7 @@ class Store {
       'photo_camera'
     );
 
-    this.saveState(true);
+    this.saveState();
   }
 
   getBrushStreakMultiplier(heroOrId = null) {
@@ -4234,7 +4129,7 @@ class Store {
     speakCompanion(`ROAR! You cleansed ${boss.name}! Your smile is gleaming like diamond armor!`);
 
     this.syncActiveHeroMirrorsToState();
-    this.saveState(true);
+    this.saveState();
 
     return col.victoryReward;
   }
@@ -4358,7 +4253,7 @@ class Store {
       this.state.expeditionModal.activeTab = 'active';
     }
 
-    this.saveState(true);
+    this.saveState();
 
     return {
       success: true,
@@ -4394,7 +4289,7 @@ class Store {
     );
 
     if (!skipSave) {
-      this.saveState(true);
+      this.saveState();
     }
 
     return {
@@ -4419,7 +4314,7 @@ class Store {
         }
         Sound.fanfare();
         confetti({ particleCount: 80, spread: 80, origin: { y: 0.5 } });
-        this.saveState(true);
+        this.saveState();
         return { coins: 100, sparks: 20, xp: 35 };
       }
       return null;
@@ -4575,7 +4470,7 @@ class Store {
       'explore'
     );
 
-    this.saveState(true);
+    this.saveState();
 
     return {
       rewards,
@@ -4598,7 +4493,7 @@ class Store {
     );
 
     Sound.tap();
-    this.saveState(true);
+    this.saveState();
     return true;
   }
 
@@ -4667,7 +4562,7 @@ class Store {
       this.state.heroes[heroIdx].aiQuests = questList;
     }
 
-    this.saveState(true);
+    this.saveState();
   }
 
   getAiQuests(heroId = null) {
@@ -4789,7 +4684,7 @@ class Store {
       quest.icon || 'auto_awesome'
     );
 
-    this.saveState(true);
+    this.saveState();
   }
 
   addXP(amount) {
@@ -4838,7 +4733,7 @@ class Store {
     const hero = this.state.selectedHero;
     if (!hero) return;
     hero.coins = (hero.coins || 0) + Number(amount);
-    this.saveState(true);
+    this.saveState();
   }
 
   feedPet(petId) {
@@ -4875,7 +4770,7 @@ class Store {
     this.addXP(10);
     Sound.crunch();
     Sound.chirp();
-    this.saveState(true);
+    this.saveState();
   }
 
   playWithPet(petId) {
@@ -4897,7 +4792,7 @@ class Store {
 
     this.addXP(15);
     Sound.cheer();
-    this.saveState(true);
+    this.saveState();
   }
 
   equipPetGear(gearTitle, petId, gearId) {
@@ -4921,7 +4816,7 @@ class Store {
       origin: { y: 0.6 },
       colors: ['#f1c40f', '#2ecc71', '#3498db']
     });
-    this.saveState(true);
+    this.saveState();
   }
 
   unequipPetGear(petId) {
@@ -4935,7 +4830,7 @@ class Store {
       this.state.selectedHero.equippedPetGear = null;
     }
     Sound.click();
-    this.saveState(true);
+    this.saveState();
   }
 
   getEquippedPetGear(petId) {
@@ -4987,7 +4882,7 @@ class Store {
       spread: 50,
       origin: { y: 0.6 }
     });
-    this.saveState(true);
+    this.saveState();
   }
 
   openPetLockerModal(petId) {
@@ -5065,7 +4960,7 @@ class Store {
       spread: 45,
       origin: { y: 0.6 }
     });
-    this.saveState(true);
+    this.saveState();
     return this.state.equippedPetGearMap[id];
   }
 
@@ -5096,7 +4991,7 @@ class Store {
     }
 
     Sound.sparkle();
-    this.saveState(true);
+    this.saveState();
     return this.state.customGearDyesMap[id];
   }
 
@@ -5203,7 +5098,7 @@ class Store {
     const everyone = (this.state.heroes || []).map((h) => h.id);
     const forAll = !crate.targetChildProfile || crate.targetChildProfile === 'all';
     crate.unboxed = forAll ? (everyone.length > 0 && everyone.every((h) => crate.openedByHeroIds.includes(h))) : true;
-    this.saveState(true);
+    this.saveState();
     return crate;
   }
 
@@ -5379,7 +5274,7 @@ class Store {
       weapon.icon || 'auto_awesome'
     );
 
-    this.saveState(true);
+    this.saveState();
     return weapon;
   }
 
@@ -5421,7 +5316,7 @@ class Store {
     }
 
     Sound.click();
-    this.saveState(true);
+    this.saveState();
     return true;
   }
 
@@ -5529,7 +5424,7 @@ class Store {
       gear.icon || 'auto_awesome'
     );
 
-    this.saveState(true);
+    this.saveState();
     return gear;
   }
 
@@ -5600,7 +5495,7 @@ class Store {
     }
 
     Sound.click();
-    this.saveState(true);
+    this.saveState();
     return true;
   }
 
@@ -5701,7 +5596,7 @@ class Store {
       furniture.icon || 'bed'
     );
 
-    this.saveState(true);
+    this.saveState();
     return furniture;
   }
 
@@ -5726,7 +5621,7 @@ class Store {
         }
       });
     }
-    this.saveState(true);
+    this.saveState();
     return true;
   }
 
@@ -5775,7 +5670,7 @@ class Store {
       toy.icon || 'sports_gymnastics'
     );
 
-    this.saveState(true);
+    this.saveState();
     return toy;
   }
 
@@ -5788,7 +5683,7 @@ class Store {
     if (this.state.parentCustomToys) {
       this.state.parentCustomToys = this.state.parentCustomToys.filter(t => t.id !== toyId);
     }
-    this.saveState(true);
+    this.saveState();
     return true;
   }
 
@@ -5866,7 +5761,7 @@ class Store {
       food.icon || 'nutrition'
     );
 
-    this.saveState(true);
+    this.saveState();
     return food;
   }
 
@@ -5915,7 +5810,7 @@ class Store {
     }
 
     Sound.click();
-    this.saveState(true);
+    this.saveState();
     return true;
   }
 
@@ -5987,7 +5882,7 @@ class Store {
       boss.icon || 'coronavirus'
     );
 
-    this.saveState(true);
+    this.saveState();
     return boss;
   }
 
@@ -6004,7 +5899,7 @@ class Store {
     if (bIdx >= 0) {
       HYGIENE_BOSSES.splice(bIdx, 1);
     }
-    this.saveState(true);
+    this.saveState();
     return true;
   }
 
@@ -6035,7 +5930,7 @@ class Store {
       `Comfort bonus: +${comfortXp} XP! "${voiceLine}"`
     );
 
-    this.saveState(true);
+    this.saveState();
     return { success: true, furniture, petId: pId, comfortXp, voiceLine };
   }
 
@@ -6065,7 +5960,7 @@ class Store {
       `+${amount}% ${statType.toUpperCase()}! "${voiceLine}"`
     );
 
-    this.saveState(true);
+    this.saveState();
     return { success: true, toy, petId: pId, refillStat: statType, refillAmount: amount, voiceLine, cheer: voiceLine };
   }
 
@@ -6096,7 +5991,7 @@ class Store {
       spread: 65,
       origin: { y: 0.5 }
     });
-    this.saveState(true);
+    this.saveState();
     return newCard;
   }
 
@@ -6107,7 +6002,7 @@ class Store {
       this.state.selectedHero.savedHeroCards = [...this.state.savedHeroCards];
     }
     Sound.pop();
-    this.saveState(true);
+    this.saveState();
   }
 
   openPetRunwayModal(petId) {
@@ -6197,7 +6092,7 @@ class Store {
       'restaurant'
     );
 
-    this.saveState(true);
+    this.saveState();
     return true;
   }
 
@@ -6241,7 +6136,7 @@ class Store {
       `+25 Fullness, +15 Joy, +10 Training XP ⚡`
     );
 
-    this.saveState(true);
+    this.saveState();
     return true;
   }
 
@@ -6254,7 +6149,7 @@ class Store {
     this.addXP(15);
     Sound.boing();
     Sound.chirp();
-    this.saveState(true);
+    this.saveState();
   }
 
   setActiveCompanion(petId) {
@@ -6272,7 +6167,7 @@ class Store {
     stats.joy = Math.min(100, (stats.joy || 80) + 5);
     stats.energy = Math.min(100, (stats.energy || 70) + 5);
     this.applyChoreTurboBoost(15, taskId);
-    this.saveState(true);
+    this.saveState();
   }
 
   bathPetProgress(amount = 20, petId) {
@@ -6289,7 +6184,7 @@ class Store {
     }
     this.touchPetNeeds(sanct, id);
 
-    this.saveState(true);
+    this.saveState();
   }
 
   completePetBathReward(petId) {
@@ -6336,7 +6231,7 @@ class Store {
       activePet.avatar || activePet.image,
       'bathtub'
     );
-    this.saveState(true);
+    this.saveState();
   }
 
   openPetSelectionModal(type = 'starter') {
@@ -6384,7 +6279,7 @@ class Store {
     }
 
     this.closePetSelectionModal();
-    this.saveState(true);
+    this.saveState();
 
     // Mystery Surprise Unboxing: Pet arrives in a Glowing Mystic Egg only for new milestone unlocks!
     if (type !== 'switch' && !isAlreadyUnlocked) {
@@ -6434,7 +6329,7 @@ class Store {
       null,
       'holiday_village'
     );
-    this.saveState(true);
+    this.saveState();
     return true;
   }
 
@@ -6479,7 +6374,7 @@ class Store {
       'pets'
     );
     this.setActivePet(pId);
-    this.saveState(true);
+    this.saveState();
   }
 
   redeemRealLifeReward(rewardId) {
@@ -6524,7 +6419,7 @@ class Store {
       reward.image,
       reward.icon
     );
-    this.saveState(true);
+    this.saveState();
   }
 
   // Pet Economy: gear ownership/pricing helpers for the wardrobe-style gear
@@ -6573,7 +6468,7 @@ class Store {
       'checkroom'
     );
     this.equipPetStudioGear(petId, slot, item);
-    this.saveState(true);
+    this.saveState();
     return true;
   }
 
@@ -6713,7 +6608,7 @@ class Store {
       } catch {}
 
       this.syncSelectedHeroWithHeroes();
-      this.saveState(true, true);
+      this.saveState(false, true);
       this.showReward(
         isSingleUse ? 'Single-Use Treat Purchased! 🧺' : `${servingsToAdd}x Servings Pack Purchased! 🧺`,
         `You bought ${item.title || item.name}! Feed your companions in the Pet Sanctuary.`,
@@ -6734,7 +6629,7 @@ class Store {
         try {
           speakCompanion(`Equipped the ${item.title || item.name}! Ready to slash away sugar bugs!`);
         } catch {}
-        this.saveState(true, true);
+        this.saveState(false, true);
         this.showReward(
           'Weapon Equipped! ⚔️',
           `Your active hero weapon is now the ${item.title || item.name}! (+${item.statBonusPercent || 25}% Damage)`,
@@ -6763,7 +6658,7 @@ class Store {
 
       this.logAction(`${hero.name} unlocked ${item.title || item.name}`, `Cost: ${coinCost} Tokens 🪙`);
       this.syncSelectedHeroWithHeroes();
-      this.saveState(true, true);
+      this.saveState(false, true);
 
       this.openMysterySurprise({
         type: 'chest',
@@ -6790,7 +6685,7 @@ class Store {
         try {
           speakCompanion(`Minty Shield Upgrade active: ${item.title || item.name}! (+${item.shieldDurationBonusSec || 2}s Shield Duration)`);
         } catch {}
-        this.saveState(true, true);
+        this.saveState(false, true);
         this.showReward(
           'Minty Shield Upgrade Ready! ❄️',
           `${item.title || item.name} is active! Total Minty Shield bonus: +${this.getMintyShieldUpgradeDurationBonusSec(hero.id)}s.`,
@@ -6825,7 +6720,7 @@ class Store {
         `Cost: ${coinCost} Tokens 🪙${sparkCost > 0 ? ` + ${sparkCost} Sparks ⚡` : ''}`
       );
       this.syncSelectedHeroWithHeroes();
-      this.saveState(true, true);
+      this.saveState(false, true);
 
       this.openMysterySurprise({
         type: 'chest',
@@ -6854,7 +6749,7 @@ class Store {
         try {
           speakCompanion(`Battle music set to ${item.title || item.name}! Let's brush to the beat!`);
         } catch {}
-        this.saveState(true, true);
+        this.saveState(false, true);
         this.showReward(
           'Battle Music Equipped! 🎵',
           `Your AR Battle soundtrack is now ${item.title || item.name}!`,
@@ -6886,7 +6781,7 @@ class Store {
 
       this.logAction(`${hero.name} unlocked ${item.title || item.name}`, `Cost: ${coinCost} Tokens 🪙`);
       this.syncSelectedHeroWithHeroes();
-      this.saveState(true, true);
+      this.saveState(false, true);
 
       this.showReward(
         'New Battle Track Unlocked! 🎵',
@@ -6912,7 +6807,7 @@ class Store {
       } catch {}
 
       this.syncSelectedHeroWithHeroes();
-      this.saveState(true, true);
+      this.saveState(false, true);
       this.showReward(
         'Gear Equipped! 🛡️',
         `Your avatar and pet companion are now equipped with ${item.title || item.name}!`,
@@ -6950,7 +6845,7 @@ class Store {
 
     this.logAction(`${hero.name} bought ${item.title || item.name}`, `Cost: ${coinCost} Tokens 🪙`);
     this.syncSelectedHeroWithHeroes();
-    this.saveState(true, true);
+    this.saveState(false, true);
 
     this.openMysterySurprise({
       type: 'chest',
@@ -7054,7 +6949,7 @@ class Store {
     );
 
     this.syncSelectedHeroWithHeroes();
-    this.saveState(true);
+    this.saveState();
     return { success: true, servingsRemaining: newRemaining };
   }
 
@@ -7080,7 +6975,7 @@ class Store {
     try {
       speakCompanion(`Equipped the ${weapon.title || weapon.name}! ${weapon.statBonusLabel || 'Ready for battle!'}`);
     } catch {}
-    this.saveState(true);
+    this.saveState();
     return { success: true, weaponId: weapon.id };
   }
 
@@ -7170,7 +7065,7 @@ class Store {
     this.state.pendingApprovals.splice(reqIndex, 1);
     this.markApprovalResolved(req.id);
     Sound.click();
-    this.saveState(true);
+    this.saveState();
   }
 
   rejectParentRequest(reqId) {
@@ -7325,7 +7220,7 @@ class Store {
     this.state.pendingApprovals.splice(reqIndex, 1);
     this.markApprovalResolved(req.id);
     Sound.click();
-    this.saveState(true);
+    this.saveState();
   }
 
   markApprovalResolved(id) {
@@ -7368,7 +7263,7 @@ class Store {
     }
 
     this.logAction('Parent Cleared All Pending Approvals', 'All pending approval notifications and button states were reset to ready.');
-    this.saveState(true);
+    this.saveState();
     Sound.click();
     this.notify();
   }
@@ -7380,7 +7275,7 @@ class Store {
     reqs.forEach((req) => {
       this.approveParentRequest(req.id);
     });
-    this.saveState(true);
+    this.saveState();
   }
 
   // SCREEN TIME & PRIVILEGES BANK METHODS
@@ -7414,7 +7309,7 @@ class Store {
     this.addScreenTimeMinutesOnServer(hero.id, hero.screenTimeMinutes - before);
     this.logAction(`Parent granted +${minutes}m screen time bonus for ${hero.name}`, `New balance: ${hero.screenTimeMinutes} minutes`);
     Sound.coin();
-    this.saveState(true);
+    this.saveState();
   }
 
   deductScreenTime(heroId, minutes = 15) {
@@ -7428,7 +7323,7 @@ class Store {
     this.addScreenTimeMinutesOnServer(hero.id, hero.screenTimeMinutes - before);
     this.logAction(`Parent deducted ${minutes}m screen time for ${hero.name}`, `New balance: ${hero.screenTimeMinutes} minutes`);
     Sound.click();
-    this.saveState(true);
+    this.saveState();
   }
 
   toggleScreenTimePause(heroId) {
@@ -7441,7 +7336,7 @@ class Store {
     const status = hero.isScreenTimePaused ? 'PAUSED / LOCKED' : 'RESUMED';
     this.logAction(`Parent ${status} screen time for ${hero.name}`, `Active lock status: ${hero.isScreenTimePaused}`);
     Sound.click();
-    this.saveState(true);
+    this.saveState();
   }
 
   // Clean a Screen Time policy from the Parent Panel form. Anything invalid
@@ -7488,7 +7383,7 @@ class Store {
 
     const anyKid = targets.find(Boolean) || {};
     this.logAction('Parent updated Screen Time governance rules', `Rate: ${anyKid.screenTimeRate ?? 2}m/pt, Cap: ${anyKid.dailyMaxScreenTime ?? 60}m, Curfew: ${anyKid.bedtimeCurfew || 'none'}`);
-    this.saveState(true);
+    this.saveState();
     return clean;
   }
 
@@ -7628,7 +7523,7 @@ class Store {
       matchedHero.arcadeCoinsLastDate = h.arcadeCoinsLastDate;
     }
 
-    this.saveState(true);
+    this.saveState();
     this.notify();
 
     // Trigger dynamic companion voice cheers
@@ -7673,7 +7568,7 @@ class Store {
       if (hero) hero.gameDifficulty = difficulty;
     }
     Sound.click();
-    this.saveState(true);
+    this.saveState();
   }
 
   completeAdventureGame(gameId, score = 3, maxScore = 3) {
@@ -7796,7 +7691,7 @@ class Store {
       colors: ['#f1c40f', '#2ecc71', '#3498db', '#e67e22', '#9b59b6']
     });
 
-    this.saveState(true);
+    this.saveState();
 
     return {
       stars: starsEarned,
@@ -7929,7 +7824,7 @@ class Store {
       colors: ['#f39c12', '#e74c3c', '#9b59b6', '#2ecc71', '#00bcd4']
     });
 
-    this.saveState(true);
+    this.saveState();
 
     return {
       coins: coinsEarned,
@@ -8095,7 +7990,7 @@ class Store {
       this.syncActiveHeroMirrorsToState();
 
       Sound.fanfare();
-      this.saveState(true);
+      this.saveState();
     }
   }
 
@@ -8204,7 +8099,7 @@ class Store {
       if (hero.habitatSlots !== undefined) this.state.selectedHero.habitatSlots = hero.habitatSlots;
     }
 
-    this.saveState(true);
+    this.saveState();
     Sound.fanfare();
   }
 
@@ -8267,7 +8162,7 @@ class Store {
       // Switch active hero to the first remaining kid
       this.switchHero(this.state.heroes[0].id);
     } else {
-      this.saveState(true);
+      this.saveState();
     }
     Sound.hit();
   }
@@ -8685,13 +8580,13 @@ class Store {
     }
   }
 
-  updateParentSettings(newSettings) {
+  updateParentSettings(newSettings, { immediate = false } = {}) {
     const merged = { ...this.state.parentSettings, ...newSettings };
     if (!isLegacyLedger()) {
       delete merged.pin;
     }
     this.state.parentSettings = merged;
-    this.saveState(true);
+    this.saveState(Boolean(immediate));
   }
 
   // { mode: 'local' | 'ok' | 'paused' | 'error' } for this device's cloud writes.
@@ -8715,7 +8610,7 @@ class Store {
         return { success: false, error: err?.message || 'Could not update PIN.' };
       }
     }
-    this.updateParentSettings({ pin, pinLockEnabled: true });
+    this.updateParentSettings({ pin, pinLockEnabled: true }, { immediate: true });
     return { success: true };
   }
 
@@ -9015,7 +8910,7 @@ class Store {
       }
     }
 
-    this.saveState(true);
+    this.saveState();
 
     if (this.syncService) {
       this.syncService.startSync(randomCode);
@@ -9118,6 +9013,7 @@ class Store {
     try {
       if (typeof localStorage !== 'undefined') {
         localStorage.setItem(STORAGE_KEY, this._serializeStateForLocalStorage(this.state));
+        localStorage.removeItem(VIEW_STATE_STORAGE_KEY);
       }
     } catch (e) {
       console.warn('Could not save revoked state:', e);
@@ -9213,6 +9109,7 @@ class Store {
     try {
       if (typeof localStorage !== 'undefined') {
         localStorage.removeItem(STORAGE_KEY);
+        localStorage.removeItem(VIEW_STATE_STORAGE_KEY);
       }
     } catch (e) {
       console.warn('Could not remove storage on signout:', e);
@@ -9332,10 +9229,12 @@ class Store {
         'sparks',
         'evolutionSparks',
         'petSparkMap',
-        // digitalGear and heroHQ have dedicated merges below (digitalGear merges
-        // defaults + cloud overrides/custom items; heroHQ unions unlockedFurnitureIds
-        // and furnitureOwners key-by-key).
+        // digitalGear, profileThemes, realLifeRewards, and heroHQ have dedicated
+        // merges below (digitalGear & profileThemes merge defaults + overrides/custom
+        // items; realLifeRewards reattaches default icons; heroHQ unions furniture).
         'digitalGear',
+        'profileThemes',
+        'realLifeRewards',
         'heroHQ'
       ]);
       Object.entries(cloudData.stateSnapshot).forEach(([key, value]) => {
@@ -10437,7 +10336,7 @@ class Store {
       'place'
     );
 
-    this.saveState(true);
+    this.saveState();
     return { success: true, item };
   }
 
@@ -10589,7 +10488,7 @@ class Store {
     });
 
     if (newlyUnlocked.length > 0) {
-      this.saveState(true);
+      this.saveState();
     }
     return newlyUnlocked;
   }
@@ -10747,7 +10646,7 @@ class Store {
     col.hasAwardedVictory = false;
     col.isDefeatModalOpen = false;
     col.defeatInfo = null;
-    this.saveState(true, skipNotify);
+    this.saveState(false, skipNotify);
     return col;
   }
 
@@ -11153,7 +11052,7 @@ class Store {
       null,
       'nutrition'
     );
-    this.saveState(true);
+    this.saveState();
     return true;
   }
 
@@ -11236,7 +11135,7 @@ class Store {
       joy: needs.joy,
       energy: needs.energy
     };
-    this.saveState(true);
+    this.saveState();
     return { success: true, treat, needs, bond };
   }
 
@@ -11274,7 +11173,7 @@ class Store {
       joy: needs.joy,
       energy: needs.energy
     };
-    this.saveState(true);
+    this.saveState();
     return { success: true, needs, bond };
   }
 
@@ -11289,7 +11188,7 @@ class Store {
     if (item && item.id) {
       this.equipPetStudioGear(pId, slot, item.id);
     }
-    this.saveState(true);
+    this.saveState();
     return this.state.petGear[pId];
   }
 
@@ -11342,7 +11241,7 @@ class Store {
       });
     }
 
-    this.saveState(true);
+    this.saveState();
     return newPet;
   }
 
@@ -11371,7 +11270,7 @@ class Store {
     if (typeof Sound?.fanfare === 'function') Sound.fanfare();
     speakCompanion(`Hooray! ${egg.petName} hatched from the Magic Egg! Welcome to our sanctuary!`);
 
-    this.saveState(true);
+    this.saveState();
     return { success: true, petId: egg.petId, petName: egg.petName };
   }
 
@@ -11434,7 +11333,7 @@ class Store {
       this.addPetCareXp(pId, amount, skipSave);
     }
     if (!skipSave) {
-      this.saveState(true);
+      this.saveState();
     }
     return next;
   }
@@ -11463,7 +11362,7 @@ class Store {
       target.evolutionSparks = next;
     });
     if (!skipSave) {
-      this.saveState(true);
+      this.saveState();
     }
     return next;
   }
@@ -11497,7 +11396,7 @@ class Store {
       hero.petNeedsMap[id].joy = 100;
       hero.petNeedsMap[id].energy = stats.energy;
     }
-    this.saveState(true);
+    this.saveState();
     this.notify();
   }
 
@@ -11530,7 +11429,7 @@ class Store {
       }
     }
 
-    this.saveState(true);
+    this.saveState();
     return streakData;
   }
 
@@ -11560,7 +11459,7 @@ class Store {
     bond.pearlyGleamUntil = Date.now() + (24 * 60 * 60 * 1000);
 
     if (!skipSave) {
-      this.saveState(true);
+      this.saveState();
     }
     return { sparksAwarded: awardSparks ? 15 : 0, bondXpAwarded: 35, pearlyGleam: true };
   }
@@ -11694,7 +11593,7 @@ class Store {
     if (typeof Sound?.fanfare === 'function') Sound.fanfare();
     safeConfetti({ particleCount: 50, spread: 70, origin: { y: 0.6 } });
 
-    this.saveState(true);
+    this.saveState();
     return {
       success: true,
       shrine,
@@ -11721,7 +11620,7 @@ class Store {
     };
 
     mapState.parentHiddenChests.push(newChest);
-    this.saveState(true);
+    this.saveState();
     return newChest;
   }
 
@@ -11801,7 +11700,7 @@ class Store {
     if (typeof Sound?.fanfare === 'function') Sound.fanfare();
     safeConfetti({ particleCount: 75, spread: 80, origin: { y: 0.5 } });
 
-    this.saveState(true);
+    this.saveState();
     return { success: true, chest };
   }
 
@@ -11822,7 +11721,7 @@ class Store {
     mapState.islandSeason = season;
     if (typeof Sound?.chirp === 'function') Sound.chirp();
     else if (typeof Sound?.tap === 'function') Sound.tap();
-    this.saveState(true);
+    this.saveState();
     return this.getEffectiveSeason();
   }
 
@@ -11849,7 +11748,7 @@ class Store {
     };
 
     mapState.customLandmarks.push(landmark);
-    this.saveState(true);
+    this.saveState();
     return landmark;
   }
 
@@ -11859,7 +11758,7 @@ class Store {
     const initialLen = mapState.customLandmarks.length;
     mapState.customLandmarks = mapState.customLandmarks.filter(l => l.id !== landmarkId);
     if (mapState.customLandmarks.length !== initialLen) {
-      this.saveState(true);
+      this.saveState();
       return true;
     }
     return false;
@@ -11950,7 +11849,7 @@ class Store {
     if (typeof Sound?.fanfare === 'function') Sound.fanfare();
     else if (typeof Sound?.chirp === 'function') Sound.chirp();
 
-    this.saveState(true);
+    this.saveState();
 
     return {
       success: true,
@@ -12000,7 +11899,7 @@ class Store {
     } else if (type === 'chime') {
       mapState.toyBoxInteractions.chimesPlayed = (mapState.toyBoxInteractions.chimesPlayed || 0) + 1;
     }
-    this.saveState(true);
+    this.saveState();
   }
 
   completeWaypointChore(waypointId, opts = {}) {
@@ -12112,7 +12011,7 @@ class Store {
     if (typeof Sound?.fanfare === 'function') Sound.fanfare();
     safeConfetti({ particleCount: 45, spread: 60, origin: { y: 0.6 } });
 
-    this.saveState(true);
+    this.saveState();
     return {
       success: true,
       waypoint: {
@@ -12152,7 +12051,7 @@ class Store {
       ...this.getBedtimeSanctuaryState(),
       ...partial
     };
-    this.saveState(true);
+    this.saveState();
     return this.state.bedtimeSanctuaryState;
   }
 
@@ -12223,7 +12122,7 @@ class Store {
     this.syncHabitPetCare('clean_toys', 'daily_routine');
     this.logAction('Completed Pajamas & Tidy Up', `+${coinsAwarded} Tokens 🪙 auto-issued. (${pendingPoints} Points ⭐ pending Parent Approval)`);
     if (typeof Sound?.chime === 'function') Sound.chime();
-    this.saveState(true);
+    this.saveState();
     return { success: true, coinsAwarded, xpAwarded };
   }
 
@@ -12374,7 +12273,7 @@ class Store {
     const story = this.state.bedtimeStoryLibrary.find(s => s.id === storyId);
     if (!story) return false;
     story.isFavorite = !story.isFavorite;
-    this.saveState(true);
+    this.saveState();
     return story.isFavorite;
   }
 
@@ -12431,7 +12330,7 @@ class Store {
       }
     }
 
-    this.saveState(true);
+    this.saveState();
     return newStory;
   }
 
@@ -12453,7 +12352,7 @@ class Store {
     target.storyProfile = next;
     if (inArray && inArray !== target) inArray.storyProfile = { ...next };
     if (inArray && inArray === target && sel && sel.id === heroId) sel.storyProfile = { ...next };
-    this.saveState(true);
+    this.saveState();
     return next;
   }
 
@@ -12485,7 +12384,7 @@ class Store {
         recentlyOpened: next.recentlyOpened.map((item) => ({ ...item }))
       };
     }
-    this.saveState(true);
+    this.saveState();
     return clone;
   }
 
@@ -12560,21 +12459,21 @@ class Store {
   saveMealEntry(input) {
     const { plan, entry } = upsertMealEntry(this.state.mealPlan, { source: 'app', ...input });
     this.state.mealPlan = plan;
-    this.saveState(true);
+    this.saveState();
     return entry;
   }
 
   deleteMealEntry(id) {
     const { plan, removed } = removeMealEntry(this.state.mealPlan, id);
     this.state.mealPlan = plan;
-    if (removed) this.saveState(true);
+    if (removed) this.saveState();
     return removed;
   }
 
   updateMealSettings(patch = {}) {
     const { plan, settings } = updateMealSettings(this.state.mealPlan, patch);
     this.state.mealPlan = plan;
-    this.saveState(true);
+    this.saveState();
     return settings;
   }
 
@@ -12596,7 +12495,7 @@ class Store {
   logStorySafetyEvent(event) {
     const log = appendSafetyEvent(this.state.parentSettings?.storySafetyLog, event);
     this.state.parentSettings = { ...this.state.parentSettings, storySafetyLog: log };
-    this.saveState(true);
+    this.saveState();
     return log;
   }
 
@@ -12783,7 +12682,7 @@ class Store {
 
     if (typeof Sound?.bloop === 'function') Sound.bloop();
 
-    this.saveState(true);
+    this.saveState();
 
     return {
       success: true,
@@ -12818,7 +12717,7 @@ class Store {
       text: cleaned
     };
     phrases.unshift(newPhrase);
-    this.saveState(true);
+    this.saveState();
     if (typeof window !== 'undefined') {
       try {
         window.dispatchEvent(new CustomEvent('companion-phrases-updated', {
@@ -12845,7 +12744,7 @@ class Store {
     if (rawCategory && typeof rawCategory === 'string') {
       target.category = rawCategory.trim();
     }
-    this.saveState(true);
+    this.saveState();
     if (typeof window !== 'undefined') {
       try {
         window.dispatchEvent(new CustomEvent('companion-phrases-updated', {
@@ -12862,7 +12761,7 @@ class Store {
     const next = phrases.filter(p => p.id !== phraseId);
     if (next.length === phrases.length) return false;
     this.state.parentSettings.companionPhrases = next;
-    this.saveState(true);
+    this.saveState();
     return true;
   }
 
@@ -12872,7 +12771,7 @@ class Store {
     }
     this.state.parentSettings.companionPhrases = DEFAULT_COMPANION_PHRASES.map(p => ({ ...p }));
     this._recentCompanionPhraseIds = [];
-    this.saveState(true);
+    this.saveState();
     if (typeof window !== 'undefined') {
       try {
         window.dispatchEvent(new CustomEvent('companion-phrases-updated', {
@@ -13024,7 +12923,7 @@ class Store {
         for (const [k, delta] of Object.entries(counters || {})) {
           hero[k] = (Number(hero[k]) || 0) + (Number(delta) || 0);
         }
-        this.saveState(true);
+        this.saveState();
       }
       return Promise.resolve(true);
     }

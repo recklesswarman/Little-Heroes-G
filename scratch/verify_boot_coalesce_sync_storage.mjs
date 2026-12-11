@@ -38,9 +38,13 @@ console.log('🧪 Running boot coalesce, sync dedup, and storage trim checks...'
 
   const parsedRaw = JSON.parse(defaultRaw);
   assert.equal(parsedRaw.pets, undefined, 'pets must be omitted from localStorage');
-  assert.equal(parsedRaw.profileThemes, undefined, 'unmodified profileThemes must be omitted');
-  assert.equal(parsedRaw.digitalGear, undefined, 'unmodified digitalGear must be omitted');
-  assert.equal(parsedRaw.realLifeRewards, undefined, 'unmodified realLifeRewards must be omitted');
+  assert.deepEqual(parsedRaw.profileThemes, [], 'unmodified profileThemes must slim to []');
+  assert.deepEqual(parsedRaw.digitalGear, [], 'unmodified digitalGear must slim to []');
+  assert.equal(
+    parsedRaw.realLifeRewards.some((r) => Boolean(r.image)),
+    false,
+    'default realLifeRewards inline SVG images must be stripped from localStorage'
+  );
 
   // Round-trip default state
   localStorage.setItem(STORAGE_KEY, defaultRaw);
