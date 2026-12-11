@@ -108,9 +108,19 @@ export function buildGroundedHouseholdContext(selectedKidId = 'all') {
 export function parseHabitDeepLinks(text) {
   if (!text) return '';
 
+  const raw = String(text);
+
+  // Generate an alphanumeric sentinel guaranteed not to appear in the input
+  // so placeholders cannot collide with user text or be altered by escapeHtml/markdown.
+  let sentinel = 'LHDEEPLINKTOKEN';
+  while (raw.includes(sentinel)) {
+    sentinel += 'X';
+  }
+
   // Match [Label](type:id) where type is habit, log, approval, nav, or task
   const linkRegex = /\[([^\]]+)\]\((habit|log|approval|nav|task):([^\)]+)\)/g;
-  let formatted = text.replace(linkRegex, (match, label, type, id) => {
+  const buttons = [];
+  const withPlaceholders = raw.replace(linkRegex, (match, label, type, id) => {
     let icon = 'open_in_new';
     if (type === 'habit' || type === 'task') icon = 'task_alt';
     else if (type === 'approval') icon = 'verified';
@@ -121,15 +131,23 @@ export function parseHabitDeepLinks(text) {
     const safeType = escapeHtml(type);
     const safeId = escapeHtml(id);
 
-    return `<button type="button" class="habit-deep-link-btn inline-flex items-center gap-1 px-2.5 py-0.5 my-0.5 rounded-lg text-xs font-headline font-black bg-primary/20 text-primary border border-primary/40 hover:bg-primary/30 transition-all active:scale-95 cursor-pointer shadow-xs" data-deep-link-type="${safeType}" data-deep-link-id="${safeId}" title="Jump to ${safeLabel}"><span class="material-symbols-outlined text-[13px]">${icon}</span><span>${safeLabel}</span></button>`;
+    const buttonHtml = `<button type="button" class="habit-deep-link-btn inline-flex items-center gap-1 px-2.5 py-0.5 my-0.5 rounded-lg text-xs font-headline font-black bg-primary/20 text-primary border border-primary/40 hover:bg-primary/30 transition-all active:scale-95 cursor-pointer shadow-xs" data-deep-link-type="${safeType}" data-deep-link-id="${safeId}" title="Jump to ${safeLabel}"><span class="material-symbols-outlined text-[13px]">${icon}</span><span>${safeLabel}</span></button>`;
+    const index = buttons.push(buttonHtml) - 1;
+    return `${sentinel}${index}END`;
   });
 
-  // Basic markdown formatting: bold, italic, line breaks
-  formatted = formatted
+  // Escape all surrounding text before applying safe markdown formatting
+  let formatted = escapeHtml(withPlaceholders)
     .replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
     .replace(/\*([^*]+)\*/g, '<em>$1</em>')
     .replace(/\n\n/g, '<div class="h-2"></div>')
     .replace(/\n/g, '<br/>');
+
+  // Substitute the safe <button> HTML last using a callback to avoid $-pattern interpretation
+  if (buttons.length > 0) {
+    const restoreRegex = new RegExp(`${sentinel}(\\d+)END`, 'g');
+    formatted = formatted.replace(restoreRegex, (_, index) => buttons[Number(index)]);
+  }
 
   return formatted;
 }

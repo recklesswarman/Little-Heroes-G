@@ -315,12 +315,13 @@ function geminiServerPlugin() {
   };
 }
 
-// Offline support via vite-plugin-pwa (Workbox generateSW). The app shell (JS,
-// CSS, HTML, icons) is precached with content hashes; the large public/ media
-// (3D models, audio, images, ~45 MB) is cached on first use instead so the
-// first install stays small. Old precaches are removed on activate
-// (cleanupOutdatedCaches) and the new worker takes over open tabs at once
-// (skipWaiting + clientsClaim).
+// Offline support via vite-plugin-pwa (Workbox generateSW). Only the initial
+// app shell (index.html, manifest, icons, entry JS/CSS, and workbox-window) is
+// precached with content hashes; lazy view chunks, optional self-hosted fonts,
+// Lottie animations, and large public/ media (3D models, audio, images, ~45 MB)
+// are runtime-cached on first use so the first install stays small. Old
+// precaches are removed on activate (cleanupOutdatedCaches) and the new worker
+// takes over open tabs at once (skipWaiting + clientsClaim).
 function pwaPlugin() {
   return VitePWA({
     registerType: 'autoUpdate',
@@ -328,15 +329,56 @@ function pwaPlugin() {
     filename: 'sw.js',
     manifest: false, // keep the hand-written public/manifest.json
     workbox: {
-      globPatterns: ['**/*.{js,css,html,ico,woff2}', 'icon-*.png', 'manifest.json', 'lottie/*.json'],
-      globIgnores: ['**/node_modules/**', 'assets/3d/**'],
-      maximumFileSizeToCacheInBytes: 6 * 1024 * 1024,
+      globPatterns: [
+        'index.html',
+        'manifest.json',
+        'icon-*.png',
+        'assets/index-*.{js,css}',
+        'assets/serverApi-*.js',
+        'assets/workbox-window*.js'
+      ],
+      globIgnores: ['**/node_modules/**', 'assets/3d/**', 'voice-lab.html', '404.html'],
+      maximumFileSizeToCacheInBytes: 2.5 * 1024 * 1024,
       navigateFallback: 'index.html',
       navigateFallbackDenylist: [/^\/api\//, /\/voice-lab\.html$/],
       cleanupOutdatedCaches: true,
       clientsClaim: true,
       skipWaiting: true,
       runtimeCaching: [
+        {
+          // Content-hashed lazy JS/CSS chunks emitted by Vite under assets/ --
+          // cache on first visit so visited screens reopen offline without
+          // precaching every lazy view upfront.
+          urlPattern: ({ url, sameOrigin }) => sameOrigin && /\/assets\/[^/]+\.(?:js|css)$/i.test(url.pathname),
+          handler: 'CacheFirst',
+          options: {
+            cacheName: 'lh-app-chunks',
+            expiration: { maxEntries: 150, maxAgeSeconds: 60 * 60 * 24 * 30 },
+            cacheableResponse: { statuses: [200] }
+          }
+        },
+        {
+          // Reward Lottie JSON animations under public/lottie/ -- cached on
+          // first play so subsequent celebrations work offline.
+          urlPattern: ({ url, sameOrigin }) => sameOrigin && /\/lottie\/[^/]+\.json$/i.test(url.pathname),
+          handler: 'StaleWhileRevalidate',
+          options: {
+            cacheName: 'lh-lottie',
+            expiration: { maxEntries: 20, maxAgeSeconds: 60 * 60 * 24 * 30 },
+            cacheableResponse: { statuses: [0, 200] }
+          }
+        },
+        {
+          // Self-hosted optional fonts (e.g. Andika .woff2) -- cached on first use so
+          // reading views work offline without precaching them on every startup.
+          urlPattern: ({ url, sameOrigin }) => sameOrigin && /\.woff2$/i.test(url.pathname),
+          handler: 'CacheFirst',
+          options: {
+            cacheName: 'lh-fonts',
+            expiration: { maxEntries: 30, maxAgeSeconds: 60 * 60 * 24 * 365 },
+            cacheableResponse: { statuses: [0, 200] }
+          }
+        },
         {
           // 3D models, sounds and images under public/ -- cache-first so the
           // bathroom / bedtime screens work offline after one online visit.
@@ -397,6 +439,10 @@ export default defineConfig({
   plugins: [geminiServerPlugin(), pwaPlugin()],
   base,
   build: {
+    // Keep AudioWorklet modules as standalone hashed files under dist/assets/
+    // rather than data: URIs so audioWorklet.addModule() works under CSP/Safari
+    // and Workbox precaches them cleanly.
+    assetsInlineLimit: (filePath) => (filePath.endsWith('liveCaptureProcessor.js') ? false : undefined),
     rollupOptions: {
       input: {
         index: fileURLToPath(new URL('./index.html', import.meta.url)),

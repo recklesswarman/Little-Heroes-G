@@ -3,7 +3,7 @@
 // applied to whatever comes back, whichever service produced it, before a child sees or hears it.
 // A blocked reply becomes a kind fixed line and a reason-code-only entry in the parent safety log.
 
-import { store } from '../state/store.js';
+import { store, UNLIMITED_COMPANION_TURNS } from '../state/store.js';
 import { guardChildMessage, guardCompanionReply, safeCompanionLine, cleanTopics, TECHNICAL_REASONS } from '../../shared/storyEngine/companionGuard.js';
 import { ignoreExpectedError } from './telemetryService.js';
 
@@ -32,7 +32,7 @@ export function checkCompanionRules({ heroId = null, petName = 'Rex', childName 
   if (hour >= rules.bedtimeHour || hour < 6) {
     return { ok: false, reason: 'bedtime', reply: `*Yawn...* ${petName} is fast asleep for the night! See you in the morning, ${childName}!` };
   }
-  if (rules.maxDailyTurns < 999 && heroId && store.getCompanionTurnsToday(heroId) >= rules.maxDailyTurns) {
+  if (rules.maxDailyTurns < UNLIMITED_COMPANION_TURNS && heroId && store.getCompanionTurnsToday(heroId) >= rules.maxDailyTurns) {
     return { ok: false, reason: 'daily_turns', reply: `*Happy wave!* We had so much fun chatting today! Let's rest our screens and play in the real world, ${childName}!` };
   }
   return { ok: true, rules };

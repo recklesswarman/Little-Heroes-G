@@ -9,8 +9,7 @@ import { computeMd5 } from '../utils/md5.js';
 import {
   extractSceneFocalNarrative as sharedExtract,
   extractSceneMoment,
-  buildDetailedPrompt,
-  estimatePromptTokens
+  buildDetailedPrompt
 } from '../../shared/storyEngine/scenes.js';
 import { DEFAULT_HERO_LOOK_DETAILED } from '../../shared/storyEngine/avatarLook.js';
 import { checkPicturePose, shouldRedrawForPose, redrawLine, petColourMismatch, poseCheckEnabled } from './picturePoseCheck.js';
@@ -37,12 +36,7 @@ async function defaultPoseChecker(imageUrl) {
 
 const inFlightRequests = new Map();
 
-// The SDXL family reads only the first ~77 tokens of a prompt; anything later is dropped. FLUX reads long text.
-// `buildPrompt` makes the compact prompt (for the SDXL fallbacks), `buildDetailedPrompt` the long one.
-const MAX_PROMPT_TOKENS = 70;
-
-// Main model of the image Worker. Cloudflare retired the SDXL models on 2026-11-20 (the Worker still falls back
-// through its own chain), and FLUX.1 schnell is the one that understands detailed, paragraph-length prompts.
+// Main model of the image Worker: FLUX.1 schnell understands detailed, paragraph-length prompts.
 /** A random picture seed (1..2^31-1). Uses crypto so code scanning doesn't flag it. */
 export function randomPictureSeed() {
   const n = globalThis.crypto?.getRandomValues?.(new Uint32Array(1))[0] ?? Date.now();
@@ -247,7 +241,6 @@ export class BedtimeIllustrationService {
       magicItem = 'Starlight Lantern',
       sceneType = 'scene_a',
       prompt: customPrompt,
-      shortPrompt: customShortPrompt,
       seed: paramSeed,
       referenceImageUrl = '',
       referenceImageUrls,
@@ -288,9 +281,7 @@ export class BedtimeIllustrationService {
           magicItem,
           sceneType
         };
-        // Detailed prompt for the long-prompt model; the compact one rides along for the SDXL fallbacks.
         const cfPrompt = customPrompt || this.buildDetailedPrompt(promptParams);
-        const cfShortPrompt = customShortPrompt || this.buildPrompt(promptParams);
         // The kid's character sheet and/or the story's first picture, so this page keeps the same hero and
         // companion. The Worker takes at most 2.
         const referenceImages = await prepareReferenceList(Array.isArray(referenceImageUrls) ? referenceImageUrls : [referenceImageUrl]);
@@ -309,7 +300,6 @@ export class BedtimeIllustrationService {
           magicItem,
           sceneType,
           prompt: cfPrompt,
-          shortPrompt: cfShortPrompt,
           seed,
           negative_prompt,
           referenceImages,
@@ -317,7 +307,7 @@ export class BedtimeIllustrationService {
         };
 
         // One drawing: the direct Worker call, then the server route as the backup. '' when neither answers.
-        const render = async (promptText, shortText, seedValue) => {
+        const render = async (promptText, seedValue) => {
           let imageUrl = '';
 
           // 1. Client-Direct Cloudflare Workers AI call (Primary Path across all 3 hosts: GitHub Pages, Firebase Hosting, App Hosting)
@@ -332,7 +322,6 @@ export class BedtimeIllustrationService {
                 },
                 body: JSON.stringify({
                   prompt: promptText,
-                  shortPrompt: shortText,
                   model: IMAGE_MODEL,
                   seed: seedValue,
                   negative_prompt,
@@ -376,7 +365,7 @@ export class BedtimeIllustrationService {
               const proxyRes = await fetch(`${baseUrl}/api/story/illustration`, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ ...payload, prompt: promptText, shortPrompt: shortText, seed: seedValue }),
+                body: JSON.stringify({ ...payload, prompt: promptText, seed: seedValue }),
                 signal: AbortSignal.timeout(referenceImages ? 38000 : 18000)
               });
 
@@ -392,7 +381,7 @@ export class BedtimeIllustrationService {
         };
 
         const drawStart = Date.now();
-        let imageUrl = await render(cfPrompt, cfShortPrompt, seed);
+        let imageUrl = await render(cfPrompt, seed);
         const drawMs = Date.now() - drawStart;
 
         // Pose check: a vision model looks at the picture; if the characters stand in a row facing the viewer (or lettering was
@@ -412,7 +401,7 @@ export class BedtimeIllustrationService {
           if (shouldRedrawForPose(verdict, { petSkin }) && drawMs < POSE_REDRAW_BUDGET_MS) {
             this.poseStats.redrawn += 1;
             if (petColourMismatch(verdict, petSkin)) this.poseStats.colourRedrawn += 1;
-            const second = await render(`${redrawLine(verdict, { petSkin, petNoun })} ${cfPrompt}`, cfShortPrompt, retrySeed(seed));
+            const second = await render(`${redrawLine(verdict, { petSkin, petNoun })} ${cfPrompt}`, retrySeed(seed));
             if (second) imageUrl = second;
             else this.poseStats.redrawFailed += 1;
           }
@@ -470,48 +459,6 @@ export class BedtimeIllustrationService {
       chapterIndex: Math.max(0, Math.min(3, (Number(chapterNumber) || 1) - 1)),
       sceneType
     });
-  }
-
-  /**
-   * Builds prompt for 3D Pixar / Claymation style with narrative front-loaded into first 45 tokens (SDXL 77-token CLIP compliant)
-   */
-  buildPrompt(params = {}) {
-    const {
-      heroName = 'Little Hero',
-      petName = 'Rex',
-      petArchetype = 'dino',
-      realmName = 'Starlight Woods',
-      chapterNumber = 1,
-      magicItem = 'Starlight Lantern',
-      chapterText = '',
-      sceneType = 'scene_a'
-    } = params;
-
-    const focalNarrative = this.extractSceneFocalNarrative(chapterText, sceneType);
-
-    let focalAction = focalNarrative;
-    if (!focalAction) {
-      if (sceneType === 'scene_b') {
-        focalAction = `${heroName} and ${petName} sharing a quiet magical moment with glowing ${magicItem}`;
-      } else {
-        focalAction = chapterNumber === 1
-          ? `${heroName} and ${petName} embarking on cozy journey holding ${magicItem}`
-          : chapterNumber === 2
-          ? `${heroName} and ${petName} gently exploring magical hidden path`
-          : chapterNumber === 3
-          ? `${heroName} and ${petName} working together under starlight canopy`
-          : `${heroName} and ${petName} snuggled up asleep under twinkling constellation`;
-      }
-    }
-
-    const styleSuffix = `Cute 3D toddler ${heroName} and baby ${petArchetype} ${petName}, Pixar claymation style, cozy night in ${realmName}, soft amber and starlight cyan glow, storybook masterpiece.`;
-
-    // Keep the whole prompt inside the model's ~77-token window by trimming the scene, not the style.
-    const focalWords = focalAction.split(/\s+/);
-    while (focalWords.length > 8 && estimatePromptTokens(`${focalWords.join(' ')}. ${styleSuffix}`) > MAX_PROMPT_TOKENS) {
-      focalWords.pop();
-    }
-    return `${focalWords.join(' ').replace(/[\s,;:.!?-]+$/, '')}. ${styleSuffix}`;
   }
 }
 

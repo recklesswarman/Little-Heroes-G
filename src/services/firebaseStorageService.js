@@ -21,6 +21,8 @@ import {
   getMetadata
 } from "firebase/storage";
 import { storage, isStorageAvailable, firebaseConfig } from "../config/firebase.js";
+import { sendThrottledOpsAlert } from "./parentNotifyService.js";
+import { ignoreExpectedError } from "./telemetryService.js";
 
 // Attribution tag for Google Cloud Storage operations
 const STORAGE_ATTRIBUTION_METADATA = {
@@ -73,6 +75,7 @@ class FirebaseStorageService {
 
     if (!storageRef) {
       console.warn(`[FirebaseStorage] Storage unavailable. Using local fallback for ${path}`);
+      this._recordStorageFallback('uploadFile', path, { code: 'storage-unavailable', message: 'Storage unavailable' });
       return this._handleFallbackUpload(path, fileOrBlob);
     }
 
@@ -104,6 +107,7 @@ class FirebaseStorageService {
             },
             (error) => {
               console.error(`[FirebaseStorage] Resumable upload failed for ${path}:`, error);
+              this._recordStorageFallback('uploadFile_resumable', path, error);
               resolve(this._handleFallbackUpload(path, fileOrBlob));
             },
             async () => {
@@ -129,6 +133,7 @@ class FirebaseStorageService {
       }
     } catch (err) {
       console.error(`[FirebaseStorage] Upload failed for ${path}:`, err);
+      this._recordStorageFallback('uploadFile', path, err);
       return this._handleFallbackUpload(path, fileOrBlob);
     }
   }
@@ -145,6 +150,8 @@ class FirebaseStorageService {
 
     if (!storageRef || !dataUrl) {
       console.warn(`[FirebaseStorage] Storage unavailable or invalid data URL for ${path}`);
+      const reason = !storageRef ? 'storage-unavailable' : 'invalid-data-url';
+      this._recordStorageFallback('uploadDataUrl', path, { code: reason, message: reason });
       return {
         downloadUrl: dataUrl,
         fullPath: path,
@@ -184,6 +191,7 @@ class FirebaseStorageService {
       };
     } catch (err) {
       console.error(`[FirebaseStorage] uploadDataUrl failed for ${path}:`, err);
+      this._recordStorageFallback('uploadDataUrl', path, err);
       return {
         downloadUrl: dataUrl,
         fullPath: path,
@@ -391,6 +399,27 @@ class FirebaseStorageService {
   // =========================================================================
   // INTERNAL FALLBACK UTILITIES
   // =========================================================================
+
+  _recordStorageFallback(operation, path, err) {
+    const safePrefix = String(path || 'unknown').split('/').slice(0, 2).join('/').slice(0, 48);
+    const errorCode = String(err?.code || err?.name || 'upload-failed').slice(0, 48);
+    const reason = String(err?.message || errorCode).replace(/data:image\/[^;\s]+;base64,[A-Za-z0-9+/=]+/g, '[redacted]').slice(0, 80);
+    try {
+      console.warn(JSON.stringify({
+        event: 'firebase_storage_fallback',
+        operation,
+        pathPrefix: safePrefix,
+        errorCode,
+        reason
+      }));
+    } catch (logErr) {
+      ignoreExpectedError('firebase_storage_fallback_log', logErr);
+    }
+    sendThrottledOpsAlert('firebase_storage_fallback', {
+      kidName: 'Firebase Storage',
+      title: `${operation}: ${errorCode}`
+    }).catch((alertErr) => ignoreExpectedError('firebase_storage_fallback_alert', alertErr));
+  }
 
   _handleFallbackUpload(path, fileOrBlob) {
     let fallbackUrl = '';

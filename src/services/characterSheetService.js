@@ -13,7 +13,6 @@
 import {
   characterSheetSignature,
   characterSheetPrompt,
-  characterSheetShortPrompt,
   characterSheetSeed,
   heroHairFor,
   petSkinFor
@@ -99,7 +98,6 @@ async function drawSheet(look, attempt, fetchImpl) {
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
       prompt: characterSheetPrompt(look),
-      shortPrompt: characterSheetShortPrompt(look),
       model: IMAGE_MODEL,
       seed: characterSheetSeed(characterSheetSignature(look), attempt),
       negative_prompt: 'pink, purple, magenta, scary, dark, deformed, blurry, text, letters, extra limbs',

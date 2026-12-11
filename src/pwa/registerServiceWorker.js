@@ -17,26 +17,47 @@ async function deleteLegacyCaches() {
   }
 }
 
+let registrationScheduled = false;
+
+function scheduleOnIdle(fn) {
+  if (typeof window.requestIdleCallback === 'function') {
+    window.requestIdleCallback(() => fn(), { timeout: 2000 });
+  } else {
+    window.setTimeout(fn, 0);
+  }
+}
+
 export function registerServiceWorker() {
   if (typeof window === 'undefined' || !('serviceWorker' in navigator)) return;
-  deleteLegacyCaches();
-  registerSW({
-    immediate: true,
-    onOfflineReady() {
-      console.log('[PWA] Ready to work offline.');
-    },
-    onRegisteredSW(swUrl, registration) {
-      // Check for a fresh build every hour while the app stays open on a tablet.
-      if (registration) {
-        setInterval(
-          () => registration.update().catch((err) => reportError(err, { service: 'pwa', op: 'serviceWorker.update' })),
-          60 * 60 * 1000
-        );
+  if (registrationScheduled) return;
+  registrationScheduled = true;
+
+  const start = () => {
+    deleteLegacyCaches();
+    registerSW({
+      immediate: true,
+      onOfflineReady() {
+        console.log('[PWA] Ready to work offline.');
+      },
+      onRegisteredSW(swUrl, registration) {
+        // Check for a fresh build every hour while the app stays open on a tablet.
+        if (registration) {
+          setInterval(
+            () => registration.update().catch((err) => reportError(err, { service: 'pwa', op: 'serviceWorker.update' })),
+            60 * 60 * 1000
+          );
+        }
+      },
+      onRegisterError(err) {
+        console.warn('[PWA] Service Worker registration skipped:', err);
+        reportError(err, { service: 'pwa', op: 'serviceWorker.register', severity: 'warning' });
       }
-    },
-    onRegisterError(err) {
-      console.warn('[PWA] Service Worker registration skipped:', err);
-      reportError(err, { service: 'pwa', op: 'serviceWorker.register', severity: 'warning' });
-    }
-  });
+    });
+  };
+
+  if (typeof document !== 'undefined' && document.readyState === 'complete') {
+    scheduleOnIdle(start);
+  } else {
+    window.addEventListener('load', () => scheduleOnIdle(start), { once: true });
+  }
 }

@@ -72,6 +72,7 @@ class HanaBattle3DService {
     // Equipped Weapon Synergy & Stat Multiplier
     this.equippedWeapon = null;
     this.weaponMultiplier = 1.0;
+    this.hudTopInset = 0;
 
     // Warrior Teeth Army in 3D Arena (Arched Front Line Defense - Elevated from bottom)
     this.warriorTeeth = [
@@ -1665,19 +1666,31 @@ class HanaBattle3DService {
   }
 
   /**
+   * Store the bottom Y-offset (in CSS px) of the top HUD stack so canvas
+   * corner widgets (Smile Map) never collide with the responsive header.
+   */
+  setHudTopInset(px) {
+    const val = Number(px);
+    if (Number.isFinite(val) && val >= 0) {
+      this.hudTopInset = val;
+    }
+  }
+
+  /**
    * Compact Corner Dental Arch Mini-HUD (Explorer Palette — zero purple/pink)
    */
   render3DMouthHologram(ctx, w, h) {
-    const hudW = Math.min(96, Math.max(76, w * 0.19));
-    const hudH = hudW * 0.96;
+    const hudW = Math.min(104, Math.max(88, w * 0.23));
+    const hudH = Math.max(76, hudW * 0.86);
     const hx = w - hudW * 0.5 - 12;
-    const hy = Math.max(124, h * 0.27);
+    const safeTop = Math.max(this.hudTopInset || 156, h * 0.20);
+    const hy = safeTop + hudH * 0.5;
 
     ctx.save();
     ctx.translate(hx, hy);
 
-    ctx.fillStyle = 'rgba(9, 20, 30, 0.88)';
-    ctx.strokeStyle = 'rgba(0, 210, 255, 0.65)';
+    ctx.fillStyle = 'rgba(9, 20, 30, 0.90)';
+    ctx.strokeStyle = 'rgba(0, 210, 255, 0.70)';
     ctx.lineWidth = 2;
     ctx.beginPath();
     ctx.roundRect(-hudW * 0.5, -hudH * 0.5, hudW, hudH, 14);
@@ -1685,14 +1698,15 @@ class HanaBattle3DService {
     ctx.stroke();
 
     ctx.fillStyle = '#00d2ff';
-    ctx.font = 'bold 8px sans-serif';
+    ctx.font = 'bold 10px sans-serif';
     ctx.textAlign = 'center';
-    ctx.fillText('SMILE MAP', 0, -hudH * 0.5 + 11);
+    ctx.textBaseline = 'middle';
+    ctx.fillText('SMILE MAP', 0, -hudH * 0.5 + 13);
 
-    const scale = hudW * 0.0086;
+    const scale = hudW * 0.0082;
     this.dentalTeeth.forEach(tooth => {
       const tx = tooth.x * scale;
-      const ty = tooth.y * scale + 2;
+      const ty = tooth.y * scale + 1;
       const isDone = tooth.cleanPct >= 100;
       const isActive = this.activeQuadrant === tooth.id;
 
@@ -1726,8 +1740,10 @@ class HanaBattle3DService {
 
     const qUpper = (this.activeQuadrant || 'q1').toUpperCase();
     ctx.fillStyle = '#2ecc71';
-    ctx.font = 'bold 8px sans-serif';
-    ctx.fillText(`ZONE ${qUpper}`, 0, hudH * 0.5 - 6);
+    ctx.font = 'bold 10px sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(`ZONE ${qUpper}`, 0, hudH * 0.5 - 11);
 
     ctx.restore();
   }
@@ -2999,12 +3015,12 @@ class HanaBattle3DService {
 
         // Integrated Weapon Title & Synergy Boost Banner above Captain
         ctx.save();
-        ctx.translate(0, -th * 0.88);
+        ctx.translate(0, -th * 0.92);
         const boostVal = Math.round(((this.weaponMultiplier || 1.0) - 1.0) * 100);
         const badgeText = boostVal > 0 ? `${wepIcon} ${fullTitle} (+${boostVal}%)` : `${wepIcon} ${fullTitle}`;
-        ctx.font = 'bold 9px sans-serif';
-        const tWidth = ctx.measureText(badgeText).width + 14;
-        const tHeight = 15;
+        ctx.font = 'bold 11px sans-serif';
+        const tWidth = ctx.measureText(badgeText).width + 18;
+        const tHeight = 20;
         ctx.fillStyle = 'rgba(15, 23, 42, 0.92)';
         ctx.strokeStyle = '#38bdf8';
         ctx.lineWidth = 1.5;
@@ -3012,7 +3028,7 @@ class HanaBattle3DService {
         ctx.shadowBlur = 6;
         ctx.beginPath();
         if (typeof ctx.roundRect === 'function') {
-          ctx.roundRect(-tWidth * 0.5, -tHeight * 0.5, tWidth, tHeight, 7);
+          ctx.roundRect(-tWidth * 0.5, -tHeight * 0.5, tWidth, tHeight, 10);
         } else {
           ctx.rect(-tWidth * 0.5, -tHeight * 0.5, tWidth, tHeight);
         }
@@ -3027,17 +3043,21 @@ class HanaBattle3DService {
         ctx.restore();
       }
 
-      // Zone Label Pill
+      // Zone Label Pill (rounded whole percentage, >= 11px legible font, wider padding)
       ctx.save();
-      ctx.translate(0, th * 0.65);
-      const pillW = tw * 1.35;
-      const pillH = 15;
-      ctx.fillStyle = 'rgba(15, 23, 42, 0.85)';
+      ctx.translate(0, th * 0.68);
+      const displayPct = Math.round(Number(tooth.cleanPct) || 0);
+      const pillText = `${tooth.label} ${displayPct}%`;
+      ctx.font = 'bold 11px sans-serif';
+      const measuredW = typeof ctx.measureText === 'function' ? ctx.measureText(pillText).width : pillText.length * 7;
+      const pillW = Math.max(tw * 1.45, measuredW + 14);
+      const pillH = 20;
+      ctx.fillStyle = 'rgba(15, 23, 42, 0.90)';
       ctx.strokeStyle = isPearly ? '#34d399' : '#64748b';
       ctx.lineWidth = 1.5;
       ctx.beginPath();
       if (typeof ctx.roundRect === 'function') {
-        ctx.roundRect(-pillW * 0.5, -pillH * 0.5, pillW, pillH, 8);
+        ctx.roundRect(-pillW * 0.5, -pillH * 0.5, pillW, pillH, 10);
       } else {
         ctx.rect(-pillW * 0.5, -pillH * 0.5, pillW, pillH);
       }
@@ -3045,10 +3065,9 @@ class HanaBattle3DService {
       ctx.stroke();
 
       ctx.fillStyle = isPearly ? '#34d399' : '#f1f5f9';
-      ctx.font = 'bold 8.5px sans-serif';
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      ctx.fillText(`${tooth.label} ${tooth.cleanPct}%`, 0, 0);
+      ctx.fillText(pillText, 0, 0);
       ctx.restore();
 
       ctx.restore();
