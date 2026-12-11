@@ -40,7 +40,7 @@
     "firebase": "^12.19.0",
     "firebase-admin": "^14.4.0",
     "lottie-web": "^5.13.0",
-    "ws": "^8.21.3"
+    "ws": "^8.23.1"
   },
   "devDependencies": {
     "@firebase/rules-unit-testing": "^5.0.2",
