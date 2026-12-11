@@ -10,7 +10,7 @@
 // the word, it just shows no definition), skips slang/obsolete/vulgar senses and "plural of"
 // style entries, keeps definitions short, and caches answers. If the upstream is down the
 // client falls back to just saying the word.
-import { isRateLimited, getRequestIp, getGeminiClient } from './geminiService.js';
+import { isRateLimited, getRequestIp, ensureGeminiClient } from './geminiService.js';
 
 const API_BASE = 'https://api.datamuse.com/words';
 const CACHE_TTL_MS = 7 * 24 * 60 * 60 * 1000;
@@ -97,7 +97,7 @@ export function cleanKidMeaning(text) {
 
 async function geminiMeaning(word) {
   if (!(process.env.GEMINI_API_KEY || process.env.VITE_GEMINI_API_KEY)) return '';
-  const ai = getGeminiClient();
+  const ai = await ensureGeminiClient();
   if (!ai?.models?.generateContent) return '';
   const response = await ai.models.generateContent({
     model: GEMINI_DEFINE_MODEL,
