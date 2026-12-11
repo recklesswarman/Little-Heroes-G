@@ -2,6 +2,7 @@ import { httpsCallable } from "firebase/functions";
 import { guardReplyText, householdAvoidTopics, logServerSafetyEvents } from './companionSafety.js';
 import { auth, ensureAuthReady, functions } from "../config/firebase.js";
 import { store } from "../state/store.js";
+import { buildFallbackMicroQuests } from "../../shared/fallbackMicroQuests.js";
 
 /**
  * Build the unified payload sent to the chatWithPet Cloud Function so every client caller
@@ -135,24 +136,22 @@ class CloudFunctionsService {
 
   /**
    * Verify chore completion using the AI Chore Supervisor subagent.
+   * Throws on unavailable Functions or backend errors so callers can apply their
+   * own fallback policy (e.g. quest reward fallback in DashboardView or unverified
+   * manual-review payload in aiVisionChoreService).
    * @param {Object} params
-   * @param {string} params.taskId
-   * @param {string} params.taskTitle
-   * @param {string} [params.heroName]
+   * @param {string} [params.heroId]
+   * @param {string} [params.taskId]
+   * @param {string} [params.taskTitle]
    * @param {number} [params.childAge]
+   * @param {string} [params.petId]
    * @param {string} [params.evidenceText]
    * @param {string} [params.evidenceImageBase64]
-   * @returns {Promise<{verified: boolean, confidenceScore: number, feedbackForKid: string, parentRecommendation: string, badgeEarned?: string}>}
+   * @returns {Promise<{verified: boolean, confidenceScore: number, feedbackForKid: string, parentRecommendation: string, xpEarned: number, coinsEarned: number, badgeEarned?: string}>}
    */
   async verifyChoreSubmission(params) {
     if (!this.functionsInstance) {
-      return {
-        verified: false,
-        confidenceScore: 0,
-        feedbackForKid: `Nice work on "${params.taskTitle}", ${params.heroName || "Little Hero"}! Rex will check with a grown-up!`,
-        parentRecommendation: "AI verification unavailable (offline mode) -- please review manually.",
-        badgeEarned: undefined
-      };
+      throw new Error("Cloud function verifyChoreSubmission unavailable (offline mode)");
     }
 
     try {
@@ -160,14 +159,12 @@ class CloudFunctionsService {
       const result = await callable(params);
       return result.data;
     } catch (err) {
-      console.warn("Cloud function verifyChoreSubmission error, falling back:", err);
-      return {
-        verified: false,
-        confidenceScore: 0,
-        feedbackForKid: `Great work on "${params.taskTitle}"! Rex will check with a grown-up!`,
-        parentRecommendation: "AI verification unavailable (connection error) -- please review manually.",
-        badgeEarned: undefined
-      };
+      console.error("Cloud function verifyChoreSubmission error:", {
+        code: err?.code,
+        message: err?.message,
+        details: err?.details
+      });
+      throw err;
     }
   }
 
@@ -249,51 +246,7 @@ class CloudFunctionsService {
    */
   async generateDailyMicroQuests(params = {}) {
     if (!this.functionsInstance) {
-      return {
-        success: true,
-        quests: [
-          {
-            id: `ai_quest_water_${Date.now()}`,
-            title: "Hydration Hero Checkpoint",
-            description: "Drink a full fresh cup of cool water to supercharge your hero energy!",
-            category: "active",
-            timeWindow: "Anytime",
-            targetAction: "Drink water",
-            coinReward: 25,
-            pointReward: 10,
-            xpReward: 35,
-            petCheer: "*Splish splash!* High five for drinking water!",
-            icon: "local_drink"
-          },
-          {
-            id: `ai_quest_toys_${Date.now()}`,
-            title: "Toy Chest Speed Clear",
-            description: "Put away 5 toys or blocks neatly into the hero toy bin!",
-            category: "afternoon",
-            timeWindow: "Afternoon",
-            targetAction: "Clean toys",
-            coinReward: 30,
-            pointReward: 15,
-            xpReward: 40,
-            petCheer: "*Happy stomp!* The playroom looks amazing!",
-            icon: "toys"
-          },
-          {
-            id: `ai_quest_story_${Date.now()}`,
-            title: "Storybook Scholar",
-            description: "Flip through a favorite hero book and discover 3 colorful pictures!",
-            category: "learning",
-            timeWindow: "Evening",
-            targetAction: "Read book",
-            coinReward: 35,
-            pointReward: 20,
-            xpReward: 45,
-            petCheer: "*Flap flap!* Reading makes your brain so strong!",
-            icon: "menu_book"
-          }
-        ],
-        generatedAt: new Date().toISOString()
-      };
+      return buildFallbackMicroQuests(params);
     }
 
     try {
@@ -302,38 +255,7 @@ class CloudFunctionsService {
       return result.data;
     } catch (err) {
       console.warn("Cloud function generateDailyMicroQuests error, falling back:", err);
-      return {
-        success: true,
-        quests: [
-          {
-            id: `ai_quest_water_${Date.now()}`,
-            title: "Hydration Hero Checkpoint",
-            description: "Drink a full fresh cup of cool water to supercharge your hero energy!",
-            category: "active",
-            timeWindow: "Anytime",
-            targetAction: "Drink water",
-            coinReward: 25,
-            pointReward: 10,
-            xpReward: 35,
-            petCheer: "*Splish splash!* High five for drinking water!",
-            icon: "local_drink"
-          },
-          {
-            id: `ai_quest_toys_${Date.now()}`,
-            title: "Toy Chest Speed Clear",
-            description: "Put away 5 toys or blocks neatly into the hero toy bin!",
-            category: "afternoon",
-            timeWindow: "Afternoon",
-            targetAction: "Clean toys",
-            coinReward: 30,
-            pointReward: 15,
-            xpReward: 40,
-            petCheer: "*Happy stomp!* The playroom looks amazing!",
-            icon: "toys"
-          }
-        ],
-        generatedAt: new Date().toISOString()
-      };
+      return buildFallbackMicroQuests(params);
     }
   }
 }
