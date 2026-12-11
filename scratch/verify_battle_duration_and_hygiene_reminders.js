@@ -46,7 +46,7 @@ store.initColosseumBattle('sugar_bandit', 60);
 startBattle();
 assert(store.getBossColosseumState().secondsRemaining === 60, `Hard-tier kid also gets exactly 60s, not a scaled-up value (got ${store.getBossColosseumState().secondsRemaining})`);
 
-console.log('\n--- 2. A custom Boss Studio villain does not override the parent duration slider ---');
+console.log('\n--- 2. A custom Boss Studio villain keeps the length the parent picked for it (Dec 2026 audit C-8) ---');
 
 store.state.parentCustomBosses = [{
   id: 'custom_villain_1',
@@ -56,7 +56,14 @@ store.state.parentCustomBosses = [{
 store.setSelectedBossId('custom_villain_1');
 store.initColosseumBattle('custom_villain_1', 60);
 startBattle();
-assert(store.getBossColosseumState().secondsRemaining === 60, `Custom boss's own battleDurationSec (180) no longer wins over the Parent Panel's 60s slider (got ${store.getBossColosseumState().secondsRemaining})`);
+assert(store.getBossColosseumState().secondsRemaining === 180, `Custom boss's own battleDurationSec (180) wins over the household default of 60s (got ${store.getBossColosseumState().secondsRemaining})`);
+
+// A custom boss saved without a length falls back to the household default.
+store.state.parentCustomBosses = [{ id: 'custom_villain_2', name: 'Plaque Pest' }];
+store.setSelectedBossId('custom_villain_2');
+store.initColosseumBattle('custom_villain_2', 60);
+startBattle();
+assert(store.getBossColosseumState().secondsRemaining === 60, `Custom boss without its own length uses the 60s household default (got ${store.getBossColosseumState().secondsRemaining})`);
 
 // Reset back to a preset boss for the rest of the tests below
 store.state.parentCustomBosses = [];
