@@ -3,10 +3,11 @@ import { firebaseAuth } from '../services/firebaseAuthService.js';
 import { Sound } from '../audio/sfx.js';
 import { speakRex } from '../services/voiceService.js';
 import { escapeHtml } from '../utils/escapeHtml.js';
-
 const AVATAR_BTN_BASE_CLASS = 'landing-avatar-btn relative rounded-2xl p-1 border-3 transition-all active:scale-95 min-h-xl flex items-center justify-center';
 const AVATAR_BTN_SELECTED_CLASS = 'border-primary bg-primary/20 scale-105 shadow-md ring-2 ring-primary/50';
 const AVATAR_BTN_UNSELECTED_CLASS = 'border-surface-container-highest bg-surface-container-high hover:border-surface-bright';
+const SELECTED_AVATAR_CLASSES = AVATAR_BTN_SELECTED_CLASS.split(' ');
+const UNSELECTED_AVATAR_CLASSES = AVATAR_BTN_UNSELECTED_CLASS.split(' ');
 
 let selectedAvatar = KID_AVATARS[0].url;
 let authErrorMessage = '';
@@ -18,6 +19,14 @@ let familyNameDraft = null;
 let childNameDraft = '';
 let joinCodeDraft = '';
 let authEmailDraft = '';
+
+function resetOnboardingDrafts() {
+  familyNameDraft = null;
+  childNameDraft = '';
+  joinCodeDraft = '';
+  joinErrorMessage = '';
+  isJoinLoading = false;
+}
 
 export function renderLandingAuthModal() {
   const state = store.getState();
@@ -388,7 +397,7 @@ function renderCreateHouseholdScreen(parentDisplayName) {
                 aria-pressed="${isSelected ? 'true' : 'false'}"
               >
                 <img src="${av.url}" alt="${escapeHtml(av.label)}" class="w-12 h-12 rounded-xl object-cover" />
-                <div data-avatar-check="true" class="absolute -top-1.5 -right-1.5 w-5 h-5 rounded-full bg-primary text-slate-950 flex items-center justify-center text-xs font-black shadow-sm ${isSelected ? '' : 'hidden'}">
+                <div data-avatar-check="true" class="landing-avatar-check absolute -top-1.5 -right-1.5 w-5 h-5 rounded-full bg-primary text-slate-950 flex items-center justify-center text-xs font-black shadow-sm ${isSelected ? '' : 'hidden'}">
                   ✓
                 </div>
               </button>
@@ -458,7 +467,7 @@ function renderJoinHouseholdScreen() {
           id="input-join-code" 
           type="text" 
           value="${escapeHtml(joinCodeDraft)}"
-          placeholder="HERO-8K4M9P2X" 
+          placeholder="HERO-XXXXXXXX" 
           required
           maxlength="20"
           autocomplete="off"
@@ -474,7 +483,7 @@ function renderJoinHouseholdScreen() {
         <div id="join-error-banner" role="alert" class="flex items-center justify-between gap-3 p-3.5 rounded-2xl bg-secondary/10 border border-secondary/40">
           <div class="flex items-start gap-2.5 min-w-0 flex-1 text-left">
             <span class="material-symbols-outlined text-secondary shrink-0 mt-0.5 text-lg">warning</span>
-            <p data-join-error-message="true" class="text-xs font-bold text-secondary-fixed leading-relaxed"></p>
+            <p data-join-error-message="true" class="text-xs font-bold text-secondary-fixed leading-relaxed">${escapeHtml(joinErrorMessage)}</p>
           </div>
           <button
             id="btn-join-retry"
@@ -542,12 +551,12 @@ export function attachLandingAuthModalListeners() {
       authEmailDraft = e.target.value;
     });
   }
-
   // 1. Resume Household Button (Instant 1-click restore)
   const resumeBtn = document.getElementById('auth-resume-household-btn');
   if (resumeBtn) {
     resumeBtn.addEventListener('click', () => {
       Sound.fanfare();
+      resetOnboardingDrafts();
       const state = store.getState();
       state.isAuthenticated = true;
       state.isHouseholdConfigured = true;
@@ -565,7 +574,7 @@ export function attachLandingAuthModalListeners() {
   if (enterCodeDirectBtn) {
     enterCodeDirectBtn.addEventListener('click', () => {
       Sound.click();
-      joinErrorMessage = '';
+      resetOnboardingDrafts();
       store.setHouseholdSetupStep('join');
     });
   }
@@ -639,6 +648,7 @@ export function attachLandingAuthModalListeners() {
   if (choiceCreateBtn) {
     choiceCreateBtn.addEventListener('click', () => {
       Sound.click();
+      resetOnboardingDrafts();
       store.setHouseholdSetupStep('create');
     });
   }
@@ -647,7 +657,7 @@ export function attachLandingAuthModalListeners() {
   if (choiceJoinBtn) {
     choiceJoinBtn.addEventListener('click', () => {
       Sound.click();
-      joinErrorMessage = '';
+      resetOnboardingDrafts();
       store.setHouseholdSetupStep('join');
     });
   }
@@ -657,8 +667,7 @@ export function attachLandingAuthModalListeners() {
   if (backBtn) {
     backBtn.addEventListener('click', () => {
       Sound.click();
-      joinErrorMessage = '';
-      isJoinLoading = false;
+      resetOnboardingDrafts();
       const parentUser = store.getState().household?.parentUser;
       if (parentUser && !parentUser.isAnonymous && parentUser.uid) {
         store.setHouseholdSetupStep('choice');
@@ -674,17 +683,32 @@ export function attachLandingAuthModalListeners() {
     btn.addEventListener('click', () => {
       Sound.click();
       selectedAvatar = btn.getAttribute('data-avatar-url');
-      avatarButtons.forEach((other) => {
-        const isNowSelected = other.getAttribute('data-avatar-url') === selectedAvatar;
-        other.className = `${AVATAR_BTN_BASE_CLASS} ${isNowSelected ? AVATAR_BTN_SELECTED_CLASS : AVATAR_BTN_UNSELECTED_CLASS}`;
-        if (typeof other.setAttribute === 'function') {
-          other.setAttribute('aria-pressed', isNowSelected ? 'true' : 'false');
+      avatarButtons.forEach((otherBtn) => {
+        const isNowSelected = otherBtn.getAttribute('data-avatar-url') === selectedAvatar;
+        if (typeof otherBtn.setAttribute === 'function') {
+          otherBtn.setAttribute('aria-pressed', isNowSelected ? 'true' : 'false');
         }
-        const checkEl = typeof other.querySelector === 'function'
-          ? other.querySelector('[data-avatar-check]')
+        if (otherBtn.classList && typeof otherBtn.classList.add === 'function' && typeof otherBtn.classList.remove === 'function') {
+          if (isNowSelected) {
+            otherBtn.classList.remove(...UNSELECTED_AVATAR_CLASSES);
+            otherBtn.classList.add(...SELECTED_AVATAR_CLASSES);
+          } else {
+            otherBtn.classList.remove(...SELECTED_AVATAR_CLASSES);
+            otherBtn.classList.add(...UNSELECTED_AVATAR_CLASSES);
+          }
+        }
+        if (typeof otherBtn.className === 'string') {
+          otherBtn.className = `${AVATAR_BTN_BASE_CLASS} ${isNowSelected ? AVATAR_BTN_SELECTED_CLASS : AVATAR_BTN_UNSELECTED_CLASS}`;
+        }
+        const checkBadge = typeof otherBtn.querySelector === 'function'
+          ? (otherBtn.querySelector('.landing-avatar-check') || otherBtn.querySelector('[data-avatar-check]'))
           : null;
-        if (checkEl && checkEl.classList && typeof checkEl.classList.toggle === 'function') {
-          checkEl.classList.toggle('hidden', !isNowSelected);
+        if (checkBadge?.classList) {
+          if (isNowSelected) {
+            checkBadge.classList.remove('hidden');
+          } else {
+            checkBadge.classList.add('hidden');
+          }
         }
       });
     });
@@ -701,6 +725,7 @@ export function attachLandingAuthModalListeners() {
       const familyName = famInput?.value?.trim() || 'The Hero Family';
       const childName = kidInput?.value?.trim() || 'Little Hero';
 
+      resetOnboardingDrafts();
       Sound.fanfare();
       await store.initNewHousehold({
         familyName,
@@ -708,8 +733,6 @@ export function attachLandingAuthModalListeners() {
         avatar: selectedAvatar
       });
 
-      familyNameDraft = null;
-      childNameDraft = '';
       speakRex(`*Happy roar!* Welcome to Little Hero Adventures, ${childName}! Let's be great heroes together!`);
     });
   }
@@ -731,14 +754,14 @@ export function attachLandingAuthModalListeners() {
     Sound.click();
     isJoinLoading = true;
     joinErrorMessage = '';
+    const joinBtn = document.getElementById('btn-join-family');
+    if (joinBtn) joinBtn.disabled = true;
     store.notify();
 
     try {
       const result = await store.joinExistingHousehold(syncCode);
       if (result?.success) {
-        isJoinLoading = false;
-        joinErrorMessage = '';
-        joinCodeDraft = '';
+        resetOnboardingDrafts();
         Sound.fanfare();
         store.notify();
         speakRex(`Hooray! Connected to ${result.householdName || 'your household'}! All devices are in sync!`);
