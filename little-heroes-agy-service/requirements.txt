@@ -12,4 +12,4 @@ httpx
 # MANIFEST.in bypass on macOS that can't trigger in this Linux container,
 # since this service never builds/publishes a package), since the fix is a
 # trivial, non-breaking version bump.
-setuptools>=83.0.0
+setuptools>=84.2.1
