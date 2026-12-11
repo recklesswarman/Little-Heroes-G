@@ -3,7 +3,9 @@ import { Sound } from '../audio/sfx.js';
 import { processProfilePhoto } from '../utils/photoUploader.js';
 import { escapeHtml } from '../utils/escapeHtml.js';
 import { getBuildLabel } from '../components/TopHeader.js';
+import { setFridgeMode } from '../services/fridgeModeService.js';
 import { safeImageUrl } from '../utils/safeImageUrl.js';
+import { renderFormField, renderAccessibleImage } from '../utils/formFieldHelpers.js';
 import { registerPasskey, isPasskeySupported } from '../services/passkeyClient.js';
 import { ledgerClient } from '../services/ledgerClient.js';
 import { walletService } from '../services/walletService.js';
@@ -434,12 +436,12 @@ export function renderParentPortalView() {
                           req.photoUrl
                             ? `
                         <div class="mt-3 flex flex-col sm:flex-row items-start sm:items-center gap-3 bg-surface-container-high/60 p-3 rounded-2xl border border-secondary-container/30">
-                          <div class="relative w-24 h-18 sm:w-28 sm:h-20 rounded-xl overflow-hidden border-2 border-primary/50 cursor-pointer hover:scale-105 active:scale-95 transition-transform shrink-0 shadow-xs admin-proof-thumb" data-full-img="${escapeHtml(safeImageUrl(req.photoUrl))}" title="Click to view full photo proof">
+                          <button type="button" class="btn-reset relative w-24 h-18 sm:w-28 sm:h-20 rounded-xl overflow-hidden border-2 border-primary/50 cursor-pointer hover:scale-105 active:scale-95 transition-transform shrink-0 shadow-xs admin-proof-thumb" data-full-img="${escapeHtml(safeImageUrl(req.photoUrl))}" title="Click to view full photo proof" aria-label="View full photo proof for ${escapeHtml(req.taskTitle || req.title || 'chore submission')}">
                             <img src="${escapeHtml(safeImageUrl(req.photoUrl))}" alt="Proof Thumbnail" class="w-full h-full object-cover" />
                             <div class="absolute inset-0 bg-black/25 hover:bg-transparent flex items-center justify-center transition-colors">
                               <span class="material-symbols-outlined text-white text-base drop-shadow-sm">zoom_in</span>
                             </div>
-                          </div>
+                          </button>
 
                           <div class="flex flex-col gap-1">
                             <div class="flex items-center gap-2 flex-wrap">
@@ -534,7 +536,12 @@ export function renderParentPortalView() {
                   ? 'bg-sky-500 text-white chunky-btn-sm shadow-xs'
                   : 'bg-surface-container hover:bg-surface-bright text-on-surface-variant border border-surface-container-highest'
               }">
-                <img src="${escapeHtml(safeImageUrl(h.avatar, KID_AVATARS[0].url))}" class="w-5 h-5 rounded-full object-cover border border-white/40" />
+                ${renderAccessibleImage({
+                  src: h.avatar,
+                  fallbackSrc: KID_AVATARS[0].url,
+                  decorative: true,
+                  className: 'w-5 h-5 rounded-full object-cover border border-white/40'
+                })}
                 <span>${escapeHtml(h.name)}</span>
               </button>
             `
@@ -562,7 +569,12 @@ export function renderParentPortalView() {
                   <!-- Kid Top Row -->
                   <div class="flex items-center justify-between">
                     <div class="flex items-center gap-3">
-                      <img src="${escapeHtml(safeImageUrl(h.avatar, KID_AVATARS[0].url))}" class="w-12 h-12 rounded-2xl border-2 border-primary object-cover" />
+                      ${renderAccessibleImage({
+                        src: h.avatar,
+                        fallbackSrc: KID_AVATARS[0].url,
+                        decorative: true,
+                        className: 'w-12 h-12 rounded-2xl border-2 border-primary object-cover'
+                      })}
                       <div>
                         <h3 class="font-headline text-base font-black text-inverse-surface">${escapeHtml(h.name)}</h3>
                         <span class="text-[10px] font-black uppercase text-secondary">${escapeHtml(h.role)}</span>
@@ -783,7 +795,12 @@ export function renderParentPortalView() {
                     ? 'bg-primary text-on-primary chunky-btn-sm shadow-xs'
                     : 'bg-surface-container hover:bg-surface-bright text-on-surface-variant border border-surface-container-highest'
                 }">
-                  <img src="${escapeHtml(safeImageUrl(h.avatar, KID_AVATARS[0].url))}" class="w-5 h-5 rounded-full object-cover border border-white/40" />
+                  ${renderAccessibleImage({
+                    src: h.avatar,
+                    fallbackSrc: KID_AVATARS[0].url,
+                    decorative: true,
+                    className: 'w-5 h-5 rounded-full object-cover border border-white/40'
+                  })}
                   <span>${escapeHtml(h.name)}</span>
                 </button>
               `
@@ -792,14 +809,17 @@ export function renderParentPortalView() {
             </div>
 
             <!-- Week Selector -->
-            <div class="flex items-center gap-2 self-end sm:self-auto">
-              <label class="text-xs font-bold text-on-surface-variant">Timeframe:</label>
-              <select id="report-week-select" class="bg-surface-container border border-surface-container-highest rounded-xl px-3 py-1.5 text-xs font-bold text-inverse-surface outline-hidden">
+            ${renderFormField({
+              id: 'report-week-select',
+              label: 'Timeframe:',
+              labelClass: 'text-xs font-bold text-on-surface-variant',
+              wrapperClass: 'flex items-center gap-2 self-end sm:self-auto',
+              controlHtml: `<select id="report-week-select" class="bg-surface-container border border-surface-container-highest rounded-xl px-3 py-1.5 text-xs font-bold text-inverse-surface outline-hidden">
                 <option value="0" ${selectedReportWeekOffset === 0 ? 'selected' : ''}>This Week (Current)</option>
                 <option value="1" ${selectedReportWeekOffset === 1 ? 'selected' : ''}>Last Week</option>
                 <option value="2" ${selectedReportWeekOffset === 2 ? 'selected' : ''}>2 Weeks Ago</option>
-              </select>
-            </div>
+              </select>`
+            })}
           </div>
 
           <!-- 4 Pillars Cards -->
@@ -1269,46 +1289,65 @@ export function renderParentPortalView() {
             </h3>
 
             <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-              <div class="sm:col-span-2">
-                <label class="text-[10px] uppercase font-black text-on-surface-variant">Task / Routine Title</label>
-                <input id="new-task-title" type="text" placeholder="e.g. Put Away Laundry & Clothes" class="w-full bg-surface-container-high border border-surface-container-highest rounded-xl p-3 text-xs font-bold text-inverse-surface focus:outline-hidden focus:border-primary" />
-              </div>
+              ${renderFormField({
+                id: 'new-task-title',
+                label: 'Task / Routine Title',
+                labelClass: 'text-[10px] uppercase font-black text-on-surface-variant',
+                wrapperClass: 'sm:col-span-2',
+                controlHtml: `<input id="new-task-title" type="text" placeholder="e.g. Put Away Laundry & Clothes" class="w-full bg-surface-container-high border border-surface-container-highest rounded-xl p-3 text-xs font-bold text-inverse-surface focus:outline-hidden focus:border-primary" />`
+              })}
 
-              <div>
-                <label class="text-[10px] uppercase font-black text-on-surface-variant">Zone Assignment</label>
-                <select id="new-task-zone" class="w-full bg-surface-container-high border border-surface-container-highest rounded-xl p-3 text-xs font-bold text-inverse-surface focus:outline-hidden focus:border-primary">
+              ${renderFormField({
+                id: 'new-task-zone',
+                label: 'Zone Assignment',
+                labelClass: 'text-[10px] uppercase font-black text-on-surface-variant',
+                controlHtml: `<select id="new-task-zone" class="w-full bg-surface-container-high border border-surface-container-highest rounded-xl p-3 text-xs font-bold text-inverse-surface focus:outline-hidden focus:border-primary">
                   <option value="Task Forest">Task Forest (Scheduled Chores)</option>
                   <option value="Habit Islands">Habit Islands (Daily Habits)</option>
-                </select>
-              </div>
+                </select>`
+              })}
 
               <div>
-                <label class="text-[10px] uppercase font-black text-on-surface-variant">Time Window / Schedule</label>
-                <input id="new-task-time" type="text" placeholder="e.g. Afternoon 4:00 PM" class="w-full bg-surface-container-high border border-surface-container-highest rounded-xl p-3 text-xs font-bold text-inverse-surface focus:outline-hidden focus:border-primary" />
+                ${renderFormField({
+                  id: 'new-task-time',
+                  label: 'Time Window / Schedule',
+                  labelClass: 'text-[10px] uppercase font-black text-on-surface-variant',
+                  wrapperClass: null,
+                  controlHtml: `<input id="new-task-time" type="text" placeholder="e.g. Afternoon 4:00 PM" class="w-full bg-surface-container-high border border-surface-container-highest rounded-xl p-3 text-xs font-bold text-inverse-surface focus:outline-hidden focus:border-primary" />`
+                })}
                 <label class="mt-2 flex items-center gap-2 text-[11px] font-bold text-on-surface-variant cursor-pointer">
                   <input id="new-task-school-days" type="checkbox" class="accent-primary" />
                   🏫 School days only (rests on weekends, holidays and vacations)
                 </label>
               </div>
 
-              <div>
-                <label class="text-[10px] uppercase font-black text-on-surface-variant">Tokens (🪙 Auto-Issued)</label>
-                <input id="new-task-tokens" type="number" value="25" class="w-full bg-surface-container-high border border-surface-container-highest rounded-xl p-3 text-xs font-bold text-secondary focus:outline-hidden focus:border-secondary" />
-              </div>
+              ${renderFormField({
+                id: 'new-task-tokens',
+                label: 'Tokens (🪙 Auto-Issued)',
+                labelClass: 'text-[10px] uppercase font-black text-on-surface-variant',
+                controlHtml: `<input id="new-task-tokens" type="number" value="25" class="w-full bg-surface-container-high border border-surface-container-highest rounded-xl p-3 text-xs font-bold text-secondary focus:outline-hidden focus:border-secondary" />`
+              })}
 
-              <div>
-                <label class="text-[10px] uppercase font-black text-on-surface-variant">Points (⭐ Parent-Approved)</label>
-                <input id="new-task-points" type="number" value="10" class="w-full bg-surface-container-high border border-surface-container-highest rounded-xl p-3 text-xs font-bold text-tertiary focus:outline-hidden focus:border-tertiary" />
-              </div>
+              ${renderFormField({
+                id: 'new-task-points',
+                label: 'Points (⭐ Parent-Approved)',
+                labelClass: 'text-[10px] uppercase font-black text-on-surface-variant',
+                controlHtml: `<input id="new-task-points" type="number" value="10" class="w-full bg-surface-container-high border border-surface-container-highest rounded-xl p-3 text-xs font-bold text-tertiary focus:outline-hidden focus:border-tertiary" />`
+              })}
 
-              <div class="sm:col-span-2 lg:col-span-2">
-                <label class="text-[10px] uppercase font-black text-on-surface-variant">Description & Guidance</label>
-                <input id="new-task-desc" type="text" placeholder="e.g. Fold shirts and put socks into drawer neatly." class="w-full bg-surface-container-high border border-surface-container-highest rounded-xl p-3 text-xs font-bold text-inverse-surface focus:outline-hidden focus:border-primary" />
-              </div>
+              ${renderFormField({
+                id: 'new-task-desc',
+                label: 'Description & Guidance',
+                labelClass: 'text-[10px] uppercase font-black text-on-surface-variant',
+                wrapperClass: 'sm:col-span-2 lg:col-span-2',
+                controlHtml: `<input id="new-task-desc" type="text" placeholder="e.g. Fold shirts and put socks into drawer neatly." class="w-full bg-surface-container-high border border-surface-container-highest rounded-xl p-3 text-xs font-bold text-inverse-surface focus:outline-hidden focus:border-primary" />`
+              })}
 
-              <div>
-                <label class="text-[10px] uppercase font-black text-on-surface-variant">Icon Style</label>
-                <select id="new-task-icon" class="w-full bg-surface-container-high border border-surface-container-highest rounded-xl p-3 text-xs font-bold text-inverse-surface focus:outline-hidden focus:border-primary">
+              ${renderFormField({
+                id: 'new-task-icon',
+                label: 'Icon Style',
+                labelClass: 'text-[10px] uppercase font-black text-on-surface-variant',
+                controlHtml: `<select id="new-task-icon" class="w-full bg-surface-container-high border border-surface-container-highest rounded-xl p-3 text-xs font-bold text-inverse-surface focus:outline-hidden focus:border-primary">
                   <option value="checkroom">👕 Checkroom / Laundry</option>
                   <option value="menu_book">📚 Reading / Homework</option>
                   <option value="toys">🧸 Toys & Blocks</option>
@@ -1316,8 +1355,8 @@ export function renderParentPortalView() {
                   <option value="pets">🐶 Pet Feeding / Care</option>
                   <option value="music_note">🎵 Music / Instrument</option>
                   <option value="cleaning_services">🧹 Cleaning / Chores</option>
-                </select>
-              </div>
+                </select>`
+              })}
             </div>
 
             <button id="admin-create-task-btn" class="bg-primary text-on-primary font-headline text-xs font-black py-3.5 rounded-xl chunky-btn border-primary-container self-end px-8 mt-2 active:scale-95 hover:brightness-110">
@@ -1396,34 +1435,45 @@ export function renderParentPortalView() {
             </h3>
 
             <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-              <div>
-                <label class="text-[10px] uppercase font-black text-on-surface-variant">Reward Title</label>
-                <input id="new-reward-title" type="text" placeholder="e.g. 1 Hour Trampoline Park" class="w-full bg-surface-container-high border border-surface-container-highest rounded-xl p-3 text-xs font-bold text-inverse-surface focus:outline-hidden focus:border-tertiary" />
-              </div>
+              ${renderFormField({
+                id: 'new-reward-title',
+                label: 'Reward Title',
+                labelClass: 'text-[10px] uppercase font-black text-on-surface-variant',
+                controlHtml: `<input id="new-reward-title" type="text" placeholder="e.g. 1 Hour Trampoline Park" class="w-full bg-surface-container-high border border-surface-container-highest rounded-xl p-3 text-xs font-bold text-inverse-surface focus:outline-hidden focus:border-tertiary" />`
+              })}
 
-              <div>
-                <label class="text-[10px] uppercase font-black text-on-surface-variant">Gold Points Cost (⭐)</label>
-                <input id="new-reward-cost" type="number" placeholder="60" value="60" class="w-full bg-surface-container-high border border-surface-container-highest rounded-xl p-3 text-xs font-bold text-tertiary focus:outline-hidden focus:border-tertiary" />
-              </div>
+              ${renderFormField({
+                id: 'new-reward-cost',
+                label: 'Gold Points Cost (⭐)',
+                labelClass: 'text-[10px] uppercase font-black text-on-surface-variant',
+                controlHtml: `<input id="new-reward-cost" type="number" placeholder="60" value="60" class="w-full bg-surface-container-high border border-surface-container-highest rounded-xl p-3 text-xs font-bold text-tertiary focus:outline-hidden focus:border-tertiary" />`
+              })}
 
-              <div>
-                <label class="text-[10px] uppercase font-black text-on-surface-variant">Category</label>
-                <select id="new-reward-category" class="w-full bg-surface-container-high border border-surface-container-highest rounded-xl p-3 text-xs font-bold text-inverse-surface focus:outline-hidden focus:border-tertiary">
+              ${renderFormField({
+                id: 'new-reward-category',
+                label: 'Category',
+                labelClass: 'text-[10px] uppercase font-black text-on-surface-variant',
+                controlHtml: `<select id="new-reward-category" class="w-full bg-surface-container-high border border-surface-container-highest rounded-xl p-3 text-xs font-bold text-inverse-surface focus:outline-hidden focus:border-tertiary">
                   <option value="Experience">Experience</option>
                   <option value="Outing">Outing</option>
                   <option value="Treat">Treat / Food</option>
                   <option value="Privilege">Privilege / Bedtime</option>
-                </select>
-              </div>
+                </select>`
+              })}
 
-              <div class="sm:col-span-2">
-                <label class="text-[10px] uppercase font-black text-on-surface-variant">Description & Terms</label>
-                <input id="new-reward-desc" type="text" placeholder="e.g. Visit the local trampoline park on Saturday afternoon." class="w-full bg-surface-container-high border border-surface-container-highest rounded-xl p-3 text-xs font-bold text-inverse-surface focus:outline-hidden focus:border-tertiary" />
-              </div>
+              ${renderFormField({
+                id: 'new-reward-desc',
+                label: 'Description & Terms',
+                labelClass: 'text-[10px] uppercase font-black text-on-surface-variant',
+                wrapperClass: 'sm:col-span-2',
+                controlHtml: `<input id="new-reward-desc" type="text" placeholder="e.g. Visit the local trampoline park on Saturday afternoon." class="w-full bg-surface-container-high border border-surface-container-highest rounded-xl p-3 text-xs font-bold text-inverse-surface focus:outline-hidden focus:border-tertiary" />`
+              })}
 
-              <div>
-                <label class="text-[10px] uppercase font-black text-on-surface-variant">3D Graphic Motif</label>
-                <select id="new-reward-icon" class="w-full bg-surface-container-high border border-surface-container-highest rounded-xl p-3 text-xs font-bold text-inverse-surface focus:outline-hidden focus:border-tertiary">
+              ${renderFormField({
+                id: 'new-reward-icon',
+                label: '3D Graphic Motif',
+                labelClass: 'text-[10px] uppercase font-black text-on-surface-variant',
+                controlHtml: `<select id="new-reward-icon" class="w-full bg-surface-container-high border border-surface-container-highest rounded-xl p-3 text-xs font-bold text-inverse-surface focus:outline-hidden focus:border-tertiary">
                   <option value="park">🌳 Park / Adventure</option>
                   <option value="icecream">🍦 Ice Cream / Treat</option>
                   <option value="tv">🎮 Screen Time / Gaming</option>
@@ -1431,8 +1481,8 @@ export function renderParentPortalView() {
                   <option value="hotel">🌙 Late Bedtime</option>
                   <option value="local_pizza">🍕 Pizza Night</option>
                   <option value="stars">⭐ Special Privilege</option>
-                </select>
-              </div>
+                </select>`
+              })}
             </div>
 
             <button id="admin-create-reward-btn" class="bg-tertiary text-on-tertiary font-headline text-xs font-black py-3.5 rounded-xl chunky-btn border-tertiary-container self-end px-8 mt-2 active:scale-95 hover:brightness-110">
@@ -1451,7 +1501,7 @@ export function renderParentPortalView() {
                   <div class="bg-surface-container rounded-2xl p-4 border border-surface-container-highest flex items-center justify-between card-shadow">
                     <div class="flex items-center gap-3.5">
                       <div class="w-12 h-12 rounded-xl bg-surface-container-high text-tertiary flex items-center justify-center text-2xl overflow-hidden p-1 border border-surface-container-highest">
-                        ${r.image ? `<img src="${escapeHtml(safeImageUrl(r.image))}" class="w-full h-full object-contain" />` : `<span class="material-symbols-outlined">${escapeHtml(r.icon)}</span>`}
+                        ${r.image ? renderAccessibleImage({ src: r.image, decorative: true, className: 'w-full h-full object-contain' }) : `<span class="material-symbols-outlined">${escapeHtml(r.icon)}</span>`}
                       </div>
                       <div class="flex flex-col">
                         <span class="text-xs font-black text-inverse-surface">${escapeHtml(r.title)}</span>
@@ -1509,7 +1559,7 @@ export function renderParentPortalView() {
                     <span class="text-xs font-bold text-inverse-surface truncate">${escapeHtml(r.title)}</span>
                   </div>
                   <div class="flex items-center gap-1 shrink-0">
-                    <input type="number" data-pricing-reallife-id="${r.id}" value="${r.costPoints}" class="w-16 bg-surface-container-lowest border border-tertiary/40 rounded-lg p-1.5 text-xs font-black text-tertiary text-center" />
+                    <input type="number" data-pricing-reallife-id="${r.id}" aria-label="${escapeHtml(r.title)} price in Gold Points" value="${r.costPoints}" class="w-16 bg-surface-container-lowest border border-tertiary/40 rounded-lg p-1.5 text-xs font-black text-tertiary text-center" />
                     <span class="text-xs text-tertiary font-bold">⭐</span>
                   </div>
                 </div>
@@ -1551,28 +1601,37 @@ export function renderParentPortalView() {
                   <!-- Price & Stat Bonus Settings -->
                   <div class="grid grid-cols-2 gap-2 pt-2 border-t border-surface-container-highest/60">
                     <!-- Price Input -->
-                    <div class="flex flex-col gap-1">
-                      <label class="text-[9px] font-black uppercase text-on-surface-variant">Price (🪙 Tokens)</label>
-                      <div class="flex items-center gap-1">
-                        <input type="number" data-pricing-digital-id="${g.id}" value="${g.costCoins}" min="1" max="5000" class="w-full bg-surface-container-lowest border border-secondary/40 rounded-lg p-1.5 text-xs font-black text-secondary text-center focus:border-secondary focus:outline-hidden" />
+                    ${renderFormField({
+                      id: `pricing-digital-${g.id}`,
+                      label: 'Price (🪙 Tokens)',
+                      labelClass: 'text-[9px] font-black uppercase text-on-surface-variant',
+                      wrapperClass: 'flex flex-col gap-1',
+                      controlHtml: `<div class="flex items-center gap-1">
+                        <input id="pricing-digital-${escapeHtml(g.id)}" type="number" data-pricing-digital-id="${g.id}" value="${g.costCoins}" min="1" max="5000" class="w-full bg-surface-container-lowest border border-secondary/40 rounded-lg p-1.5 text-xs font-black text-secondary text-center focus:border-secondary focus:outline-hidden" />
                         <span class="text-xs text-secondary font-bold">🪙</span>
-                      </div>
-                    </div>
+                      </div>`
+                    })}
 
                     <!-- Stat Bonus Percentage Input -->
-                    <div class="flex flex-col gap-1">
-                      <label class="text-[9px] font-black uppercase text-on-surface-variant">Stat Bonus (%)</label>
-                      <div class="flex items-center gap-1">
-                        <input type="number" data-statbonus-digital-id="${g.id}" value="${bonusPercent}" min="0" max="200" step="5" class="w-full bg-surface-container-lowest border border-tertiary/40 rounded-lg p-1.5 text-xs font-black text-tertiary text-center focus:border-tertiary focus:outline-hidden" />
+                    ${renderFormField({
+                      id: `statbonus-digital-${g.id}`,
+                      label: 'Stat Bonus (%)',
+                      labelClass: 'text-[9px] font-black uppercase text-on-surface-variant',
+                      wrapperClass: 'flex flex-col gap-1',
+                      controlHtml: `<div class="flex items-center gap-1">
+                        <input id="statbonus-digital-${escapeHtml(g.id)}" type="number" data-statbonus-digital-id="${g.id}" value="${bonusPercent}" min="0" max="200" step="5" class="w-full bg-surface-container-lowest border border-tertiary/40 rounded-lg p-1.5 text-xs font-black text-tertiary text-center focus:border-tertiary focus:outline-hidden" />
                         <span class="text-xs text-tertiary font-bold">%</span>
-                      </div>
-                    </div>
+                      </div>`
+                    })}
                   </div>
 
                   <!-- Stat Boost Type Selector -->
-                  <div class="flex flex-col gap-1">
-                    <label class="text-[9px] font-black uppercase text-on-surface-variant">Bonus Benefit</label>
-                    <select data-statbonus-type-id="${g.id}" class="w-full bg-surface-container-lowest border border-surface-container-highest rounded-lg p-1.5 text-[10px] font-bold text-inverse-surface focus:outline-hidden">
+                  ${renderFormField({
+                    id: `statbonus-type-${g.id}`,
+                    label: 'Bonus Benefit',
+                    labelClass: 'text-[9px] font-black uppercase text-on-surface-variant',
+                    wrapperClass: 'flex flex-col gap-1',
+                    controlHtml: `<select id="statbonus-type-${escapeHtml(g.id)}" data-statbonus-type-id="${g.id}" class="w-full bg-surface-container-lowest border border-surface-container-highest rounded-lg p-1.5 text-[10px] font-bold text-inverse-surface focus:outline-hidden">
                       <option value="coin_boost" ${bonusType === 'coin_boost' ? 'selected' : ''}>🪙 Extra Token Drops</option>
                       <option value="xp_boost" ${bonusType === 'xp_boost' ? 'selected' : ''}>⭐ Adventure XP Multiplier</option>
                       <option value="defense_boost" ${bonusType === 'defense_boost' ? 'selected' : ''}>🛡️ Defense & Armor</option>
@@ -1581,8 +1640,8 @@ export function renderParentPortalView() {
                       <option value="joy_boost" ${bonusType === 'joy_boost' ? 'selected' : ''}>❤️ Happiness & Joy</option>
                       <option value="energy_boost" ${bonusType === 'energy_boost' ? 'selected' : ''}>🔋 Energy Regeneration</option>
                       <option value="hygiene_boost" ${bonusType === 'hygiene_boost' ? 'selected' : ''}>🫧 Cleanliness Recovery</option>
-                    </select>
-                  </div>
+                    </select>`
+                  })}
 
                 </div>
               `;
@@ -1609,7 +1668,7 @@ export function renderParentPortalView() {
                     <span class="text-xs font-bold text-inverse-surface truncate">${t.name}</span>
                   </div>
                   <div class="flex items-center gap-1 shrink-0">
-                    <input type="number" data-pricing-theme-id="${t.id}" value="${t.costCoins}" class="w-20 bg-surface-container-lowest border border-primary/40 rounded-lg p-1.5 text-xs font-black text-secondary text-center" />
+                    <input type="number" data-pricing-theme-id="${t.id}" aria-label="${escapeHtml(t.name)} price in Habit Tokens" value="${t.costCoins}" class="w-20 bg-surface-container-lowest border border-primary/40 rounded-lg p-1.5 text-xs font-black text-secondary text-center" />
                     <span class="text-xs text-secondary font-bold">🪙</span>
                   </div>
                 </div>
@@ -1891,6 +1950,7 @@ export function renderParentPortalView() {
               <input 
                 id="studio-ai-prompt" 
                 type="text" 
+                aria-label="Describe the custom item to generate with AI"
                 value="${escapeHtml(studioPromptText)}"
                 placeholder="${studioActiveCategory === 'weapon' ? 'e.g. Star-Plasma Saber or Hydro Blaster...' : studioActiveCategory === 'gear' ? 'e.g. Phoenix Flame Tiara or Cyber Jetpack...' : studioActiveCategory === 'furniture' ? 'e.g. Starlight Canopy Bed or Holo Gaming Desk...' : studioActiveCategory === 'toy' ? 'e.g. Super Trampoline or Laser Mouse...' : studioActiveCategory === 'food' ? 'e.g. Starberry Bites or Jungle Honeycomb...' : 'e.g. Sugar Plaque Overlord or Bedtime Gremlin...'}"
                 class="flex-1 bg-surface-container-high border border-surface-container-highest rounded-2xl px-4 py-2.5 text-xs font-bold text-inverse-surface focus:outline-hidden focus:border-cyan-400 shadow-inner"
@@ -2063,7 +2123,7 @@ export function renderParentPortalView() {
               ${studioGeneratedImage && Array.isArray(studioImageFeatures) && (studioImageFeatures.includes('edit') || studioImageFeatures.includes('cutout')) ? `
               <!-- Change it / Remove background (only when the image Worker supports them) -->
               <div id="studio-art-tools" class="w-full p-2.5 bg-slate-800/80 rounded-2xl border border-amber-400/30 flex flex-col gap-1.5">
-                <div class="text-[11px] font-bold text-amber-300">✏️ Change the picture</div>
+                <label for="studio-edit-art-input" class="text-[11px] font-bold text-amber-300">✏️ Change the picture</label>
                 ${studioImageFeatures.includes('edit') ? `
                   <div class="flex gap-1.5">
                     <input id="studio-edit-art-input" type="text" maxlength="200" value="${escapeHtml(studioEditText)}" placeholder="make it blue, add stars, bigger handle…" class="flex-1 min-w-0 px-2.5 py-1.5 rounded-xl bg-slate-900 border border-slate-600 text-xs text-white" ${studioArtBusy ? 'disabled' : ''} />
@@ -2118,7 +2178,7 @@ export function renderParentPortalView() {
               <summary class="cursor-pointer text-[11px] font-black text-cyan-300 px-1 py-1 select-none">Advanced 3D options (Spline)</summary>
               <div class="w-full p-2.5 bg-slate-800/80 rounded-2xl border border-cyan-400/30 flex flex-col gap-1.5">
                 <div class="flex items-center justify-between text-[11px] font-bold text-cyan-300">
-                  <span>Spline 3D Presets</span>
+                  <label for="studio-spline-preset-select">Spline 3D Presets</label>
                   <span class="text-[10px] text-slate-400">High-Res</span>
                 </div>
                 <select id="studio-spline-preset-select" class="w-full bg-slate-900 border border-slate-700 rounded-xl p-2 text-xs font-bold text-amber-300 focus:outline-hidden focus:border-cyan-400">
@@ -2133,6 +2193,7 @@ export function renderParentPortalView() {
                   <input 
                     id="studio-spline-url-input" 
                     type="url" 
+                    aria-label="Custom Spline 3D scene URL"
                     value="${escapeHtml(studioActiveSplineUrl)}" 
                     placeholder="Custom Spline URL..." 
                     class="flex-1 bg-slate-900 border border-slate-700 rounded-xl px-2 py-1 text-[11px] text-white focus:outline-hidden focus:border-cyan-400"
@@ -2280,10 +2341,15 @@ export function renderParentPortalView() {
                       </button>
                     `).join('')}
                   </div>
-                  <label class="text-[10px] font-bold text-cyan-300 uppercase tracking-wider mt-2 mb-1 block">Habit Bond Perk</label>
-                  <select id="studio-pet-synergy-select" class="w-full bg-slate-900 border border-slate-700 rounded-xl p-2 text-xs font-bold text-amber-300 focus:outline-hidden focus:border-cyan-400">
+                  ${renderFormField({
+                    id: 'studio-pet-synergy-select',
+                    label: 'Habit Bond Perk',
+                    labelClass: 'text-[10px] font-bold text-cyan-300 uppercase tracking-wider mt-2 mb-1 block',
+                    wrapperClass: null,
+                    controlHtml: `<select id="studio-pet-synergy-select" class="w-full bg-slate-900 border border-slate-700 rounded-xl p-2 text-xs font-bold text-amber-300 focus:outline-hidden focus:border-cyan-400">
                     ${STUDIO_PET_SYNERGIES.map(o => `<option value="${o.key}" ${studioPetSynergy === o.key ? 'selected' : ''}>${o.label}</option>`).join('')}
-                  </select>
+                  </select>`
+                  })}
                 </div>
               ` : studioActiveCategory === 'world_stash' ? `
                 <div class="w-full p-2.5 bg-slate-800/60 rounded-xl border border-slate-700/60 text-[11px] text-slate-300">
@@ -2346,28 +2412,34 @@ export function renderParentPortalView() {
 
               <!-- Name & Archetype in 2 Columns -->
               <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div>
-                  <label class="text-[10px] font-black uppercase text-on-surface-variant block mb-1">Item Name</label>
-                  <input 
+                ${renderFormField({
+                  id: 'studio-item-name',
+                  label: 'Item Name',
+                  labelClass: 'text-[10px] font-black uppercase text-on-surface-variant block mb-1',
+                  controlHtml: `<input 
                     id="studio-item-name" 
                     type="text" 
                     maxlength="60"
                     value="${escapeHtml(studioItemName)}"
                     class="w-full bg-surface-container-high border border-surface-container-highest rounded-xl p-2.5 text-xs font-bold text-inverse-surface focus:outline-hidden focus:border-cyan-400" 
-                  />
-                </div>
+                  />`
+                })}
 
-                <div>
-                  <label class="text-[10px] font-black uppercase text-on-surface-variant block mb-1">Archetype / Slot</label>
-                  ${studioActiveCategory === 'weapon' ? `
-                    <select id="studio-weapon-archetype" class="w-full bg-surface-container-high border border-surface-container-highest rounded-xl p-2.5 text-xs font-bold text-inverse-surface focus:outline-hidden focus:border-cyan-400">
+                ${studioActiveCategory === 'weapon' ? renderFormField({
+                  id: 'studio-weapon-archetype',
+                  label: 'Archetype / Slot',
+                  labelClass: 'text-[10px] font-black uppercase text-on-surface-variant block mb-1',
+                  controlHtml: `<select id="studio-weapon-archetype" class="w-full bg-surface-container-high border border-surface-container-highest rounded-xl p-2.5 text-xs font-bold text-inverse-surface focus:outline-hidden focus:border-cyan-400">
                       <option value="laser_sword" ${studioItemArchetype === 'laser_sword' ? 'selected' : ''}>⚡ Star-Plasma Saber (Energy Blade)</option>
                       <option value="blaster" ${studioItemArchetype === 'blaster' ? 'selected' : ''}>🔫 Turbo Hydro Blaster (Plaque Dissolver)</option>
                       <option value="hammer" ${studioItemArchetype === 'hammer' ? 'selected' : ''}>🔨 Meteor Shockwave Hammer (Smasher)</option>
                       <option value="shield_blaster" ${studioItemArchetype === 'shield_blaster' ? 'selected' : ''}>🛡️ Aegis Spark Cannon (Counter-Beam)</option>
-                    </select>
-                  ` : studioActiveCategory === 'gear' ? `
-                    <select id="studio-gear-archetype" class="w-full bg-surface-container-high border border-surface-container-highest rounded-xl p-2.5 text-xs font-bold text-inverse-surface focus:outline-hidden focus:border-cyan-400">
+                    </select>`
+                }) : studioActiveCategory === 'gear' ? renderFormField({
+                  id: 'studio-gear-archetype',
+                  label: 'Archetype / Slot',
+                  labelClass: 'text-[10px] font-black uppercase text-on-surface-variant block mb-1',
+                  controlHtml: `<select id="studio-gear-archetype" class="w-full bg-surface-container-high border border-surface-container-highest rounded-xl p-2.5 text-xs font-bold text-inverse-surface focus:outline-hidden focus:border-cyan-400">
                       ${studioSelectedSocket === 'head' ? `
                         <option value="visor" ${studioItemArchetype === 'visor' ? 'selected' : ''}>Cyber HUD Visor (Glow Bar)</option>
                         <option value="crown" ${studioItemArchetype === 'crown' ? 'selected' : ''}>Golden Horn Crown (Spikes)</option>
@@ -2388,53 +2460,70 @@ export function renderParentPortalView() {
                         <option value="starlight_bands" ${studioItemArchetype === 'starlight_bands' ? 'selected' : ''}>Starlight Ankle Bands (Glow Rings)</option>
                         <option value="lava_greaves" ${studioItemArchetype === 'lava_greaves' ? 'selected' : ''}>Lava Stomp Greaves (Molten Cracks)</option>
                       `}
-                    </select>
-                  ` : studioActiveCategory === 'furniture' ? `
-                    <select id="studio-furniture-type-select" class="w-full bg-surface-container-high border border-surface-container-highest rounded-xl p-2.5 text-xs font-bold text-inverse-surface focus:outline-hidden focus:border-cyan-400">
+                    </select>`
+                }) : studioActiveCategory === 'furniture' ? renderFormField({
+                  id: 'studio-furniture-type-select',
+                  label: 'Archetype / Slot',
+                  labelClass: 'text-[10px] font-black uppercase text-on-surface-variant block mb-1',
+                  controlHtml: `<select id="studio-furniture-type-select" class="w-full bg-surface-container-high border border-surface-container-highest rounded-xl p-2.5 text-xs font-bold text-inverse-surface focus:outline-hidden focus:border-cyan-400">
                       <option value="bed" ${studioFurnitureType === 'bed' ? 'selected' : ''}>🛏️ Hero Sleeping Bed</option>
                       <option value="desk" ${studioFurnitureType === 'desk' ? 'selected' : ''}>💻 Mission Study Desk</option>
                       <option value="petLounge" ${studioFurnitureType === 'petLounge' ? 'selected' : ''}>🛋️ Pet Lounge / Beanbag</option>
                       <option value="decor" ${studioFurnitureType === 'decor' ? 'selected' : ''}>🏆 Floor Decor / Trophy Stand</option>
                       <option value="rug" ${studioFurnitureType === 'rug' ? 'selected' : ''}>🌈 Room Adventure Rug</option>
-                    </select>
-                  ` : studioActiveCategory === 'toy' ? `
-                    <select id="studio-toy-type-select" class="w-full bg-surface-container-high border border-surface-container-highest rounded-xl p-2.5 text-xs font-bold text-inverse-surface focus:outline-hidden focus:border-cyan-400">
+                    </select>`
+                }) : studioActiveCategory === 'toy' ? renderFormField({
+                  id: 'studio-toy-type-select',
+                  label: 'Archetype / Slot',
+                  labelClass: 'text-[10px] font-black uppercase text-on-surface-variant block mb-1',
+                  controlHtml: `<select id="studio-toy-type-select" class="w-full bg-surface-container-high border border-surface-container-highest rounded-xl p-2.5 text-xs font-bold text-inverse-surface focus:outline-hidden focus:border-cyan-400">
                       <option value="trampoline" ${studioToyType === 'trampoline' ? 'selected' : ''}>🎪 Anti-Gravity Trampoline</option>
                       <option value="ball" ${studioToyType === 'ball' ? 'selected' : ''}>🚀 Turbo Ball Launcher</option>
                       <option value="laser" ${studioToyType === 'laser' ? 'selected' : ''}>✨ Starlight Laser Pointer</option>
                       <option value="puzzle" ${studioToyType === 'puzzle' ? 'selected' : ''}>🧩 Treat Puzzle Box</option>
-                    </select>
-                  ` : studioActiveCategory === 'food' ? `
-                    <select id="studio-food-theme-select" class="w-full bg-surface-container-high border border-surface-container-highest rounded-xl p-2.5 text-xs font-bold text-inverse-surface focus:outline-hidden focus:border-cyan-400">
+                    </select>`
+                }) : studioActiveCategory === 'food' ? renderFormField({
+                  id: 'studio-food-theme-select',
+                  label: 'Archetype / Slot',
+                  labelClass: 'text-[10px] font-black uppercase text-on-surface-variant block mb-1',
+                  controlHtml: `<select id="studio-food-theme-select" class="w-full bg-surface-container-high border border-surface-container-highest rounded-xl p-2.5 text-xs font-bold text-inverse-surface focus:outline-hidden focus:border-cyan-400">
                       <option value="orchard" ${studioFoodTheme === 'orchard' ? 'selected' : ''}>🍎 Orchard Harvest</option>
                       <option value="cosmic" ${studioFoodTheme === 'cosmic' ? 'selected' : ''}>🍓 Cosmic Stardust Berries</option>
                       <option value="jungle" ${studioFoodTheme === 'jungle' ? 'selected' : ''}>🍯 Jungle Honeycomb Feast</option>
                       <option value="ocean" ${studioFoodTheme === 'ocean' ? 'selected' : ''}>🌊 Tidepool Kelp Crunch</option>
-                    </select>
-                  ` : studioActiveCategory === 'pet' ? `
-                    <select id="studio-pet-archetype-select" class="w-full bg-surface-container-high border border-surface-container-highest rounded-xl p-2.5 text-xs font-bold text-inverse-surface focus:outline-hidden focus:border-cyan-400">
+                    </select>`
+                }) : studioActiveCategory === 'pet' ? renderFormField({
+                  id: 'studio-pet-archetype-select',
+                  label: 'Archetype / Slot',
+                  labelClass: 'text-[10px] font-black uppercase text-on-surface-variant block mb-1',
+                  controlHtml: `<select id="studio-pet-archetype-select" class="w-full bg-surface-container-high border border-surface-container-highest rounded-xl p-2.5 text-xs font-bold text-inverse-surface focus:outline-hidden focus:border-cyan-400">
                       ${STUDIO_PET_THEMES.map(t => `<option value="${t.archetype}" ${studioPetArchetype === t.archetype ? 'selected' : ''}>${t.label}</option>`).join('')}
-                    </select>
-                  ` : studioActiveCategory === 'world_stash' ? `
+                    </select>`
+                }) : studioActiveCategory === 'world_stash' ? `
+                  <div>
+                    <span class="text-[10px] font-black uppercase text-on-surface-variant block mb-1">Archetype / Slot</span>
                     <div class="w-full bg-surface-container-high border border-surface-container-highest rounded-xl p-2.5 text-xs font-bold text-on-surface-variant">
                       Set the stash type in the island panel below.
                     </div>
-                  ` : `
-                    <select id="studio-boss-domain-select" class="w-full bg-surface-container-high border border-surface-container-highest rounded-xl p-2.5 text-xs font-bold text-inverse-surface focus:outline-hidden focus:border-cyan-400">
+                  </div>
+                ` : renderFormField({
+                  id: 'studio-boss-domain-select',
+                  label: 'Archetype / Slot',
+                  labelClass: 'text-[10px] font-black uppercase text-on-surface-variant block mb-1',
+                  controlHtml: `<select id="studio-boss-domain-select" class="w-full bg-surface-container-high border border-surface-container-highest rounded-xl p-2.5 text-xs font-bold text-inverse-surface focus:outline-hidden focus:border-cyan-400">
                       <option value="dental" ${studioBossDomain === 'dental' ? 'selected' : ''}>🪥 Dental & Tooth Brushing</option>
                       <option value="bedtime" ${studioBossDomain === 'bedtime' ? 'selected' : ''}>🌙 Sleep & Bedtime Routine</option>
                       <option value="screens" ${studioBossDomain === 'screens' ? 'selected' : ''}>📱 Screen Time Management</option>
                       <option value="nutrition" ${studioBossDomain === 'nutrition' ? 'selected' : ''}>🥦 Healthy Eating & Veggies</option>
-                    </select>
-                  `}
-                </div>
+                    </select>`
+                })}
               </div>
 
               <!-- Price & Aura in 2 Columns -->
               <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 bg-surface-container-high/60 p-3 rounded-2xl border border-surface-container-highest">
                 <div>
                   <div class="flex items-center justify-between mb-1">
-                    <label class="text-[10px] font-black uppercase text-on-surface-variant">Price in Tokens</label>
+                    <label for="studio-gear-price" class="text-[10px] font-black uppercase text-on-surface-variant">Price in Tokens</label>
                     <span class="text-xs font-black text-amber-400">🪙 ${studioItemPrice}</span>
                   </div>
                   <input 
@@ -2448,17 +2537,19 @@ export function renderParentPortalView() {
                   />
                 </div>
 
-                <div>
-                  <label class="text-[10px] font-black uppercase text-on-surface-variant block mb-1">Visual Aura</label>
-                  <select id="studio-item-aura" class="w-full bg-surface-container border border-surface-container-highest rounded-xl p-2 text-xs font-bold text-inverse-surface focus:outline-hidden focus:border-cyan-400">
+                ${renderFormField({
+                  id: 'studio-item-aura',
+                  label: 'Visual Aura',
+                  labelClass: 'text-[10px] font-black uppercase text-on-surface-variant block mb-1',
+                  controlHtml: `<select id="studio-item-aura" class="w-full bg-surface-container border border-surface-container-highest rounded-xl p-2 text-xs font-bold text-inverse-surface focus:outline-hidden focus:border-cyan-400">
                     <option value="none" ${studioItemAura === 'none' ? 'selected' : ''}>None (Metallic)</option>
                     <option value="electric" ${studioItemAura === 'electric' ? 'selected' : ''}>⚡ Electric Spark (Cyan)</option>
                     <option value="fire" ${studioItemAura === 'fire' ? 'selected' : ''}>🔥 Blazing Fire (Orange)</option>
                     <option value="stardust" ${studioItemAura === 'stardust' ? 'selected' : ''}>✨ Stardust Sparkles (Gold)</option>
                     <option value="cosmic" ${studioItemAura === 'cosmic' ? 'selected' : ''}>🌟 Cosmic Aurora (Cyan)</option>
                     <option value="wind" ${studioItemAura === 'wind' ? 'selected' : ''}>🌬️ Wind Swirl (Teal)</option>
-                  </select>
-                </div>
+                  </select>`
+                })}
               </div>
 
               <!-- Gameplay Buffs / Stat Multipliers Card -->
@@ -2476,7 +2567,7 @@ export function renderParentPortalView() {
 
                   <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     <div>
-                      <select id="studio-gear-stat-type" class="w-full bg-surface-container border border-surface-container-highest rounded-xl p-2 text-xs font-bold text-inverse-surface focus:outline-hidden focus:border-cyan-400">
+                      <select id="studio-gear-stat-type" aria-label="Gameplay stat buff type" class="w-full bg-surface-container border border-surface-container-highest rounded-xl p-2 text-xs font-bold text-inverse-surface focus:outline-hidden focus:border-cyan-400">
                         <option value="damage_boost" ${studioStatType === 'damage_boost' ? 'selected' : ''}>⚔️ +Boss Battle Damage</option>
                         ${studioActiveCategory === 'gear' ? `
                           <option value="coin_boost" ${studioStatType === 'coin_boost' ? 'selected' : ''}>🪙 +Habit Tokens</option>
@@ -2489,7 +2580,7 @@ export function renderParentPortalView() {
 
                     <div>
                       <div class="flex items-center justify-between mb-0.5">
-                        <span class="text-[10px] font-black uppercase text-on-surface-variant">Bonus Power</span>
+                        <label for="studio-gear-stat-percent" class="text-[10px] font-black uppercase text-on-surface-variant">Bonus Power</label>
                         <span id="studio-stat-percent-label" class="text-xs font-black text-cyan-400">+${studioStatPercent}%</span>
                       </div>
                       <input 
@@ -2507,7 +2598,7 @@ export function renderParentPortalView() {
               ` : studioActiveCategory === 'furniture' ? `
                 <div class="p-3.5 bg-surface-container-high/60 rounded-2xl border border-surface-container-highest flex flex-col gap-2">
                   <div class="flex items-center justify-between">
-                    <span class="text-xs font-headline font-black text-cyan-400 uppercase tracking-wider">HQ Comfort Level</span>
+                    <label for="studio-furniture-comfort-slider" class="text-xs font-headline font-black text-cyan-400 uppercase tracking-wider">HQ Comfort Level</label>
                     <span id="studio-comfort-badge" class="px-2 py-0.5 rounded-full text-xs font-black bg-cyan-400/20 text-cyan-300 border border-cyan-400/40">
                       +${studioFurnitureComfort} Comfort XP
                     </span>
@@ -2528,7 +2619,7 @@ export function renderParentPortalView() {
               ` : studioActiveCategory === 'toy' ? `
                 <div class="p-3.5 bg-surface-container-high/60 rounded-2xl border border-surface-container-highest flex flex-col gap-2">
                   <div class="flex items-center justify-between">
-                    <span class="text-xs font-headline font-black text-cyan-400 uppercase tracking-wider">Play Session Refill</span>
+                    <label for="studio-toy-amount-slider" class="text-xs font-headline font-black text-cyan-400 uppercase tracking-wider">Play Session Refill</label>
                     <span id="studio-toy-badge" class="px-2 py-0.5 rounded-full text-xs font-black bg-cyan-400/20 text-cyan-300 border border-cyan-400/40">
                       +${studioToyAmount} ${studioToyStat.toUpperCase()}
                     </span>
@@ -2556,22 +2647,28 @@ export function renderParentPortalView() {
                   </div>
 
                   <div class="grid grid-cols-3 gap-2">
-                    <div>
-                      <span class="text-[9px] font-black uppercase text-on-surface-variant block">Hunger</span>
-                      <input id="studio-food-hunger-slider" type="range" min="10" max="60" step="5" value="${studioFoodHungerFill}" class="w-full accent-cyan-400 mt-1" />
-                    </div>
-                    <div>
-                      <span class="text-[9px] font-black uppercase text-on-surface-variant block">Energy</span>
-                      <input id="studio-food-energy-slider" type="range" min="0" max="50" step="5" value="${studioFoodEnergyFill}" class="w-full accent-cyan-400 mt-1" />
-                    </div>
-                    <div>
-                      <span class="text-[9px] font-black uppercase text-on-surface-variant block">Joy</span>
-                      <input id="studio-food-joy-slider" type="range" min="0" max="50" step="5" value="${studioFoodJoyBoost}" class="w-full accent-cyan-400 mt-1" />
-                    </div>
+                    ${renderFormField({
+                      id: 'studio-food-hunger-slider',
+                      label: 'Hunger',
+                      labelClass: 'text-[9px] font-black uppercase text-on-surface-variant block',
+                      controlHtml: `<input id="studio-food-hunger-slider" type="range" min="10" max="60" step="5" value="${studioFoodHungerFill}" class="w-full accent-cyan-400 mt-1" />`
+                    })}
+                    ${renderFormField({
+                      id: 'studio-food-energy-slider',
+                      label: 'Energy',
+                      labelClass: 'text-[9px] font-black uppercase text-on-surface-variant block',
+                      controlHtml: `<input id="studio-food-energy-slider" type="range" min="0" max="50" step="5" value="${studioFoodEnergyFill}" class="w-full accent-cyan-400 mt-1" />`
+                    })}
+                    ${renderFormField({
+                      id: 'studio-food-joy-slider',
+                      label: 'Joy',
+                      labelClass: 'text-[9px] font-black uppercase text-on-surface-variant block',
+                      controlHtml: `<input id="studio-food-joy-slider" type="range" min="0" max="50" step="5" value="${studioFoodJoyBoost}" class="w-full accent-cyan-400 mt-1" />`
+                    })}
                   </div>
 
                   <div class="flex items-center justify-between pt-1 border-t border-surface-container-highest">
-                    <span class="text-[10px] font-black uppercase text-on-surface-variant">Servings per Purchase:</span>
+                    <label for="studio-food-quantity-slider" class="text-[10px] font-black uppercase text-on-surface-variant">Servings per Purchase:</label>
                     <div class="flex items-center gap-2">
                       <input id="studio-food-quantity-slider" type="range" min="1" max="10" step="1" value="${studioFoodQuantity}" class="w-28 accent-cyan-400" />
                       <span id="studio-food-quantity-val" class="text-xs font-black text-cyan-400">${studioFoodQuantity}x</span>
@@ -2605,7 +2702,7 @@ export function renderParentPortalView() {
                         </button>
                       `).join('')}
                     </div>
-                    <select id="studio-landmark-preset-select" class="w-full bg-surface-container border border-surface-container-highest rounded-xl p-2 text-xs font-bold text-inverse-surface mt-1 focus:outline-hidden focus:border-cyan-400">
+                    <select id="studio-landmark-preset-select" aria-label="Landmark biome placement" class="w-full bg-surface-container border border-surface-container-highest rounded-xl p-2 text-xs font-bold text-inverse-surface mt-1 focus:outline-hidden focus:border-cyan-400">
                       ${BIOME_PLACEMENT_PRESETS.map(preset => `
                         <option value="${preset.id}" ${studioLandmarkPreset === preset.id ? 'selected' : ''}>
                           ${preset.name} (${preset.biomeId.replace('_', ' ')})
@@ -2615,14 +2712,14 @@ export function renderParentPortalView() {
                     <div class="grid grid-cols-2 gap-2 mt-1">
                       <div>
                         <div class="flex items-center justify-between text-[10px] font-black uppercase text-on-surface-variant">
-                          <span>Tokens</span>
+                          <label for="studio-landmark-coins-slider">Tokens</label>
                           <span id="studio-landmark-coins-val" class="text-cyan-400">🪙 ${studioLandmarkCoins}</span>
                         </div>
                         <input id="studio-landmark-coins-slider" type="range" min="15" max="100" step="5" value="${studioLandmarkCoins}" class="w-full accent-cyan-400 mt-1" />
                       </div>
                       <div>
                         <div class="flex items-center justify-between text-[10px] font-black uppercase text-on-surface-variant">
-                          <span>Sparks</span>
+                          <label for="studio-landmark-sparks-slider">Sparks</label>
                           <span id="studio-landmark-sparks-val" class="text-cyan-400">⚡ ${studioLandmarkSparks}</span>
                         </div>
                         <input id="studio-landmark-sparks-slider" type="range" min="5" max="50" step="5" value="${studioLandmarkSparks}" class="w-full accent-cyan-400 mt-1" />
@@ -2630,17 +2727,17 @@ export function renderParentPortalView() {
                     </div>
                   ` : `
                     <div class="flex items-center justify-between text-xs font-bold text-amber-400">
-                      <span>Habit Streak Required:</span>
+                      <label for="studio-stash-streak-slider">Habit Streak Required:</label>
                       <span id="studio-stash-streak-val">🔥 ${studioBountyStreakDays}-Day Streak</span>
                     </div>
                     <input id="studio-stash-streak-slider" type="range" min="1" max="14" step="1" value="${studioBountyStreakDays}" class="w-full accent-amber-400" />
-                    <select id="studio-stash-biome-select" class="w-full bg-surface-container border border-surface-container-highest rounded-xl p-2 text-xs font-bold text-inverse-surface focus:outline-hidden focus:border-cyan-400">
+                    <select id="studio-stash-biome-select" aria-label="Streak crate biome" class="w-full bg-surface-container border border-surface-container-highest rounded-xl p-2 text-xs font-bold text-inverse-surface focus:outline-hidden focus:border-cyan-400">
                       <option value="whispering_meadows">Whispering Meadows (Morning)</option>
                       <option value="sunken_lagoon">Sunken Lagoon (Afternoon)</option>
                       <option value="molten_volcano">Molten Volcano (Evening)</option>
                       <option value="crystal_summit">Crystal Summit (Bedtime)</option>
                     </select>
-                    <input id="studio-stash-coins-slider" type="range" min="50" max="300" step="25" value="${studioItemPrice || 100}" class="w-full accent-cyan-400" />
+                    <input id="studio-stash-coins-slider" aria-label="Streak crate token reward" type="range" min="50" max="300" step="25" value="${studioItemPrice || 100}" class="w-full accent-cyan-400" />
                   `}
                 </div>
               ` : studioActiveCategory === 'pet' ? `
@@ -2650,8 +2747,13 @@ export function renderParentPortalView() {
                     <span class="px-2 py-0.5 rounded-full text-xs font-black bg-cyan-400/20 text-cyan-300 border border-cyan-400/40">🥚 3 taps to hatch</span>
                   </div>
                   <p class="text-[11px] text-on-surface-variant">The companion arrives as a Magic Egg in the Pet Sanctuary. It bonds with the chosen habit.</p>
-                  <label class="text-[10px] font-black uppercase text-on-surface-variant block">Sleepy voice line</label>
-                  <input id="studio-pet-sleep-input" type="text" maxlength="160" value="${escapeHtml(studioPetSleep)}" class="w-full bg-surface-container border border-surface-container-highest rounded-xl p-2 text-xs font-bold text-inverse-surface focus:outline-hidden focus:border-cyan-400" />
+                  ${renderFormField({
+                    id: 'studio-pet-sleep-input',
+                    label: 'Sleepy voice line',
+                    labelClass: 'text-[10px] font-black uppercase text-on-surface-variant block',
+                    wrapperClass: null,
+                    controlHtml: `<input id="studio-pet-sleep-input" type="text" maxlength="160" value="${escapeHtml(studioPetSleep)}" class="w-full bg-surface-container border border-surface-container-highest rounded-xl p-2 text-xs font-bold text-inverse-surface focus:outline-hidden focus:border-cyan-400" />`
+                  })}
                 </div>
               ` : `
                 <div class="p-3.5 bg-surface-container-high/60 rounded-2xl border border-surface-container-highest flex flex-col gap-2">
@@ -2662,34 +2764,40 @@ export function renderParentPortalView() {
                     </span>
                   </div>
                   <div class="grid grid-cols-2 gap-3">
-                    <div>
-                      <span class="text-[9px] font-black uppercase text-on-surface-variant block mb-1">Health (HP)</span>
-                      <input id="studio-boss-hp-slider" type="range" min="100" max="500" step="25" value="${studioBossHp}" class="w-full accent-cyan-400" />
-                    </div>
-                    <div>
-                      <span class="text-[9px] font-black uppercase text-on-surface-variant block mb-1">Token Bounty</span>
-                      <input id="studio-boss-coins-slider" type="range" min="20" max="120" step="10" value="${studioBossCoins}" class="w-full accent-cyan-400" />
-                    </div>
+                    ${renderFormField({
+                      id: 'studio-boss-hp-slider',
+                      label: 'Health (HP)',
+                      labelClass: 'text-[9px] font-black uppercase text-on-surface-variant block mb-1',
+                      controlHtml: `<input id="studio-boss-hp-slider" type="range" min="100" max="500" step="25" value="${studioBossHp}" class="w-full accent-cyan-400" />`
+                    })}
+                    ${renderFormField({
+                      id: 'studio-boss-coins-slider',
+                      label: 'Token Bounty',
+                      labelClass: 'text-[9px] font-black uppercase text-on-surface-variant block mb-1',
+                      controlHtml: `<input id="studio-boss-coins-slider" type="range" min="20" max="120" step="10" value="${studioBossCoins}" class="w-full accent-cyan-400" />`
+                    })}
                   </div>
                 </div>
               `}
 
               <!-- Lore & Voice Line -->
               <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div>
-                  <label class="text-[10px] font-black uppercase text-on-surface-variant block mb-1">Lore / Description</label>
-                  <input 
+                ${renderFormField({
+                  id: 'studio-item-desc',
+                  label: 'Lore / Description',
+                  labelClass: 'text-[10px] font-black uppercase text-on-surface-variant block mb-1',
+                  controlHtml: `<input 
                     id="studio-item-desc" 
                     type="text" 
                     maxlength="160"
                     value="${escapeHtml(studioItemDesc)}"
                     placeholder="e.g. Forged from starlight for extra courage!"
                     class="w-full bg-surface-container-high border border-surface-container-highest rounded-xl p-2.5 text-xs font-bold text-inverse-surface focus:outline-hidden focus:border-cyan-400" 
-                  />
-                </div>
+                  />`
+                })}
 
                 <div>
-                  <label class="text-[10px] font-black uppercase text-on-surface-variant block mb-1 flex items-center gap-1">
+                  <label for="studio-item-voiceline" class="text-[10px] font-black uppercase text-on-surface-variant block mb-1 flex items-center gap-1">
                     <span class="material-symbols-outlined text-xs text-cyan-400">record_voice_over</span>
                     <span>${studioActiveCategory === 'boss' ? 'Boss Taunt Rally' : 'Rex Voice Line'}</span>
                   </label>
@@ -2704,7 +2812,7 @@ export function renderParentPortalView() {
                 </div>
 
                 <div>
-                  <label class="text-[10px] font-black uppercase text-on-surface-variant block mb-1 flex items-center gap-1">
+                  <label for="studio-crafted-by-input" class="text-[10px] font-black uppercase text-on-surface-variant block mb-1 flex items-center gap-1">
                     <span class="material-symbols-outlined text-xs text-amber-400">palette</span>
                     <span>Crafted By (Author Signature Badge)</span>
                   </label>
@@ -2747,31 +2855,36 @@ export function renderParentPortalView() {
                   </label>
                 </div>
 
-                <div class="flex items-center gap-2">
-                  <span class="text-xs text-slate-300 font-bold">Target Hero:</span>
-                  <select id="studio-target-child-select" class="flex-1 bg-slate-900 border border-slate-700 rounded-xl p-1.5 text-xs font-bold text-cyan-300">
+                ${renderFormField({
+                  id: 'studio-target-child-select',
+                  label: 'Target Hero:',
+                  labelClass: 'text-xs text-slate-300 font-bold',
+                  wrapperClass: 'flex items-center gap-2',
+                  controlHtml: `<select id="studio-target-child-select" class="flex-1 bg-slate-900 border border-slate-700 rounded-xl p-1.5 text-xs font-bold text-cyan-300">
                     <option value="all">🌟 All Children in Household</option>
                     ${(store.getState().heroes || []).map(h => `
                       <option value="${h.id}" ${studioTargetChildProfile === h.id ? 'selected' : ''}>🦸 ${escapeHtml(h.name)}</option>
                     `).join('')}
-                  </select>
-                </div>
+                  </select>`
+                })}
 
                 ${studioDeliveryMethod === 'habit_bounty' ? `
                   <div class="flex flex-col gap-2 pt-2 border-t border-slate-700">
-                    <div class="flex items-center justify-between text-xs text-slate-300 font-bold">
-                      <span>Habit:</span>
-                      <select id="studio-bounty-habit-select" class="bg-slate-900 border border-slate-700 rounded-xl p-1.5 text-xs text-cyan-300 font-bold">
+                    ${renderFormField({
+                      id: 'studio-bounty-habit-select',
+                      label: 'Habit:',
+                      wrapperClass: 'flex items-center justify-between text-xs text-slate-300 font-bold',
+                      controlHtml: `<select id="studio-bounty-habit-select" class="bg-slate-900 border border-slate-700 rounded-xl p-1.5 text-xs text-cyan-300 font-bold">
                         <option value="brush_teeth" ${studioBountyHabitId === 'brush_teeth' ? 'selected' : ''}>🪥 Brush Teeth</option>
                         <option value="drink_water" ${studioBountyHabitId === 'drink_water' ? 'selected' : ''}>💧 Drink Water</option>
                         <option value="tidy_toys" ${studioBountyHabitId === 'tidy_toys' ? 'selected' : ''}>🧸 Tidy Up Toys</option>
                         <option value="eat_healthy_snack" ${studioBountyHabitId === 'eat_healthy_snack' ? 'selected' : ''}>🍎 Healthy Snack</option>
                         <option value="make_bed" ${studioBountyHabitId === 'make_bed' ? 'selected' : ''}>🛏️ Make Bed</option>
                         <option value="any" ${studioBountyHabitId === 'any' ? 'selected' : ''}>⭐ Any Habit</option>
-                      </select>
-                    </div>
+                      </select>`
+                    })}
                     <div class="flex items-center justify-between text-xs text-slate-300 font-bold">
-                      <span>Streak:</span>
+                      <label for="studio-bounty-streak-slider">Streak:</label>
                       <span id="studio-bounty-streak-val" class="text-cyan-300 font-black">${studioBountyStreakDays} Days</span>
                     </div>
                     <input type="range" id="studio-bounty-streak-slider" min="1" max="7" value="${studioBountyStreakDays}" class="w-full accent-cyan-400" />
@@ -2851,7 +2964,7 @@ export function renderParentPortalView() {
                     <div class="p-3.5 rounded-2xl bg-surface-container-high border-2 border-cyan-400/40 shadow-md flex flex-col justify-between gap-2.5">
                       <div class="flex items-start gap-3">
                         <div class="w-10 h-10 rounded-xl bg-cyan-950/80 border border-cyan-400/40 flex items-center justify-center text-xl shadow-sm shrink-0">
-                          ${item.image ? `<img src="${escapeHtml(safeImageUrl(item.image))}" class="w-8 h-8 object-contain" />` : `<span class="material-symbols-outlined text-cyan-300">swords</span>`}
+                          ${item.image ? renderAccessibleImage({ src: item.image, decorative: true, className: 'w-8 h-8 object-contain' }) : `<span class="material-symbols-outlined text-cyan-300">swords</span>`}
                         </div>
                         <div class="min-w-0 flex-1">
                           <div class="flex items-center gap-1.5 flex-wrap">
@@ -2887,7 +3000,7 @@ export function renderParentPortalView() {
                     <div class="p-3.5 rounded-2xl bg-surface-container-high border-2 border-amber-400/30 shadow-md flex flex-col justify-between gap-2.5">
                       <div class="flex items-start gap-3">
                         <div class="w-10 h-10 rounded-xl flex items-center justify-center text-xl shadow-sm shrink-0" style="background-color: ${item.primaryColor || '#06b6d4'};">
-                          ${item.image ? `<img src="${escapeHtml(safeImageUrl(item.image))}" class="w-8 h-8 object-contain" />` : `<span class="material-symbols-outlined text-white">${escapeHtml(item.icon || 'shield')}</span>`}
+                          ${item.image ? renderAccessibleImage({ src: item.image, decorative: true, className: 'w-8 h-8 object-contain' }) : `<span class="material-symbols-outlined text-white">${escapeHtml(item.icon || 'shield')}</span>`}
                         </div>
                         <div class="min-w-0 flex-1">
                           <div class="flex items-center gap-1.5">
@@ -3251,6 +3364,7 @@ export function renderParentPortalView() {
               <input
                 id="analytics-chat-input"
                 type="text"
+                aria-label="Ask AI Data Assistant"
                 autocomplete="off"
                 placeholder="Ask about routines, screen balance, streaks, or pending chores..."
                 class="flex-1 bg-surface-container-high border border-surface-container-highest focus:border-primary focus:ring-1 focus:ring-primary rounded-2xl px-4 py-3 text-xs sm:text-sm text-on-surface placeholder:text-on-surface-variant/60 font-semibold transition-all outline-none"
@@ -3504,7 +3618,23 @@ export function renderParentPortalView() {
             </ul>
           </details>
 
-          <!-- App build + clean reload: the header badge is hidden on phones, so it lives here too -->
+          <!-- Fridge Display mode (per-device kiosk board) -->
+          <div class="bg-surface-container rounded-3xl p-4 sm:p-5 border-2 border-surface-container-highest card-shadow flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div class="flex items-center gap-3 min-w-0">
+              <div class="w-10 h-10 rounded-2xl bg-surface-container-high text-cyan-300 flex items-center justify-center shrink-0">
+                <span class="material-symbols-outlined" style="font-variation-settings: 'FILL' 1;">kitchen</span>
+              </div>
+              <div class="min-w-0">
+                <h3 class="font-headline text-sm font-black text-inverse-surface">Fridge Display</h3>
+                <p class="text-[11px] text-on-surface-variant font-bold">Turn this device into the family Fridge Display board. Saved on this device only.</p>
+              </div>
+            </div>
+            <button id="parent-fridge-mode-btn" type="button" class="shrink-0 bg-cyan-500/20 hover:bg-cyan-500/30 text-cyan-300 border border-cyan-400/40 font-headline text-xs font-black px-4 py-2.5 rounded-2xl chunky-btn-sm flex items-center justify-center gap-1.5 active:scale-95">
+              <span class="material-symbols-outlined text-base" style="font-variation-settings: 'FILL' 1;">kitchen</span> Turn on Fridge Mode
+            </button>
+          </div>
+
+          <!-- App build + clean reload -->
           <div class="bg-surface-container rounded-3xl p-4 sm:p-5 border-2 border-surface-container-highest card-shadow flex items-center justify-between gap-3">
             <div class="flex items-center gap-3 min-w-0">
               <div class="w-10 h-10 rounded-2xl bg-surface-container-high text-primary flex items-center justify-center shrink-0">
@@ -3539,7 +3669,12 @@ export function renderParentPortalView() {
                   <div class="bg-surface-container-high rounded-2xl p-4 border-2 border-surface-container-highest flex flex-col gap-3">
                     <div class="flex items-center justify-between">
                       <div class="flex items-center gap-2.5">
-                        <img src="${escapeHtml(safeImageUrl(h.avatar, KID_AVATARS[0].url))}" class="w-10 h-10 rounded-full border-2 border-primary object-cover" />
+                        ${renderAccessibleImage({
+                          src: h.avatar,
+                          fallbackSrc: KID_AVATARS[0].url,
+                          decorative: true,
+                          className: 'w-10 h-10 rounded-full border-2 border-primary object-cover'
+                        })}
                         <div class="flex flex-col">
                           <span class="font-headline text-sm font-black text-inverse-surface">${escapeHtml(h.name)}</span>
                           <span class="text-[10px] text-on-surface-variant font-bold">${escapeHtml(h.role)}</span>
@@ -3653,7 +3788,12 @@ export function renderParentPortalView() {
                 return `
                   <div class="bg-surface-container-high rounded-2xl p-4 border-2 border-surface-container-highest flex flex-col gap-3">
                     <div class="flex items-center gap-2.5">
-                      <img src="${escapeHtml(safeImageUrl(h.avatar, KID_AVATARS[0].url))}" class="w-10 h-10 rounded-full border-2 border-primary object-cover" />
+                      ${renderAccessibleImage({
+                        src: h.avatar,
+                        fallbackSrc: KID_AVATARS[0].url,
+                        decorative: true,
+                        className: 'w-10 h-10 rounded-full border-2 border-primary object-cover'
+                      })}
                       <div class="flex flex-col">
                         <span class="font-headline text-sm font-black text-inverse-surface">${escapeHtml(h.name)}</span>
                         <span class="text-[10px] text-on-surface-variant font-bold">Today's Reminders</span>
@@ -3761,6 +3901,7 @@ export function renderParentPortalView() {
                   <input
                     id="parent-new-phrase-input"
                     type="text"
+                    aria-label="New companion phrase"
                     maxlength="220"
                     placeholder="Type a new companion phrase (e.g. Awesome job today, {name}!)..."
                     class="flex-1 bg-surface-container-lowest text-inverse-surface text-xs sm:text-sm font-semibold rounded-xl px-3.5 py-2.5 border border-surface-container-highest focus:outline-none focus:border-[#00d2d3]"
@@ -3787,6 +3928,7 @@ export function renderParentPortalView() {
                             <input
                               id="parent-edit-phrase-input"
                               type="text"
+                              aria-label="Edit companion phrase"
                               maxlength="220"
                               value="${escapeHtml(phrase.text)}"
                               class="flex-1 bg-surface-container-lowest text-inverse-surface text-xs sm:text-sm font-semibold rounded-xl px-3 py-2 border border-[#00d2d3] focus:outline-none"
@@ -3953,6 +4095,15 @@ export function renderParentPortalView() {
                     <span class="px-3 py-1 rounded-full text-[10px] font-black uppercase bg-secondary text-on-secondary border-secondary-container shadow-xs">✓ Always on</span>
                   </div>
                   <p class="text-xs text-on-surface-variant">Require entering your secret 4–8 digit PIN code to unlock the Parent Portal.</p>
+                  ${
+                    !isPasskeySupported()
+                      ? `<p id="pin-http-fallback-note" class="text-[10px] font-bold text-secondary bg-secondary/10 border border-secondary/30 rounded-xl px-2.5 py-1.5 leading-snug">${
+                          settings.pinLockEnabled === false
+                            ? 'Plain HTTP device detected: PIN fallback stays active on this device because Fingerprint passkeys require HTTPS.'
+                            : 'Plain HTTP device detected: this device uses PIN fallback when Fingerprint passkeys are unavailable.'
+                        }</p>`
+                      : ''
+                  }
                 </div>
 
                 <div class="flex flex-col gap-2 pt-2 border-t border-surface-container-highest/60">
@@ -4203,15 +4354,20 @@ export function renderParentPortalView() {
 
               <!-- 5. Restricted Topics -->
               <div class="flex flex-col gap-1 pt-2 border-t border-surface-container-highest">
-                <label class="text-xs font-black text-inverse-surface">🚫 Restricted / Forbidden Topics</label>
-                <input
+                ${renderFormField({
+                  id: 'admin-restricted-topics-input',
+                  label: '🚫 Restricted / Forbidden Topics',
+                  labelClass: 'text-xs font-black text-inverse-surface',
+                  wrapperClass: null,
+                  controlHtml: `<input
                   type="text"
                   id="admin-restricted-topics-input"
                   data-keep-draft="rex-topics"
                   placeholder="e.g. scary monsters, sweets, sugar bugs"
                   value="${escapeHtml((settings.restrictedTopics || []).join(', '))}"
                   class="bg-surface-container-lowest border-2 border-surface-container-highest rounded-xl px-3.5 py-2.5 text-xs text-inverse-surface focus:outline-hidden focus:border-secondary font-medium"
-                />
+                />`
+                })}
                 <span class="text-[10px] text-on-surface-variant">Separate topics with commas. Saves when you press Enter or leave the box. Rex won't bring these up.</span>
               </div>
             </div>
@@ -4291,23 +4447,32 @@ function renderAddParentModal() {
 
         <div class="flex flex-col gap-4">
           <div>
-            <label class="block text-xs font-black text-on-surface-variant uppercase mb-1">Parent Email Address *</label>
-            <input type="email" id="new-parent-email" placeholder="e.g. parent@family.com" class="w-full bg-surface-container-high border-2 border-surface-container-highest rounded-xl px-4 py-3 text-sm font-bold text-inverse-surface focus:border-secondary focus:outline-hidden" />
+            ${renderFormField({
+              id: 'new-parent-email',
+              label: 'Parent Email Address *',
+              labelClass: 'block text-xs font-black text-on-surface-variant uppercase mb-1',
+              wrapperClass: null,
+              controlHtml: `<input type="email" id="new-parent-email" placeholder="e.g. parent@family.com" class="w-full bg-surface-container-high border-2 border-surface-container-highest rounded-xl px-4 py-3 text-sm font-bold text-inverse-surface focus:border-secondary focus:outline-hidden" />`
+            })}
             <span class="text-[10px] text-on-surface-variant font-medium mt-1 block">Used for Google Sign-In and adult authorization permissions</span>
           </div>
 
-          <div>
-            <label class="block text-xs font-black text-on-surface-variant uppercase mb-1">Parent Name / Nickname</label>
-            <input type="text" id="new-parent-name" placeholder="e.g. Mom, Dad, Grandma" class="w-full bg-surface-container-high border-2 border-surface-container-highest rounded-xl px-4 py-3 text-sm font-bold text-inverse-surface focus:border-secondary focus:outline-hidden" />
-          </div>
+          ${renderFormField({
+            id: 'new-parent-name',
+            label: 'Parent Name / Nickname',
+            labelClass: 'block text-xs font-black text-on-surface-variant uppercase mb-1',
+            controlHtml: `<input type="text" id="new-parent-name" placeholder="e.g. Mom, Dad, Grandma" class="w-full bg-surface-container-high border-2 border-surface-container-highest rounded-xl px-4 py-3 text-sm font-bold text-inverse-surface focus:border-secondary focus:outline-hidden" />`
+          })}
 
-          <div>
-            <label class="block text-xs font-black text-on-surface-variant uppercase mb-1">Administrator Role</label>
-            <select id="new-parent-role" class="w-full bg-surface-container-high border-2 border-surface-container-highest rounded-xl px-4 py-2.5 text-sm font-bold text-inverse-surface focus:border-secondary focus:outline-hidden">
+          ${renderFormField({
+            id: 'new-parent-role',
+            label: 'Administrator Role',
+            labelClass: 'block text-xs font-black text-on-surface-variant uppercase mb-1',
+            controlHtml: `<select id="new-parent-role" class="w-full bg-surface-container-high border-2 border-surface-container-highest rounded-xl px-4 py-2.5 text-sm font-bold text-inverse-surface focus:border-secondary focus:outline-hidden">
               <option value="admin">Co-Parent Admin (Approvals, Balances & Settings)</option>
               <option value="owner">Household Co-Owner (Full Authority)</option>
-            </select>
-          </div>
+            </select>`
+          })}
         </div>
 
         <div class="flex gap-2.5 pt-3 border-t border-surface-container-highest">
@@ -4341,20 +4506,30 @@ function renderAddKidModal() {
         </div>
 
         <div class="flex flex-col gap-4">
-          <div>
-            <label class="block text-xs font-black text-on-surface-variant uppercase mb-1">Child's Name</label>
-            <input type="text" id="new-kid-name" placeholder="e.g. Liam, Leo, Noah" class="w-full bg-surface-container-high border-2 border-surface-container-highest rounded-xl px-4 py-3 text-sm font-bold text-inverse-surface focus:border-primary focus:outline-hidden" />
-          </div>
+          ${renderFormField({
+            id: 'new-kid-name',
+            label: "Child's Name",
+            labelClass: 'block text-xs font-black text-on-surface-variant uppercase mb-1',
+            controlHtml: `<input type="text" id="new-kid-name" placeholder="e.g. Liam, Leo, Noah" class="w-full bg-surface-container-high border-2 border-surface-container-highest rounded-xl px-4 py-3 text-sm font-bold text-inverse-surface focus:border-primary focus:outline-hidden" />`
+          })}
 
-          <div>
-            <label class="block text-xs font-black text-on-surface-variant uppercase mb-1">Adventurer Title / Role</label>
-            <input type="text" id="new-kid-role" placeholder="e.g. Dragon Explorer, Cyber Knight" value="Dragon Explorer" class="w-full bg-surface-container-high border-2 border-surface-container-highest rounded-xl px-4 py-3 text-sm font-bold text-inverse-surface focus:border-primary focus:outline-hidden" />
-          </div>
+          ${renderFormField({
+            id: 'new-kid-role',
+            label: 'Adventurer Title / Role',
+            labelClass: 'block text-xs font-black text-on-surface-variant uppercase mb-1',
+            controlHtml: `<input type="text" id="new-kid-role" placeholder="e.g. Dragon Explorer, Cyber Knight" value="Dragon Explorer" class="w-full bg-surface-container-high border-2 border-surface-container-highest rounded-xl px-4 py-3 text-sm font-bold text-inverse-surface focus:border-primary focus:outline-hidden" />`
+          })}
 
           <!-- Photo Upload Option -->
           <div class="flex items-center gap-3 p-3 bg-surface-container-high rounded-2xl border-2 border-surface-container-highest">
             <div class="w-14 h-14 rounded-full border-2 border-primary overflow-hidden shrink-0 bg-surface-variant relative shadow-inner">
-              <img id="new-kid-avatar-preview" src="${escapeHtml(safeImageUrl(selectedAvatarUrl, KID_AVATARS[0].url))}" class="w-full h-full object-cover" />
+              ${renderAccessibleImage({
+                id: 'new-kid-avatar-preview',
+                src: selectedAvatarUrl,
+                fallbackSrc: KID_AVATARS[0].url,
+                alt: 'Selected child avatar preview',
+                className: 'w-full h-full object-cover'
+              })}
             </div>
             <div class="flex flex-col flex-1 min-w-0">
               <span class="text-xs font-headline font-black text-inverse-surface">Upload Child's Photo</span>
@@ -4372,7 +4547,11 @@ function renderAddKidModal() {
             <div class="grid grid-cols-4 gap-2.5">
               ${KID_AVATARS.map((av) => `
                 <button type="button" data-avatar-id="${escapeHtml(av.id)}" data-avatar-url="${escapeHtml(safeImageUrl(av.url))}" class="new-kid-avatar-choice rounded-2xl p-1.5 border-3 transition-all flex flex-col items-center gap-1 ${selectedAvatarUrl === av.url ? 'border-primary bg-primary/20 scale-102 ring-2 ring-primary' : 'border-surface-container-highest bg-surface-container-high hover:border-primary/50'}">
-                  <img src="${escapeHtml(safeImageUrl(av.url))}" class="w-12 h-12 rounded-full object-cover" />
+                  ${renderAccessibleImage({
+                    src: av.url,
+                    decorative: true,
+                    className: 'w-12 h-12 rounded-full object-cover'
+                  })}
                   <span class="text-[9px] font-bold text-white truncate w-full text-center">${av.label}</span>
                 </button>
               `).join('')}
@@ -4402,14 +4581,18 @@ function renderAddKidModal() {
           </div>
 
           <div class="grid grid-cols-2 gap-3">
-            <div>
-              <label class="block text-xs font-black text-on-surface-variant uppercase mb-1">Starting Tokens 🪙</label>
-              <input type="number" id="new-kid-coins" value="50" min="0" class="w-full bg-surface-container-high border-2 border-surface-container-highest rounded-xl px-4 py-2.5 text-sm font-bold text-secondary focus:border-secondary focus:outline-hidden" />
-            </div>
-            <div>
-              <label class="block text-xs font-black text-on-surface-variant uppercase mb-1">Starting Points ⭐</label>
-              <input type="number" id="new-kid-points" value="0" min="0" class="w-full bg-surface-container-high border-2 border-surface-container-highest rounded-xl px-4 py-2.5 text-sm font-bold text-tertiary focus:border-tertiary focus:outline-hidden" />
-            </div>
+            ${renderFormField({
+              id: 'new-kid-coins',
+              label: 'Starting Tokens 🪙',
+              labelClass: 'block text-xs font-black text-on-surface-variant uppercase mb-1',
+              controlHtml: `<input type="number" id="new-kid-coins" value="50" min="0" class="w-full bg-surface-container-high border-2 border-surface-container-highest rounded-xl px-4 py-2.5 text-sm font-bold text-secondary focus:border-secondary focus:outline-hidden" />`
+            })}
+            ${renderFormField({
+              id: 'new-kid-points',
+              label: 'Starting Points ⭐',
+              labelClass: 'block text-xs font-black text-on-surface-variant uppercase mb-1',
+              controlHtml: `<input type="number" id="new-kid-points" value="0" min="0" class="w-full bg-surface-container-high border-2 border-surface-container-highest rounded-xl px-4 py-2.5 text-sm font-bold text-tertiary focus:border-tertiary focus:outline-hidden" />`
+            })}
           </div>
         </div>
 
@@ -4444,20 +4627,30 @@ function renderEditKidModal() {
         </div>
 
         <div class="flex flex-col gap-4">
-          <div>
-            <label class="block text-xs font-black text-on-surface-variant uppercase mb-1">Child's Name</label>
-            <input type="text" id="edit-kid-name" value="${escapeHtml(editingKid.name)}" class="w-full bg-surface-container-high border-2 border-surface-container-highest rounded-xl px-4 py-3 text-sm font-bold text-inverse-surface focus:border-secondary focus:outline-hidden" />
-          </div>
+          ${renderFormField({
+            id: 'edit-kid-name',
+            label: "Child's Name",
+            labelClass: 'block text-xs font-black text-on-surface-variant uppercase mb-1',
+            controlHtml: `<input type="text" id="edit-kid-name" value="${escapeHtml(editingKid.name)}" class="w-full bg-surface-container-high border-2 border-surface-container-highest rounded-xl px-4 py-3 text-sm font-bold text-inverse-surface focus:border-secondary focus:outline-hidden" />`
+          })}
 
-          <div>
-            <label class="block text-xs font-black text-on-surface-variant uppercase mb-1">Adventurer Title / Role</label>
-            <input type="text" id="edit-kid-role" value="${editingKid.role}" class="w-full bg-surface-container-high border-2 border-surface-container-highest rounded-xl px-4 py-3 text-sm font-bold text-inverse-surface focus:border-secondary focus:outline-hidden" />
-          </div>
+          ${renderFormField({
+            id: 'edit-kid-role',
+            label: 'Adventurer Title / Role',
+            labelClass: 'block text-xs font-black text-on-surface-variant uppercase mb-1',
+            controlHtml: `<input type="text" id="edit-kid-role" value="${escapeHtml(editingKid.role)}" class="w-full bg-surface-container-high border-2 border-surface-container-highest rounded-xl px-4 py-3 text-sm font-bold text-inverse-surface focus:border-secondary focus:outline-hidden" />`
+          })}
 
           <!-- Photo Upload Option -->
           <div class="flex items-center gap-3 p-3 bg-surface-container-high rounded-2xl border-2 border-surface-container-highest">
             <div class="w-14 h-14 rounded-full border-2 border-secondary overflow-hidden shrink-0 bg-surface-variant relative shadow-inner">
-              <img id="edit-kid-avatar-preview" src="${escapeHtml(safeImageUrl(editingKid.avatar, KID_AVATARS[0].url))}" class="w-full h-full object-cover" />
+              ${renderAccessibleImage({
+                id: 'edit-kid-avatar-preview',
+                src: editingKid.avatar,
+                fallbackSrc: KID_AVATARS[0].url,
+                alt: `${editingKid.name || 'Child'} avatar preview`,
+                className: 'w-full h-full object-cover'
+              })}
             </div>
             <div class="flex flex-col flex-1 min-w-0">
               <span class="text-xs font-headline font-black text-inverse-surface">Custom Profile Photo</span>
@@ -4475,7 +4668,11 @@ function renderEditKidModal() {
             <div class="grid grid-cols-4 gap-2.5">
               ${KID_AVATARS.map((av) => `
                 <button type="button" data-avatar-id="${escapeHtml(av.id)}" data-avatar-url="${escapeHtml(safeImageUrl(av.url))}" class="edit-kid-avatar-choice rounded-2xl p-1.5 border-3 transition-all flex flex-col items-center gap-1 ${editingKid.avatar === av.url ? 'border-secondary bg-secondary/20 scale-102 ring-2 ring-secondary' : 'border-surface-container-highest bg-surface-container-high hover:border-secondary/50'}">
-                  <img src="${escapeHtml(safeImageUrl(av.url))}" class="w-12 h-12 rounded-full object-cover" />
+                  ${renderAccessibleImage({
+                    src: av.url,
+                    decorative: true,
+                    className: 'w-12 h-12 rounded-full object-cover'
+                  })}
                   <span class="text-[9px] font-bold text-white truncate w-full text-center">${av.label}</span>
                 </button>
               `).join('')}
@@ -4505,18 +4702,24 @@ function renderEditKidModal() {
           </div>
 
           <div class="grid grid-cols-3 gap-3">
-            <div>
-              <label class="block text-xs font-black text-on-surface-variant uppercase mb-1">Level ★</label>
-              <input type="number" id="edit-kid-level" value="${editingKid.level}" min="1" class="w-full bg-surface-container-high border-2 border-surface-container-highest rounded-xl px-3 py-2 text-sm font-bold text-inverse-surface focus:border-secondary focus:outline-hidden" />
-            </div>
-            <div>
-              <label class="block text-xs font-black text-on-surface-variant uppercase mb-1">Tokens 🪙</label>
-              <input type="number" id="edit-kid-coins" value="${editingKid.coins || 0}" min="0" class="w-full bg-surface-container-high border-2 border-surface-container-highest rounded-xl px-3 py-2 text-sm font-bold text-secondary focus:border-secondary focus:outline-hidden" />
-            </div>
-            <div>
-              <label class="block text-xs font-black text-on-surface-variant uppercase mb-1">Points ⭐</label>
-              <input type="number" id="edit-kid-points" value="${editingKid.points || 0}" min="0" class="w-full bg-surface-container-high border-2 border-surface-container-highest rounded-xl px-3 py-2 text-sm font-bold text-tertiary focus:border-tertiary focus:outline-hidden" />
-            </div>
+            ${renderFormField({
+              id: 'edit-kid-level',
+              label: 'Level ★',
+              labelClass: 'block text-xs font-black text-on-surface-variant uppercase mb-1',
+              controlHtml: `<input type="number" id="edit-kid-level" value="${editingKid.level}" min="1" class="w-full bg-surface-container-high border-2 border-surface-container-highest rounded-xl px-3 py-2 text-sm font-bold text-inverse-surface focus:border-secondary focus:outline-hidden" />`
+            })}
+            ${renderFormField({
+              id: 'edit-kid-coins',
+              label: 'Tokens 🪙',
+              labelClass: 'block text-xs font-black text-on-surface-variant uppercase mb-1',
+              controlHtml: `<input type="number" id="edit-kid-coins" value="${editingKid.coins || 0}" min="0" class="w-full bg-surface-container-high border-2 border-surface-container-highest rounded-xl px-3 py-2 text-sm font-bold text-secondary focus:border-secondary focus:outline-hidden" />`
+            })}
+            ${renderFormField({
+              id: 'edit-kid-points',
+              label: 'Points ⭐',
+              labelClass: 'block text-xs font-black text-on-surface-variant uppercase mb-1',
+              controlHtml: `<input type="number" id="edit-kid-points" value="${editingKid.points || 0}" min="0" class="w-full bg-surface-container-high border-2 border-surface-container-highest rounded-xl px-3 py-2 text-sm font-bold text-tertiary focus:border-tertiary focus:outline-hidden" />`
+            })}
           </div>
         </div>
 
@@ -4586,10 +4789,12 @@ function renderNewHouseholdModal() {
             Creating a new household will generate a brand new unique family cloud sync code so you can link all your family's devices cleanly.
           </p>
 
-          <div>
-            <label class="block text-xs font-black text-on-surface-variant uppercase mb-1">Family Household Name</label>
-            <input type="text" id="new-household-name-input" placeholder="e.g. The Miller Family" value="The Hero Family" class="w-full bg-surface-container-high border-2 border-surface-container-highest rounded-xl px-4 py-3 text-sm font-bold text-inverse-surface focus:border-secondary focus:outline-hidden" />
-          </div>
+          ${renderFormField({
+            id: 'new-household-name-input',
+            label: 'Family Household Name',
+            labelClass: 'block text-xs font-black text-on-surface-variant uppercase mb-1',
+            controlHtml: `<input type="text" id="new-household-name-input" placeholder="e.g. The Miller Family" value="The Hero Family" class="w-full bg-surface-container-high border-2 border-surface-container-highest rounded-xl px-4 py-3 text-sm font-bold text-inverse-surface focus:border-secondary focus:outline-hidden" />`
+          })}
         </div>
 
         <div class="flex gap-2.5 pt-2 border-t border-surface-container-highest">
@@ -4607,6 +4812,11 @@ function renderNewHouseholdModal() {
 }
 
 export function attachParentPortalListeners() {
+  document.getElementById('parent-fridge-mode-btn')?.addEventListener('click', () => {
+    Sound.click();
+    setFridgeMode(true);
+    store.navigate('fridge');
+  });
   document.getElementById('parent-reload-latest-btn')?.addEventListener('click', () => {
     Sound.click();
     if (typeof window.forceAppHardRefresh === 'function') window.forceAppHardRefresh();
@@ -5185,7 +5395,7 @@ export function attachParentPortalListeners() {
       if (id === 'toothbrush_adventure_battle') {
         store.updateParentSettings({ toothbrushBattleTokens: val });
       } else {
-        store.saveState(true);
+        store.saveState();
       }
       syncRateToLedger(id, habit, chore);
     });
@@ -5203,7 +5413,7 @@ export function attachParentPortalListeners() {
       if (id === 'toothbrush_adventure_battle') {
         store.updateParentSettings({ toothbrushBattlePoints: val });
       } else {
-        store.saveState(true);
+        store.saveState();
       }
       syncRateToLedger(id, habit, chore);
     });
@@ -7354,7 +7564,7 @@ export function attachParentPortalListeners() {
         const mapState = store.getWorldAdventureMapState();
         mapState.parentHiddenChests = (mapState.parentHiddenChests || []).filter(c => c.id !== chestId);
         Sound.bloop();
-        store.saveState(true);
+        store.saveState();
         store.notify();
       }
     });
@@ -7751,16 +7961,18 @@ export function attachParentPortalListeners() {
       if (restrictedInput) {
         saveRestrictedTopics(restrictedInput.value, { force: true });
       } else {
-        store.saveState(true);
+        store.saveState();
       }
       Sound.click();
 
       // Only the companion rules go to the Cloud Function (never the PIN),
       // saved under each kid's id so the chatWithPet fallback finds them.
       const rules = store.getCompanionRules();
-      const heroes = (store.getState().heroes || []).filter((h) => h && h.id);
+      const state = store.getState();
+      const householdCode = state.household?.syncCode || '';
+      const heroes = (state.heroes || []).filter((h) => h && h.id);
       const results = await Promise.all(heroes.map((h) =>
-        cloudFunctionsService.updateCompanionSettings({ heroId: h.id, settings: rules }).catch(() => null)
+        cloudFunctionsService.updateCompanionSettings({ householdCode, heroId: h.id, settings: rules }).catch(() => null)
       ));
       const anyCloud = results.some((r) => r && r.status === 'success');
       flashFeedback('companion-rules-feedback', anyCloud ? '✓ Rules saved' : `✓ Rules ${savedLabel()}`);

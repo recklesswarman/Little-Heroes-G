@@ -43,12 +43,11 @@ export const onSnapshot = (ref, cb) => globalThis.__FS__.listen(ref.path, cb);`,
   'voice.js': `export const COMPANION_VOICE_PROFILES = {}; export const cleanDialogueText = (t) => t; export const unlockVoiceAudio = () => {}; export const warmUpVoiceEngine = () => {}; export const stopRex = () => {}; export const stopCompanionAudio = () => {}; export const isRexSpeaking = () => false; export const isCompanionSpeaking = () => false; export const selectPreferredVoice = () => null; export const getCompanionVoiceParams = () => ({}); export const speakCompanion = async () => {}; export const previewRexPersona = async () => {}; export const prewarmPhrasesAudio = async () => 0; export const speakRex = async () => {};`,
   'celebration.js': `export function triggerInteractiveCelebration() {} export function closeInteractiveCelebration() {}`,
   'firebaseai.js': `export const SPLINE_3D_PRESETS = {}; export const firebaseAI = {}; export const THREE_D_ASSETS = []; export const getThreeDAssetsByCategory = () => []; export const matchBestThreeDAsset = () => null;`,
-  'cloudfunctions.js': `export const cloudFunctionsService = {};`,
+  'cloudfunctions.js': `export const cloudFunctionsService = { chatWithPet: async () => ({}), verifyChoreSubmission: async () => ({}), getParentInsights: async () => ({}), updateCompanionSettings: async () => ({}), generateDailyMicroQuests: async () => ({ success: true, quests: [] }) }; export const cloudFunctions = cloudFunctionsService;`,
   'devreport.js': `export const aiDevelopmentalReportService = {};`,
   'petskeletal.js': `export class PetSkeletalBodyCanvas {} export const RUNWAY_POSES = {};`,
   'biometrics.js': `export const authenticateWithBiometrics = async () => true;`,
   'photouploader.js': `export const processProfilePhoto = async () => ''; export const processPhotoFitWithinBounds = async () => '';`,
-  'questservice.js': `export const requestAutonomousMicroQuests = async () => []; export const submitDailyQuest = () => {};`,
   'heroagentservice.js': `export const checkProactiveTriggerAGY = async () => {};`,
   'photomodal.js': `export const chorePhotoProofModal = { open: () => {} };`,
   'geminilive.js': `export const geminiLiveService = {};`,
@@ -94,7 +93,6 @@ const map = [
   [/petSkeletalBodyService\.js$/, 'petskeletal.js'],
   [/utils\/biometrics\.js$/, 'biometrics.js'],
   [/utils\/photoUploader\.js$/, 'photouploader.js'],
-  [/services\/questService\.js$/, 'questservice.js'],
   [/services\/heroAgentService\.js$/, 'heroagentservice.js'],
   [/ChorePhotoProofModal\.js$/, 'photomodal.js'],
   [/services\/geminiLiveService\.js$/, 'geminilive.js'],
@@ -399,8 +397,8 @@ async function runSuite() {
   // --------------------------------------------------------------------------
   console.log('\n--- 2. Parent Portal Display Verification ---');
   {
-    // Wait for Firestore realtime sync to propagate from K1 to P
-    await sleep(LAT * 12);
+    // Wait for Firestore realtime sync to propagate from K1 to P (350ms debounce + network latency)
+    await sleep(LAT * 15);
 
     P.setActiveAdminTab('approvals');
     const portalHtml = P.renderParentPortalView();
@@ -585,7 +583,7 @@ async function runSuite() {
   // --------------------------------------------------------------------------
   console.log('\n--- 5. Denial Flow (Reversible Clawback & Needs Redo State) ---');
   {
-    await sleep(LAT * 10);
+    await sleep(LAT * 15);
     const stateK1 = K1.store.getState();
     const heroK1 = stateK1.selectedHero;
 
@@ -750,7 +748,7 @@ async function runSuite() {
   {
     // Parent adds a second child "Sam" (hero_2)
     const sam = P.store.addHero({ name: 'Sam' });
-    await sleep(LAT * 8);
+    await sleep(LAT * 15);
 
     // Kid 2 (K2) device starts up and switches to Sam
     const K2 = makeDevice(FS, 'Kid_2_Sam');

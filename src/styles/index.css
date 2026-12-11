@@ -1,4 +1,7 @@
-@import 'tailwindcss';
+@import 'tailwindcss' source(none);
+@source '../';
+@source '../../index.html';
+@source '../../voice-lab.html';
 
 @custom-variant dark (&:is(.dark *));
 
@@ -119,6 +122,65 @@
   ::file-selector-button {
     border-color: var(--color-gray-200, currentcolor);
   }
+
+  button:focus-visible,
+  a:focus-visible,
+  [tabindex]:focus-visible,
+  .focus-ring:focus-visible {
+    outline: 3px solid var(--color-primary, #54e98a);
+    outline-offset: 3px;
+  }
+}
+
+@layer components {
+  .btn-reset {
+    appearance: none;
+    background: transparent;
+    border: 0;
+    color: inherit;
+    cursor: pointer;
+    font: inherit;
+    margin: 0;
+    padding: 0;
+    text-align: left;
+  }
+
+  .interactive-card {
+    position: relative;
+  }
+
+  .interactive-card:focus-within {
+    outline: 3px solid var(--color-primary, #54e98a);
+    outline-offset: 3px;
+  }
+
+  @supports selector(:has(*)) {
+    .interactive-card:focus-within {
+      outline: none;
+    }
+
+    .interactive-card:has(.stretched-action:focus-visible) {
+      outline: 3px solid var(--color-primary, #54e98a);
+      outline-offset: 3px;
+    }
+  }
+
+  .stretched-action {
+    position: static;
+    will-change: auto;
+  }
+
+  .stretched-action:focus-visible {
+    outline: none;
+  }
+
+  .stretched-action::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    z-index: 1;
+    cursor: pointer;
+  }
 }
 
 @utility text-shadow {
@@ -153,6 +215,24 @@
 
 @utility glow-tertiary {
   filter: drop-shadow(0 0 16px rgba(163, 211, 255, 0.5));
+}
+
+/* Accessible contrast utility classes (WCAG 2.2 AA) */
+@utility btn-disabled-surface {
+  background-color: var(--color-surface-container-highest);
+  color: var(--color-on-surface-variant);
+  border: 1px solid var(--color-outline-variant);
+  cursor: not-allowed;
+}
+
+@utility badge-opaque-primary {
+  background-color: var(--color-surface-container-lowest);
+  color: var(--color-primary);
+  border: 1px solid color-mix(in srgb, var(--color-primary) 60%, transparent);
+}
+
+@utility text-muted-accessible {
+  color: var(--color-slate-300, #cbd5e1);
 }
 
 /* Chunky Tactile 3D Buttons & Physical Play Elements */
@@ -511,6 +591,18 @@ input[type="range"]::-webkit-slider-thumb:active {
 }
 
 /* Material Symbols configuration */
+@layer base {
+  .material-symbols-outlined {
+    display: inline-block;
+    width: 1em;
+    height: 1em;
+    line-height: 1;
+    overflow: hidden;
+    white-space: nowrap;
+    vertical-align: middle;
+  }
+}
+
 .material-symbols-outlined {
   font-variation-settings: 'FILL' 1, 'wght' 600, 'GRAD' 0, 'opsz' 24;
 }
@@ -732,7 +824,7 @@ input[type="range"]::-webkit-slider-thumb:active {
    1. BOUNCY UI BUTTONS (Tactile Physical Toy Squish & Spring Physics)
    ========================================================================= */
 .chunky-btn, .chunky-btn-sm, .chunky-btn-lg, .chunky-button-primary,
-button:not(.no-squish), .tactile-check-btn, .nav-tab-btn, .squishy-toy-btn {
+button:not(.no-squish):not(.stretched-action), .tactile-check-btn, .nav-tab-btn, .squishy-toy-btn {
   transition: transform 0.36s cubic-bezier(0.34, 1.56, 0.64, 1), 
               box-shadow 0.22s cubic-bezier(0.34, 1.56, 0.64, 1), 
               border-bottom-width 0.08s ease, 
@@ -746,7 +838,7 @@ button:not(.no-squish), .tactile-check-btn, .nav-tab-btn, .squishy-toy-btn {
 .chunky-btn-sm:not(:disabled):not([aria-disabled="true"]):active,
 .chunky-btn-lg:not(:disabled):not([aria-disabled="true"]):active,
 .chunky-button-primary:not(:disabled):not([aria-disabled="true"]):active,
-button:not(.no-squish):not(:disabled):not([aria-disabled="true"]):active,
+button:not(.no-squish):not(.stretched-action):not(:disabled):not([aria-disabled="true"]):active,
 .tactile-check-btn:not(:disabled):not([aria-disabled="true"]):active,
 .squishy-toy-btn:not(:disabled):not([aria-disabled="true"]):active {
   transform: scale(0.91, 0.85) translateY(5px) !important;

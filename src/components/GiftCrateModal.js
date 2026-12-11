@@ -27,8 +27,9 @@ export function renderGiftCrateWidget() {
   const item = activeCrate.item || {};
 
   return `
-    <div id="floating-gift-crate-banner" 
-      class="fixed bottom-20 left-4 sm:bottom-24 sm:left-6 z-50 animate-bounce cursor-pointer group"
+    <button type="button" id="floating-gift-crate-banner" 
+      class="btn-reset fixed bottom-20 left-4 sm:bottom-24 sm:left-6 z-50 animate-bounce cursor-pointer group"
+      aria-label="Open surprise gift: ${escapeHtml(item.name) || 'New Hero Creation'}"
       onclick="window.openActiveGiftCrate && window.openActiveGiftCrate('${activeCrate.id}')">
       <div class="bg-linear-to-r from-amber-500 via-yellow-400 to-orange-500 p-1 rounded-2xl shadow-2xl shadow-amber-500/50 flex items-center gap-3 pr-4 pl-3 py-2 border-2 border-white/80 hover:scale-105 transition-transform">
         <div class="w-12 h-12 bg-white/20 rounded-xl flex items-center justify-center text-3xl animate-pulse">
@@ -44,7 +45,7 @@ export function renderGiftCrateWidget() {
           </div>
         </div>
       </div>
-    </div>
+    </button>
   `;
 }
 
@@ -99,7 +100,7 @@ export function renderGiftCrateModal() {
         ${!isOpened ? `
           <!-- UNOPENED CRATE STATE -->
           <div class="py-6 flex flex-col items-center">
-            <div class="relative cursor-pointer group" onclick="window.unboxGiftCrate && window.unboxGiftCrate('${crate.id}')">
+            <button type="button" class="btn-reset relative cursor-pointer group" aria-label="Tap to open surprise gift box" onclick="window.unboxGiftCrate && window.unboxGiftCrate('${crate.id}')">
               <!-- Golden Chest -->
               <div class="w-40 h-40 bg-linear-to-tr from-amber-600 via-yellow-400 to-amber-500 rounded-3xl border-4 border-yellow-200 shadow-2xl flex items-center justify-center text-7xl shadow-amber-500/50 transform group-hover:scale-105 group-hover:rotate-1 transition-all duration-300 animate-pulse">
                 🎁
@@ -107,7 +108,7 @@ export function renderGiftCrateModal() {
               <div class="absolute -top-2 -right-2 bg-red-500 text-white text-xs font-black px-2 py-0.5 rounded-full shadow-md animate-bounce">
                 TAP ME!
               </div>
-            </div>
+            </button>
 
             <h2 class="text-2xl font-black text-white mt-6 mb-1">
               Surprise from Mom & Dad!
@@ -116,7 +117,7 @@ export function renderGiftCrateModal() {
               A special 3D creation was crafted just for you! Tap the gift box to unlock it!
             </p>
 
-            <button onclick="window.unboxGiftCrate && window.unboxGiftCrate('${crate.id}')"
+            <button type="button" onclick="window.unboxGiftCrate && window.unboxGiftCrate('${crate.id}')"
               class="w-full py-4 px-6 min-h-[50px] rounded-2xl bg-linear-to-r from-amber-400 to-yellow-500 text-slate-950 font-black text-lg shadow-xl shadow-amber-500/30 hover:scale-[1.02] active:scale-95 transition-all flex items-center justify-center gap-2">
               <span>✨ Open Gift Box ✨</span>
             </button>
@@ -199,7 +200,7 @@ export function renderGiftCrateModal() {
             ` : ''}
 
             <!-- Action Button -->
-            <button onclick="window.claimAndNavigateItem && window.claimAndNavigateItem('${category}')"
+            <button type="button" onclick="window.claimAndNavigateItem && window.claimAndNavigateItem('${category}')"
               class="w-full py-3.5 px-6 min-h-[50px] rounded-2xl bg-linear-to-r from-emerald-400 to-green-500 text-slate-950 font-black text-sm shadow-xl shadow-green-500/20 hover:scale-[1.02] active:scale-95 transition-all flex items-center justify-center gap-2">
               <span>🚀 Use My New 3D ${category.toUpperCase()}!</span>
             </button>

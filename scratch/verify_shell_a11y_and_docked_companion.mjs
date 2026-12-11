@@ -142,7 +142,7 @@ console.log('  ✅ 5. @media (prefers-reduced-motion: reduce) disables all 27 in
 
 // 6. Global button active squish rules guard disabled controls
 assert.ok(
-  css.includes('button:not(.no-squish):not(:disabled):not([aria-disabled="true"]):active'),
+  css.includes('button:not(.no-squish):not(.stretched-action):not(:disabled):not([aria-disabled="true"]):active'),
   'Global button active squish rule must exclude :disabled and [aria-disabled="true"]'
 );
 assert.ok(

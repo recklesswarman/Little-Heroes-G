@@ -1,8 +1,4 @@
 import './styles/index.css';
-// Andika (SIL Open Font License): letters shaped the way kids learn them (single-story a and g,
-// clear b/d/p/q). Latin only, self-hosted, used for reading text via .kid-read.
-import '@fontsource/andika/latin-400.css';
-import '@fontsource/andika/latin-700.css';
 import { store } from './state/store.js';
 import { captureFieldDrafts, restoreFieldDrafts } from './utils/fieldDrafts.js';
 import { initTactileSoundEngine } from './audio/sfx.js';
@@ -29,6 +25,7 @@ import { geminiLiveService } from './services/geminiLiveService.js';
 import { rexEngine } from './services/rexCompanionEngine.js';
 import { stopRex, warmUpVoiceEngine } from './services/voiceService.js';
 import { ensureModelViewerIfUsed } from './utils/modelViewerLoader.js';
+import { ensureAndikaIfUsed, ensureAtkinsonHyperlegible } from './utils/readingFontLoader.js';
 import { applyModelTints } from './utils/modelViewerTint.js';
 import { renderGiftCrateWidget, renderGiftCrateModal, attachGiftCrateListeners } from './components/GiftCrateModal.js';
 
@@ -248,8 +245,9 @@ function _renderAppInternal() {
 
   // Auto-heal active household devices if valid household signals exist locally AND not revoked
   const isExistingHouseholdDevice = !isRevoked && isExistingActiveHousehold(state);
+  const isInOnboardingFlow = state.householdSetupStep === 'choice' || state.householdSetupStep === 'create' || state.householdSetupStep === 'join';
 
-  if ((!state.isAuthenticated || !state.isHouseholdConfigured) && isExistingHouseholdDevice) {
+  if ((!state.isAuthenticated || !state.isHouseholdConfigured) && isExistingHouseholdDevice && !isInOnboardingFlow) {
     state.isAuthenticated = true;
     state.isHouseholdConfigured = true;
     state.householdSetupStep = 'ready';
@@ -463,6 +461,7 @@ function _renderAppInternal() {
   restoreFieldDrafts(savedFieldDrafts);
   restoreFocusedFieldState(savedFocusedField);
   ensureModelViewerIfUsed(app);
+  ensureAndikaIfUsed(app);
   applyModelTints(app);
 }
 
@@ -473,6 +472,7 @@ function applyReadingFontMode() {
   try {
     const on = Boolean(store.getState().selectedHero?.readingFont);
     document.documentElement?.classList?.toggle('reading-font-mode', on);
+    if (on) ensureAtkinsonHyperlegible();
   } catch {}
 }
 
@@ -570,11 +570,20 @@ if (store.getState().isHouseholdConfigured && activeHouseholdCode) {
   firestoreSync.syncNow().catch(() => {});
 }
 
-// Auto-resync when returning to the tab, gaining window focus, or coming online
+// Auto-resync when returning to the tab, gaining window focus, or coming online,
+// and flush any pending debounced cloud writes before tab backgrounding or unload.
 document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'hidden') {
+    firestoreSync.flushPendingPush();
+    return;
+  }
   if (document.visibilityState === 'visible' && store.getState().isHouseholdConfigured) {
     firestoreSync.syncNow().catch(() => {});
   }
+});
+
+window.addEventListener('pagehide', () => {
+  firestoreSync.flushPendingPush();
 });
 
 window.addEventListener('focus', () => {

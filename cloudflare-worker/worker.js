@@ -10,18 +10,14 @@
  * and are rate limited per IP (RATE_LIMITER binding, see wrangler.toml). An Origin header can be
  * forged by non-browser clients, so this limits casual abuse; the free-tier quota is the ceiling.
  *
- * Models: Cloudflare retires image models from time to time (SDXL base, SDXL Lightning and
- * DreamShaper all stopped working on 2026-11-20; SDXL base was then the only fallback and took every
- * picture down with it). So this Worker keeps an ordered chain of current models: FLUX.1 schnell,
- * then FLUX.2 klein 4B and 9B drawing from the prompt alone. Retired names are still accepted and
- * mapped to FLUX, so an old client keeps working. Phoenix is not a fallback: it costs many times
- * more of the daily allowance per picture. The requested model goes first, then the rest of the
- * chain, and the response says which model made the picture. If every model fails, the error lists
- * what each one said, so a retired model is visible at once instead of being hidden behind the
- * last fallback.
+ * Models: this Worker keeps an ordered chain of active models: FLUX.1 schnell, then FLUX.2 klein
+ * 4B and 9B drawing from the prompt alone. Phoenix is not a fallback: it costs many times more of
+ * the daily allowance per picture and is only used when explicitly requested. The requested model
+ * goes first, then the rest of the chain, and the response says which model made the picture. If
+ * every model fails, the error lists what each one said, so a failing model is visible at once
+ * instead of being hidden behind the last fallback.
  *
- * Prompts: every model in the chain reads long text, so all get `prompt`, the detailed description
- * (`shortPrompt` is still accepted and ignored).
+ * Prompts: every active model reads long text, so all receive `prompt`, the detailed description.
  *
  * Same characters on every page: when the request carries `referenceImages` (up to 2 small
  * JPEG/PNG data URIs, normally the story's first picture), FLUX.2 [klein] 4B draws the new scene
@@ -45,16 +41,7 @@ const PHOENIX = "@cf/leonardo/phoenix-1.0"; // best at pictures that contain wor
 // Order of preference when the requested model is unavailable.
 const MODEL_CHAIN = [FLUX, FLUX2_KLEIN, FLUX2_KLEIN_9B];
 
-// Names older clients (and the first version of this Worker) used, and models Cloudflare retired on 2026-11-20:
-// all are drawn with FLUX instead of being refused.
-const MODEL_ALIASES = {
-  "@cf/blackforestlabs/flux-1-schnell": FLUX,
-  "@cf/bytedance/stable-diffusion-xl-lightning": FLUX,
-  "@cf/lykon/dreamshaper-8-lcm": FLUX,
-  "@cf/stabilityai/stable-diffusion-xl-base-1.0": FLUX
-};
-
-const ALLOWED_MODELS = [...new Set([...MODEL_CHAIN, PHOENIX, ...Object.keys(MODEL_ALIASES)])];
+const ALLOWED_MODELS = [...new Set([...MODEL_CHAIN, PHOENIX])];
 
 export const FEATURES = ["reference-images", "edit", "cutout", "phoenix"];
 
@@ -100,6 +87,45 @@ export async function readJsonBody(request, maxBytes = MAX_BODY_BYTES) {
   }
 }
 
+const W3C_TRACEPARENT_RE = /^00-([0-9a-f]{32})-([0-9a-f]{16})-([0-9a-f]{2})$/;
+const REQUEST_ID_RE = /^[A-Za-z0-9._-]{1,128}$/;
+const ZERO_TRACE_ID = "0".repeat(32);
+const ZERO_SPAN_ID = "0".repeat(16);
+
+function randomHex(byteCount) {
+  const buf = new Uint8Array(byteCount);
+  globalThis.crypto.getRandomValues(buf);
+  let out = "";
+  for (let i = 0; i < buf.length; i++) out += buf[i].toString(16).padStart(2, "0");
+  return out;
+}
+
+/** Validates incoming W3C traceparent and X-Request-Id, generating fresh valid IDs when absent or invalid. */
+export function parseWorkerTraceContext(request) {
+  const rawTp = (request.headers.get("traceparent") || "").trim();
+  const rawReqId = (request.headers.get("X-Request-Id") || "").trim();
+
+  let traceId = "";
+  let spanId = "";
+  let traceparent = "";
+  const m = W3C_TRACEPARENT_RE.exec(rawTp);
+  if (m && m[1] !== ZERO_TRACE_ID && m[2] !== ZERO_SPAN_ID) {
+    traceId = m[1];
+    spanId = m[2];
+    traceparent = rawTp;
+  } else {
+    traceId = randomHex(16);
+    spanId = randomHex(8);
+    traceparent = `00-${traceId}-${spanId}-01`;
+  }
+
+  const requestId = REQUEST_ID_RE.test(rawReqId)
+    ? rawReqId
+    : (typeof globalThis.crypto.randomUUID === "function" ? globalThis.crypto.randomUUID() : randomHex(16));
+
+  return { traceId, spanId, traceparent, requestId };
+}
+
 /** One structured log line (Workers Logs indexes the JSON fields): logEvent("warn", "model_failed", { model, message }). */
 export function logEvent(level, event, fields = {}) {
   const line = JSON.stringify({ event, ...fields });
@@ -143,7 +169,7 @@ export function buildPhoenixInput({ prompt, seed, negative_prompt }) {
  * Cut the subject out of its background (transparent WebP) with the Images binding.
  * Never throws: on any problem the original picture comes back with cutout:false.
  */
-export async function cutoutBytes(env, bytes) {
+export async function cutoutBytes(env, bytes, traceFields = {}) {
   try {
     if (!env || !env.IMAGES || typeof env.IMAGES.input !== "function") return { bytes, cutout: false };
     const stream = new Response(bytes).body;
@@ -155,7 +181,7 @@ export async function cutoutBytes(env, bytes) {
     if (result.byteLength < 200) return { bytes, cutout: false };
     return { bytes: result, cutout: true };
   } catch (err) {
-    logEvent("warn", "cutout_failed", { message: String(err && err.message ? err.message : err).slice(0, 200) });
+    logEvent("warn", "cutout_failed", { ...traceFields, message: String(err && err.message ? err.message : err).slice(0, 200) });
     return { bytes, cutout: false };
   }
 }
@@ -210,8 +236,7 @@ function getAllowedOrigins(env) {
 
 /** Requested model first, then every other model of the chain, no repeats. */
 export function buildModelOrder(requested) {
-  const first = MODEL_ALIASES[requested] || requested;
-  return [first, ...MODEL_CHAIN.filter(m => m !== first)];
+  return [requested, ...MODEL_CHAIN.filter(m => m !== requested)];
 }
 
 /**
@@ -245,17 +270,21 @@ function sniffMime(bytes) {
 
 export default {
   async fetch(request, env) {
+    const trace = parseWorkerTraceContext(request);
+    const traceFields = { traceId: trace.traceId, requestId: trace.requestId };
     const origin = request.headers.get("Origin");
     const originAllowed = !!origin && getAllowedOrigins(env).includes(origin);
 
     // CORS headers are only ever granted to an allowed origin (never "*").
     const corsHeaders = {
       "Vary": "Origin",
+      "X-Request-Id": trace.requestId,
+      "traceparent": trace.traceparent,
       ...(originAllowed ? {
         "Access-Control-Allow-Origin": origin,
         "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
-        "Access-Control-Allow-Headers": "Content-Type, X-Requested-With",
-        "Access-Control-Expose-Headers": "X-Image-Model",
+        "Access-Control-Allow-Headers": "Content-Type, X-Requested-With, traceparent, tracestate, X-Request-Id",
+        "Access-Control-Expose-Headers": "X-Image-Model, X-Request-Id, traceparent",
         "Access-Control-Max-Age": "86400"
       } : {})
     };
@@ -307,7 +336,7 @@ export default {
       const cutBody = cutRead.body;
       const img = parseEditImage(cutBody.image);
       if (!img) return json({ error: "image must be a PNG/JPEG/WebP data URI of at most 2 MB" }, 400, corsHeaders);
-      const cut = await cutoutBytes(env, img.bytes);
+      const cut = await cutoutBytes(env, img.bytes, traceFields);
       const cutMime = cut.cutout ? "image/webp" : img.type;
       return json({
         success: true,
@@ -322,7 +351,6 @@ export default {
       if (read.tooLarge) return json({ error: "Request body is too large" }, 413, corsHeaders);
       const body = read.body;
       const prompt = body.prompt;
-      const shortPrompt = typeof body.shortPrompt === "string" ? body.shortPrompt : "";
       const requestedModel = body.model || MODEL_CHAIN[0];
       const format = body.format || "image"; // "image" | "base64" | "json"
       const seed = body.seed !== undefined && body.seed !== null
@@ -334,7 +362,7 @@ export default {
         return json({ error: "Prompt is required and must be a string" }, 400, corsHeaders);
       }
 
-      if (prompt.length > MAX_PROMPT_CHARS || shortPrompt.length > MAX_PROMPT_CHARS) {
+      if (prompt.length > MAX_PROMPT_CHARS) {
         return json({ error: `Prompt is too long (max ${MAX_PROMPT_CHARS} characters)` }, 400, corsHeaders);
       }
 
@@ -358,7 +386,7 @@ export default {
       const finish = async (outBytes, model, extra = {}) => {
         let finalBytes = outBytes;
         let cutDone = false;
-        if (wantCutout) ({ bytes: finalBytes, cutout: cutDone } = await cutoutBytes(env, outBytes));
+        if (wantCutout) ({ bytes: finalBytes, cutout: cutDone } = await cutoutBytes(env, outBytes, traceFields));
         return { finalBytes, cutDone, model, extra };
       };
 
@@ -380,7 +408,7 @@ export default {
             break;
           } catch (editErr) {
             const message = String(editErr && editErr.message ? editErr.message : editErr).slice(0, 300);
-            logEvent("warn", "edit_failed", { model, message });
+            logEvent("warn", "edit_failed", { ...traceFields, model, message });
             attempts.push({ model, error: message });
           }
         }
@@ -408,7 +436,7 @@ export default {
           usedModel = FLUX2_KLEIN;
         } catch (kleinErr) {
           const message = String(kleinErr && kleinErr.message ? kleinErr.message : kleinErr).slice(0, 300);
-          logEvent("warn", "model_failed", { model: FLUX2_KLEIN, withReferences: true, message });
+          logEvent("warn", "model_failed", { ...traceFields, model: FLUX2_KLEIN, withReferences: true, message });
           attempts.push({ model: FLUX2_KLEIN, error: message });
         }
       }
@@ -423,7 +451,7 @@ export default {
           break;
         } catch (aiErr) {
           const message = String(aiErr && aiErr.message ? aiErr.message : aiErr).slice(0, 300);
-          logEvent("warn", "model_failed", { model, message });
+          logEvent("warn", "model_failed", { ...traceFields, model, message });
           attempts.push({ model, error: message });
         }
       }
@@ -437,7 +465,7 @@ export default {
       }
 
       const done = await finish(bytes, usedModel);
-      logEvent("log", "image_generated", { model: usedModel, references: usedModel === FLUX2_KLEIN ? references.length : 0, failedModels: attempts.length, bytes: done.finalBytes.byteLength });
+      logEvent("log", "image_generated", { ...traceFields, model: usedModel, references: usedModel === FLUX2_KLEIN ? references.length : 0, failedModels: attempts.length, bytes: done.finalBytes.byteLength });
       return imageResponse(done.finalBytes, done.cutDone ? "image/webp" : sniffMime(done.finalBytes), format, {
         model: usedModel,
         cutout: wantCutout ? done.cutDone : undefined,
@@ -449,7 +477,7 @@ export default {
 
     } catch (err) {
       // The details go to the logs, not to the caller.
-      logEvent("error", "request_failed", { message: String(err && err.message ? err.message : err).slice(0, 300) });
+      logEvent("error", "request_failed", { ...traceFields, message: String(err && err.message ? err.message : err).slice(0, 300) });
       return json({ error: "Failed to generate image" }, 500, corsHeaders);
     }
   }

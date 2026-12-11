@@ -1,13 +1,21 @@
-import { doc, setDoc, onSnapshot, updateDoc, deleteField, arrayRemove } from "firebase/firestore";
+import { doc, getDoc, setDoc, onSnapshot, updateDoc, deleteField, arrayRemove } from "firebase/firestore";
 import { db, isFirebaseAvailable, ensureAuthReady } from "../config/firebase.js";
 import { store, STORAGE_KEY, HERO_STAMPED_FIELDS } from "../state/store.js";
 import { DIGITAL_REWARDS_CATALOG } from "../data/digitalRewardsCatalog.js";
+import {
+  buildSlimDigitalGear,
+  buildSlimProfileThemes,
+  buildSlimRealLifeRewards,
+  slimCatalogsForPersistence
+} from "../state/catalogSerialization.js";
+export { buildSlimDigitalGear };
 import { persistentLink } from "./persistentLinkService.js";
 import { secureRandomHex } from "../utils/secureRandom.js";
 import { walletService } from "./walletService.js";
 import { ledgerClient } from "./ledgerClient.js";
 import { domainSyncService, isSplitHousehold, DOMAIN_STATE_KEY_SET } from "./domainSyncService.js";
 import { stripStoryImages, stripHeroStoryImages } from "../../shared/domainSync.js";
+import { streamLifecycleMonitor } from "./streamLifecycleMonitor.js";
 
 const DEVICE_ID_KEY = 'stitch_device_id';
 const QUOTA_EXHAUSTED_KEY = 'firestore_quota_exhausted_until';
@@ -46,6 +54,8 @@ export const REDUNDANT_SNAPSHOT_KEYS = [
   'selectedHero',
   'digitalGear',
   'pets',
+  'profileThemes',
+  'realLifeRewards',
   'heroHQ',
   'savedHeroCards',
   'taskCompletionLogs',
@@ -70,30 +80,6 @@ export const AUTHORITATIVE_FORBIDDEN_KEYS = new Set([
   'petLevelMap',
   'petSparkMap'
 ]);
-
-const DEFAULT_DIGITAL_GEAR_BY_ID = new Map(
-  (DIGITAL_REWARDS_CATALOG || [])
-    .filter((item) => item && item.id)
-    .map((item) => [item.id, JSON.stringify(item)])
-);
-
-/**
- * Return only parent-modified default gear items and custom Studio items.
- * Unmodified defaults from DIGITAL_REWARDS_CATALOG (~136 KB) are reconciled
- * on every device during hydrateFromCloud, so they do not need to be pushed.
- */
-export function buildSlimDigitalGear(digitalGear) {
-  if (!Array.isArray(digitalGear)) return [];
-  const slim = [];
-  for (const item of digitalGear) {
-    if (!item || !item.id) continue;
-    const defaultJson = DEFAULT_DIGITAL_GEAR_BY_ID.get(item.id);
-    if (!defaultJson || JSON.stringify(item) !== defaultJson) {
-      slim.push(item);
-    }
-  }
-  return slim;
-}
 
 export function sanitizeForFirestore(val, inArray = false) {
   if (val === undefined) return null;
@@ -281,9 +267,13 @@ class FirestoreSyncService {
     this.retryBaseDelayMs = RETRY_BASE_DELAY_MS;
     this.retryMaxDelayMs = RETRY_MAX_DELAY_MS;
     this.retryDelayMs = RETRY_BASE_DELAY_MS;
-    // Overridable in tests to inject setDoc / ensureAuthReady failures without hitting network
+    // Overridable in tests to inject Firestore / auth behavior without hitting network
     this._setDoc = setDoc;
+    this._getDoc = getDoc;
+    this._doc = doc;
+    this._updateDoc = updateDoc;
     this._ensureAuthReady = ensureAuthReady;
+    this._joinLookupTimeoutMs = 5000;
 
     // Same-origin multi-tab real-time instant sync
     this.broadcastChannel = null;
@@ -376,7 +366,7 @@ class FirestoreSyncService {
         senderSessionId: this.sessionId,
         senderDeviceId: this.deviceId,
         timestamp: Date.now(),
-        payload: payload
+        payload: slimCatalogsForPersistence(payload)
       });
     } catch (e) {
       console.warn('BroadcastChannel postMessage warning:', e);
@@ -473,82 +463,91 @@ class FirestoreSyncService {
     let isFirstSnapshot = true;
 
     try {
-      this.unsubscribe = onSnapshot(docRef, (snapshot) => {
-        if (!snapshot.exists()) {
-          console.log(`ℹ️ Household ${code} does not exist yet on cloud. Will push on next save.`);
-          if (isFirstSnapshot) {
-            isFirstSnapshot = false;
-            const cbs = [...this.initialSyncCallbacks];
-            this.initialSyncCallbacks = [];
-            cbs.forEach(cb => { try { cb(snapshot); } catch (e) { console.warn(e); } });
-          }
-          return;
-        }
-
-        const cloudData = snapshot.data();
-        if (!cloudData) return;
-
-        // Keep walletService in sync with server-owned ledgerMode
-        walletService.setLedgerMode(cloudData.ledgerMode || 'legacy');
-
-        // Phase 5: a split household keeps chores, habits, logs and stories in subcollections.
-        // Any copies still in the household doc are stale, so they never reach the store.
-        this._applyDomainSyncMode(code, cloudData);
-        if (this.domainSplit) stripDomainLists(cloudData);
-
-        if (cloudData.devices && typeof cloudData.devices === 'object') {
-          this.lastKnownDevices = { ...cloudData.devices };
-        }
-
-        this.lastCloudTimestamp = cloudData.updatedAt || new Date().toISOString();
-
-        // If the write was pushed from this exact session in this window, avoid redundant re-hydrating
-        if (cloudData.lastWriterSessionId === this.sessionId) {
-          if (cloudData.devices && typeof cloudData.devices === 'object') {
-            const count = Object.keys(cloudData.devices).length;
-            if (store.getState().household.linkedDevices !== count) {
-              store.getState().household.linkedDevices = Math.max(1, count);
-              store.notify();
+      const handle = streamLifecycleMonitor.superviseSnapshot('household', {
+        attach: (onData, onErr) => onSnapshot(docRef, onData, onErr),
+        beforeReconnect: async () => {
+          await this._ensureAuthReady();
+        },
+        onSnapshot: (snapshot) => {
+          if (!snapshot.exists()) {
+            console.log(`ℹ️ Household ${code} does not exist yet on cloud. Will push on next save.`);
+            if (isFirstSnapshot) {
+              isFirstSnapshot = false;
+              const cbs = [...this.initialSyncCallbacks];
+              this.initialSyncCallbacks = [];
+              cbs.forEach(cb => { try { cb(snapshot); } catch (e) { console.warn(e); } });
             }
+            return;
           }
+
+          const cloudData = snapshot.data();
+          if (!cloudData) return;
+
+          // Keep walletService in sync with server-owned ledgerMode
+          walletService.setLedgerMode(cloudData.ledgerMode || 'legacy');
+
+          // Phase 5: a split household keeps chores, habits, logs and stories in subcollections.
+          // Any copies still in the household doc are stale, so they never reach the store.
+          this._applyDomainSyncMode(code, cloudData);
+          if (this.domainSplit) stripDomainLists(cloudData);
+
+          if (cloudData.devices && typeof cloudData.devices === 'object') {
+            this.lastKnownDevices = { ...cloudData.devices };
+          }
+
+          this.lastCloudTimestamp = cloudData.updatedAt || new Date().toISOString();
+
+          // If the write was pushed from this exact session in this window, avoid redundant re-hydrating
+          if (cloudData.lastWriterSessionId === this.sessionId) {
+            if (cloudData.devices && typeof cloudData.devices === 'object') {
+              const count = Object.keys(cloudData.devices).length;
+              if (store.getState().household.linkedDevices !== count) {
+                store.getState().household.linkedDevices = Math.max(1, count);
+                store.notify();
+              }
+            }
+            if (isFirstSnapshot) {
+              isFirstSnapshot = false;
+              const cbs = [...this.initialSyncCallbacks];
+              this.initialSyncCallbacks = [];
+              cbs.forEach(cb => { try { cb(snapshot); } catch (e) { console.warn(e); } });
+            }
+            return;
+          }
+
+          console.log(`⚡ Real-time cloud sync received from session ${cloudData.lastWriterSessionId || cloudData.lastWriterDeviceId || 'remote'} for household: ${code}`);
+          
+          // Hydrate store state immediately with cloud data
+          store.hydrateFromCloud(cloudData);
+
+          // Slide the persistent link window forward (RFC 6749 Section 6)
+          if (!this.isQuotaExhausted()) {
+            persistentLink.slideWindow().catch(() => {});
+          }
+
           if (isFirstSnapshot) {
             isFirstSnapshot = false;
             const cbs = [...this.initialSyncCallbacks];
             this.initialSyncCallbacks = [];
             cbs.forEach(cb => { try { cb(snapshot); } catch (e) { console.warn(e); } });
           }
-          return;
-        }
-
-        console.log(`⚡ Real-time cloud sync received from session ${cloudData.lastWriterSessionId || cloudData.lastWriterDeviceId || 'remote'} for household: ${code}`);
-        
-        // Hydrate store state immediately with cloud data
-        store.hydrateFromCloud(cloudData);
-
-        // Slide the persistent link window forward (RFC 6749 Section 6)
-        if (!this.isQuotaExhausted()) {
-          persistentLink.slideWindow().catch(() => {});
-        }
-
-        if (isFirstSnapshot) {
-          isFirstSnapshot = false;
-          const cbs = [...this.initialSyncCallbacks];
-          this.initialSyncCallbacks = [];
-          cbs.forEach(cb => { try { cb(snapshot); } catch (e) { console.warn(e); } });
-        }
-      }, (error) => {
-        if (isQuotaError(error)) {
-          console.warn("Firestore snapshot listener quota warning (listener remains resilient):", error?.message || error);
-        } else {
-          console.warn("Firestore snapshot listener error:", error?.message || error);
-        }
-        if (isFirstSnapshot) {
-          isFirstSnapshot = false;
-          const cbs = [...this.initialSyncCallbacks];
-          this.initialSyncCallbacks = [];
-          cbs.forEach(cb => { try { cb(null); } catch (e) { console.warn(e); } });
+        },
+        onError: (error) => {
+          if (isQuotaError(error)) {
+            console.warn("Firestore snapshot listener quota warning (listener remains resilient):", error?.message || error);
+          } else {
+            console.warn("Firestore snapshot listener error:", error?.message || error);
+          }
+          if (isFirstSnapshot) {
+            isFirstSnapshot = false;
+            const cbs = [...this.initialSyncCallbacks];
+            this.initialSyncCallbacks = [];
+            cbs.forEach(cb => { try { cb(null); } catch (e) { console.warn(e); } });
+          }
         }
       });
+      this._householdStreamHandle = handle;
+      this.unsubscribe = () => handle.stop();
 
       // Register this device's presence if quota is healthy
       if (!this.isQuotaExhausted()) {
@@ -571,7 +570,52 @@ class FirestoreSyncService {
     const cleanCode = (code || '').trim().toUpperCase();
     if (!cleanCode) return { success: false, error: 'Please enter a valid household code' };
 
-    await ensureAuthReady();
+    if (!isFirebaseAvailable || !db) {
+      return {
+        success: false,
+        error: 'Cloud sync is unavailable right now. Please connect to the internet and try again.'
+      };
+    }
+
+    const docRef = this._doc(db, "households", cleanCode);
+    let docSnap;
+    let lookupTimer = null;
+    try {
+      await this._ensureAuthReady();
+      const timeoutMs = typeof this._joinLookupTimeoutMs === 'number' && this._joinLookupTimeoutMs > 0
+        ? this._joinLookupTimeoutMs
+        : 5000;
+      const timeoutPromise = new Promise((_, reject) => {
+        lookupTimer = setTimeout(() => {
+          const err = new Error('Timed out while verifying household sync code. Please check your connection and try again.');
+          err.code = 'timeout';
+          reject(err);
+        }, timeoutMs);
+        if (typeof lookupTimer?.unref === 'function') {
+          lookupTimer.unref();
+        }
+      });
+      docSnap = await Promise.race([this._getDoc(docRef), timeoutPromise]);
+    } catch (err) {
+      return {
+        success: false,
+        error: err?.code === 'timeout'
+          ? err.message
+          : `Could not verify household sync code "${cleanCode}". Please check your connection and try again.`
+      };
+    } finally {
+      if (lookupTimer) clearTimeout(lookupTimer);
+    }
+
+    if (!docSnap || typeof docSnap.exists !== 'function' || !docSnap.exists()) {
+      return {
+        success: false,
+        notFound: true,
+        error: `No household was found for sync code "${cleanCode}". Please verify the code on your family device and try again.`
+      };
+    }
+
+    const verifiedCloudData = typeof docSnap.data === 'function' ? docSnap.data() : null;
 
     const state = store.getState();
     state.household.syncCode = cleanCode;
@@ -591,16 +635,10 @@ class FirestoreSyncService {
       state.revokedDeviceIds = state.revokedDeviceIds.filter(id => id !== this.deviceId);
     }
 
-    if (!isFirebaseAvailable || !db) {
-      store.saveState(false);
-      return { success: true, message: `Joined ${cleanCode} in local mode` };
-    }
-
     // Proactively clear revocation in Firestore so immediate snapshots don't re-revoke
     try {
-      const docRef = doc(db, "households", cleanCode);
       const timestamp = new Date().toISOString();
-      await updateDoc(docRef, {
+      await this._updateDoc(docRef, {
         [`devices.${this.deviceId}.revoked`]: false,
         [`devices.${this.deviceId}.lastSeen`]: timestamp,
         [`devices.${this.deviceId}.name`]: this.getDeviceName(),
@@ -608,7 +646,7 @@ class FirestoreSyncService {
         revokedDeviceIds: arrayRemove(this.deviceId)
       }).catch(() => {});
     } catch {
-      // Ignore initial updateDoc error if doc doesn't exist yet
+      // Ignore updateDoc error if write fails; read subscription still proceeds
     }
 
     this.stopSync();
@@ -618,27 +656,36 @@ class FirestoreSyncService {
       const timeoutId = setTimeout(() => {
         if (!resolved) {
           resolved = true;
+          if (verifiedCloudData) {
+            store.hydrateFromCloud(verifiedCloudData);
+          }
           resolve({
             success: true,
             isNew: false,
             kidCount: store.getState().heroes?.length || 1,
-            householdName: store.getState().household?.name || 'The Hero Family',
-            message: `Subscribed to ${cleanCode} in local mode`
+            householdName: verifiedCloudData?.householdName || verifiedCloudData?.household?.name || store.getState().household?.name || 'The Hero Family',
+            message: `Subscribed to ${cleanCode}`
           });
         }
       }, 3500);
+      if (typeof timeoutId?.unref === 'function') {
+        timeoutId.unref();
+      }
 
       this.startSync(cleanCode, (snapshot) => {
         if (!resolved) {
           resolved = true;
           clearTimeout(timeoutId);
           const exists = snapshot && snapshot.exists && snapshot.exists();
-          const cloudData = exists ? snapshot.data() : null;
+          const cloudData = exists ? snapshot.data() : verifiedCloudData;
+          if (!exists && verifiedCloudData) {
+            store.hydrateFromCloud(verifiedCloudData);
+          }
           resolve({
             success: true,
-            isNew: !exists,
+            isNew: false,
             kidCount: store.getState().heroes?.length || 1,
-            householdName: cloudData?.householdName || store.getState().household?.name || 'The Hero Family'
+            householdName: cloudData?.householdName || cloudData?.household?.name || store.getState().household?.name || 'The Hero Family'
           });
         }
       });
@@ -844,7 +891,6 @@ class FirestoreSyncService {
         equippedPetGearMap: state.equippedPetGearMap || {},
         customGearDyesMap: state.customGearDyesMap || {},
         savedHeroCards: state.savedHeroCards || [],
-        pets: state.pets || [],
         petSanctuary: state.petSanctuary || {},
         heroForge: state.heroForge || {},
         petStreakShield: state.petStreakShield || {},
@@ -857,14 +903,14 @@ class FirestoreSyncService {
         aiQuests: state.aiQuests || [],
         heroAiQuestsMap: state.heroAiQuestsMap || {},
         recentlyUnlocked: state.recentlyUnlocked || [],
-        realLifeRewards: state.realLifeRewards || [],
+        realLifeRewards: buildSlimRealLifeRewards(state.realLifeRewards),
         digitalGear: buildSlimDigitalGear(state.digitalGear),
         // Only the setting other devices read back (store merges just this key);
         // the rest of liveRex (open/status/transcripts) is this device's session.
         liveRex: { autoListenInQuests: state.liveRex?.autoListenInQuests !== false },
         parents: state.household?.parents || [],
         parentSettings: pushParentSettings,
-        profileThemes: state.profileThemes || [],
+        profileThemes: buildSlimProfileThemes(state.profileThemes),
         gameProgress: state.gameProgress || {},
         updatedAt: timestamp,
         lastWriterSessionId: this.sessionId,
@@ -1029,6 +1075,18 @@ class FirestoreSyncService {
 
   hasPendingLocalChanges() {
     return Boolean(this.debounceTimer) || Boolean(this.isPushing);
+  }
+
+  /**
+   * Immediately flush any queued debounced cloud push (e.g. on pagehide or
+   * visibilitychange to hidden). No-op if no debounced write is queued.
+   */
+  flushPendingPush() {
+    if (!this.debounceTimer) return false;
+    clearTimeout(this.debounceTimer);
+    this.debounceTimer = null;
+    this._doPush();
+    return true;
   }
 
   /**
@@ -1248,13 +1306,30 @@ class FirestoreSyncService {
   }
 
   async _bootLedgerSync(code, bootGen) {
-    const ensureMembership = async () => {
+    try {
       await ensureAuthReady();
+    } catch (err) {
+      console.warn('[firestoreSync] _bootLedgerSync auth notice:', err?.code || err?.message || err);
+    }
+
+    if (this._ledgerBootGen !== bootGen || this.currentCode !== code) return;
+
+    let joinPromise = null;
+    let joinSucceeded = false;
+
+    const runJoinWithRetries = async () => {
       const delays = [1500, 3000, 6000];
       for (let attempt = 0; attempt <= delays.length; attempt++) {
         if (this._ledgerBootGen !== bootGen || this.currentCode !== code) return false;
-        const res = await ledgerClient.joinHouseholdOnStart(code, this.deviceId, this.getDeviceName());
-        if (res && res.joined) return true;
+        try {
+          const res = await ledgerClient.joinHouseholdOnStart(code, this.deviceId, this.getDeviceName());
+          if (res && res.joined) {
+            joinSucceeded = true;
+            return true;
+          }
+        } catch (err) {
+          console.warn('[firestoreSync] _bootLedgerSync notice:', err?.code || err?.message || err);
+        }
         if (attempt < delays.length) {
           await new Promise((r) => setTimeout(r, delays[attempt]));
         }
@@ -1262,16 +1337,27 @@ class FirestoreSyncService {
       return false;
     };
 
-    try {
-      await ensureMembership();
-    } catch (err) {
-      console.warn('[firestoreSync] _bootLedgerSync notice:', err?.code || err?.message || err);
-    }
+    const ensureSharedJoin = () => {
+      if (!joinPromise) {
+        joinPromise = runJoinWithRetries().finally(() => {
+          if (!joinSucceeded) joinPromise = null;
+        });
+      }
+      return joinPromise;
+    };
 
-    if (this._ledgerBootGen !== bootGen || this.currentCode !== code) return;
+    // Launch membership join in the background so returning devices hydrate wallets immediately.
+    ensureSharedJoin().catch(() => {});
+
     walletService.start(code, {
       onBeforeReconnect: async () => {
+        if (this._ledgerBootGen !== bootGen || this.currentCode !== code) return;
         await ensureAuthReady();
+        if (this._ledgerBootGen !== bootGen || this.currentCode !== code) return;
+        if (!joinSucceeded || joinPromise) {
+          await ensureSharedJoin();
+          return;
+        }
         await ledgerClient.joinHouseholdOnStart(code, this.deviceId, this.getDeviceName());
       }
     });
@@ -1313,6 +1399,7 @@ class FirestoreSyncService {
         // Safe unsubscribe
       }
       this.unsubscribe = null;
+      this._householdStreamHandle = null;
       this.currentCode = null;
     }
   }
