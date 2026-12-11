@@ -218,7 +218,9 @@ const testFiles = [
   // Scoped householdReader reads, time-bounded task_logs queries, parity & benchmarks:
   'scratch/verify_household_scoped_reads.mjs',
   // Composable canvas lifecycle & rendering helpers (WebGL detection, RAF loop, sprite cache, cartoon eyes):
-  'scratch/verify_canvas_helpers.mjs'
+  'scratch/verify_canvas_helpers.mjs',
+  // Fail-closed safety moderation and structured fallback telemetry across all 5 modules:
+  'scratch/verify_fail_closed_safety_telemetry.mjs'
 ];
 
 let allPassed = true;
