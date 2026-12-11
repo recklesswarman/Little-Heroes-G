@@ -12,6 +12,8 @@ import { getBattleCoachAdvice } from '../services/heroAgentService.js';
 import { resolvePublicAssetUrl } from '../utils/assetUrl.js';
 import { safeConfetti } from '../utils/safeConfetti.js';
 import { speakHype } from '../services/announcerService.js';
+import { sensorPermissionService } from '../services/sensorPermissionService.js';
+import { renderPermissionPrimerCard } from '../components/PermissionPrimerCard.js';
 
 // How long a brushing battle lasts. A boss crafted in the Studio keeps the
 // length the parent picked for it; every other boss uses the household default
@@ -112,6 +114,11 @@ let sensorInitToken = 0;
 let sensorAbortEpoch = 0;
 let sensorMode = 'initializing'; // 'initializing' | 'vision' | 'audio' | 'fallback'
 let isFallbackManualOverride = false;
+let isAwaitingPreflight = false;
+let preflightMode = 'primer'; // 'primer' | 'denied' | 'busy' | 'not_found' | 'unsupported'
+let preflightCheckToken = 0;
+let sensorErrorState = null; // normalized result from sensorPermissionService.classifySensorError
+let isSensorRecoveryOpen = false;
 let visionSnapshot = brushVisionTracker.getSnapshot();
 
 // Acoustic Mic State
@@ -235,6 +242,8 @@ export function getBattleTelemetryState() {
     isMicActive,
     isMicScrubbing,
     isFallbackManualOverride,
+    isAwaitingPreflight,
+    sensorErrorKind: sensorErrorState?.kind || null,
     cameraError: cameraError ? { name: cameraError.name || 'Error', message: cameraError.message || '' } : null,
     visionSnapshot: { ...visionSnapshot },
     currentCombo,
@@ -476,7 +485,7 @@ export function renderBattleView() {
       ` : ''}
 
       <!-- ================= 2A. PROMINENT CENTERED FLOATING COUNTDOWN TIMER ================= -->
-      <div class="absolute top-2 sm:top-3 left-1/2 -translate-x-1/2 z-35 pointer-events-auto">
+      <div class="absolute top-2 sm:top-3 left-1/2 -translate-x-1/2 z-45 pointer-events-auto">
         <div id="battle-timer-capsule" class="bg-slate-900/95 backdrop-blur-md px-3.5 sm:px-5 py-1 sm:py-1.5 rounded-full border-2 sm:border-3 ${battlePhase === 'floss' ? 'border-emerald-400 shadow-[0_0_25px_rgba(16,185,129,0.65)]' : 'border-amber-400 shadow-[0_0_25px_rgba(251,191,36,0.65)]'} flex items-center gap-1.5 sm:gap-2">
           <span class="material-symbols-outlined ${battlePhase === 'floss' ? 'text-emerald-400' : 'text-amber-400'} text-lg sm:text-2xl animate-pulse">timer</span>
           <span id="battle-timer-display" class="font-headline text-xl sm:text-3xl font-black ${battlePhase === 'floss' ? 'text-emerald-300 drop-shadow-[0_0_12px_rgba(16,185,129,0.9)]' : 'text-amber-300 drop-shadow-[0_0_12px_rgba(251,191,36,0.9)]'} tracking-wider">
@@ -486,7 +495,7 @@ export function renderBattleView() {
       </div>
 
       <!-- ================= 2B. TOP FLANKING HUD BAR (MAP QUIT, BOSS HP & CONTROLS) ================= -->
-      <div class="absolute top-2 sm:top-3 left-2 right-2 sm:left-4 sm:right-4 z-30 flex items-center justify-between gap-2 pointer-events-none">
+      <div class="absolute top-2 sm:top-3 left-2 right-2 sm:left-4 sm:right-4 z-45 flex items-center justify-between gap-2 pointer-events-none">
         
         <!-- Left: Kid-friendly Map Exit Button & Boss Health Status -->
         <div class="pointer-events-auto flex items-center gap-1.5 sm:gap-2 min-w-0 max-w-[44%] sm:max-w-[40%]">
@@ -564,6 +573,11 @@ export function renderBattleView() {
           <button id="vision-fallback-toggle-btn" class="bg-slate-900/90 hover:bg-slate-800 border border-slate-600 text-amber-300 text-[9px] font-black px-2 py-0.5 rounded-full shadow-sm active:scale-95 transition-all cursor-pointer">
             ${isFallbackManualOverride || (!isCameraActive && sensorMode !== 'initializing') ? '📷 Enable Camera' : '🛡️ Non-Camera Mode'}
           </button>
+        </div>
+
+        <!-- Camera Recovery HUD Panel (shown when camera access is blocked/busy/missing during battle) -->
+        <div id="battle-sensor-recovery-panel" class="${isSensorRecoveryOpen && sensorErrorState && !isAwaitingPreflight ? '' : 'hidden'} pointer-events-auto mt-1 w-64 sm:w-72 max-w-[calc(100vw-24px)] z-35">
+          ${isSensorRecoveryOpen && sensorErrorState && !isAwaitingPreflight ? renderBattleSensorRecoveryHtml() : ''}
         </div>
       </div>
 
@@ -692,6 +706,13 @@ export function renderBattleView() {
       <div id="battle-intro-countdown" class="absolute inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-xs pointer-events-none transition-opacity duration-500 opacity-0 hidden">
         <div id="intro-countdown-text" class="text-7xl sm:text-9xl font-black text-amber-300 drop-shadow-[0_0_40px_rgba(251,191,36,0.95)] animate-bounce">
           3
+        </div>
+      </div>
+
+      <!-- ================= 9B. PRE-FLIGHT SENSOR READINESS OVERLAY ================= -->
+      <div id="battle-preflight-overlay" class="${isAwaitingPreflight ? '' : 'hidden'} absolute inset-0 z-40 bg-slate-950/80 backdrop-blur-md flex items-center justify-center p-4 animate-fade-in">
+        <div id="battle-preflight-card-slot" class="w-full max-w-sm flex flex-col items-center gap-3">
+          ${isAwaitingPreflight ? renderBattlePreflightOverlayHtml() : ''}
         </div>
       </div>
 
@@ -892,6 +913,231 @@ function renderDefeatModal(colState) {
 }
 
 // =========================================================================
+// PRE-FLIGHT SENSOR READINESS & HUD RECOVERY PANEL
+// =========================================================================
+function renderBattlePreflightOverlayHtml() {
+  if (preflightMode === 'primer') {
+    return renderPermissionPrimerCard({
+      id: 'battle-preflight-card',
+      mode: 'primer',
+      badgeEmoji: '🦖',
+      title: 'Ready for Magic Mirror?',
+      description: 'Rex uses your camera and mic to watch your brushing power! You can also play hands-free in Hero Shield Mode.',
+      primaryAction: {
+        id: 'battle-preflight-enable-btn',
+        label: 'Turn On Magic Mirror',
+        icon: 'photo_camera'
+      },
+      secondaryAction: {
+        id: 'battle-preflight-fallback-btn',
+        label: 'Play Hero Shield Mode',
+        icon: 'shield'
+      }
+    });
+  }
+
+  const copy = sensorErrorState || sensorPermissionService.getSensorErrorCopy(preflightMode, 'Camera');
+  return renderPermissionPrimerCard({
+    id: 'battle-preflight-card',
+    mode: copy.kind,
+    badgeIcon: 'shield',
+    title: copy.title,
+    description: copy.steps && copy.steps.length > 0 ? '' : copy.message,
+    steps: copy.steps || [],
+    primaryAction: {
+      id: 'battle-preflight-fallback-btn',
+      label: 'Play Hero Shield Mode',
+      icon: 'shield'
+    },
+    secondaryAction: copy.canRetry
+      ? {
+          id: 'battle-preflight-enable-btn',
+          label: 'Try Camera Again',
+          icon: 'refresh'
+        }
+      : null
+  });
+}
+
+function renderBattleSensorRecoveryHtml() {
+  const copy = sensorErrorState || sensorPermissionService.getSensorErrorCopy('denied', 'Camera');
+  return renderPermissionPrimerCard({
+    id: 'battle-sensor-recovery-card',
+    mode: copy.kind,
+    badgeIcon: 'shield',
+    title: copy.title,
+    description: copy.steps && copy.steps.length > 0 ? '' : copy.message,
+    steps: copy.steps || [],
+    compact: true,
+    primaryAction: copy.canRetry
+      ? {
+          id: 'battle-recovery-retry-btn',
+          label: 'Try Camera Again',
+          icon: 'refresh'
+        }
+      : null,
+    secondaryAction: {
+      id: 'battle-recovery-dismiss-btn',
+      label: 'Keep Hero Shield Mode',
+      icon: 'shield'
+    }
+  });
+}
+
+function updateBattlePreflightOverlay() {
+  if (typeof document === 'undefined') return;
+  const overlay = document.getElementById('battle-preflight-overlay');
+  const slot = document.getElementById('battle-preflight-card-slot');
+  if (!overlay) return;
+
+  if (isAwaitingPreflight) {
+    overlay.classList.remove('hidden');
+    if (slot) {
+      slot.innerHTML = renderBattlePreflightOverlayHtml();
+      bindBattlePreflightEvents();
+    }
+  } else {
+    overlay.classList.add('hidden');
+    if (slot) slot.innerHTML = '';
+  }
+}
+
+function updateSensorRecoveryPanel() {
+  if (typeof document === 'undefined') return;
+  const panel = document.getElementById('battle-sensor-recovery-panel');
+  if (!panel) return;
+
+  if (isSensorRecoveryOpen && sensorErrorState && !isAwaitingPreflight && !isCameraActive) {
+    panel.classList.remove('hidden');
+    panel.innerHTML = renderBattleSensorRecoveryHtml();
+    bindSensorRecoveryEvents();
+  } else {
+    panel.classList.add('hidden');
+    panel.innerHTML = '';
+  }
+}
+
+function bindSensorRecoveryEvents() {
+  if (typeof document === 'undefined') return;
+  const retryBtn = document.getElementById('battle-recovery-retry-btn');
+  if (retryBtn) {
+    retryBtn.addEventListener('click', async () => {
+      if (typeof Sound?.tap === 'function') Sound.tap();
+      isFallbackManualOverride = false;
+      sensorMode = 'initializing';
+      updateVisionHudState();
+      await initSensors();
+      updateVisionHudState();
+    });
+  }
+  const dismissBtn = document.getElementById('battle-recovery-dismiss-btn');
+  if (dismissBtn) {
+    dismissBtn.addEventListener('click', () => {
+      if (typeof Sound?.tap === 'function') Sound.tap();
+      isSensorRecoveryOpen = false;
+      updateSensorRecoveryPanel();
+    });
+  }
+}
+
+async function requestPreflightSensors() {
+  const token = ++preflightCheckToken;
+  const { stream, error, classification } = await sensorPermissionService.requestCamera(
+    {
+      video: { width: { ideal: 640 }, height: { ideal: 480 }, facingMode: cameraFacingMode },
+      audio: {
+        echoCancellation: false,
+        noiseSuppression: false,
+        autoGainControl: false
+      }
+    },
+    'Camera'
+  );
+
+  if (token !== preflightCheckToken) {
+    stopStreamTracks(stream);
+    return;
+  }
+
+  if (stream) {
+    videoStream = stream;
+    cameraError = null;
+    sensorErrorState = null;
+    isSensorRecoveryOpen = false;
+    isAwaitingPreflight = false;
+    updateBattlePreflightOverlay();
+    startBattle();
+    return;
+  }
+
+  // Short-circuit immediately on NotAllowedError / busy without retrying
+  cameraError = error || { name: 'NotAllowedError', message: 'Camera unavailable' };
+  sensorErrorState = classification || sensorPermissionService.classifySensorError(error, 'Camera');
+  preflightMode = sensorErrorState.kind;
+  isAwaitingPreflight = true;
+  updateBattlePreflightOverlay();
+}
+
+function bindBattlePreflightEvents() {
+  if (typeof document === 'undefined') return;
+  const enableBtn = document.getElementById('battle-preflight-enable-btn');
+  if (enableBtn) {
+    enableBtn.addEventListener('click', () => {
+      if (typeof Sound?.tap === 'function') Sound.tap();
+      requestPreflightSensors();
+    });
+  }
+  const fallbackBtn = document.getElementById('battle-preflight-fallback-btn');
+  if (fallbackBtn) {
+    fallbackBtn.addEventListener('click', () => {
+      if (typeof Sound?.tap === 'function') Sound.tap();
+      isAwaitingPreflight = false;
+      isSensorRecoveryOpen = false;
+      updateBattlePreflightOverlay();
+      startBattle({ manualMode: true });
+    });
+  }
+}
+
+async function checkBattlePreflight(mountedCanvas) {
+  const token = ++preflightCheckToken;
+  const cameraState = await sensorPermissionService.queryPermission('camera');
+  if (token !== preflightCheckToken) return;
+  if (typeof document !== 'undefined' && mountedCanvas && document.getElementById('battle-webgl-canvas') !== mountedCanvas) {
+    return;
+  }
+  const colState = store.getBossColosseumState ? store.getBossColosseumState() : {};
+  if (isBattleRunning || isConcludingVictory || colState.isVictoryModalOpen || colState.isDefeatModalOpen || colState.hasAwardedVictory) {
+    return;
+  }
+
+  if (cameraState === 'granted') {
+    isAwaitingPreflight = false;
+    sensorErrorState = null;
+    isSensorRecoveryOpen = false;
+    updateBattlePreflightOverlay();
+    startBattle();
+    return;
+  }
+
+  if (cameraState === 'unsupported') {
+    isAwaitingPreflight = false;
+    cameraError = { name: 'Unsupported', message: 'navigator.mediaDevices.getUserMedia unavailable' };
+    sensorErrorState = sensorPermissionService.getSensorErrorCopy('unsupported', 'Camera');
+    updateBattlePreflightOverlay();
+    startBattle();
+    return;
+  }
+
+  isAwaitingPreflight = true;
+  preflightMode = cameraState === 'denied' ? 'denied' : 'primer';
+  sensorErrorState = cameraState === 'denied'
+    ? sensorPermissionService.getSensorErrorCopy('denied', 'Camera')
+    : null;
+  updateBattlePreflightOverlay();
+}
+
+// =========================================================================
 // HARDWARE SENSORS (CAMERA + MIC FUSION + RESILIENT NON-CAMERA FALLBACK)
 // =========================================================================
 function updateVisionHudState() {
@@ -944,9 +1190,10 @@ function updateVisionHudState() {
   }
   if (toggleBtn) {
     toggleBtn.textContent = (isFallbackManualOverride || (!isCameraActive && sensorMode !== 'initializing'))
-      ? '📷 Enable Camera'
+      ? (sensorErrorState?.kind === 'denied' ? '📷 Unlock Camera' : '📷 Enable Camera')
       : '🛡️ Non-Camera Mode';
   }
+  updateSensorRecoveryPanel();
 }
 
 function stopStreamTracks(stream) {
@@ -1026,6 +1273,8 @@ async function initSensors() {
     hanaBattle3DService.setVideoElement(video);
     isCameraActive = true;
     cameraError = null;
+    sensorErrorState = null;
+    isSensorRecoveryOpen = false;
     sensorMode = 'vision';
     brushVisionTracker.setMode('vision');
     updateVisionHudState();
@@ -1036,6 +1285,7 @@ async function initSensors() {
           isMicActive = Boolean(ok && brushAudioAnalyzer.isListening());
         }
       }).catch(() => {});
+      initBattleVoiceRecognition();
     }
     return;
   }
@@ -1052,6 +1302,7 @@ async function initSensors() {
 
   if (typeof navigator === 'undefined' || !navigator.mediaDevices || typeof navigator.mediaDevices.getUserMedia !== 'function') {
     cameraError = { name: 'Unsupported', message: 'navigator.mediaDevices.getUserMedia unavailable' };
+    sensorErrorState = sensorPermissionService.getSensorErrorCopy('unsupported', 'Camera');
     activateFallbackMode('Camera API unavailable');
     return;
   }
@@ -1061,6 +1312,7 @@ async function initSensors() {
 
   let acquiredStream = null;
   let lastErr = null;
+  let classifiedErr = null;
 
   // Step 1: Try atomic video + audio
   try {
@@ -1074,10 +1326,28 @@ async function initSensors() {
     });
   } catch (err) {
     lastErr = err;
-    console.warn('Atomic camera + mic failed, retrying video-only:', err?.name || err);
+    classifiedErr = sensorPermissionService.classifySensorError(err, 'Camera');
+    console.warn('Atomic camera + mic failed:', err?.name || err);
   }
   if (isStaleInit()) {
     stopStreamTracks(acquiredStream);
+    return;
+  }
+
+  // Short-circuit immediately on permission denial or busy hardware -- never
+  // cascade into repeated getUserMedia prompts or SpeechRecognition requests.
+  if (!acquiredStream && classifiedErr && (classifiedErr.kind === 'denied' || classifiedErr.kind === 'busy')) {
+    if (classifiedErr.kind === 'denied') {
+      sensorPermissionService.recordDenial('camera');
+      sensorPermissionService.recordDenial('microphone');
+    }
+    cameraError = lastErr;
+    sensorErrorState = classifiedErr;
+    isSensorRecoveryOpen = true;
+    isCameraActive = false;
+    const currentVideoEl = typeof document !== 'undefined' ? document.getElementById('ar-camera-feed') : video;
+    if (currentVideoEl) currentVideoEl.classList.add('hidden');
+    activateFallbackMode(classifiedErr.title);
     return;
   }
 
@@ -1088,12 +1358,27 @@ async function initSensors() {
         video: { width: { ideal: 640 }, height: { ideal: 480 }, facingMode: cameraFacingMode }
       });
       lastErr = null;
+      classifiedErr = null;
     } catch (err) {
       lastErr = err;
+      classifiedErr = sensorPermissionService.classifySensorError(err, 'Camera');
       console.warn('Video-only facingMode failed, checking generic video fallback:', err?.name || err);
     }
     if (isStaleInit()) {
       stopStreamTracks(acquiredStream);
+      return;
+    }
+    if (!acquiredStream && classifiedErr && (classifiedErr.kind === 'denied' || classifiedErr.kind === 'busy')) {
+      if (classifiedErr.kind === 'denied') {
+        sensorPermissionService.recordDenial('camera');
+      }
+      cameraError = lastErr;
+      sensorErrorState = classifiedErr;
+      isSensorRecoveryOpen = true;
+      isCameraActive = false;
+      const currentVideoEl = typeof document !== 'undefined' ? document.getElementById('ar-camera-feed') : video;
+      if (currentVideoEl) currentVideoEl.classList.add('hidden');
+      activateFallbackMode(classifiedErr.title);
       return;
     }
   }
@@ -1103,8 +1388,10 @@ async function initSensors() {
     try {
       acquiredStream = await navigator.mediaDevices.getUserMedia({ video: true });
       lastErr = null;
+      classifiedErr = null;
     } catch (err) {
       lastErr = err;
+      classifiedErr = sensorPermissionService.classifySensorError(err, 'Camera');
     }
     if (isStaleInit()) {
       stopStreamTracks(acquiredStream);
@@ -1120,7 +1407,10 @@ async function initSensors() {
     videoStream = acquiredStream;
     isCameraActive = true;
     cameraError = null;
+    sensorErrorState = null;
+    isSensorRecoveryOpen = false;
     sensorMode = 'vision';
+    sensorPermissionService.recordGrant('camera');
     brushVisionTracker.reset();
     brushVisionTracker.setMode('vision');
 
@@ -1136,17 +1426,20 @@ async function initSensors() {
 
     const audioTracks = typeof acquiredStream.getAudioTracks === 'function' ? acquiredStream.getAudioTracks() : [];
     if (audioTracks.length > 0) {
+      sensorPermissionService.recordGrant('microphone');
       brushAudioAnalyzer.startListening(handleCadenceUpdate, acquiredStream).then((ok) => {
         if (!isStaleInit()) {
           isMicActive = Boolean(ok && brushAudioAnalyzer.isListening());
         }
       }).catch(() => {});
+      initBattleVoiceRecognition();
     }
     return;
   }
 
-  // Step 4: Camera failed (NotAllowedError, NotFoundError, etc.) — try audio-only mic, else explicit Non-Camera Fallback
+  // Step 4: Camera hardware unavailable (e.g. NotFoundError) — try audio-only mic, else explicit Non-Camera Fallback
   cameraError = lastErr || { name: 'NotAvailable', message: 'Camera unavailable' };
+  sensorErrorState = classifiedErr || sensorPermissionService.classifySensorError(cameraError, 'Camera');
   isCameraActive = false;
   const currentVideoEl = typeof document !== 'undefined' ? document.getElementById('ar-camera-feed') : video;
   if (currentVideoEl) currentVideoEl.classList.add('hidden');
@@ -1168,6 +1461,7 @@ async function initSensors() {
       stopStreamTracks(audioStream);
       videoStream = null;
       isMicActive = false;
+      isSensorRecoveryOpen = true;
       activateFallbackMode('Microphone analyzer unavailable');
       return;
     }
@@ -1176,12 +1470,19 @@ async function initSensors() {
     }
     videoStream = audioStream;
     isMicActive = Boolean(brushAudioAnalyzer.isListening());
+    sensorPermissionService.recordGrant('microphone');
     sensorMode = 'audio';
     brushVisionTracker.setMode('audio');
     updateVisionHudState();
+    initBattleVoiceRecognition();
   } catch (e) {
     stopStreamTracks(audioStream);
     if (isStaleInit()) return;
+    const micErr = sensorPermissionService.classifySensorError(e, 'Microphone');
+    if (micErr.kind === 'denied') {
+      sensorPermissionService.recordDenial('microphone');
+    }
+    isSensorRecoveryOpen = true;
     console.warn('Microphone also unavailable; activating Non-Camera Hero Shield Mode.');
     activateFallbackMode(cameraError?.name || 'Camera & mic unavailable');
   }
@@ -1318,6 +1619,9 @@ function handleBattleVoiceTranscript(rawText) {
 
 function initBattleVoiceRecognition() {
   stopBattleVoiceRecognition();
+  if (isFallbackManualOverride) return null;
+  if (sensorErrorState?.kind === 'denied') return null;
+  if (sensorPermissionService.getCachedState('microphone') === 'denied') return null;
   attachCompanionSpeechGateListeners();
   if (typeof window === 'undefined') return null;
   const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
@@ -1340,13 +1644,21 @@ function initBattleVoiceRecognition() {
         }
       }
     };
-    rec.onerror = () => {
-      // Silent fallback to brushing/HUD triggers on not-allowed or audio-capture error
+    rec.onerror = (event) => {
+      const classified = sensorPermissionService.classifySensorError(event?.error || event, 'Microphone');
+      if (classified.kind === 'denied') {
+        sensorPermissionService.recordDenial('microphone');
+        stopBattleVoiceRecognition();
+      }
     };
     battleSpeechRecognizer = rec;
     rec.start();
     return rec;
   } catch (e) {
+    const classified = sensorPermissionService.classifySensorError(e, 'Microphone');
+    if (classified.kind === 'denied') {
+      sensorPermissionService.recordDenial('microphone');
+    }
     battleSpeechRecognizer = null;
     return null;
   }
@@ -1642,7 +1954,7 @@ export function advanceToBrushPhase() {
   syncCockpitHUD();
 }
 
-export function startBattle() {
+export function startBattle({ manualMode = false } = {}) {
   if (battleTimer) {
     clearInterval(battleTimer);
     battleTimer = null;
@@ -1672,13 +1984,15 @@ export function startBattle() {
     mouthwashReminderTimeout = null;
   }
   isConcludingVictory = false;
-  isFallbackManualOverride = false;
-  sensorMode = 'initializing';
+  isAwaitingPreflight = false;
+  isFallbackManualOverride = Boolean(manualMode);
+  sensorMode = manualMode ? 'fallback' : 'initializing';
   isBattleRunning = true;
   isBattlePaused = false;
   isCompanionSpeakingNow = false;
   lastCompanionSpeechEndMs = 0;
   lastCompanionSpeechText = '';
+  updateBattlePreflightOverlay();
 
   const isExplicit = hasExplicitBossSelection || store.state?.hasExplicitBossSelection || store.state?.selectedBossId === 'sugar_boss';
   if (!isExplicit) {
@@ -1758,8 +2072,16 @@ export function startBattle() {
     Sound.setBattleMusicTrack(store.getState?.()?.selectedHero?.equippedGear?.music || 'cosmic_pulse');
   }
   Sound.startBattleRhythm();
-  initSensors();
-  initBattleVoiceRecognition();
+  if (isFallbackManualOverride) {
+    activateFallbackMode('Hero Shield Mode');
+  } else if (sensorPermissionService.isMediaDevicesSupported()) {
+    // initSensors() starts voice recognition only after mic/camera sensors
+    // are authorized, preventing unprimed SpeechRecognition prompts on denial.
+    initSensors();
+  } else {
+    initSensors();
+    initBattleVoiceRecognition();
+  }
 
   if (battlePhase === 'floss') {
     currentRexCoachText = "Time to floss, Little Hero! Clean between those teeth so the sugar villains have nowhere to hide!";
@@ -2652,7 +2974,10 @@ function stopBattleSensorsAndTimers() {
 }
 
 export function quitBattle() {
-  const wasMidBattle = isBattleRunning && secondsRemaining > 0;
+  const wasMidBattle = isBattleRunning && !isAwaitingPreflight && secondsRemaining > 0;
+  preflightCheckToken++;
+  isAwaitingPreflight = false;
+  isSensorRecoveryOpen = false;
   stopBattleSensorsAndTimers();
   isBattleRunning = false;
   isBattlePaused = false;
@@ -2718,6 +3043,10 @@ export function quitBattle() {
 // reward popup, no navigate -- a navigation is already in flight), so it is
 // safe to call synchronously from inside the render/notify cycle.
 export function abandonBattleIfRunning() {
+  preflightCheckToken++;
+  isAwaitingPreflight = false;
+  isSensorRecoveryOpen = false;
+  sensorErrorState = null;
   stopBattleSensorsAndTimers();
   isBattleRunning = false;
   isBattlePaused = false;
@@ -2769,13 +3098,26 @@ function showComicHit(text) {
 export function attachBattleListeners() {
   const colState = store.getBossColosseumState ? store.getBossColosseumState() : {};
 
-  // Auto-launch battle immediately upon entering view if not running & no end-of-battle modal is open
+  // Gate auto-launch behind the shared permission service so first-run users
+  // see the Rex readiness overlay with a paused timer and zero automatic
+  // getUserMedia/SpeechRecognition prompts, while returning granted users
+  // enter immediately with zero extra taps.
   const mountedCanvas = typeof document !== 'undefined' ? document.getElementById('battle-webgl-canvas') : null;
   if (!isBattleRunning && !isConcludingVictory && !colState.isVictoryModalOpen && !colState.isDefeatModalOpen && !colState.hasAwardedVictory) {
-    startBattle();
-    if (typeof document !== 'undefined' && document.getElementById('battle-webgl-canvas') !== mountedCanvas) {
-      return;
+    if (!sensorPermissionService.isMediaDevicesSupported()) {
+      startBattle();
+      if (typeof document !== 'undefined' && document.getElementById('battle-webgl-canvas') !== mountedCanvas) {
+        return;
+      }
+    } else if (isAwaitingPreflight) {
+      updateBattlePreflightOverlay();
+    } else {
+      checkBattlePreflight(mountedCanvas);
     }
+  }
+
+  if (isSensorRecoveryOpen && sensorErrorState && !isAwaitingPreflight) {
+    bindSensorRecoveryEvents();
   }
 
   // Seamlessly reconnect active video stream if view re-rendered (only when camera video tracks are active)
@@ -2969,12 +3311,17 @@ export function attachBattleListeners() {
       Sound.tap();
       const wantsEnableCamera = sensorMode !== 'initializing' && (!isCameraActive || isFallbackManualOverride);
       if (wantsEnableCamera) {
+        if (sensorErrorState?.kind === 'denied') {
+          isSensorRecoveryOpen = true;
+          updateSensorRecoveryPanel();
+        }
         isFallbackManualOverride = false;
         sensorMode = 'initializing';
         updateVisionHudState();
         await initSensors();
       } else {
         isFallbackManualOverride = true;
+        isSensorRecoveryOpen = false;
         stopSensors();
         activateFallbackMode('Switched to Non-Camera Mode');
       }
