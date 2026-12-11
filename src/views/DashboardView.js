@@ -5,7 +5,7 @@ import { getTaskVisualSvg } from '../utils/taskVisuals.js';
 import { speakRex } from '../services/voiceService.js';
 import { Sound } from '../audio/sfx.js';
 import confetti from 'canvas-confetti';
-import { requestAutonomousMicroQuests, submitDailyQuest } from '../services/questService.js';
+import { cloudFunctionsService } from '../services/cloudFunctionsService.js';
 import { chorePhotoProofModal } from '../components/ChorePhotoProofModal.js';
 import { checkProactiveTriggerAGY } from '../services/heroAgentService.js';
 import { PATH_OF_VALOR_WAYPOINTS } from '../data/worldMapData.js';
@@ -1065,7 +1065,7 @@ export function attachDashboardListeners() {
       const completedHabits = logs.slice(0, 10).map((l) => l.taskTitle).filter(Boolean);
 
       try {
-        const res = await requestAutonomousMicroQuests({
+        const res = await cloudFunctionsService.generateDailyMicroQuests({
           heroId: hero?.id || 'hero_1',
           heroName: hero?.name || 'Little Hero',
           childAge: isEasy ? 3 : 6,
@@ -1102,13 +1102,15 @@ export function attachDashboardListeners() {
 
       // Submit to Gemini subagent verification pipeline
       try {
-        const result = await submitDailyQuest(
-          hero.id,
-          quest.title,
-          `Completed AI Spark Quest: ${quest.description}`
-        );
+        const result = await cloudFunctionsService.verifyChoreSubmission({
+          heroId: hero?.id,
+          taskId: quest.id,
+          taskTitle: quest.title,
+          evidenceText: `Completed AI Spark Quest: ${quest.description}`,
+          petId: store.getActivePet()?.id || 'rex'
+        });
         store.completeAiQuest(questId, result);
-        speakRex(result.petReaction || quest.petCheer || "Super job on your spark quest!");
+        speakRex(result.feedbackForKid || quest.petCheer || "Super job on your spark quest!");
       } catch (subagentErr) {
         console.warn("Subagent verification fallback:", subagentErr);
         store.completeAiQuest(questId);
