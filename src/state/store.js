@@ -90,6 +90,12 @@ export const HERO_STAMPED_FIELDS = [
 export const PARENT_SETTINGS_UNSTAMPED = new Set(['storySafetyLog', 'fieldStamps']);
 
 export const PARENT_PIN_PATTERN = /^\d{4,8}$/;
+// "Unlimited" Rex chat turns per day. Stored as this number (older devices
+// read it the same way), so keep it rather than switching to null.
+export const UNLIMITED_COMPANION_TURNS = 999;
+// Companion phrases live in the household doc (1 MiB limit), so keep the list bounded.
+export const MAX_COMPANION_PHRASES = 100;
+export const MAX_COMPANION_PHRASE_LENGTH = 220;
 // The Parent Panel locks after this long without a tap or key press.
 export const PARENT_IDLE_LOCK_MS = 10 * 60 * 1000;
 // Lock a little before the server's parent session ends, so a save never fails on it.
@@ -2385,7 +2391,7 @@ class Store {
     const hero = this.state.heroes.find(h => h.id === kidId);
     if (!hero) return;
     hero.readingFont = Boolean(enabled);
-    if (this.state.selectedHero.id === kidId) {
+    if (this.state.selectedHero?.id === kidId) {
       this.state.selectedHero.readingFont = hero.readingFont;
     }
     this.logAction(`Parent turned ${hero.readingFont ? 'on' : 'off'} easy-reading font for ${hero.name}`, 'Reading Font');
@@ -2398,7 +2404,7 @@ class Store {
     const hero = this.state.heroes.find(h => h.id === kidId);
     if (hero) {
       hero.gameDifficulty = difficultyLevel;
-      if (this.state.selectedHero.id === kidId) {
+      if (this.state.selectedHero?.id === kidId) {
         this.state.selectedHero.gameDifficulty = difficultyLevel;
       }
       this.logAction(`Parent set ${hero.name}'s learning level to ${difficultyLevel.toUpperCase()}`, `Learning Level: ${difficultyLevel}`);
@@ -8424,13 +8430,20 @@ class Store {
   }
 
   // Validates and saves the Parent Dashboard PIN (4 to 8 digits).
-  setParentPin(rawPin) {
+  // Always resolves to { success, error } (legacy saves right away; the ledger
+  // hashes the PIN on the server).
+  async setParentPin(rawPin) {
     const pin = String(rawPin ?? '').trim();
     if (!PARENT_PIN_PATTERN.test(pin)) {
       return { success: false, error: 'PIN must be 4 to 8 digits (numbers only).' };
     }
     if (!isLegacyLedger()) {
-      return ledgerClient.run('setParentPin', { newPin: pin }, { queueOnNetworkError: false });
+      try {
+        await ledgerClient.run('setParentPin', { newPin: pin }, { queueOnNetworkError: false });
+        return { success: true };
+      } catch (err) {
+        return { success: false, error: err?.message || 'Could not update PIN.' };
+      }
     }
     this.updateParentSettings({ pin, pinLockEnabled: true });
     return { success: true };
@@ -12433,9 +12446,10 @@ class Store {
   }
 
   addCompanionPhrase(text, category = 'custom') {
-    const cleaned = String(text || '').replace(/\s+/g, ' ').trim();
+    const cleaned = String(text || '').replace(/\s+/g, ' ').trim().slice(0, MAX_COMPANION_PHRASE_LENGTH);
     if (!cleaned) return null;
     const phrases = this.getCompanionPhrases();
+    if (phrases.length >= MAX_COMPANION_PHRASES) return null;
     const newPhrase = {
       id: generateId('cp_', 8),
       category: category || 'custom',
@@ -12460,7 +12474,7 @@ class Store {
     const rawCategory = (newTextOrPatch && typeof newTextOrPatch === 'object')
       ? newTextOrPatch.category
       : category;
-    const cleaned = String(rawText || '').replace(/\s+/g, ' ').trim();
+    const cleaned = String(rawText || '').replace(/\s+/g, ' ').trim().slice(0, MAX_COMPANION_PHRASE_LENGTH);
     if (!phraseId || !cleaned) return false;
     const phrases = this.getCompanionPhrases();
     const target = phrases.find(p => p.id === phraseId);

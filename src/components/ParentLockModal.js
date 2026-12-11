@@ -220,7 +220,8 @@ export function initParentLockModal() {
     needsFirstPin = false;
     lockNotice = LOCK_NOTICES[store.parentLockReason] || '';
     store.parentLockReason = null;
-    speakRex("Oops! That button is just for grown-ups!");
+    // Neutral wording: it's usually the grown-up opening this, not a kid.
+    speakRex(lockNotice ? 'The Parent Panel locked itself. Enter the parent PIN to keep going.' : 'Parent Panel. Enter the parent PIN to continue.');
     store.notify();
   });
 

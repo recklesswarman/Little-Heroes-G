@@ -1,4 +1,4 @@
-import { store, KID_AVATARS } from '../state/store.js';
+import { store, KID_AVATARS, UNLIMITED_COMPANION_TURNS, MAX_COMPANION_PHRASES } from '../state/store.js';
 import { Sound } from '../audio/sfx.js';
 import { processProfilePhoto } from '../utils/photoUploader.js';
 import { escapeHtml } from '../utils/escapeHtml.js';
@@ -17,7 +17,7 @@ import { renderStoryControlsTab, bindStoryControlsTab, storyLooksToRedraw, check
 import { renderMealPlannerTab, bindMealPlannerTab } from './MealPlannerPanel.js';
 import { renderWeeklyReportCard, bindWeeklyReportCard } from './WeeklyReportCard.js';
 import { renderTabletInternetCard, bindTabletInternetCard, refreshTabletInternetCard } from './TabletInternetCard.js';
-import { speakCompanion } from '../services/voiceService.js';
+import { speakCompanion, previewRexPersona, prewarmPhrasesAudio } from '../services/voiceService.js';
 import { REX_VOICE_PERSONAS, getRexVoicePersona } from '../data/rexVoicePersonas.js';
 import {
   renderAnalyticsChartsSection,
@@ -629,7 +629,7 @@ export function renderParentPortalView() {
                   <span class="material-symbols-outlined text-sm text-tertiary">star</span>
                   Conversion Rate (Minutes per Point)
                 </label>
-                <select id="screentime-rate-select" class="bg-surface-container-lowest border-2 border-surface-container-highest rounded-xl px-3 py-2.5 text-xs font-bold text-inverse-surface focus:border-primary outline-hidden">
+                <select data-keep-draft="st-${escapeHtml(String(selectedScreenTimeKidId))}" id="screentime-rate-select" class="bg-surface-container-lowest border-2 border-surface-container-highest rounded-xl px-3 py-2.5 text-xs font-bold text-inverse-surface focus:border-primary outline-hidden">
                   ${rateOptions.map((o) => `<option value="${o.v}" ${Number(pRate) === o.v ? 'selected' : ''}>${o.label}</option>`).join('')}
                 </select>
               </div>
@@ -640,7 +640,7 @@ export function renderParentPortalView() {
                   <span class="material-symbols-outlined text-sm text-sky-400">timer</span>
                   Daily Maximum Cap
                 </label>
-                <select id="screentime-cap-select" class="bg-surface-container-lowest border-2 border-surface-container-highest rounded-xl px-3 py-2.5 text-xs font-bold text-inverse-surface focus:border-primary outline-hidden">
+                <select data-keep-draft="st-${escapeHtml(String(selectedScreenTimeKidId))}" id="screentime-cap-select" class="bg-surface-container-lowest border-2 border-surface-container-highest rounded-xl px-3 py-2.5 text-xs font-bold text-inverse-surface focus:border-primary outline-hidden">
                   ${capOptions.map((c) => `<option value="${c}" ${Number(pCap) === c ? 'selected' : ''}>${c === 0 ? 'No screen time (0 min)' : `${c} Minutes / Day${c === 60 ? ' (Recommended)' : ''}`}</option>`).join('')}
                 </select>
               </div>
@@ -663,9 +663,9 @@ export function renderParentPortalView() {
                     <span class="material-symbols-outlined text-sm text-amber-400">bedtime</span>
                     Bedtime Curfew Lock
                   </label>
-                  <input type="time" id="screentime-curfew-input" value="${escapeHtml(pCurfew || '20:00')}" ${pCurfew === '' ? 'disabled' : ''} class="bg-surface-container-lowest border-2 border-surface-container-highest rounded-xl px-3 py-2 text-xs font-bold text-inverse-surface focus:border-primary outline-hidden ${pCurfew === '' ? 'opacity-50' : ''}" />
+                  <input type="time" data-keep-draft="st-${escapeHtml(String(selectedScreenTimeKidId))}" id="screentime-curfew-input" value="${escapeHtml(pCurfew || '20:00')}" ${pCurfew === '' ? 'disabled' : ''} class="bg-surface-container-lowest border-2 border-surface-container-highest rounded-xl px-3 py-2 text-xs font-bold text-inverse-surface focus:border-primary outline-hidden ${pCurfew === '' ? 'opacity-50' : ''}" />
                   <label class="flex items-center gap-1.5 text-[11px] font-bold text-on-surface-variant cursor-pointer">
-                    <input type="checkbox" id="screentime-curfew-off" ${pCurfew === '' ? 'checked' : ''} class="accent-amber-400" />
+                    <input type="checkbox" data-keep-draft="st-${escapeHtml(String(selectedScreenTimeKidId))}" id="screentime-curfew-off" ${pCurfew === '' ? 'checked' : ''} class="accent-amber-400" />
                     No curfew
                   </label>
                 </div>
@@ -702,7 +702,7 @@ export function renderParentPortalView() {
                 <span class="material-symbols-outlined text-sm text-primary">chat_bubble</span>
                 Rex Gentle Curfew & Pause Message (Shown to Child)
               </label>
-              <input type="text" id="screentime-lockout-msg" maxlength="160" value="${escapeHtml(pMsg)}" class="bg-surface-container-lowest border-2 border-surface-container-highest rounded-xl px-3.5 py-2.5 text-xs font-bold text-inverse-surface focus:border-primary outline-hidden" />
+              <input type="text" data-keep-draft="st-${escapeHtml(String(selectedScreenTimeKidId))}" id="screentime-lockout-msg" maxlength="160" value="${escapeHtml(pMsg)}" class="bg-surface-container-lowest border-2 border-surface-container-highest rounded-xl px-3.5 py-2.5 text-xs font-bold text-inverse-surface focus:border-primary outline-hidden" />
             </div>
 
             <div class="flex items-center justify-end gap-3 pt-2">
@@ -2106,8 +2106,11 @@ export function renderParentPortalView() {
 
           <!-- Toothbrush AR Battle Duration Slider -->
           <div class="bg-surface-container rounded-3xl p-6 border-2 border-surface-container-highest card-shadow flex flex-col gap-5">
-            <h3 class="font-headline text-base font-black text-inverse-surface">Toothbrush AR Battle Duration Slider</h3>
-            
+            <div class="flex flex-col gap-1">
+              <h3 class="font-headline text-base font-black text-inverse-surface">Toothbrush Battle Length</h3>
+              <p class="text-xs text-on-surface-variant font-medium">The default for every boss. A boss you craft in the Studio keeps the length you picked for it.</p>
+            </div>
+
             <div class="flex gap-3">
               <button data-duration="60" class="ar-duration-btn flex-1 py-3 rounded-xl font-headline text-xs font-black ${
                 settings.arBattleDuration === 60 ? 'bg-primary text-on-primary chunky-btn-sm' : 'bg-surface-container-high text-on-surface-variant'
@@ -2118,6 +2121,20 @@ export function renderParentPortalView() {
               <button data-duration="180" class="ar-duration-btn flex-1 py-3 rounded-xl font-headline text-xs font-black ${
                 settings.arBattleDuration === 180 ? 'bg-primary text-on-primary chunky-btn-sm' : 'bg-surface-container-high text-on-surface-variant'
               }">3 Minutes</button>
+            </div>
+
+            <div class="flex flex-col gap-2 pt-3 border-t border-surface-container-highest">
+              <div class="flex flex-col gap-0.5">
+                <span class="text-xs font-black text-inverse-surface">Camera Brushing Sensitivity</span>
+                <span class="text-[10px] text-on-surface-variant">How much movement the camera needs to count brushing. Try High if brushing isn't being noticed.</span>
+              </div>
+              <div class="flex gap-2">
+                ${[['low', 'Low'], ['medium', 'Medium (Default)'], ['high', 'High']].map(([v, label]) => `
+                  <button data-motion-sensitivity="${v}" class="motion-sensitivity-btn flex-1 py-2 rounded-xl font-headline text-xs font-black ${
+                    (settings.motionSensitivity || 'medium') === v ? 'bg-primary text-on-primary chunky-btn-sm' : 'bg-surface-container-high text-on-surface-variant'
+                  }">${label}</button>
+                `).join('')}
+              </div>
             </div>
           </div>
 
@@ -2255,7 +2272,8 @@ export function renderParentPortalView() {
                   <button
                     id="parent-add-phrase-btn"
                     type="button"
-                    class="px-4 py-2.5 rounded-xl bg-primary text-on-primary font-headline text-xs font-black border border-primary-container shadow-xs flex items-center justify-center gap-1.5 active:scale-95 transition-all cursor-pointer"
+                    ${(store.getCompanionPhrases?.() || []).length >= MAX_COMPANION_PHRASES ? `disabled title="The list is full (${MAX_COMPANION_PHRASES} phrases). Delete one to add another." aria-disabled="true"` : ''}
+                    class="disabled:opacity-50 px-4 py-2.5 rounded-xl bg-primary text-on-primary font-headline text-xs font-black border border-primary-container shadow-xs flex items-center justify-center gap-1.5 active:scale-95 transition-all cursor-pointer"
                   >
                     <span class="material-symbols-outlined text-sm">add_circle</span>
                     <span>Add Phrase</span>
@@ -2466,9 +2484,11 @@ export function renderParentPortalView() {
                       <div class="flex items-center justify-between gap-2 bg-surface-container-high rounded-xl px-3 py-2 border border-surface-container-highest">
                         <div class="min-w-0">
                           <div class="text-xs font-black text-inverse-surface truncate">${escapeHtml(m.deviceLabel || 'Hero Device')} <span class="text-[10px] font-bold text-secondary">(${escapeHtml(m.role || 'device')})</span></div>
-                          <div class="text-[10px] text-on-surface-variant truncate">UID: ${escapeHtml(m.uid || '')}</div>
+                          <div class="text-[10px] text-on-surface-variant truncate">${escapeHtml(describeLastSeen(m.lastSeenAt))}</div>
+                          <details class="text-[10px] text-on-surface-variant"><summary class="cursor-pointer">Details</summary><span class="break-all">ID: ${escapeHtml(m.uid || '')}</span></details>
+                          <div data-revoke-error-for="${escapeHtml(m.uid || '')}" role="alert" class="text-[10px] font-bold text-error hidden"></div>
                         </div>
-                        <button data-revoke-member-uid="${escapeHtml(m.uid || '')}" data-revoke-member-device="${escapeHtml(m.deviceId || '')}" class="revoke-ledger-member-btn px-2.5 py-1 rounded-lg bg-error/15 text-error border border-error/30 text-[10px] font-black hover:bg-error/25 active:scale-95">Revoke</button>
+                        <button data-revoke-member-uid="${escapeHtml(m.uid || '')}" data-revoke-member-device="${escapeHtml(m.deviceId || '')}" class="revoke-ledger-member-btn px-2.5 py-1 rounded-lg bg-error/15 text-error border border-error/30 text-[10px] font-black hover:bg-error/25 active:scale-95"><span>Revoke</span></button>
                       </div>
                     `).join('')}
                   </div>
@@ -2564,8 +2584,21 @@ export function renderParentPortalView() {
                 </button>
               </div>
 
+              <!-- 0. Rex chat on/off -->
+              <div class="flex items-center justify-between gap-3">
+                <div class="flex flex-col gap-0.5">
+                  <span class="text-xs font-black text-inverse-surface">🦖 Rex Chat</span>
+                  <span class="text-[10px] text-on-surface-variant">When off, Rex rests and won't chat with any kid until you turn him back on.</span>
+                </div>
+                <button id="admin-companion-enabled-toggle" aria-pressed="${settings.companionEnabled !== false}" class="px-3.5 py-1.5 rounded-full text-xs font-black uppercase transition-all chunky-btn-sm ${
+                  settings.companionEnabled !== false
+                    ? 'bg-primary text-on-primary border-primary-container shadow-xs'
+                    : 'bg-surface-container-lowest text-on-surface-variant border-surface-container'
+                }">${settings.companionEnabled !== false ? '✓ On' : 'Off'}</button>
+              </div>
+
               <!-- 1. Companion Tone Style (Bedtime Hour is co-located in Safety & Screen Time -> Bedtime Schedule) -->
-              <div class="flex flex-col gap-1.5">
+              <div class="flex flex-col gap-1.5 pt-2 border-t border-surface-container-highest">
                 <label class="text-xs font-black text-inverse-surface">🎭 Companion Tone & Personality</label>
                 <div class="grid grid-cols-3 gap-2">
                   ${[
@@ -2592,9 +2625,9 @@ export function renderParentPortalView() {
               <div class="flex flex-col gap-1.5 pt-2 border-t border-surface-container-highest">
                 <label class="text-xs font-black text-inverse-surface">⏳ Daily Chat Turn Limit (Screen Time)</label>
                 <div class="grid grid-cols-4 gap-2">
-                  ${[10, 20, 30, 999].map((limit) => {
+                  ${[10, 20, 30, UNLIMITED_COMPANION_TURNS].map((limit) => {
                     const isSelected = (settings.maxDailyTurns ?? 30) === limit;
-                    const label = limit === 999 ? 'Unlimited' : `${limit} Turns`;
+                    const label = limit === UNLIMITED_COMPANION_TURNS ? 'Unlimited' : `${limit} Turns`;
                     return `
                     <button data-companion-turns="${limit}" class="companion-turns-btn py-2 px-1 rounded-xl text-xs font-headline font-black transition-all border ${
                       isSelected
@@ -2651,6 +2684,7 @@ export function renderParentPortalView() {
                   <input
                     type="text"
                     id="blocked-topics-input"
+                    data-keep-draft="rex-topics"
                     maxlength="30"
                     placeholder="e.g. scary monsters, spiders"
                     class="flex-1 bg-surface-container-lowest border-2 border-surface-container-highest rounded-xl px-3.5 py-2.5 text-xs text-inverse-surface focus:outline-hidden focus:border-secondary font-medium min-h-[44px]"
@@ -3084,44 +3118,21 @@ export function attachParentPortalListeners() {
   if (savePinBtn && settingPinInput) {
     const submitPin = async () => {
       const val = String(settingPinInput.value || '').trim();
-      if (!walletService.isLegacyLedger()) {
-        if (!/^\d{4,8}$/.test(val)) {
-          Sound.hit();
-          const errEl = document.getElementById('pin-save-error');
-          if (errEl) {
-            errEl.textContent = 'PIN must be 4 to 8 digits.';
-            errEl.classList.remove('hidden');
-          }
-          return;
-        }
-        try {
-          await ledgerClient.run('setParentPin', { newPin: val }, { queueOnNetworkError: false });
-          Sound.fanfare();
-          settingPinInput.value = '';
-          flashFeedback('pin-save-feedback', `✓ PIN ${savedLabel()}`);
-        } catch (err) {
-          Sound.hit();
-          const errEl = document.getElementById('pin-save-error');
-          if (errEl) {
-            errEl.textContent = err?.message || 'Could not update PIN.';
-            errEl.classList.remove('hidden');
-          }
-        }
-        return;
-      }
-
-      const res = store.setParentPin(val);
+      // Same result shape on the legacy system and the ledger: { success, error }.
+      const res = await store.setParentPin(val);
       if (!res.success) {
         Sound.hit();
         const errEl = document.getElementById('pin-save-error');
         if (errEl) {
-          errEl.textContent = res.error;
+          errEl.textContent = res.error || 'Could not update PIN.';
           errEl.classList.remove('hidden');
         }
         return;
       }
       Sound.fanfare();
-      // setParentPin re-rendered the panel: look the feedback element up again.
+      const input = document.getElementById('parent-setting-pin-input');
+      if (input) input.value = '';
+      // Saving may have re-rendered the panel: flashFeedback looks the element up again.
       flashFeedback('pin-save-feedback', `✓ PIN ${savedLabel()}`);
     };
     savePinBtn.addEventListener('click', submitPin);
@@ -3159,18 +3170,22 @@ export function attachParentPortalListeners() {
   }
 
   document.querySelectorAll('.revoke-ledger-member-btn').forEach((btn) => {
-    btn.addEventListener('click', async () => {
+    attachTwoTapConfirm(btn, async () => {
       const targetUid = btn.getAttribute('data-revoke-member-uid') || '';
       const deviceId = btn.getAttribute('data-revoke-member-device') || '';
+      const errorEl = document.querySelector(`[data-revoke-error-for="${CSS.escape(targetUid)}"]`);
       Sound.click();
       try {
         await ledgerClient.run('revokeDevice', { targetUid, deviceId }, { queueOnNetworkError: false });
         Sound.fanfare();
       } catch (err) {
         Sound.hit();
-        alert(err?.message || 'Could not revoke device.');
+        if (errorEl) {
+          errorEl.textContent = err?.message || 'Could not remove this device. Try again.';
+          errorEl.classList.remove('hidden');
+        }
       }
-    });
+    }, { armedLabel: 'Tap again' });
   });
 
   // Rex the Dino Live AI Settings Listeners (Server-Side Managed)
@@ -3190,8 +3205,9 @@ export function attachParentPortalListeners() {
     btn.addEventListener('click', (e) => {
       e.preventDefault();
       e.stopPropagation();
-      const persona = store.setRexVoicePersona(btn.getAttribute('data-rex-voice-preview'));
-      speakCompanion(`Rawr! Hi, I'm Rex! This is my ${persona.label} voice!`, 'rex', { engine: 'web-speech' });
+      // Listening to a voice doesn't pick it: only tapping the voice card saves.
+      const persona = getRexVoicePersona(btn.getAttribute('data-rex-voice-preview'));
+      previewRexPersona(persona, `Rawr! Hi, I'm Rex! This is my ${persona.label} voice!`).catch(() => {});
     });
   });
 
@@ -3211,9 +3227,8 @@ export function attachParentPortalListeners() {
     const val = (newPhraseInput?.value || '').trim();
     if (!val) return;
     Sound.coin?.();
-    store.addCompanionPhrase(val, newPhraseCat?.value || 'custom');
     if (newPhraseInput) newPhraseInput.value = '';
-    store.notify();
+    store.addCompanionPhrase(val, newPhraseCat?.value || 'custom'); // saves and re-renders
   };
   addPhraseBtn?.addEventListener('click', submitNewPhrase);
   newPhraseInput?.addEventListener('keydown', (e) => {
@@ -3230,24 +3245,23 @@ export function attachParentPortalListeners() {
     if (btn) {
       btn.innerHTML = '<span class="material-symbols-outlined text-sm animate-spin">sync</span><span>Caching...</span>';
     }
-    if (typeof window !== 'undefined') {
-      window.dispatchEvent(new CustomEvent('companion-phrases-updated', {
-        detail: { phrases, petId: store.getActivePet?.()?.id || 'rex' }
-      }));
-    }
-    setTimeout(() => {
-      if (btn && btn.isConnected) {
-        btn.innerHTML = '<span class="material-symbols-outlined text-sm">check_circle</span><span>Voices Cached!</span>';
-      }
-    }, 1200);
+    const show = (icon, label) => {
+      if (btn && btn.isConnected) btn.innerHTML = `<span class="material-symbols-outlined text-sm">${icon}</span><span>${escapeHtml(label)}</span>`;
+    };
+    // Report what actually happened instead of a fixed "done" timer.
+    prewarmPhrasesAudio(phrases, store.getActivePet?.()?.id || 'rex')
+      .then((count) => {
+        if (count > 0) show('check_circle', `${count} voice line${count === 1 ? '' : 's'} ready`);
+        else show('error', 'Nothing to cache');
+      })
+      .catch(() => show('error', "Couldn't cache voices"));
   });
 
-  document.getElementById('parent-reset-phrases-btn')?.addEventListener('click', () => {
+  attachTwoTapConfirm(document.getElementById('parent-reset-phrases-btn'), () => {
     Sound.click();
     editingCompanionPhraseId = null;
     store.resetCompanionPhrasesToDefault();
-    store.notify();
-  });
+  }, { armedLabel: 'Tap again to reset' });
 
   document.querySelectorAll('.parent-preview-phrase-btn').forEach((btn) => {
     btn.addEventListener('click', () => {
@@ -3279,12 +3293,13 @@ export function attachParentPortalListeners() {
   const commitPhraseEdit = () => {
     const id = saveEditPhraseBtn?.getAttribute('data-phrase-id') || editingCompanionPhraseId;
     const nextVal = (editPhraseInput?.value || '').trim();
+    editingCompanionPhraseId = null;
+    let saved = false;
     if (id && nextVal) {
       Sound.coin?.();
-      store.updateCompanionPhrase(id, nextVal);
+      saved = store.updateCompanionPhrase(id, nextVal); // saves and re-renders
     }
-    editingCompanionPhraseId = null;
-    store.notify();
+    if (!saved) store.notify(); // still close the editor
   };
   saveEditPhraseBtn?.addEventListener('click', commitPhraseEdit);
   editPhraseInput?.addEventListener('keydown', (e) => {
@@ -3298,14 +3313,13 @@ export function attachParentPortalListeners() {
   });
 
   document.querySelectorAll('.parent-delete-phrase-btn').forEach((btn) => {
-    btn.addEventListener('click', () => {
+    attachTwoTapConfirm(btn, () => {
       const id = btn.getAttribute('data-phrase-id');
       if (!id) return;
       Sound.click();
       if (editingCompanionPhraseId === id) editingCompanionPhraseId = null;
-      store.deleteCompanionPhrase(id);
-      store.notify();
-    });
+      if (!store.deleteCompanionPhrase(id)) store.notify(); // nothing deleted (last phrase): put the button back
+    }, { armedHtml: '<span class="material-symbols-outlined text-sm text-red-400">check</span>', armedTitle: 'Tap again to delete' });
   });
 
   const autoListenToggle = document.getElementById('admin-rex-autolisten-toggle');
@@ -3321,8 +3335,18 @@ export function attachParentPortalListeners() {
     testRexBtn.addEventListener('click', () => {
       Sound.chirp();
       const persona = store.getRexVoicePersona();
-      speakCompanion(`Rex voice check with my ${persona.label} voice! Can you hear me?`, 'rex');
-      store.toggleLiveRexModal(true);
+      // Open Live Rex only after the voice check ends, so two voices never play at once.
+      let opened = false;
+      const openLive = () => {
+        if (opened) return;
+        opened = true;
+        clearTimeout(fallback);
+        store.toggleLiveRexModal(true);
+      };
+      // In case the device never reports the end of speech.
+      const fallback = setTimeout(openLive, 8000);
+      speakCompanion(`Rex voice check with my ${persona.label} voice! Can you hear me?`, 'rex', openLive)
+        .catch(openLive);
     });
   }
 
@@ -4248,6 +4272,15 @@ export function attachParentPortalListeners() {
     });
   });
 
+  document.querySelectorAll('.motion-sensitivity-btn').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const v = btn.getAttribute('data-motion-sensitivity');
+      if (!['low', 'medium', 'high'].includes(v)) return;
+      Sound.click();
+      store.updateParentSettings({ motionSensitivity: v });
+    });
+  });
+
   // FLOSS & MOUTHWASH DAILY REMINDER TOGGLES (Settings Tab, per kid)
   document.querySelectorAll('.hygiene-reminder-toggle-btn').forEach((btn) => {
     btn.addEventListener('click', () => {
@@ -4573,6 +4606,12 @@ export function attachParentPortalListeners() {
   });
 
   // REX COMPANION PARENTAL CONTROLS LISTENERS (Settings Tab)
+  document.getElementById('admin-companion-enabled-toggle')?.addEventListener('click', () => {
+    Sound.click();
+    const on = store.getState().parentSettings?.companionEnabled !== false;
+    store.updateParentSettings({ companionEnabled: !on });
+  });
+
   document.querySelectorAll('.companion-bedtime-btn').forEach((btn) => {
     btn.addEventListener('click', () => {
       const hour = parseInt(btn.getAttribute('data-companion-bedtime'), 10);
@@ -4663,16 +4702,25 @@ export function attachParentPortalListeners() {
  * first tap arms the button and changes its label; a second tap within
  * `windowMs` runs the action. The button disarms itself after the window.
  */
-export function attachTwoTapConfirm(btn, action, { windowMs = 4000, armedLabel = 'Tap again to confirm' } = {}) {
+export function attachTwoTapConfirm(btn, action, { windowMs = 4000, armedLabel = 'Tap again to confirm', armedHtml = null, armedTitle = null } = {}) {
   if (!btn) return;
-  const labelEl = btn.querySelector('span:not(.material-symbols-outlined)') || btn;
-  const originalLabel = labelEl.textContent;
+  // Icon-only buttons pass armedHtml (their whole content is swapped); others
+  // swap the text of their label span.
+  const labelEl = armedHtml ? null : (btn.querySelector('span:not(.material-symbols-outlined)') || btn);
+  const originalLabel = labelEl ? labelEl.textContent : null;
+  const originalHtml = armedHtml ? btn.innerHTML : null;
+  const originalTitle = btn.getAttribute ? btn.getAttribute('title') : null;
   let timer = null;
+  const setArmedView = (armed) => {
+    if (labelEl) labelEl.textContent = armed ? armedLabel : originalLabel;
+    else btn.innerHTML = armed ? armedHtml : originalHtml;
+    if (armedTitle && btn.setAttribute) btn.setAttribute('title', armed ? armedTitle : (originalTitle || ''));
+  };
   const disarm = () => {
     if (timer) clearTimeout(timer);
     timer = null;
     delete btn.dataset.confirmArmed;
-    labelEl.textContent = originalLabel;
+    setArmedView(false);
   };
   btn.addEventListener('click', () => {
     if (btn.dataset.confirmArmed === '1') {
@@ -4681,7 +4729,33 @@ export function attachTwoTapConfirm(btn, action, { windowMs = 4000, armedLabel =
       return;
     }
     btn.dataset.confirmArmed = '1';
-    labelEl.textContent = armedLabel;
+    setArmedView(true);
     timer = setTimeout(disarm, windowMs);
   });
+}
+
+// Comma-separated topics -> unique, lower-case list (at most 30).
+export function parseRestrictedTopics(raw) {
+  return Array.from(new Set(String(raw || '')
+    .split(',')
+    .map((t) => t.trim().toLowerCase())
+    .filter(Boolean)))
+    .slice(0, 30);
+}
+
+// "Last seen 5 min ago" for a member's lastSeenAt (Firestore Timestamp,
+// {seconds}, millis or ISO string). Unknown -> "Last seen: unknown".
+export function describeLastSeen(value, nowMs = Date.now()) {
+  let ms = null;
+  if (value && typeof value.toMillis === 'function') ms = value.toMillis();
+  else if (value && typeof value.seconds === 'number') ms = value.seconds * 1000;
+  else if (typeof value === 'number') ms = value;
+  else if (typeof value === 'string') ms = Date.parse(value);
+  if (!Number.isFinite(ms)) return 'Last seen: unknown';
+  const mins = Math.max(0, Math.round((nowMs - ms) / 60000));
+  if (mins < 2) return 'Last seen just now';
+  if (mins < 60) return `Last seen ${mins} min ago`;
+  const hours = Math.round(mins / 60);
+  if (hours < 48) return `Last seen ${hours} hour${hours === 1 ? '' : 's'} ago`;
+  return `Last seen ${Math.round(hours / 24)} days ago`;
 }
