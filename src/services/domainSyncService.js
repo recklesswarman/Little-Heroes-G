@@ -20,6 +20,7 @@
 
 import * as firestoreMod from 'firebase/firestore';
 import { db, isFirebaseAvailable } from '../config/firebase.js';
+import { streamLifecycleMonitor } from './streamLifecycleMonitor.js';
 import {
   DOMAIN_SYNC_MODE_FIELD,
   DOMAIN_SYNC_MODE_SPLIT,
@@ -41,16 +42,13 @@ export * from '../../shared/domainSync.js';
 // ---------------------------------------------------------------------------------------
 // Live sync
 
-const DEFAULT_RETRY_DELAY_MS = 30_000;
-
 let _code = null;
 let _db = null;
 let _fs = firestoreMod;
-let _retryDelayMs = DEFAULT_RETRY_DELAY_MS;
+let _retryDelayMs = null;
 let _generation = 0;
 const _unsubs = Object.fromEntries(DOMAIN_SUBCOLLECTIONS.map((d) => [d, null]));
 let _active = false;
-const _retryTimers = Object.fromEntries(DOMAIN_SUBCOLLECTIONS.map((d) => [d, null]));
 let _getState = null;
 const _seen = Object.fromEntries(DOMAIN_SUBCOLLECTIONS.map((d) => [d, false]));
 const _synced = Object.fromEntries(DOMAIN_SUBCOLLECTIONS.map((d) => [d, new Map()]));
@@ -78,51 +76,46 @@ function _attach(sub, gen = _generation) {
     typeof _fs.limit === 'function'
       ? _fs.query(colRef, _fs.orderBy('completedAt', 'desc'), _fs.limit(LOG_LIMIT))
       : colRef;
-  let failed = false;
-  const unsub = _fs.onSnapshot(target, (snap) => {
-    if (!_active || gen !== _generation) return;
-    const remote = [];
-    snap.forEach((docSnap) => remote.push({ ...docSnap.data(), id: docSnap.id }));
-    const stateKey = DOMAIN_STATE_KEYS[sub];
-    const local = _getState ? _getState()?.[stateKey] : [];
-    const merged = mergeRemoteDomain(sub, local, remote, { synced: _synced[sub], firstSnapshot: !_seen[sub] });
-    _synced[sub] = merged.synced;
-    _syncedSort[sub] = merged.syncedSort;
-    _seen[sub] = true;
-    for (const fn of _listeners) {
-      try { fn({ domain: sub, stateKey, items: merged.items }); } catch (err) { console.warn('[domainSync] subscriber error:', err?.message || err); }
+  const supervisorOptions = {
+    attach: (onData, onErr) => _fs.onSnapshot(target, onData, onErr),
+    onSnapshot: (snap) => {
+      if (!_active || gen !== _generation) return;
+      const remote = [];
+      snap.forEach((docSnap) => remote.push({ ...docSnap.data(), id: docSnap.id }));
+      const stateKey = DOMAIN_STATE_KEYS[sub];
+      const local = _getState ? _getState()?.[stateKey] : [];
+      const merged = mergeRemoteDomain(sub, local, remote, { synced: _synced[sub], firstSnapshot: !_seen[sub] });
+      _synced[sub] = merged.synced;
+      _syncedSort[sub] = merged.syncedSort;
+      _seen[sub] = true;
+      for (const fn of _listeners) {
+        try { fn({ domain: sub, stateKey, items: merged.items }); } catch (err) { console.warn('[domainSync] subscriber error:', err?.message || err); }
+      }
+    },
+    onError: (err) => {
+      // A device that isn't a member yet is refused; supervisor handles isolated per-domain bounded backoff & circuit breaking.
+      console.warn(`[domainSync] ${sub} listener error:`, err?.code || err?.message);
     }
-  }, (err) => {
-    failed = true;
-    // A device that isn't a member yet is refused; try again shortly instead of going quiet.
-    console.warn(`[domainSync] ${sub} listener error:`, err?.code || err?.message);
-    if (!_active || gen !== _generation) return;
-    if (_unsubs[sub]) {
-      try { _unsubs[sub](); } catch { /* ignore */ }
-      _unsubs[sub] = null;
-    }
-    if (!_retryTimers[sub]) {
-      _retryTimers[sub] = setTimeout(() => {
-        _retryTimers[sub] = null;
-        if (!_active || gen !== _generation || !_code) return;
-        _attach(sub, gen);
-      }, _retryDelayMs);
-    }
-  });
-  if (failed || !_active || gen !== _generation) {
-    try { unsub(); } catch { /* ignore */ }
-    if (_unsubs[sub] === unsub) _unsubs[sub] = null;
-  } else {
-    _unsubs[sub] = unsub;
+  };
+  if (typeof _retryDelayMs === 'number' && _retryDelayMs >= 0) {
+    supervisorOptions.baseDelayMs = _retryDelayMs;
   }
-  return unsub;
+  const handle = streamLifecycleMonitor.superviseSnapshot(sub, supervisorOptions);
+  const stopHandle = () => handle.stop();
+  if (!_active || gen !== _generation) {
+    try { stopHandle(); } catch { /* ignore */ }
+    if (_unsubs[sub] === stopHandle) _unsubs[sub] = null;
+  } else {
+    _unsubs[sub] = stopHandle;
+  }
+  return stopHandle;
 }
 
 /**
  * Start listening to a split household's lists.
  * @param getState  () => the store state, read when a snapshot arrives
  */
-export function start(code, firestoreOverride = null, { getState = null, firestoreApi = null, retryDelayMs = DEFAULT_RETRY_DELAY_MS } = {}) {
+export function start(code, firestoreOverride = null, { getState = null, firestoreApi = null, retryDelayMs = null } = {}) {
   const normalized = String(code || '').trim().toUpperCase();
   if (!normalized) return false;
   if (_active && _code === normalized) return true;
@@ -133,7 +126,7 @@ export function start(code, firestoreOverride = null, { getState = null, firesto
   _code = normalized;
   _db = activeDb;
   _fs = fsApi;
-  _retryDelayMs = typeof retryDelayMs === 'number' && retryDelayMs >= 0 ? retryDelayMs : DEFAULT_RETRY_DELAY_MS;
+  _retryDelayMs = typeof retryDelayMs === 'number' && retryDelayMs >= 0 ? retryDelayMs : null;
   _getState = getState;
   _active = true;
   const gen = ++_generation;
@@ -148,10 +141,6 @@ export function stop() {
       try { _unsubs[sub](); } catch { /* ignore */ }
       _unsubs[sub] = null;
     }
-    if (_retryTimers[sub]) {
-      clearTimeout(_retryTimers[sub]);
-      _retryTimers[sub] = null;
-    }
     _seen[sub] = false;
     _synced[sub] = new Map();
     _syncedSort[sub] = new Map();
@@ -159,7 +148,7 @@ export function stop() {
   _code = null;
   _db = null;
   _fs = firestoreMod;
-  _retryDelayMs = DEFAULT_RETRY_DELAY_MS;
+  _retryDelayMs = null;
   _getState = null;
   _active = false;
 }
