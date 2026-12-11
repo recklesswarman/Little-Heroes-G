@@ -4,7 +4,13 @@ import { processProfilePhoto } from '../utils/photoUploader.js';
 import { escapeHtml } from '../utils/escapeHtml.js';
 import { getBuildLabel } from '../components/TopHeader.js';
 import { safeImageUrl } from '../utils/safeImageUrl.js';
-import { registerPasskey, isPasskeySupported } from '../services/passkeyClient.js';
+import {
+  registerPasskey,
+  removePasskey,
+  listPasskeys,
+  isPasskeySupported,
+  getCurrentRpId
+} from '../services/passkeyClient.js';
 import { ledgerClient } from '../services/ledgerClient.js';
 import { walletService } from '../services/walletService.js';
 import { getTaskVisualSvg } from '../utils/taskVisuals.js';
@@ -113,6 +119,65 @@ let isNewHouseholdModalOpen = false;
 let selectedAvatarUrl = KID_AVATARS[0].url;
 let activeParentInsights = null;
 let isLoadingInsights = false;
+let enrolledPasskeys = [];
+let enrolledPasskeysLoadedForCode = null;
+let enrolledPasskeysLoading = false;
+let passkeyActionFeedback = null; // { text: string, isError: boolean } | null
+
+export function setEnrolledPasskeysForTest(list, code = null) {
+  enrolledPasskeys = Array.isArray(list) ? list.map((item) => ({ ...item })) : [];
+  enrolledPasskeysLoadedForCode = code;
+  enrolledPasskeysLoading = false;
+  passkeyActionFeedback = null;
+}
+
+function _formatPasskeyDate(iso) {
+  if (!iso) return '';
+  const ms = Date.parse(iso);
+  if (!Number.isFinite(ms)) return '';
+  try {
+    return 'Added ' + new Date(ms).toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+  } catch {
+    return '';
+  }
+}
+
+function _passkeyDeviceIcon(label) {
+  const lower = String(label || '').toLowerCase();
+  if (lower.includes('iphone') || lower.includes('android') || lower.includes('phone') || lower.includes('mobile')) {
+    return 'smartphone';
+  }
+  if (lower.includes('ipad') || lower.includes('tablet')) {
+    return 'tablet';
+  }
+  if (lower.includes('mac') || lower.includes('windows') || lower.includes('linux') || lower.includes('desktop') || lower.includes('laptop') || lower.includes('chrome')) {
+    return 'laptop';
+  }
+  return 'fingerprint';
+}
+
+async function _refreshEnrolledPasskeys(householdCode, { force = false } = {}) {
+  const code = String(householdCode || '').trim().toUpperCase();
+  if (!code || walletService.isLegacyLedger()) {
+    enrolledPasskeys = [];
+    enrolledPasskeysLoadedForCode = null;
+    enrolledPasskeysLoading = false;
+    return;
+  }
+  if (!force && (enrolledPasskeysLoading || enrolledPasskeysLoadedForCode === code)) return;
+  enrolledPasskeysLoading = true;
+  try {
+    const items = await listPasskeys({ code });
+    enrolledPasskeys = Array.isArray(items) ? items : [];
+    enrolledPasskeysLoadedForCode = code;
+  } catch {
+    // Keep existing list on transient error; inline actions report their own errors
+    enrolledPasskeysLoadedForCode = code;
+  } finally {
+    enrolledPasskeysLoading = false;
+    store.notify();
+  }
+}
 
 // The six companion archetypes the Studio can craft (module scope: the render and the click handlers both use it).
 const STUDIO_PET_THEMES = [
@@ -3881,11 +3946,38 @@ export function renderParentPortalView() {
           </div>
 
           <!-- Parental Security & Biometric Locking Settings -->
+          ${(() => {
+            const isLegacy = walletService.isLegacyLedger();
+            const passkeySupported = isPasskeySupported();
+            const canEnrollPasskey = !isLegacy && passkeySupported;
+            const currentRpId = getCurrentRpId();
+            const enrolledForCurrentRp = enrolledPasskeys.filter(
+              (pk) => String(pk.rpId || '').toLowerCase() === currentRpId
+            );
+            const hasEnrolledForCurrentRp = enrolledForCurrentRp.length > 0;
+            const isPasskeyActive = canEnrollPasskey && Boolean(settings.biometricsEnabled) && hasEnrolledForCurrentRp;
+            const deviceCount = enrolledForCurrentRp.length;
+            const statusBadgeLabel = isPasskeyActive
+              ? `PIN + Fingerprint (${deviceCount} ${deviceCount === 1 ? 'device' : 'devices'})`
+              : 'PIN only';
+            const cardBorderClass = isPasskeyActive
+              ? 'border-primary/60 bg-primary/5 shadow-xs'
+              : 'border-surface-container-highest';
+            const defaultHelperText = isLegacy
+              ? 'Cloud ledger mode is required for passkeys'
+              : !passkeySupported
+                ? 'Unavailable on plain HTTP (use PIN on this device)'
+                : 'Passkeys are bound to this address (HTTPS required)';
+            const feedbackText = passkeyActionFeedback?.text || defaultHelperText;
+            const feedbackClass = passkeyActionFeedback
+              ? (passkeyActionFeedback.isError ? 'text-[10px] font-bold text-error text-center' : 'text-[10px] font-black text-primary text-center')
+              : 'text-[10px] font-bold text-on-surface-variant text-center';
+            return `
           <div class="bg-surface-container rounded-3xl p-6 border-2 border-secondary-container card-shadow flex flex-col gap-5">
-            <div class="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
+            <div class="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 pb-4 border-b border-surface-container-highest">
               <div class="flex items-center gap-3">
-                <div class="w-12 h-12 rounded-2xl bg-secondary/20 text-secondary border border-secondary/40 flex items-center justify-center text-2xl shadow-xs">
-                  <span class="material-symbols-outlined" style="font-variation-settings: 'FILL' 1;">security</span>
+                <div class="w-12 h-12 shrink-0 rounded-2xl bg-secondary/20 text-secondary border border-secondary/40 flex items-center justify-center text-2xl shadow-xs">
+                  <span class="material-symbols-outlined" style="font-variation-settings: 'FILL' 1;">verified_user</span>
                 </div>
                 <div>
                   <h3 class="font-headline text-base sm:text-lg font-black text-inverse-surface">Parent Dashboard Security & Lock Settings</h3>
@@ -3894,9 +3986,13 @@ export function renderParentPortalView() {
               </div>
 
               <!-- Quick Status Badge -->
-              <span class="text-[10px] font-black uppercase px-3 py-1.5 rounded-full bg-secondary/15 text-secondary border border-secondary/30 flex items-center gap-1.5 shadow-xs">
-                <span class="w-2 h-2 rounded-full bg-secondary animate-pulse"></span>
-                ${settings.biometricsEnabled !== false ? 'PIN + Fingerprint' : 'PIN only'}
+              <span id="security-status-badge" class="shrink-0 text-[11px] font-black px-3.5 py-1.5 rounded-full ${
+                isPasskeyActive
+                  ? 'bg-primary/15 text-primary border border-primary/35'
+                  : 'bg-secondary/15 text-secondary border border-secondary/30'
+              } flex items-center gap-1.5 shadow-xs">
+                <span class="w-2 h-2 rounded-full ${isPasskeyActive ? 'bg-primary animate-pulse' : 'bg-secondary'}"></span>
+                ${escapeHtml(statusBadgeLabel)}
               </span>
             </div>
 
@@ -3904,61 +4000,122 @@ export function renderParentPortalView() {
             <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
 
               <!-- OPTION 1: WebAuthn Fingerprint / Passkey -->
-              <div class="bg-surface-container-high rounded-2xl p-4.5 border-2 ${
-                settings.biometricsEnabled !== false
-                  ? 'border-primary/60 bg-primary/5 shadow-xs'
-                  : 'border-surface-container-highest opacity-70'
-              } flex flex-col justify-between gap-4 transition-all">
-                <div class="flex flex-col gap-2">
-                  <div class="flex items-center justify-between">
-                    <span class="font-headline text-sm font-black text-inverse-surface flex items-center gap-1.5">
-                      <span class="material-symbols-outlined text-base text-primary">fingerprint</span>
+              <div class="bg-surface-container-high rounded-2xl p-5 border-2 ${cardBorderClass} flex flex-col justify-between gap-4 transition-all">
+                <div class="flex flex-col gap-3">
+                  <div class="flex items-center justify-between gap-2">
+                    <span class="font-headline text-sm font-black text-inverse-surface flex items-center gap-2">
+                      <span class="w-8 h-8 rounded-full bg-primary/15 border border-primary/30 text-primary flex items-center justify-center shrink-0">
+                        <span class="material-symbols-outlined text-base">fingerprint</span>
+                      </span>
                       Fingerprint / Passkey
                     </span>
 
-                    <!-- Toggle Button -->
-                    <button data-lock-toggle="biometrics" class="lock-option-toggle-btn px-3 py-1 rounded-full text-[10px] font-black uppercase transition-all chunky-btn-sm ${
-                      settings.biometricsEnabled !== false
-                        ? 'bg-primary text-on-primary border-primary-container shadow-xs'
-                        : 'bg-surface-container-lowest text-on-surface-variant border-surface-container'
-                    }">
-                      ${settings.biometricsEnabled !== false ? '✓ Active' : 'Off'}
-                    </button>
+                    ${
+                      isLegacy
+                        ? `<span class="px-3 py-1 rounded-full text-[10px] font-black uppercase bg-surface-container-lowest text-on-surface-variant border border-surface-container-highest">Legacy mode</span>`
+                        : !passkeySupported
+                          ? `<span class="px-3 py-1 rounded-full text-[10px] font-black uppercase bg-surface-container-lowest text-on-surface-variant border border-surface-container-highest">HTTPS required</span>`
+                          : !hasEnrolledForCurrentRp
+                            ? `<span class="px-3 py-1 rounded-full text-[10px] font-black uppercase bg-surface-container-lowest text-on-surface-variant border border-surface-container-highest">Not set up</span>`
+                            : `<button data-lock-toggle="biometrics" class="lock-option-toggle-btn px-3 py-1 rounded-full text-[10px] font-black uppercase transition-all chunky-btn-sm ${
+                                settings.biometricsEnabled
+                                  ? 'bg-primary text-on-primary border-primary-container shadow-xs'
+                                  : 'bg-surface-container-lowest text-on-surface-variant border-surface-container'
+                              }">
+                                ${settings.biometricsEnabled ? '✓ Active' : 'Off'}
+                              </button>`
+                    }
                   </div>
                   <p class="text-xs text-on-surface-variant">Server-verified Touch ID, Face ID, fingerprint, or Windows Hello passkey.</p>
+
+                  ${
+                    isLegacy
+                      ? `
+                    <div class="bg-surface-container rounded-xl border border-surface-container-highest p-3 flex items-start gap-2.5">
+                      <span class="material-symbols-outlined text-secondary text-base shrink-0 mt-0.5">info</span>
+                      <p class="text-[11px] text-on-surface-variant leading-relaxed">Cloud ledger mode is required for passkeys. This household is currently using legacy mode, so Parent PIN unlock is used on all devices.</p>
+                    </div>
+                  `
+                      : !passkeySupported
+                        ? `
+                    <div class="bg-surface-container rounded-xl border border-surface-container-highest p-3 flex items-start gap-2.5">
+                      <span class="material-symbols-outlined text-secondary text-base shrink-0 mt-0.5">lock</span>
+                      <p class="text-[11px] text-on-surface-variant leading-relaxed">Passkeys require a secure HTTPS connection. Open Little Hero Adventures over HTTPS to register or use fingerprint unlock.</p>
+                    </div>
+                  `
+                        : `
+                    <div class="mt-1 flex flex-col gap-2">
+                      <div class="text-[11px] font-black uppercase tracking-wider text-on-surface-variant">Enrolled Passkeys</div>
+                      <div id="enrolled-passkeys-list" class="flex flex-col gap-2">
+                        ${
+                          enrolledPasskeysLoading && enrolledPasskeys.length === 0
+                            ? `<div class="text-xs text-on-surface-variant bg-surface-container rounded-xl border border-surface-container-highest px-3.5 py-2.5">Checking enrolled passkeys…</div>`
+                            : enrolledPasskeys.length === 0
+                              ? `<div class="text-xs text-on-surface-variant bg-surface-container rounded-xl border border-surface-container-highest px-3.5 py-2.5">No passkeys enrolled yet. Add this device below to unlock with fingerprint or Face ID.</div>`
+                              : enrolledPasskeys.map((pk) => {
+                                  const dateText = _formatPasskeyDate(pk.createdAt);
+                                  const metaLine = [pk.rpId, dateText].filter(Boolean).join(' · ');
+                                  return `
+                                    <div class="passkey-row flex items-center justify-between gap-3 bg-surface-container rounded-xl border border-surface-container-highest px-3.5 py-2.5">
+                                      <div class="flex items-center gap-2.5 min-w-0">
+                                        <span class="material-symbols-outlined text-primary text-lg shrink-0">${_passkeyDeviceIcon(pk.label)}</span>
+                                        <div class="min-w-0">
+                                          <div class="text-xs font-black text-inverse-surface truncate">${escapeHtml(pk.label || 'Parent Device')}</div>
+                                          <div class="text-[10px] text-on-surface-variant truncate">${escapeHtml(metaLine)}</div>
+                                        </div>
+                                      </div>
+                                      <button type="button" data-passkey-id="${escapeHtml(pk.id)}" class="remove-passkey-btn shrink-0 px-3 py-1 rounded-full border border-error/40 text-error hover:bg-error/10 text-[10px] font-black transition-colors active:scale-95">
+                                        Remove
+                                      </button>
+                                    </div>
+                                  `;
+                                }).join('')
+                        }
+                      </div>
+                    </div>
+                  `
+                  }
                 </div>
 
-                <div class="flex flex-col gap-2 pt-2 border-t border-surface-container-highest/60">
-                  <button id="test-biometric-btn" ${settings.biometricsEnabled === false || !isPasskeySupported() ? 'disabled' : ''} class="w-full ${
-                    settings.biometricsEnabled !== false && isPasskeySupported()
-                      ? 'bg-primary/20 hover:bg-primary/30 text-primary border-primary/40 active:scale-95'
+                <div class="flex flex-col gap-2 pt-3 border-t border-surface-container-highest/60">
+                  <button id="test-biometric-btn" ${!canEnrollPasskey ? 'disabled' : ''} class="w-full ${
+                    canEnrollPasskey
+                      ? 'bg-primary hover:brightness-110 text-on-primary border-primary-container active:scale-95 shadow-sm'
                       : 'bg-surface-container-lowest text-on-surface-variant/40 border-transparent cursor-not-allowed'
-                  } font-headline text-xs font-black py-2.5 px-3 rounded-xl border flex items-center justify-center gap-1.5 transition-all">
-                    <span class="material-symbols-outlined text-sm">fingerprint</span>
+                  } font-headline text-xs font-black py-3 px-4 rounded-full border flex items-center justify-center gap-1.5 transition-all">
+                    <span class="material-symbols-outlined text-base">fingerprint</span>
                     Set up fingerprint on this device
                   </button>
-                  <span id="biometric-test-feedback" class="text-[9px] font-bold text-on-surface-variant text-center">${isPasskeySupported() ? 'Passkeys are bound to this address (HTTPS required)' : 'Unavailable on plain HTTP (use PIN on this device)'}</span>
+                  <span id="biometric-test-feedback" class="${feedbackClass}">${escapeHtml(feedbackText)}</span>
                 </div>
               </div>
 
               <!-- OPTION 2: Security PIN -->
-              <div class="bg-surface-container-high rounded-2xl p-4.5 border-2 border-secondary/60 bg-secondary/5 shadow-xs flex flex-col justify-between gap-4 transition-all">
-                <div class="flex flex-col gap-2">
-                  <div class="flex items-center justify-between">
-                    <span class="font-headline text-sm font-black text-inverse-surface flex items-center gap-1.5">
-                      <span class="material-symbols-outlined text-base text-secondary">pin</span>
+              <div class="bg-surface-container-high rounded-2xl p-5 border-2 border-secondary/60 bg-secondary/5 shadow-xs flex flex-col justify-between gap-4 transition-all">
+                <div class="flex flex-col gap-3">
+                  <div class="flex items-center justify-between gap-2">
+                    <span class="font-headline text-sm font-black text-inverse-surface flex items-center gap-2">
+                      <span class="w-8 h-8 rounded-full bg-secondary/15 border border-secondary/30 text-secondary flex items-center justify-center shrink-0">
+                        <span class="material-symbols-outlined text-base">pin</span>
+                      </span>
                       Parent PIN Gate
                     </span>
 
-                    <span class="px-3 py-1 rounded-full text-[10px] font-black uppercase bg-secondary text-on-secondary border-secondary-container shadow-xs">✓ Always on</span>
+                    <span class="px-3 py-1 rounded-full text-[10px] font-black uppercase bg-secondary/15 text-secondary border border-secondary/35 shadow-xs">● Always on</span>
                   </div>
                   <p class="text-xs text-on-surface-variant">Require entering your secret 4–8 digit PIN code to unlock the Parent Portal.</p>
+
+                  <div class="bg-surface-container rounded-xl border border-surface-container-highest p-3 flex items-start gap-2.5">
+                    <span class="material-symbols-outlined text-secondary text-base shrink-0 mt-0.5">info</span>
+                    <p class="text-[11px] text-on-surface-variant leading-relaxed">Your Parent PIN acts as the master fallback if biometric verification is unavailable on a device.</p>
+                  </div>
                 </div>
 
-                <div class="flex flex-col gap-2 pt-2 border-t border-surface-container-highest/60">
+                <div class="flex flex-col gap-2 pt-3 border-t border-surface-container-highest/60">
+                  <label for="parent-setting-pin-input" class="text-[11px] font-black uppercase tracking-wider text-on-surface-variant">Update Parent PIN</label>
                   <div class="flex items-center gap-2">
-                    <input type="password" inputmode="numeric" pattern="[0-9]*" autocomplete="new-password" aria-label="New parent PIN (4 to 8 digits)" id="parent-setting-pin-input" maxlength="8" placeholder="New 4–8 digit PIN" value="" class="w-full bg-surface-container border-2 border-surface-container-highest rounded-xl px-3 py-2 text-sm font-headline font-black text-secondary tracking-widest text-center focus:border-secondary focus:outline-hidden" />
-                    <button id="save-parent-pin-btn" class="bg-secondary text-on-secondary border-secondary-container active:scale-95 font-headline text-xs font-black px-3.5 py-2 rounded-xl chunky-btn-sm whitespace-nowrap">
+                    <input type="password" inputmode="numeric" pattern="[0-9]*" autocomplete="new-password" aria-label="New parent PIN (4 to 8 digits)" id="parent-setting-pin-input" maxlength="8" placeholder="New 4–8 digit PIN" value="" class="w-full bg-surface-container border-2 border-surface-container-highest rounded-full px-4 py-2.5 text-sm font-headline font-black text-secondary tracking-widest text-center focus:border-secondary focus:outline-hidden" />
+                    <button id="save-parent-pin-btn" class="bg-secondary text-on-secondary border-secondary-container active:scale-95 font-headline text-xs font-black px-4 py-2.5 rounded-full chunky-btn-sm whitespace-nowrap">
                       Save PIN
                     </button>
                   </div>
@@ -3992,6 +4149,8 @@ export function renderParentPortalView() {
               `;
             })()}
           </div>
+          `;
+          })()}
 
           <!-- Task & Button Diagnostics & Clearing Stuck Approvals -->
           <div class="bg-surface-container rounded-3xl p-6 border-2 border-secondary-container card-shadow flex flex-col gap-4">
@@ -4630,7 +4789,7 @@ export function attachParentPortalListeners() {
       // on plain-HTTP devices like the Pi). Only Fingerprint can be switched off.
       if (type !== 'biometrics') return;
       Sound.click();
-      store.updateParentSettings({ biometricsEnabled: settings.biometricsEnabled === false });
+      store.updateParentSettings({ biometricsEnabled: !Boolean(settings.biometricsEnabled) });
     });
   });
 
@@ -4667,29 +4826,82 @@ export function attachParentPortalListeners() {
   }
 
   const testBioBtn = document.getElementById('test-biometric-btn');
-  const bioFeedback = document.getElementById('biometric-test-feedback');
+  const currentHouseholdCode = String(
+    store.getState().household?.syncCode || ledgerClient.getActiveHouseholdCode() || ''
+  ).trim().toUpperCase();
+
+  if (activeAdminTab === 'settings' && !walletService.isLegacyLedger() && currentHouseholdCode) {
+    _refreshEnrolledPasskeys(currentHouseholdCode);
+  }
+
   if (testBioBtn) {
     testBioBtn.addEventListener('click', async () => {
+      if (testBioBtn.disabled) return;
       Sound.click();
+      testBioBtn.disabled = true;
+      passkeyActionFeedback = null;
       try {
         const label = getDeviceFriendlyName();
-        const res = await registerPasskey(label);
+        const res = await registerPasskey(label, { code: currentHouseholdCode || undefined });
         if (res && res.registered) {
           Sound.fanfare();
-          if (bioFeedback) {
-            bioFeedback.textContent = '✓ Fingerprint passkey registered on this device!';
-            bioFeedback.className = 'text-[10px] font-black text-primary';
-          }
+          store.updateParentSettings({ biometricsEnabled: true });
+          passkeyActionFeedback = {
+            text: '✓ Fingerprint passkey registered on this device!',
+            isError: false
+          };
+          await _refreshEnrolledPasskeys(currentHouseholdCode, { force: true });
         }
       } catch (err) {
         Sound.hit();
-        if (bioFeedback) {
-          bioFeedback.textContent = '✕ ' + (err.message || 'Passkey setup failed.');
-          bioFeedback.className = 'text-[10px] font-bold text-error';
+        passkeyActionFeedback = {
+          text: '✕ ' + (err?.message || 'Passkey setup failed.'),
+          isError: true
+        };
+        store.notify();
+      } finally {
+        const btnAfter = document.getElementById('test-biometric-btn');
+        if (btnAfter && !walletService.isLegacyLedger() && isPasskeySupported()) {
+          btnAfter.disabled = false;
         }
       }
     });
   }
+
+  document.querySelectorAll('.remove-passkey-btn').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const credentialId = btn.getAttribute('data-passkey-id') || '';
+      if (!credentialId || btn.disabled) return;
+      Sound.click();
+      btn.disabled = true;
+      btn.textContent = 'Removing…';
+      passkeyActionFeedback = null;
+      try {
+        await removePasskey(credentialId, { code: currentHouseholdCode || undefined });
+        Sound.fanfare();
+        enrolledPasskeys = enrolledPasskeys.filter((pk) => pk.id !== credentialId);
+        const currentRpId = getCurrentRpId();
+        const remainingForRp = enrolledPasskeys.filter(
+          (pk) => String(pk.rpId || '').toLowerCase() === currentRpId
+        );
+        if (enrolledPasskeys.length === 0 || remainingForRp.length === 0) {
+          store.updateParentSettings({ biometricsEnabled: false });
+        }
+        passkeyActionFeedback = {
+          text: '✓ Passkey removed.',
+          isError: false
+        };
+        await _refreshEnrolledPasskeys(currentHouseholdCode, { force: true });
+      } catch (err) {
+        Sound.hit();
+        passkeyActionFeedback = {
+          text: '✕ ' + (err?.message || 'Could not remove passkey.'),
+          isError: true
+        };
+        store.notify();
+      }
+    });
+  });
 
   document.querySelectorAll('.revoke-ledger-member-btn').forEach((btn) => {
     attachTwoTapConfirm(btn, async () => {

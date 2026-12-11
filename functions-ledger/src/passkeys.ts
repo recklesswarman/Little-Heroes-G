@@ -353,3 +353,29 @@ export async function handleRemovePasskey(
 
   return { removed: true };
 }
+
+export async function handleListPasskeys(
+  db: Firestore,
+  code: string,
+  auth: AuthContext,
+  args: Record<string, unknown>
+) {
+  await requireMember(db, code, auth);
+  const rpIdFilter = String(args.rpId || "").trim().toLowerCase();
+
+  const passkeysSnap = await householdRef(db, code).collection("private").doc("passkeys").get();
+  const credentialsMap: Record<string, StoredCredential> = passkeysSnap.data()?.credentials || {};
+
+  const passkeys = Object.values(credentialsMap)
+    .filter((c) => Boolean(c && c.id) && (!rpIdFilter || String(c.rpId || "").toLowerCase() === rpIdFilter))
+    .map((c) => ({
+      id: String(c.id),
+      label: String(c.label || "Parent Device"),
+      rpId: String(c.rpId || ""),
+      createdAt: String(c.createdAt || "")
+    }))
+    .sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+
+  return { passkeys };
+}
+

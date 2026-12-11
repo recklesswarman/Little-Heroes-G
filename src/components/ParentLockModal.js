@@ -1,6 +1,11 @@
 import { store } from '../state/store.js';
 import { Sound } from '../audio/sfx.js';
-import { isPlatformPasskeyAvailable, authenticateWithPasskey } from '../services/passkeyClient.js';
+import {
+  isPlatformPasskeyAvailable,
+  authenticateWithPasskey,
+  listPasskeys,
+  getCurrentRpId
+} from '../services/passkeyClient.js';
 import { ledgerClient } from '../services/ledgerClient.js';
 import { isLegacyLedger } from '../services/walletService.js';
 import { speakRex } from '../services/voiceService.js';
@@ -9,6 +14,7 @@ import { escapeHtml } from '../utils/escapeHtml.js';
 let isOpen = false;
 let activeAuthTab = 'pin'; // 'fingerprint' | 'pin'
 let hasPasskey = false;
+let hasEnrolledPasskey = false;
 let passkeyStatusMsg = '';
 let pinErrorMsg = '';
 let isVerifying = false;
@@ -32,8 +38,8 @@ export function renderParentLockModal() {
   if (!isOpen) return '';
 
   const settings = store.getState().parentSettings || {};
-  // WebAuthn passkeys require HTTPS; plain HTTP (e.g. Pi kiosk) shows PIN tab only.
-  const allowFingerprint = hasPasskey && settings.biometricsEnabled !== false;
+  // WebAuthn passkeys require authoritative mode, HTTPS, biometricsEnabled, and an enrolled passkey for this rpId.
+  const allowFingerprint = !isLegacyLedger() && hasPasskey && hasEnrolledPasskey && Boolean(settings.biometricsEnabled);
   const allowPin = true;
 
   const enabledTabs = [];
@@ -207,9 +213,25 @@ export function closeParentModal() {
 
 export function initParentLockModal() {
   window.addEventListener('open-parent-modal', async () => {
-    hasPasskey = await isPlatformPasskeyAvailable();
     const settings = store.getState().parentSettings || {};
-    const allowFingerprint = hasPasskey && settings.biometricsEnabled !== false;
+    const isAuthoritative = !isLegacyLedger();
+    const biometricsOn = Boolean(settings.biometricsEnabled);
+    hasPasskey = isAuthoritative && biometricsOn ? await isPlatformPasskeyAvailable() : false;
+    hasEnrolledPasskey = false;
+
+    if (isAuthoritative && biometricsOn && hasPasskey) {
+      const householdCode = String(
+        store.getState().household?.syncCode || ledgerClient.getActiveHouseholdCode() || ''
+      ).trim().toUpperCase();
+      try {
+        const enrolled = await listPasskeys({ rpId: getCurrentRpId(), code: householdCode || undefined });
+        hasEnrolledPasskey = Array.isArray(enrolled) && enrolled.length > 0;
+      } catch {
+        hasEnrolledPasskey = false;
+      }
+    }
+
+    const allowFingerprint = isAuthoritative && biometricsOn && hasPasskey && hasEnrolledPasskey;
 
     activeAuthTab = allowFingerprint ? 'fingerprint' : 'pin';
     isOpen = true;
@@ -274,7 +296,10 @@ export function attachParentLockListeners() {
       passkeyStatusMsg = '';
       store.notify();
       try {
-        const result = await authenticateWithPasskey();
+        const householdCode = String(
+          store.getState().household?.syncCode || ledgerClient.getActiveHouseholdCode() || ''
+        ).trim().toUpperCase();
+        const result = await authenticateWithPasskey({ code: householdCode || undefined });
         if (result && result.unlocked) {
           Sound.fanfare();
           isOpen = false;

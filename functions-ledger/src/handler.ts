@@ -16,7 +16,8 @@ import {
   handlePasskeyRegisterFinish,
   handlePasskeyAuthBegin,
   handlePasskeyAuthFinish,
-  handleRemovePasskey
+  handleRemovePasskey,
+  handleListPasskeys
 } from "./passkeys";
 
 // eslint-disable-next-line @typescript-eslint/no-require-imports
@@ -277,6 +278,9 @@ export async function dispatchLedgerAction(
   if (action === "removePasskey") {
     return handleRemovePasskey(db, code, auth, args, nowMs);
   }
+  if (action === "listPasskeys") {
+    return handleListPasskeys(db, code, auth, args);
+  }
 
   // --- Household creation ---
   if (action === "createHousehold") {
@@ -290,11 +294,13 @@ export async function dispatchLedgerAction(
       if (hSnap.exists) {
         throw new HttpsError("already-exists", "Household code already exists");
       }
+      const parentEmails = auth.emailVerified && auth.email ? [auth.email] : [];
       tx.set(hRef, {
         syncCode: code,
         householdName: name,
         ledgerMode: "authoritative",
         parentUids: [auth.uid],
+        ...(parentEmails.length > 0 ? { parentEmails } : {}),
         revokedDeviceIds: [],
         createdAt: nowTs,
         updatedAt: nowIso
