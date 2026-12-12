@@ -1,13 +1,14 @@
 import { store, PET_PRICE_COINS } from '../state/store.js';
-import { getPetById, getPetArchetype, getPetLevelData, calculatePetStatBonus } from '../data/petsData.js';
+import { getPetArchetype, getPetLevelData, calculatePetStatBonus } from '../data/petsData.js';
 import { Sound } from '../audio/sfx.js';
 import { escapeHtml } from '../utils/escapeHtml.js';
+import { resolvePet } from '../state/customPets.js';
 
 export function renderPetDetailView() {
   const state = store.getState();
   const hero = state.selectedHero || {};
   const petId = state.selectedPetDetailId || '1';
-  const pet = getPetById(petId);
+  const pet = resolvePet(state.customPets, petId);
   const archetype = getPetArchetype(pet);
   const level = store.getPetLevel(pet.id);
   const levelData = getPetLevelData(level);
