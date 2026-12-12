@@ -10,6 +10,8 @@
 //   - HOUSEHOLD_READER=admin (a host with built-in credentials, such as App Hosting).
 // HOUSEHOLD_READER=rest forces the old REST path. With neither, nothing changes.
 
+import { logger } from './logger.js';
+
 let _appPromise = null;
 let _dbPromise = null;
 let _authPromise = null;
@@ -40,7 +42,7 @@ async function getAdminApp(env = process.env) {
         projectId: env.VITE_FIREBASE_PROJECT_ID || 'little-heroes-quest-8842'
       }, name);
     } catch (err) {
-      console.warn('[adminFirestore] Admin SDK unavailable:', err?.message || err);
+      logger.warn('[adminFirestore] Admin SDK unavailable', { event: 'admin_sdk_unavailable', error: String(err?.message || err).slice(0, 300) });
       return null;
     }
   })();
@@ -60,7 +62,7 @@ export async function getAdminDb(env = process.env) {
       const { getFirestore } = await import('firebase-admin/firestore');
       return getFirestore(app);
     } catch (err) {
-      console.warn('[adminFirestore] Admin Firestore unavailable, using the REST reader:', err?.message || err);
+      logger.warn('[adminFirestore] Admin Firestore unavailable, using the REST reader', { event: 'admin_firestore_fallback', error: String(err?.message || err).slice(0, 300) });
       return null;
     }
   })();
@@ -80,7 +82,7 @@ export async function getAdminAuth(env = process.env) {
       const { getAuth } = await import('firebase-admin/auth');
       return getAuth(app);
     } catch (err) {
-      console.warn('[adminFirestore] Admin Auth unavailable:', err?.message || err);
+      logger.warn('[adminFirestore] Admin Auth unavailable', { event: 'admin_auth_unavailable', error: String(err?.message || err).slice(0, 300) });
       return null;
     }
   })();
