@@ -3,6 +3,7 @@ import { onSchedule } from "firebase-functions/v2/scheduler";
 import { reconcileWalletIncremental } from "./handler";
 import {
   extractRequestId,
+  householdTag,
   LedgerLogFields,
   logLedgerError,
   logLedgerInfo,
@@ -73,9 +74,10 @@ export interface CreateNightlyReconcileJobOptions extends SendLedgerAlertOptions
   getDateKey?: () => string;
 }
 
-function formatErrorMessage(err: unknown): string {
-  if (err instanceof Error) return err.message || err.name;
-  return String(err);
+/** Error text for logs and reports, with any households/{code} path segment replaced by its hh_ tag. */
+export function formatErrorMessage(err: unknown): string {
+  const raw = err instanceof Error ? (err.message || err.name) : String(err);
+  return raw.replace(/households\/([^/\s"']+)/g, (_m, code: string) => `households/${householdTag(code) || "hh_unknown"}`);
 }
 
 function emitLedgerLog(
@@ -143,7 +145,9 @@ export function buildReconcileAlertMessage(summary: NightlyReconcileSummary): st
     .filter((d) => d.drifted || Boolean(d.error))
     .slice(0, 10)
     .map((d) => {
-      const target = d.heroId ? `${d.code}/${d.heroId}` : d.code;
+      // The household code is a join credential: ntfy only ever sees its hh_ tag.
+      const tag = householdTag(d.code) || "hh_unknown";
+      const target = d.heroId ? `${tag}/${d.heroId}` : tag;
       if (d.error) return `${target} (error)`;
       const keys = d.mismatches.map((m) => m.replace(/:[^:]+$/, ""));
       return `${target} [${keys.join(", ")}]`;
@@ -168,9 +172,11 @@ export async function sendLedgerReconcileAlert(
 
   const config = getLedgerNtfyConfig(options.env ?? process.env);
   if (!config.enabled) {
+    logLedgerWarn("ledger_alert_skipped", "Ledger reconcile alert not sent: ntfy alerts are disabled", { reason: "disabled", driftsFound: summary.driftsFound, errorsFound: summary.errorsFound });
     return { sent: false, reason: "disabled" };
   }
   if (!config.url) {
+    logLedgerWarn("ledger_alert_skipped", "Ledger reconcile alert not sent: no ntfy URL is configured", { reason: "unconfigured", driftsFound: summary.driftsFound, errorsFound: summary.errorsFound });
     return { sent: false, reason: "unconfigured" };
   }
 
@@ -254,10 +260,17 @@ export async function runNightlyReconcile(
   const startMs = Date.now();
   const prevDateKey = getPreviousDateKey(dateKey);
 
-  const hhSnap = await db
-    .collection("households")
-    .where("ledgerMode", "==", "authoritative")
-    .get();
+  let hhSnap: FirebaseFirestore.QuerySnapshot;
+  try {
+    hhSnap = await db
+      .collection("households")
+      .where("ledgerMode", "==", "authoritative")
+      .get();
+  } catch (err) {
+    // Without the household list nothing can be checked: log the error event the alert policy watches.
+    logLedgerError("ledger_reconcile_error", "Nightly reconcile could not list households", { dateKey, stage: "list_households", error: formatErrorMessage(err), requestId });
+    throw err;
+  }
 
   let householdsChecked = 0;
   let walletsChecked = 0;
@@ -488,7 +501,9 @@ export function createNightlyReconcileJob(
       timeZone: "America/Los_Angeles",
       region: "us-central1",
       minInstances: 0,
-      memory: "256MiB"
+      memory: "256MiB",
+      // Households and wallets are checked one by one; the 60s default would cut a run short.
+      timeoutSeconds: 540
     },
     async () => {
       const requestId = extractRequestId();

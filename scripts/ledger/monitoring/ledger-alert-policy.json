@@ -10,7 +10,7 @@
     {
       "displayName": "Ledger reconcile drift, reconcile error, or mirror error logged",
       "conditionMatchedLog": {
-        "filter": "jsonPayload.event=\"reconcile_drift\" OR jsonPayload.event=\"ledger_reconcile_error\" OR jsonPayload.event=\"ledger_mirror_error\""
+        "filter": "jsonPayload.event=\"reconcile_drift\" OR jsonPayload.event=\"ledger_reconcile_error\" OR jsonPayload.event=\"ledger_mirror_error\" OR jsonPayload.event=\"ledger_mirror_stale_event_dropped\""
       }
     }
   ],

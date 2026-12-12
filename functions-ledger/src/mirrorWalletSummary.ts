@@ -74,13 +74,20 @@ export async function mirrorWalletSummaryForHero(
     updatedAt: nowTs
   };
 
-  await summaryRef.set(
-    {
-      heroes: { [heroId]: heroEntry },
-      updatedAt: nowTs
-    },
-    { merge: true }
-  );
+  // A retried older event must never overwrite a newer summary: compare wallet versions in a transaction.
+  await db.runTransaction(async (tx) => {
+    const current = await tx.get(summaryRef);
+    const storedVersion = Number(current.exists ? current.data()?.heroes?.[heroId]?.version : NaN);
+    if (Number.isFinite(storedVersion) && storedVersion > heroEntry.version) return;
+    tx.set(
+      summaryRef,
+      {
+        heroes: { [heroId]: heroEntry },
+        updatedAt: nowTs
+      },
+      { merge: true }
+    );
+  });
 }
 
 export function createMirrorWalletSummaryTrigger(

@@ -10,10 +10,12 @@ const {
   createNightlyReconcileJob,
   sendLedgerReconcileAlert,
   getPreviousDateKey,
-  buildReconcileAlertMessage
+  buildReconcileAlertMessage,
+  formatErrorMessage
 } = require("../lib/reconcileNightly");
 const {
   createMirrorWalletSummaryTrigger,
+  mirrorWalletSummaryForHero,
   MAX_MIRROR_EVENT_AGE_MS
 } = require("../lib/mirrorWalletSummary");
 
@@ -168,6 +170,10 @@ function createMockDb(initial = {}) {
           return {
             doc(docId) {
               return {
+                async get() {
+                  const data = hh?.publicDocs.get(docId);
+                  return { exists: Boolean(data), data: () => data };
+                },
                 async set(payload, opts) {
                   if (hh?.failPublicWrite) throw hh.failPublicWrite;
                   if (!hh) return;
@@ -197,6 +203,14 @@ function createMockDb(initial = {}) {
 
   return {
     _households: households,
+    async runTransaction(fn) {
+      const writes = [];
+      await fn({
+        get: (ref) => ref.get(),
+        set: (ref, payload, opts) => { writes.push(() => ref.set(payload, opts)); }
+      });
+      for (const write of writes) await write();
+    },
     collection(name) {
       assert.equal(name, "households");
       return {
@@ -488,7 +502,8 @@ describe("createNightlyReconcileJob ntfy alerting", () => {
     assert.equal(calls[0].init.method, "POST");
     assert.equal(calls[0].init.headers.Authorization, "Bearer secret-tok");
     assert.match(calls[0].init.body, /Consecutive drift days: 2/);
-    assert.match(calls[0].init.body, /FAM1\/hero_1/);
+    assert.doesNotMatch(calls[0].init.body, /FAM1/, "ntfy never sees the raw household code");
+    assert.match(calls[0].init.body, /hh_[0-9a-f]{10}\/hero_1/);
     assert.match(calls[0].init.body, /GOLD_POINTS/);
 
     // Structured summary logged via logger.warn when drifts/errors > 0
@@ -565,7 +580,7 @@ describe("createNightlyReconcileJob ntfy alerting", () => {
     assert.equal(spyLogger.entries.error[0].payload.event, "ledger_alert_delivery_error");
   });
 
-  it("buildReconcileAlertMessage includes only codes, heroIds, mismatch keys, and counts", () => {
+  it("buildReconcileAlertMessage includes only hashed household tags, heroIds, mismatch keys, and counts", () => {
     const msg = buildReconcileAlertMessage({
       dateKey: "2026-12-09",
       householdsChecked: 2,
@@ -578,9 +593,27 @@ describe("createNightlyReconcileJob ntfy alerting", () => {
         { code: "FAM2", heroId: "hero_b", drifted: false, mismatches: [], error: "Wallet hero_b not found" }
       ]
     });
-    assert.match(msg, /FAM1\/hero_a \[GOLD_POINTS, PET_SPARKS:1\]/);
-    assert.match(msg, /FAM2\/hero_b \(error\)/);
+    assert.doesNotMatch(msg, /FAM1|FAM2/, "raw household codes never reach ntfy");
+    assert.match(msg, /hh_[0-9a-f]{10}\/hero_a \[GOLD_POINTS, PET_SPARKS:1\]/);
+    assert.match(msg, /hh_[0-9a-f]{10}\/hero_b \(error\)/);
     assert.match(msg, /Consecutive drift days: 2/);
+  });
+});
+
+describe("formatErrorMessage and mirror version guard", () => {
+  it("replaces households/{code} in error text with the hh_ tag", () => {
+    const text = formatErrorMessage(new Error('No document to update: projects/p/databases/(default)/documents/households/FAM9/wallets/h1'));
+    assert.doesNotMatch(text, /FAM9/);
+    assert.match(text, /households\/hh_[0-9a-f]{10}\/wallets\/h1/);
+  });
+
+  it("an older wallet version never overwrites a newer mirrored summary", async () => {
+    const db = createMockDb({ households: { FAM1: {} } });
+    await mirrorWalletSummaryForHero(db, "FAM1", "hero_1", { balances: { GOLD_POINTS: 90 }, version: 9 });
+    await mirrorWalletSummaryForHero(db, "FAM1", "hero_1", { balances: { GOLD_POINTS: 10 }, version: 3 });
+    const summary = db._households.get("FAM1").publicDocs.get("walletSummary");
+    assert.equal(summary.heroes.hero_1.points, 90);
+    assert.equal(summary.heroes.hero_1.version, 9);
   });
 });
 
