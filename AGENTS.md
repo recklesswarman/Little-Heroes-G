@@ -1,11 +1,13 @@
-# AGENTS.md — Local CI Parity & Verification Guide
+# Agent Guidelines & Verification Guide
 
-This file is the canonical reference for developers and coding agents to run every pull request check locally before opening or updating a PR. It mirrors `.github/workflows/ci.yml` and `.github/workflows/deploy-worker.yml`.
+For general repository conventions, deployment architecture, PWA caching, store migration conventions, and Node/Firebase workflows, see `CLAUDE.md`.
+
+This repository enforces local parity with GitHub Actions CI (`.github/workflows/ci.yml` and `.github/workflows/deploy-worker.yml`) so changes are verified before pushing.
 
 ## Prerequisites
 
 - **Node.js 22** (required for root app, `functions/`, `functions-ledger/`, and `cloudflare-worker/`)
-- **Python 3.12 with `numpy`** (required by `scratch/fixtures/check_voice_extras.py`, executed during `npm test`):
+- **Python 3.12 with `numpy`** (required by `scratch/fixtures/check_voice_extras.py`, executed during `npm test`, and for `little-heroes-agy-service/`):
   ```bash
   python -m pip install --quiet numpy
   ```
@@ -24,49 +26,79 @@ If you stage changes in `functions/` or `functions-ledger/` without its `node_mo
 
 The pre-commit hook intentionally stays fast by running only staged lint/syntax/unit checks. Run the full verification commands below before pushing or opening a PR.
 
-## Full Local CI Checks
+## Local CI Verification Commands
 
-### 1. Root App (`.github/workflows/ci.yml` — `test` job)
+Pull requests targeting `main` run `.github/workflows/ci.yml`, which executes `root-tests`, `root-lint-build`, `functions`, `functions-ledger`, `ledger-emulator`, and `agy-service` in parallel and aggregates the first four under the required `test` status check.
 
+Run the equivalent checks locally from the repository root before opening or updating a pull request:
+
+### 1. Root Tests (`root-tests`)
+- **Full suite (default, continue-and-summarize)**:
+  ```bash
+  npm test
+  ```
+  Runs all scripts registered in `scratch/run_all_tests.js` (180s timeout per script), prints a consolidated summary of passed, failed, and timed-out scripts, and exits with status `1` if any script fails or times out.
+- **Fail-fast mode (stop on first failure for rapid local debugging)**:
+  ```bash
+  npm test -- --fail-fast
+  ```
+  (Equivalently: `node scratch/run_all_tests.js --fail-fast`.)
+- **Python prerequisite**: `scratch/verify_pi_voice_extras.mjs` invokes `python3 scratch/fixtures/check_voice_extras.py`, which requires Python 3.12 with `numpy` (`python -m pip install --quiet numpy`).
+
+### 2. Root Lint & Build (`root-lint-build`)
 ```bash
 npm ci
+node scripts/verify-workflow-action-pins.mjs
 npm run lint
-npm test
 npm run build
 ```
 
-- `npm run lint` runs `node --check src/main.js`.
-- `npm test` runs `node scratch/run_all_tests.js` (requires Python 3.12 with `numpy`).
-- `npm run build` runs `vite build`.
-
-### 2. Firebase Functions — `functions/` (`.github/workflows/ci.yml` — `test` job)
-
+### 3. Firebase Functions (`functions`)
 ```bash
-npm --prefix functions ci
-npm --prefix functions run lint
-npm --prefix functions run build
+(cd functions && npm ci && npm run lint && npm run build)
 ```
 
-### 3. Firebase Ledger Functions — `functions-ledger/` (`.github/workflows/ci.yml` — `test` job)
-
+### 4. Firebase Ledger Functions (`functions-ledger`)
 ```bash
-npm --prefix functions-ledger ci
-npm --prefix functions-ledger run lint
-npm --prefix functions-ledger run build
+(cd functions-ledger && npm ci && npm run lint && npm run build)
 ```
 
-### 4. Firestore Emulator Suite (`.github/workflows/ci.yml` — `ledger-emulator` job)
-
-Requires **Java 21**, root `npm ci`, and built `functions-ledger` (`npm --prefix functions-ledger ci && npm --prefix functions-ledger run build`). Runs all 12 emulator verification scripts:
-
+### 5. Ledger Firestore Emulator Suite (`ledger-emulator`, requires Java 21)
 ```bash
-npx firebase-tools emulators:exec --only firestore --project little-heroes-quest-8842 "node scratch/verify_ledger_emulator.mjs && node scratch/verify_ledger_backfill_rollback.mjs && node scratch/verify_ledger_restore_snapshot.mjs && node scratch/verify_ledger_bridge_contract.mjs && node scratch/verify_ledger_security.mjs && node scratch/verify_ledger_seed.mjs && node scratch/verify_household_admin_reader.mjs && node scratch/verify_domain_split_emulator.mjs && node scratch/verify_phase5_subcollections_and_hardening.mjs && node scratch/verify_household_copy_emulator.mjs && node scratch/verify_ledger_switch_gaps_emulator.mjs && node scratch/verify_ledger_practice_flows.mjs"
+npx firebase-tools emulators:exec --only firestore --project little-heroes-quest-8842 "node scratch/verify_ledger_emulator.mjs && node scratch/verify_ledger_backfill_rollback.mjs && node scratch/verify_ledger_restore_snapshot.mjs && node scratch/verify_ledger_bridge_contract.mjs && node scratch/verify_ledger_security.mjs && node scratch/verify_ledger_seed.mjs && node scratch/verify_household_admin_reader.mjs && node scratch/verify_domain_split_emulator.mjs && node scratch/verify_phase5_subcollections_and_hardening.mjs && node scratch/verify_household_copy_emulator.mjs && node scratch/verify_ledger_switch_gaps_emulator.mjs && node scratch/verify_ledger_practice_flows.mjs && node scratch/verify_ledger_read_batching.mjs"
 ```
 
-### 5. Cloudflare Image Worker — `cloudflare-worker/` (`.github/workflows/deploy-worker.yml` — `check` job)
+### 6. AGY Python Microservice (`agy-service`, `little-heroes-agy-service/`)
 
-Run whenever changes touch `cloudflare-worker/`:
+Pull requests targeting `main` run the `agy-service` job in `.github/workflows/ci.yml` on Python 3.12. Run these exact commands from the repository root to reproduce the CI checks locally before pushing:
 
+1. **Compile Python bytecode** (catches syntax errors across all Python files):
+   ```bash
+   python -m compileall -q little-heroes-agy-service
+   ```
+
+2. **Install Python dependencies** (ideally inside a Python 3.12 virtual environment):
+   ```bash
+   python -m pip install -r little-heroes-agy-service/requirements.txt
+   ```
+
+3. **Run FastAPI import and `/health` route smoke check** (runs without `GOOGLE_APPLICATION_CREDENTIALS`, Firestore connectivity, or API keys):
+   ```bash
+   PYTHONPATH=little-heroes-agy-service python -c "from fastapi import FastAPI; from main import app; assert isinstance(app, FastAPI); routes = {r.path for r in app.routes}; assert '/health' in routes, f'/health missing from {sorted(routes)}'"
+   ```
+
+4. **Build the Docker image** (validates `little-heroes-agy-service/Dockerfile` without pushing):
+   ```bash
+   docker build -f little-heroes-agy-service/Dockerfile little-heroes-agy-service
+   ```
+   To mirror the CI Buildx invocation locally:
+   ```bash
+   docker buildx build -f little-heroes-agy-service/Dockerfile little-heroes-agy-service
+   ```
+
+### 7. Cloudflare Image Worker (`cloudflare-worker/`, `.github/workflows/deploy-worker.yml`)
+
+When modifying the Cloudflare image Worker (`cloudflare-worker/`), also run:
 ```bash
 # Install Wrangler and run dry-run build without deploying
 npm --prefix cloudflare-worker ci
@@ -79,3 +111,15 @@ node scratch/verify_cloudflare_worker_origin.mjs
 ```
 
 *(Note: CI also validates the `CLOUDFLARE_API_TOKEN` repository secret against the Cloudflare API on non-fork pull requests; that check is CI-only and does not need to be run locally.)*
+
+## GitHub Actions Pinning Policy
+
+- Every remote `uses:` reference in `.github/workflows/*.yml` **must** be pinned to an exact 40-character lowercase hexadecimal commit SHA with a trailing version comment (for example, `uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0`).
+- The `root-lint-build` job in `.github/workflows/ci.yml` runs `node scripts/verify-workflow-action-pins.mjs` on every pull request targeting `main` and fails fast if any unpinned tag is introduced.
+- Weekly dependency and GitHub Actions SHA updates are automated via `.github/dependabot.yml`.
+
+## Testing Conventions
+
+- Register any new `scratch/verify_*.js`, `scratch/verify_*.mjs`, or `scratch/test_*.cjs` script in `scratch/run_all_tests.js`.
+- Use `scratch/setup_mock_env.js` when writing view-rendering tests that need a mock DOM/`document`/`localStorage` under plain Node.
+- Keep `CLAUDE.md` aligned whenever CI or local testing commands change.

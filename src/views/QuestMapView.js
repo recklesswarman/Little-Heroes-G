@@ -1,5 +1,6 @@
 import { store } from '../state/store.js';
 import { escapeHtml } from '../utils/escapeHtml.js';
+import { renderAccessibleImage } from '../utils/formFieldHelpers.js';
 import { ADVENTURE_GAMES, getGameChallenges } from '../data/learningGamesData.js';
 import { GRADE_LEVEL_LABELS, STANDARD_DESCRIPTIONS } from '../data/gradeLevelSkillsData.js';
 import { Sound } from '../audio/sfx.js';
@@ -169,7 +170,11 @@ export function renderQuestMapView() {
 
           <!-- Companion Mascot Cheer Box -->
           <div class="flex items-center justify-center gap-3 pt-2 border-t border-surface-container-highest text-xs font-bold text-on-surface-variant">
-            <img src="${activePet.avatar}" class="w-8 h-8 rounded-full border-2 border-primary object-cover" />
+            ${renderAccessibleImage({
+              src: activePet.avatar,
+              decorative: true,
+              className: 'w-8 h-8 rounded-full border-2 border-primary object-cover'
+            })}
             <span>${escapeHtml(activePet.name)} is cheering for ${escapeHtml(hero.name)}! Tap your choice!</span>
           </div>
 
@@ -300,7 +305,11 @@ export function renderQuestMapView() {
         <div class="flex items-center gap-3 self-end sm:self-auto">
           <!-- Active Companion Pet Vitals -->
           <div class="bg-surface-container-high px-4 py-2 rounded-2xl border-2 border-secondary-container flex items-center gap-2.5 card-shadow">
-            <img src="${activePet.avatar}" class="w-8 h-8 rounded-full border-2 border-primary object-cover" />
+            ${renderAccessibleImage({
+              src: activePet.avatar,
+              decorative: true,
+              className: 'w-8 h-8 rounded-full border-2 border-primary object-cover'
+            })}
             <div class="flex flex-col">
               <span class="text-[9px] font-black uppercase text-on-surface-variant">${escapeHtml(activePet.name)}</span>
               <span class="font-headline text-xs font-black text-secondary flex items-center gap-1">
@@ -570,7 +579,7 @@ export function attachQuestMapListeners() {
 
     // Auto-connect Rex in toddler easy mode if not already connected
     // ...unless the parent turned off "Auto-Wake Rex in Easy Mode" (Safety tab).
-    if (kidDiff === 'easy' && store.getState().liveRex?.autoListenInQuests !== false && !geminiLiveService.isConnected && !geminiLiveService.isConnecting) {
+    if (kidDiff === 'easy' && store.getRexAutoWake() && !geminiLiveService.isConnected && !geminiLiveService.isConnecting) {
       geminiLiveService.connect().catch(() => {});
     }
 
