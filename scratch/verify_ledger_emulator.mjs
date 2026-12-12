@@ -119,9 +119,11 @@ async function run() {
     await assertFails(setDoc(doc(kidDb, `households/${CODE}`), { heroesMap: { hero_a: { coins: 1 } } }, { merge: true }));
     await adminDb.doc(`households/${CODE}`).update({ ledgerMode: 'authoritative' });
 
-    // public/walletSummary readable with valid code, not listable or writable
+    // public/walletSummary readable only by household members, not unauthenticated/non-members, and not listable or writable
     await adminDb.doc(`households/${CODE}/public/walletSummary`).set({ heroes: { hero_a: { points: 50 } } });
-    await assertSucceeds(getDoc(doc(unauthDb, `households/${CODE}/public/walletSummary`)));
+    await assertSucceeds(getDoc(doc(kidDb, `households/${CODE}/public/walletSummary`)));
+    await assertFails(getDoc(doc(unauthDb, `households/${CODE}/public/walletSummary`)));
+    await assertFails(getDoc(doc(outsiderDb, `households/${CODE}/public/walletSummary`)));
     await assertFails(getDocs(collection(unauthDb, `households/${CODE}/public`)));
     await assertFails(setDoc(doc(kidDb, `households/${CODE}/public/walletSummary`), { heroes: {} }));
     console.log('  ✅ Firestore security rules (member read, deny direct writes, heroes, migrating/authoritative, PIN, public/walletSummary) verified');
