@@ -552,13 +552,14 @@ export default {
 
     // Health check endpoint
     if (request.method === "GET" && (url.pathname === "/health" || url.pathname === "/")) {
+      const aiReady = Boolean(env && env.AI && typeof env.AI.run === "function");
       return respond(json({
-        status: "ok",
+        status: aiReady ? "ok" : "degraded",
         service: "little-heroes-free-image-api",
         models: MODEL_CHAIN,
         referenceModel: FLUX2_KLEIN,
-        features: FEATURES.filter(f => f !== "cutout" || !!env.IMAGES)
-      }, 200, corsHeaders), "health_check");
+        features: FEATURES.filter(f => f !== "cutout" || !!(env && env.IMAGES))
+      }, aiReady ? 200 : 503, corsHeaders), "health_check");
     }
 
     // Only allow POST requests to / or /generate
@@ -575,37 +576,37 @@ export default {
       );
     }
 
-    // Per-IP rate limit (skipped if the binding is not configured)
-    if (env.RATE_LIMITER && typeof env.RATE_LIMITER.limit === "function") {
-      const { success } = await env.RATE_LIMITER.limit({ key: clientIp });
-      if (!success) {
-        return respond(json({ error: "Too many requests. Please slow down." }, 429, {
-          ...corsHeaders,
-          "Retry-After": "60"
-        }), "rate_limited", securityFields(429, "worker_rate_limit", {
-          model: request.headers.get("X-Image-Model") || null
-        }));
-      }
-    }
-
-    // Stand-alone background removal: POST /cutout { image: "data:image/...;base64,..." }
-    if (url.pathname === "/cutout") {
-      const cutRead = await readJsonBody(request);
-      if (cutRead.tooLarge) return respond(json({ error: "Request body is too large" }, 413, corsHeaders), "request_too_large");
-      const cutBody = cutRead.body;
-      const img = parseEditImage(cutBody.image);
-      if (!img) return respond(json({ error: "image must be a PNG/JPEG/WebP data URI of at most 2 MB" }, 400, corsHeaders), "invalid_cutout_image");
-      const cut = await cutoutBytes(env, img.bytes, traceFields);
-      const cutMime = cut.cutout ? "image/webp" : img.type;
-      return respond(json({
-        success: true,
-        cutout: cut.cutout,
-        mimeType: cutMime,
-        dataUri: `data:${cutMime};base64,${arrayBufferToBase64(cut.bytes)}`
-      }, 200, corsHeaders), "image_cutout", { cutout: cut.cutout, bytes: cut.bytes.byteLength });
-    }
-
     try {
+      // Per-IP rate limit (skipped if the binding is not configured)
+      if (env && env.RATE_LIMITER && typeof env.RATE_LIMITER.limit === "function") {
+        const { success } = await env.RATE_LIMITER.limit({ key: clientIp });
+        if (!success) {
+          return respond(json({ error: "Too many requests. Please slow down." }, 429, {
+            ...corsHeaders,
+            "Retry-After": "60"
+          }), "rate_limited", securityFields(429, "worker_rate_limit", {
+            model: request.headers.get("X-Image-Model") || null
+          }));
+        }
+      }
+
+      // Stand-alone background removal: POST /cutout { image: "data:image/...;base64,..." }
+      if (url.pathname === "/cutout") {
+        const cutRead = await readJsonBody(request);
+        if (cutRead.tooLarge) return respond(json({ error: "Request body is too large" }, 413, corsHeaders), "request_too_large");
+        const cutBody = cutRead.body;
+        const img = parseEditImage(cutBody.image);
+        if (!img) return respond(json({ error: "image must be a PNG/JPEG/WebP data URI of at most 2 MB" }, 400, corsHeaders), "invalid_cutout_image");
+        const cut = await cutoutBytes(env, img.bytes, traceFields);
+        const cutMime = cut.cutout ? "image/webp" : img.type;
+        return respond(json({
+          success: true,
+          cutout: cut.cutout,
+          mimeType: cutMime,
+          dataUri: `data:${cutMime};base64,${arrayBufferToBase64(cut.bytes)}`
+        }, 200, corsHeaders), "image_cutout", { cutout: cut.cutout, bytes: cut.bytes.byteLength });
+      }
+
       const read = await readJsonBody(request);
       if (read.tooLarge) return respond(json({ error: "Request body is too large" }, 413, corsHeaders), "request_too_large");
       const body = read.body;
