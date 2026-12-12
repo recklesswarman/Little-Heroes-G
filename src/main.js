@@ -44,6 +44,14 @@ import { initParentNotifications } from './services/parentNotifyService.js';
 import { initAnalytics } from './services/analyticsService.js';
 import { destroyActiveCanvas } from './utils/activeViewCanvasRegistry.js';
 import { isExistingActiveHousehold } from './utils/householdHeuristics.js';
+import {
+  resolveCanonicalView,
+  updateDocumentTitle,
+  announceRouteChange,
+  captureFocusSnapshot,
+  restoreFocusSnapshot,
+  focusViewHeading
+} from './utils/routeAccessibility.js';
 
 const app = document.getElementById('app');
 
@@ -58,102 +66,30 @@ const PET_SANCTUARY_VIEW_NAMES = ['pet_sanctuary', 'pet-sanctuary', 'pet_pen', '
 const DANCE_PARTY_VIEW_NAMES = ['dance_party', 'teamwork-preview', 'teamwork_preview', '/teamwork-preview', '/teamwork_preview'];
 const BATTLE_VIEW_NAMES = ['battle', 'ar_battle', 'dental_battle', 'boost', '/boost'];
 
-// Every view/modal is a full app.innerHTML replace with no DOM diffing, so a
-// re-render triggered by anything unrelated to the field the user is
-// actively editing (a remote household sync, a background timer, another
-// button elsewhere on the same screen) would otherwise destroy and recreate
-// the focused <input>/<textarea> from its static template value, silently
-// discarding whatever the user had just typed and dropping focus. Capture
-// the in-progress edit before the replace and restore it into the freshly
-// rendered element (by id) afterward so typing survives any re-render that
-// happens to land mid-edit.
-function escapeAttrSelectorValue(value) {
-  const str = String(value);
-  if (typeof CSS !== 'undefined' && typeof CSS.escape === 'function') {
-    return CSS.escape(str);
-  }
-  return str.replace(/\\/g, '\\\\').replace(/"/g, '\\"');
-}
+let lastRenderedRoute = { view: null, loading: false };
 
-function buildDeterministicControlSelector(el) {
-  const attrs = el.attributes ? Array.from(el.attributes) : [];
-  const dataAttrs = attrs
-    .filter((a) => a.name.startsWith('data-') && a.name !== 'data-aria-tab-keyboard-bound')
-    .sort((a, b) => a.name.localeCompare(b.name));
-  if (dataAttrs.length === 0) return null;
-  const tag = (el.tagName || '').toLowerCase();
-  const attrParts = dataAttrs
-    .map((a) => `[${a.name}="${escapeAttrSelectorValue(a.value)}"]`)
-    .join('');
-  return `${tag}${attrParts}`;
-}
+function finalizeRouteAccessibility(canonicalView, { isLoading = false, savedFocus = null, domReplaced = true, forceAnnounceAndFocus = false } = {}) {
+  updateDocumentTitle(canonicalView);
+  const prevView = lastRenderedRoute.view;
+  const wasLoading = lastRenderedRoute.loading;
+  const isViewChange = prevView !== null && prevView !== canonicalView;
+  const isLazyLoadComplete = prevView === canonicalView && wasLoading && !isLoading;
+  lastRenderedRoute = { view: canonicalView, loading: Boolean(isLoading) };
 
-function isAriaControlElement(el) {
-  if (!el || typeof el.getAttribute !== 'function') return false;
-  const role = el.getAttribute('role');
-  if (role === 'tab' || role === 'switch') return true;
-  if (el.hasAttribute('aria-pressed') || el.hasAttribute('aria-current')) return true;
-  if (el.hasAttribute('data-nav-id')) return true;
-  return false;
-}
-
-function captureFocusedFieldState() {
-  const el = document.activeElement;
-  if (!el || !app.contains(el)) return null;
-  const tag = el.tagName;
-  if (tag === 'INPUT' || tag === 'TEXTAREA') {
-    if (!el.id) return null;
-    return {
-      kind: 'field',
-      id: el.id,
-      value: el.value,
-      selectionStart: el.selectionStart,
-      selectionEnd: el.selectionEnd
-    };
-  }
-  if (isAriaControlElement(el)) {
-    if (el.id) {
-      return { kind: 'control', id: el.id };
-    }
-    const selector = buildDeterministicControlSelector(el);
-    if (selector) {
-      return { kind: 'control', selector };
-    }
-  }
-  return null;
-}
-
-function restoreFocusedFieldState(saved) {
-  if (!saved) return;
-  if (saved.kind === 'control') {
-    let target = null;
-    if (saved.id) {
-      target = document.getElementById(saved.id);
-    } else if (saved.selector) {
-      try {
-        target = app.querySelector(saved.selector);
-      } catch {
-        target = null;
-      }
-    }
-    if (!target || target.disabled) return;
-    try {
-      target.focus({ preventScroll: true });
-    } catch {
-      target.focus();
-    }
+  if (isViewChange || forceAnnounceAndFocus) {
+    announceRouteChange(canonicalView);
+    focusViewHeading(app);
     return;
   }
 
-  const el = document.getElementById(saved.id);
-  if (!el || (el.tagName !== 'INPUT' && el.tagName !== 'TEXTAREA')) return;
-  el.value = saved.value;
-  try {
-    el.setSelectionRange(saved.selectionStart, saved.selectionEnd);
-  } catch {
-    // Some input types (e.g. number, email) don't support selection ranges
+  if (isLazyLoadComplete) {
+    focusViewHeading(app);
+    return;
   }
-  el.focus();
+
+  if (domReplaced) {
+    restoreFocusSnapshot(app, savedFocus);
+  }
 }
 
 // Fetches a screen's script, then renders again (whatever screen is current by then). A failed
@@ -219,18 +155,17 @@ function renderApp() {
           </div>
         </div>
       `;
+      finalizeRouteAccessibility('fatal_error', { isLoading: false, savedFocus: null, domReplaced: true, forceAnnounceAndFocus: true });
     }
   }
 }
 
 function _renderAppInternal() {
   // Capture once per render, before any of the branches below replace
-  // app.innerHTML -- there are three separate replacement points (the auth
-  // splash, the landing/auth wall, and the main app shell) and any of them
-  // can fire while the user is mid-edit on a text field (e.g. typing a
-  // household join code on the landing screen while Firebase auth state
-  // resolves in the background).
-  const savedFocusedField = captureFocusedFieldState();
+  // app.innerHTML -- there are separate replacement points (fridge mode, auth
+  // splash, landing/auth wall, and the main app shell) and any of them can
+  // fire while the user is interacting with a button, select, or text field.
+  const savedFocus = captureFocusSnapshot(app);
   const savedFieldDrafts = captureFieldDrafts(app);
 
   // Stop any canvas-backed view's requestAnimationFrame loop from the
@@ -246,13 +181,17 @@ function _renderAppInternal() {
   // auth wall, and it is not rebuilt on every store change.
   if (FRIDGE_VIEW_NAMES.includes(activeView)) {
     const fridge = loadedView('fridge');
+    let domReplaced = false;
     if (!fridge) {
       app.innerHTML = renderViewLoading('fridge');
       requestView('fridge');
+      domReplaced = true;
     } else if (!document.getElementById('fridge-display-root')) {
       app.innerHTML = fridge.renderFridgeDisplayView();
       fridge.attachFridgeDisplayListeners();
+      domReplaced = true;
     }
+    finalizeRouteAccessibility('fridge', { isLoading: !fridge, savedFocus, domReplaced });
     return;
   }
   loadedView('fridge')?.stopFridgeDisplay();
@@ -354,7 +293,7 @@ function _renderAppInternal() {
         </div>
       </div>
     `;
-    restoreFocusedFieldState(savedFocusedField);
+    finalizeRouteAccessibility('auth_loading', { isLoading: true, savedFocus, domReplaced: true });
     return;
   }
 
@@ -381,16 +320,20 @@ function _renderAppInternal() {
       </div>
     `;
     attachLandingAuthModalListeners();
-    restoreFocusedFieldState(savedFocusedField);
+    finalizeRouteAccessibility('auth_landing', { isLoading: false, savedFocus, domReplaced: true });
     return;
   }
 
   let mainContent = '';
   let attachViewListeners = () => {};
+  let canonicalView = resolveCanonicalView(activeView);
+  let isLoadingView = false;
   // A screen that isn't loaded yet shows a loading card and renders again when it arrives.
   const lazyView = (key, renderName, attachName) => {
+    canonicalView = key;
     const mod = loadedView(key);
     if (mod) return { mainContent: mod[renderName](), attachViewListeners: mod[attachName] };
+    isLoadingView = true;
     requestView(key);
     return { mainContent: renderViewLoading(key), attachViewListeners: () => {} };
   };
@@ -466,6 +409,7 @@ function _renderAppInternal() {
     case 'parent_portal':
       if (!store.isParentUnlocked()) {
         store.state.activeView = 'dashboard';
+        canonicalView = 'dashboard';
         mainContent = renderDashboardView();
         attachViewListeners = attachDashboardListeners;
       } else {
@@ -500,7 +444,7 @@ function _renderAppInternal() {
   app.innerHTML = `
     <div class="min-h-screen bg-background text-on-surface flex flex-col font-body selection:bg-primary selection:text-on-primary">
       ${renderTopHeader()}
-      <main class="flex-1 w-full max-w-7xl mx-auto">
+      <main id="main-content" tabindex="-1" class="flex-1 w-full max-w-7xl mx-auto">
         ${mainContent}
       </main>
       ${renderBottomNav()}
@@ -533,7 +477,7 @@ function _renderAppInternal() {
   attachGiftCrateListeners();
   attachViewListeners();
   restoreFieldDrafts(savedFieldDrafts);
-  restoreFocusedFieldState(savedFocusedField);
+  finalizeRouteAccessibility(canonicalView, { isLoading: isLoadingView, savedFocus, domReplaced: true });
   ensureModelViewerIfUsed(app);
   ensureAndikaIfUsed(app);
   applyModelTints(app);
@@ -562,7 +506,7 @@ function applyReadingFontMode() {
 
 function flushStateUpdate() {
   applyReadingFontMode();
-  const currentView = store.getState().activeView;
+  const currentView = resolveCanonicalView(store.getState().activeView);
   const isViewChange = lastRenderedView !== null && lastRenderedView !== currentView;
   lastRenderedView = currentView;
 
