@@ -14,6 +14,7 @@ Endpoints:
 """
 from __future__ import annotations
 
+import asyncio
 import contextvars
 import json
 import logging
@@ -30,6 +31,7 @@ import uvicorn
 from dotenv import load_dotenv
 from fastapi import FastAPI, HTTPException, Request, UploadFile, File, Form
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
 from logging_config import (
@@ -54,7 +56,11 @@ from agents import (
     generate_developmental_report,
     DevelopmentalReportResponse,
 )
+from persistence.firestore_store import _ensure_firebase
+from schemas import AgentUnavailableError
 from triggers import evaluate_proactive_trigger, ProactiveTriggerResult
+
+logger = logging.getLogger("little_heroes_agy")
 
 load_dotenv()
 configure_logging()
@@ -290,12 +296,89 @@ class ProactiveCheckinRequest(BaseModel):
     bossesDefeatedCount: int = 0
 
 
+# ── Global Exception Handlers ────────────────────────────────────────────────
+
+@app.exception_handler(AgentUnavailableError)
+async def agent_unavailable_handler(request: Request, exc: AgentUnavailableError):
+    log_json("ERROR", "agent_unavailable", method=request.method, path=request.url.path,
+             status=503, errorType=type(exc).__name__, errorMessage=str(exc)[:300])
+    # Model and quota text stays in the logs; the child's screen gets a plain message.
+    return JSONResponse(status_code=503, content={"detail": "AI agent service unavailable"})
+
+
+@app.exception_handler(Exception)
+async def global_exception_handler(request: Request, exc: Exception):
+    log_json("ERROR", "unhandled_exception", method=request.method, path=request.url.path,
+             status=500, errorType=type(exc).__name__, errorMessage=str(exc)[:300],
+             traceback=traceback.format_exc()[-1024:])
+    return JSONResponse(
+        status_code=500,
+        content={"error": "Internal server error", "detail": "An unexpected error occurred."},
+    )
+
+
+# ── Readiness Helpers ────────────────────────────────────────────────────────
+
+READINESS_TIMEOUT_SECONDS = 2.5
+
+
+def _check_firestore_sync() -> None:
+    from firebase_admin import firestore as fb_firestore
+    _ensure_firebase()
+    db = fb_firestore.client()
+    # Lightweight read to verify active Firestore connectivity/credentials
+    db.collection("_health").document("ping").get(timeout=2.0)
+
+
 # ── Routes ───────────────────────────────────────────────────────────────────
 
 @app.get("/health")
 @app.get("/api/rex/health")
 async def health():
     return {"status": "ok", "service": "little-heroes-rex-agy", "version": "2.0.0"}
+
+
+_READY_CACHE: dict[str, Any] = {"at": 0.0, "response": None}
+_READY_TTL_SECONDS = 10.0
+
+
+@app.get("/ready")
+@app.get("/api/rex/ready")
+async def ready():
+    now = time.monotonic()
+    cached = _READY_CACHE.get("response")
+    if cached is not None and now - float(_READY_CACHE.get("at") or 0.0) < _READY_TTL_SECONDS:
+        return cached
+    response = await _compute_ready()
+    _READY_CACHE["at"] = now
+    _READY_CACHE["response"] = response
+    return response
+
+
+async def _compute_ready():
+    gemini_ok = bool(os.environ.get("GEMINI_API_KEY", "").strip()) or (
+        os.environ.get("USE_VERTEX", "false").lower() in ("true", "1")
+    )
+    checks: dict[str, Any] = {
+        "gemini": {"ok": gemini_ok} if gemini_ok else {"ok": False, "error": "Gemini credentials not configured"},
+    }
+
+    try:
+        await asyncio.wait_for(asyncio.to_thread(_check_firestore_sync), timeout=READINESS_TIMEOUT_SECONDS)
+        checks["firestore"] = {"ok": True}
+    except asyncio.TimeoutError:
+        checks["firestore"] = {"ok": False, "error": "timeout"}
+    except Exception as exc:
+        log_json("WARNING", "readiness_firestore_failed", errorType=type(exc).__name__, errorMessage=str(exc)[:300])
+        checks["firestore"] = {"ok": False, "error": "unavailable"}
+
+    all_ok = all(item.get("ok") is True for item in checks.values())
+    payload = {
+        "status": "ok" if all_ok else "degraded",
+        "service": "little-heroes-rex-agy",
+        "checks": checks,
+    }
+    return JSONResponse(status_code=200 if all_ok else 503, content=payload)
 
 
 @app.post("/api/rex/chat", response_model=RexChatResponse)
@@ -323,7 +406,7 @@ async def rex_chat(req: RexChatRequest):
         if result.parent_note and ("error" in result.parent_note.lower() or "402" in result.parent_note):
             raise HTTPException(
                 status_code=503,
-                detail=f"Rex companion service unavailable: {result.parent_note[:200]}",
+                detail="Rex companion service unavailable",
             )
         return RexChatResponse(
             reply=result.reply,
@@ -349,7 +432,7 @@ async def rex_chat(req: RexChatRequest):
         )
         raise HTTPException(
             status_code=503,
-            detail=f"Rex companion service unavailable: {str(exc)[:200]}",
+            detail="Rex companion service unavailable",
         )
 
 
@@ -418,6 +501,7 @@ async def rex_audio(
             errorMessage=str(exc)[:512],
             traceback=traceback.format_exc()[-1024:],
         )
+        # Keep main's friendly fallback: a brief model outage must not show the child an error.
         effective_name = kid_name or "Little Hero"
         return RexChatResponse(
             reply=f"Rawr! Rex heard your super voice, {effective_name}! Let's have fun adventures together! 🦖✨",

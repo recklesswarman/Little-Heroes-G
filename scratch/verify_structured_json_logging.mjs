@@ -221,7 +221,7 @@ await test('Cloudflare Worker emits canonical JSON completion logs on every resp
     await cfWorker.default.fetch(new Request('https://w.test/health', {
       method: 'GET',
       headers: { 'X-Request-Id': 'cf-health-1' }
-    }), {});
+    }), { AI: { run: async () => fakeImgBytes } }); // healthy only with the AI binding (#237)
 
     // 2. 405 Method Not Allowed
     await cfWorker.default.fetch(new Request('https://w.test/unknown', {
