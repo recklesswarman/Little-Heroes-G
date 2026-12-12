@@ -262,6 +262,8 @@ pers.save_rex_fact = lambda *a, **k: None
 pers.save_rex_fact_async = _noop_async
 pers.run_in_persistence_executor = _run_exec
 pers.validate_hero_id = lambda h: h
+pers.validate_household_id = lambda h: h
+pers.validate_uid = lambda u: u
 sys.modules['persistence'] = pers
 
 tools_mod = types.ModuleType('tools')
