@@ -996,6 +996,17 @@ html [data-word-phonics] {
   letter-spacing: 0.02em;
 }
 
+/* Fridge Display responsive layout: stack hero columns and sidebar below 1024px */
+.fridge-main-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+}
+@media (min-width: 1024px) {
+  .fridge-main-grid {
+    grid-template-columns: repeat(var(--fridge-hero-cols, 1), minmax(0, 1fr)) var(--fridge-sidebar-col, minmax(280px, 0.8fr));
+  }
+}
+
 /* Fridge Display after sunset: warmer, darker evening look before the bedtime dim. */
 #fridge-display-root[data-evening="true"] {
   background: linear-gradient(180deg, #0b1030 0%, #1a1035 100%);

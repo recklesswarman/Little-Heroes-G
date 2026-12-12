@@ -21,32 +21,56 @@ let selectedCategory = 'all';
 let selectedSort = 'cheapest'; // 'cheapest', 'expensive'
 let inspectingShopItem = null;
 
+/**
+ * Shared affordability evaluator for Hero Shop items (Habit Tokens + Pet Sparks).
+ */
+export function getShopItemAffordability(item, hero = {}, activePetSparks = null) {
+  const itemPrice = Math.max(0, Number(item?.costCoins ?? item?.price ?? 0) || 0);
+  const itemSparks = Math.max(0, Number(item?.costSparks ?? 0) || 0);
+  const currentCoins = Math.max(0, Number(hero?.coins ?? 0) || 0);
+  const currentSparks = activePetSparks !== null && activePetSparks !== undefined
+    ? Math.max(0, Number(activePetSparks) || 0)
+    : Math.max(
+        0,
+        Number(
+          typeof store.getPetSparks === 'function'
+            ? store.getPetSparks(hero?.activePetId || 1, hero?.id)
+            : (hero?.sparks || hero?.evolutionSparks || 0)
+        ) || 0
+      );
+
+  const missingCoins = Math.max(0, itemPrice - currentCoins);
+  const missingSparks = Math.max(0, itemSparks - currentSparks);
+  const canAfford = missingCoins === 0 && missingSparks === 0;
+
+  let shortageLabel = '';
+  if (missingCoins > 0 && missingSparks > 0) {
+    shortageLabel = `Need ${missingCoins} Habit Token${missingCoins === 1 ? '' : 's'} & ${missingSparks} Pet Spark${missingSparks === 1 ? '' : 's'}`;
+  } else if (missingSparks > 0) {
+    shortageLabel = `Need ${missingSparks} more Pet Spark${missingSparks === 1 ? '' : 's'}`;
+  } else if (missingCoins > 0) {
+    shortageLabel = `Need ${missingCoins} more Habit Token${missingCoins === 1 ? '' : 's'}`;
+  }
+
+  return {
+    itemPrice,
+    itemSparks,
+    currentCoins,
+    currentSparks,
+    missingCoins,
+    missingSparks,
+    canAfford,
+    shortageLabel
+  };
+}
+
 export function renderShopView() {
   const state = store.getState();
   const hero = state.selectedHero || {};
   const recentlyUnlocked = state.recentlyUnlocked || [];
-  const parentWeapons = store.getParentCustomWeapons ? store.getParentCustomWeapons() : [];
-  const parentGear = store.getParentCustomGear ? store.getParentCustomGear() : [];
-  const parentFood = store.getParentCustomFood ? store.getParentCustomFood() : [];
-  // A parent-crafted item shows in the Shop only when it was published to the Shop,
-  // and only for the kid it was made for (gift crates and bounties never appear here).
-  const isShopVisibleToHero = (item) => {
-    if (!item) return false;
-    // Something this kid already owns (a gift they opened, a finished bounty) stays so they can equip it.
-    const owned = hero.inventory || [];
-    if (owned.includes(item.id) || owned.includes(item.title) || owned.includes(item.name)) return true;
-    if (item.deliveryMethod && item.deliveryMethod !== 'hero_shop') return false;
-    const target = item.targetChildProfile;
-    if (target && target !== 'all' && hero.id && target !== hero.id) return false;
-    return true;
-  };
-  const digitalGear = [...(state.digitalGear || [])].filter(isShopVisibleToHero);
-
-  [...parentWeapons, ...parentGear, ...parentFood].forEach((item) => {
-    if (item && item.id && isShopVisibleToHero(item) && !digitalGear.some((d) => d.id === item.id)) {
-      digitalGear.unshift(item);
-    }
-  });
+  const digitalGear = typeof store.getShopCatalog === 'function'
+    ? store.getShopCatalog({ hero, visibleOnly: true })
+    : [...(state.digitalGear || [])];
 
   const currentShopSeason = store.getEffectiveSeason();
   const profileThemes = (state.profileThemes || []).filter((t) => !t.seasonId || t.seasonId === currentShopSeason);
@@ -294,12 +318,8 @@ export function renderShopView() {
                     isEquipped = (state.equippedPetGear === item.title) || (Array.isArray(hero.equippedGear) && hero.equippedGear.includes(item.id));
                   }
 
-                  const itemPrice = item.costCoins || item.price || 0;
-                  const itemSparks = item.costSparks || 0;
-                  const activePetSparks = typeof store.getPetSparks === 'function'
-                    ? store.getPetSparks(hero.activePetId || 1, hero.id)
-                    : (hero.sparks || hero.evolutionSparks || 0);
-                  const canAfford = ((hero.coins || 0) >= itemPrice) && (activePetSparks >= itemSparks);
+                  const affordability = getShopItemAffordability(item, hero);
+                  const { itemPrice, itemSparks, canAfford, shortageLabel } = affordability;
                   const isParentCrafted = Boolean(item.isParentCrafted || item.isCustomAI);
                   const socketIconMap = { head: '👑 Head', back: '🚀 Back', chest: '🛡️ Chest', feet: '👟 Paws', weapon: '⚔️ Weapon' };
                   const targetSocket = item.targetPetSocket || item.equipSlot;
@@ -404,7 +424,7 @@ export function renderShopView() {
                             `
                               : `
                               <button type="button" disabled class="btn-disabled-surface relative z-10 min-h-[44px] font-headline text-xs font-black px-4 py-2 rounded-xl">
-                                Need ${Math.max(0, itemPrice - (hero.coins || 0))} more
+                                ${escapeHtml(shortageLabel)}
                               </button>
                             `
                             : isFood
@@ -430,7 +450,7 @@ export function renderShopView() {
                             `
                               : `
                               <button type="button" disabled class="btn-disabled-surface relative z-10 min-h-[44px] font-headline text-xs font-black px-4 py-2 rounded-xl">
-                                Need ${Math.max(0, itemPrice - (hero.coins || 0))} more
+                                ${escapeHtml(shortageLabel)}
                               </button>
                             `
                             : isBadgeOrTrophy && isOwned
@@ -459,7 +479,7 @@ export function renderShopView() {
                         `
                             : `
                           <button type="button" disabled class="btn-disabled-surface relative z-10 min-h-[44px] font-headline text-xs font-black px-4 py-2 rounded-xl">
-                            Need ${Math.max(0, itemPrice - (hero.coins || 0))} more
+                            ${escapeHtml(shortageLabel)}
                           </button>
                         `
                         }
@@ -666,8 +686,8 @@ function renderShopItemInspectModal(item, hero, state) {
   } else {
     isEquipped = (state.equippedPetGear === item.title) || (Array.isArray(hero?.equippedGear) && hero.equippedGear.includes(item.id));
   }
-  const itemPrice = item.costCoins || item.price || 0;
-  const canAfford = (hero?.coins || 0) >= itemPrice;
+  const affordability = getShopItemAffordability(item, hero);
+  const { itemPrice, itemSparks, canAfford, shortageLabel } = affordability;
 
   return `
   <div id="shop-inspect-modal-backdrop" class="fixed inset-0 bg-black/80 backdrop-blur-md z-50 flex items-center justify-center p-4 animate-fade-in font-body">
@@ -739,9 +759,16 @@ function renderShopItemInspectModal(item, hero, state) {
 
       <!-- Actions -->
       <div class="w-full pt-2 border-t border-white/10 flex items-center justify-between gap-3">
-        <div class="flex items-center gap-1 text-secondary font-headline text-sm font-black">
-          <span class="material-symbols-outlined text-base">monetization_on</span>
-          <span>${itemPrice} Tokens</span>
+        <div class="flex items-center gap-2 text-secondary font-headline text-sm font-black flex-wrap">
+          <span class="flex items-center gap-1">
+            <span class="material-symbols-outlined text-base">monetization_on</span>
+            <span>${itemPrice} Tokens</span>
+          </span>
+          ${itemSparks > 0 ? `
+            <span class="text-xs font-black text-cyan-300 bg-cyan-950/60 border border-cyan-500/40 px-2 py-0.5 rounded-full">
+              ⚡ ${itemSparks} Sparks
+            </span>
+          ` : ''}
         </div>
 
         <div>
@@ -751,27 +778,31 @@ function renderShopItemInspectModal(item, hero, state) {
                 <span>✅</span> Equipped in Battle
               </span>
             ` : isOwned ? `
-              <button data-equip-weapon-id="${item.id}" class="shop-equip-weapon-btn bg-cyan-500 hover:bg-cyan-400 text-slate-950 font-headline text-xs font-black px-5 py-2.5 rounded-xl border border-cyan-300 shadow-sm chunky-btn-sm active:scale-95">
+              <button data-equip-weapon-id="${item.id}" class="shop-equip-weapon-btn min-h-[44px] bg-cyan-500 hover:bg-cyan-400 text-slate-950 font-headline text-xs font-black px-5 py-2.5 rounded-xl border border-cyan-300 shadow-sm chunky-btn-sm active:scale-95">
                 Equip Weapon
               </button>
             ` : canAfford ? `
-              <button data-buy-gear-id="${item.id}" class="buy-gear-btn bg-secondary text-on-secondary font-headline text-xs font-black px-5 py-2.5 rounded-xl chunky-btn border-secondary-container shadow-sm hover:brightness-110 active:scale-95">
+              <button data-buy-gear-id="${item.id}" data-cost-sparks="${itemSparks}" class="buy-gear-btn min-h-[44px] bg-secondary text-on-secondary font-headline text-xs font-black px-5 py-2.5 rounded-xl chunky-btn border-secondary-container shadow-sm hover:brightness-110 active:scale-95">
                 Buy Weapon
               </button>
             ` : `
-              <span class="text-xs text-on-surface-variant font-bold">Need ${itemPrice - (hero?.coins || 0)} more</span>
+              <button type="button" disabled class="min-h-[44px] bg-surface-container-highest text-on-surface-variant font-headline text-xs font-black px-4 py-2 rounded-xl border border-surface-container-low opacity-70 cursor-not-allowed">
+                ${escapeHtml(shortageLabel)}
+              </button>
             `}
           ` : isFood ? `
             ${servingsCount > 0 ? `
-              <button data-feed-snack-id="${item.id}" class="shop-feed-snack-btn bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-headline text-xs font-black px-5 py-2.5 rounded-xl border border-emerald-300 shadow-sm chunky-btn-sm active:scale-95 flex items-center gap-1">
+              <button data-feed-snack-id="${item.id}" class="shop-feed-snack-btn min-h-[44px] bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-headline text-xs font-black px-5 py-2.5 rounded-xl border border-emerald-300 shadow-sm chunky-btn-sm active:scale-95 flex items-center gap-1">
                 <span>🍽️</span> Feed Rex (${servingsCount})
               </button>
             ` : canAfford ? `
-              <button data-buy-gear-id="${item.id}" class="buy-gear-btn bg-secondary text-on-secondary font-headline text-xs font-black px-5 py-2.5 rounded-xl chunky-btn border-secondary-container shadow-sm hover:brightness-110 active:scale-95">
+              <button data-buy-gear-id="${item.id}" data-cost-sparks="${itemSparks}" class="buy-gear-btn min-h-[44px] bg-secondary text-on-secondary font-headline text-xs font-black px-5 py-2.5 rounded-xl chunky-btn border-secondary-container shadow-sm hover:brightness-110 active:scale-95">
                 Buy Snack (${item.maxServings || item.servingsMax || 1}x)
               </button>
             ` : `
-              <span class="text-xs text-on-surface-variant font-bold">Need ${itemPrice - (hero?.coins || 0)} more</span>
+              <button type="button" disabled class="min-h-[44px] bg-surface-container-highest text-on-surface-variant font-headline text-xs font-black px-4 py-2 rounded-xl border border-surface-container-low opacity-70 cursor-not-allowed">
+                ${escapeHtml(shortageLabel)}
+              </button>
             `}
           ` : `
             ${isEquipped ? `
@@ -779,15 +810,17 @@ function renderShopItemInspectModal(item, hero, state) {
                 Equipped
               </span>
             ` : isOwned ? `
-              <button data-buy-gear-id="${item.id}" class="buy-gear-btn bg-surface-container-high hover:bg-surface-bright text-inverse-surface font-headline text-xs font-black px-5 py-2.5 rounded-xl border border-surface-container-highest chunky-btn-sm active:scale-95">
+              <button data-buy-gear-id="${item.id}" data-cost-sparks="${itemSparks}" class="buy-gear-btn min-h-[44px] bg-surface-container-high hover:bg-surface-bright text-inverse-surface font-headline text-xs font-black px-5 py-2.5 rounded-xl border border-surface-container-highest chunky-btn-sm active:scale-95">
                 Equip
               </button>
             ` : canAfford ? `
-              <button data-buy-gear-id="${item.id}" class="buy-gear-btn bg-secondary text-on-secondary font-headline text-xs font-black px-5 py-2.5 rounded-xl chunky-btn border-secondary-container shadow-sm hover:brightness-110 active:scale-95">
+              <button data-buy-gear-id="${item.id}" data-cost-sparks="${itemSparks}" class="buy-gear-btn min-h-[44px] bg-secondary text-on-secondary font-headline text-xs font-black px-5 py-2.5 rounded-xl chunky-btn border-secondary-container shadow-sm hover:brightness-110 active:scale-95">
                 Buy Now
               </button>
             ` : `
-              <span class="text-xs text-on-surface-variant font-bold">Need ${itemPrice - (hero?.coins || 0)} more</span>
+              <button type="button" disabled class="min-h-[44px] bg-surface-container-highest text-on-surface-variant font-headline text-xs font-black px-4 py-2 rounded-xl border border-surface-container-low opacity-70 cursor-not-allowed">
+                ${escapeHtml(shortageLabel)}
+              </button>
             `}
           `}
         </div>
@@ -827,7 +860,7 @@ export function attachShopListeners() {
   document.querySelectorAll('.gear-card-primary-btn').forEach((btn) => {
     btn.addEventListener('click', () => {
       const id = btn.getAttribute('data-gear-card-id');
-      const item = (store.getState().digitalGear || []).find((g) => g.id === id);
+      const item = store.findShopItem(id);
       if (item) {
         inspectingShopItem = item;
         Sound.bloop();
@@ -848,7 +881,7 @@ export function attachShopListeners() {
     btn.addEventListener('click', (e) => {
       e.stopPropagation();
       const id = btn.getAttribute('data-inspect-id');
-      const item = (store.getState().digitalGear || []).find((g) => g.id === id);
+      const item = store.findShopItem(id);
       if (item) {
         inspectingShopItem = item;
         Sound.bloop();
@@ -894,7 +927,7 @@ export function attachShopListeners() {
     btn.addEventListener('click', (e) => {
       e.stopPropagation();
       const id = btn.getAttribute('data-equip-weapon-id');
-      const item = (store.getState().digitalGear || []).find((g) => g.id === id);
+      const item = store.findShopItem(id);
       store.equipHeroWeapon(id);
       Sound.gearSnap();
       if (item?.voiceLine) {
@@ -923,12 +956,13 @@ export function attachShopListeners() {
       e.stopPropagation();
       const id = btn.getAttribute('data-buy-gear-id');
       const state = store.getState();
-      const item = (state.digitalGear || []).find((g) => g.id === id);
+      const item = store.findShopItem(id);
       const isOwned = (state.selectedHero?.inventory || []).includes(item?.title) || (state.selectedHero?.inventory || []).includes(item?.id) || (state.selectedHero?.inventory || []).includes(item?.name);
+      const { canAfford } = item ? getShopItemAffordability(item, state.selectedHero) : { canAfford: false };
 
       if (item && isOwned && item.category !== 'Snacks') {
         speakRex(`Awesome! You equipped the ${item.title || item.name}! Super hero power!`);
-      } else if (item && (state.selectedHero?.coins || 0) >= (item.costCoins || item.price || 0)) {
+      } else if (item && canAfford) {
         if (item.category === 'Snacks') {
           speakRex(item.voiceLine || "Delicious pet snacks have arrived! Feed them to Rex!");
         } else if (item.category === 'Weapons') {

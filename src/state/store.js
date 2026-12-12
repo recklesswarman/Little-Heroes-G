@@ -6803,10 +6803,49 @@ class Store {
     return this.getMintyShieldUpgradeDurationBonusSec(heroId);
   }
 
+  getShopCatalog({ hero = null, visibleOnly = false } = {}) {
+    const activeHero = hero || this.state.selectedHero || {};
+    const parentWeapons = typeof this.getParentCustomWeapons === 'function' ? this.getParentCustomWeapons() : [];
+    const parentGear = typeof this.getParentCustomGear === 'function' ? this.getParentCustomGear() : [];
+    const parentFood = typeof this.getParentCustomFood === 'function' ? this.getParentCustomFood() : [];
+
+    const isShopVisibleToHero = (item) => {
+      if (!item) return false;
+      if (!visibleOnly) return true;
+      const owned = Array.isArray(activeHero.inventory) ? activeHero.inventory : [];
+      if (owned.includes(item.id) || owned.includes(item.title) || owned.includes(item.name)) return true;
+      if (item.deliveryMethod && item.deliveryMethod !== 'hero_shop') return false;
+      const target = item.targetChildProfile;
+      if (target && target !== 'all' && activeHero.id && target !== activeHero.id) return false;
+      return true;
+    };
+
+    const catalog = [...(this.state.digitalGear || [])].filter(isShopVisibleToHero);
+    const seenIds = new Set(catalog.map((d) => d?.id).filter(Boolean));
+
+    [...parentWeapons, ...parentGear, ...parentFood].forEach((item) => {
+      if (item && item.id && isShopVisibleToHero(item) && !seenIds.has(item.id)) {
+        seenIds.add(item.id);
+        catalog.unshift(item);
+      }
+    });
+
+    return catalog;
+  }
+
+  findShopItem(itemId) {
+    if (!itemId) return null;
+    const unified = this.getShopCatalog();
+    return (
+      unified.find((i) => i.id === itemId) ||
+      DIGITAL_REWARDS_CATALOG.find((i) => i.id === itemId) ||
+      (typeof THREE_D_ASSETS !== 'undefined' ? THREE_D_ASSETS.find((i) => i.id === itemId) : null) ||
+      null
+    );
+  }
+
   buyDigitalGear(gearId) {
-    const item = (this.state.digitalGear || []).find((i) => i.id === gearId) ||
-                 DIGITAL_REWARDS_CATALOG.find((i) => i.id === gearId) ||
-                 (typeof THREE_D_ASSETS !== 'undefined' ? THREE_D_ASSETS.find((i) => i.id === gearId) : null);
+    const item = this.findShopItem(gearId);
     if (!item) return { success: false, reason: 'Item not found' };
 
     const hero = this.state.selectedHero;
@@ -6858,7 +6897,7 @@ class Store {
     };
 
     // 1. SNACKS / PET FOOD: Consumable servings engine (single-use vs multi-use)
-    if (item.category === 'Snacks' || item.category === 'food') {
+    if (item.category === 'Snacks' || item.category === 'food' || item.subCategory === 'food' || item.subcategory === 'food') {
       const check = checkDualBalances();
       if (!check.ok) return { success: false, reason: check.reason };
 
@@ -6913,7 +6952,7 @@ class Store {
     }
 
     // 2. WEAPONS: Equippable 1-at-a-time combat tool for AR Toothbrush / Sugar Bug Battles
-    if (item.category === 'Weapons' || item.category === 'weapon') {
+    if (item.category === 'Weapons' || item.category === 'weapon' || item.subCategory === 'weapon' || item.subcategory === 'weapon') {
       const isOwned = hero.inventory.includes(item.id) || hero.inventory.includes(item.title) || hero.inventory.includes(item.name);
       if (isOwned) {
         hero.equippedWeapon = item.id;
@@ -7202,9 +7241,7 @@ class Store {
       delete hero.consumables[snackId];
     }
 
-    const item = (this.state.digitalGear || []).find(g => g.id === snackId) ||
-                 DIGITAL_REWARDS_CATALOG.find(g => g.id === snackId) ||
-                 (typeof THREE_D_ASSETS !== 'undefined' ? THREE_D_ASSETS.find(g => g.id === snackId) : null);
+    const item = this.findShopItem(snackId);
 
     // Feed active pet
     const activePet = this.getActivePet() || { id: '1', name: 'Rex the T-Rex' };
@@ -7252,10 +7289,7 @@ class Store {
     if (!hero) return { success: false, reason: 'No active hero' };
     if (!hero.inventory) hero.inventory = ['laser_toothbrush'];
 
-    const weapon = (this.state.digitalGear || []).find((g) => g.id === weaponId && (g.category === 'Weapons' || g.category === 'weapon')) ||
-      (this.state.parentCustomWeapons || []).find((g) => g.id === weaponId) ||
-      DIGITAL_REWARDS_CATALOG.find((g) => g.id === weaponId) ||
-      (typeof THREE_D_ASSETS !== 'undefined' ? THREE_D_ASSETS.find((g) => g.id === weaponId) : null);
+    const weapon = this.findShopItem(weaponId);
 
     if (!weapon) return { success: false, reason: 'Weapon not found' };
 
@@ -7280,11 +7314,7 @@ class Store {
       return weaponId;
     }
     if (!weaponId) return null;
-    const weapon = (this.state.digitalGear || []).find((g) => g.id === weaponId && (g.category === 'Weapons' || g.category === 'weapon')) ||
-      (this.state.parentCustomWeapons || []).find((g) => g.id === weaponId) ||
-      DIGITAL_REWARDS_CATALOG.find((g) => g.id === weaponId) ||
-      (typeof THREE_D_ASSETS !== 'undefined' ? THREE_D_ASSETS.find((g) => g.id === weaponId) : null) ||
-      null;
+    const weapon = this.findShopItem(weaponId);
     return weapon;
   }
 
