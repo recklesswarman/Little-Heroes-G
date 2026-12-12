@@ -141,7 +141,7 @@ function attachDoc(root, extraNodes = []) {
   return doc;
 }
 
-await test('all 19 views, auth gates, and fatal error have unique descriptive titles', () => {
+await test('all registered views, auth gates, and fatal error have unique descriptive titles', () => {
   const allCanonical = ['dashboard', ...LAZY_VIEW_KEYS, 'auth_loading', 'auth_landing', 'fatal_error'];
   const seenTitles = new Set();
   for (const key of allCanonical) {
@@ -167,6 +167,9 @@ await test('every route alias and fridge route resolves to its canonical view ke
     'pet-sanctuary': 'pet_sanctuary',
     pet_pen: 'pet_sanctuary',
     'pet-pen': 'pet_sanctuary',
+    pet_roster: 'pet_sanctuary',
+    pet_bath: 'pet_sanctuary',
+    pet_locker: 'pet_sanctuary',
     evolution: 'pet_sanctuary',
     ar_battle: 'battle',
     dental_battle: 'battle',

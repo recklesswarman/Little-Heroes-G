@@ -3,17 +3,14 @@ export const ROUTE_ANNOUNCER_ID = 'route-announcer';
 
 /**
  * Canonical view keys mapped to human-readable screen titles.
- * Covers dashboard, all 18 lazy views in viewRegistry.js, auth gates, and fatal error state.
+ * Covers dashboard, all lazy views in viewRegistry.js, auth gates, and fatal error state.
  */
 export const VIEW_TITLES = Object.freeze({
   dashboard: 'Daily Quests',
   world_map: 'Adventure Map',
   pet_sanctuary: 'Pet Sanctuary',
   dino_workout: 'Dino Workout',
-  pet_roster: 'Pet Roster',
   pet_detail: 'Pet Details',
-  pet_bath: 'Pet Bath',
-  pet_locker: 'Pet Locker',
   shop: 'Hero Shop',
   battle: 'Brushing Battle',
   dance_party: 'Dance Party',
@@ -42,6 +39,9 @@ export const ROUTE_ALIASES = Object.freeze({
   'pet-sanctuary': 'pet_sanctuary',
   pet_pen: 'pet_sanctuary',
   'pet-pen': 'pet_sanctuary',
+  pet_roster: 'pet_sanctuary',
+  pet_bath: 'pet_sanctuary',
+  pet_locker: 'pet_sanctuary',
   evolution: 'pet_sanctuary',
   ar_battle: 'battle',
   dental_battle: 'battle',
@@ -187,6 +187,17 @@ export function captureFocusSnapshot(root, doc = typeof document !== 'undefined'
     }
   }
 
+  let dataAttrs = null;
+  if (el.attributes) {
+    const pairs = Array.from(el.attributes)
+      .filter((a) => a && typeof a.name === 'string' && a.name.startsWith('data-') && a.name !== 'data-aria-tab-keyboard-bound')
+      .sort((a, b) => a.name.localeCompare(b.name))
+      .map((a) => [a.name, String(a.value)]);
+    if (pairs.length > 0) {
+      dataAttrs = pairs;
+    }
+  }
+
   let landmark = null;
   const landmarkEl = findEnclosingLandmark(el, root);
   if (landmarkEl && typeof landmarkEl.querySelectorAll === 'function') {
@@ -205,6 +216,7 @@ export function captureFocusSnapshot(root, doc = typeof document !== 'undefined'
     tag,
     id,
     identityAttr,
+    dataAttrs,
     landmark,
     isTextField: isTextEditableControl(el),
     isSelect: tag === 'SELECT',
@@ -245,6 +257,21 @@ function findByStableAttribute(root, identityAttr, expectedTag) {
   return fallback;
 }
 
+function findByDataAttributes(root, dataAttrs, expectedTag) {
+  if (!root || !Array.isArray(dataAttrs) || dataAttrs.length === 0 || typeof root.querySelectorAll !== 'function') {
+    return null;
+  }
+  const tagLower = String(expectedTag || '').toLowerCase();
+  if (!/^[a-z][a-z0-9-]*$/.test(tagLower)) return null;
+  const candidates = Array.from(root.querySelectorAll(tagLower));
+  for (const candidate of candidates) {
+    if (typeof candidate.getAttribute !== 'function') continue;
+    const allMatch = dataAttrs.every(([name, value]) => candidate.getAttribute(name) === value);
+    if (allMatch) return candidate;
+  }
+  return null;
+}
+
 function findByLandmark(root, landmark) {
   if (!root || !landmark || typeof root.querySelector !== 'function') return null;
   if (!LANDMARK_TAGS.has(landmark.landmarkTag)) return null;
@@ -259,7 +286,8 @@ function findByLandmark(root, landmark) {
  * Resolves and focuses the element captured by `captureFocusSnapshot` in deterministic order:
  * 1. Element `id`
  * 2. Stable `data-*` identity attribute
- * 3. Structural landmark (`header` | `main` | `nav`) + tag + index
+ * 3. Deterministic `data-*` attribute set (e.g. ARIA tabs/toggles)
+ * 4. Structural landmark (`header` | `main` | `nav`) + tag + index
  */
 export function restoreFocusSnapshot(root, snapshot, doc = typeof document !== 'undefined' ? document : null) {
   if (!root || !snapshot) return null;
@@ -276,11 +304,15 @@ export function restoreFocusSnapshot(root, snapshot, doc = typeof document !== '
     target = findByStableAttribute(root, snapshot.identityAttr, snapshot.tag);
   }
 
+  if (!target && snapshot.dataAttrs) {
+    target = findByDataAttributes(root, snapshot.dataAttrs, snapshot.tag);
+  }
+
   if (!target && snapshot.landmark) {
     target = findByLandmark(root, snapshot.landmark);
   }
 
-  if (!target) return null;
+  if (!target || target.disabled) return null;
 
   if (snapshot.isTextField && isTextEditableControl(target) && typeof snapshot.value === 'string') {
     target.value = snapshot.value;

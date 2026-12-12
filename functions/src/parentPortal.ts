@@ -5,6 +5,7 @@ import * as logger from "firebase-functions/logger";
 import { GoogleGenAI, Type } from "@google/genai";
 import { getApps, initializeApp } from "firebase-admin/app";
 import { Firestore, getFirestore, Timestamp } from "firebase-admin/firestore";
+import { logGeminiUsage } from "./storyEngine/geminiUsage";
 
 if (!getApps().length) {
   initializeApp();
@@ -17,6 +18,57 @@ export interface ParentSettings {
   restrictedTopics: string[];
   focusAreas: string[]; // e.g. ["homework", "cleaning"]
   tone: "gentle" | "energetic" | "focused";
+  interests?: string[];
+  readingLevel?: "pre_reader" | "early" | "independent";
+}
+
+const FOCUS_HABIT_SLUG_RE = /^[a-z_]{2,32}$/;
+const READING_LEVELS = new Set(["pre_reader", "early", "independent"]);
+
+function sanitizeFocusAreas(list: unknown): string[] | undefined {
+  if (!Array.isArray(list)) return undefined;
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const item of list) {
+    if (typeof item !== "string") continue;
+    const slug = item.trim().toLowerCase();
+    if (!FOCUS_HABIT_SLUG_RE.test(slug) || seen.has(slug)) continue;
+    seen.add(slug);
+    out.push(slug);
+    if (out.length >= 6) break;
+  }
+  return out;
+}
+
+function sanitizeInterests(list: unknown): string[] | undefined {
+  if (!Array.isArray(list)) return undefined;
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const item of list) {
+    if (typeof item !== "string") continue;
+    const clean = item
+      .replace(/[\r\n\t]+/g, " ")
+      .replace(/[^A-Za-z0-9 &'-]/g, "")
+      .replace(/\s+/g, " ")
+      .trim()
+      .slice(0, 24)
+      .trim();
+    if (!clean) continue;
+    const key = clean.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(clean);
+    if (out.length >= 8) break;
+  }
+  return out;
+}
+
+function sanitizeReadingLevel(value: unknown): "pre_reader" | "early" | "independent" | undefined {
+  if (typeof value !== "string") return undefined;
+  const normalized = value.trim().toLowerCase();
+  return READING_LEVELS.has(normalized)
+    ? (normalized as "pre_reader" | "early" | "independent")
+    : undefined;
 }
 
 export interface ParentAuthContext {
@@ -36,13 +88,17 @@ const ALLOWED_SETTINGS_KEYS = new Set<keyof ParentSettings>([
   "restrictedTopics",
   "focusAreas",
   "tone",
+  "interests",
+  "readingLevel",
 ]);
 const RESTRICTED_TOPIC_RE = /^[A-Za-z0-9 _'-]{1,40}$/;
 const FOCUS_AREA_RE = /^[a-z0-9_-]{1,40}$/;
+const INTEREST_RE = /^[A-Za-z0-9 &'-]{1,24}$/;
 const MAX_DAILY_TURNS_MIN = 1;
 const MAX_DAILY_TURNS_MAX = 999; // 999 represents "Unlimited" in ParentPortalView and petCompanion
 const MAX_RESTRICTED_TOPICS = 30;
 const MAX_FOCUS_AREAS = 10;
+const MAX_INTERESTS = 8;
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
   if (value === null || typeof value !== "object" || Array.isArray(value)) {
@@ -177,6 +233,44 @@ export function validateCompanionSettings(raw: unknown): Partial<ParentSettings>
       }
     }
     validated.focusAreas = areas;
+  }
+
+  if ("interests" in raw) {
+    const val = raw.interests;
+    if (!Array.isArray(val) || val.length > MAX_INTERESTS) {
+      throw new HttpsError(
+        "invalid-argument",
+        `interests must be an array of at most ${MAX_INTERESTS} items.`
+      );
+    }
+    const interests: string[] = [];
+    const seen = new Set<string>();
+    for (const item of val) {
+      if (typeof item !== "string") {
+        throw new HttpsError("invalid-argument", "Each interest must be a string.");
+      }
+      const trimmed = item.trim();
+      if (!INTEREST_RE.test(trimmed)) {
+        throw new HttpsError("invalid-argument", "Invalid interest value.");
+      }
+      const key = trimmed.toLowerCase();
+      if (!seen.has(key)) {
+        seen.add(key);
+        interests.push(trimmed);
+      }
+    }
+    validated.interests = interests;
+  }
+
+  if ("readingLevel" in raw) {
+    const level = sanitizeReadingLevel(raw.readingLevel);
+    if (!level) {
+      throw new HttpsError(
+        "invalid-argument",
+        "readingLevel must be one of: pre_reader, early, independent."
+      );
+    }
+    validated.readingLevel = level;
   }
 
   return validated;
@@ -351,11 +445,15 @@ export interface ParentInsightsRequest {
   householdName?: string;
   heroes?: Array<{
     name: string;
-    level: number;
-    points: number;
-    coins: number;
-    streak: number;
+    level?: number;
+    points?: number;
+    coins?: number;
+    streak?: number;
     difficulty?: string;
+    gameDifficulty?: string;
+    readingLevel?: string;
+    interests?: string[];
+    focusHabits?: string[];
   }>;
   completedHabitsCount?: number;
   pendingApprovalsCount?: number;
@@ -369,11 +467,27 @@ export const getParentInsights = onCall({ secrets: ["GEMINI_API_KEY"], cors: tru
     throw new HttpsError("unauthenticated", "Sign in to get parent insights.");
   }
   const raw = (request.data || {}) as ParentInsightsRequest;
+  const safeNum = (v: unknown, fallback = 0): number => {
+    const n = Number(v);
+    return Number.isFinite(n) ? n : fallback;
+  };
   const data: ParentInsightsRequest = {
     ...raw,
     householdName: typeof raw.householdName === "string" ? raw.householdName.slice(0, 100) : undefined,
     heroes: Array.isArray(raw.heroes)
-      ? raw.heroes.slice(0, 10).map((h) => ({ ...h, name: String(h?.name ?? "").slice(0, 40) }))
+      ? raw.heroes.slice(0, 10).map((h) => ({
+          name: String(h?.name ?? "Little Hero").trim().slice(0, 40) || "Little Hero",
+          level: Math.max(1, safeNum(h?.level, 1)),
+          points: Math.max(0, safeNum(h?.points, 0)),
+          coins: Math.max(0, safeNum(h?.coins, 0)),
+          streak: Math.max(0, safeNum(h?.streak, 0)),
+          gameDifficulty: ["easy", "medium", "hard"].includes(String(h?.gameDifficulty || h?.difficulty || "").toLowerCase())
+            ? String(h?.gameDifficulty || h?.difficulty).toLowerCase()
+            : "medium",
+          readingLevel: sanitizeReadingLevel(h?.readingLevel) || "early",
+          interests: sanitizeInterests(h?.interests) || [],
+          focusHabits: sanitizeFocusAreas(h?.focusHabits) || [],
+        }))
       : undefined,
   };
 
@@ -381,21 +495,30 @@ export const getParentInsights = onCall({ secrets: ["GEMINI_API_KEY"], cors: tru
   const ai = new GoogleGenAI({ apiKey: apiKey || undefined });
 
   const household = data.householdName || "The Hero Family";
-  const heroesSummary = data.heroes
-    ? data.heroes.map((h) => `${h.name} (Level ${h.level}, ${h.points} ⭐ Points, ${h.coins} 🪙 Tokens, ${h.streak}-day streak)`).join("; ")
+  const heroesSummary = data.heroes && data.heroes.length > 0
+    ? data.heroes.map((h) => {
+        const extras: string[] = [
+          `difficulty: ${h.gameDifficulty}`,
+          `reading: ${h.readingLevel}`,
+        ];
+        if (h.interests && h.interests.length > 0) extras.push(`interests: ${h.interests.join(", ")}`);
+        if (h.focusHabits && h.focusHabits.length > 0) extras.push(`focus habits: ${h.focusHabits.join(", ")}`);
+        return `${h.name} (Level ${h.level ?? 1}, ${h.points ?? 0} ⭐ Points, ${h.coins ?? 0} 🪙 Tokens, ${h.streak ?? 0}-day streak; ${extras.join("; ")})`;
+      }).join("; ")
     : "Active heroes in household";
 
   const prompt = `You are an expert pediatric psychologist and positive reinforcement parenting advisor in Little Hero Adventures.
 Analyze the following household progress:
 Household: "${household}"
 Children Overview: ${heroesSummary}
-Total Completed Habits: ${data.completedHabitsCount ?? 5}
-Pending Approvals: ${data.pendingApprovalsCount ?? 0}
+Total Completed Habits: ${safeNum(data.completedHabitsCount, 0)}
+Pending Approvals: ${safeNum(data.pendingApprovalsCount, 0)}
 
 Generate a concise, uplifting Parent Insight report in valid JSON:
 {
   "executiveSummary": "Brief overview of family momentum",
   "praiseHighlights": ["Highlight 1", "Highlight 2"],
+  "habitFocusAreas": ["brushing_teeth", "bedtime_rest"],
   "parentTips": ["Tip 1", "Tip 2"],
   "recommendedReward": "Suggested bonding activity or real-life reward"
 }`;
@@ -444,6 +567,12 @@ Generate a concise, uplifting Parent Insight report in valid JSON:
         },
         maxOutputTokens: 500
       }
+    });
+    logGeminiUsage({
+      feature: "parent_insights",
+      model: "gemini-3.8-flash",
+      response,
+      extra: { heroCount: Array.isArray(data.heroes) ? data.heroes.length : 0 }
     });
 
     let insights: any = null;
