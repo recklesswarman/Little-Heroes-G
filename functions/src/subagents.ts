@@ -11,6 +11,7 @@ import * as logger from "firebase-functions/logger";
 import { GoogleGenAI, Type } from "@google/genai";
 import { getApps, initializeApp } from "firebase-admin/app";
 import { FieldValue, getFirestore } from "firebase-admin/firestore";
+import { logError, logWarn } from "./logging";
 import { logGeminiUsage } from "./storyEngine/geminiUsage";
 import { buildFallbackMicroQuests, isToddlerProfile } from "./fallbackMicroQuests";
 
@@ -134,11 +135,10 @@ export async function moderateSubmission(
   } catch (err) {
     const reason = err instanceof SyntaxError ? "parse_error" : "api_error";
     const errorMessage = err instanceof Error ? err.message : String(err);
-    logger.error("Safety moderation subagent failed; failing closed", {
-      event: "safety_moderation_fallback",
+    logError("safety_moderation_fallback", "Safety moderation subagent failed; failing closed", {
       reason,
       errorMessage,
-      hasPhoto
+      hasPhoto,
     });
     return {
       isSafe: false,
@@ -215,11 +215,10 @@ export async function evaluateHabitProof(
       hasPhoto
     });
   } catch (err) {
-    logger.warn("Habit verification subagent failed; using fallback", {
-      event: "habit_verification_fallback",
+    logWarn("habit_verification_fallback", "Habit verification subagent failed; using fallback", {
       reason: err instanceof SyntaxError ? "parse_error" : "api_error",
       errorMessage: err instanceof Error ? err.message : String(err),
-      hasPhoto
+      hasPhoto,
     });
   }
   return { verified: true, confidenceScore: 88, reasoning: `Great job on ${title}!` };
@@ -288,11 +287,10 @@ export async function calculateRewardsAndProgression(
       petId
     });
   } catch (err) {
-    logger.warn("Reward subagent failed; using fallback", {
-      event: "reward_calculation_fallback",
+    logWarn("reward_calculation_fallback", "Reward subagent failed; using fallback", {
       reason: err instanceof SyntaxError ? "parse_error" : "api_error",
       errorMessage: err instanceof Error ? err.message : String(err),
-      petId
+      petId,
     });
   }
   return {
@@ -407,9 +405,8 @@ export const verifyChoreSubmission = onCall(
         if (txErr instanceof HttpsError) {
           throw txErr;
         }
-        logger.warn("Chore submission Firestore transaction failed", {
-          event: "chore_submission_firestore_error",
-          errorMessage: txErr instanceof Error ? txErr.message : String(txErr)
+        logWarn("chore_submission_firestore_error", "Chore submission Firestore transaction failed", {
+          errorMessage: txErr instanceof Error ? txErr.message : String(txErr),
         });
       }
     }
@@ -555,12 +552,11 @@ Tailor the tasks to be fun, actionable, and age-appropriate for the "${timePhase
         generatedAt: new Date().toISOString()
       };
     } catch (err: unknown) {
-      logger.warn("Autonomous micro-quest generation failed; using fallback set", {
-        event: "micro_quest_generation_fallback",
+      logWarn("micro_quest_generation_fallback", "Autonomous micro-quest generation failed; using fallback set", {
         reason: err instanceof SyntaxError ? "parse_error" : "api_error",
         errorMessage: err instanceof Error ? err.message : String(err),
         ageTier: data.ageTier || "kid",
-        petId: pet
+        petId: pet,
       });
       if (completedList.length === 0) {
         const canonical = buildFallbackMicroQuests(data);
