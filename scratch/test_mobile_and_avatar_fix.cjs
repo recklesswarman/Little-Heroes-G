@@ -84,9 +84,12 @@ async function run() {
   const headerHtml = renderTopHeader();
   // Tailwind v4 renamed flex-shrink-0 -> shrink-0 (same CSS, new utility name).
   assert(headerHtml.includes('shrink-0'), 'Profile button must have shrink-0');
-  assert(headerHtml.includes('hidden md:flex'), 'Hero HQ button is hidden on narrow mobile screens to prevent avatar overlap');
+  assert(
+    headerHtml.includes('id="header-hero-hq-btn"') && headerHtml.includes('hidden lg:inline'),
+    'Hero HQ button uses compact icon-only layout on narrow mobile screens to prevent avatar overlap'
+  );
   console.log('  ✅ PASS: TopHeader profile button is protected from squash (shrink-0)');
-  console.log('  ✅ PASS: TopHeader hides HQ button on small phone screens (hidden md:flex)');
+  console.log('  ✅ PASS: TopHeader keeps Hero HQ button compact (icon-only) on small phone screens');
 
   console.log('\n=========================================');
   console.log('🎉 ALL MOBILE & AVATAR TESTS PASSED! 🎉');
