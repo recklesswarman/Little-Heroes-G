@@ -209,8 +209,21 @@ await test('geminiService: offlineBedtimeResponse logs structured warning with r
 
 await test('geminiService: handleBedtimeStoryRequest logs structured warnings for chapter and full-story procedural fallbacks', async () => {
   const warnings = [];
-  const origWarn = console.warn;
-  console.warn = (msg, meta) => warnings.push({ msg, meta });
+  const origWrite = process.stderr.write;
+  process.stderr.write = (chunk, ...rest) => {
+    const text = typeof chunk === 'string' ? chunk : Buffer.from(chunk).toString('utf8');
+    for (const line of text.split('\n')) {
+      const trimmed = line.trim();
+      if (!trimmed) continue;
+      try {
+        const parsed = JSON.parse(trimmed);
+        warnings.push({ msg: parsed.message, meta: parsed });
+      } catch {
+        // ignore non-JSON lines
+      }
+    }
+    return true;
+  };
   try {
     const req1 = {
       body: { heroName: 'Aria', petName: 'Rex', realmId: 'space', moralId: 'brave_dark', actNumber: 1 },
@@ -238,7 +251,7 @@ await test('geminiService: handleBedtimeStoryRequest logs structured warnings fo
       && w.meta?.proceduralChapters === 4
     ));
   } finally {
-    console.warn = origWarn;
+    process.stderr.write = origWrite;
   }
 });
 
