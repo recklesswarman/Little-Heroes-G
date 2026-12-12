@@ -14,6 +14,8 @@ from __future__ import annotations
 import json
 import logging
 import os
+
+logger = logging.getLogger(__name__)
 from typing import Any, Optional
 from pydantic import BaseModel, Field
 
@@ -123,10 +125,14 @@ async def get_battle_coach_advice(
                 return BattleCoachResponse(**data)
             raise RuntimeError("BattleCoach agent returned empty structured output")
     except Exception as exc:
-        logger.error(json.dumps({
-            "level": "error",
-            "component": "battle_coach",
-            "boss_id": boss_id,
-            "error": str(exc)[:300],
-        }))
-        raise AgentUnavailableError(f"BattleCoach failed: {exc}") from exc
+        logger.warning(
+            "BattleCoach fallback triggered",
+            extra={"event": "battle_coach_fallback", "error": str(exc)[:300]},
+        )
+
+    return BattleCoachResponse(
+        coach_text=f"ENAMEL POWER SURGE! Keep those circles moving, {hero_name}!",
+        suggested_move="scrub",
+        target_quadrant=current_quadrant,
+        urgency="normal"
+    )

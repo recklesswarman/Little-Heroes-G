@@ -14,6 +14,8 @@ from __future__ import annotations
 import json
 import logging
 import os
+
+logger = logging.getLogger(__name__)
 from typing import Any, Optional
 from pydantic import BaseModel, Field
 
@@ -122,9 +124,14 @@ async def get_quest_guidance(
                 return QuestGuideResponse(**data)
             raise RuntimeError("QuestGuide agent returned empty structured output")
     except Exception as exc:
-        logger.error(json.dumps({
-            "level": "error",
-            "component": "quest_guide",
-            "error": str(exc)[:300],
-        }))
-        raise AgentUnavailableError(f"QuestGuide failed: {exc}") from exc
+        logger.warning(
+            "QuestGuide fallback triggered",
+            extra={"event": "quest_guide_fallback", "error": str(exc)[:300]},
+        )
+
+    return QuestGuideResponse(
+        guidance_text=f"Onward {hero_name}! The Path of Valor awaits your courage. Check the quest map for your next shiny badge!",
+        recommended_waypoint_id=current_waypoint_id or "wp_night_teeth",
+        unlocked_biome="Dino Meadow",
+        required_habit_or_chore="Daily Adventure Quest"
+    )

@@ -70,9 +70,25 @@ export async function checkServerReadiness({
 }
 
 export function createReadinessHandler(options = {}) {
+  // /readyz is public and each check calls Cloud Run and the Pi: share one result for a few
+  // seconds (and one in-flight check), so hammering it cannot fan out upstream traffic.
+  const ttlMs = Number.isFinite(options.cacheMs) ? options.cacheMs : 10000;
+  let cached = null;
+  let cachedAt = 0;
+  let inFlight = null;
   return async function handleReadinessRequest(req, res) {
     res.setHeader('Cache-Control', 'no-store');
-    const result = await checkServerReadiness(options);
+    let result;
+    if (cached && Date.now() - cachedAt < ttlMs) {
+      result = cached;
+    } else {
+      if (!inFlight) {
+        inFlight = checkServerReadiness(options).finally(() => { inFlight = null; });
+      }
+      result = await inFlight;
+      cached = result;
+      cachedAt = Date.now();
+    }
     return res.status(result.ok ? 200 : 503).json({
       status: result.status,
       checks: result.checks

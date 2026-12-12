@@ -34,6 +34,15 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
+from logging_config import (
+    SERVICE_NAME,
+    build_uvicorn_log_config,
+    configure_logging,
+    redact_fields,
+    request_id_var,
+    trace_var,
+)
+
 from agents import (
     chat_with_rex,
     chat_with_rex_audio,
@@ -54,6 +63,8 @@ from triggers import evaluate_proactive_trigger, ProactiveTriggerResult
 logger = logging.getLogger("little_heroes_agy")
 
 load_dotenv()
+configure_logging()
+logger = logging.getLogger("little_heroes.main")
 
 app = FastAPI(
     title="Little Heroes AGY Rex Multi-Agent Service",
@@ -130,18 +141,24 @@ def get_trace_context() -> dict[str, str]:
 def log_json(severity: str, event: str, **fields: Any) -> dict[str, Any]:
     ctx = _TRACE_CTX.get()
     level = severity.upper()
+    duration_ms = fields.get("durationMs")
     payload: dict[str, Any] = {
         "severity": level,
+        "message": str(fields.get("message") or event),
+        "service": SERVICE_NAME,
         "event": event,
+        "requestId": ctx["requestId"] if ctx else None,
+        "status": fields.get("status"),
+        "latencyMs": fields.get("latencyMs", duration_ms),
     }
     if ctx:
         payload["traceId"] = ctx["traceId"]
         payload["spanId"] = ctx["spanId"]
-        payload["requestId"] = ctx["requestId"]
         payload["logging.googleapis.com/trace"] = ctx["gcpTrace"]
-    payload.update(fields)
+    payload.update(redact_fields(fields))
     stream = sys.stderr if level in ("ERROR", "WARNING") else sys.stdout
-    print(json.dumps(payload, default=str), file=stream, flush=True)
+    stream.write(json.dumps(payload, default=str) + "\n")
+    stream.flush()
     return payload
 
 
@@ -149,6 +166,8 @@ def log_json(severity: str, event: str, **fields: Any) -> dict[str, Any]:
 async def trace_middleware(request: Request, call_next):
     ctx = parse_trace_context(request.headers)
     token = _TRACE_CTX.set(ctx)
+    req_token = request_id_var.set(ctx["requestId"])
+    trace_token = trace_var.set(ctx["gcpTrace"])
     start = time.perf_counter()
     try:
         response = await call_next(request)
@@ -159,10 +178,12 @@ async def trace_middleware(request: Request, call_next):
         log_json(
             severity,
             "http_request",
+            message=f"{request.method} {request.url.path} {response.status_code}",
             method=request.method,
             path=request.url.path,
             status=response.status_code,
             durationMs=duration_ms,
+            latencyMs=duration_ms,
         )
         return response
     except Exception as exc:
@@ -170,17 +191,20 @@ async def trace_middleware(request: Request, call_next):
         log_json(
             "ERROR",
             "http_request_error",
+            message=f"{request.method} {request.url.path} 500",
             method=request.method,
             path=request.url.path,
             status=500,
             durationMs=duration_ms,
+            latencyMs=duration_ms,
             errorType=type(exc).__name__,
             errorMessage=str(exc)[:512],
         )
         raise
     finally:
+        trace_var.reset(trace_token)
+        request_id_var.reset(req_token)
         _TRACE_CTX.reset(token)
-
 
 # ── CORS ──────────────────────────────────────────────────────────────────────
 app.add_middleware(
@@ -276,29 +300,17 @@ class ProactiveCheckinRequest(BaseModel):
 
 @app.exception_handler(AgentUnavailableError)
 async def agent_unavailable_handler(request: Request, exc: AgentUnavailableError):
-    logger.error(json.dumps({
-        "level": "error",
-        "event": "agent_unavailable",
-        "method": request.method,
-        "path": request.url.path,
-        "error": str(exc)[:300],
-    }))
-    return JSONResponse(
-        status_code=503,
-        content={"detail": f"AI agent service unavailable: {str(exc)[:200]}"},
-    )
+    log_json("ERROR", "agent_unavailable", method=request.method, path=request.url.path,
+             status=503, errorType=type(exc).__name__, errorMessage=str(exc)[:300])
+    # Model and quota text stays in the logs; the child's screen gets a plain message.
+    return JSONResponse(status_code=503, content={"detail": "AI agent service unavailable"})
 
 
 @app.exception_handler(Exception)
 async def global_exception_handler(request: Request, exc: Exception):
-    traceback.print_exc()
-    logger.error(json.dumps({
-        "level": "error",
-        "event": "unhandled_exception",
-        "method": request.method,
-        "path": request.url.path,
-        "error": str(exc)[:300],
-    }))
+    log_json("ERROR", "unhandled_exception", method=request.method, path=request.url.path,
+             status=500, errorType=type(exc).__name__, errorMessage=str(exc)[:300],
+             traceback=traceback.format_exc()[-1024:])
     return JSONResponse(
         status_code=500,
         content={"error": "Internal server error", "detail": "An unexpected error occurred."},
@@ -326,9 +338,24 @@ async def health():
     return {"status": "ok", "service": "little-heroes-rex-agy", "version": "2.0.0"}
 
 
+_READY_CACHE: dict[str, Any] = {"at": 0.0, "response": None}
+_READY_TTL_SECONDS = 10.0
+
+
 @app.get("/ready")
 @app.get("/api/rex/ready")
 async def ready():
+    now = time.monotonic()
+    cached = _READY_CACHE.get("response")
+    if cached is not None and now - float(_READY_CACHE.get("at") or 0.0) < _READY_TTL_SECONDS:
+        return cached
+    response = await _compute_ready()
+    _READY_CACHE["at"] = now
+    _READY_CACHE["response"] = response
+    return response
+
+
+async def _compute_ready():
     gemini_ok = bool(os.environ.get("GEMINI_API_KEY", "").strip()) or (
         os.environ.get("USE_VERTEX", "false").lower() in ("true", "1")
     )
@@ -342,7 +369,8 @@ async def ready():
     except asyncio.TimeoutError:
         checks["firestore"] = {"ok": False, "error": "timeout"}
     except Exception as exc:
-        checks["firestore"] = {"ok": False, "error": str(exc)[:200]}
+        log_json("WARNING", "readiness_firestore_failed", errorType=type(exc).__name__, errorMessage=str(exc)[:300])
+        checks["firestore"] = {"ok": False, "error": "unavailable"}
 
     all_ok = all(item.get("ok") is True for item in checks.values())
     payload = {
@@ -378,7 +406,7 @@ async def rex_chat(req: RexChatRequest):
         if result.parent_note and ("error" in result.parent_note.lower() or "402" in result.parent_note):
             raise HTTPException(
                 status_code=503,
-                detail=f"Rex companion service unavailable: {result.parent_note[:200]}",
+                detail="Rex companion service unavailable",
             )
         return RexChatResponse(
             reply=result.reply,
@@ -395,6 +423,8 @@ async def rex_chat(req: RexChatRequest):
         log_json(
             "ERROR",
             "rex_chat_error",
+            message="Rex chat unhandled error",
+            status=503,
             heroId=hero_id,
             errorType=type(exc).__name__,
             errorMessage=str(exc)[:512],
@@ -402,7 +432,7 @@ async def rex_chat(req: RexChatRequest):
         )
         raise HTTPException(
             status_code=503,
-            detail=f"Rex companion service unavailable: {str(exc)[:200]}",
+            detail="Rex companion service unavailable",
         )
 
 
@@ -463,15 +493,21 @@ async def rex_audio(
         log_json(
             "ERROR",
             "rex_audio_error",
+            message="Rex audio unhandled error",
+            status=200,
             heroId=hero_id,
             mimeType=mime_type,
             errorType=type(exc).__name__,
             errorMessage=str(exc)[:512],
             traceback=traceback.format_exc()[-1024:],
         )
-        raise HTTPException(
-            status_code=503,
-            detail=f"Rex audio service unavailable: {str(exc)[:200]}",
+        # Keep main's friendly fallback: a brief model outage must not show the child an error.
+        effective_name = kid_name or "Little Hero"
+        return RexChatResponse(
+            reply=f"Rawr! Rex heard your super voice, {effective_name}! Let's have fun adventures together! 🦖✨",
+            emotion="excited",
+            voiceTone="energetic",
+            userTranscript="[Spoken voice]",
         )
 
 
@@ -545,4 +581,11 @@ async def proactive_checkin(req: ProactiveCheckinRequest):
 if __name__ == "__main__":
     port = int(os.environ.get("PORT", 8080))
     is_dev = os.environ.get("ENVIRONMENT", "production") == "development"
-    uvicorn.run("main:app", host="0.0.0.0", port=port, reload=is_dev)
+    uvicorn.run(
+        "main:app",
+        host="0.0.0.0",
+        port=port,
+        reload=is_dev,
+        log_config=build_uvicorn_log_config(),
+        access_log=False,
+    )

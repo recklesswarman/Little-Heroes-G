@@ -91,6 +91,27 @@ await test('/readyz returns 200 when configured Rex and Pi relays respond OK', a
   assert.ok(seen.some((s) => s.url === 'https://pi.example.ts.net/pi-voice/status' && s.auth === `Bearer ${'a'.repeat(32)}`));
 });
 
+await test('/readyz shares one upstream check across rapid requests (no fan-out on floods)', async () => {
+  let probes = 0;
+  const handler = createReadinessHandler({
+    env: { GEMINI_API_KEY: 'test-key', AGY_REX_SERVICE_URL: 'https://rex.example.run.app' },
+    fetchImpl: async () => { probes++; await new Promise((r) => setTimeout(r, 5)); return { ok: true, status: 200 }; }
+  });
+  await Promise.all(Array.from({ length: 20 }, () => handler({}, mockRes())));
+  await handler({}, mockRes());
+  assert.equal(probes, 1, `20 concurrent + 1 follow-up /readyz hits must probe upstream once (got ${probes})`);
+});
+
+await test('AGY service never sends model or Firestore error text to the client and keeps the voice fallback', () => {
+  const py = readFileSync(path.resolve('little-heroes-agy-service/main.py'), 'utf8');
+  assert.ok(!/detail=f?"[^"]*\{(str\(exc\)|result\.parent_note)/.test(py), 'HTTP error details must be generic');
+  assert.ok(!/"detail": f"AI agent service unavailable: \{/.test(py), 'agent-unavailable detail must be generic');
+  assert.ok(!/checks\["firestore"\] = \{"ok": False, "error": str\(exc\)/.test(py), 'readiness must not echo Firestore errors');
+  assert.ok(!/traceback\.print_exc\(\)/.test(py), 'no plain-text tracebacks on stderr');
+  assert.ok(/Rex heard your super voice/.test(py), 'the audio route keeps its friendly fallback reply');
+  assert.ok(/_READY_TTL_SECONDS/.test(py), 'AGY readiness is cached');
+});
+
 await test('/readyz returns 503 when GEMINI_API_KEY is missing', async () => {
   const handler = createReadinessHandler({
     env: { AGY_REX_SERVICE_URL: 'off' },
