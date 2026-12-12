@@ -521,6 +521,7 @@ class RexVoiceEngine {
           }
           if (!auth || auth.currentUser) {
             const chatCallable = httpsCallable(functions, 'chatWithPet');
+            const heroRules = store.getCompanionRules?.(activeHero?.id) || {};
             const fnRes = await chatCallable({
               householdCode,
               message,
@@ -528,7 +529,10 @@ class RexVoiceEngine {
               petId: activePetId,
               speedMode: 'smart',
               childName: heroName,
-              avoidTopics: householdAvoidTopics()
+              avoidTopics: householdAvoidTopics(),
+              focusHabits: heroRules.focusAreas,
+              interests: Array.isArray(activeHero?.interests) ? activeHero.interests : [],
+              readingLevel: activeHero?.readingLevel || 'early'
             });
             const fnData = fnRes?.data ? { ...fnRes.data } : fnRes?.data;
             if (fnData?.reply) {

@@ -44,6 +44,9 @@ await check('starter pen toys: 4 real toys with files', () => {
 
 await check('playing with a starter toy raises Joy, gives no XP, and unknown toys still fail', () => {
   store.init();
+  if (!store.state.selectedHero.hasChosenStarterPet) {
+    store.choosePet('1', 'starter');
+  }
   const pet = store.getActivePet();
   const stats = store.ensurePetStats(pet.id);
   stats.joy = 40;
