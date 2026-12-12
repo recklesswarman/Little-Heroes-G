@@ -108,7 +108,8 @@ def test_rex_chat_returns_503_on_unhandled_exception(monkeypatch):
 
     res = client.post("/api/rex/chat", json={"message": "Hi Rex"})
     assert res.status_code == 503
-    assert "antigravity unreachable" in res.json()["detail"]
+    assert "unavailable" in res.json()["detail"].lower()
+    assert "antigravity unreachable" not in res.json()["detail"]
 
 
 def test_rex_audio_happy_path(monkeypatch):

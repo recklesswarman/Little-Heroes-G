@@ -18,13 +18,15 @@
 // locally and then fail at runtime once deployed.
 
 import { onRequest } from "firebase-functions/v2/https";
-import express, { Request, Response } from "express";
+import express, { NextFunction, Request, Response } from "express";
 import { cleanName } from "./storyEngine/safety";
 import { buildRequest, generateBedtimeChapter, generateBedtimeStory } from "./storyEngine/engine";
 import { makeGeminiGenerate } from "./storyEngine/gemini";
 import { checkPictureWithGemini } from "./storyEngine/picturePose";
+import { createRequestLoggingMiddleware, createStoryLogger, logError, logWarn } from "./logging";
 
 const app = express();
+app.use(createRequestLoggingMiddleware());
 app.use((req: Request, res: Response, next) => {
   const origin = req.headers.origin;
   res.header("Access-Control-Allow-Origin", (typeof origin === "string" ? origin : "*"));
@@ -41,7 +43,15 @@ app.use(express.json({ limit: "2mb" }));
 // Zero-quota health check for direct Cloud Function probes (/health) and
 // Firebase Hosting rewrites (/api/gemini/health).
 app.get(["/health", "/api/gemini/health"], (_req: Request, res: Response) => {
-  res.status(200).json({ status: "ok", service: "little-heroes-functions-api" });
+  const geminiConfigured = Boolean(process.env.GEMINI_API_KEY && process.env.GEMINI_API_KEY.trim());
+  res.setHeader("Cache-Control", "no-store");
+  res.status(geminiConfigured ? 200 : 503).json({
+    status: geminiConfigured ? "ok" : "degraded",
+    service: "little-heroes-voice-api",
+    checks: {
+      gemini: geminiConfigured
+    }
+  });
 });
 
 // --- Minimal in-memory per-IP rate limiter (same shape as server/geminiService.js) ---
@@ -200,11 +210,19 @@ app.post("/api/gemini/picture-check", async (req: Request, res: Response) => {
       res.json({ verdict: null, reason: "no-key" });
       return;
     }
+    const requestId = (req as Request & { requestId?: string }).requestId || null;
     const { GoogleGenAI } = await import("@google/genai");
-    const result = await checkPictureWithGemini(new GoogleGenAI({ apiKey }), (req.body || {}).image, { model: process.env.GEMINI_PICTURE_MODEL || undefined });
+    const result = await checkPictureWithGemini(new GoogleGenAI({ apiKey }), (req.body || {}).image, {
+      model: process.env.GEMINI_PICTURE_MODEL || undefined,
+      logger: createStoryLogger(requestId),
+    });
     res.json(result);
   } catch (error) {
-    console.warn("Picture check error:", errorMessage(error, "unknown"));
+    const requestId = (req as Request & { requestId?: string }).requestId || null;
+    logWarn("picture_check_error", "Picture check error", {
+      requestId,
+      error: errorMessage(error, "unknown"),
+    });
     res.json({ verdict: null, reason: "error" });
   }
 });
@@ -224,11 +242,16 @@ app.post(["/api/rex/bedtime-story", "/api/gemini/bedtime-story"], async (req: Re
     const request = buildRequest(body, { realm, moral });
     const petName: string = cleanName(body.petName, "Rex");
 
+    const requestId = (req as Request & { requestId?: string }).requestId || null;
+    const storyLogger = createStoryLogger(requestId);
     const apiKey = process.env.GEMINI_API_KEY;
     let generate: any = null;
     if (apiKey) {
       const { GoogleGenAI } = await import("@google/genai");
-      generate = makeGeminiGenerate(new GoogleGenAI({ apiKey }), { model: process.env.GEMINI_STORY_MODEL || undefined });
+      generate = makeGeminiGenerate(new GoogleGenAI({ apiKey }), {
+        model: process.env.GEMINI_STORY_MODEL || undefined,
+        logger: storyLogger,
+      });
     }
 
     const fallbackChapters = buildFallbackChapters(request.heroName, petName, realm.name, request.customWish);
@@ -237,7 +260,8 @@ app.post(["/api/rex/bedtime-story", "/api/gemini/bedtime-story"], async (req: Re
       request,
       recentTitles: Array.isArray(body.recentTitles) ? body.recentTitles : [],
       recentArchetypes: Array.isArray(body.recentArchetypes) ? body.recentArchetypes : [],
-      proceduralChapter: (idx: number) => fallbackChapters[idx]
+      proceduralChapter: (idx: number) => fallbackChapters[idx],
+      logger: storyLogger,
     };
 
     const envelope = {
@@ -264,7 +288,10 @@ app.post(["/api/rex/bedtime-story", "/api/gemini/bedtime-story"], async (req: Re
         previousSummaries: body.previousChapters
       });
       if (generate && out.source === "procedural") {
-        console.warn("Bedtime chapter used offline fallback:", out.issues);
+        logWarn("bedtime_chapter_fallback", "Bedtime chapter used offline fallback", {
+          requestId,
+          issues: out.issues,
+        });
       }
       res.json({ ...envelope, ...out.chapter, storyBible: out.bible, generationSource: out.source, generationIssues: out.issues, ledgerCheck: out.ledgerCheck, researchUsed: out.researchUsed, safetyEvents: out.safetyEvents });
       return;
@@ -283,11 +310,41 @@ app.post(["/api/rex/bedtime-story", "/api/gemini/bedtime-story"], async (req: Re
       chapters: story.chapters
     });
   } catch (err) {
+    const requestId = (req as Request & { requestId?: string }).requestId || null;
     const message = errorMessage(err, "Failed to generate bedtime story");
-    console.error("Bedtime story error:", message);
+    logError("bedtime_story_error", "Bedtime story error", {
+      requestId,
+      status: 500,
+      error: message,
+    });
     res.status(500).json({ error: message });
   }
 });
+
+// Global 4-argument Express error middleware (catches malformed JSON and unhandled errors)
+app.use((err: unknown, req: Request, res: Response, next: NextFunction) => {
+  if (res.headersSent) {
+    next(err);
+    return;
+  }
+  const errObj = err as { type?: string; status?: number; statusCode?: number };
+  const isBadRequest =
+    errObj?.type === "entity.parse.failed" ||
+    errObj?.status === 400 ||
+    errObj?.statusCode === 400;
+  const status = isBadRequest ? 400 : 500;
+  logError("voice_api_error", "Voice API request failed", {
+    method: req.method,
+    path: req.path,
+    status,
+    error: errorMessage(err, "Unexpected error"),
+  });
+  res.status(status).json({
+    error: status === 400 ? "Invalid request payload" : "Internal server error"
+  });
+});
+
+export const voiceApiApp = app;
 
 export const api = onRequest(
   { secrets: ["GEMINI_API_KEY"] },
