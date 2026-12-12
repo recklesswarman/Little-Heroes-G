@@ -16,6 +16,7 @@ import { mountMealsRoutes } from './server/mealsService.js';
 import { mountPhet } from './server/phetService.js';
 import { createStoryAudioService } from './server/storyAudioService.js';
 import { handleVoiceSttRequest, handleVoiceTtsRequest, handleVoiceStatusRequest, MAX_AUDIO_BYTES } from './server/voiceLabService.js';
+import { createReadinessHandler, createErrorMiddleware, registerProcessHandlers } from './server/serverHealth.js';
 import { logger, createRequestLoggerMiddleware } from './server/logger.js';
 
 const lazyModule = (modulePath) => {
@@ -116,10 +117,13 @@ app.use('/api/rex', rexLimiter, createRexRelay());
 
 app.use(express.json({ limit: '2mb' }));
 
-// Health check endpoint for Cloud Run / App Hosting
+// Health check endpoint for Cloud Run / App Hosting (fast liveness probe)
 app.get('/healthz', (req, res) => {
   res.status(200).send('OK');
 });
+
+// Readiness probe verifying Gemini credentials and configured upstream relays
+app.get('/readyz', createReadinessHandler());
 
 // Stream lifecycle telemetry & live health endpoints (server/streamTelemetryService.js)
 const streamTelemetryLimiter = rateLimit({
@@ -271,7 +275,7 @@ if (APP_REDIRECT_ORIGIN) {
   app.use((req, res, next) => {
     if (req.method !== 'GET' && req.method !== 'HEAD') return next();
     const p = req.path || '/';
-    if (p === '/healthz' || p.startsWith('/api/') || p.startsWith('/phet/')) return next();
+    if (p === '/healthz' || p === '/readyz' || p.startsWith('/api/') || p.startsWith('/phet/')) return next();
     const host = String(req.headers.host || '').split(':')[0].toLowerCase();
     if (host === '127.0.0.1' || host === 'localhost' || host === '::1') return next();
     const qs = req.originalUrl.includes('?') ? req.originalUrl.slice(req.originalUrl.indexOf('?')) : '';
@@ -317,6 +321,8 @@ app.use((req, res) => {
   res.sendFile(path.join(distPath, 'index.html'));
 });
 
+app.use(createErrorMiddleware());
+
 const server = http.createServer(app);
 server.on('upgrade', (request, socket, head) => {
   let pathname;
@@ -332,6 +338,11 @@ server.on('upgrade', (request, socket, head) => {
       logger.warn('Gemini Live upgrade error', { event: 'gemini_live_upgrade_error', error: String(err?.message || err).slice(0, 300) });
       try { socket.destroy(); } catch { /* ignore */ }
     });
+});
+
+registerProcessHandlers({
+  server,
+  onShutdown: () => netGuardService.stop()
 });
 
 server.listen(PORT, '0.0.0.0', () => {
