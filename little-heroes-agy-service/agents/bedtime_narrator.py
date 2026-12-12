@@ -17,7 +17,10 @@ Adheres strictly to the Little Heroes Bedtime Guidelines:
 from __future__ import annotations
 
 import json
+import logging
 import os
+
+logger = logging.getLogger(__name__)
 from typing import Any, Optional
 from pydantic import BaseModel, Field
 
@@ -138,7 +141,10 @@ Please write Chapter {act_number} following the chapter guidelines (~180-220 wor
                 chapter.voice_pitch = pitch
                 return chapter
     except Exception as exc:
-        print(f"[BedtimeNarrator] Fallback triggered: {exc}")
+        logger.warning(
+            "BedtimeNarrator fallback triggered",
+            extra={"event": "bedtime_narrator_fallback", "error": str(exc)[:300]},
+        )
 
     # Fallback chapters (~180-220 words per chapter, zero banned stock phrases, zero question prompts)
     if act_number == 4:

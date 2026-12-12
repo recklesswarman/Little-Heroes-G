@@ -243,7 +243,9 @@ await test('geminiLiveService classifies 1006/1011 as abnormal reconnectable err
 
   streamLifecycleMonitor.reset();
   const prevWs = globalThis.WebSocket;
+  const prevGetHours = Date.prototype.getHours;
   const createdSockets = [];
+  Date.prototype.getHours = () => 12;
 
   class FakeBrowserWs {
     constructor(url) {
@@ -316,6 +318,7 @@ await test('geminiLiveService classifies 1006/1011 as abnormal reconnectable err
       assert.equal(streamLifecycleMonitor.getPendingQueue().filter((e) => e.type === 'ws_abnormal_close').length, 0);
     }
   } finally {
+    Date.prototype.getHours = prevGetHours;
     geminiLiveService.onStatusCallback = prevCb;
     geminiLiveService.cleanup();
     globalThis.WebSocket = prevWs;

@@ -2,9 +2,16 @@ import { store, KID_AVATARS, UNLIMITED_COMPANION_TURNS, MAX_COMPANION_PHRASES } 
 import { Sound } from '../audio/sfx.js';
 import { processProfilePhoto } from '../utils/photoUploader.js';
 import { escapeHtml } from '../utils/escapeHtml.js';
+import {
+  renderTabList,
+  renderToggleButton,
+  renderToggleGroup,
+  attachTabListKeyboard
+} from '../utils/ariaControls.js';
 import { getBuildLabel } from '../components/TopHeader.js';
 import { setFridgeMode } from '../services/fridgeModeService.js';
 import { safeImageUrl } from '../utils/safeImageUrl.js';
+import { renderFormField, renderAccessibleImage } from '../utils/formFieldHelpers.js';
 import { registerPasskey, isPasskeySupported } from '../services/passkeyClient.js';
 import { ledgerClient } from '../services/ledgerClient.js';
 import { walletService } from '../services/walletService.js';
@@ -12,6 +19,20 @@ import { getTaskVisualSvg } from '../utils/taskVisuals.js';
 import { firestoreSync, getDeviceFriendlyName, getDeviceIcon } from '../services/firestoreSyncService.js';
 import { cloudFunctionsService } from '../services/cloudFunctionsService.js';
 import { aiDevelopmentalReportService } from '../services/aiDevelopmentalReportService.js';
+import {
+  HERO_FOCUS_HABIT_OPTIONS,
+  READING_LEVEL_OPTIONS,
+  MAX_HERO_INTERESTS,
+  MAX_HERO_INTEREST_LENGTH,
+  MAX_HERO_FOCUS_HABITS,
+  sanitizeInterests,
+  sanitizeInterestTag,
+  sanitizeReadingLevel,
+  sanitizeFocusHabits,
+  mapSuggestedHabitToSlug,
+  formatFocusHabitLabel,
+  resolveEffectiveFocusHabits
+} from '../../shared/heroPersonalization.js';
 import { PetSkeletalBodyCanvas, RUNWAY_POSES } from '../services/petSkeletalBodyService.js';
 import { firebaseAI, SPLINE_3D_PRESETS } from '../services/firebaseAILogicService.js';
 import { applyModelTints, tintModelViewer, modelViewerLightingAttrs, LIGHTING_PRESETS } from '../utils/modelViewerTint.js';
@@ -56,8 +77,22 @@ function checkStoryLooksOnce() {
 
 let activeAdminTab = 'approvals'; // approvals, screentime, reports, kids, tasks, rewards, pricing, studio, analytics, story, meals, settings
 let editingCompanionPhraseId = null;
+let isCurrencyRulesExpanded = false;
+let isHouseholdDevicesExpanded = false;
 export function setActiveAdminTab(tab) {
   activeAdminTab = tab;
+}
+
+const ADMIN_NAV_GROUPS = [
+  { id: 'home', label: 'Home & Inbox', icon: 'home', tabIds: ['approvals', 'screentime'] },
+  { id: 'family', label: 'Family & Kids', icon: 'groups', tabIds: ['kids', 'meals', 'reports'] },
+  { id: 'chores', label: 'Chores & Rewards', icon: 'check_circle', tabIds: ['tasks', 'rewards', 'pricing', 'studio'] },
+  { id: 'controls', label: 'Controls & AI', icon: 'tune', tabIds: ['settings', 'story', 'analytics'] }
+];
+
+function getActiveAdminGroupId(tabId) {
+  const found = ADMIN_NAV_GROUPS.find((g) => g.tabIds.includes(tabId));
+  return found ? found.id : 'home';
 }
 
 // Confirmation text that never claims the cloud has a change it didn't get.
@@ -245,6 +280,71 @@ let selectedReportWeekOffset = 0;
 let currentDevelopmentalReport = null;
 let isLoadingReport = false;
 let zoomedProofPhotoUrl = null;
+let steeringDraftHeroId = null;
+let steeringDraft = null;
+let steeringSaveFeedback = '';
+
+export function setSelectedReportKidIdForTest(kidId) {
+  selectedReportKidId = kidId || 'all';
+  currentDevelopmentalReport = null;
+  steeringDraftHeroId = null;
+  steeringDraft = null;
+}
+
+export function setSelectedReportWeekOffsetForTest(offset) {
+  selectedReportWeekOffset = Number(offset) || 0;
+  currentDevelopmentalReport = null;
+}
+
+function getOrInitSteeringDraft(hero, parentSettings) {
+  if (!hero || !hero.id) return null;
+  if (steeringDraftHeroId !== hero.id || !steeringDraft) {
+    steeringDraftHeroId = hero.id;
+    const heroHabits = sanitizeFocusHabits(hero.focusHabits);
+    steeringDraft = {
+      focusHabits: heroHabits.length > 0 ? heroHabits : resolveEffectiveFocusHabits(hero, parentSettings),
+      gameDifficulty: ['easy', 'medium', 'hard'].includes(hero.gameDifficulty) ? hero.gameDifficulty : 'medium',
+      readingLevel: sanitizeReadingLevel(hero.readingLevel),
+      interests: sanitizeInterests(hero.interests),
+      hasExplicitFocusHabits: heroHabits.length > 0
+    };
+  }
+  return steeringDraft;
+}
+
+function isRewardInHeroShop(title, realLifeRewards = []) {
+  const target = String(title || '').trim().toLowerCase();
+  if (!target) return false;
+  return (Array.isArray(realLifeRewards) ? realLifeRewards : []).some(
+    (r) => String(r?.title || '').trim().toLowerCase() === target
+  );
+}
+
+function addRecommendedRewardToShopOnce(rewardTitle) {
+  const cleanTitle = String(rewardTitle || '').trim();
+  if (!cleanTitle) return false;
+  const currentRewards = store.getState().realLifeRewards || [];
+  if (isRewardInHeroShop(cleanTitle, currentRewards)) return false;
+  store.addNewRealLifeReward({
+    title: cleanTitle,
+    costPoints: 50,
+    category: 'Experience',
+    icon: 'camping',
+    desc: 'Added from Weekly Developmental Report recommendation.'
+  });
+  return true;
+}
+
+async function syncHeroCompanionRules(heroId) {
+  if (!heroId) return { status: 'skipped' };
+  const rules = store.getCompanionRules(heroId);
+  const householdCode = store.getState().household?.syncCode || '';
+  return cloudFunctionsService.updateCompanionSettings({
+    householdCode,
+    heroId,
+    settings: rules
+  }).catch(() => ({ status: 'local', updated: rules }));
+}
 
 // Parent & Developmental Analytics State
 let selectedAnalyticsKidId = 'all';
@@ -279,74 +379,190 @@ export function renderParentPortalView() {
     { id: 'settings', label: 'Safety & Sliders', icon: 'tune', count: 0 }
   ];
 
+  const tabsById = Object.fromEntries(tabs.map((t) => [t.id, t]));
+  const activeGroupId = getActiveAdminGroupId(activeAdminTab);
+  const activeGroup = ADMIN_NAV_GROUPS.find((g) => g.id === activeGroupId) || ADMIN_NAV_GROUPS[0];
+  const activeGroupTabs = activeGroup.tabIds.map((id) => tabsById[id]).filter(Boolean);
+  const isPinConfigured = Boolean(settings?.pinConfigured);
+  const showQuickSetup = pending.length === 0 && (!isPinConfigured || heroes.length <= 1);
+  const setupStepCount = (!isPinConfigured ? 1 : 0) + (heroes.length <= 1 ? 1 : 0) + 1;
+
   return `
-    <div class="max-w-5xl mx-auto px-4 pt-4 pb-32 flex flex-col gap-6 animate-fade-in">
+    <div class="max-w-5xl mx-auto px-4 pt-4 pb-32 flex flex-col gap-4 animate-fade-in">
       
       <!-- Top Title & Navigation -->
-      <div class="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3 border-b-2 border-surface-container-highest pb-4">
+      <div class="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3 border-b-2 border-surface-container-highest pb-3">
         <div class="flex items-center gap-3">
-          <div class="w-12 h-12 rounded-2xl bg-secondary text-on-secondary flex items-center justify-center text-2xl shadow-md">
+          <div class="w-12 h-12 rounded-2xl bg-secondary text-on-secondary flex items-center justify-center text-2xl shadow-md shrink-0">
             <span class="material-symbols-outlined" style="font-variation-settings: 'FILL' 1;">shield_person</span>
           </div>
-          <div>
-            <h1 class="font-headline text-2xl sm:text-3xl font-black text-secondary">Parent Admin Portal</h1>
-            <p class="text-xs text-on-surface-variant font-bold">Household: ${escapeHtml(state.household.name)} • Code: ${state.household.syncCode}</p>
+          <div class="min-w-0">
+            <h1 class="font-headline text-2xl sm:text-3xl font-black text-secondary leading-tight">Parent Admin Portal</h1>
+            <p class="text-xs text-on-surface-variant font-bold truncate">Household: ${escapeHtml(state.household.name)} • Code: ${state.household.syncCode}</p>
           </div>
         </div>
 
         <!-- Lock & Return to Kids Button -->
         <div class="flex items-center gap-2">
-          <button id="admin-lock-exit-btn" class="bg-error/20 hover:bg-error/30 text-error border-2 border-error/40 font-headline text-xs font-black px-4 py-2.5 rounded-xl flex items-center gap-1.5 chunky-btn-sm active:scale-95 shadow-xs min-h-[44px]" title="Lock Parent Dashboard and return to Kid Mode">
+          <button id="admin-lock-exit-btn" class="bg-error/20 hover:bg-error/30 text-error border-2 border-error/40 font-headline text-xs font-black px-4 py-2 rounded-xl flex items-center gap-1.5 chunky-btn-sm active:scale-95 shadow-xs min-h-[44px]" title="Lock Parent Dashboard and return to Kid Mode">
             <span class="material-symbols-outlined text-base">lock</span>
             <span>Lock & Exit to Kids</span>
           </button>
         </div>
       </div>
 
-      <!-- Currency Policy Notice Banner -->
-      <div class="bg-surface-container/70 border-2 border-secondary-container/50 rounded-2xl p-4 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 text-xs">
-        <div class="flex flex-col gap-1">
-          <span class="font-headline font-black text-secondary flex items-center gap-1">
-            <span class="material-symbols-outlined text-sm">account_balance_wallet</span>
-            Verified Currency & Parent Approval System
+      <!-- Compact Expandable Currency & Approval Rules Bar -->
+      <div class="bg-surface-container/70 border border-secondary-container/60 rounded-2xl overflow-hidden text-xs">
+        <button id="admin-currency-rules-toggle" type="button" aria-expanded="${isCurrencyRulesExpanded ? 'true' : 'false'}" class="w-full px-3.5 py-2.5 min-h-[44px] flex items-center justify-between gap-2 text-left hover:bg-surface-bright/40 transition-colors">
+          <span class="font-headline font-black text-secondary flex items-center gap-2 min-w-0">
+            <span class="material-symbols-outlined text-base shrink-0">account_balance_wallet</span>
+            <span class="truncate">Currency &amp; Approval Rules</span>
           </span>
-          <span class="text-on-surface-variant font-medium">
-            <strong>Tokens (🪙):</strong> Auto-issued immediately to kids for digital gear.<br/>
-            <strong>Points (⭐):</strong> Placed in this Action Inbox and <em>ONLY</em> credited upon parent approval.
+          <span class="flex items-center gap-2 shrink-0">
+            ${pending.length > 0 ? `<span class="bg-secondary/15 text-secondary px-2 py-0.5 rounded-lg font-black text-[10px] border border-secondary/30">${pending.length} Pending</span>` : ''}
+            <span class="material-symbols-outlined text-base text-on-surface-variant transition-transform duration-200 ${isCurrencyRulesExpanded ? 'rotate-180' : ''}">expand_more</span>
           </span>
-        </div>
-        <div class="flex items-center gap-2 self-end sm:self-auto">
-          <span class="bg-secondary/15 text-secondary px-3 py-1.5 rounded-xl font-black text-[11px] border border-secondary/30 min-h-[44px] inline-flex items-center">
-            ${pending.length} Pending Approval(s)
-          </span>
-        </div>
+        </button>
+        ${
+          isCurrencyRulesExpanded
+            ? `
+          <div class="px-3.5 pb-3 pt-1 border-t border-surface-container-highest/60 text-on-surface-variant font-medium space-y-1">
+            <p><strong class="text-inverse-surface">Tokens (🪙):</strong> Auto-issued immediately to kids for digital gear.</p>
+            <p><strong class="text-inverse-surface">Points (⭐):</strong> Placed in this Action Inbox and <em>ONLY</em> credited upon parent approval (${pending.length} pending).</p>
+          </div>
+        `
+            : ''
+        }
       </div>
 
-      <!-- Admin Tab Navigation Pills -->
-      <div id="admin-tab-bar" class="flex overflow-x-auto gap-2 pb-1 hide-scrollbar -mx-4 px-4 sm:mx-0 sm:px-0">
-        ${tabs
-          .map((tab) => {
-            const isTabActive = activeAdminTab === tab.id;
+      <!-- Grouped Admin Navigation (2x2 mobile grid + wrapping ARIA tablist sub-section pills) -->
+      <div class="flex flex-col gap-2.5 w-full">
+        <div role="group" aria-label="Parent Portal categories" class="grid grid-cols-2 sm:grid-cols-4 gap-2 w-full">
+          ${ADMIN_NAV_GROUPS.map((group) => {
+            const isGroupActive = group.id === activeGroupId;
+            const groupBadge = group.tabIds.reduce((sum, id) => {
+              if (id === 'kids') return sum;
+              return sum + (tabsById[id]?.count || 0);
+            }, 0);
             return `
-            <button data-admin-tab="${tab.id}" class="admin-tab-btn shrink-0 px-4 py-2.5 rounded-2xl font-headline text-xs font-black flex items-center gap-2 whitespace-nowrap transition-all min-h-[44px] ${
-              isTabActive
-                ? 'bg-secondary text-on-secondary chunky-btn-sm border-secondary-container shadow-xs'
-                : 'bg-surface-container hover:bg-surface-bright text-on-surface-variant border border-surface-container-highest'
-            }">
-              <span class="material-symbols-outlined text-base">${tab.icon}</span>
-              <span>${tab.label}</span>
-              ${tab.count > 0 ? `<span class="bg-error text-on-error text-[10px] font-black px-1.5 py-0.2 rounded-full">${tab.count}</span>` : ''}
-            </button>
-          `;
+              <button data-admin-group="${group.id}" type="button" aria-pressed="${isGroupActive ? 'true' : 'false'}" class="admin-group-btn min-h-[44px] px-3 py-2.5 rounded-2xl font-headline text-xs font-black flex items-center justify-center gap-1.5 transition-all active:scale-95 min-w-0 ${
+                isGroupActive
+                  ? 'bg-secondary text-on-secondary chunky-btn-sm border-secondary-container shadow-xs'
+                  : 'bg-surface-container hover:bg-surface-bright text-on-surface-variant border border-surface-container-highest'
+              }">
+                <span class="material-symbols-outlined text-base shrink-0">${group.icon}</span>
+                <span class="truncate">${group.label}</span>
+                ${groupBadge > 0 ? `<span class="bg-error text-on-error text-[10px] font-black px-1.5 py-0.2 rounded-full shrink-0">${groupBadge}</span>` : ''}
+              </button>
+            `;
+          }).join('')}
+        </div>
+
+        ${renderTabList({
+          id: 'admin-tab-bar',
+          ariaLabel: 'Parent Portal sections',
+          className: 'flex flex-wrap items-center gap-2 w-full',
+          items: activeGroupTabs.map((tab) => {
+            const isTabActive = activeAdminTab === tab.id;
+            const pillLabel = tab.id === 'approvals' ? `${tab.label} (${pending.length})` : tab.label;
+            return {
+              id: `admin-tab-${tab.id}`,
+              controls: `admin-tabpanel-${tab.id}`,
+              selected: isTabActive,
+              dataAttrs: { 'data-admin-tab': tab.id },
+              className: `admin-tab-btn flex-1 sm:flex-none min-w-[130px] px-3.5 py-2 rounded-full font-headline text-xs font-black flex items-center justify-center gap-1.5 transition-all min-h-[40px] ${
+                isTabActive
+                  ? 'bg-secondary/15 text-secondary border-2 border-secondary/60 shadow-xs'
+                  : 'bg-surface-container hover:bg-surface-bright text-on-surface-variant border border-surface-container-highest'
+              }`,
+              content: `
+                <span class="material-symbols-outlined text-sm shrink-0">${tab.icon}</span>
+                <span class="truncate">${pillLabel}</span>
+                ${tab.id !== 'approvals' && tab.count > 0 ? `<span class="bg-error text-on-error text-[10px] font-black px-1.5 py-0.2 rounded-full shrink-0">${tab.count}</span>` : ''}
+              `
+            };
           })
-          .join('')}
+        })}
       </div>
+
+      <div id="admin-tabpanel-${escapeHtml(activeAdminTab)}" role="tabpanel" aria-labelledby="admin-tab-${escapeHtml(activeAdminTab)}">
 
       <!-- TAB 1: Approval Queue & Action Inbox -->
       ${
         activeAdminTab === 'approvals'
           ? `
-        <section class="flex flex-col gap-4 animate-fade-in">
+        <section class="flex flex-col gap-3.5 animate-fade-in">
+          ${
+            showQuickSetup
+              ? `
+            <div id="quick-family-setup-card" class="bg-surface-container rounded-2xl p-3.5 border-2 border-surface-container-highest card-shadow flex flex-col gap-2.5">
+              <div class="flex items-center justify-between gap-2">
+                <h2 class="font-headline text-sm font-black text-inverse-surface">Quick Family Setup</h2>
+                <span class="text-[11px] font-bold text-on-surface-variant">${setupStepCount} steps</span>
+              </div>
+              <div class="flex flex-col gap-2">
+                ${
+                  !isPinConfigured
+                    ? `
+                  <div class="flex items-center justify-between gap-3 bg-surface-container-high border border-surface-container-highest rounded-xl p-2.5">
+                    <div class="min-w-0">
+                      <p class="font-headline text-xs font-black text-inverse-surface truncate">Set Parent PIN</p>
+                      <p class="text-[11px] text-on-surface-variant font-medium truncate">Currently using default 1234</p>
+                    </div>
+                    <button id="quick-setup-pin-btn" type="button" class="shrink-0 min-h-[36px] bg-secondary hover:brightness-110 text-on-secondary font-headline text-xs font-black px-3 py-1.5 rounded-lg active:scale-95 transition-all">
+                      Set Parent PIN
+                    </button>
+                  </div>
+                `
+                    : ''
+                }
+                <div class="flex items-center justify-between gap-3 bg-surface-container-high border border-surface-container-highest rounded-xl p-2.5">
+                  <div class="min-w-0">
+                    <p class="font-headline text-xs font-black text-inverse-surface truncate">Add New Kid</p>
+                    <p class="text-[11px] text-on-surface-variant font-medium truncate">${heroes.length} ${heroes.length === 1 ? 'starter profile active' : 'child profiles active'}</p>
+                  </div>
+                  <button id="quick-setup-add-kid-btn" type="button" class="shrink-0 min-h-[36px] bg-primary hover:brightness-110 text-on-primary font-headline text-xs font-black px-3 py-1.5 rounded-lg active:scale-95 transition-all">
+                    + Add New Kid
+                  </button>
+                </div>
+                <div class="flex items-center justify-between gap-3 bg-surface-container-high border border-surface-container-highest rounded-xl p-2.5">
+                  <div class="min-w-0">
+                    <p class="font-headline text-xs font-black text-inverse-surface truncate">Review Routines</p>
+                    <p class="text-[11px] text-on-surface-variant font-medium truncate">Customize daily chores &amp; reward points</p>
+                  </div>
+                  <button id="quick-setup-routines-btn" type="button" class="shrink-0 min-h-[36px] bg-surface-container-highest hover:bg-surface-bright text-inverse-surface font-headline text-xs font-black px-3 py-1.5 rounded-lg border border-surface-container-highest active:scale-95 transition-all">
+                    Review Routines
+                  </button>
+                </div>
+              </div>
+            </div>
+          `
+              : ''
+          }
+
+          ${
+            pending.length === 0
+              ? `
+            <div class="bg-surface-container rounded-2xl px-4 py-3 border border-surface-container-highest flex items-center justify-between gap-3">
+              <div class="flex items-center gap-2.5 min-w-0">
+                <span class="w-7 h-7 rounded-full bg-primary/20 text-primary flex items-center justify-center shrink-0">
+                  <span class="material-symbols-outlined text-lg">check_circle</span>
+                </span>
+                <div class="min-w-0">
+                  <h3 class="font-headline text-xs sm:text-sm font-black text-inverse-surface truncate">Inbox is Clear!</h3>
+                  <p class="text-[11px] text-on-surface-variant truncate">All completed chores and rewards are verified.</p>
+                </div>
+              </div>
+              <span class="text-[11px] font-bold text-on-surface-variant shrink-0">0 pending</span>
+            </div>
+            <div class="flex justify-end">
+              <button id="admin-clear-all-pending-empty-btn" class="bg-surface-container-high hover:bg-error/20 text-error font-headline text-[11px] font-black px-3 py-2 rounded-xl border border-error/30 active:scale-95 flex items-center gap-1.5 min-h-[40px]">
+                <span class="material-symbols-outlined text-sm">cleaning_services</span>
+                <span>Clear All Pending Button Notifications</span>
+              </button>
+            </div>
+          `
+              : `
           <div class="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3">
             <div>
               <h2 class="font-headline text-lg font-black text-inverse-surface flex items-center gap-2">
@@ -358,16 +574,10 @@ export function renderParentPortalView() {
 
             <!-- Quick Action Toolbar -->
             <div class="flex items-center gap-2 w-full sm:w-auto flex-wrap">
-              ${
-                pending.length > 0
-                  ? `
-                <button id="admin-approve-all-btn" class="flex-1 sm:flex-none bg-primary text-on-primary font-headline text-xs font-black px-4 py-2.5 rounded-xl border border-primary-container chunky-btn-sm active:scale-95 shadow-xs flex items-center gap-1.5 hover:brightness-110 min-h-[44px]">
-                  <span class="material-symbols-outlined text-base">done_all</span>
-                  <span>Approve All (${pending.length})</span>
-                </button>
-              `
-                  : ''
-              }
+              <button id="admin-approve-all-btn" class="flex-1 sm:flex-none bg-primary text-on-primary font-headline text-xs font-black px-4 py-2.5 rounded-xl border border-primary-container chunky-btn-sm active:scale-95 shadow-xs flex items-center gap-1.5 hover:brightness-110 min-h-[44px]">
+                <span class="material-symbols-outlined text-base">done_all</span>
+                <span>Approve All (${pending.length})</span>
+              </button>
 
               <button id="admin-clear-all-pending-btn" class="flex-1 sm:flex-none bg-surface-container-high hover:bg-error/20 text-error font-headline text-xs font-black px-4 py-2.5 rounded-xl border border-error/30 chunky-btn-sm active:scale-95 shadow-xs flex items-center gap-1.5 min-h-[44px]" title="Clear all pending parent approval notifications off buttons">
                 <span class="material-symbols-outlined text-base">cleaning_services</span>
@@ -376,22 +586,6 @@ export function renderParentPortalView() {
             </div>
           </div>
 
-          ${
-            pending.length === 0
-              ? `
-            <div class="bg-surface-container rounded-3xl p-8 text-center border-2 border-surface-container-highest card-shadow flex flex-col items-center gap-3">
-              <span class="material-symbols-outlined text-5xl text-primary">check_circle</span>
-              <h3 class="font-headline text-lg font-black text-inverse-surface">Inbox is Clear!</h3>
-              <p class="text-xs text-on-surface-variant">All completed chores have been verified and rewards signed off.</p>
-              <div class="pt-2">
-                <button id="admin-clear-all-pending-empty-btn" class="bg-surface-container-high hover:bg-error/20 text-error font-headline text-xs font-black px-4 py-2.5 rounded-xl border border-error/30 chunky-btn-sm active:scale-95 flex items-center gap-1.5 shadow-xs min-h-[44px]">
-                  <span class="material-symbols-outlined text-base">cleaning_services</span>
-                  <span>Clear All Pending Button Notifications</span>
-                </button>
-              </div>
-            </div>
-          `
-              : `
             <div class="grid grid-cols-1 gap-4">
               ${pending
                 .map((req) => {
@@ -435,12 +629,12 @@ export function renderParentPortalView() {
                           req.photoUrl
                             ? `
                         <div class="mt-3 flex flex-col sm:flex-row items-start sm:items-center gap-3 bg-surface-container-high/60 p-3 rounded-2xl border border-secondary-container/30">
-                          <div class="relative w-24 h-18 sm:w-28 sm:h-20 rounded-xl overflow-hidden border-2 border-primary/50 cursor-pointer hover:scale-105 active:scale-95 transition-transform shrink-0 shadow-xs admin-proof-thumb" data-full-img="${escapeHtml(safeImageUrl(req.photoUrl))}" title="Click to view full photo proof">
+                          <button type="button" class="btn-reset relative w-24 h-18 sm:w-28 sm:h-20 rounded-xl overflow-hidden border-2 border-primary/50 cursor-pointer hover:scale-105 active:scale-95 transition-transform shrink-0 shadow-xs admin-proof-thumb" data-full-img="${escapeHtml(safeImageUrl(req.photoUrl))}" title="Click to view full photo proof" aria-label="View full photo proof for ${escapeHtml(req.taskTitle || req.title || 'chore submission')}">
                             <img src="${escapeHtml(safeImageUrl(req.photoUrl))}" alt="Proof Thumbnail" class="w-full h-full object-cover" />
                             <div class="absolute inset-0 bg-black/25 hover:bg-transparent flex items-center justify-center transition-colors">
                               <span class="material-symbols-outlined text-white text-base drop-shadow-sm">zoom_in</span>
                             </div>
-                          </div>
+                          </button>
 
                           <div class="flex flex-col gap-1">
                             <div class="flex items-center gap-2 flex-wrap">
@@ -535,7 +729,12 @@ export function renderParentPortalView() {
                   ? 'bg-sky-500 text-white chunky-btn-sm shadow-xs'
                   : 'bg-surface-container hover:bg-surface-bright text-on-surface-variant border border-surface-container-highest'
               }">
-                <img src="${escapeHtml(safeImageUrl(h.avatar, KID_AVATARS[0].url))}" class="w-5 h-5 rounded-full object-cover border border-white/40" />
+                ${renderAccessibleImage({
+                  src: h.avatar,
+                  fallbackSrc: KID_AVATARS[0].url,
+                  decorative: true,
+                  className: 'w-5 h-5 rounded-full object-cover border border-white/40'
+                })}
                 <span>${escapeHtml(h.name)}</span>
               </button>
             `
@@ -563,7 +762,12 @@ export function renderParentPortalView() {
                   <!-- Kid Top Row -->
                   <div class="flex items-center justify-between">
                     <div class="flex items-center gap-3">
-                      <img src="${escapeHtml(safeImageUrl(h.avatar, KID_AVATARS[0].url))}" class="w-12 h-12 rounded-2xl border-2 border-primary object-cover" />
+                      ${renderAccessibleImage({
+                        src: h.avatar,
+                        fallbackSrc: KID_AVATARS[0].url,
+                        decorative: true,
+                        className: 'w-12 h-12 rounded-2xl border-2 border-primary object-cover'
+                      })}
                       <div>
                         <h3 class="font-headline text-base font-black text-inverse-surface">${escapeHtml(h.name)}</h3>
                         <span class="text-[10px] font-black uppercase text-secondary">${escapeHtml(h.role)}</span>
@@ -629,11 +833,16 @@ export function renderParentPortalView() {
                     <button data-screentime-deduct="${h.id}" class="admin-screentime-deduct-btn bg-error/15 hover:bg-error/25 text-error font-headline text-xs font-black py-2 rounded-xl border border-error/30 active:scale-95 flex items-center justify-center gap-1 shadow-xs" title="Deduct 15 minutes">
                       <span class="material-symbols-outlined text-sm">remove_circle</span> -15m
                     </button>
-                    <button data-screentime-toggle="${h.id}" class="admin-screentime-toggle-btn ${
-                      isPaused ? 'bg-sky-500/20 text-sky-300 border-sky-500/40' : 'bg-amber-500/20 text-amber-300 border-amber-500/40'
-                    } font-headline text-xs font-black py-2 rounded-xl border active:scale-95 flex items-center justify-center gap-1 shadow-xs" title="${isPaused ? 'Resume screen time' : 'Pause screen time'}">
-                      <span class="material-symbols-outlined text-sm">${isPaused ? 'play_arrow' : 'lock'}</span> ${isPaused ? 'Resume' : 'Pause'}
-                    </button>
+                    ${renderToggleButton({
+                      pressed: Boolean(isPaused),
+                      dataAttrs: { 'data-screentime-toggle': h.id },
+                      title: isPaused ? 'Resume screen time' : 'Pause screen time',
+                      ariaLabel: `${isPaused ? 'Resume' : 'Pause'} screen time for ${h.name}`,
+                      className: `admin-screentime-toggle-btn ${
+                        isPaused ? 'bg-sky-500/20 text-sky-300 border-sky-500/40' : 'bg-amber-500/20 text-amber-300 border-amber-500/40'
+                      } font-headline text-xs font-black py-2 rounded-xl border active:scale-95 flex items-center justify-center gap-1 shadow-xs`,
+                      content: `<span class="material-symbols-outlined text-sm">${isPaused ? 'play_arrow' : 'lock'}</span> ${isPaused ? 'Resume' : 'Pause'}`
+                    })}
                   </div>
                 </div>
               `;
@@ -784,7 +993,12 @@ export function renderParentPortalView() {
                     ? 'bg-primary text-on-primary chunky-btn-sm shadow-xs'
                     : 'bg-surface-container hover:bg-surface-bright text-on-surface-variant border border-surface-container-highest'
                 }">
-                  <img src="${escapeHtml(safeImageUrl(h.avatar, KID_AVATARS[0].url))}" class="w-5 h-5 rounded-full object-cover border border-white/40" />
+                  ${renderAccessibleImage({
+                    src: h.avatar,
+                    fallbackSrc: KID_AVATARS[0].url,
+                    decorative: true,
+                    className: 'w-5 h-5 rounded-full object-cover border border-white/40'
+                  })}
                   <span>${escapeHtml(h.name)}</span>
                 </button>
               `
@@ -793,131 +1007,364 @@ export function renderParentPortalView() {
             </div>
 
             <!-- Week Selector -->
-            <div class="flex items-center gap-2 self-end sm:self-auto">
-              <label class="text-xs font-bold text-on-surface-variant">Timeframe:</label>
-              <select id="report-week-select" class="bg-surface-container border border-surface-container-highest rounded-xl px-3 py-1.5 text-xs font-bold text-inverse-surface outline-hidden">
+            ${renderFormField({
+              id: 'report-week-select',
+              label: 'Timeframe:',
+              labelClass: 'text-xs font-bold text-on-surface-variant',
+              wrapperClass: 'flex items-center gap-2 self-end sm:self-auto',
+              controlHtml: `<select id="report-week-select" class="bg-surface-container border border-surface-container-highest rounded-xl px-3 py-1.5 text-xs font-bold text-inverse-surface outline-hidden">
                 <option value="0" ${selectedReportWeekOffset === 0 ? 'selected' : ''}>This Week (Current)</option>
                 <option value="1" ${selectedReportWeekOffset === 1 ? 'selected' : ''}>Last Week</option>
                 <option value="2" ${selectedReportWeekOffset === 2 ? 'selected' : ''}>2 Weeks Ago</option>
-              </select>
-            </div>
+              </select>`
+            })}
           </div>
 
-          <!-- 4 Pillars Cards -->
+          <!-- 4 Pillars Cards & Per-Child Journey Steering Sidebar -->
           ${(() => {
             const reportHero = selectedReportKidId === 'all' ? null : heroes.find((h) => h.id === selectedReportKidId);
-            const gameLogs = completionLogs.filter(l => l.zone === 'Adventure Learning Games');
-            const totalGames = gameLogs.length;
-            const totalGameStars = gameLogs.reduce((acc, l) => acc + (l.starsEarned || 1), 0);
-            const uniqueSubjects = Array.from(new Set(gameLogs.map(l => l.subject).filter(Boolean)));
-
-            const movementLogs = completionLogs.filter(l => l.zone === 'Gross Motor & Dance Party' || l.category === 'gross_motor');
-            const totalMovementMinutes = movementLogs.reduce((acc, l) => acc + (l.durationMinutes || 2), 0);
-            const totalMovementSessions = movementLogs.length;
-            const feverBursts = movementLogs.reduce((acc, l) => acc + (l.feverBursts || 0), 0);
-
-            // Read directly off reportHero's own pet-stats map -- this report
-            // can be for a sibling kid who isn't the device's selectedHero,
-            // so store.getPetStats() (which always reads selectedHero) would
-            // silently return the wrong kid's (or no kid's) stats here.
             const reportPetId = String(reportHero?.activePetId || '1');
             const reportPetStats = reportHero?.petStatsMap?.[reportPetId] || state.petStatsMap?.[reportPetId] || {};
 
-            const report = currentDevelopmentalReport || aiDevelopmentalReportService.formatFourPillarReport({
-              childName: reportHero ? reportHero.name : 'The Little Heroes Household',
-              weekKey: '2026-W37',
-              weekLabel: selectedReportWeekOffset === 0 ? 'This Week (Current)' : selectedReportWeekOffset === 1 ? 'Last Week' : '2 Weeks Ago',
-              totalChores: completionLogs.length || 14,
-              approvedChores: completionLogs.filter(l => l.status === 'approved').length || 12,
-              morningRoutines: 6,
-              hygieneBattles: 10,
-              totalGames,
-              totalGameStars,
-              uniqueSubjects,
-              totalMovementMinutes,
-              totalMovementSessions,
-              feverBursts,
-              petJoy: reportPetStats.joy || 88,
-              petHygiene: reportPetStats.hygiene || 92
+            const report = currentDevelopmentalReport || aiDevelopmentalReportService.buildLocalWeeklyReport({
+              state,
+              hero: reportHero,
+              heroes,
+              completionLogs,
+              movementSessionHistory: state.movementSessionHistory || [],
+              pendingApprovals: pending,
+              petStats: reportPetStats,
+              weekOffset: selectedReportWeekOffset
             });
 
+            const draft = reportHero ? getOrInitSteeringDraft(reportHero, settings) : null;
+            const suggestedHabits = Array.isArray(report.habitFocusAreas) ? report.habitFocusAreas : [];
+            const suggestedSlugs = new Set(suggestedHabits.map((h) => h?.slug).filter(Boolean));
+            const rewardAlreadyAdded = isRewardInHeroShop(report.recommendedReward, realLifeRewards);
+
+            // Build per-child focus habit chip list (standard options + any active/suggested valid slugs)
+            const habitOptionsMap = new Map(HERO_FOCUS_HABIT_OPTIONS.map((opt) => [opt.id, opt]));
+            for (const slug of [...(draft?.focusHabits || []), ...suggestedSlugs]) {
+              if (slug && !habitOptionsMap.has(slug)) {
+                habitOptionsMap.set(slug, { id: slug, label: formatFocusHabitLabel(slug), emoji: '✨' });
+              }
+            }
+            const allHabitOptions = Array.from(habitOptionsMap.values());
+
             return `
-            <!-- Overall Summary Banner -->
-            <div class="bg-linear-to-r from-secondary/15 via-surface-container to-primary/15 rounded-3xl p-5 border-2 border-secondary-container/60 card-shadow flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
-              <div class="flex items-center gap-3">
-                <span class="text-3xl">🌟</span>
-                <div>
-                  <div class="flex items-center gap-2">
-                    <h3 class="font-headline text-base font-black text-inverse-surface">${report.childName}</h3>
-                    <span class="bg-emerald-500/20 text-emerald-300 text-[10px] font-black px-2.5 py-0.5 rounded-full border border-emerald-500/40">
-                      ${report.overallRating}
-                    </span>
-                  </div>
-                  <p class="text-xs text-on-surface-variant font-bold">${report.weekLabel} • Synthesized ${report.generatedAt}</p>
-                </div>
-              </div>
-
-              <div class="flex items-center gap-3 bg-surface-container-high px-4 py-2 rounded-2xl border border-surface-container-highest self-end sm:self-auto">
-                <span class="text-xs font-bold text-on-surface-variant">Overall Consistency:</span>
-                <span class="font-headline text-lg font-black text-primary">${report.consistencyScore}%</span>
-              </div>
-            </div>
-
-            <!-- 4 Pillar Cards Grid -->
-            <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
-              ${report.pillars.map((pillar) => `
-                <div class="bg-surface-container rounded-3xl p-5 border-2 border-surface-container-highest card-shadow flex flex-col justify-between gap-4">
-                  <div class="flex flex-col gap-3">
-                    <div class="flex items-center justify-between">
-                      <div class="flex items-center gap-2.5">
-                        <div class="w-10 h-10 rounded-xl bg-primary/15 text-primary flex items-center justify-center text-xl">
-                          <span class="material-symbols-outlined">${pillar.icon}</span>
-                        </div>
-                        <h4 class="font-headline text-sm font-black text-inverse-surface">${pillar.name}</h4>
-                      </div>
-                      <span class="bg-secondary/15 text-secondary text-[10px] font-black px-2.5 py-0.5 rounded-full border border-secondary/30">
-                        ${pillar.status}
-                      </span>
+            <div class="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+              <!-- Left Column (~65%): Summary Banner, 2x2 Pillar Cards & Recommended Reward Strip -->
+              <div class="lg:col-span-8 flex flex-col gap-4">
+                <!-- Compact Summary Banner -->
+                <div class="bg-surface-container rounded-2xl px-5 py-4 border border-surface-container-highest card-shadow flex flex-wrap items-center justify-between gap-3">
+                  <div class="flex items-center gap-3 min-w-0">
+                    <span class="w-2.5 h-2.5 rounded-full shrink-0 ${report.isEmpty ? 'bg-on-surface-variant' : 'bg-primary'}"></span>
+                    <div class="min-w-0">
+                      <h3 class="font-headline text-base sm:text-lg font-black text-inverse-surface truncate">
+                        ${escapeHtml(report.childName)} — ${escapeHtml(report.overallRating)}${report.isEmpty ? '' : ` (${report.consistencyScore}% Consistency)`}
+                      </h3>
+                      <p class="text-[11px] text-on-surface-variant font-bold">${escapeHtml(report.weekLabel)} • ${escapeHtml(report.weekKey)} • Verified from 7-day logs</p>
                     </div>
+                  </div>
 
-                    <p class="text-xs text-on-surface-variant font-medium leading-relaxed">
-                      ${pillar.summary}
-                    </p>
+                  <span class="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-black border ${
+                    report.isEmpty
+                      ? 'bg-surface-container-low border-surface-container-highest text-on-surface-variant'
+                      : 'bg-primary/10 border-primary/40 text-primary'
+                  }">
+                    <span class="material-symbols-outlined text-sm">${report.isEmpty ? 'hourglass_empty' : 'verified'}</span>
+                    <span>${report.isEmpty ? 'No Activity Yet' : `${report.consistencyScore}% Consistency`}</span>
+                  </span>
+                </div>
 
-                    ${pillar.metrics ? `
-                      <div class="grid grid-cols-3 gap-2 bg-surface-container-lowest/80 p-2.5 rounded-2xl border border-surface-container-highest text-center">
-                        ${pillar.metrics.map(m => `
-                          <div class="flex flex-col">
-                            <span class="text-[8px] text-on-surface-variant font-black uppercase">${m.label}</span>
-                            <span class="font-headline text-xs font-black text-primary mt-0.5">${m.value}</span>
+                ${report.isEmpty ? `
+                  <div id="report-empty-state" class="bg-surface-container-low border border-dashed border-surface-container-highest rounded-2xl p-4 flex items-start gap-3">
+                    <span class="material-symbols-outlined text-on-surface-variant text-xl shrink-0">info</span>
+                    <div class="text-xs text-on-surface-variant font-semibold leading-relaxed">
+                      <span class="font-black text-inverse-surface block mb-0.5">Quiet week so far for ${escapeHtml(report.childName)}</span>
+                      Zero routines, brushing battles, reading sessions, or workouts were logged in this 7-day window. All counts below reflect real logs — use the Journey Steering panel to pick focus habits and adventure interests for next week.
+                    </div>
+                  </div>
+                ` : ''}
+
+                <!-- 2x2 Grid of 4-Pillar Developmental Cards -->
+                <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+                  ${report.pillars.map((pillar) => {
+                    const isWellness = pillar.id === 'pillar_emotional';
+                    const isCoaching = pillar.id === 'pillar_actionable';
+                    const iconWrapClass = isWellness
+                      ? 'bg-secondary/15 text-secondary border-secondary/30'
+                      : isCoaching
+                        ? 'bg-tertiary/15 text-tertiary border-tertiary/30'
+                        : 'bg-primary/15 text-primary border-primary/30';
+                    const badgeClass = isWellness
+                      ? 'bg-surface-container-low text-secondary border-secondary/30'
+                      : isCoaching
+                        ? 'bg-surface-container-low text-tertiary border-tertiary/30'
+                        : 'bg-surface-container-low text-primary border-primary/30';
+                    return `
+                    <article class="bg-surface-container rounded-2xl p-5 border border-surface-container-highest card-shadow flex flex-col justify-between gap-4">
+                      <div class="flex flex-col gap-3">
+                        <div class="flex items-center justify-between gap-2">
+                          <div class="flex items-center gap-2.5 min-w-0">
+                            <div class="w-9 h-9 rounded-xl border flex items-center justify-center shrink-0 ${iconWrapClass}">
+                              <span class="material-symbols-outlined text-lg">${pillar.icon}</span>
+                            </div>
+                            <h4 class="font-headline text-sm font-black text-inverse-surface truncate">${escapeHtml(pillar.name)}</h4>
                           </div>
+                          <span class="text-[10px] font-black px-2.5 py-0.5 rounded-full border shrink-0 ${badgeClass}">
+                            ${escapeHtml(pillar.status)}
+                          </span>
+                        </div>
+
+                        ${pillar.metrics ? `
+                          <div class="grid ${pillar.metrics.length === 2 ? 'grid-cols-2' : 'grid-cols-3'} gap-2.5">
+                            ${pillar.metrics.map((m, idx) => `
+                              <div class="bg-surface-container-low border border-surface-container-highest rounded-xl p-3">
+                                <p class="font-headline text-lg font-black whitespace-nowrap ${
+                                  isWellness && idx === 0 ? 'text-primary' : isWellness && idx === 2 ? 'text-secondary' : 'text-inverse-surface'
+                                }">${escapeHtml(m.value)}</p>
+                                <p class="text-[11px] text-on-surface-variant font-semibold mt-0.5 leading-tight">${escapeHtml(m.label)}</p>
+                              </div>
+                            `).join('')}
+                          </div>
+                        ` : ''}
+
+                        ${isCoaching ? `
+                          <div class="bg-surface-container-low border border-surface-container-highest rounded-xl p-3.5 flex flex-col gap-2">
+                            <p class="text-xs font-bold text-inverse-surface leading-relaxed">${escapeHtml(pillar.summary)}</p>
+                            ${Array.isArray(pillar.recommendations) && pillar.recommendations.length > 0 ? `
+                              <p class="text-[11px] text-on-surface-variant font-medium leading-relaxed">${escapeHtml(pillar.recommendations[0])}</p>
+                            ` : ''}
+                            ${suggestedHabits.length > 0 ? `
+                              <div class="pt-1.5 border-t border-surface-container-highest flex flex-wrap items-center gap-1.5">
+                                <span class="text-[10px] font-black uppercase text-tertiary mr-1">Focus Next:</span>
+                                ${suggestedHabits.map((item) => {
+                                  const slug = item.slug;
+                                  const alreadyActive = Boolean(slug && draft?.focusHabits?.includes(slug));
+                                  return `
+                                    <button
+                                      type="button"
+                                      class="report-apply-suggested-habit-btn px-2.5 py-1 rounded-full text-[11px] font-bold border transition-all ${
+                                        alreadyActive
+                                          ? 'bg-primary/20 border-primary text-primary'
+                                          : 'bg-surface-container border-tertiary/40 text-tertiary hover:bg-tertiary/10'
+                                      }"
+                                      data-habit-slug="${escapeHtml(slug || '')}"
+                                      ${!reportHero || !slug ? 'disabled' : ''}
+                                      title="${reportHero ? `Apply to ${escapeHtml(reportHero.name)}'s Focus Habits` : 'Select a child above to apply'}"
+                                    >
+                                      ${escapeHtml(formatFocusHabitLabel(slug) || item.label)} ${alreadyActive ? '✓' : '+ Apply'}
+                                    </button>
+                                  `;
+                                }).join('')}
+                              </div>
+                            ` : ''}
+                          </div>
+                        ` : `
+                          <p class="text-[11px] text-on-surface-variant font-medium leading-relaxed">${escapeHtml(pillar.summary)}</p>
+                        `}
+                      </div>
+                    </article>
+                    `;
+                  }).join('')}
+                </div>
+
+                <!-- Recommended Reward Strip -->
+                ${report.recommendedReward ? `
+                  <div class="bg-surface-container border border-secondary/40 rounded-2xl px-5 py-4 flex flex-wrap items-center justify-between gap-3 card-shadow">
+                    <div class="flex items-center gap-3.5 min-w-0">
+                      <div class="w-10 h-10 rounded-xl bg-secondary/15 border border-secondary/30 flex items-center justify-center shrink-0">
+                        <span class="material-symbols-outlined text-secondary text-xl">camping</span>
+                      </div>
+                      <div class="min-w-0">
+                        <p class="text-[10px] font-black uppercase tracking-wider text-secondary">Recommended Reward</p>
+                        <p class="font-headline text-sm sm:text-base font-black text-inverse-surface truncate">${escapeHtml(report.recommendedReward)}</p>
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      id="report-add-reward-btn"
+                      data-reward-title="${escapeHtml(report.recommendedReward)}"
+                      ${rewardAlreadyAdded ? 'disabled' : ''}
+                      class="px-4 py-2 rounded-xl font-headline text-xs font-black transition-all flex items-center gap-1.5 ${
+                        rewardAlreadyAdded
+                          ? 'bg-primary/20 text-primary border border-primary/40 cursor-default'
+                          : 'bg-secondary text-on-secondary hover:brightness-110 active:scale-95 chunky-btn-sm'
+                      }"
+                    >
+                      <span class="material-symbols-outlined text-base">${rewardAlreadyAdded ? 'check_circle' : 'add_shopping_cart'}</span>
+                      <span>${rewardAlreadyAdded ? 'Added to Hero Shop' : 'Add to Hero Shop'}</span>
+                    </button>
+                  </div>
+                ` : ''}
+              </div>
+
+              <!-- Right Column (~35%): Per-Child Journey Steering Sidebar -->
+              <aside class="lg:col-span-4">
+                <div id="journey-steering-panel" class="bg-surface-container border border-surface-container-highest border-t-4 border-t-primary rounded-2xl p-5 flex flex-col gap-5 card-shadow">
+                  ${!reportHero ? `
+                    <div class="flex flex-col gap-3">
+                      <div class="flex items-center gap-2.5">
+                        <div class="w-10 h-10 rounded-xl bg-primary/15 border border-primary/30 flex items-center justify-center text-primary">
+                          <span class="material-symbols-outlined">tune</span>
+                        </div>
+                        <div>
+                          <h3 class="font-headline text-base font-black text-inverse-surface">Steer a Child's Journey</h3>
+                          <p class="text-[11px] text-on-surface-variant font-bold">Personalize Rex coaching per child</p>
+                        </div>
+                      </div>
+                      <p class="text-xs text-on-surface-variant font-medium leading-relaxed">
+                        Select an individual child below to tune their Focus Habits, Learning Level, Reading Level, and Adventure Interests without changing siblings' settings.
+                      </p>
+                      <div class="flex flex-wrap gap-2 pt-1">
+                        ${heroes.map((h) => `
+                          <button type="button" data-report-kid="${escapeHtml(h.id)}" class="report-kid-pill flex items-center gap-2 px-3 py-1.5 rounded-full bg-surface-container-low border border-surface-container-highest hover:border-primary text-xs font-headline font-black text-inverse-surface transition-all">
+                            <img src="${escapeHtml(safeImageUrl(h.avatar, KID_AVATARS[0].url))}" alt="" class="w-5 h-5 rounded-full object-cover" />
+                            <span>Steer ${escapeHtml(h.name)}</span>
+                          </button>
                         `).join('')}
                       </div>
-                    ` : ''}
-
-                    ${pillar.recommendations ? `
-                      <div class="flex flex-col gap-1.5 pt-1">
-                        <span class="text-[10px] font-black uppercase text-secondary tracking-wider">Parent Guidance Highlights</span>
-                        <ul class="flex flex-col gap-1.5 text-xs text-on-surface-variant font-medium">
-                          ${pillar.recommendations.map(r => `
-                            <li class="flex items-start gap-1.5"><span class="text-sky-400">💡</span><span>${r}</span></li>
-                          `).join('')}
-                        </ul>
-                      </div>
-                    ` : ''}
-                  </div>
-
-                  ${pillar.recommendedReward ? `
-                    <div class="bg-amber-400/10 border border-amber-400/30 p-3 rounded-2xl flex items-center gap-2.5 text-xs font-bold text-amber-300">
-                      <span class="text-xl">🎁</span>
-                      <div class="flex flex-col">
-                        <span class="text-[9px] uppercase font-black tracking-wider text-amber-400">Recommended Bonding Reward</span>
-                        <span class="text-inverse-surface">${pillar.recommendedReward}</span>
+                    </div>
+                  ` : `
+                    <!-- Header with Child Avatar Badge -->
+                    <div class="flex items-center gap-3 pb-3 border-b border-surface-container-highest">
+                      <img
+                        src="${escapeHtml(safeImageUrl(reportHero.avatar, KID_AVATARS[0].url))}"
+                        alt="${escapeHtml(reportHero.name)}"
+                        class="w-10 h-10 rounded-full object-cover border-2 border-primary shrink-0"
+                      />
+                      <div class="min-w-0">
+                        <h3 class="font-headline text-base font-black text-inverse-surface truncate">Steer ${escapeHtml(reportHero.name)}'s Journey</h3>
+                        <p class="text-[11px] text-on-surface-variant font-bold">Personalize pace &amp; focus</p>
                       </div>
                     </div>
-                  ` : ''}
+
+                    <!-- 1. Per-Child Focus Habits (Rex Coaching) -->
+                    <div class="flex flex-col gap-2">
+                      <div class="flex items-center justify-between">
+                        <h4 class="text-xs font-black text-inverse-surface">Per-Child Focus Habits (Rex Coaching)</h4>
+                        <span class="text-[10px] font-bold text-on-surface-variant">${draft.focusHabits.length}/${MAX_HERO_FOCUS_HABITS}</span>
+                      </div>
+                      <div class="flex flex-wrap gap-2" id="steering-focus-habits-group">
+                        ${allHabitOptions.map((opt) => {
+                          const isActive = draft.focusHabits.includes(opt.id);
+                          const isSuggested = !isActive && suggestedSlugs.has(opt.id);
+                          return `
+                            <button
+                              type="button"
+                              class="steering-habit-chip px-3 py-1.5 rounded-full text-[11px] font-bold border flex items-center gap-1.5 transition-all ${
+                                isActive
+                                  ? 'bg-primary/20 border-primary text-primary'
+                                  : isSuggested
+                                    ? 'bg-surface-container-low border-tertiary/40 text-tertiary hover:bg-tertiary/10'
+                                    : 'bg-surface-container-low border-surface-container-highest text-on-surface-variant hover:text-inverse-surface'
+                              }"
+                              data-habit-slug="${escapeHtml(opt.id)}"
+                              data-active="${isActive ? 'true' : 'false'}"
+                            >
+                              <span>${escapeHtml(opt.label)}</span>
+                              ${isActive ? '<span>✓</span>' : (isSuggested ? '<span>+ Suggested</span>' : '')}
+                            </button>
+                          `;
+                        }).join('')}
+                      </div>
+                      <p class="text-[11px] text-on-surface-variant font-medium">
+                        Applies to ${escapeHtml(reportHero.name)} only${draft.hasExplicitFocusHabits ? '' : ' • starts from household defaults'}
+                      </p>
+                    </div>
+
+                    <!-- 2. Learning Level (gameDifficulty) -->
+                    <div class="flex flex-col gap-2">
+                      <h4 class="text-xs font-black text-inverse-surface">Learning Level</h4>
+                      <div class="grid grid-cols-3 gap-1.5 bg-surface-container-low p-1 rounded-xl border border-surface-container-highest">
+                        ${[
+                          { id: 'easy', label: 'Easy' },
+                          { id: 'medium', label: 'Medium' },
+                          { id: 'hard', label: 'Hard' }
+                        ].map((lvl) => `
+                          <button
+                            type="button"
+                            class="steering-difficulty-btn py-1.5 rounded-lg text-xs font-black transition-all ${
+                              draft.gameDifficulty === lvl.id
+                                ? 'bg-primary text-on-primary shadow-xs'
+                                : 'text-on-surface-variant hover:text-inverse-surface'
+                            }"
+                            data-difficulty="${lvl.id}"
+                          >${lvl.label}</button>
+                        `).join('')}
+                      </div>
+                    </div>
+
+                    <!-- 3. Reading Level (readingLevel) -->
+                    <div class="flex flex-col gap-2">
+                      <h4 class="text-xs font-black text-inverse-surface">Reading Level</h4>
+                      <div class="grid grid-cols-3 gap-1.5 bg-surface-container-low p-1 rounded-xl border border-surface-container-highest">
+                        ${READING_LEVEL_OPTIONS.map((lvl) => `
+                          <button
+                            type="button"
+                            class="steering-reading-btn py-1.5 rounded-lg text-xs font-black transition-all ${
+                              draft.readingLevel === lvl.id
+                                ? 'bg-primary text-on-primary shadow-xs'
+                                : 'text-on-surface-variant hover:text-inverse-surface'
+                            }"
+                            data-reading-level="${lvl.id}"
+                          >${lvl.label}</button>
+                        `).join('')}
+                      </div>
+                    </div>
+
+                    <!-- 4. Adventure Interests -->
+                    <div class="flex flex-col gap-2">
+                      <div class="flex items-center justify-between">
+                        <h4 class="text-xs font-black text-inverse-surface">Adventure Interests</h4>
+                        <span class="text-[10px] font-bold text-on-surface-variant">${draft.interests.length}/${MAX_HERO_INTERESTS}</span>
+                      </div>
+                      <div class="flex flex-wrap gap-2" id="steering-interests-container">
+                        ${draft.interests.length === 0
+                          ? `<span class="text-[11px] text-on-surface-variant italic">No interests added yet (e.g. Dinosaurs, Space, Soccer)</span>`
+                          : draft.interests.map((tag) => `
+                            <span class="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-surface-container-low border border-surface-container-highest text-xs font-bold text-inverse-surface">
+                              <span>${escapeHtml(tag)}</span>
+                              <button type="button" class="steering-remove-interest-btn text-on-surface-variant hover:text-error leading-none" data-interest="${escapeHtml(tag)}" aria-label="Remove ${escapeHtml(tag)}">×</button>
+                            </span>
+                          `).join('')}
+                      </div>
+                      <div class="flex items-center gap-2">
+                        <input
+                          id="steering-add-interest-input"
+                          type="text"
+                          aria-label="Add adventure interest"
+                          maxlength="${MAX_HERO_INTEREST_LENGTH}"
+                          placeholder="+ Add interest"
+                          ${draft.interests.length >= MAX_HERO_INTERESTS ? 'disabled' : ''}
+                          class="flex-1 bg-surface-container-low border border-surface-container-highest rounded-xl px-3 py-2 text-xs font-bold text-inverse-surface placeholder:text-on-surface-variant focus:outline-hidden focus:border-primary"
+                        />
+                        <button
+                          type="button"
+                          id="steering-add-interest-btn"
+                          ${draft.interests.length >= MAX_HERO_INTERESTS ? 'disabled' : ''}
+                          class="px-3 py-2 rounded-xl bg-surface-container-high hover:bg-surface-bright border border-surface-container-highest text-xs font-black text-inverse-surface"
+                        >Add</button>
+                      </div>
+                    </div>
+
+                    <!-- Save & Sync CTA -->
+                    <div class="flex flex-col gap-1.5 pt-1">
+                      <button
+                        type="button"
+                        id="steering-save-journey-btn"
+                        data-hero-id="${escapeHtml(reportHero.id)}"
+                        class="w-full py-2.5 px-4 rounded-xl bg-primary text-on-primary font-headline text-xs font-black hover:brightness-110 active:scale-95 transition-all chunky-btn-sm flex items-center justify-center gap-1.5"
+                      >
+                        <span class="material-symbols-outlined text-base">sync</span>
+                        <span>Save &amp; Sync ${escapeHtml(reportHero.name)}'s Journey</span>
+                      </button>
+                      <span id="steering-save-feedback" class="text-[11px] font-bold text-primary text-center min-h-4">${escapeHtml(steeringSaveFeedback)}</span>
+                    </div>
+                  `}
                 </div>
-              `).join('')}
+              </aside>
             </div>
             `;
           })()}
@@ -931,225 +1378,8 @@ export function renderParentPortalView() {
       ${
         activeAdminTab === 'kids'
           ? `
-        <section class="flex flex-col gap-6 animate-fade-in">
-          
-          <!-- Household Management Card -->
-          <div class="bg-surface-container rounded-3xl p-5 sm:p-6 border-2 border-secondary-container card-shadow flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
-            <div class="flex items-center gap-3.5">
-              <div class="w-12 h-12 rounded-2xl bg-secondary text-on-secondary flex items-center justify-center text-2xl shadow-sm shrink-0">
-                <span class="material-symbols-outlined" style="font-variation-settings: 'FILL' 1;">home</span>
-              </div>
-              <div>
-                <div class="flex items-center gap-2 flex-wrap">
-                  <h2 class="font-headline text-lg font-black text-inverse-surface">${escapeHtml(state.household.name)}</h2>
-                  <span class="bg-primary/20 text-primary text-[10px] font-black uppercase px-2 py-0.5 rounded-md border border-primary/30">Active</span>
-                  ${(() => {
-                    const syncHealth = store.getSyncHealth ? store.getSyncHealth() : { mode: 'local' };
-                    if (syncHealth.mode === 'error') {
-                      const code = escapeHtml(syncHealth.lastErrorCode || syncHealth.error || 'unknown');
-                      return `<span id="admin-sync-health-badge" class="bg-error/20 text-error text-[10px] font-black px-2 py-0.5 rounded-md border border-error/30" title="Last cloud push error">Sync error: ${code}${syncHealth.retrying ? ' (retrying)' : ''}</span>`;
-                    }
-                    if (syncHealth.mode === 'paused') {
-                      return `<span id="admin-sync-health-badge" class="bg-tertiary/20 text-tertiary text-[10px] font-black px-2 py-0.5 rounded-md border border-tertiary/30">Sync paused: quota</span>`;
-                    }
-                    if (syncHealth.mode === 'ok') {
-                      return `<span id="admin-sync-health-badge" class="bg-primary/15 text-primary text-[10px] font-bold px-2 py-0.5 rounded-md border border-primary/25">${escapeHtml(state.household?.lastSync || 'Synced just now')}</span>`;
-                    }
-                    return '';
-                  })()}
-                </div>
-                <p class="text-xs text-on-surface-variant font-bold mt-0.5">
-                  Sync Code: <span class="text-secondary font-black tracking-wider">${state.household.syncCode}</span> • ${state.household.linkedDevices || 1} Device(s) Linked
-                </p>
-              </div>
-            </div>
-
-            <div class="flex flex-wrap items-center gap-2 w-full sm:w-auto">
-              <button id="admin-create-household-btn" class="bg-secondary text-on-secondary font-headline text-xs font-black px-4 py-2.5 rounded-xl chunky-btn-sm border-secondary-container flex items-center gap-1.5 active:scale-95 hover:brightness-110 shadow-xs">
-                <span class="material-symbols-outlined text-sm">add_home</span>
-                Create New Household
-              </button>
-              <button id="admin-sync-now-btn" class="bg-primary/20 hover:bg-primary/30 text-primary border border-primary/40 font-headline text-xs font-black px-3.5 py-2.5 rounded-xl flex items-center gap-1.5 active:scale-95 transition-all shadow-xs" title="Perform a real-time data pull to verify device data is synced across all family devices">
-                <span class="material-symbols-outlined text-sm">sync</span>
-                Sync Now
-              </button>
-              <button id="admin-link-household-btn" class="bg-surface-container-high hover:bg-surface-bright text-inverse-surface font-headline text-xs font-black px-3.5 py-2.5 rounded-xl border border-surface-container-highest flex items-center gap-1.5 active:scale-95">
-                <span class="material-symbols-outlined text-sm">devices</span>
-                Device Link
-              </button>
-              <button id="admin-remove-test-data-btn" class="bg-surface-container-high hover:bg-error/20 hover:text-error text-on-surface-variant font-headline text-xs font-black px-3 py-2.5 rounded-xl border border-surface-container-highest flex items-center gap-1.5 active:scale-95 transition-colors" title="Remove all default test kids and start with fresh family">
-                <span class="material-symbols-outlined text-sm">mop</span>
-                Remove Test Kids
-              </button>
-              <button id="admin-signout-household-btn" class="bg-error/20 hover:bg-error/30 text-error border border-error/40 font-headline text-xs font-black px-3.5 py-2.5 rounded-xl flex items-center gap-1.5 active:scale-95 transition-all shadow-xs" title="Disconnect device from household and return to Google sign-in">
-                <span class="material-symbols-outlined text-sm">logout</span>
-                Sign Out / Switch Family
-              </button>
-            </div>
-          </div>
-
-          <!-- Parent Administrators & Access Control Card -->
-          <div class="bg-surface-container rounded-3xl p-5 sm:p-6 border-2 border-secondary-container card-shadow flex flex-col gap-4">
-            <div class="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3 border-b border-surface-container-highest pb-3">
-              <div class="flex items-center gap-3">
-                <div class="w-10 h-10 rounded-2xl bg-secondary/20 text-secondary border border-secondary/40 flex items-center justify-center text-xl shadow-xs shrink-0">
-                  <span class="material-symbols-outlined" style="font-variation-settings: 'FILL' 1;">shield_person</span>
-                </div>
-                <div>
-                  <div class="flex items-center gap-2">
-                    <h3 class="font-headline text-base sm:text-lg font-black text-inverse-surface">Parent Administrators (${(state.household.parents || []).length})</h3>
-                    <span class="bg-secondary/20 text-secondary text-[10px] font-black uppercase px-2 py-0.5 rounded-md border border-secondary/30">Admins</span>
-                  </div>
-                  <p class="text-xs text-on-surface-variant font-bold">Authorized adult users who can approve quests, adjust ⭐ balances, and edit safety settings.</p>
-                </div>
-              </div>
-
-              <button id="admin-add-parent-btn" class="bg-secondary text-on-secondary font-headline text-xs font-black px-4 py-2.5 rounded-xl chunky-btn-sm border-secondary-container flex items-center gap-1.5 active:scale-95 hover:brightness-110 shadow-xs">
-                <span class="material-symbols-outlined text-sm">person_add</span>
-                Add Parent User
-              </button>
-            </div>
-
-            <!-- Parents List Grid -->
-            <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
-              ${(state.household.parents || []).map((p) => {
-                const isCurrent = (state.household.parentUser?.email && p.email && state.household.parentUser.email.toLowerCase() === p.email.toLowerCase()) || (state.household.parentUser?.uid && p.uid && state.household.parentUser.uid === p.uid);
-                const isOwner = p.role === 'owner';
-                const canRemove = (state.household.parents || []).length > 1;
-                return `
-                  <div class="bg-surface-container-high rounded-2xl p-3.5 border-2 border-surface-container-highest flex items-center justify-between gap-3 shadow-inner">
-                    <div class="flex items-center gap-2.5 min-w-0">
-                      <div class="w-10 h-10 rounded-full bg-secondary text-on-secondary flex items-center justify-center font-black text-sm shrink-0 shadow-xs">
-                        ${(p.displayName || p.email || 'P')[0].toUpperCase()}
-                      </div>
-                      <div class="flex flex-col min-w-0">
-                        <div class="flex items-center gap-1.5 flex-wrap">
-                          <span class="font-headline text-xs font-black text-inverse-surface truncate">${p.displayName || 'Parent Admin'}</span>
-                          ${isCurrent ? `<span class="bg-primary/20 text-primary text-[9px] font-black px-1.5 py-0.2 rounded border border-primary/40">You</span>` : ''}
-                        </div>
-                        <span class="text-[10px] text-on-surface-variant truncate">${p.email || 'Admin'}</span>
-                        <span class="text-[9px] font-bold text-secondary uppercase tracking-wider">${isOwner ? '👑 Household Owner' : '🛡️ Co-Parent Admin'}</span>
-                      </div>
-                    </div>
-
-                    ${canRemove ? `
-                      <button data-remove-parent="${p.uid || p.email}" class="remove-parent-btn text-on-surface-variant hover:text-error p-1.5 rounded-lg active:scale-95 transition-colors" title="Remove parent administrator access">
-                        <span class="material-symbols-outlined text-base">delete</span>
-                      </button>
-                    ` : ''}
-                  </div>
-                `;
-              }).join('')}
-            </div>
-          </div>
-
-          <!-- Connected Household Devices & Session Management Card -->
-          <div class="bg-surface-container rounded-3xl p-5 sm:p-6 border-2 border-secondary-container card-shadow flex flex-col gap-4">
-            <div class="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3 border-b border-surface-container-highest pb-3">
-              <div class="flex items-center gap-3">
-                <div class="w-10 h-10 rounded-2xl bg-primary/20 text-primary border border-primary/40 flex items-center justify-center text-xl shadow-xs shrink-0">
-                  <span class="material-symbols-outlined" style="font-variation-settings: 'FILL' 1;">devices</span>
-                </div>
-                <div>
-                  <div class="flex items-center gap-2">
-                    <h3 class="font-headline text-base sm:text-lg font-black text-inverse-surface">
-                      Connected Household Devices (${Object.values(state.devices || {}).filter(d => d && !d.revoked).length || 1})
-                    </h3>
-                    <span class="bg-primary/20 text-primary text-[10px] font-black uppercase px-2 py-0.5 rounded-md border border-primary/30">Live Sync</span>
-                  </div>
-                  <p class="text-xs text-on-surface-variant font-bold">Review phones and tablets currently logged into this household. Log out any device to require re-entering the household sync code.</p>
-                </div>
-              </div>
-            </div>
-
-            <!-- Devices Grid -->
-            <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
-              ${(() => {
-                const myDeviceId = firestoreSync.getDeviceId ? firestoreSync.getDeviceId() : (typeof localStorage !== 'undefined' ? localStorage.getItem('stitch_device_id') : 'this_device');
-                const allDevs = { ...(state.devices || {}) };
-                if (!allDevs[myDeviceId]) {
-                  allDevs[myDeviceId] = {
-                    deviceId: myDeviceId,
-                    name: 'Hero Device (This Device)',
-                    lastSeen: new Date().toISOString(),
-                    revoked: false
-                  };
-                }
-                const devEntries = Object.entries(allDevs);
-                return devEntries.map(([devId, dev]) => {
-                  const isThisDevice = devId === myDeviceId;
-                  const isRevoked = dev?.revoked === true;
-                  const friendlyFallback = isThisDevice ? `${getDeviceFriendlyName()} (This Device)` : getDeviceFriendlyName();
-                  const devName = dev?.name || friendlyFallback;
-                  const devIcon = dev?.icon || getDeviceIcon(devName);
-                  let lastSeenStr = 'Just now';
-                  if (dev?.lastSeen) {
-                    const diffMs = Date.now() - new Date(dev.lastSeen).getTime();
-                    if (!isNaN(diffMs) && diffMs > 0) {
-                      const diffSec = Math.floor(diffMs / 1000);
-                      if (diffSec < 60) lastSeenStr = 'Just now';
-                      else if (diffSec < 3600) lastSeenStr = `${Math.floor(diffSec / 60)}m ago`;
-                      else if (diffSec < 86400) lastSeenStr = `${Math.floor(diffSec / 3600)}h ago`;
-                      else lastSeenStr = `${Math.floor(diffSec / 86400)}d ago`;
-                    }
-                  }
-
-                  return `
-                    <div class="bg-surface-container-high rounded-2xl p-4 border-2 ${isThisDevice ? 'border-primary/60 shadow-xs ring-1 ring-primary/30' : 'border-surface-container-highest'} flex flex-col justify-between gap-3 shadow-inner">
-                      <div class="flex items-start justify-between gap-2 min-w-0">
-                        <div class="flex items-center gap-3 min-w-0">
-                          <div class="w-10 h-10 rounded-xl ${isThisDevice ? 'bg-primary text-slate-950' : 'bg-surface-container-highest text-on-surface'} flex items-center justify-center text-xl shrink-0 shadow-xs">
-                            <span class="material-symbols-outlined">${devIcon}</span>
-                          </div>
-                          <div class="flex flex-col min-w-0">
-                            <div class="flex items-center gap-1.5 flex-wrap">
-                              <span class="font-headline text-xs font-black text-inverse-surface truncate">${devName}</span>
-                              ${isThisDevice ? `<span class="bg-primary/20 text-primary text-[9px] font-black px-1.5 py-0.5 rounded border border-primary/40">This Device</span>` : ''}
-                            </div>
-                            <span class="text-[10px] text-on-surface-variant font-mono truncate" title="${devId}">ID: ${devId.length > 18 ? devId.substring(0, 16) + '…' : devId}</span>
-                            <span class="text-[9px] text-on-surface-variant font-bold">Last active: ${lastSeenStr}</span>
-                          </div>
-                        </div>
-                      </div>
-
-                      <div class="flex items-center justify-between pt-2 border-t border-surface-container-highest/60 gap-2">
-                        <span class="text-[10px] font-bold ${isRevoked ? 'text-error flex items-center gap-1' : 'text-primary flex items-center gap-1'}">
-                          <span class="w-1.5 h-1.5 rounded-full ${isRevoked ? 'bg-error' : 'bg-primary animate-pulse'}"></span>
-                          ${isRevoked ? 'Logged Out' : 'Active Session'}
-                        </span>
-
-                        <div class="flex items-center gap-1.5">
-                          ${!isRevoked ? `
-                            <button 
-                              data-revoke-device="${devId}" 
-                              data-device-name="${devName}"
-                              class="revoke-device-btn bg-error/15 hover:bg-error/25 text-error border border-error/30 font-headline text-[11px] font-black px-2.5 py-1.5 rounded-lg active:scale-95 transition-all flex items-center gap-1"
-                              title="Log this device out of the household"
-                            >
-                              <span class="material-symbols-outlined text-xs">logout</span>
-                              ${isThisDevice ? 'Log Out This Device' : 'Log Out'}
-                            </button>
-                          ` : `
-                            <button 
-                              data-remove-device="${devId}" 
-                              data-device-name="${devName}"
-                              class="remove-device-btn text-[10px] text-on-surface-variant hover:text-error font-bold flex items-center gap-1 border border-surface-container-highest px-2 py-1 rounded-lg hover:bg-surface-container-highest transition-all"
-                              title="Remove this device from the list"
-                            >
-                              <span class="material-symbols-outlined text-xs">delete</span>
-                              Remove
-                            </button>
-                          `}
-                        </div>
-                      </div>
-                    </div>
-                  `;
-                }).join('');
-              })()}
-            </div>
-          </div>
-
-          <!-- Kids Adventurers Roster Header -->
+        <section class="flex flex-col gap-5 animate-fade-in">
+          <!-- Kids Adventurers Roster Header (at top for quick mobile access) -->
           <div class="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3">
             <div>
               <h2 class="font-headline text-lg font-black text-inverse-surface flex items-center gap-2">
@@ -1159,7 +1389,7 @@ export function renderParentPortalView() {
               <p class="text-xs text-on-surface-variant font-bold">Manage each child's name, role, avatar, learning difficulty, and reward balances.</p>
             </div>
 
-            <button id="admin-open-add-kid-btn" class="bg-primary text-on-primary font-headline text-xs font-black px-4 py-2.5 rounded-xl chunky-btn border-primary-container flex items-center gap-1.5 active:scale-95 hover:brightness-110 shadow-sm">
+            <button id="admin-open-add-kid-btn" class="bg-primary text-on-primary font-headline text-xs font-black px-4 py-2.5 min-h-[44px] rounded-xl chunky-btn border-primary-container flex items-center gap-1.5 active:scale-95 hover:brightness-110 shadow-sm">
               <span class="material-symbols-outlined text-base">person_add</span>
               Add New Kid
             </button>
@@ -1242,6 +1472,248 @@ export function renderParentPortalView() {
             }).join('')}
           </div>
 
+          <!-- Collapsed Household & Devices Accordion -->
+          <div class="bg-surface-container/80 rounded-3xl border-2 border-surface-container-highest overflow-hidden">
+            <div class="px-4 sm:px-5 py-3 flex items-center justify-between gap-2">
+              <button id="admin-household-devices-toggle" type="button" aria-expanded="${isHouseholdDevicesExpanded ? 'true' : 'false'}" class="flex-1 min-w-0 min-h-[44px] flex items-center justify-between gap-3 text-left hover:bg-surface-bright/40 rounded-2xl px-1.5 py-1 transition-colors">
+                <div class="flex items-center gap-3 min-w-0">
+                  <div class="w-9 h-9 rounded-xl bg-secondary/20 text-secondary border border-secondary/40 flex items-center justify-center shrink-0">
+                    <span class="material-symbols-outlined text-lg" style="font-variation-settings: 'FILL' 1;">home</span>
+                  </div>
+                  <div class="min-w-0">
+                    <h3 class="font-headline text-sm sm:text-base font-black text-inverse-surface truncate">Household &amp; Devices</h3>
+                    <p class="text-[11px] text-on-surface-variant font-bold truncate">${escapeHtml(state.household.name)} • Code ${state.household.syncCode} • ${(state.household.parents || []).length} Admin(s) • ${Object.values(state.devices || {}).filter(d => d && !d.revoked).length || 1} Device(s)</p>
+                  </div>
+                </div>
+                <span class="material-symbols-outlined text-xl text-on-surface-variant transition-transform duration-200 shrink-0 ${isHouseholdDevicesExpanded ? 'rotate-180' : ''}">expand_more</span>
+              </button>
+              <button id="admin-link-household-btn" type="button" class="shrink-0 min-h-[44px] bg-surface-container-high hover:bg-surface-bright text-inverse-surface font-headline text-xs font-black px-3 py-2 rounded-xl border border-surface-container-highest flex items-center gap-1.5 active:scale-95 transition-colors">
+                <span class="material-symbols-outlined text-sm">devices</span>
+                <span>Device Link</span>
+              </button>
+            </div>
+
+            ${
+              isHouseholdDevicesExpanded
+                ? `
+            <div class="px-4 pb-5 pt-2 flex flex-col gap-5 border-t border-surface-container-highest/60">
+              <!-- Household Management Card -->
+              <div class="bg-surface-container rounded-3xl p-5 sm:p-6 border-2 border-secondary-container card-shadow flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
+                <div class="flex items-center gap-3.5">
+                  <div class="w-12 h-12 rounded-2xl bg-secondary text-on-secondary flex items-center justify-center text-2xl shadow-sm shrink-0">
+                    <span class="material-symbols-outlined" style="font-variation-settings: 'FILL' 1;">home</span>
+                  </div>
+                  <div>
+                    <div class="flex items-center gap-2 flex-wrap">
+                      <h2 class="font-headline text-lg font-black text-inverse-surface">${escapeHtml(state.household.name)}</h2>
+                      <span class="bg-primary/20 text-primary text-[10px] font-black uppercase px-2 py-0.5 rounded-md border border-primary/30">Active</span>
+                      ${(() => {
+                        const syncHealth = store.getSyncHealth ? store.getSyncHealth() : { mode: 'local' };
+                        if (syncHealth.mode === 'error') {
+                          const code = escapeHtml(syncHealth.lastErrorCode || syncHealth.error || 'unknown');
+                          return `<span id="admin-sync-health-badge" class="bg-error/20 text-error text-[10px] font-black px-2 py-0.5 rounded-md border border-error/30" title="Last cloud push error">Sync error: ${code}${syncHealth.retrying ? ' (retrying)' : ''}</span>`;
+                        }
+                        if (syncHealth.mode === 'paused') {
+                          return `<span id="admin-sync-health-badge" class="bg-tertiary/20 text-tertiary text-[10px] font-black px-2 py-0.5 rounded-md border border-tertiary/30">Sync paused: quota</span>`;
+                        }
+                        if (syncHealth.mode === 'ok') {
+                          return `<span id="admin-sync-health-badge" class="bg-primary/15 text-primary text-[10px] font-bold px-2 py-0.5 rounded-md border border-primary/25">${escapeHtml(state.household?.lastSync || 'Synced just now')}</span>`;
+                        }
+                        return '';
+                      })()}
+                    </div>
+                    <p class="text-xs text-on-surface-variant font-bold mt-0.5">
+                      Sync Code: <span class="text-secondary font-black tracking-wider">${state.household.syncCode}</span> • ${state.household.linkedDevices || 1} Device(s) Linked
+                    </p>
+                  </div>
+                </div>
+
+                <div class="flex flex-wrap items-center gap-2 w-full sm:w-auto">
+                  <button id="admin-create-household-btn" class="bg-secondary text-on-secondary font-headline text-xs font-black px-4 py-2.5 rounded-xl chunky-btn-sm border-secondary-container flex items-center gap-1.5 active:scale-95 hover:brightness-110 shadow-xs">
+                    <span class="material-symbols-outlined text-sm">add_home</span>
+                    Create New Household
+                  </button>
+                  <button id="admin-sync-now-btn" class="bg-primary/20 hover:bg-primary/30 text-primary border border-primary/40 font-headline text-xs font-black px-3.5 py-2.5 rounded-xl flex items-center gap-1.5 active:scale-95 transition-all shadow-xs" title="Perform a real-time data pull to verify device data is synced across all family devices">
+                    <span class="material-symbols-outlined text-sm">sync</span>
+                    Sync Now
+                  </button>
+                  <button id="admin-remove-test-data-btn" class="bg-surface-container-high hover:bg-error/20 hover:text-error text-on-surface-variant font-headline text-xs font-black px-3.5 py-2.5 rounded-xl border border-surface-container-highest flex items-center gap-1.5 active:scale-95 transition-colors" title="Remove all default test kids and start with fresh family">
+                    <span class="material-symbols-outlined text-sm">mop</span>
+                    Remove Test Kids
+                  </button>
+                  <button id="admin-signout-household-btn" class="bg-error/20 hover:bg-error/30 text-error border border-error/40 font-headline text-xs font-black px-3.5 py-2.5 rounded-xl flex items-center gap-1.5 active:scale-95 transition-all shadow-xs" title="Disconnect device from household and return to Google sign-in">
+                    <span class="material-symbols-outlined text-sm">logout</span>
+                    Sign Out / Switch Family
+                  </button>
+                </div>
+              </div>
+
+              <!-- Parent Administrators & Access Control Card -->
+              <div class="bg-surface-container rounded-3xl p-5 sm:p-6 border-2 border-secondary-container card-shadow flex flex-col gap-4">
+                <div class="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3 border-b border-surface-container-highest pb-3">
+                  <div class="flex items-center gap-3">
+                    <div class="w-10 h-10 rounded-2xl bg-secondary/20 text-secondary border border-secondary/40 flex items-center justify-center text-xl shadow-xs shrink-0">
+                      <span class="material-symbols-outlined" style="font-variation-settings: 'FILL' 1;">shield_person</span>
+                    </div>
+                    <div>
+                      <div class="flex items-center gap-2">
+                        <h3 class="font-headline text-base sm:text-lg font-black text-inverse-surface">Parent Administrators (${(state.household.parents || []).length})</h3>
+                        <span class="bg-secondary/20 text-secondary text-[10px] font-black uppercase px-2 py-0.5 rounded-md border border-secondary/30">Admins</span>
+                      </div>
+                      <p class="text-xs text-on-surface-variant font-bold">Authorized adult users who can approve quests, adjust ⭐ balances, and edit safety settings.</p>
+                    </div>
+                  </div>
+
+                  <button id="admin-add-parent-btn" class="bg-secondary text-on-secondary font-headline text-xs font-black px-4 py-2.5 rounded-xl chunky-btn-sm border-secondary-container flex items-center gap-1.5 active:scale-95 hover:brightness-110 shadow-xs">
+                    <span class="material-symbols-outlined text-sm">person_add</span>
+                    Add Parent User
+                  </button>
+                </div>
+
+                <!-- Parents List Grid -->
+                <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+                  ${(state.household.parents || []).map((p) => {
+                    const isCurrent = (state.household.parentUser?.email && p.email && state.household.parentUser.email.toLowerCase() === p.email.toLowerCase()) || (state.household.parentUser?.uid && p.uid && state.household.parentUser.uid === p.uid);
+                    const isOwner = p.role === 'owner';
+                    const canRemove = (state.household.parents || []).length > 1;
+                    return `
+                      <div class="bg-surface-container-high rounded-2xl p-3.5 border-2 border-surface-container-highest flex items-center justify-between gap-3 shadow-inner">
+                        <div class="flex items-center gap-2.5 min-w-0">
+                          <div class="w-10 h-10 rounded-full bg-secondary text-on-secondary flex items-center justify-center font-black text-sm shrink-0 shadow-xs">
+                            ${escapeHtml((p.displayName || p.email || 'P')[0].toUpperCase())}
+                          </div>
+                          <div class="flex flex-col min-w-0">
+                            <div class="flex items-center gap-1.5 flex-wrap">
+                              <span class="font-headline text-xs font-black text-inverse-surface truncate">${escapeHtml(p.displayName || 'Parent Admin')}</span>
+                              ${isCurrent ? `<span class="bg-primary/20 text-primary text-[9px] font-black px-1.5 py-0.2 rounded border border-primary/40">You</span>` : ''}
+                            </div>
+                            <span class="text-[10px] text-on-surface-variant truncate">${escapeHtml(p.email || 'Admin')}</span>
+                            <span class="text-[9px] font-bold text-secondary uppercase tracking-wider">${isOwner ? '👑 Household Owner' : '🛡️ Co-Parent Admin'}</span>
+                          </div>
+                        </div>
+
+                        ${canRemove ? `
+                          <button data-remove-parent="${p.uid || p.email}" class="remove-parent-btn text-on-surface-variant hover:text-error p-1.5 rounded-lg active:scale-95 transition-colors" title="Remove parent administrator access">
+                            <span class="material-symbols-outlined text-base">delete</span>
+                          </button>
+                        ` : ''}
+                      </div>
+                    `;
+                  }).join('')}
+                </div>
+              </div>
+
+              <!-- Connected Household Devices & Session Management Card -->
+              <div class="bg-surface-container rounded-3xl p-5 sm:p-6 border-2 border-secondary-container card-shadow flex flex-col gap-4">
+                <div class="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3 border-b border-surface-container-highest pb-3">
+                  <div class="flex items-center gap-3">
+                    <div class="w-10 h-10 rounded-2xl bg-primary/20 text-primary border border-primary/40 flex items-center justify-center text-xl shadow-xs shrink-0">
+                      <span class="material-symbols-outlined" style="font-variation-settings: 'FILL' 1;">devices</span>
+                    </div>
+                    <div>
+                      <div class="flex items-center gap-2">
+                        <h3 class="font-headline text-base sm:text-lg font-black text-inverse-surface">
+                          Connected Household Devices (${Object.values(state.devices || {}).filter(d => d && !d.revoked).length || 1})
+                        </h3>
+                        <span class="bg-primary/20 text-primary text-[10px] font-black uppercase px-2 py-0.5 rounded-md border border-primary/30">Live Sync</span>
+                      </div>
+                      <p class="text-xs text-on-surface-variant font-bold">Review phones and tablets currently logged into this household. Log out any device to require re-entering the household sync code.</p>
+                    </div>
+                  </div>
+                </div>
+
+                <!-- Devices Grid -->
+                <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+                  ${(() => {
+                    const myDeviceId = firestoreSync.getDeviceId ? firestoreSync.getDeviceId() : (typeof localStorage !== 'undefined' ? localStorage.getItem('stitch_device_id') : 'this_device');
+                    const allDevs = { ...(state.devices || {}) };
+                    if (!allDevs[myDeviceId]) {
+                      allDevs[myDeviceId] = {
+                        deviceId: myDeviceId,
+                        name: 'Hero Device (This Device)',
+                        lastSeen: new Date().toISOString(),
+                        revoked: false
+                      };
+                    }
+                    const devEntries = Object.entries(allDevs);
+                    return devEntries.map(([devId, dev]) => {
+                      const isThisDevice = devId === myDeviceId;
+                      const isRevoked = dev?.revoked === true;
+                      const friendlyFallback = isThisDevice ? `${getDeviceFriendlyName()} (This Device)` : getDeviceFriendlyName();
+                      const devName = dev?.name || friendlyFallback;
+                      const devIcon = dev?.icon || getDeviceIcon(devName);
+                      let lastSeenStr = 'Just now';
+                      if (dev?.lastSeen) {
+                        const diffMs = Date.now() - new Date(dev.lastSeen).getTime();
+                        if (!isNaN(diffMs) && diffMs > 0) {
+                          const diffSec = Math.floor(diffMs / 1000);
+                          if (diffSec < 60) lastSeenStr = 'Just now';
+                          else if (diffSec < 3600) lastSeenStr = `${Math.floor(diffSec / 60)}m ago`;
+                          else if (diffSec < 86400) lastSeenStr = `${Math.floor(diffSec / 3600)}h ago`;
+                          else lastSeenStr = `${Math.floor(diffSec / 86400)}d ago`;
+                        }
+                      }
+
+                      return `
+                        <div class="bg-surface-container-high rounded-2xl p-4 border-2 ${isThisDevice ? 'border-primary/60 shadow-xs ring-1 ring-primary/30' : 'border-surface-container-highest'} flex flex-col justify-between gap-3 shadow-inner">
+                          <div class="flex items-start justify-between gap-2 min-w-0">
+                            <div class="flex items-center gap-3 min-w-0">
+                              <div class="w-10 h-10 rounded-xl ${isThisDevice ? 'bg-primary text-slate-950' : 'bg-surface-container-highest text-on-surface'} flex items-center justify-center text-xl shrink-0 shadow-xs">
+                                <span class="material-symbols-outlined">${devIcon}</span>
+                              </div>
+                              <div class="flex flex-col min-w-0">
+                                <div class="flex items-center gap-1.5 flex-wrap">
+                                  <span class="font-headline text-xs font-black text-inverse-surface truncate">${escapeHtml(devName)}</span>
+                                  ${isThisDevice ? `<span class="bg-primary/20 text-primary text-[9px] font-black px-1.5 py-0.5 rounded border border-primary/40">This Device</span>` : ''}
+                                </div>
+                                <span class="text-[10px] text-on-surface-variant font-mono truncate" title="${devId}">ID: ${devId.length > 18 ? devId.substring(0, 16) + '…' : devId}</span>
+                                <span class="text-[9px] text-on-surface-variant font-bold">Last active: ${lastSeenStr}</span>
+                              </div>
+                            </div>
+                          </div>
+
+                          <div class="flex items-center justify-between pt-2 border-t border-surface-container-highest/60 gap-2">
+                            <span class="text-[10px] font-bold ${isRevoked ? 'text-error flex items-center gap-1' : 'text-primary flex items-center gap-1'}">
+                              <span class="w-1.5 h-1.5 rounded-full ${isRevoked ? 'bg-error' : 'bg-primary animate-pulse'}"></span>
+                              ${isRevoked ? 'Logged Out' : 'Active Session'}
+                            </span>
+
+                            <div class="flex items-center gap-1.5">
+                              ${!isRevoked ? `
+                                <button 
+                                  data-revoke-device="${devId}" 
+                                  data-device-name="${escapeHtml(devName)}"
+                                  class="revoke-device-btn bg-error/15 hover:bg-error/25 text-error border border-error/30 font-headline text-[11px] font-black px-2.5 py-1.5 rounded-lg active:scale-95 transition-all flex items-center gap-1"
+                                  title="Log this device out of the household"
+                                >
+                                  <span class="material-symbols-outlined text-xs">logout</span>
+                                  ${isThisDevice ? 'Log Out This Device' : 'Log Out'}
+                                </button>
+                              ` : `
+                                <button 
+                                  data-remove-device="${devId}" 
+                                  data-device-name="${escapeHtml(devName)}"
+                                  class="remove-device-btn text-[10px] text-on-surface-variant hover:text-error font-bold flex items-center gap-1 border border-surface-container-highest px-2 py-1 rounded-lg hover:bg-surface-container-highest transition-all"
+                                  title="Remove this device from the list"
+                                >
+                                  <span class="material-symbols-outlined text-xs">delete</span>
+                                  Remove
+                                </button>
+                              `}
+                            </div>
+                          </div>
+                        </div>
+                      `;
+                    }).join('');
+                  })()}
+                </div>
+              </div>
+            </div>
+            `
+                : ''
+            }
+          </div>
+
         </section>
       `
           : ''
@@ -1270,46 +1742,65 @@ export function renderParentPortalView() {
             </h3>
 
             <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-              <div class="sm:col-span-2">
-                <label class="text-[10px] uppercase font-black text-on-surface-variant">Task / Routine Title</label>
-                <input id="new-task-title" type="text" placeholder="e.g. Put Away Laundry & Clothes" class="w-full bg-surface-container-high border border-surface-container-highest rounded-xl p-3 text-xs font-bold text-inverse-surface focus:outline-hidden focus:border-primary" />
-              </div>
+              ${renderFormField({
+                id: 'new-task-title',
+                label: 'Task / Routine Title',
+                labelClass: 'text-[10px] uppercase font-black text-on-surface-variant',
+                wrapperClass: 'sm:col-span-2',
+                controlHtml: `<input id="new-task-title" type="text" placeholder="e.g. Put Away Laundry & Clothes" class="w-full bg-surface-container-high border border-surface-container-highest rounded-xl p-3 text-xs font-bold text-inverse-surface focus:outline-hidden focus:border-primary" />`
+              })}
 
-              <div>
-                <label class="text-[10px] uppercase font-black text-on-surface-variant">Zone Assignment</label>
-                <select id="new-task-zone" class="w-full bg-surface-container-high border border-surface-container-highest rounded-xl p-3 text-xs font-bold text-inverse-surface focus:outline-hidden focus:border-primary">
+              ${renderFormField({
+                id: 'new-task-zone',
+                label: 'Zone Assignment',
+                labelClass: 'text-[10px] uppercase font-black text-on-surface-variant',
+                controlHtml: `<select id="new-task-zone" class="w-full bg-surface-container-high border border-surface-container-highest rounded-xl p-3 text-xs font-bold text-inverse-surface focus:outline-hidden focus:border-primary">
                   <option value="Task Forest">Task Forest (Scheduled Chores)</option>
                   <option value="Habit Islands">Habit Islands (Daily Habits)</option>
-                </select>
-              </div>
+                </select>`
+              })}
 
               <div>
-                <label class="text-[10px] uppercase font-black text-on-surface-variant">Time Window / Schedule</label>
-                <input id="new-task-time" type="text" placeholder="e.g. Afternoon 4:00 PM" class="w-full bg-surface-container-high border border-surface-container-highest rounded-xl p-3 text-xs font-bold text-inverse-surface focus:outline-hidden focus:border-primary" />
+                ${renderFormField({
+                  id: 'new-task-time',
+                  label: 'Time Window / Schedule',
+                  labelClass: 'text-[10px] uppercase font-black text-on-surface-variant',
+                  wrapperClass: null,
+                  controlHtml: `<input id="new-task-time" type="text" placeholder="e.g. Afternoon 4:00 PM" class="w-full bg-surface-container-high border border-surface-container-highest rounded-xl p-3 text-xs font-bold text-inverse-surface focus:outline-hidden focus:border-primary" />`
+                })}
                 <label class="mt-2 flex items-center gap-2 text-[11px] font-bold text-on-surface-variant cursor-pointer">
                   <input id="new-task-school-days" type="checkbox" class="accent-primary" />
                   🏫 School days only (rests on weekends, holidays and vacations)
                 </label>
               </div>
 
-              <div>
-                <label class="text-[10px] uppercase font-black text-on-surface-variant">Tokens (🪙 Auto-Issued)</label>
-                <input id="new-task-tokens" type="number" value="25" class="w-full bg-surface-container-high border border-surface-container-highest rounded-xl p-3 text-xs font-bold text-secondary focus:outline-hidden focus:border-secondary" />
-              </div>
+              ${renderFormField({
+                id: 'new-task-tokens',
+                label: 'Tokens (🪙 Auto-Issued)',
+                labelClass: 'text-[10px] uppercase font-black text-on-surface-variant',
+                controlHtml: `<input id="new-task-tokens" type="number" value="25" class="w-full bg-surface-container-high border border-surface-container-highest rounded-xl p-3 text-xs font-bold text-secondary focus:outline-hidden focus:border-secondary" />`
+              })}
 
-              <div>
-                <label class="text-[10px] uppercase font-black text-on-surface-variant">Points (⭐ Parent-Approved)</label>
-                <input id="new-task-points" type="number" value="10" class="w-full bg-surface-container-high border border-surface-container-highest rounded-xl p-3 text-xs font-bold text-tertiary focus:outline-hidden focus:border-tertiary" />
-              </div>
+              ${renderFormField({
+                id: 'new-task-points',
+                label: 'Points (⭐ Parent-Approved)',
+                labelClass: 'text-[10px] uppercase font-black text-on-surface-variant',
+                controlHtml: `<input id="new-task-points" type="number" value="10" class="w-full bg-surface-container-high border border-surface-container-highest rounded-xl p-3 text-xs font-bold text-tertiary focus:outline-hidden focus:border-tertiary" />`
+              })}
 
-              <div class="sm:col-span-2 lg:col-span-2">
-                <label class="text-[10px] uppercase font-black text-on-surface-variant">Description & Guidance</label>
-                <input id="new-task-desc" type="text" placeholder="e.g. Fold shirts and put socks into drawer neatly." class="w-full bg-surface-container-high border border-surface-container-highest rounded-xl p-3 text-xs font-bold text-inverse-surface focus:outline-hidden focus:border-primary" />
-              </div>
+              ${renderFormField({
+                id: 'new-task-desc',
+                label: 'Description & Guidance',
+                labelClass: 'text-[10px] uppercase font-black text-on-surface-variant',
+                wrapperClass: 'sm:col-span-2 lg:col-span-2',
+                controlHtml: `<input id="new-task-desc" type="text" placeholder="e.g. Fold shirts and put socks into drawer neatly." class="w-full bg-surface-container-high border border-surface-container-highest rounded-xl p-3 text-xs font-bold text-inverse-surface focus:outline-hidden focus:border-primary" />`
+              })}
 
-              <div>
-                <label class="text-[10px] uppercase font-black text-on-surface-variant">Icon Style</label>
-                <select id="new-task-icon" class="w-full bg-surface-container-high border border-surface-container-highest rounded-xl p-3 text-xs font-bold text-inverse-surface focus:outline-hidden focus:border-primary">
+              ${renderFormField({
+                id: 'new-task-icon',
+                label: 'Icon Style',
+                labelClass: 'text-[10px] uppercase font-black text-on-surface-variant',
+                controlHtml: `<select id="new-task-icon" class="w-full bg-surface-container-high border border-surface-container-highest rounded-xl p-3 text-xs font-bold text-inverse-surface focus:outline-hidden focus:border-primary">
                   <option value="checkroom">👕 Checkroom / Laundry</option>
                   <option value="menu_book">📚 Reading / Homework</option>
                   <option value="toys">🧸 Toys & Blocks</option>
@@ -1317,8 +1808,8 @@ export function renderParentPortalView() {
                   <option value="pets">🐶 Pet Feeding / Care</option>
                   <option value="music_note">🎵 Music / Instrument</option>
                   <option value="cleaning_services">🧹 Cleaning / Chores</option>
-                </select>
-              </div>
+                </select>`
+              })}
             </div>
 
             <button id="admin-create-task-btn" class="bg-primary text-on-primary font-headline text-xs font-black py-3.5 rounded-xl chunky-btn border-primary-container self-end px-8 mt-2 active:scale-95 hover:brightness-110">
@@ -1397,34 +1888,45 @@ export function renderParentPortalView() {
             </h3>
 
             <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-              <div>
-                <label class="text-[10px] uppercase font-black text-on-surface-variant">Reward Title</label>
-                <input id="new-reward-title" type="text" placeholder="e.g. 1 Hour Trampoline Park" class="w-full bg-surface-container-high border border-surface-container-highest rounded-xl p-3 text-xs font-bold text-inverse-surface focus:outline-hidden focus:border-tertiary" />
-              </div>
+              ${renderFormField({
+                id: 'new-reward-title',
+                label: 'Reward Title',
+                labelClass: 'text-[10px] uppercase font-black text-on-surface-variant',
+                controlHtml: `<input id="new-reward-title" type="text" placeholder="e.g. 1 Hour Trampoline Park" class="w-full bg-surface-container-high border border-surface-container-highest rounded-xl p-3 text-xs font-bold text-inverse-surface focus:outline-hidden focus:border-tertiary" />`
+              })}
 
-              <div>
-                <label class="text-[10px] uppercase font-black text-on-surface-variant">Gold Points Cost (⭐)</label>
-                <input id="new-reward-cost" type="number" placeholder="60" value="60" class="w-full bg-surface-container-high border border-surface-container-highest rounded-xl p-3 text-xs font-bold text-tertiary focus:outline-hidden focus:border-tertiary" />
-              </div>
+              ${renderFormField({
+                id: 'new-reward-cost',
+                label: 'Gold Points Cost (⭐)',
+                labelClass: 'text-[10px] uppercase font-black text-on-surface-variant',
+                controlHtml: `<input id="new-reward-cost" type="number" placeholder="60" value="60" class="w-full bg-surface-container-high border border-surface-container-highest rounded-xl p-3 text-xs font-bold text-tertiary focus:outline-hidden focus:border-tertiary" />`
+              })}
 
-              <div>
-                <label class="text-[10px] uppercase font-black text-on-surface-variant">Category</label>
-                <select id="new-reward-category" class="w-full bg-surface-container-high border border-surface-container-highest rounded-xl p-3 text-xs font-bold text-inverse-surface focus:outline-hidden focus:border-tertiary">
+              ${renderFormField({
+                id: 'new-reward-category',
+                label: 'Category',
+                labelClass: 'text-[10px] uppercase font-black text-on-surface-variant',
+                controlHtml: `<select id="new-reward-category" class="w-full bg-surface-container-high border border-surface-container-highest rounded-xl p-3 text-xs font-bold text-inverse-surface focus:outline-hidden focus:border-tertiary">
                   <option value="Experience">Experience</option>
                   <option value="Outing">Outing</option>
                   <option value="Treat">Treat / Food</option>
                   <option value="Privilege">Privilege / Bedtime</option>
-                </select>
-              </div>
+                </select>`
+              })}
 
-              <div class="sm:col-span-2">
-                <label class="text-[10px] uppercase font-black text-on-surface-variant">Description & Terms</label>
-                <input id="new-reward-desc" type="text" placeholder="e.g. Visit the local trampoline park on Saturday afternoon." class="w-full bg-surface-container-high border border-surface-container-highest rounded-xl p-3 text-xs font-bold text-inverse-surface focus:outline-hidden focus:border-tertiary" />
-              </div>
+              ${renderFormField({
+                id: 'new-reward-desc',
+                label: 'Description & Terms',
+                labelClass: 'text-[10px] uppercase font-black text-on-surface-variant',
+                wrapperClass: 'sm:col-span-2',
+                controlHtml: `<input id="new-reward-desc" type="text" placeholder="e.g. Visit the local trampoline park on Saturday afternoon." class="w-full bg-surface-container-high border border-surface-container-highest rounded-xl p-3 text-xs font-bold text-inverse-surface focus:outline-hidden focus:border-tertiary" />`
+              })}
 
-              <div>
-                <label class="text-[10px] uppercase font-black text-on-surface-variant">3D Graphic Motif</label>
-                <select id="new-reward-icon" class="w-full bg-surface-container-high border border-surface-container-highest rounded-xl p-3 text-xs font-bold text-inverse-surface focus:outline-hidden focus:border-tertiary">
+              ${renderFormField({
+                id: 'new-reward-icon',
+                label: '3D Graphic Motif',
+                labelClass: 'text-[10px] uppercase font-black text-on-surface-variant',
+                controlHtml: `<select id="new-reward-icon" class="w-full bg-surface-container-high border border-surface-container-highest rounded-xl p-3 text-xs font-bold text-inverse-surface focus:outline-hidden focus:border-tertiary">
                   <option value="park">🌳 Park / Adventure</option>
                   <option value="icecream">🍦 Ice Cream / Treat</option>
                   <option value="tv">🎮 Screen Time / Gaming</option>
@@ -1432,8 +1934,8 @@ export function renderParentPortalView() {
                   <option value="hotel">🌙 Late Bedtime</option>
                   <option value="local_pizza">🍕 Pizza Night</option>
                   <option value="stars">⭐ Special Privilege</option>
-                </select>
-              </div>
+                </select>`
+              })}
             </div>
 
             <button id="admin-create-reward-btn" class="bg-tertiary text-on-tertiary font-headline text-xs font-black py-3.5 rounded-xl chunky-btn border-tertiary-container self-end px-8 mt-2 active:scale-95 hover:brightness-110">
@@ -1452,7 +1954,7 @@ export function renderParentPortalView() {
                   <div class="bg-surface-container rounded-2xl p-4 border border-surface-container-highest flex items-center justify-between card-shadow">
                     <div class="flex items-center gap-3.5">
                       <div class="w-12 h-12 rounded-xl bg-surface-container-high text-tertiary flex items-center justify-center text-2xl overflow-hidden p-1 border border-surface-container-highest">
-                        ${r.image ? `<img src="${escapeHtml(safeImageUrl(r.image))}" class="w-full h-full object-contain" />` : `<span class="material-symbols-outlined">${escapeHtml(r.icon)}</span>`}
+                        ${r.image ? renderAccessibleImage({ src: r.image, decorative: true, className: 'w-full h-full object-contain' }) : `<span class="material-symbols-outlined">${escapeHtml(r.icon)}</span>`}
                       </div>
                       <div class="flex flex-col">
                         <span class="text-xs font-black text-inverse-surface">${escapeHtml(r.title)}</span>
@@ -1510,7 +2012,7 @@ export function renderParentPortalView() {
                     <span class="text-xs font-bold text-inverse-surface truncate">${escapeHtml(r.title)}</span>
                   </div>
                   <div class="flex items-center gap-1 shrink-0">
-                    <input type="number" data-pricing-reallife-id="${r.id}" value="${r.costPoints}" class="w-16 bg-surface-container-lowest border border-tertiary/40 rounded-lg p-1.5 text-xs font-black text-tertiary text-center" />
+                    <input type="number" data-pricing-reallife-id="${r.id}" aria-label="${escapeHtml(r.title)} price in Gold Points" value="${r.costPoints}" class="w-16 bg-surface-container-lowest border border-tertiary/40 rounded-lg p-1.5 text-xs font-black text-tertiary text-center" />
                     <span class="text-xs text-tertiary font-bold">⭐</span>
                   </div>
                 </div>
@@ -1552,28 +2054,37 @@ export function renderParentPortalView() {
                   <!-- Price & Stat Bonus Settings -->
                   <div class="grid grid-cols-2 gap-2 pt-2 border-t border-surface-container-highest/60">
                     <!-- Price Input -->
-                    <div class="flex flex-col gap-1">
-                      <label class="text-[9px] font-black uppercase text-on-surface-variant">Price (🪙 Tokens)</label>
-                      <div class="flex items-center gap-1">
-                        <input type="number" data-pricing-digital-id="${g.id}" value="${g.costCoins}" min="1" max="5000" class="w-full bg-surface-container-lowest border border-secondary/40 rounded-lg p-1.5 text-xs font-black text-secondary text-center focus:border-secondary focus:outline-hidden" />
+                    ${renderFormField({
+                      id: `pricing-digital-${g.id}`,
+                      label: 'Price (🪙 Tokens)',
+                      labelClass: 'text-[9px] font-black uppercase text-on-surface-variant',
+                      wrapperClass: 'flex flex-col gap-1',
+                      controlHtml: `<div class="flex items-center gap-1">
+                        <input id="pricing-digital-${escapeHtml(g.id)}" type="number" data-pricing-digital-id="${g.id}" value="${g.costCoins}" min="1" max="5000" class="w-full bg-surface-container-lowest border border-secondary/40 rounded-lg p-1.5 text-xs font-black text-secondary text-center focus:border-secondary focus:outline-hidden" />
                         <span class="text-xs text-secondary font-bold">🪙</span>
-                      </div>
-                    </div>
+                      </div>`
+                    })}
 
                     <!-- Stat Bonus Percentage Input -->
-                    <div class="flex flex-col gap-1">
-                      <label class="text-[9px] font-black uppercase text-on-surface-variant">Stat Bonus (%)</label>
-                      <div class="flex items-center gap-1">
-                        <input type="number" data-statbonus-digital-id="${g.id}" value="${bonusPercent}" min="0" max="200" step="5" class="w-full bg-surface-container-lowest border border-tertiary/40 rounded-lg p-1.5 text-xs font-black text-tertiary text-center focus:border-tertiary focus:outline-hidden" />
+                    ${renderFormField({
+                      id: `statbonus-digital-${g.id}`,
+                      label: 'Stat Bonus (%)',
+                      labelClass: 'text-[9px] font-black uppercase text-on-surface-variant',
+                      wrapperClass: 'flex flex-col gap-1',
+                      controlHtml: `<div class="flex items-center gap-1">
+                        <input id="statbonus-digital-${escapeHtml(g.id)}" type="number" data-statbonus-digital-id="${g.id}" value="${bonusPercent}" min="0" max="200" step="5" class="w-full bg-surface-container-lowest border border-tertiary/40 rounded-lg p-1.5 text-xs font-black text-tertiary text-center focus:border-tertiary focus:outline-hidden" />
                         <span class="text-xs text-tertiary font-bold">%</span>
-                      </div>
-                    </div>
+                      </div>`
+                    })}
                   </div>
 
                   <!-- Stat Boost Type Selector -->
-                  <div class="flex flex-col gap-1">
-                    <label class="text-[9px] font-black uppercase text-on-surface-variant">Bonus Benefit</label>
-                    <select data-statbonus-type-id="${g.id}" class="w-full bg-surface-container-lowest border border-surface-container-highest rounded-lg p-1.5 text-[10px] font-bold text-inverse-surface focus:outline-hidden">
+                  ${renderFormField({
+                    id: `statbonus-type-${g.id}`,
+                    label: 'Bonus Benefit',
+                    labelClass: 'text-[9px] font-black uppercase text-on-surface-variant',
+                    wrapperClass: 'flex flex-col gap-1',
+                    controlHtml: `<select id="statbonus-type-${escapeHtml(g.id)}" data-statbonus-type-id="${g.id}" class="w-full bg-surface-container-lowest border border-surface-container-highest rounded-lg p-1.5 text-[10px] font-bold text-inverse-surface focus:outline-hidden">
                       <option value="coin_boost" ${bonusType === 'coin_boost' ? 'selected' : ''}>🪙 Extra Token Drops</option>
                       <option value="xp_boost" ${bonusType === 'xp_boost' ? 'selected' : ''}>⭐ Adventure XP Multiplier</option>
                       <option value="defense_boost" ${bonusType === 'defense_boost' ? 'selected' : ''}>🛡️ Defense & Armor</option>
@@ -1582,8 +2093,8 @@ export function renderParentPortalView() {
                       <option value="joy_boost" ${bonusType === 'joy_boost' ? 'selected' : ''}>❤️ Happiness & Joy</option>
                       <option value="energy_boost" ${bonusType === 'energy_boost' ? 'selected' : ''}>🔋 Energy Regeneration</option>
                       <option value="hygiene_boost" ${bonusType === 'hygiene_boost' ? 'selected' : ''}>🫧 Cleanliness Recovery</option>
-                    </select>
-                  </div>
+                    </select>`
+                  })}
 
                 </div>
               `;
@@ -1610,7 +2121,7 @@ export function renderParentPortalView() {
                     <span class="text-xs font-bold text-inverse-surface truncate">${t.name}</span>
                   </div>
                   <div class="flex items-center gap-1 shrink-0">
-                    <input type="number" data-pricing-theme-id="${t.id}" value="${t.costCoins}" class="w-20 bg-surface-container-lowest border border-primary/40 rounded-lg p-1.5 text-xs font-black text-secondary text-center" />
+                    <input type="number" data-pricing-theme-id="${t.id}" aria-label="${escapeHtml(t.name)} price in Habit Tokens" value="${t.costCoins}" class="w-20 bg-surface-container-lowest border border-primary/40 rounded-lg p-1.5 text-xs font-black text-secondary text-center" />
                     <span class="text-xs text-secondary font-bold">🪙</span>
                   </div>
                 </div>
@@ -1892,6 +2403,7 @@ export function renderParentPortalView() {
               <input 
                 id="studio-ai-prompt" 
                 type="text" 
+                aria-label="Describe the custom item to generate with AI"
                 value="${escapeHtml(studioPromptText)}"
                 placeholder="${studioActiveCategory === 'weapon' ? 'e.g. Star-Plasma Saber or Hydro Blaster...' : studioActiveCategory === 'gear' ? 'e.g. Phoenix Flame Tiara or Cyber Jetpack...' : studioActiveCategory === 'furniture' ? 'e.g. Starlight Canopy Bed or Holo Gaming Desk...' : studioActiveCategory === 'toy' ? 'e.g. Super Trampoline or Laser Mouse...' : studioActiveCategory === 'food' ? 'e.g. Starberry Bites or Jungle Honeycomb...' : 'e.g. Sugar Plaque Overlord or Bedtime Gremlin...'}"
                 class="flex-1 bg-surface-container-high border border-surface-container-highest rounded-2xl px-4 py-2.5 text-xs font-bold text-inverse-surface focus:outline-hidden focus:border-cyan-400 shadow-inner"
@@ -2064,7 +2576,7 @@ export function renderParentPortalView() {
               ${studioGeneratedImage && Array.isArray(studioImageFeatures) && (studioImageFeatures.includes('edit') || studioImageFeatures.includes('cutout')) ? `
               <!-- Change it / Remove background (only when the image Worker supports them) -->
               <div id="studio-art-tools" class="w-full p-2.5 bg-slate-800/80 rounded-2xl border border-amber-400/30 flex flex-col gap-1.5">
-                <div class="text-[11px] font-bold text-amber-300">✏️ Change the picture</div>
+                <label for="studio-edit-art-input" class="text-[11px] font-bold text-amber-300">✏️ Change the picture</label>
                 ${studioImageFeatures.includes('edit') ? `
                   <div class="flex gap-1.5">
                     <input id="studio-edit-art-input" type="text" maxlength="200" value="${escapeHtml(studioEditText)}" placeholder="make it blue, add stars, bigger handle…" class="flex-1 min-w-0 px-2.5 py-1.5 rounded-xl bg-slate-900 border border-slate-600 text-xs text-white" ${studioArtBusy ? 'disabled' : ''} />
@@ -2119,7 +2631,7 @@ export function renderParentPortalView() {
               <summary class="cursor-pointer text-[11px] font-black text-cyan-300 px-1 py-1 select-none">Advanced 3D options (Spline)</summary>
               <div class="w-full p-2.5 bg-slate-800/80 rounded-2xl border border-cyan-400/30 flex flex-col gap-1.5">
                 <div class="flex items-center justify-between text-[11px] font-bold text-cyan-300">
-                  <span>Spline 3D Presets</span>
+                  <label for="studio-spline-preset-select">Spline 3D Presets</label>
                   <span class="text-[10px] text-slate-400">High-Res</span>
                 </div>
                 <select id="studio-spline-preset-select" class="w-full bg-slate-900 border border-slate-700 rounded-xl p-2 text-xs font-bold text-amber-300 focus:outline-hidden focus:border-cyan-400">
@@ -2134,6 +2646,7 @@ export function renderParentPortalView() {
                   <input 
                     id="studio-spline-url-input" 
                     type="url" 
+                    aria-label="Custom Spline 3D scene URL"
                     value="${escapeHtml(studioActiveSplineUrl)}" 
                     placeholder="Custom Spline URL..." 
                     class="flex-1 bg-slate-900 border border-slate-700 rounded-xl px-2 py-1 text-[11px] text-white focus:outline-hidden focus:border-cyan-400"
@@ -2281,10 +2794,15 @@ export function renderParentPortalView() {
                       </button>
                     `).join('')}
                   </div>
-                  <label class="text-[10px] font-bold text-cyan-300 uppercase tracking-wider mt-2 mb-1 block">Habit Bond Perk</label>
-                  <select id="studio-pet-synergy-select" class="w-full bg-slate-900 border border-slate-700 rounded-xl p-2 text-xs font-bold text-amber-300 focus:outline-hidden focus:border-cyan-400">
+                  ${renderFormField({
+                    id: 'studio-pet-synergy-select',
+                    label: 'Habit Bond Perk',
+                    labelClass: 'text-[10px] font-bold text-cyan-300 uppercase tracking-wider mt-2 mb-1 block',
+                    wrapperClass: null,
+                    controlHtml: `<select id="studio-pet-synergy-select" class="w-full bg-slate-900 border border-slate-700 rounded-xl p-2 text-xs font-bold text-amber-300 focus:outline-hidden focus:border-cyan-400">
                     ${STUDIO_PET_SYNERGIES.map(o => `<option value="${o.key}" ${studioPetSynergy === o.key ? 'selected' : ''}>${o.label}</option>`).join('')}
-                  </select>
+                  </select>`
+                  })}
                 </div>
               ` : studioActiveCategory === 'world_stash' ? `
                 <div class="w-full p-2.5 bg-slate-800/60 rounded-xl border border-slate-700/60 text-[11px] text-slate-300">
@@ -2347,28 +2865,34 @@ export function renderParentPortalView() {
 
               <!-- Name & Archetype in 2 Columns -->
               <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div>
-                  <label class="text-[10px] font-black uppercase text-on-surface-variant block mb-1">Item Name</label>
-                  <input 
+                ${renderFormField({
+                  id: 'studio-item-name',
+                  label: 'Item Name',
+                  labelClass: 'text-[10px] font-black uppercase text-on-surface-variant block mb-1',
+                  controlHtml: `<input 
                     id="studio-item-name" 
                     type="text" 
                     maxlength="60"
                     value="${escapeHtml(studioItemName)}"
                     class="w-full bg-surface-container-high border border-surface-container-highest rounded-xl p-2.5 text-xs font-bold text-inverse-surface focus:outline-hidden focus:border-cyan-400" 
-                  />
-                </div>
+                  />`
+                })}
 
-                <div>
-                  <label class="text-[10px] font-black uppercase text-on-surface-variant block mb-1">Archetype / Slot</label>
-                  ${studioActiveCategory === 'weapon' ? `
-                    <select id="studio-weapon-archetype" class="w-full bg-surface-container-high border border-surface-container-highest rounded-xl p-2.5 text-xs font-bold text-inverse-surface focus:outline-hidden focus:border-cyan-400">
+                ${studioActiveCategory === 'weapon' ? renderFormField({
+                  id: 'studio-weapon-archetype',
+                  label: 'Archetype / Slot',
+                  labelClass: 'text-[10px] font-black uppercase text-on-surface-variant block mb-1',
+                  controlHtml: `<select id="studio-weapon-archetype" class="w-full bg-surface-container-high border border-surface-container-highest rounded-xl p-2.5 text-xs font-bold text-inverse-surface focus:outline-hidden focus:border-cyan-400">
                       <option value="laser_sword" ${studioItemArchetype === 'laser_sword' ? 'selected' : ''}>⚡ Star-Plasma Saber (Energy Blade)</option>
                       <option value="blaster" ${studioItemArchetype === 'blaster' ? 'selected' : ''}>🔫 Turbo Hydro Blaster (Plaque Dissolver)</option>
                       <option value="hammer" ${studioItemArchetype === 'hammer' ? 'selected' : ''}>🔨 Meteor Shockwave Hammer (Smasher)</option>
                       <option value="shield_blaster" ${studioItemArchetype === 'shield_blaster' ? 'selected' : ''}>🛡️ Aegis Spark Cannon (Counter-Beam)</option>
-                    </select>
-                  ` : studioActiveCategory === 'gear' ? `
-                    <select id="studio-gear-archetype" class="w-full bg-surface-container-high border border-surface-container-highest rounded-xl p-2.5 text-xs font-bold text-inverse-surface focus:outline-hidden focus:border-cyan-400">
+                    </select>`
+                }) : studioActiveCategory === 'gear' ? renderFormField({
+                  id: 'studio-gear-archetype',
+                  label: 'Archetype / Slot',
+                  labelClass: 'text-[10px] font-black uppercase text-on-surface-variant block mb-1',
+                  controlHtml: `<select id="studio-gear-archetype" class="w-full bg-surface-container-high border border-surface-container-highest rounded-xl p-2.5 text-xs font-bold text-inverse-surface focus:outline-hidden focus:border-cyan-400">
                       ${studioSelectedSocket === 'head' ? `
                         <option value="visor" ${studioItemArchetype === 'visor' ? 'selected' : ''}>Cyber HUD Visor (Glow Bar)</option>
                         <option value="crown" ${studioItemArchetype === 'crown' ? 'selected' : ''}>Golden Horn Crown (Spikes)</option>
@@ -2389,53 +2913,70 @@ export function renderParentPortalView() {
                         <option value="starlight_bands" ${studioItemArchetype === 'starlight_bands' ? 'selected' : ''}>Starlight Ankle Bands (Glow Rings)</option>
                         <option value="lava_greaves" ${studioItemArchetype === 'lava_greaves' ? 'selected' : ''}>Lava Stomp Greaves (Molten Cracks)</option>
                       `}
-                    </select>
-                  ` : studioActiveCategory === 'furniture' ? `
-                    <select id="studio-furniture-type-select" class="w-full bg-surface-container-high border border-surface-container-highest rounded-xl p-2.5 text-xs font-bold text-inverse-surface focus:outline-hidden focus:border-cyan-400">
+                    </select>`
+                }) : studioActiveCategory === 'furniture' ? renderFormField({
+                  id: 'studio-furniture-type-select',
+                  label: 'Archetype / Slot',
+                  labelClass: 'text-[10px] font-black uppercase text-on-surface-variant block mb-1',
+                  controlHtml: `<select id="studio-furniture-type-select" class="w-full bg-surface-container-high border border-surface-container-highest rounded-xl p-2.5 text-xs font-bold text-inverse-surface focus:outline-hidden focus:border-cyan-400">
                       <option value="bed" ${studioFurnitureType === 'bed' ? 'selected' : ''}>🛏️ Hero Sleeping Bed</option>
                       <option value="desk" ${studioFurnitureType === 'desk' ? 'selected' : ''}>💻 Mission Study Desk</option>
                       <option value="petLounge" ${studioFurnitureType === 'petLounge' ? 'selected' : ''}>🛋️ Pet Lounge / Beanbag</option>
                       <option value="decor" ${studioFurnitureType === 'decor' ? 'selected' : ''}>🏆 Floor Decor / Trophy Stand</option>
                       <option value="rug" ${studioFurnitureType === 'rug' ? 'selected' : ''}>🌈 Room Adventure Rug</option>
-                    </select>
-                  ` : studioActiveCategory === 'toy' ? `
-                    <select id="studio-toy-type-select" class="w-full bg-surface-container-high border border-surface-container-highest rounded-xl p-2.5 text-xs font-bold text-inverse-surface focus:outline-hidden focus:border-cyan-400">
+                    </select>`
+                }) : studioActiveCategory === 'toy' ? renderFormField({
+                  id: 'studio-toy-type-select',
+                  label: 'Archetype / Slot',
+                  labelClass: 'text-[10px] font-black uppercase text-on-surface-variant block mb-1',
+                  controlHtml: `<select id="studio-toy-type-select" class="w-full bg-surface-container-high border border-surface-container-highest rounded-xl p-2.5 text-xs font-bold text-inverse-surface focus:outline-hidden focus:border-cyan-400">
                       <option value="trampoline" ${studioToyType === 'trampoline' ? 'selected' : ''}>🎪 Anti-Gravity Trampoline</option>
                       <option value="ball" ${studioToyType === 'ball' ? 'selected' : ''}>🚀 Turbo Ball Launcher</option>
                       <option value="laser" ${studioToyType === 'laser' ? 'selected' : ''}>✨ Starlight Laser Pointer</option>
                       <option value="puzzle" ${studioToyType === 'puzzle' ? 'selected' : ''}>🧩 Treat Puzzle Box</option>
-                    </select>
-                  ` : studioActiveCategory === 'food' ? `
-                    <select id="studio-food-theme-select" class="w-full bg-surface-container-high border border-surface-container-highest rounded-xl p-2.5 text-xs font-bold text-inverse-surface focus:outline-hidden focus:border-cyan-400">
+                    </select>`
+                }) : studioActiveCategory === 'food' ? renderFormField({
+                  id: 'studio-food-theme-select',
+                  label: 'Archetype / Slot',
+                  labelClass: 'text-[10px] font-black uppercase text-on-surface-variant block mb-1',
+                  controlHtml: `<select id="studio-food-theme-select" class="w-full bg-surface-container-high border border-surface-container-highest rounded-xl p-2.5 text-xs font-bold text-inverse-surface focus:outline-hidden focus:border-cyan-400">
                       <option value="orchard" ${studioFoodTheme === 'orchard' ? 'selected' : ''}>🍎 Orchard Harvest</option>
                       <option value="cosmic" ${studioFoodTheme === 'cosmic' ? 'selected' : ''}>🍓 Cosmic Stardust Berries</option>
                       <option value="jungle" ${studioFoodTheme === 'jungle' ? 'selected' : ''}>🍯 Jungle Honeycomb Feast</option>
                       <option value="ocean" ${studioFoodTheme === 'ocean' ? 'selected' : ''}>🌊 Tidepool Kelp Crunch</option>
-                    </select>
-                  ` : studioActiveCategory === 'pet' ? `
-                    <select id="studio-pet-archetype-select" class="w-full bg-surface-container-high border border-surface-container-highest rounded-xl p-2.5 text-xs font-bold text-inverse-surface focus:outline-hidden focus:border-cyan-400">
+                    </select>`
+                }) : studioActiveCategory === 'pet' ? renderFormField({
+                  id: 'studio-pet-archetype-select',
+                  label: 'Archetype / Slot',
+                  labelClass: 'text-[10px] font-black uppercase text-on-surface-variant block mb-1',
+                  controlHtml: `<select id="studio-pet-archetype-select" class="w-full bg-surface-container-high border border-surface-container-highest rounded-xl p-2.5 text-xs font-bold text-inverse-surface focus:outline-hidden focus:border-cyan-400">
                       ${STUDIO_PET_THEMES.map(t => `<option value="${t.archetype}" ${studioPetArchetype === t.archetype ? 'selected' : ''}>${t.label}</option>`).join('')}
-                    </select>
-                  ` : studioActiveCategory === 'world_stash' ? `
+                    </select>`
+                }) : studioActiveCategory === 'world_stash' ? `
+                  <div>
+                    <span class="text-[10px] font-black uppercase text-on-surface-variant block mb-1">Archetype / Slot</span>
                     <div class="w-full bg-surface-container-high border border-surface-container-highest rounded-xl p-2.5 text-xs font-bold text-on-surface-variant">
                       Set the stash type in the island panel below.
                     </div>
-                  ` : `
-                    <select id="studio-boss-domain-select" class="w-full bg-surface-container-high border border-surface-container-highest rounded-xl p-2.5 text-xs font-bold text-inverse-surface focus:outline-hidden focus:border-cyan-400">
+                  </div>
+                ` : renderFormField({
+                  id: 'studio-boss-domain-select',
+                  label: 'Archetype / Slot',
+                  labelClass: 'text-[10px] font-black uppercase text-on-surface-variant block mb-1',
+                  controlHtml: `<select id="studio-boss-domain-select" class="w-full bg-surface-container-high border border-surface-container-highest rounded-xl p-2.5 text-xs font-bold text-inverse-surface focus:outline-hidden focus:border-cyan-400">
                       <option value="dental" ${studioBossDomain === 'dental' ? 'selected' : ''}>🪥 Dental & Tooth Brushing</option>
                       <option value="bedtime" ${studioBossDomain === 'bedtime' ? 'selected' : ''}>🌙 Sleep & Bedtime Routine</option>
                       <option value="screens" ${studioBossDomain === 'screens' ? 'selected' : ''}>📱 Screen Time Management</option>
                       <option value="nutrition" ${studioBossDomain === 'nutrition' ? 'selected' : ''}>🥦 Healthy Eating & Veggies</option>
-                    </select>
-                  `}
-                </div>
+                    </select>`
+                })}
               </div>
 
               <!-- Price & Aura in 2 Columns -->
               <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 bg-surface-container-high/60 p-3 rounded-2xl border border-surface-container-highest">
                 <div>
                   <div class="flex items-center justify-between mb-1">
-                    <label class="text-[10px] font-black uppercase text-on-surface-variant">Price in Tokens</label>
+                    <label for="studio-gear-price" class="text-[10px] font-black uppercase text-on-surface-variant">Price in Tokens</label>
                     <span class="text-xs font-black text-amber-400">🪙 ${studioItemPrice}</span>
                   </div>
                   <input 
@@ -2449,17 +2990,19 @@ export function renderParentPortalView() {
                   />
                 </div>
 
-                <div>
-                  <label class="text-[10px] font-black uppercase text-on-surface-variant block mb-1">Visual Aura</label>
-                  <select id="studio-item-aura" class="w-full bg-surface-container border border-surface-container-highest rounded-xl p-2 text-xs font-bold text-inverse-surface focus:outline-hidden focus:border-cyan-400">
+                ${renderFormField({
+                  id: 'studio-item-aura',
+                  label: 'Visual Aura',
+                  labelClass: 'text-[10px] font-black uppercase text-on-surface-variant block mb-1',
+                  controlHtml: `<select id="studio-item-aura" class="w-full bg-surface-container border border-surface-container-highest rounded-xl p-2 text-xs font-bold text-inverse-surface focus:outline-hidden focus:border-cyan-400">
                     <option value="none" ${studioItemAura === 'none' ? 'selected' : ''}>None (Metallic)</option>
                     <option value="electric" ${studioItemAura === 'electric' ? 'selected' : ''}>⚡ Electric Spark (Cyan)</option>
                     <option value="fire" ${studioItemAura === 'fire' ? 'selected' : ''}>🔥 Blazing Fire (Orange)</option>
                     <option value="stardust" ${studioItemAura === 'stardust' ? 'selected' : ''}>✨ Stardust Sparkles (Gold)</option>
                     <option value="cosmic" ${studioItemAura === 'cosmic' ? 'selected' : ''}>🌟 Cosmic Aurora (Cyan)</option>
                     <option value="wind" ${studioItemAura === 'wind' ? 'selected' : ''}>🌬️ Wind Swirl (Teal)</option>
-                  </select>
-                </div>
+                  </select>`
+                })}
               </div>
 
               <!-- Gameplay Buffs / Stat Multipliers Card -->
@@ -2477,7 +3020,7 @@ export function renderParentPortalView() {
 
                   <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     <div>
-                      <select id="studio-gear-stat-type" class="w-full bg-surface-container border border-surface-container-highest rounded-xl p-2 text-xs font-bold text-inverse-surface focus:outline-hidden focus:border-cyan-400">
+                      <select id="studio-gear-stat-type" aria-label="Gameplay stat buff type" class="w-full bg-surface-container border border-surface-container-highest rounded-xl p-2 text-xs font-bold text-inverse-surface focus:outline-hidden focus:border-cyan-400">
                         <option value="damage_boost" ${studioStatType === 'damage_boost' ? 'selected' : ''}>⚔️ +Boss Battle Damage</option>
                         ${studioActiveCategory === 'gear' ? `
                           <option value="coin_boost" ${studioStatType === 'coin_boost' ? 'selected' : ''}>🪙 +Habit Tokens</option>
@@ -2490,7 +3033,7 @@ export function renderParentPortalView() {
 
                     <div>
                       <div class="flex items-center justify-between mb-0.5">
-                        <span class="text-[10px] font-black uppercase text-on-surface-variant">Bonus Power</span>
+                        <label for="studio-gear-stat-percent" class="text-[10px] font-black uppercase text-on-surface-variant">Bonus Power</label>
                         <span id="studio-stat-percent-label" class="text-xs font-black text-cyan-400">+${studioStatPercent}%</span>
                       </div>
                       <input 
@@ -2508,7 +3051,7 @@ export function renderParentPortalView() {
               ` : studioActiveCategory === 'furniture' ? `
                 <div class="p-3.5 bg-surface-container-high/60 rounded-2xl border border-surface-container-highest flex flex-col gap-2">
                   <div class="flex items-center justify-between">
-                    <span class="text-xs font-headline font-black text-cyan-400 uppercase tracking-wider">HQ Comfort Level</span>
+                    <label for="studio-furniture-comfort-slider" class="text-xs font-headline font-black text-cyan-400 uppercase tracking-wider">HQ Comfort Level</label>
                     <span id="studio-comfort-badge" class="px-2 py-0.5 rounded-full text-xs font-black bg-cyan-400/20 text-cyan-300 border border-cyan-400/40">
                       +${studioFurnitureComfort} Comfort XP
                     </span>
@@ -2529,7 +3072,7 @@ export function renderParentPortalView() {
               ` : studioActiveCategory === 'toy' ? `
                 <div class="p-3.5 bg-surface-container-high/60 rounded-2xl border border-surface-container-highest flex flex-col gap-2">
                   <div class="flex items-center justify-between">
-                    <span class="text-xs font-headline font-black text-cyan-400 uppercase tracking-wider">Play Session Refill</span>
+                    <label for="studio-toy-amount-slider" class="text-xs font-headline font-black text-cyan-400 uppercase tracking-wider">Play Session Refill</label>
                     <span id="studio-toy-badge" class="px-2 py-0.5 rounded-full text-xs font-black bg-cyan-400/20 text-cyan-300 border border-cyan-400/40">
                       +${studioToyAmount} ${studioToyStat.toUpperCase()}
                     </span>
@@ -2557,22 +3100,28 @@ export function renderParentPortalView() {
                   </div>
 
                   <div class="grid grid-cols-3 gap-2">
-                    <div>
-                      <span class="text-[9px] font-black uppercase text-on-surface-variant block">Hunger</span>
-                      <input id="studio-food-hunger-slider" type="range" min="10" max="60" step="5" value="${studioFoodHungerFill}" class="w-full accent-cyan-400 mt-1" />
-                    </div>
-                    <div>
-                      <span class="text-[9px] font-black uppercase text-on-surface-variant block">Energy</span>
-                      <input id="studio-food-energy-slider" type="range" min="0" max="50" step="5" value="${studioFoodEnergyFill}" class="w-full accent-cyan-400 mt-1" />
-                    </div>
-                    <div>
-                      <span class="text-[9px] font-black uppercase text-on-surface-variant block">Joy</span>
-                      <input id="studio-food-joy-slider" type="range" min="0" max="50" step="5" value="${studioFoodJoyBoost}" class="w-full accent-cyan-400 mt-1" />
-                    </div>
+                    ${renderFormField({
+                      id: 'studio-food-hunger-slider',
+                      label: 'Hunger',
+                      labelClass: 'text-[9px] font-black uppercase text-on-surface-variant block',
+                      controlHtml: `<input id="studio-food-hunger-slider" type="range" min="10" max="60" step="5" value="${studioFoodHungerFill}" class="w-full accent-cyan-400 mt-1" />`
+                    })}
+                    ${renderFormField({
+                      id: 'studio-food-energy-slider',
+                      label: 'Energy',
+                      labelClass: 'text-[9px] font-black uppercase text-on-surface-variant block',
+                      controlHtml: `<input id="studio-food-energy-slider" type="range" min="0" max="50" step="5" value="${studioFoodEnergyFill}" class="w-full accent-cyan-400 mt-1" />`
+                    })}
+                    ${renderFormField({
+                      id: 'studio-food-joy-slider',
+                      label: 'Joy',
+                      labelClass: 'text-[9px] font-black uppercase text-on-surface-variant block',
+                      controlHtml: `<input id="studio-food-joy-slider" type="range" min="0" max="50" step="5" value="${studioFoodJoyBoost}" class="w-full accent-cyan-400 mt-1" />`
+                    })}
                   </div>
 
                   <div class="flex items-center justify-between pt-1 border-t border-surface-container-highest">
-                    <span class="text-[10px] font-black uppercase text-on-surface-variant">Servings per Purchase:</span>
+                    <label for="studio-food-quantity-slider" class="text-[10px] font-black uppercase text-on-surface-variant">Servings per Purchase:</label>
                     <div class="flex items-center gap-2">
                       <input id="studio-food-quantity-slider" type="range" min="1" max="10" step="1" value="${studioFoodQuantity}" class="w-28 accent-cyan-400" />
                       <span id="studio-food-quantity-val" class="text-xs font-black text-cyan-400">${studioFoodQuantity}x</span>
@@ -2606,7 +3155,7 @@ export function renderParentPortalView() {
                         </button>
                       `).join('')}
                     </div>
-                    <select id="studio-landmark-preset-select" class="w-full bg-surface-container border border-surface-container-highest rounded-xl p-2 text-xs font-bold text-inverse-surface mt-1 focus:outline-hidden focus:border-cyan-400">
+                    <select id="studio-landmark-preset-select" aria-label="Landmark biome placement" class="w-full bg-surface-container border border-surface-container-highest rounded-xl p-2 text-xs font-bold text-inverse-surface mt-1 focus:outline-hidden focus:border-cyan-400">
                       ${BIOME_PLACEMENT_PRESETS.map(preset => `
                         <option value="${preset.id}" ${studioLandmarkPreset === preset.id ? 'selected' : ''}>
                           ${preset.name} (${preset.biomeId.replace('_', ' ')})
@@ -2616,14 +3165,14 @@ export function renderParentPortalView() {
                     <div class="grid grid-cols-2 gap-2 mt-1">
                       <div>
                         <div class="flex items-center justify-between text-[10px] font-black uppercase text-on-surface-variant">
-                          <span>Tokens</span>
+                          <label for="studio-landmark-coins-slider">Tokens</label>
                           <span id="studio-landmark-coins-val" class="text-cyan-400">🪙 ${studioLandmarkCoins}</span>
                         </div>
                         <input id="studio-landmark-coins-slider" type="range" min="15" max="100" step="5" value="${studioLandmarkCoins}" class="w-full accent-cyan-400 mt-1" />
                       </div>
                       <div>
                         <div class="flex items-center justify-between text-[10px] font-black uppercase text-on-surface-variant">
-                          <span>Sparks</span>
+                          <label for="studio-landmark-sparks-slider">Sparks</label>
                           <span id="studio-landmark-sparks-val" class="text-cyan-400">⚡ ${studioLandmarkSparks}</span>
                         </div>
                         <input id="studio-landmark-sparks-slider" type="range" min="5" max="50" step="5" value="${studioLandmarkSparks}" class="w-full accent-cyan-400 mt-1" />
@@ -2631,17 +3180,17 @@ export function renderParentPortalView() {
                     </div>
                   ` : `
                     <div class="flex items-center justify-between text-xs font-bold text-amber-400">
-                      <span>Habit Streak Required:</span>
+                      <label for="studio-stash-streak-slider">Habit Streak Required:</label>
                       <span id="studio-stash-streak-val">🔥 ${studioBountyStreakDays}-Day Streak</span>
                     </div>
                     <input id="studio-stash-streak-slider" type="range" min="1" max="14" step="1" value="${studioBountyStreakDays}" class="w-full accent-amber-400" />
-                    <select id="studio-stash-biome-select" class="w-full bg-surface-container border border-surface-container-highest rounded-xl p-2 text-xs font-bold text-inverse-surface focus:outline-hidden focus:border-cyan-400">
+                    <select id="studio-stash-biome-select" aria-label="Streak crate biome" class="w-full bg-surface-container border border-surface-container-highest rounded-xl p-2 text-xs font-bold text-inverse-surface focus:outline-hidden focus:border-cyan-400">
                       <option value="whispering_meadows">Whispering Meadows (Morning)</option>
                       <option value="sunken_lagoon">Sunken Lagoon (Afternoon)</option>
                       <option value="molten_volcano">Molten Volcano (Evening)</option>
                       <option value="crystal_summit">Crystal Summit (Bedtime)</option>
                     </select>
-                    <input id="studio-stash-coins-slider" type="range" min="50" max="300" step="25" value="${studioItemPrice || 100}" class="w-full accent-cyan-400" />
+                    <input id="studio-stash-coins-slider" aria-label="Streak crate token reward" type="range" min="50" max="300" step="25" value="${studioItemPrice || 100}" class="w-full accent-cyan-400" />
                   `}
                 </div>
               ` : studioActiveCategory === 'pet' ? `
@@ -2651,8 +3200,13 @@ export function renderParentPortalView() {
                     <span class="px-2 py-0.5 rounded-full text-xs font-black bg-cyan-400/20 text-cyan-300 border border-cyan-400/40">🥚 3 taps to hatch</span>
                   </div>
                   <p class="text-[11px] text-on-surface-variant">The companion arrives as a Magic Egg in the Pet Sanctuary. It bonds with the chosen habit.</p>
-                  <label class="text-[10px] font-black uppercase text-on-surface-variant block">Sleepy voice line</label>
-                  <input id="studio-pet-sleep-input" type="text" maxlength="160" value="${escapeHtml(studioPetSleep)}" class="w-full bg-surface-container border border-surface-container-highest rounded-xl p-2 text-xs font-bold text-inverse-surface focus:outline-hidden focus:border-cyan-400" />
+                  ${renderFormField({
+                    id: 'studio-pet-sleep-input',
+                    label: 'Sleepy voice line',
+                    labelClass: 'text-[10px] font-black uppercase text-on-surface-variant block',
+                    wrapperClass: null,
+                    controlHtml: `<input id="studio-pet-sleep-input" type="text" maxlength="160" value="${escapeHtml(studioPetSleep)}" class="w-full bg-surface-container border border-surface-container-highest rounded-xl p-2 text-xs font-bold text-inverse-surface focus:outline-hidden focus:border-cyan-400" />`
+                  })}
                 </div>
               ` : `
                 <div class="p-3.5 bg-surface-container-high/60 rounded-2xl border border-surface-container-highest flex flex-col gap-2">
@@ -2663,34 +3217,40 @@ export function renderParentPortalView() {
                     </span>
                   </div>
                   <div class="grid grid-cols-2 gap-3">
-                    <div>
-                      <span class="text-[9px] font-black uppercase text-on-surface-variant block mb-1">Health (HP)</span>
-                      <input id="studio-boss-hp-slider" type="range" min="100" max="500" step="25" value="${studioBossHp}" class="w-full accent-cyan-400" />
-                    </div>
-                    <div>
-                      <span class="text-[9px] font-black uppercase text-on-surface-variant block mb-1">Token Bounty</span>
-                      <input id="studio-boss-coins-slider" type="range" min="20" max="120" step="10" value="${studioBossCoins}" class="w-full accent-cyan-400" />
-                    </div>
+                    ${renderFormField({
+                      id: 'studio-boss-hp-slider',
+                      label: 'Health (HP)',
+                      labelClass: 'text-[9px] font-black uppercase text-on-surface-variant block mb-1',
+                      controlHtml: `<input id="studio-boss-hp-slider" type="range" min="100" max="500" step="25" value="${studioBossHp}" class="w-full accent-cyan-400" />`
+                    })}
+                    ${renderFormField({
+                      id: 'studio-boss-coins-slider',
+                      label: 'Token Bounty',
+                      labelClass: 'text-[9px] font-black uppercase text-on-surface-variant block mb-1',
+                      controlHtml: `<input id="studio-boss-coins-slider" type="range" min="20" max="120" step="10" value="${studioBossCoins}" class="w-full accent-cyan-400" />`
+                    })}
                   </div>
                 </div>
               `}
 
               <!-- Lore & Voice Line -->
               <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div>
-                  <label class="text-[10px] font-black uppercase text-on-surface-variant block mb-1">Lore / Description</label>
-                  <input 
+                ${renderFormField({
+                  id: 'studio-item-desc',
+                  label: 'Lore / Description',
+                  labelClass: 'text-[10px] font-black uppercase text-on-surface-variant block mb-1',
+                  controlHtml: `<input 
                     id="studio-item-desc" 
                     type="text" 
                     maxlength="160"
                     value="${escapeHtml(studioItemDesc)}"
                     placeholder="e.g. Forged from starlight for extra courage!"
                     class="w-full bg-surface-container-high border border-surface-container-highest rounded-xl p-2.5 text-xs font-bold text-inverse-surface focus:outline-hidden focus:border-cyan-400" 
-                  />
-                </div>
+                  />`
+                })}
 
                 <div>
-                  <label class="text-[10px] font-black uppercase text-on-surface-variant block mb-1 flex items-center gap-1">
+                  <label for="studio-item-voiceline" class="text-[10px] font-black uppercase text-on-surface-variant block mb-1 flex items-center gap-1">
                     <span class="material-symbols-outlined text-xs text-cyan-400">record_voice_over</span>
                     <span>${studioActiveCategory === 'boss' ? 'Boss Taunt Rally' : 'Rex Voice Line'}</span>
                   </label>
@@ -2705,7 +3265,7 @@ export function renderParentPortalView() {
                 </div>
 
                 <div>
-                  <label class="text-[10px] font-black uppercase text-on-surface-variant block mb-1 flex items-center gap-1">
+                  <label for="studio-crafted-by-input" class="text-[10px] font-black uppercase text-on-surface-variant block mb-1 flex items-center gap-1">
                     <span class="material-symbols-outlined text-xs text-amber-400">palette</span>
                     <span>Crafted By (Author Signature Badge)</span>
                   </label>
@@ -2748,31 +3308,36 @@ export function renderParentPortalView() {
                   </label>
                 </div>
 
-                <div class="flex items-center gap-2">
-                  <span class="text-xs text-slate-300 font-bold">Target Hero:</span>
-                  <select id="studio-target-child-select" class="flex-1 bg-slate-900 border border-slate-700 rounded-xl p-1.5 text-xs font-bold text-cyan-300">
+                ${renderFormField({
+                  id: 'studio-target-child-select',
+                  label: 'Target Hero:',
+                  labelClass: 'text-xs text-slate-300 font-bold',
+                  wrapperClass: 'flex items-center gap-2',
+                  controlHtml: `<select id="studio-target-child-select" class="flex-1 bg-slate-900 border border-slate-700 rounded-xl p-1.5 text-xs font-bold text-cyan-300">
                     <option value="all">🌟 All Children in Household</option>
                     ${(store.getState().heroes || []).map(h => `
                       <option value="${h.id}" ${studioTargetChildProfile === h.id ? 'selected' : ''}>🦸 ${escapeHtml(h.name)}</option>
                     `).join('')}
-                  </select>
-                </div>
+                  </select>`
+                })}
 
                 ${studioDeliveryMethod === 'habit_bounty' ? `
                   <div class="flex flex-col gap-2 pt-2 border-t border-slate-700">
-                    <div class="flex items-center justify-between text-xs text-slate-300 font-bold">
-                      <span>Habit:</span>
-                      <select id="studio-bounty-habit-select" class="bg-slate-900 border border-slate-700 rounded-xl p-1.5 text-xs text-cyan-300 font-bold">
+                    ${renderFormField({
+                      id: 'studio-bounty-habit-select',
+                      label: 'Habit:',
+                      wrapperClass: 'flex items-center justify-between text-xs text-slate-300 font-bold',
+                      controlHtml: `<select id="studio-bounty-habit-select" class="bg-slate-900 border border-slate-700 rounded-xl p-1.5 text-xs text-cyan-300 font-bold">
                         <option value="brush_teeth" ${studioBountyHabitId === 'brush_teeth' ? 'selected' : ''}>🪥 Brush Teeth</option>
                         <option value="drink_water" ${studioBountyHabitId === 'drink_water' ? 'selected' : ''}>💧 Drink Water</option>
                         <option value="tidy_toys" ${studioBountyHabitId === 'tidy_toys' ? 'selected' : ''}>🧸 Tidy Up Toys</option>
                         <option value="eat_healthy_snack" ${studioBountyHabitId === 'eat_healthy_snack' ? 'selected' : ''}>🍎 Healthy Snack</option>
                         <option value="make_bed" ${studioBountyHabitId === 'make_bed' ? 'selected' : ''}>🛏️ Make Bed</option>
                         <option value="any" ${studioBountyHabitId === 'any' ? 'selected' : ''}>⭐ Any Habit</option>
-                      </select>
-                    </div>
+                      </select>`
+                    })}
                     <div class="flex items-center justify-between text-xs text-slate-300 font-bold">
-                      <span>Streak:</span>
+                      <label for="studio-bounty-streak-slider">Streak:</label>
                       <span id="studio-bounty-streak-val" class="text-cyan-300 font-black">${studioBountyStreakDays} Days</span>
                     </div>
                     <input type="range" id="studio-bounty-streak-slider" min="1" max="7" value="${studioBountyStreakDays}" class="w-full accent-cyan-400" />
@@ -2852,7 +3417,7 @@ export function renderParentPortalView() {
                     <div class="p-3.5 rounded-2xl bg-surface-container-high border-2 border-cyan-400/40 shadow-md flex flex-col justify-between gap-2.5">
                       <div class="flex items-start gap-3">
                         <div class="w-10 h-10 rounded-xl bg-cyan-950/80 border border-cyan-400/40 flex items-center justify-center text-xl shadow-sm shrink-0">
-                          ${item.image ? `<img src="${escapeHtml(safeImageUrl(item.image))}" class="w-8 h-8 object-contain" />` : `<span class="material-symbols-outlined text-cyan-300">swords</span>`}
+                          ${item.image ? renderAccessibleImage({ src: item.image, decorative: true, className: 'w-8 h-8 object-contain' }) : `<span class="material-symbols-outlined text-cyan-300">swords</span>`}
                         </div>
                         <div class="min-w-0 flex-1">
                           <div class="flex items-center gap-1.5 flex-wrap">
@@ -2888,7 +3453,7 @@ export function renderParentPortalView() {
                     <div class="p-3.5 rounded-2xl bg-surface-container-high border-2 border-amber-400/30 shadow-md flex flex-col justify-between gap-2.5">
                       <div class="flex items-start gap-3">
                         <div class="w-10 h-10 rounded-xl flex items-center justify-center text-xl shadow-sm shrink-0" style="background-color: ${item.primaryColor || '#06b6d4'};">
-                          ${item.image ? `<img src="${escapeHtml(safeImageUrl(item.image))}" class="w-8 h-8 object-contain" />` : `<span class="material-symbols-outlined text-white">${escapeHtml(item.icon || 'shield')}</span>`}
+                          ${item.image ? renderAccessibleImage({ src: item.image, decorative: true, className: 'w-8 h-8 object-contain' }) : `<span class="material-symbols-outlined text-white">${escapeHtml(item.icon || 'shield')}</span>`}
                         </div>
                         <div class="min-w-0 flex-1">
                           <div class="flex items-center gap-1.5">
@@ -3252,6 +3817,7 @@ export function renderParentPortalView() {
               <input
                 id="analytics-chat-input"
                 type="text"
+                aria-label="Ask AI Data Assistant"
                 autocomplete="off"
                 placeholder="Ask about routines, screen balance, streaks, or pending chores..."
                 class="flex-1 bg-surface-container-high border border-surface-container-highest focus:border-primary focus:ring-1 focus:ring-primary rounded-2xl px-4 py-3 text-xs sm:text-sm text-on-surface placeholder:text-on-surface-variant/60 font-semibold transition-all outline-none"
@@ -3297,7 +3863,7 @@ export function renderParentPortalView() {
               <!-- Executive Summary -->
               <div class="bg-surface-container-lowest/80 p-4 rounded-2xl border border-surface-container-highest">
                 <span class="text-[10px] font-black uppercase text-secondary tracking-wider block mb-1">Family Momentum Summary</span>
-                <p class="text-xs sm:text-sm font-bold text-inverse-surface leading-relaxed">${activeParentInsights.executiveSummary || 'Your little heroes are making steady progress!'}</p>
+                <p class="text-xs sm:text-sm font-bold text-inverse-surface leading-relaxed">${escapeHtml(activeParentInsights.executiveSummary || 'Your little heroes are making steady progress!')}</p>
               </div>
 
               <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -3308,7 +3874,7 @@ export function renderParentPortalView() {
                     <span>Praise & Celebrate</span>
                   </span>
                   <ul class="flex flex-col gap-1.5 text-xs font-semibold text-inverse-surface">
-                    ${(activeParentInsights.praiseHighlights || ['Consistent daily habit completion']).map(p => `<li class="flex items-start gap-1.5"><span class="text-emerald-400">✓</span><span>${p}</span></li>`).join('')}
+                    ${(activeParentInsights.praiseHighlights || ['Consistent daily habit completion']).map(p => `<li class="flex items-start gap-1.5"><span class="text-emerald-400">✓</span><span>${escapeHtml(p)}</span></li>`).join('')}
                   </ul>
                 </div>
 
@@ -3319,21 +3885,81 @@ export function renderParentPortalView() {
                     <span>Pediatric Advice</span>
                   </span>
                   <ul class="flex flex-col gap-1.5 text-xs font-semibold text-inverse-surface">
-                    ${(activeParentInsights.parentTips || ['Praise small daily efforts']).map(t => `<li class="flex items-start gap-1.5"><span class="text-sky-400">💡</span><span>${t}</span></li>`).join('')}
+                    ${(activeParentInsights.parentTips || ['Praise small daily efforts']).map(t => `<li class="flex items-start gap-1.5"><span class="text-sky-400">💡</span><span>${escapeHtml(t)}</span></li>`).join('')}
                   </ul>
                 </div>
               </div>
 
-              <!-- Recommended Bonding Reward -->
-              ${activeParentInsights.recommendedReward ? `
-                <div class="bg-amber-500/10 border border-amber-500/30 p-3.5 rounded-2xl flex items-center gap-3">
-                  <span class="text-2xl">🎁</span>
-                  <div class="flex flex-col">
-                    <span class="text-[10px] font-black uppercase text-amber-400">Suggested Real-World Bonding Reward</span>
-                    <span class="text-xs font-bold text-inverse-surface">${activeParentInsights.recommendedReward}</span>
+              <!-- Habit Focus Areas (Actionable Steering) -->
+              ${Array.isArray(activeParentInsights.habitFocusAreas) && activeParentInsights.habitFocusAreas.length > 0 ? (() => {
+                const targetInsightsHero = selectedAnalyticsKidId === 'all'
+                  ? (state.selectedHero || heroes[0])
+                  : (heroes.find((h) => h.id === selectedAnalyticsKidId) || state.selectedHero || heroes[0]);
+                const activeHeroFocus = resolveEffectiveFocusHabits(targetInsightsHero, settings);
+                return `
+                  <div class="bg-surface-container-lowest/80 p-4 rounded-2xl border border-primary/30 flex flex-col gap-2.5">
+                    <div class="flex items-center justify-between gap-2">
+                      <span class="text-[10px] font-black uppercase text-primary tracking-wider flex items-center gap-1">
+                        <span class="material-symbols-outlined text-xs">target</span>
+                        <span>Recommended Focus Habits</span>
+                      </span>
+                      ${targetInsightsHero ? `<span class="text-[10px] font-bold text-on-surface-variant">Applies to ${escapeHtml(targetInsightsHero.name)}</span>` : ''}
+                    </div>
+                    <div class="flex flex-wrap gap-2">
+                      ${activeParentInsights.habitFocusAreas.map((area) => {
+                        const slug = mapSuggestedHabitToSlug(String(area));
+                        const isApplied = Boolean(slug && targetInsightsHero?.focusHabits?.includes(slug));
+                        const fallbackApplied = Boolean(slug && !targetInsightsHero?.focusHabits?.length && activeHeroFocus.includes(slug));
+                        return `
+                          <button
+                            type="button"
+                            class="insights-apply-habit-btn px-3 py-1.5 rounded-full text-xs font-bold border transition-all flex items-center gap-1.5 ${
+                              isApplied
+                                ? 'bg-primary/20 border-primary text-primary'
+                                : 'bg-surface-container border-tertiary/40 text-tertiary hover:bg-tertiary/10'
+                            }"
+                            data-habit-slug="${escapeHtml(slug || '')}"
+                            data-hero-id="${escapeHtml(targetInsightsHero?.id || '')}"
+                            ${!slug || !targetInsightsHero ? 'disabled' : ''}
+                          >
+                            <span>${escapeHtml(String(area))}</span>
+                            <span>${isApplied ? '✓ Applied' : (fallbackApplied ? '+ Pin to Child' : '+ Apply')}</span>
+                          </button>
+                        `;
+                      }).join('')}
+                    </div>
                   </div>
-                </div>
-              ` : ''}
+                `;
+              })() : ''}
+
+              <!-- Recommended Bonding Reward -->
+              ${activeParentInsights.recommendedReward ? (() => {
+                const insightsRewardAdded = isRewardInHeroShop(activeParentInsights.recommendedReward, realLifeRewards);
+                return `
+                  <div class="bg-amber-500/10 border border-amber-500/30 p-3.5 rounded-2xl flex flex-wrap items-center justify-between gap-3">
+                    <div class="flex items-center gap-3 min-w-0">
+                      <span class="text-2xl">🎁</span>
+                      <div class="flex flex-col min-w-0">
+                        <span class="text-[10px] font-black uppercase text-amber-400">Suggested Real-World Bonding Reward</span>
+                        <span class="text-xs font-bold text-inverse-surface">${escapeHtml(activeParentInsights.recommendedReward)}</span>
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      class="insights-add-reward-btn px-3.5 py-2 rounded-xl font-headline text-xs font-black flex items-center gap-1.5 transition-all ${
+                        insightsRewardAdded
+                          ? 'bg-primary/20 text-primary border border-primary/40 cursor-default'
+                          : 'bg-secondary text-on-secondary hover:brightness-110 active:scale-95'
+                      }"
+                      data-reward-title="${escapeHtml(activeParentInsights.recommendedReward)}"
+                      ${insightsRewardAdded ? 'disabled' : ''}
+                    >
+                      <span class="material-symbols-outlined text-sm">${insightsRewardAdded ? 'check_circle' : 'add_shopping_cart'}</span>
+                      <span>${insightsRewardAdded ? 'Added to Hero Shop' : 'Add to Hero Shop'}</span>
+                    </button>
+                  </div>
+                `;
+              })() : ''}
             </div>
           `
               : `
@@ -3556,7 +4182,12 @@ export function renderParentPortalView() {
                   <div class="bg-surface-container-high rounded-2xl p-4 border-2 border-surface-container-highest flex flex-col gap-3">
                     <div class="flex items-center justify-between">
                       <div class="flex items-center gap-2.5">
-                        <img src="${escapeHtml(safeImageUrl(h.avatar, KID_AVATARS[0].url))}" class="w-10 h-10 rounded-full border-2 border-primary object-cover" />
+                        ${renderAccessibleImage({
+                          src: h.avatar,
+                          fallbackSrc: KID_AVATARS[0].url,
+                          decorative: true,
+                          className: 'w-10 h-10 rounded-full border-2 border-primary object-cover'
+                        })}
                         <div class="flex flex-col">
                           <span class="font-headline text-sm font-black text-inverse-surface">${escapeHtml(h.name)}</span>
                           <span class="text-[10px] text-on-surface-variant font-bold">${escapeHtml(h.role)}</span>
@@ -3572,28 +4203,45 @@ export function renderParentPortalView() {
                     </div>
 
                     <!-- 3 Difficulty Toggle Buttons for this Child -->
-                    <div class="grid grid-cols-3 gap-2 text-center">
-                      <button data-kid-id="${h.id}" data-diff-level="easy" class="kid-diff-btn rounded-xl p-2.5 flex flex-col items-center justify-center gap-1 border-2 transition-all ${
-                        currentDiff === 'easy' ? 'bg-primary text-on-primary border-primary-container shadow-xs font-black' : 'bg-surface-container hover:bg-surface-bright text-on-surface-variant border-surface-container-highest'
-                      }">
+                    ${renderToggleGroup({
+                      ariaLabel: `Difficulty level for ${h.name}`,
+                      className: 'grid grid-cols-3 gap-2 text-center',
+                      items: [
+                        {
+                          pressed: currentDiff === 'easy',
+                          dataAttrs: { 'data-kid-id': h.id, 'data-diff-level': 'easy' },
+                          className: `kid-diff-btn rounded-xl p-2.5 flex flex-col items-center justify-center gap-1 border-2 transition-all ${
+                            currentDiff === 'easy' ? 'bg-primary text-on-primary border-primary-container shadow-xs font-black' : 'bg-surface-container hover:bg-surface-bright text-on-surface-variant border-surface-container-highest'
+                          }`,
+                          content: `
                         <span class="text-xs font-headline font-black">Easy</span>
                         <span class="text-[9px] leading-tight ${currentDiff === 'easy' ? 'text-on-primary/90' : 'text-on-surface-variant'}">Pre-K & K · Voice Prompts</span>
-                      </button>
-
-                      <button data-kid-id="${h.id}" data-diff-level="medium" class="kid-diff-btn rounded-xl p-2.5 flex flex-col items-center justify-center gap-1 border-2 transition-all ${
-                        currentDiff === 'medium' ? 'bg-secondary text-on-secondary border-secondary-container shadow-xs font-black' : 'bg-surface-container hover:bg-surface-bright text-on-surface-variant border-surface-container-highest'
-                      }">
+                      `
+                        },
+                        {
+                          pressed: currentDiff === 'medium',
+                          dataAttrs: { 'data-kid-id': h.id, 'data-diff-level': 'medium' },
+                          className: `kid-diff-btn rounded-xl p-2.5 flex flex-col items-center justify-center gap-1 border-2 transition-all ${
+                            currentDiff === 'medium' ? 'bg-secondary text-on-secondary border-secondary-container shadow-xs font-black' : 'bg-surface-container hover:bg-surface-bright text-on-surface-variant border-surface-container-highest'
+                          }`,
+                          content: `
                         <span class="text-xs font-headline font-black">Medium</span>
                         <span class="text-[9px] leading-tight ${currentDiff === 'medium' ? 'text-on-secondary/90' : 'text-on-surface-variant'}">Kindergarten Stretch</span>
-                      </button>
-
-                      <button data-kid-id="${h.id}" data-diff-level="hard" class="kid-diff-btn rounded-xl p-2.5 flex flex-col items-center justify-center gap-1 border-2 transition-all ${
-                        currentDiff === 'hard' ? 'bg-error text-on-error border-error-container shadow-xs font-black' : 'bg-surface-container hover:bg-surface-bright text-on-surface-variant border-surface-container-highest'
-                      }">
+                      `
+                        },
+                        {
+                          pressed: currentDiff === 'hard',
+                          dataAttrs: { 'data-kid-id': h.id, 'data-diff-level': 'hard' },
+                          className: `kid-diff-btn rounded-xl p-2.5 flex flex-col items-center justify-center gap-1 border-2 transition-all ${
+                            currentDiff === 'hard' ? 'bg-error text-on-error border-error-container shadow-xs font-black' : 'bg-surface-container hover:bg-surface-bright text-on-surface-variant border-surface-container-highest'
+                          }`,
+                          content: `
                         <span class="text-xs font-headline font-black">Hard</span>
                         <span class="text-[9px] leading-tight ${currentDiff === 'hard' ? 'text-on-error/90' : 'text-on-surface-variant'}">2nd Grade · Advanced</span>
-                      </button>
-                    </div>
+                      `
+                        }
+                      ]
+                    })}
 
                     <div class="flex items-center justify-between pt-2 border-t border-surface-container-highest">
                       <p class="text-[10px] text-on-surface-variant italic">
@@ -3624,17 +4272,36 @@ export function renderParentPortalView() {
               <p class="text-xs text-on-surface-variant font-medium">The default for every boss. A boss you craft in the Studio keeps the length you picked for it.</p>
             </div>
 
-            <div class="flex gap-3">
-              <button data-duration="60" class="ar-duration-btn flex-1 py-3 rounded-xl font-headline text-xs font-black ${
-                settings.arBattleDuration === 60 ? 'bg-primary text-on-primary chunky-btn-sm' : 'bg-surface-container-high text-on-surface-variant'
-              }">1 Minute</button>
-              <button data-duration="120" class="ar-duration-btn flex-1 py-3 rounded-xl font-headline text-xs font-black ${
-                settings.arBattleDuration === 120 ? 'bg-primary text-on-primary chunky-btn-sm' : 'bg-surface-container-high text-on-surface-variant'
-              }">2 Minutes (Recommended)</button>
-              <button data-duration="180" class="ar-duration-btn flex-1 py-3 rounded-xl font-headline text-xs font-black ${
-                settings.arBattleDuration === 180 ? 'bg-primary text-on-primary chunky-btn-sm' : 'bg-surface-container-high text-on-surface-variant'
-              }">3 Minutes</button>
-            </div>
+            ${renderToggleGroup({
+              ariaLabel: 'Toothbrush battle length',
+              className: 'flex gap-3',
+              items: [
+                {
+                  pressed: settings.arBattleDuration === 60,
+                  dataAttrs: { 'data-duration': '60' },
+                  className: `ar-duration-btn flex-1 py-3 rounded-xl font-headline text-xs font-black ${
+                    settings.arBattleDuration === 60 ? 'bg-primary text-on-primary chunky-btn-sm' : 'bg-surface-container-high text-on-surface-variant'
+                  }`,
+                  content: '1 Minute'
+                },
+                {
+                  pressed: settings.arBattleDuration === 120,
+                  dataAttrs: { 'data-duration': '120' },
+                  className: `ar-duration-btn flex-1 py-3 rounded-xl font-headline text-xs font-black ${
+                    settings.arBattleDuration === 120 ? 'bg-primary text-on-primary chunky-btn-sm' : 'bg-surface-container-high text-on-surface-variant'
+                  }`,
+                  content: '2 Minutes (Recommended)'
+                },
+                {
+                  pressed: settings.arBattleDuration === 180,
+                  dataAttrs: { 'data-duration': '180' },
+                  className: `ar-duration-btn flex-1 py-3 rounded-xl font-headline text-xs font-black ${
+                    settings.arBattleDuration === 180 ? 'bg-primary text-on-primary chunky-btn-sm' : 'bg-surface-container-high text-on-surface-variant'
+                  }`,
+                  content: '3 Minutes'
+                }
+              ]
+            })}
 
             <div class="flex flex-col gap-2 pt-3 border-t border-surface-container-highest">
               <div class="flex flex-col gap-0.5">
@@ -3670,7 +4337,12 @@ export function renderParentPortalView() {
                 return `
                   <div class="bg-surface-container-high rounded-2xl p-4 border-2 border-surface-container-highest flex flex-col gap-3">
                     <div class="flex items-center gap-2.5">
-                      <img src="${escapeHtml(safeImageUrl(h.avatar, KID_AVATARS[0].url))}" class="w-10 h-10 rounded-full border-2 border-primary object-cover" />
+                      ${renderAccessibleImage({
+                        src: h.avatar,
+                        fallbackSrc: KID_AVATARS[0].url,
+                        decorative: true,
+                        className: 'w-10 h-10 rounded-full border-2 border-primary object-cover'
+                      })}
                       <div class="flex flex-col">
                         <span class="font-headline text-sm font-black text-inverse-surface">${escapeHtml(h.name)}</span>
                         <span class="text-[10px] text-on-surface-variant font-bold">Today's Reminders</span>
@@ -3678,19 +4350,31 @@ export function renderParentPortalView() {
                     </div>
 
                     <div class="grid grid-cols-2 gap-2">
-                      <button data-kid-id="${h.id}" data-reminder-type="floss" class="hygiene-reminder-toggle-btn rounded-xl p-2.5 flex flex-col items-center justify-center gap-1 border-2 transition-all ${
-                        flossOn ? 'bg-primary text-on-primary border-primary-container shadow-xs font-black' : 'bg-surface-container hover:bg-surface-bright text-on-surface-variant border-surface-container-highest'
-                      }">
+                      ${renderToggleButton({
+                        pressed: Boolean(flossOn),
+                        dataAttrs: { 'data-kid-id': h.id, 'data-reminder-type': 'floss' },
+                        ariaLabel: `Floss reminder for ${h.name}`,
+                        className: `hygiene-reminder-toggle-btn rounded-xl p-2.5 flex flex-col items-center justify-center gap-1 border-2 transition-all ${
+                          flossOn ? 'bg-primary text-on-primary border-primary-container shadow-xs font-black' : 'bg-surface-container hover:bg-surface-bright text-on-surface-variant border-surface-container-highest'
+                        }`,
+                        content: `
                         <span class="material-symbols-outlined text-lg" style="font-variation-settings: 'FILL' 1;">health_and_safety</span>
                         <span class="text-[11px] font-headline font-black">Floss${flossOn ? ' ✓' : ''}</span>
-                      </button>
+                      `
+                      })}
 
-                      <button data-kid-id="${h.id}" data-reminder-type="mouthwash" class="hygiene-reminder-toggle-btn rounded-xl p-2.5 flex flex-col items-center justify-center gap-1 border-2 transition-all ${
-                        mouthwashOn ? 'bg-secondary text-on-secondary border-secondary-container shadow-xs font-black' : 'bg-surface-container hover:bg-surface-bright text-on-surface-variant border-surface-container-highest'
-                      }">
+                      ${renderToggleButton({
+                        pressed: Boolean(mouthwashOn),
+                        dataAttrs: { 'data-kid-id': h.id, 'data-reminder-type': 'mouthwash' },
+                        ariaLabel: `Mouthwash reminder for ${h.name}`,
+                        className: `hygiene-reminder-toggle-btn rounded-xl p-2.5 flex flex-col items-center justify-center gap-1 border-2 transition-all ${
+                          mouthwashOn ? 'bg-secondary text-on-secondary border-secondary-container shadow-xs font-black' : 'bg-surface-container hover:bg-surface-bright text-on-surface-variant border-surface-container-highest'
+                        }`,
+                        content: `
                         <span class="material-symbols-outlined text-lg" style="font-variation-settings: 'FILL' 1;">water_drop</span>
                         <span class="text-[11px] font-headline font-black">Mouthwash${mouthwashOn ? ' ✓' : ''}</span>
-                      </button>
+                      `
+                      })}
                     </div>
                   </div>
                 `;
@@ -3778,6 +4462,7 @@ export function renderParentPortalView() {
                   <input
                     id="parent-new-phrase-input"
                     type="text"
+                    aria-label="New companion phrase"
                     maxlength="220"
                     placeholder="Type a new companion phrase (e.g. Awesome job today, {name}!)..."
                     class="flex-1 bg-surface-container-lowest text-inverse-surface text-xs sm:text-sm font-semibold rounded-xl px-3.5 py-2.5 border border-surface-container-highest focus:outline-none focus:border-[#00d2d3]"
@@ -3804,6 +4489,7 @@ export function renderParentPortalView() {
                             <input
                               id="parent-edit-phrase-input"
                               type="text"
+                              aria-label="Edit companion phrase"
                               maxlength="220"
                               value="${escapeHtml(phrase.text)}"
                               class="flex-1 bg-surface-container-lowest text-inverse-surface text-xs sm:text-sm font-semibold rounded-xl px-3 py-2 border border-[#00d2d3] focus:outline-none"
@@ -3934,13 +4620,18 @@ export function renderParentPortalView() {
                     </span>
 
                     <!-- Toggle Button -->
-                    <button data-lock-toggle="biometrics" class="lock-option-toggle-btn px-3 py-1 rounded-full text-[10px] font-black uppercase transition-all chunky-btn-sm ${
-                      settings.biometricsEnabled !== false
-                        ? 'bg-primary text-on-primary border-primary-container shadow-xs'
-                        : 'bg-surface-container-lowest text-on-surface-variant border-surface-container'
-                    }">
-                      ${settings.biometricsEnabled !== false ? '✓ Active' : 'Off'}
-                    </button>
+                    ${renderToggleButton({
+                      role: 'switch',
+                      checked: settings.biometricsEnabled !== false,
+                      dataAttrs: { 'data-lock-toggle': 'biometrics' },
+                      ariaLabel: 'Fingerprint / Passkey unlock',
+                      className: `lock-option-toggle-btn px-3 py-1 rounded-full text-[10px] font-black uppercase transition-all chunky-btn-sm ${
+                        settings.biometricsEnabled !== false
+                          ? 'bg-primary text-on-primary border-primary-container shadow-xs'
+                          : 'bg-surface-container-lowest text-on-surface-variant border-surface-container'
+                      }`,
+                      content: settings.biometricsEnabled !== false ? '✓ Active' : 'Off'
+                    })}
                   </div>
                   <p class="text-xs text-on-surface-variant">Server-verified Touch ID, Face ID, fingerprint, or Windows Hello passkey.</p>
                 </div>
@@ -4080,13 +4771,18 @@ export function renderParentPortalView() {
                 <span class="font-headline text-xs font-black text-inverse-surface">Auto-Wake Rex in Easy Mode</span>
                 <span class="text-[11px] text-on-surface-variant">Automatically activates Rex's microphone & live voice when a toddler starts any Quest Map mini-game.</span>
               </div>
-              <button id="admin-rex-autolisten-toggle" class="px-3.5 py-1.5 rounded-full text-xs font-black uppercase transition-all chunky-btn-sm ${
-                store.getRexAutoWake()
-                  ? 'bg-primary text-on-primary border-primary-container shadow-xs'
-                  : 'bg-surface-container-lowest text-on-surface-variant border-surface-container'
-              }">
-                ${store.getRexAutoWake() ? '✓ Enabled' : 'Disabled'}
-              </button>
+              ${renderToggleButton({
+                id: 'admin-rex-autolisten-toggle',
+                role: 'switch',
+                checked: Boolean(store.getRexAutoWake()),
+                ariaLabel: 'Auto-Wake Rex in Easy Mode',
+                className: `px-3.5 py-1.5 rounded-full text-xs font-black uppercase transition-all chunky-btn-sm ${
+                  store.getRexAutoWake()
+                    ? 'bg-primary text-on-primary border-primary-container shadow-xs'
+                    : 'bg-surface-container-lowest text-on-surface-variant border-surface-container'
+                }`,
+                content: store.getRexAutoWake() ? '✓ Enabled' : 'Disabled'
+              })}
             </div>
 
             <!-- DEDICATED PARENTAL CONTROLS SUITE (Bedtime, Tone, Chat Limits & Topic Restrictions) -->
@@ -4229,15 +4925,20 @@ export function renderParentPortalView() {
 
               <!-- 5. Restricted Topics -->
               <div class="flex flex-col gap-1 pt-2 border-t border-surface-container-highest">
-                <label class="text-xs font-black text-inverse-surface">🚫 Restricted / Forbidden Topics</label>
-                <input
+                ${renderFormField({
+                  id: 'admin-restricted-topics-input',
+                  label: '🚫 Restricted / Forbidden Topics',
+                  labelClass: 'text-xs font-black text-inverse-surface',
+                  wrapperClass: null,
+                  controlHtml: `<input
                   type="text"
                   id="admin-restricted-topics-input"
                   data-keep-draft="rex-topics"
                   placeholder="e.g. scary monsters, sweets, sugar bugs"
                   value="${escapeHtml((settings.restrictedTopics || []).join(', '))}"
                   class="bg-surface-container-lowest border-2 border-surface-container-highest rounded-xl px-3.5 py-2.5 text-xs text-inverse-surface focus:outline-hidden focus:border-secondary font-medium"
-                />
+                />`
+                })}
                 <span class="text-[10px] text-on-surface-variant">Separate topics with commas. Saves when you press Enter or leave the box. Rex won't bring these up.</span>
               </div>
             </div>
@@ -4256,6 +4957,8 @@ export function renderParentPortalView() {
       `
           : ''
       }
+
+      </div>
 
       <!-- Modals for Kids & Household Management -->
       ${renderAddKidModal()}
@@ -4317,23 +5020,32 @@ function renderAddParentModal() {
 
         <div class="flex flex-col gap-4">
           <div>
-            <label class="block text-xs font-black text-on-surface-variant uppercase mb-1">Parent Email Address *</label>
-            <input type="email" id="new-parent-email" placeholder="e.g. parent@family.com" class="w-full bg-surface-container-high border-2 border-surface-container-highest rounded-xl px-4 py-3 text-sm font-bold text-inverse-surface focus:border-secondary focus:outline-hidden" />
+            ${renderFormField({
+              id: 'new-parent-email',
+              label: 'Parent Email Address *',
+              labelClass: 'block text-xs font-black text-on-surface-variant uppercase mb-1',
+              wrapperClass: null,
+              controlHtml: `<input type="email" id="new-parent-email" placeholder="e.g. parent@family.com" class="w-full bg-surface-container-high border-2 border-surface-container-highest rounded-xl px-4 py-3 text-sm font-bold text-inverse-surface focus:border-secondary focus:outline-hidden" />`
+            })}
             <span class="text-[10px] text-on-surface-variant font-medium mt-1 block">Used for Google Sign-In and adult authorization permissions</span>
           </div>
 
-          <div>
-            <label class="block text-xs font-black text-on-surface-variant uppercase mb-1">Parent Name / Nickname</label>
-            <input type="text" id="new-parent-name" placeholder="e.g. Mom, Dad, Grandma" class="w-full bg-surface-container-high border-2 border-surface-container-highest rounded-xl px-4 py-3 text-sm font-bold text-inverse-surface focus:border-secondary focus:outline-hidden" />
-          </div>
+          ${renderFormField({
+            id: 'new-parent-name',
+            label: 'Parent Name / Nickname',
+            labelClass: 'block text-xs font-black text-on-surface-variant uppercase mb-1',
+            controlHtml: `<input type="text" id="new-parent-name" placeholder="e.g. Mom, Dad, Grandma" class="w-full bg-surface-container-high border-2 border-surface-container-highest rounded-xl px-4 py-3 text-sm font-bold text-inverse-surface focus:border-secondary focus:outline-hidden" />`
+          })}
 
-          <div>
-            <label class="block text-xs font-black text-on-surface-variant uppercase mb-1">Administrator Role</label>
-            <select id="new-parent-role" class="w-full bg-surface-container-high border-2 border-surface-container-highest rounded-xl px-4 py-2.5 text-sm font-bold text-inverse-surface focus:border-secondary focus:outline-hidden">
+          ${renderFormField({
+            id: 'new-parent-role',
+            label: 'Administrator Role',
+            labelClass: 'block text-xs font-black text-on-surface-variant uppercase mb-1',
+            controlHtml: `<select id="new-parent-role" class="w-full bg-surface-container-high border-2 border-surface-container-highest rounded-xl px-4 py-2.5 text-sm font-bold text-inverse-surface focus:border-secondary focus:outline-hidden">
               <option value="admin">Co-Parent Admin (Approvals, Balances & Settings)</option>
               <option value="owner">Household Co-Owner (Full Authority)</option>
-            </select>
-          </div>
+            </select>`
+          })}
         </div>
 
         <div class="flex gap-2.5 pt-3 border-t border-surface-container-highest">
@@ -4367,20 +5079,30 @@ function renderAddKidModal() {
         </div>
 
         <div class="flex flex-col gap-4">
-          <div>
-            <label class="block text-xs font-black text-on-surface-variant uppercase mb-1">Child's Name</label>
-            <input type="text" id="new-kid-name" placeholder="e.g. Liam, Leo, Noah" class="w-full bg-surface-container-high border-2 border-surface-container-highest rounded-xl px-4 py-3 text-sm font-bold text-inverse-surface focus:border-primary focus:outline-hidden" />
-          </div>
+          ${renderFormField({
+            id: 'new-kid-name',
+            label: "Child's Name",
+            labelClass: 'block text-xs font-black text-on-surface-variant uppercase mb-1',
+            controlHtml: `<input type="text" id="new-kid-name" placeholder="e.g. Liam, Leo, Noah" class="w-full bg-surface-container-high border-2 border-surface-container-highest rounded-xl px-4 py-3 text-sm font-bold text-inverse-surface focus:border-primary focus:outline-hidden" />`
+          })}
 
-          <div>
-            <label class="block text-xs font-black text-on-surface-variant uppercase mb-1">Adventurer Title / Role</label>
-            <input type="text" id="new-kid-role" placeholder="e.g. Dragon Explorer, Cyber Knight" value="Dragon Explorer" class="w-full bg-surface-container-high border-2 border-surface-container-highest rounded-xl px-4 py-3 text-sm font-bold text-inverse-surface focus:border-primary focus:outline-hidden" />
-          </div>
+          ${renderFormField({
+            id: 'new-kid-role',
+            label: 'Adventurer Title / Role',
+            labelClass: 'block text-xs font-black text-on-surface-variant uppercase mb-1',
+            controlHtml: `<input type="text" id="new-kid-role" placeholder="e.g. Dragon Explorer, Cyber Knight" value="Dragon Explorer" class="w-full bg-surface-container-high border-2 border-surface-container-highest rounded-xl px-4 py-3 text-sm font-bold text-inverse-surface focus:border-primary focus:outline-hidden" />`
+          })}
 
           <!-- Photo Upload Option -->
           <div class="flex items-center gap-3 p-3 bg-surface-container-high rounded-2xl border-2 border-surface-container-highest">
             <div class="w-14 h-14 rounded-full border-2 border-primary overflow-hidden shrink-0 bg-surface-variant relative shadow-inner">
-              <img id="new-kid-avatar-preview" src="${escapeHtml(safeImageUrl(selectedAvatarUrl, KID_AVATARS[0].url))}" class="w-full h-full object-cover" />
+              ${renderAccessibleImage({
+                id: 'new-kid-avatar-preview',
+                src: selectedAvatarUrl,
+                fallbackSrc: KID_AVATARS[0].url,
+                alt: 'Selected child avatar preview',
+                className: 'w-full h-full object-cover'
+              })}
             </div>
             <div class="flex flex-col flex-1 min-w-0">
               <span class="text-xs font-headline font-black text-inverse-surface">Upload Child's Photo</span>
@@ -4398,7 +5120,11 @@ function renderAddKidModal() {
             <div class="grid grid-cols-4 gap-2.5">
               ${KID_AVATARS.map((av) => `
                 <button type="button" data-avatar-id="${escapeHtml(av.id)}" data-avatar-url="${escapeHtml(safeImageUrl(av.url))}" class="new-kid-avatar-choice rounded-2xl p-1.5 border-3 transition-all flex flex-col items-center gap-1 ${selectedAvatarUrl === av.url ? 'border-primary bg-primary/20 scale-102 ring-2 ring-primary' : 'border-surface-container-highest bg-surface-container-high hover:border-primary/50'}">
-                  <img src="${escapeHtml(safeImageUrl(av.url))}" class="w-12 h-12 rounded-full object-cover" />
+                  ${renderAccessibleImage({
+                    src: av.url,
+                    decorative: true,
+                    className: 'w-12 h-12 rounded-full object-cover'
+                  })}
                   <span class="text-[9px] font-bold text-white truncate w-full text-center">${av.label}</span>
                 </button>
               `).join('')}
@@ -4428,14 +5154,18 @@ function renderAddKidModal() {
           </div>
 
           <div class="grid grid-cols-2 gap-3">
-            <div>
-              <label class="block text-xs font-black text-on-surface-variant uppercase mb-1">Starting Tokens 🪙</label>
-              <input type="number" id="new-kid-coins" value="50" min="0" class="w-full bg-surface-container-high border-2 border-surface-container-highest rounded-xl px-4 py-2.5 text-sm font-bold text-secondary focus:border-secondary focus:outline-hidden" />
-            </div>
-            <div>
-              <label class="block text-xs font-black text-on-surface-variant uppercase mb-1">Starting Points ⭐</label>
-              <input type="number" id="new-kid-points" value="0" min="0" class="w-full bg-surface-container-high border-2 border-surface-container-highest rounded-xl px-4 py-2.5 text-sm font-bold text-tertiary focus:border-tertiary focus:outline-hidden" />
-            </div>
+            ${renderFormField({
+              id: 'new-kid-coins',
+              label: 'Starting Tokens 🪙',
+              labelClass: 'block text-xs font-black text-on-surface-variant uppercase mb-1',
+              controlHtml: `<input type="number" id="new-kid-coins" value="50" min="0" class="w-full bg-surface-container-high border-2 border-surface-container-highest rounded-xl px-4 py-2.5 text-sm font-bold text-secondary focus:border-secondary focus:outline-hidden" />`
+            })}
+            ${renderFormField({
+              id: 'new-kid-points',
+              label: 'Starting Points ⭐',
+              labelClass: 'block text-xs font-black text-on-surface-variant uppercase mb-1',
+              controlHtml: `<input type="number" id="new-kid-points" value="0" min="0" class="w-full bg-surface-container-high border-2 border-surface-container-highest rounded-xl px-4 py-2.5 text-sm font-bold text-tertiary focus:border-tertiary focus:outline-hidden" />`
+            })}
           </div>
         </div>
 
@@ -4470,20 +5200,30 @@ function renderEditKidModal() {
         </div>
 
         <div class="flex flex-col gap-4">
-          <div>
-            <label class="block text-xs font-black text-on-surface-variant uppercase mb-1">Child's Name</label>
-            <input type="text" id="edit-kid-name" value="${escapeHtml(editingKid.name)}" class="w-full bg-surface-container-high border-2 border-surface-container-highest rounded-xl px-4 py-3 text-sm font-bold text-inverse-surface focus:border-secondary focus:outline-hidden" />
-          </div>
+          ${renderFormField({
+            id: 'edit-kid-name',
+            label: "Child's Name",
+            labelClass: 'block text-xs font-black text-on-surface-variant uppercase mb-1',
+            controlHtml: `<input type="text" id="edit-kid-name" value="${escapeHtml(editingKid.name)}" class="w-full bg-surface-container-high border-2 border-surface-container-highest rounded-xl px-4 py-3 text-sm font-bold text-inverse-surface focus:border-secondary focus:outline-hidden" />`
+          })}
 
-          <div>
-            <label class="block text-xs font-black text-on-surface-variant uppercase mb-1">Adventurer Title / Role</label>
-            <input type="text" id="edit-kid-role" value="${editingKid.role}" class="w-full bg-surface-container-high border-2 border-surface-container-highest rounded-xl px-4 py-3 text-sm font-bold text-inverse-surface focus:border-secondary focus:outline-hidden" />
-          </div>
+          ${renderFormField({
+            id: 'edit-kid-role',
+            label: 'Adventurer Title / Role',
+            labelClass: 'block text-xs font-black text-on-surface-variant uppercase mb-1',
+            controlHtml: `<input type="text" id="edit-kid-role" value="${escapeHtml(editingKid.role)}" class="w-full bg-surface-container-high border-2 border-surface-container-highest rounded-xl px-4 py-3 text-sm font-bold text-inverse-surface focus:border-secondary focus:outline-hidden" />`
+          })}
 
           <!-- Photo Upload Option -->
           <div class="flex items-center gap-3 p-3 bg-surface-container-high rounded-2xl border-2 border-surface-container-highest">
             <div class="w-14 h-14 rounded-full border-2 border-secondary overflow-hidden shrink-0 bg-surface-variant relative shadow-inner">
-              <img id="edit-kid-avatar-preview" src="${escapeHtml(safeImageUrl(editingKid.avatar, KID_AVATARS[0].url))}" class="w-full h-full object-cover" />
+              ${renderAccessibleImage({
+                id: 'edit-kid-avatar-preview',
+                src: editingKid.avatar,
+                fallbackSrc: KID_AVATARS[0].url,
+                alt: `${editingKid.name || 'Child'} avatar preview`,
+                className: 'w-full h-full object-cover'
+              })}
             </div>
             <div class="flex flex-col flex-1 min-w-0">
               <span class="text-xs font-headline font-black text-inverse-surface">Custom Profile Photo</span>
@@ -4501,7 +5241,11 @@ function renderEditKidModal() {
             <div class="grid grid-cols-4 gap-2.5">
               ${KID_AVATARS.map((av) => `
                 <button type="button" data-avatar-id="${escapeHtml(av.id)}" data-avatar-url="${escapeHtml(safeImageUrl(av.url))}" class="edit-kid-avatar-choice rounded-2xl p-1.5 border-3 transition-all flex flex-col items-center gap-1 ${editingKid.avatar === av.url ? 'border-secondary bg-secondary/20 scale-102 ring-2 ring-secondary' : 'border-surface-container-highest bg-surface-container-high hover:border-secondary/50'}">
-                  <img src="${escapeHtml(safeImageUrl(av.url))}" class="w-12 h-12 rounded-full object-cover" />
+                  ${renderAccessibleImage({
+                    src: av.url,
+                    decorative: true,
+                    className: 'w-12 h-12 rounded-full object-cover'
+                  })}
                   <span class="text-[9px] font-bold text-white truncate w-full text-center">${av.label}</span>
                 </button>
               `).join('')}
@@ -4531,17 +5275,93 @@ function renderEditKidModal() {
           </div>
 
           <div class="grid grid-cols-3 gap-3">
-            <div>
-              <label class="block text-xs font-black text-on-surface-variant uppercase mb-1">Level ★</label>
-              <input type="number" id="edit-kid-level" value="${editingKid.level}" min="1" class="w-full bg-surface-container-high border-2 border-surface-container-highest rounded-xl px-3 py-2 text-sm font-bold text-inverse-surface focus:border-secondary focus:outline-hidden" />
+            ${renderFormField({
+              id: 'edit-kid-level',
+              label: 'Level ★',
+              labelClass: 'block text-xs font-black text-on-surface-variant uppercase mb-1',
+              controlHtml: `<input type="number" id="edit-kid-level" value="${editingKid.level}" min="1" class="w-full bg-surface-container-high border-2 border-surface-container-highest rounded-xl px-3 py-2 text-sm font-bold text-inverse-surface focus:border-secondary focus:outline-hidden" />`
+            })}
+            ${renderFormField({
+              id: 'edit-kid-coins',
+              label: 'Tokens 🪙',
+              labelClass: 'block text-xs font-black text-on-surface-variant uppercase mb-1',
+              controlHtml: `<input type="number" id="edit-kid-coins" value="${editingKid.coins || 0}" min="0" class="w-full bg-surface-container-high border-2 border-surface-container-highest rounded-xl px-3 py-2 text-sm font-bold text-secondary focus:border-secondary focus:outline-hidden" />`
+            })}
+            ${renderFormField({
+              id: 'edit-kid-points',
+              label: 'Points ⭐',
+              labelClass: 'block text-xs font-black text-on-surface-variant uppercase mb-1',
+              controlHtml: `<input type="number" id="edit-kid-points" value="${editingKid.points || 0}" min="0" class="w-full bg-surface-container-high border-2 border-surface-container-highest rounded-xl px-3 py-2 text-sm font-bold text-tertiary focus:border-tertiary focus:outline-hidden" />`
+            })}
+          </div>
+
+          <!-- Per-Child Reading Level -->
+          <div>
+            <label class="block text-xs font-black text-on-surface-variant uppercase mb-1">Reading Level</label>
+            <div class="grid grid-cols-3 gap-2">
+              ${READING_LEVEL_OPTIONS.map((lvl) => {
+                const currentReading = sanitizeReadingLevel(editingKid.readingLevel);
+                const checked = currentReading === lvl.id;
+                return `
+                  <label class="flex flex-col items-center justify-center p-2.5 rounded-xl border-2 cursor-pointer text-center edit-reading-choice-label ${checked ? 'border-primary bg-primary/20 text-primary' : 'border-surface-container-highest bg-surface-container-high text-on-surface-variant'}">
+                    <input type="radio" name="edit-kid-reading" value="${lvl.id}" class="hidden" ${checked ? 'checked' : ''} />
+                    <span class="text-xs font-black">${lvl.label}</span>
+                    <span class="text-[9px] font-bold">${lvl.shortDesc}</span>
+                  </label>
+                `;
+              }).join('')}
             </div>
-            <div>
-              <label class="block text-xs font-black text-on-surface-variant uppercase mb-1">Tokens 🪙</label>
-              <input type="number" id="edit-kid-coins" value="${editingKid.coins || 0}" min="0" class="w-full bg-surface-container-high border-2 border-surface-container-highest rounded-xl px-3 py-2 text-sm font-bold text-secondary focus:border-secondary focus:outline-hidden" />
+          </div>
+
+          <!-- Per-Child Focus Habits (Rex Coaching) -->
+          <div>
+            <div class="flex items-center justify-between mb-1">
+              <label class="block text-xs font-black text-on-surface-variant uppercase">Focus Habits (Rex Coaching)</label>
+              <span class="text-[10px] font-bold text-on-surface-variant">Max ${MAX_HERO_FOCUS_HABITS}</span>
             </div>
-            <div>
-              <label class="block text-xs font-black text-on-surface-variant uppercase mb-1">Points ⭐</label>
-              <input type="number" id="edit-kid-points" value="${editingKid.points || 0}" min="0" class="w-full bg-surface-container-high border-2 border-surface-container-highest rounded-xl px-3 py-2 text-sm font-bold text-tertiary focus:border-tertiary focus:outline-hidden" />
+            <div class="flex flex-wrap gap-2" id="edit-kid-focus-habits-group">
+              ${HERO_FOCUS_HABIT_OPTIONS.map((opt) => {
+                const currentHabits = sanitizeFocusHabits(editingKid.focusHabits);
+                const isSelected = currentHabits.includes(opt.id);
+                return `
+                  <button
+                    type="button"
+                    data-edit-habit="${opt.id}"
+                    data-active="${isSelected ? 'true' : 'false'}"
+                    class="edit-kid-habit-chip px-3 py-1.5 rounded-full text-xs font-bold border transition-all ${
+                      isSelected
+                        ? 'bg-primary/20 border-primary text-primary'
+                        : 'bg-surface-container-high border-surface-container-highest text-on-surface-variant hover:text-inverse-surface'
+                    }"
+                  >${opt.emoji} ${opt.label}${isSelected ? ' ✓' : ''}</button>
+                `;
+              }).join('')}
+            </div>
+          </div>
+
+          <!-- Per-Child Adventure Interests -->
+          <div>
+            <div class="flex items-center justify-between mb-1">
+              <label for="edit-kid-add-interest-input" class="block text-xs font-black text-on-surface-variant uppercase">Adventure Interests</label>
+              <span class="text-[10px] font-bold text-on-surface-variant">Max ${MAX_HERO_INTERESTS} tags (${MAX_HERO_INTEREST_LENGTH} chars)</span>
+            </div>
+            <div class="flex flex-wrap gap-1.5 mb-2" id="edit-kid-interests-container">
+              ${sanitizeInterests(editingKid.interests).map((tag) => `
+                <span class="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-surface-container-high border border-surface-container-highest text-xs font-bold text-inverse-surface">
+                  <span>${escapeHtml(tag)}</span>
+                  <button type="button" class="edit-kid-remove-interest-btn text-on-surface-variant hover:text-error leading-none" data-interest="${escapeHtml(tag)}" aria-label="Remove ${escapeHtml(tag)}">×</button>
+                </span>
+              `).join('')}
+            </div>
+            <div class="flex items-center gap-2">
+              <input
+                type="text"
+                id="edit-kid-add-interest-input"
+                maxlength="${MAX_HERO_INTEREST_LENGTH}"
+                placeholder="e.g. Dinosaurs, Space, Soccer"
+                class="flex-1 bg-surface-container-high border-2 border-surface-container-highest rounded-xl px-3 py-2 text-xs font-bold text-inverse-surface focus:border-secondary focus:outline-hidden"
+              />
+              <button type="button" id="edit-kid-add-interest-btn" class="px-3.5 py-2 rounded-xl bg-surface-container-high hover:bg-surface-bright border border-surface-container-highest text-xs font-black text-inverse-surface">Add</button>
             </div>
           </div>
         </div>
@@ -4612,10 +5432,12 @@ function renderNewHouseholdModal() {
             Creating a new household will generate a brand new unique family cloud sync code so you can link all your family's devices cleanly.
           </p>
 
-          <div>
-            <label class="block text-xs font-black text-on-surface-variant uppercase mb-1">Family Household Name</label>
-            <input type="text" id="new-household-name-input" placeholder="e.g. The Miller Family" value="The Hero Family" class="w-full bg-surface-container-high border-2 border-surface-container-highest rounded-xl px-4 py-3 text-sm font-bold text-inverse-surface focus:border-secondary focus:outline-hidden" />
-          </div>
+          ${renderFormField({
+            id: 'new-household-name-input',
+            label: 'Family Household Name',
+            labelClass: 'block text-xs font-black text-on-surface-variant uppercase mb-1',
+            controlHtml: `<input type="text" id="new-household-name-input" placeholder="e.g. The Miller Family" value="The Hero Family" class="w-full bg-surface-container-high border-2 border-surface-container-highest rounded-xl px-4 py-3 text-sm font-bold text-inverse-surface focus:border-secondary focus:outline-hidden" />`
+          })}
         </div>
 
         <div class="flex gap-2.5 pt-2 border-t border-surface-container-highest">
@@ -4903,13 +5725,90 @@ export function attachParentPortalListeners() {
     });
   }
 
-  document.querySelectorAll('.admin-tab-btn').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      activeAdminTab = btn.getAttribute('data-admin-tab');
+  const currencyRulesToggle = document.getElementById('admin-currency-rules-toggle');
+  if (currencyRulesToggle) {
+    currencyRulesToggle.addEventListener('click', () => {
+      isCurrencyRulesExpanded = !isCurrencyRulesExpanded;
       Sound.click();
       store.notify();
     });
+  }
+
+  const householdDevicesToggle = document.getElementById('admin-household-devices-toggle');
+  if (householdDevicesToggle) {
+    householdDevicesToggle.addEventListener('click', () => {
+      isHouseholdDevicesExpanded = !isHouseholdDevicesExpanded;
+      Sound.click();
+      store.notify();
+    });
+  }
+
+  document.querySelectorAll('.admin-group-btn').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const groupId = btn.getAttribute('data-admin-group');
+      const group = ADMIN_NAV_GROUPS.find((g) => g.id === groupId);
+      if (group) {
+        if (!group.tabIds.includes(activeAdminTab)) {
+          activeAdminTab = group.tabIds[0];
+        }
+        Sound.click();
+        store.notify();
+      }
+    });
   });
+
+  const selectAdminTab = (tabId) => {
+    if (!tabId) return;
+    activeAdminTab = tabId;
+    Sound.click();
+    store.notify();
+  };
+
+  document.querySelectorAll('.admin-tab-btn').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      selectAdminTab(btn.getAttribute('data-admin-tab'));
+    });
+  });
+
+  attachTabListKeyboard('admin-tab-bar', (tabEl) => {
+    selectAdminTab(tabEl.getAttribute('data-admin-tab'));
+  });
+
+  const quickSetupPinBtn = document.getElementById('quick-setup-pin-btn');
+  if (quickSetupPinBtn) {
+    quickSetupPinBtn.addEventListener('click', () => {
+      activeAdminTab = 'settings';
+      Sound.click();
+      store.notify();
+      setTimeout(() => {
+        const input = document.getElementById('parent-setting-pin-input');
+        if (input) {
+          input.scrollIntoView?.({ behavior: 'smooth', block: 'center' });
+          input.focus();
+        }
+      }, 60);
+    });
+  }
+
+  const quickSetupAddKidBtn = document.getElementById('quick-setup-add-kid-btn');
+  if (quickSetupAddKidBtn) {
+    quickSetupAddKidBtn.addEventListener('click', () => {
+      activeAdminTab = 'kids';
+      isAddKidModalOpen = true;
+      selectedAvatarUrl = KID_AVATARS[0].url;
+      Sound.click();
+      store.notify();
+    });
+  }
+
+  const quickSetupRoutinesBtn = document.getElementById('quick-setup-routines-btn');
+  if (quickSetupRoutinesBtn) {
+    quickSetupRoutinesBtn.addEventListener('click', () => {
+      activeAdminTab = 'tasks';
+      Sound.click();
+      store.notify();
+    });
+  }
 
   preserveScrollBarPosition('admin-tab-bar');
 
@@ -5063,6 +5962,9 @@ export function attachParentPortalListeners() {
     pill.addEventListener('click', () => {
       selectedReportKidId = pill.getAttribute('data-report-kid');
       currentDevelopmentalReport = null;
+      steeringDraftHeroId = null;
+      steeringDraft = null;
+      steeringSaveFeedback = '';
       Sound.click();
       store.notify();
     });
@@ -5094,10 +5996,13 @@ export function attachParentPortalListeners() {
         const hero = selectedReportKidId === 'all' ? null : state.heroes.find(h => h.id === selectedReportKidId);
         const reportPetId = String(hero?.activePetId || '1');
         const report = await aiDevelopmentalReportService.getWeeklyReport({
+          state,
           hero,
           heroes: state.heroes,
           completionLogs: state.taskCompletionLogs || [],
-          petStats: hero?.petStatsMap?.[reportPetId] || state.petStatsMap?.[reportPetId] || { joy: 88, hygiene: 92 },
+          movementSessionHistory: state.movementSessionHistory || [],
+          pendingApprovals: state.pendingApprovals || [],
+          petStats: hero?.petStatsMap?.[reportPetId] || state.petStatsMap?.[reportPetId] || {},
           weekOffset: selectedReportWeekOffset,
           forceRefresh: true
         });
@@ -5109,6 +6014,153 @@ export function attachParentPortalListeners() {
         isLoadingReport = false;
         store.notify();
       }
+    });
+  }
+
+  // 4-PILLAR AI DEVELOPMENTAL REPORTS: One-tap Add Recommended Reward to Hero Shop
+  const reportAddRewardBtn = document.getElementById('report-add-reward-btn');
+  if (reportAddRewardBtn) {
+    reportAddRewardBtn.addEventListener('click', () => {
+      const title = reportAddRewardBtn.getAttribute('data-reward-title');
+      if (addRecommendedRewardToShopOnce(title)) {
+        store.notify();
+      }
+    });
+  }
+
+  // 4-PILLAR AI DEVELOPMENTAL REPORTS: One-tap Apply Suggested Focus Habit from AI Coaching card
+  document.querySelectorAll('.report-apply-suggested-habit-btn').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const slug = btn.getAttribute('data-habit-slug');
+      const state = store.getState();
+      const reportHero = selectedReportKidId === 'all' ? null : state.heroes.find((h) => h.id === selectedReportKidId);
+      if (!slug || !reportHero) return;
+      const draft = getOrInitSteeringDraft(reportHero, state.parentSettings);
+      const nextHabits = draft.focusHabits.includes(slug)
+        ? draft.focusHabits
+        : sanitizeFocusHabits([...draft.focusHabits, slug]);
+      draft.focusHabits = nextHabits;
+      draft.hasExplicitFocusHabits = true;
+      store.editHero(reportHero.id, { focusHabits: nextHabits });
+      store.updateHeroProfile(reportHero.id, { focusHabits: nextHabits });
+      await syncHeroCompanionRules(reportHero.id);
+      steeringSaveFeedback = `✓ Applied ${formatFocusHabitLabel(slug)} for ${reportHero.name}`;
+      store.notify();
+    });
+  });
+
+  // 4-PILLAR AI DEVELOPMENTAL REPORTS: Journey Steering Sidebar Controls
+  document.querySelectorAll('.steering-habit-chip').forEach((chip) => {
+    chip.addEventListener('click', () => {
+      const slug = chip.getAttribute('data-habit-slug');
+      const state = store.getState();
+      const reportHero = selectedReportKidId === 'all' ? null : state.heroes.find((h) => h.id === selectedReportKidId);
+      if (!slug || !reportHero) return;
+      const draft = getOrInitSteeringDraft(reportHero, state.parentSettings);
+      if (draft.focusHabits.includes(slug)) {
+        draft.focusHabits = draft.focusHabits.filter((h) => h !== slug);
+      } else if (draft.focusHabits.length < MAX_HERO_FOCUS_HABITS) {
+        draft.focusHabits = sanitizeFocusHabits([...draft.focusHabits, slug]);
+      }
+      draft.hasExplicitFocusHabits = true;
+      steeringSaveFeedback = '';
+      Sound.click();
+      store.notify();
+    });
+  });
+
+  document.querySelectorAll('.steering-difficulty-btn').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const diff = btn.getAttribute('data-difficulty');
+      const state = store.getState();
+      const reportHero = selectedReportKidId === 'all' ? null : state.heroes.find((h) => h.id === selectedReportKidId);
+      if (!diff || !reportHero) return;
+      const draft = getOrInitSteeringDraft(reportHero, state.parentSettings);
+      draft.gameDifficulty = diff;
+      steeringSaveFeedback = '';
+      Sound.click();
+      store.notify();
+    });
+  });
+
+  document.querySelectorAll('.steering-reading-btn').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const lvl = btn.getAttribute('data-reading-level');
+      const state = store.getState();
+      const reportHero = selectedReportKidId === 'all' ? null : state.heroes.find((h) => h.id === selectedReportKidId);
+      if (!lvl || !reportHero) return;
+      const draft = getOrInitSteeringDraft(reportHero, state.parentSettings);
+      draft.readingLevel = sanitizeReadingLevel(lvl);
+      steeringSaveFeedback = '';
+      Sound.click();
+      store.notify();
+    });
+  });
+
+  document.querySelectorAll('.steering-remove-interest-btn').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const targetTag = btn.getAttribute('data-interest');
+      const state = store.getState();
+      const reportHero = selectedReportKidId === 'all' ? null : state.heroes.find((h) => h.id === selectedReportKidId);
+      if (!targetTag || !reportHero) return;
+      const draft = getOrInitSteeringDraft(reportHero, state.parentSettings);
+      draft.interests = draft.interests.filter((t) => t !== targetTag);
+      steeringSaveFeedback = '';
+      Sound.click();
+      store.notify();
+    });
+  });
+
+  const addSteeringInterestFromInput = () => {
+    const input = document.getElementById('steering-add-interest-input');
+    const state = store.getState();
+    const reportHero = selectedReportKidId === 'all' ? null : state.heroes.find((h) => h.id === selectedReportKidId);
+    if (!input || !reportHero) return;
+    const clean = sanitizeInterestTag(input.value);
+    if (!clean) return;
+    const draft = getOrInitSteeringDraft(reportHero, state.parentSettings);
+    draft.interests = sanitizeInterests([...draft.interests, clean]);
+    input.value = '';
+    steeringSaveFeedback = '';
+    Sound.click();
+    store.notify();
+  };
+
+  const steeringAddInterestInput = document.getElementById('steering-add-interest-input');
+  if (steeringAddInterestInput) {
+    steeringAddInterestInput.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        addSteeringInterestFromInput();
+      }
+    });
+  }
+  const steeringAddInterestBtn = document.getElementById('steering-add-interest-btn');
+  if (steeringAddInterestBtn) {
+    steeringAddInterestBtn.addEventListener('click', addSteeringInterestFromInput);
+  }
+
+  const saveJourneyBtn = document.getElementById('steering-save-journey-btn');
+  if (saveJourneyBtn) {
+    saveJourneyBtn.addEventListener('click', async () => {
+      const heroId = saveJourneyBtn.getAttribute('data-hero-id');
+      const state = store.getState();
+      const reportHero = state.heroes.find((h) => h.id === heroId);
+      if (!reportHero) return;
+      const draft = getOrInitSteeringDraft(reportHero, state.parentSettings);
+      const patch = {
+        focusHabits: sanitizeFocusHabits(draft.focusHabits),
+        gameDifficulty: draft.gameDifficulty,
+        readingLevel: sanitizeReadingLevel(draft.readingLevel),
+        interests: sanitizeInterests(draft.interests)
+      };
+      store.editHero(reportHero.id, patch);
+      store.updateHeroProfile(reportHero.id, patch);
+      const syncRes = await syncHeroCompanionRules(reportHero.id);
+      steeringSaveFeedback = syncRes?.status === 'success'
+        ? `✓ Synced ${reportHero.name}'s Journey`
+        : `✓ Saved ${reportHero.name}'s Journey (${savedLabel()})`;
+      store.notify();
     });
   }
 
@@ -5216,7 +6268,7 @@ export function attachParentPortalListeners() {
       if (id === 'toothbrush_adventure_battle') {
         store.updateParentSettings({ toothbrushBattleTokens: val });
       } else {
-        store.saveState(true);
+        store.saveState();
       }
       syncRateToLedger(id, habit, chore);
     });
@@ -5234,7 +6286,7 @@ export function attachParentPortalListeners() {
       if (id === 'toothbrush_adventure_battle') {
         store.updateParentSettings({ toothbrushBattlePoints: val });
       } else {
-        store.saveState(true);
+        store.saveState();
       }
       syncRateToLedger(id, habit, chore);
     });
@@ -5535,6 +6587,75 @@ export function attachParentPortalListeners() {
     });
   });
 
+  document.querySelectorAll('.edit-reading-choice-label').forEach((label) => {
+    label.addEventListener('click', () => {
+      document.querySelectorAll('.edit-reading-choice-label').forEach((l) => {
+        l.classList.remove('border-primary', 'bg-primary/20', 'text-primary');
+        l.classList.add('border-surface-container-highest', 'bg-surface-container-high', 'text-on-surface-variant');
+      });
+      const input = label.querySelector('input');
+      if (input) {
+        input.checked = true;
+        if (editingKid) editingKid.readingLevel = sanitizeReadingLevel(input.value);
+        label.classList.add('border-primary', 'bg-primary/20', 'text-primary');
+        label.classList.remove('border-surface-container-highest', 'bg-surface-container-high', 'text-on-surface-variant');
+      }
+      Sound.click();
+    });
+  });
+
+  document.querySelectorAll('.edit-kid-habit-chip').forEach((chip) => {
+    chip.addEventListener('click', () => {
+      if (!editingKid) return;
+      const slug = chip.getAttribute('data-edit-habit');
+      if (!slug) return;
+      const cur = sanitizeFocusHabits(editingKid.focusHabits);
+      if (cur.includes(slug)) {
+        editingKid.focusHabits = cur.filter((h) => h !== slug);
+      } else if (cur.length < MAX_HERO_FOCUS_HABITS) {
+        editingKid.focusHabits = sanitizeFocusHabits([...cur, slug]);
+      }
+      Sound.click();
+      store.notify();
+    });
+  });
+
+  document.querySelectorAll('.edit-kid-remove-interest-btn').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      if (!editingKid) return;
+      const tag = btn.getAttribute('data-interest');
+      editingKid.interests = sanitizeInterests(editingKid.interests).filter((t) => t !== tag);
+      Sound.click();
+      store.notify();
+    });
+  });
+
+  const addEditKidInterestFromInput = () => {
+    if (!editingKid) return;
+    const input = document.getElementById('edit-kid-add-interest-input');
+    if (!input) return;
+    const clean = sanitizeInterestTag(input.value);
+    if (!clean) return;
+    editingKid.interests = sanitizeInterests([...sanitizeInterests(editingKid.interests), clean]);
+    input.value = '';
+    Sound.click();
+    store.notify();
+  };
+
+  const editKidAddInterestInput = document.getElementById('edit-kid-add-interest-input');
+  if (editKidAddInterestInput) {
+    editKidAddInterestInput.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        addEditKidInterestFromInput();
+      }
+    });
+  }
+  const editKidAddInterestBtn = document.getElementById('edit-kid-add-interest-btn');
+  if (editKidAddInterestBtn) {
+    editKidAddInterestBtn.addEventListener('click', addEditKidInterestFromInput);
+  }
+
   const submitEditKidBtn = document.getElementById('edit-kid-submit-btn');
   if (submitEditKidBtn && editingKid) {
     submitEditKidBtn.addEventListener('click', () => {
@@ -5543,19 +6664,33 @@ export function attachParentPortalListeners() {
       const avatar = safeImageUrl(document.getElementById('edit-kid-avatar-val')?.value || editingKid.avatar, KID_AVATARS[0].url);
       const diffInput = document.querySelector('input[name="edit-kid-diff"]:checked');
       const diff = diffInput ? diffInput.value : editingKid.gameDifficulty;
+      const readingInput = document.querySelector('input[name="edit-kid-reading"]:checked');
+      const readingLevel = sanitizeReadingLevel(readingInput ? readingInput.value : editingKid.readingLevel);
+      const focusHabits = sanitizeFocusHabits(editingKid.focusHabits);
+      const interests = sanitizeInterests(editingKid.interests);
       const level = parseInt(document.getElementById('edit-kid-level')?.value || '1', 10);
       const coins = parseInt(document.getElementById('edit-kid-coins')?.value || '0', 10);
       const points = parseInt(document.getElementById('edit-kid-points')?.value || '0', 10);
+      const targetHeroId = editingKid.id;
 
-      store.editHero(editingKid.id, {
+      store.editHero(targetHeroId, {
         name: name || editingKid.name,
         role: role || editingKid.role,
         avatar,
         gameDifficulty: diff,
+        readingLevel,
+        focusHabits,
+        interests,
         level,
         coins,
         points
       });
+      store.updateHeroProfile(targetHeroId, { readingLevel, focusHabits, interests });
+      syncHeroCompanionRules(targetHeroId);
+      if (steeringDraftHeroId === targetHeroId) {
+        steeringDraftHeroId = null;
+        steeringDraft = null;
+      }
 
       editingKid = null;
       store.notify();
@@ -7385,7 +8520,7 @@ export function attachParentPortalListeners() {
         const mapState = store.getWorldAdventureMapState();
         mapState.parentHiddenChests = (mapState.parentHiddenChests || []).filter(c => c.id !== chestId);
         Sound.bloop();
-        store.saveState(true);
+        store.saveState();
         store.notify();
       }
     });
@@ -7491,18 +8626,24 @@ export function attachParentPortalListeners() {
 
     try {
       const state = store.getState();
+      const targetHeroes = selectedAnalyticsKidId === 'all'
+        ? (state.heroes || [])
+        : (state.heroes || []).filter((h) => h.id === selectedAnalyticsKidId);
       const payload = {
         householdName: state.household?.name || 'The Hero Family',
-        heroes: (state.heroes || []).map((h) => ({
+        heroes: targetHeroes.map((h) => ({
           name: h.name,
-          level: h.level || 1,
-          points: h.points || 0,
-          coins: h.coins || 0,
-          streak: h.streak || 1,
-          difficulty: h.gameDifficulty || 'medium'
+          level: Number.isFinite(Number(h.level)) ? Number(h.level) : 1,
+          points: Number.isFinite(Number(h.points)) ? Number(h.points) : 0,
+          coins: Number.isFinite(Number(h.coins)) ? Number(h.coins) : 0,
+          streak: Number.isFinite(Number(h.streak)) ? Number(h.streak) : 0,
+          gameDifficulty: h.gameDifficulty || 'medium',
+          readingLevel: sanitizeReadingLevel(h.readingLevel),
+          interests: sanitizeInterests(h.interests),
+          focusHabits: sanitizeFocusHabits(h.focusHabits)
         })),
-        completedHabitsCount: state.taskCompletionLogs?.length || 5,
-        pendingApprovalsCount: state.pendingApprovals?.length || 0
+        completedHabitsCount: (state.taskCompletionLogs || []).filter((l) => l && l.status !== 'rejected').length,
+        pendingApprovalsCount: (state.pendingApprovals || []).length
       };
 
       const result = await cloudFunctionsService.getParentInsights(payload);
@@ -7515,6 +8656,7 @@ export function attachParentPortalListeners() {
       activeParentInsights = {
         executiveSummary: 'Your little heroes are building strong daily habits and demonstrating great consistency across their routines!',
         praiseHighlights: ['Consistent daily task participation', 'Great enthusiasm for learning quests'],
+        habitFocusAreas: ['brushing_teeth', 'bedtime_rest'],
         parentTips: ['Praise effort and consistency rather than perfection', 'Celebrate small milestones together'],
         recommendedReward: 'Family movie night or special weekend outing'
       };
@@ -7533,6 +8675,36 @@ export function attachParentPortalListeners() {
   if (refreshInsightsBtn) {
     refreshInsightsBtn.addEventListener('click', generateInsightsHandler);
   }
+
+  document.querySelectorAll('.insights-apply-habit-btn').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const slug = btn.getAttribute('data-habit-slug');
+      const heroId = btn.getAttribute('data-hero-id');
+      const state = store.getState();
+      const targetHero = (state.heroes || []).find((h) => h.id === heroId);
+      if (!slug || !targetHero) return;
+      const cur = sanitizeFocusHabits(targetHero.focusHabits);
+      const base = cur.length > 0 ? cur : resolveEffectiveFocusHabits(targetHero, state.parentSettings);
+      const next = base.includes(slug) ? base : sanitizeFocusHabits([...base, slug]);
+      store.editHero(targetHero.id, { focusHabits: next });
+      store.updateHeroProfile(targetHero.id, { focusHabits: next });
+      await syncHeroCompanionRules(targetHero.id);
+      if (steeringDraftHeroId === targetHero.id) {
+        steeringDraftHeroId = null;
+        steeringDraft = null;
+      }
+      store.notify();
+    });
+  });
+
+  document.querySelectorAll('.insights-add-reward-btn').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const title = btn.getAttribute('data-reward-title');
+      if (addRecommendedRewardToShopOnce(title)) {
+        store.notify();
+      }
+    });
+  });
 
   // ANALYTICS & ECHARTS DASHBOARD LISTENERS
   if (activeAdminTab === 'analytics') {
@@ -7782,18 +8954,22 @@ export function attachParentPortalListeners() {
       if (restrictedInput) {
         saveRestrictedTopics(restrictedInput.value, { force: true });
       } else {
-        store.saveState(true);
+        store.saveState();
       }
       Sound.click();
 
       // Only the companion rules go to the Cloud Function (never the PIN),
-      // saved under each kid's id so the chatWithPet fallback finds them.
-      const rules = store.getCompanionRules();
+      // saved under each kid's id so the chatWithPet fallback finds them
+      // while preserving each child's custom per-hero focusHabits and interests.
       const state = store.getState();
       const householdCode = state.household?.syncCode || '';
       const heroes = (state.heroes || []).filter((h) => h && h.id);
       const results = await Promise.all(heroes.map((h) =>
-        cloudFunctionsService.updateCompanionSettings({ householdCode, heroId: h.id, settings: rules }).catch(() => null)
+        cloudFunctionsService.updateCompanionSettings({
+          householdCode,
+          heroId: h.id,
+          settings: store.getCompanionRules(h.id)
+        }).catch(() => null)
       ));
       const anyCloud = results.some((r) => r && r.status === 'success');
       flashFeedback('companion-rules-feedback', anyCloud ? '✓ Rules saved' : `✓ Rules ${savedLabel()}`);
