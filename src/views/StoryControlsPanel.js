@@ -7,6 +7,7 @@
 import { store } from '../state/store.js';
 import { Sound } from '../audio/sfx.js';
 import { escapeHtml } from '../utils/escapeHtml.js';
+import { renderFormField } from '../utils/formFieldHelpers.js';
 import { TONES } from '../../shared/storyEngine/bible.js';
 import {
   AGE_BANDS, PRONOUN_CHOICES, PET_PRONOUN_CHOICES, AVOID_MAX, IDEAS_MAX, SAFETY_LOG_MAX, cleanTopic, checkParentIdea
@@ -25,24 +26,31 @@ const KIND_LABELS = {
   'chat-message-blocked': 'A chat message about a blocked topic was redirected'
 };
 
-const select = (heroId, field, value, options, labels) => `
-  <select data-story-hero="${escapeHtml(heroId)}" data-story-field="${field}" class="bg-surface rounded-xl border-2 border-secondary-container px-3 py-2 text-sm font-bold min-h-[44px] w-full">
+const select = (id, heroId, field, value, options, labels) => `
+  <select id="${escapeHtml(id)}" data-story-hero="${escapeHtml(heroId)}" data-story-field="${field}" class="bg-surface rounded-xl border-2 border-secondary-container px-3 py-2 text-sm font-bold min-h-[44px] w-full">
     ${options.map(o => `<option value="${escapeHtml(o)}" ${o === value ? 'selected' : ''}>${escapeHtml(labels[o] || o)}</option>`).join('')}
   </select>`;
 
-const field = (label, control) => `
-  <label class="flex flex-col gap-1 text-xs font-bold text-on-surface-variant">${label}${control}</label>`;
-
 function renderChild(hero) {
   const p = store.getStoryProfile(hero.id);
+  const childField = (label, fieldName, value, options, labels) => {
+    const id = `story-${hero.id}-${fieldName}`;
+    return renderFormField({
+      id,
+      label,
+      labelClass: 'text-xs font-bold text-on-surface-variant',
+      wrapperClass: 'flex flex-col gap-1',
+      controlHtml: select(id, hero.id, fieldName, value, options, labels)
+    });
+  };
   return `
   <div class="bg-surface rounded-2xl border-2 border-secondary-container/60 p-4 flex flex-col gap-3" data-story-child="${escapeHtml(hero.id)}">
     <div class="font-headline font-black text-secondary">${escapeHtml(hero.name || 'Hero')}</div>
     <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
-      ${field('Reading level', select(hero.id, 'ageBand', p.ageBand, AGE_BANDS, AGE_LABELS))}
-      ${field('Story tone', select(hero.id, 'tone', p.tone, TONES, TONE_LABELS))}
-      ${field(`${escapeHtml(hero.name || 'Hero')}'s pronouns`, select(hero.id, 'pronouns', p.pronouns, PRONOUN_CHOICES, PRONOUN_LABELS))}
-      ${field('Pet companion pronouns', select(hero.id, 'petPronouns', p.petPronouns, PET_PRONOUN_CHOICES, PRONOUN_LABELS))}
+      ${childField('Reading level', 'ageBand', p.ageBand, AGE_BANDS, AGE_LABELS)}
+      ${childField('Story tone', 'tone', p.tone, TONES, TONE_LABELS)}
+      ${childField(`${hero.name || 'Hero'}'s pronouns`, 'pronouns', p.pronouns, PRONOUN_CHOICES, PRONOUN_LABELS)}
+      ${childField('Pet companion pronouns', 'petPronouns', p.petPronouns, PET_PRONOUN_CHOICES, PRONOUN_LABELS)}
     </div>
   </div>`;
 }
@@ -127,7 +135,7 @@ export function renderStoryControlsTab() {
       <h2 class="font-headline text-xl font-black text-secondary">Story Controls: whole household</h2>
 
       <div class="flex flex-col gap-2">
-        <div class="font-headline font-black text-sm">Household blocked topics (Stories &amp; Rex)</div>
+        <label for="story-avoid-input" class="font-headline font-black text-sm">Household blocked topics (Stories &amp; Rex)</label>
         <p class="text-xs text-on-surface-variant">Stories, bedtime wishes, and Rex voice chats will avoid these words (up to ${AVOID_MAX}).</p>
         <div id="story-avoid-chips" class="flex flex-wrap gap-2">${store.getUnifiedBlockedTopics().map(t => chip(t, 'data-story-remove-topic')).join('') || '<span class="text-xs text-on-surface-variant">None yet.</span>'}</div>
         <div class="flex gap-2">
@@ -143,7 +151,7 @@ export function renderStoryControlsTab() {
       </label>
 
       <div class="flex flex-col gap-2">
-        <div class="font-headline font-black text-sm">Your own story ideas</div>
+        <label for="story-idea-input" class="font-headline font-black text-sm">Your own story ideas</label>
         <p class="text-xs text-on-surface-variant">One short, gentle sentence each, up to ${IDEAS_MAX}. Stories may use them as inspiration. Names, numbers, links and quotes are not allowed; we tidy the capital letters for you.</p>
         <div id="story-idea-chips" class="flex flex-wrap gap-2">${controls.parentIdeas.map(t => chip(t, 'data-story-remove-idea')).join('') || '<span class="text-xs text-on-surface-variant">None yet.</span>'}</div>
         <div class="flex gap-2">

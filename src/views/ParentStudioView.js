@@ -429,6 +429,7 @@ export function renderParentStudioContent() {
               <input 
                 id="studio-ai-prompt" 
                 type="text" 
+                aria-label="Describe the custom item to generate with AI"
                 value="${escapeHtml(studioPromptText)}"
                 placeholder="${studioActiveCategory === 'weapon' ? 'e.g. Star-Plasma Saber or Hydro Blaster...' : studioActiveCategory === 'gear' ? 'e.g. Phoenix Flame Tiara or Cyber Jetpack...' : studioActiveCategory === 'furniture' ? 'e.g. Starlight Canopy Bed or Holo Gaming Desk...' : studioActiveCategory === 'toy' ? 'e.g. Super Trampoline or Laser Mouse...' : studioActiveCategory === 'food' ? 'e.g. Starberry Bites or Jungle Honeycomb...' : 'e.g. Sugar Plaque Overlord or Bedtime Gremlin...'}"
                 class="flex-1 bg-surface-container-high border border-surface-container-highest rounded-2xl px-4 py-2.5 text-xs font-bold text-inverse-surface focus:outline-hidden focus:border-cyan-400 shadow-inner"
@@ -601,7 +602,7 @@ export function renderParentStudioContent() {
               ${studioGeneratedImage && Array.isArray(studioImageFeatures) && (studioImageFeatures.includes('edit') || studioImageFeatures.includes('cutout')) ? `
               <!-- Change it / Remove background (only when the image Worker supports them) -->
               <div id="studio-art-tools" class="w-full p-2.5 bg-slate-800/80 rounded-2xl border border-amber-400/30 flex flex-col gap-1.5">
-                <div class="text-[11px] font-bold text-amber-300">✏️ Change the picture</div>
+                <label for="studio-edit-art-input" class="text-[11px] font-bold text-amber-300">✏️ Change the picture</label>
                 ${studioImageFeatures.includes('edit') ? `
                   <div class="flex gap-1.5">
                     <input id="studio-edit-art-input" type="text" maxlength="200" value="${escapeHtml(studioEditText)}" placeholder="make it blue, add stars, bigger handle…" class="flex-1 min-w-0 px-2.5 py-1.5 rounded-xl bg-slate-900 border border-slate-600 text-xs text-white" ${studioArtBusy ? 'disabled' : ''} />
@@ -656,7 +657,7 @@ export function renderParentStudioContent() {
               <summary class="cursor-pointer text-[11px] font-black text-cyan-300 px-1 py-1 select-none">Advanced 3D options (Spline)</summary>
               <div class="w-full p-2.5 bg-slate-800/80 rounded-2xl border border-cyan-400/30 flex flex-col gap-1.5">
                 <div class="flex items-center justify-between text-[11px] font-bold text-cyan-300">
-                  <span>Spline 3D Presets</span>
+                  <label for="studio-spline-preset-select">Spline 3D Presets</label>
                   <span class="text-[10px] text-slate-400">High-Res</span>
                 </div>
                 <select id="studio-spline-preset-select" class="w-full bg-slate-900 border border-slate-700 rounded-xl p-2 text-xs font-bold text-amber-300 focus:outline-hidden focus:border-cyan-400">
@@ -671,6 +672,7 @@ export function renderParentStudioContent() {
                   <input 
                     id="studio-spline-url-input" 
                     type="url" 
+                    aria-label="Custom Spline 3D scene URL"
                     value="${escapeHtml(studioActiveSplineUrl)}" 
                     placeholder="Custom Spline URL..." 
                     class="flex-1 bg-slate-900 border border-slate-700 rounded-xl px-2 py-1 text-[11px] text-white focus:outline-hidden focus:border-cyan-400"
@@ -818,7 +820,7 @@ export function renderParentStudioContent() {
                       </button>
                     `).join('')}
                   </div>
-                  <label class="text-[10px] font-bold text-cyan-300 uppercase tracking-wider mt-2 mb-1 block">Habit Bond Perk</label>
+                  <label for="studio-pet-synergy-select" class="text-[10px] font-bold text-cyan-300 uppercase tracking-wider mt-2 mb-1 block">Habit Bond Perk</label>
                   <select id="studio-pet-synergy-select" class="w-full bg-slate-900 border border-slate-700 rounded-xl p-2 text-xs font-bold text-amber-300 focus:outline-hidden focus:border-cyan-400">
                     ${STUDIO_PET_SYNERGIES.map(o => `<option value="${o.key}" ${studioPetSynergy === o.key ? 'selected' : ''}>${o.label}</option>`).join('')}
                   </select>
@@ -885,7 +887,7 @@ export function renderParentStudioContent() {
               <!-- Name & Archetype in 2 Columns -->
               <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
-                  <label class="text-[10px] font-black uppercase text-on-surface-variant block mb-1">Item Name</label>
+                  <label for="studio-item-name" class="text-[10px] font-black uppercase text-on-surface-variant block mb-1">Item Name</label>
                   <input 
                     id="studio-item-name" 
                     type="text" 
@@ -896,16 +898,16 @@ export function renderParentStudioContent() {
                 </div>
 
                 <div>
-                  <label class="text-[10px] font-black uppercase text-on-surface-variant block mb-1">Archetype / Slot</label>
+                  <span class="text-[10px] font-black uppercase text-on-surface-variant block mb-1">Archetype / Slot</span>
                   ${studioActiveCategory === 'weapon' ? `
-                    <select id="studio-weapon-archetype" class="w-full bg-surface-container-high border border-surface-container-highest rounded-xl p-2.5 text-xs font-bold text-inverse-surface focus:outline-hidden focus:border-cyan-400">
+                    <select id="studio-weapon-archetype" aria-label="Weapon Archetype" class="w-full bg-surface-container-high border border-surface-container-highest rounded-xl p-2.5 text-xs font-bold text-inverse-surface focus:outline-hidden focus:border-cyan-400">
                       <option value="laser_sword" ${studioItemArchetype === 'laser_sword' ? 'selected' : ''}>⚡ Star-Plasma Saber (Energy Blade)</option>
                       <option value="blaster" ${studioItemArchetype === 'blaster' ? 'selected' : ''}>🔫 Turbo Hydro Blaster (Plaque Dissolver)</option>
                       <option value="hammer" ${studioItemArchetype === 'hammer' ? 'selected' : ''}>🔨 Meteor Shockwave Hammer (Smasher)</option>
                       <option value="shield_blaster" ${studioItemArchetype === 'shield_blaster' ? 'selected' : ''}>🛡️ Aegis Spark Cannon (Counter-Beam)</option>
                     </select>
                   ` : studioActiveCategory === 'gear' ? `
-                    <select id="studio-gear-archetype" class="w-full bg-surface-container-high border border-surface-container-highest rounded-xl p-2.5 text-xs font-bold text-inverse-surface focus:outline-hidden focus:border-cyan-400">
+                    <select id="studio-gear-archetype" aria-label="Gear Archetype" class="w-full bg-surface-container-high border border-surface-container-highest rounded-xl p-2.5 text-xs font-bold text-inverse-surface focus:outline-hidden focus:border-cyan-400">
                       ${studioSelectedSocket === 'head' ? `
                         <option value="visor" ${studioItemArchetype === 'visor' ? 'selected' : ''}>Cyber HUD Visor (Glow Bar)</option>
                         <option value="crown" ${studioItemArchetype === 'crown' ? 'selected' : ''}>Golden Horn Crown (Spikes)</option>
@@ -928,7 +930,7 @@ export function renderParentStudioContent() {
                       `}
                     </select>
                   ` : studioActiveCategory === 'furniture' ? `
-                    <select id="studio-furniture-type-select" class="w-full bg-surface-container-high border border-surface-container-highest rounded-xl p-2.5 text-xs font-bold text-inverse-surface focus:outline-hidden focus:border-cyan-400">
+                    <select id="studio-furniture-type-select" aria-label="Furniture Type" class="w-full bg-surface-container-high border border-surface-container-highest rounded-xl p-2.5 text-xs font-bold text-inverse-surface focus:outline-hidden focus:border-cyan-400">
                       <option value="bed" ${studioFurnitureType === 'bed' ? 'selected' : ''}>🛏️ Hero Sleeping Bed</option>
                       <option value="desk" ${studioFurnitureType === 'desk' ? 'selected' : ''}>💻 Mission Study Desk</option>
                       <option value="petLounge" ${studioFurnitureType === 'petLounge' ? 'selected' : ''}>🛋️ Pet Lounge / Beanbag</option>
@@ -936,21 +938,21 @@ export function renderParentStudioContent() {
                       <option value="rug" ${studioFurnitureType === 'rug' ? 'selected' : ''}>🌈 Room Adventure Rug</option>
                     </select>
                   ` : studioActiveCategory === 'toy' ? `
-                    <select id="studio-toy-type-select" class="w-full bg-surface-container-high border border-surface-container-highest rounded-xl p-2.5 text-xs font-bold text-inverse-surface focus:outline-hidden focus:border-cyan-400">
+                    <select id="studio-toy-type-select" aria-label="Toy Type" class="w-full bg-surface-container-high border border-surface-container-highest rounded-xl p-2.5 text-xs font-bold text-inverse-surface focus:outline-hidden focus:border-cyan-400">
                       <option value="trampoline" ${studioToyType === 'trampoline' ? 'selected' : ''}>🎪 Anti-Gravity Trampoline</option>
                       <option value="ball" ${studioToyType === 'ball' ? 'selected' : ''}>🚀 Turbo Ball Launcher</option>
                       <option value="laser" ${studioToyType === 'laser' ? 'selected' : ''}>✨ Starlight Laser Pointer</option>
                       <option value="puzzle" ${studioToyType === 'puzzle' ? 'selected' : ''}>🧩 Treat Puzzle Box</option>
                     </select>
                   ` : studioActiveCategory === 'food' ? `
-                    <select id="studio-food-theme-select" class="w-full bg-surface-container-high border border-surface-container-highest rounded-xl p-2.5 text-xs font-bold text-inverse-surface focus:outline-hidden focus:border-cyan-400">
+                    <select id="studio-food-theme-select" aria-label="Food Theme" class="w-full bg-surface-container-high border border-surface-container-highest rounded-xl p-2.5 text-xs font-bold text-inverse-surface focus:outline-hidden focus:border-cyan-400">
                       <option value="orchard" ${studioFoodTheme === 'orchard' ? 'selected' : ''}>🍎 Orchard Harvest</option>
                       <option value="cosmic" ${studioFoodTheme === 'cosmic' ? 'selected' : ''}>🍓 Cosmic Stardust Berries</option>
                       <option value="jungle" ${studioFoodTheme === 'jungle' ? 'selected' : ''}>🍯 Jungle Honeycomb Feast</option>
                       <option value="ocean" ${studioFoodTheme === 'ocean' ? 'selected' : ''}>🌊 Tidepool Kelp Crunch</option>
                     </select>
                   ` : studioActiveCategory === 'pet' ? `
-                    <select id="studio-pet-archetype-select" class="w-full bg-surface-container-high border border-surface-container-highest rounded-xl p-2.5 text-xs font-bold text-inverse-surface focus:outline-hidden focus:border-cyan-400">
+                    <select id="studio-pet-archetype-select" aria-label="Pet Archetype" class="w-full bg-surface-container-high border border-surface-container-highest rounded-xl p-2.5 text-xs font-bold text-inverse-surface focus:outline-hidden focus:border-cyan-400">
                       ${STUDIO_PET_THEMES.map(t => `<option value="${t.archetype}" ${studioPetArchetype === t.archetype ? 'selected' : ''}>${t.label}</option>`).join('')}
                     </select>
                   ` : studioActiveCategory === 'world_stash' ? `
@@ -958,7 +960,7 @@ export function renderParentStudioContent() {
                       Set the stash type in the island panel below.
                     </div>
                   ` : `
-                    <select id="studio-boss-domain-select" class="w-full bg-surface-container-high border border-surface-container-highest rounded-xl p-2.5 text-xs font-bold text-inverse-surface focus:outline-hidden focus:border-cyan-400">
+                    <select id="studio-boss-domain-select" aria-label="Boss Habit Domain" class="w-full bg-surface-container-high border border-surface-container-highest rounded-xl p-2.5 text-xs font-bold text-inverse-surface focus:outline-hidden focus:border-cyan-400">
                       <option value="dental" ${studioBossDomain === 'dental' ? 'selected' : ''}>🪥 Dental & Tooth Brushing</option>
                       <option value="bedtime" ${studioBossDomain === 'bedtime' ? 'selected' : ''}>🌙 Sleep & Bedtime Routine</option>
                       <option value="screens" ${studioBossDomain === 'screens' ? 'selected' : ''}>📱 Screen Time Management</option>
@@ -972,7 +974,7 @@ export function renderParentStudioContent() {
               <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 bg-surface-container-high/60 p-3 rounded-2xl border border-surface-container-highest">
                 <div>
                   <div class="flex items-center justify-between mb-1">
-                    <label class="text-[10px] font-black uppercase text-on-surface-variant">Price in Tokens</label>
+                    <label for="studio-gear-price" class="text-[10px] font-black uppercase text-on-surface-variant">Price in Tokens</label>
                     <span class="text-xs font-black text-amber-400">🪙 ${studioItemPrice}</span>
                   </div>
                   <input 
@@ -987,7 +989,7 @@ export function renderParentStudioContent() {
                 </div>
 
                 <div>
-                  <label class="text-[10px] font-black uppercase text-on-surface-variant block mb-1">Visual Aura</label>
+                  <label for="studio-item-aura" class="text-[10px] font-black uppercase text-on-surface-variant block mb-1">Visual Aura</label>
                   <select id="studio-item-aura" class="w-full bg-surface-container border border-surface-container-highest rounded-xl p-2 text-xs font-bold text-inverse-surface focus:outline-hidden focus:border-cyan-400">
                     <option value="none" ${studioItemAura === 'none' ? 'selected' : ''}>None (Metallic)</option>
                     <option value="electric" ${studioItemAura === 'electric' ? 'selected' : ''}>⚡ Electric Spark (Cyan)</option>
@@ -1014,7 +1016,7 @@ export function renderParentStudioContent() {
 
                   <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     <div>
-                      <select id="studio-gear-stat-type" class="w-full bg-surface-container border border-surface-container-highest rounded-xl p-2 text-xs font-bold text-inverse-surface focus:outline-hidden focus:border-cyan-400">
+                      <select id="studio-gear-stat-type" aria-label="Gameplay Stat Buff Type" class="w-full bg-surface-container border border-surface-container-highest rounded-xl p-2 text-xs font-bold text-inverse-surface focus:outline-hidden focus:border-cyan-400">
                         <option value="damage_boost" ${studioStatType === 'damage_boost' ? 'selected' : ''}>⚔️ +Boss Battle Damage</option>
                         ${studioActiveCategory === 'gear' ? `
                           <option value="coin_boost" ${studioStatType === 'coin_boost' ? 'selected' : ''}>🪙 +Habit Tokens</option>
@@ -1027,7 +1029,7 @@ export function renderParentStudioContent() {
 
                     <div>
                       <div class="flex items-center justify-between mb-0.5">
-                        <span class="text-[10px] font-black uppercase text-on-surface-variant">Bonus Power</span>
+                        <label for="studio-gear-stat-percent" class="text-[10px] font-black uppercase text-on-surface-variant">Bonus Power</label>
                         <span id="studio-stat-percent-label" class="text-xs font-black text-cyan-400">+${studioStatPercent}%</span>
                       </div>
                       <input 
@@ -1045,7 +1047,7 @@ export function renderParentStudioContent() {
               ` : studioActiveCategory === 'furniture' ? `
                 <div class="p-3.5 bg-surface-container-high/60 rounded-2xl border border-surface-container-highest flex flex-col gap-2">
                   <div class="flex items-center justify-between">
-                    <span class="text-xs font-headline font-black text-cyan-400 uppercase tracking-wider">HQ Comfort Level</span>
+                    <label for="studio-furniture-comfort-slider" class="text-xs font-headline font-black text-cyan-400 uppercase tracking-wider">HQ Comfort Level</label>
                     <span id="studio-comfort-badge" class="px-2 py-0.5 rounded-full text-xs font-black bg-cyan-400/20 text-cyan-300 border border-cyan-400/40">
                       +${studioFurnitureComfort} Comfort XP
                     </span>
@@ -1066,7 +1068,7 @@ export function renderParentStudioContent() {
               ` : studioActiveCategory === 'toy' ? `
                 <div class="p-3.5 bg-surface-container-high/60 rounded-2xl border border-surface-container-highest flex flex-col gap-2">
                   <div class="flex items-center justify-between">
-                    <span class="text-xs font-headline font-black text-cyan-400 uppercase tracking-wider">Play Session Refill</span>
+                    <label for="studio-toy-amount-slider" class="text-xs font-headline font-black text-cyan-400 uppercase tracking-wider">Play Session Refill</label>
                     <span id="studio-toy-badge" class="px-2 py-0.5 rounded-full text-xs font-black bg-cyan-400/20 text-cyan-300 border border-cyan-400/40">
                       +${studioToyAmount} ${studioToyStat.toUpperCase()}
                     </span>
@@ -1095,21 +1097,21 @@ export function renderParentStudioContent() {
 
                   <div class="grid grid-cols-3 gap-2">
                     <div>
-                      <span class="text-[9px] font-black uppercase text-on-surface-variant block">Hunger</span>
+                      <label for="studio-food-hunger-slider" class="text-[9px] font-black uppercase text-on-surface-variant block">Hunger</label>
                       <input id="studio-food-hunger-slider" type="range" min="10" max="60" step="5" value="${studioFoodHungerFill}" class="w-full accent-cyan-400 mt-1" />
                     </div>
                     <div>
-                      <span class="text-[9px] font-black uppercase text-on-surface-variant block">Energy</span>
+                      <label for="studio-food-energy-slider" class="text-[9px] font-black uppercase text-on-surface-variant block">Energy</label>
                       <input id="studio-food-energy-slider" type="range" min="0" max="50" step="5" value="${studioFoodEnergyFill}" class="w-full accent-cyan-400 mt-1" />
                     </div>
                     <div>
-                      <span class="text-[9px] font-black uppercase text-on-surface-variant block">Joy</span>
+                      <label for="studio-food-joy-slider" class="text-[9px] font-black uppercase text-on-surface-variant block">Joy</label>
                       <input id="studio-food-joy-slider" type="range" min="0" max="50" step="5" value="${studioFoodJoyBoost}" class="w-full accent-cyan-400 mt-1" />
                     </div>
                   </div>
 
                   <div class="flex items-center justify-between pt-1 border-t border-surface-container-highest">
-                    <span class="text-[10px] font-black uppercase text-on-surface-variant">Servings per Purchase:</span>
+                    <label for="studio-food-quantity-slider" class="text-[10px] font-black uppercase text-on-surface-variant">Servings per Purchase:</label>
                     <div class="flex items-center gap-2">
                       <input id="studio-food-quantity-slider" type="range" min="1" max="10" step="1" value="${studioFoodQuantity}" class="w-28 accent-cyan-400" />
                       <span id="studio-food-quantity-val" class="text-xs font-black text-cyan-400">${studioFoodQuantity}x</span>
@@ -1143,7 +1145,7 @@ export function renderParentStudioContent() {
                         </button>
                       `).join('')}
                     </div>
-                    <select id="studio-landmark-preset-select" class="w-full bg-surface-container border border-surface-container-highest rounded-xl p-2 text-xs font-bold text-inverse-surface mt-1 focus:outline-hidden focus:border-cyan-400">
+                    <select id="studio-landmark-preset-select" aria-label="Landmark Island Placement" class="w-full bg-surface-container border border-surface-container-highest rounded-xl p-2 text-xs font-bold text-inverse-surface mt-1 focus:outline-hidden focus:border-cyan-400">
                       ${BIOME_PLACEMENT_PRESETS.map(preset => `
                         <option value="${preset.id}" ${studioLandmarkPreset === preset.id ? 'selected' : ''}>
                           ${preset.name} (${preset.biomeId.replace('_', ' ')})
@@ -1153,14 +1155,14 @@ export function renderParentStudioContent() {
                     <div class="grid grid-cols-2 gap-2 mt-1">
                       <div>
                         <div class="flex items-center justify-between text-[10px] font-black uppercase text-on-surface-variant">
-                          <span>Tokens</span>
+                          <label for="studio-landmark-coins-slider">Tokens</label>
                           <span id="studio-landmark-coins-val" class="text-cyan-400">🪙 ${studioLandmarkCoins}</span>
                         </div>
                         <input id="studio-landmark-coins-slider" type="range" min="15" max="100" step="5" value="${studioLandmarkCoins}" class="w-full accent-cyan-400 mt-1" />
                       </div>
                       <div>
                         <div class="flex items-center justify-between text-[10px] font-black uppercase text-on-surface-variant">
-                          <span>Sparks</span>
+                          <label for="studio-landmark-sparks-slider">Sparks</label>
                           <span id="studio-landmark-sparks-val" class="text-cyan-400">⚡ ${studioLandmarkSparks}</span>
                         </div>
                         <input id="studio-landmark-sparks-slider" type="range" min="5" max="50" step="5" value="${studioLandmarkSparks}" class="w-full accent-cyan-400 mt-1" />
@@ -1168,17 +1170,17 @@ export function renderParentStudioContent() {
                     </div>
                   ` : `
                     <div class="flex items-center justify-between text-xs font-bold text-amber-400">
-                      <span>Habit Streak Required:</span>
+                      <label for="studio-stash-streak-slider">Habit Streak Required:</label>
                       <span id="studio-stash-streak-val">🔥 ${studioBountyStreakDays}-Day Streak</span>
                     </div>
                     <input id="studio-stash-streak-slider" type="range" min="1" max="14" step="1" value="${studioBountyStreakDays}" class="w-full accent-amber-400" />
-                    <select id="studio-stash-biome-select" class="w-full bg-surface-container border border-surface-container-highest rounded-xl p-2 text-xs font-bold text-inverse-surface focus:outline-hidden focus:border-cyan-400">
+                    <select id="studio-stash-biome-select" aria-label="Stash Island Biome" class="w-full bg-surface-container border border-surface-container-highest rounded-xl p-2 text-xs font-bold text-inverse-surface focus:outline-hidden focus:border-cyan-400">
                       <option value="whispering_meadows">Whispering Meadows (Morning)</option>
                       <option value="sunken_lagoon">Sunken Lagoon (Afternoon)</option>
                       <option value="molten_volcano">Molten Volcano (Evening)</option>
                       <option value="crystal_summit">Crystal Summit (Bedtime)</option>
                     </select>
-                    <input id="studio-stash-coins-slider" type="range" min="50" max="300" step="25" value="${studioItemPrice || 100}" class="w-full accent-cyan-400" />
+                    <input id="studio-stash-coins-slider" aria-label="Stash Bonus Tokens" type="range" min="50" max="300" step="25" value="${studioItemPrice || 100}" class="w-full accent-cyan-400" />
                   `}
                 </div>
               ` : studioActiveCategory === 'pet' ? `
@@ -1188,7 +1190,7 @@ export function renderParentStudioContent() {
                     <span class="px-2 py-0.5 rounded-full text-xs font-black bg-cyan-400/20 text-cyan-300 border border-cyan-400/40">🥚 3 taps to hatch</span>
                   </div>
                   <p class="text-[11px] text-on-surface-variant">The companion arrives as a Magic Egg in the Pet Sanctuary. It bonds with the chosen habit.</p>
-                  <label class="text-[10px] font-black uppercase text-on-surface-variant block">Sleepy voice line</label>
+                  <label for="studio-pet-sleep-input" class="text-[10px] font-black uppercase text-on-surface-variant block">Sleepy voice line</label>
                   <input id="studio-pet-sleep-input" type="text" maxlength="160" value="${escapeHtml(studioPetSleep)}" class="w-full bg-surface-container border border-surface-container-highest rounded-xl p-2 text-xs font-bold text-inverse-surface focus:outline-hidden focus:border-cyan-400" />
                 </div>
               ` : `
@@ -1201,11 +1203,11 @@ export function renderParentStudioContent() {
                   </div>
                   <div class="grid grid-cols-2 gap-3">
                     <div>
-                      <span class="text-[9px] font-black uppercase text-on-surface-variant block mb-1">Health (HP)</span>
+                      <label for="studio-boss-hp-slider" class="text-[9px] font-black uppercase text-on-surface-variant block mb-1">Health (HP)</label>
                       <input id="studio-boss-hp-slider" type="range" min="100" max="500" step="25" value="${studioBossHp}" class="w-full accent-cyan-400" />
                     </div>
                     <div>
-                      <span class="text-[9px] font-black uppercase text-on-surface-variant block mb-1">Token Bounty</span>
+                      <label for="studio-boss-coins-slider" class="text-[9px] font-black uppercase text-on-surface-variant block mb-1">Token Bounty</label>
                       <input id="studio-boss-coins-slider" type="range" min="20" max="120" step="10" value="${studioBossCoins}" class="w-full accent-cyan-400" />
                     </div>
                   </div>
@@ -1215,7 +1217,7 @@ export function renderParentStudioContent() {
               <!-- Lore & Voice Line -->
               <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
-                  <label class="text-[10px] font-black uppercase text-on-surface-variant block mb-1">Lore / Description</label>
+                  <label for="studio-item-desc" class="text-[10px] font-black uppercase text-on-surface-variant block mb-1">Lore / Description</label>
                   <input 
                     id="studio-item-desc" 
                     type="text" 
@@ -1227,7 +1229,7 @@ export function renderParentStudioContent() {
                 </div>
 
                 <div>
-                  <label class="text-[10px] font-black uppercase text-on-surface-variant block mb-1 flex items-center gap-1">
+                  <label for="studio-item-voiceline" class="text-[10px] font-black uppercase text-on-surface-variant block mb-1 flex items-center gap-1">
                     <span class="material-symbols-outlined text-xs text-cyan-400">record_voice_over</span>
                     <span>${studioActiveCategory === 'boss' ? 'Boss Taunt Rally' : 'Rex Voice Line'}</span>
                   </label>
@@ -1242,7 +1244,7 @@ export function renderParentStudioContent() {
                 </div>
 
                 <div>
-                  <label class="text-[10px] font-black uppercase text-on-surface-variant block mb-1 flex items-center gap-1">
+                  <label for="studio-crafted-by-input" class="text-[10px] font-black uppercase text-on-surface-variant block mb-1 flex items-center gap-1">
                     <span class="material-symbols-outlined text-xs text-amber-400">palette</span>
                     <span>Crafted By (Author Signature Badge)</span>
                   </label>
@@ -1286,7 +1288,7 @@ export function renderParentStudioContent() {
                 </div>
 
                 <div class="flex items-center gap-2">
-                  <span class="text-xs text-slate-300 font-bold">Target Hero:</span>
+                  <label for="studio-target-child-select" class="text-xs text-slate-300 font-bold">Target Hero:</label>
                   <select id="studio-target-child-select" class="flex-1 bg-slate-900 border border-slate-700 rounded-xl p-1.5 text-xs font-bold text-cyan-300">
                     <option value="all">🌟 All Children in Household</option>
                     ${(store.getState().heroes || []).map(h => `
@@ -1298,7 +1300,7 @@ export function renderParentStudioContent() {
                 ${studioDeliveryMethod === 'habit_bounty' ? `
                   <div class="flex flex-col gap-2 pt-2 border-t border-slate-700">
                     <div class="flex items-center justify-between text-xs text-slate-300 font-bold">
-                      <span>Habit:</span>
+                      <label for="studio-bounty-habit-select">Habit:</label>
                       <select id="studio-bounty-habit-select" class="bg-slate-900 border border-slate-700 rounded-xl p-1.5 text-xs text-cyan-300 font-bold">
                         <option value="brush_teeth" ${studioBountyHabitId === 'brush_teeth' ? 'selected' : ''}>🪥 Brush Teeth</option>
                         <option value="drink_water" ${studioBountyHabitId === 'drink_water' ? 'selected' : ''}>💧 Drink Water</option>
@@ -1309,7 +1311,7 @@ export function renderParentStudioContent() {
                       </select>
                     </div>
                     <div class="flex items-center justify-between text-xs text-slate-300 font-bold">
-                      <span>Streak:</span>
+                      <label for="studio-bounty-streak-slider">Streak:</label>
                       <span id="studio-bounty-streak-val" class="text-cyan-300 font-black">${studioBountyStreakDays} Days</span>
                     </div>
                     <input type="range" id="studio-bounty-streak-slider" min="1" max="7" value="${studioBountyStreakDays}" class="w-full accent-cyan-400" />
@@ -1389,7 +1391,7 @@ export function renderParentStudioContent() {
                     <div class="p-3.5 rounded-2xl bg-surface-container-high border-2 border-cyan-400/40 shadow-md flex flex-col justify-between gap-2.5">
                       <div class="flex items-start gap-3">
                         <div class="w-10 h-10 rounded-xl bg-cyan-950/80 border border-cyan-400/40 flex items-center justify-center text-xl shadow-sm shrink-0">
-                          ${item.image ? `<img src="${escapeHtml(safeImageUrl(item.image))}" class="w-8 h-8 object-contain" />` : `<span class="material-symbols-outlined text-cyan-300">swords</span>`}
+                          ${item.image ? `<img src="${escapeHtml(safeImageUrl(item.image))}" alt="${escapeHtml(item.name || item.title || 'Custom weapon')}" class="w-8 h-8 object-contain" />` : `<span class="material-symbols-outlined text-cyan-300">swords</span>`}
                         </div>
                         <div class="min-w-0 flex-1">
                           <div class="flex items-center gap-1.5 flex-wrap">
@@ -1425,7 +1427,7 @@ export function renderParentStudioContent() {
                     <div class="p-3.5 rounded-2xl bg-surface-container-high border-2 border-amber-400/30 shadow-md flex flex-col justify-between gap-2.5">
                       <div class="flex items-start gap-3">
                         <div class="w-10 h-10 rounded-xl flex items-center justify-center text-xl shadow-sm shrink-0" style="background-color: ${item.primaryColor || '#06b6d4'};">
-                          ${item.image ? `<img src="${escapeHtml(safeImageUrl(item.image))}" class="w-8 h-8 object-contain" />` : `<span class="material-symbols-outlined text-white">${escapeHtml(item.icon || 'shield')}</span>`}
+                          ${item.image ? `<img src="${escapeHtml(safeImageUrl(item.image))}" alt="${escapeHtml(item.name || 'Custom gear')}" class="w-8 h-8 object-contain" />` : `<span class="material-symbols-outlined text-white">${escapeHtml(item.icon || 'shield')}</span>`}
                         </div>
                         <div class="min-w-0 flex-1">
                           <div class="flex items-center gap-1.5">
@@ -3289,7 +3291,7 @@ export function attachParentStudioListeners() {
         const mapState = store.getWorldAdventureMapState();
         mapState.parentHiddenChests = (mapState.parentHiddenChests || []).filter(c => c.id !== chestId);
         Sound.bloop();
-        store.saveState(true);
+        store.saveState();
         store.notify();
       }
     });
