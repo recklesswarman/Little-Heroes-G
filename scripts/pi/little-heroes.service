@@ -1,6 +1,9 @@
 [Unit]
 Description=Little Heroes app (server.js on port 3000)
 After=network-online.target piper-tts.service whisper-server.service
+OnFailure=pi-alert@%n.service
+StartLimitIntervalSec=300
+StartLimitBurst=5
 [Service]
 WorkingDirectory=%h/apps/little-heroes
 EnvironmentFile=%h/apps/little-heroes.env

@@ -25,7 +25,7 @@ import { normalizeMealPlan, formatTomorrowLunch } from '../../shared/mealPlan.js
 import { dayKey, DEFAULT_TIME_ZONE } from '../../shared/familyInsights.js';
 import { addDays } from '../../shared/schoolMenu.js';
 
-async function householdFromEnv(env, fetchImpl, fetchHouseholdImpl = fetchHousehold) {
+async function householdFromEnv(env, fetchImpl, fetchHouseholdImpl = fetchHousehold, warnings = null) {
   const [code] = householdCodesFromEnv(env);
   if (!code) return null;
   try {
@@ -36,7 +36,9 @@ async function householdFromEnv(env, fetchImpl, fetchHouseholdImpl = fetchHouseh
       subcollections: []
     });
   } catch (err) {
-    console.warn(`Could not read the household (${err.message}); naming no kids.`);
+    const msg = `Could not read the household (${err.message || err}); naming no kids.`;
+    console.warn(msg);
+    if (warnings) warnings.push(msg);
     return null;
   }
 }
@@ -47,12 +49,17 @@ async function heroesFromEnv(env, fetchImpl, fetchHouseholdImpl = fetchHousehold
 }
 
 /** "🍱 Tomorrow's school lunch: ..." for the household, or '' (turned off, weekend, no menu). */
-export async function tomorrowLunchLine(state, { env = process.env, now = () => Date.now(), schoolMenu = getSchoolMenu } = {}) {
+export async function tomorrowLunchLine(state, { env = process.env, now = () => Date.now(), schoolMenu = getSchoolMenu, warnings = null } = {}) {
   if (!state) return '';
   const plan = normalizeMealPlan(state.mealPlan);
   if (!plan.settings.tomorrowLunchAlert) return '';
   const tomorrow = addDays(dayKey(now(), env.REPORT_TIME_ZONE || DEFAULT_TIME_ZONE), 1);
-  const { days } = await buildHouseholdMealDays(state, { from: tomorrow, days: 1, env, schoolMenu, skipWeekends: false });
+  const { days, schoolError } = await buildHouseholdMealDays(state, { from: tomorrow, days: 1, env, schoolMenu, skipWeekends: false });
+  if (schoolError) {
+    const msg = `Tomorrow's school lunch unavailable: ${schoolError}`;
+    console.warn(msg);
+    if (warnings) warnings.push(msg);
+  }
   return formatTomorrowLunch(days[0]);
 }
 
@@ -78,30 +85,39 @@ export async function runCalendarPrep({ env = process.env, dryRun = false, fetch
   if (!hasCalendar && !householdCodesFromEnv(env).length) {
     throw new Error('Set GOOGLE_CALENDAR_ICS_URL and/or HOUSEHOLD_CODES in ~/apps/little-heroes.env (Google Calendar > Settings > Secret address in iCal format).');
   }
-  const state = await householdFromEnv(env, fetchImpl, fetchHouseholdImpl);
+  const warnings = [];
+  const state = await householdFromEnv(env, fetchImpl, fetchHouseholdImpl, warnings);
   const heroes = state ? listHeroes(state) : [];
   let calendarPart = '';
   if (hasCalendar) {
-    const plan = await createCalendarService({ env, fetchImpl, now }).plan(heroes, { days: 2 });
-    calendarPart = formatTonightMessage(plan, heroes) || '';
+    try {
+      const plan = await createCalendarService({ env, fetchImpl, now }).plan(heroes, { days: 2 });
+      calendarPart = formatTonightMessage(plan, heroes) || '';
+    } catch (err) {
+      const msg = `Calendar load failed: ${err.message || err}`;
+      console.error(msg);
+      warnings.push(msg);
+    }
   }
   let lunchPart = '';
   try {
-    lunchPart = await tomorrowLunchLine(state, { env, now, schoolMenu });
+    lunchPart = await tomorrowLunchLine(state, { env, now, schoolMenu, warnings });
   } catch (err) {
-    console.warn(`Tomorrow's lunch skipped: ${err.message || err}`);
+    const msg = `Tomorrow's lunch skipped: ${err.message || err}`;
+    console.warn(msg);
+    warnings.push(msg);
   }
   const message = [calendarPart, lunchPart].filter(Boolean).join('\n\n');
   if (!message) {
     console.log('Nothing to get ready for tomorrow.');
-    return { sent: false, reason: 'nothing' };
+    return { sent: false, reason: 'nothing', warnings };
   }
   if (dryRun) {
     console.log(message);
-    return { sent: false, dryRun: true };
+    return { sent: false, dryRun: true, warnings };
   }
   const ntfy = getNtfyConfig(env);
-  if (!ntfy.enabled) return { sent: false, reason: 'ntfy is turned off' };
+  if (!ntfy.enabled) return { sent: false, reason: 'ntfy is turned off', warnings };
   const res = await fetchImpl(`${ntfy.url}/${encodeURIComponent(ntfy.topic)}`, {
     method: 'POST',
     headers: {
@@ -113,12 +129,16 @@ export async function runCalendarPrep({ env = process.env, dryRun = false, fetch
     signal: AbortSignal.timeout(10000)
   });
   console.log(`Calendar heads-up: ${res.ok ? 'sent' : `not sent (${res.status})`}`);
-  return { sent: res.ok, status: res.status };
+  return { sent: res.ok, status: res.status, warnings };
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  (process.argv.includes('--check') ? runCalendarCheck().then(() => ({ dryRun: true })) : runCalendarPrep({ dryRun: process.argv.includes('--dry-run') }))
-    .then((r) => process.exit(r.sent || r.dryRun || r.reason === 'nothing' ? 0 : 1))
+  (process.argv.includes('--check') ? runCalendarCheck().then(() => ({ dryRun: true, warnings: [] })) : runCalendarPrep({ dryRun: process.argv.includes('--dry-run') }))
+    .then((r) => {
+      const hasWarnings = Array.isArray(r.warnings) && r.warnings.length > 0;
+      const ok = (r.sent || r.dryRun || r.reason === 'nothing') && !hasWarnings;
+      process.exit(ok ? 0 : 1);
+    })
     .catch((err) => {
       console.error(err.message || err);
       process.exit(1);
