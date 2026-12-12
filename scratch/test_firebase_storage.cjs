@@ -88,20 +88,36 @@ async function run() {
 
   console.log('\n--- 5. Testing Domain-Specific Hero Avatar Helper ---');
   const avatarResult = await firebaseStorageService.uploadHeroAvatar(
+    'household-abc',
     'hero-kalep',
     sampleDataUrl
   );
   assert(avatarResult.downloadUrl, 'Avatar result must contain downloadUrl');
-  assert(avatarResult.storagePath.includes('heroes/hero-kalep/avatar_'), 'Storage path taxonomy matches spec');
-  console.log('  ✅ PASS: uploadHeroAvatar formats taxonomy: ' + avatarResult.storagePath);
+  assert(
+    avatarResult.storagePath.includes('households/household-abc/heroes/hero-kalep/avatar_'),
+    'Storage path taxonomy must scope avatars under households/{householdId}/heroes/{heroId}/'
+  );
+  const missingHouseholdAvatar = await firebaseStorageService.uploadHeroAvatar(
+    '',
+    'hero-kalep',
+    sampleDataUrl
+  );
+  assert.strictEqual(missingHouseholdAvatar.isFallback, true, 'Missing householdId must fall back instead of writing to legacy /heroes/');
+  assert.strictEqual(missingHouseholdAvatar.storagePath, '', 'Missing householdId must not produce a legacy /heroes/ path');
+  console.log('  ✅ PASS: uploadHeroAvatar formats household-scoped taxonomy: ' + avatarResult.storagePath);
 
   console.log('\n--- 6. Testing Storage Rules & Configuration Files ---');
   const storageRulesPath = path.resolve(__dirname, '../storage.rules');
   assert(fs.existsSync(storageRulesPath), 'storage.rules file must exist');
   const storageRulesContent = fs.readFileSync(storageRulesPath, 'utf8');
   assert(storageRulesContent.includes("rules_version = '2'"), 'storage.rules must use rules_version 2');
+  assert(storageRulesContent.includes('function isHouseholdMember(householdId)'), 'storage.rules must define isHouseholdMember helper');
+  assert(
+    storageRulesContent.includes('firestore.exists(/databases/(default)/documents/households/$(householdId)/members/$(request.auth.uid))'),
+    'storage.rules must verify Firestore household membership'
+  );
   assert(storageRulesContent.includes('match /households/{householdId}/{allPaths=**}'), 'storage.rules must protect households path');
-  assert(storageRulesContent.includes('match /heroes/{heroId}/{allPaths=**}'), 'storage.rules must define heroes path');
+  assert(storageRulesContent.includes('match /heroes/{heroId}/{allPaths=**}'), 'storage.rules must define legacy heroes path');
   assert(storageRulesContent.includes('match /bedtime/{householdId}/{allPaths=**}'), 'storage.rules must define bedtime path');
 
   const firebaseJsonPath = path.resolve(__dirname, '../firebase.json');
