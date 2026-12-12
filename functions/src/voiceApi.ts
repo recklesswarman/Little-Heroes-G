@@ -23,8 +23,10 @@ import { cleanName } from "./storyEngine/safety";
 import { buildRequest, generateBedtimeChapter, generateBedtimeStory } from "./storyEngine/engine";
 import { makeGeminiGenerate } from "./storyEngine/gemini";
 import { checkPictureWithGemini } from "./storyEngine/picturePose";
+import { createRequestLoggingMiddleware, createStoryLogger, logError, logWarn } from "./logging";
 
 const app = express();
+app.use(createRequestLoggingMiddleware());
 app.use((req: Request, res: Response, next) => {
   const origin = req.headers.origin;
   res.header("Access-Control-Allow-Origin", (typeof origin === "string" ? origin : "*"));
@@ -194,11 +196,19 @@ app.post("/api/gemini/picture-check", async (req: Request, res: Response) => {
       res.json({ verdict: null, reason: "no-key" });
       return;
     }
+    const requestId = (req as Request & { requestId?: string }).requestId || null;
     const { GoogleGenAI } = await import("@google/genai");
-    const result = await checkPictureWithGemini(new GoogleGenAI({ apiKey }), (req.body || {}).image, { model: process.env.GEMINI_PICTURE_MODEL || undefined });
+    const result = await checkPictureWithGemini(new GoogleGenAI({ apiKey }), (req.body || {}).image, {
+      model: process.env.GEMINI_PICTURE_MODEL || undefined,
+      logger: createStoryLogger(requestId),
+    });
     res.json(result);
   } catch (error) {
-    console.warn("Picture check error:", errorMessage(error, "unknown"));
+    const requestId = (req as Request & { requestId?: string }).requestId || null;
+    logWarn("picture_check_error", "Picture check error", {
+      requestId,
+      error: errorMessage(error, "unknown"),
+    });
     res.json({ verdict: null, reason: "error" });
   }
 });
@@ -218,11 +228,16 @@ app.post(["/api/rex/bedtime-story", "/api/gemini/bedtime-story"], async (req: Re
     const request = buildRequest(body, { realm, moral });
     const petName: string = cleanName(body.petName, "Rex");
 
+    const requestId = (req as Request & { requestId?: string }).requestId || null;
+    const storyLogger = createStoryLogger(requestId);
     const apiKey = process.env.GEMINI_API_KEY;
     let generate: any = null;
     if (apiKey) {
       const { GoogleGenAI } = await import("@google/genai");
-      generate = makeGeminiGenerate(new GoogleGenAI({ apiKey }), { model: process.env.GEMINI_STORY_MODEL || undefined });
+      generate = makeGeminiGenerate(new GoogleGenAI({ apiKey }), {
+        model: process.env.GEMINI_STORY_MODEL || undefined,
+        logger: storyLogger,
+      });
     }
 
     const fallbackChapters = buildFallbackChapters(request.heroName, petName, realm.name, request.customWish);
@@ -231,7 +246,8 @@ app.post(["/api/rex/bedtime-story", "/api/gemini/bedtime-story"], async (req: Re
       request,
       recentTitles: Array.isArray(body.recentTitles) ? body.recentTitles : [],
       recentArchetypes: Array.isArray(body.recentArchetypes) ? body.recentArchetypes : [],
-      proceduralChapter: (idx: number) => fallbackChapters[idx]
+      proceduralChapter: (idx: number) => fallbackChapters[idx],
+      logger: storyLogger,
     };
 
     const envelope = {
@@ -258,7 +274,10 @@ app.post(["/api/rex/bedtime-story", "/api/gemini/bedtime-story"], async (req: Re
         previousSummaries: body.previousChapters
       });
       if (generate && out.source === "procedural") {
-        console.warn("Bedtime chapter used offline fallback:", out.issues);
+        logWarn("bedtime_chapter_fallback", "Bedtime chapter used offline fallback", {
+          requestId,
+          issues: out.issues,
+        });
       }
       res.json({ ...envelope, ...out.chapter, storyBible: out.bible, generationSource: out.source, generationIssues: out.issues, ledgerCheck: out.ledgerCheck, researchUsed: out.researchUsed, safetyEvents: out.safetyEvents });
       return;
@@ -277,8 +296,13 @@ app.post(["/api/rex/bedtime-story", "/api/gemini/bedtime-story"], async (req: Re
       chapters: story.chapters
     });
   } catch (err) {
+    const requestId = (req as Request & { requestId?: string }).requestId || null;
     const message = errorMessage(err, "Failed to generate bedtime story");
-    console.error("Bedtime story error:", message);
+    logError("bedtime_story_error", "Bedtime story error", {
+      requestId,
+      status: 500,
+      error: message,
+    });
     res.status(500).json({ error: message });
   }
 });
