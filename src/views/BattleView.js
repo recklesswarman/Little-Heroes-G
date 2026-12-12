@@ -12,6 +12,7 @@ import { getBattleCoachAdvice } from '../services/heroAgentService.js';
 import { resolvePublicAssetUrl } from '../utils/assetUrl.js';
 import { safeConfetti } from '../utils/safeConfetti.js';
 import { speakHype } from '../services/announcerService.js';
+import { resolveSettingValue } from '../data/parentSettingsSchema.js';
 import { sensorPermissionService } from '../services/sensorPermissionService.js';
 import { renderPermissionPrimerCard } from '../components/PermissionPrimerCard.js';
 
@@ -21,7 +22,7 @@ import { renderPermissionPrimerCard } from '../components/PermissionPrimerCard.j
 export function getBattleDurationSec(boss, parentSettings = store.getState().parentSettings) {
   const own = Number(boss?.battleDurationSec);
   if (own > 0) return own;
-  return Number(parentSettings?.arBattleDuration) || 120;
+  return resolveSettingValue('arBattleDuration', parentSettings || {});
 }
 
 const sugarVillainEscapedImg = new URL('../assets/sugar_villain_escaped.jpg', import.meta.url).href;
@@ -70,6 +71,24 @@ let isConcludingVictory = false;
 let isRhythmBeatActive = true;
 let isIntroCountingDown = false;
 let currentSugarHazard = null;
+
+// ================= Rotating YouTube Song PiP (battle intro + ambiance) =================
+// Curated kid-brushing songs from other channels. These are standard YouTube
+// embeds, so ads always remain possible -- that's outside what this app can
+// control -- but using bare video IDs (no playlist/radio params) at least
+// keeps autoplay from wandering into an unrelated "Up Next" video.
+const BATTLE_VIDEO_IDS = ['gdcn9KbNTQY', 'wCio_xVlgQ0', '3X4Udn7lbuY', 'Ek7SaRfqvB4'];
+
+// The toothbrush battle (timers/sensors/scoring) starts this many seconds
+// after the battle screen opens, giving the PiP song's hook (most of these
+// kick in ~10s) time to play first. Append ?battleVideoDelay=<seconds> to the
+// URL to retune/retest the timing without editing code.
+const DEFAULT_BATTLE_VIDEO_INTRO_DELAY_SEC = 15;
+let battleVideoRemainingIds = [...BATTLE_VIDEO_IDS];
+let battleVideoCurrentId = null;
+let battleVideoPlayer = null;
+let battleIntroPending = false;
+let battleIntroTimeoutId = null;
 
 export function setExplicitBossSelection(val = true) {
   hasExplicitBossSelection = val;
@@ -383,6 +402,119 @@ function checkLaserToothbrushEquipped() {
   return getActiveCombatWeapon().hasWeapon;
 }
 
+function getBattleVideoIntroDelayMs() {
+  if (typeof window !== 'undefined' && window.location?.search) {
+    const override = parseFloat(new URLSearchParams(window.location.search).get('battleVideoDelay'));
+    if (Number.isFinite(override) && override >= 0) return override * 1000;
+  }
+  return DEFAULT_BATTLE_VIDEO_INTRO_DELAY_SEC * 1000;
+}
+
+function pickBattleVideoId() {
+  const pool = battleVideoRemainingIds.length ? battleVideoRemainingIds : BATTLE_VIDEO_IDS;
+  return pool[Math.floor(Math.random() * pool.length)];
+}
+
+function ensureYouTubeApiLoaded(onReady) {
+  if (typeof window === 'undefined' || typeof document === 'undefined') return;
+  if (window.YT && typeof window.YT.Player === 'function') {
+    onReady();
+    return;
+  }
+  const previousCallback = window.onYouTubeIframeAPIReady;
+  window.onYouTubeIframeAPIReady = () => {
+    if (typeof previousCallback === 'function') previousCallback();
+    onReady();
+  };
+  if (document.head && typeof document.head.appendChild === 'function' && !document.getElementById('youtube-iframe-api-script')) {
+    const script = document.createElement('script');
+    script.id = 'youtube-iframe-api-script';
+    script.src = 'https://www.youtube.com/iframe_api';
+    document.head.appendChild(script);
+  }
+}
+
+function createBattleVideoPlayer() {
+  if (typeof window === 'undefined' || typeof document === 'undefined') return;
+  if (!window.YT || typeof window.YT.Player !== 'function' || !battleVideoCurrentId) return;
+  const target = document.getElementById('battle-video-pip-player');
+  if (!target) return;
+  try {
+    battleVideoPlayer?.destroy?.();
+  } catch { /* already gone */ }
+  battleVideoPlayer = new window.YT.Player('battle-video-pip-player', {
+    videoId: battleVideoCurrentId,
+    playerVars: { autoplay: 1, mute: 0, controls: 0, playsinline: 1, modestbranding: 1, rel: 0 },
+    events: {
+      onError: () => retryBattleVideoWithNextId()
+    }
+  });
+}
+
+// A battle-launch is in flight whenever the PiP slot exists in the DOM, so
+// skip failed IDs just for the rest of THIS battle launch rather than
+// mutating the shared default list.
+function retryBattleVideoWithNextId() {
+  battleVideoRemainingIds = battleVideoRemainingIds.filter(id => id !== battleVideoCurrentId);
+  if (!battleVideoRemainingIds.length) return; // every video failed -- battle proceeds with no PiP song
+  battleVideoCurrentId = pickBattleVideoId();
+  createBattleVideoPlayer();
+}
+
+function mountBattleVideoPip() {
+  if (typeof document === 'undefined') return;
+  const slot = document.getElementById('battle-video-pip-slot');
+  if (!slot) return;
+  battleVideoRemainingIds = [...BATTLE_VIDEO_IDS];
+  battleVideoCurrentId = pickBattleVideoId();
+  slot.innerHTML = '<div id="battle-video-pip-player" class="w-full h-full"></div>';
+  ensureYouTubeApiLoaded(createBattleVideoPlayer);
+}
+
+function destroyBattleVideoPip() {
+  try {
+    battleVideoPlayer?.destroy?.();
+  } catch { /* already gone */ }
+  battleVideoPlayer = null;
+  battleVideoCurrentId = null;
+  const slot = typeof document !== 'undefined' ? document.getElementById('battle-video-pip-slot') : null;
+  if (slot) slot.innerHTML = '';
+}
+
+function cancelBattleIntro() {
+  if (battleIntroTimeoutId) {
+    clearTimeout(battleIntroTimeoutId);
+    battleIntroTimeoutId = null;
+  }
+  battleIntroPending = false;
+  destroyBattleVideoPip();
+}
+
+// Called from the production UI flow (preflight callbacks, retry/rematch
+// buttons) in place of startBattle() directly, so the kid sees the PiP song
+// playing the instant the battle screen opens and the toothbrush battle
+// itself begins once the intro delay elapses. Re-entrant calls while an
+// intro is already pending (e.g. a re-render retrying camera preflight) are
+// no-ops -- only the first call per launch starts the clock.
+function scheduleBattleLaunch(opts = {}) {
+  if (battleIntroPending) return;
+  const delayMs = getBattleVideoIntroDelayMs();
+  mountBattleVideoPip();
+  // ?battleVideoDelay=0 (set by the test harness, see setup_mock_env.js) skips
+  // the wait entirely so scripted battle-launch flows stay synchronous.
+  if (delayMs <= 0) {
+    startBattle(opts);
+    return;
+  }
+  battleIntroPending = true;
+  if (battleIntroTimeoutId) clearTimeout(battleIntroTimeoutId);
+  battleIntroTimeoutId = setTimeout(() => {
+    battleIntroTimeoutId = null;
+    battleIntroPending = false;
+    startBattle(opts);
+  }, delayMs);
+}
+
 // =========================================================================
 // MAIN BATTLE VIEW RENDER FUNCTION: FULL-SCREEN VIBRANT 3D ARCADE VIEWPORT
 // =========================================================================
@@ -490,6 +622,11 @@ export function renderBattleView() {
           <span class="block w-8 h-8 sm:w-10 sm:h-10 rounded-full border-2 border-cyan-300/80 -mt-3 animate-ping"></span>
         </div>
       ` : ''}
+
+      <!-- ================= 1C. ROTATING YOUTUBE SONG PIP (TOP-RIGHT, OFF TO THE SIDE) ================= -->
+      <div id="battle-video-pip" class="absolute z-15 top-14 sm:top-16 right-1.5 sm:right-2 w-20 h-14 sm:w-28 sm:h-[72px] rounded-xl overflow-hidden border-2 border-cyan-300/70 shadow-[0_0_14px_rgba(6,182,212,0.55)] bg-slate-950 pointer-events-none">
+        <div id="battle-video-pip-slot" class="w-full h-full"></div>
+      </div>
 
       <!-- ================= 2. FLOW-BASED RESPONSIVE HUD OVERLAY ================= -->
       <div class="relative flex flex-col justify-between h-full w-full pointer-events-none">
@@ -1084,7 +1221,7 @@ async function requestPreflightSensors() {
     isSensorRecoveryOpen = false;
     isAwaitingPreflight = false;
     updateBattlePreflightOverlay();
-    startBattle();
+    scheduleBattleLaunch();
     return;
   }
 
@@ -1112,7 +1249,7 @@ function bindBattlePreflightEvents() {
       isAwaitingPreflight = false;
       isSensorRecoveryOpen = false;
       updateBattlePreflightOverlay();
-      startBattle({ manualMode: true });
+      scheduleBattleLaunch({ manualMode: true });
     });
   }
 }
@@ -1134,7 +1271,7 @@ async function checkBattlePreflight(mountedCanvas) {
     sensorErrorState = null;
     isSensorRecoveryOpen = false;
     updateBattlePreflightOverlay();
-    startBattle();
+    scheduleBattleLaunch();
     return;
   }
 
@@ -1143,7 +1280,7 @@ async function checkBattlePreflight(mountedCanvas) {
     cameraError = { name: 'Unsupported', message: 'navigator.mediaDevices.getUserMedia unavailable' };
     sensorErrorState = sensorPermissionService.getSensorErrorCopy('unsupported', 'Camera');
     updateBattlePreflightOverlay();
-    startBattle();
+    scheduleBattleLaunch();
     return;
   }
 
@@ -1827,7 +1964,7 @@ function startOpticalMotionTracker() {
 
     const nowMs = Date.now();
     const activeQuad = getDentalQuadrant(secondsRemaining, totalDuration);
-    const sensitivity = store.getState().parentSettings?.motionSensitivity || 'medium';
+    const sensitivity = store.getParentSetting('motionSensitivity');
     const video = typeof document !== 'undefined' ? document.getElementById('ar-camera-feed') : null;
 
     if (video && video.readyState >= 2 && !video.paused && motionCtx) {
@@ -2052,6 +2189,13 @@ export function advanceToBrushPhase() {
   syncCockpitHUD();
 }
 
+// Kept synchronous and unchanged in effect on purpose: the regression suite
+// (scratch/verify_battle_*.js etc.) calls startBattle() directly and asserts
+// on its immediate side effects (intervals registered, isBattleRunning,
+// store state) with no fake-timer advance. The PiP-video intro delay is
+// layered on top at each production UI call site via scheduleBattleLaunch()
+// below, not inside this function, so none of that synchronous contract
+// changes.
 export function startBattle({ manualMode = false, simulate = false } = {}) {
   if (simulate) manualMode = true;
   isSimulationModeActive = Boolean(simulate);
@@ -3044,6 +3188,7 @@ function concludeVictory() {
 // automatic in-app-navigation guard below -- neither leaves this module's
 // setInterval/rhythm loop orphaned and running behind a different screen.
 function stopBattleSensorsAndTimers() {
+  cancelBattleIntro();
   if (battleTimer) {
     clearInterval(battleTimer);
     battleTimer = null;
@@ -3231,12 +3376,12 @@ export function attachBattleListeners() {
     // BattleView import, keeps the Parent Portal's module graph light.
     if (store.state && store.state.pendingBattleSimulation) {
       store.state.pendingBattleSimulation = false;
-      startBattle({ manualMode: true, simulate: true });
+      scheduleBattleLaunch({ manualMode: true, simulate: true });
       if (typeof document !== 'undefined' && document.getElementById('battle-webgl-canvas') !== mountedCanvas) {
         return;
       }
     } else if (!sensorPermissionService.isMediaDevicesSupported()) {
-      startBattle();
+      scheduleBattleLaunch();
       if (typeof document !== 'undefined' && document.getElementById('battle-webgl-canvas') !== mountedCanvas) {
         return;
       }
@@ -3664,7 +3809,7 @@ export function attachBattleListeners() {
         store.closeColosseumVictoryModal(false);
       }
       if (!isBattleRunning) {
-        startBattle();
+        scheduleBattleLaunch();
       }
     });
   }
@@ -3728,7 +3873,7 @@ export function attachBattleListeners() {
       }
       store.closeColosseumDefeatModal(false);
       if (!isBattleRunning) {
-        startBattle();
+        scheduleBattleLaunch();
       }
     });
   }
