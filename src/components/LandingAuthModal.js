@@ -7,9 +7,15 @@ import { escapeHtml } from '../utils/escapeHtml.js';
 import { safeImageUrl } from '../utils/safeImageUrl.js';
 import { getInstallPromptState, promptPwaInstall, subscribeInstallPrompt } from '../pwa/installPrompt.js';
 
+const AVATAR_BTN_BASE_CLASS = 'landing-avatar-btn relative rounded-2xl p-1 border-3 transition-all active:scale-95 min-h-[54px] flex items-center justify-center cursor-pointer';
+const AVATAR_BTN_SELECTED_CLASS = 'border-primary bg-primary/20 scale-105 shadow-md ring-2 ring-primary/50';
+const AVATAR_BTN_UNSELECTED_CLASS = 'border-surface-container-highest bg-surface-container-high hover:border-surface-bright';
+const SELECTED_AVATAR_CLASSES = AVATAR_BTN_SELECTED_CLASS.split(' ');
+const UNSELECTED_AVATAR_CLASSES = AVATAR_BTN_UNSELECTED_CLASS.split(' ');
+
 const MAX_SETUP_CHILDREN = 4;
 
-let draftFamilyName = null;
+let familyNameDraft = null;
 let draftChildren = [{ name: '', avatar: KID_AVATARS[0].url }];
 let activeChildAvatarIndex = 0;
 let authErrorMessage = '';
@@ -20,7 +26,7 @@ let emailAuthMode = 'signin'; // 'signin' | 'signup' | 'reset'
 let draftEmail = '';
 let joinErrorMessage = '';
 let isJoinLoading = false;
-let draftJoinCode = '';
+let joinCodeDraft = '';
 let handoffCopiedFeedback = false;
 let handoffShareFeedback = '';
 let handoffShowManualInstall = false;
@@ -55,10 +61,10 @@ export function setLandingAuthUiState(next = {}) {
 }
 
 function resetOnboardingDrafts() {
-  draftFamilyName = null;
+  familyNameDraft = null;
   draftChildren = [{ name: '', avatar: KID_AVATARS[0].url }];
   activeChildAvatarIndex = 0;
-  draftJoinCode = '';
+  joinCodeDraft = '';
   joinErrorMessage = '';
   isJoinLoading = false;
 }
@@ -67,8 +73,17 @@ export function resetCreateHouseholdDraft() {
   resetOnboardingDrafts();
 }
 
+// Typed drafts belong to whoever was signed in; forget them once that parent signs out.
+let lastDraftOwnerUid = null;
+
 export function renderLandingAuthModal() {
   const state = store.getState();
+  const draftOwnerUid = state.household?.parentUser?.uid || null;
+  if (lastDraftOwnerUid && draftOwnerUid !== lastDraftOwnerUid) {
+    draftEmail = '';
+    resetOnboardingDrafts();
+  }
+  lastDraftOwnerUid = draftOwnerUid;
   const step = (!state.isAuthenticated || !state.isHouseholdConfigured) && state.householdSetupStep === 'ready'
     ? 'auth'
     : (state.householdSetupStep || 'auth');
@@ -201,12 +216,24 @@ function renderWelcomeAuthScreen() {
       </div>
     ` : ''}
 
-    <!-- Inline Error Notice -->
+    <!-- Inline Error Notice (Explorer Color Palette: Solar Amber) -->
     ${activeAuthError ? `
-      <div role="alert" class="bg-rose-500/20 border-2 border-rose-500/50 rounded-2xl p-3 text-rose-200 text-xs font-bold flex flex-col gap-2 text-left">
-        <div class="flex items-start gap-2">
-          <span class="material-symbols-outlined text-base text-rose-300 shrink-0 mt-0.5">warning</span>
-          <span data-auth-error-message="true" class="leading-snug"></span>
+      <div id="auth-error-banner" role="alert" class="bg-secondary/10 border border-secondary/40 rounded-2xl p-3.5 text-secondary-fixed text-xs font-bold flex flex-col gap-2.5 text-left">
+        <div class="flex items-start justify-between gap-3">
+          <div class="flex items-start gap-2.5 min-w-0 flex-1">
+            <span class="material-symbols-outlined text-base text-secondary shrink-0 mt-0.5">warning</span>
+            <span data-auth-error-message="true" class="leading-relaxed break-words"></span>
+          </div>
+          ${activeAuthTab === 'google' ? `
+            <button
+              id="btn-auth-retry"
+              type="button"
+              class="shrink-0 px-3 py-1.5 rounded-xl border border-secondary/50 text-secondary-fixed font-headline text-xs font-black hover:bg-secondary/15 active:scale-95 transition-all cursor-pointer ${isAuthLoading ? 'opacity-60 pointer-events-none' : ''}"
+              ${isAuthLoading ? 'disabled' : ''}
+            >
+              Retry
+            </button>
+          ` : ''}
         </div>
         ${activeAuthTab === 'google' ? `
           <div class="flex items-center gap-2 pt-0.5">
@@ -488,7 +515,7 @@ function renderHouseholdChoiceScreen(parentDisplayName) {
 function renderCreateHouseholdScreen(parentDisplayName) {
   ensureDraftChildrenValid();
   const defaultFamilyName = `The ${parentDisplayName.split(' ')[0] || 'Hero'} Family`;
-  const familyNameValue = draftFamilyName !== null ? draftFamilyName : defaultFamilyName;
+  const currentFamilyName = familyNameDraft !== null ? familyNameDraft : defaultFamilyName;
   const activeChild = draftChildren[activeChildAvatarIndex] || draftChildren[0];
   const selectedAvatar = activeChild.avatar || KID_AVATARS[0].url;
   const canAddMore = draftChildren.length < MAX_SETUP_CHILDREN;
@@ -522,7 +549,7 @@ function renderCreateHouseholdScreen(parentDisplayName) {
         <input 
           id="input-family-name" 
           type="text" 
-          value="${escapeHtml(familyNameValue)}" 
+          value="${escapeHtml(currentFamilyName)}" 
           placeholder="e.g. The Hero Family"
           required
           class="bg-surface-container-high border-2 border-surface-container-highest focus:border-primary rounded-2xl px-4 py-3 text-sm font-bold text-white w-full focus:outline-hidden transition-all shadow-inner min-h-[50px]"
@@ -532,7 +559,7 @@ function renderCreateHouseholdScreen(parentDisplayName) {
       <!-- Field 2: Child Heroes (1 to 4) -->
       <div class="flex flex-col gap-2 text-left">
         <div class="flex items-center justify-between">
-          <label class="font-headline text-xs font-black text-slate-200">
+          <label for="input-child-name" class="font-headline text-xs font-black text-slate-200">
             Child Heroes (${draftChildren.length}/${MAX_SETUP_CHILDREN}):
           </label>
           ${canAddMore ? `
@@ -583,7 +610,7 @@ function renderCreateHouseholdScreen(parentDisplayName) {
                     type="button"
                     data-remove-child-index="${idx}"
                     aria-label="Remove child ${idx + 1}"
-                    class="landing-remove-child-btn w-9 h-9 rounded-xl bg-slate-800/80 hover:bg-rose-500/20 text-slate-400 hover:text-rose-300 flex items-center justify-center shrink-0 transition-colors cursor-pointer"
+                    class="landing-remove-child-btn w-9 h-9 rounded-xl bg-slate-800/80 hover:bg-amber-500/20 text-slate-400 hover:text-amber-300 flex items-center justify-center shrink-0 transition-colors cursor-pointer"
                   >
                     <span class="material-symbols-outlined text-base">close</span>
                   </button>
@@ -609,10 +636,10 @@ function renderCreateHouseholdScreen(parentDisplayName) {
               dataAttrs: { 'data-avatar-url': av.url },
               title: av.label,
               ariaLabel: av.label,
-              className: `landing-avatar-btn relative rounded-2xl p-1 border-3 transition-all active:scale-95 min-h-[54px] flex items-center justify-center cursor-pointer ${isSelected ? 'border-primary bg-primary/20 scale-105 shadow-md ring-2 ring-primary/50' : 'border-surface-container-highest bg-surface-container-high hover:border-surface-bright'}`,
+              className: `${AVATAR_BTN_BASE_CLASS} ${isSelected ? AVATAR_BTN_SELECTED_CLASS : AVATAR_BTN_UNSELECTED_CLASS}`,
               content: `
-                <img src="${av.url}" alt="${av.label}" class="w-11 h-11 rounded-xl object-cover" />
-                <div class="landing-avatar-check absolute -top-1.5 -right-1.5 w-5 h-5 rounded-full bg-primary text-slate-950 flex items-center justify-center text-xs font-black shadow-sm ${isSelected ? '' : 'hidden'}">
+                <img src="${av.url}" alt="${escapeHtml(av.label)}" class="w-11 h-11 rounded-xl object-cover" />
+                <div data-avatar-check="true" class="landing-avatar-check absolute -top-1.5 -right-1.5 w-5 h-5 rounded-full bg-primary text-slate-950 flex items-center justify-center text-xs font-black shadow-sm ${isSelected ? '' : 'hidden'}">
                   ✓
                 </div>
               `
@@ -659,55 +686,69 @@ function renderJoinHouseholdScreen() {
       <button id="auth-back-to-choice-btn" type="button" class="text-on-surface-variant hover:text-white font-headline text-xs font-black flex items-center gap-1 min-h-[44px] px-2 active:scale-95 cursor-pointer">
         <span class="material-symbols-outlined text-base">arrow_back</span> Back
       </button>
-      <span class="text-[11px] font-black uppercase tracking-wider text-secondary">Device Link</span>
+      <span class="text-[11px] font-black uppercase tracking-widest text-tertiary-container">Device Link</span>
       <div class="w-10"></div>
     </div>
 
-    <div class="flex flex-col gap-1 text-center">
-      <h2 class="font-headline text-xl sm:text-2xl font-black text-white">
-        Enter Family Sync Code 🔗
+    <div class="flex flex-col gap-1.5 text-center">
+      <h2 class="font-headline text-2xl sm:text-3xl font-black text-white tracking-tight">
+        Enter Family Sync Code
       </h2>
-      <p class="text-xs text-slate-300 font-bold">
+      <p class="text-xs sm:text-sm text-slate-300 font-bold max-w-sm mx-auto">
         Find this in your family's Parent Portal on any linked device.
       </p>
     </div>
 
-    <form id="join-household-form" class="flex flex-col gap-4 pt-2">
-      <!-- Join Error Notice if any -->
-      ${joinErrorMessage ? `
-        <div id="join-error-banner" role="alert" class="bg-rose-500/20 border-2 border-rose-500/50 rounded-2xl p-3 text-rose-300 text-xs font-bold flex items-center gap-2">
-          <span class="material-symbols-outlined text-base shrink-0">warning</span>
-          <span data-join-error-message="true">${escapeHtml(joinErrorMessage)}</span>
-        </div>
-      ` : ''}
-
-      <div class="flex flex-col gap-1.5 text-left">
+    <form id="join-household-form" class="flex flex-col gap-4 pt-2" novalidate>
+      
+      <div class="flex flex-col gap-2 text-left">
         <label for="input-join-code" class="font-headline text-xs font-black text-slate-200">
-          Family Sync Code:
+          Family Sync Code
         </label>
         <input 
           id="input-join-code" 
           type="text" 
-          value="${escapeHtml(draftJoinCode)}"
+          value="${escapeHtml(joinCodeDraft)}"
           placeholder="HERO-XXXXXXXX" 
           required
           maxlength="20"
-          class="bg-surface-container-high border-2 border-surface-container-highest focus:border-secondary rounded-2xl px-4 py-3 text-center text-xl sm:text-2xl font-headline tracking-widest font-black text-secondary uppercase w-full focus:outline-hidden transition-all shadow-inner min-h-[56px]"
+          autocomplete="off"
+          spellcheck="false"
+          class="bg-surface-container-lowest border-2 border-surface-container-highest focus:border-tertiary-container focus:ring-2 focus:ring-tertiary-container/25 rounded-2xl px-4 py-3 text-center text-xl sm:text-2xl font-headline tracking-widest font-black text-tertiary-container uppercase w-full focus:outline-hidden transition-all shadow-inner min-h-[60px]"
         />
-        <p class="text-[11px] text-slate-400 font-medium text-center mt-1">
-          Example format: <span class="text-secondary font-bold font-mono">HERO-XXXXXXXX</span>
+        <p class="text-xs text-slate-400 font-medium leading-relaxed">
+          Supports 13-character codes (<span class="text-tertiary font-bold font-mono">HERO-8K4M9P2X</span>) and older short codes (<span class="text-tertiary font-bold font-mono">HERO-1234</span>).
         </p>
       </div>
+
+      ${joinErrorMessage ? `
+        <div id="join-error-banner" role="alert" class="flex items-center justify-between gap-3 p-3.5 rounded-2xl bg-secondary/10 border border-secondary/40">
+          <div class="flex items-start gap-2.5 min-w-0 flex-1 text-left">
+            <span class="material-symbols-outlined text-secondary shrink-0 mt-0.5 text-lg">warning</span>
+            <p data-join-error-message="true" class="text-xs font-bold text-secondary-fixed leading-relaxed">${escapeHtml(joinErrorMessage)}</p>
+          </div>
+          <button
+            id="btn-join-retry"
+            type="button"
+            class="shrink-0 px-3.5 py-1.5 rounded-xl border border-secondary/50 text-secondary-fixed font-headline text-xs font-black hover:bg-secondary/15 active:scale-95 transition-all cursor-pointer ${isJoinLoading ? 'opacity-60 pointer-events-none' : ''}"
+            ${isJoinLoading ? 'disabled' : ''}
+          >
+            Retry
+          </button>
+        </div>
+      ` : ''}
 
       <!-- Submit Action Button -->
       <button 
         type="submit" 
         id="btn-join-family"
-        class="w-full bg-linear-to-r from-secondary to-amber-500 hover:from-secondary/90 hover:to-amber-400 text-slate-950 font-headline text-base sm:text-lg font-black py-4 px-6 min-h-[56px] rounded-2xl shadow-xl flex items-center justify-center gap-2 border-b-4 border-amber-600 active:translate-y-1 active:border-b-0 transition-all cursor-pointer mt-2 ${isJoinLoading ? 'opacity-60 pointer-events-none' : ''}"
+        class="w-full bg-linear-to-r from-secondary to-tertiary-container hover:brightness-110 text-surface-container-lowest font-headline text-base sm:text-lg font-black py-4 px-6 min-h-[56px] rounded-2xl shadow-xl flex items-center justify-center gap-2 active:scale-[0.99] transition-all cursor-pointer mt-1 ${isJoinLoading ? 'opacity-70 pointer-events-none' : ''}"
         ${isJoinLoading ? 'disabled' : ''}
       >
-        <span>${isJoinLoading ? 'Connecting...' : 'Connect & Sync Device'}</span>
-        <span class="text-xl">${isJoinLoading ? '⏳' : '🚀'}</span>
+        ${isJoinLoading
+          ? '<span class="material-symbols-outlined text-lg animate-spin">sync</span><span>Connecting...</span>'
+          : '<span>Connect &amp; Sync Device</span>'
+        }
       </button>
 
     </form>
@@ -1132,27 +1173,37 @@ export function attachLandingAuthModalListeners() {
     });
   }
 
+  // Shared Google sign-in runner (used by main Google button and Retry button)
+  const runGoogleSignIn = async () => {
+    if (isAuthLoading) return;
+    Sound.click();
+    isAuthLoading = true;
+    authErrorMessage = '';
+    authSuccessMessage = '';
+    store.clearAuthError();
+    store.notify();
+
+    try {
+      await firebaseAuth.signInWithGoogle();
+    } catch (err) {
+      console.warn("Sign-in error:", err);
+      authErrorMessage = err?.message || 'Google sign-in could not be completed. Please try again.';
+    } finally {
+      isAuthLoading = false;
+      store.notify();
+    }
+  };
+
   // 3. Google Sign-In Button
   const googleBtn = document.getElementById('auth-google-signin-btn');
   if (googleBtn) {
-    googleBtn.addEventListener('click', async () => {
-      Sound.click();
-      isAuthLoading = true;
-      authErrorMessage = '';
-      authSuccessMessage = '';
-      store.clearAuthError();
-      store.notify();
+    googleBtn.addEventListener('click', runGoogleSignIn);
+  }
 
-      try {
-        await firebaseAuth.signInWithGoogle();
-      } catch (err) {
-        console.warn("Sign-in error:", err);
-        authErrorMessage = err?.message || 'Google sign-in could not be completed. Please try again.';
-      } finally {
-        isAuthLoading = false;
-        store.notify();
-      }
-    });
+  // 3b. Auth Error Retry Button
+  const authRetryBtn = document.getElementById('btn-auth-retry');
+  if (authRetryBtn) {
+    authRetryBtn.addEventListener('click', runGoogleSignIn);
   }
 
   // 4. Choice Buttons (Create vs Join)
@@ -1193,7 +1244,7 @@ export function attachLandingAuthModalListeners() {
   const familyNameInput = document.getElementById('input-family-name');
   if (familyNameInput) {
     familyNameInput.addEventListener('input', (e) => {
-      draftFamilyName = e.target.value;
+      familyNameDraft = e.target.value;
     });
   }
 
@@ -1221,7 +1272,7 @@ export function attachLandingAuthModalListeners() {
   const joinCodeInput = document.getElementById('input-join-code');
   if (joinCodeInput) {
     joinCodeInput.addEventListener('input', (e) => {
-      draftJoinCode = e.target.value;
+      joinCodeDraft = e.target.value;
     });
   }
 
@@ -1261,11 +1312,9 @@ export function attachLandingAuthModalListeners() {
     });
   });
 
-  // 7. Avatar Picker in Create Form (update active classes in place without calling store.notify())
-  const SELECTED_AVATAR_CLASSES = ['border-primary', 'bg-primary/20', 'scale-105', 'shadow-md', 'ring-2', 'ring-primary/50'];
-  const UNSELECTED_AVATAR_CLASSES = ['border-surface-container-highest', 'bg-surface-container-high', 'hover:border-surface-bright'];
-
-  document.querySelectorAll('.landing-avatar-btn').forEach((btn) => {
+  // 7. Avatar Picker in Create Form (direct DOM update without store.notify() to preserve typed drafts)
+  const avatarButtons = document.querySelectorAll('.landing-avatar-btn');
+  avatarButtons.forEach((btn) => {
     btn.addEventListener('click', () => {
       ensureDraftChildrenValid();
       Sound.click();
@@ -1275,12 +1324,12 @@ export function attachLandingAuthModalListeners() {
       if (draftChildren[activeChildAvatarIndex] && avatarUrl) {
         draftChildren[activeChildAvatarIndex].avatar = avatarUrl;
       }
-      document.querySelectorAll('.landing-avatar-btn').forEach((otherBtn) => {
+      avatarButtons.forEach((otherBtn) => {
         const isNowSelected = Boolean(avatarUrl) && otherBtn.getAttribute('data-avatar-url') === avatarUrl;
-        if (otherBtn.setAttribute) {
+        if (typeof otherBtn.setAttribute === 'function') {
           otherBtn.setAttribute('aria-pressed', isNowSelected ? 'true' : 'false');
         }
-        if (otherBtn.classList) {
+        if (otherBtn.classList && typeof otherBtn.classList.add === 'function' && typeof otherBtn.classList.remove === 'function') {
           if (isNowSelected) {
             otherBtn.classList.remove(...UNSELECTED_AVATAR_CLASSES);
             otherBtn.classList.add(...SELECTED_AVATAR_CLASSES);
@@ -1289,7 +1338,12 @@ export function attachLandingAuthModalListeners() {
             otherBtn.classList.add(...UNSELECTED_AVATAR_CLASSES);
           }
         }
-        const checkBadge = otherBtn.querySelector?.('.landing-avatar-check');
+        if (typeof otherBtn.className === 'string') {
+          otherBtn.className = `${AVATAR_BTN_BASE_CLASS} ${isNowSelected ? AVATAR_BTN_SELECTED_CLASS : AVATAR_BTN_UNSELECTED_CLASS}`;
+        }
+        const checkBadge = typeof otherBtn.querySelector === 'function'
+          ? (otherBtn.querySelector('.landing-avatar-check') || otherBtn.querySelector('[data-avatar-check]'))
+          : null;
         if (checkBadge?.classList) {
           if (isNowSelected) {
             checkBadge.classList.remove('hidden');
@@ -1312,7 +1366,7 @@ export function attachLandingAuthModalListeners() {
       e.preventDefault();
       ensureDraftChildrenValid();
       const famInput = document.getElementById('input-family-name');
-      const familyName = famInput?.value?.trim() || (draftFamilyName || '').trim() || 'The Hero Family';
+      const familyName = famInput?.value?.trim() || (familyNameDraft || '').trim() || 'The Hero Family';
 
       const domChildInputs = Array.from(document.querySelectorAll('.landing-child-name-input'));
       const firstChildInput = document.getElementById('input-child-name');
@@ -1360,46 +1414,69 @@ export function attachLandingAuthModalListeners() {
     });
   }
 
+  // Shared join submission handler (used by form submit and Retry button)
+  const submitJoinCode = async () => {
+    if (isJoinLoading) return;
+    const codeInput = document.getElementById('input-join-code');
+    const rawCode = codeInput ? codeInput.value : joinCodeDraft;
+    const syncCode = (rawCode || '').trim().replace(/\s+/g, '').toUpperCase();
+    joinCodeDraft = syncCode;
+
+    if (!syncCode || syncCode.length < 4) {
+      joinErrorMessage = 'Please enter a valid household sync code (e.g. HERO-8K4M9P2X or HERO-1234).';
+      store.notify();
+      return;
+    }
+
+    Sound.click();
+    isJoinLoading = true;
+    joinErrorMessage = '';
+    const joinBtn = document.getElementById('btn-join-family');
+    if (joinBtn) joinBtn.disabled = true;
+    store.notify();
+
+    try {
+      const result = await store.joinExistingHousehold(syncCode);
+      if (result?.success) {
+        resetOnboardingDrafts();
+        Sound.fanfare();
+        store.notify();
+        speakRex(`Hooray! Connected to ${result.householdName || 'your household'}! All devices are in sync!`);
+      } else {
+        isJoinLoading = false;
+        joinErrorMessage = result?.error || 'We could not find a household with that code. Check the code in your Parent Portal and try again.';
+        Sound.hit();
+        store.notify();
+      }
+    } catch (err) {
+      console.warn('Join household error:', err);
+      isJoinLoading = false;
+      joinErrorMessage = err?.message || 'Could not connect right now. Check your internet connection and tap Retry.';
+      Sound.hit();
+      store.notify();
+    }
+  };
+
   // 9. Join Existing Household Form Submit
   const joinHouseholdForm = document.getElementById('join-household-form');
   if (joinHouseholdForm) {
     joinHouseholdForm.addEventListener('submit', async (e) => {
       e.preventDefault();
-      if (isJoinLoading) return;
+      await submitJoinCode();
+    });
+  }
 
+  // 8b. Join Retry Button
+  const joinRetryBtn = document.getElementById('btn-join-retry');
+  if (joinRetryBtn) {
+    joinRetryBtn.addEventListener('click', async () => {
       const codeInput = document.getElementById('input-join-code');
-      const syncCode = codeInput?.value?.trim()?.toUpperCase();
-      draftJoinCode = syncCode || '';
-
-      if (!syncCode) {
-        joinErrorMessage = 'Please enter your family sync code.';
-        store.notify();
+      const currentVal = (codeInput?.value || joinCodeDraft || '').trim();
+      if (!currentVal) {
+        codeInput?.focus?.();
         return;
       }
-
-      Sound.click();
-      isJoinLoading = true;
-      joinErrorMessage = '';
-      const joinBtn = document.getElementById('btn-join-family');
-      if (joinBtn) joinBtn.disabled = true;
-      store.notify();
-
-      try {
-        const result = await store.joinExistingHousehold(syncCode);
-        if (result?.success) {
-          resetOnboardingDrafts();
-          Sound.fanfare();
-          speakRex(`Hooray! Connected to ${result.householdName || 'your household'}! All devices are in sync!`);
-        } else {
-          isJoinLoading = false;
-          joinErrorMessage = result?.error || 'Could not connect with that sync code. Please verify the code on your family device.';
-          store.notify();
-        }
-      } catch (err) {
-        isJoinLoading = false;
-        joinErrorMessage = err?.message || 'Could not connect with that sync code. Please verify the code on your family device.';
-        store.notify();
-      }
+      await submitJoinCode();
     });
   }
 

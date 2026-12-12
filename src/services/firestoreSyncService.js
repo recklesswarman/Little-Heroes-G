@@ -584,58 +584,96 @@ class FirestoreSyncService {
   }
 
   /**
-   * Safely join an existing household and immediately subscribe to its live real-time stream
+   * Fetch a household document once from Firestore (separated for testability).
+   */
+  async _fetchHouseholdDoc(cleanCode) {
+    const docRef = this._doc(db, "households", cleanCode);
+    return this._getDoc(docRef);
+  }
+
+  /**
+   * Safely join an existing household and immediately subscribe to its live real-time stream.
+   * Accepts an optional second options object: { requireExisting?: boolean, timeoutMs?: number }.
    */
   async joinHousehold(code) {
-    const cleanCode = (code || '').trim().toUpperCase();
-    if (!cleanCode) return { success: false, error: 'Please enter a valid household code' };
+    const options = arguments.length > 1 && arguments[1] && typeof arguments[1] === 'object'
+      ? arguments[1]
+      : {};
+    const requireExisting = options.requireExisting !== false;
+    const timeoutMs = Number(options.timeoutMs) > 0
+      ? Number(options.timeoutMs)
+      : (typeof this._joinLookupTimeoutMs === 'number' && this._joinLookupTimeoutMs > 0 ? this._joinLookupTimeoutMs : 5000);
 
-    if (!isFirebaseAvailable || !db) {
-      return {
-        success: false,
-        error: 'Cloud sync is unavailable right now. Please connect to the internet and try again.'
-      };
+    const cleanCode = (code || '').trim().replace(/\s+/g, '').toUpperCase();
+    // Same shape the Firestore rules accept for a household id; anything else (a "/" for one)
+    // would build a broken document path.
+    if (!cleanCode || !/^[A-Z0-9_-]{4,32}$/.test(cleanCode)) {
+      return { success: false, code: 'INVALID_CODE', error: 'Please enter a valid household code.' };
     }
 
-    const docRef = this._doc(db, "households", cleanCode);
-    let docSnap;
-    let lookupTimer = null;
-    try {
-      await this._ensureAuthReady();
-      const timeoutMs = typeof this._joinLookupTimeoutMs === 'number' && this._joinLookupTimeoutMs > 0
-        ? this._joinLookupTimeoutMs
-        : 5000;
-      const timeoutPromise = new Promise((_, reject) => {
+    let verifiedCloudData = null;
+
+    if (requireExisting) {
+      if (!isFirebaseAvailable || !db) {
+        return {
+          success: false,
+          code: 'OFFLINE',
+          error: 'Cloud sync is unavailable right now. Please connect to the internet and try again.'
+        };
+      }
+
+      let lookupTimer = null;
+      const lookupTimeout = new Promise((_, reject) => {
         lookupTimer = setTimeout(() => {
-          const err = new Error('Timed out while verifying household sync code. Please check your connection and try again.');
-          err.code = 'timeout';
-          reject(err);
+          const timeoutErr = new Error('Timed out while verifying household sync code. Please check your connection and tap Retry.');
+          timeoutErr.code = 'TIMEOUT';
+          reject(timeoutErr);
         }, timeoutMs);
         if (typeof lookupTimer?.unref === 'function') {
           lookupTimer.unref();
         }
       });
-      docSnap = await Promise.race([this._getDoc(docRef), timeoutPromise]);
-    } catch (err) {
-      return {
-        success: false,
-        error: err?.code === 'timeout'
-          ? err.message
-          : `Could not verify household sync code "${cleanCode}". Please check your connection and try again.`
-      };
-    } finally {
-      if (lookupTimer) clearTimeout(lookupTimer);
+
+      try {
+        const snap = await Promise.race([
+          (async () => {
+            await this._ensureAuthReady();
+            return this._fetchHouseholdDoc(cleanCode);
+          })(),
+          lookupTimeout
+        ]);
+
+        if (!snap || typeof snap.exists !== 'function' || !snap.exists()) {
+          return {
+            success: false,
+            code: 'NOT_FOUND',
+            notFound: true,
+            error: `No household was found for sync code "${cleanCode}". Check the code in your Parent Portal and try again.`
+          };
+        }
+
+        verifiedCloudData = typeof snap.data === 'function' ? (snap.data() || null) : null;
+      } catch (err) {
+        if (err?.code === 'TIMEOUT' || err?.code === 'timeout' || err?.code === 'deadline-exceeded') {
+          return {
+            success: false,
+            code: 'TIMEOUT',
+            error: 'Timed out while verifying household sync code. Check your internet connection and tap Retry.'
+          };
+        }
+        return {
+          success: false,
+          code: err?.code || 'NETWORK_ERROR',
+          error: `Could not verify household sync code "${cleanCode}". Please check your internet connection and tap Retry.`
+        };
+      } finally {
+        if (lookupTimer) clearTimeout(lookupTimer);
+      }
+    } else {
+      await this._ensureAuthReady();
     }
 
-    if (!docSnap || typeof docSnap.exists !== 'function' || !docSnap.exists()) {
-      return {
-        success: false,
-        notFound: true,
-        error: `No household was found for sync code "${cleanCode}". Please verify the code on your family device and try again.`
-      };
-    }
-
-    const verifiedCloudData = typeof docSnap.data === 'function' ? docSnap.data() : null;
+    const docRef = this._doc(db, "households", cleanCode);
 
     const state = store.getState();
     state.household.syncCode = cleanCode;
@@ -703,7 +741,7 @@ class FirestoreSyncService {
           }
           resolve({
             success: true,
-            isNew: false,
+            isNew: requireExisting ? false : !exists,
             kidCount: store.getState().heroes?.length || 1,
             householdName: cloudData?.householdName || cloudData?.household?.name || store.getState().household?.name || 'The Hero Family'
           });
