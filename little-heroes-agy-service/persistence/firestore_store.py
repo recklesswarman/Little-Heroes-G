@@ -20,7 +20,10 @@ from __future__ import annotations
 import asyncio
 import functools
 import json
+import logging
 import os
+
+logger = logging.getLogger(__name__)
 import re
 import tempfile
 import threading
@@ -169,7 +172,10 @@ def load_conversation_id(
             data = doc.to_dict()
             return data.get("conversationId")
     except Exception as exc:
-        print(f"[persistence] Firestore read failed, using local fallback: {exc}")
+        logger.warning(
+            "Firestore read failed, using local fallback",
+            extra={"event": "persistence_firestore_read_error", "error": str(exc)[:300]},
+        )
 
     # 2. Local file fallback
     local_path = Path(save_dir_base) / hero_id / "conversation_id.txt"
@@ -216,7 +222,10 @@ def save_conversation_id(
             merge=True,
         )
     except Exception as exc:
-        print(f"[persistence] Firestore write failed, using local fallback: {exc}")
+        logger.warning(
+            "Firestore write failed, using local fallback",
+            extra={"event": "persistence_firestore_write_error", "error": str(exc)[:300]},
+        )
 
     # 2. Local file fallback (always write for offline support)
     local_file = Path(save_dir_base) / hero_id / "conversation_id.txt"
@@ -250,7 +259,10 @@ def load_rex_memory(
             )
         return {doc.id: doc.to_dict().get("value", "") for doc in docs}
     except Exception as exc:
-        print(f"[persistence] Rex memory read failed: {exc}")
+        logger.warning(
+            "Rex memory read failed",
+            extra={"event": "persistence_rex_memory_read_error", "error": str(exc)[:300]},
+        )
         local_path = Path(os.environ.get("AGY_SAVE_DIR", "/tmp/agents")) / hero_id / "rex_memory.json"
         if local_path.exists():
             try:
@@ -288,7 +300,10 @@ def save_rex_fact(
             )
         doc_ref.set({"value": value, "updatedAt": datetime.now(timezone.utc)}, merge=True)
     except Exception as exc:
-        print(f"[persistence] Rex fact save failed: {exc}")
+        logger.warning(
+            "Rex fact save failed",
+            extra={"event": "persistence_rex_fact_save_error", "error": str(exc)[:300]},
+        )
 
     # Local file fallback (offline / demo resilience)
     try:
@@ -303,7 +318,10 @@ def save_rex_fact(
             mem[key] = value
             _atomic_write_text(local_file, json.dumps(mem))
     except Exception as exc:
-        print(f"[persistence] Local memory write failed: {exc}")
+        logger.warning(
+            "Local memory write failed",
+            extra={"event": "persistence_local_memory_write_error", "error": str(exc)[:300]},
+        )
 
 
 # ── Async wrappers (bounded worker thread pool) ─────────────────────────────

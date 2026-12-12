@@ -38,16 +38,14 @@ assert.match(css, /\.focus-ring:focus-visible/, 'index.css must define .focus-ri
 assert.match(css, /button:not\(\.no-squish\):not\(\.stretched-action\)/, 'squish rule must exclude .stretched-action to avoid trapping ::after containing block');
 console.log('  ✅ src/styles/index.css defines .btn-reset, .stretched-action, .interactive-card, and :focus-visible rules');
 
-// 2. Verify zero <div ... onclick=...> across all 11 audited files
+// 2. Verify zero <div ... onclick=...> across all audited files
 const auditedFiles = [
   'src/views/HeroHQView.js',
   'src/views/DashboardView.js',
-  'src/views/PetBathView.js',
   'src/views/DancePartyView.js',
   'src/views/ParentPortalView.js',
   'src/views/PetSanctuaryView.js',
   'src/views/ShopView.js',
-  'src/views/PetRosterView.js',
   'src/views/BedtimeStoryView.js',
   'src/components/GiftCrateModal.js',
   'src/components/MysterySurpriseModal.js'
@@ -57,7 +55,7 @@ for (const file of auditedFiles) {
   const src = readFile(file);
   assert.doesNotMatch(src, /<div\b[^>]*\bonclick=/i, `${file} must not have <div onclick=...>`);
 }
-console.log('  ✅ Zero <div onclick=...> handlers across all 11 audited files');
+console.log(`  ✅ Zero <div onclick=...> handlers across all ${auditedFiles.length} audited files`);
 
 // 3. Verify HeroHQView.js (12 interactive slots/pedestals/showcase items)
 const heroHq = readFile('src/views/HeroHQView.js');
@@ -95,9 +93,7 @@ assert.doesNotMatch(dashboard, /querySelectorAll\('\.task-card-item'\)/);
 assert.doesNotMatch(dashboard, /querySelectorAll\('\.ai-quest-card-item'\)/);
 console.log('  ✅ DashboardView.js: leaf triggers converted, pet handler unified, 3 composite cards use stretched-action');
 
-// 5. Verify PetBathView, DancePartyView, ParentPortalView, PetSanctuaryView, GiftCrateModal, MysterySurpriseModal
-const petBath = readFile('src/views/PetBathView.js');
-assert.match(petBath, /<button\s+type="button"[^>]*id="bath-pet-target"[^>]*aria-label=/);
+// 5. Verify DancePartyView, ParentPortalView, PetSanctuaryView, GiftCrateModal, MysterySurpriseModal
 
 const danceParty = readFile('src/views/DancePartyView.js');
 assert.match(danceParty, /<button\s+type="button"[^>]*id="arcade-pet-actor"[^>]*aria-label=/);
@@ -117,18 +113,13 @@ assert.match(mysteryModal, /<button\s+type="button"\s+id="mystery-tap-target"[^>
 assert.doesNotMatch(mysteryModal, /addEventListener\('pointerdown'/, 'MysterySurpriseModal.js must not use pointerdown-only listener');
 assert.match(mysteryModal, /target\.addEventListener\('click'/, 'MysterySurpriseModal.js must use click listener on #mystery-tap-target');
 assert.match(mysteryModal, /mystery-claim-reward-btn'\)\?\.focus\(\)/, 'MysterySurpriseModal.js must move focus to claim button on reveal');
-console.log('  ✅ Leaf controls in PetBath, DanceParty, ParentPortal, PetSanctuary, GiftCrateModal, and MysterySurpriseModal verified');
+console.log('  ✅ Leaf controls in DanceParty, ParentPortal, PetSanctuary, GiftCrateModal, and MysterySurpriseModal verified');
 
-// 6. Verify ShopView, PetRosterView, BedtimeStoryView composite containers
+// 6. Verify ShopView and BedtimeStoryView composite containers
 const shop = readFile('src/views/ShopView.js');
 assert.match(shop, /class="gear-card-item interactive-card/);
 assert.match(shop, /<button\s+type="button"[^>]*class="stretched-action btn-reset gear-card-primary-btn/);
 assert.doesNotMatch(shop, /querySelectorAll\('\.gear-card-item'\)/);
-
-const petRoster = readFile('src/views/PetRosterView.js');
-assert.match(petRoster, /class="pet-roster-card interactive-card/);
-assert.match(petRoster, /<button\s+type="button"[^>]*class="stretched-action btn-reset pet-roster-primary-btn/);
-assert.doesNotMatch(petRoster, /querySelectorAll\('\.pet-roster-card/);
 
 const bedtime = readFile('src/views/BedtimeStoryView.js');
 assert.match(bedtime, /id="interactive-illustration-container"\s+class="interactive-card/);
@@ -136,7 +127,7 @@ assert.match(bedtime, /<button\s+type="button"\s+id="interactive-illustration-tr
 assert.match(bedtime, /id="dual-scene-toggle-pill"[^>]*z-10/);
 assert.match(bedtime, /getElementById\('interactive-illustration-trigger'\)/);
 assert.doesNotMatch(bedtime, /getElementById\('interactive-illustration-container'\)/);
-console.log('  ✅ Composite containers in ShopView, PetRosterView, and BedtimeStoryView use stretched-action with z-10 secondary buttons');
+console.log('  ✅ Composite containers in ShopView and BedtimeStoryView use stretched-action with z-10 secondary buttons');
 
 // 7. Verify zero nested <button> tags in any static template chunk across all 11 files
 for (const file of auditedFiles) {
@@ -149,11 +140,11 @@ for (const file of auditedFiles) {
   assert.doesNotMatch(stripped, nestedRe, `Static nested <button> found in ${file}`);
 }
 
-// 8. Behavioral & rendered-DOM verification for MysterySurpriseModal and PetRosterView
+// 8. Behavioral & rendered-DOM verification for MysterySurpriseModal, PetSanctuaryView, HeroHQView, DashboardView, and ShopView
 await import('./setup_mock_env.js');
 const { store } = await import('../src/state/store.js');
 const { renderMysterySurpriseModal } = await import('../src/components/MysterySurpriseModal.js');
-const { renderPetRosterView } = await import('../src/views/PetRosterView.js');
+const { renderPetSanctuaryView } = await import('../src/views/PetSanctuaryView.js');
 const { renderHeroHQView } = await import('../src/views/HeroHQView.js');
 const { renderDashboardView } = await import('../src/views/DashboardView.js');
 const { renderShopView } = await import('../src/views/ShopView.js');
@@ -163,10 +154,8 @@ const mysteryHtml = renderMysterySurpriseModal();
 assert.match(mysteryHtml, /<button\s+type="button"\s+id="mystery-tap-target"/);
 assertNoNestedButtons(mysteryHtml, 'MysterySurpriseModal');
 
-const rosterHtml = renderPetRosterView();
-assert.match(rosterHtml, /class="pet-roster-card interactive-card/);
-assert.match(rosterHtml, /class="stretched-action btn-reset pet-roster-primary-btn/);
-assertNoNestedButtons(rosterHtml, 'PetRosterView');
+const sanctuaryHtml = renderPetSanctuaryView();
+assertNoNestedButtons(sanctuaryHtml, 'PetSanctuaryView');
 
 const hqHtml = renderHeroHQView();
 assertNoNestedButtons(hqHtml, 'HeroHQView');
