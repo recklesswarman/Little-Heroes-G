@@ -172,11 +172,12 @@ store.joinExistingHousehold = origJoinExisting;
 Sound.fanfare = origFanfare;
 
 console.log('\n--- 5. Google sign-in errors avoid window.prompt()/showReward() and render inline banner with Retry & email fallback ---');
-const authServiceSource = fs.readFileSync(path.join(REPO_ROOT, 'src/services/firebaseAuthService.js'), 'utf8');
+const stripJsComments = (src) => src.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/[^\n]*/g, '');
+const authServiceSource = stripJsComments(fs.readFileSync(path.join(REPO_ROOT, 'src/services/firebaseAuthService.js'), 'utf8'));
 assert(!authServiceSource.includes('prompt('), 'firebaseAuthService.js never calls prompt()');
 assert(!authServiceSource.includes('alert('), 'firebaseAuthService.js never calls alert()');
 
-const landingModalSource = fs.readFileSync(path.join(REPO_ROOT, 'src/components/LandingAuthModal.js'), 'utf8');
+const landingModalSource = stripJsComments(fs.readFileSync(path.join(REPO_ROOT, 'src/components/LandingAuthModal.js'), 'utf8'));
 assert(!landingModalSource.includes('alert('), 'LandingAuthModal.js never calls alert()');
 assert(!landingModalSource.includes('prompt('), 'LandingAuthModal.js never calls prompt()');
 assert(!landingModalSource.includes('bg-rose-') && !landingModalSource.includes('text-rose-'), 'LandingAuthModal.js uses Explorer Color Palette with no rose/pink classes');
@@ -205,7 +206,7 @@ document.body.setMockHtml(authErrHtml);
 attachLandingAuthModalListeners();
 assert(authErrHtml.includes('id="auth-error-banner"') && authErrHtml.includes('role="alert"'), 'Auth wall renders inline error banner on Google sign-in failure');
 assert(authErrHtml.includes('id="btn-auth-retry"'), 'Auth error banner includes Retry button');
-assert(authErrHtml.includes('id="auth-email-fallback-form"') && authErrHtml.includes('id="input-auth-fallback-email"'), 'Auth error banner includes inline email-link fallback input');
+assert(authErrHtml.includes('id="auth-error-try-email-btn"') && authErrHtml.includes('id="auth-error-use-code-btn"'), 'Auth error banner includes Try Email Sign-In and Use Sync Code recovery actions');
 assert(promptCalled === 0, 'window.prompt() is never called on auth/unauthorized-domain');
 assert(showRewardCalls === 0, 'store.showReward() is never called on auth wall sign-in error');
 
