@@ -3,7 +3,7 @@ import fs from 'fs';
 import { store } from '../src/state/store.js';
 import { prefersReducedMotion, osPrefersReducedMotion } from '../src/utils/reducedMotion.js';
 import { renderTopHeader, attachTopHeaderListeners } from '../src/components/TopHeader.js';
-import { renderParentPortalView, attachParentPortalListeners } from '../src/views/ParentPortalView.js';
+import { renderParentPortalView, attachParentPortalListeners, setActiveAdminTab } from '../src/views/ParentPortalView.js';
 import { playRewardAnimation } from '../src/services/rewardAnimationService.js';
 import { burstForItem } from '../src/utils/itemConfetti.js';
 
@@ -106,11 +106,8 @@ window.matchMedia = () => ({ matches: false });
 
 console.log('\n--- 4. ParentPortalView per-kid Calm Motion toggle ---');
 store.state.isParentUnlocked = true;
+setActiveAdminTab('settings');
 const portalContainer = document.createElement('div');
-portalContainer.setMockHtml(renderParentPortalView());
-attachParentPortalListeners();
-const settingsTabBtn = document.querySelector('[data-admin-tab="settings"]');
-if (settingsTabBtn) settingsTabBtn.click();
 portalContainer.setMockHtml(renderParentPortalView());
 const portalMotionBtns = document.querySelectorAll('.kid-reduced-motion-btn');
 assert(portalMotionBtns.length === 2, 'ParentPortalView renders one .kid-reduced-motion-btn per hero');

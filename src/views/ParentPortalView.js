@@ -77,8 +77,22 @@ function checkStoryLooksOnce() {
 
 let activeAdminTab = 'approvals'; // approvals, screentime, reports, kids, tasks, rewards, pricing, studio, analytics, story, meals, settings
 let editingCompanionPhraseId = null;
+let isCurrencyRulesExpanded = false;
+let isHouseholdDevicesExpanded = false;
 export function setActiveAdminTab(tab) {
   activeAdminTab = tab;
+}
+
+const ADMIN_NAV_GROUPS = [
+  { id: 'home', label: 'Home & Inbox', icon: 'home', tabIds: ['approvals', 'screentime'] },
+  { id: 'family', label: 'Family & Kids', icon: 'groups', tabIds: ['kids', 'meals', 'reports'] },
+  { id: 'chores', label: 'Chores & Rewards', icon: 'check_circle', tabIds: ['tasks', 'rewards', 'pricing', 'studio'] },
+  { id: 'controls', label: 'Controls & AI', icon: 'tune', tabIds: ['settings', 'story', 'analytics'] }
+];
+
+function getActiveAdminGroupId(tabId) {
+  const found = ADMIN_NAV_GROUPS.find((g) => g.tabIds.includes(tabId));
+  return found ? found.id : 'home';
 }
 
 // Confirmation text that never claims the cloud has a change it didn't get.
@@ -365,74 +379,111 @@ export function renderParentPortalView() {
     { id: 'settings', label: 'Safety & Sliders', icon: 'tune', count: 0 }
   ];
 
+  const tabsById = Object.fromEntries(tabs.map((t) => [t.id, t]));
+  const activeGroupId = getActiveAdminGroupId(activeAdminTab);
+  const activeGroup = ADMIN_NAV_GROUPS.find((g) => g.id === activeGroupId) || ADMIN_NAV_GROUPS[0];
+  const activeGroupTabs = activeGroup.tabIds.map((id) => tabsById[id]).filter(Boolean);
+  const isPinConfigured = Boolean(settings?.pinConfigured);
+  const showQuickSetup = pending.length === 0 && (!isPinConfigured || heroes.length <= 1);
+  const setupStepCount = (!isPinConfigured ? 1 : 0) + (heroes.length <= 1 ? 1 : 0) + 1;
+
   return `
-    <div class="max-w-5xl mx-auto px-4 pt-4 pb-32 flex flex-col gap-6 animate-fade-in">
+    <div class="max-w-5xl mx-auto px-4 pt-4 pb-32 flex flex-col gap-4 animate-fade-in">
       
       <!-- Top Title & Navigation -->
-      <div class="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3 border-b-2 border-surface-container-highest pb-4">
+      <div class="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3 border-b-2 border-surface-container-highest pb-3">
         <div class="flex items-center gap-3">
-          <div class="w-12 h-12 rounded-2xl bg-secondary text-on-secondary flex items-center justify-center text-2xl shadow-md">
+          <div class="w-12 h-12 rounded-2xl bg-secondary text-on-secondary flex items-center justify-center text-2xl shadow-md shrink-0">
             <span class="material-symbols-outlined" style="font-variation-settings: 'FILL' 1;">shield_person</span>
           </div>
-          <div>
-            <h1 class="font-headline text-2xl sm:text-3xl font-black text-secondary">Parent Admin Portal</h1>
-            <p class="text-xs text-on-surface-variant font-bold">Household: ${escapeHtml(state.household.name)} • Code: ${state.household.syncCode}</p>
+          <div class="min-w-0">
+            <h1 class="font-headline text-2xl sm:text-3xl font-black text-secondary leading-tight">Parent Admin Portal</h1>
+            <p class="text-xs text-on-surface-variant font-bold truncate">Household: ${escapeHtml(state.household.name)} • Code: ${state.household.syncCode}</p>
           </div>
         </div>
 
         <!-- Lock & Return to Kids Button -->
         <div class="flex items-center gap-2">
-          <button id="admin-lock-exit-btn" class="bg-error/20 hover:bg-error/30 text-error border-2 border-error/40 font-headline text-xs font-black px-4 py-2.5 rounded-xl flex items-center gap-1.5 chunky-btn-sm active:scale-95 shadow-xs min-h-[44px]" title="Lock Parent Dashboard and return to Kid Mode">
+          <button id="admin-lock-exit-btn" class="bg-error/20 hover:bg-error/30 text-error border-2 border-error/40 font-headline text-xs font-black px-4 py-2 rounded-xl flex items-center gap-1.5 chunky-btn-sm active:scale-95 shadow-xs min-h-[44px]" title="Lock Parent Dashboard and return to Kid Mode">
             <span class="material-symbols-outlined text-base">lock</span>
             <span>Lock & Exit to Kids</span>
           </button>
         </div>
       </div>
 
-      <!-- Currency Policy Notice Banner -->
-      <div class="bg-surface-container/70 border-2 border-secondary-container/50 rounded-2xl p-4 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 text-xs">
-        <div class="flex flex-col gap-1">
-          <span class="font-headline font-black text-secondary flex items-center gap-1">
-            <span class="material-symbols-outlined text-sm">account_balance_wallet</span>
-            Verified Currency & Parent Approval System
+      <!-- Compact Expandable Currency & Approval Rules Bar -->
+      <div class="bg-surface-container/70 border border-secondary-container/60 rounded-2xl overflow-hidden text-xs">
+        <button id="admin-currency-rules-toggle" type="button" aria-expanded="${isCurrencyRulesExpanded ? 'true' : 'false'}" class="w-full px-3.5 py-2.5 min-h-[44px] flex items-center justify-between gap-2 text-left hover:bg-surface-bright/40 transition-colors">
+          <span class="font-headline font-black text-secondary flex items-center gap-2 min-w-0">
+            <span class="material-symbols-outlined text-base shrink-0">account_balance_wallet</span>
+            <span class="truncate">Currency &amp; Approval Rules</span>
           </span>
-          <span class="text-on-surface-variant font-medium">
-            <strong>Tokens (🪙):</strong> Auto-issued immediately to kids for digital gear.<br/>
-            <strong>Points (⭐):</strong> Placed in this Action Inbox and <em>ONLY</em> credited upon parent approval.
+          <span class="flex items-center gap-2 shrink-0">
+            ${pending.length > 0 ? `<span class="bg-secondary/15 text-secondary px-2 py-0.5 rounded-lg font-black text-[10px] border border-secondary/30">${pending.length} Pending</span>` : ''}
+            <span class="material-symbols-outlined text-base text-on-surface-variant transition-transform duration-200 ${isCurrencyRulesExpanded ? 'rotate-180' : ''}">expand_more</span>
           </span>
-        </div>
-        <div class="flex items-center gap-2 self-end sm:self-auto">
-          <span class="bg-secondary/15 text-secondary px-3 py-1.5 rounded-xl font-black text-[11px] border border-secondary/30 min-h-[44px] inline-flex items-center">
-            ${pending.length} Pending Approval(s)
-          </span>
-        </div>
+        </button>
+        ${
+          isCurrencyRulesExpanded
+            ? `
+          <div class="px-3.5 pb-3 pt-1 border-t border-surface-container-highest/60 text-on-surface-variant font-medium space-y-1">
+            <p><strong class="text-inverse-surface">Tokens (🪙):</strong> Auto-issued immediately to kids for digital gear.</p>
+            <p><strong class="text-inverse-surface">Points (⭐):</strong> Placed in this Action Inbox and <em>ONLY</em> credited upon parent approval (${pending.length} pending).</p>
+          </div>
+        `
+            : ''
+        }
       </div>
 
-      <!-- Admin Tab Navigation Pills -->
-      ${renderTabList({
-        id: 'admin-tab-bar',
-        ariaLabel: 'Parent Portal sections',
-        className: 'flex overflow-x-auto gap-2 pb-1 hide-scrollbar -mx-4 px-4 sm:mx-0 sm:px-0',
-        items: tabs.map((tab) => {
-          const isTabActive = activeAdminTab === tab.id;
-          return {
-            id: `admin-tab-${tab.id}`,
-            controls: `admin-tabpanel-${tab.id}`,
-            selected: isTabActive,
-            dataAttrs: { 'data-admin-tab': tab.id },
-            className: `admin-tab-btn shrink-0 px-4 py-2.5 rounded-2xl font-headline text-xs font-black flex items-center gap-2 whitespace-nowrap transition-all min-h-[44px] ${
-              isTabActive
-                ? 'bg-secondary text-on-secondary chunky-btn-sm border-secondary-container shadow-xs'
-                : 'bg-surface-container hover:bg-surface-bright text-on-surface-variant border border-surface-container-highest'
-            }`,
-            content: `
-              <span class="material-symbols-outlined text-base">${tab.icon}</span>
-              <span>${tab.label}</span>
-              ${tab.count > 0 ? `<span class="bg-error text-on-error text-[10px] font-black px-1.5 py-0.2 rounded-full">${tab.count}</span>` : ''}
-            `
-          };
-        })
-      })}
+      <!-- Grouped Admin Navigation (2x2 mobile grid + wrapping ARIA tablist sub-section pills) -->
+      <div class="flex flex-col gap-2.5 w-full">
+        <div role="group" aria-label="Parent Portal categories" class="grid grid-cols-2 sm:grid-cols-4 gap-2 w-full">
+          ${ADMIN_NAV_GROUPS.map((group) => {
+            const isGroupActive = group.id === activeGroupId;
+            const groupBadge = group.tabIds.reduce((sum, id) => {
+              if (id === 'kids') return sum;
+              return sum + (tabsById[id]?.count || 0);
+            }, 0);
+            return `
+              <button data-admin-group="${group.id}" type="button" aria-pressed="${isGroupActive ? 'true' : 'false'}" class="admin-group-btn min-h-[44px] px-3 py-2.5 rounded-2xl font-headline text-xs font-black flex items-center justify-center gap-1.5 transition-all active:scale-95 min-w-0 ${
+                isGroupActive
+                  ? 'bg-secondary text-on-secondary chunky-btn-sm border-secondary-container shadow-xs'
+                  : 'bg-surface-container hover:bg-surface-bright text-on-surface-variant border border-surface-container-highest'
+              }">
+                <span class="material-symbols-outlined text-base shrink-0">${group.icon}</span>
+                <span class="truncate">${group.label}</span>
+                ${groupBadge > 0 ? `<span class="bg-error text-on-error text-[10px] font-black px-1.5 py-0.2 rounded-full shrink-0">${groupBadge}</span>` : ''}
+              </button>
+            `;
+          }).join('')}
+        </div>
+
+        ${renderTabList({
+          id: 'admin-tab-bar',
+          ariaLabel: 'Parent Portal sections',
+          className: 'flex flex-wrap items-center gap-2 w-full',
+          items: activeGroupTabs.map((tab) => {
+            const isTabActive = activeAdminTab === tab.id;
+            const pillLabel = tab.id === 'approvals' ? `${tab.label} (${pending.length})` : tab.label;
+            return {
+              id: `admin-tab-${tab.id}`,
+              controls: `admin-tabpanel-${tab.id}`,
+              selected: isTabActive,
+              dataAttrs: { 'data-admin-tab': tab.id },
+              className: `admin-tab-btn flex-1 sm:flex-none min-w-[130px] px-3.5 py-2 rounded-full font-headline text-xs font-black flex items-center justify-center gap-1.5 transition-all min-h-[40px] ${
+                isTabActive
+                  ? 'bg-secondary/15 text-secondary border-2 border-secondary/60 shadow-xs'
+                  : 'bg-surface-container hover:bg-surface-bright text-on-surface-variant border border-surface-container-highest'
+              }`,
+              content: `
+                <span class="material-symbols-outlined text-sm shrink-0">${tab.icon}</span>
+                <span class="truncate">${pillLabel}</span>
+                ${tab.id !== 'approvals' && tab.count > 0 ? `<span class="bg-error text-on-error text-[10px] font-black px-1.5 py-0.2 rounded-full shrink-0">${tab.count}</span>` : ''}
+              `
+            };
+          })
+        })}
+      </div>
 
       <div id="admin-tabpanel-${escapeHtml(activeAdminTab)}" role="tabpanel" aria-labelledby="admin-tab-${escapeHtml(activeAdminTab)}">
 
@@ -440,7 +491,78 @@ export function renderParentPortalView() {
       ${
         activeAdminTab === 'approvals'
           ? `
-        <section class="flex flex-col gap-4 animate-fade-in">
+        <section class="flex flex-col gap-3.5 animate-fade-in">
+          ${
+            showQuickSetup
+              ? `
+            <div id="quick-family-setup-card" class="bg-surface-container rounded-2xl p-3.5 border-2 border-surface-container-highest card-shadow flex flex-col gap-2.5">
+              <div class="flex items-center justify-between gap-2">
+                <h2 class="font-headline text-sm font-black text-inverse-surface">Quick Family Setup</h2>
+                <span class="text-[11px] font-bold text-on-surface-variant">${setupStepCount} steps</span>
+              </div>
+              <div class="flex flex-col gap-2">
+                ${
+                  !isPinConfigured
+                    ? `
+                  <div class="flex items-center justify-between gap-3 bg-surface-container-high border border-surface-container-highest rounded-xl p-2.5">
+                    <div class="min-w-0">
+                      <p class="font-headline text-xs font-black text-inverse-surface truncate">Set Parent PIN</p>
+                      <p class="text-[11px] text-on-surface-variant font-medium truncate">Currently using default 1234</p>
+                    </div>
+                    <button id="quick-setup-pin-btn" type="button" class="shrink-0 min-h-[36px] bg-secondary hover:brightness-110 text-on-secondary font-headline text-xs font-black px-3 py-1.5 rounded-lg active:scale-95 transition-all">
+                      Set Parent PIN
+                    </button>
+                  </div>
+                `
+                    : ''
+                }
+                <div class="flex items-center justify-between gap-3 bg-surface-container-high border border-surface-container-highest rounded-xl p-2.5">
+                  <div class="min-w-0">
+                    <p class="font-headline text-xs font-black text-inverse-surface truncate">Add New Kid</p>
+                    <p class="text-[11px] text-on-surface-variant font-medium truncate">${heroes.length} ${heroes.length === 1 ? 'starter profile active' : 'child profiles active'}</p>
+                  </div>
+                  <button id="quick-setup-add-kid-btn" type="button" class="shrink-0 min-h-[36px] bg-primary hover:brightness-110 text-on-primary font-headline text-xs font-black px-3 py-1.5 rounded-lg active:scale-95 transition-all">
+                    + Add New Kid
+                  </button>
+                </div>
+                <div class="flex items-center justify-between gap-3 bg-surface-container-high border border-surface-container-highest rounded-xl p-2.5">
+                  <div class="min-w-0">
+                    <p class="font-headline text-xs font-black text-inverse-surface truncate">Review Routines</p>
+                    <p class="text-[11px] text-on-surface-variant font-medium truncate">Customize daily chores &amp; reward points</p>
+                  </div>
+                  <button id="quick-setup-routines-btn" type="button" class="shrink-0 min-h-[36px] bg-surface-container-highest hover:bg-surface-bright text-inverse-surface font-headline text-xs font-black px-3 py-1.5 rounded-lg border border-surface-container-highest active:scale-95 transition-all">
+                    Review Routines
+                  </button>
+                </div>
+              </div>
+            </div>
+          `
+              : ''
+          }
+
+          ${
+            pending.length === 0
+              ? `
+            <div class="bg-surface-container rounded-2xl px-4 py-3 border border-surface-container-highest flex items-center justify-between gap-3">
+              <div class="flex items-center gap-2.5 min-w-0">
+                <span class="w-7 h-7 rounded-full bg-primary/20 text-primary flex items-center justify-center shrink-0">
+                  <span class="material-symbols-outlined text-lg">check_circle</span>
+                </span>
+                <div class="min-w-0">
+                  <h3 class="font-headline text-xs sm:text-sm font-black text-inverse-surface truncate">Inbox is Clear!</h3>
+                  <p class="text-[11px] text-on-surface-variant truncate">All completed chores and rewards are verified.</p>
+                </div>
+              </div>
+              <span class="text-[11px] font-bold text-on-surface-variant shrink-0">0 pending</span>
+            </div>
+            <div class="flex justify-end">
+              <button id="admin-clear-all-pending-empty-btn" class="bg-surface-container-high hover:bg-error/20 text-error font-headline text-[11px] font-black px-3 py-2 rounded-xl border border-error/30 active:scale-95 flex items-center gap-1.5 min-h-[40px]">
+                <span class="material-symbols-outlined text-sm">cleaning_services</span>
+                <span>Clear All Pending Button Notifications</span>
+              </button>
+            </div>
+          `
+              : `
           <div class="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3">
             <div>
               <h2 class="font-headline text-lg font-black text-inverse-surface flex items-center gap-2">
@@ -452,16 +574,10 @@ export function renderParentPortalView() {
 
             <!-- Quick Action Toolbar -->
             <div class="flex items-center gap-2 w-full sm:w-auto flex-wrap">
-              ${
-                pending.length > 0
-                  ? `
-                <button id="admin-approve-all-btn" class="flex-1 sm:flex-none bg-primary text-on-primary font-headline text-xs font-black px-4 py-2.5 rounded-xl border border-primary-container chunky-btn-sm active:scale-95 shadow-xs flex items-center gap-1.5 hover:brightness-110 min-h-[44px]">
-                  <span class="material-symbols-outlined text-base">done_all</span>
-                  <span>Approve All (${pending.length})</span>
-                </button>
-              `
-                  : ''
-              }
+              <button id="admin-approve-all-btn" class="flex-1 sm:flex-none bg-primary text-on-primary font-headline text-xs font-black px-4 py-2.5 rounded-xl border border-primary-container chunky-btn-sm active:scale-95 shadow-xs flex items-center gap-1.5 hover:brightness-110 min-h-[44px]">
+                <span class="material-symbols-outlined text-base">done_all</span>
+                <span>Approve All (${pending.length})</span>
+              </button>
 
               <button id="admin-clear-all-pending-btn" class="flex-1 sm:flex-none bg-surface-container-high hover:bg-error/20 text-error font-headline text-xs font-black px-4 py-2.5 rounded-xl border border-error/30 chunky-btn-sm active:scale-95 shadow-xs flex items-center gap-1.5 min-h-[44px]" title="Clear all pending parent approval notifications off buttons">
                 <span class="material-symbols-outlined text-base">cleaning_services</span>
@@ -470,22 +586,6 @@ export function renderParentPortalView() {
             </div>
           </div>
 
-          ${
-            pending.length === 0
-              ? `
-            <div class="bg-surface-container rounded-3xl p-8 text-center border-2 border-surface-container-highest card-shadow flex flex-col items-center gap-3">
-              <span class="material-symbols-outlined text-5xl text-primary">check_circle</span>
-              <h3 class="font-headline text-lg font-black text-inverse-surface">Inbox is Clear!</h3>
-              <p class="text-xs text-on-surface-variant">All completed chores have been verified and rewards signed off.</p>
-              <div class="pt-2">
-                <button id="admin-clear-all-pending-empty-btn" class="bg-surface-container-high hover:bg-error/20 text-error font-headline text-xs font-black px-4 py-2.5 rounded-xl border border-error/30 chunky-btn-sm active:scale-95 flex items-center gap-1.5 shadow-xs min-h-[44px]">
-                  <span class="material-symbols-outlined text-base">cleaning_services</span>
-                  <span>Clear All Pending Button Notifications</span>
-                </button>
-              </div>
-            </div>
-          `
-              : `
             <div class="grid grid-cols-1 gap-4">
               ${pending
                 .map((req) => {
@@ -1278,225 +1378,8 @@ export function renderParentPortalView() {
       ${
         activeAdminTab === 'kids'
           ? `
-        <section class="flex flex-col gap-6 animate-fade-in">
-          
-          <!-- Household Management Card -->
-          <div class="bg-surface-container rounded-3xl p-5 sm:p-6 border-2 border-secondary-container card-shadow flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
-            <div class="flex items-center gap-3.5">
-              <div class="w-12 h-12 rounded-2xl bg-secondary text-on-secondary flex items-center justify-center text-2xl shadow-sm shrink-0">
-                <span class="material-symbols-outlined" style="font-variation-settings: 'FILL' 1;">home</span>
-              </div>
-              <div>
-                <div class="flex items-center gap-2 flex-wrap">
-                  <h2 class="font-headline text-lg font-black text-inverse-surface">${escapeHtml(state.household.name)}</h2>
-                  <span class="bg-primary/20 text-primary text-[10px] font-black uppercase px-2 py-0.5 rounded-md border border-primary/30">Active</span>
-                  ${(() => {
-                    const syncHealth = store.getSyncHealth ? store.getSyncHealth() : { mode: 'local' };
-                    if (syncHealth.mode === 'error') {
-                      const code = escapeHtml(syncHealth.lastErrorCode || syncHealth.error || 'unknown');
-                      return `<span id="admin-sync-health-badge" class="bg-error/20 text-error text-[10px] font-black px-2 py-0.5 rounded-md border border-error/30" title="Last cloud push error">Sync error: ${code}${syncHealth.retrying ? ' (retrying)' : ''}</span>`;
-                    }
-                    if (syncHealth.mode === 'paused') {
-                      return `<span id="admin-sync-health-badge" class="bg-tertiary/20 text-tertiary text-[10px] font-black px-2 py-0.5 rounded-md border border-tertiary/30">Sync paused: quota</span>`;
-                    }
-                    if (syncHealth.mode === 'ok') {
-                      return `<span id="admin-sync-health-badge" class="bg-primary/15 text-primary text-[10px] font-bold px-2 py-0.5 rounded-md border border-primary/25">${escapeHtml(state.household?.lastSync || 'Synced just now')}</span>`;
-                    }
-                    return '';
-                  })()}
-                </div>
-                <p class="text-xs text-on-surface-variant font-bold mt-0.5">
-                  Sync Code: <span class="text-secondary font-black tracking-wider">${state.household.syncCode}</span> • ${state.household.linkedDevices || 1} Device(s) Linked
-                </p>
-              </div>
-            </div>
-
-            <div class="flex flex-wrap items-center gap-2 w-full sm:w-auto">
-              <button id="admin-create-household-btn" class="bg-secondary text-on-secondary font-headline text-xs font-black px-4 py-2.5 rounded-xl chunky-btn-sm border-secondary-container flex items-center gap-1.5 active:scale-95 hover:brightness-110 shadow-xs">
-                <span class="material-symbols-outlined text-sm">add_home</span>
-                Create New Household
-              </button>
-              <button id="admin-sync-now-btn" class="bg-primary/20 hover:bg-primary/30 text-primary border border-primary/40 font-headline text-xs font-black px-3.5 py-2.5 rounded-xl flex items-center gap-1.5 active:scale-95 transition-all shadow-xs" title="Perform a real-time data pull to verify device data is synced across all family devices">
-                <span class="material-symbols-outlined text-sm">sync</span>
-                Sync Now
-              </button>
-              <button id="admin-link-household-btn" class="bg-surface-container-high hover:bg-surface-bright text-inverse-surface font-headline text-xs font-black px-3.5 py-2.5 rounded-xl border border-surface-container-highest flex items-center gap-1.5 active:scale-95">
-                <span class="material-symbols-outlined text-sm">devices</span>
-                Device Link
-              </button>
-              <button id="admin-remove-test-data-btn" class="bg-surface-container-high hover:bg-error/20 hover:text-error text-on-surface-variant font-headline text-xs font-black px-3 py-2.5 rounded-xl border border-surface-container-highest flex items-center gap-1.5 active:scale-95 transition-colors" title="Remove all default test kids and start with fresh family">
-                <span class="material-symbols-outlined text-sm">mop</span>
-                Remove Test Kids
-              </button>
-              <button id="admin-signout-household-btn" class="bg-error/20 hover:bg-error/30 text-error border border-error/40 font-headline text-xs font-black px-3.5 py-2.5 rounded-xl flex items-center gap-1.5 active:scale-95 transition-all shadow-xs" title="Disconnect device from household and return to Google sign-in">
-                <span class="material-symbols-outlined text-sm">logout</span>
-                Sign Out / Switch Family
-              </button>
-            </div>
-          </div>
-
-          <!-- Parent Administrators & Access Control Card -->
-          <div class="bg-surface-container rounded-3xl p-5 sm:p-6 border-2 border-secondary-container card-shadow flex flex-col gap-4">
-            <div class="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3 border-b border-surface-container-highest pb-3">
-              <div class="flex items-center gap-3">
-                <div class="w-10 h-10 rounded-2xl bg-secondary/20 text-secondary border border-secondary/40 flex items-center justify-center text-xl shadow-xs shrink-0">
-                  <span class="material-symbols-outlined" style="font-variation-settings: 'FILL' 1;">shield_person</span>
-                </div>
-                <div>
-                  <div class="flex items-center gap-2">
-                    <h3 class="font-headline text-base sm:text-lg font-black text-inverse-surface">Parent Administrators (${(state.household.parents || []).length})</h3>
-                    <span class="bg-secondary/20 text-secondary text-[10px] font-black uppercase px-2 py-0.5 rounded-md border border-secondary/30">Admins</span>
-                  </div>
-                  <p class="text-xs text-on-surface-variant font-bold">Authorized adult users who can approve quests, adjust ⭐ balances, and edit safety settings.</p>
-                </div>
-              </div>
-
-              <button id="admin-add-parent-btn" class="bg-secondary text-on-secondary font-headline text-xs font-black px-4 py-2.5 rounded-xl chunky-btn-sm border-secondary-container flex items-center gap-1.5 active:scale-95 hover:brightness-110 shadow-xs">
-                <span class="material-symbols-outlined text-sm">person_add</span>
-                Add Parent User
-              </button>
-            </div>
-
-            <!-- Parents List Grid -->
-            <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
-              ${(state.household.parents || []).map((p) => {
-                const isCurrent = (state.household.parentUser?.email && p.email && state.household.parentUser.email.toLowerCase() === p.email.toLowerCase()) || (state.household.parentUser?.uid && p.uid && state.household.parentUser.uid === p.uid);
-                const isOwner = p.role === 'owner';
-                const canRemove = (state.household.parents || []).length > 1;
-                return `
-                  <div class="bg-surface-container-high rounded-2xl p-3.5 border-2 border-surface-container-highest flex items-center justify-between gap-3 shadow-inner">
-                    <div class="flex items-center gap-2.5 min-w-0">
-                      <div class="w-10 h-10 rounded-full bg-secondary text-on-secondary flex items-center justify-center font-black text-sm shrink-0 shadow-xs">
-                        ${(p.displayName || p.email || 'P')[0].toUpperCase()}
-                      </div>
-                      <div class="flex flex-col min-w-0">
-                        <div class="flex items-center gap-1.5 flex-wrap">
-                          <span class="font-headline text-xs font-black text-inverse-surface truncate">${p.displayName || 'Parent Admin'}</span>
-                          ${isCurrent ? `<span class="bg-primary/20 text-primary text-[9px] font-black px-1.5 py-0.2 rounded border border-primary/40">You</span>` : ''}
-                        </div>
-                        <span class="text-[10px] text-on-surface-variant truncate">${p.email || 'Admin'}</span>
-                        <span class="text-[9px] font-bold text-secondary uppercase tracking-wider">${isOwner ? '👑 Household Owner' : '🛡️ Co-Parent Admin'}</span>
-                      </div>
-                    </div>
-
-                    ${canRemove ? `
-                      <button data-remove-parent="${p.uid || p.email}" class="remove-parent-btn text-on-surface-variant hover:text-error p-1.5 rounded-lg active:scale-95 transition-colors" title="Remove parent administrator access">
-                        <span class="material-symbols-outlined text-base">delete</span>
-                      </button>
-                    ` : ''}
-                  </div>
-                `;
-              }).join('')}
-            </div>
-          </div>
-
-          <!-- Connected Household Devices & Session Management Card -->
-          <div class="bg-surface-container rounded-3xl p-5 sm:p-6 border-2 border-secondary-container card-shadow flex flex-col gap-4">
-            <div class="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3 border-b border-surface-container-highest pb-3">
-              <div class="flex items-center gap-3">
-                <div class="w-10 h-10 rounded-2xl bg-primary/20 text-primary border border-primary/40 flex items-center justify-center text-xl shadow-xs shrink-0">
-                  <span class="material-symbols-outlined" style="font-variation-settings: 'FILL' 1;">devices</span>
-                </div>
-                <div>
-                  <div class="flex items-center gap-2">
-                    <h3 class="font-headline text-base sm:text-lg font-black text-inverse-surface">
-                      Connected Household Devices (${Object.values(state.devices || {}).filter(d => d && !d.revoked).length || 1})
-                    </h3>
-                    <span class="bg-primary/20 text-primary text-[10px] font-black uppercase px-2 py-0.5 rounded-md border border-primary/30">Live Sync</span>
-                  </div>
-                  <p class="text-xs text-on-surface-variant font-bold">Review phones and tablets currently logged into this household. Log out any device to require re-entering the household sync code.</p>
-                </div>
-              </div>
-            </div>
-
-            <!-- Devices Grid -->
-            <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
-              ${(() => {
-                const myDeviceId = firestoreSync.getDeviceId ? firestoreSync.getDeviceId() : (typeof localStorage !== 'undefined' ? localStorage.getItem('stitch_device_id') : 'this_device');
-                const allDevs = { ...(state.devices || {}) };
-                if (!allDevs[myDeviceId]) {
-                  allDevs[myDeviceId] = {
-                    deviceId: myDeviceId,
-                    name: 'Hero Device (This Device)',
-                    lastSeen: new Date().toISOString(),
-                    revoked: false
-                  };
-                }
-                const devEntries = Object.entries(allDevs);
-                return devEntries.map(([devId, dev]) => {
-                  const isThisDevice = devId === myDeviceId;
-                  const isRevoked = dev?.revoked === true;
-                  const friendlyFallback = isThisDevice ? `${getDeviceFriendlyName()} (This Device)` : getDeviceFriendlyName();
-                  const devName = dev?.name || friendlyFallback;
-                  const devIcon = dev?.icon || getDeviceIcon(devName);
-                  let lastSeenStr = 'Just now';
-                  if (dev?.lastSeen) {
-                    const diffMs = Date.now() - new Date(dev.lastSeen).getTime();
-                    if (!isNaN(diffMs) && diffMs > 0) {
-                      const diffSec = Math.floor(diffMs / 1000);
-                      if (diffSec < 60) lastSeenStr = 'Just now';
-                      else if (diffSec < 3600) lastSeenStr = `${Math.floor(diffSec / 60)}m ago`;
-                      else if (diffSec < 86400) lastSeenStr = `${Math.floor(diffSec / 3600)}h ago`;
-                      else lastSeenStr = `${Math.floor(diffSec / 86400)}d ago`;
-                    }
-                  }
-
-                  return `
-                    <div class="bg-surface-container-high rounded-2xl p-4 border-2 ${isThisDevice ? 'border-primary/60 shadow-xs ring-1 ring-primary/30' : 'border-surface-container-highest'} flex flex-col justify-between gap-3 shadow-inner">
-                      <div class="flex items-start justify-between gap-2 min-w-0">
-                        <div class="flex items-center gap-3 min-w-0">
-                          <div class="w-10 h-10 rounded-xl ${isThisDevice ? 'bg-primary text-slate-950' : 'bg-surface-container-highest text-on-surface'} flex items-center justify-center text-xl shrink-0 shadow-xs">
-                            <span class="material-symbols-outlined">${devIcon}</span>
-                          </div>
-                          <div class="flex flex-col min-w-0">
-                            <div class="flex items-center gap-1.5 flex-wrap">
-                              <span class="font-headline text-xs font-black text-inverse-surface truncate">${devName}</span>
-                              ${isThisDevice ? `<span class="bg-primary/20 text-primary text-[9px] font-black px-1.5 py-0.5 rounded border border-primary/40">This Device</span>` : ''}
-                            </div>
-                            <span class="text-[10px] text-on-surface-variant font-mono truncate" title="${devId}">ID: ${devId.length > 18 ? devId.substring(0, 16) + '…' : devId}</span>
-                            <span class="text-[9px] text-on-surface-variant font-bold">Last active: ${lastSeenStr}</span>
-                          </div>
-                        </div>
-                      </div>
-
-                      <div class="flex items-center justify-between pt-2 border-t border-surface-container-highest/60 gap-2">
-                        <span class="text-[10px] font-bold ${isRevoked ? 'text-error flex items-center gap-1' : 'text-primary flex items-center gap-1'}">
-                          <span class="w-1.5 h-1.5 rounded-full ${isRevoked ? 'bg-error' : 'bg-primary animate-pulse'}"></span>
-                          ${isRevoked ? 'Logged Out' : 'Active Session'}
-                        </span>
-
-                        <div class="flex items-center gap-1.5">
-                          ${!isRevoked ? `
-                            <button 
-                              data-revoke-device="${devId}" 
-                              data-device-name="${devName}"
-                              class="revoke-device-btn bg-error/15 hover:bg-error/25 text-error border border-error/30 font-headline text-[11px] font-black px-2.5 py-1.5 rounded-lg active:scale-95 transition-all flex items-center gap-1"
-                              title="Log this device out of the household"
-                            >
-                              <span class="material-symbols-outlined text-xs">logout</span>
-                              ${isThisDevice ? 'Log Out This Device' : 'Log Out'}
-                            </button>
-                          ` : `
-                            <button 
-                              data-remove-device="${devId}" 
-                              data-device-name="${devName}"
-                              class="remove-device-btn text-[10px] text-on-surface-variant hover:text-error font-bold flex items-center gap-1 border border-surface-container-highest px-2 py-1 rounded-lg hover:bg-surface-container-highest transition-all"
-                              title="Remove this device from the list"
-                            >
-                              <span class="material-symbols-outlined text-xs">delete</span>
-                              Remove
-                            </button>
-                          `}
-                        </div>
-                      </div>
-                    </div>
-                  `;
-                }).join('');
-              })()}
-            </div>
-          </div>
-
-          <!-- Kids Adventurers Roster Header -->
+        <section class="flex flex-col gap-5 animate-fade-in">
+          <!-- Kids Adventurers Roster Header (at top for quick mobile access) -->
           <div class="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3">
             <div>
               <h2 class="font-headline text-lg font-black text-inverse-surface flex items-center gap-2">
@@ -1506,7 +1389,7 @@ export function renderParentPortalView() {
               <p class="text-xs text-on-surface-variant font-bold">Manage each child's name, role, avatar, learning difficulty, and reward balances.</p>
             </div>
 
-            <button id="admin-open-add-kid-btn" class="bg-primary text-on-primary font-headline text-xs font-black px-4 py-2.5 rounded-xl chunky-btn border-primary-container flex items-center gap-1.5 active:scale-95 hover:brightness-110 shadow-sm">
+            <button id="admin-open-add-kid-btn" class="bg-primary text-on-primary font-headline text-xs font-black px-4 py-2.5 min-h-[44px] rounded-xl chunky-btn border-primary-container flex items-center gap-1.5 active:scale-95 hover:brightness-110 shadow-sm">
               <span class="material-symbols-outlined text-base">person_add</span>
               Add New Kid
             </button>
@@ -1587,6 +1470,248 @@ export function renderParentPortalView() {
                 </div>
               `;
             }).join('')}
+          </div>
+
+          <!-- Collapsed Household & Devices Accordion -->
+          <div class="bg-surface-container/80 rounded-3xl border-2 border-surface-container-highest overflow-hidden">
+            <div class="px-4 sm:px-5 py-3 flex items-center justify-between gap-2">
+              <button id="admin-household-devices-toggle" type="button" aria-expanded="${isHouseholdDevicesExpanded ? 'true' : 'false'}" class="flex-1 min-w-0 min-h-[44px] flex items-center justify-between gap-3 text-left hover:bg-surface-bright/40 rounded-2xl px-1.5 py-1 transition-colors">
+                <div class="flex items-center gap-3 min-w-0">
+                  <div class="w-9 h-9 rounded-xl bg-secondary/20 text-secondary border border-secondary/40 flex items-center justify-center shrink-0">
+                    <span class="material-symbols-outlined text-lg" style="font-variation-settings: 'FILL' 1;">home</span>
+                  </div>
+                  <div class="min-w-0">
+                    <h3 class="font-headline text-sm sm:text-base font-black text-inverse-surface truncate">Household &amp; Devices</h3>
+                    <p class="text-[11px] text-on-surface-variant font-bold truncate">${escapeHtml(state.household.name)} • Code ${state.household.syncCode} • ${(state.household.parents || []).length} Admin(s) • ${Object.values(state.devices || {}).filter(d => d && !d.revoked).length || 1} Device(s)</p>
+                  </div>
+                </div>
+                <span class="material-symbols-outlined text-xl text-on-surface-variant transition-transform duration-200 shrink-0 ${isHouseholdDevicesExpanded ? 'rotate-180' : ''}">expand_more</span>
+              </button>
+              <button id="admin-link-household-btn" type="button" class="shrink-0 min-h-[44px] bg-surface-container-high hover:bg-surface-bright text-inverse-surface font-headline text-xs font-black px-3 py-2 rounded-xl border border-surface-container-highest flex items-center gap-1.5 active:scale-95 transition-colors">
+                <span class="material-symbols-outlined text-sm">devices</span>
+                <span>Device Link</span>
+              </button>
+            </div>
+
+            ${
+              isHouseholdDevicesExpanded
+                ? `
+            <div class="px-4 pb-5 pt-2 flex flex-col gap-5 border-t border-surface-container-highest/60">
+              <!-- Household Management Card -->
+              <div class="bg-surface-container rounded-3xl p-5 sm:p-6 border-2 border-secondary-container card-shadow flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
+                <div class="flex items-center gap-3.5">
+                  <div class="w-12 h-12 rounded-2xl bg-secondary text-on-secondary flex items-center justify-center text-2xl shadow-sm shrink-0">
+                    <span class="material-symbols-outlined" style="font-variation-settings: 'FILL' 1;">home</span>
+                  </div>
+                  <div>
+                    <div class="flex items-center gap-2 flex-wrap">
+                      <h2 class="font-headline text-lg font-black text-inverse-surface">${escapeHtml(state.household.name)}</h2>
+                      <span class="bg-primary/20 text-primary text-[10px] font-black uppercase px-2 py-0.5 rounded-md border border-primary/30">Active</span>
+                      ${(() => {
+                        const syncHealth = store.getSyncHealth ? store.getSyncHealth() : { mode: 'local' };
+                        if (syncHealth.mode === 'error') {
+                          const code = escapeHtml(syncHealth.lastErrorCode || syncHealth.error || 'unknown');
+                          return `<span id="admin-sync-health-badge" class="bg-error/20 text-error text-[10px] font-black px-2 py-0.5 rounded-md border border-error/30" title="Last cloud push error">Sync error: ${code}${syncHealth.retrying ? ' (retrying)' : ''}</span>`;
+                        }
+                        if (syncHealth.mode === 'paused') {
+                          return `<span id="admin-sync-health-badge" class="bg-tertiary/20 text-tertiary text-[10px] font-black px-2 py-0.5 rounded-md border border-tertiary/30">Sync paused: quota</span>`;
+                        }
+                        if (syncHealth.mode === 'ok') {
+                          return `<span id="admin-sync-health-badge" class="bg-primary/15 text-primary text-[10px] font-bold px-2 py-0.5 rounded-md border border-primary/25">${escapeHtml(state.household?.lastSync || 'Synced just now')}</span>`;
+                        }
+                        return '';
+                      })()}
+                    </div>
+                    <p class="text-xs text-on-surface-variant font-bold mt-0.5">
+                      Sync Code: <span class="text-secondary font-black tracking-wider">${state.household.syncCode}</span> • ${state.household.linkedDevices || 1} Device(s) Linked
+                    </p>
+                  </div>
+                </div>
+
+                <div class="flex flex-wrap items-center gap-2 w-full sm:w-auto">
+                  <button id="admin-create-household-btn" class="bg-secondary text-on-secondary font-headline text-xs font-black px-4 py-2.5 rounded-xl chunky-btn-sm border-secondary-container flex items-center gap-1.5 active:scale-95 hover:brightness-110 shadow-xs">
+                    <span class="material-symbols-outlined text-sm">add_home</span>
+                    Create New Household
+                  </button>
+                  <button id="admin-sync-now-btn" class="bg-primary/20 hover:bg-primary/30 text-primary border border-primary/40 font-headline text-xs font-black px-3.5 py-2.5 rounded-xl flex items-center gap-1.5 active:scale-95 transition-all shadow-xs" title="Perform a real-time data pull to verify device data is synced across all family devices">
+                    <span class="material-symbols-outlined text-sm">sync</span>
+                    Sync Now
+                  </button>
+                  <button id="admin-remove-test-data-btn" class="bg-surface-container-high hover:bg-error/20 hover:text-error text-on-surface-variant font-headline text-xs font-black px-3.5 py-2.5 rounded-xl border border-surface-container-highest flex items-center gap-1.5 active:scale-95 transition-colors" title="Remove all default test kids and start with fresh family">
+                    <span class="material-symbols-outlined text-sm">mop</span>
+                    Remove Test Kids
+                  </button>
+                  <button id="admin-signout-household-btn" class="bg-error/20 hover:bg-error/30 text-error border border-error/40 font-headline text-xs font-black px-3.5 py-2.5 rounded-xl flex items-center gap-1.5 active:scale-95 transition-all shadow-xs" title="Disconnect device from household and return to Google sign-in">
+                    <span class="material-symbols-outlined text-sm">logout</span>
+                    Sign Out / Switch Family
+                  </button>
+                </div>
+              </div>
+
+              <!-- Parent Administrators & Access Control Card -->
+              <div class="bg-surface-container rounded-3xl p-5 sm:p-6 border-2 border-secondary-container card-shadow flex flex-col gap-4">
+                <div class="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3 border-b border-surface-container-highest pb-3">
+                  <div class="flex items-center gap-3">
+                    <div class="w-10 h-10 rounded-2xl bg-secondary/20 text-secondary border border-secondary/40 flex items-center justify-center text-xl shadow-xs shrink-0">
+                      <span class="material-symbols-outlined" style="font-variation-settings: 'FILL' 1;">shield_person</span>
+                    </div>
+                    <div>
+                      <div class="flex items-center gap-2">
+                        <h3 class="font-headline text-base sm:text-lg font-black text-inverse-surface">Parent Administrators (${(state.household.parents || []).length})</h3>
+                        <span class="bg-secondary/20 text-secondary text-[10px] font-black uppercase px-2 py-0.5 rounded-md border border-secondary/30">Admins</span>
+                      </div>
+                      <p class="text-xs text-on-surface-variant font-bold">Authorized adult users who can approve quests, adjust ⭐ balances, and edit safety settings.</p>
+                    </div>
+                  </div>
+
+                  <button id="admin-add-parent-btn" class="bg-secondary text-on-secondary font-headline text-xs font-black px-4 py-2.5 rounded-xl chunky-btn-sm border-secondary-container flex items-center gap-1.5 active:scale-95 hover:brightness-110 shadow-xs">
+                    <span class="material-symbols-outlined text-sm">person_add</span>
+                    Add Parent User
+                  </button>
+                </div>
+
+                <!-- Parents List Grid -->
+                <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+                  ${(state.household.parents || []).map((p) => {
+                    const isCurrent = (state.household.parentUser?.email && p.email && state.household.parentUser.email.toLowerCase() === p.email.toLowerCase()) || (state.household.parentUser?.uid && p.uid && state.household.parentUser.uid === p.uid);
+                    const isOwner = p.role === 'owner';
+                    const canRemove = (state.household.parents || []).length > 1;
+                    return `
+                      <div class="bg-surface-container-high rounded-2xl p-3.5 border-2 border-surface-container-highest flex items-center justify-between gap-3 shadow-inner">
+                        <div class="flex items-center gap-2.5 min-w-0">
+                          <div class="w-10 h-10 rounded-full bg-secondary text-on-secondary flex items-center justify-center font-black text-sm shrink-0 shadow-xs">
+                            ${escapeHtml((p.displayName || p.email || 'P')[0].toUpperCase())}
+                          </div>
+                          <div class="flex flex-col min-w-0">
+                            <div class="flex items-center gap-1.5 flex-wrap">
+                              <span class="font-headline text-xs font-black text-inverse-surface truncate">${escapeHtml(p.displayName || 'Parent Admin')}</span>
+                              ${isCurrent ? `<span class="bg-primary/20 text-primary text-[9px] font-black px-1.5 py-0.2 rounded border border-primary/40">You</span>` : ''}
+                            </div>
+                            <span class="text-[10px] text-on-surface-variant truncate">${escapeHtml(p.email || 'Admin')}</span>
+                            <span class="text-[9px] font-bold text-secondary uppercase tracking-wider">${isOwner ? '👑 Household Owner' : '🛡️ Co-Parent Admin'}</span>
+                          </div>
+                        </div>
+
+                        ${canRemove ? `
+                          <button data-remove-parent="${p.uid || p.email}" class="remove-parent-btn text-on-surface-variant hover:text-error p-1.5 rounded-lg active:scale-95 transition-colors" title="Remove parent administrator access">
+                            <span class="material-symbols-outlined text-base">delete</span>
+                          </button>
+                        ` : ''}
+                      </div>
+                    `;
+                  }).join('')}
+                </div>
+              </div>
+
+              <!-- Connected Household Devices & Session Management Card -->
+              <div class="bg-surface-container rounded-3xl p-5 sm:p-6 border-2 border-secondary-container card-shadow flex flex-col gap-4">
+                <div class="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3 border-b border-surface-container-highest pb-3">
+                  <div class="flex items-center gap-3">
+                    <div class="w-10 h-10 rounded-2xl bg-primary/20 text-primary border border-primary/40 flex items-center justify-center text-xl shadow-xs shrink-0">
+                      <span class="material-symbols-outlined" style="font-variation-settings: 'FILL' 1;">devices</span>
+                    </div>
+                    <div>
+                      <div class="flex items-center gap-2">
+                        <h3 class="font-headline text-base sm:text-lg font-black text-inverse-surface">
+                          Connected Household Devices (${Object.values(state.devices || {}).filter(d => d && !d.revoked).length || 1})
+                        </h3>
+                        <span class="bg-primary/20 text-primary text-[10px] font-black uppercase px-2 py-0.5 rounded-md border border-primary/30">Live Sync</span>
+                      </div>
+                      <p class="text-xs text-on-surface-variant font-bold">Review phones and tablets currently logged into this household. Log out any device to require re-entering the household sync code.</p>
+                    </div>
+                  </div>
+                </div>
+
+                <!-- Devices Grid -->
+                <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+                  ${(() => {
+                    const myDeviceId = firestoreSync.getDeviceId ? firestoreSync.getDeviceId() : (typeof localStorage !== 'undefined' ? localStorage.getItem('stitch_device_id') : 'this_device');
+                    const allDevs = { ...(state.devices || {}) };
+                    if (!allDevs[myDeviceId]) {
+                      allDevs[myDeviceId] = {
+                        deviceId: myDeviceId,
+                        name: 'Hero Device (This Device)',
+                        lastSeen: new Date().toISOString(),
+                        revoked: false
+                      };
+                    }
+                    const devEntries = Object.entries(allDevs);
+                    return devEntries.map(([devId, dev]) => {
+                      const isThisDevice = devId === myDeviceId;
+                      const isRevoked = dev?.revoked === true;
+                      const friendlyFallback = isThisDevice ? `${getDeviceFriendlyName()} (This Device)` : getDeviceFriendlyName();
+                      const devName = dev?.name || friendlyFallback;
+                      const devIcon = dev?.icon || getDeviceIcon(devName);
+                      let lastSeenStr = 'Just now';
+                      if (dev?.lastSeen) {
+                        const diffMs = Date.now() - new Date(dev.lastSeen).getTime();
+                        if (!isNaN(diffMs) && diffMs > 0) {
+                          const diffSec = Math.floor(diffMs / 1000);
+                          if (diffSec < 60) lastSeenStr = 'Just now';
+                          else if (diffSec < 3600) lastSeenStr = `${Math.floor(diffSec / 60)}m ago`;
+                          else if (diffSec < 86400) lastSeenStr = `${Math.floor(diffSec / 3600)}h ago`;
+                          else lastSeenStr = `${Math.floor(diffSec / 86400)}d ago`;
+                        }
+                      }
+
+                      return `
+                        <div class="bg-surface-container-high rounded-2xl p-4 border-2 ${isThisDevice ? 'border-primary/60 shadow-xs ring-1 ring-primary/30' : 'border-surface-container-highest'} flex flex-col justify-between gap-3 shadow-inner">
+                          <div class="flex items-start justify-between gap-2 min-w-0">
+                            <div class="flex items-center gap-3 min-w-0">
+                              <div class="w-10 h-10 rounded-xl ${isThisDevice ? 'bg-primary text-slate-950' : 'bg-surface-container-highest text-on-surface'} flex items-center justify-center text-xl shrink-0 shadow-xs">
+                                <span class="material-symbols-outlined">${devIcon}</span>
+                              </div>
+                              <div class="flex flex-col min-w-0">
+                                <div class="flex items-center gap-1.5 flex-wrap">
+                                  <span class="font-headline text-xs font-black text-inverse-surface truncate">${escapeHtml(devName)}</span>
+                                  ${isThisDevice ? `<span class="bg-primary/20 text-primary text-[9px] font-black px-1.5 py-0.5 rounded border border-primary/40">This Device</span>` : ''}
+                                </div>
+                                <span class="text-[10px] text-on-surface-variant font-mono truncate" title="${devId}">ID: ${devId.length > 18 ? devId.substring(0, 16) + '…' : devId}</span>
+                                <span class="text-[9px] text-on-surface-variant font-bold">Last active: ${lastSeenStr}</span>
+                              </div>
+                            </div>
+                          </div>
+
+                          <div class="flex items-center justify-between pt-2 border-t border-surface-container-highest/60 gap-2">
+                            <span class="text-[10px] font-bold ${isRevoked ? 'text-error flex items-center gap-1' : 'text-primary flex items-center gap-1'}">
+                              <span class="w-1.5 h-1.5 rounded-full ${isRevoked ? 'bg-error' : 'bg-primary animate-pulse'}"></span>
+                              ${isRevoked ? 'Logged Out' : 'Active Session'}
+                            </span>
+
+                            <div class="flex items-center gap-1.5">
+                              ${!isRevoked ? `
+                                <button 
+                                  data-revoke-device="${devId}" 
+                                  data-device-name="${escapeHtml(devName)}"
+                                  class="revoke-device-btn bg-error/15 hover:bg-error/25 text-error border border-error/30 font-headline text-[11px] font-black px-2.5 py-1.5 rounded-lg active:scale-95 transition-all flex items-center gap-1"
+                                  title="Log this device out of the household"
+                                >
+                                  <span class="material-symbols-outlined text-xs">logout</span>
+                                  ${isThisDevice ? 'Log Out This Device' : 'Log Out'}
+                                </button>
+                              ` : `
+                                <button 
+                                  data-remove-device="${devId}" 
+                                  data-device-name="${escapeHtml(devName)}"
+                                  class="remove-device-btn text-[10px] text-on-surface-variant hover:text-error font-bold flex items-center gap-1 border border-surface-container-highest px-2 py-1 rounded-lg hover:bg-surface-container-highest transition-all"
+                                  title="Remove this device from the list"
+                                >
+                                  <span class="material-symbols-outlined text-xs">delete</span>
+                                  Remove
+                                </button>
+                              `}
+                            </div>
+                          </div>
+                        </div>
+                      `;
+                    }).join('');
+                  })()}
+                </div>
+              </div>
+            </div>
+            `
+                : ''
+            }
           </div>
 
         </section>
@@ -5603,6 +5728,38 @@ export function attachParentPortalListeners() {
     });
   }
 
+  const currencyRulesToggle = document.getElementById('admin-currency-rules-toggle');
+  if (currencyRulesToggle) {
+    currencyRulesToggle.addEventListener('click', () => {
+      isCurrencyRulesExpanded = !isCurrencyRulesExpanded;
+      Sound.click();
+      store.notify();
+    });
+  }
+
+  const householdDevicesToggle = document.getElementById('admin-household-devices-toggle');
+  if (householdDevicesToggle) {
+    householdDevicesToggle.addEventListener('click', () => {
+      isHouseholdDevicesExpanded = !isHouseholdDevicesExpanded;
+      Sound.click();
+      store.notify();
+    });
+  }
+
+  document.querySelectorAll('.admin-group-btn').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const groupId = btn.getAttribute('data-admin-group');
+      const group = ADMIN_NAV_GROUPS.find((g) => g.id === groupId);
+      if (group) {
+        if (!group.tabIds.includes(activeAdminTab)) {
+          activeAdminTab = group.tabIds[0];
+        }
+        Sound.click();
+        store.notify();
+      }
+    });
+  });
+
   const selectAdminTab = (tabId) => {
     if (!tabId) return;
     activeAdminTab = tabId;
@@ -5619,6 +5776,42 @@ export function attachParentPortalListeners() {
   attachTabListKeyboard('admin-tab-bar', (tabEl) => {
     selectAdminTab(tabEl.getAttribute('data-admin-tab'));
   });
+
+  const quickSetupPinBtn = document.getElementById('quick-setup-pin-btn');
+  if (quickSetupPinBtn) {
+    quickSetupPinBtn.addEventListener('click', () => {
+      activeAdminTab = 'settings';
+      Sound.click();
+      store.notify();
+      setTimeout(() => {
+        const input = document.getElementById('parent-setting-pin-input');
+        if (input) {
+          input.scrollIntoView?.({ behavior: 'smooth', block: 'center' });
+          input.focus();
+        }
+      }, 60);
+    });
+  }
+
+  const quickSetupAddKidBtn = document.getElementById('quick-setup-add-kid-btn');
+  if (quickSetupAddKidBtn) {
+    quickSetupAddKidBtn.addEventListener('click', () => {
+      activeAdminTab = 'kids';
+      isAddKidModalOpen = true;
+      selectedAvatarUrl = KID_AVATARS[0].url;
+      Sound.click();
+      store.notify();
+    });
+  }
+
+  const quickSetupRoutinesBtn = document.getElementById('quick-setup-routines-btn');
+  if (quickSetupRoutinesBtn) {
+    quickSetupRoutinesBtn.addEventListener('click', () => {
+      activeAdminTab = 'tasks';
+      Sound.click();
+      store.notify();
+    });
+  }
 
   preserveScrollBarPosition('admin-tab-bar');
 

@@ -64,7 +64,7 @@ export function renderTopHeader() {
         </button>
 
         <!-- Bedtime Sanctuary Quick Shortcut -->
-        <button id="header-bedtime-btn" title="Bedtime Wind-Down Sanctuary & AI Storybook" aria-label="Bedtime Sanctuary" class="bg-surface-container hover:bg-surface-bright text-[#ffb961] rounded-2xl px-2 py-1.5 sm:px-3 sm:py-2 border-2 border-[#ffb961]/40 chunky-btn-sm transition-all flex items-center gap-1 active:scale-95 min-h-lg sm:min-h-[44px] shrink-0">
+        <button id="header-bedtime-btn" title="Bedtime Wind-Down Sanctuary & AI Storybook" aria-label="Bedtime Sanctuary" class="bg-surface-container hover:bg-surface-bright text-[#ffb961] rounded-2xl px-1.5 py-1.5 sm:px-3 sm:py-2 border-2 border-[#ffb961]/40 chunky-btn-sm transition-all flex items-center gap-1 active:scale-95 min-h-lg sm:min-h-[44px] shrink-0">
           <span class="text-sm sm:text-base">🌙</span>
           <span class="font-headline text-xs font-black text-[#ffb961] hidden sm:inline">Bedtime</span>
         </button>
@@ -99,7 +99,7 @@ export function renderTopHeader() {
           checked: !isMuted,
           title: 'Toggle Sound FX',
           ariaLabel: 'Toggle Sound',
-          className: 'bg-surface-container text-on-surface-variant rounded-xl w-10 h-10 sm:w-11 sm:h-11 min-w-lg sm:min-w-[44px] min-h-lg sm:min-h-[44px] chunky-btn-sm border-surface-container-low hover:bg-surface-bright active:scale-95 flex items-center justify-center transition-all shrink-0',
+          className: 'bg-surface-container text-on-surface-variant rounded-xl w-9 h-10 sm:w-11 sm:h-11 sm:min-w-[44px] sm:min-h-[44px] chunky-btn-sm border-surface-container-low hover:bg-surface-bright active:scale-95 flex items-center justify-center transition-all shrink-0',
           content: `
           <span class="material-symbols-outlined text-base sm:text-lg md:text-xl ${isMuted ? 'text-error' : 'text-primary'}" style="font-variation-settings: 'FILL' 1;">
             ${isMuted ? 'volume_off' : 'volume_up'}
@@ -108,8 +108,9 @@ export function renderTopHeader() {
         })}
 
         <!-- Parent Gate Lock Button -->
-        <button id="header-lock-btn" title="Parent Admin Portal" aria-label="Parent Portal" class="bg-surface-container-highest text-on-surface-variant rounded-xl w-10 h-10 sm:w-11 sm:h-11 min-w-lg sm:min-w-[44px] min-h-lg sm:min-h-[44px] chunky-btn-sm border-surface-container-low hover:bg-surface-bright hover:text-secondary active:scale-95 flex items-center justify-center transition-all shrink-0">
-          <span class="material-symbols-outlined text-base sm:text-lg md:text-xl" style="font-variation-settings: 'FILL' 1;">shield_person</span>
+        <button id="header-lock-btn" title="Parent Admin Portal" aria-label="Parent Portal" class="bg-surface-container-highest text-on-surface hover:text-secondary rounded-xl px-2 sm:px-3 h-11 min-h-[44px] chunky-btn-sm border border-secondary/40 hover:bg-surface-bright active:scale-95 flex items-center justify-center gap-1 transition-all shrink-0 whitespace-nowrap">
+          <span class="material-symbols-outlined text-base sm:text-lg text-secondary shrink-0" style="font-variation-settings: 'FILL' 1;">shield_person</span>
+          <span class="font-headline text-[11px] sm:text-xs font-black tracking-tight text-inverse-surface whitespace-nowrap">Parents</span>
         </button>
       </div>
     </header>
