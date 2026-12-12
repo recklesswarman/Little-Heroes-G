@@ -1,5 +1,6 @@
 import { store, ALL_24_PET_IDS } from '../state/store.js';
-import { PETS_DATABASE, getPetById } from '../data/petsData.js';
+import { PETS_DATABASE } from '../data/petsData.js';
+import { resolvePet } from '../state/customPets.js';
 import { Sound } from '../audio/sfx.js';
 import { speakRex } from '../services/voiceService.js';
 import { escapeHtml } from '../utils/escapeHtml.js';
@@ -124,7 +125,7 @@ export function renderPetLockerModal() {
     : ALL_24_PET_IDS;
 
   const petId = modal.petId || hero?.activePetId || unlockedIds[0] || '1';
-  const pet = getPetById(petId);
+  const pet = resolvePet(state.customPets, petId);
   const petImg = pet.avatar || `assets/pets/${pet.key || 'rex'}.webp`;
   const petLevel = store.getPetLevel ? store.getPetLevel(petId) : 1;
 
