@@ -364,17 +364,29 @@ class FirebaseStorageService {
 
   /**
    * Specialized helper to upload a custom Hero Avatar image
-   * Path: heroes/{heroId}/avatar_{timestamp}.webp
+   * Path: households/{householdId}/heroes/{heroId}/avatar_{timestamp}.webp
+   * @param {string} householdId - Active household identifier
    * @param {string} heroId - Hero identifier
    * @param {string|Blob} imageSource - Data URL or Blob
-   * @returns {Promise<{ downloadUrl: string, storagePath: string }>}
+   * @returns {Promise<{ downloadUrl: string, storagePath: string, isFallback?: boolean }>}
    */
-  async uploadHeroAvatar(heroId = 'default_hero', imageSource) {
-    const safeHeroId = heroId.replace(/[^a-zA-Z0-9_-]/g, '_');
+  async uploadHeroAvatar(householdId, heroId = 'default_hero', imageSource) {
+    const safeHousehold = String(householdId || '').trim().replace(/[^a-zA-Z0-9_-]/g, '_');
+    if (!safeHousehold) {
+      console.warn('[FirebaseStorage] uploadHeroAvatar requires a valid householdId');
+      return {
+        downloadUrl: typeof imageSource === 'string' ? imageSource : '',
+        storagePath: '',
+        isFallback: true
+      };
+    }
+
+    const safeHeroId = String(heroId || 'default_hero').replace(/[^a-zA-Z0-9_-]/g, '_');
     const timestamp = Date.now();
-    const storagePath = `heroes/${safeHeroId}/avatar_${timestamp}.webp`;
+    const storagePath = `households/${safeHousehold}/heroes/${safeHeroId}/avatar_${timestamp}.webp`;
 
     const customMetadata = {
+      householdId: safeHousehold,
       heroId: safeHeroId,
       category: 'hero_avatar'
     };
@@ -383,15 +395,24 @@ class FirebaseStorageService {
       const res = await this.uploadDataUrl(storagePath, imageSource, { customMetadata });
       return {
         downloadUrl: res.downloadUrl,
-        storagePath: res.fullPath
+        storagePath: res.fullPath,
+        isFallback: !!res.isFallback
       };
-    } else {
+    } else if (imageSource instanceof Blob || (typeof File !== 'undefined' && imageSource instanceof File)) {
       const res = await this.uploadFile(storagePath, imageSource, {
         metadata: { customMetadata }
       });
       return {
         downloadUrl: res.downloadUrl,
-        storagePath: res.fullPath
+        storagePath: res.fullPath,
+        isFallback: !!res.isFallback
+      };
+    } else {
+      console.warn('[FirebaseStorage] Invalid imageSource provided for hero avatar');
+      return {
+        downloadUrl: typeof imageSource === 'string' ? imageSource : '',
+        storagePath,
+        isFallback: true
       };
     }
   }

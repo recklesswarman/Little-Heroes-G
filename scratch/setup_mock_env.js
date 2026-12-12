@@ -50,7 +50,11 @@ if (typeof globalThis.window === 'undefined') {
     removeEventListener: () => {},
     dispatchEvent: () => true,
     devicePixelRatio: 1,
-    location: { href: 'http://localhost/' },
+    // battleVideoDelay=0 keeps every scripted battle-launch click synchronous
+    // under test (see BattleView.js's scheduleBattleLaunch/getBattleVideoIntroDelayMs) --
+    // real devices get no query param, so production keeps the real PiP-video
+    // intro delay.
+    location: { href: 'http://localhost/?battleVideoDelay=0', search: '?battleVideoDelay=0' },
     navigator: {
       userAgent: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)',
       platform: 'Win32'
@@ -65,6 +69,9 @@ if (typeof globalThis.window === 'undefined') {
       userAgent: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)',
       platform: 'Win32'
     };
+  }
+  if (!globalThis.window.location) {
+    globalThis.window.location = { href: 'http://localhost/?battleVideoDelay=0', search: '?battleVideoDelay=0' };
   }
 }
 
