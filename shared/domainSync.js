@@ -25,7 +25,7 @@ export const NON_CURRENCY_SUBCOLLECTIONS = Object.freeze([...DOMAIN_SUBCOLLECTIO
 // Lists kept in order on the device (the order chores and habits show in). Logs are sorted
 // by time instead, and are never deleted from the cloud by a device trimming its local copy.
 export const ORDERED_DOMAINS = new Set(['tasks', 'habits', 'bedtime_stories']);
-const LOG_LIMIT = 300;
+export const LOG_LIMIT = 300;
 // Firestore's per-document limit is 1 MiB; leave room for field names and metadata.
 const MAX_DOC_BYTES = 900_000;
 
@@ -144,10 +144,28 @@ export function fitStoryInDoc(story) {
   return stripStoryImages(story);
 }
 
-/** Single-pass preparation: fit oversized stories, make Firestore-safe, normalize id, and key. */
+/** Ensure every task_logs document has an ISO-8601 completedAt string for bounded orderBy queries. */
+function normalizeTaskLog(item) {
+  if (!item || typeof item !== 'object') return item;
+  if (typeof item.completedAt === 'string' && item.completedAt.trim() !== '') return item;
+  if (item.completedAt instanceof Date && Number.isFinite(item.completedAt.getTime())) {
+    return { ...item, completedAt: item.completedAt.toISOString() };
+  }
+  if (typeof item.completedAt === 'number' && Number.isFinite(item.completedAt)) {
+    return { ...item, completedAt: new Date(item.completedAt).toISOString() };
+  }
+  const ts = item.timestamp !== undefined && item.timestamp !== null ? new Date(item.timestamp).getTime() : NaN;
+  const iso = Number.isFinite(ts) ? new Date(ts).toISOString() : new Date(0).toISOString();
+  return { ...item, completedAt: iso };
+}
+
+/** Single-pass preparation: fit oversized stories, normalize task logs, make Firestore-safe, normalize id, and key. */
 export function prepareDomainItem(domain, item) {
-  const fitted = domain === 'bedtime_stories' ? fitStoryInDoc(item) : item;
-  const data = firestoreSafe(stripDomainMeta(fitted));
+  const prepared =
+    domain === 'bedtime_stories' ? fitStoryInDoc(item)
+    : domain === 'task_logs' ? normalizeTaskLog(item)
+    : item;
+  const data = firestoreSafe(stripDomainMeta(prepared));
   // The cloud stores the id as the document id (a string).
   if (data && typeof data === 'object' && itemId(data)) data.id = itemId(data);
   const key = stableStringify(data);

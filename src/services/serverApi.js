@@ -39,3 +39,46 @@ export function rexUrl(path) {
   }
   return /^https?:\/\//i.test(agy) ? `${agy}${path}` : serverApiUrl(path);
 }
+
+function randomHex(byteCount) {
+  const cryptoObj = globalThis.crypto;
+  if (cryptoObj && typeof cryptoObj.getRandomValues === 'function') {
+    const bytes = new Uint8Array(byteCount);
+    cryptoObj.getRandomValues(bytes);
+    let hex = '';
+    for (let i = 0; i < bytes.length; i++) hex += bytes[i].toString(16).padStart(2, '0');
+    return hex;
+  }
+  let hex = '';
+  for (let i = 0; i < byteCount; i++) hex += Math.floor(Math.random() * 256).toString(16).padStart(2, '0');
+  return hex;
+}
+
+/** Generates a fresh W3C traceparent header value (version 00, sampled). */
+export function createTraceparent() {
+  let traceId = randomHex(16);
+  if (/^0+$/.test(traceId)) traceId = `${'0'.repeat(31)}1`;
+  let spanId = randomHex(8);
+  if (/^0+$/.test(spanId)) spanId = `${'0'.repeat(15)}1`;
+  return `00-${traceId}-${spanId}-01`;
+}
+
+/** Generates a fresh X-Request-Id header value. */
+export function createRequestId() {
+  if (globalThis.crypto && typeof globalThis.crypto.randomUUID === 'function') {
+    return globalThis.crypto.randomUUID();
+  }
+  return randomHex(16);
+}
+
+/**
+ * Returns request headers augmented with a fresh X-Request-Id and W3C traceparent
+ * (preserving any caller-provided headers).
+ */
+export function tracedHeaders(extra = {}) {
+  const out = { ...(extra && typeof extra === 'object' ? extra : {}) };
+  const keys = Object.keys(out).map((k) => k.toLowerCase());
+  if (!keys.includes('x-request-id')) out['X-Request-Id'] = createRequestId();
+  if (!keys.includes('traceparent')) out.traceparent = createTraceparent();
+  return out;
+}
