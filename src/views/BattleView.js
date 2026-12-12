@@ -1437,6 +1437,34 @@ function stopStreamTracks(stream) {
   }
 }
 
+// Guards against overlapping recovery attempts if multiple tracks on the same
+// stream end around the same time (e.g. the OS revokes camera+mic together).
+let isRecoveringDeadStream = false;
+
+// A track's `ended` event only fires when it stops for a reason outside the
+// app's control (device unplugged/reclaimed, OS revokes permission mid-use,
+// hardware fault) -- never as a result of our own `track.stop()` calls during
+// normal teardown (quit/victory/navigate-away) -- so this only reacts to a
+// genuinely unexpected loss of the active camera/mic stream mid-battle.
+// Before this, `startOpticalMotionTracker()` would just silently stop seeing
+// fresh frames with no detection or recovery attempt.
+function handleBattleStreamTrackEnded() {
+  if (isRecoveringDeadStream) return;
+  if (!isBattleRunning || isBattlePaused || isFallbackManualOverride) return;
+  isRecoveringDeadStream = true;
+  console.warn('A battle camera/mic track ended unexpectedly; attempting sensor recovery.');
+  Promise.resolve(initSensors()).finally(() => {
+    isRecoveringDeadStream = false;
+  });
+}
+
+function wireBattleStreamTrackEndedRecovery(stream) {
+  if (!stream || typeof stream.getTracks !== 'function') return;
+  stream.getTracks().forEach((t) => {
+    t.onended = handleBattleStreamTrackEnded;
+  });
+}
+
 function activateFallbackMode(reason = 'Camera unavailable') {
   isCameraActive = false;
   isCameraMotionDetected = false;
@@ -1512,6 +1540,7 @@ async function initSensors() {
     brushVisionTracker.setMode('vision');
     updateVisionHudState();
     startOpticalMotionTracker();
+    wireBattleStreamTrackEndedRecovery(videoStream);
     if (typeof videoStream.getAudioTracks === 'function' && videoStream.getAudioTracks().length > 0) {
       brushAudioAnalyzer.startListening(handleCadenceUpdate, videoStream).then((ok) => {
         if (!isStaleInit()) {
@@ -1656,6 +1685,7 @@ async function initSensors() {
     hanaBattle3DService.setVideoElement(liveVideo);
     updateVisionHudState();
     startOpticalMotionTracker();
+    wireBattleStreamTrackEndedRecovery(acquiredStream);
 
     const audioTracks = typeof acquiredStream.getAudioTracks === 'function' ? acquiredStream.getAudioTracks() : [];
     if (audioTracks.length > 0) {
@@ -1707,6 +1737,7 @@ async function initSensors() {
     sensorMode = 'audio';
     brushVisionTracker.setMode('audio');
     updateVisionHudState();
+    wireBattleStreamTrackEndedRecovery(audioStream);
     initBattleVoiceRecognition();
   } catch (e) {
     stopStreamTracks(audioStream);
@@ -1763,6 +1794,62 @@ async function flipCamera() {
     stopSensors();
     await initSensors();
   }
+}
+
+// Tab-backgrounding handling: browsers throttle or fully suspend
+// setInterval-driven timers (and can pause camera/mic tracks) in a hidden
+// tab/backgrounded PWA, so the 1 Hz battle loop quietly runs *long* in real
+// time rather than on schedule, and sensors can go dead with no detection.
+// Rather than rearchitect the whole per-tick loop around a wall-clock
+// deadline (touching every zone/mini-challenge/shield tick side effect),
+// this corrects the countdown's drift and re-primes sensors specifically at
+// the foreground/background transition, which is where the problem occurs.
+let wasBattleHiddenAtMs = 0;
+let isBattleVisibilityListenerAttached = false;
+
+function handleBattleVisibilityChange() {
+  if (typeof document === 'undefined') return;
+  if (document.hidden) {
+    wasBattleHiddenAtMs = Date.now();
+    return;
+  }
+  const hiddenSinceMs = wasBattleHiddenAtMs;
+  wasBattleHiddenAtMs = 0;
+  if (!hiddenSinceMs || !isBattleRunning || isBattlePaused || isConcludingVictory) return;
+
+  const hiddenForMs = Date.now() - hiddenSinceMs;
+  if (hiddenForMs < 2000) return; // negligible; the 1 Hz loop already covers this
+
+  const driftSec = Math.floor(hiddenForMs / 1000);
+  secondsRemaining = Math.max(0, secondsRemaining - driftSec);
+  if (secondsRemaining <= 0) {
+    if (battlePhase === 'floss') {
+      advanceToBrushPhase();
+    } else {
+      concludeVictory();
+      return;
+    }
+  }
+
+  // Camera/mic/voice are commonly suspended by the OS while backgrounded;
+  // re-acquire so the kid isn't silently stuck on auto-assist with no
+  // explanation of why brushing input stopped registering.
+  if (!isFallbackManualOverride) {
+    initSensors();
+  }
+}
+
+function attachBattleVisibilityListener() {
+  if (isBattleVisibilityListenerAttached || typeof document === 'undefined') return;
+  document.addEventListener('visibilitychange', handleBattleVisibilityChange);
+  isBattleVisibilityListenerAttached = true;
+}
+
+function detachBattleVisibilityListener() {
+  if (!isBattleVisibilityListenerAttached || typeof document === 'undefined') return;
+  document.removeEventListener('visibilitychange', handleBattleVisibilityChange);
+  isBattleVisibilityListenerAttached = false;
+  wasBattleHiddenAtMs = 0;
 }
 
 function stopSensors() {
@@ -1883,6 +1970,18 @@ function initBattleVoiceRecognition() {
         sensorPermissionService.recordDenial('microphone');
         stopBattleVoiceRecognition();
       }
+    };
+    // Chrome stops a `continuous: true` recognizer on its own after a period
+    // of silence (and on some non-fatal errors), with no further events.
+    // Without restarting it here, voice commands ("shield up", "blast") would
+    // silently go dead for the rest of the battle. `battleSpeechRecognizer`
+    // is only reassigned to a different instance (or null) by an intentional
+    // stop/replace, so comparing identity here is enough to skip restarting
+    // one that was deliberately stopped (e.g. on mic denial, above).
+    rec.onend = () => {
+      if (battleSpeechRecognizer !== rec) return;
+      if (!isBattleRunning || isBattlePaused || isFallbackManualOverride) return;
+      initBattleVoiceRecognition();
     };
     battleSpeechRecognizer = rec;
     rec.start();
@@ -2227,6 +2326,7 @@ export function startBattle({ manualMode = false } = {}) {
   isCompanionSpeakingNow = false;
   lastCompanionSpeechEndMs = 0;
   lastCompanionSpeechText = '';
+  attachBattleVisibilityListener();
   updateBattlePreflightOverlay();
 
   const isExplicit = hasExplicitBossSelection || store.state?.hasExplicitBossSelection || store.state?.selectedBossId === 'sugar_boss';
@@ -3057,6 +3157,7 @@ function syncCockpitHUD() {
 function concludeVictory() {
   isConcludingVictory = true;
   try {
+    detachBattleVisibilityListener();
     if (battleTimer) {
       clearInterval(battleTimer);
       battleTimer = null;
@@ -3155,6 +3256,7 @@ function concludeVictory() {
 // setInterval/rhythm loop orphaned and running behind a different screen.
 function stopBattleSensorsAndTimers() {
   cancelBattleIntro();
+  detachBattleVisibilityListener();
   if (battleTimer) {
     clearInterval(battleTimer);
     battleTimer = null;
