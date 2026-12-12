@@ -716,9 +716,13 @@ function isWaypointDone(wp, hero) {
   // is a shared household-level catalog, not per-kid, so its own r.completed
   // flag must never be read here -- it would mark this waypoint "done" for
   // every kid the moment ANY one of them finished it. getTaskCompletionsToday
-  // is correctly scoped to this specific hero.
+  // and isJourneyWaypointCompletedToday are both scoped to this specific hero.
   const heroId = hero?.id || store.getState().selectedHero?.id;
-  return store.getTaskCompletionsToday(wp.choreKey, heroId).length > 0;
+  if (store.getTaskCompletionsToday(wp.choreKey, heroId).length > 0) return true;
+  if (typeof store.isJourneyWaypointCompletedToday === 'function' && store.isJourneyWaypointCompletedToday(wp.id, heroId)) {
+    return true;
+  }
+  return false;
 }
 
 export function attachWorldAdventureMapListeners() {
@@ -1029,6 +1033,7 @@ export function attachWorldAdventureMapListeners() {
       const challenges = activeChallengeSet || getGameChallenges(activeMiniGame, store.getState().selectedHero?.gameDifficulty || 'medium');
       const challenge = challenges[currentMiniGameIdx] || challenges[0];
       const optIdx = parseInt(btn.getAttribute('data-opt-idx'), 10);
+      try { geminiLiveService.reportQuestAnswer?.(optIdx === challenge.answer); } catch {}
 
       if (optIdx === challenge.answer) {
         Sound.correctAnswer();

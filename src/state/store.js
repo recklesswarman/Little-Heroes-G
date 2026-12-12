@@ -68,6 +68,7 @@ import { normalizeStoryMemory, mergeStoryMemory, commitStory } from '../../share
 import {
   normalizeStoryProfile, normalizeStoryControls, normalizeSafetyLog, appendSafetyEvent, mergeSafetyLogs, requestFromControls
 } from '../../shared/storyEngine/controls.js';
+import { recordJourneyCompletion, isJourneyWaypointCompletedToday } from '../services/journeyCoordinator.js';
 import {
   PICTURE_BOOK_SAVED_MAX,
   PICTURE_BOOK_RECENT_MAX,
@@ -2873,6 +2874,12 @@ class Store {
     }
   }
 
+  isJourneyWaypointCompletedToday(waypointId, heroId = null) {
+    const kidId = heroId || this.state.selectedHero?.id || 'hero_1';
+    const todayStr = this.householdDayKey();
+    return isJourneyWaypointCompletedToday(this, waypointId, kidId, todayStr);
+  }
+
   // A habit or chore pays out at most once per household day per kid (alias
   // groups count as one). A parent's "Needs Redo" reopens it for that day.
   hasTaskPaidOutToday(taskId, heroId = null) {
@@ -3161,6 +3168,14 @@ class Store {
     this.addXP(finalXP);
     this.addPetSparks(currentHero.activePetId, sparksEarned);
     this.awardTaskCareSynergy(habit.id, 'habit');
+    recordJourneyCompletion(this, {
+      heroId,
+      kind: 'habit',
+      taskId: habit.id,
+      title: habit.title,
+      zone: 'Habit Islands',
+      boostExpedition: false
+    });
     this.checkAndAwardHabitBounties(habit.id, currentHero);
     Sound.coin();
     Sound.fanfare();
@@ -3315,6 +3330,14 @@ class Store {
     this.addXP(finalXP);
     this.addPetSparks(currentHero.activePetId, sparksEarned);
     this.awardTaskCareSynergy(task.id, 'task');
+    recordJourneyCompletion(this, {
+      heroId,
+      kind: 'task',
+      taskId: task.id,
+      title: task.title,
+      zone: 'Task Forest',
+      boostExpedition: false
+    });
     Sound.coin();
     Sound.fanfare();
     this.celebrate('confetti');
@@ -4749,6 +4772,18 @@ class Store {
     currentHero.coins += coins;
     this.addXP(xp);
     this.awardTaskCareSynergy(quest.id, 'ai_quest');
+    recordJourneyCompletion(this, {
+      heroId,
+      kind: 'ai_quest',
+      taskId: quest.id,
+      choreKey: quest.choreKey || null,
+      title: quest.title,
+      targetAction: quest.targetAction || '',
+      description: quest.description || '',
+      category: quest.category || '',
+      zone: 'AI Spark Quests',
+      boostExpedition: false
+    });
     Sound.coin();
     Sound.fanfare();
 
@@ -7969,6 +8004,15 @@ class Store {
       date: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
       timestamp: nowIso,
       status: 'pending'
+    });
+
+    recordJourneyCompletion(this, {
+      heroId: currentHero.id,
+      kind: 'learning',
+      taskId: gameId,
+      title: game.title,
+      zone: 'Adventure Learning Games',
+      boostExpedition: true
     });
 
     this.logAction(
@@ -12552,6 +12596,17 @@ class Store {
       this.syncHabitPetCare('brush_teeth', 'daily_routine');
     }
 
+    recordJourneyCompletion(this, {
+      heroId,
+      kind: 'waypoint',
+      waypointId: waypoint.id,
+      taskId: waypoint.choreKey,
+      choreKey: waypoint.choreKey,
+      title: waypoint.title,
+      zone: "Today's Path",
+      boostExpedition: true
+    });
+
     this.logAction(
       `${hero.name} completed '${waypoint.title}'`,
       `+${coinsToAward} Tokens 🪙 auto-issued. (${pendingPoints} Points ⭐ pending Parent Approval)`
@@ -13385,6 +13440,16 @@ class Store {
     const x = Math.trunc(Number(xp) || 0);
     const hero = this.getSelectedHero() || this.state.selectedHero;
     if (!hero) return null;
+    if (String(sourceKey || '').startsWith('world_')) {
+      recordJourneyCompletion(this, {
+        heroId: hero.id,
+        kind: 'learning',
+        taskId: sourceKey,
+        title: String(sourceKey).replace(/^world_(quiz|read_along)_/, '').replace(/_/g, ' '),
+        zone: 'Adventure Learning Games',
+        boostExpedition: true
+      });
+    }
     if (isLegacyLedger()) {
       if (c > 0) hero.coins = (Number(hero.coins) || 0) + c; // LEGACY_LEDGER
       if (x > 0) hero.xp = (Number(hero.xp) || 0) + x; // LEGACY_LEDGER

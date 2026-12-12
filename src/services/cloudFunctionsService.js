@@ -3,6 +3,7 @@ import { guardReplyText, householdAvoidTopics, logServerSafetyEvents } from './c
 import { auth, ensureAuthReady, functions } from "../config/firebase.js";
 import { store } from "../state/store.js";
 import { buildFallbackMicroQuests } from "../../shared/fallbackMicroQuests.js";
+import { generateOfflineMicroQuests } from "./journeyCoordinator.js";
 
 /**
  * Service to call server-side Firebase Cloud Functions powered by Gemini 3.7 Flash (@google/genai).
@@ -161,31 +162,68 @@ class CloudFunctionsService {
       return { status: "local", updated: settings };
     }
   }
-
   /**
-   * Autonomous Quest Generation via Gemini 2.5 Flash SDK subagent.
-   * Dynamically generates personalized micro-quests based on child age tier and habit history.
+   * Autonomous Quest Generation via Gemini 3.7 Flash SDK subagent.
+   * Dynamically generates personalized micro-quests based on child age tier, pet archetype,
+   * time phase, focus areas, learning gaps, and hero-filtered habit history.
    * @param {Object} params
    * @param {string} [params.heroId]
    * @param {string} [params.heroName]
+   * @param {string} [params.childName]
    * @param {number} [params.childAge]
    * @param {string} [params.ageTier]
    * @param {string} [params.petId]
+   * @param {string} [params.petName]
+   * @param {string} [params.petArchetype]
    * @param {Array<string>} [params.completedHabits]
-   * @returns {Promise<{success: boolean, quests: Array<Object>, generatedAt: string}>}
+   * @param {Array<string>} [params.completedTaskIds]
+   * @param {Array<string>} [params.focusAreas]
+   * @param {Array<string>} [params.learningGaps]
+   * @param {string} [params.timePhase]
+   * @param {Object} [options]
+   * @param {Function} [options.callableFn]
+   * @returns {Promise<{success: boolean, source: string, quests: Array<Object>, generatedAt: string}>}
    */
-  async generateDailyMicroQuests(params = {}) {
-    if (!this.functionsInstance) {
-      return buildFallbackMicroQuests(params);
+  async generateDailyMicroQuests(params = {}, options = {}) {
+    const buildOfflineResult = () => {
+      const hasJourneyContext =
+        (Array.isArray(params?.completedHabits) && params.completedHabits.length > 0) ||
+        (Array.isArray(params?.completedTaskIds) && params.completedTaskIds.length > 0) ||
+        Boolean(params?.petArchetype) ||
+        Boolean(params?.timePhase);
+      if (hasJourneyContext) {
+        return generateOfflineMicroQuests(params);
+      }
+      const canonical = buildFallbackMicroQuests(params);
+      return {
+        ...canonical,
+        source: "offline",
+        quests: (canonical.quests || []).map((q) => ({ ...q, source: "offline" }))
+      };
+    };
+
+    const callable = options?.callableFn || (this.functionsInstance ? httpsCallable(this.functionsInstance, "generateDailyMicroQuests") : null);
+    if (!callable) {
+      return buildOfflineResult();
     }
 
     try {
-      const callable = httpsCallable(this.functionsInstance, "generateDailyMicroQuests");
       const result = await callable(params);
-      return result.data;
+      const data = result?.data || result || {};
+      if (Array.isArray(data.quests) && data.quests.length > 0) {
+        const source = data.source || "cloud";
+        return {
+          ...data,
+          success: data.success !== false,
+          source,
+          quests: data.quests.map((q) => ({ ...q, source: q.source || source })),
+          generatedAt: data.generatedAt || new Date().toISOString()
+        };
+      }
+      return buildOfflineResult();
     } catch (err) {
       console.warn("Cloud function generateDailyMicroQuests error, falling back:", err);
-      return buildFallbackMicroQuests(params);
+      return buildOfflineResult();
     }
   }
 }
