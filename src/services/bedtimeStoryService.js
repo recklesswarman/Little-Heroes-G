@@ -22,6 +22,7 @@ import {
   generateFullBedtimeStory
 } from '../data/bedtimeStoryData.js';
 import { PETS_DATABASE } from '../data/petsData.js';
+import { findCustomPet } from '../state/customPets.js';
 import { bedtimeIllustrationService, randomPictureSeed } from './bedtimeIllustrationService.js';
 import { sanitizeWish } from '../../shared/storyEngine/safety.js';
 import { petSpeciesFromName, buildRequest, generateBedtimeChapter } from '../../shared/storyEngine/engine.js';
@@ -120,9 +121,9 @@ export function buildChildStoryContext(heroId = null, options = {}) {
     ? `Today in daytime adventures, ${hero.name || 'our little hero'} heroically ${summarySentence}.`
     : '';
 
-  // 3. Active Companion Pet (from PETS_DATABASE)
+  // 3. Active Companion Pet (a Parent Studio pet, else the built-in catalog)
   const petId = String(hero.activePetId || '1');
-  const petData = PETS_DATABASE.find(p => String(p.id) === petId || p.key === petId) || PETS_DATABASE[0];
+  const petData = findCustomPet(state.customPets, petId) || PETS_DATABASE.find(p => String(p.id) === petId || p.key === petId) || PETS_DATABASE[0];
 
   // 4. Equipped Hero Gear & Story Choices
   const resolveHeroWeapon = () => {
