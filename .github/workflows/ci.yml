@@ -1,44 +1,86 @@
 name: CI
 
 on:
+  push:
+    branches: ["main"]
   pull_request:
     branches: ["main"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  test:
+  root-tests:
     permissions:
       contents: read
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Set up Node
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
           cache: 'npm'
-          cache-dependency-path: |
-            package-lock.json
-            functions/package-lock.json
-            functions-ledger/package-lock.json
+          cache-dependency-path: package-lock.json
       # The Pi voice service check (scratch/fixtures/check_voice_extras.py) runs the real
       # Python service with stub models; it needs numpy.
       - name: Set up Python
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: '3.12'
       - name: Install Python test dependencies
         run: python -m pip install --quiet numpy
       - name: Install dependencies
         run: npm ci
-      - name: Lint
-        run: npm run lint
       - name: Test
         run: npm test
+
+  root-lint-build:
+    permissions:
+      contents: read
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Set up Node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: 'npm'
+          cache-dependency-path: package-lock.json
+      - name: Install dependencies
+        run: npm ci
+      - name: Verify workflow action pins
+        run: node scripts/verify-workflow-action-pins.mjs
+      - name: Lint
+        run: npm run lint
       - name: Build
         run: npm run build
-      # Same steps the "Deploy Firebase Functions" workflow runs on main, so a Functions
-      # lint/type failure shows up on the PR instead of breaking the deploy after merge.
+
+  # Same steps the "Deploy Firebase Functions" workflow runs on main, so a Functions
+  # lint/type failure shows up on the PR instead of breaking the deploy after merge.
+  functions:
+    permissions:
+      contents: read
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Set up Node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: 'npm'
+          cache-dependency-path: functions/package-lock.json
       - name: Install function dependencies
         working-directory: functions
         run: npm ci
@@ -48,6 +90,21 @@ jobs:
       - name: Build functions
         working-directory: functions
         run: npm run build
+
+  functions-ledger:
+    permissions:
+      contents: read
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Set up Node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: 'npm'
+          cache-dependency-path: functions-ledger/package-lock.json
       - name: Install ledger function dependencies
         working-directory: functions-ledger
         run: npm ci
@@ -58,15 +115,48 @@ jobs:
         working-directory: functions-ledger
         run: npm run build
 
+  # Required status check gate for branch protection on main.
+  test:
+    permissions:
+      contents: read
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    needs:
+      - root-tests
+      - root-lint-build
+      - functions
+      - functions-ledger
+    if: always()
+    steps:
+      - name: Verify required CI jobs succeeded
+        env:
+          ROOT_TESTS_RESULT: ${{ needs.root-tests.result }}
+          ROOT_LINT_BUILD_RESULT: ${{ needs.root-lint-build.result }}
+          FUNCTIONS_RESULT: ${{ needs.functions.result }}
+          FUNCTIONS_LEDGER_RESULT: ${{ needs.functions-ledger.result }}
+        run: |
+          echo "root-tests: ${ROOT_TESTS_RESULT}"
+          echo "root-lint-build: ${ROOT_LINT_BUILD_RESULT}"
+          echo "functions: ${FUNCTIONS_RESULT}"
+          echo "functions-ledger: ${FUNCTIONS_LEDGER_RESULT}"
+          if [ "${ROOT_TESTS_RESULT}" != "success" ] || \
+             [ "${ROOT_LINT_BUILD_RESULT}" != "success" ] || \
+             [ "${FUNCTIONS_RESULT}" != "success" ] || \
+             [ "${FUNCTIONS_LEDGER_RESULT}" != "success" ]; then
+            echo "One or more required CI jobs did not succeed."
+            exit 1
+          fi
+
   ledger-emulator:
     permissions:
       contents: read
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Set up Node
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
           cache: 'npm'
@@ -74,7 +164,7 @@ jobs:
             package-lock.json
             functions-ledger/package-lock.json
       - name: Set up Java 21 (for Firestore emulator)
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           distribution: temurin
           java-version: '21'
@@ -84,6 +174,37 @@ jobs:
         working-directory: functions-ledger
         run: npm ci && npm run build
       - name: Run ledger rules, handler, rollback & Phase 5 emulator tests
-        run: npx firebase-tools emulators:exec --only firestore --project little-heroes-quest-8842 "node scratch/verify_ledger_emulator.mjs && node scratch/verify_ledger_backfill_rollback.mjs && node scratch/verify_ledger_restore_snapshot.mjs && node scratch/verify_ledger_bridge_contract.mjs && node scratch/verify_ledger_security.mjs && node scratch/verify_ledger_seed.mjs && node scratch/verify_household_admin_reader.mjs && node scratch/verify_domain_split_emulator.mjs && node scratch/verify_phase5_subcollections_and_hardening.mjs && node scratch/verify_household_copy_emulator.mjs && node scratch/verify_ledger_switch_gaps_emulator.mjs && node scratch/verify_ledger_practice_flows.mjs"
+        run: npx firebase-tools emulators:exec --only firestore --project little-heroes-quest-8842 "node scratch/verify_ledger_emulator.mjs && node scratch/verify_ledger_backfill_rollback.mjs && node scratch/verify_ledger_restore_snapshot.mjs && node scratch/verify_ledger_bridge_contract.mjs && node scratch/verify_ledger_security.mjs && node scratch/verify_ledger_seed.mjs && node scratch/verify_household_admin_reader.mjs && node scratch/verify_domain_split_emulator.mjs && node scratch/verify_phase5_subcollections_and_hardening.mjs && node scratch/verify_household_copy_emulator.mjs && node scratch/verify_ledger_switch_gaps_emulator.mjs && node scratch/verify_ledger_practice_flows.mjs && node scratch/verify_ledger_read_batching.mjs"
       - name: Run Storage security rules emulator tests
         run: npx firebase-tools emulators:exec --only firestore,storage --project little-heroes-quest-8842 "node scratch/verify_storage_rules_emulator.mjs"
+
+  agy-service:
+    permissions:
+      contents: read
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+          cache: 'pip'
+          cache-dependency-path: little-heroes-agy-service/requirements.txt
+      - name: Compile Python bytecode
+        run: python -m compileall -q little-heroes-agy-service
+      - name: Install dependencies
+        run: python -m pip install -r little-heroes-agy-service/requirements.txt
+      - name: Verify FastAPI app import and /health route
+        run: |
+          PYTHONPATH=little-heroes-agy-service python -c "from fastapi import FastAPI; from main import app; assert isinstance(app, FastAPI); routes = {r.path for r in app.routes}; assert '/health' in routes, f'/health missing from {sorted(routes)}'"
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - name: Build Docker image
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: little-heroes-agy-service
+          file: little-heroes-agy-service/Dockerfile
+          push: false
+          cache-from: type=gha
+          cache-to: type=gha,mode=max

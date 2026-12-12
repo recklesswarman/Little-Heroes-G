@@ -84,12 +84,14 @@ class AIVisionChoreService {
    * @param {Object} params
    * @param {string} params.taskId
    * @param {string} params.taskTitle
+   * @param {string} [params.heroId]
    * @param {string} [params.heroName='Little Hero']
    * @param {number} [params.childAge=5]
    * @param {string} params.photoDataUrl
-   * @returns {Promise<{verified: boolean, confidenceScore: number, feedbackForKid: string, parentRecommendation: string, badgeEarned: string, photoUrl: string}>}
+   * @param {string} [params.householdId='']
+   * @returns {Promise<{verified: boolean, confidenceScore: number, feedbackForKid: string, parentRecommendation: string, xpEarned: number, coinsEarned: number, badgeEarned?: string, photoUrl: string}>}
    */
-  async analyzeChorePhoto({ taskId, taskTitle, heroName = 'Little Hero', childAge = 5, photoDataUrl, householdId = '' }) {
+  async analyzeChorePhoto({ taskId, taskTitle, heroId, heroName = 'Little Hero', childAge = 5, photoDataUrl, householdId = '' }) {
     // Compress first to minimize memory & upload bandwidth
     let compressedUrl = photoDataUrl;
     try {
@@ -124,9 +126,9 @@ class AIVisionChoreService {
     if (typeof navigator !== 'undefined' && navigator.onLine) {
       try {
         const cloudResult = await cloudFunctionsService.verifyChoreSubmission({
+          heroId: heroId || heroName,
           taskId,
           taskTitle,
-          heroName,
           childAge,
           evidenceText: 'Submitted via Little Heroes Kid Camera',
           evidenceImageBase64: compressedUrl.split(',')[1] || compressedUrl
@@ -143,7 +145,7 @@ class AIVisionChoreService {
       }
     } else {
       // Offline: queue for background sync
-      this.queueOfflineProof({ taskId, taskTitle, heroName, childAge, photoUrl: finalPhotoUrl, timestamp: Date.now() });
+      this.queueOfflineProof({ heroId: heroId || heroName, taskId, taskTitle, heroName, childAge, photoUrl: finalPhotoUrl, timestamp: Date.now() });
     }
 
     // Verification could not be performed (offline, or the cloud call
@@ -154,6 +156,8 @@ class AIVisionChoreService {
       confidenceScore: 0,
       feedbackForKid: 'Nice job, ' + heroName + '! Rex will check your photo with a grown-up soon! 🦖',
       parentRecommendation: 'AI verification unavailable -- please review this photo manually.',
+      xpEarned: 0,
+      coinsEarned: 0,
       badgeEarned: undefined,
       photoUrl: finalPhotoUrl
     };
@@ -186,9 +190,9 @@ class AIVisionChoreService {
       for (const item of queue) {
         try {
           await cloudFunctionsService.verifyChoreSubmission({
+            heroId: item.heroId || item.heroName,
             taskId: item.taskId,
             taskTitle: item.taskTitle,
-            heroName: item.heroName,
             childAge: item.childAge,
             evidenceImageBase64: item.photoUrl.split(',')[1] || item.photoUrl
           });
