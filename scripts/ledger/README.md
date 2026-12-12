@@ -180,7 +180,7 @@ Whenever `driftsFound > 0` or `errorsFound > 0`, `ledgerReconcileNightly` sends 
 An independent Cloud Monitoring log-based alert policy is defined in `scripts/ledger/monitoring/ledger-alert-policy.json`. It matches:
 
 ```
-jsonPayload.event="ledger_reconcile_drift" OR jsonPayload.event="ledger_reconcile_error" OR jsonPayload.event="ledger_mirror_error"
+jsonPayload.event="reconcile_drift" OR jsonPayload.event="ledger_reconcile_error" OR jsonPayload.event="ledger_mirror_error"
 ```
 
 Deploy it to the Firebase/GCP project (attach your notification channel IDs via `--notification-channels`):
@@ -196,7 +196,7 @@ Verify the alert policy with a test structured log entry:
 
 ```bash
 gcloud logging write ledger-reconcile-test \
-  '{"event":"ledger_reconcile_error","code":"TEST","heroId":"hero_test","errorsFound":1}' \
+  '{"event":"ledger_reconcile_error","householdCode":"hh_test000000","heroId":"hero_test","errorsFound":1}' \
   --payload-type=json \
   --severity=ERROR \
   --project=little-heroes-quest-8842

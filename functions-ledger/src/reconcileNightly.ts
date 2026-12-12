@@ -1,7 +1,14 @@
 import { Firestore, Timestamp } from "firebase-admin/firestore";
-import * as logger from "firebase-functions/logger";
 import { onSchedule } from "firebase-functions/v2/scheduler";
 import { reconcileWalletIncremental } from "./handler";
+import {
+  extractRequestId,
+  LedgerLogFields,
+  logLedgerError,
+  logLedgerInfo,
+  logLedgerWarn,
+  redactLedgerFields
+} from "./logging";
 
 export interface LoggerLike {
   info: (message: string, ...args: any[]) => void;
@@ -38,6 +45,7 @@ export interface NightlyReconcileSummary {
 
 export interface RunNightlyReconcileOptions {
   logger?: LoggerLike;
+  requestId?: string;
 }
 
 export interface LedgerNtfyConfig {
@@ -68,6 +76,23 @@ export interface CreateNightlyReconcileJobOptions extends SendLedgerAlertOptions
 function formatErrorMessage(err: unknown): string {
   if (err instanceof Error) return err.message || err.name;
   return String(err);
+}
+
+function emitLedgerLog(
+  level: "info" | "warn" | "error",
+  event: string,
+  message: string,
+  fields: LedgerLogFields,
+  customLogger?: LoggerLike
+): void {
+  if (customLogger) {
+    const safe = redactLedgerFields(fields) as Record<string, unknown>;
+    customLogger[level](message, { event, ...safe });
+    return;
+  }
+  if (level === "info") logLedgerInfo(event, message, fields);
+  else if (level === "warn") logLedgerWarn(event, message, fields);
+  else logLedgerError(event, message, fields);
 }
 
 /**
@@ -137,7 +162,6 @@ export async function sendLedgerReconcileAlert(
   summary: NightlyReconcileSummary,
   options: SendLedgerAlertOptions = {}
 ): Promise<SendLedgerAlertResult> {
-  const log = options.logger ?? logger;
   if (summary.driftsFound <= 0 && summary.errorsFound <= 0) {
     return { sent: false, reason: "no-issues" };
   }
@@ -176,25 +200,35 @@ export async function sendLedgerReconcileAlert(
       signal: controller.signal
     });
     if (!resp.ok) {
-      log.error("Failed to deliver ledger alert to ntfy", {
-        event: "ledger_alert_delivery_error",
-        dateKey: summary.dateKey,
-        driftsFound: summary.driftsFound,
-        errorsFound: summary.errorsFound,
-        status: resp.status
-      });
+      emitLedgerLog(
+        "error",
+        "ledger_alert_delivery_error",
+        "Failed to deliver ledger alert to ntfy",
+        {
+          dateKey: summary.dateKey,
+          driftsFound: summary.driftsFound,
+          errorsFound: summary.errorsFound,
+          status: resp.status
+        },
+        options.logger
+      );
       return { sent: false, reason: "http-error", status: resp.status };
     }
     return { sent: true, status: resp.status };
   } catch (err) {
     const error = formatErrorMessage(err);
-    log.error("Failed to deliver ledger alert to ntfy", {
-      event: "ledger_alert_delivery_error",
-      dateKey: summary.dateKey,
-      driftsFound: summary.driftsFound,
-      errorsFound: summary.errorsFound,
-      error
-    });
+    emitLedgerLog(
+      "error",
+      "ledger_alert_delivery_error",
+      "Failed to deliver ledger alert to ntfy",
+      {
+        dateKey: summary.dateKey,
+        driftsFound: summary.driftsFound,
+        errorsFound: summary.errorsFound,
+        error
+      },
+      options.logger
+    );
     return { sent: false, reason: "network-error", error };
   } finally {
     clearTimeout(timer);
@@ -209,9 +243,15 @@ export async function sendLedgerReconcileAlert(
 export async function runNightlyReconcile(
   db: Firestore,
   dateKey: string = new Date().toISOString().slice(0, 10),
-  options: RunNightlyReconcileOptions = {}
+  optionsOrRequestId: RunNightlyReconcileOptions | string = {}
 ): Promise<NightlyReconcileSummary> {
-  const log = options.logger ?? logger;
+  const options: RunNightlyReconcileOptions =
+    typeof optionsOrRequestId === "string"
+      ? { requestId: optionsOrRequestId }
+      : optionsOrRequestId || {};
+  const requestId = options.requestId || extractRequestId();
+  const customLog = options.logger;
+  const startMs = Date.now();
   const prevDateKey = getPreviousDateKey(dateKey);
 
   const hhSnap = await db
@@ -246,13 +286,19 @@ export async function runNightlyReconcile(
           }
         }
       } catch (prevErr) {
-        log.warn("Failed to read previous ledger report for consecutive drift count", {
-          event: "ledger_reconcile_prev_report_error",
-          dateKey,
-          prevDateKey,
-          code,
-          error: formatErrorMessage(prevErr)
-        });
+        emitLedgerLog(
+          "warn",
+          "ledger_reconcile_prev_report_error",
+          "Failed to read previous ledger report for consecutive drift count",
+          {
+            requestId,
+            householdCode: code,
+            dateKey,
+            prevDateKey,
+            error: formatErrorMessage(prevErr)
+          },
+          customLog
+        );
       }
 
       const walletsSnap = await hhDoc.ref.collection("wallets").get();
@@ -271,16 +317,27 @@ export async function runNightlyReconcile(
             driftsFound++;
             hhDriftsFound++;
             const consecutiveDriftDays = prevConsecutiveDriftDays + 1;
-            log.error("Ledger balance drift detected", {
-              event: "ledger_reconcile_drift",
-              dateKey,
-              code,
+            const driftFields: LedgerLogFields = {
+              requestId,
+              householdCode: code,
               heroId,
+              dateKey,
               mismatches,
+              driftCount: mismatches.length,
               driftsFound,
               errorsFound,
-              consecutiveDriftDays
-            });
+              consecutiveDriftDays,
+              status: 500,
+              latencyMs: Date.now() - startMs
+            };
+            if (customLog) {
+              customLog.error(
+                `Nightly reconcile drift detected for hero ${heroId}`,
+                { event: "reconcile_drift", ...(redactLedgerFields(driftFields) as Record<string, unknown>) }
+              );
+            } else {
+              logLedgerError("reconcile_drift", `Nightly reconcile drift detected for hero ${heroId}`, driftFields);
+            }
           }
           hhResults.push({
             heroId,
@@ -299,16 +356,24 @@ export async function runNightlyReconcile(
           errorsFound++;
           hhErrorsFound++;
           const error = formatErrorMessage(walletErr);
-          log.error("Ledger wallet reconciliation failed", {
-            event: "ledger_reconcile_error",
-            dateKey,
-            code,
-            heroId,
-            mismatches: [],
-            driftsFound,
-            errorsFound,
-            error
-          });
+          emitLedgerLog(
+            "error",
+            "ledger_reconcile_error",
+            `Ledger wallet reconciliation failed for hero ${heroId}`,
+            {
+              requestId,
+              householdCode: code,
+              heroId,
+              dateKey,
+              mismatches: [],
+              driftsFound,
+              errorsFound,
+              error,
+              status: 500,
+              latencyMs: Date.now() - startMs
+            },
+            customLog
+          );
           hhResults.push({
             heroId,
             drifted: false,
@@ -343,16 +408,24 @@ export async function runNightlyReconcile(
     } catch (hhErr) {
       errorsFound++;
       const error = formatErrorMessage(hhErr);
-      log.error("Ledger household reconciliation failed", {
-        event: "ledger_reconcile_error",
-        dateKey,
-        code,
-        heroId: null,
-        mismatches: [],
-        driftsFound,
-        errorsFound,
-        error
-      });
+      emitLedgerLog(
+        "error",
+        "ledger_reconcile_error",
+        "Ledger household reconciliation failed",
+        {
+          requestId,
+          householdCode: code,
+          heroId: null,
+          dateKey,
+          mismatches: [],
+          driftsFound,
+          errorsFound,
+          error,
+          status: 500,
+          latencyMs: Date.now() - startMs
+        },
+        customLog
+      );
       details.push({
         code,
         heroId: "",
@@ -372,16 +445,24 @@ export async function runNightlyReconcile(
           results: []
         });
       } catch (reportErr) {
-        log.error("Failed to persist household reconciliation error report", {
-          event: "ledger_reconcile_error",
-          dateKey,
-          code,
-          heroId: null,
-          mismatches: [],
-          driftsFound,
-          errorsFound,
-          error: formatErrorMessage(reportErr)
-        });
+        emitLedgerLog(
+          "error",
+          "ledger_reconcile_error",
+          "Failed to persist household reconciliation error report",
+          {
+            requestId,
+            householdCode: code,
+            heroId: null,
+            dateKey,
+            mismatches: [],
+            driftsFound,
+            errorsFound,
+            error: formatErrorMessage(reportErr),
+            status: 500,
+            latencyMs: Date.now() - startMs
+          },
+          customLog
+        );
       }
     }
   }
@@ -401,7 +482,6 @@ export function createNightlyReconcileJob(
   getDb: () => Firestore,
   options: CreateNightlyReconcileJobOptions = {}
 ) {
-  const log = options.logger ?? logger;
   return onSchedule(
     {
       schedule: "0 4 * * *",
@@ -411,19 +491,31 @@ export function createNightlyReconcileJob(
       memory: "256MiB"
     },
     async () => {
+      const requestId = extractRequestId();
+      const startMs = Date.now();
       const dateKey = options.getDateKey ? options.getDateKey() : undefined;
-      const summary = await runNightlyReconcile(getDb(), dateKey, { logger: log });
-      log.info("Nightly ledger reconciliation completed", {
-        event: "ledger_reconcile_summary",
+      const summary = await runNightlyReconcile(getDb(), dateKey, {
+        logger: options.logger,
+        requestId
+      });
+      const latencyMs = Date.now() - startMs;
+      const fields: LedgerLogFields = {
+        requestId,
         dateKey: summary.dateKey,
         householdsChecked: summary.householdsChecked,
         walletsChecked: summary.walletsChecked,
         driftsFound: summary.driftsFound,
         errorsFound: summary.errorsFound,
-        maxConsecutiveDriftDays: summary.maxConsecutiveDriftDays
-      });
+        maxConsecutiveDriftDays: summary.maxConsecutiveDriftDays,
+        status: 200,
+        latencyMs
+      };
+      const message = `Nightly reconcile ${summary.dateKey}: checked ${summary.householdsChecked} household(s), ${summary.walletsChecked} wallet(s), drifts=${summary.driftsFound}, errors=${summary.errorsFound}`;
       if (summary.driftsFound > 0 || summary.errorsFound > 0) {
+        emitLedgerLog("warn", "ledger_reconcile_summary", message, fields, options.logger);
         await sendLedgerReconcileAlert(summary, options);
+      } else {
+        emitLedgerLog("info", "ledger_reconcile_summary", message, fields, options.logger);
       }
     }
   );

@@ -295,12 +295,12 @@ describe("runNightlyReconcile error isolation & structured logging", () => {
     assert.equal(fam2Report.driftsFound, 0);
     assert.equal(fam2Report.walletsChecked, 1);
 
-    // Structured error log emitted for missing wallet
+    // Structured error log emitted for missing wallet (householdCode hashed to one-way tag)
     assert.equal(spyLogger.entries.error.length, 1);
     const errPayload = spyLogger.entries.error[0].payload;
     assert.equal(errPayload.event, "ledger_reconcile_error");
     assert.equal(errPayload.dateKey, "2026-12-09");
-    assert.equal(errPayload.code, "FAM1");
+    assert.match(errPayload.householdCode, /^hh_[0-9a-f]{10}$/);
     assert.equal(errPayload.heroId, "hero_missing");
     assert.equal(errPayload.errorsFound, 1);
   });
@@ -334,7 +334,7 @@ describe("runNightlyReconcile error isolation & structured logging", () => {
     assert.equal(db._households.get("FAM_BROKEN").ledgerReports.get("2026-12-09").errorsFound, 1);
     assert.equal(db._households.get("FAM_HEALTHY").ledgerReports.get("2026-12-09").errorsFound, 0);
     assert.equal(spyLogger.entries.error[0].payload.event, "ledger_reconcile_error");
-    assert.equal(spyLogger.entries.error[0].payload.code, "FAM_BROKEN");
+    assert.match(spyLogger.entries.error[0].payload.householdCode, /^hh_[0-9a-f]{10}$/);
   });
 
   it("emits structured drift logs, freezes checkpoint, and increments consecutiveDriftDays", async () => {
@@ -388,11 +388,12 @@ describe("runNightlyReconcile error isolation & structured logging", () => {
     // Structured logger.error emitted with expected fields
     assert.equal(spyLogger.entries.error.length, 1);
     const payload = spyLogger.entries.error[0].payload;
-    assert.equal(payload.event, "ledger_reconcile_drift");
+    assert.equal(payload.event, "reconcile_drift");
     assert.equal(payload.dateKey, "2026-12-09");
-    assert.equal(payload.code, "FAM_DRIFT");
+    assert.match(payload.householdCode, /^hh_[0-9a-f]{10}$/);
     assert.equal(payload.heroId, "hero_a");
     assert.deepEqual(payload.mismatches, ["GOLD_POINTS:949"]);
+    assert.equal(payload.driftCount, 1);
     assert.equal(payload.driftsFound, 1);
     assert.equal(payload.errorsFound, 0);
     assert.equal(payload.consecutiveDriftDays, 3);
@@ -490,10 +491,10 @@ describe("createNightlyReconcileJob ntfy alerting", () => {
     assert.match(calls[0].init.body, /FAM1\/hero_1/);
     assert.match(calls[0].init.body, /GOLD_POINTS/);
 
-    // Structured summary logged via logger.info
-    assert.equal(spyLogger.entries.info.length, 1);
-    assert.equal(spyLogger.entries.info[0].payload.event, "ledger_reconcile_summary");
-    assert.equal(spyLogger.entries.info[0].payload.driftsFound, 1);
+    // Structured summary logged via logger.warn when drifts/errors > 0
+    assert.equal(spyLogger.entries.warn.length, 1);
+    assert.equal(spyLogger.entries.warn[0].payload.event, "ledger_reconcile_summary");
+    assert.equal(spyLogger.entries.warn[0].payload.driftsFound, 1);
   });
 
   it("skips ntfy POST when driftsFound === 0 and errorsFound === 0", async () => {
@@ -624,7 +625,7 @@ describe("createMirrorWalletSummaryTrigger retries, age guard, and error logging
     assert.equal(spyLogger.entries.error.length, 1);
     const errPayload = spyLogger.entries.error[0].payload;
     assert.equal(errPayload.event, "ledger_mirror_error");
-    assert.equal(errPayload.code, "FAM1");
+    assert.match(errPayload.householdCode, /^hh_[0-9a-f]{10}$/);
     assert.equal(errPayload.heroId, "hero_a");
     assert.equal(errPayload.eventId, "evt_fresh_1");
   });
@@ -660,7 +661,7 @@ describe("createMirrorWalletSummaryTrigger retries, age guard, and error logging
     assert.equal(spyLogger.entries.warn.length, 1);
     const warnPayload = spyLogger.entries.warn[0].payload;
     assert.equal(warnPayload.event, "ledger_mirror_stale_event_dropped");
-    assert.equal(warnPayload.code, "FAM1");
+    assert.match(warnPayload.householdCode, /^hh_[0-9a-f]{10}$/);
     assert.equal(warnPayload.heroId, "hero_a");
     assert.ok(warnPayload.ageMs > MAX_MIRROR_EVENT_AGE_MS);
   });
@@ -710,7 +711,7 @@ describe("Cloud Monitoring log-based alert policy & structured JSON output", () 
     assert.equal(policy.enabled, true);
     assert.ok(Array.isArray(policy.conditions) && policy.conditions.length >= 1);
     const filter = policy.conditions[0].conditionMatchedLog.filter;
-    assert.match(filter, /jsonPayload\.event="ledger_reconcile_drift"/);
+    assert.match(filter, /jsonPayload\.event="reconcile_drift"/);
     assert.match(filter, /jsonPayload\.event="ledger_reconcile_error"/);
     assert.match(filter, /jsonPayload\.event="ledger_mirror_error"/);
   });
@@ -750,10 +751,10 @@ describe("Cloud Monitoring log-based alert policy & structured JSON output", () 
       .split("\n")
       .filter(Boolean)
       .map((line) => JSON.parse(line));
-    const driftLog = parsed.find((entry) => entry.event === "ledger_reconcile_drift");
-    assert.ok(driftLog, "firebase-functions/logger must emit top-level event='ledger_reconcile_drift'");
+    const driftLog = parsed.find((entry) => entry.event === "reconcile_drift");
+    assert.ok(driftLog, "firebase-functions/logger must emit top-level event='reconcile_drift'");
     assert.equal(driftLog.severity, "ERROR");
-    assert.equal(driftLog.code, "FAM1");
+    assert.match(driftLog.householdCode, /^hh_[0-9a-f]{10}$/);
     assert.equal(driftLog.heroId, "hero_drift");
   });
 });

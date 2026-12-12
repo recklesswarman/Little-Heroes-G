@@ -1,6 +1,6 @@
 import { Firestore, Timestamp, FieldValue } from "firebase-admin/firestore";
-import * as logger from "firebase-functions/logger";
 import { onDocumentWritten } from "firebase-functions/v2/firestore";
+import { logLedgerError, logLedgerWarn, redactLedgerFields } from "./logging";
 
 export const MAX_MIRROR_EVENT_AGE_MS = 10 * 60 * 1000;
 
@@ -87,7 +87,7 @@ export function createMirrorWalletSummaryTrigger(
   getDb: () => Firestore,
   options: CreateMirrorWalletSummaryTriggerOptions = {}
 ) {
-  const log = options.logger ?? logger;
+  const customLog = options.logger;
   const now = options.now ?? Date.now;
   return onDocumentWritten(
     {
@@ -106,14 +106,25 @@ export function createMirrorWalletSummaryTrigger(
       if (Number.isFinite(eventTimeMs)) {
         const ageMs = now() - eventTimeMs;
         if (ageMs > MAX_MIRROR_EVENT_AGE_MS) {
-          log.warn("Dropping stale wallet summary mirror event", {
-            event: "ledger_mirror_stale_event_dropped",
-            code,
+          const warnFields = {
+            householdCode: code,
             heroId,
             eventId: event.id || null,
             eventTime: event.time,
             ageMs
-          });
+          };
+          if (customLog) {
+            customLog.warn("Dropping stale wallet summary mirror event", {
+              event: "ledger_mirror_stale_event_dropped",
+              ...(redactLedgerFields(warnFields) as Record<string, unknown>)
+            });
+          } else {
+            logLedgerWarn(
+              "ledger_mirror_stale_event_dropped",
+              "Dropping stale wallet summary mirror event",
+              warnFields
+            );
+          }
           return;
         }
       }
@@ -122,14 +133,22 @@ export function createMirrorWalletSummaryTrigger(
       try {
         await mirrorWalletSummaryForHero(getDb(), code, heroId, afterData);
       } catch (err) {
-        log.error("Wallet summary mirror failed", {
-          event: "ledger_mirror_error",
-          code,
+        const errFields = {
+          householdCode: code,
           heroId,
           eventId: event.id || null,
           eventTime: event.time || null,
-          error: err instanceof Error ? err.message : String(err)
-        });
+          error: err instanceof Error ? err.message : String(err),
+          status: 500
+        };
+        if (customLog) {
+          customLog.error("Wallet summary mirror failed", {
+            event: "ledger_mirror_error",
+            ...(redactLedgerFields(errFields) as Record<string, unknown>)
+          });
+        } else {
+          logLedgerError("ledger_mirror_error", "Wallet summary mirror failed", errFields);
+        }
         throw err;
       }
     }
