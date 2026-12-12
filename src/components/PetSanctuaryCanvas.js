@@ -232,7 +232,7 @@ export class PetSanctuaryCanvas {
     const sanct = store.getPetSanctuaryState();
     if (sanct.petBondMap[petId]) {
       sanct.petBondMap[petId].xp = (sanct.petBondMap[petId].xp || 0) + 5;
-      store.saveState(true);
+      store.saveState();
     }
 
     setTimeout(() => { this.isPettingHead = false; }, 800);

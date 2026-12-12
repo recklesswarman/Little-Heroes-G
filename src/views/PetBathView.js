@@ -182,9 +182,9 @@ export function renderPetBathView() {
           <div id="bath-wind-container" class="absolute inset-0 pointer-events-none z-20 overflow-visible"></div>
 
           <!-- Interactive 3D Pet Companion in the Tub -->
-          <div id="bath-pet-target" class="w-full flex items-center justify-center relative cursor-pointer active:scale-95 transition-transform ${
+          <button type="button" id="bath-pet-target" class="btn-reset w-full flex items-center justify-center relative cursor-pointer active:scale-95 transition-transform rounded-3xl ${
             isBlowingDry ? 'animate-pet-fluff' : ''
-          }">
+          }" aria-label="Tap ${escapeHtml(activePet.name)} to ${isFullyWashed ? 'fluff dry' : 'scrub suds'}">
             ${
               isBathComplete
                 ? `<div class="absolute inset-0 bg-primary/25 rounded-full filter blur-xl animate-pulse pointer-events-none"></div>`
@@ -221,7 +221,7 @@ export function renderPetBathView() {
             <div class="absolute -bottom-4 bg-surface-container-lowest/80 backdrop-blur-xs text-[10px] font-black text-white/90 px-2.5 py-0.5 rounded-full border border-white/20 shadow-sm pointer-events-none">
               Tap Pet to ${isFullyWashed ? 'Fluff' : 'Scrub'}
             </div>
-          </div>
+          </button>
 
         </div>
 

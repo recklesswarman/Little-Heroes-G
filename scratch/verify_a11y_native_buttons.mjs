@@ -1,0 +1,181 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+
+const ROOT = process.cwd();
+
+function readFile(relPath) {
+  return fs.readFileSync(path.join(ROOT, relPath), 'utf8');
+}
+
+function assertNoNestedButtons(html, label) {
+  let depth = 0;
+  const tagRe = /<\/?button\b[^>]*>/gi;
+  let match;
+  while ((match = tagRe.exec(html)) !== null) {
+    const tag = match[0];
+    if (tag.startsWith('</')) {
+      depth = Math.max(0, depth - 1);
+    } else {
+      depth++;
+      assert.equal(depth, 1, `Nested <button> detected inside ${label}: ${tag}`);
+    }
+  }
+}
+
+console.log('♿ Verifying WCAG 2.2 native buttons & stretched primary-action cards...\n');
+
+// 1. Verify global CSS utilities in src/styles/index.css
+const css = readFile('src/styles/index.css');
+assert.match(css, /\.btn-reset\s*\{/, 'index.css must define .btn-reset utility');
+assert.match(css, /text-align:\s*left/, '.btn-reset must reset text-align: left');
+assert.match(css, /background:\s*transparent/, '.btn-reset must reset background: transparent');
+assert.match(css, /border:\s*0/, '.btn-reset must reset border: 0');
+assert.match(css, /font:\s*inherit/, '.btn-reset must reset font: inherit');
+assert.match(css, /\.stretched-action::after\s*\{/, 'index.css must define .stretched-action::after');
+assert.match(css, /\.interactive-card:has\(\.stretched-action:focus-visible\)/, 'index.css must define :has(.stretched-action:focus-visible) card focus ring');
+assert.match(css, /\.focus-ring:focus-visible/, 'index.css must define .focus-ring:focus-visible');
+assert.match(css, /button:not\(\.no-squish\):not\(\.stretched-action\)/, 'squish rule must exclude .stretched-action to avoid trapping ::after containing block');
+console.log('  ✅ src/styles/index.css defines .btn-reset, .stretched-action, .interactive-card, and :focus-visible rules');
+
+// 2. Verify zero <div ... onclick=...> across all 11 audited files
+const auditedFiles = [
+  'src/views/HeroHQView.js',
+  'src/views/DashboardView.js',
+  'src/views/PetBathView.js',
+  'src/views/DancePartyView.js',
+  'src/views/ParentPortalView.js',
+  'src/views/PetSanctuaryView.js',
+  'src/views/ShopView.js',
+  'src/views/PetRosterView.js',
+  'src/views/BedtimeStoryView.js',
+  'src/components/GiftCrateModal.js',
+  'src/components/MysterySurpriseModal.js'
+];
+
+for (const file of auditedFiles) {
+  const src = readFile(file);
+  assert.doesNotMatch(src, /<div\b[^>]*\bonclick=/i, `${file} must not have <div onclick=...>`);
+}
+console.log('  ✅ Zero <div onclick=...> handlers across all 11 audited files');
+
+// 3. Verify HeroHQView.js (12 interactive slots/pedestals/showcase items)
+const heroHq = readFile('src/views/HeroHQView.js');
+for (const pattern of [
+  /<button\s+type="button"[^>]*data-inspect-trophy-id="/,
+  /<button\s+type="button"[^>]*data-pin-slot="/,
+  /<button\s+type="button"[^>]*id="hq-weapon-spotlight-pedestal"/,
+  /<button\s+type="button"[^>]*id="hq-slot-rug"/,
+  /<button\s+type="button"[^>]*id="hq-roaming-pet"/,
+  /<button\s+type="button"[^>]*id="hq-slot-bed"/,
+  /<button\s+type="button"[^>]*id="hq-slot-petLounge"/,
+  /<button\s+type="button"[^>]*id="hq-slot-desk"/,
+  /<button\s+type="button"[^>]*id="hq-slot-decor"/,
+  /<button\s+type="button"[^>]*id="hq-showcase-weapon-pedestal-slot"/,
+  /<button\s+type="button"[^>]*hq-gear-spotlight-slot/
+]) {
+  assert.match(heroHq, pattern, `HeroHQView.js missing native button matching ${pattern}`);
+}
+assert.equal((heroHq.match(/<button\s+type="button"[^>]*hq-inspect-from-showcase-btn/g) || []).length, 2, 'HeroHQView.js must convert both showcase inspect divs to buttons');
+console.log('  ✅ HeroHQView.js: all interactive room slots, pedestals, and showcase items are native buttons');
+
+// 4. Verify DashboardView.js (3 leaf triggers + 3 composite cards)
+const dashboard = readFile('src/views/DashboardView.js');
+assert.match(dashboard, /<button\s+type="button"[^>]*id="dash-hero-avatar-trigger"/);
+assert.equal((dashboard.match(/<button\s+type="button"[^>]*id="dash-active-pet-trigger"/g) || []).length, 2, 'DashboardView.js must convert both #dash-active-pet-trigger branches to buttons');
+assert.doesNotMatch(dashboard, /activePetImg\.addEventListener\('click'/, 'DashboardView.js must unify #dash-active-pet-img handler into #dash-active-pet-trigger');
+assert.match(dashboard, /class="habit-card-item interactive-card/);
+assert.match(dashboard, /<button\s+type="button"[^>]*class="stretched-action btn-reset habit-card-primary-btn/);
+assert.match(dashboard, /class="task-card-item interactive-card/);
+assert.match(dashboard, /<button\s+type="button"[^>]*class="stretched-action btn-reset task-card-primary-btn/);
+assert.match(dashboard, /class="ai-quest-card-item interactive-card/);
+assert.match(dashboard, /<button\s+type="button"[^>]*class="stretched-action btn-reset ai-quest-card-primary-btn/);
+assert.doesNotMatch(dashboard, /querySelectorAll\('\.habit-card-item'\)/);
+assert.doesNotMatch(dashboard, /querySelectorAll\('\.task-card-item'\)/);
+assert.doesNotMatch(dashboard, /querySelectorAll\('\.ai-quest-card-item'\)/);
+console.log('  ✅ DashboardView.js: leaf triggers converted, pet handler unified, 3 composite cards use stretched-action');
+
+// 5. Verify PetBathView, DancePartyView, ParentPortalView, PetSanctuaryView, GiftCrateModal, MysterySurpriseModal
+const petBath = readFile('src/views/PetBathView.js');
+assert.match(petBath, /<button\s+type="button"[^>]*id="bath-pet-target"[^>]*aria-label=/);
+
+const danceParty = readFile('src/views/DancePartyView.js');
+assert.match(danceParty, /<button\s+type="button"[^>]*id="arcade-pet-actor"[^>]*aria-label=/);
+
+const parentPortal = readFile('src/views/ParentPortalView.js');
+assert.match(parentPortal, /<button\s+type="button"[^>]*admin-proof-thumb[^>]*aria-label=/);
+
+const petSanctuary = readFile('src/views/PetSanctuaryView.js');
+assert.match(petSanctuary, /<button\s+type="button"[\s\S]*?id="magic-egg-pedestal"[\s\S]*?aria-label=/);
+
+const giftCrate = readFile('src/components/GiftCrateModal.js');
+assert.match(giftCrate, /<button\s+type="button"\s+id="floating-gift-crate-banner"/);
+assert.match(giftCrate, /<button\s+type="button"[^>]*aria-label="Tap to open surprise gift box"/);
+
+const mysteryModal = readFile('src/components/MysterySurpriseModal.js');
+assert.match(mysteryModal, /<button\s+type="button"\s+id="mystery-tap-target"[^>]*aria-label=/);
+assert.doesNotMatch(mysteryModal, /addEventListener\('pointerdown'/, 'MysterySurpriseModal.js must not use pointerdown-only listener');
+assert.match(mysteryModal, /target\.addEventListener\('click'/, 'MysterySurpriseModal.js must use click listener on #mystery-tap-target');
+assert.match(mysteryModal, /mystery-claim-reward-btn'\)\?\.focus\(\)/, 'MysterySurpriseModal.js must move focus to claim button on reveal');
+console.log('  ✅ Leaf controls in PetBath, DanceParty, ParentPortal, PetSanctuary, GiftCrateModal, and MysterySurpriseModal verified');
+
+// 6. Verify ShopView, PetRosterView, BedtimeStoryView composite containers
+const shop = readFile('src/views/ShopView.js');
+assert.match(shop, /class="gear-card-item interactive-card/);
+assert.match(shop, /<button\s+type="button"[^>]*class="stretched-action btn-reset gear-card-primary-btn/);
+assert.doesNotMatch(shop, /querySelectorAll\('\.gear-card-item'\)/);
+
+const petRoster = readFile('src/views/PetRosterView.js');
+assert.match(petRoster, /class="pet-roster-card interactive-card/);
+assert.match(petRoster, /<button\s+type="button"[^>]*class="stretched-action btn-reset pet-roster-primary-btn/);
+assert.doesNotMatch(petRoster, /querySelectorAll\('\.pet-roster-card/);
+
+const bedtime = readFile('src/views/BedtimeStoryView.js');
+assert.match(bedtime, /id="interactive-illustration-container"\s+class="interactive-card/);
+assert.match(bedtime, /<button\s+type="button"\s+id="interactive-illustration-trigger"\s+class="stretched-action/);
+assert.match(bedtime, /id="dual-scene-toggle-pill"[^>]*z-10/);
+assert.match(bedtime, /getElementById\('interactive-illustration-trigger'\)/);
+assert.doesNotMatch(bedtime, /getElementById\('interactive-illustration-container'\)/);
+console.log('  ✅ Composite containers in ShopView, PetRosterView, and BedtimeStoryView use stretched-action with z-10 secondary buttons');
+
+// 7. Verify zero nested <button> tags in any static template chunk across all 11 files
+for (const file of auditedFiles) {
+  const src = readFile(file);
+  // Check literal template segments do not directly nest <button> inside <button>
+  const nestedRe = /<button\b[^>]*>(?:(?!<\/button>)[\s\S])*?<button\b/gi;
+  // Exclude ternary branches inside a single template expression by checking rendered views below,
+  // and check obvious static nesting in non-interpolated HTML
+  const stripped = src.replace(/\$\{[\s\S]*?\}/g, '');
+  assert.doesNotMatch(stripped, nestedRe, `Static nested <button> found in ${file}`);
+}
+
+// 8. Behavioral & rendered-DOM verification for MysterySurpriseModal and PetRosterView
+await import('./setup_mock_env.js');
+const { store } = await import('../src/state/store.js');
+const { renderMysterySurpriseModal } = await import('../src/components/MysterySurpriseModal.js');
+const { renderPetRosterView } = await import('../src/views/PetRosterView.js');
+const { renderHeroHQView } = await import('../src/views/HeroHQView.js');
+const { renderDashboardView } = await import('../src/views/DashboardView.js');
+const { renderShopView } = await import('../src/views/ShopView.js');
+
+store.state.mysterySurprise = { isOpen: true, type: 'chest', title: 'Star Cape', desc: 'Shiny cape!' };
+const mysteryHtml = renderMysterySurpriseModal();
+assert.match(mysteryHtml, /<button\s+type="button"\s+id="mystery-tap-target"/);
+assertNoNestedButtons(mysteryHtml, 'MysterySurpriseModal');
+
+const rosterHtml = renderPetRosterView();
+assert.match(rosterHtml, /class="pet-roster-card interactive-card/);
+assert.match(rosterHtml, /class="stretched-action btn-reset pet-roster-primary-btn/);
+assertNoNestedButtons(rosterHtml, 'PetRosterView');
+
+const hqHtml = renderHeroHQView();
+assertNoNestedButtons(hqHtml, 'HeroHQView');
+
+const dashHtml = renderDashboardView();
+assertNoNestedButtons(dashHtml, 'DashboardView');
+
+const shopHtml = renderShopView();
+assertNoNestedButtons(shopHtml, 'ShopView');
+
+console.log('  ✅ Rendered HTML checks passed with zero nested <button> elements');
+console.log('\n🎉 All accessibility native-button and stretched-action checks passed!');
