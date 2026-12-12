@@ -267,7 +267,9 @@ const testFiles = [
   // Guided first-visit hero setup wizard & inline profile editing:
   'scratch/verify_onboarding_and_inline_profile_edit.mjs',
   // Sanctuary hub consolidation, unified 4-slot gear state, legacy redirects & ProfileView theme dedup:
-  'scratch/verify_sanctuary_hub_and_gear_consolidation.mjs'
+  'scratch/verify_sanctuary_hub_and_gear_consolidation.mjs',
+  // Subagent auth, hero ownership, and pre-AI cooldown hardening:
+  'scratch/verify_subagents_auth_cooldown.mjs'
 ];
 
 const TIMEOUT_MS = 180000;

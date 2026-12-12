@@ -321,11 +321,36 @@ if (fs.existsSync(subagentsLib) && fs.existsSync(parentPortalLib)) {
       return { getApps: () => [{}], initializeApp: () => ({}) };
     }
     if (request === 'firebase-admin/firestore') {
+      const mockDocSnap = (exists, data) => ({
+        exists,
+        data: () => (exists ? data : undefined)
+      });
+      const makeMockRef = (coll, id) => ({
+        path: `${coll}/${id}`,
+        collection: (sub) => ({
+          doc: (subId) => makeMockRef(`${coll}/${id}/${sub}`, subId || 'auto')
+        }),
+        get: async () => {
+          if (coll === 'heroes' && id === 'hero-1') {
+            return mockDocSnap(true, { parentUid: 'parent-1', xp: 0, coins: 0, streak: 0 });
+          }
+          return mockDocSnap(false, undefined);
+        }
+      });
       return {
-        FieldValue: { serverTimestamp: () => 'TS', increment: (n) => n },
+        FieldValue: { serverTimestamp: () => 'TS', increment: (n) => n, delete: () => 'DEL' },
+        Timestamp: { fromMillis: (ms) => ({ toMillis: () => ms }) },
         getFirestore: () => ({
-          collection: () => ({ doc: () => ({}) }),
-          runTransaction: async () => {}
+          collection: (coll) => ({ doc: (id) => makeMockRef(coll, id || 'auto') }),
+          runTransaction: async (fn) => {
+            const tx = {
+              get: async (ref) => ref.get(),
+              set: () => {},
+              update: () => {},
+              delete: () => {}
+            };
+            return fn(tx);
+          }
         })
       };
     }
@@ -401,6 +426,7 @@ if (fs.existsSync(subagentsLib) && fs.existsSync(parentPortalLib)) {
     nextGenerateContent = async () => { throw new Error('Gemini outage'); };
 
     const result = await subagentsMod.verifyChoreSubmission.run({
+      auth: { uid: 'parent-1' },
       data: {
         heroId: 'hero-1',
         taskTitle: 'Clean Toys',
@@ -422,7 +448,8 @@ if (fs.existsSync(subagentsLib) && fs.existsSync(parentPortalLib)) {
       return { text: JSON.stringify({ isSafe: true, feedback: 'ok', verified: true, approved: true, confidenceScore: 0.9, reasoning: 'Teeth are clean', xpEarned: 20, coinsEarned: 12, petReaction: 'ROAR', parentRecommendation: 'Approve' }) };
     };
     const result = await subagentsMod.verifyChoreSubmission.run({
-      data: { heroId: 'Little Hero', questTitle: 'Brush the dragon teeth', childNotes: 'I did all of them', photoBase64: null }
+      auth: { uid: 'parent-1' },
+      data: { heroName: 'Little Hero', questTitle: 'Brush the dragon teeth', childNotes: 'I did all of them', photoBase64: null }
     });
     const sent = prompts.join(' ');
     assert.ok(sent.includes('Brush the dragon teeth'), 'the old questTitle reaches the check');
@@ -455,6 +482,7 @@ if (fs.existsSync(subagentsLib) && fs.existsSync(parentPortalLib)) {
     logEvents.warn.length = 0;
     nextGenerateContent = async () => { throw new Error('quest API fail'); };
     const qRes = await subagentsMod.generateDailyMicroQuests.run({
+      auth: { uid: 'parent-1' },
       data: { heroId: 'hero-1', ageTier: 'toddler', petId: 'rex' }
     });
     assert.equal(qRes.success, true);

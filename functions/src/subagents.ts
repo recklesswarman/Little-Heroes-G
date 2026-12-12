@@ -1,16 +1,17 @@
 // Little Heroes Multi-Subagent Coordination & Autonomous Quest Generation
-// Powered by Google Gemini 2.5 Flash SDK (@google/genai)
+// Powered by Google Gemini Flash SDK (@google/genai)
 // Implements specialized subagent delegation:
 //   1. Safety & Topic Moderation Subagent
 //   2. Habit Verification Subagent
 //   3. Progression & Reward Subagent
 //   4. Autonomous Micro-Quest Generator Subagent
 
+import crypto from "node:crypto";
 import { onCall, HttpsError } from "firebase-functions/v2/https";
 import * as logger from "firebase-functions/logger";
 import { GoogleGenAI, Type } from "@google/genai";
 import { getApps, initializeApp } from "firebase-admin/app";
-import { FieldValue, getFirestore } from "firebase-admin/firestore";
+import { FieldValue, Firestore, Timestamp, getFirestore } from "firebase-admin/firestore";
 import { logError, logWarn } from "./logging";
 import { logGeminiUsage } from "./storyEngine/geminiUsage";
 import { buildFallbackMicroQuests, isToddlerProfile } from "./fallbackMicroQuests";
@@ -19,15 +20,43 @@ if (!getApps().length) {
   initializeApp();
 }
 
-// Kid devices in this app are not required to sign in to Firebase Auth, so
-// this endpoint cannot require request.auth without breaking the core chore
-// flow. Instead, cap how often a single hero can trigger a paid Gemini call
-// and a reward grant, to prevent unlimited-currency farming or API-quota
-// abuse via repeated calls.
-const CHORE_SUBMISSION_COOLDOWN_MS = 60_000;
+export const CHORE_SUBMISSION_COOLDOWN_MS = 60_000;
+export const MICRO_QUEST_COOLDOWN_MS = 30_000;
+export const MICRO_QUEST_DAILY_LIMIT = 20;
+
+const HERO_ID_RE = /^[A-Za-z0-9_-]{1,64}$/;
+const HOUSEHOLD_CODE_RE = /^[A-Za-z0-9_-]{4,32}$/;
+
+const MAX_TITLE_LEN = 120;
+const MAX_HERO_NAME_LEN = 64;
+const MAX_NOTES_LEN = 500;
+const MAX_QUEST_KEY_LEN = 64;
+const MAX_PET_ID_LEN = 32;
+const MAX_PHOTO_BASE64_LEN = 2_000_000;
+const MAX_COMPLETED_HABITS = 20;
+const MAX_COMPLETED_HABIT_LEN = 80;
+const MAX_FOCUS_AREAS = 10;
+const MAX_FOCUS_AREA_LEN = 60;
+
+export interface SubagentAuthContext {
+  uid: string;
+  token?: {
+    email?: string;
+    email_verified?: boolean;
+    firebase?: {
+      sign_in_provider?: string;
+    };
+  };
+}
+
+export interface SubagentDeps {
+  ai?: GoogleGenAI;
+  nowMs?: () => number;
+}
 
 export interface VerifyChoreData {
   heroId?: string;
+  householdCode?: string;
   taskId?: string;
   taskTitle?: string;
   evidenceText?: string;
@@ -60,6 +89,254 @@ export interface ModerationResult {
   isSafe: boolean;
   status: "safe" | "unsafe" | "error";
   feedback: string;
+}
+
+export interface MicroQuestRequest {
+  heroId?: string;
+  heroName?: string;
+  childName?: string;
+  childAge?: number;
+  householdCode?: string;
+  ageTier?: "toddler" | "kid";
+  completedHabits?: string[];
+  focusAreas?: string[];
+  petId?: string;
+}
+
+function toMillis(val: unknown): number | null {
+  if (val == null) return null;
+  if (typeof val === "number" && Number.isFinite(val)) return val;
+  if (val instanceof Date) return val.getTime();
+  if (typeof (val as { toMillis?: unknown }).toMillis === "function") {
+    const ms = (val as { toMillis: () => number }).toMillis();
+    return Number.isFinite(ms) ? ms : null;
+  }
+  return null;
+}
+
+function clampString(raw: unknown, maxLen: number, fallback: string): string {
+  if (typeof raw !== "string") return fallback;
+  const trimmed = raw.trim();
+  if (!trimmed) return fallback;
+  return trimmed.slice(0, maxLen);
+}
+
+function clampStringList(
+  raw: unknown,
+  maxItems: number,
+  maxItemLen: number,
+  fallback: string[]
+): string[] {
+  if (!Array.isArray(raw)) return fallback;
+  const cleaned: string[] = [];
+  for (const item of raw) {
+    if (cleaned.length >= maxItems) break;
+    if (typeof item !== "string") continue;
+    const trimmed = item.trim().slice(0, maxItemLen);
+    if (trimmed) cleaned.push(trimmed);
+  }
+  return cleaned.length > 0 ? cleaned : fallback;
+}
+
+function validateOptionalHeroId(raw: unknown): string | null {
+  if (raw === undefined || raw === null || raw === "") {
+    return null;
+  }
+  if (typeof raw !== "string") {
+    throw new HttpsError("invalid-argument", "Invalid heroId.");
+  }
+  const trimmed = raw.trim();
+  if (!trimmed) {
+    return null;
+  }
+  if (!HERO_ID_RE.test(trimmed)) {
+    throw new HttpsError("invalid-argument", "Invalid heroId.");
+  }
+  return trimmed;
+}
+
+function normalizeOptionalHouseholdCode(raw: unknown): string | null {
+  if (typeof raw !== "string") return null;
+  const normalized = raw.trim().toUpperCase();
+  if (!normalized || !HOUSEHOLD_CODE_RE.test(normalized)) {
+    return null;
+  }
+  return normalized;
+}
+
+function requireAuth(auth: SubagentAuthContext | undefined | null): SubagentAuthContext {
+  if (!auth || typeof auth.uid !== "string" || !auth.uid.trim()) {
+    throw new HttpsError("unauthenticated", "Authentication is required.");
+  }
+  return auth;
+}
+
+async function resolveCandidateHouseholdCode(
+  db: Firestore,
+  uid: string,
+  explicitCode: string | null
+): Promise<string | null> {
+  if (explicitCode) return explicitCode;
+  const linkSnap = await db.collection("user_households").doc(uid).get();
+  if (!linkSnap.exists) return null;
+  return normalizeOptionalHouseholdCode(linkSnap.data()?.householdCode);
+}
+
+async function isAuthorizedHouseholdMember(
+  db: Firestore,
+  householdCode: string,
+  auth: SubagentAuthContext
+): Promise<{ authorized: boolean; householdData: Record<string, any> | null }> {
+  const hRef = db.collection("households").doc(householdCode);
+  const [memberSnap, householdSnap] = await Promise.all([
+    hRef.collection("members").doc(auth.uid).get(),
+    hRef.get()
+  ]);
+
+  const householdData = householdSnap.exists ? (householdSnap.data() || {}) : null;
+
+  if (memberSnap.exists) {
+    return { authorized: true, householdData };
+  }
+
+  if (!householdData) {
+    return { authorized: false, householdData: null };
+  }
+
+  const parentUids = Array.isArray(householdData.parentUids) ? householdData.parentUids : [];
+  if (parentUids.includes(auth.uid)) {
+    return { authorized: true, householdData };
+  }
+
+  const email = auth.token?.email;
+  const emailVerified = auth.token?.email_verified === true;
+  const parentEmails = Array.isArray(householdData.parentEmails) ? householdData.parentEmails : [];
+  if (emailVerified && typeof email === "string" && email && parentEmails.includes(email)) {
+    return { authorized: true, householdData };
+  }
+
+  return { authorized: false, householdData };
+}
+
+async function householdContainsHero(
+  db: Firestore,
+  householdCode: string,
+  heroId: string,
+  householdData: Record<string, any> | null
+): Promise<boolean> {
+  const subHeroSnap = await db
+    .collection("households")
+    .doc(householdCode)
+    .collection("heroes")
+    .doc(heroId)
+    .get();
+  if (subHeroSnap.exists) {
+    return true;
+  }
+
+  if (householdData) {
+    if (Array.isArray(householdData.heroes)) {
+      if (householdData.heroes.some((h: any) => h && typeof h === "object" && h.id === heroId)) {
+        return true;
+      }
+    }
+    if (
+      householdData.heroesMap &&
+      typeof householdData.heroesMap === "object" &&
+      Object.prototype.hasOwnProperty.call(householdData.heroesMap, heroId)
+    ) {
+      return true;
+    }
+  }
+
+  return false;
+}
+
+interface HeroAuthorizationResult {
+  authorizedHouseholdCode: string | null;
+}
+
+/**
+ * Verifies that the authenticated caller is authorized to access/mutate `heroes/{heroId}`.
+ *
+ * Rules:
+ * - If `heroes/{heroId}` exists and has ownership/household metadata (`parentUid`, `ownerUid`,
+ *   `authorizedUids`, or `householdCode`), the caller must match the owner or be an authorized
+ *   member of that hero's household.
+ * - If `heroes/{heroId}` exists as a legacy record without owner/household metadata, OR does not
+ *   exist yet, the caller must be a verified member of a household that contains `heroId`.
+ *   Self-asserted `user_households/{uid}` links are used only as a lookup hint and never grant
+ *   access without server-verified membership in `households/{code}`.
+ */
+async function authorizeHeroAccess(
+  db: Firestore,
+  auth: SubagentAuthContext,
+  heroId: string,
+  rawHouseholdCode: unknown
+): Promise<HeroAuthorizationResult> {
+  if (
+    rawHouseholdCode !== undefined &&
+    rawHouseholdCode !== null &&
+    rawHouseholdCode !== "" &&
+    !normalizeOptionalHouseholdCode(rawHouseholdCode)
+  ) {
+    throw new HttpsError("invalid-argument", "Invalid householdCode.");
+  }
+
+  const explicitCode = normalizeOptionalHouseholdCode(rawHouseholdCode);
+  const heroSnap = await db.collection("heroes").doc(heroId).get();
+
+  if (heroSnap.exists) {
+    const heroData = heroSnap.data() || {};
+    const parentUid = typeof heroData.parentUid === "string" ? heroData.parentUid : null;
+    const ownerUid = typeof heroData.ownerUid === "string" ? heroData.ownerUid : null;
+    const authorizedUids: string[] = Array.isArray(heroData.authorizedUids)
+      ? heroData.authorizedUids.filter((id: unknown): id is string => typeof id === "string")
+      : [];
+    const docHouseholdCode = normalizeOptionalHouseholdCode(heroData.householdCode);
+
+    const hasOwnershipMetadata = Boolean(
+      parentUid || ownerUid || authorizedUids.length > 0 || docHouseholdCode
+    );
+
+    if (hasOwnershipMetadata) {
+      if (
+        parentUid === auth.uid ||
+        ownerUid === auth.uid ||
+        authorizedUids.includes(auth.uid)
+      ) {
+        return { authorizedHouseholdCode: docHouseholdCode };
+      }
+
+      if (docHouseholdCode) {
+        const { authorized } = await isAuthorizedHouseholdMember(db, docHouseholdCode, auth);
+        if (authorized) {
+          return { authorizedHouseholdCode: docHouseholdCode };
+        }
+      }
+
+      throw new HttpsError("permission-denied", "Caller is not authorized for this hero.");
+    }
+  }
+
+  // Legacy hero doc without owner/household metadata, or brand-new hero doc:
+  // require verified household membership AND hero presence in that household.
+  const candidateCode = await resolveCandidateHouseholdCode(db, auth.uid, explicitCode);
+  if (!candidateCode) {
+    throw new HttpsError("permission-denied", "Caller is not authorized for this hero.");
+  }
+
+  const { authorized, householdData } = await isAuthorizedHouseholdMember(db, candidateCode, auth);
+  if (!authorized) {
+    throw new HttpsError("permission-denied", "Caller is not a member of this household.");
+  }
+
+  const hasHero = await householdContainsHero(db, candidateCode, heroId, householdData);
+  if (!hasHero) {
+    throw new HttpsError("permission-denied", "Hero does not belong to caller's household.");
+  }
+
+  return { authorizedHouseholdCode: candidateCode };
 }
 
 // -------------------------------------------------------------------------
@@ -301,27 +578,180 @@ export async function calculateRewardsAndProgression(
   };
 }
 
+interface ChoreReservation {
+  token: string;
+  previousCallerTimestamp: unknown;
+  previousHeroTimestamp: unknown;
+  heroId: string | null;
+}
+
+async function reserveChoreCooldown(
+  db: Firestore,
+  uid: string,
+  heroId: string | null,
+  authorizedHouseholdCode: string | null,
+  nowMs: number
+): Promise<ChoreReservation> {
+  const callerLimitRef = db.collection("subagent_rate_limits").doc(`chore_uid_${uid}`);
+  const heroRef = heroId ? db.collection("heroes").doc(heroId) : null;
+  const token = crypto.randomUUID();
+  const nowTs = Timestamp.fromMillis(nowMs);
+
+  let previousCallerTimestamp: unknown = null;
+  let previousHeroTimestamp: unknown = null;
+
+  await db.runTransaction(async (t) => {
+    const callerSnap = await t.get(callerLimitRef);
+    const heroSnap = heroRef ? await t.get(heroRef) : null;
+
+    const callerLastMs = callerSnap.exists ? toMillis(callerSnap.data()?.lastRequestAt) : null;
+    if (callerLastMs !== null && nowMs - callerLastMs < CHORE_SUBMISSION_COOLDOWN_MS) {
+      throw new HttpsError("resource-exhausted", "Please wait a moment before submitting another chore.");
+    }
+
+    if (heroSnap && heroSnap.exists) {
+      const heroLastMs = toMillis(heroSnap.data()?.lastChoreSubmissionAt);
+      if (heroLastMs !== null && nowMs - heroLastMs < CHORE_SUBMISSION_COOLDOWN_MS) {
+        throw new HttpsError("resource-exhausted", "Please wait a moment before submitting another chore.");
+      }
+      previousHeroTimestamp = heroSnap.data()?.lastChoreSubmissionAt ?? null;
+    }
+
+    previousCallerTimestamp = callerSnap.exists ? (callerSnap.data()?.lastRequestAt ?? null) : null;
+
+    t.set(
+      callerLimitRef,
+      {
+        uid,
+        lastRequestAt: nowTs,
+        pendingReservationToken: token,
+        updatedAt: nowTs
+      },
+      { merge: true }
+    );
+
+    if (heroRef && heroSnap) {
+      if (!heroSnap.exists) {
+        t.set(
+          heroRef,
+          {
+            xp: 0,
+            coins: 0,
+            streak: 0,
+            ownerUid: uid,
+            ...(authorizedHouseholdCode ? { householdCode: authorizedHouseholdCode } : {}),
+            lastChoreSubmissionAt: nowTs,
+            pendingReservationToken: token,
+            createdAt: nowTs
+          },
+          { merge: true }
+        );
+      } else {
+        const updatePayload: Record<string, unknown> = {
+          lastChoreSubmissionAt: nowTs,
+          pendingReservationToken: token
+        };
+        if (authorizedHouseholdCode && !heroSnap.data()?.householdCode) {
+          updatePayload.householdCode = authorizedHouseholdCode;
+        }
+        t.update(heroRef, updatePayload);
+      }
+    }
+  });
+
+  return {
+    token,
+    previousCallerTimestamp,
+    previousHeroTimestamp,
+    heroId
+  };
+}
+
+async function releaseChoreReservation(
+  db: Firestore,
+  uid: string,
+  reservation: ChoreReservation
+): Promise<void> {
+  const callerLimitRef = db.collection("subagent_rate_limits").doc(`chore_uid_${uid}`);
+  const heroRef = reservation.heroId ? db.collection("heroes").doc(reservation.heroId) : null;
+
+  try {
+    await db.runTransaction(async (t) => {
+      const callerSnap = await t.get(callerLimitRef);
+      const heroSnap = heroRef ? await t.get(heroRef) : null;
+
+      if (callerSnap.exists && callerSnap.data()?.pendingReservationToken === reservation.token) {
+        t.update(callerLimitRef, {
+          lastRequestAt: reservation.previousCallerTimestamp ?? FieldValue.delete(),
+          pendingReservationToken: FieldValue.delete()
+        });
+      }
+
+      if (heroRef && heroSnap && heroSnap.exists && heroSnap.data()?.pendingReservationToken === reservation.token) {
+        t.update(heroRef, {
+          lastChoreSubmissionAt: reservation.previousHeroTimestamp ?? FieldValue.delete(),
+          pendingReservationToken: FieldValue.delete()
+        });
+      }
+    });
+  } catch (releaseErr) {
+    logWarn("chore_reservation_release_failed", "Failed to release chore cooldown reservation", {
+      errorMessage: releaseErr instanceof Error ? releaseErr.message : String(releaseErr),
+    });
+  }
+}
+
 // -------------------------------------------------------------------------
 // MASTER ORCHESTRATOR: verifyChoreSubmission
 // -------------------------------------------------------------------------
-export const verifyChoreSubmission = onCall(
-  { secrets: ["GEMINI_API_KEY"], cors: true },
-  async (request) => {
-    const ai = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY });
-    const db = getFirestore();
+export async function handleVerifyChoreSubmission(
+  db: Firestore,
+  auth: SubagentAuthContext | undefined | null,
+  rawData: unknown,
+  deps: SubagentDeps = {}
+) {
+  const caller = requireAuth(auth);
+  const data = (rawData && typeof rawData === "object" ? rawData : {}) as VerifyChoreData;
 
-    const data = (request.data || {}) as VerifyChoreData;
-    const title = data.taskTitle || data.questTitle || "Daily Hero Quest";
-    const hero = data.heroId || data.heroName || "Little Hero";
-    const notes = data.evidenceText || data.childNotes || "Done!";
-    const photo = data.evidenceImageBase64 || data.photoBase64;
-    const questKey = data.taskId || data.questId || "custom_quest";
-    const pet = data.petId || "rex";
+  const heroId = validateOptionalHeroId(data.heroId);
+  const title = clampString(data.taskTitle ?? data.questTitle, MAX_TITLE_LEN, "Daily Hero Quest");
+  const heroDisplayName = clampString(data.heroName ?? heroId, MAX_HERO_NAME_LEN, "Little Hero");
+  const notes = clampString(data.evidenceText ?? data.childNotes, MAX_NOTES_LEN, "Done!");
+  const questKey = clampString(data.taskId ?? data.questId, MAX_QUEST_KEY_LEN, "custom_quest");
+  const pet = clampString(data.petId, MAX_PET_ID_LEN, "rex");
 
+  const rawPhoto = data.evidenceImageBase64 ?? data.photoBase64;
+  let photo: string | undefined;
+  if (typeof rawPhoto === "string" && rawPhoto.length > 0) {
+    if (rawPhoto.length > MAX_PHOTO_BASE64_LEN) {
+      throw new HttpsError("invalid-argument", "Photo payload exceeds maximum allowed size.");
+    }
+    photo = rawPhoto;
+  }
+
+  let authorizedHouseholdCode: string | null = null;
+  if (heroId) {
+    const authResult = await authorizeHeroAccess(db, caller, heroId, data.householdCode);
+    authorizedHouseholdCode = authResult.authorizedHouseholdCode;
+  }
+
+  const nowMs = (deps.nowMs || Date.now)();
+  const reservation = await reserveChoreCooldown(
+    db,
+    caller.uid,
+    heroId,
+    authorizedHouseholdCode,
+    nowMs
+  );
+
+  const ai = deps.ai || new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY });
+
+  try {
     // 1. Delegate to Safety Subagent
     const safetyCheck = await moderateSubmission(ai, notes, photo);
     if (!safetyCheck.isSafe) {
       if (safetyCheck.status === "error") {
+        await releaseChoreReservation(db, caller.uid, reservation);
         const errorResponse: VerifyChoreResponse = {
           verified: false,
           confidenceScore: 0,
@@ -352,63 +782,57 @@ export const verifyChoreSubmission = onCall(
     }
 
     // 2. Delegate to Habit Verification Subagent
-    const verification = await evaluateHabitProof(ai, title, hero, notes, photo);
+    const verification = await evaluateHabitProof(ai, title, heroDisplayName, notes, photo);
 
     // 3. Delegate to Progression & Reward Subagent
-    const rewards = await calculateRewardsAndProgression(ai, title, hero, verification.verified, pet);
+    const rewards = await calculateRewardsAndProgression(
+      ai,
+      title,
+      heroDisplayName,
+      verification.verified,
+      pet
+    );
 
-    // 4. Update Firestore progression & ledger if hero exists
-    if (hero && hero !== "Little Hero") {
-      try {
-        const heroRef = db.collection("heroes").doc(hero);
-        await db.runTransaction(async (t) => {
-          const heroDoc = await t.get(heroRef);
-
-          const lastSubmissionMs = heroDoc.exists ? heroDoc.data()?.lastChoreSubmissionAt?.toMillis?.() : null;
-          if (lastSubmissionMs && Date.now() - lastSubmissionMs < CHORE_SUBMISSION_COOLDOWN_MS) {
-            throw new HttpsError("resource-exhausted", "Please wait a moment before submitting another chore.");
-          }
-
-          if (!heroDoc.exists) {
-            t.set(
-              heroRef,
-              {
-                xp: rewards.xpEarned,
-                coins: rewards.coinsEarned,
-                streak: 1,
-                lastChoreSubmissionAt: FieldValue.serverTimestamp(),
-                createdAt: FieldValue.serverTimestamp()
-              },
-              { merge: true }
-            );
-          } else {
-            t.update(heroRef, {
-              xp: FieldValue.increment(rewards.xpEarned),
-              coins: FieldValue.increment(rewards.coinsEarned),
-              streak: FieldValue.increment(1),
-              lastChoreSubmissionAt: FieldValue.serverTimestamp()
-            });
-          }
-
-          const logRef = heroRef.collection("questHistory").doc();
-          t.set(logRef, {
-            questId: questKey,
-            questTitle: title,
-            approved: verification.verified,
-            confidenceScore: verification.confidenceScore,
-            xpEarned: rewards.xpEarned,
-            coinsEarned: rewards.coinsEarned,
-            completedAt: FieldValue.serverTimestamp()
+    // 4. Persist progression & ledger for the authorized hero
+    if (heroId) {
+      const heroRef = db.collection("heroes").doc(heroId);
+      const completedAt = Timestamp.fromMillis((deps.nowMs || Date.now)());
+      await db.runTransaction(async (t) => {
+        const heroDoc = await t.get(heroRef);
+        if (!heroDoc.exists) {
+          t.set(
+            heroRef,
+            {
+              xp: rewards.xpEarned,
+              coins: rewards.coinsEarned,
+              streak: 1,
+              ownerUid: caller.uid,
+              ...(authorizedHouseholdCode ? { householdCode: authorizedHouseholdCode } : {}),
+              lastChoreSubmissionAt: completedAt,
+              createdAt: completedAt
+            },
+            { merge: true }
+          );
+        } else {
+          t.update(heroRef, {
+            xp: FieldValue.increment(rewards.xpEarned),
+            coins: FieldValue.increment(rewards.coinsEarned),
+            streak: FieldValue.increment(1),
+            pendingReservationToken: FieldValue.delete()
           });
-        });
-      } catch (txErr) {
-        if (txErr instanceof HttpsError) {
-          throw txErr;
         }
-        logWarn("chore_submission_firestore_error", "Chore submission Firestore transaction failed", {
-          errorMessage: txErr instanceof Error ? txErr.message : String(txErr),
+        const logRef = heroRef.collection("questHistory").doc();
+        t.set(logRef, {
+          questId: questKey,
+          questTitle: title,
+          approved: verification.verified,
+          confidenceScore: verification.confidenceScore,
+          xpEarned: rewards.xpEarned,
+          coinsEarned: rewards.coinsEarned,
+          submittedByUid: caller.uid,
+          completedAt
         });
-      }
+      });
     }
 
     // 5. Canonical verification response
@@ -425,114 +849,244 @@ export const verifyChoreSubmission = onCall(
       petReaction: rewards.petReaction
     };
     return response;
+  } catch (err) {
+    await releaseChoreReservation(db, caller.uid, reservation);
+    if (err instanceof HttpsError) {
+      throw err;
+    }
+    logWarn("chore_submission_firestore_error", "Chore verification failed, cooldown reservation released", {
+      errorMessage: err instanceof Error ? err.message : String(err),
+    });
+    throw new HttpsError("unavailable", "Chore verification is temporarily unavailable. Please try again.");
+  }
+}
+
+export const verifyChoreSubmission = onCall(
+  { secrets: ["GEMINI_API_KEY"], cors: true },
+  async (request) => {
+    const db = getFirestore();
+    return handleVerifyChoreSubmission(db, request.auth as SubagentAuthContext | undefined, request.data);
   }
 );
 
 // -------------------------------------------------------------------------
 // AUTONOMOUS QUEST GENERATION SUBAGENT: generateDailyMicroQuests
 // -------------------------------------------------------------------------
-export interface MicroQuestRequest {
-  heroId?: string;
-  heroName?: string;
-  childName?: string;
-  childAge?: number;
-  ageTier?: "toddler" | "kid";
-  completedHabits?: string[];
-  focusAreas?: string[];
-  petId?: string;
+interface MicroQuestReservation {
+  token: string;
+  previousTimestamp: unknown;
+  previousDayKey: string | null;
+  previousDailyCount: number;
 }
 
-export const generateDailyMicroQuests = onCall(
-  { secrets: ["GEMINI_API_KEY"], cors: true },
-  async (request) => {
-    const ai = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY });
-    const data = (request.data || {}) as MicroQuestRequest;
+async function reserveMicroQuestQuota(
+  db: Firestore,
+  uid: string,
+  nowMs: number
+): Promise<MicroQuestReservation> {
+  const limitRef = db.collection("subagent_rate_limits").doc(`micro_quests_uid_${uid}`);
+  const token = crypto.randomUUID();
+  const nowTs = Timestamp.fromMillis(nowMs);
+  const dayKey = new Date(nowMs).toISOString().slice(0, 10);
 
-    const child = data.childName || data.heroName || data.heroId || "Little Hero";
-    const isToddler = isToddlerProfile(data);
-    const pet = data.petId || "rex";
-    const completed = (data.completedHabits || []).join(", ") || "Morning basics";
-    const focus = (data.focusAreas || ["brushing_teeth", "cleaning_toys"]).join(", ");
+  let previousTimestamp: unknown = null;
+  let previousDayKey: string | null = null;
+  let previousDailyCount = 0;
 
-    const prompt = `Generate 3 delightful daily micro-quests for child hero "${child}" (Age tier: ${isToddler ? "Toddler 3-4 years old" : "Kid 5-8 years old"}).
+  await db.runTransaction(async (t) => {
+    const snap = await t.get(limitRef);
+    const data = snap.exists ? (snap.data() || {}) : {};
+
+    const lastMs = toMillis(data.lastRequestAt);
+    if (lastMs !== null && nowMs - lastMs < MICRO_QUEST_COOLDOWN_MS) {
+      throw new HttpsError("resource-exhausted", "Please wait a moment before generating more quests.");
+    }
+
+    const storedDayKey = typeof data.dayKey === "string" ? data.dayKey : null;
+    const storedCount = typeof data.dailyCount === "number" && Number.isFinite(data.dailyCount)
+      ? data.dailyCount
+      : 0;
+    const currentDayCount = storedDayKey === dayKey ? storedCount : 0;
+
+    if (currentDayCount >= MICRO_QUEST_DAILY_LIMIT) {
+      throw new HttpsError("resource-exhausted", "Daily quest generation limit reached. Please try again tomorrow.");
+    }
+
+    previousTimestamp = data.lastRequestAt ?? null;
+    previousDayKey = storedDayKey;
+    previousDailyCount = storedCount;
+
+    t.set(
+      limitRef,
+      {
+        uid,
+        lastRequestAt: nowTs,
+        dayKey,
+        dailyCount: currentDayCount + 1,
+        pendingReservationToken: token,
+        updatedAt: nowTs
+      },
+      { merge: true }
+    );
+  });
+
+  return {
+    token,
+    previousTimestamp,
+    previousDayKey,
+    previousDailyCount
+  };
+}
+
+async function releaseMicroQuestReservation(
+  db: Firestore,
+  uid: string,
+  reservation: MicroQuestReservation
+): Promise<void> {
+  const limitRef = db.collection("subagent_rate_limits").doc(`micro_quests_uid_${uid}`);
+  try {
+    await db.runTransaction(async (t) => {
+      const snap = await t.get(limitRef);
+      if (snap.exists && snap.data()?.pendingReservationToken === reservation.token) {
+        t.update(limitRef, {
+          lastRequestAt: reservation.previousTimestamp ?? FieldValue.delete(),
+          dayKey: reservation.previousDayKey ?? FieldValue.delete(),
+          dailyCount: reservation.previousDailyCount,
+          pendingReservationToken: FieldValue.delete()
+        });
+      }
+    });
+  } catch (releaseErr) {
+    logWarn("micro_quest_reservation_release_failed", "Failed to release micro-quest quota reservation", {
+      errorMessage: releaseErr instanceof Error ? releaseErr.message : String(releaseErr),
+    });
+  }
+}
+
+export async function handleGenerateDailyMicroQuests(
+  db: Firestore,
+  auth: SubagentAuthContext | undefined | null,
+  rawData: unknown,
+  deps: SubagentDeps = {}
+) {
+  const caller = requireAuth(auth);
+  const data = (rawData && typeof rawData === "object" ? rawData : {}) as MicroQuestRequest;
+
+  const heroId = validateOptionalHeroId(data.heroId);
+  if (heroId) {
+    await authorizeHeroAccess(db, caller, heroId, data.householdCode);
+  }
+
+  const nowMs = (deps.nowMs || Date.now)();
+  const reservation = await reserveMicroQuestQuota(db, caller.uid, nowMs);
+
+  const child = clampString(data.childName ?? data.heroName ?? heroId, MAX_HERO_NAME_LEN, "Little Hero");
+  const isToddler = isToddlerProfile(data);
+  const pet = clampString(data.petId, MAX_PET_ID_LEN, "rex");
+  const completedList = clampStringList(
+    data.completedHabits,
+    MAX_COMPLETED_HABITS,
+    MAX_COMPLETED_HABIT_LEN,
+    ["Morning basics"]
+  );
+  const focusList = clampStringList(
+    data.focusAreas,
+    MAX_FOCUS_AREAS,
+    MAX_FOCUS_AREA_LEN,
+    ["brushing_teeth", "cleaning_toys"]
+  );
+  const completed = completedList.join(", ");
+  const focus = focusList.join(", ");
+
+  const prompt = `Generate 3 delightful daily micro-quests for child hero "${child}" (Age tier: ${isToddler ? "Toddler 3-4 years old" : "Kid 5-8 years old"}).
 Companion: "${pet}".
 Completed so far: "${completed}".
 Family habit focus areas: "${focus}".
 Tailor the tasks to be fun, actionable, and age-appropriate (e.g. for toddlers, 1-minute fun tasks like finding 5 red toys, drinking fresh water, or toothbrush battle; for kids, reading 15m, organizing desk, folding clothes).`;
 
-    try {
-      const result = await ai.models.generateContent({
-        model: "gemini-3.8-flash",
-        contents: prompt,
-        config: {
-          systemInstruction: "You are the Little Heroes Autonomous Quest Architect. Generate creative, engaging micro-adventures with valid Material Symbols icon ligatures.",
-          responseMimeType: "application/json",
-          responseSchema: {
-            type: Type.ARRAY,
-            items: {
-              type: Type.OBJECT,
-              properties: {
-                id: { type: Type.STRING },
-                title: { type: Type.STRING },
-                description: { type: Type.STRING },
-                category: { type: Type.STRING, description: "morning | afternoon | bedtime | active | learning" },
-                timeWindow: { type: Type.STRING },
-                targetAction: { type: Type.STRING },
-                coinReward: { type: Type.INTEGER },
-                pointReward: { type: Type.INTEGER },
-                xpReward: { type: Type.INTEGER },
-                petCheer: { type: Type.STRING },
-                icon: { type: Type.STRING, description: "Material symbol ligature name e.g. dentistry, toys, menu_book, local_drink, bed" }
-              },
-              required: [
-                "id",
-                "title",
-                "description",
-                "category",
-                "targetAction",
-                "coinReward",
-                "pointReward",
-                "xpReward",
-                "petCheer",
-                "icon"
-              ]
-            }
-          },
-          maxOutputTokens: 600
-        }
-      });
-      logGeminiUsage({
-        feature: "subagent_micro_quests",
-        model: "gemini-3.8-flash",
-        response: result,
-        extra: { ageTier: isToddler ? "toddler" : "kid" }
-      });
+  const ai = deps.ai || new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY });
 
-      let quests: any[] = [];
-      if (result.text) {
-        quests = JSON.parse(result.text);
-      } else {
-        logger.warn("Autonomous micro-quest generation returned empty response", {
-          event: "micro_quest_generation_fallback",
-          reason: "empty_response",
-          ageTier: data.ageTier || "kid",
-          petId: pet
-        });
+  try {
+    const result = await ai.models.generateContent({
+      model: "gemini-3.8-flash",
+      contents: prompt,
+      config: {
+        systemInstruction: "You are the Little Heroes Autonomous Quest Architect. Generate creative, engaging micro-adventures with valid Material Symbols icon ligatures.",
+        responseMimeType: "application/json",
+        responseSchema: {
+          type: Type.ARRAY,
+          items: {
+            type: Type.OBJECT,
+            properties: {
+              id: { type: Type.STRING },
+              title: { type: Type.STRING },
+              description: { type: Type.STRING },
+              category: { type: Type.STRING, description: "morning | afternoon | bedtime | active | learning" },
+              timeWindow: { type: Type.STRING },
+              targetAction: { type: Type.STRING },
+              coinReward: { type: Type.INTEGER },
+              pointReward: { type: Type.INTEGER },
+              xpReward: { type: Type.INTEGER },
+              petCheer: { type: Type.STRING },
+              icon: { type: Type.STRING, description: "Material symbol ligature name e.g. dentistry, toys, menu_book, local_drink, bed" }
+            },
+            required: [
+              "id",
+              "title",
+              "description",
+              "category",
+              "targetAction",
+              "coinReward",
+              "pointReward",
+              "xpReward",
+              "petCheer",
+              "icon"
+            ]
+          }
+        },
+        maxOutputTokens: 600
       }
+    });
+    logGeminiUsage({
+      feature: "subagent_micro_quests",
+      model: "gemini-3.8-flash",
+      response: result,
+      extra: { ageTier: isToddler ? "toddler" : "kid" }
+    });
 
-      return {
-        success: true,
-        quests,
-        generatedAt: new Date().toISOString()
-      };
-    } catch (err: any) {
-      logWarn("micro_quest_generation_fallback", "Autonomous micro-quest generation failed; using fallback set", {
-        reason: err instanceof SyntaxError ? "parse_error" : "api_error",
-        errorMessage: err instanceof Error ? err.message : String(err),
+    let quests: any[] = [];
+    if (result.text) {
+      quests = JSON.parse(result.text);
+    } else {
+      logger.warn("Autonomous micro-quest generation returned empty response", {
+        event: "micro_quest_generation_fallback",
+        reason: "empty_response",
         ageTier: data.ageTier || "kid",
-        petId: pet,
+        petId: pet
       });
-      return buildFallbackMicroQuests(data);
     }
+
+    return {
+      success: true,
+      quests,
+      generatedAt: new Date(nowMs).toISOString()
+    };
+  } catch (err: any) {
+    await releaseMicroQuestReservation(db, caller.uid, reservation);
+    logWarn("micro_quest_generation_fallback", "Autonomous micro-quest generation failed; using fallback set", {
+      reason: err instanceof SyntaxError ? "parse_error" : "api_error",
+      errorMessage: err instanceof Error ? err.message : String(err),
+      ageTier: data.ageTier || "kid",
+      petId: pet,
+    });
+    return buildFallbackMicroQuests(data);
+  }
+}
+
+export const generateDailyMicroQuests = onCall(
+  { secrets: ["GEMINI_API_KEY"], cors: true },
+  async (request) => {
+    const db = getFirestore();
+    return handleGenerateDailyMicroQuests(db, request.auth as SubagentAuthContext | undefined, request.data);
   }
 );
