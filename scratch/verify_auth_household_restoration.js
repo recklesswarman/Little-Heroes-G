@@ -20,10 +20,17 @@ class LocalStorageMock {
 }
 
 global.localStorage = new LocalStorageMock();
+const windowListeners = {};
 global.window = {
   location: { hostname: 'localhost' },
-  addEventListener: () => {},
-  dispatchEvent: () => {},
+  addEventListener: (event, fn) => {
+    windowListeners[event] = windowListeners[event] || [];
+    windowListeners[event].push(fn);
+  },
+  dispatchEvent: (event) => {
+    const type = typeof event === 'string' ? event : event?.type;
+    (windowListeners[type] || []).forEach((fn) => fn(event));
+  },
   matchMedia: () => ({ matches: false }),
   speechSynthesis: { cancel: () => {}, speak: () => {}, getVoices: () => [] }
 };
@@ -37,6 +44,8 @@ const { store, STORAGE_KEY } = await import('../src/state/store.js');
 const { firebaseAuth } = await import('../src/services/firebaseAuthService.js');
 const { persistentLink } = await import('../src/services/persistentLinkService.js');
 const { renderLandingAuthModal } = await import('../src/components/LandingAuthModal.js');
+const { renderHouseholdLinkModal, initHouseholdModal } = await import('../src/components/HouseholdLinkModal.js');
+const { isExistingActiveHousehold } = await import('../src/utils/householdHeuristics.js');
 const { markQuotaExhaustedGlobal } = await import('../src/services/firestoreSyncService.js');
 
 // Fast, non-network unit testing: simulate offline/quota-exhausted cloud mode
@@ -220,6 +229,112 @@ assert.strictEqual(state.isHouseholdConfigured, true, "Google user on active hou
 assert.strictEqual(state.householdSetupStep, 'ready', "Google user on active household must NOT be demoted to choice");
 assert.strictEqual(Boolean(state.household.syncCode && state.household.syncCode.length >= 4), true, "Valid syncCode must be bound");
 pass("Google Sign-In on active device with empty syncCode binds and stays in ready dashboard mode");
+
+// TEST 11: Anonymous handleAuthUser() on empty storage stays on auth without setting parentUser or HERO-8842
+localStorage.clear();
+persistentLink.clearSession();
+store.loadState();
+let lookupCalledForAnon = false;
+const origLookup = persistentLink.lookupHouseholdForUser;
+persistentLink.lookupHouseholdForUser = async () => {
+  lookupCalledForAnon = true;
+  return null;
+};
+await firebaseAuth.handleAuthUser({
+  uid: 'anon_session_uid_123',
+  email: null,
+  displayName: null,
+  isAnonymous: true
+});
+persistentLink.lookupHouseholdForUser = origLookup;
+state = store.getState();
+assert.strictEqual(lookupCalledForAnon, false, "Anonymous session must not trigger lookupHouseholdForUser()");
+assert.strictEqual(state.household.parentUser, undefined, "Anonymous session must not write state.household.parentUser");
+assert.strictEqual(state.isAuthenticated, false, "Anonymous session on empty storage must remain unauthenticated");
+assert.strictEqual(state.isHouseholdConfigured, false, "Anonymous session on empty storage must remain unconfigured");
+assert.strictEqual(state.householdSetupStep, 'auth', "Anonymous session on empty storage must stay on 'auth'");
+assert.strictEqual(state.household.syncCode, '', "Anonymous session must not auto-bind to HERO-8842");
+pass("Anonymous handleAuthUser() on empty storage stays on auth wall without binding parentUser or HERO-8842");
+
+// TEST 12: Brand-new non-anonymous parent routes to 'choice' screen instead of HERO-8842
+localStorage.clear();
+persistentLink.clearSession();
+store.loadState();
+await firebaseAuth.handleAuthUser({
+  uid: 'brand_new_google_uid_456',
+  email: 'newparent@example.com',
+  displayName: 'New Parent',
+  isAnonymous: false
+});
+state = store.getState();
+assert.strictEqual(state.isAuthenticated, true, "Brand-new Google parent must be authenticated");
+assert.strictEqual(state.isHouseholdConfigured, false, "Brand-new Google parent must not have household configured yet");
+assert.strictEqual(state.householdSetupStep, 'choice', "Brand-new Google parent must be routed to 'choice' screen");
+assert.strictEqual(state.household.syncCode, '', "Brand-new Google parent must not be auto-bound to HERO-8842");
+assert.strictEqual(state.household.parentUser?.uid, 'brand_new_google_uid_456', "Non-anonymous parentUser must be recorded");
+assert.strictEqual(state.household.parentUser?.isAnonymous, false, "Non-anonymous parentUser must have isAnonymous=false");
+pass("Brand-new non-anonymous parent routes to 'choice' screen without auto-binding HERO-8842");
+
+// TEST 13: isExistingActiveHousehold() ignores anonymous parentUser and loadState() drops it
+const anonOnlyState = {
+  household: {
+    syncCode: '',
+    name: '',
+    parentUser: { uid: 'anon_789', displayName: 'Parent Admin', isAnonymous: true },
+    parents: [],
+    parentEmails: []
+  },
+  heroes: [{ id: 'hero_1', name: 'Little Hero', points: 0, coins: 0, tokens: 0, xp: 0, level: 1, streak: 0 }],
+  isHouseholdConfigured: false
+};
+assert.strictEqual(isExistingActiveHousehold(anonOnlyState), false, "isExistingActiveHousehold must return false for anonymous parentUser");
+
+localStorage.clear();
+localStorage.setItem(STORAGE_KEY, JSON.stringify(anonOnlyState));
+store.loadState();
+state = store.getState();
+assert.strictEqual(state.isAuthenticated, false, "loadState with only anonymous parentUser must remain unauthenticated");
+assert.strictEqual(state.isHouseholdConfigured, false, "loadState with only anonymous parentUser must remain unconfigured");
+assert.strictEqual(state.householdSetupStep, 'auth', "loadState with only anonymous parentUser must stay on 'auth'");
+assert.strictEqual(state.household.parentUser, undefined, "loadState must drop anonymous parentUser data");
+pass("isExistingActiveHousehold() ignores anonymous parentUser and loadState() drops persisted anonymous parentUser");
+
+// TEST 14: HouseholdLinkModal shows #auth-google-signin-btn for anonymous parentUser
+initHouseholdModal();
+store.unlockParentSession(); // the household window only opens for an unlocked parent
+window.dispatchEvent({ type: 'open-household-modal' });
+state = store.getState();
+state.household.syncCode = 'HERO-1234';
+state.household.parentUser = { uid: 'anon_modal_uid', displayName: 'Parent Admin', isAnonymous: true };
+const modalHtmlAnon = renderHouseholdLinkModal();
+assert(modalHtmlAnon.includes('auth-google-signin-btn'), "HouseholdLinkModal must show #auth-google-signin-btn when parentUser is anonymous");
+assert(!modalHtmlAnon.includes('auth-signout-btn'), "HouseholdLinkModal must not show linked Sign Out card for anonymous parentUser");
+
+state.household.parentUser = { uid: 'real_parent_uid', email: 'mom@example.com', displayName: 'Mom', isAnonymous: false };
+const modalHtmlParent = renderHouseholdLinkModal();
+assert(modalHtmlParent.includes('auth-signout-btn'), "HouseholdLinkModal must show linked parent card when parentUser is non-anonymous");
+assert(!modalHtmlParent.includes('auth-google-signin-btn'), "HouseholdLinkModal must hide #auth-google-signin-btn when real parent is linked");
+pass("HouseholdLinkModal keeps #auth-google-signin-btn visible for anonymous sessions and shows linked card for real parents");
+
+// TEST 15: firebaseAuth.signOut() removes STORAGE_KEY (v10) so reload returns to auth wall
+localStorage.clear();
+localStorage.setItem(STORAGE_KEY, JSON.stringify({
+  household: {
+    syncCode: 'HERO-8842',
+    name: 'The Smith Family',
+    parentUser: { uid: 'real_parent_uid', email: 'mom@example.com', displayName: 'Mom', isAnonymous: false }
+  },
+  heroes: [{ id: 'hero_1', name: 'Leo', points: 50 }]
+}));
+assert.notStrictEqual(localStorage.getItem(STORAGE_KEY), null, "STORAGE_KEY must exist before signOut");
+await firebaseAuth.signOut();
+assert.strictEqual(localStorage.getItem(STORAGE_KEY), null, "firebaseAuth.signOut() must remove STORAGE_KEY (v10) from localStorage");
+store.loadState();
+state = store.getState();
+assert.strictEqual(state.isAuthenticated, false, "Reload after signOut must be unauthenticated");
+assert.strictEqual(state.isHouseholdConfigured, false, "Reload after signOut must be unconfigured");
+assert.strictEqual(state.householdSetupStep, 'auth', "Reload after signOut must return to 'auth' wall");
+pass("firebaseAuth.signOut() removes STORAGE_KEY (v10) and reload returns to the sign-in wall");
 
 console.log(`\n=============================================`);
 console.log(`ALL ${passedCount} AUTH & HOUSEHOLD RESTORATION TESTS PASSED!`);
