@@ -1,9 +1,6 @@
 import './styles/index.css';
-// Andika (SIL Open Font License): letters shaped the way kids learn them (single-story a and g,
-// clear b/d/p/q). Latin only, self-hosted, used for reading text via .kid-read.
-import '@fontsource/andika/latin-400.css';
-import '@fontsource/andika/latin-700.css';
 import { store } from './state/store.js';
+import { captureFieldDrafts, restoreFieldDrafts } from './utils/fieldDrafts.js';
 import { initTactileSoundEngine } from './audio/sfx.js';
 import { firestoreSync } from './services/firestoreSyncService.js';
 
@@ -21,6 +18,7 @@ import { renderRewardModal, attachRewardModalListeners } from './components/Rewa
 import { renderParentLockModal, initParentLockModal, attachParentLockListeners } from './components/ParentLockModal.js';
 import { renderHouseholdLinkModal, initHouseholdModal, attachHouseholdLinkModalListeners } from './components/HouseholdLinkModal.js';
 import { renderPetSelectionModal, attachPetSelectionModalListeners } from './components/PetSelectionModal.js';
+import { renderOnboardingWizardModal, attachOnboardingWizardModalListeners } from './components/OnboardingWizardModal.js';
 import { renderPetLockerModal, attachPetLockerModalListeners } from './components/PetLockerModal.js';
 import { renderMysterySurpriseModal, attachMysterySurpriseModalListeners } from './components/MysterySurpriseModal.js';
 import { renderHygieneReminderModal, attachHygieneReminderModalListeners } from './components/HygieneReminderModal.js';
@@ -29,6 +27,7 @@ import { geminiLiveService } from './services/geminiLiveService.js';
 import { rexEngine } from './services/rexCompanionEngine.js';
 import { stopRex, warmUpVoiceEngine } from './services/voiceService.js';
 import { ensureModelViewerIfUsed } from './utils/modelViewerLoader.js';
+import { ensureAndikaIfUsed, ensureAtkinsonHyperlegible } from './utils/readingFontLoader.js';
 import { applyModelTints } from './utils/modelViewerTint.js';
 import { renderGiftCrateWidget, renderGiftCrateModal, attachGiftCrateListeners } from './components/GiftCrateModal.js';
 
@@ -68,22 +67,84 @@ const BATTLE_VIEW_NAMES = ['battle', 'ar_battle', 'dental_battle', 'boost', '/bo
 // the in-progress edit before the replace and restore it into the freshly
 // rendered element (by id) afterward so typing survives any re-render that
 // happens to land mid-edit.
+function escapeAttrSelectorValue(value) {
+  const str = String(value);
+  if (typeof CSS !== 'undefined' && typeof CSS.escape === 'function') {
+    return CSS.escape(str);
+  }
+  return str.replace(/\\/g, '\\\\').replace(/"/g, '\\"');
+}
+
+function buildDeterministicControlSelector(el) {
+  const attrs = el.attributes ? Array.from(el.attributes) : [];
+  const dataAttrs = attrs
+    .filter((a) => a.name.startsWith('data-') && a.name !== 'data-aria-tab-keyboard-bound')
+    .sort((a, b) => a.name.localeCompare(b.name));
+  if (dataAttrs.length === 0) return null;
+  const tag = (el.tagName || '').toLowerCase();
+  const attrParts = dataAttrs
+    .map((a) => `[${a.name}="${escapeAttrSelectorValue(a.value)}"]`)
+    .join('');
+  return `${tag}${attrParts}`;
+}
+
+function isAriaControlElement(el) {
+  if (!el || typeof el.getAttribute !== 'function') return false;
+  const role = el.getAttribute('role');
+  if (role === 'tab' || role === 'switch') return true;
+  if (el.hasAttribute('aria-pressed') || el.hasAttribute('aria-current')) return true;
+  if (el.hasAttribute('data-nav-id')) return true;
+  return false;
+}
+
 function captureFocusedFieldState() {
   const el = document.activeElement;
   if (!el || !app.contains(el)) return null;
   const tag = el.tagName;
-  if (tag !== 'INPUT' && tag !== 'TEXTAREA') return null;
-  if (!el.id) return null;
-  return {
-    id: el.id,
-    value: el.value,
-    selectionStart: el.selectionStart,
-    selectionEnd: el.selectionEnd
-  };
+  if (tag === 'INPUT' || tag === 'TEXTAREA') {
+    if (!el.id) return null;
+    return {
+      kind: 'field',
+      id: el.id,
+      value: el.value,
+      selectionStart: el.selectionStart,
+      selectionEnd: el.selectionEnd
+    };
+  }
+  if (isAriaControlElement(el)) {
+    if (el.id) {
+      return { kind: 'control', id: el.id };
+    }
+    const selector = buildDeterministicControlSelector(el);
+    if (selector) {
+      return { kind: 'control', selector };
+    }
+  }
+  return null;
 }
 
 function restoreFocusedFieldState(saved) {
   if (!saved) return;
+  if (saved.kind === 'control') {
+    let target = null;
+    if (saved.id) {
+      target = document.getElementById(saved.id);
+    } else if (saved.selector) {
+      try {
+        target = app.querySelector(saved.selector);
+      } catch {
+        target = null;
+      }
+    }
+    if (!target || target.disabled) return;
+    try {
+      target.focus({ preventScroll: true });
+    } catch {
+      target.focus();
+    }
+    return;
+  }
+
   const el = document.getElementById(saved.id);
   if (!el || (el.tagName !== 'INPUT' && el.tagName !== 'TEXTAREA')) return;
   el.value = saved.value;
@@ -170,6 +231,7 @@ function _renderAppInternal() {
   // household join code on the landing screen while Firebase auth state
   // resolves in the background).
   const savedFocusedField = captureFocusedFieldState();
+  const savedFieldDrafts = captureFieldDrafts(app);
 
   // Stop any canvas-backed view's requestAnimationFrame loop from the
   // previous render before tearing down/rebuilding app.innerHTML below --
@@ -247,8 +309,9 @@ function _renderAppInternal() {
 
   // Auto-heal active household devices if valid household signals exist locally AND not revoked
   const isExistingHouseholdDevice = !isRevoked && isExistingActiveHousehold(state);
+  const isInOnboardingFlow = state.householdSetupStep === 'choice' || state.householdSetupStep === 'create' || state.householdSetupStep === 'join';
 
-  if ((!state.isAuthenticated || !state.isHouseholdConfigured) && isExistingHouseholdDevice) {
+  if ((!state.isAuthenticated || !state.isHouseholdConfigured) && isExistingHouseholdDevice && !isInOnboardingFlow) {
     state.isAuthenticated = true;
     state.isHouseholdConfigured = true;
     state.householdSetupStep = 'ready';
@@ -439,6 +502,7 @@ function _renderAppInternal() {
       ${renderParentLockModal()}
       ${renderHouseholdLinkModal()}
       ${renderPetSelectionModal()}
+      ${isDirectPreview ? '' : renderOnboardingWizardModal()}
       ${renderPetLockerModal()}
       ${renderMysterySurpriseModal()}
       ${renderHygieneReminderModal()}
@@ -455,14 +519,17 @@ function _renderAppInternal() {
   attachParentLockListeners();
   attachHouseholdLinkModalListeners();
   attachPetSelectionModalListeners();
+  if (!isDirectPreview) attachOnboardingWizardModalListeners();
   attachPetLockerModalListeners();
   attachMysterySurpriseModalListeners();
   attachHygieneReminderModalListeners();
   attachLiveRexWidgetListeners();
   attachGiftCrateListeners();
   attachViewListeners();
+  restoreFieldDrafts(savedFieldDrafts);
   restoreFocusedFieldState(savedFocusedField);
   ensureModelViewerIfUsed(app);
+  ensureAndikaIfUsed(app);
   applyModelTints(app);
 }
 
@@ -473,6 +540,7 @@ function applyReadingFontMode() {
   try {
     const on = Boolean(store.getState().selectedHero?.readingFont);
     document.documentElement?.classList?.toggle('reading-font-mode', on);
+    if (on) ensureAtkinsonHyperlegible();
   } catch {}
 }
 
@@ -566,11 +634,20 @@ if (store.getState().isHouseholdConfigured && activeHouseholdCode) {
   firestoreSync.syncNow().catch(() => {});
 }
 
-// Auto-resync when returning to the tab, gaining window focus, or coming online
+// Auto-resync when returning to the tab, gaining window focus, or coming online,
+// and flush any pending debounced cloud writes before tab backgrounding or unload.
 document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'hidden') {
+    firestoreSync.flushPendingPush();
+    return;
+  }
   if (document.visibilityState === 'visible' && store.getState().isHouseholdConfigured) {
     firestoreSync.syncNow().catch(() => {});
   }
+});
+
+window.addEventListener('pagehide', () => {
+  firestoreSync.flushPendingPush();
 });
 
 window.addEventListener('focus', () => {

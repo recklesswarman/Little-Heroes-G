@@ -79,7 +79,7 @@ def get_quest_progress(ctx: ToolContext) -> str:
         "currentWaypointId": quests.get("currentWaypointId"),
         "currentWaypointTitle": quests.get("currentWaypointTitle"),
         "completedWaypointCount": quests.get("completedWaypointCount", 0),
-        "totalWaypoints": quests.get("totalWaypoints", 10),
+        "totalWaypoints": quests.get("totalWaypoints", 8),
         "nextQuestTitle": quests.get("nextQuestTitle"),
         "nextQuestDescription": quests.get("nextQuestDescription"),
         "completedQuestIds": quests.get("completedQuestIds", []),

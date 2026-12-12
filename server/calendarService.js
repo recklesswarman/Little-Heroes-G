@@ -18,6 +18,7 @@ import { getPiRelayConfig } from './piRelayService.js';
 import { weatherService as defaultWeather } from './weatherService.js';
 import { loadSchoolCalendar as defaultSchoolCalendar } from './schoolCalendarService.js';
 import { SCHOOL_GROUPS } from '../shared/schoolCalendar.js';
+import { tracedFetch } from './tracedFetch.js';
 
 const CACHE_MS = 10 * 60 * 1000;
 const MAX_ICS_BYTES = 3 * 1024 * 1024;
@@ -57,7 +58,7 @@ export function sanitizeHeroes(raw) {
   })).filter((h) => h.id);
 }
 
-export function createCalendarService({ env = process.env, fetchImpl = globalThis.fetch, now = () => Date.now(), weather = defaultWeather, schoolCalendar = defaultSchoolCalendar } = {}) {
+export function createCalendarService({ env = process.env, fetchImpl = globalThis.fetch, now = () => Date.now(), weather = defaultWeather, schoolCalendar = defaultSchoolCalendar, logger = null } = {}) {
   let cache = { at: 0, url: '', events: null };
   let inFlight = null;
   let inFlightUrl = '';
@@ -107,32 +108,41 @@ export function createCalendarService({ env = process.env, fetchImpl = globalThi
         weatherPromise = Promise.resolve(null);
       }
     }
-    const [events, forecast] = await Promise.all([loadEvents(), weatherPromise]);
+    const [events, forecast, schoolCal] = await Promise.all([
+      loadEvents(),
+      weatherPromise,
+      Promise.resolve().then(() => schoolCalendar())
+    ]);
     if (!events) return { configured: false, events: [], prepTasks: [] };
     return {
       configured: true,
-      ...buildCalendarPlan(events, sanitizeHeroes(heroes), { now: now(), days, timeZone, month, weather: forecast, schoolCalendar: schoolCalendar() })
+      ...buildCalendarPlan(events, sanitizeHeroes(heroes), { now: now(), days, timeZone, month, weather: forecast, schoolCalendar: schoolCal })
     };
   }
 
   async function relayToPi(body) {
     const cfg = getPiRelayConfig(env);
     if (!cfg) return null;
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), RELAY_TIMEOUT_MS);
     try {
-      const res = await fetchImpl(`${cfg.url}/calendar`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${cfg.token}` },
-        body: JSON.stringify(body),
-        signal: controller.signal
-      });
+      const res = await tracedFetch(
+        `${cfg.url}/calendar`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${cfg.token}` },
+          body: JSON.stringify(body)
+        },
+        {
+          fetchImpl,
+          timeoutMs: RELAY_TIMEOUT_MS,
+          target: 'pi-calendar-relay',
+          env,
+          logger
+        }
+      );
       if (!res.ok) return { status: res.status === 403 ? 403 : 502, data: { configured: false, events: [], prepTasks: [] } };
       return { status: 200, data: await res.json() };
     } catch {
       return { status: 502, data: { configured: false, events: [], prepTasks: [] } };
-    } finally {
-      clearTimeout(timer);
     }
   }
 

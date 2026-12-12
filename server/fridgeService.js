@@ -4,7 +4,7 @@
 // The Pi's own kiosk browser has no household joined, so this is how the fridge screen gets
 // the kids' chores without anyone signing in on it. It only answers the family network
 // (the Pi itself, the LAN and the tailnet), never a request that came through a proxy.
-import { fetchHousehold, householdCodesFromEnv } from './householdReader.js';
+import { fetchHousehold, householdCodesFromEnv, startOfLocalDayMs } from './householdReader.js';
 import { isFamilyNetworkRequest } from './localAiService.js';
 import { calendarService as defaultCalendar } from './calendarService.js';
 import { listHeroes, DEFAULT_TIME_ZONE, dayKey } from '../shared/familyInsights.js';
@@ -15,6 +15,7 @@ import { weatherService as defaultWeather } from './weatherService.js';
 import { fridgeExtrasService } from './fridgeExtrasService.js';
 
 const CACHE_MS = 30 * 1000;
+const DAY_MS = 24 * 60 * 60 * 1000;
 
 function safeOptional(fn) {
   if (typeof fn !== 'function') return Promise.resolve(null);
@@ -31,10 +32,17 @@ export function createFridgeHandler({ env = process.env, fetchHouseholdImpl = fe
   let inFlightCode = '';
 
   async function loadSnapshot(code) {
+    const currentNow = now();
+    const timeZone = env.REPORT_TIME_ZONE || DEFAULT_TIME_ZONE;
+    const taskLogsSince = new Date(startOfLocalDayMs(currentNow, timeZone) - DAY_MS).toISOString();
     const weatherPromise = weather?.get ? safeOptional(() => weather.get()) : Promise.resolve(null);
     const extrasPromise = extras?.get ? safeOptional(() => extras.get()) : Promise.resolve(null);
-    const state = await fetchHouseholdImpl(code);
-    const timeZone = env.REPORT_TIME_ZONE || DEFAULT_TIME_ZONE;
+    const state = await fetchHouseholdImpl(code, {
+      env,
+      includeWalletSummary: true,
+      subcollections: ['tasks', 'habits', 'task_logs'],
+      taskLogsSince
+    });
     const [plan, meals, weatherResult, daily] = await Promise.all([
       Promise.resolve()
         .then(() => calendar.plan(listHeroes(state), { days: 7, month: true }))

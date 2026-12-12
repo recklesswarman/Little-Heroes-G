@@ -21,7 +21,7 @@ import assert from 'node:assert/strict';
 import { fileURLToPath } from 'node:url';
 import { createRequire } from 'node:module';
 import { initializeTestEnvironment, assertFails, assertSucceeds } from '@firebase/rules-unit-testing';
-import { doc, setDoc, updateDoc, deleteField } from 'firebase/firestore';
+import { doc, collection, getDocs, setDoc, updateDoc, deleteField } from 'firebase/firestore';
 
 import { splitDomains, rollbackSplit } from '../scripts/ledger/split_domains.mjs';
 import { fetchHouseholdWithAdmin } from '../server/householdReader.js';
@@ -169,6 +169,52 @@ async function run() {
     assert.equal((await hRef.collection('tasks').get()).size, 0, 'subcollection docs removed');
     assert.ok((await hRef.collection('private').doc('preRollbackDomains').get()).exists, 'backed up first');
     console.log('  ✅ rollback puts the lists back and clears the mode');
+
+    // --- 6. Bounded task_logs listener with 1,000 documents ---
+    const BOUND_CODE = 'BOUNDLOG1';
+    const boundRef = adminDb.collection('households').doc(BOUND_CODE);
+    await boundRef.set({ syncCode: BOUND_CODE, domainSyncMode: 'subcollections' });
+    await boundRef.collection('members').doc(DEVICE_A).set({ uid: DEVICE_A, role: 'device', joinedAt: new Date().toISOString() });
+    const baseMs = Date.parse('2026-01-01T00:00:00.000Z');
+    const totalLogs = 1000;
+    for (let startIdx = 0; startIdx < totalLogs; startIdx += 400) {
+      const batch = adminDb.batch();
+      const endIdx = Math.min(startIdx + 400, totalLogs);
+      for (let i = startIdx; i < endIdx; i++) {
+        const id = `log_${String(i).padStart(4, '0')}`;
+        const ms = baseMs + i * 60_000;
+        batch.set(boundRef.collection('task_logs').doc(id), {
+          id,
+          taskId: 'clean_room',
+          status: 'pending',
+          timestamp: ms,
+          completedAt: new Date(ms).toISOString()
+        });
+      }
+      await batch.commit();
+    }
+
+    // Unbounded read sees all 1,000 documents; bounded domainSync listener receives only newest LOG_LIMIT (300).
+    const unboundedSnap = await getDocs(collection(dbA, 'households', BOUND_CODE, 'task_logs'));
+    assert.equal(unboundedSnap.size, totalLogs, 'unbounded collection read fetches all 1,000 docs');
+
+    const boundState = { taskForest: [], habitIslands: [], taskCompletionLogs: [], bedtimeStoryLibrary: [] };
+    const unsubBound = domainSync.subscribe(({ stateKey, items }) => { boundState[stateKey] = items; });
+    try {
+      assert.equal(domainSync.start(BOUND_CODE, dbA, { getState: () => boundState }), true);
+      await until(() => boundState.taskCompletionLogs.length === domainSync.LOG_LIMIT, 'bounded 300 task_logs snapshot');
+      assert.equal(boundState.taskCompletionLogs.length, 300);
+      assert.equal(boundState.taskCompletionLogs[0].id, 'log_0999', 'newest log first');
+      assert.equal(boundState.taskCompletionLogs[299].id, 'log_0700', '300th newest log last');
+
+      // Live update on a recent log within the newest 300 arrives via the bounded listener
+      await boundRef.collection('task_logs').doc('log_0999').update({ status: 'approved' });
+      await until(() => boundState.taskCompletionLogs[0]?.status === 'approved', 'live approval arrives on bounded listener');
+    } finally {
+      domainSync.stop();
+      unsubBound();
+    }
+    console.log('  ✅ bounded task_logs emulator check: 300 newest docs synced out of 1,000');
 
     console.log('🎉 Domain split emulator suite passed.');
   } finally {
