@@ -208,7 +208,7 @@ export function renderHouseholdLinkModal() {
                         id="household-password-input"
                         type="password"
                         autocomplete="${householdEmailMode === 'signup' ? 'new-password' : 'current-password'}"
-                        placeholder="${householdEmailMode === 'signup' ? 'Create password (6+ characters)' : 'Password'}"
+                        placeholder="${householdEmailMode === 'signup' ? 'Create password (8+ characters)' : 'Password'}"
                         required
                         class="w-full bg-surface-container-lowest border border-surface-container-highest focus:border-primary rounded-xl pl-3.5 pr-12 py-2.5 min-h-[48px] text-xs font-bold text-inverse-surface placeholder-on-surface-variant focus:outline-hidden"
                       />

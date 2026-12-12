@@ -294,7 +294,7 @@ function renderWelcomeAuthScreen() {
                 id="auth-password-input"
                 type="password"
                 autocomplete="${emailAuthMode === 'signup' ? 'new-password' : 'current-password'}"
-                placeholder="${emailAuthMode === 'signup' ? 'Create password (6+ characters)' : 'Password'}"
+                placeholder="${emailAuthMode === 'signup' ? 'Create password (8+ characters)' : 'Password'}"
                 required
                 class="w-full bg-surface-container-lowest border border-surface-container-highest focus:border-primary rounded-xl pl-4 pr-12 py-3 min-h-[48px] text-sm font-semibold text-white placeholder-slate-400 focus:outline-hidden focus:ring-2 focus:ring-primary/30 transition-all"
               />

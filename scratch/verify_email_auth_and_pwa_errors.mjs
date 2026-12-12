@@ -340,11 +340,27 @@ const persistedRaw = localStorage.getItem('stitch_persistent_link_session');
 assert(persistedRaw, 'Persistent link metadata must be stored in localStorage');
 const persistedObj = JSON.parse(persistedRaw);
 assert.strictEqual(persistedObj.householdCode, 'HERO-4242', 'Persisted metadata must retain householdCode');
-assert.strictEqual(persistedObj.userId, undefined, 'Persisted localStorage metadata must not store userId');
+// The uid (not a secret) is kept so a reload can tell whose link it is; email stays out.
+assert.strictEqual(persistedObj.userId, 'uid_private_check', 'Persisted metadata keeps the link owner uid');
 assert.strictEqual(persistedObj.email, undefined, 'Persisted localStorage metadata must not store email');
 assert.strictEqual(persistentLink.getSession().userId, 'uid_private_check', 'In-memory session retains userId');
+// After a reload, another account on the same household must not inherit this refresh token.
+const ownerToken = persistentLink.getSession().refreshToken;
+persistentLink.session = JSON.parse(localStorage.getItem('stitch_persistent_link_session'));
+await persistentLink.establishPersistentLink({ userId: 'uid_other_parent', email: 'other@family.org', displayName: 'Other', householdCode: 'HERO-4242' });
+assert.notStrictEqual(persistentLink.getSession().refreshToken, ownerToken, 'A different account gets its own link token, never the previous owner\'s');
 persistentLink.clearSession();
 persistentLink.syncPersistentLinkToCloud = origSyncToCloud;
+
+// Password reset never reveals whether an account exists.
+{
+  const src = (await import('node:fs')).readFileSync('src/services/firebaseAuthService.js', 'utf8');
+  assert.ok(!/could not find a parent account/i.test(src), 'reset copy must not say the account does not exist');
+  assert.ok(/auth\/user-not-found'[^\n]*\)\s*\{\s*\n\s*return \{ sent: true/.test(src), 'unknown email on reset looks like success');
+  assert.ok(/async signOut\(\) \{[\s\S]{0,400}lockParentSession\(\)/.test(src), 'sign-out locks the Parent Portal');
+  assert.ok(/if \(isStale\(\)\) return;/.test(src), 'a sign-in that resolves after sign-out or an account switch stops');
+  assert.ok(/rawPassword\.length < 8/.test(src), 'new passwords need at least 8 characters');
+}
 
 // Verify mapAuthError never leaks internal auth/ codes
 for (const code of ['auth/internal-error', 'auth/unknown-future-code', undefined]) {

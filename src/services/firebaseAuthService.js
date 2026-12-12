@@ -57,12 +57,12 @@ export function mapAuthError(error, context = 'auth') {
     case 'auth/invalid-credential':
     case 'auth/invalid-login-credentials':
       return context === 'password-reset'
-        ? 'We could not find a parent account with that email address.'
+        ? 'If an account exists for that email, a reset link is on its way.'
         : 'That email or password did not match. Please try again or use Forgot password.';
     case 'auth/email-already-in-use':
       return 'An account with that email already exists. Try signing in or resetting your password.';
     case 'auth/weak-password':
-      return 'Please choose a password with at least 6 characters.';
+      return 'Please choose a password with at least 8 characters.';
     case 'auth/too-many-requests':
       return 'Too many sign-in attempts right now. Please wait a minute and try again.';
     case 'auth/network-request-failed':
@@ -184,6 +184,11 @@ class FirebaseAuthService {
    * Handle authenticated user and establish persistent cross-device linking
    */
   async handleAuthUser(user) {
+    // Each call (and every sign-out) starts a new generation; a call whose awaits finish after a
+    // newer sign-in or a sign-out must not write the old account's household back into the device.
+    this._authGeneration = (this._authGeneration || 0) + 1;
+    const authGeneration = this._authGeneration;
+    const isStale = () => authGeneration !== this._authGeneration;
     this.currentUser = user;
     const state = store.getState();
     state.isAuthReady = true;
@@ -239,12 +244,14 @@ class FirebaseAuthService {
       // Check if this account already owns an existing household in Firestore
       try {
         const existingLink = await persistentLink.lookupHouseholdForUser(user.uid) || (user.email ? await persistentLink.lookupHouseholdForUser(user.email) : null);
+        if (isStale()) return;
         if (existingLink && existingLink.householdCode) {
           const targetCode = existingLink.householdCode.trim().toUpperCase();
           const alreadySynced = firestoreSync.currentCode === targetCode && Boolean(firestoreSync.unsubscribe);
           if (!alreadySynced) {
             console.log(`🏠 Multi-Device Sync: User ${user.email} belongs to Household ${targetCode}. Joining & hydrating all data...`);
             await firestoreSync.joinHousehold(targetCode);
+            if (isStale()) return;
           } else {
             console.log(`🏠 Multi-Device Sync: Already actively synced to Household ${targetCode}; skipping redundant join.`);
           }
@@ -469,7 +476,7 @@ class FirebaseAuthService {
       store.setAuthError(err.message);
       throw err;
     }
-    if (rawPassword.length < 6) {
+    if (rawPassword.length < 8) {
       const err = createFriendlyAuthError({ code: 'auth/weak-password' }, 'email-signup');
       store.setAuthError(err.message);
       throw err;
@@ -512,6 +519,10 @@ class FirebaseAuthService {
       return { sent: true, email: cleanEmail };
     } catch (error) {
       console.warn("Password reset error:", error?.code || error?.message);
+      // Never reveal whether an account exists: an unknown email looks exactly like success.
+      if (error?.code === 'auth/user-not-found' || error?.code === 'auth/invalid-credential') {
+        return { sent: true, email: cleanEmail };
+      }
       const friendlyErr = createFriendlyAuthError(error, 'password-reset');
       store.setAuthError(friendlyErr.message);
       throw friendlyErr;
@@ -530,6 +541,10 @@ class FirebaseAuthService {
   }
 
   async signOut() {
+    this._authGeneration = (this._authGeneration || 0) + 1;
+    this.currentUser = null;
+    // The next person on this device must enter the parent PIN again.
+    if (typeof store.lockParentSession === 'function') store.lockParentSession();
     // Explicit sign out cleans up the persistent link session
     persistentLink.clearSession();
     store.clearAuthError();
