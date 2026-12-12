@@ -20,6 +20,7 @@ import {
   requireParentSession,
   issueParentSession
 } from "./auth";
+import { markSecurityAudited, recordSecurityEvent, SecuritySeverity } from "./securityAudit";
 
 const CHALLENGE_TTL_MS = 5 * 60 * 1000;
 
@@ -118,12 +119,14 @@ export async function handlePasskeyRegisterFinish(
   code: string,
   auth: AuthContext,
   args: Record<string, unknown>,
-  nowMs: number = Date.now()
+  nowMs: number = Date.now(),
+  verifyImpl = verifyRegistrationResponse
 ) {
   await requireParentSession(db, code, auth, nowMs);
   const { rpId, expectedOrigin } = getRpParams(args);
   const response = args.response as RegistrationResponseJSON;
   const label = String(args.label || "Parent Device").trim().slice(0, 80);
+  const actorDeviceId = String(args.deviceId || "").trim() || null;
   if (!response) {
     throw new HttpsError("invalid-argument", "WebAuthn registration response is required");
   }
@@ -131,6 +134,14 @@ export async function handlePasskeyRegisterFinish(
   const chalRef = householdRef(db, code).collection("passkey_challenges").doc(auth.uid);
   const chalSnap = await chalRef.get();
   if (!chalSnap.exists) {
+    await recordSecurityEvent(db, code, auth, {
+      event: "passkey_register_failed",
+      outcome: "denied",
+      severity: "WARNING",
+      deviceId: actorDeviceId,
+      nowMs,
+      details: { rpId, reason: "no_pending_challenge" }
+    });
     throw new HttpsError("failed-precondition", "No pending registration challenge");
   }
   const chalData = chalSnap.data() || {};
@@ -138,19 +149,48 @@ export async function handlePasskeyRegisterFinish(
 
   const expMs = chalData.expiresAt instanceof Timestamp ? chalData.expiresAt.toMillis() : 0;
   if (chalData.kind !== "register" || chalData.rpId !== rpId || expMs <= nowMs) {
+    await recordSecurityEvent(db, code, auth, {
+      event: "passkey_register_failed",
+      outcome: "denied",
+      severity: "WARNING",
+      deviceId: actorDeviceId,
+      nowMs,
+      details: { rpId, reason: "challenge_expired_or_invalid" }
+    });
     throw new HttpsError("failed-precondition", "Registration challenge expired or invalid");
   }
 
-  const verification = await verifyRegistrationResponse({
-    response,
-    expectedChallenge: String(chalData.challenge),
-    expectedOrigin,
-    expectedRPID: rpId,
-    requireUserVerification: true
-  });
+  let verification;
+  try {
+    verification = await verifyImpl({
+      response,
+      expectedChallenge: String(chalData.challenge),
+      expectedOrigin,
+      expectedRPID: rpId,
+      requireUserVerification: true
+    });
+  } catch (err) {
+    await recordSecurityEvent(db, code, auth, {
+      event: "passkey_register_failed",
+      outcome: "denied",
+      severity: "WARNING",
+      deviceId: actorDeviceId,
+      nowMs,
+      details: { rpId, reason: "verification_error" }
+    });
+    throw err;
+  }
 
   if (!verification.verified || !verification.registrationInfo) {
-    throw new HttpsError("permission-denied", "Passkey registration verification failed");
+    await recordSecurityEvent(db, code, auth, {
+      event: "passkey_register_failed",
+      outcome: "denied",
+      severity: "WARNING",
+      deviceId: actorDeviceId,
+      nowMs,
+      details: { rpId, reason: "verification_unverified" }
+    });
+    throw markSecurityAudited(new HttpsError("permission-denied", "Passkey registration verification failed"));
   }
 
   const { credential } = verification.registrationInfo;
@@ -170,6 +210,15 @@ export async function handlePasskeyRegisterFinish(
     const existing = snap.data()?.credentials || {};
     existing[credential.id] = credEntry;
     tx.set(passkeysRef, { credentials: existing }, { merge: true });
+  });
+
+  await recordSecurityEvent(db, code, auth, {
+    event: "passkey_register",
+    outcome: "allowed",
+    severity: "INFO",
+    deviceId: actorDeviceId,
+    nowMs,
+    details: { credentialId: credential.id, rpId, label }
   });
 
   return { registered: true, credentialId: credential.id, label };
@@ -236,9 +285,14 @@ export async function handlePasskeyAuthFinish(
 
   const passkeysRef = householdRef(db, code).collection("private").doc("passkeys");
   const chalRef = householdRef(db, code).collection("passkey_challenges").doc(auth.uid);
+  const actorDeviceId = String(args.deviceId || "").trim() || null;
 
-  const recordPasskeyFailure = async () => {
-    await db.runTransaction(async (tx) => {
+  const recordPasskeyFailure = async (
+    reason: string,
+    extraDetails: Record<string, unknown> = {},
+    overrides?: { event?: string; outcome?: string; severity?: SecuritySeverity }
+  ) => {
+    const failState = await db.runTransaction(async (tx) => {
       const snap = await tx.get(passkeysRef);
       const data = snap.data() || {};
       const nextFails = (Number(data.failedAttempts) || 0) + 1;
@@ -247,10 +301,29 @@ export async function handlePasskeyAuthFinish(
           failedAttempts: 0,
           lockedUntil: Timestamp.fromMillis(nowMs + LOCKOUT_DURATION_MS)
         }, { merge: true });
-      } else {
-        tx.set(passkeysRef, { failedAttempts: nextFails }, { merge: true });
+        return { failedAttempts: nextFails, justLocked: true };
+      }
+      tx.set(passkeysRef, { failedAttempts: nextFails }, { merge: true });
+      return { failedAttempts: nextFails, justLocked: false };
+    });
+
+    await recordSecurityEvent(db, code, auth, {
+      event: overrides?.event ?? "passkey_auth",
+      outcome: overrides?.outcome ?? (failState.justLocked ? "just_locked" : "failed"),
+      severity: overrides?.severity ?? "WARNING",
+      deviceId: actorDeviceId,
+      nowMs,
+      details: {
+        reason,
+        rpId,
+        credentialId: response.id,
+        failedAttempts: failState.failedAttempts,
+        justLocked: failState.justLocked,
+        ...(failState.justLocked ? { lockoutDurationMs: LOCKOUT_DURATION_MS } : {}),
+        ...extraDetails
       }
     });
+    return failState;
   };
 
   const passkeysSnap = await passkeysRef.get();
@@ -259,12 +332,20 @@ export async function handlePasskeyAuthFinish(
     ? passkeysData.lockedUntil.toMillis()
     : 0;
   if (lockedUntilMs > nowMs) {
+    await recordSecurityEvent(db, code, auth, {
+      event: "passkey_auth",
+      outcome: "locked",
+      severity: "WARNING",
+      deviceId: actorDeviceId,
+      nowMs,
+      details: { rpId, credentialId: response.id }
+    });
     throw new HttpsError("resource-exhausted", "Passkey unlock is temporarily locked");
   }
 
   const chalSnap = await chalRef.get();
   if (!chalSnap.exists) {
-    await recordPasskeyFailure();
+    await recordPasskeyFailure("no_pending_challenge");
     throw new HttpsError("failed-precondition", "No pending authentication challenge");
   }
   const chalData = chalSnap.data() || {};
@@ -273,15 +354,15 @@ export async function handlePasskeyAuthFinish(
 
   const expMs = chalData.expiresAt instanceof Timestamp ? chalData.expiresAt.toMillis() : 0;
   if (chalData.kind !== "authenticate" || chalData.rpId !== rpId || expMs <= nowMs) {
-    await recordPasskeyFailure();
+    await recordPasskeyFailure("challenge_expired_or_invalid");
     throw new HttpsError("failed-precondition", "Authentication challenge expired or invalid");
   }
 
   const credentialsMap: Record<string, StoredCredential> = passkeysData.credentials || {};
   const stored = credentialsMap[response.id];
   if (!stored || stored.rpId !== rpId) {
-    await recordPasskeyFailure();
-    throw new HttpsError("permission-denied", "Unknown passkey credential");
+    await recordPasskeyFailure("unknown_credential");
+    throw markSecurityAudited(new HttpsError("permission-denied", "Unknown passkey credential"));
   }
 
   let verification;
@@ -300,21 +381,25 @@ export async function handlePasskeyAuthFinish(
       }
     });
   } catch (err) {
-    await recordPasskeyFailure();
-    throw new HttpsError("permission-denied", `Passkey verification failed: ${(err as Error).message}`);
+    await recordPasskeyFailure("verification_error", { credentialId: stored.id });
+    throw markSecurityAudited(new HttpsError("permission-denied", `Passkey verification failed: ${(err as Error).message}`));
   }
 
   if (!verification.verified) {
-    await recordPasskeyFailure();
-    throw new HttpsError("permission-denied", "Passkey signature invalid");
+    await recordPasskeyFailure("signature_invalid", { credentialId: stored.id });
+    throw markSecurityAudited(new HttpsError("permission-denied", "Passkey signature invalid"));
   }
 
   const newCounter = verification.authenticationInfo?.newCounter ?? 0;
   // WebAuthn spec: enforce strictly increasing counter ONLY when newCounter > 0 || stored.counter > 0
   // Synced platform passkeys (Apple Touch ID/Face ID, Google Password Manager) return 0 on every sign-in.
   if ((newCounter > 0 || stored.counter > 0) && newCounter <= stored.counter) {
-    await recordPasskeyFailure();
-    throw new HttpsError("permission-denied", "Passkey counter did not increase (possible clone)");
+    await recordPasskeyFailure(
+      "clone_counter",
+      { credentialId: stored.id, storedCounter: stored.counter, newCounter },
+      { event: "passkey_clone_detected", outcome: "clone_detected", severity: "ERROR" }
+    );
+    throw markSecurityAudited(new HttpsError("permission-denied", "Passkey counter did not increase (possible clone)"));
   }
 
   await db.runTransaction(async (tx) => {
@@ -327,6 +412,14 @@ export async function handlePasskeyAuthFinish(
   });
 
   const session = await issueParentSession(db, code, auth.uid, nowMs);
+  await recordSecurityEvent(db, code, auth, {
+    event: "passkey_auth",
+    outcome: "ok",
+    severity: "INFO",
+    deviceId: actorDeviceId,
+    nowMs,
+    details: { rpId, credentialId: stored.id, label: stored.label, newCounter }
+  });
   return { unlocked: true, ...session };
 }
 
@@ -344,11 +437,31 @@ export async function handleRemovePasskey(
   }
 
   const passkeysRef = householdRef(db, code).collection("private").doc("passkeys");
-  await db.runTransaction(async (tx) => {
+  const removedMeta = await db.runTransaction(async (tx) => {
     const snap = await tx.get(passkeysRef);
     const creds: Record<string, StoredCredential> = snap.data()?.credentials || {};
+    const existing = creds[credentialId];
     delete creds[credentialId];
     tx.set(passkeysRef, { credentials: creds }, { merge: true });
+    return {
+      existed: Boolean(existing),
+      label: existing?.label ?? null,
+      rpId: existing?.rpId ?? null
+    };
+  });
+
+  await recordSecurityEvent(db, code, auth, {
+    event: "passkey_remove",
+    outcome: "allowed",
+    severity: "WARNING",
+    deviceId: String(args.deviceId || "").trim() || null,
+    nowMs,
+    details: {
+      credentialId,
+      existed: removedMeta.existed,
+      label: removedMeta.label,
+      rpId: removedMeta.rpId
+    }
   });
 
   return { removed: true };

@@ -472,6 +472,20 @@ function sniffMime(bytes) {
   return "image/jpeg";
 }
 
+function maskClientIp(ip) {
+  const raw = String(ip || "").trim();
+  if (!raw || raw.toLowerCase() === "unknown") return "unknown";
+  if (raw.includes(".")) {
+    const parts = raw.split(".");
+    if (parts.length === 4) return `${parts[0]}.${parts[1]}.x.x`;
+  }
+  if (raw.includes(":")) {
+    const parts = raw.split(":");
+    return `${parts.slice(0, 3).join(":")}::masked`;
+  }
+  return "masked";
+}
+
 export default {
   async fetch(request, env, ctx) {
     const startMs = Date.now();
@@ -496,6 +510,19 @@ export default {
       } : {})
     };
 
+    const clientIp = request.headers.get("CF-Connecting-IP") || "unknown";
+
+    const securityFields = (statusCode, reason, extra = {}) => ({
+      timestamp: new Date().toISOString(),
+      category: "security",
+      route: url.pathname,
+      statusCode,
+      origin: origin || null,
+      callerIpMasked: maskClientIp(clientIp),
+      reason,
+      ...extra
+    });
+
     const respond = (response, eventName, extra = {}) => {
       const status = response.status;
       const latencyMs = Date.now() - startMs;
@@ -513,7 +540,14 @@ export default {
 
     // Handle CORS preflight
     if (request.method === "OPTIONS") {
-      return respond(new Response(null, { status: originAllowed ? 204 : 403, headers: corsHeaders }), "cors_preflight");
+      if (!originAllowed) {
+        return respond(
+          new Response(null, { status: 403, headers: corsHeaders }),
+          "origin_blocked",
+          securityFields(403, origin ? "disallowed_origin" : "missing_origin")
+        );
+      }
+      return respond(new Response(null, { status: 204, headers: corsHeaders }), "cors_preflight");
     }
 
     // Health check endpoint
@@ -535,22 +569,24 @@ export default {
 
     // Origin allow-list (replaces the old shared API key)
     if (!originAllowed) {
-      return respond(json({ error: "Forbidden. Origin not allowed." }, 403, corsHeaders), "origin_forbidden");
+      return respond(
+        json({ error: "Forbidden. Origin not allowed." }, 403, corsHeaders),
+        "origin_blocked",
+        securityFields(403, origin ? "disallowed_origin" : "missing_origin")
+      );
     }
 
     try {
       // Per-IP rate limit (skipped if the binding is not configured)
       if (env && env.RATE_LIMITER && typeof env.RATE_LIMITER.limit === "function") {
-        const ip = request.headers.get("CF-Connecting-IP") || "unknown";
-        const { success } = await env.RATE_LIMITER.limit({ key: ip });
+        const { success } = await env.RATE_LIMITER.limit({ key: clientIp });
         if (!success) {
           return respond(json({ error: "Too many requests. Please slow down." }, 429, {
             ...corsHeaders,
             "Retry-After": "60"
-          }), "rate_limited", {
-            route: url.pathname,
+          }), "rate_limited", securityFields(429, "worker_rate_limit", {
             model: request.headers.get("X-Image-Model") || null
-          });
+          }));
         }
       }
 
