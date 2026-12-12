@@ -29,7 +29,7 @@ from typing import Any, Optional
 
 import uvicorn
 from dotenv import load_dotenv
-from fastapi import FastAPI, HTTPException, Request, UploadFile, File, Form
+from fastapi import Depends, FastAPI, HTTPException, Request, UploadFile, File, Form
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
@@ -56,6 +56,8 @@ from agents import (
     generate_developmental_report,
     DevelopmentalReportResponse,
 )
+from auth import authorize_household_access, require_authenticated_uid
+from persistence import validate_hero_id
 from persistence.firestore_store import _ensure_firebase
 from schemas import AgentUnavailableError
 from triggers import evaluate_proactive_trigger, ProactiveTriggerResult
@@ -65,6 +67,33 @@ logger = logging.getLogger("little_heroes_agy")
 load_dotenv()
 configure_logging()
 logger = logging.getLogger("little_heroes.main")
+
+MAX_AUDIO_UPLOAD_BYTES = 8 * 1024 * 1024
+AUDIO_READ_CHUNK_BYTES = 64 * 1024
+
+
+async def _read_bounded_upload(
+    upload: UploadFile,
+    max_bytes: int = MAX_AUDIO_UPLOAD_BYTES,
+) -> bytes:
+    """Read an UploadFile in fixed-size chunks, aborting with HTTP 413 if it exceeds max_bytes."""
+    chunks: list[bytes] = []
+    total = 0
+    try:
+        while True:
+            chunk = await upload.read(AUDIO_READ_CHUNK_BYTES)
+            if not chunk:
+                break
+            total += len(chunk)
+            if total > max_bytes:
+                raise HTTPException(
+                    status_code=413,
+                    detail="Audio upload exceeds maximum allowed size of 8 MB",
+                )
+            chunks.append(chunk)
+        return b"".join(chunks)
+    finally:
+        await upload.close()
 
 app = FastAPI(
     title="Little Heroes AGY Rex Multi-Agent Service",
@@ -382,9 +411,19 @@ async def _compute_ready():
 
 
 @app.post("/api/rex/chat", response_model=RexChatResponse)
-async def rex_chat(req: RexChatRequest):
+async def rex_chat(
+    req: RexChatRequest,
+    uid: str = Depends(require_authenticated_uid),
+):
     """Primary child-companion conversation with persistent memory per hero."""
-    hero_id = req.heroId or req.childId or req.hero_id or req.child_id or "hero_guest"
+    raw_hero_id = req.heroId or req.childId or req.hero_id or req.child_id or "hero_guest"
+    try:
+        hero_id = validate_hero_id(raw_hero_id)
+    except ValueError:
+        raise HTTPException(status_code=400, detail="Invalid heroId")
+
+    household_id = authorize_household_access(req.householdId, uid)
+
     kid_name = req.heroName or req.childName
     app_state = req.appState or {}
     if kid_name:
@@ -400,8 +439,9 @@ async def rex_chat(req: RexChatRequest):
         result = await chat_with_rex(
             message=req.message,
             hero_id=hero_id,
-            household_id=req.householdId,
+            household_id=household_id,
             app_state=app_state,
+            uid=uid,
         )
         if result.parent_note and ("error" in result.parent_note.lower() or "402" in result.parent_note):
             raise HTTPException(
@@ -427,8 +467,6 @@ async def rex_chat(req: RexChatRequest):
             status=503,
             heroId=hero_id,
             errorType=type(exc).__name__,
-            errorMessage=str(exc)[:512],
-            traceback=traceback.format_exc()[-1024:],
         )
         raise HTTPException(
             status_code=503,
@@ -446,9 +484,22 @@ async def rex_audio(
     householdId: Optional[str] = Form(None),
     petId: Optional[str] = Form("rex"),
     appState: Optional[str] = Form(None),
+    uid: str = Depends(require_authenticated_uid),
 ):
     """Multimodal audio endpoint: streams child's voice directly to Google Antigravity Rex agent."""
-    hero_id = heroId or childId or "hero_guest"
+    raw_hero_id = heroId or childId or "hero_guest"
+    try:
+        hero_id = validate_hero_id(raw_hero_id)
+    except ValueError:
+        await audio.close()
+        raise HTTPException(status_code=400, detail="Invalid heroId")
+
+    try:
+        household_id = authorize_household_access(householdId, uid)
+    except HTTPException:
+        await audio.close()
+        raise
+
     kid_name = heroName or childName
     parsed_app_state = {}
     if appState:
@@ -466,7 +517,7 @@ async def rex_audio(
             parsed_app_state["hero"] = {}
         parsed_app_state["hero"]["name"] = "Little Hero"
 
-    audio_bytes = await audio.read()
+    audio_bytes = await _read_bounded_upload(audio, MAX_AUDIO_UPLOAD_BYTES)
     mime_type = audio.content_type or "audio/webm"
 
     try:
@@ -474,8 +525,9 @@ async def rex_audio(
             audio_bytes=audio_bytes,
             mime_type=mime_type,
             hero_id=hero_id,
-            household_id=householdId,
+            household_id=household_id,
             app_state=parsed_app_state,
+            uid=uid,
         )
         return RexChatResponse(
             reply=result.reply,
@@ -498,8 +550,6 @@ async def rex_audio(
             heroId=hero_id,
             mimeType=mime_type,
             errorType=type(exc).__name__,
-            errorMessage=str(exc)[:512],
-            traceback=traceback.format_exc()[-1024:],
         )
         # Keep main's friendly fallback: a brief model outage must not show the child an error.
         effective_name = kid_name or "Little Hero"
@@ -512,7 +562,10 @@ async def rex_audio(
 
 
 @app.post("/api/rex/battle-coach", response_model=BattleCoachResponse)
-async def battle_coach(req: BattleCoachRequest):
+async def battle_coach(
+    req: BattleCoachRequest,
+    _uid: str = Depends(require_authenticated_uid),
+):
     """Tactical toothbrushing advice and villain counter-moves during boss combat."""
     hero_name = req.heroName or req.childName or "Little Hero"
     return await get_battle_coach_advice(
@@ -526,7 +579,10 @@ async def battle_coach(req: BattleCoachRequest):
 
 
 @app.post("/api/rex/quest-guide", response_model=QuestGuideResponse)
-async def quest_guide(req: QuestGuideRequest):
+async def quest_guide(
+    req: QuestGuideRequest,
+    _uid: str = Depends(require_authenticated_uid),
+):
     """Navigates the child across the World Adventure Map and Path of Valor waypoints."""
     return await get_quest_guidance(
         hero_name=req.heroName,
@@ -537,7 +593,10 @@ async def quest_guide(req: QuestGuideRequest):
 
 
 @app.post("/api/rex/bedtime-story", response_model=BedtimeChapterResponse)
-async def bedtime_story(req: BedtimeStoryRequest):
+async def bedtime_story(
+    req: BedtimeStoryRequest,
+    _uid: str = Depends(require_authenticated_uid),
+):
     """Generates a calming, personalized 4-chapter bedtime story chapter."""
     return await generate_bedtime_chapter(
         hero_name=req.heroName,
@@ -553,7 +612,10 @@ async def bedtime_story(req: BedtimeStoryRequest):
 
 
 @app.post("/api/rex/parent-report", response_model=DevelopmentalReportResponse)
-async def parent_report(req: ParentReportRequest):
+async def parent_report(
+    req: ParentReportRequest,
+    _uid: str = Depends(require_authenticated_uid),
+):
     """Synthesizes a 4-Pillar Developmental Growth Report for the family."""
     return await generate_developmental_report(
         child_name=req.childName,
@@ -563,7 +625,10 @@ async def parent_report(req: ParentReportRequest):
 
 
 @app.post("/api/rex/proactive", response_model=ProactiveTriggerResult)
-async def proactive_checkin(req: ProactiveCheckinRequest):
+async def proactive_checkin(
+    req: ProactiveCheckinRequest,
+    _uid: str = Depends(require_authenticated_uid),
+):
     """Evaluates bedtime, morning streak, or weekly recap triggers."""
     return await evaluate_proactive_trigger(
         trigger_type=req.triggerType,

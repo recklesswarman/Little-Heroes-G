@@ -27,13 +27,17 @@ def _persist_rex_fact_safe(
     household_id: str | None,
     key: str,
     value: str,
+    uid: str | None = None,
 ) -> None:
     try:
-        save_rex_fact(hero_id, household_id, key, value)
+        if uid is not None:
+            save_rex_fact(hero_id, household_id, key, value, uid=uid)
+        else:
+            save_rex_fact(hero_id, household_id, key, value)
     except Exception as exc:  # noqa: BLE001
         logger.warning(
             "Rex could not persist memory fact",
-            extra={"event": "rex_memory_fact_save_error", "error": str(exc)[:300]},
+            extra={"event": "rex_memory_fact_save_error", "errorType": type(exc).__name__},
         )
 
 
@@ -45,7 +49,7 @@ def _consume_future_exception(fut: asyncio.Future) -> None:
     if exc is not None:
         logger.warning(
             "Rex could not persist memory fact",
-            extra={"event": "rex_memory_fact_save_error", "error": str(exc)[:300]},
+            extra={"event": "rex_memory_fact_save_error", "errorType": type(exc).__name__},
         )
 
 
@@ -72,6 +76,7 @@ def remember_rex_fact(key: str, value: str, ctx: ToolContext) -> str:
     # Persist to Firestore for future sessions (never fail or block the turn)
     hero_id = request_state.get(ctx, "hero_id", "")
     household_id = request_state.get(ctx, "household_id", None)
+    uid = request_state.get(ctx, "uid", None)
     if hero_id:
         try:
             loop = asyncio.get_running_loop()
@@ -87,15 +92,16 @@ def remember_rex_fact(key: str, value: str, ctx: ToolContext) -> str:
                     household_id,
                     key,
                     value,
+                    uid,
                 )
                 fut.add_done_callback(_consume_future_exception)
             except Exception as exc:  # noqa: BLE001
                 logger.warning(
                     "Rex could not persist memory fact",
-                    extra={"event": "rex_memory_fact_save_error", "error": str(exc)[:300]},
+                    extra={"event": "rex_memory_fact_save_error", "errorType": type(exc).__name__},
                 )
         else:
-            _persist_rex_fact_safe(hero_id, household_id, key, value)
+            _persist_rex_fact_safe(hero_id, household_id, key, value, uid)
 
     return f"✅ I'll remember that: {key} = {value}"
 

@@ -192,7 +192,7 @@ await test('rexAgyRelay propagates traceparent/X-Request-Id and logs HTTP 500, 5
       return { ok: true, status: 200, headers: { get: () => 'application/json' }, text: async () => '{"reply":"Rawr!"}' };
     }
   });
-  const req1 = mockStreamReq('POST', '/chat', '{"message":"hi"}', { traceparent: VALID_TP, 'x-request-id': VALID_REQ_ID });
+  const req1 = mockStreamReq('POST', '/chat', '{"message":"hi"}', { authorization: 'Bearer test-token', traceparent: VALID_TP, 'x-request-id': VALID_REQ_ID });
   const res1 = mockRes();
   await runWithMiddleware(mw, req1, res1, () => okRelay(req1, res1, () => assert.fail('next called')));
   assert.equal(seenHeaders.traceparent, VALID_TP);
@@ -210,7 +210,7 @@ await test('rexAgyRelay propagates traceparent/X-Request-Id and logs HTTP 500, 5
       return { ok: false, status: 500, headers: { get: () => 'text/plain' }, text: async () => bigErr };
     }
   });
-  const req2 = mockStreamReq('POST', '/chat', '{"message":"hi"}');
+  const req2 = mockStreamReq('POST', '/chat', '{"message":"hi"}', { authorization: 'Bearer test-token' });
   const res2 = mockRes();
   await runWithMiddleware(mw, req2, res2, () => err500Relay(req2, res2, () => assert.fail('next called')));
   assert.ok(isValidTraceparent(genHeaders.traceparent));
@@ -229,7 +229,7 @@ await test('rexAgyRelay propagates traceparent/X-Request-Id and logs HTTP 500, 5
     logger: (p) => logs.push(p),
     fetchImpl: async () => { throw abortError(); }
   });
-  const req3 = mockStreamReq('POST', '/chat', '{"message":"hi"}', { traceparent: VALID_TP, 'x-request-id': VALID_REQ_ID });
+  const req3 = mockStreamReq('POST', '/chat', '{"message":"hi"}', { authorization: 'Bearer test-token', traceparent: VALID_TP, 'x-request-id': VALID_REQ_ID });
   const res3 = mockRes();
   await runWithMiddleware(mw, req3, res3, () => timeoutRelay(req3, res3, () => assert.fail('next called')));
   assert.equal(res3.statusCode, 504);

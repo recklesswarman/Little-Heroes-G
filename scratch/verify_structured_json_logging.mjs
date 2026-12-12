@@ -125,6 +125,7 @@ await test('Express logger middleware emits canonical JSON and propagates X-Requ
     originalUrl: '/api/rex/chat?debug=1',
     path: '/chat',
     headers: {
+      authorization: 'Bearer test-trace-token',
       'content-type': 'application/json',
       'x-request-id': 'req-trace-12345',
       'x-cloud-trace-context': '105445aa7843bc8bf206b12000100000/1;o=1'

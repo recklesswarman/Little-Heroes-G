@@ -38,6 +38,8 @@ from persistence import (
     save_rex_fact_async,
     run_in_persistence_executor,
     validate_hero_id,
+    validate_household_id,
+    validate_uid,
 )
 from .battle_coach import subagent_battle_coach
 from .quest_guide import subagent_quest_guide
@@ -88,27 +90,47 @@ FALLBACK_REPLY = RexAgentResponse(
 
 # ── Config factory ────────────────────────────────────────────────────────────
 
-def _resolve_agent_dirs(hero_id: str) -> tuple[str, str]:
+def _resolve_agent_dirs(
+    hero_id: str,
+    household_id: Optional[str] = None,
+    uid: Optional[str] = None,
+) -> tuple[str, str]:
     """Resolve and containment-check session and artifact directories for a hero."""
     hero_id = validate_hero_id(hero_id)
     base_dir = os.path.realpath(AGY_SAVE_DIR_BASE)
-    save_dir = os.path.normpath(os.path.join(base_dir, hero_id, "sessions"))
+    if household_id is not None:
+        scope_parts = ("households", validate_household_id(household_id), hero_id)
+    elif uid is not None:
+        scope_parts = ("users", validate_uid(uid), hero_id)
+    else:
+        scope_parts = (hero_id,)
+    save_dir = os.path.normpath(os.path.join(base_dir, *scope_parts, "sessions"))
     if not save_dir.startswith(base_dir + os.sep):
         raise ValueError("Invalid hero ID")
-    app_data_dir = os.path.normpath(os.path.join(base_dir, hero_id, "artifacts"))
+    app_data_dir = os.path.normpath(os.path.join(base_dir, *scope_parts, "artifacts"))
     if not app_data_dir.startswith(base_dir + os.sep):
         raise ValueError("Invalid hero ID")
     return save_dir, app_data_dir
 
 
-def _ensure_agent_dirs(hero_id: str) -> tuple[str, str]:
+def _ensure_agent_dirs(
+    hero_id: str,
+    household_id: Optional[str] = None,
+    uid: Optional[str] = None,
+) -> tuple[str, str]:
     """Create session and artifact directories for a hero (blocking disk I/O)."""
     hero_id = validate_hero_id(hero_id)
     base_dir = os.path.realpath(AGY_SAVE_DIR_BASE)
-    save_dir = os.path.normpath(os.path.join(base_dir, hero_id, "sessions"))
+    if household_id is not None:
+        scope_parts = ("households", validate_household_id(household_id), hero_id)
+    elif uid is not None:
+        scope_parts = ("users", validate_uid(uid), hero_id)
+    else:
+        scope_parts = (hero_id,)
+    save_dir = os.path.normpath(os.path.join(base_dir, *scope_parts, "sessions"))
     if not save_dir.startswith(base_dir + os.sep):
         raise ValueError("Invalid hero ID")
-    app_data_dir = os.path.normpath(os.path.join(base_dir, hero_id, "artifacts"))
+    app_data_dir = os.path.normpath(os.path.join(base_dir, *scope_parts, "artifacts"))
     if not app_data_dir.startswith(base_dir + os.sep):
         raise ValueError("Invalid hero ID")
     os.makedirs(save_dir, exist_ok=True)
@@ -119,15 +141,17 @@ def _ensure_agent_dirs(hero_id: str) -> tuple[str, str]:
 def _make_rex_config(
     hero_id: str,
     conversation_id: Optional[str],
+    household_id: Optional[str] = None,
+    uid: Optional[str] = None,
     *,
     create_dirs: bool = True,
 ) -> LocalAgentConfig:
     """Build the LocalAgentConfig for this child's Rex agent."""
     hero_id = validate_hero_id(hero_id)
     if create_dirs:
-        save_dir, app_data_dir = _ensure_agent_dirs(hero_id)
+        save_dir, app_data_dir = _ensure_agent_dirs(hero_id, household_id=household_id, uid=uid)
     else:
-        save_dir, app_data_dir = _resolve_agent_dirs(hero_id)
+        save_dir, app_data_dir = _resolve_agent_dirs(hero_id, household_id=household_id, uid=uid)
 
     use_vertex = os.environ.get("USE_VERTEX", "false").lower() in ("true", "1") or not os.environ.get("GEMINI_API_KEY")
     model_name = os.environ.get(
@@ -221,11 +245,12 @@ async def _load_pre_turn_state(
     hero_id: str,
     household_id: Optional[str],
     log_prefix: str = "[Rex]",
+    uid: Optional[str] = None,
 ) -> tuple[Optional[str], dict[str, Any]]:
     """Load persisted conversation_id and Rex memory concurrently on worker threads."""
     conv_result, mem_result = await asyncio.gather(
-        load_conversation_id_async(hero_id, household_id, AGY_SAVE_DIR_BASE),
-        load_rex_memory_async(hero_id, household_id),
+        load_conversation_id_async(hero_id, household_id, AGY_SAVE_DIR_BASE, uid=uid),
+        load_rex_memory_async(hero_id, household_id, uid=uid),
         return_exceptions=True,
     )
 
@@ -234,7 +259,7 @@ async def _load_pre_turn_state(
             raise conv_result
         logger.warning(
             "Rex could not load conversation id",
-            extra={"event": "rex_conversation_load_error", "prefix": log_prefix, "error": str(conv_result)[:300]},
+            extra={"event": "rex_conversation_load_error", "prefix": log_prefix, "errorType": type(conv_result).__name__},
         )
         conversation_id = None
     else:
@@ -245,7 +270,7 @@ async def _load_pre_turn_state(
             raise mem_result
         logger.warning(
             "Rex could not load memory",
-            extra={"event": "rex_memory_load_error", "prefix": log_prefix, "error": str(mem_result)[:300]},
+            extra={"event": "rex_memory_load_error", "prefix": log_prefix, "errorType": type(mem_result).__name__},
         )
         rex_memory: dict[str, Any] = {}
     else:
@@ -259,6 +284,7 @@ async def chat_with_rex(
     hero_id: str,
     household_id: Optional[str],
     app_state: dict[str, Any],
+    uid: Optional[str] = None,
 ) -> RexAgentResponse:
     """
     Send a message to Rex and return a structured RexAgentResponse.
@@ -268,6 +294,7 @@ async def chat_with_rex(
         hero_id:      The hero's unique ID (e.g. 'hero_1').
         household_id: The household document ID for Firestore lookups.
         app_state:    Live snapshot of the hero's app state from the JS frontend.
+        uid:          Verified Firebase Auth UID for anonymous scoping.
 
     Returns:
         RexAgentResponse with reply, emotion, voice_tone, and optional fields.
@@ -275,7 +302,7 @@ async def chat_with_rex(
     hero_id = validate_hero_id(hero_id)
     # Load persisted conversation_id and long-term memory in parallel.
     conversation_id, rex_memory = await _load_pre_turn_state(
-        hero_id, household_id, log_prefix="[Rex]"
+        hero_id, household_id, log_prefix="[Rex]", uid=uid
     )
 
     try:
@@ -286,6 +313,7 @@ async def chat_with_rex(
             app_state=app_state,
             rex_memory=rex_memory,
             conversation_id=conversation_id,
+            uid=uid,
         )
     except Exception as exc:  # noqa: BLE001
         # If resume failed (e.g. session file missing on this Cloud Run instance),
@@ -293,7 +321,7 @@ async def chat_with_rex(
         if conversation_id is not None:
             logger.warning(
                 "Rex resume turn failed; starting fresh session",
-                extra={"event": "rex_resume_failed", "error": str(exc)[:300]},
+                extra={"event": "rex_resume_failed", "errorType": type(exc).__name__},
             )
             return await _run_rex_turn(
                 message=message,
@@ -302,6 +330,7 @@ async def chat_with_rex(
                 app_state=app_state,
                 rex_memory=rex_memory,
                 conversation_id=None,
+                uid=uid,
             )
         raise
 
@@ -312,11 +341,12 @@ async def chat_with_rex_audio(
     hero_id: str,
     household_id: Optional[str],
     app_state: dict[str, Any],
+    uid: Optional[str] = None,
 ) -> RexAgentResponse:
     """Send child's spoken audio directly to Rex using Google Antigravity SDK multimodal audio."""
     hero_id = validate_hero_id(hero_id)
     conversation_id, rex_memory = await _load_pre_turn_state(
-        hero_id, household_id, log_prefix="[Rex Audio]"
+        hero_id, household_id, log_prefix="[Rex Audio]", uid=uid
     )
 
     try:
@@ -329,12 +359,13 @@ async def chat_with_rex_audio(
             conversation_id=conversation_id,
             audio_bytes=audio_bytes,
             mime_type=mime_type,
+            uid=uid,
         )
     except Exception as exc:  # noqa: BLE001
         if conversation_id is not None:
             logger.warning(
                 "Rex audio resume turn failed; starting fresh session",
-                extra={"event": "rex_audio_resume_failed", "error": str(exc)[:300]},
+                extra={"event": "rex_audio_resume_failed", "errorType": type(exc).__name__},
             )
             return await _run_rex_turn(
                 message=None,
@@ -345,6 +376,7 @@ async def chat_with_rex_audio(
                 conversation_id=None,
                 audio_bytes=audio_bytes,
                 mime_type=mime_type,
+                uid=uid,
             )
         raise
 
@@ -425,9 +457,14 @@ async def _run_rex_turn(
     conversation_id: Optional[str],
     audio_bytes: Optional[bytes] = None,
     mime_type: Optional[str] = None,
+    uid: Optional[str] = None,
 ) -> RexAgentResponse:
-    await run_in_persistence_executor(_ensure_agent_dirs, hero_id)
-    config = _make_rex_config(hero_id, conversation_id, create_dirs=False)
+    await run_in_persistence_executor(
+        _ensure_agent_dirs, hero_id, household_id=household_id, uid=uid
+    )
+    config = _make_rex_config(
+        hero_id, conversation_id, household_id=household_id, uid=uid, create_dirs=False
+    )
 
     async with Agent(config) as agent:
         active_id = agent.conversation_id
@@ -438,6 +475,7 @@ async def _run_rex_turn(
             rex_memory=rex_memory,
             hero_id=hero_id,
             household_id=household_id,
+            uid=uid,
         )
         try:
             preamble = _context_preamble(app_state, rex_memory)
@@ -461,11 +499,12 @@ async def _run_rex_turn(
                     household_id=household_id,
                     conversation_id=agent.conversation_id,
                     save_dir_base=AGY_SAVE_DIR_BASE,
+                    uid=uid,
                 )
             except Exception as exc:  # noqa: BLE001
                 logger.warning(
                     "Rex could not save conversation id",
-                    extra={"event": "rex_conversation_save_error", "error": str(exc)[:300]},
+                    extra={"event": "rex_conversation_save_error", "errorType": type(exc).__name__},
                 )
 
             # Check for budget violations
@@ -505,11 +544,11 @@ async def _run_rex_turn(
             if effective_name != "Little Hero" and rex_memory.get("child_name") != effective_name:
                 rex_memory["child_name"] = effective_name
                 try:
-                    await save_rex_fact_async(hero_id, household_id, "child_name", effective_name)
+                    await save_rex_fact_async(hero_id, household_id, "child_name", effective_name, uid=uid)
                 except Exception as exc:  # noqa: BLE001
                     logger.warning(
                         "Rex could not save child name to memory",
-                        extra={"event": "rex_name_save_error", "error": str(exc)[:300]},
+                        extra={"event": "rex_name_save_error", "errorType": type(exc).__name__},
                     )
 
             # Parse structured output

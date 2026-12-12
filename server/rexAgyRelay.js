@@ -31,6 +31,7 @@ const ROUTES = Object.freeze({
 });
 
 const FORWARDED_TYPES = /^(application\/json|multipart\/form-data)/i;
+const BEARER_AUTH_HEADER = /^Bearer\s+\S+$/i;
 
 export function getRexRelayConfig(env = process.env) {
   const raw = String(env.AGY_REX_SERVICE_URL ?? '').trim();
@@ -54,7 +55,12 @@ export function createRexRelay({ env = process.env, fetchImpl = globalThis.fetch
     if (!cfg) return res.status(503).json({ error: 'AI hero agent relay is turned off' });
 
     let body;
+    let authHeader = '';
     if (req.method === 'POST') {
+      authHeader = String(req.headers?.authorization || req.headers?.Authorization || '').trim();
+      if (!BEARER_AUTH_HEADER.test(authHeader)) {
+        return res.status(401).json({ error: 'Authentication required' });
+      }
       const type = String(req.headers?.['content-type'] || '');
       if (!FORWARDED_TYPES.test(type)) return res.status(415).json({ error: 'Unsupported content type' });
       try {
@@ -70,6 +76,7 @@ export function createRexRelay({ env = process.env, fetchImpl = globalThis.fetch
       || getLoggerTraceContext();
     const upstreamHeaders = {};
     if (body) upstreamHeaders['Content-Type'] = req.headers['content-type'];
+    if (authHeader) upstreamHeaders.Authorization = authHeader;
     if (requestId) upstreamHeaders['X-Request-Id'] = String(requestId);
     if (rawCloudTrace) upstreamHeaders['X-Cloud-Trace-Context'] = String(rawCloudTrace);
 
