@@ -26,6 +26,24 @@ async function check(name, fn) {
   }
 }
 
+function captureStderr(fn) {
+  const lines = [];
+  const origWrite = process.stderr.write.bind(process.stderr);
+  process.stderr.write = (chunk) => {
+    const text = String(chunk);
+    for (const line of text.split('\n')) {
+      if (line.trim()) lines.push(line.trim());
+    }
+    return true;
+  };
+  return Promise.resolve()
+    .then(fn)
+    .finally(() => {
+      process.stderr.write = origWrite;
+    })
+    .then(() => lines);
+}
+
 function captureConsoleWarn(fn) {
   const lines = [];
   const origWarn = console.warn;
@@ -112,7 +130,7 @@ await check('mealsService requireToken emits structured 401 JSON log without lea
   // Missing token
   const resMissing = makeMockRes();
   let nextCalled = false;
-  const missingLogs = await captureConsoleWarn(() => {
+  const missingLogs = await captureStderr(() => {
     handlers.requireToken(
       {
         method: 'GET',
@@ -137,7 +155,7 @@ await check('mealsService requireToken emits structured 401 JSON log without lea
 
   // Wrong token
   const resWrong = makeMockRes();
-  const wrongLogs = await captureConsoleWarn(() => {
+  const wrongLogs = await captureStderr(() => {
     handlers.requireToken(
       {
         method: 'POST',
@@ -164,7 +182,7 @@ await check('mealsService requireToken emits structured 401 JSON log without lea
 await check('geminiService isRateLimited emits structured 429 JSON log for routes', async () => {
   const ip = '203.0.113.77';
   const key = `dict:${ip}`;
-  const logs = await captureConsoleWarn(() => {
+  const logs = await captureStderr(() => {
     assert.equal(isRateLimited(key, 2, 60_000), false);
     assert.equal(isRateLimited(key, 2, 60_000), false);
     assert.equal(isRateLimited(key, 2, 60_000), true);
@@ -187,7 +205,7 @@ await check('geminiService handleChatRequest logs structured 429 when chat rate 
     isRateLimited(`chat:${ip}`, 30, 60_000);
   }
   const res = makeMockRes();
-  const logs = await captureConsoleWarn(async () => {
+  const logs = await captureStderr(async () => {
     await handleChatRequest(
       { headers: { 'x-forwarded-for': ip }, body: { message: 'hello' } },
       res
@@ -214,7 +232,7 @@ await check('geminiService handleGeminiLiveUpgrade logs structured 429 on rate-l
     destroy() { destroyed = true; }
   };
 
-  const logs = await captureConsoleWarn(async () => {
+  const logs = await captureStderr(async () => {
     await handleGeminiLiveUpgrade(
       { url: '/api/gemini/live?pet=rex', headers: { host: 'localhost:3000', 'x-forwarded-for': ip } },
       fakeSocket,
@@ -282,7 +300,7 @@ await check('cloudflare-worker/worker.js emits structured JSON via console.warn 
   assert.ok(!logs403[0].includes('a friendly dinosaur'), 'worker log must not include request body');
   const parsed403 = JSON.parse(logs403[0]);
   assert.equal(parsed403.category, 'security');
-  assert.equal(parsed403.service, 'little-heroes-free-image-api');
+  assert.equal(parsed403.service, 'little-heroes-image-worker');
   assert.equal(parsed403.event, 'origin_blocked');
   assert.equal(parsed403.statusCode, 403);
   assert.equal(parsed403.route, '/generate');

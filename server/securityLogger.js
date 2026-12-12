@@ -61,7 +61,7 @@ export function logSecurityEvent(
     details,
     now = Date.now
   } = {},
-  { writer = (line) => console.warn(line) } = {}
+  { writer = (line) => process.stderr.write(`${line}\n`) } = {}
 ) {
   const entry = {
     timestamp: new Date(typeof now === 'function' ? now() : now).toISOString(),

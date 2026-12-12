@@ -25,6 +25,7 @@ import {
 import { dayKey, DEFAULT_TIME_ZONE } from '../shared/familyInsights.js';
 import { fetchHousehold, householdCodesFromEnv, updateHouseholdField } from './householdReader.js';
 import { getClientIp, logSecurityEvent } from './securityLogger.js';
+import { logger } from './logger.js';
 
 const SCHOOL_TTL_MS = 3 * 60 * 60 * 1000;
 const SCHOOL_FAIL_TTL_MS = 5 * 60 * 1000;
@@ -116,7 +117,7 @@ export function createMealsHandlers({ env = process.env, fetchHouseholdImpl = fe
     try {
       return res.json(await schoolMenu(school, from, days));
     } catch (err) {
-      console.warn('School menu failed:', err?.message || err);
+      logger.warn('School menu failed', { event: 'school_menu_error', status: 502, error: String(err?.message || err).slice(0, 300) });
       return res.status(502).json({ error: 'Could not load the school menu right now' });
     }
   }
@@ -166,7 +167,7 @@ export function createMealsHandlers({ env = process.env, fetchHouseholdImpl = fe
   const fail = (res, err, fallback = 'Could not reach the household right now') => {
     const msg = err?.message || '';
     if (/must be|required|Invalid/i.test(msg)) return res.status(400).json({ error: msg });
-    console.warn('Meal Planner API:', msg || err);
+    logger.warn('Meal Planner API error', { event: 'meal_planner_error', status: 502, error: String(msg || err).slice(0, 300) });
     return res.status(502).json({ error: fallback });
   };
 
