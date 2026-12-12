@@ -5,6 +5,7 @@ import * as logger from "firebase-functions/logger";
 import { GoogleGenAI, Type } from "@google/genai";
 import { getApps, initializeApp } from "firebase-admin/app";
 import { Firestore, getFirestore, Timestamp } from "firebase-admin/firestore";
+import { errorSummary, extractRequestIdFromHeaders, logError } from "./logging";
 import { logGeminiUsage } from "./storyEngine/geminiUsage";
 
 if (!getApps().length) {
@@ -603,9 +604,12 @@ Generate a concise, uplifting Parent Insight report in valid JSON:
       generatedAt: new Date().toISOString()
     };
   } catch (error: any) {
-    logger.error("Error in getParentInsights", {
-      event: "parent_insights_error",
-      errorMessage: error instanceof Error ? error.message : String(error)
+    const requestId = extractRequestIdFromHeaders(request.rawRequest?.headers as Record<string, unknown> | undefined);
+    logError("parent_insights_error", "Error in getParentInsights", {
+      requestId,
+      status: 500,
+      error: errorSummary(error),
+      errorMessage: error instanceof Error ? error.message : String(error),
     });
     throw new HttpsError("internal", error.message || "Failed to generate parent insights.");
   }

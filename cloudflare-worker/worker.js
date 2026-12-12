@@ -87,6 +87,8 @@ export async function readJsonBody(request, maxBytes = MAX_BODY_BYTES) {
   }
 }
 
+const WORKER_SERVICE_NAME = "little-heroes-image-worker";
+const SEVERITY_BY_LEVEL = { debug: "DEBUG", log: "INFO", info: "INFO", warn: "WARNING", error: "ERROR" };
 const W3C_TRACEPARENT_RE = /^00-([0-9a-f]{32})-([0-9a-f]{16})-([0-9a-f]{2})$/;
 const REQUEST_ID_RE = /^[A-Za-z0-9._-]{1,128}$/;
 const ZERO_TRACE_ID = "0".repeat(32);
@@ -103,7 +105,7 @@ function randomHex(byteCount) {
 /** Validates incoming W3C traceparent and X-Request-Id, generating fresh valid IDs when absent or invalid. */
 export function parseWorkerTraceContext(request) {
   const rawTp = (request.headers.get("traceparent") || "").trim();
-  const rawReqId = (request.headers.get("X-Request-Id") || "").trim();
+  const rawReqId = (request.headers.get("X-Request-Id") || request.headers.get("CF-Ray") || "").trim();
 
   let traceId;
   let spanId;
@@ -128,7 +130,22 @@ export function parseWorkerTraceContext(request) {
 
 /** One structured log line (Workers Logs indexes the JSON fields): logEvent("warn", "model_failed", { model, message }). */
 export function logEvent(level, event, fields = {}) {
-  const line = JSON.stringify({ event, ...fields });
+  const severity = SEVERITY_BY_LEVEL[level] || "INFO";
+  const safeFields = fields && typeof fields === "object" ? fields : {};
+  const entry = {
+    severity,
+    message: typeof safeFields.message === "string" && safeFields.message ? safeFields.message : String(event || "log"),
+    service: WORKER_SERVICE_NAME,
+    event: String(event || "log"),
+    requestId: safeFields.requestId !== undefined ? safeFields.requestId : null,
+    status: safeFields.status !== undefined ? safeFields.status : null,
+    latencyMs: safeFields.latencyMs !== undefined ? safeFields.latencyMs : null,
+    ...safeFields
+  };
+  entry.severity = severity;
+  entry.service = WORKER_SERVICE_NAME;
+  entry.event = String(event || "log");
+  const line = JSON.stringify(entry);
   if (level === "error") console.error(line);
   else if (level === "warn") console.warn(line);
   else console.log(line);
@@ -181,7 +198,8 @@ export async function cutoutBytes(env, bytes, traceFields = {}) {
     if (result.byteLength < 200) return { bytes, cutout: false };
     return { bytes: result, cutout: true };
   } catch (err) {
-    logEvent("warn", "cutout_failed", { ...traceFields, message: String(err && err.message ? err.message : err).slice(0, 200) });
+    const ctx = typeof traceFields === "string" ? { requestId: traceFields } : (traceFields && typeof traceFields === "object" ? traceFields : {});
+    logEvent("warn", "cutout_failed", { ...ctx, message: String(err && err.message ? err.message : err).slice(0, 200) });
     return { bytes, cutout: false };
   }
 }
@@ -456,8 +474,10 @@ function sniffMime(bytes) {
 
 export default {
   async fetch(request, env, ctx) {
+    const startMs = Date.now();
     const trace = parseWorkerTraceContext(request);
     const traceFields = { traceId: trace.traceId, requestId: trace.requestId };
+    const url = new URL(request.url);
     const origin = request.headers.get("Origin");
     const originAllowed = !!origin && getAllowedOrigins(env).includes(origin);
 
@@ -475,32 +495,45 @@ export default {
       } : {})
     };
 
+    const respond = (response, eventName, extra = {}) => {
+      const status = response.status;
+      const latencyMs = Date.now() - startMs;
+      const level = status >= 500 ? "error" : status >= 400 ? "warn" : "log";
+      logEvent(level, eventName, {
+        ...traceFields,
+        status,
+        latencyMs,
+        method: request.method,
+        path: url.pathname,
+        ...extra
+      });
+      return response;
+    };
+
     // Handle CORS preflight
     if (request.method === "OPTIONS") {
-      return new Response(null, { status: originAllowed ? 204 : 403, headers: corsHeaders });
+      return respond(new Response(null, { status: originAllowed ? 204 : 403, headers: corsHeaders }), "cors_preflight");
     }
-
-    const url = new URL(request.url);
 
     // Health check endpoint
     if (request.method === "GET" && (url.pathname === "/health" || url.pathname === "/")) {
-      return json({
+      return respond(json({
         status: "ok",
         service: "little-heroes-free-image-api",
         models: MODEL_CHAIN,
         referenceModel: FLUX2_KLEIN,
         features: FEATURES.filter(f => f !== "cutout" || !!env.IMAGES)
-      }, 200, corsHeaders);
+      }, 200, corsHeaders), "health_check");
     }
 
     // Only allow POST requests to / or /generate
     if (request.method !== "POST" || (url.pathname !== "/" && url.pathname !== "/generate" && url.pathname !== "/cutout")) {
-      return json({ error: "Method not allowed. Use POST / , POST /generate or POST /cutout" }, 405, corsHeaders);
+      return respond(json({ error: "Method not allowed. Use POST / , POST /generate or POST /cutout" }, 405, corsHeaders), "method_not_allowed");
     }
 
     // Origin allow-list (replaces the old shared API key)
     if (!originAllowed) {
-      return json({ error: "Forbidden. Origin not allowed." }, 403, corsHeaders);
+      return respond(json({ error: "Forbidden. Origin not allowed." }, 403, corsHeaders), "origin_forbidden");
     }
 
     // Per-IP rate limit (skipped if the binding is not configured)
@@ -508,14 +541,12 @@ export default {
       const ip = request.headers.get("CF-Connecting-IP") || "unknown";
       const { success } = await env.RATE_LIMITER.limit({ key: ip });
       if (!success) {
-        logEvent("warn", "rate_limited", {
-          route: url.pathname,
-          method: request.method,
-          model: request.headers.get("X-Image-Model") || null
-        });
-        return json({ error: "Too many requests. Please slow down." }, 429, {
+        return respond(json({ error: "Too many requests. Please slow down." }, 429, {
           ...corsHeaders,
           "Retry-After": "60"
+        }), "rate_limited", {
+          route: url.pathname,
+          model: request.headers.get("X-Image-Model") || null
         });
       }
     }
@@ -523,23 +554,23 @@ export default {
     // Stand-alone background removal: POST /cutout { image: "data:image/...;base64,..." }
     if (url.pathname === "/cutout") {
       const cutRead = await readJsonBody(request);
-      if (cutRead.tooLarge) return json({ error: "Request body is too large" }, 413, corsHeaders);
+      if (cutRead.tooLarge) return respond(json({ error: "Request body is too large" }, 413, corsHeaders), "request_too_large");
       const cutBody = cutRead.body;
       const img = parseEditImage(cutBody.image);
-      if (!img) return json({ error: "image must be a PNG/JPEG/WebP data URI of at most 2 MB" }, 400, corsHeaders);
+      if (!img) return respond(json({ error: "image must be a PNG/JPEG/WebP data URI of at most 2 MB" }, 400, corsHeaders), "invalid_cutout_image");
       const cut = await cutoutBytes(env, img.bytes, traceFields);
       const cutMime = cut.cutout ? "image/webp" : img.type;
-      return json({
+      return respond(json({
         success: true,
         cutout: cut.cutout,
         mimeType: cutMime,
         dataUri: `data:${cutMime};base64,${arrayBufferToBase64(cut.bytes)}`
-      }, 200, corsHeaders);
+      }, 200, corsHeaders), "image_cutout", { cutout: cut.cutout, bytes: cut.bytes.byteLength });
     }
 
     try {
       const read = await readJsonBody(request);
-      if (read.tooLarge) return json({ error: "Request body is too large" }, 413, corsHeaders);
+      if (read.tooLarge) return respond(json({ error: "Request body is too large" }, 413, corsHeaders), "request_too_large");
       const body = read.body;
       const prompt = body.prompt;
       const requestedModel = body.model || MODEL_CHAIN[0];
@@ -550,22 +581,22 @@ export default {
       const negative_prompt = body.negative_prompt || "pink, purple, magenta, violet, neon pink, scary, dark, deformed, blurry";
 
       if (!prompt || typeof prompt !== "string") {
-        return json({ error: "Prompt is required and must be a string" }, 400, corsHeaders);
+        return respond(json({ error: "Prompt is required and must be a string" }, 400, corsHeaders), "invalid_prompt");
       }
 
       if (prompt.length > MAX_PROMPT_CHARS) {
-        return json({ error: `Prompt is too long (max ${MAX_PROMPT_CHARS} characters)` }, 400, corsHeaders);
+        return respond(json({ error: `Prompt is too long (max ${MAX_PROMPT_CHARS} characters)` }, 400, corsHeaders), "prompt_too_long");
       }
 
       if (typeof requestedModel !== "string" || !ALLOWED_MODELS.includes(requestedModel)) {
-        return json({ error: "Unsupported model", allowed: ALLOWED_MODELS }, 400, corsHeaders);
+        return respond(json({ error: "Unsupported model", allowed: ALLOWED_MODELS }, 400, corsHeaders), "unsupported_model");
       }
 
       if (!env.AI) {
-        return json({
+        return respond(json({
           error: "Cloudflare Workers AI binding is missing.",
           hint: "Ensure your wrangler.toml or Cloudflare dashboard has the AI binding configured under `[ai] binding = 'AI'`."
-        }, 500, corsHeaders);
+        }, 500, corsHeaders), "ai_binding_missing");
       }
 
       // Try the requested model, then the rest of the chain; remember every failure.
@@ -586,7 +617,7 @@ export default {
       if (body.mode === "edit") {
         const source = parseEditImage(body.image);
         if (!source) {
-          return json({ error: "Edit mode needs image: a PNG/JPEG/WebP data URI of at most 2 MB" }, 400, corsHeaders);
+          return respond(json({ error: "Edit mode needs image: a PNG/JPEG/WebP data URI of at most 2 MB" }, 400, corsHeaders), "invalid_edit_image", { mode: "edit" });
         }
         const editModels = body.quality === "high" ? [FLUX2_KLEIN_9B, FLUX2_KLEIN] : [FLUX2_KLEIN];
         for (const model of editModels) {
@@ -604,11 +635,11 @@ export default {
           }
         }
         if (!bytes) {
-          return json({
+          return respond(json({
             error: "Failed to edit image",
             details: attempts.map(a => `${a.model}: ${a.error}`).join(" | "),
             attempts
-          }, 502, corsHeaders);
+          }, 502, corsHeaders), "image_edit_failed", { mode: "edit", failedModels: attempts.length });
         }
         const done = await finish(bytes, usedModel);
         const dailyUsage = await recordDailyImageUsage(env, { model: usedModel, route: url.pathname });
@@ -617,10 +648,14 @@ export default {
           if (ctx && typeof ctx.waitUntil === "function") ctx.waitUntil(alertPromise);
           else alertPromise.catch(() => {});
         }
-        logEvent("log", "image_generated", {
-          model: usedModel,
+        return respond(imageResponse(done.finalBytes, done.cutDone ? "image/webp" : sniffMime(done.finalBytes), format, {
+          model: usedModel, cutout: wantCutout ? done.cutDone : undefined, edited: true, prompt, seed, attempts
+        }, { ...corsHeaders, ...quotaHeaders(dailyUsage) }), "image_edited", {
+          mode: "edit",
           edited: true,
+          model: usedModel,
           failedModels: attempts.length,
+          cutout: wantCutout ? done.cutDone : false,
           bytes: done.finalBytes.byteLength,
           ...(dailyUsage ? {
             dailyCount: dailyUsage.count,
@@ -629,9 +664,6 @@ export default {
             utcDate: dailyUsage.date
           } : {})
         });
-        return imageResponse(done.finalBytes, done.cutDone ? "image/webp" : sniffMime(done.finalBytes), format, {
-          model: usedModel, cutout: wantCutout ? done.cutDone : undefined, edited: true, prompt, seed, attempts
-        }, { ...corsHeaders, ...quotaHeaders(dailyUsage) });
       }
 
       // Reference pictures first: same characters on every page (FLUX.2 klein).
@@ -666,11 +698,11 @@ export default {
       }
 
       if (!bytes) {
-        return json({
+        return respond(json({
           error: "Failed to generate image",
           details: attempts.map(a => `${a.model}: ${a.error}`).join(" | "),
           attempts
-        }, 502, corsHeaders);
+        }, 502, corsHeaders), "image_generation_failed", { mode: "generate", failedModels: attempts.length });
       }
 
       const done = await finish(bytes, usedModel);
@@ -680,11 +712,19 @@ export default {
         if (ctx && typeof ctx.waitUntil === "function") ctx.waitUntil(alertPromise);
         else alertPromise.catch(() => {});
       }
-      logEvent("log", "image_generated", {
-        ...traceFields,
+      return respond(imageResponse(done.finalBytes, done.cutDone ? "image/webp" : sniffMime(done.finalBytes), format, {
+        model: usedModel,
+        cutout: wantCutout ? done.cutDone : undefined,
+        attempts,
+        usedReferences: usedModel === FLUX2_KLEIN ? references.length : 0,
+        prompt,
+        seed
+      }, { ...corsHeaders, ...quotaHeaders(dailyUsage) }), "image_generated", {
+        mode: "generate",
         model: usedModel,
         references: usedModel === FLUX2_KLEIN ? references.length : 0,
         failedModels: attempts.length,
+        cutout: wantCutout ? done.cutDone : false,
         bytes: done.finalBytes.byteLength,
         ...(dailyUsage ? {
           dailyCount: dailyUsage.count,
@@ -693,19 +733,12 @@ export default {
           utcDate: dailyUsage.date
         } : {})
       });
-      return imageResponse(done.finalBytes, done.cutDone ? "image/webp" : sniffMime(done.finalBytes), format, {
-        model: usedModel,
-        cutout: wantCutout ? done.cutDone : undefined,
-        attempts,
-        usedReferences: usedModel === FLUX2_KLEIN ? references.length : 0,
-        prompt,
-        seed
-      }, { ...corsHeaders, ...quotaHeaders(dailyUsage) });
 
     } catch (err) {
       // The details go to the logs, not to the caller.
-      logEvent("error", "request_failed", { ...traceFields, message: String(err && err.message ? err.message : err).slice(0, 300) });
-      return json({ error: "Failed to generate image" }, 500, corsHeaders);
+      return respond(json({ error: "Failed to generate image" }, 500, corsHeaders), "request_failed", {
+        message: String(err && err.message ? err.message : err).slice(0, 300)
+      });
     }
   }
 };

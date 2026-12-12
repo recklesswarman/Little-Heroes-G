@@ -16,6 +16,7 @@ import { mountMealsRoutes } from './server/mealsService.js';
 import { mountPhet } from './server/phetService.js';
 import { createStoryAudioService } from './server/storyAudioService.js';
 import { handleVoiceSttRequest, handleVoiceTtsRequest, handleVoiceStatusRequest, MAX_AUDIO_BYTES } from './server/voiceLabService.js';
+import { logger, createRequestLoggerMiddleware } from './server/logger.js';
 
 const lazyModule = (modulePath) => {
   let promise = null;
@@ -86,6 +87,8 @@ const PORT = process.env.PORT || 3000;
 app.use(compression());
 // W3C Trace Context + X-Request-Id middleware (AsyncLocalStorage) mounted before CORS, /api/rex, and express.json().
 app.use(traceMiddleware());
+// One JSON completion line per API request (path only, never the query string or body).
+app.use('/api', createRequestLoggerMiddleware());
 const staticRequestLimiter = rateLimit({
   windowMs: 60 * 1000,
   limit: 600,
@@ -326,11 +329,11 @@ server.on('upgrade', (request, socket, head) => {
   loadGeminiService()
     .then((mod) => mod.handleGeminiLiveUpgrade(request, socket, head))
     .catch((err) => {
-      console.warn('Gemini Live upgrade error:', err?.message || err);
+      logger.warn('Gemini Live upgrade error', { event: 'gemini_live_upgrade_error', error: String(err?.message || err).slice(0, 300) });
       try { socket.destroy(); } catch { /* ignore */ }
     });
 });
 
 server.listen(PORT, '0.0.0.0', () => {
-  console.log(`Production server running on port ${PORT}`);
+  logger.info(`Production server running on port ${PORT}`, { event: 'server_started', port: Number(PORT) || PORT });
 });

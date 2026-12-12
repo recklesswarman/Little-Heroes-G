@@ -393,7 +393,7 @@ export function createNetGuardService({
       const out = await serial(() => act(body));
       return res.status(out.status).json(out.data);
     } catch (err) {
-      console.warn('Tablet internet (Pi-hole) change failed:', err?.message || err);
+      logger.warn('Tablet internet (Pi-hole) change failed', { event: 'netguard_change_error', status: 502, error: String(err?.message || err).slice(0, 300) });
       const data = await status().catch(() => ({ configured: true }));
       return res.status(502).json({ ...data, ok: false, piholeOk: false, error: err?.message || 'Pi-hole change failed' });
     }
@@ -401,7 +401,7 @@ export function createNetGuardService({
 
   function start() {
     if (!config.local || timer) return;
-    const tick = () => serial(() => reconcile()).catch((err) => console.warn('Tablet internet check failed:', err?.message || err));
+    const tick = () => serial(() => reconcile()).catch((err) => logger.warn('Tablet internet check failed', { event: 'netguard_reconcile_error', error: String(err?.message || err).slice(0, 300) }));
     timer = setInterval(tick, TICK_MS);
     timer.unref?.();
     setTimeout(tick, 5000).unref?.();

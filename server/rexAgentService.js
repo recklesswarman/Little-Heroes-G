@@ -12,6 +12,7 @@
 // GitHub Pages / classic Firebase Hosting reach App Hosting via VITE_SERVER_API_BASE.
 import { PET_PERSONAS, ensureGeminiClient, getRequestIp, isRateLimited } from './geminiService.js';
 import { logGeminiUsage } from '../shared/storyEngine/geminiUsage.js';
+import { logger } from './logger.js';
 
 export const REX_SCREENS = {
   chores: 'dashboard',
@@ -404,7 +405,7 @@ export function createRexAgentHandler({ getClient = ensureGeminiClient, env = pr
         source: 'rex-agent'
       });
     } catch (err) {
-      console.error('Rex agent error:', err?.message || err);
+      logger.error('Rex agent error', { event: 'rex_agent_error', status: 500, error: String(err?.message || err).slice(0, 300) });
       return res.status(500).json({ error: 'Rex agent failed.' });
     }
   };

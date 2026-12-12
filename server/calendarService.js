@@ -147,7 +147,7 @@ export function createCalendarService({ env = process.env, fetchImpl = globalThi
     try {
       return res.json(await plan(heroes, { days, month }));
     } catch (err) {
-      console.warn('Family calendar read failed:', err?.message || err);
+      logger.warn('Family calendar read failed', { event: 'calendar_read_error', status: 502, error: String(err?.message || err).slice(0, 300) });
       return res.status(502).json({ error: 'Could not read the family calendar', configured: true, events: [], prepTasks: [] });
     }
   }

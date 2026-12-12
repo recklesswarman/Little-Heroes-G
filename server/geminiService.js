@@ -10,6 +10,7 @@ import { buildRequest, generateBedtimeChapter, generateBedtimeStory } from '../s
 import { makeGeminiGenerate } from '../shared/storyEngine/gemini.js';
 import { logGeminiUsage } from '../shared/storyEngine/geminiUsage.js';
 import { checkPictureWithGemini } from '../shared/storyEngine/picturePose.js';
+import { logger } from './logger.js';
 import { isRateLimited, getRequestIp } from './requestRateLimit.js';
 export { isRateLimited, getRequestIp };
 
@@ -330,7 +331,7 @@ export function getGeminiClient(overrideKey = null) {
   const apiKey = overrideKey || process.env.GEMINI_API_KEY || process.env.VITE_GEMINI_API_KEY;
   if (!cachedAiClient || (overrideKey && overrideKey !== cachedAiClient._apiKey)) {
     if (!apiKey) {
-      console.warn('GEMINI_API_KEY is not configured in server environment.');
+      logger.warn('GEMINI_API_KEY is not configured in server environment', { event: 'gemini_key_missing' });
     }
     const client = new GoogleGenAI({
       apiKey: apiKey || '',
@@ -427,7 +428,7 @@ export async function handleChatRequest(req, res) {
       awardedHabit
     });
   } catch (error) {
-    console.error('Server Chat request error:', error?.message || error);
+    logger.error('Server Chat request error', { event: 'gemini_chat_error', status: 500, error: String(error?.message || error).slice(0, 300) });
     return res.status(500).json({
       error: error?.message || 'Failed to generate chat response'
     });
@@ -518,7 +519,7 @@ export async function connectRexLive(ai, { voiceName, systemText, callbacks, env
       return { session, model: option.model, features: { affectiveDialog: option.affectiveDialog, proactiveAudio: option.proactiveAudio } };
     } catch (err) {
       lastError = err;
-      console.warn(`Rex Live model unavailable, trying the next one: ${err?.message || err}`);
+      logger.warn('Rex Live model unavailable, trying the next one', { event: 'gemini_live_model_fallback', error: String(err?.message || err).slice(0, 300) });
     }
   }
   throw lastError || new Error('No Live model available');
@@ -1032,10 +1033,10 @@ export async function handlePictureCheckRequest(req, res) {
     }
     const aiClient = await ensureGeminiClient();
     if (!aiClient || !aiClient._apiKey) return res.json({ verdict: null, reason: 'no-key' });
-    const result = await checkPictureWithGemini(aiClient, req.body?.image, { model: process.env.GEMINI_PICTURE_MODEL || undefined });
+    const result = await checkPictureWithGemini(aiClient, req.body?.image, { model: process.env.GEMINI_PICTURE_MODEL || undefined, logger });
     return res.json(result);
   } catch (error) {
-    console.warn('Picture check error:', error?.message || error);
+    logger.warn('Picture check error', { event: 'picture_check_error', error: String(error?.message || error).slice(0, 300) });
     return res.json({ verdict: null, reason: 'error' });
   }
 }
@@ -1066,7 +1067,7 @@ export async function handleBedtimeStoryRequest(req, res) {
     const hasKey = Boolean(body.apiKey || process.env.GEMINI_API_KEY || process.env.VITE_GEMINI_API_KEY);
     const aiClient = hasKey ? await ensureGeminiClient(body.apiKey) : null;
     const generate = aiClient && aiClient._apiKey
-      ? makeGeminiGenerate(aiClient, { model: process.env.GEMINI_STORY_MODEL || undefined })
+      ? makeGeminiGenerate(aiClient, { model: process.env.GEMINI_STORY_MODEL || undefined, logger })
       : null;
 
     const proceduralChapter = (idx) => generateProceduralBedtimeStory(
@@ -1092,7 +1093,8 @@ export async function handleBedtimeStoryRequest(req, res) {
       request,
       recentTitles: Array.isArray(recentTitles) ? recentTitles : [],
       recentArchetypes: Array.isArray(recentArchetypes) ? recentArchetypes : [],
-      proceduralChapter
+      proceduralChapter,
+      logger
     };
 
     if (reqIdx !== undefined && Number.isInteger(reqIdx) && reqIdx >= 0 && reqIdx <= 3) {
@@ -1103,7 +1105,7 @@ export async function handleBedtimeStoryRequest(req, res) {
         previousSummaries: body.previousChapters
       });
       if (out.source === 'procedural') {
-        console.warn('Bedtime chapter used procedural fallback', {
+        logger.warn('Bedtime chapter used procedural fallback', {
           event: 'bedtime_chapter_procedural_fallback',
           reason: generate ? 'generation_fallback' : 'no_api_key',
           realmId: realm.id,
@@ -1129,7 +1131,7 @@ export async function handleBedtimeStoryRequest(req, res) {
       ? story.sources.filter(source => source === 'procedural').length
       : 0;
     if (proceduralChapters > 0) {
-      console.warn('Bedtime full story used procedural fallback', {
+      logger.warn('Bedtime full story used procedural fallback', {
         event: 'bedtime_full_story_procedural_fallback',
         reason: generate ? 'generation_fallback' : 'no_api_key',
         realmId: realm.id,
@@ -1151,7 +1153,7 @@ export async function handleBedtimeStoryRequest(req, res) {
       chapters: story.chapters
     });
   } catch (error) {
-    console.error('Server Bedtime Story error:', error);
+    logger.error('Server Bedtime Story error', { event: 'bedtime_story_error', error: String(error?.message || error).slice(0, 300) });
     return res.json(await offlineBedtimeResponse(req.body));
   }
 }
