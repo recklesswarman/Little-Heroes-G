@@ -17,6 +17,8 @@ import { mountMealsRoutes } from './server/mealsService.js';
 import { mountPhet } from './server/phetService.js';
 import { createStoryAudioService } from './server/storyAudioService.js';
 import { handleVoiceSttRequest, handleVoiceTtsRequest, handleVoiceStatusRequest, MAX_AUDIO_BYTES } from './server/voiceLabService.js';
+import { createReadinessHandler, createErrorMiddleware, registerProcessHandlers } from './server/serverHealth.js';
+import { logger, createRequestLoggerMiddleware } from './server/logger.js';
 
 const lazyModule = (modulePath) => {
   let promise = null;
@@ -87,6 +89,8 @@ const PORT = process.env.PORT || 3000;
 app.use(compression());
 // W3C Trace Context + X-Request-Id middleware (AsyncLocalStorage) mounted before CORS, /api/rex, and express.json().
 app.use(traceMiddleware());
+// One JSON completion line per API request (path only, never the query string or body).
+app.use('/api', createRequestLoggerMiddleware());
 const staticRequestLimiter = rateLimit({
   windowMs: 60 * 1000,
   limit: 600,
@@ -143,10 +147,13 @@ app.use('/api/rex', rexLimiter, createRexRelay());
 
 app.use(express.json({ limit: '2mb' }));
 
-// Health check endpoint for Cloud Run / App Hosting
+// Health check endpoint for Cloud Run / App Hosting (fast liveness probe)
 app.get('/healthz', (req, res) => {
   res.status(200).send('OK');
 });
+
+// Readiness probe verifying Gemini credentials and configured upstream relays
+app.get('/readyz', createReadinessHandler());
 
 // Stream lifecycle telemetry & live health endpoints (server/streamTelemetryService.js)
 const streamTelemetryLimiter = rateLimit({
@@ -298,7 +305,7 @@ if (APP_REDIRECT_ORIGIN) {
   app.use((req, res, next) => {
     if (req.method !== 'GET' && req.method !== 'HEAD') return next();
     const p = req.path || '/';
-    if (p === '/healthz' || p.startsWith('/api/') || p.startsWith('/phet/')) return next();
+    if (p === '/healthz' || p === '/readyz' || p.startsWith('/api/') || p.startsWith('/phet/')) return next();
     const host = String(req.headers.host || '').split(':')[0].toLowerCase();
     if (host === '127.0.0.1' || host === 'localhost' || host === '::1') return next();
     const qs = req.originalUrl.includes('?') ? req.originalUrl.slice(req.originalUrl.indexOf('?')) : '';
@@ -344,6 +351,8 @@ app.use((req, res) => {
   res.sendFile(path.join(distPath, 'index.html'));
 });
 
+app.use(createErrorMiddleware());
+
 const server = http.createServer(app);
 server.on('upgrade', (request, socket, head) => {
   let pathname = '';
@@ -356,11 +365,16 @@ server.on('upgrade', (request, socket, head) => {
   loadGeminiService()
     .then((mod) => mod.handleGeminiLiveUpgrade(request, socket, head))
     .catch((err) => {
-      console.warn('Gemini Live upgrade error:', err?.message || err);
+      logger.warn('Gemini Live upgrade error', { event: 'gemini_live_upgrade_error', error: String(err?.message || err).slice(0, 300) });
       try { socket.destroy(); } catch {}
     });
 });
 
+registerProcessHandlers({
+  server,
+  onShutdown: () => netGuardService.stop()
+});
+
 server.listen(PORT, '0.0.0.0', () => {
-  console.log(`Production server running on port ${PORT}`);
+  logger.info(`Production server running on port ${PORT}`, { event: 'server_started', port: Number(PORT) || PORT });
 });

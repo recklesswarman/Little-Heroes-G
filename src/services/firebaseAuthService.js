@@ -4,6 +4,7 @@ import {
   getRedirectResult,
   signInWithEmailAndPassword, 
   createUserWithEmailAndPassword, 
+  sendPasswordResetEmail,
   signInAnonymously, 
   signOut, 
   onAuthStateChanged 
@@ -11,15 +12,116 @@ import {
 import { auth, googleProvider, isFirebaseAvailable } from "../config/firebase.js";
 import { store, STORAGE_KEY } from "../state/store.js";
 import { Sound } from "../audio/sfx.js";
-import { persistentLink } from "./persistentLinkService.js";
+import { persistentLink, isPermissionDeniedError } from "./persistentLinkService.js";
 import { firestoreSync } from "./firestoreSyncService.js";
 import { isExistingActiveHousehold } from "../utils/householdHeuristics.js";
 import { reportError, ignoreExpectedError } from "./telemetryService.js";
 
+const POPUP_FALLBACK_CODES = new Set([
+  'auth/popup-blocked',
+  'auth/cancelled-popup-request',
+  'auth/operation-not-supported-in-this-environment',
+  'auth/web-storage-unsupported'
+]);
+
+/**
+ * Detect whether the app is running as an installed standalone PWA
+ * where OAuth popups are blocked or broken on mobile browsers.
+ */
+export function isStandalonePWA() {
+  if (typeof window === 'undefined') return false;
+  const matchesDisplayMode =
+    typeof window.matchMedia === 'function' &&
+    Boolean(window.matchMedia('(display-mode: standalone)')?.matches);
+  const iosStandalone = typeof navigator !== 'undefined' && navigator.standalone === true;
+  return matchesDisplayMode || iosStandalone;
+}
+
+/**
+ * Map Firebase Auth errors to plain, parent-friendly guidance.
+ * Never exposes raw Firebase stacks or internal auth/* error codes.
+ */
+export function mapAuthError(error, context = 'auth') {
+  const code = String(error?.code || '').toLowerCase();
+
+  switch (code) {
+    case 'auth/invalid-email':
+      return 'Please enter a valid email address.';
+    case 'auth/missing-email':
+      return 'Please enter your email address first.';
+    case 'auth/missing-password':
+      return 'Please enter your password.';
+    case 'auth/user-disabled':
+      return 'This parent account has been disabled. Please use another email or enter your Family Sync Code.';
+    case 'auth/user-not-found':
+    case 'auth/wrong-password':
+    case 'auth/invalid-credential':
+    case 'auth/invalid-login-credentials':
+      return context === 'password-reset'
+        ? 'If an account exists for that email, a reset link is on its way.'
+        : 'That email or password did not match. Please try again or use Forgot password.';
+    case 'auth/email-already-in-use':
+      return 'An account with that email already exists. Try signing in or resetting your password.';
+    case 'auth/weak-password':
+      return 'Please choose a password with at least 8 characters.';
+    case 'auth/too-many-requests':
+      return 'Too many sign-in attempts right now. Please wait a minute and try again.';
+    case 'auth/network-request-failed':
+      return 'Unable to reach the sign-in service. Check your internet connection and try again.';
+    case 'auth/unauthorized-domain':
+      return 'Google sign-in is not available on this web address. Please sign in with Email or use your Family Sync Code.';
+    case 'auth/popup-blocked':
+    case 'auth/cancelled-popup-request':
+    case 'auth/operation-not-supported-in-this-environment':
+    case 'auth/web-storage-unsupported':
+      return 'Google sign-in could not open in this window. Please sign in with Email or enter your Family Sync Code.';
+    case 'auth/account-exists-with-different-credential':
+      return 'An account with this email already exists using a different sign-in method. Try signing in with Email.';
+    case 'auth/redirect-cancelled-by-user':
+    case 'auth/popup-closed-by-user':
+      return 'Sign-in was cancelled before finishing. You can try again, use Email sign-in, or enter a Family Sync Code.';
+    default:
+      if (context === 'password-reset') {
+        return 'We could not send a password reset email right now. Please check your email address and try again.';
+      }
+      if (context === 'email-signup') {
+        return 'We could not create your account right now. Please check your email and password and try again.';
+      }
+      if (context === 'email-signin') {
+        return 'We could not sign you in right now. Please check your email and password and try again.';
+      }
+      return 'We could not complete Google sign-in right now. Try signing in with Email or use your Family Sync Code.';
+  }
+}
+
+function createFriendlyAuthError(error, context) {
+  const friendlyMessage = mapAuthError(error, context);
+  const wrapped = new Error(friendlyMessage);
+  if (error?.code) {
+    wrapped.code = error.code;
+  }
+  return wrapped;
+}
+
 class FirebaseAuthService {
   constructor() {
     this.currentUser = null;
+    this.authApi = {
+      signInWithPopup,
+      signInWithRedirect,
+      getRedirectResult,
+      signInWithEmailAndPassword,
+      createUserWithEmailAndPassword,
+      sendPasswordResetEmail,
+      signInAnonymously,
+      signOut,
+      onAuthStateChanged
+    };
     this.init();
+  }
+
+  isStandalonePWA() {
+    return isStandalonePWA();
   }
 
   init() {
@@ -33,34 +135,61 @@ class FirebaseAuthService {
       const state = store.getState();
       if (!state.isAuthReady) {
         state.isAuthReady = true;
-        store.notify();
+        if (!state.isAuthenticated || !state.isHouseholdConfigured) {
+          store.notify();
+        }
       }
     }, 1200);
 
-    // 1. Handle returning from redirect sign-in (mobile / popup-blocked fallback)
-    getRedirectResult(auth)
-      .then((result) => {
-        if (result && result.user) {
-          console.log("✅ Google redirect sign-in completed for:", result.user.email);
-          Sound.fanfare();
-          store.showReward("Google Account Linked!", `Welcome, ${result.user.displayName || 'Parent'}!`, 0, 0);
-          this.handleAuthUser(result.user);
-        }
-      })
-      .catch((err) => {
-        console.warn("Redirect result notice:", err.message);
-      });
+    // 1. Handle returning from redirect sign-in (mobile / installed PWA / popup-blocked fallback)
+    this.processRedirectResult();
 
     // 2. Listen to real-time auth state changes
-    onAuthStateChanged(auth, (user) => {
+    this.authApi.onAuthStateChanged(auth, (user) => {
       this.handleAuthUser(user);
     });
+  }
+
+  async processRedirectResult() {
+    if (!isFirebaseAvailable || !auth) return null;
+    let wasRedirectPending = false;
+    try {
+      if (typeof sessionStorage !== 'undefined') {
+        wasRedirectPending = sessionStorage.getItem('lh_google_redirect_pending') === '1';
+        sessionStorage.removeItem('lh_google_redirect_pending');
+      }
+    } catch (e) { ignoreExpectedError('firebaseAuthService.sessionStorage', e); }
+
+    try {
+      const result = await this.authApi.getRedirectResult(auth);
+      if (result && result.user) {
+        console.log("✅ Google redirect sign-in completed for:", result.user.email);
+        store.clearAuthError();
+        Sound.fanfare();
+        await this.handleAuthUser(result.user);
+        return result.user;
+      }
+      return null;
+    } catch (err) {
+      if (err?.code === 'auth/operation-not-supported-in-this-environment' && !wasRedirectPending) {
+        return null;
+      }
+      console.warn("Redirect sign-in error:", err?.code || err?.message);
+      const friendlyMessage = mapAuthError(err, 'google-redirect');
+      store.setAuthError(friendlyMessage);
+      return null;
+    }
   }
 
   /**
    * Handle authenticated user and establish persistent cross-device linking
    */
   async handleAuthUser(user) {
+    // Each call (and every sign-out) starts a new generation; a call whose awaits finish after a
+    // newer sign-in or a sign-out must not write the old account's household back into the device.
+    this._authGeneration = (this._authGeneration || 0) + 1;
+    const authGeneration = this._authGeneration;
+    const isStale = () => authGeneration !== this._authGeneration;
     this.currentUser = user;
     const state = store.getState();
     state.isAuthReady = true;
@@ -88,12 +217,12 @@ class FirebaseAuthService {
         }
       }
       store.saveState(false);
-      store.notify();
       return;
     }
 
     if (user && !user.isAnonymous) {
       console.log("Firebase Auth: User authenticated as", user.displayName || user.email || user.uid);
+      store.clearAuthError();
 
       // Evaluate local household status BEFORE writing state.household.parentUser
       // so brand-new non-anonymous parents are routed to the choice screen instead of HERO-8842.
@@ -106,32 +235,42 @@ class FirebaseAuthService {
       state.household.parentUser = {
         uid: user.uid,
         email: user.email,
-        displayName: user.displayName || "Parent Admin",
+        displayName: user.displayName || (user.email ? user.email.split('@')[0] : "Parent Admin"),
         photoURL: user.photoURL || null,
         isAnonymous: false
       };
       state.household.lastSync = "Cloud Connected";
 
       // 1. CROSS-DEVICE DISCOVERY:
-      // Check if this Google account already owns an existing household in Firestore
+      // Check if this account already owns an existing household in Firestore
       try {
         const existingLink = await persistentLink.lookupHouseholdForUser(user.uid) || (user.email ? await persistentLink.lookupHouseholdForUser(user.email) : null);
+        if (isStale()) return;
         if (existingLink && existingLink.householdCode) {
           const targetCode = existingLink.householdCode.trim().toUpperCase();
-          console.log(`🏠 Multi-Device Sync: User ${user.email} belongs to Household ${targetCode}. Joining & hydrating all data...`);
-          await firestoreSync.joinHousehold(targetCode);
+          const alreadySynced = firestoreSync.currentCode === targetCode && Boolean(firestoreSync.unsubscribe);
+          if (!alreadySynced) {
+            console.log(`🏠 Multi-Device Sync: User ${user.email} belongs to Household ${targetCode}. Joining & hydrating all data...`);
+            await firestoreSync.joinHousehold(targetCode);
+            if (isStale()) return;
+          } else {
+            console.log(`🏠 Multi-Device Sync: Already actively synced to Household ${targetCode}; skipping redundant join.`);
+          }
           state.household.syncCode = targetCode;
           state.isAuthenticated = true;
           state.isHouseholdConfigured = true;
           state.householdSetupStep = 'ready';
 
-          // Slide window
-          await persistentLink.establishPersistentLink({
+          // Slide window (throttled inside establishPersistentLink when already active)
+          const linkParams = {
             userId: user.uid,
             email: user.email,
-            displayName: user.displayName,
+            displayName: state.household.parentUser.displayName,
             householdCode: targetCode
-          });
+          };
+          if (!persistentLink.isSessionCurrent || !persistentLink.isSessionCurrent(linkParams)) {
+            await persistentLink.establishPersistentLink(linkParams);
+          }
         } else if (isExistingLocalHousehold) {
           const targetCode = (localCode && localCode.length >= 4) ? localCode : 'HERO-8842';
           state.household.syncCode = targetCode;
@@ -142,35 +281,44 @@ class FirebaseAuthService {
           await persistentLink.establishPersistentLink({
             userId: user.uid,
             email: user.email,
-            displayName: user.displayName,
+            displayName: state.household.parentUser.displayName,
             householdCode: targetCode
-          }).catch((err) => reportError(err, { service: 'firebaseAuthService', op: 'establishPersistentLink.signedIn' }));
+          }).catch((linkErr) => {
+            reportError(linkErr, { service: 'firebaseAuthService', op: 'establishPersistentLink.signedIn' });
+            if (isPermissionDeniedError(linkErr)) {
+              console.error("Failed to link parent account to household (permission-denied):", linkErr.message);
+              store.setAuthError('Signed in, but cloud household linking was rejected by security rules. Please try again.');
+            }
+          });
 
           firestoreSync.startSync(targetCode);
           firestoreSync.pushStateToCloud(true);
         } else {
-          // Brand-new Google user: route to 2-Card Choice Screen (Create vs Join)!
+          // Brand-new parent user: route to 2-Card Choice Screen (Create vs Join)!
           state.isAuthenticated = true;
           state.isHouseholdConfigured = false;
           state.householdSetupStep = 'choice';
         }
       } catch (e) {
-        console.warn("Error establishing persistent link on auth:", e.message);
+        if (isPermissionDeniedError(e)) {
+          console.error("Error establishing persistent link on auth (permission-denied):", e.message);
+          store.setAuthError('Signed in, but cloud household linking could not be saved. Please try again.');
+        } else {
+          console.warn("Error establishing persistent link on auth:", e.message);
+        }
       }
 
       store.saveState(false);
-      store.notify();
     } else {
       if (user?.isAnonymous) {
         console.log("Firebase Auth: Anonymous session active (treating as unlinked device session, not a parent account)");
       } else {
-        console.log("Firebase Auth: No active Google session (offline or child/household device)");
+        console.log("Firebase Auth: No active session (offline or child/household device)");
       }
 
       if (state.household?.parentUser?.isAnonymous) {
         delete state.household.parentUser;
       }
-
       const activeHouseholdCode = (state.household?.syncCode || (persistentLink.isLinked() ? persistentLink.getSession()?.householdCode : '')).trim().toUpperCase();
       const hasConfiguredHousehold = isExistingActiveHousehold({
         ...state,
@@ -208,166 +356,185 @@ class FirebaseAuthService {
   }
 
   /**
-   * Google Sign-In with robust popup and redirect fallback
+   * Google Sign-In with standalone PWA redirect routing and expanded popup-to-redirect fallback.
+   * All errors are mapped to plain parent guidance, propagated to store.state.authError, and rethrown.
    */
   async signInWithGoogle() {
+    store.clearAuthError();
+
     if (!isFirebaseAvailable || !auth) {
       this.simulateLocalParentAuth("Parent Explorer");
       return;
     }
 
+    // Standalone PWA mode (iOS/Android home screen): route directly to redirect instead of popup
+    if (this.isStandalonePWA()) {
+      try {
+        try {
+          if (typeof sessionStorage !== 'undefined') {
+            sessionStorage.setItem('lh_google_redirect_pending', '1');
+          }
+        } catch (e) { ignoreExpectedError('firebaseAuthService.sessionStorage', e); }
+        await this.authApi.signInWithRedirect(auth, googleProvider);
+        return null;
+      } catch (redirErr) {
+        try {
+          if (typeof sessionStorage !== 'undefined') {
+            sessionStorage.removeItem('lh_google_redirect_pending');
+          }
+        } catch (e) { ignoreExpectedError('firebaseAuthService.sessionStorage', e); }
+        console.warn("Standalone PWA redirect sign-in error:", redirErr?.code || redirErr?.message);
+        const friendlyErr = createFriendlyAuthError(redirErr, 'google-redirect');
+        store.setAuthError(friendlyErr.message);
+        throw friendlyErr;
+      }
+    }
+
     try {
-      const result = await signInWithPopup(auth, googleProvider);
+      const result = await this.authApi.signInWithPopup(auth, googleProvider);
       Sound.fanfare();
-      store.showReward(
-        "Signed In with Google!",
-        `Welcome, ${result.user.displayName || 'Parent'}! Multi-device cloud sync is now active.`,
-        0,
-        0
-      );
       await this.handleAuthUser(result.user);
       return result.user;
     } catch (error) {
-      console.warn("Google sign-in popup notice:", error.code, error.message);
+      console.warn("Google sign-in popup notice:", error?.code, error?.message);
 
-      // Popup blocked by browser on mobile or tablet: switch to redirect
-      if (
-        error.code === 'auth/popup-blocked' ||
-        error.code === 'auth/cancelled-popup-request'
-      ) {
-        console.log("Popup blocked by browser, switching to signInWithRedirect...");
-        try {
-          await signInWithRedirect(auth, googleProvider);
-          return;
-        } catch (redirErr) {
-          console.warn("Redirect sign-in error:", redirErr.message);
-        }
-      }
-
-      if (error.code === 'auth/popup-closed-by-user') {
+      if (error?.code === 'auth/popup-closed-by-user') {
         console.log("Sign-in popup closed by user.");
-        return;
+        return null;
       }
-      
-      // If domain is unauthorized in Firebase console, offer immediate Parent Email Linking
-      if (error.code === 'auth/unauthorized-domain') {
-        const domain = window.location.hostname;
-        console.warn(`Domain ${domain} not in Firebase Authorized Domains. Offering direct Email Persistent Link.`);
-        const state = store.getState();
-        const enteredEmail = prompt(
-          `Google OAuth Domain Notice:\nDomain "${domain}" is not in Firebase Console -> Authorized Domains.\n\nTo link your household and sync across all devices right now, please enter your Parent Email:`,
-          state.household.parentUser?.email || ''
-        );
-        if (enteredEmail && enteredEmail.trim()) {
-          await this.linkParentAccountWithEmail(enteredEmail.trim());
+
+      // Popup blocked or unsupported in this browser/webview: switch to redirect
+      if (POPUP_FALLBACK_CODES.has(error?.code)) {
+        console.log("Popup unsupported/blocked, switching to signInWithRedirect...");
+        try {
+          try {
+            if (typeof sessionStorage !== 'undefined') {
+              sessionStorage.setItem('lh_google_redirect_pending', '1');
+            }
+          } catch (e) { ignoreExpectedError('firebaseAuthService.sessionStorage', e); }
+          await this.authApi.signInWithRedirect(auth, googleProvider);
+          return null;
+        } catch (redirErr) {
+          try {
+            if (typeof sessionStorage !== 'undefined') {
+              sessionStorage.removeItem('lh_google_redirect_pending');
+            }
+          } catch (e) { ignoreExpectedError('firebaseAuthService.sessionStorage', e); }
+          console.warn("Redirect sign-in error:", redirErr?.code || redirErr?.message);
+          const friendlyErr = createFriendlyAuthError(redirErr, 'google-redirect');
+          store.setAuthError(friendlyErr.message);
+          throw friendlyErr;
         }
-        return;
       }
 
-      // Other Firebase errors
-      store.showReward(
-        "Sign-In Note",
-        `${error.message || 'Authentication note'}. You can sync your devices using your Household Sync Code!`,
-        0,
-        0
-      );
+      // Unauthorized domain or any other Firebase error: surface inline without prompt() or fabricated UIDs
+      const friendlyErr = createFriendlyAuthError(error, 'google-signin');
+      store.setAuthError(friendlyErr.message);
+      throw friendlyErr;
     }
-  }
-
-  /**
-   * Link parent account directly via email (with persistent linking sliding window)
-   * Ensures instant cross-device syncing even if Google OAuth domain restriction is encountered
-   */
-  async linkParentAccountWithEmail(email, displayName = 'Parent Admin') {
-    const cleanEmail = email.trim().toLowerCase();
-    const state = store.getState();
-    const userId = 'user_' + cleanEmail.replace(/[^a-z0-9]/g, '_');
-
-    state.household.parentUser = {
-      uid: userId,
-      email: cleanEmail,
-      displayName: displayName,
-      photoURL: null,
-      isAnonymous: false
-    };
-    state.household.lastSync = "Cloud Connected";
-
-    // 1. Cross-device lookup: has this email already registered a household in Firestore?
-    const existing = await persistentLink.lookupHouseholdForUser(cleanEmail);
-    if (existing && existing.householdCode) {
-      const targetCode = existing.householdCode.trim().toUpperCase();
-      console.log(`🏠 Multi-Device Sync: Discovered household ${targetCode} for email ${cleanEmail}. Joining...`);
-      await firestoreSync.joinHousehold(targetCode);
-    } else {
-      // First device linking with this email: bind current household code
-      const currentCode = state.household.syncCode || 'HERO-8842';
-      await persistentLink.establishPersistentLink({
-        userId: userId,
-        email: cleanEmail,
-        displayName: displayName,
-        householdCode: currentCode
-      });
-      // Push state to cloud immediately to ensure document is created
-      await firestoreSync.pushStateToCloud(true);
-    }
-
-    // 2. Slide persistent linking window (RFC 6749 Section 6)
-    await persistentLink.establishPersistentLink({
-      userId: userId,
-      email: cleanEmail,
-      displayName: displayName,
-      householdCode: state.household.syncCode
-    });
-
-    Sound.fanfare();
-    store.showReward(
-      "Parent Account Linked!",
-      `Family account linked to ${cleanEmail}! All devices using this email or code (${state.household.syncCode}) will now sync in real time.`,
-      0,
-      0
-    );
-    store.saveState(true);
-    store.notify();
   }
 
   async signInWithEmail(email, password) {
-    if (!isFirebaseAvailable || !auth) {
-      this.simulateLocalParentAuth(email);
-      return;
+    store.clearAuthError();
+    const cleanEmail = String(email || '').trim();
+    const rawPassword = String(password || '');
+
+    if (!cleanEmail) {
+      const err = createFriendlyAuthError({ code: 'auth/missing-email' }, 'email-signin');
+      store.setAuthError(err.message);
+      throw err;
     }
+    if (!rawPassword) {
+      const err = createFriendlyAuthError({ code: 'auth/missing-password' }, 'email-signin');
+      store.setAuthError(err.message);
+      throw err;
+    }
+
+    if (!isFirebaseAvailable || !auth) {
+      this.simulateLocalParentAuth(cleanEmail);
+      return store.getState().household.parentUser;
+    }
+
     try {
-      const result = await signInWithEmailAndPassword(auth, email, password);
+      const result = await this.authApi.signInWithEmailAndPassword(auth, cleanEmail, rawPassword);
       Sound.fanfare();
-      store.showReward("Welcome Back!", `Signed in as ${result.user.email}!`, 0, 0);
       await this.handleAuthUser(result.user);
       return result.user;
     } catch (error) {
-      console.warn("Email sign in error:", error.message);
-      alert(`Sign in error: ${error.message}`);
+      console.warn("Email sign in error:", error?.code || error?.message);
+      const friendlyErr = createFriendlyAuthError(error, 'email-signin');
+      store.setAuthError(friendlyErr.message);
+      throw friendlyErr;
     }
   }
 
   async signUpWithEmail(email, password) {
-    if (!isFirebaseAvailable || !auth) {
-      this.simulateLocalParentAuth(email);
-      return;
+    store.clearAuthError();
+    const cleanEmail = String(email || '').trim();
+    const rawPassword = String(password || '');
+
+    if (!cleanEmail) {
+      const err = createFriendlyAuthError({ code: 'auth/missing-email' }, 'email-signup');
+      store.setAuthError(err.message);
+      throw err;
     }
+    if (rawPassword.length < 8) {
+      const err = createFriendlyAuthError({ code: 'auth/weak-password' }, 'email-signup');
+      store.setAuthError(err.message);
+      throw err;
+    }
+
+    if (!isFirebaseAvailable || !auth) {
+      this.simulateLocalParentAuth(cleanEmail);
+      return store.getState().household.parentUser;
+    }
+
     try {
-      const result = await createUserWithEmailAndPassword(auth, email, password);
+      const result = await this.authApi.createUserWithEmailAndPassword(auth, cleanEmail, rawPassword);
       Sound.fanfare();
-      store.showReward("Account Created!", `Parent account created for ${result.user.email}!`, 0, 0);
       await this.handleAuthUser(result.user);
       return result.user;
     } catch (error) {
-      console.warn("Email sign up error:", error.message);
-      store.showReward("Sign Up Note", error.message || 'Could not create account', 0, 0);
+      console.warn("Email sign up error:", error?.code || error?.message);
+      const friendlyErr = createFriendlyAuthError(error, 'email-signup');
+      store.setAuthError(friendlyErr.message);
+      throw friendlyErr;
+    }
+  }
+
+  async sendPasswordReset(email) {
+    store.clearAuthError();
+    const cleanEmail = String(email || '').trim();
+
+    if (!cleanEmail) {
+      const err = createFriendlyAuthError({ code: 'auth/missing-email' }, 'password-reset');
+      store.setAuthError(err.message);
+      throw err;
+    }
+
+    if (!isFirebaseAvailable || !auth) {
+      return { sent: true, email: cleanEmail };
+    }
+
+    try {
+      await this.authApi.sendPasswordResetEmail(auth, cleanEmail);
+      return { sent: true, email: cleanEmail };
+    } catch (error) {
+      console.warn("Password reset error:", error?.code || error?.message);
+      // Never reveal whether an account exists: an unknown email looks exactly like success.
+      if (error?.code === 'auth/user-not-found' || error?.code === 'auth/invalid-credential') {
+        return { sent: true, email: cleanEmail };
+      }
+      const friendlyErr = createFriendlyAuthError(error, 'password-reset');
+      store.setAuthError(friendlyErr.message);
+      throw friendlyErr;
     }
   }
 
   async signInAsGuest() {
     if (!isFirebaseAvailable || !auth) return;
     try {
-      const result = await signInAnonymously(auth);
+      const result = await this.authApi.signInAnonymously(auth);
       await this.handleAuthUser(result.user);
       return result.user;
     } catch (error) {
@@ -376,8 +543,13 @@ class FirebaseAuthService {
   }
 
   async signOut() {
+    this._authGeneration = (this._authGeneration || 0) + 1;
+    this.currentUser = null;
+    // The next person on this device must enter the parent PIN again.
+    if (typeof store.lockParentSession === 'function') store.lockParentSession();
     // Explicit sign out cleans up the persistent link session
     persistentLink.clearSession();
+    store.clearAuthError();
 
     const state = store.getState();
     if (state.household) {
@@ -399,7 +571,7 @@ class FirebaseAuthService {
 
     if (isFirebaseAvailable && auth) {
       try {
-        await signOut(auth);
+        await this.authApi.signOut(auth);
       } catch (error) {
         console.error("Sign out error:", error);
       }
@@ -412,7 +584,6 @@ class FirebaseAuthService {
     } catch (err) { ignoreExpectedError('auth_signout_storage_clear', err); }
 
     Sound.click();
-    store.showReward("Signed Out", "You have signed out. Safe family cloud link disconnected.", 0, 0);
     store.notify();
   }
 
