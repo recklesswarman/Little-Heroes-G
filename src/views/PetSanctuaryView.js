@@ -16,6 +16,7 @@ import { Sound } from '../audio/sfx.js';
 import { registerActiveCanvas } from '../utils/activeViewCanvasRegistry.js';
 import { preserveScrollPosition } from '../utils/scrollPreserve.js';
 import { renderIcon } from '../utils/icon.js';
+import { customPetsForHero } from '../state/customPets.js';
 
 let activeCanvasInstance = null;
 let eggCrackTaps = {}; // { [eggId]: tapCount }
@@ -866,28 +867,33 @@ function renderWorkoutDrawer(pet) {
 // DRAWER 4: 24 PET COMPANIONS ROSTER DRAWER (ALL 24 FIGURINES & ARCHETYPES)
 // -----------------------------------------------------------------------------
 function renderRosterDrawer(activePet) {
-  const filter = selectedRosterFilter || 'all';
-  const heroCoins = Number(store.getState().selectedHero?.coins || 0);
+  const rosterState = store.getState();
+  const heroCoins = Number(rosterState.selectedHero?.coins || 0);
+  // Parent Studio pets for this kid sit after the built-in figurines.
+  const studioPets = customPetsForHero(rosterState.customPets, rosterState.selectedHero);
+  const filter = selectedRosterFilter === 'studio' && studioPets.length === 0 ? 'all' : (selectedRosterFilter || 'all');
 
   const filterTabs = [
-    { id: 'all', label: 'All (24)', icon: 'apps' },
+    { id: 'all', label: `All (${PETS_DATABASE.length + studioPets.length})`, icon: 'apps' },
     { id: 'dino', label: 'Dinos (8)', icon: 'cruelty_free' },
     { id: 'mystic', label: 'Mystics (5)', icon: 'auto_awesome' },
     { id: 'beast', label: 'Beasts (6)', icon: 'pets' },
     { id: 'aquatic', label: 'Aquatic (3)', icon: 'water' },
-    { id: 'mech', label: 'Mechs (2)', icon: 'smart_toy' }
+    { id: 'mech', label: 'Mechs (2)', icon: 'smart_toy' },
+    ...(studioPets.length ? [{ id: 'studio', label: `Studio (${studioPets.length})`, icon: 'palette' }] : [])
   ];
 
-  const filteredPets = PETS_DATABASE.filter(p => {
-    if (filter === 'all') return true;
-    return (p.archetype || 'dino') === filter;
-  });
+  const filteredPets = filter === 'all'
+    ? [...PETS_DATABASE, ...studioPets]
+    : filter === 'studio'
+      ? studioPets
+      : PETS_DATABASE.filter(p => (p.archetype || 'dino') === filter);
 
   return `
     <div class="flex flex-col gap-4">
       <div class="flex items-center justify-between gap-2 flex-wrap">
         <div>
-          <h4 class="font-headline font-black text-sm text-on-surface">24 Companion Heroes</h4>
+          <h4 class="font-headline font-black text-sm text-on-surface">${PETS_DATABASE.length + studioPets.length} Companion Heroes</h4>
           <p class="text-[11px] text-on-surface-variant font-bold">Tactile 3D toy figurines • Level 1-25 mastery</p>
         </div>
         <div class="flex items-center gap-2">
@@ -944,7 +950,7 @@ function renderRosterDrawer(activePet) {
                   isActive ? 'border-primary' : !isOwned ? 'border-amber-400/40' : 'border-surface-container-highest'
                 } flex items-center justify-center p-1 shadow-inner shrink-0">
                   <img 
-                    src="${petImg}"
+                    src="${escapeHtml(petImg)}"
                     alt="${escapeHtml(pet.name)}"
                     class="w-full h-full object-contain filter drop-shadow-sm hover:scale-105 transition-transform ${!isOwned ? 'grayscale opacity-60' : ''}"
                     loading="lazy"
@@ -980,6 +986,11 @@ function renderRosterDrawer(activePet) {
                   >
                     SELECT
                   </button>
+                ` : pet.isCustom ? `
+                  <span class="px-3 py-1 rounded-xl bg-secondary/20 text-secondary border border-secondary/40 font-black text-[11px] uppercase tracking-wider inline-flex items-center gap-1 shrink-0">
+                    ${renderIcon('egg', { className: 'text-xs' })}
+                    <span>In a magic egg</span>
+                  </span>
                 ` : `
                   <button 
                     class="unlock-sanctuary-pet-btn px-3 py-1 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-black text-[11px] uppercase tracking-wider border-b-2 border-amber-700 active:scale-95 transition-all inline-flex items-center gap-1 shadow-xs shrink-0"

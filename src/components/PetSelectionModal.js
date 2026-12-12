@@ -5,6 +5,7 @@ import { escapeHtml } from '../utils/escapeHtml.js';
 import { speakRex } from '../services/voiceService.js';
 import { preserveScrollPosition } from '../utils/scrollPreserve.js';
 import { renderIcon, renderIconButton } from '../utils/icon.js';
+import { customPetsForHero } from '../state/customPets.js';
 
 let activeElementFilter = 'All';
 
@@ -20,10 +21,15 @@ export function renderPetSelectionModal() {
   const modalType = modal.type || 'starter'; // 'starter', 'second_pet', 'third_pet', 'switch'
 
   // Filter out already unlocked pets for 2nd and 3rd milestone reward choices
+  // Switching can pick any owned Parent Studio pet too; the free milestone picks
+  // stay with the built-in catalog (custom pets arrive as gifts).
+  const ownedStudioPets = customPetsForHero(state.customPets, hero).filter((p) => unlockedIds.includes(String(p.id)));
   const availablePets =
-    modalType === 'starter' || modalType === 'switch'
-      ? PETS_DATABASE
-      : PETS_DATABASE.filter((p) => !unlockedIds.includes(String(p.id)));
+    modalType === 'switch'
+      ? [...PETS_DATABASE, ...ownedStudioPets]
+      : modalType === 'starter'
+        ? PETS_DATABASE
+        : PETS_DATABASE.filter((p) => !unlockedIds.includes(String(p.id)));
 
   const filteredPets =
     activeElementFilter === 'All'
@@ -121,12 +127,12 @@ export function renderPetSelectionModal() {
                       <span class="${isCurrentActive ? 'bg-primary text-on-primary' : 'bg-primary/20 text-primary'} px-2 py-0.5 rounded-full border border-primary/30">
                         ${isCurrentActive ? 'Active Companion' : 'Stage 1 (Egg/Baby)'}
                       </span>
-                      <span class="text-secondary font-bold">${pet.element}</span>
+                      <span class="text-secondary font-bold">${escapeHtml(pet.element)}</span>
                     </div>
 
                     <!-- Pet Avatar -->
                     <div class="w-24 h-24 rounded-full bg-surface-container-lowest border-2 border-surface-container-highest flex items-center justify-center p-2 shadow-inner group-hover:scale-105 transition-transform relative">
-                      <img class="w-full h-full object-contain drop-shadow-md" src="${pet.avatar}" alt="${escapeHtml(pet.name)}" />
+                      <img class="w-full h-full object-contain drop-shadow-md" src="${escapeHtml(pet.avatar)}" alt="${escapeHtml(pet.name)}" />
                     </div>
 
                     <!-- Name & Lore -->
@@ -138,7 +144,7 @@ export function renderPetSelectionModal() {
 
                     <!-- Habit Buff Tag -->
                     <div class="bg-surface-container px-2.5 py-1 rounded-xl border border-surface-container-highest text-[10px] font-bold text-primary w-full">
-                      ⚡ ${pet.habitBonus}
+                      ⚡ ${escapeHtml(pet.habitBonus)}
                     </div>
                   </div>
 
