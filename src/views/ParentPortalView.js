@@ -149,7 +149,31 @@ function flashFeedback(id, text, { error = false, ms = 3500 } = {}) {
 
 let isAddKidModalOpen = false;
 let isAddParentModalOpen = false;
+let addParentSubmitting = false;
+let addParentError = '';
+let addParentSuccess = null;
+let lastAuthorizedParent = null;
 let editingKid = null;
+
+function isParentActive(parent, household) {
+  if (!parent) return false;
+  if (parent.status === 'active') return true;
+  if (parent.status === 'pending') return false;
+  const currentUser = household?.parentUser;
+  if (currentUser?.email && parent.email && currentUser.email.toLowerCase() === parent.email.toLowerCase()) return true;
+  if (currentUser?.uid && parent.uid && currentUser.uid === parent.uid) return true;
+  if (parent.uid && !String(parent.uid).startsWith('parent_') && (household?.parentUids || []).includes(parent.uid)) return true;
+  if (parent.role === 'owner') return true;
+  return false;
+}
+
+function copyTextToClipboard(text) {
+  if (!text) return Promise.resolve(false);
+  if (typeof navigator !== 'undefined' && navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+    return navigator.clipboard.writeText(text).then(() => true).catch(() => false);
+  }
+  return Promise.resolve(false);
+}
 let deletingKid = null;
 let isNewHouseholdModalOpen = false;
 let selectedAvatarUrl = KID_AVATARS[0].url;
@@ -1576,30 +1600,49 @@ export function renderParentPortalView() {
                   </button>
                 </div>
 
+                ${lastAuthorizedParent ? `
+                  <div id="coparent-authorized-banner" class="bg-emerald-500/10 border border-emerald-500/30 rounded-xl px-4 py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                    <div class="flex items-center gap-2.5 text-xs text-emerald-200 font-medium">
+                      <span class="material-symbols-outlined text-emerald-400 text-lg shrink-0" style="font-variation-settings: 'FILL' 1;">check_circle</span>
+                      <span>Co-parent authorized: <strong class="font-bold text-white">${escapeHtml(lastAuthorizedParent.email)}</strong> can sign in with Google to join automatically.</span>
+                    </div>
+                    <button id="coparent-banner-copy-code-btn" type="button" data-sync-code="${escapeHtml(state.household.syncCode || lastAuthorizedParent.syncCode || '')}" class="shrink-0 bg-surface-container-high hover:bg-surface-bright border border-surface-container-highest text-inverse-surface rounded-full px-3.5 py-1.5 text-[11px] font-mono font-bold transition-colors active:scale-95">
+                      Copy Code: ${escapeHtml(state.household.syncCode || lastAuthorizedParent.syncCode || '')}
+                    </button>
+                  </div>
+                ` : ''}
+
                 <!-- Parents List Grid -->
-                <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+                <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
                   ${(state.household.parents || []).map((p) => {
                     const isCurrent = (state.household.parentUser?.email && p.email && state.household.parentUser.email.toLowerCase() === p.email.toLowerCase()) || (state.household.parentUser?.uid && p.uid && state.household.parentUser.uid === p.uid);
                     const isOwner = p.role === 'owner';
+                    const active = isParentActive(p, state.household);
                     const canRemove = (state.household.parents || []).length > 1;
+                    const displayName = escapeHtml(p.displayName || 'Parent Admin');
+                    const emailText = escapeHtml(p.email || 'Admin');
+                    const initial = escapeHtml((p.displayName || p.email || 'P')[0].toUpperCase());
                     return `
-                      <div class="bg-surface-container-high rounded-2xl p-3.5 border-2 border-surface-container-highest flex items-center justify-between gap-3 shadow-inner">
-                        <div class="flex items-center gap-2.5 min-w-0">
-                          <div class="w-10 h-10 rounded-full bg-secondary text-on-secondary flex items-center justify-center font-black text-sm shrink-0 shadow-xs">
-                            ${escapeHtml((p.displayName || p.email || 'P')[0].toUpperCase())}
+                      <div class="bg-surface-container-high rounded-2xl p-4 border-2 border-surface-container-highest flex items-center justify-between gap-3 shadow-inner" data-parent-email="${emailText}">
+                        <div class="flex items-center gap-3 min-w-0">
+                          <div class="w-10 h-10 rounded-full ${isOwner ? 'bg-amber-400/20 border border-amber-400/50 text-amber-300' : 'bg-sky-400/20 border border-sky-400/50 text-sky-300'} flex items-center justify-center font-black text-sm shrink-0 shadow-xs">
+                            ${initial}
                           </div>
                           <div class="flex flex-col min-w-0">
-                            <div class="flex items-center gap-1.5 flex-wrap">
-                              <span class="font-headline text-xs font-black text-inverse-surface truncate">${escapeHtml(p.displayName || 'Parent Admin')}</span>
-                              ${isCurrent ? `<span class="bg-primary/20 text-primary text-[9px] font-black px-1.5 py-0.2 rounded border border-primary/40">You</span>` : ''}
+                            <div class="flex items-center gap-2 flex-wrap">
+                              <span class="font-headline text-sm font-black text-inverse-surface truncate">${displayName}${isCurrent ? ' (You)' : ''}</span>
+                              ${active
+                                ? `<span class="bg-emerald-500/15 border border-emerald-400/40 text-emerald-300 text-[10px] font-bold px-2 py-0.5 rounded-full">Active</span>`
+                                : `<span class="bg-amber-500/15 border border-amber-400/40 text-amber-300 text-[10px] font-bold px-2 py-0.5 rounded-full">Pending Sign-In</span>`
+                              }
                             </div>
-                            <span class="text-[10px] text-on-surface-variant truncate">${escapeHtml(p.email || 'Admin')}</span>
-                            <span class="text-[9px] font-bold text-secondary uppercase tracking-wider">${isOwner ? '👑 Household Owner' : '🛡️ Co-Parent Admin'}</span>
+                            <span class="text-xs text-on-surface-variant truncate">${emailText}</span>
+                            <span class="text-[11px] font-bold text-slate-300 mt-0.5">${isOwner ? 'Household Owner' : 'Co-Parent Admin'}</span>
                           </div>
                         </div>
 
                         ${canRemove ? `
-                          <button data-remove-parent="${p.uid || p.email}" class="remove-parent-btn text-on-surface-variant hover:text-error p-1.5 rounded-lg active:scale-95 transition-colors" title="Remove parent administrator access">
+                          <button data-remove-parent="${escapeHtml(p.uid || p.email || '')}" data-remove-parent-uid="${escapeHtml(p.uid || '')}" data-remove-parent-email="${emailText}" class="remove-parent-btn text-on-surface-variant hover:text-error p-2 rounded-lg active:scale-95 transition-colors shrink-0" title="Remove parent administrator access" aria-label="Remove ${displayName}'s access">
                             <span class="material-symbols-outlined text-base">delete</span>
                           </button>
                         ` : ''}
@@ -4169,6 +4212,63 @@ function renderPhotoProofZoomModal() {
 
 function renderAddParentModal() {
   if (!isAddParentModalOpen) return '';
+  const state = store.getState();
+  const syncCode = state.household?.syncCode || '';
+  const householdName = state.household?.name || 'The Hero Family';
+
+  if (addParentSuccess) {
+    const invitedEmail = escapeHtml(addParentSuccess.email || '');
+    const codeText = escapeHtml(addParentSuccess.syncCode || syncCode);
+    const signInInstructions = `You've been added as a Parent Admin for ${householdName} on Little Hero Adventures! Open the app and tap "Continue with Google" using ${addParentSuccess.email} to join automatically. Fallback Household Sync Code: ${addParentSuccess.syncCode || syncCode}`;
+    return `
+      <div id="add-parent-modal-backdrop" class="fixed inset-0 bg-[#09141e]/85 backdrop-blur-md z-50 flex items-center justify-center p-4 animate-fade-in select-none">
+        <div class="bg-surface-container border-4 border-emerald-500/70 rounded-4xl p-6 max-w-md w-full card-shadow-lg flex flex-col gap-4">
+          <div class="flex justify-between items-center border-b-2 border-surface-container-highest pb-3">
+            <div class="flex items-center gap-2">
+              <span class="material-symbols-outlined text-emerald-400 text-2xl" style="font-variation-settings: 'FILL' 1;">check_circle</span>
+              <h2 class="font-headline text-xl font-black text-inverse-surface">Co-Parent Authorized!</h2>
+            </div>
+            <button id="add-parent-modal-close-btn" class="text-on-surface-variant hover:text-error text-2xl p-1">
+              <span class="material-symbols-outlined">close</span>
+            </button>
+          </div>
+
+          <div class="bg-emerald-500/10 border border-emerald-500/30 rounded-2xl p-4 text-xs text-emerald-100 leading-relaxed">
+            <strong class="text-white">${invitedEmail}</strong> can now tap <strong class="text-white">Continue with Google</strong> on their device to join <strong class="text-white">${escapeHtml(householdName)}</strong> automatically as a Parent Administrator.
+          </div>
+
+          <div class="bg-surface-container-high border-2 border-surface-container-highest rounded-2xl p-4 flex flex-col gap-2">
+            <span class="text-[10px] font-black uppercase tracking-wider text-on-surface-variant">Fallback Household Sync Code</span>
+            <div class="flex items-center justify-between gap-2">
+              <span class="font-mono text-lg font-black text-secondary tracking-wider">${codeText}</span>
+              <button id="add-parent-copy-code-btn" type="button" data-sync-code="${codeText}" class="bg-secondary text-on-secondary font-headline text-xs font-black px-3.5 py-2 rounded-xl chunky-btn-sm active:scale-95 hover:brightness-110 flex items-center gap-1.5">
+                <span class="material-symbols-outlined text-sm">content_copy</span>
+                <span>Copy Code</span>
+              </button>
+            </div>
+          </div>
+
+          <div class="flex flex-col gap-2">
+            <span class="text-[10px] font-black uppercase tracking-wider text-on-surface-variant">Shareable Sign-In Instruction</span>
+            <div class="bg-surface-container-lowest border border-surface-container-highest rounded-xl p-3 text-[11px] text-slate-300 leading-relaxed select-text">
+              ${escapeHtml(signInInstructions)}
+            </div>
+            <button id="add-parent-copy-instructions-btn" type="button" data-instructions="${escapeHtml(signInInstructions)}" class="w-full bg-surface-container-high hover:bg-surface-bright text-inverse-surface font-headline text-xs font-black py-2.5 rounded-xl border border-surface-container-highest flex items-center justify-center gap-1.5 active:scale-95">
+              <span class="material-symbols-outlined text-sm">content_copy</span>
+              <span>Copy Sign-In Instructions</span>
+            </button>
+          </div>
+
+          <div class="flex pt-2 border-t border-surface-container-highest">
+            <button id="add-parent-done-btn" type="button" class="w-full bg-emerald-500 hover:bg-emerald-400 text-[#090e1a] font-headline text-xs font-black py-3 rounded-xl chunky-btn shadow-sm active:scale-95">
+              Done
+            </button>
+          </div>
+        </div>
+      </div>
+    `;
+  }
+
   return `
     <div id="add-parent-modal-backdrop" class="fixed inset-0 bg-[#09141e]/85 backdrop-blur-md z-50 flex items-center justify-center p-4 animate-fade-in select-none">
       <div class="bg-surface-container border-4 border-secondary rounded-4xl p-6 max-w-md w-full card-shadow-lg flex flex-col gap-4">
@@ -4183,6 +4283,12 @@ function renderAddParentModal() {
           </button>
         </div>
 
+        ${addParentError ? `
+          <div id="add-parent-error" class="bg-error/15 border border-error/40 text-error text-xs font-bold rounded-xl px-3.5 py-2.5">
+            ${escapeHtml(addParentError)}
+          </div>
+        ` : ''}
+
         <div class="flex flex-col gap-4">
           <div>
             ${renderFormField({
@@ -4192,7 +4298,7 @@ function renderAddParentModal() {
               wrapperClass: null,
               controlHtml: `<input type="email" id="new-parent-email" placeholder="e.g. parent@family.com" class="w-full bg-surface-container-high border-2 border-surface-container-highest rounded-xl px-4 py-3 text-sm font-bold text-inverse-surface focus:border-secondary focus:outline-hidden" />`
             })}
-            <span class="text-[10px] text-on-surface-variant font-medium mt-1 block">Used for Google Sign-In and adult authorization permissions</span>
+            <span class="text-[10px] text-on-surface-variant font-medium mt-1 block">Used for automatic Google Sign-In discovery and adult authorization permissions</span>
           </div>
 
           ${renderFormField({
@@ -4214,11 +4320,11 @@ function renderAddParentModal() {
         </div>
 
         <div class="flex gap-2.5 pt-3 border-t border-surface-container-highest">
-          <button id="add-parent-cancel-btn" class="flex-1 bg-surface-container-high hover:bg-surface-bright text-inverse-surface font-headline text-xs font-black py-3 rounded-xl border border-surface-container-highest chunky-btn-sm active:scale-95">
+          <button id="add-parent-cancel-btn" type="button" class="flex-1 bg-surface-container-high hover:bg-surface-bright text-inverse-surface font-headline text-xs font-black py-3 rounded-xl border border-surface-container-highest chunky-btn-sm active:scale-95">
             Cancel
           </button>
-          <button id="add-parent-submit-btn" class="flex-1 bg-secondary text-on-secondary font-headline text-xs font-black py-3 rounded-xl chunky-btn border-secondary-container shadow-sm hover:brightness-110 active:scale-95">
-            Authorize Parent
+          <button id="add-parent-submit-btn" type="button" ${addParentSubmitting ? 'disabled' : ''} class="flex-1 bg-secondary text-on-secondary font-headline text-xs font-black py-3 rounded-xl chunky-btn border-secondary-container shadow-sm hover:brightness-110 active:scale-95 ${addParentSubmitting ? 'opacity-60 cursor-wait' : ''}">
+            ${addParentSubmitting ? 'Authorizing...' : 'Authorize Parent'}
           </button>
         </div>
 
@@ -7680,10 +7786,21 @@ export function attachParentPortalListeners() {
   });
 
   // PARENT ADMINISTRATOR MANAGEMENT LISTENERS
+  const closeAddParentModal = () => {
+    isAddParentModalOpen = false;
+    addParentSubmitting = false;
+    addParentError = '';
+    addParentSuccess = null;
+    store.notify();
+  };
+
   const addParentBtn = document.getElementById('admin-add-parent-btn');
   if (addParentBtn) {
     addParentBtn.addEventListener('click', () => {
       isAddParentModalOpen = true;
+      addParentSubmitting = false;
+      addParentError = '';
+      addParentSuccess = null;
       Sound.click();
       store.notify();
     });
@@ -7692,18 +7809,24 @@ export function attachParentPortalListeners() {
   const closeAddParentBtn = document.getElementById('add-parent-modal-close-btn');
   if (closeAddParentBtn) {
     closeAddParentBtn.addEventListener('click', () => {
-      isAddParentModalOpen = false;
       Sound.click();
-      store.notify();
+      closeAddParentModal();
     });
   }
 
   const cancelAddParentBtn = document.getElementById('add-parent-cancel-btn');
   if (cancelAddParentBtn) {
     cancelAddParentBtn.addEventListener('click', () => {
-      isAddParentModalOpen = false;
       Sound.click();
-      store.notify();
+      closeAddParentModal();
+    });
+  }
+
+  const doneAddParentBtn = document.getElementById('add-parent-done-btn');
+  if (doneAddParentBtn) {
+    doneAddParentBtn.addEventListener('click', () => {
+      Sound.click();
+      closeAddParentModal();
     });
   }
 
@@ -7711,51 +7834,207 @@ export function attachParentPortalListeners() {
   if (addParentBackdrop) {
     addParentBackdrop.addEventListener('click', (e) => {
       if (e.target === addParentBackdrop) {
-        isAddParentModalOpen = false;
-        store.notify();
+        closeAddParentModal();
+      }
+    });
+  }
+
+  const bannerCopyCodeBtn = document.getElementById('coparent-banner-copy-code-btn');
+  if (bannerCopyCodeBtn) {
+    bannerCopyCodeBtn.addEventListener('click', async () => {
+      const code = bannerCopyCodeBtn.getAttribute('data-sync-code') || '';
+      await copyTextToClipboard(code);
+      Sound.click();
+      const prev = bannerCopyCodeBtn.textContent;
+      bannerCopyCodeBtn.textContent = 'Copied!';
+      setTimeout(() => {
+        if (bannerCopyCodeBtn.isConnected) bannerCopyCodeBtn.textContent = prev;
+      }, 2000);
+    });
+  }
+
+  const modalCopyCodeBtn = document.getElementById('add-parent-copy-code-btn');
+  if (modalCopyCodeBtn) {
+    modalCopyCodeBtn.addEventListener('click', async () => {
+      const code = modalCopyCodeBtn.getAttribute('data-sync-code') || '';
+      await copyTextToClipboard(code);
+      Sound.click();
+      const labelSpan = modalCopyCodeBtn.querySelector('span:last-child');
+      if (labelSpan) {
+        const prev = labelSpan.textContent;
+        labelSpan.textContent = 'Copied!';
+        setTimeout(() => {
+          if (labelSpan.isConnected) labelSpan.textContent = prev;
+        }, 2000);
+      }
+    });
+  }
+
+  const modalCopyInstructionsBtn = document.getElementById('add-parent-copy-instructions-btn');
+  if (modalCopyInstructionsBtn) {
+    modalCopyInstructionsBtn.addEventListener('click', async () => {
+      const instructions = modalCopyInstructionsBtn.getAttribute('data-instructions') || '';
+      await copyTextToClipboard(instructions);
+      Sound.click();
+      const labelSpan = modalCopyInstructionsBtn.querySelector('span:last-child');
+      if (labelSpan) {
+        const prev = labelSpan.textContent;
+        labelSpan.textContent = 'Copied Instructions!';
+        setTimeout(() => {
+          if (labelSpan.isConnected) labelSpan.textContent = prev;
+        }, 2000);
       }
     });
   }
 
   const submitAddParentBtn = document.getElementById('add-parent-submit-btn');
   if (submitAddParentBtn) {
-    submitAddParentBtn.addEventListener('click', () => {
+    submitAddParentBtn.addEventListener('click', async () => {
+      if (addParentSubmitting) return;
       const email = document.getElementById('new-parent-email')?.value?.trim();
       const name = document.getElementById('new-parent-name')?.value?.trim();
       const role = document.getElementById('new-parent-role')?.value || 'admin';
 
       if (!email || !email.includes('@')) {
-        alert('Please enter a valid email address for the parent user.');
+        addParentError = 'Please enter a valid email address for the parent user.';
+        Sound.hit();
+        store.notify();
         return;
       }
 
-      const res = store.addParentUser({ email, displayName: name, role });
-      if (res.success) {
-        Sound.click();
-        isAddParentModalOpen = false;
-        firestoreSync.pushStateToCloud(true);
+      const state = store.getState();
+      const syncCode = (state.household?.syncCode || '').trim().toUpperCase();
+      const isOffline = typeof navigator !== 'undefined' && navigator.onLine === false;
+      const useLedger = !walletService.isLegacyLedger() && !isOffline && Boolean(syncCode);
+
+      const finishLocalFallback = () => {
+        const res = store.addParentUser({ email, displayName: name, role });
+        if (res.success) {
+          Sound.click();
+          if (!isOffline) firestoreSync.pushStateToCloud(true);
+          const handoff = {
+            email: res.parent?.email || email.toLowerCase(),
+            displayName: res.parent?.displayName || name || email.split('@')[0],
+            syncCode
+          };
+          addParentError = '';
+          addParentSuccess = handoff;
+          lastAuthorizedParent = handoff;
+          addParentSubmitting = false;
+          store.notify();
+        } else {
+          Sound.hit();
+          addParentError = res.error || 'Failed to add parent user.';
+          addParentSubmitting = false;
+          store.notify();
+        }
+      };
+
+      if (!useLedger) {
+        finishLocalFallback();
+        return;
+      }
+
+      addParentSubmitting = true;
+      addParentError = '';
+      store.notify();
+
+      try {
+        const res = await ledgerClient.run(
+          'addParent',
+          { email, displayName: name, role },
+          { code: syncCode, queueOnNetworkError: false }
+        );
+        const liveState = store.getState();
+        if (Array.isArray(res?.parents)) {
+          liveState.household.parents = res.parents;
+        }
+        if (Array.isArray(res?.parentEmails)) {
+          liveState.household.parentEmails = res.parentEmails;
+        }
+        store.saveState(false);
+
+        const handoff = {
+          email: res?.parent?.email || email.toLowerCase(),
+          displayName: res?.parent?.displayName || name || email.split('@')[0],
+          syncCode
+        };
+        addParentSuccess = handoff;
+        lastAuthorizedParent = handoff;
+        addParentSubmitting = false;
+        Sound.fanfare();
         store.notify();
-      } else {
+      } catch (err) {
+        const code = String(err?.code || '').toLowerCase();
+        if (code === 'unavailable' || code === 'functions/unavailable') {
+          finishLocalFallback();
+          return;
+        }
         Sound.hit();
-        alert(res.error || 'Failed to add parent user.');
+        addParentSubmitting = false;
+        addParentError = err?.message || 'Could not authorize parent. Please try again.';
+        store.notify();
       }
     });
   }
 
   document.querySelectorAll('.remove-parent-btn').forEach((btn) => {
-    btn.addEventListener('click', (e) => {
+    btn.addEventListener('click', async (e) => {
       e.stopPropagation();
-      const targetId = btn.getAttribute('data-remove-parent');
-      if (!targetId) return;
-      if (confirm('Are you sure you want to remove this parent administrator from the household?')) {
-        const res = store.removeParentUser(targetId);
+      const targetId = btn.getAttribute('data-remove-parent') || '';
+      const targetUid = btn.getAttribute('data-remove-parent-uid') || '';
+      const targetEmail = btn.getAttribute('data-remove-parent-email') || '';
+      if (!targetId && !targetUid && !targetEmail) return;
+      if (!confirm('Are you sure you want to remove this parent administrator from the household?')) return;
+
+      const state = store.getState();
+      const syncCode = (state.household?.syncCode || '').trim().toUpperCase();
+      const isOffline = typeof navigator !== 'undefined' && navigator.onLine === false;
+      const useLedger = !walletService.isLegacyLedger() && !isOffline && Boolean(syncCode);
+
+      const finishLocalRemove = () => {
+        const res = store.removeParentUser(targetUid || targetEmail || targetId);
         if (res.success) {
           Sound.click();
-          firestoreSync.pushStateToCloud(true);
+          if (lastAuthorizedParent && targetEmail && lastAuthorizedParent.email.toLowerCase() === targetEmail.toLowerCase()) {
+            lastAuthorizedParent = null;
+          }
+          if (!isOffline) firestoreSync.pushStateToCloud(true);
           store.notify();
         } else {
           alert(res.error || 'Cannot remove parent.');
         }
+      };
+
+      if (!useLedger) {
+        finishLocalRemove();
+        return;
+      }
+
+      try {
+        const res = await ledgerClient.run(
+          'removeParent',
+          { uid: targetUid, email: targetEmail, targetId },
+          { code: syncCode, queueOnNetworkError: false }
+        );
+        const liveState = store.getState();
+        if (Array.isArray(res?.parents)) liveState.household.parents = res.parents;
+        if (Array.isArray(res?.parentUids)) liveState.household.parentUids = res.parentUids;
+        if (Array.isArray(res?.parentEmails)) liveState.household.parentEmails = res.parentEmails;
+        if (lastAuthorizedParent && targetEmail && lastAuthorizedParent.email.toLowerCase() === targetEmail.toLowerCase()) {
+          lastAuthorizedParent = null;
+        }
+        store.saveState(false);
+        Sound.click();
+        store.notify();
+      } catch (err) {
+        const code = String(err?.code || '').toLowerCase();
+        if (code === 'unavailable' || code === 'functions/unavailable') {
+          finishLocalRemove();
+          return;
+        }
+        Sound.hit();
+        alert(err?.message || 'Cannot remove parent.');
       }
     });
   });

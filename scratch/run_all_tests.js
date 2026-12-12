@@ -239,6 +239,8 @@ const testFiles = [
   'scratch/verify_canvas_helpers.mjs',
   // Fail-closed safety moderation and structured fallback telemetry across all 5 modules:
   'scratch/verify_fail_closed_safety_telemetry.mjs',
+  // Server-managed co-parent invites and automatic email discovery:
+  'scratch/verify_coparent_invites.mjs',
   // Structured usage logs and threshold ntfy alerts across all 5 runtimes:
   'scratch/verify_usage_logs_and_ntfy_alerts.mjs',
   // Auth wall modal & join validation hardening:

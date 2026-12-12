@@ -975,13 +975,16 @@ class FirestoreSyncService {
         revokedDeviceIds: state.revokedDeviceIds || []
       };
 
-      // Only include parentUids / parentEmails when non-empty so non-parent devices never
-      // overwrite Firestore's parent claims with [] (which triggers permission-denied).
-      if (Array.isArray(state.household?.parentUids) && state.household.parentUids.length > 0) {
-        pushPayload.parentUids = state.household.parentUids;
-      }
-      if (Array.isArray(state.household?.parentEmails) && state.household.parentEmails.length > 0) {
-        pushPayload.parentEmails = state.household.parentEmails;
+      // Only include parentUids / parentEmails in legacy mode (and when non-empty) so non-parent
+      // devices never overwrite Firestore's parent claims with [] and authoritative/migrating
+      // pushes never trip isAllowedAuthoritativeHouseholdUpdate in firestore.rules.
+      if (!isAuthoritative) {
+        if (Array.isArray(state.household?.parentUids) && state.household.parentUids.length > 0) {
+          pushPayload.parentUids = state.household.parentUids;
+        }
+        if (Array.isArray(state.household?.parentEmails) && state.household.parentEmails.length > 0) {
+          pushPayload.parentEmails = state.household.parentEmails;
+        }
       }
 
       if (!isAuthoritative) {
