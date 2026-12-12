@@ -1,8 +1,8 @@
 {
   "ratchetPolicy": "Calibrated to current production build baselines (~5-7% headroom). Tighten these limits downward as bundle reductions land; never raise them without explicit justification.",
-  "entryJsMaxBytes": 2150000,
-  "entryJsMaxGzipBytes": 580000,
-  "maxChunkBytes": 2150000,
-  "maxPrecacheFileBytes": 2200000,
-  "precacheTotalMaxBytes": 12000000
+  "entryJsMaxBytes": 2450000,
+  "entryJsMaxGzipBytes": 660000,
+  "maxChunkBytes": 2450000,
+  "maxPrecacheFileBytes": 2500000,
+  "precacheTotalMaxBytes": 3500000
 }

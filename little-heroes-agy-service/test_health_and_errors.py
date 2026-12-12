@@ -1,0 +1,181 @@
+"""
+Tests for little-heroes-agy-service health/readiness probes, global error handling,
+and 503 propagation across rex_audio, specialist agents, and proactive triggers.
+"""
+from __future__ import annotations
+
+import os
+import sys
+import time
+import types
+import unittest
+from pathlib import Path
+from unittest.mock import AsyncMock, MagicMock, patch
+
+SERVICE_DIR = Path(__file__).resolve().parent
+if str(SERVICE_DIR) not in sys.path:
+    sys.path.insert(0, str(SERVICE_DIR))
+
+
+def _install_stub_modules():
+    """Install lightweight stubs for google.antigravity and firebase_admin if not installed."""
+    if "google.antigravity" not in sys.modules:
+        google_mod = sys.modules.setdefault("google", types.ModuleType("google"))
+        agy_mod = types.ModuleType("google.antigravity")
+        agy_types = types.ModuleType("google.antigravity.types")
+
+        class _StubObj:
+            def __init__(self, *args, **kwargs):
+                self.args = args
+                self.kwargs = kwargs
+
+        class _AgentBehavior:
+            AUTONOMOUS = "AUTONOMOUS"
+
+        agy_types.SubagentConfig = _StubObj
+        agy_types.SubagentCapabilities = _StubObj
+        agy_types.AgentBehavior = _AgentBehavior
+        agy_types.BudgetConfig = _StubObj
+        agy_types.CapabilitiesConfig = _StubObj
+        agy_types.CompactionConfig = _StubObj
+
+        class _StubAgent:
+            def __init__(self, config):
+                self.config = config
+
+            async def __aenter__(self):
+                return self
+
+            async def __aexit__(self, exc_type, exc, tb):
+                return False
+
+            async def chat(self, *args, **kwargs):
+                raise RuntimeError("stub agent failure")
+
+        agy_mod.Agent = _StubAgent
+        agy_mod.LocalAgentConfig = _StubObj
+        agy_mod.ToolContext = _StubObj
+        agy_mod.types = agy_types
+        agy_mod.__getattr__ = lambda _name: _StubObj
+        agy_types.__getattr__ = lambda _name: _StubObj
+        google_mod.antigravity = agy_mod
+        sys.modules["google.antigravity"] = agy_mod
+        sys.modules["google.antigravity.types"] = agy_types
+
+    if "firebase_admin" not in sys.modules:
+        fb_mod = types.ModuleType("firebase_admin")
+        fb_mod.initialize_app = MagicMock()
+        fb_creds = types.ModuleType("firebase_admin.credentials")
+        fb_creds.Certificate = MagicMock()
+        fb_firestore = types.ModuleType("firebase_admin.firestore")
+        fb_firestore.client = MagicMock()
+        fb_mod.credentials = fb_creds
+        fb_mod.firestore = fb_firestore
+        sys.modules["firebase_admin"] = fb_mod
+        sys.modules["firebase_admin.credentials"] = fb_creds
+        sys.modules["firebase_admin.firestore"] = fb_firestore
+
+
+_install_stub_modules()
+
+from fastapi.testclient import TestClient  # noqa: E402
+import main as agy_main  # noqa: E402
+
+
+class TestAgyHealthAndErrors(unittest.TestCase):
+    def setUp(self):
+        self.client = TestClient(agy_main.app, raise_server_exceptions=False)
+
+    def test_liveness_health_routes(self):
+        for route in ("/health", "/api/rex/health"):
+            res = self.client.get(route)
+            self.assertEqual(res.status_code, 200)
+            self.assertEqual(res.json()["status"], "ok")
+
+    def test_ready_returns_200_when_gemini_and_firestore_ok(self):
+        with patch.dict(os.environ, {"GEMINI_API_KEY": "test-key"}, clear=False), \
+             patch.object(agy_main, "_check_firestore_sync", return_value=None):
+            for route in ("/ready", "/api/rex/ready"):
+                res = self.client.get(route)
+                self.assertEqual(res.status_code, 200)
+                body = res.json()
+                self.assertEqual(body["status"], "ok")
+                self.assertTrue(body["checks"]["gemini"]["ok"])
+                self.assertTrue(body["checks"]["firestore"]["ok"])
+
+    def test_ready_returns_503_when_gemini_missing(self):
+        env = {k: v for k, v in os.environ.items() if k not in ("GEMINI_API_KEY", "USE_VERTEX")}
+        with patch.dict(os.environ, env, clear=True), \
+             patch.object(agy_main, "_check_firestore_sync", return_value=None):
+            res = self.client.get("/ready")
+            self.assertEqual(res.status_code, 503)
+            body = res.json()
+            self.assertEqual(body["status"], "degraded")
+            self.assertFalse(body["checks"]["gemini"]["ok"])
+
+    def test_ready_returns_503_when_firestore_fails_or_times_out(self):
+        with patch.dict(os.environ, {"GEMINI_API_KEY": "test-key"}, clear=False), \
+             patch.object(agy_main, "_check_firestore_sync", side_effect=RuntimeError("firestore unreachable")):
+            res = self.client.get("/api/rex/ready")
+            self.assertEqual(res.status_code, 503)
+            body = res.json()
+            self.assertEqual(body["status"], "degraded")
+            self.assertFalse(body["checks"]["firestore"]["ok"])
+
+        def _slow():
+            time.sleep(0.2)
+
+        with patch.dict(os.environ, {"GEMINI_API_KEY": "test-key"}, clear=False), \
+             patch.object(agy_main, "READINESS_TIMEOUT_SECONDS", 0.02), \
+             patch.object(agy_main, "_check_firestore_sync", side_effect=_slow):
+            res = self.client.get("/ready")
+            self.assertEqual(res.status_code, 503)
+            self.assertEqual(res.json()["checks"]["firestore"]["error"], "timeout")
+
+    def test_global_exception_handler_returns_500_json_for_unguarded_routes(self):
+        with patch.object(agy_main, "get_quest_guidance", new=AsyncMock(side_effect=ValueError("unexpected bug"))):
+            res = self.client.post("/api/rex/quest-guide", json={"heroName": "Leo", "level": 2})
+            self.assertEqual(res.status_code, 500)
+            body = res.json()
+            self.assertEqual(body["error"], "Internal server error")
+
+    def test_rex_audio_returns_503_on_failure(self):
+        with patch.object(agy_main, "chat_with_rex_audio", new=AsyncMock(side_effect=RuntimeError("model down"))):
+            res = self.client.post(
+                "/api/rex/audio",
+                files={"audio": ("voice.webm", b"fake-audio-bytes", "audio/webm")},
+                data={"heroName": "Leo"},
+            )
+            self.assertEqual(res.status_code, 503)
+            self.assertIn("unavailable", res.json()["detail"].lower())
+
+    def test_specialist_agents_propagate_503_and_proactive_reports_degraded_on_error(self):
+        # All 4 specialist agents use the stubbed Agent which raises RuntimeError -> HTTP 503.
+        cases = [
+            ("/api/rex/battle-coach", {"bossId": "sugar_bandit", "heroName": "Leo"}),
+            ("/api/rex/quest-guide", {"heroName": "Leo", "level": 2}),
+            ("/api/rex/bedtime-story", {"heroName": "Leo", "actNumber": 1}),
+            ("/api/rex/parent-report", {"childName": "Leo", "weekLabel": "This Week"}),
+        ]
+        for path, payload in cases:
+            with self.subTest(path=path):
+                res = self.client.post(path, json=payload)
+                self.assertEqual(res.status_code, 503, f"Expected 503 for {path}, got {res.status_code}: {res.text}")
+
+        # Proactive triggers use explicit degraded telemetry (degraded=True + fallback_reason)
+        # verified by scratch/verify_fail_closed_safety_telemetry.mjs.
+        proactive_cases = [
+            {"triggerType": "bedtime_checkin", "heroName": "Leo", "brushedEveningToday": False},
+            {"triggerType": "morning_streak", "heroName": "Leo", "streak": 4},
+        ]
+        for payload in proactive_cases:
+            with self.subTest(path="/api/rex/proactive", trigger=payload["triggerType"]):
+                res = self.client.post("/api/rex/proactive", json=payload)
+                self.assertEqual(res.status_code, 200)
+                body = res.json()
+                self.assertTrue(body["degraded"])
+                self.assertEqual(body["fallback_reason"], "exception:RuntimeError")
+
+
+if __name__ == "__main__":
+    unittest.main()

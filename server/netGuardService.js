@@ -19,6 +19,7 @@ import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { promises as dns } from 'node:dns';
 import os from 'node:os';
 import path from 'node:path';
+import { logger } from './logger.js';
 import {
   BEDTIME_GROUP, EXTEND_MINUTES, KIDS_GROUP, MAX_EXTEND_MINUTES, NETGUARD_TAG, REASON_TEXT, SAFE_HOSTS,
   buildRules, desiredState, isRoutineWindow, msUntil, normalizeClient, sanitizeSettings, sanitizeTablets
@@ -28,6 +29,7 @@ import { isFamilyNetworkRequest, hasValidRelayToken } from './localAiService.js'
 import { getPiRelayConfig } from './piRelayService.js';
 import { isKnownHouseholdCode } from './calendarService.js';
 import { sendNtfy } from './ntfyService.js';
+import { tracedFetch } from './tracedFetch.js';
 
 const TICK_MS = 60 * 1000;
 const RULES_REFRESH_MS = 6 * 60 * 60 * 1000;
@@ -70,7 +72,8 @@ export function createNetGuardService({
   resolver = dns,
   notify = (kind, data) => sendNtfy(kind, data),
   now = () => Date.now(),
-  fileIo = { readFile, writeFile, rename, mkdir }
+  fileIo = { readFile, writeFile, rename, mkdir },
+  logger = null
 } = {}) {
   const config = getNetGuardConfig(env);
   const api = pihole || (config.local ? createPiholeClient({ config: getPiholeConfig(env), fetchImpl }) : null);
@@ -337,21 +340,26 @@ export function createNetGuardService({
   async function relayToPi(body) {
     const cfg = getPiRelayConfig(env);
     if (!cfg) return null;
-    const controller = new AbortController();
-    const t = setTimeout(() => controller.abort(), RELAY_TIMEOUT_MS);
     try {
-      const res = await fetchImpl(`${cfg.url}/netguard`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${cfg.token}` },
-        body: JSON.stringify(body),
-        signal: controller.signal
-      });
+      const res = await tracedFetch(
+        `${cfg.url}/netguard`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${cfg.token}` },
+          body: JSON.stringify(body)
+        },
+        {
+          fetchImpl,
+          timeoutMs: RELAY_TIMEOUT_MS,
+          target: 'pi-netguard-relay',
+          env,
+          logger
+        }
+      );
       const data = await res.json().catch(() => null);
       return { status: res.ok ? 200 : (res.status === 403 || res.status === 404 ? res.status : 502), data: data || { configured: false, error: 'The family Pi did not answer' } };
     } catch {
       return { status: 502, data: { configured: false, error: 'The family Pi did not answer' } };
-    } finally {
-      clearTimeout(t);
     }
   }
 
@@ -386,7 +394,7 @@ export function createNetGuardService({
       const out = await serial(() => act(body));
       return res.status(out.status).json(out.data);
     } catch (err) {
-      console.warn('Tablet internet (Pi-hole) change failed:', err?.message || err);
+      logger.warn('Tablet internet (Pi-hole) change failed', { event: 'netguard_change_error', status: 502, error: String(err?.message || err).slice(0, 300) });
       const data = await status().catch(() => ({ configured: true }));
       return res.status(502).json({ ...data, ok: false, piholeOk: false, error: err?.message || 'Pi-hole change failed' });
     }
@@ -394,7 +402,7 @@ export function createNetGuardService({
 
   function start() {
     if (!config.local || timer) return;
-    const tick = () => serial(() => reconcile()).catch((err) => console.warn('Tablet internet check failed:', err?.message || err));
+    const tick = () => serial(() => reconcile()).catch((err) => logger.warn('Tablet internet check failed', { event: 'netguard_reconcile_error', error: String(err?.message || err).slice(0, 300) }));
     timer = setInterval(tick, TICK_MS);
     timer.unref?.();
     setTimeout(tick, 5000).unref?.();
