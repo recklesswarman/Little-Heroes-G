@@ -32,6 +32,7 @@ async function loadPetCompanionModule() {
   const stripped = stripTypeScriptTypes(rawTs, { mode: 'transform' });
 
   const companionGuard = await import(new URL('../shared/storyEngine/companionGuard.js', import.meta.url));
+  const petPersonas = await import(new URL('../shared/petPersonas.js', import.meta.url));
   const cjsCode = stripped
     .replace(/import\s+\{[\s\S]*?\}\s+from\s+["']firebase-functions\/v2\/https["'];?/g,
       'const { onCall, HttpsError } = __deps.https;')
@@ -43,12 +44,14 @@ async function loadPetCompanionModule() {
       'const { FieldValue, getFirestore, Timestamp } = __deps.firestore;')
     .replace(/import\s+\{[\s\S]*?\}\s+from\s+["']\.\/storyEngine\/companionGuard["'];?/g,
       'const { CHAT_SAFETY_SETTINGS, TECHNICAL_REASONS, cleanTopics, describeReplyShape, companionSafetyRule, guardChildMessage, guardCompanionReply, safeCompanionLine } = __deps.companionGuard;')
+    .replace(/import\s+\{[\s\S]*?\}\s+from\s+["']\.\/petPersonas["'];?/g,
+      'const { resolvePetPersona } = __deps.petPersonas;')
     .replace(/import\s+\{[\s\S]*?\}\s+from\s+["']\.\/logging["'];?/g,
       'const { errorSummary, extractRequestIdFromHeaders, logInfo, logWarn } = __deps.logging;')
     .replace(/export\s+async\s+function\s+(\w+)/g, 'async function $1')
     .replace(/export\s+function\s+(\w+)/g, 'function $1')
     .replace(/export\s+const\s+(\w+)/g, 'const $1')
-    + '\nmodule.exports = { handleChatWithPet, chatWithPet, normalizeHouseholdCode, validateHeroId };\n';
+    + '\nmodule.exports = { handleChatWithPet, chatWithPet, normalizeHouseholdCode, validateHeroId, resolveAgeTier };\n';
 
   const mod = { exports: {} };
   const sandbox = {
@@ -90,6 +93,7 @@ async function loadPetCompanionModule() {
         Timestamp: { fromDate: (d) => ({ toDate: () => d, _date: d }) },
       },
       companionGuard,
+      petPersonas,
       logging: {
         errorSummary: (err) => (err instanceof Error ? { name: err.name, message: err.message } : { message: String(err) }),
         extractRequestIdFromHeaders: (headers) => headers?.['x-request-id'] || 'test-request-id',
@@ -136,6 +140,19 @@ function createMockDb(initialDocs = {}) {
             accessLog.push({ op: 'query', path: collPath });
             const items = subcollections.get(collPath) || [];
             return { docs: items.map((item, i) => ({ id: `q_${i}`, data: () => item })) };
+          },
+          orderBy() {
+            return {
+              limit() {
+                return {
+                  async get() {
+                    accessLog.push({ op: 'query', path: collPath });
+                    const items = subcollections.get(collPath) || [];
+                    return { docs: items.map((item, i) => ({ id: `h_${i}`, data: () => item })) };
+                  },
+                };
+              },
+            };
           },
         };
       },
@@ -322,7 +339,7 @@ await check('allows authorized household member (subcollection hero) to chat and
 
   assert.equal(ai.calls, 1);
   assert.equal(res.reply, '*Happy Dino Giggle!* Awesome brushing, Milo!');
-  assert.equal(res.petName, 'Rex the Dino');
+  assert.equal(res.petName, 'Rex the T-Rex');
   const history = db.subcollections.get('heroes/hero_milo/chatHistory') || [];
   assert.equal(history.length, 2, 'should persist both user and model turns');
   assert.equal(history[0].role, 'user');

@@ -7,6 +7,7 @@ import { FieldValue, getFirestore, Timestamp } from "firebase-admin/firestore";
 import {
   CHAT_SAFETY_SETTINGS, TECHNICAL_REASONS, cleanTopics, describeReplyShape, companionSafetyRule, guardChildMessage, guardCompanionReply, safeCompanionLine,
 } from "./storyEngine/companionGuard";
+import { resolvePetPersona } from "./petPersonas";
 import { errorSummary, extractRequestIdFromHeaders, logInfo, logWarn } from "./logging";
 
 if (!getApps().length) {
@@ -22,6 +23,7 @@ export interface ChatWithPetData {
   currentHabit?: string;
   petId?: string;
   ageTier?: string;
+  childAge?: number;
   clientHour?: number;
   timezoneOffsetMinutes?: number;
   // The household's topics to avoid (from Story Controls). They can only add to the server's own list.
@@ -75,6 +77,21 @@ function sanitizeInterestTags(list: unknown): string[] {
     if (out.length >= 8) break;
   }
   return out;
+}
+
+export function resolveAgeTier(ageTier?: unknown, childAge?: unknown): "toddler" | "kid" {
+  if (typeof ageTier === "string") {
+    const normalized = ageTier.trim().toLowerCase();
+    if (normalized === "kid") return "kid";
+    if (normalized === "toddler") return "toddler";
+  }
+  if (childAge !== undefined && childAge !== null && childAge !== "") {
+    const numericAge = Number(childAge);
+    if (Number.isFinite(numericAge)) {
+      return numericAge >= 5 ? "kid" : "toddler";
+    }
+  }
+  return "toddler";
 }
 
 export interface ChatWithPetDeps {
@@ -152,7 +169,8 @@ export async function handleChatWithPet(
     message,
     currentHabit,
     petId,
-    ageTier = "toddler",
+    ageTier,
+    childAge,
     clientHour,
     timezoneOffsetMinutes,
     avoidTopics: clientAvoidTopics,
@@ -198,55 +216,10 @@ export async function handleChatWithPet(
     const childName = (passedChildName && passedChildName.trim())
       || (passedHeroName && passedHeroName.trim())
       || (heroId && heroId !== "hero_1" && heroId !== "hero_demo_1" ? heroId.trim() : "Little Hero");
-    const selectedPet = (petId || "rex").toLowerCase();
 
-    // 1. Multi-Pet Character Persona Engine
-    const PET_PROFILES: Record<string, { name: string; restingPlace: string; soundEffects: string; personality: string; favoriteHabit: string }> = {
-      rex: {
-        name: "Rex the Dino",
-        restingPlace: "dino cave",
-        soundEffects: "*Happy Dino Giggle!*, *Gently Stomps!*, *ROAR!*",
-        personality: "energetic, cheerful, playful green dinosaur buddy",
-        favoriteHabit: "brushing teeth and stomping away sugar bugs"
-      },
-      aqua_drake: {
-        name: "Aqua Drake",
-        restingPlace: "water grotto",
-        soundEffects: "*Splish Splash!*, *Gentle Bubble Pop!*, *Happy Water Swirl!*",
-        personality: "gentle, soothing, oceanic water dragon companion",
-        favoriteHabit: "drinking fresh water and splashing in bath time"
-      },
-      aqua: {
-        name: "Aqua Drake",
-        restingPlace: "water grotto",
-        soundEffects: "*Splish Splash!*, *Gentle Bubble Pop!*, *Happy Water Swirl!*",
-        personality: "gentle, soothing, oceanic water dragon companion",
-        favoriteHabit: "drinking fresh water and splashing in bath time"
-      },
-      bella: {
-        name: "Bella the Bunny",
-        restingPlace: "cozy burrow",
-        soundEffects: "*Hop Hop!*, *Wiggle Nose!*, *Happy Bunny Chirp!*",
-        personality: "bouncy, sweet, tidy bunny companion",
-        favoriteHabit: "cleaning up toys and eating crunchy healthy veggies"
-      },
-      barnaby: {
-        name: "Barnaby the Bear",
-        restingPlace: "warm den",
-        soundEffects: "*Warm Bear Hug!*, *Gentle Grumble!*, *Cozy Snuggle!*",
-        personality: "strong, brave, grounding, cuddly bear companion",
-        favoriteHabit: "being brave and getting good bedtime sleep"
-      },
-      pip: {
-        name: "Pip the Phoenix",
-        restingPlace: "golden nest",
-        soundEffects: "*Flap Flap!*, *Sparkle Chime!*, *Golden Glow!*",
-        personality: "radiant, curious, enthusiastic baby firebird",
-        favoriteHabit: "reading stories, homework, and counting stars"
-      }
-    };
-
-    const pet = PET_PROFILES[selectedPet] || PET_PROFILES.rex;
+    // 1. Multi-Pet Character Persona Engine (canonical 24-pet catalog + legacy aliases)
+    const pet = resolvePetPersona(petId);
+    const canonicalPetId = pet.id;
 
     // 2. Retrieve Parental Controls & Guardrails from Firestore
     let parentRules: {
@@ -331,7 +304,8 @@ export async function handleChatWithPet(
     }
 
     // 3. Dynamic Persona System Instruction
-    const isToddler = ageTier === "toddler";
+    const effectiveAgeTier = resolveAgeTier(ageTier, childAge);
+    const isToddler = effectiveAgeTier === "toddler";
     const REX_TODDLER_PROMPT = `
 You are ${pet.name}, a ${pet.personality} talking to a 3-to-4-year-old child named ${childName}.
 RULES FOR TODDLER MODE:
@@ -371,7 +345,7 @@ You are ${pet.name}, a ${pet.personality} talking to ${childName} (ages 5–8).
       injectedSystemInstruction += `\nREADING LEVEL: ${READING_LEVEL_HINTS[rawReadingLevel]}.`;
     }
 
-    // 4. Conversational Memory: Fetch recent chat history
+    // 4. Conversational Memory: Fetch recent chat history for the active pet only
     const contents: Array<{ role: "user" | "model"; parts: Array<{ text: string }> }> = [];
     try {
       if (heroId && heroId !== "Little Hero") {
@@ -379,6 +353,7 @@ You are ${pet.name}, a ${pet.personality} talking to ${childName} (ages 5–8).
           .collection("heroes")
           .doc(heroId)
           .collection("chatHistory")
+          .where("petId", "==", canonicalPetId)
           .orderBy("createdAt", "desc")
           .limit(4)
           .get();
@@ -494,12 +469,13 @@ You are ${pet.name}, a ${pet.personality} talking to ${childName} (ages 5–8).
         await chatColl.add({
           role: "user",
           text: message,
+          petId: canonicalPetId,
           createdAt: FieldValue.serverTimestamp(),
         });
         await chatColl.add({
           role: "model",
           text: replyText,
-          petId: selectedPet,
+          petId: canonicalPetId,
           petName: pet.name,
           createdAt: FieldValue.serverTimestamp(),
         });

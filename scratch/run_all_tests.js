@@ -270,7 +270,9 @@ const testFiles = [
   // Guided first-visit hero setup wizard & inline profile editing:
   'scratch/verify_onboarding_and_inline_profile_edit.mjs',
   // Sanctuary hub consolidation, unified 4-slot gear state, legacy redirects & ProfileView theme dedup:
-  'scratch/verify_sanctuary_hub_and_gear_consolidation.mjs'
+  'scratch/verify_sanctuary_hub_and_gear_consolidation.mjs',
+  // Shared 24-pet persona catalog parity, unified chatWithPet adapter, and per-pet history index:
+  'scratch/verify_pet_personas_and_chat_adapter.mjs'
 ];
 
 const TIMEOUT_MS = 180000;

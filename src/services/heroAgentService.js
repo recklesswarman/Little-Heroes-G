@@ -1,24 +1,12 @@
-import { getApp } from "firebase/app";
-import { getFunctions, httpsCallable } from "firebase/functions";
-import { auth, ensureAuthReady, functions as existingFunctions } from "../config/firebase.js";
-import { signInAnonymously } from "firebase/auth";
+import { ensureAuthReady } from "../config/firebase.js";
 import { speakCompanion } from "./voiceService.js";
 import { store } from "../state/store.js";
 import { PATH_OF_VALOR_WAYPOINTS } from "../data/worldMapData.js";
 import { getPetById, PETS_DATABASE } from "../data/petsData.js";
 import { askRexAgent, applyRexActions } from './rexAgentClient.js';
 import { rexUrl } from "./serverApi.js";
-import { guardOutgoingMessage, guardRexData, guardReplyText, guardTextField, householdAvoidTopics, logServerSafetyEvents, admitCompanionTurn } from './companionSafety.js';
-
-// Initialize functions using centralized configuration with explicit us-central1 region
-let functions = existingFunctions;
-if (!functions) {
-  try {
-    functions = getFunctions(getApp(), "us-central1");
-  } catch {
-    functions = getFunctions();
-  }
-}
+import { cloudFunctionsService } from "./cloudFunctionsService.js";
+import { guardOutgoingMessage, guardRexData, guardReplyText, guardTextField, admitCompanionTurn } from './companionSafety.js';
 
 // ── AGY Rex microservice URL ──────────────────────────────────────────────────
 // In development, VITE_AGY_REX_URL can point at a local uvicorn server (python main.py).
@@ -210,48 +198,40 @@ export async function talkToRexAGY(message, heroId = null, petId = null) {
     console.warn("[heroAgentService] AGY Rex service unavailable, falling back:", err?.message || err);
   }
 
-  // ── 2. Cloud Function fallback (chatWithPet directly) ──────────────────────
+  // ── 2. Cloud Function fallback (via unified cloudFunctionsService.chatWithPet) ──
   try {
     if (!householdCode) {
       throw new Error("No active household code for chatWithPet");
     }
-    const user = (await ensureAuthReady?.()) || auth?.currentUser || null;
-    if (!user && auth) {
-      try { await signInAnonymously(auth); } catch {}
-    }
-    if (auth && !auth.currentUser) {
-      throw new Error("Firebase auth required for chatWithPet");
-    }
-    const isToddler = store.isEasyMode?.() ?? true;
-    const chatWithPetFn = httpsCallable(functions, "chatWithPet");
+    await ensureAuthReady?.();
     const now = new Date();
     const targetHero = (state.heroes || []).find((h) => h && h.id === effectiveHeroId) || state.selectedHero || {};
     const heroRules = store.getCompanionRules?.(effectiveHeroId) || {};
-    const result = await chatWithPetFn({
+    const cfRes = await cloudFunctionsService.chatWithPet({
       householdCode,
       heroId: effectiveHeroId,
       message,
       petId: effectivePetId,
+      petName: safetyCtx.petName,
       childName: heroName,
       heroName,
-      ageTier: isToddler ? "toddler" : "kid",
       clientHour: now.getHours(),
       timezoneOffsetMinutes: now.getTimezoneOffset(),
-      avoidTopics: householdAvoidTopics(),
       focusHabits: heroRules.focusAreas,
       interests: Array.isArray(targetHero.interests) ? targetHero.interests : [],
       readingLevel: targetHero.readingLevel || 'early',
     });
-    logServerSafetyEvents(result.data.safetyEvents, effectiveHeroId);
-    const safe = guardReplyText(result.data.reply, safetyCtx);
-    return { reply: safe.text, emotion: safe.blocked ? 'calm' : 'excited', voiceTone: safe.blocked ? 'gentle' : 'energetic' };
+    if (cfRes?.reply && !cfRes.offline && !cfRes.fallback) {
+      return { reply: cfRes.reply, emotion: cfRes.blocked ? 'calm' : 'excited', voiceTone: cfRes.blocked ? 'gentle' : 'energetic' };
+    }
   } catch {
-    return {
-      reply: `*Happy cheer!* Rawr! Great job, ${heroName}! Let's explore and have fun together! 🦖✨`,
-      emotion: 'excited',
-      voiceTone: 'energetic',
-    };
+    // Fall through to resilient local cheer below
   }
+  return {
+    reply: `*Happy cheer!* Rawr! Great job, ${heroName}! Let's explore and have fun together! 🦖✨`,
+    emotion: 'excited',
+    voiceTone: 'energetic',
+  };
 }
 
 /**
