@@ -6,7 +6,7 @@ import { ledgerClient } from '../services/ledgerClient.js';
 import { attachLedgerBridge } from '../services/ledgerStoreBridge.js';
 import { CURRENCIES } from '../../shared/ledger/currencies.js';
 import { activityTxnId } from '../../shared/ledger/ids.js';
-import { mergeCustomPets, buildPetList, findCustomPet } from './customPets.js';
+import { mergeCustomPets, buildPetList, findCustomPet, resolvePet } from './customPets.js';
 import {
   sanitizeInterests,
   sanitizeReadingLevel,
@@ -775,14 +775,14 @@ class Store {
           parsed.petEconomyMigrationApplied = true;
           if (parsed.heroes && parsed.heroes.length > 0) {
             parsed.heroes.forEach((h) => {
-              const validActive = h.activePetId ? getPetById(h.activePetId) : null;
+              const validActive = h.activePetId ? resolvePet(parsed.customPets, h.activePetId) : null;
               h.activePetId = validActive ? String(validActive.id) : '1';
               h.unlockedPetIds = [h.activePetId];
               h.hasChosenStarterPet = true;
             });
           }
           if (parsed.selectedHero) {
-            const validActive = parsed.selectedHero.activePetId ? getPetById(parsed.selectedHero.activePetId) : null;
+            const validActive = parsed.selectedHero.activePetId ? resolvePet(parsed.customPets, parsed.selectedHero.activePetId) : null;
             parsed.selectedHero.activePetId = validActive ? String(validActive.id) : '1';
             parsed.selectedHero.unlockedPetIds = [parsed.selectedHero.activePetId];
             parsed.selectedHero.hasChosenStarterPet = true;
@@ -865,7 +865,9 @@ class Store {
 
         if (parsed.heroes && parsed.heroes.length > 0) {
           parsed.heroes.forEach((h) => {
-            const validActive = h.activePetId ? getPetById(h.activePetId) : null;
+            // resolvePet, not getPetById: the catalog lookup answers Rex for a
+            // Parent Studio pet's id, which would swap the kid's pet on every load.
+            const validActive = h.activePetId ? resolvePet(parsed.customPets, h.activePetId) : null;
             if (h.hasChosenStarterPet === false) {
               h.activePetId = validActive ? String(validActive.id) : null;
               h.unlockedPetIds = Array.isArray(h.unlockedPetIds) ? h.unlockedPetIds.map(String) : [];
@@ -922,7 +924,7 @@ class Store {
         }
 
         if (parsed.selectedHero) {
-          const validActive = parsed.selectedHero.activePetId ? getPetById(parsed.selectedHero.activePetId) : null;
+          const validActive = parsed.selectedHero.activePetId ? resolvePet(parsed.customPets, parsed.selectedHero.activePetId) : null;
           if (parsed.selectedHero.hasChosenStarterPet === false) {
             parsed.selectedHero.activePetId = validActive ? String(validActive.id) : null;
             parsed.selectedHero.unlockedPetIds = Array.isArray(parsed.selectedHero.unlockedPetIds)
@@ -2299,6 +2301,11 @@ class Store {
       this.setActivePet(id);
       return true;
     }
+    // Parent Studio pets are gifts (instant or in a magic egg), never sold for coins.
+    if (findCustomPet(this.state.customPets, id)) {
+      Sound.hit();
+      return false;
+    }
     if ((this.state.selectedHero.coins || 0) < PET_PRICE_COINS) {
       Sound.hit();
       this.showReward(
@@ -2311,7 +2318,7 @@ class Store {
       );
       return false;
     }
-    const pet = getPetById(id);
+    const pet = resolvePet(this.state.customPets, id);
     this.state.selectedHero.coins -= PET_PRICE_COINS;
     hero.coins = this.state.selectedHero.coins;
     hero.unlockedPetIds.push(id);
@@ -12728,9 +12735,7 @@ class Store {
 
     // 3. Active pet companion details from PETS_DATABASE
     const activePetId = String(hero?.activePetId || '1');
-    const petFromDb = PETS_DATABASE.find(p => String(p.id) === activePetId) ||
-                      (typeof getPetById === 'function' ? getPetById(activePetId) : null) ||
-                      PETS_DATABASE[0];
+    const petFromDb = resolvePet(this.state.customPets, activePetId) || PETS_DATABASE[0];
 
     const activePet = {
       id: petFromDb?.id || activePetId,
