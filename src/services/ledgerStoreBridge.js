@@ -292,13 +292,36 @@ export function attachLedgerBridge(store) {
           const existing = byId.get(prof.id);
           if (existing) {
             Object.assign(existing, prof);
+            if (prof.hq && typeof prof.hq === 'object') {
+              existing.heroHQ = {
+                ...(existing.heroHQ || {}),
+                themeId: prof.hq.activeTheme || prof.hq.themeId || existing.heroHQ?.themeId || 'dino_treehouse',
+                isNightMode: prof.hq.isNightMode !== undefined ? Boolean(prof.hq.isNightMode) : Boolean(existing.heroHQ?.isNightMode),
+                equippedFurniture: prof.hq.placedFurniture || prof.hq.equippedFurniture || existing.heroHQ?.equippedFurniture || {},
+                featuredTrophyIds: Array.isArray(prof.hq.featuredTrophyIds)
+                  ? [...prof.hq.featuredTrophyIds]
+                  : (existing.heroHQ?.featuredTrophyIds || existing.featuredTrophyIds || ['rookie_hero_crest'])
+              };
+            }
           } else {
-            store.state.heroes.push({ ...prof });
+            const copy = { ...prof };
+            if (prof.hq && typeof prof.hq === 'object' && !copy.heroHQ) {
+              copy.heroHQ = {
+                themeId: prof.hq.activeTheme || prof.hq.themeId || 'dino_treehouse',
+                isNightMode: Boolean(prof.hq.isNightMode),
+                equippedFurniture: prof.hq.placedFurniture || prof.hq.equippedFurniture || {},
+                featuredTrophyIds: Array.isArray(prof.hq.featuredTrophyIds) ? [...prof.hq.featuredTrophyIds] : ['rookie_hero_crest']
+              };
+            }
+            store.state.heroes.push(copy);
             byId.set(prof.id, store.state.heroes[store.state.heroes.length - 1]);
           }
         }
         if (store.state.selectedHero?.id && byId.has(store.state.selectedHero.id)) {
           Object.assign(store.state.selectedHero, byId.get(store.state.selectedHero.id));
+        }
+        if (typeof store.syncActiveHeroMirrorsToState === 'function') {
+          store.syncActiveHeroMirrorsToState();
         }
       }
       _projectBalances(store);

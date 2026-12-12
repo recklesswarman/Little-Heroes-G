@@ -50,8 +50,9 @@ export function renderWorldAdventureMapView() {
   const hero = state.selectedHero;
   const activePet = store.getActivePet();
   const mapState = store.getWorldAdventureMapState();
+  const heroProgress = store.getHeroWorldMapProgress ? store.getHeroWorldMapProgress(hero?.id) : mapState;
   const activeTab = mapState.activeTab || 'path';
-  const timeOfDay = store.getWorldAdventureMapState().islandTimeOverride || getTimeOfDayDefault();
+  const timeOfDay = heroProgress?.islandTimeOverride || mapState.islandTimeOverride || getTimeOfDayDefault();
   const kidDifficulty = hero.gameDifficulty || 'medium';
   const dynamicWaypoints = store.getDynamicWaypoints(hero);
   if (selectedModalWaypoint) {
@@ -457,8 +458,9 @@ function renderTodaysPathTab(hero, activePet, mapState, waypoints = []) {
 }
 
 function renderIslandSandboxTab(hero, activePet, mapState, timeOfDay) {
-  const interactions = mapState.toyBoxInteractions || { applesHarvested: 0, waterfallSplashes: 0, chimesPlayed: 0 };
-  const isLullabyActive = mapState.bedtimeLullabyActive;
+  const heroProgress = store.getHeroWorldMapProgress ? store.getHeroWorldMapProgress(hero?.id) : mapState;
+  const interactions = heroProgress?.toyBoxInteractions || mapState.toyBoxInteractions || { applesHarvested: 0, waterfallSplashes: 0, chimesPlayed: 0 };
+  const isLullabyActive = Boolean(heroProgress?.bedtimeLullabyActive ?? mapState.bedtimeLullabyActive);
   const effectiveSeason = store.getEffectiveSeason();
   const seasonInfo = SEASONS_DATA[effectiveSeason] || SEASONS_DATA.spring;
   const customLandmarks = mapState.customLandmarks || [];

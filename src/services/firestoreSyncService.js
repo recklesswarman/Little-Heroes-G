@@ -852,6 +852,60 @@ class FirestoreSyncService {
             hazardRotationQueue: Array.isArray(h.hazardRotationQueue) ? [...h.hazardRotationQueue] : [],
             lastHazardId: h.lastHazardId || null,
             flawlessZonesBest: Number(h.flawlessZonesBest) || 0,
+            worldMapProgress: (h.worldMapProgress && typeof h.worldMapProgress === 'object' && !Array.isArray(h.worldMapProgress))
+              ? {
+                  discoveredSecrets: Array.isArray(h.worldMapProgress.discoveredSecrets) ? [...h.worldMapProgress.discoveredSecrets] : [],
+                  unlockedChestIds: Array.isArray(h.worldMapProgress.unlockedChestIds) ? [...h.worldMapProgress.unlockedChestIds] : [],
+                  claimedLandmarkIds: Array.isArray(h.worldMapProgress.claimedLandmarkIds) ? [...h.worldMapProgress.claimedLandmarkIds] : [],
+                  landmarkInteractionCounts: (h.worldMapProgress.landmarkInteractionCounts && typeof h.worldMapProgress.landmarkInteractionCounts === 'object')
+                    ? { ...h.worldMapProgress.landmarkInteractionCounts }
+                    : {},
+                  season: h.worldMapProgress.season || 'auto',
+                  islandTimeOverride: h.worldMapProgress.islandTimeOverride ?? null,
+                  bedtimeLullabyActive: Boolean(h.worldMapProgress.bedtimeLullabyActive),
+                  toyBoxInteractions: (h.worldMapProgress.toyBoxInteractions && typeof h.worldMapProgress.toyBoxInteractions === 'object')
+                    ? {
+                        applesHarvested: Number(h.worldMapProgress.toyBoxInteractions.applesHarvested) || 0,
+                        waterfallSplashes: Number(h.worldMapProgress.toyBoxInteractions.waterfallSplashes) || 0,
+                        chimesPlayed: Number(h.worldMapProgress.toyBoxInteractions.chimesPlayed) || 0
+                      }
+                    : { applesHarvested: 0, waterfallSplashes: 0, chimesPlayed: 0 }
+                }
+              : {
+                  discoveredSecrets: [],
+                  unlockedChestIds: [],
+                  claimedLandmarkIds: [],
+                  landmarkInteractionCounts: {},
+                  season: 'auto',
+                  islandTimeOverride: null,
+                  bedtimeLullabyActive: false,
+                  toyBoxInteractions: { applesHarvested: 0, waterfallSplashes: 0, chimesPlayed: 0 }
+                },
+            heroHQ: (h.heroHQ && typeof h.heroHQ === 'object' && !Array.isArray(h.heroHQ))
+              ? {
+                  themeId: h.heroHQ.themeId || 'dino_treehouse',
+                  isNightMode: Boolean(h.heroHQ.isNightMode),
+                  equippedFurniture: (h.heroHQ.equippedFurniture && typeof h.heroHQ.equippedFurniture === 'object')
+                    ? { ...h.heroHQ.equippedFurniture }
+                    : {},
+                  unlockedFurnitureIds: Array.isArray(h.heroHQ.unlockedFurnitureIds) ? [...h.heroHQ.unlockedFurnitureIds] : [],
+                  featuredTrophyIds: Array.isArray(h.heroHQ.featuredTrophyIds)
+                    ? [...h.heroHQ.featuredTrophyIds]
+                    : (Array.isArray(h.featuredTrophyIds) ? [...h.featuredTrophyIds] : ['rookie_hero_crest'])
+                }
+              : {
+                  themeId: 'dino_treehouse',
+                  isNightMode: false,
+                  equippedFurniture: {},
+                  unlockedFurnitureIds: [],
+                  featuredTrophyIds: Array.isArray(h.featuredTrophyIds) ? [...h.featuredTrophyIds] : ['rookie_hero_crest']
+                },
+            activeExpeditions: Array.isArray(h.activeExpeditions) ? [...h.activeExpeditions] : [],
+            expeditionHistory: Array.isArray(h.expeditionHistory) ? h.expeditionHistory.slice(0, 50) : [],
+            unlockedArtifacts: Array.isArray(h.unlockedArtifacts) ? [...h.unlockedArtifacts] : [],
+            gameMasteryMap: (h.gameMasteryMap && typeof h.gameMasteryMap === 'object' && !Array.isArray(h.gameMasteryMap))
+              ? { ...h.gameMasteryMap }
+              : {},
             // Every stamped field is always written (0 = never stamped): the
             // doc is written with {merge:true}, which deep-merges nested maps,
             // so a partial map would leave another device's newer stamp next

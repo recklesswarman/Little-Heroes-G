@@ -47,16 +47,16 @@ let hasSpokenHQGreeting = false;
 export function renderHeroHQView() {
   const state = store.getState();
   const hero = state.selectedHero || {};
-  const baseHQ = store.getHeroHQ ? store.getHeroHQ(hero.id) : state.heroHQ;
+  const baseHQ = store.getHeroHQ ? store.getHeroHQ(hero.id) : (hero.heroHQ || state.heroHQ);
   const defaultHQ = createDefaultHeroHQ();
   const heroHQ = {
     ...defaultHQ,
-    ...(state.heroHQ || {}),
     ...(baseHQ || {}),
+    redecorateDrawerOpen: Boolean(state.heroHQ?.redecorateDrawerOpen),
+    redecorateActiveCategory: state.heroHQ?.redecorateActiveCategory || defaultHQ.redecorateActiveCategory,
     equippedFurniture:
       baseHQ?.placedFurniture ||
       baseHQ?.equippedFurniture ||
-      state.heroHQ?.equippedFurniture ||
       defaultHQ.equippedFurniture
   };
 
@@ -561,10 +561,15 @@ function renderDentalBadgesAndCleanseAlbumSection(state, hero) {
 }
 
 function renderRedecorateDrawer(state) {
-  const heroHQ = state.heroHQ || {};
+  const scopedHQ = store.getHeroHQ ? store.getHeroHQ(state.selectedHero?.id) : (state.selectedHero?.heroHQ || state.heroHQ || {});
+  const heroHQ = {
+    ...(scopedHQ || {}),
+    redecorateDrawerOpen: Boolean(state.heroHQ?.redecorateDrawerOpen),
+    redecorateActiveCategory: state.heroHQ?.redecorateActiveCategory || 'themes'
+  };
   const activeCategory = heroHQ.redecorateActiveCategory || 'themes';
   const unlockedIds = new Set(heroHQ.unlockedFurnitureIds || []);
-  const equipped = heroHQ.equippedFurniture || {};
+  const equipped = heroHQ.equippedFurniture || heroHQ.placedFurniture || {};
   const coins = state.selectedHero?.coins || 0;
 
   return `
