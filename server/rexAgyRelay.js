@@ -13,6 +13,8 @@
 //                        Set to "off" to disable the relay (routes answer 503).
 //
 // /api/rex/bedtime-story is not relayed: server.js answers it with Gemini directly.
+import { tracedFetch } from './tracedFetch.js';
+
 export const DEFAULT_AGY_REX_SERVICE_URL = 'https://little-heroes-rex-agy-bnocc5pgdq-uc.a.run.app';
 export const REX_RELAY_MAX_BYTES = 8 * 1024 * 1024;
 
@@ -41,7 +43,7 @@ export function getRexRelayConfig(env = process.env) {
  * Express middleware for app.use('/api/rex', ...). Mount it BEFORE express.json():
  * it reads the raw body itself so multipart audio uploads pass through untouched.
  */
-export function createRexRelay({ env = process.env, fetchImpl = globalThis.fetch } = {}) {
+export function createRexRelay({ env = process.env, fetchImpl = globalThis.fetch, logger = null } = {}) {
   const cfg = getRexRelayConfig(env);
 
   return async function rexRelay(req, res, next) {
@@ -67,29 +69,33 @@ export function createRexRelay({ env = process.env, fetchImpl = globalThis.fetch
       }
     }
 
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), timeoutMs);
     try {
       const headers = {};
       if (body) headers['Content-Type'] = req.headers['content-type'];
       if (authHeader) headers.Authorization = authHeader;
-      const upstream = await fetchImpl(`${cfg.url}/api/rex${routePath}`, {
-        method: req.method,
-        headers,
-        body,
-        signal: controller.signal
-      });
+      const upstream = await tracedFetch(
+        `${cfg.url}/api/rex${routePath}`,
+        {
+          method: req.method,
+          headers,
+          body
+        },
+        {
+          fetchImpl,
+          timeoutMs,
+          target: `agy-rex:${routePath}`,
+          env,
+          logger
+        }
+      );
       const text = await upstream.text();
       res.status(upstream.status);
       res.setHeader('Content-Type', upstream.headers?.get?.('content-type') || 'application/json');
       res.setHeader('Cache-Control', 'no-store');
       return res.send(text);
     } catch (err) {
-      const timedOut = err?.name === 'AbortError';
-      console.warn('[rexAgyRelay] %s %s: %s', routePath, timedOut ? 'timed out' : 'failed', String(err?.message || err));
+      const timedOut = err?.name === 'AbortError' || err?.name === 'TimeoutError';
       return res.status(timedOut ? 504 : 502).json({ error: 'AI hero agent unavailable' });
-    } finally {
-      clearTimeout(timer);
     }
   };
 }

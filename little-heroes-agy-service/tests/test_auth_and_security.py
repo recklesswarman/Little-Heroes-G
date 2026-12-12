@@ -81,6 +81,42 @@ def _install_optional_stubs() -> None:
                 MAX_INPUT_TOKENS_EXCEEDED = "MAX_INPUT_TOKENS_EXCEEDED"
                 MAX_OUTPUT_TOKENS_EXCEEDED = "MAX_OUTPUT_TOKENS_EXCEEDED"
                 MAX_TOTAL_TOKENS_EXCEEDED = "MAX_TOTAL_TOKENS_EXCEEDED"
+                STOP = "STOP"
+
+            class _LocalAgentConfig:
+                def __init__(self, **kwargs):
+                    self.__dict__.update(kwargs)
+
+            class _StubResponse:
+                def __init__(self, data=None, text="Rawr!"):
+                    self.stop_reason = _StopReason.STOP
+                    self._data = data or {
+                        "reply": "Rawr! Hi Little Hero!",
+                        "emotion": "happy",
+                        "voice_tone": "playful",
+                    }
+                    self._text = text
+
+                async def structured_output(self):
+                    return self._data
+
+                async def text(self):
+                    return self._text
+
+            class _StubAgent:
+                def __init__(self, config):
+                    self.config = config
+                    self.conversation_id = getattr(config, "conversation_id", None) or "conv-new-123"
+
+                async def __aenter__(self):
+                    return self
+
+                async def __aexit__(self, exc_type, exc, tb):
+                    return False
+
+                async def chat(self, prompt):
+                    await asyncio.sleep(0.005)
+                    return _StubResponse()
 
             agy_types.CapabilitiesConfig = _Dummy
             agy_types.BudgetConfig = _Dummy
@@ -90,8 +126,8 @@ def _install_optional_stubs() -> None:
             agy_types.StopReason = _StopReason
             agy_types.__getattr__ = lambda _name: _Dummy
 
-            agy_mod.Agent = _Dummy
-            agy_mod.LocalAgentConfig = _Dummy
+            agy_mod.Agent = _StubAgent
+            agy_mod.LocalAgentConfig = _LocalAgentConfig
             agy_mod.SubagentDefinition = _Dummy
             agy_mod.ToolContext = _Dummy
             agy_mod.types = agy_types
@@ -312,7 +348,10 @@ class AgyAuthAndSecurityTests(unittest.TestCase):
                 },
             }
         )
+        self._orig_admin_init = firestore_store._admin_initialised
+        self._orig_fs_client = firestore_store._firestore_client
         firestore_store._admin_initialised = True
+        firestore_store._firestore_client = None
 
         self.valid_tokens = {
             "valid-alice-token": {"uid": "uid_alice"},
@@ -332,6 +371,8 @@ class AgyAuthAndSecurityTests(unittest.TestCase):
     def tearDown(self):
         self.verify_patch.stop()
         self.fs_patch.stop()
+        firestore_store._admin_initialised = self._orig_admin_init
+        firestore_store._firestore_client = self._orig_fs_client
 
     def test_health_endpoints_remain_unauthenticated(self):
         for path in ("/health", "/api/rex/health"):

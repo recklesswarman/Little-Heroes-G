@@ -1,9 +1,11 @@
 import { getApp } from "firebase/app";
 import { getFunctions, httpsCallable } from "firebase/functions";
-import { auth, functions as existingFunctions } from "../config/firebase.js";
+import { auth, ensureAuthReady, functions as existingFunctions } from "../config/firebase.js";
 import { signInAnonymously } from "firebase/auth";
 import { speakCompanion } from "./voiceService.js";
 import { store } from "../state/store.js";
+import { PATH_OF_VALOR_WAYPOINTS } from "../data/worldMapData.js";
+import { getPetById, PETS_DATABASE } from "../data/petsData.js";
 import { askRexAgent, applyRexActions } from './rexAgentClient.js';
 import { rexUrl } from "./serverApi.js";
 import { guardOutgoingMessage, guardRexData, guardReplyText, guardTextField, householdAvoidTopics, logServerSafetyEvents, admitCompanionTurn } from './companionSafety.js';
@@ -51,7 +53,7 @@ async function getRexAuthHeaders(extraHeaders = {}) {
  * Builds the app-state snapshot the AGY Rex service needs to be app-aware.
  * Reads live state from the store so Rex knows exactly what the child has done.
  */
-function buildAppState(heroId) {
+export function buildAppState(heroId) {
   const state = store.getState?.() || {};
   const currentHero = store.getSelectedHero?.() || state.selectedHero || {};
   const heroes = state.heroes || [];
@@ -62,28 +64,57 @@ function buildAppState(heroId) {
   const rawName = hero.name || currentHero.name || (heroes[0] && heroes[0].name) || '';
   const heroName = (rawName && rawName.trim()) ? rawName.trim() : 'Little Hero';
   const effectiveHeroId = hero.id || heroId || 'hero_1';
-  const activePet = store.getActivePet?.() || {};
-  const petStats = (state.petStatsMap || {})[activePet.id] || {};
+  const isSelectedHero = !currentHero?.id || effectiveHeroId === currentHero.id;
 
-  // Quest progress snapshot
+  let activePet;
+  let petId;
+  let petStats;
+  let petLevel;
+  if (isSelectedHero) {
+    activePet = store.getActivePet?.() || {};
+    petId = String(activePet.id || hero.activePetId || '1');
+    petStats = store.getPetStats?.(petId) || {};
+    petLevel = store.getPetLevel?.(petId) ?? activePet.level ?? 1;
+  } else {
+    petId = String(hero.activePetId || '1');
+    activePet = (state.pets || []).find(p => String(p.id) === petId) || getPetById(petId) || PETS_DATABASE[0] || {};
+    petStats = hero.petStatsMap?.[petId] || state.petStatsMap?.[petId] || {};
+    const rawLvl = hero.petLevelMap?.[petId] ?? state.petLevelMap?.[petId] ?? 1;
+    petLevel = Math.max(1, Math.min(25, Math.floor(rawLvl)));
+  }
+
+  // Quest progress snapshot derived from live per-hero daily task completions
+  // (the same per-child waypoints the World Adventure Map shows today)
+  const waypoints = store.getDynamicWaypoints?.(hero) || PATH_OF_VALOR_WAYPOINTS;
+  const completedQuestIds = waypoints
+    .filter(wp => (store.getTaskCompletionsToday?.(wp.choreId || wp.choreKey, effectiveHeroId) || []).length > 0)
+    .map(wp => wp.id);
+  const completedSet = new Set(completedQuestIds);
+  const nextWaypoint = waypoints.find(wp => !completedSet.has(wp.id)) || null;
   const questProgress = {
-    currentWaypointId: state.currentWaypointId || null,
-    currentWaypointTitle: state.currentWaypointTitle || null,
-    completedWaypointCount: (state.completedWaypointIds || []).length,
-    totalWaypoints: 10,
-    completedQuestIds: state.completedWaypointIds || [],
-    nextQuestTitle: state.nextQuestTitle || null,
-    nextQuestDescription: state.nextQuestDescription || null,
+    currentWaypointId: nextWaypoint ? nextWaypoint.id : null,
+    currentWaypointTitle: nextWaypoint ? nextWaypoint.title : null,
+    completedWaypointCount: completedQuestIds.length,
+    totalWaypoints: waypoints.length,
+    completedQuestIds,
+    nextQuestTitle: nextWaypoint ? nextWaypoint.title : null,
+    nextQuestDescription: nextWaypoint ? nextWaypoint.speechPrompt : null,
   };
 
-  // Dental habits snapshot
+  // Dental habits snapshot resolved from the target hero record
   const dentalHabits = {
-    lastBrushedMorning: state.lastBrushedMorning || null,
-    lastBrushedEvening: state.lastBrushedEvening || null,
+    lastBrushedMorning: hero.lastBrushedMorning !== undefined
+      ? hero.lastBrushedMorning
+      : (isSelectedHero ? (state.lastBrushedMorning || null) : null),
+    lastBrushedEvening: hero.lastBrushedEvening !== undefined
+      ? hero.lastBrushedEvening
+      : (isSelectedHero ? (state.lastBrushedEvening || null) : null),
     consecutiveStreak: hero.streak || 0,
-    dentalBadges: state.dentalBadges || [],
-    lastFlossDate: (state.hygieneReminders?.[effectiveHeroId]?.flossDate) || null,
-    lastMouthwashDate: (state.hygieneReminders?.[effectiveHeroId]?.mouthwashDate) || null,
+    dentalBadges: Array.isArray(hero.dentalBadges)
+      ? hero.dentalBadges
+      : (isSelectedHero ? (state.dentalBadges || []) : []),
+    lastFlossDate: (store.getHygieneReminderDate ? store.getHygieneReminderDate(effectiveHeroId, 'floss') : state.hygieneReminders?.[effectiveHeroId]?.flossDate) || null,
+    lastMouthwashDate: (store.getHygieneReminderDate ? store.getHygieneReminderDate(effectiveHeroId, 'mouthwash') : state.hygieneReminders?.[effectiveHeroId]?.mouthwashDate) || null,
   };
 
   return {
@@ -99,10 +130,10 @@ function buildAppState(heroId) {
       gameDifficulty: hero.gameDifficulty || 'medium',
     },
     activePet: {
-      id: activePet.id || 'rex',
+      id: activePet.id || petId || 'rex',
       name: activePet.name || 'Rex',
-      species: activePet.species || 'Dino',
-      level: (state.petLevelMap || {})[activePet.id] || 1,
+      species: activePet.species || activePet.archetype || 'Dino',
+      level: petLevel,
       evolutionStage: activePet.evolutionStage || 1,
     },
     petVitals: {
@@ -111,11 +142,13 @@ function buildAppState(heroId) {
       energy: petStats.energy ?? 65,
       joy: petStats.joy ?? 85,
       lastBathDate: null,
-      onExpedition: (state.activeExpeditions || []).some(e => e.petId === activePet.id),
+      onExpedition: (state.activeExpeditions || []).some(e => String(e.petId) === String(petId)),
     },
     questProgress,
     dentalHabits,
-    dentalBattleHistory: state.dentalBattleHistory || [],
+    dentalBattleHistory: Array.isArray(hero.dentalBattleHistory)
+      ? hero.dentalBattleHistory
+      : (isSelectedHero ? (state.dentalBattleHistory || []) : []),
     movementHistory: state.movementSessionHistory || [],
   };
 }
@@ -133,6 +166,7 @@ export async function talkToRexAGY(message, heroId = null, petId = null) {
   const activePet = store.getActivePet?.();
   const effectivePetId = petId || activePet?.id || "rex";
   const householdId = state.household?.id || null;
+  const householdCode = String(state.household?.syncCode || "").trim().toUpperCase();
   const appState = buildAppState(effectiveHeroId);
   const heroName = appState.hero.name || "Little Hero";
   const safetyCtx = { petName: activePet?.shortName || activePet?.name || 'Rex', childName: heroName, heroId: effectiveHeroId };
@@ -201,13 +235,23 @@ export async function talkToRexAGY(message, heroId = null, petId = null) {
 
   // ── 2. Cloud Function fallback (chatWithPet directly) ──────────────────────
   try {
-    if (auth && !auth.currentUser) {
+    if (!householdCode) {
+      throw new Error("No active household code for chatWithPet");
+    }
+    const user = (await ensureAuthReady?.()) || auth?.currentUser || null;
+    if (!user && auth) {
       try { await signInAnonymously(auth); } catch {}
+    }
+    if (auth && !auth.currentUser) {
+      throw new Error("Firebase auth required for chatWithPet");
     }
     const isToddler = store.isEasyMode?.() ?? true;
     const chatWithPetFn = httpsCallable(functions, "chatWithPet");
     const now = new Date();
+    const targetHero = (state.heroes || []).find((h) => h && h.id === effectiveHeroId) || state.selectedHero || {};
+    const heroRules = store.getCompanionRules?.(effectiveHeroId) || {};
     const result = await chatWithPetFn({
+      householdCode,
       heroId: effectiveHeroId,
       message,
       petId: effectivePetId,
@@ -217,6 +261,9 @@ export async function talkToRexAGY(message, heroId = null, petId = null) {
       clientHour: now.getHours(),
       timezoneOffsetMinutes: now.getTimezoneOffset(),
       avoidTopics: householdAvoidTopics(),
+      focusHabits: heroRules.focusAreas,
+      interests: Array.isArray(targetHero.interests) ? targetHero.interests : [],
+      readingLevel: targetHero.readingLevel || 'early',
     });
     logServerSafetyEvents(result.data.safetyEvents, effectiveHeroId);
     const safe = guardReplyText(result.data.reply, safetyCtx);

@@ -28,7 +28,7 @@ const fakeRes = () => {
   return r;
 };
 const lanReq = (extra = {}) => ({ socket: { remoteAddress: '192.168.1.20' }, headers: {}, ...extra });
-const tick = () => new Promise((r) => setTimeout(r, 20));
+const tick = () => new Promise((r) => setTimeout(r, 80));
 
 await test('Kokoro is on only on the Pi, and can be turned off', () => {
   assert.equal(getStoryAudioConfig({}).kokoroUrl, '', 'hosted / static: off');
@@ -73,22 +73,92 @@ await test('chapters are read in the background, kept on the Pi and served to th
   assert.deepEqual(res.body, { status: 'ready', id, words: [['Once', 0.1, 0.3], ['upon', 0.3, 0.6]], duration: 0.8 });
   assert.equal(calls.length, 1, 'read once');
   res = fakeRes();
-  svc.handleAudio(lanReq({ params: { id } }), res);
+  await svc.handleAudio(lanReq({ params: { id } }), res);
   assert.equal(res.file, path.join(dir, `${id}.wav`));
   assert.equal(res.headers['content-type'], 'audio/wav');
   res = fakeRes();
-  svc.handleAudio(lanReq({ params: { id: '../../etc' } }), res);
+  await svc.handleAudio(lanReq({ params: { id: '../../etc' } }), res);
   assert.equal(res.statusCode, 400);
   res = fakeRes();
   await svc.handleRequest({ socket: { remoteAddress: '8.8.8.8' }, headers: {}, body: { text: 'x' } }, res);
   assert.equal(res.statusCode, 403, 'family network only');
   fail = true;
-  assert.equal(svc.request('A different chapter.').status, 'rendering');
+  assert.equal((await svc.request('A different chapter.')).status, 'rendering');
   await tick();
-  assert.equal(svc.request('A different chapter.').status, 'failed', 'then Piper / browser voice');
+  assert.equal((await svc.request('A different chapter.')).status, 'failed', 'then Piper / browser voice');
   t += 11 * 60 * 1000;
-  assert.equal(svc.request('A different chapter.').status, 'rendering', 'tries again later');
-  assert.equal(createStoryAudioService({ env: {} }).request('hi').status, 'off');
+  assert.equal((await svc.request('A different chapter.')).status, 'rendering', 'tries again later');
+  assert.equal((await createStoryAudioService({ env: {} }).request('hi')).status, 'off');
+});
+
+await test('concurrent requests for the same uncached chapter enqueue only one render job', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'story-audio-concurrent-'));
+  try {
+    let fetchCount = 0;
+    const fetchImpl = async () => {
+      fetchCount++;
+      await tick();
+      return { ok: true, json: async () => ({ wav: wav(), words: [['Two', 0, 0.2]], duration: 0.5 }) };
+    };
+    const svc = createStoryAudioService({ env: { PIPER_URL: 'http://127.0.0.1:5000', STORY_AUDIO_DIR: dir }, fetchImpl });
+    const [a, b] = await Promise.all([
+      svc.request('Same chapter twice.'),
+      svc.request('Same chapter twice.')
+    ]);
+    assert.equal(a.status, 'rendering');
+    assert.equal(b.status, 'rendering');
+    assert.equal(a.id, b.id);
+    await tick();
+    await tick();
+    assert.equal(fetchCount, 1, 'only one Kokoro render job enqueued');
+    assert.equal((await svc.request('Same chapter twice.')).status, 'ready');
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+await test('prune evicts oldest wav/json pairs past 300 and tolerates missing json', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'story-audio-prune-'));
+  try {
+    const baseTime = Date.now();
+    for (let i = 0; i < 302; i++) {
+      const id = String(i).padStart(24, '0');
+      const wavPath = path.join(dir, `${id}.wav`);
+      fs.writeFileSync(wavPath, 'RIFF');
+      // Omit .json for the oldest entry (i === 0) to verify prune tolerates missing .json
+      if (i > 0) fs.writeFileSync(path.join(dir, `${id}.json`), '{}');
+      const mtime = (baseTime - (305 - i) * 1000) / 1000;
+      fs.utimesSync(wavPath, mtime, mtime);
+    }
+    const svc = createStoryAudioService({
+      env: { PIPER_URL: 'http://127.0.0.1:5000', STORY_AUDIO_DIR: dir },
+      fetchImpl: async () => ({ ok: true, json: async () => ({ wav: wav(), words: [['Prune', 0, 0.2]], duration: 0.4 }) })
+    });
+    const first = await svc.request('Trigger prune chapter.');
+    assert.equal(first.status, 'rendering');
+    for (let i = 0; i < 50; i++) {
+      await tick();
+      if ((await svc.request('Trigger prune chapter.')).status === 'ready') break;
+    }
+    const remaining = fs.readdirSync(dir).filter((f) => f.endsWith('.wav'));
+    assert.equal(remaining.length, 300, 'kept newest 300 wav files');
+    for (let i = 0; i < 3; i++) {
+      const id = String(i).padStart(24, '0');
+      assert.equal(fs.existsSync(path.join(dir, `${id}.wav`)), false, `oldest wav ${id} evicted`);
+      assert.equal(fs.existsSync(path.join(dir, `${id}.json`)), false, `oldest json ${id} evicted`);
+    }
+    assert.equal(fs.existsSync(path.join(dir, `${first.id}.wav`)), true, 'new wav kept');
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+await test('migrated server services contain zero synchronous fs calls', () => {
+  const syncRe = /\b(?:exists|readFile|writeFile|mkdir|rename|readdir|stat|rm)Sync\b/;
+  for (const rel of ['server/storyAudioService.js', 'server/phetService.js', 'server/schoolCalendarService.js']) {
+    const src = fs.readFileSync(new URL(`../${rel}`, import.meta.url), 'utf8');
+    assert.equal(syncRe.test(src), false, `${rel} must not use *Sync fs methods`);
+  }
 });
 
 await test('the routes work through Express (including the .wav path)', async () => {

@@ -10,12 +10,38 @@ endpoint (see tools/request_state.py) before the agent turn begins.
 """
 from __future__ import annotations
 
+import asyncio
 import json
 
 from google.antigravity import ToolContext
-from persistence import save_rex_fact
+from persistence import get_persistence_executor, save_rex_fact
 
 from . import request_state
+
+
+def _persist_rex_fact_safe(
+    hero_id: str,
+    household_id: str | None,
+    key: str,
+    value: str,
+    uid: str | None = None,
+) -> None:
+    try:
+        if uid is not None:
+            save_rex_fact(hero_id, household_id, key, value, uid=uid)
+        else:
+            save_rex_fact(hero_id, household_id, key, value)
+    except Exception as exc:  # noqa: BLE001
+        print(f"⚠️  [Rex] Could not persist memory fact: {type(exc).__name__}")
+
+
+def _consume_future_exception(fut: asyncio.Future) -> None:
+    try:
+        exc = fut.exception()
+    except asyncio.CancelledError:
+        return
+    if exc is not None:
+        print(f"⚠️  [Rex] Could not persist memory fact: {type(exc).__name__}")
 
 
 # ── Memory Tools ─────────────────────────────────────────────────────────────
@@ -38,15 +64,32 @@ def remember_rex_fact(key: str, value: str, ctx: ToolContext) -> str:
     memory[key] = value
     ctx.set_state("rex_memory", memory)
 
-    # Persist to Firestore for future sessions (never fail the turn on this)
+    # Persist to Firestore for future sessions (never fail or block the turn)
     hero_id = request_state.get(ctx, "hero_id", "")
     household_id = request_state.get(ctx, "household_id", None)
     uid = request_state.get(ctx, "uid", None)
     if hero_id:
         try:
-            save_rex_fact(hero_id, household_id, key, value, uid=uid)
-        except Exception as exc:  # noqa: BLE001
-            print(f"⚠️  [Rex] Could not persist memory fact: {type(exc).__name__}")
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            loop = None
+
+        if loop is not None:
+            try:
+                fut = loop.run_in_executor(
+                    get_persistence_executor(),
+                    _persist_rex_fact_safe,
+                    hero_id,
+                    household_id,
+                    key,
+                    value,
+                    uid,
+                )
+                fut.add_done_callback(_consume_future_exception)
+            except Exception as exc:  # noqa: BLE001
+                print(f"⚠️  [Rex] Could not persist memory fact: {type(exc).__name__}")
+        else:
+            _persist_rex_fact_safe(hero_id, household_id, key, value, uid)
 
     return f"✅ I'll remember that: {key} = {value}"
 
