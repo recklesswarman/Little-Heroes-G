@@ -1,6 +1,7 @@
 import { FieldPath, Firestore, QueryDocumentSnapshot, Timestamp } from "firebase-admin/firestore";
 import { onSchedule } from "firebase-functions/v2/scheduler";
 import { ReconcileWalletCheckpoint, reconcileWalletIncremental } from "./handler";
+import { extractRequestId, logLedgerError, logLedgerInfo, logLedgerWarn } from "./logging";
 
 const DEFAULT_HOUSEHOLD_PAGE_SIZE = 25;
 const DEFAULT_HOUSEHOLD_CONCURRENCY = 8;
@@ -21,6 +22,7 @@ export interface RunNightlyReconcileOptions {
   householdConcurrency?: number;
   walletConcurrency?: number;
   txnPageSize?: number;
+  requestId?: string;
 }
 
 interface HouseholdWalletResult {
@@ -64,7 +66,9 @@ async function reconcileHousehold(
   hhDoc: QueryDocumentSnapshot,
   dateKey: string,
   walletConcurrency: number,
-  txnPageSize: number
+  txnPageSize: number,
+  requestId: string,
+  startMs: number
 ): Promise<HouseholdReconcileOutcome> {
   const code = hhDoc.id;
   const ckRef = hhDoc.ref.collection("ledger_config").doc("reconcile");
@@ -92,7 +96,16 @@ async function reconcileHousehold(
       const drifted = !res.ok;
       const mismatches = Object.entries(res.drift || {}).map(([k, v]) => `${k}:${v}`);
       if (drifted) {
-        console.error(`[reconcileNightly] DRIFT detected in ${code}/${heroId}:`, mismatches);
+        logLedgerError("reconcile_drift", `Nightly reconcile drift detected for hero ${heroId}`, {
+          requestId,
+          householdCode: code,
+          heroId,
+          dateKey,
+          mismatches,
+          driftCount: mismatches.length,
+          status: 500,
+          latencyMs: Date.now() - startMs,
+        });
       }
       return {
         heroId,
@@ -156,8 +169,15 @@ async function reconcileHousehold(
 export async function runNightlyReconcile(
   db: Firestore,
   dateKey: string = new Date().toISOString().slice(0, 10),
-  opts: RunNightlyReconcileOptions = {}
+  optsOrRequestId: RunNightlyReconcileOptions | string = {}
 ): Promise<NightlyReconcileSummary> {
+  const startMs = Date.now();
+  const opts: RunNightlyReconcileOptions = typeof optsOrRequestId === "string"
+    ? { requestId: optsOrRequestId }
+    : (optsOrRequestId || {});
+  const requestId = (typeof opts.requestId === "string" && opts.requestId.trim())
+    ? opts.requestId.trim()
+    : extractRequestId();
   const householdPageSize = Math.max(1, Math.trunc(opts.householdPageSize ?? DEFAULT_HOUSEHOLD_PAGE_SIZE));
   const householdConcurrency = Math.max(1, Math.trunc(opts.householdConcurrency ?? DEFAULT_HOUSEHOLD_CONCURRENCY));
   const walletConcurrency = Math.max(1, Math.trunc(opts.walletConcurrency ?? DEFAULT_WALLET_CONCURRENCY));
@@ -185,7 +205,7 @@ export async function runNightlyReconcile(
     const pageOutcomes = await mapWithConcurrency(
       hhPageSnap.docs,
       householdConcurrency,
-      (hhDoc) => reconcileHousehold(db, hhDoc, dateKey, walletConcurrency, txnPageSize)
+      (hhDoc) => reconcileHousehold(db, hhDoc, dateKey, walletConcurrency, txnPageSize, requestId, startMs)
     );
 
     householdsChecked += hhPageSnap.size;
@@ -219,10 +239,25 @@ export function createNightlyReconcileJob(getDb: () => Firestore) {
       timeoutSeconds: NIGHTLY_RECONCILE_TIMEOUT_SECONDS
     },
     async () => {
-      const summary = await runNightlyReconcile(getDb());
-      console.log(
-        `[reconcileNightly] ${summary.dateKey}: checked ${summary.householdsChecked} household(s), ${summary.walletsChecked} wallet(s), drifts=${summary.driftsFound}`
-      );
+      const requestId = extractRequestId();
+      const startMs = Date.now();
+      const summary = await runNightlyReconcile(getDb(), undefined, requestId);
+      const latencyMs = Date.now() - startMs;
+      const fields = {
+        requestId,
+        dateKey: summary.dateKey,
+        householdsChecked: summary.householdsChecked,
+        walletsChecked: summary.walletsChecked,
+        driftsFound: summary.driftsFound,
+        status: 200,
+        latencyMs,
+      };
+      const message = `Nightly reconcile ${summary.dateKey}: checked ${summary.householdsChecked} household(s), ${summary.walletsChecked} wallet(s), drifts=${summary.driftsFound}`;
+      if (summary.driftsFound > 0) {
+        logLedgerWarn("reconcile_nightly_complete", message, fields);
+      } else {
+        logLedgerInfo("reconcile_nightly_complete", message, fields);
+      }
     }
   );
 }
