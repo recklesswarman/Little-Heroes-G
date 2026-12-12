@@ -212,4 +212,14 @@ for (const id of ['edit-kid-name', 'edit-kid-role']) {
   assert.match(portalSrc, new RegExp(`id="${id}" value="\\$\\{escapeHtml\\(`), `${id} value must go through escapeHtml`);
 }
 
+// Household member names and device names are set by other people in the household.
+assert.ok(!/truncate">\$\{p\.displayName \|\| 'Parent Admin'\}/.test(portalSrc), 'parent displayName must be escaped');
+assert.ok(!/(truncate">|data-device-name=")\$\{devName\}/.test(portalSrc), 'device names must be escaped in markup and attributes');
+
+// AI parent-insight text comes from a model fed child names and interests: it must be escaped.
+for (const field of ['executiveSummary']) {
+  assert.match(portalSrc, new RegExp(`escapeHtml\\(activeParentInsights\\.${field}`), `${field} must go through escapeHtml`);
+}
+assert.ok(/<span>\$\{escapeHtml\(p\)\}<\/span>/.test(portalSrc) && /<span>\$\{escapeHtml\(t\)\}<\/span>/.test(portalSrc), 'praiseHighlights and parentTips items must go through escapeHtml');
+
 console.log(`✅ Static accessibility scan passed across ${files.length} files (0 missing-alt imgs, 0 unlabeled controls).`);

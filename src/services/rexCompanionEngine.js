@@ -504,13 +504,17 @@ class RexVoiceEngine {
         const householdCode = String(store.getState?.()?.household?.syncCode || '').trim().toUpperCase();
         if (householdCode) {
           await ensureAuthReady?.();
+          const heroRules = store.getCompanionRules?.(activeHero?.id) || {};
           const fnData = await cloudFunctionsService.chatWithPet({
             householdCode,
             message,
             heroId: activeHero?.id,
             petId: activePetId,
             petName: activePetName,
-            childName: heroName
+            childName: heroName,
+            focusHabits: heroRules.focusAreas,
+            interests: Array.isArray(activeHero?.interests) ? activeHero.interests : [],
+            readingLevel: activeHero?.readingLevel || 'early'
           });
           if (fnData?.reply && !fnData.offline && !fnData.fallback) {
             store.setLiveRexState({ lastRexTranscript: fnData.reply }, true);

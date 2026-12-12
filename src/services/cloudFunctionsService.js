@@ -46,6 +46,18 @@ export function buildChatWithPetPayload(params = {}, deps = {}) {
     : now.getTimezoneOffset();
   const avoidTopics = Array.isArray(params.avoidTopics) ? params.avoidTopics : avoidTopicsFn();
 
+  const targetHero = (Array.isArray(state.heroes) ? state.heroes.find((h) => h && h.id === heroId) : null) || currentHero || {};
+  const heroRules = storeRef?.getCompanionRules?.(heroId) || {};
+  const focusHabits = Array.isArray(params.focusHabits)
+    ? params.focusHabits
+    : (Array.isArray(heroRules.focusAreas) ? heroRules.focusAreas : undefined);
+  const interests = Array.isArray(params.interests)
+    ? params.interests
+    : (Array.isArray(targetHero.interests) ? targetHero.interests : []);
+  const readingLevel = typeof params.readingLevel === "string" && params.readingLevel.trim()
+    ? params.readingLevel.trim()
+    : (targetHero.readingLevel || "early");
+
   const payload = {
     householdCode,
     heroId,
@@ -56,6 +68,9 @@ export function buildChatWithPetPayload(params = {}, deps = {}) {
     clientHour,
     timezoneOffsetMinutes,
     avoidTopics,
+    ...(focusHabits !== undefined ? { focusHabits } : {}),
+    interests,
+    readingLevel,
     message: params.message
   };
   if (params.currentHabit) {
@@ -88,6 +103,9 @@ class CloudFunctionsService {
    * @param {number} [params.clientHour]
    * @param {number} [params.timezoneOffsetMinutes]
    * @param {string[]} [params.avoidTopics]
+   * @param {string[]} [params.focusHabits]
+   * @param {string[]} [params.interests]
+   * @param {string} [params.readingLevel]
    * @param {string} [params.currentHabit]
    * @returns {Promise<{reply: string, petName?: string, safetyEvents?: Array<Object>, blocked?: boolean, offline?: boolean, fallback?: boolean}>}
    */

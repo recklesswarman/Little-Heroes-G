@@ -226,6 +226,192 @@ export async function buildKleinInput({ prompt, seed, references, raw = false })
 const MAX_PROMPT_CHARS = 4000;
 const FLUX_PROMPT_CHARS = 2000; // flux-1-schnell accepts up to 2048
 const FLUX_STEPS = 6; // schnell is distilled for 1-8 steps; 6 is a good detail/speed balance
+const DAILY_IMAGE_LIMIT = 100;
+const DAILY_QUOTA_WARN_THRESHOLDS = [70, 90];
+const WORKER_ALERT_COOLDOWN_MS = 15 * 60 * 1000;
+
+function utcDateKey(nowMs = Date.now()) {
+  return new Date(nowMs).toISOString().slice(0, 10);
+}
+
+function resolveDailyLimit(env) {
+  const configured = Number(env && env.DAILY_IMAGE_LIMIT);
+  return Number.isFinite(configured) && configured > 0 ? Math.floor(configured) : DAILY_IMAGE_LIMIT;
+}
+
+function crossedThreshold(prevCount, count, limit) {
+  let crossed = null;
+  for (const pct of DAILY_QUOTA_WARN_THRESHOLDS) {
+    const target = Math.ceil((limit * pct) / 100);
+    if (prevCount < target && count >= target) crossed = pct;
+  }
+  return crossed;
+}
+
+/**
+ * Durable Object that atomically tracks daily UTC image generation count and per-threshold
+ * alert cooldowns so repeated bursts cannot flood operator notifications.
+ */
+export class DailyImageCounter {
+  constructor(state, env) {
+    this.state = state;
+    this.env = env;
+  }
+
+  async fetch(request) {
+    try {
+      const read = request.method === "POST" ? await readJsonBody(request, 4096) : { body: {} };
+      if (read.tooLarge) return json({ error: "Request body is too large" }, 413);
+      const body = read.body || {};
+      const now = Number.isFinite(Number(body.now)) ? Number(body.now) : Date.now();
+      const date = typeof body.date === "string" && /^\d{4}-\d{2}-\d{2}$/.test(body.date)
+        ? body.date
+        : utcDateKey(now);
+      const limit = Number.isFinite(Number(body.limit)) && Number(body.limit) > 0
+        ? Math.floor(Number(body.limit))
+        : DAILY_IMAGE_LIMIT;
+
+      const countKey = `count:${date}`;
+      const prevCount = Number((await this.state.storage.get(countKey)) || 0);
+      const count = prevCount + 1;
+      await this.state.storage.put(countKey, count);
+
+      const remaining = Math.max(0, limit - count);
+      const pct = Math.floor((count * 100) / limit);
+      const warningThreshold = crossedThreshold(prevCount, count, limit);
+      let shouldAlert = false;
+
+      if (warningThreshold !== null) {
+        const alertKey = `alert:${date}:${warningThreshold}`;
+        const lastAlertAt = Number((await this.state.storage.get(alertKey)) || 0);
+        if (!lastAlertAt || now - lastAlertAt >= WORKER_ALERT_COOLDOWN_MS) {
+          shouldAlert = true;
+          await this.state.storage.put(alertKey, now);
+        }
+      }
+
+      return json({ date, count, limit, remaining, pct, warningThreshold, shouldAlert }, 200);
+    } catch (err) {
+      logEvent("warn", "daily_counter_do_failed", { message: String(err && err.message ? err.message : err).slice(0, 200) });
+      return json({ error: "Failed to update daily image counter" }, 500);
+    }
+  }
+}
+
+/**
+ * Increment the daily UTC image counter binding (Durable Object or KV-like store) and log
+ * threshold warnings at 70% and 90% of the daily free allowance. Never throws.
+ */
+export async function recordDailyImageUsage(env, { model = "unknown", route = "/", now = Date.now() } = {}) {
+  try {
+    if (!env || !env.DAILY_IMAGE_COUNTER) return null;
+    const date = utcDateKey(now);
+    const limit = resolveDailyLimit(env);
+    let usage = null;
+
+    if (typeof env.DAILY_IMAGE_COUNTER.idFromName === "function" && typeof env.DAILY_IMAGE_COUNTER.get === "function") {
+      const id = env.DAILY_IMAGE_COUNTER.idFromName(date);
+      const stub = env.DAILY_IMAGE_COUNTER.get(id);
+      const resp = await stub.fetch("https://daily-counter.internal/increment", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ date, limit, now })
+      });
+      if (resp && resp.ok) {
+        usage = await resp.json();
+      }
+    } else if (typeof env.DAILY_IMAGE_COUNTER.get === "function" && typeof env.DAILY_IMAGE_COUNTER.put === "function") {
+      const countKey = `daily-images:${date}`;
+      const prevCount = Number((await env.DAILY_IMAGE_COUNTER.get(countKey)) || 0);
+      const count = prevCount + 1;
+      await env.DAILY_IMAGE_COUNTER.put(countKey, String(count), { expirationTtl: 172800 });
+      const remaining = Math.max(0, limit - count);
+      const pct = Math.floor((count * 100) / limit);
+      const warningThreshold = crossedThreshold(prevCount, count, limit);
+      let shouldAlert = false;
+      if (warningThreshold !== null) {
+        const alertKey = `daily-images-alert:${date}:${warningThreshold}`;
+        const lastAlertAt = Number((await env.DAILY_IMAGE_COUNTER.get(alertKey)) || 0);
+        if (!lastAlertAt || now - lastAlertAt >= WORKER_ALERT_COOLDOWN_MS) {
+          shouldAlert = true;
+          await env.DAILY_IMAGE_COUNTER.put(alertKey, String(now), { expirationTtl: 172800 });
+        }
+      }
+      usage = { date, count, limit, remaining, pct, warningThreshold, shouldAlert };
+    }
+
+    if (!usage) return null;
+    if (usage.warningThreshold !== null && usage.warningThreshold !== undefined) {
+      logEvent("warn", "daily_image_quota_warning", {
+        thresholdPct: usage.warningThreshold,
+        dailyCount: usage.count,
+        dailyLimit: usage.limit,
+        dailyRemaining: usage.remaining,
+        utcDate: usage.date,
+        model,
+        route
+      });
+    }
+    return usage;
+  } catch (err) {
+    logEvent("warn", "daily_counter_failed", { message: String(err && err.message ? err.message : err).slice(0, 200) });
+    return null;
+  }
+}
+
+/**
+ * Send a non-blocking, whitelisted operator alert when daily image burn crosses 70% or 90%.
+ * Never throws and never includes prompt or image data.
+ */
+export async function dispatchWorkerQuotaAlert(env, usage, { fetchImpl = globalThis.fetch } = {}) {
+  try {
+    if (!env || !usage || !usage.shouldAlert || typeof fetchImpl !== "function") return false;
+    const summary = `${usage.count}/${usage.limit} daily images (${usage.warningThreshold}%)`;
+    const alertApiUrl = typeof env.ALERT_API_URL === "string" ? env.ALERT_API_URL.trim() : "";
+    if (alertApiUrl && /^https:\/\//i.test(alertApiUrl)) {
+      const resp = await fetchImpl(alertApiUrl, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          kind: "ai_quota_warning",
+          kidName: "Cloudflare Worker",
+          title: summary
+        })
+      });
+      return Boolean(resp && resp.ok);
+    }
+    let ntfyUrl = typeof env.NTFY_URL === "string" ? env.NTFY_URL.trim() : "";
+    while (ntfyUrl.endsWith("/")) {
+      ntfyUrl = ntfyUrl.slice(0, -1);
+    }
+    if (!ntfyUrl || !/^https:\/\//i.test(ntfyUrl)) return false;
+    const topic = String(env.NTFY_TOPIC || "little-heroes").replace(/[^A-Za-z0-9_-]/g, "").slice(0, 64) || "little-heroes";
+    const headers = {
+      Title: "AI daily quota warning",
+      Tags: "warning,robot",
+      Priority: "4",
+      "Content-Type": "text/plain; charset=utf-8"
+    };
+    if (env.NTFY_TOKEN) headers.Authorization = `Bearer ${String(env.NTFY_TOKEN)}`;
+    const resp = await fetchImpl(`${ntfyUrl}/${topic}`, {
+      method: "POST",
+      headers,
+      body: `Cloudflare Worker reached ${summary} on ${usage.date} UTC.`
+    });
+    return Boolean(resp && resp.ok);
+  } catch {
+    return false;
+  }
+}
+
+function quotaHeaders(dailyUsage) {
+  if (!dailyUsage) return {};
+  return {
+    "X-Daily-Image-Limit": String(dailyUsage.limit),
+    "X-Daily-Image-Count": String(dailyUsage.count),
+    "X-Daily-Image-Remaining": String(dailyUsage.remaining)
+  };
+}
 
 function getAllowedOrigins(env) {
   const configured = typeof env.ALLOWED_ORIGINS === "string"
@@ -269,7 +455,7 @@ function sniffMime(bytes) {
 }
 
 export default {
-  async fetch(request, env) {
+  async fetch(request, env, ctx) {
     const trace = parseWorkerTraceContext(request);
     const traceFields = { traceId: trace.traceId, requestId: trace.requestId };
     const origin = request.headers.get("Origin");
@@ -284,7 +470,7 @@ export default {
         "Access-Control-Allow-Origin": origin,
         "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
         "Access-Control-Allow-Headers": "Content-Type, X-Requested-With, traceparent, tracestate, X-Request-Id",
-        "Access-Control-Expose-Headers": "X-Image-Model, X-Request-Id, traceparent",
+        "Access-Control-Expose-Headers": "X-Image-Model, X-Request-Id, traceparent, X-Daily-Image-Limit, X-Daily-Image-Count, X-Daily-Image-Remaining",
         "Access-Control-Max-Age": "86400"
       } : {})
     };
@@ -322,6 +508,11 @@ export default {
       const ip = request.headers.get("CF-Connecting-IP") || "unknown";
       const { success } = await env.RATE_LIMITER.limit({ key: ip });
       if (!success) {
+        logEvent("warn", "rate_limited", {
+          route: url.pathname,
+          method: request.method,
+          model: request.headers.get("X-Image-Model") || null
+        });
         return json({ error: "Too many requests. Please slow down." }, 429, {
           ...corsHeaders,
           "Retry-After": "60"
@@ -420,9 +611,27 @@ export default {
           }, 502, corsHeaders);
         }
         const done = await finish(bytes, usedModel);
+        const dailyUsage = await recordDailyImageUsage(env, { model: usedModel, route: url.pathname });
+        if (dailyUsage && dailyUsage.shouldAlert) {
+          const alertPromise = dispatchWorkerQuotaAlert(env, dailyUsage);
+          if (ctx && typeof ctx.waitUntil === "function") ctx.waitUntil(alertPromise);
+          else alertPromise.catch(() => {});
+        }
+        logEvent("log", "image_generated", {
+          model: usedModel,
+          edited: true,
+          failedModels: attempts.length,
+          bytes: done.finalBytes.byteLength,
+          ...(dailyUsage ? {
+            dailyCount: dailyUsage.count,
+            dailyLimit: dailyUsage.limit,
+            dailyRemaining: dailyUsage.remaining,
+            utcDate: dailyUsage.date
+          } : {})
+        });
         return imageResponse(done.finalBytes, done.cutDone ? "image/webp" : sniffMime(done.finalBytes), format, {
           model: usedModel, cutout: wantCutout ? done.cutDone : undefined, edited: true, prompt, seed, attempts
-        }, corsHeaders);
+        }, { ...corsHeaders, ...quotaHeaders(dailyUsage) });
       }
 
       // Reference pictures first: same characters on every page (FLUX.2 klein).
@@ -465,7 +674,25 @@ export default {
       }
 
       const done = await finish(bytes, usedModel);
-      logEvent("log", "image_generated", { ...traceFields, model: usedModel, references: usedModel === FLUX2_KLEIN ? references.length : 0, failedModels: attempts.length, bytes: done.finalBytes.byteLength });
+      const dailyUsage = await recordDailyImageUsage(env, { model: usedModel, route: url.pathname });
+      if (dailyUsage && dailyUsage.shouldAlert) {
+        const alertPromise = dispatchWorkerQuotaAlert(env, dailyUsage);
+        if (ctx && typeof ctx.waitUntil === "function") ctx.waitUntil(alertPromise);
+        else alertPromise.catch(() => {});
+      }
+      logEvent("log", "image_generated", {
+        ...traceFields,
+        model: usedModel,
+        references: usedModel === FLUX2_KLEIN ? references.length : 0,
+        failedModels: attempts.length,
+        bytes: done.finalBytes.byteLength,
+        ...(dailyUsage ? {
+          dailyCount: dailyUsage.count,
+          dailyLimit: dailyUsage.limit,
+          dailyRemaining: dailyUsage.remaining,
+          utcDate: dailyUsage.date
+        } : {})
+      });
       return imageResponse(done.finalBytes, done.cutDone ? "image/webp" : sniffMime(done.finalBytes), format, {
         model: usedModel,
         cutout: wantCutout ? done.cutDone : undefined,
@@ -473,7 +700,7 @@ export default {
         usedReferences: usedModel === FLUX2_KLEIN ? references.length : 0,
         prompt,
         seed
-      }, corsHeaders);
+      }, { ...corsHeaders, ...quotaHeaders(dailyUsage) });
 
     } catch (err) {
       // The details go to the logs, not to the caller.

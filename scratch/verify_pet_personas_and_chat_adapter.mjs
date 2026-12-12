@@ -146,6 +146,8 @@ await check('buildChatWithPetPayload derives ageTier from store.isEasyMode() and
     clientHour: 14,
     timezoneOffsetMinutes: fixedNow.getTimezoneOffset(),
     avoidTopics: ['spiders'],
+    interests: [],
+    readingLevel: 'early',
     message: 'Help me with my habit!'
   });
 

@@ -205,6 +205,8 @@ export async function talkToRexAGY(message, heroId = null, petId = null) {
     }
     await ensureAuthReady?.();
     const now = new Date();
+    const targetHero = (state.heroes || []).find((h) => h && h.id === effectiveHeroId) || state.selectedHero || {};
+    const heroRules = store.getCompanionRules?.(effectiveHeroId) || {};
     const cfRes = await cloudFunctionsService.chatWithPet({
       householdCode,
       heroId: effectiveHeroId,
@@ -215,6 +217,9 @@ export async function talkToRexAGY(message, heroId = null, petId = null) {
       heroName,
       clientHour: now.getHours(),
       timezoneOffsetMinutes: now.getTimezoneOffset(),
+      focusHabits: heroRules.focusAreas,
+      interests: Array.isArray(targetHero.interests) ? targetHero.interests : [],
+      readingLevel: targetHero.readingLevel || 'early',
     });
     if (cfRes?.reply && !cfRes.offline && !cfRes.fallback) {
       return { reply: cfRes.reply, emotion: cfRes.blocked ? 'calm' : 'excited', voiceTone: cfRes.blocked ? 'gentle' : 'energetic' };
