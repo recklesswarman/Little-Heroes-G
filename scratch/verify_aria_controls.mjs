@@ -15,7 +15,7 @@ import { renderShopView } from '../src/views/ShopView.js';
 import { renderHeroHQView } from '../src/views/HeroHQView.js';
 import { renderWorldAdventureMapView } from '../src/views/WorldAdventureMapView.js';
 import { renderBedtimeStoryView } from '../src/views/BedtimeStoryView.js';
-import { renderParentPortalView } from '../src/views/ParentPortalView.js';
+import { renderParentPortalView, setActiveAdminTab } from '../src/views/ParentPortalView.js';
 import { renderLandingAuthModal } from '../src/components/LandingAuthModal.js';
 
 let passed = 0;
@@ -182,13 +182,24 @@ check('BedtimeStoryView exposes aria-pressed on #toggle-story-lullaby-btn and #v
   assert.match(html, /id="view-bookshelf-tab-btn"[^>]*aria-pressed="(true|false)"/);
 });
 
-check('ParentPortalView exposes role="tablist" with 12 tabs and role="tabpanel"', () => {
+check('ParentPortalView exposes 4 category groups, role="tablist" covering all 12 tabs, and role="tabpanel"', () => {
   store.state.activeView = 'parent_portal';
-  const html = renderParentPortalView();
-  assert.match(html, /id="admin-tab-bar" role="tablist"/);
-  const adminTabs = html.match(/class="admin-tab-btn[^"]*"[^>]*aria-selected="(true|false)"/g) || [];
-  assert.equal(adminTabs.length, 12);
-  assert.match(html, /id="admin-tabpanel-[a-z]+" role="tabpanel" aria-labelledby="admin-tab-[a-z]+"/);
+  const groupRepresentativeTabs = ['approvals', 'kids', 'tasks', 'settings'];
+  let totalTabs = 0;
+  for (const repTab of groupRepresentativeTabs) {
+    setActiveAdminTab(repTab);
+    const html = renderParentPortalView();
+    assert.match(html, /role="group" aria-label="Parent Portal categories"/);
+    const groupBtns = html.match(/class="admin-group-btn[^"]*"/g) || [];
+    assert.equal(groupBtns.length, 4);
+    assert.match(html, /id="admin-tab-bar" role="tablist"/);
+    const adminTabs = html.match(/class="admin-tab-btn[^"]*"[^>]*aria-selected="(true|false)"/g) || [];
+    assert.ok(adminTabs.length >= 2, `Expected >=2 tabs in group for ${repTab}, got ${adminTabs.length}`);
+    totalTabs += adminTabs.length;
+    assert.match(html, new RegExp(`id="admin-tabpanel-${repTab}" role="tabpanel" aria-labelledby="admin-tab-${repTab}"`));
+  }
+  assert.equal(totalTabs, 12);
+  setActiveAdminTab('approvals');
 });
 
 check('LandingAuthModal exposes role="group" with aria-pressed on .landing-avatar-btn', () => {
