@@ -454,14 +454,40 @@ function retryBattleVideoWithNextId() {
   createBattleVideoPlayer();
 }
 
+// Lives as a direct child of <body>, outside #app, because every view
+// re-render in this codebase is a full app.innerHTML replace with no DOM
+// diffing (see main.js) -- a YouTube iframe mounted inside that template
+// would get torn down (and the song would stop) the instant anything
+// triggers a re-render, including startBattle() itself. A body-level node
+// survives every one of those replaces untouched. syncCanvasHudInset()
+// repositions it every render to track the actual HUD height so it never
+// sits under the boss HP card.
+function ensureBattleVideoPipRoot() {
+  if (typeof document === 'undefined' || !document.body) return null;
+  let root = document.getElementById('battle-video-pip-root');
+  if (!root) {
+    root = document.createElement('div');
+    root.id = 'battle-video-pip-root';
+    root.className = 'fixed z-45 w-20 h-14 sm:w-28 sm:h-20 rounded-xl overflow-hidden border-2 border-cyan-300/70 shadow-[0_0_14px_rgba(6,182,212,0.55)] bg-slate-950 pointer-events-none';
+    root.style.right = '8px';
+    root.style.top = '160px';
+    document.body.appendChild(root);
+  }
+  return root;
+}
+
 function mountBattleVideoPip() {
-  if (typeof document === 'undefined') return;
-  const slot = document.getElementById('battle-video-pip-slot');
-  if (!slot) return;
+  const root = ensureBattleVideoPipRoot();
+  if (!root) return;
   battleVideoRemainingIds = [...BATTLE_VIDEO_IDS];
   battleVideoCurrentId = pickBattleVideoId();
-  slot.innerHTML = '<div id="battle-video-pip-player" class="w-full h-full"></div>';
+  root.innerHTML = '<div id="battle-video-pip-player" class="w-full h-full"></div>';
   ensureYouTubeApiLoaded(createBattleVideoPlayer);
+  // Position it immediately against the header that's on screen right now --
+  // attachBattleListeners()'s own syncCanvasHudInset() call may run before
+  // this root even exists (e.g. the async camera-preflight path), so don't
+  // wait for the next render to get it out from under the HUD.
+  syncCanvasHudInset();
 }
 
 function destroyBattleVideoPip() {
@@ -470,8 +496,10 @@ function destroyBattleVideoPip() {
   } catch { /* already gone */ }
   battleVideoPlayer = null;
   battleVideoCurrentId = null;
-  const slot = typeof document !== 'undefined' ? document.getElementById('battle-video-pip-slot') : null;
-  if (slot) slot.innerHTML = '';
+  if (typeof document !== 'undefined') {
+    const root = document.getElementById('battle-video-pip-root');
+    if (root && typeof root.remove === 'function') root.remove();
+  }
 }
 
 function cancelBattleIntro() {
@@ -616,10 +644,10 @@ export function renderBattleView() {
         </div>
       ` : ''}
 
-      <!-- ================= 1C. ROTATING YOUTUBE SONG PIP (TOP-RIGHT, OFF TO THE SIDE) ================= -->
-      <div id="battle-video-pip" class="absolute z-15 top-14 sm:top-16 right-1.5 sm:right-2 w-20 h-14 sm:w-28 sm:h-[72px] rounded-xl overflow-hidden border-2 border-cyan-300/70 shadow-[0_0_14px_rgba(6,182,212,0.55)] bg-slate-950 pointer-events-none">
-        <div id="battle-video-pip-slot" class="w-full h-full"></div>
-      </div>
+      <!-- The rotating YouTube song PiP is NOT rendered here: it lives as a
+           body-level node (see ensureBattleVideoPipRoot() below) because
+           this whole template is torn down and rebuilt on every store
+           re-render, which would otherwise restart the video constantly. -->
 
       <!-- ================= 2. FLOW-BASED RESPONSIVE HUD OVERLAY ================= -->
       <div class="relative flex flex-col justify-between h-full w-full pointer-events-none">
@@ -1290,18 +1318,17 @@ async function checkBattlePreflight(mountedCanvas) {
 // =========================================================================
 function syncCanvasHudInset() {
   if (typeof document === 'undefined') return;
-  const canvas = document.getElementById('battle-webgl-canvas');
   const headerRows = document.getElementById('battle-header-rows');
-  if (!canvas || !headerRows || typeof canvas.getBoundingClientRect !== 'function' || typeof headerRows.getBoundingClientRect !== 'function') {
-    return;
-  }
-  const canvasRect = canvas.getBoundingClientRect();
+  if (!headerRows || typeof headerRows.getBoundingClientRect !== 'function') return;
   const headerRect = headerRows.getBoundingClientRect();
-  if (headerRect.height > 0) {
-    const inset = Math.ceil(headerRect.bottom - canvasRect.top + 8);
-    if (inset > 0) {
-      hanaBattle3DService.setHudTopInset?.(inset);
-    }
+  if (!(headerRect.height > 0)) return;
+  // getBoundingClientRect() is already viewport-relative, which is exactly
+  // what the body-level, position:fixed PiP root needs -- this keeps it
+  // clear of the boss HP card on every screen size, phones included,
+  // instead of a fixed CSS offset that only fit one layout.
+  const pipRoot = document.getElementById('battle-video-pip-root');
+  if (pipRoot) {
+    pipRoot.style.top = `${Math.ceil(headerRect.bottom + 8)}px`;
   }
 }
 
