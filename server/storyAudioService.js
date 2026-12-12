@@ -13,6 +13,7 @@
 import { createHash } from 'node:crypto';
 import fs from 'node:fs/promises';
 import os from 'node:os';
+import { logger } from './logger.js';
 import path from 'node:path';
 import { isAllowedLocalCaller } from './localAiService.js';
 
@@ -154,7 +155,7 @@ export function createStoryAudioService({ env = process.env, fetchImpl = globalT
           await render(id, text);
         } catch (err) {
           failed.set(id, now());
-          console.warn('Story audio not made:', err?.message || err);
+          logger.warn('Story audio not made', { event: 'story_audio_error', audioId: id, error: String(err?.message || err).slice(0, 300) });
         } finally {
           pending.delete(id);
         }

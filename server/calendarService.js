@@ -15,6 +15,7 @@ import { parseIcs, buildCalendarPlan, DEFAULT_CALENDAR_TIME_ZONE } from '../shar
 import { householdCodesFromEnv } from './householdReader.js';
 import { isFamilyNetworkRequest, hasValidRelayToken } from './localAiService.js';
 import { getPiRelayConfig } from './piRelayService.js';
+import { logger } from './logger.js';
 import { weatherService as defaultWeather } from './weatherService.js';
 import { loadSchoolCalendar as defaultSchoolCalendar } from './schoolCalendarService.js';
 import { SCHOOL_GROUPS } from '../shared/schoolCalendar.js';
@@ -170,7 +171,7 @@ export function createCalendarService({ env = process.env, fetchImpl = globalThi
     try {
       return res.json(await plan(heroes, { days, month }));
     } catch (err) {
-      console.warn('Family calendar read failed:', err?.message || err);
+      logger.warn('Family calendar read failed', { event: 'calendar_read_error', status: 502, error: String(err?.message || err).slice(0, 300) });
       return res.status(502).json({ error: 'Could not read the family calendar', configured: true, events: [], prepTasks: [] });
     }
   }
