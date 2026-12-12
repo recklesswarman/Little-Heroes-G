@@ -93,7 +93,7 @@ export function renderPetRosterView() {
             const petImg = pet.avatar || `assets/pets/${pet.key || 'rex'}.webp`;
 
             return `
-            <div data-pet-card-id="${pet.id}" class="pet-roster-card bg-surface-container rounded-3xl p-4 border-2 ${
+            <div data-pet-card-id="${pet.id}" class="pet-roster-card interactive-card bg-surface-container rounded-3xl p-4 border-2 ${
               isEquipped
                 ? 'border-primary bg-surface-container-high shadow-[0_0_20px_rgba(84,233,138,0.3)] ring-2 ring-primary/40'
                 : !isOwned
@@ -125,13 +125,15 @@ export function renderPetRosterView() {
 
               <!-- Pet Info -->
               <div class="flex flex-col items-center w-full">
-                <h3 class="font-headline text-base font-black text-inverse-surface leading-tight truncate max-w-full">${escapeHtml(pet.name)}</h3>
+                <h3 class="font-headline text-base font-black text-inverse-surface leading-tight truncate max-w-full">
+                  <button type="button" data-pet-card-id="${pet.id}" class="stretched-action btn-reset pet-roster-primary-btn max-w-full truncate text-center">${escapeHtml(pet.name)}</button>
+                </h3>
                 <span class="text-[11px] font-bold text-on-surface-variant mt-0.5 truncate max-w-full">${escapeHtml(pet.title)}</span>
                 <span class="text-[10px] font-black text-emerald-400 mt-1">${statBonus.label} ${pet.habitBonus ? `• ${pet.habitBonus.split(':')[0]}` : ''}</span>
               </div>
 
               <!-- Action Buttons -->
-              <div class="w-full flex flex-col gap-1.5" onclick="event.stopPropagation();">
+              <div class="w-full flex flex-col gap-1.5 relative z-10">
                 ${
                   isEquipped
                     ? `
@@ -141,18 +143,18 @@ export function renderPetRosterView() {
                 `
                     : isOwned
                     ? `
-                  <button data-equip-pet-id="${pet.id}" class="equip-roster-pet-btn w-full bg-primary text-slate-950 font-headline text-[11px] font-black py-2.5 rounded-xl chunky-btn-sm border-b-2 border-[#1b7a43] shadow-xs hover:brightness-110 active:scale-95 min-h-[44px] flex items-center justify-center gap-1">
+                  <button type="button" data-equip-pet-id="${pet.id}" class="equip-roster-pet-btn relative z-10 w-full bg-primary text-slate-950 font-headline text-[11px] font-black py-2.5 rounded-xl chunky-btn-sm border-b-2 border-[#1b7a43] shadow-xs hover:brightness-110 active:scale-95 min-h-[44px] flex items-center justify-center gap-1">
                     <span class="material-symbols-outlined text-sm">pets</span> Equip Companion
                   </button>
                 `
                     : `
-                  <button data-buy-pet-id="${pet.id}" class="buy-roster-pet-btn w-full bg-amber-500 text-slate-950 font-headline text-[11px] font-black py-2.5 rounded-xl chunky-btn-sm border-b-2 border-amber-700 shadow-xs hover:brightness-110 active:scale-95 min-h-[44px] flex items-center justify-center gap-1">
+                  <button type="button" data-buy-pet-id="${pet.id}" class="buy-roster-pet-btn relative z-10 w-full bg-amber-500 text-slate-950 font-headline text-[11px] font-black py-2.5 rounded-xl chunky-btn-sm border-b-2 border-amber-700 shadow-xs hover:brightness-110 active:scale-95 min-h-[44px] flex items-center justify-center gap-1">
                     <span class="material-symbols-outlined text-sm">lock_open</span> Unlock: ${PET_PRICE_COINS} 🪙
                   </button>
                 `
                 }
 
-                <button data-inspect-pet-id="${pet.id}" class="inspect-roster-pet-btn w-full bg-surface-container-high hover:bg-surface-bright text-on-surface-variant font-headline text-[10px] font-bold py-1.5 rounded-xl border border-surface-container-lowest transition-colors min-h-[38px] flex items-center justify-center">
+                <button type="button" data-inspect-pet-id="${pet.id}" class="inspect-roster-pet-btn relative z-10 w-full bg-surface-container-high hover:bg-surface-bright text-on-surface-variant font-headline text-[10px] font-bold py-1.5 rounded-xl border border-surface-container-lowest transition-colors min-h-[38px] flex items-center justify-center">
                   View Lore & Moves
                 </button>
               </div>
@@ -200,8 +202,8 @@ export function attachPetRosterListeners() {
     });
   });
 
-  // Card or Inspect Button Click -> Navigate to Pet Detail
-  document.querySelectorAll('.pet-roster-card, .inspect-roster-pet-btn').forEach((el) => {
+  // Primary Stretched Action or Inspect Button Click -> Navigate to Pet Detail
+  document.querySelectorAll('.pet-roster-primary-btn, .inspect-roster-pet-btn').forEach((el) => {
     el.addEventListener('click', () => {
       const petId = el.getAttribute('data-pet-card-id') || el.getAttribute('data-inspect-pet-id');
       if (petId) {

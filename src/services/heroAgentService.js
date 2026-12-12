@@ -225,6 +225,8 @@ export async function talkToRexAGY(message, heroId = null, petId = null) {
     const isToddler = store.isEasyMode?.() ?? true;
     const chatWithPetFn = httpsCallable(functions, "chatWithPet");
     const now = new Date();
+    const targetHero = (state.heroes || []).find((h) => h && h.id === effectiveHeroId) || state.selectedHero || {};
+    const heroRules = store.getCompanionRules?.(effectiveHeroId) || {};
     const result = await chatWithPetFn({
       householdCode,
       heroId: effectiveHeroId,
@@ -236,6 +238,9 @@ export async function talkToRexAGY(message, heroId = null, petId = null) {
       clientHour: now.getHours(),
       timezoneOffsetMinutes: now.getTimezoneOffset(),
       avoidTopics: householdAvoidTopics(),
+      focusHabits: heroRules.focusAreas,
+      interests: Array.isArray(targetHero.interests) ? targetHero.interests : [],
+      readingLevel: targetHero.readingLevel || 'early',
     });
     logServerSafetyEvents(result.data.safetyEvents, effectiveHeroId);
     const safe = guardReplyText(result.data.reply, safetyCtx);

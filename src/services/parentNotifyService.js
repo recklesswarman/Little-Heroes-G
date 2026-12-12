@@ -59,6 +59,47 @@ async function postDirectToNtfy(payload, config, fetchImpl) {
   }
 }
 
+const OPS_ALERT_MIN_COOLDOWN_MS = 15 * 60 * 1000;
+const OPS_ALERT_STORAGE_PREFIX = 'lh_ops_alert_last_';
+const opsAlertLastSent = new Map();
+
+function readLastAlertTimestamp(key) {
+  const mem = opsAlertLastSent.get(key) || 0;
+  try {
+    if (typeof localStorage !== 'undefined') {
+      const raw = Number(localStorage.getItem(`${OPS_ALERT_STORAGE_PREFIX}${key}`) || 0);
+      if (Number.isFinite(raw) && raw > mem) return raw;
+    }
+  } catch {
+    // ignore storage errors
+  }
+  return mem;
+}
+
+function writeLastAlertTimestamp(key, ts) {
+  opsAlertLastSent.set(key, ts);
+  try {
+    if (typeof localStorage !== 'undefined') {
+      localStorage.setItem(`${OPS_ALERT_STORAGE_PREFIX}${key}`, String(ts));
+    }
+  } catch {
+    // ignore storage errors
+  }
+}
+
+export function resetOpsAlertCooldowns() {
+  opsAlertLastSent.clear();
+  try {
+    if (typeof localStorage !== 'undefined') {
+      for (const kind of NTFY_EVENT_KINDS) {
+        localStorage.removeItem(`${OPS_ALERT_STORAGE_PREFIX}${kind}`);
+      }
+    }
+  } catch {
+    // ignore storage errors
+  }
+}
+
 /** Sends one alert. Resolves 'server', 'direct' or false. */
 export async function sendParentAlert(detail = {}, { fetchImpl = globalThis.fetch, directConfig = getDirectNtfyConfig() } = {}) {
   if (typeof fetchImpl !== 'function') return false;
@@ -67,6 +108,37 @@ export async function sendParentAlert(detail = {}, { fetchImpl = globalThis.fetc
   if (await postViaAppServer(payload, fetchImpl)) return 'server';
   if (directConfig && await postDirectToNtfy(payload, directConfig, fetchImpl)) return 'direct';
   return false;
+}
+
+/**
+ * Sends a whitelisted operational alert at most once per cooldown window (minimum 15 minutes)
+ * per event kind on this device. Non-blocking and silent on network errors.
+ */
+export async function sendThrottledOpsAlert(
+  kind,
+  detail = {},
+  {
+    cooldownMs = OPS_ALERT_MIN_COOLDOWN_MS,
+    now = Date.now(),
+    fetchImpl = globalThis.fetch,
+    directConfig = getDirectNtfyConfig(),
+    sendImpl = sendParentAlert
+  } = {}
+) {
+  try {
+    if (!NTFY_EVENT_KINDS.includes(kind)) return { sent: false, reason: 'unknown-kind' };
+    const effectiveCooldown = Math.max(OPS_ALERT_MIN_COOLDOWN_MS, Number(cooldownMs) || 0);
+    const lastSent = readLastAlertTimestamp(kind);
+    if (lastSent && now - lastSent < effectiveCooldown) {
+      return { sent: false, reason: 'cooldown' };
+    }
+    // Stamp immediately so concurrent bursts within the same tick cannot race and double-send.
+    writeLastAlertTimestamp(kind, now);
+    const channel = await sendImpl({ ...detail, kind }, { fetchImpl, directConfig });
+    return { sent: Boolean(channel), channel: channel || null };
+  } catch {
+    return { sent: false, reason: 'error' };
+  }
 }
 
 export function initParentNotifications() {
