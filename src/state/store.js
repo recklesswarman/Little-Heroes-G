@@ -1,6 +1,6 @@
 import { Sound } from '../audio/sfx.js';
-import confetti from 'canvas-confetti';
 import { safeConfetti } from '../utils/safeConfetti.js';
+const confetti = safeConfetti;
 import { walletService, isLegacyLedger } from '../services/walletService.js';
 import { ledgerClient } from '../services/ledgerClient.js';
 import { attachLedgerBridge } from '../services/ledgerStoreBridge.js';
