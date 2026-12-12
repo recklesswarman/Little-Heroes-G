@@ -46,10 +46,11 @@ let workoutPhase = 'idle'; // 'idle' | 'ready' | 'active' | 'rest_break' | 'fini
 let isPaused = false;
 
 // Timing
-let remainingTime = 60;
-let totalDuration = 60;
+let remainingTime = 45;
+let totalDuration = 45;
 let restRemainingTime = 10;
-let selectedDurationTier = 'titan'; // 'toddler' (30s) | 'junior' (45s) | 'titan' (60s)
+let selectedDurationTier = 'junior'; // 'toddler' (30s) | 'junior' (45s) | 'titan' (60s)
+let initializedForHeroKey = null;
 
 // Audio & Voice Preference Toggles
 let isMusicEnabled = true;
@@ -58,15 +59,54 @@ let isVoiceEnabled = true;
 // Cadence Tracking
 let spokenTimelineSet = new Set();
 
-const DURATION_TIERS = {
+export const DURATION_TIERS = {
   toddler: { duration: 30, label: '30s Toddler Hop', xp: 45, coins: 40, sparks: 10 },
   junior: { duration: 45, label: '45s Junior Ranger', xp: 60, coins: 50, sparks: 15 },
   titan: { duration: 60, label: '60s Titan Champion', xp: 80, coins: 70, sparks: 20 }
 };
 
+const DIFFICULTY_TO_TIER = {
+  easy: 'toddler',
+  medium: 'junior',
+  hard: 'titan'
+};
+
+const DIFFICULTY_AUTO_LABELS = {
+  easy: 'Auto: Toddler (3-4)',
+  medium: 'Auto: Junior (5-6)',
+  hard: 'Auto: Titan (7-9)'
+};
+
+export function getDurationTierForDifficulty(gameDifficulty) {
+  return DIFFICULTY_TO_TIER[gameDifficulty] || 'junior';
+}
+
+export function getAutoPaceBadgeLabel(gameDifficulty) {
+  return DIFFICULTY_AUTO_LABELS[gameDifficulty] || DIFFICULTY_AUTO_LABELS.medium;
+}
+
+export function scaleCadenceTimestamp(baselineAt, durationSec = 60) {
+  const safeDuration = Math.max(1, Number(durationSec) || 60);
+  if (baselineAt === 60) return safeDuration;
+  if (baselineAt === 30) return Math.ceil(safeDuration / 2);
+  return Math.max(2, Math.round((baselineAt / 60) * safeDuration));
+}
+
 export function renderDinoWorkoutView() {
   const state = store.getState();
   const hero = state.selectedHero || {};
+
+  // Default to the active hero's gameDifficulty tier on every fresh launch or hero change
+  const heroTierKey = `${hero.id || 'default'}:${hero.gameDifficulty || 'medium'}`;
+  if (initializedForHeroKey !== heroTierKey) {
+    selectedDurationTier = getDurationTierForDifficulty(hero.gameDifficulty);
+    initializedForHeroKey = heroTierKey;
+    if (workoutPhase === 'idle') {
+      const defaultDur = (DURATION_TIERS[selectedDurationTier] || DURATION_TIERS.junior).duration;
+      totalDuration = defaultDur;
+      remainingTime = defaultDur;
+    }
+  }
   
   // Resolve active workout based on circuit or practice mode
   let activeWorkoutId = state.activeWorkoutId;
@@ -81,7 +121,10 @@ export function renderDinoWorkoutView() {
   const dailyCoach = getDailyRotatingPetCoach();
   const isDailyFeatured = dailyCoach.id === workout.coachId;
 
-  const currentTier = DURATION_TIERS[selectedDurationTier] || DURATION_TIERS.titan;
+  const currentTier = DURATION_TIERS[selectedDurationTier] || DURATION_TIERS.junior;
+  const circuitMinutes = Math.round((DINO_WORKOUTS.length * currentTier.duration) / 60);
+  const halfwaySec = Math.ceil((workoutPhase === 'active' ? totalDuration : currentTier.duration) / 2);
+  const autoPaceLabel = getAutoPaceBadgeLabel(hero.gameDifficulty);
   const xpMultiplier = isDailyFeatured ? 1.25 : 1.0;
   const finalXp = Math.round(currentTier.xp * xpMultiplier);
 
@@ -110,18 +153,18 @@ export function renderDinoWorkoutView() {
         <div class="flex items-center gap-2 self-end sm:self-auto">
           
           <!-- Mode Tabs (Circuit vs Practice) -->
-          <div class="flex items-center bg-surface-container rounded-2xl p-1 border border-surface-container-highest">
+          <div class="flex items-center bg-surface-container rounded-2xl p-1 border border-surface-container-highest shrink-0">
             <button 
               id="btn-mode-circuit"
-              class="px-3 py-1.5 rounded-xl font-headline font-black text-xs transition-all flex items-center gap-1.5 ${sessionMode === 'circuit' ? 'bg-amber-400 text-slate-950 shadow-sm' : 'text-on-surface-variant hover:text-on-surface'}"
+              class="px-3 py-1.5 rounded-xl font-headline font-black text-xs whitespace-nowrap transition-all flex items-center gap-1.5 ${sessionMode === 'circuit' ? 'bg-amber-400 text-slate-950 shadow-sm' : 'text-on-surface-variant hover:text-on-surface'}"
               ${workoutPhase === 'active' ? 'disabled' : ''}
             >
               ${renderIcon('route', { className: 'text-base' })}
-              <span>8-Min Circuit</span>
+              <span>${circuitMinutes}-Min Circuit</span>
             </button>
             <button 
               id="btn-mode-practice"
-              class="px-3 py-1.5 rounded-xl font-headline font-black text-xs transition-all flex items-center gap-1.5 ${sessionMode === 'practice' ? 'bg-amber-400 text-slate-950 shadow-sm' : 'text-on-surface-variant hover:text-on-surface'}"
+              class="px-3 py-1.5 rounded-xl font-headline font-black text-xs whitespace-nowrap transition-all flex items-center gap-1.5 ${sessionMode === 'practice' ? 'bg-amber-400 text-slate-950 shadow-sm' : 'text-on-surface-variant hover:text-on-surface'}"
               ${workoutPhase === 'active' ? 'disabled' : ''}
             >
               ${renderIcon('sports_gymnastics', { className: 'text-base' })}
@@ -236,7 +279,7 @@ export function renderDinoWorkoutView() {
                   </span>
                   ${workout.hasHalfwaySideSwitch ? `
                     <span class="px-2 py-0.5 rounded-md bg-cyan-500/20 text-cyan-300 font-black text-[10px] uppercase border border-cyan-500/40">
-                      30s Side Switch
+                      ${halfwaySec}s Side Switch
                     </span>
                   ` : ''}
                 </div>
@@ -268,27 +311,32 @@ export function renderDinoWorkoutView() {
           </div>
         </div>
 
-        <!-- Duration Tier Selector (Practice Mode Only, Before Start) -->
-        ${sessionMode === 'practice' ? `
-          <div id="workout-duration-selector" class="flex items-center gap-2 mb-3 ${workoutPhase !== 'idle' ? 'hidden' : ''}">
-            <span class="text-xs font-black text-on-surface-variant uppercase tracking-wider hidden sm:inline">Duration:</span>
+        <!-- Inline Duration Tier Selector Row (Both Circuit & Practice Idle States) -->
+        <div id="workout-duration-selector" class="flex flex-wrap items-center justify-center gap-2 sm:gap-2.5 mb-3 w-full ${workoutPhase !== 'idle' ? 'hidden' : ''}">
+          <span class="text-xs font-black text-on-surface-variant uppercase tracking-wider">PACE:</span>
+          <span class="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-cyan-500/15 border border-cyan-400/40 text-cyan-300 font-headline font-bold text-[11px]">
+            ${renderIcon('auto_awesome', { className: 'text-sm' })}
+            <span>${escapeHtml(autoPaceLabel)}</span>
+          </span>
+          <div class="flex flex-wrap items-center justify-center gap-1.5 sm:gap-2" role="group" aria-label="Workout Duration Tier">
             ${Object.entries(DURATION_TIERS).map(([tierKey, tier]) => {
               const isSelected = selectedDurationTier === tierKey;
               return `
                 <button 
-                  class="duration-tier-btn px-3 py-1.5 rounded-xl font-headline font-black text-xs transition-all ${
+                  class="duration-tier-btn px-3.5 py-1.5 rounded-full font-headline font-black text-xs transition-all ${
                     isSelected 
                       ? 'bg-amber-400 text-slate-950 border-2 border-amber-300 shadow-sm' 
-                      : 'bg-surface-container-high text-on-surface-variant border border-surface-container-highest hover:text-on-surface'
+                      : 'bg-surface-container-lowest text-on-surface-variant border border-surface-container-highest hover:bg-surface-container-high hover:text-on-surface'
                   }"
                   data-tier="${tierKey}"
+                  type="button"
                 >
                   ${tier.label}
                 </button>
               `;
             }).join('')}
           </div>
-        ` : ''}
+        </div>
 
         <!-- 3D SYNCHRONIZED DUO STAGE (Coach Dino on Left + Articulated Toddler Hero on Right) -->
         <div class="relative w-full h-56 sm:h-72 mx-auto bg-surface-container-lowest rounded-3xl border-4 border-primary shadow-2xl overflow-hidden flex items-center justify-center ring-4 ring-primary/20 transition-all ${workoutPhase === 'active' && !isPaused ? 'ring-8 ring-primary/40' : ''}" id="workout-stage-mount">
@@ -336,8 +384,8 @@ export function renderDinoWorkoutView() {
               <div id="workout-timer-display" class="text-6xl font-headline font-black text-primary font-mono tracking-wider drop-shadow-[0_0_15px_rgba(46,204,113,0.6)]">
                 ${remainingTime}s
               </div>
-              <span class="text-[11px] font-bold text-on-surface-variant uppercase tracking-wider">
-                ${remainingTime > 30 ? 'High Energy Interval' : (workout.hasHalfwaySideSwitch ? 'Switched Sides • Push to Finish!' : 'Home Stretch • Keep Moving!')}
+              <span id="workout-phase-label" class="text-[11px] font-bold text-on-surface-variant uppercase tracking-wider">
+                ${remainingTime > halfwaySec ? 'High Energy Interval' : (workout.hasHalfwaySideSwitch ? 'Switched Sides • Push to Finish!' : 'Home Stretch • Keep Moving!')}
               </span>
             </div>
           </div>
@@ -403,7 +451,7 @@ export function renderDinoWorkoutView() {
             class="w-full sm:w-80 py-4 px-8 rounded-2xl bg-linear-to-r from-primary to-emerald-400 hover:opacity-95 text-slate-950 font-headline font-black text-lg tracking-wider uppercase border-b-4 border-[#1b7a43] active:translate-y-1 active:border-b-0 transition-all shadow-xl flex items-center justify-center gap-2 ${workoutPhase !== 'idle' ? 'hidden' : ''}"
           >
             ${renderIcon('play_arrow', { className: 'text-2xl' })}
-            <span>${sessionMode === 'circuit' ? `START 8-MIN CIRCUIT (MOVE 1/8)` : `START 1-MIN MOVE`}</span>
+            <span>${sessionMode === 'circuit' ? `START ${circuitMinutes}-MIN CIRCUIT (MOVE ${currentCircuitIndex + 1}/${DINO_WORKOUTS.length})` : `START ${currentTier.duration === 60 ? '1-MIN' : `${currentTier.duration}S`} MOVE`}</span>
           </button>
 
           <!-- CLAIM MOVE REWARDS (Single Move Finish) -->
@@ -446,6 +494,7 @@ export function attachDinoWorkoutListeners() {
 
   // 1. MOUNT SIDE-BY-SIDE 3D DUO STAGE (With automatic 2D Canvas Fallback)
   const stageContainer = document.getElementById('workout-canvas-container');
+  const currentTier = DURATION_TIERS[selectedDurationTier] || DURATION_TIERS.junior;
   if (stageContainer) {
     if (activeDuoCanvas) {
       activeDuoCanvas.destroy();
@@ -454,8 +503,10 @@ export function attachDinoWorkoutListeners() {
     activeDuoCanvas = new WorkoutHero3DStage(stageContainer, {
       workoutId: workout.id,
       coachId: workout.coachId || coachPet.id,
-      tempoBpm: workout.tempoBpm || 120
+      tempoBpm: workout.tempoBpm || 120,
+      totalDuration: currentTier.duration
     });
+    activeDuoCanvas.setTotalDuration?.(currentTier.duration);
     activeDuoCanvas.setTimeRemaining(remainingTime);
     registerActiveCanvas(activeDuoCanvas);
   }
@@ -476,7 +527,6 @@ export function attachDinoWorkoutListeners() {
       Sound.bloop();
       sessionMode = 'circuit';
       currentCircuitIndex = 0;
-      selectedDurationTier = 'titan'; // 60s standard for 8-min circuit
       store.setActiveWorkoutId(DINO_WORKOUTS[0].id);
       resetWorkoutState();
       try {
@@ -537,6 +587,8 @@ export function attachDinoWorkoutListeners() {
       const tierKey = btn.getAttribute('data-tier');
       if (DURATION_TIERS[tierKey]) {
         selectedDurationTier = tierKey;
+        totalDuration = DURATION_TIERS[tierKey].duration;
+        remainingTime = totalDuration;
         store.notify();
       }
     });
@@ -614,6 +666,8 @@ export function attachDinoWorkoutListeners() {
       spokenTimelineSet.clear();
 
       btnStart.classList.add('hidden');
+      const durationSelector = document.getElementById('workout-duration-selector');
+      if (durationSelector) durationSelector.classList.add('hidden');
       if (readyDisplay) {
         readyDisplay.classList.remove('hidden');
         readyDisplay.textContent = '3';
@@ -656,15 +710,14 @@ export function attachDinoWorkoutListeners() {
     if (!isVoiceEnabled || !workout.cadenceTimeline) return;
 
     for (const cueItem of workout.cadenceTimeline) {
-      // Direct timestamp match (60s, 50s, 40s, 30s, 20s, 10s, 3s)
-      // or final wrap-up cue near 58s elapsed (2s remaining)
-      const isMatch = (timeRemainingSec === cueItem.at) ||
+      const scaledAt = scaleCadenceTimestamp(cueItem.at, totalDuration);
+      const isMatch = (timeRemainingSec === scaledAt) ||
                       (cueItem.at <= 3 && timeRemainingSec === 2);
 
       if (isMatch && !spokenTimelineSet.has(cueItem.at)) {
         spokenTimelineSet.add(cueItem.at);
 
-        // For Diplodocus at 30s remaining, announce halfway side switch synchronously with pose mirror
+        // For Diplodocus at halfway remaining, announce side switch synchronously with pose mirror
         let cueText = cueItem.cue;
         if (cueItem.at === 30 && workout.hasHalfwaySideSwitch) {
           cueText = workout.audioCues?.halfway || cueItem.cue;
@@ -684,22 +737,28 @@ export function attachDinoWorkoutListeners() {
     workoutPhase = 'active';
     isPaused = false;
 
-    const tier = sessionMode === 'circuit' ? DURATION_TIERS.titan : (DURATION_TIERS[selectedDurationTier] || DURATION_TIERS.titan);
+    const tier = DURATION_TIERS[selectedDurationTier] || DURATION_TIERS.junior;
     totalDuration = tier.duration;
     remainingTime = tier.duration;
+    const halfwaySec = Math.ceil(totalDuration / 2);
 
     if (activeControls) activeControls.classList.remove('hidden');
     if (timerDisplay) timerDisplay.textContent = `${remainingTime}s`;
     if (progressBar) progressBar.style.width = '100%';
+    const phaseLabel = document.getElementById('workout-phase-label');
+    if (phaseLabel) phaseLabel.textContent = 'High Energy Interval';
 
     // Start 3D canvas animation & beat
     if (activeDuoCanvas) {
       activeDuoCanvas.setWorkout(workout.id, workout.coachId, workout.tempoBpm || 120);
+      activeDuoCanvas.setTotalDuration?.(totalDuration);
+      activeDuoCanvas.isHalfwayFlipped = false;
+      if (activeDuoCanvas.fallbackCanvas) activeDuoCanvas.fallbackCanvas.isHalfwayFlipped = false;
       activeDuoCanvas.setTimeRemaining(remainingTime);
       activeDuoCanvas.startAnimation();
     }
 
-    // Trigger initial cadence cue at 0s elapsed / 60s remaining so it is not skipped
+    // Trigger initial cadence cue at start so it is not skipped
     checkCadenceCues(remainingTime);
 
     // Start High-Energy Upbeat Music Beat
@@ -724,10 +783,16 @@ export function attachDinoWorkoutListeners() {
 
       remainingTime--;
       if (timerDisplay) timerDisplay.textContent = `${remainingTime}s`;
+      if (phaseLabel) {
+        phaseLabel.textContent = remainingTime > halfwaySec
+          ? 'High Energy Interval'
+          : (workout.hasHalfwaySideSwitch ? 'Switched Sides • Push to Finish!' : 'Home Stretch • Keep Moving!');
+      }
       if (activeDuoCanvas) {
         activeDuoCanvas.setTimeRemaining(remainingTime);
-        if (workout.hasHalfwaySideSwitch && remainingTime <= 30) {
+        if (workout.hasHalfwaySideSwitch && remainingTime <= halfwaySec) {
           activeDuoCanvas.isHalfwayFlipped = true;
+          if (activeDuoCanvas.fallbackCanvas) activeDuoCanvas.fallbackCanvas.isHalfwayFlipped = true;
         }
       }
 
@@ -893,12 +958,18 @@ export function attachDinoWorkoutListeners() {
   if (btnFinish) {
     btnFinish.addEventListener('click', () => {
       Sound.fanfare();
-      const tier = DURATION_TIERS[selectedDurationTier] || DURATION_TIERS.titan;
+      const tier = DURATION_TIERS[selectedDurationTier] || DURATION_TIERS.junior;
       const finalXp = Math.round(tier.xp * (isDailyFeatured ? 1.25 : 1.0));
       const finalCoins = tier.coins;
       const sparks = tier.sparks;
 
-      const streak = store.recordWorkoutCompletion(workout.id, finalXp, finalCoins, sparks);
+      const streak = store.recordWorkoutCompletion(workout.id, finalXp, finalCoins, sparks, {
+        durationSeconds: tier.duration,
+        durationMinutes: Math.max(1, Math.round(tier.duration / 60)),
+        title: workout.name,
+        tier: selectedDurationTier,
+        movesCompleted: 1
+      });
       confetti({ particleCount: 120, spread: 100 });
 
       store.showReward(
@@ -914,20 +985,29 @@ export function attachDinoWorkoutListeners() {
     });
   }
 
-  // FINISH 8-MINUTE CIRCUIT: Grand Trophy Celebration
+  // FINISH DINO CIRCUIT: Grand Trophy Celebration
   if (btnFinishCircuit) {
     btnFinishCircuit.addEventListener('click', () => {
       Sound.fanfare();
+      const tier = DURATION_TIERS[selectedDurationTier] || DURATION_TIERS.junior;
+      const totalDurationSeconds = DINO_WORKOUTS.length * tier.duration;
+      const circuitMinutes = Math.round(totalDurationSeconds / 60);
       // Massive circuit rewards: 8 moves = +120 Sparks, +400 XP, +400 Coins
       const totalSparks = 120;
       const totalXp = 400;
       const totalCoins = 400;
 
-      const streak = store.recordWorkoutCompletion('circuit_full', totalXp, totalCoins, totalSparks);
+      const streak = store.recordWorkoutCompletion('circuit_full', totalXp, totalCoins, totalSparks, {
+        durationSeconds: totalDurationSeconds,
+        durationMinutes: circuitMinutes,
+        title: `${circuitMinutes}-Min Dino Circuit`,
+        tier: selectedDurationTier,
+        movesCompleted: DINO_WORKOUTS.length
+      });
       confetti({ particleCount: 200, spread: 140 });
 
       store.showReward(
-        'Grand 8-Minute Dino Circuit Master! 🏆',
+        `Grand ${circuitMinutes}-Minute Dino Circuit Master! 🏆`,
         `Unbelievable dedication! You powered through all 8 Dinosaur Workouts! Earned +${totalSparks} Evolution Sparks ✨, +${totalXp} Training XP ⚡, and +${totalCoins} Hero Coins 🪙! Streak: ${streak.currentStreak || 1} Days!`,
         totalCoins,
         0,
@@ -963,13 +1043,15 @@ function resetWorkoutState() {
   }
   workoutPhase = 'idle';
   isPaused = false;
-  remainingTime = 60;
-  totalDuration = 60;
+  const tierDuration = (DURATION_TIERS[selectedDurationTier] || DURATION_TIERS.junior).duration;
+  remainingTime = tierDuration;
+  totalDuration = tierDuration;
   spokenTimelineSet.clear();
 }
 
 function teardownAndExit() {
   resetWorkoutState();
+  initializedForHeroKey = null;
   stopRex();
   Sound.stopWorkoutBeat();
   if (activeDuoCanvas) {
@@ -981,6 +1063,7 @@ function teardownAndExit() {
 
 export function abandonDinoWorkoutIfRunning() {
   resetWorkoutState();
+  initializedForHeroKey = null;
   stopRex();
   Sound.stopWorkoutBeat();
   if (activeDuoCanvas) {

@@ -1,6 +1,7 @@
 import { store } from '../state/store.js';
 import { Sound } from '../audio/sfx.js';
 import { renderIcon } from '../utils/icon.js';
+import { renderNavItem } from '../utils/ariaControls.js';
 
 export function renderBottomNav() {
   const state = store.getState();
@@ -20,7 +21,7 @@ export function renderBottomNav() {
   ];
 
   return `
-    <nav class="bg-surface-container/95 backdrop-blur-lg fixed bottom-0 left-0 right-0 border-t-4 border-surface-container-highest shadow-[0_-8px_20px_rgba(0,0,0,0.5)] z-40 px-2 py-1.5 select-none">
+    <nav aria-label="Primary navigation" class="bg-surface-container/95 backdrop-blur-lg fixed bottom-0 left-0 right-0 border-t-4 border-surface-container-highest shadow-[0_-8px_20px_rgba(0,0,0,0.5)] z-40 px-2 py-1.5 select-none">
       <div class="max-w-xl mx-auto grid grid-cols-5 gap-1 items-center">
         ${navItems
           .map((item) => {
@@ -30,18 +31,21 @@ export function renderBottomNav() {
               (['pet_sanctuary', 'pet_pen'].includes(item.id) && ['pet_sanctuary', 'pet_pen', 'pet_roster', 'pet_detail', 'pet_bath', 'pet_locker', 'dino_workout'].includes(activeView)) ||
               (item.id === 'dashboard' && ['profile', 'ar_battle', 'hero_hq'].includes(activeView));
 
-            return `
-            <button data-nav-id="${item.id}" class="nav-tab-btn min-h-[50px] flex flex-col items-center justify-center py-1.5 px-1 rounded-2xl transition-all active:scale-90 ${
-              isTabActive
-                ? 'bg-surface-container-high text-primary -translate-y-1 shadow-chunky-sm border-2 border-primary/40'
-                : 'text-on-surface-variant hover:text-primary hover:bg-surface-container-high/50'
-            }">
+            return renderNavItem({
+              active: isTabActive,
+              dataAttrs: { 'data-nav-id': item.id },
+              className: `nav-tab-btn min-h-[50px] flex flex-col items-center justify-center py-1.5 px-1 rounded-2xl transition-all active:scale-90 ${
+                isTabActive
+                  ? 'bg-surface-container-high text-primary -translate-y-1 shadow-chunky-sm border-2 border-primary/40'
+                  : 'text-on-surface-variant hover:text-primary hover:bg-surface-container-high/50'
+              }`,
+              content: `
               ${renderIcon(item.icon, { className: `text-2xl transition-transform ${isTabActive ? 'scale-110' : ''}`, filled: isTabActive })}
               <span class="font-headline text-[11px] font-black tracking-tight leading-tight mt-0.5">
                 ${item.label}
               </span>
-            </button>
-          `;
+            `
+            });
           })
           .join('')}
       </div>

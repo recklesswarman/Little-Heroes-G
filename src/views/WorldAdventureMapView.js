@@ -13,6 +13,7 @@
  */
 
 import { store } from '../state/store.js';
+import { renderTabList, attachTabListKeyboard } from '../utils/ariaControls.js';
 import { mathVisualSvg } from '../../shared/mathVisuals.js';
 import { Sound } from '../audio/sfx.js';
 import { escapeHtml } from '../utils/escapeHtml.js';
@@ -174,25 +175,43 @@ export function renderWorldAdventureMapView() {
       </div>
 
       <!-- DUAL-TAB SWITCHER (STRICT EXPLORER THEME) -->
-      <div class="grid grid-cols-2 gap-2 bg-[#09141e] p-1.5 rounded-3xl border-3 border-surface-container-highest shadow-md">
-        <button id="tab-btn-path" class="py-3 px-4 rounded-2xl font-headline text-xs sm:text-sm font-black flex items-center justify-center gap-2 transition-all cursor-pointer ${
-          activeTab === 'path'
-            ? 'bg-linear-to-r from-primary-container to-[#27ae60] text-surface-container-lowest shadow-[0_4px_0_0_#145237] -translate-y-0.5'
-            : 'text-slate-300 hover:text-white hover:bg-surface-container-high/40'
-        }">
+      ${renderTabList({
+        id: 'world-map-tab-bar',
+        ariaLabel: 'World Adventure Map views',
+        className: 'grid grid-cols-2 gap-2 bg-[#09141e] p-1.5 rounded-3xl border-3 border-surface-container-highest shadow-md',
+        items: [
+          {
+            id: 'tab-btn-path',
+            controls: 'world-map-tabpanel-path',
+            selected: activeTab === 'path',
+            dataAttrs: { 'data-map-tab': 'path' },
+            className: `py-3 px-4 rounded-2xl font-headline text-xs sm:text-sm font-black flex items-center justify-center gap-2 transition-all cursor-pointer ${
+              activeTab === 'path'
+                ? 'bg-linear-to-r from-primary-container to-[#27ae60] text-surface-container-lowest shadow-[0_4px_0_0_#145237] -translate-y-0.5'
+                : 'text-slate-300 hover:text-white hover:bg-surface-container-high/40'
+            }`,
+            content: `
           ${renderIcon('route', { className: 'text-base sm:text-lg', filled: true })}
           <span>TODAY'S PATH (${dynamicWaypoints.length} ${dynamicWaypoints.length === 1 ? 'STOP' : 'STOPS'})</span>
-        </button>
-
-        <button id="tab-btn-island" class="py-3 px-4 rounded-2xl font-headline text-xs sm:text-sm font-black flex items-center justify-center gap-2 transition-all cursor-pointer ${
-          activeTab === 'island'
-            ? 'bg-linear-to-r from-[#00d2d3] to-[#01a3a4] text-surface-container-lowest shadow-[0_4px_0_0_#065261] -translate-y-0.5'
-            : 'text-slate-300 hover:text-white hover:bg-surface-container-high/40'
-        }">
+        `
+          },
+          {
+            id: 'tab-btn-island',
+            controls: 'world-map-tabpanel-island',
+            selected: activeTab === 'island',
+            dataAttrs: { 'data-map-tab': 'island' },
+            className: `py-3 px-4 rounded-2xl font-headline text-xs sm:text-sm font-black flex items-center justify-center gap-2 transition-all cursor-pointer ${
+              activeTab === 'island'
+                ? 'bg-linear-to-r from-[#00d2d3] to-[#01a3a4] text-surface-container-lowest shadow-[0_4px_0_0_#065261] -translate-y-0.5'
+                : 'text-slate-300 hover:text-white hover:bg-surface-container-high/40'
+            }`,
+            content: `
           ${renderIcon('public', { className: 'text-base sm:text-lg', filled: true })}
           <span>3D ADVENTURE ISLAND</span>
-        </button>
-      </div>
+        `
+          }
+        ]
+      })}
 
       <!-- TAB 1: TODAY'S PATH (SEQUENTIAL ROUTINE TRAIL) -->
       ${activeTab === 'path' ? renderTodaysPathTab(hero, activePet, mapState, dynamicWaypoints) : ''}
@@ -336,7 +355,7 @@ function renderTodaysPathTab(hero, activePet, mapState, waypoints = []) {
     `;
 
   return `
-    <div class="flex flex-col gap-5 animate-fade-in">
+    <div id="world-map-tabpanel-path" role="tabpanel" aria-labelledby="tab-btn-path" class="flex flex-col gap-5 animate-fade-in">
       ${bannerHtml}
 
       <!-- SEQUENTIAL ROUTINE STOPS LIST -->
@@ -444,7 +463,7 @@ function renderIslandSandboxTab(hero, activePet, mapState, timeOfDay) {
   const customLandmarks = mapState.customLandmarks || [];
 
   return `
-    <div class="flex flex-col gap-4 animate-fade-in">
+    <div id="world-map-tabpanel-island" role="tabpanel" aria-labelledby="tab-btn-island" class="flex flex-col gap-4 animate-fade-in">
       
       <!-- TOP 3D HUD CONTROLS (TIME, SEASON & RECENTER) -->
       <div class="flex flex-wrap items-center justify-between gap-2.5 bg-[#09141e] px-4 py-2.5 rounded-2xl border-2 border-surface-container-highest">
@@ -706,24 +725,31 @@ export function attachWorldAdventureMapListeners() {
   const activeTab = mapState.activeTab || 'path';
 
   // 1. Dual-Tab Switcher
+  const selectWorldMapTab = (tabId) => {
+    if (!tabId) return;
+    Sound.tap();
+    store.setWorldMapTab(tabId);
+    store.notify();
+  };
+
   const pathTabBtn = document.getElementById('tab-btn-path');
   const islandTabBtn = document.getElementById('tab-btn-island');
 
   if (pathTabBtn) {
     pathTabBtn.addEventListener('click', () => {
-      Sound.tap();
-      store.setWorldMapTab('path');
-      store.notify();
+      selectWorldMapTab('path');
     });
   }
 
   if (islandTabBtn) {
     islandTabBtn.addEventListener('click', () => {
-      Sound.tap();
-      store.setWorldMapTab('island');
-      store.notify();
+      selectWorldMapTab('island');
     });
   }
+
+  attachTabListKeyboard('world-map-tab-bar', (tabEl) => {
+    selectWorldMapTab(tabEl.getAttribute('data-map-tab'));
+  });
 
   // 2. Initialize 3D Canvas if Island Tab is active
   if (activeTab === 'island') {
