@@ -14,6 +14,13 @@ import { isFirebaseAvailable } from './config/firebase.js';
 import { renderLandingAuthModal, attachLandingAuthModalListeners } from './components/LandingAuthModal.js';
 import { renderTopHeader, attachTopHeaderListeners } from './components/TopHeader.js';
 import { renderBottomNav, attachBottomNavListeners } from './components/BottomNav.js';
+import {
+  renderPreviewBanner,
+  attachPreviewBannerListeners,
+  renderPreviewSignUpSheet,
+  attachPreviewSignUpSheetListeners,
+  isPreviewableView
+} from './components/PreviewOverlay.js';
 import { renderRewardModal, attachRewardModalListeners } from './components/RewardModal.js';
 import { renderParentLockModal, initParentLockModal, attachParentLockListeners } from './components/ParentLockModal.js';
 import { renderHouseholdLinkModal, initHouseholdModal, attachHouseholdLinkModalListeners } from './components/HouseholdLinkModal.js';
@@ -39,6 +46,7 @@ import { FRIDGE_VIEW_NAMES } from './views/fridgeViewNames.js';
 import { isFridgeMode } from './services/fridgeModeService.js';
 import { startFamilyCalendarSync } from './services/familyCalendarService.js';
 import { registerServiceWorker } from './pwa/registerServiceWorker.js';
+import { initInstallPromptCapture } from './pwa/installPrompt.js';
 import { initRewardAnimations } from './services/rewardAnimationService.js';
 import { initParentNotifications } from './services/parentNotifyService.js';
 import { initAnalytics } from './services/analyticsService.js';
@@ -369,12 +377,13 @@ function _renderAppInternal() {
     activeView === 'boost' ||
     activeView === '/boost' ||
     activeView === 'adventures_map' ||
+    activeView === 'quest_map' && state.isPreviewMode ||
     activeView === 'learn' ||
     activeView === '/learn' ||
     DANCE_PARTY_VIEW_NAMES.includes(activeView)
   );
 
-  if ((!state.isAuthenticated || !state.isHouseholdConfigured) && !isDirectPreview) {
+  if (((!state.isAuthenticated || !state.isHouseholdConfigured) && !isDirectPreview) || state.householdSetupStep === 'handoff') {
     app.innerHTML = `
       <div class="min-h-screen bg-background text-on-surface flex flex-col font-body selection:bg-primary selection:text-on-primary">
         ${renderLandingAuthModal()}
@@ -499,11 +508,13 @@ function _renderAppInternal() {
   // Render Full Application Shell
   app.innerHTML = `
     <div class="min-h-screen bg-background text-on-surface flex flex-col font-body selection:bg-primary selection:text-on-primary">
+      ${renderPreviewBanner()}
       ${renderTopHeader()}
       <main class="flex-1 w-full max-w-7xl mx-auto">
         ${mainContent}
       </main>
       ${renderBottomNav()}
+      ${renderPreviewSignUpSheet()}
       ${renderRewardModal()}
       ${renderParentLockModal()}
       ${renderHouseholdLinkModal()}
@@ -519,8 +530,10 @@ function _renderAppInternal() {
   `;
 
   // Attach All Component Listeners
+  attachPreviewBannerListeners();
   attachTopHeaderListeners();
   attachBottomNavListeners();
+  attachPreviewSignUpSheetListeners();
   attachRewardModalListeners();
   attachParentLockListeners();
   attachHouseholdLinkModalListeners();
@@ -633,6 +646,7 @@ function handleStateUpdate() {
 // Global Keyboard Escape handler for modals (Modern Web Baseline)
 window.addEventListener('keydown', (e) => {
   if (e.key === 'Escape') {
+    store.closePreviewSignUpPrompt();
     store.closeReward();
     window.dispatchEvent(new CustomEvent('close-parent-lock'));
     window.dispatchEvent(new CustomEvent('close-household-modal'));
@@ -648,6 +662,7 @@ window.addEventListener('keydown', (e) => {
 });
 
 // Initial Listeners & Store Subscription
+initInstallPromptCapture();
 initTactileSoundEngine();
 initRewardAnimations();
 initParentNotifications();
@@ -659,7 +674,7 @@ applyReadingFontMode();
 
 // Start Real-Time Live Multi-Device Sync on App Launch ONLY if household is configured
 const activeHouseholdCode = store.getState().household.syncCode;
-if (store.getState().isHouseholdConfigured && activeHouseholdCode) {
+if (store.getState().isHouseholdConfigured && activeHouseholdCode && !store.getState().isPreviewMode) {
   firestoreSync.startSync(activeHouseholdCode);
 }
 
@@ -667,27 +682,31 @@ if (store.getState().isHouseholdConfigured && activeHouseholdCode) {
 // and flush any pending debounced cloud writes before tab backgrounding or unload.
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'hidden') {
-    firestoreSync.flushPendingPush();
+    if (!store.getState().isPreviewMode) {
+      firestoreSync.flushPendingPush();
+    }
     return;
   }
-  if (document.visibilityState === 'visible' && store.getState().isHouseholdConfigured) {
+  if (document.visibilityState === 'visible' && store.getState().isHouseholdConfigured && !store.getState().isPreviewMode) {
     firestoreSync.syncNow().catch(() => {});
   }
 });
 
 window.addEventListener('pagehide', () => {
-  firestoreSync.flushPendingPush();
+  if (!store.getState().isPreviewMode) {
+    firestoreSync.flushPendingPush();
+  }
 });
 
 window.addEventListener('focus', () => {
-  if (store.getState().isHouseholdConfigured) {
+  if (store.getState().isHouseholdConfigured && !store.getState().isPreviewMode) {
     firestoreSync.syncNow().catch(() => {});
   }
 });
 
 window.addEventListener('online', () => {
   const code = store.getState().household.syncCode;
-  if (store.getState().isHouseholdConfigured && code) {
+  if (store.getState().isHouseholdConfigured && code && !store.getState().isPreviewMode) {
     firestoreSync.startSync(code);
     firestoreSync.syncNow().catch(() => {});
   }
@@ -749,7 +768,12 @@ function resolveRouteFromUrl() {
 // A tablet switched to fridge mode (header 🧊 button) opens straight to the Fridge Display.
 const initialRoute = resolveRouteFromUrl() || (isFridgeMode() ? 'fridge' : null);
 if (initialRoute && store.getState().activeView !== initialRoute) {
-  store.navigate(initialRoute);
+  const st = store.getState();
+  if ((!st.isAuthenticated || !st.isHouseholdConfigured) && isPreviewableView(initialRoute)) {
+    store.enterPreviewMode(initialRoute);
+  } else {
+    store.navigate(initialRoute);
+  }
 }
 
 window.addEventListener('popstate', () => {

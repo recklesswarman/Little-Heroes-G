@@ -30,6 +30,8 @@ const RETRY_MAX_DELAY_MS = 60000;
 const LOCAL_ONLY_STATE_KEYS = new Set([
   'isAuthenticated',
   'isAuthReady',
+  'isPreviewMode',
+  'previewSignUpPrompt',
   'householdSetupStep',
   'activeView',
   'previousView',

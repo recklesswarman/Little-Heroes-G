@@ -4,13 +4,20 @@ import { firebaseAuth } from '../services/firebaseAuthService.js';
 import { Sound } from '../audio/sfx.js';
 import { speakRex } from '../services/voiceService.js';
 import { escapeHtml } from '../utils/escapeHtml.js';
-const AVATAR_BTN_BASE_CLASS = 'landing-avatar-btn relative rounded-2xl p-1 border-3 transition-all active:scale-95 min-h-xl flex items-center justify-center';
+import { safeImageUrl } from '../utils/safeImageUrl.js';
+import { getInstallPromptState, promptPwaInstall, subscribeInstallPrompt } from '../pwa/installPrompt.js';
+
+const AVATAR_BTN_BASE_CLASS = 'landing-avatar-btn relative rounded-2xl p-1 border-3 transition-all active:scale-95 min-h-[54px] flex items-center justify-center cursor-pointer';
 const AVATAR_BTN_SELECTED_CLASS = 'border-primary bg-primary/20 scale-105 shadow-md ring-2 ring-primary/50';
 const AVATAR_BTN_UNSELECTED_CLASS = 'border-surface-container-highest bg-surface-container-high hover:border-surface-bright';
 const SELECTED_AVATAR_CLASSES = AVATAR_BTN_SELECTED_CLASS.split(' ');
 const UNSELECTED_AVATAR_CLASSES = AVATAR_BTN_UNSELECTED_CLASS.split(' ');
 
-let selectedAvatar = KID_AVATARS[0].url;
+const MAX_SETUP_CHILDREN = 4;
+
+let familyNameDraft = null;
+let draftChildren = [{ name: '', avatar: KID_AVATARS[0].url }];
+let activeChildAvatarIndex = 0;
 let authErrorMessage = '';
 let authSuccessMessage = '';
 let isAuthLoading = false;
@@ -19,9 +26,30 @@ let emailAuthMode = 'signin'; // 'signin' | 'signup' | 'reset'
 let draftEmail = '';
 let joinErrorMessage = '';
 let isJoinLoading = false;
-let familyNameDraft = null;
-let childNameDraft = '';
 let joinCodeDraft = '';
+let handoffCopiedFeedback = false;
+let handoffShareFeedback = '';
+let handoffShowManualInstall = false;
+let handoffInstallMessage = '';
+let handoffShowQuickAdd = false;
+
+subscribeInstallPrompt(() => {
+  if (store.getState()?.householdSetupStep === 'handoff') {
+    store.notify();
+  }
+});
+
+function ensureDraftChildrenValid() {
+  if (!Array.isArray(draftChildren) || draftChildren.length === 0) {
+    draftChildren = [{ name: '', avatar: KID_AVATARS[0].url }];
+  }
+  if (draftChildren.length > MAX_SETUP_CHILDREN) {
+    draftChildren = draftChildren.slice(0, MAX_SETUP_CHILDREN);
+  }
+  if (activeChildAvatarIndex < 0 || activeChildAvatarIndex >= draftChildren.length) {
+    activeChildAvatarIndex = 0;
+  }
+}
 
 export function setLandingAuthUiState(next = {}) {
   if (typeof next.activeAuthTab === 'string') activeAuthTab = next.activeAuthTab;
@@ -34,10 +62,15 @@ export function setLandingAuthUiState(next = {}) {
 
 function resetOnboardingDrafts() {
   familyNameDraft = null;
-  childNameDraft = '';
+  draftChildren = [{ name: '', avatar: KID_AVATARS[0].url }];
+  activeChildAvatarIndex = 0;
   joinCodeDraft = '';
   joinErrorMessage = '';
   isJoinLoading = false;
+}
+
+export function resetCreateHouseholdDraft() {
+  resetOnboardingDrafts();
 }
 
 // Typed drafts belong to whoever was signed in; forget them once that parent signs out.
@@ -48,10 +81,7 @@ export function renderLandingAuthModal() {
   const draftOwnerUid = state.household?.parentUser?.uid || null;
   if (lastDraftOwnerUid && draftOwnerUid !== lastDraftOwnerUid) {
     draftEmail = '';
-    joinCodeDraft = '';
-    childNameDraft = '';
-    familyNameDraft = null;
-    joinErrorMessage = '';
+    resetOnboardingDrafts();
   }
   lastDraftOwnerUid = draftOwnerUid;
   const step = (!state.isAuthenticated || !state.isHouseholdConfigured) && state.householdSetupStep === 'ready'
@@ -60,6 +90,9 @@ export function renderLandingAuthModal() {
   const parentUser = state.household?.parentUser && !state.household.parentUser.isAnonymous ? state.household.parentUser : null;
   const parentDisplayName = parentUser?.displayName || 'Parent';
 
+  const isHandoff = step === 'handoff';
+  const cardWidthClass = isHandoff ? 'max-w-[410px] bg-[#0d1522] border-slate-800/90' : 'max-w-lg bg-surface-container border-4 border-surface-container-highest/80';
+
   return `
     <div id="landing-auth-modal-root" class="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-6 bg-slate-950/90 backdrop-blur-xl overflow-y-auto select-none animate-fade-in">
       
@@ -67,12 +100,13 @@ export function renderLandingAuthModal() {
       <div class="fixed -top-20 -left-20 w-96 h-96 rounded-full bg-primary/20 blur-3xl pointer-events-none"></div>
       <div class="fixed -bottom-20 -right-20 w-96 h-96 rounded-full bg-secondary/20 blur-3xl pointer-events-none"></div>
 
-      <div class="relative w-full max-w-lg bg-surface-container border-4 border-surface-container-highest/80 rounded-3xl p-5 sm:p-8 card-shadow-lg shadow-2xl flex flex-col gap-5 my-auto overflow-hidden">
+      <div class="relative w-full ${cardWidthClass} rounded-[32px] p-5 sm:p-7 card-shadow-lg shadow-2xl border flex flex-col gap-5 my-auto overflow-hidden">
         
         ${step === 'auth' ? renderWelcomeAuthScreen() : ''}
         ${step === 'choice' ? renderHouseholdChoiceScreen(parentDisplayName) : ''}
         ${step === 'create' ? renderCreateHouseholdScreen(parentDisplayName) : ''}
         ${step === 'join' ? renderJoinHouseholdScreen() : ''}
+        ${step === 'handoff' ? renderHouseholdHandoffScreen() : ''}
 
       </div>
     </div>
@@ -81,12 +115,12 @@ export function renderLandingAuthModal() {
 
 /**
  * Screen 1: Welcome Auth Wall
- * High-conversion, friendly Google 1-click login wall
+ * High-conversion, friendly Google 1-click login wall + Interactive Guest Preview
  */
 function renderWelcomeAuthScreen() {
   const state = store.getState();
   const existingCode = (state.household?.syncCode || '').trim().toUpperCase();
-  const existingName = state.household?.name || 'My Family';
+  const existingName = escapeHtml(state.household?.name || 'My Family');
   const hasParent = Boolean(
     (state.household?.parentUser &&
       !state.household.parentUser.isAnonymous &&
@@ -370,6 +404,16 @@ function renderWelcomeAuthScreen() {
         </form>
       `}
 
+      <!-- 1-Tap Read-Only Interactive Guest Preview -->
+      <button
+        id="auth-try-preview-btn"
+        type="button"
+        class="w-full bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-300 hover:text-emerald-200 font-headline text-sm sm:text-base font-extrabold py-3.5 px-4 min-h-[50px] rounded-2xl border-2 border-emerald-400/50 hover:border-emerald-400 flex items-center justify-center gap-2 transition-all cursor-pointer active:scale-98"
+      >
+        <span>✨</span>
+        <span>Try Interactive Preview</span>
+      </button>
+
       <div class="flex items-center gap-3">
         <div class="h-px bg-surface-container-highest/80 flex-1"></div>
         <span class="text-[10px] uppercase font-black tracking-widest text-slate-400">or</span>
@@ -396,13 +440,14 @@ function renderWelcomeAuthScreen() {
  * 2-Card Choice: Create New Family vs Join Existing Household
  */
 function renderHouseholdChoiceScreen(parentDisplayName) {
+  const safeParentName = escapeHtml(parentDisplayName);
   return `
     <div class="flex flex-col items-center text-center gap-2">
       <div class="w-14 h-14 rounded-2xl bg-secondary/20 text-secondary border border-secondary/40 flex items-center justify-center text-2xl shadow-xs">
         👋
       </div>
       <h2 class="font-headline text-xl sm:text-2xl font-black text-white">
-        Welcome, ${escapeHtml(parentDisplayName)}!
+        Welcome, ${safeParentName}!
       </h2>
       <p class="text-xs sm:text-sm text-slate-300 font-bold max-w-sm mx-auto">
         Your account is verified. How would you like to set up your family devices?
@@ -415,6 +460,7 @@ function renderHouseholdChoiceScreen(parentDisplayName) {
       <!-- Option A: Create New Household -->
       <button 
         id="choice-create-new-btn"
+        type="button"
         class="bg-surface-container-high hover:bg-surface-bright border-2 border-primary/50 hover:border-primary rounded-3xl p-4 sm:p-5 flex items-center gap-4 text-left transition-all active:scale-98 group card-shadow cursor-pointer min-h-[90px]"
       >
         <div class="w-14 h-14 rounded-2xl bg-primary/20 text-primary flex items-center justify-center text-3xl shrink-0 group-hover:scale-105 transition-transform border border-primary/30">
@@ -430,7 +476,7 @@ function renderHouseholdChoiceScreen(parentDisplayName) {
             </span>
           </div>
           <p class="text-xs text-slate-300 font-medium mt-1">
-            Set up a fresh family account, add your first child hero, and get your unique sync code.
+            Set up a fresh family account, add your child heroes, and get your unique sync code.
           </p>
         </div>
       </button>
@@ -438,6 +484,7 @@ function renderHouseholdChoiceScreen(parentDisplayName) {
       <!-- Option B: Join Existing Household -->
       <button 
         id="choice-join-existing-btn"
+        type="button"
         class="bg-surface-container-high hover:bg-surface-bright border-2 border-secondary/50 hover:border-secondary rounded-3xl p-4 sm:p-5 flex items-center gap-4 text-left transition-all active:scale-98 group card-shadow cursor-pointer min-h-[90px]"
       >
         <div class="w-14 h-14 rounded-2xl bg-secondary/20 text-secondary flex items-center justify-center text-3xl shrink-0 group-hover:scale-105 transition-transform border border-secondary/30">
@@ -463,19 +510,23 @@ function renderHouseholdChoiceScreen(parentDisplayName) {
 }
 
 /**
- * Screen 3: Create New Household Form
+ * Screen 3: Create New Household Form (Supports 1 to 4 child heroes)
  */
 function renderCreateHouseholdScreen(parentDisplayName) {
+  ensureDraftChildrenValid();
   const defaultFamilyName = `The ${parentDisplayName.split(' ')[0] || 'Hero'} Family`;
   const currentFamilyName = familyNameDraft !== null ? familyNameDraft : defaultFamilyName;
+  const activeChild = draftChildren[activeChildAvatarIndex] || draftChildren[0];
+  const selectedAvatar = activeChild.avatar || KID_AVATARS[0].url;
+  const canAddMore = draftChildren.length < MAX_SETUP_CHILDREN;
 
   return `
     <!-- Top Back and Header -->
     <div class="flex items-center justify-between border-b border-surface-container-highest pb-3">
-      <button id="auth-back-to-choice-btn" class="text-on-surface-variant hover:text-white font-headline text-xs font-black flex items-center gap-1 min-h-[44px] px-2 active:scale-95">
+      <button id="auth-back-to-choice-btn" type="button" class="text-on-surface-variant hover:text-white font-headline text-xs font-black flex items-center gap-1 min-h-[44px] px-2 active:scale-95 cursor-pointer">
         <span class="material-symbols-outlined text-base">arrow_back</span> Back
       </button>
-      <span class="text-[11px] font-black uppercase tracking-wider text-primary">Family Setup</span>
+      <span class="text-[11px] font-black uppercase tracking-wider text-primary">Step 2 of 3 · Family Setup</span>
       <div class="w-10"></div>
     </div>
 
@@ -484,7 +535,7 @@ function renderCreateHouseholdScreen(parentDisplayName) {
         Name Your Household 🏰
       </h2>
       <p class="text-xs text-slate-300 font-bold">
-        Takes 30 seconds. You can customize anytime in the Parent Portal.
+        Add up to ${MAX_SETUP_CHILDREN} kids now — you can add more anytime in the Parent Portal.
       </p>
     </div>
 
@@ -505,29 +556,79 @@ function renderCreateHouseholdScreen(parentDisplayName) {
         />
       </div>
 
-      <!-- Field 2: First Child Name -->
-      <div class="flex flex-col gap-1.5 text-left">
-        <label for="input-child-name" class="font-headline text-xs font-black text-slate-200">
-          First Child's Name:
-        </label>
-        <input 
-          id="input-child-name" 
-          type="text" 
-          value="${escapeHtml(childNameDraft)}"
-          placeholder="e.g. Leo or Milo" 
-          required
-          class="bg-surface-container-high border-2 border-surface-container-highest focus:border-primary rounded-2xl px-4 py-3 text-sm font-bold text-white w-full focus:outline-hidden transition-all shadow-inner min-h-[50px]"
-        />
+      <!-- Field 2: Child Heroes (1 to 4) -->
+      <div class="flex flex-col gap-2 text-left">
+        <div class="flex items-center justify-between">
+          <label for="input-child-name" class="font-headline text-xs font-black text-slate-200">
+            Child Heroes (${draftChildren.length}/${MAX_SETUP_CHILDREN}):
+          </label>
+          ${canAddMore ? `
+            <button
+              type="button"
+              id="btn-add-setup-child"
+              class="text-xs font-headline font-black text-emerald-400 hover:text-emerald-300 bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-400/40 rounded-full px-3 py-1 transition-all cursor-pointer active:scale-95"
+            >
+              + Add Sibling
+            </button>
+          ` : `
+            <span class="text-[10px] font-bold text-slate-400">Max ${MAX_SETUP_CHILDREN} during setup</span>
+          `}
+        </div>
+
+        <div class="flex flex-col gap-2">
+          ${draftChildren.map((child, idx) => {
+            const isActiveRow = idx === activeChildAvatarIndex;
+            const inputId = idx === 0 ? 'input-child-name' : `input-child-name-${idx}`;
+            return `
+              <div class="flex items-center gap-2 p-2 rounded-2xl border-2 transition-all ${
+                isActiveRow
+                  ? 'bg-primary/10 border-primary/60'
+                  : 'bg-surface-container-high/70 border-surface-container-highest'
+              }">
+                <button
+                  type="button"
+                  data-select-child-index="${idx}"
+                  title="Pick avatar for Child ${idx + 1}"
+                  class="landing-select-child-btn relative w-11 h-11 rounded-xl overflow-hidden border-2 shrink-0 cursor-pointer transition-transform active:scale-95 ${
+                    isActiveRow ? 'border-primary ring-2 ring-primary/40' : 'border-slate-600'
+                  }"
+                >
+                  <img src="${escapeHtml(safeImageUrl(child.avatar, KID_AVATARS[0].url))}" alt="Child ${idx + 1} avatar" class="w-full h-full object-cover" />
+                </button>
+                <input
+                  id="${inputId}"
+                  data-child-index="${idx}"
+                  type="text"
+                  aria-label="Child ${idx + 1} name"
+                  value="${escapeHtml(child.name)}"
+                  placeholder="${idx === 0 ? 'e.g. Leo' : idx === 1 ? 'e.g. Maya' : `Child ${idx + 1} name`}"
+                  ${idx === 0 ? 'required' : ''}
+                  class="landing-child-name-input flex-1 min-w-0 bg-surface-container-high border border-surface-container-highest focus:border-primary rounded-xl px-3 py-2.5 text-sm font-bold text-white focus:outline-hidden transition-all min-h-[44px]"
+                />
+                ${draftChildren.length > 1 ? `
+                  <button
+                    type="button"
+                    data-remove-child-index="${idx}"
+                    aria-label="Remove child ${idx + 1}"
+                    class="landing-remove-child-btn w-9 h-9 rounded-xl bg-slate-800/80 hover:bg-amber-500/20 text-slate-400 hover:text-amber-300 flex items-center justify-center shrink-0 transition-colors cursor-pointer"
+                  >
+                    <span class="material-symbols-outlined text-base">close</span>
+                  </button>
+                ` : ''}
+              </div>
+            `;
+          }).join('')}
+        </div>
       </div>
 
-      <!-- Field 3: Child Avatar Selection -->
+      <!-- Field 3: Child Avatar Selection (for active child row) -->
       <div class="flex flex-col gap-2 text-left">
         <label class="font-headline text-xs font-black text-slate-200">
-          Choose Starter Hero Avatar:
+          Choose Starter Avatar for ${escapeHtml(activeChild.name.trim() || `Child ${activeChildAvatarIndex + 1}`)}:
         </label>
         ${renderToggleGroup({
           ariaLabel: 'Choose starter hero avatar',
-          className: 'grid grid-cols-4 gap-2.5',
+          className: 'grid grid-cols-4 sm:grid-cols-5 gap-2',
           items: KID_AVATARS.map((av) => {
             const isSelected = selectedAvatar === av.url;
             return {
@@ -537,7 +638,7 @@ function renderCreateHouseholdScreen(parentDisplayName) {
               ariaLabel: av.label,
               className: `${AVATAR_BTN_BASE_CLASS} ${isSelected ? AVATAR_BTN_SELECTED_CLASS : AVATAR_BTN_UNSELECTED_CLASS}`,
               content: `
-                <img src="${av.url}" alt="${escapeHtml(av.label)}" class="w-12 h-12 rounded-xl object-cover" />
+                <img src="${av.url}" alt="${escapeHtml(av.label)}" class="w-11 h-11 rounded-xl object-cover" />
                 <div data-avatar-check="true" class="landing-avatar-check absolute -top-1.5 -right-1.5 w-5 h-5 rounded-full bg-primary text-slate-950 flex items-center justify-center text-xs font-black shadow-sm ${isSelected ? '' : 'hidden'}">
                   ✓
                 </div>
@@ -567,7 +668,7 @@ function renderCreateHouseholdScreen(parentDisplayName) {
         id="btn-launch-family"
         class="w-full bg-linear-to-r from-primary to-emerald-500 hover:from-primary/90 hover:to-emerald-400 text-slate-950 font-headline text-base sm:text-lg font-black py-4 px-6 min-h-[56px] rounded-2xl shadow-xl flex items-center justify-center gap-2 border-b-4 border-emerald-600 active:translate-y-1 active:border-b-0 transition-all cursor-pointer mt-1"
       >
-        <span>Launch Family Adventure!</span>
+        <span>Launch Family HQ</span>
         <span class="text-xl">🚀</span>
       </button>
 
@@ -582,7 +683,7 @@ function renderJoinHouseholdScreen() {
   return `
     <!-- Top Back and Header -->
     <div class="flex items-center justify-between border-b border-surface-container-highest pb-3">
-      <button id="auth-back-to-choice-btn" class="text-on-surface-variant hover:text-white font-headline text-xs font-black flex items-center gap-1 min-h-[44px] px-2 active:scale-95">
+      <button id="auth-back-to-choice-btn" type="button" class="text-on-surface-variant hover:text-white font-headline text-xs font-black flex items-center gap-1 min-h-[44px] px-2 active:scale-95 cursor-pointer">
         <span class="material-symbols-outlined text-base">arrow_back</span> Back
       </button>
       <span class="text-[11px] font-black uppercase tracking-widest text-tertiary-container">Device Link</span>
@@ -655,6 +756,219 @@ function renderJoinHouseholdScreen() {
 }
 
 /**
+ * Screen 5: Post-Setup Family Handoff Wizard (Step 3 of 3)
+ * Adapted from approved Stitch design (43d14ec3885d4f3e9d9462b29fd30f5b).
+ */
+function renderHouseholdHandoffScreen() {
+  const state = store.getState();
+  const syncCode = escapeHtml((state.household?.syncCode || 'HERO-8842').trim().toUpperCase());
+  const householdName = escapeHtml(state.household?.name || 'The Hero Family');
+  const heroes = Array.isArray(state.heroes) ? state.heroes : [];
+  const installState = getInstallPromptState();
+  const canAddMoreChildren = heroes.length < MAX_SETUP_CHILDREN;
+  const showIosSteps = installState.isIosSafari || handoffShowManualInstall;
+
+  return `
+    <!-- Subtle top emerald radial ambient glow -->
+    <div aria-hidden="true" class="pointer-events-none absolute -top-24 left-1/2 -translate-x-1/2 w-72 h-72 bg-emerald-400/15 rounded-full blur-3xl"></div>
+
+    <!-- One-tap Skip for single-device parents -->
+    <div class="flex items-center justify-end relative z-10 -mb-3">
+      <button
+        id="handoff-skip-btn"
+        type="button"
+        class="text-xs font-headline font-bold text-slate-400 hover:text-white px-2.5 py-1 rounded-full hover:bg-slate-800/80 transition-colors cursor-pointer"
+      >
+        Skip →
+      </button>
+    </div>
+
+    <!-- Top Header Section -->
+    <header class="flex flex-col items-center text-center relative z-10" data-purpose="handoff-header">
+      <div class="w-16 h-16 rounded-full bg-[#131d2e] border-2 border-emerald-400/50 flex items-center justify-center mb-3 shadow-[0_8px_30px_-6px_rgba(74,222,128,0.2)]">
+        <span class="text-3xl select-none" role="img" aria-label="Rex Mascot">🦖</span>
+      </div>
+      <p class="text-[11px] font-headline font-bold uppercase tracking-widest text-emerald-400 mb-1">
+        Step 3 of 3 · Family Handoff
+      </p>
+      <h1 class="font-headline text-2xl font-black tracking-tight text-white">
+        Your Family HQ is Ready!
+      </h1>
+    </header>
+
+    <!-- Created Child Hero Chips -->
+    <section aria-label="Created Child Heroes" class="flex flex-wrap items-center justify-center gap-2 relative z-10" data-purpose="child-hero-chips">
+      ${heroes.map((hero) => `
+        <div class="flex items-center gap-2 bg-[#131d2e] border border-slate-700/80 rounded-full py-1 pl-1.5 pr-3.5 shadow-sm">
+          <img
+            src="${escapeHtml(safeImageUrl(hero.avatar, KID_AVATARS[0].url))}"
+            alt="${escapeHtml(hero.name)}"
+            class="w-7 h-7 rounded-full object-cover border border-emerald-400/50 bg-slate-900"
+          />
+          <span class="text-xs font-headline font-bold text-slate-100">${escapeHtml(hero.name)}</span>
+        </div>
+      `).join('')}
+
+      ${canAddMoreChildren ? `
+        <button
+          id="handoff-add-child-chip-btn"
+          type="button"
+          class="flex items-center gap-1 bg-[#131d2e]/60 hover:bg-[#1b283e] border border-dashed border-slate-600 rounded-full py-1.5 px-3 text-xs font-headline font-semibold text-slate-300 transition-colors cursor-pointer"
+        >
+          <span>+ Add</span>
+        </button>
+      ` : ''}
+    </section>
+
+    ${handoffShowQuickAdd && canAddMoreChildren ? `
+      <form id="handoff-quick-add-form" class="flex items-center gap-2 bg-[#131d2e] border border-slate-700 rounded-2xl p-2 relative z-10">
+        <input
+          id="handoff-quick-add-name"
+          type="text"
+          aria-label="Sibling's name"
+          placeholder="Sibling's name..."
+          required
+          class="flex-1 min-w-0 bg-[#090e17] border border-slate-700 focus:border-emerald-400 rounded-xl px-3 py-2 text-xs font-bold text-white focus:outline-hidden"
+        />
+        <button type="submit" class="bg-emerald-400 hover:bg-emerald-300 text-slate-950 font-headline text-xs font-black px-3.5 py-2 rounded-xl cursor-pointer shrink-0">
+          Add Hero
+        </button>
+      </form>
+    ` : ''}
+
+    <!-- Household Sync Code Card -->
+    <section class="bg-[#131d2e] border-2 border-emerald-400/70 rounded-3xl p-4 sm:p-5 text-center shadow-[0_8px_30px_-6px_rgba(74,222,128,0.18)] relative z-10" data-purpose="sync-code-card">
+      <p class="text-[11px] font-headline font-bold uppercase tracking-widest text-emerald-400 mb-2">
+        ${householdName} Sync Code
+      </p>
+
+      <div class="bg-[#090e17]/80 border border-slate-800 rounded-2xl py-3.5 px-3 mb-2.5">
+        <span id="handoff-sync-code" class="font-headline text-2xl font-black tracking-[0.1em] text-white select-all break-all">
+          ${syncCode}
+        </span>
+      </div>
+
+      <p class="text-xs text-slate-400 font-medium mb-4">
+        Enter this code on your child's tablet to sync
+      </p>
+
+      <div class="grid grid-cols-2 gap-3">
+        <button
+          id="handoff-copy-code-btn"
+          type="button"
+          class="flex items-center justify-center gap-2 bg-[#1b283e] hover:bg-slate-700 active:scale-[0.98] text-white text-xs font-headline font-bold py-2.5 px-4 rounded-full border border-slate-600/80 transition-all cursor-pointer"
+        >
+          ${handoffCopiedFeedback
+            ? `<span class="material-symbols-outlined text-base text-emerald-400">check</span>`
+            : `<svg class="w-4 h-4 text-emerald-400 shrink-0" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 16H6a2 2 0 01-2-2V6a2 2 0 012-2h8a2 2 0 012 2v2m-6 12h8a2 2 0 002-2v-8a2 2 0 00-2-2h-8a2 2 0 00-2 2v8a2 2 0 002 2z" stroke-linecap="round" stroke-linejoin="round"></path></svg>`
+          }
+          <span id="handoff-copy-label">${handoffCopiedFeedback ? 'Copied!' : 'Copy Code'}</span>
+        </button>
+
+        <button
+          id="handoff-share-code-btn"
+          type="button"
+          class="flex items-center justify-center gap-2 bg-[#1b283e] hover:bg-slate-700 active:scale-[0.98] text-white text-xs font-headline font-bold py-2.5 px-4 rounded-full border border-slate-600/80 transition-all cursor-pointer"
+        >
+          <span class="material-symbols-outlined text-base text-emerald-400">share</span>
+          <span id="handoff-share-label">${escapeHtml(handoffShareFeedback || 'Share')}</span>
+        </button>
+      </div>
+    </section>
+
+    <!-- Install on Home Screen Card (PWA) -->
+    ${!installState.isInstalled ? `
+      <section id="handoff-install-card" class="bg-[#131d2e] border border-slate-700/80 rounded-2xl p-3.5 flex flex-col gap-2.5 relative z-10" data-purpose="install-app-card">
+        <div class="flex items-center justify-between gap-3">
+          <div class="flex items-center gap-3 min-w-0 text-left">
+            <div class="w-10 h-10 rounded-xl bg-amber-500/15 border border-amber-400/30 flex items-center justify-center shrink-0">
+              <span class="material-symbols-outlined text-amber-400 text-xl">smartphone</span>
+            </div>
+            <div class="min-w-0">
+              <h2 class="font-headline text-sm font-bold text-white leading-tight">
+                Install on Home Screen
+              </h2>
+              <p class="text-[11px] text-slate-400 leading-snug mt-0.5">
+                Add Little Hero Adventures for 1-tap kid access
+              </p>
+            </div>
+          </div>
+
+          <button
+            id="handoff-install-app-btn"
+            type="button"
+            class="shrink-0 bg-amber-400 hover:bg-amber-300 active:scale-[0.97] text-slate-950 font-headline text-xs font-black py-2 px-3.5 rounded-xl transition-all cursor-pointer"
+          >
+            Install App
+          </button>
+        </div>
+
+        ${handoffInstallMessage ? `
+          <p class="text-[11px] font-bold text-emerald-300 text-left px-1">${escapeHtml(handoffInstallMessage)}</p>
+        ` : ''}
+
+        ${showIosSteps ? `
+          <div id="handoff-ios-install-steps" class="bg-[#090e17]/75 border border-amber-400/25 rounded-xl p-3 text-left text-[11px] text-slate-300 leading-relaxed">
+            <p class="font-headline font-bold text-amber-300 mb-1">
+              ${installState.isIosSafari ? 'iOS Safari · Add to Home Screen:' : 'Add to Home Screen Steps:'}
+            </p>
+            <ol class="list-decimal list-inside space-y-0.5 text-slate-300">
+              <li>Tap the browser <strong>Share</strong> button (or menu ⋮).</li>
+              <li>Choose <strong>Add to Home Screen</strong>.</li>
+              <li>Tap <strong>Add</strong> for full-screen 1-tap kid launch.</li>
+            </ol>
+          </div>
+        ` : ''}
+      </section>
+    ` : ''}
+
+    <!-- Stacked Persona Handoff Actions -->
+    <footer class="flex flex-col gap-2.5 pt-1 relative z-10" data-purpose="persona-handoff-actions">
+      <button
+        id="handoff-to-child-btn"
+        type="button"
+        class="w-full bg-emerald-400 hover:bg-emerald-300 active:scale-[0.99] text-slate-950 font-headline font-black text-sm py-4 px-5 rounded-2xl shadow-[0_0_24px_-4px_rgba(74,222,128,0.45)] transition-all flex items-center justify-center gap-2 cursor-pointer"
+      >
+        <span>Hand to Child · Start Quests</span>
+        <span class="material-symbols-outlined text-base">arrow_forward</span>
+      </button>
+
+      <button
+        id="handoff-to-parent-btn"
+        type="button"
+        class="w-full bg-[#131d2e]/90 hover:bg-[#1b283e] active:scale-[0.99] text-slate-200 font-headline font-bold text-sm py-3.5 px-5 rounded-2xl border border-slate-700 transition-all cursor-pointer"
+      >
+        Continue as Parent · Parent Portal
+      </button>
+    </footer>
+  `;
+}
+
+async function copyTextToClipboard(text) {
+  if (typeof navigator !== 'undefined' && navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+    try {
+      await navigator.clipboard.writeText(text);
+      return true;
+    } catch {
+      // Fallback below
+    }
+  }
+  try {
+    const textarea = document.createElement('textarea');
+    textarea.value = text;
+    textarea.style.position = 'fixed';
+    textarea.style.opacity = '0';
+    document.body.appendChild(textarea);
+    textarea.select();
+    const ok = typeof document.execCommand === 'function' ? document.execCommand('copy') : false;
+    document.body.removeChild(textarea);
+    return ok;
+  } catch {
+    return false;
+  }
+}
+
+/**
  * Attach interactive event listeners for all screens
  */
 export function attachLandingAuthModalListeners() {
@@ -668,27 +982,6 @@ export function attachLandingAuthModalListeners() {
   const joinErrorMessageEl = document.querySelector('[data-join-error-message]');
   if (joinErrorMessageEl) joinErrorMessageEl.textContent = joinErrorMessage;
 
-  // Draft input listeners (preserve typed values across any re-renders)
-  const familyNameInput = document.getElementById('input-family-name');
-  if (familyNameInput) {
-    familyNameInput.addEventListener('input', (e) => {
-      familyNameDraft = e.target.value;
-    });
-  }
-
-  const childNameInput = document.getElementById('input-child-name');
-  if (childNameInput) {
-    childNameInput.addEventListener('input', (e) => {
-      childNameDraft = e.target.value;
-    });
-  }
-
-  const joinCodeInput = document.getElementById('input-join-code');
-  if (joinCodeInput) {
-    joinCodeInput.addEventListener('input', (e) => {
-      joinCodeDraft = e.target.value;
-    });
-  }
   // 1. Resume Household Button (Instant 1-click restore)
   const resumeBtn = document.getElementById('auth-resume-household-btn');
   if (resumeBtn) {
@@ -696,6 +989,8 @@ export function attachLandingAuthModalListeners() {
       Sound.fanfare();
       resetOnboardingDrafts();
       const state = store.getState();
+      state.isPreviewMode = false;
+      state.previewSignUpPrompt = null;
       state.isAuthenticated = true;
       state.isHouseholdConfigured = true;
       state.householdSetupStep = 'ready';
@@ -704,6 +999,15 @@ export function attachLandingAuthModalListeners() {
       }
       store.saveState(true);
       store.notify();
+    });
+  }
+
+  // 1b. Try Interactive Preview Button (1-tap read-only guest preview)
+  const tryPreviewBtn = document.getElementById('auth-try-preview-btn');
+  if (tryPreviewBtn) {
+    tryPreviewBtn.addEventListener('click', () => {
+      Sound.whoosh();
+      store.enterPreviewMode('adventures_map');
     });
   }
 
@@ -936,14 +1240,92 @@ export function attachLandingAuthModalListeners() {
     });
   }
 
-  // 6. Avatar Picker in Create Form (direct DOM update without store.notify() to preserve typed drafts)
+  // 6. Create & Join Forms: Keep draft inputs synced across incidental re-renders
+  const familyNameInput = document.getElementById('input-family-name');
+  if (familyNameInput) {
+    familyNameInput.addEventListener('input', (e) => {
+      familyNameDraft = e.target.value;
+    });
+  }
+
+  const childInputs = Array.from(document.querySelectorAll('.landing-child-name-input'));
+  const primaryChildInput = document.getElementById('input-child-name');
+  if (primaryChildInput && !childInputs.includes(primaryChildInput)) {
+    childInputs.unshift(primaryChildInput);
+  }
+  childInputs.forEach((input, fallbackIdx) => {
+    const attrIdx = input.getAttribute ? input.getAttribute('data-child-index') : null;
+    const idx = attrIdx !== null && attrIdx !== '' ? Number(attrIdx) : fallbackIdx;
+    input.addEventListener('input', (e) => {
+      ensureDraftChildrenValid();
+      if (draftChildren[idx]) {
+        draftChildren[idx].name = e.target.value;
+      }
+    });
+    input.addEventListener('focus', () => {
+      if (activeChildAvatarIndex !== idx) {
+        activeChildAvatarIndex = idx;
+      }
+    });
+  });
+
+  const joinCodeInput = document.getElementById('input-join-code');
+  if (joinCodeInput) {
+    joinCodeInput.addEventListener('input', (e) => {
+      joinCodeDraft = e.target.value;
+    });
+  }
+
+  document.querySelectorAll('.landing-select-child-btn').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const idx = Number(btn.getAttribute('data-select-child-index'));
+      Sound.click();
+      activeChildAvatarIndex = idx;
+      store.notify();
+    });
+  });
+
+  const addChildBtn = document.getElementById('btn-add-setup-child');
+  if (addChildBtn) {
+    addChildBtn.addEventListener('click', () => {
+      ensureDraftChildrenValid();
+      if (draftChildren.length >= MAX_SETUP_CHILDREN) return;
+      Sound.click();
+      const nextAvatar = KID_AVATARS[draftChildren.length % KID_AVATARS.length].url;
+      draftChildren.push({ name: '', avatar: nextAvatar });
+      activeChildAvatarIndex = draftChildren.length - 1;
+      store.notify();
+    });
+  }
+
+  document.querySelectorAll('.landing-remove-child-btn').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      ensureDraftChildrenValid();
+      if (draftChildren.length <= 1) return;
+      const idx = Number(btn.getAttribute('data-remove-child-index'));
+      Sound.click();
+      draftChildren.splice(idx, 1);
+      if (activeChildAvatarIndex >= draftChildren.length) {
+        activeChildAvatarIndex = draftChildren.length - 1;
+      }
+      store.notify();
+    });
+  });
+
+  // 7. Avatar Picker in Create Form (direct DOM update without store.notify() to preserve typed drafts)
   const avatarButtons = document.querySelectorAll('.landing-avatar-btn');
   avatarButtons.forEach((btn) => {
     btn.addEventListener('click', () => {
+      ensureDraftChildrenValid();
       Sound.click();
-      selectedAvatar = btn.getAttribute('data-avatar-url');
+      const rawAvatarUrl = btn.getAttribute('data-avatar-url');
+      const matchedAvatar = KID_AVATARS.find((av) => av.url === rawAvatarUrl);
+      const avatarUrl = matchedAvatar ? matchedAvatar.url : null;
+      if (draftChildren[activeChildAvatarIndex] && avatarUrl) {
+        draftChildren[activeChildAvatarIndex].avatar = avatarUrl;
+      }
       avatarButtons.forEach((otherBtn) => {
-        const isNowSelected = otherBtn.getAttribute('data-avatar-url') === selectedAvatar;
+        const isNowSelected = Boolean(avatarUrl) && otherBtn.getAttribute('data-avatar-url') === avatarUrl;
         if (typeof otherBtn.setAttribute === 'function') {
           otherBtn.setAttribute('aria-pressed', isNowSelected ? 'true' : 'false');
         }
@@ -970,29 +1352,65 @@ export function attachLandingAuthModalListeners() {
           }
         }
       });
+      const activeThumb = document.querySelector?.(`[data-select-child-index="${activeChildAvatarIndex}"] img`);
+      if (activeThumb && avatarUrl) {
+        activeThumb.src = avatarUrl;
+      }
     });
   });
 
-  // 7. Create New Household Form Submit
+  // 8. Create New Household Form Submit (1 to 4 children -> transitions to `handoff`)
   const newHouseholdForm = document.getElementById('new-household-form');
   if (newHouseholdForm) {
     newHouseholdForm.addEventListener('submit', async (e) => {
       e.preventDefault();
+      ensureDraftChildrenValid();
       const famInput = document.getElementById('input-family-name');
-      const kidInput = document.getElementById('input-child-name');
+      const familyName = famInput?.value?.trim() || (familyNameDraft || '').trim() || 'The Hero Family';
 
-      const familyName = famInput?.value?.trim() || 'The Hero Family';
-      const childName = kidInput?.value?.trim() || 'Little Hero';
+      const domChildInputs = Array.from(document.querySelectorAll('.landing-child-name-input'));
+      const firstChildInput = document.getElementById('input-child-name');
+      if (firstChildInput && !domChildInputs.includes(firstChildInput)) {
+        domChildInputs.unshift(firstChildInput);
+      }
+      const childrenPayload = (domChildInputs.length > 0
+        ? domChildInputs.map((input, idx) => ({
+            name: input.value?.trim() || '',
+            avatar: draftChildren[idx]?.avatar || KID_AVATARS[idx % KID_AVATARS.length].url
+          }))
+        : draftChildren.map((child, idx) => ({
+            name: (child.name || '').trim(),
+            avatar: child.avatar || KID_AVATARS[idx % KID_AVATARS.length].url
+          }))
+      )
+        .filter((child) => child.name.length > 0)
+        .slice(0, MAX_SETUP_CHILDREN);
+
+      if (childrenPayload.length === 0) {
+        childrenPayload.push({
+          name: 'Little Hero',
+          avatar: draftChildren[0]?.avatar || KID_AVATARS[0].url
+        });
+      }
 
       resetOnboardingDrafts();
       Sound.fanfare();
+      handoffCopiedFeedback = false;
+      handoffShareFeedback = '';
+      handoffShowManualInstall = false;
+      handoffInstallMessage = '';
+      handoffShowQuickAdd = false;
+
       await store.initNewHousehold({
         familyName,
-        childName,
-        avatar: selectedAvatar
+        childName: childrenPayload[0].name,
+        avatar: childrenPayload[0].avatar,
+        children: childrenPayload
       });
 
-      speakRex(`*Happy roar!* Welcome to Little Hero Adventures, ${childName}! Let's be great heroes together!`);
+      resetCreateHouseholdDraft();
+      const namesLabel = childrenPayload.map((c) => c.name).join(' and ');
+      speakRex(`*Happy roar!* Welcome to Little Hero Adventures, ${namesLabel}! Your Family HQ is ready!`);
     });
   }
 
@@ -1039,7 +1457,7 @@ export function attachLandingAuthModalListeners() {
     }
   };
 
-  // 8. Join Existing Household Form Submit
+  // 9. Join Existing Household Form Submit
   const joinHouseholdForm = document.getElementById('join-household-form');
   if (joinHouseholdForm) {
     joinHouseholdForm.addEventListener('submit', async (e) => {
@@ -1059,6 +1477,139 @@ export function attachLandingAuthModalListeners() {
         return;
       }
       await submitJoinCode();
+    });
+  }
+
+  // 10. Post-Setup Family Handoff Listeners
+  const skipBtn = document.getElementById('handoff-skip-btn');
+  if (skipBtn) {
+    skipBtn.addEventListener('click', () => {
+      Sound.click();
+      store.completeHouseholdHandoff('dashboard');
+    });
+  }
+
+  const addChildChipBtn = document.getElementById('handoff-add-child-chip-btn');
+  if (addChildChipBtn) {
+    addChildChipBtn.addEventListener('click', () => {
+      Sound.click();
+      handoffShowQuickAdd = !handoffShowQuickAdd;
+      store.notify();
+    });
+  }
+
+  const quickAddForm = document.getElementById('handoff-quick-add-form');
+  if (quickAddForm) {
+    quickAddForm.addEventListener('submit', (e) => {
+      e.preventDefault();
+      const nameInput = document.getElementById('handoff-quick-add-name');
+      const childName = nameInput?.value?.trim();
+      const heroes = store.getState().heroes || [];
+      if (!childName || heroes.length >= MAX_SETUP_CHILDREN) return;
+      Sound.fanfare();
+      store.addHero({
+        name: childName,
+        avatar: KID_AVATARS[heroes.length % KID_AVATARS.length].url
+      });
+      handoffShowQuickAdd = false;
+      store.notify();
+    });
+  }
+
+  const copyCodeBtn = document.getElementById('handoff-copy-code-btn');
+  if (copyCodeBtn) {
+    copyCodeBtn.addEventListener('click', async () => {
+      const code = (store.getState().household?.syncCode || '').trim().toUpperCase();
+      if (!code) return;
+      Sound.click();
+      await copyTextToClipboard(code);
+      handoffCopiedFeedback = true;
+      store.notify();
+      setTimeout(() => {
+        if (handoffCopiedFeedback) {
+          handoffCopiedFeedback = false;
+          if (store.getState().householdSetupStep === 'handoff') {
+            store.notify();
+          }
+        }
+      }, 2000);
+    });
+  }
+
+  const shareCodeBtn = document.getElementById('handoff-share-code-btn');
+  if (shareCodeBtn) {
+    shareCodeBtn.addEventListener('click', async () => {
+      const state = store.getState();
+      const code = (state.household?.syncCode || '').trim().toUpperCase();
+      const householdName = state.household?.name || 'our Family HQ';
+      if (!code) return;
+      Sound.click();
+
+      const shareUrl = typeof window !== 'undefined' ? window.location.origin : '';
+      const shareText = `Join ${householdName} on Little Hero Adventures! Enter family sync code ${code} on your child's tablet.`;
+
+      if (typeof navigator !== 'undefined' && typeof navigator.share === 'function') {
+        try {
+          await navigator.share({
+            title: 'Little Hero Adventures · Family Sync Code',
+            text: shareText,
+            url: shareUrl
+          });
+          handoffShareFeedback = 'Shared!';
+          store.notify();
+          setTimeout(() => {
+            handoffShareFeedback = '';
+            if (store.getState().householdSetupStep === 'handoff') store.notify();
+          }, 2000);
+          return;
+        } catch (err) {
+          if (err?.name === 'AbortError') return;
+        }
+      }
+
+      await copyTextToClipboard(`${shareText}${shareUrl ? ` ${shareUrl}` : ''}`);
+      handoffShareFeedback = 'Invite Copied!';
+      store.notify();
+      setTimeout(() => {
+        handoffShareFeedback = '';
+        if (store.getState().householdSetupStep === 'handoff') store.notify();
+      }, 2000);
+    });
+  }
+
+  const installAppBtn = document.getElementById('handoff-install-app-btn');
+  if (installAppBtn) {
+    installAppBtn.addEventListener('click', async () => {
+      Sound.click();
+      const installState = getInstallPromptState();
+      if (installState.canPrompt) {
+        const res = await promptPwaInstall();
+        if (res.outcome === 'accepted') {
+          handoffInstallMessage = 'App installed! Look for Little Hero Adventures on your Home Screen.';
+        } else {
+          handoffShowManualInstall = true;
+        }
+        store.notify();
+        return;
+      }
+      handoffShowManualInstall = !handoffShowManualInstall;
+      store.notify();
+    });
+  }
+
+  const handToChildBtn = document.getElementById('handoff-to-child-btn');
+  if (handToChildBtn) {
+    handToChildBtn.addEventListener('click', () => {
+      Sound.fanfare();
+      store.completeHouseholdHandoff('dashboard');
+    });
+  }
+
+  const continueParentBtn = document.getElementById('handoff-to-parent-btn');
+  if (continueParentBtn) {
+    continueParentBtn.addEventListener('click', () => {
+      Sound.click();
+      store.completeHouseholdHandoff('parent_portal');
     });
   }
 }
