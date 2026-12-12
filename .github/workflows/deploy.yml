@@ -39,13 +39,38 @@ jobs:
       - name: Deploy to GitHub Pages
         id: deployment
         uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
-      # Check the live sites AFTER deploying (never before: a broken live site must not block the deploy that repairs it).
-      # Shown as a warning when something is off; it does not fail the deployment.
+      - name: Notify failure via ntfy
+        if: failure()
+        uses: ./.github/actions/notify-ntfy
+        with:
+          ntfy_url: ${{ secrets.NTFY_URL }}
+          ntfy_topic: ${{ secrets.NTFY_TOPIC }}
+          ntfy_token: ${{ secrets.NTFY_TOKEN }}
+
+  # Check the live sites AFTER deploying (never before: a broken live site must not block the deploy that repairs it).
+  verify:
+    needs: deploy
+    permissions:
+      contents: read
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Set up Node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
       - name: Verify the live sites
-        if: steps.deployment.outcome == 'success'
-        continue-on-error: true
         env:
           PARITY_LIVE: '1'
         run: |
           sleep 45
           node scratch/verify_multi_host_parity.mjs
+      - name: Notify failure via ntfy
+        if: failure()
+        uses: ./.github/actions/notify-ntfy
+        with:
+          ntfy_url: ${{ secrets.NTFY_URL }}
+          ntfy_topic: ${{ secrets.NTFY_TOPIC }}
+          ntfy_token: ${{ secrets.NTFY_TOKEN }}

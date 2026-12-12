@@ -180,6 +180,7 @@ jobs:
     permissions:
       contents: read
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -192,10 +193,13 @@ jobs:
       - name: Compile Python bytecode
         run: python -m compileall -q little-heroes-agy-service
       - name: Install dependencies
-        run: python -m pip install -r little-heroes-agy-service/requirements.txt
+        run: python -m pip install -r little-heroes-agy-service/requirements.txt pytest
       - name: Verify FastAPI app import and /health route
         run: |
           PYTHONPATH=little-heroes-agy-service python -c "from fastapi import FastAPI; from main import app; assert isinstance(app, FastAPI); routes = {r.path for r in app.routes}; assert '/health' in routes, f'/health missing from {sorted(routes)}'"
+      - name: Run AGY service unit tests
+        working-directory: little-heroes-agy-service
+        run: pytest -v tests/test_main.py
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
       - name: Build Docker image
@@ -206,4 +210,3 @@ jobs:
           push: false
           cache-from: type=gha
           cache-to: type=gha,mode=max
-

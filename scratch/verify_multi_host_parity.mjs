@@ -216,11 +216,13 @@ console.log('\n--- 4b. Deploy workflows keep the live check AFTER the deploy and
   const wf = (name) => fs.readFileSync(path.join(process.cwd(), '.github', 'workflows', name), 'utf8');
   for (const [file, deployStep] of [['deploy.yml', 'Deploy to GitHub Pages'], ['firebase-hosting-deploy.yml', 'Deploy to Firebase Hosting']]) {
     const text = wf(file);
+    const deployIdx = text.indexOf(deployStep);
     const live = text.indexOf('PARITY_LIVE');
-    testAssert(live > text.indexOf(deployStep) && text.indexOf(deployStep) > 0, `${file}: the live-site probe runs after "${deployStep}", never before it`);
-    const block = text.slice(text.lastIndexOf('- name:', live), live + 120);
-    testAssert(/continue-on-error:\s*true/.test(block), `${file}: the live-site probe cannot fail the deployment`);
-    testAssert(!/PARITY_LIVE/.test(text.slice(0, text.indexOf(deployStep))), `${file}: nothing before "${deployStep}" probes the live sites`);
+    testAssert(live > deployIdx && deployIdx > 0, `${file}: the live-site probe runs after "${deployStep}", never before it`);
+    testAssert(/^\s{2}verify:\n\s{4}needs:\s*deploy\b/m.test(text), `${file}: the live-site probe runs in a dependent verify job (needs: deploy)`);
+    const verifyBlock = text.slice(text.indexOf('  verify:'));
+    testAssert(!/continue-on-error:\s*true/.test(verifyBlock), `${file}: the verify job does not suppress failures with continue-on-error: true`);
+    testAssert(!/PARITY_LIVE/.test(text.slice(0, deployIdx)), `${file}: nothing before "${deployStep}" probes the live sites`);
   }
   const workflows = fs.readdirSync(path.join(process.cwd(), '.github', 'workflows'));
   const pagesPublishers = workflows.filter(f => /deploy-pages|upload-pages-artifact/.test(wf(f)));
@@ -346,7 +348,7 @@ for (const ep of (LIVE_PROBES ? endpointsToProbe : [])) {
 
       if (assetType.includes('text/html')) {
         const defectMsg = `${ep.name} returned HTML (404 fallback) instead of JavaScript for bundle ${bundleUrl} (Script src was configured as "${scriptPath}"). Redeployment with VITE_BASE_PATH='/' is required.`;
-        console.warn(`  ⚠️ PENDING DEPLOYMENT DEFECT: ${defectMsg}`);
+        console.error(`  ❌ DEPLOYMENT DEFECT: ${defectMsg}`);
         hostDefects.push(defectMsg);
       } else {
         testAssert(
@@ -381,8 +383,8 @@ for (const ep of (LIVE_PROBES ? endpointsToProbe : [])) {
 }
 
 if (hostDefects.length > 0) {
-  console.log(`\n⚠️  LIVE HOST DEFECTS DETECTED (${hostDefects.length}):`);
-  hostDefects.forEach((d, i) => console.log(`   ${i + 1}. ${d}`));
+  console.error(`\n❌ LIVE HOST DEFECTS DETECTED (${hostDefects.length}):`);
+  hostDefects.forEach((d, i) => console.error(`   ${i + 1}. ${d}`));
 }
 
 if (skippedProbes.length > 0) {
@@ -391,10 +393,12 @@ if (skippedProbes.length > 0) {
 }
 
 console.log(`\n=============================================================`);
+if (hostDefects.length > 0) {
+  console.error(`❌ MULTI-HOST PARITY FAILED: ${hostDefects.length} live host defect(s) detected.`);
+  console.log(`=============================================================\n`);
+  process.exit(1);
+}
 console.log(`🎉 ALL ${passedTests}/${totalTests} MULTI-HOST PARITY CHECKS PASSED!`);
 console.log(`📡 Verified ${liveProbesSucceeded}/${liveProbesRun} live endpoints with matching v3.3.0 parity.`);
-if (hostDefects.length > 0) {
-  console.log(`⚠️  NOTE: ${hostDefects.length} host(s) pending redeployment by Worker M1.`);
-}
 console.log(`=============================================================\n`);
 process.exit(0);

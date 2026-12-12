@@ -70,3 +70,69 @@ jobs:
 
       - name: Deploy Firebase Functions, Firestore Rules & Indexes
         run: npx firebase-tools@latest deploy --only functions,firestore:rules,firestore:indexes --project little-heroes-quest-8842 --non-interactive
+
+      - name: Notify failure via ntfy
+        if: failure()
+        uses: ./.github/actions/notify-ntfy
+        with:
+          ntfy_url: ${{ secrets.NTFY_URL }}
+          ntfy_topic: ${{ secrets.NTFY_TOPIC }}
+          ntfy_token: ${{ secrets.NTFY_TOKEN }}
+
+  verify:
+    needs: deploy
+    permissions:
+      contents: read
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Verify /api/gemini/health endpoint
+        env:
+          HEALTH_URL: https://little-heroes-quest-8842.web.app/api/gemini/health
+        run: |
+          set -euo pipefail
+          for attempt in 1 2 3 4 5; do
+            body=$(curl -sS --max-time 15 -w '\n%{http_code}' "$HEALTH_URL" || true)
+            code=$(printf '%s\n' "$body" | tail -n 1)
+            payload=$(printf '%s\n' "$body" | sed '$d')
+            if [ "$code" = "200" ] && printf '%s' "$payload" | grep -q '"status":"ok"'; then
+              echo "Functions /api/gemini/health returned HTTP 200 ok (attempt ${attempt})."
+              exit 0
+            fi
+            echo "Attempt ${attempt}/5: /api/gemini/health returned HTTP ${code:-err} (body: ${payload:-empty}); retrying in 15s..."
+            sleep 15
+          done
+          echo "::error::/api/gemini/health did not return HTTP 200 ok."
+          exit 1
+
+      - name: Verify ledger callable endpoint protocol
+        env:
+          LEDGER_URL: https://us-central1-little-heroes-quest-8842.cloudfunctions.net/ledger
+        run: |
+          set -euo pipefail
+          for attempt in 1 2 3 4 5; do
+            body=$(curl -sS --max-time 15 -w '\n%{http_code}' -X POST "$LEDGER_URL" \
+              -H 'Content-Type: application/json' \
+              -d '{"data":{}}' || true)
+            code=$(printf '%s\n' "$body" | tail -n 1)
+            payload=$(printf '%s\n' "$body" | sed '$d')
+            if [ "$code" = "401" ] && printf '%s' "$payload" | grep -q '"status":"UNAUTHENTICATED"'; then
+              echo "Ledger callable responded with expected UNAUTHENTICATED protocol response (HTTP 401, attempt ${attempt})."
+              exit 0
+            fi
+            echo "Attempt ${attempt}/5: ledger callable returned HTTP ${code:-err} (body: ${payload:-empty}); retrying in 15s..."
+            sleep 15
+          done
+          echo "::error::ledger callable did not return expected Firebase Callable protocol response."
+          exit 1
+
+      - name: Notify failure via ntfy
+        if: failure()
+        uses: ./.github/actions/notify-ntfy
+        with:
+          ntfy_url: ${{ secrets.NTFY_URL }}
+          ntfy_topic: ${{ secrets.NTFY_TOPIC }}
+          ntfy_token: ${{ secrets.NTFY_TOKEN }}
