@@ -3,6 +3,7 @@ import { renderToggleGroup } from '../utils/ariaControls.js';
 import { firebaseAuth } from '../services/firebaseAuthService.js';
 import { Sound } from '../audio/sfx.js';
 import { speakRex } from '../services/voiceService.js';
+import { trackEvent } from '../services/analyticsService.js';
 import { escapeHtml } from '../utils/escapeHtml.js';
 const AVATAR_BTN_BASE_CLASS = 'landing-avatar-btn relative rounded-2xl p-1 border-3 transition-all active:scale-95 min-h-xl flex items-center justify-center';
 const AVATAR_BTN_SELECTED_CLASS = 'border-primary bg-primary/20 scale-105 shadow-md ring-2 ring-primary/50';
@@ -14,6 +15,7 @@ let selectedAvatar = KID_AVATARS[0].url;
 let authErrorMessage = '';
 let authSuccessMessage = '';
 let isAuthLoading = false;
+let lastTrackedOnboardingStep = null;
 let activeAuthTab = 'google'; // 'google' | 'email'
 let emailAuthMode = 'signin'; // 'signin' | 'signup' | 'reset'
 let draftEmail = '';
@@ -22,6 +24,27 @@ let isJoinLoading = false;
 let familyNameDraft = null;
 let childNameDraft = '';
 let joinCodeDraft = '';
+
+function getEffectiveOnboardingStep(state) {
+  return (!state.isAuthenticated || !state.isHouseholdConfigured) && state.householdSetupStep === 'ready'
+    ? 'auth'
+    : (state.householdSetupStep || 'auth');
+}
+
+function getIsDeviceRevoked(state) {
+  const myDeviceId = (typeof localStorage !== 'undefined') ? localStorage.getItem('stitch_device_id') : null;
+  return Boolean(
+    state.isDeviceRevoked === true ||
+    (myDeviceId && (
+      state.devices?.[myDeviceId]?.revoked === true ||
+      (Array.isArray(state.revokedDeviceIds) && state.revokedDeviceIds.includes(myDeviceId))
+    ))
+  );
+}
+
+export function resetOnboardingStepTracking() {
+  lastTrackedOnboardingStep = null;
+}
 
 export function setLandingAuthUiState(next = {}) {
   if (typeof next.activeAuthTab === 'string') activeAuthTab = next.activeAuthTab;
@@ -658,6 +681,18 @@ function renderJoinHouseholdScreen() {
  * Attach interactive event listeners for all screens
  */
 export function attachLandingAuthModalListeners() {
+  const state = store.getState();
+  const currentStep = getEffectiveOnboardingStep(state);
+  const isRevoked = getIsDeviceRevoked(state);
+  if (currentStep !== lastTrackedOnboardingStep) {
+    trackEvent('onboarding_step_viewed', {
+      step: currentStep,
+      ...(lastTrackedOnboardingStep ? { previous_step: lastTrackedOnboardingStep } : {}),
+      is_revoked: isRevoked
+    });
+    lastTrackedOnboardingStep = currentStep;
+  }
+
   const activeAuthError = authErrorMessage || store.getAuthError();
   const authErrorMessageEl = document.querySelector('[data-auth-error-message]');
   if (authErrorMessageEl) authErrorMessageEl.textContent = activeAuthError;
@@ -694,6 +729,12 @@ export function attachLandingAuthModalListeners() {
   if (resumeBtn) {
     resumeBtn.addEventListener('click', () => {
       Sound.fanfare();
+      trackEvent('onboarding_resume_clicked', {
+        step: 'auth',
+        method: 'resume_local',
+        outcome: 'success'
+      });
+      lastTrackedOnboardingStep = null;
       resetOnboardingDrafts();
       const state = store.getState();
       state.isAuthenticated = true;
@@ -712,6 +753,10 @@ export function attachLandingAuthModalListeners() {
   if (enterCodeDirectBtn) {
     enterCodeDirectBtn.addEventListener('click', () => {
       Sound.click();
+      trackEvent('onboarding_setup_choice_selected', {
+        step: 'auth',
+        method: 'sync_code_direct'
+      });
       resetOnboardingDrafts();
       store.setHouseholdSetupStep('join');
     });
@@ -873,6 +918,10 @@ export function attachLandingAuthModalListeners() {
   const runGoogleSignIn = async () => {
     if (isAuthLoading) return;
     Sound.click();
+    trackEvent('auth_google_signin_started', {
+      step: 'auth',
+      method: 'google'
+    });
     isAuthLoading = true;
     authErrorMessage = '';
     authSuccessMessage = '';
@@ -883,6 +932,12 @@ export function attachLandingAuthModalListeners() {
       await firebaseAuth.signInWithGoogle();
     } catch (err) {
       console.warn("Sign-in error:", err);
+      trackEvent('auth_google_signin_error', {
+        step: 'auth',
+        method: 'google',
+        outcome: 'error',
+        error_code: err?.code || 'signin_failed'
+      });
       authErrorMessage = err?.message || 'Google sign-in could not be completed. Please try again.';
     } finally {
       isAuthLoading = false;
@@ -907,6 +962,10 @@ export function attachLandingAuthModalListeners() {
   if (choiceCreateBtn) {
     choiceCreateBtn.addEventListener('click', () => {
       Sound.click();
+      trackEvent('onboarding_setup_choice_selected', {
+        step: 'choice',
+        method: 'create_household'
+      });
       resetOnboardingDrafts();
       store.setHouseholdSetupStep('create');
     });
@@ -916,6 +975,10 @@ export function attachLandingAuthModalListeners() {
   if (choiceJoinBtn) {
     choiceJoinBtn.addEventListener('click', () => {
       Sound.click();
+      trackEvent('onboarding_setup_choice_selected', {
+        step: 'choice',
+        method: 'join_household'
+      });
       resetOnboardingDrafts();
       store.setHouseholdSetupStep('join');
     });
@@ -928,11 +991,12 @@ export function attachLandingAuthModalListeners() {
       Sound.click();
       resetOnboardingDrafts();
       const parentUser = store.getState().household?.parentUser;
-      if (parentUser && !parentUser.isAnonymous && parentUser.uid) {
-        store.setHouseholdSetupStep('choice');
-      } else {
-        store.setHouseholdSetupStep('auth');
-      }
+      const targetStep = (parentUser && !parentUser.isAnonymous && parentUser.uid) ? 'choice' : 'auth';
+      trackEvent('onboarding_back_clicked', {
+        step: targetStep,
+        previous_step: currentStep
+      });
+      store.setHouseholdSetupStep(targetStep);
     });
   }
 
@@ -984,6 +1048,11 @@ export function attachLandingAuthModalListeners() {
       const familyName = famInput?.value?.trim() || 'The Hero Family';
       const childName = kidInput?.value?.trim() || 'Little Hero';
 
+      trackEvent('onboarding_create_submitted', {
+        step: 'create',
+        method: 'create_household'
+      });
+      lastTrackedOnboardingStep = null;
       resetOnboardingDrafts();
       Sound.fanfare();
       await store.initNewHousehold({
@@ -1010,6 +1079,11 @@ export function attachLandingAuthModalListeners() {
       return;
     }
 
+    trackEvent('onboarding_join_submitted', {
+      step: 'join',
+      method: 'sync_code'
+    });
+
     Sound.click();
     isJoinLoading = true;
     joinErrorMessage = '';
@@ -1020,6 +1094,7 @@ export function attachLandingAuthModalListeners() {
     try {
       const result = await store.joinExistingHousehold(syncCode);
       if (result?.success) {
+        lastTrackedOnboardingStep = null;
         resetOnboardingDrafts();
         Sound.fanfare();
         store.notify();

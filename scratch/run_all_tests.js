@@ -152,6 +152,8 @@ const testFiles = [
   'scratch/verify_static_sites_use_app_hosting_api.mjs',
   // App Hosting -> Pi voice relay over Funnel (token-gated) and Umami loader:
   'scratch/verify_pi_relay_and_analytics.mjs',
+  // Privacy-safe Umami custom event wrapper and hash-safe virtual route tracking:
+  'scratch/verify_umami_analytics_and_routes.mjs',
   // Reading help: Read-Along matching, Word Wall + Number Dash quests, tap-a-word meanings:
   'scratch/verify_reading_help.mjs',
   // Approval alerts open the parent Action Inbox (deep link behind the PIN):
