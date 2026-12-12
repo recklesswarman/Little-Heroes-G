@@ -280,7 +280,8 @@ export function closeParentModal() {
   isVerifying = false;
   needsFirstPin = false;
   lockNotice = '';
-  if (store.getState().activeView === 'parent_portal' && !store.isParentUnlocked()) {
+  const activeView = store.getState().activeView;
+  if ((activeView === 'parent_portal' || activeView === 'parent_studio') && !store.isParentUnlocked()) {
     store.state.activeView = 'dashboard';
     store.saveState();
   }

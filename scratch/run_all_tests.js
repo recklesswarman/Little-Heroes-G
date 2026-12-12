@@ -44,6 +44,7 @@ const testFiles = [
   'scratch/verify_rex_voice_persona.mjs',
   'scratch/verify_companion_rules_gate.mjs',
   'scratch/verify_parent_panel_tabs_render.js',
+  'scratch/verify_parent_portal_domains.mjs',
   'scratch/verify_parent_panel_pr1.mjs',
   'scratch/verify_parent_panel_pr2.mjs',
   'scratch/verify_parent_settings_schema.mjs',

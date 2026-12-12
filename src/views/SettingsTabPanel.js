@@ -440,23 +440,29 @@ function renderRexSection({ heroes, settings, editingCompanionPhraseId, phrasesO
               <div class="pt-2 border-t border-surface-container-highest">${renderSettingControl('maxDailyTurns', settings)}</div>
               <div class="pt-2 border-t border-surface-container-highest">${renderSettingControl('focusAreas', settings)}</div>
 
-              <!-- 5. Restricted Topics -->
-              <div class="flex flex-col gap-1 pt-2 border-t border-surface-container-highest">
-                ${renderFormField({
-                  id: 'admin-restricted-topics-input',
-                  label: '🚫 Restricted / Forbidden Topics',
-                  labelClass: 'text-xs font-black text-inverse-surface',
-                  wrapperClass: null,
-                  controlHtml: `<input
-                  type="text"
-                  id="admin-restricted-topics-input"
-                  data-keep-draft="rex-topics"
-                  placeholder="e.g. scary monsters, sweets, sugar bugs"
-                  value="${escapeHtml((settings.restrictedTopics || []).join(', '))}"
-                  class="bg-surface-container-lowest border-2 border-surface-container-highest rounded-xl px-3.5 py-2.5 text-xs text-inverse-surface focus:outline-hidden focus:border-secondary font-medium"
-                />`
-                })}
-                <span class="text-[10px] text-on-surface-variant">Separate topics with commas. Saves when you press Enter or leave the box. Rex won't bring these up.</span>
+              <!-- 5. Unified Household Blocked Topics (Rex & Stories) -->
+              <div class="flex flex-col gap-2 pt-2 border-t border-surface-container-highest">
+                <label for="admin-restricted-topics-input" class="text-xs font-black text-inverse-surface">🚫 Household Blocked Topics (Rex &amp; Stories)</label>
+                <span class="text-[10px] text-on-surface-variant">Shared with Story Controls — topics here are kept out of both Rex chats and bedtime stories.</span>
+                <div id="blocked-topics-chips" class="flex flex-wrap gap-2">
+                  ${(store.getUnifiedBlockedTopics?.() || settings.restrictedTopics || []).map((topic) => `
+                    <span class="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-error/15 text-error border border-error/30 text-xs font-bold">
+                      <span>${escapeHtml(topic)}</span>
+                      <button type="button" data-remove-blocked-topic="${escapeHtml(topic)}" aria-label="Remove blocked topic ${escapeHtml(topic)}" class="w-5 h-5 rounded-full hover:bg-error/20 flex items-center justify-center font-black">&times;</button>
+                    </span>
+                  `).join('')}
+                </div>
+                <div class="flex gap-2">
+                  <input
+                    type="text"
+                    id="admin-restricted-topics-input"
+                    data-keep-draft="rex-topics"
+                    maxlength="30"
+                    placeholder="e.g. scary monsters, spiders"
+                    class="flex-1 bg-surface-container-lowest border-2 border-surface-container-highest rounded-xl px-3.5 py-2.5 text-xs text-inverse-surface focus:outline-hidden focus:border-secondary font-medium min-h-[44px]"
+                  />
+                  <button id="blocked-topics-add" type="button" class="bg-secondary text-on-secondary font-headline text-xs font-black px-4 rounded-xl min-h-[44px] active:scale-95">Add</button>
+                </div>
               </div>
             </div>
 

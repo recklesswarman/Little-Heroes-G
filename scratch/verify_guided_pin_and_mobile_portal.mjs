@@ -69,16 +69,16 @@ await check('ParentLockModal shows first-time PIN setup with 1234 disclosure whe
   }
 });
 
-await check('ParentPortalView renders 4 navigation groups, compact currency strip, and Quick Family Setup', () => {
+await check('ParentPortalView renders 5 top-level domains, compact currency info toggle, and Quick Family Setup', () => {
   store.state.pendingApprovals = [];
   store.updateParentSettings({ pinConfigured: false });
   setActiveAdminTab('approvals');
   const html = renderParentPortalView();
 
-  assert.ok(html.includes('id="admin-currency-rules-toggle"'), 'compact currency rules toggle should be rendered');
-  assert.ok(html.includes('aria-expanded="false"'), 'currency rules bar should start collapsed');
-  for (const label of ['Home & Inbox', 'Family & Kids', 'Chores & Rewards', 'Controls & AI']) {
-    assert.ok(html.includes(label), `group "${label}" should be rendered`);
+  assert.ok(html.includes('id="inbox-currency-info-toggle"'), 'compact currency info toggle should be rendered');
+  assert.ok(html.includes('aria-expanded="false"'), 'currency info panel should start collapsed');
+  for (const label of ['Inbox', 'Family & Habits', 'Rewards & Shop', 'Safety & Screen Time', 'Insights']) {
+    assert.ok(html.includes(label), `domain "${label}" should be rendered`);
   }
   assert.ok(html.includes('id="quick-family-setup-card"'), 'Quick Family Setup card should show when inbox is empty and setup is incomplete');
   assert.ok(html.includes('id="quick-setup-pin-btn"'), 'Set Parent PIN button should be rendered');
@@ -94,7 +94,7 @@ await check('All 12 existing Parent Portal tab IDs remain functional via setActi
   for (const tab of allTabs) {
     setActiveAdminTab(tab);
     const html = renderParentPortalView();
-    assert.ok(html.includes(`data-admin-tab="${tab}"`), `active group should render sub-pill for tab "${tab}"`);
+    assert.ok(html.includes(`id="admin-tabpanel-${tab}"`), `tab "${tab}" should render its tabpanel`);
   }
 });
 

@@ -135,9 +135,9 @@ export function renderStoryControlsTab() {
       <h2 class="font-headline text-xl font-black text-secondary">Story Controls: whole household</h2>
 
       <div class="flex flex-col gap-2">
-        <label for="story-avoid-input" class="font-headline font-black text-sm">Topics to avoid</label>
-        <p class="text-xs text-on-surface-variant">Stories and bedtime wishes will not use these words (up to ${AVOID_MAX}).</p>
-        <div id="story-avoid-chips" class="flex flex-wrap gap-2">${controls.avoidTopics.map(t => chip(t, 'data-story-remove-topic')).join('') || '<span class="text-xs text-on-surface-variant">None yet.</span>'}</div>
+        <label for="story-avoid-input" class="font-headline font-black text-sm">Household blocked topics (Stories &amp; Rex)</label>
+        <p class="text-xs text-on-surface-variant">Stories, bedtime wishes, and Rex voice chats will avoid these words (up to ${AVOID_MAX}).</p>
+        <div id="story-avoid-chips" class="flex flex-wrap gap-2">${store.getUnifiedBlockedTopics().map(t => chip(t, 'data-story-remove-topic')).join('') || '<span class="text-xs text-on-surface-variant">None yet.</span>'}</div>
         <div class="flex gap-2">
           <input id="story-avoid-input" type="text" maxlength="30" placeholder="e.g. spiders" class="flex-1 bg-surface rounded-xl border-2 border-secondary-container px-3 py-2 text-sm min-h-[44px]" />
           <button id="story-avoid-add" type="button" class="bg-secondary text-on-secondary font-headline font-black text-xs px-4 rounded-xl min-h-[44px]">Add</button>
@@ -210,8 +210,7 @@ export function bindStoryControlsTab(root = document) {
     const input = q('#story-avoid-input');
     const topic = cleanTopic(input?.value || '');
     if (!topic) return;
-    const c = store.getStoryControls();
-    store.updateStoryControls({ avoidTopics: [...c.avoidTopics, topic] });
+    store.addBlockedTopic(topic);
     Sound.click();
     refresh();
   };
@@ -219,7 +218,7 @@ export function bindStoryControlsTab(root = document) {
   q('#story-avoid-input')?.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); addTopic(); } });
   root.querySelectorAll('[data-story-remove-topic]').forEach((btn) => btn.addEventListener('click', () => {
     const t = btn.getAttribute('data-story-remove-topic');
-    store.updateStoryControls({ avoidTopics: store.getStoryControls().avoidTopics.filter(x => x !== t) });
+    store.removeBlockedTopic(t);
     refresh();
   }));
 

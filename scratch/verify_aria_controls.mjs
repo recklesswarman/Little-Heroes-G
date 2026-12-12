@@ -182,23 +182,23 @@ check('BedtimeStoryView exposes aria-pressed on #toggle-story-lullaby-btn and #v
   assert.match(html, /id="view-bookshelf-tab-btn"[^>]*aria-pressed="(true|false)"/);
 });
 
-check('ParentPortalView exposes 4 category groups, role="tablist" covering all 12 tabs, and role="tabpanel"', () => {
+check('ParentPortalView exposes 5 domain navigation items, role="tablist" sub-navigation, and role="tabpanel"', () => {
   store.state.activeView = 'parent_portal';
-  const groupRepresentativeTabs = ['approvals', 'kids', 'tasks', 'settings'];
-  let totalTabs = 0;
-  for (const repTab of groupRepresentativeTabs) {
-    setActiveAdminTab(repTab);
+  setActiveAdminTab('approvals');
+  const inboxHtml = renderParentPortalView();
+  assert.match(inboxHtml, /<nav id="admin-tab-bar" aria-label="Parent Portal Sections"/);
+  const domainBtns = inboxHtml.match(/class="admin-tab-btn[^"]*"/g) || [];
+  assert.equal(domainBtns.length, 5);
+  assert.match(inboxHtml, /id="admin-tabpanel-approvals" role="tabpanel" aria-labelledby="admin-domain-inbox"/);
+
+  for (const [subTab, expectedSubCount] of [['kids', 3], ['screentime', 3], ['analytics', 2]]) {
+    setActiveAdminTab(subTab);
     const html = renderParentPortalView();
-    assert.match(html, /role="group" aria-label="Parent Portal categories"/);
-    const groupBtns = html.match(/class="admin-group-btn[^"]*"/g) || [];
-    assert.equal(groupBtns.length, 4);
-    assert.match(html, /id="admin-tab-bar" role="tablist"/);
-    const adminTabs = html.match(/class="admin-tab-btn[^"]*"[^>]*aria-selected="(true|false)"/g) || [];
-    assert.ok(adminTabs.length >= 2, `Expected >=2 tabs in group for ${repTab}, got ${adminTabs.length}`);
-    totalTabs += adminTabs.length;
-    assert.match(html, new RegExp(`id="admin-tabpanel-${repTab}" role="tabpanel" aria-labelledby="admin-tab-${repTab}"`));
+    assert.match(html, /id="admin-subtab-bar" role="tablist"/);
+    const subTabs = html.match(/class="admin-subtab-btn[^"]*"[^>]*aria-selected="(true|false)"/g) || [];
+    assert.equal(subTabs.length, expectedSubCount, `Expected ${expectedSubCount} sub-tabs for ${subTab}, got ${subTabs.length}`);
+    assert.match(html, new RegExp(`id="admin-tabpanel-${subTab}" role="tabpanel" aria-labelledby="admin-tab-${subTab}"`));
   }
-  assert.equal(totalTabs, 12);
   setActiveAdminTab('approvals');
 });
 
