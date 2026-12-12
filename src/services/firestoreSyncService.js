@@ -603,7 +603,9 @@ class FirestoreSyncService {
       : (typeof this._joinLookupTimeoutMs === 'number' && this._joinLookupTimeoutMs > 0 ? this._joinLookupTimeoutMs : 5000);
 
     const cleanCode = (code || '').trim().replace(/\s+/g, '').toUpperCase();
-    if (!cleanCode) {
+    // Same shape the Firestore rules accept for a household id; anything else (a "/" for one)
+    // would build a broken document path.
+    if (!cleanCode || !/^[A-Z0-9_-]{4,32}$/.test(cleanCode)) {
       return { success: false, code: 'INVALID_CODE', error: 'Please enter a valid household code.' };
     }
 

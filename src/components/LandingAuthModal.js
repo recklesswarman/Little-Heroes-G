@@ -40,8 +40,20 @@ function resetOnboardingDrafts() {
   isJoinLoading = false;
 }
 
+// Typed drafts belong to whoever was signed in; forget them once that parent signs out.
+let lastDraftOwnerUid = null;
+
 export function renderLandingAuthModal() {
   const state = store.getState();
+  const draftOwnerUid = state.household?.parentUser?.uid || null;
+  if (lastDraftOwnerUid && draftOwnerUid !== lastDraftOwnerUid) {
+    draftEmail = '';
+    joinCodeDraft = '';
+    childNameDraft = '';
+    familyNameDraft = null;
+    joinErrorMessage = '';
+  }
+  lastDraftOwnerUid = draftOwnerUid;
   const step = (!state.isAuthenticated || !state.isHouseholdConfigured) && state.householdSetupStep === 'ready'
     ? 'auth'
     : (state.householdSetupStep || 'auth');
@@ -604,7 +616,7 @@ function renderJoinHouseholdScreen() {
           class="bg-surface-container-lowest border-2 border-surface-container-highest focus:border-tertiary-container focus:ring-2 focus:ring-tertiary-container/25 rounded-2xl px-4 py-3 text-center text-xl sm:text-2xl font-headline tracking-widest font-black text-tertiary-container uppercase w-full focus:outline-hidden transition-all shadow-inner min-h-[60px]"
         />
         <p class="text-xs text-slate-400 font-medium leading-relaxed">
-          Supports 13-character codes (<span class="text-tertiary font-bold font-mono">HERO-8K4M9P2X</span>) and legacy codes (<span class="text-tertiary font-bold font-mono">HERO-8842</span>).
+          Supports 13-character codes (<span class="text-tertiary font-bold font-mono">HERO-8K4M9P2X</span>) and older short codes (<span class="text-tertiary font-bold font-mono">HERO-1234</span>).
         </p>
       </div>
 
@@ -993,7 +1005,7 @@ export function attachLandingAuthModalListeners() {
     joinCodeDraft = syncCode;
 
     if (!syncCode || syncCode.length < 4) {
-      joinErrorMessage = 'Please enter a valid household sync code (e.g. HERO-8K4M9P2X or HERO-8842).';
+      joinErrorMessage = 'Please enter a valid household sync code (e.g. HERO-8K4M9P2X or HERO-1234).';
       store.notify();
       return;
     }

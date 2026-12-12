@@ -46,7 +46,9 @@ const joinHtml = renderLandingAuthModal();
 assert(joinHtml.includes('id="input-join-code"'), 'Join screen renders #input-join-code');
 assert(joinHtml.includes('maxlength="20"'), '#input-join-code allows up to 20 characters (no 12-char truncation)');
 assert(!joinHtml.includes('maxlength="12"'), '#input-join-code no longer enforces maxlength="12"');
-assert(joinHtml.includes('HERO-8K4M9P2X') && joinHtml.includes('HERO-8842'), 'Join helper copy shows both 13-char and legacy 9-char examples');
+assert(joinHtml.includes('HERO-8K4M9P2X') && joinHtml.includes('HERO-1234'), 'Join helper copy shows both 13-char and legacy 9-char examples');
+// HERO-8842 is the app's fallback household code: never advertise it on the public sign-in screen.
+assert(!joinHtml.includes('HERO-8842'), 'Join helper copy does not advertise the real fallback code HERO-8842');
 assert(!joinHtml.includes('rose-') && !joinHtml.includes('pink-') && !joinHtml.includes('purple-'), 'Join screen uses no rose, pink, or purple accents');
 
 console.log('\n--- 2. initNewHousehold generates 13-character HERO-XXXXXXXX codes ---');
@@ -82,6 +84,12 @@ const notFoundRes = await firestoreSync.joinHousehold('HERO-99999999', { require
 assert(notFoundRes.success === false && notFoundRes.code === 'NOT_FOUND', `Missing doc returns NOT_FOUND (got ${notFoundRes.code})`);
 assert(store.state.household.syncCode === '', 'NOT_FOUND does not mutate state.household.syncCode');
 assert(store.state.isHouseholdConfigured === false, 'NOT_FOUND leaves isHouseholdConfigured false');
+
+// 3a2. A code the rules would never accept (a "/" builds a broken path) is rejected before any lookup
+let lookedUp = false;
+firestoreSync._fetchHouseholdDoc = async () => { lookedUp = true; return { exists: () => false, data: () => null }; };
+const slashRes = await firestoreSync.joinHousehold('HERO/../X', { requireExisting: true, timeoutMs: 4000 });
+assert(slashRes.success === false && slashRes.code === 'INVALID_CODE' && !lookedUp, `Malformed code returns INVALID_CODE without a lookup (got ${slashRes.code})`);
 
 // 3b. Timeout -> TIMEOUT without mutating state
 firestoreSync._fetchHouseholdDoc = () => new Promise(() => {});
@@ -249,6 +257,17 @@ assert(rerenderedCreateHtml.includes('value="The Starlight Explorers"'), 'Family
 assert(rerenderedCreateHtml.includes('value="Milo"'), 'Child name draft survives subsequent render');
 
 store.notify = origNotify;
+
+// Drafts belong to the signed-in parent: once they sign out, the next person sees empty fields.
+{
+  const savedParent = store.state.household.parentUser;
+  store.state.household.parentUser = { uid: 'parent_a', displayName: 'A', isAnonymous: false };
+  renderLandingAuthModal();
+  store.state.household.parentUser = undefined;
+  const afterSignOut = renderLandingAuthModal();
+  assert(!afterSignOut.includes('value="Milo"') && !afterSignOut.includes('value="The Starlight Explorers"'), 'Typed drafts are cleared after the parent signs out');
+  store.state.household.parentUser = savedParent;
+}
 
 console.log(`\n=============================================`);
 console.log(`TEST RESULTS: ${passed} PASSED, ${failed} FAILED`);
