@@ -53,10 +53,10 @@ const DISCO_DIFFICULTY = {
   medium: { goal: 8, timeLimit: 30 },
   hard: { goal: 12, timeLimit: 22 }
 };
-const WORKOUT_DIFFICULTY = {
-  easy: { duration: 20, coins: 40, xp: 40 },
-  medium: { duration: 30, coins: 50, xp: 50 },
-  hard: { duration: 45, coins: 65, xp: 65 }
+const MOVEMENT_ROUTINE_DIFFICULTY = {
+  easy: { totalSec: 60, poseSec: 15 },
+  medium: { totalSec: 75, poseSec: 18 },
+  hard: { totalSec: 90, poseSec: 22 }
 };
 const BATH_PROGRESS_STEP = { easy: 34, medium: 25, hard: 17 };
 const COLOR_DASH_DIFFICULTY = {
@@ -99,8 +99,10 @@ let arcadeMode = 'hub'; // 'hub', 'movement_session', 'treat_catch', 'memory_mat
 // 1. Movement Routine Session State
 let activeRoutine = null;
 let currentPoseIdx = 0;
-let poseTimeLeft = 20;
-let totalRoutineTimeLeft = 90;
+let poseTimeLeft = 18;
+let activePoseDurationSec = 18;
+let totalRoutineTimeLeft = 75;
+let activeRoutineTotalSec = 75;
 let routineTimer = null;
 let grooveCombo = 0; // 0 to 100%
 let feverBurstsCount = 0;
@@ -196,6 +198,7 @@ export function renderDancePartyView() {
 
   // MAIN HERO MOVEMENT HUB
   const movementStats = store.getMovementStats ? store.getMovementStats() : { totalMinutes: 0, totalSessions: 0 };
+  const routineDifficulty = MOVEMENT_ROUTINE_DIFFICULTY[getDifficultyTier(hero)] || MOVEMENT_ROUTINE_DIFFICULTY.medium;
 
   return `
     <div class="max-w-4xl mx-auto px-4 pt-4 pb-28 flex flex-col gap-6 animate-fade-in select-none">
@@ -248,7 +251,7 @@ export function renderDancePartyView() {
           </div>
 
           <!-- Pet Avatar Actor -->
-          <div id="arcade-pet-actor" class="relative cursor-pointer group select-none">
+          <button type="button" id="arcade-pet-actor" class="btn-reset relative cursor-pointer group select-none rounded-full" aria-label="Tap ${petName} to warm up">
             <div class="w-32 h-32 sm:w-36 sm:h-36 rounded-full bg-linear-to-b from-primary/20 to-surface-container-highest/80 border-4 border-primary p-2 flex items-center justify-center shadow-[0_0_30px_rgba(46,204,113,0.35)] transition-transform group-hover:scale-105 active:scale-95 ${petAnimation}">
               <img src="${escapeHtml(petAvatarUrl)}" alt="${petName}" class="w-full h-full object-contain drop-shadow-xl" />
             </div>
@@ -260,10 +263,10 @@ export function renderDancePartyView() {
                 : ''
             }
 
-            <div class="absolute -bottom-1.5 left-1/2 -translate-x-1/2 bg-surface-container-high px-2.5 py-0.5 rounded-full border border-primary/40 text-[9px] font-black uppercase text-primary tracking-wider shadow-sm">
+            <div class="absolute -bottom-1.5 left-1/2 -translate-x-1/2 bg-surface-container-high px-2.5 py-0.5 rounded-full border border-primary/40 text-[9px] font-black uppercase text-primary tracking-wider shadow-sm whitespace-nowrap">
               Tap to Warm Up!
             </div>
-          </div>
+          </button>
 
           <!-- Quick Warmup Actions -->
           <div class="flex flex-wrap items-center justify-center gap-2 pt-2 z-10">
@@ -302,7 +305,7 @@ export function renderDancePartyView() {
                 <div class="flex flex-col">
                   <div class="flex items-center gap-2">
                     <span class="text-[10px] font-black uppercase px-2 py-0.5 rounded-md ${routine.color === '#8e44ad' ? 'text-white' : 'text-slate-950'} font-headline" style="background-color: ${routine.color};">${routine.badge}</span>
-                    <span class="text-[10px] font-bold text-on-surface-variant">• 2 Mins</span>
+                    <span class="text-[10px] font-bold text-on-surface-variant">• ${routineDifficulty.totalSec}s</span>
                   </div>
                   <h3 class="font-headline text-lg font-black text-inverse-surface leading-tight mt-1">${routine.title}</h3>
                   <p class="text-xs text-on-surface-variant mt-1 line-clamp-2">${routine.pediatricDesc}</p>
@@ -643,7 +646,7 @@ function renderMovementSession(hero, activePet, petAvatarUrl, petName) {
           
           <!-- Pose Countdown Bar -->
           <div class="w-full bg-surface-container-lowest h-2.5 rounded-full overflow-hidden mt-3 border border-surface-container-highest">
-            <div id="pose-timer-bar" class="bg-linear-to-r from-amber-400 to-orange-500 h-full transition-all duration-300 rounded-full" style="width: ${Math.max(5, (poseTimeLeft / (currentPose.duration || 20)) * 100)}%;"></div>
+            <div id="pose-timer-bar" class="bg-linear-to-r from-amber-400 to-orange-500 h-full transition-all duration-300 rounded-full" style="width: ${Math.max(5, (poseTimeLeft / (activePoseDurationSec || currentPose.duration || 20)) * 100)}%;"></div>
           </div>
           <span id="pose-timer-val" class="text-[10px] font-black text-amber-400 uppercase tracking-wider block mt-1">Pose Timer: ${poseTimeLeft}s</span>
         </div>
@@ -1390,7 +1393,7 @@ export function attachDancePartyEvents() {
         colors: ['#2ecc71', '#ffb961', '#3498db', '#f1c40f', '#ff5252']
       });
       store.awardDancePartyRewards(5, 'disco_confetti');
-      store.saveState(true);
+      store.saveState();
     });
   }
 
@@ -1493,9 +1496,13 @@ export const attachDancePartyListeners = attachDancePartyEvents;
 // -------------------------------------------------------------
 function startMovementRoutine(routineId) {
   cleanupMovementSession();
+  const hero = store.getState().selectedHero;
+  const routineScale = MOVEMENT_ROUTINE_DIFFICULTY[getDifficultyTier(hero)] || MOVEMENT_ROUTINE_DIFFICULTY.medium;
   activeRoutine = getMovementRoutine(routineId);
   currentPoseIdx = 0;
-  totalRoutineTimeLeft = activeRoutine.durationSec || 90;
+  activeRoutineTotalSec = routineScale.totalSec;
+  activePoseDurationSec = routineScale.poseSec;
+  totalRoutineTimeLeft = activeRoutineTotalSec;
   grooveCombo = 0;
   feverBurstsCount = 0;
   isFeverActive = false;
@@ -1505,7 +1512,7 @@ function startMovementRoutine(routineId) {
   arcadeMode = 'movement_session';
 
   const firstPose = activeRoutine.poses[0];
-  poseTimeLeft = firstPose ? firstPose.duration : 20;
+  poseTimeLeft = activePoseDurationSec;
 
   // Sync 3D Dance Coach
   setTimeout(() => {
@@ -1544,7 +1551,7 @@ function startMovementRoutine(routineId) {
       const poseBar = document.getElementById('pose-timer-bar');
       const curPose = activeRoutine?.poses?.[currentPoseIdx];
       if (poseBar && curPose) {
-        poseBar.style.width = `${Math.max(5, (poseTimeLeft / (curPose.duration || 20)) * 100)}%`;
+        poseBar.style.width = `${Math.max(5, (poseTimeLeft / (activePoseDurationSec || curPose.duration || 20)) * 100)}%`;
       }
     } else {
       advanceNextPose();
@@ -1566,7 +1573,7 @@ function advanceNextPose() {
   if (currentPoseIdx < poses.length - 1) {
     currentPoseIdx++;
     const nextP = poses[currentPoseIdx];
-    poseTimeLeft = nextP.duration || 20;
+    poseTimeLeft = activePoseDurationSec || nextP.duration || 20;
 
     // Check for Freeze Dance
     const danceCoach = getActiveDance3DInstance('dance-coach-3d-canvas');
@@ -1698,7 +1705,7 @@ function finishMovementRoutine() {
   cleanupMovementSession();
   routineCompleted = true;
 
-  const durationMinutes = Math.max(1, Math.round((activeRoutine.durationSec || 90) / 60));
+  const durationMinutes = Math.max(1, Math.round((activeRoutineTotalSec || activeRoutine.durationSec || 90) / 60));
   const posesCompleted = (activeRoutine.poses || []).length;
 
   // Award rewards through store and sync with Parent Portal
@@ -1817,7 +1824,7 @@ function startTreatTimer(hero) {
       if (currentPet) {
         store.addPetTrainingXp(currentPet.id, 25);
       }
-      store.saveState(true);
+      store.saveState();
       if (isToddlerHero(hero)) {
         voicePrompts.speak('Great job feeding your pet!');
       }
@@ -1875,7 +1882,7 @@ function handleMemoryCardClick(idx, hero) {
         if (currentPet) {
           store.addPetTrainingXp(currentPet.id, 25);
         }
-        store.saveState(true);
+        store.saveState();
         if (isToddlerHero(hero)) {
           voicePrompts.speak('Wonderful! You found all the pairs!');
         }
@@ -1961,7 +1968,7 @@ function finishColorDashGame(hero) {
   if (currentPet) {
     store.addPetTrainingXp(currentPet.id, 20 + colorDashScore * 2);
   }
-  store.saveState(true);
+  store.saveState();
   if (isToddlerHero(hero)) {
     voicePrompts.speak('Wow, great color spotting!');
   }
@@ -2104,7 +2111,7 @@ function finishEchoMatchGame(hero, won) {
     if (currentPet) {
       store.addPetTrainingXp(currentPet.id, 25);
     }
-    store.saveState(true);
+    store.saveState();
     if (isToddlerHero(hero)) {
       voicePrompts.speak('Amazing memory! You matched the whole pattern!');
     }
@@ -2164,7 +2171,7 @@ function finishDiscoChallenge(hero) {
   if (currentPet) {
     store.addPetTrainingXp(currentPet.id, 30);
   }
-  store.saveState(true);
+  store.saveState();
   if (isToddlerHero(hero)) {
     voicePrompts.speak('Amazing dancing! You did it!');
   }
