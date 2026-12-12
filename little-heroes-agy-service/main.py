@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import contextvars
 import json
+import logging
 import os
 import re
 import secrets
@@ -30,6 +31,15 @@ from dotenv import load_dotenv
 from fastapi import Depends, FastAPI, HTTPException, Request, UploadFile, File, Form
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
+
+from logging_config import (
+    SERVICE_NAME,
+    build_uvicorn_log_config,
+    configure_logging,
+    redact_fields,
+    request_id_var,
+    trace_var,
+)
 
 from agents import (
     chat_with_rex,
@@ -49,6 +59,8 @@ from persistence import validate_hero_id
 from triggers import evaluate_proactive_trigger, ProactiveTriggerResult
 
 load_dotenv()
+configure_logging()
+logger = logging.getLogger("little_heroes.main")
 
 MAX_AUDIO_UPLOAD_BYTES = 8 * 1024 * 1024
 AUDIO_READ_CHUNK_BYTES = 64 * 1024
@@ -152,18 +164,24 @@ def get_trace_context() -> dict[str, str]:
 def log_json(severity: str, event: str, **fields: Any) -> dict[str, Any]:
     ctx = _TRACE_CTX.get()
     level = severity.upper()
+    duration_ms = fields.get("durationMs")
     payload: dict[str, Any] = {
         "severity": level,
+        "message": str(fields.get("message") or event),
+        "service": SERVICE_NAME,
         "event": event,
+        "requestId": ctx["requestId"] if ctx else None,
+        "status": fields.get("status"),
+        "latencyMs": fields.get("latencyMs", duration_ms),
     }
     if ctx:
         payload["traceId"] = ctx["traceId"]
         payload["spanId"] = ctx["spanId"]
-        payload["requestId"] = ctx["requestId"]
         payload["logging.googleapis.com/trace"] = ctx["gcpTrace"]
-    payload.update(fields)
+    payload.update(redact_fields(fields))
     stream = sys.stderr if level in ("ERROR", "WARNING") else sys.stdout
-    print(json.dumps(payload, default=str), file=stream, flush=True)
+    stream.write(json.dumps(payload, default=str) + "\n")
+    stream.flush()
     return payload
 
 
@@ -171,6 +189,8 @@ def log_json(severity: str, event: str, **fields: Any) -> dict[str, Any]:
 async def trace_middleware(request: Request, call_next):
     ctx = parse_trace_context(request.headers)
     token = _TRACE_CTX.set(ctx)
+    req_token = request_id_var.set(ctx["requestId"])
+    trace_token = trace_var.set(ctx["gcpTrace"])
     start = time.perf_counter()
     try:
         response = await call_next(request)
@@ -181,10 +201,12 @@ async def trace_middleware(request: Request, call_next):
         log_json(
             severity,
             "http_request",
+            message=f"{request.method} {request.url.path} {response.status_code}",
             method=request.method,
             path=request.url.path,
             status=response.status_code,
             durationMs=duration_ms,
+            latencyMs=duration_ms,
         )
         return response
     except Exception as exc:
@@ -192,17 +214,20 @@ async def trace_middleware(request: Request, call_next):
         log_json(
             "ERROR",
             "http_request_error",
+            message=f"{request.method} {request.url.path} 500",
             method=request.method,
             path=request.url.path,
             status=500,
             durationMs=duration_ms,
+            latencyMs=duration_ms,
             errorType=type(exc).__name__,
             errorMessage=str(exc)[:512],
         )
         raise
     finally:
+        trace_var.reset(trace_token)
+        request_id_var.reset(req_token)
         _TRACE_CTX.reset(token)
-
 
 # ── CORS ──────────────────────────────────────────────────────────────────────
 app.add_middleware(
@@ -355,6 +380,8 @@ async def rex_chat(
         log_json(
             "ERROR",
             "rex_chat_error",
+            message="Rex chat unhandled error",
+            status=503,
             heroId=hero_id,
             errorType=type(exc).__name__,
         )
@@ -435,6 +462,8 @@ async def rex_audio(
         log_json(
             "ERROR",
             "rex_audio_error",
+            message="Rex audio unhandled error",
+            status=200,
             heroId=hero_id,
             mimeType=mime_type,
             errorType=type(exc).__name__,
@@ -533,4 +562,11 @@ async def proactive_checkin(
 if __name__ == "__main__":
     port = int(os.environ.get("PORT", 8080))
     is_dev = os.environ.get("ENVIRONMENT", "production") == "development"
-    uvicorn.run("main:app", host="0.0.0.0", port=port, reload=is_dev)
+    uvicorn.run(
+        "main:app",
+        host="0.0.0.0",
+        port=port,
+        reload=is_dev,
+        log_config=build_uvicorn_log_config(),
+        access_log=False,
+    )

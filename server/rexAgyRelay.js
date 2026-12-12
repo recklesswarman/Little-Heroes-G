@@ -13,6 +13,7 @@
 //                        Set to "off" to disable the relay (routes answer 503).
 //
 // /api/rex/bedtime-story is not relayed: server.js answers it with Gemini directly.
+import { getRequestId, getTraceContext as getLoggerTraceContext } from './logger.js';
 import { tracedFetch } from './tracedFetch.js';
 
 export const DEFAULT_AGY_REX_SERVICE_URL = 'https://little-heroes-rex-agy-bnocc5pgdq-uc.a.run.app';
@@ -69,15 +70,22 @@ export function createRexRelay({ env = process.env, fetchImpl = globalThis.fetch
       }
     }
 
+    const requestId = req.requestId || req.headers?.['x-request-id'] || getRequestId();
+    const rawCloudTrace = req.headers?.['x-cloud-trace-context']
+      || (typeof req.traceContext === 'string' ? req.traceContext : null)
+      || getLoggerTraceContext();
+    const upstreamHeaders = {};
+    if (body) upstreamHeaders['Content-Type'] = req.headers['content-type'];
+    if (authHeader) upstreamHeaders.Authorization = authHeader;
+    if (requestId) upstreamHeaders['X-Request-Id'] = String(requestId);
+    if (rawCloudTrace) upstreamHeaders['X-Cloud-Trace-Context'] = String(rawCloudTrace);
+
     try {
-      const headers = {};
-      if (body) headers['Content-Type'] = req.headers['content-type'];
-      if (authHeader) headers.Authorization = authHeader;
       const upstream = await tracedFetch(
         `${cfg.url}/api/rex${routePath}`,
         {
           method: req.method,
-          headers,
+          headers: upstreamHeaders,
           body
         },
         {

@@ -6,10 +6,13 @@ Little Heroes AGY microservice.
 """
 from __future__ import annotations
 
+import logging
 from typing import Optional
 
 from fastapi import Header, HTTPException
 from firebase_admin import auth as firebase_auth
+
+logger = logging.getLogger(__name__)
 
 from persistence import (
     ensure_firebase,
@@ -47,7 +50,10 @@ def require_authenticated_uid(
     except HTTPException:
         raise
     except Exception as exc:
-        print(f"[auth] Firebase ID token verification failed: {type(exc).__name__}")
+        logger.warning(
+            "Firebase ID token verification failed",
+            extra={"event": "auth_token_verification_failed", "errorType": type(exc).__name__},
+        )
         raise HTTPException(
             status_code=401,
             detail="Invalid or expired authentication token",
@@ -79,7 +85,10 @@ def authorize_household_access(household_id: Optional[str], uid: str) -> Optiona
     except ValueError:
         raise HTTPException(status_code=400, detail="Invalid householdId")
     except Exception as exc:
-        print(f"[auth] Household membership check failed: {type(exc).__name__}")
+        logger.warning(
+            "Household membership check failed",
+            extra={"event": "auth_household_membership_check_failed", "errorType": type(exc).__name__},
+        )
         raise HTTPException(status_code=503, detail="Unable to verify household membership")
 
     if not is_member:
