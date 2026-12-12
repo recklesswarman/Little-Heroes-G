@@ -192,6 +192,7 @@ const testFiles = [
   'scratch/verify_number_dash_pictures.mjs',
   // Pi voices: Kokoro bedtime story voice with words lighting up, Moonshine fast reading check:
   'scratch/verify_pi_voice_extras.mjs',
+  'scratch/verify_battle_hype_voice.mjs',
   // Screen checks on the Pi after each deploy (Fridge Display + kid screens, Playwright):
   'scratch/verify_pi_screen_checks.mjs',
   // Fridge mode toggle in the header (tablets become the Fridge Display, saved per device):

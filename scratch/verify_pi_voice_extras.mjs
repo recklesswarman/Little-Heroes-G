@@ -91,6 +91,45 @@ await test('chapters are read in the background, kept on the Pi and served to th
   assert.equal((await createStoryAudioService({ env: {} }).request('hi')).status, 'off');
 });
 
+await test('an overridden voice (e.g. battle hype lines) gets its own cache entry, bedtime stories unaffected', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'story-audio-voice-'));
+  try {
+    const calls = [];
+    const fetchImpl = async (url, init) => {
+      calls.push(JSON.parse(init.body));
+      return { ok: true, json: async () => ({ wav: wav(), words: [], duration: 0.4 }) };
+    };
+    const svc = createStoryAudioService({ env: { PIPER_URL: 'http://127.0.0.1:5000', STORY_AUDIO_DIR: dir }, fetchImpl });
+    let res = fakeRes();
+    await svc.handleRequest(lanReq({ body: { text: 'Nice hit!', voice: 'am_adam' } }), res);
+    const hypeId = res.body.id;
+    res = fakeRes();
+    await svc.handleRequest(lanReq({ body: { text: 'Nice hit!' } }), res);
+    const bedtimeId = res.body.id;
+    assert.notEqual(hypeId, bedtimeId, 'distinct voice -> distinct cache id, no collision with the bedtime voice');
+    res = fakeRes();
+    await svc.handleRequest(lanReq({ body: { text: 'Nice hit!', voice: '../bad' } }), res);
+    assert.equal(res.body.id, bedtimeId, 'an invalid voice falls back to the configured default, not a crash');
+    await tick();
+    assert.equal(calls.filter((c) => c.voice === 'am_adam').length, 1);
+    assert.equal(calls.filter((c) => c.voice === 'af_heart').length, 1);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+await test('App Hosting relay forwards an overridden voice to the Pi', async () => {
+  const seen = [];
+  const fetchImpl = async (url, init) => {
+    seen.push({ url, body: JSON.parse(init.body) });
+    return { ok: true, status: 200, json: async () => ({ status: 'ready', id: 'a'.repeat(24), words: [], duration: 0.3 }) };
+  };
+  const relay = createPiRelayHandlers({ env: { PI_RELAY_URL: 'https://pi.example/pi-voice', PI_RELAY_TOKEN: 't'.repeat(32) }, fetchImpl });
+  const res = fakeRes();
+  await relay.handleStoryAudio({ body: { text: 'Go go go!', voice: 'am_adam' } }, res);
+  assert.equal(seen[0].body.voice, 'am_adam');
+});
+
 await test('concurrent requests for the same uncached chapter enqueue only one render job', async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'story-audio-concurrent-'));
   try {

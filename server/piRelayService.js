@@ -158,11 +158,12 @@ export function createPiRelayHandlers({ env = process.env, fetchImpl = globalThi
     res.setHeader('Cache-Control', 'no-store');
     const c = cfg();
     const text = typeof req.body?.text === 'string' ? req.body.text : '';
+    const voice = typeof req.body?.voice === 'string' ? req.body.voice : undefined;
     if (!c) return res.json({ status: 'off' });
     if (!text.trim() || text.length > STORY_AUDIO_MAX_CHARS) return res.status(400).json({ status: 'bad' });
     try {
       const { res: up, data } = await relayFetch(c, '/story-audio', {
-        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text })
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text, voice })
       }, STATUS_TIMEOUT_MS * 3, (r) => r.json(), fetchImpl, fetchOpts);
       if (!up.ok && up.status !== 202) return res.json({ status: 'off' });
       const out = data && typeof data === 'object' ? data : {};
