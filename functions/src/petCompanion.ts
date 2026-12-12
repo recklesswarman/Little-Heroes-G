@@ -7,12 +7,14 @@ import { FieldValue, getFirestore, Timestamp } from "firebase-admin/firestore";
 import {
   CHAT_SAFETY_SETTINGS, TECHNICAL_REASONS, cleanTopics, describeReplyShape, companionSafetyRule, guardChildMessage, guardCompanionReply, safeCompanionLine,
 } from "./storyEngine/companionGuard";
+import { errorSummary, extractRequestIdFromHeaders, logInfo, logWarn } from "./logging";
 
 if (!getApps().length) {
   initializeApp();
 }
 
 export interface ChatWithPetData {
+  householdCode?: string;
   heroId?: string;
   childName?: string;
   heroName?: string;
@@ -24,33 +26,174 @@ export interface ChatWithPetData {
   timezoneOffsetMinutes?: number;
   // The household's topics to avoid (from Story Controls). They can only add to the server's own list.
   avoidTopics?: string[];
+  // Per-hero personalization fields (sanitized server-side before prompt injection).
+  focusHabits?: string[];
+  interests?: string[];
+  readingLevel?: string;
 }
 
-export const chatWithPet = onCall(
-  { secrets: ["GEMINI_API_KEY"], cors: true },
-  async (request) => {
-    // Initialize Gemini using the secret from process.env inside the request
-    const ai = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY });
-    const db = getFirestore();
+const FOCUS_HABIT_SLUG_RE = /^[a-z_]{2,32}$/;
+const READING_LEVEL_HINTS: Record<string, string> = {
+  pre_reader: "pre-reader (use very simple spoken words and playful sounds)",
+  early: "early reader (use short, encouraging sentences with simple words)",
+  independent: "independent reader (use rich, adventurous vocabulary suited for ages 7-9)",
+};
 
-    const {
-      heroId = "Little Hero",
-      childName: passedChildName,
-      heroName: passedHeroName,
-      message,
-      currentHabit,
-      petId,
-      ageTier = "toddler",
-      clientHour,
-      timezoneOffsetMinutes,
-      avoidTopics: clientAvoidTopics,
-    } = (request.data || {}) as ChatWithPetData;
-    if (!message || !message.trim()) {
-      throw new HttpsError("invalid-argument", "Missing message.");
+function sanitizeFocusSlugs(list: unknown): string[] {
+  if (!Array.isArray(list)) return [];
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const item of list) {
+    if (typeof item !== "string") continue;
+    const slug = item.trim().toLowerCase();
+    if (!FOCUS_HABIT_SLUG_RE.test(slug) || seen.has(slug)) continue;
+    seen.add(slug);
+    out.push(slug);
+    if (out.length >= 6) break;
+  }
+  return out;
+}
+
+function sanitizeInterestTags(list: unknown): string[] {
+  if (!Array.isArray(list)) return [];
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const item of list) {
+    if (typeof item !== "string") continue;
+    const clean = item
+      .replace(/[\r\n\t]+/g, " ")
+      .replace(/[^A-Za-z0-9 &'-]/g, "")
+      .replace(/\s+/g, " ")
+      .trim()
+      .slice(0, 24)
+      .trim();
+    if (!clean) continue;
+    const key = clean.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(clean);
+    if (out.length >= 8) break;
+  }
+  return out;
+}
+
+export interface ChatWithPetDeps {
+  db?: ReturnType<typeof getFirestore>;
+  createAI?: () => { models: { generateContent: (...args: any[]) => Promise<any> } };
+}
+
+const HOUSEHOLD_CODE_PATTERN = /^[A-Za-z0-9_-]{4,32}$/;
+
+export function normalizeHouseholdCode(raw: unknown): string {
+  const code = String(raw || "").trim().toUpperCase();
+  if (!HOUSEHOLD_CODE_PATTERN.test(code)) {
+    throw new HttpsError("invalid-argument", "Invalid household code.");
+  }
+  return code;
+}
+
+export function validateHeroId(raw: unknown): string {
+  if (typeof raw !== "string") {
+    throw new HttpsError("invalid-argument", "Invalid heroId.");
+  }
+  const heroId = raw.trim();
+  if (
+    !heroId ||
+    heroId.length > 128 ||
+    heroId === "." ||
+    heroId.includes("/") ||
+    heroId.includes("..")
+  ) {
+    throw new HttpsError("invalid-argument", "Invalid heroId.");
+  }
+  return heroId;
+}
+
+function heroListContains(list: unknown, heroId: string): boolean {
+  if (!Array.isArray(list)) return false;
+  return list.some((entry) => {
+    if (typeof entry === "string") return entry === heroId;
+    return Boolean(entry && typeof entry === "object" && (entry as { id?: unknown }).id === heroId);
+  });
+}
+
+function heroMapContains(map: unknown, heroId: string): boolean {
+  if (!map || typeof map !== "object" || Array.isArray(map)) return false;
+  return Object.prototype.hasOwnProperty.call(map, heroId) && Boolean((map as Record<string, unknown>)[heroId]);
+}
+
+function householdHasHero(householdData: Record<string, unknown> | undefined, heroId: string): boolean {
+  if (!householdData) return false;
+  if (heroMapContains(householdData.heroesMap, heroId)) return true;
+  if (heroListContains(householdData.heroes, heroId)) return true;
+  const snapshot = householdData.stateSnapshot as Record<string, unknown> | undefined;
+  if (snapshot && typeof snapshot === "object") {
+    if (heroMapContains(snapshot.heroesMap, heroId)) return true;
+    if (heroListContains(snapshot.heroes, heroId)) return true;
+  }
+  return false;
+}
+
+export async function handleChatWithPet(
+  request: { auth?: { uid?: string } | null; data?: unknown; rawRequest?: { headers?: Record<string, unknown> } },
+  deps: ChatWithPetDeps = {}
+) {
+  const requestId = extractRequestIdFromHeaders(request.rawRequest?.headers as Record<string, unknown> | undefined);
+  const uid = request.auth?.uid;
+  if (!request.auth || !uid) {
+    throw new HttpsError("unauthenticated", "Sign in to chat with your pet.");
+  }
+
+  const {
+    householdCode: rawHouseholdCode,
+    heroId: rawHeroId,
+    childName: passedChildName,
+    heroName: passedHeroName,
+    message,
+    currentHabit,
+    petId,
+    ageTier = "toddler",
+    clientHour,
+    timezoneOffsetMinutes,
+    avoidTopics: clientAvoidTopics,
+    focusHabits: clientFocusHabits,
+    interests: clientInterests,
+    readingLevel: clientReadingLevel,
+  } = (request.data || {}) as ChatWithPetData;
+  if (!message || !message.trim()) {
+    throw new HttpsError("invalid-argument", "Missing message.");
+  }
+  if (message.length > 500) {
+    throw new HttpsError("invalid-argument", "Message is too long.");
+  }
+
+  const householdCode = normalizeHouseholdCode(rawHouseholdCode);
+  const heroId = validateHeroId(rawHeroId);
+
+  const db = deps.db || getFirestore();
+  const householdRef = db.collection("households").doc(householdCode);
+
+  const memberSnap = await householdRef.collection("members").doc(uid).get();
+  if (!memberSnap.exists) {
+    throw new HttpsError("permission-denied", "Caller is not a household member.");
+  }
+
+  const householdHeroSnap = await householdRef.collection("heroes").doc(heroId).get();
+  let ownsHero = householdHeroSnap.exists;
+  if (!ownsHero) {
+    const householdSnap = await householdRef.get();
+    const householdData = householdSnap.exists ? (householdSnap.data() as Record<string, unknown>) : undefined;
+    ownsHero = householdHasHero(householdData, heroId);
+  }
+  if (!ownsHero) {
+    const legacyHeroSnap = await db.collection("heroes").doc(heroId).get();
+    if (legacyHeroSnap.exists && legacyHeroSnap.data()?.parentUid === uid) {
+      ownsHero = true;
     }
-    if (message.length > 500) {
-      throw new HttpsError("invalid-argument", "Message is too long.");
-    }
+  }
+  if (!ownsHero) {
+    throw new HttpsError("permission-denied", "Hero does not belong to this household.");
+  }
 
     const childName = (passedChildName && passedChildName.trim())
       || (passedHeroName && passedHeroName.trim())
@@ -113,6 +256,8 @@ export const chatWithPet = onCall(
       restrictedTopics?: string[];
       focusAreas?: string[];
       tone?: string;
+      interests?: string[];
+      readingLevel?: string;
     } = {
       companionEnabled: true,
       maxDailyTurns: 30,
@@ -130,7 +275,10 @@ export const chatWithPet = onCall(
         }
       }
     } catch (parentErr) {
-      console.warn("Parent rules retrieval notice:", parentErr);
+      logWarn("parent_rules_lookup_error", "Parent rules retrieval notice", {
+        requestId,
+        error: errorSummary(parentErr),
+      });
     }
 
     // GUARDRAIL A: Master Companion Switch
@@ -175,7 +323,10 @@ export const chatWithPet = onCall(
           };
         }
       } catch (turnsErr) {
-        console.warn("Turns lookup notice:", turnsErr);
+        logWarn("chat_turns_lookup_error", "Turns lookup notice", {
+          requestId,
+          error: errorSummary(turnsErr),
+        });
       }
     }
 
@@ -199,8 +350,25 @@ You are ${pet.name}, a ${pet.personality} talking to ${childName} (ages 5–8).
 
     let injectedSystemInstruction = (isToddler ? REX_TODDLER_PROMPT : REX_KID_PROMPT) +
       `\n${companionSafetyRule({ avoidTopics })}`;
-    if (parentRules.focusAreas && parentRules.focusAreas.length > 0) {
-      injectedSystemInstruction += `\nPRIORITY FOCUS HABITS: ${parentRules.focusAreas.join(", ")}.`;
+    const resolvedFocusHabits = sanitizeFocusSlugs(
+      Array.isArray(clientFocusHabits) && clientFocusHabits.length > 0
+        ? clientFocusHabits
+        : parentRules.focusAreas
+    );
+    if (resolvedFocusHabits.length > 0) {
+      injectedSystemInstruction += `\nPRIORITY FOCUS HABITS: ${resolvedFocusHabits.map((f) => f.replace(/_/g, " ")).join(", ")}.`;
+    }
+    const resolvedInterests = sanitizeInterestTags(
+      Array.isArray(parentRules.interests) && parentRules.interests.length > 0
+        ? parentRules.interests
+        : clientInterests
+    );
+    if (resolvedInterests.length > 0) {
+      injectedSystemInstruction += `\nCHILD ADVENTURE INTERESTS (weave naturally into encouragement): ${resolvedInterests.join(", ")}.`;
+    }
+    const rawReadingLevel = String(parentRules.readingLevel || clientReadingLevel || "").trim().toLowerCase();
+    if (Object.prototype.hasOwnProperty.call(READING_LEVEL_HINTS, rawReadingLevel)) {
+      injectedSystemInstruction += `\nREADING LEVEL: ${READING_LEVEL_HINTS[rawReadingLevel]}.`;
     }
 
     // 4. Conversational Memory: Fetch recent chat history
@@ -222,7 +390,10 @@ You are ${pet.name}, a ${pet.personality} talking to ${childName} (ages 5–8).
         contents.push(...historyTurns);
       }
     } catch (histErr) {
-      console.warn("Chat history lookup notice:", histErr);
+      logWarn("chat_history_lookup_error", "Chat history lookup notice", {
+        requestId,
+        error: errorSummary(histErr),
+      });
     }
 
     // Contextual prompt injection if a specific habit quest is active
@@ -233,6 +404,8 @@ You are ${pet.name}, a ${pet.personality} talking to ${childName} (ages 5–8).
     contents.push({ role: "user", parts: [{ text: promptContext }] });
 
     // 5. Query Gemini with configured persona & token limit
+    // Initialize Gemini only after auth, ownership, and guardrail checks pass.
+    const ai = deps.createAI ? deps.createAI() : new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY });
     // The model's thinking tokens count against maxOutputTokens: with a budget of 60-100 tokens the reply used
     // to come back empty or cut off mid-sentence. Thinking is switched off (plain retry if the model rejects
     // that) and the limit leaves room for the 1-2 sentences the persona asks for.
@@ -246,7 +419,6 @@ You are ${pet.name}, a ${pet.personality} talking to ${childName} (ages 5–8).
         maxOutputTokens,
         ...(withoutThinking ? { thinkingConfig: { thinkingBudget: 0 } } : {}),
         // Strictest filter level on all four categories.
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any
         safetySettings: CHAT_SAFETY_SETTINGS as any,
       },
     });
@@ -254,14 +426,18 @@ You are ${pet.name}, a ${pet.personality} talking to ${childName} (ages 5–8).
       try {
         return await callModel(true, maxOutputTokens);
       } catch (thinkingErr) {
-        console.warn("Chat model rejected the no-thinking setting; retrying with plain options:", thinkingErr);
+        logWarn("chat_model_thinking_retry", "Chat model rejected the no-thinking setting; retrying with plain options", {
+          requestId,
+          error: errorSummary(thinkingErr),
+        });
         return callModel(false, maxOutputTokens);
       }
     };
     type ModelReply = Awaited<ReturnType<typeof generateReply>>;
     // One diagnostic line per attempt: how the reply looked (never its text) and why the model stopped.
     const logReply = (attempt: string, reply: ModelReply, check: { ok: boolean; reason: string }) => {
-      console.log(JSON.stringify({
+      logInfo("chat_reply_diagnostics", "Pet companion reply diagnostics", {
+        requestId,
         chatReply: {
           attempt,
           ok: check.ok,
@@ -274,7 +450,7 @@ You are ${pet.name}, a ${pet.personality} talking to ${childName} (ages 5–8).
           thoughtTokens: reply.usageMetadata?.thoughtsTokenCount ?? null,
           ageTier: isToddler ? "toddler" : "kid",
         },
-      }));
+      });
     };
 
     // Check the reply before a child sees or hears it. A failed reply is replaced by a kind fixed line and
@@ -294,7 +470,10 @@ You are ${pet.name}, a ${pet.personality} talking to ${childName} (ages 5–8).
         response = again;
         checked = recheck;
       } catch (retryErr) {
-        console.warn("Chat retry failed; using the fixed line:", retryErr);
+        logWarn("chat_retry_failed", "Chat retry failed; using the fixed line", {
+          requestId,
+          error: errorSummary(retryErr),
+        });
       }
     }
     let replyText: string;
@@ -326,10 +505,17 @@ You are ${pet.name}, a ${pet.personality} talking to ${childName} (ages 5–8).
         });
       }
     } catch (saveErr) {
-      console.warn("Could not save chat history to Firestore:", saveErr);
+      logWarn("chat_history_save_error", "Could not save chat history to Firestore", {
+        requestId,
+        error: errorSummary(saveErr),
+      });
     }
 
     return { reply: replyText, petName: pet.name, safetyEvents };
-  }
+}
+
+export const chatWithPet = onCall(
+  { secrets: ["GEMINI_API_KEY"], cors: true },
+  async (request) => handleChatWithPet(request)
 );
 

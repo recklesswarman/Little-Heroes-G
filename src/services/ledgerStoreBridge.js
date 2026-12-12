@@ -349,10 +349,23 @@ export function attachLedgerBridge(store) {
   const _origHydrate = store.hydrateFromCloud;
   if (typeof _origHydrate === 'function') {
     store.hydrateFromCloud = function (...args) {
-      const res = _origHydrate.apply(this, args);
-      if (!isLegacyLedger()) {
-        _projectBalances(this);
-        if (typeof this.notify === 'function') this.notify();
+      if (isLegacyLedger()) {
+        return _origHydrate.apply(this, args);
+      }
+      let notifyRequested = false;
+      const origNotify = this.notify;
+      this.notify = () => {
+        notifyRequested = true;
+      };
+      let res;
+      try {
+        res = _origHydrate.apply(this, args);
+      } finally {
+        this.notify = origNotify;
+      }
+      _projectBalances(this);
+      if (notifyRequested && typeof this.notify === 'function') {
+        this.notify();
       }
       return res;
     };
@@ -429,6 +442,8 @@ export function attachLedgerBridge(store) {
     const brushLog = _newCompletionLog(this, heroId, null);
     const slot = brushLog && getTaskAliasGroup(brushLog.taskId).includes('bedtime_brush') ? 'pm' : 'am';
     const actCycle = `${_today(this)}_${slot}`;
+    // The server counts the battle as this brush (once a day, and its points go to a parent).
+    const slotTaskId = slot === 'pm' ? 'bedtime_brush' : 'morning_brush';
     const actId = makeActivityId('toothbrush_battle', heroId, actKey, actCycle);
     const actPromise = ledgerClient.run('recordActivity', {
       heroId,
@@ -436,8 +451,8 @@ export function attachLedgerBridge(store) {
       activityType: 'toothbrush_battle',
       activityId: actKey,
       cycleId: actCycle,
-      taskId: 'brush_teeth',
-      title: 'Toothbrush Adventure Battle',
+      taskId: slotTaskId,
+      title: slot === 'pm' ? 'Evening Toothbrush Battle' : 'Morning Toothbrush Battle',
       petId,
       metadata: { bossId, durationSec, avgCadence, combatStats }
     }, { idemId: actId });
@@ -817,6 +832,14 @@ export function attachLedgerBridge(store) {
   _wrap(store, 'approveAllPendingRequests', function () {
     const pending = walletService.getPendingApprovals();
     return Promise.all(pending.map((req) => this.approveParentRequest(req.id)));
+  });
+
+  // "Clear stuck approvals": the pending list comes from the server, so clearing it
+  // locally would be undone by the next update. Reject each request on the server
+  // instead (a rejected chore reopens for a redo, a reward request is refunded).
+  _wrap(store, 'clearAllPendingApprovals', function () {
+    const pending = walletService.getPendingApprovals();
+    return Promise.all(pending.map((req) => this.rejectParentRequest(req.id)));
   });
 
   // =========================================================================

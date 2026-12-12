@@ -120,8 +120,15 @@ export function buildRewardRules(householdData) {
     put(rule('task', t.id, { tokens: t.coins ?? 10, xp: t.xp ?? 15, sparks: t.sparks ?? 15, points: t.points ?? 0 }, { ...cap('task'), approvalGated: true }));
   }
 
+  // A toothbrush battle pays the boss's Tokens at once and sends its points to a parent,
+  // the same points the app used (the brush habit's points, else the parent setting, else 15).
+  const brushHabit = habits.find((h) => h?.id === 'toothbrush_adventure_battle');
+  const brushPoints = brushHabit?.points !== undefined
+    ? n(brushHabit.points)
+    : (s.parentSettings?.toothbrushBattlePoints !== undefined ? n(s.parentSettings.toothbrushBattlePoints) : 15);
+  const brushOpts = { ...cap('toothbrush_battle'), approvalGated: true };
   for (const b of HYGIENE_BOSSES) {
-    put(rule('toothbrush_battle', b.id, { tokens: b.rewardCoins ?? 50, xp: b.rewardXP ?? 75, sparks: b.rewardSparks ?? 15 }, cap('toothbrush_battle')));
+    put(rule('toothbrush_battle', b.id, { tokens: b.rewardCoins ?? 50, xp: b.rewardXP ?? 75, sparks: b.rewardSparks ?? 15, points: brushPoints }, brushOpts));
   }
   for (const g of ADVENTURE_GAMES) {
     // Base plus the 1-star bonus; more stars are a buff up to maxBuffPercent.
@@ -155,7 +162,7 @@ export function buildRewardRules(householdData) {
   put(rule('bedtime_story', null, bed ? waypointRewards(bed, tasks) : { tokens: 30, xp: 20, sparks: 15, points: 15 }, cap('bedtime_story')));
 
   // Generic fallbacks for activity types whose items aren't listed above.
-  put(rule('toothbrush_battle', null, { tokens: 50, xp: 75, sparks: 15 }, cap('toothbrush_battle')));
+  put(rule('toothbrush_battle', null, { tokens: 50, xp: 75, sparks: 15, points: brushPoints }, brushOpts));
   put(rule('ai_quest', null, { tokens: 25, xp: 35, points: 10 }, cap('ai_quest')));
   put(rule('adventure_game', null, { tokens: 30, xp: 40, sparks: 10, points: 15 }, cap('adventure_game')));
   put(rule('movement_routine', null, { tokens: 40, xp: 60, sparks: 10, points: 10 }, cap('movement_routine')));

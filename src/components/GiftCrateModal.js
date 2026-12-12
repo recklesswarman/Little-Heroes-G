@@ -35,8 +35,9 @@ export function renderGiftCrateWidget() {
   const item = activeCrate.item || {};
 
   return `
-    <div id="floating-gift-crate-banner" 
-      class="fixed bottom-20 left-4 sm:bottom-24 sm:left-6 z-50 animate-bounce cursor-pointer group"
+    <button type="button" id="floating-gift-crate-banner" 
+      class="btn-reset fixed bottom-20 left-4 sm:bottom-24 sm:left-6 z-50 animate-bounce cursor-pointer group"
+      aria-label="Open surprise gift: ${escapeHtml(item.name) || 'New Hero Creation'}"
       data-gift-crate-action="open"
       data-crate-id="${escapeHtml(activeCrate.id)}">
       <div class="bg-linear-to-r from-amber-500 via-yellow-400 to-orange-500 p-1 rounded-2xl shadow-2xl shadow-amber-500/50 flex items-center gap-3 pr-4 pl-3 py-2 border-2 border-white/80 hover:scale-105 transition-transform">
@@ -53,7 +54,7 @@ export function renderGiftCrateWidget() {
           </div>
         </div>
       </div>
-    </div>
+    </button>
   `;
 }
 
@@ -99,7 +100,7 @@ export function renderGiftCrateModal() {
         <!-- Close button if opened -->
         ${isOpened ? `
           <button type="button" data-gift-crate-action="close"
-            class="absolute top-4 right-4 w-11 h-11 min-w-[44px] min-h-[44px] rounded-full bg-white/10 hover:bg-white/20 text-white flex items-center justify-center text-lg active:scale-95 transition-colors" title="Close Gift Crate">
+            class="absolute top-4 right-4 w-11 h-11 min-w-[44px] min-h-[44px] rounded-full bg-white/10 hover:bg-white/20 text-white flex items-center justify-center text-lg active:scale-95 transition-colors" title="Close Gift Crate" aria-label="Close Gift Crate">
             ✕
           </button>
         ` : ''}
@@ -112,7 +113,7 @@ export function renderGiftCrateModal() {
         ${!isOpened ? `
           <!-- UNOPENED CRATE STATE -->
           <div class="py-6 flex flex-col items-center">
-            <div class="relative cursor-pointer group" data-gift-crate-action="unbox" data-crate-id="${escapeHtml(crate.id)}">
+            <button type="button" class="btn-reset relative cursor-pointer group" aria-label="Tap to open surprise gift box" data-gift-crate-action="unbox" data-crate-id="${escapeHtml(crate.id)}">
               <!-- Golden Chest -->
               <div class="w-40 h-40 bg-linear-to-tr from-amber-600 via-yellow-400 to-amber-500 rounded-3xl border-4 border-yellow-200 shadow-2xl flex items-center justify-center text-7xl shadow-amber-500/50 transform group-hover:scale-105 group-hover:rotate-1 transition-all duration-300 animate-pulse">
                 🎁
@@ -120,7 +121,7 @@ export function renderGiftCrateModal() {
               <div class="absolute -top-2 -right-2 bg-red-500 text-white text-xs font-black px-2 py-0.5 rounded-full shadow-md animate-bounce">
                 TAP ME!
               </div>
-            </div>
+            </button>
 
             <h2 class="text-2xl font-black text-white mt-6 mb-1">
               Surprise from Mom & Dad!
