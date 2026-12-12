@@ -46,6 +46,7 @@ const testFiles = [
   'scratch/verify_parent_panel_tabs_render.js',
   'scratch/verify_parent_panel_pr1.mjs',
   'scratch/verify_parent_panel_pr2.mjs',
+  'scratch/verify_parent_settings_schema.mjs',
   'scratch/verify_studio_delivery_targeting.mjs',
   'scratch/verify_studio_image_budget.mjs',
   'scratch/verify_studio_escaping_and_pets.mjs',
@@ -55,6 +56,8 @@ const testFiles = [
   'scratch/verify_two_kids_same_task.mjs',
   'scratch/verify_pending_approval_repair_push.mjs',
   'scratch/verify_pet_stats_isolated_per_kid.mjs',
+  'scratch/verify_custom_pets_persist.mjs',
+  'scratch/verify_custom_pet_lookups.mjs',
   'scratch/test_world_adventure_map.cjs',
   'scratch/verify_dynamic_chore_waypoints.mjs',
   'scratch/test_bedtime_storybook.cjs',
@@ -238,6 +241,8 @@ const testFiles = [
   'scratch/verify_fail_closed_safety_telemetry.mjs',
   // Structured usage logs and threshold ntfy alerts across all 5 runtimes:
   'scratch/verify_usage_logs_and_ntfy_alerts.mjs',
+  // Auth wall modal & join validation hardening:
+  'scratch/verify_auth_wall_hardening.mjs',
   // Performance: HTTP revalidation, lazy server imports & parallel wallet hydration:
   'scratch/verify_perf_revalidation_and_hydration.mjs',
   // Household onboarding validation, 13-char sync codes, and avatar-click draft preservation:

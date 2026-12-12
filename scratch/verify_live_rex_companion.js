@@ -5,6 +5,7 @@ import { geminiLiveService } from '../src/services/geminiLiveService.js';
 import { rexEngine } from '../src/services/rexCompanionEngine.js';
 import { renderLiveRexWidget, renderRexAvatarSvg } from '../src/components/LiveRexWidget.js';
 import { renderParentPortalView, setActiveAdminTab } from '../src/views/ParentPortalView.js';
+import { setActiveSettingsSection } from '../src/views/SettingsTabPanel.js';
 import { renderBedtimeStoryView } from '../src/views/BedtimeStoryView.js';
 import { DEFAULT_COMPANION_PHRASES } from '../src/data/companionPhrasesData.js';
 import { PET_VOICE_MAP, PET_PERSONAS } from '../server/geminiService.js';
@@ -146,6 +147,7 @@ console.log('  ✅ PASS: Companion phrase seeding, CRUD, and non-repeating zero-
 console.log('▶️ Test 4: Verifying Parent Portal Phrase Manager & Bedtime 3D Stage Removal');
 
 setActiveAdminTab('settings');
+setActiveSettingsSection('routines'); // phrases live under Routines
 store.state.isParentUnlocked = true;
 const parentHtml = renderParentPortalView();
 assert.ok(
