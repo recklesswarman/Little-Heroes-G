@@ -973,7 +973,7 @@ function renderRosterDrawer(activePet) {
 
               <div class="mt-3 pt-2.5 border-t border-surface-container-highest/60 flex items-center justify-between gap-2">
                 <span class="text-[10px] text-on-surface-variant font-medium truncate max-w-[130px]">
-                  ${escapeHtml(pet.workoutName || 'Hero Stomp')}
+                  ${pet.workoutName || 'Hero Stomp'}
                 </span>
                 ${isActive ? `
                   <span class="px-3 py-1 rounded-xl bg-primary text-slate-950 font-black text-[11px] uppercase tracking-wider flex items-center gap-1 shadow-xs">
