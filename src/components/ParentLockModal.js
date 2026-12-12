@@ -32,6 +32,10 @@ export function isPinNotConfiguredError(err) {
 
 function isFirstTimePinSetup(settings = {}) {
   if (settings.pinConfigured === true) return false;
+  // Ledger mode: the PIN lives on the server and is never kept on this device, so a missing or
+  // false local flag says nothing (an upgraded device or a new device in an existing household).
+  // Show the normal Enter-PIN form; a server "not configured" answer opens setup (needsFirstPin).
+  if (!isLegacyLedger()) return false;
   if (settings.pinConfigured === false) return true;
   // Backward compatibility if pinConfigured wasn't explicitly set yet
   if (isLegacyLedger()) {

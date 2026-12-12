@@ -153,6 +153,18 @@ test('pet_bath, pet_roster, and pet_locker are retired from viewRegistry and red
 });
 
 console.log('\n--- 5. HeroHQView gear slot navigates directly to Sanctuary wardrobe ---');
+test('legacy petGear that could not be migrated is kept in legacyPetGearBackup, not dropped', () => {
+  const s = {
+    selectedHero: { activePetId: '1', equippedPetGearMap: {} },
+    equippedPetGearMap: { '1': { masks: 'mask_existing' } },
+    petGear: { '1': { masks: 'mask_legacy_conflict', aura: 'aura_unknown_slot' } }
+  };
+  store.migrateLegacyPetGearState(s);
+  assert.equal(s.petGear, undefined, 'legacy key is retired');
+  assert.equal(s.equippedPetGearMap['1'].masks, 'mask_existing', 'existing equipped gear wins');
+  assert.deepEqual(s.legacyPetGearBackup?.['1'], { masks: 'mask_legacy_conflict', aura: 'aura_unknown_slot' }, 'unmigrated legacy entries survive');
+});
+
 test('tapping a pet gear slot in HeroHQView opens pet_sanctuary with wardrobe drawer active', () => {
   const hqSrc = readFileSync('src/views/HeroHQView.js', 'utf8');
   assert.ok(!hqSrc.includes('function renderQuickGearModal'), 'renderQuickGearModal removed from HeroHQView.js');

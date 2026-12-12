@@ -1586,7 +1586,7 @@ export function attachHeroHQListeners() {
       e.stopPropagation();
       isWeaponModalOpen = false;
       Sound.whoosh();
-      store.setActiveView('shop');
+      store.navigate('shop');
     });
   });
 }

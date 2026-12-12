@@ -1580,14 +1580,14 @@ export function renderParentPortalView() {
                       <div class="bg-surface-container-high rounded-2xl p-3.5 border-2 border-surface-container-highest flex items-center justify-between gap-3 shadow-inner">
                         <div class="flex items-center gap-2.5 min-w-0">
                           <div class="w-10 h-10 rounded-full bg-secondary text-on-secondary flex items-center justify-center font-black text-sm shrink-0 shadow-xs">
-                            ${(p.displayName || p.email || 'P')[0].toUpperCase()}
+                            ${escapeHtml((p.displayName || p.email || 'P')[0].toUpperCase())}
                           </div>
                           <div class="flex flex-col min-w-0">
                             <div class="flex items-center gap-1.5 flex-wrap">
-                              <span class="font-headline text-xs font-black text-inverse-surface truncate">${p.displayName || 'Parent Admin'}</span>
+                              <span class="font-headline text-xs font-black text-inverse-surface truncate">${escapeHtml(p.displayName || 'Parent Admin')}</span>
                               ${isCurrent ? `<span class="bg-primary/20 text-primary text-[9px] font-black px-1.5 py-0.2 rounded border border-primary/40">You</span>` : ''}
                             </div>
-                            <span class="text-[10px] text-on-surface-variant truncate">${p.email || 'Admin'}</span>
+                            <span class="text-[10px] text-on-surface-variant truncate">${escapeHtml(p.email || 'Admin')}</span>
                             <span class="text-[9px] font-bold text-secondary uppercase tracking-wider">${isOwner ? '👑 Household Owner' : '🛡️ Co-Parent Admin'}</span>
                           </div>
                         </div>
@@ -1663,7 +1663,7 @@ export function renderParentPortalView() {
                               </div>
                               <div class="flex flex-col min-w-0">
                                 <div class="flex items-center gap-1.5 flex-wrap">
-                                  <span class="font-headline text-xs font-black text-inverse-surface truncate">${devName}</span>
+                                  <span class="font-headline text-xs font-black text-inverse-surface truncate">${escapeHtml(devName)}</span>
                                   ${isThisDevice ? `<span class="bg-primary/20 text-primary text-[9px] font-black px-1.5 py-0.5 rounded border border-primary/40">This Device</span>` : ''}
                                 </div>
                                 <span class="text-[10px] text-on-surface-variant font-mono truncate" title="${devId}">ID: ${devId.length > 18 ? devId.substring(0, 16) + '…' : devId}</span>
@@ -1682,7 +1682,7 @@ export function renderParentPortalView() {
                               ${!isRevoked ? `
                                 <button 
                                   data-revoke-device="${devId}" 
-                                  data-device-name="${devName}"
+                                  data-device-name="${escapeHtml(devName)}"
                                   class="revoke-device-btn bg-error/15 hover:bg-error/25 text-error border border-error/30 font-headline text-[11px] font-black px-2.5 py-1.5 rounded-lg active:scale-95 transition-all flex items-center gap-1"
                                   title="Log this device out of the household"
                                 >
@@ -1692,7 +1692,7 @@ export function renderParentPortalView() {
                               ` : `
                                 <button 
                                   data-remove-device="${devId}" 
-                                  data-device-name="${devName}"
+                                  data-device-name="${escapeHtml(devName)}"
                                   class="remove-device-btn text-[10px] text-on-surface-variant hover:text-error font-bold flex items-center gap-1 border border-surface-container-highest px-2 py-1 rounded-lg hover:bg-surface-container-highest transition-all"
                                   title="Remove this device from the list"
                                 >

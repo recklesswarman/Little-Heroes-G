@@ -111,6 +111,32 @@ await check('Kids tab puts Children & Adventurer Profiles and Add New Kid above 
 });
 
 setActiveAdminTab('approvals');
+await check('Ledger mode: an existing household with no local PIN flag still gets the Enter-PIN form (no lockout)', async () => {
+  const { setLedgerMode } = await import('../src/services/walletService.js');
+  const portal = await import('../src/views/ParentPortalView.js');
+  void portal;
+  const listeners = new Map();
+  const prevAdd = window.addEventListener;
+  const prevDispatch = window.dispatchEvent;
+  window.addEventListener = (type, fn) => { if (!listeners.has(type)) listeners.set(type, []); listeners.get(type).push(fn); };
+  window.dispatchEvent = (evt) => { for (const fn of (listeners.get(evt?.type) || [])) fn(evt); return true; };
+  try {
+    setLedgerMode('authoritative');
+    initParentLockModal();
+    // Upgraded ledger device: the PIN is never stored locally, so the migration saw no PIN.
+    store.updateParentSettings({ pin: '', pinConfigured: false, pinLockEnabled: true });
+    window.dispatchEvent(new CustomEvent('open-parent-modal'));
+    await new Promise((r) => setTimeout(r, 20));
+    const html = renderParentLockModal();
+    assert.ok(!html.includes('id="parent-pin-setup-input"'), 'ledger mode must not force first-time setup from a local flag');
+    assert.ok(html.includes('id="parent-pin-input"'), 'ledger mode shows the normal Enter-PIN input');
+  } finally {
+    setLedgerMode('legacy');
+    window.addEventListener = prevAdd;
+    window.dispatchEvent = prevDispatch;
+  }
+});
+
 console.log('\n=============================================');
 console.log(`TEST RESULTS: ${passed} PASSED, ${failed} FAILED`);
 console.log('=============================================');

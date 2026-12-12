@@ -5121,6 +5121,9 @@ class Store {
           if (resolved) assignIfEmpty(pId, resolved.slot, resolved.id);
         });
       });
+      // Keep the old record: an item whose slot was already filled, or whose slot key is unknown,
+      // was not migrated, and the parent should not lose it silently.
+      stateObj.legacyPetGearBackup = { ...(stateObj.legacyPetGearBackup || {}), ...stateObj.petGear };
       delete stateObj.petGear;
     }
 
