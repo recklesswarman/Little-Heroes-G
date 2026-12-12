@@ -46,6 +46,7 @@ const testFiles = [
   'scratch/verify_parent_panel_tabs_render.js',
   'scratch/verify_parent_panel_pr1.mjs',
   'scratch/verify_parent_panel_pr2.mjs',
+  'scratch/verify_parent_settings_schema.mjs',
   'scratch/verify_studio_delivery_targeting.mjs',
   'scratch/verify_studio_image_budget.mjs',
   'scratch/verify_studio_escaping_and_pets.mjs',
@@ -242,6 +243,8 @@ const testFiles = [
   'scratch/verify_icon_accessibility.mjs',
   // Structured usage logs and threshold ntfy alerts across all 5 runtimes:
   'scratch/verify_usage_logs_and_ntfy_alerts.mjs',
+  // Auth wall modal & join validation hardening:
+  'scratch/verify_auth_wall_hardening.mjs',
   // Performance: HTTP revalidation, lazy server imports & parallel wallet hydration:
   'scratch/verify_perf_revalidation_and_hydration.mjs',
   // Household onboarding validation, 13-char sync codes, and avatar-click draft preservation:
