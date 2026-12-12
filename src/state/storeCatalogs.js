@@ -20,9 +20,11 @@ const LOADERS = {
   petExpeditions: () => import('../data/petExpeditionsData.js'),
   petGearStudio: () => import('../data/petGearStudioData.js'),
   threeDAssets: () => import('../data/threeDAssetCatalog.js'),
+  penToys: () => import('../data/penToys.js'),
   movementRoutines: () => import('../data/movementRoutinesData.js'),
   storyMemory: () => import('../../shared/storyEngine/memory.js'),
-  storyControls: () => import('../../shared/storyEngine/controls.js')
+  storyControls: () => import('../../shared/storyEngine/controls.js'),
+  mealPlan: () => import('../../shared/mealPlan.js')
 };
 
 const NODE_PATHS = {
@@ -35,9 +37,11 @@ const NODE_PATHS = {
   petExpeditions: '../data/petExpeditionsData.js',
   petGearStudio: '../data/petGearStudioData.js',
   threeDAssets: '../data/threeDAssetCatalog.js',
+  penToys: '../data/penToys.js',
   movementRoutines: '../data/movementRoutinesData.js',
   storyMemory: '../../shared/storyEngine/memory.js',
-  storyControls: '../../shared/storyEngine/controls.js'
+  storyControls: '../../shared/storyEngine/controls.js',
+  mealPlan: '../../shared/mealPlan.js'
 };
 
 const registry = new Map();
@@ -107,7 +111,8 @@ export function ensureCatalog(key) {
 export function preloadStoryEngineHelpers() {
   return Promise.all([
     ensureCatalog('storyMemory'),
-    ensureCatalog('storyControls')
+    ensureCatalog('storyControls'),
+    ensureCatalog('mealPlan')
   ]);
 }
 

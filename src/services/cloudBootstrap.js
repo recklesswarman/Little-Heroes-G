@@ -19,9 +19,17 @@ function wireSyncLifecycleListeners(firestoreSync) {
   listenersWired = true;
 
   document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'hidden') {
+      firestoreSync.flushPendingPush();
+      return;
+    }
     if (document.visibilityState === 'visible' && store.getState().isHouseholdConfigured) {
       firestoreSync.syncNow().catch(() => {});
     }
+  });
+
+  window.addEventListener('pagehide', () => {
+    firestoreSync.flushPendingPush();
   });
 
   window.addEventListener('focus', () => {

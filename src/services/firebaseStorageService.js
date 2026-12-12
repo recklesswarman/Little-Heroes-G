@@ -11,6 +11,7 @@
  */
 
 import * as firebaseCfg from "../config/firebase.js";
+import { sendThrottledOpsAlert } from "./parentNotifyService.js";
 
 // Attribution tag for Google Cloud Storage operations
 const STORAGE_ATTRIBUTION_METADATA = {
@@ -30,18 +31,29 @@ function loadStorageSdk() {
 
 class FirebaseStorageService {
   constructor() {
-    this.storage = null;
+    this._storage = null;
+    this._storageExplicitlyCleared = false;
     this._sdk = null;
     this.isAvailable = Boolean(firebaseCfg.isStorageAvailable);
     this.bucketName = firebaseCfg.firebaseConfig?.storageBucket || "little-heroes-quest-8842.firebasestorage.app";
     this.memoryCache = new Map();
   }
 
+  get storage() {
+    return this._storage;
+  }
+
+  set storage(val) {
+    this._storage = val;
+    this._storageExplicitlyCleared = val === null;
+  }
+
   /**
    * Lazily initializes Firebase Storage SDK and instance on first use.
    */
   async _ensureStorage() {
-    if (this.storage && this._sdk) return true;
+    if (this._storageExplicitlyCleared) return false;
+    if (this._storage && this._sdk) return true;
     try {
       const storagePromise = typeof firebaseCfg.getFirebaseStorage === 'function'
         ? firebaseCfg.getFirebaseStorage()
@@ -51,7 +63,7 @@ class FirebaseStorageService {
         loadStorageSdk()
       ]);
       if (storageInstance && sdk) {
-        this.storage = storageInstance;
+        this._storage = storageInstance;
         this._sdk = sdk;
         this.isAvailable = true;
         return true;
@@ -67,7 +79,7 @@ class FirebaseStorageService {
    * @returns {boolean}
    */
   isReady() {
-    return Boolean(this.storage || this.isAvailable || isStorageAvailable);
+    return Boolean(this.storage || this.isAvailable || firebaseCfg.isStorageAvailable);
   }
 
   /**
@@ -98,6 +110,7 @@ class FirebaseStorageService {
 
     if (!storageRef || !this._sdk) {
       console.warn(`[FirebaseStorage] Storage unavailable. Using local fallback for ${path}`);
+      this._recordStorageFallback('uploadFile', path, { code: 'storage-unavailable', message: 'Storage unavailable' });
       return this._handleFallbackUpload(path, fileOrBlob);
     }
 
@@ -131,6 +144,7 @@ class FirebaseStorageService {
             },
             (error) => {
               console.error(`[FirebaseStorage] Resumable upload failed for ${path}:`, error);
+              this._recordStorageFallback('uploadFile_resumable', path, error);
               resolve(this._handleFallbackUpload(path, fileOrBlob));
             },
             async () => {
@@ -156,6 +170,7 @@ class FirebaseStorageService {
       }
     } catch (err) {
       console.error(`[FirebaseStorage] Upload failed for ${path}:`, err);
+      this._recordStorageFallback('uploadFile', path, err);
       return this._handleFallbackUpload(path, fileOrBlob);
     }
   }
@@ -173,6 +188,8 @@ class FirebaseStorageService {
 
     if (!storageRef || !dataUrl || !this._sdk) {
       console.warn(`[FirebaseStorage] Storage unavailable or invalid data URL for ${path}`);
+      const reason = !storageRef ? 'storage-unavailable' : 'invalid-data-url';
+      this._recordStorageFallback('uploadDataUrl', path, { code: reason, message: reason });
       return {
         downloadUrl: dataUrl,
         fullPath: path,
@@ -214,6 +231,7 @@ class FirebaseStorageService {
       };
     } catch (err) {
       console.error(`[FirebaseStorage] uploadDataUrl failed for ${path}:`, err);
+      this._recordStorageFallback('uploadDataUrl', path, err);
       return {
         downloadUrl: dataUrl,
         fullPath: path,
@@ -424,6 +442,27 @@ class FirebaseStorageService {
   // =========================================================================
   // INTERNAL FALLBACK UTILITIES
   // =========================================================================
+
+  _recordStorageFallback(operation, path, err) {
+    const safePrefix = String(path || 'unknown').split('/').slice(0, 2).join('/').slice(0, 48);
+    const errorCode = String(err?.code || err?.name || 'upload-failed').slice(0, 48);
+    const reason = String(err?.message || errorCode).replace(/data:image\/[^;\s]+;base64,[A-Za-z0-9+/=]+/g, '[redacted]').slice(0, 80);
+    try {
+      console.warn(JSON.stringify({
+        event: 'firebase_storage_fallback',
+        operation,
+        pathPrefix: safePrefix,
+        errorCode,
+        reason
+      }));
+    } catch {
+      // non-blocking telemetry
+    }
+    sendThrottledOpsAlert('firebase_storage_fallback', {
+      kidName: 'Firebase Storage',
+      title: `${operation}: ${errorCode}`
+    }).catch(() => {});
+  }
 
   _handleFallbackUpload(path, fileOrBlob) {
     let fallbackUrl = '';

@@ -56,12 +56,12 @@ export function renderDashboardView() {
           <!-- Playful Fluttering Butterfly -->
           <div class="absolute -top-3 -left-2 text-base animate-butterfly pointer-events-none select-none drop-shadow-sm z-20" title="Fluttering Butterfly">🦋</div>
 
-          <div id="dash-hero-avatar-trigger" class="w-16 h-16 sm:w-20 sm:h-20 rounded-2xl bg-surface-container-high border-4 border-primary overflow-hidden flex items-center justify-center shadow-inner shrink-0 relative cursor-pointer hover:scale-105 active:scale-95 transition-transform animate-idle-bob" title="Tap your hero to giggle or do a backflip!">
+          <button type="button" id="dash-hero-avatar-trigger" class="btn-reset w-16 h-16 sm:w-20 sm:h-20 rounded-2xl bg-surface-container-high border-4 border-primary overflow-hidden flex items-center justify-center shadow-inner shrink-0 relative cursor-pointer hover:scale-105 active:scale-95 transition-transform animate-idle-bob" title="Tap your hero to giggle or do a backflip!" aria-label="Tap ${escapeHtml(hero.name)} to giggle or do a backflip">
             <img id="dash-hero-avatar-img" class="w-full h-full object-cover select-none" src="${escapeHtml(safeImageUrl(hero.avatar))}" alt="${escapeHtml(hero.name)}" />
             <div class="absolute -bottom-1 -right-1 bg-secondary text-on-secondary font-headline text-[10px] font-black px-1.5 py-0.2 rounded-md shadow-sm">
               LV ${hero.level}
             </div>
-          </div>
+          </button>
 
           <div class="flex flex-col min-w-0 flex-1">
             <div class="flex items-center flex-wrap gap-2">
@@ -86,10 +86,10 @@ export function renderDashboardView() {
           hero.hasChosenStarterPet && hero.unlockedPetIds && hero.unlockedPetIds.length > 0
             ? `
         <div class="w-full md:w-auto bg-surface-container-high p-3 sm:p-3.5 rounded-2xl border-2 border-secondary-container/40 flex items-center justify-between md:justify-start gap-3 sm:gap-4 shrink-0">
-          <div class="w-14 h-14 rounded-2xl bg-surface-container overflow-hidden border-2 border-secondary flex items-center justify-center shrink-0 relative cursor-pointer active:scale-95 transition-transform animate-idle-bob" id="dash-active-pet-trigger" title="Tap your pet to giggle or do a backflip!">
+          <button type="button" class="btn-reset w-14 h-14 rounded-2xl bg-surface-container overflow-hidden border-2 border-secondary flex items-center justify-center shrink-0 relative cursor-pointer active:scale-95 transition-transform animate-idle-bob" id="dash-active-pet-trigger" title="Tap your pet to giggle or do a backflip!" aria-label="Tap ${escapeHtml(activePet.name)} to giggle or do a backflip">
             <img id="dash-active-pet-img" class="w-full h-full object-contain p-1 select-none" src="${escapeHtml(activePet.avatar)}" alt="${escapeHtml(activePet.name)}" />
             <div class="absolute -top-1 -right-1 bg-primary text-on-primary text-[8px] font-black px-1 rounded">Lv${store.getPetLevel(activePet.id)}</div>
-          </div>
+          </button>
 
           <div class="flex flex-col min-w-0">
             <span class="font-headline text-xs font-black text-secondary flex items-center gap-1 truncate">
@@ -118,9 +118,9 @@ export function renderDashboardView() {
         `
             : `
         <div class="w-full md:w-auto bg-surface-container-high p-3 sm:p-3.5 rounded-2xl border-2 border-secondary-container/40 flex items-center justify-between md:justify-start gap-3 sm:gap-4 shrink-0">
-          <div class="w-14 h-14 rounded-2xl bg-secondary-container/20 border-2 border-secondary flex items-center justify-center shrink-0 text-2xl animate-pulse cursor-pointer active:scale-95 transition-transform" id="dash-active-pet-trigger">
+          <button type="button" class="btn-reset w-14 h-14 rounded-2xl bg-secondary-container/20 border-2 border-secondary flex items-center justify-center shrink-0 text-2xl animate-pulse cursor-pointer active:scale-95 transition-transform" id="dash-active-pet-trigger" aria-label="Visit Pet Sanctuary to meet companions">
             <span class="material-symbols-outlined text-secondary text-3xl" style="font-variation-settings: 'FILL' 1;">pets</span>
-          </div>
+          </button>
 
           <div class="flex flex-col min-w-0">
             <span class="font-headline text-xs font-black text-secondary flex items-center gap-1">
@@ -451,7 +451,7 @@ export function renderDashboardView() {
               const isToothbrushHabit = h.isAR || h.id?.includes('brush') || h.id === 'toothbrush_adventure_battle';
 
               return `
-              <div data-habit-card-id="${h.id}" class="habit-card-item tactile-card bg-surface-container rounded-3xl p-3.5 sm:p-4 flex items-center justify-between gap-2.5 sm:gap-3.5 border-2 ${
+              <div data-habit-card-id="${h.id}" class="habit-card-item interactive-card tactile-card bg-surface-container rounded-3xl p-3.5 sm:p-4 flex items-center justify-between gap-2.5 sm:gap-3.5 border-2 ${
                 isPending
                   ? 'border-amber-500/50 bg-surface-container'
                   : isNeedsRedo
@@ -468,7 +468,9 @@ export function renderDashboardView() {
                     </span>
                   </div>
                   <div class="flex flex-col min-w-0 flex-1">
-                    <h3 class="font-headline text-sm sm:text-base font-bold text-inverse-surface leading-snug truncate">${escapeHtml(h.title)}</h3>
+                    <h3 class="font-headline text-sm sm:text-base font-bold text-inverse-surface leading-snug truncate">
+                      <button type="button" data-habit-card-id="${h.id}" data-is-ar="${isToothbrushHabit ? 'true' : 'false'}" class="stretched-action btn-reset habit-card-primary-btn w-full truncate text-left">${escapeHtml(h.title)}</button>
+                    </h3>
                     <p class="text-xs text-on-surface-variant line-clamp-1 mt-0.5">${escapeHtml(h.desc)}</p>
                     ${isNeedsRedo ? `
                       <p class="text-[11px] text-amber-300 font-bold mt-1 flex items-center gap-1">
@@ -483,7 +485,7 @@ export function renderDashboardView() {
                       <span class="text-tertiary flex items-center gap-0.5 whitespace-nowrap">
                         <span class="material-symbols-outlined text-sm">star</span> +${h.points} Points
                       </span>
-                      <button data-habit-proof-id="${h.id}" class="habit-proof-btn inline-flex items-center gap-1 ${isPending ? 'bg-amber-500/25 border-amber-500/50 text-amber-300' : 'bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 border-amber-500/40'} border font-headline text-[10px] sm:text-xs font-bold px-2 py-0.5 rounded-xl min-h-[36px] active:scale-95 shadow-xs transition-all shrink-0" title="Snap photo proof for +5 bonus tokens!">
+                      <button type="button" data-habit-proof-id="${h.id}" class="habit-proof-btn relative z-10 inline-flex items-center gap-1 ${isPending ? 'bg-amber-500/25 border-amber-500/50 text-amber-300' : 'bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 border-amber-500/40'} border font-headline text-[10px] sm:text-xs font-bold px-2 py-0.5 rounded-xl min-h-[36px] active:scale-95 shadow-xs transition-all shrink-0" title="Snap photo proof for +5 bonus tokens!">
                         <span class="material-symbols-outlined text-sm">photo_camera</span>
                         <span>${isPending ? 'Photo Added 📸' : 'Photo +5🪙'}</span>
                       </button>
@@ -496,14 +498,14 @@ export function renderDashboardView() {
                   isToothbrushHabit
                     ? `
                   <div class="flex items-center justify-center shrink-0">
-                    <button data-habit-ar-id="${h.id}" class="habit-ar-launch-btn ${isPending ? 'bg-amber-400 border-amber-700 text-slate-950' : 'bg-error-container border-red-950 text-on-error-container'} font-headline text-xs font-black min-h-[56px] px-4 py-2.5 rounded-2xl chunky-btn shadow-chunky-sm flex items-center gap-1.5 hover:brightness-110 active:scale-95 shrink-0" title="${isPending ? 'Toothbrush Battle Submitted (Pending Parent)' : 'Launch Toothbrush AR Battle'}">
+                    <button type="button" data-habit-ar-id="${h.id}" class="habit-ar-launch-btn relative z-10 ${isPending ? 'bg-amber-400 border-amber-700 text-slate-950' : 'bg-error-container border-red-950 text-on-error-container'} font-headline text-xs font-black min-h-[56px] px-4 py-2.5 rounded-2xl chunky-btn shadow-chunky-sm flex items-center gap-1.5 hover:brightness-110 active:scale-95 shrink-0" title="${isPending ? 'Toothbrush Battle Submitted (Pending Parent)' : 'Launch Toothbrush AR Battle'}">
                       <span class="material-symbols-outlined text-base">${isPending ? 'hourglass_top' : 'play_arrow'}</span> ${isPending ? 'Pending' : 'Battle'}
                     </button>
                   </div>
                 `
                     : `
                   <div class="flex items-center justify-center shrink-0">
-                    <button data-habit-id="${h.id}" class="habit-check-btn tactile-check-btn ${btnClass} rounded-2xl w-14 h-14 min-w-[56px] min-h-[56px] sm:w-16 sm:h-16 sm:min-w-xl sm:min-h-xl flex items-center justify-center shrink-0 active:scale-95 shadow-chunky-sm relative" title="${btnTitle}">
+                    <button type="button" data-habit-id="${h.id}" class="habit-check-btn tactile-check-btn ${btnClass} rounded-2xl w-14 h-14 min-w-[56px] min-h-[56px] sm:w-16 sm:h-16 sm:min-w-xl sm:min-h-xl flex items-center justify-center shrink-0 active:scale-95 shadow-chunky-sm relative z-10" title="${btnTitle}" aria-label="${btnTitle}: ${escapeHtml(h.title)}">
                       <span class="material-symbols-outlined text-2xl sm:text-3xl font-black text-white" style="font-variation-settings: 'FILL' 1;">
                         check
                       </span>
@@ -572,7 +574,7 @@ export function renderDashboardView() {
               }
 
               return `
-              <div data-task-card-id="${t.id}" class="task-card-item tactile-card bg-surface-container rounded-3xl p-3.5 sm:p-4 flex items-center justify-between gap-2.5 sm:gap-3.5 border-2 ${
+              <div data-task-card-id="${t.id}" class="task-card-item interactive-card tactile-card bg-surface-container rounded-3xl p-3.5 sm:p-4 flex items-center justify-between gap-2.5 sm:gap-3.5 border-2 ${
                 isPending
                   ? 'border-amber-500/50 bg-surface-container'
                   : isNeedsRedo
@@ -593,7 +595,9 @@ export function renderDashboardView() {
                       <span class="text-[9px] font-black uppercase text-secondary bg-surface-container-high px-2 py-0.5 rounded-md">${t.timeWindow}</span>
                       ${t.isAR ? `<span class="text-[9px] font-black uppercase text-error bg-error/15 px-2 py-0.5 rounded-md">AR Mode</span>` : ''}
                     </div>
-                    <h3 class="font-headline text-sm sm:text-base font-bold text-inverse-surface leading-snug truncate mt-0.5">${escapeHtml(t.title)}</h3>
+                    <h3 class="font-headline text-sm sm:text-base font-bold text-inverse-surface leading-snug truncate mt-0.5">
+                      <button type="button" data-task-card-id="${t.id}" data-is-ar="${t.isAR ? 'true' : 'false'}" class="stretched-action btn-reset task-card-primary-btn w-full truncate text-left">${escapeHtml(t.title)}</button>
+                    </h3>
                     ${isNeedsRedo ? `
                       <p class="text-[11px] text-amber-300 font-bold mt-1 flex items-center gap-1">
                         <span class="material-symbols-outlined text-xs">restart_alt</span> Rex says: Let's do a quick redo and earn those rewards!
@@ -608,7 +612,7 @@ export function renderDashboardView() {
                         <span class="material-symbols-outlined text-sm">star</span> +${t.points} Points
                       </span>
                       ${!t.isAR ? `
-                        <button data-task-proof-id="${t.id}" class="task-proof-btn inline-flex items-center gap-1 ${isPending ? 'bg-amber-500/25 border-amber-500/50 text-amber-300' : 'bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 border-amber-500/40'} border font-headline text-[10px] sm:text-xs font-bold px-2 py-0.5 rounded-xl min-h-[36px] active:scale-95 shadow-xs transition-all shrink-0" title="Snap photo proof for +5 bonus tokens!">
+                        <button type="button" data-task-proof-id="${t.id}" class="task-proof-btn relative z-10 inline-flex items-center gap-1 ${isPending ? 'bg-amber-500/25 border-amber-500/50 text-amber-300' : 'bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 border-amber-500/40'} border font-headline text-[10px] sm:text-xs font-bold px-2 py-0.5 rounded-xl min-h-[36px] active:scale-95 shadow-xs transition-all shrink-0" title="Snap photo proof for +5 bonus tokens!">
                           <span class="material-symbols-outlined text-sm">photo_camera</span>
                           <span>${isPending ? 'Photo Added 📸' : 'Photo +5🪙'}</span>
                         </button>
@@ -622,14 +626,14 @@ export function renderDashboardView() {
                   t.isAR
                     ? `
                   <div class="flex items-center justify-center shrink-0">
-                    <button data-task-ar-id="${t.id}" class="task-ar-launch-btn ${isPending ? 'bg-amber-400 border-amber-700 text-slate-950' : 'bg-error-container border-red-950 text-on-error-container'} font-headline text-xs font-black min-h-[56px] px-4 py-2.5 rounded-2xl chunky-btn shadow-chunky-sm flex items-center gap-1.5 hover:brightness-110 active:scale-95 shrink-0" title="${isPending ? 'Toothbrush Battle Submitted (Pending Parent)' : 'Launch Toothbrush AR Battle'}">
+                    <button type="button" data-task-ar-id="${t.id}" class="task-ar-launch-btn relative z-10 ${isPending ? 'bg-amber-400 border-amber-700 text-slate-950' : 'bg-error-container border-red-950 text-on-error-container'} font-headline text-xs font-black min-h-[56px] px-4 py-2.5 rounded-2xl chunky-btn shadow-chunky-sm flex items-center gap-1.5 hover:brightness-110 active:scale-95 shrink-0" title="${isPending ? 'Toothbrush Battle Submitted (Pending Parent)' : 'Launch Toothbrush AR Battle'}">
                       <span class="material-symbols-outlined text-base">${isPending ? 'hourglass_top' : 'play_arrow'}</span> ${isPending ? 'Pending' : 'Battle'}
                     </button>
                   </div>
                 `
                     : `
                   <div class="flex items-center justify-center shrink-0">
-                    <button data-task-id="${t.id}" class="task-check-btn tactile-check-btn ${btnClass} rounded-2xl w-14 h-14 min-w-[56px] min-h-[56px] sm:w-16 sm:h-16 sm:min-w-xl sm:min-h-xl flex items-center justify-center shrink-0 active:scale-95 shadow-chunky-sm relative" title="${btnTitle}">
+                    <button type="button" data-task-id="${t.id}" class="task-check-btn tactile-check-btn ${btnClass} rounded-2xl w-14 h-14 min-w-[56px] min-h-[56px] sm:w-16 sm:h-16 sm:min-w-xl sm:min-h-xl flex items-center justify-center shrink-0 active:scale-95 shadow-chunky-sm relative z-10" title="${btnTitle}" aria-label="${btnTitle}: ${escapeHtml(t.title)}">
                       <span class="material-symbols-outlined text-2xl sm:text-3xl font-black text-white" style="font-variation-settings: 'FILL' 1;">
                         check
                       </span>
@@ -700,7 +704,7 @@ export function renderDashboardView() {
               }
 
               return `
-                <div data-ai-quest-card-id="${q.id}" class="ai-quest-card-item tactile-card bg-surface-container rounded-3xl p-3.5 sm:p-4 flex items-center justify-between gap-2.5 sm:gap-3.5 border-2 ${
+                <div data-ai-quest-card-id="${q.id}" class="ai-quest-card-item interactive-card tactile-card bg-surface-container rounded-3xl p-3.5 sm:p-4 flex items-center justify-between gap-2.5 sm:gap-3.5 border-2 ${
                   isPending
                     ? 'border-amber-500/50 bg-surface-container'
                     : isCompleted
@@ -718,7 +722,9 @@ export function renderDashboardView() {
                         <span class="text-[9px] font-black uppercase text-tertiary bg-tertiary/10 px-2 py-0.5 rounded-md border border-tertiary/20">${q.timeWindow || 'Daily'}</span>
                         <span class="text-[9px] font-bold text-on-surface-variant italic truncate max-w-[140px]">${q.petCheer || 'Let\'s do it!'}</span>
                       </div>
-                      <h3 class="font-headline text-sm sm:text-base font-bold text-inverse-surface leading-snug truncate mt-0.5">${escapeHtml(q.title)}</h3>
+                      <h3 class="font-headline text-sm sm:text-base font-bold text-inverse-surface leading-snug truncate mt-0.5">
+                        <button type="button" data-ai-quest-card-id="${q.id}" class="stretched-action btn-reset ai-quest-card-primary-btn w-full truncate text-left">${escapeHtml(q.title)}</button>
+                      </h3>
                       <p class="text-xs text-on-surface-variant line-clamp-1 mt-0.5">${escapeHtml(q.description)}</p>
                       
                       <div class="flex items-center flex-wrap gap-1.5 sm:gap-2 text-[11px] sm:text-xs font-black mt-1">
@@ -734,7 +740,7 @@ export function renderDashboardView() {
                   </div>
 
                   <div class="flex items-center justify-center shrink-0">
-                    <button data-ai-quest-id="${q.id}" class="ai-quest-check-btn tactile-check-btn ${btnClass} rounded-2xl w-14 h-14 min-w-[56px] min-h-[56px] sm:w-16 sm:h-16 sm:min-w-xl sm:min-h-xl flex items-center justify-center shrink-0 active:scale-95 shadow-chunky-sm relative" title="${btnTitle}">
+                    <button type="button" data-ai-quest-id="${q.id}" class="ai-quest-check-btn tactile-check-btn ${btnClass} rounded-2xl w-14 h-14 min-w-[56px] min-h-[56px] sm:w-16 sm:h-16 sm:min-w-xl sm:min-h-xl flex items-center justify-center shrink-0 active:scale-95 shadow-chunky-sm relative z-10" title="${btnTitle}" aria-label="${btnTitle}: ${escapeHtml(q.title)}">
                       <span class="material-symbols-outlined text-2xl sm:text-3xl font-black text-white" style="font-variation-settings: 'FILL' 1;">
                         check
                       </span>
@@ -920,13 +926,14 @@ export function attachDashboardListeners() {
     });
   });
 
-  document.querySelectorAll('.habit-card-item').forEach((card) => {
-    card.addEventListener('click', (e) => {
-      if (e.target.closest('button')) return;
-      const habitId = card.getAttribute('data-habit-card-id');
+  document.querySelectorAll('.habit-card-primary-btn').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const habitId = btn.getAttribute('data-habit-card-id');
       const habit = (store.getState().habitIslands || []).find((h) => h.id === habitId);
       triggerQuestVoice(habit?.title || '', habitId || '', habit?.desc || '');
-      const isAR = card.querySelector('.habit-ar-launch-btn');
+      const isAR =
+        btn.getAttribute('data-is-ar') === 'true' ||
+        Boolean(habit?.isAR || habit?.id?.includes('brush') || habit?.id === 'toothbrush_adventure_battle');
       if (isAR) {
         launchToothbrushBattle();
       } else if (habitId) {
@@ -952,13 +959,12 @@ export function attachDashboardListeners() {
     });
   });
 
-  document.querySelectorAll('.task-card-item').forEach((card) => {
-    card.addEventListener('click', (e) => {
-      if (e.target.closest('button')) return;
-      const taskId = card.getAttribute('data-task-card-id');
+  document.querySelectorAll('.task-card-primary-btn').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const taskId = btn.getAttribute('data-task-card-id');
       const task = (store.getState().taskForest || []).find((t) => t.id === taskId);
       triggerQuestVoice(task?.title || '', taskId || '', task?.desc || '');
-      const isAR = card.querySelector('.task-ar-launch-btn');
+      const isAR = btn.getAttribute('data-is-ar') === 'true' || Boolean(task?.isAR);
       if (isAR) {
         launchToothbrushBattle();
       } else if (taskId) {
@@ -999,31 +1005,35 @@ export function attachDashboardListeners() {
     });
   }
 
-  // Active Pet Character Tap Reaction (Backflip or Giggle)
+  // Active Pet Character Tap Reaction (Backflip or Giggle) or Sanctuary Navigation
+  const activePetTrigger = document.getElementById('dash-active-pet-trigger');
   const activePetImg = document.getElementById('dash-active-pet-img');
-  if (activePetImg) {
-    activePetImg.addEventListener('click', (e) => {
-      e.stopPropagation();
-      const isFlip = Math.random() > 0.5;
-      activePetImg.classList.remove('animate-backflip', 'animate-giggle');
-      void activePetImg.offsetWidth;
-      activePetImg.classList.add(isFlip ? 'animate-backflip' : 'animate-giggle');
+  if (activePetTrigger) {
+    activePetTrigger.addEventListener('click', () => {
+      if (activePetImg) {
+        const isFlip = Math.random() > 0.5;
+        activePetImg.classList.remove('animate-backflip', 'animate-giggle');
+        void activePetImg.offsetWidth;
+        activePetImg.classList.add(isFlip ? 'animate-backflip' : 'animate-giggle');
 
-      Sound.chirp();
-      Sound.boing();
+        Sound.chirp();
+        Sound.boing();
 
-      if (isFlip) {
-        speakRex("Woohoo! Look at that companion backflip! So talented!");
+        if (isFlip) {
+          speakRex("Woohoo! Look at that companion backflip! So talented!");
+        } else {
+          speakRex("Hehehe! That tickles! Your companion is so happy!");
+        }
+
+        confetti({
+          particleCount: 25,
+          spread: 60,
+          origin: { y: 0.35 },
+          colors: ['#ffb961', '#54e98a', '#ff7675']
+        });
       } else {
-        speakRex("Hehehe! That tickles! Your companion is so happy!");
+        store.navigate('pet_sanctuary');
       }
-
-      confetti({
-        particleCount: 25,
-        spread: 60,
-        origin: { y: 0.35 },
-        colors: ['#ffb961', '#54e98a', '#ff7675']
-      });
     });
   }
 
@@ -1038,11 +1048,6 @@ export function attachDashboardListeners() {
       Sound.tap();
       store.navigate('pet_sanctuary');
     });
-  }
-
-  const activePetTrigger = document.getElementById('dash-active-pet-trigger');
-  if (activePetTrigger) {
-    activePetTrigger.addEventListener('click', () => store.navigate('pet_sanctuary'));
   }
 
   const toAdvBtn = document.getElementById('dash-to-adventures-btn');
@@ -1135,10 +1140,9 @@ export function attachDashboardListeners() {
   });
 
   // AI Spark Quest Card Voice Guidance on Click
-  document.querySelectorAll('.ai-quest-card-item').forEach((card) => {
-    card.addEventListener('click', (e) => {
-      if (e.target.closest('button')) return;
-      const questId = card.getAttribute('data-ai-quest-card-id');
+  document.querySelectorAll('.ai-quest-card-primary-btn').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const questId = btn.getAttribute('data-ai-quest-card-id');
       const quest = (store.getAiQuests() || []).find((q) => q.id === questId);
       if (quest) {
         triggerQuestVoice(quest.title, quest.id, quest.description);

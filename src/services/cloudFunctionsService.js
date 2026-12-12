@@ -51,7 +51,7 @@ class CloudFunctionsService {
    * @param {number} [params.childAge]
    * @returns {Promise<{reply: string, petName: string, timestamp: string}>}
    */
-  async chatWithPet({ petId, petName, message, petStats, childAge, heroId, householdCode }) {
+  async chatWithPet({ petId, petName, message, petStats, childAge, heroId, householdCode, focusHabits, interests, readingLevel }) {
     const resolvedHouseholdCode = String(householdCode || store.getState?.()?.household?.syncCode || "").trim().toUpperCase();
     const callable = await this._getCallable("chatWithPet");
     if (!callable || !resolvedHouseholdCode) {
@@ -75,6 +75,9 @@ class CloudFunctionsService {
         petStats,
         childAge,
         heroId,
+        focusHabits,
+        interests,
+        readingLevel,
         avoidTopics: householdAvoidTopics()
       });
       logServerSafetyEvents(result.data?.safetyEvents);
