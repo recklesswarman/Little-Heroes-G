@@ -412,58 +412,55 @@ export function renderProfileView() {
         </div>
 
         <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5 mt-1">
-          ${profileThemes.map(theme => {
-            const isUnlocked = unlockedThemes.includes(theme.id);
-            const isEquipped = currentHero.equippedProfileTheme === theme.id;
+          ${(() => {
+            const ownedThemes = profileThemes.filter(theme => unlockedThemes.includes(theme.id));
+            const displayThemes = ownedThemes.length > 0
+              ? ownedThemes
+              : profileThemes.filter(theme => theme.id === currentHero.equippedProfileTheme).slice(0, 1);
 
-            return `
-              <div class="bg-linear-to-br ${theme.bgGradient} rounded-3xl p-4 border-2 ${isEquipped ? 'border-primary shadow-[0_0_16px_rgba(46,204,113,0.5)] ring-2 ring-primary' : 'border-white/10'} flex flex-col justify-between gap-3 text-left">
-                <div class="flex items-start justify-between">
-                  <div class="w-10 h-10 rounded-xl bg-surface-container/60 backdrop-blur-md flex items-center justify-center text-xl shadow-sm" style="color: ${theme.primaryColor};">
-                    <span class="material-symbols-outlined">${theme.badgeIcon}</span>
+            return displayThemes.map(theme => {
+              const isEquipped = currentHero.equippedProfileTheme === theme.id;
+
+              return `
+                <div class="bg-linear-to-br ${theme.bgGradient} rounded-3xl p-4 border-2 ${isEquipped ? 'border-primary shadow-[0_0_16px_rgba(46,204,113,0.5)] ring-2 ring-primary' : 'border-white/10'} flex flex-col justify-between gap-3 text-left">
+                  <div class="flex items-start justify-between">
+                    <div class="w-10 h-10 rounded-xl bg-surface-container/60 backdrop-blur-md flex items-center justify-center text-xl shadow-sm" style="color: ${theme.primaryColor};">
+                      <span class="material-symbols-outlined">${theme.badgeIcon}</span>
+                    </div>
+                    
+                    ${isEquipped ? `
+                      <span class="bg-primary text-on-primary font-headline text-[9px] font-black px-2 py-0.5 rounded-full uppercase shadow-sm">
+                        Active Theme
+                      </span>
+                    ` : `
+                      <span class="bg-white/20 text-white font-headline text-[9px] font-black px-2 py-0.5 rounded-full uppercase">
+                        Unlocked
+                      </span>
+                    `}
                   </div>
-                  
-                  ${isEquipped ? `
-                    <span class="bg-primary text-on-primary font-headline text-[9px] font-black px-2 py-0.5 rounded-full uppercase shadow-sm">
-                      Active Theme
-                    </span>
-                  ` : isUnlocked ? `
-                    <span class="bg-white/20 text-white font-headline text-[9px] font-black px-2 py-0.5 rounded-full uppercase">
-                      Unlocked
-                    </span>
-                  ` : `
-                    <span class="bg-secondary/30 text-secondary border border-secondary/50 font-headline text-[10px] font-black px-2 py-0.5 rounded-full">
-                      🪙 ${theme.costCoins}
-                    </span>
-                  `}
-                </div>
 
-                <div>
-                  <h3 class="font-headline text-sm font-black text-white">${theme.name}</h3>
-                  <p class="text-[11px] text-white/70 font-medium line-clamp-2">${theme.desc}</p>
-                </div>
+                  <div>
+                    <h3 class="font-headline text-sm font-black text-white">${theme.name}</h3>
+                    <p class="text-[11px] text-white/70 font-medium line-clamp-2">${theme.desc}</p>
+                  </div>
 
-                <div class="pt-2 border-t border-white/15 flex items-center justify-between">
-                  <span class="text-[9px] font-black text-white/50 uppercase">${theme.bannerPattern} Skin</span>
-                  
-                  ${isEquipped ? `
-                    <button class="bg-surface-container/50 text-white/40 text-xs font-black px-3 py-1.5 rounded-xl cursor-default min-h-[44px] inline-flex items-center justify-center">
-                      Equipped
-                    </button>
-                  ` : isUnlocked ? `
-                    <button data-equip-theme-id="${theme.id}" class="profile-equip-theme-btn bg-primary text-on-primary font-headline text-xs font-black px-4 py-1.5 rounded-xl chunky-btn-sm hover:brightness-110 active:scale-95 shadow-sm min-h-[44px] inline-flex items-center justify-center">
-                      Equip
-                    </button>
-                  ` : `
-                    <button data-buy-theme-id="${theme.id}" class="profile-buy-theme-btn bg-secondary text-on-secondary font-headline text-xs font-black px-3.5 py-1.5 rounded-xl chunky-btn-sm hover:brightness-110 active:scale-95 shadow-sm inline-flex items-center justify-center gap-1 min-h-[44px]">
-                      <span>Unlock</span>
-                      <span class="text-[10px]">🪙 ${theme.costCoins}</span>
-                    </button>
-                  `}
+                  <div class="pt-2 border-t border-white/15 flex items-center justify-between">
+                    <span class="text-[9px] font-black text-white/50 uppercase">${theme.bannerPattern} Skin</span>
+                    
+                    ${isEquipped ? `
+                      <button class="bg-surface-container/50 text-white/40 text-xs font-black px-3 py-1.5 rounded-xl cursor-default min-h-[44px] inline-flex items-center justify-center">
+                        Equipped
+                      </button>
+                    ` : `
+                      <button data-equip-theme-id="${theme.id}" class="profile-equip-theme-btn bg-primary text-on-primary font-headline text-xs font-black px-4 py-1.5 rounded-xl chunky-btn-sm hover:brightness-110 active:scale-95 shadow-sm min-h-[44px] inline-flex items-center justify-center">
+                        Equip
+                      </button>
+                    `}
+                  </div>
                 </div>
-              </div>
-            `;
-          }).join('')}
+              `;
+            }).join('');
+          })()}
         </div>
       </div>
 
@@ -537,16 +534,6 @@ export function attachProfileListeners() {
       const themeId = btn.getAttribute('data-equip-theme-id');
       if (themeId) {
         store.equipProfileTheme(themeId);
-      }
-    });
-  });
-
-  // Buy locked theme directly
-  document.querySelectorAll('.profile-buy-theme-btn').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      const themeId = btn.getAttribute('data-buy-theme-id');
-      if (themeId) {
-        store.buyProfileTheme(themeId);
       }
     });
   });

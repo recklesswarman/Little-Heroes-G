@@ -54,10 +54,10 @@ const DISCO_DIFFICULTY = {
   medium: { goal: 8, timeLimit: 30 },
   hard: { goal: 12, timeLimit: 22 }
 };
-const WORKOUT_DIFFICULTY = {
-  easy: { duration: 20, coins: 40, xp: 40 },
-  medium: { duration: 30, coins: 50, xp: 50 },
-  hard: { duration: 45, coins: 65, xp: 65 }
+const MOVEMENT_ROUTINE_DIFFICULTY = {
+  easy: { totalSec: 60, poseSec: 15 },
+  medium: { totalSec: 75, poseSec: 18 },
+  hard: { totalSec: 90, poseSec: 22 }
 };
 const BATH_PROGRESS_STEP = { easy: 34, medium: 25, hard: 17 };
 const COLOR_DASH_DIFFICULTY = {
@@ -101,8 +101,10 @@ let openParentTipId = null;
 // 1. Movement Routine Session State
 let activeRoutine = null;
 let currentPoseIdx = 0;
-let poseTimeLeft = 20;
-let totalRoutineTimeLeft = 90;
+let poseTimeLeft = 18;
+let activePoseDurationSec = 18;
+let totalRoutineTimeLeft = 75;
+let activeRoutineTotalSec = 75;
 let routineTimer = null;
 let grooveCombo = 0; // 0 to 100%
 let feverBurstsCount = 0;
@@ -198,6 +200,7 @@ export function renderDancePartyView() {
 
   // MAIN HERO MOVEMENT HUB
   const movementStats = store.getMovementStats ? store.getMovementStats() : { totalMinutes: 0, totalSessions: 0 };
+  const routineDifficulty = MOVEMENT_ROUTINE_DIFFICULTY[getDifficultyTier(hero)] || MOVEMENT_ROUTINE_DIFFICULTY.medium;
 
   return `
     <div class="max-w-4xl mx-auto px-4 pt-4 pb-28 flex flex-col gap-6 animate-fade-in select-none">
@@ -308,7 +311,7 @@ export function renderDancePartyView() {
                   <div class="flex items-center justify-between gap-2 flex-wrap">
                     <div class="flex items-center gap-2">
                       <span class="text-[10px] font-black uppercase px-2 py-0.5 rounded-md ${routine.color === '#8e44ad' ? 'text-white' : 'text-slate-950'} font-headline" style="background-color: ${routine.color};">${routine.badge}</span>
-                      <span class="text-[10px] font-bold text-on-surface-variant">• 2 Mins</span>
+                      <span class="text-[10px] font-bold text-on-surface-variant">• ${routineDifficulty.totalSec}s</span>
                     </div>
                     <button
                       type="button"
@@ -674,7 +677,7 @@ function renderMovementSession(hero, activePet, petAvatarUrl, petName) {
           
           <!-- Pose Countdown Bar -->
           <div class="w-full bg-surface-container-lowest h-2.5 rounded-full overflow-hidden mt-3 border border-surface-container-highest">
-            <div id="pose-timer-bar" class="bg-linear-to-r from-amber-400 to-orange-500 h-full transition-all duration-300 rounded-full" style="width: ${Math.max(5, (poseTimeLeft / (currentPose.duration || 20)) * 100)}%;"></div>
+            <div id="pose-timer-bar" class="bg-linear-to-r from-amber-400 to-orange-500 h-full transition-all duration-300 rounded-full" style="width: ${Math.max(5, (poseTimeLeft / (activePoseDurationSec || currentPose.duration || 20)) * 100)}%;"></div>
           </div>
           <span id="pose-timer-val" class="text-[10px] font-black text-amber-400 uppercase tracking-wider block mt-1">Pose Timer: ${poseTimeLeft}s</span>
         </div>
@@ -1542,9 +1545,13 @@ export const attachDancePartyListeners = attachDancePartyEvents;
 // -------------------------------------------------------------
 function startMovementRoutine(routineId) {
   cleanupMovementSession();
+  const hero = store.getState().selectedHero;
+  const routineScale = MOVEMENT_ROUTINE_DIFFICULTY[getDifficultyTier(hero)] || MOVEMENT_ROUTINE_DIFFICULTY.medium;
   activeRoutine = getMovementRoutine(routineId);
   currentPoseIdx = 0;
-  totalRoutineTimeLeft = activeRoutine.durationSec || 90;
+  activeRoutineTotalSec = routineScale.totalSec;
+  activePoseDurationSec = routineScale.poseSec;
+  totalRoutineTimeLeft = activeRoutineTotalSec;
   grooveCombo = 0;
   feverBurstsCount = 0;
   isFeverActive = false;
@@ -1554,7 +1561,7 @@ function startMovementRoutine(routineId) {
   arcadeMode = 'movement_session';
 
   const firstPose = activeRoutine.poses[0];
-  poseTimeLeft = firstPose ? firstPose.duration : 20;
+  poseTimeLeft = activePoseDurationSec;
 
   // Sync 3D Dance Coach
   setTimeout(() => {
@@ -1593,7 +1600,7 @@ function startMovementRoutine(routineId) {
       const poseBar = document.getElementById('pose-timer-bar');
       const curPose = activeRoutine?.poses?.[currentPoseIdx];
       if (poseBar && curPose) {
-        poseBar.style.width = `${Math.max(5, (poseTimeLeft / (curPose.duration || 20)) * 100)}%`;
+        poseBar.style.width = `${Math.max(5, (poseTimeLeft / (activePoseDurationSec || curPose.duration || 20)) * 100)}%`;
       }
     } else {
       advanceNextPose();
@@ -1615,7 +1622,7 @@ function advanceNextPose() {
   if (currentPoseIdx < poses.length - 1) {
     currentPoseIdx++;
     const nextP = poses[currentPoseIdx];
-    poseTimeLeft = nextP.duration || 20;
+    poseTimeLeft = activePoseDurationSec || nextP.duration || 20;
 
     // Check for Freeze Dance
     const danceCoach = getActiveDance3DInstance('dance-coach-3d-canvas');
@@ -1747,7 +1754,7 @@ function finishMovementRoutine() {
   cleanupMovementSession();
   routineCompleted = true;
 
-  const durationMinutes = Math.max(1, Math.round((activeRoutine.durationSec || 90) / 60));
+  const durationMinutes = Math.max(1, Math.round((activeRoutineTotalSec || activeRoutine.durationSec || 90) / 60));
   const posesCompleted = (activeRoutine.poses || []).length;
 
   // Award rewards through store and sync with Parent Portal
