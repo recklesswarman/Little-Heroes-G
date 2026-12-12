@@ -135,7 +135,8 @@ export class WorkoutHero3DStage {
     this.workoutId = options.workoutId || 'velociraptor_run';
     this.coachId = String(options.coachId || '2');
     this.tempoBpm = options.tempoBpm || 120;
-    this.workoutTimeRemaining = 60;
+    this.totalDuration = options.totalDuration || 60;
+    this.workoutTimeRemaining = this.totalDuration;
     this.isHalfwayFlipped = false;
 
     this.isFallback = false;
@@ -241,9 +242,12 @@ export class WorkoutHero3DStage {
         ...this.options,
         workoutId: this.workoutId,
         coachId: this.coachId,
-        tempoBpm: this.tempoBpm
+        tempoBpm: this.tempoBpm,
+        totalDuration: this.totalDuration
       });
+      this.fallbackCanvas.setTotalDuration(this.totalDuration);
       this.fallbackCanvas.setTimeRemaining(this.workoutTimeRemaining);
+      this.fallbackCanvas.isHalfwayFlipped = this.isHalfwayFlipped;
     }
   }
 
@@ -402,6 +406,14 @@ export class WorkoutHero3DStage {
     }
   }
 
+  setTotalDuration(seconds) {
+    const parsed = Number(seconds);
+    this.totalDuration = Number.isFinite(parsed) && parsed > 0 ? parsed : 60;
+    if (this.isFallback && this.fallbackCanvas && typeof this.fallbackCanvas.setTotalDuration === 'function') {
+      this.fallbackCanvas.setTotalDuration(this.totalDuration);
+    }
+  }
+
   triggerBeat() {
     this.beatPulse = 1.0;
     if (this.isFallback && this.fallbackCanvas) {
@@ -503,7 +515,8 @@ export class WorkoutHero3DStage {
         this.clock,
         this.tempoBpm,
         this.workoutTimeRemaining,
-        this.isHalfwayFlipped
+        this.isHalfwayFlipped,
+        this.totalDuration
       );
     }
 
@@ -515,7 +528,8 @@ export class WorkoutHero3DStage {
         this.clock,
         this.tempoBpm,
         this.workoutTimeRemaining,
-        this.isHalfwayFlipped
+        this.isHalfwayFlipped,
+        this.totalDuration
       );
     }
   }
