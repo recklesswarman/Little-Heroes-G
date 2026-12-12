@@ -1,5 +1,18 @@
 import { Firestore, Timestamp, FieldValue } from "firebase-admin/firestore";
 import { onDocumentWritten } from "firebase-functions/v2/firestore";
+import { logLedgerError, logLedgerWarn, redactLedgerFields } from "./logging";
+
+export const MAX_MIRROR_EVENT_AGE_MS = 10 * 60 * 1000;
+
+export interface MirrorTriggerLogger {
+  warn: (message: string, ...args: any[]) => void;
+  error: (message: string, ...args: any[]) => void;
+}
+
+export interface CreateMirrorWalletSummaryTriggerOptions {
+  logger?: MirrorTriggerLogger;
+  now?: () => number;
+}
 
 /**
  * Mirror a single hero's wallet balances into households/{code}/public/walletSummary
@@ -61,29 +74,90 @@ export async function mirrorWalletSummaryForHero(
     updatedAt: nowTs
   };
 
-  await summaryRef.set(
-    {
-      heroes: { [heroId]: heroEntry },
-      updatedAt: nowTs
-    },
-    { merge: true }
-  );
+  // A retried older event must never overwrite a newer summary: compare wallet versions in a transaction.
+  await db.runTransaction(async (tx) => {
+    const current = await tx.get(summaryRef);
+    const storedVersion = Number(current.exists ? current.data()?.heroes?.[heroId]?.version : NaN);
+    if (Number.isFinite(storedVersion) && storedVersion > heroEntry.version) return;
+    tx.set(
+      summaryRef,
+      {
+        heroes: { [heroId]: heroEntry },
+        updatedAt: nowTs
+      },
+      { merge: true }
+    );
+  });
 }
 
-export function createMirrorWalletSummaryTrigger(getDb: () => Firestore) {
+export function createMirrorWalletSummaryTrigger(
+  getDb: () => Firestore,
+  options: CreateMirrorWalletSummaryTriggerOptions = {}
+) {
+  const customLog = options.logger;
+  const now = options.now ?? Date.now;
   return onDocumentWritten(
     {
       document: "households/{code}/wallets/{heroId}",
       region: "us-central1",
       minInstances: 0,
-      memory: "256MiB"
+      memory: "256MiB",
+      retry: true
     },
     async (event) => {
       const code = String(event.params.code || "").trim().toUpperCase();
       const heroId = String(event.params.heroId || "").trim();
       if (!code || !heroId) return;
+
+      const eventTimeMs = typeof event.time === "string" ? Date.parse(event.time) : NaN;
+      if (Number.isFinite(eventTimeMs)) {
+        const ageMs = now() - eventTimeMs;
+        if (ageMs > MAX_MIRROR_EVENT_AGE_MS) {
+          const warnFields = {
+            householdCode: code,
+            heroId,
+            eventId: event.id || null,
+            eventTime: event.time,
+            ageMs
+          };
+          if (customLog) {
+            customLog.warn("Dropping stale wallet summary mirror event", {
+              event: "ledger_mirror_stale_event_dropped",
+              ...(redactLedgerFields(warnFields) as Record<string, unknown>)
+            });
+          } else {
+            logLedgerWarn(
+              "ledger_mirror_stale_event_dropped",
+              "Dropping stale wallet summary mirror event",
+              warnFields
+            );
+          }
+          return;
+        }
+      }
+
       const afterData = event.data?.after?.exists ? event.data.after.data() : null;
-      await mirrorWalletSummaryForHero(getDb(), code, heroId, afterData);
+      try {
+        await mirrorWalletSummaryForHero(getDb(), code, heroId, afterData);
+      } catch (err) {
+        const errFields = {
+          householdCode: code,
+          heroId,
+          eventId: event.id || null,
+          eventTime: event.time || null,
+          error: err instanceof Error ? err.message : String(err),
+          status: 500
+        };
+        if (customLog) {
+          customLog.error("Wallet summary mirror failed", {
+            event: "ledger_mirror_error",
+            ...(redactLedgerFields(errFields) as Record<string, unknown>)
+          });
+        } else {
+          logLedgerError("ledger_mirror_error", "Wallet summary mirror failed", errFields);
+        }
+        throw err;
+      }
     }
   );
 }
