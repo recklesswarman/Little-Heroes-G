@@ -15,6 +15,14 @@ import {
 } from '../../shared/heroPersonalization.js';
 import { PETS_DATABASE, getPetById, getPetArchetype, getPetBondBonus, SANCTUARY_TREATS, makePetSvg, getPetLevelData, calculatePetStatBonus, getDailyRotatingPetCoach, getWorkoutById } from '../data/petsData.js';
 import { ADVENTURE_GAMES } from '../data/learningGamesData.js';
+import {
+  normalizeHeroProgress,
+  recordSkillAttempt as engineRecordSkillAttempt,
+  recordPracticeExposure as engineRecordPracticeExposure,
+  recordGameCompletion as engineRecordGameCompletion,
+  getRecommendedNextQuest,
+  getAllStandardsMastery
+} from '../services/adaptiveMasteryEngine.js';
 import { MOVEMENT_ROUTINES, getMovementRoutine } from '../data/movementRoutinesData.js';
 import { PROFILE_THEMES } from '../data/profileThemesData.js';
 import { generate3DIcon } from '../utils/graphicsGenerator.js';
@@ -7839,9 +7847,138 @@ class Store {
     };
   }
 
-  getGameMastery(gameId) {
+  getHeroGameProgress(heroId = null) {
+    const hid = heroId || this.state.selectedHero?.id || this.state.heroes?.[0]?.id || 'default';
+    return normalizeHeroProgress(this.state.gameProgress?.[hid]);
+  }
+
+  isHeroAutoAdaptive(heroId = null) {
+    return this.getHeroGameProgress(heroId).autoAdaptive !== false;
+  }
+
+  setHeroAutoAdaptive(heroId, enabled) {
+    if (!heroId) return;
+    if (!this.state.gameProgress || typeof this.state.gameProgress !== 'object') {
+      this.state.gameProgress = {};
+    }
+    const current = normalizeHeroProgress(this.state.gameProgress[heroId]);
+    current.autoAdaptive = Boolean(enabled);
+    this.state.gameProgress[heroId] = current;
+    const hero = (this.state.heroes || []).find((h) => h.id === heroId);
+    if (hero) {
+      this.logAction(
+        `Parent turned ${current.autoAdaptive ? 'on' : 'off'} Auto-Adaptive learning for ${hero.name}`,
+        `Auto-Adaptive: ${current.autoAdaptive ? 'ON' : 'OFF'}`
+      );
+    }
+    Sound.click();
+    this.saveState();
+  }
+
+  recordSkillAttempt({ skillKey, firstTryCorrect, missedCount = 0, heroId = null, now = Date.now() } = {}) {
+    if (!skillKey) return null;
+    if (!this.state.gameProgress || typeof this.state.gameProgress !== 'object') {
+      this.state.gameProgress = {};
+    }
+    const hid = heroId || this.state.selectedHero?.id || this.state.heroes?.[0]?.id || 'default';
+    const updated = engineRecordSkillAttempt(this.state.gameProgress[hid], {
+      skillKey,
+      firstTryCorrect: Boolean(firstTryCorrect),
+      missedCount,
+      now
+    });
+    this.state.gameProgress[hid] = updated;
+    this.saveState(false);
+    return updated.skills[skillKey];
+  }
+
+  recordPracticeExposure({ skillKeys = [], kind = 'lab', itemId = '', heroId = null, now = Date.now() } = {}) {
+    if (!this.state.gameProgress || typeof this.state.gameProgress !== 'object') {
+      this.state.gameProgress = {};
+    }
+    const hid = heroId || this.state.selectedHero?.id || this.state.heroes?.[0]?.id || 'default';
+    const updated = engineRecordPracticeExposure(this.state.gameProgress[hid], {
+      skillKeys,
+      kind,
+      itemId,
+      now
+    });
+    this.state.gameProgress[hid] = updated;
+    this.saveState(false);
+    return updated;
+  }
+
+  recordAdventureGameMastery(gameId, score = 3, maxScore = 3, heroId = null) {
+    if (!gameId) return null;
+    if (!this.state.gameProgress || typeof this.state.gameProgress !== 'object') {
+      this.state.gameProgress = {};
+    }
+    const hid = heroId || this.state.selectedHero?.id || this.state.heroes?.[0]?.id || 'default';
+    const updated = engineRecordGameCompletion(this.state.gameProgress[hid], {
+      gameId,
+      score,
+      maxScore
+    });
+    this.state.gameProgress[hid] = updated;
+
+    // Maintain backwards-compatible legacy gameMasteryMap for trophy/badge ladders
     if (!this.state.gameMasteryMap) {
       this.state.gameMasteryMap = {};
+    }
+    const heroGame = updated.games[gameId];
+    const prevLegacy = this.state.gameMasteryMap[gameId] || { stars: 0, completedCount: 0, highScore: 0 };
+    this.state.gameMasteryMap[gameId] = {
+      stars: Math.max(prevLegacy.stars || 0, heroGame.stars || 0),
+      completedCount: (prevLegacy.completedCount || 0) + 1,
+      highScore: Math.max(prevLegacy.highScore || 0, heroGame.highScore || 0),
+      lastPlayed: heroGame.lastPlayed
+    };
+    this.saveState(false);
+    return heroGame;
+  }
+
+  getRecommendedQuestForHero(heroId = null, now = Date.now()) {
+    const hid = heroId || this.state.selectedHero?.id || this.state.heroes?.[0]?.id || 'default';
+    const hero = (this.state.heroes || []).find((h) => h.id === hid) || this.state.selectedHero || {};
+    const diff = hero.gameDifficulty || 'medium';
+    const progress = this.getHeroGameProgress(hid);
+    const anyHeroHasGame = Object.values(this.state.gameProgress || {}).some(
+      (p) => p && p.games && Object.keys(p.games).length > 0
+    );
+    return getRecommendedNextQuest(ADVENTURE_GAMES, diff, progress, this.state.gameMasteryMap || {}, {
+      now,
+      anyHeroHasGame
+    });
+  }
+
+  getStandardsBreakdownForHero(heroId = null, now = Date.now()) {
+    const progress = this.getHeroGameProgress(heroId);
+    return getAllStandardsMastery(progress, { now });
+  }
+
+  getGameMastery(gameId, heroId = null) {
+    if (!this.state.gameMasteryMap) {
+      this.state.gameMasteryMap = {};
+    }
+    const hid = heroId || this.state.selectedHero?.id;
+    const perHero = hid ? this.state.gameProgress?.[hid]?.games?.[gameId] : null;
+    if (perHero) {
+      return {
+        stars: 0,
+        completedCount: 0,
+        highScore: 0,
+        ...perHero
+      };
+    }
+    // Prevent sibling leakage: if another hero recorded this game in per-hero storage,
+    // do not fall back to legacy global stars for a different sibling.
+    const ownedByAnotherHero = Boolean(
+      hid &&
+      this.state.gameProgress &&
+      Object.entries(this.state.gameProgress).some(([k, p]) => k !== hid && p?.games?.[gameId])
+    );
+    if (ownedByAnotherHero) {
+      return { stars: 0, completedCount: 0, highScore: 0 };
     }
     return {
       stars: 0,
@@ -7872,25 +8009,19 @@ class Store {
     const activePet = this.getActivePet();
     const petId = activePet.id || 1;
 
-    // Calculate stars earned (1 to 3)
+    // Calculate stars earned (1 to 3) from actual accuracy
+    const safeMax = Math.max(1, Math.trunc(Number(maxScore) || 1));
+    const safeScore = Math.max(0, Math.min(safeMax, Math.trunc(Number(score) || 0)));
     let starsEarned = 1;
-    if (score >= maxScore) {
+    if (safeScore / safeMax >= 0.9) {
       starsEarned = 3;
-    } else if (score >= Math.ceil(maxScore * 0.6)) {
+    } else if (safeScore / safeMax >= 0.6) {
       starsEarned = 2;
     }
 
-    if (!this.state.gameMasteryMap) {
-      this.state.gameMasteryMap = {};
-    }
-    const prevMastery = this.state.gameMasteryMap[gameId] || { stars: 0, completedCount: 0, highScore: 0 };
-    const newStars = Math.max(prevMastery.stars || 0, starsEarned);
-    this.state.gameMasteryMap[gameId] = {
-      stars: newStars,
-      completedCount: (prevMastery.completedCount || 0) + 1,
-      highScore: Math.max(prevMastery.highScore || 0, score),
-      lastPlayed: new Date().toISOString()
-    };
+    // Persist per-child stars & scores inside state.gameProgress[heroId]
+    // and keep legacy gameMasteryMap backwards-compatible
+    this.recordAdventureGameMastery(gameId, safeScore, safeMax, currentHero?.id);
 
     // Calculate rewards
     const baseCoins = game.rewardCoins || 25;
@@ -8150,7 +8281,7 @@ class Store {
     };
   }
 
-  playAdventureGame(gameId, isWin) {
+  playAdventureGame(gameId, isWin, score = 3, maxScore = 3) {
     const game = ADVENTURE_GAMES.find(g => g.id === gameId);
     if (!game) return;
 
@@ -8172,7 +8303,7 @@ class Store {
     petStats.energy = Math.max(0, (petStats.energy || 50) - game.energyCost);
 
     if (isWin) {
-      this.completeAdventureGame(gameId, 3, 3);
+      this.completeAdventureGame(gameId, score, maxScore);
     }
   }
 
@@ -10522,8 +10653,27 @@ class Store {
     if (cloudData.profileThemes && Array.isArray(cloudData.profileThemes)) {
       this.state.profileThemes = cloudData.profileThemes;
     }
-    if (cloudData.gameProgress) {
-      this.state.gameProgress = { ...(this.state.gameProgress || {}), ...cloudData.gameProgress };
+    if (cloudData.gameProgress && typeof cloudData.gameProgress === 'object') {
+      const mergedProgress = { ...(this.state.gameProgress || {}) };
+      for (const [hid, remoteHeroProg] of Object.entries(cloudData.gameProgress)) {
+        if (!remoteHeroProg || typeof remoteHeroProg !== 'object') continue;
+        const localHeroProg = mergedProgress[hid];
+        if (!localHeroProg || typeof localHeroProg !== 'object') {
+          mergedProgress[hid] = remoteHeroProg;
+        } else {
+          mergedProgress[hid] = {
+            ...localHeroProg,
+            ...remoteHeroProg,
+            skills: { ...(localHeroProg.skills || {}), ...(remoteHeroProg.skills || {}) },
+            games: { ...(localHeroProg.games || {}), ...(remoteHeroProg.games || {}) },
+            labs: {
+              mathSims: { ...(localHeroProg.labs?.mathSims || {}), ...(remoteHeroProg.labs?.mathSims || {}) },
+              letters: { ...(localHeroProg.labs?.letters || {}), ...(remoteHeroProg.labs?.letters || {}) }
+            }
+          };
+        }
+      }
+      this.state.gameProgress = mergedProgress;
     }
 
     // 8. Smart Merge Completion & Ledger Logs (Prevents dropped concurrent logs across devices)

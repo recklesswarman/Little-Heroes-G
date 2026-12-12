@@ -6065,6 +6065,14 @@ export function attachParentPortalListeners() {
     });
   });
 
+  // KID AUTO-ADAPTIVE MODE TOGGLE (Settings Tab)
+  document.querySelectorAll('.kid-adaptive-toggle-btn').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const kidId = btn.getAttribute('data-kid-id');
+      store.setHeroAutoAdaptive(kidId, btn.getAttribute('data-adaptive-enabled') === 'on');
+    });
+  });
+
   // KID DIFFICULTY SELECTION (Settings Tab)
   document.querySelectorAll('.kid-diff-btn').forEach((btn) => {
     btn.addEventListener('click', () => {
