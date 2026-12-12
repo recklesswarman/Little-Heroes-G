@@ -12,6 +12,7 @@ import { getBattleCoachAdvice } from '../services/heroAgentService.js';
 import { resolvePublicAssetUrl } from '../utils/assetUrl.js';
 import { safeConfetti } from '../utils/safeConfetti.js';
 import { speakHype } from '../services/announcerService.js';
+import { resolveSettingValue } from '../data/parentSettingsSchema.js';
 import { sensorPermissionService } from '../services/sensorPermissionService.js';
 import { renderPermissionPrimerCard } from '../components/PermissionPrimerCard.js';
 
@@ -21,7 +22,7 @@ import { renderPermissionPrimerCard } from '../components/PermissionPrimerCard.j
 export function getBattleDurationSec(boss, parentSettings = store.getState().parentSettings) {
   const own = Number(boss?.battleDurationSec);
   if (own > 0) return own;
-  return Number(parentSettings?.arBattleDuration) || 120;
+  return resolveSettingValue('arBattleDuration', parentSettings || {});
 }
 
 const sugarVillainEscapedImg = new URL('../assets/sugar_villain_escaped.jpg', import.meta.url).href;
@@ -1820,7 +1821,7 @@ function startOpticalMotionTracker() {
 
     const nowMs = Date.now();
     const activeQuad = getDentalQuadrant(secondsRemaining, totalDuration);
-    const sensitivity = store.getState().parentSettings?.motionSensitivity || 'medium';
+    const sensitivity = store.getParentSetting('motionSensitivity');
     const video = typeof document !== 'undefined' ? document.getElementById('ar-camera-feed') : null;
 
     if (video && video.readyState >= 2 && !video.paused && motionCtx) {
