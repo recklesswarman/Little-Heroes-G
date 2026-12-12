@@ -133,7 +133,7 @@ function renderStep1HeroName() {
           value="${escapeHtml(wizardDraft.name)}"
           placeholder="e.g. Maya or Leo (defaults to Little Hero)"
           autocomplete="off"
-          class="w-full min-h-[48px] px-4 py-3 rounded-xl bg-slate-800/80 border-2 border-slate-700 focus:border-emerald-400 focus:outline-none text-base font-bold text-white placeholder:text-slate-500 transition-colors"
+          class="w-full min-h-[48px] px-4 py-3 rounded-xl bg-slate-800/80 border-2 border-slate-700 focus:border-emerald-400 text-base font-bold text-white placeholder:text-slate-500 transition-colors"
         />
       </div>
 
@@ -214,7 +214,7 @@ function renderStep2LearningTier() {
             type="button"
             data-onboarding-tier="${tier.id}"
             aria-pressed="${isSelected}"
-            class="onboarding-tier-card relative text-left rounded-2xl p-5 min-h-[112px] transition-all duration-150 focus:outline-none focus:ring-2 focus:ring-emerald-400/60 cursor-pointer ${
+            class="onboarding-tier-card relative text-left rounded-2xl p-5 min-h-[112px] transition-all duration-150 focus:ring-2 focus:ring-emerald-400/60 cursor-pointer ${
               isSelected
                 ? 'border-2 border-emerald-500 bg-emerald-500/10'
                 : 'border border-slate-700 bg-slate-800/60 hover:border-slate-600'

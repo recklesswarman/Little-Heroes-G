@@ -186,11 +186,11 @@ export function renderParentLockModal() {
             <div class="flex flex-col gap-2.5 w-full max-w-xs">
               <input id="parent-pin-setup-input" type="password" inputmode="numeric" pattern="[0-9]*" autocomplete="new-password" maxlength="8" aria-label="New Parent PIN (4 to 8 digits)" placeholder="New PIN (4–8 digits)" class="bg-surface-container-high border-2 ${
                 pinErrorMsg ? 'border-error ring-2 ring-error/50' : 'border-surface-container-highest focus:border-secondary'
-              } rounded-2xl px-4 py-3 text-center text-xl font-headline tracking-widest text-inverse-surface w-full focus:outline-hidden transition-all shadow-inner" autofocus />
+              } rounded-2xl px-4 py-3 text-center text-xl font-headline tracking-widest text-inverse-surface w-full transition-all shadow-inner" autofocus />
 
               <input id="parent-pin-confirm-input" type="password" inputmode="numeric" pattern="[0-9]*" autocomplete="new-password" maxlength="8" aria-label="Confirm Parent PIN" placeholder="Confirm PIN" class="bg-surface-container-high border-2 ${
                 pinErrorMsg ? 'border-error ring-2 ring-error/50' : 'border-surface-container-highest focus:border-secondary'
-              } rounded-2xl px-4 py-3 text-center text-xl font-headline tracking-widest text-inverse-surface w-full focus:outline-hidden transition-all shadow-inner" />
+              } rounded-2xl px-4 py-3 text-center text-xl font-headline tracking-widest text-inverse-surface w-full transition-all shadow-inner" />
 
               <button id="parent-pin-setup-submit" ${isVerifying ? 'disabled' : ''} class="w-full min-h-[44px] bg-secondary text-on-secondary font-headline text-sm font-black py-3.5 rounded-2xl chunky-btn border-secondary-container shadow-md hover:brightness-110 active:scale-95 flex items-center justify-center gap-2 disabled:opacity-60">
                 <span class="material-symbols-outlined text-lg">lock_open</span>
@@ -231,7 +231,7 @@ export function renderParentLockModal() {
                 wrapperClass: null,
                 controlHtml: `<input id="parent-pin-input" type="password" inputmode="numeric" pattern="[0-9]*" autocomplete="off" maxlength="8" placeholder="••••" class="bg-surface-container-high border-2 ${
                   pinErrorMsg ? 'border-error ring-2 ring-error/50' : 'border-secondary/60 focus:border-secondary'
-                } rounded-2xl px-4 py-3.5 text-center text-2xl font-headline tracking-widest text-inverse-surface w-full focus:outline-hidden transition-all shadow-inner" autofocus />`
+                } rounded-2xl px-4 py-3.5 text-center text-2xl font-headline tracking-widest text-inverse-surface w-full transition-all shadow-inner" autofocus />`
               })}
 
               <button id="parent-pin-submit" ${isVerifying ? 'disabled' : ''} class="w-full bg-secondary text-on-secondary font-headline text-sm font-black py-3.5 rounded-2xl chunky-btn border-secondary-container shadow-md hover:brightness-110 active:scale-95 flex items-center justify-center gap-2 disabled:opacity-60">

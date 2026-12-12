@@ -216,7 +216,7 @@ export function renderProfileView() {
                     maxlength="32"
                     value="${escapeHtml(currentHero.name)}"
                     placeholder="Enter hero name"
-                    class="flex-1 min-w-0 min-h-[44px] px-3.5 py-2 rounded-xl bg-slate-900/80 border-2 border-white/20 focus:border-primary focus:outline-none text-sm font-bold text-white placeholder:text-white/40"
+                    class="flex-1 min-w-0 min-h-[44px] px-3.5 py-2 rounded-xl bg-slate-900/80 border-2 border-white/20 focus:border-primary text-sm font-bold text-white placeholder:text-white/40"
                   />
                   <button
                     id="profile-save-name-btn"

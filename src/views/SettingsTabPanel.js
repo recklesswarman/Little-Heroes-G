@@ -240,7 +240,7 @@ function renderSecuritySection({ heroes, settings, editingCompanionPhraseId, phr
 
                 <div class="flex flex-col gap-2 pt-2 border-t border-surface-container-highest/60">
                   <div class="flex items-center gap-2">
-                    <input type="password" inputmode="numeric" pattern="[0-9]*" autocomplete="new-password" aria-label="New parent PIN (4 to 8 digits)" id="parent-setting-pin-input" maxlength="8" placeholder="New 4–8 digit PIN" value="" class="w-full bg-surface-container border-2 border-surface-container-highest rounded-xl px-3 py-2 text-sm font-headline font-black text-secondary tracking-widest text-center focus:border-secondary focus:outline-hidden" />
+                    <input type="password" inputmode="numeric" pattern="[0-9]*" autocomplete="new-password" aria-label="New parent PIN (4 to 8 digits)" id="parent-setting-pin-input" maxlength="8" placeholder="New 4–8 digit PIN" value="" class="w-full bg-surface-container border-2 border-surface-container-highest rounded-xl px-3 py-2 text-sm font-headline font-black text-secondary tracking-widest text-center focus:border-secondary" />
                     <button id="save-parent-pin-btn" class="bg-secondary text-on-secondary border-secondary-container active:scale-95 font-headline text-xs font-black px-3.5 py-2 rounded-xl chunky-btn-sm whitespace-nowrap">
                       Save PIN
                     </button>
@@ -453,7 +453,7 @@ function renderRexSection({ heroes, settings, editingCompanionPhraseId, phrasesO
                   data-keep-draft="rex-topics"
                   placeholder="e.g. scary monsters, sweets, sugar bugs"
                   value="${escapeHtml((settings.restrictedTopics || []).join(', '))}"
-                  class="bg-surface-container-lowest border-2 border-surface-container-highest rounded-xl px-3.5 py-2.5 text-xs text-inverse-surface focus:outline-hidden focus:border-secondary font-medium"
+                  class="bg-surface-container-lowest border-2 border-surface-container-highest rounded-xl px-3.5 py-2.5 text-xs text-inverse-surface focus:border-secondary font-medium"
                 />`
                 })}
                 <span class="text-[10px] text-on-surface-variant">Separate topics with commas. Saves when you press Enter or leave the box. Rex won't bring these up.</span>
@@ -627,7 +627,7 @@ function renderRoutinesSection({ heroes, settings, editingCompanionPhraseId, phr
 
                 <!-- Add New Phrase Form -->
                 <div class="bg-surface-container-high rounded-2xl p-3.5 border border-surface-container-highest flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5">
-                  <select id="parent-new-phrase-category" aria-label="Phrase Category" class="bg-surface-container-lowest text-inverse-surface text-xs font-bold rounded-xl px-3 py-2.5 border border-surface-container-highest focus:outline-none focus:border-[#00d2d3]">
+                  <select id="parent-new-phrase-category" aria-label="Phrase Category" class="bg-surface-container-lowest text-inverse-surface text-xs font-bold rounded-xl px-3 py-2.5 border border-surface-container-highest focus:border-[#00d2d3]">
                     <option value="encouragement">Encouragement</option>
                     <option value="playful">Playful</option>
                     <option value="hygiene">Hygiene</option>
@@ -642,7 +642,7 @@ function renderRoutinesSection({ heroes, settings, editingCompanionPhraseId, phr
                     aria-label="New companion phrase"
                     maxlength="220"
                     placeholder="Type a new companion phrase (e.g. Awesome job today, {name}!)..."
-                    class="flex-1 bg-surface-container-lowest text-inverse-surface text-xs sm:text-sm font-semibold rounded-xl px-3.5 py-2.5 border border-surface-container-highest focus:outline-none focus:border-[#00d2d3]"
+                    class="flex-1 bg-surface-container-lowest text-inverse-surface text-xs sm:text-sm font-semibold rounded-xl px-3.5 py-2.5 border border-surface-container-highest focus:border-[#00d2d3]"
                   />
                   <button
                     id="parent-add-phrase-btn"
@@ -669,7 +669,7 @@ function renderRoutinesSection({ heroes, settings, editingCompanionPhraseId, phr
                               aria-label="Edit companion phrase"
                               maxlength="220"
                               value="${escapeHtml(phrase.text)}"
-                              class="flex-1 bg-surface-container-lowest text-inverse-surface text-xs sm:text-sm font-semibold rounded-xl px-3 py-2 border border-[#00d2d3] focus:outline-none"
+                              class="flex-1 bg-surface-container-lowest text-inverse-surface text-xs sm:text-sm font-semibold rounded-xl px-3 py-2 border border-[#00d2d3]"
                             />
                             <div class="flex items-center gap-1.5">
                               <button id="parent-save-edit-phrase-btn" data-phrase-id="${escapeHtml(phrase.id)}" type="button" class="px-3 py-1.5 rounded-xl bg-[#10b981] text-slate-950 font-headline text-xs font-black active:scale-95 cursor-pointer">
