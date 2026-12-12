@@ -10,18 +10,14 @@
  * and are rate limited per IP (RATE_LIMITER binding, see wrangler.toml). An Origin header can be
  * forged by non-browser clients, so this limits casual abuse; the free-tier quota is the ceiling.
  *
- * Models: Cloudflare retires image models from time to time (SDXL base, SDXL Lightning and
- * DreamShaper all stopped working on 2026-11-20; SDXL base was then the only fallback and took every
- * picture down with it). So this Worker keeps an ordered chain of current models: FLUX.1 schnell,
- * then FLUX.2 klein 4B and 9B drawing from the prompt alone. Retired names are still accepted and
- * mapped to FLUX, so an old client keeps working. Phoenix is not a fallback: it costs many times
- * more of the daily allowance per picture. The requested model goes first, then the rest of the
- * chain, and the response says which model made the picture. If every model fails, the error lists
- * what each one said, so a retired model is visible at once instead of being hidden behind the
- * last fallback.
+ * Models: this Worker keeps an ordered chain of active models: FLUX.1 schnell, then FLUX.2 klein
+ * 4B and 9B drawing from the prompt alone. Phoenix is not a fallback: it costs many times more of
+ * the daily allowance per picture and is only used when explicitly requested. The requested model
+ * goes first, then the rest of the chain, and the response says which model made the picture. If
+ * every model fails, the error lists what each one said, so a failing model is visible at once
+ * instead of being hidden behind the last fallback.
  *
- * Prompts: every model in the chain reads long text, so all get `prompt`, the detailed description
- * (`shortPrompt` is still accepted and ignored).
+ * Prompts: every active model reads long text, so all receive `prompt`, the detailed description.
  *
  * Same characters on every page: when the request carries `referenceImages` (up to 2 small
  * JPEG/PNG data URIs, normally the story's first picture), FLUX.2 [klein] 4B draws the new scene
@@ -45,16 +41,7 @@ const PHOENIX = "@cf/leonardo/phoenix-1.0"; // best at pictures that contain wor
 // Order of preference when the requested model is unavailable.
 const MODEL_CHAIN = [FLUX, FLUX2_KLEIN, FLUX2_KLEIN_9B];
 
-// Names older clients (and the first version of this Worker) used, and models Cloudflare retired on 2026-11-20:
-// all are drawn with FLUX instead of being refused.
-const MODEL_ALIASES = {
-  "@cf/blackforestlabs/flux-1-schnell": FLUX,
-  "@cf/bytedance/stable-diffusion-xl-lightning": FLUX,
-  "@cf/lykon/dreamshaper-8-lcm": FLUX,
-  "@cf/stabilityai/stable-diffusion-xl-base-1.0": FLUX
-};
-
-const ALLOWED_MODELS = [...new Set([...MODEL_CHAIN, PHOENIX, ...Object.keys(MODEL_ALIASES)])];
+const ALLOWED_MODELS = [...new Set([...MODEL_CHAIN, PHOENIX])];
 
 export const FEATURES = ["reference-images", "edit", "cutout", "phoenix"];
 
@@ -257,6 +244,192 @@ export async function buildKleinInput({ prompt, seed, references, raw = false })
 const MAX_PROMPT_CHARS = 4000;
 const FLUX_PROMPT_CHARS = 2000; // flux-1-schnell accepts up to 2048
 const FLUX_STEPS = 6; // schnell is distilled for 1-8 steps; 6 is a good detail/speed balance
+const DAILY_IMAGE_LIMIT = 100;
+const DAILY_QUOTA_WARN_THRESHOLDS = [70, 90];
+const WORKER_ALERT_COOLDOWN_MS = 15 * 60 * 1000;
+
+function utcDateKey(nowMs = Date.now()) {
+  return new Date(nowMs).toISOString().slice(0, 10);
+}
+
+function resolveDailyLimit(env) {
+  const configured = Number(env && env.DAILY_IMAGE_LIMIT);
+  return Number.isFinite(configured) && configured > 0 ? Math.floor(configured) : DAILY_IMAGE_LIMIT;
+}
+
+function crossedThreshold(prevCount, count, limit) {
+  let crossed = null;
+  for (const pct of DAILY_QUOTA_WARN_THRESHOLDS) {
+    const target = Math.ceil((limit * pct) / 100);
+    if (prevCount < target && count >= target) crossed = pct;
+  }
+  return crossed;
+}
+
+/**
+ * Durable Object that atomically tracks daily UTC image generation count and per-threshold
+ * alert cooldowns so repeated bursts cannot flood operator notifications.
+ */
+export class DailyImageCounter {
+  constructor(state, env) {
+    this.state = state;
+    this.env = env;
+  }
+
+  async fetch(request) {
+    try {
+      const read = request.method === "POST" ? await readJsonBody(request, 4096) : { body: {} };
+      if (read.tooLarge) return json({ error: "Request body is too large" }, 413);
+      const body = read.body || {};
+      const now = Number.isFinite(Number(body.now)) ? Number(body.now) : Date.now();
+      const date = typeof body.date === "string" && /^\d{4}-\d{2}-\d{2}$/.test(body.date)
+        ? body.date
+        : utcDateKey(now);
+      const limit = Number.isFinite(Number(body.limit)) && Number(body.limit) > 0
+        ? Math.floor(Number(body.limit))
+        : DAILY_IMAGE_LIMIT;
+
+      const countKey = `count:${date}`;
+      const prevCount = Number((await this.state.storage.get(countKey)) || 0);
+      const count = prevCount + 1;
+      await this.state.storage.put(countKey, count);
+
+      const remaining = Math.max(0, limit - count);
+      const pct = Math.floor((count * 100) / limit);
+      const warningThreshold = crossedThreshold(prevCount, count, limit);
+      let shouldAlert = false;
+
+      if (warningThreshold !== null) {
+        const alertKey = `alert:${date}:${warningThreshold}`;
+        const lastAlertAt = Number((await this.state.storage.get(alertKey)) || 0);
+        if (!lastAlertAt || now - lastAlertAt >= WORKER_ALERT_COOLDOWN_MS) {
+          shouldAlert = true;
+          await this.state.storage.put(alertKey, now);
+        }
+      }
+
+      return json({ date, count, limit, remaining, pct, warningThreshold, shouldAlert }, 200);
+    } catch (err) {
+      logEvent("warn", "daily_counter_do_failed", { message: String(err && err.message ? err.message : err).slice(0, 200) });
+      return json({ error: "Failed to update daily image counter" }, 500);
+    }
+  }
+}
+
+/**
+ * Increment the daily UTC image counter binding (Durable Object or KV-like store) and log
+ * threshold warnings at 70% and 90% of the daily free allowance. Never throws.
+ */
+export async function recordDailyImageUsage(env, { model = "unknown", route = "/", now = Date.now() } = {}) {
+  try {
+    if (!env || !env.DAILY_IMAGE_COUNTER) return null;
+    const date = utcDateKey(now);
+    const limit = resolveDailyLimit(env);
+    let usage = null;
+
+    if (typeof env.DAILY_IMAGE_COUNTER.idFromName === "function" && typeof env.DAILY_IMAGE_COUNTER.get === "function") {
+      const id = env.DAILY_IMAGE_COUNTER.idFromName(date);
+      const stub = env.DAILY_IMAGE_COUNTER.get(id);
+      const resp = await stub.fetch("https://daily-counter.internal/increment", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ date, limit, now })
+      });
+      if (resp && resp.ok) {
+        usage = await resp.json();
+      }
+    } else if (typeof env.DAILY_IMAGE_COUNTER.get === "function" && typeof env.DAILY_IMAGE_COUNTER.put === "function") {
+      const countKey = `daily-images:${date}`;
+      const prevCount = Number((await env.DAILY_IMAGE_COUNTER.get(countKey)) || 0);
+      const count = prevCount + 1;
+      await env.DAILY_IMAGE_COUNTER.put(countKey, String(count), { expirationTtl: 172800 });
+      const remaining = Math.max(0, limit - count);
+      const pct = Math.floor((count * 100) / limit);
+      const warningThreshold = crossedThreshold(prevCount, count, limit);
+      let shouldAlert = false;
+      if (warningThreshold !== null) {
+        const alertKey = `daily-images-alert:${date}:${warningThreshold}`;
+        const lastAlertAt = Number((await env.DAILY_IMAGE_COUNTER.get(alertKey)) || 0);
+        if (!lastAlertAt || now - lastAlertAt >= WORKER_ALERT_COOLDOWN_MS) {
+          shouldAlert = true;
+          await env.DAILY_IMAGE_COUNTER.put(alertKey, String(now), { expirationTtl: 172800 });
+        }
+      }
+      usage = { date, count, limit, remaining, pct, warningThreshold, shouldAlert };
+    }
+
+    if (!usage) return null;
+    if (usage.warningThreshold !== null && usage.warningThreshold !== undefined) {
+      logEvent("warn", "daily_image_quota_warning", {
+        thresholdPct: usage.warningThreshold,
+        dailyCount: usage.count,
+        dailyLimit: usage.limit,
+        dailyRemaining: usage.remaining,
+        utcDate: usage.date,
+        model,
+        route
+      });
+    }
+    return usage;
+  } catch (err) {
+    logEvent("warn", "daily_counter_failed", { message: String(err && err.message ? err.message : err).slice(0, 200) });
+    return null;
+  }
+}
+
+/**
+ * Send a non-blocking, whitelisted operator alert when daily image burn crosses 70% or 90%.
+ * Never throws and never includes prompt or image data.
+ */
+export async function dispatchWorkerQuotaAlert(env, usage, { fetchImpl = globalThis.fetch } = {}) {
+  try {
+    if (!env || !usage || !usage.shouldAlert || typeof fetchImpl !== "function") return false;
+    const summary = `${usage.count}/${usage.limit} daily images (${usage.warningThreshold}%)`;
+    const alertApiUrl = typeof env.ALERT_API_URL === "string" ? env.ALERT_API_URL.trim() : "";
+    if (alertApiUrl && /^https:\/\//i.test(alertApiUrl)) {
+      const resp = await fetchImpl(alertApiUrl, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          kind: "ai_quota_warning",
+          kidName: "Cloudflare Worker",
+          title: summary
+        })
+      });
+      return Boolean(resp && resp.ok);
+    }
+    let ntfyUrl = typeof env.NTFY_URL === "string" ? env.NTFY_URL.trim() : "";
+    while (ntfyUrl.endsWith("/")) {
+      ntfyUrl = ntfyUrl.slice(0, -1);
+    }
+    if (!ntfyUrl || !/^https:\/\//i.test(ntfyUrl)) return false;
+    const topic = String(env.NTFY_TOPIC || "little-heroes").replace(/[^A-Za-z0-9_-]/g, "").slice(0, 64) || "little-heroes";
+    const headers = {
+      Title: "AI daily quota warning",
+      Tags: "warning,robot",
+      Priority: "4",
+      "Content-Type": "text/plain; charset=utf-8"
+    };
+    if (env.NTFY_TOKEN) headers.Authorization = `Bearer ${String(env.NTFY_TOKEN)}`;
+    const resp = await fetchImpl(`${ntfyUrl}/${topic}`, {
+      method: "POST",
+      headers,
+      body: `Cloudflare Worker reached ${summary} on ${usage.date} UTC.`
+    });
+    return Boolean(resp && resp.ok);
+  } catch {
+    return false;
+  }
+}
+
+function quotaHeaders(dailyUsage) {
+  if (!dailyUsage) return {};
+  return {
+    "X-Daily-Image-Limit": String(dailyUsage.limit),
+    "X-Daily-Image-Count": String(dailyUsage.count),
+    "X-Daily-Image-Remaining": String(dailyUsage.remaining)
+  };
+}
 
 function getAllowedOrigins(env) {
   const configured = typeof env.ALLOWED_ORIGINS === "string"
@@ -267,8 +440,7 @@ function getAllowedOrigins(env) {
 
 /** Requested model first, then every other model of the chain, no repeats. */
 export function buildModelOrder(requested) {
-  const first = MODEL_ALIASES[requested] || requested;
-  return [first, ...MODEL_CHAIN.filter(m => m !== first)];
+  return [requested, ...MODEL_CHAIN.filter(m => m !== requested)];
 }
 
 /**
@@ -301,7 +473,7 @@ function sniffMime(bytes) {
 }
 
 export default {
-  async fetch(request, env) {
+  async fetch(request, env, ctx) {
     const startMs = Date.now();
     const trace = parseWorkerTraceContext(request);
     const requestId = trace.requestId;
@@ -319,7 +491,7 @@ export default {
         "Access-Control-Allow-Origin": origin,
         "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
         "Access-Control-Allow-Headers": "Content-Type, X-Requested-With, traceparent, tracestate, X-Request-Id",
-        "Access-Control-Expose-Headers": "X-Image-Model, X-Request-Id, traceparent",
+        "Access-Control-Expose-Headers": "X-Image-Model, X-Request-Id, traceparent, X-Daily-Image-Limit, X-Daily-Image-Count, X-Daily-Image-Remaining",
         "Access-Control-Max-Age": "86400"
       } : {})
     };
@@ -373,7 +545,10 @@ export default {
         return respond(json({ error: "Too many requests. Please slow down." }, 429, {
           ...corsHeaders,
           "Retry-After": "60"
-        }), "rate_limited");
+        }), "rate_limited", {
+          route: url.pathname,
+          model: request.headers.get("X-Image-Model") || null
+        });
       }
     }
 
@@ -399,7 +574,6 @@ export default {
       if (read.tooLarge) return respond(json({ error: "Request body is too large" }, 413, corsHeaders), "request_too_large");
       const body = read.body;
       const prompt = body.prompt;
-      const shortPrompt = typeof body.shortPrompt === "string" ? body.shortPrompt : "";
       const requestedModel = body.model || MODEL_CHAIN[0];
       const format = body.format || "image"; // "image" | "base64" | "json"
       const seed = body.seed !== undefined && body.seed !== null
@@ -411,7 +585,7 @@ export default {
         return respond(json({ error: "Prompt is required and must be a string" }, 400, corsHeaders), "invalid_prompt");
       }
 
-      if (prompt.length > MAX_PROMPT_CHARS || shortPrompt.length > MAX_PROMPT_CHARS) {
+      if (prompt.length > MAX_PROMPT_CHARS) {
         return respond(json({ error: `Prompt is too long (max ${MAX_PROMPT_CHARS} characters)` }, 400, corsHeaders), "prompt_too_long");
       }
 
@@ -469,14 +643,27 @@ export default {
           }, 502, corsHeaders), "image_edit_failed", { mode: "edit", failedModels: attempts.length });
         }
         const done = await finish(bytes, usedModel);
+        const dailyUsage = await recordDailyImageUsage(env, { model: usedModel, route: url.pathname });
+        if (dailyUsage && dailyUsage.shouldAlert) {
+          const alertPromise = dispatchWorkerQuotaAlert(env, dailyUsage);
+          if (ctx && typeof ctx.waitUntil === "function") ctx.waitUntil(alertPromise);
+          else alertPromise.catch(() => {});
+        }
         return respond(imageResponse(done.finalBytes, done.cutDone ? "image/webp" : sniffMime(done.finalBytes), format, {
           model: usedModel, cutout: wantCutout ? done.cutDone : undefined, edited: true, prompt, seed, attempts
-        }, corsHeaders), "image_edited", {
+        }, { ...corsHeaders, ...quotaHeaders(dailyUsage) }), "image_edited", {
           mode: "edit",
+          edited: true,
           model: usedModel,
           failedModels: attempts.length,
           cutout: wantCutout ? done.cutDone : false,
-          bytes: done.finalBytes.byteLength
+          bytes: done.finalBytes.byteLength,
+          ...(dailyUsage ? {
+            dailyCount: dailyUsage.count,
+            dailyLimit: dailyUsage.limit,
+            dailyRemaining: dailyUsage.remaining,
+            utcDate: dailyUsage.date
+          } : {})
         });
       }
 
@@ -520,6 +707,12 @@ export default {
       }
 
       const done = await finish(bytes, usedModel);
+      const dailyUsage = await recordDailyImageUsage(env, { model: usedModel, route: url.pathname });
+      if (dailyUsage && dailyUsage.shouldAlert) {
+        const alertPromise = dispatchWorkerQuotaAlert(env, dailyUsage);
+        if (ctx && typeof ctx.waitUntil === "function") ctx.waitUntil(alertPromise);
+        else alertPromise.catch(() => {});
+      }
       return respond(imageResponse(done.finalBytes, done.cutDone ? "image/webp" : sniffMime(done.finalBytes), format, {
         model: usedModel,
         cutout: wantCutout ? done.cutDone : undefined,
@@ -527,13 +720,19 @@ export default {
         usedReferences: usedModel === FLUX2_KLEIN ? references.length : 0,
         prompt,
         seed
-      }, corsHeaders), "image_generated", {
+      }, { ...corsHeaders, ...quotaHeaders(dailyUsage) }), "image_generated", {
         mode: "generate",
         model: usedModel,
         references: usedModel === FLUX2_KLEIN ? references.length : 0,
         failedModels: attempts.length,
         cutout: wantCutout ? done.cutDone : false,
-        bytes: done.finalBytes.byteLength
+        bytes: done.finalBytes.byteLength,
+        ...(dailyUsage ? {
+          dailyCount: dailyUsage.count,
+          dailyLimit: dailyUsage.limit,
+          dailyRemaining: dailyUsage.remaining,
+          utcDate: dailyUsage.date
+        } : {})
       });
 
     } catch (err) {

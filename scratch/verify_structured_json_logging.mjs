@@ -67,6 +67,15 @@ await test('static check: zero raw console.* in server, functions, functions-led
   const consoleHits = [];
   for (const file of jsFiles) {
     const code = stripJsComments(readFileSync(file, 'utf8'));
+    const normalized = file.replace(/\\/g, '/');
+    if (normalized === 'functions/src/storyEngine/geminiUsage.js') {
+      // geminiUsage.js is synced from shared/storyEngine/geminiUsage.js and emits single-line JSON via console.log(JSON.stringify(payload)).
+      const nonJsonConsole = code.replace(/\bconsole\.log\s*\(\s*JSON\.stringify\s*\([^)]*\)\s*\)/g, '');
+      if (/\bconsole\.(log|warn|error|info|debug|trace)\s*\(/.test(nonJsonConsole)) {
+        consoleHits.push(file);
+      }
+      continue;
+    }
     if (/\bconsole\.(log|warn|error|info|debug|trace)\s*\(/.test(code)) {
       consoleHits.push(file);
     }

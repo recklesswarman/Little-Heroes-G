@@ -15,8 +15,10 @@ Features:
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import os
+import sys
 
 logger = logging.getLogger(__name__)
 from typing import Any, Optional
@@ -347,6 +349,73 @@ async def chat_with_rex_audio(
         raise
 
 
+def _extract_agy_token_counts(response: Any) -> dict[str, Optional[int]]:
+    """Safely extract token counts from an AGY response without raising."""
+    usage = getattr(response, "usage", None) or getattr(response, "usage_metadata", None)
+    if usage is None:
+        return {
+            "promptTokenCount": None,
+            "candidatesTokenCount": None,
+            "thoughtsTokenCount": None,
+            "totalTokenCount": None,
+        }
+
+    def _read_int(*keys: str) -> Optional[int]:
+        for key in keys:
+            val = usage.get(key) if isinstance(usage, dict) else getattr(usage, key, None)
+            if isinstance(val, (int, float)) and not isinstance(val, bool):
+                return int(val)
+        return None
+
+    return {
+        "promptTokenCount": _read_int("prompt_token_count", "promptTokenCount", "input_tokens", "inputTokens"),
+        "candidatesTokenCount": _read_int("candidates_token_count", "candidatesTokenCount", "output_tokens", "outputTokens"),
+        "thoughtsTokenCount": _read_int("thoughts_token_count", "thoughtsTokenCount", "thought_tokens", "thoughtTokens"),
+        "totalTokenCount": _read_int("total_token_count", "totalTokenCount", "total_tokens", "totalTokens"),
+    }
+
+
+def _serialize_stop_reason(stop_reason: Any) -> Optional[str]:
+    if stop_reason is None:
+        return None
+    val = getattr(stop_reason, "value", None)
+    if isinstance(val, str) and val:
+        return val
+    name = getattr(stop_reason, "name", None)
+    if isinstance(name, str) and name:
+        return name
+    return str(stop_reason)
+
+
+def _log_agy_turn_usage(
+    response: Any,
+    model_name: str,
+    input_mode: str,
+    budget_exceeded: bool,
+) -> Optional[dict[str, Any]]:
+    """Emit one structured JSON usage line for a completed AGY turn (never logs child text or PII)."""
+    try:
+        tokens = _extract_agy_token_counts(response)
+        payload: dict[str, Any] = {
+            "event": "gemini_usage",
+            "runtime": "python_agy",
+            "feature": "rex_companion_agy",
+            "model": str(model_name or "unknown"),
+            "inputMode": input_mode,
+            "stopReason": _serialize_stop_reason(getattr(response, "stop_reason", None)),
+            "budgetExceeded": bool(budget_exceeded),
+            **tokens,
+        }
+        if logger.hasHandlers() or logging.getLogger().hasHandlers():
+            logger.info("Gemini usage", extra=payload)
+        else:
+            sys.stdout.write(json.dumps({"severity": "INFO", "message": "Gemini usage", "service": "little-heroes-agy", **payload}, separators=(",", ":")) + "\n")
+            sys.stdout.flush()
+        return payload
+    except Exception:  # noqa: BLE001
+        return None
+
+
 async def _run_rex_turn(
     message: Optional[str],
     hero_id: str,
@@ -407,7 +476,14 @@ async def _run_rex_turn(
                 types.StopReason.MAX_OUTPUT_TOKENS_EXCEEDED,
                 types.StopReason.MAX_TOTAL_TOKENS_EXCEEDED,
             }
-            if response.stop_reason in budget_stop_reasons:
+            budget_exceeded = response.stop_reason in budget_stop_reasons
+            _log_agy_turn_usage(
+                response=response,
+                model_name=getattr(config, "model", None) or os.environ.get("GEMINI_MODEL", "gemini-3.8-flash"),
+                input_mode="audio" if (audio_bytes and mime_type) else "text",
+                budget_exceeded=budget_exceeded,
+            )
+            if budget_exceeded:
                 logger.warning(
                     "Rex budget limit hit",
                     extra={"event": "rex_budget_limit", "stopReason": str(response.stop_reason)},

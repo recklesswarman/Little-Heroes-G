@@ -969,14 +969,12 @@ class BedtimeStoryService {
     }
   }
 
-  /** {prompt, shortPrompt, seed} for one scene when the server planned the pictures; {} to use the built-in prompt. */
+  /** {prompt, seed} for one scene when the server planned the pictures; {} to use the built-in prompt. */
   scenePlanArgs(act, sceneType) {
     const planned = scenePromptFromPlan(act?.scenePlan, sceneType);
     if (!planned) return {};
-    // `prompt` is the detailed description (for the long-prompt model), `shortPrompt` the compact one (SDXL fallbacks).
     return {
       prompt: planned.detailedPrompt || planned.prompt,
-      shortPrompt: planned.prompt,
       // The kid's fixed pet colour, so the picture check can tell when the pet came out the wrong colour.
       ...(planned.petSkin ? { petSkin: planned.petSkin, petNoun: planned.petNoun || '' } : {}),
       ...(planned.seed !== undefined ? { seed: planned.seed } : {})
