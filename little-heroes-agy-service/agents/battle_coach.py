@@ -20,7 +20,10 @@ from typing import Any, Optional
 from pydantic import BaseModel, Field
 
 from google.antigravity import Agent, LocalAgentConfig, types
+from schemas import AgentUnavailableError
 from tools import get_dental_streaks, get_battle_history
+
+logger = logging.getLogger("little_heroes_agy.battle_coach")
 
 
 class BattleCoachResponse(BaseModel):
@@ -120,6 +123,7 @@ async def get_battle_coach_advice(
             data = await resp.structured_output()
             if data:
                 return BattleCoachResponse(**data)
+            raise RuntimeError("BattleCoach agent returned empty structured output")
     except Exception as exc:
         logger.warning(
             "BattleCoach fallback triggered",
