@@ -639,6 +639,8 @@ class Store {
     this.subscribers = new Set();
     this.isParentSessionUnlocked = false;
     this.syncService = null;
+    this._domainPersistScheduled = false;
+    this._domainPersistDirty = false;
     if (typeof localStorage !== 'undefined') {
       try {
         localStorage.removeItem('gemini_api_key');
@@ -1841,6 +1843,7 @@ class Store {
         digitalRewardsOverhaulApplied: true
       });
     }
+
     return JSON.stringify({
       ...slimmed,
       petEconomyMigrationApplied: true,
@@ -1853,6 +1856,7 @@ class Store {
       this.syncSelectedHeroWithHeroes();
       this.stampHeroFieldChanges();
       this.stampParentSettingsChanges();
+      this._domainPersistDirty = false;
       if (typeof localStorage !== 'undefined') {
         localStorage.setItem(STORAGE_KEY, this._serializeStateForLocalStorage(this.state));
       }
@@ -1868,6 +1872,29 @@ class Store {
     if (!skipNotify) this.notify();
   }
 
+  _scheduleDomainListPersist() {
+    this._domainPersistDirty = true;
+    if (this._domainPersistScheduled) return;
+    this._domainPersistScheduled = true;
+    const flush = () => {
+      this._domainPersistScheduled = false;
+      if (!this._domainPersistDirty) return;
+      this._domainPersistDirty = false;
+      try {
+        if (typeof localStorage !== 'undefined') {
+          localStorage.setItem(STORAGE_KEY, this._serializeStateForLocalStorage(this.state));
+        }
+      } catch (e) {
+        console.warn('Could not save synced list to localStorage:', e);
+      }
+    };
+    if (typeof queueMicrotask === 'function') {
+      queueMicrotask(flush);
+    } else {
+      flush();
+    }
+  }
+
   /**
    * Phase 5: put a list synced from its own subcollection (chores, habits, task logs,
    * bedtime stories) into the state and the local copy, without pushing the household doc.
@@ -1875,13 +1902,7 @@ class Store {
   applyDomainList(stateKey, items) {
     if (!stateKey || !Array.isArray(items)) return;
     this.state[stateKey] = items;
-    try {
-      if (typeof localStorage !== 'undefined') {
-        localStorage.setItem(STORAGE_KEY, this._serializeStateForLocalStorage(this.state));
-      }
-    } catch (e) {
-      console.warn('Could not save synced list to localStorage:', e);
-    }
+    this._scheduleDomainListPersist();
     this.notify();
   }
 

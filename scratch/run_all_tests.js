@@ -8,6 +8,7 @@ console.log(
 );
 
 const testFiles = [
+  'scratch/verify_boot_coalesce_sync_storage.mjs',
   'scratch/verify_ledger_two_device_sync.mjs',
   'scratch/verify_item_pictures.mjs',
   'scratch/verify_domain_split_client.mjs',
