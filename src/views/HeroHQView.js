@@ -21,7 +21,6 @@ import {
 } from '../data/heroHQData.js';
 import {
   getGearItem,
-  getAllGearForSocket,
   getGearHaloStyle,
   normalizeGearSlot,
   calculateActiveGearBuffs
@@ -36,7 +35,6 @@ import { setExplicitBossSelection } from './BattleView.js';
 // Local UI state for live previewing and interactive widgets
 let activePreviewItem = null;
 let selectedTrophyForModal = null;
-let activeGearSlotForModal = null; // 'masks' | 'capes' | 'armor' | 'boots' | null
 let isWeaponModalOpen = false;
 let isAllTrophiesShowcaseOpen = false;
 let isHologramActive = false;
@@ -460,9 +458,6 @@ export function renderHeroHQView() {
 
     <!-- Trophy Inspect Modal -->
     ${selectedTrophyForModal ? renderTrophyModal(selectedTrophyForModal, state) : ''}
-
-    <!-- Quick Gear Wardrobe Modal -->
-    ${activeGearSlotForModal ? renderQuickGearModal(activeGearSlotForModal, activePet, state) : ''}
 
     <!-- Combat Weapon Switcher Modal -->
     ${isWeaponModalOpen ? renderWeaponModal(state, equippedWeapon) : ''}
@@ -988,7 +983,7 @@ function renderGearSlotTile(slot) {
   const halo = slot.halo;
 
   return `
-    <button type="button" class="btn-reset no-squish relative flex flex-col items-center cursor-pointer hq-gear-spotlight-slot transition-transform hover:scale-108 active:scale-95 group rounded-2xl" data-gear-category="${slot.category}" title="${item ? `${escapeHtml(item.name)} (${halo.badge}) - Tap to swap` : `Equip ${slot.label}`}" aria-label="${item ? `${escapeHtml(item.name)} (${halo.badge}) - Tap to swap` : `Equip ${slot.label}`}">
+    <button type="button" class="btn-reset no-squish relative flex flex-col items-center cursor-pointer hq-gear-spotlight-slot min-w-[44px] min-h-[44px] transition-transform hover:scale-108 active:scale-95 group rounded-2xl" data-gear-category="${slot.category}" title="${item ? `${escapeHtml(item.name)} (${halo.badge}) - Open Sanctuary Wardrobe` : `Open Sanctuary Wardrobe to equip ${slot.label}`}" aria-label="${item ? `${escapeHtml(item.name)} — open Sanctuary Wardrobe` : `Equip ${slot.label} in Sanctuary Wardrobe`}">
       <!-- Overhead Spotlight Beam -->
       <div class="absolute -top-3 w-10 h-14 bg-linear-to-b ${item ? halo.beam : 'from-white/10 to-transparent'} blur-[2px] pointer-events-none rounded-full"></div>
       
@@ -1008,79 +1003,6 @@ function renderGearSlotTile(slot) {
         ${item ? escapeHtml(item.name) : `+ ${slot.label}`}
       </div>
     </button>
-  `;
-}
-
-function renderQuickGearModal(category, activePet, state) {
-  const categoryGear = getAllGearForSocket(category);
-  const equippedGear = store.getEquippedPetStudioGear(activePet.id);
-  const currentEquippedId = equippedGear[category];
-  const catNames = { masks: 'Masks & Headwear', capes: 'Capes & Wings', armor: 'Armor & Collars', boots: 'Boots & Greaves' };
-
-  return `
-    <div id="hq-gear-modal-backdrop" class="fixed inset-0 bg-black/80 backdrop-blur-md z-50 flex items-center justify-center p-4 animate-fade-in">
-      <div class="bg-surface-container-high border-4 border-cyan-400/50 rounded-3xl p-5 max-w-md w-full shadow-[0_0_40px_rgba(0,210,255,0.3)] flex flex-col gap-4 animate-scale-up text-on-surface">
-        
-        <!-- Header -->
-        <div class="flex items-center justify-between border-b border-white/10 pb-3">
-          <div class="flex items-center gap-2">
-            <div class="w-10 h-10 rounded-2xl bg-cyan-950/80 border-2 border-cyan-400 flex items-center justify-center text-cyan-300">
-              <span class="material-symbols-outlined text-2xl">checkroom</span>
-            </div>
-            <div>
-              <span class="text-[10px] font-black uppercase tracking-wider text-cyan-400 font-headline">${escapeHtml(activePet.name)}'s Wardrobe</span>
-              <h3 class="font-headline text-lg font-black text-white">${catNames[category] || 'Pet Gear'}</h3>
-            </div>
-          </div>
-          <button id="hq-close-gear-modal-btn" class="w-9 h-9 rounded-xl bg-surface-container hover:bg-surface-bright flex items-center justify-center text-white/70 hover:text-white border border-white/20">
-            <span class="material-symbols-outlined text-lg">close</span>
-          </button>
-        </div>
-
-        <!-- Gear Grid -->
-        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 max-h-[340px] overflow-y-auto pr-1">
-          ${categoryGear.map(item => {
-            const isEquipped = currentEquippedId === item.id;
-            const halo = getGearHaloStyle(item.level || 1);
-            const isOwned = store.isGearOwned(item);
-            const price = store.getGearPrice(item);
-            return `
-              <div class="p-3 rounded-2xl border-2 ${isEquipped ? `${halo.border} ${halo.bg} ${halo.haloShadow}` : !isOwned ? 'border-white/10 bg-surface-container/60 opacity-80' : 'border-white/10 bg-surface-container/80 hover:border-white/30'} flex flex-col justify-between gap-2.5 transition-all">
-                <div class="flex items-start gap-2.5">
-                  <div class="w-11 h-11 rounded-xl ${halo.bg} border ${halo.border} flex items-center justify-center shrink-0">
-                    <span class="material-symbols-outlined text-2xl ${halo.text}">${!isOwned ? 'lock' : item.icon}</span>
-                  </div>
-                  <div class="min-w-0 flex-1">
-                    <div class="flex items-center gap-1">
-                      <h4 class="font-headline text-xs font-black text-white truncate">${escapeHtml(item.name)}</h4>
-                    </div>
-                    <span class="text-[9px] font-black ${halo.text} block">${halo.badge}</span>
-                    <span class="text-[10px] text-emerald-300 font-bold block mt-0.5">${item.statBonusLabel || ''}</span>
-                  </div>
-                </div>
-
-                <div class="pt-1.5 border-t border-white/10 flex items-center justify-between">
-                  ${isEquipped ? `
-                    <button class="hq-unequip-gear-slot-btn bg-surface-container text-amber-300 hover:text-amber-200 text-[10px] font-black px-3 py-1.5 rounded-xl border border-amber-400/40 w-full active:scale-95" data-category="${category}">
-                      Unequip ✕
-                    </button>
-                  ` : !isOwned ? `
-                    <button class="hq-buy-gear-piece-btn bg-amber-500 hover:bg-amber-400 text-slate-950 text-[10px] font-black px-3 py-1.5 rounded-xl shadow-sm w-full active:scale-95 flex items-center justify-center gap-1" data-category="${category}" data-gear-id="${item.id}">
-                      <span>🪙 ${price}</span>
-                    </button>
-                  ` : `
-                    <button class="hq-equip-gear-piece-btn bg-cyan-500 hover:bg-cyan-400 text-slate-950 text-[10px] font-black px-3 py-1.5 rounded-xl shadow-sm w-full active:scale-95 flex items-center justify-center gap-1" data-category="${category}" data-gear-id="${item.id}">
-                      <span>Equip</span>
-                      <span class="material-symbols-outlined text-xs">arrow_forward</span>
-                    </button>
-                  `}
-                </div>
-              </div>
-            `;
-          }).join('')}
-        </div>
-      </div>
-    </div>
   `;
 }
 
@@ -1579,87 +1501,13 @@ export function attachHeroHQListeners() {
     });
   });
 
-  // 16. Gear Spotlight Slots Click -> Open Quick Wardrobe Modal
+  // 16. Gear Spotlight Slots Click -> Navigate directly to Sanctuary Wardrobe drawer
   document.querySelectorAll('.hq-gear-spotlight-slot').forEach(slotEl => {
     slotEl.addEventListener('click', (e) => {
       e.stopPropagation();
-      const cat = slotEl.getAttribute('data-gear-category');
-      activeGearSlotForModal = cat;
+      const cat = slotEl.getAttribute('data-gear-category') || 'masks';
       Sound.bloop();
-      store.notify();
-    });
-  });
-
-  // 17. Close Gear Modal
-  const closeGearModalBtn = document.getElementById('hq-close-gear-modal-btn');
-  if (closeGearModalBtn) {
-    closeGearModalBtn.addEventListener('click', () => {
-      activeGearSlotForModal = null;
-      Sound.pop();
-      store.notify();
-    });
-  }
-
-  const gearModalBackdrop = document.getElementById('hq-gear-modal-backdrop');
-  if (gearModalBackdrop) {
-    gearModalBackdrop.addEventListener('click', (e) => {
-      if (e.target === gearModalBackdrop) {
-        activeGearSlotForModal = null;
-        Sound.pop();
-        store.notify();
-      }
-    });
-  }
-
-  // 18. Equip Gear Piece
-  document.querySelectorAll('.hq-equip-gear-piece-btn').forEach(btn => {
-    btn.addEventListener('click', (e) => {
-      e.stopPropagation();
-      const cat = btn.getAttribute('data-category');
-      const gearId = btn.getAttribute('data-gear-id');
-      const activePet = store.getActivePet();
-      const item = getGearItem(cat, gearId);
-      if (!item || !store.isGearOwned(item)) return;
-      store.equipPetStudioGear(activePet.id, cat, gearId);
-      Sound.gearSnap();
-      try {
-        confetti({ particleCount: 35, spread: 50, origin: { y: 0.6 } });
-      } catch (err) {}
-      activeGearSlotForModal = null;
-      store.notify();
-    });
-  });
-
-  // 18b. Buy & Equip Gear Piece (unowned)
-  document.querySelectorAll('.hq-buy-gear-piece-btn').forEach(btn => {
-    btn.addEventListener('click', (e) => {
-      e.stopPropagation();
-      const cat = btn.getAttribute('data-category');
-      const gearId = btn.getAttribute('data-gear-id');
-      const activePet = store.getActivePet();
-      const item = getGearItem(cat, gearId);
-      if (!item) return;
-      const bought = store.buyAndEquipGear(activePet.id, cat, item);
-      if (bought) {
-        try {
-          confetti({ particleCount: 35, spread: 50, origin: { y: 0.6 } });
-        } catch (err) {}
-        activeGearSlotForModal = null;
-      }
-      store.notify();
-    });
-  });
-
-  // 19. Unequip Gear Slot
-  document.querySelectorAll('.hq-unequip-gear-slot-btn').forEach(btn => {
-    btn.addEventListener('click', (e) => {
-      e.stopPropagation();
-      const cat = btn.getAttribute('data-category');
-      const activePet = store.getActivePet();
-      store.equipPetStudioGear(activePet.id, cat, null);
-      Sound.click();
-      activeGearSlotForModal = null;
-      store.notify();
+      store.navigate('pet_sanctuary', { drawer: 'wardrobe', wardrobeCategory: cat });
     });
   });
 
