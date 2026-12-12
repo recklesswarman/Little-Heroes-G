@@ -46,6 +46,8 @@ async function loadPetCompanionModule() {
       'const { CHAT_SAFETY_SETTINGS, TECHNICAL_REASONS, cleanTopics, describeReplyShape, companionSafetyRule, guardChildMessage, guardCompanionReply, safeCompanionLine } = __deps.companionGuard;')
     .replace(/import\s+\{[\s\S]*?\}\s+from\s+["']\.\/petPersonas["'];?/g,
       'const { resolvePetPersona } = __deps.petPersonas;')
+    .replace(/import\s+\{[\s\S]*?\}\s+from\s+["']\.\/logging["'];?/g,
+      'const { errorSummary, extractRequestIdFromHeaders, logInfo, logWarn } = __deps.logging;')
     .replace(/export\s+async\s+function\s+(\w+)/g, 'async function $1')
     .replace(/export\s+function\s+(\w+)/g, 'function $1')
     .replace(/export\s+const\s+(\w+)/g, 'const $1')
@@ -92,6 +94,12 @@ async function loadPetCompanionModule() {
       },
       companionGuard,
       petPersonas,
+      logging: {
+        errorSummary: (err) => (err instanceof Error ? { name: err.name, message: err.message } : { message: String(err) }),
+        extractRequestIdFromHeaders: (headers) => headers?.['x-request-id'] || 'test-request-id',
+        logInfo: () => {},
+        logWarn: () => {},
+      },
     },
   };
   vm.runInNewContext(cjsCode, sandbox, { filename: srcPath });

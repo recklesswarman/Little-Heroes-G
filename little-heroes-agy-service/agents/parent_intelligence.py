@@ -17,7 +17,10 @@ and pet companion interactions to produce:
 from __future__ import annotations
 
 import json
+import logging
 import os
+
+logger = logging.getLogger(__name__)
 from typing import Any, Optional
 from pydantic import BaseModel, Field
 
@@ -111,7 +114,10 @@ Please synthesize the 4-Pillar Developmental Growth Report for this family.
             if data:
                 return DevelopmentalReportResponse(**data)
     except Exception as exc:
-        print(f"[ParentIntelligence] Fallback triggered: {exc}")
+        logger.warning(
+            "ParentIntelligence fallback triggered",
+            extra={"event": "parent_intelligence_fallback", "error": str(exc)[:300]},
+        )
 
     # Fallback response
     return DevelopmentalReportResponse(
