@@ -5,6 +5,7 @@ import { safeImageUrl } from '../utils/safeImageUrl.js';
 import { firebaseAuth } from '../services/firebaseAuthService.js';
 import { firestoreSync, isQuotaExhaustedGlobal } from '../services/firestoreSyncService.js';
 import { persistentLink } from '../services/persistentLinkService.js';
+import { modalDialogAttrs } from '../utils/modalDialogA11y.js';
 
 let isHouseholdModalOpen = false;
 let householdAuthTab = 'google'; // 'google' | 'email'
@@ -44,16 +45,16 @@ export function renderHouseholdLinkModal() {
 
   return `
     <div id="household-modal-backdrop" class="fixed inset-0 bg-background/85 backdrop-blur-md z-50 flex items-center justify-center p-4 overflow-y-auto animate-fade-in select-none">
-      <div class="bg-surface-container border-4 border-primary rounded-3xl p-5 sm:p-6 max-w-md w-full max-h-[90vh] overflow-y-auto card-shadow-lg flex flex-col gap-4 relative my-auto">
+      <div ${modalDialogAttrs('household-link', 'household-link-modal-title')} class="bg-surface-container border-4 border-primary rounded-3xl p-5 sm:p-6 max-w-md w-full max-h-[90vh] overflow-y-auto card-shadow-lg flex flex-col gap-4 relative my-auto">
         
         <!-- Header -->
         <div class="flex justify-between items-center border-b-2 border-surface-container-highest pb-3">
           <div class="flex items-center gap-2">
             <span class="material-symbols-outlined text-primary text-2xl" style="font-variation-settings: 'FILL' 1;">sync</span>
-            <h2 class="font-headline text-xl font-black text-inverse-surface">Household Cloud Sync</h2>
+            <h2 id="household-link-modal-title" class="font-headline text-xl font-black text-inverse-surface">Household Cloud Sync</h2>
           </div>
-          <button id="household-modal-close" class="text-on-surface-variant hover:text-error text-2xl p-1">
-            <span class="material-symbols-outlined">close</span>
+          <button id="household-modal-close" type="button" aria-label="Close Household Cloud Sync" class="text-on-surface-variant hover:text-error text-2xl p-1">
+            <span class="material-symbols-outlined" aria-hidden="true">close</span>
           </button>
         </div>
 
@@ -322,11 +323,22 @@ export function renderHouseholdLinkModal() {
   `;
 }
 
+export function closeHouseholdModal() {
+  if (!isHouseholdModalOpen) return false;
+  isHouseholdModalOpen = false;
+  store.notify();
+  return true;
+}
+
 export function initHouseholdModal() {
   window.addEventListener('open-household-modal', () => {
     if (!store.isParentUnlocked()) return;
     isHouseholdModalOpen = true;
     store.notify();
+  });
+
+  window.addEventListener('close-household-modal', () => {
+    closeHouseholdModal();
   });
 }
 

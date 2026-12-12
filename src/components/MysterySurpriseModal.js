@@ -4,6 +4,7 @@ import { speakRex } from '../services/voiceService.js';
 import confetti from 'canvas-confetti';
 import { escapeHtml } from '../utils/escapeHtml.js';
 import { renderRewardImage } from '../utils/rewardGraphics.js';
+import { modalDialogAttrs } from '../utils/modalDialogA11y.js';
 
 let currentTaps = 0;
 let isRevealed = false;
@@ -42,7 +43,7 @@ export function renderMysterySurpriseModal() {
       <div id="mystery-crack-flash" class="absolute inset-0 bg-white opacity-0 pointer-events-none transition-opacity duration-300 z-40"></div>
 
       <!-- Modal Card -->
-      <div class="relative z-20 w-full max-w-lg bg-surface-container rounded-3xl p-6 sm:p-8 border-4 ${
+      <div ${modalDialogAttrs('mystery-surprise', 'mystery-surprise-modal-title')} class="relative z-20 w-full max-w-lg bg-surface-container rounded-3xl p-6 sm:p-8 border-4 ${
         isEgg ? 'border-primary' : 'border-secondary'
       } shadow-[0_20px_60px_rgba(0,0,0,0.8)] flex flex-col items-center text-center gap-5">
         
@@ -59,7 +60,7 @@ export function renderMysterySurpriseModal() {
             ${isEgg ? 'Mystery Companion Egg' : 'Mystery Treasure Chest'}
           </span>
 
-          <h2 class="font-headline text-2xl sm:text-3xl font-black text-inverse-surface text-shadow mt-1">
+          <h2 id="mystery-surprise-modal-title" class="font-headline text-2xl sm:text-3xl font-black text-inverse-surface text-shadow mt-1">
             ${
               isRevealed
                 ? (isEgg ? 'Hatched Successfully! 🐣' : 'Treasure Unlocked! 💎')
@@ -106,7 +107,7 @@ export function renderMysterySurpriseModal() {
             </div>
 
             <!-- Big Clickable Egg / Chest Object -->
-            <button type="button" id="mystery-tap-target" class="btn-reset relative w-48 h-48 sm:w-56 sm:h-56 flex items-center justify-center cursor-pointer group active:scale-95 transition-transform duration-100 rounded-3xl" aria-label="${isEgg ? 'Tap to hatch mystery companion egg' : 'Tap to crack mystery treasure chest'}, ${remainingTaps} tap${remainingTaps === 1 ? '' : 's'} remaining">
+            <button type="button" id="mystery-tap-target" class="btn-reset relative w-48 h-48 sm:w-56 sm:h-56 flex items-center justify-center cursor-pointer group active:scale-95 transition-transform duration-100 rounded-3xl focus-visible:outline-none focus-visible:ring-4 ${isEgg ? 'focus-visible:ring-primary' : 'focus-visible:ring-secondary'}" aria-label="${isEgg ? 'Tap to hatch mystery companion egg' : 'Tap to crack mystery treasure chest'}, ${remainingTaps} tap${remainingTaps === 1 ? '' : 's'} remaining">
               
               <!-- Radiant Aura Rings -->
               <div class="absolute inset-0 rounded-full ${

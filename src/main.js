@@ -11,12 +11,12 @@ import { firebaseStorageService } from './services/firebaseStorageService.js';
 import { isFirebaseAvailable } from './config/firebase.js';
 
 // Layout Components
-import { renderLandingAuthModal, attachLandingAuthModalListeners } from './components/LandingAuthModal.js';
+import { renderLandingAuthModal, attachLandingAuthModalListeners, handleLandingAuthEscape } from './components/LandingAuthModal.js';
 import { renderTopHeader, attachTopHeaderListeners } from './components/TopHeader.js';
 import { renderBottomNav, attachBottomNavListeners } from './components/BottomNav.js';
-import { renderRewardModal, attachRewardModalListeners } from './components/RewardModal.js';
-import { renderParentLockModal, initParentLockModal, attachParentLockListeners } from './components/ParentLockModal.js';
-import { renderHouseholdLinkModal, initHouseholdModal, attachHouseholdLinkModalListeners } from './components/HouseholdLinkModal.js';
+import { renderRewardModal, attachRewardModalListeners, dismissRewardModal } from './components/RewardModal.js';
+import { renderParentLockModal, initParentLockModal, attachParentLockListeners, closeParentModal } from './components/ParentLockModal.js';
+import { renderHouseholdLinkModal, initHouseholdModal, attachHouseholdLinkModalListeners, closeHouseholdModal } from './components/HouseholdLinkModal.js';
 import { renderPetSelectionModal, attachPetSelectionModalListeners } from './components/PetSelectionModal.js';
 import { renderOnboardingWizardModal, attachOnboardingWizardModalListeners } from './components/OnboardingWizardModal.js';
 import { renderPetLockerModal, attachPetLockerModalListeners } from './components/PetLockerModal.js';
@@ -44,6 +44,13 @@ import { initParentNotifications } from './services/parentNotifyService.js';
 import { initAnalytics } from './services/analyticsService.js';
 import { destroyActiveCanvas } from './utils/activeViewCanvasRegistry.js';
 import { isExistingActiveHousehold } from './utils/householdHeuristics.js';
+import {
+  initModalDialogA11y,
+  captureFocusBeforeRender,
+  syncModalDialogA11y,
+  registerModalDismissHandler,
+  setFallbackEscapeHandler
+} from './utils/modalDialogA11y.js';
 
 const app = document.getElementById('app');
 
@@ -58,103 +65,9 @@ const PET_SANCTUARY_VIEW_NAMES = ['pet_sanctuary', 'pet-sanctuary', 'pet_pen', '
 const DANCE_PARTY_VIEW_NAMES = ['dance_party', 'teamwork-preview', 'teamwork_preview', '/teamwork-preview', '/teamwork_preview'];
 const BATTLE_VIEW_NAMES = ['battle', 'ar_battle', 'dental_battle', 'boost', '/boost'];
 
-// Every view/modal is a full app.innerHTML replace with no DOM diffing, so a
-// re-render triggered by anything unrelated to the field the user is
-// actively editing (a remote household sync, a background timer, another
-// button elsewhere on the same screen) would otherwise destroy and recreate
-// the focused <input>/<textarea> from its static template value, silently
-// discarding whatever the user had just typed and dropping focus. Capture
-// the in-progress edit before the replace and restore it into the freshly
-// rendered element (by id) afterward so typing survives any re-render that
-// happens to land mid-edit.
-function escapeAttrSelectorValue(value) {
-  const str = String(value);
-  if (typeof CSS !== 'undefined' && typeof CSS.escape === 'function') {
-    return CSS.escape(str);
-  }
-  return str.replace(/\\/g, '\\\\').replace(/"/g, '\\"');
-}
-
-function buildDeterministicControlSelector(el) {
-  const attrs = el.attributes ? Array.from(el.attributes) : [];
-  const dataAttrs = attrs
-    .filter((a) => a.name.startsWith('data-') && a.name !== 'data-aria-tab-keyboard-bound')
-    .sort((a, b) => a.name.localeCompare(b.name));
-  if (dataAttrs.length === 0) return null;
-  const tag = (el.tagName || '').toLowerCase();
-  const attrParts = dataAttrs
-    .map((a) => `[${a.name}="${escapeAttrSelectorValue(a.value)}"]`)
-    .join('');
-  return `${tag}${attrParts}`;
-}
-
-function isAriaControlElement(el) {
-  if (!el || typeof el.getAttribute !== 'function') return false;
-  const role = el.getAttribute('role');
-  if (role === 'tab' || role === 'switch') return true;
-  if (el.hasAttribute('aria-pressed') || el.hasAttribute('aria-current')) return true;
-  if (el.hasAttribute('data-nav-id')) return true;
-  return false;
-}
-
-function captureFocusedFieldState() {
-  const el = document.activeElement;
-  if (!el || !app.contains(el)) return null;
-  const tag = el.tagName;
-  if (tag === 'INPUT' || tag === 'TEXTAREA') {
-    if (!el.id) return null;
-    return {
-      kind: 'field',
-      id: el.id,
-      value: el.value,
-      selectionStart: el.selectionStart,
-      selectionEnd: el.selectionEnd
-    };
-  }
-  if (isAriaControlElement(el)) {
-    if (el.id) {
-      return { kind: 'control', id: el.id };
-    }
-    const selector = buildDeterministicControlSelector(el);
-    if (selector) {
-      return { kind: 'control', selector };
-    }
-  }
-  return null;
-}
-
-function restoreFocusedFieldState(saved) {
-  if (!saved) return;
-  if (saved.kind === 'control') {
-    let target = null;
-    if (saved.id) {
-      target = document.getElementById(saved.id);
-    } else if (saved.selector) {
-      try {
-        target = app.querySelector(saved.selector);
-      } catch {
-        target = null;
-      }
-    }
-    if (!target || target.disabled) return;
-    try {
-      target.focus({ preventScroll: true });
-    } catch {
-      target.focus();
-    }
-    return;
-  }
-
-  const el = document.getElementById(saved.id);
-  if (!el || (el.tagName !== 'INPUT' && el.tagName !== 'TEXTAREA')) return;
-  el.value = saved.value;
-  try {
-    el.setSelectionRange(saved.selectionStart, saved.selectionEnd);
-  } catch {
-    // Some input types (e.g. number, email) don't support selection ranges
-  }
-  el.focus();
-}
+// Focus capture and restoration across full app.innerHTML replacements (in-progress
+// <input>/<textarea> edits, ARIA tab/switch/pressed controls, and active modal dialog
+// controls/openers) is coordinated by src/utils/modalDialogA11y.js.
 
 // Fetches a screen's script, then renders again (whatever screen is current by then). A failed
 // fetch renders the retry card from renderViewLoading().
@@ -230,7 +143,7 @@ function _renderAppInternal() {
   // can fire while the user is mid-edit on a text field (e.g. typing a
   // household join code on the landing screen while Firebase auth state
   // resolves in the background).
-  const savedFocusedField = captureFocusedFieldState();
+  const beforeRenderFocus = captureFocusBeforeRender(app);
   const savedFieldDrafts = captureFieldDrafts(app);
 
   // Stop any canvas-backed view's requestAnimationFrame loop from the
@@ -354,7 +267,7 @@ function _renderAppInternal() {
         </div>
       </div>
     `;
-    restoreFocusedFieldState(savedFocusedField);
+    syncModalDialogA11y({ appRoot: app, beforeRenderFocus });
     return;
   }
 
@@ -381,7 +294,7 @@ function _renderAppInternal() {
       </div>
     `;
     attachLandingAuthModalListeners();
-    restoreFocusedFieldState(savedFocusedField);
+    syncModalDialogA11y({ appRoot: app, beforeRenderFocus });
     return;
   }
 
@@ -533,7 +446,7 @@ function _renderAppInternal() {
   attachGiftCrateListeners();
   attachViewListeners();
   restoreFieldDrafts(savedFieldDrafts);
-  restoreFocusedFieldState(savedFocusedField);
+  syncModalDialogA11y({ appRoot: app, beforeRenderFocus });
   ensureModelViewerIfUsed(app);
   ensureAndikaIfUsed(app);
   applyModelTints(app);
@@ -630,22 +543,54 @@ function handleStateUpdate() {
   });
 }
 
-// Global Keyboard Escape handler for modals (Modern Web Baseline)
-window.addEventListener('keydown', (e) => {
-  if (e.key === 'Escape') {
-    store.closeReward();
-    window.dispatchEvent(new CustomEvent('close-parent-lock'));
-    window.dispatchEvent(new CustomEvent('close-household-modal'));
-    if (store.getState().liveRex?.isOpen) {
-      store.toggleLiveRexModal(false);
-      if (geminiLiveService.isActive) {
-        geminiLiveService.disconnect();
-      }
-      rexEngine.stop();
-      stopRex();
+// Unified ARIA modal dialog keyboard & Escape stack controller
+registerModalDismissHandler('landing-auth', () => handleLandingAuthEscape());
+registerModalDismissHandler('reward', () => dismissRewardModal());
+registerModalDismissHandler('parent-lock', () => {
+  closeParentModal();
+  return true;
+});
+registerModalDismissHandler('household-link', () => closeHouseholdModal());
+registerModalDismissHandler('pet-selection', () => {
+  const modal = store.getState().petSelectionModal;
+  if (!modal || !modal.isOpen || modal.type === 'starter') {
+    return false;
+  }
+  store.closePetSelectionModal();
+  return true;
+});
+registerModalDismissHandler('pet-locker', () => {
+  store.closePetLockerModal();
+  return true;
+});
+registerModalDismissHandler('mystery-surprise', () => {
+  store.closeMysterySurprise();
+  return true;
+});
+registerModalDismissHandler('hygiene-reminder', () => {
+  store.closeHygieneReminder();
+  return true;
+});
+registerModalDismissHandler('gift-crate', () => {
+  if (typeof window.closeGiftCrateModal === 'function') {
+    window.closeGiftCrateModal();
+  } else {
+    store.state.activeUnboxingCrateId = null;
+    store.notify();
+  }
+  return true;
+});
+setFallbackEscapeHandler(() => {
+  if (store.getState().liveRex?.isOpen) {
+    store.toggleLiveRexModal(false);
+    if (geminiLiveService.isActive) {
+      geminiLiveService.disconnect();
     }
+    rexEngine.stop();
+    stopRex();
   }
 });
+initModalDialogA11y();
 
 // Initial Listeners & Store Subscription
 initTactileSoundEngine();

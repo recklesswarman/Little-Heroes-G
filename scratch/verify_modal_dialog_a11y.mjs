@@ -1,0 +1,122 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { modalDialogAttrs } from '../src/utils/modalDialogA11y.js';
+
+const root = process.cwd();
+const read = (rel) => fs.readFileSync(path.join(root, rel), 'utf8');
+
+console.log('🧪 Verifying shared ARIA dialog controller and all 10 modal components...');
+
+// 1. Verify modalDialogAttrs output
+const attrs = modalDialogAttrs('test-modal', 'test-title');
+assert.ok(attrs.includes('role="dialog"'), 'modalDialogAttrs must include role="dialog"');
+assert.ok(attrs.includes('aria-modal="true"'), 'modalDialogAttrs must include aria-modal="true"');
+assert.ok(attrs.includes('aria-labelledby="test-title"'), 'modalDialogAttrs must include aria-labelledby');
+assert.ok(attrs.includes('data-modal-id="test-modal"'), 'modalDialogAttrs must include data-modal-id');
+assert.ok(attrs.includes('tabindex="-1"'), 'modalDialogAttrs must include tabindex="-1"');
+
+// 2. Verify all 10 modal components use modalDialogAttrs and have matching heading IDs
+const modalSpecs = [
+  { file: 'src/components/LandingAuthModal.js', modalId: 'landing-auth', titleId: 'landing-auth-modal-title' },
+  { file: 'src/components/RewardModal.js', modalId: 'reward', titleId: 'reward-modal-title' },
+  { file: 'src/components/ParentLockModal.js', modalId: 'parent-lock', titleId: 'parent-lock-modal-title' },
+  { file: 'src/components/HouseholdLinkModal.js', modalId: 'household-link', titleId: 'household-link-modal-title' },
+  { file: 'src/components/PetSelectionModal.js', modalId: 'pet-selection', titleId: 'pet-selection-modal-title' },
+  { file: 'src/components/PetLockerModal.js', modalId: 'pet-locker', titleId: 'pet-locker-modal-title' },
+  { file: 'src/components/MysterySurpriseModal.js', modalId: 'mystery-surprise', titleId: 'mystery-surprise-modal-title' },
+  { file: 'src/components/HygieneReminderModal.js', modalId: 'hygiene-reminder', titleId: 'hygiene-reminder-modal-title' },
+  { file: 'src/components/GiftCrateModal.js', modalId: 'gift-crate', titleId: 'gift-crate-modal-title' },
+  { file: 'src/components/ChorePhotoProofModal.js', modalId: 'chore-photo-proof', titleId: 'chore-photo-modal-title' }
+];
+
+for (const spec of modalSpecs) {
+  const src = read(spec.file);
+  assert.ok(
+    src.includes(`modalDialogAttrs('${spec.modalId}', '${spec.titleId}')`),
+    `${spec.file} must apply modalDialogAttrs('${spec.modalId}', '${spec.titleId}')`
+  );
+  assert.ok(
+    src.includes(`id="${spec.titleId}"`),
+    `${spec.file} must render heading with id="${spec.titleId}"`
+  );
+}
+
+// 3. Verify all 6 icon-only close buttons have explicit aria-label
+const closeButtonChecks = [
+  { file: 'src/components/ParentLockModal.js', id: 'parent-modal-close' },
+  { file: 'src/components/HouseholdLinkModal.js', id: 'household-modal-close' },
+  { file: 'src/components/PetSelectionModal.js', id: 'pet-selection-close-btn' },
+  { file: 'src/components/PetLockerModal.js', id: 'pet-locker-close-btn' },
+  { file: 'src/components/GiftCrateModal.js', id: 'gift-crate-close-btn' },
+  { file: 'src/components/ChorePhotoProofModal.js', id: 'chore-modal-close-btn' }
+];
+
+for (const check of closeButtonChecks) {
+  const src = read(check.file);
+  const regex = new RegExp(`<button[^>]*id="${check.id}"[^>]*aria-label="[^"]+"`, 's');
+  assert.ok(regex.test(src), `${check.file}: #${check.id} must have a non-empty aria-label`);
+}
+
+// 4. Verify MysterySurpriseModal uses native <button type="button" id="mystery-tap-target">
+const mysterySrc = read('src/components/MysterySurpriseModal.js');
+assert.ok(
+  /<button[\s\S]*?type="button"[\s\S]*?id="mystery-tap-target"/.test(mysterySrc),
+  'MysterySurpriseModal #mystery-tap-target must be a native <button type="button">'
+);
+assert.ok(
+  mysterySrc.includes("target.addEventListener('click'"),
+  'MysterySurpriseModal #mystery-tap-target must bind click listener for keyboard + pointer activation'
+);
+
+// 5. Verify ChorePhotoProofModal file inputs are sr-only (keyboard-operable) and lifecycle is synced
+const choreSrc = read('src/components/ChorePhotoProofModal.js');
+const primerCardSrc = read('src/components/PermissionPrimerCard.js');
+assert.ok(
+  choreSrc.includes("fileInputId: 'chore-file-input-fallback'") &&
+    primerCardSrc.includes('accept="${accept}" class="sr-only"'),
+  'ChorePhotoProofModal #chore-file-input-fallback via PermissionPrimerCard must use sr-only instead of hidden'
+);
+assert.ok(
+  choreSrc.includes('id="chore-file-input"') && choreSrc.includes('class="sr-only"'),
+  'ChorePhotoProofModal #chore-file-input must use sr-only instead of hidden'
+);
+assert.ok(
+  choreSrc.includes('syncModalDialogA11y'),
+  'ChorePhotoProofModal must call syncModalDialogA11y on open/close'
+);
+assert.ok(
+  choreSrc.includes("registerModalDismissHandler('chore-photo-proof'"),
+  'ChorePhotoProofModal must register its Escape dismiss handler'
+);
+
+// 6. Verify HouseholdLinkModal listens to close-household-modal
+const householdSrc = read('src/components/HouseholdLinkModal.js');
+assert.ok(
+  householdSrc.includes("window.addEventListener('close-household-modal'"),
+  'HouseholdLinkModal must handle close-household-modal event'
+);
+
+// 7. Verify main.js integrates captureFocusBeforeRender, syncModalDialogA11y, and initModalDialogA11y
+const mainSrc = read('src/main.js');
+assert.ok(mainSrc.includes('captureFocusBeforeRender(app)'), 'main.js must capture focus before innerHTML replace');
+assert.ok(mainSrc.includes('syncModalDialogA11y({ appRoot: app, beforeRenderFocus })'), 'main.js must call syncModalDialogA11y after render');
+assert.ok(mainSrc.includes('initModalDialogA11y()'), 'main.js must initialize modalDialogA11y');
+for (const id of [
+  'landing-auth',
+  'reward',
+  'parent-lock',
+  'household-link',
+  'pet-selection',
+  'pet-locker',
+  'mystery-surprise',
+  'hygiene-reminder',
+  'gift-crate'
+]) {
+  assert.ok(
+    mainSrc.includes(`registerModalDismissHandler('${id}'`),
+    `main.js must register Escape dismiss handler for ${id}`
+  );
+}
+
+console.log('✅ All 10 modal components and shared ARIA dialog controller passed static & contract checks!');

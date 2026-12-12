@@ -64,10 +64,10 @@ export function renderPermissionPrimerCard({
       const accept = escapeHtml(action.accept || 'image/*');
       const labelId = action.id ? `id="${escapeHtml(action.id)}"` : '';
       return `
-        <label ${labelId} class="${baseClasses}">
+        <label ${labelId} for="${inputId}" class="relative ${baseClasses} focus-within:ring-2 focus-within:ring-primary focus-within:ring-offset-2 focus-within:ring-offset-slate-900">
           ${iconHtml}
           <span>${escapeHtml(action.label)}</span>
-          <input type="file" id="${inputId}" accept="${accept}" class="hidden" />
+          <input type="file" id="${inputId}" accept="${accept}" class="sr-only" />
         </label>
       `;
     }
@@ -93,10 +93,10 @@ export function renderPermissionPrimerCard({
       const accept = escapeHtml(action.accept || 'image/*');
       const labelId = action.id ? `id="${escapeHtml(action.id)}"` : '';
       return `
-        <label ${labelId} class="${baseClasses}">
+        <label ${labelId} for="${inputId}" class="relative ${baseClasses} focus-within:ring-2 focus-within:ring-primary focus-within:ring-offset-2 focus-within:ring-offset-slate-900">
           ${iconHtml}
           <span>${escapeHtml(action.label)}</span>
-          <input type="file" id="${inputId}" accept="${accept}" class="hidden" />
+          <input type="file" id="${inputId}" accept="${accept}" class="sr-only" />
         </label>
       `;
     }
