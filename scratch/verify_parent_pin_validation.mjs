@@ -72,9 +72,9 @@ const modalTmp = fs.mkdtempSync(path.join(os.tmpdir(), 'parent-lock-modal-'));
 const modalStubs = {
   'store.js': `export const store = globalThis.__MOCK_STORE__;`,
   'sfx.js': `export const Sound = new Proxy({}, { get: () => () => {} });`,
-  'passkeyClient.js': `export const isPlatformPasskeyAvailable = async () => Boolean(globalThis.__PASSKEY_AVAILABLE__); export const authenticateWithPasskey = async () => ({ unlocked: false });`,
+  'passkeyClient.js': `export const isPlatformPasskeyAvailable = async () => Boolean(globalThis.__PASSKEY_AVAILABLE__); export const authenticateWithPasskey = async () => ({ unlocked: false }); export const getCurrentRpId = () => 'localhost'; export const listPasskeys = async () => (globalThis.__PASSKEY_AVAILABLE__ ? [{ id: 'cred-1', label: 'Device', rpId: 'localhost' }] : []);`,
   'ledgerClient.js': `export const ledgerClient = { getActiveHouseholdCode: () => '', run: async () => ({ unlocked: false }) };`,
-  'walletService.js': `export const isLegacyLedger = () => true;`,
+  'walletService.js': `export const isLegacyLedger = () => !Boolean(globalThis.__PASSKEY_AVAILABLE__);`,
   'voiceService.js': `export const speakRex = () => {};`,
   'entry.js': `export * from '${ROOT}/src/components/ParentLockModal.js';`
 };

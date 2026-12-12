@@ -232,6 +232,30 @@ async function run() {
     );
     console.log('  ✅ Passkeys (counter 0->0 repeat, replay rejected, non-increasing non-zero rejected, independent of PIN lockout) verified');
 
+    // 4b. listPasskeys: returns non-sensitive metadata only (no publicKey/counter), supports rpId filter, rejects non-members
+    const listedAll = await dispatchLedgerAction(adminDb, KID_AUTH, {
+      action: 'listPasskeys',
+      code: CODE,
+      args: {}
+    }, { nowMs: BASE_NOW + 120 });
+    assert.equal(listedAll.passkeys.length, 2, 'listPasskeys should return both registered passkeys');
+    for (const pk of listedAll.passkeys) {
+      assert.deepEqual(Object.keys(pk).sort(), ['createdAt', 'id', 'label', 'rpId'], 'listPasskeys must only return non-sensitive metadata');
+      assert.equal('publicKey' in pk, false, 'publicKey must never be returned');
+      assert.equal('counter' in pk, false, 'counter must never be returned');
+    }
+    const listedFiltered = await dispatchLedgerAction(adminDb, KID_AUTH, {
+      action: 'listPasskeys',
+      code: CODE,
+      args: { rpId: 'other.example.com' }
+    }, { nowMs: BASE_NOW + 120 });
+    assert.equal(listedFiltered.passkeys.length, 0, 'listPasskeys rpId filter should exclude non-matching hosts');
+    await expectHttpsError(
+      dispatchLedgerAction(adminDb, { uid: 'stranger_uid' }, { action: 'listPasskeys', code: CODE, args: {} }, { nowMs: BASE_NOW + 120 }),
+      'non-member listPasskeys must be rejected'
+    );
+    console.log('  ✅ listPasskeys (metadata-only, rpId filter, member-gated) verified');
+
     // 5. Seed reward_rules & catalog via parent session
     await dispatchLedgerAction(adminDb, PARENT_AUTH, { action: 'verifyParentPin', code: CODE, args: { pin: '4321' } }, { nowMs: BASE_NOW });
     await dispatchLedgerAction(adminDb, PARENT_AUTH, {

@@ -971,17 +971,19 @@ class FirestoreSyncService {
         updatedAt: timestamp,
         lastWriterSessionId: this.sessionId,
         lastWriterDeviceId: this.deviceId,
-        devices: { [this.deviceId]: myDeviceRecord },
-        revokedDeviceIds: state.revokedDeviceIds || []
+        devices: { [this.deviceId]: myDeviceRecord }
       };
 
-      // Only include parentUids / parentEmails when non-empty so non-parent devices never
-      // overwrite Firestore's parent claims with [] (which triggers permission-denied).
-      if (Array.isArray(state.household?.parentUids) && state.household.parentUids.length > 0) {
-        pushPayload.parentUids = state.household.parentUids;
-      }
-      if (Array.isArray(state.household?.parentEmails) && state.household.parentEmails.length > 0) {
-        pushPayload.parentEmails = state.household.parentEmails;
+      if (!isAuthoritative) {
+        pushPayload.revokedDeviceIds = state.revokedDeviceIds || [];
+        // Only include parentUids / parentEmails when non-empty so non-parent devices never
+        // overwrite Firestore's parent claims with [] (which triggers permission-denied).
+        if (Array.isArray(state.household?.parentUids) && state.household.parentUids.length > 0) {
+          pushPayload.parentUids = state.household.parentUids;
+        }
+        if (Array.isArray(state.household?.parentEmails) && state.household.parentEmails.length > 0) {
+          pushPayload.parentEmails = state.household.parentEmails;
+        }
       }
 
       if (!isAuthoritative) {

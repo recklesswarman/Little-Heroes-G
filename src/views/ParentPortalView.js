@@ -12,7 +12,13 @@ import { getBuildLabel } from '../components/TopHeader.js';
 import { setFridgeMode } from '../services/fridgeModeService.js';
 import { safeImageUrl } from '../utils/safeImageUrl.js';
 import { renderFormField, renderAccessibleImage } from '../utils/formFieldHelpers.js';
-import { registerPasskey, isPasskeySupported } from '../services/passkeyClient.js';
+import {
+  registerPasskey,
+  removePasskey,
+  listPasskeys,
+  isPasskeySupported,
+  getCurrentRpId
+} from '../services/passkeyClient.js';
 import { ledgerClient } from '../services/ledgerClient.js';
 import { walletService } from '../services/walletService.js';
 import { getTaskVisualSvg } from '../utils/taskVisuals.js';
@@ -155,6 +161,40 @@ let isNewHouseholdModalOpen = false;
 let selectedAvatarUrl = KID_AVATARS[0].url;
 let activeParentInsights = null;
 let isLoadingInsights = false;
+let enrolledPasskeys = [];
+let enrolledPasskeysLoadedForCode = null;
+let enrolledPasskeysLoading = false;
+let passkeyActionFeedback = null; // { text: string, isError: boolean } | null
+
+export function setEnrolledPasskeysForTest(list, code = null) {
+  enrolledPasskeys = Array.isArray(list) ? list.map((item) => ({ ...item })) : [];
+  enrolledPasskeysLoadedForCode = code;
+  enrolledPasskeysLoading = false;
+  passkeyActionFeedback = null;
+}
+
+async function _refreshEnrolledPasskeys(householdCode, { force = false } = {}) {
+  const code = String(householdCode || '').trim().toUpperCase();
+  if (!code || walletService.isLegacyLedger()) {
+    enrolledPasskeys = [];
+    enrolledPasskeysLoadedForCode = null;
+    enrolledPasskeysLoading = false;
+    return;
+  }
+  if (!force && (enrolledPasskeysLoading || enrolledPasskeysLoadedForCode === code)) return;
+  enrolledPasskeysLoading = true;
+  try {
+    const items = await listPasskeys({ code });
+    enrolledPasskeys = Array.isArray(items) ? items : [];
+    enrolledPasskeysLoadedForCode = code;
+  } catch {
+    // Keep existing list on transient error; inline actions report their own errors
+    enrolledPasskeysLoadedForCode = code;
+  } finally {
+    enrolledPasskeysLoading = false;
+    store.notify();
+  }
+}
 
 // The six companion archetypes the Studio can craft (module scope: the render and the click handlers both use it).
 const STUDIO_PET_THEMES = [
@@ -4119,7 +4159,7 @@ export function renderParentPortalView() {
       <!-- TAB 7: Sliders & Settings -->
       ${
         activeAdminTab === 'settings'
-          ? renderSettingsTab({ heroes, settings, editingCompanionPhraseId })
+          ? renderSettingsTab({ heroes, settings, editingCompanionPhraseId, enrolledPasskeys, enrolledPasskeysLoading, passkeyActionFeedback })
           : ''
       }
 
@@ -4648,7 +4688,7 @@ export function attachParentPortalListeners() {
       // on plain-HTTP devices like the Pi). Only Fingerprint can be switched off.
       if (type !== 'biometrics') return;
       Sound.click();
-      store.updateParentSettings({ biometricsEnabled: settings.biometricsEnabled === false });
+      store.updateParentSettings({ biometricsEnabled: !Boolean(settings.biometricsEnabled) });
     });
   });
 
@@ -4685,29 +4725,82 @@ export function attachParentPortalListeners() {
   }
 
   const testBioBtn = document.getElementById('test-biometric-btn');
-  const bioFeedback = document.getElementById('biometric-test-feedback');
+  const currentHouseholdCode = String(
+    store.getState().household?.syncCode || ledgerClient.getActiveHouseholdCode() || ''
+  ).trim().toUpperCase();
+
+  if (activeAdminTab === 'settings' && !walletService.isLegacyLedger() && currentHouseholdCode) {
+    _refreshEnrolledPasskeys(currentHouseholdCode);
+  }
+
   if (testBioBtn) {
     testBioBtn.addEventListener('click', async () => {
+      if (testBioBtn.disabled) return;
       Sound.click();
+      testBioBtn.disabled = true;
+      passkeyActionFeedback = null;
       try {
         const label = getDeviceFriendlyName();
-        const res = await registerPasskey(label);
+        const res = await registerPasskey(label, { code: currentHouseholdCode || undefined });
         if (res && res.registered) {
           Sound.fanfare();
-          if (bioFeedback) {
-            bioFeedback.textContent = '✓ Fingerprint passkey registered on this device!';
-            bioFeedback.className = 'text-[10px] font-black text-primary';
-          }
+          store.updateParentSettings({ biometricsEnabled: true });
+          passkeyActionFeedback = {
+            text: '✓ Fingerprint passkey registered on this device!',
+            isError: false
+          };
+          await _refreshEnrolledPasskeys(currentHouseholdCode, { force: true });
         }
       } catch (err) {
         Sound.hit();
-        if (bioFeedback) {
-          bioFeedback.textContent = '✕ ' + (err.message || 'Passkey setup failed.');
-          bioFeedback.className = 'text-[10px] font-bold text-error';
+        passkeyActionFeedback = {
+          text: '✕ ' + (err?.message || 'Passkey setup failed.'),
+          isError: true
+        };
+        store.notify();
+      } finally {
+        const btnAfter = document.getElementById('test-biometric-btn');
+        if (btnAfter && !walletService.isLegacyLedger() && isPasskeySupported()) {
+          btnAfter.disabled = false;
         }
       }
     });
   }
+
+  document.querySelectorAll('.remove-passkey-btn').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const credentialId = btn.getAttribute('data-passkey-id') || '';
+      if (!credentialId || btn.disabled) return;
+      Sound.click();
+      btn.disabled = true;
+      btn.textContent = 'Removing…';
+      passkeyActionFeedback = null;
+      try {
+        await removePasskey(credentialId, { code: currentHouseholdCode || undefined });
+        Sound.fanfare();
+        enrolledPasskeys = enrolledPasskeys.filter((pk) => pk.id !== credentialId);
+        const currentRpId = getCurrentRpId();
+        const remainingForRp = enrolledPasskeys.filter(
+          (pk) => String(pk.rpId || '').toLowerCase() === currentRpId
+        );
+        if (enrolledPasskeys.length === 0 || remainingForRp.length === 0) {
+          store.updateParentSettings({ biometricsEnabled: false });
+        }
+        passkeyActionFeedback = {
+          text: '✓ Passkey removed.',
+          isError: false
+        };
+        await _refreshEnrolledPasskeys(currentHouseholdCode, { force: true });
+      } catch (err) {
+        Sound.hit();
+        passkeyActionFeedback = {
+          text: '✕ ' + (err?.message || 'Could not remove passkey.'),
+          isError: true
+        };
+        store.notify();
+      }
+    });
+  });
 
   document.querySelectorAll('.revoke-ledger-member-btn').forEach((btn) => {
     attachTwoTapConfirm(btn, async () => {
