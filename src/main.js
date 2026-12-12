@@ -421,16 +421,22 @@ function _renderAppInternal() {
       ({ mainContent, attachViewListeners } = lazyView('dino_workout', 'renderDinoWorkoutView', 'attachDinoWorkoutListeners'));
       break;
     case 'pet_roster':
-      ({ mainContent, attachViewListeners } = lazyView('pet_roster', 'renderPetRosterView', 'attachPetRosterListeners'));
+      store.state.activeView = 'pet_sanctuary';
+      store.getPetSanctuaryState().activeDrawer = 'roster';
+      ({ mainContent, attachViewListeners } = lazyView('pet_sanctuary', 'renderPetSanctuaryView', 'attachPetSanctuaryListeners'));
       break;
     case 'pet_detail':
       ({ mainContent, attachViewListeners } = lazyView('pet_detail', 'renderPetDetailView', 'attachPetDetailListeners'));
       break;
     case 'pet_bath':
-      ({ mainContent, attachViewListeners } = lazyView('pet_bath', 'renderPetBathView', 'attachPetBathListeners'));
+      store.state.activeView = 'pet_sanctuary';
+      store.getPetSanctuaryState().activeDrawer = 'bath';
+      ({ mainContent, attachViewListeners } = lazyView('pet_sanctuary', 'renderPetSanctuaryView', 'attachPetSanctuaryListeners'));
       break;
     case 'pet_locker':
-      ({ mainContent, attachViewListeners } = lazyView('pet_locker', 'renderPetLockerView', 'attachPetLockerListeners'));
+      store.state.activeView = 'pet_sanctuary';
+      store.getPetSanctuaryState().activeDrawer = 'wardrobe';
+      ({ mainContent, attachViewListeners } = lazyView('pet_sanctuary', 'renderPetSanctuaryView', 'attachPetSanctuaryListeners'));
       break;
     case 'shop':
       ({ mainContent, attachViewListeners } = lazyView('shop', 'renderShopView', 'attachShopListeners'));
@@ -582,6 +588,16 @@ function _renderAppInternal() {
 
 let lastRenderedView = null;
 let activeTransition = null;
+let renderScheduled = false;
+let renderRafId = null;
+
+function cancelScheduledRender() {
+  if (renderRafId !== null && typeof cancelAnimationFrame === 'function') {
+    cancelAnimationFrame(renderRafId);
+  }
+  renderRafId = null;
+  renderScheduled = false;
+}
 
 function applyReadingFontMode() {
   try {
@@ -591,7 +607,7 @@ function applyReadingFontMode() {
   } catch {}
 }
 
-function handleStateUpdate() {
+function flushStateUpdate() {
   applyReadingFontMode();
   const currentView = store.getState().activeView;
   const isViewChange = lastRenderedView !== null && lastRenderedView !== currentView;
@@ -645,6 +661,20 @@ function handleStateUpdate() {
   }
 
   renderApp();
+}
+
+function handleStateUpdate() {
+  if (typeof requestAnimationFrame !== 'function') {
+    flushStateUpdate();
+    return;
+  }
+  if (renderScheduled) return;
+  renderScheduled = true;
+  renderRafId = requestAnimationFrame(() => {
+    renderScheduled = false;
+    renderRafId = null;
+    flushStateUpdate();
+  });
 }
 
 // Global Keyboard Escape handler for modals (Modern Web Baseline)
@@ -758,6 +788,7 @@ window.addEventListener('popstate', () => {
 });
 
 // Stage 1: Initial Shell / Dashboard Render (from localStorage, before cloud SDKs download)
+cancelScheduledRender();
 renderApp();
 
 // Stage 2: Post-Paint Async Cloud Bootstrap (Firebase Auth + Firestore Real-Time Sync)

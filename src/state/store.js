@@ -12,7 +12,7 @@ import {
   sanitizeFocusHabits,
   resolveEffectiveFocusHabits
 } from '../../shared/heroPersonalization.js';
-import { PETS_DATABASE, getPetById, getPetArchetype, getPetBondBonus, SANCTUARY_TREATS, makePetSvg, getPetLevelData, calculatePetStatBonus, getDailyRotatingPetCoach } from '../data/petsData.js';
+import { PETS_DATABASE, getPetById, getPetArchetype, getPetBondBonus, SANCTUARY_TREATS, makePetSvg, getPetLevelData, calculatePetStatBonus, getDailyRotatingPetCoach, getWorkoutById } from '../data/petsData.js';
 import { PROFILE_THEMES } from '../data/profileThemesData.js';
 import { generate3DIcon } from '../utils/graphicsGenerator.js';
 import { ROUTINES, HABIT_ISLANDS } from '../constants/routines.js';
@@ -596,6 +596,7 @@ const defaultState = {
   // Parent Settings & Difficulty Sliders
   parentSettings: {
     pin: '1234',
+    pinConfigured: false,
     pinLockEnabled: true,
     biometricsEnabled: true,
     arBattleDuration: 120,
@@ -714,6 +715,8 @@ class Store {
     this.subscribers = new Set();
     this.isParentSessionUnlocked = false;
     this.syncService = null;
+    this._domainPersistScheduled = false;
+    this._domainPersistDirty = false;
     if (typeof localStorage !== 'undefined') {
       try {
         localStorage.removeItem('gemini_api_key');
@@ -1389,6 +1392,10 @@ class Store {
         if (!parsed.parentSettings || typeof parsed.parentSettings !== 'object') {
           parsed.parentSettings = { ...defaultState.parentSettings };
         }
+        if (typeof parsed.parentSettings.pinConfigured !== 'boolean') {
+          const savedPin = String(parsed.parentSettings.pin ?? '').trim();
+          parsed.parentSettings.pinConfigured = savedPin.length > 0 && savedPin !== '1234';
+        }
         if (!Array.isArray(parsed.parentSettings.companionPhrases) || parsed.parentSettings.companionPhrases.length === 0) {
           parsed.parentSettings.companionPhrases = Array.isArray(parsed.companionPhrases) && parsed.companionPhrases.length > 0
             ? parsed.companionPhrases
@@ -1409,6 +1416,7 @@ class Store {
         const loaded = { ...defaultState, ...parsed };
         this.state = loaded;
         this.reconcileCatalogsAndHeroFields(this.state);
+        this.migrateLegacyPetGearState(this.state);
         return this.state;
       }
     } catch (e) {
@@ -1913,6 +1921,7 @@ class Store {
         digitalRewardsOverhaulApplied: true
       });
     }
+
     return JSON.stringify({
       ...slimmed,
       petEconomyMigrationApplied: true,
@@ -1925,6 +1934,7 @@ class Store {
       this.syncSelectedHeroWithHeroes();
       this.stampHeroFieldChanges();
       this.stampParentSettingsChanges();
+      this._domainPersistDirty = false;
       if (typeof localStorage !== 'undefined') {
         localStorage.setItem(STORAGE_KEY, this._serializeStateForLocalStorage(this.state));
       }
@@ -1940,6 +1950,29 @@ class Store {
     if (!skipNotify) this.notify();
   }
 
+  _scheduleDomainListPersist() {
+    this._domainPersistDirty = true;
+    if (this._domainPersistScheduled) return;
+    this._domainPersistScheduled = true;
+    const flush = () => {
+      this._domainPersistScheduled = false;
+      if (!this._domainPersistDirty) return;
+      this._domainPersistDirty = false;
+      try {
+        if (typeof localStorage !== 'undefined') {
+          localStorage.setItem(STORAGE_KEY, this._serializeStateForLocalStorage(this.state));
+        }
+      } catch (e) {
+        console.warn('Could not save synced list to localStorage:', e);
+      }
+    };
+    if (typeof queueMicrotask === 'function') {
+      queueMicrotask(flush);
+    } else {
+      flush();
+    }
+  }
+
   /**
    * Phase 5: put a list synced from its own subcollection (chores, habits, task logs,
    * bedtime stories) into the state and the local copy, without pushing the household doc.
@@ -1947,13 +1980,7 @@ class Store {
   applyDomainList(stateKey, items) {
     if (!stateKey || !Array.isArray(items)) return;
     this.state[stateKey] = items;
-    try {
-      if (typeof localStorage !== 'undefined') {
-        localStorage.setItem(STORAGE_KEY, this._serializeStateForLocalStorage(this.state));
-      }
-    } catch (e) {
-      console.warn('Could not save synced list to localStorage:', e);
-    }
+    this._scheduleDomainListPersist();
     this.notify();
   }
 
@@ -1994,12 +2021,34 @@ class Store {
 
   navigate(viewName, params = {}) {
     let targetView = viewName;
+    let requestedSanctuaryDrawer = params?.drawer || null;
+    const requestedWardrobeCategory = params?.wardrobeCategory || null;
+
+    const legacySanctuaryDrawers = {
+      pet_bath: 'bath',
+      pet_roster: 'roster',
+      pet_locker: 'wardrobe'
+    };
+
     if (targetView === 'learn' || targetView === '/learn') {
       targetView = 'adventures_map';
     } else if (targetView === 'boost' || targetView === '/boost') {
       targetView = 'battle';
     } else if (targetView === 'hero_forge' || targetView === 'hero-forge') {
       targetView = 'hero_hq';
+    } else if (legacySanctuaryDrawers[targetView]) {
+      requestedSanctuaryDrawer = requestedSanctuaryDrawer || legacySanctuaryDrawers[targetView];
+      targetView = 'pet_sanctuary';
+    }
+
+    if (targetView === 'pet_sanctuary' && (requestedSanctuaryDrawer || requestedWardrobeCategory)) {
+      const sanct = this.getPetSanctuaryState();
+      if (requestedSanctuaryDrawer) {
+        sanct.activeDrawer = requestedSanctuaryDrawer;
+      }
+      if (requestedWardrobeCategory) {
+        sanct.wardrobeCategory = requestedWardrobeCategory;
+      }
     }
 
     if (targetView === 'parent_portal' && !this.isParentUnlocked()) {
@@ -2042,10 +2091,10 @@ class Store {
       }
 
       // When kid selects the pet sanctuary for the first time after profile creation:
-      if (viewName === 'hero_hq') {
+      if (targetView === 'hero_hq') {
         this.checkHQMilestoneUnlocks();
       }
-      if (viewName === 'pet_pen' || viewName === 'pet_sanctuary') {
+      if (targetView === 'pet_pen' || targetView === 'pet_sanctuary') {
         const hero = this.state.selectedHero;
         if (!hero?.hasChosenStarterPet || !hero?.unlockedPetIds || hero.unlockedPetIds.length === 0) {
           setTimeout(() => {
@@ -2053,7 +2102,10 @@ class Store {
           }, 350);
         }
       }
-    } else if (viewName === 'pet_pen' || viewName === 'pet_sanctuary') {
+    } else if (targetView === 'pet_pen' || targetView === 'pet_sanctuary') {
+      if (requestedSanctuaryDrawer || requestedWardrobeCategory) {
+        this.notify();
+      }
       const hero = this.state.selectedHero;
       if (!hero?.hasChosenStarterPet || !hero?.unlockedPetIds || hero.unlockedPetIds.length === 0) {
         this.openPetSelectionModal('starter');
@@ -5029,10 +5081,202 @@ class Store {
 
   // --- PET GEAR STUDIO & SKELETAL RIG METHODS ---
 
+  _extractGearId(rawVal) {
+    if (rawVal === null || rawVal === undefined || rawVal === '') return null;
+    if (typeof rawVal === 'string') return rawVal.trim() || null;
+    if (typeof rawVal === 'object') {
+      const candidate = rawVal.id || rawVal.gearId || rawVal.name || rawVal.title || null;
+      return typeof candidate === 'string' && candidate.trim() ? candidate.trim() : null;
+    }
+    return null;
+  }
+
+  _resolveLegacyGearEntry(rawVal, preferredSlot = null, stateObj = this.state) {
+    const rawId = this._extractGearId(rawVal);
+    if (!rawId) return null;
+
+    const lower = rawId.toLowerCase();
+    const categories = ['masks', 'capes', 'armor', 'boots'];
+
+    const petGearCatalog = _getPetGearCatalog();
+    for (const cat of categories) {
+      const list = petGearCatalog[cat] || [];
+      const byId = list.find((item) => item && item.id === rawId);
+      if (byId) return { slot: cat, id: byId.id };
+      const byName = list.find((item) => item && (String(item.name || '').toLowerCase() === lower || String(item.title || '').toLowerCase() === lower));
+      if (byName) return { slot: cat, id: byName.id };
+    }
+
+    const customGear = Array.isArray(stateObj?.parentCustomGear) ? stateObj.parentCustomGear : [];
+    const customHit = customGear.find(
+      (item) => item && (item.id === rawId || String(item.name || '').toLowerCase() === lower || String(item.title || '').toLowerCase() === lower)
+    );
+    if (customHit) {
+      const slot = normalizeGearSlot(customHit.socket || customHit.category || preferredSlot || 'masks');
+      return { slot, id: customHit.id };
+    }
+
+    if (preferredSlot) {
+      const slotMap = {
+        hat: 'masks',
+        head: 'masks',
+        helmet: 'masks',
+        masks: 'masks',
+        cape: 'capes',
+        back: 'capes',
+        wings: 'capes',
+        capes: 'capes',
+        chest: 'armor',
+        armor: 'armor',
+        feet: 'boots',
+        legs: 'boots',
+        boots: 'boots'
+      };
+      const mappedSlot = slotMap[String(preferredSlot).toLowerCase()];
+      if (mappedSlot) {
+        return { slot: mappedSlot, id: rawId };
+      }
+    }
+
+    return null;
+  }
+
+  _normalizePetGearEntry(rawEntry = {}) {
+    const masks = this._extractGearId(rawEntry.masks ?? rawEntry.head ?? null);
+    const capes = this._extractGearId(rawEntry.capes ?? rawEntry.back ?? null);
+    const armor = this._extractGearId(rawEntry.armor ?? rawEntry.chest ?? null);
+    const boots = this._extractGearId(rawEntry.boots ?? rawEntry.feet ?? null);
+    return {
+      masks,
+      capes,
+      armor,
+      boots,
+      head: masks,
+      back: capes,
+      chest: armor,
+      feet: boots
+    };
+  }
+
+  migrateLegacyPetGearState(stateObj = this.state) {
+    if (!stateObj || typeof stateObj !== 'object') return {};
+    if (!stateObj.equippedPetGearMap || typeof stateObj.equippedPetGearMap !== 'object') {
+      stateObj.equippedPetGearMap = {};
+    }
+
+    const targetMap = stateObj.equippedPetGearMap;
+
+    const ensureEntry = (petId) => {
+      const pId = String(petId || stateObj.selectedHero?.activePetId || '1');
+      if (!targetMap[pId] || typeof targetMap[pId] !== 'object') {
+        targetMap[pId] = this._normalizePetGearEntry({});
+      } else {
+        targetMap[pId] = this._normalizePetGearEntry(targetMap[pId]);
+      }
+      return targetMap[pId];
+    };
+
+    const assignIfEmpty = (petId, slot, gearId) => {
+      if (!slot || !gearId) return;
+      const entry = ensureEntry(petId);
+      const norm = normalizeGearSlot(slot);
+      if (!entry[norm]) {
+        entry[norm] = gearId;
+        if (norm === 'masks') entry.head = gearId;
+        if (norm === 'capes') entry.back = gearId;
+        if (norm === 'armor') entry.chest = gearId;
+        if (norm === 'boots') entry.feet = gearId;
+      }
+    };
+
+    // 1. Normalize any existing entries in equippedPetGearMap (coercing objects -> string IDs)
+    Object.keys(targetMap).forEach((pId) => {
+      if (targetMap[pId] && typeof targetMap[pId] === 'object') {
+        targetMap[pId] = this._normalizePetGearEntry(targetMap[pId]);
+      }
+    });
+
+    // 2. Merge hero-level equippedPetGearMap if present
+    const heroMap = stateObj.selectedHero?.equippedPetGearMap;
+    if (heroMap && typeof heroMap === 'object') {
+      Object.keys(heroMap).forEach((pId) => {
+        const normalized = this._normalizePetGearEntry(heroMap[pId] || {});
+        ['masks', 'capes', 'armor', 'boots'].forEach((slot) => {
+          if (normalized[slot]) assignIfEmpty(pId, slot, normalized[slot]);
+        });
+      });
+    }
+
+    // 3. Migrate legacy state.petGear ({ [petId]: { masks|head|capes|back|armor|chest|boots|feet } })
+    if (stateObj.petGear && typeof stateObj.petGear === 'object') {
+      Object.keys(stateObj.petGear).forEach((pId) => {
+        const legacyPet = stateObj.petGear[pId];
+        if (!legacyPet || typeof legacyPet !== 'object') return;
+        Object.entries(legacyPet).forEach(([slotKey, rawVal]) => {
+          const resolved = this._resolveLegacyGearEntry(rawVal, slotKey, stateObj);
+          if (resolved) assignIfEmpty(pId, resolved.slot, resolved.id);
+        });
+      });
+      // Keep the old record: an item whose slot was already filled, or whose slot key is unknown,
+      // was not migrated, and the parent should not lose it silently.
+      stateObj.legacyPetGearBackup = { ...(stateObj.legacyPetGearBackup || {}), ...stateObj.petGear };
+      delete stateObj.petGear;
+    }
+
+    // 4. Migrate legacy state.equippedPetGearSlots ({ [petId]: { hat, cape, aura } })
+    if (stateObj.equippedPetGearSlots && typeof stateObj.equippedPetGearSlots === 'object') {
+      Object.keys(stateObj.equippedPetGearSlots).forEach((pId) => {
+        const legacySlots = stateObj.equippedPetGearSlots[pId];
+        if (!legacySlots || typeof legacySlots !== 'object') return;
+        Object.entries(legacySlots).forEach(([slotKey, rawVal]) => {
+          const resolved = this._resolveLegacyGearEntry(rawVal, slotKey, stateObj);
+          if (resolved) assignIfEmpty(pId, resolved.slot, resolved.id);
+        });
+      });
+    }
+
+    // 5. Migrate legacy single-string state.equippedGearMap / equippedPetGear
+    const activePetId = String(stateObj.selectedHero?.activePetId || '1');
+    if (stateObj.equippedGearMap && typeof stateObj.equippedGearMap === 'object') {
+      Object.entries(stateObj.equippedGearMap).forEach(([pId, rawVal]) => {
+        const resolved = this._resolveLegacyGearEntry(rawVal, null, stateObj);
+        if (resolved) assignIfEmpty(pId, resolved.slot, resolved.id);
+      });
+    }
+
+    const legacySingle = stateObj.equippedPetGear ?? stateObj.selectedHero?.equippedPetGear ?? null;
+    if (legacySingle) {
+      if (typeof legacySingle === 'object') {
+        Object.entries(legacySingle).forEach(([slotKey, rawVal]) => {
+          const resolved = this._resolveLegacyGearEntry(rawVal, slotKey, stateObj);
+          if (resolved) assignIfEmpty(activePetId, resolved.slot, resolved.id);
+        });
+      } else {
+        const resolved = this._resolveLegacyGearEntry(legacySingle, null, stateObj);
+        if (resolved) assignIfEmpty(activePetId, resolved.slot, resolved.id);
+      }
+    }
+
+    // 6. Mirror normalized equippedPetGearMap onto selectedHero for cloud sync compatibility
+    if (stateObj.selectedHero) {
+      if (!stateObj.selectedHero.equippedPetGearMap || typeof stateObj.selectedHero.equippedPetGearMap !== 'object') {
+        stateObj.selectedHero.equippedPetGearMap = {};
+      }
+      Object.keys(targetMap).forEach((pId) => {
+        stateObj.selectedHero.equippedPetGearMap[pId] = { ...targetMap[pId] };
+      });
+    }
+
+    return targetMap;
+  }
+
   getEquippedPetStudioGear(petId) {
-    const id = petId || this.state.selectedHero?.activePetId || '1';
+    const id = String(petId || this.state.selectedHero?.activePetId || '1');
     if (!this.state.equippedPetGearMap) {
       this.state.equippedPetGearMap = {};
+    }
+    if (!this.state.equippedPetGearMap[id] && this.state.selectedHero?.equippedPetGearMap?.[id]) {
+      this.state.equippedPetGearMap[id] = this._normalizePetGearEntry(this.state.selectedHero.equippedPetGearMap[id]);
     }
     if (!this.state.equippedPetGearMap[id]) {
       this.state.equippedPetGearMap[id] = {
@@ -5046,32 +5290,28 @@ class Store {
         feet: 'boots_speed_neon'
       };
     }
-    const current = this.state.equippedPetGearMap[id];
-    return {
-      masks: current.masks || current.head || null,
-      capes: current.capes || current.back || null,
-      armor: current.armor || current.chest || null,
-      boots: current.boots || current.feet || null,
-      head: current.masks || current.head || null,
-      back: current.capes || current.back || null,
-      chest: current.armor || current.chest || null,
-      feet: current.boots || current.feet || null
-    };
+    const normalized = this._normalizePetGearEntry(this.state.equippedPetGearMap[id]);
+    this.state.equippedPetGearMap[id] = normalized;
+    return { ...normalized };
   }
 
   equipPetStudioGear(petId, slot, gearId) {
-    const id = petId || this.state.selectedHero?.activePetId || '1';
+    const id = String(petId || this.state.selectedHero?.activePetId || '1');
     const norm = normalizeGearSlot(slot);
     if (!this.state.equippedPetGearMap) {
       this.state.equippedPetGearMap = {};
     }
     if (!this.state.equippedPetGearMap[id]) {
-      this.state.equippedPetGearMap[id] = { masks: null, capes: null, armor: null, boots: null };
+      this.getEquippedPetStudioGear(id);
+    } else {
+      this.state.equippedPetGearMap[id] = this._normalizePetGearEntry(this.state.equippedPetGearMap[id]);
     }
 
-    // Toggle off if already equipped
-    const isEquipped = this.state.equippedPetGearMap[id][norm] === gearId;
-    const nextVal = isEquipped ? null : gearId;
+    const normalizedGearId = this._extractGearId(gearId);
+
+    // Toggle off if already equipped; explicit null always unequips
+    const isEquipped = normalizedGearId !== null && this.state.equippedPetGearMap[id][norm] === normalizedGearId;
+    const nextVal = normalizedGearId === null || isEquipped ? null : normalizedGearId;
     this.state.equippedPetGearMap[id][norm] = nextVal;
 
     // Keep legacy socket keys in sync
@@ -5083,6 +5323,7 @@ class Store {
     if (this.state.selectedHero) {
       if (!this.state.selectedHero.equippedPetGearMap) this.state.selectedHero.equippedPetGearMap = {};
       this.state.selectedHero.equippedPetGearMap[id] = { ...this.state.equippedPetGearMap[id] };
+      this.syncSelectedHeroWithHeroes();
     }
 
     Sound.gearSnap();
@@ -5092,7 +5333,7 @@ class Store {
       origin: { y: 0.6 }
     });
     this.saveState();
-    return this.state.equippedPetGearMap[id];
+    return { ...this.state.equippedPetGearMap[id] };
   }
 
   getCustomGearDyes(petId) {
@@ -6575,8 +6816,9 @@ class Store {
 
   buyAndEquipGear(petId, slot, item) {
     if (!item) return false;
+    const gearId = this._extractGearId(item);
     if (this.isGearOwned(item)) {
-      return this.equipPetStudioGear(petId, slot, item);
+      return this.equipPetStudioGear(petId, slot, gearId);
     }
     const price = this.getGearPrice(item);
     if ((this.state.selectedHero.coins || 0) < price) {
@@ -6604,7 +6846,7 @@ class Store {
       null,
       'checkroom'
     );
-    this.equipPetStudioGear(petId, slot, item);
+    this.equipPetStudioGear(petId, slot, gearId);
     this.saveState();
     return true;
   }
@@ -7973,8 +8215,9 @@ class Store {
     };
   }
 
-  getMovementStats() {
-    const history = this.state.movementSessionHistory || [];
+  getMovementStats(heroId = this.state.selectedHero?.id) {
+    const allHistory = this.state.movementSessionHistory || [];
+    const history = heroId ? allHistory.filter(s => s && s.heroId === heroId) : allHistory;
     const totalMinutes = history.reduce((acc, s) => acc + (s.durationMinutes || 0), 0);
     const morningCount = history.filter(s => s.routineId === 'morning_wake_up').length;
     const afternoonCount = history.filter(s => s.routineId === 'afternoon_wiggle').length;
@@ -8826,12 +9069,13 @@ class Store {
     if (!isLegacyLedger()) {
       try {
         await ledgerClient.run('setParentPin', { newPin: pin }, { queueOnNetworkError: false });
+        this.updateParentSettings({ pinLockEnabled: true, pinConfigured: true });
         return { success: true };
       } catch (err) {
         return { success: false, error: err?.message || 'Could not update PIN.' };
       }
     }
-    this.updateParentSettings({ pin, pinLockEnabled: true }, { immediate: true });
+    this.updateParentSettings({ pin, pinLockEnabled: true, pinConfigured: true }, { immediate: true });
     return { success: true };
   }
 
@@ -10293,6 +10537,15 @@ class Store {
         if (!(k in cloudPS) && (Number(ls[k]) || 0) > 0) repairPushNeeded = true;
       });
       merged.fieldStamps = stamps;
+      if (typeof merged.pinConfigured !== 'boolean') {
+        const mergedPin = String(merged.pin ?? '').trim();
+        merged.pinConfigured = mergedPin.length > 0 && mergedPin !== '1234';
+      } else if (!('pinConfigured' in cloudPS) && merged.pinConfigured === false) {
+        const cloudPin = String(cloudPS.pin ?? '').trim();
+        if (cloudPin.length > 0 && cloudPin !== '1234') {
+          merged.pinConfigured = true;
+        }
+      }
       merged.storyControls = normalizeStoryControls(merged.storyControls);
       // The safety log is history: two devices' events are unioned, never overwritten.
       merged.storySafetyLog = mergeSafetyLogs(localPS.storySafetyLog, cloudPS.storySafetyLog);
@@ -11428,18 +11681,9 @@ class Store {
   }
 
   equipPetForgeGear(petId, slot, gearItem) {
-    const pId = String(petId || this.getActivePet()?.id || '2');
-    if (!this.state.petGear) this.state.petGear = {};
-    if (!this.state.petGear[pId]) this.state.petGear[pId] = {};
-    const item = typeof gearItem === 'string' ? { id: gearItem, name: gearItem } : gearItem;
-    this.state.petGear[pId][slot] = item;
-    
-    // Also sync to equippedPetGearMap for backwards compatibility
-    if (item && item.id) {
-      this.equipPetStudioGear(pId, slot, item.id);
-    }
-    this.saveState();
-    return this.state.petGear[pId];
+    const pId = String(petId || this.getActivePet()?.id || '1');
+    const gearId = this._extractGearId(gearItem);
+    return this.equipPetStudioGear(pId, slot, gearId);
   }
 
   addCustomAIPet(petConfig, deliveryMode = 'egg') {
@@ -11650,7 +11894,7 @@ class Store {
     this.notify();
   }
 
-  recordWorkoutCompletion(workoutId, xpAwarded = 50, coinsAwarded = 50, sparksAwarded = 15) {
+  recordWorkoutCompletion(workoutId, xpAwarded = 50, coinsAwarded = 50, sparksAwarded = 15, meta = {}) {
     const hero = this.state.selectedHero;
     const petId = hero?.activePetId || '1';
 
@@ -11662,21 +11906,110 @@ class Store {
     // 2. Boost Pet Joy to 100%
     this.boostPetJoy(petId);
 
-    // 3. Update 7-Day Workout Streak Stamp Card
+    // 3. Update 7-Day Workout Streak Stamp Card using local calendar dates so lastDate matches getDay()
+    const formatLocalDate = (d) => {
+      const year = d.getFullYear();
+      const month = String(d.getMonth() + 1).padStart(2, '0');
+      const day = String(d.getDate()).padStart(2, '0');
+      return `${year}-${month}-${day}`;
+    };
+    const now = new Date();
     const streakData = this.getWorkoutStreak();
-    const todayStr = new Date().toISOString().split('T')[0];
+    const todayStr = formatLocalDate(now);
     if (streakData.lastDate !== todayStr) {
-      const yesterday = new Date(Date.now() - 86400000).toISOString().split('T')[0];
-      if (streakData.lastDate === yesterday) {
+      const yesterdayDate = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1);
+      const yesterdayStr = formatLocalDate(yesterdayDate);
+      if (streakData.lastDate === yesterdayStr) {
         streakData.currentStreak = (streakData.currentStreak || 0) + 1;
       } else {
         streakData.currentStreak = 1;
       }
       streakData.lastDate = todayStr;
-      const dayIdx = new Date().getDay(); // 0-6 (Sun-Sat)
+      const dayIdx = now.getDay(); // 0-6 (Sun-Sat)
       if (streakData.stamps && streakData.stamps.length === 7) {
         streakData.stamps[dayIdx] = true;
       }
+    }
+
+    // 4. Append per-hero movement session & task completion logs (without pendingApprovals)
+    const isCircuit = workoutId === 'circuit_full';
+    const workoutInfo = isCircuit ? null : getWorkoutById(workoutId);
+    const rawDurationSec = Number(meta?.durationSeconds);
+    const durationSeconds = Number.isFinite(rawDurationSec) && rawDurationSec > 0
+      ? rawDurationSec
+      : (isCircuit ? 480 : 60);
+    const rawDurationMin = Number(meta?.durationMinutes);
+    const durationMinutes = Number.isFinite(rawDurationMin) && rawDurationMin > 0
+      ? rawDurationMin
+      : Math.max(1, Math.round(durationSeconds / 60));
+    const workoutTitle = meta?.title
+      || (isCircuit ? `${durationMinutes}-Min Dino Circuit` : (workoutInfo?.name || 'Dino Workout'));
+    const posesCompleted = Number.isFinite(Number(meta?.movesCompleted)) && Number(meta.movesCompleted) > 0
+      ? Number(meta.movesCompleted)
+      : (isCircuit ? 8 : 1);
+
+    const nowMs = now.getTime();
+    const nowIso = now.toISOString();
+    const dateString = now.toLocaleDateString();
+    const timeString = now.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+    const heroId = hero?.id || null;
+    const heroName = hero?.name || 'Little Hero';
+
+    if (!Array.isArray(this.state.movementSessionHistory)) {
+      this.state.movementSessionHistory = [];
+    }
+    this.state.movementSessionHistory.unshift({
+      id: generateId('move_', 6),
+      heroId,
+      routineId: workoutId,
+      title: workoutTitle,
+      category: 'gross_motor',
+      badge: isCircuit ? '🦖 Dino Circuit' : `🦖 ${workoutInfo?.coachName || 'Dino'} Workout`,
+      durationMinutes,
+      durationSeconds,
+      durationTier: meta?.tier || null,
+      posesCompleted,
+      feverBursts: 0,
+      pediatricMarker: workoutInfo?.targetMuscles || 'Gross Motor Strength & Coordination',
+      timestamp: nowMs,
+      dateIso: nowIso,
+      dateString,
+      timeString
+    });
+    if (this.state.movementSessionHistory.length > 100) {
+      this.state.movementSessionHistory.pop();
+    }
+
+    if (!Array.isArray(this.state.taskCompletionLogs)) {
+      this.state.taskCompletionLogs = [];
+    }
+    this.state.taskCompletionLogs.unshift({
+      id: generateId('dino_log_', 6),
+      taskId: workoutId,
+      taskTitle: workoutTitle,
+      zone: 'Gross Motor & Dance Party',
+      category: 'gross_motor',
+      pediatricMarker: workoutInfo?.targetMuscles || 'Gross Motor Strength & Coordination',
+      durationMinutes,
+      durationSeconds,
+      posesCompleted,
+      feverBursts: 0,
+      heroId,
+      heroName,
+      completedAt: nowIso,
+      timestamp: nowMs,
+      dateString,
+      timeString,
+      coinsAwarded,
+      pointsAwarded: 0,
+      xpAwarded,
+      sparksAwarded,
+      status: 'approved',
+      approvedAt: nowIso,
+      rejectedAt: null
+    });
+    if (this.state.taskCompletionLogs.length > 200) {
+      this.state.taskCompletionLogs.pop();
     }
 
     this.saveState();

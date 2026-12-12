@@ -78,7 +78,6 @@ export function bootstrapCloudServices() {
       const activeHouseholdCode = state.household?.syncCode;
       if (state.isHouseholdConfigured && activeHouseholdCode) {
         firestoreSync.startSync(activeHouseholdCode);
-        firestoreSync.syncNow().catch(() => {});
       }
 
       wireSyncLifecycleListeners(firestoreSync);
