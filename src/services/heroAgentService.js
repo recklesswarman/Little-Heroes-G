@@ -1,6 +1,5 @@
-import { getApp } from "firebase/app";
-import { getFunctions, httpsCallable } from "firebase/functions";
-import { auth, ensureAuthReady, functions as existingFunctions } from "../config/firebase.js";
+import * as firebaseConfigMod from "../config/firebase.js";
+const { auth, ensureAuthReady } = firebaseConfigMod;
 import { signInAnonymously } from "firebase/auth";
 import { speakCompanion } from "./voiceService.js";
 import { store } from "../state/store.js";
@@ -10,14 +9,15 @@ import { askRexAgent, applyRexActions } from './rexAgentClient.js';
 import { rexUrl } from "./serverApi.js";
 import { guardOutgoingMessage, guardRexData, guardReplyText, guardTextField, householdAvoidTopics, logServerSafetyEvents, admitCompanionTurn } from './companionSafety.js';
 
-// Initialize functions using centralized configuration with explicit us-central1 region
-let functions = existingFunctions;
-if (!functions) {
-  try {
-    functions = getFunctions(getApp(), "us-central1");
-  } catch {
-    functions = getFunctions();
-  }
+async function getCallable(name) {
+  const [fns, { httpsCallable }] = await Promise.all([
+    typeof firebaseConfigMod.getFunctionsAsync === 'function'
+      ? firebaseConfigMod.getFunctionsAsync()
+      : Promise.resolve(firebaseConfigMod.functions || null),
+    import("firebase/functions")
+  ]);
+  if (!fns) throw new Error("Firebase Functions unavailable");
+  return httpsCallable(fns, name);
 }
 
 // ── AGY Rex microservice URL ──────────────────────────────────────────────────
@@ -223,7 +223,7 @@ export async function talkToRexAGY(message, heroId = null, petId = null) {
       throw new Error("Firebase auth required for chatWithPet");
     }
     const isToddler = store.isEasyMode?.() ?? true;
-    const chatWithPetFn = httpsCallable(functions, "chatWithPet");
+    const chatWithPetFn = await getCallable("chatWithPet");
     const now = new Date();
     const targetHero = (state.heroes || []).find((h) => h && h.id === effectiveHeroId) || state.selectedHero || {};
     const heroRules = store.getCompanionRules?.(effectiveHeroId) || {};

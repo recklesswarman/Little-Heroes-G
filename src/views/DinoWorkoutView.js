@@ -27,7 +27,7 @@ import { getPetById, getWorkoutById, getDailyRotatingPetCoach, DINO_WORKOUTS } f
 import { WorkoutHero3DStage } from '../components/WorkoutHero3DStage.js';
 import { WorkoutHeroDuoCanvas } from '../components/WorkoutHeroDuoCanvas.js';
 import { speakCompanion, stopRex, prewarmWorkoutAudio } from '../services/voiceService.js';
-import confetti from 'canvas-confetti';
+import { safeConfetti as confetti } from '../utils/safeConfetti.js';
 import { registerActiveCanvas } from '../utils/activeViewCanvasRegistry.js';
 import { Sound } from '../audio/sfx.js';
 import { escapeHtml } from '../utils/escapeHtml.js';

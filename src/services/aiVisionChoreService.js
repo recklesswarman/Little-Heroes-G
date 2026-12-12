@@ -1,4 +1,3 @@
-import { cloudFunctionsService } from './cloudFunctionsService.js';
 import { firebaseStorageService } from './firebaseStorageService.js';
 
 /**
@@ -125,6 +124,7 @@ class AIVisionChoreService {
     // this confidence score / recommendation as if it were a real AI check.
     if (typeof navigator !== 'undefined' && navigator.onLine) {
       try {
+        const { cloudFunctionsService } = await import('./cloudFunctionsService.js');
         const cloudResult = await cloudFunctionsService.verifyChoreSubmission({
           heroId: heroId || heroName,
           taskId,
@@ -187,6 +187,7 @@ class AIVisionChoreService {
       console.log('🌐 Syncing ' + queue.length + ' offline chore proofs...');
       const remaining = [];
 
+      const { cloudFunctionsService } = await import('./cloudFunctionsService.js');
       for (const item of queue) {
         try {
           await cloudFunctionsService.verifyChoreSubmission({

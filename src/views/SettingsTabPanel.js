@@ -12,7 +12,6 @@ import { REX_VOICE_PERSONAS, getRexVoicePersona } from '../data/rexVoicePersonas
 import {
   SETTINGS_SECTIONS, DEFAULT_SETTINGS_SECTION, getSettingSchema, settingsInSection, parseOptionValue
 } from '../data/parentSettingsSchema.js';
-import { cloudFunctionsService } from '../services/cloudFunctionsService.js';
 import { Sound } from '../audio/sfx.js';
 
 // Which section of the tab is showing. Kept while the app is open, not synced.
@@ -827,6 +826,7 @@ export async function syncRexRulesNow() {
   const state = store.getState();
   const householdCode = state.household?.syncCode || '';
   const heroes = (state.heroes || []).filter((h) => h && h.id);
+  const { cloudFunctionsService } = await import('../services/cloudFunctionsService.js');
   const results = await Promise.all(heroes.map((h) =>
     cloudFunctionsService.updateCompanionSettings({
       householdCode,

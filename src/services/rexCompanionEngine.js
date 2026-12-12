@@ -2,29 +2,18 @@
 // Dual-engine SpeechRecognition + unified VoiceService speech synthesis,
 // audio pre-unlocking, automatic reconnection loops, and interactive in-game voice commands.
 
-import { getFunctions, httpsCallable } from "firebase/functions";
-import { getApp } from "firebase/app";
 import { store } from "../state/store.js";
 import { Sound } from "../audio/sfx.js";
-import { auth, ensureAuthReady, functions as existingFunctions } from "../config/firebase.js";
+import * as firebaseConfigMod from "../config/firebase.js";
+const { auth, ensureAuthReady } = firebaseConfigMod;
 import { signInAnonymously } from "firebase/auth";
 import { geminiLiveService } from "./geminiLiveService.js";
 import { speakCompanion, unlockVoiceAudio, isRexSpeaking } from "./voiceService.js";
 import { triggerInteractiveCelebration } from "../components/InteractiveCelebrationOverlay.js";
-import { talkToRexAGY } from "./heroAgentService.js";
 import { guardReplyText, householdAvoidTopics, logServerSafetyEvents } from "./companionSafety.js";
 
 // Habits pay out once per household day per kid; this is what Rex says on a repeat claim.
 const ALREADY_DONE_LINE = "You already earned your reward for that today! Amazing job keeping it up, see you tomorrow!";
-
-let functions = existingFunctions;
-if (!functions) {
-  try {
-    functions = getFunctions(getApp(), "us-central1");
-  } catch {
-    functions = getFunctions();
-  }
-}
 
 class RexVoiceEngine {
   constructor() {
@@ -488,6 +477,7 @@ class RexVoiceEngine {
 
     try {
       // 1. Primary: Persistent AGY Rex Microservice with app-state awareness & memory
+      const { talkToRexAGY } = await import("./heroAgentService.js");
       const agyData = await talkToRexAGY(message, activeHero?.id, activePetId);
       if (agyData && agyData.reply) {
         store.setLiveRexState({ lastRexTranscript: agyData.reply }, true);
@@ -514,13 +504,19 @@ class RexVoiceEngine {
       // Try Firebase Cloud Functions if available
       try {
         const householdCode = String(store.getState?.()?.household?.syncCode || '').trim().toUpperCase();
-        if (functions && householdCode) {
+        const fns = householdCode
+          ? (typeof firebaseConfigMod.getFunctionsAsync === 'function'
+              ? await firebaseConfigMod.getFunctionsAsync()
+              : (firebaseConfigMod.functions || null))
+          : null;
+        if (fns && householdCode) {
           const user = (await ensureAuthReady?.()) || auth?.currentUser || null;
           if (!user && auth) {
             try { await signInAnonymously(auth); } catch {}
           }
           if (!auth || auth.currentUser) {
-            const chatCallable = httpsCallable(functions, 'chatWithPet');
+            const { httpsCallable } = await import("firebase/functions");
+            const chatCallable = httpsCallable(fns, 'chatWithPet');
             const heroRules = store.getCompanionRules?.(activeHero?.id) || {};
             const fnRes = await chatCallable({
               householdCode,

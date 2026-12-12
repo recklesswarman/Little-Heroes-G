@@ -1,6 +1,5 @@
-import { httpsCallable } from "firebase/functions";
 import { guardReplyText, householdAvoidTopics, logServerSafetyEvents } from './companionSafety.js';
-import { auth, ensureAuthReady, functions } from "../config/firebase.js";
+import * as firebaseConfigMod from "../config/firebase.js";
 import { store } from "../state/store.js";
 import { buildFallbackMicroQuests } from "../../shared/fallbackMicroQuests.js";
 
@@ -9,7 +8,29 @@ import { buildFallbackMicroQuests } from "../../shared/fallbackMicroQuests.js";
  */
 class CloudFunctionsService {
   constructor() {
-    this.functionsInstance = functions;
+    this._functionsInstance = firebaseConfigMod.functions || null;
+    this._functionsExplicitlyCleared = false;
+  }
+
+  get functionsInstance() {
+    return this._functionsInstance;
+  }
+
+  set functionsInstance(value) {
+    this._functionsInstance = value;
+    this._functionsExplicitlyCleared = value === null;
+  }
+
+  async _getCallable(name) {
+    if (!firebaseConfigMod.isFirebaseAvailable || this._functionsExplicitlyCleared) return null;
+    if (!this._functionsInstance) {
+      this._functionsInstance = typeof firebaseConfigMod.getFunctionsAsync === 'function'
+        ? await firebaseConfigMod.getFunctionsAsync()
+        : (firebaseConfigMod.functions || null);
+    }
+    if (!this._functionsInstance) return null;
+    const { httpsCallable } = await import("firebase/functions");
+    return httpsCallable(this._functionsInstance, name);
   }
 
   /**
@@ -24,7 +45,8 @@ class CloudFunctionsService {
    */
   async chatWithPet({ petId, petName, message, petStats, childAge, heroId, householdCode, focusHabits, interests, readingLevel }) {
     const resolvedHouseholdCode = String(householdCode || store.getState?.()?.household?.syncCode || "").trim().toUpperCase();
-    if (!this.functionsInstance || !resolvedHouseholdCode) {
+    const callable = resolvedHouseholdCode ? await this._getCallable("chatWithPet") : null;
+    if (!callable || !resolvedHouseholdCode) {
       return {
         reply: `*${petName || "Your pet"} gives a warm happy purr!* (Offline mode)`,
         petName: petName || "Hero Pet",
@@ -33,11 +55,11 @@ class CloudFunctionsService {
     }
 
     try {
-      const user = (await ensureAuthReady?.()) || auth?.currentUser || null;
+      const auth = firebaseConfigMod.auth;
+      const user = (await firebaseConfigMod.ensureAuthReady?.()) || auth?.currentUser || null;
       if (auth && !user && !auth.currentUser) {
         throw new Error("Firebase auth required for chatWithPet");
       }
-      const callable = httpsCallable(this.functionsInstance, "chatWithPet");
       const result = await callable({
         householdCode: resolvedHouseholdCode,
         petId,
@@ -80,12 +102,12 @@ class CloudFunctionsService {
    * @returns {Promise<{verified: boolean, confidenceScore: number, feedbackForKid: string, parentRecommendation: string, xpEarned: number, coinsEarned: number, badgeEarned?: string}>}
    */
   async verifyChoreSubmission(params) {
-    if (!this.functionsInstance) {
+    const callable = await this._getCallable("verifyChoreSubmission");
+    if (!callable) {
       throw new Error("Cloud function verifyChoreSubmission unavailable (offline mode)");
     }
 
     try {
-      const callable = httpsCallable(this.functionsInstance, "verifyChoreSubmission");
       const result = await callable(params);
       return result.data;
     } catch (err) {
@@ -108,7 +130,8 @@ class CloudFunctionsService {
    * @returns {Promise<{household: string, insights: Object, generatedAt: string}>}
    */
   async getParentInsights(params) {
-    if (!this.functionsInstance) {
+    const callable = await this._getCallable("getParentInsights");
+    if (!callable) {
       return {
         household: params.householdName || "The Hero Family",
         insights: {
@@ -122,7 +145,6 @@ class CloudFunctionsService {
     }
 
     try {
-      const callable = httpsCallable(this.functionsInstance, "getParentInsights");
       const result = await callable(params);
       return result.data;
     } catch (err) {
@@ -149,11 +171,11 @@ class CloudFunctionsService {
    * @returns {Promise<{status: string, updated: Object}>}
    */
   async updateCompanionSettings({ householdCode, heroId, settings }) {
-    if (!this.functionsInstance) {
+    const callable = await this._getCallable("updateCompanionSettings");
+    if (!callable) {
       return { status: "offline", updated: settings };
     }
     try {
-      const callable = httpsCallable(this.functionsInstance, "updateCompanionSettings");
       const result = await callable({ householdCode, heroId, settings });
       return result.data;
     } catch (err) {
@@ -175,12 +197,12 @@ class CloudFunctionsService {
    * @returns {Promise<{success: boolean, quests: Array<Object>, generatedAt: string}>}
    */
   async generateDailyMicroQuests(params = {}) {
-    if (!this.functionsInstance) {
+    const callable = await this._getCallable("generateDailyMicroQuests");
+    if (!callable) {
       return buildFallbackMicroQuests(params);
     }
 
     try {
-      const callable = httpsCallable(this.functionsInstance, "generateDailyMicroQuests");
       const result = await callable(params);
       return result.data;
     } catch (err) {

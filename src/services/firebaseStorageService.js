@@ -20,7 +20,7 @@ import {
   listAll,
   getMetadata
 } from "firebase/storage";
-import { storage, isStorageAvailable, firebaseConfig } from "../config/firebase.js";
+import * as firebaseConfigMod from "../config/firebase.js";
 import { sendThrottledOpsAlert } from "./parentNotifyService.js";
 
 // Attribution tag for Google Cloud Storage operations
@@ -33,10 +33,35 @@ const STORAGE_ATTRIBUTION_METADATA = {
 
 class FirebaseStorageService {
   constructor() {
-    this.storage = storage;
-    this.isAvailable = isStorageAvailable && !!this.storage;
-    this.bucketName = firebaseConfig?.storageBucket || "little-heroes-quest-8842.firebasestorage.app";
+    this._storage = firebaseConfigMod.storage || null;
+    this._storageExplicitlyDisabled = false;
+    this.isAvailable = Boolean(firebaseConfigMod.isStorageAvailable && this._storage) || Boolean(firebaseConfigMod.isFirebaseAvailable && firebaseConfigMod.firebaseConfig?.storageBucket);
+    this.bucketName = firebaseConfigMod.firebaseConfig?.storageBucket || "little-heroes-quest-8842.firebasestorage.app";
     this.memoryCache = new Map();
+  }
+
+  get storage() {
+    return this._storage;
+  }
+
+  set storage(value) {
+    this._storage = value;
+    this._storageExplicitlyDisabled = value === null;
+  }
+
+  /**
+   * Ensure the lazy Firebase Storage instance is initialized before performing storage operations.
+   */
+  async _ensureStorage() {
+    if (!this._storage && !this._storageExplicitlyDisabled) {
+      this._storage = typeof firebaseConfigMod.getStorageAsync === 'function'
+        ? await firebaseConfigMod.getStorageAsync()
+        : (firebaseConfigMod.storage || null);
+      if (this._storage) {
+        this.isAvailable = true;
+      }
+    }
+    return this._storage;
   }
 
   /**
@@ -44,7 +69,7 @@ class FirebaseStorageService {
    * @returns {boolean}
    */
   isReady() {
-    return !!this.storage;
+    return Boolean(this.storage || this.isAvailable);
   }
 
   /**
@@ -69,6 +94,7 @@ class FirebaseStorageService {
    * @returns {Promise<{ downloadUrl: string, fullPath: string, size: number, name: string }>}
    */
   async uploadFile(path, fileOrBlob, options = {}) {
+    await this._ensureStorage();
     const { onProgress, metadata = {} } = options;
     const storageRef = this.getRef(path);
 
@@ -145,6 +171,7 @@ class FirebaseStorageService {
    * @returns {Promise<{ downloadUrl: string, fullPath: string }>}
    */
   async uploadDataUrl(path, dataUrl, options = {}) {
+    await this._ensureStorage();
     const storageRef = this.getRef(path);
 
     if (!storageRef || !dataUrl) {
@@ -225,6 +252,7 @@ class FirebaseStorageService {
    * @returns {Promise<string|null>}
    */
   async getDownloadURL(path) {
+    await this._ensureStorage();
     const storageRef = this.getRef(path);
     if (!storageRef) {
       return this.memoryCache.get(path) || null;
@@ -244,6 +272,7 @@ class FirebaseStorageService {
    * @returns {Promise<boolean>}
    */
   async deleteFile(path) {
+    await this._ensureStorage();
     const storageRef = this.getRef(path);
     if (!storageRef) return false;
 
@@ -263,6 +292,7 @@ class FirebaseStorageService {
    * @returns {Promise<{ items: Array<{ name: string, fullPath: string }>, prefixes: string[] }>}
    */
   async listAllFiles(folderPath) {
+    await this._ensureStorage();
     const storageRef = this.getRef(folderPath);
     if (!storageRef) return { items: [], prefixes: [] };
 

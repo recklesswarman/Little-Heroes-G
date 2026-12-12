@@ -4,7 +4,7 @@
 
 import { Sound } from '../audio/sfx.js';
 import { speakRex } from './voiceService.js';
-import confetti from 'canvas-confetti';
+import { safeConfetti as confetti } from '../utils/safeConfetti.js';
 import { isWebGLSupported } from '../utils/webglSupport.js';
 
 export { isWebGLSupported };

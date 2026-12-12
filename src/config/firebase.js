@@ -1,8 +1,6 @@
 import { initializeApp } from "firebase/app";
 import { getAuth, GoogleAuthProvider, setPersistence, browserLocalPersistence, signInAnonymously } from "firebase/auth";
 import { getFirestore } from "firebase/firestore";
-import { getFunctions } from "firebase/functions";
-import { getStorage } from "firebase/storage";
 
 // Official Real Firebase Applet Project Configuration for Little Heroes Adventures
 const firebaseConfig = {
@@ -78,21 +76,6 @@ try {
     db = getFirestore(app);
   }
 
-  const functionsRegion = (typeof import.meta !== 'undefined' && import.meta.env?.VITE_FIREBASE_FUNCTIONS_REGION) || "us-central1";
-  try {
-    functions = getFunctions(app, functionsRegion);
-  } catch (fnErr) {
-    console.warn("Firebase Functions initialization notice:", fnErr.message);
-  }
-
-  // Connect to Cloud Storage
-  try {
-    storage = getStorage(app);
-    isStorageAvailable = true;
-  } catch (storageErr) {
-    console.warn("Firebase Storage initialization notice:", storageErr.message);
-  }
-
   googleProvider = new GoogleAuthProvider();
   googleProvider.setCustomParameters({ prompt: 'select_account' });
   isFirebaseAvailable = true;
@@ -102,6 +85,74 @@ try {
   console.warn("Firebase initialized with local fallback:", e.message);
 }
 
-export { app, auth, db, functions, storage, googleProvider, isFirebaseAvailable, isStorageAvailable, firestoreDatabaseId, firebaseConfig, ensureAuthReady };
+let functionsPromise = null;
+let storagePromise = null;
+
+/**
+ * Lazily loads and initializes Firebase Functions on first cloud function call.
+ */
+async function getFunctionsAsync() {
+  if (functions) return functions;
+  if (!isFirebaseAvailable || !app) return null;
+  if (!functionsPromise) {
+    functionsPromise = (async () => {
+      try {
+        const { getFunctions } = await import("firebase/functions");
+        const functionsRegion = (typeof import.meta !== 'undefined' && import.meta.env?.VITE_FIREBASE_FUNCTIONS_REGION) || "us-central1";
+        functions = getFunctions(app, functionsRegion);
+        return functions;
+      } catch (fnErr) {
+        console.warn("Firebase Functions initialization notice:", fnErr.message);
+        functionsPromise = null;
+        return null;
+      }
+    })();
+  }
+  return functionsPromise;
+}
+
+/**
+ * Lazily loads and initializes Firebase Storage on first media upload or storage call.
+ */
+async function getStorageAsync() {
+  if (storage) return storage;
+  if (!isFirebaseAvailable || !app) return null;
+  if (!storagePromise) {
+    storagePromise = (async () => {
+      try {
+        const { getStorage } = await import("firebase/storage");
+        storage = getStorage(app);
+        // Keep Node test runs fast when storage falls back offline
+        if (typeof process !== 'undefined' && process.versions?.node) {
+          storage.maxUploadRetryTime = 1000;
+          storage.maxOperationRetryTime = 1000;
+        }
+        isStorageAvailable = true;
+        return storage;
+      } catch (storageErr) {
+        console.warn("Firebase Storage initialization notice:", storageErr.message);
+        storagePromise = null;
+        return null;
+      }
+    })();
+  }
+  return storagePromise;
+}
+
+export {
+  app,
+  auth,
+  db,
+  functions,
+  storage,
+  googleProvider,
+  isFirebaseAvailable,
+  isStorageAvailable,
+  firestoreDatabaseId,
+  firebaseConfig,
+  ensureAuthReady,
+  getFunctionsAsync,
+  getStorageAsync
+};
 
 

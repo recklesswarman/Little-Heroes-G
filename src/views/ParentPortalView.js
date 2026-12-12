@@ -17,7 +17,6 @@ import { ledgerClient } from '../services/ledgerClient.js';
 import { walletService } from '../services/walletService.js';
 import { getTaskVisualSvg } from '../utils/taskVisuals.js';
 import { firestoreSync, getDeviceFriendlyName, getDeviceIcon } from '../services/firestoreSyncService.js';
-import { cloudFunctionsService } from '../services/cloudFunctionsService.js';
 import { aiDevelopmentalReportService } from '../services/aiDevelopmentalReportService.js';
 import {
   HERO_FOCUS_HABIT_OPTIONS,
@@ -345,6 +344,7 @@ async function syncHeroCompanionRules(heroId) {
   if (!heroId) return { status: 'skipped' };
   const rules = store.getCompanionRules(heroId);
   const householdCode = store.getState().household?.syncCode || '';
+  const { cloudFunctionsService } = await import('../services/cloudFunctionsService.js');
   return cloudFunctionsService.updateCompanionSettings({
     householdCode,
     heroId,
@@ -7788,6 +7788,7 @@ export function attachParentPortalListeners() {
         pendingApprovalsCount: (state.pendingApprovals || []).length
       };
 
+      const { cloudFunctionsService } = await import('../services/cloudFunctionsService.js');
       const result = await cloudFunctionsService.getParentInsights(payload);
       if (result && result.insights) {
         activeParentInsights = result.insights;

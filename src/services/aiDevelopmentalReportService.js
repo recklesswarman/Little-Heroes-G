@@ -1,5 +1,4 @@
 import { rexUrl } from './serverApi.js';
-import { cloudFunctionsService } from './cloudFunctionsService.js';
 import { summarizeHeroWeek, listHeroes, isCountedLog, recordTime } from '../../shared/familyInsights.js';
 import {
   sanitizeInterests,
@@ -318,6 +317,7 @@ class AIDevelopmentalReportService {
     // 2. Try Cloud Function parent insights with complete per-hero personalization payload
     try {
       if (typeof navigator !== 'undefined' && navigator.onLine) {
+        const { cloudFunctionsService } = await import('./cloudFunctionsService.js');
         const targetHeroes = hero ? [hero] : (Array.isArray(heroes) ? heroes : []);
         const cloudData = await cloudFunctionsService.getParentInsights({
           householdName: childName,

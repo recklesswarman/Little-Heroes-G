@@ -4,10 +4,7 @@ import { safeImageUrl } from '../utils/safeImageUrl.js';
 import { getTaskVisualSvg } from '../utils/taskVisuals.js';
 import { speakRex } from '../services/voiceService.js';
 import { Sound } from '../audio/sfx.js';
-import confetti from 'canvas-confetti';
-import { cloudFunctionsService } from '../services/cloudFunctionsService.js';
-import { chorePhotoProofModal } from '../components/ChorePhotoProofModal.js';
-import { checkProactiveTriggerAGY } from '../services/heroAgentService.js';
+import { safeConfetti as confetti } from '../utils/safeConfetti.js';
 import { PATH_OF_VALOR_WAYPOINTS } from '../data/worldMapData.js';
 import { getCurrentWeeklyChallenge } from '../data/hygieneBossesData.js';
 import { isChoreForHeroToday, dayKey } from '../../shared/familyInsights.js';
@@ -860,7 +857,9 @@ export function attachDashboardListeners() {
   }
 
   // ── Proactive AGY Companion Check-In Nudge ────────────────────────────────
-  checkProactiveTriggerAGY(buildProactiveCheckinPayload(store.getState())).then((proactiveResult) => {
+  import('../services/heroAgentService.js')
+    .then(({ checkProactiveTriggerAGY }) => checkProactiveTriggerAGY(buildProactiveCheckinPayload(store.getState())))
+    .then((proactiveResult) => {
     if (proactiveResult?.should_notify && proactiveResult.rex_message?.reply) {
       const container = document.getElementById('rex-proactive-container');
       if (container) {
@@ -1081,6 +1080,7 @@ export function attachDashboardListeners() {
       const completedHabits = logs.slice(0, 10).map((l) => l.taskTitle).filter(Boolean);
 
       try {
+        const { cloudFunctionsService } = await import('../services/cloudFunctionsService.js');
         const res = await cloudFunctionsService.generateDailyMicroQuests({
           heroId: hero?.id || 'hero_1',
           heroName: hero?.name || 'Little Hero',
@@ -1118,6 +1118,7 @@ export function attachDashboardListeners() {
 
       // Submit to Gemini subagent verification pipeline
       try {
+        const { cloudFunctionsService } = await import('../services/cloudFunctionsService.js');
         const result = await cloudFunctionsService.verifyChoreSubmission({
           heroId: hero?.id,
           taskId: quest.id,
@@ -1154,7 +1155,9 @@ export function attachDashboardListeners() {
       const task = store.getState().taskForest.find((t) => t.id === taskId);
       if (task) {
         Sound.click();
-        chorePhotoProofModal.open(task);
+        import('../components/ChorePhotoProofModal.js')
+          .then(({ chorePhotoProofModal }) => chorePhotoProofModal.open(task))
+          .catch((err) => console.warn('Could not load ChorePhotoProofModal:', err));
       }
     });
   });
@@ -1166,7 +1169,9 @@ export function attachDashboardListeners() {
       const habit = store.getState().habitIslands.find((h) => h.id === habitId);
       if (habit) {
         Sound.click();
-        chorePhotoProofModal.open(habit);
+        import('../components/ChorePhotoProofModal.js')
+          .then(({ chorePhotoProofModal }) => chorePhotoProofModal.open(habit))
+          .catch((err) => console.warn('Could not load ChorePhotoProofModal:', err));
       }
     });
   });

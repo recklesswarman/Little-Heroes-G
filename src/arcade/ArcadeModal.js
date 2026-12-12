@@ -14,7 +14,7 @@ import { store } from '../state/store.js';
 import { Sound } from '../audio/sfx.js';
 import { speakCompanion, stopCompanionAudio } from '../services/voiceService.js';
 import { escapeHtml } from '../utils/escapeHtml.js';
-import confetti from 'canvas-confetti';
+import { safeConfetti as confetti } from '../utils/safeConfetti.js';
 
 import { StarlightRunnerGame } from './StarlightRunnerGame.js';
 import { GermBustersGame } from './GermBustersGame.js';
