@@ -5,6 +5,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { store } from '../src/state/store.js';
 import { renderParentPortalView, setActiveAdminTab } from '../src/views/ParentPortalView.js';
+import { setActiveSettingsSection } from '../src/views/SettingsTabPanel.js';
 import { renderStoryControlsTab } from '../src/views/StoryControlsPanel.js';
 import { LAZY_VIEW_KEYS, loadView } from '../src/views/viewRegistry.js';
 
@@ -64,9 +65,11 @@ await test('only one Clear Pending button exists in the entire portal (Safety & 
   assert.ok(!inboxHtml.includes('Clear All Pending'), 'Inbox has no Clear Pending buttons');
 
   setActiveAdminTab('settings');
+  setActiveSettingsSection('maintenance');
   const settingsHtml = renderParentPortalView();
   const matches = settingsHtml.match(/id="admin-settings-clear-pending-btn"/g) || [];
   assert.equal(matches.length, 1, 'exactly one Clear Pending recovery button in Troubleshooting');
+  setActiveSettingsSection('security');
 });
 
 await test('Bedtime Curfew Lock and Rex Bedtime Hour are co-located in one Bedtime Schedule card', () => {
@@ -101,8 +104,10 @@ await test('unified blocked topics update both Rex restrictedTopics and Story Co
   assert.deepEqual(store.getCompanionRules().restrictedTopics, ['spooky clowns']);
 
   setActiveAdminTab('settings');
+  setActiveSettingsSection('rex');
   const settingsHtml = renderParentPortalView();
   assert.ok(settingsHtml.includes('id="blocked-topics-chips"') && settingsHtml.includes('spooky clowns'), 'Safety tab renders unified blocked topic chip');
+  setActiveSettingsSection('security');
   const storyHtml = renderStoryControlsTab();
   assert.ok(storyHtml.includes('id="story-avoid-chips"') && storyHtml.includes('spooky clowns'), 'Story Controls renders the same unified blocked topic chip');
 
