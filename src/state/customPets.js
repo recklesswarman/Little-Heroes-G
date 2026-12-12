@@ -1,4 +1,4 @@
-import { PETS_DATABASE } from '../data/petsData.js';
+import { PETS_DATABASE, getPetById } from '../data/petsData.js';
 
 // Pets a parent makes in the Parent Studio (Store.addCustomAIPet) are kept in
 // their own state.customPets slice. state.pets is always rebuilt from the
@@ -43,4 +43,27 @@ export function findCustomPet(customPets, id) {
   if (id === undefined || id === null || !Array.isArray(customPets)) return null;
   const idStr = String(id);
   return customPets.find((p) => isCustomPet(p) && String(p.id) === idStr) || null;
+}
+
+/**
+ * Any pet by id: a Parent Studio pet first, then the built-in catalog.
+ * getPetById only knows the catalog and answers Rex for an unknown id, so
+ * use this wherever the id may belong to a custom pet.
+ */
+export function resolvePet(customPets, id) {
+  return findCustomPet(customPets, id) || getPetById(id);
+}
+
+/**
+ * The custom pets a kid should see: ones they already own, plus ones a parent
+ * made for them or for every kid (still waiting in a magic egg).
+ */
+export function customPetsForHero(customPets, hero) {
+  const owned = new Set((hero?.unlockedPetIds || []).map(String));
+  const heroId = hero?.id === undefined || hero?.id === null ? null : String(hero.id);
+  return mergeCustomPets(customPets).filter((pet) => {
+    if (owned.has(String(pet.id))) return true;
+    const target = pet.targetChildProfile;
+    return !target || target === 'all' || (heroId !== null && String(target) === heroId);
+  });
 }
