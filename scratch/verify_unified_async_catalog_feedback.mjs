@@ -1,9 +1,9 @@
 import './setup_mock_env.js';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { readFileSync, existsSync } from 'node:fs';
 import { store } from '../src/state/store.js';
 import { renderShopView, getShopItemAffordability } from '../src/views/ShopView.js';
-import { renderPetLockerView } from '../src/views/PetLockerView.js';
+import { renderPetSanctuaryView } from '../src/views/PetSanctuaryView.js';
 import { renderDashboardView, resetDashboardAsyncState } from '../src/views/DashboardView.js';
 import { renderFridgeDisplayView, renderFridgeBody, resetFridgeDisplayState } from '../src/views/FridgeDisplayView.js';
 
@@ -161,15 +161,14 @@ test('DashboardView reserves fixed-height proactive slot and wires AI quest erro
   assert.ok(dashSrc.includes('proactiveCheckinCache'), 'proactive check-in result is cached per hero session');
 });
 
-// ── Requirement 5: Pet Locker has zero duplicate Unlock button IDs ───────────
-test('PetLockerView uses shared class for Unlock buttons with zero duplicate IDs', () => {
-  const html = renderPetLockerView();
-  assert.ok(!html.includes('id="locker-go-shop-btn"'), 'no duplicate id="locker-go-shop-btn" in PetLockerView');
-  const unlockMatches = html.match(/class="locker-go-shop-btn\b/g) || [];
-  assert.ok(unlockMatches.length >= 1, 'locked item cards render .locker-go-shop-btn buttons');
-
-  const lockerSrc = readFileSync('src/views/PetLockerView.js', 'utf8');
-  assert.ok(lockerSrc.includes("querySelectorAll('.locker-go-shop-btn')"), 'binds all Unlock buttons with querySelectorAll');
+// ── Requirement 5: Pet Locker consolidated into PetSanctuaryView with zero duplicate IDs ─
+test('PetSanctuaryView renders with zero duplicate DOM IDs (PetLockerView removed)', () => {
+  assert.ok(!existsSync('src/views/PetLockerView.js'), 'legacy PetLockerView.js remains deleted');
+  const html = renderPetSanctuaryView();
+  assert.ok(!html.includes('id="locker-go-shop-btn"'), 'no duplicate id="locker-go-shop-btn" in PetSanctuaryView');
+  const ids = [...html.matchAll(/\bid="([^"]+)"/g)].map((m) => m[1]);
+  const duplicates = ids.filter((id, idx) => ids.indexOf(id) !== idx);
+  assert.deepEqual(duplicates, [], 'no duplicate DOM IDs in PetSanctuaryView');
 });
 
 // ── Requirement 6 & 7: Fridge Display explicit load status & responsive layout ─
