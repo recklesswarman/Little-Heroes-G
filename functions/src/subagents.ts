@@ -8,9 +8,13 @@
 
 import crypto from "node:crypto";
 import { onCall, HttpsError } from "firebase-functions/v2/https";
+import * as logger from "firebase-functions/logger";
 import { GoogleGenAI, Type } from "@google/genai";
 import { getApps, initializeApp } from "firebase-admin/app";
 import { FieldValue, Firestore, Timestamp, getFirestore } from "firebase-admin/firestore";
+import { logError, logWarn } from "./logging";
+import { logGeminiUsage } from "./storyEngine/geminiUsage";
+import { buildFallbackMicroQuests, isToddlerProfile } from "./fallbackMicroQuests";
 
 if (!getApps().length) {
   initializeApp();
@@ -52,24 +56,46 @@ export interface SubagentDeps {
 
 export interface VerifyChoreData {
   heroId?: string;
-  heroName?: string;
   householdCode?: string;
-  questId?: string;
   taskId?: string;
-  questTitle?: string;
   taskTitle?: string;
-  childNotes?: string;
   evidenceText?: string;
-  photoBase64?: string;
   evidenceImageBase64?: string;
   childAge?: number;
   petId?: string;
+  // Names sent by app versions from before the contract was unified; devices can stay on a cached copy.
+  heroName?: string;
+  questId?: string;
+  questTitle?: string;
+  childNotes?: string;
+  photoBase64?: string;
+}
+
+export interface VerifyChoreResponse {
+  verified: boolean;
+  confidenceScore: number;
+  feedbackForKid: string;
+  parentRecommendation: string;
+  xpEarned: number;
+  coinsEarned: number;
+  badgeEarned?: string;
+  // Read by app versions from before the contract was unified.
+  approved: boolean;
+  reasoning: string;
+  petReaction: string;
+}
+
+export interface ModerationResult {
+  isSafe: boolean;
+  status: "safe" | "unsafe" | "error";
+  feedback: string;
 }
 
 export interface MicroQuestRequest {
   heroId?: string;
   heroName?: string;
   childName?: string;
+  childAge?: number;
   householdCode?: string;
   ageTier?: "toddler" | "kid";
   completedHabits?: string[];
@@ -316,102 +342,161 @@ async function authorizeHeroAccess(
 // -------------------------------------------------------------------------
 // SUBAGENT 1: Safety & Topic Moderation Subagent
 // -------------------------------------------------------------------------
-async function moderateSubmission(
+export async function moderateSubmission(
   ai: GoogleGenAI,
   notes: string,
   photo?: string
-): Promise<{ isSafe: boolean; feedback: string }> {
-  const contents: any[] = [
-    {
-      text: `Evaluate this child chore submission note for child-safety issues, inappropriate language, or dangerous activities: "${notes}". Respond in JSON with isSafe boolean and gentle feedback.`
-    }
-  ];
+): Promise<ModerationResult> {
+  const hasPhoto = Boolean(photo);
+  try {
+    const contents: any[] = [
+      {
+        text: `Evaluate this child chore submission note for child-safety issues, inappropriate language, or dangerous activities: "${notes}". Respond in JSON with isSafe boolean and gentle feedback.`
+      }
+    ];
 
-  if (photo) {
-    contents.push({
-      inlineData: {
-        mimeType: "image/jpeg",
-        data: photo.replace(/^data:image\/\w+;base64,/, "")
+    if (photo) {
+      contents.push({
+        inlineData: {
+          mimeType: "image/jpeg",
+          data: photo.replace(/^data:image\/\w+;base64,/, "")
+        }
+      });
+    }
+
+    const res = await ai.models.generateContent({
+      model: "gemini-3.8-flash",
+      contents,
+      config: {
+        systemInstruction: "You are the Little Heroes Safety Guardian subagent. Ensure content is 100% wholesome, safe, and family-friendly for toddlers and young children.",
+        responseMimeType: "application/json",
+        responseSchema: {
+          type: Type.OBJECT,
+          properties: {
+            isSafe: { type: Type.BOOLEAN },
+            feedback: { type: Type.STRING }
+          },
+          required: ["isSafe", "feedback"]
+        },
+        maxOutputTokens: 80
       }
     });
-  }
+    logGeminiUsage({
+      feature: "subagent_moderation",
+      model: "gemini-3.8-flash",
+      response: res,
+      extra: { hasPhoto: Boolean(photo) }
+    });
 
-  const res = await ai.models.generateContent({
-    model: "gemini-3.8-flash",
-    contents,
-    config: {
-      systemInstruction: "You are the Little Heroes Safety Guardian subagent. Ensure content is 100% wholesome, safe, and family-friendly for toddlers and young children.",
-      responseMimeType: "application/json",
-      responseSchema: {
-        type: Type.OBJECT,
-        properties: {
-          isSafe: { type: Type.BOOLEAN },
-          feedback: { type: Type.STRING }
-        },
-        required: ["isSafe", "feedback"]
-      },
-      maxOutputTokens: 80
+    if (res.text) {
+      const parsed = JSON.parse(res.text);
+      const isSafe = Boolean(parsed.isSafe);
+      return {
+        isSafe,
+        status: isSafe ? "safe" : "unsafe",
+        feedback: parsed.feedback || "Content checked."
+      };
     }
-  });
 
-  if (res.text) {
-    const parsed = JSON.parse(res.text);
-    return { isSafe: Boolean(parsed.isSafe), feedback: parsed.feedback || "Content checked." };
+    logger.error("Safety moderation subagent returned empty response; failing closed", {
+      event: "safety_moderation_fallback",
+      reason: "empty_response",
+      errorMessage: "Model returned empty text",
+      hasPhoto
+    });
+    return {
+      isSafe: false,
+      status: "error",
+      feedback: "Safety verification could not be completed; manual parent review required."
+    };
+  } catch (err) {
+    const reason = err instanceof SyntaxError ? "parse_error" : "api_error";
+    const errorMessage = err instanceof Error ? err.message : String(err);
+    logError("safety_moderation_fallback", "Safety moderation subagent failed; failing closed", {
+      reason,
+      errorMessage,
+      hasPhoto,
+    });
+    return {
+      isSafe: false,
+      status: "error",
+      feedback: "Safety verification could not be completed; manual parent review required."
+    };
   }
-  return { isSafe: true, feedback: "Safe" };
 }
 
 // -------------------------------------------------------------------------
 // SUBAGENT 2: Habit Verification Subagent
 // -------------------------------------------------------------------------
-async function evaluateHabitProof(
+export async function evaluateHabitProof(
   ai: GoogleGenAI,
   title: string,
   hero: string,
   notes: string,
   photo?: string
 ): Promise<{ verified: boolean; confidenceScore: number; reasoning: string }> {
-  const contents: any[] = [
-    {
-      text: `Task: "${title}". Child "${hero}" reports: "${notes}". Evaluate whether this daily habit was earnestly attempted or completed. Be lenient and encouraging with young kids.`
-    }
-  ];
+  const hasPhoto = Boolean(photo);
+  try {
+    const contents: any[] = [
+      {
+        text: `Task: "${title}". Child "${hero}" reports: "${notes}". Evaluate whether this daily habit was earnestly attempted or completed. Be lenient and encouraging with young kids.`
+      }
+    ];
 
-  if (photo) {
-    contents.push({
-      inlineData: {
-        mimeType: "image/jpeg",
-        data: photo.replace(/^data:image\/\w+;base64,/, "")
+    if (photo) {
+      contents.push({
+        inlineData: {
+          mimeType: "image/jpeg",
+          data: photo.replace(/^data:image\/\w+;base64,/, "")
+        }
+      });
+    }
+
+    const res = await ai.models.generateContent({
+      model: "gemini-3.8-flash",
+      contents,
+      config: {
+        systemInstruction: "You are the Little Heroes Habit Verification Subagent. Assess honesty and effort with warm positive reinforcement.",
+        responseMimeType: "application/json",
+        responseSchema: {
+          type: Type.OBJECT,
+          properties: {
+            verified: { type: Type.BOOLEAN },
+            confidenceScore: { type: Type.INTEGER, description: "Between 50 and 99" },
+            reasoning: { type: Type.STRING }
+          },
+          required: ["verified", "confidenceScore", "reasoning"]
+        },
+        maxOutputTokens: 100
       }
     });
-  }
+    logGeminiUsage({
+      feature: "subagent_habit_verification",
+      model: "gemini-3.8-flash",
+      response: res,
+      extra: { hasPhoto: Boolean(photo) }
+    });
 
-  const res = await ai.models.generateContent({
-    model: "gemini-3.8-flash",
-    contents,
-    config: {
-      systemInstruction: "You are the Little Heroes Habit Verification Subagent. Assess honesty and effort with warm positive reinforcement.",
-      responseMimeType: "application/json",
-      responseSchema: {
-        type: Type.OBJECT,
-        properties: {
-          verified: { type: Type.BOOLEAN },
-          confidenceScore: { type: Type.INTEGER, description: "Between 50 and 99" },
-          reasoning: { type: Type.STRING }
-        },
-        required: ["verified", "confidenceScore", "reasoning"]
-      },
-      maxOutputTokens: 100
+    if (res.text) {
+      const parsed = JSON.parse(res.text);
+      return {
+        verified: Boolean(parsed.verified ?? true),
+        confidenceScore: Number(parsed.confidenceScore) || 92,
+        reasoning: parsed.reasoning || `Great effort on ${title}!`
+      };
     }
-  });
 
-  if (res.text) {
-    const parsed = JSON.parse(res.text);
-    return {
-      verified: Boolean(parsed.verified ?? true),
-      confidenceScore: Number(parsed.confidenceScore) || 92,
-      reasoning: parsed.reasoning || `Great effort on ${title}!`
-    };
+    logger.warn("Habit verification subagent returned empty response; using fallback", {
+      event: "habit_verification_fallback",
+      reason: "empty_response",
+      hasPhoto
+    });
+  } catch (err) {
+    logWarn("habit_verification_fallback", "Habit verification subagent failed; using fallback", {
+      reason: err instanceof SyntaxError ? "parse_error" : "api_error",
+      errorMessage: err instanceof Error ? err.message : String(err),
+      hasPhoto,
+    });
   }
   return { verified: true, confidenceScore: 88, reasoning: `Great job on ${title}!` };
 }
@@ -419,7 +504,7 @@ async function evaluateHabitProof(
 // -------------------------------------------------------------------------
 // SUBAGENT 3: Progression & Reward Subagent
 // -------------------------------------------------------------------------
-async function calculateRewardsAndProgression(
+export async function calculateRewardsAndProgression(
   ai: GoogleGenAI,
   title: string,
   hero: string,
@@ -435,35 +520,55 @@ async function calculateRewardsAndProgression(
     };
   }
 
-  const prompt = `Calculate fair gamified rewards for completing daily habit "${title}" by "${hero}". Companion pet: "${petId}". Return structured JSON with fair XP (15-50), coins (10-25), pet reaction, and parent recommendation.`;
-  const res = await ai.models.generateContent({
-    model: "gemini-3.8-flash",
-    contents: prompt,
-    config: {
-      systemInstruction: "You are the Little Heroes Progression & Reward Subagent. Calculate positive reinforcement currency and companion cheers.",
-      responseMimeType: "application/json",
-      responseSchema: {
-        type: Type.OBJECT,
-        properties: {
-          xpEarned: { type: Type.INTEGER },
-          coinsEarned: { type: Type.INTEGER },
-          petReaction: { type: Type.STRING },
-          parentRecommendation: { type: Type.STRING }
+  try {
+    const prompt = `Calculate fair gamified rewards for completing daily habit "${title}" by "${hero}". Companion pet: "${petId}". Return structured JSON with fair XP (15-50), coins (10-25), pet reaction, and parent recommendation.`;
+    const res = await ai.models.generateContent({
+      model: "gemini-3.8-flash",
+      contents: prompt,
+      config: {
+        systemInstruction: "You are the Little Heroes Progression & Reward Subagent. Calculate positive reinforcement currency and companion cheers.",
+        responseMimeType: "application/json",
+        responseSchema: {
+          type: Type.OBJECT,
+          properties: {
+            xpEarned: { type: Type.INTEGER },
+            coinsEarned: { type: Type.INTEGER },
+            petReaction: { type: Type.STRING },
+            parentRecommendation: { type: Type.STRING }
+          },
+          required: ["xpEarned", "coinsEarned", "petReaction", "parentRecommendation"]
         },
-        required: ["xpEarned", "coinsEarned", "petReaction", "parentRecommendation"]
-      },
-      maxOutputTokens: 120
-    }
-  });
+        maxOutputTokens: 120
+      }
+    });
+    logGeminiUsage({
+      feature: "subagent_reward_progression",
+      model: "gemini-3.8-flash",
+      response: res,
+      extra: { petId }
+    });
 
-  if (res.text) {
-    const parsed = JSON.parse(res.text);
-    return {
-      xpEarned: Number(parsed.xpEarned) || 30,
-      coinsEarned: Number(parsed.coinsEarned) || 15,
-      petReaction: parsed.petReaction || `*ROAR!* Super job on ${title}, ${hero}!`,
-      parentRecommendation: parsed.parentRecommendation || "Approve"
-    };
+    if (res.text) {
+      const parsed = JSON.parse(res.text);
+      return {
+        xpEarned: Number(parsed.xpEarned) || 30,
+        coinsEarned: Number(parsed.coinsEarned) || 15,
+        petReaction: parsed.petReaction || `*ROAR!* Super job on ${title}, ${hero}!`,
+        parentRecommendation: parsed.parentRecommendation || "Approve"
+      };
+    }
+
+    logger.warn("Reward subagent returned empty response; using fallback", {
+      event: "reward_calculation_fallback",
+      reason: "empty_response",
+      petId
+    });
+  } catch (err) {
+    logWarn("reward_calculation_fallback", "Reward subagent failed; using fallback", {
+      reason: err instanceof SyntaxError ? "parse_error" : "api_error",
+      errorMessage: err instanceof Error ? err.message : String(err),
+      petId,
+    });
   }
   return {
     xpEarned: 25,
@@ -590,7 +695,9 @@ async function releaseChoreReservation(
       }
     });
   } catch (releaseErr) {
-    console.warn("Failed to release chore cooldown reservation:", releaseErr);
+    logWarn("chore_reservation_release_failed", "Failed to release chore cooldown reservation", {
+      errorMessage: releaseErr instanceof Error ? releaseErr.message : String(releaseErr),
+    });
   }
 }
 
@@ -607,13 +714,13 @@ export async function handleVerifyChoreSubmission(
   const data = (rawData && typeof rawData === "object" ? rawData : {}) as VerifyChoreData;
 
   const heroId = validateOptionalHeroId(data.heroId);
-  const title = clampString(data.questTitle ?? data.taskTitle, MAX_TITLE_LEN, "Daily Hero Quest");
+  const title = clampString(data.taskTitle ?? data.questTitle, MAX_TITLE_LEN, "Daily Hero Quest");
   const heroDisplayName = clampString(data.heroName ?? heroId, MAX_HERO_NAME_LEN, "Little Hero");
-  const notes = clampString(data.childNotes ?? data.evidenceText, MAX_NOTES_LEN, "Done!");
-  const questKey = clampString(data.questId ?? data.taskId, MAX_QUEST_KEY_LEN, "custom_quest");
+  const notes = clampString(data.evidenceText ?? data.childNotes, MAX_NOTES_LEN, "Done!");
+  const questKey = clampString(data.taskId ?? data.questId, MAX_QUEST_KEY_LEN, "custom_quest");
   const pet = clampString(data.petId, MAX_PET_ID_LEN, "rex");
 
-  const rawPhoto = data.photoBase64 ?? data.evidenceImageBase64;
+  const rawPhoto = data.evidenceImageBase64 ?? data.photoBase64;
   let photo: string | undefined;
   if (typeof rawPhoto === "string" && rawPhoto.length > 0) {
     if (rawPhoto.length > MAX_PHOTO_BASE64_LEN) {
@@ -643,17 +750,35 @@ export async function handleVerifyChoreSubmission(
     // 1. Delegate to Safety Subagent
     const safetyCheck = await moderateSubmission(ai, notes, photo);
     if (!safetyCheck.isSafe) {
-      return {
-        approved: false,
+      if (safetyCheck.status === "error") {
+        await releaseChoreReservation(db, caller.uid, reservation);
+        const errorResponse: VerifyChoreResponse = {
+          verified: false,
+          confidenceScore: 0,
+          feedbackForKid: "Nice effort, Little Hero! Rex will check this with a grown-up soon!",
+          parentRecommendation: "Safety verification unavailable -- please review manually.",
+          xpEarned: 0,
+          coinsEarned: 0,
+          badgeEarned: undefined,
+          approved: false,
+          reasoning: safetyCheck.feedback,
+          petReaction: "*Warm hug!* Rex will check this with a grown-up soon!"
+        };
+        return errorResponse;
+      }
+      const flaggedResponse: VerifyChoreResponse = {
         verified: false,
         confidenceScore: 0,
-        reasoning: safetyCheck.feedback,
         feedbackForKid: "Let's make sure our hero quests stay safe and fun! Ask a parent for help!",
+        parentRecommendation: safetyCheck.feedback || "Flagged by Safety Subagent",
         xpEarned: 0,
         coinsEarned: 0,
-        petReaction: "*Gentle hug!* Let's stay safe, Little Hero!",
-        parentRecommendation: "Flagged by Safety Subagent"
+        badgeEarned: undefined,
+        approved: false,
+        reasoning: safetyCheck.feedback,
+        petReaction: "*Gentle hug!* Let's stay safe, Little Hero!"
       };
+      return flaggedResponse;
     }
 
     // 2. Delegate to Habit Verification Subagent
@@ -696,7 +821,6 @@ export async function handleVerifyChoreSubmission(
             pendingReservationToken: FieldValue.delete()
           });
         }
-
         const logRef = heroRef.collection("questHistory").doc();
         t.set(logRef, {
           questId: questKey,
@@ -711,28 +835,28 @@ export async function handleVerifyChoreSubmission(
       });
     }
 
-    // 5. Unified dual-schema output
-    return {
-      // questService.js schema
-      approved: verification.verified,
-      reasoning: verification.reasoning,
-      xpEarned: rewards.xpEarned,
-      coinsEarned: rewards.coinsEarned,
-      petReaction: rewards.petReaction,
-
-      // cloudFunctionsService.js schema
+    // 5. Canonical verification response
+    const response: VerifyChoreResponse = {
       verified: verification.verified,
       confidenceScore: verification.confidenceScore,
       feedbackForKid: rewards.petReaction,
       parentRecommendation: rewards.parentRecommendation,
-      badgeEarned: verification.verified ? "Hero Star" : undefined
+      xpEarned: rewards.xpEarned,
+      coinsEarned: rewards.coinsEarned,
+      badgeEarned: verification.verified ? "Hero Star" : undefined,
+      approved: verification.verified,
+      reasoning: verification.reasoning,
+      petReaction: rewards.petReaction
     };
+    return response;
   } catch (err) {
     await releaseChoreReservation(db, caller.uid, reservation);
     if (err instanceof HttpsError) {
       throw err;
     }
-    console.warn("Chore verification failed, cooldown reservation released:", err);
+    logWarn("chore_submission_firestore_error", "Chore verification failed, cooldown reservation released", {
+      errorMessage: err instanceof Error ? err.message : String(err),
+    });
     throw new HttpsError("unavailable", "Chore verification is temporarily unavailable. Please try again.");
   }
 }
@@ -833,7 +957,9 @@ async function releaseMicroQuestReservation(
       }
     });
   } catch (releaseErr) {
-    console.warn("Failed to release micro-quest quota reservation:", releaseErr);
+    logWarn("micro_quest_reservation_release_failed", "Failed to release micro-quest quota reservation", {
+      errorMessage: releaseErr instanceof Error ? releaseErr.message : String(releaseErr),
+    });
   }
 }
 
@@ -855,7 +981,7 @@ export async function handleGenerateDailyMicroQuests(
   const reservation = await reserveMicroQuestQuota(db, caller.uid, nowMs);
 
   const child = clampString(data.childName ?? data.heroName ?? heroId, MAX_HERO_NAME_LEN, "Little Hero");
-  const isToddler = data.ageTier === "toddler";
+  const isToddler = isToddlerProfile(data);
   const pet = clampString(data.petId, MAX_PET_ID_LEN, "rex");
   const completedList = clampStringList(
     data.completedHabits,
@@ -921,10 +1047,23 @@ Tailor the tasks to be fun, actionable, and age-appropriate (e.g. for toddlers, 
         maxOutputTokens: 600
       }
     });
+    logGeminiUsage({
+      feature: "subagent_micro_quests",
+      model: "gemini-3.8-flash",
+      response: result,
+      extra: { ageTier: isToddler ? "toddler" : "kid" }
+    });
 
     let quests: any[] = [];
     if (result.text) {
       quests = JSON.parse(result.text);
+    } else {
+      logger.warn("Autonomous micro-quest generation returned empty response", {
+        event: "micro_quest_generation_fallback",
+        reason: "empty_response",
+        ageTier: data.ageTier || "kid",
+        petId: pet
+      });
     }
 
     return {
@@ -934,52 +1073,13 @@ Tailor the tasks to be fun, actionable, and age-appropriate (e.g. for toddlers, 
     };
   } catch (err: any) {
     await releaseMicroQuestReservation(db, caller.uid, reservation);
-    console.warn("Autonomous quest generation notice, using fallback set:", err);
-    return {
-      success: true,
-      quests: [
-        {
-          id: `ai_quest_water_${nowMs}`,
-          title: isToddler ? "Dino Water Splash!" : "Hydration Hero Checkpoint",
-          description: "Drink a full fresh cup of cool water to supercharge your hero energy!",
-          category: "active",
-          timeWindow: "Anytime",
-          targetAction: "Drink water",
-          coinReward: 25,
-          pointReward: 10,
-          xpReward: 35,
-          petCheer: "*Splish splash!* High five for drinking water!",
-          icon: "local_drink"
-        },
-        {
-          id: `ai_quest_toys_${nowMs}`,
-          title: isToddler ? "5-Toy Tidy Race!" : "Toy Chest Speed Clear",
-          description: "Put away 5 toys or blocks neatly into the hero toy bin!",
-          category: "afternoon",
-          timeWindow: "Afternoon",
-          targetAction: "Clean toys",
-          coinReward: 30,
-          pointReward: 15,
-          xpReward: 40,
-          petCheer: "*Happy stomp!* The playroom looks amazing!",
-          icon: "toys"
-        },
-        {
-          id: `ai_quest_story_${nowMs}`,
-          title: isToddler ? "Picture Book Explorer" : "Storybook Scholar",
-          description: "Flip through a favorite hero book and discover 3 colorful pictures!",
-          category: "learning",
-          timeWindow: "Evening",
-          targetAction: "Read book",
-          coinReward: 35,
-          pointReward: 20,
-          xpReward: 45,
-          petCheer: "*Flap flap!* Reading makes your brain so strong!",
-          icon: "menu_book"
-        }
-      ],
-      generatedAt: new Date(nowMs).toISOString()
-    };
+    logWarn("micro_quest_generation_fallback", "Autonomous micro-quest generation failed; using fallback set", {
+      reason: err instanceof SyntaxError ? "parse_error" : "api_error",
+      errorMessage: err instanceof Error ? err.message : String(err),
+      ageTier: data.ageTier || "kid",
+      petId: pet,
+    });
+    return buildFallbackMicroQuests(data);
   }
 }
 

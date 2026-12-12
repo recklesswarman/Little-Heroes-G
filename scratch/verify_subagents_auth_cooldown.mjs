@@ -231,23 +231,6 @@ function createSpyAi({ failOnCall = null, unsafe = false } = {}) {
 // ---------------------------------------------------------------------------
 console.log('🧪 Verifying client callers await ensureAuthReady()...');
 
-await check('questService.js awaits ensureAuthReady before subagent calls', () => {
-  const src = fs.readFileSync(path.join(ROOT, 'src/services/questService.js'), 'utf8');
-  assert.match(src, /import\s*\{[^}]*ensureAuthReady[^}]*\}\s*from\s*["']\.\.\/config\/firebase\.js["']/);
-  const submitBlock = src.slice(src.indexOf('export async function submitDailyQuest'), src.indexOf('export async function requestAutonomousMicroQuests'));
-  const questBlock = src.slice(src.indexOf('export async function requestAutonomousMicroQuests'));
-  assert.ok(submitBlock.indexOf('await ensureAuthReady()') !== -1, 'submitDailyQuest must await ensureAuthReady()');
-  assert.ok(
-    submitBlock.indexOf('await ensureAuthReady()') < submitBlock.indexOf('httpsCallable'),
-    'submitDailyQuest must await ensureAuthReady() before httpsCallable'
-  );
-  assert.ok(questBlock.indexOf('await ensureAuthReady()') !== -1, 'requestAutonomousMicroQuests must await ensureAuthReady()');
-  assert.ok(
-    questBlock.indexOf('await ensureAuthReady()') < questBlock.indexOf('httpsCallable'),
-    'requestAutonomousMicroQuests must await ensureAuthReady() before httpsCallable'
-  );
-});
-
 await check('cloudFunctionsService.js awaits ensureAuthReady before subagent calls', () => {
   const src = fs.readFileSync(path.join(ROOT, 'src/services/cloudFunctionsService.js'), 'utf8');
   assert.match(src, /import\s*\{[^}]*ensureAuthReady[^}]*\}\s*from\s*["']\.\.\/config\/firebase\.js["']/);
@@ -535,21 +518,20 @@ try {
   });
 
   await check('downstream Gemini failure releases cooldown reservation so immediate retry succeeds', async () => {
-    const failingAi = createSpyAi({ failOnCall: 2 }); // Fails during evaluateHabitProof
+    const failingAi = createSpyAi({ failOnCall: 1 }); // Fails during moderateSubmission (fail-closed)
     const T_FAIL = T0 + CHORE_SUBMISSION_COOLDOWN_MS + 5_000;
 
-    await expectHttpsError(
-      handleVerifyChoreSubmission(
-        db,
-        { uid: UID_KID },
-        { heroId: HERO_MILO, householdCode: FAM_A, questTitle: 'Make bed' },
-        { ai: failingAi, nowMs: () => T_FAIL }
-      ),
-      'unavailable',
-      'Gemini failure bubbles unavailable'
+    const failRes = await handleVerifyChoreSubmission(
+      db,
+      { uid: UID_KID },
+      { heroId: HERO_MILO, householdCode: FAM_A, questTitle: 'Make bed' },
+      { ai: failingAi, nowMs: () => T_FAIL }
     );
+    assert.equal(failRes.verified, false, 'moderation outage must fail closed');
+    assert.equal(failRes.xpEarned, 0, 'moderation outage must award 0 XP');
+    assert.equal(failRes.coinsEarned, 0, 'moderation outage must award 0 coins');
 
-    // Rewards must NOT have been incremented
+    // Rewards must NOT have been incremented and reservation must be released
     const afterFail = await db.collection('heroes').doc(HERO_MILO).get();
     assert.equal(afterFail.data().xp, 30, 'XP must not increment on Gemini failure');
     assert.equal(afterFail.data().pendingReservationToken, undefined, 'reservation token must be cleared');

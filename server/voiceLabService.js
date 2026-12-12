@@ -16,6 +16,8 @@
 //                     or "get" (older piper http_server, GET <path>?text=...)   (default post-json)
 //   PIPER_VOICE       optional voice/model name passed to Piper as "voice" (the Pi uses en_US-lessac-medium)
 
+import { isAllowedLocalCaller } from './localAiService.js';
+
 const DEFAULT_WHISPER_URL = 'http://127.0.0.1:8178';
 const DEFAULT_PIPER_URL = 'http://127.0.0.1:5000';
 export const MAX_AUDIO_BYTES = 8 * 1024 * 1024; // ~4 minutes of 16 kHz mono PCM
@@ -136,10 +138,22 @@ function sendError(res, err) {
   return res.status(status).json({ ok: false, error: String(err?.message || err) });
 }
 
+function resolveEnv(opts) {
+  return (opts && typeof opts === 'object' && opts.env) ? opts.env : process.env;
+}
+
+function rejectOutsideFamilyNetwork(req, res, env) {
+  if (isAllowedLocalCaller(req, env)) return false;
+  res.setHeader?.('Cache-Control', 'no-store');
+  res.status(403).json({ ok: false, error: 'Local Pi services are only available on the family network' });
+  return true;
+}
+
 // ---- Express handlers (the Vite middleware shim gives res.status/res.json and a Buffer req.body) ----
 
-export async function handleVoiceSttRequest(req, res) {
+export async function handleVoiceSttRequest(req, res, opts) {
   try {
+    if (rejectOutsideFamilyNetwork(req, res, resolveEnv(opts))) return;
     if (typeof req.body === 'string' || Array.isArray(req.body) || !Buffer.isBuffer(req.body)) {
       return res.status(400).json({ ok: false, error: 'Expected a WAV recording.' });
     }
@@ -150,8 +164,9 @@ export async function handleVoiceSttRequest(req, res) {
   }
 }
 
-export async function handleVoiceTtsRequest(req, res) {
+export async function handleVoiceTtsRequest(req, res, opts) {
   try {
+    if (rejectOutsideFamilyNetwork(req, res, resolveEnv(opts))) return;
     const text = req.body?.text;
     if (typeof text !== 'string') {
       return res.status(400).json({ ok: false, error: 'Text is required.' });
@@ -166,6 +181,14 @@ export async function handleVoiceTtsRequest(req, res) {
   }
 }
 
-export async function handleVoiceStatusRequest(req, res) {
-  return res.status(200).json({ ok: true, ...(await checkVoiceLabStatus()) });
+export function createVoiceStatusHandler(deps) {
+  return async function handleVoiceStatusRequest(req, res, opts) {
+    if (rejectOutsideFamilyNetwork(req, res, resolveEnv(opts))) return;
+    res.setHeader?.('Cache-Control', 'no-store');
+    const status = await checkVoiceLabStatus(deps);
+    const ok = Boolean(status.whisper?.reachable && status.piper?.reachable);
+    return res.status(ok ? 200 : 503).json({ ok, ...status });
+  };
 }
+
+export const handleVoiceStatusRequest = createVoiceStatusHandler();
