@@ -107,12 +107,7 @@ export function renderMysterySurpriseModal() {
             </div>
 
             <!-- Big Clickable Egg / Chest Object -->
-            <button
-              type="button"
-              id="mystery-tap-target"
-              aria-label="${isEgg ? 'Tap to hatch mystery egg' : 'Tap to crack mystery treasure chest'} (${remainingTaps} tap${remainingTaps === 1 ? '' : 's'} remaining)"
-              class="relative w-48 h-48 sm:w-56 sm:h-56 flex items-center justify-center cursor-pointer group active:scale-95 transition-transform duration-100 bg-transparent border-0 p-0 appearance-none rounded-3xl focus-visible:outline-none focus-visible:ring-4 ${isEgg ? 'focus-visible:ring-primary' : 'focus-visible:ring-secondary'}"
-            >
+            <button type="button" id="mystery-tap-target" class="btn-reset relative w-48 h-48 sm:w-56 sm:h-56 flex items-center justify-center cursor-pointer group active:scale-95 transition-transform duration-100 rounded-3xl focus-visible:outline-none focus-visible:ring-4 ${isEgg ? 'focus-visible:ring-primary' : 'focus-visible:ring-secondary'}" aria-label="${isEgg ? 'Tap to hatch mystery companion egg' : 'Tap to crack mystery treasure chest'}, ${remainingTaps} tap${remainingTaps === 1 ? '' : 's'} remaining">
               
               <!-- Radiant Aura Rings -->
               <div class="absolute inset-0 rounded-full ${
@@ -211,7 +206,7 @@ export function renderMysterySurpriseModal() {
             </div>
 
             <!-- Claim / Equip Call to Action -->
-            <button id="mystery-claim-reward-btn" class="w-full py-4 rounded-2xl font-headline text-base sm:text-lg font-black text-on-primary ${
+            <button type="button" id="mystery-claim-reward-btn" class="w-full py-4 rounded-2xl font-headline text-base sm:text-lg font-black text-on-primary ${
               isEgg ? 'bg-primary text-on-primary hover:brightness-110' : 'bg-secondary text-on-secondary hover:brightness-110'
             } chunky-btn shadow-chunky flex items-center justify-center gap-2 active:scale-95 transition-all">
               <span class="material-symbols-outlined text-2xl">check_circle</span>
@@ -234,9 +229,10 @@ export function attachMysterySurpriseModalListeners() {
   const target = document.getElementById('mystery-tap-target');
   const claimBtn = document.getElementById('mystery-claim-reward-btn');
 
-  // Handle rapid tap or keyboard activation (Enter/Space) on egg/chest
+  // Handle rapid tap on egg/chest (mouse, touch, Enter, and Space via click)
   if (target && !isRevealed) {
     target.addEventListener('click', (e) => {
+      const wasFocused = document.activeElement === target;
       currentTaps++;
 
       const core = document.getElementById('mystery-target-core');
@@ -275,8 +271,11 @@ export function attachMysterySurpriseModalListeners() {
           colors: surprise?.type === 'egg' ? ['#54e98a', '#3498db', '#ffffff'] : ['#ffb961', '#f1c40f', '#ffffff']
         });
 
-        // Re-render tap state
+        // Re-render tap state and keep keyboard focus on target
         store.notify();
+        if (wasFocused) {
+          document.getElementById('mystery-tap-target')?.focus();
+        }
       } else {
         // 5TH TAP: CRACK OPEN & REVEAL!
         isRevealed = true;
@@ -312,6 +311,7 @@ export function attachMysterySurpriseModalListeners() {
         }
 
         store.notify();
+        document.getElementById('mystery-claim-reward-btn')?.focus();
       }
     });
   }

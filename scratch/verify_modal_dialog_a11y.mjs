@@ -71,9 +71,11 @@ assert.ok(
 
 // 5. Verify ChorePhotoProofModal file inputs are sr-only (keyboard-operable) and lifecycle is synced
 const choreSrc = read('src/components/ChorePhotoProofModal.js');
+const primerCardSrc = read('src/components/PermissionPrimerCard.js');
 assert.ok(
-  choreSrc.includes('id="chore-file-input-fallback" accept="image/*" class="sr-only"'),
-  'ChorePhotoProofModal #chore-file-input-fallback must use sr-only instead of hidden'
+  choreSrc.includes("fileInputId: 'chore-file-input-fallback'") &&
+    primerCardSrc.includes('accept="${accept}" class="sr-only"'),
+  'ChorePhotoProofModal #chore-file-input-fallback via PermissionPrimerCard must use sr-only instead of hidden'
 );
 assert.ok(
   choreSrc.includes('id="chore-file-input"') && choreSrc.includes('class="sr-only"'),

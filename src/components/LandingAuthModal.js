@@ -1,4 +1,5 @@
 import { store, KID_AVATARS } from '../state/store.js';
+import { renderToggleGroup } from '../utils/ariaControls.js';
 import { firebaseAuth } from '../services/firebaseAuthService.js';
 import { Sound } from '../audio/sfx.js';
 import { speakRex } from '../services/voiceService.js';
@@ -347,25 +348,26 @@ function renderCreateHouseholdScreen(parentDisplayName) {
         <label class="font-headline text-xs font-black text-slate-200">
           Choose Starter Hero Avatar:
         </label>
-        <div class="grid grid-cols-4 gap-2.5">
-          ${KID_AVATARS.map((av) => {
+        ${renderToggleGroup({
+          ariaLabel: 'Choose starter hero avatar',
+          className: 'grid grid-cols-4 gap-2.5',
+          items: KID_AVATARS.map((av) => {
             const isSelected = selectedAvatar === av.url;
-            return `
-              <button 
-                type="button" 
-                data-avatar-url="${av.url}" 
-                aria-pressed="${isSelected ? 'true' : 'false'}"
-                class="landing-avatar-btn relative rounded-2xl p-1 border-3 transition-all active:scale-95 min-h-xl flex items-center justify-center ${isSelected ? 'border-primary bg-primary/20 scale-105 shadow-md ring-2 ring-primary/50' : 'border-surface-container-highest bg-surface-container-high hover:border-surface-bright'}"
-                title="${av.label}"
-              >
+            return {
+              pressed: isSelected,
+              dataAttrs: { 'data-avatar-url': av.url },
+              title: av.label,
+              ariaLabel: av.label,
+              className: `landing-avatar-btn relative rounded-2xl p-1 border-3 transition-all active:scale-95 min-h-xl flex items-center justify-center ${isSelected ? 'border-primary bg-primary/20 scale-105 shadow-md ring-2 ring-primary/50' : 'border-surface-container-highest bg-surface-container-high hover:border-surface-bright'}`,
+              content: `
                 <img src="${av.url}" alt="${av.label}" class="w-12 h-12 rounded-xl object-cover" />
                 <div class="landing-avatar-check absolute -top-1.5 -right-1.5 w-5 h-5 rounded-full bg-primary text-slate-950 flex items-center justify-center text-xs font-black shadow-sm ${isSelected ? '' : 'hidden'}">
                   ✓
                 </div>
-              </button>
-            `;
-          }).join('')}
-        </div>
+              `
+            };
+          })
+        })}
       </div>
 
       <!-- Included Starter Pack Preview -->

@@ -103,15 +103,18 @@ export function buildStableSelector(el) {
   // Prefer distinguishing data-* attributes commonly used across views & modals
   const dataAttrs = [];
   if (el.attributes) {
-    for (const attr of Array.from(el.attributes)) {
-      if (
-        attr.name.startsWith('data-') &&
-        attr.name !== 'data-modal-a11y-inert' &&
-        attr.name !== 'data-modal-a11y-z' &&
-        attr.value !== ''
-      ) {
-        dataAttrs.push(`[${attr.name}="${escapeAttrValue(attr.value)}"]`);
-      }
+    const sortedAttrs = Array.from(el.attributes)
+      .filter(
+        (attr) =>
+          attr.name.startsWith('data-') &&
+          attr.name !== 'data-modal-a11y-inert' &&
+          attr.name !== 'data-modal-a11y-z' &&
+          attr.name !== 'data-aria-tab-keyboard-bound' &&
+          attr.value !== ''
+      )
+      .sort((a, b) => a.name.localeCompare(b.name));
+    for (const attr of sortedAttrs) {
+      dataAttrs.push(`[${attr.name}="${escapeAttrValue(attr.value)}"]`);
     }
   }
   if (dataAttrs.length > 0) {
@@ -131,6 +134,15 @@ export function buildStableSelector(el) {
   return null;
 }
 
+function isAriaControlElement(el) {
+  if (!el || typeof el.getAttribute !== 'function') return false;
+  const role = el.getAttribute('role');
+  if (role === 'tab' || role === 'switch') return true;
+  if (el.hasAttribute('aria-pressed') || el.hasAttribute('aria-current')) return true;
+  if (el.hasAttribute('data-nav-id')) return true;
+  return false;
+}
+
 /**
  * Captures a descriptor of a focused element (live ref + stable selector + text field state).
  */
@@ -143,12 +155,14 @@ function describeFocusTarget(el) {
   const modalEl = el.closest?.('[role="dialog"][data-modal-id]') || null;
   const tag = el.tagName;
   const isTextInput = tag === 'INPUT' || tag === 'TEXTAREA';
+  const isAriaControl = isAriaControlElement(el);
 
   const descriptor = {
     element: el,
     selector: buildStableSelector(el),
     modalId: modalEl ? modalEl.getAttribute('data-modal-id') : null,
-    isTextInput
+    isTextInput,
+    isAriaControl
   };
 
   if (isTextInput) {
@@ -162,6 +176,10 @@ function describeFocusTarget(el) {
   return descriptor;
 }
 
+function nodeContains(container, target) {
+  return Boolean(container && typeof container.contains === 'function' && target && container.contains(target));
+}
+
 /**
  * Captures focus state BEFORE app.innerHTML is replaced in renderApp().
  */
@@ -169,7 +187,7 @@ export function captureFocusBeforeRender(appRoot) {
   if (typeof document === 'undefined') return null;
   const el = document.activeElement;
   if (!el || el === document.body || el === document.documentElement) return null;
-  if (appRoot && !appRoot.contains(el)) return null;
+  if (appRoot && !nodeContains(appRoot, el)) return null;
 
   const desc = describeFocusTarget(el);
   if (desc && !desc.modalId) {
@@ -222,7 +240,7 @@ export function getFocusableElements(container) {
 /**
  * Safely focuses an element and restores text field value/selection if provided.
  */
-function focusElement(el, fieldState = null) {
+function focusElement(el, fieldState = null, { preventScroll = false } = {}) {
   if (!el || typeof el.focus !== 'function') return false;
 
   if (fieldState && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA')) {
@@ -235,7 +253,7 @@ function focusElement(el, fieldState = null) {
   }
 
   try {
-    el.focus({ preventScroll: false });
+    el.focus({ preventScroll });
   } catch {
     el.focus();
   }
@@ -262,8 +280,8 @@ function resolveFocusDescriptor(descriptor, scope = document) {
 
   if (
     descriptor.element &&
-    document.contains(descriptor.element) &&
-    (!scope || scope === document || scope.contains(descriptor.element)) &&
+    nodeContains(document, descriptor.element) &&
+    (!scope || scope === document || nodeContains(scope, descriptor.element)) &&
     isElementFocusable(descriptor.element)
   ) {
     return descriptor.element;
@@ -473,18 +491,20 @@ export function syncModalDialogA11y({ appRoot = null, beforeRenderFocus = null, 
           // Previously focused element disappeared (e.g. #mystery-tap-target -> #mystery-claim-reward-btn)
           focusInsideDialog(topDialogEl);
         }
-      } else if (!topDialogEl.contains(document.activeElement)) {
+      } else if (!nodeContains(topDialogEl, document.activeElement)) {
         focusInsideDialog(topDialogEl);
       }
     }
   } else if (topWasClosed) {
     // Last open modal just closed -> restore focus to opener (or <main>)
     restoreFocusToOpener(closedTopOpener);
-  } else if (beforeRenderFocus && beforeRenderFocus.isTextInput) {
-    // No modal open: preserve existing text field editing across non-modal re-renders
-    const restoredInput = resolveFocusDescriptor(beforeRenderFocus, resolvedAppRoot || document);
-    if (restoredInput) {
-      focusElement(restoredInput, beforeRenderFocus.fieldState || null);
+  } else if (beforeRenderFocus && (beforeRenderFocus.isTextInput || beforeRenderFocus.isAriaControl)) {
+    // No modal open: preserve text field editing and ARIA control focus across non-modal re-renders
+    const restoredTarget = resolveFocusDescriptor(beforeRenderFocus, resolvedAppRoot || document);
+    if (restoredTarget) {
+      focusElement(restoredTarget, beforeRenderFocus.fieldState || null, {
+        preventScroll: !beforeRenderFocus.isTextInput
+      });
     }
   }
 }
@@ -511,7 +531,7 @@ function handleGlobalKeydown(e) {
     const last = focusables[focusables.length - 1];
     const active = document.activeElement;
 
-    if (!topDialogEl.contains(active)) {
+    if (!nodeContains(topDialogEl, active)) {
       e.preventDefault();
       focusElement(e.shiftKey ? last : first);
       return;

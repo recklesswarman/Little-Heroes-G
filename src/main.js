@@ -18,6 +18,7 @@ import { renderRewardModal, attachRewardModalListeners, dismissRewardModal } fro
 import { renderParentLockModal, initParentLockModal, attachParentLockListeners, closeParentModal } from './components/ParentLockModal.js';
 import { renderHouseholdLinkModal, initHouseholdModal, attachHouseholdLinkModalListeners, closeHouseholdModal } from './components/HouseholdLinkModal.js';
 import { renderPetSelectionModal, attachPetSelectionModalListeners } from './components/PetSelectionModal.js';
+import { renderOnboardingWizardModal, attachOnboardingWizardModalListeners } from './components/OnboardingWizardModal.js';
 import { renderPetLockerModal, attachPetLockerModalListeners } from './components/PetLockerModal.js';
 import { renderMysterySurpriseModal, attachMysterySurpriseModalListeners } from './components/MysterySurpriseModal.js';
 import { renderHygieneReminderModal, attachHygieneReminderModalListeners } from './components/HygieneReminderModal.js';
@@ -64,9 +65,9 @@ const PET_SANCTUARY_VIEW_NAMES = ['pet_sanctuary', 'pet-sanctuary', 'pet_pen', '
 const DANCE_PARTY_VIEW_NAMES = ['dance_party', 'teamwork-preview', 'teamwork_preview', '/teamwork-preview', '/teamwork_preview'];
 const BATTLE_VIEW_NAMES = ['battle', 'ar_battle', 'dental_battle', 'boost', '/boost'];
 
-// Focus capture and restoration across full app.innerHTML replacements (both
-// in-progress <input>/<textarea> edits and active modal dialog controls/openers)
-// is coordinated by src/utils/modalDialogA11y.js.
+// Focus capture and restoration across full app.innerHTML replacements (in-progress
+// <input>/<textarea> edits, ARIA tab/switch/pressed controls, and active modal dialog
+// controls/openers) is coordinated by src/utils/modalDialogA11y.js.
 
 // Fetches a screen's script, then renders again (whatever screen is current by then). A failed
 // fetch renders the retry card from renderViewLoading().
@@ -414,6 +415,7 @@ function _renderAppInternal() {
       ${renderParentLockModal()}
       ${renderHouseholdLinkModal()}
       ${renderPetSelectionModal()}
+      ${isDirectPreview ? '' : renderOnboardingWizardModal()}
       ${renderPetLockerModal()}
       ${renderMysterySurpriseModal()}
       ${renderHygieneReminderModal()}
@@ -430,6 +432,7 @@ function _renderAppInternal() {
   attachParentLockListeners();
   attachHouseholdLinkModalListeners();
   attachPetSelectionModalListeners();
+  if (!isDirectPreview) attachOnboardingWizardModalListeners();
   attachPetLockerModalListeners();
   attachMysterySurpriseModalListeners();
   attachHygieneReminderModalListeners();
@@ -576,11 +579,20 @@ if (store.getState().isHouseholdConfigured && activeHouseholdCode) {
   firestoreSync.syncNow().catch(() => {});
 }
 
-// Auto-resync when returning to the tab, gaining window focus, or coming online
+// Auto-resync when returning to the tab, gaining window focus, or coming online,
+// and flush any pending debounced cloud writes before tab backgrounding or unload.
 document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'hidden') {
+    firestoreSync.flushPendingPush();
+    return;
+  }
   if (document.visibilityState === 'visible' && store.getState().isHouseholdConfigured) {
     firestoreSync.syncNow().catch(() => {});
   }
+});
+
+window.addEventListener('pagehide', () => {
+  firestoreSync.flushPendingPush();
 });
 
 window.addEventListener('focus', () => {
