@@ -1,9 +1,11 @@
 // Parent Portal Insights & Controls Cloud Function powered by Google Gemini SDK (@google/genai)
 
 import { onCall, HttpsError } from "firebase-functions/v2/https";
+import * as logger from "firebase-functions/logger";
 import { GoogleGenAI, Type } from "@google/genai";
 import { getApps, initializeApp } from "firebase-admin/app";
-import { FieldValue, getFirestore } from "firebase-admin/firestore";
+import { Firestore, getFirestore, Timestamp } from "firebase-admin/firestore";
+import { logGeminiUsage } from "./storyEngine/geminiUsage";
 
 if (!getApps().length) {
   initializeApp();
@@ -16,44 +18,442 @@ export interface ParentSettings {
   restrictedTopics: string[];
   focusAreas: string[]; // e.g. ["homework", "cleaning"]
   tone: "gentle" | "energetic" | "focused";
+  interests?: string[];
+  readingLevel?: "pre_reader" | "early" | "independent";
 }
 
-export const updateCompanionSettings = onCall({ cors: true }, async (request) => {
-  if (!request.auth) {
+const FOCUS_HABIT_SLUG_RE = /^[a-z_]{2,32}$/;
+const READING_LEVELS = new Set(["pre_reader", "early", "independent"]);
+
+function sanitizeFocusAreas(list: unknown): string[] | undefined {
+  if (!Array.isArray(list)) return undefined;
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const item of list) {
+    if (typeof item !== "string") continue;
+    const slug = item.trim().toLowerCase();
+    if (!FOCUS_HABIT_SLUG_RE.test(slug) || seen.has(slug)) continue;
+    seen.add(slug);
+    out.push(slug);
+    if (out.length >= 6) break;
+  }
+  return out;
+}
+
+function sanitizeInterests(list: unknown): string[] | undefined {
+  if (!Array.isArray(list)) return undefined;
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const item of list) {
+    if (typeof item !== "string") continue;
+    const clean = item
+      .replace(/[\r\n\t]+/g, " ")
+      .replace(/[^A-Za-z0-9 &'-]/g, "")
+      .replace(/\s+/g, " ")
+      .trim()
+      .slice(0, 24)
+      .trim();
+    if (!clean) continue;
+    const key = clean.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(clean);
+    if (out.length >= 8) break;
+  }
+  return out;
+}
+
+function sanitizeReadingLevel(value: unknown): "pre_reader" | "early" | "independent" | undefined {
+  if (typeof value !== "string") return undefined;
+  const normalized = value.trim().toLowerCase();
+  return READING_LEVELS.has(normalized)
+    ? (normalized as "pre_reader" | "early" | "independent")
+    : undefined;
+}
+
+export interface ParentAuthContext {
+  uid: string;
+  email?: string | null;
+  emailVerified?: boolean;
+  signInProvider?: string | null;
+}
+
+const HOUSEHOLD_CODE_RE = /^[A-Za-z0-9_-]{4,32}$/;
+const HERO_ID_RE = /^[A-Za-z0-9_-]{1,128}$/;
+const ALLOWED_TONES = new Set<ParentSettings["tone"]>(["gentle", "energetic", "focused"]);
+const ALLOWED_SETTINGS_KEYS = new Set<keyof ParentSettings>([
+  "companionEnabled",
+  "maxDailyTurns",
+  "bedtimeHour",
+  "restrictedTopics",
+  "focusAreas",
+  "tone",
+  "interests",
+  "readingLevel",
+]);
+const RESTRICTED_TOPIC_RE = /^[A-Za-z0-9 _'-]{1,40}$/;
+const FOCUS_AREA_RE = /^[a-z0-9_-]{1,40}$/;
+const INTEREST_RE = /^[A-Za-z0-9 &'-]{1,24}$/;
+const MAX_DAILY_TURNS_MIN = 1;
+const MAX_DAILY_TURNS_MAX = 999; // 999 represents "Unlimited" in ParentPortalView and petCompanion
+const MAX_RESTRICTED_TOPICS = 30;
+const MAX_FOCUS_AREAS = 10;
+const MAX_INTERESTS = 8;
+
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  if (value === null || typeof value !== "object" || Array.isArray(value)) {
+    return false;
+  }
+  const proto = Object.getPrototypeOf(value);
+  return proto === Object.prototype || proto === null;
+}
+
+export function normalizeHouseholdCode(raw: unknown): string {
+  if (typeof raw !== "string") {
+    throw new HttpsError("invalid-argument", "Invalid householdCode.");
+  }
+  const code = raw.trim().toUpperCase();
+  if (!HOUSEHOLD_CODE_RE.test(code)) {
+    throw new HttpsError("invalid-argument", "Invalid householdCode.");
+  }
+  return code;
+}
+
+export function validateHeroId(raw: unknown): string {
+  if (typeof raw !== "string") {
+    throw new HttpsError("invalid-argument", "Invalid heroId.");
+  }
+  const heroId = raw.trim();
+  if (!HERO_ID_RE.test(heroId)) {
+    throw new HttpsError("invalid-argument", "Invalid heroId.");
+  }
+  return heroId;
+}
+
+export function validateCompanionSettings(raw: unknown): Partial<ParentSettings> {
+  if (!isPlainObject(raw)) {
+    throw new HttpsError("invalid-argument", "Settings must be a plain object.");
+  }
+
+  const keys = Object.keys(raw);
+  if (keys.length === 0) {
+    throw new HttpsError("invalid-argument", "Settings must include at least one allowed field.");
+  }
+
+  for (const key of keys) {
+    if (!ALLOWED_SETTINGS_KEYS.has(key as keyof ParentSettings)) {
+      throw new HttpsError("invalid-argument", `Unexpected settings key: ${key}`);
+    }
+  }
+
+  const validated: Partial<ParentSettings> = {};
+
+  if ("companionEnabled" in raw) {
+    if (typeof raw.companionEnabled !== "boolean") {
+      throw new HttpsError("invalid-argument", "companionEnabled must be a boolean.");
+    }
+    validated.companionEnabled = raw.companionEnabled;
+  }
+
+  if ("maxDailyTurns" in raw) {
+    const val = raw.maxDailyTurns;
+    if (
+      typeof val !== "number" ||
+      !Number.isInteger(val) ||
+      val < MAX_DAILY_TURNS_MIN ||
+      val > MAX_DAILY_TURNS_MAX
+    ) {
+      throw new HttpsError(
+        "invalid-argument",
+        `maxDailyTurns must be an integer between ${MAX_DAILY_TURNS_MIN} and ${MAX_DAILY_TURNS_MAX}.`
+      );
+    }
+    validated.maxDailyTurns = val;
+  }
+
+  if ("bedtimeHour" in raw) {
+    const val = raw.bedtimeHour;
+    if (typeof val !== "number" || !Number.isInteger(val) || val < 0 || val > 23) {
+      throw new HttpsError("invalid-argument", "bedtimeHour must be an integer between 0 and 23.");
+    }
+    validated.bedtimeHour = val;
+  }
+
+  if ("tone" in raw) {
+    const val = raw.tone;
+    if (typeof val !== "string" || !ALLOWED_TONES.has(val as ParentSettings["tone"])) {
+      throw new HttpsError("invalid-argument", "tone must be one of: gentle, energetic, focused.");
+    }
+    validated.tone = val as ParentSettings["tone"];
+  }
+
+  if ("restrictedTopics" in raw) {
+    const val = raw.restrictedTopics;
+    if (!Array.isArray(val) || val.length > MAX_RESTRICTED_TOPICS) {
+      throw new HttpsError(
+        "invalid-argument",
+        `restrictedTopics must be an array of at most ${MAX_RESTRICTED_TOPICS} items.`
+      );
+    }
+    const topics: string[] = [];
+    for (const item of val) {
+      if (typeof item !== "string") {
+        throw new HttpsError("invalid-argument", "Each restricted topic must be a string.");
+      }
+      const trimmed = item.trim();
+      if (!RESTRICTED_TOPIC_RE.test(trimmed)) {
+        throw new HttpsError("invalid-argument", "Invalid restricted topic value.");
+      }
+      if (!topics.includes(trimmed)) {
+        topics.push(trimmed);
+      }
+    }
+    validated.restrictedTopics = topics;
+  }
+
+  if ("focusAreas" in raw) {
+    const val = raw.focusAreas;
+    if (!Array.isArray(val) || val.length > MAX_FOCUS_AREAS) {
+      throw new HttpsError(
+        "invalid-argument",
+        `focusAreas must be an array of at most ${MAX_FOCUS_AREAS} items.`
+      );
+    }
+    const areas: string[] = [];
+    for (const item of val) {
+      if (typeof item !== "string") {
+        throw new HttpsError("invalid-argument", "Each focus area must be a string.");
+      }
+      const trimmed = item.trim();
+      if (!FOCUS_AREA_RE.test(trimmed)) {
+        throw new HttpsError("invalid-argument", "Invalid focus area value.");
+      }
+      if (!areas.includes(trimmed)) {
+        areas.push(trimmed);
+      }
+    }
+    validated.focusAreas = areas;
+  }
+
+  if ("interests" in raw) {
+    const val = raw.interests;
+    if (!Array.isArray(val) || val.length > MAX_INTERESTS) {
+      throw new HttpsError(
+        "invalid-argument",
+        `interests must be an array of at most ${MAX_INTERESTS} items.`
+      );
+    }
+    const interests: string[] = [];
+    const seen = new Set<string>();
+    for (const item of val) {
+      if (typeof item !== "string") {
+        throw new HttpsError("invalid-argument", "Each interest must be a string.");
+      }
+      const trimmed = item.trim();
+      if (!INTEREST_RE.test(trimmed)) {
+        throw new HttpsError("invalid-argument", "Invalid interest value.");
+      }
+      const key = trimmed.toLowerCase();
+      if (!seen.has(key)) {
+        seen.add(key);
+        interests.push(trimmed);
+      }
+    }
+    validated.interests = interests;
+  }
+
+  if ("readingLevel" in raw) {
+    const level = sanitizeReadingLevel(raw.readingLevel);
+    if (!level) {
+      throw new HttpsError(
+        "invalid-argument",
+        "readingLevel must be one of: pre_reader, early, independent."
+      );
+    }
+    validated.readingLevel = level;
+  }
+
+  return validated;
+}
+
+export function isRealParentAccount(
+  auth: ParentAuthContext,
+  householdData: Record<string, unknown>
+): boolean {
+  const provider = String(auth.signInProvider || "");
+  if (provider === "" || provider === "anonymous" || provider === "custom") {
+    return false;
+  }
+
+  const parentUids = Array.isArray(householdData.parentUids) ? householdData.parentUids : [];
+  if (parentUids.includes(auth.uid)) {
+    return true;
+  }
+
+  if (auth.emailVerified === true && typeof auth.email === "string" && auth.email.trim().length > 0) {
+    const normalizedEmail = auth.email.trim().toLowerCase();
+    const parentEmails = Array.isArray(householdData.parentEmails) ? householdData.parentEmails : [];
+    if (
+      parentEmails.some(
+        (entry) => typeof entry === "string" && entry.trim().toLowerCase() === normalizedEmail
+      )
+    ) {
+      return true;
+    }
+  }
+
+  return false;
+}
+
+export async function hasActiveParentSession(
+  db: Firestore,
+  householdCode: string,
+  uid: string,
+  nowMs: number = Date.now()
+): Promise<boolean> {
+  const sessSnap = await db
+    .collection("households")
+    .doc(householdCode)
+    .collection("parent_sessions")
+    .doc(uid)
+    .get();
+  if (!sessSnap.exists) {
+    return false;
+  }
+  const expiresAt = sessSnap.data()?.expiresAt;
+  let expMs: number;
+  if (expiresAt instanceof Timestamp) {
+    expMs = expiresAt.toMillis();
+  } else if (expiresAt && typeof (expiresAt as { toMillis?: unknown }).toMillis === "function") {
+    expMs = (expiresAt as { toMillis: () => number }).toMillis();
+  } else if (typeof expiresAt === "number") {
+    expMs = expiresAt;
+  } else {
+    expMs = Date.parse(String(expiresAt || ""));
+  }
+  return Number.isFinite(expMs) && expMs > nowMs;
+}
+
+export async function householdContainsHero(
+  db: Firestore,
+  householdCode: string,
+  householdData: Record<string, unknown>,
+  heroId: string
+): Promise<boolean> {
+  if (Array.isArray(householdData.heroes)) {
+    const foundInArray = householdData.heroes.some(
+      (entry) =>
+        entry !== null &&
+        typeof entry === "object" &&
+        ((entry as Record<string, unknown>).id === heroId ||
+          (entry as Record<string, unknown>).heroId === heroId)
+    );
+    if (foundInArray) {
+      return true;
+    }
+  }
+
+  const heroesMap = householdData.heroesMap;
+  if (
+    heroesMap !== null &&
+    typeof heroesMap === "object" &&
+    !Array.isArray(heroesMap) &&
+    Object.prototype.hasOwnProperty.call(heroesMap, heroId) &&
+    (heroesMap as Record<string, unknown>)[heroId] != null
+  ) {
+    return true;
+  }
+
+  const heroSubdoc = await db
+    .collection("households")
+    .doc(householdCode)
+    .collection("heroes")
+    .doc(heroId)
+    .get();
+  return heroSubdoc.exists;
+}
+
+export async function handleUpdateCompanionSettings(
+  db: Firestore,
+  auth: ParentAuthContext | null | undefined,
+  rawData: unknown,
+  nowMs: number = Date.now()
+): Promise<{ status: "success"; updated: Partial<ParentSettings> }> {
+  if (!auth || !auth.uid) {
     throw new HttpsError("unauthenticated", "Only parents can update settings.");
   }
 
-  const { heroId, settings } = (request.data || {}) as { heroId: string; settings: Partial<ParentSettings> };
-  if (!heroId) {
-    throw new HttpsError("invalid-argument", "Missing heroId.");
+  if (!isPlainObject(rawData)) {
+    throw new HttpsError("invalid-argument", "Invalid request payload.");
   }
 
-  const db = getFirestore();
-  // Verify caller has parental permission over this hero doc
-  const heroRef = db.collection("heroes").doc(heroId);
-  const heroSnap = await heroRef.get();
+  const householdCode = normalizeHouseholdCode(rawData.householdCode);
+  const heroId = validateHeroId(rawData.heroId);
+  const validatedSettings = validateCompanionSettings(rawData.settings);
 
-  if (!heroSnap.exists) {
-    await heroRef.set({ parentUid: request.auth.uid, createdAt: FieldValue.serverTimestamp() }, { merge: true });
-  } else if (heroSnap.data()?.parentUid && heroSnap.data()?.parentUid !== request.auth.uid) {
+  const householdRef = db.collection("households").doc(householdCode);
+  const householdSnap = await householdRef.get();
+  if (!householdSnap.exists) {
     throw new HttpsError("permission-denied", "Unauthorized parent account.");
-  } else if (!heroSnap.data()?.parentUid) {
-    await heroRef.set({ parentUid: request.auth.uid }, { merge: true });
   }
 
-  await heroRef.collection("settings").doc("aiCompanion").set(settings, { merge: true });
-  return { status: "success", updated: settings };
+  const householdData = (householdSnap.data() || {}) as Record<string, unknown>;
+  const revokedUids = Array.isArray(householdData.revokedUids) ? householdData.revokedUids : [];
+  if (revokedUids.includes(auth.uid)) {
+    throw new HttpsError("permission-denied", "Device has been revoked.");
+  }
+
+  const authorized =
+    isRealParentAccount(auth, householdData) ||
+    (await hasActiveParentSession(db, householdCode, auth.uid, nowMs));
+  if (!authorized) {
+    throw new HttpsError("permission-denied", "Unauthorized parent account.");
+  }
+
+  const heroInHousehold = await householdContainsHero(db, householdCode, householdData, heroId);
+  if (!heroInHousehold) {
+    throw new HttpsError("permission-denied", "Hero does not belong to this household.");
+  }
+
+  await db
+    .collection("heroes")
+    .doc(heroId)
+    .collection("settings")
+    .doc("aiCompanion")
+    .set(validatedSettings, { merge: true });
+
+  return { status: "success", updated: validatedSettings };
+}
+
+export const updateCompanionSettings = onCall({ cors: true }, async (request) => {
+  const auth: ParentAuthContext | null = request.auth
+    ? {
+        uid: request.auth.uid,
+        email: typeof request.auth.token?.email === "string" ? request.auth.token.email : null,
+        emailVerified: request.auth.token?.email_verified === true,
+        signInProvider:
+          typeof request.auth.token?.firebase?.sign_in_provider === "string"
+            ? request.auth.token.firebase.sign_in_provider
+            : null,
+      }
+    : null;
+
+  return handleUpdateCompanionSettings(getFirestore(), auth, request.data);
 });
 
 export interface ParentInsightsRequest {
   householdName?: string;
   heroes?: Array<{
     name: string;
-    level: number;
-    points: number;
-    coins: number;
-    streak: number;
+    level?: number;
+    points?: number;
+    coins?: number;
+    streak?: number;
     difficulty?: string;
+    gameDifficulty?: string;
+    readingLevel?: string;
+    interests?: string[];
+    focusHabits?: string[];
   }>;
   completedHabitsCount?: number;
   pendingApprovalsCount?: number;
@@ -67,11 +467,27 @@ export const getParentInsights = onCall({ secrets: ["GEMINI_API_KEY"], cors: tru
     throw new HttpsError("unauthenticated", "Sign in to get parent insights.");
   }
   const raw = (request.data || {}) as ParentInsightsRequest;
+  const safeNum = (v: unknown, fallback = 0): number => {
+    const n = Number(v);
+    return Number.isFinite(n) ? n : fallback;
+  };
   const data: ParentInsightsRequest = {
     ...raw,
     householdName: typeof raw.householdName === "string" ? raw.householdName.slice(0, 100) : undefined,
     heroes: Array.isArray(raw.heroes)
-      ? raw.heroes.slice(0, 10).map((h) => ({ ...h, name: String(h?.name ?? "").slice(0, 40) }))
+      ? raw.heroes.slice(0, 10).map((h) => ({
+          name: String(h?.name ?? "Little Hero").trim().slice(0, 40) || "Little Hero",
+          level: Math.max(1, safeNum(h?.level, 1)),
+          points: Math.max(0, safeNum(h?.points, 0)),
+          coins: Math.max(0, safeNum(h?.coins, 0)),
+          streak: Math.max(0, safeNum(h?.streak, 0)),
+          gameDifficulty: ["easy", "medium", "hard"].includes(String(h?.gameDifficulty || h?.difficulty || "").toLowerCase())
+            ? String(h?.gameDifficulty || h?.difficulty).toLowerCase()
+            : "medium",
+          readingLevel: sanitizeReadingLevel(h?.readingLevel) || "early",
+          interests: sanitizeInterests(h?.interests) || [],
+          focusHabits: sanitizeFocusAreas(h?.focusHabits) || [],
+        }))
       : undefined,
   };
 
@@ -79,21 +495,30 @@ export const getParentInsights = onCall({ secrets: ["GEMINI_API_KEY"], cors: tru
   const ai = new GoogleGenAI({ apiKey: apiKey || undefined });
 
   const household = data.householdName || "The Hero Family";
-  const heroesSummary = data.heroes
-    ? data.heroes.map((h) => `${h.name} (Level ${h.level}, ${h.points} ⭐ Points, ${h.coins} 🪙 Tokens, ${h.streak}-day streak)`).join("; ")
+  const heroesSummary = data.heroes && data.heroes.length > 0
+    ? data.heroes.map((h) => {
+        const extras: string[] = [
+          `difficulty: ${h.gameDifficulty}`,
+          `reading: ${h.readingLevel}`,
+        ];
+        if (h.interests && h.interests.length > 0) extras.push(`interests: ${h.interests.join(", ")}`);
+        if (h.focusHabits && h.focusHabits.length > 0) extras.push(`focus habits: ${h.focusHabits.join(", ")}`);
+        return `${h.name} (Level ${h.level ?? 1}, ${h.points ?? 0} ⭐ Points, ${h.coins ?? 0} 🪙 Tokens, ${h.streak ?? 0}-day streak; ${extras.join("; ")})`;
+      }).join("; ")
     : "Active heroes in household";
 
   const prompt = `You are an expert pediatric psychologist and positive reinforcement parenting advisor in Little Hero Adventures.
 Analyze the following household progress:
 Household: "${household}"
 Children Overview: ${heroesSummary}
-Total Completed Habits: ${data.completedHabitsCount ?? 5}
-Pending Approvals: ${data.pendingApprovalsCount ?? 0}
+Total Completed Habits: ${safeNum(data.completedHabitsCount, 0)}
+Pending Approvals: ${safeNum(data.pendingApprovalsCount, 0)}
 
 Generate a concise, uplifting Parent Insight report in valid JSON:
 {
   "executiveSummary": "Brief overview of family momentum",
   "praiseHighlights": ["Highlight 1", "Highlight 2"],
+  "habitFocusAreas": ["brushing_teeth", "bedtime_rest"],
   "parentTips": ["Tip 1", "Tip 2"],
   "recommendedReward": "Suggested bonding activity or real-life reward"
 }`;
@@ -143,11 +568,25 @@ Generate a concise, uplifting Parent Insight report in valid JSON:
         maxOutputTokens: 500
       }
     });
+    logGeminiUsage({
+      feature: "parent_insights",
+      model: "gemini-3.8-flash",
+      response,
+      extra: { heroCount: Array.isArray(data.heroes) ? data.heroes.length : 0 }
+    });
 
     let insights: any = null;
+    let degraded = false;
     try {
       insights = JSON.parse(response.text || "{}");
-    } catch {
+    } catch (parseErr) {
+      degraded = true;
+      logger.warn("Parent insights JSON parse failed; using static fallback", {
+        event: "parent_insights_parse_fallback",
+        reason: "parse_error",
+        errorMessage: parseErr instanceof Error ? parseErr.message : String(parseErr),
+        responseLength: typeof response.text === "string" ? response.text.length : 0
+      });
       insights = {
         executiveSummary: "Your little heroes are building strong daily habits and demonstrating great consistency!",
         praiseHighlights: ["Consistent daily routine completion", "Great enthusiasm for learning quests"],
@@ -160,10 +599,14 @@ Generate a concise, uplifting Parent Insight report in valid JSON:
     return {
       household,
       insights,
+      ...(degraded ? { degraded: true } : {}),
       generatedAt: new Date().toISOString()
     };
   } catch (error: any) {
-    console.error("Error in getParentInsights:", error);
+    logger.error("Error in getParentInsights", {
+      event: "parent_insights_error",
+      errorMessage: error instanceof Error ? error.message : String(error)
+    });
     throw new HttpsError("internal", error.message || "Failed to generate parent insights.");
   }
 });

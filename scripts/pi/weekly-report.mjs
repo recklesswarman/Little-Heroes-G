@@ -20,14 +20,23 @@ import { fetchHousehold } from '../../server/householdReader.js';
 // Kept here too so older imports keep working.
 export { readFirebaseConfig, decodeValue, decodeFields, householdStateFromDoc, fetchHousehold } from '../../server/householdReader.js';
 
-export async function runWeeklyReport({ env = process.env, dryRun = false, fetchImpl = globalThis.fetch, now = Date.now() } = {}) {
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+export async function runWeeklyReport({ env = process.env, dryRun = false, fetchImpl = globalThis.fetch, fetchHouseholdImpl = fetchHousehold, now = Date.now() } = {}) {
   const codes = String(env.HOUSEHOLD_CODES || env.HOUSEHOLD_CODE || '').split(',').map((c) => c.trim()).filter(Boolean);
   if (!codes.length) throw new Error('Set HOUSEHOLD_CODES in ~/apps/little-heroes.env (the sync code shown in the Parent Portal).');
   const timeZone = env.REPORT_TIME_ZONE || DEFAULT_TIME_ZONE;
+  const taskLogsSince = new Date(now - 8 * DAY_MS).toISOString();
   const results = [];
   for (const code of codes) {
     try {
-      const state = await fetchHousehold(code, { fetchImpl, env });
+      const state = await fetchHouseholdImpl(code, {
+        fetchImpl,
+        env,
+        includeWalletSummary: true,
+        subcollections: ['task_logs'],
+        taskLogsSince
+      });
       const report = buildWeeklyReport(state, { now, timeZone });
       if (codes.length > 1 && state.householdName) report.title = `${report.title} - ${String(state.householdName).slice(0, 40)}`;
       if (dryRun) {

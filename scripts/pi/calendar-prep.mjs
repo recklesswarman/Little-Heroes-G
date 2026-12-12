@@ -25,11 +25,16 @@ import { normalizeMealPlan, formatTomorrowLunch } from '../../shared/mealPlan.js
 import { dayKey, DEFAULT_TIME_ZONE } from '../../shared/familyInsights.js';
 import { addDays } from '../../shared/schoolMenu.js';
 
-async function householdFromEnv(env, fetchImpl, warnings = null) {
+async function householdFromEnv(env, fetchImpl, fetchHouseholdImpl = fetchHousehold, warnings = null) {
   const [code] = householdCodesFromEnv(env);
   if (!code) return null;
   try {
-    return await fetchHousehold(code, { fetchImpl, env });
+    return await fetchHouseholdImpl(code, {
+      fetchImpl,
+      env,
+      includeWalletSummary: false,
+      subcollections: []
+    });
   } catch (err) {
     const msg = `Could not read the household (${err.message || err}); naming no kids.`;
     console.warn(msg);
@@ -38,8 +43,8 @@ async function householdFromEnv(env, fetchImpl, warnings = null) {
   }
 }
 
-async function heroesFromEnv(env, fetchImpl) {
-  const state = await householdFromEnv(env, fetchImpl);
+async function heroesFromEnv(env, fetchImpl, fetchHouseholdImpl = fetchHousehold) {
+  const state = await householdFromEnv(env, fetchImpl, fetchHouseholdImpl);
   return state ? listHeroes(state) : [];
 }
 
@@ -59,9 +64,9 @@ export async function tomorrowLunchLine(state, { env = process.env, now = () => 
 }
 
 /** Setup check: what the Fridge Display and the chores will see for the next week. */
-export async function runCalendarCheck({ env = process.env, fetchImpl = globalThis.fetch, now = () => Date.now(), log = console.log, heroes: knownHeroes } = {}) {
+export async function runCalendarCheck({ env = process.env, fetchImpl = globalThis.fetch, fetchHouseholdImpl = fetchHousehold, now = () => Date.now(), log = console.log, heroes: knownHeroes } = {}) {
   if (!getCalendarConfig(env).icsUrl) throw new Error('GOOGLE_CALENDAR_ICS_URL is not set in ~/apps/little-heroes.env.');
-  const heroes = knownHeroes || await heroesFromEnv(env, fetchImpl);
+  const heroes = knownHeroes || await heroesFromEnv(env, fetchImpl, fetchHouseholdImpl);
   const plan = await createCalendarService({ env, fetchImpl, now }).plan(heroes, { days: 7 });
   const nameOf = (id) => heroes.find((h) => h.id === id)?.name || id;
   log(`Calendar OK. Kids: ${heroes.map((h) => h.name).join(', ') || '(none found, check HOUSEHOLD_CODES)'}`);
@@ -75,13 +80,13 @@ export async function runCalendarCheck({ env = process.env, fetchImpl = globalTh
   return { events: plan.events.length, chores: plan.prepTasks.length };
 }
 
-export async function runCalendarPrep({ env = process.env, dryRun = false, fetchImpl = globalThis.fetch, now = () => Date.now(), schoolMenu = getSchoolMenu } = {}) {
+export async function runCalendarPrep({ env = process.env, dryRun = false, fetchImpl = globalThis.fetch, fetchHouseholdImpl = fetchHousehold, now = () => Date.now(), schoolMenu = getSchoolMenu } = {}) {
   const hasCalendar = Boolean(getCalendarConfig(env).icsUrl);
   if (!hasCalendar && !householdCodesFromEnv(env).length) {
     throw new Error('Set GOOGLE_CALENDAR_ICS_URL and/or HOUSEHOLD_CODES in ~/apps/little-heroes.env (Google Calendar > Settings > Secret address in iCal format).');
   }
   const warnings = [];
-  const state = await householdFromEnv(env, fetchImpl, warnings);
+  const state = await householdFromEnv(env, fetchImpl, fetchHouseholdImpl, warnings);
   const heroes = state ? listHeroes(state) : [];
   let calendarPart = '';
   if (hasCalendar) {
