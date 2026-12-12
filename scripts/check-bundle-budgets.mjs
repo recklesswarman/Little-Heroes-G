@@ -1,0 +1,253 @@
+#!/usr/bin/env node
+// Zero-dependency post-build bundle & Workbox precache budget checker.
+// Inspects dist/ after `npm run build` against committed limits in bundle-budgets.json
+// and exits non-zero on any violation.
+
+import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { gzipSync } from 'node:zlib';
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+const DEFAULT_ROOT = path.resolve(__dirname, '..');
+
+const REQUIRED_BUDGET_KEYS = [
+  'entryJsMaxBytes',
+  'entryJsMaxGzipBytes',
+  'maxChunkBytes',
+  'maxPrecacheFileBytes',
+  'precacheTotalMaxBytes'
+];
+
+export function formatBytes(bytes) {
+  if (!Number.isFinite(bytes)) return 'n/a';
+  if (bytes >= 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(2)} MiB`;
+  return `${(bytes / 1024).toFixed(1)} KiB`;
+}
+
+export function loadBudgetConfig(configPath = path.join(DEFAULT_ROOT, 'bundle-budgets.json')) {
+  if (!existsSync(configPath)) {
+    throw new Error(`Bundle budget config not found: ${configPath}`);
+  }
+  const raw = readFileSync(configPath, 'utf8');
+  let parsed;
+  try {
+    parsed = JSON.parse(raw);
+  } catch (err) {
+    throw new Error(`Invalid JSON in ${configPath}: ${err.message}`);
+  }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    throw new Error(`Budget config in ${configPath} must be a JSON object`);
+  }
+  const budgets = {};
+  for (const key of REQUIRED_BUDGET_KEYS) {
+    const val = parsed[key];
+    if (typeof val !== 'number' || !Number.isFinite(val) || val <= 0) {
+      throw new Error(`Budget config field "${key}" must be a positive finite number (got ${JSON.stringify(val)})`);
+    }
+    budgets[key] = val;
+  }
+  return budgets;
+}
+
+export function parsePrecacheUrls(swSource) {
+  if (typeof swSource !== 'string' || !swSource.length) {
+    throw new Error('Service worker source is empty');
+  }
+  const match = swSource.match(/precacheAndRoute\(\s*(\[[\s\S]*?\])\s*[,)]/);
+  if (!match) {
+    throw new Error('Could not locate precacheAndRoute([...]) manifest in dist/sw.js');
+  }
+  const urls = [];
+  const seen = new Set();
+  for (const m of match[1].matchAll(/url\s*:\s*["']([^"']+)["']/g)) {
+    const clean = m[1].split('?')[0].split('#')[0].replace(/^\/+/, '');
+    if (clean && !seen.has(clean)) {
+      seen.add(clean);
+      urls.push(clean);
+    }
+  }
+  if (urls.length === 0) {
+    throw new Error('Parsed 0 precache entries from dist/sw.js');
+  }
+  return urls;
+}
+
+export function inspectDist(distDir = path.join(DEFAULT_ROOT, 'dist')) {
+  if (!existsSync(distDir)) {
+    throw new Error(`Build output directory not found: ${distDir} (run "npm run build" first)`);
+  }
+  const assetsDir = path.join(distDir, 'assets');
+  if (!existsSync(assetsDir)) {
+    throw new Error(`Build assets directory not found: ${assetsDir}`);
+  }
+
+  const jsFiles = readdirSync(assetsDir)
+    .filter((name) => name.endsWith('.js'))
+    .map((name) => {
+      const fullPath = path.join(assetsDir, name);
+      const buf = readFileSync(fullPath);
+      return {
+        name,
+        rawBytes: buf.length,
+        gzipBytes: gzipSync(buf).length
+      };
+    })
+    .sort((a, b) => b.rawBytes - a.rawBytes);
+
+  if (jsFiles.length === 0) {
+    throw new Error(`No JS chunks found in ${assetsDir}`);
+  }
+
+  const entryChunks = jsFiles.filter((f) => /^index-[^/]+\.js$/.test(f.name));
+  if (entryChunks.length === 0) {
+    throw new Error(`No entry JS chunk matching "index-*.js" found in ${assetsDir}`);
+  }
+  const entryChunk = entryChunks[0];
+  const largestChunk = jsFiles[0];
+
+  const swPath = path.join(distDir, 'sw.js');
+  if (!existsSync(swPath)) {
+    throw new Error(`Service worker not found: ${swPath}`);
+  }
+  const swSource = readFileSync(swPath, 'utf8');
+  const precacheUrls = parsePrecacheUrls(swSource);
+
+  let precacheTotalBytes = 0;
+  let largestPrecacheFile = { url: '', bytes: 0 };
+  const missingPrecacheFiles = [];
+
+  for (const relUrl of precacheUrls) {
+    const filePath = path.join(distDir, relUrl);
+    if (!existsSync(filePath)) {
+      missingPrecacheFiles.push(relUrl);
+      continue;
+    }
+    const size = statSync(filePath).size;
+    precacheTotalBytes += size;
+    if (size > largestPrecacheFile.bytes) {
+      largestPrecacheFile = { url: relUrl, bytes: size };
+    }
+  }
+
+  if (missingPrecacheFiles.length > 0) {
+    throw new Error(`Precache manifest references missing file(s) in dist/: ${missingPrecacheFiles.join(', ')}`);
+  }
+
+  return {
+    entryChunk,
+    largestChunk,
+    topChunks: jsFiles.slice(0, 5),
+    precacheEntryCount: precacheUrls.length,
+    precacheTotalBytes,
+    largestPrecacheFile
+  };
+}
+
+export function evaluateBudgets(metrics, budgets) {
+  const checks = [
+    {
+      id: 'entry_js_raw',
+      label: `Entry JS raw (${metrics.entryChunk.name})`,
+      actualBytes: metrics.entryChunk.rawBytes,
+      budgetBytes: budgets.entryJsMaxBytes
+    },
+    {
+      id: 'entry_js_gzip',
+      label: `Entry JS gzip (${metrics.entryChunk.name})`,
+      actualBytes: metrics.entryChunk.gzipBytes,
+      budgetBytes: budgets.entryJsMaxGzipBytes
+    },
+    {
+      id: 'max_js_chunk',
+      label: `Max JS chunk (${metrics.largestChunk.name})`,
+      actualBytes: metrics.largestChunk.rawBytes,
+      budgetBytes: budgets.maxChunkBytes
+    },
+    {
+      id: 'max_precache_file',
+      label: `Max precache file (${metrics.largestPrecacheFile.url})`,
+      actualBytes: metrics.largestPrecacheFile.bytes,
+      budgetBytes: budgets.maxPrecacheFileBytes
+    },
+    {
+      id: 'precache_total',
+      label: `Workbox precache total (${metrics.precacheEntryCount} entries)`,
+      actualBytes: metrics.precacheTotalBytes,
+      budgetBytes: budgets.precacheTotalMaxBytes
+    }
+  ].map((c) => {
+    const deltaBytes = c.budgetBytes - c.actualBytes;
+    const ok = c.actualBytes <= c.budgetBytes;
+    return { ...c, deltaBytes, ok };
+  });
+
+  const violations = checks.filter((c) => !c.ok);
+  return {
+    ok: violations.length === 0,
+    checks,
+    violations
+  };
+}
+
+export function formatSummaryTable(evaluation) {
+  const rows = evaluation.checks.map((c) => [
+    c.label,
+    formatBytes(c.actualBytes),
+    formatBytes(c.budgetBytes),
+    c.ok ? `+${formatBytes(c.deltaBytes)} left` : `-${formatBytes(Math.abs(c.deltaBytes))} over`,
+    c.ok ? 'PASS' : 'FAIL'
+  ]);
+  const headers = ['Metric', 'Actual', 'Budget', 'Headroom', 'Status'];
+  const widths = headers.map((h, i) => Math.max(h.length, ...rows.map((r) => r[i].length)));
+  const fmtRow = (cols) => `| ${cols.map((val, i) => val.padEnd(widths[i])).join(' | ')} |`;
+  const sep = `|-${widths.map((w) => '-'.repeat(w)).join('-|-')}-|`;
+  return [fmtRow(headers), sep, ...rows.map(fmtRow)].join('\n');
+}
+
+export function runBudgetCheck({
+  distDir = path.join(DEFAULT_ROOT, 'dist'),
+  configPath = path.join(DEFAULT_ROOT, 'bundle-budgets.json'),
+  log = console.log,
+  errorLog = console.error
+} = {}) {
+  const budgets = loadBudgetConfig(configPath);
+  const metrics = inspectDist(distDir);
+  const evaluation = evaluateBudgets(metrics, budgets);
+  const table = formatSummaryTable(evaluation);
+
+  log('\nBundle & Precache Budget Report\n');
+  log(table);
+  log('');
+
+  if (!evaluation.ok) {
+    errorLog(`Bundle budget check FAILED (${evaluation.violations.length} violation(s)):`);
+    for (const v of evaluation.violations) {
+      errorLog(`  - ${v.label}: ${formatBytes(v.actualBytes)} exceeds budget ${formatBytes(v.budgetBytes)} by ${formatBytes(v.actualBytes - v.budgetBytes)}`);
+    }
+  } else {
+    log('All bundle and Workbox precache budgets passed.');
+  }
+
+  return { budgets, metrics, evaluation, table };
+}
+
+function parseCliArgs(argv) {
+  const opts = {};
+  for (let i = 0; i < argv.length; i++) {
+    if (argv[i] === '--dist' && argv[i + 1]) opts.distDir = path.resolve(argv[++i]);
+    else if (argv[i] === '--config' && argv[i + 1]) opts.configPath = path.resolve(argv[++i]);
+  }
+  return opts;
+}
+
+if (process.argv[1] && path.resolve(process.argv[1]) === __filename) {
+  try {
+    const { evaluation } = runBudgetCheck(parseCliArgs(process.argv.slice(2)));
+    process.exit(evaluation.ok ? 0 : 1);
+  } catch (err) {
+    console.error(`Bundle budget check error: ${err.message}`);
+    process.exit(1);
+  }
+}

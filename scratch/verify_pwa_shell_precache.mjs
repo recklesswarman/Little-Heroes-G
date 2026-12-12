@@ -35,7 +35,7 @@ await test('vite.config.js restricts precaching to the initial app shell and low
     "'assets/workbox-window*.js'",
     "'voice-lab.html'",
     "'404.html'",
-    'maximumFileSizeToCacheInBytes: 2.5 * 1024 * 1024',
+    'maximumFileSizeToCacheInBytes: bundleBudgets.maxPrecacheFileBytes',
     "registerType: 'autoUpdate'",
     'cleanupOutdatedCaches: true',
     'clientsClaim: true',
@@ -44,6 +44,11 @@ await test('vite.config.js restricts precaching to the initial app shell and low
   ]) {
     assert.ok(cfg.includes(needle), `vite.config.js missing ${needle}`);
   }
+  const budgets = JSON.parse(fs.readFileSync('bundle-budgets.json', 'utf8'));
+  assert.ok(
+    budgets.maxPrecacheFileBytes > 0 && budgets.maxPrecacheFileBytes <= 2.5 * 1024 * 1024,
+    `bundle-budgets.json maxPrecacheFileBytes (${budgets.maxPrecacheFileBytes}) must be <= 2.5 MiB`
+  );
 });
 
 await test('vite.config.js defines runtime caching rules for lazy JS/CSS chunks, Lottie JSON, and optional fonts', () => {

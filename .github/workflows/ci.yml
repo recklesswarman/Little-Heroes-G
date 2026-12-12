@@ -64,6 +64,8 @@ jobs:
         run: npm run lint
       - name: Build
         run: npm run build
+      - name: Check bundle budgets
+        run: npm run check:budgets
 
   # Same steps the "Deploy Firebase Functions" workflow runs on main, so a Functions
   # lint/type failure shows up on the PR instead of breaking the deploy after merge.

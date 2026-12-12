@@ -30,6 +30,22 @@
     // claims open tabs immediately, so updates arrive without manual cache bumps.
     const APP_BUILD_VERSION = '%VITE_APP_BUILD_VERSION%';
     window.__LITTLE_HEROES_VERSION__ = APP_BUILD_VERSION;
+    window.__LH_PERF_QUEUE__ = window.__LH_PERF_QUEUE__ || [];
+    window.__LH_RECORD_STALL__ = function(category) {
+      if (window.__LH_STALL_RECORDED__) return;
+      var dnt = (navigator && (navigator.doNotTrack || navigator.msDoNotTrack)) || window.doNotTrack;
+      if (dnt === '1' || dnt === 1 || dnt === true || String(dnt || '').toLowerCase() === 'yes') return;
+      window.__LH_STALL_RECORDED__ = true;
+      var payload = {
+        category: String(category || 'unknown'),
+        build_version: APP_BUILD_VERSION
+      };
+      if (window.umami && typeof window.umami.track === 'function') {
+        try { window.umami.track('startup_stall', payload); } catch (e) {}
+      } else {
+        window.__LH_PERF_QUEUE__.push({ name: 'startup_stall', data: payload });
+      }
+    };
 
     // Manual escape hatch ("Clear Cache & Reset" buttons, stale-chunk recovery below).
     window.forceAppHardRefresh = async function() {
@@ -61,14 +77,19 @@
     function handleChunkOrCacheError(err) {
       const reason = err && (err.reason || err);
       const msg = ((err && err.message) || (reason && reason.message) || String(err) || '').toLowerCase();
-      if (
+      const isChunkError = (
         msg.includes('unexpected token') ||
         msg.includes('loading chunk') ||
         msg.includes('failed to fetch dynamically imported module') ||
         msg.includes('import call') ||
         msg.includes('mime type') ||
         msg.includes('syntaxerror')
-      ) {
+      );
+      const errorCategory = isChunkError
+        ? 'chunk_load_error'
+        : ((err && (err.type === 'unhandledrejection' || 'reason' in err)) ? 'unhandled_rejection' : 'runtime_error');
+
+      if (isChunkError) {
         console.warn('[PWA] Stale chunk error detected. Auto-refreshing...', err);
         const lastAttempt = Number(sessionStorage.getItem('lh_last_auto_reload') || 0);
         if (Date.now() - lastAttempt > 6000) {
@@ -86,11 +107,21 @@
           errCard.style.cssText = 'margin-top:16px;padding:12px 16px;background:#1e1b4b;border:1px solid #6366f1;border-radius:12px;color:#c7d2fe;font-size:12px;max-width:340px;text-align:center;box-shadow:0 4px 12px rgba(0,0,0,0.5);';
           errCard.innerHTML = '<p style="margin:0 0 8px 0;font-weight:700;">✨ New update detected! Purging old data...</p><button onclick="window.forceAppHardRefresh()" style="background:#4f46e5;color:white;border:none;padding:8px 16px;border-radius:8px;font-weight:800;font-size:12px;cursor:pointer;">Update & Launch Now</button>';
           appEl.firstElementChild.appendChild(errCard);
+          window.__LH_RECORD_STALL__(errorCategory);
         }
       }, 3500);
     }
     window.addEventListener('error', handleChunkOrCacheError);
     window.addEventListener('unhandledrejection', handleChunkOrCacheError);
+
+    // Standalone stall detector if the loading splash remains visible without a JS error
+    window.__LH_STALL_TIMER__ = setTimeout(function() {
+      if (window.__LH_APP_MOUNTED__) return;
+      const appEl = document.getElementById('app');
+      if (appEl && appEl.innerHTML.includes('Loading your hero headquarters...')) {
+        window.__LH_RECORD_STALL__('splash_timeout');
+      }
+    }, 10000);
   </script>
 </head>
 <body class="bg-background text-on-background font-body select-none overflow-x-hidden min-h-screen antialiased" style="background-color: #0b0f19; color: #f8fafc;">

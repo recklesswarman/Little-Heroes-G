@@ -41,7 +41,7 @@ import { startFamilyCalendarSync } from './services/familyCalendarService.js';
 import { registerServiceWorker } from './pwa/registerServiceWorker.js';
 import { initRewardAnimations } from './services/rewardAnimationService.js';
 import { initParentNotifications } from './services/parentNotifyService.js';
-import { initAnalytics } from './services/analyticsService.js';
+import { initAnalytics, initStartupTelemetry, markAppMounted } from './services/analyticsService.js';
 import { destroyActiveCanvas } from './utils/activeViewCanvasRegistry.js';
 import { isExistingActiveHousehold } from './utils/householdHeuristics.js';
 
@@ -652,6 +652,7 @@ initTactileSoundEngine();
 initRewardAnimations();
 initParentNotifications();
 initAnalytics();
+initStartupTelemetry();
 initParentLockModal();
 initHouseholdModal();
 store.subscribe(handleStateUpdate);
@@ -762,6 +763,7 @@ window.addEventListener('popstate', () => {
 // Initial Render
 cancelScheduledRender();
 renderApp();
+markAppMounted();
 
 // Offline support: vite-plugin-pwa service worker (see vite.config.js).
 registerServiceWorker();

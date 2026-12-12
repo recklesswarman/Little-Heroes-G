@@ -24,6 +24,10 @@ function computeBuildVersion() {
 }
 process.env.VITE_APP_BUILD_VERSION = computeBuildVersion();
 
+const bundleBudgets = JSON.parse(
+  readFileSync(new URL('./bundle-budgets.json', import.meta.url), 'utf8')
+);
+
 async function setupGeminiMiddleware(server) {
   let geminiService = null;
   let imageGenService = null;
@@ -326,7 +330,7 @@ function pwaPlugin() {
         'assets/workbox-window*.js'
       ],
       globIgnores: ['**/node_modules/**', 'assets/3d/**', 'voice-lab.html', '404.html'],
-      maximumFileSizeToCacheInBytes: 2.5 * 1024 * 1024,
+      maximumFileSizeToCacheInBytes: bundleBudgets.maxPrecacheFileBytes,
       navigateFallback: 'index.html',
       navigateFallbackDenylist: [/^\/api\//, /\/voice-lab\.html$/],
       cleanupOutdatedCaches: true,
@@ -427,6 +431,7 @@ export default defineConfig({
   plugins: [geminiServerPlugin(), pwaPlugin()],
   base,
   build: {
+    chunkSizeWarningLimit: Math.ceil(bundleBudgets.maxChunkBytes / 1000),
     // Keep AudioWorklet modules as standalone hashed files under dist/assets/
     // rather than data: URIs so audioWorklet.addModule() works under CSP/Safari
     // and Workbox precaches them cleanly.
