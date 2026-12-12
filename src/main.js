@@ -11,6 +11,7 @@ import { firebaseStorageService } from './services/firebaseStorageService.js';
 import { isFirebaseAvailable } from './config/firebase.js';
 
 // Layout Components
+import { renderAppShell, attachAppShellListeners, announceRouteChange } from './components/AppShell.js';
 import { renderLandingAuthModal, attachLandingAuthModalListeners } from './components/LandingAuthModal.js';
 import { renderTopHeader, attachTopHeaderListeners } from './components/TopHeader.js';
 import { renderBottomNav, attachBottomNavListeners } from './components/BottomNav.js';
@@ -34,7 +35,7 @@ import { renderGiftCrateWidget, renderGiftCrateModal, attachGiftCrateListeners }
 // Views
 import { renderDashboardView, attachDashboardListeners } from './views/DashboardView.js';
 // Every other screen loads on first use (see views/viewRegistry.js).
-import { loadedView, loadView, viewLoadFailed, renderViewLoading } from './views/viewRegistry.js';
+import { loadedView, loadView, viewLoadFailed, renderViewLoading, getViewTitle } from './views/viewRegistry.js';
 import { FRIDGE_VIEW_NAMES } from './views/fridgeViewNames.js';
 import { isFridgeMode } from './services/fridgeModeService.js';
 import { startFamilyCalendarSync } from './services/familyCalendarService.js';
@@ -171,7 +172,7 @@ function requestView(key) {
     )
     .finally(() => {
       viewsAwaitingRender.delete(key);
-      renderApp();
+      renderApp({ isViewChange: Boolean(loadedView(key)) });
     });
 }
 
@@ -198,16 +199,32 @@ window.addEventListener('vite:preloadError', (event) => {
   window.location.reload();
 });
 
-function renderApp() {
+let pendingRouteFocusTitle = null;
+
+function focusMainContentAndAnnounce(pageTitle) {
+  const main = document.getElementById('main-content');
+  if (main && typeof main.focus === 'function') {
+    main.focus({ preventScroll: true });
+  }
+  announceRouteChange(pageTitle);
+}
+
+function renderApp(options = {}) {
   try {
-    _renderAppInternal();
+    _renderAppInternal(options);
   } catch (renderErr) {
     console.error('Fatal renderApp error:', renderErr);
     if (app) {
-      app.innerHTML = `
-        <div class="min-h-screen bg-slate-950 flex flex-col items-center justify-center p-6 text-center select-none font-body text-white">
-          <div class="text-5xl mb-4">🦖</div>
-          <h2 class="text-xl font-black mb-2">Rex Needs a Quick Breath!</h2>
+      app.innerHTML = renderAppShell({
+        mode: 'standalone',
+        rootClass: 'min-h-screen bg-slate-950 flex flex-col font-body text-white select-none',
+        mainClass: 'flex-1 flex flex-col items-center justify-center p-6 text-center focus:outline-none',
+        showSkipLink: false,
+        pageTitle: 'Rex Needs a Quick Breath!',
+        srOnlyHeading: false,
+        content: `
+          <div class="text-5xl mb-4" aria-hidden="true">🦖</div>
+          <h1 class="text-xl font-black mb-2">Rex Needs a Quick Breath!</h1>
           <p class="text-sm text-slate-400 mb-4 max-w-sm">Something stumbled while loading this screen. Tap below to reload.</p>
           <div class="flex gap-3">
             <button onclick="window.location.reload()" class="bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-black px-4 py-2 rounded-xl text-sm cursor-pointer">
@@ -217,13 +234,13 @@ function renderApp() {
               Clear Cache & Reset
             </button>
           </div>
-        </div>
-      `;
+        `
+      });
     }
   }
 }
 
-function _renderAppInternal() {
+function _renderAppInternal({ isViewChange = false, deferRouteFocus = false } = {}) {
   // Capture once per render, before any of the branches below replace
   // app.innerHTML -- there are three separate replacement points (the auth
   // splash, the landing/auth wall, and the main app shell) and any of them
@@ -232,6 +249,20 @@ function _renderAppInternal() {
   // resolves in the background).
   const savedFocusedField = captureFocusedFieldState();
   const savedFieldDrafts = captureFieldDrafts(app);
+
+  const finalizeFocus = (pageTitle) => {
+    if (savedFocusedField) {
+      restoreFocusedFieldState(savedFocusedField);
+      return;
+    }
+    if (isViewChange) {
+      if (deferRouteFocus) {
+        pendingRouteFocusTitle = pageTitle;
+      } else {
+        focusMainContentAndAnnounce(pageTitle);
+      }
+    }
+  };
 
   // Stop any canvas-backed view's requestAnimationFrame loop from the
   // previous render before tearing down/rebuilding app.innerHTML below --
@@ -246,12 +277,23 @@ function _renderAppInternal() {
   // auth wall, and it is not rebuilt on every store change.
   if (FRIDGE_VIEW_NAMES.includes(activeView)) {
     const fridge = loadedView('fridge');
+    const fridgeTitle = getViewTitle('fridge');
     if (!fridge) {
-      app.innerHTML = renderViewLoading('fridge');
+      app.innerHTML = renderAppShell({
+        mode: 'standalone',
+        content: renderViewLoading('fridge'),
+        pageTitle: fridgeTitle,
+        srOnlyHeading: true,
+        showSkipLink: false
+      });
+      attachAppShellListeners(app);
       requestView('fridge');
+      finalizeFocus(fridgeTitle);
     } else if (!document.getElementById('fridge-display-root')) {
       app.innerHTML = fridge.renderFridgeDisplayView();
+      attachAppShellListeners(app);
       fridge.attachFridgeDisplayListeners();
+      finalizeFocus(fridgeTitle);
     }
     return;
   }
@@ -333,8 +375,14 @@ function _renderAppInternal() {
   // Google sessions / redirect results, display a momentary Rex loading splash instead of
   // prematurely flashing the Google Login landing modal.
   if ((!state.isAuthenticated || !state.isHouseholdConfigured) && !state.isAuthReady && isFirebaseAvailable) {
-    app.innerHTML = `
-      <div class="min-h-screen bg-slate-950 flex flex-col items-center justify-center p-6 text-center select-none animate-fade-in font-body">
+    app.innerHTML = renderAppShell({
+      mode: 'standalone',
+      rootClass: 'min-h-screen bg-slate-950 flex flex-col select-none animate-fade-in font-body',
+      mainClass: 'flex-1 flex flex-col items-center justify-center p-6 text-center focus:outline-none',
+      showSkipLink: false,
+      pageTitle: 'Little Hero Adventures',
+      srOnlyHeading: false,
+      content: `
         <div class="relative mb-5">
           <div class="w-20 h-20 sm:w-24 sm:h-24 rounded-3xl bg-linear-to-br from-primary via-emerald-500 to-teal-400 p-1 shadow-xl shadow-primary/30 flex items-center justify-center animate-bounce">
             <span class="text-4xl sm:text-5xl" role="img" aria-label="Rex">🦖</span>
@@ -343,18 +391,19 @@ function _renderAppInternal() {
             CONNECTING
           </span>
         </div>
-        <h2 class="font-headline text-xl sm:text-2xl font-black text-white tracking-tight">
+        <h1 class="font-headline text-xl sm:text-2xl font-black text-white tracking-tight">
           Opening Little Hero Adventures...
-        </h2>
+        </h1>
         <p class="text-xs sm:text-sm text-slate-400 mt-1 font-bold max-w-xs">
           Waking up Rex and restoring your family headquarters...
         </p>
         <div class="mt-6 w-32 h-1.5 bg-surface-container-highest rounded-full overflow-hidden">
           <div class="h-full bg-linear-to-r from-primary to-emerald-400 rounded-full animate-pulse w-full"></div>
         </div>
-      </div>
-    `;
-    restoreFocusedFieldState(savedFocusedField);
+      `
+    });
+    attachAppShellListeners(app);
+    finalizeFocus('Little Hero Adventures');
     return;
   }
 
@@ -375,22 +424,27 @@ function _renderAppInternal() {
   );
 
   if ((!state.isAuthenticated || !state.isHouseholdConfigured) && !isDirectPreview) {
-    app.innerHTML = `
-      <div class="min-h-screen bg-background text-on-surface flex flex-col font-body selection:bg-primary selection:text-on-primary">
-        ${renderLandingAuthModal()}
-      </div>
-    `;
+    app.innerHTML = renderAppShell({
+      mode: 'standalone',
+      content: renderLandingAuthModal(),
+      pageTitle: 'Little Hero Adventures',
+      srOnlyHeading: 'auto',
+      showSkipLink: false
+    });
+    attachAppShellListeners(app);
     attachLandingAuthModalListeners();
-    restoreFocusedFieldState(savedFocusedField);
+    finalizeFocus('Little Hero Adventures');
     return;
   }
 
   let mainContent = '';
   let attachViewListeners = () => {};
+  let isLoadingView = false;
   // A screen that isn't loaded yet shows a loading card and renders again when it arrives.
   const lazyView = (key, renderName, attachName) => {
     const mod = loadedView(key);
     if (mod) return { mainContent: mod[renderName](), attachViewListeners: mod[attachName] };
+    isLoadingView = true;
     requestView(key);
     return { mainContent: renderViewLoading(key), attachViewListeners: () => {} };
   };
@@ -496,14 +550,19 @@ function _renderAppInternal() {
       break;
   }
 
+  const resolvedView = store.getState().activeView;
+  const pageTitle = getViewTitle(resolvedView);
+  const needsSrOnlyHeading = isLoadingView || BATTLE_VIEW_NAMES.includes(resolvedView);
+
   // Render Full Application Shell
-  app.innerHTML = `
-    <div class="min-h-screen bg-background text-on-surface flex flex-col font-body selection:bg-primary selection:text-on-primary">
-      ${renderTopHeader()}
-      <main class="flex-1 w-full max-w-7xl mx-auto">
-        ${mainContent}
-      </main>
-      ${renderBottomNav()}
+  app.innerHTML = renderAppShell({
+    mode: 'standard',
+    content: mainContent,
+    pageTitle,
+    srOnlyHeading: needsSrOnlyHeading ? true : 'auto',
+    headerHtml: renderTopHeader(),
+    navHtml: renderBottomNav(),
+    modalsHtml: `
       ${renderRewardModal()}
       ${renderParentLockModal()}
       ${renderHouseholdLinkModal()}
@@ -515,10 +574,11 @@ function _renderAppInternal() {
       ${renderLiveRexWidget()}
       ${renderGiftCrateWidget()}
       ${renderGiftCrateModal()}
-    </div>
-  `;
+    `
+  });
 
   // Attach All Component Listeners
+  attachAppShellListeners(app);
   attachTopHeaderListeners();
   attachBottomNavListeners();
   attachRewardModalListeners();
@@ -533,7 +593,7 @@ function _renderAppInternal() {
   attachGiftCrateListeners();
   attachViewListeners();
   restoreFieldDrafts(savedFieldDrafts);
-  restoreFocusedFieldState(savedFocusedField);
+  finalizeFocus(pageTitle);
   ensureModelViewerIfUsed(app);
   ensureAndikaIfUsed(app);
   applyModelTints(app);
@@ -583,13 +643,27 @@ function flushStateUpdate() {
     }
 
     try {
+      pendingRouteFocusTitle = null;
       const transition = document.startViewTransition(() => {
-        renderApp();
+        renderApp({ isViewChange: true, deferRouteFocus: true });
       });
       activeTransition = transition;
 
+      const flushDeferredRouteFocus = () => {
+        if (pendingRouteFocusTitle) {
+          const titleToAnnounce = pendingRouteFocusTitle;
+          pendingRouteFocusTitle = null;
+          focusMainContentAndAnnounce(titleToAnnounce);
+        }
+      };
+
       // Handle transition promises to catch "Transition was skipped" rejections gracefully
       if (transition) {
+        if (transition.updateCallbackDone) {
+          transition.updateCallbackDone.then(flushDeferredRouteFocus, flushDeferredRouteFocus);
+        } else {
+          flushDeferredRouteFocus();
+        }
         if (transition.ready) {
           transition.ready.catch(() => {
             // Handled: Transition was skipped or aborted
@@ -613,7 +687,7 @@ function flushStateUpdate() {
     }
   }
 
-  renderApp();
+  renderApp({ isViewChange });
 }
 
 function handleStateUpdate() {
@@ -760,6 +834,7 @@ window.addEventListener('popstate', () => {
 });
 
 // Initial Render
+lastRenderedView = store.getState().activeView;
 cancelScheduledRender();
 renderApp();
 

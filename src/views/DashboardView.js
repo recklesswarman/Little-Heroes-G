@@ -62,7 +62,7 @@ export function renderDashboardView() {
           <button type="button" id="dash-hero-avatar-trigger" class="btn-reset w-16 h-16 sm:w-20 sm:h-20 rounded-2xl bg-surface-container-high border-4 border-primary overflow-hidden flex items-center justify-center shadow-inner shrink-0 relative cursor-pointer hover:scale-105 active:scale-95 transition-transform animate-idle-bob" title="Tap your hero to giggle or do a backflip!" aria-label="Tap ${escapeHtml(hero.name)} to giggle or do a backflip">
             <img id="dash-hero-avatar-img" class="w-full h-full object-cover select-none" src="${escapeHtml(safeImageUrl(hero.avatar))}" alt="${escapeHtml(hero.name)}" />
             <div class="absolute -bottom-1 -right-1 bg-secondary text-on-secondary font-headline text-[10px] font-black px-1.5 py-0.2 rounded-md shadow-sm">
-              LV ${hero.level}
+              LV ${Number(hero.level) || 1}
             </div>
           </button>
 
@@ -70,7 +70,7 @@ export function renderDashboardView() {
             <div class="flex items-center flex-wrap gap-2">
               <h1 class="font-headline text-2xl sm:text-3xl font-black text-inverse-surface truncate">${escapeHtml(hero.name)}</h1>
               <span class="text-xs bg-secondary-container/40 text-secondary font-black px-2.5 py-0.5 rounded-full border border-secondary-container flex items-center gap-1 whitespace-nowrap">
-                <span>🔥 ${hero.streak} Day Streak</span>
+                <span>🔥 ${Number(hero.streak) || 0} Day Streak</span>
                 ${store.getPetStreakShield().isActive ? '<span class="text-[9px] badge-opaque-primary px-1.5 py-0.5 rounded-full font-black" title="Pet Streak Shield Active! Joyful companions protect your streak">🛡️ Shield</span>' : ''}
               </span>
             </div>
@@ -80,7 +80,7 @@ export function renderDashboardView() {
             <div class="w-full max-w-[200px] sm:max-w-[224px] bg-surface-container-lowest h-3 rounded-full overflow-hidden border border-surface-container-highest mt-2 relative shadow-inner">
               <div class="bg-linear-to-r from-primary to-primary-container h-full rounded-full transition-all duration-500" style="width: ${(hero.xp / hero.xpNext) * 100}%;"></div>
             </div>
-            <span class="text-[9px] text-on-surface-variant font-black mt-0.5">${hero.xp} / ${hero.xpNext} XP to Level ${hero.level + 1}</span>
+            <span class="text-[9px] text-on-surface-variant font-black mt-0.5">${Number(hero.xp) || 0} / ${Number(hero.xpNext) || 100} XP to Level ${(Number(hero.level) || 1) + 1}</span>
           </div>
         </div>
 
@@ -103,13 +103,13 @@ export function renderDashboardView() {
 
             <div class="flex items-center gap-2 mt-1">
               <div class="flex items-center gap-0.5 text-[10px] font-bold text-on-surface-variant" title="Hunger">
-                <span class="material-symbols-outlined text-xs text-tertiary">restaurant</span> ${activePet.hunger}%
+                <span class="material-symbols-outlined text-xs text-tertiary">restaurant</span> ${Number(activePet.hunger) || 0}%
               </div>
               <div class="flex items-center gap-0.5 text-[10px] font-bold text-on-surface-variant" title="Hygiene">
-                <span class="material-symbols-outlined text-xs text-primary">soap</span> ${activePet.hygiene}%
+                <span class="material-symbols-outlined text-xs text-primary">soap</span> ${Number(activePet.hygiene) || 0}%
               </div>
               <div class="flex items-center gap-0.5 text-[10px] font-bold text-on-surface-variant" title="Joy">
-                <span class="material-symbols-outlined text-xs text-secondary">favorite</span> ${activePet.joy}%
+                <span class="material-symbols-outlined text-xs text-secondary">favorite</span> ${Number(activePet.joy) || 0}%
               </div>
             </div>
           </div>
@@ -207,7 +207,7 @@ export function renderDashboardView() {
                 Daily Brush Streak
               </span>
               <span class="font-headline text-base sm:text-lg font-black text-inverse-surface truncate">
-                ${dailyBrushStreakCount} Day Brush Streak
+                ${Number(dailyBrushStreakCount) || 0} Day Brush Streak
               </span>
               <span class="text-[11px] font-bold text-emerald-400">
                 ${brushStreakMultiplier.toFixed(2).replace(/0$/, '')}x Bonus Multiplier Active (+${Math.round((brushStreakMultiplier - 1) * 100)}%)
@@ -215,7 +215,7 @@ export function renderDashboardView() {
             </div>
           </div>
           <span class="bg-cyan-500/20 text-cyan-300 border border-cyan-400/50 font-headline text-xs font-black px-3 py-1.5 rounded-xl shrink-0">
-            ${dailyBrushStreakCount} 🔥
+            ${Number(dailyBrushStreakCount) || 0} 🔥
           </span>
         </div>
 
@@ -239,10 +239,10 @@ export function renderDashboardView() {
           </div>
           <div class="flex flex-col items-end shrink-0">
             <span class="bg-amber-500/20 text-amber-300 border border-amber-400/50 font-headline text-xs font-black px-3 py-1 rounded-xl">
-              ${weeklyChallengeState.progress} / ${weeklyChallengeState.target}
+              ${Number(weeklyChallengeState.progress) || 0} / ${Number(weeklyChallengeState.target) || 0}
             </span>
             <span class="text-[9px] font-black text-emerald-400 mt-1">
-              ${weeklyChallengeState.completed ? 'Completed ✓' : `+${activeWeeklyChallenge?.rewardCoins || 75} 🪙`}
+              ${weeklyChallengeState.completed ? 'Completed ✓' : `+${Number(activeWeeklyChallenge?.rewardCoins) || 75} 🪙`}
             </span>
           </div>
         </div>
@@ -278,16 +278,16 @@ export function renderDashboardView() {
         <div class="flex items-center gap-3 flex-wrap">
           <span class="text-secondary flex items-center gap-1">
             <span class="material-symbols-outlined text-sm">monetization_on</span>
-            Tokens: <strong>${hero.coins || 0} 🪙</strong>
+            Tokens: <strong>${Number(hero.coins) || 0} 🪙</strong>
           </span>
           <span class="text-tertiary flex items-center gap-1">
             <span class="material-symbols-outlined text-sm">star</span>
-            Points: <strong>${hero.points || 0} ⭐</strong>
+            Points: <strong>${Number(hero.points) || 0} ⭐</strong>
           </span>
           <!-- Screen Time Bank Balance Pill -->
           <span class="flex items-center gap-1.5 ${hero.isScreenTimePaused ? 'text-amber-300 bg-amber-500/20 border-amber-500/40' : 'text-sky-300 bg-sky-500/15 border-sky-500/30'} px-3 py-1 rounded-xl border">
             <span class="material-symbols-outlined text-sm">${hero.isScreenTimePaused ? 'pause_circle' : 'schedule'}</span>
-            Screen Time: <strong>${hero.screenTimeMinutes || 0}m</strong>
+            Screen Time: <strong>${Number(hero.screenTimeMinutes) || 0}m</strong>
             ${hero.isScreenTimePaused ? '<span class="text-[9px] bg-amber-400 text-slate-900 uppercase px-1.5 py-0.2 rounded font-black">Locked</span>' : ''}
           </span>
         </div>
@@ -454,7 +454,7 @@ export function renderDashboardView() {
               const isToothbrushHabit = h.isAR || h.id?.includes('brush') || h.id === 'toothbrush_adventure_battle';
 
               return `
-              <div data-habit-card-id="${h.id}" class="habit-card-item interactive-card tactile-card bg-surface-container rounded-3xl p-3.5 sm:p-4 flex items-center justify-between gap-2.5 sm:gap-3.5 border-2 ${
+              <div data-habit-card-id="${escapeHtml(h.id)}" class="habit-card-item interactive-card tactile-card bg-surface-container rounded-3xl p-3.5 sm:p-4 flex items-center justify-between gap-2.5 sm:gap-3.5 border-2 ${
                 isPending
                   ? 'border-amber-500/50 bg-surface-container'
                   : isNeedsRedo
@@ -467,12 +467,12 @@ export function renderDashboardView() {
                   <!-- Dedicated Material Symbol Container -->
                   <div class="flex items-center justify-center w-11 h-11 sm:w-12 sm:h-12 rounded-xl bg-slate-800 text-amber-400 border border-slate-700/50 shadow-inner shrink-0">
                     <span class="material-symbols-outlined text-2xl select-none" style="font-variation-settings: 'FILL' 1;">
-                      ${h.icon || 'star'}
+                      ${escapeHtml(h.icon || 'star')}
                     </span>
                   </div>
                   <div class="flex flex-col min-w-0 flex-1">
                     <h3 class="font-headline text-sm sm:text-base font-bold text-inverse-surface leading-snug truncate">
-                      <button type="button" data-habit-card-id="${h.id}" data-is-ar="${isToothbrushHabit ? 'true' : 'false'}" class="stretched-action btn-reset habit-card-primary-btn w-full truncate text-left">${escapeHtml(h.title)}</button>
+                      <button type="button" data-habit-card-id="${escapeHtml(h.id)}" data-is-ar="${isToothbrushHabit ? 'true' : 'false'}" class="stretched-action btn-reset habit-card-primary-btn w-full truncate text-left">${escapeHtml(h.title)}</button>
                     </h3>
                     <p class="text-xs text-on-surface-variant line-clamp-1 mt-0.5">${escapeHtml(h.desc)}</p>
                     ${isNeedsRedo ? `
@@ -483,12 +483,12 @@ export function renderDashboardView() {
                     
                     <div class="flex items-center flex-wrap gap-1.5 sm:gap-2 text-[11px] sm:text-xs font-black mt-1">
                       <span class="text-secondary flex items-center gap-0.5 whitespace-nowrap">
-                        <span class="material-symbols-outlined text-sm">monetization_on</span> +${h.coins} Tokens
+                        <span class="material-symbols-outlined text-sm">monetization_on</span> +${Number(h.coins) || 0} Tokens
                       </span>
                       <span class="text-tertiary flex items-center gap-0.5 whitespace-nowrap">
-                        <span class="material-symbols-outlined text-sm">star</span> +${h.points} Points
+                        <span class="material-symbols-outlined text-sm">star</span> +${Number(h.points) || 0} Points
                       </span>
-                      <button type="button" data-habit-proof-id="${h.id}" class="habit-proof-btn relative z-10 inline-flex items-center gap-1 ${isPending ? 'bg-amber-500/25 border-amber-500/50 text-amber-300' : 'bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 border-amber-500/40'} border font-headline text-[10px] sm:text-xs font-bold px-2 py-0.5 rounded-xl min-h-[36px] active:scale-95 shadow-xs transition-all shrink-0" title="Snap photo proof for +5 bonus tokens!">
+                      <button type="button" data-habit-proof-id="${escapeHtml(h.id)}" class="habit-proof-btn relative z-10 inline-flex items-center gap-1 ${isPending ? 'bg-amber-500/25 border-amber-500/50 text-amber-300' : 'bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 border-amber-500/40'} border font-headline text-[10px] sm:text-xs font-bold px-2 py-0.5 rounded-xl min-h-[36px] active:scale-95 shadow-xs transition-all shrink-0" title="Snap photo proof for +5 bonus tokens!">
                         <span class="material-symbols-outlined text-sm">photo_camera</span>
                         <span>${isPending ? 'Photo Added 📸' : 'Photo +5🪙'}</span>
                       </button>
@@ -501,14 +501,14 @@ export function renderDashboardView() {
                   isToothbrushHabit
                     ? `
                   <div class="flex items-center justify-center shrink-0">
-                    <button type="button" data-habit-ar-id="${h.id}" class="habit-ar-launch-btn relative z-10 ${isPending ? 'bg-amber-400 border-amber-700 text-slate-950' : 'bg-error-container border-red-950 text-on-error-container'} font-headline text-xs font-black min-h-[56px] px-4 py-2.5 rounded-2xl chunky-btn shadow-chunky-sm flex items-center gap-1.5 hover:brightness-110 active:scale-95 shrink-0" title="${isPending ? 'Toothbrush Battle Submitted (Pending Parent)' : 'Launch Toothbrush AR Battle'}">
+                    <button type="button" data-habit-ar-id="${escapeHtml(h.id)}" class="habit-ar-launch-btn relative z-10 ${isPending ? 'bg-amber-400 border-amber-700 text-slate-950' : 'bg-error-container border-red-950 text-on-error-container'} font-headline text-xs font-black min-h-[56px] px-4 py-2.5 rounded-2xl chunky-btn shadow-chunky-sm flex items-center gap-1.5 hover:brightness-110 active:scale-95 shrink-0" title="${isPending ? 'Toothbrush Battle Submitted (Pending Parent)' : 'Launch Toothbrush AR Battle'}">
                       <span class="material-symbols-outlined text-base">${isPending ? 'hourglass_top' : 'play_arrow'}</span> ${isPending ? 'Pending' : 'Battle'}
                     </button>
                   </div>
                 `
                     : `
                   <div class="flex items-center justify-center shrink-0">
-                    <button type="button" data-habit-id="${h.id}" class="habit-check-btn tactile-check-btn ${btnClass} rounded-2xl w-14 h-14 min-w-[56px] min-h-[56px] sm:w-16 sm:h-16 sm:min-w-xl sm:min-h-xl flex items-center justify-center shrink-0 active:scale-95 shadow-chunky-sm relative z-10" title="${btnTitle}" aria-label="${btnTitle}: ${escapeHtml(h.title)}">
+                    <button type="button" data-habit-id="${escapeHtml(h.id)}" class="habit-check-btn tactile-check-btn ${btnClass} rounded-2xl w-14 h-14 min-w-[56px] min-h-[56px] sm:w-16 sm:h-16 sm:min-w-xl sm:min-h-xl flex items-center justify-center shrink-0 active:scale-95 shadow-chunky-sm relative z-10" title="${btnTitle}" aria-label="${btnTitle}: ${escapeHtml(h.title)}">
                       <span class="material-symbols-outlined text-2xl sm:text-3xl font-black text-white" style="font-variation-settings: 'FILL' 1;">
                         check
                       </span>
@@ -577,7 +577,7 @@ export function renderDashboardView() {
               }
 
               return `
-              <div data-task-card-id="${t.id}" class="task-card-item interactive-card tactile-card bg-surface-container rounded-3xl p-3.5 sm:p-4 flex items-center justify-between gap-2.5 sm:gap-3.5 border-2 ${
+              <div data-task-card-id="${escapeHtml(t.id)}" class="task-card-item interactive-card tactile-card bg-surface-container rounded-3xl p-3.5 sm:p-4 flex items-center justify-between gap-2.5 sm:gap-3.5 border-2 ${
                 isPending
                   ? 'border-amber-500/50 bg-surface-container'
                   : isNeedsRedo
@@ -590,16 +590,16 @@ export function renderDashboardView() {
                   <!-- Dedicated Material Symbol Container -->
                   <div class="flex items-center justify-center w-11 h-11 sm:w-12 sm:h-12 rounded-xl bg-slate-800 text-emerald-400 border border-slate-700/50 shadow-inner shrink-0">
                     <span class="material-symbols-outlined text-2xl select-none" style="font-variation-settings: 'FILL' 1;">
-                      ${t.icon || 'star'}
+                      ${escapeHtml(t.icon || 'star')}
                     </span>
                   </div>
                   <div class="flex flex-col min-w-0 flex-1">
                     <div class="flex items-center gap-1.5 flex-wrap">
-                      <span class="text-[9px] font-black uppercase text-secondary bg-surface-container-high px-2 py-0.5 rounded-md">${t.timeWindow}</span>
+                      <span class="text-[9px] font-black uppercase text-secondary bg-surface-container-high px-2 py-0.5 rounded-md">${escapeHtml(t.timeWindow)}</span>
                       ${t.isAR ? `<span class="text-[9px] font-black uppercase text-error bg-error/15 px-2 py-0.5 rounded-md">AR Mode</span>` : ''}
                     </div>
                     <h3 class="font-headline text-sm sm:text-base font-bold text-inverse-surface leading-snug truncate mt-0.5">
-                      <button type="button" data-task-card-id="${t.id}" data-is-ar="${t.isAR ? 'true' : 'false'}" class="stretched-action btn-reset task-card-primary-btn w-full truncate text-left">${escapeHtml(t.title)}</button>
+                      <button type="button" data-task-card-id="${escapeHtml(t.id)}" data-is-ar="${t.isAR ? 'true' : 'false'}" class="stretched-action btn-reset task-card-primary-btn w-full truncate text-left">${escapeHtml(t.title)}</button>
                     </h3>
                     ${isNeedsRedo ? `
                       <p class="text-[11px] text-amber-300 font-bold mt-1 flex items-center gap-1">
@@ -609,13 +609,13 @@ export function renderDashboardView() {
                     
                     <div class="flex items-center flex-wrap gap-1.5 sm:gap-2 text-[11px] sm:text-xs font-black mt-1">
                       <span class="text-secondary flex items-center gap-0.5 whitespace-nowrap">
-                        <span class="material-symbols-outlined text-sm">monetization_on</span> +${t.coins} Tokens
+                        <span class="material-symbols-outlined text-sm">monetization_on</span> +${Number(t.coins) || 0} Tokens
                       </span>
                       <span class="text-tertiary flex items-center gap-0.5 whitespace-nowrap">
-                        <span class="material-symbols-outlined text-sm">star</span> +${t.points} Points
+                        <span class="material-symbols-outlined text-sm">star</span> +${Number(t.points) || 0} Points
                       </span>
                       ${!t.isAR ? `
-                        <button type="button" data-task-proof-id="${t.id}" class="task-proof-btn relative z-10 inline-flex items-center gap-1 ${isPending ? 'bg-amber-500/25 border-amber-500/50 text-amber-300' : 'bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 border-amber-500/40'} border font-headline text-[10px] sm:text-xs font-bold px-2 py-0.5 rounded-xl min-h-[36px] active:scale-95 shadow-xs transition-all shrink-0" title="Snap photo proof for +5 bonus tokens!">
+                        <button type="button" data-task-proof-id="${escapeHtml(t.id)}" class="task-proof-btn relative z-10 inline-flex items-center gap-1 ${isPending ? 'bg-amber-500/25 border-amber-500/50 text-amber-300' : 'bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 border-amber-500/40'} border font-headline text-[10px] sm:text-xs font-bold px-2 py-0.5 rounded-xl min-h-[36px] active:scale-95 shadow-xs transition-all shrink-0" title="Snap photo proof for +5 bonus tokens!">
                           <span class="material-symbols-outlined text-sm">photo_camera</span>
                           <span>${isPending ? 'Photo Added 📸' : 'Photo +5🪙'}</span>
                         </button>
@@ -629,14 +629,14 @@ export function renderDashboardView() {
                   t.isAR
                     ? `
                   <div class="flex items-center justify-center shrink-0">
-                    <button type="button" data-task-ar-id="${t.id}" class="task-ar-launch-btn relative z-10 ${isPending ? 'bg-amber-400 border-amber-700 text-slate-950' : 'bg-error-container border-red-950 text-on-error-container'} font-headline text-xs font-black min-h-[56px] px-4 py-2.5 rounded-2xl chunky-btn shadow-chunky-sm flex items-center gap-1.5 hover:brightness-110 active:scale-95 shrink-0" title="${isPending ? 'Toothbrush Battle Submitted (Pending Parent)' : 'Launch Toothbrush AR Battle'}">
+                    <button type="button" data-task-ar-id="${escapeHtml(t.id)}" class="task-ar-launch-btn relative z-10 ${isPending ? 'bg-amber-400 border-amber-700 text-slate-950' : 'bg-error-container border-red-950 text-on-error-container'} font-headline text-xs font-black min-h-[56px] px-4 py-2.5 rounded-2xl chunky-btn shadow-chunky-sm flex items-center gap-1.5 hover:brightness-110 active:scale-95 shrink-0" title="${isPending ? 'Toothbrush Battle Submitted (Pending Parent)' : 'Launch Toothbrush AR Battle'}">
                       <span class="material-symbols-outlined text-base">${isPending ? 'hourglass_top' : 'play_arrow'}</span> ${isPending ? 'Pending' : 'Battle'}
                     </button>
                   </div>
                 `
                     : `
                   <div class="flex items-center justify-center shrink-0">
-                    <button type="button" data-task-id="${t.id}" class="task-check-btn tactile-check-btn ${btnClass} rounded-2xl w-14 h-14 min-w-[56px] min-h-[56px] sm:w-16 sm:h-16 sm:min-w-xl sm:min-h-xl flex items-center justify-center shrink-0 active:scale-95 shadow-chunky-sm relative z-10" title="${btnTitle}" aria-label="${btnTitle}: ${escapeHtml(t.title)}">
+                    <button type="button" data-task-id="${escapeHtml(t.id)}" class="task-check-btn tactile-check-btn ${btnClass} rounded-2xl w-14 h-14 min-w-[56px] min-h-[56px] sm:w-16 sm:h-16 sm:min-w-xl sm:min-h-xl flex items-center justify-center shrink-0 active:scale-95 shadow-chunky-sm relative z-10" title="${btnTitle}" aria-label="${btnTitle}: ${escapeHtml(t.title)}">
                       <span class="material-symbols-outlined text-2xl sm:text-3xl font-black text-white" style="font-variation-settings: 'FILL' 1;">
                         check
                       </span>
@@ -707,7 +707,7 @@ export function renderDashboardView() {
               }
 
               return `
-                <div data-ai-quest-card-id="${q.id}" class="ai-quest-card-item interactive-card tactile-card bg-surface-container rounded-3xl p-3.5 sm:p-4 flex items-center justify-between gap-2.5 sm:gap-3.5 border-2 ${
+                <div data-ai-quest-card-id="${escapeHtml(q.id)}" class="ai-quest-card-item interactive-card tactile-card bg-surface-container rounded-3xl p-3.5 sm:p-4 flex items-center justify-between gap-2.5 sm:gap-3.5 border-2 ${
                   isPending
                     ? 'border-amber-500/50 bg-surface-container'
                     : isCompleted
@@ -717,25 +717,25 @@ export function renderDashboardView() {
                   <div class="flex items-center gap-2.5 sm:gap-3 flex-1 min-w-0">
                     <div class="flex items-center justify-center w-11 h-11 sm:w-12 sm:h-12 rounded-xl bg-slate-800 text-tertiary border border-slate-700/50 shadow-inner shrink-0">
                       <span class="material-symbols-outlined text-2xl select-none" style="font-variation-settings: 'FILL' 1;">
-                        ${q.icon || 'auto_awesome'}
+                        ${escapeHtml(q.icon || 'auto_awesome')}
                       </span>
                     </div>
                     <div class="flex flex-col min-w-0 flex-1">
                       <div class="flex items-center gap-1.5 flex-wrap">
-                        <span class="text-[9px] font-black uppercase text-tertiary bg-tertiary/10 px-2 py-0.5 rounded-md border border-tertiary/20">${q.timeWindow || 'Daily'}</span>
-                        <span class="text-[9px] font-bold text-on-surface-variant italic truncate max-w-[140px]">${q.petCheer || 'Let\'s do it!'}</span>
+                        <span class="text-[9px] font-black uppercase text-tertiary bg-tertiary/10 px-2 py-0.5 rounded-md border border-tertiary/20">${escapeHtml(q.timeWindow || 'Daily')}</span>
+                        <span class="text-[9px] font-bold text-on-surface-variant italic truncate max-w-[140px]">${escapeHtml(q.petCheer || "Let's do it!")}</span>
                       </div>
                       <h3 class="font-headline text-sm sm:text-base font-bold text-inverse-surface leading-snug truncate mt-0.5">
-                        <button type="button" data-ai-quest-card-id="${q.id}" class="stretched-action btn-reset ai-quest-card-primary-btn w-full truncate text-left">${escapeHtml(q.title)}</button>
+                        <button type="button" data-ai-quest-card-id="${escapeHtml(q.id)}" class="stretched-action btn-reset ai-quest-card-primary-btn w-full truncate text-left">${escapeHtml(q.title)}</button>
                       </h3>
                       <p class="text-xs text-on-surface-variant line-clamp-1 mt-0.5">${escapeHtml(q.description)}</p>
                       
                       <div class="flex items-center flex-wrap gap-1.5 sm:gap-2 text-[11px] sm:text-xs font-black mt-1">
                         <span class="text-secondary flex items-center gap-0.5 whitespace-nowrap">
-                          <span class="material-symbols-outlined text-sm">monetization_on</span> +${q.coinReward || 25} Tokens
+                          <span class="material-symbols-outlined text-sm">monetization_on</span> +${Number(q.coinReward) || 25} Tokens
                         </span>
                         <span class="text-tertiary flex items-center gap-0.5 whitespace-nowrap">
-                          <span class="material-symbols-outlined text-sm">star</span> +${q.pointReward || 10} Points
+                          <span class="material-symbols-outlined text-sm">star</span> +${Number(q.pointReward) || 10} Points
                         </span>
                         ${statusBadge}
                       </div>
@@ -743,7 +743,7 @@ export function renderDashboardView() {
                   </div>
 
                   <div class="flex items-center justify-center shrink-0">
-                    <button type="button" data-ai-quest-id="${q.id}" class="ai-quest-check-btn tactile-check-btn ${btnClass} rounded-2xl w-14 h-14 min-w-[56px] min-h-[56px] sm:w-16 sm:h-16 sm:min-w-xl sm:min-h-xl flex items-center justify-center shrink-0 active:scale-95 shadow-chunky-sm relative z-10" title="${btnTitle}" aria-label="${btnTitle}: ${escapeHtml(q.title)}">
+                    <button type="button" data-ai-quest-id="${escapeHtml(q.id)}" class="ai-quest-check-btn tactile-check-btn ${btnClass} rounded-2xl w-14 h-14 min-w-[56px] min-h-[56px] sm:w-16 sm:h-16 sm:min-w-xl sm:min-h-xl flex items-center justify-center shrink-0 active:scale-95 shadow-chunky-sm relative z-10" title="${btnTitle}" aria-label="${btnTitle}: ${escapeHtml(q.title)}">
                       <span class="material-symbols-outlined text-2xl sm:text-3xl font-black text-white" style="font-variation-settings: 'FILL' 1;">
                         check
                       </span>

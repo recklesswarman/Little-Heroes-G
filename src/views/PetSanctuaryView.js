@@ -79,7 +79,7 @@ export function renderPetSanctuaryView() {
             </div>
             <div class="flex flex-col">
               <div class="flex items-center gap-1.5">
-                <span class="font-headline font-black text-sm text-on-surface">${escapeHtml(activePet.name)}</span>
+                <h1 class="font-headline font-black text-sm text-on-surface">${escapeHtml(activePet.name)}</h1>
                 <span class="px-2 py-0.5 rounded-full text-[10px] font-black uppercase tracking-wider bg-primary/20 text-primary border border-primary/40">
                   ${archetype.name}
                 </span>
@@ -128,7 +128,7 @@ export function renderPetSanctuaryView() {
       <!-- ===================================================================== -->
       <!-- MAIN 3D LIVING SANCTUARY HABITAT STAGE                                -->
       <!-- ===================================================================== -->
-      <main class="flex-1 relative flex flex-col items-center justify-center min-h-[380px] sm:min-h-[460px] overflow-hidden transition-all duration-300 ${
+      <section aria-label="Pet Sanctuary Stage" class="flex-1 relative flex flex-col items-center justify-center min-h-[380px] sm:min-h-[460px] overflow-hidden transition-all duration-300 ${
         activeDrawer === 'wardrobe' ? 'lg:pr-[400px]' : ''
       }">
         
@@ -213,7 +213,7 @@ export function renderPetSanctuaryView() {
           <span class="material-symbols-outlined text-xs">sync</span>
           <span>Drag 360° to Orbit • Tap Head to Pet</span>
         </div>
-      </main>
+      </section>
 
       <!-- ===================================================================== -->
       <!-- VERTICAL FLOATING SIDE TOOLBAR (LEFT SIDE RAIL + MOBILE COLLAPSIBLE FAB) -->

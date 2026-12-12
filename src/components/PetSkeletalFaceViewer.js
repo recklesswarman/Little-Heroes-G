@@ -4,6 +4,7 @@
 
 import { PetSkeletalFaceCanvas, getPetFaceProfile } from '../services/petSkeletalFaceService.js';
 import { Sound } from '../audio/sfx.js';
+import { escapeHtml } from '../utils/escapeHtml.js';
 
 // Cache active skeletal face instances by canvas ID
 const activeInstances = new Map();
@@ -43,15 +44,15 @@ export function renderPetSkeletalFaceViewer({
   const profile = getPetFaceProfile(petId);
 
   return `
-  <div class="pet-skeletal-face-wrapper relative flex items-center justify-center select-none ${className}" data-canvas-id="${canvasId}">
+  <div class="pet-skeletal-face-wrapper relative flex items-center justify-center select-none ${escapeHtml(className)}" data-canvas-id="${escapeHtml(canvasId)}">
     <canvas 
-      id="${canvasId}" 
-      width="${width}" 
-      height="${height}" 
+      id="${escapeHtml(canvasId)}" 
+      width="${Number(width) || 120}" 
+      height="${Number(height) || 120}" 
       class="pet-skeletal-face-canvas w-full h-full object-contain touch-none cursor-pointer rounded-full transition-transform active:scale-95"
-      data-pet-id="${petId}"
-      data-interactive="${isInteractive}"
-      aria-label="${profile.name} animated face"
+      data-pet-id="${escapeHtml(petId)}"
+      data-interactive="${Boolean(isInteractive)}"
+      aria-label="${escapeHtml(profile.name)} animated face"
       role="img"
     ></canvas>
   </div>

@@ -30,7 +30,7 @@ export function renderGiftCrateWidget() {
     <button type="button" id="floating-gift-crate-banner" 
       class="btn-reset fixed bottom-20 left-4 sm:bottom-24 sm:left-6 z-50 animate-bounce cursor-pointer group"
       aria-label="Open surprise gift: ${escapeHtml(item.name) || 'New Hero Creation'}"
-      onclick="window.openActiveGiftCrate && window.openActiveGiftCrate('${activeCrate.id}')">
+      onclick="window.openActiveGiftCrate && window.openActiveGiftCrate('${escapeHtml(activeCrate.id)}')">
       <div class="bg-linear-to-r from-amber-500 via-yellow-400 to-orange-500 p-1 rounded-2xl shadow-2xl shadow-amber-500/50 flex items-center gap-3 pr-4 pl-3 py-2 border-2 border-white/80 hover:scale-105 transition-transform">
         <div class="w-12 h-12 bg-white/20 rounded-xl flex items-center justify-center text-3xl animate-pulse">
           🎁
@@ -101,7 +101,7 @@ export function renderGiftCrateModal() {
         ${!isOpened ? `
           <!-- UNOPENED CRATE STATE -->
           <div class="py-6 flex flex-col items-center">
-            <button type="button" class="btn-reset relative cursor-pointer group" aria-label="Tap to open surprise gift box" onclick="window.unboxGiftCrate && window.unboxGiftCrate('${crate.id}')">
+            <button type="button" class="btn-reset relative cursor-pointer group" aria-label="Tap to open surprise gift box" onclick="window.unboxGiftCrate && window.unboxGiftCrate('${escapeHtml(crate.id)}')">
               <!-- Golden Chest -->
               <div class="w-40 h-40 bg-linear-to-tr from-amber-600 via-yellow-400 to-amber-500 rounded-3xl border-4 border-yellow-200 shadow-2xl flex items-center justify-center text-7xl shadow-amber-500/50 transform group-hover:scale-105 group-hover:rotate-1 transition-all duration-300 animate-pulse">
                 🎁
@@ -118,7 +118,7 @@ export function renderGiftCrateModal() {
               A special 3D creation was crafted just for you! Tap the gift box to unlock it!
             </p>
 
-            <button type="button" onclick="window.unboxGiftCrate && window.unboxGiftCrate('${crate.id}')"
+            <button type="button" onclick="window.unboxGiftCrate && window.unboxGiftCrate('${escapeHtml(crate.id)}')"
               class="w-full py-4 px-6 min-h-[50px] rounded-2xl bg-linear-to-r from-amber-400 to-yellow-500 text-slate-950 font-black text-lg shadow-xl shadow-amber-500/30 hover:scale-[1.02] active:scale-95 transition-all flex items-center justify-center gap-2">
               <span>✨ Open Gift Box ✨</span>
             </button>
@@ -172,12 +172,12 @@ export function renderGiftCrateModal() {
               ` : ''}
               ${item.comfortBuffLabel ? `
                 <span class="px-3 py-1 rounded-xl bg-blue-500/20 text-blue-300 border border-blue-500/40 text-xs font-bold flex items-center gap-1">
-                  🛋️ ${item.comfortBuffLabel}
+                  🛋️ ${escapeHtml(item.comfortBuffLabel)}
                 </span>
               ` : ''}
               ${item.statRefillTarget ? `
                 <span class="px-3 py-1 rounded-xl bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 text-xs font-bold flex items-center gap-1">
-                  💖 Refills ${item.statRefillTarget.toUpperCase()}
+                  💖 Refills ${escapeHtml(String(item.statRefillTarget).toUpperCase())}
                 </span>
               ` : ''}
             </div>
@@ -190,9 +190,9 @@ export function renderGiftCrateModal() {
                   "${escapeHtml(item.petVoiceLine || item.companionReaction || item.cheerVoiceLine)}"
                 </div>
                 <button type="button"
-                  onclick="window.replayCrateCompanionVoice && window.replayCrateCompanionVoice('${crate.id}')"
+                  onclick="window.replayCrateCompanionVoice && window.replayCrateCompanionVoice('${escapeHtml(crate.id)}')"
                   class="text-amber-400 hover:text-amber-300 p-1 cursor-pointer transition-colors"
-                  data-crate-id="${crate.id}"
+                  data-crate-id="${escapeHtml(crate.id)}"
                   title="Replay Voice"
                   aria-label="Replay Companion Voice">
                   🔊
@@ -201,9 +201,9 @@ export function renderGiftCrateModal() {
             ` : ''}
 
             <!-- Action Button -->
-            <button type="button" onclick="window.claimAndNavigateItem && window.claimAndNavigateItem('${category}')"
+            <button type="button" onclick="window.claimAndNavigateItem && window.claimAndNavigateItem('${escapeHtml(category)}')"
               class="w-full py-3.5 px-6 min-h-[50px] rounded-2xl bg-linear-to-r from-emerald-400 to-green-500 text-slate-950 font-black text-sm shadow-xl shadow-green-500/20 hover:scale-[1.02] active:scale-95 transition-all flex items-center justify-center gap-2">
-              <span>🚀 Use My New 3D ${category.toUpperCase()}!</span>
+              <span>🚀 Use My New 3D ${escapeHtml(String(category).toUpperCase())}!</span>
             </button>
           </div>
         `}
