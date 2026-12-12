@@ -1,5 +1,6 @@
 import { store } from '../state/store.js';
 import { escapeHtml } from '../utils/escapeHtml.js';
+import { COINS, formatWeekLabel } from '../utils/userCopy.js';
 import { safeImageUrl } from '../utils/safeImageUrl.js';
 import { getTaskVisualSvg } from '../utils/taskVisuals.js';
 import { speakRex } from '../services/voiceService.js';
@@ -227,7 +228,7 @@ export function renderDashboardView() {
             </div>
             <div class="flex flex-col min-w-0">
               <span class="text-[10px] font-black uppercase tracking-wider text-amber-300 font-headline">
-                Weekly Challenge • ${escapeHtml(activeWeeklyChallengeInfo?.weekKey || '')}
+                Weekly Challenge • ${escapeHtml(formatWeekLabel(activeWeeklyChallengeInfo?.weekKey))}
               </span>
               <span class="font-headline text-sm sm:text-base font-black text-inverse-surface truncate">
                 ${escapeHtml(activeWeeklyChallenge?.title || 'Minty Shield Defender')}
@@ -278,7 +279,7 @@ export function renderDashboardView() {
         <div class="flex items-center gap-3 flex-wrap">
           <span class="text-secondary flex items-center gap-1">
             <span class="material-symbols-outlined text-sm">monetization_on</span>
-            Tokens: <strong>${hero.coins || 0} 🪙</strong>
+            ${COINS}: <strong>${hero.coins || 0} 🪙</strong>
           </span>
           <span class="text-tertiary flex items-center gap-1">
             <span class="material-symbols-outlined text-sm">star</span>
@@ -483,12 +484,12 @@ export function renderDashboardView() {
                     
                     <div class="flex items-center flex-wrap gap-1.5 sm:gap-2 text-[11px] sm:text-xs font-black mt-1">
                       <span class="text-secondary flex items-center gap-0.5 whitespace-nowrap">
-                        <span class="material-symbols-outlined text-sm">monetization_on</span> +${h.coins} Tokens
+                        <span class="material-symbols-outlined text-sm">monetization_on</span> +${h.coins} ${COINS}
                       </span>
                       <span class="text-tertiary flex items-center gap-0.5 whitespace-nowrap">
                         <span class="material-symbols-outlined text-sm">star</span> +${h.points} Points
                       </span>
-                      <button type="button" data-habit-proof-id="${h.id}" class="habit-proof-btn relative z-10 inline-flex items-center gap-1 ${isPending ? 'bg-amber-500/25 border-amber-500/50 text-amber-300' : 'bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 border-amber-500/40'} border font-headline text-[10px] sm:text-xs font-bold px-2 py-0.5 rounded-xl min-h-[36px] active:scale-95 shadow-xs transition-all shrink-0" title="Snap photo proof for +5 bonus tokens!">
+                      <button type="button" data-habit-proof-id="${h.id}" class="habit-proof-btn relative z-10 inline-flex items-center gap-1 ${isPending ? 'bg-amber-500/25 border-amber-500/50 text-amber-300' : 'bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 border-amber-500/40'} border font-headline text-[10px] sm:text-xs font-bold px-2 py-0.5 rounded-xl min-h-[36px] active:scale-95 shadow-xs transition-all shrink-0" title="Snap photo proof for +5 bonus coins!">
                         <span class="material-symbols-outlined text-sm">photo_camera</span>
                         <span>${isPending ? 'Photo Added 📸' : 'Photo +5🪙'}</span>
                       </button>
@@ -609,13 +610,13 @@ export function renderDashboardView() {
                     
                     <div class="flex items-center flex-wrap gap-1.5 sm:gap-2 text-[11px] sm:text-xs font-black mt-1">
                       <span class="text-secondary flex items-center gap-0.5 whitespace-nowrap">
-                        <span class="material-symbols-outlined text-sm">monetization_on</span> +${t.coins} Tokens
+                        <span class="material-symbols-outlined text-sm">monetization_on</span> +${t.coins} ${COINS}
                       </span>
                       <span class="text-tertiary flex items-center gap-0.5 whitespace-nowrap">
                         <span class="material-symbols-outlined text-sm">star</span> +${t.points} Points
                       </span>
                       ${!t.isAR ? `
-                        <button type="button" data-task-proof-id="${t.id}" class="task-proof-btn relative z-10 inline-flex items-center gap-1 ${isPending ? 'bg-amber-500/25 border-amber-500/50 text-amber-300' : 'bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 border-amber-500/40'} border font-headline text-[10px] sm:text-xs font-bold px-2 py-0.5 rounded-xl min-h-[36px] active:scale-95 shadow-xs transition-all shrink-0" title="Snap photo proof for +5 bonus tokens!">
+                        <button type="button" data-task-proof-id="${t.id}" class="task-proof-btn relative z-10 inline-flex items-center gap-1 ${isPending ? 'bg-amber-500/25 border-amber-500/50 text-amber-300' : 'bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 border-amber-500/40'} border font-headline text-[10px] sm:text-xs font-bold px-2 py-0.5 rounded-xl min-h-[36px] active:scale-95 shadow-xs transition-all shrink-0" title="Snap photo proof for +5 bonus coins!">
                           <span class="material-symbols-outlined text-sm">photo_camera</span>
                           <span>${isPending ? 'Photo Added 📸' : 'Photo +5🪙'}</span>
                         </button>
@@ -652,15 +653,15 @@ export function renderDashboardView() {
         </div>
       </section>
  
-      <!-- ZONE 3: AI Spark Autonomous Micro-Quests (Powered by Gemini 2.5 Flash Subagents) -->
+      <!-- ZONE 3: AI Spark Custom Daily Quests -->
       <section class="flex flex-col gap-3.5 w-full max-w-full min-w-0">
         <div class="flex justify-between items-center px-1">
           <div class="flex items-center gap-2">
             <span class="material-symbols-outlined text-tertiary text-2xl" style="font-variation-settings: 'FILL' 1;">auto_awesome</span>
             <h2 class="font-headline text-xl font-black text-inverse-surface">AI Spark Quests</h2>
-            <span class="bg-tertiary/20 text-tertiary text-[9px] font-black uppercase px-2 py-0.5 rounded-full border border-tertiary/40">Subagent Powered</span>
+            <span class="bg-tertiary/20 text-tertiary text-[9px] font-black uppercase px-2 py-0.5 rounded-full border border-tertiary/40">Smart Helper</span>
           </div>
-          <button id="dash-generate-ai-quests-btn" class="bg-linear-to-r from-tertiary to-amber-500 text-slate-900 font-headline text-xs font-black px-3.5 py-2 min-h-[44px] rounded-xl chunky-btn-sm border border-tertiary shadow-xs hover:brightness-110 active:scale-95 flex items-center gap-1.5 transition-transform shrink-0" title="Use Gemini 2.5 Flash to generate custom daily micro-quests tailored to your hero">
+          <button id="dash-generate-ai-quests-btn" class="bg-linear-to-r from-tertiary to-amber-500 text-slate-900 font-headline text-xs font-black px-3.5 py-2 min-h-[44px] rounded-xl chunky-btn-sm border border-tertiary shadow-xs hover:brightness-110 active:scale-95 flex items-center gap-1.5 transition-transform shrink-0" title="Create custom daily quests tailored to your hero">
             <span id="ai-quest-btn-icon" class="material-symbols-outlined text-sm">sparkles</span>
             <span id="ai-quest-btn-text">Generate Quests</span>
           </button>
@@ -672,7 +673,7 @@ export function renderDashboardView() {
               <span class="material-symbols-outlined text-2xl" style="font-variation-settings: 'FILL' 1;">psychology</span>
             </div>
             <h4 class="font-headline text-sm font-black text-inverse-surface">No Spark Quests Generated Yet</h4>
-            <p class="text-xs text-on-surface-variant max-w-md">Tap "Generate Quests" above to let your companion subagent create custom micro-challenges adapted to your hero's age and habits!</p>
+            <p class="text-xs text-on-surface-variant max-w-md">Tap "Generate Quests" above to let Rex create custom mini-challenges adapted to your hero's age and habits!</p>
           </div>
         ` : `
           <div class="grid grid-cols-1 md:grid-cols-2 gap-3.5 w-full min-w-0">
@@ -732,7 +733,7 @@ export function renderDashboardView() {
                       
                       <div class="flex items-center flex-wrap gap-1.5 sm:gap-2 text-[11px] sm:text-xs font-black mt-1">
                         <span class="text-secondary flex items-center gap-0.5 whitespace-nowrap">
-                          <span class="material-symbols-outlined text-sm">monetization_on</span> +${q.coinReward || 25} Tokens
+                          <span class="material-symbols-outlined text-sm">monetization_on</span> +${q.coinReward || 25} ${COINS}
                         </span>
                         <span class="text-tertiary flex items-center gap-0.5 whitespace-nowrap">
                           <span class="material-symbols-outlined text-sm">star</span> +${q.pointReward || 10} Points
@@ -766,7 +767,7 @@ export function renderDashboardView() {
           <div class="min-w-0 flex-1">
             <span class="text-[10px] font-black uppercase text-secondary tracking-wider">Educational Quests</span>
             <h3 class="font-headline text-base font-bold text-inverse-surface truncate">Adventure Learning Map</h3>
-            <p class="text-xs text-on-surface-variant line-clamp-1">Phonics, counting, colors & geometry quests for bonus tokens!</p>
+            <p class="text-xs text-on-surface-variant line-clamp-1">Phonics, counting, colors & geometry quests for bonus coins!</p>
           </div>
         </div>
         <button id="dash-to-adventures-btn" class="w-full sm:w-auto bg-secondary text-on-secondary font-headline text-xs sm:text-sm font-black px-5 py-3 min-h-[48px] rounded-xl chunky-btn border-secondary-container shadow-chunky-sm hover:brightness-110 active:scale-95 shrink-0">
@@ -855,7 +856,7 @@ export function attachDashboardListeners() {
   if (voiceWelcomeBtn) {
     voiceWelcomeBtn.addEventListener('click', () => {
       Sound.chirp();
-      speakRex("Hi Little Hero! I am Rex the Dino! Tap any quest card to hear how to earn tokens and level up!");
+      speakRex("Hi Little Hero! I am Rex the Dino! Tap any quest card to hear how to earn coins and level up!");
     });
   }
 

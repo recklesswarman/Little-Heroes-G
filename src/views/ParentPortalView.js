@@ -2,6 +2,7 @@ import { store, KID_AVATARS, UNLIMITED_COMPANION_TURNS, MAX_COMPANION_PHRASES } 
 import { Sound } from '../audio/sfx.js';
 import { processProfilePhoto } from '../utils/photoUploader.js';
 import { escapeHtml } from '../utils/escapeHtml.js';
+import { HABIT_COINS, COINS } from '../utils/userCopy.js';
 import {
   renderTabList,
   renderToggleButton,
@@ -433,7 +434,7 @@ export function renderParentPortalView() {
           isCurrencyRulesExpanded
             ? `
           <div class="px-3.5 pb-3 pt-1 border-t border-surface-container-highest/60 text-on-surface-variant font-medium space-y-1">
-            <p><strong class="text-inverse-surface">Tokens (🪙):</strong> Auto-issued immediately to kids for digital gear.</p>
+            <p><strong class="text-inverse-surface">${COINS} (🪙):</strong> Auto-issued immediately to kids for digital gear.</p>
             <p><strong class="text-inverse-surface">Points (⭐):</strong> Placed in this Action Inbox and <em>ONLY</em> credited upon parent approval (${pending.length} pending).</p>
           </div>
         `
@@ -625,7 +626,7 @@ export function renderParentPortalView() {
                         <div class="text-xs font-bold mt-1 flex flex-wrap items-center gap-x-2 gap-y-1">
                           ${
                             isTaskPointApproval
-                              ? `<span class="text-tertiary">⭐ Pending Approval: <strong>+${pointsAmount} Gold Points</strong></span> &nbsp;•&nbsp; <span class="text-amber-300 font-bold">+${tokensAmount} Tokens 🪙</span> &nbsp;•&nbsp; <span class="text-emerald-300 font-bold">+${xpAmount} XP</span> &nbsp;•&nbsp; <span class="text-sky-300 font-bold">+${sparksAmount} Sparks ⚡</span>`
+                              ? `<span class="text-tertiary">⭐ Pending Approval: <strong>+${pointsAmount} Gold Points</strong></span> &nbsp;•&nbsp; <span class="text-amber-300 font-bold">+${tokensAmount} ${COINS} 🪙</span> &nbsp;•&nbsp; <span class="text-emerald-300 font-bold">+${xpAmount} XP</span> &nbsp;•&nbsp; <span class="text-sky-300 font-bold">+${sparksAmount} Sparks ⚡</span>`
                               : `<span class="text-error">🎁 Redemption Cost: <strong>-${req.costPoints} Gold Points ⭐</strong></span>`
                           }
                         </div>
@@ -962,7 +963,7 @@ export function renderParentPortalView() {
               <div>
                 <div class="flex items-center gap-2">
                   <h2 class="font-headline text-lg sm:text-xl font-black text-inverse-surface">Weekly AI Developmental Summaries</h2>
-                  <span class="bg-primary/20 text-primary text-[10px] font-black uppercase px-2 py-0.5 rounded-full border border-primary/40">Gemini 2.5 Flash</span>
+                  <span class="bg-primary/20 text-primary text-[10px] font-black uppercase px-2 py-0.5 rounded-full border border-primary/40">Smart Summary</span>
                 </div>
                 <p class="text-xs text-on-surface-variant font-bold">Holistic 4-pillar evaluation: Independence, Cognitive Milestones, Emotional Wellness & Parenting Advice</p>
               </div>
@@ -1442,7 +1443,7 @@ export function renderParentPortalView() {
                   <div class="bg-surface-container-high rounded-2xl p-3 flex items-center justify-between border border-surface-container-highest text-xs font-black">
                     <div class="flex items-center gap-1.5 text-secondary">
                       <span class="material-symbols-outlined text-base" style="font-variation-settings: 'FILL' 1;">monetization_on</span>
-                      <span>${(h.coins || 0).toLocaleString()} Tokens</span>
+                      <span>${(h.coins || 0).toLocaleString()} ${COINS}</span>
                     </div>
                     <div class="flex items-center gap-1.5 text-tertiary">
                       <span class="material-symbols-outlined text-base">star</span>
@@ -1782,7 +1783,7 @@ export function renderParentPortalView() {
 
               ${renderFormField({
                 id: 'new-task-tokens',
-                label: 'Tokens (🪙 Auto-Issued)',
+                label: `${COINS} (🪙 Auto-Issued)`,
                 labelClass: 'text-[10px] uppercase font-black text-on-surface-variant',
                 controlHtml: `<input id="new-task-tokens" type="number" value="25" class="w-full bg-surface-container-high border border-surface-container-highest rounded-xl p-3 text-xs font-bold text-secondary focus:outline-hidden focus:border-secondary" />`
               })}
@@ -1843,9 +1844,9 @@ export function renderParentPortalView() {
                         <span class="text-[10px] text-on-surface-variant font-bold">${t.zone} • ${t.timeWindow || 'All Day'}</span>
                         ${t.calendarShowOn ? '' : `<button type="button" data-school-days-task-id="${escapeHtml(t.id)}" data-school-days-zone="${escapeHtml(t.zone || 'Task Forest')}" data-school-days-on="${t.schoolDaysOnly ? '1' : '0'}" class="admin-school-days-btn mt-1 self-start text-[10px] font-black px-2 py-0.5 rounded-lg border ${t.schoolDaysOnly ? 'bg-primary/20 border-primary text-primary' : 'border-surface-container-highest text-on-surface-variant'}" title="Rest this chore on weekends and no-school days">🏫 ${t.schoolDaysOnly ? 'School days only' : 'Every day'}</button>`}
                         <div class="flex items-center gap-2 text-[11px] font-black mt-1.5 flex-wrap">
-                          <label class="flex items-center gap-1 bg-surface-container-high px-2 py-0.5 rounded-lg border border-surface-container-highest" title="Habit Token Reward (Auto-awarded)">
+                          <label class="flex items-center gap-1 bg-surface-container-high px-2 py-0.5 rounded-lg border border-surface-container-highest" title="Habit Coin Reward (Auto-awarded)">
                             <span class="text-secondary text-xs">🪙</span>
-                            <span class="text-[10px] text-on-surface-variant font-bold">Tokens:</span>
+                            <span class="text-[10px] text-on-surface-variant font-bold">${COINS}:</span>
                             <input type="number" min="0" max="500" value="${t.id === 'toothbrush_adventure_battle' && state.parentSettings?.toothbrushBattleTokens !== undefined ? state.parentSettings.toothbrushBattleTokens : (t.coins || 0)}" data-task-id="${t.id}" data-task-zone="${t.zone}" class="task-tokens-input w-12 bg-transparent text-secondary font-black text-[11px] text-center focus:outline-hidden border-b border-secondary/40 focus:border-secondary" />
                           </label>
                           <label class="flex items-center gap-1 bg-surface-container-high px-2 py-0.5 rounded-lg border border-surface-container-highest" title="Points (Requires Parent Approval)">
@@ -1994,7 +1995,7 @@ export function renderParentPortalView() {
                 <span class="material-symbols-outlined text-secondary">payments</span>
                 Shop Pricing & Cost Editor
               </h2>
-              <p class="text-xs text-on-surface-variant">Adjust prices for every Real-Life reward (Points ⭐) and Digital Goodie (Tokens 🪙).</p>
+              <p class="text-xs text-on-surface-variant">Adjust prices for every Real-Life reward (Points ⭐) and Digital Goodie (${COINS} 🪙).</p>
             </div>
             
             <button id="admin-save-pricing-btn" class="bg-primary text-on-primary font-headline text-xs font-black px-6 py-3 rounded-xl chunky-btn border-primary-container shadow-md active:scale-95 hover:brightness-110">
@@ -2062,7 +2063,7 @@ export function renderParentPortalView() {
                     <!-- Price Input -->
                     ${renderFormField({
                       id: `pricing-digital-${g.id}`,
-                      label: 'Price (🪙 Tokens)',
+                      label: `Price (🪙 ${COINS})`,
                       labelClass: 'text-[9px] font-black uppercase text-on-surface-variant',
                       wrapperClass: 'flex flex-col gap-1',
                       controlHtml: `<div class="flex items-center gap-1">
@@ -2114,7 +2115,7 @@ export function renderParentPortalView() {
           <div class="bg-surface-container rounded-3xl p-5 border-2 border-primary/40 card-shadow flex flex-col gap-4">
             <h3 class="font-headline text-sm font-black text-primary flex items-center gap-2">
               <span class="material-symbols-outlined">palette</span>
-              Kids Profile Themes Pricing (Cost in Habit Tokens 🪙)
+              Kids Profile Themes Pricing (Cost in ${HABIT_COINS} 🪙)
             </h3>
 
             <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
@@ -2127,7 +2128,7 @@ export function renderParentPortalView() {
                     <span class="text-xs font-bold text-inverse-surface truncate">${t.name}</span>
                   </div>
                   <div class="flex items-center gap-1 shrink-0">
-                    <input type="number" data-pricing-theme-id="${t.id}" aria-label="${escapeHtml(t.name)} price in Habit Tokens" value="${t.costCoins}" class="w-20 bg-surface-container-lowest border border-primary/40 rounded-lg p-1.5 text-xs font-black text-secondary text-center" />
+                    <input type="number" data-pricing-theme-id="${t.id}" aria-label="${escapeHtml(t.name)} price in ${HABIT_COINS}" value="${t.costCoins}" class="w-20 bg-surface-container-lowest border border-primary/40 rounded-lg p-1.5 text-xs font-black text-secondary text-center" />
                     <span class="text-xs text-secondary font-bold">🪙</span>
                   </div>
                 </div>
@@ -2247,7 +2248,7 @@ export function renderParentPortalView() {
                   </span>
                 </div>
                 <p class="text-xs text-slate-300 mt-0.5">
-                  Craft custom weapons, pet gear, treats, HQ furniture & AR quest bosses with Gemini AI!
+                  Craft custom weapons, pet gear, treats, HQ furniture & AR quest bosses with AI Studio!
                 </p>
               </div>
             </div>
@@ -2359,11 +2360,11 @@ export function renderParentPortalView() {
               <div class="flex items-center gap-2">
                 <span class="w-6 h-6 rounded-full bg-cyan-500/20 text-cyan-400 text-xs font-black flex items-center justify-center border border-cyan-400/40">2</span>
                 <span class="font-headline text-xs font-black uppercase tracking-wider text-inverse-surface">
-                  Describe Concept or Prompt Gemini AI
+                  Describe Your Idea
                 </span>
               </div>
               <span class="text-[10px] text-cyan-400 font-bold bg-cyan-500/10 px-2 py-0.5 rounded-full border border-cyan-400/30">
-                Gemini 2.5 Flash Lite
+                Quick Creator
               </span>
             </div>
 
@@ -2865,7 +2866,7 @@ export function renderParentPortalView() {
                 </span>
                 <span class="text-xs font-black text-amber-400 flex items-center gap-1">
                   <span>🪙</span>
-                  <span id="studio-item-price-label">${studioItemPrice} Tokens</span>
+                  <span id="studio-item-price-label">${studioItemPrice} ${COINS}</span>
                 </span>
               </div>
 
@@ -2982,7 +2983,7 @@ export function renderParentPortalView() {
               <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 bg-surface-container-high/60 p-3 rounded-2xl border border-surface-container-highest">
                 <div>
                   <div class="flex items-center justify-between mb-1">
-                    <label for="studio-gear-price" class="text-[10px] font-black uppercase text-on-surface-variant">Price in Tokens</label>
+                    <label for="studio-gear-price" class="text-[10px] font-black uppercase text-on-surface-variant">Price in ${COINS}</label>
                     <span class="text-xs font-black text-amber-400">🪙 ${studioItemPrice}</span>
                   </div>
                   <input 
@@ -3029,7 +3030,7 @@ export function renderParentPortalView() {
                       <select id="studio-gear-stat-type" aria-label="Gameplay stat buff type" class="w-full bg-surface-container border border-surface-container-highest rounded-xl p-2 text-xs font-bold text-inverse-surface focus:outline-hidden focus:border-cyan-400">
                         <option value="damage_boost" ${studioStatType === 'damage_boost' ? 'selected' : ''}>⚔️ +Boss Battle Damage</option>
                         ${studioActiveCategory === 'gear' ? `
-                          <option value="coin_boost" ${studioStatType === 'coin_boost' ? 'selected' : ''}>🪙 +Habit Tokens</option>
+                          <option value="coin_boost" ${studioStatType === 'coin_boost' ? 'selected' : ''}>🪙 +${HABIT_COINS}</option>
                           <option value="xp_boost" ${studioStatType === 'xp_boost' ? 'selected' : ''}>✨ +Adventure XP</option>
                           <option value="speed_boost" ${studioStatType === 'speed_boost' ? 'selected' : ''}>⚡ +Hero Speed</option>
                           <option value="defense_boost" ${studioStatType === 'defense_boost' ? 'selected' : ''}>🛡️ +Defense Vitality</option>
@@ -3171,7 +3172,7 @@ export function renderParentPortalView() {
                     <div class="grid grid-cols-2 gap-2 mt-1">
                       <div>
                         <div class="flex items-center justify-between text-[10px] font-black uppercase text-on-surface-variant">
-                          <label for="studio-landmark-coins-slider">Tokens</label>
+                          <label for="studio-landmark-coins-slider">${COINS}</label>
                           <span id="studio-landmark-coins-val" class="text-cyan-400">🪙 ${studioLandmarkCoins}</span>
                         </div>
                         <input id="studio-landmark-coins-slider" type="range" min="15" max="100" step="5" value="${studioLandmarkCoins}" class="w-full accent-cyan-400 mt-1" />
@@ -3428,7 +3429,7 @@ export function renderParentPortalView() {
                         <div class="min-w-0 flex-1">
                           <div class="flex items-center gap-1.5 flex-wrap">
                             <span class="px-2 py-0.2 rounded-full text-[9px] font-black uppercase bg-cyan-400/20 text-cyan-300 border border-cyan-400/30">⚔️ Weapon</span>
-                            <span class="text-[9px] font-black uppercase text-secondary">🪙 ${item.costCoins} Tokens</span>
+                            <span class="text-[9px] font-black uppercase text-secondary">🪙 ${item.costCoins} ${COINS}</span>
                           </div>
                           <h5 class="font-headline text-xs font-black text-inverse-surface truncate mt-0.5">${escapeHtml(item.name || item.title)}</h5>
                           <span class="text-[10px] text-amber-300 font-bold block truncate">⭐ Crafted by ${escapeHtml(item.craftedBy || 'Mom & Dad')}</span>
@@ -3464,7 +3465,7 @@ export function renderParentPortalView() {
                         <div class="min-w-0 flex-1">
                           <div class="flex items-center gap-1.5">
                             <span class="px-2 py-0.2 rounded-full text-[9px] font-black uppercase bg-amber-400/20 text-amber-400 border border-amber-400/30">${item.socket}</span>
-                            <span class="text-[9px] font-black uppercase text-secondary">🪙 ${item.costCoins} Tokens</span>
+                            <span class="text-[9px] font-black uppercase text-secondary">🪙 ${item.costCoins} ${COINS}</span>
                           </div>
                           <h5 class="font-headline text-xs font-black text-inverse-surface truncate mt-0.5">${escapeHtml(item.name)}</h5>
                         </div>
@@ -3731,7 +3732,7 @@ export function renderParentPortalView() {
                       <span class="text-tertiary">${h.points}</span>
                     </div>
                     <div class="flex flex-col">
-                      <span class="text-[9px] text-on-surface-variant uppercase">Tokens 🪙</span>
+                      <span class="text-[9px] text-on-surface-variant uppercase">${COINS} 🪙</span>
                       <span class="text-secondary">${h.coins}</span>
                     </div>
                     <div class="flex flex-col">
@@ -3758,7 +3759,7 @@ export function renderParentPortalView() {
                 <div>
                   <h3 class="font-headline text-base font-black text-inverse-surface flex items-center gap-2">
                     <span>"Chat with Your Data" Assistant</span>
-                    <span class="text-[10px] font-black uppercase px-2 py-0.5 rounded-full bg-primary/20 text-primary border border-primary/30">Gemini Grounded</span>
+                    <span class="text-[10px] font-black uppercase px-2 py-0.5 rounded-full bg-primary/20 text-primary border border-primary/30">Household Data</span>
                   </h3>
                   <p class="text-xs text-on-surface-variant font-bold">Ask questions grounded in verified routine logs, streaks, and screen time balance for ${
                     selectedAnalyticsKidId === 'all' ? 'all children' : (heroes.find(h => h.id === selectedAnalyticsKidId)?.name || 'this child')
@@ -3845,7 +3846,7 @@ export function renderParentPortalView() {
               ? `
             <div class="bg-surface-container rounded-3xl p-6 border-2 border-primary/40 card-shadow flex flex-col items-center justify-center gap-3 text-center py-10 animate-pulse">
               <div class="w-10 h-10 rounded-full border-4 border-primary border-t-transparent animate-spin"></div>
-              <span class="font-headline text-sm font-black text-primary">Gemini is analyzing family habits and sibling consistency...</span>
+              <span class="font-headline text-sm font-black text-primary">Analyzing family habits and sibling consistency...</span>
               <span class="text-xs text-on-surface-variant font-medium">Generating positive reinforcement and pediatric advice</span>
             </div>
           `
@@ -3857,7 +3858,7 @@ export function renderParentPortalView() {
                   <span class="text-2xl">✨</span>
                   <div>
                     <h3 class="font-headline text-base font-black text-inverse-surface">AI Pediatric Habit Insights & Coaching</h3>
-                    <p class="text-[11px] text-on-surface-variant font-bold">Personalized psychological feedback powered by Gemini 3.7 Flash</p>
+                    <p class="text-[11px] text-on-surface-variant font-bold">Personalized habit coaching based on your family's recent progress</p>
                   </div>
                 </div>
                 <button id="admin-refresh-insights-btn" class="bg-surface-container-high hover:bg-surface-bright text-primary border border-primary/30 font-headline text-xs font-black px-3 py-1.5 rounded-xl chunky-btn-sm active:scale-95 flex items-center gap-1.5 shadow-xs">
@@ -4057,7 +4058,7 @@ export function renderParentPortalView() {
                         <th class="py-2">Hero</th>
                         <th class="py-2">Routine / Chore</th>
                         <th class="py-2">Zone</th>
-                        <th class="py-2">Tokens 🪙</th>
+                        <th class="py-2">${COINS} 🪙</th>
                         <th class="py-2">Points ⭐ Status</th>
                         <th class="py-2 text-right">Signed Off</th>
                       </tr>
@@ -4321,7 +4322,7 @@ function renderAddKidModal() {
           <div class="grid grid-cols-2 gap-3">
             ${renderFormField({
               id: 'new-kid-coins',
-              label: 'Starting Tokens 🪙',
+              label: `Starting ${COINS} 🪙`,
               labelClass: 'block text-xs font-black text-on-surface-variant uppercase mb-1',
               controlHtml: `<input type="number" id="new-kid-coins" value="50" min="0" class="w-full bg-surface-container-high border-2 border-surface-container-highest rounded-xl px-4 py-2.5 text-sm font-bold text-secondary focus:border-secondary focus:outline-hidden" />`
             })}
@@ -4448,7 +4449,7 @@ function renderEditKidModal() {
             })}
             ${renderFormField({
               id: 'edit-kid-coins',
-              label: 'Tokens 🪙',
+              label: `${COINS} 🪙`,
               labelClass: 'block text-xs font-black text-on-surface-variant uppercase mb-1',
               controlHtml: `<input type="number" id="edit-kid-coins" value="${editingKid.coins || 0}" min="0" class="w-full bg-surface-container-high border-2 border-surface-container-highest rounded-xl px-3 py-2 text-sm font-bold text-secondary focus:border-secondary focus:outline-hidden" />`
             })}
@@ -6878,7 +6879,7 @@ export function attachParentPortalListeners() {
       priceSlider.addEventListener('input', (e) => {
         studioItemPrice = parseInt(e.target.value, 10) || 100;
         const priceLabel = document.getElementById('studio-item-price-label');
-        if (priceLabel) priceLabel.textContent = `🪙 ${studioItemPrice} Tokens`;
+        if (priceLabel) priceLabel.textContent = `🪙 ${studioItemPrice} ${COINS}`;
       });
     }
 

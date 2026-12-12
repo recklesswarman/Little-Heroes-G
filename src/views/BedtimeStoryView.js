@@ -729,7 +729,7 @@ function renderStoryStage(session, pet, hero) {
                   <span>Bedtime Slumber Complete!</span>
                 </span>
                 <h4 class="font-headline font-black text-xs sm:text-sm text-white">
-                  Earned ${session.constellationStickerName || 'Starlight Star'}! +30 Tokens 🪙 +20 XP ⭐
+                  Earned ${session.constellationStickerName || 'Starlight Star'}! +30 Coins 🪙 +20 XP ⭐
                 </h4>
                 <p class="text-[10px] sm:text-[11px] text-slate-400 mt-0.5">
                   Ambient lullaby looping... Sweet dreams under the stars.

@@ -324,7 +324,7 @@ export function renderFridgeBody(snapshot, { now = new Date(), calendarView = ge
       <div class="flex-1 flex flex-col items-center justify-center text-center gap-4 p-8">
         <div class="text-7xl">🦖</div>
         <h1 class="font-headline text-4xl font-black text-white">Fridge Display</h1>
-        <p class="text-xl text-slate-300 font-bold max-w-xl">Waiting for family data. On the Pi, set HOUSEHOLD_CODES in ~/apps/little-heroes.env. On other screens, join this device to your household first.</p>
+        <p class="text-xl text-slate-300 font-bold max-w-xl">Waiting for family data. Link this device with your household sync code from a parent phone or tablet to show your family board here.</p>
       </div>`;
   }
   const night = isNightTime(now, snapshot.bedtimeHour);

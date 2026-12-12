@@ -412,7 +412,7 @@ function renderRexSection({ heroes, settings, editingCompanionPhraseId, phrasesO
                 }).join('');
               })()}
             </div>
-            <p class="text-[10px] text-on-surface-variant">On GitHub Pages and web.app, Rex uses the closest voice built into this device. The exact Gemini voice plays in Live Rex on the app server and the family Pi.</p>
+            <p class="text-[10px] text-on-surface-variant">When offline or on a static mirror, Rex uses the closest voice built into this device. Rex's live companion voice plays on the app server and your home hub.</p>
           </div>
 
           <!-- Rex the Dino: chat rules, voice check (rules reach the server on their own) -->

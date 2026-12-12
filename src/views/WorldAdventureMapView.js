@@ -17,6 +17,7 @@ import { renderTabList, attachTabListKeyboard } from '../utils/ariaControls.js';
 import { mathVisualSvg } from '../../shared/mathVisuals.js';
 import { Sound } from '../audio/sfx.js';
 import { escapeHtml } from '../utils/escapeHtml.js';
+import { HABIT_COINS, COINS } from '../utils/userCopy.js';
 import { renderAccessibleImage } from '../utils/formFieldHelpers.js';
 import {
   WORLD_BIOMES,
@@ -436,7 +437,7 @@ function renderTodaysPathTab(hero, activePet, mapState, waypoints = []) {
             <span class="material-symbols-outlined text-[#f39c12]">school</span>
             <span class="font-headline font-black text-sm text-white">Pet Learning Mini-Games</span>
           </div>
-          <span class="text-[11px] font-bold text-slate-300">Earn +25 Tokens per game!</span>
+          <span class="text-[11px] font-bold text-slate-300">Earn +25 ${COINS} per game!</span>
         </div>
 
         <div class="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
@@ -600,7 +601,7 @@ function renderLandmarkModal(landmark, hero) {
         <!-- Bounty Rewards Strip -->
         <div class="grid grid-cols-2 gap-2 bg-surface-container-lowest p-3 rounded-2xl border border-surface-container-highest">
           <div class="flex flex-col items-center">
-            <span class="text-[10px] text-slate-400 font-black uppercase">Explorer Tokens</span>
+            <span class="text-[10px] text-slate-400 font-black uppercase">${HABIT_COINS}</span>
             <span class="font-headline text-base font-black text-[#ffb961]">🪙 +${coinsReward}</span>
           </div>
           <div class="flex flex-col items-center">
@@ -665,7 +666,7 @@ function renderWaypointModal(wp, hero) {
         <!-- Rewards Box -->
         <div class="grid grid-cols-4 gap-2 bg-[#0f2334] p-3 rounded-2xl border border-surface-container-highest">
           <div class="flex flex-col items-center">
-            <span class="text-[9px] uppercase font-black text-slate-400">Tokens</span>
+            <span class="text-[9px] uppercase font-black text-slate-400">${COINS}</span>
             <span class="text-sm font-black text-primary-container">+${rewardCoins} 🪙</span>
           </div>
           <div class="flex flex-col items-center">
@@ -920,7 +921,7 @@ export function attachWorldAdventureMapListeners() {
       const res = store.interactWithCustomLandmark(lm.id);
       store.showReward(
         'Landmark Bounty Claimed!',
-        `You explored ${escapeHtml(lm.name)}! Earned +${res.rewardCoins} Tokens & +${res.rewardSparks} Sparks!`,
+        `You explored ${escapeHtml(lm.name)}! Earned +${res.rewardCoins} ${COINS} & +${res.rewardSparks} Sparks!`,
         res.rewardCoins,
         Math.round(res.rewardCoins / 2)
       );

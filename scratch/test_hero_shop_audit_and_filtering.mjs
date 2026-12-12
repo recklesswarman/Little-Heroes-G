@@ -126,7 +126,7 @@ assert(!shopHtml.includes('src="null"'), 'Zero src="null" in rendered Shop View 
 assert(!shopHtml.includes('alt="null"'), 'Zero alt="null" in rendered Shop View HTML');
 assert(!shopHtml.includes('[object Object]'), 'Zero [object Object] in rendered Shop View HTML');
 assert(shopHtml.includes('The Hero Shop'), 'Shop View renders header title "The Hero Shop"');
-assert(shopHtml.includes('Habit Tokens'), 'Shop View displays Habit Tokens counter');
+assert(shopHtml.includes('Habit Coins'), 'Shop View displays Habit Coins counter');
 assert(shopHtml.includes('Gold Points'), 'Shop View displays Gold Points counter');
 
 // Test renderRewardImage fallback behavior with empty/null/undefined item

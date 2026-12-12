@@ -162,7 +162,7 @@ class ChorePhotoProofModal {
         mode: 'primer',
         badgeIcon: 'photo_camera',
         title: 'Turn On Camera for Chore Proof?',
-        description: 'Rex will cheer on your finished chore for +5 bonus tokens, or you can pick a photo from your library.',
+        description: 'Rex will cheer on your finished chore for +5 bonus coins, or you can pick a photo from your library.',
         primaryAction: {
           id: 'chore-enable-camera-btn',
           label: 'Turn On Camera',
@@ -383,7 +383,7 @@ class ChorePhotoProofModal {
     // Show AI loading state
     const submitBtn = document.getElementById('chore-submit-proof-btn');
     if (submitBtn) {
-      submitBtn.innerHTML = '<span class="material-symbols-outlined animate-spin text-lg">sync</span> Rex & Gemini Checking...';
+      submitBtn.innerHTML = '<span class="material-symbols-outlined animate-spin text-lg">sync</span> Rex is Checking...';
       submitBtn.classList.add('pointer-events-none');
     }
 
@@ -481,7 +481,7 @@ class ChorePhotoProofModal {
                   <span>🦖 Rex: Point camera at your chore!</span>
                 </div>
                 <div class="self-end bg-amber-400 text-slate-900 text-[10px] font-black px-2 py-0.5 rounded-full shadow-sm">
-                  Proof = +5 Extra Tokens 🪙
+                  Proof = +5 Extra Coins 🪙
                 </div>
               </div>
             </div>

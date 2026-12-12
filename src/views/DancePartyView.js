@@ -16,6 +16,7 @@ import { renderDance3DViewer, initDance3DViewer, getActiveDance3DInstance } from
 import { registerActiveCanvas } from '../utils/activeViewCanvasRegistry.js';
 import { store } from '../state/store.js';
 import { escapeHtml } from '../utils/escapeHtml.js';
+import { COINS } from '../utils/userCopy.js';
 import { safeImageUrl } from '../utils/safeImageUrl.js';
 import { PETS_DATABASE } from '../data/petsData.js';
 import { MOVEMENT_ROUTINES, getMovementRoutine } from '../data/movementRoutinesData.js';
@@ -95,6 +96,7 @@ export function getPetDisplayAvatar(pet) {
 // State Machine for Movement Hub & Mini-Games
 // -------------------------------------------------------------
 let arcadeMode = 'hub'; // 'hub', 'movement_session', 'treat_catch', 'memory_match', 'disco_party', 'color_dash', 'echo_match'
+let openParentTipId = null;
 
 // 1. Movement Routine Session State
 let activeRoutine = null;
@@ -295,22 +297,50 @@ export function renderDancePartyView() {
         </div>
 
         <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
-          ${MOVEMENT_ROUTINES.map((routine) => `
-            <div class="tactile-card bg-surface-container rounded-3xl p-5 border-3 ${routine.accentBg} flex flex-col justify-between gap-4 shadow-md hover:scale-[1.01] transition-transform">
+          ${MOVEMENT_ROUTINES.map((routine) => {
+            const isTipOpen = openParentTipId === routine.id;
+            const kidCopy = routine.kidDesc || routine.pediatricDesc;
+            return `
+            <div class="relative tactile-card bg-surface-container rounded-3xl p-5 border-3 ${routine.accentBg} flex flex-col justify-between gap-4 shadow-md hover:scale-[1.01] transition-transform">
               
               <div class="flex items-start gap-4">
                 <div class="w-16 h-16 rounded-2xl flex items-center justify-center text-3xl shadow-inner border-2 border-surface-container-highest shrink-0" style="background-color: ${routine.color}25; color: ${routine.color};">
                   <span class="material-symbols-outlined text-3xl" style="font-variation-settings: 'FILL' 1;">${routine.icon}</span>
                 </div>
-                <div class="flex flex-col">
-                  <div class="flex items-center gap-2">
-                    <span class="text-[10px] font-black uppercase px-2 py-0.5 rounded-md ${routine.color === '#8e44ad' ? 'text-white' : 'text-slate-950'} font-headline" style="background-color: ${routine.color};">${routine.badge}</span>
-                    <span class="text-[10px] font-bold text-on-surface-variant">• ${routineDifficulty.totalSec}s</span>
+                <div class="flex flex-col flex-1 min-w-0">
+                  <div class="flex items-center justify-between gap-2 flex-wrap">
+                    <div class="flex items-center gap-2">
+                      <span class="text-[10px] font-black uppercase px-2 py-0.5 rounded-md ${routine.color === '#8e44ad' ? 'text-white' : 'text-slate-950'} font-headline" style="background-color: ${routine.color};">${routine.badge}</span>
+                      <span class="text-[10px] font-bold text-on-surface-variant">• ${routineDifficulty.totalSec}s</span>
+                    </div>
+                    <button
+                      type="button"
+                      data-parent-tip-toggle="${routine.id}"
+                      aria-expanded="${isTipOpen ? 'true' : 'false'}"
+                      aria-controls="parent-tip-${routine.id}"
+                      class="parent-tip-toggle-btn inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-surface-container-high/90 hover:bg-surface-bright border border-surface-container-highest text-[11px] font-semibold text-on-surface-variant hover:text-inverse-surface transition-colors shrink-0"
+                    >
+                      <span class="material-symbols-outlined text-[13px]">info</span>
+                      <span>Parent tip</span>
+                    </button>
                   </div>
                   <h3 class="font-headline text-lg font-black text-inverse-surface leading-tight mt-1">${routine.title}</h3>
-                  <p class="text-xs text-on-surface-variant mt-1 line-clamp-2">${routine.pediatricDesc}</p>
+                  <p class="text-xs text-on-surface-variant mt-1 leading-relaxed">${escapeHtml(kidCopy)}</p>
                 </div>
               </div>
+
+              ${isTipOpen ? `
+                <div id="parent-tip-${routine.id}" role="region" aria-label="Parent tip for ${escapeHtml(routine.title)}" class="bg-surface-container-high/95 border border-primary/40 rounded-2xl p-3 text-left flex flex-col gap-1 shadow-md animate-fade-in">
+                  <div class="flex items-center justify-between gap-2">
+                    <span class="text-[10px] font-black uppercase tracking-wider text-primary flex items-center gap-1">
+                      <span class="material-symbols-outlined text-xs">info</span>
+                      Parent Tip · ${escapeHtml(routine.pediatricMarker)}
+                    </span>
+                    <button type="button" data-parent-tip-close="${routine.id}" aria-label="Close parent tip" class="text-on-surface-variant hover:text-inverse-surface text-xs font-black px-1.5 py-0.5 rounded-lg">✕</button>
+                  </div>
+                  <p class="text-[11px] text-on-surface-variant leading-relaxed">${escapeHtml(routine.pediatricDesc)}</p>
+                </div>
+              ` : ''}
 
               <!-- Pose Preview Icons -->
               <div class="flex items-center gap-2 bg-surface-container-low/70 px-3 py-2 rounded-2xl border border-surface-container-highest">
@@ -337,7 +367,8 @@ export function renderDancePartyView() {
               </div>
 
             </div>
-          `).join('')}
+          `;
+          }).join('')}
         </div>
       </section>
 
@@ -540,7 +571,7 @@ function renderMovementSession(hero, activePet, petAvatarUrl, petName) {
           <div class="grid grid-cols-3 gap-3">
             <div class="bg-surface-container-high p-3 rounded-2xl border border-surface-container-highest flex flex-col items-center">
               <span class="text-2xl">🪙</span>
-              <span class="font-headline text-base font-black text-secondary mt-1">+40 Tokens</span>
+              <span class="font-headline text-base font-black text-secondary mt-1">+40 ${COINS}</span>
               <span class="text-[10px] text-on-surface-variant">Coins Earned</span>
             </div>
             <div class="bg-surface-container-high p-3 rounded-2xl border border-surface-container-highest flex flex-col items-center">
@@ -1077,9 +1108,27 @@ export function attachDancePartyEvents() {
     backDashBtn.addEventListener('click', () => {
       cleanupMovementSession();
       cleanupTimers();
+      openParentTipId = null;
       store.setView('dashboard');
     });
   }
+
+  // Parent tip disclosure toggles on guided movement cards
+  document.querySelectorAll('[data-parent-tip-toggle]').forEach((btn) => {
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const id = btn.getAttribute('data-parent-tip-toggle');
+      openParentTipId = openParentTipId === id ? null : id;
+      store.notify();
+    });
+  });
+  document.querySelectorAll('[data-parent-tip-close]').forEach((btn) => {
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      openParentTipId = null;
+      store.notify();
+    });
+  });
 
   // Navigation Back to Movement Hub
   const exitToHubBtn = document.getElementById('game-exit-to-hub-btn');

@@ -26,9 +26,9 @@ function clockText(ms) {
 }
 
 function seenText(lastQuery, nowMs) {
-  if (!lastQuery) return '<span class="text-amber-400">Not using the Pi-hole yet. See "Set up a tablet" below.</span>';
+  if (!lastQuery) return '<span class="text-amber-400">Not connected to the Family Internet Filter yet. See "Set up a tablet" below.</span>';
   const mins = Math.max(0, Math.round((nowMs / 1000 - lastQuery) / 60));
-  if (mins > 24 * 60) return '<span class="text-amber-400">Hasn\'t used the Pi-hole for over a day.</span>';
+  if (mins > 24 * 60) return '<span class="text-amber-400">Hasn\'t checked in with the Family Internet Filter for over a day.</span>';
   return `Last seen ${mins < 1 ? 'just now' : `${mins} min ago`}`;
 }
 
@@ -138,13 +138,17 @@ export function renderTabletInternetCard() {
   const nowMs = data?.now || Date.now();
   let body;
   if (!data) {
-    body = `<p class="text-xs text-on-surface-variant font-bold">${view.loading ? 'Checking the family Pi...' : ''}</p>`;
+    body = `<p class="text-xs text-on-surface-variant font-bold">${view.loading ? 'Checking your Family Internet Filter...' : ''}</p>`;
   } else if (!data.configured) {
-    body = `<p class="text-xs text-amber-400 font-bold">${escapeHtml(data.error || 'This needs the family Pi (Pi-hole). Is the Pi online?')}</p>`;
+    body = `<p class="text-xs text-amber-400 font-bold">${escapeHtml(data.error || 'This needs the Family Internet Filter on your home network. Is your home hub online?')}</p>`;
   } else {
+    const dnsIp = typeof data.dnsServerIp === 'string' ? data.dnsServerIp.trim() : '';
+    const dnsStepHtml = dnsIp
+      ? `Settings › Wi-Fi › your network › Edit › Advanced › IP settings: <strong>Static</strong>, DNS 1: <strong>${escapeHtml(dnsIp)}</strong>, DNS 2: <strong>${escapeHtml(dnsIp)}</strong>.`
+      : `Settings › Wi-Fi › your network › Edit › Advanced › IP settings: <strong>Static</strong>, and set DNS 1 and DNS 2 to your home network's Family Internet Filter address.`;
     body = `
-      ${data.error ? `<p class="text-xs text-red-400 font-bold" role="alert">Pi-hole problem: ${escapeHtml(data.error)}</p>` : ''}
-      ${(data.skipped || []).length ? `<p class="text-xs text-amber-400 font-bold">Couldn't look up the safe address for: ${escapeHtml(data.skipped.join(', '))}. The Pi will try again.</p>` : ''}
+      ${data.error ? `<p class="text-xs text-red-400 font-bold" role="alert">Family Internet Filter problem: ${escapeHtml(data.error)}</p>` : ''}
+      ${(data.skipped || []).length ? `<p class="text-xs text-amber-400 font-bold">Couldn't look up the safe address for: ${escapeHtml(data.skipped.join(', '))}. Your home hub will try again.</p>` : ''}
       ${(data.tablets || []).map((t) => tabletRow(t, nowMs)).join('') || '<p class="text-xs text-on-surface-variant font-bold">No tablets yet. Add each kid\'s tablet below.</p>'}
       ${settingsForm(data.settings || {})}
       <div class="flex justify-end"><button id="netguard-save-btn" class="bg-secondary text-on-secondary font-headline text-xs font-black px-5 py-2.5 rounded-xl chunky-btn-sm active:scale-95 ${view.busy ? 'opacity-60' : ''}" ${view.busy ? 'disabled' : ''}>Save tablet settings</button></div>
@@ -153,19 +157,19 @@ export function renderTabletInternetCard() {
         <summary class="cursor-pointer text-inverse-surface">Set up a tablet (once, on each tablet)</summary>
         <ol class="list-decimal ml-5 mt-2 flex flex-col gap-1">
           <li>Settings › Network &amp; internet › Private DNS: <strong>Off</strong>.</li>
-          <li>Settings › Wi-Fi › your network › Edit › Advanced › IP settings: <strong>Static</strong>, DNS 1: <strong>192.168.1.163</strong>, DNS 2: <strong>192.168.1.163</strong>.</li>
+          <li>${dnsStepHtml}</li>
           <li>Chrome › Settings › Privacy and security › Use secure DNS: <strong>Off</strong>.</li>
           <li>Open the Little Heroes app on the tablet, tap "Refresh devices" here and add it.</li>
         </ol>
         <p class="mt-2">Apps that are already playing can keep going for a few minutes after the internet goes off. Phone data or another Wi-Fi gets around this, so it only works on home Wi-Fi.</p>
-        <button id="netguard-remove-all-btn" class="mt-2 text-red-300 font-headline text-[11px] font-black">Remove all tablet rules from the Pi-hole</button>
+        <button id="netguard-remove-all-btn" class="mt-2 text-red-300 font-headline text-[11px] font-black">Remove all tablet rules from the Family Internet Filter</button>
       </details>`;
   }
   return `
     <div id="tablet-internet-card" class="bg-surface-container rounded-3xl p-5 border-2 border-sky-500/30 card-shadow flex flex-col gap-3">
       <div>
         <h3 class="font-headline font-black text-base text-inverse-surface flex items-center gap-2"><span class="material-symbols-outlined text-sky-400">router</span>Kids' tablet internet</h3>
-        <p class="text-xs text-on-surface-variant font-bold">Through the Pi-hole on the family Pi. YouTube Restricted Mode and SafeSearch all day. Internet goes off when the Bedtime Sanctuary opens in the evening, or at the Bedtime Curfew at the latest. The Little Heroes app keeps working.</p>
+        <p class="text-xs text-on-surface-variant font-bold">Managed by your Family Internet Filter. YouTube Restricted Mode and SafeSearch stay on all day. Internet turns off when the Bedtime Sanctuary opens in the evening, or at the Bedtime Curfew at the latest. The Little Heroes app keeps working.</p>
       </div>
       ${body}
       ${view.message ? `<p class="text-xs font-bold ${view.error ? 'text-red-400' : 'text-emerald-400'}" role="status">${escapeHtml(view.message)}</p>` : ''}
@@ -244,7 +248,7 @@ export function bindTabletInternetCard() {
     });
   });
   document.getElementById('netguard-save-btn')?.addEventListener('click', () => {
-    run('save', { settings: currentSettings(), tablets: currentTablets() }, { message: 'Saved. The Pi-hole is updated.' });
+    run('save', { settings: currentSettings(), tablets: currentTablets() }, { message: 'Saved. The Family Internet Filter is updated.' });
   });
   document.getElementById('netguard-refresh-btn')?.addEventListener('click', () => load(true));
   document.getElementById('netguard-add-btn')?.addEventListener('click', () => {
@@ -263,7 +267,7 @@ export function bindTabletInternetCard() {
     run('save', { settings: currentSettings(), tablets: [...currentTablets(), tablet] }, { message: `${name} added. YouTube Restricted Mode and SafeSearch are on for it now.` });
   });
   document.getElementById('netguard-remove-all-btn')?.addEventListener('click', () => {
-    run('remove-all', {}, { message: 'All tablet rules were removed from the Pi-hole.' });
+    run('remove-all', {}, { message: 'All tablet rules were removed from the Family Internet Filter.' });
   });
 }
 

@@ -136,7 +136,11 @@ export function renderMealPlannerTab() {
 
     <div class="bg-surface-container rounded-3xl p-6 border-2 border-secondary-container card-shadow flex flex-col gap-2">
       <h2 class="font-headline text-lg font-black text-secondary">Connect a recipe or meal app</h2>
-      <p class="text-xs text-on-surface-variant">Another app can read and change this planner through the Meal Planner API at <code>/api/meals/v1</code> on the Pi (or App Hosting). It needs the API token saved on the server as <code>MEALS_API_TOKEN</code>. Meals it adds show up here and on the fridge, marked with the app's name.</p>
+      <p class="text-xs text-on-surface-variant">Connect another recipe or meal app to view and update this family planner. Meals added by a connected app show up here and on the Fridge Display, labeled with the app's name.</p>
+      <details class="text-xs text-on-surface-variant mt-1">
+        <summary class="cursor-pointer font-bold text-inverse-surface">Developer integration details</summary>
+        <p class="mt-2">Self-hosted setups can connect external recipe apps using the server's Meal Planner API and the meal sync token configured on your home server (see the project's environment example file for setup details).</p>
+      </details>
     </div>
   </section>`;
 }

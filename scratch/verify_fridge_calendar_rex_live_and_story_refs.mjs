@@ -217,7 +217,9 @@ await test('view: escapes names, day mode lists heroes, night mode dims; #fridge
   assert.ok(night.includes('Goodnight, heroes!') && !night.includes('data-fridge-hero'));
   assert.equal(isNightTime(new Date(2026, 10, 23, 5, 59)), true);
   assert.equal(isNightTime(new Date(2026, 10, 23, 6, 0)), false);
-  assert.ok(renderFridgeBody(null).includes('HOUSEHOLD_CODES'));
+  const emptyFridgeHtml = renderFridgeBody(null);
+  assert.ok(emptyFridgeHtml.includes('household sync code'), 'empty fridge view guides parent to link household sync code');
+  assert.ok(!emptyFridgeHtml.includes('HOUSEHOLD_CODES'), 'empty fridge view does not leak server env var names');
   assert.ok(FRIDGE_VIEW_NAMES.includes('fridge'));
   const main = readFileSync('src/main.js', 'utf8');
   assert.ok(main.includes("hash === 'fridge'") && main.includes('fridge.renderFridgeDisplayView()') && main.includes('startFamilyCalendarSync()'));

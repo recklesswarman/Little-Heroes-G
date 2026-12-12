@@ -4,6 +4,7 @@ import { Sound } from '../audio/sfx.js';
 import { preserveScrollPosition } from '../utils/scrollPreserve.js';
 import { renderToggleGroup } from '../utils/ariaControls.js';
 import { escapeHtml } from '../utils/escapeHtml.js';
+import { HABIT_COINS, COINS } from '../utils/userCopy.js';
 import { resolvePublicAssetUrl } from '../utils/assetUrl.js';
 import { renderItemVisual } from '../utils/itemVisual.js';
 import { realModelUrl } from '../utils/itemModel.js';
@@ -139,7 +140,7 @@ export function renderShopView() {
       <div class="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3">
         <div>
           <h1 class="font-headline text-2xl sm:text-3xl font-black text-secondary text-shadow">The Hero Shop</h1>
-          <p class="text-xs sm:text-sm font-semibold text-on-surface-variant">Trade tokens for awesome digital gear, collect trophies, or redeem real-world rewards!</p>
+          <p class="text-xs sm:text-sm font-semibold text-on-surface-variant">Trade coins for awesome digital gear, collect trophies, or redeem real-world rewards!</p>
         </div>
 
         <!-- Currency Display -->
@@ -150,7 +151,7 @@ export function renderShopView() {
               <span class="material-symbols-outlined text-secondary text-xl animate-coin" style="font-variation-settings: 'FILL' 1;">monetization_on</span>
             </div>
             <div class="flex flex-col">
-              <span class="text-[9px] text-on-surface-variant uppercase font-black tracking-wider">Habit Tokens</span>
+              <span class="text-[9px] text-on-surface-variant uppercase font-black tracking-wider">${HABIT_COINS}</span>
               <span class="font-headline text-sm font-black text-secondary leading-none">${(hero.coins || 0).toLocaleString()}</span>
             </div>
           </div>
@@ -372,7 +373,7 @@ export function renderShopView() {
                       <div class="flex items-center gap-2 font-headline text-sm font-black text-secondary flex-wrap">
                         <span class="flex items-center gap-1">
                           <span class="material-symbols-outlined text-base">monetization_on</span>
-                          <span>${itemPrice} Tokens</span>
+                          <span>${itemPrice} ${COINS}</span>
                         </span>
                         ${itemSparks > 0 ? `
                           <span class="text-xs font-black text-cyan-300 bg-cyan-950/60 border border-cyan-500/40 px-2 py-0.5 rounded-full">
@@ -485,7 +486,7 @@ export function renderShopView() {
           <div class="flex items-center justify-between">
             <h2 class="font-headline text-lg font-black text-inverse-surface flex items-center gap-2">
               <span class="material-symbols-outlined text-primary">palette</span>
-              Kids Profile Themes (Tokens 🪙)
+              Kids Profile Themes (${COINS} 🪙)
             </h2>
             <span class="text-xs font-bold text-on-surface-variant">Customize your hero profile look!</span>
           </div>
@@ -741,7 +742,7 @@ function renderShopItemInspectModal(item, hero, state) {
       <div class="w-full pt-2 border-t border-white/10 flex items-center justify-between gap-3">
         <div class="flex items-center gap-1 text-secondary font-headline text-sm font-black">
           <span class="material-symbols-outlined text-base">monetization_on</span>
-          <span>${itemPrice} Tokens</span>
+          <span>${itemPrice} ${COINS}</span>
         </div>
 
         <div>
