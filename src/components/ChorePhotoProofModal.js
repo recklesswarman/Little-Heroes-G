@@ -5,6 +5,8 @@ import confetti from 'canvas-confetti';
 import { escapeHtml } from '../utils/escapeHtml.js';
 import { safeImageUrl } from '../utils/safeImageUrl.js';
 import { processPhotoFitWithinBounds } from '../utils/photoUploader.js';
+import { sensorPermissionService } from '../services/sensorPermissionService.js';
+import { renderPermissionPrimerCard } from './PermissionPrimerCard.js';
 
 /**
  * Kid-Friendly Chore Photo Proof Modal
@@ -16,74 +18,322 @@ class ChorePhotoProofModal {
     this.isOpen = false;
     this.task = null;
     this.stream = null;
+    this.hasActiveStream = false;
     this.photoDataUrl = null;
     this.isAnalyzing = false;
+    this.permissionState = 'prompt'; // 'granted' | 'prompt' | 'denied' | 'unsupported'
+    this.errorState = null;
+    this.openToken = 0;
   }
 
   open(task) {
+    this.stopCamera();
     this.task = task;
     this.isOpen = true;
     this.photoDataUrl = null;
     this.isAnalyzing = false;
+    this.hasActiveStream = false;
+    this.errorState = null;
+    const token = ++this.openToken;
+
     this.render();
     this.bindEvents();
-    this.startCamera();
+    this.setSnapButtonActive(false);
+    this.setSubmitButtonEnabled(false);
+
+    // Gate camera launch behind the shared permission service so first-run
+    // users see an inline primer instead of an unguided browser prompt,
+    // while returning granted users jump straight into the live camera feed.
+    this.checkPermissionAndInit(token);
+  }
+
+  async checkPermissionAndInit(token = this.openToken) {
+    const state = await sensorPermissionService.queryPermission('camera');
+    if (!this.isOpen || token !== this.openToken) return;
+
+    this.permissionState = state;
+    if (state === 'granted') {
+      await this.startCamera(token);
+      return;
+    }
+
+    if (state === 'prompt') {
+      this.showPermissionPanel('primer');
+      return;
+    }
+
+    if (state === 'denied') {
+      this.errorState = sensorPermissionService.getSensorErrorCopy('denied', 'Camera');
+      this.showPermissionPanel('denied', this.errorState);
+      return;
+    }
+
+    this.errorState = sensorPermissionService.getSensorErrorCopy('unsupported', 'Camera');
+    this.showPermissionPanel('unsupported', this.errorState);
   }
 
   close() {
+    this.openToken++;
     this.stopCamera();
     this.isOpen = false;
     const modalEl = document.getElementById('chore-photo-modal-root');
     if (modalEl) modalEl.remove();
   }
 
-  async startCamera() {
-    const video = document.getElementById('chore-camera-stream');
-    if (!video) return;
-
-    try {
-      if (navigator.mediaDevices && navigator.mediaDevices.getUserMedia) {
-        this.stream = await navigator.mediaDevices.getUserMedia({
-          video: { facingMode: 'environment', width: { ideal: 1280 }, height: { ideal: 720 } },
-          audio: false
-        });
-        video.srcObject = this.stream;
-        video.play();
-      }
-    } catch (err) {
-      console.warn('Camera access denied or unavailable, falling back to file picker:', err);
-      const streamContainer = document.getElementById('chore-stream-container');
-      if (streamContainer) {
-        streamContainer.classList.add('hidden');
-      }
-      const fallbackUpload = document.getElementById('chore-file-fallback-prompt');
-      if (fallbackUpload) {
-        fallbackUpload.classList.remove('hidden');
-      }
+  setSnapButtonActive(active) {
+    const snapBtn = document.getElementById('chore-snap-btn');
+    if (!snapBtn) return;
+    snapBtn.disabled = !active;
+    if (active) {
+      snapBtn.classList.remove('hidden');
+      snapBtn.removeAttribute('aria-hidden');
+    } else {
+      snapBtn.classList.add('hidden');
+      snapBtn.setAttribute('aria-hidden', 'true');
     }
   }
 
+  setSubmitButtonEnabled(enabled) {
+    const submitBtn = document.getElementById('chore-submit-proof-btn');
+    if (!submitBtn) return;
+    submitBtn.disabled = !enabled;
+    if (enabled) {
+      submitBtn.classList.remove('opacity-50', 'pointer-events-none', 'cursor-not-allowed');
+      submitBtn.classList.add('animate-bounce', 'cursor-pointer');
+    } else {
+      submitBtn.classList.add('opacity-50', 'pointer-events-none', 'cursor-not-allowed');
+      submitBtn.classList.remove('animate-bounce', 'cursor-pointer');
+    }
+  }
+
+  setControlsMode(mode) {
+    // mode: 'camera' | 'preview' | 'primer' | 'recovery'
+    const uploadLabel = document.getElementById('chore-upload-label');
+    const helperText = document.getElementById('chore-controls-helper');
+    const retakeBtn = document.getElementById('chore-retake-btn');
+    const viewportBox = document.getElementById('chore-viewport-box');
+
+    if (mode === 'camera') {
+      if (viewportBox) {
+        viewportBox.classList.add('aspect-4/3', 'bg-black', 'border-2', 'border-primary/40');
+      }
+      if (uploadLabel) uploadLabel.classList.remove('hidden');
+      if (helperText) helperText.classList.add('hidden');
+      if (retakeBtn) retakeBtn.classList.add('hidden');
+      this.setSnapButtonActive(true);
+      this.setSubmitButtonEnabled(false);
+    } else if (mode === 'preview') {
+      if (viewportBox) {
+        viewportBox.classList.add('aspect-4/3', 'bg-black', 'border-2', 'border-primary/40');
+      }
+      if (uploadLabel) uploadLabel.classList.remove('hidden');
+      if (helperText) helperText.classList.add('hidden');
+      if (retakeBtn) retakeBtn.classList.remove('hidden');
+      this.setSnapButtonActive(false);
+      this.setSubmitButtonEnabled(true);
+    } else {
+      if (viewportBox) {
+        viewportBox.classList.remove('aspect-4/3', 'bg-black', 'border-2', 'border-primary/40');
+      }
+      if (uploadLabel) uploadLabel.classList.add('hidden');
+      if (helperText) helperText.classList.remove('hidden');
+      if (retakeBtn) retakeBtn.classList.add('hidden');
+      this.setSnapButtonActive(false);
+      this.setSubmitButtonEnabled(false);
+    }
+  }
+
+  showPermissionPanel(mode, errorCopy = null) {
+    const streamContainer = document.getElementById('chore-stream-container');
+    const previewContainer = document.getElementById('chore-preview-container');
+    const panelContainer = document.getElementById('chore-file-fallback-prompt');
+
+    if (streamContainer) streamContainer.classList.add('hidden');
+    if (previewContainer) previewContainer.classList.add('hidden');
+
+    this.setControlsMode(mode === 'primer' ? 'primer' : 'recovery');
+
+    if (!panelContainer) return;
+    panelContainer.classList.remove('hidden');
+
+    if (mode === 'primer') {
+      panelContainer.innerHTML = renderPermissionPrimerCard({
+        id: 'chore-permission-card',
+        mode: 'primer',
+        badgeIcon: 'photo_camera',
+        title: 'Turn On Camera for Chore Proof?',
+        description: 'Rex will cheer on your finished chore for +5 bonus tokens, or you can pick a photo from your library.',
+        primaryAction: {
+          id: 'chore-enable-camera-btn',
+          label: 'Turn On Camera',
+          icon: 'photo_camera'
+        },
+        secondaryAction: {
+          id: 'chore-primer-browse-label',
+          label: 'Browse Photos',
+          icon: 'photo_library',
+          isFileInput: true,
+          fileInputId: 'chore-file-input-fallback'
+        }
+      });
+    } else {
+      const copy = errorCopy || sensorPermissionService.getSensorErrorCopy(mode, 'Camera');
+      panelContainer.innerHTML = renderPermissionPrimerCard({
+        id: 'chore-permission-card',
+        mode: copy.kind,
+        badgeIcon: 'shield',
+        title: copy.title,
+        description: copy.steps && copy.steps.length > 0 ? '' : copy.message,
+        steps: copy.steps || [],
+        primaryAction: {
+          id: 'chore-recovery-browse-label',
+          label: 'Browse Photos',
+          icon: 'photo_library',
+          isFileInput: true,
+          fileInputId: 'chore-file-input-fallback'
+        },
+        secondaryAction: copy.canRetry
+          ? {
+              id: 'chore-retry-camera-btn',
+              label: 'Try Camera Again',
+              icon: 'refresh'
+            }
+          : null
+      });
+    }
+
+    this.bindPermissionPanelEvents();
+  }
+
+  bindPermissionPanelEvents() {
+    const enableBtn = document.getElementById('chore-enable-camera-btn');
+    if (enableBtn) {
+      enableBtn.addEventListener('click', () => {
+        if (typeof Sound?.tap === 'function') Sound.tap();
+        this.startCamera(this.openToken);
+      });
+    }
+
+    const retryBtn = document.getElementById('chore-retry-camera-btn');
+    if (retryBtn) {
+      retryBtn.addEventListener('click', () => {
+        if (typeof Sound?.tap === 'function') Sound.tap();
+        this.startCamera(this.openToken);
+      });
+    }
+
+    const fallbackFileInput = document.getElementById('chore-file-input-fallback');
+    if (fallbackFileInput) {
+      fallbackFileInput.onchange = (e) => {
+        if (e.target.files && e.target.files[0]) {
+          this.handleFileUpload(e.target.files[0]);
+        }
+      };
+    }
+  }
+
+  async startCamera(token = this.openToken) {
+    const video = document.getElementById('chore-camera-stream');
+    if (!video) return;
+
+    this.stopCamera();
+    this.hasActiveStream = false;
+    this.setSnapButtonActive(false);
+
+    const { stream, error, classification } = await sensorPermissionService.requestCamera(
+      {
+        video: { facingMode: 'environment', width: { ideal: 1280 }, height: { ideal: 720 } },
+        audio: false
+      },
+      'Camera'
+    );
+
+    if (!this.isOpen || token !== this.openToken) {
+      if (stream && typeof stream.getTracks === 'function') {
+        stream.getTracks().forEach((track) => {
+          try { track.stop(); } catch {}
+        });
+      }
+      return;
+    }
+
+    if (stream) {
+      // Two quick startCamera() calls can both resolve: stop the older stream so the camera never stays on.
+      if (this.stream && this.stream !== stream && typeof this.stream.getTracks === 'function') {
+        this.stream.getTracks().forEach((track) => { try { track.stop(); } catch {} });
+      }
+      this.stream = stream;
+      this.hasActiveStream = true;
+      this.permissionState = 'granted';
+      this.errorState = null;
+
+      video.srcObject = this.stream;
+      if (typeof video.play === 'function') {
+        try {
+          const playRes = video.play();
+          if (playRes && typeof playRes.catch === 'function') playRes.catch(() => {});
+        } catch {}
+      }
+
+      const streamContainer = document.getElementById('chore-stream-container');
+      const previewContainer = document.getElementById('chore-preview-container');
+      const fallbackUpload = document.getElementById('chore-file-fallback-prompt');
+      if (streamContainer) streamContainer.classList.remove('hidden');
+      if (previewContainer) previewContainer.classList.add('hidden');
+      if (fallbackUpload) fallbackUpload.classList.add('hidden');
+      this.setControlsMode('camera');
+      return;
+    }
+
+    console.warn('Camera access denied or unavailable, showing recovery card:', error?.name || error);
+    this.hasActiveStream = false;
+    this.errorState = classification || sensorPermissionService.classifySensorError(error, 'Camera');
+    this.permissionState = this.errorState.kind === 'denied' ? 'denied' : this.permissionState;
+    this.showPermissionPanel(this.errorState.kind, this.errorState);
+  }
+
   stopCamera() {
-    if (this.stream) {
-      this.stream.getTracks().forEach(track => track.stop());
-      this.stream = null;
+    if (this.stream && typeof this.stream.getTracks === 'function') {
+      this.stream.getTracks().forEach((track) => {
+        try { track.stop(); } catch {}
+      });
+    }
+    this.stream = null;
+    this.hasActiveStream = false;
+    const video = typeof document !== 'undefined' ? document.getElementById('chore-camera-stream') : null;
+    if (video && 'srcObject' in video) {
+      video.srcObject = null;
     }
   }
 
   capturePhoto() {
     const video = document.getElementById('chore-camera-stream');
-    if (!video) return;
+    if (!video || !this.stream || !this.hasActiveStream) return false;
+
+    const videoTracks = typeof this.stream.getVideoTracks === 'function'
+      ? this.stream.getVideoTracks()
+      : [];
+    const hasLiveTrack = videoTracks.some((track) => track && track.readyState === 'live');
+    if (!hasLiveTrack) return false;
+
+    const width = Number(video.videoWidth) || 0;
+    const height = Number(video.videoHeight) || 0;
+    if (width <= 0 || height <= 0) return false;
+
+    if (typeof video.readyState === 'number' && video.readyState < 2) return false;
 
     const canvas = document.createElement('canvas');
-    canvas.width = video.videoWidth || 640;
-    canvas.height = video.videoHeight || 480;
+    canvas.width = width;
+    canvas.height = height;
     const ctx = canvas.getContext('2d');
+    if (!ctx) return false;
     ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
 
     this.photoDataUrl = canvas.toDataURL('image/jpeg', 0.85);
     this.stopCamera();
     this.showPreview();
     Sound.camera();
+    return true;
   }
 
   async handleFileUpload(file) {
@@ -105,40 +355,22 @@ class ChorePhotoProofModal {
   showPreview() {
     const streamContainer = document.getElementById('chore-stream-container');
     const previewContainer = document.getElementById('chore-preview-container');
+    const fallbackUpload = document.getElementById('chore-file-fallback-prompt');
     const previewImg = document.getElementById('chore-preview-img');
-    const snapBtn = document.getElementById('chore-snap-btn');
-    const submitBtn = document.getElementById('chore-submit-proof-btn');
-    const retakeBtn = document.getElementById('chore-retake-btn');
 
     if (streamContainer) streamContainer.classList.add('hidden');
+    if (fallbackUpload) fallbackUpload.classList.add('hidden');
     if (previewContainer) previewContainer.classList.remove('hidden');
     if (previewImg) previewImg.src = safeImageUrl(this.photoDataUrl, '');
-    if (snapBtn) snapBtn.classList.add('hidden');
-    if (retakeBtn) retakeBtn.classList.remove('hidden');
-    if (submitBtn) {
-      submitBtn.classList.remove('opacity-50', 'pointer-events-none');
-      submitBtn.classList.add('animate-bounce');
-    }
+    this.setControlsMode('preview');
   }
 
   retake() {
     this.photoDataUrl = null;
-    const streamContainer = document.getElementById('chore-stream-container');
     const previewContainer = document.getElementById('chore-preview-container');
-    const snapBtn = document.getElementById('chore-snap-btn');
-    const submitBtn = document.getElementById('chore-submit-proof-btn');
-    const retakeBtn = document.getElementById('chore-retake-btn');
-
-    if (streamContainer) streamContainer.classList.remove('hidden');
     if (previewContainer) previewContainer.classList.add('hidden');
-    if (snapBtn) snapBtn.classList.remove('hidden');
-    if (retakeBtn) retakeBtn.classList.add('hidden');
-    if (submitBtn) {
-      submitBtn.classList.add('opacity-50', 'pointer-events-none');
-      submitBtn.classList.remove('animate-bounce');
-    }
-
-    this.startCamera();
+    this.setSubmitButtonEnabled(false);
+    this.checkPermissionAndInit(this.openToken);
   }
 
   async submitProof() {
@@ -206,45 +438,45 @@ class ChorePhotoProofModal {
 
     const root = document.createElement('div');
     root.id = 'chore-photo-modal-root';
-    root.className = 'fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-md animate-fade-in';
+    root.className = 'fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/90 backdrop-blur-md animate-fade-in';
 
     root.innerHTML = `
-      <div class="bg-surface-container rounded-3xl border-4 border-primary max-w-lg w-full overflow-hidden shadow-2xl flex flex-col relative">
+      <div role="dialog" aria-modal="true" aria-labelledby="chore-modal-title" class="bg-[#111827] rounded-[28px] border-2 border-emerald-400/80 max-w-md w-full overflow-hidden shadow-2xl flex flex-col relative">
         
         <!-- Header with Cheering Rex Frame -->
-        <div class="bg-linear-to-r from-primary to-emerald-600 p-4 text-white flex items-center justify-between relative">
-          <div class="flex items-center gap-3">
-            <div class="w-12 h-12 rounded-2xl bg-white/20 flex items-center justify-center text-3xl border border-white/30 shadow-sm">
-              📸
+        <div class="bg-linear-to-r from-emerald-400 via-emerald-500 to-teal-500 px-4 py-4 text-white flex items-center justify-between gap-2 relative">
+          <div class="flex items-center gap-3 min-w-0">
+            <div class="w-11 h-11 rounded-full bg-white/20 backdrop-blur-xs flex items-center justify-center shrink-0 border border-white/30">
+              <span class="material-symbols-outlined text-2xl text-white" aria-hidden="true">photo_camera</span>
             </div>
-            <div>
-              <div class="flex items-center gap-1.5">
-                <h2 class="font-headline text-lg font-black tracking-wide">Snap Chore Proof</h2>
-                <span class="bg-amber-400 text-slate-900 text-[10px] font-black uppercase px-2 py-0.5 rounded-full shadow-xs">
-                  +5 Bonus 🪙
-                </span>
-              </div>
-              <p class="text-xs text-white/90 font-bold truncate max-w-[240px]">${escapeHtml(this.task.title)}</p>
+            <div class="min-w-0">
+              <h2 id="chore-modal-title" class="font-headline text-lg font-black leading-tight tracking-tight">Snap Chore Proof</h2>
+              <p class="text-xs text-emerald-50 font-semibold truncate max-w-[180px] sm:max-w-[220px]">${escapeHtml(this.task.title)}</p>
             </div>
           </div>
 
-          <button id="chore-modal-close-btn" class="w-11 h-11 min-w-[44px] min-h-[44px] rounded-2xl bg-black/20 hover:bg-black/40 text-white flex items-center justify-center transition-transform active:scale-90" title="Close Photo Proof">
-            <span class="material-symbols-outlined text-2xl">close</span>
-          </button>
+          <div class="flex items-center gap-2 shrink-0">
+            <span class="bg-amber-400 text-slate-900 text-[10px] font-black uppercase px-2.5 py-1 rounded-full shadow-xs tracking-wide">
+              +5 BONUS
+            </span>
+            <button id="chore-modal-close-btn" type="button" aria-label="Close Photo Proof" class="w-10 h-10 min-w-[40px] min-h-[40px] rounded-full bg-black/20 hover:bg-black/35 text-white flex items-center justify-center transition-transform active:scale-90 cursor-pointer" title="Close Photo Proof">
+              <span class="material-symbols-outlined text-xl">close</span>
+            </button>
+          </div>
         </div>
 
-        <!-- Camera / Preview Viewport -->
-        <div class="p-4 flex flex-col items-center gap-4 bg-surface-container-lowest/50">
+        <!-- Camera / Preview / Permission Viewport -->
+        <div class="p-4 flex flex-col items-center gap-4">
           
-          <div class="relative w-full aspect-4/3 bg-black rounded-2xl overflow-hidden border-2 border-primary/40 shadow-inner flex items-center justify-center">
+          <div id="chore-viewport-box" class="relative w-full rounded-2xl overflow-hidden flex items-center justify-center">
             
-            <!-- Video Stream -->
-            <div id="chore-stream-container" class="w-full h-full relative flex items-center justify-center">
+            <!-- Video Stream (hidden until camera is granted and active) -->
+            <div id="chore-stream-container" class="hidden w-full h-full relative flex items-center justify-center">
               <video id="chore-camera-stream" class="w-full h-full object-cover" playsinline autoplay muted></video>
               
               <!-- Rex Cheering Camera Overlay Frame -->
-              <div class="absolute inset-0 pointer-events-none border-4 border-dashed border-primary/50 rounded-2xl flex flex-col justify-between p-3">
-                <div class="flex justify-between items-center text-xs font-black text-primary bg-surface-container/90 px-2.5 py-1 rounded-full w-max shadow-sm">
+              <div class="absolute inset-0 pointer-events-none border-4 border-dashed border-emerald-400/50 rounded-2xl flex flex-col justify-between p-3">
+                <div class="flex justify-between items-center text-xs font-black text-emerald-300 bg-slate-900/90 px-2.5 py-1 rounded-full w-max shadow-sm">
                   <span>🦖 Rex: Point camera at your chore!</span>
                 </div>
                 <div class="self-end bg-amber-400 text-slate-900 text-[10px] font-black px-2 py-0.5 rounded-full shadow-sm">
@@ -261,41 +493,41 @@ class ChorePhotoProofModal {
               </div>
             </div>
 
-            <!-- Fallback File Upload Prompt if Camera Denied -->
-            <div id="chore-file-fallback-prompt" class="hidden w-full h-full flex flex-col items-center justify-center p-6 text-center gap-3 bg-surface-container-high">
-              <span class="material-symbols-outlined text-4xl text-secondary">photo_library</span>
-              <p class="text-xs text-on-surface-variant font-bold">Camera preview not available. Choose a photo from your library:</p>
-              <label class="bg-secondary text-on-secondary font-headline text-xs font-black px-4 py-2.5 min-h-[44px] rounded-2xl cursor-pointer hover:brightness-110 active:scale-95 shadow-xs inline-flex items-center justify-center">
-                Browse Photos
-                <input type="file" id="chore-file-input-fallback" accept="image/*" class="hidden" />
-              </label>
+            <!-- Inline Permission Primer / Recovery Card -->
+            <div id="chore-file-fallback-prompt" class="w-full">
+              <div class="w-full rounded-2xl bg-slate-800/75 border border-emerald-500/30 p-5 text-center text-xs text-slate-300 font-semibold">
+                Checking camera readiness...
+              </div>
             </div>
 
           </div>
 
           <!-- Controls Bar -->
-          <div class="w-full flex items-center justify-between gap-3">
-            <!-- Gallery Upload Button -->
-            <label class="bg-surface-container hover:bg-surface-bright text-on-surface-variant border border-surface-container-highest font-headline text-xs font-bold px-3 py-2.5 min-h-[44px] rounded-2xl flex items-center gap-1.5 cursor-pointer active:scale-95 shadow-xs" title="Choose from gallery">
-              <span class="material-symbols-outlined text-lg text-primary">add_photo_alternate</span>
+          <div class="w-full flex items-center justify-between gap-3 pt-1">
+            <!-- Left: Helper note when primer/recovery is shown, or Gallery Upload Button when camera/preview is active -->
+            <p id="chore-controls-helper" class="text-slate-400 text-xs font-medium">
+              Select a photo to send
+            </p>
+            <label id="chore-upload-label" class="hidden bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-600 font-headline text-xs font-bold px-3 py-2.5 min-h-[44px] rounded-2xl flex items-center gap-1.5 cursor-pointer active:scale-95 shadow-xs" title="Choose from gallery">
+              <span class="material-symbols-outlined text-lg text-emerald-400">add_photo_alternate</span>
               <span class="hidden sm:inline">Upload</span>
               <input type="file" id="chore-file-input" accept="image/*" class="hidden" />
             </label>
 
             <!-- Snap / Retake Center Button -->
             <div class="flex items-center gap-2">
-              <button id="chore-snap-btn" class="bg-linear-to-r from-primary to-emerald-500 text-white font-headline text-sm font-black px-6 py-3 min-h-[48px] rounded-2xl chunky-btn shadow-lg flex items-center gap-2 hover:brightness-110 active:scale-95">
+              <button id="chore-snap-btn" type="button" disabled aria-hidden="true" class="hidden bg-linear-to-r from-emerald-500 to-teal-500 text-white font-headline text-sm font-black px-6 py-3 min-h-[48px] rounded-2xl chunky-btn shadow-lg flex items-center gap-2 hover:brightness-110 active:scale-95 cursor-pointer">
                 <span class="material-symbols-outlined text-xl">photo_camera</span>
                 <span>Snap Photo!</span>
               </button>
 
-              <button id="chore-retake-btn" class="hidden bg-surface-container-high text-on-surface-variant font-headline text-xs font-bold px-4 py-3 min-h-[44px] rounded-2xl border border-surface-container-highest active:scale-95 flex items-center gap-1">
+              <button id="chore-retake-btn" type="button" class="hidden bg-slate-800 text-slate-200 font-headline text-xs font-bold px-4 py-3 min-h-[44px] rounded-2xl border border-slate-600 active:scale-95 flex items-center gap-1 cursor-pointer">
                 <span class="material-symbols-outlined text-sm">replay</span> Retake
               </button>
             </div>
 
             <!-- Submit Button -->
-            <button id="chore-submit-proof-btn" class="opacity-50 pointer-events-none bg-linear-to-r from-amber-400 to-amber-500 text-slate-900 font-headline text-xs font-black px-4 py-3 min-h-[48px] rounded-2xl chunky-btn shadow-sm flex items-center gap-1.5 hover:brightness-110 active:scale-95">
+            <button id="chore-submit-proof-btn" type="button" disabled class="opacity-50 pointer-events-none cursor-not-allowed bg-linear-to-r from-amber-400 to-amber-500 text-slate-900 font-headline text-sm font-bold px-5 py-2.5 min-h-[44px] rounded-full shadow-[0_3px_0_0_#92400e] flex items-center gap-1.5 hover:brightness-110 active:scale-95">
               <span>Send</span>
               <span class="material-symbols-outlined text-base">send</span>
             </button>
@@ -304,11 +536,11 @@ class ChorePhotoProofModal {
         </div>
 
         <!-- Footer Encouragement -->
-        <div class="bg-surface-container px-4 py-2.5 border-t border-surface-container-highest flex items-center justify-between text-[11px] font-bold text-on-surface-variant">
-          <span class="flex items-center gap-1">
-            <span class="text-primary">✨</span> Rex and Mom/Dad will see your photo!
+        <div class="border-t border-slate-800 bg-slate-900/50 px-4 py-3 flex items-center justify-between gap-2 text-[11px] font-semibold">
+          <span class="flex items-center gap-1.5 text-slate-300">
+            <span class="text-amber-400">✨</span> Rex and Mom/Dad will see your photo!
           </span>
-          <span class="text-secondary font-black">Optional bonus quest</span>
+          <span class="text-amber-400 font-bold text-right shrink-0">Optional bonus quest</span>
         </div>
 
       </div>
@@ -339,14 +571,7 @@ class ChorePhotoProofModal {
       };
     }
 
-    const fallbackFileInput = document.getElementById('chore-file-input-fallback');
-    if (fallbackFileInput) {
-      fallbackFileInput.onchange = (e) => {
-        if (e.target.files && e.target.files[0]) {
-          this.handleFileUpload(e.target.files[0]);
-        }
-      };
-    }
+    this.bindPermissionPanelEvents();
   }
 }
 
