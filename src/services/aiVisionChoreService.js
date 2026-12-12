@@ -85,9 +85,10 @@ class AIVisionChoreService {
    * @param {string} [params.heroName='Little Hero']
    * @param {number} [params.childAge=5]
    * @param {string} params.photoDataUrl
+   * @param {string} [params.householdId='']
    * @returns {Promise<{verified: boolean, confidenceScore: number, feedbackForKid: string, parentRecommendation: string, xpEarned: number, coinsEarned: number, badgeEarned?: string, photoUrl: string}>}
    */
-  async analyzeChorePhoto({ taskId, taskTitle, heroId, heroName = 'Little Hero', childAge = 5, photoDataUrl }) {
+  async analyzeChorePhoto({ taskId, taskTitle, heroId, heroName = 'Little Hero', childAge = 5, photoDataUrl, householdId = '' }) {
     // Compress first to minimize memory & upload bandwidth
     let compressedUrl = photoDataUrl;
     try {
@@ -96,23 +97,26 @@ class AIVisionChoreService {
       console.warn('Image compression skipped, using original:', e);
     }
 
-    // Persist photo to Cloud Storage if available (non-blocking)
+    // Persist photo to Cloud Storage if available and linked to a household (non-blocking)
     let finalPhotoUrl = compressedUrl;
-    try {
-      const { firebaseStorageService } = await import('./firebaseStorageService.js');
-      if (firebaseStorageService.isReady()) {
-        const uploadResult = await firebaseStorageService.uploadChorePhotoProof(
-          'demo-household',
-          heroName,
-          taskId,
-          compressedUrl
-        );
-        if (uploadResult?.downloadUrl) {
-          finalPhotoUrl = uploadResult.downloadUrl;
+    const activeHouseholdId = String(householdId || '').trim();
+    if (activeHouseholdId) {
+      try {
+        const { firebaseStorageService } = await import('./firebaseStorageService.js');
+        if (firebaseStorageService.isReady()) {
+          const uploadResult = await firebaseStorageService.uploadChorePhotoProof(
+            activeHouseholdId,
+            heroName,
+            taskId,
+            compressedUrl
+          );
+          if (uploadResult?.downloadUrl) {
+            finalPhotoUrl = uploadResult.downloadUrl;
+          }
         }
+      } catch (storageErr) {
+        console.warn('[AIVisionChoreService] Cloud storage upload notice:', storageErr);
       }
-    } catch (storageErr) {
-      console.warn('[AIVisionChoreService] Cloud storage upload notice:', storageErr);
     }
 
     // Try cloud function verification if online. Whatever it honestly reports
