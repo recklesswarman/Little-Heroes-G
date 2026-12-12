@@ -25,7 +25,6 @@
 import { store } from '../state/store.js';
 import { getPetById, getWorkoutById, getDailyRotatingPetCoach, DINO_WORKOUTS } from '../data/petsData.js';
 import { WorkoutHero3DStage } from '../components/WorkoutHero3DStage.js';
-import { WorkoutHeroDuoCanvas } from '../components/WorkoutHeroDuoCanvas.js';
 import { speakCompanion, stopRex, prewarmWorkoutAudio } from '../services/voiceService.js';
 import confetti from 'canvas-confetti';
 import { registerActiveCanvas } from '../utils/activeViewCanvasRegistry.js';
@@ -268,7 +267,7 @@ export function renderDinoWorkoutView() {
                   src="${coachPet.avatar || `assets/pets/${coachPet.key || 'rex'}.webp`}" 
                   alt="${workout.coachName}" 
                   class="w-full h-full object-contain filter drop-shadow-sm"
-                  onerror="this.onerror=null; this.outerHTML='<span class=\"text-2xl\">${workout.visualDemo || '🦖'}</span>';"
+                  onerror="this.onerror=null; this.outerHTML='<span class=&quot;text-2xl&quot;>${workout.visualDemo || '🦖'}</span>';"
                 >
               </div>
               <div class="flex flex-col text-left min-w-0">
@@ -530,7 +529,7 @@ export function attachDinoWorkoutListeners() {
       resetWorkoutState();
       try {
         prewarmWorkoutAudio(DINO_WORKOUTS[0].id, DINO_WORKOUTS[0].coachId);
-      } catch (e) {}
+      } catch { /* ignore */ }
       store.notify();
     });
   }
@@ -556,7 +555,7 @@ export function attachDinoWorkoutListeners() {
         resetWorkoutState();
         try {
           prewarmWorkoutAudio(w.id, w.coachId);
-        } catch (e) {}
+        } catch { /* ignore */ }
         store.notify();
       }
     });
@@ -573,7 +572,7 @@ export function attachDinoWorkoutListeners() {
         resetWorkoutState();
         try {
           prewarmWorkoutAudio(wId, nextW?.coachId);
-        } catch (e) {}
+        } catch { /* ignore */ }
         store.notify();
       }
     });
@@ -677,7 +676,7 @@ export function attachDinoWorkoutListeners() {
         const introText = workout.audioCues?.intro || `Coach ${workout.coachName} ready! Let's do ${workout.name}! ${workout.signatureMove}!`;
         try {
           speakCompanion(introText, coachPet.id);
-        } catch (e) {}
+        } catch { /* ignore */ }
       }
 
       let count = 3;
@@ -762,7 +761,7 @@ export function attachDinoWorkoutListeners() {
 
     // Start High-Energy Upbeat Music Beat
     if (isMusicEnabled) {
-      Sound.startWorkoutBeat(workout.tempoBpm || 120, (step) => {
+      Sound.startWorkoutBeat(workout.tempoBpm || 120, () => {
         if (activeDuoCanvas) activeDuoCanvas.triggerBeat();
         if (pulseRing) {
           pulseRing.classList.remove('border-primary/0');
@@ -824,7 +823,7 @@ export function attachDinoWorkoutListeners() {
       const finishCue = workout.audioCues?.finalCheer || `Spectacular move with Coach ${workout.coachName}! You crushed it!`;
       try {
         speakCompanion(finishCue, coachPet.id);
-      } catch (e) {}
+      } catch { /* ignore */ }
     }
 
     if (sessionMode === 'circuit') {
@@ -860,7 +859,7 @@ export function attachDinoWorkoutListeners() {
     if (isVoiceEnabled) {
       try {
         speakCompanion("Great job! Grab a sip of water, shake out your arms and legs, and get ready for the next move!", coachPet.id);
-      } catch (e) {}
+      } catch { /* ignore */ }
     }
 
     if (restBreakInterval) clearInterval(restBreakInterval);
@@ -894,7 +893,7 @@ export function attachDinoWorkoutListeners() {
     resetWorkoutState();
     try {
       prewarmWorkoutAudio(nextWorkout.id, nextWorkout.coachId);
-    } catch (e) {}
+    } catch { /* ignore */ }
     store.notify();
   }
 

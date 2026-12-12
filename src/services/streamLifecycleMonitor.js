@@ -51,7 +51,11 @@ const ALLOWED_CLIENT_EVENT_TYPES = new Set([
 
 function cleanShort(value, maxLen = 64) {
   if (typeof value !== 'string') return '';
-  return value.replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, maxLen);
+  const stripped = Array.from(value, (ch) => {
+    const code = ch.charCodeAt(0);
+    return (code <= 0x1f || code === 0x7f) ? ' ' : ch;
+  }).join('');
+  return stripped.replace(/\s+/g, ' ').trim().slice(0, maxLen);
 }
 
 function extractErrorCode(err) {

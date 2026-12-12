@@ -4,7 +4,7 @@
 // and quick heroic pose preview with direct launch to the Heroic Runway Showcase.
 
 import { PetSkeletalBodyCanvas, RUNWAY_POSES } from '../services/petSkeletalBodyService.js';
-import { GEAR_SOCKETS, COLOR_DYES, PET_GEAR_CATALOG, getGearItem, getAllGearForSocket } from '../data/petGearStudioData.js';
+import { GEAR_SOCKETS, COLOR_DYES, getAllGearForSocket } from '../data/petGearStudioData.js';
 import { getPetFaceProfile } from '../services/petSkeletalFaceService.js';
 import { Sound } from '../audio/sfx.js';
 import { store } from '../state/store.js';
@@ -296,7 +296,7 @@ export function initPetGearStudioViewer(containerId = 'pet-gear-studio-container
   if (activeStudioInstances.has(canvasId)) {
     try {
       activeStudioInstances.get(canvasId).canvasInstance.destroy();
-    } catch (e) {}
+    } catch { /* ignore */ }
     activeStudioInstances.delete(canvasId);
   }
 

@@ -459,7 +459,7 @@ export function attachOnboardingWizardModalListeners() {
       if (petId === '1' || petId === '2') {
         try {
           speakRex("Rawr! I am Rex the Dino! Let's go on an adventure!");
-        } catch {}
+        } catch { /* ignore */ }
       }
       store.completeOnboarding({
         name: wizardDraft.name,

@@ -251,7 +251,7 @@ class ChorePhotoProofModal {
     if (!this.isOpen || token !== this.openToken) {
       if (stream && typeof stream.getTracks === 'function') {
         stream.getTracks().forEach((track) => {
-          try { track.stop(); } catch {}
+          try { track.stop(); } catch { /* ignore */ }
         });
       }
       return;
@@ -260,7 +260,7 @@ class ChorePhotoProofModal {
     if (stream) {
       // Two quick startCamera() calls can both resolve: stop the older stream so the camera never stays on.
       if (this.stream && this.stream !== stream && typeof this.stream.getTracks === 'function') {
-        this.stream.getTracks().forEach((track) => { try { track.stop(); } catch {} });
+        this.stream.getTracks().forEach((track) => { try { track.stop(); } catch { /* ignore */ } });
       }
       this.stream = stream;
       this.hasActiveStream = true;
@@ -272,7 +272,7 @@ class ChorePhotoProofModal {
         try {
           const playRes = video.play();
           if (playRes && typeof playRes.catch === 'function') playRes.catch(() => {});
-        } catch {}
+        } catch { /* ignore */ }
       }
 
       const streamContainer = document.getElementById('chore-stream-container');
@@ -295,7 +295,7 @@ class ChorePhotoProofModal {
   stopCamera() {
     if (this.stream && typeof this.stream.getTracks === 'function') {
       this.stream.getTracks().forEach((track) => {
-        try { track.stop(); } catch {}
+        try { track.stop(); } catch { /* ignore */ }
       });
     }
     this.stream = null;

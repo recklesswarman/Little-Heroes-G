@@ -268,7 +268,7 @@ try {
       APP_REDIRECT_ORIGIN = parsed.origin;
     }
   }
-} catch (_) {
+} catch {
   APP_REDIRECT_ORIGIN = '';
 }
 if (APP_REDIRECT_ORIGIN) {
@@ -325,7 +325,7 @@ app.use(createErrorMiddleware());
 
 const server = http.createServer(app);
 server.on('upgrade', (request, socket, head) => {
-  let pathname = '';
+  let pathname;
   try {
     pathname = new URL(request.url, `http://${request.headers.host || 'localhost'}`).pathname;
   } catch {
@@ -336,7 +336,7 @@ server.on('upgrade', (request, socket, head) => {
     .then((mod) => mod.handleGeminiLiveUpgrade(request, socket, head))
     .catch((err) => {
       logger.warn('Gemini Live upgrade error', { event: 'gemini_live_upgrade_error', error: String(err?.message || err).slice(0, 300) });
-      try { socket.destroy(); } catch {}
+      try { socket.destroy(); } catch { /* ignore */ }
     });
 });
 

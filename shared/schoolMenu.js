@@ -75,7 +75,7 @@ function titleCase(s) {
 
 /** "APPLES,RAW,WITH SKIN - WPS26" -> "Apples"; "WG Trix Cereal" -> "Trix Cereal". */
 export function cleanFoodName(name) {
-  let s = typeof name === 'string' ? name.replace(/[\u0000-\u001f\u007f]/g, ' ') : '';
+  let s = typeof name === 'string' ? name.replace(/\p{Cc}/gu, ' ') : '';
   for (const re of CODE_PATTERNS) s = s.replace(re, ' ');
   // USDA-style "APPLES,RAW,WITH SKIN" / "Peas, Frozen" / "Clementines, RAW": keep the food itself.
   if (s.includes(',')) s = s.split(',')[0];

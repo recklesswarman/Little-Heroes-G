@@ -251,12 +251,8 @@ class AIDevelopmentalReportService {
       hygieneBattles,
       totalGames,
       totalGameStars,
-      uniqueSubjects,
       totalMovementMinutes,
       totalMovementSessions,
-      feverBursts,
-      totalExpeditions,
-      streak,
       pendingChores
     } = metrics;
 
@@ -387,14 +383,12 @@ class AIDevelopmentalReportService {
     activeDays = 0,
     readingSessions = 0,
     brushSessions = 0,
-    morningRoutines = 0,
     hygieneBattles = 0,
     totalGames = 0,
     totalGameStars = 0,
     uniqueSubjects = [],
     totalMovementMinutes = 0,
     totalMovementSessions = 0,
-    feverBursts = 0,
     totalExpeditions = 0,
     streak = 0,
     petJoy = null,

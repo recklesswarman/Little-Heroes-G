@@ -1,21 +1,18 @@
-import { store, KID_AVATARS, UNLIMITED_COMPANION_TURNS, MAX_COMPANION_PHRASES } from '../state/store.js';
+import { store, KID_AVATARS } from '../state/store.js';
 import { Sound } from '../audio/sfx.js';
 import { processProfilePhoto } from '../utils/photoUploader.js';
 import { escapeHtml } from '../utils/escapeHtml.js';
 import {
   renderTabList,
   renderToggleButton,
-  renderToggleGroup,
   attachTabListKeyboard
 } from '../utils/ariaControls.js';
-import { getBuildLabel } from '../components/TopHeader.js';
 import { setFridgeMode } from '../services/fridgeModeService.js';
 import { safeImageUrl } from '../utils/safeImageUrl.js';
 import { renderFormField, renderAccessibleImage } from '../utils/formFieldHelpers.js';
-import { registerPasskey, isPasskeySupported } from '../services/passkeyClient.js';
+import { registerPasskey } from '../services/passkeyClient.js';
 import { ledgerClient } from '../services/ledgerClient.js';
 import { walletService } from '../services/walletService.js';
-import { getTaskVisualSvg } from '../utils/taskVisuals.js';
 import { firestoreSync, getDeviceFriendlyName, getDeviceIcon } from '../services/firestoreSyncService.js';
 import { cloudFunctionsService } from '../services/cloudFunctionsService.js';
 import { aiDevelopmentalReportService } from '../services/aiDevelopmentalReportService.js';
@@ -39,17 +36,14 @@ import { applyModelTints, tintModelViewer, modelViewerLightingAttrs, LIGHTING_PR
 import { celebrateItem } from '../services/rewardCelebration.js';
 import { isGeneratedPicture, persistStudioImage, toThumbnail } from '../services/studioArtService.js';
 import { COLOR_DYES, formatStatBonusName } from '../data/petGearStudioData.js';
-import { THREE_D_ASSETS, getThreeDAssetsByCategory, getThreeDAssetById, matchBestThreeDAsset } from '../data/threeDAssetCatalog.js';
+import { getThreeDAssetsByCategory, getThreeDAssetById } from '../data/threeDAssetCatalog.js';
 import { resolvePublicAssetUrl } from '../utils/assetUrl.js';
 import { registerActiveCanvas } from '../utils/activeViewCanvasRegistry.js';
 import { preserveScrollPosition as preserveScrollBarPosition } from '../utils/scrollPreserve.js';
 import {
   LANDMARK_ARCHETYPES,
   BIOME_PLACEMENT_PRESETS,
-  WORLD_BIOMES,
-  SEASONS_DATA
 } from '../data/worldMapData.js';
-import { PETS_DATABASE } from '../data/petsData.js';
 import { renderSettingsTab, bindSettingsTab, scheduleRexRulesSync, describeLastSeen } from './SettingsTabPanel.js';
 import { renderStoryControlsTab, bindStoryControlsTab, storyLooksToRedraw, checkStoryLooks } from './StoryControlsPanel.js';
 
@@ -57,7 +51,7 @@ import { renderMealPlannerTab, bindMealPlannerTab } from './MealPlannerPanel.js'
 import { renderWeeklyReportCard, bindWeeklyReportCard } from './WeeklyReportCard.js';
 import { renderTabletInternetCard, bindTabletInternetCard, refreshTabletInternetCard } from './TabletInternetCard.js';
 import { speakCompanion, previewRexPersona, prewarmPhrasesAudio } from '../services/voiceService.js';
-import { REX_VOICE_PERSONAS, getRexVoicePersona } from '../data/rexVoicePersonas.js';
+import { getRexVoicePersona } from '../data/rexVoicePersonas.js';
 import {
   renderAnalyticsChartsSection,
   initAnalyticsCharts,
@@ -222,7 +216,6 @@ let studioFoodQuantity = 3;
 // 3D Pet Companion State
 let studioPetArchetype = 'dragon'; // 'dino', 'dragon', 'beast', 'aquatic', 'robot', 'mystic'
 let studioPetSynergy = 'dental';
-let studioPetCheer = 'Whoosh! Sparkling clean smiles power up my flames!';
 let studioPetSleep = 'Curling my tail into a warm sleep ball...';
 
 // AR Boss State
@@ -235,7 +228,6 @@ let studioBossFocusQuadrant = 'all'; // 'all', 'upper', 'lower'
 let studioBossTaunt = 'You cannot defeat the Plaque Monster!';
 let studioBossRally = 'Heroes, brush thoroughly to break its shield!';
 
-let isStudioGenerating = false;
 let studioPromptText = ''; // the AI prompt box (kept separate from the item name)
 let studioGenStatus = 'idle'; // 'idle' | 'writing' | 'painting'
 let studioGenerateError = '';
@@ -253,7 +245,6 @@ let studioModelSource = '';
 let studioModelCredit = null;
 let studioLighting = 'studio'; // 'studio' | 'sunny' | 'cozy' | 'forest'
 let studioModelTint = ''; // hex picked with the dye swatches for a real 3D model
-let studioConceptFlash = false;
 let studioActiveModelUrl = resolvePublicAssetUrl('models/kenney/space/rover.glb'); // bundled preview sample, works offline
 let studioActiveAnimations = null; // { idle, walk, cheer } of the picked model, when it is animated
 let studioActive3DAssetId = 'gear_cyber_visor';
@@ -6100,7 +6091,7 @@ export function attachParentPortalListeners() {
     if (activeStudioCanvasInstance) {
       try {
         activeStudioCanvasInstance.destroy();
-      } catch (e) {}
+      } catch { /* ignore */ }
       activeStudioCanvasInstance = null;
     }
 
@@ -7066,7 +7057,6 @@ export function attachParentPortalListeners() {
       studioGenerateError = '';
       studioPublishFeedback = '';
       studioGenStatus = 'writing';
-      isStudioGenerating = true;
       Sound.sparkle();
       store.notify();
 
@@ -7123,7 +7113,6 @@ export function attachParentPortalListeners() {
           ? 'That took too long. Please try again.'
           : 'The AI could not finish that one. Please try again.';
       } finally {
-        isStudioGenerating = false;
         studioGenStatus = 'idle';
         store.notify();
       }
@@ -7916,7 +7905,7 @@ export function attachParentPortalListeners() {
         await streamChatWithData({
           userQuery: q,
           selectedKidId: selectedAnalyticsKidId,
-          onChunk: (accumulated, chunk) => {
+          onChunk: (accumulated) => {
             if (streamingContent) {
               streamingContent.innerHTML = parseHabitDeepLinks(accumulated);
               if (chatThread) chatThread.scrollTop = chatThread.scrollHeight;
@@ -7941,7 +7930,7 @@ export function attachParentPortalListeners() {
             store.notify();
           }
         });
-      } catch (err) {
+      } catch {
         isAssistantStreaming = false;
         if (streamingBubble) streamingBubble.classList.add('hidden');
         if (chatSendBtn) chatSendBtn.disabled = false;

@@ -13,27 +13,21 @@ import {
   sanitizeFocusHabits,
   resolveEffectiveFocusHabits
 } from '../../shared/heroPersonalization.js';
-import { PETS_DATABASE, getPetById, getPetArchetype, getPetBondBonus, SANCTUARY_TREATS, makePetSvg, getPetLevelData, calculatePetStatBonus, getDailyRotatingPetCoach, getWorkoutById } from '../data/petsData.js';
+import { PETS_DATABASE, getPetById, getPetBondBonus, SANCTUARY_TREATS, makePetSvg, getPetLevelData, calculatePetStatBonus, getDailyRotatingPetCoach, getWorkoutById } from '../data/petsData.js';
 import { ADVENTURE_GAMES } from '../data/learningGamesData.js';
-import { MOVEMENT_ROUTINES, getMovementRoutine } from '../data/movementRoutinesData.js';
+import { getMovementRoutine } from '../data/movementRoutinesData.js';
 import { PROFILE_THEMES } from '../data/profileThemesData.js';
 import { generate3DIcon } from '../utils/graphicsGenerator.js';
 import { triggerInteractiveCelebration, closeInteractiveCelebration } from '../components/InteractiveCelebrationOverlay.js';
 import { ROUTINES, HABIT_ISLANDS } from '../constants/routines.js';
-import { HYGIENE_BOSSES, DENTAL_BADGES, getHygieneBoss, SUGAR_ATTACK_HAZARDS, WEEKLY_CHALLENGES_POOL, getCurrentWeeklyChallenge } from '../data/hygieneBossesData.js';
+import { HYGIENE_BOSSES, DENTAL_BADGES, getHygieneBoss, SUGAR_ATTACK_HAZARDS, getCurrentWeeklyChallenge } from '../data/hygieneBossesData.js';
 import {
-  EXPEDITION_BIOMES,
-  EXPEDITION_DURATIONS,
-  EXPEDITION_ARTIFACTS,
   getExpeditionBiome,
-  getExpeditionDuration,
   calculateExpeditionAffinity,
   generateExpeditionRewards
 } from '../data/petExpeditionsData.js';
 import {
-  ROOM_THEMES,
   DEFAULT_HQ_THEME_ID,
-  FURNITURE_SLOTS,
   FURNITURE_ITEMS,
   createDefaultHeroHQ,
   getHQTheme,
@@ -41,13 +35,13 @@ import {
   getTrophiesForDisplay
 } from '../data/heroHQData.js';
 import { getStarterPenToy } from '../data/penToys.js';
-import { PET_GEAR_CATALOG, calculateActiveGearBuffs, formatStatBonusName, normalizeGearSlot, getGearHaloStyle } from '../data/petGearStudioData.js';
+import { PET_GEAR_CATALOG, calculateActiveGearBuffs, formatStatBonusName, normalizeGearSlot } from '../data/petGearStudioData.js';
 import { speakCompanion } from '../services/voiceService.js';
 import { isExistingActiveHousehold, generateHouseholdCodeSuffix } from '../utils/householdHeuristics.js';
 import { generateId } from '../utils/idGenerator.js';
-import { secureRandomHex, secureRandomInteger } from '../utils/secureRandom.js';
+import { secureRandomHex } from '../utils/secureRandom.js';
 import { firebaseAI } from '../services/firebaseAILogicService.js';
-import { WORLD_BIOMES, PATH_OF_VALOR_WAYPOINTS, SECRET_SHRINES, TOY_BOX_ENTITIES } from '../data/worldMapData.js';
+import { PATH_OF_VALOR_WAYPOINTS, SECRET_SHRINES } from '../data/worldMapData.js';
 import { buildDynamicWaypoints } from '../utils/dynamicWaypoints.js';
 import { dayKey } from '../../shared/familyInsights.js';
 import { BUNDLED_SCHOOL_CALENDAR } from '../../shared/schoolCalendar.js';
@@ -648,7 +642,7 @@ class Store {
     if (typeof localStorage !== 'undefined') {
       try {
         localStorage.removeItem('gemini_api_key');
-      } catch {}
+      } catch { /* ignore */ }
     }
     this.state = this.loadState();
     if (this.state?.liveRex?.geminiApiKey) {
@@ -1458,7 +1452,7 @@ class Store {
             configurable: true
           });
         }
-      } catch {}
+      } catch { /* ignore */ }
     });
     HERO_MIRROR_NON_ENUMERABLE_KEYS.forEach((prop) => {
       try {
@@ -1784,7 +1778,7 @@ class Store {
         selectedPetDetailId: this.state?.selectedPetDetailId ?? null,
         selectedAdventureGameId: this.state?.selectedAdventureGameId ?? null
       }));
-    } catch (e) {}
+    } catch { /* ignore */ }
   }
 
   _applyPersistedViewState(targetState) {
@@ -1803,7 +1797,7 @@ class Store {
       if ('selectedAdventureGameId' in viewState) {
         targetState.selectedAdventureGameId = viewState.selectedAdventureGameId;
       }
-    } catch (e) {}
+    } catch { /* ignore */ }
   }
 
   _serializeStateForLocalStorage(stateObj = this.state) {
@@ -2176,7 +2170,7 @@ class Store {
       Sound.sparkle();
       try {
         confetti({ particleCount: 90, spread: 80, origin: { y: 0.6 } });
-      } catch (e) {}
+      } catch { /* ignore */ }
 
       const lvlData = getPetLevelData(currentLvl);
       this.showReward(
@@ -2282,7 +2276,7 @@ class Store {
     Sound.fanfare();
     try {
       confetti({ particleCount: 50, spread: 60, origin: { y: 0.6 } });
-    } catch {}
+    } catch { /* ignore */ }
 
     this.saveState();
     return true;
@@ -3173,7 +3167,7 @@ class Store {
         colors: ['#2ecc71', '#ffb961', '#3498db', '#f1c40f']
       });
       triggerInteractiveCelebration(45);
-    } catch {}
+    } catch { /* ignore */ }
 
     // ⭐ Points are queued for Parent Approval
     this.enqueuePendingApproval({
@@ -3328,7 +3322,7 @@ class Store {
         colors: ['#2ecc71', '#54e98a', '#f1c40f']
       });
       triggerInteractiveCelebration(45);
-    } catch {}
+    } catch { /* ignore */ }
 
     // ⭐ Points are queued for Parent Approval
     this.enqueuePendingApproval({
@@ -3500,8 +3494,8 @@ class Store {
       status: 'pending'
     });
 
-    try { Sound.coin(); } catch {}
-    try { Sound.fanfare(); } catch {}
+    try { Sound.coin(); } catch { /* ignore */ }
+    try { Sound.fanfare(); } catch { /* ignore */ }
     this.saveState();
 
     return {
@@ -3630,7 +3624,7 @@ class Store {
   }
 
   getBrushStreakMultiplier(heroOrId = null) {
-    let hero = null;
+    let hero;
     if (heroOrId && typeof heroOrId === 'object') {
       hero = heroOrId;
     } else {
@@ -4760,7 +4754,7 @@ class Store {
         colors: ['#3498db', '#f1c40f', '#2ecc71', '#9b59b6']
       });
       triggerInteractiveCelebration(40);
-    } catch {}
+    } catch { /* ignore */ }
 
     this.enqueuePendingApproval({
       id: approvalReqId,
@@ -5556,7 +5550,7 @@ class Store {
     );
 
     Sound.fanfare();
-    try { confetti({ particleCount: 75, spread: 80, origin: { y: 0.6 } }); } catch {}
+    try { confetti({ particleCount: 75, spread: 80, origin: { y: 0.6 } }); } catch { /* ignore */ }
     this.showReward(
       `⚔️ 3D Battle Weapon Published!`,
       `"${weapon.name}" is now live via ${deliveryMethod === 'instant_gift' ? 'Surprise Gift Delivery 🎁' : deliveryMethod === 'habit_bounty' ? 'Habit Bounty 🎯' : 'Hero Shop 🪙'}!\n⭐ Crafted by: ${craftedBy}\n⚡ Bonus: ${weapon.statBonusLabel}\n⚔️ Combat ready!`,
@@ -5706,7 +5700,7 @@ class Store {
     );
 
     Sound.fanfare();
-    try { confetti({ particleCount: 75, spread: 80, origin: { y: 0.6 } }); } catch {}
+    try { confetti({ particleCount: 75, spread: 80, origin: { y: 0.6 } }); } catch { /* ignore */ }
     this.showReward(
       `✨ 3D ${gear.category === 'Weapons' ? 'Weapon' : 'Pet Gear'} Published!`,
       `"${gear.name}" is now live via ${deliveryMethod === 'instant_gift' ? 'Surprise Gift Delivery 🎁' : deliveryMethod === 'habit_bounty' ? 'Habit Bounty 🎯' : 'Hero Shop 🪙'}!\n⭐ Crafted by: ${craftedBy}\n⚡ Bonus: ${gear.statBonusLabel}\n⚔️ Combat ready!`,
@@ -6043,7 +6037,7 @@ class Store {
     );
 
     Sound.fanfare();
-    try { confetti({ particleCount: 60, spread: 70, origin: { y: 0.6 } }); } catch {}
+    try { confetti({ particleCount: 60, spread: 70, origin: { y: 0.6 } }); } catch { /* ignore */ }
     this.showReward(
       '🍎 Pet Snack Published!',
       `"${food.name}" is now in the Rewards Shop!\n⭐ Crafted by: ${craftedBy}\n🪙 ${food.costCoins} coins for ${food.quantityPerPurchase}x uses\n🐾 Feed it to companions in the Pet Sanctuary!`,
@@ -6591,7 +6585,7 @@ class Store {
       Sound.fanfare();
       try {
         confetti({ particleCount: 50, spread: 60, origin: { y: 0.6 } });
-      } catch {}
+      } catch { /* ignore */ }
       this.notify();
     }
   }
@@ -6895,10 +6889,10 @@ class Store {
       hero.consumables[item.id] = existing;
 
       Sound.fanfare();
-      try { confetti({ particleCount: 40, spread: 50 }); } catch {}
+      try { confetti({ particleCount: 40, spread: 50 }); } catch { /* ignore */ }
       try {
         speakCompanion(item.voiceLine || item.defaultVoiceLine || `Yum! You got ${servingsToAdd}x ${item.title || item.name} to feed your pet companions!`);
-      } catch {}
+      } catch { /* ignore */ }
 
       this.syncSelectedHeroWithHeroes();
       this.saveState(false, true);
@@ -6921,7 +6915,7 @@ class Store {
         Sound.sparkle();
         try {
           speakCompanion(`Equipped the ${item.title || item.name}! Ready to slash away sugar bugs!`);
-        } catch {}
+        } catch { /* ignore */ }
         this.saveState(false, true);
         this.showReward(
           'Weapon Equipped! ⚔️',
@@ -6944,10 +6938,10 @@ class Store {
 
       this.addXP(30);
       Sound.fanfare();
-      try { confetti({ particleCount: 60, spread: 70 }); } catch {}
+      try { confetti({ particleCount: 60, spread: 70 }); } catch { /* ignore */ }
       try {
         speakCompanion(item.voiceLine || item.defaultVoiceLine || `Awesome! You unlocked the ${item.title || item.name}!`);
-      } catch {}
+      } catch { /* ignore */ }
 
       this.logAction(`${hero.name} unlocked ${item.title || item.name}`, `Cost: ${coinCost} Tokens 🪙`);
       this.syncSelectedHeroWithHeroes();
@@ -6977,7 +6971,7 @@ class Store {
         Sound.sparkle();
         try {
           speakCompanion(`Minty Shield Upgrade active: ${item.title || item.name}! (+${item.shieldDurationBonusSec || 2}s Shield Duration)`);
-        } catch {}
+        } catch { /* ignore */ }
         this.saveState(false, true);
         this.showReward(
           'Minty Shield Upgrade Ready! ❄️',
@@ -7003,10 +6997,10 @@ class Store {
 
       this.addXP(25);
       Sound.fanfare();
-      try { confetti({ particleCount: 60, spread: 70 }); } catch {}
+      try { confetti({ particleCount: 60, spread: 70 }); } catch { /* ignore */ }
       try {
         speakCompanion(item.voiceLine || `Roar! You unlocked ${item.title || item.name}!`);
-      } catch {}
+      } catch { /* ignore */ }
 
       this.logAction(
         `${hero.name} unlocked ${item.title || item.name}`,
@@ -7041,7 +7035,7 @@ class Store {
         Sound.sparkle();
         try {
           speakCompanion(`Battle music set to ${item.title || item.name}! Let's brush to the beat!`);
-        } catch {}
+        } catch { /* ignore */ }
         this.saveState(false, true);
         this.showReward(
           'Battle Music Equipped! 🎵',
@@ -7067,10 +7061,10 @@ class Store {
 
       this.addXP(15);
       Sound.fanfare();
-      try { confetti({ particleCount: 40, spread: 60 }); } catch {}
+      try { confetti({ particleCount: 40, spread: 60 }); } catch { /* ignore */ }
       try {
         speakCompanion(item.voiceLine || `Sweet new beat unlocked! ${item.title || item.name} is ready to rock your next battle!`);
-      } catch {}
+      } catch { /* ignore */ }
 
       this.logAction(`${hero.name} unlocked ${item.title || item.name}`, `Cost: ${coinCost} Tokens 🪙`);
       this.syncSelectedHeroWithHeroes();
@@ -7097,7 +7091,7 @@ class Store {
       Sound.sparkle();
       try {
         speakCompanion(`Equipped the ${item.title || item.name}! Looking heroic!`);
-      } catch {}
+      } catch { /* ignore */ }
 
       this.syncSelectedHeroWithHeroes();
       this.saveState(false, true);
@@ -7134,7 +7128,7 @@ class Store {
     Sound.coin();
     try {
       speakCompanion(item.voiceLine || `Roar! You unlocked ${item.title || item.name}!`);
-    } catch {}
+    } catch { /* ignore */ }
 
     this.logAction(`${hero.name} bought ${item.title || item.name}`, `Cost: ${coinCost} Tokens 🪙`);
     this.syncSelectedHeroWithHeroes();
@@ -7225,12 +7219,12 @@ class Store {
     Sound.snackMunch();
     try {
       confetti({ particleCount: 30, spread: 45, origin: { y: 0.6 } });
-    } catch {}
+    } catch { /* ignore */ }
 
     const voiceMsg = item?.voiceLine || item?.defaultVoiceLine || `Munch munch! ${activePet.name} loved the ${item?.title || item?.name || 'snack'}! Super tasty!`;
     try {
       speakCompanion(voiceMsg);
-    } catch {}
+    } catch { /* ignore */ }
 
     this.showReward(
       'Yum! Snack Time! 🍎',
@@ -7267,7 +7261,7 @@ class Store {
     Sound.sparkle();
     try {
       speakCompanion(`Equipped the ${weapon.title || weapon.name}! ${weapon.statBonusLabel || 'Ready for battle!'}`);
-    } catch {}
+    } catch { /* ignore */ }
     this.saveState();
     return { success: true, weaponId: weapon.id };
   }
@@ -7827,7 +7821,7 @@ class Store {
       } else if (options.cleared || score > 0) {
         speakCompanion("Awesome job, Little Hero! That was so much fun!", petId).catch(() => {});
       }
-    } catch (e) {}
+    } catch { /* ignore */ }
 
     return {
       success: true,
@@ -8841,7 +8835,7 @@ class Store {
     }
   }
 
-  setLiveRexApiKey(_key) {
+  setLiveRexApiKey() {
     if (typeof localStorage !== 'undefined') {
       localStorage.removeItem('gemini_api_key');
     }
@@ -10789,7 +10783,7 @@ class Store {
         spread: 80,
         origin: { y: 0.6 }
       });
-    } catch (e) {}
+    } catch { /* ignore */ }
 
     this.showReward(
       `Unlocked: ${item.name}!`,
@@ -11982,7 +11976,7 @@ class Store {
     return streakData;
   }
 
-  syncHabitPetCare(habitId, type = 'habit', petId = null, awardSparks = true, skipSave = false) {
+  syncHabitPetCare(habitId, type, petId = null, awardSparks = true, skipSave = false) {
     const activePet = this.getActivePet();
     const pId = String(petId || activePet?.id || '2');
     const sanct = this.getPetSanctuaryState();
@@ -13270,7 +13264,7 @@ class Store {
         window.dispatchEvent(new CustomEvent('companion-phrases-updated', {
           detail: { phrases: [cleaned], petId: this.getActivePet?.()?.id || 'rex' }
         }));
-      } catch {}
+      } catch { /* ignore */ }
     }
     return newPhrase;
   }
@@ -13297,7 +13291,7 @@ class Store {
         window.dispatchEvent(new CustomEvent('companion-phrases-updated', {
           detail: { phrases: [cleaned], petId: this.getActivePet?.()?.id || 'rex' }
         }));
-      } catch {}
+      } catch { /* ignore */ }
     }
     return true;
   }
@@ -13327,7 +13321,7 @@ class Store {
             petId: this.getActivePet?.()?.id || 'rex'
           }
         }));
-      } catch {}
+      } catch { /* ignore */ }
     }
     return this.state.parentSettings.companionPhrases;
   }

@@ -107,9 +107,9 @@ export function parseWorkerTraceContext(request) {
   const rawTp = (request.headers.get("traceparent") || "").trim();
   const rawReqId = (request.headers.get("X-Request-Id") || request.headers.get("CF-Ray") || "").trim();
 
-  let traceId = "";
-  let spanId = "";
-  let traceparent = "";
+  let traceId;
+  let spanId;
+  let traceparent;
   const m = W3C_TRACEPARENT_RE.exec(rawTp);
   if (m && m[1] !== ZERO_TRACE_ID && m[2] !== ZERO_SPAN_ID) {
     traceId = m[1];
@@ -476,7 +476,6 @@ export default {
   async fetch(request, env, ctx) {
     const startMs = Date.now();
     const trace = parseWorkerTraceContext(request);
-    const requestId = trace.requestId;
     const traceFields = { traceId: trace.traceId, requestId: trace.requestId };
     const url = new URL(request.url);
     const origin = request.headers.get("Origin");

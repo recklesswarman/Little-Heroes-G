@@ -15,12 +15,12 @@ import { safeImageUrl } from '../utils/safeImageUrl.js';
 import { renderToggleButton } from '../utils/ariaControls.js';
 import { renderFormField } from '../utils/formFieldHelpers.js';
 
-import { BEDTIME_REALMS, BEDTIME_MORALS, CONSTELLATION_STICKERS, getBedtimeRealm } from '../data/bedtimeStoryData.js';
+import { BEDTIME_REALMS, CONSTELLATION_STICKERS, getBedtimeRealm } from '../data/bedtimeStoryData.js';
 import { bedtimeStoryService, resolveBedtimeNarratorPetId, buildTodayAdventureChips } from '../services/bedtimeStoryService.js';
 import { bedtimeIllustrationService } from '../services/bedtimeIllustrationService.js';
 import { noteBedtimeStarted } from '../services/netGuardClient.js';
 import { stopCompanionAudio, prefetchCompanionAudio, unlockVoiceAudio } from '../services/voiceService.js';
-import { speakStoryChapter, stopStoryAudio, prepareStoryAudio, matchSpokenWord } from '../services/storyAudioService.js';
+import { speakStoryChapter, stopStoryAudio, matchSpokenWord } from '../services/storyAudioService.js';
 import { checkCharacterSheet, getSheetCheck, sheetRefreshAdvice, dismissSheetAdvice, ensureCharacterSheet } from '../services/characterSheetService.js';
 import { heroSheetLook, storyPetName } from '../services/storySheetLook.js';
 
@@ -32,7 +32,7 @@ const sheetRefresh = { drawing: false, failed: false };
  * purple): what is off, "Draw it again" and "Not now". Hidden once dismissed; a new sheet brings it back if it fails too.
  */
 function renderSheetRefreshBanner(hero) {
-  let advice = null;
+  let advice;
   try { advice = sheetRefreshAdvice(heroSheetLook(hero), { petName: storyPetName(hero) }); } catch { advice = null; }
   if (!advice || advice.dismissed) return '';
   const what = advice.reasons.join(', and ');
@@ -78,12 +78,10 @@ function renderStoryBlocks(act) {
 }
 
 let activeViewMode = 'sanctuary'; // 'sanctuary' | 'story' | 'bookshelf'
-let isMicListening = false;
 let isGeneratingScene = false;
 let readingSavedStory = null;
 let currentSavedActIndex = 0;
 let autoAdvanceSeconds = 3;
-let autoAdvanceActive = false;
 let selectedRealmId = 'space';
 let activeBookshelfFilter = 'all'; // 'all' | 'favorites'
 const deselectedAdventureChips = new Set();
@@ -542,7 +540,7 @@ function renderSanctuaryHub(library, sanctuary, hero, pet, availableMorals) {
 /**
  * Screen 2: 4-Chapter Interactive Storybook Cinema
  */
-function renderStoryStage(session, pet, hero) {
+function renderStoryStage(session, pet) {
   if (!session) return '';
   const currentActNumber = session.actNumber || 1;
   const currentAct = (session.acts && session.acts[currentActNumber - 1]) || (session.acts && session.acts[0]) || {};

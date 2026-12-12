@@ -12,11 +12,8 @@
 import { store } from '../state/store.js';
 import { Sound } from '../audio/sfx.js';
 import {
-  WORLD_BIOMES,
   SECRET_SHRINES,
-  TOY_BOX_ENTITIES,
-  LANDMARK_ARCHETYPES,
-  SEASONS_DATA
+  TOY_BOX_ENTITIES
 } from '../data/worldMapData.js';
 import { registerActiveCanvas } from '../utils/activeViewCanvasRegistry.js';
 
@@ -677,7 +674,7 @@ export class WorldAdventureMapCanvas {
       const p1 = this.project3D(q.x1, q.yBase - 8, q.z1);
       const p2 = this.project3D(q.x2, q.yBase - 8, q.z1);
       const p3 = this.project3D(q.x2, q.yBase - 8, q.z2);
-      const p4 = this.project3D(q.x1, q.yBase - 8, q.z2);
+      this.project3D(q.x1, q.yBase - 8, q.z2);
 
       const t1 = this.project3D(q.x1, q.yTop, q.z1);
       const t2 = this.project3D(q.x2, q.yTop, q.z1);
@@ -847,7 +844,7 @@ export class WorldAdventureMapCanvas {
       } else if (entity.type === 'waterfall') {
         // Waterfall Cascade
         ctx.fillStyle = '#00d2d3';
-        const flow = (this.time * 40) % 20;
+        // Water flow offset removed (unused)
         ctx.fillRect(p.screenX - 8 * p.scale, p.screenY - 15 * p.scale, 16 * p.scale, 25 * p.scale);
 
         this.renderedHitTargets.push({

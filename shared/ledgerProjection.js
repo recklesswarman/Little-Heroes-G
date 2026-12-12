@@ -89,7 +89,7 @@ export function legacyHeroFromLedger(heroId, wallet, profile, heroInv, base = {}
 export function ledgerTotalsFromLegacyHero(hero) {
   const h = hero || {};
   const level = Math.max(1, nonNeg(h.level) || 1);
-  let heroXp = 0;
+  let heroXp;
   try { heroXp = heroCumFrom(level, nonNeg(h.xp)); } catch { heroXp = 0; }
   const pets = {};
   const ids = new Set([
@@ -99,7 +99,7 @@ export function ledgerTotalsFromLegacyHero(hero) {
   ]);
   for (const pid of ids) {
     const lvl = Math.max(1, nonNeg(h.petLevelMap?.[pid]) || 1);
-    let xp = 0;
+    let xp;
     try { xp = petCumFrom(lvl, nonNeg(h.petXpMap?.[pid])); } catch { xp = 0; }
     pets[pid] = { PET_XP: xp, PET_SPARKS: nonNeg(h.petSparkMap?.[pid]) };
   }

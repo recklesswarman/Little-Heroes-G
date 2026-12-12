@@ -35,7 +35,11 @@ const MAX_TRACKED_STREAMS = 50;
 
 function cleanShortString(value, maxLen = 64) {
   if (typeof value !== 'string') return '';
-  return value.replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, maxLen);
+  const stripped = Array.from(value, (ch) => {
+    const code = ch.charCodeAt(0);
+    return (code <= 0x1f || code === 0x7f) ? ' ' : ch;
+  }).join('');
+  return stripped.replace(/\s+/g, ' ').trim().slice(0, maxLen);
 }
 
 function cleanNumber(value) {
@@ -230,7 +234,12 @@ export function createStreamTelemetryService({
         byStream: { ...byStream },
         recentCount: recentAnomalies.length,
         // This endpoint is public: session ids and free-text reasons stay in the server log.
-        recent: recentAnomalies.slice(-20).map(({ sessionId, reason, ...event }) => event)
+        recent: recentAnomalies.slice(-20).map((entry) => {
+          const event = { ...entry };
+          delete event.sessionId;
+          delete event.reason;
+          return event;
+        })
       },
       alerts: {
         sent: alertsSent,

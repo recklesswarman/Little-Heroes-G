@@ -1,6 +1,6 @@
 // The Parent Panel's "Safety & Sliders" tab (renderSettingsTab). Its
 // listeners still live in ParentPortalView.attachParentPortalListeners.
-import { store, KID_AVATARS, UNLIMITED_COMPANION_TURNS, MAX_COMPANION_PHRASES } from '../state/store.js';
+import { store, KID_AVATARS, MAX_COMPANION_PHRASES } from '../state/store.js';
 import { escapeHtml } from '../utils/escapeHtml.js';
 import { renderToggleButton, renderToggleGroup, renderTabList } from '../utils/ariaControls.js';
 import { getBuildLabel } from '../components/TopHeader.js';
@@ -83,7 +83,7 @@ function currentValue(entry) {
  * Draws one schema setting: a switch, a button group or a set of tags.
  * Buttons keep their existing classes and data-* attributes.
  */
-export function renderSettingControl(key, settings = {}, { hideLabel = false } = {}) {
+export function renderSettingControl(key, settings, { hideLabel = false } = {}) {
   const entry = getSettingSchema(key);
   if (!entry) return '';
   const value = currentValue(entry);
@@ -147,7 +147,7 @@ function renderCurfewNote(heroes = []) {
   return `<span class="text-[10px] text-on-surface-variant">Screen Time curfews (set in the Screen Time tab): ${list}</span>`;
 }
 
-function renderSecuritySection({ heroes, settings, editingCompanionPhraseId, phrasesOpen }) {
+function renderSecuritySection({ settings }) {
   return `
           <!-- Parental Security & Biometric Locking Settings -->
           <div class="bg-surface-container rounded-3xl p-6 border-2 border-secondary-container card-shadow flex flex-col gap-5">
@@ -278,7 +278,7 @@ function renderSecuritySection({ heroes, settings, editingCompanionPhraseId, phr
   `;
 }
 
-function renderKidsSection({ heroes, settings, editingCompanionPhraseId, phrasesOpen }) {
+function renderKidsSection({ heroes }) {
   return `
           <!-- Mini Games Difficulty Configuration Individually for Each Kid -->
           <div class="bg-surface-container rounded-3xl p-6 border-2 border-secondary-container card-shadow flex flex-col gap-5">
@@ -378,7 +378,7 @@ function renderKidsSection({ heroes, settings, editingCompanionPhraseId, phrases
   `;
 }
 
-function renderRexSection({ heroes, settings, editingCompanionPhraseId, phrasesOpen }) {
+function renderRexSection({ heroes, settings }) {
   return `
           <!-- Rex AI Companion Voice Persona -->
           <div class="bg-surface-container rounded-3xl p-6 border-2 border-primary/30 card-shadow flex flex-col gap-5">
@@ -566,7 +566,6 @@ function renderRoutinesSection({ heroes, settings, editingCompanionPhraseId, phr
 
             <div class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-2.5">
               ${(() => {
-                const sanctuary = store.getBedtimeSanctuaryState();
                 const selectedVoicePetId = store.getBedtimeNarratorPetId() || '';
                 const options = [
                   { id: '', emoji: '🔄', name: 'Match Active Companion', desc: 'Default' },
@@ -728,7 +727,7 @@ function renderRoutinesSection({ heroes, settings, editingCompanionPhraseId, phr
   `;
 }
 
-function renderMaintenanceSection({ heroes, settings, editingCompanionPhraseId, phrasesOpen }) {
+function renderMaintenanceSection() {
   return `
           <!-- Task & Button Diagnostics & Clearing Stuck Approvals -->
           <div class="bg-surface-container rounded-3xl p-6 border-2 border-secondary-container card-shadow flex flex-col gap-4">

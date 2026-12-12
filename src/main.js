@@ -6,7 +6,7 @@ import { firestoreSync } from './services/firestoreSyncService.js';
 
 // Connect centralized Firestore Sync Service to Store
 store.setSyncService(firestoreSync);
-import { firebaseAuth } from './services/firebaseAuthService.js';
+import './services/firebaseAuthService.js';
 import { firebaseStorageService } from './services/firebaseStorageService.js';
 import { isFirebaseAvailable } from './config/firebase.js';
 
@@ -165,7 +165,7 @@ function requestView(key) {
   loadView(key)
     .then(
       () => {
-        try { sessionStorage.removeItem('lh_preload_reload'); } catch {}
+        try { sessionStorage.removeItem('lh_preload_reload'); } catch { /* ignore */ }
       },
       (err) => console.warn(`Couldn't load the ${key} screen:`, err)
     )
@@ -385,8 +385,8 @@ function _renderAppInternal() {
     return;
   }
 
-  let mainContent = '';
-  let attachViewListeners = () => {};
+  let mainContent;
+  let attachViewListeners;
   // A screen that isn't loaded yet shows a loading card and renders again when it arrives.
   const lazyView = (key, renderName, attachName) => {
     const mod = loadedView(key);
@@ -557,7 +557,7 @@ function applyReadingFontMode() {
     const on = Boolean(store.getState().selectedHero?.readingFont);
     document.documentElement?.classList?.toggle('reading-font-mode', on);
     if (on) ensureAtkinsonHyperlegible();
-  } catch {}
+  } catch { /* ignore */ }
 }
 
 function flushStateUpdate() {
@@ -701,7 +701,7 @@ function resolveRouteFromUrl() {
   let rawPath = (window.location.pathname || '').toLowerCase();
   try {
     rawPath = decodeURIComponent(rawPath);
-  } catch (e) {}
+  } catch { /* ignore */ }
 
   if (rawPath.startsWith('/little-heroes-g')) {
     rawPath = rawPath.slice('/little-heroes-g'.length);
@@ -715,7 +715,7 @@ function resolveRouteFromUrl() {
   let rawHash = (window.location.hash || '').toLowerCase();
   try {
     rawHash = decodeURIComponent(rawHash);
-  } catch (e) {}
+  } catch { /* ignore */ }
 
   rawHash = rawHash.replace(/^#+/, '').replace(/^\/+/, '');
   const hash = rawHash.split('?')[0].split('&')[0].split('#')[0].replace(/\/+$/, '');

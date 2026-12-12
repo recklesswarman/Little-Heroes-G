@@ -15,7 +15,6 @@ import { parseIcs, buildCalendarPlan, DEFAULT_CALENDAR_TIME_ZONE } from '../shar
 import { householdCodesFromEnv } from './householdReader.js';
 import { isFamilyNetworkRequest, hasValidRelayToken } from './localAiService.js';
 import { getPiRelayConfig } from './piRelayService.js';
-import { logger } from './logger.js';
 import { weatherService as defaultWeather } from './weatherService.js';
 import { loadSchoolCalendar as defaultSchoolCalendar } from './schoolCalendarService.js';
 import { SCHOOL_GROUPS } from '../shared/schoolCalendar.js';

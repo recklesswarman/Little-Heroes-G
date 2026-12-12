@@ -19,16 +19,12 @@ import { Sound } from '../audio/sfx.js';
 import { escapeHtml } from '../utils/escapeHtml.js';
 import { renderAccessibleImage } from '../utils/formFieldHelpers.js';
 import {
-  WORLD_BIOMES,
   SECRET_SHRINES,
-  TOY_BOX_ENTITIES,
   LANDMARK_ARCHETYPES,
   SEASONS_DATA
 } from '../data/worldMapData.js';
 import { WorldAdventureMapCanvas } from '../components/WorldAdventureMapCanvas.js';
 import { ADVENTURE_GAMES, getGameChallenges, shuffleChallenges } from '../data/learningGamesData.js';
-import { geminiLiveService } from '../services/geminiLiveService.js';
-import { renderRexAvatarSvg } from '../components/LiveRexWidget.js';
 import { voicePrompts } from '../utils/voicePrompts.js';
 import confetti from 'canvas-confetti';
 import { renderReadAlongPanel, attachReadAlongPanel, stopReadAlong } from './readAlongPanel.js';
@@ -552,7 +548,7 @@ function renderIslandSandboxTab(hero, activePet, mapState, timeOfDay) {
   `;
 }
 
-function renderLandmarkModal(landmark, hero) {
+function renderLandmarkModal(landmark) {
   const archetype = LANDMARK_ARCHETYPES.find(a => a.type === landmark.type) || { emoji: '🏰', name: 'Hero Landmark' };
   const coinsReward = landmark.rewardCoins || 35;
   const sparksReward = landmark.rewardSparks || 15;

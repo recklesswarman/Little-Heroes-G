@@ -217,7 +217,7 @@ export async function talkToRexAGY(message, heroId = null, petId = null) {
     }
     const user = (await ensureAuthReady?.()) || auth?.currentUser || null;
     if (!user && auth) {
-      try { await signInAnonymously(auth); } catch {}
+      try { await signInAnonymously(auth); } catch { /* ignore */ }
     }
     if (auth && !auth.currentUser) {
       throw new Error("Firebase auth required for chatWithPet");
@@ -320,7 +320,7 @@ export async function sendRexAudioAGY(audioBlob, heroId = null, petId = null) {
  * Convenience wrapper — sends a message to Rex and returns just the reply text.
  * Backwards-compatible with all existing callers of talkToRex().
  */
-export async function talkToRex(message, heroId = "hero_demo_1", currentHabit = null, petId = null) {
+export async function talkToRex(message, heroId = "hero_demo_1", currentHabit, petId = null) {
   const result = await talkToRexAGY(message, heroId, petId);
   return result?.reply || `*Happy cheer!* Great job, Little Hero!`;
 }

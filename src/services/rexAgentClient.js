@@ -44,7 +44,7 @@ export async function askRexAgent({ message, hero, petId = 'rex', childName, app
   } catch {
     agentContext = {};
   }
-  let parentRules = null;
+  let parentRules;
   try {
     const rules = store.getCompanionRules?.(targetHero?.id) || store.getCompanionRules?.();
     const effectiveFocus = resolveEffectiveFocusHabits(targetHero, state.parentSettings || rules);

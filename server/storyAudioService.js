@@ -40,7 +40,7 @@ export function getStoryAudioConfig(env = process.env) {
 
 /** Text as it is read: control characters out, spaces squeezed. */
 export function cleanStoryText(text) {
-  return typeof text === 'string' ? text.replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/\s+/g, ' ').trim() : '';
+  return typeof text === 'string' ? text.replace(/\p{Cc}/gu, ' ').replace(/\s+/g, ' ').trim() : '';
 }
 
 export function storyAudioId(text, voice = 'af_heart') {

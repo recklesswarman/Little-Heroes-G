@@ -3,7 +3,6 @@
 // natural blinks, ear/crest spring physics, and tactile touch interactions (pat, poke, drag).
 
 import { PetSkeletalFaceCanvas, getPetFaceProfile } from '../services/petSkeletalFaceService.js';
-import { Sound } from '../audio/sfx.js';
 
 // Cache active skeletal face instances by canvas ID
 const activeInstances = new Map();
@@ -81,7 +80,7 @@ export function initPetSkeletalFaceViewer(canvasId, options = {}) {
     ? options.isInteractive 
     : (canvas.getAttribute('data-interactive') !== 'false');
 
-  let instance = null;
+  let instance;
   try {
     instance = new PetSkeletalFaceCanvas(canvas, {
       petId,

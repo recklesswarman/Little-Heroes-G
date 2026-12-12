@@ -3,7 +3,6 @@
 // tummy tickle backflips, snack feeding, and seamless 2D image fallbacks.
 
 import { Pet3DInteractiveCanvas, getPet3DProfile } from '../services/pet3DService.js';
-import { Sound } from '../audio/sfx.js';
 import { speakRex } from '../services/voiceService.js';
 import { escapeHtml } from '../utils/escapeHtml.js';
 

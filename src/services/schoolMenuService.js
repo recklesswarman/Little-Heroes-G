@@ -29,7 +29,7 @@ function writeCache(key, body) {
   memory.set(key, entry);
   try {
     globalThis.localStorage?.setItem(CACHE_PREFIX + key, JSON.stringify(entry));
-  } catch {}
+  } catch { /* ignore */ }
 }
 
 /**
@@ -49,7 +49,7 @@ export async function loadSchoolMenu({ slug = DEFAULT_SCHOOL.slug, from, days = 
       writeCache(key, body);
       return body;
     }
-  } catch {}
+  } catch { /* ignore */ }
   try {
     const res = await fetchImpl(serverApiUrl(`/api/meals/school?school=${encodeURIComponent(school)}&from=${from}&days=${days}`), { cache: 'no-store' });
     if (res.ok) {
@@ -57,7 +57,7 @@ export async function loadSchoolMenu({ slug = DEFAULT_SCHOOL.slug, from, days = 
       writeCache(key, body);
       return body;
     }
-  } catch {}
+  } catch { /* ignore */ }
   return hit?.body || null;
 }
 

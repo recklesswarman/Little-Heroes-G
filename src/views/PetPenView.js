@@ -4,7 +4,7 @@ import { store } from '../state/store.js';
 import { Sound } from '../audio/sfx.js';
 import { speakRex } from '../services/voiceService.js';
 import confetti from 'canvas-confetti';
-import { PETS_DATABASE, getPetLevelData } from '../data/petsData.js';
+import { PETS_DATABASE } from '../data/petsData.js';
 import { escapeHtml } from '../utils/escapeHtml.js';
 import { renderInlineModel } from '../utils/inlineModel.js';
 import { STARTER_PEN_TOYS } from '../data/penToys.js';
@@ -815,7 +815,6 @@ export function attachPetPenListeners() {
       if (toyId && store.playWithPenToy) {
         const activePetId = store.getActivePet()?.id || 1;
         store.playWithPenToy(toyId, activePetId);
-        triggerPetHeartShower();
       }
     });
   });

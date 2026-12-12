@@ -860,7 +860,7 @@ export function attachLedgerBridge(store) {
     });
   });
 
-  _wrapShadow(store, 'buyHabitatSlot', function (shadow) {
+  _wrapShadow(store, 'buyHabitatSlot', function () {
     const heroId = _heroId(this);
     const clientTxnId = _nextNonce('buy_habitat_slot');
     return ledgerClient.run('purchase', {
@@ -1011,7 +1011,7 @@ export function attachLedgerBridge(store) {
     });
   });
 
-  _wrapShadow(store, 'feedAllPetsPicnic', function (shadow) {
+  _wrapShadow(store, 'feedAllPetsPicnic', function () {
     const heroId = _heroId(this);
     const clientTxnId = _nextNonce('fee_picnic');
     return ledgerClient.run('purchase', {

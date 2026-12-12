@@ -40,7 +40,7 @@ function getAnnouncerVoice() {
     if (voices && voices.length) {
       announcerVoice = selectPreferredVoice(voices, 'daniel');
     }
-  } catch (e) {
+  } catch {
     announcerVoice = null;
   }
   return announcerVoice;
@@ -82,7 +82,7 @@ export function speakHype(trigger) {
     utterance.volume = 0.85;
     lastHypeAt = nowMs;
     window.speechSynthesis.speak(utterance);
-  } catch (e) {
+  } catch {
     // Fail silently -- hype lines are a non-critical polish layer.
   }
 }

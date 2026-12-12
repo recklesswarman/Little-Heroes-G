@@ -8,8 +8,8 @@ import { guardChildMessage, guardCompanionReply, safeCompanionLine, cleanTopics,
 
 /** The household's topics to avoid (Story Controls + the Rex Restricted Topics rule). Never throws. */
 export function householdAvoidTopics() {
-  let story = [];
-  let rex = [];
+  let story;
+  let rex;
   try { story = store.getStoryControls().avoidTopics || []; } catch { story = []; }
   try { rex = store.getCompanionRules?.().restrictedTopics || []; } catch { rex = []; }
   try { return cleanTopics([...story, ...rex]); } catch { return []; }

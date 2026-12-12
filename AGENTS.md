@@ -4,6 +4,28 @@ For general repository conventions, deployment architecture, PWA caching, store 
 
 This repository enforces local parity with GitHub Actions CI so changes are verified before pushing.
 
+## Local Lint Commands
+
+All root and Cloudflare Worker linting is configured in the shared ESLint flat config at `eslint.config.js` and fails with a non-zero exit code on any static error.
+
+- **Root app (`src/`, `server/`, `shared/`, `server.js`)** — matches `.github/workflows/ci.yml`:
+  ```bash
+  npm run lint
+  ```
+- **Cloudflare Worker (`cloudflare-worker/worker.js`)** — matches `.github/workflows/deploy-worker.yml`:
+  ```bash
+  cd cloudflare-worker && npm run lint
+  ```
+  (Or equivalently from the repository root: `npm run lint:worker`.)
+- **Firebase Functions (`functions/`)** — matches `.github/workflows/ci.yml`:
+  ```bash
+  cd functions && npm run lint
+  ```
+- **Firebase Ledger Functions (`functions-ledger/`)** — matches `.github/workflows/ci.yml`:
+  ```bash
+  cd functions-ledger && npm run lint
+  ```
+
 ## Local CI Verification Commands
 
 Pull requests targeting `main` run `.github/workflows/ci.yml`, which executes `root-tests`, `root-lint-build`, `functions`, `functions-ledger`, `ledger-emulator`, and `agy-service` in parallel and aggregates the first four under the required `test` status check.

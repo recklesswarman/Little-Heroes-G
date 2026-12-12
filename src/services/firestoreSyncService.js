@@ -1,7 +1,6 @@
 import { doc, getDoc, setDoc, onSnapshot, updateDoc, deleteField, arrayRemove } from "firebase/firestore";
 import { db, isFirebaseAvailable, ensureAuthReady } from "../config/firebase.js";
-import { store, STORAGE_KEY, HERO_STAMPED_FIELDS } from "../state/store.js";
-import { DIGITAL_REWARDS_CATALOG } from "../data/digitalRewardsCatalog.js";
+import { store, HERO_STAMPED_FIELDS } from "../state/store.js";
 import {
   buildSlimDigitalGear,
   buildSlimProfileThemes,
@@ -285,7 +284,7 @@ class FirestoreSyncService {
           if (event?.origin && typeof window !== 'undefined' && window.location?.origin && event.origin !== window.location.origin) return;
           this.handleBroadcastMessage(event.data);
         };
-      } catch (e) {
+      } catch {
         this.broadcastChannel = null;
       }
     }
@@ -1025,7 +1024,8 @@ class FirestoreSyncService {
             if (Array.isArray(sanitized.savedHeroCards)) {
               sanitized.savedHeroCards = sanitized.savedHeroCards.map((c) => {
                 if (c && typeof c === 'object' && typeof c.imageData === 'string' && c.imageData.startsWith('data:')) {
-                  const { imageData: _omit, ...rest } = c;
+                  const rest = { ...c };
+                  delete rest.imageData;
                   return rest;
                 }
                 return c;

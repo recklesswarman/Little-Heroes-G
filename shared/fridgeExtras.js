@@ -5,7 +5,7 @@
 // "On this day" feed (CC BY-SA, credited on the card) and sunrise-sunset.org (free, credited).
 // The server fetches and caches them once a day (server/fridgeExtrasService.js). Pure, no I/O.
 
-const clean = (v, max) => (typeof v === 'string' ? v.replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, max) : '');
+const clean = (v, max) => (typeof v === 'string' ? v.replace(/\p{Cc}/gu, ' ').replace(/\s+/g, ' ').trim().slice(0, max) : '');
 const httpsUrl = (u) => (typeof u === 'string' && /^https:\/\/[^\s"'<>\\]+$/i.test(u) && u.length < 1000 ? u : '');
 const isDay = (d) => typeof d === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(d);
 

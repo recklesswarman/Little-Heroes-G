@@ -4,7 +4,7 @@ import { Sound } from '../audio/sfx.js';
 import { escapeHtml } from '../utils/escapeHtml.js';
 import confetti from 'canvas-confetti';
 import { voicePrompts } from '../utils/voicePrompts.js';
-import { HYGIENE_BOSSES, DENTAL_BADGES, DENTAL_QUADRANTS, getDentalQuadrant, SUGAR_ATTACK_HAZARDS, getSugarHazardById } from '../data/hygieneBossesData.js';
+import { HYGIENE_BOSSES, DENTAL_BADGES, getDentalQuadrant, getSugarHazardById } from '../data/hygieneBossesData.js';
 import { brushAudioAnalyzer } from '../audio/brushAudioAnalyzer.js';
 import { brushVisionTracker } from '../services/brushVisionTracker.js';
 import { DIGITAL_REWARDS_CATALOG } from '../data/digitalRewardsCatalog.js';
@@ -69,7 +69,6 @@ let isBattleRunning = false;
 let isBattlePaused = false;
 let isConcludingVictory = false;
 let isRhythmBeatActive = true;
-let isIntroCountingDown = false;
 let currentSugarHazard = null;
 
 // ================= Rotating YouTube Song PiP (battle intro + ambiance) =================
@@ -161,7 +160,6 @@ let lastZoneFlairConfettiAt = 0;
 let lastFoamSplashImpactAt = 0;
 let volleyCount = 0;
 let autoAssistInterval = null;
-let isAutoAssistPulseActive = false;
 let totalScrubHits = 0;
 let currentCombo = 0;
 let isPointerScrubbing = false;
@@ -556,10 +554,6 @@ export function renderBattleView() {
   if (!currentSugarHazard) {
     currentSugarHazard = getSugarHazardById(store.drawNextSugarHazardId(getActiveHeroId()));
   }
-
-  const activeCombatWeapon = getActiveCombatWeapon();
-  const hasLaserSword = activeCombatWeapon.hasWeapon;
-  const activePet = store.getActivePet ? store.getActivePet() : { name: 'Rex', avatar: '🦖' };
 
   const elapsed = totalDuration - secondsRemaining;
   const progressRatio = Math.min(1, elapsed / totalDuration);
@@ -1432,7 +1426,7 @@ function updateVisionHudState() {
 function stopStreamTracks(stream) {
   if (stream && typeof stream.getTracks === 'function') {
     stream.getTracks().forEach(t => {
-      try { t.stop(); } catch {}
+      try { t.stop(); } catch { /* ignore */ }
     });
   }
 }
@@ -1902,7 +1896,7 @@ function stopBattleVoiceRecognition() {
     try {
       if (typeof battleSpeechRecognizer.stop === 'function') battleSpeechRecognizer.stop();
       else if (typeof battleSpeechRecognizer.abort === 'function') battleSpeechRecognizer.abort();
-    } catch {}
+    } catch { /* ignore */ }
     battleSpeechRecognizer = null;
   }
 }
@@ -2079,7 +2073,6 @@ function triggerDeflectSuccess() {
   if (deflectFlurryTimer) clearTimeout(deflectFlurryTimer);
   hideDeflectBanner();
 
-  const boss = getBattleBoss(selectedBossId);
   hanaBattle3DService.onDeflectRicochet();
   store.triggerColosseumDeflect(true);
   sync3DServiceFromStore(null);
@@ -2358,9 +2351,7 @@ export function startBattle({ manualMode = false } = {}) {
     if (battlePhase !== 'brush') return;
 
     if (now - lastScrubTimestamp > battleCfg.autoAssistIdleMs) {
-      isAutoAssistPulseActive = true;
       handleScrubHit(activeQuad, 'assist');
-      setTimeout(() => { isAutoAssistPulseActive = false; }, 400);
     }
   }, 1000);
 
@@ -3839,7 +3830,7 @@ export function attachBattleListeners() {
       window.removeEventListener('rex-battle-shield', window._rexBattleShieldHandler);
     }
 
-    window._rexBattleFoamHandler = (e) => {
+    window._rexBattleFoamHandler = () => {
       if (isBattleRunning && !isBattlePaused && battlePhase === 'brush') {
         const activeQuad = getDentalQuadrant(secondsRemaining, totalDuration);
         handleScrubHit(activeQuad, 'voice');
@@ -3850,7 +3841,7 @@ export function attachBattleListeners() {
       }
     };
 
-    window._rexBattleShieldHandler = (e) => {
+    window._rexBattleShieldHandler = () => {
       if (isBattleRunning && !isBattlePaused && battlePhase === 'brush') {
         if (mintyShieldCharge >= 40 || mintyShieldActive) {
           activateMintyShield('voice');

@@ -37,9 +37,11 @@ export function sanitizeReadingLevel(value, fallback = 'early') {
 
 export function sanitizeInterestTag(raw) {
   if (typeof raw !== 'string') return '';
-  return raw
-    .replace(/[\u0000-\u001f\u007f]/g, ' ')
-    .replace(/[^A-Za-z0-9 &'\-]/g, '')
+  return Array.from(raw, (ch) => {
+    const code = ch.charCodeAt(0);
+    return (code <= 0x1f || code === 0x7f) ? ' ' : ch;
+  }).join('')
+    .replace(/[^A-Za-z0-9 &'-]/g, '')
     .replace(/\s+/g, ' ')
     .trim()
     .slice(0, MAX_HERO_INTEREST_LENGTH)

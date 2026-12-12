@@ -125,7 +125,7 @@ class RexVoiceEngine {
           // Retry again if still active
           if (this.shouldKeepListening) {
             setTimeout(() => {
-              try { if (this.shouldKeepListening) this.recognition.start(); } catch {}
+              try { if (this.shouldKeepListening) this.recognition.start(); } catch { /* ignore */ }
             }, 300);
           }
         }
@@ -361,7 +361,7 @@ class RexVoiceEngine {
           setTimeout(() => {
             if (this.shouldKeepListening) this.recognition.start();
           }, 200);
-        } catch {}
+        } catch { /* ignore */ }
       }
     }
   }
@@ -387,7 +387,7 @@ class RexVoiceEngine {
         setTimeout(() => {
           if (this.shouldKeepListening) this.recognition.start();
         }, 200);
-      } catch {}
+      } catch { /* ignore */ }
     }
   }
 
@@ -396,7 +396,7 @@ class RexVoiceEngine {
     if (this.restartTimeout) clearTimeout(this.restartTimeout);
     try {
       this.recognition?.stop();
-    } catch {}
+    } catch { /* ignore */ }
     this.isListening = false;
     if (this.currentState === "listening") {
       this.setState("idle");
@@ -426,7 +426,7 @@ class RexVoiceEngine {
         setTimeout(() => {
           if (this.isWalkie) this.recognition.start();
         }, 150);
-      } catch {}
+      } catch { /* ignore */ }
     }
   }
 
@@ -436,7 +436,7 @@ class RexVoiceEngine {
     if (this.restartTimeout) clearTimeout(this.restartTimeout);
     try {
       this.recognition?.stop();
-    } catch {}
+    } catch { /* ignore */ }
     this.isListening = false;
     const text = (this.lastWalkieTranscript || "").trim();
     this.lastWalkieTranscript = "";
@@ -459,7 +459,7 @@ class RexVoiceEngine {
     if (this.restartTimeout) clearTimeout(this.restartTimeout);
     try {
       this.recognition?.stop();
-    } catch {}
+    } catch { /* ignore */ }
     this.setState("idle");
   }
 
@@ -517,7 +517,7 @@ class RexVoiceEngine {
         if (functions && householdCode) {
           const user = (await ensureAuthReady?.()) || auth?.currentUser || null;
           if (!user && auth) {
-            try { await signInAnonymously(auth); } catch {}
+            try { await signInAnonymously(auth); } catch { /* ignore */ }
           }
           if (!auth || auth.currentUser) {
             const chatCallable = httpsCallable(functions, 'chatWithPet');

@@ -905,9 +905,9 @@ export const BEDTIME_WHISPER_BANKS = [
     (hName) => `The path ahead is tranquil and kind, lighted by warm memories of your day, ${hName}.`,
     (hName) => `Let go of all the busy daytime running, ${hName}; night is your personal peaceful haven.`,
     (hName) => `Listen to the quiet rhythm of the world settling down to rest, ${hName}.`,
-    (hName) => `You are cherished and protected, little champion. Dusk brings sweet slumber near.`,
+    () => `You are cherished and protected, little champion. Dusk brings sweet slumber near.`,
     (hName) => `The soft evening wind whispers that it is safe to close your eyes whenever you wish, ${hName}.`,
-    (hName) => `Rest easy, brave explorer; tonight's gentle journey is made of quiet starlight and comfort.`
+    () => `Rest easy, brave explorer; tonight's gentle journey is made of quiet starlight and comfort.`
   ],
   // Chapter 2 Whispers (12 lines)
   [

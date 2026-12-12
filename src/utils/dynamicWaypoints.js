@@ -113,7 +113,7 @@ export function resolveChoreBiome(chore) {
   const zone = String(chore?.zone || '').toLowerCase();
   const isCalendar = Boolean(chore?.fromCalendar || chore?.calendarShowOn || id.startsWith('cal_'));
 
-  let phase = 'afternoon';
+  let phase;
   if (isCalendar) {
     phase = 'evening';
   } else if (
@@ -380,7 +380,10 @@ export function buildDynamicWaypoints({
   });
 
   return rawWaypoints.map((wp, index) => {
-    const { _phaseRank, _subRank, _origIdx, ...clean } = wp;
+    const clean = { ...wp };
+    delete clean._phaseRank;
+    delete clean._subRank;
+    delete clean._origIdx;
     return {
       ...clean,
       stepNumber: index + 1

@@ -151,7 +151,8 @@ export function buildSlimRealLifeRewards(realLifeRewards) {
     if (!reward || typeof reward !== 'object') continue;
     const defaultImage = reward.id ? DEFAULT_REAL_LIFE_REWARD_IMAGES.get(reward.id) : undefined;
     if (defaultImage && (!reward.image || reward.image === defaultImage)) {
-      const { image: _omit, ...rest } = reward;
+      const rest = { ...reward };
+      delete rest.image;
       slim.push(rest);
     } else {
       slim.push(reward);

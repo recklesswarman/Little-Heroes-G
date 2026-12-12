@@ -157,7 +157,7 @@ class FirebaseAuthService {
         wasRedirectPending = sessionStorage.getItem('lh_google_redirect_pending') === '1';
         sessionStorage.removeItem('lh_google_redirect_pending');
       }
-    } catch (e) {}
+    } catch { /* ignore */ }
 
     try {
       const result = await this.authApi.getRedirectResult(auth);
@@ -225,7 +225,7 @@ class FirebaseAuthService {
 
       // Evaluate local household status BEFORE writing state.household.parentUser
       // so brand-new non-anonymous parents are routed to the choice screen instead of HERO-8842.
-      const localCode = (state.household?.syncCode || (persistentLink.isLinked() ? persistentLink.getSession()?.householdCode : '')).trim().toUpperCase();
+      const localCode = (state.household?.syncCode || (persistentLink.isLinked() ? persistentLink.getSession()?.householdCode : '') || '').trim().toUpperCase();
       const isExistingLocalHousehold = isExistingActiveHousehold({
         ...state,
         household: { ...state.household, syncCode: localCode }
@@ -317,7 +317,7 @@ class FirebaseAuthService {
       if (state.household?.parentUser?.isAnonymous) {
         delete state.household.parentUser;
       }
-      const activeHouseholdCode = (state.household?.syncCode || (persistentLink.isLinked() ? persistentLink.getSession()?.householdCode : '')).trim().toUpperCase();
+      const activeHouseholdCode = (state.household?.syncCode || (persistentLink.isLinked() ? persistentLink.getSession()?.householdCode : '') || '').trim().toUpperCase();
       const hasConfiguredHousehold = isExistingActiveHousehold({
         ...state,
         household: { ...state.household, syncCode: activeHouseholdCode }
@@ -372,7 +372,7 @@ class FirebaseAuthService {
           if (typeof sessionStorage !== 'undefined') {
             sessionStorage.setItem('lh_google_redirect_pending', '1');
           }
-        } catch (e) {}
+        } catch { /* ignore */ }
         await this.authApi.signInWithRedirect(auth, googleProvider);
         return null;
       } catch (redirErr) {
@@ -380,7 +380,7 @@ class FirebaseAuthService {
           if (typeof sessionStorage !== 'undefined') {
             sessionStorage.removeItem('lh_google_redirect_pending');
           }
-        } catch (e) {}
+        } catch { /* ignore */ }
         console.warn("Standalone PWA redirect sign-in error:", redirErr?.code || redirErr?.message);
         const friendlyErr = createFriendlyAuthError(redirErr, 'google-redirect');
         store.setAuthError(friendlyErr.message);
@@ -409,7 +409,7 @@ class FirebaseAuthService {
             if (typeof sessionStorage !== 'undefined') {
               sessionStorage.setItem('lh_google_redirect_pending', '1');
             }
-          } catch (e) {}
+          } catch { /* ignore */ }
           await this.authApi.signInWithRedirect(auth, googleProvider);
           return null;
         } catch (redirErr) {
@@ -417,7 +417,7 @@ class FirebaseAuthService {
             if (typeof sessionStorage !== 'undefined') {
               sessionStorage.removeItem('lh_google_redirect_pending');
             }
-          } catch (e) {}
+          } catch { /* ignore */ }
           console.warn("Redirect sign-in error:", redirErr?.code || redirErr?.message);
           const friendlyErr = createFriendlyAuthError(redirErr, 'google-redirect');
           store.setAuthError(friendlyErr.message);
@@ -578,7 +578,7 @@ class FirebaseAuthService {
       if (typeof localStorage !== 'undefined') {
         localStorage.removeItem(STORAGE_KEY);
       }
-    } catch (e) {}
+    } catch { /* ignore */ }
 
     Sound.click();
     store.notify();

@@ -27,7 +27,7 @@ const num = (v) => (Number.isFinite(Number(v)) ? Number(v) : 0);
 
 function cleanText(value, max = 60) {
   if (typeof value !== 'string') return '';
-  return value.replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, max);
+  return value.replace(/\p{Cc}/gu, ' ').replace(/\s+/g, ' ').trim().slice(0, max);
 }
 
 /** Milliseconds timestamp of a log/history record, or NaN. */

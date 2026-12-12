@@ -681,7 +681,7 @@ export class RenderMesh {
  * Styled strictly in Stitch design system:
  * Electric Cyan, Emerald Green, Solar Amber, Midnight Slate.
  */
-export function createAvatarRig(options = {}) {
+export function createAvatarRig() {
   // Shared Primitives
   const geomSphere = createSphereGeometry(0.5, 12, 12);
   const geomCylinder = createCylinderGeometry(0.3, 0.3, 0.5, 12);
@@ -1014,7 +1014,7 @@ export function createAvatarRig(options = {}) {
  * 7. Dippy (Diplodocus): Electric Cyan & Amber spots, long neck & whip tail
  * 8. Spino (Spinosaurus): Emerald Green & Cyan glowing dorsal sail fin
  */
-export function createCoachRig(coachId = '2', options = {}) {
+export function createCoachRig(coachId = '2') {
   const cid = String(coachId);
 
   // Determine Coach Species & Primary Colors

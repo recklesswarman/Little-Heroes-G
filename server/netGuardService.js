@@ -19,7 +19,6 @@ import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { promises as dns } from 'node:dns';
 import os from 'node:os';
 import path from 'node:path';
-import { logger } from './logger.js';
 import {
   BEDTIME_GROUP, EXTEND_MINUTES, KIDS_GROUP, MAX_EXTEND_MINUTES, NETGUARD_TAG, REASON_TEXT, SAFE_HOSTS,
   buildRules, desiredState, isRoutineWindow, msUntil, normalizeClient, sanitizeSettings, sanitizeTablets

@@ -6,7 +6,7 @@
 
 import { Sound } from '../audio/sfx.js';
 import { getPetFaceProfile } from './petSkeletalFaceService.js';
-import { getGearItem, COLOR_DYES } from '../data/petGearStudioData.js';
+import { getGearItem } from '../data/petGearStudioData.js';
 import { createCanvasAnimationLoop } from '../utils/canvasAnimationLoop.js';
 import { createPetSpriteCache, drawCartoonEye } from '../utils/petCanvasRendering.js';
 
@@ -364,7 +364,7 @@ export class PetSkeletalBodyCanvas {
     }
   }
 
-  updateCapeCloth(dt) {
+  updateCapeCloth() {
     if (!this.capeCloth || this.capeCloth.length === 0) return;
 
     // Anchor node 0 to chest socket position

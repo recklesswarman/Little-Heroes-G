@@ -79,7 +79,7 @@ function approvalLink(appUrl, link) {
 
 function cleanField(value, max) {
   if (typeof value !== 'string') return '';
-  return value.replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, max);
+  return value.replace(/\p{Cc}/gu, ' ').replace(/\s+/g, ' ').trim().slice(0, max);
 }
 
 /** Build the ntfy request for an event, or null if the event is unknown. */

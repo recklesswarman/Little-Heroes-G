@@ -15,7 +15,8 @@
     "dev": "vite --host 0.0.0.0 --port 3000",
     "build": "vite build",
     "start": "node server.js",
-    "lint": "node --check src/main.js",
+    "lint": "eslint src server shared server.js",
+    "lint:worker": "eslint cloudflare-worker/worker.js",
     "preview": "vite preview --host 0.0.0.0 --port 3000",
     "test": "node scratch/run_all_tests.js"
   },
@@ -43,9 +44,12 @@
     "ws": "^8.23.1"
   },
   "devDependencies": {
+    "@eslint/js": "^10.0.1",
     "@firebase/rules-unit-testing": "^5.0.2",
     "@playwright/test": "1.65.2",
     "@tailwindcss/postcss": "^4.3.3",
+    "eslint": "^10.16.0",
+    "globals": "^17.15.0",
     "postcss": "^8.5.34",
     "tailwindcss": "^4.3.5",
     "vite": "^6.2.0",

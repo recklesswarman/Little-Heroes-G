@@ -87,7 +87,7 @@ export const REX_TOOL_DECLARATIONS = [
 ];
 
 function clip(value, max) {
-  return typeof value === 'string' ? value.replace(/[\u0000-\u001f\u007f]/g, ' ').trim().slice(0, max) : '';
+  return typeof value === 'string' ? value.replace(/\p{Cc}/gu, ' ').trim().slice(0, max) : '';
 }
 
 /** Keep only the fields the tools use, with size caps (the body is untrusted). */
@@ -276,9 +276,11 @@ function sanitizePromptInterests(list) {
   const out = [];
   for (const item of list) {
     if (typeof item !== 'string') continue;
-    const clean = item
-      .replace(/[\u0000-\u001f\u007f]/g, ' ')
-      .replace(/[^A-Za-z0-9 &'\-]/g, '')
+    const clean = Array.from(item, (ch) => {
+      const code = ch.charCodeAt(0);
+      return (code <= 0x1f || code === 0x7f) ? ' ' : ch;
+    }).join('')
+      .replace(/[^A-Za-z0-9 &'-]/g, '')
       .replace(/\s+/g, ' ')
       .trim()
       .slice(0, 24)
