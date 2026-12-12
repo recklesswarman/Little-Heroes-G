@@ -9345,10 +9345,10 @@ class Store {
   }
 
   /**
-   * Connect and link this device into an existing household via sync code.
+   * Connect and link this device into an existing household via sync code and optional parent invite token.
    * Verifies the household exists before mutating local auth/household state.
    */
-  async joinExistingHousehold(syncCode) {
+  async joinExistingHousehold(syncCode, inviteToken = '') {
     const cleanCode = (syncCode || '').trim().replace(/\s+/g, '').toUpperCase();
     if (!cleanCode || cleanCode.length < 4) {
       return {
@@ -9366,7 +9366,7 @@ class Store {
       };
     }
 
-    const joinRes = await this.syncService.joinHousehold(cleanCode, { requireExisting: true });
+    const joinRes = await this.syncService.joinHousehold(cleanCode, { requireExisting: true, inviteToken });
     if (!joinRes || joinRes.success !== true || joinRes.isNew === true) {
       return {
         success: false,

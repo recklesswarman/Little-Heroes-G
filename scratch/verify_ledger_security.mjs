@@ -65,9 +65,49 @@ async function run() {
     await hRef.update({ parentEmails: ['parent@example.com'] });
     const tabletJoin = await call(TABLET, 'joinHousehold', { deviceId: 'tablet_1', deviceLabel: 'Family Tablet' });
     assert.equal(tabletJoin.role, 'device', 'an anonymous uid in parentUids joins as a device');
-    await call(KID, 'joinHousehold', { deviceId: 'kid_1', deviceLabel: 'Kid Tablet' });
+    // Uninvited anonymous caller is rejected with permission-denied and writes no member doc
+    await rejects(call(KID, 'joinHousehold', { deviceId: 'kid_1', deviceLabel: 'Kid Tablet' }), 'permission-denied', 'uninvited anonymous join');
+    assert.equal((await hRef.collection('members').doc(KID.uid).get()).exists, false, 'uninvited caller must not create member doc');
+    // Uninvited anonymous caller cannot mint invite tokens
+    await rejects(call(KID, 'createInviteToken', {}), 'permission-denied', 'non-parent mints invite token');
+    // Verified Google parent can join without an invite token and mint invite tokens
     const gJoin = await call(GOOGLE_PARENT, 'joinHousehold', { deviceId: 'phone_1', deviceLabel: 'Parent Phone' });
     assert.equal(gJoin.role, 'device');
+    const kidInvite = await call(GOOGLE_PARENT, 'createInviteToken', {});
+    assert.ok(kidInvite.inviteToken && kidInvite.inviteToken.length >= 20, 'invite token has >=128 bits entropy');
+    // Private invites doc stores only a SHA-256 hash, never the raw secret
+    const invitesDoc = (await hRef.collection('private').doc('invites').get()).data();
+    assert.equal(JSON.stringify(invitesDoc).includes(kidInvite.inviteToken), false, 'raw invite token must not be stored in Firestore');
+    // Joining with an invalid token fails
+    await rejects(call(KID, 'joinHousehold', { deviceId: 'kid_1', deviceLabel: 'Kid Tablet', inviteToken: 'wrong-token-value' }), 'permission-denied', 'invalid invite token');
+    // Joining with the valid invite token succeeds once
+    const kidJoin = await call(KID, 'joinHousehold', { deviceId: 'kid_1', deviceLabel: 'Kid Tablet', inviteToken: kidInvite.inviteToken });
+    assert.equal(kidJoin.joined, true);
+    assert.equal(kidJoin.alreadyMember, false);
+    // Reusing the same single-use invite token from another anonymous UID fails
+    const KID2 = { uid: 'anon_kid_2', email: null, emailVerified: false, signInProvider: 'anonymous' };
+    await rejects(call(KID2, 'joinHousehold', { deviceId: 'kid_2', deviceLabel: 'Kid 2 Tablet', inviteToken: kidInvite.inviteToken }), 'permission-denied', 'reused invite token');
+    assert.equal((await hRef.collection('members').doc(KID2.uid).get()).exists, false, 'reused token must not create member doc');
+    // Expired invite token fails
+    const expInvite = await call(GOOGLE_PARENT, 'createInviteToken', { ttlMs: 60_000 }, NOW);
+    await rejects(call(KID2, 'joinHousehold', { deviceId: 'kid_2', inviteToken: expInvite.inviteToken }, NOW + 60_001), 'permission-denied', 'expired invite token');
+    // revokeInviteTokens immediately invalidates active invite tokens
+    const revInvite = await call(GOOGLE_PARENT, 'createInviteToken', {}, NOW);
+    const revRes = await call(GOOGLE_PARENT, 'revokeInviteTokens', {}, NOW + 100);
+    assert.equal(revRes.revoked, true);
+    assert.ok(revRes.revokedCount >= 1);
+    await rejects(call(KID2, 'joinHousehold', { deviceId: 'kid_2', inviteToken: revInvite.inviteToken }, NOW + 200), 'permission-denied', 'revoked invite token');
+    // Concurrent race with one single-use invite token: only one caller succeeds
+    const raceInvite = await call(GOOGLE_PARENT, 'createInviteToken', {}, NOW);
+    const RACE_A = { uid: 'anon_race_a', email: null, emailVerified: false, signInProvider: 'anonymous' };
+    const RACE_B = { uid: 'anon_race_b', email: null, emailVerified: false, signInProvider: 'anonymous' };
+    const raceResults = await Promise.allSettled([
+      call(RACE_A, 'joinHousehold', { deviceId: 'race_a', inviteToken: raceInvite.inviteToken }, NOW + 500),
+      call(RACE_B, 'joinHousehold', { deviceId: 'race_b', inviteToken: raceInvite.inviteToken }, NOW + 500)
+    ]);
+    assert.equal(raceResults.filter((r) => r.status === 'fulfilled').length, 1, 'exactly one concurrent caller may consume a single-use invite');
+    assert.equal(raceResults.filter((r) => r.status === 'rejected').length, 1, 'second concurrent caller must be rejected');
+    console.log('  ✅ invite-token enforcement (create, single-use, race, expiry, revoke) verified');
     console.log('  ✅ anonymous creator is not treated as a signed-in parent');
 
     // --- PIN: first-time setup from the anonymous tablet still works ---
@@ -130,8 +170,37 @@ async function run() {
     const hAfter = (await hRef.get()).data();
     assert.ok(hAfter.revokedUids.includes(KID.uid), 'revoking a device records its uid');
     await rejects(call(KID, 'joinHousehold', { deviceId: 'kid_new_id', deviceLabel: 'Kid Tablet' }, T), 'permission-denied', 'rejoin with a new deviceId');
+    // Even with a fresh anonymous UID and new deviceId, cannot join without a parent-issued invite token
+    const FRESH_ANON = { uid: 'anon_fresh_after_revoke', email: null, emailVerified: false, signInProvider: 'anonymous' };
+    await rejects(call(FRESH_ANON, 'joinHousehold', { deviceId: 'fresh_dev_1', deviceLabel: 'Fresh Tablet' }, T), 'permission-denied', 'fresh anon join after revoke');
+    assert.equal((await hRef.collection('members').doc(FRESH_ANON.uid).get()).exists, false, 'fresh uninvited anon must not create member doc');
+    // Parent with active PIN session can also mint an invite token
+    const pinSessionInvite = await call(TABLET, 'createInviteToken', {}, T);
+    assert.ok(pinSessionInvite.inviteToken, 'unlocked parent PIN session can create invite token');
+    // Even with a valid invite token, the revoked UID still cannot rejoin
+    await rejects(call(KID, 'joinHousehold', { deviceId: 'kid_new_id', inviteToken: pinSessionInvite.inviteToken }, T), 'permission-denied', 'revoked uid with valid invite');
     await rejects(call(KID, 'recordActivity', { heroId: 'hero_a', activityType: 'habit', activityId: 'brush_teeth' }, T), 'permission-denied', 'revoked device earns');
-    console.log('  ✅ a revoked tablet cannot rejoin by changing its deviceId');
+    console.log('  ✅ a revoked tablet cannot rejoin by changing its deviceId or anonymous UID');
+
+    // --- Acceptance probe: strictMemberReads household rejects uninvited anon-probe-1 ---
+    const probeRef = db.collection('households').doc('TEST1234');
+    await probeRef.set({
+      syncCode: 'TEST1234',
+      householdName: 'Probe Family',
+      ledgerMode: 'authoritative',
+      strictMemberReads: true,
+      parentUids: ['parent-google-uid'],
+      revokedDeviceIds: [],
+      revokedUids: []
+    });
+    const anonProbe1 = { uid: 'anon-probe-1', email: null, emailVerified: false, signInProvider: 'anonymous' };
+    await rejects(
+      dispatchLedgerAction(db, anonProbe1, { action: 'joinHousehold', code: 'TEST1234', args: { deviceId: 'probe-device-1' } }, { nowMs: T }),
+      'permission-denied',
+      'acceptance probe anon-probe-1'
+    );
+    assert.equal((await probeRef.collection('members').doc('anon-probe-1').get()).exists, false, 'members/anon-probe-1 must not exist');
+    console.log('  ✅ acceptance probe TEST1234 / anon-probe-1 rejected without creating member doc');
 
     // --- Passkeys only for the app's own sites ---
     await rejects(call(TABLET, 'passkeyRegisterBegin', { rpId: 'evil.example', origin: 'https://evil.example' }, T), 'permission-denied', 'passkey on another site');

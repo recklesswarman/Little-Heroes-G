@@ -224,10 +224,15 @@ async function run() {
         firstHero: { id: 'hero_1', name: 'Hero One', coins: 500, points: 200, level: 1 }
       }
     }, { nowMs: BASE_NOW });
+    const kidInvite = await dispatchLedgerAction(rawDb, PARENT_AUTH, {
+      action: 'createInviteToken',
+      code: CODE,
+      args: {}
+    }, { nowMs: BASE_NOW });
     await dispatchLedgerAction(rawDb, KID_AUTH, {
       action: 'joinHousehold',
       code: CODE,
-      args: { deviceId: 'kid_tablet', deviceLabel: 'Kid Tablet' }
+      args: { deviceId: 'kid_tablet', deviceLabel: 'Kid Tablet', inviteToken: kidInvite.inviteToken }
     }, { nowMs: BASE_NOW });
     await dispatchLedgerAction(rawDb, PARENT_AUTH, {
       action: 'setParentPin',

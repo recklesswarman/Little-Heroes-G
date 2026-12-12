@@ -68,10 +68,16 @@ async function run() {
     );
     assert.equal(created.created, true);
 
+    const { inviteToken: kidInvite } = await dispatchLedgerAction(adminDb, PARENT_AUTH, {
+      action: 'createInviteToken',
+      code: CODE,
+      args: {}
+    }, { nowMs: BASE_NOW });
+
     const j1 = await dispatchLedgerAction(adminDb, KID_AUTH, {
       action: 'joinHousehold',
       code: CODE,
-      args: { deviceId: 'dev_kid_1', deviceLabel: 'Kid Tablet' }
+      args: { deviceId: 'dev_kid_1', deviceLabel: 'Kid Tablet', inviteToken: kidInvite }
     }, { nowMs: BASE_NOW });
     assert.equal(j1.joined, true);
     assert.equal(j1.alreadyMember, false);

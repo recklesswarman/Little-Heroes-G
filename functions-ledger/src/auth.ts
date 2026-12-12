@@ -5,6 +5,10 @@ import { HttpsError } from "firebase-functions/v2/https";
 export const PIN_SESSION_TTL_MS = 20 * 60 * 1000;
 export const LOCKOUT_DURATION_MS = 15 * 60 * 1000;
 export const MAX_FAILED_ATTEMPTS = 5;
+export const INVITE_TOKEN_TTL_MS = 15 * 60 * 1000;
+export const MIN_INVITE_TTL_MS = 60 * 1000;
+export const MAX_INVITE_TTL_MS = 60 * 60 * 1000;
+export const MAX_ACTIVE_INVITES = 20;
 
 export interface AuthContext {
   uid: string;
@@ -159,14 +163,175 @@ export async function issueParentSession(
   return { expiresAt: new Date(expiresAtMs).toISOString(), expiresAtMs };
 }
 
+interface InviteRecord {
+  tokenHash: string;
+  createdAt: Timestamp | number | string;
+  expiresAt: Timestamp | number | string;
+  createdBy: string;
+  usedAt?: Timestamp | number | string | null;
+  usedBy?: string | null;
+  revokedAt?: Timestamp | number | string | null;
+}
+
+function parseTimestampMs(raw: unknown): number {
+  if (raw instanceof Timestamp) return raw.toMillis();
+  if (typeof raw === "number") return raw;
+  if (typeof raw === "string") return Date.parse(raw);
+  return NaN;
+}
+
+export function hashInviteToken(token: string): Buffer {
+  return crypto.createHash("sha256").update(token, "utf8").digest();
+}
+
+function isGoogleParentData(hData: FirebaseFirestore.DocumentData, auth: AuthContext): boolean {
+  if (!isRealAccount(auth)) return false;
+  const parentUids: string[] = Array.isArray(hData.parentUids) ? hData.parentUids : [];
+  if (parentUids.includes(auth.uid)) return true;
+  if (auth.emailVerified && auth.email && Array.isArray(hData.parentEmails)) {
+    return hData.parentEmails.includes(auth.email);
+  }
+  return false;
+}
+
+async function requireParentOrGoogleParent(
+  db: Firestore,
+  code: string,
+  auth: AuthContext,
+  nowMs: number
+): Promise<void> {
+  const hSnap = await householdRef(db, code).get();
+  if (!hSnap.exists) {
+    throw new HttpsError("not-found", "Household not found");
+  }
+  const hData = hSnap.data() || {};
+  const revokedUids: string[] = Array.isArray(hData.revokedUids) ? hData.revokedUids : [];
+  if (revokedUids.includes(auth.uid)) {
+    throw new HttpsError("permission-denied", "Device has been revoked");
+  }
+  if (isGoogleParentData(hData, auth)) {
+    return;
+  }
+  await requireParentSession(db, code, auth, nowMs);
+}
+
+export async function handleCreateInviteToken(
+  db: Firestore,
+  code: string,
+  auth: AuthContext,
+  args: Record<string, unknown>,
+  nowMs: number = Date.now()
+) {
+  await requireParentOrGoogleParent(db, code, auth, nowMs);
+
+  const requestedTtl = Number(args.ttlMs);
+  const ttlMs = Number.isFinite(requestedTtl)
+    ? Math.min(MAX_INVITE_TTL_MS, Math.max(MIN_INVITE_TTL_MS, Math.trunc(requestedTtl)))
+    : INVITE_TOKEN_TTL_MS;
+  const expiresAtMs = nowMs + ttlMs;
+  const nowTs = Timestamp.fromMillis(nowMs);
+  const expiresTs = Timestamp.fromMillis(expiresAtMs);
+
+  const inviteToken = crypto.randomBytes(16).toString("base64url");
+  const inviteId = crypto.randomBytes(8).toString("hex");
+  const tokenHash = hashInviteToken(inviteToken).toString("hex");
+  const invitesRef = householdRef(db, code).collection("private").doc("invites");
+
+  await db.runTransaction(async (tx) => {
+    const snap = await tx.get(invitesRef);
+    const existingTokens = (snap.exists && snap.data()?.tokens && typeof snap.data()?.tokens === "object")
+      ? (snap.data()?.tokens as Record<string, InviteRecord>)
+      : {};
+
+    // Prune expired, used, or revoked invites to keep the document small
+    const nextEntries: Array<[string, InviteRecord]> = [];
+    for (const [id, rec] of Object.entries(existingTokens)) {
+      if (!rec || rec.usedAt || rec.revokedAt) continue;
+      const expMs = parseTimestampMs(rec.expiresAt);
+      if (!Number.isFinite(expMs) || expMs <= nowMs) continue;
+      nextEntries.push([id, rec]);
+    }
+    nextEntries.sort((a, b) => parseTimestampMs(a[1].createdAt) - parseTimestampMs(b[1].createdAt));
+    while (nextEntries.length >= MAX_ACTIVE_INVITES) {
+      nextEntries.shift();
+    }
+
+    const nextTokens: Record<string, InviteRecord> = Object.fromEntries(nextEntries);
+    nextTokens[inviteId] = {
+      tokenHash,
+      createdAt: nowTs,
+      expiresAt: expiresTs,
+      createdBy: auth.uid,
+      usedAt: null,
+      usedBy: null,
+      revokedAt: null
+    };
+
+    tx.set(invitesRef, {
+      tokens: nextTokens,
+      updatedAt: nowTs
+    });
+  });
+
+  return {
+    inviteToken,
+    inviteId,
+    expiresAt: new Date(expiresAtMs).toISOString(),
+    expiresAtMs
+  };
+}
+
+export async function handleRevokeInviteTokens(
+  db: Firestore,
+  code: string,
+  auth: AuthContext,
+  nowMs: number = Date.now()
+) {
+  await requireParentOrGoogleParent(db, code, auth, nowMs);
+
+  const nowTs = Timestamp.fromMillis(nowMs);
+  const invitesRef = householdRef(db, code).collection("private").doc("invites");
+
+  const revokedCount = await db.runTransaction(async (tx) => {
+    const snap = await tx.get(invitesRef);
+    if (!snap.exists) {
+      return 0;
+    }
+    const existingTokens = (snap.data()?.tokens && typeof snap.data()?.tokens === "object")
+      ? (snap.data()?.tokens as Record<string, InviteRecord>)
+      : {};
+
+    let activeCount = 0;
+    for (const rec of Object.values(existingTokens)) {
+      if (!rec || rec.usedAt || rec.revokedAt) continue;
+      const expMs = parseTimestampMs(rec.expiresAt);
+      if (Number.isFinite(expMs) && expMs > nowMs) {
+        activeCount += 1;
+      }
+    }
+
+    tx.set(invitesRef, {
+      tokens: {},
+      revokedAt: nowTs,
+      revokedBy: auth.uid,
+      updatedAt: nowTs
+    });
+    return activeCount;
+  });
+
+  return { revoked: true, revokedCount };
+}
+
 export async function handleJoinHousehold(
   db: Firestore,
   code: string,
   auth: AuthContext,
-  args: Record<string, unknown>
+  args: Record<string, unknown>,
+  nowMs: number = Date.now()
 ) {
   const deviceId = String(args.deviceId || "").trim();
   const deviceLabel = String(args.deviceLabel || "Hero Device").trim().slice(0, 80);
+  const inviteToken = String(args.inviteToken || "").trim();
   const hRef = householdRef(db, code);
   const hSnap = await hRef.get();
   if (!hSnap.exists) {
@@ -181,7 +346,7 @@ export async function handleJoinHousehold(
 
   const parentUids: string[] = Array.isArray(hData.parentUids) ? hData.parentUids : [];
   const role = isRealAccount(auth) && parentUids.includes(auth.uid) ? "parent" : "device";
-  const nowTs = Timestamp.now();
+  const nowTs = Timestamp.fromMillis(nowMs);
   const memRef = hRef.collection("members").doc(auth.uid);
   const existing = await memRef.get();
 
@@ -195,15 +360,98 @@ export async function handleJoinHousehold(
     return { joined: true, alreadyMember: true, role };
   }
 
-  await memRef.set({
-    uid: auth.uid,
-    role,
-    deviceId,
-    deviceLabel,
-    joinedAt: nowTs,
-    lastSeenAt: nowTs
+  if (isGoogleParentData(hData, auth)) {
+    await memRef.set({
+      uid: auth.uid,
+      role,
+      deviceId,
+      deviceLabel,
+      joinedAt: nowTs,
+      lastSeenAt: nowTs
+    });
+    return { joined: true, alreadyMember: false, role };
+  }
+
+  if (!inviteToken) {
+    throw new HttpsError("permission-denied", "An invite token from a parent is required to join this household");
+  }
+
+  const providedHashBuf = hashInviteToken(inviteToken);
+  const invitesRef = hRef.collection("private").doc("invites");
+
+  return db.runTransaction(async (tx) => {
+    const txHSnap = await tx.get(hRef);
+    if (!txHSnap.exists) {
+      throw new HttpsError("not-found", "Household not found");
+    }
+    const txHData = txHSnap.data() || {};
+    const txRevoked: string[] = Array.isArray(txHData.revokedDeviceIds) ? txHData.revokedDeviceIds : [];
+    const txRevokedUids: string[] = Array.isArray(txHData.revokedUids) ? txHData.revokedUids : [];
+    if ((deviceId && txRevoked.includes(deviceId)) || txRevokedUids.includes(auth.uid)) {
+      throw new HttpsError("permission-denied", "Device has been revoked");
+    }
+
+    const txMemSnap = await tx.get(memRef);
+    if (txMemSnap.exists) {
+      tx.update(memRef, {
+        deviceId: deviceId || txMemSnap.data()?.deviceId || "",
+        deviceLabel,
+        role,
+        lastSeenAt: nowTs
+      });
+      return { joined: true, alreadyMember: true, role };
+    }
+
+    const invitesSnap = await tx.get(invitesRef);
+    const tokens = (invitesSnap.exists && invitesSnap.data()?.tokens && typeof invitesSnap.data()?.tokens === "object")
+      ? (invitesSnap.data()?.tokens as Record<string, InviteRecord>)
+      : {};
+
+    let matchedId: string | null = null;
+    for (const [id, rec] of Object.entries(tokens)) {
+      if (!rec || typeof rec.tokenHash !== "string") continue;
+      const storedBuf = Buffer.from(rec.tokenHash, "hex");
+      if (storedBuf.length === providedHashBuf.length && crypto.timingSafeEqual(providedHashBuf, storedBuf)) {
+        matchedId = id;
+      }
+    }
+
+    if (!matchedId) {
+      throw new HttpsError("permission-denied", "Invalid, expired, or already-used invite token");
+    }
+
+    const matched = tokens[matchedId];
+    const expMs = parseTimestampMs(matched.expiresAt);
+    if (matched.usedAt || matched.revokedAt || !Number.isFinite(expMs) || expMs <= nowMs) {
+      throw new HttpsError("permission-denied", "Invalid, expired, or already-used invite token");
+    }
+
+    const updatedTokens: Record<string, InviteRecord> = {
+      ...tokens,
+      [matchedId]: {
+        ...matched,
+        usedAt: nowTs,
+        usedBy: auth.uid
+      }
+    };
+
+    tx.set(invitesRef, {
+      ...(invitesSnap.data() || {}),
+      tokens: updatedTokens,
+      updatedAt: nowTs
+    });
+
+    tx.set(memRef, {
+      uid: auth.uid,
+      role,
+      deviceId,
+      deviceLabel,
+      joinedAt: nowTs,
+      lastSeenAt: nowTs
+    });
+
+    return { joined: true, alreadyMember: false, role };
   });
-  return { joined: true, alreadyMember: false, role };
 }
 
 export async function handleRevokeDevice(

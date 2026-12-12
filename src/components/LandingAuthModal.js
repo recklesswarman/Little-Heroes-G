@@ -22,6 +22,7 @@ let isJoinLoading = false;
 let familyNameDraft = null;
 let childNameDraft = '';
 let joinCodeDraft = '';
+let joinInviteTokenDraft = '';
 
 export function setLandingAuthUiState(next = {}) {
   if (typeof next.activeAuthTab === 'string') activeAuthTab = next.activeAuthTab;
@@ -36,6 +37,7 @@ function resetOnboardingDrafts() {
   familyNameDraft = null;
   childNameDraft = '';
   joinCodeDraft = '';
+  joinInviteTokenDraft = '';
   joinErrorMessage = '';
   isJoinLoading = false;
 }
@@ -49,6 +51,7 @@ export function renderLandingAuthModal() {
   if (lastDraftOwnerUid && draftOwnerUid !== lastDraftOwnerUid) {
     draftEmail = '';
     joinCodeDraft = '';
+    joinInviteTokenDraft = '';
     childNameDraft = '';
     familyNameDraft = null;
     joinErrorMessage = '';
@@ -620,6 +623,24 @@ function renderJoinHouseholdScreen() {
         </p>
       </div>
 
+      <div class="flex flex-col gap-1.5 text-left">
+        <label for="input-join-invite-token" class="font-headline text-xs font-black text-slate-200">
+          Parent Invite Token:
+        </label>
+        <input 
+          id="input-join-invite-token" 
+          type="text" 
+          value="${escapeHtml(joinInviteTokenDraft)}"
+          placeholder="Paste 15-min invite token from Parent Portal" 
+          autocomplete="off"
+          spellcheck="false"
+          class="bg-surface-container-high border-2 border-surface-container-highest focus:border-secondary rounded-2xl px-4 py-3 text-center text-sm font-mono font-bold text-white w-full focus:outline-hidden transition-all shadow-inner min-h-[48px]"
+        />
+        <p class="text-[11px] text-slate-400 font-medium text-center mt-0.5">
+          Required for new devices. Generate in Household Cloud Sync on a parent device.
+        </p>
+      </div>
+
       ${joinErrorMessage ? `
         <div id="join-error-banner" role="alert" class="flex items-center justify-between gap-3 p-3.5 rounded-2xl bg-secondary/10 border border-secondary/40">
           <div class="flex items-start gap-2.5 min-w-0 flex-1 text-left">
@@ -1000,9 +1021,12 @@ export function attachLandingAuthModalListeners() {
   const submitJoinCode = async () => {
     if (isJoinLoading) return;
     const codeInput = document.getElementById('input-join-code');
+    const inviteInput = document.getElementById('input-join-invite-token');
     const rawCode = codeInput ? codeInput.value : joinCodeDraft;
     const syncCode = (rawCode || '').trim().replace(/\s+/g, '').toUpperCase();
+    const inviteToken = (inviteInput ? inviteInput.value : joinInviteTokenDraft || '').trim();
     joinCodeDraft = syncCode;
+    joinInviteTokenDraft = inviteToken;
 
     if (!syncCode || syncCode.length < 4) {
       joinErrorMessage = 'Please enter a valid household sync code (e.g. HERO-8K4M9P2X or HERO-1234).';
@@ -1018,7 +1042,7 @@ export function attachLandingAuthModalListeners() {
     store.notify();
 
     try {
-      const result = await store.joinExistingHousehold(syncCode);
+      const result = await store.joinExistingHousehold(syncCode, inviteToken);
       if (result?.success) {
         resetOnboardingDrafts();
         Sound.fanfare();
@@ -1038,6 +1062,13 @@ export function attachLandingAuthModalListeners() {
       store.notify();
     }
   };
+
+  const joinInviteInput = document.getElementById('input-join-invite-token');
+  if (joinInviteInput) {
+    joinInviteInput.addEventListener('input', (e) => {
+      joinInviteTokenDraft = e.target?.value || '';
+    });
+  }
 
   // 8. Join Existing Household Form Submit
   const joinHouseholdForm = document.getElementById('join-household-form');

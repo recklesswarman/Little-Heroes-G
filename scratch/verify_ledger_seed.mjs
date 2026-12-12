@@ -71,7 +71,8 @@ async function run() {
     firstHero: { id: 'hero_a', name: 'Hero A', coins: 1000, points: 200, level: 1 }
   });
   await hRef.update({ stateSnapshot: LEGACY_STATE });
-  await call(TABLET, 'joinHousehold', { deviceId: 'tablet_1', deviceLabel: 'Family Tablet' });
+  const { inviteToken: tabletInvite } = await call(PARENT, 'createInviteToken', {});
+  await call(TABLET, 'joinHousehold', { deviceId: 'tablet_1', deviceLabel: 'Family Tablet', inviteToken: tabletInvite });
 
   const dry = await seedHousehold(db, CODE, { nowMs: NOW });
   assert.equal(dry.apply, false);

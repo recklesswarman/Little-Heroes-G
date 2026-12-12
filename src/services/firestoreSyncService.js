@@ -591,12 +591,15 @@ class FirestoreSyncService {
 
   /**
    * Safely join an existing household and immediately subscribe to its live real-time stream.
-   * Accepts an optional second options object: { requireExisting?: boolean, timeoutMs?: number }.
+   * Accepts an optional second argument: either an `inviteToken` string or an options object
+   * `{ requireExisting?: boolean, timeoutMs?: number, inviteToken?: string }`.
    */
   async joinHousehold(code) {
-    const options = arguments.length > 1 && arguments[1] && typeof arguments[1] === 'object'
-      ? arguments[1]
-      : {};
+    const secondArg = arguments.length > 1 ? arguments[1] : undefined;
+    const options = secondArg && typeof secondArg === 'object' ? secondArg : {};
+    const inviteToken = typeof secondArg === 'string'
+      ? secondArg.trim()
+      : String(options.inviteToken || '').trim();
     const requireExisting = options.requireExisting !== false;
     const timeoutMs = Number(options.timeoutMs) > 0
       ? Number(options.timeoutMs)
@@ -608,6 +611,26 @@ class FirestoreSyncService {
     if (!cleanCode || !/^[A-Z0-9_-]{4,32}$/.test(cleanCode)) {
       return { success: false, code: 'INVALID_CODE', error: 'Please enter a valid household code.' };
     }
+
+    const enrollViaLedger = async () => {
+      try {
+        await ledgerClient.joinHouseholdWithInvite(
+          cleanCode,
+          inviteToken,
+          this.deviceId,
+          this.getDeviceName()
+        );
+      } catch (err) {
+        const errCode = String(err?.code || '').toLowerCase();
+        if (errCode === 'permission-denied' || errCode === 'functions/permission-denied') {
+          const permErr = new Error(err?.message || 'A valid parent invite token is required to join this household.');
+          permErr.code = 'PERMISSION_DENIED';
+          throw permErr;
+        }
+        // Non-fatal for not-found (fresh/missing household) or unavailable (offline/local mode)
+        console.warn('[firestoreSync] joinHousehold ledger notice:', err?.code || err?.message || err);
+      }
+    };
 
     let verifiedCloudData = null;
 
@@ -636,6 +659,7 @@ class FirestoreSyncService {
         const snap = await Promise.race([
           (async () => {
             await this._ensureAuthReady();
+            await enrollViaLedger();
             return this._fetchHouseholdDoc(cleanCode);
           })(),
           lookupTimeout
@@ -652,6 +676,13 @@ class FirestoreSyncService {
 
         verifiedCloudData = typeof snap.data === 'function' ? (snap.data() || null) : null;
       } catch (err) {
+        if (err?.code === 'PERMISSION_DENIED') {
+          return {
+            success: false,
+            code: 'PERMISSION_DENIED',
+            error: err.message || 'A valid parent invite token is required to join this household.'
+          };
+        }
         if (err?.code === 'TIMEOUT' || err?.code === 'timeout' || err?.code === 'deadline-exceeded') {
           return {
             success: false,
@@ -669,6 +700,18 @@ class FirestoreSyncService {
       }
     } else {
       await this._ensureAuthReady();
+      try {
+        await enrollViaLedger();
+      } catch (err) {
+        if (err?.code === 'PERMISSION_DENIED') {
+          return {
+            success: false,
+            code: 'PERMISSION_DENIED',
+            error: err.message || 'A valid parent invite token is required to join this household.'
+          };
+        }
+        throw err;
+      }
     }
 
     const docRef = this._doc(db, "households", cleanCode);

@@ -56,7 +56,8 @@ async function run() {
       code: CODE,
       args: { name: 'Bridge Family', timeZone: 'America/New_York', firstHero: { id: 'hero_a', name: 'Hero A', coins: 500, points: 300, level: 1 } }
     });
-    await dispatchLedgerAction(db, TABLET, { action: 'joinHousehold', code: CODE, args: { deviceId: 'tablet_1', deviceLabel: 'Family Tablet' } });
+    const { inviteToken: tabletInvite } = await dispatchLedgerAction(db, SETUP_PARENT, { action: 'createInviteToken', code: CODE, args: {} });
+    await dispatchLedgerAction(db, TABLET, { action: 'joinHousehold', code: CODE, args: { deviceId: 'tablet_1', deviceLabel: 'Family Tablet', inviteToken: tabletInvite } });
     await dispatchLedgerAction(db, SETUP_PARENT, { action: 'setParentPin', code: CODE, args: { newPin: '2580' } });
     await dispatchLedgerAction(db, TABLET, { action: 'verifyParentPin', code: CODE, args: { pin: '2580' } });
     await hRef.update({ ledgerMode: 'authoritative' });
