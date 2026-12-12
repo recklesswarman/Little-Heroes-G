@@ -9,6 +9,8 @@ const LINK_SESSION_STORAGE_KEY = 'stitch_persistent_link_session';
 const SLIDING_WINDOW_MS = 30 * 24 * 60 * 60 * 1000;
 // Check and slide interval: 15 minutes
 const SLIDE_CHECK_INTERVAL_MS = 15 * 60 * 1000;
+// Minimum interval between cloud sliding-window writes (30 minutes)
+const SLIDE_THROTTLE_MS = 30 * 60 * 1000;
 
 export function isPermissionDeniedError(err) {
   if (!err) return false;
@@ -115,6 +117,30 @@ class PersistentLinkService {
   }
 
   /**
+   * Check whether the local session already matches the user and household
+   * within the active sliding-window throttle interval.
+   */
+  isSessionCurrent({ userId, email, householdCode, token } = {}, now = Date.now()) {
+    const existing = this.session;
+    if (!existing || existing.status !== 'linked' || now >= existing.expiresAt) {
+      return false;
+    }
+    const normalizedCode = (householdCode || store.getState().household.syncCode || 'HERO-8842').trim().toUpperCase();
+    const normalizedEmail = (email || '').trim().toLowerCase();
+    const existingCode = (existing.householdCode || '').trim().toUpperCase();
+    const existingEmail = (existing.email || '').trim().toLowerCase();
+    const lastSlidAt = Number(existing.lastSlidAt) || 0;
+    return Boolean(
+      existing.refreshToken &&
+      (!token || existing.refreshToken === token) &&
+      (existing.userId || '') === (userId || '') &&
+      existingEmail === normalizedEmail &&
+      existingCode === normalizedCode &&
+      (now - lastSlidAt) < SLIDE_THROTTLE_MS
+    );
+  }
+
+  /**
    * Establish or extend a persistent link session for an authenticated user.
    * Uses the sliding window approach (RFC 6749 Section 6):
    * PRESERVES the existing refreshToken / credential ID without rotating it!
@@ -124,6 +150,10 @@ class PersistentLinkService {
     const existing = this.session;
 
     const resolvedHouseholdCode = (householdCode || store.getState().household.syncCode || 'HERO-8842').trim().toUpperCase();
+
+    if (this.isSessionCurrent({ userId, email, householdCode: resolvedHouseholdCode, token }, now)) {
+      return existing;
+    }
 
     // Use existing refreshToken if available to prevent rotation race conditions
     const isSameLinkOwner = existing && existing.refreshToken && (
@@ -176,7 +206,7 @@ class PersistentLinkService {
 
     const now = Date.now();
     // Only slide if at least 30 minutes have elapsed since last slide to preserve write quota
-    if (now - this.session.lastSlidAt < 30 * 60 * 1000) {
+    if (now - this.session.lastSlidAt < SLIDE_THROTTLE_MS) {
       return;
     }
 
