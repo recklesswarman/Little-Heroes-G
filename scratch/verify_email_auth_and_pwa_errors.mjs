@@ -340,8 +340,7 @@ const persistedRaw = localStorage.getItem('stitch_persistent_link_session');
 assert(persistedRaw, 'Persistent link metadata must be stored in localStorage');
 const persistedObj = JSON.parse(persistedRaw);
 assert.strictEqual(persistedObj.householdCode, 'HERO-4242', 'Persisted metadata must retain householdCode');
-// The uid (not a secret) is kept so a reload can tell whose link it is; email stays out.
-assert.strictEqual(persistedObj.userId, 'uid_private_check', 'Persisted metadata keeps the link owner uid');
+assert.strictEqual(persistedObj.userId, undefined, 'Persisted localStorage metadata must not store userId');
 assert.strictEqual(persistedObj.email, undefined, 'Persisted localStorage metadata must not store email');
 assert.strictEqual(persistentLink.getSession().userId, 'uid_private_check', 'In-memory session retains userId');
 // After a reload, another account on the same household must not inherit this refresh token.

@@ -84,9 +84,6 @@ class PersistentLinkService {
     try {
       if (session) {
         const persistedMetadata = {
-          // The uid is not a secret; keeping it lets a reload tell whose link this is, so another
-          // account on the same device and household never inherits this refresh token.
-          userId: session.userId || '',
           householdCode: session.householdCode,
           refreshToken: session.refreshToken,
           issuedAt: session.issuedAt,
@@ -159,6 +156,8 @@ class PersistentLinkService {
     }
 
     // Use existing refreshToken if available to prevent rotation race conditions
+    // Only an in-memory session knows its owner (identity is never written to localStorage), so after
+    // a reload no account, including another parent on the same household, inherits the old token.
     const isSameLinkOwner = Boolean(
       existing && existing.refreshToken && existing.userId && userId && existing.userId === userId
     );
