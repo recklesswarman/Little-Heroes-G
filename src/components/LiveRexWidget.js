@@ -99,65 +99,76 @@ export function renderRexAvatarSvg({ isListening = false, isThinking = false, is
   `;
 }
 
+export const COMPANION_DOCK_HIDDEN_VIEWS = new Set([
+  'parent_portal',
+  'battle',
+  'ar_battle',
+  'dental_battle',
+  'boost',
+  '/boost'
+]);
+
+export function shouldShowDockedCompanion(activeView) {
+  const view = activeView ?? store.getState()?.activeView;
+  return !COMPANION_DOCK_HIDDEN_VIEWS.has(view);
+}
+
 export function renderLiveRexWidget() {
   const state = store.getState();
+  if (!shouldShowDockedCompanion(state.activeView)) {
+    return '';
+  }
+
   const liveRex = state.liveRex || {};
   const isSpeaking = Boolean(liveRex.isSpeaking) || isRexSpeaking();
   const activePet = store.getActivePet?.() || { id: 'rex', name: 'Rex the Dino', emoji: '🦖' };
   const petName = escapeHtml(activePet.name || 'Rex the Dino');
   const petId = String(activePet.id || 'rex');
 
-  const isBattleView = ['battle', 'ar_battle', 'dental_battle', 'boost', '/boost'].includes(state.activeView);
-  const positionClasses = isBattleView
-    ? 'bottom-[42%] right-2 sm:bottom-24 sm:right-5'
-    : 'bottom-20 right-3 sm:bottom-24 sm:right-5';
-
   return `
-    <div id="live-rex-container" class="fixed ${positionClasses} z-50 flex items-center justify-center select-none">
-      <button
-        id="live-rex-floating-btn"
-        type="button"
-        aria-label="Tap ${petName} for a hero cheer"
-        title="Tap ${petName}"
-        class="relative w-12 h-12 sm:w-13 sm:h-13 rounded-full bg-[#09141e] border-3 ${
+    <button
+      id="live-rex-floating-btn"
+      type="button"
+      aria-label="Tap ${petName} for a hero cheer"
+      title="Tap ${petName}"
+      class="relative w-10 h-10 sm:w-11 sm:h-11 min-w-lg sm:min-w-[44px] min-h-lg sm:min-h-[44px] rounded-full bg-[#09141e] border-2 ${
+        isSpeaking
+          ? 'border-[#00d2d3] ring-2 ring-[#10b981]/60 shadow-[0_0_16px_rgba(0,210,211,0.65)] scale-105'
+          : 'border-[#10b981] hover:border-[#00d2d3] shadow-[0_3px_10px_rgba(0,0,0,0.45)] hover:scale-105'
+      } flex items-center justify-center p-0.5 transition-all duration-200 active:scale-95 cursor-pointer group shrink-0 select-none"
+    >
+      <!-- Animated Aura Ripples (Visual Response Indicator - Zero Text Bubble) -->
+      <span
+        id="live-rex-speaking-rings"
+        class="absolute -inset-1 rounded-full border-2 border-[#00d2d3] pointer-events-none transition-opacity duration-200 ${
+          isSpeaking ? 'opacity-90 animate-ping' : 'opacity-0'
+        }"
+      ></span>
+
+      <!-- Animated Procedural Skeletal Companion Face -->
+      <div class="w-full h-full rounded-full overflow-hidden flex items-center justify-center bg-[#0f2334] pointer-events-none">
+        ${renderPetSkeletalFaceViewer({
+          canvasId: 'floating-mascot-skeletal-canvas',
+          petId,
+          width: 40,
+          height: 40,
+          isInteractive: false,
+          className: 'w-full h-full pointer-events-none'
+        })}
+      </div>
+
+      <!-- Subtle Audio Motion Badge -->
+      <div
+        id="live-rex-status-badge"
+        class="absolute -bottom-0.5 -right-0.5 w-4 h-4 rounded-full flex items-center justify-center shadow-md border border-[#09141e] pointer-events-none transition-all ${
           isSpeaking
-            ? 'border-[#00d2d3] ring-4 ring-[#10b981]/50 shadow-[0_0_24px_rgba(0,210,211,0.65)] scale-105'
-            : 'border-[#10b981]/80 hover:border-[#00d2d3] shadow-[0_6px_16px_rgba(0,0,0,0.55)] hover:scale-105'
-        } flex items-center justify-center p-0.5 transition-all duration-200 active:scale-90 cursor-pointer group"
+            ? 'bg-[#00d2d3] text-slate-950 animate-bounce'
+            : 'bg-[#10b981] text-slate-950 group-hover:bg-[#ffb961]'
+        }"
       >
-        <!-- Animated Aura Ripples (Visual Response Indicator - Zero Text Bubble) -->
-        <span
-          id="live-rex-speaking-rings"
-          class="absolute -inset-1.5 rounded-full border-2 border-[#00d2d3] pointer-events-none transition-opacity duration-200 ${
-            isSpeaking ? 'opacity-90 animate-ping' : 'opacity-0'
-          }"
-        ></span>
-
-        <!-- Animated Procedural Skeletal Companion Face -->
-        <div class="w-full h-full rounded-full overflow-hidden flex items-center justify-center bg-[#0f2334] pointer-events-none">
-          ${renderPetSkeletalFaceViewer({
-            canvasId: 'floating-mascot-skeletal-canvas',
-            petId,
-            width: 48,
-            height: 48,
-            isInteractive: false,
-            className: 'w-full h-full pointer-events-none'
-          })}
-        </div>
-
-        <!-- Subtle Audio Motion Badge -->
-        <div
-          id="live-rex-status-badge"
-          class="absolute -bottom-0.5 -right-0.5 w-5 h-5 rounded-full flex items-center justify-center text-[10px] shadow-md border-2 border-[#09141e] pointer-events-none transition-all ${
-            isSpeaking
-              ? 'bg-[#00d2d3] text-slate-950 animate-bounce'
-              : 'bg-[#10b981] text-slate-950 group-hover:bg-[#ffb961]'
-          }"
-        >
-          <span class="material-symbols-outlined text-[12px]">${isSpeaking ? 'volume_up' : 'pets'}</span>
-        </div>
-      </button>
-    </div>
+        <span class="material-symbols-outlined" style="font-size: 10px; line-height: 1;">${isSpeaking ? 'volume_up' : 'pets'}</span>
+      </div>
+    </button>
   `;
 }
 
@@ -170,30 +181,30 @@ function syncFloatingWidgetVisualState(speaking) {
   if (speaking) {
     floatRig?.startSpeaking?.();
     if (btn) {
-      btn.classList.remove('border-[#10b981]/80');
-      btn.classList.add('border-[#00d2d3]', 'ring-4', 'ring-[#10b981]/50', 'shadow-[0_0_24px_rgba(0,210,211,0.65)]', 'scale-105');
+      btn.classList.remove('border-[#10b981]');
+      btn.classList.add('border-[#00d2d3]', 'ring-2', 'ring-[#10b981]/60', 'shadow-[0_0_16px_rgba(0,210,211,0.65)]', 'scale-105');
     }
     if (rings) {
       rings.classList.remove('opacity-0');
       rings.classList.add('opacity-90', 'animate-ping');
     }
     if (badge) {
-      badge.className = 'absolute -bottom-0.5 -right-0.5 w-5 h-5 rounded-full flex items-center justify-center text-[10px] shadow-md border-2 border-[#09141e] pointer-events-none transition-all bg-[#00d2d3] text-slate-950 animate-bounce';
-      badge.innerHTML = '<span class="material-symbols-outlined text-[12px]">volume_up</span>';
+      badge.className = 'absolute -bottom-0.5 -right-0.5 w-4 h-4 rounded-full flex items-center justify-center shadow-md border border-[#09141e] pointer-events-none transition-all bg-[#00d2d3] text-slate-950 animate-bounce';
+      badge.innerHTML = '<span class="material-symbols-outlined" style="font-size: 10px; line-height: 1;">volume_up</span>';
     }
   } else {
     floatRig?.stopSpeaking?.();
     if (btn) {
-      btn.classList.remove('border-[#00d2d3]', 'ring-4', 'ring-[#10b981]/50', 'shadow-[0_0_24px_rgba(0,210,211,0.65)]', 'scale-105');
-      btn.classList.add('border-[#10b981]/80');
+      btn.classList.remove('border-[#00d2d3]', 'ring-2', 'ring-[#10b981]/60', 'shadow-[0_0_16px_rgba(0,210,211,0.65)]', 'scale-105');
+      btn.classList.add('border-[#10b981]');
     }
     if (rings) {
       rings.classList.remove('opacity-90', 'animate-ping');
       rings.classList.add('opacity-0');
     }
     if (badge) {
-      badge.className = 'absolute -bottom-0.5 -right-0.5 w-5 h-5 rounded-full flex items-center justify-center text-[10px] shadow-md border-2 border-[#09141e] pointer-events-none transition-all bg-[#10b981] text-slate-950 group-hover:bg-[#ffb961]';
-      badge.innerHTML = '<span class="material-symbols-outlined text-[12px]">pets</span>';
+      badge.className = 'absolute -bottom-0.5 -right-0.5 w-4 h-4 rounded-full flex items-center justify-center shadow-md border border-[#09141e] pointer-events-none transition-all bg-[#10b981] text-slate-950 group-hover:bg-[#ffb961]';
+      badge.innerHTML = '<span class="material-symbols-outlined" style="font-size: 10px; line-height: 1;">pets</span>';
     }
   }
 }

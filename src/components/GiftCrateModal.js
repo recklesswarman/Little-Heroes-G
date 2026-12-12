@@ -85,13 +85,12 @@ export function renderGiftCrateModal() {
         <div class="absolute -top-24 -left-24 w-72 h-72 bg-amber-500/20 rounded-full blur-3xl pointer-events-none"></div>
         <div class="absolute -bottom-24 -right-24 w-72 h-72 bg-purple-500/20 rounded-full blur-3xl pointer-events-none"></div>
 
-        <!-- Close button if opened -->
-        ${isOpened ? `
-          <button type="button" onclick="window.closeGiftCrateModal && window.closeGiftCrateModal()" 
-            class="absolute top-4 right-4 w-11 h-11 min-w-[44px] min-h-[44px] rounded-full bg-white/10 hover:bg-white/20 text-white flex items-center justify-center text-lg active:scale-95 transition-colors" title="Close Gift Crate" aria-label="Close Gift Crate">
-            ✕
-          </button>
-        ` : ''}
+        <!-- Close button (always visible for both unopened and opened crates) -->
+        <button id="gift-crate-close-btn" type="button" onclick="window.closeGiftCrateModal && window.closeGiftCrateModal()" 
+          aria-label="Close gift crate"
+          class="absolute top-4 right-4 z-10 w-11 h-11 min-w-[44px] min-h-[44px] rounded-full bg-white/10 hover:bg-white/20 text-white flex items-center justify-center text-lg active:scale-95 transition-colors cursor-pointer" title="Close Gift Crate">
+          ✕
+        </button>
 
         <!-- Header -->
         <div class="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-linear-to-r ${categoryColor} text-white text-xs font-bold uppercase tracking-wider mb-3 shadow-lg">
@@ -232,6 +231,17 @@ export function attachGiftCrateListeners() {
     store.state.activeUnboxingCrateId = null;
     store.notify();
   };
+
+  if (typeof document !== 'undefined') {
+    const backdrop = document.getElementById('gift-crate-modal-backdrop');
+    if (backdrop) {
+      backdrop.addEventListener('click', (e) => {
+        if (e.target === backdrop) {
+          window.closeGiftCrateModal?.();
+        }
+      });
+    }
+  }
 
   window.unboxGiftCrate = (crateId) => {
     const crate = (store.state.pendingGiftCrates || []).find(c => c.id === crateId);

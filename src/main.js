@@ -22,7 +22,6 @@ import { renderOnboardingWizardModal, attachOnboardingWizardModalListeners } fro
 import { renderPetLockerModal, attachPetLockerModalListeners } from './components/PetLockerModal.js';
 import { renderMysterySurpriseModal, attachMysterySurpriseModalListeners } from './components/MysterySurpriseModal.js';
 import { renderHygieneReminderModal, attachHygieneReminderModalListeners } from './components/HygieneReminderModal.js';
-import { renderLiveRexWidget, attachLiveRexWidgetListeners } from './components/LiveRexWidget.js';
 import { geminiLiveService } from './services/geminiLiveService.js';
 import { rexEngine } from './services/rexCompanionEngine.js';
 import { stopRex, warmUpVoiceEngine } from './services/voiceService.js';
@@ -512,7 +511,6 @@ function _renderAppInternal() {
       ${renderPetLockerModal()}
       ${renderMysterySurpriseModal()}
       ${renderHygieneReminderModal()}
-      ${renderLiveRexWidget()}
       ${renderGiftCrateWidget()}
       ${renderGiftCrateModal()}
     </div>
@@ -529,7 +527,6 @@ function _renderAppInternal() {
   attachPetLockerModalListeners();
   attachMysterySurpriseModalListeners();
   attachHygieneReminderModalListeners();
-  attachLiveRexWidgetListeners();
   attachGiftCrateListeners();
   attachViewListeners();
   restoreFieldDrafts(savedFieldDrafts);
@@ -634,6 +631,10 @@ function handleStateUpdate() {
 window.addEventListener('keydown', (e) => {
   if (e.key === 'Escape') {
     store.closeReward();
+    if (store.getState().activeUnboxingCrateId) {
+      store.state.activeUnboxingCrateId = null;
+      store.notify();
+    }
     window.dispatchEvent(new CustomEvent('close-parent-lock'));
     window.dispatchEvent(new CustomEvent('close-household-modal'));
     if (store.getState().liveRex?.isOpen) {

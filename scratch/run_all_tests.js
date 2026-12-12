@@ -270,7 +270,9 @@ const testFiles = [
   // Guided first-visit hero setup wizard & inline profile editing:
   'scratch/verify_onboarding_and_inline_profile_edit.mjs',
   // Sanctuary hub consolidation, unified 4-slot gear state, legacy redirects & ProfileView theme dedup:
-  'scratch/verify_sanctuary_hub_and_gear_consolidation.mjs'
+  'scratch/verify_sanctuary_hub_and_gear_consolidation.mjs',
+  // Docked companion cheer in TopHeader & shell accessibility guards:
+  'scratch/verify_shell_a11y_and_docked_companion.mjs'
 ];
 
 const TIMEOUT_MS = 180000;

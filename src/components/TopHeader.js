@@ -4,6 +4,7 @@ import { escapeHtml } from '../utils/escapeHtml.js';
 import { safeImageUrl } from '../utils/safeImageUrl.js';
 import { walletService } from '../services/walletService.js';
 import { CURRENCIES } from '../../shared/ledger/currencies.js';
+import { renderLiveRexWidget, attachLiveRexWidgetListeners } from './LiveRexWidget.js';
 import { renderToggleButton } from '../utils/ariaControls.js';
 
 /** Short build id for the header badge, e.g. 'v1.0.0-6f8c88f' -> '6f8c88f'. */
@@ -54,6 +55,9 @@ export function renderTopHeader() {
           <span class="text-sm sm:text-base">🌙</span>
           <span class="font-headline text-xs font-black text-[#ffb961] hidden sm:inline">Bedtime</span>
         </button>
+
+        <!-- Docked Companion Cheer Avatar (hidden on battle & parent views) -->
+        ${renderLiveRexWidget()}
       </div>
 
       <!-- Right: Dual Currencies (Points ⭐ & Coins 🪙), Sound & Parent Gate -->
@@ -138,4 +142,5 @@ export function attachTopHeaderListeners() {
       window.dispatchEvent(new CustomEvent('open-parent-modal'));
     });
   }
+  attachLiveRexWidgetListeners();
 }

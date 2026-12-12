@@ -40,7 +40,7 @@ export const onSnapshot = (ref, cb) => globalThis.__FS__.listen(ref.path, cb);`,
   'firebase-storage.js': `export const getStorage = () => ({}); export const ref = () => ({}); export const uploadBytes = async () => ({}); export const getDownloadURL = async () => ''; export const uploadBytesResumable = () => ({}); export const uploadString = async () => ({}); export const deleteObject = async () => ({}); export const listAll = async () => ({ items: [], prefixes: [] }); export const getMetadata = async () => ({});`,
   'sound.js': `export const Sound = new Proxy({}, { get: () => () => {} }); export function initTactileSoundEngine() {}`,
   'confetti.js': `export default function confetti() {}`,
-  'voice.js': `export const COMPANION_VOICE_PROFILES = {}; export const cleanDialogueText = (t) => t; export const unlockVoiceAudio = () => {}; export const stopRex = () => {}; export const stopCompanionAudio = () => {}; export const isRexSpeaking = () => false; export const isCompanionSpeaking = () => false; export const selectPreferredVoice = () => null; export const getCompanionVoiceParams = () => ({}); export const speakCompanion = async () => {}; export const previewRexPersona = async () => {}; export const prewarmPhrasesAudio = async () => 0; export const speakRex = async () => {};`,
+  'voice.js': `export const COMPANION_VOICE_PROFILES = {}; export const cleanDialogueText = (t) => t; export const unlockVoiceAudio = () => {}; export const warmUpVoiceEngine = () => {}; export const stopRex = () => {}; export const stopCompanionAudio = () => {}; export const isRexSpeaking = () => false; export const isCompanionSpeaking = () => false; export const selectPreferredVoice = () => null; export const getCompanionVoiceParams = () => ({}); export const speakCompanion = async () => {}; export const previewRexPersona = async () => {}; export const prewarmPhrasesAudio = async () => 0; export const speakRex = async () => {};`,
   'celebration.js': `export function triggerInteractiveCelebration() {} export function closeInteractiveCelebration() {}`,
   'firebaseai.js': `export const SPLINE_3D_PRESETS = {}; export const firebaseAI = {}; export const THREE_D_ASSETS = []; export const getThreeDAssetsByCategory = () => []; export const matchBestThreeDAsset = () => null;`,
   'cloudfunctions.js': `export const cloudFunctionsService = { chatWithPet: async () => ({}), verifyChoreSubmission: async () => ({}), getParentInsights: async () => ({}), updateCompanionSettings: async () => ({}), generateDailyMicroQuests: async () => ({ success: true, quests: [] }) }; export const cloudFunctions = cloudFunctionsService;`,
@@ -51,7 +51,7 @@ export const onSnapshot = (ref, cb) => globalThis.__FS__.listen(ref.path, cb);`,
   'heroagentservice.js': `export const checkProactiveTriggerAGY = async () => {};`,
   'photomodal.js': `export const chorePhotoProofModal = { open: () => {} };`,
   'geminilive.js': `export const geminiLiveService = {};`,
-  'liverex.js': `export const renderRexAvatarSvg = () => '';`,
+  'liverex.js': `export const renderRexAvatarSvg = () => ''; export const renderLiveRexWidget = () => ''; export const attachLiveRexWidgetListeners = () => {};`,
   'voiceprompts.js': `export const voicePrompts = {};`,
   'entry.js': `
 import { store } from '${REPO}/src/state/store.js';
@@ -96,7 +96,7 @@ const map = [
   [/services\/heroAgentService\.js$/, 'heroagentservice.js'],
   [/ChorePhotoProofModal\.js$/, 'photomodal.js'],
   [/services\/geminiLiveService\.js$/, 'geminilive.js'],
-  [/components\/LiveRexWidget\.js$/, 'liverex.js'],
+  [/LiveRexWidget\.js$/, 'liverex.js'],
   [/utils\/voicePrompts\.js$/, 'voiceprompts.js']
 ];
 
