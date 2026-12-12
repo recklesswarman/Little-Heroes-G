@@ -9141,10 +9141,10 @@ class Store {
 
   /**
    * Initialize a fresh, isolated household for a verified parent user.
-   * Generates a unique sync code (HERO-XXXXXXXX) and dentists/parents approved starter habits.
+   * Generates a unique 13-character sync code (HERO-XXXXXXXX) and starter habits.
    */
   async initNewHousehold({ familyName, childName, avatar, parentUser }) {
-    const randomCode = 'HERO-' + generateHouseholdCodeSuffix(8);
+    const randomCode = `HERO-${generateHouseholdCodeSuffix(8)}`;
     const user = parentUser || this.state.household?.parentUser;
 
     const ownerRecord = user ? {
@@ -9329,23 +9329,33 @@ class Store {
 
   /**
    * Connect and link this device into an existing household via sync code.
+   * Verifies the household exists before mutating local auth/household state.
    */
   async joinExistingHousehold(syncCode) {
-    const cleanCode = (syncCode || '').trim().toUpperCase();
+    const cleanCode = (syncCode || '').trim().replace(/\s+/g, '').toUpperCase();
     if (!cleanCode || cleanCode.length < 4) {
-      return { success: false, error: 'Please enter a valid household sync code (e.g. HERO-XXXXXXXX).' };
+      return {
+        success: false,
+        code: 'INVALID_CODE',
+        error: 'Please enter a valid household sync code (e.g. HERO-8K4M9P2X or HERO-8842).'
+      };
     }
 
     if (!this.syncService || typeof this.syncService.joinHousehold !== 'function') {
-      return { success: false, error: 'Cloud sync is unavailable right now. Please connect to the internet and try again.' };
+      return {
+        success: false,
+        code: 'OFFLINE',
+        error: 'Cloud sync is unavailable right now. Please connect to the internet and try again.'
+      };
     }
 
-    const joinRes = await this.syncService.joinHousehold(cleanCode);
+    const joinRes = await this.syncService.joinHousehold(cleanCode, { requireExisting: true });
     if (!joinRes || joinRes.success !== true || joinRes.isNew === true) {
       return {
         success: false,
-        notFound: Boolean(joinRes?.notFound || joinRes?.isNew),
-        error: joinRes?.error || `No household was found for sync code "${cleanCode}". Please verify the code on your family device and try again.`
+        code: joinRes?.code || ((joinRes?.notFound || joinRes?.isNew) ? 'NOT_FOUND' : 'JOIN_FAILED'),
+        notFound: Boolean(joinRes?.notFound || joinRes?.isNew || joinRes?.code === 'NOT_FOUND'),
+        error: joinRes?.error || `No household was found for sync code "${cleanCode}". Check the code in your Parent Portal and try again.`
       };
     }
 

@@ -240,6 +240,8 @@ const testFiles = [
   'scratch/verify_fail_closed_safety_telemetry.mjs',
   // Structured usage logs and threshold ntfy alerts across all 5 runtimes:
   'scratch/verify_usage_logs_and_ntfy_alerts.mjs',
+  // Auth wall modal & join validation hardening:
+  'scratch/verify_auth_wall_hardening.mjs',
   // Performance: HTTP revalidation, lazy server imports & parallel wallet hydration:
   'scratch/verify_perf_revalidation_and_hydration.mjs',
   // Household onboarding validation, 13-char sync codes, and avatar-click draft preservation:
