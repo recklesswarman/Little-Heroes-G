@@ -262,7 +262,7 @@ export function renderDashboardView() {
               Rex Spoken Voice Guide Active (Age 3-4)
               <span class="bg-primary/20 text-primary text-[8px] font-black uppercase px-2 py-0.5 rounded-full">Easy Mode</span>
             </span>
-            <span class="text-[11px] text-on-surface-variant font-bold block truncate">Tap any quest card to hear Rex explain and guide you through it!</span>
+            <span class="text-[11px] text-on-surface-variant font-bold block leading-snug">Tap any card to hear Rex. Tap the green Done check or Battle to finish!</span>
           </div>
         </div>
         <button id="dash-voice-welcome-btn" class="w-full sm:w-auto bg-linear-to-r from-primary to-emerald-500 text-on-primary font-headline text-xs font-black px-4 py-2.5 min-h-[44px] rounded-xl chunky-btn flex items-center justify-center gap-1.5 hover:brightness-110 active:scale-95 shadow-md shrink-0 animate-pulse border-2 border-primary-container" title="Listen to Rex's daily guidance">
@@ -464,16 +464,31 @@ export function renderDashboardView() {
                   : 'border-surface-container-highest bg-surface-container'
               } w-full max-w-full min-w-0 transition-all cursor-pointer">
                 <div class="flex items-center gap-2.5 sm:gap-3 flex-1 min-w-0">
-                  <!-- Dedicated Material Symbol Container -->
-                  <div class="flex items-center justify-center w-11 h-11 sm:w-12 sm:h-12 rounded-xl bg-slate-800 text-amber-400 border border-slate-700/50 shadow-inner shrink-0">
-                    <span class="material-symbols-outlined text-2xl select-none" style="font-variation-settings: 'FILL' 1;">
-                      ${h.icon || 'star'}
+                  <!-- Dedicated Material Symbol Container with Speaker Badge -->
+                  <div class="relative shrink-0">
+                    <div class="flex items-center justify-center w-11 h-11 sm:w-12 sm:h-12 rounded-xl bg-slate-800 text-amber-400 border border-slate-700/50 shadow-inner">
+                      <span class="material-symbols-outlined text-2xl select-none" style="font-variation-settings: 'FILL' 1;">
+                        ${h.icon || 'star'}
+                      </span>
+                    </div>
+                    <span class="quest-speaker-badge absolute -bottom-1 -right-1 w-5 h-5 rounded-full bg-emerald-500 border-2 border-surface-container flex items-center justify-center text-[#062419] shadow-xs overflow-hidden" aria-hidden="true" title="Tap card to hear Rex">
+                      <span class="material-symbols-outlined font-black leading-none select-none" style="font-size: 12px; line-height: 1; font-variation-settings: 'FILL' 1;">volume_up</span>
                     </span>
                   </div>
                   <div class="flex flex-col min-w-0 flex-1">
-                    <h3 class="font-headline text-sm sm:text-base font-bold text-inverse-surface leading-snug truncate">
-                      <button type="button" data-habit-card-id="${h.id}" data-is-ar="${isToothbrushHabit ? 'true' : 'false'}" class="stretched-action btn-reset habit-card-primary-btn w-full truncate text-left">${escapeHtml(h.title)}</button>
-                    </h3>
+                    <div class="flex items-center gap-2 min-w-0">
+                      <h3 class="font-headline text-sm sm:text-base font-bold text-inverse-surface leading-snug truncate min-w-0">
+                        <button type="button" data-habit-card-id="${h.id}" data-is-ar="${isToothbrushHabit ? 'true' : 'false'}" aria-label="${escapeHtml(h.title)}, hear Rex explain" title="Tap card to hear Rex" class="stretched-action btn-reset habit-card-primary-btn w-full truncate text-left">${escapeHtml(h.title)}</button>
+                      </h3>
+                      <span class="quest-speaking-pill hidden items-center gap-1 bg-emerald-500/20 border border-emerald-400/50 text-emerald-300 text-[10px] font-black px-2 py-0.5 rounded-full shrink-0 whitespace-nowrap" aria-live="polite">
+                        <span aria-hidden="true" class="flex items-end gap-0.5 h-2.5">
+                          <span class="w-0.5 h-1.5 bg-emerald-400 rounded-full animate-pulse"></span>
+                          <span class="w-0.5 h-2.5 bg-emerald-400 rounded-full animate-pulse"></span>
+                          <span class="w-0.5 h-1 bg-emerald-400 rounded-full animate-pulse"></span>
+                        </span>
+                        <span>Rex is speaking...</span>
+                      </span>
+                    </div>
                     <p class="text-xs text-on-surface-variant line-clamp-1 mt-0.5">${escapeHtml(h.desc)}</p>
                     ${isNeedsRedo ? `
                       <p class="text-[11px] text-amber-300 font-bold mt-1 flex items-center gap-1">
@@ -488,7 +503,7 @@ export function renderDashboardView() {
                       <span class="text-tertiary flex items-center gap-0.5 whitespace-nowrap">
                         <span class="material-symbols-outlined text-sm">star</span> +${h.points} Points
                       </span>
-                      <button type="button" data-habit-proof-id="${h.id}" class="habit-proof-btn relative z-10 inline-flex items-center gap-1 ${isPending ? 'bg-amber-500/25 border-amber-500/50 text-amber-300' : 'bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 border-amber-500/40'} border font-headline text-[10px] sm:text-xs font-bold px-2 py-0.5 rounded-xl min-h-[36px] active:scale-95 shadow-xs transition-all shrink-0" title="Snap photo proof for +5 bonus tokens!">
+                      <button type="button" data-habit-proof-id="${h.id}" aria-label="Add photo proof for ${escapeHtml(h.title)}" class="habit-proof-btn relative z-10 inline-flex items-center gap-1 ${isPending ? 'bg-amber-500/25 border-amber-500/50 text-amber-300' : 'bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 border-amber-500/40'} border font-headline text-[10px] sm:text-xs font-bold px-2 py-0.5 rounded-xl min-h-[36px] active:scale-95 shadow-xs transition-all shrink-0" title="Snap photo proof for +5 bonus tokens!">
                         <span class="material-symbols-outlined text-sm">photo_camera</span>
                         <span>${isPending ? 'Photo Added 📸' : 'Photo +5🪙'}</span>
                       </button>
@@ -500,18 +515,20 @@ export function renderDashboardView() {
                 ${
                   isToothbrushHabit
                     ? `
-                  <div class="flex items-center justify-center shrink-0">
-                    <button type="button" data-habit-ar-id="${h.id}" class="habit-ar-launch-btn relative z-10 ${isPending ? 'bg-amber-400 border-amber-700 text-slate-950' : 'bg-error-container border-red-950 text-on-error-container'} font-headline text-xs font-black min-h-[56px] px-4 py-2.5 rounded-2xl chunky-btn shadow-chunky-sm flex items-center gap-1.5 hover:brightness-110 active:scale-95 shrink-0" title="${isPending ? 'Toothbrush Battle Submitted (Pending Parent)' : 'Launch Toothbrush AR Battle'}">
-                      <span class="material-symbols-outlined text-base">${isPending ? 'hourglass_top' : 'play_arrow'}</span> ${isPending ? 'Pending' : 'Battle'}
+                  <div class="flex items-center justify-center shrink-0 pl-2.5 sm:pl-3 border-l border-slate-700/70">
+                    <button type="button" data-habit-ar-id="${h.id}" aria-label="${isPending ? `${escapeHtml(h.title)} submitted, pending parent approval` : `Start ${escapeHtml(h.title)} AR Battle`}" class="habit-ar-launch-btn relative z-10 ${isPending ? 'bg-amber-400 border-amber-700 text-slate-950' : 'bg-error-container border-red-950 text-on-error-container'} font-headline text-xs font-black min-w-[56px] min-h-[56px] px-4 py-2.5 rounded-2xl chunky-btn shadow-chunky-sm flex items-center justify-center gap-1.5 hover:brightness-110 active:scale-95 shrink-0" title="${isPending ? 'Toothbrush Battle Submitted (Pending Parent)' : 'Launch Toothbrush AR Battle'}">
+                      <span class="material-symbols-outlined text-base">${isPending ? 'hourglass_top' : 'play_arrow'}</span>
+                      <span>${isPending ? 'Pending' : 'Battle'}</span>
                     </button>
                   </div>
                 `
                     : `
-                  <div class="flex items-center justify-center shrink-0">
-                    <button type="button" data-habit-id="${h.id}" class="habit-check-btn tactile-check-btn ${btnClass} rounded-2xl w-14 h-14 min-w-[56px] min-h-[56px] sm:w-16 sm:h-16 sm:min-w-xl sm:min-h-xl flex items-center justify-center shrink-0 active:scale-95 shadow-chunky-sm relative z-10" title="${btnTitle}" aria-label="${btnTitle}: ${escapeHtml(h.title)}">
-                      <span class="material-symbols-outlined text-2xl sm:text-3xl font-black text-white" style="font-variation-settings: 'FILL' 1;">
-                        check
+                  <div class="flex items-center justify-center shrink-0 pl-2.5 sm:pl-3 border-l border-slate-700/70">
+                    <button type="button" data-habit-id="${h.id}" aria-label="${isPending ? `Waiting for parent approval on ${escapeHtml(h.title)}` : `Mark ${escapeHtml(h.title)} as Done`}" class="habit-check-btn tactile-check-btn ${btnClass} rounded-2xl w-14 h-14 min-w-[56px] min-h-[56px] sm:w-16 sm:h-16 sm:min-w-xl sm:min-h-xl flex flex-col items-center justify-center gap-0.5 shrink-0 active:scale-95 shadow-chunky-sm relative z-10" title="${btnTitle}">
+                      <span class="material-symbols-outlined text-xl sm:text-2xl font-black leading-none ${isPending ? 'text-slate-950' : 'text-white'}" style="font-variation-settings: 'FILL' 1;">
+                        ${isPending ? 'hourglass_top' : 'check'}
                       </span>
+                      <span class="font-headline font-black uppercase leading-none ${isPending ? 'text-[8px] sm:text-[9px] tracking-tight text-slate-950' : 'text-[9px] sm:text-[10px] tracking-wider text-white'}">${isPending ? 'Pending' : 'Done'}</span>
                       ${pendingBadgeHtml}
                     </button>
                   </div>
@@ -587,10 +604,15 @@ export function renderDashboardView() {
                   : 'border-surface-container-highest bg-surface-container'
               } w-full max-w-full min-w-0 transition-all cursor-pointer">
                 <div class="flex items-center gap-2.5 sm:gap-3 flex-1 min-w-0">
-                  <!-- Dedicated Material Symbol Container -->
-                  <div class="flex items-center justify-center w-11 h-11 sm:w-12 sm:h-12 rounded-xl bg-slate-800 text-emerald-400 border border-slate-700/50 shadow-inner shrink-0">
-                    <span class="material-symbols-outlined text-2xl select-none" style="font-variation-settings: 'FILL' 1;">
-                      ${t.icon || 'star'}
+                  <!-- Dedicated Material Symbol Container with Speaker Badge -->
+                  <div class="relative shrink-0">
+                    <div class="flex items-center justify-center w-11 h-11 sm:w-12 sm:h-12 rounded-xl bg-slate-800 text-emerald-400 border border-slate-700/50 shadow-inner">
+                      <span class="material-symbols-outlined text-2xl select-none" style="font-variation-settings: 'FILL' 1;">
+                        ${t.icon || 'star'}
+                      </span>
+                    </div>
+                    <span class="quest-speaker-badge absolute -bottom-1 -right-1 w-5 h-5 rounded-full bg-emerald-500 border-2 border-surface-container flex items-center justify-center text-[#062419] shadow-xs overflow-hidden" aria-hidden="true" title="Tap card to hear Rex">
+                      <span class="material-symbols-outlined font-black leading-none select-none" style="font-size: 12px; line-height: 1; font-variation-settings: 'FILL' 1;">volume_up</span>
                     </span>
                   </div>
                   <div class="flex flex-col min-w-0 flex-1">
@@ -598,9 +620,19 @@ export function renderDashboardView() {
                       <span class="text-[9px] font-black uppercase text-secondary bg-surface-container-high px-2 py-0.5 rounded-md">${t.timeWindow}</span>
                       ${t.isAR ? `<span class="text-[9px] font-black uppercase text-error bg-error/15 px-2 py-0.5 rounded-md">AR Mode</span>` : ''}
                     </div>
-                    <h3 class="font-headline text-sm sm:text-base font-bold text-inverse-surface leading-snug truncate mt-0.5">
-                      <button type="button" data-task-card-id="${t.id}" data-is-ar="${t.isAR ? 'true' : 'false'}" class="stretched-action btn-reset task-card-primary-btn w-full truncate text-left">${escapeHtml(t.title)}</button>
-                    </h3>
+                    <div class="flex items-center gap-2 min-w-0 mt-0.5">
+                      <h3 class="font-headline text-sm sm:text-base font-bold text-inverse-surface leading-snug truncate min-w-0">
+                        <button type="button" data-task-card-id="${t.id}" data-is-ar="${t.isAR ? 'true' : 'false'}" aria-label="${escapeHtml(t.title)}, hear Rex explain" title="Tap card to hear Rex" class="stretched-action btn-reset task-card-primary-btn w-full truncate text-left">${escapeHtml(t.title)}</button>
+                      </h3>
+                      <span class="quest-speaking-pill hidden items-center gap-1 bg-emerald-500/20 border border-emerald-400/50 text-emerald-300 text-[10px] font-black px-2 py-0.5 rounded-full shrink-0 whitespace-nowrap" aria-live="polite">
+                        <span aria-hidden="true" class="flex items-end gap-0.5 h-2.5">
+                          <span class="w-0.5 h-1.5 bg-emerald-400 rounded-full animate-pulse"></span>
+                          <span class="w-0.5 h-2.5 bg-emerald-400 rounded-full animate-pulse"></span>
+                          <span class="w-0.5 h-1 bg-emerald-400 rounded-full animate-pulse"></span>
+                        </span>
+                        <span>Rex is speaking...</span>
+                      </span>
+                    </div>
                     ${isNeedsRedo ? `
                       <p class="text-[11px] text-amber-300 font-bold mt-1 flex items-center gap-1">
                         <span class="material-symbols-outlined text-xs">restart_alt</span> Rex says: Let's do a quick redo and earn those rewards!
@@ -615,7 +647,7 @@ export function renderDashboardView() {
                         <span class="material-symbols-outlined text-sm">star</span> +${t.points} Points
                       </span>
                       ${!t.isAR ? `
-                        <button type="button" data-task-proof-id="${t.id}" class="task-proof-btn relative z-10 inline-flex items-center gap-1 ${isPending ? 'bg-amber-500/25 border-amber-500/50 text-amber-300' : 'bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 border-amber-500/40'} border font-headline text-[10px] sm:text-xs font-bold px-2 py-0.5 rounded-xl min-h-[36px] active:scale-95 shadow-xs transition-all shrink-0" title="Snap photo proof for +5 bonus tokens!">
+                        <button type="button" data-task-proof-id="${t.id}" aria-label="Add photo proof for ${escapeHtml(t.title)}" class="task-proof-btn relative z-10 inline-flex items-center gap-1 ${isPending ? 'bg-amber-500/25 border-amber-500/50 text-amber-300' : 'bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 border-amber-500/40'} border font-headline text-[10px] sm:text-xs font-bold px-2 py-0.5 rounded-xl min-h-[36px] active:scale-95 shadow-xs transition-all shrink-0" title="Snap photo proof for +5 bonus tokens!">
                           <span class="material-symbols-outlined text-sm">photo_camera</span>
                           <span>${isPending ? 'Photo Added 📸' : 'Photo +5🪙'}</span>
                         </button>
@@ -628,18 +660,20 @@ export function renderDashboardView() {
                 ${
                   t.isAR
                     ? `
-                  <div class="flex items-center justify-center shrink-0">
-                    <button type="button" data-task-ar-id="${t.id}" class="task-ar-launch-btn relative z-10 ${isPending ? 'bg-amber-400 border-amber-700 text-slate-950' : 'bg-error-container border-red-950 text-on-error-container'} font-headline text-xs font-black min-h-[56px] px-4 py-2.5 rounded-2xl chunky-btn shadow-chunky-sm flex items-center gap-1.5 hover:brightness-110 active:scale-95 shrink-0" title="${isPending ? 'Toothbrush Battle Submitted (Pending Parent)' : 'Launch Toothbrush AR Battle'}">
-                      <span class="material-symbols-outlined text-base">${isPending ? 'hourglass_top' : 'play_arrow'}</span> ${isPending ? 'Pending' : 'Battle'}
+                  <div class="flex items-center justify-center shrink-0 pl-2.5 sm:pl-3 border-l border-slate-700/70">
+                    <button type="button" data-task-ar-id="${t.id}" aria-label="${isPending ? `${escapeHtml(t.title)} submitted, pending parent approval` : `Start ${escapeHtml(t.title)} AR Battle`}" class="task-ar-launch-btn relative z-10 ${isPending ? 'bg-amber-400 border-amber-700 text-slate-950' : 'bg-error-container border-red-950 text-on-error-container'} font-headline text-xs font-black min-w-[56px] min-h-[56px] px-4 py-2.5 rounded-2xl chunky-btn shadow-chunky-sm flex items-center justify-center gap-1.5 hover:brightness-110 active:scale-95 shrink-0" title="${isPending ? 'Toothbrush Battle Submitted (Pending Parent)' : 'Launch Toothbrush AR Battle'}">
+                      <span class="material-symbols-outlined text-base">${isPending ? 'hourglass_top' : 'play_arrow'}</span>
+                      <span>${isPending ? 'Pending' : 'Battle'}</span>
                     </button>
                   </div>
                 `
                     : `
-                  <div class="flex items-center justify-center shrink-0">
-                    <button type="button" data-task-id="${t.id}" class="task-check-btn tactile-check-btn ${btnClass} rounded-2xl w-14 h-14 min-w-[56px] min-h-[56px] sm:w-16 sm:h-16 sm:min-w-xl sm:min-h-xl flex items-center justify-center shrink-0 active:scale-95 shadow-chunky-sm relative z-10" title="${btnTitle}" aria-label="${btnTitle}: ${escapeHtml(t.title)}">
-                      <span class="material-symbols-outlined text-2xl sm:text-3xl font-black text-white" style="font-variation-settings: 'FILL' 1;">
-                        check
+                  <div class="flex items-center justify-center shrink-0 pl-2.5 sm:pl-3 border-l border-slate-700/70">
+                    <button type="button" data-task-id="${t.id}" aria-label="${isPending ? `Waiting for parent approval on ${escapeHtml(t.title)}` : `Mark ${escapeHtml(t.title)} as Done`}" class="task-check-btn tactile-check-btn ${btnClass} rounded-2xl w-14 h-14 min-w-[56px] min-h-[56px] sm:w-16 sm:h-16 sm:min-w-xl sm:min-h-xl flex flex-col items-center justify-center gap-0.5 shrink-0 active:scale-95 shadow-chunky-sm relative z-10" title="${btnTitle}">
+                      <span class="material-symbols-outlined text-xl sm:text-2xl font-black leading-none ${isPending ? 'text-slate-950' : 'text-white'}" style="font-variation-settings: 'FILL' 1;">
+                        ${isPending ? 'hourglass_top' : 'check'}
                       </span>
+                      <span class="font-headline font-black uppercase leading-none ${isPending ? 'text-[8px] sm:text-[9px] tracking-tight text-slate-950' : 'text-[9px] sm:text-[10px] tracking-wider text-white'}">${isPending ? 'Pending' : 'Done'}</span>
                       ${pendingBadgeHtml}
                     </button>
                   </div>
@@ -715,9 +749,14 @@ export function renderDashboardView() {
                     : 'border-tertiary/40 bg-surface-container'
                 } w-full max-w-full min-w-0 transition-all cursor-pointer">
                   <div class="flex items-center gap-2.5 sm:gap-3 flex-1 min-w-0">
-                    <div class="flex items-center justify-center w-11 h-11 sm:w-12 sm:h-12 rounded-xl bg-slate-800 text-tertiary border border-slate-700/50 shadow-inner shrink-0">
-                      <span class="material-symbols-outlined text-2xl select-none" style="font-variation-settings: 'FILL' 1;">
-                        ${q.icon || 'auto_awesome'}
+                    <div class="relative shrink-0">
+                      <div class="flex items-center justify-center w-11 h-11 sm:w-12 sm:h-12 rounded-xl bg-slate-800 text-tertiary border border-slate-700/50 shadow-inner">
+                        <span class="material-symbols-outlined text-2xl select-none" style="font-variation-settings: 'FILL' 1;">
+                          ${q.icon || 'auto_awesome'}
+                        </span>
+                      </div>
+                      <span class="quest-speaker-badge absolute -bottom-1 -right-1 w-5 h-5 rounded-full bg-emerald-500 border-2 border-surface-container flex items-center justify-center text-[#062419] shadow-xs overflow-hidden" aria-hidden="true" title="Tap card to hear Rex">
+                        <span class="material-symbols-outlined font-black leading-none select-none" style="font-size: 12px; line-height: 1; font-variation-settings: 'FILL' 1;">volume_up</span>
                       </span>
                     </div>
                     <div class="flex flex-col min-w-0 flex-1">
@@ -725,9 +764,19 @@ export function renderDashboardView() {
                         <span class="text-[9px] font-black uppercase text-tertiary bg-tertiary/10 px-2 py-0.5 rounded-md border border-tertiary/20">${q.timeWindow || 'Daily'}</span>
                         <span class="text-[9px] font-bold text-on-surface-variant italic truncate max-w-[140px]">${q.petCheer || 'Let\'s do it!'}</span>
                       </div>
-                      <h3 class="font-headline text-sm sm:text-base font-bold text-inverse-surface leading-snug truncate mt-0.5">
-                        <button type="button" data-ai-quest-card-id="${q.id}" class="stretched-action btn-reset ai-quest-card-primary-btn w-full truncate text-left">${escapeHtml(q.title)}</button>
-                      </h3>
+                      <div class="flex items-center gap-2 min-w-0 mt-0.5">
+                        <h3 class="font-headline text-sm sm:text-base font-bold text-inverse-surface leading-snug truncate min-w-0">
+                          <button type="button" data-ai-quest-card-id="${q.id}" aria-label="${escapeHtml(q.title)}, hear Rex explain" title="Tap card to hear Rex" class="stretched-action btn-reset ai-quest-card-primary-btn w-full truncate text-left">${escapeHtml(q.title)}</button>
+                        </h3>
+                        <span class="quest-speaking-pill hidden items-center gap-1 bg-emerald-500/20 border border-emerald-400/50 text-emerald-300 text-[10px] font-black px-2 py-0.5 rounded-full shrink-0 whitespace-nowrap" aria-live="polite">
+                          <span aria-hidden="true" class="flex items-end gap-0.5 h-2.5">
+                            <span class="w-0.5 h-1.5 bg-emerald-400 rounded-full animate-pulse"></span>
+                            <span class="w-0.5 h-2.5 bg-emerald-400 rounded-full animate-pulse"></span>
+                            <span class="w-0.5 h-1 bg-emerald-400 rounded-full animate-pulse"></span>
+                          </span>
+                          <span>Rex is speaking...</span>
+                        </span>
+                      </div>
                       <p class="text-xs text-on-surface-variant line-clamp-1 mt-0.5">${escapeHtml(q.description)}</p>
                       
                       <div class="flex items-center flex-wrap gap-1.5 sm:gap-2 text-[11px] sm:text-xs font-black mt-1">
@@ -742,11 +791,12 @@ export function renderDashboardView() {
                     </div>
                   </div>
 
-                  <div class="flex items-center justify-center shrink-0">
-                    <button type="button" data-ai-quest-id="${q.id}" class="ai-quest-check-btn tactile-check-btn ${btnClass} rounded-2xl w-14 h-14 min-w-[56px] min-h-[56px] sm:w-16 sm:h-16 sm:min-w-xl sm:min-h-xl flex items-center justify-center shrink-0 active:scale-95 shadow-chunky-sm relative z-10" title="${btnTitle}" aria-label="${btnTitle}: ${escapeHtml(q.title)}">
-                      <span class="material-symbols-outlined text-2xl sm:text-3xl font-black text-white" style="font-variation-settings: 'FILL' 1;">
-                        check
+                  <div class="flex items-center justify-center shrink-0 pl-2.5 sm:pl-3 border-l border-slate-700/70">
+                    <button type="button" data-ai-quest-id="${q.id}" aria-label="${isPending ? `Waiting for parent approval on ${escapeHtml(q.title)}` : `Mark ${escapeHtml(q.title)} as Done`}" class="ai-quest-check-btn tactile-check-btn ${btnClass} rounded-2xl w-14 h-14 min-w-[56px] min-h-[56px] sm:w-16 sm:h-16 sm:min-w-xl sm:min-h-xl flex flex-col items-center justify-center gap-0.5 shrink-0 active:scale-95 shadow-chunky-sm relative z-10" title="${btnTitle}">
+                      <span class="material-symbols-outlined text-xl sm:text-2xl font-black leading-none ${isPending ? 'text-slate-950' : 'text-white'}" style="font-variation-settings: 'FILL' 1;">
+                        ${isPending ? 'hourglass_top' : 'check'}
                       </span>
+                      <span class="font-headline font-black uppercase leading-none ${isPending ? 'text-[8px] sm:text-[9px] tracking-tight text-slate-950' : 'text-[9px] sm:text-[10px] tracking-wider text-white'}">${isPending ? 'Pending' : 'Done'}</span>
                       ${pendingBadgeHtml}
                     </button>
                   </div>
@@ -779,11 +829,61 @@ export function renderDashboardView() {
 }
 
 let lastSpokenHeroId = null;
+let activeSpeakingCard = null;
+let activeSpeakingTimer = null;
+let activeSpeakingMinEnd = 0;
 
-function triggerQuestVoice(title = '', id = '', desc = '') {
+function clearSpeakingCardHighlight() {
+  if (activeSpeakingTimer) {
+    clearTimeout(activeSpeakingTimer);
+    activeSpeakingTimer = null;
+  }
+  if (activeSpeakingCard) {
+    activeSpeakingCard.classList.remove('quest-card-speaking');
+    activeSpeakingCard.removeAttribute('data-speaking');
+    activeSpeakingCard = null;
+  }
+  activeSpeakingMinEnd = 0;
+}
+
+function highlightSpeakingCard(card) {
+  clearSpeakingCardHighlight();
+  if (!card) return () => {};
+  activeSpeakingCard = card;
+  card.classList.add('quest-card-speaking');
+  card.setAttribute('data-speaking', 'true');
+  activeSpeakingMinEnd = Date.now() + 2200;
+
+  const safetyTimer = setTimeout(() => {
+    if (activeSpeakingCard === card) {
+      clearSpeakingCardHighlight();
+    }
+  }, 4500);
+  if (typeof safetyTimer?.unref === 'function') safetyTimer.unref();
+  activeSpeakingTimer = safetyTimer;
+
+  return () => {
+    if (activeSpeakingCard !== card) return;
+    const remaining = activeSpeakingMinEnd - Date.now();
+    if (remaining <= 0) {
+      clearSpeakingCardHighlight();
+    } else {
+      if (activeSpeakingTimer) clearTimeout(activeSpeakingTimer);
+      const settleTimer = setTimeout(() => {
+        if (activeSpeakingCard === card) {
+          clearSpeakingCardHighlight();
+        }
+      }, remaining);
+      if (typeof settleTimer?.unref === 'function') settleTimer.unref();
+      activeSpeakingTimer = settleTimer;
+    }
+  };
+}
+
+function triggerQuestVoice(title = '', id = '', desc = '', onEnded = null) {
   const currentHeroId = store.getState().selectedHero?.id;
   if (id && store.isTaskPendingApproval(id, currentHeroId)) {
-    speakRex("This quest is waiting for Parent to verify and approve your Gold Points in the Parent Portal!");
+    speakRex("This quest is waiting for Parent to verify and approve your Gold Points in the Parent Portal!", onEnded);
     return;
   }
 
@@ -793,25 +893,25 @@ function triggerQuestVoice(title = '', id = '', desc = '') {
   if (t.includes('brush') || t.includes('teeth') || t.includes('dentist')) {
     speakRex(isEasy
       ? "Time to brush our teeth and defeat the sugar villains! Scrub circles all over your teeth!"
-      : "Time to brush our teeth and defeat the sugar villains!");
+      : "Time to brush our teeth and defeat the sugar villains!", onEnded);
   } else if (t.includes('feed') || t.includes('snack') || t.includes('fruit') || t.includes('pet')) {
     speakRex(isEasy
       ? "Yummy snack time! Let's feed our pet companion delicious healthy food!"
-      : "Yummy snack time! Let's feed our pet companion!");
+      : "Yummy snack time! Let's feed our pet companion!", onEnded);
   } else if (t.includes('toy') || t.includes('clean') || t.includes('tidy') || t.includes('bed')) {
     speakRex(isEasy
       ? "Toy cleanup time! Let's put our toys away together with super hero tidy power!"
-      : "Toy cleanup time! Super hero tidy power!");
+      : "Toy cleanup time! Super hero tidy power!", onEnded);
   } else if (t.includes('water') || t.includes('drink')) {
-    speakRex("Gulp gulp! Super hero hydration power!");
+    speakRex("Gulp gulp! Super hero hydration power!", onEnded);
   } else if (t.includes('hand') || t.includes('soap') || t.includes('wash')) {
-    speakRex("Scrub scrub suds! Clean hands make us strong and healthy!");
+    speakRex("Scrub scrub suds! Clean hands make us strong and healthy!", onEnded);
   } else if (t.includes('kind') || t.includes('share') || t.includes('hug')) {
-    speakRex("Super hero kindness makes the whole world brighter!");
+    speakRex("Super hero kindness makes the whole world brighter!", onEnded);
   } else {
     speakRex(isEasy && desc
       ? `Quest time: ${title}! ${desc}. You can do it!`
-      : `Awesome! Let's do this quest: ${title}!`);
+      : `Awesome! Let's do this quest: ${title}!`, onEnded);
   }
 }
 
@@ -841,13 +941,14 @@ export function buildProactiveCheckinPayload(state = store.getState(), now = new
 }
 
 export function attachDashboardListeners() {
+  clearSpeakingCardHighlight();
   const isEasy = store.isEasyMode();
   const currentHeroId = store.getState().selectedHero?.id;
 
   if (isEasy && lastSpokenHeroId !== currentHeroId) {
     lastSpokenHeroId = currentHeroId;
     setTimeout(() => {
-      speakRex("Hi Little Hero! Let's do our quests today! Tap any chore to hear what to do!");
+      speakRex("Hi Little Hero! Let's do our quests today! Tap any card to hear me explain it, and tap the green Done check when you finish!");
     }, 450);
   }
 
@@ -855,7 +956,7 @@ export function attachDashboardListeners() {
   if (voiceWelcomeBtn) {
     voiceWelcomeBtn.addEventListener('click', () => {
       Sound.chirp();
-      speakRex("Hi Little Hero! I am Rex the Dino! Tap any quest card to hear how to earn tokens and level up!");
+      speakRex("Hi Little Hero! I am Rex the Dino! Tap any quest card to hear me guide you, then tap the green Done check or Battle to finish!");
     });
   }
 
@@ -928,15 +1029,10 @@ export function attachDashboardListeners() {
     btn.addEventListener('click', () => {
       const habitId = btn.getAttribute('data-habit-card-id');
       const habit = (store.getState().habitIslands || []).find((h) => h.id === habitId);
-      triggerQuestVoice(habit?.title || '', habitId || '', habit?.desc || '');
-      const isAR =
-        btn.getAttribute('data-is-ar') === 'true' ||
-        Boolean(habit?.isAR || habit?.id?.includes('brush') || habit?.id === 'toothbrush_adventure_battle');
-      if (isAR) {
-        launchToothbrushBattle();
-      } else if (habitId) {
-        store.toggleHabitIsland(habitId);
-      }
+      const escapedId = habitId ? (typeof CSS !== 'undefined' && typeof CSS.escape === 'function' ? CSS.escape(habitId) : habitId.replace(/["\\]/g, '\\$&')) : '';
+      const card = btn.closest?.('.habit-card-item') || (escapedId ? document.querySelector(`.habit-card-item[data-habit-card-id="${escapedId}"]`) : null);
+      const onSpeechEnd = highlightSpeakingCard(card);
+      triggerQuestVoice(habit?.title || '', habitId || '', habit?.desc || '', onSpeechEnd);
     });
   });
 
@@ -961,13 +1057,10 @@ export function attachDashboardListeners() {
     btn.addEventListener('click', () => {
       const taskId = btn.getAttribute('data-task-card-id');
       const task = (store.getState().taskForest || []).find((t) => t.id === taskId);
-      triggerQuestVoice(task?.title || '', taskId || '', task?.desc || '');
-      const isAR = btn.getAttribute('data-is-ar') === 'true' || Boolean(task?.isAR);
-      if (isAR) {
-        launchToothbrushBattle();
-      } else if (taskId) {
-        store.toggleTaskForest(taskId);
-      }
+      const escapedId = taskId ? (typeof CSS !== 'undefined' && typeof CSS.escape === 'function' ? CSS.escape(taskId) : taskId.replace(/["\\]/g, '\\$&')) : '';
+      const card = btn.closest?.('.task-card-item') || (escapedId ? document.querySelector(`.task-card-item[data-task-card-id="${escapedId}"]`) : null);
+      const onSpeechEnd = highlightSpeakingCard(card);
+      triggerQuestVoice(task?.title || '', taskId || '', task?.desc || '', onSpeechEnd);
     });
   });
 
@@ -1141,7 +1234,10 @@ export function attachDashboardListeners() {
       const questId = btn.getAttribute('data-ai-quest-card-id');
       const quest = (store.getAiQuests() || []).find((q) => q.id === questId);
       if (quest) {
-        triggerQuestVoice(quest.title, quest.id, quest.description);
+        const escapedId = questId ? (typeof CSS !== 'undefined' && typeof CSS.escape === 'function' ? CSS.escape(questId) : questId.replace(/["\\]/g, '\\$&')) : '';
+        const card = btn.closest?.('.ai-quest-card-item') || (escapedId ? document.querySelector(`.ai-quest-card-item[data-ai-quest-card-id="${escapedId}"]`) : null);
+        const onSpeechEnd = highlightSpeakingCard(card);
+        triggerQuestVoice(quest.title, quest.id, quest.description, onSpeechEnd);
       }
     });
   });

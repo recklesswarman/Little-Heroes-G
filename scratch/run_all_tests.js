@@ -265,7 +265,9 @@ const testFiles = [
   // Guided first-visit hero setup wizard & inline profile editing:
   'scratch/verify_onboarding_and_inline_profile_edit.mjs',
   // Sanctuary hub consolidation, unified 4-slot gear state, legacy redirects & ProfileView theme dedup:
-  'scratch/verify_sanctuary_hub_and_gear_consolidation.mjs'
+  'scratch/verify_sanctuary_hub_and_gear_consolidation.mjs',
+  // Unified quest card voice guidance & isolated completion/AR buttons:
+  'scratch/verify_quest_card_voice_isolation.mjs'
 ];
 
 const TIMEOUT_MS = 180000;
