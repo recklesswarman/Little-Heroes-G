@@ -639,6 +639,8 @@ class Store {
     this.subscribers = new Set();
     this.isParentSessionUnlocked = false;
     this.syncService = null;
+    this._dirtyDomains = new Map();
+    this._dirtyDomainSeq = 0;
     this._domainPersistScheduled = false;
     this._domainPersistDirty = false;
     if (typeof localStorage !== 'undefined') {
@@ -1896,6 +1898,43 @@ class Store {
   }
 
   /**
+   * Phase 5: track which domain subcollections ('tasks', 'habits', 'task_logs', 'bedtime_stories')
+   * have local mutations that need to be pushed on the next cloud sync.
+   */
+  markDomainDirty(domain) {
+    if (domain === 'tasks' || domain === 'habits' || domain === 'task_logs' || domain === 'bedtime_stories') {
+      this._dirtyDomainSeq = (this._dirtyDomainSeq || 0) + 1;
+      this._dirtyDomains.set(domain, this._dirtyDomainSeq);
+    }
+  }
+
+  getDirtyDomains() {
+    return Array.from(this._dirtyDomains.keys());
+  }
+
+  getDirtyDomainVersions() {
+    return new Map(this._dirtyDomains);
+  }
+
+  clearDirtyDomains(domainsOrSnapshot = null) {
+    if (domainsOrSnapshot == null) {
+      this._dirtyDomains.clear();
+      return;
+    }
+    if (domainsOrSnapshot instanceof Map) {
+      for (const [domain, ver] of domainsOrSnapshot.entries()) {
+        if (this._dirtyDomains.get(domain) === ver) {
+          this._dirtyDomains.delete(domain);
+        }
+      }
+      return;
+    }
+    for (const domain of domainsOrSnapshot) {
+      this._dirtyDomains.delete(domain);
+    }
+  }
+
+  /**
    * Phase 5: put a list synced from its own subcollection (chores, habits, task logs,
    * bedtime stories) into the state and the local copy, without pushing the household doc.
    */
@@ -2378,6 +2417,7 @@ class Store {
       });
       changed = true;
     }
+    if (changed) this.markDomainDirty('tasks');
     if (changed && save) this.saveState();
     return changed;
   }
@@ -2390,6 +2430,7 @@ class Store {
     if (!task) return false;
     if (on) task.schoolDaysOnly = true;
     else delete task.schoolDaysOnly;
+    this.markDomainDirty(zone === 'Habit Islands' ? 'habits' : 'tasks');
     this.saveState();
     return true;
   }
@@ -2421,8 +2462,10 @@ class Store {
 
     if (isHabit) {
       this.state.habitIslands.push(newItem);
+      this.markDomainDirty('habits');
     } else {
       this.state.taskForest.push(newItem);
+      this.markDomainDirty('tasks');
     }
 
     this.logAction(`Parent created new chore: '${newItem.title}'`, `+${newItem.coins} Tokens 🪙, +${newItem.points} Points ⭐`);
@@ -2442,8 +2485,10 @@ class Store {
   deleteTask(taskId, zone) {
     if (zone === 'Habit Islands') {
       this.state.habitIslands = this.state.habitIslands.filter(t => t.id !== taskId);
+      this.markDomainDirty('habits');
     } else {
       this.state.taskForest = this.state.taskForest.filter(t => t.id !== taskId);
+      this.markDomainDirty('tasks');
     }
     this.state.pendingApprovals = this.state.pendingApprovals.filter(r => r.taskId !== taskId);
     Sound.click();
@@ -2922,22 +2967,29 @@ class Store {
     if (!taskIdOrKey || !config) return;
     const aliases = this.getTaskAliasGroup(taskIdOrKey);
     let found = false;
+    let touchedTasks = false;
+    let touchedHabits = false;
     (this.state.taskForest || []).forEach(t => {
       if (aliases.includes(t.id)) {
         Object.assign(t, config);
         found = true;
+        touchedTasks = true;
       }
     });
     (this.state.habitIslands || []).forEach(h => {
       if (aliases.includes(h.id)) {
         Object.assign(h, config);
         found = true;
+        touchedHabits = true;
       }
     });
     if (!found) {
       if (!this.state.taskForest) this.state.taskForest = [];
       this.state.taskForest.push({ id: taskIdOrKey, ...config });
+      touchedTasks = true;
     }
+    if (touchedTasks) this.markDomainDirty('tasks');
+    if (touchedHabits) this.markDomainDirty('habits');
     this.saveState();
   }
 
@@ -3119,10 +3171,12 @@ class Store {
     if (this.state.taskCompletionLogs.length > 200) {
       this.state.taskCompletionLogs.pop();
     }
+    this.markDomainDirty('task_logs');
 
     // Set temporary pending flag for active card UI state
     habit.completed = true;
     habit.pointsApproved = false;
+    this.markDomainDirty('habits');
 
     // 1:1 Parity: Also set matching aliases in taskForest
     const aliases = this.getTaskAliasGroup(habit.id);
@@ -3130,6 +3184,7 @@ class Store {
       if (aliases.includes(t.id)) {
         t.completed = true;
         t.pointsApproved = false;
+        this.markDomainDirty('tasks');
       }
     });
 
@@ -3274,9 +3329,11 @@ class Store {
     if (this.state.taskCompletionLogs.length > 200) {
       this.state.taskCompletionLogs.pop();
     }
+    this.markDomainDirty('task_logs');
 
     task.completed = true;
     task.pointsApproved = false;
+    this.markDomainDirty('tasks');
 
     // 1:1 Parity: Also set matching aliases in habitIslands
     const aliases = this.getTaskAliasGroup(task.id);
@@ -3284,6 +3341,7 @@ class Store {
       if (aliases.includes(h.id)) {
         h.completed = true;
         h.pointsApproved = false;
+        this.markDomainDirty('habits');
       }
     });
 
@@ -3430,7 +3488,10 @@ class Store {
       currentHero.coins = (currentHero.coins || 0) + finalCoins;
       this.addXP(finalXP);
       this.addPetSparks(currentHero.activePetId, sparksToAward);
-      if (item) item.completed = true;
+      if (item) {
+        item.completed = true;
+        this.markDomainDirty(habit ? 'habits' : 'tasks');
+      }
     } finally {
       this._suppressRewardModal = false;
     }
@@ -3464,6 +3525,7 @@ class Store {
     if (!this.state.taskCompletionLogs) this.state.taskCompletionLogs = [];
     this.state.taskCompletionLogs.unshift(completionLog);
     if (this.state.taskCompletionLogs.length > 200) this.state.taskCompletionLogs.pop();
+    this.markDomainDirty('task_logs');
 
     this.enqueuePendingApproval({
       id: approvalReqId,
@@ -3559,9 +3621,11 @@ class Store {
     if (this.state.taskCompletionLogs.length > 200) {
       this.state.taskCompletionLogs.pop();
     }
+    this.markDomainDirty('task_logs');
 
     task.completed = true;
     task.pointsApproved = false;
+    this.markDomainDirty(task.zone === 'Habit Islands' ? 'habits' : 'tasks');
 
     // 🪙 Tokens, XP, and Sparks auto-issued
     currentHero.coins += totalCoins;
@@ -3918,6 +3982,7 @@ class Store {
       if (morningTask) {
         morningTask.completed = true;
         morningTask.pointsApproved = false;
+        this.markDomainDirty('tasks');
       }
     } else {
       if (currentHero) {
@@ -3930,6 +3995,7 @@ class Store {
       if (eveningTask) {
         eveningTask.completed = true;
         eveningTask.pointsApproved = false;
+        this.markDomainDirty('tasks');
       }
       if (!hasPendingBattleApproval) {
         this.syncHabitPetCare('brush_teeth', 'daily_routine', petId, false, true);
@@ -3939,11 +4005,13 @@ class Store {
     if (habitBrush) {
       habitBrush.completed = true;
       habitBrush.pointsApproved = false;
+      this.markDomainDirty('habits');
     }
     const dedicatedToothTask = this.state.habitIslands ? this.state.habitIslands.find(h => h.id === 'toothbrush_adventure_battle') : null;
     if (dedicatedToothTask) {
       dedicatedToothTask.completed = true;
       dedicatedToothTask.pointsApproved = false;
+      this.markDomainDirty('habits');
     }
 
     // 4. Per-Kid Dental Badges Evaluation (all 8 badges)
@@ -4105,6 +4173,7 @@ class Store {
       if (this.state.taskCompletionLogs.length > 200) {
         this.state.taskCompletionLogs.pop();
       }
+      this.markDomainDirty('task_logs');
 
       if (!hasPendingBattleApproval) {
         this.enqueuePendingApproval({
@@ -4512,6 +4581,7 @@ class Store {
     if (this.state.taskCompletionLogs.length > 200) {
       this.state.taskCompletionLogs.pop();
     }
+    this.markDomainDirty('task_logs');
 
     this.enqueuePendingApproval({
       id: approvalReqId,
@@ -4723,6 +4793,7 @@ class Store {
     if (this.state.taskCompletionLogs.length > 200) {
       this.state.taskCompletionLogs.pop();
     }
+    this.markDomainDirty('task_logs');
 
     quest.completed = true;
     if (this.state.heroAiQuestsMap?.[heroId]) {
@@ -7306,6 +7377,7 @@ class Store {
         if (logEntry) {
           logEntry.status = 'approved';
           logEntry.approvedAt = nowIso;
+          this.markDomainDirty('task_logs');
         }
       }
 
@@ -7317,12 +7389,14 @@ class Store {
           if (aliases.includes(h.id) || (isBrushTask && h.id === 'toothbrush_adventure_battle')) {
             h.completed = false;
             h.pointsApproved = false;
+            this.markDomainDirty('habits');
           }
         });
         (this.state.taskForest || []).forEach(t => {
           if (aliases.includes(t.id)) {
             t.completed = false;
             t.pointsApproved = false;
+            this.markDomainDirty('tasks');
           }
         });
       }
@@ -7379,6 +7453,7 @@ class Store {
         if (logEntry) {
           logEntry.status = 'rejected';
           logEntry.rejectedAt = nowIso;
+          this.markDomainDirty('task_logs');
         }
       }
 
@@ -7477,12 +7552,14 @@ class Store {
           if (aliases.includes(h.id) || (isBrushTask && h.id === 'toothbrush_adventure_battle')) {
             h.completed = false;
             h.pointsApproved = false;
+            this.markDomainDirty('habits');
           }
         });
         (this.state.taskForest || []).forEach(t => {
           if (aliases.includes(t.id)) {
             t.completed = false;
             t.pointsApproved = false;
+            this.markDomainDirty('tasks');
           }
         });
       }
@@ -7519,24 +7596,27 @@ class Store {
         if (l.status === 'pending') {
           l.status = 'rejected';
           l.rejectedAt = nowIso;
+          this.markDomainDirty('task_logs');
         }
       });
     }
 
     // 2. Reset all habit islands to uncompleted / not pending
-    if (this.state.habitIslands) {
+    if (this.state.habitIslands && this.state.habitIslands.length > 0) {
       this.state.habitIslands.forEach((h) => {
         h.completed = false;
         h.pointsApproved = false;
       });
+      this.markDomainDirty('habits');
     }
 
     // 3. Reset all task forest chores to uncompleted / not pending
-    if (this.state.taskForest) {
+    if (this.state.taskForest && this.state.taskForest.length > 0) {
       this.state.taskForest.forEach((t) => {
         t.completed = false;
         t.pointsApproved = false;
       });
+      this.markDomainDirty('tasks');
     }
 
     this.logAction('Parent Cleared All Pending Approvals', 'All pending approval notifications and button states were reset to ready.');
@@ -7934,6 +8014,7 @@ class Store {
     if (this.state.taskCompletionLogs.length > 200) {
       this.state.taskCompletionLogs.pop();
     }
+    this.markDomainDirty('task_logs');
 
     if (!this.state.pendingApprovals) this.state.pendingApprovals = [];
     this.state.pendingApprovals.push({
@@ -8066,6 +8147,7 @@ class Store {
     if (this.state.taskCompletionLogs.length > 200) {
       this.state.taskCompletionLogs.pop();
     }
+    this.markDomainDirty('task_logs');
 
     if (!this.state.pendingApprovals) this.state.pendingApprovals = [];
     this.state.pendingApprovals.push({
@@ -9212,6 +9294,8 @@ class Store {
     this.state.pendingApprovals = [];
     this.state.taskCompletionLogs = [];
     this.state.taskLedgerLogs = [];
+    this.markDomainDirty('task_logs');
+    this.markDomainDirty('habits');
 
     // Clean starter habits (Dentist & Parent Approved)
     this.state.habitIslands = [
@@ -11902,6 +11986,7 @@ class Store {
     if (this.state.taskCompletionLogs.length > 200) {
       this.state.taskCompletionLogs.pop();
     }
+    this.markDomainDirty('task_logs');
 
     this.saveState();
     return streakData;
@@ -12041,6 +12126,7 @@ class Store {
     if (this.state.taskCompletionLogs.length > 200) {
       this.state.taskCompletionLogs.pop();
     }
+    this.markDomainDirty('task_logs');
 
     if (!this.state.pendingApprovals) this.state.pendingApprovals = [];
     this.state.pendingApprovals.push({
@@ -12148,6 +12234,7 @@ class Store {
     if (this.state.taskCompletionLogs.length > 200) {
       this.state.taskCompletionLogs.pop();
     }
+    this.markDomainDirty('task_logs');
 
     if (!this.state.pendingApprovals) this.state.pendingApprovals = [];
     this.state.pendingApprovals.push({
@@ -12297,6 +12384,7 @@ class Store {
     if (this.state.taskCompletionLogs.length > 200) {
       this.state.taskCompletionLogs.pop();
     }
+    this.markDomainDirty('task_logs');
 
     if (!this.state.pendingApprovals) this.state.pendingApprovals = [];
     this.state.pendingApprovals.push({
@@ -12416,12 +12504,14 @@ class Store {
       if (aliases.includes(h.id)) {
         h.completed = true;
         h.pointsApproved = false;
+        this.markDomainDirty('habits');
       }
     });
     (this.state.taskForest || []).forEach(t => {
       if (aliases.includes(t.id)) {
         t.completed = true;
         t.pointsApproved = false;
+        this.markDomainDirty('tasks');
       }
     });
 
@@ -12451,6 +12541,7 @@ class Store {
       rejectedAt: null
     });
     if (this.state.taskCompletionLogs.length > 200) this.state.taskCompletionLogs.pop();
+    this.markDomainDirty('task_logs');
 
     if (!this.state.pendingApprovals) this.state.pendingApprovals = [];
     this.state.pendingApprovals.push({
@@ -12571,6 +12662,7 @@ class Store {
         rejectedAt: null
       });
       if (this.state.taskCompletionLogs.length > 200) this.state.taskCompletionLogs.pop();
+      this.markDomainDirty('task_logs');
 
       if (!this.state.pendingApprovals) this.state.pendingApprovals = [];
       this.state.pendingApprovals.push({
@@ -12747,6 +12839,7 @@ class Store {
     const story = this.state.bedtimeStoryLibrary.find(s => s.id === storyId);
     if (!story) return false;
     story.isFavorite = !story.isFavorite;
+    this.markDomainDirty('bedtime_stories');
     this.saveState();
     return story.isFavorite;
   }
@@ -12790,6 +12883,7 @@ class Store {
     } else {
       this.state.bedtimeStoryLibrary.unshift(newStory);
     }
+    this.markDomainDirty('bedtime_stories');
 
     // Also mirror to child profile for sibling bookshelf isolation
     if (targetHero) {
@@ -13107,6 +13201,7 @@ class Store {
         rejectedAt: null
       });
       if (this.state.taskCompletionLogs.length > 200) this.state.taskCompletionLogs.pop();
+      this.markDomainDirty('task_logs');
 
       // Gold Points are NEVER auto-issued. Queue Gold Points in pendingApprovals with full delta schema
       this.enqueuePendingApproval({
@@ -13135,12 +13230,14 @@ class Store {
       if (aliases.includes(h.id)) {
         h.completed = true;
         h.pointsApproved = false;
+        this.markDomainDirty('habits');
       }
     });
     (this.state.taskForest || []).forEach(t => {
       if (aliases.includes(t.id)) {
         t.completed = true;
         t.pointsApproved = false;
+        this.markDomainDirty('tasks');
       }
     });
 
