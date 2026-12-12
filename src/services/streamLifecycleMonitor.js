@@ -272,6 +272,7 @@ export function createStreamLifecycleMonitor({
     onError,
     onStateChange,
     beforeReconnect,
+    immediateFirstPermissionDenied = false,
     maxRetries = cfg.maxRetries,
     baseDelayMs = cfg.baseDelayMs,
     maxDelayMs = cfg.maxDelayMs,
@@ -403,14 +404,24 @@ export function createStreamLifecycleMonitor({
             retries: consecutiveErrors
           }, { enqueue: false });
 
-          const delayMs = computeBackoffMs(consecutiveErrors, baseDelayMs, maxDelayMs);
-          clearRetry();
-          retryTimer = setTimeout(() => {
-            retryTimer = null;
-            reconnectNow({ resetCircuit: false, trigger: 'backoff' });
-          }, delayMs);
-          if (typeof retryTimer?.unref === 'function') {
-            retryTimer.unref();
+          if (
+            immediateFirstPermissionDenied &&
+            errorCode === 'permission-denied' &&
+            consecutiveErrors === 1 &&
+            typeof beforeReconnect === 'function'
+          ) {
+            clearRetry();
+            reconnectNow({ resetCircuit: false, trigger: 'permission_denied_immediate' }).catch(() => {});
+          } else {
+            const delayMs = computeBackoffMs(consecutiveErrors, baseDelayMs, maxDelayMs);
+            clearRetry();
+            retryTimer = setTimeout(() => {
+              retryTimer = null;
+              reconnectNow({ resetCircuit: false, trigger: 'backoff' });
+            }, delayMs);
+            if (typeof retryTimer?.unref === 'function') {
+              retryTimer.unref();
+            }
           }
         } else {
           clearRetry();

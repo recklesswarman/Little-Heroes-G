@@ -40,7 +40,7 @@ function lerp(a, b, t) {
  * @param {number} remainingTime - Workout countdown timer in seconds (60 down to 0)
  * @param {boolean} isHalfwayFlipped - Explicit flag for 30s Diplodocus side switch
  */
-export function applyWorkoutKinematics(rig, workoutId = 'velociraptor_run', clock = 0, tempoBpm = 120, remainingTime = 60, isHalfwayFlipped = false) {
+export function applyWorkoutKinematics(rig, workoutId = 'velociraptor_run', clock = 0, tempoBpm = 120, remainingTime = 60, isHalfwayFlipped = false, totalDuration = 60) {
   if (!rig || !rig.bones) return;
 
   const b = rig.bones;
@@ -339,15 +339,16 @@ export function applyWorkoutKinematics(rig, workoutId = 'velociraptor_run', cloc
       b.neck.rotation.x = 0.40;
       b.head.rotation.x = 0.30;
 
-      // Diplodocus 30-Second Side Switch
+      // Diplodocus Halfway Side Switch (scales with totalDuration, e.g. 15s / 23s / 30s)
       // Side 1: Right Arm reaches forward (neck), Left Leg extends backward (tail wag)
       // Side 2: Left Arm reaches forward (neck), Right Leg extends backward (tail wag)
-      const isSide2 = (remainingTime <= 30.0) || isHalfwayFlipped;
+      const halfway = Math.ceil((totalDuration || 60) / 2);
+      const isSide2 = (remainingTime <= halfway) || isHalfwayFlipped;
 
-      // Smooth 1.0s transition blend around 30.0s
+      // Smooth 1.0s transition blend around halfway
       let blend = isSide2 ? 1.0 : 0.0;
-      if (Math.abs(remainingTime - 30.0) < 0.8) {
-        const t = (30.8 - remainingTime) / 1.6;
+      if (Math.abs(remainingTime - halfway) < 0.8) {
+        const t = (halfway + 0.8 - remainingTime) / 1.6;
         blend = smoothstep(0, 1, Math.max(0, Math.min(1, t)));
       }
 

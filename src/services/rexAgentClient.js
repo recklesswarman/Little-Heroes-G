@@ -7,6 +7,11 @@
 import { store } from '../state/store.js';
 import { serverApiUrl } from './serverApi.js';
 import { buildRexAgentContext } from '../../shared/familyInsights.js';
+import {
+  resolveEffectiveFocusHabits,
+  sanitizeInterests,
+  sanitizeReadingLevel
+} from '../../shared/heroPersonalization.js';
 
 const ALLOWED_VIEWS = new Set(['dashboard', 'shop', 'pet_sanctuary', 'quest_map', 'bedtime_story', 'story_library', 'battle', 'dino_workout']);
 const HISTORY_LIMIT = 8;
@@ -39,10 +44,19 @@ export async function askRexAgent({ message, hero, petId = 'rex', childName, app
   } catch {
     agentContext = {};
   }
-  let parentRules = null;
+  let parentRules;
   try {
-    const rules = store.getCompanionRules?.();
-    if (rules) parentRules = { tone: rules.tone, focusAreas: rules.focusAreas };
+    const rules = store.getCompanionRules?.(targetHero?.id) || store.getCompanionRules?.();
+    const effectiveFocus = resolveEffectiveFocusHabits(targetHero, state.parentSettings || rules);
+    const heroInterests = sanitizeInterests(targetHero?.interests);
+    const heroReadingLevel = sanitizeReadingLevel(targetHero?.readingLevel);
+    parentRules = {
+      ...(rules?.tone ? { tone: rules.tone } : {}),
+      focusAreas: effectiveFocus,
+      focusHabits: effectiveFocus,
+      interests: heroInterests,
+      readingLevel: heroReadingLevel
+    };
   } catch {
     parentRules = null;
   }

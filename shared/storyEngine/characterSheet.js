@@ -74,9 +74,3 @@ export function characterSheetPrompt({ heroId = '', heroLook = '', petId = '', p
     'Calm cozy colours: blues, greens, warm yellows and creams, no pink or purple.'
   ].join(' ');
 }
-
-/** Short version for the SDXL fallbacks (they read ~77 tokens). */
-export function characterSheetShortPrompt({ heroId = '', heroLook = '', petSpecies = '' } = {}) {
-  const species = clean(petSpecies, 30).toLowerCase() || 'baby dinosaur';
-  return `3D clay storybook character sheet, happy child with ${heroHairFor(heroId)} ${clean(heroLook, 50) || 'in cozy pajamas'}, beside a cute ${species}, full body, plain cream background`;
-}

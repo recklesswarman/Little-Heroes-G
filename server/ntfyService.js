@@ -6,7 +6,7 @@
 //   NTFY_TOPIC  topic to publish to (default little-heroes; "pi-alerts" is the Pi's own)
 //   NTFY_TOKEN  optional access token if the topic is protected
 //   NTFY_ENABLED set to "false" to turn alerts off
-import { isRateLimited, getRequestIp } from './geminiService.js';
+import { isRateLimited, getRequestIp } from './requestRateLimit.js';
 import { NTFY_EVENT_KINDS, buildNtfyRequest as buildSharedNtfyRequest } from '../src/services/ntfyEvents.js';
 
 export { NTFY_EVENT_KINDS };

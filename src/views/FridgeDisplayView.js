@@ -386,7 +386,7 @@ export function renderFridgeDisplayView() {
         </div>
         <div class="flex items-center gap-3">
           <span class="text-sm font-bold text-slate-300" data-fridge-updated></span>
-          ${isFridgeMode() ? `<button type="button" data-fridge-exit class="h-11 px-4 rounded-full bg-slate-800/60 text-slate-300 flex items-center gap-2 font-bold" aria-label="Turn off fridge mode">
+          ${isFridgeMode() ? `<button type="button" data-fridge-exit class="h-11 px-4 rounded-full bg-slate-800/60 text-slate-300 flex items-center gap-2 font-bold">
             <span class="material-symbols-outlined text-lg" aria-hidden="true">kitchen</span><span>Fridge mode off</span>
           </button>` : `<button type="button" data-fridge-exit class="w-11 h-11 rounded-full bg-slate-800/60 text-slate-400 flex items-center justify-center" aria-label="Leave fridge display">
             <span class="text-xl font-black" aria-hidden="true">✕</span>
