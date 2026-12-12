@@ -17,7 +17,8 @@
     "start": "node server.js",
     "lint": "node --check src/main.js",
     "preview": "vite preview --host 0.0.0.0 --port 3000",
-    "test": "node scratch/run_all_tests.js"
+    "test": "node scratch/run_all_tests.js",
+    "prepare": "husky || true"
   },
   "dependencies": {
     "@dicebear/adventurer": "^9.4.2",
@@ -46,6 +47,8 @@
     "@firebase/rules-unit-testing": "^5.0.2",
     "@playwright/test": "1.65.2",
     "@tailwindcss/postcss": "^4.3.3",
+    "husky": "^9.1.7",
+    "lint-staged": "^17.7.0",
     "postcss": "^8.5.34",
     "tailwindcss": "^4.3.5",
     "vite": "^6.2.0",

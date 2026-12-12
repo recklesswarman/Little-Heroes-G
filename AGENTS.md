@@ -2,7 +2,29 @@
 
 For general repository conventions, deployment architecture, PWA caching, store migration conventions, and Node/Firebase workflows, see `CLAUDE.md`.
 
-This repository enforces local parity with GitHub Actions CI so changes are verified before pushing.
+This repository enforces local parity with GitHub Actions CI (`.github/workflows/ci.yml` and `.github/workflows/deploy-worker.yml`) so changes are verified before pushing.
+
+## Prerequisites
+
+- **Node.js 22** (required for root app, `functions/`, `functions-ledger/`, and `cloudflare-worker/`)
+- **Python 3.12 with `numpy`** (required by `scratch/fixtures/check_voice_extras.py`, executed during `npm test`, and for `little-heroes-agy-service/`):
+  ```bash
+  python -m pip install --quiet numpy
+  ```
+- **Java 21 (Temurin / OpenJDK 21)** (required for the Firebase Firestore emulator suite)
+
+## Pre-Commit Hooks (Husky + lint-staged)
+
+Running `npm install` at the repository root automatically installs Git hooks via Husky (`prepare` script in `package.json`). On every `git commit`, `.husky/pre-commit` runs `npx lint-staged` in strict mode (any non-zero exit code aborts the commit) with path-scoped checks defined in `lint-staged.config.js`:
+
+- **Root JavaScript files (`*.{js,mjs,cjs}`, excluding sub-packages)**: `node --check <file>` on each staged file
+- **`functions/**/*.{js,ts}`**: `npm --prefix functions run lint`
+- **`functions-ledger/**/*.{js,ts}`**: `npm --prefix functions-ledger run lint`
+- **`cloudflare-worker/**/*`**: runs the three Worker verification scripts (`scratch/verify_worker_hardening.mjs`, `scratch/verify_worker_contract.mjs`, `scratch/verify_cloudflare_worker_origin.mjs`)
+
+If you stage changes in `functions/` or `functions-ledger/` without its `node_modules` installed, the hook fails with an explicit setup error instead of silently skipping ESLint. Install sub-package dependencies first (`npm --prefix functions ci` or `npm --prefix functions-ledger ci`).
+
+The pre-commit hook intentionally stays fast by running only staged lint/syntax/unit checks. Run the full verification commands below before pushing or opening a PR.
 
 ## Local CI Verification Commands
 
@@ -79,14 +101,21 @@ Pull requests targeting `main` run the `agy-service` job in `.github/workflows/c
    docker buildx build -f little-heroes-agy-service/Dockerfile little-heroes-agy-service
    ```
 
-### 7. Cloudflare Image Worker (`cloudflare-worker/`)
+### 7. Cloudflare Image Worker (`cloudflare-worker/`, `.github/workflows/deploy-worker.yml`)
 
 When modifying the Cloudflare image Worker (`cloudflare-worker/`), also run:
 ```bash
+# Install Wrangler and run dry-run build without deploying
+npm --prefix cloudflare-worker ci
+(cd cloudflare-worker && npx wrangler deploy --dry-run --outdir dist)
+
+# Run Worker unit checks from repository root
 node scratch/verify_worker_hardening.mjs
 node scratch/verify_worker_contract.mjs
 node scratch/verify_cloudflare_worker_origin.mjs
 ```
+
+*(Note: CI also validates the `CLOUDFLARE_API_TOKEN` repository secret against the Cloudflare API on non-fork pull requests; that check is CI-only and does not need to be run locally.)*
 
 ## GitHub Actions Pinning Policy
 

@@ -61,6 +61,7 @@
 
 ## Testing & Verification
 
+- See **`AGENTS.md`** at the repository root as the canonical source of truth for full local CI parity (prerequisites, Husky + `lint-staged` pre-commit hooks, root lint/test/build, `functions/` and `functions-ledger/` lint/build, the 13 Firestore emulator verification scripts, `little-heroes-agy-service/`, and the Cloudflare Worker dry-run build and unit checks).
 - The regression suite lives in `scratch/` and is driven by `scratch/run_all_tests.js` (`npm test` runs all registered scripts and prints a consolidated failure summary; use `npm test -- --fail-fast` to stop on the first failure during local debugging). Register any new `verify_*.js`/`verify_*.mjs`/`test_*.cjs` test file added there. Note that `scratch/verify_pi_voice_extras.mjs` requires Python 3.12 with `numpy`.
 - `scratch/setup_mock_env.js` provides a mock DOM/`document`/`localStorage` for running view-rendering tests under plain Node.
 - Always run the root and Firebase Functions checks matching `.github/workflows/ci.yml` (see `AGENTS.md`) prior to pushing:
