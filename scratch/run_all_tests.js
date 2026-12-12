@@ -28,6 +28,7 @@ const testFiles = [
   'scratch/verify_battle_points_fix.js',
   'scratch/verify_battle_stops_on_navigation.js',
   'scratch/verify_battle_survives_cloud_sync.js',
+  'scratch/verify_battle_victory_survives_reload.mjs',
   'scratch/verify_battle_timer_completes_on_screen.js',
   'scratch/verify_parent_portal_shows_battle_approval.js',
   'scratch/verify_chore_photo_preserves_aspect_ratio.js',
