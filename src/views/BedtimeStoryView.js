@@ -12,6 +12,8 @@ import { Sound } from '../audio/sfx.js';
 import { wrapTappableWords, attachWordHelper } from '../services/wordHelperService.js';
 import { escapeHtml } from '../utils/escapeHtml.js';
 import { safeImageUrl } from '../utils/safeImageUrl.js';
+import { renderToggleButton } from '../utils/ariaControls.js';
+import { renderFormField } from '../utils/formFieldHelpers.js';
 
 import { BEDTIME_REALMS, BEDTIME_MORALS, CONSTELLATION_STICKERS, getBedtimeRealm } from '../data/bedtimeStoryData.js';
 import { bedtimeStoryService, resolveBedtimeNarratorPetId, buildTodayAdventureChips } from '../services/bedtimeStoryService.js';
@@ -175,21 +177,33 @@ export function renderBedtimeStoryView() {
 
         <div class="flex items-center gap-1.5 sm:gap-2 shrink-0">
           <!-- Bedtime Lullaby Toggle -->
-          <button id="toggle-story-lullaby-btn" class="px-2.5 py-1.5 sm:px-3 sm:py-1.5 rounded-xl border border-surface-container-highest text-xs font-black flex items-center gap-1.5 transition-all shrink-0 ${
-            isLullabyOn ? 'bg-[#00d2d3]/20 text-[#00d2d3] border-[#00d2d3]/40 animate-pulse' : 'bg-[#0f2334] text-slate-400'
-          }">
+          ${renderToggleButton({
+            id: 'toggle-story-lullaby-btn',
+            pressed: Boolean(isLullabyOn),
+            ariaLabel: isLullabyOn ? 'Lullaby Playing' : 'Play Lullaby',
+            className: `px-2.5 py-1.5 sm:px-3 sm:py-1.5 rounded-xl border border-surface-container-highest text-xs font-black flex items-center gap-1.5 transition-all shrink-0 ${
+              isLullabyOn ? 'bg-[#00d2d3]/20 text-[#00d2d3] border-[#00d2d3]/40 animate-pulse' : 'bg-[#0f2334] text-slate-400'
+            }`,
+            content: `
             <span class="material-symbols-outlined text-sm">music_note</span>
             <span class="hidden md:inline">${isLullabyOn ? 'Lullaby Playing' : 'Play Lullaby'}</span>
-          </button>
+          `
+          })}
 
           <!-- Bookshelf Tab Button -->
-          <button id="view-bookshelf-tab-btn" class="px-2.5 py-1.5 sm:px-3 sm:py-1.5 rounded-xl ${
-            activeViewMode === 'bookshelf' ? 'bg-[#ffb961] text-black' : 'bg-[#0f2334] text-[#ffb961] hover:bg-[#1a3850]'
-          } border border-surface-container-highest text-xs font-black flex items-center gap-1.5 active:scale-95 transition-all shrink-0">
+          ${renderToggleButton({
+            id: 'view-bookshelf-tab-btn',
+            pressed: activeViewMode === 'bookshelf',
+            ariaLabel: `Bookshelf (${library.length})`,
+            className: `px-2.5 py-1.5 sm:px-3 sm:py-1.5 rounded-xl ${
+              activeViewMode === 'bookshelf' ? 'bg-[#ffb961] text-black' : 'bg-[#0f2334] text-[#ffb961] hover:bg-[#1a3850]'
+            } border border-surface-container-highest text-xs font-black flex items-center gap-1.5 active:scale-95 transition-all shrink-0`,
+            content: `
             <span class="material-symbols-outlined text-sm">auto_stories</span>
             <span class="hidden sm:inline">Bookshelf (${library.length})</span>
             <span class="sm:hidden font-black">${library.length}</span>
-          </button>
+          `
+          })}
         </div>
       </header>
 
@@ -497,11 +511,11 @@ function renderSanctuaryHub(library, sanctuary, hero, pet, availableMorals) {
         })()}
 
         <!-- 4. CUSTOM BEDTIME WISH / PARENT NOTE -->
-        <div>
-          <label class="block text-xs font-headline font-black uppercase text-slate-300 tracking-wider mb-1.5" for="custom-bedtime-wish-input">
-            4. Optional Bedtime Wish or Real-Life Detail:
-          </label>
-          <div class="relative">
+        ${renderFormField({
+          id: 'custom-bedtime-wish-input',
+          label: '4. Optional Bedtime Wish or Real-Life Detail:',
+          labelClass: 'block text-xs font-headline font-black uppercase text-slate-300 tracking-wider mb-1.5',
+          controlHtml: `<div class="relative">
             <input 
               id="custom-bedtime-wish-input" 
               type="text" 
@@ -511,8 +525,8 @@ function renderSanctuaryHub(library, sanctuary, hero, pet, availableMorals) {
               class="w-full px-4 py-3 min-h-[48px] rounded-2xl bg-surface-container-lowest border-2 border-surface-container-highest text-sm text-white placeholder-slate-500 focus:outline-hidden focus:border-[#00d2d3] transition-all"
             />
             <span class="absolute right-3.5 top-3.5 text-xs text-slate-500">✨</span>
-          </div>
-        </div>
+          </div>`
+        })}
 
         <!-- LAUNCH BUTTON -->
         <button id="start-custom-story-btn" class="w-full py-3.5 sm:py-4 min-h-[52px] rounded-2xl bg-linear-to-r from-[#00d2d3] via-primary-container to-[#ffb961] text-surface-container-lowest font-headline font-black text-sm sm:text-base tracking-wide shadow-[0_6px_0_0_#050f18] active:translate-y-1 active:shadow-none transition-all flex items-center justify-center gap-2 cursor-pointer">

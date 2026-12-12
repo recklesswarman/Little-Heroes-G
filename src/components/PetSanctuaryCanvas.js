@@ -232,7 +232,7 @@ export class PetSanctuaryCanvas {
     const sanct = store.getPetSanctuaryState();
     if (sanct.petBondMap[petId]) {
       sanct.petBondMap[petId].xp = (sanct.petBondMap[petId].xp || 0) + 5;
-      store.saveState(true);
+      store.saveState();
     }
 
     setTimeout(() => { this.isPettingHead = false; }, 800);
@@ -785,10 +785,8 @@ export class PetSanctuaryCanvas {
   }
 
   renderEquippedGear(ctx, pet) {
-    const state = store.getState();
-    const hero = state.selectedHero;
     const pId = String(pet.id);
-    const gearMap = this.options.gear || (state.petGear && state.petGear[pId]) || (hero && hero.equippedPetGearMap && hero.equippedPetGearMap[pId]) || {};
+    const gearMap = this.options.gear || store.getEquippedPetStudioGear(pId) || {};
 
     // 1. MASKS (Head / Visor / Crown)
     if (gearMap.masks || gearMap.head || gearMap.helmet) {
