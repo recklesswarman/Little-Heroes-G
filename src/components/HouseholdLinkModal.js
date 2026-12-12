@@ -5,6 +5,7 @@ import { safeImageUrl } from '../utils/safeImageUrl.js';
 import { firebaseAuth } from '../services/firebaseAuthService.js';
 import { firestoreSync, isQuotaExhaustedGlobal } from '../services/firestoreSyncService.js';
 import { persistentLink } from '../services/persistentLinkService.js';
+import { renderIcon, renderIconButton } from '../utils/icon.js';
 
 let isHouseholdModalOpen = false;
 let householdAuthTab = 'google'; // 'google' | 'email'
@@ -49,12 +50,10 @@ export function renderHouseholdLinkModal() {
         <!-- Header -->
         <div class="flex justify-between items-center border-b-2 border-surface-container-highest pb-3">
           <div class="flex items-center gap-2">
-            <span class="material-symbols-outlined text-primary text-2xl" style="font-variation-settings: 'FILL' 1;">sync</span>
+            ${renderIcon('sync', { className: 'text-primary text-2xl', filled: true })}
             <h2 class="font-headline text-xl font-black text-inverse-surface">Household Cloud Sync</h2>
           </div>
-          <button id="household-modal-close" class="text-on-surface-variant hover:text-error text-2xl p-1">
-            <span class="material-symbols-outlined">close</span>
-          </button>
+          ${renderIconButton({ icon: 'close', label: 'Close Household Link', id: 'household-modal-close', className: 'text-on-surface-variant hover:text-error text-2xl p-1' })}
         </div>
 
         <!-- Parent Account Status / Firebase Auth Section -->
@@ -101,7 +100,7 @@ export function renderHouseholdLinkModal() {
               <div class="bg-surface-container-lowest p-2.5 rounded-xl border border-primary/30 flex flex-col gap-1 text-[10px]">
                 <div class="flex items-center justify-between text-primary font-black">
                   <span class="flex items-center gap-1">
-                    <span class="material-symbols-outlined text-xs">verified_user</span>
+                    ${renderIcon('verified_user', { className: 'text-xs' })}
                     Persistent Linking (RFC 6749 §6)
                   </span>
                   <span class="text-on-surface-variant font-mono text-[9px]">Sliding Window</span>
@@ -127,14 +126,14 @@ export function renderHouseholdLinkModal() {
 
               ${activeAuthError ? `
                 <div role="alert" class="bg-rose-500/20 border border-rose-500/50 rounded-xl p-2.5 text-rose-200 text-xs font-bold flex items-start gap-2">
-                  <span class="material-symbols-outlined text-base text-rose-300 shrink-0 mt-0.5">warning</span>
+                  ${renderIcon('warning', { className: 'text-base text-rose-300 shrink-0 mt-0.5' })}
                   <span data-household-auth-error="true" class="leading-snug"></span>
                 </div>
               ` : ''}
 
               ${householdAuthSuccess ? `
                 <div role="status" class="bg-emerald-500/20 border border-emerald-400/50 rounded-xl p-2.5 text-emerald-200 text-xs font-bold flex items-start gap-2">
-                  <span class="material-symbols-outlined text-base text-emerald-300 shrink-0 mt-0.5">check_circle</span>
+                  ${renderIcon('check_circle', { className: 'text-base text-emerald-300 shrink-0 mt-0.5' })}
                   <span data-household-auth-success="true" class="leading-snug"></span>
                 </div>
               ` : ''}
@@ -267,7 +266,7 @@ export function renderHouseholdLinkModal() {
 
           ${isQuotaExhaustedGlobal() ? `
             <div class="w-full bg-amber-500/15 border border-amber-500/40 rounded-xl p-2.5 text-[11px] text-amber-200 flex items-start gap-2">
-              <span class="material-symbols-outlined text-sm text-amber-400 shrink-0 mt-0.5">shield</span>
+              ${renderIcon('shield', { className: 'text-sm text-amber-400 shrink-0 mt-0.5' })}
               <span><strong>Local Mode Active:</strong> Cloud daily free write limit reached. All hero progress, coins, chores, and pets are safely preserved on this device.</span>
             </div>
           ` : ''}
@@ -275,13 +274,13 @@ export function renderHouseholdLinkModal() {
           <!-- Connected Devices Status & Manual Sync Trigger -->
           <div class="w-full bg-surface-container-high p-3 rounded-xl border border-surface-container-highest flex items-center justify-between text-xs font-bold">
             <span class="text-on-surface-variant flex items-center gap-1.5">
-              <span class="material-symbols-outlined text-sm text-primary">devices</span>
+              ${renderIcon('devices', { className: 'text-sm text-primary' })}
               ${household.linkedDevices || 1} Family Devices
             </span>
             
             <div class="flex items-center gap-2">
               <button id="household-force-sync-btn" class="bg-surface-container-lowest hover:bg-surface-bright text-secondary border border-secondary/30 font-headline text-[10px] font-black px-2.5 py-1 rounded-lg flex items-center gap-1 active:scale-95 transition-all shadow-xs">
-                <span class="material-symbols-outlined text-xs">refresh</span>
+                ${renderIcon('refresh', { className: 'text-xs' })}
                 Sync Now
               </button>
               <span class="${isQuotaExhaustedGlobal() ? 'text-amber-400' : 'text-primary'} flex items-center gap-1 text-[11px]">
@@ -306,7 +305,7 @@ export function renderHouseholdLinkModal() {
         <!-- Action Buttons -->
         <div class="flex gap-2">
           <button id="household-create-fresh-btn" class="bg-surface-container-highest hover:bg-surface-bright text-secondary font-headline text-xs font-black py-3 px-3 rounded-xl border border-surface-container-highest chunky-btn-sm flex items-center gap-1" title="Generate a brand new household and code">
-            <span class="material-symbols-outlined text-sm">add_home</span>
+            ${renderIcon('add_home', { className: 'text-sm' })}
             New
           </button>
           <button id="household-copy-btn" class="flex-1 bg-surface-container-highest hover:bg-surface-bright text-inverse-surface font-headline text-xs font-black py-3 rounded-xl border border-surface-container-low chunky-btn-sm">
@@ -517,7 +516,7 @@ export function attachHouseholdLinkModalListeners() {
     forceSyncBtn.addEventListener('click', async () => {
       forceSyncBtn.disabled = true;
       forceSyncBtn.innerHTML = `
-        <span class="material-symbols-outlined text-xs animate-spin">sync</span>
+        ${renderIcon('sync', { className: 'text-xs animate-spin' })}
         Verifying...
       `;
       const res = await firestoreSync.syncNow();
@@ -526,14 +525,14 @@ export function attachHouseholdLinkModalListeners() {
       if (res && res.verified) {
         Sound.fanfare();
         forceSyncBtn.innerHTML = `
-          <span class="material-symbols-outlined text-xs text-primary">check_circle</span>
+          ${renderIcon('check_circle', { className: 'text-xs text-primary' })}
           Verified & In Sync!
         `;
         store.showReward("Verified In Sync!", res.message || "All family devices connected", 0, 0);
       } else {
         Sound.hit();
         forceSyncBtn.innerHTML = `
-          <span class="material-symbols-outlined text-xs text-amber-400">shield</span>
+          ${renderIcon('shield', { className: 'text-xs text-amber-400' })}
           Local Mode Active
         `;
         store.showReward("Local Mode Active", res?.message || res?.error || "All hero progress is saved safely on this device", 0, 0);
@@ -541,7 +540,7 @@ export function attachHouseholdLinkModalListeners() {
 
       setTimeout(() => {
         forceSyncBtn.innerHTML = `
-          <span class="material-symbols-outlined text-xs">refresh</span>
+          ${renderIcon('refresh', { className: 'text-xs' })}
           Sync Now
         `;
       }, 3000);

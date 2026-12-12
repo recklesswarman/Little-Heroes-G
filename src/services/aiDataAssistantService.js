@@ -15,6 +15,7 @@ import { store } from '../state/store.js';
 import { firebaseAI } from './firebaseAILogicService.js';
 import { escapeHtml } from '../utils/escapeHtml.js';
 import { serverApiUrl } from './serverApi.js';
+import { renderIcon } from '../utils/icon.js';
 
 /**
  * Extracts and synthesizes grounded household state for the given kid (or all kids).
@@ -130,7 +131,7 @@ export function parseHabitDeepLinks(text) {
     const safeType = escapeHtml(type);
     const safeId = escapeHtml(id);
 
-    const buttonHtml = `<button type="button" class="habit-deep-link-btn inline-flex items-center gap-1 px-2.5 py-0.5 my-0.5 rounded-lg text-xs font-headline font-black bg-primary/20 text-primary border border-primary/40 hover:bg-primary/30 transition-all active:scale-95 cursor-pointer shadow-xs" data-deep-link-type="${safeType}" data-deep-link-id="${safeId}" title="Jump to ${safeLabel}"><span class="material-symbols-outlined text-[13px]">${icon}</span><span>${safeLabel}</span></button>`;
+    const buttonHtml = `<button type="button" class="habit-deep-link-btn inline-flex items-center gap-1 px-2.5 py-0.5 my-0.5 rounded-lg text-xs font-headline font-black bg-primary/20 text-primary border border-primary/40 hover:bg-primary/30 transition-all active:scale-95 cursor-pointer shadow-xs" data-deep-link-type="${safeType}" data-deep-link-id="${safeId}" title="Jump to ${safeLabel}">${renderIcon(icon, { className: 'text-[13px]' })}<span>${safeLabel}</span></button>`;
     const index = buttons.push(buttonHtml) - 1;
     return `${sentinel}${index}END`;
   });

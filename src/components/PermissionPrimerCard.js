@@ -1,4 +1,5 @@
 import { escapeHtml } from '../utils/escapeHtml.js';
+import { renderIcon } from '../utils/icon.js';
 
 /**
  * Reusable Permission Primer & Recovery Card
@@ -47,7 +48,7 @@ export function renderPermissionPrimerCard({
     const iconName = badgeIcon || (isRecovery ? 'shield' : 'photo_camera');
     return `
       <div class="${compact ? 'w-11 h-11 rounded-xl mb-2' : 'w-14 h-14 rounded-2xl mb-3'} bg-emerald-500/15 border border-emerald-400/40 flex items-center justify-center relative shrink-0">
-        <span class="material-symbols-outlined ${compact ? 'text-2xl' : 'text-3xl'} text-emerald-400" aria-hidden="true">${escapeHtml(iconName)}</span>
+        ${renderIcon(iconName, { className: `${compact ? 'text-2xl' : 'text-3xl'} text-emerald-400` })}
       </div>
     `;
   };
@@ -55,7 +56,7 @@ export function renderPermissionPrimerCard({
   const renderPrimaryButton = (action) => {
     if (!action || !action.label) return '';
     const iconHtml = action.icon
-      ? `<span class="material-symbols-outlined text-lg" aria-hidden="true">${escapeHtml(action.icon)}</span>`
+      ? renderIcon(action.icon, { className: 'text-lg' })
       : '';
     const baseClasses = `w-full bg-amber-400 hover:bg-amber-300 text-slate-900 font-headline font-extrabold ${compact ? 'text-xs py-2.5 px-3 min-h-[40px]' : 'text-sm py-3 px-4 min-h-[48px]'} rounded-xl shadow-[0_4px_0_0_#b45309] active:translate-y-0.5 active:shadow-[0_2px_0_0_#b45309] flex items-center justify-center gap-2 transition-all cursor-pointer`;
 
@@ -84,7 +85,7 @@ export function renderPermissionPrimerCard({
   const renderSecondaryButton = (action) => {
     if (!action || !action.label) return '';
     const iconHtml = action.icon
-      ? `<span class="material-symbols-outlined text-base text-slate-300" aria-hidden="true">${escapeHtml(action.icon)}</span>`
+      ? renderIcon(action.icon, { className: 'text-base text-slate-300' })
       : '';
     const baseClasses = `w-full border border-slate-600 hover:border-slate-500 hover:bg-slate-700/40 text-slate-200 font-headline font-semibold ${compact ? 'text-[11px] py-2 px-3 min-h-[38px]' : 'text-xs py-2.5 px-4 min-h-[44px]'} rounded-xl flex items-center justify-center gap-2 transition-colors cursor-pointer`;
 

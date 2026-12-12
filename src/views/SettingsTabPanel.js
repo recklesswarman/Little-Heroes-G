@@ -14,6 +14,7 @@ import {
 } from '../data/parentSettingsSchema.js';
 import { cloudFunctionsService } from '../services/cloudFunctionsService.js';
 import { Sound } from '../audio/sfx.js';
+import { renderIcon, renderIconButton } from '../utils/icon.js';
 
 // Which section of the tab is showing. Kept while the app is open, not synced.
 let activeSettingsSection = DEFAULT_SETTINGS_SECTION;
@@ -58,7 +59,7 @@ export function renderSettingsTab({ heroes = [], settings = {}, editingCompanion
               className: `settings-section-btn shrink-0 px-4 py-2 rounded-2xl font-headline text-xs font-black flex items-center gap-1.5 min-h-[40px] transition-all ${
                 s.id === section ? 'bg-primary text-on-primary shadow-xs' : 'bg-surface-container text-on-surface-variant hover:bg-surface-bright'
               }`,
-              content: `<span class="material-symbols-outlined text-sm" aria-hidden="true">${s.icon}</span>${escapeHtml(s.label)}`
+              content: `${renderIcon(s.icon, { className: 'text-sm' })}${escapeHtml(s.label)}`
             }))
           })}
           <div id="settings-section-panel" role="tabpanel" aria-labelledby="settings-section-tab-${section}" data-settings-section-panel="${section}" class="flex flex-col gap-6">
@@ -154,7 +155,7 @@ function renderSecuritySection({ heroes, settings, editingCompanionPhraseId, phr
             <div class="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
               <div class="flex items-center gap-3">
                 <div class="w-12 h-12 rounded-2xl bg-secondary/20 text-secondary border border-secondary/40 flex items-center justify-center text-2xl shadow-xs">
-                  <span class="material-symbols-outlined" style="font-variation-settings: 'FILL' 1;">security</span>
+                  ${renderIcon('security', { filled: true })}
                 </div>
                 <div>
                   <h3 class="font-headline text-base sm:text-lg font-black text-inverse-surface">Parent Dashboard Security & Lock Settings</h3>
@@ -181,7 +182,7 @@ function renderSecuritySection({ heroes, settings, editingCompanionPhraseId, phr
                 <div class="flex flex-col gap-2">
                   <div class="flex items-center justify-between">
                     <span class="font-headline text-sm font-black text-inverse-surface flex items-center gap-1.5">
-                      <span class="material-symbols-outlined text-base text-primary">fingerprint</span>
+                      ${renderIcon('fingerprint', { className: 'text-base text-primary' })}
                       Fingerprint / Passkey
                     </span>
 
@@ -208,7 +209,7 @@ function renderSecuritySection({ heroes, settings, editingCompanionPhraseId, phr
                       ? 'bg-primary/20 hover:bg-primary/30 text-primary border-primary/40 active:scale-95'
                       : 'bg-surface-container-lowest text-on-surface-variant/40 border-transparent cursor-not-allowed'
                   } font-headline text-xs font-black py-2.5 px-3 rounded-xl border flex items-center justify-center gap-1.5 transition-all">
-                    <span class="material-symbols-outlined text-sm">fingerprint</span>
+                    ${renderIcon('fingerprint', { className: 'text-sm' })}
                     Set up fingerprint on this device
                   </button>
                   <span id="biometric-test-feedback" class="text-[9px] font-bold text-on-surface-variant text-center">${isPasskeySupported() ? 'Passkeys are bound to this address (HTTPS required)' : 'Unavailable on plain HTTP (use PIN on this device)'}</span>
@@ -220,7 +221,7 @@ function renderSecuritySection({ heroes, settings, editingCompanionPhraseId, phr
                 <div class="flex flex-col gap-2">
                   <div class="flex items-center justify-between">
                     <span class="font-headline text-sm font-black text-inverse-surface flex items-center gap-1.5">
-                      <span class="material-symbols-outlined text-base text-secondary">pin</span>
+                      ${renderIcon('pin', { className: 'text-base text-secondary' })}
                       Parent PIN Gate
                     </span>
 
@@ -284,7 +285,7 @@ function renderKidsSection({ heroes, settings, editingCompanionPhraseId, phrases
           <div class="bg-surface-container rounded-3xl p-6 border-2 border-secondary-container card-shadow flex flex-col gap-5">
             <div class="flex items-center gap-3">
               <div class="w-12 h-12 rounded-2xl bg-secondary text-on-secondary flex items-center justify-center text-2xl shadow-sm">
-                <span class="material-symbols-outlined" style="font-variation-settings: 'FILL' 1;">psychology</span>
+                ${renderIcon('psychology', { filled: true })}
               </div>
               <div>
                 <h3 class="font-headline text-base sm:text-lg font-black text-inverse-surface">Mini Games Difficulty Levels (Configured Per Kid)</h3>
@@ -366,7 +367,7 @@ function renderKidsSection({ heroes, settings, editingCompanionPhraseId, phrases
                       </p>
                       <div class="flex items-center gap-1">
                         <button data-kid-id="${h.id}" data-reading-font="${h.readingFont ? 'off' : 'on'}" class="kid-reading-font-btn ${h.readingFont ? 'bg-primary text-on-primary border-primary-container' : 'bg-surface-container hover:bg-surface-bright text-primary border-surface-container-highest'} font-headline text-[10px] font-black px-2.5 py-1 rounded-lg border flex items-center gap-1 active:scale-95" title="Easy-reading font (Atkinson Hyperlegible)" aria-pressed="${h.readingFont ? 'true' : 'false'}">
-                          <span class="material-symbols-outlined text-xs">format_size</span> ${h.readingFont ? 'Easy Font On' : 'Easy Font'}
+                          ${renderIcon('format_size', { className: 'text-xs' })} ${h.readingFont ? 'Easy Font On' : 'Easy Font'}
                         </button>
                       </div>
                     </div>
@@ -402,7 +403,7 @@ function renderRexSection({ heroes, settings, editingCompanionPhraseId, phrasesO
                     <button type="button" data-voice-id="${v.id}" aria-pressed="${isSelected}" class="rex-voice-select-btn w-full rounded-2xl p-3 flex flex-col items-center justify-center gap-1.5 border-2 transition-all active:scale-95 ${
                       isSelected ? 'bg-primary text-on-primary border-primary-container shadow-xs font-black' : 'bg-surface-container-high hover:bg-surface-bright text-inverse-surface border-surface-container-highest'
                     }">
-                      <span class="material-symbols-outlined text-2xl">${v.icon}</span>
+                      ${renderIcon(v.icon, { className: 'text-2xl' })}
                       <span class="font-headline text-xs font-black">${v.label}</span>
                       <span class="text-[9px] text-center leading-tight ${isSelected ? 'text-on-primary/90' : 'text-on-surface-variant'}">${v.desc}</span>
                     </button>
@@ -464,7 +465,7 @@ function renderRexSection({ heroes, settings, editingCompanionPhraseId, phrasesO
             <div class="flex items-center justify-between pt-1">
               <span class="text-[11px] text-on-surface-variant italic">Test bidirectional voice audio to ensure microphone and speakers are functioning.</span>
               <button id="admin-test-rex-voice-btn" class="bg-secondary/20 hover:bg-secondary/30 text-secondary border border-secondary/40 font-headline text-xs font-black px-4 py-2.5 rounded-xl flex items-center gap-1.5 chunky-btn-sm active:scale-95 shadow-xs">
-                <span class="material-symbols-outlined text-base">record_voice_over</span>
+                ${renderIcon('record_voice_over', { className: 'text-base' })}
                 <span>Test Live Rex Voice</span>
               </button>
             </div>
@@ -492,7 +493,7 @@ function renderRoutinesSection({ heroes, settings, editingCompanionPhraseId, phr
           <div class="bg-surface-container rounded-3xl p-6 border-2 border-surface-container-highest card-shadow flex flex-col gap-5">
             <div class="flex items-center gap-3">
               <div class="w-12 h-12 rounded-2xl bg-primary/20 text-primary border border-primary/40 flex items-center justify-center text-2xl shadow-xs">
-                <span class="material-symbols-outlined" style="font-variation-settings: 'FILL' 1;">health_and_safety</span>
+                ${renderIcon('health_and_safety', { filled: true })}
               </div>
               <div>
                 <h3 class="font-headline text-base sm:text-lg font-black text-inverse-surface">Floss & Mouthwash Reminders</h3>
@@ -528,7 +529,7 @@ function renderRoutinesSection({ heroes, settings, editingCompanionPhraseId, phr
                           flossOn ? 'bg-primary text-on-primary border-primary-container shadow-xs font-black' : 'bg-surface-container hover:bg-surface-bright text-on-surface-variant border-surface-container-highest'
                         }`,
                         content: `
-                        <span class="material-symbols-outlined text-lg" style="font-variation-settings: 'FILL' 1;">health_and_safety</span>
+                        ${renderIcon('health_and_safety', { className: 'text-lg', filled: true })}
                         <span class="text-[11px] font-headline font-black">Floss${flossOn ? ' ✓' : ''}</span>
                       `
                       })}
@@ -541,7 +542,7 @@ function renderRoutinesSection({ heroes, settings, editingCompanionPhraseId, phr
                           mouthwashOn ? 'bg-secondary text-on-secondary border-secondary-container shadow-xs font-black' : 'bg-surface-container hover:bg-surface-bright text-on-surface-variant border-surface-container-highest'
                         }`,
                         content: `
-                        <span class="material-symbols-outlined text-lg" style="font-variation-settings: 'FILL' 1;">water_drop</span>
+                        ${renderIcon('water_drop', { className: 'text-lg', filled: true })}
                         <span class="text-[11px] font-headline font-black">Mouthwash${mouthwashOn ? ' ✓' : ''}</span>
                       `
                       })}
@@ -590,7 +591,7 @@ function renderRoutinesSection({ heroes, settings, editingCompanionPhraseId, phr
 
           <details id="companion-phrases-section" class="group" ${phrasesOpen ? 'open' : ''}>
             <summary class="cursor-pointer select-none font-headline text-sm font-black text-inverse-surface flex items-center gap-2 bg-surface-container rounded-3xl p-4 border-2 border-surface-container-highest card-shadow">
-              <span class="material-symbols-outlined text-primary">record_voice_over</span> Companion Phrases
+              ${renderIcon('record_voice_over', { className: 'text-primary' })} Companion Phrases
               <span class="text-[10px] font-bold text-on-surface-variant">(tap to open)</span>
             </summary>
             <div class="mt-3">
@@ -615,11 +616,11 @@ function renderRoutinesSection({ heroes, settings, editingCompanionPhraseId, phr
                       ${companionPhrases.length} Active Phrases
                     </span>
                     <button id="parent-precache-phrases-btn" type="button" class="px-3 py-1.5 rounded-xl text-[11px] font-headline font-black bg-[#0f2334] hover:bg-[#16324a] text-[#00d2d3] border border-[#00d2d3]/40 flex items-center gap-1 active:scale-95 transition-all cursor-pointer">
-                      <span class="material-symbols-outlined text-sm">bolt</span>
+                      ${renderIcon('bolt', { className: 'text-sm' })}
                       <span>Pre-Cache Voices</span>
                     </button>
                     <button id="parent-reset-phrases-btn" type="button" class="px-3 py-1.5 rounded-xl text-[11px] font-headline font-black bg-surface-container-high hover:bg-surface-bright text-on-surface-variant border border-surface-container-highest flex items-center gap-1 active:scale-95 transition-all cursor-pointer">
-                      <span class="material-symbols-outlined text-sm">restart_alt</span>
+                      ${renderIcon('restart_alt', { className: 'text-sm' })}
                       <span>Reset Defaults</span>
                     </button>
                   </div>
@@ -650,7 +651,7 @@ function renderRoutinesSection({ heroes, settings, editingCompanionPhraseId, phr
                     ${(store.getCompanionPhrases?.() || []).length >= MAX_COMPANION_PHRASES ? `disabled title="The list is full (${MAX_COMPANION_PHRASES} phrases). Delete one to add another." aria-disabled="true"` : ''}
                     class="disabled:opacity-50 px-4 py-2.5 rounded-xl bg-primary text-on-primary font-headline text-xs font-black border border-primary-container shadow-xs flex items-center justify-center gap-1.5 active:scale-95 transition-all cursor-pointer"
                   >
-                    <span class="material-symbols-outlined text-sm">add_circle</span>
+                    ${renderIcon('add_circle', { className: 'text-sm' })}
                     <span>Add Phrase</span>
                   </button>
                 </div>
@@ -690,30 +691,30 @@ function renderRoutinesSection({ heroes, settings, editingCompanionPhraseId, phr
                             </span>
                           </div>
                           <div class="flex items-center gap-1.5 shrink-0 self-end sm:self-center">
-                            <button
-                              type="button"
-                              data-phrase-text="${escapeHtml(phrase.text)}"
-                              class="parent-preview-phrase-btn w-8 h-8 rounded-xl bg-[#09141e] hover:bg-[#0f2334] text-[#00d2d3] border border-[#00d2d3]/30 flex items-center justify-center active:scale-95 transition-all cursor-pointer"
-                              title="Preview Voice"
-                            >
-                              <span class="material-symbols-outlined text-sm">volume_up</span>
-                            </button>
-                            <button
-                              type="button"
-                              data-phrase-id="${escapeHtml(phrase.id)}"
-                              class="parent-edit-phrase-btn w-8 h-8 rounded-xl bg-surface-container-lowest hover:bg-surface-bright text-inverse-surface border border-surface-container-highest flex items-center justify-center active:scale-95 transition-all cursor-pointer"
-                              title="Edit Phrase"
-                            >
-                              <span class="material-symbols-outlined text-sm">edit</span>
-                            </button>
-                            <button
-                              type="button"
-                              data-phrase-id="${escapeHtml(phrase.id)}"
-                              class="parent-delete-phrase-btn w-8 h-8 rounded-xl bg-surface-container-lowest hover:bg-red-500/20 text-amber-400 hover:text-red-400 border border-surface-container-highest flex items-center justify-center active:scale-95 transition-all cursor-pointer"
-                              title="Delete Phrase"
-                            >
-                              <span class="material-symbols-outlined text-sm">delete</span>
-                            </button>
+                            ${renderIconButton({
+                              icon: 'volume_up',
+                              label: 'Preview Voice',
+                              title: 'Preview Voice',
+                              className: 'parent-preview-phrase-btn w-8 h-8 rounded-xl bg-[#09141e] hover:bg-[#0f2334] text-[#00d2d3] border border-[#00d2d3]/30 flex items-center justify-center active:scale-95 transition-all cursor-pointer',
+                              attrs: { 'data-phrase-text': phrase.text },
+                              iconClass: 'text-sm'
+                            })}
+                            ${renderIconButton({
+                              icon: 'edit',
+                              label: 'Edit Phrase',
+                              title: 'Edit Phrase',
+                              className: 'parent-edit-phrase-btn w-8 h-8 rounded-xl bg-surface-container-lowest hover:bg-surface-bright text-inverse-surface border border-surface-container-highest flex items-center justify-center active:scale-95 transition-all cursor-pointer',
+                              attrs: { 'data-phrase-id': phrase.id },
+                              iconClass: 'text-sm'
+                            })}
+                            ${renderIconButton({
+                              icon: 'delete',
+                              label: 'Delete Phrase',
+                              title: 'Delete Phrase',
+                              className: 'parent-delete-phrase-btn w-8 h-8 rounded-xl bg-surface-container-lowest hover:bg-red-500/20 text-amber-400 hover:text-red-400 border border-surface-container-highest flex items-center justify-center active:scale-95 transition-all cursor-pointer',
+                              attrs: { 'data-phrase-id': phrase.id },
+                              iconClass: 'text-sm'
+                            })}
                           </div>
                         `}
                       </div>
@@ -734,7 +735,7 @@ function renderMaintenanceSection({ heroes, settings, editingCompanionPhraseId, 
           <div class="bg-surface-container rounded-3xl p-6 border-2 border-secondary-container card-shadow flex flex-col gap-4">
             <div class="flex items-center gap-3">
               <div class="w-12 h-12 rounded-2xl bg-secondary text-on-secondary flex items-center justify-center text-2xl shadow-sm">
-                <span class="material-symbols-outlined" style="font-variation-settings: 'FILL' 1;">cleaning_services</span>
+                ${renderIcon('cleaning_services', { filled: true })}
               </div>
               <div>
                 <h3 class="font-headline text-base sm:text-lg font-black text-inverse-surface">Task & Habit Button Reset Controls</h3>
@@ -748,7 +749,7 @@ function renderMaintenanceSection({ heroes, settings, editingCompanionPhraseId, 
                 <p class="text-xs text-on-surface-variant font-medium">Instantly clears all pending approval badges off buttons and returns all habits and chores to ready status across all child accounts.</p>
               </div>
               <button id="admin-settings-clear-pending-btn" class="bg-error text-on-error font-headline text-xs font-black px-4 py-3 rounded-xl chunky-btn-sm active:scale-95 whitespace-nowrap shadow-xs flex items-center gap-1.5 hover:brightness-110">
-                <span class="material-symbols-outlined text-base">mop</span>
+                ${renderIcon('mop', { className: 'text-base' })}
                 <span>Clear All Pending Approvals</span>
               </button>
             </div>
@@ -758,7 +759,7 @@ function renderMaintenanceSection({ heroes, settings, editingCompanionPhraseId, 
           <div class="bg-surface-container rounded-3xl p-4 sm:p-5 border-2 border-surface-container-highest card-shadow flex items-center justify-between gap-3">
             <div class="flex items-center gap-3 min-w-0">
               <div class="w-10 h-10 rounded-2xl bg-surface-container-high text-primary flex items-center justify-center shrink-0">
-                <span class="material-symbols-outlined">system_update</span>
+                ${renderIcon('system_update')}
               </div>
               <div class="min-w-0">
                 <h3 class="font-headline text-sm font-black text-inverse-surface">App build <span class="text-primary">${escapeHtml(getBuildLabel())}</span></h3>
@@ -766,7 +767,7 @@ function renderMaintenanceSection({ heroes, settings, editingCompanionPhraseId, 
               </div>
             </div>
             <button id="parent-reload-latest-btn" type="button" class="shrink-0 bg-primary text-on-primary font-headline text-xs font-black px-4 py-2.5 rounded-2xl chunky-btn-sm flex items-center gap-1.5 active:scale-95">
-              <span class="material-symbols-outlined text-base">refresh</span> Reload latest
+              ${renderIcon('refresh', { className: 'text-base' })} Reload latest
             </button>
           </div>
 
@@ -774,7 +775,7 @@ function renderMaintenanceSection({ heroes, settings, editingCompanionPhraseId, 
           <div class="bg-surface-container rounded-3xl p-4 sm:p-5 border-2 border-surface-container-highest card-shadow flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div class="flex items-center gap-3 min-w-0">
               <div class="w-10 h-10 rounded-2xl bg-surface-container-high text-cyan-300 flex items-center justify-center shrink-0">
-                <span class="material-symbols-outlined" style="font-variation-settings: 'FILL' 1;">kitchen</span>
+                ${renderIcon('kitchen', { filled: true })}
               </div>
               <div class="min-w-0">
                 <h3 class="font-headline text-sm font-black text-inverse-surface">Fridge Display</h3>
@@ -782,14 +783,14 @@ function renderMaintenanceSection({ heroes, settings, editingCompanionPhraseId, 
               </div>
             </div>
             <button id="parent-fridge-mode-btn" type="button" class="shrink-0 bg-cyan-500/20 hover:bg-cyan-500/30 text-cyan-300 border border-cyan-400/40 font-headline text-xs font-black px-4 py-2.5 rounded-2xl chunky-btn-sm flex items-center justify-center gap-1.5 active:scale-95">
-              <span class="material-symbols-outlined text-base" style="font-variation-settings: 'FILL' 1;">kitchen</span> Turn on Fridge Mode
+              ${renderIcon('kitchen', { className: 'text-base', filled: true })} Turn on Fridge Mode
             </button>
           </div>
 
           <!-- Credits for third-party art, models and sounds used in the Studio and Shop -->
           <details id="credits-section" class="bg-surface-container rounded-3xl p-4 sm:p-5 border-2 border-surface-container-highest card-shadow">
             <summary class="cursor-pointer font-headline text-sm font-black text-inverse-surface select-none flex items-center gap-2">
-              <span class="material-symbols-outlined text-primary">favorite</span> Credits
+              ${renderIcon('favorite', { className: 'text-primary' })} Credits
             </summary>
             <ul class="mt-3 text-[11px] text-on-surface-variant font-bold list-disc pl-5 flex flex-col gap-1">
               <li>Icons by game-icons.net (Lorc, Delapouite), CC BY 3.0</li>

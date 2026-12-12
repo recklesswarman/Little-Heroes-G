@@ -2,6 +2,7 @@ import { store } from '../state/store.js';
 import { Sound } from '../audio/sfx.js';
 import { speakRex } from '../services/voiceService.js';
 import confetti from 'canvas-confetti';
+import { renderIcon } from '../utils/icon.js';
 
 const REMINDER_COPY = {
   floss: {
@@ -51,14 +52,14 @@ export function renderHygieneReminderModal() {
         <span class="inline-flex items-center gap-1.5 px-3.5 py-1 rounded-full text-xs font-black uppercase tracking-wider ${
           isFloss ? 'bg-primary/20 text-primary border border-primary/40' : 'bg-secondary/20 text-secondary border border-secondary/40'
         }">
-          <span class="material-symbols-outlined text-sm" style="font-variation-settings: 'FILL' 1;">${copy.icon}</span>
+          ${renderIcon(copy.icon, { className: 'text-sm', filled: true })}
           ${copy.badge}
         </span>
 
         <div class="w-28 h-28 sm:w-32 sm:h-32 rounded-3xl border-4 flex items-center justify-center shadow-xl animate-bounce ${
           isFloss ? 'bg-primary/15 border-primary/50' : 'bg-secondary/15 border-secondary/50'
         }">
-          <span class="material-symbols-outlined text-6xl ${isFloss ? 'text-primary' : 'text-secondary'}" style="font-variation-settings: 'FILL' 1;">${copy.icon}</span>
+          ${renderIcon(copy.icon, { className: `text-6xl ${isFloss ? 'text-primary' : 'text-secondary'}`, filled: true })}
         </div>
 
         <div class="flex flex-col items-center gap-1.5">
@@ -69,7 +70,7 @@ export function renderHygieneReminderModal() {
         <button id="hygiene-reminder-ack-btn" class="w-full py-4 rounded-2xl font-headline text-base sm:text-lg font-black hover:brightness-110 chunky-btn shadow-chunky flex items-center justify-center gap-2 active:scale-95 transition-all ${
           isFloss ? 'text-on-primary bg-primary' : 'text-on-secondary bg-secondary'
         }">
-          <span class="material-symbols-outlined text-2xl">check_circle</span>
+          ${renderIcon('check_circle', { className: 'text-2xl' })}
           ${copy.cta}
         </button>
 

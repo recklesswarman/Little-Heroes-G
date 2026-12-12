@@ -3,6 +3,7 @@
 // whose easy level asks the same letter sounds. Data: shared/phonics.js (works offline).
 import { store } from '../state/store.js';
 import { escapeHtml } from '../utils/escapeHtml.js';
+import { renderIcon } from '../utils/icon.js';
 import { speakCompanion } from '../services/voiceService.js';
 import { Sound } from '../audio/sfx.js';
 import { LETTER_SOUNDS, letterSpeech } from '../../shared/phonics.js';
@@ -22,7 +23,7 @@ export function renderLetterSoundsView() {
           <div class="flex flex-wrap items-center gap-2.5">
             <h1 class="font-headline text-2xl sm:text-3xl font-black text-white">Letter Sounds</h1>
             <span data-letters-practiced-count class="inline-flex items-center gap-1.5 rounded-full bg-[#2ecc71]/20 text-[#2ecc71] border border-[#2ecc71]/40 px-3 py-1 text-xs font-black">
-              <span class="material-symbols-outlined text-sm" style="font-variation-settings: 'FILL' 1;" aria-hidden="true">check_circle</span>
+              ${renderIcon('check_circle', { className: 'text-sm', filled: true })}
               ${practiced.size} / 26 practiced
             </span>
           </div>
@@ -43,7 +44,7 @@ export function renderLetterSoundsView() {
           </div>
         </div>
         <button type="button" data-letter-replay="${card.letter}" class="inline-flex items-center gap-2 rounded-xl bg-slate-800/90 hover:bg-slate-700/90 text-[#f39c12] border border-[#f39c12]/50 px-4 py-2.5 text-sm font-black active:scale-95 transition-transform">
-          <span class="material-symbols-outlined text-lg" aria-hidden="true">volume_up</span>
+          ${renderIcon('volume_up', { className: 'text-lg' })}
           <span>Hear Sound</span>
         </button>
       </div>` : ''}

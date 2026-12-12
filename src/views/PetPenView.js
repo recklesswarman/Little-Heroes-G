@@ -8,6 +8,7 @@ import { PETS_DATABASE, getPetLevelData } from '../data/petsData.js';
 import { escapeHtml } from '../utils/escapeHtml.js';
 import { renderInlineModel } from '../utils/inlineModel.js';
 import { STARTER_PEN_TOYS } from '../data/penToys.js';
+import { renderIcon, renderIconButton } from '../utils/icon.js';
 
 let hasSpokenPenGreeting = false;
 let selectedRadialPetId = null;
@@ -47,7 +48,7 @@ export function renderPetPenView() {
 
         <div class="flex items-center gap-2">
           <button id="pen-view-roster-btn" class="bg-surface-container hover:bg-surface-bright text-primary font-headline text-xs font-black px-4 py-2.5 rounded-2xl border-2 border-primary/40 flex items-center gap-1.5 chunky-btn-sm">
-            <span class="material-symbols-outlined text-base">grid_view</span> 24 Pet Roster
+            ${renderIcon('grid_view', { className: 'text-base' })} 24 Pet Roster
           </button>
         </div>
       </div>
@@ -70,14 +71,14 @@ export function renderPetPenView() {
 
         <button type="button" id="pen-choose-starter-trigger" class="btn-reset relative z-10 w-44 h-44 flex flex-col items-center justify-center cursor-pointer group my-2 rounded-3xl" aria-label="Choose your first companion">
           <div class="w-36 h-36 rounded-full bg-linear-to-tr from-primary/25 to-secondary/25 border-3 border-dashed border-primary flex items-center justify-center text-6xl text-primary animate-pulse shadow-xl group-hover:scale-105 transition-transform">
-            <span class="material-symbols-outlined text-7xl" style="font-variation-settings: 'FILL' 1;">egg</span>
+            ${renderIcon('egg', { className: 'text-7xl', filled: true })}
           </div>
           <span class="mt-2 text-[11px] font-black uppercase tracking-wider text-secondary">Tap to Choose Companion</span>
         </button>
 
         <div class="z-10">
           <button id="pen-choose-starter-btn" class="bg-linear-to-r from-primary to-secondary text-on-primary font-headline text-sm sm:text-base font-black px-8 py-4 rounded-2xl chunky-btn shadow-chunky-sm flex items-center gap-2.5 hover:brightness-110 active:scale-95">
-            <span class="material-symbols-outlined text-2xl">pets</span> CHOOSE YOUR FIRST COMPANION
+            ${renderIcon('pets', { className: 'text-2xl' })} CHOOSE YOUR FIRST COMPANION
           </button>
         </div>
       </div>
@@ -119,12 +120,12 @@ export function renderPetPenView() {
         <div class="flex items-center gap-2 flex-wrap">
           <!-- 24 Pet Roster Button -->
           <button id="pen-view-roster-btn" class="bg-surface-container hover:bg-surface-bright text-primary font-headline text-xs font-black px-3.5 py-2 rounded-2xl border-2 border-primary/40 flex items-center gap-1.5 chunky-btn-sm">
-            <span class="material-symbols-outlined text-base">grid_view</span> 24 Pet Roster
+            ${renderIcon('grid_view', { className: 'text-base' })} 24 Pet Roster
           </button>
 
           <!-- Pet Expeditions Camp Button -->
           <button id="pen-open-expeditions-btn" class="bg-linear-to-r from-emerald-600 to-teal-600 hover:brightness-110 text-white font-headline text-xs font-black px-3.5 py-2 rounded-2xl border-2 border-emerald-400 flex items-center gap-1.5 chunky-btn-sm shadow-md active:scale-95">
-            <span class="material-symbols-outlined text-base">explore</span> 🧭 Expeditions
+            ${renderIcon('explore', { className: 'text-base' })} 🧭 Expeditions
           </button>
 
           <!-- Heroic Runway Showcase Button -->
@@ -134,7 +135,7 @@ export function renderPetPenView() {
 
           <!-- Group Treat Picnic Button -->
           <button id="pen-group-picnic-btn" class="bg-linear-to-r from-amber-500 to-orange-500 hover:brightness-110 text-black font-headline text-xs font-black px-4 py-2 rounded-2xl border-2 border-amber-400 flex items-center gap-1.5 chunky-btn-sm shadow-md active:scale-95">
-            <span class="material-symbols-outlined text-base">shopping_basket</span> 🧺 Group Picnic (15 🪙)
+            ${renderIcon('shopping_basket', { className: 'text-base' })} 🧺 Group Picnic (15 🪙)
           </button>
         </div>
       </div>
@@ -145,7 +146,7 @@ export function renderPetPenView() {
         <!-- Left: Companion Level Progress -->
         <div class="flex items-center gap-3 w-full sm:w-auto flex-1">
           <div class="w-12 h-12 rounded-2xl bg-primary/20 border border-primary/50 text-primary flex items-center justify-center text-2xl shrink-0">
-            <span class="material-symbols-outlined text-3xl">military_tech</span>
+            ${renderIcon('military_tech', { className: 'text-3xl' })}
           </div>
           <div class="flex flex-col flex-1 max-w-sm">
             <div class="flex justify-between items-center text-xs font-black">
@@ -165,7 +166,7 @@ export function renderPetPenView() {
         <div class="flex items-center gap-3 w-full sm:w-auto justify-end">
           <!-- Streak Shield Pill -->
           <div class="bg-surface-container-lowest/80 px-3 py-1.5 rounded-2xl border border-primary/30 flex items-center gap-1.5" title="Joyful pets shield your streak if 1 day is missed!">
-            <span class="material-symbols-outlined text-primary text-base">shield</span>
+            ${renderIcon('shield', { className: 'text-primary text-base' })}
             <div class="flex flex-col">
               <span class="text-[9px] font-black uppercase text-on-surface-variant">Streak Shield</span>
               <span class="text-[10px] font-black text-primary">${streakShield.isActive ? '🛡️ ACTIVE' : 'Cared For Today'}</span>
@@ -188,7 +189,7 @@ export function renderPetPenView() {
           <div id="zone-meadow" class="bg-linear-to-br from-[#1a3826]/80 to-[#122419]/80 rounded-2xl p-4 border-2 border-primary/30 relative overflow-hidden min-h-[200px] flex flex-col justify-between">
             <div class="flex items-center justify-between text-xs font-black text-primary">
               <span class="flex items-center gap-1.5">
-                <span class="material-symbols-outlined text-base">park</span> 🌿 Sunny Meadow
+                ${renderIcon('park', { className: 'text-base' })} 🌿 Sunny Meadow
               </span>
               <span class="text-[10px] text-primary/80 font-bold">Free Play & Wildflowers</span>
             </div>
@@ -219,10 +220,10 @@ export function renderPetPenView() {
           <div id="zone-lagoon" class="bg-linear-to-br from-[#123040]/80 to-[#0c1f2b]/80 rounded-2xl p-4 border-2 border-tertiary/30 relative overflow-hidden min-h-[200px] flex flex-col justify-between">
             <div class="flex items-center justify-between text-xs font-black text-tertiary">
               <span class="flex items-center gap-1.5">
-                <span class="material-symbols-outlined text-base">water_drop</span> 🛁 Bubble Bath Lagoon
+                ${renderIcon('water_drop', { className: 'text-base' })} 🛁 Bubble Bath Lagoon
               </span>
               <button id="lagoon-quick-wash-btn" class="bg-tertiary/20 hover:bg-tertiary/30 text-tertiary px-2.5 py-1 rounded-xl text-[10px] font-black border border-tertiary/40 chunky-btn-sm flex items-center gap-1">
-                <span class="material-symbols-outlined text-xs">bathtub</span> Wash Minigame
+                ${renderIcon('bathtub', { className: 'text-xs' })} Wash Minigame
               </button>
             </div>
             <!-- Soap bubbles -->
@@ -252,7 +253,7 @@ export function renderPetPenView() {
           <div id="zone-picnic" class="bg-linear-to-br from-[#3b2d18]/80 to-[#261c0d]/80 rounded-2xl p-4 border-2 border-amber-500/30 relative overflow-hidden min-h-[200px] flex flex-col justify-between">
             <div class="flex items-center justify-between text-xs font-black text-amber-400">
               <span class="flex items-center gap-1.5">
-                <span class="material-symbols-outlined text-base">restaurant</span> 🍎 Treat Picnic Clearing
+                ${renderIcon('restaurant', { className: 'text-base' })} 🍎 Treat Picnic Clearing
               </span>
               <span class="text-[10px] text-amber-300 font-bold">Chequered Blanket</span>
             </div>
@@ -280,10 +281,10 @@ export function renderPetPenView() {
           <div id="zone-arena" class="bg-linear-to-br from-[#381c1c]/80 to-[#241010]/80 rounded-2xl p-4 border-2 border-secondary/30 relative overflow-hidden min-h-[200px] flex flex-col justify-between">
             <div class="flex items-center justify-between text-xs font-black text-secondary">
               <span class="flex items-center gap-1.5">
-                <span class="material-symbols-outlined text-base">sports_kabaddi</span> ⚔️ Training & Sparring Arena
+                ${renderIcon('sports_kabaddi', { className: 'text-base' })} ⚔️ Training & Sparring Arena
               </span>
               <button id="arena-battle-btn" class="bg-secondary/20 hover:bg-secondary/30 text-secondary px-2.5 py-1 rounded-xl text-[10px] font-black border border-secondary/40 chunky-btn-sm flex items-center gap-1">
-                <span class="material-symbols-outlined text-xs">swords</span> AR Battle
+                ${renderIcon('swords', { className: 'text-xs' })} AR Battle
               </button>
             </div>
 
@@ -327,7 +328,7 @@ export function renderPetPenView() {
           <div class="bg-surface-container-high p-3 rounded-2xl border border-surface-container-highest flex flex-col gap-1.5">
             <div class="flex justify-between items-center text-xs font-black">
               <span class="text-error flex items-center gap-1">
-                <span class="material-symbols-outlined text-sm">restaurant</span> Fullness
+                ${renderIcon('restaurant', { className: 'text-sm' })} Fullness
               </span>
               <span class="text-inverse-surface">${activePet.hunger}%</span>
             </div>
@@ -340,7 +341,7 @@ export function renderPetPenView() {
           <div class="bg-surface-container-high p-3 rounded-2xl border border-surface-container-highest flex flex-col gap-1.5">
             <div class="flex justify-between items-center text-xs font-black">
               <span class="text-tertiary flex items-center gap-1">
-                <span class="material-symbols-outlined text-sm">water_drop</span> Cleanliness
+                ${renderIcon('water_drop', { className: 'text-sm' })} Cleanliness
               </span>
               <span class="text-inverse-surface">${activePet.hygiene}%</span>
             </div>
@@ -353,7 +354,7 @@ export function renderPetPenView() {
           <div class="bg-surface-container-high p-3 rounded-2xl border border-surface-container-highest flex flex-col gap-1.5">
             <div class="flex justify-between items-center text-xs font-black">
               <span class="text-secondary flex items-center gap-1">
-                <span class="material-symbols-outlined text-sm">bolt</span> Energy
+                ${renderIcon('bolt', { className: 'text-sm' })} Energy
               </span>
               <span class="text-inverse-surface">${activePet.energy}%</span>
             </div>
@@ -366,7 +367,7 @@ export function renderPetPenView() {
           <div class="bg-surface-container-high p-3 rounded-2xl border border-surface-container-highest flex flex-col gap-1.5">
             <div class="flex justify-between items-center text-xs font-black">
               <span class="text-primary flex items-center gap-1">
-                <span class="material-symbols-outlined text-sm">mood</span> Happiness
+                ${renderIcon('mood', { className: 'text-sm' })} Happiness
               </span>
               <span class="text-inverse-surface">${activePet.joy}%</span>
             </div>
@@ -384,7 +385,7 @@ export function renderPetPenView() {
         <!-- Feed Snack -->
         <button id="pen-feed-btn" class="bg-surface-container hover:bg-surface-bright rounded-3xl p-4 border-2 border-surface-container-highest card-shadow flex flex-col items-center justify-center gap-2 chunky-btn text-center active:scale-95 group min-h-[56px]">
           <div class="w-14 h-14 rounded-2xl bg-secondary-container/20 text-secondary flex items-center justify-center text-3xl border border-secondary-container/40 group-hover:scale-110 transition-transform">
-            <span class="material-symbols-outlined text-3xl">nutrition</span>
+            ${renderIcon('nutrition', { className: 'text-3xl' })}
           </div>
           <div class="flex flex-col">
             <span class="font-headline text-sm font-black text-inverse-surface">Feed Snack (5 🪙)</span>
@@ -395,7 +396,7 @@ export function renderPetPenView() {
         <!-- Bathtub Wash -->
         <button id="pen-bath-btn" class="bg-surface-container hover:bg-surface-bright rounded-3xl p-4 border-2 border-surface-container-highest card-shadow flex flex-col items-center justify-center gap-2 chunky-btn text-center active:scale-95 group min-h-[56px]">
           <div class="w-14 h-14 rounded-2xl bg-tertiary-container/20 text-tertiary flex items-center justify-center text-3xl border border-tertiary-container/40 group-hover:scale-110 transition-transform">
-            <span class="material-symbols-outlined text-3xl">bathtub</span>
+            ${renderIcon('bathtub', { className: 'text-3xl' })}
           </div>
           <div class="flex flex-col">
             <span class="font-headline text-sm font-black text-inverse-surface">Bathtub Wash</span>
@@ -406,7 +407,7 @@ export function renderPetPenView() {
         <!-- Pet & Hug -->
         <button id="pen-play-btn" class="bg-surface-container hover:bg-surface-bright rounded-3xl p-4 border-2 border-surface-container-highest card-shadow flex flex-col items-center justify-center gap-2 chunky-btn text-center active:scale-95 group min-h-[56px]">
           <div class="w-14 h-14 rounded-2xl bg-primary-container/20 text-primary flex items-center justify-center text-3xl border border-primary-container/40 group-hover:scale-110 transition-transform">
-            <span class="material-symbols-outlined text-3xl">favorite</span>
+            ${renderIcon('favorite', { className: 'text-3xl' })}
           </div>
           <div class="flex flex-col">
             <span class="font-headline text-sm font-black text-inverse-surface">Pet & Hug</span>
@@ -417,7 +418,7 @@ export function renderPetPenView() {
         <!-- Pet Locker Dressing Room -->
         <button id="pen-locker-btn" class="bg-surface-container hover:bg-surface-bright rounded-3xl p-4 border-2 border-amber-500/40 card-shadow flex flex-col items-center justify-center gap-2 chunky-btn text-center active:scale-95 group min-h-[56px]">
           <div class="w-14 h-14 rounded-2xl bg-amber-500/20 text-amber-400 flex items-center justify-center text-3xl border border-amber-500/50 group-hover:scale-110 transition-transform">
-            <span class="material-symbols-outlined text-3xl">checkroom</span>
+            ${renderIcon('checkroom', { className: 'text-3xl' })}
           </div>
           <div class="flex flex-col">
             <span class="font-headline text-sm font-black text-inverse-surface">Pet Locker</span>
@@ -523,7 +524,7 @@ function renderRoamingPetCard(pet, idx) {
         <!-- Active Companion Star Indicator -->
         ${pet.isActiveCompanion ? `
           <span class="absolute -bottom-1 bg-amber-500 text-black rounded-full px-2 py-0.5 text-[9px] font-black uppercase shadow-md flex items-center gap-0.5">
-            <span class="material-symbols-outlined text-xs">star</span> Active
+            ${renderIcon('star', { className: 'text-xs' })} Active
           </span>
         ` : ''}
       </div>
@@ -554,9 +555,7 @@ function renderRadialActionRing(state) {
       <div class="relative bg-surface-container border-4 border-primary/60 rounded-3xl p-6 max-w-sm w-full card-shadow-lg flex flex-col items-center gap-4 text-center">
         
         <!-- Close Button -->
-        <button id="radial-close-btn" class="absolute top-3 right-3 w-9 h-9 rounded-full bg-surface-container-highest text-on-surface flex items-center justify-center hover:bg-surface-bright">
-          <span class="material-symbols-outlined">close</span>
-        </button>
+        ${renderIconButton({ icon: 'close', label: 'Close Pet Actions', id: 'radial-close-btn', className: 'absolute top-3 right-3 w-9 h-9 rounded-full bg-surface-container-highest text-on-surface flex items-center justify-center hover:bg-surface-bright' })}
 
         <!-- Center Pet Avatar -->
         <div class="relative w-28 h-28 flex items-center justify-center animate-float my-1">
@@ -576,21 +575,21 @@ function renderRadialActionRing(state) {
           
           <!-- 1. Pet / Hug -->
           <button id="radial-hug-btn" class="bg-linear-to-r from-amber-500 to-yellow-500 text-slate-950 font-headline text-xs font-black p-3.5 rounded-2xl chunky-btn flex flex-col items-center gap-1 hover:brightness-110 active:scale-95 shadow-md">
-            <span class="material-symbols-outlined text-2xl">favorite</span>
+            ${renderIcon('favorite', { className: 'text-2xl' })}
             <span>Pet & Hug</span>
             <span class="text-[9px] font-bold text-slate-900">+20 Joy • +10 XP</span>
           </button>
 
           <!-- 2. Feed Munchies Treat -->
           <button id="radial-feed-btn" class="bg-linear-to-r from-amber-500 to-orange-500 text-black font-headline text-xs font-black p-3.5 rounded-2xl chunky-btn flex flex-col items-center gap-1 hover:brightness-110 active:scale-95 shadow-md">
-            <span class="material-symbols-outlined text-2xl">nutrition</span>
+            ${renderIcon('nutrition', { className: 'text-2xl' })}
             <span>Feed Snack (5 🪙)</span>
             <span class="text-[9px] font-bold text-black/80">+25 Fullness • +10 XP</span>
           </button>
 
           <!-- 3. Pet Locker -->
           <button id="radial-locker-btn" class="bg-surface-container-high hover:bg-surface-bright text-amber-400 font-headline text-xs font-black p-3.5 rounded-2xl border-2 border-amber-500/50 chunky-btn flex flex-col items-center gap-1 active:scale-95 shadow-xs">
-            <span class="material-symbols-outlined text-2xl">checkroom</span>
+            ${renderIcon('checkroom', { className: 'text-2xl' })}
             <span>Pet Locker</span>
             <span class="text-[9px] font-bold text-amber-300">Dress-Up Gear</span>
           </button>
@@ -599,7 +598,7 @@ function renderRadialActionRing(state) {
           <button id="radial-active-btn" class="bg-surface-container-high hover:bg-surface-bright text-secondary font-headline text-xs font-black p-3.5 rounded-2xl border-2 border-secondary/50 chunky-btn flex flex-col items-center gap-1 active:scale-95 shadow-xs ${
             isActive ? 'opacity-50 cursor-default' : ''
           }">
-            <span class="material-symbols-outlined text-2xl">star</span>
+            ${renderIcon('star', { className: 'text-2xl' })}
             <span>${isActive ? 'Active Now' : 'Set as Active'}</span>
             <span class="text-[9px] font-bold text-secondary-container">${isActive ? '★ In Quest' : 'Join Hero'}</span>
           </button>

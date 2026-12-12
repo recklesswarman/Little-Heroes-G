@@ -4,6 +4,7 @@ import { escapeHtml } from '../utils/escapeHtml.js';
 import { safeImageUrl } from '../utils/safeImageUrl.js';
 import { walletService } from '../services/walletService.js';
 import { CURRENCIES } from '../../shared/ledger/currencies.js';
+import { renderIcon } from '../utils/icon.js';
 import { renderToggleButton } from '../utils/ariaControls.js';
 
 /** Short build id for the header badge, e.g. 'v1.0.0-6f8c88f' -> '6f8c88f'. */
@@ -40,7 +41,7 @@ export function renderTopHeader() {
             <span class="text-[9px] text-on-surface-variant font-black uppercase tracking-wider hidden md:block truncate max-w-[90px]">${escapeHtml(hero.title)}</span>
             <span class="font-headline text-xs sm:text-sm md:text-base font-black text-secondary leading-tight truncate max-w-[58px] sm:max-w-[110px] md:max-w-none">${escapeHtml(hero.name)}</span>
           </div>
-          <span class="material-symbols-outlined text-xs sm:text-sm text-on-surface-variant hidden sm:inline-block shrink-0">expand_more</span>
+          ${renderIcon('expand_more', { className: 'text-xs sm:text-sm text-on-surface-variant hidden sm:inline-block shrink-0' })}
         </button>
 
         <!-- Hero HQ Bedroom & Secret Base Quick Shortcut (Tablet/Desktop) -->
@@ -61,13 +62,13 @@ export function renderTopHeader() {
         ${showReconnectingPill ? `<span id="ledger-reconnecting-pill" class="text-[10px] font-black uppercase px-2 py-1 rounded-full bg-amber-500/20 text-amber-300 border border-amber-400/40 animate-pulse">Reconnecting…</span>` : ''}
         <!-- Points (⭐) - Real-Life Reward Currency (Tablet/Desktop, hidden on narrow phones) -->
         <div title="Gold Points: Used for Real-Life Rewards (Needs Parent Approval)" class="hidden sm:flex items-center bg-surface-container-high rounded-full px-2 py-1 sm:px-2.5 sm:py-1.5 border-2 border-tertiary-container/70 gap-1 shadow-xs shrink-0 min-h-[36px]">
-          <span class="material-symbols-outlined text-tertiary text-sm sm:text-base md:text-lg" style="font-variation-settings: 'FILL' 1;">star</span>
+          ${renderIcon('star', { className: 'text-tertiary text-sm sm:text-base md:text-lg', filled: true })}
           <span id="header-points" class="font-headline text-xs sm:text-sm font-black text-tertiary">${escapeHtml(pointsDisplay)}</span>
         </div>
 
         <!-- Habit Coins (🪙) - In-App Game & Gear Currency -->
         <div title="Habit Coins: Earned from all in-app quests & games" class="flex items-center bg-surface-container-high rounded-full px-2 py-1 sm:px-2.5 sm:py-1.5 border-2 border-secondary-container/70 gap-1 shadow-xs shrink-0 min-h-[36px]">
-          <span class="material-symbols-outlined text-secondary animate-coin text-sm sm:text-base md:text-lg" style="font-variation-settings: 'FILL' 1;">monetization_on</span>
+          ${renderIcon('monetization_on', { className: 'text-secondary animate-coin text-sm sm:text-base md:text-lg', filled: true })}
           <span id="header-coins" class="font-headline text-xs sm:text-sm font-black text-secondary">${escapeHtml(coinsDisplay)}</span>
         </div>
 
@@ -80,15 +81,13 @@ export function renderTopHeader() {
           ariaLabel: 'Toggle Sound',
           className: 'bg-surface-container text-on-surface-variant rounded-xl w-9 h-10 sm:w-11 sm:h-11 sm:min-w-[44px] sm:min-h-[44px] chunky-btn-sm border-surface-container-low hover:bg-surface-bright active:scale-95 flex items-center justify-center transition-all shrink-0',
           content: `
-          <span class="material-symbols-outlined text-base sm:text-lg md:text-xl ${isMuted ? 'text-error' : 'text-primary'}" style="font-variation-settings: 'FILL' 1;">
-            ${isMuted ? 'volume_off' : 'volume_up'}
-          </span>
+          ${renderIcon(isMuted ? 'volume_off' : 'volume_up', { className: `text-base sm:text-lg md:text-xl ${isMuted ? 'text-error' : 'text-primary'}`, filled: true })}
         `
         })}
 
         <!-- Parent Gate Lock Button -->
         <button id="header-lock-btn" title="Parent Admin Portal" aria-label="Parent Portal" class="bg-surface-container-highest text-on-surface hover:text-secondary rounded-xl px-2 sm:px-3 h-11 min-h-[44px] chunky-btn-sm border border-secondary/40 hover:bg-surface-bright active:scale-95 flex items-center justify-center gap-1 transition-all shrink-0 whitespace-nowrap">
-          <span class="material-symbols-outlined text-base sm:text-lg text-secondary shrink-0" style="font-variation-settings: 'FILL' 1;">shield_person</span>
+          ${renderIcon('shield_person', { className: 'text-base sm:text-lg text-secondary shrink-0', filled: true })}
           <span class="font-headline text-[11px] sm:text-xs font-black tracking-tight text-inverse-surface whitespace-nowrap">Parents</span>
         </button>
       </div>

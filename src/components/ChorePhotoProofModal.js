@@ -5,6 +5,7 @@ import confetti from 'canvas-confetti';
 import { escapeHtml } from '../utils/escapeHtml.js';
 import { safeImageUrl } from '../utils/safeImageUrl.js';
 import { processPhotoFitWithinBounds } from '../utils/photoUploader.js';
+import { renderIcon, renderIconButton } from '../utils/icon.js';
 import { sensorPermissionService } from '../services/sensorPermissionService.js';
 import { renderPermissionPrimerCard } from './PermissionPrimerCard.js';
 
@@ -383,7 +384,7 @@ class ChorePhotoProofModal {
     // Show AI loading state
     const submitBtn = document.getElementById('chore-submit-proof-btn');
     if (submitBtn) {
-      submitBtn.innerHTML = '<span class="material-symbols-outlined animate-spin text-lg">sync</span> Rex & Gemini Checking...';
+      submitBtn.innerHTML = `${renderIcon('sync', { className: 'animate-spin text-lg' })} Rex & Gemini Checking...`;
       submitBtn.classList.add('pointer-events-none');
     }
 
@@ -448,7 +449,7 @@ class ChorePhotoProofModal {
         <div class="bg-linear-to-r from-emerald-400 via-emerald-500 to-teal-500 px-4 py-4 text-white flex items-center justify-between gap-2 relative">
           <div class="flex items-center gap-3 min-w-0">
             <div class="w-11 h-11 rounded-full bg-white/20 backdrop-blur-xs flex items-center justify-center shrink-0 border border-white/30">
-              <span class="material-symbols-outlined text-2xl text-white" aria-hidden="true">photo_camera</span>
+              ${renderIcon('photo_camera', { className: 'text-2xl text-white' })}
             </div>
             <div class="min-w-0">
               <h2 id="chore-modal-title" class="font-headline text-lg font-black leading-tight tracking-tight">Snap Chore Proof</h2>
@@ -460,9 +461,7 @@ class ChorePhotoProofModal {
             <span class="bg-amber-400 text-slate-900 text-[10px] font-black uppercase px-2.5 py-1 rounded-full shadow-xs tracking-wide">
               +5 BONUS
             </span>
-            <button id="chore-modal-close-btn" type="button" aria-label="Close Photo Proof" class="w-10 h-10 min-w-[40px] min-h-[40px] rounded-full bg-black/20 hover:bg-black/35 text-white flex items-center justify-center transition-transform active:scale-90 cursor-pointer" title="Close Photo Proof">
-              <span class="material-symbols-outlined text-xl">close</span>
-            </button>
+            ${renderIconButton({ icon: 'close', label: 'Close Photo Proof', id: 'chore-modal-close-btn', className: 'w-10 h-10 min-w-[40px] min-h-[40px] rounded-full bg-black/20 hover:bg-black/35 text-white flex items-center justify-center transition-transform active:scale-90 cursor-pointer', title: 'Close Photo Proof', iconClass: 'text-xl' })}
           </div>
         </div>
 
@@ -490,7 +489,7 @@ class ChorePhotoProofModal {
             <div id="chore-preview-container" class="w-full h-full hidden relative">
               <img id="chore-preview-img" class="w-full h-full object-cover" alt="Proof Preview" />
               <div class="absolute bottom-2 left-2 bg-emerald-500 text-white text-xs font-black px-3 py-1 rounded-xl flex items-center gap-1 shadow-sm">
-                <span class="material-symbols-outlined text-sm">check_circle</span> Ready to Send!
+                ${renderIcon('check_circle', { className: 'text-sm' })} Ready to Send!
               </div>
             </div>
 
@@ -510,7 +509,7 @@ class ChorePhotoProofModal {
               Select a photo to send
             </p>
             <label id="chore-upload-label" class="hidden bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-600 font-headline text-xs font-bold px-3 py-2.5 min-h-[44px] rounded-2xl flex items-center gap-1.5 cursor-pointer active:scale-95 shadow-xs" title="Choose from gallery">
-              <span class="material-symbols-outlined text-lg text-emerald-400">add_photo_alternate</span>
+              ${renderIcon('add_photo_alternate', { className: 'text-lg text-emerald-400' })}
               <span class="hidden sm:inline">Upload</span>
               <input type="file" id="chore-file-input" accept="image/*" class="hidden" />
             </label>
@@ -518,19 +517,19 @@ class ChorePhotoProofModal {
             <!-- Snap / Retake Center Button -->
             <div class="flex items-center gap-2">
               <button id="chore-snap-btn" type="button" disabled aria-hidden="true" class="hidden bg-linear-to-r from-emerald-500 to-teal-500 text-white font-headline text-sm font-black px-6 py-3 min-h-[48px] rounded-2xl chunky-btn shadow-lg flex items-center gap-2 hover:brightness-110 active:scale-95 cursor-pointer">
-                <span class="material-symbols-outlined text-xl">photo_camera</span>
+                ${renderIcon('photo_camera', { className: 'text-xl' })}
                 <span>Snap Photo!</span>
               </button>
 
               <button id="chore-retake-btn" type="button" class="hidden bg-slate-800 text-slate-200 font-headline text-xs font-bold px-4 py-3 min-h-[44px] rounded-2xl border border-slate-600 active:scale-95 flex items-center gap-1 cursor-pointer">
-                <span class="material-symbols-outlined text-sm">replay</span> Retake
+                ${renderIcon('replay', { className: 'text-sm' })} Retake
               </button>
             </div>
 
             <!-- Submit Button -->
             <button id="chore-submit-proof-btn" type="button" disabled class="opacity-50 pointer-events-none cursor-not-allowed bg-linear-to-r from-amber-400 to-amber-500 text-slate-900 font-headline text-sm font-bold px-5 py-2.5 min-h-[44px] rounded-full shadow-[0_3px_0_0_#92400e] flex items-center gap-1.5 hover:brightness-110 active:scale-95">
               <span>Send</span>
-              <span class="material-symbols-outlined text-base">send</span>
+              ${renderIcon('send', { className: 'text-base' })}
             </button>
           </div>
 

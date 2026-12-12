@@ -22,6 +22,7 @@ import {
   storyWeaverAttribution,
   storyWeaverBookUrl
 } from '../../shared/storyweaver/normalize.js';
+import { renderIcon, renderIconButton } from '../utils/icon.js';
 import { defaultReadingLevelForHero } from '../../shared/storyweaver/library.js';
 
 const LEVEL_LABELS = {
@@ -213,13 +214,13 @@ function renderBookCard(book, isSaved) {
           aria-label="${isSaved ? `Remove ${escapeHtml(book.title)} from saved books` : `Bookmark ${escapeHtml(book.title)}`}"
           title="${isSaved ? 'Saved to shelf' : 'Bookmark this book'}"
         >
-          <span class="material-symbols-outlined text-base" style="font-variation-settings: 'FILL' ${isSaved ? 1 : 0};">bookmark</span>
+          ${renderIcon('bookmark', { className: 'text-base', filled: Boolean(isSaved) })}
         </button>
       </div>
       <div class="p-3 flex flex-col gap-1.5 flex-1">
         <div class="flex items-center gap-1.5 flex-wrap">
           ${book.level ? `<span class="text-[10px] font-black px-2 py-0.5 rounded-full bg-[#00d2d3]/15 text-[#00d2d3] border border-[#00d2d3]/30">Level ${book.level}</span>` : ''}
-          ${book.hasAudio ? `<span class="text-[10px] font-black px-2 py-0.5 rounded-full bg-[#ffb961]/15 text-[#ffb961] border border-[#ffb961]/30 inline-flex items-center gap-1"><span class="material-symbols-outlined text-xs">volume_up</span>Read-along</span>` : ''}
+          ${book.hasAudio ? `<span class="text-[10px] font-black px-2 py-0.5 rounded-full bg-[#ffb961]/15 text-[#ffb961] border border-[#ffb961]/30 inline-flex items-center gap-1">${renderIcon('volume_up', { className: 'text-xs' })}Read-along</span>` : ''}
         </div>
         <h3 class="font-headline font-black text-sm text-white leading-tight">${escapeHtml(book.title)}</h3>
         ${book.description ? `<p class="text-[11px] text-slate-400 leading-snug line-clamp-3">${escapeHtml(book.description)}</p>` : ''}
@@ -229,7 +230,7 @@ function renderBookCard(book, isSaved) {
           <a href="${STORYWEAVER_LICENSE.url}" target="_blank" rel="noopener noreferrer license" class="underline">${STORYWEAVER_LICENSE.name}</a>
         </p>
         <a href="${href}" target="_blank" rel="noopener noreferrer" class="story-library-read-link mt-1 w-full py-2 min-h-[40px] rounded-xl bg-linear-to-r from-[#00d2d3] to-primary-container text-surface-container-lowest font-headline font-black text-xs flex items-center justify-center gap-1.5 active:scale-95 transition-all" data-slug="${escapeHtml(book.slug)}">
-          <span class="material-symbols-outlined text-base">menu_book</span> Read this book
+          ${renderIcon('menu_book', { className: 'text-base' })} Read this book
         </a>
       </div>
     </article>
@@ -261,7 +262,7 @@ export function renderStoryLibraryView() {
         ? 'bg-[#ffb961]/15 text-[#ffb961] border-[#ffb961]/60'
         : 'bg-surface-container-lowest text-slate-300 border-surface-container-highest'
     }" aria-pressed="${prefs.readAlongOnly ? 'true' : 'false'}">
-      <span class="material-symbols-outlined text-sm">volume_up</span>
+      ${renderIcon('volume_up', { className: 'text-sm' })}
       <span>Read-along</span>
     </button>`;
 
@@ -272,9 +273,7 @@ export function renderStoryLibraryView() {
   return `
     <div class="min-h-screen bg-[#050f18] px-3 py-3 sm:px-6 sm:py-5 flex flex-col gap-4 pb-28">
       <header class="flex items-center gap-3">
-        <button id="story-library-back-btn" type="button" class="w-10 h-10 rounded-2xl bg-[#0f2334] text-slate-300 flex items-center justify-center border border-surface-container-highest active:scale-95 transition-all shrink-0" title="Back">
-          <span class="material-symbols-outlined">arrow_back</span>
-        </button>
+        ${renderIconButton({ icon: 'arrow_back', label: 'Back', id: 'story-library-back-btn', className: 'w-10 h-10 rounded-2xl bg-[#0f2334] text-slate-300 flex items-center justify-center border border-surface-container-highest active:scale-95 transition-all shrink-0', title: 'Back' })}
         <div class="min-w-0">
           <h2 class="font-headline font-black text-xl sm:text-2xl text-white">Picture Book Library</h2>
           <p class="text-xs font-bold text-[#00d2d3]">Picked for ${escapeHtml(heroName)} · Level ${heroTier}</p>

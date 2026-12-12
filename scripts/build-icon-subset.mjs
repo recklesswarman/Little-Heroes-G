@@ -66,6 +66,32 @@ export function scanIconNames() {
     for (const m of s.matchAll(/\bbtn\s*\(\s*['"][^'"]*['"]\s*,\s*['"]([a-z0-9_]{2,40})['"]/g)) {
       tokens.add(m[1]);
     }
+    // 7. Shared icon helper calls: renderIcon(nameExpr, opts) and createIconElement(nameExpr, opts)
+    for (const m of s.matchAll(/\b(?:renderIcon|createIconElement)\s*\(/g)) {
+      let i = m.index + m[0].length;
+      let depth = 1;
+      let firstArgEnd = -1;
+      let callEnd = -1;
+      for (; i < s.length && depth > 0; i++) {
+        const ch = s[i];
+        if (ch === '(' || ch === '{' || ch === '[') depth++;
+        else if (ch === ')' || ch === '}' || ch === ']') {
+          depth--;
+          if (depth === 0) callEnd = i;
+        } else if (ch === ',' && depth === 1 && firstArgEnd === -1) {
+          firstArgEnd = i;
+        }
+      }
+      if (callEnd === -1) continue;
+      const firstArg = s.slice(m.index + m[0].length, firstArgEnd === -1 ? callEnd : firstArgEnd);
+      addQuotedTokens(firstArg, tokens);
+      if (firstArgEnd !== -1) {
+        const opts = s.slice(firstArgEnd + 1, callEnd);
+        for (const fb of opts.matchAll(/\bfallback\s*:\s*['"`]([a-z0-9_]{2,40})['"`]/g)) {
+          tokens.add(fb[1]);
+        }
+      }
+    }
   }
   return [...tokens].filter((t) => valid.has(t)).sort();
 }

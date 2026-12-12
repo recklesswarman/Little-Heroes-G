@@ -4,12 +4,13 @@ import { speakRex } from '../services/voiceService.js';
 import { triggerInteractiveCelebration, closeInteractiveCelebration } from './InteractiveCelebrationOverlay.js';
 import { escapeHtml } from '../utils/escapeHtml.js';
 import { resolvePublicAssetUrl } from '../utils/assetUrl.js';
+import { renderIcon } from '../utils/icon.js';
 
 let shaderAnimationId = null;
 
 function generateCelebrationIcon(reward) {
   if (!reward) {
-    return `<span class="material-symbols-outlined text-6xl sm:text-7xl text-primary drop-shadow-[0_4px_12px_rgba(84,233,138,0.5)] z-10" style="font-variation-settings: 'FILL' 1;">military_tech</span>`;
+    return `${renderIcon('military_tech', { className: 'text-6xl sm:text-7xl text-primary drop-shadow-[0_4px_12px_rgba(84,233,138,0.5)] z-10', filled: true })}`;
   }
 
   // 1. If an explicit image URL is provided (e.g. task image, reward image, pet avatar)
@@ -24,9 +25,7 @@ function generateCelebrationIcon(reward) {
         onerror="this.style.display='none'; if(this.nextElementSibling) this.nextElementSibling.style.display='flex';"
       />
       <div class="hidden w-24 h-24 sm:w-28 sm:h-28 rounded-full bg-surface-container-highest/80 border-2 border-primary/40 items-center justify-center shadow-lg z-10 text-primary">
-        <span class="material-symbols-outlined text-6xl sm:text-7xl" style="font-variation-settings: 'FILL' 1;">
-          ${reward.icon || 'military_tech'}
-        </span>
+        ${renderIcon(reward.icon || 'military_tech', { className: 'text-6xl sm:text-7xl', filled: true })}
       </div>
     `;
   }
@@ -68,9 +67,7 @@ function generateCelebrationIcon(reward) {
 
   return `
     <div class="w-24 h-24 sm:w-28 sm:h-28 rounded-full bg-surface-container-highest/75 border-2 ${isWarning ? 'border-secondary/50' : 'border-primary/50'} flex items-center justify-center shadow-inner z-10 ${iconColor}">
-      <span class="material-symbols-outlined text-5xl sm:text-6xl drop-shadow-[0_4px_16px_${glowColor}]" style="font-variation-settings: 'FILL' 1;">
-        ${iconName}
-      </span>
+      ${renderIcon(iconName, { className: `text-5xl sm:text-6xl drop-shadow-[0_4px_16px_${glowColor}]`, filled: true })}
     </div>
   `;
 }
@@ -120,16 +117,16 @@ export function renderRewardModal() {
           
           <!-- Confetti/Stars Decorative Elements (Purely CSS/HTML) -->
           <div class="absolute top-4 left-4 text-secondary rotate-12 pointer-events-none">
-            <span class="material-symbols-outlined" style="font-variation-settings: 'FILL' 1; font-size: 32px;">star</span>
+            ${renderIcon('star', { filled: true, style: 'font-size: 32px;' })}
           </div>
           <div class="absolute top-10 right-6 text-primary rotate-25 pointer-events-none">
-            <span class="material-symbols-outlined" style="font-variation-settings: 'FILL' 1; font-size: 24px;">arrow_back_ios_new</span>
+            ${renderIcon('arrow_back_ios_new', { filled: true, style: 'font-size: 24px;' })}
           </div>
           <div class="absolute bottom-20 left-6 text-tertiary -rotate-12 pointer-events-none">
-            <span class="material-symbols-outlined" style="font-variation-settings: 'FILL' 1; font-size: 28px;">auto_awesome</span>
+            ${renderIcon('auto_awesome', { filled: true, style: 'font-size: 28px;' })}
           </div>
           <div class="absolute bottom-24 right-5 text-secondary rotate-45 pointer-events-none">
-            <span class="material-symbols-outlined" style="font-variation-settings: 'FILL' 1; font-size: 22px;">star</span>
+            ${renderIcon('star', { filled: true, style: 'font-size: 22px;' })}
           </div>
 
           <!-- Headline -->
@@ -157,7 +154,7 @@ export function renderRewardModal() {
               ? `
             <div class="glass-pill rounded-full px-5 sm:px-6 py-2.5 flex items-center justify-center gap-3 mb-6 border border-secondary/30 shrink-0">
               <div class="bg-secondary text-on-secondary rounded-full p-1 flex items-center justify-center shadow-inner">
-                <span class="material-symbols-outlined text-base sm:text-lg" style="font-variation-settings: 'FILL' 1;">generating_tokens</span>
+                ${renderIcon('generating_tokens', { className: 'text-base sm:text-lg', filled: true })}
               </div>
               <span class="font-headline text-xl sm:text-2xl text-secondary font-black">+${reward.coins || 50}</span>
               <span class="font-headline text-xs sm:text-sm text-on-surface font-bold uppercase tracking-wider">Habit Coins</span>
@@ -166,7 +163,7 @@ export function renderRewardModal() {
                   ? `
                 <div class="w-px h-5 bg-white/20"></div>
                 <div class="flex items-center gap-1 text-primary font-headline text-xs sm:text-sm font-black">
-                  <span class="material-symbols-outlined text-base">bolt</span>
+                  ${renderIcon('bolt', { className: 'text-base' })}
                   +${reward.xp} XP
                 </div>
               `

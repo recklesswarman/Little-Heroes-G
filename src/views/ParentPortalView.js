@@ -67,6 +67,7 @@ import {
   streamChatWithData,
   parseHabitDeepLinks
 } from '../services/aiDataAssistantService.js';
+import { renderIcon, renderIconButton } from '../utils/icon.js';
 
 // The Portal re-renders on every change; the story-look checks only need starting once per app session (each sheet is checked once, ever).
 let storyLooksChecked = false;
@@ -400,7 +401,7 @@ export function renderParentPortalView() {
       <div class="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3 border-b-2 border-surface-container-highest pb-3">
         <div class="flex items-center gap-3">
           <div class="w-12 h-12 rounded-2xl bg-secondary text-on-secondary flex items-center justify-center text-2xl shadow-md shrink-0">
-            <span class="material-symbols-outlined" style="font-variation-settings: 'FILL' 1;">shield_person</span>
+            ${renderIcon('shield_person', { filled: true })}
           </div>
           <div class="min-w-0">
             <h1 class="font-headline text-2xl sm:text-3xl font-black text-secondary leading-tight">Parent Admin Portal</h1>
@@ -411,7 +412,7 @@ export function renderParentPortalView() {
         <!-- Lock & Return to Kids Button -->
         <div class="flex items-center gap-2">
           <button id="admin-lock-exit-btn" class="bg-error/20 hover:bg-error/30 text-error border-2 border-error/40 font-headline text-xs font-black px-4 py-2 rounded-xl flex items-center gap-1.5 chunky-btn-sm active:scale-95 shadow-xs min-h-[44px]" title="Lock Parent Dashboard and return to Kid Mode">
-            <span class="material-symbols-outlined text-base">lock</span>
+            ${renderIcon('lock', { className: 'text-base' })}
             <span>Lock & Exit to Kids</span>
           </button>
         </div>
@@ -421,12 +422,12 @@ export function renderParentPortalView() {
       <div class="bg-surface-container/70 border border-secondary-container/60 rounded-2xl overflow-hidden text-xs">
         <button id="admin-currency-rules-toggle" type="button" aria-expanded="${isCurrencyRulesExpanded ? 'true' : 'false'}" class="w-full px-3.5 py-2.5 min-h-[44px] flex items-center justify-between gap-2 text-left hover:bg-surface-bright/40 transition-colors">
           <span class="font-headline font-black text-secondary flex items-center gap-2 min-w-0">
-            <span class="material-symbols-outlined text-base shrink-0">account_balance_wallet</span>
+            ${renderIcon('account_balance_wallet', { className: 'text-base shrink-0' })}
             <span class="truncate">Currency &amp; Approval Rules</span>
           </span>
           <span class="flex items-center gap-2 shrink-0">
             ${pending.length > 0 ? `<span class="bg-secondary/15 text-secondary px-2 py-0.5 rounded-lg font-black text-[10px] border border-secondary/30">${pending.length} Pending</span>` : ''}
-            <span class="material-symbols-outlined text-base text-on-surface-variant transition-transform duration-200 ${isCurrencyRulesExpanded ? 'rotate-180' : ''}">expand_more</span>
+            ${renderIcon('expand_more', { className: `text-base text-on-surface-variant transition-transform duration-200 ${isCurrencyRulesExpanded ? 'rotate-180' : ''}` })}
           </span>
         </button>
         ${
@@ -456,7 +457,7 @@ export function renderParentPortalView() {
                   ? 'bg-secondary text-on-secondary chunky-btn-sm border-secondary-container shadow-xs'
                   : 'bg-surface-container hover:bg-surface-bright text-on-surface-variant border border-surface-container-highest'
               }">
-                <span class="material-symbols-outlined text-base shrink-0">${group.icon}</span>
+                ${renderIcon(group.icon, { className: 'text-base shrink-0' })}
                 <span class="truncate">${group.label}</span>
                 ${groupBadge > 0 ? `<span class="bg-error text-on-error text-[10px] font-black px-1.5 py-0.2 rounded-full shrink-0">${groupBadge}</span>` : ''}
               </button>
@@ -482,7 +483,7 @@ export function renderParentPortalView() {
                   : 'bg-surface-container hover:bg-surface-bright text-on-surface-variant border border-surface-container-highest'
               }`,
               content: `
-                <span class="material-symbols-outlined text-sm shrink-0">${tab.icon}</span>
+                ${renderIcon(tab.icon, { className: 'text-sm shrink-0' })}
                 <span class="truncate">${pillLabel}</span>
                 ${tab.id !== 'approvals' && tab.count > 0 ? `<span class="bg-error text-on-error text-[10px] font-black px-1.5 py-0.2 rounded-full shrink-0">${tab.count}</span>` : ''}
               `
@@ -552,7 +553,7 @@ export function renderParentPortalView() {
             <div class="bg-surface-container rounded-2xl px-4 py-3 border border-surface-container-highest flex items-center justify-between gap-3">
               <div class="flex items-center gap-2.5 min-w-0">
                 <span class="w-7 h-7 rounded-full bg-primary/20 text-primary flex items-center justify-center shrink-0">
-                  <span class="material-symbols-outlined text-lg">check_circle</span>
+                  ${renderIcon('check_circle', { className: 'text-lg' })}
                 </span>
                 <div class="min-w-0">
                   <h3 class="font-headline text-xs sm:text-sm font-black text-inverse-surface truncate">Inbox is Clear!</h3>
@@ -563,7 +564,7 @@ export function renderParentPortalView() {
             </div>
             <div class="flex justify-end">
               <button id="admin-clear-all-pending-empty-btn" class="bg-surface-container-high hover:bg-error/20 text-error font-headline text-[11px] font-black px-3 py-2 rounded-xl border border-error/30 active:scale-95 flex items-center gap-1.5 min-h-[40px]">
-                <span class="material-symbols-outlined text-sm">cleaning_services</span>
+                ${renderIcon('cleaning_services', { className: 'text-sm' })}
                 <span>Clear All Pending Button Notifications</span>
               </button>
             </div>
@@ -572,7 +573,7 @@ export function renderParentPortalView() {
           <div class="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3">
             <div>
               <h2 class="font-headline text-lg font-black text-inverse-surface flex items-center gap-2">
-                <span class="material-symbols-outlined text-secondary">inbox</span>
+                ${renderIcon('inbox', { className: 'text-secondary' })}
                 Pending Sign-off Requests (${pending.length})
               </h2>
               <span class="text-xs font-bold text-on-surface-variant">Review task submissions & rewards</span>
@@ -581,12 +582,12 @@ export function renderParentPortalView() {
             <!-- Quick Action Toolbar -->
             <div class="flex items-center gap-2 w-full sm:w-auto flex-wrap">
               <button id="admin-approve-all-btn" class="flex-1 sm:flex-none bg-primary text-on-primary font-headline text-xs font-black px-4 py-2.5 rounded-xl border border-primary-container chunky-btn-sm active:scale-95 shadow-xs flex items-center gap-1.5 hover:brightness-110 min-h-[44px]">
-                <span class="material-symbols-outlined text-base">done_all</span>
+                ${renderIcon('done_all', { className: 'text-base' })}
                 <span>Approve All (${pending.length})</span>
               </button>
 
               <button id="admin-clear-all-pending-btn" class="flex-1 sm:flex-none bg-surface-container-high hover:bg-error/20 text-error font-headline text-xs font-black px-4 py-2.5 rounded-xl border border-error/30 chunky-btn-sm active:scale-95 shadow-xs flex items-center gap-1.5 min-h-[44px]" title="Clear all pending parent approval notifications off buttons">
-                <span class="material-symbols-outlined text-base">cleaning_services</span>
+                ${renderIcon('cleaning_services', { className: 'text-base' })}
                 <span>Clear All Pending Button Notifications</span>
               </button>
             </div>
@@ -605,7 +606,7 @@ export function renderParentPortalView() {
                   <div class="bg-surface-container rounded-3xl p-5 border-2 ${isTaskPointApproval ? 'border-tertiary-container/80' : 'border-secondary-container/80'} card-shadow flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
                     <div class="flex items-start gap-3.5 flex-1">
                       <div class="w-14 h-14 rounded-2xl ${isTaskPointApproval ? 'bg-tertiary-container/20 text-tertiary border-2 border-tertiary-container' : 'bg-secondary-container/20 text-secondary border-2 border-secondary-container'} flex items-center justify-center text-2xl shrink-0 mt-0.5">
-                        <span class="material-symbols-outlined">${isTaskPointApproval ? 'stars' : 'card_giftcard'}</span>
+                        ${renderIcon(isTaskPointApproval ? 'stars' : 'card_giftcard')}
                       </div>
                       <div class="flex flex-col flex-1">
                         <div class="flex items-center gap-2 flex-wrap">
@@ -616,7 +617,7 @@ export function renderParentPortalView() {
                           </span>
                           ${req.hasPhotoProof || req.photoUrl ? `
                             <span class="text-[9px] font-black px-2 py-0.2 rounded-md bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 flex items-center gap-1">
-                              <span class="material-symbols-outlined text-[11px]">photo_camera</span> Photo Proof
+                              ${renderIcon('photo_camera', { className: 'text-[11px]' })} Photo Proof
                             </span>
                           ` : ''}
                         </div>
@@ -638,7 +639,7 @@ export function renderParentPortalView() {
                           <button type="button" class="btn-reset relative w-24 h-18 sm:w-28 sm:h-20 rounded-xl overflow-hidden border-2 border-primary/50 cursor-pointer hover:scale-105 active:scale-95 transition-transform shrink-0 shadow-xs admin-proof-thumb" data-full-img="${escapeHtml(safeImageUrl(req.photoUrl))}" title="Click to view full photo proof" aria-label="View full photo proof for ${escapeHtml(req.taskTitle || req.title || 'chore submission')}">
                             <img src="${escapeHtml(safeImageUrl(req.photoUrl))}" alt="Proof Thumbnail" class="w-full h-full object-cover" />
                             <div class="absolute inset-0 bg-black/25 hover:bg-transparent flex items-center justify-center transition-colors">
-                              <span class="material-symbols-outlined text-white text-base drop-shadow-sm">zoom_in</span>
+                              ${renderIcon('zoom_in', { className: 'text-white text-base drop-shadow-sm' })}
                             </div>
                           </button>
 
@@ -647,11 +648,11 @@ export function renderParentPortalView() {
                               ${
                                 req.aiConfidence
                                   ? `<span class="inline-flex items-center gap-1 bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 text-[10px] font-black px-2.5 py-0.5 rounded-full shadow-xs">
-                                      <span class="material-symbols-outlined text-xs">auto_awesome</span>
+                                      ${renderIcon('auto_awesome', { className: 'text-xs' })}
                                       ✨ AI Check: ${req.aiConfidence}% Confidence
                                     </span>`
                                   : `<span class="inline-flex items-center gap-1 bg-amber-500/20 text-amber-300 border border-amber-500/40 text-[10px] font-black px-2.5 py-0.5 rounded-full shadow-xs">
-                                      <span class="material-symbols-outlined text-xs">visibility</span>
+                                      ${renderIcon('visibility', { className: 'text-xs' })}
                                       👀 Manual Review Needed
                                     </span>`
                               }
@@ -703,7 +704,7 @@ export function renderParentPortalView() {
           <div class="bg-surface-container rounded-3xl p-5 sm:p-6 border-2 border-sky-500/40 card-shadow flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
             <div class="flex items-center gap-3.5">
               <div class="w-12 h-12 rounded-2xl bg-sky-500/20 text-sky-400 border border-sky-500/30 flex items-center justify-center text-2xl shadow-sm shrink-0">
-                <span class="material-symbols-outlined" style="font-variation-settings: 'FILL' 1;">schedule</span>
+                ${renderIcon('schedule', { filled: true })}
               </div>
               <div>
                 <h2 class="font-headline text-lg sm:text-xl font-black text-inverse-surface">Screen Time & Privileges Bank</h2>
@@ -713,7 +714,7 @@ export function renderParentPortalView() {
 
             <!-- Currency Exchange Rule Badge -->
             <div class="bg-sky-500/10 text-sky-300 border border-sky-500/30 px-3.5 py-1.5 rounded-xl text-xs font-black flex items-center gap-1.5 self-stretch sm:self-auto justify-center">
-              <span class="material-symbols-outlined text-sm">currency_exchange</span>
+              ${renderIcon('currency_exchange', { className: 'text-sm' })}
               <span>Rate guide: 1 Habit Point ⭐ = ${(selectedScreenTimeKidId === 'all' ? heroes[0] : heroes.find((h) => h.id === selectedScreenTimeKidId))?.screenTimeRate ?? 2} min (grant minutes below)</span>
             </div>
           </div>
@@ -785,7 +786,7 @@ export function renderParentPortalView() {
                         ? 'bg-amber-500/20 text-amber-300 border border-amber-500/40 flex items-center gap-1'
                         : 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 flex items-center gap-1'
                     }">
-                      <span class="material-symbols-outlined text-xs">${isPaused ? 'pause_circle' : 'check_circle'}</span>
+                      ${renderIcon(isPaused ? 'pause_circle' : 'check_circle', { className: 'text-xs' })}
                       ${isPaused ? 'Locked / Paused' : 'Bank Active'}
                     </span>
                   </div>
@@ -822,11 +823,11 @@ export function renderParentPortalView() {
                   <!-- Curfew & Conversion Rate Details -->
                   <div class="flex items-center justify-between text-xs font-bold text-on-surface-variant bg-surface-container-high/50 px-3.5 py-2 rounded-xl border border-surface-container-highest">
                     <span class="flex items-center gap-1">
-                      <span class="material-symbols-outlined text-sm text-amber-400">bedtime</span>
+                      ${renderIcon('bedtime', { className: 'text-sm text-amber-400' })}
                       Bedtime Curfew: <strong class="text-inverse-surface">${curfew}</strong>
                     </span>
                     <span class="flex items-center gap-1">
-                      <span class="material-symbols-outlined text-sm text-tertiary">star</span>
+                      ${renderIcon('star', { className: 'text-sm text-tertiary' })}
                       Rate: <strong class="text-inverse-surface">1 pt = ${rate} min</strong>
                     </span>
                   </div>
@@ -834,10 +835,10 @@ export function renderParentPortalView() {
                   <!-- Quick 1-Tap Parental Actions -->
                   <div class="grid grid-cols-3 gap-2 pt-1 border-t border-surface-container-highest">
                     <button data-screentime-bonus="${h.id}" class="admin-screentime-bonus-btn bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-300 font-headline text-xs font-black py-2 rounded-xl border border-emerald-500/40 active:scale-95 flex items-center justify-center gap-1 shadow-xs" title="Add 15 bonus minutes">
-                      <span class="material-symbols-outlined text-sm">add_circle</span> +15m Bonus
+                      ${renderIcon('add_circle', { className: 'text-sm' })} +15m Bonus
                     </button>
                     <button data-screentime-deduct="${h.id}" class="admin-screentime-deduct-btn bg-error/15 hover:bg-error/25 text-error font-headline text-xs font-black py-2 rounded-xl border border-error/30 active:scale-95 flex items-center justify-center gap-1 shadow-xs" title="Deduct 15 minutes">
-                      <span class="material-symbols-outlined text-sm">remove_circle</span> -15m
+                      ${renderIcon('remove_circle', { className: 'text-sm' })} -15m
                     </button>
                     ${renderToggleButton({
                       pressed: Boolean(isPaused),
@@ -847,7 +848,7 @@ export function renderParentPortalView() {
                       className: `admin-screentime-toggle-btn ${
                         isPaused ? 'bg-sky-500/20 text-sky-300 border-sky-500/40' : 'bg-amber-500/20 text-amber-300 border-amber-500/40'
                       } font-headline text-xs font-black py-2 rounded-xl border active:scale-95 flex items-center justify-center gap-1 shadow-xs`,
-                      content: `<span class="material-symbols-outlined text-sm">${isPaused ? 'play_arrow' : 'lock'}</span> ${isPaused ? 'Resume' : 'Pause'}`
+                      content: `${renderIcon(isPaused ? 'play_arrow' : 'lock', { className: 'text-sm' })} ${isPaused ? 'Resume' : 'Pause'}`
                     })}
                   </div>
                 </div>
@@ -878,7 +879,7 @@ export function renderParentPortalView() {
           <div class="bg-surface-container rounded-3xl p-5 sm:p-6 border-2 border-secondary-container card-shadow flex flex-col gap-4">
             <div class="flex items-center justify-between border-b border-surface-container-highest pb-3">
               <div class="flex items-center gap-2">
-                <span class="material-symbols-outlined text-secondary text-2xl">tune</span>
+                ${renderIcon('tune', { className: 'text-secondary text-2xl' })}
                 <h3 class="font-headline text-base font-black text-inverse-surface">Screen Time Governance Settings</h3>
               </div>
               <span class="text-xs font-bold text-on-surface-variant">Applies to: ${selectedScreenTimeKidId === 'all' ? 'All Kids' : escapeHtml(heroes.find(h => h.id === selectedScreenTimeKidId)?.name || 'Selected Kid')}</span>
@@ -889,7 +890,7 @@ export function renderParentPortalView() {
               <!-- Conversion Rate -->
               <div class="flex flex-col gap-1.5">
                 <label for="screentime-rate-select" class="text-xs font-black text-inverse-surface flex items-center gap-1">
-                  <span class="material-symbols-outlined text-sm text-tertiary">star</span>
+                  ${renderIcon('star', { className: 'text-sm text-tertiary' })}
                   Conversion Rate (Minutes per Point)
                 </label>
                 <select data-keep-draft="st-${escapeHtml(String(selectedScreenTimeKidId))}" id="screentime-rate-select" class="bg-surface-container-lowest border-2 border-surface-container-highest rounded-xl px-3 py-2.5 text-xs font-bold text-inverse-surface focus:border-primary outline-hidden">
@@ -900,7 +901,7 @@ export function renderParentPortalView() {
               <!-- Daily Maximum Cap -->
               <div class="flex flex-col gap-1.5">
                 <label for="screentime-cap-select" class="text-xs font-black text-inverse-surface flex items-center gap-1">
-                  <span class="material-symbols-outlined text-sm text-sky-400">timer</span>
+                  ${renderIcon('timer', { className: 'text-sm text-sky-400' })}
                   Daily Maximum Cap
                 </label>
                 <select data-keep-draft="st-${escapeHtml(String(selectedScreenTimeKidId))}" id="screentime-cap-select" class="bg-surface-container-lowest border-2 border-surface-container-highest rounded-xl px-3 py-2.5 text-xs font-bold text-inverse-surface focus:border-primary outline-hidden">
@@ -911,7 +912,7 @@ export function renderParentPortalView() {
               <!-- Bedtime Curfew -->
               <div class="flex flex-col gap-1.5">
                 <label for="screentime-curfew-input" class="text-xs font-black text-inverse-surface flex items-center gap-1">
-                  <span class="material-symbols-outlined text-sm text-amber-400">bedtime</span>
+                  ${renderIcon('bedtime', { className: 'text-sm text-amber-400' })}
                   Bedtime Curfew Lock
                 </label>
                 <input type="time" data-keep-draft="st-${escapeHtml(String(selectedScreenTimeKidId))}" id="screentime-curfew-input" value="${escapeHtml(pCurfew || '20:00')}" ${pCurfew === '' ? 'disabled' : ''} class="bg-surface-container-lowest border-2 border-surface-container-highest rounded-xl px-3 py-2 text-xs font-bold text-inverse-surface focus:border-primary outline-hidden ${pCurfew === '' ? 'opacity-50' : ''}" />
@@ -925,7 +926,7 @@ export function renderParentPortalView() {
             <!-- Gentle Rex Bedtime/Curfew Message -->
             <div class="flex flex-col gap-1.5">
               <label for="screentime-lockout-msg" class="text-xs font-black text-inverse-surface flex items-center gap-1">
-                <span class="material-symbols-outlined text-sm text-primary">chat_bubble</span>
+                ${renderIcon('chat_bubble', { className: 'text-sm text-primary' })}
                 Rex Gentle Curfew & Pause Message (Shown to Child)
               </label>
               <input type="text" data-keep-draft="st-${escapeHtml(String(selectedScreenTimeKidId))}" id="screentime-lockout-msg" maxlength="160" value="${escapeHtml(pMsg)}" class="bg-surface-container-lowest border-2 border-surface-container-highest rounded-xl px-3.5 py-2.5 text-xs font-bold text-inverse-surface focus:border-primary outline-hidden" />
@@ -934,7 +935,7 @@ export function renderParentPortalView() {
             <div class="flex items-center justify-end gap-3 pt-2">
               <span id="screentime-save-feedback" role="status" class="text-[11px] font-bold text-primary hidden"></span>
               <button id="screentime-save-settings-btn" class="bg-secondary text-on-secondary font-headline text-xs font-black px-6 py-2.5 rounded-xl chunky-btn-sm active:scale-95 shadow-xs flex items-center gap-1.5 hover:brightness-110">
-                <span class="material-symbols-outlined text-sm">save</span>
+                ${renderIcon('save', { className: 'text-sm' })}
                 <span>Save Screen Time Policy</span>
               </button>
             </div>
@@ -957,7 +958,7 @@ export function renderParentPortalView() {
           <div class="bg-surface-container rounded-3xl p-5 sm:p-6 border-2 border-primary/40 card-shadow flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
             <div class="flex items-center gap-3.5">
               <div class="w-12 h-12 rounded-2xl bg-primary/20 text-primary border border-primary/30 flex items-center justify-center text-2xl shadow-sm shrink-0">
-                <span class="material-symbols-outlined" style="font-variation-settings: 'FILL' 1;">psychology</span>
+                ${renderIcon('psychology', { filled: true })}
               </div>
               <div>
                 <div class="flex items-center gap-2">
@@ -970,11 +971,11 @@ export function renderParentPortalView() {
 
             <div class="flex items-center gap-2 w-full sm:w-auto">
               <button id="report-regenerate-btn" class="flex-1 sm:flex-none bg-primary text-on-primary font-headline text-xs font-black px-4 py-2.5 rounded-xl chunky-btn-sm border border-primary-container shadow-xs flex items-center justify-center gap-1.5 hover:brightness-110 active:scale-95">
-                <span class="material-symbols-outlined text-sm ${isLoadingReport ? 'animate-spin' : ''}">refresh</span>
+                ${renderIcon('refresh', { className: `text-sm ${isLoadingReport ? 'animate-spin' : ''}` })}
                 <span>${isLoadingReport ? 'Analyzing...' : 'Regenerate Analysis'}</span>
               </button>
               <button id="report-print-btn" class="bg-surface-container hover:bg-surface-bright text-on-surface-variant font-headline text-xs font-black px-3.5 py-2.5 rounded-xl border border-surface-container-highest active:scale-95 flex items-center gap-1" title="Export or print report">
-                <span class="material-symbols-outlined text-sm">print</span>
+                ${renderIcon('print', { className: 'text-sm' })}
                 <span>Print / Export</span>
               </button>
             </div>
@@ -1078,14 +1079,14 @@ export function renderParentPortalView() {
                       ? 'bg-surface-container-low border-surface-container-highest text-on-surface-variant'
                       : 'bg-primary/10 border-primary/40 text-primary'
                   }">
-                    <span class="material-symbols-outlined text-sm">${report.isEmpty ? 'hourglass_empty' : 'verified'}</span>
+                    ${renderIcon(report.isEmpty ? 'hourglass_empty' : 'verified', { className: 'text-sm' })}
                     <span>${report.isEmpty ? 'No Activity Yet' : `${report.consistencyScore}% Consistency`}</span>
                   </span>
                 </div>
 
                 ${report.isEmpty ? `
                   <div id="report-empty-state" class="bg-surface-container-low border border-dashed border-surface-container-highest rounded-2xl p-4 flex items-start gap-3">
-                    <span class="material-symbols-outlined text-on-surface-variant text-xl shrink-0">info</span>
+                    ${renderIcon('info', { className: 'text-on-surface-variant text-xl shrink-0' })}
                     <div class="text-xs text-on-surface-variant font-semibold leading-relaxed">
                       <span class="font-black text-inverse-surface block mb-0.5">Quiet week so far for ${escapeHtml(report.childName)}</span>
                       Zero routines, brushing battles, reading sessions, or workouts were logged in this 7-day window. All counts below reflect real logs — use the Journey Steering panel to pick focus habits and adventure interests for next week.
@@ -1114,7 +1115,7 @@ export function renderParentPortalView() {
                         <div class="flex items-center justify-between gap-2">
                           <div class="flex items-center gap-2.5 min-w-0">
                             <div class="w-9 h-9 rounded-xl border flex items-center justify-center shrink-0 ${iconWrapClass}">
-                              <span class="material-symbols-outlined text-lg">${pillar.icon}</span>
+                              ${renderIcon(pillar.icon, { className: 'text-lg' })}
                             </div>
                             <h4 class="font-headline text-sm font-black text-inverse-surface truncate">${escapeHtml(pillar.name)}</h4>
                           </div>
@@ -1181,7 +1182,7 @@ export function renderParentPortalView() {
                   <div class="bg-surface-container border border-secondary/40 rounded-2xl px-5 py-4 flex flex-wrap items-center justify-between gap-3 card-shadow">
                     <div class="flex items-center gap-3.5 min-w-0">
                       <div class="w-10 h-10 rounded-xl bg-secondary/15 border border-secondary/30 flex items-center justify-center shrink-0">
-                        <span class="material-symbols-outlined text-secondary text-xl">camping</span>
+                        ${renderIcon('camping', { className: 'text-secondary text-xl' })}
                       </div>
                       <div class="min-w-0">
                         <p class="text-[10px] font-black uppercase tracking-wider text-secondary">Recommended Reward</p>
@@ -1199,7 +1200,7 @@ export function renderParentPortalView() {
                           : 'bg-secondary text-on-secondary hover:brightness-110 active:scale-95 chunky-btn-sm'
                       }"
                     >
-                      <span class="material-symbols-outlined text-base">${rewardAlreadyAdded ? 'check_circle' : 'add_shopping_cart'}</span>
+                      ${renderIcon(rewardAlreadyAdded ? 'check_circle' : 'add_shopping_cart', { className: 'text-base' })}
                       <span>${rewardAlreadyAdded ? 'Added to Hero Shop' : 'Add to Hero Shop'}</span>
                     </button>
                   </div>
@@ -1213,7 +1214,7 @@ export function renderParentPortalView() {
                     <div class="flex flex-col gap-3">
                       <div class="flex items-center gap-2.5">
                         <div class="w-10 h-10 rounded-xl bg-primary/15 border border-primary/30 flex items-center justify-center text-primary">
-                          <span class="material-symbols-outlined">tune</span>
+                          ${renderIcon('tune')}
                         </div>
                         <div>
                           <h3 class="font-headline text-base font-black text-inverse-surface">Steer a Child's Journey</h3>
@@ -1363,7 +1364,7 @@ export function renderParentPortalView() {
                         data-hero-id="${escapeHtml(reportHero.id)}"
                         class="w-full py-2.5 px-4 rounded-xl bg-primary text-on-primary font-headline text-xs font-black hover:brightness-110 active:scale-95 transition-all chunky-btn-sm flex items-center justify-center gap-1.5"
                       >
-                        <span class="material-symbols-outlined text-base">sync</span>
+                        ${renderIcon('sync', { className: 'text-base' })}
                         <span>Save &amp; Sync ${escapeHtml(reportHero.name)}'s Journey</span>
                       </button>
                       <span id="steering-save-feedback" class="text-[11px] font-bold text-primary text-center min-h-4">${escapeHtml(steeringSaveFeedback)}</span>
@@ -1389,14 +1390,14 @@ export function renderParentPortalView() {
           <div class="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3">
             <div>
               <h2 class="font-headline text-lg font-black text-inverse-surface flex items-center gap-2">
-                <span class="material-symbols-outlined text-primary">diversity_1</span>
+                ${renderIcon('diversity_1', { className: 'text-primary' })}
                 Children & Adventurer Profiles (${heroes.length})
               </h2>
               <p class="text-xs text-on-surface-variant font-bold">Manage each child's name, role, avatar, learning difficulty, and reward balances.</p>
             </div>
 
             <button id="admin-open-add-kid-btn" class="bg-primary text-on-primary font-headline text-xs font-black px-4 py-2.5 min-h-[44px] rounded-xl chunky-btn border-primary-container flex items-center gap-1.5 active:scale-95 hover:brightness-110 shadow-sm">
-              <span class="material-symbols-outlined text-base">person_add</span>
+              ${renderIcon('person_add', { className: 'text-base' })}
               Add New Kid
             </button>
           </div>
@@ -1441,11 +1442,11 @@ export function renderParentPortalView() {
                   <!-- Middle: Coins & Points Stats -->
                   <div class="bg-surface-container-high rounded-2xl p-3 flex items-center justify-between border border-surface-container-highest text-xs font-black">
                     <div class="flex items-center gap-1.5 text-secondary">
-                      <span class="material-symbols-outlined text-base" style="font-variation-settings: 'FILL' 1;">monetization_on</span>
+                      ${renderIcon('monetization_on', { className: 'text-base', filled: true })}
                       <span>${(h.coins || 0).toLocaleString()} Tokens</span>
                     </div>
                     <div class="flex items-center gap-1.5 text-tertiary">
-                      <span class="material-symbols-outlined text-base">star</span>
+                      ${renderIcon('star', { className: 'text-base' })}
                       <span>${h.points || 0} Points</span>
                     </div>
                   </div>
@@ -1454,7 +1455,7 @@ export function renderParentPortalView() {
                   <div class="pt-2 border-t border-surface-container-highest flex items-center justify-between gap-2">
                     ${isActiveHero ? `
                       <span class="text-primary text-xs font-black flex items-center gap-1">
-                        <span class="material-symbols-outlined text-sm">check_circle</span> Currently Playing
+                        ${renderIcon('check_circle', { className: 'text-sm' })} Currently Playing
                       </span>
                     ` : `
                       <button data-switch-hero-id="${h.id}" class="admin-switch-hero-btn bg-surface-container-highest hover:bg-surface-bright text-inverse-surface font-headline text-[11px] font-black px-3 py-1.5 rounded-xl chunky-btn-sm active:scale-95">
@@ -1464,12 +1465,10 @@ export function renderParentPortalView() {
 
                     <div class="flex items-center gap-1">
                       <button data-kid-id="${h.id}" class="admin-edit-kid-btn bg-surface-container-high hover:bg-surface-bright text-secondary font-headline text-xs font-black px-3 py-1.5 rounded-xl border border-surface-container-highest flex items-center gap-1 active:scale-95" title="Edit Kid Profile">
-                        <span class="material-symbols-outlined text-sm">edit</span>
+                        ${renderIcon('edit', { className: 'text-sm' })}
                         Edit
                       </button>
-                      <button data-kid-id="${h.id}" class="admin-delete-kid-btn bg-surface-container-high hover:bg-error/20 text-error font-headline text-xs font-black px-2.5 py-1.5 rounded-xl border border-surface-container-highest flex items-center gap-1 active:scale-95" title="Delete Kid Profile">
-                        <span class="material-symbols-outlined text-sm">delete</span>
-                      </button>
+                      ${renderIconButton({ icon: 'delete', label: 'Delete Kid Profile', className: 'admin-delete-kid-btn bg-surface-container-high hover:bg-error/20 text-error font-headline text-xs font-black px-2.5 py-1.5 rounded-xl border border-surface-container-highest flex items-center gap-1 active:scale-95', title: 'Delete Kid Profile', attrs: { 'data-kid-id': h.id }, iconClass: 'text-sm' })}
                     </div>
                   </div>
 
@@ -1484,17 +1483,17 @@ export function renderParentPortalView() {
               <button id="admin-household-devices-toggle" type="button" aria-expanded="${isHouseholdDevicesExpanded ? 'true' : 'false'}" class="flex-1 min-w-0 min-h-[44px] flex items-center justify-between gap-3 text-left hover:bg-surface-bright/40 rounded-2xl px-1.5 py-1 transition-colors">
                 <div class="flex items-center gap-3 min-w-0">
                   <div class="w-9 h-9 rounded-xl bg-secondary/20 text-secondary border border-secondary/40 flex items-center justify-center shrink-0">
-                    <span class="material-symbols-outlined text-lg" style="font-variation-settings: 'FILL' 1;">home</span>
+                    ${renderIcon('home', { className: 'text-lg', filled: true })}
                   </div>
                   <div class="min-w-0">
                     <h3 class="font-headline text-sm sm:text-base font-black text-inverse-surface truncate">Household &amp; Devices</h3>
                     <p class="text-[11px] text-on-surface-variant font-bold truncate">${escapeHtml(state.household.name)} • Code ${state.household.syncCode} • ${(state.household.parents || []).length} Admin(s) • ${Object.values(state.devices || {}).filter(d => d && !d.revoked).length || 1} Device(s)</p>
                   </div>
                 </div>
-                <span class="material-symbols-outlined text-xl text-on-surface-variant transition-transform duration-200 shrink-0 ${isHouseholdDevicesExpanded ? 'rotate-180' : ''}">expand_more</span>
+                ${renderIcon('expand_more', { className: `text-xl text-on-surface-variant transition-transform duration-200 shrink-0 ${isHouseholdDevicesExpanded ? 'rotate-180' : ''}` })}
               </button>
               <button id="admin-link-household-btn" type="button" class="shrink-0 min-h-[44px] bg-surface-container-high hover:bg-surface-bright text-inverse-surface font-headline text-xs font-black px-3 py-2 rounded-xl border border-surface-container-highest flex items-center gap-1.5 active:scale-95 transition-colors">
-                <span class="material-symbols-outlined text-sm">devices</span>
+                ${renderIcon('devices', { className: 'text-sm' })}
                 <span>Device Link</span>
               </button>
             </div>
@@ -1507,7 +1506,7 @@ export function renderParentPortalView() {
               <div class="bg-surface-container rounded-3xl p-5 sm:p-6 border-2 border-secondary-container card-shadow flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
                 <div class="flex items-center gap-3.5">
                   <div class="w-12 h-12 rounded-2xl bg-secondary text-on-secondary flex items-center justify-center text-2xl shadow-sm shrink-0">
-                    <span class="material-symbols-outlined" style="font-variation-settings: 'FILL' 1;">home</span>
+                    ${renderIcon('home', { filled: true })}
                   </div>
                   <div>
                     <div class="flex items-center gap-2 flex-wrap">
@@ -1536,19 +1535,19 @@ export function renderParentPortalView() {
 
                 <div class="flex flex-wrap items-center gap-2 w-full sm:w-auto">
                   <button id="admin-create-household-btn" class="bg-secondary text-on-secondary font-headline text-xs font-black px-4 py-2.5 rounded-xl chunky-btn-sm border-secondary-container flex items-center gap-1.5 active:scale-95 hover:brightness-110 shadow-xs">
-                    <span class="material-symbols-outlined text-sm">add_home</span>
+                    ${renderIcon('add_home', { className: 'text-sm' })}
                     Create New Household
                   </button>
                   <button id="admin-sync-now-btn" class="bg-primary/20 hover:bg-primary/30 text-primary border border-primary/40 font-headline text-xs font-black px-3.5 py-2.5 rounded-xl flex items-center gap-1.5 active:scale-95 transition-all shadow-xs" title="Perform a real-time data pull to verify device data is synced across all family devices">
-                    <span class="material-symbols-outlined text-sm">sync</span>
+                    ${renderIcon('sync', { className: 'text-sm' })}
                     Sync Now
                   </button>
                   <button id="admin-remove-test-data-btn" class="bg-surface-container-high hover:bg-error/20 hover:text-error text-on-surface-variant font-headline text-xs font-black px-3.5 py-2.5 rounded-xl border border-surface-container-highest flex items-center gap-1.5 active:scale-95 transition-colors" title="Remove all default test kids and start with fresh family">
-                    <span class="material-symbols-outlined text-sm">mop</span>
+                    ${renderIcon('mop', { className: 'text-sm' })}
                     Remove Test Kids
                   </button>
                   <button id="admin-signout-household-btn" class="bg-error/20 hover:bg-error/30 text-error border border-error/40 font-headline text-xs font-black px-3.5 py-2.5 rounded-xl flex items-center gap-1.5 active:scale-95 transition-all shadow-xs" title="Disconnect device from household and return to Google sign-in">
-                    <span class="material-symbols-outlined text-sm">logout</span>
+                    ${renderIcon('logout', { className: 'text-sm' })}
                     Sign Out / Switch Family
                   </button>
                 </div>
@@ -1559,7 +1558,7 @@ export function renderParentPortalView() {
                 <div class="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3 border-b border-surface-container-highest pb-3">
                   <div class="flex items-center gap-3">
                     <div class="w-10 h-10 rounded-2xl bg-secondary/20 text-secondary border border-secondary/40 flex items-center justify-center text-xl shadow-xs shrink-0">
-                      <span class="material-symbols-outlined" style="font-variation-settings: 'FILL' 1;">shield_person</span>
+                      ${renderIcon('shield_person', { filled: true })}
                     </div>
                     <div>
                       <div class="flex items-center gap-2">
@@ -1571,7 +1570,7 @@ export function renderParentPortalView() {
                   </div>
 
                   <button id="admin-add-parent-btn" class="bg-secondary text-on-secondary font-headline text-xs font-black px-4 py-2.5 rounded-xl chunky-btn-sm border-secondary-container flex items-center gap-1.5 active:scale-95 hover:brightness-110 shadow-xs">
-                    <span class="material-symbols-outlined text-sm">person_add</span>
+                    ${renderIcon('person_add', { className: 'text-sm' })}
                     Add Parent User
                   </button>
                 </div>
@@ -1599,9 +1598,7 @@ export function renderParentPortalView() {
                         </div>
 
                         ${canRemove ? `
-                          <button data-remove-parent="${p.uid || p.email}" class="remove-parent-btn text-on-surface-variant hover:text-error p-1.5 rounded-lg active:scale-95 transition-colors" title="Remove parent administrator access">
-                            <span class="material-symbols-outlined text-base">delete</span>
-                          </button>
+                          ${renderIconButton({ icon: 'delete', label: 'Remove parent administrator access', className: 'remove-parent-btn text-on-surface-variant hover:text-error p-1.5 rounded-lg active:scale-95 transition-colors', title: 'Remove parent administrator access', attrs: { 'data-remove-parent': p.uid || p.email }, iconClass: 'text-base' })}
                         ` : ''}
                       </div>
                     `;
@@ -1614,7 +1611,7 @@ export function renderParentPortalView() {
                 <div class="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3 border-b border-surface-container-highest pb-3">
                   <div class="flex items-center gap-3">
                     <div class="w-10 h-10 rounded-2xl bg-primary/20 text-primary border border-primary/40 flex items-center justify-center text-xl shadow-xs shrink-0">
-                      <span class="material-symbols-outlined" style="font-variation-settings: 'FILL' 1;">devices</span>
+                      ${renderIcon('devices', { filled: true })}
                     </div>
                     <div>
                       <div class="flex items-center gap-2">
@@ -1665,7 +1662,7 @@ export function renderParentPortalView() {
                           <div class="flex items-start justify-between gap-2 min-w-0">
                             <div class="flex items-center gap-3 min-w-0">
                               <div class="w-10 h-10 rounded-xl ${isThisDevice ? 'bg-primary text-slate-950' : 'bg-surface-container-highest text-on-surface'} flex items-center justify-center text-xl shrink-0 shadow-xs">
-                                <span class="material-symbols-outlined">${devIcon}</span>
+                                ${renderIcon(devIcon)}
                               </div>
                               <div class="flex flex-col min-w-0">
                                 <div class="flex items-center gap-1.5 flex-wrap">
@@ -1692,7 +1689,7 @@ export function renderParentPortalView() {
                                   class="revoke-device-btn bg-error/15 hover:bg-error/25 text-error border border-error/30 font-headline text-[11px] font-black px-2.5 py-1.5 rounded-lg active:scale-95 transition-all flex items-center gap-1"
                                   title="Log this device out of the household"
                                 >
-                                  <span class="material-symbols-outlined text-xs">logout</span>
+                                  ${renderIcon('logout', { className: 'text-xs' })}
                                   ${isThisDevice ? 'Log Out This Device' : 'Log Out'}
                                 </button>
                               ` : `
@@ -1702,7 +1699,7 @@ export function renderParentPortalView() {
                                   class="remove-device-btn text-[10px] text-on-surface-variant hover:text-error font-bold flex items-center gap-1 border border-surface-container-highest px-2 py-1 rounded-lg hover:bg-surface-container-highest transition-all"
                                   title="Remove this device from the list"
                                 >
-                                  <span class="material-symbols-outlined text-xs">delete</span>
+                                  ${renderIcon('delete', { className: 'text-xs' })}
                                   Remove
                                 </button>
                               `}
@@ -1733,7 +1730,7 @@ export function renderParentPortalView() {
           <div class="flex justify-between items-center">
             <div>
               <h2 class="font-headline text-lg font-black text-inverse-surface flex items-center gap-2">
-                <span class="material-symbols-outlined text-primary">add_task</span>
+                ${renderIcon('add_task', { className: 'text-primary' })}
                 Task & Routines Manager
               </h2>
               <p class="text-xs text-on-surface-variant">Create and assign new chores, routines, and daily habits for your kids.</p>
@@ -1743,7 +1740,7 @@ export function renderParentPortalView() {
           <!-- Create New Task Form Card -->
           <div class="bg-surface-container rounded-3xl p-6 border-2 border-primary-container card-shadow flex flex-col gap-4">
             <h3 class="font-headline text-base font-black text-primary flex items-center gap-2">
-              <span class="material-symbols-outlined">playlist_add</span>
+              ${renderIcon('playlist_add')}
               Add New Task or Habit
             </h3>
 
@@ -1834,9 +1831,7 @@ export function renderParentPortalView() {
                   <div class="bg-surface-container rounded-2xl p-4 border border-surface-container-highest flex items-center justify-between card-shadow">
                     <div class="flex items-center gap-3.5">
                       <div class="flex items-center justify-center w-12 h-12 rounded-xl bg-slate-800 text-emerald-400 border border-slate-700/50 shadow-inner shrink-0">
-                        <span class="material-symbols-outlined text-2xl select-none" style="font-variation-settings: 'FILL' 1;">
-                          ${t.icon || 'star'}
-                        </span>
+                        ${renderIcon(t.icon || 'star', { className: 'text-2xl select-none', filled: true })}
                       </div>
                       <div class="flex flex-col">
                         <span class="text-xs font-black text-inverse-surface">${escapeHtml(t.title)}</span>
@@ -1857,9 +1852,7 @@ export function renderParentPortalView() {
                       </div>
                     </div>
 
-                    <button data-delete-task-id="${t.id}" data-delete-task-zone="${t.zone}" class="admin-delete-task-btn text-on-surface-variant hover:text-error p-2 rounded-xl border border-transparent hover:border-error/30 transition-colors">
-                      <span class="material-symbols-outlined text-lg">delete</span>
-                    </button>
+                    ${renderIconButton({ icon: 'delete', label: 'Delete Task', className: 'admin-delete-task-btn text-on-surface-variant hover:text-error p-2 rounded-xl border border-transparent hover:border-error/30 transition-colors', attrs: { 'data-delete-task-id': t.id, 'data-delete-task-zone': t.zone }, iconClass: 'text-lg' })}
                   </div>
                 `;
                 })
@@ -1879,7 +1872,7 @@ export function renderParentPortalView() {
           <div class="flex justify-between items-center">
             <div>
               <h2 class="font-headline text-lg font-black text-inverse-surface flex items-center gap-2">
-                <span class="material-symbols-outlined text-tertiary">card_giftcard</span>
+                ${renderIcon('card_giftcard', { className: 'text-tertiary' })}
                 Real-Life Reward Privileges
               </h2>
               <p class="text-xs text-on-surface-variant">Create tangible real-world privileges that require Points (⭐) and your sign-off to redeem.</p>
@@ -1889,7 +1882,7 @@ export function renderParentPortalView() {
           <!-- Create Custom Real-Life Reward Card -->
           <div class="bg-surface-container rounded-3xl p-6 border-2 border-tertiary-container card-shadow flex flex-col gap-4">
             <h3 class="font-headline text-base font-black text-tertiary flex items-center gap-2">
-              <span class="material-symbols-outlined">add_circle</span>
+              ${renderIcon('add_circle')}
               Add New Real-Life Privilege to Shop
             </h3>
 
@@ -1960,7 +1953,7 @@ export function renderParentPortalView() {
                   <div class="bg-surface-container rounded-2xl p-4 border border-surface-container-highest flex items-center justify-between card-shadow">
                     <div class="flex items-center gap-3.5">
                       <div class="w-12 h-12 rounded-xl bg-surface-container-high text-tertiary flex items-center justify-center text-2xl overflow-hidden p-1 border border-surface-container-highest">
-                        ${r.image ? renderAccessibleImage({ src: r.image, decorative: true, className: 'w-full h-full object-contain' }) : `<span class="material-symbols-outlined">${escapeHtml(r.icon)}</span>`}
+                        ${r.image ? renderAccessibleImage({ src: r.image, decorative: true, className: 'w-full h-full object-contain' }) : renderIcon(r.icon)}
                       </div>
                       <div class="flex flex-col">
                         <span class="text-xs font-black text-inverse-surface">${escapeHtml(r.title)}</span>
@@ -1969,9 +1962,7 @@ export function renderParentPortalView() {
                       </div>
                     </div>
 
-                    <button data-delete-reward-id="${r.id}" class="admin-delete-reward-btn text-on-surface-variant hover:text-error p-2 rounded-xl border border-transparent hover:border-error/30 transition-colors">
-                      <span class="material-symbols-outlined text-lg">delete</span>
-                    </button>
+                    ${renderIconButton({ icon: 'delete', label: 'Delete Reward', className: 'admin-delete-reward-btn text-on-surface-variant hover:text-error p-2 rounded-xl border border-transparent hover:border-error/30 transition-colors', attrs: { 'data-delete-reward-id': r.id }, iconClass: 'text-lg' })}
                   </div>
                 `;
                 })
@@ -1991,7 +1982,7 @@ export function renderParentPortalView() {
           <div class="flex justify-between items-center">
             <div>
               <h2 class="font-headline text-lg font-black text-inverse-surface flex items-center gap-2">
-                <span class="material-symbols-outlined text-secondary">payments</span>
+                ${renderIcon('payments', { className: 'text-secondary' })}
                 Shop Pricing & Cost Editor
               </h2>
               <p class="text-xs text-on-surface-variant">Adjust prices for every Real-Life reward (Points ⭐) and Digital Goodie (Tokens 🪙).</p>
@@ -2005,7 +1996,7 @@ export function renderParentPortalView() {
           <!-- Section 1: Real-Life Rewards Pricing (Points ⭐) -->
           <div class="bg-surface-container rounded-3xl p-5 border-2 border-tertiary-container/60 card-shadow flex flex-col gap-4">
             <h3 class="font-headline text-sm font-black text-tertiary flex items-center gap-2">
-              <span class="material-symbols-outlined">star</span>
+              ${renderIcon('star')}
               Real-Life Privileges Pricing (Cost in Gold Points ⭐)
             </h3>
 
@@ -2033,7 +2024,7 @@ export function renderParentPortalView() {
             <div class="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-2">
               <div>
                 <h3 class="font-headline text-sm font-black text-secondary flex items-center gap-2">
-                  <span class="material-symbols-outlined">monetization_on</span>
+                  ${renderIcon('monetization_on')}
                   Digital Goodies & Gear (Pricing & Stat Bonus Multipliers)
                 </h3>
                 <p class="text-[11px] text-on-surface-variant font-bold">Configure token prices and stat bonus percentages for each digital gear item.</p>
@@ -2113,7 +2104,7 @@ export function renderParentPortalView() {
           <!-- Section 3: Profile Themes Pricing (Tokens 🪙) -->
           <div class="bg-surface-container rounded-3xl p-5 border-2 border-primary/40 card-shadow flex flex-col gap-4">
             <h3 class="font-headline text-sm font-black text-primary flex items-center gap-2">
-              <span class="material-symbols-outlined">palette</span>
+              ${renderIcon('palette')}
               Kids Profile Themes Pricing (Cost in Habit Tokens 🪙)
             </h3>
 
@@ -2123,7 +2114,7 @@ export function renderParentPortalView() {
                   (t) => `
                 <div class="bg-surface-container-high rounded-xl p-3 border border-surface-container-highest flex items-center justify-between gap-3">
                   <div class="flex items-center gap-2 truncate">
-                    <span class="material-symbols-outlined text-sm" style="color: ${t.primaryColor}">${t.badgeIcon}</span>
+                    ${renderIcon(t.badgeIcon, { className: 'text-sm', style: `color: ${t.primaryColor}` })}
                     <span class="text-xs font-bold text-inverse-surface truncate">${t.name}</span>
                   </div>
                   <div class="flex items-center gap-1 shrink-0">
@@ -2254,7 +2245,7 @@ export function renderParentPortalView() {
 
             <!-- Published Summary Badge -->
             <div class="flex items-center gap-2 self-end sm:self-auto bg-slate-800/90 px-3.5 py-1.5 rounded-2xl border border-cyan-400/30 shadow-sm">
-              <span class="material-symbols-outlined text-cyan-400 text-sm">inventory_2</span>
+              ${renderIcon('inventory_2', { className: 'text-cyan-400 text-sm' })}
               <span class="text-xs font-headline font-black text-cyan-200">
                 ${publishedCustomWeapons.length + publishedCustomGear.length + publishedCustomFurniture.length + publishedCustomToys.length + publishedCustomBosses.length + publishedCustomFood.length} Published
               </span>
@@ -2300,7 +2291,7 @@ export function renderParentPortalView() {
             <!-- Curated Sparks Inspiration Bar -->
             <div class="pt-2 border-t border-surface-container-highest flex flex-col sm:flex-row sm:items-center justify-between gap-2">
               <div class="flex items-center gap-1.5 text-[11px] font-black text-amber-300">
-                <span class="material-symbols-outlined text-sm text-amber-400">flash_on</span>
+                ${renderIcon('flash_on', { className: 'text-sm text-amber-400' })}
                 <span>Quick Sparks (${studioActiveCategory.toUpperCase()}):</span>
               </div>
               <div class="flex flex-wrap items-center gap-1.5 flex-1 sm:justify-end">
@@ -2425,7 +2416,7 @@ export function renderParentPortalView() {
                 }"
                 ${studioGenStatus !== 'idle' ? 'disabled aria-busy="true"' : ''}
               >
-                <span class="material-symbols-outlined text-base ${studioGenStatus !== 'idle' ? 'animate-spin' : ''}">${studioGenStatus !== 'idle' ? 'progress_activity' : 'auto_awesome'}</span>
+                ${renderIcon(studioGenStatus !== 'idle' ? 'progress_activity' : 'auto_awesome', { className: `text-base ${studioGenStatus !== 'idle' ? 'animate-spin' : ''}` })}
                 <span>${studioGenStatus === 'writing' ? 'Writing the idea…' : studioGenStatus === 'painting' ? 'Painting the picture…' : '✨ Generate with AI'}</span>
               </button>
 
@@ -2604,7 +2595,7 @@ export function renderParentPortalView() {
               <div class="w-full p-2.5 bg-slate-800/80 rounded-2xl border border-cyan-400/30 flex flex-col gap-1.5">
                 <div class="flex items-center justify-between text-[11px] font-bold text-cyan-300">
                   <span class="flex items-center gap-1">
-                    <span class="material-symbols-outlined text-xs">view_in_ar</span>
+                    ${renderIcon('view_in_ar', { className: 'text-xs' })}
                     <span>3D Asset Models</span>
                   </span>
                   <span class="text-[10px] text-slate-400">PBR / GLB</span>
@@ -2860,7 +2851,7 @@ export function renderParentPortalView() {
               <!-- Item Details Header -->
               <div class="flex items-center justify-between border-b border-surface-container-highest pb-2.5">
                 <span class="font-headline text-xs font-black uppercase tracking-wider text-inverse-surface flex items-center gap-1.5">
-                  <span class="material-symbols-outlined text-sm text-cyan-500">settings</span>
+                  ${renderIcon('settings', { className: 'text-sm text-cyan-500' })}
                   <span>Reward Specifications & Economy</span>
                 </span>
                 <span class="text-xs font-black text-amber-400 flex items-center gap-1">
@@ -3016,7 +3007,7 @@ export function renderParentPortalView() {
                 <div class="p-3.5 bg-surface-container-high/60 rounded-2xl border border-surface-container-highest flex flex-col gap-2.5">
                   <div class="flex items-center justify-between">
                     <span class="text-xs font-headline font-black text-cyan-400 uppercase tracking-wider flex items-center gap-1">
-                      <span class="material-symbols-outlined text-sm">trending_up</span>
+                      ${renderIcon('trending_up', { className: 'text-sm' })}
                       <span>${studioActiveCategory === 'weapon' ? 'Battle Attack Power' : 'Gameplay Stat Buff'}</span>
                     </span>
                     <span id="studio-stat-badge" class="px-2 py-0.5 rounded-full text-xs font-black bg-cyan-400/20 text-cyan-300 border border-cyan-400/40">
@@ -3257,7 +3248,7 @@ export function renderParentPortalView() {
 
                 <div>
                   <label for="studio-item-voiceline" class="text-[10px] font-black uppercase text-on-surface-variant block mb-1 flex items-center gap-1">
-                    <span class="material-symbols-outlined text-xs text-cyan-400">record_voice_over</span>
+                    ${renderIcon('record_voice_over', { className: 'text-xs text-cyan-400' })}
                     <span>${studioActiveCategory === 'boss' ? 'Boss Taunt Rally' : 'Rex Voice Line'}</span>
                   </label>
                   <input 
@@ -3272,7 +3263,7 @@ export function renderParentPortalView() {
 
                 <div>
                   <label for="studio-crafted-by-input" class="text-[10px] font-black uppercase text-on-surface-variant block mb-1 flex items-center gap-1">
-                    <span class="material-symbols-outlined text-xs text-amber-400">palette</span>
+                    ${renderIcon('palette', { className: 'text-xs text-amber-400' })}
                     <span>Crafted By (Author Signature Badge)</span>
                   </label>
                   <input 
@@ -3289,7 +3280,7 @@ export function renderParentPortalView() {
               <div class="bg-slate-800/80 p-3.5 rounded-2xl border border-cyan-400/30 flex flex-col gap-2.5 text-white">
                 <div class="flex items-center justify-between">
                   <span class="text-xs font-headline font-black uppercase text-cyan-300 flex items-center gap-1.5">
-                    <span class="material-symbols-outlined text-sm">local_shipping</span>
+                    ${renderIcon('local_shipping', { className: 'text-sm' })}
                     <span>Delivery Option & Child Profile</span>
                   </span>
                 </div>
@@ -3403,7 +3394,7 @@ export function renderParentPortalView() {
             <div class="flex items-center justify-between border-b border-surface-container-highest pb-3">
               <div>
                 <h3 class="font-headline text-base sm:text-lg font-black text-inverse-surface flex items-center gap-2">
-                  <span class="material-symbols-outlined text-amber-500">verified</span>
+                  ${renderIcon('verified', { className: 'text-amber-500' })}
                   <span>Published Parent Creations Collection</span>
                 </h3>
                 <p class="text-xs text-on-surface-variant">All custom gear, furniture, toys and bosses crafted in the studio.</p>
@@ -3423,7 +3414,7 @@ export function renderParentPortalView() {
                     <div class="p-3.5 rounded-2xl bg-surface-container-high border-2 border-cyan-400/40 shadow-md flex flex-col justify-between gap-2.5">
                       <div class="flex items-start gap-3">
                         <div class="w-10 h-10 rounded-xl bg-cyan-950/80 border border-cyan-400/40 flex items-center justify-center text-xl shadow-sm shrink-0">
-                          ${item.image ? renderAccessibleImage({ src: item.image, decorative: true, className: 'w-8 h-8 object-contain' }) : `<span class="material-symbols-outlined text-cyan-300">swords</span>`}
+                          ${item.image ? renderAccessibleImage({ src: item.image, decorative: true, className: 'w-8 h-8 object-contain' }) : renderIcon('swords', { className: 'text-cyan-300' })}
                         </div>
                         <div class="min-w-0 flex-1">
                           <div class="flex items-center gap-1.5 flex-wrap">
@@ -3436,9 +3427,7 @@ export function renderParentPortalView() {
                       </div>
                       <div class="flex items-center justify-between pt-1.5 border-t border-surface-container-highest">
                         <span class="text-[10px] font-black text-emerald-400">${item.statBonusLabel || `+${item.statBonusPercent || 30}% Damage`}</span>
-                        <button class="delete-custom-weapon-btn text-error hover:bg-error/15 p-1 rounded-lg" data-weapon-id="${item.id}" title="Delete Weapon">
-                          <span class="material-symbols-outlined text-sm">delete</span>
-                        </button>
+                        ${renderIconButton({ icon: 'delete', label: 'Delete Weapon', className: 'delete-custom-weapon-btn text-error hover:bg-error/15 p-1 rounded-lg', title: 'Delete Weapon', attrs: { 'data-weapon-id': item.id }, iconClass: 'text-sm' })}
                       </div>
                     </div>
                   `).join('')}
@@ -3459,7 +3448,7 @@ export function renderParentPortalView() {
                     <div class="p-3.5 rounded-2xl bg-surface-container-high border-2 border-amber-400/30 shadow-md flex flex-col justify-between gap-2.5">
                       <div class="flex items-start gap-3">
                         <div class="w-10 h-10 rounded-xl flex items-center justify-center text-xl shadow-sm shrink-0" style="background-color: ${item.primaryColor || '#06b6d4'};">
-                          ${item.image ? renderAccessibleImage({ src: item.image, decorative: true, className: 'w-8 h-8 object-contain' }) : `<span class="material-symbols-outlined text-white">${escapeHtml(item.icon || 'shield')}</span>`}
+                          ${item.image ? renderAccessibleImage({ src: item.image, decorative: true, className: 'w-8 h-8 object-contain' }) : renderIcon(item.icon || 'shield', { className: 'text-white' })}
                         </div>
                         <div class="min-w-0 flex-1">
                           <div class="flex items-center gap-1.5">
@@ -3471,9 +3460,7 @@ export function renderParentPortalView() {
                       </div>
                       <div class="flex items-center justify-between pt-1.5 border-t border-surface-container-highest">
                         <span class="text-[10px] font-black text-amber-400">${item.statBonusLabel || `+${item.statBonusPercent}% Boost`}</span>
-                        <button class="delete-custom-gear-btn text-error hover:bg-error/15 p-1 rounded-lg" data-gear-id="${item.id}" title="Delete Gear">
-                          <span class="material-symbols-outlined text-sm">delete</span>
-                        </button>
+                        ${renderIconButton({ icon: 'delete', label: 'Delete Gear', className: 'delete-custom-gear-btn text-error hover:bg-error/15 p-1 rounded-lg', title: 'Delete Gear', attrs: { 'data-gear-id': item.id }, iconClass: 'text-sm' })}
                       </div>
                     </div>
                   `).join('')}
@@ -3506,9 +3493,7 @@ export function renderParentPortalView() {
                       </div>
                       <div class="flex items-center justify-between pt-1.5 border-t border-surface-container-highest">
                         <span class="text-[10px] font-black text-emerald-300">+${item.comfort || 25} Comfort XP</span>
-                        <button class="delete-custom-furniture-btn text-error hover:bg-error/15 p-1 rounded-lg" data-furniture-id="${item.id}" title="Delete Furniture">
-                          <span class="material-symbols-outlined text-sm">delete</span>
-                        </button>
+                        ${renderIconButton({ icon: 'delete', label: 'Delete Furniture', className: 'delete-custom-furniture-btn text-error hover:bg-error/15 p-1 rounded-lg', title: 'Delete Furniture', attrs: { 'data-furniture-id': item.id }, iconClass: 'text-sm' })}
                       </div>
                     </div>
                   `).join('')}
@@ -3541,9 +3526,7 @@ export function renderParentPortalView() {
                       </div>
                       <div class="flex items-center justify-between pt-1.5 border-t border-surface-container-highest">
                         <span class="text-[10px] font-black text-purple-300">+${item.statRefillAmount || 30} ${item.statRefillTarget || 'Joy'}</span>
-                        <button class="delete-custom-toy-btn text-error hover:bg-error/15 p-1 rounded-lg" data-toy-id="${item.id}" title="Delete Toy">
-                          <span class="material-symbols-outlined text-sm">delete</span>
-                        </button>
+                        ${renderIconButton({ icon: 'delete', label: 'Delete Toy', className: 'delete-custom-toy-btn text-error hover:bg-error/15 p-1 rounded-lg', title: 'Delete Toy', attrs: { 'data-toy-id': item.id }, iconClass: 'text-sm' })}
                       </div>
                     </div>
                   `).join('')}
@@ -3578,11 +3561,9 @@ export function renderParentPortalView() {
                         <span class="text-[10px] font-black text-rose-300">Reward: ${item.rewardCoins || 50} 🪙</span>
                         <div class="flex items-center gap-1.5">
                           <button class="test-custom-boss-btn bg-primary text-on-primary px-2.5 py-1 rounded-xl text-[10px] font-black flex items-center gap-1 hover:brightness-110 active:scale-95 shadow-xs" data-boss-id="${item.id}" title="Test in Toothbrush Battle">
-                            <span class="material-symbols-outlined text-xs">swords</span> Battle
+                            ${renderIcon('swords', { className: 'text-xs' })} Battle
                           </button>
-                          <button class="delete-custom-boss-btn text-error hover:bg-error/15 p-1 rounded-lg" data-boss-id="${item.id}" title="Delete Boss">
-                            <span class="material-symbols-outlined text-sm">delete</span>
-                          </button>
+                          ${renderIconButton({ icon: 'delete', label: 'Delete Boss', className: 'delete-custom-boss-btn text-error hover:bg-error/15 p-1 rounded-lg', title: 'Delete Boss', attrs: { 'data-boss-id': item.id }, iconClass: 'text-sm' })}
                         </div>
                       </div>
                     </div>
@@ -3616,9 +3597,7 @@ export function renderParentPortalView() {
                       </div>
                       <div class="flex items-center justify-between pt-1.5 border-t border-surface-container-highest">
                         <span class="text-[10px] font-black text-lime-300">🍗${item.hungerFill || 35} ⚡${item.energyFill || 20} 💖${item.joyBoost || 20}</span>
-                        <button class="delete-custom-food-btn text-error hover:bg-error/15 p-1 rounded-lg" data-food-id="${item.id}" title="Delete Food">
-                          <span class="material-symbols-outlined text-sm">delete</span>
-                        </button>
+                        ${renderIconButton({ icon: 'delete', label: 'Delete Food', className: 'delete-custom-food-btn text-error hover:bg-error/15 p-1 rounded-lg', title: 'Delete Food', attrs: { 'data-food-id': item.id }, iconClass: 'text-sm' })}
                       </div>
                     </div>
                   `).join('')}
@@ -3656,9 +3635,7 @@ export function renderParentPortalView() {
                       </div>
                       <div class="flex items-center justify-between pt-1.5 border-t border-surface-container-highest">
                         <span class="text-[10px] font-black text-amber-400">🪙 +${chest.rewardCoins} • ⚡ +${chest.rewardSparks}</span>
-                        <button class="delete-parent-chest-btn text-error hover:bg-error/15 p-1 rounded-lg" data-chest-id="${chest.id}" title="Delete Stash">
-                          <span class="material-symbols-outlined text-sm">delete</span>
-                        </button>
+                        ${renderIconButton({ icon: 'delete', label: 'Delete Stash', className: 'delete-parent-chest-btn text-error hover:bg-error/15 p-1 rounded-lg', title: 'Delete Stash', attrs: { 'data-chest-id': chest.id }, iconClass: 'text-sm' })}
                       </div>
                     </div>
                   `).join('')}
@@ -3683,9 +3660,7 @@ export function renderParentPortalView() {
                         </div>
                         <div class="flex items-center justify-between pt-1.5 border-t border-surface-container-highest">
                           <span class="text-[10px] font-black text-emerald-400">🪙 +${landmark.rewardCoins} • ⚡ +${landmark.rewardSparks}</span>
-                          <button class="delete-custom-landmark-btn text-error hover:bg-error/15 p-1 rounded-lg" data-landmark-id="${landmark.id}" title="Delete Landmark">
-                            <span class="material-symbols-outlined text-sm">delete</span>
-                          </button>
+                          ${renderIconButton({ icon: 'delete', label: 'Delete Landmark', className: 'delete-custom-landmark-btn text-error hover:bg-error/15 p-1 rounded-lg', title: 'Delete Landmark', attrs: { 'data-landmark-id': landmark.id }, iconClass: 'text-sm' })}
                         </div>
                       </div>
                     `;
@@ -3709,7 +3684,7 @@ export function renderParentPortalView() {
         <section class="flex flex-col gap-6 animate-fade-in">
           <div class="flex items-center justify-between">
             <h2 class="font-headline text-lg font-black text-inverse-surface flex items-center gap-2">
-              <span class="material-symbols-outlined text-secondary">monitoring</span>
+              ${renderIcon('monitoring', { className: 'text-secondary' })}
               Parent & Developmental Analytics Dashboard
             </h2>
           </div>
@@ -3753,7 +3728,7 @@ export function renderParentPortalView() {
             <div class="flex items-center justify-between border-b border-surface-container-highest pb-3">
               <div class="flex items-center gap-3">
                 <div class="w-10 h-10 rounded-2xl bg-primary/20 text-primary flex items-center justify-center text-xl shadow-inner">
-                  <span class="material-symbols-outlined text-2xl" style="font-variation-settings: 'FILL' 1;">psychology</span>
+                  ${renderIcon('psychology', { className: 'text-2xl', filled: true })}
                 </div>
                 <div>
                   <h3 class="font-headline text-base font-black text-inverse-surface flex items-center gap-2">
@@ -3790,7 +3765,7 @@ export function renderParentPortalView() {
             <div id="analytics-chat-thread" class="min-h-48 max-h-80 overflow-y-auto p-4 rounded-2xl bg-surface-container-lowest/80 border border-surface-container-highest flex flex-col gap-3">
               ${analyticsChatMessages.length === 0 ? `
                 <div class="text-center py-6 flex flex-col items-center gap-2 text-on-surface-variant text-xs">
-                  <span class="material-symbols-outlined text-3xl text-primary/60">forum</span>
+                  ${renderIcon('forum', { className: 'text-3xl text-primary/60' })}
                   <p class="font-bold">Ask anything about daily habit logs, streak milestones, or media time balance.</p>
                   <p class="text-[11px] opacity-80">Click any suggestion chip above or type your question below.</p>
                 </div>
@@ -3833,7 +3808,7 @@ export function renderParentPortalView() {
                 id="analytics-chat-send-btn"
                 class="bg-primary hover:brightness-110 text-on-primary font-headline text-xs font-black px-4 sm:px-5 py-3 rounded-2xl chunky-btn shadow-md active:scale-95 flex items-center gap-1.5 shrink-0 transition-all cursor-pointer"
               >
-                <span class="material-symbols-outlined text-base">send</span>
+                ${renderIcon('send', { className: 'text-base' })}
                 <span class="hidden sm:inline">Ask AI</span>
               </button>
             </form>
@@ -3861,7 +3836,7 @@ export function renderParentPortalView() {
                   </div>
                 </div>
                 <button id="admin-refresh-insights-btn" class="bg-surface-container-high hover:bg-surface-bright text-primary border border-primary/30 font-headline text-xs font-black px-3 py-1.5 rounded-xl chunky-btn-sm active:scale-95 flex items-center gap-1.5 shadow-xs">
-                  <span class="material-symbols-outlined text-sm">refresh</span>
+                  ${renderIcon('refresh', { className: 'text-sm' })}
                   <span>Refresh Analysis</span>
                 </button>
               </div>
@@ -3876,7 +3851,7 @@ export function renderParentPortalView() {
                 <!-- Praise Highlights -->
                 <div class="bg-surface-container-lowest/80 p-4 rounded-2xl border border-emerald-500/30 flex flex-col gap-2">
                   <span class="text-[10px] font-black uppercase text-emerald-400 tracking-wider flex items-center gap-1">
-                    <span class="material-symbols-outlined text-xs">emoji_events</span>
+                    ${renderIcon('emoji_events', { className: 'text-xs' })}
                     <span>Praise & Celebrate</span>
                   </span>
                   <ul class="flex flex-col gap-1.5 text-xs font-semibold text-inverse-surface">
@@ -3887,7 +3862,7 @@ export function renderParentPortalView() {
                 <!-- Parent Coaching Tips -->
                 <div class="bg-surface-container-lowest/80 p-4 rounded-2xl border border-sky-500/30 flex flex-col gap-2">
                   <span class="text-[10px] font-black uppercase text-sky-400 tracking-wider flex items-center gap-1">
-                    <span class="material-symbols-outlined text-xs">lightbulb</span>
+                    ${renderIcon('lightbulb', { className: 'text-xs' })}
                     <span>Pediatric Advice</span>
                   </span>
                   <ul class="flex flex-col gap-1.5 text-xs font-semibold text-inverse-surface">
@@ -3906,7 +3881,7 @@ export function renderParentPortalView() {
                   <div class="bg-surface-container-lowest/80 p-4 rounded-2xl border border-primary/30 flex flex-col gap-2.5">
                     <div class="flex items-center justify-between gap-2">
                       <span class="text-[10px] font-black uppercase text-primary tracking-wider flex items-center gap-1">
-                        <span class="material-symbols-outlined text-xs">target</span>
+                        ${renderIcon('target', { className: 'text-xs' })}
                         <span>Recommended Focus Habits</span>
                       </span>
                       ${targetInsightsHero ? `<span class="text-[10px] font-bold text-on-surface-variant">Applies to ${escapeHtml(targetInsightsHero.name)}</span>` : ''}
@@ -3960,7 +3935,7 @@ export function renderParentPortalView() {
                       data-reward-title="${escapeHtml(activeParentInsights.recommendedReward)}"
                       ${insightsRewardAdded ? 'disabled' : ''}
                     >
-                      <span class="material-symbols-outlined text-sm">${insightsRewardAdded ? 'check_circle' : 'add_shopping_cart'}</span>
+                      ${renderIcon(insightsRewardAdded ? 'check_circle' : 'add_shopping_cart', { className: 'text-sm' })}
                       <span>${insightsRewardAdded ? 'Added to Hero Shop' : 'Add to Hero Shop'}</span>
                     </button>
                   </div>
@@ -3972,7 +3947,7 @@ export function renderParentPortalView() {
             <div class="bg-linear-to-r from-primary/10 via-surface-container to-secondary/10 rounded-3xl p-6 border-2 border-primary/30 card-shadow flex flex-col sm:flex-row items-center justify-between gap-4">
               <div class="flex items-center gap-3.5">
                 <div class="w-12 h-12 rounded-2xl bg-primary/20 text-primary flex items-center justify-center text-2xl shadow-inner">
-                  <span class="material-symbols-outlined text-3xl">psychology</span>
+                  ${renderIcon('psychology', { className: 'text-3xl' })}
                 </div>
                 <div>
                   <h3 class="font-headline text-base font-black text-inverse-surface">AI Pediatric Habit Insights</h3>
@@ -3980,7 +3955,7 @@ export function renderParentPortalView() {
                 </div>
               </div>
               <button id="admin-generate-insights-btn" class="w-full sm:w-auto bg-primary text-on-primary font-headline text-xs font-black px-5 py-3 rounded-2xl chunky-btn shadow-md hover:brightness-110 active:scale-95 flex items-center justify-center gap-2 whitespace-nowrap">
-                <span class="material-symbols-outlined text-base">auto_awesome</span>
+                ${renderIcon('auto_awesome', { className: 'text-base' })}
                 <span>Generate AI Insights</span>
               </button>
             </div>
@@ -4028,7 +4003,7 @@ export function renderParentPortalView() {
             <div class="flex items-center justify-between">
               <div>
                 <h3 class="font-headline text-sm font-black text-inverse-surface flex items-center gap-2">
-                  <span class="material-symbols-outlined text-primary text-base">history</span>
+                  ${renderIcon('history', { className: 'text-primary text-base' })}
                   Routine & Task Completion Audit Log (${
                     completionLogs.filter((l) => selectedAnalyticsKidId === 'all' || !l.heroId || l.heroId === selectedAnalyticsKidId).length
                   })
@@ -4144,12 +4119,10 @@ function renderPhotoProofZoomModal() {
       <div class="bg-surface-container border-4 border-primary rounded-4xl max-w-xl w-full card-shadow-lg flex flex-col overflow-hidden animate-scale-up">
         <div class="bg-linear-to-r from-primary to-emerald-600 p-4 text-white flex items-center justify-between">
           <div class="flex items-center gap-2.5">
-            <span class="material-symbols-outlined text-xl">photo_camera</span>
+            ${renderIcon('photo_camera', { className: 'text-xl' })}
             <h3 class="font-headline text-base font-black">Chore Proof Verification Photo</h3>
           </div>
-          <button id="admin-proof-zoom-close-btn" class="w-8 h-8 rounded-full bg-black/20 hover:bg-black/40 text-white flex items-center justify-center">
-            <span class="material-symbols-outlined text-lg">close</span>
-          </button>
+          ${renderIconButton({ icon: 'close', label: 'Close Photo Preview', id: 'admin-proof-zoom-close-btn', className: 'w-8 h-8 rounded-full bg-black/20 hover:bg-black/40 text-white flex items-center justify-center', iconClass: 'text-lg' })}
         </div>
 
         <div class="p-4 bg-black flex items-center justify-center min-h-[300px]">
@@ -4175,12 +4148,10 @@ function renderAddParentModal() {
         
         <div class="flex justify-between items-center border-b-2 border-surface-container-highest pb-3">
           <div class="flex items-center gap-2">
-            <span class="material-symbols-outlined text-secondary text-2xl">person_add</span>
+            ${renderIcon('person_add', { className: 'text-secondary text-2xl' })}
             <h2 class="font-headline text-xl font-black text-inverse-surface">Add Parent Administrator</h2>
           </div>
-          <button id="add-parent-modal-close-btn" class="text-on-surface-variant hover:text-error text-2xl p-1">
-            <span class="material-symbols-outlined">close</span>
-          </button>
+          ${renderIconButton({ icon: 'close', label: 'Close Add Parent Modal', id: 'add-parent-modal-close-btn', className: 'text-on-surface-variant hover:text-error text-2xl p-1' })}
         </div>
 
         <div class="flex flex-col gap-4">
@@ -4235,12 +4206,10 @@ function renderAddKidModal() {
         
         <div class="flex justify-between items-center border-b-2 border-surface-container-highest pb-3">
           <div class="flex items-center gap-2">
-            <span class="material-symbols-outlined text-primary text-2xl">person_add</span>
+            ${renderIcon('person_add', { className: 'text-primary text-2xl' })}
             <h2 class="font-headline text-xl font-black text-inverse-surface">Add New Adventurer</h2>
           </div>
-          <button id="add-kid-modal-close-btn" class="text-on-surface-variant hover:text-error text-2xl p-1">
-            <span class="material-symbols-outlined">close</span>
-          </button>
+          ${renderIconButton({ icon: 'close', label: 'Close Add Kid Modal', id: 'add-kid-modal-close-btn', className: 'text-on-surface-variant hover:text-error text-2xl p-1' })}
         </div>
 
         <div class="flex flex-col gap-4">
@@ -4274,7 +4243,7 @@ function renderAddKidModal() {
               <span class="text-[10px] text-on-surface-variant font-bold">Upload a photo or pick an avatar below</span>
             </div>
             <label for="new-kid-photo-input" class="bg-primary text-on-primary font-headline text-xs font-black px-3.5 py-2.5 rounded-xl chunky-btn-sm border-primary-container cursor-pointer hover:brightness-110 active:scale-95 flex items-center gap-1.5 shadow-xs">
-              <span class="material-symbols-outlined text-sm">photo_camera</span>
+              ${renderIcon('photo_camera', { className: 'text-sm' })}
               Upload
             </label>
             <input type="file" id="new-kid-photo-input" accept="image/*" class="hidden" />
@@ -4356,12 +4325,10 @@ function renderEditKidModal() {
         
         <div class="flex justify-between items-center border-b-2 border-surface-container-highest pb-3">
           <div class="flex items-center gap-2">
-            <span class="material-symbols-outlined text-secondary text-2xl">edit</span>
+            ${renderIcon('edit', { className: 'text-secondary text-2xl' })}
             <h2 class="font-headline text-xl font-black text-inverse-surface">Edit ${escapeHtml(editingKid.name)}</h2>
           </div>
-          <button id="edit-kid-modal-close-btn" class="text-on-surface-variant hover:text-error text-2xl p-1">
-            <span class="material-symbols-outlined">close</span>
-          </button>
+          ${renderIconButton({ icon: 'close', label: 'Close Edit Kid Modal', id: 'edit-kid-modal-close-btn', className: 'text-on-surface-variant hover:text-error text-2xl p-1' })}
         </div>
 
         <div class="flex flex-col gap-4">
@@ -4395,7 +4362,7 @@ function renderEditKidModal() {
               <span class="text-[10px] text-on-surface-variant font-bold">Upload a photo of your child from this device</span>
             </div>
             <label for="edit-kid-photo-input" class="bg-secondary text-on-secondary font-headline text-xs font-black px-3.5 py-2.5 rounded-xl chunky-btn-sm border-secondary-container cursor-pointer hover:brightness-110 active:scale-95 flex items-center gap-1.5 shadow-xs">
-              <span class="material-symbols-outlined text-sm">photo_camera</span>
+              ${renderIcon('photo_camera', { className: 'text-sm' })}
               Upload
             </label>
             <input type="file" id="edit-kid-photo-input" accept="image/*" class="hidden" />
@@ -4552,7 +4519,7 @@ function renderDeleteKidModal() {
       <div class="bg-surface-container border-4 border-error rounded-4xl p-6 max-w-md w-full card-shadow-lg flex flex-col items-center text-center gap-4 animate-scale-up">
         
         <div class="w-16 h-16 rounded-3xl bg-error/20 text-error flex items-center justify-center text-3xl border-2 border-error/40 shadow-sm">
-          <span class="material-symbols-outlined text-4xl">delete_forever</span>
+          ${renderIcon('delete_forever', { className: 'text-4xl' })}
         </div>
 
         <div>
@@ -4584,12 +4551,10 @@ function renderNewHouseholdModal() {
         
         <div class="flex justify-between items-center border-b-2 border-surface-container-highest pb-3">
           <div class="flex items-center gap-2">
-            <span class="material-symbols-outlined text-secondary text-2xl">add_home</span>
+            ${renderIcon('add_home', { className: 'text-secondary text-2xl' })}
             <h2 class="font-headline text-xl font-black text-inverse-surface">Create New Household</h2>
           </div>
-          <button id="new-household-close-btn" class="text-on-surface-variant hover:text-error text-2xl p-1">
-            <span class="material-symbols-outlined">close</span>
-          </button>
+          ${renderIconButton({ icon: 'close', label: 'Close New Household Modal', id: 'new-household-close-btn', className: 'text-on-surface-variant hover:text-error text-2xl p-1' })}
         </div>
 
         <div class="flex flex-col gap-3">
@@ -4783,10 +4748,10 @@ export function attachParentPortalListeners() {
     const btn = e.currentTarget;
     const phrases = (store.getCompanionPhrases?.() || []).map((p) => p.text).filter(Boolean);
     if (btn) {
-      btn.innerHTML = '<span class="material-symbols-outlined text-sm animate-spin">sync</span><span>Caching...</span>';
+      btn.innerHTML = `${renderIcon('sync', { className: 'text-sm animate-spin' })}<span>Caching...</span>`;
     }
     const show = (icon, label) => {
-      if (btn && btn.isConnected) btn.innerHTML = `<span class="material-symbols-outlined text-sm">${icon}</span><span>${escapeHtml(label)}</span>`;
+      if (btn && btn.isConnected) btn.innerHTML = `${renderIcon(icon, { className: 'text-sm' })}<span>${escapeHtml(label)}</span>`;
     };
     // Report what actually happened instead of a fixed "done" timer.
     prewarmPhrasesAudio(phrases, store.getActivePet?.()?.id || 'rex')
@@ -4859,7 +4824,7 @@ export function attachParentPortalListeners() {
       Sound.click();
       if (editingCompanionPhraseId === id) editingCompanionPhraseId = null;
       if (!store.deleteCompanionPhrase(id)) store.notify(); // nothing deleted (last phrase): put the button back
-    }, { armedHtml: '<span class="material-symbols-outlined text-sm text-red-400">check</span>', armedTitle: 'Tap again to delete' });
+    }, { armedHtml: renderIcon('check', { className: 'text-sm text-red-400' }), armedTitle: 'Tap again to delete' });
   });
 
 
@@ -5961,7 +5926,7 @@ export function attachParentPortalListeners() {
     syncNowBtn.addEventListener('click', async () => {
       syncNowBtn.disabled = true;
       syncNowBtn.innerHTML = `
-        <span class="material-symbols-outlined text-sm animate-spin">sync</span>
+        ${renderIcon('sync', { className: 'text-sm animate-spin' })}
         Verifying...
       `;
       const res = await firestoreSync.syncNow();
@@ -5970,14 +5935,14 @@ export function attachParentPortalListeners() {
       if (res && res.verified) {
         Sound.fanfare();
         syncNowBtn.innerHTML = `
-          <span class="material-symbols-outlined text-sm text-primary">check_circle</span>
+          ${renderIcon('check_circle', { className: 'text-sm text-primary' })}
           Verified In Sync!
         `;
         alert(`✅ Cloud Sync Verified!\n\nHousehold: ${res.householdName} (${res.code})\nKids Synced: ${res.kids?.join(', ') || res.kidCount + ' kid(s)'}\nConnected Devices: ${res.deviceCount}\n\nAll devices in this household are verified in real time.`);
       } else {
         Sound.hit();
         syncNowBtn.innerHTML = `
-          <span class="material-symbols-outlined text-sm text-error">error</span>
+          ${renderIcon('error', { className: 'text-sm text-error' })}
           Sync Error
         `;
         alert(`Cloud Sync Note: ${res?.error || 'Local mode active.'}`);
@@ -5985,7 +5950,7 @@ export function attachParentPortalListeners() {
 
       setTimeout(() => {
         syncNowBtn.innerHTML = `
-          <span class="material-symbols-outlined text-sm">sync</span>
+          ${renderIcon('sync', { className: 'text-sm' })}
           Sync Now
         `;
       }, 3000);

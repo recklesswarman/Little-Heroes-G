@@ -23,6 +23,7 @@ import { stopCompanionAudio, prefetchCompanionAudio, unlockVoiceAudio } from '..
 import { speakStoryChapter, stopStoryAudio, prepareStoryAudio, matchSpokenWord } from '../services/storyAudioService.js';
 import { checkCharacterSheet, getSheetCheck, sheetRefreshAdvice, dismissSheetAdvice, ensureCharacterSheet } from '../services/characterSheetService.js';
 import { heroSheetLook, storyPetName } from '../services/storySheetLook.js';
+import { renderIcon, renderIconButton } from '../utils/icon.js';
 
 // The "story look needs a redraw" banner on the hub (its Draw button's state).
 const sheetRefresh = { drawing: false, failed: false };
@@ -156,9 +157,7 @@ export function renderBedtimeStoryView() {
       <!-- TOP NIGHT-MODE HEADER -->
       <header class="relative z-10 bg-[#09141e]/90 backdrop-blur-md border-b-2 border-surface-container-highest px-3 py-2.5 sm:px-6 sm:py-3 flex items-center justify-between gap-2">
         <div class="flex items-center gap-2 sm:gap-3 min-w-0">
-          <button id="bedtime-back-btn" class="w-9 h-9 sm:w-10 sm:h-10 rounded-2xl bg-[#0f2334] hover:bg-[#1a3850] text-slate-300 hover:text-white flex items-center justify-center border border-surface-container-highest active:scale-95 transition-all shrink-0" title="Back">
-            <span class="material-symbols-outlined text-lg sm:text-xl">arrow_back</span>
-          </button>
+          ${renderIconButton({ icon: 'arrow_back', label: 'Back', id: 'bedtime-back-btn', className: 'w-9 h-9 sm:w-10 sm:h-10 rounded-2xl bg-[#0f2334] hover:bg-[#1a3850] text-slate-300 hover:text-white flex items-center justify-center border border-surface-container-highest active:scale-95 transition-all shrink-0', title: 'Back', iconClass: 'text-lg sm:text-xl' })}
           <div class="flex items-center gap-1.5 sm:gap-2 min-w-0">
             <span class="text-xl sm:text-2xl shrink-0">🌙</span>
             <div class="min-w-0">
@@ -185,7 +184,7 @@ export function renderBedtimeStoryView() {
               isLullabyOn ? 'bg-[#00d2d3]/20 text-[#00d2d3] border-[#00d2d3]/40 animate-pulse' : 'bg-[#0f2334] text-slate-400'
             }`,
             content: `
-            <span class="material-symbols-outlined text-sm">music_note</span>
+            ${renderIcon('music_note', { className: 'text-sm' })}
             <span class="hidden md:inline">${isLullabyOn ? 'Lullaby Playing' : 'Play Lullaby'}</span>
           `
           })}
@@ -199,7 +198,7 @@ export function renderBedtimeStoryView() {
               activeViewMode === 'bookshelf' ? 'bg-[#ffb961] text-black' : 'bg-[#0f2334] text-[#ffb961] hover:bg-[#1a3850]'
             } border border-surface-container-highest text-xs font-black flex items-center gap-1.5 active:scale-95 transition-all shrink-0`,
             content: `
-            <span class="material-symbols-outlined text-sm">auto_stories</span>
+            ${renderIcon('auto_stories', { className: 'text-sm' })}
             <span class="hidden sm:inline">Bookshelf (${library.length})</span>
             <span class="sm:hidden font-black">${library.length}</span>
           `
@@ -221,7 +220,7 @@ export function renderBedtimeStoryView() {
           </span>
           <button id="footer-goto-map-btn" class="text-[#00d2d3] hover:underline flex items-center gap-1 text-[11px] font-black cursor-pointer active:scale-95 transition-all">
             <span>World Map</span>
-            <span class="material-symbols-outlined text-sm">arrow_forward</span>
+            ${renderIcon('arrow_forward', { className: 'text-sm' })}
           </button>
         </div>
       </main>
@@ -274,13 +273,13 @@ function renderSanctuaryHub(library, sanctuary, hero, pet, availableMorals) {
         <div class="flex flex-col sm:flex-row gap-2 w-full sm:w-auto shrink-0">
         <!-- Picture Book Library (StoryWeaver, CC BY 4.0) -->
         <button id="hub-open-picture-books-btn" class="w-full sm:w-auto px-4 py-2.5 rounded-2xl bg-surface-container-lowest hover:bg-[#0c1f2d] border border-surface-container-highest text-[#00d2d3] font-headline font-black text-xs flex items-center justify-center gap-2 active:scale-95 transition-all shrink-0 min-h-[44px]">
-          <span class="material-symbols-outlined text-base">local_library</span>
+          ${renderIcon('local_library', { className: 'text-base' })}
           <span>Picture Books</span>
         </button>
 
         <!-- Bookshelf Preview Pill -->
         <button id="hub-open-bookshelf-btn" class="w-full sm:w-auto px-4 py-2.5 rounded-2xl bg-surface-container-lowest hover:bg-[#0c1f2d] border border-surface-container-highest text-[#ffb961] font-headline font-black text-xs flex items-center justify-center gap-2 active:scale-95 transition-all shrink-0 min-h-[44px]">
-          <span class="material-symbols-outlined text-base">auto_stories</span>
+          ${renderIcon('auto_stories', { className: 'text-base' })}
           <span>Bookshelf (${library.length} Stories)</span>
         </button>
         </div>
@@ -307,14 +306,14 @@ function renderSanctuaryHub(library, sanctuary, hero, pet, availableMorals) {
           <div>
             <div class="flex items-center gap-1.5">
               <h3 class="font-headline font-black text-sm text-white">Evening Toothbrush</h3>
-              <span class="material-symbols-outlined text-xs text-[#ffb961]">swords</span>
+              ${renderIcon('swords', { className: 'text-xs text-[#ffb961]' })}
             </div>
             <p class="text-[11px] text-slate-300 mt-0.5 font-medium">Sugar Fortress Night Showdown (2-Min Routine)</p>
           </div>
           <button id="step-launch-toothbrush-btn" class="w-full py-2.5 sm:py-2 min-h-[44px] rounded-xl ${
             isTeethDone ? 'bg-[#0f2334] text-slate-300 hover:text-white' : 'bg-linear-to-r from-amber-500 to-red-500 text-white font-black shadow-[0_4px_0_0_#78350f]'
           } font-headline text-xs flex items-center justify-center gap-1.5 active:scale-95 transition-all cursor-pointer">
-            <span class="material-symbols-outlined text-sm">${isTeethDone ? 'check_circle' : 'swords'}</span>
+            ${renderIcon(isTeethDone ? 'check_circle' : 'swords', { className: 'text-sm' })}
             <span>${isTeethDone ? 'Brushed Clean ✨' : 'Start 2-Min Routine'}</span>
           </button>
         </div>
@@ -336,7 +335,7 @@ function renderSanctuaryHub(library, sanctuary, hero, pet, availableMorals) {
           <button id="step-complete-pajamas-btn" class="w-full py-2.5 sm:py-2 min-h-[44px] rounded-xl ${
             isPajamasDone ? 'bg-[#0f2334] text-slate-300' : 'bg-[#00d2d3] text-black font-black'
           } font-headline text-xs flex items-center justify-center gap-1 active:scale-95 transition-all">
-            <span class="material-symbols-outlined text-sm">${isPajamasDone ? 'verified' : 'touch_app'}</span>
+            ${renderIcon(isPajamasDone ? 'verified' : 'touch_app', { className: 'text-sm' })}
             <span>${isPajamasDone ? 'Pajamas On (+15 🪙)' : 'Tidy & Put on Pajamas (+15 🪙)'}</span>
           </button>
         </div>
@@ -409,9 +408,7 @@ function renderSanctuaryHub(library, sanctuary, hero, pet, availableMorals) {
                 }">
                   <div class="flex items-center justify-between mb-2">
                     <span class="text-2xl">${realm.emoji}</span>
-                    <span class="material-symbols-outlined text-sm ${isSelected ? 'text-[#00d2d3]' : 'text-slate-500'}">
-                      ${isSelected ? 'radio_button_checked' : 'radio_button_unchecked'}
-                    </span>
+                    ${renderIcon(isSelected ? 'radio_button_checked' : 'radio_button_unchecked', { className: `text-sm ${isSelected ? 'text-[#00d2d3]' : 'text-slate-500'}` })}
                   </div>
                   <h4 class="font-headline font-black text-xs sm:text-sm text-white group-hover:text-[#00d2d3] transition-colors truncate">
                     ${realm.name}
@@ -432,7 +429,7 @@ function renderSanctuaryHub(library, sanctuary, hero, pet, availableMorals) {
               2. Today's Bedtime Moral & Growth Lesson:
             </label>
             <span class="text-[10px] sm:text-[11px] font-bold text-primary-container flex items-center gap-1">
-              <span class="material-symbols-outlined text-xs">lock_clock</span>
+              ${renderIcon('lock_clock', { className: 'text-xs' })}
               <span>30-Day Anti-Repetition Active</span>
             </span>
           </div>
@@ -447,9 +444,7 @@ function renderSanctuaryHub(library, sanctuary, hero, pet, availableMorals) {
                 }">
                   <div class="flex items-center justify-between mb-1.5">
                     <span class="text-xl">${moral.emoji}</span>
-                    <span class="material-symbols-outlined text-xs ${isChosen ? 'text-[#ffb961]' : 'text-slate-600'}">
-                      ${isChosen ? 'check_circle' : 'circle'}
-                    </span>
+                    ${renderIcon(isChosen ? 'check_circle' : 'circle', { className: `text-xs ${isChosen ? 'text-[#ffb961]' : 'text-slate-600'}` })}
                   </div>
                   <h5 class="font-headline font-black text-xs text-white leading-tight truncate">
                     ${moral.name}
@@ -530,7 +525,7 @@ function renderSanctuaryHub(library, sanctuary, hero, pet, availableMorals) {
 
         <!-- LAUNCH BUTTON -->
         <button id="start-custom-story-btn" class="w-full py-3.5 sm:py-4 min-h-[52px] rounded-2xl bg-linear-to-r from-[#00d2d3] via-primary-container to-[#ffb961] text-surface-container-lowest font-headline font-black text-sm sm:text-base tracking-wide shadow-[0_6px_0_0_#050f18] active:translate-y-1 active:shadow-none transition-all flex items-center justify-center gap-2 cursor-pointer">
-          <span class="material-symbols-outlined text-2xl">auto_stories</span>
+          ${renderIcon('auto_stories', { className: 'text-2xl' })}
           <span>LAUNCH 4-CHAPTER BEDTIME STORY (~4–5 MINS)</span>
         </button>
       </div>
@@ -577,7 +572,7 @@ function renderStoryStage(session, pet, hero) {
               ? 'bg-[#00d2d3]/20 text-[#00d2d3] border-[#00d2d3]/60 shadow-[0_0_10px_rgba(0,210,211,0.25)]'
               : 'bg-[#0f2334] text-slate-400 border-surface-container-highest hover:text-white'
           }" title="Toggle Hands-Free Auto-Read All 4 Chapters">
-            <span class="material-symbols-outlined text-xs sm:text-sm">auto_mode</span>
+            ${renderIcon('auto_mode', { className: 'text-xs sm:text-sm' })}
             <span class="hidden xs:inline">${isAutoRead ? 'Auto-Read: ON' : 'Auto-Read: OFF'}</span>
             <span class="xs:hidden">${isAutoRead ? 'Auto: ON' : 'Auto: OFF'}</span>
           </button>
@@ -596,7 +591,7 @@ function renderStoryStage(session, pet, hero) {
 
           <!-- Sleep Auto-Advance Indicator -->
           <div id="autoadvance-pill" class="px-2 py-1 rounded-xl bg-surface-container-lowest border border-surface-container-highest text-[10px] font-black text-[#ffb961] flex items-center gap-1">
-            <span class="material-symbols-outlined text-xs animate-spin">timelapse</span>
+            ${renderIcon('timelapse', { className: 'text-xs animate-spin' })}
             <span id="autoadvance-text" class="hidden xs:inline">Auto-Advance (${autoAdvanceSeconds}s)</span>
             <span class="xs:hidden">${autoAdvanceSeconds}s</span>
           </div>
@@ -607,7 +602,7 @@ function renderStoryStage(session, pet, hero) {
       ${isAutoRead ? `
         <div class="bg-[#0e2634]/90 border border-[#00d2d3]/40 px-3 py-1.5 rounded-xl flex items-center justify-between text-[11px] font-bold text-[#00d2d3] animate-fade-in">
           <span class="flex items-center gap-1.5">
-            <span class="material-symbols-outlined text-xs">headphones</span>
+            ${renderIcon('headphones', { className: 'text-xs' })}
             <span>Hands-Free Auto-Read Mode: Relax and listen as all 4 chapters unfold seamlessly.</span>
           </span>
           <span class="text-[10px] text-[#ffb961] font-mono">Auto-Play</span>
@@ -695,7 +690,7 @@ function renderStoryStage(session, pet, hero) {
               ${escapeHtml(currentAct.title || `Chapter ${currentActNumber}`)}
             </span>
             <button id="story-replay-voice-btn" class="text-xs text-slate-400 hover:text-white flex items-center gap-1 min-h-[36px] px-2 py-1 rounded-lg hover:bg-[#0f2334] transition-all cursor-pointer" title="Read Aloud Again">
-              <span class="material-symbols-outlined text-sm">volume_up</span>
+              ${renderIcon('volume_up', { className: 'text-sm' })}
               <span>Replay Voice</span>
             </button>
           </div>
@@ -707,7 +702,7 @@ function renderStoryStage(session, pet, hero) {
         ${!isLastAct ? `
           <div class="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3 pt-2">
             <div class="flex items-center gap-2 text-xs text-slate-400">
-              <span class="material-symbols-outlined text-sm text-[#00d2d3] animate-pulse">bedtime</span>
+              ${renderIcon('bedtime', { className: 'text-sm text-[#00d2d3] animate-pulse' })}
               <span>Gentle Slumber Pacing • Page advances after chapter narration</span>
             </div>
             
@@ -725,7 +720,7 @@ function renderStoryStage(session, pet, hero) {
               </div>
               <div>
                 <span class="text-[10px] font-black uppercase text-primary-container flex items-center gap-1">
-                  <span class="material-symbols-outlined text-xs">verified</span>
+                  ${renderIcon('verified', { className: 'text-xs' })}
                   <span>Bedtime Slumber Complete!</span>
                 </span>
                 <h4 class="font-headline font-black text-xs sm:text-sm text-white">
@@ -739,7 +734,7 @@ function renderStoryStage(session, pet, hero) {
 
             <div class="flex items-center gap-2 w-full sm:w-auto">
               <button id="story-save-bookshelf-btn" class="flex-1 sm:flex-none px-4 py-3 min-h-[44px] rounded-xl bg-[#ffb961] text-black font-headline font-black text-xs flex items-center justify-center gap-1.5 active:scale-95 transition-all shadow-md cursor-pointer">
-                <span class="material-symbols-outlined text-sm">bookmark</span>
+                ${renderIcon('bookmark', { className: 'text-sm' })}
                 <span>Save to Bookshelf</span>
               </button>
               <button id="story-finish-return-btn" class="flex-1 sm:flex-none px-4 py-3 min-h-[44px] rounded-xl bg-[#0f2334] hover:bg-[#1a3850] text-slate-200 border border-surface-container-highest font-headline font-black text-xs flex items-center justify-center gap-1.5 active:scale-95 transition-all cursor-pointer">
@@ -766,7 +761,7 @@ function renderBookshelfLibrary(library) {
       <div class="flex flex-col gap-5 animate-fade-in text-left">
         <div class="flex items-center justify-between bg-[#09141e] p-3 rounded-2xl border border-surface-container-highest">
           <button id="close-reading-saved-btn" class="text-xs text-[#00d2d3] font-black flex items-center gap-1">
-            <span class="material-symbols-outlined text-sm">arrow_back</span>
+            ${renderIcon('arrow_back', { className: 'text-sm' })}
             <span>Back to Bookshelf</span>
           </button>
           <span class="font-headline font-black text-xs text-white truncate max-w-xs">
@@ -809,7 +804,7 @@ function renderBookshelfLibrary(library) {
           ` : ''}
           <div class="flex items-center gap-2 pt-2">
             <button id="saved-act-read-aloud-btn" class="px-4 py-2 rounded-xl bg-[#00d2d3] text-black font-headline font-black text-xs flex items-center gap-1.5 active:scale-95">
-              <span class="material-symbols-outlined text-sm">volume_up</span>
+              ${renderIcon('volume_up', { className: 'text-sm' })}
               <span>Rex Read Aloud</span>
             </button>
           </div>
@@ -846,7 +841,7 @@ function renderBookshelfLibrary(library) {
           </div>
 
           <button id="bookshelf-new-adventure-btn" class="px-3.5 py-1.5 rounded-xl bg-primary-container text-black font-headline font-black text-xs flex items-center gap-1.5 active:scale-95 shadow-sm">
-            <span class="material-symbols-outlined text-sm">add</span>
+            ${renderIcon('add', { className: 'text-sm' })}
             <span>New Story</span>
           </button>
         </div>
@@ -909,7 +904,7 @@ function renderBookshelfLibrary(library) {
                 <div class="flex items-center justify-between gap-2 pt-2 border-t border-surface-container-highest/60 text-xs text-slate-400">
                   <span>${formattedDate}</span>
                   <button data-open-saved-story="${story.id}" class="px-3.5 py-1.5 rounded-xl bg-[#1b3d58] hover:bg-[#255073] text-[#00d2d3] font-headline font-black text-xs flex items-center gap-1 active:scale-95 transition-all">
-                    <span class="material-symbols-outlined text-sm">menu_book</span>
+                    ${renderIcon('menu_book', { className: 'text-sm' })}
                     <span>Read</span>
                   </button>
                 </div>

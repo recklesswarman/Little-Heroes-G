@@ -4,6 +4,7 @@ import { speakRex } from '../services/voiceService.js';
 import confetti from 'canvas-confetti';
 import { escapeHtml } from '../utils/escapeHtml.js';
 import { renderRewardImage } from '../utils/rewardGraphics.js';
+import { renderIcon } from '../utils/icon.js';
 
 let currentTaps = 0;
 let isRevealed = false;
@@ -53,9 +54,7 @@ export function renderMysterySurpriseModal() {
               ? 'bg-primary/20 text-primary border border-primary/40'
               : 'bg-secondary/20 text-secondary border border-secondary/40'
           }">
-            <span class="material-symbols-outlined text-sm" style="font-variation-settings: 'FILL' 1;">
-              ${isEgg ? 'egg' : 'inventory_2'}
-            </span>
+            ${renderIcon(isEgg ? 'egg' : 'inventory_2', { className: 'text-sm', filled: true })}
             ${isEgg ? 'Mystery Companion Egg' : 'Mystery Treasure Chest'}
           </span>
 
@@ -120,11 +119,7 @@ export function renderMysterySurpriseModal() {
                   : 'bg-linear-to-b from-secondary/35 via-amber-950 to-secondary/20 border-4 border-secondary/60'
               } flex flex-col items-center justify-center shadow-2xl transition-all duration-150 group-hover:scale-105 select-none">
                 
-                <span class="material-symbols-outlined ${
-                  isEgg ? 'text-7xl sm:text-8xl text-primary' : 'text-7xl sm:text-8xl text-secondary'
-                } drop-shadow-[0_8px_20px_rgba(0,0,0,0.6)]" style="font-variation-settings: 'FILL' 1;">
-                  ${isEgg ? 'egg' : 'inventory_2'}
-                </span>
+                ${renderIcon(isEgg ? 'egg' : 'inventory_2', { className: `${ isEgg ? 'text-7xl sm:text-8xl text-primary' : 'text-7xl sm:text-8xl text-secondary' } drop-shadow-[0_8px_20px_rgba(0,0,0,0.6)]`, filled: true })}
 
                 <!-- Crack overlays based on crackLevel -->
                 ${
@@ -208,7 +203,7 @@ export function renderMysterySurpriseModal() {
             <button type="button" id="mystery-claim-reward-btn" class="w-full py-4 rounded-2xl font-headline text-base sm:text-lg font-black text-on-primary ${
               isEgg ? 'bg-primary text-on-primary hover:brightness-110' : 'bg-secondary text-on-secondary hover:brightness-110'
             } chunky-btn shadow-chunky flex items-center justify-center gap-2 active:scale-95 transition-all">
-              <span class="material-symbols-outlined text-2xl">check_circle</span>
+              ${renderIcon('check_circle', { className: 'text-2xl' })}
               CLAIM & EQUIP NOW!
             </button>
 

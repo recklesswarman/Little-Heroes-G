@@ -6,6 +6,7 @@ import { escapeHtml } from '../utils/escapeHtml.js';
 import { safeImageUrl } from '../utils/safeImageUrl.js';
 import { getCharacterSheet, getSavedSheetInfo, ensureCharacterSheet, checkCharacterSheet, getSheetCheck, sheetRefreshAdvice } from '../services/characterSheetService.js';
 import { storyPetFor, heroSheetLook, storyPetName } from '../services/storySheetLook.js';
+import { renderIcon } from '../utils/icon.js';
 
 // "Design your hero" panel state (this screen only).
 const designer = { open: false, style: '', roll: 0, loadFailed: false };
@@ -142,7 +143,7 @@ export function renderProfileView() {
       <!-- Top Navigation & Header -->
       <div class="flex items-center justify-between">
         <button id="profile-back-btn" class="bg-surface-container hover:bg-surface-bright text-on-surface-variant font-headline text-xs font-bold px-3.5 py-2.5 rounded-2xl border-2 border-surface-container-highest flex items-center gap-1.5 chunky-btn-sm active:scale-95 min-h-[44px]">
-          <span class="material-symbols-outlined text-base">arrow_back</span> Back to Quests
+          ${renderIcon('arrow_back', { className: 'text-base' })} Back to Quests
         </button>
         <div class="flex items-center gap-2">
           <span class="text-xs font-black uppercase text-secondary">Active Theme:</span>
@@ -165,14 +166,14 @@ export function renderProfileView() {
               
               <!-- Hover/Tap Overlay -->
               <label for="profile-avatar-file-input" class="absolute inset-0 bg-black/60 backdrop-blur-[2px] opacity-0 group-hover:opacity-100 transition-opacity flex flex-col items-center justify-center text-white cursor-pointer" title="Upload custom photo">
-                <span class="material-symbols-outlined text-2xl">photo_camera</span>
+                ${renderIcon('photo_camera', { className: 'text-2xl' })}
                 <span class="text-[9px] font-black uppercase tracking-wider mt-0.5">Upload</span>
               </label>
             </div>
 
             <!-- Quick Action Floating Camera Button -->
             <label for="profile-avatar-file-input" class="absolute -bottom-1 -right-1 w-11 h-11 min-w-[44px] min-h-[44px] rounded-full bg-primary text-on-primary border-2 border-surface-container-lowest flex items-center justify-center shadow-lg cursor-pointer hover:scale-110 active:scale-95 transition-transform" title="Upload child photo">
-              <span class="material-symbols-outlined text-lg">add_a_photo</span>
+              ${renderIcon('add_a_photo', { className: 'text-lg' })}
             </label>
 
             <!-- Hidden File Input -->
@@ -190,15 +191,15 @@ export function renderProfileView() {
 
             <div class="flex items-center gap-3 mt-2 text-xs font-black">
               <span class="text-secondary flex items-center gap-1">
-                <span class="material-symbols-outlined text-sm" style="font-variation-settings: 'FILL' 1;">monetization_on</span>
+                ${renderIcon('monetization_on', { className: 'text-sm', filled: true })}
                 ${escapeHtml(currentHero.coins)} Tokens
               </span>
               <span class="text-tertiary flex items-center gap-1">
-                <span class="material-symbols-outlined text-sm">star</span>
+                ${renderIcon('star', { className: 'text-sm' })}
                 ${escapeHtml(currentHero.points || 0)} Points
               </span>
               <span class="text-white/70 flex items-center gap-1">
-                <span class="material-symbols-outlined text-sm">school</span>
+                ${renderIcon('school', { className: 'text-sm' })}
                 Level: ${currentHero.gameDifficulty === 'easy' ? 'Easy (Toddler 3-4)' : currentHero.gameDifficulty === 'hard' ? 'Hard (7-9)' : 'Medium (5-6)'}
               </span>
             </div>
@@ -259,7 +260,7 @@ export function renderProfileView() {
             <!-- Profile Photo Upload & Options Buttons -->
             <div class="flex flex-wrap items-center gap-2 mt-3">
               <label for="profile-avatar-file-input" class="bg-white/20 hover:bg-white/30 text-white text-xs font-black px-3.5 py-1.5 rounded-xl border border-white/30 inline-flex items-center gap-1.5 cursor-pointer active:scale-95 transition-all shadow-xs min-h-[44px]">
-                <span class="material-symbols-outlined text-sm">photo_camera</span>
+                ${renderIcon('photo_camera', { className: 'text-sm' })}
                 <span>Upload Photo</span>
               </label>
 
@@ -270,7 +271,7 @@ export function renderProfileView() {
 
               <!-- Reset to Default 3D Avatar -->
               <button id="profile-reset-avatar-btn" class="bg-surface-container/60 hover:bg-surface-container text-white/80 hover:text-white text-xs font-bold px-3 py-1.5 rounded-xl border border-white/20 inline-flex items-center gap-1 active:scale-95 transition-all min-h-[44px]" title="Reset to default 3D adventurer avatar">
-                <span class="material-symbols-outlined text-sm">replay</span>
+                ${renderIcon('replay', { className: 'text-sm' })}
                 <span>Preset Avatars</span>
               </button>
             </div>
@@ -279,7 +280,7 @@ export function renderProfileView() {
 
         <div class="flex flex-col items-center sm:items-end gap-2 z-10">
           <div class="bg-surface-container/60 backdrop-blur-md px-4 py-2 rounded-2xl border border-white/20 flex items-center gap-2">
-            <span class="material-symbols-outlined text-secondary text-base">local_fire_department</span>
+            ${renderIcon('local_fire_department', { className: 'text-secondary text-base' })}
             <span class="text-xs font-black text-white">${currentHero.streak || 5} Day Streak!</span>
           </div>
           <span class="text-[11px] font-bold text-white/60">Theme: ${activeTheme.bannerPattern} ${activeTheme.name}</span>
@@ -319,11 +320,11 @@ export function renderProfileView() {
 
         <div class="flex items-center gap-2.5 w-full sm:w-auto shrink-0 z-10">
           <button id="profile-choose-pet-btn" class="flex-1 sm:flex-initial bg-primary text-on-primary font-headline text-xs font-black px-4 py-2.5 rounded-xl chunky-btn-sm inline-flex items-center justify-center gap-1.5 active:scale-95 shadow-sm min-h-[44px]">
-            <span class="material-symbols-outlined text-sm">pets</span>
+            ${renderIcon('pets', { className: 'text-sm' })}
             <span>Switch Pet</span>
           </button>
           <button id="profile-goto-sanctuary-btn" class="flex-1 sm:flex-initial bg-surface-container-high hover:bg-surface-bright text-on-surface font-headline text-xs font-black px-4 py-2.5 rounded-xl border border-surface-container-highest inline-flex items-center justify-center gap-1.5 active:scale-95 shadow-xs min-h-[44px]">
-            <span class="material-symbols-outlined text-sm">cabin</span>
+            ${renderIcon('cabin', { className: 'text-sm' })}
             <span>Pet Sanctuary</span>
           </button>
         </div>
@@ -333,7 +334,7 @@ export function renderProfileView() {
       <div class="flex flex-col gap-3">
         <div class="flex items-center justify-between">
           <h2 class="font-headline text-lg font-black text-inverse-surface flex items-center gap-2">
-            <span class="material-symbols-outlined text-secondary">group</span>
+            ${renderIcon('group', { className: 'text-secondary' })}
             Switch Adventurer
           </h2>
           <span class="text-xs font-bold text-on-surface-variant">Tap to play as a different hero</span>
@@ -398,7 +399,7 @@ export function renderProfileView() {
       <div class="bg-surface-container rounded-4xl p-6 border-2 border-surface-container-highest card-shadow flex flex-col gap-4">
         <div class="flex items-center justify-between">
           <div class="flex items-center gap-2.5">
-            <span class="material-symbols-outlined text-primary text-2xl">palette</span>
+            ${renderIcon('palette', { className: 'text-primary text-2xl' })}
             <div>
               <h2 class="font-headline text-lg font-black text-inverse-surface">Hero Profile Themes</h2>
               <p class="text-xs text-on-surface-variant font-bold">Equip custom backgrounds and badge styles for ${escapeHtml(currentHero.name)}</p>
@@ -406,7 +407,7 @@ export function renderProfileView() {
           </div>
 
           <button id="profile-shop-themes-btn" class="bg-secondary text-on-secondary font-headline text-xs font-black px-4 py-2 rounded-xl chunky-btn-sm inline-flex items-center justify-center gap-1.5 active:scale-95 hover:brightness-110 shadow-sm min-h-[44px]">
-            <span class="material-symbols-outlined text-sm">storefront</span>
+            ${renderIcon('storefront', { className: 'text-sm' })}
             Shop Themes
           </button>
         </div>
@@ -425,7 +426,7 @@ export function renderProfileView() {
                 <div class="bg-linear-to-br ${theme.bgGradient} rounded-3xl p-4 border-2 ${isEquipped ? 'border-primary shadow-[0_0_16px_rgba(46,204,113,0.5)] ring-2 ring-primary' : 'border-white/10'} flex flex-col justify-between gap-3 text-left">
                   <div class="flex items-start justify-between">
                     <div class="w-10 h-10 rounded-xl bg-surface-container/60 backdrop-blur-md flex items-center justify-center text-xl shadow-sm" style="color: ${theme.primaryColor};">
-                      <span class="material-symbols-outlined">${theme.badgeIcon}</span>
+                      ${renderIcon(theme.badgeIcon)}
                     </div>
                     
                     ${isEquipped ? `
@@ -467,7 +468,7 @@ export function renderProfileView() {
       <!-- Quick Action: Open Parent Portal -->
       <div class="flex justify-center pt-1">
         <button id="profile-parent-portal-btn" class="bg-surface-container-high hover:bg-surface-bright text-on-surface-variant font-headline text-xs font-bold px-6 py-3.5 rounded-2xl border-2 border-dashed border-outline-variant flex items-center gap-2 chunky-btn-sm active:scale-95 min-h-[48px]">
-          <span class="material-symbols-outlined text-xl">shield_person</span>
+          ${renderIcon('shield_person', { className: 'text-xl' })}
           <span>Open Parent Portal (Safety, Sliders & Learning Levels)</span>
         </button>
       </div>
