@@ -59,7 +59,9 @@ await check('lock screen only discloses default PIN 1234 in first-time setup mod
 });
 
 await check('ParentPortalView omits outdated 3-gates copy and includes plain HTTP PIN fallback note', async () => {
-  const portalSrc = fs.readFileSync(new URL('../src/views/ParentPortalView.js', import.meta.url), 'utf8');
+  // The Safety & Sliders tab markup lives in SettingsTabPanel.js.
+  const portalSrc = ['../src/views/ParentPortalView.js', '../src/views/SettingsTabPanel.js']
+    .map((f) => fs.readFileSync(new URL(f, import.meta.url), 'utf8')).join('\n');
   expect(!/3 security gates/i.test(portalSrc), 'ParentPortalView.js still references 3 security gates');
   expect(/The PIN always unlocks the Parent Panel/i.test(portalSrc), 'ParentPortalView.js should describe the always-on PIN and optional Fingerprint gate');
   expect(/pin-http-fallback-note/.test(portalSrc), 'ParentPortalView.js should render an inline plain HTTP PIN fallback note');

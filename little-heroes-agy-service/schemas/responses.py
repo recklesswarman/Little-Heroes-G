@@ -10,6 +10,10 @@ from typing import Optional
 from pydantic import BaseModel, Field
 
 
+class AgentUnavailableError(RuntimeError):
+    """Raised when an upstream AGY/Gemini agent call fails or returns empty output."""
+
+
 class RexAgentResponse(BaseModel):
     """Structured response Rex always returns.
 
