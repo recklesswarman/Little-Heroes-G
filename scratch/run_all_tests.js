@@ -102,6 +102,7 @@ const testFiles = [
   'scratch/verify_companion_workout_fixes.mjs',
   // Milestone Dino Hero Workout E2E Suite:
   'scratch/verify_dino_workout_e2e.mjs',
+  'scratch/verify_age_tier_workouts_and_logging.mjs',
   // Milestone Task & Habit Engine and Realtime Sync Suite:
   'scratch/verify_task_habit_engine_and_sync.mjs',
   // Milestone Bedtime AI Storybook Overhaul E2E Suite:
