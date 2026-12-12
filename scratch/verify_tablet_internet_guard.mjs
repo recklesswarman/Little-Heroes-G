@@ -10,8 +10,9 @@ import {
   buildRules, desiredState, isRoutineWindow, sanitizeTablets, sanitizeSettings, normalizeClient, inWindow, toMinutes,
   formatTime, msUntil, KIDS_GROUP, BEDTIME_GROUP, BEDTIME_ALLOW, SAFETY_TARGETS
 } from '../shared/netGuard.js';
-import { createNetGuardService } from '../server/netGuardService.js';
+import { createNetGuardService, extractParentIdToken, requiresParentAuth } from '../server/netGuardService.js';
 import { createPiholeClient } from '../server/piholeClient.js';
+import { createApiCors } from '../server/corsPolicy.js';
 import { buildNtfyRequest } from '../src/services/ntfyEvents.js';
 import { noteBedtimeStarted, netGuardRequest } from '../src/services/netGuardClient.js';
 import { renderTabletInternetCard, _resetTabletInternetCard } from '../src/views/TabletInternetCard.js';
@@ -61,14 +62,47 @@ function fakePihole() {
   };
 }
 
-function makeService({ nowRef, pihole = fakePihole(), env = {}, notes = [] } = {}) {
+function makeMockAdmin({ tokens = {}, households = {} } = {}) {
+  const getAdminAuthImpl = async () => ({
+    verifyIdToken: async (token) => {
+      if (!Object.prototype.hasOwnProperty.call(tokens, token)) {
+        throw new Error('Invalid ID token');
+      }
+      return tokens[token];
+    }
+  });
+  const docSnap = (data) => ({ exists: data !== undefined && data !== null, data: () => data });
+  const getAdminDbImpl = async () => ({
+    collection: (col) => {
+      if (col !== 'households') throw new Error(`Unexpected collection ${col}`);
+      return {
+        doc: (code) => {
+          const h = households[code];
+          return {
+            get: async () => docSnap(h?.doc),
+            collection: (sub) => ({
+              doc: (uid) => ({
+                get: async () => docSnap(h?.[sub]?.[uid])
+              })
+            })
+          };
+        }
+      };
+    }
+  });
+  return { getAdminAuthImpl, getAdminDbImpl };
+}
+
+function makeService({ nowRef, pihole = fakePihole(), env = {}, notes = [], getAdminAuthImpl = undefined, getAdminDbImpl = undefined } = {}) {
   const dir = mkdtempSync(path.join(os.tmpdir(), 'netguard-'));
   const service = createNetGuardService({
     env: { PIHOLE_URL: 'http://127.0.0.1', NETGUARD_FILE: path.join(dir, 'ng.json'), REPORT_TIME_ZONE: TZ, HOUSEHOLD_CODES: 'HERO42', ...env },
     pihole,
     resolver: { resolve4: async (h) => (HOST_V4[h] ? [HOST_V4[h]] : []), resolve6: async () => [] },
     notify: async (kind, data) => { notes.push([kind, data]); return { sent: true }; },
-    now: () => nowRef.t
+    now: () => nowRef.t,
+    ...(getAdminAuthImpl ? { getAdminAuthImpl } : {}),
+    ...(getAdminDbImpl ? { getAdminDbImpl } : {})
   });
   return { service, pihole, dir, notes };
 }
@@ -262,9 +296,21 @@ await test('removing tablets puts Pi-hole back the way it was', async () => {
   assert.equal(pihole.db.clients.length, 2);
 });
 
-await test('requests need the family network (or relay token) and a household code', async () => {
+await test('requests need the family network (or relay token), a household code, and parent verification for privileged actions', async () => {
   const nowRef = { t: at('16:00') };
-  const { service } = makeService({ nowRef, env: { LOCAL_AI_RELAY_TOKEN: 'x'.repeat(32) } });
+  const admin = makeMockAdmin({
+    tokens: {
+      'valid-parent-token': { uid: 'parent_1', firebase: { sign_in_provider: 'anonymous' } }
+    },
+    households: {
+      HERO42: {
+        doc: { parentUids: [], parentEmails: [] },
+        members: { parent_1: { uid: 'parent_1', role: 'device' } },
+        parent_sessions: { parent_1: { uid: 'parent_1', expiresAt: { toMillis: () => at('16:20') } } }
+      }
+    }
+  });
+  const { service } = makeService({ nowRef, env: { LOCAL_AI_RELAY_TOKEN: 'x'.repeat(32) }, ...admin });
   let res = fakeRes();
   await service.handleRequest({ body: { householdCode: 'HERO42' }, headers: {}, socket: { remoteAddress: '8.8.8.8' } }, res);
   assert.equal(res.statusCode, 403);
@@ -278,30 +324,247 @@ await test('requests need the family network (or relay token) and a household co
   await service.handleRequest(lanReq({ householdCode: 'hero42', action: 'status' }), res);
   assert.equal(res.statusCode, 200);
   assert.equal(res.body.configured, true);
+  assert.equal(res.body.devices, undefined);
+  // Relay token alone without parent token is rejected on /api/local/netguard
   res = fakeRes();
-  await service.handleRequest({ body: { householdCode: 'HERO42', action: 'save', tablets: [TABLET] }, headers: { authorization: `Bearer ${'x'.repeat(32)}`, 'x-forwarded-for': '1.2.3.4' }, socket: { remoteAddress: '127.0.0.1' } }, res);
+  await service.handleRequest({
+    path: '/api/local/netguard',
+    body: { householdCode: 'HERO42', action: 'save', tablets: [TABLET] },
+    headers: { authorization: `Bearer ${'x'.repeat(32)}`, 'x-forwarded-for': '1.2.3.4' },
+    socket: { remoteAddress: '127.0.0.1' }
+  }, res);
+  assert.equal(res.statusCode, 401);
+  // Relay token + valid X-Parent-Id-Token succeeds
+  res = fakeRes();
+  await service.handleRequest({
+    path: '/api/local/netguard',
+    body: { householdCode: 'HERO42', action: 'save', tablets: [TABLET] },
+    headers: { authorization: `Bearer ${'x'.repeat(32)}`, 'x-parent-id-token': 'valid-parent-token', 'x-forwarded-for': '1.2.3.4' },
+    socket: { remoteAddress: '127.0.0.1' }
+  }, res);
   assert.equal(res.statusCode, 200);
   assert.equal(res.body.tablets.length, 1);
   assert.equal(res.headers['Cache-Control'], 'no-store');
 });
 
-await test('App Hosting relays to the Pi with the token; no Pi-hole and no relay = not configured', async () => {
+await test('App Hosting verifies parent before relaying to Pi and forwards X-Parent-Id-Token; no Pi-hole and no relay = not configured', async () => {
   const sent = [];
+  const nowRef = { t: at('16:00') };
+  const admin = makeMockAdmin({
+    tokens: {
+      'parent-tok-123': { uid: 'parent_1', firebase: { sign_in_provider: 'google.com' }, email: 'mom@example.com', email_verified: true }
+    },
+    households: {
+      HERO42: {
+        doc: { parentUids: ['parent_1'], parentEmails: ['mom@example.com'] },
+        members: { parent_1: { uid: 'parent_1', role: 'parent' } },
+        parent_sessions: {}
+      }
+    }
+  });
   const fetchImpl = async (url, init) => { sent.push([url, init]); return { ok: true, status: 200, json: async () => ({ configured: true, tablets: [] }) }; };
-  const hosted = createNetGuardService({ env: { PI_RELAY_URL: 'https://meshlink.tail9d175a.ts.net/pi-voice', PI_RELAY_TOKEN: 't'.repeat(32), NETGUARD_FILE: '/nonexistent/x.json' }, fetchImpl });
+  const hosted = createNetGuardService({
+    env: { PI_RELAY_URL: 'https://meshlink.tail9d175a.ts.net/pi-voice', PI_RELAY_TOKEN: 't'.repeat(32), NETGUARD_FILE: '/nonexistent/x.json' },
+    fetchImpl,
+    now: () => nowRef.t,
+    ...admin
+  });
   if (hosted.config.local) return; // running on a machine that really has Pi-hole
+  // Unauthenticated privileged action is rejected before relaying
+  const unauthRes = fakeRes();
+  await hosted.handleRequest({ body: { householdCode: 'HERO42', action: 'off', tabletId: 'nova-tab' }, headers: {}, socket: {} }, unauthRes);
+  assert.equal(unauthRes.statusCode, 401);
+  assert.equal(sent.length, 0, 'must not relay unauthenticated privileged requests');
+  // Authenticated parent action (via Authorization: Bearer on /api/netguard) relays with X-Parent-Id-Token
   const res = fakeRes();
-  await hosted.handleRequest({ body: { householdCode: 'HERO42', action: 'off', tabletId: 'nova-tab', junk: 'x' }, headers: {}, socket: {} }, res);
+  await hosted.handleRequest({
+    path: '/api/netguard',
+    body: { householdCode: 'HERO42', action: 'off', tabletId: 'nova-tab', junk: 'x' },
+    headers: { authorization: 'Bearer parent-tok-123' },
+    socket: {}
+  }, res);
+  assert.equal(res.statusCode, 200);
   assert.equal(sent[0][0], 'https://meshlink.tail9d175a.ts.net/pi-voice/netguard');
   assert.equal(sent[0][1].headers.Authorization, `Bearer ${'t'.repeat(32)}`);
+  assert.equal(sent[0][1].headers['X-Parent-Id-Token'], 'parent-tok-123');
   const body = JSON.parse(sent[0][1].body);
   assert.equal(body.action, 'off');
   assert.equal(body.junk, undefined);
   assert.equal(res.body.configured, true);
+  // Bedtime action relays without requiring a parent token
+  const bedRes = fakeRes();
+  await hosted.handleRequest({ body: { householdCode: 'HERO42', action: 'bedtime', heroId: 'h_nova' }, headers: {}, socket: {} }, bedRes);
+  assert.equal(bedRes.statusCode, 200);
+  assert.equal(sent.length, 2);
+  assert.equal(sent[1][1].headers['X-Parent-Id-Token'], undefined);
   const bare = createNetGuardService({ env: { NETGUARD_FILE: '/nonexistent/x.json' } });
   const res2 = fakeRes();
   await bare.handleRequest({ body: {}, headers: {}, socket: {} }, res2);
   assert.equal(res2.body.configured, false);
+});
+
+await test('parent authorization rejects all privileged actions without valid parent session and fails closed without Admin credentials', async () => {
+  const nowRef = { t: at('19:15') };
+  const admin = makeMockAdmin({
+    tokens: {
+      'tok-session-ok': { uid: 'tablet_uid', firebase: { sign_in_provider: 'anonymous' } },
+      'tok-session-expired': { uid: 'expired_uid', firebase: { sign_in_provider: 'anonymous' } },
+      'tok-no-session': { uid: 'kid_uid', firebase: { sign_in_provider: 'anonymous' } },
+      'tok-non-member': { uid: 'outsider_uid', firebase: { sign_in_provider: 'google.com' }, email: 'mom@example.com', email_verified: true },
+      'tok-revoked': { uid: 'revoked_uid', firebase: { sign_in_provider: 'google.com' }, email: 'mom@example.com', email_verified: true },
+      'tok-anon-claimed-parent': { uid: 'spoof_parent_uid', firebase: { sign_in_provider: 'anonymous' }, email: 'mom@example.com', email_verified: true },
+      'tok-unverified-email': { uid: 'email_parent_uid', firebase: { sign_in_provider: 'password' }, email: 'dad@example.com', email_verified: false },
+      'tok-verified-email': { uid: 'email_parent_uid', firebase: { sign_in_provider: 'google.com' }, email: 'dad@example.com', email_verified: true }
+    },
+    households: {
+      HERO42: {
+        doc: {
+          parentUids: ['spoof_parent_uid', 'revoked_uid'],
+          parentEmails: ['mom@example.com', 'dad@example.com'],
+          revokedUids: ['revoked_uid']
+        },
+        members: {
+          tablet_uid: { uid: 'tablet_uid', role: 'device' },
+          expired_uid: { uid: 'expired_uid', role: 'device' },
+          kid_uid: { uid: 'kid_uid', role: 'device' },
+          revoked_uid: { uid: 'revoked_uid', role: 'parent' },
+          spoof_parent_uid: { uid: 'spoof_parent_uid', role: 'device' },
+          email_parent_uid: { uid: 'email_parent_uid', role: 'parent' }
+        },
+        parent_sessions: {
+          tablet_uid: { uid: 'tablet_uid', expiresAt: { toMillis: () => at('19:35') } },
+          expired_uid: { uid: 'expired_uid', expiresAt: { toMillis: () => at('19:00') } },
+          revoked_uid: { uid: 'revoked_uid', expiresAt: { toMillis: () => at('19:35') } }
+        }
+      }
+    }
+  });
+  const pihole = fakePihole();
+  const { service } = makeService({ nowRef, pihole, ...admin });
+  // Seed one tablet first using act() so mutations can be detected.
+  await service.act({ action: 'save', settings: {}, tablets: [TABLET] });
+  const callsAfterSeed = pihole.db.calls.length;
+
+  // 1. All privileged actions fail with 401 when unauthenticated, with 0 Pi-hole mutations.
+  const privilegedPayloads = [
+    { householdCode: 'HERO42', action: 'status', includeDevices: true },
+    { householdCode: 'HERO42', action: 'save', settings: {}, tablets: [] },
+    { householdCode: 'HERO42', action: 'on', tabletId: 'nova-tab' },
+    { householdCode: 'HERO42', action: 'off', tabletId: 'nova-tab' },
+    { householdCode: 'HERO42', action: 'extend', tabletId: 'nova-tab' },
+    { householdCode: 'HERO42', action: 'auto', tabletId: 'nova-tab' },
+    { householdCode: 'HERO42', action: 'remove-all' }
+  ];
+  for (const payload of privilegedPayloads) {
+    assert.equal(requiresParentAuth(payload), true);
+    const res = fakeRes();
+    await service.handleRequest(lanReq(payload), res);
+    assert.equal(res.statusCode, 401, `expected 401 for unauthenticated ${payload.action}`);
+    assert.equal(res.body.devices, undefined);
+    assert.equal(res.body.authRequired, true);
+  }
+  assert.equal(pihole.db.calls.length, callsAfterSeed, '0 Pi-hole mutations on unauthenticated requests');
+
+  // 2. Invalid token -> 401
+  let res = fakeRes();
+  await service.handleRequest({ ...lanReq({ householdCode: 'HERO42', action: 'remove-all' }), headers: { 'x-parent-id-token': 'bogus' } }, res);
+  assert.equal(res.statusCode, 401);
+
+  // 3. Expired parent session, missing session, non-member, revoked uid, anonymous parent spoof, unverified email -> 403
+  for (const [token, label] of [
+    ['tok-session-expired', 'expired parent session'],
+    ['tok-no-session', 'member without parent session'],
+    ['tok-non-member', 'non-member'],
+    ['tok-revoked', 'revoked uid'],
+    ['tok-anon-claimed-parent', 'anonymous account in parentUids'],
+    ['tok-unverified-email', 'unverified parent email']
+  ]) {
+    res = fakeRes();
+    await service.handleRequest({
+      ...lanReq({ householdCode: 'HERO42', action: 'status', includeDevices: true }),
+      headers: { 'x-parent-id-token': token }
+    }, res);
+    assert.equal(res.statusCode, 403, `expected 403 for ${label}`);
+    assert.equal(res.body.devices, undefined);
+    assert.equal(res.body.authRequired, true);
+  }
+  assert.equal(pihole.db.calls.length, callsAfterSeed, '0 Pi-hole mutations on unauthorized requests');
+
+  // 4. Valid unexpired parent session -> 200 and includes devices
+  res = fakeRes();
+  await service.handleRequest({
+    ...lanReq({ householdCode: 'HERO42', action: 'status', includeDevices: true }),
+    headers: { 'x-parent-id-token': 'tok-session-ok' }
+  }, res);
+  assert.equal(res.statusCode, 200);
+  assert.ok(Array.isArray(res.body.devices) && res.body.devices.length > 0);
+
+  // 5. Valid verified parent email with real account -> 200
+  res = fakeRes();
+  await service.handleRequest({
+    ...lanReq({ householdCode: 'HERO42', action: 'off', tabletId: 'nova-tab' }),
+    headers: { 'x-parent-id-token': 'tok-verified-email' }
+  }, res);
+  assert.equal(res.statusCode, 200);
+  assert.equal(res.body.ok, true);
+
+  // 6. Bedtime action from child's device still works without parent token and never exposes devices
+  assert.equal(requiresParentAuth({ action: 'bedtime', heroId: 'h_nova', includeDevices: true }), false);
+  res = fakeRes();
+  await service.handleRequest(lanReq({ householdCode: 'HERO42', action: 'bedtime', heroId: 'h_nova', includeDevices: true }), res);
+  assert.equal(res.statusCode, 200);
+  assert.deepEqual(res.body, { ok: true, started: ['nova-tab'] });
+  assert.equal(res.body.devices, undefined);
+
+  // 7. Fail closed when Admin credentials are unavailable (default env has no GOOGLE_APPLICATION_CREDENTIALS)
+  const noAdminPihole = fakePihole();
+  const { service: noAdminService } = makeService({
+    nowRef,
+    pihole: noAdminPihole,
+    getAdminAuthImpl: async () => null,
+    getAdminDbImpl: async () => null
+  });
+  res = fakeRes();
+  await noAdminService.handleRequest({
+    ...lanReq({ householdCode: 'HERO42', action: 'remove-all' }),
+    headers: { 'x-parent-id-token': 'tok-session-ok' }
+  }, res);
+  assert.equal(res.statusCode, 403);
+  assert.match(res.body.error, /Admin credentials/i);
+  assert.equal(res.body.authRequired, false);
+  assert.equal(noAdminPihole.db.calls.length, 0);
+
+  // 8. extractParentIdToken ignores Authorization when it matches LOCAL_AI_RELAY_TOKEN or path is /api/local/netguard
+  assert.equal(
+    extractParentIdToken({ path: '/api/local/netguard', headers: { authorization: 'Bearer some-token' } }, {}),
+    ''
+  );
+  assert.equal(
+    extractParentIdToken({ path: '/api/netguard', headers: { authorization: 'Bearer my-id-token' } }, {}),
+    'my-id-token'
+  );
+  assert.equal(
+    extractParentIdToken({ path: '/api/netguard', headers: { authorization: 'bearer   my-id-token  ' } }, {}),
+    'my-id-token'
+  );
+  assert.equal(
+    extractParentIdToken({ path: '/api/netguard', headers: { authorization: 'BearerToken' } }, {}),
+    ''
+  );
+  const redosStart = performance.now();
+  assert.equal(
+    extractParentIdToken({ path: '/api/netguard', headers: { authorization: `bearer ${' '.repeat(80000)}\n` } }, {}),
+    ''
+  );
+  assert.ok(performance.now() - redosStart < 250, 'extractParentIdToken must run in linear time on whitespace-heavy Bearer headers');
+
+  // 9. CORS allows X-Parent-Id-Token on /netguard
+  const cors = createApiCors({ env: {} });
+  const corsRes = fakeRes();
+  corsRes.end = () => corsRes;
+  cors({ method: 'OPTIONS', path: '/netguard', headers: { origin: 'https://recklesswarman.github.io' } }, corsRes, () => {});
+  assert.equal(corsRes.statusCode, 204);
+  assert.match(corsRes.headers['Access-Control-Allow-Headers'], /X-Parent-Id-Token/);
 });
 
 await test('Pi-hole API client logs in, retries once on 401 and encodes regex entries', async () => {
@@ -356,17 +619,47 @@ await test('Bedtime Sanctuary sends "bedtime" once per evening, never in the mor
   assert.deepEqual(sent.map(([a, p]) => [a, p.heroId]), [['bedtime', 'h_nova'], ['bedtime', 'h_milo']]);
 });
 
-await test('client needs the household code and posts to /api/netguard', async () => {
+await test('client needs the household code, attaches X-Parent-Id-Token, and propagates 401/403 authRequired', async () => {
   const noCode = await netGuardRequest('status', {}, { state: {}, fetchImpl: async () => { throw new Error('no call'); } });
   assert.equal(noCode.configured, false);
   let seen;
   const data = await netGuardRequest('off', { tabletId: 'nova-tab' }, {
     state: { household: { syncCode: 'hero42' } },
-    fetchImpl: async (url, init) => { seen = [url, JSON.parse(init.body)]; return { headers: { get: () => 'application/json' }, json: async () => ({ ok: true, configured: true }) }; }
+    authImpl: { currentUser: { getIdToken: async () => 'firebase-id-tok' } },
+    fetchImpl: async (url, init) => {
+      seen = [url, JSON.parse(init.body), init.headers];
+      return { status: 200, headers: { get: () => 'application/json' }, json: async () => ({ ok: true, configured: true }) };
+    }
   });
   assert.ok(seen[0].endsWith('/api/netguard'));
   assert.deepEqual(seen[1], { tabletId: 'nova-tab', action: 'off', householdCode: 'HERO42' });
+  assert.equal(seen[2]['X-Parent-Id-Token'], 'firebase-id-tok');
   assert.equal(data.ok, true);
+
+  // Bedtime does not send X-Parent-Id-Token
+  let bedHeaders;
+  await netGuardRequest('bedtime', { heroId: 'h_nova' }, {
+    state: { household: { syncCode: 'hero42' } },
+    authImpl: { currentUser: { getIdToken: async () => 'should-not-send' } },
+    fetchImpl: async (_url, init) => {
+      bedHeaders = init.headers;
+      return { status: 200, headers: { get: () => 'application/json' }, json: async () => ({ ok: true, started: [] }) };
+    }
+  });
+  assert.equal(bedHeaders['X-Parent-Id-Token'], undefined);
+
+  // 401/403 propagates authRequired and status
+  const expired = await netGuardRequest('status', { includeDevices: true }, {
+    state: { household: { syncCode: 'hero42' } },
+    authImpl: { currentUser: { getIdToken: async () => 'expired-tok' } },
+    fetchImpl: async () => ({
+      status: 403,
+      headers: { get: () => 'application/json' },
+      json: async () => ({ configured: true, ok: false, error: 'Parent session expired' })
+    })
+  });
+  assert.equal(expired.status, 403);
+  assert.equal(expired.authRequired, true);
 });
 
 await test('Parent Portal card shows each tablet, its status and the setup steps', () => {
