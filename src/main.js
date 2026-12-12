@@ -8,7 +8,6 @@ import { firestoreSync } from './services/firestoreSyncService.js';
 store.setSyncService(firestoreSync);
 import { firebaseAuth } from './services/firebaseAuthService.js';
 import { firebaseStorageService } from './services/firebaseStorageService.js';
-import { isFirebaseAvailable } from './config/firebase.js';
 
 // Layout Components
 import { renderLandingAuthModal, attachLandingAuthModalListeners } from './components/LandingAuthModal.js';
@@ -25,7 +24,7 @@ import { renderHygieneReminderModal, attachHygieneReminderModalListeners } from 
 import { renderLiveRexWidget, attachLiveRexWidgetListeners } from './components/LiveRexWidget.js';
 import { geminiLiveService } from './services/geminiLiveService.js';
 import { rexEngine } from './services/rexCompanionEngine.js';
-import { stopRex, warmUpVoiceEngine } from './services/voiceService.js';
+import { stopRex } from './services/voiceService.js';
 import { ensureModelViewerIfUsed } from './utils/modelViewerLoader.js';
 import { ensureAndikaIfUsed, ensureAtkinsonHyperlegible } from './utils/readingFontLoader.js';
 import { applyModelTints } from './utils/modelViewerTint.js';
@@ -328,36 +327,6 @@ function _renderAppInternal() {
     }
   }
 
-  // Auth Readiness Gate:
-  // If user is unauthenticated and Firebase Auth is still asynchronously checking cached
-  // Google sessions / redirect results, display a momentary Rex loading splash instead of
-  // prematurely flashing the Google Login landing modal.
-  if ((!state.isAuthenticated || !state.isHouseholdConfigured) && !state.isAuthReady && isFirebaseAvailable) {
-    app.innerHTML = `
-      <div class="min-h-screen bg-slate-950 flex flex-col items-center justify-center p-6 text-center select-none animate-fade-in font-body">
-        <div class="relative mb-5">
-          <div class="w-20 h-20 sm:w-24 sm:h-24 rounded-3xl bg-linear-to-br from-primary via-emerald-500 to-teal-400 p-1 shadow-xl shadow-primary/30 flex items-center justify-center animate-bounce">
-            <span class="text-4xl sm:text-5xl" role="img" aria-label="Rex">🦖</span>
-          </div>
-          <span class="absolute -bottom-2 -right-2 bg-amber-400 text-slate-950 font-headline font-black text-[10px] px-2.5 py-0.5 rounded-full border-2 border-slate-900 shadow-sm">
-            CONNECTING
-          </span>
-        </div>
-        <h2 class="font-headline text-xl sm:text-2xl font-black text-white tracking-tight">
-          Opening Little Hero Adventures...
-        </h2>
-        <p class="text-xs sm:text-sm text-slate-400 mt-1 font-bold max-w-xs">
-          Waking up Rex and restoring your family headquarters...
-        </p>
-        <div class="mt-6 w-32 h-1.5 bg-surface-container-highest rounded-full overflow-hidden">
-          <div class="h-full bg-linear-to-r from-primary to-emerald-400 rounded-full animate-pulse w-full"></div>
-        </div>
-      </div>
-    `;
-    restoreFocusedFieldState(savedFocusedField);
-    return;
-  }
-
   // Strict Auth Wall Gate:
   // If user is unauthenticated OR household has not been configured/joined yet,
   // strictly render the Landing Auth Wall so that NO stranger's data is displayed!
@@ -374,6 +343,30 @@ function _renderAppInternal() {
     DANCE_PARTY_VIEW_NAMES.includes(activeView)
   );
 
+  // Only show a sign-in progress screen when actively returning from an OAuth redirect.
+  if ((!state.isAuthenticated || !state.isHouseholdConfigured) && !isDirectPreview && firebaseAuth.isRedirectSignInPending?.()) {
+    app.innerHTML = `
+      <div class="min-h-screen bg-slate-950 flex flex-col items-center justify-center p-6 text-center select-none animate-fade-in font-body">
+        <div class="relative mb-5">
+          <div class="w-20 h-20 sm:w-24 sm:h-24 rounded-3xl bg-linear-to-br from-primary via-emerald-500 to-teal-400 p-1 shadow-xl shadow-primary/30 flex items-center justify-center animate-bounce">
+            <span class="text-4xl sm:text-5xl" role="img" aria-label="Rex">🦖</span>
+          </div>
+          <span class="absolute -bottom-2 -right-2 bg-amber-400 text-slate-950 font-headline font-black text-[10px] px-2.5 py-0.5 rounded-full border-2 border-slate-900 shadow-sm">
+            SIGNING IN
+          </span>
+        </div>
+        <h2 class="font-headline text-xl sm:text-2xl font-black text-white tracking-tight">
+          Completing Google Sign-In...
+        </h2>
+        <p class="text-xs sm:text-sm text-slate-400 mt-1 font-bold max-w-xs">
+          Linking your family headquarters...
+        </p>
+      </div>
+    `;
+    restoreFocusedFieldState(savedFocusedField);
+    return;
+  }
+
   if ((!state.isAuthenticated || !state.isHouseholdConfigured) && !isDirectPreview) {
     app.innerHTML = `
       <div class="min-h-screen bg-background text-on-surface flex flex-col font-body selection:bg-primary selection:text-on-primary">
@@ -383,6 +376,10 @@ function _renderAppInternal() {
     attachLandingAuthModalListeners();
     restoreFocusedFieldState(savedFocusedField);
     return;
+  }
+
+  if (state.isHouseholdConfigured && state.household?.syncCode) {
+    startFamilyCalendarSync();
   }
 
   let mainContent = '';
@@ -766,18 +763,12 @@ renderApp();
 // Offline support: vite-plugin-pwa service worker (see vite.config.js).
 registerServiceWorker();
 
-// Family calendar "get ready" chores (shared/calendarPrep.js), refreshed every 30 minutes.
-startFamilyCalendarSync();
-
-// Initialize client-side voice synthesis so voices are populated and ready instantly.
-warmUpVoiceEngine();
-
-// Expose Live Rex Companion Service & Firebase Storage Service on window for convenient console testing
-import('./services/heroAgentService.js').then(({ talkToRex, playRexVoice }) => {
-  window.talkToRex = talkToRex;
-  window.playRexVoice = playRexVoice;
-  console.log('🦖 Rex the Dino Agent Service active! Test anytime in console: await talkToRex("Hello Rex!")');
-});
+// Family calendar "get ready" chores (shared/calendarPrep.js), refreshed every 30 minutes
+// once a household is configured with a sync code.
+const startupState = store.getState();
+if (startupState.isHouseholdConfigured && startupState.household?.syncCode) {
+  startFamilyCalendarSync();
+}
 
 if (typeof window !== 'undefined') {
   window.firebaseStorage = firebaseStorageService;

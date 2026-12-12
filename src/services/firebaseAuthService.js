@@ -16,6 +16,41 @@ import { persistentLink, isPermissionDeniedError } from "./persistentLinkService
 import { firestoreSync } from "./firestoreSyncService.js";
 import { isExistingActiveHousehold } from "../utils/householdHeuristics.js";
 
+export const OAUTH_REDIRECT_PENDING_KEY = 'lh_oauth_redirect_pending';
+const OAUTH_REDIRECT_TTL_MS = 5 * 60 * 1000;
+
+export function isOAuthRedirectPending() {
+  try {
+    if (typeof sessionStorage === 'undefined') return false;
+    const raw = sessionStorage.getItem(OAUTH_REDIRECT_PENDING_KEY);
+    if (!raw) return false;
+    const ts = Number(raw);
+    if (!Number.isFinite(ts) || Date.now() - ts > OAUTH_REDIRECT_TTL_MS) {
+      sessionStorage.removeItem(OAUTH_REDIRECT_PENDING_KEY);
+      return false;
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function setOAuthRedirectPending() {
+  try {
+    if (typeof sessionStorage !== 'undefined') {
+      sessionStorage.setItem(OAUTH_REDIRECT_PENDING_KEY, String(Date.now()));
+    }
+  } catch {}
+}
+
+function clearOAuthRedirectPending() {
+  try {
+    if (typeof sessionStorage !== 'undefined') {
+      sessionStorage.removeItem(OAUTH_REDIRECT_PENDING_KEY);
+    }
+  } catch {}
+}
+
 const POPUP_FALLBACK_CODES = new Set([
   'auth/popup-blocked',
   'auth/cancelled-popup-request',
@@ -119,26 +154,20 @@ class FirebaseAuthService {
     this.init();
   }
 
+  isRedirectSignInPending() {
+    return isOAuthRedirectPending();
+  }
+
   isStandalonePWA() {
     return isStandalonePWA();
   }
 
   init() {
+    store.getState().isAuthReady = true;
     if (!isFirebaseAvailable || !auth) {
-      store.getState().isAuthReady = true;
+      clearOAuthRedirectPending();
       return;
     }
-
-    // Safety timeout: Ensure isAuthReady flips to true within 1200ms even if network hangs
-    setTimeout(() => {
-      const state = store.getState();
-      if (!state.isAuthReady) {
-        state.isAuthReady = true;
-        if (!state.isAuthenticated || !state.isHouseholdConfigured) {
-          store.notify();
-        }
-      }
-    }, 1200);
 
     // 1. Handle returning from redirect sign-in (mobile / installed PWA / popup-blocked fallback)
     this.processRedirectResult();
@@ -150,17 +179,15 @@ class FirebaseAuthService {
   }
 
   async processRedirectResult() {
-    if (!isFirebaseAvailable || !auth) return null;
-    let wasRedirectPending = false;
-    try {
-      if (typeof sessionStorage !== 'undefined') {
-        wasRedirectPending = sessionStorage.getItem('lh_google_redirect_pending') === '1';
-        sessionStorage.removeItem('lh_google_redirect_pending');
-      }
-    } catch (e) {}
+    if (!isFirebaseAvailable || !auth) {
+      clearOAuthRedirectPending();
+      return null;
+    }
+    const wasRedirectPending = isOAuthRedirectPending();
 
     try {
       const result = await this.authApi.getRedirectResult(auth);
+      clearOAuthRedirectPending();
       if (result && result.user) {
         console.log("✅ Google redirect sign-in completed for:", result.user.email);
         store.clearAuthError();
@@ -168,14 +195,21 @@ class FirebaseAuthService {
         await this.handleAuthUser(result.user);
         return result.user;
       }
+      if (wasRedirectPending) {
+        store.notify();
+      }
       return null;
     } catch (err) {
+      clearOAuthRedirectPending();
       if (err?.code === 'auth/operation-not-supported-in-this-environment' && !wasRedirectPending) {
         return null;
       }
       console.warn("Redirect sign-in error:", err?.code || err?.message);
       const friendlyMessage = mapAuthError(err, 'google-redirect');
       store.setAuthError(friendlyMessage);
+      if (wasRedirectPending) {
+        store.notify();
+      }
       return null;
     }
   }
@@ -218,7 +252,6 @@ class FirebaseAuthService {
       store.saveState(false);
       return;
     }
-
     if (user && !user.isAnonymous) {
       console.log("Firebase Auth: User authenticated as", user.displayName || user.email || user.uid);
       store.clearAuthError();
@@ -368,19 +401,11 @@ class FirebaseAuthService {
     // Standalone PWA mode (iOS/Android home screen): route directly to redirect instead of popup
     if (this.isStandalonePWA()) {
       try {
-        try {
-          if (typeof sessionStorage !== 'undefined') {
-            sessionStorage.setItem('lh_google_redirect_pending', '1');
-          }
-        } catch (e) {}
+        setOAuthRedirectPending();
         await this.authApi.signInWithRedirect(auth, googleProvider);
         return null;
       } catch (redirErr) {
-        try {
-          if (typeof sessionStorage !== 'undefined') {
-            sessionStorage.removeItem('lh_google_redirect_pending');
-          }
-        } catch (e) {}
+        clearOAuthRedirectPending();
         console.warn("Standalone PWA redirect sign-in error:", redirErr?.code || redirErr?.message);
         const friendlyErr = createFriendlyAuthError(redirErr, 'google-redirect');
         store.setAuthError(friendlyErr.message);
@@ -405,19 +430,11 @@ class FirebaseAuthService {
       if (POPUP_FALLBACK_CODES.has(error?.code)) {
         console.log("Popup unsupported/blocked, switching to signInWithRedirect...");
         try {
-          try {
-            if (typeof sessionStorage !== 'undefined') {
-              sessionStorage.setItem('lh_google_redirect_pending', '1');
-            }
-          } catch (e) {}
+          setOAuthRedirectPending();
           await this.authApi.signInWithRedirect(auth, googleProvider);
           return null;
         } catch (redirErr) {
-          try {
-            if (typeof sessionStorage !== 'undefined') {
-              sessionStorage.removeItem('lh_google_redirect_pending');
-            }
-          } catch (e) {}
+          clearOAuthRedirectPending();
           console.warn("Redirect sign-in error:", redirErr?.code || redirErr?.message);
           const friendlyErr = createFriendlyAuthError(redirErr, 'google-redirect');
           store.setAuthError(friendlyErr.message);

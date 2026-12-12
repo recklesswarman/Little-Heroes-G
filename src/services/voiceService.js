@@ -145,8 +145,20 @@ async function hydrateAudioCacheFromIdb() {
   } catch {}
 }
 
-if (typeof window !== 'undefined' && typeof indexedDB !== 'undefined') {
+let audioCacheHydrationStarted = false;
+
+function scheduleAudioCacheHydration() {
+  if (audioCacheHydrationStarted || typeof indexedDB === 'undefined') return;
+  audioCacheHydrationStarted = true;
   hydrateAudioCacheFromIdb().catch(() => {});
+}
+
+if (typeof window !== 'undefined' && typeof indexedDB !== 'undefined') {
+  if (typeof window.requestIdleCallback === 'function') {
+    window.requestIdleCallback(() => {
+      scheduleAudioCacheHydration();
+    }, { timeout: 5000 });
+  }
   window.addEventListener('companion-phrases-updated', (e) => {
     const phrases = e?.detail?.phrases;
     const petId = e?.detail?.petId || store?.getActivePet?.()?.id || 'rex';
@@ -536,6 +548,7 @@ if (typeof window !== 'undefined') {
   function handleFirstInteraction() {
     detachFirstInteractionListeners();
     hasUserInteracted = true;
+    scheduleAudioCacheHydration();
     unlockVoiceAudio();
 
     if (pendingUnlockSpeech) {
@@ -555,8 +568,14 @@ if (typeof window !== 'undefined') {
   if ('speechSynthesis' in window && window.speechSynthesis) {
     try {
       window.speechSynthesis.onvoiceschanged = notifyVoicesChanged;
-      if (typeof window.speechSynthesis.getVoices === 'function') {
-        window.speechSynthesis.getVoices();
+      if (typeof window.requestIdleCallback === 'function') {
+        window.requestIdleCallback(() => {
+          try {
+            if (typeof window.speechSynthesis?.getVoices === 'function') {
+              window.speechSynthesis.getVoices();
+            }
+          } catch {}
+        }, { timeout: 5000 });
       }
     } catch {}
   }
