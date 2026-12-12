@@ -8,7 +8,7 @@ const ps = (d) => d.store.getState().parentSettings;
 
 await check('new PIN beats a stale save from the kid device', async () => {
   const { K, P, cloud } = await household();
-  const r = P.store.setParentPin('4821');
+  const r = await P.store.setParentPin('4821');
   expect(r.success, `setParentPin failed: ${r.error}`);
   await sleep(5); K.store.saveState(true); // kid pushes its old copy (PIN 1234) before it hears about 4821
   await sleep(LAT * 25);

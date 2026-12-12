@@ -132,16 +132,20 @@ const coinsBefore = store.getState().selectedHero.coins;
 const pointsBefore = store.getState().selectedHero.points;
 const pendingBefore = store.getState().pendingApprovals.length;
 
-// Tap every Habit card body
+// Tap every Habit card body via its stretched primary button
+const habitPrimaryBtns = document.querySelectorAll('.habit-card-primary-btn');
+const taskPrimaryBtns = document.querySelectorAll('.task-card-primary-btn');
+const aiPrimaryBtns = document.querySelectorAll('.ai-quest-card-primary-btn');
+
 const firstHabitCard = habitCards[0];
 const secondHabitCard = habitCards[1];
-firstHabitCard.click();
+habitPrimaryBtns[0].click();
 assert(habitToggleCalls === 0, 'Tapping Habit Island card body does NOT call toggleHabitIsland');
 assert(navigateCalls.length === 0, 'Tapping Habit Island card body does NOT navigate');
 assert(firstHabitCard.classList.contains('quest-card-speaking') && firstHabitCard.getAttribute('data-speaking') === 'true', 'Tapped Habit card shows speaking highlight');
 
-if (secondHabitCard) {
-  secondHabitCard.click();
+if (secondHabitCard && habitPrimaryBtns[1]) {
+  habitPrimaryBtns[1].click();
   assert(
     !firstHabitCard.classList.contains('quest-card-speaking') && secondHabitCard.classList.contains('quest-card-speaking'),
     'Tapping a second quest card transfers the speaking highlight cleanly'
@@ -149,13 +153,13 @@ if (secondHabitCard) {
 }
 
 // Tap every Task Forest card body (including AR morning_brush)
-taskCards.forEach((c) => c.click());
+taskPrimaryBtns.forEach((b) => b.click());
 assert(taskToggleCalls === 0, 'Tapping any Task Forest card body does NOT call toggleTaskForest');
 assert(navigateCalls.length === 0, 'Tapping any Task Forest card body (including AR) does NOT launch ar_battle');
 assert(taskCards[taskCards.length - 1].classList.contains('quest-card-speaking'), 'Tapped Task Forest card shows speaking highlight');
 
 // Tap AI Spark Quest card body
-aiCards[0].click();
+aiPrimaryBtns[0].click();
 assert(aiCompleteCalls === 0, 'Tapping AI Spark Quest card body does NOT call completeAiQuest');
 assert(aiCards[0].classList.contains('quest-card-speaking'), 'Tapped AI Spark Quest card shows speaking highlight');
 
@@ -207,10 +211,11 @@ habitToggleCalls = 0;
 taskToggleCalls = 0;
 navigateCalls = [];
 
-const stdHabitCard = document.querySelector('.habit-card-item');
+const stdHabitPrimaryBtn = document.querySelector('.habit-card-primary-btn');
 const stdTaskCard = document.querySelector('.task-card-item');
-stdHabitCard.click();
-stdTaskCard.click();
+const stdTaskPrimaryBtn = document.querySelector('.task-card-primary-btn');
+stdHabitPrimaryBtn.click();
+stdTaskPrimaryBtn.click();
 assert(habitToggleCalls === 0 && taskToggleCalls === 0 && navigateCalls.length === 0, 'Standard Mode card body taps only play voice guidance without mutating or navigating');
 assert(stdTaskCard.classList.contains('quest-card-speaking'), 'Standard Mode card body tap shows speaking highlight');
 

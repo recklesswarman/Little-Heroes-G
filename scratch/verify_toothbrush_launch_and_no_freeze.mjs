@@ -63,11 +63,13 @@ taskArBtn.click();
 assert(navigatedView === 'ar_battle', 'Clicking .task-ar-launch-btn navigated directly to ar_battle');
 abandonBattleIfRunning();
 
-// Click task card body itself (should play voice guidance only, NOT launch ar_battle)
+// Click task card primary action (stretched across the card via .stretched-action::after) — voice guidance only, NOT launching ar_battle
 navigatedView = null;
 const taskCard = document.querySelector('.task-card-item[data-task-card-id="morning_brush"]');
 assert(taskCard !== null, 'Found .task-card-item for morning_brush');
-taskCard.click();
+const taskCardPrimaryBtn = document.querySelector('.task-card-primary-btn[data-task-card-id="morning_brush"]');
+assert(taskCardPrimaryBtn !== null, 'Found .task-card-primary-btn for morning_brush');
+taskCardPrimaryBtn.click();
 assert(navigatedView === null, 'Clicking Morning Toothbrush task card body plays voice guidance without launching ar_battle');
 assert(taskCard.classList.contains('quest-card-speaking'), 'Clicking Morning Toothbrush task card body activates speaking highlight');
 
@@ -86,11 +88,13 @@ habitArBtn.click();
 assert(navigatedView === 'ar_battle', 'Clicking .habit-ar-launch-btn navigated directly to ar_battle');
 abandonBattleIfRunning();
 
-// Click habit card body itself (should play voice guidance only, NOT launch ar_battle)
+// Click habit card primary action (stretched across the card via .stretched-action::after) — voice guidance only, NOT launching ar_battle
 navigatedView = null;
 const habitCard = document.querySelector('.habit-card-item[data-habit-card-id="toothbrush_adventure_battle"]');
 assert(habitCard !== null, 'Found .habit-card-item for toothbrush_adventure_battle');
-habitCard.click();
+const habitCardPrimaryBtn = document.querySelector('.habit-card-primary-btn[data-habit-card-id="toothbrush_adventure_battle"]');
+assert(habitCardPrimaryBtn !== null, 'Found .habit-card-primary-btn for toothbrush_adventure_battle');
+habitCardPrimaryBtn.click();
 assert(navigatedView === null, 'Clicking Toothbrush habit card body plays voice guidance without launching ar_battle');
 assert(habitCard.classList.contains('quest-card-speaking'), 'Clicking Toothbrush habit card body activates speaking highlight');
 
