@@ -41,6 +41,8 @@ let _streamHandles = [];
 let _onlineHandler = null;
 let _visibilityHandler = null;
 let _firestoreOverride = null;
+let _firestoreApiOverride = null;
+const _fs = () => _firestoreApiOverride || firestoreMod;
 let _beforeReconnectFn = null;
 let _startToken = 0;
 
@@ -335,7 +337,8 @@ function _legacyBalanceOf(hero, currency, petId) {
  */
 export async function refreshFromServer() {
   const activeDb = _firestoreOverride || db;
-  if (!_householdCode || !activeDb || typeof firestoreMod.getDocsFromServer !== 'function' || typeof firestoreMod.collection !== 'function') return;
+  const fsApi = _fs();
+  if (!_householdCode || !activeDb || typeof fsApi.getDocsFromServer !== 'function' || typeof fsApi.collection !== 'function') return;
   if (_status === 'reconnecting' || _status === 'stale' || _streamHandles.length === 0) {
     if (_streamHandles.length === 0) {
       _attachListeners(_householdCode, _startToken);
@@ -349,7 +352,7 @@ export async function refreshFromServer() {
     }
   }
   try {
-    const snap = await firestoreMod.getDocsFromServer(firestoreMod.collection(activeDb, 'households', _householdCode, 'wallets'));
+    const snap = await fsApi.getDocsFromServer(fsApi.collection(activeDb, 'households', _householdCode, 'wallets'));
     snap.forEach((docSnap) => {
       ingestWalletDoc(docSnap.id, docSnap.data());
     });
@@ -369,13 +372,21 @@ function _clearUnsubs() {
   _streamHandles = [];
 }
 
+function _mapSignature(map) {
+  if (!map || map.size === 0) return '[]';
+  return JSON.stringify(
+    Array.from(map.entries()).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+  );
+}
+
 function _attachListeners(normalized, token) {
   const activeDb = _firestoreOverride || (isFirebaseAvailable ? db : null);
+  const fsApi = _fs();
   if (
     !activeDb ||
-    typeof firestoreMod.collection !== 'function' ||
-    typeof firestoreMod.onSnapshot !== 'function' ||
-    typeof firestoreMod.getDocsFromServer !== 'function'
+    typeof fsApi.collection !== 'function' ||
+    typeof fsApi.onSnapshot !== 'function' ||
+    typeof fsApi.getDocsFromServer !== 'function'
   ) {
     _notify();
     return;
@@ -398,13 +409,18 @@ function _attachListeners(normalized, token) {
   };
 
   // 1. Wallets listener
-  const walletsRef = firestoreMod.collection(activeDb, 'households', normalized, 'wallets');
+  const walletsRef = fsApi.collection(activeDb, 'households', normalized, 'wallets');
   registerHandle(
     streamLifecycleMonitor.superviseSnapshot('wallets', {
-      attach: (onData, onErr) => firestoreMod.onSnapshot(walletsRef, { includeMetadataChanges: true }, onData, onErr),
+      attach: (onData, onErr) => fsApi.onSnapshot(walletsRef, { includeMetadataChanges: true }, onData, onErr),
       beforeReconnect: runBeforeReconnect,
+      immediateFirstPermissionDenied: true,
       onSnapshot: (snap) => {
         if (_startToken !== token) return;
+        const prevStatus = _status;
+        const prevHasServer = _hasServerWalletSnapshot;
+        const prevWalletsSig = _mapSignature(_walletsById);
+        const prevOverlaysSig = _mapSignature(_overlaysByHero);
         const fromCache = Boolean(snap.metadata?.fromCache);
         snap.forEach((docSnap) => {
           ingestWalletDoc(docSnap.id, docSnap.data());
@@ -415,7 +431,14 @@ function _attachListeners(normalized, token) {
         } else {
           _status = _hasServerWalletSnapshot ? 'stale' : 'connecting';
         }
-        _notify();
+        const changed =
+          _status !== prevStatus ||
+          _hasServerWalletSnapshot !== prevHasServer ||
+          _mapSignature(_walletsById) !== prevWalletsSig ||
+          _mapSignature(_overlaysByHero) !== prevOverlaysSig;
+        if (changed) {
+          _notify();
+        }
       },
       onError: (err) => {
         if (_startToken !== token) return;
@@ -434,17 +457,20 @@ function _attachListeners(normalized, token) {
   );
 
   // 2. Pending approval_requests listener
-  if (typeof firestoreMod.query === 'function' && typeof firestoreMod.where === 'function') {
-    const approvalsQ = firestoreMod.query(
-      firestoreMod.collection(activeDb, 'households', normalized, 'approval_requests'),
-      firestoreMod.where('status', '==', 'pending')
+  if (typeof fsApi.query === 'function' && typeof fsApi.where === 'function') {
+    const approvalsQ = fsApi.query(
+      fsApi.collection(activeDb, 'households', normalized, 'approval_requests'),
+      fsApi.where('status', '==', 'pending')
     );
     registerHandle(
       streamLifecycleMonitor.superviseSnapshot('approval_requests', {
-        attach: (onData, onErr) => firestoreMod.onSnapshot(approvalsQ, { includeMetadataChanges: true }, onData, onErr),
+        attach: (onData, onErr) => fsApi.onSnapshot(approvalsQ, { includeMetadataChanges: true }, onData, onErr),
         beforeReconnect: runBeforeReconnect,
+        immediateFirstPermissionDenied: true,
         onSnapshot: (snap) => {
           if (_startToken !== token) return;
+          const prevHasServer = _hasServerApprovalSnapshot;
+          const prevSig = _mapSignature(_pendingApprovals);
           _pendingApprovals.clear();
           snap.forEach((docSnap) => {
             _pendingApprovals.set(docSnap.id, { id: docSnap.id, ...docSnap.data() });
@@ -452,7 +478,9 @@ function _attachListeners(normalized, token) {
           if (!snap.metadata?.fromCache) {
             _hasServerApprovalSnapshot = true;
           }
-          _notify();
+          if (_hasServerApprovalSnapshot !== prevHasServer || _mapSignature(_pendingApprovals) !== prevSig) {
+            _notify();
+          }
         },
         onError: (err) => {
           if (_startToken !== token) return;
@@ -463,13 +491,16 @@ function _attachListeners(normalized, token) {
   }
 
   // 3. Inventory listener
-  const invRef = firestoreMod.collection(activeDb, 'households', normalized, 'inventory');
+  const invRef = fsApi.collection(activeDb, 'households', normalized, 'inventory');
   registerHandle(
     streamLifecycleMonitor.superviseSnapshot('inventory', {
-      attach: (onData, onErr) => firestoreMod.onSnapshot(invRef, { includeMetadataChanges: true }, onData, onErr),
+      attach: (onData, onErr) => fsApi.onSnapshot(invRef, { includeMetadataChanges: true }, onData, onErr),
       beforeReconnect: runBeforeReconnect,
+      immediateFirstPermissionDenied: true,
       onSnapshot: (snap) => {
         if (_startToken !== token) return;
+        const prevHasServer = _hasServerInventorySnapshot;
+        const prevSig = _mapSignature(_inventoryByKey);
         _inventoryByKey.clear();
         snap.forEach((docSnap) => {
           _inventoryByKey.set(docSnap.id, { docId: docSnap.id, ...docSnap.data() });
@@ -477,7 +508,9 @@ function _attachListeners(normalized, token) {
         if (!snap.metadata?.fromCache) {
           _hasServerInventorySnapshot = true;
         }
-        _notify();
+        if (_hasServerInventorySnapshot !== prevHasServer || _mapSignature(_inventoryByKey) !== prevSig) {
+          _notify();
+        }
       },
       onError: (err) => {
         if (_startToken !== token) return;
@@ -487,18 +520,22 @@ function _attachListeners(normalized, token) {
   );
 
   // 4. Heroes profile listener (non-currency fields + per-kid HQ layout)
-  const heroesRef = firestoreMod.collection(activeDb, 'households', normalized, 'heroes');
+  const heroesRef = fsApi.collection(activeDb, 'households', normalized, 'heroes');
   registerHandle(
     streamLifecycleMonitor.superviseSnapshot('heroes', {
-      attach: (onData, onErr) => firestoreMod.onSnapshot(heroesRef, { includeMetadataChanges: true }, onData, onErr),
+      attach: (onData, onErr) => fsApi.onSnapshot(heroesRef, { includeMetadataChanges: true }, onData, onErr),
       beforeReconnect: runBeforeReconnect,
+      immediateFirstPermissionDenied: true,
       onSnapshot: (snap) => {
         if (_startToken !== token) return;
+        const prevSig = _mapSignature(_heroesById);
         _heroesById.clear();
         snap.forEach((docSnap) => {
           _heroesById.set(docSnap.id, { id: docSnap.id, ...docSnap.data() });
         });
-        _notify();
+        if (_mapSignature(_heroesById) !== prevSig) {
+          _notify();
+        }
       },
       onError: (err) => {
         if (_startToken !== token) return;
@@ -508,18 +545,22 @@ function _attachListeners(normalized, token) {
   );
 
   // 5. Members listener (Parent Portal "Devices" list)
-  const membersRef = firestoreMod.collection(activeDb, 'households', normalized, 'members');
+  const membersRef = fsApi.collection(activeDb, 'households', normalized, 'members');
   registerHandle(
     streamLifecycleMonitor.superviseSnapshot('members', {
-      attach: (onData, onErr) => firestoreMod.onSnapshot(membersRef, onData, onErr),
+      attach: (onData, onErr) => fsApi.onSnapshot(membersRef, onData, onErr),
       beforeReconnect: runBeforeReconnect,
+      immediateFirstPermissionDenied: true,
       onSnapshot: (snap) => {
         if (_startToken !== token) return;
+        const prevSig = _mapSignature(_membersByUid);
         _membersByUid.clear();
         snap.forEach((docSnap) => {
           _membersByUid.set(docSnap.id, { uid: docSnap.id, ...docSnap.data() });
         });
-        _notify();
+        if (_mapSignature(_membersByUid) !== prevSig) {
+          _notify();
+        }
       },
       onError: (err) => {
         if (_startToken !== token) return;
@@ -594,8 +635,9 @@ export function stop() {
 /**
  * Test hooks (used by scratch/verify_wallet_service.mjs & verify_ledger_write_paths.mjs).
  */
-export function _setTestHooks({ firestore = null } = {}) {
+export function _setTestHooks({ firestore = null, firestoreApi = null } = {}) {
   _firestoreOverride = firestore;
+  _firestoreApiOverride = firestoreApi;
 }
 
 export function _injectSnapshotForTest({
@@ -651,6 +693,8 @@ export function _resetForTest() {
   stop();
   _ledgerMode = 'legacy';
   _firestoreOverride = null;
+  _firestoreApiOverride = null;
+  _beforeReconnectFn = null;
   _listeners.clear();
 }
 
