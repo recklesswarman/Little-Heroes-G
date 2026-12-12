@@ -30,6 +30,7 @@ test('TopHeader omits Household Sync, Fridge Mode, and Build SHA buttons', () =>
 });
 
 test('TopHeader preserves all kid-safe controls and the Parent Portal shield button', () => {
+  store.completeOnboarding();
   const html = renderTopHeader();
   for (const id of [
     'header-profile-btn',
