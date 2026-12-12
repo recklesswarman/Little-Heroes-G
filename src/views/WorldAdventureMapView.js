@@ -13,6 +13,7 @@
  */
 
 import { store } from '../state/store.js';
+import { registerCatalog } from '../state/storeCatalogs.js';
 import { renderTabList, attachTabListKeyboard } from '../utils/ariaControls.js';
 import { mathVisualSvg } from '../../shared/mathVisuals.js';
 import { Sound } from '../audio/sfx.js';
@@ -20,11 +21,23 @@ import { escapeHtml } from '../utils/escapeHtml.js';
 import { renderAccessibleImage } from '../utils/formFieldHelpers.js';
 import {
   WORLD_BIOMES,
+  PATH_OF_VALOR_WAYPOINTS,
   SECRET_SHRINES,
   TOY_BOX_ENTITIES,
   LANDMARK_ARCHETYPES,
   SEASONS_DATA
 } from '../data/worldMapData.js';
+import * as dynamicWaypointsMod from '../utils/dynamicWaypoints.js';
+
+registerCatalog('worldMap', {
+  WORLD_BIOMES,
+  PATH_OF_VALOR_WAYPOINTS,
+  SECRET_SHRINES,
+  TOY_BOX_ENTITIES,
+  LANDMARK_ARCHETYPES,
+  SEASONS_DATA
+});
+registerCatalog('dynamicWaypoints', dynamicWaypointsMod);
 import { WorldAdventureMapCanvas } from '../components/WorldAdventureMapCanvas.js';
 import { ADVENTURE_GAMES, getGameChallenges, shuffleChallenges } from '../data/learningGamesData.js';
 import { geminiLiveService } from '../services/geminiLiveService.js';

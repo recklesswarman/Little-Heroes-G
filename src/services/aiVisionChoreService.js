@@ -1,6 +1,3 @@
-import { cloudFunctionsService } from './cloudFunctionsService.js';
-import { firebaseStorageService } from './firebaseStorageService.js';
-
 /**
  * Service to handle client-side image compression, offline queuing,
  * and AI vision analysis for chore photo proof submissions.
@@ -103,16 +100,19 @@ class AIVisionChoreService {
     // Persist photo to Cloud Storage if available and linked to a household (non-blocking)
     let finalPhotoUrl = compressedUrl;
     const activeHouseholdId = String(householdId || '').trim();
-    if (activeHouseholdId && firebaseStorageService.isReady()) {
+    if (activeHouseholdId) {
       try {
-        const uploadResult = await firebaseStorageService.uploadChorePhotoProof(
-          activeHouseholdId,
-          heroName,
-          taskId,
-          compressedUrl
-        );
-        if (uploadResult?.downloadUrl) {
-          finalPhotoUrl = uploadResult.downloadUrl;
+        const { firebaseStorageService } = await import('./firebaseStorageService.js');
+        if (firebaseStorageService.isReady()) {
+          const uploadResult = await firebaseStorageService.uploadChorePhotoProof(
+            activeHouseholdId,
+            heroName,
+            taskId,
+            compressedUrl
+          );
+          if (uploadResult?.downloadUrl) {
+            finalPhotoUrl = uploadResult.downloadUrl;
+          }
         }
       } catch (storageErr) {
         console.warn('[AIVisionChoreService] Cloud storage upload notice:', storageErr);
@@ -125,6 +125,7 @@ class AIVisionChoreService {
     // this confidence score / recommendation as if it were a real AI check.
     if (typeof navigator !== 'undefined' && navigator.onLine) {
       try {
+        const { cloudFunctionsService } = await import('./cloudFunctionsService.js');
         const cloudResult = await cloudFunctionsService.verifyChoreSubmission({
           heroId: heroId || heroName,
           taskId,
@@ -187,6 +188,7 @@ class AIVisionChoreService {
       console.log('🌐 Syncing ' + queue.length + ' offline chore proofs...');
       const remaining = [];
 
+      const { cloudFunctionsService } = await import('./cloudFunctionsService.js');
       for (const item of queue) {
         try {
           await cloudFunctionsService.verifyChoreSubmission({

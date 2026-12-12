@@ -10,10 +10,15 @@
  * - Provides `updateHeroProfileFields()` for field-level `updateDoc` + `increment()` on `heroes/{heroId}`.
  */
 
-import * as functionsMod from 'firebase/functions';
-import * as firestoreMod from 'firebase/firestore';
-import { db, functions, isFirebaseAvailable, ensureAuthReady } from '../config/firebase.js';
 import { walletService } from './walletService.js';
+
+let _firebaseBundlePromise = null;
+function _loadFirebaseConfig() {
+  if (!_firebaseBundlePromise) {
+    _firebaseBundlePromise = import('../config/firebase.js');
+  }
+  return _firebaseBundlePromise;
+}
 
 export const OUTBOX_STORAGE_KEY = 'ledger_outbox_v1';
 export const OUTBOX_MAX_AGE_MS = 24 * 60 * 60 * 1000;
@@ -116,13 +121,18 @@ async function _invokeCallable(payload) {
   if (_callableOverride) {
     return await _callableOverride(payload);
   }
-  if (!isFirebaseAvailable || !functions || typeof functionsMod.httpsCallable !== 'function') {
+  const [fb, functionsMod] = await Promise.all([
+    _loadFirebaseConfig(),
+    import('firebase/functions')
+  ]);
+  const fnInstance = await fb.getFirebaseFunctions?.();
+  if (!fb.isFirebaseAvailable || !fnInstance || typeof functionsMod.httpsCallable !== 'function') {
     const err = new Error('Firebase Functions unavailable');
     err.code = 'unavailable';
     throw err;
   }
-  await ensureAuthReady();
-  const fn = functionsMod.httpsCallable(functions, 'ledger');
+  await fb.ensureAuthReady();
+  const fn = functionsMod.httpsCallable(fnInstance, 'ledger');
   const res = await fn(payload);
   return res?.data;
 }
@@ -249,7 +259,11 @@ export async function joinHouseholdOnStart(code, deviceId = '', deviceLabel = 'H
 export async function updateHeroProfileFields(code, heroId, fields = {}, counters = {}, firestoreOverride = null) {
   const normalized = String(code || _activeHouseholdCode || '').trim().toUpperCase();
   if (!normalized || !heroId) return false;
-  const activeDb = firestoreOverride || (isFirebaseAvailable ? db : null);
+  const [firestoreMod, fb] = await Promise.all([
+    import('firebase/firestore'),
+    firestoreOverride ? Promise.resolve(null) : _loadFirebaseConfig()
+  ]);
+  const activeDb = firestoreOverride || (fb?.isFirebaseAvailable ? fb.db : null);
   if (!activeDb || typeof firestoreMod.doc !== 'function' || typeof firestoreMod.updateDoc !== 'function') return false;
 
   const patch = {};

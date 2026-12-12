@@ -2,12 +2,8 @@
 // Dual-engine SpeechRecognition + unified VoiceService speech synthesis,
 // audio pre-unlocking, automatic reconnection loops, and interactive in-game voice commands.
 
-import { getFunctions, httpsCallable } from "firebase/functions";
-import { getApp } from "firebase/app";
 import { store } from "../state/store.js";
 import { Sound } from "../audio/sfx.js";
-import { auth, ensureAuthReady, functions as existingFunctions } from "../config/firebase.js";
-import { signInAnonymously } from "firebase/auth";
 import { geminiLiveService } from "./geminiLiveService.js";
 import { speakCompanion, unlockVoiceAudio, isRexSpeaking } from "./voiceService.js";
 import { triggerInteractiveCelebration } from "../components/InteractiveCelebrationOverlay.js";
@@ -16,15 +12,6 @@ import { guardReplyText, householdAvoidTopics, logServerSafetyEvents } from "./c
 
 // Habits pay out once per household day per kid; this is what Rex says on a repeat claim.
 const ALREADY_DONE_LINE = "You already earned your reward for that today! Amazing job keeping it up, see you tomorrow!";
-
-let functions = existingFunctions;
-if (!functions) {
-  try {
-    functions = getFunctions(getApp(), "us-central1");
-  } catch {
-    functions = getFunctions();
-  }
-}
 
 class RexVoiceEngine {
   constructor() {
@@ -514,12 +501,22 @@ class RexVoiceEngine {
       // Try Firebase Cloud Functions if available
       try {
         const householdCode = String(store.getState?.()?.household?.syncCode || '').trim().toUpperCase();
+        const [fb, { httpsCallable }] = householdCode
+          ? await Promise.all([
+              import("../config/firebase.js"),
+              import("firebase/functions")
+            ])
+          : [{}, {}];
+        const functions = householdCode ? await fb.getFirebaseFunctions("us-central1") : null;
         if (functions && householdCode) {
-          const user = (await ensureAuthReady?.()) || auth?.currentUser || null;
-          if (!user && auth) {
-            try { await signInAnonymously(auth); } catch {}
+          const user = (await fb.ensureAuthReady?.()) || fb.auth?.currentUser || null;
+          if (!user && fb.auth) {
+            try {
+              const { signInAnonymously } = await import("firebase/auth");
+              await signInAnonymously(fb.auth);
+            } catch {}
           }
-          if (!auth || auth.currentUser) {
+          if (!fb.auth || fb.auth.currentUser) {
             const chatCallable = httpsCallable(functions, 'chatWithPet');
             const heroRules = store.getCompanionRules?.(activeHero?.id) || {};
             const fnRes = await chatCallable({

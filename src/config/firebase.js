@@ -1,8 +1,6 @@
 import { initializeApp } from "firebase/app";
 import { getAuth, GoogleAuthProvider, setPersistence, browserLocalPersistence, signInAnonymously } from "firebase/auth";
 import { getFirestore } from "firebase/firestore";
-import { getFunctions } from "firebase/functions";
-import { getStorage } from "firebase/storage";
 
 // Official Real Firebase Applet Project Configuration for Little Heroes Adventures
 const firebaseConfig = {
@@ -18,6 +16,7 @@ const firebaseConfig = {
 // named one -- leave this unset so getFirestore(app) below picks the
 // default database instead of pointing at a named database ID.
 const firestoreDatabaseId = (typeof import.meta !== 'undefined' && import.meta.env?.VITE_FIREBASE_DATABASE_ID) || "";
+const defaultFunctionsRegion = (typeof import.meta !== 'undefined' && import.meta.env?.VITE_FIREBASE_FUNCTIONS_REGION) || "us-central1";
 
 let app = null;
 let auth = null;
@@ -29,6 +28,60 @@ let isFirebaseAvailable = false;
 let isStorageAvailable = false;
 
 let authReadyPromise = null;
+let storagePromise = null;
+let functionsPromise = null;
+
+/**
+ * Lazily loads firebase/storage and returns the Storage instance on first use.
+ */
+async function getFirebaseStorage() {
+  if (storage) return storage;
+  if (!isFirebaseAvailable || !app) return null;
+  if (!storagePromise) {
+    storagePromise = import("firebase/storage")
+      .then(({ getStorage }) => {
+        storage = getStorage(app);
+        isStorageAvailable = true;
+        return storage;
+      })
+      .catch((storageErr) => {
+        storagePromise = null;
+        console.warn("Firebase Storage initialization notice:", storageErr.message);
+        return null;
+      });
+  }
+  return storagePromise;
+}
+
+/**
+ * Lazily loads firebase/functions and returns the Functions instance on first use.
+ */
+async function getFirebaseFunctions(region = defaultFunctionsRegion) {
+  if (functions && region === defaultFunctionsRegion) return functions;
+  if (!isFirebaseAvailable || !app) return null;
+  if (region !== defaultFunctionsRegion) {
+    try {
+      const { getFunctions } = await import("firebase/functions");
+      return getFunctions(app, region);
+    } catch (fnErr) {
+      console.warn("Firebase Functions initialization notice:", fnErr.message);
+      return null;
+    }
+  }
+  if (!functionsPromise) {
+    functionsPromise = import("firebase/functions")
+      .then(({ getFunctions }) => {
+        functions = getFunctions(app, defaultFunctionsRegion);
+        return functions;
+      })
+      .catch((fnErr) => {
+        functionsPromise = null;
+        console.warn("Firebase Functions initialization notice:", fnErr.message);
+        return null;
+      });
+  }
+  return functionsPromise;
+}
 
 /**
  * Ensures an authenticated session is ready before Firestore operations.
@@ -78,20 +131,9 @@ try {
     db = getFirestore(app);
   }
 
-  const functionsRegion = (typeof import.meta !== 'undefined' && import.meta.env?.VITE_FIREBASE_FUNCTIONS_REGION) || "us-central1";
-  try {
-    functions = getFunctions(app, functionsRegion);
-  } catch (fnErr) {
-    console.warn("Firebase Functions initialization notice:", fnErr.message);
-  }
-
-  // Connect to Cloud Storage
-  try {
-    storage = getStorage(app);
-    isStorageAvailable = true;
-  } catch (storageErr) {
-    console.warn("Firebase Storage initialization notice:", storageErr.message);
-  }
+  // Cloud Storage and Cloud Functions load lazily on first use via
+  // getFirebaseStorage() and getFirebaseFunctions() to keep the cold-start bundle small.
+  isStorageAvailable = Boolean(firebaseConfig.storageBucket);
 
   googleProvider = new GoogleAuthProvider();
   googleProvider.setCustomParameters({ prompt: 'select_account' });
@@ -102,6 +144,20 @@ try {
   console.warn("Firebase initialized with local fallback:", e.message);
 }
 
-export { app, auth, db, functions, storage, googleProvider, isFirebaseAvailable, isStorageAvailable, firestoreDatabaseId, firebaseConfig, ensureAuthReady };
+export {
+  app,
+  auth,
+  db,
+  functions,
+  storage,
+  googleProvider,
+  isFirebaseAvailable,
+  isStorageAvailable,
+  firestoreDatabaseId,
+  firebaseConfig,
+  ensureAuthReady,
+  getFirebaseStorage,
+  getFirebaseFunctions
+};
 
 

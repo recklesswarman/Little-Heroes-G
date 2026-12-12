@@ -1,6 +1,6 @@
 import { Sound } from '../audio/sfx.js';
-import confetti from 'canvas-confetti';
 import { safeConfetti } from '../utils/safeConfetti.js';
+const confetti = safeConfetti;
 import { walletService, isLegacyLedger } from '../services/walletService.js';
 import { ledgerClient } from '../services/ledgerClient.js';
 import { attachLedgerBridge } from '../services/ledgerStoreBridge.js';
@@ -14,44 +14,17 @@ import {
   resolveEffectiveFocusHabits
 } from '../../shared/heroPersonalization.js';
 import { PETS_DATABASE, getPetById, getPetArchetype, getPetBondBonus, SANCTUARY_TREATS, makePetSvg, getPetLevelData, calculatePetStatBonus, getDailyRotatingPetCoach, getWorkoutById } from '../data/petsData.js';
-import { ADVENTURE_GAMES } from '../data/learningGamesData.js';
-import { MOVEMENT_ROUTINES, getMovementRoutine } from '../data/movementRoutinesData.js';
 import { PROFILE_THEMES } from '../data/profileThemesData.js';
 import { generate3DIcon } from '../utils/graphicsGenerator.js';
-import { triggerInteractiveCelebration, closeInteractiveCelebration } from '../components/InteractiveCelebrationOverlay.js';
 import { ROUTINES, HABIT_ISLANDS } from '../constants/routines.js';
-import { HYGIENE_BOSSES, DENTAL_BADGES, getHygieneBoss, SUGAR_ATTACK_HAZARDS, WEEKLY_CHALLENGES_POOL, getCurrentWeeklyChallenge } from '../data/hygieneBossesData.js';
-import {
-  EXPEDITION_BIOMES,
-  EXPEDITION_DURATIONS,
-  EXPEDITION_ARTIFACTS,
-  getExpeditionBiome,
-  getExpeditionDuration,
-  calculateExpeditionAffinity,
-  generateExpeditionRewards
-} from '../data/petExpeditionsData.js';
-import {
-  ROOM_THEMES,
-  DEFAULT_HQ_THEME_ID,
-  FURNITURE_SLOTS,
-  FURNITURE_ITEMS,
-  createDefaultHeroHQ,
-  getHQTheme,
-  getFurnitureItem,
-  getTrophiesForDisplay
-} from '../data/heroHQData.js';
-import { getStarterPenToy } from '../data/penToys.js';
-import { PET_GEAR_CATALOG, calculateActiveGearBuffs, formatStatBonusName, normalizeGearSlot, getGearHaloStyle } from '../data/petGearStudioData.js';
+import { getCurrentWeeklyChallenge } from '../data/weeklyChallengesData.js';
+import { DEFAULT_HQ_THEME_ID, createDefaultHeroHQ } from '../data/heroHQDefaults.js';
 import { speakCompanion } from '../services/voiceService.js';
 import { isExistingActiveHousehold, generateHouseholdCodeSuffix } from '../utils/householdHeuristics.js';
 import { generateId } from '../utils/idGenerator.js';
 import { secureRandomHex, secureRandomInteger } from '../utils/secureRandom.js';
-import { firebaseAI } from '../services/firebaseAILogicService.js';
-import { WORLD_BIOMES, PATH_OF_VALOR_WAYPOINTS, SECRET_SHRINES, TOY_BOX_ENTITIES } from '../data/worldMapData.js';
-import { buildDynamicWaypoints } from '../utils/dynamicWaypoints.js';
 import { dayKey } from '../../shared/familyInsights.js';
 import { BUNDLED_SCHOOL_CALENDAR } from '../../shared/schoolCalendar.js';
-import { BEDTIME_MORALS, CONSTELLATION_STICKERS } from '../data/bedtimeStoryData.js';
 import { DIGITAL_REWARDS_CATALOG } from '../data/digitalRewardsCatalog.js';
 import {
   DEFAULT_REAL_LIFE_REWARDS,
@@ -59,15 +32,10 @@ import {
   slimCatalogsForPersistence
 } from './catalogSerialization.js';
 import { isStandInModel } from '../utils/itemModel.js';
-import { THREE_D_ASSETS } from '../data/threeDAssetCatalog.js';
 import { DEFAULT_COMPANION_PHRASES } from '../data/companionPhrasesData.js';
 import { getRexVoicePersona } from '../data/rexVoicePersonas.js';
 import { resolveSettingValue, validateSettingsPatch } from '../data/parentSettingsSchema.js';
-import { defaultMealPlan, normalizeMealPlan, mergeMealPlans, upsertMealEntry, removeMealEntry, updateMealSettings } from '../../shared/mealPlan.js';
-import { normalizeStoryMemory, mergeStoryMemory, commitStory } from '../../shared/storyEngine/memory.js';
-import {
-  normalizeStoryProfile, normalizeStoryControls, normalizeSafetyLog, appendSafetyEvent, mergeSafetyLogs, requestFromControls
-} from '../../shared/storyEngine/controls.js';
+import { getCatalog, ensureCatalog, onCatalogRegistered } from './storeCatalogs.js';
 import {
   PICTURE_BOOK_SAVED_MAX,
   PICTURE_BOOK_RECENT_MAX,
@@ -75,6 +43,114 @@ import {
   normalizeRecentPictureBook,
   mergePictureBookLibrary
 } from '../../shared/storyweaver/library.js';
+
+// Lazy catalog accessors (non-Dashboard catalogs load via view injection or Stage-2 preload)
+const _getAdventureGames = () => getCatalog('learningGames')?.ADVENTURE_GAMES || [];
+const _getHygieneBosses = () => getCatalog('hygieneBosses')?.HYGIENE_BOSSES || [];
+const _getDentalBadges = () => getCatalog('hygieneBosses')?.DENTAL_BADGES || [];
+const _getSugarAttackHazards = () => getCatalog('hygieneBosses')?.SUGAR_ATTACK_HAZARDS || [];
+const _getFurnitureItems = () => getCatalog('heroHQ')?.FURNITURE_ITEMS || [];
+const _getPetGearCatalog = () => getCatalog('petGearStudio')?.PET_GEAR_CATALOG || {};
+const _getWaypoints = () => getCatalog('worldMap')?.PATH_OF_VALOR_WAYPOINTS || [];
+const _getSecretShrines = () => getCatalog('worldMap')?.SECRET_SHRINES || [];
+const _getBedtimeMorals = () => getCatalog('bedtimeStory')?.BEDTIME_MORALS || [];
+const _getConstellationStickers = () => getCatalog('bedtimeStory')?.CONSTELLATION_STICKERS || [];
+const _getThreeDAssets = () => getCatalog('threeDAssets')?.THREE_D_ASSETS || [];
+const getStarterPenToy = (id) => getCatalog('penToys')?.getStarterPenToy?.(id) || null;
+
+let _celebrationOverlayMod = null;
+function triggerInteractiveCelebration(...args) {
+  if (_celebrationOverlayMod) {
+    _celebrationOverlayMod.triggerInteractiveCelebration(...args);
+    return;
+  }
+  import('../components/InteractiveCelebrationOverlay.js')
+    .then((mod) => {
+      _celebrationOverlayMod = mod;
+      mod.triggerInteractiveCelebration(...args);
+    })
+    .catch(() => {});
+}
+function closeInteractiveCelebration() {
+  _celebrationOverlayMod?.closeInteractiveCelebration();
+}
+
+const getMovementRoutine = (id) => getCatalog('movementRoutines')?.getMovementRoutine?.(id) || { id, name: 'Hero Workout', rewardCoins: 40, rewardXP: 60, rewardSparks: 10 };
+const getHygieneBoss = (id) => getCatalog('hygieneBosses')?.getHygieneBoss?.(id) || null;
+const getExpeditionBiome = (id) => getCatalog('petExpeditions')?.getExpeditionBiome?.(id) || null;
+const calculateExpeditionAffinity = (...args) => getCatalog('petExpeditions')?.calculateExpeditionAffinity?.(...args) || { multiplier: 1, label: 'Ready' };
+const generateExpeditionRewards = (...args) => getCatalog('petExpeditions')?.generateExpeditionRewards?.(...args) || { coins: 25, xp: 30, sparks: 10, artifact: null };
+
+const defaultMealPlan = () =>
+  getCatalog('mealPlan')?.defaultMealPlan?.() || {
+    version: 1,
+    settings: { defaultView: 'week', showSchoolMeals: true, schoolMealsLabel: 'School menu' },
+    entries: []
+  };
+const normalizeMealPlan = (p) =>
+  getCatalog('mealPlan')?.normalizeMealPlan?.(p) || (p && typeof p === 'object' ? p : defaultMealPlan());
+const mergeMealPlans = (a, b) =>
+  getCatalog('mealPlan')?.mergeMealPlans?.(a, b) || (b && typeof b === 'object' ? b : a);
+const upsertMealEntry = (plan, input) =>
+  getCatalog('mealPlan')?.upsertMealEntry?.(plan, input) || { plan: normalizeMealPlan(plan), entry: null };
+const removeMealEntry = (plan, id) =>
+  getCatalog('mealPlan')?.removeMealEntry?.(plan, id) || { plan: normalizeMealPlan(plan), removed: false };
+const updateMealSettings = (plan, patch) =>
+  getCatalog('mealPlan')?.updateMealSettings?.(plan, patch) || { plan: normalizeMealPlan(plan), settings: normalizeMealPlan(plan).settings };
+const getHQTheme = (id) => getCatalog('heroHQ')?.getHQTheme?.(id) || null;
+const getFurnitureItem = (id) => getCatalog('heroHQ')?.getFurnitureItem?.(id) || null;
+const getTrophiesForDisplay = (state) => getCatalog('heroHQ')?.getTrophiesForDisplay?.(state) || [];
+const calculateActiveGearBuffs = (equipped) => getCatalog('petGearStudio')?.calculateActiveGearBuffs?.(equipped) || { xpMultiplier: 1, coinMultiplier: 1, sparkMultiplier: 1, cleaningPower: 1, shieldPower: 1, buffs: [] };
+const formatStatBonusName = (type) => getCatalog('petGearStudio')?.formatStatBonusName?.(type) || String(type || 'Power');
+const normalizeGearSlot = (slot) => getCatalog('petGearStudio')?.normalizeGearSlot?.(slot) || String(slot || 'hat').toLowerCase();
+
+// Story engine lazy helpers with shape-preserving fallbacks before bedtime/cloud preload
+const normalizeStoryMemory = (raw) => {
+  const fn = getCatalog('storyMemory')?.normalizeStoryMemory;
+  if (fn) return fn(raw);
+  return (raw && typeof raw === 'object')
+    ? { ledger: Array.isArray(raw.ledger) ? raw.ledger : [], recurringCharacters: Array.isArray(raw.recurringCharacters) ? raw.recurringCharacters : [] }
+    : { ledger: [], recurringCharacters: [] };
+};
+const mergeStoryMemory = (a, b) => {
+  const fn = getCatalog('storyMemory')?.mergeStoryMemory;
+  if (fn) return fn(a, b);
+  return normalizeStoryMemory(b || a);
+};
+const commitStory = (mem, bible, opts) => {
+  const fn = getCatalog('storyMemory')?.commitStory;
+  return fn ? fn(mem, bible, opts) : normalizeStoryMemory(mem);
+};
+const normalizeStoryProfile = (raw) => {
+  const fn = getCatalog('storyControls')?.normalizeStoryProfile;
+  if (fn) return fn(raw);
+  return (raw && typeof raw === 'object')
+    ? { ageBand: raw.ageBand || '5-6', tone: raw.tone || 'calm', pronouns: raw.pronouns || 'they', petPronouns: raw.petPronouns || 'they' }
+    : { ageBand: '5-6', tone: 'calm', pronouns: 'they', petPronouns: 'they' };
+};
+const normalizeStoryControls = (raw) => {
+  const fn = getCatalog('storyControls')?.normalizeStoryControls;
+  if (fn) return fn(raw);
+  return (raw && typeof raw === 'object')
+    ? { avoidTopics: Array.isArray(raw.avoidTopics) ? raw.avoidTopics : [], researchEnabled: raw.researchEnabled !== false, parentIdeas: Array.isArray(raw.parentIdeas) ? raw.parentIdeas : [] }
+    : { avoidTopics: [], researchEnabled: true, parentIdeas: [] };
+};
+const normalizeSafetyLog = (raw) => {
+  const fn = getCatalog('storyControls')?.normalizeSafetyLog;
+  return fn ? fn(raw) : (Array.isArray(raw) ? raw : []);
+};
+const appendSafetyEvent = (log, ev) => {
+  const fn = getCatalog('storyControls')?.appendSafetyEvent;
+  return fn ? fn(log, ev) : [...(Array.isArray(log) ? log : []), ev].slice(-30);
+};
+const mergeSafetyLogs = (a, b) => {
+  const fn = getCatalog('storyControls')?.mergeSafetyLogs;
+  return fn ? fn(a, b) : (Array.isArray(b) && b.length ? b : (Array.isArray(a) ? a : []));
+};
+const requestFromControls = (...args) => {
+  const fn = getCatalog('storyControls')?.requestFromControls;
+  return fn ? fn(...args) : {};
+};
 
 export const KID_AVATARS = [
   { id: 'avatar_dragon', label: 'Dragon Explorer', url: 'https://lh3.googleusercontent.com/aida-public/AB6AXuAZfP7_Cwlp4sz41asI8ymuapAKvjmqHtvI4zcMAF_XwUmibj8IheGrS5cA5QD5gmXgVxEkZM9FlWJPRZnct3x6-9SQB7zJKqkEDjJ3m95tAy3zRqS-PbmcQ4kv_9pmIfm2Py4mh3Fw083hkDookz1w4_r50SBA1jc9igDaAPFLYBFgSP2aQBz7Q4jVE-DwhMOyUEHlxDkQk6Gwc2EAFCSKs1c0QuhUOi3tkrk5MXRARKqZcYVzyJe6gA' },
@@ -1088,12 +1164,13 @@ class Store {
           parsed.parentCustomGear = [];
         }
         parsed.parentCustomGear = parsed.parentCustomGear.filter(item => item && !deletedInSave.has(item.id));
-        // Hydrate parent custom gear into PET_GEAR_CATALOG and digitalGear
+        // Hydrate parent custom gear into PET_GEAR_CATALOG (if loaded) and digitalGear
+        const _petGearCat = _getPetGearCatalog();
         parsed.parentCustomGear.forEach(item => {
-          if (item && item.socket && PET_GEAR_CATALOG[item.socket]) {
-            const inCatalog = PET_GEAR_CATALOG[item.socket].some(g => g.id === item.id);
+          if (item && item.socket && _petGearCat[item.socket]) {
+            const inCatalog = _petGearCat[item.socket].some(g => g.id === item.id);
             if (!inCatalog) {
-              PET_GEAR_CATALOG[item.socket].unshift(item);
+              _petGearCat[item.socket].unshift(item);
             }
           }
           if (item && parsed.digitalGear && Array.isArray(parsed.digitalGear)) {
@@ -1108,11 +1185,11 @@ class Store {
           parsed.parentCustomFurniture = [];
         }
         parsed.parentCustomFurniture = parsed.parentCustomFurniture.filter(item => item && !deletedInSave.has(item.id));
+        const _furnItems = _getFurnitureItems();
         parsed.parentCustomFurniture.forEach(item => {
           if (item && item.id) {
-            const inFurn = FURNITURE_ITEMS.some(f => f.id === item.id);
-            if (!inFurn) {
-              FURNITURE_ITEMS.unshift(item);
+            if (_furnItems.length > 0 && !_furnItems.some(f => f.id === item.id)) {
+              _furnItems.unshift(item);
             }
             if (parsed.heroHQ && Array.isArray(parsed.heroHQ.unlockedFurnitureIds)) {
               if (!parsed.heroHQ.unlockedFurnitureIds.includes(item.id)) {
@@ -1150,11 +1227,12 @@ class Store {
           parsed.parentCustomBosses = [];
         }
         parsed.parentCustomBosses = parsed.parentCustomBosses.filter(boss => boss && !deletedInSave.has(boss.id));
+        const _hygieneBosses = _getHygieneBosses();
         parsed.parentCustomBosses.forEach(boss => {
-          if (boss && boss.id) {
-            const inBosses = HYGIENE_BOSSES.some(b => b.id === boss.id);
+          if (boss && boss.id && _hygieneBosses.length > 0) {
+            const inBosses = _hygieneBosses.some(b => b.id === boss.id);
             if (!inBosses) {
-              HYGIENE_BOSSES.unshift(boss);
+              _hygieneBosses.unshift(boss);
             }
           }
         });
@@ -2668,6 +2746,7 @@ class Store {
   // 6. AI REWARD GENERATOR STUDIO WITH 3D GRAPHIC ENGINE
   async generateAIReward(name, type, description, costCoins) {
     try {
+      const { firebaseAI } = await import('../services/firebaseAILogicService.js');
       const newItem = await firebaseAI.generateRewardItem(name, type, costCoins);
       if (description && description.trim()) {
         newItem.desc = description.trim();
@@ -2983,6 +3062,12 @@ class Store {
     const schoolCalendar = opts.schoolCalendar || this.getActiveSchoolCalendar();
     const customLandmarks = this.state.worldAdventureMap?.customLandmarks || [];
 
+    const buildDynamicWaypoints = getCatalog('dynamicWaypoints')?.buildDynamicWaypoints;
+    if (typeof buildDynamicWaypoints !== 'function') {
+      ensureCatalog('dynamicWaypoints');
+      return [];
+    }
+
     return buildDynamicWaypoints({
       habitIslands: this.state.habitIslands || [],
       taskForest: this.state.taskForest || [],
@@ -3009,9 +3094,10 @@ class Store {
 
   getWaypointRewards(waypointId, heroOrId = null, opts = {}) {
     const dynamicWp = this.resolveDynamicWaypoint(waypointId, heroOrId, opts);
+    const staticWaypoints = _getWaypoints();
     const staticWp = dynamicWp?.staticTemplateId
-      ? PATH_OF_VALOR_WAYPOINTS.find((w) => w.id === dynamicWp.staticTemplateId)
-      : PATH_OF_VALOR_WAYPOINTS.find((w) => w.id === waypointId);
+      ? staticWaypoints.find((w) => w.id === dynamicWp.staticTemplateId)
+      : staticWaypoints.find((w) => w.id === waypointId);
     const waypoint = dynamicWp || staticWp;
     if (!waypoint) return null;
 
@@ -3697,7 +3783,16 @@ class Store {
     const stats = (combatStats && typeof combatStats === 'object') ? combatStats : {};
     const parentCustomBosses = this.state.parentCustomBosses || [];
     const customMatch = parentCustomBosses.find(b => b.id === bossId);
-    const boss = customMatch || getHygieneBoss(bossId) || HYGIENE_BOSSES[0];
+    const boss = customMatch || getHygieneBoss(bossId) || _getHygieneBosses()[0] || {
+      id: bossId || 'sugar_bandit',
+      name: 'The Sugar Bandit',
+      cleansedTitle: 'Minty Bandit',
+      rewardCoins: 50,
+      rewardXP: 75,
+      rewardSparks: 15,
+      trophyId: `trophy_${bossId || 'sugar_bandit'}`,
+      avatar: '🍬'
+    };
     const currentHero = this.getSelectedHero() || this.state.selectedHero || (this.state.heroes && this.state.heroes[0]);
     if (currentHero) {
       this._ensureHeroHygieneFields(currentHero);
@@ -4253,7 +4348,7 @@ class Store {
     const unlockedIds = Array.isArray(hero?.dentalBadges)
       ? hero.dentalBadges
       : (this.state.dentalBadges || ['enamel_guardian']);
-    return DENTAL_BADGES.map(b => ({
+    return _getDentalBadges().map(b => ({
       ...b,
       unlocked: unlockedIds.includes(b.id)
     }));
@@ -4632,7 +4727,7 @@ class Store {
       ? Math.round(history.reduce((sum, h) => sum + (h.avgCadence || 80), 0) / totalBattles)
       : 85;
     const bossesDefeated = {};
-    HYGIENE_BOSSES.forEach((b) => {
+    _getHygieneBosses().forEach((b) => {
       bossesDefeated[b.id] = history.filter((h) => h.bossId === b.id).length;
     });
     return {
@@ -5019,8 +5114,9 @@ class Store {
     const lower = rawId.toLowerCase();
     const categories = ['masks', 'capes', 'armor', 'boots'];
 
+    const petGearCatalog = _getPetGearCatalog();
     for (const cat of categories) {
-      const list = PET_GEAR_CATALOG[cat] || [];
+      const list = petGearCatalog[cat] || [];
       const byId = list.find((item) => item && item.id === rawId);
       if (byId) return { slot: cat, id: byId.id };
       const byName = list.find((item) => item && (String(item.name || '').toLowerCase() === lower || String(item.title || '').toLowerCase() === lower));
@@ -5368,7 +5464,7 @@ class Store {
       const hit = (this.state[key] || []).find((x) => x.id === item.id);
       if (hit) hit.unlocked = true;
     });
-    Object.values(PET_GEAR_CATALOG || {}).forEach((list) => {
+    Object.values(_getPetGearCatalog()).forEach((list) => {
       (Array.isArray(list) ? list : []).forEach((g) => { if (g && g.id === item.id) g.unlocked = true; });
     });
     item.unlocked = true;
@@ -5661,12 +5757,13 @@ class Store {
       this.state.digitalGear.unshift(gear);
     }
 
-    if (PET_GEAR_CATALOG[socket]) {
-      const catIdx = PET_GEAR_CATALOG[socket].findIndex(g => g.id === gear.id);
+    const _petGearCat = _getPetGearCatalog();
+    if (_petGearCat[socket]) {
+      const catIdx = _petGearCat[socket].findIndex(g => g.id === gear.id);
       if (catIdx >= 0) {
-        PET_GEAR_CATALOG[socket][catIdx] = gear;
+        _petGearCat[socket][catIdx] = gear;
       } else {
-        PET_GEAR_CATALOG[socket].unshift(gear);
+        _petGearCat[socket].unshift(gear);
       }
     }
 
@@ -5732,8 +5829,9 @@ class Store {
     if (this.state.parentCustomGear) {
       targetItem = this.state.parentCustomGear.find(g => g.id === gearId);
       this.state.parentCustomGear = this.state.parentCustomGear.filter(g => g.id !== gearId);
-      if (targetItem && targetItem.socket && PET_GEAR_CATALOG[targetItem.socket]) {
-        PET_GEAR_CATALOG[targetItem.socket] = PET_GEAR_CATALOG[targetItem.socket].filter(g => g.id !== gearId);
+      const _petGearCat = _getPetGearCatalog();
+      if (targetItem && targetItem.socket && _petGearCat[targetItem.socket]) {
+        _petGearCat[targetItem.socket] = _petGearCat[targetItem.socket].filter(g => g.id !== gearId);
       }
     }
 
@@ -5837,11 +5935,12 @@ class Store {
       this.state.heroHQ.unlockedFurnitureIds.push(furniture.id);
     }
 
-    const catIdx = FURNITURE_ITEMS.findIndex(f => f.id === furniture.id);
+    const _furnItems = _getFurnitureItems();
+    const catIdx = _furnItems.findIndex(f => f.id === furniture.id);
     if (catIdx >= 0) {
-      FURNITURE_ITEMS[catIdx] = furniture;
-    } else {
-      FURNITURE_ITEMS.unshift(furniture);
+      _furnItems[catIdx] = furniture;
+    } else if (_furnItems.length > 0) {
+      _furnItems.unshift(furniture);
     }
 
     if (deliveryMethod === 'instant_gift') {
@@ -5901,9 +6000,10 @@ class Store {
     if (this.state.parentCustomFurniture) {
       this.state.parentCustomFurniture = this.state.parentCustomFurniture.filter(f => f.id !== furnitureId);
     }
-    const catIdx = FURNITURE_ITEMS.findIndex(f => f.id === furnitureId);
+    const _furnItems = _getFurnitureItems();
+    const catIdx = _furnItems.findIndex(f => f.id === furnitureId);
     if (catIdx >= 0) {
-      FURNITURE_ITEMS.splice(catIdx, 1);
+      _furnItems.splice(catIdx, 1);
     }
     if (this.state.heroHQ && this.state.heroHQ.unlockedFurnitureIds) {
       this.state.heroHQ.unlockedFurnitureIds = this.state.heroHQ.unlockedFurnitureIds.filter(id => id !== furnitureId);
@@ -6150,12 +6250,13 @@ class Store {
       this.state.parentCustomBosses.unshift(boss);
     }
 
-    // Inject into HYGIENE_BOSSES
-    const bIdx = HYGIENE_BOSSES.findIndex(b => b.id === boss.id);
+    // Inject into HYGIENE_BOSSES if loaded
+    const _hygieneBosses = _getHygieneBosses();
+    const bIdx = _hygieneBosses.findIndex(b => b.id === boss.id);
     if (bIdx >= 0) {
-      HYGIENE_BOSSES[bIdx] = boss;
-    } else {
-      HYGIENE_BOSSES.unshift(boss);
+      _hygieneBosses[bIdx] = boss;
+    } else if (_hygieneBosses.length > 0) {
+      _hygieneBosses.unshift(boss);
     }
 
     this.logAction(
@@ -6187,9 +6288,10 @@ class Store {
     if (this.state.parentCustomBosses) {
       this.state.parentCustomBosses = this.state.parentCustomBosses.filter(b => b.id !== bossId);
     }
-    const bIdx = HYGIENE_BOSSES.findIndex(b => b.id === bossId);
+    const _hygieneBosses = _getHygieneBosses();
+    const bIdx = _hygieneBosses.findIndex(b => b.id === bossId);
     if (bIdx >= 0) {
-      HYGIENE_BOSSES.splice(bIdx, 1);
+      _hygieneBosses.splice(bIdx, 1);
     }
     this.saveState();
     return true;
@@ -6197,7 +6299,7 @@ class Store {
 
   interactWithHQFurniture(furnitureId, petId = null) {
     const furniture = (this.state.parentCustomFurniture || []).find(f => f.id === furnitureId)
-      || FURNITURE_ITEMS.find(f => f.id === furnitureId);
+      || _getFurnitureItems().find(f => f.id === furnitureId);
     if (!furniture) return null;
 
     const pId = petId || this.getActivePet()?.id || this.state.selectedHero?.activePetId || 1;
@@ -6806,7 +6908,7 @@ class Store {
   buyDigitalGear(gearId) {
     const item = (this.state.digitalGear || []).find((i) => i.id === gearId) ||
                  DIGITAL_REWARDS_CATALOG.find((i) => i.id === gearId) ||
-                 (typeof THREE_D_ASSETS !== 'undefined' ? THREE_D_ASSETS.find((i) => i.id === gearId) : null);
+                 _getThreeDAssets().find((i) => i.id === gearId);
     if (!item) return { success: false, reason: 'Item not found' };
 
     const hero = this.state.selectedHero;
@@ -7124,8 +7226,9 @@ class Store {
     if (item.targetPetSocket || item.subcategory || item.socket || item.isParentCrafted) {
       const targetSocket = item.targetPetSocket || item.subcategory || item.socket || 'head';
       this.equipPetStudioGear(activePetId, targetSocket, item.id);
-      if (PET_GEAR_CATALOG[targetSocket]) {
-        const catItem = PET_GEAR_CATALOG[targetSocket].find(g => g.id === item.id);
+      const _petGearCat = _getPetGearCatalog();
+      if (_petGearCat[targetSocket]) {
+        const catItem = _petGearCat[targetSocket].find(g => g.id === item.id);
         if (catItem) catItem.unlocked = true;
       }
     }
@@ -7204,7 +7307,7 @@ class Store {
 
     const item = (this.state.digitalGear || []).find(g => g.id === snackId) ||
                  DIGITAL_REWARDS_CATALOG.find(g => g.id === snackId) ||
-                 (typeof THREE_D_ASSETS !== 'undefined' ? THREE_D_ASSETS.find(g => g.id === snackId) : null);
+                 _getThreeDAssets().find(g => g.id === snackId);
 
     // Feed active pet
     const activePet = this.getActivePet() || { id: '1', name: 'Rex the T-Rex' };
@@ -7255,7 +7358,7 @@ class Store {
     const weapon = (this.state.digitalGear || []).find((g) => g.id === weaponId && (g.category === 'Weapons' || g.category === 'weapon')) ||
       (this.state.parentCustomWeapons || []).find((g) => g.id === weaponId) ||
       DIGITAL_REWARDS_CATALOG.find((g) => g.id === weaponId) ||
-      (typeof THREE_D_ASSETS !== 'undefined' ? THREE_D_ASSETS.find((g) => g.id === weaponId) : null);
+      _getThreeDAssets().find((g) => g.id === weaponId);
 
     if (!weapon) return { success: false, reason: 'Weapon not found' };
 
@@ -7283,7 +7386,7 @@ class Store {
     const weapon = (this.state.digitalGear || []).find((g) => g.id === weaponId && (g.category === 'Weapons' || g.category === 'weapon')) ||
       (this.state.parentCustomWeapons || []).find((g) => g.id === weaponId) ||
       DIGITAL_REWARDS_CATALOG.find((g) => g.id === weaponId) ||
-      (typeof THREE_D_ASSETS !== 'undefined' ? THREE_D_ASSETS.find((g) => g.id === weaponId) : null) ||
+      _getThreeDAssets().find((g) => g.id === weaponId) ||
       null;
     return weapon;
   }
@@ -7865,7 +7968,7 @@ class Store {
   }
 
   completeAdventureGame(gameId, score = 3, maxScore = 3) {
-    const game = ADVENTURE_GAMES.find(g => g.id === gameId);
+    const game = _getAdventureGames().find(g => g.id === gameId);
     if (!game) return { stars: 1, coins: 25, xp: 30, sparks: 10 };
 
     const currentHero = this.state.selectedHero;
@@ -8151,7 +8254,7 @@ class Store {
   }
 
   playAdventureGame(gameId, isWin) {
-    const game = ADVENTURE_GAMES.find(g => g.id === gameId);
+    const game = _getAdventureGames().find(g => g.id === gameId);
     if (!game) return;
 
     const activePet = this.getActivePet();
@@ -9963,11 +10066,11 @@ class Store {
             return merged;
           })(),
           bossRotationQueue: (() => {
-            const validBossIds = new Set(HYGIENE_BOSSES.map((b) => b.id));
+            const validBossIds = new Set(_getHygieneBosses().map((b) => b.id));
             const rawQ = (Array.isArray(localH?.bossRotationQueue) && localH.bossRotationQueue.length > 0)
               ? localH.bossRotationQueue
               : (Array.isArray(cloudH.bossRotationQueue) ? cloudH.bossRotationQueue : []);
-            return rawQ.filter((id) => validBossIds.has(id));
+            return validBossIds.size > 0 ? rawQ.filter((id) => validBossIds.has(id)) : rawQ;
           })(),
           lastBossId: localH?.lastBossId || cloudH.lastBossId || null,
           lastBrushedMorning: localH?.lastBrushedMorning || cloudH.lastBrushedMorning || null,
@@ -10320,12 +10423,13 @@ class Store {
     }
     if (cloudData.parentCustomGear && Array.isArray(cloudData.parentCustomGear)) {
       this.state.parentCustomGear = cloudData.parentCustomGear.filter(g => g && !deletedCustomItemIdsSet.has(g.id));
+      const _petGearCat = _getPetGearCatalog();
       this.state.parentCustomGear.forEach(g => {
         if (g && g.id && !DIGITAL_REWARDS_CATALOG.some(cat => cat.id === g.id)) {
           DIGITAL_REWARDS_CATALOG.unshift(g);
         }
-        if (g && g.id && g.socket && PET_GEAR_CATALOG[g.socket] && !PET_GEAR_CATALOG[g.socket].some(cat => cat.id === g.id)) {
-          PET_GEAR_CATALOG[g.socket].unshift(g);
+        if (g && g.id && g.socket && _petGearCat[g.socket] && !_petGearCat[g.socket].some(cat => cat.id === g.id)) {
+          _petGearCat[g.socket].unshift(g);
         }
       });
     } else if (Array.isArray(this.state.parentCustomGear)) {
@@ -10347,9 +10451,10 @@ class Store {
     }
     if (cloudData.parentCustomFurniture && Array.isArray(cloudData.parentCustomFurniture)) {
       this.state.parentCustomFurniture = cloudData.parentCustomFurniture.filter(f => f && !deletedCustomItemIdsSet.has(f.id));
+      const _furnItems = _getFurnitureItems();
       this.state.parentCustomFurniture.forEach(f => {
-        if (f && f.id && !FURNITURE_ITEMS.some(cat => cat.id === f.id)) {
-          FURNITURE_ITEMS.unshift(f);
+        if (f && f.id && _furnItems.length > 0 && !_furnItems.some(cat => cat.id === f.id)) {
+          _furnItems.unshift(f);
         }
         if (f && f.id && this.state.heroHQ && Array.isArray(this.state.heroHQ.unlockedFurnitureIds) && !this.state.heroHQ.unlockedFurnitureIds.includes(f.id)) {
           this.state.heroHQ.unlockedFurnitureIds.push(f.id);
@@ -10369,9 +10474,10 @@ class Store {
     }
     if (cloudData.parentCustomBosses && Array.isArray(cloudData.parentCustomBosses)) {
       this.state.parentCustomBosses = cloudData.parentCustomBosses.filter(b => b && !deletedCustomItemIdsSet.has(b.id));
+      const _bosses = _getHygieneBosses();
       this.state.parentCustomBosses.forEach(b => {
-        if (b && b.id && !HYGIENE_BOSSES.some(cat => cat.id === b.id)) {
-          HYGIENE_BOSSES.unshift(b);
+        if (b && b.id && _bosses.length > 0 && !_bosses.some(cat => cat.id === b.id)) {
+          _bosses.unshift(b);
         }
       });
     } else if (Array.isArray(this.state.parentCustomBosses)) {
@@ -10380,19 +10486,22 @@ class Store {
       this.state.parentCustomBosses = [];
     }
     if (deletedCustomItemIdsSet.size > 0) {
-      Object.keys(PET_GEAR_CATALOG || {}).forEach((socketKey) => {
-        if (Array.isArray(PET_GEAR_CATALOG[socketKey])) {
-          PET_GEAR_CATALOG[socketKey] = PET_GEAR_CATALOG[socketKey].filter(g => g && !deletedCustomItemIdsSet.has(g.id));
+      const _petGearCat = _getPetGearCatalog();
+      Object.keys(_petGearCat || {}).forEach((socketKey) => {
+        if (Array.isArray(_petGearCat[socketKey])) {
+          _petGearCat[socketKey] = _petGearCat[socketKey].filter(g => g && !deletedCustomItemIdsSet.has(g.id));
         }
       });
-      for (let i = HYGIENE_BOSSES.length - 1; i >= 0; i--) {
-        if (deletedCustomItemIdsSet.has(HYGIENE_BOSSES[i]?.id)) {
-          HYGIENE_BOSSES.splice(i, 1);
+      const _bosses = _getHygieneBosses();
+      for (let i = _bosses.length - 1; i >= 0; i--) {
+        if (deletedCustomItemIdsSet.has(_bosses[i]?.id)) {
+          _bosses.splice(i, 1);
         }
       }
-      for (let i = FURNITURE_ITEMS.length - 1; i >= 0; i--) {
-        if (deletedCustomItemIdsSet.has(FURNITURE_ITEMS[i]?.id)) {
-          FURNITURE_ITEMS.splice(i, 1);
+      const _furnItems = _getFurnitureItems();
+      for (let i = _furnItems.length - 1; i >= 0; i--) {
+        if (deletedCustomItemIdsSet.has(_furnItems[i]?.id)) {
+          _furnItems.splice(i, 1);
         }
       }
       if (this.state.equippedPetGearMap && typeof this.state.equippedPetGearMap === 'object') {
@@ -10849,7 +10958,7 @@ class Store {
     const theme = getHQTheme(heroHQ.themeId);
     const trophies = getTrophiesForDisplay(this.state);
     const unlockedCount = (heroHQ.unlockedFurnitureIds || []).length;
-    const totalFurnitureCount = FURNITURE_ITEMS.length;
+    const totalFurnitureCount = _getFurnitureItems().length;
     return {
       theme,
       themeId: heroHQ.themeId,
@@ -10876,7 +10985,7 @@ class Store {
     const bossDefeatCount = (this.state.dentalBattleHistory?.length || 0) + (this.state.hygieneBattle?.bossesDefeated?.length || 0);
     const learningStars = this.state.learningGames?.totalStars || 0;
 
-    FURNITURE_ITEMS.forEach(item => {
+    _getFurnitureItems().forEach(item => {
       if (unlocked.has(item.id)) return;
       if (!item.milestoneRequirement) return;
 
@@ -10972,7 +11081,7 @@ class Store {
     const selectedMatch = (this.state.selectedHero?.id === targetHeroId) ? this.state.selectedHero : null;
     const hero = heroInArray || selectedMatch || this.state.selectedHero || {};
 
-    const validIds = HYGIENE_BOSSES.map((b) => b.id).filter(Boolean);
+    const validIds = _getHygieneBosses().map((b) => b.id).filter(Boolean);
     const validSet = new Set(validIds);
     let queue = Array.isArray(hero.bossRotationQueue)
       ? Array.from(new Set(hero.bossRotationQueue.filter((id) => validSet.has(id))))
@@ -11030,7 +11139,7 @@ class Store {
   drawNextSugarHazardId(heroId) {
     const hero = this.state.heroes.find(h => h.id === heroId) || this.state.selectedHero;
     if (!hero.hazardRotationQueue || hero.hazardRotationQueue.length === 0) {
-      const ids = SUGAR_ATTACK_HAZARDS.map(h => h.id);
+      const ids = _getSugarAttackHazards().map(h => h.id);
       for (let i = ids.length - 1; i > 0; i--) {
         const j = Math.floor(Math.random() * (i + 1));
         [ids[i], ids[j]] = [ids[j], ids[i]];
@@ -11085,7 +11194,7 @@ class Store {
 
   initColosseumBattle(bossId = 'sugar_bandit', durationSec = 120, skipNotify = false) {
     const col = this.getBossColosseumState();
-    const boss = getHygieneBoss(bossId) || HYGIENE_BOSSES[0];
+    const boss = getHygieneBoss(bossId) || _getHygieneBosses()[0];
     col.activeBossId = boss.id;
     col.maxHp = boss.maxHp || 100;
     col.currentHp = col.maxHp;
@@ -12073,7 +12182,7 @@ class Store {
     if (mapState.discoveredSecrets.includes(shrineId)) {
       return { alreadyDiscovered: true };
     }
-    const shrine = SECRET_SHRINES.find(s => s.id === shrineId);
+    const shrine = _getSecretShrines().find(s => s.id === shrineId);
     if (!shrine) return { success: false };
     if (shrine.seasonId && shrine.seasonId !== this.getEffectiveSeason()) {
       return { success: false, outOfSeason: true };
@@ -12691,7 +12800,7 @@ class Store {
     });
 
     const currentSeason = this.getEffectiveSeason();
-    const inSeasonMorals = BEDTIME_MORALS.filter(m => !m.seasonId || m.seasonId === currentSeason);
+    const inSeasonMorals = _getBedtimeMorals().filter(m => !m.seasonId || m.seasonId === currentSeason);
 
     const available = inSeasonMorals.filter(m => !recentMoralIds.has(m.id));
     if (available.length > 0) return available;
@@ -12843,8 +12952,9 @@ class Store {
     // Assign a constellation star sticker badge if not already present
     let stickerId = storyData.constellationStickerId;
     if (!stickerId) {
-      const idx = Math.floor(Math.random() * CONSTELLATION_STICKERS.length);
-      stickerId = CONSTELLATION_STICKERS[idx]?.id || 'starlight_dino';
+      const stickers = _getConstellationStickers();
+      const idx = stickers.length ? Math.floor(Math.random() * stickers.length) : 0;
+      stickerId = stickers[idx]?.id || 'starlight_dino';
     }
 
     const newStory = {
@@ -13500,3 +13610,37 @@ class Store {
 }
 
 export const store = attachLedgerBridge(new Store());
+
+// When deferred catalogs load later (e.g. when a lazy view opens), hydrate any
+// parent-created custom items saved in state into the newly registered catalogs.
+onCatalogRegistered('petGearStudio', (mod) => {
+  const catalog = mod?.PET_GEAR_CATALOG;
+  if (!catalog || !Array.isArray(store.state?.parentCustomGear)) return;
+  store.state.parentCustomGear.forEach((item) => {
+    if (item && item.socket && catalog[item.socket]) {
+      if (!catalog[item.socket].some((g) => g.id === item.id)) {
+        catalog[item.socket].unshift(item);
+      }
+    }
+  });
+});
+
+onCatalogRegistered('heroHQ', (mod) => {
+  const items = mod?.FURNITURE_ITEMS;
+  if (!Array.isArray(items) || !Array.isArray(store.state?.parentCustomFurniture)) return;
+  store.state.parentCustomFurniture.forEach((item) => {
+    if (item && item.id && !items.some((f) => f.id === item.id)) {
+      items.unshift(item);
+    }
+  });
+});
+
+onCatalogRegistered('hygieneBosses', (mod) => {
+  const bosses = mod?.HYGIENE_BOSSES;
+  if (!Array.isArray(bosses) || !Array.isArray(store.state?.parentCustomBosses)) return;
+  store.state.parentCustomBosses.forEach((boss) => {
+    if (boss && boss.id && !bosses.some((b) => b.id === boss.id)) {
+      bosses.unshift(boss);
+    }
+  });
+});
