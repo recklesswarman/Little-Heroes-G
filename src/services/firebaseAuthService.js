@@ -516,7 +516,6 @@ class FirebaseAuthService {
       throw friendlyErr;
     }
   }
-
   async signInWithEmail(email, password) {
     store.clearAuthError();
     const cleanEmail = String(email || '').trim();
