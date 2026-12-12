@@ -9,11 +9,14 @@ import { persistentLink } from '../services/persistentLinkService.js';
 let isHouseholdModalOpen = false;
 
 export function renderHouseholdLinkModal() {
-  if (!isHouseholdModalOpen) return '';
+  if (!isHouseholdModalOpen || !store.isParentUnlocked()) {
+    isHouseholdModalOpen = false;
+    return '';
+  }
 
   const state = store.getState();
   const household = state.household;
-  const parentUser = household.parentUser;
+  const parentUser = household.parentUser && !household.parentUser.isAnonymous ? household.parentUser : null;
   const linkSession = persistentLink.getSession();
   const isPersistentLinked = persistentLink.isLinked();
 
@@ -151,7 +154,7 @@ export function renderHouseholdLinkModal() {
 
           <!-- Join Existing Household Option -->
           <div class="w-full bg-surface-container-lowest p-3 rounded-2xl border border-surface-container-highest flex flex-col gap-2">
-            <span class="text-[10px] font-black uppercase text-on-surface-variant tracking-wider text-left">Join Another Household</span>
+            <label for="household-join-input" class="text-[10px] font-black uppercase text-on-surface-variant tracking-wider text-left">Join Another Household</label>
             <div class="flex gap-2">
               <input type="text" id="household-join-input" placeholder="e.g. HERO-1234" class="flex-1 bg-surface-container-high border border-surface-container-highest rounded-xl px-3 py-2 text-xs font-black uppercase tracking-wider text-inverse-surface focus:border-secondary" />
               <button id="household-join-btn" class="bg-secondary hover:brightness-110 text-on-secondary font-headline text-xs font-black px-3 py-2 rounded-xl chunky-btn-sm active:scale-95">
@@ -182,6 +185,7 @@ export function renderHouseholdLinkModal() {
 
 export function initHouseholdModal() {
   window.addEventListener('open-household-modal', () => {
+    if (!store.isParentUnlocked()) return;
     isHouseholdModalOpen = true;
     store.notify();
   });
@@ -300,20 +304,18 @@ export function attachHouseholdLinkModalListeners() {
         joinBtn.disabled = false;
         joinBtn.textContent = 'Join';
 
-        if (res.success) {
+        if (res?.success && !res.isNew) {
           Sound.fanfare();
           store.showReward(
             "Household Linked!",
-            res.isNew
-              ? `Created new Household Cloud Sync for code ${code}! Other devices can now join with this code.`
-              : `Successfully linked to Household ${code}! Synced all kids and family data.`,
+            `Successfully linked to Household ${code}! Synced all kids and family data.`,
             0,
             0
           );
           isHouseholdModalOpen = false;
           store.notify();
         } else {
-          store.showReward("Could Not Link", res.error || 'Please check the code and try again.', 0, 0);
+          store.showReward("Could Not Link", res?.error || 'Please check the code and try again.', 0, 0);
         }
       }
     });

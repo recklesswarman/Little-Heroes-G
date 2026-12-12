@@ -168,10 +168,21 @@ console.log('\n--- 4. Testing Sensor Cascade & Non-Camera Fallback Scenarios ---
   global.clearInterval = (id) => realClearInterval(id);
 
   const origMediaDevices = globalThis.navigator?.mediaDevices;
+  const origPermissions = globalThis.navigator?.permissions;
   const setMediaDevices = (md) => {
     if (!globalThis.navigator) globalThis.navigator = {};
     globalThis.navigator.mediaDevices = md;
   };
+  const setPermissions = (perms) => {
+    if (!globalThis.navigator) globalThis.navigator = {};
+    globalThis.navigator.permissions = perms;
+  };
+
+  // Sensor cascade tests below exercise post-grant sensor initialization
+  // (first-run pre-flight primer gating is covered by verify_sensor_permission_primers.mjs).
+  setPermissions({
+    query: async () => ({ state: 'granted' })
+  });
 
   try {
     // 4A. Missing navigator.mediaDevices
@@ -361,8 +372,8 @@ console.log('\n--- 4. Testing Sensor Cascade & Non-Camera Fallback Scenarios ---
       setMediaDevices({
         getUserMedia: async (constraints) => {
           if (constraints.video) {
-            const e = new Error('Camera denied');
-            e.name = 'NotAllowedError';
+            const e = new Error('Camera not found');
+            e.name = 'NotFoundError';
             throw e;
           }
           if (constraints.audio) return audioOnlyStream;
@@ -433,6 +444,7 @@ console.log('\n--- 4. Testing Sensor Cascade & Non-Camera Fallback Scenarios ---
       store.initColosseumBattle('sugar_bandit', 120);
       document.body.setMockHtml(renderBattleView());
       attachBattleListeners();
+      await new Promise(r => setTimeout(r, 5));
       // Abandon immediately while getUserMedia is still pending
       abandonBattleIfRunning();
       resolvePendingGum(lateStream);
@@ -791,6 +803,7 @@ console.log('\n--- 4. Testing Sensor Cascade & Non-Camera Fallback Scenarios ---
       store.initColosseumBattle('sugar_bandit', 120);
       document.body.setMockHtml(renderBattleView());
       attachBattleListeners();
+      await new Promise(r => setTimeout(r, 5));
 
       const btnBefore = document.getElementById('vision-fallback-toggle-btn');
       const telemBefore = getBattleTelemetryState();
@@ -824,6 +837,7 @@ console.log('\n--- 4. Testing Sensor Cascade & Non-Camera Fallback Scenarios ---
     if (origMediaDevices !== undefined) {
       setMediaDevices(origMediaDevices);
     }
+    setPermissions(origPermissions);
   }
 }
 

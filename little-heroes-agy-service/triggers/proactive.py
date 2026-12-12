@@ -14,6 +14,7 @@ Called by:
 """
 from __future__ import annotations
 
+import logging
 import os
 import json
 from typing import Any, Optional
@@ -22,11 +23,15 @@ from pydantic import BaseModel, Field
 from google.antigravity import Agent, LocalAgentConfig, types
 from schemas import RexAgentResponse
 
+logger = logging.getLogger(__name__)
+
 
 class ProactiveTriggerResult(BaseModel):
     should_notify: bool = Field(description="Whether a notification/dialog should be presented.")
     trigger_type: str = Field(description="'bedtime_checkin' | 'morning_streak' | 'weekly_recap'")
     rex_message: RexAgentResponse = Field(description="Structured Rex message to deliver.")
+    degraded: bool = Field(default=False, description="Whether a static fallback message was used instead of AI output.")
+    fallback_reason: Optional[str] = Field(default=None, description="Short reason code when degraded is True.")
 
 
 PROACTIVE_SYSTEM_PROMPT = """\
@@ -89,6 +94,7 @@ async def evaluate_proactive_trigger(
             **auth_kwargs,
         )
         prompt = f"Bedtime check-in for {hero_name}. Evening teeth not brushed yet. Give a loving 1-sentence prompt to do the Sugar Fortress night battle before cozy bedtime!"
+        fallback_reason = "empty_structured_output"
         try:
             async with Agent(config) as agent:
                 resp = await agent.chat(prompt)
@@ -97,8 +103,31 @@ async def evaluate_proactive_trigger(
                     res = RexAgentResponse(**data)
                     res.suggested_action = "launch:battle"
                     return ProactiveTriggerResult(should_notify=True, trigger_type=trigger_type, rex_message=res)
-        except Exception:
-            pass
+                logger.warning(
+                    "Proactive trigger returned empty structured output; using fallback (trigger_type=%s, model_name=%s)",
+                    trigger_type,
+                    model_name,
+                    extra={
+                        "event": "proactive_trigger_fallback",
+                        "reason": "empty_structured_output",
+                        "trigger_type": trigger_type,
+                        "model_name": model_name,
+                    },
+                )
+        except Exception as exc:
+            fallback_reason = f"exception:{type(exc).__name__}"
+            logger.warning(
+                "Proactive trigger AI generation failed; using fallback (trigger_type=%s, model_name=%s)",
+                trigger_type,
+                model_name,
+                exc_info=True,
+                extra={
+                    "event": "proactive_trigger_fallback",
+                    "reason": fallback_reason,
+                    "trigger_type": trigger_type,
+                    "model_name": model_name,
+                },
+            )
 
         return ProactiveTriggerResult(
             should_notify=True,
@@ -108,7 +137,9 @@ async def evaluate_proactive_trigger(
                 emotion="curious",
                 voice_tone="energetic",
                 suggested_action="launch:battle"
-            )
+            ),
+            degraded=True,
+            fallback_reason=fallback_reason,
         )
 
     # ── Morning Streak ───────────────────────────────────────────────
@@ -121,6 +152,7 @@ async def evaluate_proactive_trigger(
             **auth_kwargs,
         )
         prompt = f"Morning greeting for {hero_name}. Current streak is {streak} days! Encourage them to start the day strong with their morning routine!"
+        fallback_reason = "empty_structured_output"
         try:
             async with Agent(config) as agent:
                 resp = await agent.chat(prompt)
@@ -129,8 +161,31 @@ async def evaluate_proactive_trigger(
                     res = RexAgentResponse(**data)
                     res.suggested_action = "navigate:quest_map"
                     return ProactiveTriggerResult(should_notify=True, trigger_type=trigger_type, rex_message=res)
-        except Exception:
-            pass
+                logger.warning(
+                    "Proactive trigger returned empty structured output; using fallback (trigger_type=%s, model_name=%s)",
+                    trigger_type,
+                    model_name,
+                    extra={
+                        "event": "proactive_trigger_fallback",
+                        "reason": "empty_structured_output",
+                        "trigger_type": trigger_type,
+                        "model_name": model_name,
+                    },
+                )
+        except Exception as exc:
+            fallback_reason = f"exception:{type(exc).__name__}"
+            logger.warning(
+                "Proactive trigger AI generation failed; using fallback (trigger_type=%s, model_name=%s)",
+                trigger_type,
+                model_name,
+                exc_info=True,
+                extra={
+                    "event": "proactive_trigger_fallback",
+                    "reason": fallback_reason,
+                    "trigger_type": trigger_type,
+                    "model_name": model_name,
+                },
+            )
 
         return ProactiveTriggerResult(
             should_notify=True,
@@ -140,7 +195,9 @@ async def evaluate_proactive_trigger(
                 emotion="excited",
                 voice_tone="energetic",
                 suggested_action="navigate:quest_map"
-            )
+            ),
+            degraded=True,
+            fallback_reason=fallback_reason,
         )
 
     # ── Weekly Recap ─────────────────────────────────────────────────

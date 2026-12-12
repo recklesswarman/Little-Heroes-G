@@ -12,7 +12,10 @@ Roles:
 from __future__ import annotations
 
 import json
+import logging
 import os
+
+logger = logging.getLogger(__name__)
 from typing import Any, Optional
 from pydantic import BaseModel, Field
 
@@ -118,7 +121,10 @@ async def get_battle_coach_advice(
             if data:
                 return BattleCoachResponse(**data)
     except Exception as exc:
-        print(f"[BattleCoach] Fallback triggered: {exc}")
+        logger.warning(
+            "BattleCoach fallback triggered",
+            extra={"event": "battle_coach_fallback", "error": str(exc)[:300]},
+        )
 
     return BattleCoachResponse(
         coach_text=f"ENAMEL POWER SURGE! Keep those circles moving, {hero_name}!",
