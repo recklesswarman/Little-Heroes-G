@@ -263,9 +263,9 @@ export function renderPetSanctuaryView() {
                 ? 'bg-primary text-slate-950 border-[#1b7a43] ring-2 ring-primary/60 scale-105'
                 : 'bg-surface-container-high hover:bg-surface-bright text-on-surface border-surface-container-highest hover:text-primary'
             }"
-            aria-label="Feed pet treats"
+            aria-label="Feed, pet treats"
           >
-            <span class="text-xl sm:text-2xl leading-none">🍎</span>
+            <span class="text-xl sm:text-2xl leading-none" aria-hidden="true">🍎</span>
             <span class="tracking-wide font-headline font-black">FEED</span>
           </button>
 
@@ -277,9 +277,9 @@ export function renderPetSanctuaryView() {
                 ? 'bg-tertiary text-slate-950 border-[#007b83] ring-2 ring-tertiary/60 scale-105'
                 : 'bg-surface-container-high hover:bg-surface-bright text-on-surface border-surface-container-highest hover:text-tertiary'
             }"
-            aria-label="Scrub in bubble lagoon"
+            aria-label="Bath, scrub in bubble lagoon"
           >
-            <span class="text-xl sm:text-2xl leading-none">🫧</span>
+            <span class="text-xl sm:text-2xl leading-none" aria-hidden="true">🫧</span>
             <span class="tracking-wide font-headline font-black">BATH</span>
           </button>
 
@@ -291,9 +291,9 @@ export function renderPetSanctuaryView() {
                 ? 'bg-secondary text-slate-950 border-[#b26a00] ring-2 ring-secondary/60 scale-105'
                 : 'bg-surface-container-high hover:bg-surface-bright text-on-surface border-surface-container-highest hover:text-secondary'
             }"
-            aria-label="Snap-on 3D forged gear"
+            aria-label="Gear, snap-on 3D forged gear"
           >
-            <span class="text-xl sm:text-2xl leading-none">🪞</span>
+            <span class="text-xl sm:text-2xl leading-none" aria-hidden="true">🪞</span>
             <span class="tracking-wide font-headline font-black">GEAR</span>
           </button>
 
@@ -305,9 +305,9 @@ export function renderPetSanctuaryView() {
                 ? 'bg-linear-to-r from-secondary to-primary text-slate-950 border-[#1b7a43] ring-2 ring-primary/60 scale-105'
                 : 'bg-surface-container-high hover:bg-surface-bright text-on-surface border-surface-container-highest hover:text-primary'
             }"
-            aria-label="24 Pet Companions Roster"
+            aria-label="Roster, 24 pet companions"
           >
-            <span class="text-xl sm:text-2xl leading-none">🐾</span>
+            <span class="text-xl sm:text-2xl leading-none" aria-hidden="true">🐾</span>
             <span class="tracking-wide font-headline font-black">ROSTER</span>
           </button>
 
@@ -319,9 +319,9 @@ export function renderPetSanctuaryView() {
                 ? 'bg-amber-400 text-slate-950 border-[#b7791f] ring-2 ring-amber-400/60 scale-105'
                 : 'bg-surface-container-high hover:bg-surface-bright text-on-surface border-surface-container-highest hover:text-amber-300'
             }"
-            aria-label="Send on Adventure"
+            aria-label="Explore, send on adventure"
           >
-            <span class="text-xl sm:text-2xl leading-none">🏕️</span>
+            <span class="text-xl sm:text-2xl leading-none" aria-hidden="true">🏕️</span>
             <span class="tracking-wide font-headline font-black">EXPLORE</span>
           </button>
 
@@ -333,9 +333,9 @@ export function renderPetSanctuaryView() {
                 ? 'bg-rose-400 text-slate-950 border-[#9b2c2c] ring-2 ring-rose-400/60 scale-105'
                 : 'bg-surface-container-high hover:bg-surface-bright text-on-surface border-surface-container-highest hover:text-rose-300'
             }"
-            aria-label="Companion Workout"
+            aria-label="Workout, companion workout"
           >
-            <span class="text-xl sm:text-2xl leading-none">💪</span>
+            <span class="text-xl sm:text-2xl leading-none" aria-hidden="true">💪</span>
             <span class="tracking-wide font-headline font-black">WORKOUT</span>
           </button>
         </nav>

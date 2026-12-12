@@ -29,6 +29,7 @@ import {
 } from '../data/petGearStudioData.js';
 import { getPetLevelData, calculatePetStatBonus } from '../data/petsData.js';
 import { preserveScrollPosition } from '../utils/scrollPreserve.js';
+import { renderTabList, renderToggleButton, attachTabListKeyboard } from '../utils/ariaControls.js';
 import { HYGIENE_BOSSES, DENTAL_BADGES } from '../data/hygieneBossesData.js';
 import { resolvePublicAssetUrl } from '../utils/assetUrl.js';
 import { setExplicitBossSelection } from './BattleView.js';
@@ -134,10 +135,16 @@ export function renderHeroHQView() {
 
       <div class="flex items-center gap-2">
         <!-- Day/Night Lighting Switch -->
-        <button id="hq-toggle-night-btn" class="px-3.5 py-2 min-h-[44px] rounded-2xl font-headline text-xs font-black border-2 transition-all flex items-center gap-1.5 chunky-btn-sm ${isNight ? 'bg-indigo-950 text-cyan-300 border-cyan-400 shadow-[0_0_15px_rgba(34,211,238,0.3)]' : 'bg-amber-100 text-amber-900 border-amber-400 hover:bg-amber-200'}">
+        ${renderToggleButton({
+          id: 'hq-toggle-night-btn',
+          pressed: isNight,
+          ariaLabel: isNight ? 'Night Starlight lighting' : 'Daylight Mode lighting',
+          className: `px-3.5 py-2 min-h-[44px] rounded-2xl font-headline text-xs font-black border-2 transition-all flex items-center gap-1.5 chunky-btn-sm ${isNight ? 'bg-indigo-950 text-cyan-300 border-cyan-400 shadow-[0_0_15px_rgba(34,211,238,0.3)]' : 'bg-amber-100 text-amber-900 border-amber-400 hover:bg-amber-200'}`,
+          content: `
           <span class="material-symbols-outlined text-base">${isNight ? 'bedtime' : 'light_mode'}</span>
           <span class="hidden sm:inline">${isNight ? 'Night Starlight' : 'Daylight Mode'}</span>
-        </button>
+        `
+        })}
 
         <!-- Redecorate Studio Button -->
         <button id="hq-open-redecorate-btn" class="bg-linear-to-r from-primary to-emerald-500 hover:from-primary/90 hover:to-emerald-400 text-on-primary px-4 py-2 min-h-[44px] rounded-2xl font-headline text-xs font-black border-2 border-emerald-300 shadow-md flex items-center gap-1.5 chunky-btn-sm">
@@ -596,19 +603,32 @@ function renderRedecorateDrawer(state) {
       </div>
 
       <!-- Category Filter Tabs -->
-      <div id="hq-cat-tab-bar" class="flex items-center gap-2 overflow-x-auto pb-1 no-scrollbar">
-        <button class="hq-cat-tab shrink-0 px-3.5 py-2 rounded-2xl font-headline text-xs font-black transition-all flex items-center gap-1.5 whitespace-nowrap chunky-btn-sm ${activeCategory === 'themes' ? 'bg-primary text-on-primary shadow-md' : 'bg-surface-bright text-on-surface-variant hover:bg-surface-container-highest'}" data-category="themes">
-          <span>🏛️</span> Themes
-        </button>
-        ${FURNITURE_SLOTS.map(slot => `
-          <button class="hq-cat-tab shrink-0 px-3.5 py-2 rounded-2xl font-headline text-xs font-black transition-all flex items-center gap-1.5 whitespace-nowrap chunky-btn-sm ${activeCategory === slot.id ? 'bg-primary text-on-primary shadow-md' : 'bg-surface-bright text-on-surface-variant hover:bg-surface-container-highest'}" data-category="${slot.id}">
-            <span>${slot.emoji}</span> ${slot.name}
-          </button>
-        `).join('')}
-      </div>
+      ${renderTabList({
+        id: 'hq-cat-tab-bar',
+        ariaLabel: 'Redecorate categories',
+        className: 'flex items-center gap-2 overflow-x-auto pb-1 no-scrollbar',
+        items: [
+          {
+            id: 'hq-cat-tab-themes',
+            controls: 'hq-cat-tabpanel-themes',
+            selected: activeCategory === 'themes',
+            dataAttrs: { 'data-category': 'themes' },
+            className: `hq-cat-tab shrink-0 px-3.5 py-2 rounded-2xl font-headline text-xs font-black transition-all flex items-center gap-1.5 whitespace-nowrap chunky-btn-sm ${activeCategory === 'themes' ? 'bg-primary text-on-primary shadow-md' : 'bg-surface-bright text-on-surface-variant hover:bg-surface-container-highest'}`,
+            content: '<span>🏛️</span> Themes'
+          },
+          ...FURNITURE_SLOTS.map((slot) => ({
+            id: `hq-cat-tab-${slot.id}`,
+            controls: `hq-cat-tabpanel-${slot.id}`,
+            selected: activeCategory === slot.id,
+            dataAttrs: { 'data-category': slot.id },
+            className: `hq-cat-tab shrink-0 px-3.5 py-2 rounded-2xl font-headline text-xs font-black transition-all flex items-center gap-1.5 whitespace-nowrap chunky-btn-sm ${activeCategory === slot.id ? 'bg-primary text-on-primary shadow-md' : 'bg-surface-bright text-on-surface-variant hover:bg-surface-container-highest'}`,
+            content: `<span>${slot.emoji}</span> ${slot.name}`
+          }))
+        ]
+      })}
 
       <!-- Items Grid -->
-      <div class="overflow-y-auto max-h-[50vh] pr-1 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+      <div id="hq-cat-tabpanel-${escapeHtml(activeCategory)}" role="tabpanel" aria-labelledby="hq-cat-tab-${escapeHtml(activeCategory)}" class="overflow-y-auto max-h-[50vh] pr-1 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
         ${activeCategory === 'themes' ? renderThemesGrid(heroHQ) : renderFurnitureGrid(activeCategory, heroHQ, coins)}
       </div>
 
@@ -1265,12 +1285,18 @@ export function attachHeroHQListeners() {
   }
 
   // 5. Category Tabs in Redecorate Drawer
+  const selectHqCatTab = (cat) => {
+    if (!cat) return;
+    Sound.bloop();
+    store.setHQRedecorateDrawer(true, cat);
+  };
   document.querySelectorAll('.hq-cat-tab').forEach(tab => {
     tab.addEventListener('click', () => {
-      const cat = tab.getAttribute('data-category');
-      Sound.bloop();
-      store.setHQRedecorateDrawer(true, cat);
+      selectHqCatTab(tab.getAttribute('data-category'));
     });
+  });
+  attachTabListKeyboard('hq-cat-tab-bar', (tabEl) => {
+    selectHqCatTab(tabEl.getAttribute('data-category'));
   });
   preserveScrollPosition('hq-cat-tab-bar');
 

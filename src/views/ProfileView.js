@@ -128,7 +128,13 @@ export function renderProfileView() {
   const allPets = state.pets || [];
   const activePet = allPets.find(p => String(p.id) === activePetId || p.key === activePetId) || getPetById(activePetId) || PETS_DATABASE[0];
   const petLevel = store.getPetLevel(activePet.id);
-  const unlockedPetsCount = (currentHero.unlockedPetIds || ['1']).length;
+  const unlockedPetsCount = (currentHero.unlockedPetIds || []).length;
+  const activeDifficulty = (currentHero.gameDifficulty || 'medium').toLowerCase();
+  const difficultyOptions = [
+    { id: 'easy', label: 'Easy (Toddler 3-4)' },
+    { id: 'medium', label: 'Medium (5-6)' },
+    { id: 'hard', label: 'Hard (7-9)' }
+  ];
 
   return `
     <div class="max-w-4xl mx-auto px-4 pt-4 pb-32 flex flex-col gap-6 animate-fade-in select-none">
@@ -195,6 +201,59 @@ export function renderProfileView() {
                 <span class="material-symbols-outlined text-sm">school</span>
                 Level: ${currentHero.gameDifficulty === 'easy' ? 'Easy (Toddler 3-4)' : currentHero.gameDifficulty === 'hard' ? 'Hard (7-9)' : 'Medium (5-6)'}
               </span>
+            </div>
+
+            <!-- Inline Hero Name & Learning Tier Personalization (No Parent PIN Required) -->
+            <div class="mt-3 flex flex-col gap-2.5 bg-slate-950/45 border border-white/15 rounded-2xl p-3 max-w-xl">
+              <div class="flex flex-col sm:flex-row sm:items-center gap-2">
+                <label for="profile-hero-name-input" class="text-[11px] font-black uppercase tracking-wider text-white/80 shrink-0">
+                  Hero Name
+                </label>
+                <div class="flex items-center gap-2 flex-1 min-w-0">
+                  <input
+                    id="profile-hero-name-input"
+                    type="text"
+                    maxlength="32"
+                    value="${escapeHtml(currentHero.name)}"
+                    placeholder="Enter hero name"
+                    class="flex-1 min-w-0 min-h-[44px] px-3.5 py-2 rounded-xl bg-slate-900/80 border-2 border-white/20 focus:border-primary focus:outline-none text-sm font-bold text-white placeholder:text-white/40"
+                  />
+                  <button
+                    id="profile-save-name-btn"
+                    type="button"
+                    class="min-h-[44px] px-4 py-2 rounded-xl bg-primary text-on-primary font-headline text-xs font-black active:scale-95 transition-transform shrink-0 cursor-pointer"
+                  >
+                    Save
+                  </button>
+                </div>
+              </div>
+
+              <div class="flex flex-col gap-1.5">
+                <span class="text-[11px] font-black uppercase tracking-wider text-white/80">
+                  Learning Tier
+                </span>
+                <div class="flex flex-wrap gap-2" role="group" aria-label="Learning Tier">
+                  ${difficultyOptions
+                    .map((opt) => {
+                      const isSelected = activeDifficulty === opt.id;
+                      return `
+                        <button
+                          type="button"
+                          data-profile-difficulty="${opt.id}"
+                          aria-pressed="${isSelected}"
+                          class="profile-difficulty-btn min-h-[44px] px-3.5 py-2 rounded-xl text-xs font-black border-2 transition-all active:scale-95 cursor-pointer ${
+                            isSelected
+                              ? 'bg-emerald-500 text-slate-950 border-emerald-400 shadow-sm'
+                              : 'bg-slate-900/70 text-white/85 border-white/20 hover:border-white/40'
+                          }"
+                        >
+                          ${opt.label}
+                        </button>
+                      `;
+                    })
+                    .join('')}
+                </div>
+              </div>
             </div>
 
             <!-- Profile Photo Upload & Options Buttons -->
@@ -567,6 +626,47 @@ export function attachProfileListeners() {
     sheetState.checking = false;
     sheetState.checkFailed = !check;
     store.notify();
+  });
+
+  // Inline Hero Name Editing (updates selectedHero and heroes[0] immediately without Parent PIN)
+  const heroNameInput = document.getElementById('profile-hero-name-input');
+  const saveNameBtn = document.getElementById('profile-save-name-btn');
+  const commitHeroName = () => {
+    if (!heroNameInput) return;
+    const nextName = heroNameInput.value.trim();
+    const hero = store.getState().selectedHero;
+    if (!hero || !nextName || nextName === hero.name) return;
+    store.editHero(hero.id, { name: nextName });
+    store.notify();
+  };
+  if (saveNameBtn) {
+    saveNameBtn.addEventListener('click', () => {
+      Sound.click();
+      commitHeroName();
+    });
+  }
+  if (heroNameInput) {
+    heroNameInput.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        commitHeroName();
+      }
+    });
+    heroNameInput.addEventListener('blur', () => {
+      commitHeroName();
+    });
+  }
+
+  // Inline Learning Tier Selector (updates selectedHero and heroes[0] immediately without Parent PIN)
+  document.querySelectorAll('.profile-difficulty-btn').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const nextTier = btn.getAttribute('data-profile-difficulty');
+      const hero = store.getState().selectedHero;
+      if (!hero || !nextTier || !['easy', 'medium', 'hard'].includes(nextTier)) return;
+      Sound.click();
+      store.editHero(hero.id, { gameDifficulty: nextTier });
+      store.notify();
+    });
   });
 
   // Reset Photo to Default 3D Avatar

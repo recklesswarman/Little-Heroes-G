@@ -12,6 +12,7 @@ import { Sound } from '../audio/sfx.js';
 import { wrapTappableWords, attachWordHelper } from '../services/wordHelperService.js';
 import { escapeHtml } from '../utils/escapeHtml.js';
 import { safeImageUrl } from '../utils/safeImageUrl.js';
+import { renderToggleButton } from '../utils/ariaControls.js';
 import { renderFormField } from '../utils/formFieldHelpers.js';
 
 import { BEDTIME_REALMS, BEDTIME_MORALS, CONSTELLATION_STICKERS, getBedtimeRealm } from '../data/bedtimeStoryData.js';
@@ -176,21 +177,33 @@ export function renderBedtimeStoryView() {
 
         <div class="flex items-center gap-1.5 sm:gap-2 shrink-0">
           <!-- Bedtime Lullaby Toggle -->
-          <button id="toggle-story-lullaby-btn" class="px-2.5 py-1.5 sm:px-3 sm:py-1.5 rounded-xl border border-surface-container-highest text-xs font-black flex items-center gap-1.5 transition-all shrink-0 ${
-            isLullabyOn ? 'bg-[#00d2d3]/20 text-[#00d2d3] border-[#00d2d3]/40 animate-pulse' : 'bg-[#0f2334] text-slate-400'
-          }">
+          ${renderToggleButton({
+            id: 'toggle-story-lullaby-btn',
+            pressed: Boolean(isLullabyOn),
+            ariaLabel: isLullabyOn ? 'Lullaby Playing' : 'Play Lullaby',
+            className: `px-2.5 py-1.5 sm:px-3 sm:py-1.5 rounded-xl border border-surface-container-highest text-xs font-black flex items-center gap-1.5 transition-all shrink-0 ${
+              isLullabyOn ? 'bg-[#00d2d3]/20 text-[#00d2d3] border-[#00d2d3]/40 animate-pulse' : 'bg-[#0f2334] text-slate-400'
+            }`,
+            content: `
             <span class="material-symbols-outlined text-sm">music_note</span>
             <span class="hidden md:inline">${isLullabyOn ? 'Lullaby Playing' : 'Play Lullaby'}</span>
-          </button>
+          `
+          })}
 
           <!-- Bookshelf Tab Button -->
-          <button id="view-bookshelf-tab-btn" class="px-2.5 py-1.5 sm:px-3 sm:py-1.5 rounded-xl ${
-            activeViewMode === 'bookshelf' ? 'bg-[#ffb961] text-black' : 'bg-[#0f2334] text-[#ffb961] hover:bg-[#1a3850]'
-          } border border-surface-container-highest text-xs font-black flex items-center gap-1.5 active:scale-95 transition-all shrink-0">
+          ${renderToggleButton({
+            id: 'view-bookshelf-tab-btn',
+            pressed: activeViewMode === 'bookshelf',
+            ariaLabel: `Bookshelf (${library.length})`,
+            className: `px-2.5 py-1.5 sm:px-3 sm:py-1.5 rounded-xl ${
+              activeViewMode === 'bookshelf' ? 'bg-[#ffb961] text-black' : 'bg-[#0f2334] text-[#ffb961] hover:bg-[#1a3850]'
+            } border border-surface-container-highest text-xs font-black flex items-center gap-1.5 active:scale-95 transition-all shrink-0`,
+            content: `
             <span class="material-symbols-outlined text-sm">auto_stories</span>
             <span class="hidden sm:inline">Bookshelf (${library.length})</span>
             <span class="sm:hidden font-black">${library.length}</span>
-          </button>
+          `
+          })}
         </div>
       </header>
 
