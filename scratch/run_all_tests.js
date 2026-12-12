@@ -56,6 +56,7 @@ const testFiles = [
   'scratch/verify_pending_approval_repair_push.mjs',
   'scratch/verify_pet_stats_isolated_per_kid.mjs',
   'scratch/verify_custom_pets_persist.mjs',
+  'scratch/verify_custom_pet_lookups.mjs',
   'scratch/test_world_adventure_map.cjs',
   'scratch/verify_dynamic_chore_waypoints.mjs',
   'scratch/test_bedtime_storybook.cjs',
