@@ -38,7 +38,7 @@
     "express": "^5.2.1",
     "express-rate-limit": "^8.7.3",
     "firebase": "^12.19.0",
-    "firebase-admin": "^14.4.0",
+    "firebase-admin": "^14.6.0",
     "lottie-web": "^5.13.0",
     "ws": "^8.23.1"
   },
