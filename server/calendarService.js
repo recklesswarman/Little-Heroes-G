@@ -61,37 +61,60 @@ export function sanitizeHeroes(raw) {
 
 export function createCalendarService({ env = process.env, fetchImpl = globalThis.fetch, now = () => Date.now(), weather = defaultWeather, schoolCalendar = defaultSchoolCalendar, logger = null } = {}) {
   let cache = { at: 0, url: '', events: null };
+  let inFlight = null;
+  let inFlightUrl = '';
 
   async function loadEvents() {
     const { icsUrl, timeZone } = getCalendarConfig(env);
     if (!icsUrl) return null;
     if (cache.events && cache.url === icsUrl && now() - cache.at < CACHE_MS) return cache.events;
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS);
-    try {
-      const res = await fetchImpl(icsUrl, { signal: controller.signal, headers: { Accept: 'text/calendar' } });
-      if (!res.ok) throw new Error(`calendar returned ${res.status}`);
-      const text = await res.text();
-      if (text.length > MAX_ICS_BYTES) throw new Error('calendar is too big');
-      const events = parseIcs(text, { timeZone });
-      cache = { at: now(), url: icsUrl, events };
-      return events;
-    } catch (err) {
-      // Keep the last good copy for a while rather than emptying the fridge on a blip.
-      if (cache.events && now() - cache.at < 6 * CACHE_MS) return cache.events;
-      throw err;
-    } finally {
-      clearTimeout(timer);
-    }
+    if (inFlight && inFlightUrl === icsUrl) return inFlight;
+    inFlightUrl = icsUrl;
+    const p = (async () => {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS);
+      try {
+        const res = await fetchImpl(icsUrl, { signal: controller.signal, headers: { Accept: 'text/calendar' } });
+        if (!res.ok) throw new Error(`calendar returned ${res.status}`);
+        const text = await res.text();
+        if (text.length > MAX_ICS_BYTES) throw new Error('calendar is too big');
+        const events = parseIcs(text, { timeZone });
+        cache = { at: now(), url: icsUrl, events };
+        return events;
+      } catch (err) {
+        // Keep the last good copy for a while rather than emptying the fridge on a blip.
+        if (cache.events && now() - cache.at < 6 * CACHE_MS) return cache.events;
+        throw err;
+      } finally {
+        clearTimeout(timer);
+        if (inFlight === p) {
+          inFlight = null;
+          inFlightUrl = '';
+        }
+      }
+    })();
+    inFlight = p;
+    return p;
   }
 
   /** The plan for these kids, or { configured:false } when no calendar is set up here. */
   async function plan(heroes, { days = 7, month = false } = {}) {
-    const events = await loadEvents();
+    const { icsUrl, timeZone } = getCalendarConfig(env);
+    if (!icsUrl) return { configured: false, events: [], prepTasks: [] };
+    let weatherPromise = Promise.resolve(null);
+    if (weather?.get) {
+      try {
+        weatherPromise = Promise.resolve(weather.get()).catch(() => null);
+      } catch {
+        weatherPromise = Promise.resolve(null);
+      }
+    }
+    const [events, forecast, schoolCal] = await Promise.all([
+      loadEvents(),
+      weatherPromise,
+      Promise.resolve().then(() => schoolCalendar())
+    ]);
     if (!events) return { configured: false, events: [], prepTasks: [] };
-    const { timeZone } = getCalendarConfig(env);
-    const forecast = weather ? await weather.get().catch(() => null) : null;
-    const schoolCal = await schoolCalendar();
     return {
       configured: true,
       ...buildCalendarPlan(events, sanitizeHeroes(heroes), { now: now(), days, timeZone, month, weather: forecast, schoolCalendar: schoolCal })
