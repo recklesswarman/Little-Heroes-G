@@ -149,20 +149,32 @@ class TestAgyHealthAndErrors(unittest.TestCase):
             self.assertEqual(res.status_code, 503)
             self.assertIn("unavailable", res.json()["detail"].lower())
 
-    def test_specialist_agents_and_proactive_propagate_503_on_error(self):
-        # All 4 specialist agents + proactive triggers use the stubbed Agent which raises RuntimeError.
+    def test_specialist_agents_propagate_503_and_proactive_reports_degraded_on_error(self):
+        # All 4 specialist agents use the stubbed Agent which raises RuntimeError -> HTTP 503.
         cases = [
             ("/api/rex/battle-coach", {"bossId": "sugar_bandit", "heroName": "Leo"}),
             ("/api/rex/quest-guide", {"heroName": "Leo", "level": 2}),
             ("/api/rex/bedtime-story", {"heroName": "Leo", "actNumber": 1}),
             ("/api/rex/parent-report", {"childName": "Leo", "weekLabel": "This Week"}),
-            ("/api/rex/proactive", {"triggerType": "bedtime_checkin", "heroName": "Leo", "brushedEveningToday": False}),
-            ("/api/rex/proactive", {"triggerType": "morning_streak", "heroName": "Leo", "streak": 4}),
         ]
         for path, payload in cases:
-            with self.subTest(path=path, trigger=payload.get("triggerType")):
+            with self.subTest(path=path):
                 res = self.client.post(path, json=payload)
                 self.assertEqual(res.status_code, 503, f"Expected 503 for {path}, got {res.status_code}: {res.text}")
+
+        # Proactive triggers use explicit degraded telemetry (degraded=True + fallback_reason)
+        # verified by scratch/verify_fail_closed_safety_telemetry.mjs.
+        proactive_cases = [
+            {"triggerType": "bedtime_checkin", "heroName": "Leo", "brushedEveningToday": False},
+            {"triggerType": "morning_streak", "heroName": "Leo", "streak": 4},
+        ]
+        for payload in proactive_cases:
+            with self.subTest(path="/api/rex/proactive", trigger=payload["triggerType"]):
+                res = self.client.post("/api/rex/proactive", json=payload)
+                self.assertEqual(res.status_code, 200)
+                body = res.json()
+                self.assertTrue(body["degraded"])
+                self.assertEqual(body["fallback_reason"], "exception:RuntimeError")
 
 
 if __name__ == "__main__":

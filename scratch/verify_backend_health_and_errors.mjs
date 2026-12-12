@@ -229,11 +229,12 @@ await test('server.js wires /readyz, redirect exemption, error middleware, and n
 // ── 2. server/voiceLabService.js ─────────────────────────────────────────────
 
 await test('handleVoiceStatusRequest returns 200 when both whisper & piper are reachable and 503 otherwise', async () => {
+  const localReq = { socket: { remoteAddress: '127.0.0.1' } };
   const okHandler = createVoiceStatusHandler({
     fetchImpl: async () => ({ status: 200 })
   });
   const resOk = mockRes();
-  await okHandler({}, resOk);
+  await okHandler(localReq, resOk);
   assert.equal(resOk.statusCode, 200);
   assert.equal(resOk.body.ok, true);
   assert.equal(resOk.body.whisper.reachable, true);
@@ -246,7 +247,7 @@ await test('handleVoiceStatusRequest returns 200 when both whisper & piper are r
     }
   });
   const resPartial = mockRes();
-  await partialHandler({}, resPartial);
+  await partialHandler(localReq, resPartial);
   assert.equal(resPartial.statusCode, 503);
   assert.equal(resPartial.body.ok, false);
   assert.equal(resPartial.body.whisper.reachable, true);
@@ -256,7 +257,7 @@ await test('handleVoiceStatusRequest returns 200 when both whisper & piper are r
     fetchImpl: async () => { throw new Error('ECONNREFUSED'); }
   });
   const resDown = mockRes();
-  await downHandler({}, resDown);
+  await downHandler(localReq, resDown);
   assert.equal(resDown.statusCode, 503);
   assert.equal(resDown.body.ok, false);
 });
