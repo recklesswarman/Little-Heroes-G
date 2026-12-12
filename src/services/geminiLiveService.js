@@ -8,6 +8,7 @@ import { speakCompanion, isRexSpeaking } from './voiceService.js';
 import { triggerInteractiveCelebration } from '../components/InteractiveCelebrationOverlay.js';
 import { lacksLiveWebSocketBridge } from '../utils/hostUtils.js';
 import { checkCompanionRules } from './companionSafety.js';
+import { reportError, ignoreExpectedError } from './telemetryService.js';
 import { streamLifecycleMonitor, classifyWsCloseCode } from './streamLifecycleMonitor.js';
 
 // How long a kid can think about a quest question before Rex offers a hint.
@@ -81,7 +82,7 @@ class GeminiLiveService {
       if (this.audioInputContext && this.audioInputContext.state === 'suspended') {
         await this.audioInputContext.resume();
       }
-    } catch {}
+    } catch (err) { ignoreExpectedError('geminiLiveService_fallback', err); }
   }
 
   setQuestContext(context) {
@@ -181,8 +182,8 @@ class GeminiLiveService {
       try {
         import('./rexCompanionEngine.js').then(({ rexEngine }) => {
           rexEngine.tryHandleInGameSpeech(text);
-        }).catch(() => {});
-      } catch {}
+        }).catch((err) => reportError(err, { service: 'geminiLiveService', op: 'importRexEngine.speech' }));
+      } catch (err) { ignoreExpectedError('rex_engine_speech_sync', err); }
     }
   }
 
@@ -196,7 +197,7 @@ class GeminiLiveService {
     } else {
       this.updateStatus('listening', `Talk Freely 🗣️ Speak anytime, ${petName} is listening!`);
     }
-    try { Sound.click(); } catch {}
+    try { Sound.click(); } catch (err) { ignoreExpectedError('sound_click', err); }
   }
 
   startWalkieRecording() {
@@ -205,15 +206,15 @@ class GeminiLiveService {
     store.setLiveRexState({ walkieState: 'recording' }, true);
     const petName = store.getActivePet?.()?.name || 'Rex';
     this.updateStatus('listening', `📻 Recording Walkie-Talkie! Speak to ${petName}...`);
-    try { Sound.pop(); } catch {}
+    try { Sound.pop(); } catch (err) { ignoreExpectedError('sound_pop', err); }
 
     // In speech recognition fallback mode, start listening
     if (!this.isConnected) {
       try {
         import('./rexCompanionEngine.js').then(({ rexEngine }) => {
           rexEngine.startWalkieRecording?.();
-        }).catch(() => {});
-      } catch {}
+        }).catch((err) => reportError(err, { service: 'geminiLiveService', op: 'importRexEngine.startWalkie' }));
+      } catch (err) { ignoreExpectedError('rex_engine_start_walkie', err); }
     }
   }
 
@@ -224,20 +225,20 @@ class GeminiLiveService {
     store.setLiveRexState({ walkieState: 'idle' }, true);
     const petName = store.getActivePet?.()?.name || 'Rex';
     this.updateStatus('thinking', `Over and out! 📻 ${petName} is thinking...`);
-    try { Sound.chirp(); } catch {}
+    try { Sound.chirp(); } catch (err) { ignoreExpectedError('sound_chirp', err); }
 
     // If connected via Gemini Live WebSocket, tell model turn is complete
     if (this.ws && this.ws.readyState === WebSocket.OPEN) {
       try {
         this.ws.send(JSON.stringify({ clientContent: { turnComplete: true } }));
-      } catch {}
+      } catch (err) { reportError(err, { service: 'geminiLiveService', op: 'ws.send.turnComplete' }); }
     } else {
       // In speech recognition fallback mode, finish recording and process
       try {
         import('./rexCompanionEngine.js').then(({ rexEngine }) => {
           rexEngine.finishWalkieRecording?.();
-        }).catch(() => {});
-      } catch {}
+        }).catch((err) => reportError(err, { service: 'geminiLiveService', op: 'importRexEngine.finishWalkie' }));
+      } catch (err) { ignoreExpectedError('rex_engine_finish_walkie', err); }
     }
   }
 
@@ -246,7 +247,7 @@ class GeminiLiveService {
     this.stopAudioPlayback();
     const petName = store.getActivePet?.()?.name || 'Rex';
     this.updateStatus('listening', `Tap to talk! ${petName} is listening!`);
-    try { Sound.chirp(); } catch {}
+    try { Sound.chirp(); } catch (err) { ignoreExpectedError('sound_chirp', err); }
   }
 
   async connect(preferredPetId = null) {
@@ -291,7 +292,7 @@ class GeminiLiveService {
           }
         }
         if (this.audioOutputContext && this.audioOutputContext.state === 'suspended') {
-          this.audioOutputContext.resume().catch(() => {});
+          this.audioOutputContext.resume().catch((err) => ignoreExpectedError('audio_context_resume_autoplay', err));
         }
 
         // 2. Connect to server-side Gemini 3.1 Live WebSocket bridge
@@ -345,7 +346,7 @@ class GeminiLiveService {
                 this.isConnecting = false;
                 this.startMicrophone().then(() => {
                   this.updateStatus('listening', `${petName} is listening! Speak now!`);
-                  try { Sound.chirp(); } catch {}
+                  try { Sound.chirp(); } catch (err) { ignoreExpectedError('geminiLiveService_fallback', err); }
                   if (this.currentQuestContext) {
                     this.sendQuestContextUpdate(this.currentQuestContext);
                   }
@@ -358,7 +359,7 @@ class GeminiLiveService {
               }
               return;
             }
-          } catch {}
+          } catch (err) { ignoreExpectedError('geminiLiveService_fallback', err); }
           this.handleServerMessage(event.data);
         };
 
@@ -508,22 +509,22 @@ class GeminiLiveService {
       try {
         this.audioWorkletNode.port.onmessage = null;
         this.audioWorkletNode.port.close();
-      } catch {}
+      } catch (err) { ignoreExpectedError('geminiLiveService_fallback', err); }
       try {
         this.audioWorkletNode.disconnect();
-      } catch {}
+      } catch (err) { ignoreExpectedError('geminiLiveService_fallback', err); }
       this.audioWorkletNode = null;
     }
     if (this.mediaStreamSource) {
       try {
         this.mediaStreamSource.disconnect();
-      } catch {}
+      } catch (err) { ignoreExpectedError('geminiLiveService_fallback', err); }
       this.mediaStreamSource = null;
     }
     if (this.silentGainNode) {
       try {
         this.silentGainNode.disconnect();
-      } catch {}
+      } catch (err) { ignoreExpectedError('geminiLiveService_fallback', err); }
       this.silentGainNode = null;
     }
     if (this.mediaStream) {
@@ -533,7 +534,7 @@ class GeminiLiveService {
     if (this.audioInputContext && this.audioInputContext.state !== 'closed') {
       try {
         this.audioInputContext.close();
-      } catch {}
+      } catch (err) { ignoreExpectedError('geminiLiveService_fallback', err); }
       this.audioInputContext = null;
     }
   }
@@ -559,7 +560,7 @@ class GeminiLiveService {
             ? `Walkie-Talkie 📻 Tap button to speak to ${petName}!`
             : `Talk Freely 🗣️ Speak anytime, ${petName} is listening!`;
           this.updateStatus(this.voiceMode === 'walkie' ? 'idle' : 'listening', msg);
-          try { Sound.chirp(); } catch {}
+          try { Sound.chirp(); } catch (err) { ignoreExpectedError('geminiLiveService_fallback', err); }
           if (this.currentQuestContext) {
             this.sendQuestContextUpdate(this.currentQuestContext);
           }
@@ -607,8 +608,8 @@ class GeminiLiveService {
         try {
           import('./rexCompanionEngine.js').then(({ rexEngine }) => {
             rexEngine.tryHandleInGameSpeech(data.userText);
-          }).catch(() => {});
-        } catch {}
+          }).catch((err) => ignoreExpectedError('geminiLiveService_fallback', err));
+        } catch (err) { ignoreExpectedError('geminiLiveService_fallback', err); }
       }
 
       // 6. Turn Complete
@@ -702,7 +703,7 @@ class GeminiLiveService {
       try {
         source.stop();
         source.disconnect();
-      } catch {}
+      } catch (err) { ignoreExpectedError('geminiLiveService_fallback', err); }
     }
     this.activeAudioSources = [];
     if (this.audioOutputContext) {
@@ -723,7 +724,7 @@ class GeminiLiveService {
     this.cleanup();
     const petName = store.getActivePet?.()?.name || 'Rex the Dino';
     this.updateStatus('idle', `${petName} is resting. Tap to talk!`);
-    try { Sound.chirp(); } catch {}
+    try { Sound.chirp(); } catch (err) { ignoreExpectedError('geminiLiveService_fallback', err); }
   }
 
   cleanup() {
@@ -737,7 +738,7 @@ class GeminiLiveService {
     if (this.ws) {
       try {
         this.ws.close();
-      } catch {}
+      } catch (err) { ignoreExpectedError('geminiLiveService_fallback', err); }
       this.ws = null;
     }
     this._manualDisconnect = false;
@@ -826,7 +827,7 @@ class GeminiLiveService {
             return cfRes.reply;
           }
         }
-      } catch {}
+      } catch (err) { ignoreExpectedError('geminiLiveService_fallback', err); }
 
       const clean = promptText.toLowerCase();
       let fallback = `*Happy roar!* You are doing super, Little Hero! Let's do our quests together!`;

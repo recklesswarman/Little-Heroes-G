@@ -1,3 +1,4 @@
+import { ignoreExpectedError } from './telemetryService.js';
 // Lottie reward animations for finished tasks, reward claims and boss-battle wins.
 //
 // The store fires `lh:celebrate` window events (store.celebrate(kind)); this
@@ -46,7 +47,7 @@ function loadLottie() {
 function stopActive() {
   if (!active) return;
   clearTimeout(active.timer);
-  try { active.anim?.destroy(); } catch { /* already gone */ }
+  try { active.anim?.destroy(); } catch (err) { ignoreExpectedError('rewardAnimationService_fallback', err); }
   active.el?.remove();
   active = null;
 }

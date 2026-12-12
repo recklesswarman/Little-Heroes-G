@@ -20,6 +20,7 @@
 
 import * as firestoreMod from 'firebase/firestore';
 import { db, isFirebaseAvailable } from '../config/firebase.js';
+import { reportError, ignoreExpectedError } from './telemetryService.js';
 import { streamLifecycleMonitor } from './streamLifecycleMonitor.js';
 import {
   DOMAIN_SYNC_MODE_FIELD,
@@ -103,7 +104,7 @@ function _attach(sub, gen = _generation) {
   const handle = streamLifecycleMonitor.superviseSnapshot(sub, supervisorOptions);
   const stopHandle = () => handle.stop();
   if (!_active || gen !== _generation) {
-    try { stopHandle(); } catch { /* ignore */ }
+    try { stopHandle(); } catch (err) { ignoreExpectedError('domain_sync_stale_stop', err); }
     if (_unsubs[sub] === stopHandle) _unsubs[sub] = null;
   } else {
     _unsubs[sub] = stopHandle;
@@ -138,7 +139,7 @@ export function stop() {
   _generation++;
   for (const sub of DOMAIN_SUBCOLLECTIONS) {
     if (_unsubs[sub]) {
-      try { _unsubs[sub](); } catch { /* ignore */ }
+      try { _unsubs[sub](); } catch (err) { ignoreExpectedError('domain_sync_unsubscribe', err); }
       _unsubs[sub] = null;
     }
     _seen[sub] = false;
@@ -196,7 +197,7 @@ export function pushDomains(state) {
     return { written, deleted };
   };
   const next = _writing.then(run, run);
-  _writing = next.catch(() => {});
+  _writing = next.catch((err) => reportError(err, { service: 'domainSyncService', op: 'pushDomains' }));
   return next;
 }
 

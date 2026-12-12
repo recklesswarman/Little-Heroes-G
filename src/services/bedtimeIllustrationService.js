@@ -13,6 +13,7 @@ import {
 } from '../../shared/storyEngine/scenes.js';
 import { DEFAULT_HERO_LOOK_DETAILED } from '../../shared/storyEngine/avatarLook.js';
 import { checkPicturePose, shouldRedrawForPose, redrawLine, petColourMismatch, poseCheckEnabled } from './picturePoseCheck.js';
+import { ignoreExpectedError } from './telemetryService.js';
 
 const clientIllustrationCache = new Map();
 
@@ -374,9 +375,7 @@ export class BedtimeIllustrationService {
                   imageUrl = data.imageUrl;
                 }
               }
-            } catch (proxyErr) {
-              // Ignored
-            }
+            } catch (proxyErr) { ignoreExpectedError('bedtimeIllustrationService_fallback', proxyErr); }
           }
           return imageUrl;
         };

@@ -22,6 +22,7 @@ import {
 } from "firebase/storage";
 import { storage, isStorageAvailable, firebaseConfig } from "../config/firebase.js";
 import { sendThrottledOpsAlert } from "./parentNotifyService.js";
+import { ignoreExpectedError } from "./telemetryService.js";
 
 // Attribution tag for Google Cloud Storage operations
 const STORAGE_ATTRIBUTION_METADATA = {
@@ -411,13 +412,13 @@ class FirebaseStorageService {
         errorCode,
         reason
       }));
-    } catch {
-      // non-blocking telemetry
+    } catch (logErr) {
+      ignoreExpectedError('firebase_storage_fallback_log', logErr);
     }
     sendThrottledOpsAlert('firebase_storage_fallback', {
       kidName: 'Firebase Storage',
       title: `${operation}: ${errorCode}`
-    }).catch(() => {});
+    }).catch((alertErr) => ignoreExpectedError('firebase_storage_fallback_alert', alertErr));
   }
 
   _handleFallbackUpload(path, fileOrBlob) {

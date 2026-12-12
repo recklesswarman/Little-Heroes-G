@@ -4,6 +4,7 @@
 // screens work offline and don't hammer MealViewer.
 import { parseMealViewer, sanitizeSchoolMenu, mealViewerUrl, addDays, isSchoolSlug, DEFAULT_SCHOOL } from '../../shared/schoolMenu.js';
 import { serverApiUrl } from './serverApi.js';
+import { ignoreExpectedError } from './telemetryService.js';
 
 const TTL_MS = 3 * 60 * 60 * 1000;
 const CACHE_PREFIX = 'lh-school-menu:';
@@ -29,7 +30,7 @@ function writeCache(key, body) {
   memory.set(key, entry);
   try {
     globalThis.localStorage?.setItem(CACHE_PREFIX + key, JSON.stringify(entry));
-  } catch {}
+  } catch (err) { ignoreExpectedError('schoolMenuService_fallback', err); }
 }
 
 /**
@@ -49,7 +50,7 @@ export async function loadSchoolMenu({ slug = DEFAULT_SCHOOL.slug, from, days = 
       writeCache(key, body);
       return body;
     }
-  } catch {}
+  } catch (err) { ignoreExpectedError('schoolMenuService_fallback', err); }
   try {
     const res = await fetchImpl(serverApiUrl(`/api/meals/school?school=${encodeURIComponent(school)}&from=${from}&days=${days}`), { cache: 'no-store' });
     if (res.ok) {
@@ -57,7 +58,7 @@ export async function loadSchoolMenu({ slug = DEFAULT_SCHOOL.slug, from, days = 
       writeCache(key, body);
       return body;
     }
-  } catch {}
+  } catch (err) { ignoreExpectedError('schoolMenuService_fallback', err); }
   return hit?.body || null;
 }
 

@@ -5,6 +5,7 @@
 import { Sound } from '../audio/sfx.js';
 import { speakRex } from './voiceService.js';
 import confetti from 'canvas-confetti';
+import { ignoreExpectedError } from './telemetryService.js';
 import { isWebGLSupported } from '../utils/webglSupport.js';
 
 export { isWebGLSupported };
@@ -430,7 +431,7 @@ export class Pet3DInteractiveCanvas {
         spread: 90,
         origin: { y: 0.6 }
       });
-    } catch (e) {}
+    } catch (e) { ignoreExpectedError('pet3DService_fallback', e); }
   }
 
   startLoop() {

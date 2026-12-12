@@ -9,6 +9,7 @@ import { getPetById, PETS_DATABASE } from "../data/petsData.js";
 import { askRexAgent, applyRexActions } from './rexAgentClient.js';
 import { rexUrl } from "./serverApi.js";
 import { guardOutgoingMessage, guardRexData, guardReplyText, guardTextField, householdAvoidTopics, logServerSafetyEvents, admitCompanionTurn } from './companionSafety.js';
+import { ignoreExpectedError } from './telemetryService.js';
 
 // Initialize functions using centralized configuration with explicit us-central1 region
 let functions = existingFunctions;
@@ -217,7 +218,7 @@ export async function talkToRexAGY(message, heroId = null, petId = null) {
     }
     const user = (await ensureAuthReady?.()) || auth?.currentUser || null;
     if (!user && auth) {
-      try { await signInAnonymously(auth); } catch {}
+      try { await signInAnonymously(auth); } catch (err) { ignoreExpectedError('heroAgentService_fallback', err); }
     }
     if (auth && !auth.currentUser) {
       throw new Error("Firebase auth required for chatWithPet");

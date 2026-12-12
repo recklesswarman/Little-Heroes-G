@@ -20,6 +20,7 @@ import {
 import { bedtimeIllustrationService, prepareReferenceImage, cropReferenceImage, isReferenceCandidate, IMAGE_MODEL } from './bedtimeIllustrationService.js';
 import { checkPicturePose, sheetRejected, poseCheckEnabled, petColourMismatch } from './picturePoseCheck.js';
 import { skinFamily, sheetMissingPet } from '../../shared/storyEngine/picturePose.js';
+import { ignoreExpectedError } from './telemetryService.js';
 
 const KEY_PREFIX = 'lh_story_sheet_';
 // A new sheet whose pet is missing or came out clearly the wrong colour, or that has painted text or pink/purple, is drawn again (new seed), at most this many times in all.
@@ -43,7 +44,7 @@ function readSaved(heroId) {
 }
 
 function save(heroId, value) {
-  try { storage()?.setItem(KEY_PREFIX + heroId, JSON.stringify(value)); } catch { /* storage full or blocked: the sheet is redrawn next time */ }
+  try { storage()?.setItem(KEY_PREFIX + heroId, JSON.stringify(value)); } catch (err) { ignoreExpectedError('characterSheetService_fallback', err); }
 }
 
 /** The look inputs for a kid: { heroId, heroLook, petId, petSpecies }. */
@@ -130,7 +131,7 @@ export function ensureCharacterSheet(look, { redraw = false, fetchImpl = globalT
           try {
             const c = await crop(saved.image);
             if (isReferenceCandidate(c)) save(l.heroId, { ...saved, crop: c });
-          } catch { /* the whole sheet is used */ }
+          } catch (err) { ignoreExpectedError('characterSheetService_fallback', err); }
           return existing;
         })();
       }

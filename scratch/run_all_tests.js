@@ -266,6 +266,8 @@ const testFiles = [
   'scratch/verify_label_in_name.mjs',
   // Guided first-visit hero setup wizard & inline profile editing:
   'scratch/verify_onboarding_and_inline_profile_edit.mjs',
+  // First-party error telemetry beacon, reportError helper, and silent-catch lint guard:
+  'scratch/verify_error_telemetry.mjs',
   // Sanctuary hub consolidation, unified 4-slot gear state, legacy redirects & ProfileView theme dedup:
   'scratch/verify_sanctuary_hub_and_gear_consolidation.mjs'
 ];

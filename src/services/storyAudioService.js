@@ -5,6 +5,7 @@
 // (Piper or the browser's) reads it, exactly as before.
 import { serverApiUrl } from './serverApi.js';
 import { speakCompanion, stopCompanionAudio } from './voiceService.js';
+import { ignoreExpectedError } from './telemetryService.js';
 
 const POLL_MS = 10000;
 const POLL_FOR_MS = 6 * 60 * 1000;
@@ -92,7 +93,7 @@ export function stopStoryAudio() {
   const p = playing;
   playing = null;
   if (!p) return;
-  try { p.audio.pause(); } catch { /* already stopped */ }
+  try { p.audio.pause(); } catch (err) { ignoreExpectedError('storyAudioService_fallback', err); }
   p.finish(false);
 }
 

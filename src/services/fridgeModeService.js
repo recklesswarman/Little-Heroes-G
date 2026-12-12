@@ -1,3 +1,4 @@
+import { ignoreExpectedError } from './telemetryService.js';
 // Fridge mode: a per-device switch (top header 🧊 button) that turns this tablet into the
 // Fridge Display. It is saved on this device only, so the kitchen tablet stays a fridge board
 // after a reload or restart while the kids' tablets keep the normal app.
@@ -18,6 +19,6 @@ export function setFridgeMode(on) {
     const s = storage();
     if (on) s?.setItem(FRIDGE_MODE_KEY, 'on');
     else s?.removeItem(FRIDGE_MODE_KEY);
-  } catch { /* private window: works until reload */ }
+  } catch (err) { ignoreExpectedError('fridgeModeService_fallback', err); }
   return Boolean(on);
 }

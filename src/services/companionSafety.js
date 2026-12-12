@@ -5,6 +5,7 @@
 
 import { store, UNLIMITED_COMPANION_TURNS } from '../state/store.js';
 import { guardChildMessage, guardCompanionReply, safeCompanionLine, cleanTopics, TECHNICAL_REASONS } from '../../shared/storyEngine/companionGuard.js';
+import { ignoreExpectedError } from './telemetryService.js';
 
 /** The household's topics to avoid (Story Controls + the Rex Restricted Topics rule). Never throws. */
 export function householdAvoidTopics() {
@@ -41,13 +42,13 @@ export function checkCompanionRules({ heroId = null, petName = 'Rex', childName 
 export function admitCompanionTurn(ctx = {}) {
   const gate = checkCompanionRules(ctx);
   if (gate.ok && ctx.heroId) {
-    try { store.countCompanionTurn(ctx.heroId); } catch { /* counting is best effort */ }
+    try { store.countCompanionTurn(ctx.heroId); } catch (err) { ignoreExpectedError('companionSafety_fallback', err); }
   }
   return gate;
 }
 
 function logEvent(kind, reason, heroId) {
-  try { store.logStorySafetyEvent({ kind, reason, heroId }); } catch { /* the log is best effort */ }
+  try { store.logStorySafetyEvent({ kind, reason, heroId }); } catch (err) { ignoreExpectedError('companionSafety_fallback', err); }
 }
 
 /** Events a server reported (reason codes only) go into the parent's safety log. */

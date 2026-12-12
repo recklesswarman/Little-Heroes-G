@@ -3,6 +3,7 @@ import { db, isFirebaseAvailable, ensureAuthReady, auth } from "../config/fireba
 import { store } from "../state/store.js";
 import { isQuotaExhaustedGlobal, markQuotaExhaustedGlobal, isQuotaError } from "./firestoreSyncService.js";
 import { secureRandomHex } from "../utils/secureRandom.js";
+import { reportError } from "./telemetryService.js";
 
 const LINK_SESSION_STORAGE_KEY = 'stitch_persistent_link_session';
 // 30 days sliding window duration (in milliseconds)
@@ -216,7 +217,7 @@ class PersistentLinkService {
     this.saveLocalSession(this.session);
 
     // Update cloud record
-    await this.syncPersistentLinkToCloud(this.session).catch(() => {});
+    await this.syncPersistentLinkToCloud(this.session).catch((err) => reportError(err, { service: 'persistentLinkService', op: 'syncPersistentLinkToCloud', severity: 'warning' }));
     console.log(`⏳ Persistent link sliding window extended for ${this.session.householdCode} (Expires: ${new Date(this.session.expiresAt).toLocaleDateString()})`);
   }
 
