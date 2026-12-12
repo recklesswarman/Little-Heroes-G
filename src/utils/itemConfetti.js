@@ -1,4 +1,6 @@
 // Confetti in the shape of the item itself (emoji or a simple star/gem path). Lazy-loaded, skipped with reduced motion.
+import { prefersReducedMotion } from './reducedMotion.js';
+
 const CATEGORY_COLORS = {
   weapons: ['#06b6d4', '#3b82f6', '#fbbf24'],
   loot: ['#fbbf24', '#10b981', '#06b6d4'],
@@ -7,10 +9,6 @@ const CATEGORY_COLORS = {
   trophies: ['#fbbf24', '#f59e0b']
 };
 const shapeCache = new Map();
-
-function prefersReducedMotion() {
-  try { return typeof window !== 'undefined' && window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches; } catch { return false; }
-}
 
 export function confettiColorsFor(item) {
   if (item && /^#[0-9a-f]{6}$/i.test(item.modelTint || '')) return [item.modelTint, '#fbbf24'];

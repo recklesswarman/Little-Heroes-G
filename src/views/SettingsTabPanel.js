@@ -364,9 +364,12 @@ function renderKidsSection({ heroes, settings, editingCompanionPhraseId, phrases
                       <p class="text-[10px] text-on-surface-variant italic">
                         ${currentDiff === 'easy' ? '✨ Realistic toddler voice narration.' : currentDiff === 'hard' ? '🧠 Advanced math & logic.' : '📚 Phonics & counting.'}
                       </p>
-                      <div class="flex items-center gap-1">
+                      <div class="flex flex-wrap items-center justify-end gap-1">
                         <button data-kid-id="${h.id}" data-reading-font="${h.readingFont ? 'off' : 'on'}" class="kid-reading-font-btn ${h.readingFont ? 'bg-primary text-on-primary border-primary-container' : 'bg-surface-container hover:bg-surface-bright text-primary border-surface-container-highest'} font-headline text-[10px] font-black px-2.5 py-1 rounded-lg border flex items-center gap-1 active:scale-95" title="Easy-reading font (Atkinson Hyperlegible)" aria-pressed="${h.readingFont ? 'true' : 'false'}">
                           <span class="material-symbols-outlined text-xs">format_size</span> ${h.readingFont ? 'Easy Font On' : 'Easy Font'}
+                        </button>
+                        <button type="button" data-kid-id="${h.id}" data-reduced-motion="${h.reducedMotion ? 'off' : 'on'}" class="kid-reduced-motion-btn ${h.reducedMotion ? 'bg-primary text-on-primary border-primary-container' : 'bg-surface-container hover:bg-surface-bright text-primary border-surface-container-highest'} font-headline text-[10px] font-black px-2.5 py-1 rounded-lg border flex items-center gap-1 active:scale-95" title="Calm Motion (pause animations for this child)" aria-pressed="${h.reducedMotion ? 'true' : 'false'}">
+                          <span class="material-symbols-outlined text-xs">${h.reducedMotion ? 'motion_photos_off' : 'animation'}</span> ${h.reducedMotion ? 'Calm Motion On' : 'Calm Motion'}
                         </button>
                       </div>
                     </div>
