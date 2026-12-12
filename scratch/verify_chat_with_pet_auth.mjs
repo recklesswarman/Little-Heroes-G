@@ -43,6 +43,8 @@ async function loadPetCompanionModule() {
       'const { FieldValue, getFirestore, Timestamp } = __deps.firestore;')
     .replace(/import\s+\{[\s\S]*?\}\s+from\s+["']\.\/storyEngine\/companionGuard["'];?/g,
       'const { CHAT_SAFETY_SETTINGS, TECHNICAL_REASONS, cleanTopics, describeReplyShape, companionSafetyRule, guardChildMessage, guardCompanionReply, safeCompanionLine } = __deps.companionGuard;')
+    .replace(/import\s+\{[\s\S]*?\}\s+from\s+["']\.\/logging["'];?/g,
+      'const { errorSummary, extractRequestIdFromHeaders, logInfo, logWarn } = __deps.logging;')
     .replace(/export\s+async\s+function\s+(\w+)/g, 'async function $1')
     .replace(/export\s+function\s+(\w+)/g, 'function $1')
     .replace(/export\s+const\s+(\w+)/g, 'const $1')
@@ -88,6 +90,12 @@ async function loadPetCompanionModule() {
         Timestamp: { fromDate: (d) => ({ toDate: () => d, _date: d }) },
       },
       companionGuard,
+      logging: {
+        errorSummary: (err) => (err instanceof Error ? { name: err.name, message: err.message } : { message: String(err) }),
+        extractRequestIdFromHeaders: (headers) => headers?.['x-request-id'] || 'test-request-id',
+        logInfo: () => {},
+        logWarn: () => {},
+      },
     },
   };
   vm.runInNewContext(cjsCode, sandbox, { filename: srcPath });

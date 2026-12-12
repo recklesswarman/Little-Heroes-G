@@ -12,6 +12,7 @@ import { renderQuestMapView, attachQuestMapListeners } from '../src/views/QuestM
 import { renderMathLabView, attachMathLabListeners } from '../src/views/MathLabView.js';
 import { renderLetterSoundsView, attachLetterSoundsListeners } from '../src/views/LetterSoundsView.js';
 import { renderParentPortalView, attachParentPortalListeners, setActiveAdminTab } from '../src/views/ParentPortalView.js';
+import { setActiveSettingsSection } from '../src/views/SettingsTabPanel.js';
 
 let passed = 0;
 let failed = 0;
@@ -189,6 +190,7 @@ console.log('\n--- 5. ParentPortalView: Auto-Adaptive toggle & all 35 Common Cor
 {
   store.state.activeView = 'parent_portal';
   setActiveAdminTab('settings');
+  setActiveSettingsSection('kids');
   const portalHtml = renderParentPortalView();
   assert(portalHtml.includes('Auto-Adaptive Mode'), 'ParentPortalView renders Auto-Adaptive Mode section');
   assert(portalHtml.includes('kid-adaptive-toggle-btn'), 'ParentPortalView renders per-child Auto-Adaptive toggle button');
