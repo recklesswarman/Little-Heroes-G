@@ -168,6 +168,7 @@ await test('ParentLockModal defaults to PIN tab in authoritative mode with 0 enr
 await test('ParentLockModal hides Fingerprint tab in legacy mode even when biometricsEnabled is true', async () => {
   walletService.setLedgerMode('legacy');
   store.state.parentSettings.biometricsEnabled = true;
+  store.state.parentSettings.pinConfigured = true;
   let listCalled = false;
   ledgerClient.setCallableForTest(async (payload) => {
     if (payload.action === 'listPasskeys') {
