@@ -34,6 +34,9 @@ const treatIds = SANCTUARY_TREATS.map(t => t.id);
 assert(new Set(treatIds).size === treatIds.length, 'No duplicate treat ids');
 
 console.log('\n--- 2. getPetNeedsWithDecay() is a no-op on first read ---');
+if (!store.state.selectedHero.activePetId) {
+  store.choosePet('1', 'starter');
+}
 const petId = store.state.selectedHero.activePetId;
 const sanct = store.getPetSanctuaryState();
 delete sanct.needsLastTendedAt;

@@ -4,6 +4,7 @@ import { escapeHtml } from '../utils/escapeHtml.js';
 import { safeImageUrl } from '../utils/safeImageUrl.js';
 import { walletService } from '../services/walletService.js';
 import { CURRENCIES } from '../../shared/ledger/currencies.js';
+import { renderToggleButton } from '../utils/ariaControls.js';
 
 /** Short build id for the header badge, e.g. 'v1.0.0-6f8c88f' -> '6f8c88f'. */
 export function getBuildLabel(raw = (typeof window !== 'undefined' ? window.__LITTLE_HEROES_VERSION__ : '')) {
@@ -78,11 +79,19 @@ export function renderTopHeader() {
         </div>
 
         <!-- Sound Toggle Button -->
-        <button id="header-sound-btn" title="Toggle Sound FX" aria-label="Toggle Sound" class="bg-surface-container text-on-surface-variant rounded-xl w-11 h-11 min-w-[44px] min-h-[44px] chunky-btn-sm border-surface-container-low hover:bg-surface-bright active:scale-95 flex items-center justify-center transition-all shrink-0">
+        ${renderToggleButton({
+          id: 'header-sound-btn',
+          role: 'switch',
+          checked: !isMuted,
+          title: 'Toggle Sound FX',
+          ariaLabel: 'Toggle Sound',
+          className: 'bg-surface-container text-on-surface-variant rounded-xl w-11 h-11 min-w-[44px] min-h-[44px] chunky-btn-sm border-surface-container-low hover:bg-surface-bright active:scale-95 flex items-center justify-center transition-all shrink-0',
+          content: `
           <span class="material-symbols-outlined text-base sm:text-lg md:text-xl ${isMuted ? 'text-error' : 'text-primary'}" style="font-variation-settings: 'FILL' 1;">
             ${isMuted ? 'volume_off' : 'volume_up'}
           </span>
-        </button>
+        `
+        })}
 
         <!-- Parent Gate Lock Button -->
         <button id="header-lock-btn" title="Parent Admin Portal" aria-label="Parent Portal" class="bg-surface-container-highest text-on-surface-variant rounded-xl w-11 h-11 min-w-[44px] min-h-[44px] chunky-btn-sm border-surface-container-low hover:bg-surface-bright hover:text-secondary active:scale-95 flex items-center justify-center transition-all shrink-0">
