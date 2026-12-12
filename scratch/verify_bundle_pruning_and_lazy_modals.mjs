@@ -41,6 +41,7 @@ await test('src/main.js keeps closed modals, LiveRexWidget, and non-critical ser
     'ParentLockModal.js',
     'HouseholdLinkModal.js',
     'PetSelectionModal.js',
+    'OnboardingWizardModal.js',
     'PetLockerModal.js',
     'MysterySurpriseModal.js',
     'HygieneReminderModal.js',
@@ -59,13 +60,14 @@ await test('src/main.js keeps closed modals, LiveRexWidget, and non-critical ser
   assert.ok(mainSrc.includes("from './components/modalRegistry.js'"), 'main.js uses modalRegistry');
 });
 
-await test('modalRegistry loads all 9 lazy modals/widgets cleanly and deduplicates requests', async () => {
+await test('modalRegistry loads all 10 lazy modals/widgets cleanly and deduplicates requests', async () => {
   const { LAZY_MODAL_KEYS, loadModal, loadedModal, modalLoadFailed } = await import('../src/components/modalRegistry.js');
   const expected = [
     'reward',
     'parent_lock',
     'household_link',
     'pet_selection',
+    'onboarding_wizard',
     'pet_locker',
     'mystery_surprise',
     'hygiene_reminder',

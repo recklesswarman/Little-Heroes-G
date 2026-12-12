@@ -11,6 +11,7 @@ const LOADERS = {
   parent_lock: () => import('./ParentLockModal.js'),
   household_link: () => import('./HouseholdLinkModal.js'),
   pet_selection: () => import('./PetSelectionModal.js'),
+  onboarding_wizard: () => import('./OnboardingWizardModal.js'),
   pet_locker: () => import('./PetLockerModal.js'),
   mystery_surprise: () => import('./MysterySurpriseModal.js'),
   hygiene_reminder: () => import('./HygieneReminderModal.js'),
