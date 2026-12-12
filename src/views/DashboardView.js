@@ -47,212 +47,81 @@ export function renderDashboardView() {
     ? store.getWeeklyChallengeState(hero?.id)
     : { progress: 0, target: activeWeeklyChallenge?.targetCount || 3, completed: false };
 
-  return `
-    <div class="max-w-4xl mx-auto px-3 sm:px-4 pt-3 sm:pt-4 pb-28 flex flex-col gap-5 sm:gap-6 animate-fade-in w-full max-w-full min-w-0 overflow-x-hidden">
-      
-      <!-- HERO STATUS BANNER & PET COMPANION WIDGET -->
-      <section class="bg-surface-container rounded-3xl p-4 sm:p-5 border-2 border-surface-bright card-shadow flex flex-col md:flex-row items-center justify-between gap-4 sm:gap-5 relative overflow-hidden w-full max-w-full min-w-0">
-        <div class="absolute -right-8 -bottom-8 w-44 h-44 rounded-full bg-primary/10 blur-2xl pointer-events-none"></div>
+  const xpCurrent = Number(hero?.xp) || 0;
+  const xpNext = Number(hero?.xpNext) || 100;
+  const xpPercent = Math.min(100, Math.max(0, (xpCurrent / xpNext) * 100));
+  const activeExpeditions = state.activeExpeditions || [];
 
-        <!-- Left: Kid Profile Info -->
-        <div class="flex items-center gap-3.5 sm:gap-4 w-full md:w-auto relative min-w-0">
-          <!-- Playful Fluttering Butterfly -->
-          <div class="absolute -top-3 -left-2 text-base animate-butterfly pointer-events-none select-none drop-shadow-sm z-20" title="Fluttering Butterfly">🦋</div>
-
-          <button type="button" id="dash-hero-avatar-trigger" class="btn-reset w-16 h-16 sm:w-20 sm:h-20 rounded-2xl bg-surface-container-high border-4 border-primary overflow-hidden flex items-center justify-center shadow-inner shrink-0 relative cursor-pointer hover:scale-105 active:scale-95 transition-transform animate-idle-bob" title="Tap your hero to giggle or do a backflip!" aria-label="Tap ${escapeHtml(hero.name)} to giggle or do a backflip">
-            <img id="dash-hero-avatar-img" class="w-full h-full object-cover select-none" src="${escapeHtml(safeImageUrl(hero.avatar))}" alt="${escapeHtml(hero.name)}" />
-            <div class="absolute -bottom-1 -right-1 bg-secondary text-on-secondary font-headline text-[10px] font-black px-1.5 py-0.2 rounded-md shadow-sm">
-              LV ${hero.level}
-            </div>
-          </button>
-
-          <div class="flex flex-col min-w-0 flex-1">
-            <div class="flex items-center flex-wrap gap-2">
-              <h1 class="font-headline text-2xl sm:text-3xl font-black text-inverse-surface truncate">${escapeHtml(hero.name)}</h1>
-              <span class="text-xs bg-secondary-container/40 text-secondary font-black px-2.5 py-0.5 rounded-full border border-secondary-container flex items-center gap-1 whitespace-nowrap">
-                <span>🔥 ${hero.streak} Day Streak</span>
-                ${store.getPetStreakShield().isActive ? '<span class="text-[9px] badge-opaque-primary px-1.5 py-0.5 rounded-full font-black" title="Pet Streak Shield Active! Joyful companions protect your streak">🛡️ Shield</span>' : ''}
+  // Consolidated contextual alerts (rendered only when at least one alert is active)
+  const activeAlerts = [];
+  if (hero.isScreenTimePaused) {
+    activeAlerts.push(`
+      <div class="bg-linear-to-r from-amber-500/20 via-orange-500/15 to-transparent border-2 border-amber-500/50 rounded-2xl px-3.5 py-2.5 flex items-center gap-3 animate-fade-in">
+        <div class="w-10 h-10 rounded-xl bg-amber-500/20 text-amber-300 border border-amber-500/40 flex items-center justify-center text-xl shrink-0">
+          🦖🌙
+        </div>
+        <div class="flex flex-col min-w-0 flex-1">
+          <span class="font-headline text-[11px] font-black text-amber-300 uppercase tracking-wide flex items-center gap-1">
+            <span>Screen Time Curfew / Lock Active</span>
+            <span class="material-symbols-outlined text-xs">bedtime</span>
+          </span>
+          <p class="text-xs font-bold text-inverse-surface leading-snug line-clamp-2">
+            ${escapeHtml(hero.screenTimeLockMessage || 'Rex says: Great job today! Time to play outside or get cozy for bedtime! 🦖🌙')}
+          </p>
+        </div>
+      </div>
+    `);
+  }
+  if (activeExpeditions.length > 0) {
+    activeAlerts.push(`
+      <div class="bg-linear-to-r from-emerald-950/70 via-surface-container to-teal-950/70 border-2 border-emerald-500/50 rounded-2xl px-3.5 py-2.5 flex items-center justify-between gap-3 shadow-sm w-full max-w-full min-w-0">
+        <div class="flex items-center gap-2.5 min-w-0 flex-1">
+          <span class="text-xl animate-bounce shrink-0">🎒🧭</span>
+          <div class="min-w-0 flex-1">
+            <div class="flex items-center gap-1.5 flex-wrap">
+              <span class="font-headline text-xs font-black text-emerald-300 truncate">Companion Pet Exploring</span>
+              <span class="bg-emerald-500/20 text-emerald-300 text-[9px] font-black px-2 py-0.5 rounded-full border border-emerald-500/40 whitespace-nowrap">
+                ${activeExpeditions.length} Out
               </span>
             </div>
-            <span class="text-xs font-bold text-on-surface-variant truncate">${escapeHtml(hero.title)}</span>
-
-            <!-- Hero XP Progress Bar -->
-            <div class="w-full max-w-[200px] sm:max-w-[224px] bg-surface-container-lowest h-3 rounded-full overflow-hidden border border-surface-container-highest mt-2 relative shadow-inner">
-              <div class="bg-linear-to-r from-primary to-primary-container h-full rounded-full transition-all duration-500" style="width: ${(hero.xp / hero.xpNext) * 100}%;"></div>
+            <div class="text-[11px] text-on-surface-variant font-bold mt-0.5 truncate">
+              ${escapeHtml(activeExpeditions.map(e => `${e.petName} (${e.biomeName})`).join(' • '))}
             </div>
-            <span class="text-[9px] text-on-surface-variant font-black mt-0.5">${hero.xp} / ${hero.xpNext} XP to Level ${hero.level + 1}</span>
           </div>
         </div>
-
-        <!-- Right: Active Companion Pet Quick Vitals / Adopt Prompt -->
-        ${
-          hero.hasChosenStarterPet && hero.unlockedPetIds && hero.unlockedPetIds.length > 0
-            ? `
-        <div class="w-full md:w-auto bg-surface-container-high p-3 sm:p-3.5 rounded-2xl border-2 border-secondary-container/40 flex items-center justify-between md:justify-start gap-3 sm:gap-4 shrink-0">
-          <button type="button" class="btn-reset w-14 h-14 rounded-2xl bg-surface-container overflow-hidden border-2 border-secondary flex items-center justify-center shrink-0 relative cursor-pointer active:scale-95 transition-transform animate-idle-bob" id="dash-active-pet-trigger" title="Tap your pet to giggle or do a backflip!" aria-label="Tap ${escapeHtml(activePet.name)} to giggle or do a backflip">
-            <img id="dash-active-pet-img" class="w-full h-full object-contain p-1 select-none" src="${escapeHtml(activePet.avatar)}" alt="${escapeHtml(activePet.name)}" />
-            <div class="absolute -top-1 -right-1 bg-primary text-on-primary text-[8px] font-black px-1 rounded">Lv${store.getPetLevel(activePet.id)}</div>
-          </button>
-
+        <button id="dash-open-expeditions-btn" class="bg-primary text-on-primary font-headline text-xs font-black px-3.5 py-2 min-h-[44px] rounded-xl chunky-btn-sm border-primary-container hover:brightness-110 active:scale-95 flex items-center gap-1 shrink-0">
+          <span class="material-symbols-outlined text-sm">explore</span> Camp
+        </button>
+      </div>
+    `);
+  }
+  if (showPetNeedsNudge) {
+    activeAlerts.push(`
+      <div class="bg-gradient-to-r from-primary/15 via-emerald-500/10 to-transparent border-2 border-primary/40 rounded-2xl px-3.5 py-2.5 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2.5 animate-fade-in">
+        <div class="flex items-center gap-3 min-w-0 flex-1">
+          <div class="w-10 h-10 rounded-xl bg-primary/15 text-primary border border-primary/40 flex items-center justify-center text-xl shrink-0 overflow-hidden shadow-inner p-1">
+            ${
+              activePet?.avatar
+                ? `<img src="${escapeHtml(activePet.avatar)}" alt="${escapeHtml(activePet.name || 'Pet')}" class="w-full h-full object-contain select-none" onerror="this.style.display='none'; if(this.nextElementSibling) this.nextElementSibling.style.display='block';" /><span class="hidden text-xl select-none">${escapeHtml(activePet?.emoji || '🦖')}</span>`
+                : `<span class="text-xl select-none">${escapeHtml(activePet?.emoji || '🦖')}</span>`
+            }
+          </div>
           <div class="flex flex-col min-w-0">
-            <span class="font-headline text-xs font-black text-secondary flex items-center gap-1 truncate">
-              ${escapeHtml(activePet.name)}
-              <span class="material-symbols-outlined text-xs text-primary">verified</span>
-            </span>
-            <span class="text-[10px] text-on-surface-variant font-bold truncate">${escapeHtml(activePet.title)}</span>
-
-            <div class="flex items-center gap-2 mt-1">
-              <div class="flex items-center gap-0.5 text-[10px] font-bold text-on-surface-variant" title="Hunger">
-                <span class="material-symbols-outlined text-xs text-tertiary">restaurant</span> ${activePet.hunger}%
-              </div>
-              <div class="flex items-center gap-0.5 text-[10px] font-bold text-on-surface-variant" title="Hygiene">
-                <span class="material-symbols-outlined text-xs text-primary">soap</span> ${activePet.hygiene}%
-              </div>
-              <div class="flex items-center gap-0.5 text-[10px] font-bold text-on-surface-variant" title="Joy">
-                <span class="material-symbols-outlined text-xs text-secondary">favorite</span> ${activePet.joy}%
-              </div>
-            </div>
-          </div>
-
-          <button id="dash-to-pen-btn" class="bg-primary text-on-primary font-headline text-xs font-black px-3.5 py-2.5 min-h-[44px] rounded-xl chunky-btn-sm border-primary-container ml-auto hover:brightness-110 active:scale-95 shrink-0">
-            Sanctuary
-          </button>
-        </div>
-        `
-            : `
-        <div class="w-full md:w-auto bg-surface-container-high p-3 sm:p-3.5 rounded-2xl border-2 border-secondary-container/40 flex items-center justify-between md:justify-start gap-3 sm:gap-4 shrink-0">
-          <button type="button" class="btn-reset w-14 h-14 rounded-2xl bg-secondary-container/20 border-2 border-secondary flex items-center justify-center shrink-0 text-2xl animate-pulse cursor-pointer active:scale-95 transition-transform" id="dash-active-pet-trigger" aria-label="Visit Pet Sanctuary to meet companions">
-            <span class="material-symbols-outlined text-secondary text-3xl" style="font-variation-settings: 'FILL' 1;">pets</span>
-          </button>
-
-          <div class="flex flex-col min-w-0">
-            <span class="font-headline text-xs font-black text-secondary flex items-center gap-1">
-              Pet Sanctuary
-              <span class="bg-primary/20 text-primary text-[8px] font-black uppercase px-1.5 py-0.5 rounded-full border border-primary/40">New!</span>
-            </span>
-            <span class="text-[10px] text-on-surface-variant font-bold">Visit Sanctuary to meet companions</span>
-          </div>
-
-          <button id="dash-to-pen-btn" class="bg-linear-to-r from-primary to-secondary text-on-primary font-headline text-xs font-black px-4 py-2.5 min-h-[44px] rounded-xl chunky-btn-sm border-primary-container ml-auto hover:brightness-110 active:scale-95 flex items-center gap-1 shrink-0">
-            <span class="material-symbols-outlined text-base">pets</span> Sanctuary
-          </button>
-        </div>
-        `
-        }
-      </section>
-
-      <!-- Active Expeditions Mini-Tracker -->
-      ${state.activeExpeditions && state.activeExpeditions.length > 0 ? `
-        <div class="bg-linear-to-r from-emerald-950/70 via-surface-container to-teal-950/70 border-2 border-emerald-500/50 rounded-2xl p-3 flex items-center justify-between gap-3 shadow-md w-full max-w-full min-w-0">
-          <div class="flex items-center gap-2.5 min-w-0 flex-1">
-            <span class="text-2xl animate-bounce shrink-0">🎒🧭</span>
-            <div class="min-w-0 flex-1">
-              <div class="flex items-center gap-1.5 flex-wrap">
-                <span class="font-headline text-xs font-black text-emerald-300 truncate">Companion Pet Exploring</span>
-                <span class="bg-emerald-500/20 text-emerald-300 text-[9px] font-black px-2 py-0.5 rounded-full border border-emerald-500/40 whitespace-nowrap">
-                  ${state.activeExpeditions.length} Out
-                </span>
-              </div>
-              <div class="text-[11px] text-on-surface-variant font-bold mt-0.5 truncate">
-                ${state.activeExpeditions.map(e => `${e.petName} (${e.biomeName})`).join(' • ')}
-              </div>
-            </div>
-          </div>
-          <button id="dash-open-expeditions-btn" class="bg-primary text-on-primary font-headline text-xs font-black px-3.5 py-2.5 min-h-[44px] rounded-xl chunky-btn-sm border-primary-container hover:brightness-110 active:scale-95 flex items-center gap-1 shrink-0">
-            <span class="material-symbols-outlined text-sm">explore</span> Camp
-          </button>
-        </div>
-      ` : ''}
-
-      <!-- HERO HQ & SUPERHERO HIDEOUT STUDIO QUICK LAUNCH CARD -->
-      <section class="bg-linear-to-r from-emerald-950/80 via-slate-900/90 to-cyan-950/80 rounded-3xl p-4 sm:p-5 border-2 border-emerald-400/40 shadow-xl flex flex-col sm:flex-row items-center justify-between gap-4 relative overflow-hidden group w-full max-w-full min-w-0">
-        <div class="absolute -right-10 -bottom-10 w-48 h-48 rounded-full bg-emerald-500/10 blur-3xl pointer-events-none"></div>
-        <div class="flex items-center gap-3.5 sm:gap-4 w-full sm:w-auto z-10 min-w-0 flex-1">
-          <div class="w-14 h-14 sm:w-18 sm:h-18 rounded-2xl bg-surface-container border-2 border-emerald-400 flex items-center justify-center shrink-0 text-3xl sm:text-4xl shadow-[0_0_20px_rgba(16,185,129,0.3)] group-hover:scale-105 transition-transform animate-pulse">
-            🏠✨
-          </div>
-          <div class="flex flex-col min-w-0 flex-1">
-            <div class="flex items-center gap-2 flex-wrap">
-              <span class="text-[10px] font-black uppercase tracking-wider text-emerald-400 font-headline bg-emerald-950/70 px-2 py-0.5 rounded-full border border-emerald-500/30">
-                Secret Hideout Studio
-              </span>
-              <span class="text-[10px] bg-amber-400/20 text-amber-300 font-black px-2 py-0.5 rounded-full border border-amber-400/30">
-                ${state.heroHQ?.isNightMode ? '🌙 Starlight Night' : '☀️ Daytime Glow'}
-              </span>
-            </div>
-            <h2 class="font-headline text-base sm:text-lg md:text-xl font-black text-white mt-0.5 truncate">
-              Hero HQ Playroom
-            </h2>
-            <p class="text-xs text-slate-300 font-medium line-clamp-1">
-              Decorate your bedroom, showcase trophies & chill with companion pets!
+            <span class="font-headline text-[11px] font-black text-primary uppercase tracking-wide">Sanctuary Check-In</span>
+            <p class="text-xs font-bold text-inverse-surface leading-snug line-clamp-2">
+              ${escapeHtml(activePet?.name || 'Your companion')} is feeling ${NEED_NUDGE_LABELS[neediestStat[0]] || 'a bit low'}! Swing by the Pet Sanctuary to say hello. 🦖
             </p>
           </div>
         </div>
-
-        <button id="dash-to-hero-hq-btn" class="w-full sm:w-auto bg-linear-to-r from-primary to-emerald-500 hover:from-primary/90 hover:to-emerald-400 text-on-primary font-headline text-xs sm:text-sm font-black px-5 py-3 min-h-[48px] rounded-2xl shadow-lg border-2 border-emerald-300 flex items-center justify-center gap-2 chunky-btn shrink-0 z-10 active:scale-95">
-          <span class="material-symbols-outlined text-base sm:text-lg">cottage</span> Enter Hero HQ
+        <button id="dash-pet-needs-nudge-btn" class="w-full sm:w-auto bg-primary text-on-primary font-headline text-xs font-black px-3.5 py-2 min-h-[44px] rounded-xl chunky-btn flex items-center justify-center gap-1.5 hover:brightness-110 active:scale-95 shadow-sm shrink-0">
+          <span class="material-symbols-outlined text-base">pets</span> Visit Sanctuary
         </button>
-      </section>
-
-      <!-- DAILY BRUSH STREAK & ROTATING WEEKLY CHALLENGE BANNER -->
-      <section class="grid grid-cols-1 md:grid-cols-2 gap-3.5 w-full max-w-full min-w-0">
-        <!-- Daily Brush Streak Card -->
-        <div class="bg-surface-container rounded-2xl p-4 border-2 border-cyan-500/40 card-shadow flex items-center justify-between gap-3">
-          <div class="flex items-center gap-3 min-w-0">
-            <div class="w-12 h-12 rounded-2xl bg-cyan-950/80 border-2 border-cyan-400 flex items-center justify-center text-2xl shrink-0">
-              🪥🔥
-            </div>
-            <div class="flex flex-col min-w-0">
-              <span class="text-[10px] font-black uppercase tracking-wider text-cyan-300 font-headline">
-                Daily Brush Streak
-              </span>
-              <span class="font-headline text-base sm:text-lg font-black text-inverse-surface truncate">
-                ${dailyBrushStreakCount} Day Brush Streak
-              </span>
-              <span class="text-[11px] font-bold text-emerald-400">
-                ${brushStreakMultiplier.toFixed(2).replace(/0$/, '')}x Bonus Multiplier Active (+${Math.round((brushStreakMultiplier - 1) * 100)}%)
-              </span>
-            </div>
-          </div>
-          <span class="bg-cyan-500/20 text-cyan-300 border border-cyan-400/50 font-headline text-xs font-black px-3 py-1.5 rounded-xl shrink-0">
-            ${dailyBrushStreakCount} 🔥
-          </span>
-        </div>
-
-        <!-- Rotating Weekly Challenge Card -->
-        <div class="bg-surface-container rounded-2xl p-4 border-2 border-amber-500/40 card-shadow flex items-center justify-between gap-3">
-          <div class="flex items-center gap-3 min-w-0">
-            <div class="w-12 h-12 rounded-2xl bg-amber-950/80 border-2 border-amber-400 flex items-center justify-center text-2xl shrink-0">
-              🏆⚡
-            </div>
-            <div class="flex flex-col min-w-0">
-              <span class="text-[10px] font-black uppercase tracking-wider text-amber-300 font-headline">
-                Weekly Challenge • ${escapeHtml(activeWeeklyChallengeInfo?.weekKey || '')}
-              </span>
-              <span class="font-headline text-sm sm:text-base font-black text-inverse-surface truncate">
-                ${escapeHtml(activeWeeklyChallenge?.title || 'Minty Shield Defender')}
-              </span>
-              <span class="text-[11px] text-on-surface-variant font-medium line-clamp-1">
-                ${escapeHtml(activeWeeklyChallenge?.description || 'Complete toothbrush boss battles this week!')}
-              </span>
-            </div>
-          </div>
-          <div class="flex flex-col items-end shrink-0">
-            <span class="bg-amber-500/20 text-amber-300 border border-amber-400/50 font-headline text-xs font-black px-3 py-1 rounded-xl">
-              ${weeklyChallengeState.progress} / ${weeklyChallengeState.target}
-            </span>
-            <span class="text-[9px] font-black text-emerald-400 mt-1">
-              ${weeklyChallengeState.completed ? 'Completed ✓' : `+${activeWeeklyChallenge?.rewardCoins || 75} 🪙`}
-            </span>
-          </div>
-        </div>
-      </section>
-
-      <!-- Toddler Easy Mode (Age 3-4) Rex Voice Guide Banner -->
-      ${
-        isEasyMode
-          ? `
-      <div class="bg-linear-to-r from-primary/15 via-secondary/15 to-transparent border-2 border-primary/40 rounded-2xl p-3 sm:p-3.5 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 text-xs animate-fade-in card-shadow w-full max-w-full min-w-0">
+      </div>
+    `);
+  }
+  if (isEasyMode) {
+    activeAlerts.push(`
+      <div class="bg-linear-to-r from-primary/15 via-secondary/15 to-transparent border-2 border-primary/40 rounded-2xl px-3.5 py-2.5 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2.5 text-xs animate-fade-in w-full max-w-full min-w-0">
         <div class="flex items-center gap-2.5 min-w-0 flex-1">
           <div class="w-9 h-9 rounded-xl bg-primary text-on-primary flex items-center justify-center text-lg shrink-0 shadow-xs">
             <span class="material-symbols-outlined" style="font-variation-settings: 'FILL' 1;">volume_up</span>
@@ -265,139 +134,114 @@ export function renderDashboardView() {
             <span class="text-[11px] text-on-surface-variant font-bold block truncate">Tap any quest card to hear Rex explain and guide you through it!</span>
           </div>
         </div>
-        <button id="dash-voice-welcome-btn" class="w-full sm:w-auto bg-linear-to-r from-primary to-emerald-500 text-on-primary font-headline text-xs font-black px-4 py-2.5 min-h-[44px] rounded-xl chunky-btn flex items-center justify-center gap-1.5 hover:brightness-110 active:scale-95 shadow-md shrink-0 animate-pulse border-2 border-primary-container" title="Listen to Rex's daily guidance">
+        <button id="dash-voice-welcome-btn" class="w-full sm:w-auto bg-linear-to-r from-primary to-emerald-500 text-on-primary font-headline text-xs font-black px-4 py-2 min-h-[44px] rounded-xl chunky-btn flex items-center justify-center gap-1.5 hover:brightness-110 active:scale-95 shadow-sm shrink-0 animate-pulse border-2 border-primary-container" title="Listen to Rex's daily guidance">
           <span class="material-symbols-outlined text-base animate-bounce">record_voice_over</span> Hear Rex!
         </button>
       </div>
-      `
-          : ''
-      }
+    `);
+  }
 
-      <!-- Screen Time Bank & Currency Status Bar -->
-      <div class="bg-surface-container/70 border-2 ${hero.isScreenTimePaused ? 'border-amber-500/50 bg-amber-500/10' : 'border-surface-container-highest'} px-4 py-3 rounded-2xl flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3 text-xs font-bold card-shadow">
-        <div class="flex items-center gap-3 flex-wrap">
-          <span class="text-secondary flex items-center gap-1">
-            <span class="material-symbols-outlined text-sm">monetization_on</span>
-            Tokens: <strong>${hero.coins || 0} 🪙</strong>
-          </span>
-          <span class="text-tertiary flex items-center gap-1">
-            <span class="material-symbols-outlined text-sm">star</span>
-            Points: <strong>${hero.points || 0} ⭐</strong>
-          </span>
-          <!-- Screen Time Bank Balance Pill -->
-          <span class="flex items-center gap-1.5 ${hero.isScreenTimePaused ? 'text-amber-300 bg-amber-500/20 border-amber-500/40' : 'text-sky-300 bg-sky-500/15 border-sky-500/30'} px-3 py-1 rounded-xl border">
-            <span class="material-symbols-outlined text-sm">${hero.isScreenTimePaused ? 'pause_circle' : 'schedule'}</span>
-            Screen Time: <strong>${hero.screenTimeMinutes || 0}m</strong>
-            ${hero.isScreenTimePaused ? '<span class="text-[9px] bg-amber-400 text-slate-900 uppercase px-1.5 py-0.2 rounded font-black">Locked</span>' : ''}
-          </span>
-        </div>
+  return `
+    <div class="max-w-5xl mx-auto px-3 sm:px-4 pt-3 sm:pt-4 pb-28 flex flex-col gap-4 sm:gap-5 animate-fade-in w-full max-w-full min-w-0 overflow-x-hidden">
+      
+      <!-- SLIM HERO & COMPANION SUMMARY STRIP -->
+      <section class="bg-surface-container rounded-2xl px-3.5 py-2.5 sm:px-4 sm:py-3 border-2 border-surface-bright card-shadow flex flex-col md:flex-row md:items-center justify-between gap-2.5 sm:gap-3 relative overflow-hidden w-full max-w-full min-w-0">
+        <div class="absolute -right-8 -bottom-8 w-36 h-36 rounded-full bg-primary/10 blur-2xl pointer-events-none"></div>
 
-        <div class="flex items-center gap-2">
-          ${pendingCount > 0 ? `<span class="text-tertiary text-[11px] font-black bg-tertiary/15 px-2.5 py-1 rounded-full border border-tertiary/30">⭐ ${pendingCount} Point Request(s) Pending</span>` : ''}
-        </div>
-      </div>
-
-      <!-- Rex AGY Proactive Check-In Nudge Container -->
-      <div id="rex-proactive-container" class="hidden"></div>
-
-      <!-- Gentle Pet Needs Nudge (Sanctuary) -->
-      ${
-        showPetNeedsNudge
-          ? `
-      <div class="bg-gradient-to-r from-primary/15 via-emerald-500/10 to-transparent border-2 border-primary/40 rounded-2xl p-4 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 animate-fade-in card-shadow">
-        <div class="flex items-center gap-3.5">
-          <div class="w-12 h-12 rounded-2xl bg-primary/15 text-primary border border-primary/40 flex items-center justify-center text-2xl flex-shrink-0 overflow-hidden shadow-inner p-1">
-            ${
-              activePet?.avatar
-                ? `<img src="${escapeHtml(activePet.avatar)}" alt="${escapeHtml(activePet.name || 'Pet')}" class="w-full h-full object-contain select-none" onerror="this.style.display='none'; if(this.nextElementSibling) this.nextElementSibling.style.display='block';" /><span class="hidden text-2xl select-none">${escapeHtml(activePet?.emoji || '🦖')}</span>`
-                : `<span class="text-2xl select-none">${escapeHtml(activePet?.emoji || '🦖')}</span>`
-            }
-          </div>
-          <div class="flex flex-col">
-            <span class="font-headline text-xs font-black text-primary uppercase tracking-wide">Sanctuary Check-In</span>
-            <p class="text-xs sm:text-sm font-bold text-inverse-surface mt-0.5 leading-snug">
-              ${escapeHtml(activePet?.name || 'Your companion')} is feeling ${NEED_NUDGE_LABELS[neediestStat[0]] || 'a bit low'}! Swing by the Pet Sanctuary to say hello. 🦖
-            </p>
-          </div>
-        </div>
-        <button id="dash-pet-needs-nudge-btn" class="w-full sm:w-auto bg-primary text-on-primary font-headline text-xs font-black px-4 py-2.5 min-h-[44px] rounded-xl chunky-btn flex items-center justify-center gap-1.5 hover:brightness-110 active:scale-95 shadow-md flex-shrink-0">
-          <span class="material-symbols-outlined text-base">pets</span> Visit Sanctuary
-        </button>
-      </div>
-      `
-          : ''
-      }
-
-      <!-- Gentle Screen Time Pause / Bedtime Lockout Notice (Rex Toddler-Friendly) -->
-      ${
-        hero.isScreenTimePaused
-          ? `
-      <div class="bg-linear-to-r from-amber-500/20 via-orange-500/15 to-transparent border-2 border-amber-500/50 rounded-2xl p-4 flex items-center gap-3.5 animate-fade-in card-shadow">
-        <div class="w-12 h-12 rounded-2xl bg-amber-500/20 text-amber-300 border border-amber-500/40 flex items-center justify-center text-2xl shrink-0">
-          🦖🌙
-        </div>
-        <div class="flex flex-col">
-          <span class="font-headline text-xs font-black text-amber-300 uppercase tracking-wide flex items-center gap-1">
-            <span>Screen Time Curfew / Lock Active</span>
-            <span class="material-symbols-outlined text-xs">bedtime</span>
-          </span>
-          <p class="text-xs sm:text-sm font-bold text-inverse-surface mt-0.5 leading-snug">
-            ${hero.screenTimeLockMessage || 'Rex says: Great job today! Time to play outside or get cozy for bedtime! 🦖🌙'}
-          </p>
-        </div>
-      </div>
-      `
-          : ''
-      }
-
-      ${isEasyMode || Number(hero.age) <= 5 ? `
-      <!-- Letter Sounds (Pre-K phonics pack) -->
-      <button id="dashboard-goto-letters-btn" class="w-full rounded-2xl p-4 flex items-center gap-3 bg-linear-to-r from-[#2a1d4a] to-[#3b1d3a] border-2 border-[#a78bfa]/60 text-left active:scale-[0.99] transition-transform card-shadow">
-        <span class="kid-read w-12 h-12 rounded-2xl bg-[#a78bfa] text-slate-950 flex items-center justify-center text-2xl font-black shrink-0">Aa</span>
-        <span class="flex-1">
-          <span class="block font-headline text-sm font-black text-white">Letter Sounds with Rex</span>
-          <span class="block text-[11px] text-slate-300">Tap a letter to hear its sound, then take Rex's quiz!</span>
-        </span>
-        <span class="text-2xl" aria-hidden="true">🔤</span>
-      </button>` : ''}
-
-      <!-- Math Lab (free PhET number games, Number Dash) -->
-      <button id="dashboard-goto-math-lab-btn" class="w-full rounded-2xl p-4 flex items-center gap-3 bg-linear-to-r from-[#0b2a24] to-[#0f2d40] border-2 border-[#34d399]/60 text-left active:scale-[0.99] transition-transform card-shadow">
-        <span class="w-12 h-12 rounded-2xl bg-[#34d399] text-slate-950 flex items-center justify-center text-2xl font-black shrink-0">🧪</span>
-        <span class="flex-1">
-          <span class="block font-headline text-sm font-black text-white">Math Lab</span>
-          <span class="block text-[11px] text-slate-300">Play with ten frames and numbers, then race in Number Dash!</span>
-        </span>
-        <span class="text-2xl" aria-hidden="true">🔢</span>
-      </button>
-
-      <!-- Evening Wind-Down Sanctuary Banner -->
-      <div id="dashboard-evening-sanctuary-banner" class="bg-linear-to-r from-[#091e2b] via-[#0f2d40] to-[#091e2b] border-2 border-[#00d2d3]/50 rounded-2xl p-4 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 animate-fade-in card-shadow">
-        <div class="flex items-center gap-3">
-          <div class="w-12 h-12 rounded-2xl bg-surface-container-lowest text-[#00d2d3] border-2 border-[#00d2d3] flex items-center justify-center text-2xl shrink-0 shadow-inner">
-            🌙
-          </div>
-          <div>
-            <div class="flex items-center gap-2">
-              <span class="px-2 py-0.5 rounded-full text-[9px] font-black uppercase tracking-wider bg-[#00d2d3]/20 text-[#00d2d3] border border-[#00d2d3]/40">
-                Evening Wind-Down
-              </span>
-              <span class="text-xs text-amber-300 font-bold">✨ Bedtime Sanctuary</span>
+        <!-- Left: Hero Avatar, Name, Streak, Screen Time & Slim XP Bar -->
+        <div class="flex items-center gap-3 w-full md:w-auto relative min-w-0 flex-1">
+          <button type="button" id="dash-hero-avatar-trigger" class="btn-reset relative shrink-0 w-12 h-12 min-w-[48px] min-h-[48px] cursor-pointer hover:scale-105 active:scale-95 transition-transform animate-idle-bob" title="Tap your hero to giggle or do a backflip!" aria-label="Tap ${escapeHtml(hero.name)} to giggle or do a backflip">
+            <div class="w-full h-full rounded-xl bg-surface-container-high border-2 border-primary overflow-hidden flex items-center justify-center shadow-inner">
+              <img id="dash-hero-avatar-img" class="w-full h-full object-cover select-none" src="${escapeHtml(safeImageUrl(hero.avatar))}" alt="${escapeHtml(hero.name)}" />
             </div>
-            <h3 class="font-headline text-sm font-black text-white mt-0.5">
-              Ready for bedtime, ${escapeHtml(hero.name)}?
-            </h3>
-            <p class="text-[11px] text-slate-300">
-              Brush teeth, put on cozy pajamas, and embark on tonight's 4-chapter AI storybook!
-            </p>
+            <div class="absolute -bottom-1 -right-1 bg-secondary text-on-secondary font-headline text-[9px] font-black px-1.5 py-0.2 rounded-md shadow-sm leading-tight">
+              LV ${hero.level}
+            </div>
+          </button>
+
+          <div class="flex flex-col min-w-0 flex-1 gap-1">
+            <div class="flex items-center flex-wrap gap-1.5 sm:gap-2">
+              <h1 class="font-headline text-base sm:text-lg font-black text-inverse-surface truncate" title="${escapeHtml(hero.title || '')}">${escapeHtml(hero.name)}</h1>
+              <span class="text-[11px] bg-secondary-container/40 text-secondary font-black px-2 py-0.5 rounded-full border border-secondary-container flex items-center gap-1 whitespace-nowrap">
+                <span>🔥 ${hero.streak} Day Streak</span>
+                ${store.getPetStreakShield().isActive ? '<span class="text-[9px] badge-opaque-primary px-1.5 py-0.5 rounded-full font-black" title="Pet Streak Shield Active! Joyful companions protect your streak">🛡️ Shield</span>' : ''}
+              </span>
+              <span class="flex items-center gap-1 text-[11px] font-bold ${hero.isScreenTimePaused ? 'text-amber-300 bg-amber-500/20 border-amber-500/40' : 'text-sky-300 bg-sky-500/15 border-sky-500/30'} px-2 py-0.5 rounded-full border whitespace-nowrap">
+                <span class="material-symbols-outlined text-xs">${hero.isScreenTimePaused ? 'pause_circle' : 'schedule'}</span>
+                <span>Screen Time: <strong>${hero.screenTimeMinutes || 0}m</strong></span>
+                ${hero.isScreenTimePaused ? '<span class="text-[9px] bg-amber-400 text-slate-900 uppercase px-1 rounded font-black">Locked</span>' : ''}
+              </span>
+              ${pendingCount > 0 ? `<span class="text-tertiary text-[10px] font-black bg-tertiary/15 px-2 py-0.5 rounded-full border border-tertiary/30 whitespace-nowrap">⭐ ${pendingCount} Pending</span>` : ''}
+            </div>
+
+            <!-- Slim Hero XP Progress Bar -->
+            <div class="flex items-center gap-2">
+              <div class="w-32 sm:w-44 bg-surface-container-lowest h-2 rounded-full overflow-hidden border border-surface-container-highest relative shadow-inner shrink-0">
+                <div class="bg-linear-to-r from-primary to-primary-container h-full rounded-full transition-all duration-500" style="width: ${xpPercent}%;"></div>
+              </div>
+              <span class="text-[10px] text-on-surface-variant font-bold whitespace-nowrap">${xpCurrent} / ${xpNext} XP to Level ${(hero.level || 1) + 1}</span>
+            </div>
           </div>
         </div>
 
-        <button id="dashboard-goto-bedtime-btn" class="w-full sm:w-auto px-4 py-2.5 rounded-xl bg-linear-to-r from-[#00d2d3] to-primary-container text-surface-container-lowest font-headline font-black text-xs flex items-center justify-center gap-1.5 shadow-sm active:scale-95 transition-all shrink-0 cursor-pointer">
-          <span class="material-symbols-outlined text-sm">auto_stories</span>
-          <span>Open Bedtime Sanctuary 🌙</span>
-        </button>
-      </div>
+        <!-- Right: Compact Companion Shortcut to Sanctuary -->
+        ${
+          hero.hasChosenStarterPet && hero.unlockedPetIds && hero.unlockedPetIds.length > 0
+            ? `
+        <div class="w-full md:w-auto bg-surface-container-high px-2.5 py-1.5 rounded-xl border border-secondary-container/40 flex items-center justify-between md:justify-start gap-2.5 shrink-0">
+          <div class="flex items-center gap-2 min-w-0">
+            <button type="button" class="btn-reset relative shrink-0 w-11 h-11 min-w-[44px] min-h-[44px] cursor-pointer active:scale-95 transition-transform animate-idle-bob" id="dash-active-pet-trigger" title="Tap your pet to giggle or do a backflip!" aria-label="Tap ${escapeHtml(activePet.name)} to giggle or do a backflip">
+              <div class="w-full h-full rounded-xl bg-surface-container overflow-hidden border-2 border-secondary flex items-center justify-center">
+                <img id="dash-active-pet-img" class="w-full h-full object-contain p-0.5 select-none" src="${escapeHtml(activePet.avatar)}" alt="${escapeHtml(activePet.name)}" />
+              </div>
+              <div class="absolute -top-1 -right-1 bg-primary text-on-primary text-[8px] font-black px-1 rounded leading-tight shadow-xs">Lv${store.getPetLevel(activePet.id)}</div>
+            </button>
+            <div class="flex flex-col min-w-0 leading-tight">
+              <span class="font-headline text-xs font-black text-secondary flex items-center gap-1 truncate">
+                ${escapeHtml(activePet.name)}
+                <span class="material-symbols-outlined text-xs text-primary">verified</span>
+              </span>
+              <span class="text-[10px] text-on-surface-variant font-bold truncate">${escapeHtml(activePet.title)}</span>
+            </div>
+          </div>
+
+          <button id="dash-to-pen-btn" class="bg-primary text-on-primary font-headline text-xs font-black px-3.5 py-2 min-h-[44px] rounded-xl chunky-btn-sm border-primary-container hover:brightness-110 active:scale-95 shrink-0">
+            Sanctuary
+          </button>
+        </div>
+        `
+            : `
+        <div class="w-full md:w-auto bg-surface-container-high px-2.5 py-1.5 rounded-xl border border-secondary-container/40 flex items-center justify-between md:justify-start gap-2.5 shrink-0">
+          <div class="flex items-center gap-2 min-w-0">
+            <button type="button" class="btn-reset w-11 h-11 min-w-[44px] min-h-[44px] rounded-xl bg-secondary-container/20 border-2 border-secondary flex items-center justify-center shrink-0 animate-pulse cursor-pointer active:scale-95 transition-transform" id="dash-active-pet-trigger" aria-label="Visit Pet Sanctuary to meet companions">
+              <span class="material-symbols-outlined text-secondary text-2xl" style="font-variation-settings: 'FILL' 1;">pets</span>
+            </button>
+            <div class="flex flex-col min-w-0 leading-tight">
+              <span class="font-headline text-xs font-black text-secondary flex items-center gap-1">
+                Pet Sanctuary
+                <span class="bg-primary/20 text-primary text-[8px] font-black uppercase px-1.5 py-0.2 rounded-full border border-primary/40">New!</span>
+              </span>
+              <span class="text-[10px] text-on-surface-variant font-bold truncate">Meet your companions</span>
+            </div>
+          </div>
+
+          <button id="dash-to-pen-btn" class="bg-linear-to-r from-primary to-secondary text-on-primary font-headline text-xs font-black px-3.5 py-2 min-h-[44px] rounded-xl chunky-btn-sm border-primary-container hover:brightness-110 active:scale-95 flex items-center gap-1 shrink-0">
+            <span class="material-symbols-outlined text-sm">pets</span> Sanctuary
+          </button>
+        </div>
+        `
+        }
+      </section>
+
+      <!-- CONSOLIDATED CONTEXTUAL ALERT SLOT (only renders when an alert is active) -->
+      ${activeAlerts.length > 0 ? `
+      <section id="dashboard-alerts-slot" class="flex flex-col gap-2.5 w-full max-w-full min-w-0" aria-label="Active Notices">
+        ${activeAlerts.join('')}
+      </section>
+      ` : ''}
+
+      <!-- Rex AGY Proactive Check-In Nudge Container (hidden until triggered) -->
+      <div id="rex-proactive-container" class="hidden"></div>
 
       <!-- ZONE 1: Habit Islands (Preset Positive Behaviors) -->
       <section class="flex flex-col gap-3.5">
@@ -488,7 +332,7 @@ export function renderDashboardView() {
                       <span class="text-tertiary flex items-center gap-0.5 whitespace-nowrap">
                         <span class="material-symbols-outlined text-sm">star</span> +${h.points} Points
                       </span>
-                      <button type="button" data-habit-proof-id="${h.id}" class="habit-proof-btn relative z-10 inline-flex items-center gap-1 ${isPending ? 'bg-amber-500/25 border-amber-500/50 text-amber-300' : 'bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 border-amber-500/40'} border font-headline text-[10px] sm:text-xs font-bold px-2 py-0.5 rounded-xl min-h-[36px] active:scale-95 shadow-xs transition-all shrink-0" title="Snap photo proof for +5 bonus tokens!">
+                      <button type="button" data-habit-proof-id="${h.id}" class="habit-proof-btn relative z-10 inline-flex items-center gap-1 ${isPending ? 'bg-amber-500/25 border-amber-500/50 text-amber-300' : 'bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 border-amber-500/40'} border font-headline text-[10px] sm:text-xs font-bold px-2.5 py-1 rounded-xl min-h-[44px] active:scale-95 shadow-xs transition-all shrink-0" title="Snap photo proof for +5 bonus tokens!">
                         <span class="material-symbols-outlined text-sm">photo_camera</span>
                         <span>${isPending ? 'Photo Added 📸' : 'Photo +5🪙'}</span>
                       </button>
@@ -615,7 +459,7 @@ export function renderDashboardView() {
                         <span class="material-symbols-outlined text-sm">star</span> +${t.points} Points
                       </span>
                       ${!t.isAR ? `
-                        <button type="button" data-task-proof-id="${t.id}" class="task-proof-btn relative z-10 inline-flex items-center gap-1 ${isPending ? 'bg-amber-500/25 border-amber-500/50 text-amber-300' : 'bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 border-amber-500/40'} border font-headline text-[10px] sm:text-xs font-bold px-2 py-0.5 rounded-xl min-h-[36px] active:scale-95 shadow-xs transition-all shrink-0" title="Snap photo proof for +5 bonus tokens!">
+                        <button type="button" data-task-proof-id="${t.id}" class="task-proof-btn relative z-10 inline-flex items-center gap-1 ${isPending ? 'bg-amber-500/25 border-amber-500/50 text-amber-300' : 'bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 border-amber-500/40'} border font-headline text-[10px] sm:text-xs font-bold px-2.5 py-1 rounded-xl min-h-[44px] active:scale-95 shadow-xs transition-all shrink-0" title="Snap photo proof for +5 bonus tokens!">
                           <span class="material-symbols-outlined text-sm">photo_camera</span>
                           <span>${isPending ? 'Photo Added 📸' : 'Photo +5🪙'}</span>
                         </button>
@@ -652,8 +496,96 @@ export function renderDashboardView() {
         </div>
       </section>
  
-      <!-- ZONE 3: AI Spark Autonomous Micro-Quests (Powered by Gemini 2.5 Flash Subagents) -->
-      <section class="flex flex-col gap-3.5 w-full max-w-full min-w-0">
+      <!-- BONUS ACTIVITIES (Secondary Streaks, Challenges, Learning Labs & Quests) -->
+      <section class="flex flex-col gap-4 pt-2 border-t border-surface-container-highest/60 w-full max-w-full min-w-0" aria-label="Bonus Activities">
+        <div class="flex justify-between items-center px-1">
+          <div class="flex items-center gap-2">
+            <span class="text-xl leading-none select-none" aria-hidden="true">✨</span>
+            <h2 class="font-headline text-xl font-black text-inverse-surface">Bonus Activities</h2>
+          </div>
+          <span class="text-xs font-bold text-on-surface-variant">Streaks, Challenges &amp; Learning Labs</span>
+        </div>
+
+        <!-- Daily Brush Streak & Rotating Weekly Challenge -->
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-3.5 w-full max-w-full min-w-0">
+          <!-- Daily Brush Streak Card -->
+          <div class="bg-surface-container rounded-2xl p-4 border-2 border-cyan-500/40 card-shadow flex items-center justify-between gap-3">
+            <div class="flex items-center gap-3 min-w-0">
+              <div class="w-12 h-12 rounded-2xl bg-cyan-950/80 border-2 border-cyan-400 flex items-center justify-center text-2xl shrink-0">
+                🪥🔥
+              </div>
+              <div class="flex flex-col min-w-0">
+                <span class="text-[10px] font-black uppercase tracking-wider text-cyan-300 font-headline">
+                  Daily Brush Streak
+                </span>
+                <span class="font-headline text-base sm:text-lg font-black text-inverse-surface truncate">
+                  ${dailyBrushStreakCount} Day Brush Streak
+                </span>
+                <span class="text-[11px] font-bold text-emerald-400">
+                  ${brushStreakMultiplier.toFixed(2).replace(/0$/, '')}x Bonus Multiplier Active (+${Math.round((brushStreakMultiplier - 1) * 100)}%)
+                </span>
+              </div>
+            </div>
+            <span class="bg-cyan-500/20 text-cyan-300 border border-cyan-400/50 font-headline text-xs font-black px-3 py-1.5 rounded-xl shrink-0">
+              ${dailyBrushStreakCount} 🔥
+            </span>
+          </div>
+
+          <!-- Rotating Weekly Challenge Card -->
+          <div class="bg-surface-container rounded-2xl p-4 border-2 border-amber-500/40 card-shadow flex items-center justify-between gap-3">
+            <div class="flex items-center gap-3 min-w-0">
+              <div class="w-12 h-12 rounded-2xl bg-amber-950/80 border-2 border-amber-400 flex items-center justify-center text-2xl shrink-0">
+                🏆⚡
+              </div>
+              <div class="flex flex-col min-w-0">
+                <span class="text-[10px] font-black uppercase tracking-wider text-amber-300 font-headline">
+                  Weekly Challenge • ${escapeHtml(activeWeeklyChallengeInfo?.weekKey || '')}
+                </span>
+                <span class="font-headline text-sm sm:text-base font-black text-inverse-surface truncate">
+                  ${escapeHtml(activeWeeklyChallenge?.title || 'Minty Shield Defender')}
+                </span>
+                <span class="text-[11px] text-on-surface-variant font-medium line-clamp-1">
+                  ${escapeHtml(activeWeeklyChallenge?.description || 'Complete toothbrush boss battles this week!')}
+                </span>
+              </div>
+            </div>
+            <div class="flex flex-col items-end shrink-0">
+              <span class="bg-amber-500/20 text-amber-300 border border-amber-400/50 font-headline text-xs font-black px-3 py-1 rounded-xl">
+                ${weeklyChallengeState.progress} / ${weeklyChallengeState.target}
+              </span>
+              <span class="text-[9px] font-black text-emerald-400 mt-1">
+                ${weeklyChallengeState.completed ? 'Completed ✓' : `+${activeWeeklyChallenge?.rewardCoins || 75} 🪙`}
+              </span>
+            </div>
+          </div>
+        </div>
+
+        <!-- Learning Labs: Letter Sounds & Math Lab -->
+        <div class="grid grid-cols-1 ${isEasyMode || Number(hero.age) <= 5 ? 'md:grid-cols-2' : ''} gap-3.5 w-full max-w-full min-w-0">
+          ${isEasyMode || Number(hero.age) <= 5 ? `
+          <!-- Letter Sounds (Pre-K phonics pack) -->
+          <button id="dashboard-goto-letters-btn" class="w-full min-h-[64px] rounded-2xl p-4 flex items-center gap-3 bg-linear-to-r from-[#2a1d4a] to-[#3b1d3a] border-2 border-[#a78bfa]/60 text-left active:scale-[0.99] transition-transform card-shadow">
+            <span class="kid-read w-12 h-12 rounded-2xl bg-[#a78bfa] text-slate-950 flex items-center justify-center text-2xl font-black shrink-0">Aa</span>
+            <span class="flex-1 min-w-0">
+              <span class="block font-headline text-sm font-black text-white">Letter Sounds with Rex</span>
+              <span class="block text-[11px] text-slate-300">Tap a letter to hear its sound, then take Rex's quiz!</span>
+            </span>
+            <span class="text-2xl shrink-0" aria-hidden="true">🔤</span>
+          </button>` : ''}
+
+          <!-- Math Lab (free PhET number games, Number Dash) -->
+          <button id="dashboard-goto-math-lab-btn" class="w-full min-h-[64px] rounded-2xl p-4 flex items-center gap-3 bg-linear-to-r from-[#0b2a24] to-[#0f2d40] border-2 border-[#34d399]/60 text-left active:scale-[0.99] transition-transform card-shadow">
+            <span class="w-12 h-12 rounded-2xl bg-[#34d399] text-slate-950 flex items-center justify-center text-2xl font-black shrink-0">🧪</span>
+            <span class="flex-1 min-w-0">
+              <span class="block font-headline text-sm font-black text-white">Math Lab</span>
+              <span class="block text-[11px] text-slate-300">Play with ten frames and numbers, then race in Number Dash!</span>
+            </span>
+            <span class="text-2xl shrink-0" aria-hidden="true">🔢</span>
+          </button>
+        </div>
+
+        <!-- ZONE 3: AI Spark Autonomous Micro-Quests (Powered by Gemini 2.5 Flash Subagents) -->
+        <div class="flex flex-col gap-3.5 w-full max-w-full min-w-0">
         <div class="flex justify-between items-center px-1">
           <div class="flex items-center gap-2">
             <span class="material-symbols-outlined text-tertiary text-2xl" style="font-variation-settings: 'FILL' 1;">auto_awesome</span>
@@ -755,23 +687,24 @@ export function renderDashboardView() {
             }).join('')}
           </div>
         `}
-      </section>
-
-      <!-- MINI ADVENTURE MAP QUICK LAUNCHER -->
-      <section class="bg-linear-to-r from-surface-container to-surface-container-high rounded-3xl p-4 sm:p-5 border-2 border-secondary-container flex flex-col sm:flex-row items-center justify-between gap-4 card-shadow w-full max-w-full min-w-0">
-        <div class="flex items-center gap-3.5 sm:gap-4 w-full sm:w-auto min-w-0 flex-1">
-          <div class="w-14 h-14 rounded-2xl bg-secondary text-on-secondary flex items-center justify-center text-3xl shadow-md shrink-0">
-            <span class="material-symbols-outlined">map</span>
-          </div>
-          <div class="min-w-0 flex-1">
-            <span class="text-[10px] font-black uppercase text-secondary tracking-wider">Educational Quests</span>
-            <h3 class="font-headline text-base font-bold text-inverse-surface truncate">Adventure Learning Map</h3>
-            <p class="text-xs text-on-surface-variant line-clamp-1">Phonics, counting, colors & geometry quests for bonus tokens!</p>
-          </div>
         </div>
-        <button id="dash-to-adventures-btn" class="w-full sm:w-auto bg-secondary text-on-secondary font-headline text-xs sm:text-sm font-black px-5 py-3 min-h-[48px] rounded-xl chunky-btn border-secondary-container shadow-chunky-sm hover:brightness-110 active:scale-95 shrink-0">
-          Open Map
-        </button>
+
+        <!-- MINI ADVENTURE MAP QUICK LAUNCHER -->
+        <div class="bg-linear-to-r from-surface-container to-surface-container-high rounded-3xl p-4 sm:p-5 border-2 border-secondary-container flex flex-col sm:flex-row items-center justify-between gap-4 card-shadow w-full max-w-full min-w-0">
+          <div class="flex items-center gap-3.5 sm:gap-4 w-full sm:w-auto min-w-0 flex-1">
+            <div class="w-14 h-14 rounded-2xl bg-secondary text-on-secondary flex items-center justify-center text-3xl shadow-md shrink-0">
+              <span class="material-symbols-outlined">map</span>
+            </div>
+            <div class="min-w-0 flex-1">
+              <span class="text-[10px] font-black uppercase text-secondary tracking-wider">Educational Quests</span>
+              <h3 class="font-headline text-base font-bold text-inverse-surface truncate">Adventure Learning Map</h3>
+              <p class="text-xs text-on-surface-variant line-clamp-1">Phonics, counting, colors & geometry quests for bonus tokens!</p>
+            </div>
+          </div>
+          <button id="dash-to-adventures-btn" class="w-full sm:w-auto bg-secondary text-on-secondary font-headline text-xs sm:text-sm font-black px-5 py-3 min-h-[48px] rounded-xl chunky-btn border-secondary-container shadow-chunky-sm hover:brightness-110 active:scale-95 shrink-0">
+            Open Map
+          </button>
+        </div>
       </section>
 
     </div>
@@ -909,9 +842,9 @@ export function attachDashboardListeners() {
     store.navigate('math_lab');
   });
 
-  document.getElementById('dashboard-goto-bedtime-btn')?.addEventListener('click', () => {
-    Sound.bloop();
-    store.navigate('bedtime_sanctuary');
+  document.getElementById('dash-open-expeditions-btn')?.addEventListener('click', () => {
+    Sound.tap();
+    store.navigate('pet_sanctuary');
   });
 
   document.querySelectorAll('.habit-check-btn').forEach((btn) => {
@@ -1051,14 +984,6 @@ export function attachDashboardListeners() {
   const toAdvBtn = document.getElementById('dash-to-adventures-btn');
   if (toAdvBtn) {
     toAdvBtn.addEventListener('click', () => store.navigate('quest_map'));
-  }
-
-  const toHeroHQBtn = document.getElementById('dash-to-hero-hq-btn');
-  if (toHeroHQBtn) {
-    toHeroHQBtn.addEventListener('click', () => {
-      Sound.whoosh();
-      store.navigate('hero_hq');
-    });
   }
 
   // AI Spark Quests Generation Listener
