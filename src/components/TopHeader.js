@@ -30,16 +30,16 @@ export function renderTopHeader() {
   const showReconnectingPill = !walletService.isLegacyLedger() && walletService.getStatus() !== 'live';
 
   return `
-    <header class="bg-surface/95 backdrop-blur-md font-headline docked sticky top-0 border-b-4 border-surface-container-highest shadow-chunky-sm flex justify-between items-center px-2 sm:px-4 md:px-8 h-16 sm:h-18 md:h-20 w-full z-40 max-w-full select-none overflow-hidden">
+    <header class="bg-surface/95 backdrop-blur-md font-headline docked sticky top-0 border-b-4 border-surface-container-highest shadow-chunky-sm flex justify-between items-center px-1.5 sm:px-4 md:px-8 h-16 sm:h-18 md:h-20 w-full z-40 max-w-full select-none overflow-hidden">
       <!-- Left: App Brand & Hero Avatar -->
       <div class="flex items-center gap-1 sm:gap-2 md:gap-2.5 shrink-0 min-w-0">
-        <button id="header-profile-btn" class="flex items-center gap-1.5 sm:gap-2 bg-surface-container hover:bg-surface-bright rounded-2xl p-1 sm:p-1.5 pr-2 sm:pr-3 border-2 border-surface-container-highest chunky-btn-sm transition-all group active:scale-95 min-w-[44px] min-h-[44px] shrink-0">
+        <button id="header-profile-btn" class="flex items-center gap-1 sm:gap-2 bg-surface-container hover:bg-surface-bright rounded-2xl p-1 sm:p-1.5 pr-1.5 sm:pr-3 border-2 border-surface-container-highest chunky-btn-sm transition-all group active:scale-95 min-w-[44px] min-h-[44px] shrink-0">
           <div class="w-8 h-8 sm:w-10 sm:h-10 md:w-11 md:h-11 rounded-full overflow-hidden border-2 border-primary bg-surface-variant flex items-center justify-center shadow-inner shrink-0">
             <img class="w-full h-full object-cover group-hover:scale-105 transition-transform" src="${escapeHtml(avatarUrl)}" alt="${escapeHtml(hero.name)}" onerror="this.onerror=null; this.src='${KID_AVATARS[0].url}';" />
           </div>
           <div class="flex flex-col text-left min-w-0">
             <span class="text-[9px] text-on-surface-variant font-black uppercase tracking-wider hidden md:block truncate max-w-[90px]">${escapeHtml(hero.title)}</span>
-            <span class="font-headline text-xs sm:text-sm md:text-base font-black text-secondary leading-tight truncate max-w-[65px] sm:max-w-[110px] md:max-w-none">${escapeHtml(hero.name)}</span>
+            <span class="font-headline text-xs sm:text-sm md:text-base font-black text-secondary leading-tight truncate max-w-[58px] sm:max-w-[110px] md:max-w-none">${escapeHtml(hero.name)}</span>
           </div>
           <span class="material-symbols-outlined text-xs sm:text-sm text-on-surface-variant hidden sm:inline-block shrink-0">expand_more</span>
         </button>
@@ -57,7 +57,7 @@ export function renderTopHeader() {
         }
 
         <!-- Bedtime Sanctuary Quick Shortcut -->
-        <button id="header-bedtime-btn" title="Bedtime Wind-Down Sanctuary & AI Storybook" aria-label="Bedtime Sanctuary" class="bg-surface-container hover:bg-surface-bright text-[#ffb961] rounded-2xl px-2.5 py-1.5 sm:px-3 sm:py-2 border-2 border-[#ffb961]/40 chunky-btn-sm transition-all flex items-center justify-center gap-1 active:scale-95 min-w-[44px] min-h-[44px] shrink-0">
+        <button id="header-bedtime-btn" title="Bedtime Wind-Down Sanctuary & AI Storybook" aria-label="Bedtime Sanctuary" class="bg-surface-container hover:bg-surface-bright text-[#ffb961] rounded-2xl px-1.5 py-1.5 sm:px-3 sm:py-2 border-2 border-[#ffb961]/40 chunky-btn-sm transition-all flex items-center justify-center gap-1 active:scale-95 min-w-[44px] min-h-[44px] shrink-0">
           <span class="text-sm sm:text-base">🌙</span>
           <span class="font-headline text-xs font-black text-[#ffb961] hidden sm:inline">Bedtime</span>
         </button>
@@ -94,8 +94,9 @@ export function renderTopHeader() {
         })}
 
         <!-- Parent Gate Lock Button -->
-        <button id="header-lock-btn" title="Parent Admin Portal" aria-label="Parent Portal" class="bg-surface-container-highest text-on-surface-variant rounded-xl w-11 h-11 min-w-[44px] min-h-[44px] chunky-btn-sm border-surface-container-low hover:bg-surface-bright hover:text-secondary active:scale-95 flex items-center justify-center transition-all shrink-0">
-          <span class="material-symbols-outlined text-base sm:text-lg md:text-xl" style="font-variation-settings: 'FILL' 1;">shield_person</span>
+        <button id="header-lock-btn" title="Parent Admin Portal" aria-label="Parent Portal" class="bg-surface-container-highest text-on-surface hover:text-secondary rounded-xl px-1.5 sm:px-3 h-11 min-w-[44px] min-h-[44px] chunky-btn-sm border border-secondary/40 hover:bg-surface-bright active:scale-95 flex items-center justify-center gap-1 transition-all shrink-0 whitespace-nowrap">
+          <span class="material-symbols-outlined text-base sm:text-lg text-secondary shrink-0" style="font-variation-settings: 'FILL' 1;">shield_person</span>
+          <span class="font-headline text-[11px] sm:text-xs font-black tracking-tight text-inverse-surface whitespace-nowrap">Parents</span>
         </button>
       </div>
     </header>
