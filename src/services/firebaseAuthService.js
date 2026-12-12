@@ -32,7 +32,9 @@ class FirebaseAuthService {
       const state = store.getState();
       if (!state.isAuthReady) {
         state.isAuthReady = true;
-        store.notify();
+        if (!state.isAuthenticated || !state.isHouseholdConfigured) {
+          store.notify();
+        }
       }
     }, 1200);
 
@@ -87,7 +89,6 @@ class FirebaseAuthService {
         }
       }
       store.saveState(false);
-      store.notify();
       return;
     }
 
@@ -117,20 +118,28 @@ class FirebaseAuthService {
         const existingLink = await persistentLink.lookupHouseholdForUser(user.uid) || (user.email ? await persistentLink.lookupHouseholdForUser(user.email) : null);
         if (existingLink && existingLink.householdCode) {
           const targetCode = existingLink.householdCode.trim().toUpperCase();
-          console.log(`🏠 Multi-Device Sync: User ${user.email} belongs to Household ${targetCode}. Joining & hydrating all data...`);
-          await firestoreSync.joinHousehold(targetCode);
+          const alreadySynced = firestoreSync.currentCode === targetCode && Boolean(firestoreSync.unsubscribe);
+          if (!alreadySynced) {
+            console.log(`🏠 Multi-Device Sync: User ${user.email} belongs to Household ${targetCode}. Joining & hydrating all data...`);
+            await firestoreSync.joinHousehold(targetCode);
+          } else {
+            console.log(`🏠 Multi-Device Sync: Already actively synced to Household ${targetCode}; skipping redundant join.`);
+          }
           state.household.syncCode = targetCode;
           state.isAuthenticated = true;
           state.isHouseholdConfigured = true;
           state.householdSetupStep = 'ready';
 
-          // Slide window
-          await persistentLink.establishPersistentLink({
+          // Slide window (throttled inside establishPersistentLink when already active)
+          const linkParams = {
             userId: user.uid,
             email: user.email,
             displayName: user.displayName,
             householdCode: targetCode
-          });
+          };
+          if (!persistentLink.isSessionCurrent || !persistentLink.isSessionCurrent(linkParams)) {
+            await persistentLink.establishPersistentLink(linkParams);
+          }
         } else if (isExistingLocalHousehold) {
           const targetCode = (localCode && localCode.length >= 4) ? localCode : 'HERO-8842';
           state.household.syncCode = targetCode;
@@ -158,7 +167,6 @@ class FirebaseAuthService {
       }
 
       store.saveState(false);
-      store.notify();
     } else {
       if (user?.isAnonymous) {
         console.log("Firebase Auth: Anonymous session active (treating as unlinked device session, not a parent account)");
