@@ -6,7 +6,7 @@ import { ledgerClient } from '../services/ledgerClient.js';
 import { attachLedgerBridge } from '../services/ledgerStoreBridge.js';
 import { CURRENCIES } from '../../shared/ledger/currencies.js';
 import { activityTxnId } from '../../shared/ledger/ids.js';
-import { mergeCustomPets, buildPetList, findCustomPet } from './customPets.js';
+import { mergeCustomPets, buildPetList, findCustomPet, resolvePet } from './customPets.js';
 import {
   sanitizeInterests,
   sanitizeReadingLevel,
@@ -62,6 +62,7 @@ import { isStandInModel } from '../utils/itemModel.js';
 import { THREE_D_ASSETS } from '../data/threeDAssetCatalog.js';
 import { DEFAULT_COMPANION_PHRASES } from '../data/companionPhrasesData.js';
 import { getRexVoicePersona } from '../data/rexVoicePersonas.js';
+import { resolveSettingValue, validateSettingsPatch } from '../data/parentSettingsSchema.js';
 import { defaultMealPlan, normalizeMealPlan, mergeMealPlans, upsertMealEntry, removeMealEntry, updateMealSettings } from '../../shared/mealPlan.js';
 import { normalizeStoryMemory, mergeStoryMemory, commitStory } from '../../shared/storyEngine/memory.js';
 import {
@@ -777,14 +778,14 @@ class Store {
           parsed.petEconomyMigrationApplied = true;
           if (parsed.heroes && parsed.heroes.length > 0) {
             parsed.heroes.forEach((h) => {
-              const validActive = h.activePetId ? getPetById(h.activePetId) : null;
+              const validActive = h.activePetId ? resolvePet(parsed.customPets, h.activePetId) : null;
               h.activePetId = validActive ? String(validActive.id) : '1';
               h.unlockedPetIds = [h.activePetId];
               h.hasChosenStarterPet = true;
             });
           }
           if (parsed.selectedHero) {
-            const validActive = parsed.selectedHero.activePetId ? getPetById(parsed.selectedHero.activePetId) : null;
+            const validActive = parsed.selectedHero.activePetId ? resolvePet(parsed.customPets, parsed.selectedHero.activePetId) : null;
             parsed.selectedHero.activePetId = validActive ? String(validActive.id) : '1';
             parsed.selectedHero.unlockedPetIds = [parsed.selectedHero.activePetId];
             parsed.selectedHero.hasChosenStarterPet = true;
@@ -867,7 +868,9 @@ class Store {
 
         if (parsed.heroes && parsed.heroes.length > 0) {
           parsed.heroes.forEach((h) => {
-            const validActive = h.activePetId ? getPetById(h.activePetId) : null;
+            // resolvePet, not getPetById: the catalog lookup answers Rex for a
+            // Parent Studio pet's id, which would swap the kid's pet on every load.
+            const validActive = h.activePetId ? resolvePet(parsed.customPets, h.activePetId) : null;
             if (h.hasChosenStarterPet === false) {
               h.activePetId = validActive ? String(validActive.id) : null;
               h.unlockedPetIds = Array.isArray(h.unlockedPetIds) ? h.unlockedPetIds.map(String) : [];
@@ -924,7 +927,7 @@ class Store {
         }
 
         if (parsed.selectedHero) {
-          const validActive = parsed.selectedHero.activePetId ? getPetById(parsed.selectedHero.activePetId) : null;
+          const validActive = parsed.selectedHero.activePetId ? resolvePet(parsed.customPets, parsed.selectedHero.activePetId) : null;
           if (parsed.selectedHero.hasChosenStarterPet === false) {
             parsed.selectedHero.activePetId = validActive ? String(validActive.id) : null;
             parsed.selectedHero.unlockedPetIds = Array.isArray(parsed.selectedHero.unlockedPetIds)
@@ -2388,6 +2391,11 @@ class Store {
       this.setActivePet(id);
       return true;
     }
+    // Parent Studio pets are gifts (instant or in a magic egg), never sold for coins.
+    if (findCustomPet(this.state.customPets, id)) {
+      Sound.hit();
+      return false;
+    }
     if ((this.state.selectedHero.coins || 0) < PET_PRICE_COINS) {
       Sound.hit();
       this.showReward(
@@ -2400,7 +2408,7 @@ class Store {
       );
       return false;
     }
-    const pet = getPetById(id);
+    const pet = resolvePet(this.state.customPets, id);
     this.state.selectedHero.coins -= PET_PRICE_COINS;
     hero.coins = this.state.selectedHero.coins;
     hero.unlockedPetIds.push(id);
@@ -8950,6 +8958,11 @@ class Store {
     this.parentLockReason = null;
     this.touchParentActivity();
     this._startParentSessionWatch();
+    // Each unlock opens on the Action Inbox (approving tasks and habits is
+    // what parents do most); ParentPortalView listens for this.
+    if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function') {
+      try { window.dispatchEvent(new CustomEvent('parent-panel-unlocked')); } catch { /* no CustomEvent: nothing to reset */ }
+    }
     this.navigate('parent_portal');
   }
 
@@ -9016,8 +9029,19 @@ class Store {
     }
   }
 
+  // A household setting's value, or its one default from
+  // src/data/parentSettingsSchema.js when it is unset or not an allowed value.
+  getParentSetting(key) {
+    return resolveSettingValue(key, this.state?.parentSettings || {});
+  }
+
   updateParentSettings(newSettings, { immediate = false } = {}) {
-    const merged = { ...this.state.parentSettings, ...newSettings };
+    // Schema settings only take allowed values; anything else is dropped (never thrown).
+    const { clean, rejected } = validateSettingsPatch(newSettings);
+    if (rejected.length > 0) {
+      console.warn('[parentSettings] ignored values that are not allowed for:', rejected.join(', '));
+    }
+    const merged = { ...this.state.parentSettings, ...clean };
     if (!isLegacyLedger()) {
       delete merged.pin;
     }
@@ -9068,12 +9092,12 @@ class Store {
       : null;
     const focusAreas = targetHero
       ? resolveEffectiveFocusHabits(targetHero, ps)
-      : (Array.isArray(ps.focusAreas) ? [...ps.focusAreas] : ['brushing_teeth', 'cleaning_toys']);
+      : resolveSettingValue('focusAreas', ps);
     return {
-      companionEnabled: ps.companionEnabled !== false,
-      bedtimeHour: Number.isInteger(ps.bedtimeHour) ? ps.bedtimeHour : 20,
-      tone: ['energetic', 'gentle', 'focused'].includes(ps.tone) ? ps.tone : 'energetic',
-      maxDailyTurns: Number.isInteger(ps.maxDailyTurns) ? ps.maxDailyTurns : 30,
+      companionEnabled: resolveSettingValue('companionEnabled', ps),
+      bedtimeHour: resolveSettingValue('bedtimeHour', ps),
+      tone: resolveSettingValue('tone', ps),
+      maxDailyTurns: resolveSettingValue('maxDailyTurns', ps),
       focusAreas,
       restrictedTopics: Array.isArray(ps.restrictedTopics) ? [...ps.restrictedTopics] : [],
       ...(targetHero
@@ -9201,10 +9225,10 @@ class Store {
 
   /**
    * Initialize a fresh, isolated household for a verified parent user.
-   * Generates a unique sync code (HERO-XXXXXXXX) and dentists/parents approved starter habits.
+   * Generates a unique 13-character sync code (HERO-XXXXXXXX) and starter habits.
    */
   async initNewHousehold({ familyName, childName, avatar, parentUser }) {
-    const randomCode = 'HERO-' + generateHouseholdCodeSuffix(8);
+    const randomCode = `HERO-${generateHouseholdCodeSuffix(8)}`;
     const user = parentUser || this.state.household?.parentUser;
 
     const ownerRecord = user ? {
@@ -9389,23 +9413,33 @@ class Store {
 
   /**
    * Connect and link this device into an existing household via sync code.
+   * Verifies the household exists before mutating local auth/household state.
    */
   async joinExistingHousehold(syncCode) {
-    const cleanCode = (syncCode || '').trim().toUpperCase();
+    const cleanCode = (syncCode || '').trim().replace(/\s+/g, '').toUpperCase();
     if (!cleanCode || cleanCode.length < 4) {
-      return { success: false, error: 'Please enter a valid household sync code (e.g. HERO-XXXXXXXX).' };
+      return {
+        success: false,
+        code: 'INVALID_CODE',
+        error: 'Please enter a valid household sync code (e.g. HERO-8K4M9P2X or HERO-8842).'
+      };
     }
 
     if (!this.syncService || typeof this.syncService.joinHousehold !== 'function') {
-      return { success: false, error: 'Cloud sync is unavailable right now. Please connect to the internet and try again.' };
+      return {
+        success: false,
+        code: 'OFFLINE',
+        error: 'Cloud sync is unavailable right now. Please connect to the internet and try again.'
+      };
     }
 
-    const joinRes = await this.syncService.joinHousehold(cleanCode);
+    const joinRes = await this.syncService.joinHousehold(cleanCode, { requireExisting: true });
     if (!joinRes || joinRes.success !== true || joinRes.isNew === true) {
       return {
         success: false,
-        notFound: Boolean(joinRes?.notFound || joinRes?.isNew),
-        error: joinRes?.error || `No household was found for sync code "${cleanCode}". Please verify the code on your family device and try again.`
+        code: joinRes?.code || ((joinRes?.notFound || joinRes?.isNew) ? 'NOT_FOUND' : 'JOIN_FAILED'),
+        notFound: Boolean(joinRes?.notFound || joinRes?.isNew || joinRes?.code === 'NOT_FOUND'),
+        error: joinRes?.error || `No household was found for sync code "${cleanCode}". Check the code in your Parent Portal and try again.`
       };
     }
 
@@ -12785,9 +12819,7 @@ class Store {
 
     // 3. Active pet companion details from PETS_DATABASE
     const activePetId = String(hero?.activePetId || '1');
-    const petFromDb = PETS_DATABASE.find(p => String(p.id) === activePetId) ||
-                      (typeof getPetById === 'function' ? getPetById(activePetId) : null) ||
-                      PETS_DATABASE[0];
+    const petFromDb = resolvePet(this.state.customPets, activePetId) || PETS_DATABASE[0];
 
     const activePet = {
       id: petFromDb?.id || activePetId,
