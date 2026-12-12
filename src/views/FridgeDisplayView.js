@@ -248,7 +248,7 @@ function renderExtras(extras) {
 function renderMealRow(type, meal, { big = true } = {}) {
   const family = (meal.family || []).map((e) => `<div class="${big ? 'text-xl' : 'text-base'} font-black text-amber-200">${escapeHtml(e.emoji)} ${escapeHtml(e.title)}${e.replacesSchool ? ' <span class="text-xs font-black uppercase text-amber-300/80">packed</span>' : ''}</div>`).join('');
   const main = meal.school?.main?.length
-    ? `<div class="${big ? 'text-xl' : 'text-base'} font-bold text-white leading-snug">${meal.school.main.map((m) => `<span class="whitespace-nowrap">${escapeHtml(m.emoji)} ${escapeHtml(m.name)}</span>`).join('<span class="text-slate-500"> or </span>')}</div>`
+    ? `<div class="${big ? 'text-xl' : 'text-base'} font-bold text-white leading-snug">${meal.school.main.map((m) => `<span class="whitespace-nowrap">${escapeHtml(m.emoji)} ${escapeHtml(m.name)}</span>`).join('<span class="text-slate-300"> or </span>')}</div>`
     : '';
   return `
     <div class="flex gap-3 items-start rounded-2xl bg-slate-800/70 border border-slate-700 px-3 py-2" data-fridge-meal="${type}">
@@ -442,8 +442,8 @@ export function renderFridgeDisplayView() {
           <span class="text-base sm:text-2xl font-bold text-slate-300" data-fridge-date></span>
         </div>
         <div class="flex items-center gap-3 shrink-0">
-          <span class="text-xs sm:text-sm font-bold text-slate-500" data-fridge-updated></span>
-          ${isFridgeMode() ? `<button type="button" data-fridge-exit class="min-h-[44px] px-4 rounded-full bg-slate-800/60 text-slate-300 flex items-center gap-2 font-bold" aria-label="Turn off fridge mode">
+          <span class="text-xs sm:text-sm font-bold text-slate-300" data-fridge-updated></span>
+          ${isFridgeMode() ? `<button type="button" data-fridge-exit class="min-h-[44px] px-4 rounded-full bg-slate-800/60 text-slate-300 flex items-center gap-2 font-bold">
             <span class="material-symbols-outlined text-lg" aria-hidden="true">kitchen</span><span>Fridge mode off</span>
           </button>` : `<button type="button" data-fridge-exit class="min-w-[44px] min-h-[44px] w-11 h-11 rounded-full bg-slate-800/60 text-slate-400 flex items-center justify-center" aria-label="Leave fridge display">
             <span class="text-xl font-black" aria-hidden="true">✕</span>
