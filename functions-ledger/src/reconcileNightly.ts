@@ -45,7 +45,7 @@ export async function runNightlyReconcile(
       const mismatches = Object.entries(res.drift || {}).map(([k, v]) => `${k}:${v}`);
       if (drifted) {
         driftsFound++;
-        logLedgerError("reconcile_drift", `Nightly reconcile drift detected in ${code}/${heroId}`, {
+        logLedgerError("reconcile_drift", `Nightly reconcile drift detected for hero ${heroId}`, {
           requestId,
           householdCode: code,
           heroId,

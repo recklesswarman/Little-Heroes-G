@@ -16,7 +16,7 @@ import { mountMealsRoutes } from './server/mealsService.js';
 import { mountPhet } from './server/phetService.js';
 import { createStoryAudioService } from './server/storyAudioService.js';
 import { handleVoiceSttRequest, handleVoiceTtsRequest, handleVoiceStatusRequest, MAX_AUDIO_BYTES } from './server/voiceLabService.js';
-import { logger } from './server/logger.js';
+import { logger, createRequestLoggerMiddleware } from './server/logger.js';
 
 const lazyModule = (modulePath) => {
   let promise = null;
@@ -87,6 +87,8 @@ const PORT = process.env.PORT || 3000;
 app.use(compression());
 // W3C Trace Context + X-Request-Id middleware (AsyncLocalStorage) mounted before CORS, /api/rex, and express.json().
 app.use(traceMiddleware());
+// One JSON completion line per API request (path only, never the query string or body).
+app.use('/api', createRequestLoggerMiddleware());
 const staticRequestLimiter = rateLimit({
   windowMs: 60 * 1000,
   limit: 600,

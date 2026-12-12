@@ -408,7 +408,7 @@ await test('functions-ledger dispatchLedgerAction & runNightlyReconcile emit str
   assert.equal(unauthLog.severity, 'WARNING');
   assert.equal(unauthLog.service, 'little-heroes-ledger');
   assert.equal(unauthLog.action, 'verifyParentPin');
-  assert.equal(unauthLog.householdCode, 'HERO-1234');
+  assert.match(unauthLog.householdCode, /^hh_[0-9a-f]{10}$/, 'household code is logged as a one-way tag');
   assert.equal(unauthLog.status, 401);
   assert.equal(typeof unauthLog.latencyMs, 'number');
   assert.ok(!JSON.stringify(unauthLog).includes('7777'), 'PIN must never appear in ledger logs');
@@ -421,7 +421,7 @@ await test('functions-ledger dispatchLedgerAction & runNightlyReconcile emit str
   const driftLog = captured.find((c) => c.requestId === 'reconcile-req-1' && c.event === 'reconcile_drift');
   assert.ok(driftLog, 'Expected structured ERROR log for reconcile drift');
   assert.equal(driftLog.severity, 'ERROR');
-  assert.equal(driftLog.householdCode, 'HERO-9999');
+  assert.match(driftLog.householdCode, /^hh_[0-9a-f]{10}$/, 'household code is logged as a one-way tag');
   assert.equal(driftLog.heroId, 'hero_1');
   assert.ok(driftLog.driftCount >= 1);
 
@@ -654,6 +654,23 @@ print('PYTHON_LOGGING_OK')
   const res = spawnSync('python3', ['-c', pyScript], { encoding: 'utf8' });
   assert.equal(res.status, 0, `Python test failed:\nstdout: ${res.stdout}\nstderr: ${res.stderr}`);
   assert.ok(res.stdout.includes('PYTHON_LOGGING_OK'));
+});
+
+await test('logs never carry household join codes, child names, emails or chat text, and API requests get a completion line', async () => {
+  const { redactFields } = await import('../server/logger.js');
+  const out = JSON.stringify(redactFields({ householdCode: 'HERO-1234', syncCode: 'HERO-1234', code: 'HERO-1234', childName: 'Ava', email: 'a@b.example', idToken: 'tok', userMessage: 'my secret chat', text: 'hi', reply: 'hello kid', status: 200 }));
+  for (const leaked of ['HERO-1234', 'Ava', 'a@b.example', 'my secret chat', 'hello kid']) assert.ok(!out.includes(leaked), `server logger leaked ${leaked}: ${out}`);
+  assert.ok(out.includes('"status":200'), 'non-sensitive fields stay');
+
+  const ledgerLog = readFileSync('functions-ledger/src/logging.ts', 'utf8');
+  assert.match(ledgerLog, /HOUSEHOLD_CODE_KEY_RE[\s\S]*householdTag\(val\)/, 'ledger logs tag household codes instead of writing them');
+  assert.ok(!/drift detected in \$\{code\}/.test(readFileSync('functions-ledger/src/reconcileNightly.ts', 'utf8')), 'reconcile message must not embed the household code');
+
+  const py = readFileSync('little-heroes-agy-service/logging_config.py', 'utf8');
+  for (const k of ['email', 'childname', 'householdcode', 'synccode', 'reply', 'audiobase64']) assert.ok(py.includes(k), `python redaction covers ${k}`);
+  assert.ok(/payload\.update\(redact_fields\(fields\)\)/.test(readFileSync('little-heroes-agy-service/main.py', 'utf8')), 'log_json redacts its fields');
+
+  assert.ok(/app\.use\('\/api', createRequestLoggerMiddleware\(\)\)/.test(readFileSync('server.js', 'utf8')), 'server.js mounts API request logging');
 });
 
 if (failures) {

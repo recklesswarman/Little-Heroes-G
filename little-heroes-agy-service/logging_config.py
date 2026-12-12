@@ -21,7 +21,10 @@ _REDACTED_KEY_RE = re.compile(
     r"^(authorization|cookie|set-cookie|pin|newpin|currentpin|parentpin|password|passcode|"
     r"token|secret|apikey|api_key|credential|credentials|passkey|assertion|attestation|"
     r"transcript|usertranscript|user_transcript|audio|audiobytes|audio_bytes|"
-    r"childmessage|child_message|messagetext|message_text|prompt)$",
+    r"childmessage|child_message|messagetext|message_text|prompt|"
+    r"email|childname|child_name|kidname|kid_name|idtoken|id_token|x-api-key|usermessage|user_message|"
+    r"text|transcripttext|reply|audiobase64|audio_base64|"
+    r"code|householdcode|household_code|synccode|sync_code|householdsynccode|householdid|household_id)$",
     re.IGNORECASE,
 )
 

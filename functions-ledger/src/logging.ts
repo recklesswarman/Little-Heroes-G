@@ -6,7 +6,14 @@ import { HttpsError } from "firebase-functions/v2/https";
 
 export const SERVICE_NAME = "little-heroes-ledger";
 
-const REDACTED_KEY_RE = /^(authorization|cookie|set-cookie|pin|newpin|currentpin|parentpin|password|passcode|token|secret|apikey|api_key|credential|credentials|passkey|assertion|attestation|response|clientdatajson|authenticatordata|signature|publickey)$/i;
+const REDACTED_KEY_RE = /^(authorization|cookie|set-cookie|pin|newpin|currentpin|parentpin|password|passcode|token|secret|apikey|api_key|credential|credentials|passkey|assertion|attestation|response|clientdatajson|authenticatordata|signature|publickey|email|childname|child_name|kidname|kid_name|idtoken|id_token|x-api-key|usermessage|user_message|text|transcripttext|reply|audiobase64|audio_base64)$/i;
+// Household / sync codes are join credentials: log a short one-way tag instead, so lines still correlate.
+const HOUSEHOLD_CODE_KEY_RE = /^(code|householdcode|household_code|synccode|sync_code|householdsynccode|householdid|household_id)$/i;
+
+export function householdTag(value: unknown): string | null {
+  if (value === null || value === undefined || value === "") return null;
+  return "hh_" + crypto.createHash("sha256").update("little-heroes-log:" + String(value)).digest("hex").slice(0, 10);
+}
 
 export interface LedgerLogFields {
   event?: string;
@@ -63,7 +70,9 @@ export function redactLedgerFields(value: unknown, depth = 0): unknown {
   if (typeof value === "object") {
     const out: Record<string, unknown> = {};
     for (const [key, val] of Object.entries(value as Record<string, unknown>)) {
-      if (REDACTED_KEY_RE.test(key)) {
+      if (HOUSEHOLD_CODE_KEY_RE.test(key) && (typeof val === "string" || typeof val === "number")) {
+        out[key] = householdTag(val);
+      } else if (REDACTED_KEY_RE.test(key)) {
         out[key] = "[REDACTED]";
       } else {
         out[key] = redactLedgerFields(val, depth + 1);

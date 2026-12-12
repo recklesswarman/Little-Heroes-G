@@ -36,6 +36,7 @@ from logging_config import (
     SERVICE_NAME,
     build_uvicorn_log_config,
     configure_logging,
+    redact_fields,
     request_id_var,
     trace_var,
 )
@@ -148,7 +149,7 @@ def log_json(severity: str, event: str, **fields: Any) -> dict[str, Any]:
         payload["traceId"] = ctx["traceId"]
         payload["spanId"] = ctx["spanId"]
         payload["logging.googleapis.com/trace"] = ctx["gcpTrace"]
-    payload.update(fields)
+    payload.update(redact_fields(fields))
     stream = sys.stderr if level in ("ERROR", "WARNING") else sys.stdout
     stream.write(json.dumps(payload, default=str) + "\n")
     stream.flush()
