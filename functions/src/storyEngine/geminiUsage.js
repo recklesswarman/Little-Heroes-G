@@ -48,6 +48,7 @@ export function logGeminiUsage({ feature, model, response, extra } = { feature: 
   try {
     const usage = extractGeminiUsage(response);
     const payload = {
+      severity: 'INFO',
       event: 'gemini_usage',
       feature: String(feature || 'unknown'),
       model: String(model || 'unknown'),
