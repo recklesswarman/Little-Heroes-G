@@ -2511,7 +2511,7 @@ class Store {
     }
     this.logAction(`Parent turned ${hero.reducedMotion ? 'on' : 'off'} calm motion for ${hero.name}`, 'Calm Motion');
     Sound.click();
-    this.saveState(true);
+    this.saveState();
   }
 
   // Quick-toggle calm motion for the currently selected hero (Top Header)
@@ -2528,7 +2528,7 @@ class Store {
     const heroName = hero?.name || this.state.selectedHero?.name || 'Hero';
     this.logAction(`Turned ${next ? 'on' : 'off'} calm motion for ${heroName}`, 'Calm Motion');
     Sound.click();
-    this.saveState(true);
+    this.saveState();
     return next;
   }
 
