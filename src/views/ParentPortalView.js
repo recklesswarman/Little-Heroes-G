@@ -50,7 +50,7 @@ import {
   SEASONS_DATA
 } from '../data/worldMapData.js';
 import { PETS_DATABASE } from '../data/petsData.js';
-import { renderSettingsTab, describeLastSeen } from './SettingsTabPanel.js';
+import { renderSettingsTab, bindSettingsTab, scheduleRexRulesSync, describeLastSeen } from './SettingsTabPanel.js';
 import { renderStoryControlsTab, bindStoryControlsTab, storyLooksToRedraw, checkStoryLooks } from './StoryControlsPanel.js';
 
 import { renderMealPlannerTab, bindMealPlannerTab } from './MealPlannerPanel.js';
@@ -82,6 +82,11 @@ let isCurrencyRulesExpanded = false;
 let isHouseholdDevicesExpanded = false;
 export function setActiveAdminTab(tab) {
   activeAdminTab = tab;
+}
+
+// Every unlock of the Parent Panel opens on the Action Inbox.
+if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+  window.addEventListener('parent-panel-unlocked', () => { activeAdminTab = 'approvals'; });
 }
 
 const ADMIN_NAV_GROUPS = [
@@ -4857,13 +4862,6 @@ export function attachParentPortalListeners() {
     }, { armedHtml: '<span class="material-symbols-outlined text-sm text-red-400">check</span>', armedTitle: 'Tap again to delete' });
   });
 
-  const autoListenToggle = document.getElementById('admin-rex-autolisten-toggle');
-  if (autoListenToggle) {
-    autoListenToggle.addEventListener('click', () => {
-      Sound.click();
-      store.setRexAutoWake(!store.getRexAutoWake());
-    });
-  }
 
   const testRexBtn = document.getElementById('admin-test-rex-voice-btn');
   if (testRexBtn) {
@@ -4976,6 +4974,7 @@ export function attachParentPortalListeners() {
   // Story looks saved before the picture check existed are checked once (the Story Controls tab lists any to redraw).
   checkStoryLooksOnce();
   if (activeAdminTab === 'meals') bindMealPlannerTab();
+  if (activeAdminTab === 'settings') bindSettingsTab({ flashFeedback, savedLabel });
   if (activeAdminTab === 'reports') bindWeeklyReportCard();
   if (activeAdminTab === 'screentime') bindTabletInternetCard();
 
@@ -6076,23 +6075,6 @@ export function attachParentPortalListeners() {
   });
 
   // SLIDERS TAB
-  document.querySelectorAll('.ar-duration-btn').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      const dur = parseInt(btn.getAttribute('data-duration'));
-      if (!Number.isFinite(dur)) return;
-      Sound.click();
-      store.updateParentSettings({ arBattleDuration: dur });
-    });
-  });
-
-  document.querySelectorAll('.motion-sensitivity-btn').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      const v = btn.getAttribute('data-motion-sensitivity');
-      if (!['low', 'medium', 'high'].includes(v)) return;
-      Sound.click();
-      store.updateParentSettings({ motionSensitivity: v });
-    });
-  });
 
   // FLOSS & MOUTHWASH DAILY REMINDER TOGGLES (Settings Tab, per kid)
   document.querySelectorAll('.hygiene-reminder-toggle-btn').forEach((btn) => {
@@ -8048,93 +8030,22 @@ export function attachParentPortalListeners() {
   });
 
   // REX COMPANION PARENTAL CONTROLS LISTENERS (Settings Tab)
-  document.getElementById('admin-companion-enabled-toggle')?.addEventListener('click', () => {
-    Sound.click();
-    const on = store.getState().parentSettings?.companionEnabled !== false;
-    store.updateParentSettings({ companionEnabled: !on });
-  });
-
-  document.querySelectorAll('.companion-bedtime-btn').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      const hour = parseInt(btn.getAttribute('data-companion-bedtime'), 10);
-      if (!isNaN(hour)) {
-        Sound.click();
-        store.updateParentSettings({ bedtimeHour: hour });
-      }
-    });
-  });
-
-  document.querySelectorAll('.companion-tone-btn').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      const tone = btn.getAttribute('data-companion-tone');
-      if (tone) {
-        Sound.click();
-        store.updateParentSettings({ tone });
-      }
-    });
-  });
-
-  document.querySelectorAll('.companion-turns-btn').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      const turns = parseInt(btn.getAttribute('data-companion-turns'), 10);
-      if (!isNaN(turns)) {
-        Sound.click();
-        store.updateParentSettings({ maxDailyTurns: turns });
-      }
-    });
-  });
-
-  document.querySelectorAll('.companion-focus-tag-btn').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      const area = btn.getAttribute('data-focus-area');
-      if (!area) return;
-      const cur = store.getState().parentSettings?.focusAreas || ['brushing_teeth', 'cleaning_toys'];
-      const next = cur.includes(area) ? cur.filter((a) => a !== area) : [...cur, area];
-      Sound.click();
-      store.updateParentSettings({ focusAreas: next });
-    });
-  });
 
   // Restricted Topics save like every other Rex rule: on Enter or when the box
-  // loses focus (the "Save Rules" button also still saves them).
+  // loses focus, then reach the server copy of the rules on their own.
   const restrictedTopicsInput = document.getElementById('admin-restricted-topics-input');
   if (restrictedTopicsInput) {
     restrictedTopicsInput.addEventListener('keydown', (e) => {
       if (e.key === 'Enter') { e.preventDefault(); restrictedTopicsInput.blur(); }
     });
     restrictedTopicsInput.addEventListener('change', () => {
-      if (saveRestrictedTopics(restrictedTopicsInput.value)) Sound.click();
-    });
-  }
-
-  const saveCompanionRulesBtn = document.getElementById('admin-save-companion-rules-btn');
-  if (saveCompanionRulesBtn) {
-    saveCompanionRulesBtn.addEventListener('click', async () => {
-      const restrictedInput = document.getElementById('admin-restricted-topics-input');
-      if (restrictedInput) {
-        saveRestrictedTopics(restrictedInput.value, { force: true });
-      } else {
-        store.saveState();
+      if (saveRestrictedTopics(restrictedTopicsInput.value)) {
+        Sound.click();
+        scheduleRexRulesSync();
       }
-      Sound.click();
-
-      // Only the companion rules go to the Cloud Function (never the PIN),
-      // saved under each kid's id so the chatWithPet fallback finds them
-      // while preserving each child's custom per-hero focusHabits and interests.
-      const state = store.getState();
-      const householdCode = state.household?.syncCode || '';
-      const heroes = (state.heroes || []).filter((h) => h && h.id);
-      const results = await Promise.all(heroes.map((h) =>
-        cloudFunctionsService.updateCompanionSettings({
-          householdCode,
-          heroId: h.id,
-          settings: store.getCompanionRules(h.id)
-        }).catch(() => null)
-      ));
-      const anyCloud = results.some((r) => r && r.status === 'success');
-      flashFeedback('companion-rules-feedback', anyCloud ? '✓ Rules saved' : `✓ Rules ${savedLabel()}`);
     });
   }
+
 }
 
 /**

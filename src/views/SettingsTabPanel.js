@@ -2,68 +2,284 @@
 // listeners still live in ParentPortalView.attachParentPortalListeners.
 import { store, KID_AVATARS, UNLIMITED_COMPANION_TURNS, MAX_COMPANION_PHRASES } from '../state/store.js';
 import { escapeHtml } from '../utils/escapeHtml.js';
-import { renderToggleButton, renderToggleGroup } from '../utils/ariaControls.js';
+import { renderToggleButton, renderToggleGroup, renderTabList } from '../utils/ariaControls.js';
 import { getBuildLabel } from '../components/TopHeader.js';
 import { renderFormField, renderAccessibleImage } from '../utils/formFieldHelpers.js';
 import { isPasskeySupported } from '../services/passkeyClient.js';
 import { walletService } from '../services/walletService.js';
 import { PETS_DATABASE } from '../data/petsData.js';
 import { REX_VOICE_PERSONAS, getRexVoicePersona } from '../data/rexVoicePersonas.js';
+import {
+  SETTINGS_SECTIONS, DEFAULT_SETTINGS_SECTION, getSettingSchema, settingsInSection, parseOptionValue
+} from '../data/parentSettingsSchema.js';
+import { cloudFunctionsService } from '../services/cloudFunctionsService.js';
+import { Sound } from '../audio/sfx.js';
+
+// Which section of the tab is showing. Kept while the app is open, not synced.
+let activeSettingsSection = DEFAULT_SETTINGS_SECTION;
+// The long Companion Phrases card starts closed and stays as the parent left it.
+let phrasesSectionOpen = false;
+
+export function getActiveSettingsSection() {
+  return activeSettingsSection;
+}
+
+export function setActiveSettingsSection(id) {
+  if (SETTINGS_SECTIONS.some((s) => s.id === id)) activeSettingsSection = id;
+}
+
+const SECTION_RENDERERS = {
+  security: renderSecuritySection,
+  kids: renderKidsSection,
+  rex: renderRexSection,
+  routines: renderRoutinesSection,
+  maintenance: renderMaintenanceSection
+};
 
 /**
+ * The Parent Panel's "Safety & Sliders" tab: a pill bar of sections and the
+ * chosen section. Simple settings are drawn from src/data/parentSettingsSchema.js.
  * @param {{ heroes: object[], settings: object, editingCompanionPhraseId: string|null }} ctx
  */
 export function renderSettingsTab({ heroes = [], settings = {}, editingCompanionPhraseId = null } = {}) {
+  const section = SECTION_RENDERERS[activeSettingsSection] ? activeSettingsSection : DEFAULT_SETTINGS_SECTION;
+  const ctx = { heroes, settings: settings || {}, editingCompanionPhraseId, phrasesOpen: phrasesSectionOpen || Boolean(editingCompanionPhraseId) };
   return `
         <section class="flex flex-col gap-6 animate-fade-in">
-          
-          <!-- Credits for third-party art, models and sounds used in the Studio and Shop -->
-          <details id="credits-section" class="bg-surface-container rounded-3xl p-4 sm:p-5 border-2 border-surface-container-highest card-shadow">
-            <summary class="cursor-pointer font-headline text-sm font-black text-inverse-surface select-none flex items-center gap-2">
-              <span class="material-symbols-outlined text-primary">favorite</span> Credits
-            </summary>
-            <ul class="mt-3 text-[11px] text-on-surface-variant font-bold list-disc pl-5 flex flex-col gap-1">
-              <li>Icons by game-icons.net (Lorc, Delapouite), CC BY 3.0</li>
-              <li>Emoji art by OpenMoji, CC BY-SA 4.0</li>
-              <li>3D viewer: Google model-viewer (Apache 2.0)</li>
-              <li>3D models: Kenney (kenney.nl, CC0) and Quaternius (quaternius.com, CC0 and Quaternius Asset License)</li>
-              <li>Studio, Sunny, Cozy and Forest lighting: Poly Haven HDRIs (polyhaven.com, CC0)</li>
-              <li>3D models you pick in the Studio show their own credit line on the item</li>
-            </ul>
-          </details>
-
-          <!-- Fridge Display mode (per-device kiosk board) -->
-          <div class="bg-surface-container rounded-3xl p-4 sm:p-5 border-2 border-surface-container-highest card-shadow flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-            <div class="flex items-center gap-3 min-w-0">
-              <div class="w-10 h-10 rounded-2xl bg-surface-container-high text-cyan-300 flex items-center justify-center shrink-0">
-                <span class="material-symbols-outlined" style="font-variation-settings: 'FILL' 1;">kitchen</span>
-              </div>
-              <div class="min-w-0">
-                <h3 class="font-headline text-sm font-black text-inverse-surface">Fridge Display</h3>
-                <p class="text-[11px] text-on-surface-variant font-bold">Turn this device into the family Fridge Display board. Saved on this device only.</p>
-              </div>
-            </div>
-            <button id="parent-fridge-mode-btn" type="button" class="shrink-0 bg-cyan-500/20 hover:bg-cyan-500/30 text-cyan-300 border border-cyan-400/40 font-headline text-xs font-black px-4 py-2.5 rounded-2xl chunky-btn-sm flex items-center justify-center gap-1.5 active:scale-95">
-              <span class="material-symbols-outlined text-base" style="font-variation-settings: 'FILL' 1;">kitchen</span> Turn on Fridge Mode
-            </button>
+          ${renderTabList({
+            id: 'settings-section-tabs',
+            ariaLabel: 'Safety & Sliders sections',
+            className: 'flex gap-2 overflow-x-auto pb-1',
+            items: SETTINGS_SECTIONS.map((s) => ({
+              id: `settings-section-tab-${s.id}`,
+              controls: 'settings-section-panel',
+              selected: s.id === section,
+              dataAttrs: { 'data-settings-section': s.id },
+              className: `settings-section-btn shrink-0 px-4 py-2 rounded-2xl font-headline text-xs font-black flex items-center gap-1.5 min-h-[40px] transition-all ${
+                s.id === section ? 'bg-primary text-on-primary shadow-xs' : 'bg-surface-container text-on-surface-variant hover:bg-surface-bright'
+              }`,
+              content: `<span class="material-symbols-outlined text-sm" aria-hidden="true">${s.icon}</span>${escapeHtml(s.label)}`
+            }))
+          })}
+          <div id="settings-section-panel" role="tabpanel" aria-labelledby="settings-section-tab-${section}" data-settings-section-panel="${section}" class="flex flex-col gap-6">
+            ${SECTION_RENDERERS[section](ctx)}
           </div>
+        </section>
+  `;
+}
 
-          <!-- App build + clean reload -->
-          <div class="bg-surface-container rounded-3xl p-4 sm:p-5 border-2 border-surface-container-highest card-shadow flex items-center justify-between gap-3">
-            <div class="flex items-center gap-3 min-w-0">
-              <div class="w-10 h-10 rounded-2xl bg-surface-container-high text-primary flex items-center justify-center shrink-0">
-                <span class="material-symbols-outlined">system_update</span>
+const TONE_CLASSES = {
+  primary: ['bg-primary text-on-primary border-primary-container shadow-xs', 'bg-surface-container hover:bg-surface-bright text-on-surface-variant border-surface-container-highest'],
+  secondary: ['bg-secondary text-on-secondary border-secondary-container shadow-xs', 'bg-surface-container hover:bg-surface-bright text-on-surface-variant border-surface-container-highest']
+};
+const GRID_COLS = { 2: 'grid-cols-2', 3: 'grid-cols-3', 4: 'grid-cols-4' };
+
+function currentValue(entry) {
+  if (entry.key === 'rexAutoWake') return Boolean(store.getRexAutoWake());
+  return store.getParentSetting(entry.key);
+}
+
+/**
+ * Draws one schema setting: a switch, a button group or a set of tags.
+ * Buttons keep their existing classes and data-* attributes.
+ */
+export function renderSettingControl(key, settings = {}, { hideLabel = false } = {}) {
+  const entry = getSettingSchema(key);
+  if (!entry) return '';
+  const value = currentValue(entry);
+  const label = hideLabel ? '' : `<span class="text-xs font-black text-inverse-surface">${escapeHtml(entry.label)}</span>`;
+  const hint = entry.hint ? `<span class="text-[10px] text-on-surface-variant">${escapeHtml(entry.hint)}</span>` : '';
+
+  if (entry.type === 'toggle') {
+    const ui = entry.ui || {};
+    return `
+      <div class="flex items-center justify-between gap-3" data-setting-key="${entry.key}">
+        <div class="flex flex-col gap-0.5">${label}${hint}</div>
+        ${renderToggleButton({
+          id: ui.id,
+          role: 'switch',
+          checked: Boolean(value),
+          ariaLabel: entry.label,
+          dataAttrs: { 'data-setting-toggle': entry.key },
+          className: `setting-toggle-btn px-3.5 py-1.5 rounded-full text-xs font-black uppercase transition-all chunky-btn-sm ${
+            value ? 'bg-primary text-on-primary border-primary-container shadow-xs' : 'bg-surface-container-lowest text-on-surface-variant border-surface-container'
+          }`,
+          content: escapeHtml(value ? (ui.on || 'On') : (ui.off || 'Off'))
+        })}
+      </div>`;
+  }
+
+  const ui = entry.ui || {};
+  const [onCls, offCls] = TONE_CLASSES[ui.tone || 'primary'];
+  const cols = GRID_COLS[ui.columns] || 'grid-cols-3';
+  const isMulti = entry.type === 'multi';
+  const items = (entry.options || []).map((o) => {
+    const selected = isMulti ? value.includes(o.value) : value === o.value;
+    return {
+      pressed: selected,
+      dataAttrs: { [ui.dataAttr || `data-setting-${entry.key}`]: String(o.value), 'data-setting-key': entry.key },
+      className: `${ui.className || ''} setting-option-btn p-2 rounded-xl text-xs font-headline font-black border flex ${o.desc ? 'flex-col items-start text-left gap-0.5' : 'items-center justify-center'} transition-all ${
+        isMulti
+          ? (selected ? 'bg-primary/20 text-primary border-primary/50 shadow-xs justify-between' : 'bg-surface-container text-on-surface-variant border-surface-container-highest opacity-70 justify-between')
+          : (selected ? onCls : offCls)
+      }`,
+      content: `<span>${escapeHtml(o.label)}</span>${o.desc ? `<span class="text-[9px] font-bold opacity-90">${escapeHtml(o.desc)}</span>` : ''}${isMulti ? `<span class="text-xs">${selected ? '✓' : '+'}</span>` : ''}`
+    };
+  });
+  return `
+      <div class="flex flex-col gap-1.5" data-setting-key="${entry.key}">
+        ${label}
+        ${renderToggleGroup({ ariaLabel: entry.label, className: `grid ${cols} gap-2`, items })}
+        ${hint}
+      </div>`;
+}
+
+// Rex's bedtime and each kid's Screen Time curfew are separate settings; show both together.
+function renderCurfewNote(heroes = []) {
+  const kids = (heroes || []).filter(Boolean);
+  if (kids.length === 0) return '';
+  const fmt = (hhmm) => {
+    const [h, m] = String(hhmm).split(':').map(Number);
+    if (!Number.isFinite(h)) return 'no curfew';
+    return `${((h + 11) % 12) + 1}:${String(m || 0).padStart(2, '0')} ${h >= 12 ? 'PM' : 'AM'}`;
+  };
+  const list = kids.map((k) => `${escapeHtml(k.name || 'Kid')}: ${k.bedtimeCurfew ? fmt(k.bedtimeCurfew) : 'no curfew'}`).join(' · ');
+  return `<span class="text-[10px] text-on-surface-variant">Screen Time curfews (set in the Screen Time tab): ${list}</span>`;
+}
+
+function renderSecuritySection({ heroes, settings, editingCompanionPhraseId, phrasesOpen }) {
+  return `
+          <!-- Parental Security & Biometric Locking Settings -->
+          <div class="bg-surface-container rounded-3xl p-6 border-2 border-secondary-container card-shadow flex flex-col gap-5">
+            <div class="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
+              <div class="flex items-center gap-3">
+                <div class="w-12 h-12 rounded-2xl bg-secondary/20 text-secondary border border-secondary/40 flex items-center justify-center text-2xl shadow-xs">
+                  <span class="material-symbols-outlined" style="font-variation-settings: 'FILL' 1;">security</span>
+                </div>
+                <div>
+                  <h3 class="font-headline text-base sm:text-lg font-black text-inverse-surface">Parent Dashboard Security & Lock Settings</h3>
+                  <p class="text-xs text-on-surface-variant font-bold">The PIN always unlocks the Parent Panel. Fingerprint is an optional faster way in. The panel locks itself after 10 minutes without use.</p>
+                </div>
               </div>
-              <div class="min-w-0">
-                <h3 class="font-headline text-sm font-black text-inverse-surface">App build <span class="text-primary">${escapeHtml(getBuildLabel())}</span></h3>
-                <p class="text-[11px] text-on-surface-variant font-bold">Not seeing the newest quests or features? Reload with a clean cache.</p>
-              </div>
+
+              <!-- Quick Status Badge -->
+              <span class="text-[10px] font-black uppercase px-3 py-1.5 rounded-full bg-secondary/15 text-secondary border border-secondary/30 flex items-center gap-1.5 shadow-xs">
+                <span class="w-2 h-2 rounded-full bg-secondary animate-pulse"></span>
+                ${settings.biometricsEnabled !== false ? 'PIN + Fingerprint' : 'PIN only'}
+              </span>
             </div>
-            <button id="parent-reload-latest-btn" type="button" class="shrink-0 bg-primary text-on-primary font-headline text-xs font-black px-4 py-2.5 rounded-2xl chunky-btn-sm flex items-center gap-1.5 active:scale-95">
-              <span class="material-symbols-outlined text-base">refresh</span> Reload latest
-            </button>
-          </div>
 
+            <!-- 2 Lock Options Grid (Fingerprint Passkey & PIN) -->
+            <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+
+              <!-- OPTION 1: WebAuthn Fingerprint / Passkey -->
+              <div class="bg-surface-container-high rounded-2xl p-4.5 border-2 ${
+                settings.biometricsEnabled !== false
+                  ? 'border-primary/60 bg-primary/5 shadow-xs'
+                  : 'border-surface-container-highest opacity-70'
+              } flex flex-col justify-between gap-4 transition-all">
+                <div class="flex flex-col gap-2">
+                  <div class="flex items-center justify-between">
+                    <span class="font-headline text-sm font-black text-inverse-surface flex items-center gap-1.5">
+                      <span class="material-symbols-outlined text-base text-primary">fingerprint</span>
+                      Fingerprint / Passkey
+                    </span>
+
+                    <!-- Toggle Button -->
+                    ${renderToggleButton({
+                      role: 'switch',
+                      checked: settings.biometricsEnabled !== false,
+                      dataAttrs: { 'data-lock-toggle': 'biometrics' },
+                      ariaLabel: 'Fingerprint / Passkey unlock',
+                      className: `lock-option-toggle-btn px-3 py-1 rounded-full text-[10px] font-black uppercase transition-all chunky-btn-sm ${
+                        settings.biometricsEnabled !== false
+                          ? 'bg-primary text-on-primary border-primary-container shadow-xs'
+                          : 'bg-surface-container-lowest text-on-surface-variant border-surface-container'
+                      }`,
+                      content: settings.biometricsEnabled !== false ? '✓ Active' : 'Off'
+                    })}
+                  </div>
+                  <p class="text-xs text-on-surface-variant">Server-verified Touch ID, Face ID, fingerprint, or Windows Hello passkey.</p>
+                </div>
+
+                <div class="flex flex-col gap-2 pt-2 border-t border-surface-container-highest/60">
+                  <button id="test-biometric-btn" ${settings.biometricsEnabled === false || !isPasskeySupported() ? 'disabled' : ''} class="w-full ${
+                    settings.biometricsEnabled !== false && isPasskeySupported()
+                      ? 'bg-primary/20 hover:bg-primary/30 text-primary border-primary/40 active:scale-95'
+                      : 'bg-surface-container-lowest text-on-surface-variant/40 border-transparent cursor-not-allowed'
+                  } font-headline text-xs font-black py-2.5 px-3 rounded-xl border flex items-center justify-center gap-1.5 transition-all">
+                    <span class="material-symbols-outlined text-sm">fingerprint</span>
+                    Set up fingerprint on this device
+                  </button>
+                  <span id="biometric-test-feedback" class="text-[9px] font-bold text-on-surface-variant text-center">${isPasskeySupported() ? 'Passkeys are bound to this address (HTTPS required)' : 'Unavailable on plain HTTP (use PIN on this device)'}</span>
+                </div>
+              </div>
+
+              <!-- OPTION 2: Security PIN -->
+              <div class="bg-surface-container-high rounded-2xl p-4.5 border-2 border-secondary/60 bg-secondary/5 shadow-xs flex flex-col justify-between gap-4 transition-all">
+                <div class="flex flex-col gap-2">
+                  <div class="flex items-center justify-between">
+                    <span class="font-headline text-sm font-black text-inverse-surface flex items-center gap-1.5">
+                      <span class="material-symbols-outlined text-base text-secondary">pin</span>
+                      Parent PIN Gate
+                    </span>
+
+                    <span class="px-3 py-1 rounded-full text-[10px] font-black uppercase bg-secondary text-on-secondary border-secondary-container shadow-xs">✓ Always on</span>
+                  </div>
+                  <p class="text-xs text-on-surface-variant">Require entering your secret 4–8 digit PIN code to unlock the Parent Portal.</p>
+                  ${
+                    !isPasskeySupported()
+                      ? `<p id="pin-http-fallback-note" class="text-[10px] font-bold text-secondary bg-secondary/10 border border-secondary/30 rounded-xl px-2.5 py-1.5 leading-snug">${
+                          settings.pinLockEnabled === false
+                            ? 'Plain HTTP device detected: PIN fallback stays active on this device because Fingerprint passkeys require HTTPS.'
+                            : 'Plain HTTP device detected: this device uses PIN fallback when Fingerprint passkeys are unavailable.'
+                        }</p>`
+                      : ''
+                  }
+                </div>
+
+                <div class="flex flex-col gap-2 pt-2 border-t border-surface-container-highest/60">
+                  <div class="flex items-center gap-2">
+                    <input type="password" inputmode="numeric" pattern="[0-9]*" autocomplete="new-password" aria-label="New parent PIN (4 to 8 digits)" id="parent-setting-pin-input" maxlength="8" placeholder="New 4–8 digit PIN" value="" class="w-full bg-surface-container border-2 border-surface-container-highest rounded-xl px-3 py-2 text-sm font-headline font-black text-secondary tracking-widest text-center focus:border-secondary focus:outline-hidden" />
+                    <button id="save-parent-pin-btn" class="bg-secondary text-on-secondary border-secondary-container active:scale-95 font-headline text-xs font-black px-3.5 py-2 rounded-xl chunky-btn-sm whitespace-nowrap">
+                      Save PIN
+                    </button>
+                  </div>
+                  <span id="pin-save-feedback" role="status" class="text-[9px] font-bold text-primary text-center hidden">✓ PIN updated!</span>
+                  <span id="pin-save-error" role="alert" class="text-[9px] font-bold text-error text-center hidden"></span>
+                </div>
+              </div>
+
+            </div>
+
+            ${(() => {
+              const members = walletService.getMembers();
+              if (!members || members.length === 0) return '';
+              return `
+                <div class="mt-2 pt-4 border-t border-surface-container-highest flex flex-col gap-2">
+                  <h4 class="font-headline text-xs font-black uppercase tracking-wider text-on-surface-variant">Joined Household Devices (${members.length})</h4>
+                  <div class="flex flex-col gap-2">
+                    ${members.map((m) => `
+                      <div class="flex items-center justify-between gap-2 bg-surface-container-high rounded-xl px-3 py-2 border border-surface-container-highest">
+                        <div class="min-w-0">
+                          <div class="text-xs font-black text-inverse-surface truncate">${escapeHtml(m.deviceLabel || 'Hero Device')} <span class="text-[10px] font-bold text-secondary">(${escapeHtml(m.role || 'device')})</span></div>
+                          <div class="text-[10px] text-on-surface-variant truncate">${escapeHtml(describeLastSeen(m.lastSeenAt))}</div>
+                          <details class="text-[10px] text-on-surface-variant"><summary class="cursor-pointer">Details</summary><span class="break-all">ID: ${escapeHtml(m.uid || '')}</span></details>
+                          <div data-revoke-error-for="${escapeHtml(m.uid || '')}" role="alert" class="text-[10px] font-bold text-error hidden"></div>
+                        </div>
+                        <button data-revoke-member-uid="${escapeHtml(m.uid || '')}" data-revoke-member-device="${escapeHtml(m.deviceId || '')}" class="revoke-ledger-member-btn px-2.5 py-1 rounded-lg bg-error/15 text-error border border-error/30 text-[10px] font-black hover:bg-error/25 active:scale-95"><span>Revoke</span></button>
+                      </div>
+                    `).join('')}
+                  </div>
+                </div>
+              `;
+            })()}
+          </div>
+  `;
+}
+
+function renderKidsSection({ heroes, settings, editingCompanionPhraseId, phrasesOpen }) {
+  return `
           <!-- Mini Games Difficulty Configuration Individually for Each Kid -->
           <div class="bg-surface-container rounded-3xl p-6 border-2 border-secondary-container card-shadow flex flex-col gap-5">
             <div class="flex items-center gap-3">
@@ -152,12 +368,6 @@ export function renderSettingsTab({ heroes = [], settings = {}, editingCompanion
                         <button data-kid-id="${h.id}" data-reading-font="${h.readingFont ? 'off' : 'on'}" class="kid-reading-font-btn ${h.readingFont ? 'bg-primary text-on-primary border-primary-container' : 'bg-surface-container hover:bg-surface-bright text-primary border-surface-container-highest'} font-headline text-[10px] font-black px-2.5 py-1 rounded-lg border flex items-center gap-1 active:scale-95" title="Easy-reading font (Atkinson Hyperlegible)" aria-pressed="${h.readingFont ? 'true' : 'false'}">
                           <span class="material-symbols-outlined text-xs">format_size</span> ${h.readingFont ? 'Easy Font On' : 'Easy Font'}
                         </button>
-                        <button data-kid-id="${h.id}" class="admin-edit-kid-btn bg-surface-container hover:bg-surface-bright text-secondary font-headline text-[10px] font-black px-2.5 py-1 rounded-lg border border-surface-container-highest flex items-center gap-1 active:scale-95" title="Edit Kid Profile">
-                          <span class="material-symbols-outlined text-xs">edit</span> Edit
-                        </button>
-                        <button data-kid-id="${h.id}" class="admin-delete-kid-btn bg-surface-container hover:bg-error/20 text-error font-headline text-[10px] font-black px-2 py-1 rounded-lg border border-surface-container-highest flex items-center gap-1 active:scale-95" title="Delete Kid Profile">
-                          <span class="material-symbols-outlined text-xs">delete</span>
-                        </button>
                       </div>
                     </div>
                   </div>
@@ -165,7 +375,105 @@ export function renderSettingsTab({ heroes = [], settings = {}, editingCompanion
               }).join('')}
             </div>
           </div>
+  `;
+}
 
+function renderRexSection({ heroes, settings, editingCompanionPhraseId, phrasesOpen }) {
+  return `
+          <!-- Rex AI Companion Voice Persona -->
+          <div class="bg-surface-container rounded-3xl p-6 border-2 border-primary/30 card-shadow flex flex-col gap-5">
+            <div class="flex items-center gap-3">
+              <div class="w-12 h-12 rounded-2xl bg-primary/20 text-primary border border-primary/40 flex items-center justify-center text-2xl shadow-xs">
+                🦖
+              </div>
+              <div>
+                <h3 class="font-headline text-base sm:text-lg font-black text-inverse-surface">Rex AI Companion Voice Persona</h3>
+                <p class="text-xs text-on-surface-variant font-bold">Pick Rex's voice. Tap ▶ to hear it. Used everywhere Rex speaks and in Live Rex.</p>
+              </div>
+            </div>
+
+            <div id="rex-voice-persona-grid" class="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-5 gap-3">
+              ${(() => {
+                const currentVoice = getRexVoicePersona(settings.rexVoice).id;
+                return REX_VOICE_PERSONAS.map((v) => {
+                  const isSelected = currentVoice === v.id;
+                  return `
+                  <div class="relative">
+                    <button type="button" data-voice-id="${v.id}" aria-pressed="${isSelected}" class="rex-voice-select-btn w-full rounded-2xl p-3 flex flex-col items-center justify-center gap-1.5 border-2 transition-all active:scale-95 ${
+                      isSelected ? 'bg-primary text-on-primary border-primary-container shadow-xs font-black' : 'bg-surface-container-high hover:bg-surface-bright text-inverse-surface border-surface-container-highest'
+                    }">
+                      <span class="material-symbols-outlined text-2xl">${v.icon}</span>
+                      <span class="font-headline text-xs font-black">${v.label}</span>
+                      <span class="text-[9px] text-center leading-tight ${isSelected ? 'text-on-primary/90' : 'text-on-surface-variant'}">${v.desc}</span>
+                    </button>
+                    <button type="button" data-rex-voice-preview="${v.id}" aria-label="Preview ${v.label} voice" title="Preview ${v.label}" class="rex-voice-preview-btn absolute top-1.5 right-1.5 w-7 h-7 rounded-full bg-surface-container-lowest/90 text-primary border border-primary/40 flex items-center justify-center text-xs font-black active:scale-90">▶</button>
+                  </div>
+                `;
+                }).join('');
+              })()}
+            </div>
+            <p class="text-[10px] text-on-surface-variant">On GitHub Pages and web.app, Rex uses the closest voice built into this device. The exact Gemini voice plays in Live Rex on the app server and the family Pi.</p>
+          </div>
+
+          <!-- Rex the Dino: chat rules, voice check (rules reach the server on their own) -->
+          <div class="bg-surface-container rounded-3xl p-6 border-2 border-primary/40 card-shadow flex flex-col gap-5">
+            <div class="flex items-center justify-between gap-3">
+              <div class="flex items-center gap-3">
+                <div class="w-12 h-12 rounded-2xl bg-primary/20 text-primary border-2 border-primary flex items-center justify-center text-2xl shadow-sm">🦖</div>
+                <div>
+                  <h3 class="font-headline text-base sm:text-lg font-black text-inverse-surface">Rex's Chat Rules</h3>
+                  <p class="text-xs text-on-surface-variant font-bold">Rex checks these before every chat. Each change saves right away.</p>
+                </div>
+              </div>
+              <span id="companion-rules-feedback" role="status" class="text-[10px] font-bold text-primary hidden"></span>
+            </div>
+
+            ${renderSettingControl('companionEnabled', settings)}
+            ${renderSettingControl('rexAutoWake', settings)}
+
+            <div class="bg-surface-container-high rounded-2xl p-5 border-2 border-secondary-container/60 flex flex-col gap-4">
+              <div class="flex flex-col gap-1.5">
+                ${renderSettingControl('bedtimeHour', settings)}
+                ${renderCurfewNote(heroes)}
+              </div>
+              <div class="pt-2 border-t border-surface-container-highest">${renderSettingControl('tone', settings)}</div>
+              <div class="pt-2 border-t border-surface-container-highest">${renderSettingControl('maxDailyTurns', settings)}</div>
+              <div class="pt-2 border-t border-surface-container-highest">${renderSettingControl('focusAreas', settings)}</div>
+
+              <!-- 5. Restricted Topics -->
+              <div class="flex flex-col gap-1 pt-2 border-t border-surface-container-highest">
+                ${renderFormField({
+                  id: 'admin-restricted-topics-input',
+                  label: '🚫 Restricted / Forbidden Topics',
+                  labelClass: 'text-xs font-black text-inverse-surface',
+                  wrapperClass: null,
+                  controlHtml: `<input
+                  type="text"
+                  id="admin-restricted-topics-input"
+                  data-keep-draft="rex-topics"
+                  placeholder="e.g. scary monsters, sweets, sugar bugs"
+                  value="${escapeHtml((settings.restrictedTopics || []).join(', '))}"
+                  class="bg-surface-container-lowest border-2 border-surface-container-highest rounded-xl px-3.5 py-2.5 text-xs text-inverse-surface focus:outline-hidden focus:border-secondary font-medium"
+                />`
+                })}
+                <span class="text-[10px] text-on-surface-variant">Separate topics with commas. Saves when you press Enter or leave the box. Rex won't bring these up.</span>
+              </div>
+            </div>
+
+            <!-- Diagnostics / Test Button -->
+            <div class="flex items-center justify-between pt-1">
+              <span class="text-[11px] text-on-surface-variant italic">Test bidirectional voice audio to ensure microphone and speakers are functioning.</span>
+              <button id="admin-test-rex-voice-btn" class="bg-secondary/20 hover:bg-secondary/30 text-secondary border border-secondary/40 font-headline text-xs font-black px-4 py-2.5 rounded-xl flex items-center gap-1.5 chunky-btn-sm active:scale-95 shadow-xs">
+                <span class="material-symbols-outlined text-base">record_voice_over</span>
+                <span>Test Live Rex Voice</span>
+              </button>
+            </div>
+          </div>
+  `;
+}
+
+function renderRoutinesSection({ heroes, settings, editingCompanionPhraseId, phrasesOpen }) {
+  return `
           <!-- Toothbrush AR Battle Duration Slider -->
           <div class="bg-surface-container rounded-3xl p-6 border-2 border-surface-container-highest card-shadow flex flex-col gap-5">
             <div class="flex flex-col gap-1">
@@ -173,49 +481,10 @@ export function renderSettingsTab({ heroes = [], settings = {}, editingCompanion
               <p class="text-xs text-on-surface-variant font-medium">The default for every boss. A boss you craft in the Studio keeps the length you picked for it.</p>
             </div>
 
-            ${renderToggleGroup({
-              ariaLabel: 'Toothbrush battle length',
-              className: 'flex gap-3',
-              items: [
-                {
-                  pressed: settings.arBattleDuration === 60,
-                  dataAttrs: { 'data-duration': '60' },
-                  className: `ar-duration-btn flex-1 py-3 rounded-xl font-headline text-xs font-black ${
-                    settings.arBattleDuration === 60 ? 'bg-primary text-on-primary chunky-btn-sm' : 'bg-surface-container-high text-on-surface-variant'
-                  }`,
-                  content: '1 Minute'
-                },
-                {
-                  pressed: settings.arBattleDuration === 120,
-                  dataAttrs: { 'data-duration': '120' },
-                  className: `ar-duration-btn flex-1 py-3 rounded-xl font-headline text-xs font-black ${
-                    settings.arBattleDuration === 120 ? 'bg-primary text-on-primary chunky-btn-sm' : 'bg-surface-container-high text-on-surface-variant'
-                  }`,
-                  content: '2 Minutes (Recommended)'
-                },
-                {
-                  pressed: settings.arBattleDuration === 180,
-                  dataAttrs: { 'data-duration': '180' },
-                  className: `ar-duration-btn flex-1 py-3 rounded-xl font-headline text-xs font-black ${
-                    settings.arBattleDuration === 180 ? 'bg-primary text-on-primary chunky-btn-sm' : 'bg-surface-container-high text-on-surface-variant'
-                  }`,
-                  content: '3 Minutes'
-                }
-              ]
-            })}
+            ${renderSettingControl('arBattleDuration', settings, { hideLabel: true })}
 
-            <div class="flex flex-col gap-2 pt-3 border-t border-surface-container-highest">
-              <div class="flex flex-col gap-0.5">
-                <span class="text-xs font-black text-inverse-surface">Camera Brushing Sensitivity</span>
-                <span class="text-[10px] text-on-surface-variant">How much movement the camera needs to count brushing. Try High if brushing isn't being noticed.</span>
-              </div>
-              <div class="flex gap-2">
-                ${[['low', 'Low'], ['medium', 'Medium (Default)'], ['high', 'High']].map(([v, label]) => `
-                  <button data-motion-sensitivity="${v}" class="motion-sensitivity-btn flex-1 py-2 rounded-xl font-headline text-xs font-black ${
-                    (settings.motionSensitivity || 'medium') === v ? 'bg-primary text-on-primary chunky-btn-sm' : 'bg-surface-container-high text-on-surface-variant'
-                  }">${label}</button>
-                `).join('')}
-              </div>
+            <div class="pt-3 border-t border-surface-container-highest">
+              ${renderSettingControl('motionSensitivity', settings)}
             </div>
           </div>
 
@@ -283,41 +552,48 @@ export function renderSettingsTab({ heroes = [], settings = {}, editingCompanion
             </div>
           </div>
 
-          <!-- Rex AI Companion Voice Persona -->
+          <!-- Bedtime AI Storybook Narrator Voice -->
           <div class="bg-surface-container rounded-3xl p-6 border-2 border-primary/30 card-shadow flex flex-col gap-5">
             <div class="flex items-center gap-3">
               <div class="w-12 h-12 rounded-2xl bg-primary/20 text-primary border border-primary/40 flex items-center justify-center text-2xl shadow-xs">
-                🦖
+                📖
               </div>
               <div>
-                <h3 class="font-headline text-base sm:text-lg font-black text-inverse-surface">Rex AI Companion Voice Persona</h3>
-                <p class="text-xs text-on-surface-variant font-bold">Pick Rex's voice. Tap ▶ to hear it. Used everywhere Rex speaks and in Live Rex.</p>
+                <h3 class="font-headline text-base sm:text-lg font-black text-inverse-surface">Bedtime Storybook Narrator Voice</h3>
+                <p class="text-xs text-on-surface-variant font-bold">Choose which companion voice reads bedtime stories aloud, regardless of which pet the child has active.</p>
               </div>
             </div>
 
-            <div id="rex-voice-persona-grid" class="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-5 gap-3">
+            <div class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-2.5">
               ${(() => {
-                const currentVoice = getRexVoicePersona(settings.rexVoice).id;
-                return REX_VOICE_PERSONAS.map((v) => {
-                  const isSelected = currentVoice === v.id;
+                const sanctuary = store.getBedtimeSanctuaryState();
+                const selectedVoicePetId = store.getBedtimeNarratorPetId() || '';
+                const options = [
+                  { id: '', emoji: '🔄', name: 'Match Active Companion', desc: 'Default' },
+                  ...PETS_DATABASE.map(p => ({ id: p.id, emoji: p.emoji || '🦖', name: p.shortName || p.name, desc: p.archetype || '' }))
+                ];
+                return options.map(opt => {
+                  const isSelected = selectedVoicePetId === opt.id;
                   return `
-                  <div class="relative">
-                    <button type="button" data-voice-id="${v.id}" aria-pressed="${isSelected}" class="rex-voice-select-btn w-full rounded-2xl p-3 flex flex-col items-center justify-center gap-1.5 border-2 transition-all active:scale-95 ${
+                    <button data-bedtime-voice-pet-id="${escapeHtml(opt.id)}" class="bedtime-voice-select-btn rounded-2xl p-3 flex flex-col items-center justify-center gap-1 border-2 transition-all active:scale-95 ${
                       isSelected ? 'bg-primary text-on-primary border-primary-container shadow-xs font-black' : 'bg-surface-container-high hover:bg-surface-bright text-inverse-surface border-surface-container-highest'
                     }">
-                      <span class="material-symbols-outlined text-2xl">${v.icon}</span>
-                      <span class="font-headline text-xs font-black">${v.label}</span>
-                      <span class="text-[9px] text-center leading-tight ${isSelected ? 'text-on-primary/90' : 'text-on-surface-variant'}">${v.desc}</span>
+                      <span class="text-2xl">${opt.emoji}</span>
+                      <span class="font-headline text-[11px] font-black text-center leading-tight">${escapeHtml(opt.name)}</span>
+                      <span class="text-[9px] text-center leading-tight capitalize ${isSelected ? 'text-on-primary/90' : 'text-on-surface-variant'}">${escapeHtml(opt.desc)}</span>
                     </button>
-                    <button type="button" data-rex-voice-preview="${v.id}" aria-label="Preview ${v.label} voice" title="Preview ${v.label}" class="rex-voice-preview-btn absolute top-1.5 right-1.5 w-7 h-7 rounded-full bg-surface-container-lowest/90 text-primary border border-primary/40 flex items-center justify-center text-xs font-black active:scale-90">▶</button>
-                  </div>
-                `;
+                  `;
                 }).join('');
               })()}
             </div>
-            <p class="text-[10px] text-on-surface-variant">On GitHub Pages and web.app, Rex uses the closest voice built into this device. The exact Gemini voice plays in Live Rex on the app server and the family Pi.</p>
           </div>
 
+          <details id="companion-phrases-section" class="group" ${phrasesOpen ? 'open' : ''}>
+            <summary class="cursor-pointer select-none font-headline text-sm font-black text-inverse-surface flex items-center gap-2 bg-surface-container rounded-3xl p-4 border-2 border-surface-container-highest card-shadow">
+              <span class="material-symbols-outlined text-primary">record_voice_over</span> Companion Phrases
+              <span class="text-[10px] font-bold text-on-surface-variant">(tap to open)</span>
+            </summary>
+            <div class="mt-3">
           <!-- Companion Phrases Manager (Zero-Lag Tap-to-Speak Rotation) -->
           ${(() => {
             const companionPhrases = store.getCompanionPhrases ? store.getCompanionPhrases() : [];
@@ -447,170 +723,13 @@ export function renderSettingsTab({ heroes = [], settings = {}, editingCompanion
               </div>
             `;
           })()}
-
-          <!-- Bedtime AI Storybook Narrator Voice -->
-          <div class="bg-surface-container rounded-3xl p-6 border-2 border-primary/30 card-shadow flex flex-col gap-5">
-            <div class="flex items-center gap-3">
-              <div class="w-12 h-12 rounded-2xl bg-primary/20 text-primary border border-primary/40 flex items-center justify-center text-2xl shadow-xs">
-                📖
-              </div>
-              <div>
-                <h3 class="font-headline text-base sm:text-lg font-black text-inverse-surface">Bedtime Storybook Narrator Voice</h3>
-                <p class="text-xs text-on-surface-variant font-bold">Choose which companion voice reads bedtime stories aloud, regardless of which pet the child has active.</p>
-              </div>
             </div>
+          </details>
+  `;
+}
 
-            <div class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-2.5">
-              ${(() => {
-                const sanctuary = store.getBedtimeSanctuaryState();
-                const selectedVoicePetId = store.getBedtimeNarratorPetId() || '';
-                const options = [
-                  { id: '', emoji: '🔄', name: 'Match Active Companion', desc: 'Default' },
-                  ...PETS_DATABASE.map(p => ({ id: p.id, emoji: p.emoji || '🦖', name: p.shortName || p.name, desc: p.archetype || '' }))
-                ];
-                return options.map(opt => {
-                  const isSelected = selectedVoicePetId === opt.id;
-                  return `
-                    <button data-bedtime-voice-pet-id="${escapeHtml(opt.id)}" class="bedtime-voice-select-btn rounded-2xl p-3 flex flex-col items-center justify-center gap-1 border-2 transition-all active:scale-95 ${
-                      isSelected ? 'bg-primary text-on-primary border-primary-container shadow-xs font-black' : 'bg-surface-container-high hover:bg-surface-bright text-inverse-surface border-surface-container-highest'
-                    }">
-                      <span class="text-2xl">${opt.emoji}</span>
-                      <span class="font-headline text-[11px] font-black text-center leading-tight">${escapeHtml(opt.name)}</span>
-                      <span class="text-[9px] text-center leading-tight capitalize ${isSelected ? 'text-on-primary/90' : 'text-on-surface-variant'}">${escapeHtml(opt.desc)}</span>
-                    </button>
-                  `;
-                }).join('');
-              })()}
-            </div>
-          </div>
-
-          <!-- Parental Security & Biometric Locking Settings -->
-          <div class="bg-surface-container rounded-3xl p-6 border-2 border-secondary-container card-shadow flex flex-col gap-5">
-            <div class="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
-              <div class="flex items-center gap-3">
-                <div class="w-12 h-12 rounded-2xl bg-secondary/20 text-secondary border border-secondary/40 flex items-center justify-center text-2xl shadow-xs">
-                  <span class="material-symbols-outlined" style="font-variation-settings: 'FILL' 1;">security</span>
-                </div>
-                <div>
-                  <h3 class="font-headline text-base sm:text-lg font-black text-inverse-surface">Parent Dashboard Security & Lock Settings</h3>
-                  <p class="text-xs text-on-surface-variant font-bold">The PIN always unlocks the Parent Panel. Fingerprint is an optional faster way in. The panel locks itself after 10 minutes without use.</p>
-                </div>
-              </div>
-
-              <!-- Quick Status Badge -->
-              <span class="text-[10px] font-black uppercase px-3 py-1.5 rounded-full bg-secondary/15 text-secondary border border-secondary/30 flex items-center gap-1.5 shadow-xs">
-                <span class="w-2 h-2 rounded-full bg-secondary animate-pulse"></span>
-                ${settings.biometricsEnabled !== false ? 'PIN + Fingerprint' : 'PIN only'}
-              </span>
-            </div>
-
-            <!-- 2 Lock Options Grid (Fingerprint Passkey & PIN) -->
-            <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
-
-              <!-- OPTION 1: WebAuthn Fingerprint / Passkey -->
-              <div class="bg-surface-container-high rounded-2xl p-4.5 border-2 ${
-                settings.biometricsEnabled !== false
-                  ? 'border-primary/60 bg-primary/5 shadow-xs'
-                  : 'border-surface-container-highest opacity-70'
-              } flex flex-col justify-between gap-4 transition-all">
-                <div class="flex flex-col gap-2">
-                  <div class="flex items-center justify-between">
-                    <span class="font-headline text-sm font-black text-inverse-surface flex items-center gap-1.5">
-                      <span class="material-symbols-outlined text-base text-primary">fingerprint</span>
-                      Fingerprint / Passkey
-                    </span>
-
-                    <!-- Toggle Button -->
-                    ${renderToggleButton({
-                      role: 'switch',
-                      checked: settings.biometricsEnabled !== false,
-                      dataAttrs: { 'data-lock-toggle': 'biometrics' },
-                      ariaLabel: 'Fingerprint / Passkey unlock',
-                      className: `lock-option-toggle-btn px-3 py-1 rounded-full text-[10px] font-black uppercase transition-all chunky-btn-sm ${
-                        settings.biometricsEnabled !== false
-                          ? 'bg-primary text-on-primary border-primary-container shadow-xs'
-                          : 'bg-surface-container-lowest text-on-surface-variant border-surface-container'
-                      }`,
-                      content: settings.biometricsEnabled !== false ? '✓ Active' : 'Off'
-                    })}
-                  </div>
-                  <p class="text-xs text-on-surface-variant">Server-verified Touch ID, Face ID, fingerprint, or Windows Hello passkey.</p>
-                </div>
-
-                <div class="flex flex-col gap-2 pt-2 border-t border-surface-container-highest/60">
-                  <button id="test-biometric-btn" ${settings.biometricsEnabled === false || !isPasskeySupported() ? 'disabled' : ''} class="w-full ${
-                    settings.biometricsEnabled !== false && isPasskeySupported()
-                      ? 'bg-primary/20 hover:bg-primary/30 text-primary border-primary/40 active:scale-95'
-                      : 'bg-surface-container-lowest text-on-surface-variant/40 border-transparent cursor-not-allowed'
-                  } font-headline text-xs font-black py-2.5 px-3 rounded-xl border flex items-center justify-center gap-1.5 transition-all">
-                    <span class="material-symbols-outlined text-sm">fingerprint</span>
-                    Set up fingerprint on this device
-                  </button>
-                  <span id="biometric-test-feedback" class="text-[9px] font-bold text-on-surface-variant text-center">${isPasskeySupported() ? 'Passkeys are bound to this address (HTTPS required)' : 'Unavailable on plain HTTP (use PIN on this device)'}</span>
-                </div>
-              </div>
-
-              <!-- OPTION 2: Security PIN -->
-              <div class="bg-surface-container-high rounded-2xl p-4.5 border-2 border-secondary/60 bg-secondary/5 shadow-xs flex flex-col justify-between gap-4 transition-all">
-                <div class="flex flex-col gap-2">
-                  <div class="flex items-center justify-between">
-                    <span class="font-headline text-sm font-black text-inverse-surface flex items-center gap-1.5">
-                      <span class="material-symbols-outlined text-base text-secondary">pin</span>
-                      Parent PIN Gate
-                    </span>
-
-                    <span class="px-3 py-1 rounded-full text-[10px] font-black uppercase bg-secondary text-on-secondary border-secondary-container shadow-xs">✓ Always on</span>
-                  </div>
-                  <p class="text-xs text-on-surface-variant">Require entering your secret 4–8 digit PIN code to unlock the Parent Portal.</p>
-                  ${
-                    !isPasskeySupported()
-                      ? `<p id="pin-http-fallback-note" class="text-[10px] font-bold text-secondary bg-secondary/10 border border-secondary/30 rounded-xl px-2.5 py-1.5 leading-snug">${
-                          settings.pinLockEnabled === false
-                            ? 'Plain HTTP device detected: PIN fallback stays active on this device because Fingerprint passkeys require HTTPS.'
-                            : 'Plain HTTP device detected: this device uses PIN fallback when Fingerprint passkeys are unavailable.'
-                        }</p>`
-                      : ''
-                  }
-                </div>
-
-                <div class="flex flex-col gap-2 pt-2 border-t border-surface-container-highest/60">
-                  <div class="flex items-center gap-2">
-                    <input type="password" inputmode="numeric" pattern="[0-9]*" autocomplete="new-password" aria-label="New parent PIN (4 to 8 digits)" id="parent-setting-pin-input" maxlength="8" placeholder="New 4–8 digit PIN" value="" class="w-full bg-surface-container border-2 border-surface-container-highest rounded-xl px-3 py-2 text-sm font-headline font-black text-secondary tracking-widest text-center focus:border-secondary focus:outline-hidden" />
-                    <button id="save-parent-pin-btn" class="bg-secondary text-on-secondary border-secondary-container active:scale-95 font-headline text-xs font-black px-3.5 py-2 rounded-xl chunky-btn-sm whitespace-nowrap">
-                      Save PIN
-                    </button>
-                  </div>
-                  <span id="pin-save-feedback" role="status" class="text-[9px] font-bold text-primary text-center hidden">✓ PIN updated!</span>
-                  <span id="pin-save-error" role="alert" class="text-[9px] font-bold text-error text-center hidden"></span>
-                </div>
-              </div>
-
-            </div>
-
-            ${(() => {
-              const members = walletService.getMembers();
-              if (!members || members.length === 0) return '';
-              return `
-                <div class="mt-2 pt-4 border-t border-surface-container-highest flex flex-col gap-2">
-                  <h4 class="font-headline text-xs font-black uppercase tracking-wider text-on-surface-variant">Joined Household Devices (${members.length})</h4>
-                  <div class="flex flex-col gap-2">
-                    ${members.map((m) => `
-                      <div class="flex items-center justify-between gap-2 bg-surface-container-high rounded-xl px-3 py-2 border border-surface-container-highest">
-                        <div class="min-w-0">
-                          <div class="text-xs font-black text-inverse-surface truncate">${escapeHtml(m.deviceLabel || 'Hero Device')} <span class="text-[10px] font-bold text-secondary">(${escapeHtml(m.role || 'device')})</span></div>
-                          <div class="text-[10px] text-on-surface-variant truncate">${escapeHtml(describeLastSeen(m.lastSeenAt))}</div>
-                          <details class="text-[10px] text-on-surface-variant"><summary class="cursor-pointer">Details</summary><span class="break-all">ID: ${escapeHtml(m.uid || '')}</span></details>
-                          <div data-revoke-error-for="${escapeHtml(m.uid || '')}" role="alert" class="text-[10px] font-bold text-error hidden"></div>
-                        </div>
-                        <button data-revoke-member-uid="${escapeHtml(m.uid || '')}" data-revoke-member-device="${escapeHtml(m.deviceId || '')}" class="revoke-ledger-member-btn px-2.5 py-1 rounded-lg bg-error/15 text-error border border-error/30 text-[10px] font-black hover:bg-error/25 active:scale-95"><span>Revoke</span></button>
-                      </div>
-                    `).join('')}
-                  </div>
-                </div>
-              `;
-            })()}
-          </div>
-
+function renderMaintenanceSection({ heroes, settings, editingCompanionPhraseId, phrasesOpen }) {
+  return `
           <!-- Task & Button Diagnostics & Clearing Stuck Approvals -->
           <div class="bg-surface-container rounded-3xl p-6 border-2 border-secondary-container card-shadow flex flex-col gap-4">
             <div class="flex items-center gap-3">
@@ -635,227 +754,148 @@ export function renderSettingsTab({ heroes = [], settings = {}, editingCompanion
             </div>
           </div>
 
-          <!-- Rex the Dino Live AI Voice Companion Settings (Gemini Live & Interactions API) -->
-          <div class="bg-surface-container rounded-3xl p-6 border-2 border-primary/40 card-shadow flex flex-col gap-5">
-            <div class="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
-              <div class="flex items-center gap-3">
-                <div class="w-12 h-12 rounded-2xl bg-primary/20 text-primary border-2 border-primary flex items-center justify-center text-2xl shadow-sm">
-                  🦖
-                </div>
-                <div>
-                  <h3 class="font-headline text-base sm:text-lg font-black text-inverse-surface">Rex the Dino Live AI Companion</h3>
-                  <p class="text-xs text-on-surface-variant font-bold">Configure Google Gemini Live API & Interactions API for real-time toddler voice guidance.</p>
-                </div>
+          <!-- App build + clean reload -->
+          <div class="bg-surface-container rounded-3xl p-4 sm:p-5 border-2 border-surface-container-highest card-shadow flex items-center justify-between gap-3">
+            <div class="flex items-center gap-3 min-w-0">
+              <div class="w-10 h-10 rounded-2xl bg-surface-container-high text-primary flex items-center justify-center shrink-0">
+                <span class="material-symbols-outlined">system_update</span>
               </div>
-
-              <!-- Status Pill -->
-              <span class="text-[10px] font-black uppercase px-3 py-1.5 rounded-full bg-primary/20 text-primary border border-primary/40 flex items-center gap-1.5 shadow-xs">
-                <span class="w-2 h-2 rounded-full bg-primary animate-pulse"></span>
-                Cloud Secret Protection Active
-              </span>
-            </div>
-
-            <!-- Server-Side Secret Management Architecture Notice -->
-            <div class="bg-surface-container-high rounded-2xl p-4 border border-surface-container-highest flex flex-col gap-2.5">
-              <div class="flex items-center gap-2 text-primary font-headline text-xs font-black">
-                <span class="material-symbols-outlined text-base">verified_user</span>
-                <span>Server-Side Secret Manager Integration</span>
-              </div>
-              <p class="text-[11px] text-on-surface-variant leading-relaxed">
-                Gemini AI and Voice models are authenticated securely through server-side environment secrets (<code class="font-mono text-inverse-surface bg-surface-container-lowest px-1.5 py-0.5 rounded">GEMINI_API_KEY</code>). API keys are never exposed to client browsers, public URLs, or local storage.
-              </p>
-            </div>
-
-            <!-- Auto-Listen During Quests Toggle -->
-            <div class="bg-surface-container-high rounded-2xl p-4 border border-surface-container-highest flex items-center justify-between gap-3">
-              <div class="flex flex-col gap-0.5">
-                <span class="font-headline text-xs font-black text-inverse-surface">Auto-Wake Rex in Easy Mode</span>
-                <span class="text-[11px] text-on-surface-variant">Automatically activates Rex's microphone & live voice when a toddler starts any Quest Map mini-game.</span>
-              </div>
-              ${renderToggleButton({
-                id: 'admin-rex-autolisten-toggle',
-                role: 'switch',
-                checked: Boolean(store.getRexAutoWake()),
-                ariaLabel: 'Auto-Wake Rex in Easy Mode',
-                className: `px-3.5 py-1.5 rounded-full text-xs font-black uppercase transition-all chunky-btn-sm ${
-                  store.getRexAutoWake()
-                    ? 'bg-primary text-on-primary border-primary-container shadow-xs'
-                    : 'bg-surface-container-lowest text-on-surface-variant border-surface-container'
-                }`,
-                content: store.getRexAutoWake() ? '✓ Enabled' : 'Disabled'
-              })}
-            </div>
-
-            <!-- DEDICATED PARENTAL CONTROLS SUITE (Bedtime, Tone, Chat Limits & Topic Restrictions) -->
-            <div class="bg-surface-container-high rounded-2xl p-5 border-2 border-secondary-container/60 flex flex-col gap-4">
-              <div class="flex items-center justify-between border-b border-surface-container-highest pb-3">
-                <div class="flex items-center gap-2.5">
-                  <span class="material-symbols-outlined text-secondary text-xl">tune</span>
-                  <div>
-                    <h4 class="font-headline text-sm font-black text-inverse-surface">Parental Rules & Screen-Time Guardrails</h4>
-                    <p class="text-[10px] text-on-surface-variant font-bold">Enforced by Rex before every chat prompt</p>
-                  </div>
-                </div>
-                <span id="companion-rules-feedback" role="status" class="text-[10px] font-bold text-primary hidden"></span>
-                <button id="admin-save-companion-rules-btn" class="bg-secondary text-on-secondary font-headline text-xs font-black px-4 py-2 rounded-xl chunky-btn-sm active:scale-95 shadow-xs hover:brightness-110 flex items-center gap-1.5">
-                  <span class="material-symbols-outlined text-sm">verified_user</span>
-                  <span>Save Rules</span>
-                </button>
-              </div>
-
-              <!-- 0. Rex chat on/off -->
-              <div class="flex items-center justify-between gap-3">
-                <div class="flex flex-col gap-0.5">
-                  <span class="text-xs font-black text-inverse-surface">🦖 Rex Chat</span>
-                  <span class="text-[10px] text-on-surface-variant">When off, Rex rests and won't chat with any kid until you turn him back on.</span>
-                </div>
-                <button id="admin-companion-enabled-toggle" aria-pressed="${settings.companionEnabled !== false}" class="px-3.5 py-1.5 rounded-full text-xs font-black uppercase transition-all chunky-btn-sm ${
-                  settings.companionEnabled !== false
-                    ? 'bg-primary text-on-primary border-primary-container shadow-xs'
-                    : 'bg-surface-container-lowest text-on-surface-variant border-surface-container'
-                }">${settings.companionEnabled !== false ? '✓ On' : 'Off'}</button>
-              </div>
-
-              <!-- 1. Bedtime Hour Selector -->
-              <div class="flex flex-col gap-1.5">
-                <label class="text-xs font-black text-inverse-surface flex items-center justify-between">
-                  <span>🌙 Rex Bedtime Hour</span>
-                  <span class="text-[10px] font-bold text-secondary">${settings.bedtimeHour || 20}:00 (${(settings.bedtimeHour || 20) > 12 ? (settings.bedtimeHour || 20) - 12 + ' PM' : (settings.bedtimeHour || 20) + ' AM'})</span>
-                </label>
-                <div class="grid grid-cols-4 gap-2">
-                  ${[19, 20, 21, 22].map((hour) => {
-                    const isSelected = (settings.bedtimeHour ?? 20) === hour;
-                    const label = hour === 19 ? '7 PM' : hour === 20 ? '8 PM (Default)' : hour === 21 ? '9 PM' : '10 PM';
-                    return `
-                    <button data-companion-bedtime="${hour}" class="companion-bedtime-btn py-2 px-1 rounded-xl text-xs font-headline font-black transition-all border ${
-                      isSelected
-                        ? 'bg-secondary text-on-secondary border-secondary-container shadow-xs'
-                        : 'bg-surface-container hover:bg-surface-bright text-on-surface-variant border-surface-container-highest'
-                    }">
-                      ${label}
-                    </button>
-                  `;
-                  }).join('')}
-                </div>
-                <span class="text-[10px] text-on-surface-variant">After this hour, Rex rests in his cave until morning.</span>
-                ${(() => {
-                  // Rex's bedtime and each kid's Screen Time curfew are separate settings; show both here.
-                  const kids = (store.getState().heroes || []).filter(Boolean);
-                  if (kids.length === 0) return '';
-                  const fmt = (hhmm) => {
-                    const [h, m] = String(hhmm).split(':').map(Number);
-                    if (!Number.isFinite(h)) return 'no curfew';
-                    return `${((h + 11) % 12) + 1}:${String(m || 0).padStart(2, '0')} ${h >= 12 ? 'PM' : 'AM'}`;
-                  };
-                  const list = kids.map((k) => `${escapeHtml(k.name || 'Kid')}: ${k.bedtimeCurfew ? fmt(k.bedtimeCurfew) : 'no curfew'}`).join(' · ');
-                  return `<span class="text-[10px] text-on-surface-variant">Screen Time curfews (set in the Screen Time tab): ${list}</span>`;
-                })()}
-              </div>
-
-              <!-- 2. Companion Tone Style -->
-              <div class="flex flex-col gap-1.5 pt-2 border-t border-surface-container-highest">
-                <label class="text-xs font-black text-inverse-surface">🎭 Companion Tone & Personality</label>
-                <div class="grid grid-cols-3 gap-2">
-                  ${[
-                    { id: 'energetic', label: '⚡ Energetic', desc: 'Bouncy & Adventurous' },
-                    { id: 'gentle', label: '🌸 Gentle', desc: 'Soothing & Loving' },
-                    { id: 'focused', label: '🎯 Focused', desc: 'Study & Habit Helper' }
-                  ].map((t) => {
-                    const isSelected = (settings.tone || 'energetic') === t.id;
-                    return `
-                    <button data-companion-tone="${t.id}" class="companion-tone-btn p-2 rounded-xl text-left border flex flex-col gap-0.5 transition-all ${
-                      isSelected
-                        ? 'bg-primary text-on-primary border-primary-container shadow-xs'
-                        : 'bg-surface-container hover:bg-surface-bright text-on-surface-variant border-surface-container-highest'
-                    }">
-                      <span class="text-xs font-headline font-black">${t.label}</span>
-                      <span class="text-[9px] ${isSelected ? 'text-on-primary/90' : 'text-on-surface-variant'}">${t.desc}</span>
-                    </button>
-                  `;
-                  }).join('')}
-                </div>
-              </div>
-
-              <!-- 3. Maximum Daily Chat Turns Limit -->
-              <div class="flex flex-col gap-1.5 pt-2 border-t border-surface-container-highest">
-                <label class="text-xs font-black text-inverse-surface">⏳ Daily Chat Turn Limit (Screen Time)</label>
-                <div class="grid grid-cols-4 gap-2">
-                  ${[10, 20, 30, UNLIMITED_COMPANION_TURNS].map((limit) => {
-                    const isSelected = (settings.maxDailyTurns ?? 30) === limit;
-                    const label = limit === UNLIMITED_COMPANION_TURNS ? 'Unlimited' : `${limit} Turns`;
-                    return `
-                    <button data-companion-turns="${limit}" class="companion-turns-btn py-2 px-1 rounded-xl text-xs font-headline font-black transition-all border ${
-                      isSelected
-                        ? 'bg-secondary text-on-secondary border-secondary-container shadow-xs'
-                        : 'bg-surface-container hover:bg-surface-bright text-on-surface-variant border-surface-container-highest'
-                    }">
-                      ${label}
-                    </button>
-                  `;
-                  }).join('')}
-                </div>
-              </div>
-
-              <!-- 4. Focus Areas Checkable Tags -->
-              <div class="flex flex-col gap-1.5 pt-2 border-t border-surface-container-highest">
-                <label class="text-xs font-black text-inverse-surface">🌟 Priority Habit Focus Areas</label>
-                <div class="grid grid-cols-2 sm:grid-cols-3 gap-2">
-                  ${[
-                    { id: 'brushing_teeth', label: '🪥 Brushing Teeth' },
-                    { id: 'cleaning_toys', label: '🧸 Cleaning Toys' },
-                    { id: 'healthy_meals', label: '🥦 Healthy Veggies' },
-                    { id: 'drinking_water', label: '💧 Drinking Water' },
-                    { id: 'reading_homework', label: '📚 Reading & Stories' },
-                    { id: 'bedtime_rest', label: '😴 Bedtime Routine' }
-                  ].map((item) => {
-                    const focusList = settings.focusAreas || ['brushing_teeth', 'cleaning_toys'];
-                    const isChecked = focusList.includes(item.id);
-                    return `
-                    <button data-focus-area="${item.id}" class="companion-focus-tag-btn p-2 rounded-xl text-xs font-headline font-black border flex items-center justify-between transition-all ${
-                      isChecked
-                        ? 'bg-primary/20 text-primary border-primary/50 shadow-xs'
-                        : 'bg-surface-container text-on-surface-variant border-surface-container-highest opacity-70'
-                    }">
-                      <span>${item.label}</span>
-                      <span class="text-xs">${isChecked ? '✓' : '+'}</span>
-                    </button>
-                  `;
-                  }).join('')}
-                </div>
-              </div>
-
-              <!-- 5. Restricted Topics -->
-              <div class="flex flex-col gap-1 pt-2 border-t border-surface-container-highest">
-                ${renderFormField({
-                  id: 'admin-restricted-topics-input',
-                  label: '🚫 Restricted / Forbidden Topics',
-                  labelClass: 'text-xs font-black text-inverse-surface',
-                  wrapperClass: null,
-                  controlHtml: `<input
-                  type="text"
-                  id="admin-restricted-topics-input"
-                  data-keep-draft="rex-topics"
-                  placeholder="e.g. scary monsters, sweets, sugar bugs"
-                  value="${escapeHtml((settings.restrictedTopics || []).join(', '))}"
-                  class="bg-surface-container-lowest border-2 border-surface-container-highest rounded-xl px-3.5 py-2.5 text-xs text-inverse-surface focus:outline-hidden focus:border-secondary font-medium"
-                />`
-                })}
-                <span class="text-[10px] text-on-surface-variant">Separate topics with commas. Saves when you press Enter or leave the box. Rex won't bring these up.</span>
+              <div class="min-w-0">
+                <h3 class="font-headline text-sm font-black text-inverse-surface">App build <span class="text-primary">${escapeHtml(getBuildLabel())}</span></h3>
+                <p class="text-[11px] text-on-surface-variant font-bold">Not seeing the newest quests or features? Reload with a clean cache.</p>
               </div>
             </div>
-
-            <!-- Diagnostics / Test Button -->
-            <div class="flex items-center justify-between pt-1">
-              <span class="text-[11px] text-on-surface-variant italic">Test bidirectional voice audio to ensure microphone and speakers are functioning.</span>
-              <button id="admin-test-rex-voice-btn" class="bg-secondary/20 hover:bg-secondary/30 text-secondary border border-secondary/40 font-headline text-xs font-black px-4 py-2.5 rounded-xl flex items-center gap-1.5 chunky-btn-sm active:scale-95 shadow-xs">
-                <span class="material-symbols-outlined text-base">record_voice_over</span>
-                <span>Test Live Rex Voice</span>
-              </button>
-            </div>
+            <button id="parent-reload-latest-btn" type="button" class="shrink-0 bg-primary text-on-primary font-headline text-xs font-black px-4 py-2.5 rounded-2xl chunky-btn-sm flex items-center gap-1.5 active:scale-95">
+              <span class="material-symbols-outlined text-base">refresh</span> Reload latest
+            </button>
           </div>
 
-        </section>
+          <!-- Fridge Display mode (per-device kiosk board) -->
+          <div class="bg-surface-container rounded-3xl p-4 sm:p-5 border-2 border-surface-container-highest card-shadow flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div class="flex items-center gap-3 min-w-0">
+              <div class="w-10 h-10 rounded-2xl bg-surface-container-high text-cyan-300 flex items-center justify-center shrink-0">
+                <span class="material-symbols-outlined" style="font-variation-settings: 'FILL' 1;">kitchen</span>
+              </div>
+              <div class="min-w-0">
+                <h3 class="font-headline text-sm font-black text-inverse-surface">Fridge Display</h3>
+                <p class="text-[11px] text-on-surface-variant font-bold">Turn this device into the family Fridge Display board. Saved on this device only.</p>
+              </div>
+            </div>
+            <button id="parent-fridge-mode-btn" type="button" class="shrink-0 bg-cyan-500/20 hover:bg-cyan-500/30 text-cyan-300 border border-cyan-400/40 font-headline text-xs font-black px-4 py-2.5 rounded-2xl chunky-btn-sm flex items-center justify-center gap-1.5 active:scale-95">
+              <span class="material-symbols-outlined text-base" style="font-variation-settings: 'FILL' 1;">kitchen</span> Turn on Fridge Mode
+            </button>
+          </div>
+
+          <!-- Credits for third-party art, models and sounds used in the Studio and Shop -->
+          <details id="credits-section" class="bg-surface-container rounded-3xl p-4 sm:p-5 border-2 border-surface-container-highest card-shadow">
+            <summary class="cursor-pointer font-headline text-sm font-black text-inverse-surface select-none flex items-center gap-2">
+              <span class="material-symbols-outlined text-primary">favorite</span> Credits
+            </summary>
+            <ul class="mt-3 text-[11px] text-on-surface-variant font-bold list-disc pl-5 flex flex-col gap-1">
+              <li>Icons by game-icons.net (Lorc, Delapouite), CC BY 3.0</li>
+              <li>Emoji art by OpenMoji, CC BY-SA 4.0</li>
+              <li>3D viewer: Google model-viewer (Apache 2.0)</li>
+              <li>3D models: Kenney (kenney.nl, CC0) and Quaternius (quaternius.com, CC0 and Quaternius Asset License)</li>
+              <li>Studio, Sunny, Cozy and Forest lighting: Poly Haven HDRIs (polyhaven.com, CC0)</li>
+              <li>3D models you pick in the Studio show their own credit line on the item</li>
+            </ul>
+          </details>
   `;
+}
+
+// ---- listeners -------------------------------------------------------------
+
+let rexRulesTimer = null;
+let feedbackFn = null;
+let savedLabelFn = () => 'Saved';
+
+/**
+ * Sends Rex's chat rules to the server copy (the Cloud Function the chat
+ * fallback reads) shortly after a change. Several taps in a row send once.
+ */
+export function scheduleRexRulesSync({ delayMs = 1500 } = {}) {
+  clearTimeout(rexRulesTimer);
+  return new Promise((resolve) => {
+    rexRulesTimer = setTimeout(async () => {
+      rexRulesTimer = null;
+      resolve(await syncRexRulesNow());
+    }, delayMs);
+  });
+}
+
+export async function syncRexRulesNow() {
+  const state = store.getState();
+  const householdCode = state.household?.syncCode || '';
+  const heroes = (state.heroes || []).filter((h) => h && h.id);
+  const results = await Promise.all(heroes.map((h) =>
+    cloudFunctionsService.updateCompanionSettings({
+      householdCode,
+      heroId: h.id,
+      settings: store.getCompanionRules(h.id)
+    }).catch(() => null)
+  ));
+  const anyCloud = results.some((r) => r && r.status === 'success');
+  if (feedbackFn) feedbackFn('companion-rules-feedback', anyCloud ? '✓ Rules saved' : `✓ Rules ${savedLabelFn()}`);
+  return anyCloud;
+}
+
+function saveSchemaSetting(entry, value) {
+  Sound.click();
+  if (entry.key === 'rexAutoWake') store.setRexAutoWake(value);
+  else if (entry.key === 'rexVoice') store.setRexVoicePersona(value);
+  else store.updateParentSettings({ [entry.key]: value });
+  if (entry.rexRule) scheduleRexRulesSync();
+}
+
+/**
+ * Binds the tab's section pills and every schema control.
+ * @param {{ flashFeedback?: Function, savedLabel?: Function, onSectionChange?: Function }} helpers
+ */
+export function bindSettingsTab({ flashFeedback = null, savedLabel = null, onSectionChange = null } = {}) {
+  if (flashFeedback) feedbackFn = flashFeedback;
+  if (savedLabel) savedLabelFn = savedLabel;
+
+  const tabs = document.getElementById('settings-section-tabs');
+  if (tabs) {
+    tabs.querySelectorAll('[data-settings-section]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const id = btn.getAttribute('data-settings-section');
+        if (!id || id === activeSettingsSection) return;
+        Sound.click();
+        setActiveSettingsSection(id);
+        if (onSectionChange) onSectionChange(id); else store.notify();
+      });
+    });
+  }
+
+  const phrases = document.getElementById('companion-phrases-section');
+  if (phrases) phrases.addEventListener('toggle', () => { phrasesSectionOpen = phrases.open; });
+
+  document.querySelectorAll('[data-setting-toggle]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const entry = getSettingSchema(btn.getAttribute('data-setting-toggle'));
+      if (!entry) return;
+      saveSchemaSetting(entry, !currentValue(entry));
+    });
+  });
+
+  for (const section of SETTINGS_SECTIONS) {
+    for (const entry of settingsInSection(section.id)) {
+      if (entry.type === 'toggle' || !entry.ui?.dataAttr) continue;
+      document.querySelectorAll(`[${entry.ui.dataAttr}][data-setting-key="${entry.key}"]`).forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const v = parseOptionValue(entry, btn.getAttribute(entry.ui.dataAttr));
+          if (v === undefined) return;
+          if (entry.type === 'multi') {
+            const cur = currentValue(entry);
+            saveSchemaSetting(entry, cur.includes(v) ? cur.filter((x) => x !== v) : [...cur, v]);
+          } else if (v !== currentValue(entry)) {
+            saveSchemaSetting(entry, v);
+          }
+        });
+      });
+    }
+  }
 }
 
 // "Last seen 5 min ago" for a member's lastSeenAt (Firestore Timestamp,

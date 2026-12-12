@@ -61,6 +61,7 @@ import { isStandInModel } from '../utils/itemModel.js';
 import { THREE_D_ASSETS } from '../data/threeDAssetCatalog.js';
 import { DEFAULT_COMPANION_PHRASES } from '../data/companionPhrasesData.js';
 import { getRexVoicePersona } from '../data/rexVoicePersonas.js';
+import { resolveSettingValue, validateSettingsPatch } from '../data/parentSettingsSchema.js';
 import { defaultMealPlan, normalizeMealPlan, mergeMealPlans, upsertMealEntry, removeMealEntry, updateMealSettings } from '../../shared/mealPlan.js';
 import { normalizeStoryMemory, mergeStoryMemory, commitStory } from '../../shared/storyEngine/memory.js';
 import {
@@ -8875,6 +8876,11 @@ class Store {
     this.parentLockReason = null;
     this.touchParentActivity();
     this._startParentSessionWatch();
+    // Each unlock opens on the Action Inbox (approving tasks and habits is
+    // what parents do most); ParentPortalView listens for this.
+    if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function') {
+      try { window.dispatchEvent(new CustomEvent('parent-panel-unlocked')); } catch { /* no CustomEvent: nothing to reset */ }
+    }
     this.navigate('parent_portal');
   }
 
@@ -8941,8 +8947,19 @@ class Store {
     }
   }
 
+  // A household setting's value, or its one default from
+  // src/data/parentSettingsSchema.js when it is unset or not an allowed value.
+  getParentSetting(key) {
+    return resolveSettingValue(key, this.state?.parentSettings || {});
+  }
+
   updateParentSettings(newSettings, { immediate = false } = {}) {
-    const merged = { ...this.state.parentSettings, ...newSettings };
+    // Schema settings only take allowed values; anything else is dropped (never thrown).
+    const { clean, rejected } = validateSettingsPatch(newSettings);
+    if (rejected.length > 0) {
+      console.warn('[parentSettings] ignored values that are not allowed for:', rejected.join(', '));
+    }
+    const merged = { ...this.state.parentSettings, ...clean };
     if (!isLegacyLedger()) {
       delete merged.pin;
     }
@@ -8993,12 +9010,12 @@ class Store {
       : null;
     const focusAreas = targetHero
       ? resolveEffectiveFocusHabits(targetHero, ps)
-      : (Array.isArray(ps.focusAreas) ? [...ps.focusAreas] : ['brushing_teeth', 'cleaning_toys']);
+      : resolveSettingValue('focusAreas', ps);
     return {
-      companionEnabled: ps.companionEnabled !== false,
-      bedtimeHour: Number.isInteger(ps.bedtimeHour) ? ps.bedtimeHour : 20,
-      tone: ['energetic', 'gentle', 'focused'].includes(ps.tone) ? ps.tone : 'energetic',
-      maxDailyTurns: Number.isInteger(ps.maxDailyTurns) ? ps.maxDailyTurns : 30,
+      companionEnabled: resolveSettingValue('companionEnabled', ps),
+      bedtimeHour: resolveSettingValue('bedtimeHour', ps),
+      tone: resolveSettingValue('tone', ps),
+      maxDailyTurns: resolveSettingValue('maxDailyTurns', ps),
       focusAreas,
       restrictedTopics: Array.isArray(ps.restrictedTopics) ? [...ps.restrictedTopics] : [],
       ...(targetHero
