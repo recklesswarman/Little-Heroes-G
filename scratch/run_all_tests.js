@@ -33,6 +33,7 @@ const testFiles = [
   'scratch/verify_chore_photo_preserves_aspect_ratio.js',
   'scratch/verify_multi_kid_hygiene_isolation.js',
   'scratch/verify_auth_household_restoration.js',
+  'scratch/verify_email_auth_and_pwa_errors.mjs',
   'scratch/verify_realtime_sync_and_device_revocation.js',
   'scratch/verify_live_rex_companion.js',
   'scratch/verify_approval_sync_across_devices.js',
@@ -54,6 +55,7 @@ const testFiles = [
   'scratch/verify_two_kids_same_task.mjs',
   'scratch/verify_pending_approval_repair_push.mjs',
   'scratch/verify_pet_stats_isolated_per_kid.mjs',
+  'scratch/verify_custom_pets_persist.mjs',
   'scratch/test_world_adventure_map.cjs',
   'scratch/verify_dynamic_chore_waypoints.mjs',
   'scratch/test_bedtime_storybook.cjs',
@@ -211,6 +213,8 @@ const testFiles = [
   'scratch/verify_ledger_parity.mjs',
   // Phase 6: One canonical App Hosting link, retired-host redirects, Pi kiosk URL & cache headers:
   'scratch/verify_phase6_one_link.mjs',
+  // Backend health probes (/readyz, /health) and global error boundaries:
+  'scratch/verify_backend_health_and_errors.mjs',
   // Native JSON structured logging across Express, Functions, Ledger, Worker, and Python AGY:
   'scratch/verify_structured_json_logging.mjs',
   // Accessibility: Ensure entry HTML documents allow native pinch zoom (WCAG 2.2 SC 1.4.4):
