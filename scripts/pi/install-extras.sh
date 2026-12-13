@@ -36,8 +36,8 @@ if [ ! -f "${SCHOOL_CALENDAR_FILE:-$HOME/apps/little-heroes-school-calendar.json
 fi
 # Math Lab: offline copies of the PhET math sims (served at /phet/ by the app). Downloads only the
 # missing ones, in the background; run `node scripts/pi/phet-sims.mjs --force` to update them.
-mkdir -p "$HOME/apps/phet"
-nohup node scripts/pi/phet-sims.mjs >"$HOME/apps/phet/download.log" 2>&1 &
+# The log stays outside ~/apps/phet, which the app serves publicly at /phet/.
+nohup node scripts/pi/phet-sims.mjs >"$HOME/apps/phet-download.log" 2>&1 &
 # Voice extras: Kokoro bedtime voice + Moonshine reading check (scripts/pi/setup-voice-extras.sh).
 # First time: installs in the background (~400 MB). After that: keeps the service file current.
 if [ -x "$HOME/apps/voice-extras/venv/bin/python" ]; then

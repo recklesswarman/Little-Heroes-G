@@ -79,7 +79,7 @@ function runCmd(cmd, args, { env = process.env, timeout = 15000 } = {}) {
 
 console.log('🧪 Raspberry Pi OnFailure alerts & strict exits');
 
-await test('all 5 systemd service units configure OnFailure=pi-alert@%n.service and start limits on long-running units', () => {
+await test('all 5 systemd service units configure OnFailure=pi-alert@%n.service and long-running units keep restarting', () => {
   const allUnits = [
     'scripts/pi/little-heroes.service',
     'scripts/pi/little-heroes-voice-extras.service',
@@ -91,15 +91,26 @@ await test('all 5 systemd service units configure OnFailure=pi-alert@%n.service 
     const content = fs.readFileSync(unitPath, 'utf8');
     assert.match(content, /^OnFailure=pi-alert@%n\.service$/m, `${unitPath} must set OnFailure=pi-alert@%n.service`);
   }
+  // An unattended Pi must never give up on the app or voice service for good: a start limit
+  // (StartLimitBurst=5 in 300s) would leave them failed after a few quick crashes, e.g. right
+  // after a power cut. OnFailure= still fires on each failed run (rate-limited by the cooldown).
   for (const longRunning of ['scripts/pi/little-heroes.service', 'scripts/pi/little-heroes-voice-extras.service']) {
     const content = fs.readFileSync(longRunning, 'utf8');
-    assert.match(content, /^StartLimitIntervalSec=300$/m, `${longRunning} must set StartLimitIntervalSec=300`);
-    assert.match(content, /^StartLimitBurst=5$/m, `${longRunning} must set StartLimitBurst=5`);
+    assert.match(content, /^Restart=(always|on-failure)$/m, `${longRunning} must restart on failure`);
+    assert.doesNotMatch(content, /^StartLimit(IntervalSec|Burst)=/m, `${longRunning} must not stop restarting after a burst of crashes`);
   }
+  // The app's unit on the Pi is not replaced on deploy; a drop-in adds the alert hook.
+  const dropIn = fs.readFileSync('scripts/pi/little-heroes.service.d/pi-alert.conf', 'utf8');
+  assert.match(dropIn, /^\[Unit\]$/m);
+  assert.match(dropIn, /^OnFailure=pi-alert@%n\.service$/m);
   const tpl = fs.readFileSync('scripts/pi/pi-alert@.service', 'utf8');
   assert.match(tpl, /^Type=oneshot$/m);
   assert.match(tpl, /^ExecStart=%h\/bin\/notify-pi-alert\.sh %i$/m);
-  assert.ok(fs.statSync('scripts/pi/notify-pi-alert.sh').mode & 0o111, 'notify-pi-alert.sh must be executable');
+  assert.doesNotMatch(tpl, /^OnFailure=/m, 'the alert unit must not alert on itself (no loops)');
+  // Check the mode git records (the file system on Windows has no executable bit).
+  const gitMode = spawnSync('git', ['ls-files', '-s', 'scripts/pi/notify-pi-alert.sh'], { encoding: 'utf8' }).stdout || '';
+  const executable = gitMode ? gitMode.startsWith('100755') : Boolean(fs.statSync('scripts/pi/notify-pi-alert.sh').mode & 0o111);
+  assert.ok(executable, 'notify-pi-alert.sh must be executable');
 });
 
 await test('notify-pi-alert.sh posts unit name, host, result, and 15 journal lines to pi-alerts with 10m cooldown', async () => {
@@ -359,7 +370,14 @@ exit 0
 
 await test('update-little-heroes.sh and install-extras.sh propagate systemd errors and warn on optional desktop steps', async () => {
   const updateSh = fs.readFileSync('scripts/pi/update-little-heroes.sh', 'utf8');
-  assert.ok(updateSh.includes('little-heroes.service'), 'update-little-heroes.sh installs little-heroes.service');
+  assert.ok(updateSh.includes('little-heroes.service.d/pi-alert.conf'), 'update-little-heroes.sh installs the little-heroes.service alert drop-in');
+  assert.doesNotMatch(updateSh, /for unit in[^;]*\slittle-heroes\.service[\s\\]/, 'update-little-heroes.sh must not overwrite the Pi\'s little-heroes.service unit');
+  // A failing Pi extra must not stop the app restart after a new build (that would leave the old
+  // server running against the new dist/), but it must still alert.
+  const extrasCall = updateSh.indexOf('bash scripts/pi/install-extras.sh');
+  const restartCall = updateSh.indexOf('systemctl --user restart little-heroes.service');
+  assert.ok(extrasCall > 0 && restartCall > extrasCall, 'install-extras.sh runs before the app restart');
+  assert.match(updateSh, /if ! PI_DEPLOY_ALERT_HANDLED=1 bash scripts\/pi\/install-extras\.sh; then\s+[^\n]*\n\s+notify "[^"]*FAILED"/, 'an install-extras.sh failure is alerted and the update carries on to the restart');
   assert.ok(updateSh.includes('pi-alert@.service'), 'update-little-heroes.sh installs pi-alert@.service');
   assert.ok(updateSh.includes('notify-pi-alert.sh'), 'update-little-heroes.sh installs notify-pi-alert.sh');
   assert.doesNotMatch(updateSh, /systemctl --user enable[^\n]*\|\|\s*true/, 'must not mask systemctl enable failures');
@@ -418,6 +436,7 @@ exit 1
     assert.ok(fs.existsSync(path.join(homeOk, '.config/systemd/user/pi-alert@.service')));
     assert.ok(fs.existsSync(path.join(homeOk, '.config/systemd/user/little-heroes-voice-extras.service')));
     assert.ok(fs.existsSync(path.join(homeOk, 'bin/notify-pi-alert.sh')));
+    assert.ok(!fs.existsSync(path.join(homeOk, 'apps/phet/download.log')), 'the PhET download log must not be written inside ~/apps/phet (served publicly at /phet/)');
   } finally {
     await ntfy.close();
     fs.rmSync(tmp, { recursive: true, force: true });

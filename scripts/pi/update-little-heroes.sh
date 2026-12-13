@@ -23,8 +23,11 @@ npm ci --no-audit --no-fund --loglevel=error
 mkdir -p "$HOME/bin" "$HOME/.config/systemd/user"
 install -m 0755 scripts/pi/update-little-heroes.sh "$HOME/bin/update-little-heroes.sh"
 install -m 0755 scripts/pi/notify-pi-alert.sh "$HOME/bin/notify-pi-alert.sh"
-# Sync app service, failure alert template, and timer units with the repo.
-for unit in little-heroes.service pi-alert@.service \
+# Failure alert template and timer units come from the repo. The app's own unit on the Pi is
+# left as it is; a drop-in adds OnFailure= so a crash alerts pi-alerts.
+mkdir -p "$HOME/.config/systemd/user/little-heroes.service.d"
+install -m 0644 scripts/pi/little-heroes.service.d/pi-alert.conf "$HOME/.config/systemd/user/little-heroes.service.d/pi-alert.conf"
+for unit in pi-alert@.service \
             little-heroes-weekly-report.service little-heroes-weekly-report.timer \
             little-heroes-calendar-prep.service little-heroes-calendar-prep.timer; do
   install -m 0644 "scripts/pi/$unit" "$HOME/.config/systemd/user/$unit"
@@ -32,8 +35,13 @@ done
 systemctl --user daemon-reload
 systemctl --user enable --now little-heroes-weekly-report.timer
 systemctl --user enable --now little-heroes-calendar-prep.timer
-# Fridge Display shortcut + launcher (scripts/pi/install-extras.sh).
-PI_DEPLOY_ALERT_HANDLED=1 bash scripts/pi/install-extras.sh
+# Fridge Display shortcut + launcher and other Pi extras (scripts/pi/install-extras.sh).
+# A failure here is alerted but must not stop the app restart below (the new build is already
+# in place); the deploy workflow runs install-extras.sh again on its own and fails loudly there.
+if ! PI_DEPLOY_ALERT_HANDLED=1 bash scripts/pi/install-extras.sh; then
+  echo "install-extras.sh failed; restarting the app anyway" >&2
+  notify "Little Heroes install-extras FAILED" warning "Pi extras failed during the update to $BRANCH; the app is still being restarted. See the deploy log."
+fi
 systemctl --user restart little-heroes.service
 # Wait up to ~60s for the server to start listening before declaring the deploy failed
 # (a fixed 3s sleep raced the restart when the Pi was busy).
