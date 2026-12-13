@@ -24,7 +24,8 @@ const LOADERS = {
   movementRoutines: () => import('../data/movementRoutinesData.js'),
   storyMemory: () => import('../../shared/storyEngine/memory.js'),
   storyControls: () => import('../../shared/storyEngine/controls.js'),
-  mealPlan: () => import('../../shared/mealPlan.js')
+  mealPlan: () => import('../../shared/mealPlan.js'),
+  adaptiveMastery: () => import('../services/adaptiveMasteryEngine.js')
 };
 
 const NODE_PATHS = {
@@ -41,7 +42,8 @@ const NODE_PATHS = {
   movementRoutines: '../data/movementRoutinesData.js',
   storyMemory: '../../shared/storyEngine/memory.js',
   storyControls: '../../shared/storyEngine/controls.js',
-  mealPlan: '../../shared/mealPlan.js'
+  mealPlan: '../../shared/mealPlan.js',
+  adaptiveMastery: '../services/adaptiveMasteryEngine.js'
 };
 
 const registry = new Map();

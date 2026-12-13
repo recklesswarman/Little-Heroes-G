@@ -6,6 +6,7 @@ import { escapeHtml } from '../utils/escapeHtml.js';
 import { speakCompanion } from '../services/voiceService.js';
 import { Sound } from '../audio/sfx.js';
 import { LETTER_SOUNDS, letterSpeech } from '../../shared/phonics.js';
+import { LETTER_SOUNDS_STANDARDS } from '../services/adaptiveMasteryEngine.js';
 
 // Explorer Palette accents: aero cyan, emerald, solar amber, quantum mint, oceanic cobalt, thunder gold (zero pink/purple)
 const COLORS = ['#00d2ff', '#2ecc71', '#f39c12', '#00f5d4', '#2980b9', '#f1c40f'];
@@ -75,6 +76,11 @@ export function attachLetterSoundsListeners() {
       if (!card) return;
       Sound.click?.();
       selected = card.letter;
+      store.recordPracticeExposure({
+        skillKeys: LETTER_SOUNDS_STANDARDS,
+        kind: 'letter',
+        itemId: card.letter
+      });
       speakCompanion(letterSpeech(card), { petId: 'rex' });
       const saved = store.recordLetterPractice(card.letter);
       if (!saved) store.notify();

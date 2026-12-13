@@ -35,15 +35,17 @@ export const LAZY_VIEW_KEYS = Object.freeze(Object.keys(LOADERS));
 
 // Non-Dashboard catalogs registered into storeCatalogs before each lazy screen renders.
 const VIEW_CATALOGS = {
-  world_map: ['worldMap', 'dynamicWaypoints', 'learningGames'],
+  world_map: ['worldMap', 'dynamicWaypoints', 'learningGames', 'adaptiveMastery'],
   pet_sanctuary: ['petGearStudio', 'petExpeditions', 'penToys'],
   pet_locker: ['petGearStudio'],
   shop: ['threeDAssets', 'petGearStudio', 'heroHQ'],
   battle: ['hygieneBosses', 'petGearStudio'],
   dance_party: ['movementRoutines'],
   hero_hq: ['heroHQ', 'petGearStudio', 'hygieneBosses'],
-  parent_portal: ['petGearStudio', 'threeDAssets', 'worldMap', 'dynamicWaypoints', 'heroHQ', 'hygieneBosses', 'storyMemory', 'storyControls', 'mealPlan'],
+  parent_portal: ['petGearStudio', 'threeDAssets', 'worldMap', 'dynamicWaypoints', 'heroHQ', 'hygieneBosses', 'storyMemory', 'storyControls', 'mealPlan', 'adaptiveMastery'],
   bedtime_story: ['bedtimeStory', 'storyMemory', 'storyControls'],
+  letter_sounds: ['adaptiveMastery'],
+  math_lab: ['adaptiveMastery'],
   fridge: ['mealPlan']
 };
 
