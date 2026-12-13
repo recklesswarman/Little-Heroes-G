@@ -604,8 +604,11 @@ async function reserveChoreCooldown(
     const callerSnap = await t.get(callerLimitRef);
     const heroSnap = heroRef ? await t.get(heroRef) : null;
 
+    // With a hero, the per-hero cooldown is the limit: one shared family tablet must be able to
+    // check two children's chores back to back (a refusal here falls back to an unchecked reward).
+    // Without a hero, the caller is the only thing to throttle.
     const callerLastMs = callerSnap.exists ? toMillis(callerSnap.data()?.lastRequestAt) : null;
-    if (callerLastMs !== null && nowMs - callerLastMs < CHORE_SUBMISSION_COOLDOWN_MS) {
+    if (!heroRef && callerLastMs !== null && nowMs - callerLastMs < CHORE_SUBMISSION_COOLDOWN_MS) {
       throw new HttpsError("resource-exhausted", "Please wait a moment before submitting another chore.");
     }
 
@@ -647,14 +650,13 @@ async function reserveChoreCooldown(
           { merge: true }
         );
       } else {
-        const updatePayload: Record<string, unknown> = {
+        // An old hero doc with no owner is never claimed for a household here: it was matched only
+        // through the household's own hero list, which parents of a legacy household can edit, so a
+        // claim could lock the real family out of their child's hero.
+        t.update(heroRef, {
           lastChoreSubmissionAt: nowTs,
           pendingReservationToken: token
-        };
-        if (authorizedHouseholdCode && !heroSnap.data()?.householdCode) {
-          updatePayload.householdCode = authorizedHouseholdCode;
-        }
-        t.update(heroRef, updatePayload);
+        });
       }
     }
   });
@@ -714,10 +716,11 @@ export async function handleVerifyChoreSubmission(
   const data = (rawData && typeof rawData === "object" ? rawData : {}) as VerifyChoreData;
 
   const heroId = validateOptionalHeroId(data.heroId);
-  const title = clampString(data.taskTitle ?? data.questTitle, MAX_TITLE_LEN, "Daily Hero Quest");
-  const heroDisplayName = clampString(data.heroName ?? heroId, MAX_HERO_NAME_LEN, "Little Hero");
-  const notes = clampString(data.evidenceText ?? data.childNotes, MAX_NOTES_LEN, "Done!");
-  const questKey = clampString(data.taskId ?? data.questId, MAX_QUEST_KEY_LEN, "custom_quest");
+  // || not ??: an empty newer field still falls back to the older one, as before.
+  const title = clampString(data.taskTitle || data.questTitle, MAX_TITLE_LEN, "Daily Hero Quest");
+  const heroDisplayName = clampString(data.heroName || heroId, MAX_HERO_NAME_LEN, "Little Hero");
+  const notes = clampString(data.evidenceText || data.childNotes, MAX_NOTES_LEN, "Done!");
+  const questKey = clampString(data.taskId || data.questId, MAX_QUEST_KEY_LEN, "custom_quest");
   const pet = clampString(data.petId, MAX_PET_ID_LEN, "rex");
 
   const rawPhoto = data.evidenceImageBase64 ?? data.photoBase64;
@@ -980,7 +983,7 @@ export async function handleGenerateDailyMicroQuests(
   const nowMs = (deps.nowMs || Date.now)();
   const reservation = await reserveMicroQuestQuota(db, caller.uid, nowMs);
 
-  const child = clampString(data.childName ?? data.heroName ?? heroId, MAX_HERO_NAME_LEN, "Little Hero");
+  const child = clampString(data.childName || data.heroName || heroId, MAX_HERO_NAME_LEN, "Little Hero");
   const isToddler = isToddlerProfile(data);
   const pet = clampString(data.petId, MAX_PET_ID_LEN, "rex");
   const completedList = clampStringList(

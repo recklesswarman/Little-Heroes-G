@@ -502,19 +502,16 @@ try {
     assert.equal(ai.calls.length, 0, 'must not call Gemini during hero cooldown');
   });
 
-  await check('pre-AI cooldown blocks same caller submitting for another hero within cooldown with 0 Gemini calls', async () => {
+  await check('one shared tablet can check a second child\'s chore right away (the cooldown is per hero), and an empty taskTitle falls back to questTitle', async () => {
     const ai = createSpyAi();
-    await expectHttpsError(
-      handleVerifyChoreSubmission(
-        db,
-        { uid: UID_KID },
-        { heroId: HERO_NOVA, householdCode: FAM_A, questTitle: 'Tidy toys' },
-        { ai, nowMs: () => T0 + 15_000 }
-      ),
-      'resource-exhausted',
-      'per-caller cooldown'
+    const res = await handleVerifyChoreSubmission(
+      db,
+      { uid: UID_KID },
+      { heroId: HERO_NOVA, householdCode: FAM_A, taskTitle: '', questTitle: 'Tidy toys' },
+      { ai, nowMs: () => T0 + 15_000 }
     );
-    assert.equal(ai.calls.length, 0, 'must not call Gemini during caller cooldown');
+    assert.equal(res.verified, true, 'not refused by a per-device cooldown');
+    assert.ok(ai.calls.some((c) => JSON.stringify(c).includes('Tidy toys')), 'the quest title reaches the checker');
   });
 
   await check('downstream Gemini failure releases cooldown reservation so immediate retry succeeds', async () => {
@@ -550,7 +547,7 @@ try {
     assert.equal(afterRetry.data().xp, 60);
   });
 
-  await check('authorized household member can verify legacy hero and backfill householdCode', async () => {
+  await check('authorized household member can verify a legacy hero without claiming it for the household', async () => {
     const ai = createSpyAi();
     const T_LEG = T0 + CHORE_SUBMISSION_COOLDOWN_MS * 3;
     const res = await handleVerifyChoreSubmission(
@@ -562,7 +559,7 @@ try {
     assert.equal(res.approved, true);
     const snap = await db.collection('heroes').doc(HERO_LEGACY).get();
     assert.equal(snap.data().xp, 70);
-    assert.equal(snap.data().householdCode, FAM_A);
+    assert.equal(snap.data().householdCode, undefined, 'matched only by the household\'s editable hero list, so never claimed');
   });
 
   await check('parent owner can verify their parentUid-owned hero', async () => {
