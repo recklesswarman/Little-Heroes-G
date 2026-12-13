@@ -1,6 +1,6 @@
-import { Firestore, Timestamp } from "firebase-admin/firestore";
+import { FieldPath, Firestore, QueryDocumentSnapshot, Timestamp } from "firebase-admin/firestore";
 import { onSchedule } from "firebase-functions/v2/scheduler";
-import { reconcileWalletIncremental } from "./handler";
+import { ReconcileWalletCheckpoint, reconcileWalletIncremental } from "./handler";
 import {
   extractRequestId,
   householdTag,
@@ -34,6 +34,12 @@ export interface NightlyReconcileWalletDetail {
   consecutiveDriftDays?: number;
 }
 
+const DEFAULT_HOUSEHOLD_PAGE_SIZE = 25;
+const DEFAULT_HOUSEHOLD_CONCURRENCY = 8;
+const DEFAULT_WALLET_CONCURRENCY = 4;
+const DEFAULT_TXN_PAGE_SIZE = 500;
+const NIGHTLY_RECONCILE_TIMEOUT_SECONDS = 540;
+
 export interface NightlyReconcileSummary {
   dateKey: string;
   householdsChecked: number;
@@ -45,6 +51,10 @@ export interface NightlyReconcileSummary {
 }
 
 export interface RunNightlyReconcileOptions {
+  householdPageSize?: number;
+  householdConcurrency?: number;
+  walletConcurrency?: number;
+  txnPageSize?: number;
   logger?: LoggerLike;
   requestId?: string;
 }
@@ -241,50 +251,128 @@ export async function sendLedgerReconcileAlert(
   }
 }
 
-/**
- * Reconciles all wallets for every household in `authoritative` mode and writes
- * a per-household report doc at households/{code}/ledger_reports/{dateKey}.
- * Failures are isolated per wallet and per household so one error never aborts others.
- */
-export async function runNightlyReconcile(
-  db: Firestore,
-  dateKey: string = new Date().toISOString().slice(0, 10),
-  optionsOrRequestId: RunNightlyReconcileOptions | string = {}
-): Promise<NightlyReconcileSummary> {
-  const options: RunNightlyReconcileOptions =
-    typeof optionsOrRequestId === "string"
-      ? { requestId: optionsOrRequestId }
-      : optionsOrRequestId || {};
-  const requestId = options.requestId || extractRequestId();
-  const customLog = options.logger;
-  const startMs = Date.now();
-  const prevDateKey = getPreviousDateKey(dateKey);
+interface HouseholdWalletOutcome extends NightlyReconcileWalletResult {
+  nextCheckpoint?: ReconcileWalletCheckpoint;
+}
 
-  let hhSnap: FirebaseFirestore.QuerySnapshot;
-  try {
-    hhSnap = await db
-      .collection("households")
-      .where("ledgerMode", "==", "authoritative")
-      .get();
-  } catch (err) {
-    // Without the household list nothing can be checked: log the error event the alert policy watches.
-    logLedgerError("ledger_reconcile_error", "Nightly reconcile could not list households", { dateKey, stage: "list_households", error: formatErrorMessage(err), requestId });
-    throw err;
+interface HouseholdReconcileOutcome {
+  walletsChecked: number;
+  driftsFound: number;
+  errorsFound: number;
+  consecutiveDriftDays: number;
+  details: NightlyReconcileWalletDetail[];
+}
+
+interface ReconcileRunCounters {
+  driftsFound: number;
+  errorsFound: number;
+}
+
+async function mapWithConcurrency<T, R>(
+  items: readonly T[],
+  concurrency: number,
+  worker: (item: T, index: number) => Promise<R>
+): Promise<R[]> {
+  if (items.length === 0) return [];
+  const limit = Math.max(1, Math.trunc(concurrency));
+  const results = new Array<R>(items.length);
+  let nextIndex = 0;
+
+  async function runWorker(): Promise<void> {
+    while (nextIndex < items.length) {
+      const idx = nextIndex++;
+      results[idx] = await worker(items[idx], idx);
+    }
   }
 
-  let householdsChecked = 0;
-  let walletsChecked = 0;
-  let driftsFound = 0;
-  let errorsFound = 0;
-  let maxConsecutiveDriftDays = 0;
-  const details: NightlyReconcileWalletDetail[] = [];
+  const workerCount = Math.min(limit, items.length);
+  await Promise.all(Array.from({ length: workerCount }, () => runWorker()));
+  return results;
+}
 
-  for (const hhDoc of hhSnap.docs) {
-    const code = hhDoc.id;
-    householdsChecked++;
+async function reconcileHousehold(
+  db: Firestore,
+  hhDoc: QueryDocumentSnapshot,
+  dateKey: string,
+  prevDateKey: string,
+  walletConcurrency: number,
+  txnPageSize: number,
+  requestId: string,
+  startMs: number,
+  counters: ReconcileRunCounters,
+  customLog?: LoggerLike
+): Promise<HouseholdReconcileOutcome> {
+  const code = hhDoc.id;
 
-    try {
-      let prevConsecutiveDriftDays = 0;
+  try {
+    const ckRef = hhDoc.ref.collection("ledger_config").doc("reconcile");
+    const [walletsSnap, ckSnap] = await Promise.all([
+      hhDoc.ref.collection("wallets").get(),
+      ckRef.get()
+    ]);
+
+    const existingCheckpoints = (ckSnap.data()?.wallets || {}) as Record<
+      string,
+      Partial<ReconcileWalletCheckpoint> | undefined
+    >;
+
+    const walletOutcomes = await mapWithConcurrency(
+      walletsSnap.docs,
+      walletConcurrency,
+      async (wDoc): Promise<HouseholdWalletOutcome> => {
+        const heroId = wDoc.id;
+        try {
+          const walletData = wDoc.data();
+          const res = await reconcileWalletIncremental(db, code, heroId, {
+            ...(walletData !== undefined ? { walletData } : {}),
+            checkpoint: existingCheckpoints[heroId] ?? null,
+            txnPageSize,
+            deferCheckpointWrite: true
+          });
+          const drifted = !res.ok;
+          const mismatches = Object.entries(res.drift || {}).map(([k, v]) => `${k}:${v}`);
+          return {
+            heroId,
+            drifted,
+            mismatches,
+            txnsReplayed: res.checkedCount,
+            nextCheckpoint: res.nextCheckpoint
+          };
+        } catch (walletErr) {
+          counters.errorsFound++;
+          const error = formatErrorMessage(walletErr);
+          emitLedgerLog(
+            "error",
+            "ledger_reconcile_error",
+            `Ledger wallet reconciliation failed for hero ${heroId}`,
+            {
+              requestId,
+              householdCode: code,
+              heroId,
+              dateKey,
+              mismatches: [],
+              driftsFound: counters.driftsFound,
+              errorsFound: counters.errorsFound,
+              error,
+              status: 500,
+              latencyMs: Date.now() - startMs
+            },
+            customLog
+          );
+          return {
+            heroId,
+            drifted: false,
+            mismatches: [],
+            txnsReplayed: 0,
+            error
+          };
+        }
+      }
+    );
+
+    const hasDrift = walletOutcomes.some((o) => o.drifted);
+    let prevConsecutiveDriftDays = 0;
+    if (hasDrift) {
       try {
         const prevReportSnap = await hhDoc.ref
           .collection("ledger_reports")
@@ -313,171 +401,265 @@ export async function runNightlyReconcile(
           customLog
         );
       }
+    }
 
-      const walletsSnap = await hhDoc.ref.collection("wallets").get();
-      const hhResults: NightlyReconcileWalletResult[] = [];
-      let hhDriftsFound = 0;
-      let hhErrorsFound = 0;
+    const hhResults: NightlyReconcileWalletResult[] = [];
+    const hhDetails: NightlyReconcileWalletDetail[] = [];
+    const checkpointUpdates: Record<string, ReconcileWalletCheckpoint> = {};
+    let hhDriftsFound = 0;
+    let hhErrorsFound = 0;
 
-      for (const wDoc of walletsSnap.docs) {
-        const heroId = wDoc.id;
-        walletsChecked++;
-        try {
-          const res = await reconcileWalletIncremental(db, code, heroId);
-          const drifted = !res.ok;
-          const mismatches = Object.entries(res.drift || {}).map(([k, v]) => `${k}:${v}`);
-          if (drifted) {
-            driftsFound++;
-            hhDriftsFound++;
-            const consecutiveDriftDays = prevConsecutiveDriftDays + 1;
-            const driftFields: LedgerLogFields = {
-              requestId,
-              householdCode: code,
-              heroId,
-              dateKey,
-              mismatches,
-              driftCount: mismatches.length,
-              driftsFound,
-              errorsFound,
-              consecutiveDriftDays,
-              status: 500,
-              latencyMs: Date.now() - startMs
-            };
-            if (customLog) {
-              customLog.error(
-                `Nightly reconcile drift detected for hero ${heroId}`,
-                { event: "reconcile_drift", ...(redactLedgerFields(driftFields) as Record<string, unknown>) }
-              );
-            } else {
-              logLedgerError("reconcile_drift", `Nightly reconcile drift detected for hero ${heroId}`, driftFields);
-            }
-          }
-          hhResults.push({
-            heroId,
-            drifted,
-            mismatches,
-            txnsReplayed: res.checkedCount
-          });
-          details.push({
-            code,
-            heroId,
-            drifted,
-            mismatches,
-            ...(drifted ? { consecutiveDriftDays: prevConsecutiveDriftDays + 1 } : {})
-          });
-        } catch (walletErr) {
-          errorsFound++;
-          hhErrorsFound++;
-          const error = formatErrorMessage(walletErr);
-          emitLedgerLog(
-            "error",
-            "ledger_reconcile_error",
-            `Ledger wallet reconciliation failed for hero ${heroId}`,
-            {
-              requestId,
-              householdCode: code,
-              heroId,
-              dateKey,
-              mismatches: [],
-              driftsFound,
-              errorsFound,
-              error,
-              status: 500,
-              latencyMs: Date.now() - startMs
-            },
-            customLog
+    for (const outcome of walletOutcomes) {
+      if (outcome.error) {
+        hhErrorsFound++;
+        hhResults.push({
+          heroId: outcome.heroId,
+          drifted: false,
+          mismatches: [],
+          txnsReplayed: 0,
+          error: outcome.error
+        });
+        hhDetails.push({
+          code,
+          heroId: outcome.heroId,
+          drifted: false,
+          mismatches: [],
+          error: outcome.error
+        });
+        continue;
+      }
+
+      if (outcome.drifted) {
+        hhDriftsFound++;
+        counters.driftsFound++;
+        const consecutiveDriftDays = prevConsecutiveDriftDays + 1;
+        const driftFields: LedgerLogFields = {
+          requestId,
+          householdCode: code,
+          heroId: outcome.heroId,
+          dateKey,
+          mismatches: outcome.mismatches,
+          driftCount: outcome.mismatches.length,
+          driftsFound: counters.driftsFound,
+          errorsFound: counters.errorsFound,
+          consecutiveDriftDays,
+          status: 500,
+          latencyMs: Date.now() - startMs
+        };
+        if (customLog) {
+          customLog.error(
+            `Nightly reconcile drift detected for hero ${outcome.heroId}`,
+            { event: "reconcile_drift", ...(redactLedgerFields(driftFields) as Record<string, unknown>) }
           );
-          hhResults.push({
-            heroId,
-            drifted: false,
-            mismatches: [],
-            txnsReplayed: 0,
-            error
-          });
-          details.push({
-            code,
-            heroId,
-            drifted: false,
-            mismatches: [],
-            error
-          });
+        } else {
+          logLedgerError("reconcile_drift", `Nightly reconcile drift detected for hero ${outcome.heroId}`, driftFields);
         }
+      } else if (outcome.nextCheckpoint) {
+        checkpointUpdates[outcome.heroId] = outcome.nextCheckpoint;
       }
 
-      const consecutiveDriftDays = hhDriftsFound > 0 ? prevConsecutiveDriftDays + 1 : 0;
-      if (consecutiveDriftDays > maxConsecutiveDriftDays) {
-        maxConsecutiveDriftDays = consecutiveDriftDays;
-      }
+      hhResults.push({
+        heroId: outcome.heroId,
+        drifted: outcome.drifted,
+        mismatches: outcome.mismatches,
+        txnsReplayed: outcome.txnsReplayed
+      });
+      hhDetails.push({
+        code,
+        heroId: outcome.heroId,
+        drifted: outcome.drifted,
+        mismatches: outcome.mismatches,
+        ...(outcome.drifted ? { consecutiveDriftDays: prevConsecutiveDriftDays + 1 } : {})
+      });
+    }
 
+    const consecutiveDriftDays = hhDriftsFound > 0 ? prevConsecutiveDriftDays + 1 : 0;
+
+    const batch = db.batch();
+    if (Object.keys(checkpointUpdates).length > 0) {
+      batch.set(ckRef, { wallets: checkpointUpdates }, { merge: true });
+    }
+    batch.set(hhDoc.ref.collection("ledger_reports").doc(dateKey), {
+      dateKey,
+      checkedAt: Timestamp.now(),
+      walletsChecked: hhResults.length,
+      driftsFound: hhDriftsFound,
+      errorsFound: hhErrorsFound,
+      consecutiveDriftDays,
+      results: hhResults
+    });
+    await batch.commit();
+
+    return {
+      walletsChecked: hhResults.length,
+      driftsFound: hhDriftsFound,
+      errorsFound: hhErrorsFound,
+      consecutiveDriftDays,
+      details: hhDetails
+    };
+  } catch (hhErr) {
+    counters.errorsFound++;
+    const error = formatErrorMessage(hhErr);
+    emitLedgerLog(
+      "error",
+      "ledger_reconcile_error",
+      "Ledger household reconciliation failed",
+      {
+        requestId,
+        householdCode: code,
+        heroId: null,
+        dateKey,
+        mismatches: [],
+        driftsFound: counters.driftsFound,
+        errorsFound: counters.errorsFound,
+        error,
+        status: 500,
+        latencyMs: Date.now() - startMs
+      },
+      customLog
+    );
+    try {
       await hhDoc.ref.collection("ledger_reports").doc(dateKey).set({
         dateKey,
         checkedAt: Timestamp.now(),
-        walletsChecked: hhResults.length,
-        driftsFound: hhDriftsFound,
-        errorsFound: hhErrorsFound,
-        consecutiveDriftDays,
-        results: hhResults
+        walletsChecked: 0,
+        driftsFound: 0,
+        errorsFound: 1,
+        consecutiveDriftDays: 0,
+        error,
+        results: []
       });
-    } catch (hhErr) {
-      errorsFound++;
-      const error = formatErrorMessage(hhErr);
+    } catch (reportErr) {
       emitLedgerLog(
         "error",
         "ledger_reconcile_error",
-        "Ledger household reconciliation failed",
+        "Failed to persist household reconciliation error report",
         {
           requestId,
           householdCode: code,
           heroId: null,
           dateKey,
           mismatches: [],
-          driftsFound,
-          errorsFound,
-          error,
+          driftsFound: counters.driftsFound,
+          errorsFound: counters.errorsFound,
+          error: formatErrorMessage(reportErr),
           status: 500,
           latencyMs: Date.now() - startMs
         },
         customLog
       );
-      details.push({
-        code,
-        heroId: "",
-        drifted: false,
-        mismatches: [],
-        error
-      });
-      try {
-        await hhDoc.ref.collection("ledger_reports").doc(dateKey).set({
-          dateKey,
-          checkedAt: Timestamp.now(),
-          walletsChecked: 0,
-          driftsFound: 0,
-          errorsFound: 1,
-          consecutiveDriftDays: 0,
-          error,
-          results: []
-        });
-      } catch (reportErr) {
-        emitLedgerLog(
-          "error",
-          "ledger_reconcile_error",
-          "Failed to persist household reconciliation error report",
-          {
-            requestId,
-            householdCode: code,
-            heroId: null,
-            dateKey,
-            mismatches: [],
-            driftsFound,
-            errorsFound,
-            error: formatErrorMessage(reportErr),
-            status: 500,
-            latencyMs: Date.now() - startMs
-          },
-          customLog
-        );
-      }
     }
+    return {
+      walletsChecked: 0,
+      driftsFound: 0,
+      errorsFound: 1,
+      consecutiveDriftDays: 0,
+      details: [
+        {
+          code,
+          heroId: "",
+          drifted: false,
+          mismatches: [],
+          error
+        }
+      ]
+    };
+  }
+}
+
+/**
+ * Reconciles all wallets for every household in `authoritative` mode and writes
+ * a per-household report doc at households/{code}/ledger_reports/{dateKey}.
+ * Failures are isolated per wallet and per household so one error never aborts others.
+ */
+export async function runNightlyReconcile(
+  db: Firestore,
+  dateKey: string = new Date().toISOString().slice(0, 10),
+  optionsOrRequestId: RunNightlyReconcileOptions | string = {}
+): Promise<NightlyReconcileSummary> {
+  const opts: RunNightlyReconcileOptions =
+    typeof optionsOrRequestId === "string"
+      ? { requestId: optionsOrRequestId }
+      : optionsOrRequestId || {};
+  const requestId = (typeof opts.requestId === "string" && opts.requestId.trim())
+    ? opts.requestId.trim()
+    : extractRequestId();
+  const customLog = opts.logger;
+  const startMs = Date.now();
+  const prevDateKey = getPreviousDateKey(dateKey);
+  const householdPageSize = Math.max(1, Math.trunc(opts.householdPageSize ?? DEFAULT_HOUSEHOLD_PAGE_SIZE));
+  const householdConcurrency = Math.max(1, Math.trunc(opts.householdConcurrency ?? DEFAULT_HOUSEHOLD_CONCURRENCY));
+  const walletConcurrency = Math.max(1, Math.trunc(opts.walletConcurrency ?? DEFAULT_WALLET_CONCURRENCY));
+  const txnPageSize = Math.max(1, Math.trunc(opts.txnPageSize ?? DEFAULT_TXN_PAGE_SIZE));
+
+  const baseHhQuery = db
+    .collection("households")
+    .where("ledgerMode", "==", "authoritative")
+    .orderBy(FieldPath.documentId());
+
+  let householdsChecked = 0;
+  let walletsChecked = 0;
+  let driftsFound = 0;
+  let errorsFound = 0;
+  let maxConsecutiveDriftDays = 0;
+  const details: NightlyReconcileWalletDetail[] = [];
+  const counters: ReconcileRunCounters = { driftsFound: 0, errorsFound: 0 };
+
+  let lastHouseholdDoc: QueryDocumentSnapshot | null = null;
+  for (;;) {
+    let pageQuery = baseHhQuery.limit(householdPageSize);
+    if (lastHouseholdDoc) {
+      pageQuery = pageQuery.startAfter(lastHouseholdDoc);
+    }
+
+    let hhPageSnap: FirebaseFirestore.QuerySnapshot;
+    try {
+      hhPageSnap = await pageQuery.get();
+    } catch (err) {
+      // Without the household list nothing can be checked: log the error event the alert policy watches.
+      emitLedgerLog(
+        "error",
+        "ledger_reconcile_error",
+        "Nightly reconcile could not list households",
+        { dateKey, stage: "list_households", error: formatErrorMessage(err), requestId },
+        customLog
+      );
+      throw err;
+    }
+
+    if (hhPageSnap.empty) break;
+
+    const pageOutcomes = await mapWithConcurrency(
+      hhPageSnap.docs,
+      householdConcurrency,
+      (hhDoc) =>
+        reconcileHousehold(
+          db,
+          hhDoc,
+          dateKey,
+          prevDateKey,
+          walletConcurrency,
+          txnPageSize,
+          requestId,
+          startMs,
+          counters,
+          customLog
+        )
+    );
+
+    householdsChecked += hhPageSnap.size;
+    for (const outcome of pageOutcomes) {
+      walletsChecked += outcome.walletsChecked;
+      driftsFound += outcome.driftsFound;
+      errorsFound += outcome.errorsFound;
+      if (outcome.consecutiveDriftDays > maxConsecutiveDriftDays) {
+        maxConsecutiveDriftDays = outcome.consecutiveDriftDays;
+      }
+      details.push(...outcome.details);
+    }
+
+    if (hhPageSnap.size < householdPageSize) break;
+    lastHouseholdDoc = hhPageSnap.docs[hhPageSnap.docs.length - 1];
   }
 
   return {
@@ -502,8 +684,7 @@ export function createNightlyReconcileJob(
       region: "us-central1",
       minInstances: 0,
       memory: "256MiB",
-      // Households and wallets are checked one by one; the 60s default would cut a run short.
-      timeoutSeconds: 540
+      timeoutSeconds: NIGHTLY_RECONCILE_TIMEOUT_SECONDS
     },
     async () => {
       const requestId = extractRequestId();

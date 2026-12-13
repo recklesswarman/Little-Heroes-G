@@ -8,6 +8,8 @@ import { renderTopHeader } from '../src/components/TopHeader.js';
 import { renderPetGearStudioViewer } from '../src/components/PetGearStudioViewer.js';
 import { getAllGearForSocket } from '../src/data/petGearStudioData.js';
 import { renderLandingAuthModal, attachLandingAuthModalListeners } from '../src/components/LandingAuthModal.js';
+import { renderBattleView, attachBattleListeners } from '../src/views/BattleView.js';
+import { renderGiftCrateWidget, renderGiftCrateModal, attachGiftCrateListeners } from '../src/components/GiftCrateModal.js';
 import { firebaseAuth } from '../src/services/firebaseAuthService.js';
 import { parseHabitDeepLinks } from '../src/services/aiDataAssistantService.js';
 
@@ -147,6 +149,214 @@ assert(
   forgedToken.includes('LHDEEPLINKTOKEN0END &lt;img src=x&gt; <button'),
   'parseHabitDeepLinks prevents placeholder token collisions with user input'
 );
+
+console.log('\n--- 7. BattleView escapes custom boss fields and removes inline onerror handlers ---');
+const originalCustomBosses = store.state.parentCustomBosses;
+const originalSelectedBossId = store.state.selectedBossId;
+const originalExplicitBossSelection = store.state.hasExplicitBossSelection;
+const col = store.getBossColosseumState();
+const originalVictoryOpen = col.isVictoryModalOpen;
+const originalDefeatOpen = col.isDefeatModalOpen;
+const originalVictoryReward = col.victoryReward;
+const originalDefeatInfo = col.defeatInfo;
+
+const idCanary = 'ai_boss_canary_1" data-canary="boss-id';
+const nameCanary = '<b data-canary="boss-name">Boss</b>';
+const avatarCanary = '<span data-canary="boss-avatar">A</span>';
+const cleansedAvatarCanary = '<span data-canary="cleansed-avatar">C</span>';
+const imageCanary = 'https://example.invalid/boss.png" data-canary="img-attr';
+
+store.state.parentCustomBosses = [{
+  id: idCanary,
+  name: nameCanary,
+  emoji: avatarCanary,
+  avatar: avatarCanary,
+  cleansedAvatar: cleansedAvatarCanary,
+  cleansedTitle: 'Minty Canary',
+  cleansedImage: imageCanary,
+  maxHp: 100
+}];
+store.setSelectedBossId(idCanary, true);
+col.isVictoryModalOpen = true;
+col.victoryReward = null;
+col.isDefeatModalOpen = true;
+col.defeatInfo = { bossId: idCanary, bossName: nameCanary, bossAvatar: avatarCanary };
+
+const battleHtml = renderBattleView();
+assert(!battleHtml.includes(nameCanary), 'BattleView does not emit raw custom boss name markup in arena, switcher, or modals');
+assert(!battleHtml.includes(avatarCanary), 'BattleView does not emit raw custom boss emoji/avatar markup');
+assert(!battleHtml.includes(cleansedAvatarCanary), 'BattleView does not emit raw cleansedAvatar markup');
+assert(!battleHtml.includes('data-canary="img-attr'), 'BattleView rejects attribute-breaking cleansedImage URLs');
+assert(!battleHtml.includes('data-canary="boss-id'), 'BattleView escapes custom boss id attribute values');
+assert(!battleHtml.includes('onerror='), 'BattleView emits no inline onerror handlers');
+assert(battleHtml.includes(escapeHtml(nameCanary)), 'BattleView emits escaped custom boss name');
+assert(battleHtml.includes(escapeHtml(avatarCanary)), 'BattleView emits escaped custom boss avatar');
+assert(battleHtml.includes(escapeHtml(cleansedAvatarCanary)), 'BattleView falls back to escaped cleansedAvatar when cleansedImage is rejected');
+
+// Verify javascript: scheme is also rejected for cleansedImage
+store.state.parentCustomBosses[0].cleansedImage = 'javascript:alert(1)';
+const jsImgHtml = renderBattleView();
+assert(!jsImgHtml.includes('javascript:alert(1)'), 'BattleView rejects javascript: cleansedImage URLs');
+assert(!jsImgHtml.includes('id="victory-cleansed-boss-img"'), 'BattleView omits victory <img> when cleansedImage is unsafe');
+
+// Verify valid cleansedImage renders an <img> and DOM error listener swaps to textContent fallback
+store.state.parentCustomBosses[0].cleansedImage = 'https://example.invalid/cleansed.png';
+const validImgHtml = renderBattleView();
+assert(validImgHtml.includes('id="victory-cleansed-boss-img"'), 'BattleView renders victory <img> for valid https:// cleansedImage');
+assert(validImgHtml.includes('src="https://example.invalid/cleansed.png"'), 'BattleView preserves valid https:// cleansedImage src');
+document.body.innerHTML = validImgHtml;
+attachBattleListeners();
+const victoryImg = document.getElementById('victory-cleansed-boss-img');
+const defeatImg = document.getElementById('defeat-boss-img');
+assert(Boolean(victoryImg && defeatImg), 'Victory and defeat modal images mount in DOM');
+victoryImg.dispatchEvent({ type: 'error' });
+defeatImg.dispatchEvent({ type: 'error' });
+const fallbackSpans = document.body.children.filter(el => el.tagName === 'SPAN' && el.className === 'text-5xl');
+assert(fallbackSpans.length === 2, 'Error listeners replace failed victory and defeat images with fallback <span> elements');
+assert(
+  fallbackSpans.every(span => !span.innerHTML),
+  'Fallback avatar spans are populated via textContent rather than innerHTML'
+);
+
+// Restore store state
+store.state.parentCustomBosses = originalCustomBosses;
+store.state.selectedBossId = originalSelectedBossId;
+store.state.hasExplicitBossSelection = originalExplicitBossSelection;
+col.isVictoryModalOpen = originalVictoryOpen;
+col.isDefeatModalOpen = originalDefeatOpen;
+col.victoryReward = originalVictoryReward;
+col.defeatInfo = originalDefeatInfo;
+
+console.log('\n--- 8. GiftCrateModal escapes cloud-synced fields and removes inline onclick handlers ---');
+const CRATE_ID_MARKER = 'c1" data-canary="crate-id-breakout';
+const COMFORT_MARKER = '<span data-canary="comfort-tag">x</span>';
+const REFILL_MARKER = '<span data-canary="refill-tag">y</span>';
+const CATEGORY_MARKER = 'gear" data-canary="cat-attr"><span data-canary="cat-tag">g</span>';
+
+store.state.activeView = 'dashboard';
+store.state.pendingGiftCrates = [{
+  id: CRATE_ID_MARKER,
+  targetChildProfile: 'all',
+  unboxed: false,
+  openedByHeroIds: [],
+  category: CATEGORY_MARKER,
+  item: {
+    name: 'Gift Item',
+    category: CATEGORY_MARKER,
+    comfortBuffLabel: COMFORT_MARKER,
+    statRefillTarget: REFILL_MARKER,
+    petVoiceLine: 'Yay!'
+  }
+}];
+store.state.activeUnboxingCrateId = CRATE_ID_MARKER;
+
+const widgetHtml = renderGiftCrateWidget();
+assert(widgetHtml.length > 0, 'renderGiftCrateWidget renders banner for pending crate');
+assert(!widgetHtml.includes(CRATE_ID_MARKER), 'renderGiftCrateWidget escapes activeCrate.id attribute breakout');
+assert(!widgetHtml.includes('onclick='), 'renderGiftCrateWidget emits no inline onclick handlers');
+assert(widgetHtml.includes('data-gift-crate-action="open"'), 'renderGiftCrateWidget uses data-gift-crate-action="open"');
+
+const unopenedModalHtml = renderGiftCrateModal();
+assert(unopenedModalHtml.length > 0, 'renderGiftCrateModal renders unopened crate modal');
+assert(!unopenedModalHtml.includes(CRATE_ID_MARKER), 'unopened GiftCrateModal escapes crate.id attribute breakout');
+assert(!unopenedModalHtml.includes(CATEGORY_MARKER), 'unopened GiftCrateModal normalizes/escapes category');
+assert(!unopenedModalHtml.includes('onclick='), 'unopened GiftCrateModal emits no inline onclick handlers');
+assert(unopenedModalHtml.includes('data-gift-crate-action="unbox"'), 'unopened GiftCrateModal uses data-gift-crate-action="unbox"');
+
+// Opened state
+store.state.pendingGiftCrates[0].unboxed = true;
+store.state.pendingGiftCrates[0].openedByHeroIds = [store.state.selectedHero.id];
+const openedModalHtml = renderGiftCrateModal();
+assert(openedModalHtml.length > 0, 'renderGiftCrateModal renders opened crate modal');
+assert(!openedModalHtml.includes(CRATE_ID_MARKER), 'opened GiftCrateModal escapes crate.id in data-crate-id');
+assert(!openedModalHtml.includes(COMFORT_MARKER), 'opened GiftCrateModal escapes item.comfortBuffLabel');
+assert(!openedModalHtml.includes(REFILL_MARKER), 'opened GiftCrateModal escapes item.statRefillTarget');
+assert(!openedModalHtml.includes(REFILL_MARKER.toUpperCase()), 'opened GiftCrateModal escapes uppercased item.statRefillTarget');
+assert(!openedModalHtml.includes(CATEGORY_MARKER), 'opened GiftCrateModal does not emit raw category marker');
+assert(!openedModalHtml.includes('onclick='), 'opened GiftCrateModal emits no inline onclick handlers');
+assert(openedModalHtml.includes('data-crate-category="gear"'), 'opened GiftCrateModal falls back unknown category to gear');
+assert(openedModalHtml.includes('Use My New 3D GEAR!'), 'opened GiftCrateModal renders safe normalized category label');
+assert(openedModalHtml.includes(escapeHtml(COMFORT_MARKER)), 'opened GiftCrateModal includes escaped comfortBuffLabel');
+assert(openedModalHtml.includes(escapeHtml(REFILL_MARKER.toUpperCase())), 'opened GiftCrateModal includes escaped uppercased statRefillTarget');
+
+// Malformed non-string values for statRefillTarget and category must not throw TypeError
+store.state.pendingGiftCrates = [{
+  id: 'crate_malformed',
+  targetChildProfile: 'all',
+  unboxed: true,
+  openedByHeroIds: [store.state.selectedHero.id],
+  category: { bad: true },
+  item: {
+    name: 'Malformed Item',
+    category: 42,
+    statRefillTarget: 12345,
+    petVoiceLine: 'Hello!'
+  }
+}];
+store.state.activeUnboxingCrateId = 'crate_malformed';
+let malformedHtml = '';
+let malformedThrew = false;
+try {
+  malformedHtml = renderGiftCrateModal();
+} catch (err) {
+  malformedThrew = true;
+}
+assert(!malformedThrew, 'renderGiftCrateModal handles non-string category and statRefillTarget without throwing');
+assert(malformedHtml.includes('data-crate-category="gear"'), 'non-string category falls back safely to gear');
+
+// Delegated click listeners work for open, unbox, replay-voice, claim, and close
+store.state.pendingGiftCrates = [{
+  id: 'crate_click_test',
+  targetChildProfile: 'all',
+  unboxed: false,
+  openedByHeroIds: [],
+  category: 'furniture',
+  item: {
+    name: 'Magic Lamp',
+    category: 'furniture',
+    petVoiceLine: 'Woohoo!'
+  }
+}];
+store.state.activeUnboxingCrateId = null;
+document.body.innerHTML = renderGiftCrateWidget();
+attachGiftCrateListeners();
+document.querySelector('[data-gift-crate-action="open"]').click();
+assert(store.state.activeUnboxingCrateId === 'crate_click_test', 'clicking widget banner opens gift crate modal');
+
+document.body.innerHTML = renderGiftCrateModal();
+attachGiftCrateListeners();
+document.querySelector('[data-gift-crate-action="unbox"]').click();
+assert(store.isGiftCrateOpenFor(store.state.pendingGiftCrates[0], store.state.selectedHero.id), 'clicking unbox opens the gift crate');
+
+document.body.innerHTML = renderGiftCrateModal();
+attachGiftCrateListeners();
+let replayedText = null;
+window.speakCompanionText = (text) => { replayedText = text; };
+document.querySelector('[data-gift-crate-action="replay-voice"]').click();
+assert(replayedText === 'Woohoo!', 'clicking replay-voice replays companion voice line');
+
+let navigatedTo = null;
+const originalNavigate = store.navigate;
+store.navigate = (dest) => { navigatedTo = dest; };
+document.querySelector('[data-gift-crate-action="claim"]').click();
+assert(store.state.activeUnboxingCrateId === null, 'clicking claim closes gift crate modal');
+assert(navigatedTo === 'hero_hq', 'clicking claim navigates furniture crate to hero_hq');
+store.navigate = originalNavigate;
+
+store.state.activeUnboxingCrateId = 'crate_click_test';
+document.body.innerHTML = renderGiftCrateModal();
+attachGiftCrateListeners();
+document.querySelector('[data-gift-crate-action="close"]').click();
+assert(store.state.activeUnboxingCrateId === null, 'clicking close button closes gift crate modal');
+
+// Parent-made custom toys sync between devices: their fields are escaped wherever they are drawn.
+{
+  const { readFileSync } = await import('node:fs');
+  const portal = readFileSync(new URL('../src/views/ParentPortalView.js', import.meta.url), 'utf8');
+  const pen = readFileSync(new URL('../src/views/PetPenView.js', import.meta.url), 'utf8');
+  assert(!/\$\{item\.statRefillTarget/.test(portal) && !/data-toy-id="\$\{item\.id\}"/.test(portal), 'Parent Portal custom toy card escapes its refill target and id');
+  assert(!/\$\{\(toy\.statRefillTarget/.test(pen) && !/data-toy-id="\$\{toy\.id\}"/.test(pen) && !/\$\{toy\.emoji \|\|/.test(pen), 'Pet Pen custom toy button escapes its refill target, id and emoji');
+}
 
 console.log('\n(ParentPortalView.js:3775 and ShopView.js:491 were fixed the same way -- verified by direct');
 console.log(' code inspection; not re-exercised here since both require simulating extra UI state/clicks.)');
