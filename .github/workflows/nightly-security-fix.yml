@@ -33,7 +33,7 @@ jobs:
     permissions:
       contents: write # push the fix branch
       pull-requests: write # open / update the PR
-      security-events: read # read Dependabot alerts
+      security-events: read # code scanning / alerts where GITHUB_TOKEN is allowed
     outputs:
       changed: ${{ steps.commit.outputs.changed }}
       head_sha: ${{ steps.commit.outputs.head_sha }}
@@ -48,13 +48,22 @@ jobs:
         with:
           node-version: 22
 
+      # GITHUB_TOKEN cannot read the Dependabot alerts API (HTTP 403). Add a fine-grained
+      # token with read-only "Dependabot alerts" permission on this repository as the
+      # DEPENDABOT_ALERTS_TOKEN secret to target alerts directly (and cover pip pins).
+      # Without it this step warns and the fixer falls back to `npm audit fix`, which uses
+      # the same GitHub Advisory Database for the npm lockfiles.
       - name: Read open Dependabot alerts
         env:
-          GH_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ secrets.DEPENDABOT_ALERTS_TOKEN || github.token }}
         run: |
-          set -euo pipefail
-          gh api --paginate "repos/${GITHUB_REPOSITORY}/dependabot/alerts?state=open&per_page=100" > "${RUNNER_TEMP}/alerts.json"
-          echo "Open alerts: $(jq -s 'add | length' "${RUNNER_TEMP}/alerts.json")"
+          set -uo pipefail
+          if gh api --paginate "repos/${GITHUB_REPOSITORY}/dependabot/alerts?state=open&per_page=100" > "${RUNNER_TEMP}/alerts.json"; then
+            echo "Open alerts: $(jq -s 'add | length' "${RUNNER_TEMP}/alerts.json")"
+          else
+            echo "::warning::Could not read Dependabot alerts (add the DEPENDABOT_ALERTS_TOKEN secret); falling back to npm audit only."
+            echo "[]" > "${RUNNER_TEMP}/alerts.json"
+          fi
 
       - name: Apply non-breaking fixes
         run: node .github/scripts/security-remediate.mjs "${RUNNER_TEMP}/alerts.json" "${RUNNER_TEMP}/report.md"
