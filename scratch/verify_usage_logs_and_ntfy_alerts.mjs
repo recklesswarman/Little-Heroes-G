@@ -412,7 +412,7 @@ await test('Cloudflare Worker increments daily UTC counter, exposes quota header
   });
   assert.equal(dispatched, true);
   assert.equal(alertCalls.length, 1);
-  assert.equal(alertCalls[0].url, 'https://ntfy.example.ts.net/little-heroes');
+  assert.equal(alertCalls[0].url, 'https://ntfy.example.ts.net/little-heroes-ops');
   assert.ok(alertCalls[0].init.body.includes('90/100 daily images (90%)'));
   assert.ok(!alertCalls[0].init.body.includes('dinosaur'), 'prompt text must never be in alert');
 });

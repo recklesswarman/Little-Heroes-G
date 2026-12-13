@@ -278,7 +278,9 @@ const testFiles = [
   // Sanctuary hub consolidation, unified 4-slot gear state, legacy redirects & ProfileView theme dedup:
   'scratch/verify_sanctuary_hub_and_gear_consolidation.mjs',
   // Client-side per-child adaptive mastery engine and spaced-repetition router:
-  'scratch/verify_adaptive_mastery_engine.mjs'
+  'scratch/verify_adaptive_mastery_engine.mjs',
+  // Ops/family ntfy channel split, server-side ops deduplication, and GCP monitoring IaC:
+  'scratch/verify_ops_channel_split_and_monitoring.mjs'
 ];
 
 const TIMEOUT_MS = 180000;
