@@ -226,6 +226,215 @@ col.isDefeatModalOpen = originalDefeatOpen;
 col.victoryReward = originalVictoryReward;
 col.defeatInfo = originalDefeatInfo;
 
+console.log('\n--- 8. DashboardView escapes all cloud-synced expedition, curfew, habit, task, and AI quest fields ---');
+const snapshotBeforeDashXss = {
+  heroes: store.state.heroes,
+  selectedHero: store.state.selectedHero,
+  activeExpeditions: store.state.activeExpeditions,
+  habitIslands: store.state.habitIslands,
+  taskForest: store.state.taskForest,
+  aiQuests: store.state.aiQuests,
+  heroAiQuestsMap: store.state.heroAiQuestsMap,
+  household: store.state.household ? { ...store.state.household } : store.state.household
+};
+
+const canaries = {
+  expPet: '<span data-xss-canary="exp-pet">Rex</span>',
+  expBiome: '<span data-xss-canary="exp-biome">Volcano</span>',
+  lockMsg: '<span data-xss-canary="lock-msg">Bedtime</span>',
+  habitId: 'h1" data-xss-canary="habit-id',
+  habitArId: 'brush_h2" data-xss-canary="habit-ar-id',
+  habitIcon: '<b data-xss-canary="habit-icon">star</b>',
+  habitCoins: '<i data-xss-canary="habit-coins">15</i>',
+  habitPoints: '<em data-xss-canary="habit-points">5</em>',
+  taskId: 't1" data-xss-canary="task-id',
+  taskArId: 't2" data-xss-canary="task-ar-id',
+  taskIcon: '<b data-xss-canary="task-icon">bolt</b>',
+  taskTw: '<u data-xss-canary="task-tw">Morning</u>',
+  taskCoins: '<i data-xss-canary="task-coins">20</i>',
+  taskPoints: '<em data-xss-canary="task-points">10</em>',
+  questId: 'q1" data-xss-canary="quest-id',
+  questIcon: '<b data-xss-canary="quest-icon">auto_awesome</b>',
+  questTw: '<u data-xss-canary="quest-tw">Afternoon</u>',
+  questCheer: '<s data-xss-canary="quest-cheer">Go!</s>',
+  questCoins: '<i data-xss-canary="quest-coins">25</i>',
+  questPoints: '<em data-xss-canary="quest-points">10</em>'
+};
+
+const canaryHero = {
+  id: 'hero_canary_1',
+  name: 'Sunny',
+  title: 'Brave Adventurer',
+  level: 2,
+  xp: 10,
+  xpNext: 100,
+  streak: 3,
+  coins: 50,
+  points: 20,
+  screenTimeMinutes: 30,
+  isScreenTimePaused: true,
+  screenTimeLockMessage: canaries.lockMsg,
+  avatar: 'https://example.invalid/avatar.png'
+};
+
+const canaryCloudState = {
+  heroes: [canaryHero],
+  selectedHero: canaryHero,
+  household: { ...(store.state.household || {}), onboardingStage: 'completed' },
+  activeExpeditions: [
+    { petName: canaries.expPet, biomeName: canaries.expBiome }
+  ],
+  habitIslands: [
+    {
+      id: canaries.habitId,
+      title: 'Drink Water',
+      desc: 'Stay hydrated',
+      icon: canaries.habitIcon,
+      coins: canaries.habitCoins,
+      points: canaries.habitPoints
+    },
+    {
+      id: canaries.habitArId,
+      title: 'Brush Teeth',
+      desc: 'Minty fresh',
+      icon: canaries.habitIcon,
+      coins: canaries.habitCoins,
+      points: canaries.habitPoints,
+      isAR: true
+    }
+  ],
+  taskForest: [
+    {
+      id: canaries.taskId,
+      title: 'Make Bed',
+      desc: 'Tidy sheets',
+      icon: canaries.taskIcon,
+      timeWindow: canaries.taskTw,
+      coins: canaries.taskCoins,
+      points: canaries.taskPoints
+    },
+    {
+      id: canaries.taskArId,
+      title: 'AR Brush',
+      desc: 'Defeat sugar bugs',
+      icon: canaries.taskIcon,
+      timeWindow: canaries.taskTw,
+      coins: canaries.taskCoins,
+      points: canaries.taskPoints,
+      isAR: true
+    }
+  ],
+  aiQuests: [
+    {
+      id: canaries.questId,
+      title: 'Kindness Spark',
+      description: 'Help a family member',
+      icon: canaries.questIcon,
+      timeWindow: canaries.questTw,
+      petCheer: canaries.questCheer,
+      coinReward: canaries.questCoins,
+      pointReward: canaries.questPoints
+    }
+  ],
+  heroAiQuestsMap: {
+    [canaryHero.id]: [
+      {
+        id: canaries.questId,
+        title: 'Kindness Spark',
+        description: 'Help a family member',
+        icon: canaries.questIcon,
+        timeWindow: canaries.questTw,
+        petCheer: canaries.questCheer,
+        coinReward: canaries.questCoins,
+        pointReward: canaries.questPoints
+      }
+    ]
+  }
+};
+
+const cloudPayload = JSON.parse(JSON.stringify(canaryCloudState));
+store.hydrateFromCloud({ stateSnapshot: cloudPayload, ...JSON.parse(JSON.stringify(canaryCloudState)) });
+store.state.selectedHero = store.state.heroes.find((h) => h.id === canaryHero.id) || canaryHero;
+store.state.household = { ...(store.state.household || {}), onboardingStage: 'completed' };
+
+const fullDashHtml = renderDashboardView();
+const rawCanaryChecks = [
+  ['expedition petName', canaries.expPet],
+  ['expedition biomeName', canaries.expBiome],
+  ['curfew screenTimeLockMessage', canaries.lockMsg],
+  ['habit card id attribute breakout', `data-habit-card-id="${canaries.habitId}"`],
+  ['habit check id attribute breakout', `data-habit-id="${canaries.habitId}"`],
+  ['habit proof id attribute breakout', `data-habit-proof-id="${canaries.habitId}"`],
+  ['habit AR id attribute breakout', `data-habit-ar-id="${canaries.habitArId}"`],
+  ['habit icon', canaries.habitIcon],
+  ['habit coins', canaries.habitCoins],
+  ['habit points', canaries.habitPoints],
+  ['task card id attribute breakout', `data-task-card-id="${canaries.taskId}"`],
+  ['task check id attribute breakout', `data-task-id="${canaries.taskId}"`],
+  ['task proof id attribute breakout', `data-task-proof-id="${canaries.taskId}"`],
+  ['task AR id attribute breakout', `data-task-ar-id="${canaries.taskArId}"`],
+  ['task icon', canaries.taskIcon],
+  ['task timeWindow', canaries.taskTw],
+  ['task coins', canaries.taskCoins],
+  ['task points', canaries.taskPoints],
+  ['AI quest card id attribute breakout', `data-ai-quest-card-id="${canaries.questId}"`],
+  ['AI quest check id attribute breakout', `data-ai-quest-id="${canaries.questId}"`],
+  ['AI quest icon', canaries.questIcon],
+  ['AI quest timeWindow', canaries.questTw],
+  ['AI quest petCheer', canaries.questCheer],
+  ['AI quest coinReward', canaries.questCoins],
+  ['AI quest pointReward', canaries.questPoints]
+];
+
+for (const [label, rawValue] of rawCanaryChecks) {
+  assert(!fullDashHtml.includes(rawValue), `DashboardView does not emit raw unescaped ${label}`);
+}
+
+for (const [key, value] of Object.entries(canaries)) {
+  assert(fullDashHtml.includes(escapeHtml(value)), `DashboardView emits escaped form for ${key}`);
+}
+
+// Verify starter dashboard mode also escapes habit/task ids, icons, coins, and points
+store.state.household = { ...(store.state.household || {}), onboardingStage: 'first_quest' };
+store.state.habitIslands = canaryCloudState.habitIslands;
+store.state.taskForest = canaryCloudState.taskForest;
+const starterDashHtml = renderDashboardView();
+assert(starterDashHtml.includes('data-purpose="starter-quests-section"'), 'Starter DashboardView rendered in first_quest onboarding stage');
+assert(!starterDashHtml.includes(`data-habit-card-id="${canaries.habitId}"`), 'Starter DashboardView escapes habit card id');
+assert(!starterDashHtml.includes(`data-habit-id="${canaries.habitId}"`), 'Starter DashboardView escapes habit button id');
+assert(!starterDashHtml.includes(`data-habit-ar-id="${canaries.habitArId}"`), 'Starter DashboardView escapes habit AR button id');
+assert(!starterDashHtml.includes(`data-task-card-id="${canaries.taskId}"`), 'Starter DashboardView escapes task card id');
+assert(!starterDashHtml.includes(canaries.habitIcon), 'Starter DashboardView escapes habit icon');
+assert(!starterDashHtml.includes(canaries.habitCoins), 'Starter DashboardView escapes habit coins');
+assert(!starterDashHtml.includes(canaries.habitPoints), 'Starter DashboardView escapes habit points');
+assert(starterDashHtml.includes(escapeHtml(canaries.habitId)), 'Starter DashboardView emits escaped habit id');
+assert(starterDashHtml.includes(escapeHtml(canaries.habitArId)), 'Starter DashboardView emits escaped habit AR id');
+assert(starterDashHtml.includes(escapeHtml(canaries.taskId)), 'Starter DashboardView emits escaped task id');
+
+// Verify null/undefined fields retain safe fallback defaults
+store.state.household = { ...(store.state.household || {}), onboardingStage: 'completed' };
+store.state.selectedHero = { ...canaryHero, screenTimeLockMessage: undefined };
+store.state.habitIslands = [{ id: 'h_fallback', title: 'Fallback Habit', desc: 'Desc', icon: null, coins: undefined, points: 0 }];
+store.state.taskForest = [{ id: 't_fallback', title: 'Fallback Task', desc: 'Desc', icon: undefined, timeWindow: null, coins: 0, points: null }];
+store.state.heroAiQuestsMap = {
+  [canaryHero.id]: [{ id: 'q_fallback', title: 'Fallback Quest', description: 'Desc', icon: null, timeWindow: undefined, petCheer: null, coinReward: undefined, pointReward: null }]
+};
+const fallbackDashHtml = renderDashboardView();
+assert(fallbackDashHtml.includes('Rex says: Great job today!'), 'Curfew lock message falls back cleanly when undefined');
+assert(fallbackDashHtml.includes('+0 Tokens') && fallbackDashHtml.includes('+0 Points'), 'Null/undefined habit & task coins/points fall back to 0');
+assert(fallbackDashHtml.includes('Daily') && fallbackDashHtml.includes('Let&#39;s do it!'), 'Null/undefined AI quest timeWindow & petCheer fall back cleanly');
+assert(fallbackDashHtml.includes('+25 Tokens') && fallbackDashHtml.includes('+10 Points'), 'Null/undefined AI quest rewards fall back to 25 and 10');
+
+// Restore store state
+store.state.heroes = snapshotBeforeDashXss.heroes;
+store.state.selectedHero = snapshotBeforeDashXss.selectedHero;
+store.state.activeExpeditions = snapshotBeforeDashXss.activeExpeditions;
+store.state.habitIslands = snapshotBeforeDashXss.habitIslands;
+store.state.taskForest = snapshotBeforeDashXss.taskForest;
+store.state.aiQuests = snapshotBeforeDashXss.aiQuests;
+store.state.heroAiQuestsMap = snapshotBeforeDashXss.heroAiQuestsMap;
+store.state.household = snapshotBeforeDashXss.household;
+
 console.log('\n(ParentPortalView.js:3775 and ShopView.js:491 were fixed the same way -- verified by direct');
 console.log(' code inspection; not re-exercised here since both require simulating extra UI state/clicks.)');
 
