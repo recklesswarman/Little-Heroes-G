@@ -44,15 +44,47 @@ export function recordTime(rec) {
   return NaN;
 }
 
+const DAY_KEY_FORMATTERS = new Map();
+const DAY_KEY_FORMATTER_CACHE_LIMIT = 64;
+
+function getDayKeyFormatter(timeZone) {
+  const key = typeof timeZone === 'string' ? timeZone : String(timeZone);
+  if (DAY_KEY_FORMATTERS.has(key)) {
+    return DAY_KEY_FORMATTERS.get(key);
+  }
+  let formatter = null;
+  try {
+    formatter = new Intl.DateTimeFormat('en-CA', {
+      timeZone,
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit'
+    });
+  } catch {
+    formatter = null;
+  }
+  if (DAY_KEY_FORMATTERS.size >= DAY_KEY_FORMATTER_CACHE_LIMIT) {
+    const oldestKey = DAY_KEY_FORMATTERS.keys().next().value;
+    DAY_KEY_FORMATTERS.delete(oldestKey);
+  }
+  DAY_KEY_FORMATTERS.set(key, formatter);
+  return formatter;
+}
+
 /** YYYY-MM-DD for a time in the given time zone. */
 export function dayKey(ms, timeZone = DEFAULT_TIME_ZONE) {
-  try {
-    const parts = new Intl.DateTimeFormat('en-CA', { timeZone, year: 'numeric', month: '2-digit', day: '2-digit' }).formatToParts(new Date(ms));
-    const get = (t) => parts.find((p) => p.type === t)?.value;
-    return `${get('year')}-${get('month')}-${get('day')}`;
-  } catch {
-    return new Date(ms).toISOString().slice(0, 10);
+  const d = new Date(ms);
+  const formatter = getDayKeyFormatter(timeZone);
+  if (formatter) {
+    try {
+      const parts = formatter.formatToParts(d);
+      const get = (t) => parts.find((p) => p.type === t)?.value;
+      return `${get('year')}-${get('month')}-${get('day')}`;
+    } catch {
+      // Fall through to ISO fallback (e.g., Invalid Date)
+    }
   }
+  return d.toISOString().slice(0, 10);
 }
 
 export function isPictureBookLog(log) {

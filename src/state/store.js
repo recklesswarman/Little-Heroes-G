@@ -58,6 +58,37 @@ import { firebaseAI } from '../services/firebaseAILogicService.js';
 import { WORLD_BIOMES, PATH_OF_VALOR_WAYPOINTS, SECRET_SHRINES, TOY_BOX_ENTITIES } from '../data/worldMapData.js';
 import { buildDynamicWaypoints } from '../utils/dynamicWaypoints.js';
 import { dayKey } from '../../shared/familyInsights.js';
+
+const HOUSEHOLD_DAY_FORMATTERS = new Map();
+const HOUSEHOLD_DAY_FORMATTER_CACHE_LIMIT = 64;
+let defaultHouseholdDayFormatter = null;
+
+function getDefaultHouseholdDayFormatter() {
+  if (!defaultHouseholdDayFormatter) {
+    defaultHouseholdDayFormatter = new Intl.DateTimeFormat('en-CA');
+  }
+  return defaultHouseholdDayFormatter;
+}
+
+function getHouseholdDayFormatter(tz) {
+  if (!tz || typeof tz !== 'string') {
+    return getDefaultHouseholdDayFormatter();
+  }
+  const cached = HOUSEHOLD_DAY_FORMATTERS.get(tz);
+  if (cached) return cached;
+  let formatter;
+  try {
+    formatter = new Intl.DateTimeFormat('en-CA', { timeZone: tz });
+  } catch {
+    formatter = getDefaultHouseholdDayFormatter();
+  }
+  if (HOUSEHOLD_DAY_FORMATTERS.size >= HOUSEHOLD_DAY_FORMATTER_CACHE_LIMIT) {
+    const oldestKey = HOUSEHOLD_DAY_FORMATTERS.keys().next().value;
+    HOUSEHOLD_DAY_FORMATTERS.delete(oldestKey);
+  }
+  HOUSEHOLD_DAY_FORMATTERS.set(tz, formatter);
+  return formatter;
+}
 import { BUNDLED_SCHOOL_CALENDAR } from '../../shared/schoolCalendar.js';
 import { BEDTIME_MORALS, CONSTELLATION_STICKERS } from '../data/bedtimeStoryData.js';
 import { DIGITAL_REWARDS_CATALOG } from '../data/digitalRewardsCatalog.js';
@@ -2947,13 +2978,137 @@ class Store {
       actualTaskId = null;
     }
     const kidId = actualHeroId || this.state.selectedHero?.id;
-    if (actualTaskId && !includeRejected && this.isTaskNeedsRedo(actualTaskId, kidId)) {
-      return [];
-    }
+    const targetIds = actualTaskId ? this.getTaskAliasGroup(actualTaskId) : null;
     const todayStr = this.householdDayKey();
-    return this.getTaskCompletions(actualTaskId, kidId, includeRejected).filter((l) => (
-      this.householdDayKey(l.completedAt || l.timestamp) === todayStr
-    ));
+    const logs = this.state.taskCompletionLogs || [];
+    const results = [];
+    let checkedLatest = false;
+
+    for (let i = 0; i < logs.length; i++) {
+      const l = logs[i];
+      if (!l) continue;
+      if (targetIds && !targetIds.includes(l.taskId)) continue;
+      if (kidId && l.heroId !== kidId) continue;
+      if (this.householdDayKey(l.completedAt || l.timestamp) !== todayStr) continue;
+
+      if (actualTaskId && !includeRejected && !checkedLatest) {
+        checkedLatest = true;
+        if (l.status === 'rejected' && !this.isTaskPendingApproval(actualTaskId, kidId)) {
+          return [];
+        }
+      }
+
+      if (includeRejected || l.status !== 'rejected') {
+        results.push(l);
+      }
+    }
+
+    return results;
+  }
+
+  // Read-only per-render status snapshot for a single hero on the current
+  // household day. Scans pendingApprovals once and taskCompletionLogs once,
+  // indexing entries by canonical alias key for O(1) lookups without mutating
+  // or persisting anything on this.state.
+  getTodayTaskStatusSnapshot(heroId = null, now = Date.now()) {
+    const kidId = heroId || this.state.selectedHero?.id;
+    const todayStr = this.householdDayKey(now);
+    const canonicalKey = (id) => (id ? (this.getTaskAliasGroup(id)[0] || id) : '');
+    const customPending = this.isTaskPendingApproval !== Store.prototype.isTaskPendingApproval;
+    const customNeedsRedo = this.isTaskNeedsRedo !== Store.prototype.isTaskNeedsRedo;
+    const customCompletions = this.getTaskCompletionsToday !== Store.prototype.getTaskCompletionsToday;
+
+    const pendingKeys = new Set();
+    if (!customPending || !customNeedsRedo || !customCompletions) {
+      const approvals = this.state.pendingApprovals || [];
+      for (let i = 0; i < approvals.length; i++) {
+        const r = approvals[i];
+        if (!r || r.status !== 'pending' || !r.taskId) continue;
+        if (kidId && r.kidId !== kidId) continue;
+        pendingKeys.add(canonicalKey(r.taskId));
+      }
+    }
+
+    const latestStatusByKey = new Map();
+    const allLogsByKey = new Map();
+    const nonRejectedLogsByKey = new Map();
+    const allTodayLogs = [];
+    const nonRejectedTodayLogs = [];
+
+    if (!customNeedsRedo || !customCompletions) {
+      const logs = this.state.taskCompletionLogs || [];
+      for (let i = 0; i < logs.length; i++) {
+        const l = logs[i];
+        if (!l) continue;
+        if (kidId && l.heroId !== kidId) continue;
+        if (this.householdDayKey(l.completedAt || l.timestamp) !== todayStr) continue;
+
+        allTodayLogs.push(l);
+        if (l.status !== 'rejected') {
+          nonRejectedTodayLogs.push(l);
+        }
+
+        const key = canonicalKey(l.taskId);
+        if (!key) continue;
+
+        if (!latestStatusByKey.has(key)) {
+          latestStatusByKey.set(key, l.status);
+        }
+
+        let allList = allLogsByKey.get(key);
+        if (!allList) {
+          allList = [];
+          allLogsByKey.set(key, allList);
+        }
+        allList.push(l);
+
+        if (l.status !== 'rejected') {
+          let nonRejectedList = nonRejectedLogsByKey.get(key);
+          if (!nonRejectedList) {
+            nonRejectedList = [];
+            nonRejectedLogsByKey.set(key, nonRejectedList);
+          }
+          nonRejectedList.push(l);
+        }
+      }
+    }
+
+    const isPending = customPending
+      ? (taskId) => this.isTaskPendingApproval(taskId, kidId)
+      : (taskId) => {
+          if (!taskId) return false;
+          return pendingKeys.has(canonicalKey(taskId));
+        };
+
+    const isNeedsRedo = customNeedsRedo
+      ? (taskId) => this.isTaskNeedsRedo(taskId, kidId)
+      : (taskId) => {
+          if (!taskId) return false;
+          const key = canonicalKey(taskId);
+          return latestStatusByKey.get(key) === 'rejected' && !pendingKeys.has(key);
+        };
+
+    const getCompletionsToday = customCompletions
+      ? (taskId, includeRejected = false) => this.getTaskCompletionsToday(taskId, kidId, includeRejected)
+      : (taskId, includeRejected = false) => {
+          if (!taskId) {
+            return (includeRejected ? allTodayLogs : nonRejectedTodayLogs).slice();
+          }
+          const key = canonicalKey(taskId);
+          if (!includeRejected && latestStatusByKey.get(key) === 'rejected' && !pendingKeys.has(key)) {
+            return [];
+          }
+          const list = includeRejected ? allLogsByKey.get(key) : nonRejectedLogsByKey.get(key);
+          return list ? list.slice() : [];
+        };
+
+    return {
+      heroId: kidId,
+      todayStr,
+      isPending,
+      isNeedsRedo,
+      getCompletionsToday
+    };
   }
 
   // The household's local calendar day (YYYY-MM-DD) for a time, using the
@@ -2963,11 +3118,7 @@ class Store {
     const d = when instanceof Date ? when : new Date(when);
     if (Number.isNaN(d.getTime())) return '';
     const tz = this.state?.parentSettings?.timeZone;
-    try {
-      return new Intl.DateTimeFormat('en-CA', tz ? { timeZone: tz } : {}).format(d);
-    } catch {
-      return new Intl.DateTimeFormat('en-CA').format(d);
-    }
+    return getHouseholdDayFormatter(tz).format(d);
   }
 
   // A habit or chore pays out at most once per household day per kid (alias

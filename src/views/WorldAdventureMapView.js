@@ -158,6 +158,10 @@ export function renderWorldAdventureMapView() {
     `;
   }
 
+  const todayStatus = typeof store.getTodayTaskStatusSnapshot === 'function'
+    ? store.getTodayTaskStatusSnapshot(hero?.id)
+    : null;
+
   // 2. MASTER DUAL-TAB VIEW: Today's Path vs 3D Adventure Island
   return `
     <div class="max-w-5xl mx-auto px-4 pt-4 pb-32 flex flex-col gap-5 animate-fade-in select-none">
@@ -241,13 +245,13 @@ export function renderWorldAdventureMapView() {
       })}
 
       <!-- TAB 1: TODAY'S PATH (SEQUENTIAL ROUTINE TRAIL) -->
-      ${activeTab === 'path' ? renderTodaysPathTab(hero, activePet, mapState, dynamicWaypoints) : ''}
+      ${activeTab === 'path' ? renderTodaysPathTab(hero, activePet, mapState, dynamicWaypoints, todayStatus) : ''}
 
       <!-- TAB 2: 3D ADVENTURE ISLAND (360 TURNTABLE SANDBOX) -->
       ${activeTab === 'island' ? renderIslandSandboxTab(hero, activePet, mapState, timeOfDay) : ''}
 
       <!-- WAYPOINT DETAIL MODAL (WHEN A STOP IS CLICKED) -->
-      ${selectedModalWaypoint ? renderWaypointModal(selectedModalWaypoint, hero) : ''}
+      ${selectedModalWaypoint ? renderWaypointModal(selectedModalWaypoint, hero, todayStatus) : ''}
 
       <!-- CUSTOM LANDMARK DETAIL MODAL (WHEN A LANDMARK IS CLICKED) -->
       ${selectedModalLandmark ? renderLandmarkModal(selectedModalLandmark, hero) : ''}
@@ -408,11 +412,13 @@ function renderSourceTag(wp) {
   return '';
 }
 
-function renderTodaysPathTab(hero, activePet, mapState, waypoints = []) {
+function renderTodaysPathTab(hero, activePet, mapState, waypoints = [], todayStatus = null) {
   const totalStops = waypoints.length;
-  const nextWaypoint = waypoints.find(w => !isWaypointDone(w, hero)) || null;
+  const nextWaypoint = waypoints.find(w => !isWaypointDone(w, hero, todayStatus)) || null;
   const isAllClear = totalStops === 0 || !nextWaypoint;
-  const nextNeedsRedo = nextWaypoint && store.isTaskNeedsRedo ? store.isTaskNeedsRedo(nextWaypoint.choreKey, hero?.id) : false;
+  const nextNeedsRedo = nextWaypoint
+    ? (todayStatus ? todayStatus.isNeedsRedo(nextWaypoint.choreKey) : (store.isTaskNeedsRedo ? store.isTaskNeedsRedo(nextWaypoint.choreKey, hero?.id) : false))
+    : false;
 
   const bannerHtml = isAllClear
     ? `
@@ -510,8 +516,10 @@ function renderTodaysPathTab(hero, activePet, mapState, waypoints = []) {
       ${totalStops > 0 ? `
       <div class="grid grid-cols-1 md:grid-cols-2 gap-3.5">
         ${waypoints.map((wp) => {
-          const isDone = isWaypointDone(wp, hero);
-          const needsRedo = store.isTaskNeedsRedo ? store.isTaskNeedsRedo(wp.choreKey, hero?.id) : false;
+          const isDone = isWaypointDone(wp, hero, todayStatus);
+          const needsRedo = todayStatus
+            ? todayStatus.isNeedsRedo(wp.choreKey)
+            : (store.isTaskNeedsRedo ? store.isTaskNeedsRedo(wp.choreKey, hero?.id) : false);
           const rewards = (store.getWaypointRewards ? store.getWaypointRewards(wp.id, hero) : null) || {
             coins: wp.rewardCoins,
             points: wp.rewardPoints ?? Math.round(wp.rewardCoins / 2),
@@ -745,9 +753,11 @@ function renderLandmarkModal(landmark, hero) {
   `;
 }
 
-function renderWaypointModal(wp, hero) {
-  const isDone = isWaypointDone(wp, hero);
-  const needsRedo = store.isTaskNeedsRedo ? store.isTaskNeedsRedo(wp.choreKey, hero?.id) : false;
+function renderWaypointModal(wp, hero, todayStatus = null) {
+  const isDone = isWaypointDone(wp, hero, todayStatus);
+  const needsRedo = todayStatus
+    ? todayStatus.isNeedsRedo(wp.choreKey)
+    : (store.isTaskNeedsRedo ? store.isTaskNeedsRedo(wp.choreKey, hero?.id) : false);
   const rewards = (store.getWaypointRewards ? store.getWaypointRewards(wp.id) : null) || {
     coins: wp.rewardCoins,
     points: Math.round(wp.rewardCoins / 2),
@@ -837,12 +847,15 @@ function renderWaypointModal(wp, hero) {
   `;
 }
 
-function isWaypointDone(wp, hero) {
+function isWaypointDone(wp, hero, todayStatus = null) {
   // Check if routine/chore for this waypoint is completed today. taskForest
   // is a shared household-level catalog, not per-kid, so its own r.completed
   // flag must never be read here -- it would mark this waypoint "done" for
   // every kid the moment ANY one of them finished it. getTaskCompletionsToday
   // is correctly scoped to this specific hero.
+  if (todayStatus) {
+    return todayStatus.getCompletionsToday(wp.choreKey).length > 0;
+  }
   const heroId = hero?.id || store.getState().selectedHero?.id;
   return store.getTaskCompletionsToday(wp.choreKey, heroId).length > 0;
 }
@@ -1001,7 +1014,10 @@ export function attachWorldAdventureMapListeners() {
       voicePrompts.speak("3, 2, 1, BRUSH!", null, null, { instant: true });
       const hero = store.getState().selectedHero;
       const waypoints = store.getDynamicWaypoints(hero);
-      const nextWaypoint = waypoints.find(w => !isWaypointDone(w, hero)) || waypoints[0];
+      const todayStatus = typeof store.getTodayTaskStatusSnapshot === 'function'
+        ? store.getTodayTaskStatusSnapshot(hero?.id)
+        : null;
+      const nextWaypoint = waypoints.find(w => !isWaypointDone(w, hero, todayStatus)) || waypoints[0];
       if (nextWaypoint?.linkedBossId) {
         store.setSelectedBossId(nextWaypoint.linkedBossId, true);
         store.state.activeWaypointChoreKey = nextWaypoint.choreKey;

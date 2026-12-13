@@ -240,9 +240,7 @@ function renderSanctuaryHub(library, sanctuary, hero, pet, availableMorals) {
   const isTeethDone = Boolean(
     hero.dentalHabits?.bedtimeBrushDate === today ||
     store.state.lastBrushedEvening === today ||
-    store.getTaskCompletionsToday('brush_teeth_pm', hero.id).length > 0 ||
     store.getTaskCompletionsToday('bedtime_brush', hero.id).length > 0 ||
-    store.getTaskCompletionsToday('wp_night_teeth', hero.id).length > 0 ||
     hero.taskForest?.some(t => (t.id === 'teeth' || t.id === 'bedtime_brush' || t.id === 'brush_teeth_pm') && t.completed)
   );
   const narrationMode = sanctuary.narrationMode || 'rex';
