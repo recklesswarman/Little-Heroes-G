@@ -24,6 +24,39 @@ if str(SERVICE_DIR) not in sys.path:
     sys.path.insert(0, str(SERVICE_DIR))
 
 
+class _StubResponse:
+    def __init__(self, data=None, text="Rawr!"):
+        self.stop_reason = "STOP"
+        self._data = data or {
+            "reply": "Rawr! Hi Little Hero!",
+            "emotion": "happy",
+            "voice_tone": "playful",
+        }
+        self._text = text
+
+    async def structured_output(self):
+        return self._data
+
+    async def text(self):
+        return self._text
+
+
+class _StubAgent:
+    def __init__(self, config):
+        self.config = config
+        self.conversation_id = getattr(config, "conversation_id", None) or "conv-new-123"
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, exc_type, exc, tb):
+        return False
+
+    async def chat(self, prompt):
+        await asyncio.sleep(0.005)
+        return _StubResponse()
+
+
 def _install_test_stubs() -> None:
     """Install lightweight stubs for optional cloud/SDK packages when absent."""
     if "dotenv" not in sys.modules:
@@ -118,37 +151,6 @@ def _install_test_stubs() -> None:
 
                 def set_state(self, key, value):
                     self._state[key] = value
-
-            class _StubResponse:
-                def __init__(self, data=None, text="Rawr!"):
-                    self.stop_reason = _StopReason.STOP
-                    self._data = data or {
-                        "reply": "Rawr! Hi Little Hero!",
-                        "emotion": "happy",
-                        "voice_tone": "playful",
-                    }
-                    self._text = text
-
-                async def structured_output(self):
-                    return self._data
-
-                async def text(self):
-                    return self._text
-
-            class _StubAgent:
-                def __init__(self, config):
-                    self.config = config
-                    self.conversation_id = config.conversation_id or "conv-new-123"
-
-                async def __aenter__(self):
-                    return self
-
-                async def __aexit__(self, exc_type, exc, tb):
-                    return False
-
-                async def chat(self, prompt):
-                    await asyncio.sleep(0.005)
-                    return _StubResponse()
 
             agy_mod.Agent = _StubAgent
             agy_mod.LocalAgentConfig = _LocalAgentConfig
@@ -588,6 +590,7 @@ class TestRexCompanionAndMemoryToolsAsync(unittest.IsolatedAsyncioTestCase):
         with tempfile.TemporaryDirectory() as tmpdir:
             with (
                 mock.patch.object(rex_companion, "AGY_SAVE_DIR_BASE", tmpdir),
+                mock.patch.object(rex_companion, "Agent", _StubAgent),
                 mock.patch.object(rex_companion, "_ensure_agent_dirs", side_effect=tracked_ensure),
                 mock.patch.object(
                     firestore_store, "save_conversation_id", side_effect=tracked_save_conv
@@ -763,6 +766,7 @@ class TestConcurrencyBenchmarkAndHealthRegression(unittest.IsolatedAsyncioTestCa
         with tempfile.TemporaryDirectory() as tmpdir:
             patches = [
                 mock.patch.object(rex_companion, "AGY_SAVE_DIR_BASE", tmpdir),
+                mock.patch.object(rex_companion, "Agent", _StubAgent),
                 mock.patch.object(agy_main, "authorize_household_access", side_effect=lambda hh, _u: hh),
                 mock.patch("auth.firebase_auth.verify_id_token", return_value={"uid": "uid_bench"}),
                 mock.patch("auth.ensure_firebase", return_value=None),
