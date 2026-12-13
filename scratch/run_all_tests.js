@@ -280,7 +280,9 @@ const testFiles = [
   // Client-side per-child adaptive mastery engine and spaced-repetition router:
   'scratch/verify_adaptive_mastery_engine.mjs',
   // Subagent auth, hero ownership, and pre-AI cooldown hardening:
-  'scratch/verify_subagents_auth_cooldown.mjs'
+  'scratch/verify_subagents_auth_cooldown.mjs',
+  // Parallel fridge, calendar, and household fetches + in-flight deduplication:
+  'scratch/verify_parallel_fetches.mjs'
 ];
 
 const TIMEOUT_MS = 180000;
