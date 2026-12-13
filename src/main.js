@@ -546,7 +546,7 @@ function _renderAppInternal() {
       ${renderLazyModal('pet_locker', Boolean(state.petLockerModal?.isOpen), (m) => m.renderPetLockerModal())}
       ${renderLazyModal('mystery_surprise', Boolean(state.mysterySurprise?.isOpen), (m) => m.renderMysterySurpriseModal())}
       ${renderLazyModal('hygiene_reminder', Boolean(state.activeHygieneReminder), (m) => m.renderHygieneReminderModal())}
-      ${renderLazyModal('live_rex', Boolean(state.liveRex?.isOpen), (m) => m.renderLiveRexWidget())}
+      ${activeView === 'dashboard' && store.isOnboardingFirstQuest?.() ? '' : renderLazyModal('live_rex', Boolean(state.liveRex?.isOpen), (m) => m.renderLiveRexWidget())}
       ${renderLazyModal('gift_crate', hasGiftCrate, (m) => `${m.renderGiftCrateWidget()}${m.renderGiftCrateModal()}`)}
     </div>
   `;

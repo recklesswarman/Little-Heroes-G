@@ -2,6 +2,7 @@ import { hanaBattle3DService } from '../services/hanaBattle3DService.js';
 import { store } from '../state/store.js';
 import { Sound } from '../audio/sfx.js';
 import { escapeHtml } from '../utils/escapeHtml.js';
+import { safeImageUrl } from '../utils/safeImageUrl.js';
 import { safeConfetti as confetti } from '../utils/safeConfetti.js';
 import { voicePrompts } from '../utils/voicePrompts.js';
 import { HYGIENE_BOSSES, DENTAL_BADGES, DENTAL_QUADRANTS, getDentalQuadrant, SUGAR_ATTACK_HAZARDS, getSugarHazardById } from '../data/hygieneBossesData.js';
@@ -10,7 +11,7 @@ import { brushVisionTracker } from '../services/brushVisionTracker.js';
 import { DIGITAL_REWARDS_CATALOG } from '../data/digitalRewardsCatalog.js';
 import { resolvePublicAssetUrl } from '../utils/assetUrl.js';
 import { safeConfetti } from '../utils/safeConfetti.js';
-import { speakHype } from '../services/announcerService.js';
+import { speakHype, maybeSpeakIdleEncouragement, resetAnnouncerHitCounter } from '../services/announcerService.js';
 import { resolveSettingValue } from '../data/parentSettingsSchema.js';
 import { sensorPermissionService } from '../services/sensorPermissionService.js';
 import { renderPermissionPrimerCard } from '../components/PermissionPrimerCard.js';
@@ -161,6 +162,13 @@ let lastFoamSplashImpactAt = 0;
 let volleyCount = 0;
 let autoAssistInterval = null;
 let isAutoAssistPulseActive = false;
+// Simulate Battle mode (Parent Portal > Settings): drives the existing
+// Hero Shield / Non-Camera fallback auto-assist hands-free, and additionally
+// resolves deflect flurries and activates the Minty Shield on its own, so a
+// parent can watch a full battle play out -- sound on, no toothbrush or
+// camera -- to preview in-progress visual/gameplay changes.
+let simulationDriverInterval = null;
+let isSimulationModeActive = false;
 let totalScrubHits = 0;
 let currentCombo = 0;
 let isPointerScrubbing = false;
@@ -532,6 +540,22 @@ function destroyBattleVideoPip() {
   }
 }
 
+// Duck the PiP song's volume while a hype line speaks (announcerService.js's
+// 'battle-hype-start'/'-end' events) so the line is heard instead of buried
+// under, or talking over, the music. A no-op whenever no PiP song is playing.
+const BATTLE_VIDEO_DUCK_VOLUME = 25;
+const BATTLE_VIDEO_NORMAL_VOLUME = 100;
+function duckBattleVideoForHype() {
+  try { battleVideoPlayer?.setVolume?.(BATTLE_VIDEO_DUCK_VOLUME); } catch { /* PiP song not playing */ }
+}
+function restoreBattleVideoVolume() {
+  try { battleVideoPlayer?.setVolume?.(BATTLE_VIDEO_NORMAL_VOLUME); } catch { /* PiP song not playing */ }
+}
+if (typeof window !== 'undefined') {
+  window.addEventListener('battle-hype-start', duckBattleVideoForHype);
+  window.addEventListener('battle-hype-end', restoreBattleVideoVolume);
+}
+
 function cancelBattleIntro() {
   if (battleIntroTimeoutId) {
     clearTimeout(battleIntroTimeoutId);
@@ -703,7 +727,6 @@ export function renderBattleView() {
                   </span>
                 </div>
               </div>
-
               <div class="justify-self-end pointer-events-auto flex items-center gap-1.5">
                 ${currentSugarHazard ? `
                   <span id="sugar-hazard-badge" class="hidden md:flex items-center gap-1 text-[11px] font-black text-amber-200 bg-amber-950/85 border border-amber-400/60 px-2.5 py-1 rounded-full shadow-sm backdrop-blur-xs animate-pulse shrink-0">
@@ -736,7 +759,7 @@ export function renderBattleView() {
                 </div>
               ` : `
                 <span class="text-xl sm:text-2xl filter drop-shadow-sm shrink-0">
-                  ${currentBoss.emoji || currentBoss.avatar || '🍬'}
+                  ${escapeHtml(currentBoss.emoji || currentBoss.avatar || '🍬')}
                 </span>
                 <div class="flex flex-col min-w-0 flex-1 gap-1">
                   <div class="flex items-center justify-between gap-2">
@@ -842,7 +865,7 @@ export function renderBattleView() {
                 ${isFallbackManualOverride || (!isCameraActive && sensorMode !== 'initializing') ? (sensorErrorState?.kind === 'denied' ? '📷 Unlock Camera' : '📷 Enable Camera') : '🛡️ Non-Camera Mode'}
               </button>
               <div id="vision-status-badge" class="${isCameraActive || isMicActive || sensorMode === 'audio' ? 'inline-flex' : 'sr-only sm:inline-flex'} items-center bg-slate-900/90 border border-cyan-400/60 px-2.5 py-0.5 rounded-full text-[11px] font-bold text-cyan-300 shadow-sm backdrop-blur-xs truncate max-w-full">
-                ${isCameraActive ? 'AI VISION: READY 🪥' : ((isMicActive || sensorMode === 'audio') ? 'AUDIO SENSE: READY 🎙️' : 'HERO SHIELD AUTO-MODE ✨')}
+                ${isCameraActive ? 'AI VISION: READY 🪥' : ((isMicActive || sensorMode === 'audio') ? 'AUDIO SENSE: READY 🎙️' : (isSimulationModeActive ? '🤖 SIMULATING BATTLE' : 'HERO SHIELD AUTO-MODE ✨'))}
               </div>
             </div>
           </div>
@@ -891,8 +914,8 @@ export function renderBattleView() {
             ${availableVillains.map(v => {
               const isSelected = v.id === selectedBossId;
               return `
-                <button data-villain-id="${v.id}" aria-label="${escapeHtml(v.name)}" title="${escapeHtml(v.name)}" class="villain-switch-btn shrink-0 min-w-[44px] min-h-[44px] flex items-center justify-center gap-1 px-2 sm:px-2.5 py-1 rounded-full text-lg sm:text-base font-black transition-all cursor-pointer ${isSelected ? 'bg-linear-to-r from-amber-400 to-amber-500 text-slate-950 shadow-md ring-2 ring-amber-300 scale-105' : 'bg-slate-800/80 text-slate-300 hover:bg-slate-700'}">
-                  <span>${v.emoji}</span>
+                <button data-villain-id="${escapeHtml(v.id)}" aria-label="${escapeHtml(v.name)}" title="${escapeHtml(v.name)}" class="villain-switch-btn shrink-0 min-w-[44px] min-h-[44px] flex items-center justify-center gap-1 px-2 sm:px-2.5 py-1 rounded-full text-lg sm:text-base font-black transition-all cursor-pointer ${isSelected ? 'bg-linear-to-r from-amber-400 to-amber-500 text-slate-950 shadow-md ring-2 ring-amber-300 scale-105' : 'bg-slate-800/80 text-slate-300 hover:bg-slate-700'}">
+                  <span>${escapeHtml(v.emoji)}</span>
                   <span class="hidden sm:inline text-xs">${escapeHtml(v.name)}</span>
                 </button>
               `;
@@ -967,7 +990,9 @@ function renderVictoryModal(colState, selectedBoss) {
     ? reward.badgesUnlocked
     : (Array.isArray(hygieneKid?.dentalBadges) ? hygieneKid.dentalBadges : (store.state?.dentalBadges || []));
   const unlockedBadgeObjects = DENTAL_BADGES.filter(b => unlockedBadgeIds.includes(b.id));
-  const resolvedCleansedImage = currentBoss.cleansedImage ? resolvePublicAssetUrl(currentBoss.cleansedImage) : '';
+  const validatedCleansedImage = safeImageUrl(currentBoss.cleansedImage);
+  const resolvedCleansedImage = validatedCleansedImage ? safeImageUrl(resolvePublicAssetUrl(validatedCleansedImage)) : '';
+  const cleansedFallbackAvatar = currentBoss.cleansedAvatar || currentBoss.avatar || '✨';
 
   return `
     <div id="colosseum-victory-modal" class="fixed inset-0 z-40 bg-black/75 backdrop-blur-xs flex items-center justify-center p-4 animate-fade-in">
@@ -978,8 +1003,8 @@ function renderVictoryModal(colState, selectedBoss) {
           <div class="absolute -inset-3 rounded-full bg-linear-to-r from-pink-500 via-amber-400 via-emerald-400 via-cyan-400 to-purple-500 blur-md opacity-85 animate-pulse"></div>
           <div class="relative w-24 h-24 sm:w-28 sm:h-28 rounded-full border-4 border-emerald-400 bg-slate-900/90 overflow-hidden shadow-[0_0_35px_rgba(52,211,153,0.8)] flex items-center justify-center">
             ${resolvedCleansedImage
-              ? `<img src="${resolvedCleansedImage}" alt="${escapeHtml(reward.cleansedTitle)}" class="w-full h-full object-cover" onerror="this.onerror=null; this.parentElement.innerHTML='<span class=\\'text-5xl\\'>${currentBoss.cleansedAvatar || currentBoss.avatar || '✨'}</span>';" />`
-              : `<span class="text-5xl animate-bounce">${currentBoss.cleansedAvatar || currentBoss.avatar || '✨'}</span>`
+              ? `<img id="victory-cleansed-boss-img" src="${escapeHtml(resolvedCleansedImage)}" alt="${escapeHtml(reward.cleansedTitle)}" data-fallback-avatar="${escapeHtml(cleansedFallbackAvatar)}" class="w-full h-full object-cover" />`
+              : `<span class="text-5xl animate-bounce">${escapeHtml(cleansedFallbackAvatar)}</span>`
             }
           </div>
           <div class="absolute -bottom-1 -right-1 bg-amber-400 text-slate-950 rounded-full p-1 border-2 border-white text-xs font-black shadow-sm flex items-center justify-center">
@@ -1092,12 +1117,12 @@ function renderDefeatModal(colState) {
         <div class="relative mb-3 flex items-center justify-center">
           <div class="absolute -inset-3 rounded-full bg-amber-500/30 blur-md"></div>
           <div class="relative w-24 h-24 sm:w-28 sm:h-28 rounded-full border-4 border-amber-500 bg-slate-900/90 overflow-hidden shadow-[0_0_35px_rgba(245,158,11,0.5)] flex items-center justify-center">
-            <img src="${sugarVillainEscapedImg}" alt="${info.bossName} escaped" class="w-full h-full object-cover" onerror="this.onerror=null; this.parentElement.innerHTML='<span class=\\'text-5xl\\'>${info.bossAvatar}</span>';" />
+            <img id="defeat-boss-img" src="${escapeHtml(sugarVillainEscapedImg)}" alt="${escapeHtml(info.bossName)} escaped" data-fallback-avatar="${escapeHtml(info.bossAvatar || '🍬')}" class="w-full h-full object-cover" />
           </div>
         </div>
 
         <h2 class="font-headline font-black text-xl sm:text-2xl text-amber-400 tracking-tight uppercase">
-          ${info.bossName} Escaped!
+          ${escapeHtml(info.bossName)} Escaped!
         </h2>
         <p class="font-headline font-bold text-xs text-slate-300 mt-1 mb-4">
           Brush for the full routine next time to cleanse the villain, earn your sparks, and unlock your 3D HQ trophy!
@@ -2247,7 +2272,9 @@ export function advanceToBrushPhase() {
 // layered on top at each production UI call site via scheduleBattleLaunch()
 // below, not inside this function, so none of that synchronous contract
 // changes.
-export function startBattle({ manualMode = false } = {}) {
+export function startBattle({ manualMode = false, simulate = false } = {}) {
+  if (simulate) manualMode = true;
+  isSimulationModeActive = Boolean(simulate);
   if (battleTimer) {
     clearInterval(battleTimer);
     battleTimer = null;
@@ -2263,6 +2290,10 @@ export function startBattle({ manualMode = false } = {}) {
   if (autoAssistInterval) {
     clearInterval(autoAssistInterval);
     autoAssistInterval = null;
+  }
+  if (simulationDriverInterval) {
+    clearInterval(simulationDriverInterval);
+    simulationDriverInterval = null;
   }
   if (introCountdownInterval) {
     clearInterval(introCountdownInterval);
@@ -2285,6 +2316,7 @@ export function startBattle({ manualMode = false } = {}) {
   isCompanionSpeakingNow = false;
   lastCompanionSpeechEndMs = 0;
   lastCompanionSpeechText = '';
+  resetAnnouncerHitCounter();
   updateBattlePreflightOverlay();
 
   const isExplicit = hasExplicitBossSelection || store.state?.hasExplicitBossSelection || store.state?.selectedBossId === 'sugar_boss';
@@ -2465,6 +2497,7 @@ export function startBattle({ manualMode = false } = {}) {
     secondsRemaining--;
 
     store.updateColosseumTimer(secondsRemaining, totalDuration);
+    if (secondsRemaining > 0) maybeSpeakIdleEncouragement();
 
     // F1. Minty Shield 1Hz Lifecycle & Uptime Tracking
     const liveShield = hanaBattle3DService.mintyShieldState || hanaBattle3DService.mintyShield;
@@ -2616,6 +2649,22 @@ export function startBattle({ manualMode = false } = {}) {
       concludeVictory();
     }
   }, 1000);
+
+  // Simulate Battle driver: beyond the hands-free auto-assist scrubbing
+  // above (already active in Hero Shield fallback mode), resolve deflect
+  // flurries and pop the Minty Shield on their own so a full battle plays
+  // out unattended for a visual preview.
+  if (simulationDriverInterval) {
+    clearInterval(simulationDriverInterval);
+    simulationDriverInterval = null;
+  }
+  if (isSimulationModeActive) {
+    simulationDriverInterval = setInterval(() => {
+      if (!isBattleRunning || isBattlePaused) return;
+      if (isDeflectFlurryActive) triggerDeflectSuccess();
+      if (!mintyShieldActive && mintyShieldCharge >= 40) activateMintyShield();
+    }, 350);
+  }
 }
 
 function playIntroCountdown() {
@@ -3131,6 +3180,11 @@ function concludeVictory() {
       clearInterval(autoAssistInterval);
       autoAssistInterval = null;
     }
+    if (simulationDriverInterval) {
+      clearInterval(simulationDriverInterval);
+      simulationDriverInterval = null;
+    }
+    isSimulationModeActive = false;
     if (deflectFlurryTimer) {
       clearTimeout(deflectFlurryTimer);
       deflectFlurryTimer = null;
@@ -3229,6 +3283,11 @@ function stopBattleSensorsAndTimers() {
     clearInterval(autoAssistInterval);
     autoAssistInterval = null;
   }
+  if (simulationDriverInterval) {
+    clearInterval(simulationDriverInterval);
+    simulationDriverInterval = null;
+  }
+  isSimulationModeActive = false;
   if (deflectFlurryTimer) {
     clearTimeout(deflectFlurryTimer);
     deflectFlurryTimer = null;
@@ -3390,7 +3449,16 @@ export function attachBattleListeners() {
   // enter immediately with zero extra taps.
   const mountedCanvas = typeof document !== 'undefined' ? document.getElementById('battle-webgl-canvas') : null;
   if (!isBattleRunning && !isConcludingVictory && !colState.isVictoryModalOpen && !colState.isDefeatModalOpen && !colState.hasAwardedVictory) {
-    if (!sensorPermissionService.isMediaDevicesSupported()) {
+    // Set by the Parent Portal's "Simulate Battle" button (Settings tab)
+    // right before navigating here -- a plain store flag, not a direct
+    // BattleView import, keeps the Parent Portal's module graph light.
+    if (store.state && store.state.pendingBattleSimulation) {
+      store.state.pendingBattleSimulation = false;
+      scheduleBattleLaunch({ manualMode: true, simulate: true });
+      if (typeof document !== 'undefined' && document.getElementById('battle-webgl-canvas') !== mountedCanvas) {
+        return;
+      }
+    } else if (!sensorPermissionService.isMediaDevicesSupported()) {
       scheduleBattleLaunch();
       if (typeof document !== 'undefined' && document.getElementById('battle-webgl-canvas') !== mountedCanvas) {
         return;
@@ -3651,7 +3719,34 @@ export function attachBattleListeners() {
     });
   }
 
-  // 7. Victory Modal Actions & Mouthwash Acknowledgment
+  // 7. Victory & Defeat Modal Actions, Safe Image Fallbacks & Mouthwash Acknowledgment
+  const attachAvatarFallbackOnError = (imgId, defaultAvatar) => {
+    if (typeof document === 'undefined') return;
+    const img = document.getElementById(imgId);
+    if (!img) return;
+    const handleError = () => {
+      img.removeEventListener('error', handleError);
+      const parent = img.parentElement;
+      if (!parent) return;
+      const fallbackSpan = document.createElement('span');
+      fallbackSpan.className = 'text-5xl';
+      fallbackSpan.textContent = img.dataset?.fallbackAvatar || img.getAttribute('data-fallback-avatar') || defaultAvatar;
+      if (typeof parent.replaceChild === 'function') {
+        parent.replaceChild(fallbackSpan, img);
+      } else {
+        parent.textContent = '';
+        parent.appendChild(fallbackSpan);
+      }
+    };
+    if (img.complete && img.naturalWidth === 0) {
+      handleError();
+      return;
+    }
+    img.addEventListener('error', handleError, { once: true });
+  };
+  attachAvatarFallbackOnError('victory-cleansed-boss-img', '✨');
+  attachAvatarFallbackOnError('defeat-boss-img', '🍬');
+
   const mouthwashAckBtn = document.getElementById('mouthwash-modal-ack-btn');
   if (mouthwashAckBtn) {
     mouthwashAckBtn.addEventListener('click', () => {

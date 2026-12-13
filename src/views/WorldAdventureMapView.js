@@ -26,7 +26,9 @@ import {
   SEASONS_DATA
 } from '../data/worldMapData.js';
 import { WorldAdventureMapCanvas } from '../components/WorldAdventureMapCanvas.js';
-import { ADVENTURE_GAMES, getGameChallenges, shuffleChallenges } from '../data/learningGamesData.js';
+import { ADVENTURE_GAMES, getGameChallenges, shuffleChallenges, createAdaptiveGameSession } from '../data/learningGamesData.js';
+import { getSkillKey } from '../services/adaptiveMasteryEngine.js';
+import { STANDARD_DESCRIPTIONS } from '../data/gradeLevelSkillsData.js';
 import { geminiLiveService } from '../services/geminiLiveService.js';
 import { renderRexAvatarSvg } from '../components/LiveRexWidget.js';
 import { voicePrompts } from '../utils/voicePrompts.js';
@@ -36,12 +38,8 @@ import { renderReadAlongPanel, attachReadAlongPanel, stopReadAlong } from './rea
 let activeCanvasInstance = null;
 let activeMiniGame = null;
 let currentMiniGameIdx = 0;
-// A shuffled copy of the active mini-game's challenge array, computed once
-// per session at launch so repeated play-throughs of the same realm/tier
-// don't show the exact same question order every time. Render and the
-// answer-click handler both read this single cached copy so their indices
-// never drift apart.
 let activeChallengeSet = null;
+let activeAdaptiveSession = null;
 let selectedModalWaypoint = null;
 let selectedModalLandmark = null;
 
@@ -67,60 +65,90 @@ export function renderWorldAdventureMapView() {
     if (requestedGame) {
       activeMiniGame = requestedGame;
       currentMiniGameIdx = 0;
-      activeChallengeSet = shuffleChallenges(getGameChallenges(requestedGame, kidDifficulty));
+      activeAdaptiveSession = createAdaptiveGameSession(
+        requestedGame,
+        kidDifficulty,
+        store.getHeroGameProgress(hero?.id),
+        { autoAdaptive: store.isHeroAutoAdaptive(hero?.id) }
+      );
+      activeChallengeSet = activeAdaptiveSession.queue;
     }
   }
 
   // 1. IF PLAYING AN ADVENTURE MINI-GAME (Phonics, Math, etc.)
   if (activeMiniGame) {
-    const challenges = activeChallengeSet || getGameChallenges(activeMiniGame, kidDifficulty);
-    const challenge = challenges[currentMiniGameIdx] || challenges[0];
+    const challenges = activeAdaptiveSession ? activeAdaptiveSession.queue : (activeChallengeSet || getGameChallenges(activeMiniGame, kidDifficulty));
+    const idx = activeAdaptiveSession ? activeAdaptiveSession.index : currentMiniGameIdx;
+    const challenge = activeAdaptiveSession ? activeAdaptiveSession.getCurrentChallenge() : (challenges[idx] || challenges[0]);
+    const activeHint = activeAdaptiveSession?.activeHint || null;
+    const tierShiftMsg = activeAdaptiveSession?.tierShiftMessage || '';
+    const isStretch = Boolean(challenge?._isStretch);
+    const isReview = Boolean(challenge?._isReview);
+    const isSupport = Boolean(challenge?._isSupport);
+    const stdCode = challenge?.standard || null;
 
     return `
       <div class="max-w-2xl mx-auto px-4 pt-4 pb-32 flex flex-col gap-5 animate-fade-in select-none">
         
         <!-- Header -->
-        <div class="flex items-center justify-between">
+        <div class="flex items-center justify-between gap-2 flex-wrap">
           <button id="world-game-exit-btn" class="bg-surface-container hover:bg-surface-bright text-on-surface-variant font-headline text-xs font-bold px-4 py-2.5 rounded-2xl border-2 border-surface-container-highest flex items-center gap-1.5 chunky-btn-sm active:scale-95">
             <span class="material-symbols-outlined text-base">arrow_back</span> Return to World Map
           </button>
-          <div class="flex items-center gap-2">
-            <span class="text-xs font-black uppercase text-[#f39c12]">${activeMiniGame.subject}</span>
-            <span class="bg-surface-container-high px-3 py-1 rounded-full text-xs font-bold text-primary border border-primary/30">
-              Challenge ${currentMiniGameIdx + 1} / ${challenges.length}
+          <div class="flex items-center gap-2 flex-wrap">
+            <span class="text-xs font-black uppercase text-amber-400">${escapeHtml(activeMiniGame.subject)}</span>
+            ${stdCode ? `<span class="hidden sm:inline bg-cyan-500/15 text-cyan-300 px-2.5 py-0.5 rounded-full text-[10px] font-extrabold border border-cyan-400/40" title="${escapeHtml(STANDARD_DESCRIPTIONS[stdCode] || '')}">${escapeHtml(stdCode)}</span>` : ''}
+            <span class="bg-[#131d2e] px-3 py-1 rounded-full text-xs font-bold text-emerald-400 border border-emerald-500/40">
+              Challenge ${idx + 1} / ${challenges.length}
             </span>
           </div>
         </div>
 
         <!-- Question Arena Card -->
-        <div class="bg-[#09141e] rounded-4xl p-6 sm:p-8 border-4 border-surface-container-highest shadow-[0_12px_0_0_#050f18] flex flex-col gap-6 text-center relative overflow-hidden">
+        <div class="bg-[#0b121e] rounded-4xl p-6 sm:p-8 border-4 border-slate-800 shadow-[0_12px_0_0_#050f18] flex flex-col gap-5 text-center relative overflow-hidden">
           <div class="flex items-center justify-center gap-3">
-            <div class="w-14 h-14 rounded-2xl flex items-center justify-center text-3xl shadow-md border-2 border-surface-bright" style="background-color: ${activeMiniGame.color}25; color: ${activeMiniGame.color};">
+            <div class="w-14 h-14 rounded-2xl flex items-center justify-center text-3xl shadow-md border border-cyan-400/40" style="background-color: ${activeMiniGame.color}25; color: ${activeMiniGame.color};">
               <span class="material-symbols-outlined text-3xl">${activeMiniGame.icon}</span>
             </div>
             <div class="flex flex-col text-left">
-              <h2 class="font-headline text-xl font-black text-white">${activeMiniGame.title}</h2>
-              <p class="text-xs text-slate-300 font-bold">${activeMiniGame.desc}</p>
+              <div class="flex items-center gap-2 flex-wrap">
+                <h2 class="font-headline text-xl font-black text-white">${activeMiniGame.title}</h2>
+                ${isStretch ? `<span class="bg-cyan-500/15 border border-cyan-400/40 text-cyan-300 text-[10px] font-extrabold uppercase px-2 py-0.5 rounded-full">⚡ Stretch</span>` : ''}
+                ${isReview ? `<span class="bg-amber-500/15 border border-amber-400/40 text-amber-300 text-[10px] font-extrabold uppercase px-2 py-0.5 rounded-full">🔄 Review</span>` : ''}
+                ${isSupport ? `<span class="bg-emerald-500/15 border border-emerald-400/40 text-emerald-300 text-[10px] font-extrabold uppercase px-2 py-0.5 rounded-full">🌱 Guided</span>` : ''}
+              </div>
+              <p class="text-xs text-slate-300 font-bold">${escapeHtml(tierShiftMsg || activeMiniGame.desc)}</p>
             </div>
           </div>
 
           ${activeMiniGame.mode === 'read-along'
-            ? `<div class="bg-[#0f2334] rounded-3xl p-6 border-2 border-surface-container-highest shadow-inner">
-                ${renderReadAlongPanel(challenge, kidDifficulty)}
+            ? `<div class="bg-[#121c2e] rounded-3xl p-6 border-2 border-slate-800 shadow-inner">
+                ${renderReadAlongPanel(challenge, activeAdaptiveSession?.currentTier || kidDifficulty)}
               </div>`
             : `
-          <div class="bg-[#0f2334] rounded-3xl p-6 border-2 border-surface-container-highest shadow-inner">
-            <p class="kid-read font-headline text-xl sm:text-2xl font-black text-primary-container leading-snug">
-              ${challenge.question}
+          <div class="bg-[#121c2e] rounded-3xl p-6 border-2 border-slate-800 shadow-inner">
+            <p class="kid-read font-headline text-xl sm:text-2xl font-black text-emerald-300 leading-snug">
+              ${escapeHtml(challenge.question)}
             </p>
             ${challenge.visual ? `<div class="mt-4 flex justify-center" data-math-picture>${mathVisualSvg(challenge.visual)}</div>` : ''}
           </div>
 
+          ${activeHint ? `
+          <div data-quiz-hint-banner class="bg-amber-500/10 border-2 border-amber-400/50 rounded-2xl p-4 text-left flex items-start gap-3 animate-fade-in">
+            <div class="w-9 h-9 rounded-xl bg-amber-500/20 border border-amber-400/40 text-amber-300 flex items-center justify-center shrink-0">
+              <span class="material-symbols-outlined text-xl">lightbulb</span>
+            </div>
+            <div class="min-w-0">
+              <span class="block text-[10px] font-extrabold uppercase tracking-wider text-amber-300">Rex's Hint — Try Again!</span>
+              <p class="text-sm font-bold text-slate-100 mt-0.5">${escapeHtml(activeHint)}</p>
+            </div>
+          </div>` : ''}
+
           <div class="grid grid-cols-1 gap-3" id="world-mini-game-options">
-            ${challenge.options.map((opt, idx) => `
-              <button data-opt-idx="${idx}" class="world-game-opt-btn bg-[#162a3b] hover:bg-[#1f384d] text-white font-headline text-base font-black py-4 px-6 rounded-2xl border-2 border-surface-container-highest flex items-center justify-between active:scale-98 transition-all hover:border-primary-container">
-                <span class="kid-read text-lg">${opt}</span>
-                <span class="w-7 h-7 rounded-full bg-[#09141e] flex items-center justify-center text-xs text-slate-300">${String.fromCharCode(65 + idx)}</span>
+            ${challenge.options.map((opt, optIndex) => `
+              <button data-opt-idx="${optIndex}" class="world-game-opt-btn bg-[#131d2e] hover:bg-[#1a2842] text-white font-headline text-base font-black py-4 px-6 rounded-2xl border-2 border-slate-700/80 flex items-center justify-between active:scale-98 transition-all hover:border-cyan-400/60">
+                <span class="kid-read text-lg">${escapeHtml(opt)}</span>
+                <span class="w-7 h-7 rounded-full bg-[#0b121e] flex items-center justify-center text-xs text-slate-300">${String.fromCharCode(65 + optIndex)}</span>
               </button>
             `).join('')}
           </div>
@@ -234,6 +262,125 @@ function getTimeOfDayDefault() {
   if (hour >= 11 && hour < 17) return 'day';
   if (hour >= 17 && hour < 20) return 'sunset';
   return 'bedtime';
+}
+
+function renderAdaptiveMasteryHub(hero) {
+  const recData = store.getRecommendedQuestForHero(hero?.id);
+  const recommended = recData?.recommended;
+  const gradeAlignedIds = new Set(ADVENTURE_GAMES.filter(g => g.gradeAligned).map(g => g.id));
+  const realms = (recData?.realms || []).filter((r) => gradeAlignedIds.has(r.gameId) || !r.gradeAligned);
+  const autoAdaptive = store.isHeroAutoAdaptive(hero?.id);
+
+  // Compute SVG ring dashoffset for 2*pi*26 = 163.36
+  const recPct = recommended ? recommended.masteryPercent : 0;
+  const circumference = 163.36;
+  const dashOffset = (circumference * (1 - recPct / 100)).toFixed(2);
+
+  const renderStars = (count) => {
+    return [1, 2, 3].map((n) => `
+      <span class="material-symbols-outlined text-base ${n <= count ? 'text-amber-400' : 'text-slate-700'}" style="font-variation-settings: 'FILL' 1;">star</span>
+    `).join('');
+  };
+
+  const getMasteryTone = (pct) => {
+    if (pct >= 80) return { text: 'text-emerald-400', bar: 'bg-emerald-400' };
+    if (pct >= 65) return { text: 'text-cyan-400', bar: 'bg-cyan-400' };
+    return { text: 'text-amber-400', bar: 'bg-amber-400' };
+  };
+
+  return `
+    <!-- RECOMMENDED NEXT QUEST HERO CARD (STRICT EXPLORER PALETTE) -->
+    ${recommended ? `
+    <section class="bg-[#121c2e] border border-emerald-500/50 rounded-3xl p-5 sm:p-6 shadow-[0_0_24px_-4px_rgba(34,197,94,0.22)] flex flex-col gap-4" data-purpose="recommended-next-quest">
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <span class="text-xs font-extrabold tracking-wider uppercase text-emerald-400">
+          Recommended Next Quest
+        </span>
+        <div class="flex flex-wrap items-center gap-2">
+          <span class="bg-cyan-500/15 border border-cyan-400/40 text-cyan-300 text-[11px] font-extrabold tracking-wide uppercase px-2.5 py-0.5 rounded-full">
+            ${autoAdaptive ? 'AUTO-ADAPTIVE' : 'MANUAL LEVEL'}
+          </span>
+          ${recommended.isDue ? `
+          <span class="bg-amber-500/15 border border-amber-400/40 text-amber-300 text-[11px] font-extrabold tracking-wide uppercase px-2.5 py-0.5 rounded-full">
+            DUE FOR REVIEW
+          </span>` : `
+          <span class="bg-emerald-500/15 border border-emerald-400/40 text-emerald-300 text-[11px] font-extrabold tracking-wide uppercase px-2.5 py-0.5 rounded-full">
+            NEXT GROWTH STEP
+          </span>`}
+        </div>
+      </div>
+
+      <div class="flex flex-col lg:flex-row lg:items-center justify-between gap-5">
+        <div class="flex items-center gap-4 sm:gap-5">
+          <div class="w-14 h-14 sm:w-16 sm:h-16 rounded-2xl bg-cyan-500/15 border border-cyan-400/40 flex items-center justify-center text-cyan-300 shrink-0">
+            <span class="material-symbols-outlined text-3xl">${recommended.icon}</span>
+          </div>
+          <div class="min-w-0">
+            <h2 class="font-headline text-xl sm:text-2xl font-bold text-white leading-snug">
+              ${escapeHtml(recommended.title)}
+            </h2>
+            <p class="text-xs sm:text-sm text-slate-300 mt-0.5">
+              Focus Skill: <span class="text-cyan-300 font-semibold">${escapeHtml(recommended.focusLabel)}</span>
+            </p>
+          </div>
+          <div aria-label="${recPct} percent mastery" class="hidden sm:flex items-center justify-center relative w-16 h-16 shrink-0 ml-2">
+            <svg class="w-16 h-16 -rotate-90" viewBox="0 0 64 64">
+              <circle cx="32" cy="32" fill="none" r="26" stroke="#1e293b" stroke-width="6"></circle>
+              <circle cx="32" cy="32" fill="none" r="26" stroke="#22c55e" stroke-dasharray="${circumference}" stroke-dashoffset="${dashOffset}" stroke-linecap="round" stroke-width="6"></circle>
+            </svg>
+            <span class="absolute text-xs font-extrabold text-emerald-300">${recPct}%</span>
+          </div>
+        </div>
+
+        <div class="flex items-center justify-between sm:justify-end gap-4">
+          <span class="sm:hidden inline-flex items-center px-3 py-1 rounded-full bg-emerald-500/15 border border-emerald-500/40 text-emerald-300 text-xs font-extrabold">
+            ${recPct}% Mastery
+          </span>
+          <button type="button" data-launch-game="${recommended.gameId}" class="w-full sm:w-auto inline-flex items-center justify-center gap-2.5 bg-[#22c55e] hover:bg-[#16a34a] active:scale-[0.99] text-[#052e16] font-headline font-extrabold text-sm sm:text-base px-6 py-3.5 rounded-2xl transition-all shadow-lg shadow-emerald-500/20 cursor-pointer">
+            <span class="material-symbols-outlined text-xl" style="font-variation-settings: 'FILL' 1;">play_circle</span>
+            <span>Play Adaptive Quest</span>
+          </button>
+        </div>
+      </div>
+    </section>
+    ` : ''}
+
+    <!-- YOUR MASTERY REALMS 3-COLUMN GRID -->
+    <section class="space-y-4 pt-1" data-purpose="mastery-realms-section">
+      <div class="flex flex-col sm:flex-row sm:items-end justify-between gap-1">
+        <h2 class="font-headline text-lg sm:text-xl font-bold text-white">Your Mastery Realms</h2>
+        <p class="text-xs font-medium text-slate-400">Sorted by what helps you grow next</p>
+      </div>
+
+      <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+        ${realms.map((r) => {
+          const tone = getMasteryTone(r.masteryPercent);
+          return `
+            <button type="button" data-launch-game="${r.gameId}" data-purpose="realm-card" class="bg-[#131d2e] border border-slate-800 hover:border-cyan-400/40 rounded-2xl p-5 flex flex-col justify-between gap-4 text-left transition-all hover:-translate-y-0.5 active:scale-[0.99] cursor-pointer">
+              <div class="flex items-start justify-between gap-3 w-full">
+                <div class="min-w-0">
+                  <h3 class="font-headline text-base font-bold text-white leading-snug truncate">${escapeHtml(r.title)}</h3>
+                  ${r.isDue ? `<span class="inline-block mt-1 text-[10px] font-extrabold uppercase tracking-wide text-amber-300 bg-amber-500/15 border border-amber-400/30 px-2 py-0.5 rounded-full">Due for review</span>` : ''}
+                </div>
+                <span class="text-xs font-extrabold ${tone.text} shrink-0">${r.masteryPercent}%</span>
+              </div>
+              <div class="space-y-3 w-full">
+                <div class="w-full h-2.5 bg-slate-800 rounded-full overflow-hidden">
+                  <div class="h-full ${tone.bar} rounded-full transition-all" style="width: ${r.masteryPercent}%;"></div>
+                </div>
+                <div class="flex items-center justify-between text-xs">
+                  <div aria-label="${r.stars} of 3 stars" class="flex items-center gap-0.5">
+                    ${renderStars(r.stars)}
+                  </div>
+                  <span class="text-slate-400 font-semibold">${r.stars} of 3 stars</span>
+                </div>
+              </div>
+            </button>
+          `;
+        }).join('')}
+      </div>
+    </section>
+  `;
 }
 
 function getCategoryMeta(category) {
@@ -355,6 +502,8 @@ function renderTodaysPathTab(hero, activePet, mapState, waypoints = []) {
 
   return `
     <div id="world-map-tabpanel-path" role="tabpanel" aria-labelledby="tab-btn-path" class="flex flex-col gap-5 animate-fade-in">
+      ${renderAdaptiveMasteryHub(hero)}
+
       ${bannerHtml}
 
       <!-- SEQUENTIAL ROUTINE STOPS LIST -->
@@ -428,29 +577,6 @@ function renderTodaysPathTab(hero, activePet, mapState, waypoints = []) {
         }).join('')}
       </div>
       ` : ''}
-
-      <!-- LEARNING ADVENTURES REALMS SHORTCUT CARDS -->
-      <div class="mt-4 bg-[#09141e] rounded-3xl p-5 border-3 border-surface-container-highest shadow-md flex flex-col gap-3">
-        <div class="flex items-center justify-between">
-          <div class="flex items-center gap-2">
-            <span class="material-symbols-outlined text-[#f39c12]">school</span>
-            <span class="font-headline font-black text-sm text-white">Pet Learning Mini-Games</span>
-          </div>
-          <span class="text-[11px] font-bold text-slate-300">Earn +25 Tokens per game!</span>
-        </div>
-
-        <div class="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
-          ${[...ADVENTURE_GAMES.filter(g => g.gradeAligned), ...ADVENTURE_GAMES.filter(g => !g.gradeAligned).slice(0, 3)].map(g => `
-            <button data-launch-game="${g.id}" class="bg-[#0f2334] hover:bg-[#16334a] p-3 rounded-2xl border-2 border-surface-container-highest flex items-center gap-2.5 text-left active:scale-95 transition-all">
-              <span class="material-symbols-outlined text-2xl text-primary-container">${g.icon}</span>
-              <div class="flex flex-col min-w-0">
-                <span class="font-headline text-xs font-black text-white truncate">${g.title}</span>
-                <span class="text-[10px] text-slate-400 font-bold">${g.subject}</span>
-              </div>
-            </button>
-          `).join('')}
-        </div>
-      </div>
 
     </div>
   `;
@@ -973,40 +1099,75 @@ export function attachWorldAdventureMapListeners() {
     });
   }
 
-  // 5. Mini-game launcher
+  // 5. Mini-game launcher (uses adaptive mastery engine & spaced-repetition router)
   document.querySelectorAll('[data-launch-game]').forEach((btn) => {
     btn.addEventListener('click', () => {
       const gId = btn.getAttribute('data-launch-game');
       const game = ADVENTURE_GAMES.find(g => g.id === gId);
       if (game) {
         Sound.click();
-        const kidDiff = store.getState().selectedHero?.gameDifficulty || 'medium';
+        const hero = store.getState().selectedHero;
+        const kidDiff = hero?.gameDifficulty || 'medium';
         activeMiniGame = game;
         currentMiniGameIdx = 0;
-        activeChallengeSet = shuffleChallenges(getGameChallenges(game, kidDiff));
+        activeAdaptiveSession = createAdaptiveGameSession(
+          game,
+          kidDiff,
+          store.getHeroGameProgress(hero?.id),
+          { autoAdaptive: store.isHeroAutoAdaptive(hero?.id) }
+        );
+        activeChallengeSet = activeAdaptiveSession.queue;
         store.notify();
       }
     });
   });
 
-  // Read-Along: the child reads a sentence out loud; the panel calls back when they tap Next.
+  // Read-Along: the child reads a sentence out loud; the panel calls back on misses and passes.
   if (activeMiniGame?.mode === 'read-along') {
-    const kidDiff = store.getState().selectedHero?.gameDifficulty || 'medium';
-    const challenges = activeChallengeSet || getGameChallenges(activeMiniGame, kidDiff);
+    const hero = store.getState().selectedHero;
+    const kidDiff = activeAdaptiveSession?.currentTier || hero?.gameDifficulty || 'medium';
+    const currentChallenge = activeAdaptiveSession
+      ? activeAdaptiveSession.getCurrentChallenge()
+      : (activeChallengeSet || getGameChallenges(activeMiniGame, kidDiff))[currentMiniGameIdx];
     attachReadAlongPanel({
-      challenge: challenges[currentMiniGameIdx] || challenges[0],
+      challenge: currentChallenge,
       difficulty: kidDiff,
-      onPass: () => {
-        if (!activeMiniGame) return;
-        if (currentMiniGameIdx + 1 < challenges.length) {
-          currentMiniGameIdx++;
-          store.notify();
-          return;
+      onResult: (res) => {
+        if (!activeMiniGame || !currentChallenge) return;
+        const skillKey = currentChallenge._skillKey || getSkillKey(activeMiniGame, currentChallenge);
+        if (!res.passed) {
+          activeAdaptiveSession?.recordWrongAnswer();
+          store.recordSkillAttempt({ skillKey, firstTryCorrect: false, missedCount: 1 });
         }
-        store.awardWorldMapRewards(25, 20, `world_read_along_${activeMiniGame?.id || 'realm'}`);
+      },
+      onPass: (passInfo = {}) => {
+        if (!activeMiniGame) return;
+        const game = activeMiniGame;
+        if (activeAdaptiveSession) {
+          const outcome = activeAdaptiveSession.recordCorrectAnswer();
+          if (outcome.firstTry || passInfo.firstTry) {
+            store.recordSkillAttempt({ skillKey: outcome.skillKey, firstTryCorrect: true });
+          }
+          currentMiniGameIdx = activeAdaptiveSession.index;
+          if (!outcome.done) {
+            store.notify();
+            return;
+          }
+          store.recordAdventureGameMastery(game.id, outcome.score, outcome.maxScore);
+        } else {
+          const challenges = activeChallengeSet || getGameChallenges(game, kidDiff);
+          if (currentMiniGameIdx + 1 < challenges.length) {
+            currentMiniGameIdx++;
+            store.notify();
+            return;
+          }
+          store.recordAdventureGameMastery(game.id, challenges.length, challenges.length);
+        }
+        store.awardWorldMapRewards(25, 20, `world_read_along_${game.id || 'realm'}`);
         activeMiniGame = null;
         currentMiniGameIdx = 0;
         activeChallengeSet = null;
+        activeAdaptiveSession = null;
         store.showReward('Realm Challenge Cleared!', 'You earned +25 Coins & +20 XP!', 25, 10);
       }
     });
@@ -1019,6 +1180,7 @@ export function attachWorldAdventureMapListeners() {
       activeMiniGame = null;
       currentMiniGameIdx = 0;
       activeChallengeSet = null;
+      activeAdaptiveSession = null;
       store.notify();
     });
   }
@@ -1026,30 +1188,57 @@ export function attachWorldAdventureMapListeners() {
   document.querySelectorAll('.world-game-opt-btn').forEach((btn) => {
     btn.addEventListener('click', () => {
       if (!activeMiniGame) return;
-      const challenges = activeChallengeSet || getGameChallenges(activeMiniGame, store.getState().selectedHero?.gameDifficulty || 'medium');
-      const challenge = challenges[currentMiniGameIdx] || challenges[0];
+      const hero = store.getState().selectedHero;
+      const kidDiff = hero?.gameDifficulty || 'medium';
+      if (!activeAdaptiveSession) {
+        activeAdaptiveSession = createAdaptiveGameSession(
+          activeMiniGame,
+          kidDiff,
+          store.getHeroGameProgress(hero?.id),
+          { autoAdaptive: store.isHeroAutoAdaptive(hero?.id) }
+        );
+        activeChallengeSet = activeAdaptiveSession.queue;
+      }
+      const challenge = activeAdaptiveSession.getCurrentChallenge();
       const optIdx = parseInt(btn.getAttribute('data-opt-idx'), 10);
 
       if (optIdx === challenge.answer) {
         Sound.correctAnswer();
         confetti({ particleCount: 40, spread: 60, origin: { y: 0.6 } });
         btn.classList.add('bg-emerald-500/20', 'border-emerald-400');
+
+        const outcome = activeAdaptiveSession.recordCorrectAnswer();
+        if (outcome.firstTry) {
+          store.recordSkillAttempt({ skillKey: outcome.skillKey, firstTryCorrect: true });
+        }
+        currentMiniGameIdx = activeAdaptiveSession.index;
+
         setTimeout(() => {
-          if (currentMiniGameIdx + 1 < challenges.length) {
-            currentMiniGameIdx++;
+          if (!activeMiniGame) return;
+          if (!outcome.done) {
             store.notify();
           } else {
-            store.awardWorldMapRewards(25, 20, `world_quiz_${activeMiniGame?.id || 'realm'}`);
+            const gId = activeMiniGame.id || 'realm';
+            store.recordAdventureGameMastery(gId, outcome.score, outcome.maxScore);
+            store.awardWorldMapRewards(25, 20, `world_quiz_${gId}`);
             activeMiniGame = null;
             currentMiniGameIdx = 0;
             activeChallengeSet = null;
-            store.showReward('Realm Challenge Cleared!', 'You earned +25 Coins & +20 XP!', 25, 10);
+            activeAdaptiveSession = null;
+            store.showReward(
+              'Realm Challenge Cleared!',
+              `First-try score: ${outcome.score}/${outcome.maxScore}! You earned +25 Coins & +20 XP!`,
+              25,
+              10
+            );
           }
-        }, 500);
+        }, 450);
       } else {
         Sound.wrongAnswer();
-        btn.classList.add('border-red-500', 'text-red-400', 'animate-shake');
-        setTimeout(() => btn.classList.remove('border-red-500', 'text-red-400', 'animate-shake'), 600);
+        const miss = activeAdaptiveSession.recordWrongAnswer();
+        store.recordSkillAttempt({ skillKey: miss.skillKey, firstTryCorrect: false, missedCount: 1 });
+        btn.classList.add('border-amber-400', 'text-amber-300', 'animate-shake');
+        store.notify();
       }
     });
   });
