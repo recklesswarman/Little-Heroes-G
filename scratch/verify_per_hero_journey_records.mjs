@@ -172,8 +172,9 @@ store.getState().selectedHero.streak = 5;
 store.getState().selectedHero.activePetId = '1';
 store.getState().selectedHero.unlockedPetIds = ['1', '2'];
 
-// Switch back to Child A
+// Switch back to Child A and unlock full dashboard for expedition & HQ badge checks
 store.switchHero(childAId);
+store.completeOnboarding({ save: false });
 check('Switched back to Child A', store.getState().selectedHero.id === childAId);
 
 // Parent creates a hidden chest and custom landmark (shared household definitions)
