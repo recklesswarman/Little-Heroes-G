@@ -41,13 +41,17 @@ def _install_test_stubs() -> None:
             fb_mod = pytypes.ModuleType("firebase_admin")
             fb_mod._apps = {}
             fb_mod.initialize_app = lambda *a, **kw: None
+            auth_mod = pytypes.ModuleType("firebase_admin.auth")
+            auth_mod.verify_id_token = lambda token: {"uid": "stub_uid"}
             cred_mod = pytypes.ModuleType("firebase_admin.credentials")
             cred_mod.Certificate = lambda path: ("cert", path)
             fs_mod = pytypes.ModuleType("firebase_admin.firestore")
             fs_mod.client = lambda: None
+            fb_mod.auth = auth_mod
             fb_mod.credentials = cred_mod
             fb_mod.firestore = fs_mod
             sys.modules["firebase_admin"] = fb_mod
+            sys.modules["firebase_admin.auth"] = auth_mod
             sys.modules["firebase_admin.credentials"] = cred_mod
             sys.modules["firebase_admin.firestore"] = fs_mod
 
@@ -252,6 +256,7 @@ async def _http_request(
     method: str,
     path: str,
     body: dict | None = None,
+    extra_headers: dict[str, str] | None = None,
 ) -> tuple[int, str, float]:
     """Minimal asyncio HTTP/1.1 client using stdlib sockets (no httpx dependency)."""
     start = time.perf_counter()
@@ -263,6 +268,8 @@ async def _http_request(
             f"Host: 127.0.0.1:{port}",
             "Connection: close",
         ]
+        for k, v in (extra_headers or {}).items():
+            headers.append(f"{k}: {v}")
         if body is not None:
             headers.append("Content-Type: application/json")
             headers.append(f"Content-Length: {len(payload)}")
@@ -301,19 +308,19 @@ class TestFirestoreStoreThreadSafetyAndContracts(unittest.TestCase):
     def test_sync_helper_signatures_preserved(self):
         self.assertEqual(
             list(inspect.signature(load_conversation_id).parameters.keys()),
-            ["hero_id", "household_id", "save_dir_base"],
+            ["hero_id", "household_id", "save_dir_base", "uid"],
         )
         self.assertEqual(
             list(inspect.signature(save_conversation_id).parameters.keys()),
-            ["hero_id", "household_id", "conversation_id", "save_dir_base", "total_turns"],
+            ["hero_id", "household_id", "conversation_id", "save_dir_base", "total_turns", "uid"],
         )
         self.assertEqual(
             list(inspect.signature(load_rex_memory).parameters.keys()),
-            ["hero_id", "household_id"],
+            ["hero_id", "household_id", "uid"],
         )
         self.assertEqual(
             list(inspect.signature(save_rex_fact).parameters.keys()),
-            ["hero_id", "household_id", "key", "value"],
+            ["hero_id", "household_id", "key", "value", "uid"],
         )
 
     def test_persistence_executor_is_bounded_singleton(self):
@@ -410,7 +417,7 @@ class TestFirestoreStoreThreadSafetyAndContracts(unittest.TestCase):
 
             self.assertEqual(errors, [])
 
-            hero_dir = Path(tmpdir) / "hero_concurrent"
+            hero_dir = Path(tmpdir) / "households" / "hh_1" / "hero_concurrent"
             mem_file = hero_dir / "rex_memory.json"
             conv_file = hero_dir / "conversation_id.txt"
 
@@ -444,21 +451,21 @@ class TestFirestoreStoreThreadSafetyAndContracts(unittest.TestCase):
                     {"favorite_dino": "T-Rex"},
                 )
 
-                save_conversation_id("hero_7", None, "conv-solo", tmpdir)
-                save_rex_fact("hero_7", None, "bedtime", "8pm")
+                save_conversation_id("hero_7", None, "conv-solo", tmpdir, uid="uid_solo")
+                save_rex_fact("hero_7", None, "bedtime", "8pm", uid="uid_solo")
                 self.assertEqual(
-                    load_conversation_id("hero_7", None, tmpdir),
+                    load_conversation_id("hero_7", None, tmpdir, uid="uid_solo"),
                     "conv-solo",
                 )
                 self.assertEqual(
-                    load_rex_memory("hero_7", None),
+                    load_rex_memory("hero_7", None, uid="uid_solo"),
                     {"bedtime": "8pm"},
                 )
 
         self.assertIn("households/hh_42/heroes/hero_7/rexAgent/state", fake_db.store)
         self.assertIn("households/hh_42/heroes/hero_7/rexMemory/favorite_dino", fake_db.store)
-        self.assertIn("heroes/hero_7/rexAgent/state", fake_db.store)
-        self.assertIn("heroes/hero_7/rexMemory/bedtime", fake_db.store)
+        self.assertIn("users/uid_solo/heroes/hero_7/rexAgent/state", fake_db.store)
+        self.assertIn("users/uid_solo/heroes/hero_7/rexMemory/bedtime", fake_db.store)
 
 
 class TestRexCompanionAndMemoryToolsAsync(unittest.IsolatedAsyncioTestCase):
@@ -567,9 +574,9 @@ class TestRexCompanionAndMemoryToolsAsync(unittest.IsolatedAsyncioTestCase):
 
         orig_ensure = rex_companion._ensure_agent_dirs
 
-        def tracked_ensure(hero_id: str):
+        def tracked_ensure(hero_id: str, household_id=None, uid=None):
             observed_threads["dirs"] = threading.get_ident()
-            return orig_ensure(hero_id)
+            return orig_ensure(hero_id, household_id=household_id, uid=uid)
 
         def tracked_save_conv(hero_id, household_id, conversation_id, save_dir_base, total_turns=0):
             observed_threads["save_conv"] = threading.get_ident()
@@ -733,29 +740,32 @@ class TestConcurrencyBenchmarkAndHealthRegression(unittest.IsolatedAsyncioTestCa
         warm_status, _, _ = await _http_request(port, "GET", "/health")
         self.assertEqual(warm_status, 200)
 
-        def slow_load_conv(hero_id, household_id, save_dir_base):
+        def slow_load_conv(hero_id, household_id, save_dir_base, uid=None):
             time.sleep(firestore_delay_s)
             return f"conv-{hero_id}"
 
-        def slow_load_mem(hero_id, household_id):
+        def slow_load_mem(hero_id, household_id, uid=None):
             time.sleep(firestore_delay_s)
             return {"child_name": "Leo"}
 
-        def slow_save_conv(hero_id, household_id, conversation_id, save_dir_base, total_turns=0):
+        def slow_save_conv(hero_id, household_id, conversation_id, save_dir_base, total_turns=0, uid=None):
             time.sleep(firestore_delay_s)
 
-        async def blocking_load_conv(hero_id, household_id, save_dir_base):
-            return slow_load_conv(hero_id, household_id, save_dir_base)
+        async def blocking_load_conv(hero_id, household_id, save_dir_base, uid=None):
+            return slow_load_conv(hero_id, household_id, save_dir_base, uid=uid)
 
-        async def blocking_load_mem(hero_id, household_id):
-            return slow_load_mem(hero_id, household_id)
+        async def blocking_load_mem(hero_id, household_id, uid=None):
+            return slow_load_mem(hero_id, household_id, uid=uid)
 
-        async def blocking_save_conv(hero_id, household_id, conversation_id, save_dir_base, total_turns=0):
-            slow_save_conv(hero_id, household_id, conversation_id, save_dir_base, total_turns)
+        async def blocking_save_conv(hero_id, household_id, conversation_id, save_dir_base, total_turns=0, uid=None):
+            slow_save_conv(hero_id, household_id, conversation_id, save_dir_base, total_turns, uid=uid)
 
         with tempfile.TemporaryDirectory() as tmpdir:
             patches = [
                 mock.patch.object(rex_companion, "AGY_SAVE_DIR_BASE", tmpdir),
+                mock.patch.object(agy_main, "authorize_household_access", side_effect=lambda hh, _u: hh),
+                mock.patch("auth.firebase_auth.verify_id_token", return_value={"uid": "uid_bench"}),
+                mock.patch("auth.ensure_firebase", return_value=None),
                 mock.patch.object(firestore_store, "load_conversation_id", side_effect=slow_load_conv),
                 mock.patch.object(firestore_store, "load_rex_memory", side_effect=slow_load_mem),
                 mock.patch.object(firestore_store, "save_conversation_id", side_effect=slow_save_conv),
@@ -800,6 +810,7 @@ class TestConcurrencyBenchmarkAndHealthRegression(unittest.IsolatedAsyncioTestCa
                             "heroName": "Leo",
                             "householdId": "hh_bench",
                         },
+                        extra_headers={"Authorization": "Bearer bench-token"},
                     )
                     chat_statuses.append(status)
                     return body

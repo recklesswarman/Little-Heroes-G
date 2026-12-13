@@ -69,8 +69,12 @@ def _install_stub_modules():
         fb_creds.Certificate = MagicMock()
         fb_firestore = types.ModuleType("firebase_admin.firestore")
         fb_firestore.client = MagicMock()
+        fb_auth = types.ModuleType("firebase_admin.auth")
+        fb_auth.verify_id_token = MagicMock(return_value={"uid": "test_uid"})
         fb_mod.credentials = fb_creds
         fb_mod.firestore = fb_firestore
+        fb_mod.auth = fb_auth
+        sys.modules["firebase_admin.auth"] = fb_auth
         sys.modules["firebase_admin"] = fb_mod
         sys.modules["firebase_admin.credentials"] = fb_creds
         sys.modules["firebase_admin.firestore"] = fb_firestore
@@ -84,6 +88,9 @@ import main as agy_main  # noqa: E402
 
 class TestAgyHealthAndErrors(unittest.TestCase):
     def setUp(self):
+        # These tests are about errors and health, not sign-in (tests/test_auth_and_security.py covers that).
+        agy_main.app.dependency_overrides[agy_main.require_authenticated_uid] = lambda: "test_uid"
+        self.addCleanup(agy_main.app.dependency_overrides.clear)
         self.client = TestClient(agy_main.app, raise_server_exceptions=False)
 
     def test_liveness_health_routes(self):
