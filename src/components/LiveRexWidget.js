@@ -113,7 +113,7 @@ export function shouldShowDockedCompanion(activeView) {
   return !COMPANION_DOCK_HIDDEN_VIEWS.has(view);
 }
 
-export function renderLiveRexWidget() {
+export function renderLiveRexWidget({ docked = false } = {}) {
   const state = store.getState();
   if (!shouldShowDockedCompanion(state.activeView)) {
     return '';
@@ -124,6 +124,9 @@ export function renderLiveRexWidget() {
   const activePet = store.getActivePet?.() || { id: 'rex', name: 'Rex the Dino', emoji: '🦖' };
   const petName = escapeHtml(activePet.name || 'Rex the Dino');
   const petId = String(activePet.id || 'rex');
+  const btnSizeClass = docked
+    ? 'w-11 h-11 min-w-[44px] min-h-[44px]'
+    : 'w-10 h-10 sm:w-11 sm:h-11 min-w-lg sm:min-w-[44px] min-h-lg sm:min-h-[44px]';
 
   return `
     <button
@@ -131,7 +134,7 @@ export function renderLiveRexWidget() {
       type="button"
       aria-label="Tap ${petName} for a hero cheer"
       title="Tap ${petName}"
-      class="relative w-10 h-10 sm:w-11 sm:h-11 min-w-lg sm:min-w-[44px] min-h-lg sm:min-h-[44px] rounded-full bg-[#09141e] border-2 ${
+      class="relative ${btnSizeClass} rounded-full bg-[#09141e] border-2 ${
         isSpeaking
           ? 'border-[#00d2d3] ring-2 ring-[#10b981]/60 shadow-[0_0_16px_rgba(0,210,211,0.65)] scale-105'
           : 'border-[#10b981] hover:border-[#00d2d3] shadow-[0_3px_10px_rgba(0,0,0,0.45)] hover:scale-105'

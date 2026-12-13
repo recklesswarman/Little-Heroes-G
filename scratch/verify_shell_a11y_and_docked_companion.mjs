@@ -27,6 +27,7 @@ console.log('  ✅ 1. Viewport meta tag allows pinch-to-zoom');
 const mainJs = fs.readFileSync(path.resolve('src/main.js'), 'utf-8');
 assert.ok(!mainJs.includes('${renderLiveRexWidget()}'), 'main.js must not mount floating renderLiveRexWidget()');
 
+store.completeOnboarding?.({ save: false });
 store.state.activeView = 'dashboard';
 const dashboardHeader = renderTopHeader();
 assert.ok(dashboardHeader.includes('id="live-rex-floating-btn"'), 'TopHeader must render docked companion button on dashboard');
