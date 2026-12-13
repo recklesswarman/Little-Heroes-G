@@ -1,5 +1,6 @@
 // Adapter: wraps a @google/genai client as the engine's generate(prompt, opts) -> text function.
-// Kept free of imports so it works from Express and from Cloud Functions alike.
+// Kept free of external imports so it works from Express and from Cloud Functions alike.
+import { emitStoryWarning } from './log.js';
 
 import { logGeminiUsage } from './geminiUsage.js';
 
@@ -16,9 +17,9 @@ export const DEFAULT_STORY_MODEL = 'gemini-3.7-flash';
 
 /**
  * @param {any} ai
- * @param {{ model?: string, feature?: string }} [options]
+ * @param {{ model?: string, feature?: string, logger?: any }} [options]
  */
-export function makeGeminiGenerate(ai, { model = DEFAULT_STORY_MODEL, feature = 'story_engine' } = {}) {
+export function makeGeminiGenerate(ai, { model = DEFAULT_STORY_MODEL, feature = 'story_engine', logger } = {}) {
   if (!ai) return null;
   return async function generate(prompt, { json = false, temperature = 0.8, maxOutputTokens = 1400, grounded = false } = {}) {
     const base = { temperature, maxOutputTokens, safetySettings: SAFETY_SETTINGS };
@@ -48,11 +49,17 @@ export function makeGeminiGenerate(ai, { model = DEFAULT_STORY_MODEL, feature = 
       }, 'first');
     } catch (err) {
       // If the API rejected an optional setting, retry once with plain options (safety settings stay).
-      console.warn(`Story model call failed (${model}); retrying with plain options:`, err?.message || err);
+      emitStoryWarning(logger, 'story_model_retry', `Story model call failed (${model}); retrying with plain options`, {
+        model,
+        error: String(err?.message || err).slice(0, 300)
+      });
       try {
         return await call(base, 'retry');
       } catch (err2) {
-        console.warn(`Story model call failed again (${model}):`, err2?.message || err2);
+        emitStoryWarning(logger, 'story_model_failed', `Story model call failed again (${model})`, {
+          model,
+          error: String(err2?.message || err2).slice(0, 300)
+        });
         throw err2;
       }
     }

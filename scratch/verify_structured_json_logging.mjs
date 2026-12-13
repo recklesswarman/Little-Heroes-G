@@ -1,0 +1,680 @@
+// Verifies canonical native JSON logging across all 5 backend services:
+//   1. Express (server.js, server/*.js)
+//   2. Firebase Functions (functions/src/)
+//   3. Firebase Ledger Functions (functions-ledger/src/)
+//   4. Cloudflare Worker (cloudflare-worker/worker.js)
+//   5. Python AGY Service (little-heroes-agy-service/)
+import assert from 'node:assert/strict';
+import { EventEmitter } from 'node:events';
+import { Readable } from 'node:stream';
+import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
+import path from 'node:path';
+import { spawnSync } from 'node:child_process';
+import { createRequire } from 'node:module';
+
+import {
+  createRequestLoggerMiddleware,
+  formatLogEntry,
+  writeLog
+} from '../server/logger.js';
+import { createRexRelay } from '../server/rexAgyRelay.js';
+import * as cfWorker from '../cloudflare-worker/worker.js';
+
+const require = createRequire(import.meta.url);
+let failures = 0;
+
+async function test(name, fn) {
+  try {
+    await fn();
+    console.log(`  ✅ ${name}`);
+  } catch (err) {
+    failures++;
+    console.error(`  ❌ ${name}\n     ${err.stack || err.message}`);
+  }
+}
+
+function walkFiles(dir, exts) {
+  const out = [];
+  for (const entry of readdirSync(dir)) {
+    if (entry === 'node_modules' || entry === 'lib' || entry === '__pycache__') continue;
+    const full = path.join(dir, entry);
+    const st = statSync(full);
+    if (st.isDirectory()) out.push(...walkFiles(full, exts));
+    else if (exts.some((ext) => full.endsWith(ext))) out.push(full);
+  }
+  return out;
+}
+
+function stripJsComments(src) {
+  return src
+    .replace(/\/\*[\s\S]*?\*\//g, '')
+    .replace(/(^|[^:\\])\/\/.*$/gm, '$1');
+}
+
+function stripPyComments(src) {
+  return src.replace(/#.*$/gm, '');
+}
+
+console.log('🧪 Structured native JSON logging across all five backend services');
+
+await test('static check: zero raw console.* in server, functions, functions-ledger and zero print/traceback in Python AGY', () => {
+  const jsFiles = [
+    'server.js',
+    ...walkFiles('server', ['.js']),
+    ...walkFiles('functions/src', ['.ts', '.js']),
+    ...walkFiles('functions-ledger/src', ['.ts', '.js'])
+  ];
+  const consoleHits = [];
+  for (const file of jsFiles) {
+    const code = stripJsComments(readFileSync(file, 'utf8'));
+    const normalized = file.replace(/\\/g, '/');
+    if (normalized === 'functions/src/storyEngine/geminiUsage.js') {
+      // geminiUsage.js is synced from shared/storyEngine/geminiUsage.js and emits single-line JSON via console.log(JSON.stringify(payload)).
+      const nonJsonConsole = code.replace(/\bconsole\.log\s*\(\s*JSON\.stringify\s*\([^)]*\)\s*\)/g, '');
+      if (/\bconsole\.(log|warn|error|info|debug|trace)\s*\(/.test(nonJsonConsole)) {
+        consoleHits.push(file);
+      }
+      continue;
+    }
+    if (/\bconsole\.(log|warn|error|info|debug|trace)\s*\(/.test(code)) {
+      consoleHits.push(file);
+    }
+  }
+  assert.deepEqual(consoleHits, [], `Raw console.* found in: ${consoleHits.join(', ')}`);
+
+  const pyFiles = walkFiles('little-heroes-agy-service', ['.py']);
+  const pyHits = [];
+  for (const file of pyFiles) {
+    const code = stripPyComments(readFileSync(file, 'utf8'));
+    if (/\bprint\s*\(/.test(code) || /\btraceback\.print_exc\s*\(/.test(code)) {
+      pyHits.push(file);
+    }
+  }
+  assert.deepEqual(pyHits, [], `Raw print() or traceback.print_exc() found in: ${pyHits.join(', ')}`);
+
+  const ledgerIndex = readFileSync('functions-ledger/src/index.ts', 'utf8');
+  assert.ok(ledgerIndex.includes('memory: "256MiB"'), 'functions-ledger index.ts must preserve 256MiB memory limit');
+  assert.ok(ledgerIndex.includes('preferRest: true'), 'functions-ledger index.ts must preserve preferRest cold-start setting');
+});
+
+await test('Express logger middleware emits canonical JSON and propagates X-Request-Id & X-Cloud-Trace-Context to AGY relay', async () => {
+  const emitted = [];
+  const mw = createRequestLoggerMiddleware({
+    logFn: (sev, msg, fields) => {
+      const entry = formatLogEntry(sev, msg, fields);
+      emitted.push(entry);
+      return entry;
+    }
+  });
+
+  const forwarded = [];
+  const relay = createRexRelay({
+    env: { AGY_REX_SERVICE_URL: 'https://agy.example.run.app' },
+    fetchImpl: async (url, init) => {
+      forwarded.push({ url, init });
+      return {
+        status: 200,
+        headers: { get: () => 'application/json' },
+        text: async () => JSON.stringify({ reply: 'Rawr!' })
+      };
+    }
+  });
+
+  const req = Object.assign(Readable.from([Buffer.from('{"message":"hi"}')]), {
+    method: 'POST',
+    originalUrl: '/api/rex/chat?debug=1',
+    path: '/chat',
+    headers: {
+      'content-type': 'application/json',
+      'x-request-id': 'req-trace-12345',
+      'x-cloud-trace-context': '105445aa7843bc8bf206b12000100000/1;o=1'
+    }
+  });
+  const res = Object.assign(new EventEmitter(), {
+    statusCode: 200,
+    headers: {},
+    body: undefined,
+    status(c) { this.statusCode = c; return this; },
+    setHeader(k, v) { this.headers[k.toLowerCase()] = v; },
+    json(o) { this.body = o; this.emit('finish'); return this; },
+    send(b) { this.body = b; this.emit('finish'); return this; }
+  });
+
+  await new Promise((resolve, reject) => {
+    mw(req, res, async () => {
+      try {
+        await relay(req, res, () => assert.fail('relay should handle /chat'));
+        resolve();
+      } catch (e) {
+        reject(e);
+      }
+    });
+  });
+
+  assert.equal(forwarded.length, 1);
+  assert.equal(forwarded[0].init.headers['X-Request-Id'], 'req-trace-12345');
+  assert.equal(forwarded[0].init.headers['X-Cloud-Trace-Context'], '105445aa7843bc8bf206b12000100000/1;o=1');
+  assert.equal(res.headers['x-request-id'], 'req-trace-12345');
+
+  assert.equal(emitted.length, 1);
+  const log = emitted[0];
+  assert.equal(log.severity, 'INFO');
+  assert.equal(log.service, 'little-heroes-web');
+  assert.equal(log.event, 'http_request');
+  assert.equal(log.requestId, 'req-trace-12345');
+  assert.equal(log.status, 200);
+  assert.equal(typeof log.latencyMs, 'number');
+  assert.equal(log.path, '/api/rex/chat');
+  assert.ok(log['logging.googleapis.com/trace'].includes('105445aa7843bc8bf206b12000100000'));
+});
+
+await test('Express logger redacts PINs, authorization headers, passkeys, and child chat text', () => {
+  const lines = [];
+  const streams = {
+    stdout: { write: (s) => lines.push(s) },
+    stderr: { write: (s) => lines.push(s) }
+  };
+  writeLog('INFO', 'audit check', {
+    event: 'security_check',
+    pin: '9876',
+    newPin: '4321',
+    authorization: 'Bearer super-secret-jwt-token',
+    passkey: 'webauthn-secret-blob',
+    childMessage: 'My secret diary message from Leo',
+    transcript: 'spoken child audio transcript',
+    safeField: 'allowed-value'
+  }, streams);
+
+  assert.equal(lines.length, 1);
+  const raw = lines[0];
+  assert.equal(raw.trim().includes('\n'), false, 'must be single-line JSON');
+  for (const secret of ['9876', '4321', 'super-secret-jwt-token', 'webauthn-secret-blob', 'secret diary message', 'spoken child audio']) {
+    assert.ok(!raw.includes(secret), `Secret leaked in Express JSON log: ${secret}`);
+  }
+  const parsed = JSON.parse(raw);
+  assert.equal(parsed.safeField, 'allowed-value');
+  assert.equal(parsed.pin, '[REDACTED]');
+  assert.equal(parsed.authorization, '[REDACTED]');
+  assert.equal(parsed.childMessage, '[REDACTED]');
+});
+
+await test('Cloudflare Worker emits canonical JSON completion logs on every response path', async () => {
+  const logs = [];
+  const orig = { log: console.log, warn: console.warn, error: console.error };
+  const capture = (lvl) => (line) => {
+    assert.equal(typeof line, 'string');
+    assert.equal(line.includes('\n'), false, 'Worker log line must be single-line JSON');
+    logs.push({ lvl, parsed: JSON.parse(line) });
+  };
+  console.log = capture('log');
+  console.warn = capture('warn');
+  console.error = capture('error');
+
+  const allowedOrigin = 'http://localhost:3000';
+  const fakePng = 'data:image/png;base64,' + Buffer.alloc(700, 1).toString('base64');
+  const fakeImgBytes = new Uint8Array(1500).fill(0x55);
+  fakeImgBytes[0] = 0x89;
+  fakeImgBytes[1] = 0x50;
+
+  try {
+    // 1. Health 200
+    await cfWorker.default.fetch(new Request('https://w.test/health', {
+      method: 'GET',
+      headers: { 'X-Request-Id': 'cf-health-1' }
+    }), { AI: { run: async () => fakeImgBytes } }); // healthy only with the AI binding (#237)
+
+    // 2. 405 Method Not Allowed
+    await cfWorker.default.fetch(new Request('https://w.test/unknown', {
+      method: 'DELETE',
+      headers: { 'X-Request-Id': 'cf-405-1' }
+    }), {});
+
+    // 3. 403 Origin Forbidden
+    await cfWorker.default.fetch(new Request('https://w.test/', {
+      method: 'POST',
+      headers: { Origin: 'https://evil.example', 'X-Request-Id': 'cf-403-1' }
+    }), {});
+
+    // 4. 429 Rate Limited
+    await cfWorker.default.fetch(new Request('https://w.test/', {
+      method: 'POST',
+      headers: { Origin: allowedOrigin, 'X-Request-Id': 'cf-429-1' }
+    }), { RATE_LIMITER: { limit: async () => ({ success: false }) } });
+
+    // 5. 400 Invalid Prompt
+    await cfWorker.default.fetch(new Request('https://w.test/', {
+      method: 'POST',
+      headers: { Origin: allowedOrigin, 'Content-Type': 'application/json', 'X-Request-Id': 'cf-400-1' },
+      body: JSON.stringify({})
+    }), {});
+
+    // 6. 500 Missing AI binding
+    await cfWorker.default.fetch(new Request('https://w.test/', {
+      method: 'POST',
+      headers: { Origin: allowedOrigin, 'Content-Type': 'application/json', 'X-Request-Id': 'cf-500-1' },
+      body: JSON.stringify({ prompt: 'a friendly dinosaur' })
+    }), {});
+
+    // 7. 502 Edit Failed
+    await cfWorker.default.fetch(new Request('https://w.test/', {
+      method: 'POST',
+      headers: { Origin: allowedOrigin, 'Content-Type': 'application/json', 'X-Request-Id': 'cf-edit-502' },
+      body: JSON.stringify({ mode: 'edit', prompt: 'add a hat', image: fakePng })
+    }), { AI: { run: async () => { throw new Error('model down'); } } });
+
+    // 8. 200 Edit Succeeded
+    await cfWorker.default.fetch(new Request('https://w.test/', {
+      method: 'POST',
+      headers: { Origin: allowedOrigin, 'Content-Type': 'application/json', 'X-Request-Id': 'cf-edit-200' },
+      body: JSON.stringify({ mode: 'edit', prompt: 'add a hat', image: fakePng, format: 'json' })
+    }), { AI: { run: async () => fakeImgBytes } });
+
+    // 9. 200 Generate Succeeded
+    await cfWorker.default.fetch(new Request('https://w.test/', {
+      method: 'POST',
+      headers: { Origin: allowedOrigin, 'Content-Type': 'application/json', 'X-Request-Id': 'cf-gen-200' },
+      body: JSON.stringify({ prompt: 'a friendly dinosaur in space', format: 'json' })
+    }), { AI: { run: async () => fakeImgBytes } });
+  } finally {
+    Object.assign(console, orig);
+  }
+
+  const byReq = (id) => logs.filter((l) => l.parsed.requestId === id && l.parsed.status !== null);
+  const expected = [
+    ['cf-health-1', 'INFO', 200],
+    ['cf-405-1', 'WARNING', 405],
+    ['cf-403-1', 'WARNING', 403],
+    ['cf-429-1', 'WARNING', 429],
+    ['cf-400-1', 'WARNING', 400],
+    ['cf-500-1', 'ERROR', 500],
+    ['cf-edit-502', 'ERROR', 502],
+    ['cf-edit-200', 'INFO', 200],
+    ['cf-gen-200', 'INFO', 200]
+  ];
+  for (const [id, sev, status] of expected) {
+    const matches = byReq(id);
+    assert.equal(matches.length, 1, `Expected 1 completion log for ${id}, got ${matches.length}`);
+    const entry = matches[0].parsed;
+    assert.equal(entry.severity, sev, `${id} severity`);
+    assert.equal(entry.service, 'little-heroes-image-worker');
+    assert.equal(entry.status, status, `${id} status`);
+    assert.equal(typeof entry.latencyMs, 'number', `${id} latencyMs`);
+    assert.ok(!JSON.stringify(entry).includes('friendly dinosaur in space'), 'Worker log must not leak prompt text');
+  }
+});
+
+await test('functions-ledger dispatchLedgerAction & runNightlyReconcile emit structured audit logs without leaking PINs', async () => {
+  if (!existsSync('functions-ledger/lib/handler.js')) {
+    // Before functions-ledger is built (e.g. root CI test step), verify source wiring statically.
+    const handlerSrc = readFileSync('functions-ledger/src/handler.ts', 'utf8');
+    const indexSrc = readFileSync('functions-ledger/src/index.ts', 'utf8');
+    const reconcileSrc = readFileSync('functions-ledger/src/reconcileNightly.ts', 'utf8');
+    const loggingSrc = readFileSync('functions-ledger/src/logging.ts', 'utf8');
+    assert.ok(loggingSrc.includes('firebase-functions/logger'), 'functions-ledger/src/logging.ts must use firebase-functions/logger');
+    assert.ok(indexSrc.includes('extractRequestId'), 'functions-ledger/src/index.ts must extract requestId');
+    assert.ok(handlerSrc.includes('logLedgerInfo("ledger_action"'), 'handler.ts must log every ledger action');
+    assert.ok(handlerSrc.includes('logLedgerWarn("ledger_action_rejected"'), 'handler.ts must log rejected ledger actions');
+    assert.ok(reconcileSrc.includes('logLedgerError("reconcile_drift"'), 'reconcileNightly.ts must log drift errors');
+    return;
+  }
+  const { dispatchLedgerAction } = require('../functions-ledger/lib/handler.js');
+  const { redactLedgerFields } = require('../functions-ledger/lib/logging.js');
+  const { runNightlyReconcile } = require('../functions-ledger/lib/reconcileNightly.js');
+
+  const captured = [];
+  const origStdout = process.stdout.write.bind(process.stdout);
+  const origStderr = process.stderr.write.bind(process.stderr);
+  const hook = (chunk) => {
+    const text = String(chunk).trim();
+    for (const line of text.split('\n')) {
+      if (line.startsWith('{')) {
+        try { captured.push(JSON.parse(line)); } catch { /* ignore non-JSON */ }
+      }
+    }
+    return true;
+  };
+  process.stdout.write = hook;
+  process.stderr.write = hook;
+
+  try {
+    // 1. Unauthenticated rejection
+    await assert.rejects(
+      () => dispatchLedgerAction({}, null, { action: 'verifyParentPin', code: 'HERO-1234', args: { pin: '7777' } }, { requestId: 'ledger-unauth-1' }),
+      /Authentication required/
+    );
+
+    // 2. Unsupported action rejection
+    const minimalDb = { collection: () => ({ doc: () => ({}) }) };
+    await assert.rejects(
+      () => dispatchLedgerAction(minimalDb, { uid: 'u1', email: null, emailVerified: false, signInProvider: 'anonymous' }, { action: 'nonexistentAction', code: 'HERO-1234', args: { pin: '8888' } }, { requestId: 'ledger-bad-1' }),
+      /Unsupported ledger action/
+    );
+
+    // 3. Nightly reconcile drift log (using lightweight mock db)
+    const hhRef = {
+      collection: (name) => {
+        if (name === 'wallets') {
+          return {
+            get: async () => ({ docs: [{ id: 'hero_1' }] }),
+            doc: () => ({
+              get: async () => ({
+                exists: true,
+                data: () => ({ version: 2, balances: { GOLD_POINTS: 500 }, held: { GOLD_POINTS: 0 }, pets: {} })
+              })
+            })
+          };
+        }
+        if (name === 'ledger_checkpoints') {
+          return {
+            doc: () => ({ get: async () => ({ exists: false }), set: async () => {} })
+          };
+        }
+        if (name === 'ledger_transactions') {
+          return {
+            where: () => ({
+              where: () => ({
+                orderBy: () => ({
+                  get: async () => ({ size: 0, docs: [], forEach: () => {} })
+                })
+              })
+            })
+          };
+        }
+        if (name === 'ledger_reports') {
+          return { doc: () => ({ set: async () => {} }) };
+        }
+        return { doc: () => ({ get: async () => ({ exists: false, data: () => ({}) }), set: async () => {} }) };
+      }
+    };
+    const mockDb = {
+      collection: () => ({
+        doc: () => hhRef,
+        where: () => ({
+          get: async () => ({
+            docs: [{ id: 'HERO-9999', ref: hhRef }]
+          })
+        })
+      })
+    };
+    const summary = await runNightlyReconcile(mockDb, '2026-12-09', 'reconcile-req-1');
+    assert.equal(summary.driftsFound, 1);
+  } finally {
+    process.stdout.write = origStdout;
+    process.stderr.write = origStderr;
+  }
+
+  const unauthLog = captured.find((c) => c.requestId === 'ledger-unauth-1');
+  assert.ok(unauthLog, 'Expected audit log for unauthenticated verifyParentPin');
+  assert.equal(unauthLog.severity, 'WARNING');
+  assert.equal(unauthLog.service, 'little-heroes-ledger');
+  assert.equal(unauthLog.action, 'verifyParentPin');
+  assert.match(unauthLog.householdCode, /^hh_[0-9a-f]{10}$/, 'household code is logged as a one-way tag');
+  assert.equal(unauthLog.status, 401);
+  assert.equal(typeof unauthLog.latencyMs, 'number');
+  assert.ok(!JSON.stringify(unauthLog).includes('7777'), 'PIN must never appear in ledger logs');
+
+  const badLog = captured.find((c) => c.requestId === 'ledger-bad-1');
+  assert.ok(badLog, 'Expected audit log for unsupported ledger action');
+  assert.equal(badLog.status, 400);
+  assert.ok(!JSON.stringify(badLog).includes('8888'), 'PIN must never appear in ledger logs');
+
+  const driftLog = captured.find((c) => c.requestId === 'reconcile-req-1' && c.event === 'reconcile_drift');
+  assert.ok(driftLog, 'Expected structured ERROR log for reconcile drift');
+  assert.equal(driftLog.severity, 'ERROR');
+  assert.match(driftLog.householdCode, /^hh_[0-9a-f]{10}$/, 'household code is logged as a one-way tag');
+  assert.equal(driftLog.heroId, 'hero_1');
+  assert.ok(driftLog.driftCount >= 1);
+
+  const redacted = redactLedgerFields({ pin: '1234', passkey: 'pk-secret', authorization: 'Bearer tok', action: 'setParentPin' });
+  assert.equal(redacted.pin, '[REDACTED]');
+  assert.equal(redacted.passkey, '[REDACTED]');
+  assert.equal(redacted.authorization, '[REDACTED]');
+  assert.equal(redacted.action, 'setParentPin');
+});
+
+await test('functions/lib/logging.js middleware emits Cloud Logging JSON and redacts secrets', () => {
+  if (!existsSync('functions/lib/logging.js')) {
+    const loggingSrc = readFileSync('functions/src/logging.ts', 'utf8');
+    const voiceSrc = readFileSync('functions/src/voiceApi.ts', 'utf8');
+    const petSrc = readFileSync('functions/src/petCompanion.ts', 'utf8');
+    assert.ok(loggingSrc.includes('firebase-functions/logger'), 'functions/src/logging.ts must use firebase-functions/logger');
+    assert.ok(voiceSrc.includes('createRequestLoggingMiddleware()'), 'voiceApi.ts must mount request logging middleware');
+    assert.ok(petSrc.includes('logInfo("chat_reply_diagnostics"'), 'petCompanion.ts must use structured logInfo');
+    return;
+  }
+  const { createRequestLoggingMiddleware, redactFields } = require('../functions/lib/logging.js');
+  const captured = [];
+  const origStdout = process.stdout.write.bind(process.stdout);
+  const origStderr = process.stderr.write.bind(process.stderr);
+  const hook = (chunk) => {
+    const text = String(chunk).trim();
+    for (const line of text.split('\n')) {
+      if (line.startsWith('{')) {
+        try { captured.push(JSON.parse(line)); } catch { /* ignore */ }
+      }
+    }
+    return true;
+  };
+  process.stdout.write = hook;
+  process.stderr.write = hook;
+
+  try {
+    const mw = createRequestLoggingMiddleware();
+    const req = {
+      method: 'POST',
+      originalUrl: '/api/gemini/bedtime-story',
+      headers: {
+        'x-request-id': 'fn-voice-99',
+        'x-cloud-trace-context': 'abcdef1234567890/1;o=1'
+      }
+    };
+    const res = Object.assign(new EventEmitter(), {
+      statusCode: 200,
+      headers: {},
+      setHeader(k, v) { this.headers[k.toLowerCase()] = v; }
+    });
+    mw(req, res, () => {
+      res.emit('finish');
+    });
+    assert.equal(res.headers['x-request-id'], 'fn-voice-99');
+  } finally {
+    process.stdout.write = origStdout;
+    process.stderr.write = origStderr;
+  }
+
+  const entry = captured.find((c) => c.requestId === 'fn-voice-99');
+  assert.ok(entry, 'Expected firebase-functions/logger JSON entry for voiceApi request');
+  assert.equal(entry.severity, 'INFO');
+  assert.equal(entry.service, 'little-heroes-functions');
+  assert.equal(entry.event, 'http_request');
+  assert.equal(entry.status, 200);
+  assert.equal(typeof entry.latencyMs, 'number');
+
+  const red = redactFields({ childMessage: 'hi rex', authorization: 'Bearer abc', pin: '0000' });
+  assert.equal(red.childMessage, '[REDACTED]');
+  assert.equal(red.authorization, '[REDACTED]');
+  assert.equal(red.pin, '[REDACTED]');
+});
+
+await test('Python AGY logging_config + FastAPI middleware emits single-line JSON with requestId, trace, and redaction', () => {
+  const pyScript = `
+import asyncio, io, json, logging, sys
+sys.path.insert(0, 'little-heroes-agy-service')
+from logging_config import (
+    CloudLoggingJsonFormatter,
+    build_uvicorn_log_config,
+    install_request_logging,
+    redact_fields,
+)
+
+# 1. Verify Uvicorn log config wires CloudLoggingJsonFormatter
+cfg = build_uvicorn_log_config()
+assert cfg['formatters']['json']['()'] == 'logging_config.CloudLoggingJsonFormatter'
+for name in ('uvicorn', 'uvicorn.error', 'uvicorn.access'):
+    assert name in cfg['loggers']
+
+# 2. Verify HTTP middleware correlates X-Request-Id & X-Cloud-Trace-Context and logs single-line JSON
+stream = io.StringIO()
+handler = logging.StreamHandler(stream)
+handler.setFormatter(CloudLoggingJsonFormatter())
+http_logger = logging.getLogger('little_heroes.test_http')
+http_logger.handlers = [handler]
+http_logger.setLevel(logging.INFO)
+http_logger.propagate = False
+
+try:
+    from fastapi import FastAPI
+    HAS_FASTAPI = True
+except ImportError:
+    HAS_FASTAPI = False
+
+if HAS_FASTAPI:
+    app = FastAPI()
+    install_request_logging(app, logger_name='little_heroes.test_http')
+
+    @app.get('/api/rex/health')
+    async def health():
+        return {'status': 'ok'}
+
+    @app.post('/api/rex/chat')
+    async def chat_err():
+        try:
+            raise RuntimeError('upstream timeout')
+        except Exception:
+            http_logger.error('Rex chat unhandled error', exc_info=True, extra={'event': 'rex_chat_error', 'status': 503, 'childMessage': 'secret kid text', 'authorization': 'Bearer xyz'})
+        return {'error': 'unavailable'}
+
+    async def call_asgi(method, path, headers):
+        sent = []
+        scope = {
+            'type': 'http',
+            'asgi': {'version': '3.0'},
+            'http_version': '1.1',
+            'method': method,
+            'scheme': 'http',
+            'path': path,
+            'raw_path': path.encode(),
+            'query_string': b'',
+            'headers': [(k.lower().encode(), v.encode()) for k, v in headers.items()],
+            'client': ('127.0.0.1', 12345),
+            'server': ('testserver', 80),
+        }
+        async def receive():
+            return {'type': 'http.request', 'body': b'', 'more_body': False}
+        async def send(msg):
+            sent.append(msg)
+        await app(scope, receive, send)
+        return sent
+
+    async def main():
+        sent1 = await call_asgi('GET', '/api/rex/health', {'X-Request-Id': 'req-trace-12345', 'X-Cloud-Trace-Context': 'deadbeef01234567/1;o=1'})
+        start1 = next(m for m in sent1 if m['type'] == 'http.response.start')
+        hdrs1 = {k.decode().lower(): v.decode() for k, v in start1['headers']}
+        assert hdrs1.get('x-request-id') == 'req-trace-12345'
+
+        await call_asgi('POST', '/api/rex/chat', {'X-Request-Id': 'req-err-999'})
+
+    asyncio.run(main())
+else:
+    # Stdlib-only fallback (e.g. CI without fastapi installed): exercise the real install_request_logging middleware directly.
+    class FakeApp:
+        def __init__(self):
+            self.mw = None
+        def middleware(self, kind):
+            assert kind == 'http'
+            def dec(fn):
+                self.mw = fn
+                return fn
+            return dec
+
+    class FakeUrl:
+        def __init__(self, path):
+            self.path = path
+
+    class FakeReq:
+        def __init__(self, method, path, headers):
+            self.method = method
+            self.url = FakeUrl(path)
+            self.headers = {k.lower(): v for k, v in headers.items()}
+
+    class FakeRes:
+        def __init__(self, status_code=200):
+            self.status_code = status_code
+            self.headers = {}
+
+    fake_app = FakeApp()
+    install_request_logging(fake_app, logger_name='little_heroes.test_http')
+
+    async def main():
+        async def ok_next(req):
+            return FakeRes(200)
+        res1 = await fake_app.mw(FakeReq('GET', '/api/rex/health', {'X-Request-Id': 'req-trace-12345', 'X-Cloud-Trace-Context': 'deadbeef01234567/1;o=1'}), ok_next)
+        assert res1.headers.get('X-Request-Id') == 'req-trace-12345'
+
+        async def err_next(req):
+            try:
+                raise RuntimeError('upstream timeout')
+            except Exception:
+                http_logger.error('Rex chat unhandled error', exc_info=True, extra={'event': 'rex_chat_error', 'status': 503, 'childMessage': 'secret kid text', 'authorization': 'Bearer xyz'})
+            return FakeRes(200)
+        await fake_app.mw(FakeReq('POST', '/api/rex/chat', {'X-Request-Id': 'req-err-999'}), err_next)
+
+    asyncio.run(main())
+
+lines = [l for l in stream.getvalue().splitlines() if l.strip()]
+assert len(lines) == 3, f'Expected 3 single-line JSON logs, got {len(lines)}: {lines}'
+parsed = [json.loads(l) for l in lines]
+
+# Health log
+assert parsed[0]['severity'] == 'INFO'
+assert parsed[0]['service'] == 'little-heroes-agy-service'
+assert parsed[0]['event'] == 'http_request'
+assert parsed[0]['requestId'] == 'req-trace-12345'
+assert parsed[0]['status'] == 200
+assert isinstance(parsed[0]['latencyMs'], (int, float))
+assert 'deadbeef01234567' in parsed[0]['logging.googleapis.com/trace']
+
+# Error log inside /api/rex/chat
+err_log = parsed[1]
+assert err_log['severity'] == 'ERROR'
+assert err_log['event'] == 'rex_chat_error'
+assert err_log['requestId'] == 'req-err-999'
+assert err_log['errorType'] == 'RuntimeError'
+assert 'upstream timeout' in err_log['errorMessage']
+assert 'secret kid text' not in lines[1]
+assert 'Bearer xyz' not in lines[1]
+assert err_log['childMessage'] == '[REDACTED]'
+assert err_log['authorization'] == '[REDACTED]'
+
+# Redaction direct test
+red = redact_fields({'pin': '5555', 'authorization': 'Bearer tok', 'child_message': 'hello', 'ok': True})
+assert red == {'pin': '[REDACTED]', 'authorization': '[REDACTED]', 'child_message': '[REDACTED]', 'ok': True}
+print('PYTHON_LOGGING_OK')
+`;
+  const res = spawnSync('python3', ['-c', pyScript], { encoding: 'utf8' });
+  assert.equal(res.status, 0, `Python test failed:\nstdout: ${res.stdout}\nstderr: ${res.stderr}`);
+  assert.ok(res.stdout.includes('PYTHON_LOGGING_OK'));
+});
+
+await test('logs never carry household join codes, child names, emails or chat text, and API requests get a completion line', async () => {
+  const { redactFields } = await import('../server/logger.js');
+  const out = JSON.stringify(redactFields({ householdCode: 'HERO-1234', syncCode: 'HERO-1234', code: 'HERO-1234', childName: 'Ava', email: 'a@b.example', idToken: 'tok', userMessage: 'my secret chat', text: 'hi', reply: 'hello kid', status: 200 }));
+  for (const leaked of ['HERO-1234', 'Ava', 'a@b.example', 'my secret chat', 'hello kid']) assert.ok(!out.includes(leaked), `server logger leaked ${leaked}: ${out}`);
+  assert.ok(out.includes('"status":200'), 'non-sensitive fields stay');
+
+  const ledgerLog = readFileSync('functions-ledger/src/logging.ts', 'utf8');
+  assert.match(ledgerLog, /HOUSEHOLD_CODE_KEY_RE[\s\S]*householdTag\(val\)/, 'ledger logs tag household codes instead of writing them');
+  assert.ok(!/drift detected in \$\{code\}/.test(readFileSync('functions-ledger/src/reconcileNightly.ts', 'utf8')), 'reconcile message must not embed the household code');
+
+  const py = readFileSync('little-heroes-agy-service/logging_config.py', 'utf8');
+  for (const k of ['email', 'childname', 'householdcode', 'synccode', 'reply', 'audiobase64']) assert.ok(py.includes(k), `python redaction covers ${k}`);
+  assert.ok(/payload\.update\(redact_fields\(fields\)\)/.test(readFileSync('little-heroes-agy-service/main.py', 'utf8')), 'log_json redacts its fields');
+
+  assert.ok(/app\.use\('\/api', createRequestLoggerMiddleware\(\)\)/.test(readFileSync('server.js', 'utf8')), 'server.js mounts API request logging');
+});
+
+if (failures) {
+  console.error(`\n❌ ${failures} structured JSON logging test(s) failed`);
+  process.exit(1);
+}
+console.log('\n✅ All structured native JSON logging checks passed');

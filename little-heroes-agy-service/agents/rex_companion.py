@@ -16,7 +16,11 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import os
+import sys
+
+logger = logging.getLogger(__name__)
 from typing import Any, Optional
 
 from google.antigravity import Agent, LocalAgentConfig, types
@@ -228,7 +232,10 @@ async def _load_pre_turn_state(
     if isinstance(conv_result, BaseException):
         if isinstance(conv_result, (KeyboardInterrupt, SystemExit, asyncio.CancelledError)):
             raise conv_result
-        print(f"⚠️  {log_prefix} Could not load conversation id: {conv_result}")
+        logger.warning(
+            "Rex could not load conversation id",
+            extra={"event": "rex_conversation_load_error", "prefix": log_prefix, "error": str(conv_result)[:300]},
+        )
         conversation_id = None
     else:
         conversation_id = conv_result
@@ -236,7 +243,10 @@ async def _load_pre_turn_state(
     if isinstance(mem_result, BaseException):
         if isinstance(mem_result, (KeyboardInterrupt, SystemExit, asyncio.CancelledError)):
             raise mem_result
-        print(f"⚠️  {log_prefix} Could not load memory: {mem_result}")
+        logger.warning(
+            "Rex could not load memory",
+            extra={"event": "rex_memory_load_error", "prefix": log_prefix, "error": str(mem_result)[:300]},
+        )
         rex_memory: dict[str, Any] = {}
     else:
         rex_memory = mem_result or {}
@@ -281,7 +291,10 @@ async def chat_with_rex(
         # If resume failed (e.g. session file missing on this Cloud Run instance),
         # retry once with a clean conversation rather than returning fallback.
         if conversation_id is not None:
-            print(f"⚠️  [Rex] Resume turn failed ({exc}); starting fresh session...")
+            logger.warning(
+                "Rex resume turn failed; starting fresh session",
+                extra={"event": "rex_resume_failed", "error": str(exc)[:300]},
+            )
             return await _run_rex_turn(
                 message=message,
                 hero_id=hero_id,
@@ -319,7 +332,10 @@ async def chat_with_rex_audio(
         )
     except Exception as exc:  # noqa: BLE001
         if conversation_id is not None:
-            print(f"⚠️  [Rex Audio] Resume turn failed ({exc}); starting fresh session...")
+            logger.warning(
+                "Rex audio resume turn failed; starting fresh session",
+                extra={"event": "rex_audio_resume_failed", "error": str(exc)[:300]},
+            )
             return await _run_rex_turn(
                 message=None,
                 hero_id=hero_id,
@@ -390,7 +406,11 @@ def _log_agy_turn_usage(
             "budgetExceeded": bool(budget_exceeded),
             **tokens,
         }
-        print(json.dumps(payload, separators=(",", ":")))
+        if logger.hasHandlers() or logging.getLogger().hasHandlers():
+            logger.info("Gemini usage", extra=payload)
+        else:
+            sys.stdout.write(json.dumps({"severity": "INFO", "message": "Gemini usage", "service": "little-heroes-agy", **payload}, separators=(",", ":")) + "\n")
+            sys.stdout.flush()
         return payload
     except Exception:  # noqa: BLE001
         return None
@@ -443,7 +463,10 @@ async def _run_rex_turn(
                     save_dir_base=AGY_SAVE_DIR_BASE,
                 )
             except Exception as exc:  # noqa: BLE001
-                print(f"⚠️  [Rex] Could not save conversation id: {exc}")
+                logger.warning(
+                    "Rex could not save conversation id",
+                    extra={"event": "rex_conversation_save_error", "error": str(exc)[:300]},
+                )
 
             # Check for budget violations
             budget_stop_reasons = {
@@ -461,7 +484,10 @@ async def _run_rex_turn(
                 budget_exceeded=budget_exceeded,
             )
             if budget_exceeded:
-                print(f"⚠️  [Rex] Budget limit hit: {response.stop_reason}")
+                logger.warning(
+                    "Rex budget limit hit",
+                    extra={"event": "rex_budget_limit", "stopReason": str(response.stop_reason)},
+                )
                 return FALLBACK_REPLY
 
             # Determine effective name for memory retention and response sanitization
@@ -481,7 +507,10 @@ async def _run_rex_turn(
                 try:
                     await save_rex_fact_async(hero_id, household_id, "child_name", effective_name)
                 except Exception as exc:  # noqa: BLE001
-                    print(f"⚠️  [Rex] Could not save child name to memory: {exc}")
+                    logger.warning(
+                        "Rex could not save child name to memory",
+                        extra={"event": "rex_name_save_error", "error": str(exc)[:300]},
+                    )
 
             # Parse structured output
             data = await response.structured_output()

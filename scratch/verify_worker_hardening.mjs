@@ -46,7 +46,18 @@ await test('logs are one JSON line per event, at the right level', () => {
     worker.logEvent('log', 'image_generated', { model: 'm', bytes: 10 });
   } finally { Object.assign(console, orig); }
   assert.deepEqual(seen.map(s => s[0]), ['warn', 'error', 'log']);
-  assert.deepEqual(JSON.parse(seen[0][1]), { event: 'model_failed', model: 'm', message: 'boom' });
+  assert.deepEqual(JSON.parse(seen[0][1]), {
+    severity: 'WARNING',
+    message: 'boom',
+    service: 'little-heroes-image-worker',
+    event: 'model_failed',
+    requestId: null,
+    status: null,
+    latencyMs: null,
+    model: 'm'
+  });
+  assert.equal(JSON.parse(seen[1][1]).severity, 'ERROR');
+  assert.equal(JSON.parse(seen[2][1]).severity, 'INFO');
 });
 
 await test('the source logs structured events only and keeps internal error text out of responses', () => {

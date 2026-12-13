@@ -4,6 +4,7 @@
 import { parseJsonLoose, countWords } from './json.js';
 import { cleanField, validateChapter } from './safety.js';
 import { toneGuide, beatStage, heroPronounRule, petRule, avoidRule } from './bible.js';
+import { emitStoryWarning } from './log.js';
 
 const PALETTE_RE = /\b(pink|purple|magenta|violet|lavender)\b/i;
 const MIN_WORDS = 70;
@@ -132,7 +133,7 @@ function firstSentence(text, max = 200) {
  * Returns { ok: true, chapter, attempts } or { ok: false, issues, attempts }.
  * `generate(prompt, opts)` must resolve to model text.
  */
-export async function writeChapter({ generate, request, bible, chapterIndex, previous = [], maxAttempts = 3 }) {
+export async function writeChapter({ generate, request, bible, chapterIndex, previous = [], maxAttempts = 3, logger }) {
   let issues = [];
   let attempts = 0;
   while (attempts < maxAttempts) {
@@ -145,7 +146,11 @@ export async function writeChapter({ generate, request, bible, chapterIndex, pre
       );
       parsed = parseJsonLoose(text);
     } catch (err) {
-      console.warn(`Chapter ${chapterIndex + 1} generation error (attempt ${attempts}):`, err?.message || err);
+      emitStoryWarning(logger, 'story_chapter_generation_error', `Chapter ${chapterIndex + 1} generation error (attempt ${attempts})`, {
+        chapterIndex,
+        attempt: attempts,
+        error: String(err?.message || err).slice(0, 300)
+      });
       issues = ['generation-error'];
       continue;
     }

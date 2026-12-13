@@ -9,6 +9,7 @@ import { isFamilyNetworkRequest } from './localAiService.js';
 import { calendarService as defaultCalendar } from './calendarService.js';
 import { listHeroes, DEFAULT_TIME_ZONE, dayKey } from '../shared/familyInsights.js';
 import { buildFridgeSnapshot } from '../shared/fridgeSnapshot.js';
+import { logger } from './logger.js';
 import { getCurrentWeeklyChallenge } from '../src/data/hygieneBossesData.js';
 import { buildHouseholdMealDays, getSchoolMenu } from './mealsService.js';
 import { weatherService as defaultWeather } from './weatherService.js';
@@ -42,14 +43,14 @@ export function createFridgeHandler({ env = process.env, fetchHouseholdImpl = fe
       try {
         plan = await calendar.plan(listHeroes(state), { days: 7, month: true });
       } catch (err) {
-        console.warn('Fridge: calendar unavailable:', err?.message || err);
+        logger.warn('Fridge: calendar unavailable', { event: 'fridge_calendar_unavailable', error: String(err?.message || err).slice(0, 300) });
       }
       let meals = null;
       try {
         // This week's school breakfast/lunch plus the family's planned meals (Mon-Fri + planned weekends).
         meals = await buildHouseholdMealDays(state, { from: dayKey(now(), timeZone), days: 8, env, schoolMenu });
       } catch (err) {
-        console.warn('Fridge: meals unavailable:', err?.message || err);
+        logger.warn('Fridge: meals unavailable', { event: 'fridge_meals_unavailable', error: String(err?.message || err).slice(0, 300) });
       }
       // The calendar plan carries the forecast; without a calendar, ask for it directly.
       const forecast = plan?.weather ? null : await weather?.get?.().catch(() => null);
@@ -59,7 +60,7 @@ export function createFridgeHandler({ env = process.env, fetchHouseholdImpl = fe
       cache = { at: now(), body };
       return res.json(body);
     } catch (err) {
-      console.warn('Fridge snapshot failed:', err?.message || err);
+      logger.warn('Fridge snapshot failed', { event: 'fridge_snapshot_error', status: cache.body ? 200 : 502, error: String(err?.message || err).slice(0, 300) });
       if (cache.body) return res.json({ ...cache.body, stale: true });
       return res.status(502).json({ error: 'Could not read the household right now' });
     }

@@ -153,23 +153,30 @@ export function redactTargetUrl(rawUrl) {
 }
 
 function defaultEmit(severity, line) {
-  if (severity === 'ERROR') console.error(line);
-  else if (severity === 'WARNING') console.warn(line);
-  else console.log(line);
+  const isErr = severity === 'WARNING' || severity === 'ERROR' || severity === 'CRITICAL';
+  const stream = isErr ? process.stderr : process.stdout;
+  if (stream && typeof stream.write === 'function') {
+    stream.write(`${line}\n`);
+  }
 }
 
 export function structuredLog(severity, event, fields = {}, { ctx = null, env = process.env, logger = null } = {}) {
   const active = ctx || getTraceContext();
   const level = String(severity || 'INFO').toUpperCase();
+  const service = env?.K_SERVICE || 'little-heroes-web';
   const payload = {
     severity: level,
+    message: typeof fields?.message === 'string' && fields.message ? fields.message : String(event || 'log'),
+    service,
     event,
     ...(active ? {
       traceId: active.traceId,
       spanId: active.spanId,
       requestId: active.requestId,
       'logging.googleapis.com/trace': active.gcpTrace || formatGcpTrace(active.traceId, env)
-    } : {}),
+    } : { requestId: null }),
+    status: fields?.status !== undefined ? fields.status : null,
+    latencyMs: fields?.latencyMs !== undefined ? fields.latencyMs : (fields?.durationMs !== undefined ? fields.durationMs : null),
     ...fields
   };
   const line = JSON.stringify(payload);

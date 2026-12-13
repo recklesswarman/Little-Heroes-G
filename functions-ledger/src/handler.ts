@@ -18,6 +18,14 @@ import {
   handlePasskeyAuthFinish,
   handleRemovePasskey
 } from "./passkeys";
+import {
+  errorSummary,
+  extractRequestId,
+  logLedgerError,
+  logLedgerInfo,
+  logLedgerWarn,
+  statusFromError
+} from "./logging";
 
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 const core = require("./core/core.js");
@@ -32,6 +40,7 @@ const MAX_BOUND = 100_000;
 
 export interface DispatchOptions {
   nowMs?: number;
+  requestId?: string;
   verifyPasskeyAuth?: Parameters<typeof handlePasskeyAuthFinish>[5];
 }
 
@@ -228,12 +237,99 @@ const LEDGER_MONEY_ACTIONS = new Set([
   "approveReward", "rejectReward", "purchase", "grantItem", "revokeItem", "consume", "spend", "adjust"
 ]);
 
+const LEDGER_AUTH_ACTIONS = new Set([
+  "joinHousehold", "revokeDevice", "verifyParentPin", "setParentPin",
+  "passkeyRegisterBegin", "passkeyRegisterFinish", "passkeyAuthBegin", "passkeyAuthFinish", "removePasskey"
+]);
+
 const LEDGER_PARENT_MONEY_ACTIONS = new Set([
   "openWallet", "closeWallet", "approveTaskPoints", "rejectTask",
   "approveReward", "rejectReward", "revokeItem", "adjust"
 ]);
 
+function ledgerActionCategory(action: string): string {
+  if (LEDGER_MONEY_ACTIONS.has(action)) return "money";
+  if (LEDGER_AUTH_ACTIONS.has(action)) return "auth";
+  if (action === "createHousehold" || action === "upsertCatalog" || action === "upsertRewardRules") return "admin";
+  return "unknown";
+}
+
+function safeHeroId(args: Record<string, unknown>): string | null {
+  const raw = args.heroId;
+  if (typeof raw !== "string") return null;
+  const trimmed = raw.trim().slice(0, 64);
+  return trimmed || null;
+}
 export async function dispatchLedgerAction(
+  db: Firestore,
+  auth: AuthContext | null,
+  rawData: Record<string, unknown>,
+  opts: DispatchOptions = {}
+): Promise<Record<string, unknown>> {
+  const startMs = Date.now();
+  const requestId = (typeof opts.requestId === "string" && opts.requestId.trim())
+    ? opts.requestId.trim().slice(0, 128)
+    : extractRequestId();
+  const action = String(rawData?.action || "").trim();
+  const args = (rawData?.args && typeof rawData.args === "object")
+    ? (rawData.args as Record<string, unknown>)
+    : {};
+  let householdCode: string | null = null;
+  try {
+    if (rawData?.code !== undefined && rawData?.code !== null && String(rawData.code).trim()) {
+      householdCode = normalizeCode(rawData.code);
+    }
+  } catch {
+    householdCode = null;
+  }
+  const heroId = safeHeroId(args);
+  const category = ledgerActionCategory(action);
+
+  try {
+    const result = await executeLedgerAction(db, auth, rawData, opts);
+    const latencyMs = Date.now() - startMs;
+    const txnId = typeof result?.txnId === "string" ? result.txnId : undefined;
+    const alreadyDone = typeof result?.alreadyDone === "boolean" ? result.alreadyDone : undefined;
+    logLedgerInfo("ledger_action", `Ledger action ${action || "unknown"} succeeded`, {
+      requestId,
+      action: action || "unknown",
+      actionCategory: category,
+      householdCode,
+      uid: auth?.uid ?? null,
+      heroId,
+      ...(txnId ? { txnId } : {}),
+      ...(alreadyDone !== undefined ? { alreadyDone } : {}),
+      status: 200,
+      latencyMs,
+    });
+    return result;
+  } catch (err) {
+    const latencyMs = Date.now() - startMs;
+    const status = statusFromError(err);
+    const errorCode = err instanceof HttpsError ? err.code : "internal";
+    const fields = {
+      requestId,
+      action: action || "unknown",
+      actionCategory: category,
+      householdCode,
+      uid: auth?.uid ?? null,
+      heroId,
+      status,
+      errorCode,
+      error: errorSummary(err),
+      latencyMs,
+    };
+    const msg = `Ledger action ${action || "unknown"} failed (${errorCode})`;
+    if (status >= 500) {
+      logLedgerError("ledger_action_error", msg, fields);
+    } else {
+      logLedgerWarn("ledger_action_rejected", msg, fields);
+    }
+    throw err;
+  }
+}
+
+async function executeLedgerAction(
   db: Firestore,
   auth: AuthContext | null,
   rawData: Record<string, unknown>,

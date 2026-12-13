@@ -243,7 +243,9 @@ await test('geminiLiveService classifies 1006/1011 as abnormal reconnectable err
 
   streamLifecycleMonitor.reset();
   const prevWs = globalThis.WebSocket;
+  const prevGetHours = Date.prototype.getHours;
   const createdSockets = [];
+  Date.prototype.getHours = () => 12;
 
   class FakeBrowserWs {
     constructor(url) {
@@ -268,11 +270,7 @@ await test('geminiLiveService classifies 1006/1011 as abnormal reconnectable err
 
   const statuses = [];
   const prevCb = geminiLiveService.onStatusCallback;
-  const prevGetHours = Date.prototype.getHours;
   geminiLiveService.onStatusCallback = (status, msg) => statuses.push({ status, msg });
-  // Pin local clock hour to daytime (noon) so companion bedtime rules (20:00–05:59)
-  // do not block geminiLiveService.connect() when CI runs during evening/night UTC.
-  Date.prototype.getHours = () => 12;
 
   try {
     // Abnormal close (1006)

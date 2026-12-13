@@ -12,6 +12,9 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
+
+logger = logging.getLogger(__name__)
 
 from google.antigravity import ToolContext
 from persistence import get_persistence_executor, save_rex_fact
@@ -28,7 +31,10 @@ def _persist_rex_fact_safe(
     try:
         save_rex_fact(hero_id, household_id, key, value)
     except Exception as exc:  # noqa: BLE001
-        print(f"⚠️  [Rex] Could not persist memory fact: {exc}")
+        logger.warning(
+            "Rex could not persist memory fact",
+            extra={"event": "rex_memory_fact_save_error", "error": str(exc)[:300]},
+        )
 
 
 def _consume_future_exception(fut: asyncio.Future) -> None:
@@ -37,7 +43,10 @@ def _consume_future_exception(fut: asyncio.Future) -> None:
     except asyncio.CancelledError:
         return
     if exc is not None:
-        print(f"⚠️  [Rex] Could not persist memory fact: {exc}")
+        logger.warning(
+            "Rex could not persist memory fact",
+            extra={"event": "rex_memory_fact_save_error", "error": str(exc)[:300]},
+        )
 
 
 # ── Memory Tools ─────────────────────────────────────────────────────────────
@@ -81,7 +90,10 @@ def remember_rex_fact(key: str, value: str, ctx: ToolContext) -> str:
                 )
                 fut.add_done_callback(_consume_future_exception)
             except Exception as exc:  # noqa: BLE001
-                print(f"⚠️  [Rex] Could not persist memory fact: {exc}")
+                logger.warning(
+                    "Rex could not persist memory fact",
+                    extra={"event": "rex_memory_fact_save_error", "error": str(exc)[:300]},
+                )
         else:
             _persist_rex_fact_safe(hero_id, household_id, key, value)
 
