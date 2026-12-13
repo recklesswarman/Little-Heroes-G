@@ -345,7 +345,7 @@ export function renderProfileView() {
               const isSelected = currentHero.id === h.id;
               const kidDiff = h.gameDifficulty || 'medium';
               const hPetId = String(h.activePetId || (h.unlockedPetIds?.[0] || '1'));
-              const hPet = PETS_DATABASE.find((p) => String(p.id) === hPetId) || PETS_DATABASE[0];
+              const hPet = allPets.find((p) => String(p.id) === hPetId) || PETS_DATABASE[0];
 
               return `
               <button data-hero-id="${h.id}" class="select-hero-btn bg-surface-container rounded-3xl p-4 border-3 ${

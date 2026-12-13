@@ -21,7 +21,9 @@ await test('the kid header no longer exposes the raw build SHA cache-purge butto
   assert.ok(!src.includes('forceAppHardRefresh'), 'TopHeader must not invoke forceAppHardRefresh');
 });
 await test('parents get the build and a "Reload latest" button in the parent portal settings', () => {
-  const src = fs.readFileSync(new URL('../src/views/ParentPortalView.js', import.meta.url), 'utf8');
+  // The Safety & Sliders tab markup lives in SettingsTabPanel.js.
+  const src = ['../src/views/ParentPortalView.js', '../src/views/SettingsTabPanel.js']
+    .map((f) => fs.readFileSync(new URL(f, import.meta.url), 'utf8')).join('\n');
   assert.ok(src.includes('parent-reload-latest-btn') && src.includes('getBuildLabel()'));
   assert.ok(/getElementById\('parent-reload-latest-btn'\)\?\.addEventListener\('click'/.test(src));
   assert.ok(src.includes('forceAppHardRefresh'));

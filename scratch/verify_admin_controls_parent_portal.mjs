@@ -7,6 +7,7 @@ import { store } from '../src/state/store.js';
 import { renderTopHeader, getBuildLabel } from '../src/components/TopHeader.js';
 import { initHouseholdModal, renderHouseholdLinkModal } from '../src/components/HouseholdLinkModal.js';
 import { renderParentPortalView, setActiveAdminTab } from '../src/views/ParentPortalView.js';
+import { setActiveSettingsSection } from '../src/views/SettingsTabPanel.js';
 
 let failures = 0;
 function test(name, fn) {
@@ -29,6 +30,7 @@ test('TopHeader omits Household Sync, Fridge Mode, and Build SHA buttons', () =>
 });
 
 test('TopHeader preserves all kid-safe controls and the Parent Portal shield button', () => {
+  store.completeOnboarding();
   const html = renderTopHeader();
   for (const id of [
     'header-profile-btn',
@@ -55,6 +57,7 @@ test('TopHeader.js keeps #header-lock-btn locking the session and removes admin 
 test('ParentPortalView settings tab includes Fridge Display, Reload Latest, and retains Device Link', () => {
   store.unlockParentSession();
   setActiveAdminTab('settings');
+  setActiveSettingsSection('maintenance'); // fridge and reload live under Maintenance
   const html = renderParentPortalView();
   assert.ok(html.includes('id="parent-fridge-mode-btn"'), 'ParentPortalView settings must render Fridge Display button');
   assert.ok(html.includes('id="parent-reload-latest-btn"'), 'ParentPortalView settings must render Reload Latest button');

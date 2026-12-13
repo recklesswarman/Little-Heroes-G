@@ -56,8 +56,8 @@ assert.strictEqual(state.heroes[0].hasChosenStarterPet, false, 'Fresh heroes[0] 
 assert.deepStrictEqual(state.heroes[0].unlockedPetIds, [], 'Fresh heroes[0] must start with empty unlockedPetIds');
 assert.strictEqual(state.heroes[0].activePetId, null, 'Fresh heroes[0] must start with activePetId=null');
 assert.strictEqual(state.heroes[0].hasCompletedOnboarding, false, 'Fresh heroes[0] must start with hasCompletedOnboarding=false');
-assert.strictEqual(Object.keys(state).length, 77, 'Store state must preserve exact 77 schema keys');
-console.log('  ✅ PASS: Requirement 1 — Fresh defaultState hero defaults & 77-key schema preserved');
+assert.strictEqual(Object.keys(state).length, 78, 'Store state must preserve exact 78 schema keys');
+console.log('  ✅ PASS: Requirement 1 — Fresh defaultState hero defaults & 78-key schema preserved');
 
 // 2. OnboardingWizardModal renders on fresh load
 resetOnboardingWizardDraft();
