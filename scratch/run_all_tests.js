@@ -278,7 +278,9 @@ const testFiles = [
   // Sanctuary hub consolidation, unified 4-slot gear state, legacy redirects & ProfileView theme dedup:
   'scratch/verify_sanctuary_hub_and_gear_consolidation.mjs',
   // Client-side per-child adaptive mastery engine and spaced-repetition router:
-  'scratch/verify_adaptive_mastery_engine.mjs'
+  'scratch/verify_adaptive_mastery_engine.mjs',
+  // Unified shell sync status pill/popover, safe offline recovery, and prompted PWA updates:
+  'scratch/verify_shell_sync_offline_updates.mjs'
 ];
 
 const TIMEOUT_MS = 180000;

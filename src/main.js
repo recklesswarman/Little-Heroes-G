@@ -12,7 +12,9 @@ import { isFirebaseAvailable } from './config/firebase.js';
 
 // Layout Components
 import { renderLandingAuthModal, attachLandingAuthModalListeners } from './components/LandingAuthModal.js';
-import { renderTopHeader, attachTopHeaderListeners } from './components/TopHeader.js';
+import { renderTopHeader, attachTopHeaderListeners, closeSyncStatusPopover } from './components/TopHeader.js';
+import { renderUpdateReadyPrompt, attachUpdateReadyPromptListeners } from './components/UpdateReadyPrompt.js';
+import { subscribePwaUpdate } from './pwa/pwaUpdateState.js';
 import { renderBottomNav, attachBottomNavListeners } from './components/BottomNav.js';
 import { renderRewardModal, attachRewardModalListeners } from './components/RewardModal.js';
 import { renderParentLockModal, initParentLockModal, attachParentLockListeners } from './components/ParentLockModal.js';
@@ -186,8 +188,9 @@ if (app) {
 }
 
 // After a new release, a tab still running the old build can ask for a screen file that no
-// longer exists. Vite reports that here; reload once to pick up the new build.
+// longer exists. Vite reports that here; reload once to pick up the new build (never offline).
 window.addEventListener('vite:preloadError', (event) => {
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
   try {
     if (sessionStorage.getItem('lh_preload_reload') === '1') return;
     sessionStorage.setItem('lh_preload_reload', '1');
@@ -500,6 +503,7 @@ function _renderAppInternal() {
   app.innerHTML = `
     <div class="min-h-screen bg-background text-on-surface flex flex-col font-body selection:bg-primary selection:text-on-primary">
       ${renderTopHeader()}
+      ${renderUpdateReadyPrompt()}
       <main class="flex-1 w-full max-w-7xl mx-auto">
         ${mainContent}
       </main>
@@ -520,6 +524,7 @@ function _renderAppInternal() {
 
   // Attach All Component Listeners
   attachTopHeaderListeners();
+  attachUpdateReadyPromptListeners();
   attachBottomNavListeners();
   attachRewardModalListeners();
   attachParentLockListeners();
@@ -633,6 +638,7 @@ function handleStateUpdate() {
 // Global Keyboard Escape handler for modals (Modern Web Baseline)
 window.addEventListener('keydown', (e) => {
   if (e.key === 'Escape') {
+    closeSyncStatusPopover();
     store.closeReward();
     window.dispatchEvent(new CustomEvent('close-parent-lock'));
     window.dispatchEvent(new CustomEvent('close-household-modal'));
@@ -655,6 +661,7 @@ initAnalytics();
 initParentLockModal();
 initHouseholdModal();
 store.subscribe(handleStateUpdate);
+subscribePwaUpdate(handleStateUpdate);
 applyReadingFontMode();
 
 // Start Real-Time Live Multi-Device Sync on App Launch ONLY if household is configured
@@ -685,7 +692,12 @@ window.addEventListener('focus', () => {
   }
 });
 
+window.addEventListener('offline', () => {
+  store.notify();
+});
+
 window.addEventListener('online', () => {
+  store.notify();
   const code = store.getState().household.syncCode;
   if (store.getState().isHouseholdConfigured && code) {
     firestoreSync.startSync(code);
@@ -773,11 +785,15 @@ startFamilyCalendarSync();
 warmUpVoiceEngine();
 
 // Expose Live Rex Companion Service & Firebase Storage Service on window for convenient console testing
-import('./services/heroAgentService.js').then(({ talkToRex, playRexVoice }) => {
-  window.talkToRex = talkToRex;
-  window.playRexVoice = playRexVoice;
-  console.log('🦖 Rex the Dino Agent Service active! Test anytime in console: await talkToRex("Hello Rex!")');
-});
+import('./services/heroAgentService.js')
+  .then(({ talkToRex, playRexVoice }) => {
+    window.talkToRex = talkToRex;
+    window.playRexVoice = playRexVoice;
+    console.log('🦖 Rex the Dino Agent Service active! Test anytime in console: await talkToRex("Hello Rex!")');
+  })
+  .catch((err) => {
+    console.warn('[Startup] Deferred heroAgentService import skipped:', err?.message || err);
+  });
 
 if (typeof window !== 'undefined') {
   window.firebaseStorage = firebaseStorageService;

@@ -91,6 +91,7 @@
 
     // Auto-recovery for chunk loading or unexpected syntax token errors from stale caches
     function handleChunkOrCacheError(err) {
+      const isOffline = typeof navigator !== 'undefined' && navigator.onLine === false;
       const reason = err && (err.reason || err);
       const msg = ((err && err.message) || (reason && reason.message) || String(err) || '').toLowerCase();
       if (
@@ -101,11 +102,15 @@
         msg.includes('mime type') ||
         msg.includes('syntaxerror')
       ) {
-        console.warn('[PWA] Stale chunk error detected. Auto-refreshing...', err);
-        const lastAttempt = Number(sessionStorage.getItem('lh_last_auto_reload') || 0);
-        if (Date.now() - lastAttempt > 6000) {
-          sessionStorage.setItem('lh_last_auto_reload', String(Date.now()));
-          window.forceAppHardRefresh();
+        if (isOffline) {
+          console.warn('[PWA] Offline dynamic import error detected. Preserving service worker and cache.', err);
+        } else {
+          console.warn('[PWA] Stale chunk error detected. Auto-refreshing...', err);
+          const lastAttempt = Number(sessionStorage.getItem('lh_last_auto_reload') || 0);
+          if (Date.now() - lastAttempt > 6000) {
+            sessionStorage.setItem('lh_last_auto_reload', String(Date.now()));
+            window.forceAppHardRefresh();
+          }
         }
       }
 
@@ -113,10 +118,15 @@
       setTimeout(function() {
         const appEl = document.getElementById('app');
         if (appEl && appEl.innerHTML.includes('Loading your hero headquarters...') && !document.getElementById('lh-startup-err')) {
+          const offlineNow = typeof navigator !== 'undefined' && navigator.onLine === false;
           const errCard = document.createElement('div');
           errCard.id = 'lh-startup-err';
           errCard.style.cssText = 'margin-top:16px;padding:12px 16px;background:#1e1b4b;border:1px solid #6366f1;border-radius:12px;color:#c7d2fe;font-size:12px;max-width:340px;text-align:center;box-shadow:0 4px 12px rgba(0,0,0,0.5);';
-          errCard.innerHTML = '<p style="margin:0 0 8px 0;font-weight:700;">✨ New update detected! Purging old data...</p><button onclick="window.forceAppHardRefresh()" style="background:#4f46e5;color:white;border:none;padding:8px 16px;border-radius:8px;font-weight:800;font-size:12px;cursor:pointer;">Update & Launch Now</button>';
+          if (offlineNow) {
+            errCard.innerHTML = '<p style="margin:0 0 8px 0;font-weight:700;">📡 You are offline. Reconnect and try again.</p><button onclick="window.location.reload()" style="background:#4f46e5;color:white;border:none;padding:8px 16px;border-radius:8px;font-weight:800;font-size:12px;cursor:pointer;">Try Again</button>';
+          } else {
+            errCard.innerHTML = '<p style="margin:0 0 8px 0;font-weight:700;">✨ New update detected! Purging old data...</p><button onclick="window.forceAppHardRefresh()" style="background:#4f46e5;color:white;border:none;padding:8px 16px;border-radius:8px;font-weight:800;font-size:12px;cursor:pointer;">Update & Launch Now</button>';
+          }
           appEl.firstElementChild.appendChild(errCard);
         }
       }, 3500);
