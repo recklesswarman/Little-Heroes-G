@@ -312,7 +312,10 @@ await test('functions-ledger dispatchLedgerAction & runNightlyReconcile emit str
     const reconcileSrc = readFileSync('functions-ledger/src/reconcileNightly.ts', 'utf8');
     const loggingSrc = readFileSync('functions-ledger/src/logging.ts', 'utf8');
     assert.ok(loggingSrc.includes('firebase-functions/logger'), 'functions-ledger/src/logging.ts must use firebase-functions/logger');
-    assert.ok(indexSrc.includes('extractRequestId'), 'functions-ledger/src/index.ts must extract requestId');
+    assert.ok(
+      indexSrc.includes('runLedgerCallableWithTrace') && indexSrc.includes('traceCtx.requestId'),
+      'functions-ledger/src/index.ts must extract requestId via runLedgerCallableWithTrace'
+    );
     assert.ok(handlerSrc.includes('logLedgerInfo("ledger_action"'), 'handler.ts must log every ledger action');
     assert.ok(handlerSrc.includes('logLedgerWarn("ledger_action_rejected"'), 'handler.ts must log rejected ledger actions');
     assert.ok(reconcileSrc.includes('logLedgerError("reconcile_drift"'), 'reconcileNightly.ts must log drift errors');

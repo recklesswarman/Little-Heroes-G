@@ -12,7 +12,7 @@
 
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 
 const require = createRequire(import.meta.url);
@@ -214,6 +214,35 @@ await test('3. All 12 remaining server modules use server/tracedFetch.js with st
 // 4. Firebase Functions & Ledger Functions W3C traceparent + ALS + _trace
 // ============================================================================
 await test('4. functions & functions-ledger parse W3C traceparent, propagate ALS, and strip _trace', async () => {
+  // Always verify static source invariants (works in clean root-tests CI without compiled lib/)
+  const fnLoggingSrc = readFileSync('functions/src/logging.ts', 'utf8');
+  assert.match(fnLoggingSrc, /AsyncLocalStorage/, 'functions/src/logging.ts must use AsyncLocalStorage');
+  assert.match(fnLoggingSrc, /function runCallableWithTrace\b/, 'functions/src/logging.ts must define runCallableWithTrace');
+  assert.match(fnLoggingSrc, /function getActiveTraceContext\b/, 'functions/src/logging.ts must define getActiveTraceContext');
+  assert.match(fnLoggingSrc, /traceparent/, 'functions/src/logging.ts must parse W3C traceparent');
+
+  for (const fnFile of ['functions/src/parentPortal.ts', 'functions/src/petCompanion.ts', 'functions/src/subagents.ts']) {
+    const src = readFileSync(fnFile, 'utf8');
+    assert.match(src, /runCallableWithTrace\(/, `${fnFile} must wrap onCall handlers in runCallableWithTrace`);
+  }
+
+  const ledgerLoggingSrc = readFileSync('functions-ledger/src/logging.ts', 'utf8');
+  assert.match(ledgerLoggingSrc, /AsyncLocalStorage/, 'functions-ledger/src/logging.ts must use AsyncLocalStorage');
+  assert.match(ledgerLoggingSrc, /function runLedgerCallableWithTrace\b/, 'functions-ledger/src/logging.ts must define runLedgerCallableWithTrace');
+  assert.match(ledgerLoggingSrc, /function getActiveLedgerTraceContext\b/, 'functions-ledger/src/logging.ts must define getActiveLedgerTraceContext');
+  assert.match(ledgerLoggingSrc, /traceparent/, 'functions-ledger/src/logging.ts must parse W3C traceparent');
+
+  // Preserve memory: "256MiB" and preferRest: true in functions-ledger/src/index.ts
+  const ledgerIndex = readFileSync('functions-ledger/src/index.ts', 'utf8');
+  assert.match(ledgerIndex, /runLedgerCallableWithTrace\(/, 'functions-ledger/src/index.ts must wrap dispatchLedgerAction in runLedgerCallableWithTrace');
+  assert.match(ledgerIndex, /memory:\s*"256MiB"/);
+  assert.match(ledgerIndex, /preferRest:\s*true/);
+
+  if (!existsSync('functions/lib/logging.js') || !existsSync('functions-ledger/lib/logging.js')) {
+    console.log('     ℹ️  functions/lib or functions-ledger/lib not built; verified TypeScript sources statically');
+    return;
+  }
+
   const fnLogging = require('../functions/lib/logging.js');
   const ledgerLogging = require('../functions-ledger/lib/logging.js');
 
@@ -274,11 +303,6 @@ await test('4. functions & functions-ledger parse W3C traceparent, propagate ALS
   assert.equal(ledgerCleanData.action, 'COMPLETE_CHORE');
   assert.equal(ledgerAls.traceId, w3cTraceId);
   assert.equal(ledgerAls.requestId, 'req-ledger-77');
-
-  // Preserve memory: "256MiB" and preferRest: true in functions-ledger/src/index.ts
-  const ledgerIndex = readFileSync('functions-ledger/src/index.ts', 'utf8');
-  assert.match(ledgerIndex, /memory:\s*"256MiB"/);
-  assert.match(ledgerIndex, /preferRest:\s*true/);
 });
 
 // ============================================================================
