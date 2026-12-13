@@ -5,6 +5,15 @@ import { store } from "../state/store.js";
 import { buildFallbackMicroQuests } from "../../shared/fallbackMicroQuests.js";
 import { createCallableTracePayload } from "./serverApi.js";
 
+function getActiveHouseholdCode() {
+  try {
+    const code = store.getState()?.household?.syncCode;
+    return typeof code === "string" && code.trim() ? code.trim().toUpperCase() : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 /**
  * Service to call server-side Firebase Cloud Functions powered by Gemini 3.7 Flash (@google/genai).
  */
@@ -87,8 +96,14 @@ class CloudFunctionsService {
     }
 
     try {
+      await ensureAuthReady();
+      const resolvedHouseholdCode = params?.householdCode || getActiveHouseholdCode();
       const callable = httpsCallable(this.functionsInstance, "verifyChoreSubmission");
-      const result = await callable({ ...(params && typeof params === "object" ? params : {}), _trace: createCallableTracePayload() });
+      const result = await callable({
+        ...(params && typeof params === "object" ? params : {}),
+        ...(resolvedHouseholdCode ? { householdCode: resolvedHouseholdCode } : {}),
+        _trace: createCallableTracePayload()
+      });
       return result.data;
     } catch (err) {
       console.error("Cloud function verifyChoreSubmission error:", {
@@ -182,8 +197,14 @@ class CloudFunctionsService {
     }
 
     try {
+      await ensureAuthReady();
+      const resolvedHouseholdCode = params?.householdCode || getActiveHouseholdCode();
       const callable = httpsCallable(this.functionsInstance, "generateDailyMicroQuests");
-      const result = await callable({ ...(params && typeof params === "object" ? params : {}), _trace: createCallableTracePayload() });
+      const result = await callable({
+        ...(params && typeof params === "object" ? params : {}),
+        ...(resolvedHouseholdCode ? { householdCode: resolvedHouseholdCode } : {}),
+        _trace: createCallableTracePayload()
+      });
       return result.data;
     } catch (err) {
       console.warn("Cloud function generateDailyMicroQuests error, falling back:", err);
