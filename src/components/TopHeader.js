@@ -14,15 +14,24 @@ export function getBuildLabel(raw = (typeof window !== 'undefined' ? window.__LI
   return label || 'build';
 }
 
+/**
+ * Gold Points balance text for a hero, read from the wallet ledger (or the legacy
+ * hero.points field when the legacy ledger is active). Shared by the header Points
+ * pill and the phone-only Points chip on the dashboard so both always agree.
+ */
+export function getGoldPointsDisplay(hero) {
+  return walletService.isLegacyLedger()
+    ? String(hero?.points || 0)
+    : walletService.formatBalance(hero?.id, CURRENCIES.GOLD_POINTS, null, hero);
+}
+
 export function renderTopHeader() {
   const state = store.getState();
   const hero = state.selectedHero;
   const isMuted = Sound.isMuted();
   const avatarUrl = safeImageUrl(hero.avatar, KID_AVATARS[0].url);
   const isFirstQuest = typeof store.isOnboardingFirstQuest === 'function' ? store.isOnboardingFirstQuest() : false;
-  const pointsDisplay = walletService.isLegacyLedger()
-    ? String(hero.points || 0)
-    : walletService.formatBalance(hero.id, CURRENCIES.GOLD_POINTS, null, hero);
+  const pointsDisplay = getGoldPointsDisplay(hero);
   const coinsVal = walletService.isLegacyLedger()
     ? (Number(hero.coins) || 0)
     : walletService.balanceOf(hero.id, CURRENCIES.HABIT_TOKENS, null, hero);
@@ -37,10 +46,10 @@ export function renderTopHeader() {
           <div class="w-8 h-8 sm:w-10 sm:h-10 md:w-11 md:h-11 rounded-full overflow-hidden border-2 border-primary bg-surface-variant flex items-center justify-center shadow-inner shrink-0">
             <img class="w-full h-full object-cover group-hover:scale-105 transition-transform" src="${escapeHtml(avatarUrl)}" alt="${escapeHtml(hero.name)}" onerror="this.onerror=null; this.src='${KID_AVATARS[0].url}';" />
           </div>
-          <!-- Name/title text is hidden on phones (<640px): the avatar (alt = hero name) still labels the
+          <!-- Name/title text is hidden below md (<768px): the avatar (alt = hero name) still labels the
                button, the dashboard hero strip shows the name, and it leaves room for the Hero HQ,
                Bedtime and Parents buttons without clipping the header. -->
-          <div class="${isFirstQuest ? 'flex' : 'hidden sm:flex'} flex-col text-left min-w-0">
+          <div class="${isFirstQuest ? 'flex' : 'hidden md:flex'} flex-col text-left min-w-0">
             <span class="text-[9px] text-on-surface-variant font-black uppercase tracking-wider hidden md:block truncate max-w-[90px]">${escapeHtml(hero.title)}</span>
             <span class="font-headline text-xs sm:text-sm md:text-base font-black text-secondary leading-tight truncate max-w-[58px] sm:max-w-[110px] md:max-w-none">${escapeHtml(hero.name)}</span>
           </div>

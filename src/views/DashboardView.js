@@ -14,6 +14,7 @@ import { isChoreForHeroToday, dayKey } from '../../shared/familyInsights.js';
 import { getLastCalendarPlan } from '../services/familyCalendarService.js';
 import { BUNDLED_SCHOOL_CALENDAR } from '../../shared/schoolCalendar.js';
 import * as LiveRexWidget from '../components/LiveRexWidget.js';
+import { getGoldPointsDisplay } from '../components/TopHeader.js';
 
 const PREFERRED_STARTER_IDS = ['drink_water', 'gentle_words', 'toothbrush_adventure_battle'];
 
@@ -298,6 +299,11 @@ export function renderDashboardView() {
                 <span class="material-symbols-outlined text-xs">${hero.isScreenTimePaused ? 'pause_circle' : 'schedule'}</span>
                 <span>Screen Time: <strong>${hero.screenTimeMinutes || 0}m</strong></span>
                 ${hero.isScreenTimePaused ? '<span class="text-[9px] bg-amber-400 text-slate-900 uppercase px-1 rounded font-black">Locked</span>' : ''}
+              </span>
+              <!-- Phone-only Gold Points chip: the header hides its Points pill below sm to fit -->
+              <span id="dash-mobile-points" title="Gold Points: Used for Real-Life Rewards (Needs Parent Approval)" class="sm:hidden flex items-center gap-1 text-[11px] font-bold text-tertiary bg-tertiary/15 border border-tertiary/30 px-2 py-0.5 rounded-full whitespace-nowrap">
+                <span class="material-symbols-outlined text-xs" style="font-variation-settings: 'FILL' 1;" aria-hidden="true">star</span>
+                <span>Gold Points: <strong>${escapeHtml(getGoldPointsDisplay(hero))}</strong></span>
               </span>
               ${pendingCount > 0 ? `<span class="text-tertiary text-[10px] font-black bg-tertiary/15 px-2 py-0.5 rounded-full border border-tertiary/30 whitespace-nowrap">⭐ ${pendingCount} Pending</span>` : ''}
             </div>

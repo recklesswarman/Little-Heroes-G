@@ -64,7 +64,7 @@ assert(!dashHtml.includes('dash-to-hero-hq-btn'), 'Duplicate #dash-to-hero-hq-bt
 assert(!dashHtml.includes('dashboard-evening-sanctuary-banner'), 'Duplicate Evening Wind-Down banner is removed');
 assert(!dashHtml.includes('dashboard-goto-bedtime-btn'), 'Duplicate #dashboard-goto-bedtime-btn is removed');
 assert(!dashHtml.includes('Tokens: <strong>'), 'Raw currency bar Tokens readout is removed');
-assert(!dashHtml.includes('Points: <strong>'), 'Raw currency bar Points readout is removed');
+assert(!/(?<!Gold )Points: <strong>/.test(dashHtml), 'Raw currency bar Points readout is removed');
 assert(dashHtml.includes('Screen Time: <strong>45m</strong>'), 'Screen Time balance remains visible in compact hero strip');
 
 const dashSource = fs.readFileSync(new URL('../src/views/DashboardView.js', import.meta.url), 'utf8');
@@ -97,7 +97,20 @@ assert(hqBtnMatch && hqBtnMatch[0].includes('min-w-[44px]') && hqBtnMatch[0].inc
 // With Hero HQ now shown on phones, the profile name/title block must collapse below `sm`,
 // otherwise the header (overflow-hidden) clips the Parents button at 390px wide.
 const profileBtnHtml = headerHtml.slice(headerHtml.indexOf('id="header-profile-btn"'), headerHtml.indexOf('id="header-hero-hq-btn"'));
-assert(/class="hidden sm:flex flex-col text-left/.test(profileBtnHtml), 'Profile name/title block is hidden on phones when Hero HQ button is shown (keeps Parents button on screen)');
+assert(/class="hidden md:flex flex-col text-left/.test(profileBtnHtml), 'Profile name/title block is hidden below md when Hero HQ button is shown (keeps Parents button on screen)');
+
+console.log('\n--- 5. Gold Points stay visible on phones (header pill is hidden below sm) ---');
+hero.points = 4321;
+const phoneDashHtml = renderDashboardView();
+const phoneHeaderHtml = renderTopHeader();
+const chipMatch = phoneDashHtml.match(/<span id="dash-mobile-points"[^>]*class="([^"]*)"[^>]*>[\s\S]*?<strong>([^<]*)<\/strong>/);
+const headerPointsMatch = phoneHeaderHtml.match(/<span id="header-points"[^>]*>([^<]*)<\/span>/);
+const headerPointsPill = phoneHeaderHtml.slice(phoneHeaderHtml.lastIndexOf('<div', phoneHeaderHtml.indexOf('id="header-points"')), phoneHeaderHtml.indexOf('id="header-points"'));
+assert(/class="hidden sm:flex/.test(headerPointsPill), 'Header Points pill is still hidden below sm (so the dashboard chip is needed on phones)');
+assert(Boolean(chipMatch), 'Dashboard renders a #dash-mobile-points Gold Points chip in the hero strip');
+assert(chipMatch && /(^|\s)sm:hidden(\s|$)/.test(chipMatch[1]), 'Gold Points chip is hidden at sm and up (no duplicate on desktop)');
+assert(chipMatch && headerPointsMatch && chipMatch[2] === headerPointsMatch[1], 'Gold Points chip shows the same wallet-backed balance as the header Points pill');
+assert(phoneDashHtml.indexOf('id="dash-mobile-points"') !== -1 && phoneDashHtml.indexOf('id="dash-mobile-points"') < phoneDashHtml.indexOf('Habit Islands'), 'Gold Points chip renders above Habit Islands');
 
 // Verify attachDashboardListeners runs cleanly without errors
 document.body.setMockHtml(dashHtml);
