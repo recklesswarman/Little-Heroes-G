@@ -38,13 +38,13 @@
     "echarts": "^6.1.0",
     "express": "^5.2.1",
     "express-rate-limit": "^8.7.3",
-    "firebase": "^12.19.0",
+    "firebase": "^13.4.0",
     "firebase-admin": "^14.4.0",
     "lottie-web": "^5.13.0",
     "ws": "^8.23.1"
   },
   "devDependencies": {
-    "@firebase/rules-unit-testing": "^5.0.2",
+    "@firebase/rules-unit-testing": "^6.0.0",
     "@playwright/test": "1.65.2",
     "@tailwindcss/postcss": "^4.3.3",
     "postcss": "^8.5.34",
