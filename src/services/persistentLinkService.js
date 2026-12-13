@@ -25,6 +25,23 @@ export function isPermissionDeniedError(err) {
   );
 }
 
+async function computeOwnerHash({ refreshToken, userId, email } = {}) {
+  if (!refreshToken || !userId) return null;
+  const subtle = globalThis.crypto?.subtle;
+  if (!subtle || typeof subtle.digest !== 'function' || typeof TextEncoder === 'undefined') {
+    return null;
+  }
+  try {
+    const normalizedEmail = (email || '').trim().toLowerCase();
+    const payload = `${refreshToken}:${userId}:${normalizedEmail}`;
+    const bytes = new TextEncoder().encode(payload);
+    const digest = await subtle.digest('SHA-256', bytes);
+    return Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, '0')).join('');
+  } catch {
+    return null;
+  }
+}
+
 /**
  * PersistentLinkService implements Persistent Linking with a "sliding window" approach
  * referencing RFC 6749 Section 6.
@@ -38,6 +55,13 @@ class PersistentLinkService {
   constructor() {
     this.session = this.loadLocalSession();
     this.heartbeatTimer = null;
+    this.firestoreApi = {
+      doc,
+      getDoc,
+      setDoc,
+      updateDoc,
+      ensureAuthReady
+    };
     this.init();
   }
 
@@ -86,6 +110,7 @@ class PersistentLinkService {
         const persistedMetadata = {
           householdCode: session.householdCode,
           refreshToken: session.refreshToken,
+          ...(session.ownerHash ? { ownerHash: session.ownerHash } : {}),
           issuedAt: session.issuedAt,
           lastSlidAt: session.lastSlidAt,
           expiresAt: session.expiresAt,
@@ -120,7 +145,7 @@ class PersistentLinkService {
    * Check whether the local session already matches the user and household
    * within the active sliding-window throttle interval.
    */
-  isSessionCurrent({ userId, email, householdCode, token } = {}, now = Date.now()) {
+  async isSessionCurrent({ userId, email, householdCode, token } = {}, now = Date.now()) {
     const existing = this.session;
     if (!existing || existing.status !== 'linked' || now >= existing.expiresAt) {
       return false;
@@ -128,16 +153,38 @@ class PersistentLinkService {
     const normalizedCode = (householdCode || store.getState().household.syncCode || 'HERO-8842').trim().toUpperCase();
     const normalizedEmail = (email || '').trim().toLowerCase();
     const existingCode = (existing.householdCode || '').trim().toUpperCase();
-    const existingEmail = (existing.email || '').trim().toLowerCase();
     const lastSlidAt = Number(existing.lastSlidAt) || 0;
-    return Boolean(
-      existing.refreshToken &&
-      (!token || existing.refreshToken === token) &&
-      (existing.userId || '') === (userId || '') &&
-      existingEmail === normalizedEmail &&
-      existingCode === normalizedCode &&
-      (now - lastSlidAt) < SLIDE_THROTTLE_MS
-    );
+    if (
+      !existing.refreshToken ||
+      (token && existing.refreshToken !== token) ||
+      existingCode !== normalizedCode ||
+      (now - lastSlidAt) >= SLIDE_THROTTLE_MS
+    ) {
+      return false;
+    }
+
+    if (existing.userId) {
+      const existingEmail = (existing.email || '').trim().toLowerCase();
+      return existing.userId === (userId || '') && existingEmail === normalizedEmail;
+    }
+
+    if (!existing.ownerHash || !userId) {
+      return false;
+    }
+
+    const candidateHash = await computeOwnerHash({
+      refreshToken: existing.refreshToken,
+      userId,
+      email: normalizedEmail
+    });
+    if (!candidateHash || candidateHash !== existing.ownerHash) {
+      return false;
+    }
+
+    // Restore identity in memory only; never persisted to localStorage
+    existing.userId = userId;
+    existing.email = email || '';
+    return true;
   }
 
   /**
@@ -151,19 +198,33 @@ class PersistentLinkService {
 
     const resolvedHouseholdCode = (householdCode || store.getState().household.syncCode || 'HERO-8842').trim().toUpperCase();
 
-    if (this.isSessionCurrent({ userId, email, householdCode: resolvedHouseholdCode, token }, now)) {
+    if (await this.isSessionCurrent({ userId, email, householdCode: resolvedHouseholdCode, token }, now)) {
       return existing;
     }
 
-    // Use existing refreshToken if available to prevent rotation race conditions
-    // Only an in-memory session knows its owner (identity is never written to localStorage), so after
-    // a reload no account, including another parent on the same household, inherits the old token.
-    const isSameLinkOwner = Boolean(
-      existing && existing.refreshToken && existing.userId && userId && existing.userId === userId
-    );
+    // Use existing refreshToken if the current account owns it to prevent rotation race conditions.
+    // After a reload, ownership is verified via the salted SHA-256 ownerHash without storing clear-text identity.
+    let isSameLinkOwner = false;
+    if (existing && existing.refreshToken && userId) {
+      if (existing.userId) {
+        isSameLinkOwner = existing.userId === userId;
+      } else if (existing.ownerHash) {
+        const candidateHash = await computeOwnerHash({
+          refreshToken: existing.refreshToken,
+          userId,
+          email
+        });
+        isSameLinkOwner = Boolean(candidateHash && candidateHash === existing.ownerHash);
+      }
+    }
     const stableToken = isSameLinkOwner
       ? existing.refreshToken
       : (token || `link_tok_${secureRandomHex(16)}_${now.toString(36)}`);
+    const ownerHash = await computeOwnerHash({
+      refreshToken: stableToken,
+      userId,
+      email
+    });
 
     const newSession = {
       userId,
@@ -171,7 +232,8 @@ class PersistentLinkService {
       displayName: displayName || 'Parent Admin',
       householdCode: resolvedHouseholdCode,
       refreshToken: stableToken, // Stable identifier preserved across refreshes
-      issuedAt: (existing && existing.issuedAt) ? existing.issuedAt : now,
+      ...(ownerHash ? { ownerHash } : {}),
+      issuedAt: (isSameLinkOwner && existing && existing.issuedAt) ? existing.issuedAt : now,
       lastSlidAt: now,
       expiresAt: now + SLIDING_WINDOW_MS, // Sliding window extended forward
       status: 'linked',
@@ -247,7 +309,11 @@ class PersistentLinkService {
     if (!isFirebaseAvailable || !db || !session || isQuotaExhaustedGlobal()) return;
 
     try {
-      await ensureAuthReady();
+      if (this.firestoreApi.ensureAuthReady !== ensureAuthReady) {
+        await this.firestoreApi.ensureAuthReady();
+      } else {
+        await ensureAuthReady();
+      }
       const activeUserId = session.userId || auth?.currentUser?.uid;
       if (!activeUserId) return;
       const activeEmail = session.email || auth?.currentUser?.email || '';
@@ -268,39 +334,36 @@ class PersistentLinkService {
         }
       };
 
-      // 1. Save under primary user key
-      const userHouseholdRef = doc(db, "user_households", activeUserId);
-      await setDoc(userHouseholdRef, payload, { merge: true });
+      // 1. Save under primary user key & 2. Record linked account in the household document in parallel.
+      // Email index docs (user_households/email_*) are written only by the ledger Function
+      // when a parent invites someone; Firestore rules refuse them from the app.
+      const userHouseholdRef = this.firestoreApi.doc(db, "user_households", activeUserId);
+      const householdRef = this.firestoreApi.doc(db, "households", session.householdCode);
+      const linkedAccountEntry = {
+        email: activeEmail,
+        displayName: activeDisplayName,
+        lastActive: new Date().toISOString()
+      };
 
-      // 2. Email index docs (user_households/email_*) are written only by the ledger Function
-      //    when a parent invites someone; Firestore rules refuse them from the app.
-
-      // 3. Record linked account in the household document
-      const householdRef = doc(db, "households", session.householdCode);
-      await updateDoc(householdRef, {
-        [`linkedAccounts.${activeUserId}`]: {
-          email: activeEmail,
-          displayName: activeDisplayName,
-          lastActive: new Date().toISOString()
-        }
-      }).catch(async (updateErr) => {
-        if (isQuotaError(updateErr)) {
-          markQuotaExhaustedGlobal();
-          return;
-        }
-        if (isPermissionDeniedError(updateErr)) {
-          throw updateErr;
-        }
-        await setDoc(householdRef, {
-          linkedAccounts: {
-            [activeUserId]: {
-              email: activeEmail,
-              displayName: activeDisplayName,
-              lastActive: new Date().toISOString()
-            }
+      await Promise.all([
+        this.firestoreApi.setDoc(userHouseholdRef, payload, { merge: true }),
+        this.firestoreApi.updateDoc(householdRef, {
+          [`linkedAccounts.${activeUserId}`]: linkedAccountEntry
+        }).catch(async (updateErr) => {
+          if (isQuotaError(updateErr)) {
+            markQuotaExhaustedGlobal();
+            return;
           }
-        }, { merge: true });
-      });
+          if (isPermissionDeniedError(updateErr)) {
+            throw updateErr;
+          }
+          await this.firestoreApi.setDoc(householdRef, {
+            linkedAccounts: {
+              [activeUserId]: linkedAccountEntry
+            }
+          }, { merge: true });
+        })
+      ]);
 
     } catch (e) {
       if (isQuotaError(e)) {
@@ -334,9 +397,13 @@ class PersistentLinkService {
       : rawInput;
 
     try {
-      await ensureAuthReady();
-      const lookupRef = doc(db, "user_households", lookupKey);
-      const snap = await getDoc(lookupRef);
+      if (this.firestoreApi.ensureAuthReady !== ensureAuthReady) {
+        await this.firestoreApi.ensureAuthReady();
+      } else {
+        await ensureAuthReady();
+      }
+      const lookupRef = this.firestoreApi.doc(db, "user_households", lookupKey);
+      const snap = await this.firestoreApi.getDoc(lookupRef);
 
       if (snap.exists()) {
         const data = snap.data();

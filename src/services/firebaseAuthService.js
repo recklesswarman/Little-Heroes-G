@@ -241,61 +241,100 @@ class FirebaseAuthService {
       state.household.lastSync = "Cloud Connected";
 
       // 1. CROSS-DEVICE DISCOVERY:
-      // Check if this account already owns an existing household in Firestore
+      // Fast-path when the local persistent link session is already current for localCode;
+      // otherwise run UID and email lookups in parallel and prefer the UID match.
       try {
-        const existingLink = await persistentLink.lookupHouseholdForUser(user.uid) || (user.email ? await persistentLink.lookupHouseholdForUser(user.email) : null);
+        const localLinkParams = {
+          userId: user.uid,
+          email: user.email,
+          displayName: state.household.parentUser.displayName,
+          householdCode: localCode
+        };
+        const isCurrentLocalSession = Boolean(
+          localCode &&
+          persistentLink.isSessionCurrent &&
+          await persistentLink.isSessionCurrent(localLinkParams)
+        );
         if (isStale()) return;
-        if (existingLink && existingLink.householdCode) {
-          const targetCode = existingLink.householdCode.trim().toUpperCase();
-          const alreadySynced = firestoreSync.currentCode === targetCode && Boolean(firestoreSync.unsubscribe);
+
+        if (isCurrentLocalSession) {
+          const alreadySynced = firestoreSync.currentCode === localCode && Boolean(firestoreSync.unsubscribe);
           if (!alreadySynced) {
-            console.log(`🏠 Multi-Device Sync: User ${user.email} belongs to Household ${targetCode}. Joining & hydrating all data...`);
-            await firestoreSync.joinHousehold(targetCode);
+            console.log(`🏠 Multi-Device Sync: Active persistent link for Household ${localCode}. Joining & hydrating all data...`);
+            await firestoreSync.joinHousehold(localCode);
             if (isStale()) return;
           } else {
-            console.log(`🏠 Multi-Device Sync: Already actively synced to Household ${targetCode}; skipping redundant join.`);
+            console.log(`🏠 Multi-Device Sync: Already actively synced to Household ${localCode}; skipping redundant join.`);
           }
-          state.household.syncCode = targetCode;
+          state.household.syncCode = localCode;
           state.isAuthenticated = true;
           state.isHouseholdConfigured = true;
           state.householdSetupStep = 'ready';
-
-          // Slide window (throttled inside establishPersistentLink when already active)
-          const linkParams = {
-            userId: user.uid,
-            email: user.email,
-            displayName: state.household.parentUser.displayName,
-            householdCode: targetCode
-          };
-          if (!persistentLink.isSessionCurrent || !persistentLink.isSessionCurrent(linkParams)) {
-            await persistentLink.establishPersistentLink(linkParams);
-          }
-        } else if (isExistingLocalHousehold) {
-          const targetCode = (localCode && localCode.length >= 4) ? localCode : 'HERO-8842';
-          state.household.syncCode = targetCode;
-          state.isAuthenticated = true;
-          state.isHouseholdConfigured = true;
-          state.householdSetupStep = 'ready';
-
-          await persistentLink.establishPersistentLink({
-            userId: user.uid,
-            email: user.email,
-            displayName: state.household.parentUser.displayName,
-            householdCode: targetCode
-          }).catch((linkErr) => {
-            if (isPermissionDeniedError(linkErr)) {
-              console.error("Failed to link parent account to household (permission-denied):", linkErr.message);
-              store.setAuthError('Signed in, but cloud household linking was rejected by security rules. Please try again.');
-            }
-          });
-
-          firestoreSync.startSync(targetCode);
-          firestoreSync.pushStateToCloud(true);
         } else {
-          // Brand-new parent user: route to 2-Card Choice Screen (Create vs Join)!
-          state.isAuthenticated = true;
-          state.isHouseholdConfigured = false;
-          state.householdSetupStep = 'choice';
+          const [uidLink, emailLink] = await Promise.all([
+            persistentLink.lookupHouseholdForUser(user.uid),
+            user.email ? persistentLink.lookupHouseholdForUser(user.email) : Promise.resolve(null)
+          ]);
+          if (isStale()) return;
+          const existingLink = uidLink || emailLink;
+          if (existingLink && existingLink.householdCode) {
+            const targetCode = existingLink.householdCode.trim().toUpperCase();
+            const alreadySynced = firestoreSync.currentCode === targetCode && Boolean(firestoreSync.unsubscribe);
+            if (!alreadySynced) {
+              console.log(`🏠 Multi-Device Sync: User ${user.email} belongs to Household ${targetCode}. Joining & hydrating all data...`);
+              await firestoreSync.joinHousehold(targetCode);
+              if (isStale()) return;
+            } else {
+              console.log(`🏠 Multi-Device Sync: Already actively synced to Household ${targetCode}; skipping redundant join.`);
+            }
+            state.household.syncCode = targetCode;
+            state.isAuthenticated = true;
+            state.isHouseholdConfigured = true;
+            state.householdSetupStep = 'ready';
+
+            // Slide window (throttled inside establishPersistentLink when already active)
+            const linkParams = {
+              userId: user.uid,
+              email: user.email,
+              displayName: state.household.parentUser.displayName,
+              householdCode: targetCode
+            };
+            const isTargetCurrent = Boolean(
+              persistentLink.isSessionCurrent &&
+              await persistentLink.isSessionCurrent(linkParams)
+            );
+            if (isStale()) return;
+            if (!isTargetCurrent) {
+              await persistentLink.establishPersistentLink(linkParams);
+              if (isStale()) return;
+            }
+          } else if (isExistingLocalHousehold) {
+            const targetCode = (localCode && localCode.length >= 4) ? localCode : 'HERO-8842';
+            state.household.syncCode = targetCode;
+            state.isAuthenticated = true;
+            state.isHouseholdConfigured = true;
+            state.householdSetupStep = 'ready';
+
+            await persistentLink.establishPersistentLink({
+              userId: user.uid,
+              email: user.email,
+              displayName: state.household.parentUser.displayName,
+              householdCode: targetCode
+            }).catch((linkErr) => {
+              if (isPermissionDeniedError(linkErr)) {
+                console.error("Failed to link parent account to household (permission-denied):", linkErr.message);
+                store.setAuthError('Signed in, but cloud household linking was rejected by security rules. Please try again.');
+              }
+            });
+
+            firestoreSync.startSync(targetCode);
+            firestoreSync.pushStateToCloud(true);
+          } else {
+            // Brand-new parent user: route to 2-Card Choice Screen (Create vs Join)!
+            state.isAuthenticated = true;
+            state.isHouseholdConfigured = false;
+            state.householdSetupStep = 'choice';
+          }
         }
       } catch (e) {
         if (isPermissionDeniedError(e)) {
