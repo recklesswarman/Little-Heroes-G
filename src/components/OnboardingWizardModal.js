@@ -4,6 +4,14 @@ import { Sound } from '../audio/sfx.js';
 import { escapeHtml } from '../utils/escapeHtml.js';
 import { safeImageUrl } from '../utils/safeImageUrl.js';
 import { speakRex } from '../services/voiceService.js';
+import {
+  HERO_INTEREST_QUICK_PICKS,
+  HERO_FOCUS_HABIT_OPTIONS,
+  MAX_HERO_INTERESTS,
+  MAX_HERO_FOCUS_HABITS,
+  sanitizeInterests,
+  sanitizeFocusHabits
+} from '../../shared/heroPersonalization.js';
 
 const LEARNING_TIERS = [
   {
@@ -29,6 +37,8 @@ const wizardDraft = {
   name: '',
   avatar: KID_AVATARS[0].url,
   gameDifficulty: 'easy',
+  interests: [],
+  focusHabits: [],
   selectedPetId: String(PETS_DATABASE[0]?.id || '1')
 };
 
@@ -43,6 +53,8 @@ function syncDraftWithHero(hero) {
     wizardDraft.gameDifficulty = ['easy', 'medium', 'hard'].includes(hero.gameDifficulty)
       ? hero.gameDifficulty
       : 'easy';
+    wizardDraft.interests = sanitizeInterests(hero.interests);
+    wizardDraft.focusHabits = sanitizeFocusHabits(hero.focusHabits);
     wizardDraft.selectedPetId = String(PETS_DATABASE[0]?.id || '1');
   }
 }
@@ -53,7 +65,15 @@ export function resetOnboardingWizardDraft() {
   wizardDraft.name = '';
   wizardDraft.avatar = KID_AVATARS[0].url;
   wizardDraft.gameDifficulty = 'easy';
+  wizardDraft.interests = [];
+  wizardDraft.focusHabits = [];
   wizardDraft.selectedPetId = String(PETS_DATABASE[0]?.id || '1');
+}
+
+export function setOnboardingWizardStepForTest(step) {
+  const hero = store.getState()?.selectedHero;
+  if (hero) syncDraftWithHero(hero);
+  wizardDraft.step = Number(step) || 1;
 }
 
 function renderCheckIcon(sizeClass = 'w-4 h-4') {
@@ -197,41 +217,103 @@ function renderStep2LearningTier() {
     : 'Choose Your Learning Tier';
 
   return `
-    <div class="text-center mb-7 shrink-0">
+    <div class="text-center mb-5 shrink-0">
       <h1 id="onboarding-modal-headline" class="font-headline text-2xl sm:text-3xl font-bold tracking-tight text-white">
         ${headline}
       </h1>
-      <p class="text-sm text-slate-400 mt-2">
-        Pick the best fit for your child. You can change this anytime in Profile.
+      <p class="text-sm text-slate-400 mt-1.5">
+        Pick the best fit for your child, plus optional interests and focus habits. You can change these anytime in Profile.
       </p>
     </div>
 
-    <div class="grid grid-cols-1 md:grid-cols-3 gap-4 mb-8" id="onboarding-tier-cards">
-      ${LEARNING_TIERS.map((tier) => {
-        const isSelected = wizardDraft.gameDifficulty === tier.id;
-        return `
-          <button
-            type="button"
-            data-onboarding-tier="${tier.id}"
-            aria-pressed="${isSelected}"
-            class="onboarding-tier-card relative text-left rounded-2xl p-5 min-h-[112px] transition-all duration-150 focus:outline-none focus:ring-2 focus:ring-emerald-400/60 cursor-pointer ${
-              isSelected
-                ? 'border-2 border-emerald-500 bg-emerald-500/10'
-                : 'border border-slate-700 bg-slate-800/60 hover:border-slate-600'
-            }"
-          >
-            <span class="absolute top-3.5 right-3.5 w-6 h-6 rounded-full bg-emerald-500 text-slate-950 items-center justify-center ${
-              isSelected ? 'flex' : 'hidden'
-            }">
-              ${renderCheckIcon('w-3.5 h-3.5')}
-            </span>
-            <div class="text-base font-bold text-white pr-7">${tier.label}</div>
-            <p class="text-xs sm:text-sm ${isSelected ? 'text-slate-300' : 'text-slate-400'} mt-2 leading-relaxed">
-              ${tier.description}
-            </p>
-          </button>
-        `;
-      }).join('')}
+    <div class="overflow-y-auto pr-1 flex-1 min-h-0 max-h-[54vh] mb-5 flex flex-col gap-5">
+      <div class="grid grid-cols-1 md:grid-cols-3 gap-4" id="onboarding-tier-cards">
+        ${LEARNING_TIERS.map((tier) => {
+          const isSelected = wizardDraft.gameDifficulty === tier.id;
+          return `
+            <button
+              type="button"
+              data-onboarding-tier="${tier.id}"
+              aria-pressed="${isSelected}"
+              class="onboarding-tier-card relative text-left rounded-2xl p-4 sm:p-5 min-h-[104px] transition-all duration-150 focus:outline-none focus:ring-2 focus:ring-emerald-400/60 cursor-pointer ${
+                isSelected
+                  ? 'border-2 border-emerald-500 bg-emerald-500/10'
+                  : 'border border-slate-700 bg-slate-800/60 hover:border-slate-600'
+              }"
+            >
+              <span class="absolute top-3.5 right-3.5 w-6 h-6 rounded-full bg-emerald-500 text-slate-950 items-center justify-center ${
+                isSelected ? 'flex' : 'hidden'
+              }">
+                ${renderCheckIcon('w-3.5 h-3.5')}
+              </span>
+              <div class="text-base font-bold text-white pr-7">${tier.label}</div>
+              <p class="text-xs sm:text-sm ${isSelected ? 'text-slate-300' : 'text-slate-400'} mt-2 leading-relaxed">
+                ${tier.description}
+              </p>
+            </button>
+          `;
+        }).join('')}
+      </div>
+
+      <!-- Optional Adventure Interests Quick Picks -->
+      <div class="rounded-2xl bg-slate-950/50 border border-slate-800 p-4 flex flex-col gap-2.5" id="onboarding-interests-section">
+        <div class="flex items-center justify-between gap-2">
+          <span class="text-xs font-bold uppercase tracking-wider text-teal-300">
+            Adventure Interests <span class="text-slate-400 font-normal normal-case">(optional)</span>
+          </span>
+          <span class="text-[11px] font-semibold text-slate-400">${wizardDraft.interests.length}/${MAX_HERO_INTERESTS}</span>
+        </div>
+        <div class="flex flex-wrap gap-2" role="group" aria-label="Optional adventure interests">
+          ${HERO_INTEREST_QUICK_PICKS.map((interest) => {
+            const isSelected = wizardDraft.interests.some((i) => i.toLowerCase() === interest.toLowerCase());
+            return `
+              <button
+                type="button"
+                data-onboarding-interest="${escapeHtml(interest)}"
+                aria-pressed="${isSelected}"
+                class="onboarding-interest-chip min-h-[38px] px-3.5 py-1.5 rounded-full text-xs font-bold border transition-all cursor-pointer ${
+                  isSelected
+                    ? 'bg-teal-500/20 border-teal-400 text-teal-200'
+                    : 'bg-slate-800/70 border-slate-700 text-slate-300 hover:border-teal-400/50 hover:text-white'
+                }"
+              >
+                ${escapeHtml(interest)}${isSelected ? ' ✓' : ''}
+              </button>
+            `;
+          }).join('')}
+        </div>
+      </div>
+
+      <!-- Optional Focus Habits Quick Picks -->
+      <div class="rounded-2xl bg-slate-950/50 border border-slate-800 p-4 flex flex-col gap-2.5" id="onboarding-habits-section">
+        <div class="flex items-center justify-between gap-2">
+          <span class="text-xs font-bold uppercase tracking-wider text-amber-300">
+            Focus Habits <span class="text-slate-400 font-normal normal-case">(optional)</span>
+          </span>
+          <span class="text-[11px] font-semibold text-slate-400">${wizardDraft.focusHabits.length}/${MAX_HERO_FOCUS_HABITS}</span>
+        </div>
+        <div class="flex flex-wrap gap-2" role="group" aria-label="Optional focus habits">
+          ${HERO_FOCUS_HABIT_OPTIONS.map((habit) => {
+            const isSelected = wizardDraft.focusHabits.includes(habit.id);
+            return `
+              <button
+                type="button"
+                data-onboarding-habit="${escapeHtml(habit.id)}"
+                aria-pressed="${isSelected}"
+                class="onboarding-habit-chip min-h-[38px] px-3.5 py-1.5 rounded-full text-xs font-bold border transition-all inline-flex items-center gap-1.5 cursor-pointer ${
+                  isSelected
+                    ? 'bg-emerald-500/20 border-emerald-400 text-emerald-200'
+                    : 'bg-slate-800/70 border-slate-700 text-slate-300 hover:border-emerald-400/50 hover:text-white'
+                }"
+              >
+                <span aria-hidden="true">${habit.emoji}</span>
+                <span>${escapeHtml(habit.label)}</span>
+                ${isSelected ? '<span>✓</span>' : ''}
+              </button>
+            `;
+          }).join('')}
+        </div>
+      </div>
     </div>
 
     <div class="flex items-center justify-between gap-2 pt-4 border-t border-slate-800 shrink-0">
@@ -404,6 +486,35 @@ export function attachOnboardingWizardModalListeners() {
     });
   });
 
+  document.querySelectorAll('.onboarding-interest-chip').forEach((chip) => {
+    chip.addEventListener('click', () => {
+      const interest = chip.getAttribute('data-onboarding-interest');
+      if (!interest) return;
+      const exists = wizardDraft.interests.some((i) => i.toLowerCase() === interest.toLowerCase());
+      if (exists) {
+        wizardDraft.interests = wizardDraft.interests.filter((i) => i.toLowerCase() !== interest.toLowerCase());
+      } else {
+        wizardDraft.interests = sanitizeInterests([...wizardDraft.interests, interest]);
+      }
+      Sound.click();
+      store.notify();
+    });
+  });
+
+  document.querySelectorAll('.onboarding-habit-chip').forEach((chip) => {
+    chip.addEventListener('click', () => {
+      const slug = chip.getAttribute('data-onboarding-habit');
+      if (!slug) return;
+      if (wizardDraft.focusHabits.includes(slug)) {
+        wizardDraft.focusHabits = wizardDraft.focusHabits.filter((h) => h !== slug);
+      } else {
+        wizardDraft.focusHabits = sanitizeFocusHabits([...wizardDraft.focusHabits, slug]);
+      }
+      Sound.click();
+      store.notify();
+    });
+  });
+
   document.querySelectorAll('.onboarding-pet-card').forEach((card) => {
     card.addEventListener('click', () => {
       const petId = card.getAttribute('data-onboarding-pet-id');
@@ -446,7 +557,9 @@ export function attachOnboardingWizardModalListeners() {
       store.skipOnboarding({
         name: wizardDraft.name,
         avatar: wizardDraft.avatar,
-        gameDifficulty: wizardDraft.step >= 2 ? wizardDraft.gameDifficulty : undefined
+        gameDifficulty: wizardDraft.step >= 2 ? wizardDraft.gameDifficulty : undefined,
+        interests: wizardDraft.interests.length ? [...wizardDraft.interests] : undefined,
+        focusHabits: wizardDraft.focusHabits.length ? [...wizardDraft.focusHabits] : undefined
       });
       resetOnboardingWizardDraft();
     });
@@ -465,6 +578,8 @@ export function attachOnboardingWizardModalListeners() {
         name: wizardDraft.name,
         avatar: wizardDraft.avatar,
         gameDifficulty: wizardDraft.gameDifficulty,
+        interests: [...wizardDraft.interests],
+        focusHabits: [...wizardDraft.focusHabits],
         petId
       });
       resetOnboardingWizardDraft();
