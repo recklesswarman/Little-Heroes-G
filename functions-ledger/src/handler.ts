@@ -9,6 +9,8 @@ import {
   handleJoinHousehold,
   handleCreateInviteToken,
   handleRevokeInviteTokens,
+  handleAddParent,
+  handleRemoveParent,
   handleRevokeDevice,
   handleVerifyParentPin,
   handleSetParentPin
@@ -359,6 +361,12 @@ async function executeLedgerAction(
   }
   if (action === "revokeInviteTokens") {
     return handleRevokeInviteTokens(db, code, auth, nowMs);
+  }
+  if (action === "addParent") {
+    return handleAddParent(db, code, auth, args, nowMs);
+  }
+  if (action === "removeParent") {
+    return handleRemoveParent(db, code, auth, args, nowMs);
   }
   if (action === "revokeDevice") {
     return handleRevokeDevice(db, code, auth, args, nowMs);

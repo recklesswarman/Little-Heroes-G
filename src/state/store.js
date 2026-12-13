@@ -9077,20 +9077,21 @@ class Store {
       return { success: false, error: 'This parent is already added to the household.' };
     }
 
-    const parentId = uid || ('parent_' + cleanEmail.replace(/[^a-z0-9]/g, '_'));
+    const realUid = (uid && !String(uid).startsWith('parent_')) ? String(uid) : null;
     const newParent = {
-      uid: parentId,
+      uid: realUid,
       email: cleanEmail,
       displayName: displayName || cleanEmail.split('@')[0] || 'Parent Admin',
       role: role || 'admin',
+      status: realUid ? 'active' : 'pending',
       addedAt: new Date().toISOString()
     };
 
     this.state.household.parents.push(newParent);
-    if (!this.state.household.parentUids.includes(parentId)) {
-      this.state.household.parentUids.push(parentId);
+    if (realUid && !this.state.household.parentUids.includes(realUid)) {
+      this.state.household.parentUids.push(realUid);
     }
-    if (!this.state.household.parentEmails.includes(cleanEmail)) {
+    if (!this.state.household.parentEmails.some(e => (e || '').toLowerCase() === cleanEmail)) {
       this.state.household.parentEmails.push(cleanEmail);
     }
 
@@ -9103,13 +9104,25 @@ class Store {
     if (parents.length <= 1) {
       return { success: false, error: 'Cannot remove the only parent administrator of the household.' };
     }
-    const target = parents.find(p => p.uid === parentUidOrEmail || p.email === parentUidOrEmail);
+    const needle = String(parentUidOrEmail || '').trim();
+    const needleLower = needle.toLowerCase();
+    const target = parents.find(p =>
+      (p.uid && p.uid === needle) ||
+      (p.email && p.email.toLowerCase() === needleLower)
+    );
     if (!target) {
       return { success: false, error: 'Parent not found in household.' };
     }
+    const targetEmailLower = (target.email || '').toLowerCase();
     this.state.household.parents = parents.filter(p => p !== target);
-    this.state.household.parentUids = (this.state.household.parentUids || []).filter(id => id !== target.uid);
-    this.state.household.parentEmails = (this.state.household.parentEmails || []).filter(em => em !== target.email);
+    if (target.uid) {
+      this.state.household.parentUids = (this.state.household.parentUids || []).filter(id => id !== target.uid);
+    }
+    if (targetEmailLower) {
+      this.state.household.parentEmails = (this.state.household.parentEmails || []).filter(
+        em => (em || '').toLowerCase() !== targetEmailLower
+      );
+    }
 
     this.saveState(true);
     return { success: true };
@@ -9389,6 +9402,14 @@ class Store {
         this.state.revokedDeviceIds = this.state.revokedDeviceIds.filter(id => id !== myDeviceId);
       }
     }
+
+    // Reconcile server-side household membership and co-parent role immediately on manual code entry
+    const deviceLabel = this.syncService?.getDeviceName ? this.syncService.getDeviceName() : 'Hero Device';
+    Promise.resolve()
+      .then(() => ledgerClient.joinHouseholdOnStart(cleanCode, myDeviceId || '', deviceLabel))
+      .catch((err) => {
+        console.warn('Could not reconcile ledger membership on join:', err?.message || err);
+      });
 
     this.state.isAuthenticated = true;
     this.state.isHouseholdConfigured = true;
