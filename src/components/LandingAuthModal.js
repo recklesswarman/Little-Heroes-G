@@ -346,7 +346,7 @@ function renderWelcomeAuthScreen() {
               value="${escapeHtml(draftEmail)}"
               placeholder="Parent email address"
               required
-              class="w-full bg-surface-container-lowest border border-surface-container-highest focus:border-primary rounded-xl px-4 py-3 min-h-[48px] text-sm font-semibold text-white placeholder-slate-400 focus:outline-hidden focus:ring-2 focus:ring-primary/30 transition-all"
+              class="w-full bg-surface-container-lowest border border-surface-container-highest focus:border-primary rounded-xl px-4 py-3 min-h-[48px] text-sm font-semibold text-white placeholder-slate-400 focus:ring-2 focus:ring-primary/30 transition-all"
             />
           </div>
 
@@ -359,7 +359,7 @@ function renderWelcomeAuthScreen() {
                 autocomplete="${emailAuthMode === 'signup' ? 'new-password' : 'current-password'}"
                 placeholder="${emailAuthMode === 'signup' ? 'Create password (8+ characters)' : 'Password'}"
                 required
-                class="w-full bg-surface-container-lowest border border-surface-container-highest focus:border-primary rounded-xl pl-4 pr-12 py-3 min-h-[48px] text-sm font-semibold text-white placeholder-slate-400 focus:outline-hidden focus:ring-2 focus:ring-primary/30 transition-all"
+                class="w-full bg-surface-container-lowest border border-surface-container-highest focus:border-primary rounded-xl pl-4 pr-12 py-3 min-h-[48px] text-sm font-semibold text-white placeholder-slate-400 focus:ring-2 focus:ring-primary/30 transition-all"
               />
               <button
                 id="auth-toggle-password-btn"
@@ -552,7 +552,7 @@ function renderCreateHouseholdScreen(parentDisplayName) {
           value="${escapeHtml(currentFamilyName)}" 
           placeholder="e.g. The Hero Family"
           required
-          class="bg-surface-container-high border-2 border-surface-container-highest focus:border-primary rounded-2xl px-4 py-3 text-sm font-bold text-white w-full focus:outline-hidden transition-all shadow-inner min-h-[50px]"
+          class="bg-surface-container-high border-2 border-surface-container-highest focus:border-primary rounded-2xl px-4 py-3 text-sm font-bold text-white w-full transition-all shadow-inner min-h-[50px]"
         />
       </div>
 
@@ -603,7 +603,7 @@ function renderCreateHouseholdScreen(parentDisplayName) {
                   value="${escapeHtml(child.name)}"
                   placeholder="${idx === 0 ? 'e.g. Leo' : idx === 1 ? 'e.g. Maya' : `Child ${idx + 1} name`}"
                   ${idx === 0 ? 'required' : ''}
-                  class="landing-child-name-input flex-1 min-w-0 bg-surface-container-high border border-surface-container-highest focus:border-primary rounded-xl px-3 py-2.5 text-sm font-bold text-white focus:outline-hidden transition-all min-h-[44px]"
+                  class="landing-child-name-input flex-1 min-w-0 bg-surface-container-high border border-surface-container-highest focus:border-primary rounded-xl px-3 py-2.5 text-sm font-bold text-white transition-all min-h-[44px]"
                 />
                 ${draftChildren.length > 1 ? `
                   <button
@@ -714,7 +714,7 @@ function renderJoinHouseholdScreen() {
           maxlength="20"
           autocomplete="off"
           spellcheck="false"
-          class="bg-surface-container-lowest border-2 border-surface-container-highest focus:border-tertiary-container focus:ring-2 focus:ring-tertiary-container/25 rounded-2xl px-4 py-3 text-center text-xl sm:text-2xl font-headline tracking-widest font-black text-tertiary-container uppercase w-full focus:outline-hidden transition-all shadow-inner min-h-[60px]"
+          class="bg-surface-container-lowest border-2 border-surface-container-highest focus:border-tertiary-container focus:ring-2 focus:ring-tertiary-container/25 rounded-2xl px-4 py-3 text-center text-xl sm:text-2xl font-headline tracking-widest font-black text-tertiary-container uppercase w-full transition-all shadow-inner min-h-[60px]"
         />
         <p class="text-xs text-slate-400 font-medium leading-relaxed">
           Supports 13-character codes (<span class="text-tertiary font-bold font-mono">HERO-8K4M9P2X</span>) and older short codes (<span class="text-tertiary font-bold font-mono">HERO-1234</span>).
@@ -828,7 +828,7 @@ function renderHouseholdHandoffScreen() {
           aria-label="Sibling's name"
           placeholder="Sibling's name..."
           required
-          class="flex-1 min-w-0 bg-[#090e17] border border-slate-700 focus:border-emerald-400 rounded-xl px-3 py-2 text-xs font-bold text-white focus:outline-hidden"
+          class="flex-1 min-w-0 bg-[#090e17] border border-slate-700 focus:border-emerald-400 rounded-xl px-3 py-2 text-xs font-bold text-white"
         />
         <button type="submit" class="bg-emerald-400 hover:bg-emerald-300 text-slate-950 font-headline text-xs font-black px-3.5 py-2 rounded-xl cursor-pointer shrink-0">
           Add Hero
