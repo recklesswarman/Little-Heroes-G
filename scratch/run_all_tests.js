@@ -261,6 +261,8 @@ const testFiles = [
   'scratch/verify_a11y_native_buttons.mjs',
   // Slim catalog serialization, lightweight navigate() persistence, and 350ms debounced cloud sync:
   'scratch/verify_slim_catalog_and_debounced_sync.mjs',
+  // Coalesced local saves, single-pass catalog slimming, store.batch(), and lifecycle flush hooks:
+  'scratch/verify_coalesced_local_saves.mjs',
   // Shared form field and accessible image helpers + static accessibility regression scan:
   'scratch/verify_form_field_and_image_helpers.mjs',
   // Shared vanilla JS ARIA primitives with roving tabindex:

@@ -540,6 +540,9 @@ class FirebaseAuthService {
   }
 
   async signOut() {
+    if (typeof store.flushPendingLocalSave === 'function') {
+      store.flushPendingLocalSave();
+    }
     this._authGeneration = (this._authGeneration || 0) + 1;
     this.currentUser = null;
     // The next person on this device must enter the parent PIN again.

@@ -399,7 +399,7 @@ class FirestoreSyncService {
     return getDeviceFriendlyName();
   }
 
-  broadcastState(payload) {
+  broadcastState(payload, { alreadySlimmed = false } = {}) {
     if (!this.broadcastChannel) return;
     try {
       this.broadcastChannel.postMessage({
@@ -407,7 +407,7 @@ class FirestoreSyncService {
         senderSessionId: this.sessionId,
         senderDeviceId: this.deviceId,
         timestamp: Date.now(),
-        payload: slimCatalogsForPersistence(payload)
+        payload: alreadySlimmed ? payload : slimCatalogsForPersistence(payload)
       });
     } catch (e) {
       console.warn('BroadcastChannel postMessage warning:', e);
@@ -1217,6 +1217,9 @@ class FirestoreSyncService {
    * visibilitychange to hidden). No-op if no debounced write is queued.
    */
   flushPendingPush() {
+    if (typeof store?.flushPendingLocalSave === 'function') {
+      store.flushPendingLocalSave();
+    }
     if (!this.debounceTimer) return false;
     clearTimeout(this.debounceTimer);
     this.debounceTimer = null;

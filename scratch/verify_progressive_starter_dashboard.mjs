@@ -83,6 +83,7 @@ await test('tapping "Explore all activities" persists onboardingStage: completed
   exploreBtn.click();
 
   assert.equal(store.getOnboardingStage(), 'completed');
+  store.flushPendingLocalSave();
   const saved = JSON.parse(localStorage.getItem(STORAGE_KEY) || '{}');
   assert.equal(saved.household?.onboardingStage, 'completed');
 
@@ -113,6 +114,7 @@ await test('completing a starter habit automatically transitions onboardingStage
   store.toggleHabitIsland('drink_water');
   assert.equal(store.getOnboardingStage(), 'completed');
 
+  store.flushPendingLocalSave();
   const saved = JSON.parse(localStorage.getItem(STORAGE_KEY) || '{}');
   assert.equal(saved.household?.onboardingStage, 'completed');
 });

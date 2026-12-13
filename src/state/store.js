@@ -654,6 +654,13 @@ class Store {
     this.syncService = null;
     this._domainPersistScheduled = false;
     this._domainPersistDirty = false;
+    this._batchDepth = 0;
+    this._batchDirty = false;
+    this._batchImmediate = false;
+    this._batchNotifyPending = false;
+    this._localSavePending = false;
+    this._localSaveScheduled = false;
+    this._lastKnownStorageRaw = null;
     if (typeof localStorage !== 'undefined') {
       try {
         localStorage.removeItem('gemini_api_key');
@@ -749,9 +756,22 @@ class Store {
   }
 
   loadState() {
+    if (this._localSavePending || this._domainPersistDirty) {
+      const currentRaw = typeof localStorage !== 'undefined' ? localStorage.getItem(STORAGE_KEY) : null;
+      if (currentRaw === this._lastKnownStorageRaw) {
+        // Normal reload without external storage mutation: flush pending save first
+        this.flushPendingLocalSave();
+      } else {
+        // Storage was cleared or seeded externally: drop stale queued callbacks
+        this._localSavePending = false;
+        this._domainPersistDirty = false;
+      }
+    }
     try {
-      const saved = typeof localStorage !== 'undefined' 
-        ? (localStorage.getItem(STORAGE_KEY) || localStorage.getItem('little_heroes_adventure_master_v7'))
+      const primarySaved = typeof localStorage !== 'undefined' ? localStorage.getItem(STORAGE_KEY) : null;
+      this._lastKnownStorageRaw = primarySaved;
+      const saved = typeof localStorage !== 'undefined'
+        ? (primarySaved || localStorage.getItem('little_heroes_adventure_master_v7'))
         : null;
       if (saved) {
         const parsed = JSON.parse(saved);
@@ -1903,8 +1923,8 @@ class Store {
     } catch (e) {}
   }
 
-  _serializeStateForLocalStorage(stateObj = this.state) {
-    const slimmed = slimCatalogsForPersistence(stateObj);
+  _serializeStateForLocalStorage(stateObj = this.state, { alreadySlimmed = false } = {}) {
+    const slimmed = alreadySlimmed ? stateObj : slimCatalogsForPersistence(stateObj);
     if (!isLegacyLedger()) {
       const cleaned = { ...slimmed };
       delete cleaned.pendingApprovals;
@@ -1959,20 +1979,109 @@ class Store {
     });
   }
 
-  saveState(immediate = false, skipNotify = false) {
-    try {
-      this.syncSelectedHeroWithHeroes();
-      this.stampHeroFieldChanges();
-      this.stampParentSettingsChanges();
-      this._domainPersistDirty = false;
-      if (typeof localStorage !== 'undefined') {
-        localStorage.setItem(STORAGE_KEY, this._serializeStateForLocalStorage(this.state));
+  _performLocalSaveFlush() {
+    this.syncSelectedHeroWithHeroes();
+    this.stampHeroFieldChanges();
+    this.stampParentSettingsChanges();
+    this._domainPersistDirty = false;
+    const slimmed = slimCatalogsForPersistence(this.state);
+    if (typeof localStorage !== 'undefined') {
+      const serialized = this._serializeStateForLocalStorage(slimmed, { alreadySlimmed: true });
+      localStorage.setItem(STORAGE_KEY, serialized);
+      this._lastKnownStorageRaw = serialized;
+    }
+    if (this.syncService && typeof this.syncService.broadcastState === 'function') {
+      this.syncService.broadcastState(slimmed, { alreadySlimmed: true });
+    }
+  }
+
+  flushPendingLocalSave() {
+    if (this._localSavePending) {
+      this._localSavePending = false;
+      try {
+        this._performLocalSaveFlush();
+      } catch (e) {
+        console.warn('Failed to flush pending store state', e);
       }
-      if (this.syncService) {
-        if (typeof this.syncService.broadcastState === 'function') {
-          this.syncService.broadcastState(this.state);
+      return true;
+    }
+    if (this._domainPersistDirty) {
+      this._domainPersistDirty = false;
+      try {
+        if (typeof localStorage !== 'undefined') {
+          const serialized = this._serializeStateForLocalStorage(this.state);
+          localStorage.setItem(STORAGE_KEY, serialized);
+          this._lastKnownStorageRaw = serialized;
         }
-        this.syncService.pushStateToCloud(immediate);
+      } catch (e) {
+        console.warn('Could not save synced list to localStorage:', e);
+      }
+      return true;
+    }
+    return false;
+  }
+
+  _scheduleLocalSave() {
+    this._localSavePending = true;
+    if (this._localSaveScheduled) return;
+    this._localSaveScheduled = true;
+    const flush = () => {
+      this._localSaveScheduled = false;
+      if (!this._localSavePending) return;
+      this.flushPendingLocalSave();
+    };
+    if (typeof queueMicrotask === 'function') {
+      queueMicrotask(flush);
+    } else {
+      flush();
+    }
+  }
+
+  batch(fn) {
+    if (typeof fn !== 'function') return undefined;
+    this._batchDepth += 1;
+    let result;
+    try {
+      result = fn();
+    } finally {
+      this._batchDepth -= 1;
+      if (this._batchDepth === 0) {
+        const shouldSave = this._batchDirty;
+        const immediate = this._batchImmediate;
+        const shouldNotify = this._batchNotifyPending;
+        this._batchDirty = false;
+        this._batchImmediate = false;
+        this._batchNotifyPending = false;
+        if (shouldSave) {
+          this.saveState(immediate, !shouldNotify);
+        } else if (shouldNotify) {
+          this.notify();
+        }
+      }
+    }
+    return result;
+  }
+
+  saveState(immediate = false, skipNotify = false) {
+    if (this._batchDepth > 0) {
+      this._batchDirty = true;
+      if (immediate) this._batchImmediate = true;
+      if (!skipNotify) this._batchNotifyPending = true;
+      return;
+    }
+    try {
+      if (immediate) {
+        this._localSavePending = false;
+        this._performLocalSaveFlush();
+        if (this.syncService) {
+          this.syncService.pushStateToCloud(true);
+        }
+      } else {
+        this.syncSelectedHeroWithHeroes();
+        this._scheduleLocalSave();
+        if (this.syncService) {
+          this.syncService.pushStateToCloud(false);
+        }
       }
     } catch (e) {
       console.warn('Failed to save store state', e);
@@ -1990,7 +2099,9 @@ class Store {
       this._domainPersistDirty = false;
       try {
         if (typeof localStorage !== 'undefined') {
-          localStorage.setItem(STORAGE_KEY, this._serializeStateForLocalStorage(this.state));
+          const serialized = this._serializeStateForLocalStorage(this.state);
+          localStorage.setItem(STORAGE_KEY, serialized);
+          this._lastKnownStorageRaw = serialized;
         }
       } catch (e) {
         console.warn('Could not save synced list to localStorage:', e);
@@ -2020,6 +2131,10 @@ class Store {
   }
 
   notify() {
+    if (this._batchDepth > 0) {
+      this._batchNotifyPending = true;
+      return;
+    }
     for (const fn of this.subscribers) {
       try {
         fn(this.state);
@@ -7667,11 +7782,13 @@ class Store {
   // Approve all pending requests in queue
   approveAllPendingRequests() {
     if (!this.state.pendingApprovals || this.state.pendingApprovals.length === 0) return;
-    const reqs = [...this.state.pendingApprovals];
-    reqs.forEach((req) => {
-      this.approveParentRequest(req.id);
+    this.batch(() => {
+      const reqs = [...this.state.pendingApprovals];
+      reqs.forEach((req) => {
+        this.approveParentRequest(req.id);
+      });
+      this.saveState();
     });
-    this.saveState();
   }
 
   // SCREEN TIME & PRIVILEGES BANK METHODS
@@ -9662,9 +9779,13 @@ class Store {
     this.state.isDeviceRevoked = true;
     this.state.activeView = 'dashboard';
 
+    this._localSavePending = false;
+    this._domainPersistDirty = false;
     try {
       if (typeof localStorage !== 'undefined') {
-        localStorage.setItem(STORAGE_KEY, this._serializeStateForLocalStorage(this.state));
+        const serialized = this._serializeStateForLocalStorage(this.state);
+        localStorage.setItem(STORAGE_KEY, serialized);
+        this._lastKnownStorageRaw = serialized;
         localStorage.removeItem(VIEW_STATE_STORAGE_KEY);
       }
     } catch (e) {
@@ -9731,6 +9852,8 @@ class Store {
    * Safe Sign Out: Clears persistent device link, unhooks Firestore, and returns to Auth Wall.
    */
   async signOutHousehold() {
+    this.flushPendingLocalSave();
+
     if (this.persistentLinkService && this.persistentLinkService.clearSession) {
       this.persistentLinkService.clearSession();
     }
@@ -9758,10 +9881,13 @@ class Store {
       await this.authService.signOut().catch(() => {});
     }
 
+    this._localSavePending = false;
+    this._domainPersistDirty = false;
     try {
       if (typeof localStorage !== 'undefined') {
         localStorage.removeItem(STORAGE_KEY);
         localStorage.removeItem(VIEW_STATE_STORAGE_KEY);
+        this._lastKnownStorageRaw = null;
       }
     } catch (e) {
       console.warn('Could not remove storage on signout:', e);
@@ -10912,9 +11038,13 @@ class Store {
     this.reconcileCatalogsAndHeroFields(this.state);
 
     // Persist to actual localStorage key
+    this._localSavePending = false;
+    this._domainPersistDirty = false;
     try {
       if (typeof localStorage !== 'undefined') {
-        localStorage.setItem(STORAGE_KEY, this._serializeStateForLocalStorage(this.state));
+        const serialized = this._serializeStateForLocalStorage(this.state);
+        localStorage.setItem(STORAGE_KEY, serialized);
+        this._lastKnownStorageRaw = serialized;
       }
     } catch (e) {
       console.warn('Could not save hydrated state to localStorage:', e);

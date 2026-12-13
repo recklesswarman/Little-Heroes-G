@@ -667,6 +667,7 @@ if (store.getState().isHouseholdConfigured && activeHouseholdCode) {
 // and flush any pending debounced cloud writes before tab backgrounding or unload.
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'hidden') {
+    store.flushPendingLocalSave();
     firestoreSync.flushPendingPush();
     return;
   }
@@ -676,6 +677,7 @@ document.addEventListener('visibilitychange', () => {
 });
 
 window.addEventListener('pagehide', () => {
+  store.flushPendingLocalSave();
   firestoreSync.flushPendingPush();
 });
 

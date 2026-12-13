@@ -187,6 +187,7 @@ async function run() {
   store.state.realLifeRewards.push(customRealLifeReward);
   store.deleteRealLifeReward('late_bedtime');
   store.saveState();
+  store.flushPendingLocalSave();
 
   // Verify slim localStorage contents before reload
   const persistedAfterMutations = JSON.parse(localStorage.getItem(STORAGE_KEY));

@@ -1819,16 +1819,18 @@ function startTreatTimer(hero) {
       Sound.fanfare();
       confetti({ particleCount: 80, spread: 70, origin: { y: 0.6 } });
       const coinsWon = Math.max(10, Math.floor(treatScore / 2));
-      store.awardDancePartyRewards(coinsWon, 'treat_catcher');
-      const currentPet = store.getActivePet();
-      if (currentPet) {
-        store.addPetTrainingXp(currentPet.id, 25);
-      }
-      store.saveState();
-      if (isToddlerHero(hero)) {
-        voicePrompts.speak('Great job feeding your pet!');
-      }
-      store.notify();
+      store.batch(() => {
+        store.awardDancePartyRewards(coinsWon, 'treat_catcher');
+        const currentPet = store.getActivePet();
+        if (currentPet) {
+          store.addPetTrainingXp(currentPet.id, 25);
+        }
+        store.saveState();
+        if (isToddlerHero(hero)) {
+          voicePrompts.speak('Great job feeding your pet!');
+        }
+        store.notify();
+      });
     }
   }, 1000);
 }
@@ -1877,15 +1879,17 @@ function handleMemoryCardClick(idx, hero) {
         memoryWon = true;
         Sound.fanfare();
         confetti({ particleCount: 80, spread: 70, origin: { y: 0.6 } });
-        store.awardDancePartyRewards(25, 'memory_match');
-        const currentPet = store.getActivePet();
-        if (currentPet) {
-          store.addPetTrainingXp(currentPet.id, 25);
-        }
-        store.saveState();
-        if (isToddlerHero(hero)) {
-          voicePrompts.speak('Wonderful! You found all the pairs!');
-        }
+        store.batch(() => {
+          store.awardDancePartyRewards(25, 'memory_match');
+          const currentPet = store.getActivePet();
+          if (currentPet) {
+            store.addPetTrainingXp(currentPet.id, 25);
+          }
+          store.saveState();
+          if (isToddlerHero(hero)) {
+            voicePrompts.speak('Wonderful! You found all the pairs!');
+          }
+        });
       } else if (isToddlerHero(hero)) {
         voicePrompts.speak('Great match! Keep going!');
       }
@@ -2166,14 +2170,16 @@ function finishDiscoChallenge(hero) {
   discoChallengeWon = true;
   Sound.fanfare();
   confetti({ particleCount: 100, spread: 80, origin: { y: 0.6 } });
-  store.awardDancePartyRewards(30, 'disco_challenge');
-  const currentPet = store.getActivePet();
-  if (currentPet) {
-    store.addPetTrainingXp(currentPet.id, 30);
-  }
-  store.saveState();
-  if (isToddlerHero(hero)) {
-    voicePrompts.speak('Amazing dancing! You did it!');
-  }
-  store.notify();
+  store.batch(() => {
+    store.awardDancePartyRewards(30, 'disco_challenge');
+    const currentPet = store.getActivePet();
+    if (currentPet) {
+      store.addPetTrainingXp(currentPet.id, 30);
+    }
+    store.saveState();
+    if (isToddlerHero(hero)) {
+      voicePrompts.speak('Amazing dancing! You did it!');
+    }
+    store.notify();
+  });
 }
