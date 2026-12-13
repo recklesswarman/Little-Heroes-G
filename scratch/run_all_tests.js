@@ -219,6 +219,8 @@ const testFiles = [
   'scratch/verify_phase6_one_link.mjs',
   // Guest preview mode, multi-child household setup, and post-setup Family Handoff wizard:
   'scratch/verify_guest_preview_and_handoff.mjs',
+  // Progressive quest-first starter dashboard & milestone-gated unlock:
+  'scratch/verify_progressive_starter_dashboard.mjs',
   // Backend health probes (/readyz, /health) and global error boundaries:
   'scratch/verify_backend_health_and_errors.mjs',
   // Native JSON structured logging across Express, Functions, Ledger, Worker, and Python AGY:
@@ -276,7 +278,9 @@ const testFiles = [
   // Guided first-visit hero setup wizard & inline profile editing:
   'scratch/verify_onboarding_and_inline_profile_edit.mjs',
   // Sanctuary hub consolidation, unified 4-slot gear state, legacy redirects & ProfileView theme dedup:
-  'scratch/verify_sanctuary_hub_and_gear_consolidation.mjs'
+  'scratch/verify_sanctuary_hub_and_gear_consolidation.mjs',
+  // Client-side per-child adaptive mastery engine and spaced-repetition router:
+  'scratch/verify_adaptive_mastery_engine.mjs'
 ];
 
 const TIMEOUT_MS = 180000;
