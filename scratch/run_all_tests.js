@@ -277,6 +277,8 @@ const testFiles = [
   'scratch/verify_onboarding_and_inline_profile_edit.mjs',
   // Sanctuary hub consolidation, unified 4-slot gear state, legacy redirects & ProfileView theme dedup:
   'scratch/verify_sanctuary_hub_and_gear_consolidation.mjs',
+  // Client-side per-child adaptive mastery engine and spaced-repetition router:
+  'scratch/verify_adaptive_mastery_engine.mjs',
   // Unified quest card voice guidance & isolated completion/AR buttons:
   'scratch/verify_quest_card_voice_isolation.mjs'
 ];
