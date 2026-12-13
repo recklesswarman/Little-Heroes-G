@@ -287,6 +287,8 @@ const testFiles = [
   'scratch/verify_subagents_auth_cooldown.mjs',
   // Parallel fridge, calendar, and household fetches + in-flight deduplication:
   'scratch/verify_parallel_fetches.mjs',
+  // Opt-in PR previews ("preview" label) and channel cleanup on close:
+  'scratch/verify_pr_preview_opt_in.mjs',
   // Coalesced resume sync, 5-minute presence freshness guard, and walletService refresh guards:
   'scratch/verify_resume_sync_guards.mjs'
 ];
