@@ -1,0 +1,58 @@
+name: PR Freshness Triage
+
+# Scans open pull requests targeting main for commit lag and merge conflicts
+# after mainline pushes, on a daily schedule, or when a PR branch updates.
+# Applies/removes `needs-rebase` and `has-conflicts` labels without pushing
+# commits or triggering PR preview deployments.
+on:
+  push:
+    branches: ["main"]
+  schedule:
+    - cron: '17 13 * * *'
+  pull_request_target:
+    branches: ["main"]
+    types: [synchronize, reopened]
+  workflow_dispatch:
+    inputs:
+      lag_threshold:
+        description: 'Commit lag threshold before applying needs-rebase (default: 20)'
+        required: false
+        default: '20'
+        type: string
+      pr_number:
+        description: 'Optional single PR number to inspect (blank inspects all open PRs)'
+        required: false
+        default: ''
+        type: string
+
+permissions:
+  contents: read
+  pull-requests: write
+
+concurrency:
+  group: >-
+    ${{ github.workflow }}-${{ github.event_name == 'pull_request_target' && format('pr-{0}', github.event.pull_request.number) || 'sweep' }}
+  cancel-in-progress: true
+
+jobs:
+  freshness:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      pull-requests: write
+    steps:
+      - name: Checkout base branch
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Set up Node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+      - name: Triage open PR freshness and conflicts
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          BASE_BRANCH: main
+          PR_LAG_THRESHOLD: ${{ inputs.lag_threshold || vars.PR_LAG_THRESHOLD || '20' }}
+          PR_NUMBER: ${{ inputs.pr_number || github.event.pull_request.number || '' }}
+        run: node scripts/triage-pr-freshness.mjs

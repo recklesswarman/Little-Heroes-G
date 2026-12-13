@@ -8,6 +8,7 @@ name: Mark stale issues and pull requests
 on:
   schedule:
   - cron: '36 15 * * *'
+  workflow_dispatch:
 
 jobs:
   stale:
@@ -22,7 +23,26 @@ jobs:
     - uses: actions/stale@4391f3da665fdf50b6810c1a66712fb9ba21aa93 # v11.0.0
       with:
         repo-token: ${{ secrets.GITHUB_TOKEN }}
-        stale-issue-message: 'Stale issue message'
-        stale-pr-message: 'Stale pull request message'
+        stale-issue-message: >-
+          This issue has had no activity for 60 days and has been marked stale.
+          Please add an update or apply the `keep-open` label if it is still relevant;
+          otherwise it will be closed automatically in 14 days.
+        close-issue-message: >-
+          Closing this issue after 14 additional days without activity.
+          Please reopen with updated context if it is still needed.
+        stale-pr-message: >-
+          This pull request has had no activity for 7 days and has been marked stale.
+          To keep it open, push an update (rebase onto `main` if `needs-rebase` or
+          `has-conflicts` is applied), leave a comment, or ask a maintainer to add the
+          `keep-open` label. Otherwise, it will be closed automatically in 7 days.
+        close-pr-message: >-
+          Closing this pull request after 14 days of inactivity.
+          Feel free to reopen and update the branch against `main` when ready for review.
+        days-before-issue-stale: 60
+        days-before-issue-close: 14
+        days-before-pr-stale: 7
+        days-before-pr-close: 7
         stale-issue-label: 'no-issue-activity'
         stale-pr-label: 'no-pr-activity'
+        exempt-issue-labels: 'keep-open'
+        exempt-pr-labels: 'keep-open'
