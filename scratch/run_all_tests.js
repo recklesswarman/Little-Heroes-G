@@ -120,6 +120,7 @@ const testFiles = [
   'scratch/verify_story_engine_ledger.mjs',
   'scratch/verify_story_engine_handler.mjs',
   'scratch/verify_story_engine_sync.mjs',
+  'scratch/verify_story_handler_parity.mjs',
   'scratch/verify_story_memory.mjs',
   'scratch/verify_story_memory_store.mjs',
   'scratch/verify_story_seeds.mjs',
