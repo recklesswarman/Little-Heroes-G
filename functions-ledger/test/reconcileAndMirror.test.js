@@ -108,14 +108,19 @@ function createMockDb(initial = {}) {
 
         if (subName === "ledger_transactions") {
           const filters = [];
-          const query = {
+          const makeTxnQuery = (state = {}) => ({
             where(field, op, val) {
               filters.push({ field, op, val });
-              return query;
+              return makeTxnQuery(state);
             },
             orderBy(field, dir) {
-              query._orderBy = { field, dir };
-              return query;
+              return makeTxnQuery({ ...state, orderBy: { field, dir } });
+            },
+            limit(n) {
+              return makeTxnQuery({ ...state, limit: n });
+            },
+            startAfter(docSnap) {
+              return makeTxnQuery({ ...state, startAfter: docSnap });
             },
             async get() {
               let items = (hh?.txns || []).filter((t) =>
@@ -125,17 +130,25 @@ function createMockDb(initial = {}) {
                   return true;
                 })
               );
-              if (query._orderBy) {
-                const { field, dir } = query._orderBy;
+              if (state.orderBy) {
+                const { field, dir } = state.orderBy;
                 items = [...items].sort((a, b) =>
                   dir === "desc" ? b[field] - a[field] : a[field] - b[field]
                 );
               }
-              const docs = items.map((t, idx) => ({
+              let docs = items.map((t, idx) => ({
                 id: t.id || `txn_${idx}`,
                 data: () => t
               }));
+              if (state.startAfter) {
+                const idx = docs.findIndex((d) => d.id === state.startAfter.id);
+                docs = idx >= 0 ? docs.slice(idx + 1) : [];
+              }
+              if (typeof state.limit === "number") {
+                docs = docs.slice(0, state.limit);
+              }
               return {
+                empty: docs.length === 0,
                 size: docs.length,
                 docs,
                 forEach(fn) {
@@ -143,8 +156,8 @@ function createMockDb(initial = {}) {
                 }
               };
             }
-          };
-          return query;
+          });
+          return makeTxnQuery();
         }
 
         if (subName === "ledger_reports") {
@@ -203,6 +216,18 @@ function createMockDb(initial = {}) {
 
   return {
     _households: households,
+    batch() {
+      const writes = [];
+      return {
+        set(ref, payload, opts) {
+          writes.push(() => ref.set(payload, opts));
+          return this;
+        },
+        async commit() {
+          for (const write of writes) await write();
+        }
+      };
+    },
     async runTransaction(fn) {
       const writes = [];
       await fn({
@@ -217,9 +242,18 @@ function createMockDb(initial = {}) {
         where(field, op, val) {
           assert.equal(field, "ledgerMode");
           assert.equal(op, "==");
-          return {
+          const makeHhQuery = (state = {}) => ({
+            orderBy() {
+              return makeHhQuery({ ...state, orderById: true });
+            },
+            limit(n) {
+              return makeHhQuery({ ...state, limit: n });
+            },
+            startAfter(docSnap) {
+              return makeHhQuery({ ...state, startAfter: docSnap });
+            },
             async get() {
-              const docs = [];
+              let docs = [];
               for (const [code, hh] of households.entries()) {
                 if (hh.data.ledgerMode === val) {
                   docs.push({
@@ -229,9 +263,24 @@ function createMockDb(initial = {}) {
                   });
                 }
               }
-              return { docs };
+              if (state.orderById) {
+                docs.sort((a, b) => a.id.localeCompare(b.id));
+              }
+              if (state.startAfter) {
+                const idx = docs.findIndex((d) => d.id === state.startAfter.id);
+                docs = idx >= 0 ? docs.slice(idx + 1) : [];
+              }
+              if (typeof state.limit === "number") {
+                docs = docs.slice(0, state.limit);
+              }
+              return {
+                empty: docs.length === 0,
+                size: docs.length,
+                docs
+              };
             }
-          };
+          });
+          return makeHhQuery();
         },
         doc(code) {
           return makeHouseholdRef(code);

@@ -28,9 +28,6 @@ import { FRIDGE_VIEW_NAMES } from './views/fridgeViewNames.js';
 import { isFridgeMode } from './services/fridgeModeService.js';
 import { startFamilyCalendarSync } from './services/familyCalendarService.js';
 import { registerServiceWorker } from './pwa/registerServiceWorker.js';
-import { initRewardAnimations } from './services/rewardAnimationService.js';
-import { initParentNotifications } from './services/parentNotifyService.js';
-import { initAnalytics } from './services/analyticsService.js';
 import { destroyActiveCanvas } from './utils/activeViewCanvasRegistry.js';
 import { isExistingActiveHousehold } from './utils/householdHeuristics.js';
 
@@ -530,7 +527,12 @@ function _renderAppInternal() {
   if (!liveRexMod && state.liveRex?.isOpen) {
     requestModal('live_rex', renderApp);
   }
-  const liveRexHtml = liveRexMod ? liveRexMod.renderLiveRexWidget() : renderLiveRexShellPlaceholder();
+  const isDockedFirstQuestLiveRex = activeView === 'dashboard' && Boolean(store.isOnboardingFirstQuest?.());
+  const liveRexHtml = isDockedFirstQuestLiveRex
+    ? ''
+    : liveRexMod
+      ? liveRexMod.renderLiveRexWidget()
+      : renderLiveRexShellPlaceholder();
 
   const giftCrateMod = loadedModal('gift_crate');
   if (!giftCrateMod && needsGiftCrate) {
@@ -714,12 +716,16 @@ setTimeout(() => {
 
 // Initial Listeners & Store Subscription
 initTactileSoundEngine();
-initRewardAnimations();
-initParentNotifications();
-initAnalytics();
 initLazyModalEventBridges(renderApp);
 store.subscribe(handleStateUpdate);
 applyReadingFontMode();
+
+// Non-critical post-paint startup services (deferred out of cold-start entry chunk)
+Promise.all([
+  import('./services/rewardAnimationService.js').then(({ initRewardAnimations }) => initRewardAnimations()),
+  import('./services/parentNotifyService.js').then(({ initParentNotifications }) => initParentNotifications()),
+  import('./services/analyticsService.js').then(({ initAnalytics }) => initAnalytics())
+]).catch(() => {});
 
 // Route Resolver for /learn, /boost, and /teamwork-preview shortcuts
 function resolveRouteFromUrl() {

@@ -754,7 +754,7 @@ function renderMaintenanceSection({ heroes, settings, editingCompanionPhraseId, 
             </div>
           </div>
 
-          <!-- App build + clean reload -->
+          <!-- App build + clean reload diagnostics -->
           <div class="bg-surface-container rounded-3xl p-4 sm:p-5 border-2 border-surface-container-highest card-shadow flex items-center justify-between gap-3">
             <div class="flex items-center gap-3 min-w-0">
               <div class="w-10 h-10 rounded-2xl bg-surface-container-high text-primary flex items-center justify-center shrink-0">
@@ -765,7 +765,7 @@ function renderMaintenanceSection({ heroes, settings, editingCompanionPhraseId, 
                 <p class="text-[11px] text-on-surface-variant font-bold">Not seeing the newest quests or features? Reload with a clean cache.</p>
               </div>
             </div>
-            <button id="parent-reload-latest-btn" type="button" class="shrink-0 bg-primary text-on-primary font-headline text-xs font-black px-4 py-2.5 rounded-2xl chunky-btn-sm flex items-center gap-1.5 active:scale-95">
+            <button id="parent-reload-latest-btn" type="button" class="shrink-0 bg-primary text-on-primary font-headline text-xs font-black px-4 py-2.5 min-w-[44px] min-h-[44px] rounded-2xl chunky-btn-sm flex items-center gap-1.5 active:scale-95">
               <span class="material-symbols-outlined text-base">refresh</span> Reload latest
             </button>
           </div>
@@ -783,6 +783,22 @@ function renderMaintenanceSection({ heroes, settings, editingCompanionPhraseId, 
             </div>
             <button id="parent-fridge-mode-btn" type="button" class="shrink-0 bg-cyan-500/20 hover:bg-cyan-500/30 text-cyan-300 border border-cyan-400/40 font-headline text-xs font-black px-4 py-2.5 rounded-2xl chunky-btn-sm flex items-center justify-center gap-1.5 active:scale-95">
               <span class="material-symbols-outlined text-base" style="font-variation-settings: 'FILL' 1;">kitchen</span> Turn on Fridge Mode
+            </button>
+          </div>
+
+          <!-- Simulate Battle Preview (hands-free auto-play, sound on, no toothbrush/camera needed) -->
+          <div class="bg-surface-container rounded-3xl p-4 sm:p-5 border-2 border-surface-container-highest card-shadow flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div class="flex items-center gap-3 min-w-0">
+              <div class="w-10 h-10 rounded-2xl bg-surface-container-high text-fuchsia-300 flex items-center justify-center shrink-0">
+                <span class="material-symbols-outlined" style="font-variation-settings: 'FILL' 1;">smart_toy</span>
+              </div>
+              <div class="min-w-0">
+                <h3 class="font-headline text-sm font-black text-inverse-surface">Simulate Battle</h3>
+                <p class="text-[11px] text-on-surface-variant font-bold">Watch a full boss battle auto-play, sound on -- no toothbrush or camera needed. A quick way to preview in-progress changes.</p>
+              </div>
+            </div>
+            <button id="parent-simulate-battle-btn" type="button" class="shrink-0 bg-fuchsia-500/20 hover:bg-fuchsia-500/30 text-fuchsia-300 border border-fuchsia-400/40 font-headline text-xs font-black px-4 py-2.5 rounded-2xl chunky-btn-sm flex items-center justify-center gap-1.5 active:scale-95">
+              <span class="material-symbols-outlined text-base" style="font-variation-settings: 'FILL' 1;">play_circle</span> Simulate Battle
             </button>
           </div>
 

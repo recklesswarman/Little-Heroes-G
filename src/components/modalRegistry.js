@@ -8,9 +8,8 @@
  * their open state or trigger event fires.
  */
 
-import { store } from '../state/store.js';
-import { escapeHtml } from '../utils/escapeHtml.js';
-import { safeImageUrl } from '../utils/safeImageUrl.js';
+import { renderLiveRexShellPlaceholder, setLoadedLiveRexModule } from './liveRexShell.js';
+export { renderLiveRexShellPlaceholder };
 
 const LOADERS = {
   landing_auth: () => import('./LandingAuthModal.js'),
@@ -45,6 +44,7 @@ export function loadModal(key) {
     .then((mod) => {
       if (!mod || typeof mod !== 'object') throw new Error(`Modal ${key} failed to load`);
       loaded.set(key, mod);
+      if (key === 'live_rex') setLoadedLiveRexModule(mod);
       return mod;
     })
     .finally(() => {
@@ -110,43 +110,6 @@ export function initLazyModalEventBridges(onReady) {
       })
       .catch((err) => console.warn('Failed to load HouseholdLinkModal:', err));
   });
-}
-
-/**
- * Lightweight placeholder for the floating Live Rex button rendered before
- * LiveRexWidget.js loads. Uses identical DOM IDs, positioning, and styling so
- * there is zero visual shift, and loads LiveRexWidget.js on first tap.
- */
-export function renderLiveRexShellPlaceholder() {
-  const activePet = store.getActivePet?.() || { id: 'rex', name: 'Rex the Dino', avatar: 'assets/pets/rex.webp' };
-  const petName = escapeHtml(activePet.name || 'Rex the Dino');
-  const petAvatar = escapeHtml(safeImageUrl(activePet.avatar || `assets/pets/${activePet.key || 'rex'}.webp`));
-
-  return `
-    <div id="live-rex-container" class="fixed bottom-20 right-3 sm:bottom-24 sm:right-5 z-50 flex items-center justify-center select-none">
-      <button
-        id="live-rex-floating-btn"
-        type="button"
-        aria-label="Tap ${petName} for a hero cheer"
-        title="Tap ${petName}"
-        class="relative w-12 h-12 sm:w-13 sm:h-13 rounded-full bg-[#09141e] border-3 border-[#10b981]/80 hover:border-[#00d2d3] shadow-[0_6px_16px_rgba(0,0,0,0.55)] hover:scale-105 flex items-center justify-center p-0.5 transition-all duration-200 active:scale-90 cursor-pointer group"
-      >
-        <span
-          id="live-rex-speaking-rings"
-          class="absolute -inset-1.5 rounded-full border-2 border-[#00d2d3] pointer-events-none transition-opacity duration-200 opacity-0"
-        ></span>
-        <div class="w-full h-full rounded-full overflow-hidden flex items-center justify-center bg-[#0f2334] pointer-events-none">
-          <img src="${petAvatar}" alt="${petName}" class="w-full h-full object-cover pointer-events-none" />
-        </div>
-        <div
-          id="live-rex-status-badge"
-          class="absolute -bottom-0.5 -right-0.5 w-5 h-5 rounded-full flex items-center justify-center text-[10px] shadow-md border-2 border-[#09141e] pointer-events-none transition-all bg-[#10b981] text-slate-950 group-hover:bg-[#ffb961]"
-        >
-          <span class="material-symbols-outlined text-[12px]">pets</span>
-        </div>
-      </button>
-    </div>
-  `;
 }
 
 /**
