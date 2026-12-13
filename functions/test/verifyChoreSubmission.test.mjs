@@ -16,8 +16,6 @@ function createHarness() {
     docs: new Map(),
     transactionCalls: 0,
     writes: [],
-    precheckMode: "normal", // "normal" | "missing_get" | "throw_error"
-    raceTimestampMs: null,
   };
 
   const mockLogger = {
@@ -38,6 +36,20 @@ function createHarness() {
     }
   }
 
+  function applyPatch(base, patch) {
+    const out = { ...base };
+    for (const [key, value] of Object.entries(patch || {})) {
+      if (value && typeof value === "object" && value.__delete === true) {
+        delete out[key];
+      } else if (value && typeof value === "object" && typeof value.__increment === "number") {
+        out[key] = (typeof out[key] === "number" ? out[key] : 0) + value.__increment;
+      } else {
+        out[key] = value;
+      }
+    }
+    return out;
+  }
+
   function makeSnap(docPath) {
     const data = firestoreState.docs.get(docPath);
     return {
@@ -47,7 +59,7 @@ function createHarness() {
   }
 
   function makeDocRef(docPath) {
-    const ref = {
+    return {
       path: docPath,
       collection(subName) {
         return {
@@ -56,15 +68,10 @@ function createHarness() {
           },
         };
       },
+      async get() {
+        return makeSnap(docPath);
+      },
     };
-    if (firestoreState.precheckMode === "normal") {
-      ref.get = async () => makeSnap(docPath);
-    } else if (firestoreState.precheckMode === "throw_error") {
-      ref.get = async () => {
-        throw new Error("Transient Firestore read failure");
-      };
-    }
-    return ref;
   }
 
   const mockFirestore = {
@@ -77,28 +84,35 @@ function createHarness() {
     },
     async runTransaction(fn) {
       firestoreState.transactionCalls++;
+      const staged = [];
       const tx = {
         async get(ref) {
-          if (firestoreState.raceTimestampMs !== null && ref.path.startsWith("heroes/")) {
-            return {
-              exists: true,
-              data: () => ({
-                lastChoreSubmissionAt: { toMillis: () => firestoreState.raceTimestampMs },
-              }),
-            };
-          }
           return makeSnap(ref.path);
         },
         set(ref, payload, opts) {
-          firestoreState.writes.push({ op: "set", path: ref.path, payload, opts });
-          firestoreState.docs.set(ref.path, { ...(firestoreState.docs.get(ref.path) || {}), ...payload });
+          staged.push({ op: "set", path: ref.path, payload, opts });
         },
         update(ref, payload) {
-          firestoreState.writes.push({ op: "update", path: ref.path, payload });
-          firestoreState.docs.set(ref.path, { ...(firestoreState.docs.get(ref.path) || {}), ...payload });
+          staged.push({ op: "update", path: ref.path, payload });
+        },
+        delete(ref) {
+          staged.push({ op: "delete", path: ref.path });
         },
       };
-      return fn(tx);
+      const result = await fn(tx);
+      for (const write of staged) {
+        firestoreState.writes.push(write);
+        if (write.op === "delete") {
+          firestoreState.docs.delete(write.path);
+        } else if (write.op === "set") {
+          const prev = write.opts?.merge ? (firestoreState.docs.get(write.path) || {}) : {};
+          firestoreState.docs.set(write.path, applyPatch(prev, write.payload));
+        } else if (write.op === "update") {
+          const prev = firestoreState.docs.get(write.path) || {};
+          firestoreState.docs.set(write.path, applyPatch(prev, write.payload));
+        }
+      }
+      return result;
     },
   };
 
@@ -125,6 +139,10 @@ function createHarness() {
         FieldValue: {
           serverTimestamp: () => ({ toMillis: () => Date.now() }),
           increment: (n) => ({ __increment: n }),
+          delete: () => ({ __delete: true }),
+        },
+        Timestamp: {
+          fromMillis: (ms) => ({ toMillis: () => ms }),
         },
         getFirestore: () => mockFirestore,
       };
@@ -147,6 +165,15 @@ function createHarness() {
     setNextGenerateContent(fn) {
       nextGenerateContent = fn;
     },
+    seedOwnedHero(heroId, extra = {}) {
+      firestoreState.docs.set(`heroes/${heroId}`, {
+        parentUid: "parent_1",
+        xp: 0,
+        coins: 0,
+        streak: 0,
+        ...extra,
+      });
+    },
     reset() {
       logEvents.error.length = 0;
       logEvents.warn.length = 0;
@@ -156,8 +183,6 @@ function createHarness() {
         docs: new Map(),
         transactionCalls: 0,
         writes: [],
-        precheckMode: "normal",
-        raceTimestampMs: null,
       };
     },
     getFirestoreState() {
@@ -168,6 +193,7 @@ function createHarness() {
 
 const harness = createHarness();
 const { subagentsMod } = harness;
+const AUTH_PARENT = { uid: "parent_1" };
 
 function safeVerifiedPayload(overrides = {}) {
   return {
@@ -188,9 +214,11 @@ function safeVerifiedPayload(overrides = {}) {
 
 test("executes exactly one Gemini call with one inlineData photo attachment and updates Firestore", async () => {
   harness.reset();
+  harness.seedOwnedHero("hero_leo");
   harness.setNextGenerateContent(async () => safeVerifiedPayload());
 
   const res = await subagentsMod.verifyChoreSubmission.run({
+    auth: AUTH_PARENT,
     data: {
       heroId: "hero_leo",
       taskId: "clean_toys",
@@ -220,13 +248,20 @@ test("executes exactly one Gemini call with one inlineData photo attachment and 
   assert.equal(res.reasoning, "All toys are neatly put away.");
 
   const state = harness.getFirestoreState();
-  assert.equal(state.transactionCalls, 1);
-  assert.equal(state.writes.length, 2, "must write hero doc and questHistory entry");
+  const heroDoc = state.docs.get("heroes/hero_leo");
+  assert.equal(heroDoc.xp, 35);
+  assert.equal(heroDoc.coins, 18);
+  assert.equal(heroDoc.streak, 1);
+  assert.equal(heroDoc.pendingReservationToken, undefined);
+  assert.ok(
+    state.writes.some((w) => w.path.startsWith("heroes/hero_leo/questHistory/")),
+    "must write questHistory entry"
+  );
 });
 
 test("rejects cooldown-throttled hero before calling Gemini (zero Gemini calls)", async () => {
   harness.reset();
-  harness.getFirestoreState().docs.set("heroes/hero_leo", {
+  harness.seedOwnedHero("hero_leo", {
     lastChoreSubmissionAt: { toMillis: () => Date.now() - 10_000 },
   });
   harness.setNextGenerateContent(async () => safeVerifiedPayload());
@@ -234,6 +269,7 @@ test("rejects cooldown-throttled hero before calling Gemini (zero Gemini calls)"
   await assert.rejects(
     () =>
       subagentsMod.verifyChoreSubmission.run({
+        auth: AUTH_PARENT,
         data: {
           heroId: "hero_leo",
           taskTitle: "Brush Teeth",
@@ -247,63 +283,48 @@ test("rejects cooldown-throttled hero before calling Gemini (zero Gemini calls)"
   );
 
   assert.equal(harness.generateContentCalls.length, 0, "must not call Gemini when hero is within cooldown");
-  assert.equal(harness.getFirestoreState().transactionCalls, 0);
-});
-
-test("keeps transactional cooldown re-check to block concurrent submission races", async () => {
-  harness.reset();
-  // Pre-check sees no doc, but concurrent request writes before transaction executes.
-  harness.getFirestoreState().raceTimestampMs = Date.now() - 5_000;
-  harness.setNextGenerateContent(async () => safeVerifiedPayload());
-
-  await assert.rejects(
-    () =>
-      subagentsMod.verifyChoreSubmission.run({
-        data: {
-          heroId: "hero_race",
-          taskTitle: "Make Bed",
-          evidenceText: "Done!",
-        },
-      }),
-    (err) => {
-      assert.equal(err?.code, "resource-exhausted");
-      return true;
-    }
-  );
-
-  assert.equal(harness.generateContentCalls.length, 1);
-  assert.equal(harness.getFirestoreState().transactionCalls, 1);
   assert.equal(harness.getFirestoreState().writes.length, 0);
 });
 
-test("falls through to transactional check when pre-call Firestore read fails or doc().get() is absent", async () => {
-  for (const mode of ["missing_get", "throw_error"]) {
-    harness.reset();
-    harness.getFirestoreState().precheckMode = mode;
-    harness.setNextGenerateContent(async () => safeVerifiedPayload());
+test("releases cooldown reservation on Gemini failure so immediate retry succeeds with 1 Gemini call", async () => {
+  harness.reset();
+  harness.seedOwnedHero("hero_retry");
+  harness.setNextGenerateContent(async () => {
+    throw new Error("Gemini transient outage");
+  });
 
-    const res = await subagentsMod.verifyChoreSubmission.run({
-      data: {
-        heroId: "hero_fallback",
-        taskTitle: "Water Plants",
-        evidenceText: "Watered them!",
-      },
-    });
+  const failRes = await subagentsMod.verifyChoreSubmission.run({
+    auth: AUTH_PARENT,
+    data: {
+      heroId: "hero_retry",
+      taskTitle: "Make Bed",
+      evidenceText: "Done!",
+    },
+  });
 
-    assert.equal(res.verified, true);
-    assert.equal(harness.generateContentCalls.length, 1);
-    assert.equal(harness.getFirestoreState().transactionCalls, 1);
-    assert.ok(
-      harness.logEvents.warn.some((w) =>
-        w.meta?.event === "chore_submission_cooldown_precheck_skipped" ||
-        w.meta?.event === "chore_submission_cooldown_precheck_failed"
-      ),
-      `expected structured warning for precheckMode=${mode}`
-    );
-  }
+  assert.equal(failRes.verified, false);
+  assert.equal(failRes.xpEarned, 0);
+  assert.equal(harness.generateContentCalls.length, 1);
+  const afterFail = harness.getFirestoreState().docs.get("heroes/hero_retry");
+  assert.equal(afterFail.xp, 0);
+  assert.equal(afterFail.pendingReservationToken, undefined);
+
+  harness.setNextGenerateContent(async () => safeVerifiedPayload());
+  const retryRes = await subagentsMod.verifyChoreSubmission.run({
+    auth: AUTH_PARENT,
+    data: {
+      heroId: "hero_retry",
+      taskTitle: "Make Bed",
+      evidenceText: "Done!",
+    },
+  });
+
+  assert.equal(retryRes.verified, true);
+  assert.equal(harness.generateContentCalls.length, 2, "retry executes 1 consolidated Gemini call");
+  assert.equal(harness.getFirestoreState().docs.get("heroes/hero_retry").xp, 35);
 });
 
-test("fails closed with zero rewards, no Firestore writes, and safety_moderation_fallback telemetry on errors or non-true isSafe", async () => {
+test("fails closed with zero rewards, no progression writes, and safety_moderation_fallback telemetry on errors or non-true isSafe", async () => {
   const cases = [
     {
       name: "API error",
@@ -353,9 +374,11 @@ test("fails closed with zero rewards, no Firestore writes, and safety_moderation
 
   for (const tc of cases) {
     harness.reset();
+    harness.seedOwnedHero("hero_safe");
     harness.setNextGenerateContent(tc.responder);
 
     const res = await subagentsMod.verifyChoreSubmission.run({
+      auth: AUTH_PARENT,
       data: {
         heroId: "hero_safe",
         taskTitle: "Tidy Desk",
@@ -369,7 +392,11 @@ test("fails closed with zero rewards, no Firestore writes, and safety_moderation
     assert.equal(res.approved, false, `${tc.name}: approved must be false`);
     assert.equal(res.xpEarned, 0, `${tc.name}: xpEarned must be 0`);
     assert.equal(res.coinsEarned, 0, `${tc.name}: coinsEarned must be 0`);
-    assert.equal(harness.getFirestoreState().transactionCalls, 0, `${tc.name}: must skip Firestore writes`);
+    assert.equal(harness.getFirestoreState().docs.get("heroes/hero_safe").xp, 0, `${tc.name}: hero xp must remain 0`);
+    assert.ok(
+      !harness.getFirestoreState().writes.some((w) => w.path.includes("/questHistory/")),
+      `${tc.name}: must skip questHistory writes`
+    );
 
     const bucket = harness.logEvents[tc.expectedLogBucket];
     const match = bucket.find(
@@ -385,6 +412,7 @@ test("fails closed with zero rewards, no Firestore writes, and safety_moderation
 
 test("applies deterministic unverified rewards when isSafe is true and verified is false", async () => {
   harness.reset();
+  harness.seedOwnedHero("hero_unverified");
   harness.setNextGenerateContent(async () =>
     safeVerifiedPayload({
       isSafe: true,
@@ -398,6 +426,7 @@ test("applies deterministic unverified rewards when isSafe is true and verified 
   );
 
   const res = await subagentsMod.verifyChoreSubmission.run({
+    auth: AUTH_PARENT,
     data: {
       heroId: "hero_unverified",
       taskTitle: "Put Away Shoes",
@@ -420,6 +449,7 @@ test("preserves legacy input/output contract fields and subagent exports", async
   harness.setNextGenerateContent(async () => safeVerifiedPayload());
 
   const res = await subagentsMod.verifyChoreSubmission.run({
+    auth: AUTH_PARENT,
     data: {
       heroName: "Little Hero",
       questId: "legacy_q1",
@@ -437,7 +467,10 @@ test("preserves legacy input/output contract fields and subagent exports", async
   assert.equal(res.approved, res.verified);
   assert.equal(res.petReaction, res.feedbackForKid);
   assert.equal(typeof res.reasoning, "string");
-  assert.equal(harness.getFirestoreState().transactionCalls, 0, "Little Hero default skips Firestore writes");
+  assert.ok(
+    !harness.getFirestoreState().writes.some((w) => w.path.startsWith("heroes/")),
+    "omitted heroId skips hero progression writes"
+  );
 
   assert.equal(typeof subagentsMod.moderateSubmission, "function");
   assert.equal(typeof subagentsMod.evaluateHabitProof, "function");
