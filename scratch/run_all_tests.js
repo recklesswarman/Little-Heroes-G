@@ -281,6 +281,8 @@ const testFiles = [
   'scratch/verify_adaptive_mastery_engine.mjs',
   // Raspberry Pi systemd OnFailure alerts, strict exits, fridge kiosk supervision & deploy hardening:
   'scratch/verify_pi_alerts_and_strict_exits.mjs',
+  // Subagent auth, hero ownership, and pre-AI cooldown hardening:
+  'scratch/verify_subagents_auth_cooldown.mjs',
   // Parallel fridge, calendar, and household fetches + in-flight deduplication:
   'scratch/verify_parallel_fetches.mjs'
 ];
