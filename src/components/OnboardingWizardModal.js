@@ -214,7 +214,7 @@ function renderStep2LearningTier() {
             type="button"
             data-onboarding-tier="${tier.id}"
             aria-pressed="${isSelected}"
-            class="onboarding-tier-card relative text-left rounded-2xl p-5 min-h-[112px] transition-all duration-150 focus:ring-2 focus:ring-emerald-400/60 cursor-pointer ${
+            class="onboarding-tier-card relative text-left rounded-2xl p-5 min-h-[112px] transition-all duration-150 focus-visible:ring-2 focus-visible:ring-emerald-400/60 cursor-pointer ${
               isSelected
                 ? 'border-2 border-emerald-500 bg-emerald-500/10'
                 : 'border border-slate-700 bg-slate-800/60 hover:border-slate-600'
