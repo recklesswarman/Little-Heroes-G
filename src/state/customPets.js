@@ -46,12 +46,44 @@ export function findCustomPet(customPets, id) {
 }
 
 /**
- * Any pet by id: a Parent Studio pet first, then the built-in catalog.
+ * Returns true if id matches a custom pet in petList (which may be state.pets
+ * or state.customPets) or a built-in pet in PETS_DATABASE (by id or key).
+ */
+export function isKnownPetId(petList, id) {
+  if (id === undefined || id === null || id === '') return false;
+  if (findCustomPet(petList, id)) return true;
+  const idStr = String(id).trim();
+  if (BUILT_IN_PET_IDS.has(idStr)) return true;
+  const lower = idStr.toLowerCase();
+  return PETS_DATABASE.some(
+    (p) => String(p.id).toLowerCase() === lower || (p.key && p.key.toLowerCase() === lower)
+  );
+}
+
+/**
+ * Any pet by id: a Parent Studio pet in petList first (accepting either
+ * state.pets or state.customPets), then the built-in catalog.
  * getPetById only knows the catalog and answers Rex for an unknown id, so
  * use this wherever the id may belong to a custom pet.
  */
-export function resolvePet(customPets, id) {
-  return findCustomPet(customPets, id) || getPetById(id);
+export function resolvePet(petList, id) {
+  if (id !== undefined && id !== null && id !== '') {
+    const customMatch = findCustomPet(petList, id);
+    if (customMatch) return customMatch;
+    if (Array.isArray(petList)) {
+      const idStr = String(id).trim();
+      const lower = idStr.toLowerCase();
+      const listMatch = petList.find(
+        (p) =>
+          p &&
+          (String(p.id) === idStr ||
+            String(p.id).toLowerCase() === lower ||
+            (p.key && p.key.toLowerCase() === lower))
+      );
+      if (listMatch) return listMatch;
+    }
+  }
+  return getPetById(id);
 }
 
 /**

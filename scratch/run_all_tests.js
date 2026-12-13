@@ -278,7 +278,9 @@ const testFiles = [
   // Sanctuary hub consolidation, unified 4-slot gear state, legacy redirects & ProfileView theme dedup:
   'scratch/verify_sanctuary_hub_and_gear_consolidation.mjs',
   // Client-side per-child adaptive mastery engine and spaced-repetition router:
-  'scratch/verify_adaptive_mastery_engine.mjs'
+  'scratch/verify_adaptive_mastery_engine.mjs',
+  // Unified pet catalog resolution, Sanctuary roster live counts, and switch-modal unlock flows:
+  'scratch/verify_pet_catalog_and_unlock_flows.mjs'
 ];
 
 const TIMEOUT_MS = 180000;

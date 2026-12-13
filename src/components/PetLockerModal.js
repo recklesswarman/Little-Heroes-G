@@ -1,5 +1,4 @@
 import { store, ALL_24_PET_IDS } from '../state/store.js';
-import { PETS_DATABASE } from '../data/petsData.js';
 import { resolvePet } from '../state/customPets.js';
 import { Sound } from '../audio/sfx.js';
 import { speakRex } from '../services/voiceService.js';
@@ -125,7 +124,8 @@ export function renderPetLockerModal() {
     : ALL_24_PET_IDS;
 
   const petId = modal.petId || hero?.activePetId || unlockedIds[0] || '1';
-  const pet = resolvePet(state.customPets, petId);
+  const allPets = typeof store.getAllPets === 'function' ? store.getAllPets() : (state.pets || state.customPets);
+  const pet = resolvePet(allPets, petId);
   const petImg = pet.avatar || `assets/pets/${pet.key || 'rex'}.webp`;
   const petLevel = store.getPetLevel ? store.getPetLevel(petId) : 1;
 
@@ -163,7 +163,7 @@ export function renderPetLockerModal() {
           <div id="pet-locker-companion-switcher" class="flex items-center gap-2 overflow-x-auto pb-1 scrollbar-none">
             <span class="text-xs font-black text-on-surface-variant uppercase tracking-wider whitespace-nowrap shrink-0">Companion:</span>
             ${unlockedIds.map(uId => {
-              const uPet = state.pets?.find(p => p.id === uId) || PETS_DATABASE.find(p => p.id === uId);
+              const uPet = resolvePet(allPets, uId);
               const isCurrent = String(uId) === String(petId);
               return `
                 <button data-switch-pet="${uId}" class="shrink-0 px-3 py-1.5 rounded-xl font-headline text-xs font-black flex items-center gap-1.5 transition-all ${

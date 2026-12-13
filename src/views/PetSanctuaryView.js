@@ -9,13 +9,13 @@
 
 import { store, PET_PRICE_COINS } from '../state/store.js';
 import { escapeHtml } from '../utils/escapeHtml.js';
-import { PETS_DATABASE, getPetArchetype, getPetBondBonus, getPetById, getPetLevelData, calculatePetStatBonus, getDailyRotatingPetCoach, DINO_WORKOUTS } from '../data/petsData.js';
+import { PETS_DATABASE, getPetArchetype, normalizePetArchetype, getPetBondBonus, getPetById, getPetLevelData, calculatePetStatBonus, getDailyRotatingPetCoach, DINO_WORKOUTS } from '../data/petsData.js';
 import { PET_GEAR_CATALOG, getGearHaloStyle, normalizeGearSlot, getGearItem, calculateActiveGearBuffs } from '../data/petGearStudioData.js';
 import { PetSanctuaryCanvas } from '../components/PetSanctuaryCanvas.js';
 import { Sound } from '../audio/sfx.js';
 import { registerActiveCanvas } from '../utils/activeViewCanvasRegistry.js';
 import { preserveScrollPosition } from '../utils/scrollPreserve.js';
-import { customPetsForHero } from '../state/customPets.js';
+import { customPetsForHero, isCustomPet } from '../state/customPets.js';
 
 let activeCanvasInstance = null;
 let eggCrackTaps = {}; // { [eggId]: tapCount }
@@ -364,7 +364,7 @@ function renderActiveDrawer(drawer, activePet, archetype, needs, petLevel, petLe
           </span>
           <div>
             <h3 class="font-headline font-black text-base text-on-surface uppercase tracking-wide leading-tight">
-              ${drawer === 'feed' ? 'Snack Shelf' : drawer === 'expedition' ? 'Adventure Expedition' : drawer === 'workout' ? 'Companion Hero Workout' : drawer === 'bath' ? 'Bubble Spa Lagoon' : drawer === 'wardrobe' ? 'Hero Gear Wardrobe' : '24 Pet Companion Roster'}
+              ${drawer === 'feed' ? 'Snack Shelf' : drawer === 'expedition' ? 'Adventure Expedition' : drawer === 'workout' ? 'Companion Hero Workout' : drawer === 'bath' ? 'Bubble Spa Lagoon' : drawer === 'wardrobe' ? 'Hero Gear Wardrobe' : `${getSanctuaryRosterPets().length} Pet Companion Roster`}
             </h3>
             ${isDockedWardrobe ? `<p class="text-[11px] font-bold text-on-surface-variant">${escapeHtml(activePet.name)} • 4 Slots</p>` : ''}
           </div>
@@ -864,37 +864,53 @@ function renderWorkoutDrawer(pet) {
   `;
 }
 
+function getSanctuaryRosterPets() {
+  const rosterState = store.getState();
+  const allPets = typeof store.getAllPets === 'function' ? store.getAllPets() : (rosterState.pets || PETS_DATABASE);
+  const builtInPets = allPets.filter((p) => !isCustomPet(p));
+  const studioPets = customPetsForHero(allPets, rosterState.selectedHero);
+  return [...builtInPets, ...studioPets];
+}
+
 // -----------------------------------------------------------------------------
-// DRAWER 4: 24 PET COMPANIONS ROSTER DRAWER (ALL 24 FIGURINES & ARCHETYPES)
+// DRAWER 4: PET COMPANIONS ROSTER DRAWER (BUILT-IN & PARENT-CRAFTED COMPANIONS)
 // -----------------------------------------------------------------------------
 function renderRosterDrawer(activePet) {
   const rosterState = store.getState();
   const heroCoins = Number(rosterState.selectedHero?.coins || 0);
-  // Parent Studio pets for this kid sit after the built-in figurines.
-  const studioPets = customPetsForHero(rosterState.customPets, rosterState.selectedHero);
-  const filter = selectedRosterFilter === 'studio' && studioPets.length === 0 ? 'all' : (selectedRosterFilter || 'all');
+  const rosterPets = getSanctuaryRosterPets();
+  const studioPets = rosterPets.filter((p) => isCustomPet(p));
+  const filter = selectedRosterFilter === 'custom' && studioPets.length === 0 ? 'all' : (selectedRosterFilter || 'all');
+
+  const countByArchetype = { dino: 0, mystic: 0, beast: 0, aquatic: 0, mech: 0 };
+  rosterPets.forEach((p) => {
+    const key = normalizePetArchetype(p.archetype);
+    if (countByArchetype[key] !== undefined) {
+      countByArchetype[key] += 1;
+    }
+  });
 
   const filterTabs = [
-    { id: 'all', label: `All (${PETS_DATABASE.length + studioPets.length})`, icon: 'apps' },
-    { id: 'dino', label: 'Dinos (8)', icon: 'cruelty_free' },
-    { id: 'mystic', label: 'Mystics (5)', icon: 'auto_awesome' },
-    { id: 'beast', label: 'Beasts (6)', icon: 'pets' },
-    { id: 'aquatic', label: 'Aquatic (3)', icon: 'water' },
-    { id: 'mech', label: 'Mechs (2)', icon: 'smart_toy' },
-    ...(studioPets.length ? [{ id: 'studio', label: `Studio (${studioPets.length})`, icon: 'palette' }] : [])
+    { id: 'all', label: `All (${rosterPets.length})`, icon: 'apps' },
+    ...(studioPets.length ? [{ id: 'custom', label: `Custom (${studioPets.length})`, icon: 'palette' }] : []),
+    { id: 'dino', label: `Dinos (${countByArchetype.dino})`, icon: 'cruelty_free' },
+    { id: 'mystic', label: `Mystics (${countByArchetype.mystic})`, icon: 'auto_awesome' },
+    { id: 'beast', label: `Beasts (${countByArchetype.beast})`, icon: 'pets' },
+    { id: 'aquatic', label: `Aquatic (${countByArchetype.aquatic})`, icon: 'water' },
+    { id: 'mech', label: `Mechs (${countByArchetype.mech})`, icon: 'smart_toy' }
   ];
 
   const filteredPets = filter === 'all'
-    ? [...PETS_DATABASE, ...studioPets]
-    : filter === 'studio'
+    ? rosterPets
+    : filter === 'custom'
       ? studioPets
-      : PETS_DATABASE.filter(p => (p.archetype || 'dino') === filter);
+      : rosterPets.filter((p) => normalizePetArchetype(p.archetype) === filter);
 
   return `
     <div class="flex flex-col gap-4">
       <div class="flex items-center justify-between gap-2 flex-wrap">
         <div>
-          <h4 class="font-headline font-black text-sm text-on-surface">${PETS_DATABASE.length + studioPets.length} Companion Heroes</h4>
+          <h4 class="font-headline font-black text-sm text-on-surface">${rosterPets.length} Companion Heroes</h4>
           <p class="text-[11px] text-on-surface-variant font-bold">Tactile 3D toy figurines • Level 1-25 mastery</p>
         </div>
         <div class="flex items-center gap-2">
@@ -959,14 +975,19 @@ function renderRosterDrawer(activePet) {
                   >
                   ${!isOwned ? `<span class="material-symbols-outlined absolute text-2xl text-amber-300/95 drop-shadow-md pointer-events-none">lock</span>` : ''}
                 </div>
-                <div class="flex flex-col min-w-0">
-                  <div class="flex items-center gap-1.5">
-                    <span class="font-headline font-black text-sm text-on-surface truncate">${escapeHtml(pet.name)}</span>
-                    <span class="px-1.5 py-0.2 rounded-md text-[9px] font-black uppercase tracking-wider bg-secondary/20 text-secondary border border-secondary/40">
+                <div class="flex flex-col min-w-0 flex-1">
+                  <span class="font-headline font-black text-sm text-on-surface leading-tight break-words">${escapeHtml(pet.name)}</span>
+                  <div class="flex items-center gap-1 flex-wrap mt-1">
+                    <span class="px-1.5 py-0.5 rounded-md text-[9px] font-black uppercase tracking-wider bg-secondary/20 text-secondary border border-secondary/40">
                       ${archetype.name}
                     </span>
+                    ${pet.isCustom ? `
+                      <span class="px-1.5 py-0.5 rounded-md text-[9px] font-black uppercase tracking-wider bg-amber-500/20 text-cyan-200 border border-amber-400/50">
+                        Parent Crafted
+                      </span>
+                    ` : ''}
                   </div>
-                  <span class="text-[11px] font-bold text-cyan-300 mt-0.5">Lvl ${level}: ${levelData.title}</span>
+                  <span class="text-[11px] font-bold text-cyan-300 mt-1">Lvl ${level}: ${levelData.title}</span>
                   <span class="text-[10px] font-black text-emerald-400 mt-0.5">${statBonus.label}</span>
                 </div>
               </div>
