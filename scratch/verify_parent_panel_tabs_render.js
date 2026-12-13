@@ -3,6 +3,7 @@
 import './setup_mock_env.js';
 import { store } from '../src/state/store.js';
 import { renderParentPortalView, setActiveAdminTab } from '../src/views/ParentPortalView.js';
+import { setActiveSettingsSection } from '../src/views/SettingsTabPanel.js';
 
 let passed = 0, failed = 0;
 function assert(cond, msg) {
@@ -37,14 +38,21 @@ assert(/id="screentime-curfew-input" value="21:15"/.test(html), 'saved curfew ti
 store.setParentPin('4821');
 store.setRexVoicePersona('Charon');
 setActiveAdminTab('settings');
+setActiveSettingsSection('security');
 html = renderParentPortalView();
+assert(html.includes('id="settings-section-tabs"') && html.includes('data-settings-section-panel="security"'), 'Safety & Sliders opens on the Security section');
 assert(/id="parent-setting-pin-input"[^>]*type="password"|type="password"[^>]*id="parent-setting-pin-input"/.test(html), 'PIN input is a password field');
 assert(html.includes('id="pin-save-error"'), 'PIN error message slot is rendered');
+setActiveSettingsSection('rex');
+html = renderParentPortalView();
 assert(/data-voice-id="Charon" aria-pressed="true"/.test(html), 'saved Rex voice (Charon) is selected');
 assert((html.match(/class="rex-voice-select-btn/g) || []).length === 5, 'all 5 Rex voices are offered');
 assert((html.match(/rex-voice-preview-btn/g) || []).length >= 5, 'each Rex voice has a preview button');
 assert(!html.includes('Prebuilt Voice Selection'), 'duplicate voice picker is gone');
 assert(html.includes('id="companion-rules-feedback"'), 'companion rules save feedback is rendered');
+assert(!html.includes('admin-save-companion-rules-btn'), 'no separate Save Rules button (rules save on each tap)');
+assert(!html.includes('Cloud Secret Protection Active'), 'the server-secret notice is gone');
+setActiveSettingsSection('security');
 
 // Studio tab
 setActiveAdminTab('studio');
