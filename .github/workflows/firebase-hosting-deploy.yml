@@ -39,7 +39,6 @@ jobs:
       # Check the live sites AFTER deploying (never before: a broken live site must not block the deploy that repairs it).
       - name: Verify the live sites
         if: steps.firebase_deploy.outcome == 'success'
-        continue-on-error: true
         env:
           PARITY_LIVE: '1'
         run: |
