@@ -24,6 +24,10 @@ import { speakStoryChapter, stopStoryAudio, prepareStoryAudio, matchSpokenWord }
 import { checkCharacterSheet, getSheetCheck, sheetRefreshAdvice, dismissSheetAdvice, ensureCharacterSheet } from '../services/characterSheetService.js';
 import { heroSheetLook, storyPetName } from '../services/storySheetLook.js';
 
+if (typeof import.meta !== 'undefined' && import.meta.env) {
+  import('../styles/bedtimeStory.css').catch(() => {});
+}
+
 // The "story look needs a redraw" banner on the hub (its Draw button's state).
 const sheetRefresh = { drawing: false, failed: false };
 
