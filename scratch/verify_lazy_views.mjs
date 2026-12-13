@@ -42,7 +42,7 @@ await test('every registered screen is used, and every screen file is reachable'
   const used = new Set([...lazyCalls.map((c) => c[0]), 'fridge']);
   for (const key of LAZY_VIEW_KEYS) assert.ok(used.has(key), `${key} is opened somewhere in main.js`);
   const registry = readFileSync('src/views/viewRegistry.js', 'utf8');
-  const helpers = new Set(['DashboardView', 'viewRegistry', 'fridgeViewNames', 'QuestMapView', 'PetPenView', 'MealPlannerPanel', 'SettingsTabPanel', 'StoryControlsPanel', 'TabletInternetCard', 'WeeklyReportCard', 'readAlongPanel']);
+  const helpers = new Set(['DashboardView', 'viewRegistry', 'fridgeViewNames', 'MealPlannerPanel', 'SettingsTabPanel', 'StoryControlsPanel', 'TabletInternetCard', 'WeeklyReportCard', 'readAlongPanel']);
   for (const file of readdirSync('src/views')) {
     const name = file.replace(/\.js$/, '');
     if (helpers.has(name)) continue;

@@ -60,14 +60,9 @@ await check('playing with a starter toy raises Joy, gives no XP, and unknown toy
 
 await check('the views import and render the new models without errors', async () => {
   const hq = await import('../src/views/HeroHQView.js');
-  const pen = await import('../src/views/PetPenView.js');
   const render = hq.renderHeroHQView || hq.default;
-  const penRender = pen.renderPetPenView || pen.default;
-  for (const fn of [render, penRender].filter(Boolean)) {
-    const html = fn(store.getState());
-    assert.ok(typeof html === 'string' && html.length > 500);
-    if (fn === penRender) assert.ok(html.includes('pen-starter-toy-box') && html.includes('starter_toy_racer'), 'toy box shows');
-  }
+  const html = render(store.getState());
+  assert.ok(typeof html === 'string' && html.length > 500);
 });
 
 if (failed) { console.error(`${failed} check(s) failed`); process.exit(1); }

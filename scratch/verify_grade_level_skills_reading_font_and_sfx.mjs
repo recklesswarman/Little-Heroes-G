@@ -3,7 +3,6 @@ import fs from 'fs';
 import { store } from '../src/state/store.js';
 import { ADVENTURE_GAMES, getGameChallenges } from '../src/data/learningGamesData.js';
 import { GRADE_LEVEL_GAMES, STANDARD_DESCRIPTIONS, GRADE_LEVEL_LABELS } from '../src/data/gradeLevelSkillsData.js';
-import { renderQuestMapView } from '../src/views/QuestMapView.js';
 import { Sound, SAMPLE_SFX_FILES } from '../src/audio/sfx.js';
 
 let passed = 0;
@@ -40,14 +39,6 @@ for (const g of GRADE_LEVEL_GAMES) {
   assert(answerSpread.size > 1, `${g.id} easy answers are not always in the same position`);
 }
 assert(GRADE_LEVEL_LABELS.easy.includes('Kindergarten') && GRADE_LEVEL_LABELS.hard === '2nd Grade', 'Difficulty labels name the grades');
-
-console.log('\n--- 2. Quest map shows the new stops and the skill badge ---');
-store.state.heroes = [{ id: 'hero_1', name: 'Kid', gameDifficulty: 'hard', coins: 0, pets: [] }];
-store.state.selectedHero = { ...store.state.selectedHero, ...store.state.heroes[0] };
-store.state.activeView = 'quest_map';
-const mapHtml = renderQuestMapView();
-assert(mapHtml.includes('data-map-game-id="rex_reading_rocket"'), 'Quest map has a Reading Rocket stop');
-assert(mapHtml.includes('data-map-game-id="rex_math_mountain"'), 'Quest map has a Math Mountain stop');
 
 console.log('\n--- 3. Easy-reading font toggle is per kid ---');
 store.state.heroes = [
