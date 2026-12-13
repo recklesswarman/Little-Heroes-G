@@ -17,7 +17,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { initializeTestEnvironment, assertFails, assertSucceeds } from '@firebase/rules-unit-testing';
-import { doc, updateDoc } from 'firebase/firestore';
+import { doc, setDoc, updateDoc } from 'firebase/firestore';
 
 const ledgerRequire = createRequire(new URL('../functions-ledger/package.json', import.meta.url));
 const { initializeApp } = ledgerRequire('firebase-admin/app');
@@ -67,8 +67,11 @@ async function run() {
     assert.equal(tabletJoin.role, 'device', 'an anonymous uid in parentUids joins as a device');
     await call(KID, 'joinHousehold', { deviceId: 'kid_1', deviceLabel: 'Kid Tablet' });
     const gJoin = await call(GOOGLE_PARENT, 'joinHousehold', { deviceId: 'phone_1', deviceLabel: 'Parent Phone' });
-    assert.equal(gJoin.role, 'device');
-    console.log('  ✅ anonymous creator is not treated as a signed-in parent');
+    assert.equal(gJoin.role, 'parent', 'a real verified parent listed in parentEmails joins as a parent');
+    const UNVERIFIED_PARENT = { uid: 'unverified_parent', email: 'parent@example.com', emailVerified: false, signInProvider: 'google.com' };
+    const uJoin = await call(UNVERIFIED_PARENT, 'joinHousehold', { deviceId: 'unverified_1', deviceLabel: 'Unverified Phone' });
+    assert.equal(uJoin.role, 'device', 'an unverified email matching parentEmails joins as a device');
+    console.log('  ✅ anonymous creator and unverified accounts are not treated as signed-in parents');
 
     // --- PIN: first-time setup from the anonymous tablet still works ---
     await call(TABLET, 'setParentPin', { newPin: '2580' });
@@ -183,6 +186,87 @@ async function run() {
     await assertFails(updateDoc(doc(googleDb, 'households', CODE), { revokedDeviceIds: [] }));
     await assertFails(updateDoc(doc(anonDb, 'households', CODE), { petSparkMap: { hero_a: { 1: 999 } } }));
     console.log('  ✅ rules: anonymous tablets cannot edit parent lists; nobody can from the client on the ledger');
+
+    // --- Co-parent invites: addParent, verified email reconciliation, and removeParent ---
+    await rejects(
+      call(KID, 'addParent', { email: 'coparent@example.com', displayName: 'Co-Parent' }, T),
+      'permission-denied',
+      'kid cannot add a parent'
+    );
+    // The shared tablet has an unlocked PIN session, but it is not a parent's own account.
+    await rejects(
+      call(TABLET, 'addParent', { email: 'attacker@example.com', displayName: 'Attacker', role: 'owner' }, T),
+      'permission-denied',
+      'anonymous tablet with the PIN cannot add a parent'
+    );
+    await call(GOOGLE_PARENT, 'verifyParentPin', { pin: '2580' }, T);
+    const added = await call(GOOGLE_PARENT, 'addParent', { email: 'CoParent@Example.com', displayName: 'Co-Parent', role: 'owner' }, T);
+    assert.equal(added.added, true);
+    assert.equal(added.parent.email, 'coparent@example.com');
+    assert.equal(added.parent.uid, null);
+    assert.equal(added.parent.status, 'pending');
+    assert.equal(added.parent.role, 'admin', 'an invite never creates another owner, whatever the client asks');
+    const inviteLink = await db.collection('user_households').doc('email_coparent_example_com').get();
+    assert.equal(inviteLink.exists, true, 'addParent indexes user_households/email_<sanitized>');
+    assert.equal(inviteLink.data().householdCode, CODE);
+    assert.equal(inviteLink.data().userId, undefined, 'the email index carries no userId anyone else could claim');
+    const hAfterAdd = (await hRef.get()).data();
+    assert.equal(hAfterAdd.parentUids.some((id) => String(id).startsWith('parent_')), false, 'no fabricated parent_* UID');
+    assert.equal((hAfterAdd.parentEmails || []).includes('coparent@example.com'), false, 'a pending invite is not in parentEmails (grants nothing in rules)');
+    assert.ok((hAfterAdd.pendingParentEmails || []).includes('coparent@example.com'), 'the invite waits in pendingParentEmails');
+
+    // Rules: nobody can write an email index doc or the parent roster from the app.
+    const attackerDb = testEnv.authenticatedContext('google_attacker', {
+      email: 'attacker@example.com', email_verified: true, firebase: { sign_in_provider: 'google.com' }
+    }).firestore();
+    await assertFails(setDoc(doc(attackerDb, 'user_households', 'email_victim_example_com'), {
+      email: 'attacker@example.com', userId: 'google_attacker', householdCode: 'EVIL1234', updatedAt: new Date().toISOString()
+    }));
+    await assertFails(setDoc(doc(attackerDb, 'user_households', 'email_attacker_example_com'), {
+      email: 'attacker@example.com', userId: 'google_attacker', householdCode: 'EVIL1234', updatedAt: new Date().toISOString()
+    }));
+    // A parent's own uid-keyed link still works from the app.
+    await assertSucceeds(setDoc(doc(attackerDb, 'user_households', 'google_attacker'), {
+      email: 'attacker@example.com', userId: 'google_attacker', householdCode: 'EVIL1234', updatedAt: new Date().toISOString()
+    }));
+    await assertFails(updateDoc(doc(googleDb, 'households', CODE), { parents: [] }));
+    await assertFails(updateDoc(doc(googleDb, 'households', CODE), { pendingParentEmails: ['someone@example.com'] }));
+    await assertFails(updateDoc(doc(googleDb, 'households', CODE), { revokedUids: [] }));
+    console.log('  ✅ rules: email index docs and the parent roster are server-only');
+
+    const CO_PARENT = { uid: 'google_coparent', email: 'coparent@example.com', emailVerified: true, signInProvider: 'google.com' };
+    const cpJoin = await call(CO_PARENT, 'joinHousehold', { deviceId: 'cp_phone_1', deviceLabel: 'Co-Parent Phone' }, T);
+    assert.equal(cpJoin.role, 'parent', 'invited co-parent with verified email joins as parent');
+    const hAfterCpJoin = (await hRef.get()).data();
+    assert.ok(hAfterCpJoin.parentUids.includes(CO_PARENT.uid), 'co-parent real UID reconciled into parentUids');
+    assert.ok(hAfterCpJoin.parentEmails.includes('coparent@example.com'), 'accepting moves the email into parentEmails');
+    assert.equal((hAfterCpJoin.pendingParentEmails || []).includes('coparent@example.com'), false, 'and out of pendingParentEmails');
+
+    // A co-parent cannot remove the owner.
+    await call(CO_PARENT, 'verifyParentPin', { pin: '2580' }, T);
+    await rejects(
+      call(CO_PARENT, 'removeParent', { uid: GOOGLE_PARENT.uid, email: 'parent@example.com' }, T),
+      'permission-denied',
+      'co-parent removes the owner'
+    );
+
+    const removed = await call(GOOGLE_PARENT, 'removeParent', { uid: CO_PARENT.uid, email: 'coparent@example.com' }, T);
+    assert.equal(removed.removed, true);
+    assert.equal((await hRef.collection('members').doc(CO_PARENT.uid).get()).exists, false, 'removed co-parent member doc deleted');
+    assert.equal((await db.collection('user_households').doc('email_coparent_example_com').get()).exists, false, 'removed co-parent email index deleted');
+    assert.ok((await hRef.get()).data().revokedUids.includes(CO_PARENT.uid), 'removed co-parent uid is revoked');
+    await rejects(
+      call(CO_PARENT, 'joinHousehold', { deviceId: 'cp_phone_1', deviceLabel: 'Co-Parent Phone' }, T),
+      'permission-denied',
+      'removed co-parent rejoins with the code'
+    );
+
+    // Inviting them again lifts the removal.
+    await call(GOOGLE_PARENT, 'addParent', { email: 'coparent@example.com', displayName: 'Co-Parent' }, T);
+    const cpRejoin = await call(CO_PARENT, 'joinHousehold', { deviceId: 'cp_phone_1', deviceLabel: 'Co-Parent Phone' }, T);
+    assert.equal(cpRejoin.role, 'parent', 'a re-invited co-parent joins as a parent again');
+    assert.equal((await hRef.get()).data().revokedUids.includes(CO_PARENT.uid), false, 'and is no longer revoked');
+    console.log('  ✅ server-managed addParent, email reconciliation, owner protection and removeParent verified on emulator');
 
     console.log('🎉 Ledger security suite passed.');
   } finally {
