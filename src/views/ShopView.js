@@ -237,7 +237,7 @@ export function renderShopView() {
         <!-- Sort Control -->
         <div class="flex items-center gap-2 bg-surface-container-low px-3 py-1.5 rounded-2xl border-2 border-surface-container self-end sm:self-auto min-h-[44px]">
           <span class="material-symbols-outlined text-on-surface-variant text-sm">sort</span>
-          <select id="shop-sort-select" aria-label="Sort rewards" class="bg-transparent text-xs font-black text-inverse-surface focus:outline-hidden cursor-pointer">
+          <select id="shop-sort-select" aria-label="Sort rewards" class="bg-transparent text-xs font-black text-inverse-surface cursor-pointer">
             <option value="cheapest" ${selectedSort === 'cheapest' ? 'selected' : ''}>Cheapest</option>
             <option value="expensive" ${selectedSort === 'expensive' ? 'selected' : ''}>Most Expensive</option>
           </select>
