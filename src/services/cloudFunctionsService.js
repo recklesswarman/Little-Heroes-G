@@ -5,6 +5,15 @@ import { store } from "../state/store.js";
 import { buildFallbackMicroQuests } from "../../shared/fallbackMicroQuests.js";
 import { generateOfflineMicroQuests } from "./journeyCoordinator.js";
 
+function getActiveHouseholdCode() {
+  try {
+    const code = store.getState()?.household?.syncCode;
+    return typeof code === "string" && code.trim() ? code.trim().toUpperCase() : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 /**
  * Service to call server-side Firebase Cloud Functions powered by Gemini 3.7 Flash (@google/genai).
  */
@@ -86,8 +95,13 @@ class CloudFunctionsService {
     }
 
     try {
+      await ensureAuthReady();
+      const resolvedHouseholdCode = params?.householdCode || getActiveHouseholdCode();
       const callable = httpsCallable(this.functionsInstance, "verifyChoreSubmission");
-      const result = await callable(params);
+      const result = await callable({
+        ...params,
+        ...(resolvedHouseholdCode ? { householdCode: resolvedHouseholdCode } : {})
+      });
       return result.data;
     } catch (err) {
       console.error("Cloud function verifyChoreSubmission error:", {
@@ -202,13 +216,20 @@ class CloudFunctionsService {
       };
     };
 
-    const callable = options?.callableFn || (this.functionsInstance ? httpsCallable(this.functionsInstance, "generateDailyMicroQuests") : null);
-    if (!callable) {
+    if (!options?.callableFn && !this.functionsInstance) {
       return buildOfflineResult();
     }
 
     try {
-      const result = await callable(params);
+      if (!options?.callableFn) {
+        await ensureAuthReady();
+      }
+      const resolvedHouseholdCode = params?.householdCode || getActiveHouseholdCode();
+      const callable = options?.callableFn || httpsCallable(this.functionsInstance, "generateDailyMicroQuests");
+      const result = await callable({
+        ...params,
+        ...(resolvedHouseholdCode ? { householdCode: resolvedHouseholdCode } : {})
+      });
       const data = result?.data || result || {};
       if (Array.isArray(data.quests) && data.quests.length > 0) {
         const source = data.source || "cloud";

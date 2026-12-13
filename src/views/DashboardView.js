@@ -339,7 +339,7 @@ export function renderDashboardView(options = {}) {
               ? 'text-emerald-400/90 font-bold'
               : 'text-slate-400 font-semibold';
             return `
-              <button type="button" data-phase-step="${phase.id}" role="tab" aria-selected="${isPhaseActive ? 'true' : 'false'}" class="dash-phase-step-btn relative z-10 flex flex-col items-center justify-center gap-1 min-w-[56px] min-h-[48px] px-1 rounded-xl focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400 cursor-pointer transition-transform active:scale-95">
+              <button type="button" data-phase-step="${phase.id}" role="tab" aria-selected="${isPhaseActive ? 'true' : 'false'}" class="dash-phase-step-btn relative z-10 flex flex-col items-center justify-center gap-1 min-w-[56px] min-h-[48px] px-1 rounded-xl focus-visible:ring-2 focus-visible:ring-emerald-400 cursor-pointer transition-transform active:scale-95">
                 <span class="w-10 h-10 rounded-full flex items-center justify-center ${circleClass}">
                   <span class="material-symbols-outlined text-lg" style="font-variation-settings: 'FILL' ${isPhaseActive || isPhaseDone ? 1 : 0};">${isPhaseDone ? 'check' : phase.icon}</span>
                 </span>
