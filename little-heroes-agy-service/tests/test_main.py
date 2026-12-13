@@ -31,6 +31,21 @@ from triggers import ProactiveTriggerResult  # noqa: E402
 client = TestClient(main.app)
 
 
+@pytest.fixture(autouse=True)
+def _stub_auth(monkeypatch):
+    """Stub Firebase ID token and household membership checks for offline route tests."""
+    main.app.dependency_overrides[main.require_authenticated_uid] = lambda: "test_uid_123"
+    monkeypatch.setattr(
+        main,
+        "authorize_household_access",
+        lambda household_id, uid: household_id,
+    )
+    try:
+        yield
+    finally:
+        main.app.dependency_overrides.pop(main.require_authenticated_uid, None)
+
+
 def test_health_endpoints():
     for path in ("/health", "/api/rex/health"):
         res = client.get(path)
