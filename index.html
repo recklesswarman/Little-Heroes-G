@@ -32,10 +32,15 @@
     window.__LITTLE_HEROES_VERSION__ = APP_BUILD_VERSION;
 
     // Manual escape hatch ("Clear Cache & Reset" buttons, stale-chunk recovery below).
+    // A silent reload with no visible UI change looks identical to "did nothing" on a
+    // tablet, so we remember the build we were on in sessionStorage and show a small
+    // confirmation banner (showReloadLatestToast below) once the new page comes up.
     window.forceAppHardRefresh = async function() {
       try {
         sessionStorage.removeItem('lh_auto_reload_attempted');
         sessionStorage.removeItem('lh_last_auto_reload');
+        sessionStorage.setItem('lh_refresh_pending', '1');
+        sessionStorage.setItem('lh_refresh_prev_version', APP_BUILD_VERSION);
         if ('serviceWorker' in navigator) {
           const registrations = await navigator.serviceWorker.getRegistrations();
           for (const reg of registrations) {
@@ -48,7 +53,6 @@
             await caches.delete(key);
           }
         }
-        localStorage.setItem('little_heroes_app_version', APP_BUILD_VERSION);
       } catch (e) {
         console.warn('Cache purge error:', e);
       }
@@ -56,6 +60,34 @@
       u.searchParams.set('_v', Date.now());
       window.location.replace(u.href);
     };
+
+    // Shows a brief banner confirming the forced reload actually landed on a new build
+    // (or that there was no newer build to get). Appended to <body> rather than #app so
+    // it survives the app's own innerHTML re-renders, and removes itself after a few seconds.
+    function showReloadLatestToast(updated, version) {
+      const toast = document.createElement('div');
+      toast.setAttribute('role', 'status');
+      toast.style.cssText = 'position:fixed;top:16px;left:50%;transform:translateX(-50%);z-index:99999;' +
+        'background:' + (updated ? '#065f46' : '#1e293b') + ';color:#f8fafc;border:1px solid ' + (updated ? '#10b981' : '#475569') + ';' +
+        'border-radius:12px;padding:10px 16px;font-family:system-ui,-apple-system,sans-serif;font-size:13px;font-weight:700;' +
+        'box-shadow:0 8px 20px rgba(0,0,0,0.35);text-align:center;max-width:90vw;transition:opacity 0.4s;';
+      toast.textContent = updated
+        ? '✅ Updated to the latest build (' + version + ')'
+        : '✓ Already on the latest build (' + version + ')';
+      document.body.appendChild(toast);
+      setTimeout(function() {
+        toast.style.opacity = '0';
+        setTimeout(function() { toast.remove(); }, 400);
+      }, 4000);
+    }
+    if (sessionStorage.getItem('lh_refresh_pending') === '1') {
+      const prevVersion = sessionStorage.getItem('lh_refresh_prev_version') || '';
+      sessionStorage.removeItem('lh_refresh_pending');
+      sessionStorage.removeItem('lh_refresh_prev_version');
+      window.addEventListener('load', function() {
+        showReloadLatestToast(Boolean(prevVersion) && prevVersion !== APP_BUILD_VERSION, APP_BUILD_VERSION);
+      });
+    }
 
     // Auto-recovery for chunk loading or unexpected syntax token errors from stale caches
     function handleChunkOrCacheError(err) {
