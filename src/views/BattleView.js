@@ -439,9 +439,29 @@ function createBattleVideoPlayer() {
     videoId: battleVideoCurrentId,
     playerVars: { autoplay: 1, mute: 0, controls: 0, playsinline: 1, modestbranding: 1, rel: 0 },
     events: {
-      onError: () => retryBattleVideoWithNextId()
+      onError: () => retryBattleVideoWithNextId(),
+      onStateChange: (event) => setBattleVideoPipToggleIcon(event.data === 1)
     }
   });
+}
+
+// Browsers can -- and kids-mode WebViews often do -- block autoplay-with-sound
+// even on a battle launch that starts from a real tap, so the PiP always
+// needs a way to start/stop it by hand, not just rely on autoplay succeeding.
+function setBattleVideoPipToggleIcon(isPlaying) {
+  if (typeof document === 'undefined') return;
+  const icon = document.getElementById('battle-video-pip-toggle-icon');
+  if (icon) icon.textContent = isPlaying ? '⏸️' : '▶️';
+}
+
+function toggleBattleVideoPip() {
+  if (!battleVideoPlayer || typeof battleVideoPlayer.getPlayerState !== 'function') return;
+  const isPlaying = battleVideoPlayer.getPlayerState() === 1;
+  if (isPlaying) {
+    battleVideoPlayer.pauseVideo?.();
+  } else {
+    battleVideoPlayer.playVideo?.();
+  }
 }
 
 // A battle-launch is in flight whenever the PiP slot exists in the DOM, so
@@ -481,7 +501,18 @@ function mountBattleVideoPip() {
   if (!root) return;
   battleVideoRemainingIds = [...BATTLE_VIDEO_IDS];
   battleVideoCurrentId = pickBattleVideoId();
-  root.innerHTML = '<div id="battle-video-pip-player" class="w-full h-full"></div>';
+  // The toggle button is a sibling of the player div, not a child of it --
+  // YT.Player replaces its target element outright when the iframe mounts,
+  // so anything nested inside #battle-video-pip-player would be destroyed
+  // along with it.
+  root.innerHTML = `
+    <div id="battle-video-pip-player" class="w-full h-full pointer-events-none"></div>
+    <button id="battle-video-pip-toggle" type="button" aria-label="Play or pause the battle song" class="absolute bottom-1 right-1 w-6 h-6 rounded-full bg-slate-950/85 border border-cyan-300/70 flex items-center justify-center text-[11px] pointer-events-auto cursor-pointer">
+      <span id="battle-video-pip-toggle-icon">▶️</span>
+    </button>
+  `;
+  const toggleBtn = document.getElementById('battle-video-pip-toggle');
+  if (toggleBtn) toggleBtn.onclick = toggleBattleVideoPip;
   ensureYouTubeApiLoaded(createBattleVideoPlayer);
   // Position it immediately against the header that's on screen right now --
   // attachBattleListeners()'s own syncCanvasHudInset() call may run before
