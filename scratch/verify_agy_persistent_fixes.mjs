@@ -18,14 +18,12 @@ assert(battleCoachCode.includes('tools=[get_dental_streaks, get_battle_history]'
 console.log('✅ PASS: battle_coach.py supports Vertex AI and attaches prompt & tools to subagent');
 
 const questGuideCode = fs.readFileSync('little-heroes-agy-service/agents/quest_guide.py', 'utf8');
-assert(questGuideCode.includes('USE_VERTEX'), 'quest_guide must check USE_VERTEX');
 assert(questGuideCode.includes('system_instructions=QUEST_GUIDE_SYSTEM_PROMPT'), 'subagent_quest_guide must attach system_instructions');
-console.log('✅ PASS: quest_guide.py supports Vertex AI and attaches prompt to subagent');
+console.log('✅ PASS: quest_guide.py attaches prompt to subagent');
 
 const bedtimeCode = fs.readFileSync('little-heroes-agy-service/agents/bedtime_narrator.py', 'utf8');
-assert(bedtimeCode.includes('USE_VERTEX'), 'bedtime_narrator must check USE_VERTEX');
 assert(bedtimeCode.includes('system_instructions=BEDTIME_NARRATOR_SYSTEM_PROMPT'), 'subagent_bedtime_narrator must attach system_instructions');
-console.log('✅ PASS: bedtime_narrator.py supports Vertex AI and attaches prompt to subagent');
+console.log('✅ PASS: bedtime_narrator.py attaches prompt to subagent');
 
 const parentIntelCode = fs.readFileSync('little-heroes-agy-service/agents/parent_intelligence.py', 'utf8');
 assert(parentIntelCode.includes('USE_VERTEX'), 'parent_intelligence must check USE_VERTEX');

@@ -685,7 +685,7 @@ class BedtimeStoryService {
     // The kid's story character sheet (drawn once per kid and look) starts now, alongside the text.
     const sheetJob = waitForCharacterSheet(this.sheetLookFor(session), 25000);
 
-    // 1. Try Server Route /api/gemini/bedtime-story or /api/rex/bedtime-story
+    // 1. Try Server Route /api/gemini/bedtime-story
     try {
       this.isGenerating = true;
       const baseUrl = typeof window !== 'undefined' && window.location?.origin

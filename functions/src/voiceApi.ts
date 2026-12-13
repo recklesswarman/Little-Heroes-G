@@ -4,7 +4,7 @@
 // and the plain Firebase Hosting site (.web.app/.firebaseapp.com) serve
 // static files only, so a relative fetch('/api/gemini/bedtime-story') from
 // those origins has nothing to answer it. firebase.json's hosting.rewrites
-// routes "/api/rex/bedtime-story" and "/api/gemini/bedtime-story" here
+// routes "/api/gemini/bedtime-story" here
 // instead. Everything else -- /api/gemini/chat (already has its own
 // client-side fallback to the chatWithPet callable below), the
 // WebSocket-only /api/gemini/live Rex companion (can't be proxied through a
@@ -80,7 +80,7 @@ function errorMessage(error: unknown, fallback: string): string {
 }
 
 // ===========================================================================
-// Bedtime AI Storybook Routes -- /api/rex/bedtime-story & /api/gemini/bedtime-story
+// Bedtime AI Storybook Route -- /api/gemini/bedtime-story
 // Uses the shared story engine (functions/src/storyEngine is a generated copy of
 // shared/storyEngine -- edit there, then run scripts/sync-story-engine.mjs).
 // ===========================================================================
@@ -225,7 +225,7 @@ app.post("/api/gemini/picture-check", async (req: Request, res: Response) => {
   }
 });
 
-app.post(["/api/rex/bedtime-story", "/api/gemini/bedtime-story"], async (req: Request, res: Response) => {
+app.post("/api/gemini/bedtime-story", async (req: Request, res: Response) => {
   try {
     if (isRateLimited(`bedtime:${getRequestIp(req)}`, 20, 60_000)) {
       res.status(429).json({ error: "Too many requests, please slow down." });

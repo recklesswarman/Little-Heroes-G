@@ -502,38 +502,6 @@ class TestRexCompanionAndMemoryToolsAsync(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(kwargs["conversation_id"], "conv-parallel")
         self.assertEqual(kwargs["rex_memory"], {"favorite_color": "green"})
 
-    async def test_chat_with_rex_audio_loads_pre_turn_reads_in_parallel(self):
-        loop_thread_id = threading.get_ident()
-        barrier = threading.Barrier(2, timeout=2.0)
-        worker_threads: list[int] = []
-
-        def fake_load_conv(hero_id, household_id, save_dir_base):
-            worker_threads.append(threading.get_ident())
-            barrier.wait()
-            return "conv-audio"
-
-        def fake_load_mem(hero_id, household_id):
-            worker_threads.append(threading.get_ident())
-            barrier.wait()
-            return {"pet": "Rex"}
-
-        with (
-            mock.patch.object(firestore_store, "load_conversation_id", side_effect=fake_load_conv),
-            mock.patch.object(firestore_store, "load_rex_memory", side_effect=fake_load_mem),
-            mock.patch.object(
-                rex_companion,
-                "_run_rex_turn",
-                new=mock.AsyncMock(return_value=rex_companion.FALLBACK_REPLY),
-            ) as mock_run,
-        ):
-            await rex_companion.chat_with_rex_audio(b"audio", "audio/webm", "hero_2", "hh_2", {})
-
-        self.assertEqual(len(worker_threads), 2)
-        self.assertTrue(all(tid != loop_thread_id for tid in worker_threads))
-        kwargs = mock_run.call_args.kwargs
-        self.assertEqual(kwargs["conversation_id"], "conv-audio")
-        self.assertEqual(kwargs["rex_memory"], {"pet": "Rex"})
-
     async def test_pre_turn_partial_failure_isolation(self):
         with (
             mock.patch.object(

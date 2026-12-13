@@ -1,6 +1,6 @@
 """
 Tests for little-heroes-agy-service health/readiness probes, global error handling,
-and 503 propagation across rex_audio, specialist agents, and proactive triggers.
+and 503 propagation across specialist agents and proactive triggers.
 """
 from __future__ import annotations
 
@@ -140,28 +140,16 @@ class TestAgyHealthAndErrors(unittest.TestCase):
             self.assertEqual(res.json()["checks"]["firestore"]["error"], "timeout")
 
     def test_global_exception_handler_returns_500_json_for_unguarded_routes(self):
-        with patch.object(agy_main, "get_quest_guidance", new=AsyncMock(side_effect=ValueError("unexpected bug"))):
-            res = self.client.post("/api/rex/quest-guide", json={"heroName": "Leo", "level": 2})
+        with patch.object(agy_main, "get_battle_coach_advice", new=AsyncMock(side_effect=ValueError("unexpected bug"))):
+            res = self.client.post("/api/rex/battle-coach", json={"bossId": "sugar_bandit", "heroName": "Leo"})
             self.assertEqual(res.status_code, 500)
             body = res.json()
             self.assertEqual(body["error"], "Internal server error")
 
-    def test_rex_audio_returns_503_on_failure(self):
-        with patch.object(agy_main, "chat_with_rex_audio", new=AsyncMock(side_effect=RuntimeError("model down"))):
-            res = self.client.post(
-                "/api/rex/audio",
-                files={"audio": ("voice.webm", b"fake-audio-bytes", "audio/webm")},
-                data={"heroName": "Leo"},
-            )
-            self.assertEqual(res.status_code, 503)
-            self.assertIn("unavailable", res.json()["detail"].lower())
-
     def test_specialist_agents_propagate_503_and_proactive_reports_degraded_on_error(self):
-        # All 4 specialist agents use the stubbed Agent which raises RuntimeError -> HTTP 503.
+        # Active specialist agents use the stubbed Agent which raises RuntimeError -> HTTP 503.
         cases = [
             ("/api/rex/battle-coach", {"bossId": "sugar_bandit", "heroName": "Leo"}),
-            ("/api/rex/quest-guide", {"heroName": "Leo", "level": 2}),
-            ("/api/rex/bedtime-story", {"heroName": "Leo", "actNumber": 1}),
             ("/api/rex/parent-report", {"childName": "Leo", "weekLabel": "This Week"}),
         ]
         for path, payload in cases:

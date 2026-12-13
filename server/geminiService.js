@@ -969,7 +969,7 @@ export function attachGeminiLiveWebSocket(httpServer, options = {}) {
 }
 
 /**
- * Handle HTTP POST /api/rex/bedtime-story and /api/gemini/bedtime-story
+ * Handle HTTP POST /api/gemini/bedtime-story
  * Generates structured 3-chapter bedtime story with plot-coherent sceneDescriptor.
  */
 /**
