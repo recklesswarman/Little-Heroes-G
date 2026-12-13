@@ -456,7 +456,7 @@ function _renderAppInternal() {
       ${renderPetLockerModal()}
       ${renderMysterySurpriseModal()}
       ${renderHygieneReminderModal()}
-      ${renderLiveRexWidget()}
+      ${activeView === 'dashboard' && store.isOnboardingFirstQuest?.() ? '' : renderLiveRexWidget()}
       ${renderGiftCrateWidget()}
       ${renderGiftCrateModal()}
     </div>
