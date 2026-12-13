@@ -43,13 +43,14 @@ npm run build
 ```
 
 ### 5. Ledger Firestore Emulator Suite (`ledger-emulator`, requires Java 21)
+Uses the `firebase-tools` version pinned in the root `devDependencies` (run `npm ci` at the root first); `--no-install` stops npx from fetching a different, unpinned copy.
 ```bash
-npx firebase-tools emulators:exec --only firestore --project little-heroes-quest-8842 "node scratch/verify_ledger_emulator.mjs && node scratch/verify_ledger_backfill_rollback.mjs && node scratch/verify_ledger_restore_snapshot.mjs && node scratch/verify_ledger_bridge_contract.mjs && node scratch/verify_ledger_security.mjs && node scratch/verify_ledger_seed.mjs && node scratch/verify_household_admin_reader.mjs && node scratch/verify_domain_split_emulator.mjs && node scratch/verify_phase5_subcollections_and_hardening.mjs && node scratch/verify_household_copy_emulator.mjs && node scratch/verify_ledger_switch_gaps_emulator.mjs && node scratch/verify_ledger_practice_flows.mjs && node scratch/verify_ledger_read_batching.mjs"
+npx --no-install firebase emulators:exec --only firestore --project little-heroes-quest-8842 "node scratch/verify_ledger_emulator.mjs && node scratch/verify_ledger_backfill_rollback.mjs && node scratch/verify_ledger_restore_snapshot.mjs && node scratch/verify_ledger_bridge_contract.mjs && node scratch/verify_ledger_security.mjs && node scratch/verify_ledger_seed.mjs && node scratch/verify_household_admin_reader.mjs && node scratch/verify_domain_split_emulator.mjs && node scratch/verify_phase5_subcollections_and_hardening.mjs && node scratch/verify_household_copy_emulator.mjs && node scratch/verify_ledger_switch_gaps_emulator.mjs && node scratch/verify_ledger_practice_flows.mjs && node scratch/verify_ledger_read_batching.mjs && node scratch/verify_ledger_reconcile_nightly.mjs"
 ```
 
 The same job then checks the Storage security rules (`storage.rules`) against the Firestore and Storage emulators:
 ```bash
-npx firebase-tools emulators:exec --only firestore,storage --project little-heroes-quest-8842 "node scratch/verify_storage_rules_emulator.mjs"
+npx --no-install firebase emulators:exec --only firestore,storage --project little-heroes-quest-8842 "node scratch/verify_storage_rules_emulator.mjs"
 ```
 
 ### 6. AGY Python Microservice (`agy-service`, `little-heroes-agy-service/`)
@@ -88,6 +89,13 @@ node scratch/verify_worker_hardening.mjs
 node scratch/verify_worker_contract.mjs
 node scratch/verify_cloudflare_worker_origin.mjs
 ```
+
+## Pull Request Previews (opt-in)
+
+- `.github/workflows/pr-preview.yml` deploys a Firebase Hosting preview channel only for pull requests that carry the `preview` label (Firebase allows 50 preview channels per site, so previewing every pull request ran out of channels).
+- Add the `preview` label to get a preview link; it is redeployed on each push while the label stays on. Removing the label, or merging or closing the pull request, deletes the channel (`cleanup` job). Channels also expire after 3 days.
+- Pull requests without the label show the `preview` job as skipped; that is expected and is not a failing check.
+- Local check: `node scratch/verify_pr_preview_opt_in.mjs`.
 
 ## GitHub Actions Pinning Policy
 
