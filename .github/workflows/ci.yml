@@ -3,6 +3,15 @@ name: CI
 on:
   pull_request:
     branches: ["main"]
+  # Called by nightly-security-fix.yml to test its fix branch before merging (a PR opened
+  # with GITHUB_TOKEN does not trigger pull_request workflows by itself).
+  workflow_call:
+    inputs:
+      ref:
+        description: Git ref to test (empty = the triggering ref)
+        type: string
+        required: false
+        default: ''
 
 jobs:
   test:
@@ -12,6 +21,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref }}
       - name: Set up Node
         uses: actions/setup-node@v4
         with:
@@ -65,6 +76,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref }}
       - name: Set up Node
         uses: actions/setup-node@v4
         with:
