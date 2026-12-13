@@ -6084,7 +6084,7 @@ export function attachParentPortalListeners() {
         <span class="material-symbols-outlined text-sm animate-spin">sync</span>
         Verifying...
       `;
-      const res = await firestoreSync.syncNow();
+      const res = await firestoreSync.syncNow({ force: true });
       syncNowBtn.disabled = false;
 
       if (res && res.verified) {

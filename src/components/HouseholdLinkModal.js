@@ -520,7 +520,7 @@ export function attachHouseholdLinkModalListeners() {
         <span class="material-symbols-outlined text-xs animate-spin">sync</span>
         Verifying...
       `;
-      const res = await firestoreSync.syncNow();
+      const res = await firestoreSync.syncNow({ force: true });
       forceSyncBtn.disabled = false;
 
       if (res && res.verified) {

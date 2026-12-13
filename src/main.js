@@ -3,6 +3,7 @@ import { store } from './state/store.js';
 import { captureFieldDrafts, restoreFieldDrafts } from './utils/fieldDrafts.js';
 import { initTactileSoundEngine } from './audio/sfx.js';
 import { firestoreSync } from './services/firestoreSyncService.js';
+import { createResumeSyncHandler } from './services/resumeSyncCoordinator.js';
 
 // Connect centralized Firestore Sync Service to Store
 store.setSyncService(firestoreSync);
@@ -665,13 +666,18 @@ if (store.getState().isHouseholdConfigured && activeHouseholdCode) {
 
 // Auto-resync when returning to the tab, gaining window focus, or coming online,
 // and flush any pending debounced cloud writes before tab backgrounding or unload.
+const handleCoalescedResumeSync = createResumeSyncHandler({
+  getState: () => store.getState(),
+  syncNow: (opts) => firestoreSync.syncNow(opts)
+});
+
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'hidden') {
     firestoreSync.flushPendingPush();
     return;
   }
-  if (document.visibilityState === 'visible' && store.getState().isHouseholdConfigured) {
-    firestoreSync.syncNow().catch(() => {});
+  if (document.visibilityState === 'visible') {
+    handleCoalescedResumeSync('visibilitychange');
   }
 });
 
@@ -680,17 +686,11 @@ window.addEventListener('pagehide', () => {
 });
 
 window.addEventListener('focus', () => {
-  if (store.getState().isHouseholdConfigured) {
-    firestoreSync.syncNow().catch(() => {});
-  }
+  handleCoalescedResumeSync('focus');
 });
 
 window.addEventListener('online', () => {
-  const code = store.getState().household.syncCode;
-  if (store.getState().isHouseholdConfigured && code) {
-    firestoreSync.startSync(code);
-    firestoreSync.syncNow().catch(() => {});
-  }
+  handleCoalescedResumeSync('online');
 });
 
 // Route Resolver for /learn, /boost, and /teamwork-preview shortcuts
