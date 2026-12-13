@@ -32,6 +32,7 @@ async function loadPetCompanionModule() {
   const stripped = stripTypeScriptTypes(rawTs, { mode: 'transform' });
 
   const companionGuard = await import(new URL('../shared/storyEngine/companionGuard.js', import.meta.url));
+  const geminiUsage = await import(new URL('../shared/storyEngine/geminiUsage.js', import.meta.url));
   const cjsCode = stripped
     .replace(/import\s+\{[\s\S]*?\}\s+from\s+["']firebase-functions\/v2\/https["'];?/g,
       'const { onCall, HttpsError } = __deps.https;')
@@ -45,6 +46,8 @@ async function loadPetCompanionModule() {
       'const { CHAT_SAFETY_SETTINGS, TECHNICAL_REASONS, cleanTopics, describeReplyShape, companionSafetyRule, guardChildMessage, guardCompanionReply, safeCompanionLine } = __deps.companionGuard;')
     .replace(/import\s+\{[\s\S]*?\}\s+from\s+["']\.\/logging["'];?/g,
       'const { errorSummary, extractRequestIdFromHeaders, logInfo, logWarn } = __deps.logging;')
+    .replace(/import\s+\{[\s\S]*?\}\s+from\s+["']\.\/storyEngine\/geminiUsage["'];?/g,
+      'const { logGeminiUsage, startGeminiTimer } = __deps.geminiUsage;')
     .replace(/export\s+async\s+function\s+(\w+)/g, 'async function $1')
     .replace(/export\s+function\s+(\w+)/g, 'function $1')
     .replace(/export\s+const\s+(\w+)/g, 'const $1')
@@ -90,6 +93,7 @@ async function loadPetCompanionModule() {
         Timestamp: { fromDate: (d) => ({ toDate: () => d, _date: d }) },
       },
       companionGuard,
+      geminiUsage,
       logging: {
         errorSummary: (err) => (err instanceof Error ? { name: err.name, message: err.message } : { message: String(err) }),
         extractRequestIdFromHeaders: (headers) => headers?.['x-request-id'] || 'test-request-id',
