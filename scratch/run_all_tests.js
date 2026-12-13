@@ -164,6 +164,7 @@ const testFiles = [
   // Rex function calling (/api/rex/agent) and the Sunday parent report (ntfy):
   'scratch/verify_rex_function_calling_and_weekly_report.mjs',
   'scratch/verify_rex_path_of_valor_and_pet_vitals.mjs',
+  'scratch/verify_rex_inline_context_benchmark.mjs',
   'scratch/verify_fridge_calendar_rex_live_and_story_refs.mjs',
   'scratch/verify_hq_pen_models.mjs',
   // School breakfast/lunch (MealViewer), meal planner, its API, fridge card and lunch alert:
