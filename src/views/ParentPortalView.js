@@ -4625,6 +4625,15 @@ export function attachParentPortalListeners() {
     setFridgeMode(true);
     store.navigate('fridge');
   });
+  document.getElementById('parent-simulate-battle-btn')?.addEventListener('click', () => {
+    Sound.click();
+    // A plain store flag (not a direct BattleView import) so the Parent
+    // Portal never has to pull in BattleView's whole module graph just to
+    // request a simulated launch -- BattleView reads and clears this flag
+    // itself on mount.
+    if (store.state) store.state.pendingBattleSimulation = true;
+    store.navigate('battle');
+  });
   document.getElementById('parent-reload-latest-btn')?.addEventListener('click', () => {
     Sound.click();
     if (typeof window.forceAppHardRefresh === 'function') window.forceAppHardRefresh();
