@@ -6,11 +6,17 @@
 // 5. Firebase Storage upload failure telemetry & throttled ntfy alerts (15-min cooldown, closed whitelist, no PII)
 
 import assert from 'node:assert/strict';
+import { EventEmitter } from 'node:events';
 import { readFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { makeGeminiGenerate } from '../shared/storyEngine/gemini.js';
-import { logGeminiUsage, extractGeminiUsage } from '../shared/storyEngine/geminiUsage.js';
+import { logGeminiUsage, extractGeminiUsage, startGeminiTimer } from '../shared/storyEngine/geminiUsage.js';
+import { checkPictureWithGemini } from '../shared/storyEngine/picturePose.js';
 import { runRexAgentTurn } from '../server/rexAgentService.js';
+import { geminiKidFact } from '../server/fridgeExtrasService.js';
+import { geminiMeaning } from '../server/dictionaryService.js';
+import { attachGeminiLiveWebSocket, getGeminiLiveStreamStats, resetGeminiLiveStreamStats } from '../server/geminiService.js';
+import { createStoryIllustrationHandler, getImageGenStats, resetImageGenStats, clearImageGenCache } from '../server/imageGenService.js';
 import { buildNtfyRequest, NTFY_EVENT_KINDS } from '../src/services/ntfyEvents.js';
 import { handleNotifyRequest } from '../server/ntfyService.js';
 import { sendThrottledOpsAlert, resetOpsAlertCooldowns } from '../src/services/parentNotifyService.js';
@@ -156,16 +162,335 @@ await test('server/rexAgentService.js emits structured usage log for every round
   assert.ok(!logs.join('\n').includes('How many stars'), 'child message must not appear in logs');
 });
 
-await test('server/geminiService.js and functions/src/{subagents,parentPortal}.ts wire logGeminiUsage', () => {
+await test('server/geminiService.js and functions/src/{subagents,parentPortal,petCompanion}.ts wire logGeminiUsage and latencyMs', () => {
   const expressChat = readFileSync('server/geminiService.js', 'utf8');
   const subagents = readFileSync('functions/src/subagents.ts', 'utf8');
   const parentPortal = readFileSync('functions/src/parentPortal.ts', 'utf8');
+  const petCompanion = readFileSync('functions/src/petCompanion.ts', 'utf8');
   assert.ok(expressChat.includes("feature: 'express_chat'"), 'express_chat usage log wired');
+  assert.ok(expressChat.includes('startGeminiTimer'), 'express_chat records latencyMs');
   assert.ok(subagents.includes('feature: "subagent_moderation"'), 'subagent_moderation wired');
   assert.ok(subagents.includes('feature: "subagent_habit_verification"'), 'subagent_habit_verification wired');
   assert.ok(subagents.includes('feature: "subagent_reward_progression"'), 'subagent_reward_progression wired');
   assert.ok(subagents.includes('feature: "subagent_micro_quests"'), 'subagent_micro_quests wired');
+  assert.ok(subagents.includes('startGeminiTimer'), 'subagents record latencyMs');
   assert.ok(parentPortal.includes('feature: "parent_insights"'), 'parent_insights wired');
+  assert.ok(parentPortal.includes('startGeminiTimer'), 'parent_insights records latencyMs');
+  assert.ok(petCompanion.includes('feature: "pet_companion"'), 'petCompanion emits canonical gemini_usage');
+  assert.ok(petCompanion.includes('guardReason:'), 'petCompanion includes guardReason');
+  assert.ok(petCompanion.includes('logInfo("chat_reply_diagnostics"'), 'petCompanion preserves chat_reply_diagnostics');
+});
+
+await test('logGeminiUsage elevates severity to WARNING on safety blocks, truncation, budget breaches, and fallbacks', async () => {
+  let tick = 1000;
+  const elapsed = startGeminiTimer(() => {
+    const val = tick;
+    tick += 47;
+    return val;
+  });
+  assert.equal(elapsed(), 47);
+
+  const { logs } = await captureConsole(() => {
+    logGeminiUsage({
+      feature: 'test_ok',
+      model: 'gemini-3.7-flash',
+      response: { usageMetadata: { totalTokenCount: 10 }, candidates: [{ finishReason: 'STOP' }] },
+      latencyMs: 47,
+      outcome: 'ok',
+      fallbackUsed: false
+    });
+    logGeminiUsage({
+      feature: 'test_block',
+      model: 'gemini-3.7-flash',
+      response: { promptFeedback: { blockReason: 'SAFETY' } },
+      latencyMs: 12
+    });
+    for (const finishReason of ['SAFETY', 'RECITATION', 'BLOCKLIST', 'PROHIBITED_CONTENT', 'SPII', 'MAX_TOKENS']) {
+      logGeminiUsage({
+        feature: 'test_finish',
+        model: 'gemini-3.7-flash',
+        response: { candidates: [{ finishReason }] },
+        latencyMs: 15
+      });
+    }
+    logGeminiUsage({
+      feature: 'test_budget',
+      model: 'gemini-3.7-flash',
+      response: { candidates: [{ finishReason: 'STOP' }] },
+      latencyMs: 20,
+      extra: { budgetExceeded: true }
+    });
+    logGeminiUsage({
+      feature: 'test_fallback',
+      model: 'gemini-3.7-flash',
+      response: null,
+      latencyMs: 30,
+      outcome: 'error',
+      fallbackUsed: true,
+      errorCode: 503
+    });
+  });
+
+  const events = parseJsonLines(logs);
+  assert.equal(events.length, 10);
+  assert.equal(events[0].severity, 'INFO');
+  assert.equal(events[0].latencyMs, 47);
+  assert.equal(events[0].outcome, 'ok');
+  assert.equal(events[0].fallbackUsed, false);
+  for (let i = 1; i < events.length; i += 1) {
+    assert.equal(events[i].severity, 'WARNING', `event #${i} (${events[i].feature}/${events[i].finishReason || events[i].blockReason}) must be WARNING`);
+  }
+  assert.equal(events[9].errorCode, '503');
+  assert.equal(events[9].fallbackUsed, true);
+});
+
+await test('fridgeExtrasService, dictionaryService, and picturePose emit canonical gemini_usage with latencyMs and fallback WARNINGs without PII', async () => {
+  const fakeAiOk = {
+    models: {
+      generateContent: async () => ({
+        text: 'On this day in 1969, astronauts took their first steps on the Moon!',
+        usageMetadata: { promptTokenCount: 40, candidatesTokenCount: 14, thoughtsTokenCount: 0, totalTokenCount: 54 },
+        candidates: [{ finishReason: 'STOP' }]
+      })
+    }
+  };
+  const fakeAiEmpty = {
+    models: {
+      generateContent: async () => ({
+        text: 'NONE',
+        usageMetadata: { promptTokenCount: 30, candidatesTokenCount: 2, thoughtsTokenCount: 0, totalTokenCount: 32 },
+        candidates: [{ finishReason: 'STOP' }]
+      })
+    }
+  };
+  const fakeAiPose = {
+    models: {
+      generateContent: async () => ({
+        text: '{"characters":2,"standingFacingViewer":false,"hasLettering":false,"hasPinkOrPurple":false,"petColour":"green","hasAnimal":true}',
+        usageMetadata: { promptTokenCount: 150, candidatesTokenCount: 28, thoughtsTokenCount: 0, totalTokenCount: 178 },
+        candidates: [{ finishReason: 'STOP' }]
+      })
+    }
+  };
+  const fakeAiPoseErr = {
+    models: {
+      generateContent: async () => {
+        const e = new Error('Quota exceeded');
+        e.status = 429;
+        throw e;
+      }
+    }
+  };
+  const tinyPng = 'data:image/png;base64,' + Buffer.from('SECRET_IMAGE_BYTES_XYZ').toString('base64');
+
+  const { logs } = await captureConsole(async () => {
+    await geminiKidFact([{ year: 1969, text: 'Apollo 11 landed on the Moon with SecretKidName' }], {
+      getClient: async () => fakeAiOk,
+      env: { GEMINI_API_KEY: 'test-key' }
+    });
+    await geminiKidFact([{ year: 1969, text: 'Apollo 11' }], {
+      getClient: async () => fakeAiEmpty,
+      env: { GEMINI_API_KEY: 'test-key' }
+    });
+    await geminiMeaning('turtle', {
+      getClient: async () => ({
+        models: {
+          generateContent: async () => ({
+            text: 'A gentle animal with a hard shell on its back.',
+            usageMetadata: { promptTokenCount: 25, candidatesTokenCount: 12, thoughtsTokenCount: 0, totalTokenCount: 37 },
+            candidates: [{ finishReason: 'STOP' }]
+          })
+        }
+      }),
+      env: { GEMINI_API_KEY: 'test-key' }
+    });
+    await geminiMeaning('secretword', {
+      getClient: async () => fakeAiEmpty,
+      env: { GEMINI_API_KEY: 'test-key' }
+    });
+    await checkPictureWithGemini(fakeAiPose, tinyPng);
+    await checkPictureWithGemini(fakeAiPoseErr, tinyPng);
+  });
+
+  const events = parseJsonLines(logs).filter((e) => e.event === 'gemini_usage');
+  assert.equal(events.length, 6);
+  assert.equal(events[0].feature, 'fridge_extras');
+  assert.equal(events[0].severity, 'INFO');
+  assert.equal(typeof events[0].latencyMs, 'number');
+  assert.equal(events[1].feature, 'fridge_extras');
+  assert.equal(events[1].severity, 'WARNING');
+  assert.equal(events[1].fallbackUsed, true);
+
+  assert.equal(events[2].feature, 'dictionary_define');
+  assert.equal(events[2].severity, 'INFO');
+  assert.equal(events[2].fallbackUsed, false);
+  assert.equal(events[3].feature, 'dictionary_define');
+  assert.equal(events[3].severity, 'WARNING');
+  assert.equal(events[3].fallbackUsed, true);
+
+  assert.equal(events[4].feature, 'picture_pose_check');
+  assert.equal(events[4].severity, 'INFO');
+  assert.equal(events[4].totalTokenCount, 178);
+  assert.equal(events[5].feature, 'picture_pose_check');
+  assert.equal(events[5].severity, 'WARNING');
+  assert.equal(events[5].fallbackUsed, true);
+  assert.equal(events[5].errorCode, 'model-error:429');
+
+  const rawJoined = logs.join('\n');
+  for (const secret of ['SecretKidName', 'secretword', 'SECRET_IMAGE_BYTES_XYZ', 'hard shell']) {
+    assert.ok(!rawJoined.includes(secret), `PII/content leaked into telemetry: ${secret}`);
+  }
+});
+
+await test('Gemini Live WebSocket accumulates tokens and audio bytes on ws_close and wsStreamStats without logging audio', async () => {
+  resetGeminiLiveStreamStats();
+  const wsLogs = [];
+  const customLogger = {
+    log: (line) => wsLogs.push(line),
+    warn: (line) => wsLogs.push(line),
+    error: (line) => wsLogs.push(line)
+  };
+  let capturedCallbacks = null;
+  const fakeHttpServer = new EventEmitter();
+  class FakeWss extends EventEmitter {
+    handleUpgrade(_req, _sock, _head, cb) { cb(); }
+  }
+  const wss = attachGeminiLiveWebSocket(fakeHttpServer, {
+    WebSocketServer: FakeWss,
+    logger: customLogger,
+    heartbeatIntervalMs: 60_000,
+    getGeminiClientFn: async () => ({ live: {} }),
+    connectRexLiveFn: async (_ai, { callbacks }) => {
+      capturedCallbacks = callbacks;
+      return {
+        model: 'gemini-live-2.5-flash-native-audio',
+        features: { affectiveDialog: true, proactiveAudio: true },
+        session: {
+          sendRealtimeInput: () => {},
+          close: () => {}
+        }
+      };
+    }
+  });
+
+  const clientWs = Object.assign(new EventEmitter(), {
+    OPEN: 1,
+    readyState: 1,
+    send: () => {},
+    close: () => {}
+  });
+  wss.emit('connection', clientWs, { url: '/api/gemini/live?pet=rex', headers: { host: 'localhost' } });
+  await new Promise((r) => setTimeout(r, 20));
+
+  // Stream 32,000 bytes (1.00s at 16kHz 16-bit mono) input PCM and 48,000 bytes (1.00s at 24kHz 16-bit mono) output PCM
+  const inAudioB64 = Buffer.alloc(32_000, 0x11).toString('base64');
+  const outAudioB64 = Buffer.alloc(48_000, 0x22).toString('base64');
+  clientWs.emit('message', Buffer.from(JSON.stringify({ audio: inAudioB64 })));
+  capturedCallbacks.onmessage({
+    usageMetadata: { promptTokenCount: 150, candidatesTokenCount: 60, totalTokenCount: 210 },
+    serverContent: { modelTurn: { parts: [{ inlineData: { data: outAudioB64 } }] } }
+  });
+  capturedCallbacks.onmessage({
+    usageMetadata: { promptTokenCount: 50, responseTokenCount: 40, totalTokenCount: 90 }
+  });
+  clientWs.emit('close', 1000, 'done');
+
+  const closeEvent = parseJsonLines(wsLogs).find((e) => e.event === 'ws_close');
+  assert.ok(closeEvent, 'ws_close event emitted');
+  assert.equal(closeEvent.promptTokenCount, 200);
+  assert.equal(closeEvent.candidatesTokenCount, 100);
+  assert.equal(closeEvent.totalTokenCount, 300);
+  assert.equal(closeEvent.audioInputBytes, 32_000);
+  assert.equal(closeEvent.audioOutputBytes, 48_000);
+  assert.equal(closeEvent.estimatedAudioSeconds, 2);
+  assert.ok(!wsLogs.join('\n').includes(inAudioB64.slice(0, 32)), 'raw audio payload must never appear in ws logs');
+
+  const stats = getGeminiLiveStreamStats();
+  assert.equal(stats.totalPromptTokens, 200);
+  assert.equal(stats.totalCandidatesTokens, 100);
+  assert.equal(stats.totalTokens, 300);
+  assert.equal(stats.totalAudioInputBytes, 32_000);
+  assert.equal(stats.totalAudioOutputBytes, 48_000);
+  assert.equal(stats.totalEstimatedAudioSeconds, 2);
+});
+
+await test('imageGenService emits image_generation_outcome for worker_success, cache_hit, and svg_fallback (WARNING) without PII', async () => {
+  resetImageGenStats();
+  clearImageGenCache();
+  const emitted = [];
+  const spyLogger = {
+    info: (msg, fields) => emitted.push({ severity: 'INFO', msg, ...fields }),
+    warn: (msg, fields) => emitted.push({ severity: 'WARNING', msg, ...fields }),
+    error: (msg, fields) => emitted.push({ severity: 'ERROR', msg, ...fields })
+  };
+  const makeRes = () => ({
+    statusCode: 200,
+    body: null,
+    status(c) { this.statusCode = c; return this; },
+    json(b) { this.body = b; return this; }
+  });
+
+  // 1. Worker success
+  const okHandler = createStoryIllustrationHandler({
+    env: { CLOUDFLARE_IMAGE_API_URL: 'https://worker.example' },
+    logger: spyLogger,
+    fetchImpl: async () => ({
+      ok: true,
+      headers: { get: () => 'application/json' },
+      json: async () => ({ dataUri: 'data:image/png;base64,SECRET_WORKER_PNG' })
+    })
+  });
+  const reqBase = {
+    ip: '127.0.0.99',
+    headers: {},
+    body: {
+      sessionId: 'sess_img_1',
+      chapterNumber: 1,
+      chapterText: 'SecretHeroName walked through the forest.',
+      heroName: 'SecretHeroName',
+      prompt: 'Super secret child illustration prompt'
+    }
+  };
+  await okHandler(reqBase, makeRes());
+  // 2. Cache hit on identical request
+  await okHandler(reqBase, makeRes());
+
+  // 3. SVG fallback when worker fails
+  const fbHandler = createStoryIllustrationHandler({
+    env: { CLOUDFLARE_IMAGE_API_URL: 'https://worker.example' },
+    logger: spyLogger,
+    fetchImpl: async () => ({ ok: false, status: 503, headers: { get: () => '' } })
+  });
+  await fbHandler({
+    ...reqBase,
+    body: { ...reqBase.body, sessionId: 'sess_img_2' }
+  }, makeRes());
+
+  const outcomes = emitted.filter((e) => e.event === 'image_generation_outcome');
+  assert.equal(outcomes.length, 3);
+  assert.equal(outcomes[0].outcome, 'worker_success');
+  assert.equal(outcomes[0].severity, 'INFO');
+  assert.equal(outcomes[0].fallbackUsed, false);
+  assert.equal(typeof outcomes[0].latencyMs, 'number');
+
+  assert.equal(outcomes[1].outcome, 'cache_hit');
+  assert.equal(outcomes[1].severity, 'INFO');
+  assert.equal(outcomes[1].fallbackUsed, false);
+
+  assert.equal(outcomes[2].outcome, 'svg_fallback');
+  assert.equal(outcomes[2].severity, 'WARNING');
+  assert.equal(outcomes[2].fallbackUsed, true);
+  assert.equal(outcomes[2].provider, 'storybook-procedural-fallback');
+
+  const stats = getImageGenStats();
+  assert.equal(stats.worker_success, 1);
+  assert.equal(stats.cache_hit, 1);
+  assert.equal(stats.svg_fallback, 1);
+
+  const raw = JSON.stringify(outcomes);
+  for (const secret of ['SecretHeroName', 'Super secret child illustration prompt', 'SECRET_WORKER_PNG']) {
+    assert.ok(!raw.includes(secret), `Sensitive field leaked in image_generation_outcome: ${secret}`);
+  }
 });
 
 // ── 2. Python AGY per-turn token usage & budget stop-reason logs ─────────────
@@ -306,8 +631,14 @@ asyncio.run(main())
   assert.equal(events[0].thoughtsTokenCount, 5);
   assert.equal(events[0].stopReason, 'END_TURN');
   assert.equal(events[0].budgetExceeded, false);
+  assert.equal(events[0].severity, 'INFO');
+  assert.equal(typeof events[0].latencyMs, 'number');
+  assert.equal(events[0].fallbackUsed, false);
   assert.equal(events[1].stopReason, 'MAX_TOTAL_TOKENS_EXCEEDED');
   assert.equal(events[1].budgetExceeded, true);
+  assert.equal(events[1].severity, 'WARNING');
+  assert.equal(events[1].fallbackUsed, true);
+  assert.equal(typeof events[1].latencyMs, 'number');
   assert.equal(events[1].totalTokenCount, 650);
   assert.ok(!proc.stdout.includes('secret child message'), 'child text must never be logged');
 });

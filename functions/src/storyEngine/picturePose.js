@@ -5,6 +5,7 @@
 // a picture should be drawn once more with a stronger pose instruction. Pure ESM, no imports: it takes the
 // Gemini client as an argument so it runs anywhere.
 import { emitStoryWarning } from './log.js';
+import { logGeminiUsage, startGeminiTimer } from './geminiUsage.js';
 
 export const POSE_CHECK_PROMPT = `You are checking one children's storybook picture of a child and their companion animal. Answer with ONLY this JSON:
 {"characters": <how many of the two main characters, the child and the animal, are visible: 0, 1 or 2>, "standingFacingViewer": <true or false>, "hasLettering": <true or false>, "hasPinkOrPurple": <true or false>, "petColour": <the main colour of the animal's own skin or fur, not its belly, one word from: yellow, orange, green, teal, blue, red, brown, grey, white, black, other; or "none" if the animal is not visible>, "hasAnimal": <true or false>}
@@ -141,6 +142,7 @@ export async function checkPictureWithGemini(ai, imageUrl, { model = DEFAULT_PIC
   const part = splitPictureDataUri(imageUrl);
   if (!part) return { verdict: null, reason: 'bad-picture' };
   if (!ai || !ai.models || typeof ai.models.generateContent !== 'function') return { verdict: null, reason: 'no-client' };
+  const elapsed = startGeminiTimer();
   try {
     const response = await ai.models.generateContent({
       model,
@@ -149,16 +151,46 @@ export async function checkPictureWithGemini(ai, imageUrl, { model = DEFAULT_PIC
       config: { temperature: 0, maxOutputTokens: 1024, responseMimeType: 'application/json', thinkingConfig: { thinkingBudget: 0 } }
     });
     const verdict = parsePoseVerdict(response?.text || '');
-    if (verdict) return { verdict, reason: '' };
+    if (verdict) {
+      logGeminiUsage({
+        feature: 'picture_pose_check',
+        model,
+        response,
+        latencyMs: elapsed(),
+        outcome: 'ok',
+        fallbackUsed: false
+      });
+      return { verdict, reason: '' };
+    }
     // finishReason is an enum (STOP, MAX_TOKENS, SAFETY...), never text from the model.
     const finish = String(response?.candidates?.[0]?.finishReason || '').replace(/[^A-Z_]/g, '').slice(0, 24);
-    return { verdict: null, reason: finish ? `unreadable:${finish}` : 'unreadable' };
+    const reason = finish ? `unreadable:${finish}` : 'unreadable';
+    logGeminiUsage({
+      feature: 'picture_pose_check',
+      model,
+      response,
+      latencyMs: elapsed(),
+      outcome: 'unreadable',
+      fallbackUsed: true,
+      errorCode: reason
+    });
+    return { verdict: null, reason };
   } catch (err) {
+    const status = Number(err?.status ?? err?.code);
+    const reason = `model-error:${Number.isInteger(status) ? status : 'unknown'}`;
+    logGeminiUsage({
+      feature: 'picture_pose_check',
+      model,
+      response: null,
+      latencyMs: elapsed(),
+      outcome: 'error',
+      fallbackUsed: true,
+      errorCode: reason
+    });
     emitStoryWarning(logger, 'picture_check_model_error', `Picture check failed (${model})`, {
       model,
       error: String(err?.message || err).slice(0, 300)
     });
-    const status = Number(err?.status ?? err?.code);
-    return { verdict: null, reason: `model-error:${Number.isInteger(status) ? status : 'unknown'}` };
+    return { verdict: null, reason };
   }
 }

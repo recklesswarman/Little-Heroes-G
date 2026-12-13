@@ -24,6 +24,8 @@ logger = logging.getLogger(__name__)
 from typing import Any, Optional
 from pydantic import BaseModel, Field
 
+from agents.telemetry import is_budget_stop_reason, log_agy_usage, start_timer
+
 from google.antigravity import Agent, LocalAgentConfig, types
 from schemas import AgentUnavailableError
 
@@ -134,17 +136,59 @@ Past archetypes to avoid repeating: {', '.join(past_archetypes or []) if past_ar
 Please write Chapter {act_number} following the chapter guidelines (~180-220 words) with progressive calming pacing and NO questions.
 """
 
+    elapsed = start_timer()
+    usage_logged = False
     try:
         async with Agent(config) as agent:
             resp = await agent.chat(prompt)
-            data = await resp.structured_output()
-            if data:
+            latency_ms = elapsed()
+            budget_exceeded = is_budget_stop_reason(getattr(resp, "stop_reason", None))
+            data = await resp.structured_output() if not budget_exceeded else None
+            if data and not budget_exceeded:
+                log_agy_usage(
+                    resp,
+                    feature="bedtime_narrator_agy",
+                    model_name=model_name,
+                    latency_ms=latency_ms,
+                    budget_exceeded=False,
+                    fallback_used=False,
+                    outcome="ok",
+                    target_logger=logger,
+                )
+                usage_logged = True
                 chapter = BedtimeChapterResponse(**data)
                 chapter.speech_rate = rate
                 chapter.voice_pitch = pitch
                 return chapter
-            raise RuntimeError("BedtimeNarrator agent returned empty structured output")
+            log_agy_usage(
+                resp,
+                feature="bedtime_narrator_agy",
+                model_name=model_name,
+                latency_ms=latency_ms,
+                budget_exceeded=budget_exceeded,
+                fallback_used=True,
+                outcome="budget_exceeded" if budget_exceeded else "empty_structured_output",
+                target_logger=logger,
+            )
+            usage_logged = True
+            raise RuntimeError(
+                "BedtimeNarrator agent exceeded token budget"
+                if budget_exceeded
+                else "BedtimeNarrator agent returned empty structured output"
+            )
     except Exception as exc:
+        if not usage_logged:
+            log_agy_usage(
+                None,
+                feature="bedtime_narrator_agy",
+                model_name=model_name,
+                latency_ms=elapsed(),
+                budget_exceeded=False,
+                fallback_used=True,
+                outcome="error",
+                error_code=type(exc).__name__,
+                target_logger=logger,
+            )
         logger.warning(
             "BedtimeNarrator fallback triggered",
             extra={"event": "bedtime_narrator_fallback", "error": str(exc)[:300]},

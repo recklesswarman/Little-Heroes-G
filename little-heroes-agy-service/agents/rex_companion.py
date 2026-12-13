@@ -381,42 +381,13 @@ async def chat_with_rex_audio(
         raise
 
 
-def _extract_agy_token_counts(response: Any) -> dict[str, Optional[int]]:
-    """Safely extract token counts from an AGY response without raising."""
-    usage = getattr(response, "usage", None) or getattr(response, "usage_metadata", None)
-    if usage is None:
-        return {
-            "promptTokenCount": None,
-            "candidatesTokenCount": None,
-            "thoughtsTokenCount": None,
-            "totalTokenCount": None,
-        }
-
-    def _read_int(*keys: str) -> Optional[int]:
-        for key in keys:
-            val = usage.get(key) if isinstance(usage, dict) else getattr(usage, key, None)
-            if isinstance(val, (int, float)) and not isinstance(val, bool):
-                return int(val)
-        return None
-
-    return {
-        "promptTokenCount": _read_int("prompt_token_count", "promptTokenCount", "input_tokens", "inputTokens"),
-        "candidatesTokenCount": _read_int("candidates_token_count", "candidatesTokenCount", "output_tokens", "outputTokens"),
-        "thoughtsTokenCount": _read_int("thoughts_token_count", "thoughtsTokenCount", "thought_tokens", "thoughtTokens"),
-        "totalTokenCount": _read_int("total_token_count", "totalTokenCount", "total_tokens", "totalTokens"),
-    }
-
-
-def _serialize_stop_reason(stop_reason: Any) -> Optional[str]:
-    if stop_reason is None:
-        return None
-    val = getattr(stop_reason, "value", None)
-    if isinstance(val, str) and val:
-        return val
-    name = getattr(stop_reason, "name", None)
-    if isinstance(name, str) and name:
-        return name
-    return str(stop_reason)
+from agents.telemetry import (
+    extract_agy_token_counts as _extract_agy_token_counts,
+    is_budget_stop_reason as _is_budget_stop_reason,
+    log_agy_usage,
+    serialize_stop_reason as _serialize_stop_reason,
+    start_timer as _start_timer,
+)
 
 
 def _log_agy_turn_usage(
@@ -424,28 +395,24 @@ def _log_agy_turn_usage(
     model_name: str,
     input_mode: str,
     budget_exceeded: bool,
+    latency_ms: Optional[float] = None,
+    fallback_used: bool = False,
+    outcome: Optional[str] = None,
+    error_code: Optional[str] = None,
 ) -> Optional[dict[str, Any]]:
     """Emit one structured JSON usage line for a completed AGY turn (never logs child text or PII)."""
-    try:
-        tokens = _extract_agy_token_counts(response)
-        payload: dict[str, Any] = {
-            "event": "gemini_usage",
-            "runtime": "python_agy",
-            "feature": "rex_companion_agy",
-            "model": str(model_name or "unknown"),
-            "inputMode": input_mode,
-            "stopReason": _serialize_stop_reason(getattr(response, "stop_reason", None)),
-            "budgetExceeded": bool(budget_exceeded),
-            **tokens,
-        }
-        if logger.hasHandlers() or logging.getLogger().hasHandlers():
-            logger.info("Gemini usage", extra=payload)
-        else:
-            sys.stdout.write(json.dumps({"severity": "INFO", "message": "Gemini usage", "service": "little-heroes-agy", **payload}, separators=(",", ":")) + "\n")
-            sys.stdout.flush()
-        return payload
-    except Exception:  # noqa: BLE001
-        return None
+    return log_agy_usage(
+        response=response,
+        feature="rex_companion_agy",
+        model_name=model_name,
+        latency_ms=latency_ms,
+        budget_exceeded=budget_exceeded,
+        fallback_used=fallback_used,
+        input_mode=input_mode,
+        outcome=outcome,
+        error_code=error_code,
+        target_logger=logger,
+    )
 
 
 async def _run_rex_turn(
@@ -490,7 +457,24 @@ async def _run_rex_turn(
                 full_input = [audio_instruction, audio_obj]
             else:
                 full_input = preamble + (message or "")
-            response = await agent.chat(full_input)
+            elapsed = _start_timer()
+            model_name = getattr(config, "model", None) or os.environ.get("GEMINI_MODEL", "gemini-3.8-flash")
+            input_mode = "audio" if (audio_bytes and mime_type) else "text"
+            try:
+                response = await agent.chat(full_input)
+            except Exception as exc:
+                _log_agy_turn_usage(
+                    response=None,
+                    model_name=model_name,
+                    input_mode=input_mode,
+                    budget_exceeded=False,
+                    latency_ms=elapsed(),
+                    fallback_used=True,
+                    outcome="error",
+                    error_code=type(exc).__name__,
+                )
+                raise
+            latency_ms = elapsed()
 
             # Persist conversation_id back to Firestore asynchronously
             try:
@@ -515,14 +499,20 @@ async def _run_rex_turn(
                 types.StopReason.MAX_OUTPUT_TOKENS_EXCEEDED,
                 types.StopReason.MAX_TOTAL_TOKENS_EXCEEDED,
             }
-            budget_exceeded = response.stop_reason in budget_stop_reasons
-            _log_agy_turn_usage(
-                response=response,
-                model_name=getattr(config, "model", None) or os.environ.get("GEMINI_MODEL", "gemini-3.8-flash"),
-                input_mode="audio" if (audio_bytes and mime_type) else "text",
-                budget_exceeded=budget_exceeded,
+            budget_exceeded = (
+                response.stop_reason in budget_stop_reasons
+                or _is_budget_stop_reason(getattr(response, "stop_reason", None))
             )
             if budget_exceeded:
+                _log_agy_turn_usage(
+                    response=response,
+                    model_name=model_name,
+                    input_mode=input_mode,
+                    budget_exceeded=True,
+                    latency_ms=latency_ms,
+                    fallback_used=True,
+                    outcome="budget_exceeded",
+                )
                 logger.warning(
                     "Rex budget limit hit",
                     extra={"event": "rex_budget_limit", "stopReason": str(response.stop_reason)},
@@ -554,12 +544,30 @@ async def _run_rex_turn(
             # Parse structured output
             data = await response.structured_output()
             if data:
+                _log_agy_turn_usage(
+                    response=response,
+                    model_name=model_name,
+                    input_mode=input_mode,
+                    budget_exceeded=False,
+                    latency_ms=latency_ms,
+                    fallback_used=False,
+                    outcome="ok",
+                )
                 res = RexAgentResponse(**data)
                 if res.parent_note and "[Name]" in res.parent_note:
                     res.parent_note = res.parent_note.replace("[Name]", effective_name)
                 return res
 
             # Fallback to response text if structured output parsing returned None
+            _log_agy_turn_usage(
+                response=response,
+                model_name=model_name,
+                input_mode=input_mode,
+                budget_exceeded=False,
+                latency_ms=latency_ms,
+                fallback_used=True,
+                outcome="empty_structured_output",
+            )
             raw_text = await response.text()
             if raw_text:
                 return RexAgentResponse(
