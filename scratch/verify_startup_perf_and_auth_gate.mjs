@@ -179,6 +179,10 @@ await test('6. Default hero avatar is a local WebP and initial Dashboard/TopHead
   assert.ok(headerHtml.includes('width="44" height="44" decoding="async"'), 'TopHeader avatar img has width, height, and decoding="async"');
   assert.ok(headerHtml.includes(expectedLocalPath), 'TopHeader renders local WebP default avatar');
 
+  const starterDashHtml = renderDashboardView();
+  assert.ok(starterDashHtml.includes('id="dash-hero-avatar-img"') && starterDashHtml.includes('width="48" height="48" decoding="async" fetchpriority="high"'), 'Starter dashboard hero avatar has width, height, decoding="async", and fetchpriority="high"');
+
+  state.household.onboardingStage = 'completed';
   state.selectedHero.hasChosenStarterPet = true;
   state.selectedHero.unlockedPetIds = ['1'];
   state.selectedHero.activePetId = '1';
