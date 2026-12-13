@@ -349,6 +349,15 @@ attachGiftCrateListeners();
 document.querySelector('[data-gift-crate-action="close"]').click();
 assert(store.state.activeUnboxingCrateId === null, 'clicking close button closes gift crate modal');
 
+// Parent-made custom toys sync between devices: their fields are escaped wherever they are drawn.
+{
+  const { readFileSync } = await import('node:fs');
+  const portal = readFileSync(new URL('../src/views/ParentPortalView.js', import.meta.url), 'utf8');
+  const pen = readFileSync(new URL('../src/views/PetPenView.js', import.meta.url), 'utf8');
+  assert(!/\$\{item\.statRefillTarget/.test(portal) && !/data-toy-id="\$\{item\.id\}"/.test(portal), 'Parent Portal custom toy card escapes its refill target and id');
+  assert(!/\$\{\(toy\.statRefillTarget/.test(pen) && !/data-toy-id="\$\{toy\.id\}"/.test(pen) && !/\$\{toy\.emoji \|\|/.test(pen), 'Pet Pen custom toy button escapes its refill target, id and emoji');
+}
+
 console.log('\n(ParentPortalView.js:3775 and ShopView.js:491 were fixed the same way -- verified by direct');
 console.log(' code inspection; not re-exercised here since both require simulating extra UI state/clicks.)');
 
