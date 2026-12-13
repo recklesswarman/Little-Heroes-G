@@ -1,7 +1,17 @@
 import { guardReplyText, householdAvoidTopics, logServerSafetyEvents } from './companionSafety.js';
 import * as firebaseConfigMod from "../config/firebase.js";
+import { ensureAuthReady } from "../config/firebase.js";
 import { store } from "../state/store.js";
 import { buildFallbackMicroQuests } from "../../shared/fallbackMicroQuests.js";
+
+function getActiveHouseholdCode() {
+  try {
+    const code = store.getState()?.household?.syncCode;
+    return typeof code === "string" && code.trim() ? code.trim().toUpperCase() : undefined;
+  } catch {
+    return undefined;
+  }
+}
 
 /**
  * Service to call server-side Firebase Cloud Functions powered by Gemini 3.7 Flash (@google/genai).
@@ -102,13 +112,21 @@ class CloudFunctionsService {
    * @returns {Promise<{verified: boolean, confidenceScore: number, feedbackForKid: string, parentRecommendation: string, xpEarned: number, coinsEarned: number, badgeEarned?: string}>}
    */
   async verifyChoreSubmission(params) {
-    const callable = await this._getCallable("verifyChoreSubmission");
-    if (!callable) {
+    if (!firebaseConfigMod.isFirebaseAvailable || this._functionsExplicitlyCleared) {
       throw new Error("Cloud function verifyChoreSubmission unavailable (offline mode)");
     }
 
     try {
-      const result = await callable(params);
+      await ensureAuthReady();
+      const callable = await this._getCallable("verifyChoreSubmission");
+      if (!callable) {
+        throw new Error("Cloud function verifyChoreSubmission unavailable (offline mode)");
+      }
+      const resolvedHouseholdCode = params?.householdCode || getActiveHouseholdCode();
+      const result = await callable({
+        ...params,
+        ...(resolvedHouseholdCode ? { householdCode: resolvedHouseholdCode } : {})
+      });
       return result.data;
     } catch (err) {
       console.error("Cloud function verifyChoreSubmission error:", {
@@ -197,13 +215,21 @@ class CloudFunctionsService {
    * @returns {Promise<{success: boolean, quests: Array<Object>, generatedAt: string}>}
    */
   async generateDailyMicroQuests(params = {}) {
-    const callable = await this._getCallable("generateDailyMicroQuests");
-    if (!callable) {
+    if (!firebaseConfigMod.isFirebaseAvailable || this._functionsExplicitlyCleared) {
       return buildFallbackMicroQuests(params);
     }
 
     try {
-      const result = await callable(params);
+      await ensureAuthReady();
+      const callable = await this._getCallable("generateDailyMicroQuests");
+      if (!callable) {
+        return buildFallbackMicroQuests(params);
+      }
+      const resolvedHouseholdCode = params?.householdCode || getActiveHouseholdCode();
+      const result = await callable({
+        ...params,
+        ...(resolvedHouseholdCode ? { householdCode: resolvedHouseholdCode } : {})
+      });
       return result.data;
     } catch (err) {
       console.warn("Cloud function generateDailyMicroQuests error, falling back:", err);
