@@ -11,7 +11,7 @@ import { DIGITAL_REWARDS_CATALOG } from '../data/digitalRewardsCatalog.js';
 import { getBattleCoachAdvice } from '../services/heroAgentService.js';
 import { resolvePublicAssetUrl } from '../utils/assetUrl.js';
 import { safeConfetti } from '../utils/safeConfetti.js';
-import { speakHype } from '../services/announcerService.js';
+import { speakHype, maybeSpeakIdleEncouragement, resetAnnouncerHitCounter } from '../services/announcerService.js';
 import { resolveSettingValue } from '../data/parentSettingsSchema.js';
 import { sensorPermissionService } from '../services/sensorPermissionService.js';
 import { renderPermissionPrimerCard } from '../components/PermissionPrimerCard.js';
@@ -162,6 +162,13 @@ let lastFoamSplashImpactAt = 0;
 let volleyCount = 0;
 let autoAssistInterval = null;
 let isAutoAssistPulseActive = false;
+// Simulate Battle mode (Parent Portal > Settings): drives the existing
+// Hero Shield / Non-Camera fallback auto-assist hands-free, and additionally
+// resolves deflect flurries and activates the Minty Shield on its own, so a
+// parent can watch a full battle play out -- sound on, no toothbrush or
+// camera -- to preview in-progress visual/gameplay changes.
+let simulationDriverInterval = null;
+let isSimulationModeActive = false;
 let totalScrubHits = 0;
 let currentCombo = 0;
 let isPointerScrubbing = false;
@@ -439,9 +446,29 @@ function createBattleVideoPlayer() {
     videoId: battleVideoCurrentId,
     playerVars: { autoplay: 1, mute: 0, controls: 0, playsinline: 1, modestbranding: 1, rel: 0 },
     events: {
-      onError: () => retryBattleVideoWithNextId()
+      onError: () => retryBattleVideoWithNextId(),
+      onStateChange: (event) => setBattleVideoPipToggleIcon(event.data === 1)
     }
   });
+}
+
+// Browsers can -- and kids-mode WebViews often do -- block autoplay-with-sound
+// even on a battle launch that starts from a real tap, so the PiP always
+// needs a way to start/stop it by hand, not just rely on autoplay succeeding.
+function setBattleVideoPipToggleIcon(isPlaying) {
+  if (typeof document === 'undefined') return;
+  const icon = document.getElementById('battle-video-pip-toggle-icon');
+  if (icon) icon.textContent = isPlaying ? '⏸️' : '▶️';
+}
+
+function toggleBattleVideoPip() {
+  if (!battleVideoPlayer || typeof battleVideoPlayer.getPlayerState !== 'function') return;
+  const isPlaying = battleVideoPlayer.getPlayerState() === 1;
+  if (isPlaying) {
+    battleVideoPlayer.pauseVideo?.();
+  } else {
+    battleVideoPlayer.playVideo?.();
+  }
 }
 
 // A battle-launch is in flight whenever the PiP slot exists in the DOM, so
@@ -454,14 +481,51 @@ function retryBattleVideoWithNextId() {
   createBattleVideoPlayer();
 }
 
+// Lives as a direct child of <body>, outside #app, because every view
+// re-render in this codebase is a full app.innerHTML replace with no DOM
+// diffing (see main.js) -- a YouTube iframe mounted inside that template
+// would get torn down (and the song would stop) the instant anything
+// triggers a re-render, including startBattle() itself. A body-level node
+// survives every one of those replaces untouched. syncCanvasHudInset()
+// repositions it every render to track the actual HUD height so it never
+// sits under the boss HP card.
+function ensureBattleVideoPipRoot() {
+  if (typeof document === 'undefined' || !document.body) return null;
+  let root = document.getElementById('battle-video-pip-root');
+  if (!root) {
+    root = document.createElement('div');
+    root.id = 'battle-video-pip-root';
+    root.className = 'fixed z-45 w-20 h-14 sm:w-28 sm:h-20 rounded-xl overflow-hidden border-2 border-cyan-300/70 shadow-[0_0_14px_rgba(6,182,212,0.55)] bg-slate-950 pointer-events-none';
+    root.style.right = '8px';
+    root.style.top = '160px';
+    document.body.appendChild(root);
+  }
+  return root;
+}
+
 function mountBattleVideoPip() {
-  if (typeof document === 'undefined') return;
-  const slot = document.getElementById('battle-video-pip-slot');
-  if (!slot) return;
+  const root = ensureBattleVideoPipRoot();
+  if (!root) return;
   battleVideoRemainingIds = [...BATTLE_VIDEO_IDS];
   battleVideoCurrentId = pickBattleVideoId();
-  slot.innerHTML = '<div id="battle-video-pip-player" class="w-full h-full"></div>';
+  // The toggle button is a sibling of the player div, not a child of it --
+  // YT.Player replaces its target element outright when the iframe mounts,
+  // so anything nested inside #battle-video-pip-player would be destroyed
+  // along with it.
+  root.innerHTML = `
+    <div id="battle-video-pip-player" class="w-full h-full pointer-events-none"></div>
+    <button id="battle-video-pip-toggle" type="button" aria-label="Play or pause the battle song" class="absolute bottom-1 right-1 w-6 h-6 rounded-full bg-slate-950/85 border border-cyan-300/70 flex items-center justify-center text-[11px] pointer-events-auto cursor-pointer">
+      <span id="battle-video-pip-toggle-icon">▶️</span>
+    </button>
+  `;
+  const toggleBtn = document.getElementById('battle-video-pip-toggle');
+  if (toggleBtn) toggleBtn.onclick = toggleBattleVideoPip;
   ensureYouTubeApiLoaded(createBattleVideoPlayer);
+  // Position it immediately against the header that's on screen right now --
+  // attachBattleListeners()'s own syncCanvasHudInset() call may run before
+  // this root even exists (e.g. the async camera-preflight path), so don't
+  // wait for the next render to get it out from under the HUD.
+  syncCanvasHudInset();
 }
 
 function destroyBattleVideoPip() {
@@ -470,8 +534,26 @@ function destroyBattleVideoPip() {
   } catch { /* already gone */ }
   battleVideoPlayer = null;
   battleVideoCurrentId = null;
-  const slot = typeof document !== 'undefined' ? document.getElementById('battle-video-pip-slot') : null;
-  if (slot) slot.innerHTML = '';
+  if (typeof document !== 'undefined') {
+    const root = document.getElementById('battle-video-pip-root');
+    if (root && typeof root.remove === 'function') root.remove();
+  }
+}
+
+// Duck the PiP song's volume while a hype line speaks (announcerService.js's
+// 'battle-hype-start'/'-end' events) so the line is heard instead of buried
+// under, or talking over, the music. A no-op whenever no PiP song is playing.
+const BATTLE_VIDEO_DUCK_VOLUME = 25;
+const BATTLE_VIDEO_NORMAL_VOLUME = 100;
+function duckBattleVideoForHype() {
+  try { battleVideoPlayer?.setVolume?.(BATTLE_VIDEO_DUCK_VOLUME); } catch { /* PiP song not playing */ }
+}
+function restoreBattleVideoVolume() {
+  try { battleVideoPlayer?.setVolume?.(BATTLE_VIDEO_NORMAL_VOLUME); } catch { /* PiP song not playing */ }
+}
+if (typeof window !== 'undefined') {
+  window.addEventListener('battle-hype-start', duckBattleVideoForHype);
+  window.addEventListener('battle-hype-end', restoreBattleVideoVolume);
 }
 
 function cancelBattleIntro() {
@@ -616,10 +698,10 @@ export function renderBattleView() {
         </div>
       ` : ''}
 
-      <!-- ================= 1C. ROTATING YOUTUBE SONG PIP (TOP-RIGHT, OFF TO THE SIDE) ================= -->
-      <div id="battle-video-pip" class="absolute z-15 top-14 sm:top-16 right-1.5 sm:right-2 w-20 h-14 sm:w-28 sm:h-[72px] rounded-xl overflow-hidden border-2 border-cyan-300/70 shadow-[0_0_14px_rgba(6,182,212,0.55)] bg-slate-950 pointer-events-none">
-        <div id="battle-video-pip-slot" class="w-full h-full"></div>
-      </div>
+      <!-- The rotating YouTube song PiP is NOT rendered here: it lives as a
+           body-level node (see ensureBattleVideoPipRoot() below) because
+           this whole template is torn down and rebuilt on every store
+           re-render, which would otherwise restart the video constantly. -->
 
       <!-- ================= 2. FLOW-BASED RESPONSIVE HUD OVERLAY ================= -->
       <div class="relative flex flex-col justify-between h-full w-full pointer-events-none">
@@ -784,7 +866,7 @@ export function renderBattleView() {
                 ${isFallbackManualOverride || (!isCameraActive && sensorMode !== 'initializing') ? (sensorErrorState?.kind === 'denied' ? '📷 Unlock Camera' : '📷 Enable Camera') : '🛡️ Non-Camera Mode'}
               </button>
               <div id="vision-status-badge" class="${isCameraActive || isMicActive || sensorMode === 'audio' ? 'inline-flex' : 'sr-only sm:inline-flex'} items-center bg-slate-900/90 border border-cyan-400/60 px-2.5 py-0.5 rounded-full text-[11px] font-bold text-cyan-300 shadow-sm backdrop-blur-xs truncate max-w-full">
-                ${isCameraActive ? 'AI VISION: READY 🪥' : ((isMicActive || sensorMode === 'audio') ? 'AUDIO SENSE: READY 🎙️' : 'HERO SHIELD AUTO-MODE ✨')}
+                ${isCameraActive ? 'AI VISION: READY 🪥' : ((isMicActive || sensorMode === 'audio') ? 'AUDIO SENSE: READY 🎙️' : (isSimulationModeActive ? '🤖 SIMULATING BATTLE' : 'HERO SHIELD AUTO-MODE ✨'))}
               </div>
             </div>
           </div>
@@ -1290,18 +1372,17 @@ async function checkBattlePreflight(mountedCanvas) {
 // =========================================================================
 function syncCanvasHudInset() {
   if (typeof document === 'undefined') return;
-  const canvas = document.getElementById('battle-webgl-canvas');
   const headerRows = document.getElementById('battle-header-rows');
-  if (!canvas || !headerRows || typeof canvas.getBoundingClientRect !== 'function' || typeof headerRows.getBoundingClientRect !== 'function') {
-    return;
-  }
-  const canvasRect = canvas.getBoundingClientRect();
+  if (!headerRows || typeof headerRows.getBoundingClientRect !== 'function') return;
   const headerRect = headerRows.getBoundingClientRect();
-  if (headerRect.height > 0) {
-    const inset = Math.ceil(headerRect.bottom - canvasRect.top + 8);
-    if (inset > 0) {
-      hanaBattle3DService.setHudTopInset?.(inset);
-    }
+  if (!(headerRect.height > 0)) return;
+  // getBoundingClientRect() is already viewport-relative, which is exactly
+  // what the body-level, position:fixed PiP root needs -- this keeps it
+  // clear of the boss HP card on every screen size, phones included,
+  // instead of a fixed CSS offset that only fit one layout.
+  const pipRoot = document.getElementById('battle-video-pip-root');
+  if (pipRoot) {
+    pipRoot.style.top = `${Math.ceil(headerRect.bottom + 8)}px`;
   }
 }
 
@@ -2189,7 +2270,9 @@ export function advanceToBrushPhase() {
 // layered on top at each production UI call site via scheduleBattleLaunch()
 // below, not inside this function, so none of that synchronous contract
 // changes.
-export function startBattle({ manualMode = false } = {}) {
+export function startBattle({ manualMode = false, simulate = false } = {}) {
+  if (simulate) manualMode = true;
+  isSimulationModeActive = Boolean(simulate);
   if (battleTimer) {
     clearInterval(battleTimer);
     battleTimer = null;
@@ -2205,6 +2288,10 @@ export function startBattle({ manualMode = false } = {}) {
   if (autoAssistInterval) {
     clearInterval(autoAssistInterval);
     autoAssistInterval = null;
+  }
+  if (simulationDriverInterval) {
+    clearInterval(simulationDriverInterval);
+    simulationDriverInterval = null;
   }
   if (introCountdownInterval) {
     clearInterval(introCountdownInterval);
@@ -2227,6 +2314,7 @@ export function startBattle({ manualMode = false } = {}) {
   isCompanionSpeakingNow = false;
   lastCompanionSpeechEndMs = 0;
   lastCompanionSpeechText = '';
+  resetAnnouncerHitCounter();
   updateBattlePreflightOverlay();
 
   const isExplicit = hasExplicitBossSelection || store.state?.hasExplicitBossSelection || store.state?.selectedBossId === 'sugar_boss';
@@ -2407,6 +2495,7 @@ export function startBattle({ manualMode = false } = {}) {
     secondsRemaining--;
 
     store.updateColosseumTimer(secondsRemaining, totalDuration);
+    if (secondsRemaining > 0) maybeSpeakIdleEncouragement();
 
     // F1. Minty Shield 1Hz Lifecycle & Uptime Tracking
     const liveShield = hanaBattle3DService.mintyShieldState || hanaBattle3DService.mintyShield;
@@ -2558,6 +2647,22 @@ export function startBattle({ manualMode = false } = {}) {
       concludeVictory();
     }
   }, 1000);
+
+  // Simulate Battle driver: beyond the hands-free auto-assist scrubbing
+  // above (already active in Hero Shield fallback mode), resolve deflect
+  // flurries and pop the Minty Shield on their own so a full battle plays
+  // out unattended for a visual preview.
+  if (simulationDriverInterval) {
+    clearInterval(simulationDriverInterval);
+    simulationDriverInterval = null;
+  }
+  if (isSimulationModeActive) {
+    simulationDriverInterval = setInterval(() => {
+      if (!isBattleRunning || isBattlePaused) return;
+      if (isDeflectFlurryActive) triggerDeflectSuccess();
+      if (!mintyShieldActive && mintyShieldCharge >= 40) activateMintyShield();
+    }, 350);
+  }
 }
 
 function playIntroCountdown() {
@@ -3073,6 +3178,11 @@ function concludeVictory() {
       clearInterval(autoAssistInterval);
       autoAssistInterval = null;
     }
+    if (simulationDriverInterval) {
+      clearInterval(simulationDriverInterval);
+      simulationDriverInterval = null;
+    }
+    isSimulationModeActive = false;
     if (deflectFlurryTimer) {
       clearTimeout(deflectFlurryTimer);
       deflectFlurryTimer = null;
@@ -3171,6 +3281,11 @@ function stopBattleSensorsAndTimers() {
     clearInterval(autoAssistInterval);
     autoAssistInterval = null;
   }
+  if (simulationDriverInterval) {
+    clearInterval(simulationDriverInterval);
+    simulationDriverInterval = null;
+  }
+  isSimulationModeActive = false;
   if (deflectFlurryTimer) {
     clearTimeout(deflectFlurryTimer);
     deflectFlurryTimer = null;
@@ -3332,7 +3447,16 @@ export function attachBattleListeners() {
   // enter immediately with zero extra taps.
   const mountedCanvas = typeof document !== 'undefined' ? document.getElementById('battle-webgl-canvas') : null;
   if (!isBattleRunning && !isConcludingVictory && !colState.isVictoryModalOpen && !colState.isDefeatModalOpen && !colState.hasAwardedVictory) {
-    if (!sensorPermissionService.isMediaDevicesSupported()) {
+    // Set by the Parent Portal's "Simulate Battle" button (Settings tab)
+    // right before navigating here -- a plain store flag, not a direct
+    // BattleView import, keeps the Parent Portal's module graph light.
+    if (store.state && store.state.pendingBattleSimulation) {
+      store.state.pendingBattleSimulation = false;
+      scheduleBattleLaunch({ manualMode: true, simulate: true });
+      if (typeof document !== 'undefined' && document.getElementById('battle-webgl-canvas') !== mountedCanvas) {
+        return;
+      }
+    } else if (!sensorPermissionService.isMediaDevicesSupported()) {
       scheduleBattleLaunch();
       if (typeof document !== 'undefined' && document.getElementById('battle-webgl-canvas') !== mountedCanvas) {
         return;
