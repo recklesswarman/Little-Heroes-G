@@ -66,7 +66,7 @@ jobs:
         run: npm run build
 
   # Same steps the "Deploy Firebase Functions" workflow runs on main, so a Functions
-  # lint/type failure shows up on the PR instead of breaking the deploy after merge.
+  # lint/build/test failure shows up on the PR instead of breaking the deploy after merge.
   functions:
     permissions:
       contents: read
@@ -90,6 +90,9 @@ jobs:
       - name: Build functions
         working-directory: functions
         run: npm run build
+      - name: Test functions
+        working-directory: functions
+        run: npm test
 
   functions-ledger:
     permissions:

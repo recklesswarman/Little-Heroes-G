@@ -33,7 +33,7 @@ npm run build
 
 ### 3. Firebase Functions (`functions`)
 ```bash
-(cd functions && npm ci && npm run lint && npm run build)
+(cd functions && npm ci && npm run lint && npm run build && npm test)
 ```
 
 ### 4. Firebase Ledger Functions (`functions-ledger`)

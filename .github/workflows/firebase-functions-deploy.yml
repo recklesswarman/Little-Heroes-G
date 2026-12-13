@@ -48,6 +48,10 @@ jobs:
         working-directory: functions
         run: npm run build
 
+      - name: Test functions
+        working-directory: functions
+        run: npm test
+
       - name: Install ledger function dependencies
         working-directory: functions-ledger
         run: npm ci
@@ -59,6 +63,10 @@ jobs:
       - name: Build ledger functions
         working-directory: functions-ledger
         run: npm run build
+
+      - name: Test ledger functions
+        working-directory: functions-ledger
+        run: npm test
 
       - name: Authenticate to Google Cloud
         uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3.0.0
