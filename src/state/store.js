@@ -9615,6 +9615,8 @@ class Store {
         'activeUnboxingCrateId',
         'activeDrawer',
         'devices',
+        // The story being read belongs to this device; older builds still push theirs.
+        'activeBedtimeStory',
         // A live AR Toothbrush Battle is single-device and second-to-second (HP,
         // countdown, victory modal); a wholesale overwrite here would reset or
         // clobber an in-progress battle from a stale/foreign snapshot. The
