@@ -67,11 +67,12 @@ function hasBrowserSpeech() {
 }
 
 class ReadAlongController {
-  constructor({ challenge, difficulty, onPass }) {
+  constructor({ challenge, difficulty, onPass, onResult }) {
     this.sentence = challenge.sentence;
     this.rawWords = this.sentence.split(/\s+/).filter(Boolean);
     this.difficulty = difficulty;
     this.onPass = onPass;
+    this.onResult = onResult;
     this.destroyed = false;
     // State (redrawn into whatever DOM is current)
     this.wordStates = this.rawWords.map(() => 'idle');
@@ -80,6 +81,7 @@ class ReadAlongController {
     this.recording = false;
     this.tapMode = false;
     this.passed = false;
+    this.hadMiss = false;
     this.preferBrowser = false; // set after Whisper fails once, so the next try uses this device's listening
     this.listener = null;
     this.goneTimer = null;
@@ -104,8 +106,9 @@ class ReadAlongController {
     this.nextBtn.addEventListener('click', () => {
       Sound.click();
       const onPass = this.onPass;
+      const firstTry = !this.hadMiss;
       stopReadAlong();
-      onPass?.();
+      onPass?.({ firstTry });
     });
     this.draw();
   }
@@ -155,13 +158,22 @@ class ReadAlongController {
     confetti({ particleCount: 60, spread: 70, origin: { y: 0.7 } });
     voicePrompts.speak('Great reading! You read that all by yourself!', null, 'rex');
     this.setStatus('Great reading!');
+    this.onResult?.({ passed: true, firstTry: !this.hadMiss });
   }
 
   showResult(result) {
     this.wordStates = result.words.map((w) => w.status);
     if (result.passed) return this.finishPass();
+    this.hadMiss = true;
     Sound.wrongAnswer();
     voicePrompts.speakTryAgain();
+    const missedWords = (result.words || []).filter((w) => w.status === 'missed').map((w) => w.word);
+    this.onResult?.({
+      passed: false,
+      firstTry: false,
+      heardAnything: Boolean(result.heardAnything),
+      missedWords
+    });
     this.setStatus(result.heardAnything
       ? 'Nice try! Tap the orange words to hear them, then read it again.'
       : "I didn't hear anything. Tap Read it! and try again.");
@@ -222,14 +234,15 @@ class ReadAlongController {
  * `onPass` runs when the child taps Next after a good read.
  * Calling this again for the same sentence (after a re-render) keeps the progress and any take in progress.
  */
-export function attachReadAlongPanel({ challenge, difficulty = 'medium', onPass }) {
+export function attachReadAlongPanel({ challenge, difficulty = 'medium', onPass, onResult }) {
   if (!challenge?.sentence || !document.getElementById('ra-panel')) return;
   if (current && !current.destroyed && current.sentence === challenge.sentence) {
     current.onPass = onPass;
+    current.onResult = onResult;
     current.bind();
     return;
   }
   stopReadAlong();
-  current = new ReadAlongController({ challenge, difficulty, onPass });
+  current = new ReadAlongController({ challenge, difficulty, onPass, onResult });
   current.bind();
 }
