@@ -107,7 +107,7 @@ export function renderMysterySurpriseModal() {
             </div>
 
             <!-- Big Clickable Egg / Chest Object -->
-            <button type="button" id="mystery-tap-target" class="btn-reset relative w-48 h-48 sm:w-56 sm:h-56 flex items-center justify-center cursor-pointer group active:scale-95 transition-transform duration-100 rounded-3xl focus-visible:outline-none focus-visible:ring-4 ${isEgg ? 'focus-visible:ring-primary' : 'focus-visible:ring-secondary'}" aria-label="${isEgg ? 'Tap to hatch mystery companion egg' : 'Tap to crack mystery treasure chest'}, ${remainingTaps} tap${remainingTaps === 1 ? '' : 's'} remaining">
+            <button type="button" id="mystery-tap-target" class="btn-reset relative w-48 h-48 sm:w-56 sm:h-56 flex items-center justify-center cursor-pointer group active:scale-95 transition-transform duration-100 rounded-3xl focus-visible:ring-4 ${isEgg ? 'focus-visible:ring-primary' : 'focus-visible:ring-secondary'}" aria-label="${isEgg ? 'Tap to hatch mystery companion egg' : 'Tap to crack mystery treasure chest'}, ${remainingTaps} tap${remainingTaps === 1 ? '' : 's'} remaining">
               
               <!-- Radiant Aura Rings -->
               <div class="absolute inset-0 rounded-full ${
