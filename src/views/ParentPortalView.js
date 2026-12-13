@@ -818,7 +818,7 @@ export function renderParentPortalView() {
                   <span class="material-symbols-outlined text-sm text-tertiary">star</span>
                   Conversion Rate (Minutes per Point)
                 </label>
-                <select data-keep-draft="st-${escapeHtml(String(selectedScreenTimeKidId))}" id="screentime-rate-select" class="bg-surface-container-lowest border-2 border-surface-container-highest rounded-xl px-3 py-2.5 text-xs font-bold text-inverse-surface focus:border-primary outline-hidden">
+                <select data-keep-draft="st-${escapeHtml(String(selectedScreenTimeKidId))}" id="screentime-rate-select" class="bg-surface-container-lowest border-2 border-surface-container-highest rounded-xl px-3 py-2.5 text-xs font-bold text-inverse-surface focus:border-primary">
                   ${rateOptions.map((o) => `<option value="${o.v}" ${Number(pRate) === o.v ? 'selected' : ''}>${o.label}</option>`).join('')}
                 </select>
               </div>
@@ -829,7 +829,7 @@ export function renderParentPortalView() {
                   <span class="material-symbols-outlined text-sm text-sky-400">timer</span>
                   Daily Maximum Cap
                 </label>
-                <select data-keep-draft="st-${escapeHtml(String(selectedScreenTimeKidId))}" id="screentime-cap-select" class="bg-surface-container-lowest border-2 border-surface-container-highest rounded-xl px-3 py-2.5 text-xs font-bold text-inverse-surface focus:border-primary outline-hidden">
+                <select data-keep-draft="st-${escapeHtml(String(selectedScreenTimeKidId))}" id="screentime-cap-select" class="bg-surface-container-lowest border-2 border-surface-container-highest rounded-xl px-3 py-2.5 text-xs font-bold text-inverse-surface focus:border-primary">
                   ${capOptions.map((c) => `<option value="${c}" ${Number(pCap) === c ? 'selected' : ''}>${c === 0 ? 'No screen time (0 min)' : `${c} Minutes / Day${c === 60 ? ' (Recommended)' : ''}`}</option>`).join('')}
                 </select>
               </div>
@@ -852,7 +852,7 @@ export function renderParentPortalView() {
                     <span class="material-symbols-outlined text-sm text-amber-400">bedtime</span>
                     Bedtime Curfew Lock
                   </label>
-                  <input type="time" data-keep-draft="st-${escapeHtml(String(selectedScreenTimeKidId))}" id="screentime-curfew-input" value="${escapeHtml(pCurfew || '20:00')}" ${pCurfew === '' ? 'disabled' : ''} class="bg-surface-container-lowest border-2 border-surface-container-highest rounded-xl px-3 py-2 text-xs font-bold text-inverse-surface focus:border-primary outline-hidden ${pCurfew === '' ? 'opacity-50' : ''}" />
+                  <input type="time" data-keep-draft="st-${escapeHtml(String(selectedScreenTimeKidId))}" id="screentime-curfew-input" value="${escapeHtml(pCurfew || '20:00')}" ${pCurfew === '' ? 'disabled' : ''} class="bg-surface-container-lowest border-2 border-surface-container-highest rounded-xl px-3 py-2 text-xs font-bold text-inverse-surface focus:border-primary ${pCurfew === '' ? 'opacity-50' : ''}" />
                   <label class="flex items-center gap-1.5 text-[11px] font-bold text-on-surface-variant cursor-pointer">
                     <input type="checkbox" data-keep-draft="st-${escapeHtml(String(selectedScreenTimeKidId))}" id="screentime-curfew-off" ${pCurfew === '' ? 'checked' : ''} class="accent-amber-400" />
                     No curfew
@@ -891,7 +891,7 @@ export function renderParentPortalView() {
                 <span class="material-symbols-outlined text-sm text-primary">chat_bubble</span>
                 Rex Gentle Curfew & Pause Message (Shown to Child)
               </label>
-              <input type="text" data-keep-draft="st-${escapeHtml(String(selectedScreenTimeKidId))}" id="screentime-lockout-msg" maxlength="160" value="${escapeHtml(pMsg)}" class="bg-surface-container-lowest border-2 border-surface-container-highest rounded-xl px-3.5 py-2.5 text-xs font-bold text-inverse-surface focus:border-primary outline-hidden" />
+              <input type="text" data-keep-draft="st-${escapeHtml(String(selectedScreenTimeKidId))}" id="screentime-lockout-msg" maxlength="160" value="${escapeHtml(pMsg)}" class="bg-surface-container-lowest border-2 border-surface-container-highest rounded-xl px-3.5 py-2.5 text-xs font-bold text-inverse-surface focus:border-primary" />
             </div>
 
             <div class="flex items-center justify-end gap-3 pt-2">
@@ -981,7 +981,7 @@ export function renderParentPortalView() {
               label: 'Timeframe:',
               labelClass: 'text-xs font-bold text-on-surface-variant',
               wrapperClass: 'flex items-center gap-2 self-end sm:self-auto',
-              controlHtml: `<select id="report-week-select" class="bg-surface-container border border-surface-container-highest rounded-xl px-3 py-1.5 text-xs font-bold text-inverse-surface outline-hidden">
+              controlHtml: `<select id="report-week-select" class="bg-surface-container border border-surface-container-highest rounded-xl px-3 py-1.5 text-xs font-bold text-inverse-surface">
                 <option value="0" ${selectedReportWeekOffset === 0 ? 'selected' : ''}>This Week (Current)</option>
                 <option value="1" ${selectedReportWeekOffset === 1 ? 'selected' : ''}>Last Week</option>
                 <option value="2" ${selectedReportWeekOffset === 2 ? 'selected' : ''}>2 Weeks Ago</option>
@@ -1307,7 +1307,7 @@ export function renderParentPortalView() {
                           maxlength="${MAX_HERO_INTEREST_LENGTH}"
                           placeholder="+ Add interest"
                           ${draft.interests.length >= MAX_HERO_INTERESTS ? 'disabled' : ''}
-                          class="flex-1 bg-surface-container-low border border-surface-container-highest rounded-xl px-3 py-2 text-xs font-bold text-inverse-surface placeholder:text-on-surface-variant focus:outline-hidden focus:border-primary"
+                          class="flex-1 bg-surface-container-low border border-surface-container-highest rounded-xl px-3 py-2 text-xs font-bold text-inverse-surface placeholder:text-on-surface-variant focus:border-primary"
                         />
                         <button
                           type="button"
@@ -1735,14 +1735,14 @@ export function renderParentPortalView() {
                 label: 'Task / Routine Title',
                 labelClass: 'text-[10px] uppercase font-black text-on-surface-variant',
                 wrapperClass: 'sm:col-span-2',
-                controlHtml: `<input id="new-task-title" type="text" placeholder="e.g. Put Away Laundry & Clothes" class="w-full bg-surface-container-high border border-surface-container-highest rounded-xl p-3 text-xs font-bold text-inverse-surface focus:outline-hidden focus:border-primary" />`
+                controlHtml: `<input id="new-task-title" type="text" placeholder="e.g. Put Away Laundry & Clothes" class="w-full bg-surface-container-high border border-surface-container-highest rounded-xl p-3 text-xs font-bold text-inverse-surface focus:border-primary" />`
               })}
 
               ${renderFormField({
                 id: 'new-task-zone',
                 label: 'Zone Assignment',
                 labelClass: 'text-[10px] uppercase font-black text-on-surface-variant',
-                controlHtml: `<select id="new-task-zone" class="w-full bg-surface-container-high border border-surface-container-highest rounded-xl p-3 text-xs font-bold text-inverse-surface focus:outline-hidden focus:border-primary">
+                controlHtml: `<select id="new-task-zone" class="w-full bg-surface-container-high border border-surface-container-highest rounded-xl p-3 text-xs font-bold text-inverse-surface focus:border-primary">
                   <option value="Task Forest">Task Forest (Scheduled Chores)</option>
                   <option value="Habit Islands">Habit Islands (Daily Habits)</option>
                 </select>`
@@ -1754,7 +1754,7 @@ export function renderParentPortalView() {
                   label: 'Time Window / Schedule',
                   labelClass: 'text-[10px] uppercase font-black text-on-surface-variant',
                   wrapperClass: null,
-                  controlHtml: `<input id="new-task-time" type="text" placeholder="e.g. Afternoon 4:00 PM" class="w-full bg-surface-container-high border border-surface-container-highest rounded-xl p-3 text-xs font-bold text-inverse-surface focus:outline-hidden focus:border-primary" />`
+                  controlHtml: `<input id="new-task-time" type="text" placeholder="e.g. Afternoon 4:00 PM" class="w-full bg-surface-container-high border border-surface-container-highest rounded-xl p-3 text-xs font-bold text-inverse-surface focus:border-primary" />`
                 })}
                 <label class="mt-2 flex items-center gap-2 text-[11px] font-bold text-on-surface-variant cursor-pointer">
                   <input id="new-task-school-days" type="checkbox" class="accent-primary" />
@@ -1766,14 +1766,14 @@ export function renderParentPortalView() {
                 id: 'new-task-tokens',
                 label: 'Tokens (🪙 Auto-Issued)',
                 labelClass: 'text-[10px] uppercase font-black text-on-surface-variant',
-                controlHtml: `<input id="new-task-tokens" type="number" value="25" class="w-full bg-surface-container-high border border-surface-container-highest rounded-xl p-3 text-xs font-bold text-secondary focus:outline-hidden focus:border-secondary" />`
+                controlHtml: `<input id="new-task-tokens" type="number" value="25" class="w-full bg-surface-container-high border border-surface-container-highest rounded-xl p-3 text-xs font-bold text-secondary focus:border-secondary" />`
               })}
 
               ${renderFormField({
                 id: 'new-task-points',
                 label: 'Points (⭐ Parent-Approved)',
                 labelClass: 'text-[10px] uppercase font-black text-on-surface-variant',
-                controlHtml: `<input id="new-task-points" type="number" value="10" class="w-full bg-surface-container-high border border-surface-container-highest rounded-xl p-3 text-xs font-bold text-tertiary focus:outline-hidden focus:border-tertiary" />`
+                controlHtml: `<input id="new-task-points" type="number" value="10" class="w-full bg-surface-container-high border border-surface-container-highest rounded-xl p-3 text-xs font-bold text-tertiary focus:border-tertiary" />`
               })}
 
               ${renderFormField({
@@ -1781,14 +1781,14 @@ export function renderParentPortalView() {
                 label: 'Description & Guidance',
                 labelClass: 'text-[10px] uppercase font-black text-on-surface-variant',
                 wrapperClass: 'sm:col-span-2 lg:col-span-2',
-                controlHtml: `<input id="new-task-desc" type="text" placeholder="e.g. Fold shirts and put socks into drawer neatly." class="w-full bg-surface-container-high border border-surface-container-highest rounded-xl p-3 text-xs font-bold text-inverse-surface focus:outline-hidden focus:border-primary" />`
+                controlHtml: `<input id="new-task-desc" type="text" placeholder="e.g. Fold shirts and put socks into drawer neatly." class="w-full bg-surface-container-high border border-surface-container-highest rounded-xl p-3 text-xs font-bold text-inverse-surface focus:border-primary" />`
               })}
 
               ${renderFormField({
                 id: 'new-task-icon',
                 label: 'Icon Style',
                 labelClass: 'text-[10px] uppercase font-black text-on-surface-variant',
-                controlHtml: `<select id="new-task-icon" class="w-full bg-surface-container-high border border-surface-container-highest rounded-xl p-3 text-xs font-bold text-inverse-surface focus:outline-hidden focus:border-primary">
+                controlHtml: `<select id="new-task-icon" class="w-full bg-surface-container-high border border-surface-container-highest rounded-xl p-3 text-xs font-bold text-inverse-surface focus:border-primary">
                   <option value="checkroom">👕 Checkroom / Laundry</option>
                   <option value="menu_book">📚 Reading / Homework</option>
                   <option value="toys">🧸 Toys & Blocks</option>
@@ -1828,12 +1828,12 @@ export function renderParentPortalView() {
                           <label class="flex items-center gap-1 bg-surface-container-high px-2 py-0.5 rounded-lg border border-surface-container-highest" title="Habit Token Reward (Auto-awarded)">
                             <span class="text-secondary text-xs">🪙</span>
                             <span class="text-[10px] text-on-surface-variant font-bold">Tokens:</span>
-                            <input type="number" min="0" max="500" value="${t.id === 'toothbrush_adventure_battle' && state.parentSettings?.toothbrushBattleTokens !== undefined ? state.parentSettings.toothbrushBattleTokens : (t.coins || 0)}" data-task-id="${t.id}" data-task-zone="${t.zone}" class="task-tokens-input w-12 bg-transparent text-secondary font-black text-[11px] text-center focus:outline-hidden border-b border-secondary/40 focus:border-secondary" />
+                            <input type="number" min="0" max="500" value="${t.id === 'toothbrush_adventure_battle' && state.parentSettings?.toothbrushBattleTokens !== undefined ? state.parentSettings.toothbrushBattleTokens : (t.coins || 0)}" data-task-id="${t.id}" data-task-zone="${t.zone}" class="task-tokens-input w-12 bg-transparent text-secondary font-black text-[11px] text-center border-b border-secondary/40 focus:border-secondary" />
                           </label>
                           <label class="flex items-center gap-1 bg-surface-container-high px-2 py-0.5 rounded-lg border border-surface-container-highest" title="Points (Requires Parent Approval)">
                             <span class="text-tertiary text-xs">⭐</span>
                             <span class="text-[10px] text-on-surface-variant font-bold">Points:</span>
-                            <input type="number" min="0" max="500" value="${t.id === 'toothbrush_adventure_battle' && state.parentSettings?.toothbrushBattlePoints !== undefined ? state.parentSettings.toothbrushBattlePoints : (t.points || 0)}" data-task-id="${t.id}" data-task-zone="${t.zone}" class="task-points-input w-12 bg-transparent text-tertiary font-black text-[11px] text-center focus:outline-hidden border-b border-tertiary/40 focus:border-tertiary" />
+                            <input type="number" min="0" max="500" value="${t.id === 'toothbrush_adventure_battle' && state.parentSettings?.toothbrushBattlePoints !== undefined ? state.parentSettings.toothbrushBattlePoints : (t.points || 0)}" data-task-id="${t.id}" data-task-zone="${t.zone}" class="task-points-input w-12 bg-transparent text-tertiary font-black text-[11px] text-center border-b border-tertiary/40 focus:border-tertiary" />
                           </label>
                         </div>
                       </div>
@@ -1897,21 +1897,21 @@ export function renderParentPortalView() {
                 id: 'new-reward-title',
                 label: 'Reward Title',
                 labelClass: 'text-[10px] uppercase font-black text-on-surface-variant',
-                controlHtml: `<input id="new-reward-title" type="text" placeholder="e.g. 1 Hour Trampoline Park" class="w-full bg-surface-container-high border border-surface-container-highest rounded-xl p-3 text-xs font-bold text-inverse-surface focus:outline-hidden focus:border-tertiary" />`
+                controlHtml: `<input id="new-reward-title" type="text" placeholder="e.g. 1 Hour Trampoline Park" class="w-full bg-surface-container-high border border-surface-container-highest rounded-xl p-3 text-xs font-bold text-inverse-surface focus:border-tertiary" />`
               })}
 
               ${renderFormField({
                 id: 'new-reward-cost',
                 label: 'Gold Points Cost (⭐)',
                 labelClass: 'text-[10px] uppercase font-black text-on-surface-variant',
-                controlHtml: `<input id="new-reward-cost" type="number" placeholder="60" value="60" class="w-full bg-surface-container-high border border-surface-container-highest rounded-xl p-3 text-xs font-bold text-tertiary focus:outline-hidden focus:border-tertiary" />`
+                controlHtml: `<input id="new-reward-cost" type="number" placeholder="60" value="60" class="w-full bg-surface-container-high border border-surface-container-highest rounded-xl p-3 text-xs font-bold text-tertiary focus:border-tertiary" />`
               })}
 
               ${renderFormField({
                 id: 'new-reward-category',
                 label: 'Category',
                 labelClass: 'text-[10px] uppercase font-black text-on-surface-variant',
-                controlHtml: `<select id="new-reward-category" class="w-full bg-surface-container-high border border-surface-container-highest rounded-xl p-3 text-xs font-bold text-inverse-surface focus:outline-hidden focus:border-tertiary">
+                controlHtml: `<select id="new-reward-category" class="w-full bg-surface-container-high border border-surface-container-highest rounded-xl p-3 text-xs font-bold text-inverse-surface focus:border-tertiary">
                   <option value="Experience">Experience</option>
                   <option value="Outing">Outing</option>
                   <option value="Treat">Treat / Food</option>
@@ -1924,14 +1924,14 @@ export function renderParentPortalView() {
                 label: 'Description & Terms',
                 labelClass: 'text-[10px] uppercase font-black text-on-surface-variant',
                 wrapperClass: 'sm:col-span-2',
-                controlHtml: `<input id="new-reward-desc" type="text" placeholder="e.g. Visit the local trampoline park on Saturday afternoon." class="w-full bg-surface-container-high border border-surface-container-highest rounded-xl p-3 text-xs font-bold text-inverse-surface focus:outline-hidden focus:border-tertiary" />`
+                controlHtml: `<input id="new-reward-desc" type="text" placeholder="e.g. Visit the local trampoline park on Saturday afternoon." class="w-full bg-surface-container-high border border-surface-container-highest rounded-xl p-3 text-xs font-bold text-inverse-surface focus:border-tertiary" />`
               })}
 
               ${renderFormField({
                 id: 'new-reward-icon',
                 label: '3D Graphic Motif',
                 labelClass: 'text-[10px] uppercase font-black text-on-surface-variant',
-                controlHtml: `<select id="new-reward-icon" class="w-full bg-surface-container-high border border-surface-container-highest rounded-xl p-3 text-xs font-bold text-inverse-surface focus:outline-hidden focus:border-tertiary">
+                controlHtml: `<select id="new-reward-icon" class="w-full bg-surface-container-high border border-surface-container-highest rounded-xl p-3 text-xs font-bold text-inverse-surface focus:border-tertiary">
                   <option value="park">🌳 Park / Adventure</option>
                   <option value="icecream">🍦 Ice Cream / Treat</option>
                   <option value="tv">🎮 Screen Time / Gaming</option>
@@ -2065,7 +2065,7 @@ export function renderParentPortalView() {
                       labelClass: 'text-[9px] font-black uppercase text-on-surface-variant',
                       wrapperClass: 'flex flex-col gap-1',
                       controlHtml: `<div class="flex items-center gap-1">
-                        <input id="pricing-digital-${escapeHtml(g.id)}" type="number" data-pricing-digital-id="${g.id}" value="${g.costCoins}" min="1" max="5000" class="w-full bg-surface-container-lowest border border-secondary/40 rounded-lg p-1.5 text-xs font-black text-secondary text-center focus:border-secondary focus:outline-hidden" />
+                        <input id="pricing-digital-${escapeHtml(g.id)}" type="number" data-pricing-digital-id="${g.id}" value="${g.costCoins}" min="1" max="5000" class="w-full bg-surface-container-lowest border border-secondary/40 rounded-lg p-1.5 text-xs font-black text-secondary text-center focus:border-secondary" />
                         <span class="text-xs text-secondary font-bold">🪙</span>
                       </div>`
                     })}
@@ -2077,7 +2077,7 @@ export function renderParentPortalView() {
                       labelClass: 'text-[9px] font-black uppercase text-on-surface-variant',
                       wrapperClass: 'flex flex-col gap-1',
                       controlHtml: `<div class="flex items-center gap-1">
-                        <input id="statbonus-digital-${escapeHtml(g.id)}" type="number" data-statbonus-digital-id="${g.id}" value="${bonusPercent}" min="0" max="200" step="5" class="w-full bg-surface-container-lowest border border-tertiary/40 rounded-lg p-1.5 text-xs font-black text-tertiary text-center focus:border-tertiary focus:outline-hidden" />
+                        <input id="statbonus-digital-${escapeHtml(g.id)}" type="number" data-statbonus-digital-id="${g.id}" value="${bonusPercent}" min="0" max="200" step="5" class="w-full bg-surface-container-lowest border border-tertiary/40 rounded-lg p-1.5 text-xs font-black text-tertiary text-center focus:border-tertiary" />
                         <span class="text-xs text-tertiary font-bold">%</span>
                       </div>`
                     })}
@@ -2089,7 +2089,7 @@ export function renderParentPortalView() {
                     label: 'Bonus Benefit',
                     labelClass: 'text-[9px] font-black uppercase text-on-surface-variant',
                     wrapperClass: 'flex flex-col gap-1',
-                    controlHtml: `<select id="statbonus-type-${escapeHtml(g.id)}" data-statbonus-type-id="${g.id}" class="w-full bg-surface-container-lowest border border-surface-container-highest rounded-lg p-1.5 text-[10px] font-bold text-inverse-surface focus:outline-hidden">
+                    controlHtml: `<select id="statbonus-type-${escapeHtml(g.id)}" data-statbonus-type-id="${g.id}" class="w-full bg-surface-container-lowest border border-surface-container-highest rounded-lg p-1.5 text-[10px] font-bold text-inverse-surface">
                       <option value="coin_boost" ${bonusType === 'coin_boost' ? 'selected' : ''}>🪙 Extra Token Drops</option>
                       <option value="xp_boost" ${bonusType === 'xp_boost' ? 'selected' : ''}>⭐ Adventure XP Multiplier</option>
                       <option value="defense_boost" ${bonusType === 'defense_boost' ? 'selected' : ''}>🛡️ Defense & Armor</option>
@@ -2268,7 +2268,7 @@ export function renderParentPortalView() {
                 aria-label="Ask AI Data Assistant"
                 autocomplete="off"
                 placeholder="Ask about routines, screen balance, streaks, or pending chores..."
-                class="flex-1 bg-surface-container-high border border-surface-container-highest focus:border-primary focus:ring-1 focus:ring-primary rounded-2xl px-4 py-3 text-xs sm:text-sm text-on-surface placeholder:text-on-surface-variant/60 font-semibold transition-all outline-none"
+                class="flex-1 bg-surface-container-high border border-surface-container-highest focus:border-primary focus:ring-1 focus:ring-primary rounded-2xl px-4 py-3 text-xs sm:text-sm text-on-surface placeholder:text-on-surface-variant/60 font-semibold transition-all"
               />
               <button
                 type="submit"
@@ -2695,7 +2695,7 @@ function renderAddParentModal() {
               label: 'Parent Email Address *',
               labelClass: 'block text-xs font-black text-on-surface-variant uppercase mb-1',
               wrapperClass: null,
-              controlHtml: `<input type="email" id="new-parent-email" placeholder="e.g. parent@family.com" class="w-full bg-surface-container-high border-2 border-surface-container-highest rounded-xl px-4 py-3 text-sm font-bold text-inverse-surface focus:border-secondary focus:outline-hidden" />`
+              controlHtml: `<input type="email" id="new-parent-email" placeholder="e.g. parent@family.com" class="w-full bg-surface-container-high border-2 border-surface-container-highest rounded-xl px-4 py-3 text-sm font-bold text-inverse-surface focus:border-secondary" />`
             })}
             <span class="text-[10px] text-on-surface-variant font-medium mt-1 block">Used for automatic Google Sign-In discovery and adult authorization permissions</span>
           </div>
@@ -2704,14 +2704,14 @@ function renderAddParentModal() {
             id: 'new-parent-name',
             label: 'Parent Name / Nickname',
             labelClass: 'block text-xs font-black text-on-surface-variant uppercase mb-1',
-            controlHtml: `<input type="text" id="new-parent-name" placeholder="e.g. Mom, Dad, Grandma" class="w-full bg-surface-container-high border-2 border-surface-container-highest rounded-xl px-4 py-3 text-sm font-bold text-inverse-surface focus:border-secondary focus:outline-hidden" />`
+            controlHtml: `<input type="text" id="new-parent-name" placeholder="e.g. Mom, Dad, Grandma" class="w-full bg-surface-container-high border-2 border-surface-container-highest rounded-xl px-4 py-3 text-sm font-bold text-inverse-surface focus:border-secondary" />`
           })}
 
           ${renderFormField({
             id: 'new-parent-role',
             label: 'Administrator Role',
             labelClass: 'block text-xs font-black text-on-surface-variant uppercase mb-1',
-            controlHtml: `<select id="new-parent-role" class="w-full bg-surface-container-high border-2 border-surface-container-highest rounded-xl px-4 py-2.5 text-sm font-bold text-inverse-surface focus:border-secondary focus:outline-hidden">
+            controlHtml: `<select id="new-parent-role" class="w-full bg-surface-container-high border-2 border-surface-container-highest rounded-xl px-4 py-2.5 text-sm font-bold text-inverse-surface focus:border-secondary">
               <option value="admin">Co-Parent Admin (Approvals, Balances & Settings)</option>
               <option value="owner">Household Co-Owner (Full Authority)</option>
             </select>`
@@ -2753,14 +2753,14 @@ function renderAddKidModal() {
             id: 'new-kid-name',
             label: "Child's Name",
             labelClass: 'block text-xs font-black text-on-surface-variant uppercase mb-1',
-            controlHtml: `<input type="text" id="new-kid-name" placeholder="e.g. Liam, Leo, Noah" class="w-full bg-surface-container-high border-2 border-surface-container-highest rounded-xl px-4 py-3 text-sm font-bold text-inverse-surface focus:border-primary focus:outline-hidden" />`
+            controlHtml: `<input type="text" id="new-kid-name" placeholder="e.g. Liam, Leo, Noah" class="w-full bg-surface-container-high border-2 border-surface-container-highest rounded-xl px-4 py-3 text-sm font-bold text-inverse-surface focus:border-primary" />`
           })}
 
           ${renderFormField({
             id: 'new-kid-role',
             label: 'Adventurer Title / Role',
             labelClass: 'block text-xs font-black text-on-surface-variant uppercase mb-1',
-            controlHtml: `<input type="text" id="new-kid-role" placeholder="e.g. Dragon Explorer, Cyber Knight" value="Dragon Explorer" class="w-full bg-surface-container-high border-2 border-surface-container-highest rounded-xl px-4 py-3 text-sm font-bold text-inverse-surface focus:border-primary focus:outline-hidden" />`
+            controlHtml: `<input type="text" id="new-kid-role" placeholder="e.g. Dragon Explorer, Cyber Knight" value="Dragon Explorer" class="w-full bg-surface-container-high border-2 border-surface-container-highest rounded-xl px-4 py-3 text-sm font-bold text-inverse-surface focus:border-primary" />`
           })}
 
           <!-- Photo Upload Option -->
@@ -2828,13 +2828,13 @@ function renderAddKidModal() {
               id: 'new-kid-coins',
               label: 'Starting Tokens 🪙',
               labelClass: 'block text-xs font-black text-on-surface-variant uppercase mb-1',
-              controlHtml: `<input type="number" id="new-kid-coins" value="50" min="0" class="w-full bg-surface-container-high border-2 border-surface-container-highest rounded-xl px-4 py-2.5 text-sm font-bold text-secondary focus:border-secondary focus:outline-hidden" />`
+              controlHtml: `<input type="number" id="new-kid-coins" value="50" min="0" class="w-full bg-surface-container-high border-2 border-surface-container-highest rounded-xl px-4 py-2.5 text-sm font-bold text-secondary focus:border-secondary" />`
             })}
             ${renderFormField({
               id: 'new-kid-points',
               label: 'Starting Points ⭐',
               labelClass: 'block text-xs font-black text-on-surface-variant uppercase mb-1',
-              controlHtml: `<input type="number" id="new-kid-points" value="0" min="0" class="w-full bg-surface-container-high border-2 border-surface-container-highest rounded-xl px-4 py-2.5 text-sm font-bold text-tertiary focus:border-tertiary focus:outline-hidden" />`
+              controlHtml: `<input type="number" id="new-kid-points" value="0" min="0" class="w-full bg-surface-container-high border-2 border-surface-container-highest rounded-xl px-4 py-2.5 text-sm font-bold text-tertiary focus:border-tertiary" />`
             })}
           </div>
         </div>
@@ -2874,14 +2874,14 @@ function renderEditKidModal() {
             id: 'edit-kid-name',
             label: "Child's Name",
             labelClass: 'block text-xs font-black text-on-surface-variant uppercase mb-1',
-            controlHtml: `<input type="text" id="edit-kid-name" value="${escapeHtml(editingKid.name)}" class="w-full bg-surface-container-high border-2 border-surface-container-highest rounded-xl px-4 py-3 text-sm font-bold text-inverse-surface focus:border-secondary focus:outline-hidden" />`
+            controlHtml: `<input type="text" id="edit-kid-name" value="${escapeHtml(editingKid.name)}" class="w-full bg-surface-container-high border-2 border-surface-container-highest rounded-xl px-4 py-3 text-sm font-bold text-inverse-surface focus:border-secondary" />`
           })}
 
           ${renderFormField({
             id: 'edit-kid-role',
             label: 'Adventurer Title / Role',
             labelClass: 'block text-xs font-black text-on-surface-variant uppercase mb-1',
-            controlHtml: `<input type="text" id="edit-kid-role" value="${escapeHtml(editingKid.role)}" class="w-full bg-surface-container-high border-2 border-surface-container-highest rounded-xl px-4 py-3 text-sm font-bold text-inverse-surface focus:border-secondary focus:outline-hidden" />`
+            controlHtml: `<input type="text" id="edit-kid-role" value="${escapeHtml(editingKid.role)}" class="w-full bg-surface-container-high border-2 border-surface-container-highest rounded-xl px-4 py-3 text-sm font-bold text-inverse-surface focus:border-secondary" />`
           })}
 
           <!-- Photo Upload Option -->
@@ -2949,19 +2949,19 @@ function renderEditKidModal() {
               id: 'edit-kid-level',
               label: 'Level ★',
               labelClass: 'block text-xs font-black text-on-surface-variant uppercase mb-1',
-              controlHtml: `<input type="number" id="edit-kid-level" value="${editingKid.level}" min="1" class="w-full bg-surface-container-high border-2 border-surface-container-highest rounded-xl px-3 py-2 text-sm font-bold text-inverse-surface focus:border-secondary focus:outline-hidden" />`
+              controlHtml: `<input type="number" id="edit-kid-level" value="${editingKid.level}" min="1" class="w-full bg-surface-container-high border-2 border-surface-container-highest rounded-xl px-3 py-2 text-sm font-bold text-inverse-surface focus:border-secondary" />`
             })}
             ${renderFormField({
               id: 'edit-kid-coins',
               label: 'Tokens 🪙',
               labelClass: 'block text-xs font-black text-on-surface-variant uppercase mb-1',
-              controlHtml: `<input type="number" id="edit-kid-coins" value="${editingKid.coins || 0}" min="0" class="w-full bg-surface-container-high border-2 border-surface-container-highest rounded-xl px-3 py-2 text-sm font-bold text-secondary focus:border-secondary focus:outline-hidden" />`
+              controlHtml: `<input type="number" id="edit-kid-coins" value="${editingKid.coins || 0}" min="0" class="w-full bg-surface-container-high border-2 border-surface-container-highest rounded-xl px-3 py-2 text-sm font-bold text-secondary focus:border-secondary" />`
             })}
             ${renderFormField({
               id: 'edit-kid-points',
               label: 'Points ⭐',
               labelClass: 'block text-xs font-black text-on-surface-variant uppercase mb-1',
-              controlHtml: `<input type="number" id="edit-kid-points" value="${editingKid.points || 0}" min="0" class="w-full bg-surface-container-high border-2 border-surface-container-highest rounded-xl px-3 py-2 text-sm font-bold text-tertiary focus:border-tertiary focus:outline-hidden" />`
+              controlHtml: `<input type="number" id="edit-kid-points" value="${editingKid.points || 0}" min="0" class="w-full bg-surface-container-high border-2 border-surface-container-highest rounded-xl px-3 py-2 text-sm font-bold text-tertiary focus:border-tertiary" />`
             })}
           </div>
 
@@ -3029,7 +3029,7 @@ function renderEditKidModal() {
                 id="edit-kid-add-interest-input"
                 maxlength="${MAX_HERO_INTEREST_LENGTH}"
                 placeholder="e.g. Dinosaurs, Space, Soccer"
-                class="flex-1 bg-surface-container-high border-2 border-surface-container-highest rounded-xl px-3 py-2 text-xs font-bold text-inverse-surface focus:border-secondary focus:outline-hidden"
+                class="flex-1 bg-surface-container-high border-2 border-surface-container-highest rounded-xl px-3 py-2 text-xs font-bold text-inverse-surface focus:border-secondary"
               />
               <button type="button" id="edit-kid-add-interest-btn" class="px-3.5 py-2 rounded-xl bg-surface-container-high hover:bg-surface-bright border border-surface-container-highest text-xs font-black text-inverse-surface">Add</button>
             </div>
@@ -3106,7 +3106,7 @@ function renderNewHouseholdModal() {
             id: 'new-household-name-input',
             label: 'Family Household Name',
             labelClass: 'block text-xs font-black text-on-surface-variant uppercase mb-1',
-            controlHtml: `<input type="text" id="new-household-name-input" placeholder="e.g. The Miller Family" value="The Hero Family" class="w-full bg-surface-container-high border-2 border-surface-container-highest rounded-xl px-4 py-3 text-sm font-bold text-inverse-surface focus:border-secondary focus:outline-hidden" />`
+            controlHtml: `<input type="text" id="new-household-name-input" placeholder="e.g. The Miller Family" value="The Hero Family" class="w-full bg-surface-container-high border-2 border-surface-container-highest rounded-xl px-4 py-3 text-sm font-bold text-inverse-surface focus:border-secondary" />`
           })}
         </div>
 
