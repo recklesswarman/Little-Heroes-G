@@ -242,7 +242,7 @@ export function renderProfileView() {
                     maxlength="32"
                     value="${escapeHtml(currentHero.name)}"
                     placeholder="Enter hero name"
-                    class="flex-1 min-w-0 min-h-[44px] px-3.5 py-2 rounded-xl bg-slate-900/90 border border-white/20 focus:border-primary focus:outline-none text-sm font-bold text-white placeholder:text-white/40"
+                    class="flex-1 min-w-0 min-h-[44px] px-3.5 py-2 rounded-xl bg-slate-900/90 border border-white/20 focus:border-primary text-sm font-bold text-white placeholder:text-white/40"
                   />
                   <button
                     id="profile-save-name-btn"
@@ -308,7 +308,7 @@ export function renderProfileView() {
                       maxlength="${MAX_HERO_INTEREST_LENGTH}"
                       placeholder="+ Add interest"
                       ${heroInterests.length >= MAX_HERO_INTERESTS ? 'disabled' : ''}
-                      class="w-36 sm:w-40 min-h-[40px] px-3 py-1.5 rounded-xl bg-slate-900/90 border border-white/20 focus:border-primary focus:outline-none text-xs font-bold text-white placeholder:text-white/45 disabled:opacity-50"
+                      class="w-36 sm:w-40 min-h-[40px] px-3 py-1.5 rounded-xl bg-slate-900/90 border border-white/20 focus:border-primary text-xs font-bold text-white placeholder:text-white/45 disabled:opacity-50"
                     />
                     <button
                       id="profile-add-interest-btn"

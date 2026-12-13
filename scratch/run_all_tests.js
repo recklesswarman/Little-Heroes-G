@@ -259,6 +259,8 @@ const testFiles = [
   'scratch/verify_stream_lifecycle_supervisor.mjs',
   // Accessibility: native buttons and stretched primary-action cards (WCAG 2.2 SC 2.1.1, 4.1.2, 2.4.7):
   'scratch/verify_a11y_native_buttons.mjs',
+  // Global focus-visible ring tokens, no bare outline suppression, no mouse-click button rings (WCAG 2.2 SC 2.4.7):
+  'scratch/verify_focus_visible_tokens.mjs',
   // Slim catalog serialization, lightweight navigate() persistence, and 350ms debounced cloud sync:
   'scratch/verify_slim_catalog_and_debounced_sync.mjs',
   // Shared form field and accessible image helpers + static accessibility regression scan:
@@ -279,6 +281,8 @@ const testFiles = [
   'scratch/verify_sanctuary_hub_and_gear_consolidation.mjs',
   // Client-side per-child adaptive mastery engine and spaced-repetition router:
   'scratch/verify_adaptive_mastery_engine.mjs',
+  // Subagent auth, hero ownership, and pre-AI cooldown hardening:
+  'scratch/verify_subagents_auth_cooldown.mjs',
   // Parallel fridge, calendar, and household fetches + in-flight deduplication:
   'scratch/verify_parallel_fetches.mjs',
   // Unified per-hero personalization resolver, tier sync, onboarding, ProfileView & feature wiring:
