@@ -5,8 +5,7 @@ import { store } from '../src/state/store.js';
 import { renderDashboardView } from '../src/views/DashboardView.js';
 import { renderProfileView } from '../src/views/ProfileView.js';
 import { renderTopHeader } from '../src/components/TopHeader.js';
-import { renderPetGearStudioViewer } from '../src/components/PetGearStudioViewer.js';
-import { getAllGearForSocket } from '../src/data/petGearStudioData.js';
+import { renderPetSanctuaryView } from '../src/views/PetSanctuaryView.js';
 import { renderLandingAuthModal, attachLandingAuthModalListeners } from '../src/components/LandingAuthModal.js';
 import { renderBattleView, attachBattleListeners } from '../src/views/BattleView.js';
 import { firebaseAuth } from '../src/services/firebaseAuthService.js';
@@ -55,23 +54,17 @@ const profileHtml = renderProfileView();
 assert(!profileHtml.includes('<img src=x onerror'), 'ProfileView does not emit the raw <img onerror tag');
 assert(profileHtml.includes('&lt;img'), 'ProfileView emits the escaped form of the hero name instead');
 
-console.log('\n--- 4. Pet Gear Studio escapes cloud-synced companion names ---');
-const originalGetPetWithProgress = store.getPetWithProgress;
-store.getPetWithProgress = () => ({ name: XSS_PAYLOAD });
-const gearHtml = renderPetGearStudioViewer();
-assert(!gearHtml.includes('<img src=x onerror'), 'Pet Gear Studio does not emit a raw companion-name tag');
-assert(gearHtml.includes('&lt;img'), 'Pet Gear Studio emits an escaped companion name');
-store.getPetWithProgress = originalGetPetWithProgress;
-
-const originalGetCustomGearDyes = store.getCustomGearDyes;
-const originalGetEquippedPetStudioGear = store.getEquippedPetStudioGear;
-store.getCustomGearDyes = () => ({ back: '#ffffff" onerror="window.__xss_fired = true' });
-store.getEquippedPetStudioGear = () => ({ back: getAllGearForSocket('back')[0].id });
-const unsafeDyeHtml = renderPetGearStudioViewer();
-assert(!unsafeDyeHtml.includes('onerror="window.__xss_fired'), 'Cloud-synced dye values cannot inject HTML attributes');
-assert(unsafeDyeHtml.includes('background-color: #475569;'), 'Invalid dye values fall back to a safe color');
-store.getCustomGearDyes = originalGetCustomGearDyes;
-store.getEquippedPetStudioGear = originalGetEquippedPetStudioGear;
+console.log('\n--- 4. PetSanctuaryView escapes cloud-synced companion names ---');
+const originalGetActivePet = store.getActivePet;
+try {
+  const realActivePet = originalGetActivePet.call(store);
+  store.getActivePet = () => ({ ...realActivePet, name: XSS_PAYLOAD });
+  const sanctuaryHtml = renderPetSanctuaryView();
+  assert(!sanctuaryHtml.includes('<img src=x onerror'), 'PetSanctuaryView does not emit a raw companion-name tag');
+  assert(sanctuaryHtml.includes('&lt;img'), 'PetSanctuaryView emits an escaped companion name');
+} finally {
+  store.getActivePet = originalGetActivePet;
+}
 
 console.log('\n--- 5. A sign-in exception is escaped before rendering in LandingAuthModal ---');
 const originalSignInWithGoogle = firebaseAuth.signInWithGoogle;
