@@ -149,6 +149,9 @@ test('getShopItemAffordability reports exact Habit Token and Pet Spark shortages
 // ── Requirement 3 & 4: Dashboard AI Quest recovery & fixed-height proactive slot
 test('DashboardView reserves fixed-height proactive slot and wires AI quest error recovery', () => {
   resetDashboardAsyncState();
+  if (typeof store.completeOnboarding === 'function') {
+    store.completeOnboarding();
+  }
   const html = renderDashboardView();
   assert.ok(html.includes('id="rex-proactive-container"'), 'proactive container exists');
   assert.ok(!html.includes('id="rex-proactive-container" class="hidden"'), 'proactive container is not hidden (fixed height reserved)');
