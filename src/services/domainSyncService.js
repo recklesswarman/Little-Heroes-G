@@ -20,6 +20,7 @@
 
 import * as firestoreMod from 'firebase/firestore';
 import { db, isFirebaseAvailable } from '../config/firebase.js';
+import { streamLifecycleMonitor } from './streamLifecycleMonitor.js';
 import {
   DOMAIN_SYNC_MODE_FIELD,
   DOMAIN_SYNC_MODE_SPLIT,
@@ -28,6 +29,7 @@ import {
   DOMAIN_STATE_KEY_SET,
   NON_CURRENCY_SUBCOLLECTIONS,
   ORDERED_DOMAINS,
+  LOG_LIMIT,
   STAMP_FIELD,
   isSplitHousehold,
   contentKey,
@@ -42,9 +44,11 @@ export * from '../../shared/domainSync.js';
 
 let _code = null;
 let _db = null;
-let _unsubs = [];
+let _fs = firestoreMod;
+let _retryDelayMs = null;
+let _generation = 0;
+const _unsubs = Object.fromEntries(DOMAIN_SUBCOLLECTIONS.map((d) => [d, null]));
 let _active = false;
-let _retryTimer = null;
 let _getState = null;
 const _seen = Object.fromEntries(DOMAIN_SUBCOLLECTIONS.map((d) => [d, false]));
 const _synced = Object.fromEntries(DOMAIN_SUBCOLLECTIONS.map((d) => [d, new Map()]));
@@ -63,70 +67,90 @@ export function subscribe(fn) {
   return () => _listeners.delete(fn);
 }
 
-function _attach(sub) {
-  const ref = firestoreMod.collection(_db, 'households', _code, sub);
-  return firestoreMod.onSnapshot(ref, (snap) => {
-    const remote = [];
-    snap.forEach((docSnap) => remote.push({ ...docSnap.data(), id: docSnap.id }));
-    const stateKey = DOMAIN_STATE_KEYS[sub];
-    const local = _getState ? _getState()?.[stateKey] : [];
-    const merged = mergeRemoteDomain(sub, local, remote, { synced: _synced[sub], firstSnapshot: !_seen[sub] });
-    _synced[sub] = merged.synced;
-    _syncedSort[sub] = merged.syncedSort;
-    _seen[sub] = true;
-    for (const fn of _listeners) {
-      try { fn({ domain: sub, stateKey, items: merged.items }); } catch (err) { console.warn('[domainSync] subscriber error:', err?.message || err); }
+function _attach(sub, gen = _generation) {
+  const colRef = _fs.collection(_db, 'households', _code, sub);
+  const target =
+    sub === 'task_logs' &&
+    typeof _fs.query === 'function' &&
+    typeof _fs.orderBy === 'function' &&
+    typeof _fs.limit === 'function'
+      ? _fs.query(colRef, _fs.orderBy('completedAt', 'desc'), _fs.limit(LOG_LIMIT))
+      : colRef;
+  const supervisorOptions = {
+    attach: (onData, onErr) => _fs.onSnapshot(target, onData, onErr),
+    onSnapshot: (snap) => {
+      if (!_active || gen !== _generation) return;
+      const remote = [];
+      snap.forEach((docSnap) => remote.push({ ...docSnap.data(), id: docSnap.id }));
+      const stateKey = DOMAIN_STATE_KEYS[sub];
+      const local = _getState ? _getState()?.[stateKey] : [];
+      const merged = mergeRemoteDomain(sub, local, remote, { synced: _synced[sub], firstSnapshot: !_seen[sub] });
+      _synced[sub] = merged.synced;
+      _syncedSort[sub] = merged.syncedSort;
+      _seen[sub] = true;
+      for (const fn of _listeners) {
+        try { fn({ domain: sub, stateKey, items: merged.items }); } catch (err) { console.warn('[domainSync] subscriber error:', err?.message || err); }
+      }
+    },
+    onError: (err) => {
+      // A device that isn't a member yet is refused; supervisor handles isolated per-domain bounded backoff & circuit breaking.
+      console.warn(`[domainSync] ${sub} listener error:`, err?.code || err?.message);
     }
-  }, (err) => {
-    // A device that isn't a member yet is refused; try again shortly instead of going quiet.
-    console.warn(`[domainSync] ${sub} listener error:`, err?.code || err?.message);
-    if (_active && !_retryTimer) {
-      _retryTimer = setTimeout(() => {
-        _retryTimer = null;
-        if (_active && _code) {
-          const code = _code; const dbRef = _db; const getState = _getState;
-          stop();
-          start(code, dbRef, { getState });
-        }
-      }, 30_000);
-    }
-  });
+  };
+  if (typeof _retryDelayMs === 'number' && _retryDelayMs >= 0) {
+    supervisorOptions.baseDelayMs = _retryDelayMs;
+  }
+  const handle = streamLifecycleMonitor.superviseSnapshot(sub, supervisorOptions);
+  const stopHandle = () => handle.stop();
+  if (!_active || gen !== _generation) {
+    try { stopHandle(); } catch { /* ignore */ }
+    if (_unsubs[sub] === stopHandle) _unsubs[sub] = null;
+  } else {
+    _unsubs[sub] = stopHandle;
+  }
+  return stopHandle;
 }
 
 /**
  * Start listening to a split household's lists.
  * @param getState  () => the store state, read when a snapshot arrives
  */
-export function start(code, firestoreOverride = null, { getState = null } = {}) {
+export function start(code, firestoreOverride = null, { getState = null, firestoreApi = null, retryDelayMs = null } = {}) {
   const normalized = String(code || '').trim().toUpperCase();
   if (!normalized) return false;
   if (_active && _code === normalized) return true;
   stop();
+  const fsApi = firestoreApi || firestoreMod;
   const activeDb = firestoreOverride || (isFirebaseAvailable ? db : null);
-  if (!activeDb || typeof firestoreMod.collection !== 'function' || typeof firestoreMod.onSnapshot !== 'function') return false;
+  if (!activeDb || typeof fsApi.collection !== 'function' || typeof fsApi.onSnapshot !== 'function') return false;
   _code = normalized;
   _db = activeDb;
+  _fs = fsApi;
+  _retryDelayMs = typeof retryDelayMs === 'number' && retryDelayMs >= 0 ? retryDelayMs : null;
   _getState = getState;
   _active = true;
-  for (const sub of DOMAIN_SUBCOLLECTIONS) _unsubs.push(_attach(sub));
+  const gen = ++_generation;
+  for (const sub of DOMAIN_SUBCOLLECTIONS) _attach(sub, gen);
   return true;
 }
 
 export function stop() {
-  for (const unsub of _unsubs) {
-    try { unsub(); } catch { /* ignore */ }
-  }
-  _unsubs = [];
-  if (_retryTimer) { clearTimeout(_retryTimer); _retryTimer = null; }
-  _code = null;
-  _db = null;
-  _getState = null;
-  _active = false;
+  _generation++;
   for (const sub of DOMAIN_SUBCOLLECTIONS) {
+    if (_unsubs[sub]) {
+      try { _unsubs[sub](); } catch { /* ignore */ }
+      _unsubs[sub] = null;
+    }
     _seen[sub] = false;
     _synced[sub] = new Map();
     _syncedSort[sub] = new Map();
   }
+  _code = null;
+  _db = null;
+  _fs = firestoreMod;
+  _retryDelayMs = null;
+  _getState = null;
+  _active = false;
 }
 
 /**
@@ -140,9 +164,10 @@ export function stop() {
 export function pushDomains(state) {
   const run = async () => {
     if (!_active || !_db || !_code) return { written: 0, deleted: 0 };
-    if (typeof firestoreMod.writeBatch !== 'function' || typeof firestoreMod.doc !== 'function') return { written: 0, deleted: 0 };
+    if (typeof _fs.writeBatch !== 'function' || typeof _fs.doc !== 'function') return { written: 0, deleted: 0 };
     const code = _code;
     const dbRef = _db;
+    const fsApi = _fs;
     let written = 0;
     let deleted = 0;
     const ops = [];
@@ -152,18 +177,18 @@ export function pushDomains(state) {
       if (!_seen[sub]) continue;
       const plan = planDomainWrites(sub, state?.[DOMAIN_STATE_KEYS[sub]], { synced: _synced[sub], syncedSort: _syncedSort[sub] });
       for (const u of plan.upserts) {
-        ops.push((batch) => batch.set(firestoreMod.doc(dbRef, 'households', code, sub, u.id), { ...u.data, id: u.id, [STAMP_FIELD]: stamp }));
+        ops.push((batch) => batch.set(fsApi.doc(dbRef, 'households', code, sub, u.id), { ...u.data, id: u.id, [STAMP_FIELD]: stamp }));
         after.push(() => { _synced[sub].set(u.id, u.key); if (ORDERED_DOMAINS.has(sub)) _syncedSort[sub].set(u.id, u.sort); });
         written++;
       }
       for (const id of plan.deletes) {
-        ops.push((batch) => batch.delete(firestoreMod.doc(dbRef, 'households', code, sub, id)));
+        ops.push((batch) => batch.delete(fsApi.doc(dbRef, 'households', code, sub, id)));
         after.push(() => { _synced[sub].delete(id); _syncedSort[sub].delete(id); });
         deleted++;
       }
     }
     for (let i = 0; i < ops.length; i += 450) {
-      const batch = firestoreMod.writeBatch(dbRef);
+      const batch = fsApi.writeBatch(dbRef);
       ops.slice(i, i + 450).forEach((op) => op(batch));
       await batch.commit();
     }
@@ -182,6 +207,7 @@ export const domainSyncService = {
   DOMAIN_SUBCOLLECTIONS,
   DOMAIN_STATE_KEY_SET,
   NON_CURRENCY_SUBCOLLECTIONS,
+  LOG_LIMIT,
   isSplitHousehold,
   isDomainSyncActive,
   subscribe,

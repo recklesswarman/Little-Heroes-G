@@ -349,10 +349,23 @@ export function attachLedgerBridge(store) {
   const _origHydrate = store.hydrateFromCloud;
   if (typeof _origHydrate === 'function') {
     store.hydrateFromCloud = function (...args) {
-      const res = _origHydrate.apply(this, args);
-      if (!isLegacyLedger()) {
-        _projectBalances(this);
-        if (typeof this.notify === 'function') this.notify();
+      if (isLegacyLedger()) {
+        return _origHydrate.apply(this, args);
+      }
+      let notifyRequested = false;
+      const origNotify = this.notify;
+      this.notify = () => {
+        notifyRequested = true;
+      };
+      let res;
+      try {
+        res = _origHydrate.apply(this, args);
+      } finally {
+        this.notify = origNotify;
+      }
+      _projectBalances(this);
+      if (notifyRequested && typeof this.notify === 'function') {
+        this.notify();
       }
       return res;
     };
@@ -819,6 +832,14 @@ export function attachLedgerBridge(store) {
   _wrap(store, 'approveAllPendingRequests', function () {
     const pending = walletService.getPendingApprovals();
     return Promise.all(pending.map((req) => this.approveParentRequest(req.id)));
+  });
+
+  // "Clear stuck approvals": the pending list comes from the server, so clearing it
+  // locally would be undone by the next update. Reject each request on the server
+  // instead (a rejected chore reopens for a redo, a reward request is refunded).
+  _wrap(store, 'clearAllPendingApprovals', function () {
+    const pending = walletService.getPendingApprovals();
+    return Promise.all(pending.map((req) => this.rejectParentRequest(req.id)));
   });
 
   // =========================================================================

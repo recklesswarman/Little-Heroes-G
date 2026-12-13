@@ -1,6 +1,7 @@
 import { store } from '../state/store.js';
 import { escapeHtml } from '../utils/escapeHtml.js';
-import { ADVENTURE_GAMES, getGameChallenges } from '../data/learningGamesData.js';
+import { renderAccessibleImage } from '../utils/formFieldHelpers.js';
+import { ADVENTURE_GAMES, getGameChallenges, createAdaptiveGameSession } from '../data/learningGamesData.js';
 import { GRADE_LEVEL_LABELS, STANDARD_DESCRIPTIONS } from '../data/gradeLevelSkillsData.js';
 import { Sound } from '../audio/sfx.js';
 import { voicePrompts } from '../utils/voicePrompts.js';
@@ -12,6 +13,7 @@ import confetti from 'canvas-confetti';
 
 let activeGame = null;
 let currentChallengeIdx = 0;
+let activeQuestSession = null;
 
 export function renderQuestMapView() {
   const state = store.getState();
@@ -21,9 +23,11 @@ export function renderQuestMapView() {
 
   // If a mini-game stop is actively being played
   if (activeGame) {
-    const challenges = getGameChallenges(activeGame, kidDifficulty);
-    const challenge = challenges[currentChallengeIdx] || challenges[0];
-    const isEasyMode = kidDifficulty === 'easy';
+    const challenges = activeQuestSession ? activeQuestSession.queue : getGameChallenges(activeGame, kidDifficulty);
+    const idx = activeQuestSession ? activeQuestSession.index : currentChallengeIdx;
+    const challenge = activeQuestSession ? activeQuestSession.getCurrentChallenge() : (challenges[idx] || challenges[0]);
+    const isEasyMode = (activeQuestSession?.currentTier || kidDifficulty) === 'easy';
+    const activeHint = activeQuestSession?.activeHint || null;
 
     return `
       <div class="max-w-2xl mx-auto px-4 pt-4 pb-32 flex flex-col gap-5 animate-fade-in select-none">
@@ -37,7 +41,7 @@ export function renderQuestMapView() {
             <span class="text-xs font-black uppercase text-secondary">${activeGame.subject}</span>
             ${challenge.standard ? `<span class="hidden sm:inline bg-primary/15 text-primary px-2 py-0.5 rounded-full text-[10px] font-black border border-primary/30" title="${escapeHtml(STANDARD_DESCRIPTIONS[challenge.standard] || '')}">${escapeHtml(GRADE_LEVEL_LABELS[kidDifficulty] || '')} · ${escapeHtml(challenge.standard)}</span>` : ''}
             <span class="bg-surface-container-high px-3 py-1 rounded-full text-xs font-bold text-primary border border-primary/30">
-              Challenge ${currentChallengeIdx + 1} / ${challenges.length}
+              Challenge ${idx + 1} / ${challenges.length}
             </span>
           </div>
         </div>
@@ -145,11 +149,22 @@ export function renderQuestMapView() {
 
           <!-- Question Box -->
           <div class="bg-surface-container-lowest rounded-3xl p-6 sm:p-8 border-3 border-surface-container-highest shadow-inner flex flex-col items-center justify-center min-h-[140px] relative">
-            <span class="text-[11px] font-black uppercase text-secondary mb-2 tracking-wider">Question ${currentChallengeIdx + 1}</span>
+            <span class="text-[11px] font-black uppercase text-secondary mb-2 tracking-wider">Question ${idx + 1}</span>
             <p class="font-headline text-xl sm:text-2xl font-black text-primary leading-snug">
-              ${challenge.question}
+              ${escapeHtml(challenge.question)}
             </p>
           </div>
+
+          ${activeHint ? `
+          <div data-quiz-hint-banner class="bg-amber-500/10 border-2 border-amber-400/50 rounded-2xl p-4 text-left flex items-start gap-3 animate-fade-in">
+            <div class="w-9 h-9 rounded-xl bg-amber-500/20 border border-amber-400/40 text-amber-300 flex items-center justify-center shrink-0">
+              <span class="material-symbols-outlined text-xl">lightbulb</span>
+            </div>
+            <div class="min-w-0">
+              <span class="block text-[10px] font-extrabold uppercase tracking-wider text-amber-300">Rex's Hint — Try Again!</span>
+              <p class="text-sm font-bold text-slate-100 mt-0.5">${escapeHtml(activeHint)}</p>
+            </div>
+          </div>` : ''}
 
           <!-- Multiple Choice Options -->
           <div class="grid grid-cols-1 gap-3.5" id="map-game-options-container">
@@ -169,7 +184,11 @@ export function renderQuestMapView() {
 
           <!-- Companion Mascot Cheer Box -->
           <div class="flex items-center justify-center gap-3 pt-2 border-t border-surface-container-highest text-xs font-bold text-on-surface-variant">
-            <img src="${activePet.avatar}" class="w-8 h-8 rounded-full border-2 border-primary object-cover" />
+            ${renderAccessibleImage({
+              src: activePet.avatar,
+              decorative: true,
+              className: 'w-8 h-8 rounded-full border-2 border-primary object-cover'
+            })}
             <span>${escapeHtml(activePet.name)} is cheering for ${escapeHtml(hero.name)}! Tap your choice!</span>
           </div>
 
@@ -300,7 +319,11 @@ export function renderQuestMapView() {
         <div class="flex items-center gap-3 self-end sm:self-auto">
           <!-- Active Companion Pet Vitals -->
           <div class="bg-surface-container-high px-4 py-2 rounded-2xl border-2 border-secondary-container flex items-center gap-2.5 card-shadow">
-            <img src="${activePet.avatar}" class="w-8 h-8 rounded-full border-2 border-primary object-cover" />
+            ${renderAccessibleImage({
+              src: activePet.avatar,
+              decorative: true,
+              className: 'w-8 h-8 rounded-full border-2 border-primary object-cover'
+            })}
             <div class="flex flex-col">
               <span class="text-[9px] font-black uppercase text-on-surface-variant">${escapeHtml(activePet.name)}</span>
               <span class="font-headline text-xs font-black text-secondary flex items-center gap-1">
@@ -545,6 +568,7 @@ export function attachQuestMapListeners() {
       geminiLiveService.setQuestContext(null);
       activeGame = null;
       currentChallengeIdx = 0;
+      activeQuestSession = null;
       store.notify();
     });
   }
@@ -552,8 +576,8 @@ export function attachQuestMapListeners() {
   // Synchronize active quest context with Rex if game is in progress
   if (activeGame) {
     const kidDiff = store.getState().selectedHero.gameDifficulty || 'medium';
-    const challenges = getGameChallenges(activeGame, kidDiff);
-    const challenge = challenges[currentChallengeIdx] || challenges[0];
+    const challenges = activeQuestSession ? activeQuestSession.queue : getGameChallenges(activeGame, kidDiff);
+    const challenge = activeQuestSession ? activeQuestSession.getCurrentChallenge() : (challenges[currentChallengeIdx] || challenges[0]);
     geminiLiveService.setQuestContext({
       gameTitle: activeGame.title,
       question: challenge.question,
@@ -570,7 +594,7 @@ export function attachQuestMapListeners() {
 
     // Auto-connect Rex in toddler easy mode if not already connected
     // ...unless the parent turned off "Auto-Wake Rex in Easy Mode" (Safety tab).
-    if (kidDiff === 'easy' && store.getState().liveRex?.autoListenInQuests !== false && !geminiLiveService.isConnected && !geminiLiveService.isConnecting) {
+    if (kidDiff === 'easy' && store.getRexAutoWake() && !geminiLiveService.isConnected && !geminiLiveService.isConnecting) {
       geminiLiveService.connect().catch(() => {});
     }
 
@@ -819,19 +843,27 @@ export function attachQuestMapListeners() {
           return;
         }
 
+        const hero = store.getState().selectedHero;
+        const kidDiff = hero.gameDifficulty || 'medium';
         activeGame = game;
         currentChallengeIdx = 0;
+        activeQuestSession = createAdaptiveGameSession(
+          game,
+          kidDiff,
+          store.getHeroGameProgress(hero?.id),
+          { autoAdaptive: store.isHeroAutoAdaptive(hero?.id) }
+        );
         Sound.click();
         store.notify();
 
         // If toddler easy mode is active, trigger realistic spoken voice guidance
-        const kidDiff = store.getState().selectedHero.gameDifficulty || 'medium';
         if (kidDiff === 'easy') {
-          const challenges = getGameChallenges(game, 'easy');
-          const challenge = challenges[0];
-          setTimeout(() => {
-            voicePrompts.speakGuidance(game.title, challenge.question);
-          }, 300);
+          const challenge = activeQuestSession.getCurrentChallenge();
+          if (challenge) {
+            setTimeout(() => {
+              voicePrompts.speakGuidance(game.title, challenge.question);
+            }, 300);
+          }
         }
       }
     });
@@ -840,10 +872,19 @@ export function attachQuestMapListeners() {
   // Multiple choice answer selection inside the mini game arena
   document.querySelectorAll('.map-game-opt-btn').forEach((btn) => {
     btn.addEventListener('click', () => {
-      const chosenIdx = parseInt(btn.getAttribute('data-map-opt-idx'));
-      const kidDiff = store.getState().selectedHero.gameDifficulty || 'medium';
-      const challenges = getGameChallenges(activeGame, kidDiff);
-      const challenge = challenges[currentChallengeIdx] || challenges[0];
+      if (!activeGame) return;
+      const chosenIdx = parseInt(btn.getAttribute('data-map-opt-idx'), 10);
+      const hero = store.getState().selectedHero;
+      const kidDiff = hero.gameDifficulty || 'medium';
+      if (!activeQuestSession) {
+        activeQuestSession = createAdaptiveGameSession(
+          activeGame,
+          kidDiff,
+          store.getHeroGameProgress(hero?.id),
+          { autoAdaptive: store.isHeroAutoAdaptive(hero?.id) }
+        );
+      }
+      const challenge = activeQuestSession.getCurrentChallenge();
 
       // Rex stays quiet while the kid thinks; misses tell him when to step in.
       try { geminiLiveService.reportQuestAnswer?.(chosenIdx === challenge.answer); } catch {}
@@ -856,32 +897,42 @@ export function attachQuestMapListeners() {
           voicePrompts.speakSuccess();
         }
 
-        if (currentChallengeIdx + 1 < challenges.length) {
-          currentChallengeIdx++;
+        const outcome = activeQuestSession.recordCorrectAnswer();
+        if (outcome.firstTry) {
+          store.recordSkillAttempt({ skillKey: outcome.skillKey, firstTryCorrect: true });
+        }
+        currentChallengeIdx = activeQuestSession.index;
+
+        if (!outcome.done) {
           store.notify();
 
           // Read the next question in easy mode
           if (kidDiff === 'easy') {
-            const nextChallenge = challenges[currentChallengeIdx];
-            setTimeout(() => {
-              voicePrompts.speakGuidance(activeGame.title, nextChallenge.question);
-            }, 500);
+            const nextChallenge = activeQuestSession.getCurrentChallenge();
+            if (nextChallenge) {
+              setTimeout(() => {
+                voicePrompts.speakGuidance(activeGame.title, nextChallenge.question);
+              }, 500);
+            }
           }
         } else {
-          // Finished all questions for this realm stop!
+          // Finished all questions for this realm stop! Record real first-try score.
           const g = activeGame;
           activeGame = null;
           currentChallengeIdx = 0;
+          activeQuestSession = null;
           geminiLiveService.setQuestContext(null);
-          store.playAdventureGame(g.id, true);
+          store.playAdventureGame(g.id, true, outcome.score, outcome.maxScore);
         }
       } else {
         Sound.wrongAnswer();
+        const miss = activeQuestSession.recordWrongAnswer();
+        store.recordSkillAttempt({ skillKey: miss.skillKey, firstTryCorrect: false, missedCount: 1 });
         if (kidDiff === 'easy') {
           voicePrompts.speakTryAgain();
         }
-        btn.classList.add('border-error', 'text-error');
-        setTimeout(() => btn.classList.remove('border-error', 'text-error'), 450);
+        btn.classList.add('border-amber-400', 'text-amber-300');
+        store.notify();
       }
     });
   });

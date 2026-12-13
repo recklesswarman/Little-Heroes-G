@@ -12,7 +12,7 @@
 
 import { store, KID_AVATARS } from '../state/store.js';
 import { escapeHtml } from '../utils/escapeHtml.js';
-import { safeImageUrl } from '../utils/safeImageUrl.js';
+import { renderAccessibleImage } from '../utils/formFieldHelpers.js';
 
 // ECharts (about 1 MB) is only needed on the parent analytics screen, so it is downloaded the first time the
 // charts are drawn instead of being part of the app's main script.
@@ -83,7 +83,12 @@ export function renderAnalyticsChartsSection(selectedKidId = 'all', timeframe = 
           ? 'bg-secondary text-on-secondary shadow-xs'
           : 'bg-surface-container-high hover:bg-surface-bright text-on-surface-variant border border-surface-container-highest'
       }">
-        <img src="${escapeHtml(safeImageUrl(h.avatar, KID_AVATARS[0].url))}" class="w-4 h-4 rounded-full object-cover border border-white/40" />
+        ${renderAccessibleImage({
+          src: h.avatar,
+          fallbackSrc: KID_AVATARS[0].url,
+          decorative: true,
+          className: 'w-4 h-4 rounded-full object-cover border border-white/40'
+        })}
         <span>${escapeHtml(h.name)}</span>
       </button>
     `).join('')}

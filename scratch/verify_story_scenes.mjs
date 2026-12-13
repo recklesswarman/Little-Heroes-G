@@ -130,11 +130,11 @@ await check('the app: a built-in avatar gives its look, a custom one gives none,
   assert.strictEqual(bedtimeStoryService.getHeroLook({ heroId: 'h1' }), AVATAR_LOOKS.avatar_cyber);
   assert.strictEqual(bedtimeStoryService.getHeroLook({ heroId: 'h2' }), '');
   const act = { scenePlan: { seed: 42, scenes: [{ id: 'scene_a', prompt: 'a toddler by a lantern' }, { id: 'scene_b', prompt: 'a toddler by a bridge' }] } };
-  // Without a detailed prompt the compact one is used for both.
-  assert.deepStrictEqual(bedtimeStoryService.scenePlanArgs(act, 'scene_b'), { prompt: 'a toddler by a bridge', shortPrompt: 'a toddler by a bridge', seed: 42 });
-  // With one, `prompt` is the detailed text and `shortPrompt` stays the compact one.
+  // Without a detailed prompt the planned prompt is used.
+  assert.deepStrictEqual(bedtimeStoryService.scenePlanArgs(act, 'scene_b'), { prompt: 'a toddler by a bridge', seed: 42 });
+  // With one, `prompt` is the detailed text.
   const act2 = { scenePlan: { seed: 7, scenes: [{ id: 'scene_a', prompt: 'a toddler by a lantern', detailedPrompt: 'A soft 3D clay scene of a toddler by a glowing lantern on a quiet hill.' }] } };
-  assert.deepStrictEqual(bedtimeStoryService.scenePlanArgs(act2, 'scene_a'), { prompt: 'A soft 3D clay scene of a toddler by a glowing lantern on a quiet hill.', shortPrompt: 'a toddler by a lantern', seed: 7 });
+  assert.deepStrictEqual(bedtimeStoryService.scenePlanArgs(act2, 'scene_a'), { prompt: 'A soft 3D clay scene of a toddler by a glowing lantern on a quiet hill.', seed: 7 });
   assert.deepStrictEqual(bedtimeStoryService.scenePlanArgs({}, 'scene_a'), {});
   assert.deepStrictEqual(bedtimeStoryService.scenePlanArgs(undefined, 'scene_a'), {});
 });
@@ -250,7 +250,7 @@ await check('hair and pet colour are fixed once per story (same in all 8 picture
   assert.ok(/round green T-Rex with a cream belly/i.test(scenePromptFromPlan(sheet, 'scene_a').detailedPrompt) && !/(emerald green|amber orange|gentle teal|sunny golden yellow) skin/.test(scenePromptFromPlan(sheet, 'scene_a').detailedPrompt), 'a pet look sheet with a colour is not overridden');
 });
 
-await check('the app sends the long prompt to FLUX with the short one for fallbacks, and falls back to a detailed built-in prompt', async () => {
+await check('the app sends the long prompt to FLUX without an obsolete short prompt, and falls back to a detailed built-in prompt', async () => {
   const { bedtimeIllustrationService, IMAGE_MODEL } = await import('../src/services/bedtimeIllustrationService.js');
   assert.strictEqual(IMAGE_MODEL, '@cf/black-forest-labs/flux-1-schnell');
   const sent = [];
@@ -258,16 +258,17 @@ await check('the app sends the long prompt to FLUX with the short one for fallba
   globalThis.fetch = async (url, init) => { sent.push(JSON.parse(init.body)); return { ok: true, headers: { get: () => 'application/json' }, json: async () => ({ dataUri: 'data:image/jpeg;base64,/9j/4AAQ' }) }; };
   try {
     const base = { sessionId: 's-detail', chapterIndex: 0, chapterNumber: 1, chapterText: storyText, realmName: 'Starlight Woods', heroName: 'Ada', petName: 'Rex', petArchetype: 'dino', magicItem: 'Starlight Lantern', poseCheck: false };
-    await bedtimeIllustrationService.generateChapterIllustration({ ...base, sceneType: 'scene_a', prompt: 'LONG PLANNED PROMPT', shortPrompt: 'short planned', seed: 5 });
+    await bedtimeIllustrationService.generateChapterIllustration({ ...base, sceneType: 'scene_a', prompt: 'LONG PLANNED PROMPT', seed: 5 });
     await bedtimeIllustrationService.generateChapterIllustration({ ...base, sceneType: 'scene_b' });
     await bedtimeIllustrationService.generateChapterIllustration({ ...base, sessionId: 's-detail-2', sceneType: 'scene_a' });
   } finally { globalThis.fetch = realFetch; }
   assert.strictEqual(sent.length, 3);
-  assert.deepStrictEqual([sent[0].prompt, sent[0].shortPrompt, sent[0].model, sent[0].seed], ['LONG PLANNED PROMPT', 'short planned', IMAGE_MODEL, 5]);
+  assert.deepStrictEqual([sent[0].prompt, sent[0].model, sent[0].seed], ['LONG PLANNED PROMPT', IMAGE_MODEL, 5]);
+  assert.deepStrictEqual(Object.keys(sent[0]).sort(), ['format', 'model', 'negative_prompt', 'prompt', 'seed']);
   for (const body of sent.slice(1)) {
     assert.strictEqual(body.model, IMAGE_MODEL);
     assert.ok(words(body.prompt) >= DETAILED_MIN_WORDS && words(body.prompt) <= DETAILED_MAX_WORDS, `built-in detailed prompt: ${words(body.prompt)} words`);
-    assert.ok(estimatePromptTokens(body.shortPrompt) <= MAX_PROMPT_TOKENS + 12, 'the short prompt stays compact');
+    assert.deepStrictEqual(Object.keys(body).sort(), ['format', 'model', 'negative_prompt', 'prompt', 'seed']);
     assert.ok(!NEGATIVE_WORDS.test(body.prompt));
   }
   assert.notStrictEqual(sent[1].prompt, sent[2].prompt, 'the two scenes of a chapter differ even without a plan');
@@ -370,7 +371,8 @@ await check('the pet colour is locked in the picture prompt and travels with the
   const { bedtimeStoryService: svc } = await import('../src/services/bedtimeStoryService.js');
   const args = svc.scenePlanArgs({ scenePlan: y.plan }, 'scene_a');
   assert.strictEqual(args.petSkin, 'sunny golden yellow');
-  assert.ok(args.prompt && args.shortPrompt);
+  assert.ok(args.prompt);
+  assert.deepStrictEqual(Object.keys(args).sort(), ['petNoun', 'petSkin', 'prompt', 'seed']);
   assert.deepStrictEqual(svc.scenePlanArgs({}, 'scene_a'), {});
 });
 

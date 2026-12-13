@@ -29,6 +29,10 @@ function walk(dir) {
   });
 }
 
+function addQuotedTokens(str, tokens) {
+  for (const m of str.matchAll(/['"`]([a-z0-9_]{2,40})['"`]/g)) tokens.add(m[1]);
+}
+
 export function scanIconNames() {
   const valid = new Set(readFileSync(CODEPOINTS, 'utf8').split('\n').map((l) => l.split(' ')[0]).filter(Boolean));
   const files = [...walk(path.join(ROOT, 'src')), HTML];
@@ -36,15 +40,38 @@ export function scanIconNames() {
   for (const f of files) {
     if (f === OUT) continue;
     const s = readFileSync(f, 'utf8');
-    for (const re of [/['"`]([a-z0-9_]{2,40})['"`]/g, />\s*([a-z0-9_]{2,40})\s*</g]) {
-      for (const m of s.matchAll(re)) tokens.add(m[1]);
+    // 1. Text and template expressions inside .material-symbols-outlined elements
+    for (const m of s.matchAll(/<[^>]*material-symbols-outlined[^>]*>([\s\S]*?)<\/[a-z]+>/g)) {
+      const inner = m[1].trim();
+      if (/^[a-z0-9_]{2,40}$/.test(inner)) tokens.add(inner);
+      addQuotedTokens(inner, tokens);
+    }
+    // 2. Icon property/variable/.textContent assignments and safeIconName(..., fallback) calls
+    for (const m of s.matchAll(/(?:\b[a-zA-Z0-9_]*[Ii]con[a-zA-Z0-9_]*(?:\.textContent)?\s*[:=]\s*|\bsafeIconName\s*\([^)]*,\s*)([^\n;},]+)/g)) {
+      addQuotedTokens(m[1], tokens);
+    }
+    // 3. *Icon(...) helper function return statements (e.g. getDeviceIcon)
+    for (const m of s.matchAll(/function\s+[a-zA-Z0-9_]*Icon[a-zA-Z0-9_]*\s*\([^)]*\)\s*\{([\s\S]*?)\n\}/g)) {
+      for (const r of m[1].matchAll(/return\s+([^;\n]+)/g)) addQuotedTokens(r[1], tokens);
+    }
+    // 4. <select id="...icon..."> option values (e.g. reward motif selector)
+    for (const m of s.matchAll(/<select\b[^>]*id=['"][^'"]*icon[^'"]*['"][^>]*>([\s\S]*?)<\/select>/gi)) {
+      for (const o of m[1].matchAll(/value=['"]([a-z0-9_]{2,40})['"]/g)) tokens.add(o[1]);
+    }
+    // 5. showReward(..., 'icon') calls
+    for (const m of s.matchAll(/\.showReward\s*\(([\s\S]*?)\);/g)) {
+      addQuotedTokens(m[1], tokens);
+    }
+    // 6. TabletInternetCard btn('action', 'icon', 'label') helper calls
+    for (const m of s.matchAll(/\bbtn\s*\(\s*['"][^'"]*['"]\s*,\s*['"]([a-z0-9_]{2,40})['"]/g)) {
+      tokens.add(m[1]);
     }
   }
   return [...tokens].filter((t) => valid.has(t)).sort();
 }
 
 export function fontHref(names) {
-  return `https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:${ICON_FONT_AXES}&icon_names=${names.join(',')}&display=block`;
+  return `https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:${ICON_FONT_AXES}&icon_names=${names.join(',')}&display=swap`;
 }
 
 function moduleText(names) {
@@ -63,14 +90,15 @@ export function safeIconName(name, fallback = 'stars') {
 `;
 }
 
-const LINK_RE = /<link href="https:\/\/fonts\.googleapis\.com\/css2\?family=Material\+Symbols\+Outlined[^"]*" rel="stylesheet" \/>/;
+const LINK_RE = /href="https:\/\/fonts\.googleapis\.com\/css2\?family=Material\+Symbols\+Outlined[^"]*"/g;
 
 export function build({ check = false } = {}) {
   const names = scanIconNames();
   const wantModule = moduleText(names);
   const html = readFileSync(HTML, 'utf8');
   if (!LINK_RE.test(html)) throw new Error('index.html: Material Symbols link not found');
-  const wantHtml = html.replace(LINK_RE, `<link href="${fontHref(names)}" rel="stylesheet" />`);
+  LINK_RE.lastIndex = 0;
+  const wantHtml = html.replace(LINK_RE, `href="${fontHref(names)}"`);
   let current = '';
   try { current = readFileSync(OUT, 'utf8'); } catch { current = ''; }
   const stale = current !== wantModule || html !== wantHtml;

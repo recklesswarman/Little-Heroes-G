@@ -6,16 +6,16 @@
 
 import crypto from 'node:crypto';
 import { computeMd5 } from '../src/utils/md5.js';
-import { extractSceneMoment, buildDetailedPrompt, estimatePromptTokens } from '../shared/storyEngine/scenes.js';
+import { extractSceneMoment, buildDetailedPrompt } from '../shared/storyEngine/scenes.js';
 import { DEFAULT_HERO_LOOK_DETAILED } from '../shared/storyEngine/avatarLook.js';
 import { isRateLimited, getRequestIp } from './geminiService.js';
+import { tracedFetch } from './tracedFetch.js';
 
 // Each picture spends the family's Cloudflare/Gemini allowance, so cap callers per IP
 // (a story night is ~2 pictures per chapter plus a character sheet).
 const ILLUSTRATION_LIMIT_PER_MIN = 30;
 
-// FLUX.1 schnell reads long prompts. Cloudflare retired the SDXL models on 2026-11-20; the Worker keeps its own
-// fallback chain, so this is just the model asked for first.
+// FLUX.1 schnell reads long prompts; the Worker keeps its own fallback chain, so this is the model asked for first.
 const DEFAULT_IMAGE_MODEL = '@cf/black-forest-labs/flux-1-schnell';
 
 const imageCache = new Map();
@@ -50,170 +50,175 @@ export function buildBedtimeIllustrationPrompt(params = {}) {
   });
 }
 
-/** The compact prompt for models that only read the first ~77 tokens. */
-export function buildCompactIllustrationPrompt(params = {}) {
-  const { heroName = 'Little Hero', petName = 'Rex', petArchetype = 'dino', realmName = 'Starlight Woods' } = params;
-  const text = `cute 3D toddler ${heroName} and baby ${petArchetype} ${petName}, cozy night in ${realmName}, soft 3D clay claymation storybook render, amber and cyan glow`;
-  return estimatePromptTokens(text) > 70 ? text.split(' ').slice(0, 40).join(' ') : text;
+/**
+ * Factory for POST /api/story/illustration (supports fetchImpl/env/logger injection in tests).
+ */
+export function createStoryIllustrationHandler({ fetchImpl = null, env = process.env, logger = null } = {}) {
+  return async function handleStoryIllustration(req, res) {
+    if (isRateLimited(`illustration:${getRequestIp(req)}`, ILLUSTRATION_LIMIT_PER_MIN, 60_000)) {
+      return res.status(429).json({ success: false, error: 'Too many pictures right now, try again in a minute.' });
+    }
+    try {
+      const {
+        sessionId = '',
+        chapterIndex,
+        chapterNumber = 1,
+        chapterTitle = '',
+        chapterText = '',
+        realmName = 'Fantasy Realm',
+        realmId = 'space',
+        heroName = 'Little Hero',
+        petName = 'Rex',
+        petArchetype = 'dino',
+        magicItem = 'Starlight Lantern',
+        format = 'base64',
+        seed: reqSeed,
+        negative_prompt: reqNegPrompt,
+        prompt: customPrompt,
+        sceneType: reqSceneType,
+        referenceImages: reqReferences
+      } = req.body || {};
+      // The story's first picture(s), so later pages keep the same characters (the Worker uses FLUX.2 klein).
+      const referenceImages = Array.isArray(reqReferences)
+        ? reqReferences.filter((r) => typeof r === 'string' && /^data:image\/(jpeg|png|webp);base64,/i.test(r) && r.length < 600000).slice(0, 2)
+        : [];
+
+      const chIdx = chapterIndex ?? (chapterNumber - 1);
+      const safeSessionId = typeof sessionId === 'string' && sessionId ? sessionId.slice(0, 128) : 'story';
+      const safeChapterText = typeof chapterText === 'string' ? chapterText.slice(0, 20000) : '';
+      const sceneType = reqSceneType === 'scene_b' ? 'scene_b' : 'scene_a';
+      const safePrompt = typeof customPrompt === 'string' ? customPrompt.slice(0, 4000) : '';
+      // The two pictures of a chapter share a session and chapter text: the key must tell them apart (and follow the
+      // prompt), or the second picture would come back as the first one's cached image.
+      const cacheKey = `${safeSessionId}_ch${chIdx}_${sceneType}_${computeMd5(safeChapterText)}_${computeMd5(safePrompt)}`;
+
+      const promptParams = { chapterTitle, chapterText: safeChapterText, chapterNumber, realmName, realmId, heroName, petName, petArchetype, magicItem, sceneType };
+      const prompt = safePrompt || buildBedtimeIllustrationPrompt(promptParams);
+
+      const seed = reqSeed !== undefined && reqSeed !== null
+        ? Number(reqSeed)
+        : crypto.randomInt(1, 2147483647);
+      const negative_prompt = reqNegPrompt || "pink, purple, magenta, violet, neon pink, scary, dark, deformed, blurry";
+
+      // Check in-memory cache
+      if (imageCache.has(cacheKey)) {
+        return res.json({
+          success: true,
+          imageUrl: imageCache.get(cacheKey),
+          cached: true,
+          cacheKey,
+          prompt,
+          seed
+        });
+      }
+
+      const workerUrl = env.CLOUDFLARE_IMAGE_API_URL ||
+                        env.CLOUDFLARE_WORKER_URL ||
+                        env.FREE_IMAGE_API_URL || 'https://little-heroes-free-image-api.recklesswarman.workers.dev';
+
+      // The Worker has no shared key; it only accepts requests from allow-listed origins.
+      const workerOrigin = env.CLOUDFLARE_IMAGE_ORIGIN || 'https://little-heroes-quest-8842.web.app';
+
+      if (workerUrl) {
+        try {
+          const cleanWorkerUrl = workerUrl.endsWith('/') ? workerUrl : `${workerUrl}/`;
+          const cfRes = await tracedFetch(
+            cleanWorkerUrl,
+            {
+              method: 'POST',
+              headers: {
+                'Content-Type': 'application/json',
+                'Origin': workerOrigin
+              },
+              body: JSON.stringify({
+                prompt,
+                model: env.CLOUDFLARE_AI_MODEL || DEFAULT_IMAGE_MODEL,
+                seed,
+                negative_prompt,
+                ...(referenceImages.length ? { referenceImages } : {}),
+                format: 'base64'
+              })
+            },
+            {
+              fetchImpl,
+              timeoutMs: referenceImages.length ? 36000 : 25000,
+              target: 'cloudflare-image-worker',
+              env,
+              logger
+            }
+          );
+
+          if (cfRes.ok) {
+            const contentType = cfRes.headers?.get?.('content-type') || '';
+            let dataUri = '';
+
+            if (contentType.includes('application/json')) {
+              const json = await cfRes.json();
+              dataUri = json.dataUri || json.imageUrl || json.url || '';
+            } else {
+              // Raw binary image
+              const buffer = await cfRes.arrayBuffer();
+              const base64 = Buffer.from(buffer).toString('base64');
+              dataUri = `data:image/jpeg;base64,${base64}`;
+            }
+
+            if (dataUri) {
+              // Store in cache
+              if (imageCache.size >= MAX_CACHE_SIZE) {
+                const oldestKey = imageCache.keys().next().value;
+                imageCache.delete(oldestKey);
+              }
+              imageCache.set(cacheKey, dataUri);
+
+              return res.json({
+                success: true,
+                imageUrl: dataUri,
+                provider: 'cloudflare-workers-ai',
+                prompt,
+                seed,
+                cacheKey
+              });
+            }
+          }
+        } catch {
+          // Error and timeout details are logged by tracedFetch; fall through to SVG storybook fallback.
+        }
+      }
+
+      // High quality SVG Storybook fallback if Cloudflare Worker is not configured or offline
+      const fallbackDataUri = generateStorybookSvgDataUri({
+        realmId,
+        realmName,
+        chapterNumber,
+        heroName,
+        petName,
+        chapterTitle
+      });
+
+      return res.json({
+        success: true,
+        imageUrl: fallbackDataUri,
+        isFallback: true,
+        provider: 'storybook-procedural-fallback',
+        prompt,
+        seed,
+        cacheKey,
+        message: workerUrl ? 'Cloudflare Workers AI unavailable; used fallback' : 'Configure CLOUDFLARE_IMAGE_API_URL to enable live AI illustrations'
+      });
+
+    } catch (err) {
+      return res.status(500).json({
+        success: false,
+        error: err.message
+      });
+    }
+  };
 }
 
 /**
  * Handles POST /api/story/illustration
  */
-export async function handleStoryIllustrationRequest(req, res) {
-  if (isRateLimited(`illustration:${getRequestIp(req)}`, ILLUSTRATION_LIMIT_PER_MIN, 60_000)) {
-    return res.status(429).json({ success: false, error: 'Too many pictures right now, try again in a minute.' });
-  }
-  try {
-    const {
-      sessionId = '',
-      chapterIndex,
-      chapterNumber = 1,
-      chapterTitle = '',
-      chapterText = '',
-      realmName = 'Fantasy Realm',
-      realmId = 'space',
-      heroName = 'Little Hero',
-      petName = 'Rex',
-      petArchetype = 'dino',
-      magicItem = 'Starlight Lantern',
-      format = 'base64',
-      seed: reqSeed,
-      negative_prompt: reqNegPrompt,
-      prompt: customPrompt,
-      shortPrompt: customShortPrompt,
-      sceneType: reqSceneType,
-      referenceImages: reqReferences
-    } = req.body || {};
-    // The story's first picture(s), so later pages keep the same characters (the Worker uses FLUX.2 klein).
-    const referenceImages = Array.isArray(reqReferences)
-      ? reqReferences.filter((r) => typeof r === 'string' && /^data:image\/(jpeg|png|webp);base64,/i.test(r) && r.length < 600000).slice(0, 2)
-      : [];
-
-    const chIdx = chapterIndex ?? (chapterNumber - 1);
-    const safeSessionId = typeof sessionId === 'string' && sessionId ? sessionId.slice(0, 128) : 'story';
-    const safeChapterText = typeof chapterText === 'string' ? chapterText.slice(0, 20000) : '';
-    const sceneType = reqSceneType === 'scene_b' ? 'scene_b' : 'scene_a';
-    const safePrompt = typeof customPrompt === 'string' ? customPrompt.slice(0, 4000) : '';
-    const safeShort = typeof customShortPrompt === 'string' ? customShortPrompt.slice(0, 1000) : '';
-    // The two pictures of a chapter share a session and chapter text: the key must tell them apart (and follow the
-    // prompt), or the second picture would come back as the first one's cached image.
-    const cacheKey = `${safeSessionId}_ch${chIdx}_${sceneType}_${computeMd5(safeChapterText)}_${computeMd5(safePrompt)}`;
-
-    const promptParams = { chapterTitle, chapterText: safeChapterText, chapterNumber, realmName, realmId, heroName, petName, petArchetype, magicItem, sceneType };
-    const prompt = safePrompt || buildBedtimeIllustrationPrompt(promptParams);
-    const shortPrompt = safeShort || buildCompactIllustrationPrompt(promptParams);
-
-    const seed = reqSeed !== undefined && reqSeed !== null
-      ? Number(reqSeed)
-      : crypto.randomInt(1, 2147483647);
-    const negative_prompt = reqNegPrompt || "pink, purple, magenta, violet, neon pink, scary, dark, deformed, blurry";
-
-    // Check in-memory cache
-    if (imageCache.has(cacheKey)) {
-      return res.json({
-        success: true,
-        imageUrl: imageCache.get(cacheKey),
-        cached: true,
-        cacheKey,
-        prompt,
-        seed
-      });
-    }
-
-    const workerUrl = process.env.CLOUDFLARE_IMAGE_API_URL ||
-                      process.env.CLOUDFLARE_WORKER_URL ||
-                      process.env.FREE_IMAGE_API_URL || 'https://little-heroes-free-image-api.recklesswarman.workers.dev';
-
-    // The Worker has no shared key; it only accepts requests from allow-listed origins.
-    const workerOrigin = process.env.CLOUDFLARE_IMAGE_ORIGIN || 'https://little-heroes-quest-8842.web.app';
-
-    if (workerUrl) {
-      try {
-        const cleanWorkerUrl = workerUrl.endsWith('/') ? workerUrl : `${workerUrl}/`;
-        const cfRes = await fetch(cleanWorkerUrl, {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            'Origin': workerOrigin
-          },
-          body: JSON.stringify({
-            prompt,
-            shortPrompt,
-            model: process.env.CLOUDFLARE_AI_MODEL || DEFAULT_IMAGE_MODEL,
-            seed,
-            negative_prompt,
-            ...(referenceImages.length ? { referenceImages } : {}),
-            format: 'base64'
-          }),
-          signal: AbortSignal.timeout(referenceImages.length ? 36000 : 25000)
-        });
-
-        if (cfRes.ok) {
-          const contentType = cfRes.headers.get('content-type') || '';
-          let dataUri = '';
-
-          if (contentType.includes('application/json')) {
-            const json = await cfRes.json();
-            dataUri = json.dataUri || json.imageUrl || json.url || '';
-          } else {
-            // Raw binary image
-            const buffer = await cfRes.arrayBuffer();
-            const base64 = Buffer.from(buffer).toString('base64');
-            dataUri = `data:image/jpeg;base64,${base64}`;
-          }
-
-          if (dataUri) {
-            // Store in cache
-            if (imageCache.size >= MAX_CACHE_SIZE) {
-              const oldestKey = imageCache.keys().next().value;
-              imageCache.delete(oldestKey);
-            }
-            imageCache.set(cacheKey, dataUri);
-
-            return res.json({
-              success: true,
-              imageUrl: dataUri,
-              provider: 'cloudflare-workers-ai',
-              prompt,
-              seed,
-              cacheKey
-            });
-          }
-        }
-      } catch (cfErr) {
-        console.warn('Cloudflare Workers AI generation notice:', cfErr.message);
-      }
-    }
-
-    // High quality SVG Storybook fallback if Cloudflare Worker is not configured or offline
-    const fallbackDataUri = generateStorybookSvgDataUri({
-      realmId,
-      realmName,
-      chapterNumber,
-      heroName,
-      petName,
-      chapterTitle
-    });
-
-    return res.json({
-      success: true,
-      imageUrl: fallbackDataUri,
-      isFallback: true,
-      provider: 'storybook-procedural-fallback',
-      prompt,
-      seed,
-      cacheKey,
-      message: workerUrl ? 'Cloudflare Workers AI unavailable; used fallback' : 'Configure CLOUDFLARE_IMAGE_API_URL to enable live AI illustrations'
-    });
-
-  } catch (err) {
-    return res.status(500).json({
-      success: false,
-      error: err.message
-    });
-  }
-}
+export const handleStoryIllustrationRequest = createStoryIllustrationHandler();
 
 /**
  * High-resolution Storybook fallback illustration in Explorer Palette

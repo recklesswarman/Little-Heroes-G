@@ -21,6 +21,7 @@ import {
   getMetadata
 } from "firebase/storage";
 import { storage, isStorageAvailable, firebaseConfig } from "../config/firebase.js";
+import { sendThrottledOpsAlert } from "./parentNotifyService.js";
 
 // Attribution tag for Google Cloud Storage operations
 const STORAGE_ATTRIBUTION_METADATA = {
@@ -73,6 +74,7 @@ class FirebaseStorageService {
 
     if (!storageRef) {
       console.warn(`[FirebaseStorage] Storage unavailable. Using local fallback for ${path}`);
+      this._recordStorageFallback('uploadFile', path, { code: 'storage-unavailable', message: 'Storage unavailable' });
       return this._handleFallbackUpload(path, fileOrBlob);
     }
 
@@ -104,6 +106,7 @@ class FirebaseStorageService {
             },
             (error) => {
               console.error(`[FirebaseStorage] Resumable upload failed for ${path}:`, error);
+              this._recordStorageFallback('uploadFile_resumable', path, error);
               resolve(this._handleFallbackUpload(path, fileOrBlob));
             },
             async () => {
@@ -129,6 +132,7 @@ class FirebaseStorageService {
       }
     } catch (err) {
       console.error(`[FirebaseStorage] Upload failed for ${path}:`, err);
+      this._recordStorageFallback('uploadFile', path, err);
       return this._handleFallbackUpload(path, fileOrBlob);
     }
   }
@@ -145,6 +149,8 @@ class FirebaseStorageService {
 
     if (!storageRef || !dataUrl) {
       console.warn(`[FirebaseStorage] Storage unavailable or invalid data URL for ${path}`);
+      const reason = !storageRef ? 'storage-unavailable' : 'invalid-data-url';
+      this._recordStorageFallback('uploadDataUrl', path, { code: reason, message: reason });
       return {
         downloadUrl: dataUrl,
         fullPath: path,
@@ -184,6 +190,7 @@ class FirebaseStorageService {
       };
     } catch (err) {
       console.error(`[FirebaseStorage] uploadDataUrl failed for ${path}:`, err);
+      this._recordStorageFallback('uploadDataUrl', path, err);
       return {
         downloadUrl: dataUrl,
         fullPath: path,
@@ -327,17 +334,29 @@ class FirebaseStorageService {
 
   /**
    * Specialized helper to upload a custom Hero Avatar image
-   * Path: heroes/{heroId}/avatar_{timestamp}.webp
+   * Path: households/{householdId}/heroes/{heroId}/avatar_{timestamp}.webp
+   * @param {string} householdId - Active household identifier
    * @param {string} heroId - Hero identifier
    * @param {string|Blob} imageSource - Data URL or Blob
-   * @returns {Promise<{ downloadUrl: string, storagePath: string }>}
+   * @returns {Promise<{ downloadUrl: string, storagePath: string, isFallback?: boolean }>}
    */
-  async uploadHeroAvatar(heroId = 'default_hero', imageSource) {
-    const safeHeroId = heroId.replace(/[^a-zA-Z0-9_-]/g, '_');
+  async uploadHeroAvatar(householdId, heroId = 'default_hero', imageSource) {
+    const safeHousehold = String(householdId || '').trim().replace(/[^a-zA-Z0-9_-]/g, '_');
+    if (!safeHousehold) {
+      console.warn('[FirebaseStorage] uploadHeroAvatar requires a valid householdId');
+      return {
+        downloadUrl: typeof imageSource === 'string' ? imageSource : '',
+        storagePath: '',
+        isFallback: true
+      };
+    }
+
+    const safeHeroId = String(heroId || 'default_hero').replace(/[^a-zA-Z0-9_-]/g, '_');
     const timestamp = Date.now();
-    const storagePath = `heroes/${safeHeroId}/avatar_${timestamp}.webp`;
+    const storagePath = `households/${safeHousehold}/heroes/${safeHeroId}/avatar_${timestamp}.webp`;
 
     const customMetadata = {
+      householdId: safeHousehold,
       heroId: safeHeroId,
       category: 'hero_avatar'
     };
@@ -346,15 +365,24 @@ class FirebaseStorageService {
       const res = await this.uploadDataUrl(storagePath, imageSource, { customMetadata });
       return {
         downloadUrl: res.downloadUrl,
-        storagePath: res.fullPath
+        storagePath: res.fullPath,
+        isFallback: !!res.isFallback
       };
-    } else {
+    } else if (imageSource instanceof Blob || (typeof File !== 'undefined' && imageSource instanceof File)) {
       const res = await this.uploadFile(storagePath, imageSource, {
         metadata: { customMetadata }
       });
       return {
         downloadUrl: res.downloadUrl,
-        storagePath: res.fullPath
+        storagePath: res.fullPath,
+        isFallback: !!res.isFallback
+      };
+    } else {
+      console.warn('[FirebaseStorage] Invalid imageSource provided for hero avatar');
+      return {
+        downloadUrl: typeof imageSource === 'string' ? imageSource : '',
+        storagePath,
+        isFallback: true
       };
     }
   }
@@ -391,6 +419,27 @@ class FirebaseStorageService {
   // =========================================================================
   // INTERNAL FALLBACK UTILITIES
   // =========================================================================
+
+  _recordStorageFallback(operation, path, err) {
+    const safePrefix = String(path || 'unknown').split('/').slice(0, 2).join('/').slice(0, 48);
+    const errorCode = String(err?.code || err?.name || 'upload-failed').slice(0, 48);
+    const reason = String(err?.message || errorCode).replace(/data:image\/[^;\s]+;base64,[A-Za-z0-9+/=]+/g, '[redacted]').slice(0, 80);
+    try {
+      console.warn(JSON.stringify({
+        event: 'firebase_storage_fallback',
+        operation,
+        pathPrefix: safePrefix,
+        errorCode,
+        reason
+      }));
+    } catch {
+      // non-blocking telemetry
+    }
+    sendThrottledOpsAlert('firebase_storage_fallback', {
+      kidName: 'Firebase Storage',
+      title: `${operation}: ${errorCode}`
+    }).catch(() => {});
+  }
 
   _handleFallbackUpload(path, fileOrBlob) {
     let fallbackUrl = '';

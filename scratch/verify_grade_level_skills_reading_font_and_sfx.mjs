@@ -64,7 +64,11 @@ assert(store.state.heroes[0].readingFont === false, 'Kid 1 reading font can be t
 const css = fs.readFileSync('src/styles/index.css', 'utf8');
 assert(css.includes('html.reading-font-mode') && css.includes('Atkinson Hyperlegible'), 'CSS defines the reading-font-mode override');
 const indexHtml = fs.readFileSync('index.html', 'utf8');
-assert(indexHtml.includes('family=Atkinson+Hyperlegible'), 'index.html loads Atkinson Hyperlegible from Google Fonts');
+assert(!indexHtml.includes('family=Atkinson+Hyperlegible'), 'index.html does not eagerly load Atkinson Hyperlegible on startup');
+const mainJs = fs.readFileSync('src/main.js', 'utf8');
+assert(mainJs.includes('ensureAtkinsonHyperlegible'), 'src/main.js loads Atkinson Hyperlegible on demand in applyReadingFontMode');
+const fontLoader = fs.readFileSync('src/utils/readingFontLoader.js', 'utf8');
+assert(fontLoader.includes('family=Atkinson+Hyperlegible'), 'readingFontLoader.js points at Atkinson Hyperlegible on Google Fonts');
 
 console.log('\n--- 4. Recorded sound samples exist and fall back safely ---');
 for (const file of Object.values(SAMPLE_SFX_FILES)) {

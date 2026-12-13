@@ -1,5 +1,6 @@
 import { store } from '../state/store.js';
 import { Sound } from '../audio/sfx.js';
+import { renderNavItem } from '../utils/ariaControls.js';
 
 export function renderBottomNav() {
   const state = store.getState();
@@ -10,7 +11,9 @@ export function renderBottomNav() {
     return '';
   }
 
-  const navItems = [
+  const isFirstQuest = typeof store.isOnboardingFirstQuest === 'function' ? store.isOnboardingFirstQuest() : false;
+
+  const allNavItems = [
     { id: 'dashboard', label: 'Quests', icon: 'swords', color: 'primary' },
     { id: 'quest_map', label: 'Map', icon: 'map', color: 'secondary' },
     { id: 'pet_sanctuary', label: 'Sanctuary', icon: 'pets', color: 'tertiary' },
@@ -18,9 +21,13 @@ export function renderBottomNav() {
     { id: 'dance_party', label: 'Arcade', icon: 'sports_esports', color: 'primary' }
   ];
 
+  const navItems = isFirstQuest
+    ? allNavItems.filter((item) => ['dashboard', 'pet_sanctuary', 'shop'].includes(item.id))
+    : allNavItems;
+
   return `
-    <nav class="bg-surface-container/95 backdrop-blur-lg fixed bottom-0 left-0 right-0 border-t-4 border-surface-container-highest shadow-[0_-8px_20px_rgba(0,0,0,0.5)] z-40 px-2 py-1.5 select-none">
-      <div class="max-w-xl mx-auto grid grid-cols-5 gap-1 items-center">
+    <nav aria-label="Primary navigation" class="bg-surface-container/95 backdrop-blur-lg fixed bottom-0 left-0 right-0 border-t-4 border-surface-container-highest shadow-[0_-8px_20px_rgba(0,0,0,0.5)] z-40 px-2 py-1.5 select-none">
+      <div class="${isFirstQuest ? 'max-w-md mx-auto grid grid-cols-3 gap-2' : 'max-w-xl mx-auto grid grid-cols-5 gap-1'} items-center">
         ${navItems
           .map((item) => {
             const isTabActive =
@@ -29,22 +36,25 @@ export function renderBottomNav() {
               (['pet_sanctuary', 'pet_pen'].includes(item.id) && ['pet_sanctuary', 'pet_pen', 'pet_roster', 'pet_detail', 'pet_bath', 'pet_locker', 'dino_workout'].includes(activeView)) ||
               (item.id === 'dashboard' && ['profile', 'ar_battle', 'hero_hq'].includes(activeView));
 
-            return `
-            <button data-nav-id="${item.id}" class="nav-tab-btn min-h-[50px] flex flex-col items-center justify-center py-1.5 px-1 rounded-2xl transition-all active:scale-90 ${
-              isTabActive
-                ? 'bg-surface-container-high text-primary -translate-y-1 shadow-chunky-sm border-2 border-primary/40'
-                : 'text-on-surface-variant hover:text-primary hover:bg-surface-container-high/50'
-            }">
+            return renderNavItem({
+              active: isTabActive,
+              dataAttrs: { 'data-nav-id': item.id },
+              className: `nav-tab-btn min-w-[44px] min-h-[50px] flex flex-col items-center justify-center py-1.5 px-1 rounded-2xl transition-all active:scale-90 ${
+                isTabActive
+                  ? 'bg-surface-container-high text-primary -translate-y-1 shadow-chunky-sm border-2 border-primary/40'
+                  : 'text-on-surface-variant hover:text-primary hover:bg-surface-container-high/50'
+              }`,
+              content: `
               <span class="material-symbols-outlined text-2xl transition-transform ${isTabActive ? 'scale-110' : ''}" style="font-variation-settings: 'FILL' ${
-              isTabActive ? '1' : '0'
-            };">
+                isTabActive ? '1' : '0'
+              };">
                 ${item.icon}
               </span>
               <span class="font-headline text-[11px] font-black tracking-tight leading-tight mt-0.5">
                 ${item.label}
               </span>
-            </button>
-          `;
+            `
+            });
           })
           .join('')}
       </div>

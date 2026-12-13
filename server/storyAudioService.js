@@ -2,17 +2,24 @@
 // text exists) and kept on the Pi, so the bedtime story plays in a warm, natural voice with the
 // words lighting up as they are read. Live Rex chat keeps using Piper.
 //
-//   POST /api/local/story-audio            {text}  -> {status:'ready', id, words, duration}
+//   POST /api/local/story-audio            {text, voice?}  -> {status:'ready', id, words, duration}
 //                                                     or 202 {status:'rendering', id} (ask again soon)
 //                                                     or {status:'failed'|'off'} (use Piper / browser voice)
 //   GET  /api/local/story-audio/<id>.wav            the chapter audio
+//
+// The cache/render pipeline is generic (keyed by a hash of text + voice, nothing
+// story-specific), so battle hype lines reuse it with a different, more energetic
+// voice (src/services/battleHypeAudioService.js) rather than growing a second
+// Kokoro pipeline; `voice` is optional and bedtime stories never send it, so their
+// behavior (and cache) is unchanged.
 //
 // The Kokoro service is scripts/pi/voice-extras/voice_extras.py (KOKORO_URL, default
 // http://127.0.0.1:5010 on the Pi). Files live in STORY_AUDIO_DIR (default ~/apps/story-audio),
 // newest 300 kept. Hosted servers relay these routes to the Pi (server/piRelayService.js).
 import { createHash } from 'node:crypto';
-import fs from 'node:fs';
+import fs from 'node:fs/promises';
 import os from 'node:os';
+import { logger } from './logger.js';
 import path from 'node:path';
 import { isAllowedLocalCaller } from './localAiService.js';
 
@@ -20,6 +27,7 @@ export const STORY_AUDIO_MAX_CHARS = 6000;
 const RENDER_TIMEOUT_MS = 6 * 60 * 1000; // a long chapter on a Pi 4 takes a minute or two
 const FAILED_RETRY_MS = 10 * 60 * 1000;
 const KEEP_FILES = 300;
+const PRUNE_STAT_CONCURRENCY = 32;
 const ID_RE = /^[a-f0-9]{24}$/;
 const VOICE_RE = /^[a-z]{2}_[a-z]{1,20}$/;
 
@@ -73,32 +81,49 @@ export function createStoryAudioService({ env = process.env, fetchImpl = globalT
     return { wav: path.join(dir, `${id}.wav`), json: path.join(dir, `${id}.json`) };
   };
 
-  function readReady(id) {
+  async function readReady(id) {
     try {
       const { wav, json } = files(id);
-      if (!fs.existsSync(wav)) return null;
-      const meta = JSON.parse(fs.readFileSync(json, 'utf8'));
+      await fs.access(wav);
+      const meta = JSON.parse(await fs.readFile(json, 'utf8'));
       return { status: 'ready', id, words: cleanWordTimings(meta.words), duration: Number(meta.duration) || 0 };
     } catch {
       return null;
     }
   }
 
-  function prune() {
+  async function prune() {
     try {
       const { dir } = cfg();
-      const wavs = fs.readdirSync(dir).filter((f) => f.endsWith('.wav'))
-        .map((f) => ({ f, t: fs.statSync(path.join(dir, f)).mtimeMs }))
-        .sort((a, b) => b.t - a.t);
-      for (const { f } of wavs.slice(KEEP_FILES)) {
-        fs.rmSync(path.join(dir, f), { force: true });
-        fs.rmSync(path.join(dir, f.replace(/\.wav$/, '.json')), { force: true });
+      const names = (await fs.readdir(dir)).filter((f) => f.endsWith('.wav'));
+      if (names.length <= KEEP_FILES) return;
+      const wavs = [];
+      for (let i = 0; i < names.length; i += PRUNE_STAT_CONCURRENCY) {
+        const batch = await Promise.all(names.slice(i, i + PRUNE_STAT_CONCURRENCY).map(async (f) => {
+          try {
+            const st = await fs.stat(path.join(dir, f));
+            return { f, t: st.mtimeMs };
+          } catch {
+            return null;
+          }
+        }));
+        for (const item of batch) {
+          if (item) wavs.push(item);
+        }
+      }
+      wavs.sort((a, b) => b.t - a.t);
+      const stale = wavs.slice(KEEP_FILES);
+      for (let i = 0; i < stale.length; i += PRUNE_STAT_CONCURRENCY) {
+        await Promise.all(stale.slice(i, i + PRUNE_STAT_CONCURRENCY).map(({ f }) => Promise.all([
+          fs.rm(path.join(dir, f), { force: true }),
+          fs.rm(path.join(dir, f.replace(/\.wav$/, '.json')), { force: true })
+        ])));
       }
     } catch { /* best effort */ }
   }
 
-  async function render(id, text) {
-    const { kokoroUrl, voice, dir } = cfg();
+  async function render(id, text, voice) {
+    const { kokoroUrl, dir } = cfg();
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), RENDER_TIMEOUT_MS);
     try {
@@ -112,13 +137,15 @@ export function createStoryAudioService({ env = process.env, fetchImpl = globalT
       const data = await res.json();
       const wav = Buffer.from(String(data?.wav || ''), 'base64');
       if (wav.length < 1000 || wav.toString('ascii', 0, 4) !== 'RIFF') throw new Error('Kokoro sent no audio');
-      fs.mkdirSync(dir, { recursive: true });
+      await fs.mkdir(dir, { recursive: true });
       const f = files(id);
-      fs.writeFileSync(`${f.json}.tmp`, JSON.stringify({ words: cleanWordTimings(data.words), duration: Number(data.duration) || 0, createdAt: now() }));
-      fs.writeFileSync(`${f.wav}.tmp`, wav);
-      fs.renameSync(`${f.json}.tmp`, f.json);
-      fs.renameSync(`${f.wav}.tmp`, f.wav);
-      prune();
+      await Promise.all([
+        fs.writeFile(`${f.json}.tmp`, JSON.stringify({ words: cleanWordTimings(data.words), duration: Number(data.duration) || 0, createdAt: now() })),
+        fs.writeFile(`${f.wav}.tmp`, wav)
+      ]);
+      await fs.rename(`${f.json}.tmp`, f.json);
+      await fs.rename(`${f.wav}.tmp`, f.wav);
+      await prune();
     } finally {
       clearTimeout(timer);
     }
@@ -129,12 +156,12 @@ export function createStoryAudioService({ env = process.env, fetchImpl = globalT
     running = true;
     try {
       while (queue.length) {
-        const { id, text } = queue.shift();
+        const { id, text, voice } = queue.shift();
         try {
-          await render(id, text);
+          await render(id, text, voice);
         } catch (err) {
           failed.set(id, now());
-          console.warn('Story audio not made:', err?.message || err);
+          logger.warn('Story audio not made', { event: 'story_audio_error', audioId: id, error: String(err?.message || err).slice(0, 300) });
         } finally {
           pending.delete(id);
         }
@@ -144,21 +171,26 @@ export function createStoryAudioService({ env = process.env, fetchImpl = globalT
     }
   }
 
-  /** Ready audio, or start reading it in the background. Never throws. */
-  function request(rawText) {
-    const { kokoroUrl, voice } = cfg();
+  /**
+   * Ready audio, or start reading it in the background. Never throws. `overrideVoice`
+   * lets a caller other than the bedtime story (e.g. battle hype lines) use a different
+   * Kokoro voice from the same pipeline/cache; omitted, behavior is unchanged.
+   */
+  async function request(rawText, overrideVoice) {
+    const { kokoroUrl, voice: defaultVoice } = cfg();
     if (!kokoroUrl) return { status: 'off' };
     const text = cleanStoryText(rawText);
     if (!text) return { status: 'bad' };
+    const voice = VOICE_RE.test(overrideVoice || '') ? overrideVoice : defaultVoice;
     const id = storyAudioId(text, voice);
-    const ready = readReady(id);
+    const ready = await readReady(id);
     if (ready) return ready;
     if (pending.has(id)) return { status: 'rendering', id };
     const failedAt = failed.get(id);
     if (failedAt && now() - failedAt < FAILED_RETRY_MS) return { status: 'failed', id };
     failed.delete(id);
     pending.add(id);
-    queue.push({ id, text });
+    queue.push({ id, text, voice });
     drain();
     return { status: 'rendering', id };
   }
@@ -168,17 +200,22 @@ export function createStoryAudioService({ env = process.env, fetchImpl = globalT
     if (!isAllowedLocalCaller(req, env)) return res.status(403).json({ status: 'off' });
     const text = typeof req.body?.text === 'string' ? req.body.text : '';
     if (text.length > STORY_AUDIO_MAX_CHARS) return res.status(413).json({ status: 'bad', error: 'Chapter is too long' });
-    const out = request(text);
+    const voice = typeof req.body?.voice === 'string' ? req.body.voice : undefined;
+    const out = await request(text, voice);
     if (out.status === 'bad') return res.status(400).json({ ...out, error: 'text is required' });
     return res.status(out.status === 'rendering' ? 202 : 200).json(out);
   }
 
-  function handleAudio(req, res) {
+  async function handleAudio(req, res) {
     if (!isAllowedLocalCaller(req, env)) return res.status(403).json({ error: 'Family network only' });
     const id = String(req.params?.id || '');
     if (!ID_RE.test(id)) return res.status(400).json({ error: 'Bad id' });
     const { wav } = files(id);
-    if (!fs.existsSync(wav)) return res.status(404).json({ error: 'Not ready' });
+    try {
+      await fs.access(wav);
+    } catch {
+      return res.status(404).json({ error: 'Not ready' });
+    }
     res.setHeader('Content-Type', 'audio/wav');
     res.setHeader('Cache-Control', 'private, max-age=86400');
     return res.sendFile(wav);

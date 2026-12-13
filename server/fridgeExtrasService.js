@@ -8,8 +8,9 @@
 //   FRIDGE_EXTRAS_DISABLED=true   turn it all off
 import { apodUrl, parseApod, onThisDayUrl, pickOnThisDay, ON_THIS_DAY_PROMPT, cleanKidFact, plainKidFact, sunUrl, parseSun } from '../shared/fridgeExtras.js';
 import { dayKey, DEFAULT_TIME_ZONE } from '../shared/familyInsights.js';
-import { getGeminiClient } from './geminiService.js';
+import { ensureGeminiClient } from './geminiService.js';
 import { weatherPlaceFromEnv } from './weatherService.js';
+import { logger } from './logger.js';
 
 const FAIL_RETRY_MS = 30 * 60 * 1000;
 const FACT_MODEL = 'gemini-3.1-flash-lite';
@@ -21,7 +22,8 @@ async function getJson(fetchImpl, url, timeoutMs = 10000) {
 }
 
 async function geminiKidFact(events) {
-  const ai = getGeminiClient();
+  if (!(process.env.GEMINI_API_KEY || process.env.VITE_GEMINI_API_KEY)) return null;
+  const ai = await ensureGeminiClient();
   if (!ai?.models?.generateContent || !events.length) return null;
   const list = events.map((e) => `${e.year}: ${e.text}`).join('\n');
   const response = await ai.models.generateContent({
@@ -45,7 +47,7 @@ export function createFridgeExtrasService({ env = process.env, fetchImpl = globa
       slots[name] = { day: today, value, stale: value || slot.stale || null };
       return value;
     } catch (err) {
-      console.warn(`Fridge ${name} unavailable:`, err?.message || err);
+      logger.warn(`Fridge ${name} unavailable`, { event: 'fridge_extras_unavailable', slot: name, error: String(err?.message || err).slice(0, 300) });
       slots[name] = { day: today, value: null, failedAt: now(), stale: slot.value || slot.stale || null };
       return slots[name].stale;
     }

@@ -1,7 +1,7 @@
 // The district school calendar the server uses: the copy the Pi saved this summer
 // (scripts/pi/school-calendar.mjs writes SCHOOL_CALENDAR_FILE) when it is for the current
 // or a later school year, otherwise the year bundled in shared/schoolCalendar.js.
-import { readFileSync, statSync } from 'node:fs';
+import { readFile, stat as statFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { BUNDLED_SCHOOL_CALENDAR, isSchoolCalendar, schoolYearFor } from '../shared/schoolCalendar.js';
@@ -16,13 +16,13 @@ export function chooseSchoolCalendar(saved) {
   return schoolYearFor(saved.firstDay) >= schoolYearFor(BUNDLED_SCHOOL_CALENDAR.firstDay) ? saved : BUNDLED_SCHOOL_CALENDAR;
 }
 
-export function createSchoolCalendarLoader({ env = process.env, read = readFileSync, stat = statSync } = {}) {
+export function createSchoolCalendarLoader({ env = process.env, read = readFile, stat = statFile } = {}) {
   let cache = { mtime: -1, saved: null };
-  return function loadSchoolCalendar() {
+  return async function loadSchoolCalendar() {
     const file = schoolCalendarFile(env);
     try {
-      const mtime = stat(file).mtimeMs;
-      if (mtime !== cache.mtime) cache = { mtime, saved: JSON.parse(read(file, 'utf8')) };
+      const mtime = (await stat(file)).mtimeMs;
+      if (mtime !== cache.mtime) cache = { mtime, saved: JSON.parse(await read(file, 'utf8')) };
     } catch {
       cache = { mtime: -1, saved: null };
     }

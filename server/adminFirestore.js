@@ -10,6 +10,8 @@
 //   - HOUSEHOLD_READER=admin (a host with built-in credentials, such as App Hosting).
 // HOUSEHOLD_READER=rest forces the old REST path. With neither, nothing changes.
 
+import { logger } from './logger.js';
+
 let _dbPromise = null;
 let _dbEnvKey = null;
 
@@ -42,7 +44,7 @@ export async function getAdminDb(env = process.env) {
       }, name);
       return getFirestore(app);
     } catch (err) {
-      console.warn('[adminFirestore] Admin SDK unavailable, using the REST reader:', err?.message || err);
+      logger.warn('[adminFirestore] Admin SDK unavailable, using the REST reader', { event: 'admin_firestore_fallback', error: String(err?.message || err).slice(0, 300) });
       return null;
     }
   })();

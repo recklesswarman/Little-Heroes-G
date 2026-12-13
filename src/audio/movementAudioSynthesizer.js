@@ -19,7 +19,7 @@ class MovementAudioSynthesizer {
   _initContext() {
     if (this.audioCtx) return true;
     try {
-      const AudioContextClass = typeof window !== 'undefined' ? (window.AudioContext || window.webkitAudioContext) : null;
+      const AudioContextClass = typeof window !== 'undefined' ? window.AudioContext : null;
       if (!AudioContextClass) return false;
       this.audioCtx = new AudioContextClass();
       this.masterGain = this.audioCtx.createGain();

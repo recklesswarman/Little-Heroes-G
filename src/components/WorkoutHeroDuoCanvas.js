@@ -59,8 +59,9 @@ export class WorkoutHeroDuoCanvas {
     this.lastTimestamp = (typeof performance !== 'undefined' && performance.now) ? performance.now() : Date.now();
     this.isAnimating = true;
     this.isPaused = false;
-    this.workoutTimeRemaining = 60;
-    this.totalDuration = 60;
+    this.workoutTimeRemaining = options.totalDuration || 60;
+    this.totalDuration = options.totalDuration || 60;
+    this.isHalfwayFlipped = false;
     this.tempoBpm = options.tempoBpm || 120;
 
     // Metronome Visual Pulse
@@ -123,6 +124,11 @@ export class WorkoutHeroDuoCanvas {
 
   setTimeRemaining(seconds) {
     this.workoutTimeRemaining = seconds;
+  }
+
+  setTotalDuration(seconds) {
+    const parsed = Number(seconds);
+    this.totalDuration = Number.isFinite(parsed) && parsed > 0 ? parsed : 60;
   }
 
   triggerBeat() {
@@ -509,7 +515,8 @@ export class WorkoutHeroDuoCanvas {
    */
   renderArticulatedToddler(ctx, centerX, floorY) {
     const progress = this.clock * (this.tempoBpm / 60) * Math.PI * 2;
-    const isHalfwayFlipped = (this.workoutId === 'diplodocus' && this.workoutTimeRemaining <= 30);
+    const halfwaySec = Math.ceil((this.totalDuration || 60) / 2);
+    const isHalfwayFlipped = (this.workoutId === 'diplodocus' && (this.isHalfwayFlipped || this.workoutTimeRemaining <= halfwaySec));
 
     ctx.save();
     ctx.translate(centerX, floorY);

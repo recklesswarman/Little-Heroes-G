@@ -39,6 +39,9 @@ await test('the grid: 24 fixed stories covering every realm, avatar, age band an
   assert.ok(pictureSet.some((x) => x.petName.includes('Unicorn')) && pictureSet.some((x) => !x.avatarId), 'the unicorn and the custom avatar');
   assert.equal(new Set(pictureSet.map((x) => x.ageBand)).size, 3);
   assert.deepEqual(pictureCases(evalCases(6), 6).length, 6, 'a short run still gets its pictures');
+  const small = pictureCases(cases, 3);
+  assert.deepEqual(small.map((x) => x.id), ['story_06', 'story_08', 'story_17'], 'the default 3: the pets whose colour slips most');
+  assert.ok(small[0].petName.includes('Unicorn') && /Raptor/.test(small[1].petName) && /Bear/.test(small[2].petName), small.map((x) => x.petName).join());
   assert.equal(pictureCases(cases, 8).length, 8);
   assert.deepEqual(pictureCases(cases, 0), []);
   assert.deepEqual(evenSpread(cases, 0), []);
@@ -186,9 +189,9 @@ await test('the workflow is started by hand only and the key reaches only the ev
   assert.equal((wf.match(/secrets\.GEMINI_API_KEY/g) || []).length, 1);
   assert.ok(!/\$\{\{ inputs\.[a-z]+ \}\}"?\s*\\?$/m.test(wf.split('run: |')[1] || ''), 'inputs reach the shell through env, not inline');
   assert.ok(wf.includes('docs/story-eval/baseline-summary.json'));
-  assert.ok(/picture_stories:[\s\S]*?default: '6'/.test(wf) && wf.includes('--max-pictures 70'), 'pictures for 6 stories, at most 70, by default');
+  assert.ok(/picture_stories:[\s\S]*?default: '3'/.test(wf) && wf.includes('--max-pictures 35'), 'pictures for 3 stories, at most 35, by default: about half the daily allowance');
   const run = readFileSync('scripts/story-eval/run.mjs', 'utf8');
-  assert.ok(run.includes('pictureStories: 6, maxPictures: 70'), 'the same defaults locally');
+  assert.ok(run.includes('pictureStories: 3, maxPictures: 35'), 'the same defaults locally');
   assert.ok(run.includes('daily free allocation') && run.includes('if (quotaUsedUp) return'), 'stops drawing once the daily allowance is used up');
   assert.ok(readFileSync('scratch/run_all_tests.js', 'utf8').includes("'scratch/verify_story_eval.mjs'"));
 });

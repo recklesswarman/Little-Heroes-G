@@ -11,24 +11,11 @@
  */
 
 import { Sound } from '../audio/sfx.js';
+import { BaseArcadeGame } from './BaseArcadeGame.js';
 
-export class StarlightRunnerGame {
+export class StarlightRunnerGame extends BaseArcadeGame {
   constructor(canvas, options = {}) {
-    this.canvas = canvas;
-    this.ctx = (typeof canvas.getContext === 'function') ? canvas.getContext('2d') : null;
-    this.options = options;
-    this.pet = options.pet || { id: '1', name: 'Rex', color: '#10b981', emoji: '🦖' };
-    this.toddlerMode = Boolean(options.toddlerMode);
-
-    this.width = canvas.width || 640;
-    this.height = canvas.height || 400;
-
-    // Simulation timing
-    this.running = false;
-    this.paused = false;
-    this.destroyed = false;
-    this.animId = null;
-    this.lastTime = 0;
+    super(canvas, options, { maxDt: 0.1 });
 
     // Game stats
     this.score = 0;
@@ -69,29 +56,13 @@ export class StarlightRunnerGame {
     // Entities
     this.obstacles = [];
     this.collectibles = [];
-    this.particles = [];
     this.spawnTimer = 0;
     this.collectibleSpawnTimer = 0;
-
-    // Pet image caching
-    this.petImage = null;
-    this.loadPetImage();
 
     // Event binding
     this.handleTouchOrClick = this.handleTouchOrClick.bind(this);
     this.handleKeyDown = this.handleKeyDown.bind(this);
     this.bindEvents();
-  }
-
-  loadPetImage() {
-    if (typeof window === 'undefined' || !this.pet) return;
-    const src = this.pet.avatar || (this.pet.key ? `assets/pets/${this.pet.key}.webp` : null);
-    if (src) {
-      const img = new Image();
-      img.src = src;
-      img.onload = () => { this.petImage = img; };
-      this.petImage = img;
-    }
   }
 
   initStars(count = 40) {
@@ -172,26 +143,6 @@ export class StarlightRunnerGame {
     }
   }
 
-  start() {
-    this.running = true;
-    this.paused = false;
-    this.lastTime = performance.now();
-    this.loop = this.loop.bind(this);
-    this.animId = requestAnimationFrame(this.loop);
-  }
-
-  pause() {
-    this.paused = true;
-  }
-
-  resume() {
-    if (this.paused && this.running) {
-      this.paused = false;
-      this.lastTime = performance.now();
-      this.animId = requestAnimationFrame(this.loop);
-    }
-  }
-
   restart() {
     this.score = 0;
     this.distance = 0;
@@ -214,34 +165,7 @@ export class StarlightRunnerGame {
     this.spawnTimer = 0;
     this.collectibleSpawnTimer = 0;
 
-    this.running = true;
-    this.paused = false;
-    this.lastTime = performance.now();
-    if (this.animId) cancelAnimationFrame(this.animId);
-    this.animId = requestAnimationFrame(this.loop);
-  }
-
-  destroy() {
-    this.running = false;
-    this.destroyed = true;
-    if (this.animId) {
-      cancelAnimationFrame(this.animId);
-      this.animId = null;
-    }
-    this.unbindEvents();
-  }
-
-  loop(timestamp) {
-    if (!this.running || this.destroyed) return;
-    if (this.paused) return;
-
-    const dt = Math.min((timestamp - this.lastTime) / 1000, 0.1);
-    this.lastTime = timestamp;
-
-    this.update(dt);
-    this.render();
-
-    this.animId = requestAnimationFrame(this.loop);
+    this.resetLoop();
   }
 
   update(dt) {
@@ -382,16 +306,7 @@ export class StarlightRunnerGame {
     }
 
     // Update particles
-    for (let i = this.particles.length - 1; i >= 0; i--) {
-      const p = this.particles[i];
-      p.x += p.vx * dt;
-      p.y += p.vy * dt;
-      p.life -= dt;
-      p.alpha = Math.max(0, p.life / 0.5);
-      if (p.life <= 0) {
-        this.particles.splice(i, 1);
-      }
-    }
+    this.updateParticles(dt);
   }
 
   checkCollision(a, b) {
@@ -487,7 +402,7 @@ export class StarlightRunnerGame {
   }
 
   setToddlerMode(enabled) {
-    this.toddlerMode = Boolean(enabled);
+    super.setToddlerMode(enabled);
     this.speed = this.toddlerMode ? 190 : 230;
     if (this.toddlerMode) {
       this.hearts = 999;
@@ -613,15 +528,7 @@ export class StarlightRunnerGame {
     });
 
     // 9. Render Particles
-    this.particles.forEach((p) => {
-      ctx.save();
-      ctx.globalAlpha = p.alpha;
-      ctx.fillStyle = p.color;
-      ctx.beginPath();
-      ctx.arc(p.x, p.y, p.size, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.restore();
-    });
+    this.renderParticles(ctx);
 
     // 10. Render Playable Active Pet Hero
     this.renderPlayer(ctx);
@@ -714,21 +621,5 @@ export class StarlightRunnerGame {
     }
 
     ctx.restore();
-  }
-
-  roundRect(ctx, x, y, width, height, radius = 8, fill = true, stroke = true) {
-    ctx.beginPath();
-    ctx.moveTo(x + radius, y);
-    ctx.lineTo(x + width - radius, y);
-    ctx.quadraticCurveTo(x + width, y, x + width, y + radius);
-    ctx.lineTo(x + width, y + height - radius);
-    ctx.quadraticCurveTo(x + width, y + height, x + width - radius, y + height);
-    ctx.lineTo(x + radius, y + height);
-    ctx.quadraticCurveTo(x, y + height, x, y + height - radius);
-    ctx.lineTo(x, y + radius);
-    ctx.quadraticCurveTo(x, y, x + radius, y);
-    ctx.closePath();
-    if (fill) ctx.fill();
-    if (stroke) ctx.stroke();
   }
 }

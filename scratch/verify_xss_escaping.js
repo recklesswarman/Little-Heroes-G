@@ -8,7 +8,9 @@ import { renderTopHeader } from '../src/components/TopHeader.js';
 import { renderPetGearStudioViewer } from '../src/components/PetGearStudioViewer.js';
 import { getAllGearForSocket } from '../src/data/petGearStudioData.js';
 import { renderLandingAuthModal, attachLandingAuthModalListeners } from '../src/components/LandingAuthModal.js';
+import { renderBattleView, attachBattleListeners } from '../src/views/BattleView.js';
 import { firebaseAuth } from '../src/services/firebaseAuthService.js';
+import { parseHabitDeepLinks } from '../src/services/aiDataAssistantService.js';
 
 let passed = 0, failed = 0;
 function assert(cond, msg) {
@@ -90,6 +92,139 @@ attachLandingAuthModalListeners();
 const authErrorMessageElement = document.querySelector('[data-auth-error-message]');
 assert(authErrorMessageElement.textContent === XSS_PAYLOAD, 'LandingAuthModal displays exception text as inert text');
 firebaseAuth.signInWithGoogle = originalSignInWithGoogle;
+
+console.log('\n--- 6. parseHabitDeepLinks escapes all untrusted text while preserving safe markdown and deep-links ---');
+const canary = '<span data-xss-canary="1">Hero</span>';
+const directHtml = parseHabitDeepLinks(`Streak report for ${canary}: [Morning Brush](habit:brush_1)`);
+assert(
+  directHtml.includes('&lt;span data-xss-canary=&quot;1&quot;&gt;Hero&lt;/span&gt;'),
+  'parseHabitDeepLinks escapes raw HTML canary in surrounding text'
+);
+assert(
+  !directHtml.includes(canary),
+  'parseHabitDeepLinks does not emit raw unescaped HTML canary'
+);
+assert(
+  directHtml.includes('data-deep-link-type="habit"') && directHtml.includes('data-deep-link-id="brush_1"') && directHtml.includes('<span>Morning Brush</span>'),
+  'parseHabitDeepLinks still renders valid deep-link button alongside escaped text'
+);
+
+const xssReply = parseHabitDeepLinks(`**${XSS_PAYLOAD}** and *<b>italic</b>*\n\nLine 2\nLine 3 [Action Inbox](nav:approvals)`);
+assert(!xssReply.includes('<img src=x onerror'), 'parseHabitDeepLinks escapes HTML payloads inside bold markdown');
+assert(!xssReply.includes('<b>italic</b>'), 'parseHabitDeepLinks escapes HTML tags inside italic markdown');
+assert(xssReply.includes(`<strong>${escapeHtml(XSS_PAYLOAD)}</strong>`), 'parseHabitDeepLinks preserves <strong> around escaped text');
+assert(xssReply.includes('<em>&lt;b&gt;italic&lt;/b&gt;</em>'), 'parseHabitDeepLinks preserves <em> around escaped text');
+assert(xssReply.includes('<div class="h-2"></div>') && xssReply.includes('<br/>'), 'parseHabitDeepLinks preserves paragraph and line breaks');
+assert(xssReply.includes('data-deep-link-type="nav"') && xssReply.includes('data-deep-link-id="approvals"'), 'parseHabitDeepLinks preserves nav deep-link button');
+
+const specialCharsLink = parseHabitDeepLinks(`Check [Kid's Chores & "Fun" Tasks](habit:a&b'c)`);
+assert(
+  specialCharsLink.includes('<span>Kid&#39;s Chores &amp; &quot;Fun&quot; Tasks</span>'),
+  'parseHabitDeepLinks escapes label entities once without double-escaping'
+);
+assert(
+  !specialCharsLink.includes('&amp;amp;') && !specialCharsLink.includes('&amp;#39;') && !specialCharsLink.includes('&amp;quot;'),
+  'parseHabitDeepLinks does not double-escape &, apostrophe, or quotes in deep-link labels/IDs'
+);
+assert(
+  specialCharsLink.includes('data-deep-link-id="a&amp;b&#39;c"'),
+  'parseHabitDeepLinks escapes deep-link id once without double-escaping'
+);
+
+const asteriskLink = parseHabitDeepLinks(`Try [**Star** *Hero* $1 $&](task:star*id*1) and **bold**`);
+assert(
+  asteriskLink.includes('title="Jump to **Star** *Hero* $1 $&amp;"') &&
+  asteriskLink.includes('data-deep-link-id="star*id*1"') &&
+  asteriskLink.includes('<span>**Star** *Hero* $1 $&amp;</span>'),
+  'parseHabitDeepLinks does not let asterisks or $ sequences inside deep-links corrupt button markup'
+);
+assert(
+  asteriskLink.includes('<strong>bold</strong>'),
+  'parseHabitDeepLinks still formats bold text outside deep-link buttons'
+);
+
+const forgedToken = parseHabitDeepLinks('LHDEEPLINKTOKEN0END <img src=x> [Real](habit:ok)');
+assert(
+  forgedToken.includes('LHDEEPLINKTOKEN0END &lt;img src=x&gt; <button'),
+  'parseHabitDeepLinks prevents placeholder token collisions with user input'
+);
+
+console.log('\n--- 7. BattleView escapes custom boss fields and removes inline onerror handlers ---');
+const originalCustomBosses = store.state.parentCustomBosses;
+const originalSelectedBossId = store.state.selectedBossId;
+const originalExplicitBossSelection = store.state.hasExplicitBossSelection;
+const col = store.getBossColosseumState();
+const originalVictoryOpen = col.isVictoryModalOpen;
+const originalDefeatOpen = col.isDefeatModalOpen;
+const originalVictoryReward = col.victoryReward;
+const originalDefeatInfo = col.defeatInfo;
+
+const idCanary = 'ai_boss_canary_1" data-canary="boss-id';
+const nameCanary = '<b data-canary="boss-name">Boss</b>';
+const avatarCanary = '<span data-canary="boss-avatar">A</span>';
+const cleansedAvatarCanary = '<span data-canary="cleansed-avatar">C</span>';
+const imageCanary = 'https://example.invalid/boss.png" data-canary="img-attr';
+
+store.state.parentCustomBosses = [{
+  id: idCanary,
+  name: nameCanary,
+  emoji: avatarCanary,
+  avatar: avatarCanary,
+  cleansedAvatar: cleansedAvatarCanary,
+  cleansedTitle: 'Minty Canary',
+  cleansedImage: imageCanary,
+  maxHp: 100
+}];
+store.setSelectedBossId(idCanary, true);
+col.isVictoryModalOpen = true;
+col.victoryReward = null;
+col.isDefeatModalOpen = true;
+col.defeatInfo = { bossId: idCanary, bossName: nameCanary, bossAvatar: avatarCanary };
+
+const battleHtml = renderBattleView();
+assert(!battleHtml.includes(nameCanary), 'BattleView does not emit raw custom boss name markup in arena, switcher, or modals');
+assert(!battleHtml.includes(avatarCanary), 'BattleView does not emit raw custom boss emoji/avatar markup');
+assert(!battleHtml.includes(cleansedAvatarCanary), 'BattleView does not emit raw cleansedAvatar markup');
+assert(!battleHtml.includes('data-canary="img-attr'), 'BattleView rejects attribute-breaking cleansedImage URLs');
+assert(!battleHtml.includes('data-canary="boss-id'), 'BattleView escapes custom boss id attribute values');
+assert(!battleHtml.includes('onerror='), 'BattleView emits no inline onerror handlers');
+assert(battleHtml.includes(escapeHtml(nameCanary)), 'BattleView emits escaped custom boss name');
+assert(battleHtml.includes(escapeHtml(avatarCanary)), 'BattleView emits escaped custom boss avatar');
+assert(battleHtml.includes(escapeHtml(cleansedAvatarCanary)), 'BattleView falls back to escaped cleansedAvatar when cleansedImage is rejected');
+
+// Verify javascript: scheme is also rejected for cleansedImage
+store.state.parentCustomBosses[0].cleansedImage = 'javascript:alert(1)';
+const jsImgHtml = renderBattleView();
+assert(!jsImgHtml.includes('javascript:alert(1)'), 'BattleView rejects javascript: cleansedImage URLs');
+assert(!jsImgHtml.includes('id="victory-cleansed-boss-img"'), 'BattleView omits victory <img> when cleansedImage is unsafe');
+
+// Verify valid cleansedImage renders an <img> and DOM error listener swaps to textContent fallback
+store.state.parentCustomBosses[0].cleansedImage = 'https://example.invalid/cleansed.png';
+const validImgHtml = renderBattleView();
+assert(validImgHtml.includes('id="victory-cleansed-boss-img"'), 'BattleView renders victory <img> for valid https:// cleansedImage');
+assert(validImgHtml.includes('src="https://example.invalid/cleansed.png"'), 'BattleView preserves valid https:// cleansedImage src');
+document.body.innerHTML = validImgHtml;
+attachBattleListeners();
+const victoryImg = document.getElementById('victory-cleansed-boss-img');
+const defeatImg = document.getElementById('defeat-boss-img');
+assert(Boolean(victoryImg && defeatImg), 'Victory and defeat modal images mount in DOM');
+victoryImg.dispatchEvent({ type: 'error' });
+defeatImg.dispatchEvent({ type: 'error' });
+const fallbackSpans = document.body.children.filter(el => el.tagName === 'SPAN' && el.className === 'text-5xl');
+assert(fallbackSpans.length === 2, 'Error listeners replace failed victory and defeat images with fallback <span> elements');
+assert(
+  fallbackSpans.every(span => !span.innerHTML),
+  'Fallback avatar spans are populated via textContent rather than innerHTML'
+);
+
+// Restore store state
+store.state.parentCustomBosses = originalCustomBosses;
+store.state.selectedBossId = originalSelectedBossId;
+store.state.hasExplicitBossSelection = originalExplicitBossSelection;
+col.isVictoryModalOpen = originalVictoryOpen;
+col.isDefeatModalOpen = originalDefeatOpen;
+col.victoryReward = originalVictoryReward;
+col.defeatInfo = originalDefeatInfo;
 
 console.log('\n(ParentPortalView.js:3775 and ShopView.js:491 were fixed the same way -- verified by direct');
 console.log(' code inspection; not re-exercised here since both require simulating extra UI state/clicks.)');

@@ -4,7 +4,7 @@ import './setup_mock_env.js';
 import assert from 'node:assert/strict';
 import {
   HAIR_LOOKS, PET_SKINS, heroHairFor, petSkinFor, characterSheetSignature, characterSheetSeed,
-  characterSheetPrompt, characterSheetShortPrompt
+  characterSheetPrompt
 } from '../shared/storyEngine/characterSheet.js';
 import { buildRequest } from '../shared/storyEngine/engine.js';
 import { buildScenePlan } from '../shared/storyEngine/scenes.js';
@@ -35,7 +35,6 @@ await test('fixed look per kid: hair, pet colour, seed and prompt', () => {
   assert.ok(prompt.includes(heroHairFor('hero_milo')) && prompt.includes('dragon-hood') && prompt.includes('t-rex'));
   assert.ok(!/milo/i.test(prompt), 'no names in the prompt');
   assert.ok(prompt.length < 2000);
-  assert.ok(characterSheetShortPrompt(look).split(/\s+/).length < 40);
 });
 
 await test('stories use the same hair and pet colour as the sheet', () => {
@@ -66,6 +65,7 @@ await test('drawn once on the Worker, kept on the device, redrawn on request or 
   assert.ok(a.includes('data:image/jpeg'));
   assert.equal(calls.length, 1);
   assert.ok(calls[0].prompt.includes('Character reference sheet') && calls[0].seed > 0 && !calls[0].referenceImages);
+  assert.deepEqual(Object.keys(calls[0]).sort(), ['format', 'model', 'negative_prompt', 'prompt', 'seed']);
   assert.equal(getCharacterSheet(look), a);
   assert.equal(await ensureCharacterSheet(look, { fetchImpl, shrink, crop: noCrop, inspect: noCheck }), a, 'cached');
   assert.equal(calls.length, 1);

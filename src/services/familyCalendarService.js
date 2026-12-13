@@ -39,6 +39,9 @@ export async function refreshFamilyCalendar({ fetchImpl = globalThis.fetch } = {
       const plan = await res.json();
       if (!plan || plan.configured !== true) return null;
       lastPlan = plan;
+      if (plan.schoolCalendar && typeof store.setActiveSchoolCalendar === 'function') {
+        store.setActiveSchoolCalendar(plan.schoolCalendar);
+      }
       store.applyCalendarPlan(plan);
       return plan;
     } catch {

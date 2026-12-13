@@ -143,7 +143,6 @@ class HanaBattle3DService {
     // Initialization guard
     this.isInitialized = false;
     this.showCanvasHud = false;
-    this.showDentalArchHud = true;
     this.minBossHpFloor = 1;
     this.sensorMode = 'vision';
     this.movementSpeed = 0;
@@ -1378,12 +1377,9 @@ class HanaBattle3DService {
     // 3. Pearly Floating Tooth Platform
     this.renderFloatingToothPlatform(ctx, w, h);
 
-    // 4 & 5. Optional Canvas Mirror & Compact Corner Dental Arch Mini-HUD
+    // 4. Optional Canvas Mirror
     if (this.showCanvasHud) {
       this.renderFloatingHeroMirror(ctx, w, h);
-    }
-    if (this.showCanvasHud || this.showDentalArchHud) {
-      this.render3DMouthHologram(ctx, w, h);
     }
 
     // Q5 Final 10s Sparkle Finale ambiance (Explorer Palette)
@@ -1661,74 +1657,6 @@ class HanaBattle3DService {
     ctx.font = 'bold 9px sans-serif';
     ctx.textAlign = 'center';
     ctx.fillText('MAGIC MIRROR', 0, mirrorH * 0.5 + 13);
-
-    ctx.restore();
-  }
-
-  /**
-   * Compact Corner Dental Arch Mini-HUD (Explorer Palette — zero purple/pink)
-   */
-  render3DMouthHologram(ctx, w, h) {
-    const hudW = Math.min(96, Math.max(76, w * 0.19));
-    const hudH = hudW * 0.96;
-    const hx = w - hudW * 0.5 - 12;
-    const hy = Math.max(124, h * 0.27);
-
-    ctx.save();
-    ctx.translate(hx, hy);
-
-    ctx.fillStyle = 'rgba(9, 20, 30, 0.88)';
-    ctx.strokeStyle = 'rgba(0, 210, 255, 0.65)';
-    ctx.lineWidth = 2;
-    ctx.beginPath();
-    ctx.roundRect(-hudW * 0.5, -hudH * 0.5, hudW, hudH, 14);
-    ctx.fill();
-    ctx.stroke();
-
-    ctx.fillStyle = '#00d2ff';
-    ctx.font = 'bold 8px sans-serif';
-    ctx.textAlign = 'center';
-    ctx.fillText('SMILE MAP', 0, -hudH * 0.5 + 11);
-
-    const scale = hudW * 0.0086;
-    this.dentalTeeth.forEach(tooth => {
-      const tx = tooth.x * scale;
-      const ty = tooth.y * scale + 2;
-      const isDone = tooth.cleanPct >= 100;
-      const isActive = this.activeQuadrant === tooth.id;
-
-      if (isActive) {
-        ctx.strokeStyle = '#00d2ff';
-        ctx.lineWidth = 1.8;
-        ctx.beginPath();
-        ctx.arc(tx, ty, 6.2 + Math.sin(this.clock * 8) * 1.3, 0, Math.PI * 2);
-        ctx.stroke();
-      }
-
-      ctx.beginPath();
-      ctx.arc(tx, ty, 4, 0, Math.PI * 2);
-
-      if (isDone) {
-        ctx.fillStyle = '#10b981';
-        ctx.shadowColor = '#00d2ff';
-        ctx.shadowBlur = 7;
-      } else if (isActive) {
-        ctx.fillStyle = '#fef08a';
-        ctx.shadowColor = '#00d2ff';
-        ctx.shadowBlur = 5;
-      } else {
-        const dirtyRatio = 1 - (tooth.cleanPct / 100);
-        ctx.fillStyle = dirtyRatio > 0.5 ? '#d97706' : '#f1c40f';
-        ctx.shadowBlur = 0;
-      }
-      ctx.fill();
-      ctx.shadowBlur = 0;
-    });
-
-    const qUpper = (this.activeQuadrant || 'q1').toUpperCase();
-    ctx.fillStyle = '#2ecc71';
-    ctx.font = 'bold 8px sans-serif';
-    ctx.fillText(`ZONE ${qUpper}`, 0, hudH * 0.5 - 6);
 
     ctx.restore();
   }
@@ -3000,12 +2928,12 @@ class HanaBattle3DService {
 
         // Integrated Weapon Title & Synergy Boost Banner above Captain
         ctx.save();
-        ctx.translate(0, -th * 0.88);
+        ctx.translate(0, -th * 0.92);
         const boostVal = Math.round(((this.weaponMultiplier || 1.0) - 1.0) * 100);
         const badgeText = boostVal > 0 ? `${wepIcon} ${fullTitle} (+${boostVal}%)` : `${wepIcon} ${fullTitle}`;
-        ctx.font = 'bold 9px sans-serif';
-        const tWidth = ctx.measureText(badgeText).width + 14;
-        const tHeight = 15;
+        ctx.font = 'bold 11px sans-serif';
+        const tWidth = ctx.measureText(badgeText).width + 18;
+        const tHeight = 20;
         ctx.fillStyle = 'rgba(15, 23, 42, 0.92)';
         ctx.strokeStyle = '#38bdf8';
         ctx.lineWidth = 1.5;
@@ -3013,7 +2941,7 @@ class HanaBattle3DService {
         ctx.shadowBlur = 6;
         ctx.beginPath();
         if (typeof ctx.roundRect === 'function') {
-          ctx.roundRect(-tWidth * 0.5, -tHeight * 0.5, tWidth, tHeight, 7);
+          ctx.roundRect(-tWidth * 0.5, -tHeight * 0.5, tWidth, tHeight, 10);
         } else {
           ctx.rect(-tWidth * 0.5, -tHeight * 0.5, tWidth, tHeight);
         }
@@ -3028,17 +2956,21 @@ class HanaBattle3DService {
         ctx.restore();
       }
 
-      // Zone Label Pill
+      // Zone Label Pill (rounded whole percentage, >= 11px legible font, wider padding)
       ctx.save();
-      ctx.translate(0, th * 0.65);
-      const pillW = tw * 1.35;
-      const pillH = 15;
-      ctx.fillStyle = 'rgba(15, 23, 42, 0.85)';
+      ctx.translate(0, th * 0.68);
+      const displayPct = Math.round(Number(tooth.cleanPct) || 0);
+      const pillText = `${tooth.label} ${displayPct}%`;
+      ctx.font = 'bold 11px sans-serif';
+      const measuredW = typeof ctx.measureText === 'function' ? ctx.measureText(pillText).width : pillText.length * 7;
+      const pillW = Math.max(tw * 1.45, measuredW + 14);
+      const pillH = 20;
+      ctx.fillStyle = 'rgba(15, 23, 42, 0.90)';
       ctx.strokeStyle = isPearly ? '#34d399' : '#64748b';
       ctx.lineWidth = 1.5;
       ctx.beginPath();
       if (typeof ctx.roundRect === 'function') {
-        ctx.roundRect(-pillW * 0.5, -pillH * 0.5, pillW, pillH, 8);
+        ctx.roundRect(-pillW * 0.5, -pillH * 0.5, pillW, pillH, 10);
       } else {
         ctx.rect(-pillW * 0.5, -pillH * 0.5, pillW, pillH);
       }
@@ -3046,10 +2978,9 @@ class HanaBattle3DService {
       ctx.stroke();
 
       ctx.fillStyle = isPearly ? '#34d399' : '#f1f5f9';
-      ctx.font = 'bold 8.5px sans-serif';
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      ctx.fillText(`${tooth.label} ${tooth.cleanPct}%`, 0, 0);
+      ctx.fillText(pillText, 0, 0);
       ctx.restore();
 
       ctx.restore();

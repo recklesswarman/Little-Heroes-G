@@ -171,17 +171,17 @@ await test('server: weather cached for an hour and kept on a failed fetch', asyn
   assert.deepEqual(weatherPlaceFromEnv({ WEATHER_LAT: '40.5', WEATHER_LON: '-70.1' }), { lat: 40.5, lon: -70.1 });
   assert.deepEqual(weatherPlaceFromEnv({ WEATHER_LAT: 'x' }), { lat: 42.2459, lon: -71.8059 });
 });
-await test('server: the Pi\'s saved school calendar wins when it is the same year or newer', () => {
+await test('server: the Pi\'s saved school calendar wins when it is the same year or newer', async () => {
   const dir = mkdtempSync(path.join(os.tmpdir(), 'lh-school-'));
   try {
     const file = path.join(dir, 'cal.json');
     const load = createSchoolCalendarLoader({ env: { SCHOOL_CALENDAR_FILE: file } });
-    assert.equal(load(), BUNDLED_SCHOOL_CALENDAR, 'no file yet');
+    assert.equal(await load(), BUNDLED_SCHOOL_CALENDAR, 'no file yet');
     writeFileSync(file, JSON.stringify({ year: '2027-2028', firstDay: '2027-08-30', lastDay: '2028-06-16', days: [{ date: '2027-09-06', label: 'Labor Day' }] }));
-    assert.equal(load().year, '2027-2028');
+    assert.equal((await load()).year, '2027-2028');
     assert.equal(chooseSchoolCalendar({ firstDay: '2025-08-27', lastDay: '2026-06-17', days: [] }), BUNDLED_SCHOOL_CALENDAR, 'older year ignored');
     writeFileSync(file, 'not json');
-    assert.equal(createSchoolCalendarLoader({ env: { SCHOOL_CALENDAR_FILE: file } })(), BUNDLED_SCHOOL_CALENDAR);
+    assert.equal(await createSchoolCalendarLoader({ env: { SCHOOL_CALENDAR_FILE: file } })(), BUNDLED_SCHOOL_CALENDAR);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

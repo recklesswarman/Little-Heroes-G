@@ -5,6 +5,7 @@
 //   WEATHER_LAT / WEATHER_LON   where to forecast (default: Canterbury Street Magnet, Worcester)
 //   WEATHER_DISABLED=true       turn it off
 import { openMeteoUrl, parseOpenMeteo, DEFAULT_WEATHER_PLACE } from '../shared/weather.js';
+import { logger } from './logger.js';
 
 const TTL_MS = 60 * 60 * 1000;
 const STALE_MS = 6 * TTL_MS;
@@ -34,7 +35,7 @@ export function createWeatherService({ env = process.env, fetchImpl = globalThis
       cache = { at: now(), body, failedAt: 0 };
       return body;
     } catch (err) {
-      console.warn('Weather unavailable:', err?.message || err);
+      logger.warn('Weather unavailable', { event: 'weather_fetch_error', error: String(err?.message || err).slice(0, 300) });
       cache.failedAt = now();
       return cache.body && now() - cache.at < STALE_MS ? cache.body : null;
     }

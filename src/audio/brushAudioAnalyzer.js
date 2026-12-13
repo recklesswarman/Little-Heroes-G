@@ -50,7 +50,7 @@ class BrushAudioAnalyzer {
         this.isExternalStream = false;
       }
 
-      const AudioContextClass = window.AudioContext || window.webkitAudioContext;
+      const AudioContextClass = window.AudioContext;
       if (!AudioContextClass) return false;
 
       this.audioCtx = new AudioContextClass();

@@ -78,12 +78,18 @@ await check('server turns tone and focus areas into a safe prompt suffix', async
   expect(parentRulesPromptSuffix({ tone: 'evil' }) === '' && parentRulesPromptSuffix(null) === '', 'unknown tone not ignored');
 });
 
-await check('Save Rules sends only companion rules (never the PIN)', async () => {
+await check('Save Rules sends householdCode and only companion rules (never the PIN)', async () => {
   const view = fs.readFileSync(path.join(ROOT, 'src/views/ParentPortalView.js'), 'utf8');
   const i = view.indexOf('updateCompanionSettings(');
   expect(i > 0, 'updateCompanionSettings call not found');
   const call = view.slice(i, i + 300);
   expect(!/pin/i.test(call), `PIN still sent: ${call}`);
+  expect(/householdCode/.test(call), `householdCode not passed: ${call}`);
+  const svc = fs.readFileSync(path.join(ROOT, 'src/services/cloudFunctionsService.js'), 'utf8');
+  const si = svc.indexOf('async updateCompanionSettings(');
+  expect(si > 0, 'cloudFunctionsService.updateCompanionSettings not found');
+  const svcBody = svc.slice(si, si + 350);
+  expect(/householdCode/.test(svcBody), `cloudFunctionsService does not forward householdCode: ${svcBody}`);
 });
 
 finish('companion rules');

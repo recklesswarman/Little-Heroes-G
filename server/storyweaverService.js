@@ -10,10 +10,19 @@ const CACHE_TTL_MS = 6 * 60 * 60 * 1000;
 const MAX_CACHE_ENTRIES = 100;
 const cache = new Map();
 
-export async function searchStoryWeaverBooks({ level, page = 1, perPage = 12 } = {}, fetchImpl = globalThis.fetch) {
+function isAudioOnlyEnabled(flag) {
+  return flag === true || flag === 1 || flag === '1' || flag === 'true';
+}
+
+export async function searchStoryWeaverBooks({ level, page = 1, perPage = 12, audioOnly = false } = {}, fetchImpl = globalThis.fetch) {
   const url = buildStoryWeaverSearchUrl({ level, page, perPage });
+  const filterAudio = isAudioOnlyEnabled(audioOnly);
   const hit = cache.get(url);
-  if (hit && Date.now() - hit.at < CACHE_TTL_MS) return hit.value;
+  if (hit && Date.now() - hit.at < CACHE_TTL_MS) {
+    return filterAudio
+      ? { ...hit.value, books: hit.value.books.filter(b => b.hasAudio) }
+      : hit.value;
+  }
 
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 10_000);
@@ -34,7 +43,9 @@ export async function searchStoryWeaverBooks({ level, page = 1, perPage = 12 } =
     };
     if (cache.size >= MAX_CACHE_ENTRIES) cache.delete(cache.keys().next().value);
     cache.set(url, { at: Date.now(), value });
-    return value;
+    return filterAudio
+      ? { ...value, books: value.books.filter(b => b.hasAudio) }
+      : value;
   } finally {
     clearTimeout(timer);
   }
@@ -44,7 +55,11 @@ export async function searchStoryWeaverBooks({ level, page = 1, perPage = 12 } =
 export async function handleStoryWeaverBooksRequest(req, res) {
   try {
     const query = req.query || Object.fromEntries(new URL(req.url, 'http://localhost').searchParams);
-    const result = await searchStoryWeaverBooks({ level: query.level, page: query.page });
+    const result = await searchStoryWeaverBooks({
+      level: query.level,
+      page: query.page,
+      audioOnly: isAudioOnlyEnabled(query.audioOnly)
+    });
     res.setHeader?.('Cache-Control', 'public, max-age=3600');
     return res.status(200).json({ ok: true, ...result });
   } catch (err) {

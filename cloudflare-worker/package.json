@@ -10,6 +10,6 @@
     "tail": "wrangler tail"
   },
   "dependencies": {
-    "wrangler": "^4.152.0"
+    "wrangler": "^4.172.0"
   }
 }

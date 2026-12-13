@@ -128,7 +128,13 @@ export function renderProfileView() {
   const allPets = state.pets || [];
   const activePet = allPets.find(p => String(p.id) === activePetId || p.key === activePetId) || getPetById(activePetId) || PETS_DATABASE[0];
   const petLevel = store.getPetLevel(activePet.id);
-  const unlockedPetsCount = (currentHero.unlockedPetIds || ['1']).length;
+  const unlockedPetsCount = (currentHero.unlockedPetIds || []).length;
+  const activeDifficulty = (currentHero.gameDifficulty || 'medium').toLowerCase();
+  const difficultyOptions = [
+    { id: 'easy', label: 'Easy (Toddler 3-4)' },
+    { id: 'medium', label: 'Medium (5-6)' },
+    { id: 'hard', label: 'Hard (7-9)' }
+  ];
 
   return `
     <div class="max-w-4xl mx-auto px-4 pt-4 pb-32 flex flex-col gap-6 animate-fade-in select-none">
@@ -195,6 +201,59 @@ export function renderProfileView() {
                 <span class="material-symbols-outlined text-sm">school</span>
                 Level: ${currentHero.gameDifficulty === 'easy' ? 'Easy (Toddler 3-4)' : currentHero.gameDifficulty === 'hard' ? 'Hard (7-9)' : 'Medium (5-6)'}
               </span>
+            </div>
+
+            <!-- Inline Hero Name & Learning Tier Personalization (No Parent PIN Required) -->
+            <div class="mt-3 flex flex-col gap-2.5 bg-slate-950/45 border border-white/15 rounded-2xl p-3 max-w-xl">
+              <div class="flex flex-col sm:flex-row sm:items-center gap-2">
+                <label for="profile-hero-name-input" class="text-[11px] font-black uppercase tracking-wider text-white/80 shrink-0">
+                  Hero Name
+                </label>
+                <div class="flex items-center gap-2 flex-1 min-w-0">
+                  <input
+                    id="profile-hero-name-input"
+                    type="text"
+                    maxlength="32"
+                    value="${escapeHtml(currentHero.name)}"
+                    placeholder="Enter hero name"
+                    class="flex-1 min-w-0 min-h-[44px] px-3.5 py-2 rounded-xl bg-slate-900/80 border-2 border-white/20 focus:border-primary focus:outline-none text-sm font-bold text-white placeholder:text-white/40"
+                  />
+                  <button
+                    id="profile-save-name-btn"
+                    type="button"
+                    class="min-h-[44px] px-4 py-2 rounded-xl bg-primary text-on-primary font-headline text-xs font-black active:scale-95 transition-transform shrink-0 cursor-pointer"
+                  >
+                    Save
+                  </button>
+                </div>
+              </div>
+
+              <div class="flex flex-col gap-1.5">
+                <span class="text-[11px] font-black uppercase tracking-wider text-white/80">
+                  Learning Tier
+                </span>
+                <div class="flex flex-wrap gap-2" role="group" aria-label="Learning Tier">
+                  ${difficultyOptions
+                    .map((opt) => {
+                      const isSelected = activeDifficulty === opt.id;
+                      return `
+                        <button
+                          type="button"
+                          data-profile-difficulty="${opt.id}"
+                          aria-pressed="${isSelected}"
+                          class="profile-difficulty-btn min-h-[44px] px-3.5 py-2 rounded-xl text-xs font-black border-2 transition-all active:scale-95 cursor-pointer ${
+                            isSelected
+                              ? 'bg-emerald-500 text-slate-950 border-emerald-400 shadow-sm'
+                              : 'bg-slate-900/70 text-white/85 border-white/20 hover:border-white/40'
+                          }"
+                        >
+                          ${opt.label}
+                        </button>
+                      `;
+                    })
+                    .join('')}
+                </div>
+              </div>
             </div>
 
             <!-- Profile Photo Upload & Options Buttons -->
@@ -286,7 +345,7 @@ export function renderProfileView() {
               const isSelected = currentHero.id === h.id;
               const kidDiff = h.gameDifficulty || 'medium';
               const hPetId = String(h.activePetId || (h.unlockedPetIds?.[0] || '1'));
-              const hPet = PETS_DATABASE.find((p) => String(p.id) === hPetId) || PETS_DATABASE[0];
+              const hPet = allPets.find((p) => String(p.id) === hPetId) || PETS_DATABASE[0];
 
               return `
               <button data-hero-id="${h.id}" class="select-hero-btn bg-surface-container rounded-3xl p-4 border-3 ${
@@ -353,58 +412,55 @@ export function renderProfileView() {
         </div>
 
         <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5 mt-1">
-          ${profileThemes.map(theme => {
-            const isUnlocked = unlockedThemes.includes(theme.id);
-            const isEquipped = currentHero.equippedProfileTheme === theme.id;
+          ${(() => {
+            const ownedThemes = profileThemes.filter(theme => unlockedThemes.includes(theme.id));
+            const displayThemes = ownedThemes.length > 0
+              ? ownedThemes
+              : profileThemes.filter(theme => theme.id === currentHero.equippedProfileTheme).slice(0, 1);
 
-            return `
-              <div class="bg-linear-to-br ${theme.bgGradient} rounded-3xl p-4 border-2 ${isEquipped ? 'border-primary shadow-[0_0_16px_rgba(46,204,113,0.5)] ring-2 ring-primary' : 'border-white/10'} flex flex-col justify-between gap-3 text-left">
-                <div class="flex items-start justify-between">
-                  <div class="w-10 h-10 rounded-xl bg-surface-container/60 backdrop-blur-md flex items-center justify-center text-xl shadow-sm" style="color: ${theme.primaryColor};">
-                    <span class="material-symbols-outlined">${theme.badgeIcon}</span>
+            return displayThemes.map(theme => {
+              const isEquipped = currentHero.equippedProfileTheme === theme.id;
+
+              return `
+                <div class="bg-linear-to-br ${theme.bgGradient} rounded-3xl p-4 border-2 ${isEquipped ? 'border-primary shadow-[0_0_16px_rgba(46,204,113,0.5)] ring-2 ring-primary' : 'border-white/10'} flex flex-col justify-between gap-3 text-left">
+                  <div class="flex items-start justify-between">
+                    <div class="w-10 h-10 rounded-xl bg-surface-container/60 backdrop-blur-md flex items-center justify-center text-xl shadow-sm" style="color: ${theme.primaryColor};">
+                      <span class="material-symbols-outlined">${theme.badgeIcon}</span>
+                    </div>
+                    
+                    ${isEquipped ? `
+                      <span class="bg-primary text-on-primary font-headline text-[9px] font-black px-2 py-0.5 rounded-full uppercase shadow-sm">
+                        Active Theme
+                      </span>
+                    ` : `
+                      <span class="bg-white/20 text-white font-headline text-[9px] font-black px-2 py-0.5 rounded-full uppercase">
+                        Unlocked
+                      </span>
+                    `}
                   </div>
-                  
-                  ${isEquipped ? `
-                    <span class="bg-primary text-on-primary font-headline text-[9px] font-black px-2 py-0.5 rounded-full uppercase shadow-sm">
-                      Active Theme
-                    </span>
-                  ` : isUnlocked ? `
-                    <span class="bg-white/20 text-white font-headline text-[9px] font-black px-2 py-0.5 rounded-full uppercase">
-                      Unlocked
-                    </span>
-                  ` : `
-                    <span class="bg-secondary/30 text-secondary border border-secondary/50 font-headline text-[10px] font-black px-2 py-0.5 rounded-full">
-                      🪙 ${theme.costCoins}
-                    </span>
-                  `}
-                </div>
 
-                <div>
-                  <h3 class="font-headline text-sm font-black text-white">${theme.name}</h3>
-                  <p class="text-[11px] text-white/70 font-medium line-clamp-2">${theme.desc}</p>
-                </div>
+                  <div>
+                    <h3 class="font-headline text-sm font-black text-white">${theme.name}</h3>
+                    <p class="text-[11px] text-white/70 font-medium line-clamp-2">${theme.desc}</p>
+                  </div>
 
-                <div class="pt-2 border-t border-white/15 flex items-center justify-between">
-                  <span class="text-[9px] font-black text-white/50 uppercase">${theme.bannerPattern} Skin</span>
-                  
-                  ${isEquipped ? `
-                    <button class="bg-surface-container/50 text-white/40 text-xs font-black px-3 py-1.5 rounded-xl cursor-default min-h-[44px] inline-flex items-center justify-center">
-                      Equipped
-                    </button>
-                  ` : isUnlocked ? `
-                    <button data-equip-theme-id="${theme.id}" class="profile-equip-theme-btn bg-primary text-on-primary font-headline text-xs font-black px-4 py-1.5 rounded-xl chunky-btn-sm hover:brightness-110 active:scale-95 shadow-sm min-h-[44px] inline-flex items-center justify-center">
-                      Equip
-                    </button>
-                  ` : `
-                    <button data-buy-theme-id="${theme.id}" class="profile-buy-theme-btn bg-secondary text-on-secondary font-headline text-xs font-black px-3.5 py-1.5 rounded-xl chunky-btn-sm hover:brightness-110 active:scale-95 shadow-sm inline-flex items-center justify-center gap-1 min-h-[44px]">
-                      <span>Unlock</span>
-                      <span class="text-[10px]">🪙 ${theme.costCoins}</span>
-                    </button>
-                  `}
+                  <div class="pt-2 border-t border-white/15 flex items-center justify-between">
+                    <span class="text-[9px] font-black text-white/50 uppercase">${theme.bannerPattern} Skin</span>
+                    
+                    ${isEquipped ? `
+                      <button class="bg-surface-container/50 text-white/40 text-xs font-black px-3 py-1.5 rounded-xl cursor-default min-h-[44px] inline-flex items-center justify-center">
+                        Equipped
+                      </button>
+                    ` : `
+                      <button data-equip-theme-id="${theme.id}" class="profile-equip-theme-btn bg-primary text-on-primary font-headline text-xs font-black px-4 py-1.5 rounded-xl chunky-btn-sm hover:brightness-110 active:scale-95 shadow-sm min-h-[44px] inline-flex items-center justify-center">
+                        Equip
+                      </button>
+                    `}
+                  </div>
                 </div>
-              </div>
-            `;
-          }).join('')}
+              `;
+            }).join('');
+          })()}
         </div>
       </div>
 
@@ -478,16 +534,6 @@ export function attachProfileListeners() {
       const themeId = btn.getAttribute('data-equip-theme-id');
       if (themeId) {
         store.equipProfileTheme(themeId);
-      }
-    });
-  });
-
-  // Buy locked theme directly
-  document.querySelectorAll('.profile-buy-theme-btn').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      const themeId = btn.getAttribute('data-buy-theme-id');
-      if (themeId) {
-        store.buyProfileTheme(themeId);
       }
     });
   });
@@ -567,6 +613,47 @@ export function attachProfileListeners() {
     sheetState.checking = false;
     sheetState.checkFailed = !check;
     store.notify();
+  });
+
+  // Inline Hero Name Editing (updates selectedHero and heroes[0] immediately without Parent PIN)
+  const heroNameInput = document.getElementById('profile-hero-name-input');
+  const saveNameBtn = document.getElementById('profile-save-name-btn');
+  const commitHeroName = () => {
+    if (!heroNameInput) return;
+    const nextName = heroNameInput.value.trim();
+    const hero = store.getState().selectedHero;
+    if (!hero || !nextName || nextName === hero.name) return;
+    store.editHero(hero.id, { name: nextName });
+    store.notify();
+  };
+  if (saveNameBtn) {
+    saveNameBtn.addEventListener('click', () => {
+      Sound.click();
+      commitHeroName();
+    });
+  }
+  if (heroNameInput) {
+    heroNameInput.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        commitHeroName();
+      }
+    });
+    heroNameInput.addEventListener('blur', () => {
+      commitHeroName();
+    });
+  }
+
+  // Inline Learning Tier Selector (updates selectedHero and heroes[0] immediately without Parent PIN)
+  document.querySelectorAll('.profile-difficulty-btn').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const nextTier = btn.getAttribute('data-profile-difficulty');
+      const hero = store.getState().selectedHero;
+      if (!hero || !nextTier || !['easy', 'medium', 'hard'].includes(nextTier)) return;
+      Sound.click();
+      store.editHero(hero.id, { gameDifficulty: nextTier });
+      store.notify();
+    });
   });
 
   // Reset Photo to Default 3D Avatar

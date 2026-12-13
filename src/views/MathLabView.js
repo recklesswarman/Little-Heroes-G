@@ -6,6 +6,7 @@ import { escapeHtml } from '../utils/escapeHtml.js';
 import { Sound } from '../audio/sfx.js';
 import { serverApiUrl, getServerApiBase } from '../services/serverApi.js';
 import { PHET_SIMS, PHET_CREDIT, phetSimUrl } from '../../shared/phetSims.js';
+import { MATH_SIM_STANDARDS } from '../services/adaptiveMasteryEngine.js';
 
 const lab = { open: '', localIds: [], checked: false };
 
@@ -25,8 +26,8 @@ async function checkLocalSims() {
 }
 
 /** Kindergarten sims first for a younger kid, the rest after. */
-function orderedSims(hero) {
-  const young = Number(hero?.age) <= 5 || hero?.difficulty === 'easy';
+export function orderedSims(hero) {
+  const young = hero?.gameDifficulty === 'easy';
   return young ? [...PHET_SIMS].sort((a, b) => Number(b.grade.startsWith('K')) - Number(a.grade.startsWith('K'))) : PHET_SIMS;
 }
 
@@ -76,11 +77,17 @@ export function attachMathLabListeners() {
   });
   document.querySelectorAll('[data-math-lab-sim]').forEach((btn) => btn.addEventListener('click', () => {
     Sound.bloop();
-    lab.open = btn.getAttribute('data-math-lab-sim');
+    const simId = btn.getAttribute('data-math-lab-sim');
+    lab.open = simId;
+    store.recordPracticeExposure({
+      skillKeys: MATH_SIM_STANDARDS[simId] || ['K.CC.B.5'],
+      kind: 'math_sim',
+      itemId: simId
+    });
     store.notify();
   }));
   document.getElementById('math-lab-dash-btn')?.addEventListener('click', () => {
     Sound.bloop();
-    store.navigate('world_map');
+    store.navigate('world_map', { gameId: 'rex_number_dash' });
   });
 }

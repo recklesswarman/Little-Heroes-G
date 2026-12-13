@@ -230,7 +230,12 @@ await check('model errors are logged with their message, not swallowed', async (
   const request = buildRequest({ heroName: HERO }, { realm, moral });
   const warnings = [];
   const realWarn = console.warn;
+  const realStderrWrite = process.stderr.write.bind(process.stderr);
   console.warn = (...args) => warnings.push(args.join(' '));
+  process.stderr.write = (chunk, ...rest) => {
+    warnings.push(String(chunk));
+    return realStderrWrite(chunk, ...rest);
+  };
   try {
     const generate = scripted([new Error('models/gemini-2.5-flash is not found')]);
     const out = await generateBedtimeChapter({ generate, request, chapterIndex: 0, proceduralChapter: proc(request) });
@@ -238,6 +243,7 @@ await check('model errors are logged with their message, not swallowed', async (
     assert.deepStrictEqual(out.issues, ['generation-error']);
   } finally {
     console.warn = realWarn;
+    process.stderr.write = realStderrWrite;
   }
   assert.ok(warnings.some(w => w.includes('is not found')), `no warning carried the error: ${warnings.join(' | ')}`);
 });

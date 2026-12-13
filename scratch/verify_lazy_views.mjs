@@ -42,7 +42,7 @@ await test('every registered screen is used, and every screen file is reachable'
   const used = new Set([...lazyCalls.map((c) => c[0]), 'fridge']);
   for (const key of LAZY_VIEW_KEYS) assert.ok(used.has(key), `${key} is opened somewhere in main.js`);
   const registry = readFileSync('src/views/viewRegistry.js', 'utf8');
-  const helpers = new Set(['DashboardView', 'viewRegistry', 'fridgeViewNames', 'QuestMapView', 'PetPenView', 'MealPlannerPanel', 'StoryControlsPanel', 'TabletInternetCard', 'WeeklyReportCard', 'readAlongPanel']);
+  const helpers = new Set(['DashboardView', 'viewRegistry', 'fridgeViewNames', 'QuestMapView', 'PetPenView', 'MealPlannerPanel', 'SettingsTabPanel', 'StoryControlsPanel', 'TabletInternetCard', 'WeeklyReportCard', 'readAlongPanel']);
   for (const file of readdirSync('src/views')) {
     const name = file.replace(/\.js$/, '');
     if (helpers.has(name)) continue;
@@ -72,9 +72,12 @@ await test('the fridge route names live outside the fridge screen (still re-expo
 });
 
 await test('Rex is fetched from one address: the face and body canvases match the rest of the app', () => {
+  const helperSrc = readFileSync('src/utils/petCanvasRendering.js', 'utf8');
+  assert.ok(helperSrc.includes('const petImgSrc = `assets/pets/${safePetKey}.webp`;'), 'src/utils/petCanvasRendering.js');
+  assert.ok(!helperSrc.includes('resolvePublicAssetUrl('), 'src/utils/petCanvasRendering.js adds no ?v= version tag');
   for (const file of ['src/services/petSkeletalFaceService.js', 'src/services/petSkeletalBodyService.js']) {
     const src = readFileSync(file, 'utf8');
-    assert.ok(src.includes('const petImgSrc = `assets/pets/${safePetKey}.webp`;'), file);
+    assert.ok(src.includes('createPetSpriteCache('), `${file} uses shared pet sprite cache`);
     assert.ok(!src.includes('resolvePublicAssetUrl('), `${file} adds no ?v= version tag`);
   }
 });

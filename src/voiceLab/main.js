@@ -54,7 +54,7 @@ const shortError = err => String(err?.message || err).replace(/\s+/g, ' ').slice
 const secs = ms => `${(ms / 1000).toFixed(1)}s`;
 
 async function blobToWav(blob) {
-  const ctx = new (window.AudioContext || window.webkitAudioContext)();
+  const ctx = new window.AudioContext();
   try {
     const decoded = await ctx.decodeAudioData(await blob.arrayBuffer());
     const mono = resampleMono(toMono(decoded), decoded.sampleRate, 16000);

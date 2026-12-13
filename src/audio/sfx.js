@@ -257,7 +257,7 @@ function getLullabyMasterGain(context) {
 function getAudioContext() {
   if (typeof window === 'undefined') return null;
   if (!audioCtx) {
-    const AudioContext = window.AudioContext || window.webkitAudioContext;
+    const AudioContext = window.AudioContext;
     if (AudioContext) {
       audioCtx = new AudioContext();
     }

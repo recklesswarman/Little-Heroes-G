@@ -188,7 +188,10 @@ async function runTests() {
     // never matched the real waypoint id, so the last Today's Path stop
     // always fell through to a generic "COMPLETE HABIT" button instead.
     console.log('\n--- 7c. Regression: Final Waypoint Bedtime Story Button ---');
-    const allChoreKeys = PATH_OF_VALOR_WAYPOINTS.filter(w => w.id !== 'wp_bedtime').map(w => w.choreKey);
+    const allChoreKeys = (typeof store.getDynamicWaypoints === 'function'
+      ? store.getDynamicWaypoints(heroForExploitCheck)
+      : PATH_OF_VALOR_WAYPOINTS
+    ).filter(w => w.id !== 'wp_bedtime').map(w => w.choreKey);
     store.state.taskCompletionLogs = allChoreKeys.map((k, i) => ({
       id: 'regress_bedtime_' + i,
       taskId: k,

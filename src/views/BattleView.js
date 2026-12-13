@@ -2,6 +2,7 @@ import { hanaBattle3DService } from '../services/hanaBattle3DService.js';
 import { store } from '../state/store.js';
 import { Sound } from '../audio/sfx.js';
 import { escapeHtml } from '../utils/escapeHtml.js';
+import { safeImageUrl } from '../utils/safeImageUrl.js';
 import confetti from 'canvas-confetti';
 import { voicePrompts } from '../utils/voicePrompts.js';
 import { HYGIENE_BOSSES, DENTAL_BADGES, DENTAL_QUADRANTS, getDentalQuadrant, SUGAR_ATTACK_HAZARDS, getSugarHazardById } from '../data/hygieneBossesData.js';
@@ -11,7 +12,19 @@ import { DIGITAL_REWARDS_CATALOG } from '../data/digitalRewardsCatalog.js';
 import { getBattleCoachAdvice } from '../services/heroAgentService.js';
 import { resolvePublicAssetUrl } from '../utils/assetUrl.js';
 import { safeConfetti } from '../utils/safeConfetti.js';
-import { speakHype } from '../services/announcerService.js';
+import { speakHype, maybeSpeakIdleEncouragement, resetAnnouncerHitCounter } from '../services/announcerService.js';
+import { resolveSettingValue } from '../data/parentSettingsSchema.js';
+import { sensorPermissionService } from '../services/sensorPermissionService.js';
+import { renderPermissionPrimerCard } from '../components/PermissionPrimerCard.js';
+
+// How long a brushing battle lasts. A boss crafted in the Studio keeps the
+// length the parent picked for it; every other boss uses the household default
+// from the Parent Panel (parentSettings.arBattleDuration).
+export function getBattleDurationSec(boss, parentSettings = store.getState().parentSettings) {
+  const own = Number(boss?.battleDurationSec);
+  if (own > 0) return own;
+  return resolveSettingValue('arBattleDuration', parentSettings || {});
+}
 
 const sugarVillainEscapedImg = new URL('../assets/sugar_villain_escaped.jpg', import.meta.url).href;
 
@@ -60,6 +73,24 @@ let isRhythmBeatActive = true;
 let isIntroCountingDown = false;
 let currentSugarHazard = null;
 
+// ================= Rotating YouTube Song PiP (battle intro + ambiance) =================
+// Curated kid-brushing songs from other channels. These are standard YouTube
+// embeds, so ads always remain possible -- that's outside what this app can
+// control -- but using bare video IDs (no playlist/radio params) at least
+// keeps autoplay from wandering into an unrelated "Up Next" video.
+const BATTLE_VIDEO_IDS = ['gdcn9KbNTQY', 'wCio_xVlgQ0', '3X4Udn7lbuY', 'Ek7SaRfqvB4'];
+
+// The toothbrush battle (timers/sensors/scoring) starts this many seconds
+// after the battle screen opens, giving the PiP song's hook (most of these
+// kick in ~10s) time to play first. Append ?battleVideoDelay=<seconds> to the
+// URL to retune/retest the timing without editing code.
+const DEFAULT_BATTLE_VIDEO_INTRO_DELAY_SEC = 15;
+let battleVideoRemainingIds = [...BATTLE_VIDEO_IDS];
+let battleVideoCurrentId = null;
+let battleVideoPlayer = null;
+let battleIntroPending = false;
+let battleIntroTimeoutId = null;
+
 export function setExplicitBossSelection(val = true) {
   hasExplicitBossSelection = val;
   if (!val) sessionRotatedBossId = null;
@@ -103,6 +134,11 @@ let sensorInitToken = 0;
 let sensorAbortEpoch = 0;
 let sensorMode = 'initializing'; // 'initializing' | 'vision' | 'audio' | 'fallback'
 let isFallbackManualOverride = false;
+let isAwaitingPreflight = false;
+let preflightMode = 'primer'; // 'primer' | 'denied' | 'busy' | 'not_found' | 'unsupported'
+let preflightCheckToken = 0;
+let sensorErrorState = null; // normalized result from sensorPermissionService.classifySensorError
+let isSensorRecoveryOpen = false;
 let visionSnapshot = brushVisionTracker.getSnapshot();
 
 // Acoustic Mic State
@@ -127,6 +163,13 @@ let lastFoamSplashImpactAt = 0;
 let volleyCount = 0;
 let autoAssistInterval = null;
 let isAutoAssistPulseActive = false;
+// Simulate Battle mode (Parent Portal > Settings): drives the existing
+// Hero Shield / Non-Camera fallback auto-assist hands-free, and additionally
+// resolves deflect flurries and activates the Minty Shield on its own, so a
+// parent can watch a full battle play out -- sound on, no toothbrush or
+// camera -- to preview in-progress visual/gameplay changes.
+let simulationDriverInterval = null;
+let isSimulationModeActive = false;
 let totalScrubHits = 0;
 let currentCombo = 0;
 let isPointerScrubbing = false;
@@ -226,6 +269,8 @@ export function getBattleTelemetryState() {
     isMicActive,
     isMicScrubbing,
     isFallbackManualOverride,
+    isAwaitingPreflight,
+    sensorErrorKind: sensorErrorState?.kind || null,
     cameraError: cameraError ? { name: cameraError.name || 'Error', message: cameraError.message || '' } : null,
     visionSnapshot: { ...visionSnapshot },
     currentCombo,
@@ -279,7 +324,8 @@ export function getBattleBoss(bossId) {
       rewardXP: foundCustom.rewardXP || 120,
       rewardSparks: 20,
       cleansedTitle: `Friendly Cleansed ${foundCustom.name} 🌟`,
-      battleDurationSec: foundCustom.battleDurationSec || 120,
+      // The length the parent picked when crafting this boss (null = household default).
+      battleDurationSec: Number(foundCustom.battleDurationSec) || null,
       attackType: foundCustom.attackType || 'caramel_bomb'
     };
   }
@@ -357,6 +403,194 @@ function checkLaserToothbrushEquipped() {
   return getActiveCombatWeapon().hasWeapon;
 }
 
+function getBattleVideoIntroDelayMs() {
+  if (typeof window !== 'undefined' && window.location?.search) {
+    const override = parseFloat(new URLSearchParams(window.location.search).get('battleVideoDelay'));
+    if (Number.isFinite(override) && override >= 0) return override * 1000;
+  }
+  return DEFAULT_BATTLE_VIDEO_INTRO_DELAY_SEC * 1000;
+}
+
+function pickBattleVideoId() {
+  const pool = battleVideoRemainingIds.length ? battleVideoRemainingIds : BATTLE_VIDEO_IDS;
+  return pool[Math.floor(Math.random() * pool.length)];
+}
+
+function ensureYouTubeApiLoaded(onReady) {
+  if (typeof window === 'undefined' || typeof document === 'undefined') return;
+  if (window.YT && typeof window.YT.Player === 'function') {
+    onReady();
+    return;
+  }
+  const previousCallback = window.onYouTubeIframeAPIReady;
+  window.onYouTubeIframeAPIReady = () => {
+    if (typeof previousCallback === 'function') previousCallback();
+    onReady();
+  };
+  if (document.head && typeof document.head.appendChild === 'function' && !document.getElementById('youtube-iframe-api-script')) {
+    const script = document.createElement('script');
+    script.id = 'youtube-iframe-api-script';
+    script.src = 'https://www.youtube.com/iframe_api';
+    document.head.appendChild(script);
+  }
+}
+
+function createBattleVideoPlayer() {
+  if (typeof window === 'undefined' || typeof document === 'undefined') return;
+  if (!window.YT || typeof window.YT.Player !== 'function' || !battleVideoCurrentId) return;
+  const target = document.getElementById('battle-video-pip-player');
+  if (!target) return;
+  try {
+    battleVideoPlayer?.destroy?.();
+  } catch { /* already gone */ }
+  battleVideoPlayer = new window.YT.Player('battle-video-pip-player', {
+    videoId: battleVideoCurrentId,
+    playerVars: { autoplay: 1, mute: 0, controls: 0, playsinline: 1, modestbranding: 1, rel: 0 },
+    events: {
+      onError: () => retryBattleVideoWithNextId(),
+      onStateChange: (event) => setBattleVideoPipToggleIcon(event.data === 1)
+    }
+  });
+}
+
+// Browsers can -- and kids-mode WebViews often do -- block autoplay-with-sound
+// even on a battle launch that starts from a real tap, so the PiP always
+// needs a way to start/stop it by hand, not just rely on autoplay succeeding.
+function setBattleVideoPipToggleIcon(isPlaying) {
+  if (typeof document === 'undefined') return;
+  const icon = document.getElementById('battle-video-pip-toggle-icon');
+  if (icon) icon.textContent = isPlaying ? '⏸️' : '▶️';
+}
+
+function toggleBattleVideoPip() {
+  if (!battleVideoPlayer || typeof battleVideoPlayer.getPlayerState !== 'function') return;
+  const isPlaying = battleVideoPlayer.getPlayerState() === 1;
+  if (isPlaying) {
+    battleVideoPlayer.pauseVideo?.();
+  } else {
+    battleVideoPlayer.playVideo?.();
+  }
+}
+
+// A battle-launch is in flight whenever the PiP slot exists in the DOM, so
+// skip failed IDs just for the rest of THIS battle launch rather than
+// mutating the shared default list.
+function retryBattleVideoWithNextId() {
+  battleVideoRemainingIds = battleVideoRemainingIds.filter(id => id !== battleVideoCurrentId);
+  if (!battleVideoRemainingIds.length) return; // every video failed -- battle proceeds with no PiP song
+  battleVideoCurrentId = pickBattleVideoId();
+  createBattleVideoPlayer();
+}
+
+// Lives as a direct child of <body>, outside #app, because every view
+// re-render in this codebase is a full app.innerHTML replace with no DOM
+// diffing (see main.js) -- a YouTube iframe mounted inside that template
+// would get torn down (and the song would stop) the instant anything
+// triggers a re-render, including startBattle() itself. A body-level node
+// survives every one of those replaces untouched. syncCanvasHudInset()
+// repositions it every render to track the actual HUD height so it never
+// sits under the boss HP card.
+function ensureBattleVideoPipRoot() {
+  if (typeof document === 'undefined' || !document.body) return null;
+  let root = document.getElementById('battle-video-pip-root');
+  if (!root) {
+    root = document.createElement('div');
+    root.id = 'battle-video-pip-root';
+    root.className = 'fixed z-45 w-20 h-14 sm:w-28 sm:h-20 rounded-xl overflow-hidden border-2 border-cyan-300/70 shadow-[0_0_14px_rgba(6,182,212,0.55)] bg-slate-950 pointer-events-none';
+    root.style.right = '8px';
+    root.style.top = '160px';
+    document.body.appendChild(root);
+  }
+  return root;
+}
+
+function mountBattleVideoPip() {
+  const root = ensureBattleVideoPipRoot();
+  if (!root) return;
+  battleVideoRemainingIds = [...BATTLE_VIDEO_IDS];
+  battleVideoCurrentId = pickBattleVideoId();
+  // The toggle button is a sibling of the player div, not a child of it --
+  // YT.Player replaces its target element outright when the iframe mounts,
+  // so anything nested inside #battle-video-pip-player would be destroyed
+  // along with it.
+  root.innerHTML = `
+    <div id="battle-video-pip-player" class="w-full h-full pointer-events-none"></div>
+    <button id="battle-video-pip-toggle" type="button" aria-label="Play or pause the battle song" class="absolute bottom-1 right-1 w-6 h-6 rounded-full bg-slate-950/85 border border-cyan-300/70 flex items-center justify-center text-[11px] pointer-events-auto cursor-pointer">
+      <span id="battle-video-pip-toggle-icon">▶️</span>
+    </button>
+  `;
+  const toggleBtn = document.getElementById('battle-video-pip-toggle');
+  if (toggleBtn) toggleBtn.onclick = toggleBattleVideoPip;
+  ensureYouTubeApiLoaded(createBattleVideoPlayer);
+  // Position it immediately against the header that's on screen right now --
+  // attachBattleListeners()'s own syncCanvasHudInset() call may run before
+  // this root even exists (e.g. the async camera-preflight path), so don't
+  // wait for the next render to get it out from under the HUD.
+  syncCanvasHudInset();
+}
+
+function destroyBattleVideoPip() {
+  try {
+    battleVideoPlayer?.destroy?.();
+  } catch { /* already gone */ }
+  battleVideoPlayer = null;
+  battleVideoCurrentId = null;
+  if (typeof document !== 'undefined') {
+    const root = document.getElementById('battle-video-pip-root');
+    if (root && typeof root.remove === 'function') root.remove();
+  }
+}
+
+// Duck the PiP song's volume while a hype line speaks (announcerService.js's
+// 'battle-hype-start'/'-end' events) so the line is heard instead of buried
+// under, or talking over, the music. A no-op whenever no PiP song is playing.
+const BATTLE_VIDEO_DUCK_VOLUME = 25;
+const BATTLE_VIDEO_NORMAL_VOLUME = 100;
+function duckBattleVideoForHype() {
+  try { battleVideoPlayer?.setVolume?.(BATTLE_VIDEO_DUCK_VOLUME); } catch { /* PiP song not playing */ }
+}
+function restoreBattleVideoVolume() {
+  try { battleVideoPlayer?.setVolume?.(BATTLE_VIDEO_NORMAL_VOLUME); } catch { /* PiP song not playing */ }
+}
+if (typeof window !== 'undefined') {
+  window.addEventListener('battle-hype-start', duckBattleVideoForHype);
+  window.addEventListener('battle-hype-end', restoreBattleVideoVolume);
+}
+
+function cancelBattleIntro() {
+  if (battleIntroTimeoutId) {
+    clearTimeout(battleIntroTimeoutId);
+    battleIntroTimeoutId = null;
+  }
+  battleIntroPending = false;
+  destroyBattleVideoPip();
+}
+
+// Called from the production UI flow (preflight callbacks, retry/rematch
+// buttons) in place of startBattle() directly, so the kid sees the PiP song
+// playing the instant the battle screen opens and the toothbrush battle
+// itself begins once the intro delay elapses. Re-entrant calls while an
+// intro is already pending (e.g. a re-render retrying camera preflight) are
+// no-ops -- only the first call per launch starts the clock.
+function scheduleBattleLaunch(opts = {}) {
+  if (battleIntroPending) return;
+  const delayMs = getBattleVideoIntroDelayMs();
+  mountBattleVideoPip();
+  // ?battleVideoDelay=0 (set by the test harness, see setup_mock_env.js) skips
+  // the wait entirely so scripted battle-launch flows stay synchronous.
+  if (delayMs <= 0) {
+    startBattle(opts);
+    return;
+  }
+  battleIntroPending = true;
+  if (battleIntroTimeoutId) clearTimeout(battleIntroTimeoutId);
+  battleIntroTimeoutId = setTimeout(() => {
+    battleIntroTimeoutId = null;
+    battleIntroPending = false;
+    startBattle(opts);
+  }, delayMs);
+}
+
 // =========================================================================
 // MAIN BATTLE VIEW RENDER FUNCTION: FULL-SCREEN VIBRANT 3D ARCADE VIEWPORT
 // =========================================================================
@@ -396,7 +630,7 @@ export function renderBattleView() {
       totalDuration = 120;
     } else {
       battlePhase = 'brush';
-      const bossDuration = store.getState().parentSettings?.arBattleDuration || currentBoss.battleDurationSec || 120;
+      const bossDuration = getBattleDurationSec(currentBoss);
       secondsRemaining = bossDuration;
       totalDuration = bossDuration;
     }
@@ -465,195 +699,231 @@ export function renderBattleView() {
         </div>
       ` : ''}
 
-      <!-- ================= 2A. PROMINENT CENTERED FLOATING COUNTDOWN TIMER ================= -->
-      <div class="absolute top-2 sm:top-3 left-1/2 -translate-x-1/2 z-35 pointer-events-auto">
-        <div id="battle-timer-capsule" class="bg-slate-900/95 backdrop-blur-md px-3.5 sm:px-5 py-1 sm:py-1.5 rounded-full border-2 sm:border-3 ${battlePhase === 'floss' ? 'border-emerald-400 shadow-[0_0_25px_rgba(16,185,129,0.65)]' : 'border-amber-400 shadow-[0_0_25px_rgba(251,191,36,0.65)]'} flex items-center gap-1.5 sm:gap-2">
-          <span class="material-symbols-outlined ${battlePhase === 'floss' ? 'text-emerald-400' : 'text-amber-400'} text-lg sm:text-2xl animate-pulse">timer</span>
-          <span id="battle-timer-display" class="font-headline text-xl sm:text-3xl font-black ${battlePhase === 'floss' ? 'text-emerald-300 drop-shadow-[0_0_12px_rgba(16,185,129,0.9)]' : 'text-amber-300 drop-shadow-[0_0_12px_rgba(251,191,36,0.9)]'} tracking-wider">
-            ${timeStr}
-          </span>
-        </div>
-      </div>
+      <!-- The rotating YouTube song PiP is NOT rendered here: it lives as a
+           body-level node (see ensureBattleVideoPipRoot() below) because
+           this whole template is torn down and rebuilt on every store
+           re-render, which would otherwise restart the video constantly. -->
 
-      <!-- ================= 2B. TOP FLANKING HUD BAR (MAP QUIT, BOSS HP & CONTROLS) ================= -->
-      <div class="absolute top-2 sm:top-3 left-2 right-2 sm:left-4 sm:right-4 z-30 flex items-center justify-between gap-2 pointer-events-none">
-        
-        <!-- Left: Kid-friendly Map Exit Button & Boss Health Status -->
-        <div class="pointer-events-auto flex items-center gap-1.5 sm:gap-2 min-w-0 max-w-[44%] sm:max-w-[40%]">
-          <button id="battle-quit-btn" class="bg-linear-to-b from-amber-400 to-amber-500 hover:brightness-110 text-slate-950 font-black text-xs sm:text-sm px-2.5 sm:px-3.5 py-1.5 sm:py-2 rounded-2xl border-2 sm:border-3 border-amber-200 shadow-[0_3px_0_0_#b45309] flex items-center gap-1 active:translate-y-0.5 active:shadow-none transition-all shrink-0 cursor-pointer" title="Return to Map">
-            <span class="material-symbols-outlined text-base sm:text-lg font-black">arrow_back</span>
-            <span class="hidden xs:inline">Map</span>
-          </button>
+      <!-- ================= 2. FLOW-BASED RESPONSIVE HUD OVERLAY ================= -->
+      <div class="relative flex flex-col justify-between h-full w-full pointer-events-none">
 
-          <!-- Boss Avatar & Health Heart Bar (or Floss Progress) -->
-          <div class="bg-slate-900/90 backdrop-blur-md px-2.5 sm:px-3.5 py-1.5 rounded-2xl border-2 border-slate-700/80 flex items-center gap-1.5 sm:gap-2 min-w-0 flex-1 shadow-sm">
-            ${battlePhase === 'floss' ? `
-              <span class="text-xl sm:text-2xl filter drop-shadow-sm shrink-0">🧵</span>
-              <div class="flex flex-col min-w-0 flex-1">
-                <span class="text-[9px] sm:text-[10px] font-black text-emerald-300 uppercase truncate">FLOSS BATTLE</span>
-                <div class="w-full bg-slate-950 h-2 sm:h-2.5 rounded-full overflow-hidden border border-emerald-400/40 p-0.5 mt-0.5">
-                  <div id="floss-progress-bar" class="h-full bg-linear-to-r from-emerald-500 to-teal-400 rounded-full transition-all duration-300 shadow-[0_0_8px_rgba(16,185,129,0.8)]" style="width: ${Math.round(((120 - secondsRemaining) / 120) * 100)}%;"></div>
+        <!-- ================= 2A. TOP FLEX-COLUMN HUD STACK ================= -->
+        <section id="battle-top-hud" class="w-full max-w-3xl mx-auto px-2.5 sm:px-4 pt-2 sm:pt-3 flex flex-col gap-1.5 sm:gap-2 pointer-events-none">
+          <div id="battle-header-rows" class="flex flex-col gap-1.5 sm:gap-2">
+
+            <!-- Row 1: Map Exit Button, Centered Countdown Timer, Audio & Camera Controls -->
+            <div class="relative z-45 grid grid-cols-[1fr_auto_1fr] items-center gap-1.5 sm:gap-2">
+              <div class="justify-self-start pointer-events-auto flex items-center">
+                <button id="battle-quit-btn" class="min-w-[44px] min-h-[44px] bg-linear-to-b from-amber-400 to-amber-500 hover:brightness-110 text-slate-950 font-black text-xs sm:text-sm px-2.5 sm:px-3.5 py-2 rounded-full border-2 border-amber-200 shadow-[0_3px_0_0_#b45309] flex items-center justify-center gap-1 active:translate-y-0.5 active:shadow-none transition-all shrink-0 cursor-pointer" title="Return to Map" aria-label="Return to Map">
+                  <span class="material-symbols-outlined text-lg sm:text-xl font-black">arrow_back</span>
+                  <span class="hidden sm:inline">Map</span>
+                </button>
+              </div>
+
+              <div class="justify-self-center pointer-events-auto">
+                <div id="battle-timer-capsule" class="bg-slate-900/95 backdrop-blur-md px-4 sm:px-5 py-1.5 rounded-full border-2 ${battlePhase === 'floss' ? 'border-emerald-400 shadow-[0_0_20px_rgba(16,185,129,0.55)]' : 'border-amber-400 shadow-[0_0_20px_rgba(251,191,36,0.55)]'} flex items-center gap-1.5 sm:gap-2">
+                  <span class="material-symbols-outlined ${battlePhase === 'floss' ? 'text-emerald-400' : 'text-amber-400'} text-xl sm:text-2xl animate-pulse">timer</span>
+                  <span id="battle-timer-display" class="font-headline text-xl sm:text-2xl font-black tabular-nums ${battlePhase === 'floss' ? 'text-emerald-300 drop-shadow-[0_0_12px_rgba(16,185,129,0.9)]' : 'text-amber-300 drop-shadow-[0_0_12px_rgba(251,191,36,0.9)]'} tracking-wider">
+                    ${timeStr}
+                  </span>
                 </div>
               </div>
-            ` : `
-              <span class="text-xl sm:text-2xl filter drop-shadow-sm shrink-0">
-                ${currentBoss.emoji || currentBoss.avatar || '🍬'}
-              </span>
-              <div class="flex flex-col min-w-0 flex-1">
-                <div class="flex items-center justify-between text-[9px] sm:text-[10px] font-black text-amber-300 uppercase truncate">
-                  <span id="battle-boss-name-hud" class="truncate">${escapeHtml(currentBoss.name)}</span>
-                  <span class="text-[8px] sm:text-[9px] text-rose-300 font-bold ml-1">${hpPercent}%</span>
+              <div class="justify-self-end pointer-events-auto flex items-center gap-1.5">
+                ${currentSugarHazard ? `
+                  <span id="sugar-hazard-badge" class="hidden md:flex items-center gap-1 text-[11px] font-black text-amber-200 bg-amber-950/85 border border-amber-400/60 px-2.5 py-1 rounded-full shadow-sm backdrop-blur-xs animate-pulse shrink-0">
+                    <span>${currentSugarHazard.emoji}</span>
+                    <span class="hidden lg:inline">Hazard:</span>
+                    <span>${currentSugarHazard.name}</span>
+                  </span>
+                ` : ''}
+                <button id="rhythm-toggle-btn" class="min-w-[44px] min-h-[44px] rounded-full bg-slate-900/90 border-2 border-slate-600 text-sky-400 flex items-center justify-center hover:bg-slate-800 active:scale-95 shadow-sm cursor-pointer" title="Toggle Rhythm" aria-label="Toggle Rhythm">
+                  <span class="material-symbols-outlined text-lg sm:text-xl">${isRhythmBeatActive ? 'music_note' : 'music_off'}</span>
+                </button>
+                <button id="camera-flip-btn" class="min-w-[44px] min-h-[44px] rounded-full bg-slate-900/90 border-2 border-amber-400/80 text-amber-300 flex items-center justify-center hover:bg-slate-800 active:scale-95 shadow-sm cursor-pointer" title="Flip Camera" aria-label="Flip Camera">
+                  <span class="material-symbols-outlined text-lg sm:text-xl">cameraswitch</span>
+                </button>
+              </div>
+            </div>
+
+            <!-- Row 2: Full-Width Villain Health Card (or Floss Progress) -->
+            <div id="battle-boss-hp-card" class="relative z-20 w-full bg-slate-900/90 backdrop-blur-md px-3.5 py-1.5 sm:py-2 rounded-2xl border border-slate-700/90 flex items-center gap-2.5 sm:gap-3 shadow-md pointer-events-auto">
+              ${battlePhase === 'floss' ? `
+                <span class="text-xl sm:text-2xl filter drop-shadow-sm shrink-0">🧵</span>
+                <div class="flex flex-col min-w-0 flex-1 gap-1">
+                  <div class="flex items-center justify-between gap-2">
+                    <span class="text-xs font-black text-emerald-300 uppercase tracking-wider truncate">FLOSS BATTLE</span>
+                    <span class="text-xs font-extrabold text-emerald-400 shrink-0">${Math.round(((120 - secondsRemaining) / 120) * 100)}%</span>
+                  </div>
+                  <div class="w-full bg-slate-950 h-2.5 rounded-full overflow-hidden border border-emerald-400/40">
+                    <div id="floss-progress-bar" class="h-full bg-linear-to-r from-emerald-500 to-teal-400 rounded-full transition-all duration-300 shadow-[0_0_8px_rgba(16,185,129,0.8)]" style="width: ${Math.round(((120 - secondsRemaining) / 120) * 100)}%;"></div>
+                  </div>
                 </div>
-                <div class="w-full bg-slate-950 h-2 sm:h-2.5 rounded-full overflow-hidden border border-white/20 p-0.5 mt-0.5 shadow-inner">
-                  <div id="boss-hp-bar" class="h-full bg-linear-to-r from-rose-500 via-amber-400 to-emerald-400 rounded-full transition-all duration-300 shadow-[0_0_8px_rgba(245,158,11,0.8)]" style="width: ${hpPercent}%;"></div>
+              ` : `
+                <span class="text-xl sm:text-2xl filter drop-shadow-sm shrink-0">
+                  ${escapeHtml(currentBoss.emoji || currentBoss.avatar || '🍬')}
+                </span>
+                <div class="flex flex-col min-w-0 flex-1 gap-1">
+                  <div class="flex items-center justify-between gap-2">
+                    <span id="battle-boss-name-hud" class="text-xs font-black tracking-wider text-amber-300 uppercase truncate">${escapeHtml(currentBoss.name)}</span>
+                    <span id="boss-hp-percent" class="text-xs font-extrabold text-emerald-400 shrink-0 tabular-nums">${hpPercent}%</span>
+                  </div>
+                  <div class="w-full bg-slate-950 h-2.5 rounded-full overflow-hidden border border-slate-700/80 shadow-inner">
+                    <div id="boss-hp-bar" class="h-full bg-linear-to-r from-rose-500 via-amber-400 to-emerald-400 rounded-full transition-all duration-300 shadow-[0_0_8px_rgba(245,158,11,0.8)]" style="width: ${hpPercent}%;"></div>
+                  </div>
+                </div>
+              `}
+            </div>
+
+            <!-- Row 3: Full-Width Active Brushing Zone Pill / Floss Battle Banner -->
+            ${battlePhase === 'floss' ? `
+              <div id="floss-banner-container" class="relative z-20 w-full flex flex-col items-center gap-1.5 pointer-events-none">
+                <div id="floss-active-banner" class="w-full bg-slate-900/95 border-2 border-emerald-400 px-3.5 py-1.5 rounded-full shadow-[0_0_16px_rgba(16,185,129,0.45)] flex items-center justify-center gap-2 animate-pulse">
+                  <span class="text-base shrink-0">🧵</span>
+                  <span class="text-xs font-black text-emerald-300 uppercase tracking-wide shrink-0">FLOSS BATTLE:</span>
+                  <span id="current-zone-status-text" class="text-xs font-bold text-white truncate">Clean between your teeth!</span>
+                </div>
+                <button id="battle-done-floss-btn" class="pointer-events-auto min-h-[44px] bg-linear-to-r from-emerald-400 via-teal-400 to-cyan-400 hover:brightness-110 text-slate-950 font-headline font-black text-xs px-5 py-2 rounded-full shadow-lg border-2 border-white/40 active:scale-95 transition-all flex items-center gap-1.5 cursor-pointer">
+                  <span class="material-symbols-outlined text-base font-black">check_circle</span> Done Flossing! 🪥
+                </button>
+              </div>
+            ` : `
+              <div id="active-zone-banner" class="relative z-20 w-full bg-slate-900/90 border-2 border-cyan-400 px-3.5 py-1.5 rounded-full shadow-[0_0_16px_rgba(6,182,212,0.35)] flex items-center justify-between gap-2 pointer-events-none transition-transform duration-300">
+                <div class="flex items-center gap-1.5 min-w-0">
+                  <span class="text-sm shrink-0">🪥</span>
+                  <span class="text-xs font-extrabold text-cyan-300 uppercase tracking-wide shrink-0">BRUSHING ZONE:</span>
+                  <span id="current-zone-status-text" class="text-xs font-bold text-white truncate">${activeQuad.name}</span>
+                </div>
+                <div class="flex items-center gap-1.5 shrink-0">
+                  <span id="brush-streak-badge" class="text-[11px] font-black text-orange-300 bg-orange-950/90 px-2 py-0.5 rounded-full border border-orange-500/60 ${brushStreakCount >= 2 ? '' : 'hidden'}">🔥 x${brushStreakCount}</span>
+                  <span id="current-zone-badge" class="bg-amber-950/90 border border-amber-500/80 text-amber-300 text-[11px] font-black px-2 py-0.5 rounded-full">${activeQuad.zone}/5</span>
                 </div>
               </div>
             `}
-          </div>
-        </div>
 
-        <!-- Right: Active Hazard Badge & Controls -->
-        <div class="pointer-events-auto flex items-center gap-1 sm:gap-1.5 shrink-0">
-          ${currentSugarHazard ? `
-            <span id="sugar-hazard-badge" class="hidden md:flex items-center gap-1 text-[9px] sm:text-[10px] font-black text-amber-200 bg-amber-950/85 border border-amber-400/60 px-2 sm:px-2.5 py-1 rounded-full shadow-sm backdrop-blur-xs animate-pulse shrink-0">
-              <span>${currentSugarHazard.emoji}</span>
-              <span class="hidden lg:inline">Hazard:</span>
-              <span>${currentSugarHazard.name}</span>
-            </span>
-          ` : ''}
-          <button id="rhythm-toggle-btn" class="w-8 h-8 sm:w-9 sm:h-9 rounded-2xl bg-slate-900/90 border-2 border-slate-700 text-cyan-300 flex items-center justify-center hover:bg-slate-800 active:scale-95 shadow-sm cursor-pointer" title="Toggle Rhythm">
-            <span class="material-symbols-outlined text-base sm:text-lg">${isRhythmBeatActive ? 'music_note' : 'music_off'}</span>
-          </button>
-          <button id="camera-flip-btn" class="w-8 h-8 sm:w-9 sm:h-9 rounded-2xl bg-slate-900/90 border-2 border-slate-700 text-amber-300 flex items-center justify-center hover:bg-slate-800 active:scale-95 shadow-sm cursor-pointer" title="Flip Camera">
-            <span class="material-symbols-outlined text-base sm:text-lg">cameraswitch</span>
-          </button>
-        </div>
+            <!-- Consolidated Prioritized Alert Slot (Only highest-priority active banner shown) -->
+            <div id="battle-priority-alert-slot" class="relative z-20 w-full flex flex-col items-center pointer-events-none empty:hidden">
+              <!-- Priority 1: Deflect Flurry Incoming Hazard -->
+              <div id="deflect-flurry-banner" class="hidden w-full justify-center transition-all duration-300 opacity-0 scale-90">
+                <div class="bg-linear-to-r from-amber-500 via-rose-500 to-amber-500 text-slate-950 font-headline font-black text-xs sm:text-sm px-4 py-1.5 rounded-full shadow-[0_0_24px_rgba(245,158,11,0.9)] border-2 border-white animate-bounce flex items-center gap-2 max-w-full">
+                  <span id="deflect-hazard-emoji" class="text-base shrink-0">${currentSugarHazard?.emoji || '🍬'}</span>
+                  <span id="deflect-hazard-text" class="truncate">${currentSugarHazard ? `${currentSugarHazard.name.toUpperCase()} INCOMING! DEFLECT!` : 'SUGAR HAZARD! SCRUB TO DEFLECT!'}</span>
+                  <span class="text-base shrink-0">🛡️</span>
+                </div>
+              </div>
 
-      </div>
+              <!-- Priority 2: Boss Sugar Shield Banner -->
+              <div id="boss-shield-banner" class="${battlePhase === 'brush' && colState.isShieldActive ? 'flex opacity-100 scale-100' : 'hidden opacity-0 scale-90'} bg-amber-950/95 border-2 border-amber-400 px-3.5 py-1 rounded-full shadow-[0_0_18px_rgba(241,196,15,0.65)] items-center gap-1.5 transition-all duration-300">
+                <span class="text-sm shrink-0">🛡️</span>
+                <span class="text-[11px] sm:text-xs font-black text-amber-300 uppercase tracking-wide">SUGAR SHIELD! SCRUB TO CRACK IT!</span>
+              </div>
 
-      <!-- ================= 3. FLOATING MAGIC MIRROR PORTAL & AI VISION STATUS (TOP-LEFT) ================= -->
-      <div id="pip-window" class="absolute top-16 sm:top-20 left-3 sm:left-6 z-20 flex flex-col items-start gap-1.5 pointer-events-none transition-all duration-300 ${showPip ? '' : 'opacity-0 w-px h-px overflow-hidden'}">
-        <div class="w-24 h-28 sm:w-28 sm:h-32 bg-slate-950/90 border-3 border-amber-400 rounded-3xl p-1 shadow-[0_0_20px_rgba(251,191,36,0.5)] relative flex flex-col overflow-hidden">
-          <div class="absolute top-1.5 left-2 flex items-center gap-1 z-10">
-            <span id="vision-live-dot" class="w-2 h-2 rounded-full ${isCameraActive ? 'bg-emerald-400 animate-ping' : 'bg-cyan-400 animate-pulse'}"></span>
-            <span class="text-[8px] sm:text-[9px] font-black text-amber-300 tracking-tighter uppercase">${isCameraActive ? 'MAGIC MIRROR ⭐' : 'HERO SHIELD ✨'}</span>
-          </div>
-          <div class="w-full h-full bg-slate-900 rounded-2xl flex flex-col items-center justify-center relative overflow-hidden">
-            <video id="ar-camera-feed" class="w-full h-full object-cover transform -scale-x-100 ${isCameraActive ? '' : 'hidden'}" autoplay playsinline muted></video>
-            <div id="pip-placeholder" class="absolute inset-0 flex flex-col items-center justify-center p-1.5 text-center ${isCameraActive ? 'hidden' : ''}">
-              <span class="text-2xl sm:text-3xl">🛡️</span>
-              <span id="pip-fallback-label" class="text-[8px] font-black text-cyan-300 mt-1 leading-tight">HERO SHIELD AUTO-MODE ✨ (Tap or Scrub!)</span>
+              <!-- Priority 3: Timed Mini-Challenge Banner -->
+              <div id="mini-challenge-banner" class="hidden w-full justify-center transition-all duration-300 opacity-0 scale-90">
+                <div class="bg-linear-to-r from-fuchsia-500 via-violet-500 to-fuchsia-500 text-white font-headline font-black text-[11px] sm:text-xs px-4 py-1.5 rounded-full shadow-[0_0_20px_rgba(168,85,247,0.75)] border-2 border-white/70 flex items-center gap-2">
+                  <span class="text-sm shrink-0">⭐</span>
+                  <span id="mini-challenge-label">MINI-CHALLENGE!</span>
+                  <span id="mini-challenge-countdown" class="bg-slate-950/40 px-2 py-0.5 rounded-full">5s</span>
+                </div>
+              </div>
+
+              <!-- Priority 4: Parent-Set Floss / Mouthwash Reminder Badges (paused during urgent alerts) -->
+              ${battlePhase === 'brush' && (showFlossBadge || showMouthwashBadge) ? `
+                <div id="hygiene-reminder-hud-badges" class="${colState.isShieldActive ? 'hidden' : 'flex'} flex-wrap items-center justify-center gap-1.5">
+                  ${showFlossBadge ? `
+                    <span id="floss-reminder-hud-badge" class="flex items-center gap-1 text-[11px] font-black text-emerald-300 bg-emerald-950/85 border border-emerald-400/60 px-2.5 py-0.5 rounded-full shadow-sm backdrop-blur-xs">
+                      <span class="material-symbols-outlined text-sm" style="font-variation-settings: 'FILL' 1;">health_and_safety</span>
+                      Floss Time! 🦷
+                    </span>
+                  ` : ''}
+                  ${showMouthwashBadge ? `
+                    <span id="mouthwash-reminder-hud-badge" class="flex items-center gap-1 text-[11px] font-black text-secondary bg-secondary/15 border border-secondary/50 px-2.5 py-0.5 rounded-full shadow-sm backdrop-blur-xs">
+                      <span class="material-symbols-outlined text-sm" style="font-variation-settings: 'FILL' 1;">water_drop</span>
+                      Rinse with Mouthwash after!
+                    </span>
+                  ` : ''}
+                </div>
+              ` : ''}
             </div>
           </div>
-        </div>
 
-        <div class="pointer-events-auto flex flex-col items-start gap-1 max-w-[165px]">
-          <div id="vision-status-badge" class="bg-slate-900/90 border border-cyan-400/60 px-2 py-0.5 rounded-full text-[9px] font-black text-cyan-300 shadow-sm backdrop-blur-xs truncate max-w-full">
-            ${isCameraActive ? 'AI VISION: READY 🪥' : ((isMicActive || sensorMode === 'audio') ? 'AUDIO SENSE: READY 🎙️' : 'HERO SHIELD AUTO-MODE ✨ (Tap or Scrub!)')}
+          <!-- Row 4: Simplified Camera Toggle & Expandable Magic Mirror (Left, Clear of Right Smile Map) -->
+          <div id="pip-window" class="relative z-20 flex flex-col items-start gap-1.5 max-w-[calc(100%-116px)] pointer-events-none transition-all duration-300 ${showPip ? '' : 'opacity-0 w-px h-px overflow-hidden'}">
+            <div id="pip-camera-frame" class="${isCameraActive ? 'flex' : 'hidden'} w-24 h-28 sm:w-28 sm:h-32 bg-slate-950/90 border-3 border-amber-400 rounded-3xl p-1 shadow-[0_0_20px_rgba(251,191,36,0.5)] relative flex-col overflow-hidden pointer-events-auto">
+              <div class="absolute top-1.5 left-2 flex items-center gap-1 z-10">
+                <span id="vision-live-dot" class="w-2 h-2 rounded-full ${isCameraActive ? 'bg-emerald-400 animate-ping' : 'bg-cyan-400 animate-pulse'}"></span>
+                <span class="text-[11px] font-black text-amber-300 tracking-tight uppercase">MIRROR ⭐</span>
+              </div>
+              <div class="w-full h-full bg-slate-900 rounded-2xl flex flex-col items-center justify-center relative overflow-hidden">
+                <video id="ar-camera-feed" class="w-full h-full object-cover transform -scale-x-100 ${isCameraActive ? '' : 'hidden'}" autoplay playsinline muted></video>
+                <div id="pip-placeholder" class="absolute inset-0 flex flex-col items-center justify-center p-1.5 text-center ${isCameraActive ? 'hidden' : ''}">
+                  <span class="text-2xl sm:text-3xl">🛡️</span>
+                </div>
+              </div>
+            </div>
+
+            <div class="pointer-events-auto flex flex-col items-start gap-1 max-w-full">
+              <button id="vision-fallback-toggle-btn" class="min-h-[44px] bg-slate-900/90 hover:bg-slate-800 border border-amber-500/70 text-amber-200 text-xs font-bold px-3.5 py-2 rounded-full shadow active:scale-95 transition-all cursor-pointer flex items-center gap-1.5">
+                ${isFallbackManualOverride || (!isCameraActive && sensorMode !== 'initializing') ? (sensorErrorState?.kind === 'denied' ? '📷 Unlock Camera' : '📷 Enable Camera') : '🛡️ Non-Camera Mode'}
+              </button>
+              <div id="vision-status-badge" class="${isCameraActive || isMicActive || sensorMode === 'audio' ? 'inline-flex' : 'sr-only sm:inline-flex'} items-center bg-slate-900/90 border border-cyan-400/60 px-2.5 py-0.5 rounded-full text-[11px] font-bold text-cyan-300 shadow-sm backdrop-blur-xs truncate max-w-full">
+                ${isCameraActive ? 'AI VISION: READY 🪥' : ((isMicActive || sensorMode === 'audio') ? 'AUDIO SENSE: READY 🎙️' : (isSimulationModeActive ? '🤖 SIMULATING BATTLE' : 'HERO SHIELD AUTO-MODE ✨'))}
+              </div>
+            </div>
           </div>
-          <button id="vision-fallback-toggle-btn" class="bg-slate-900/90 hover:bg-slate-800 border border-slate-600 text-amber-300 text-[9px] font-black px-2 py-0.5 rounded-full shadow-sm active:scale-95 transition-all cursor-pointer">
-            ${isFallbackManualOverride || (!isCameraActive && sensorMode !== 'initializing') ? '📷 Enable Camera' : '🛡️ Non-Camera Mode'}
-          </button>
-        </div>
+
+          <!-- Camera Recovery HUD Panel (shown when camera access is blocked/busy/missing during battle) -->
+          <div id="battle-sensor-recovery-panel" class="${isSensorRecoveryOpen && sensorErrorState && !isAwaitingPreflight ? '' : 'hidden'} relative z-35 pointer-events-auto mt-1 w-64 sm:w-72 max-w-[calc(100vw-24px)]">
+            ${isSensorRecoveryOpen && sensorErrorState && !isAwaitingPreflight ? renderBattleSensorRecoveryHtml() : ''}
+          </div>
+        </section>
+
+        <!-- ================= 3. UNIFIED BOTTOM ACTION DOCK & VILLAIN SWITCHER ================= -->
+        <footer id="battle-bottom-dock" class="relative z-20 w-full max-w-4xl mx-auto px-2.5 sm:px-4 pb-2.5 sm:pb-3 pt-1 flex flex-col items-center gap-2 pointer-events-none">
+          ${battlePhase === 'brush' ? `
+            <!-- Unified Horizontal Action Dock: BLAST! | SCRUB! | SHIELD -->
+            <div id="supernova-hud" class="w-full max-w-xl flex items-stretch justify-center gap-2 pointer-events-auto">
+              <!-- Left: Minty Foam Blast Button + Horizontal Charge Bar -->
+              <div id="blast-hud-left" class="flex-1 min-w-0">
+                <button id="supernova-blast-btn" title="Minty Fresh Blast" aria-label="Minty Fresh Blast" class="w-full min-h-[48px] rounded-2xl px-2.5 py-2 border-2 flex flex-col items-center justify-center gap-1.5 shadow-md transition-all ${(colState.choreSupernovaCharge || 0) >= 40 ? 'bg-linear-to-r from-amber-400 to-emerald-400 text-slate-950 border-cyan-200 shadow-[0_0_16px_rgba(16,185,129,0.7)] animate-pulse cursor-pointer' : 'bg-slate-900/95 text-cyan-300 border-cyan-400/80 cursor-not-allowed'}" ${(colState.choreSupernovaCharge || 0) >= 40 ? '' : 'disabled'}>
+                  <span id="supernova-blast-label" class="text-xs font-black tracking-wide uppercase leading-none">BLAST! 🌟</span>
+                  <div class="w-full h-1.5 bg-slate-950 rounded-full overflow-hidden border border-slate-700">
+                    <div id="supernova-charge-bar" class="h-full bg-linear-to-r from-cyan-400 to-emerald-400 rounded-full transition-all duration-300" style="width: ${Math.min(100, Math.round(colState.choreSupernovaCharge || 0))}%;"></div>
+                  </div>
+                </button>
+              </div>
+
+              <!-- Center: Manual Scrub Fallback Trigger (camera-off mode) -->
+              <button id="fallback-scrub-btn" class="${isCameraActive ? 'hidden' : 'flex'} flex-1 min-w-0 min-h-[48px] items-center justify-center gap-1.5 bg-linear-to-r from-emerald-400 to-cyan-400 hover:brightness-110 text-slate-950 font-black text-xs sm:text-sm tracking-wide px-3 py-2.5 rounded-full border-2 border-white/60 shadow-[0_4px_18px_rgba(16,185,129,0.5)] active:scale-95 transition-all cursor-pointer">
+                <span>🪥</span>
+                <span>SCRUB!</span>
+              </button>
+
+              <!-- Right: Minty Shield Button + Horizontal Charge Bar -->
+              <div id="shield-hud-right" class="flex-1 min-w-0">
+                <button id="minty-shield-btn" data-active="${mintyShieldActive ? 'true' : 'false'}" title="Minty Shield" aria-label="Minty Shield" class="w-full min-h-[48px] rounded-2xl px-2.5 py-2 border-2 flex flex-col items-center justify-center gap-1.5 shadow-md transition-all ${mintyShieldActive ? 'bg-linear-to-r from-cyan-300 to-sky-400 text-slate-950 border-white shadow-[0_0_16px_rgba(56,189,248,0.85)] cursor-pointer' : (mintyShieldCharge >= 40 ? 'bg-linear-to-r from-sky-400 to-cyan-400 text-slate-950 border-cyan-200 shadow-lg animate-pulse cursor-pointer' : 'bg-slate-900/95 text-sky-300 border-sky-400/80 cursor-not-allowed')}" ${(mintyShieldCharge >= 40 || mintyShieldActive) ? '' : 'disabled'}>
+                  <span id="minty-shield-label" class="text-xs font-black tracking-wide uppercase leading-none">${mintyShieldActive ? `${Math.ceil(mintyShieldRemainingSec)}s ❄️` : `SHIELD ❄️`}</span>
+                  <div class="w-full h-1.5 bg-slate-950 rounded-full overflow-hidden border border-slate-700">
+                    <div id="minty-shield-charge-bar" class="h-full bg-sky-400 rounded-full transition-all duration-300" style="width: ${mintyShieldActive ? 100 : Math.min(100, Math.round(mintyShieldCharge))}%;"></div>
+                  </div>
+                </button>
+              </div>
+            </div>
+          ` : ''}
+
+          <!-- Bottom In-Game 3D Villain Switcher Bar -->
+          <nav id="villain-switcher-dock" aria-label="Villain switcher" class="w-full bg-slate-900/95 backdrop-blur-md border border-slate-700/90 rounded-full px-1.5 py-1 flex items-center justify-between gap-1 shadow-lg pointer-events-auto overflow-x-auto">
+            ${availableVillains.map(v => {
+              const isSelected = v.id === selectedBossId;
+              return `
+                <button data-villain-id="${escapeHtml(v.id)}" aria-label="${escapeHtml(v.name)}" title="${escapeHtml(v.name)}" class="villain-switch-btn shrink-0 min-w-[44px] min-h-[44px] flex items-center justify-center gap-1 px-2 sm:px-2.5 py-1 rounded-full text-lg sm:text-base font-black transition-all cursor-pointer ${isSelected ? 'bg-linear-to-r from-amber-400 to-amber-500 text-slate-950 shadow-md ring-2 ring-amber-300 scale-105' : 'bg-slate-800/80 text-slate-300 hover:bg-slate-700'}">
+                  <span>${escapeHtml(v.emoji)}</span>
+                  <span class="hidden sm:inline text-xs">${escapeHtml(v.name)}</span>
+                </button>
+              `;
+            }).join('')}
+          </nav>
+        </footer>
       </div>
-
-      <!-- ================= 4. ACTIVE ZONE PROMPT / FLOSS BATTLE BANNER ================= -->
-      ${battlePhase === 'floss' ? `
-        <div id="floss-banner-container" class="absolute top-16 sm:top-20 left-1/2 transform -translate-x-1/2 z-20 flex flex-col items-center gap-2">
-          <div id="floss-active-banner" class="bg-slate-900/95 border-2 border-emerald-400 px-4 py-1.5 rounded-full shadow-[0_0_20px_rgba(16,185,129,0.5)] flex items-center gap-2 animate-pulse">
-            <span class="text-base">🧵</span>
-            <span class="text-xs font-black text-emerald-300 uppercase tracking-wide">FLOSS BATTLE:</span>
-            <span id="current-zone-status-text" class="text-xs font-black text-white">Clean between your teeth!</span>
-          </div>
-          <button id="battle-done-floss-btn" class="pointer-events-auto bg-linear-to-r from-emerald-400 via-teal-400 to-cyan-400 hover:brightness-110 text-slate-950 font-headline font-black text-xs px-4 py-1.5 rounded-full shadow-lg border-2 border-white/40 active:scale-95 transition-all flex items-center gap-1.5 cursor-pointer">
-            <span class="material-symbols-outlined text-sm font-black">check_circle</span> Done Flossing! 🪥
-          </button>
-        </div>
-      ` : `
-        <div id="active-zone-banner" class="absolute top-16 sm:top-20 left-1/2 transform -translate-x-1/2 z-20 bg-slate-900/95 border-2 border-cyan-400 px-4 py-1.5 rounded-full shadow-[0_0_20px_rgba(6,182,212,0.4)] flex items-center gap-2 pointer-events-none transition-transform duration-300 animate-pulse">
-          <span class="text-base">🪥</span>
-          <span class="text-xs font-black text-cyan-300 uppercase tracking-wide">BRUSHING ZONE:</span>
-          <span id="current-zone-status-text" class="text-xs font-black text-white">${activeQuad.name}</span>
-          <span id="current-zone-badge" class="text-[10px] font-bold text-amber-300 bg-amber-950/80 px-2 py-0.5 rounded-full border border-amber-500/40">${activeQuad.zone}/5</span>
-          <span id="brush-streak-badge" class="text-[10px] font-black text-orange-300 bg-orange-950/80 px-2 py-0.5 rounded-full border border-orange-500/40 ${brushStreakCount >= 2 ? '' : 'hidden'}">🔥 x${brushStreakCount}</span>
-        </div>
-
-        <!-- Boss Sugar Shield Banner (Shown during 75% & 25% shield milestones) -->
-        <div id="boss-shield-banner" class="absolute top-26 sm:top-30 left-1/2 transform -translate-x-1/2 z-25 bg-amber-950/95 border-2 border-amber-400 px-3.5 py-1 rounded-full shadow-[0_0_18px_rgba(241,196,15,0.65)] flex items-center gap-1.5 pointer-events-none transition-all duration-300 ${colState.isShieldActive ? 'opacity-100 scale-100' : 'opacity-0 scale-90 hidden'}">
-          <span class="text-sm">🛡️</span>
-          <span class="text-[10px] sm:text-xs font-black text-amber-300 uppercase tracking-wide">SUGAR SHIELD! SCRUB TO CRACK IT!</span>
-        </div>
-
-        <!-- Parent-Set Floss / Mouthwash Reminder Badges -->
-        ${(showFlossBadge || showMouthwashBadge) ? `
-          <div id="hygiene-reminder-hud-badges" class="absolute top-34 sm:top-38 left-1/2 transform -translate-x-1/2 z-20 flex items-center gap-1.5 pointer-events-none">
-            ${showFlossBadge ? `
-              <span id="floss-reminder-hud-badge" class="flex items-center gap-1 text-[9px] sm:text-[10px] font-black text-emerald-300 bg-emerald-950/80 border border-emerald-400/60 px-2 py-0.5 rounded-full shadow-sm backdrop-blur-xs">
-                <span class="material-symbols-outlined text-xs" style="font-variation-settings: 'FILL' 1;">health_and_safety</span>
-                Floss Time! 🦷
-              </span>
-            ` : ''}
-            ${showMouthwashBadge ? `
-              <span id="mouthwash-reminder-hud-badge" class="flex items-center gap-1 text-[9px] sm:text-[10px] font-black text-secondary bg-secondary/15 border border-secondary/50 px-2 py-0.5 rounded-full shadow-sm backdrop-blur-xs">
-                <span class="material-symbols-outlined text-xs" style="font-variation-settings: 'FILL' 1;">water_drop</span>
-                Rinse with Mouthwash after!
-              </span>
-            ` : ''}
-          </div>
-        ` : ''}
-      `}
-
-      <!-- ================= 5. MINTY FOAM BLAST (LEFT) & MINTY SHIELD (RIGHT) VERTICAL METERS, FALLBACK SCRUB TRIGGER ================= -->
-      ${battlePhase === 'brush' ? `
-        <!-- Left-mid dock: Minty Foam Blast button + vertical charge meter (fills bottom-to-top) -->
-        <div id="blast-hud-left" class="absolute left-1.5 sm:left-3 top-1/2 -translate-y-1/2 z-30 flex flex-col items-center gap-1 landscape:gap-0.5 pointer-events-auto bg-slate-900/85 backdrop-blur-md border-2 border-cyan-400/60 rounded-2xl px-1.5 sm:px-2 py-2 landscape:py-1 shadow-lg">
-          <span class="text-[7px] sm:text-[8px] font-black text-cyan-300 uppercase tracking-wider text-center leading-tight landscape:hidden">MINTY<br/>FOAM<br/>BLAST</span>
-          <div class="relative w-6 sm:w-7 h-20 sm:h-28 landscape:h-12 bg-slate-950 rounded-full overflow-hidden border border-cyan-500/40">
-            <div id="supernova-charge-bar" class="absolute bottom-0 left-0 right-0 bg-linear-to-t from-cyan-400 via-emerald-400 to-amber-300 rounded-full transition-all duration-300" style="height: ${Math.min(100, Math.round(colState.choreSupernovaCharge || 0))}%;"></div>
-          </div>
-          <button id="supernova-blast-btn" title="Minty Fresh Blast" aria-label="Minty Fresh Blast" class="px-1.5 sm:px-2 py-1 rounded-full text-[8px] sm:text-[9px] font-black uppercase leading-tight transition-all cursor-pointer ${(colState.choreSupernovaCharge || 0) >= 40 ? 'bg-linear-to-r from-amber-400 to-emerald-400 text-slate-950 shadow-[0_0_12px_rgba(16,185,129,0.8)] animate-pulse' : 'bg-slate-800 text-slate-400 cursor-not-allowed'}" ${(colState.choreSupernovaCharge || 0) >= 40 ? '' : 'disabled'}>
-            BLAST! 🌟
-          </button>
-        </div>
-
-        <!-- Right-mid dock: Minty Shield button + vertical readiness meter (fills bottom-to-top), symmetrical to Blast -->
-        <div id="shield-hud-right" class="absolute right-1.5 sm:right-3 top-1/2 -translate-y-1/2 z-30 flex flex-col items-center gap-1 landscape:gap-0.5 pointer-events-auto bg-slate-900/85 backdrop-blur-md border-2 border-sky-400/60 rounded-2xl px-1.5 sm:px-2 py-2 landscape:py-1 shadow-lg">
-          <span class="text-[7px] sm:text-[8px] font-black text-sky-300 uppercase tracking-wider text-center leading-tight landscape:hidden">MINTY<br/>SHIELD</span>
-          <div class="relative w-6 sm:w-7 h-20 sm:h-28 landscape:h-12 bg-slate-950 rounded-full overflow-hidden border border-sky-500/40">
-            <div id="minty-shield-charge-bar" class="absolute bottom-0 left-0 right-0 bg-linear-to-t from-sky-400 to-cyan-300 rounded-full transition-all duration-300" style="height: ${mintyShieldActive ? 100 : Math.min(100, Math.round(mintyShieldCharge))}%;"></div>
-          </div>
-          <button id="minty-shield-btn" data-active="${mintyShieldActive ? 'true' : 'false'}" title="Minty Shield" aria-label="Minty Shield" class="px-1.5 sm:px-2 py-1 rounded-full text-[8px] sm:text-[9px] font-black uppercase leading-tight border-2 transition-all ${mintyShieldActive ? 'bg-linear-to-r from-cyan-300 to-sky-400 text-slate-950 border-white shadow-[0_0_14px_rgba(56,189,248,0.85)]' : (mintyShieldCharge >= 40 ? 'bg-linear-to-r from-sky-400 to-cyan-400 text-slate-950 border-cyan-200 shadow-lg animate-pulse cursor-pointer' : 'bg-slate-900/90 text-slate-400 border-slate-700 cursor-not-allowed')}" ${(mintyShieldCharge >= 40 || mintyShieldActive) ? '' : 'disabled'}>
-            ${mintyShieldActive ? `${Math.ceil(mintyShieldRemainingSec)}s ❄️` : `SHIELD ❄️`}
-          </button>
-        </div>
-
-        <!-- Bottom-center: manual scrub fallback trigger (camera-off mode) -->
-        <div id="supernova-hud" class="absolute bottom-15 sm:bottom-17 left-1/2 -translate-x-1/2 z-30 flex items-center gap-2 pointer-events-auto">
-          <button id="fallback-scrub-btn" class="${isCameraActive ? 'hidden' : 'flex'} items-center gap-1 bg-linear-to-r from-cyan-400 to-emerald-400 text-slate-950 font-black text-[10px] sm:text-xs px-3 py-1.5 rounded-full border-2 border-white/60 shadow-lg active:scale-95 transition-all cursor-pointer">
-            <span>🪥</span>
-            <span>SCRUB!</span>
-          </button>
-        </div>
-      ` : ''}
-
-      <!-- ================= 6. DEFLECT FLURRY & SPOKEN /LEARN NOTIFICATION BANNERS ================= -->
-      <div id="deflect-flurry-banner" class="absolute top-36 sm:top-40 left-1/2 transform -translate-x-1/2 z-40 pointer-events-none transition-all duration-300 opacity-0 scale-90">
-        <div class="bg-linear-to-r from-amber-500 via-rose-500 to-amber-500 text-slate-950 font-headline font-black text-xs sm:text-sm px-6 py-2.5 rounded-full shadow-[0_0_30px_rgba(245,158,11,0.95)] border-3 border-white animate-bounce flex items-center gap-2.5">
-          <span id="deflect-hazard-emoji" class="text-xl">${currentSugarHazard?.emoji || '🍬'}</span>
-          <span id="deflect-hazard-text">${currentSugarHazard ? `${currentSugarHazard.name.toUpperCase()} INCOMING! DEFLECT!` : 'SUGAR HAZARD! SCRUB TO DEFLECT!'}</span>
-          <span class="text-xl">🛡️</span>
-        </div>
-      </div>
-
-      <!-- ================= 6B. TIMED MINI-CHALLENGE BANNER (bonus Habit Coins for a short burst) ================= -->
-      <div id="mini-challenge-banner" class="absolute top-44 sm:top-48 left-1/2 transform -translate-x-1/2 z-40 pointer-events-none transition-all duration-300 opacity-0 scale-90">
-        <div class="bg-linear-to-r from-fuchsia-500 via-violet-500 to-fuchsia-500 text-white font-headline font-black text-[10px] sm:text-xs px-4 py-2 rounded-full shadow-[0_0_24px_rgba(168,85,247,0.8)] border-2 border-white/70 flex items-center gap-2">
-          <span class="text-base">⭐</span>
-          <span id="mini-challenge-label">MINI-CHALLENGE!</span>
-          <span id="mini-challenge-countdown" class="bg-slate-950/40 px-2 py-0.5 rounded-full">5s</span>
-        </div>
-      </div>
-
 
       <!-- Comic Deflect Hit Popup -->
       <div id="comic-hit-badge" class="absolute top-1/2 left-1/2 transform -translate-x-1/2 -translate-y-1/2 pointer-events-none opacity-0 transition-all duration-300 z-35 text-center">
@@ -662,26 +932,17 @@ export function renderBattleView() {
         </span>
       </div>
 
-
-
-      <!-- ================= 8. IN-GAME 3D VILLAIN SWITCHER DOCK (BOTTOM-CENTER) ================= -->
-      <div class="absolute bottom-3 sm:bottom-4 left-1/2 transform -translate-x-1/2 z-30 flex items-center gap-1.5 sm:gap-2 bg-slate-900/90 backdrop-blur-md px-3 py-1.5 rounded-3xl border-2 border-white/20 shadow-2xl">
-        <span class="text-[9px] font-black text-slate-400 uppercase tracking-tight hidden sm:inline mr-1">Villain:</span>
-        ${availableVillains.map(v => {
-          const isSelected = v.id === selectedBossId;
-          return `
-            <button data-villain-id="${v.id}" class="villain-switch-btn flex items-center gap-1 px-2.5 py-1 rounded-2xl text-xs font-black transition-all ${isSelected ? 'bg-linear-to-r from-amber-400 to-amber-500 text-slate-950 shadow-[0_2px_0_0_#b45309] scale-105' : 'bg-slate-800 text-slate-300 hover:bg-slate-700'}">
-              <span>${v.emoji}</span>
-              <span class="hidden xs:inline text-[10px]">${v.name}</span>
-            </button>
-          `;
-        }).join('')}
-      </div>
-
       <!-- ================= 9. COUNTDOWN INTRO OVERLAY ("3... 2... 1... BRUSH!") ================= -->
       <div id="battle-intro-countdown" class="absolute inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-xs pointer-events-none transition-opacity duration-500 opacity-0 hidden">
         <div id="intro-countdown-text" class="text-7xl sm:text-9xl font-black text-amber-300 drop-shadow-[0_0_40px_rgba(251,191,36,0.95)] animate-bounce">
           3
+        </div>
+      </div>
+
+      <!-- ================= 9B. PRE-FLIGHT SENSOR READINESS OVERLAY ================= -->
+      <div id="battle-preflight-overlay" class="${isAwaitingPreflight ? '' : 'hidden'} absolute inset-0 z-40 bg-slate-950/80 backdrop-blur-md flex items-center justify-center p-4 animate-fade-in">
+        <div id="battle-preflight-card-slot" class="w-full max-w-sm flex flex-col items-center gap-3">
+          ${isAwaitingPreflight ? renderBattlePreflightOverlayHtml() : ''}
         </div>
       </div>
 
@@ -730,7 +991,9 @@ function renderVictoryModal(colState, selectedBoss) {
     ? reward.badgesUnlocked
     : (Array.isArray(hygieneKid?.dentalBadges) ? hygieneKid.dentalBadges : (store.state?.dentalBadges || []));
   const unlockedBadgeObjects = DENTAL_BADGES.filter(b => unlockedBadgeIds.includes(b.id));
-  const resolvedCleansedImage = currentBoss.cleansedImage ? resolvePublicAssetUrl(currentBoss.cleansedImage) : '';
+  const validatedCleansedImage = safeImageUrl(currentBoss.cleansedImage);
+  const resolvedCleansedImage = validatedCleansedImage ? safeImageUrl(resolvePublicAssetUrl(validatedCleansedImage)) : '';
+  const cleansedFallbackAvatar = currentBoss.cleansedAvatar || currentBoss.avatar || '✨';
 
   return `
     <div id="colosseum-victory-modal" class="fixed inset-0 z-40 bg-black/75 backdrop-blur-xs flex items-center justify-center p-4 animate-fade-in">
@@ -741,8 +1004,8 @@ function renderVictoryModal(colState, selectedBoss) {
           <div class="absolute -inset-3 rounded-full bg-linear-to-r from-pink-500 via-amber-400 via-emerald-400 via-cyan-400 to-purple-500 blur-md opacity-85 animate-pulse"></div>
           <div class="relative w-24 h-24 sm:w-28 sm:h-28 rounded-full border-4 border-emerald-400 bg-slate-900/90 overflow-hidden shadow-[0_0_35px_rgba(52,211,153,0.8)] flex items-center justify-center">
             ${resolvedCleansedImage
-              ? `<img src="${resolvedCleansedImage}" alt="${escapeHtml(reward.cleansedTitle)}" class="w-full h-full object-cover" onerror="this.onerror=null; this.parentElement.innerHTML='<span class=\\'text-5xl\\'>${currentBoss.cleansedAvatar || currentBoss.avatar || '✨'}</span>';" />`
-              : `<span class="text-5xl animate-bounce">${currentBoss.cleansedAvatar || currentBoss.avatar || '✨'}</span>`
+              ? `<img id="victory-cleansed-boss-img" src="${escapeHtml(resolvedCleansedImage)}" alt="${escapeHtml(reward.cleansedTitle)}" data-fallback-avatar="${escapeHtml(cleansedFallbackAvatar)}" class="w-full h-full object-cover" />`
+              : `<span class="text-5xl animate-bounce">${escapeHtml(cleansedFallbackAvatar)}</span>`
             }
           </div>
           <div class="absolute -bottom-1 -right-1 bg-amber-400 text-slate-950 rounded-full p-1 border-2 border-white text-xs font-black shadow-sm flex items-center justify-center">
@@ -802,7 +1065,7 @@ function renderVictoryModal(colState, selectedBoss) {
           <div id="mouthwash-victory-card" class="w-full bg-secondary/15 rounded-2xl p-3 border-2 border-secondary/50 flex flex-col items-center gap-1.5 mb-3 shadow-[0_0_20px_rgba(6,182,212,0.25)] animate-pulse">
             <div class="flex items-center gap-1.5 text-secondary font-headline font-black text-xs uppercase tracking-wider">
               <span class="material-symbols-outlined text-base" style="font-variation-settings: 'FILL' 1;">water_drop</span>
-              DON'T FORGET TO WASHWASH LITTLE HERO! 💧🦖
+              DON'T FORGET TO RINSE, LITTLE HERO! 💧🦖
             </div>
             <p class="text-[11px] font-bold text-slate-200">
               Swish your mouthwash for a fresh, sparkling clean smile!
@@ -855,12 +1118,12 @@ function renderDefeatModal(colState) {
         <div class="relative mb-3 flex items-center justify-center">
           <div class="absolute -inset-3 rounded-full bg-amber-500/30 blur-md"></div>
           <div class="relative w-24 h-24 sm:w-28 sm:h-28 rounded-full border-4 border-amber-500 bg-slate-900/90 overflow-hidden shadow-[0_0_35px_rgba(245,158,11,0.5)] flex items-center justify-center">
-            <img src="${sugarVillainEscapedImg}" alt="${info.bossName} escaped" class="w-full h-full object-cover" onerror="this.onerror=null; this.parentElement.innerHTML='<span class=\\'text-5xl\\'>${info.bossAvatar}</span>';" />
+            <img id="defeat-boss-img" src="${escapeHtml(sugarVillainEscapedImg)}" alt="${escapeHtml(info.bossName)} escaped" data-fallback-avatar="${escapeHtml(info.bossAvatar || '🍬')}" class="w-full h-full object-cover" />
           </div>
         </div>
 
         <h2 class="font-headline font-black text-xl sm:text-2xl text-amber-400 tracking-tight uppercase">
-          ${info.bossName} Escaped!
+          ${escapeHtml(info.bossName)} Escaped!
         </h2>
         <p class="font-headline font-bold text-xs text-slate-300 mt-1 mb-4">
           Brush for the full routine next time to cleanse the villain, earn your sparks, and unlock your 3D HQ trophy!
@@ -882,17 +1145,325 @@ function renderDefeatModal(colState) {
 }
 
 // =========================================================================
+// PRE-FLIGHT SENSOR READINESS & HUD RECOVERY PANEL
+// =========================================================================
+function renderBattlePreflightOverlayHtml() {
+  if (preflightMode === 'primer') {
+    return renderPermissionPrimerCard({
+      id: 'battle-preflight-card',
+      mode: 'primer',
+      badgeEmoji: '🦖',
+      title: 'Ready for Magic Mirror?',
+      description: 'Rex uses your camera and mic to watch your brushing power! You can also play hands-free in Hero Shield Mode.',
+      primaryAction: {
+        id: 'battle-preflight-enable-btn',
+        label: 'Turn On Magic Mirror',
+        icon: 'photo_camera'
+      },
+      secondaryAction: {
+        id: 'battle-preflight-fallback-btn',
+        label: 'Play Hero Shield Mode',
+        icon: 'shield'
+      }
+    });
+  }
+
+  const copy = sensorErrorState || sensorPermissionService.getSensorErrorCopy(preflightMode, 'Camera');
+  return renderPermissionPrimerCard({
+    id: 'battle-preflight-card',
+    mode: copy.kind,
+    badgeIcon: 'shield',
+    title: copy.title,
+    description: copy.steps && copy.steps.length > 0 ? '' : copy.message,
+    steps: copy.steps || [],
+    primaryAction: {
+      id: 'battle-preflight-fallback-btn',
+      label: 'Play Hero Shield Mode',
+      icon: 'shield'
+    },
+    secondaryAction: copy.canRetry
+      ? {
+          id: 'battle-preflight-enable-btn',
+          label: 'Try Camera Again',
+          icon: 'refresh'
+        }
+      : null
+  });
+}
+
+function renderBattleSensorRecoveryHtml() {
+  const copy = sensorErrorState || sensorPermissionService.getSensorErrorCopy('denied', 'Camera');
+  return renderPermissionPrimerCard({
+    id: 'battle-sensor-recovery-card',
+    mode: copy.kind,
+    badgeIcon: 'shield',
+    title: copy.title,
+    description: copy.steps && copy.steps.length > 0 ? '' : copy.message,
+    steps: copy.steps || [],
+    compact: true,
+    primaryAction: copy.canRetry
+      ? {
+          id: 'battle-recovery-retry-btn',
+          label: 'Try Camera Again',
+          icon: 'refresh'
+        }
+      : null,
+    secondaryAction: {
+      id: 'battle-recovery-dismiss-btn',
+      label: 'Keep Hero Shield Mode',
+      icon: 'shield'
+    }
+  });
+}
+
+function updateBattlePreflightOverlay() {
+  if (typeof document === 'undefined') return;
+  const overlay = document.getElementById('battle-preflight-overlay');
+  const slot = document.getElementById('battle-preflight-card-slot');
+  if (!overlay) return;
+
+  if (isAwaitingPreflight) {
+    overlay.classList.remove('hidden');
+    if (slot) {
+      slot.innerHTML = renderBattlePreflightOverlayHtml();
+      bindBattlePreflightEvents();
+    }
+  } else {
+    overlay.classList.add('hidden');
+    if (slot) slot.innerHTML = '';
+  }
+}
+
+function updateSensorRecoveryPanel() {
+  if (typeof document === 'undefined') return;
+  const panel = document.getElementById('battle-sensor-recovery-panel');
+  if (!panel) return;
+
+  if (isSensorRecoveryOpen && sensorErrorState && !isAwaitingPreflight && !isCameraActive) {
+    panel.classList.remove('hidden');
+    panel.innerHTML = renderBattleSensorRecoveryHtml();
+    bindSensorRecoveryEvents();
+  } else {
+    panel.classList.add('hidden');
+    panel.innerHTML = '';
+  }
+}
+
+function bindSensorRecoveryEvents() {
+  if (typeof document === 'undefined') return;
+  const retryBtn = document.getElementById('battle-recovery-retry-btn');
+  if (retryBtn) {
+    retryBtn.addEventListener('click', async () => {
+      if (typeof Sound?.tap === 'function') Sound.tap();
+      isFallbackManualOverride = false;
+      sensorMode = 'initializing';
+      updateVisionHudState();
+      await initSensors();
+      updateVisionHudState();
+    });
+  }
+  const dismissBtn = document.getElementById('battle-recovery-dismiss-btn');
+  if (dismissBtn) {
+    dismissBtn.addEventListener('click', () => {
+      if (typeof Sound?.tap === 'function') Sound.tap();
+      isSensorRecoveryOpen = false;
+      updateSensorRecoveryPanel();
+    });
+  }
+}
+
+async function requestPreflightSensors() {
+  const token = ++preflightCheckToken;
+  const { stream, error, classification } = await sensorPermissionService.requestCamera(
+    {
+      video: { width: { ideal: 640 }, height: { ideal: 480 }, facingMode: cameraFacingMode },
+      audio: {
+        echoCancellation: false,
+        noiseSuppression: false,
+        autoGainControl: false
+      }
+    },
+    'Camera'
+  );
+
+  if (token !== preflightCheckToken) {
+    stopStreamTracks(stream);
+    return;
+  }
+
+  if (stream) {
+    videoStream = stream;
+    cameraError = null;
+    sensorErrorState = null;
+    isSensorRecoveryOpen = false;
+    isAwaitingPreflight = false;
+    updateBattlePreflightOverlay();
+    scheduleBattleLaunch();
+    return;
+  }
+
+  // Short-circuit immediately on NotAllowedError / busy without retrying
+  cameraError = error || { name: 'NotAllowedError', message: 'Camera unavailable' };
+  sensorErrorState = classification || sensorPermissionService.classifySensorError(error, 'Camera');
+  preflightMode = sensorErrorState.kind;
+  isAwaitingPreflight = true;
+  updateBattlePreflightOverlay();
+}
+
+function bindBattlePreflightEvents() {
+  if (typeof document === 'undefined') return;
+  const enableBtn = document.getElementById('battle-preflight-enable-btn');
+  if (enableBtn) {
+    enableBtn.addEventListener('click', () => {
+      if (typeof Sound?.tap === 'function') Sound.tap();
+      requestPreflightSensors();
+    });
+  }
+  const fallbackBtn = document.getElementById('battle-preflight-fallback-btn');
+  if (fallbackBtn) {
+    fallbackBtn.addEventListener('click', () => {
+      if (typeof Sound?.tap === 'function') Sound.tap();
+      isAwaitingPreflight = false;
+      isSensorRecoveryOpen = false;
+      updateBattlePreflightOverlay();
+      scheduleBattleLaunch({ manualMode: true });
+    });
+  }
+}
+
+async function checkBattlePreflight(mountedCanvas) {
+  const token = ++preflightCheckToken;
+  const cameraState = await sensorPermissionService.queryPermission('camera');
+  if (token !== preflightCheckToken) return;
+  if (typeof document !== 'undefined' && mountedCanvas && document.getElementById('battle-webgl-canvas') !== mountedCanvas) {
+    return;
+  }
+  const colState = store.getBossColosseumState ? store.getBossColosseumState() : {};
+  if (isBattleRunning || isConcludingVictory || colState.isVictoryModalOpen || colState.isDefeatModalOpen || colState.hasAwardedVictory) {
+    return;
+  }
+
+  if (cameraState === 'granted') {
+    isAwaitingPreflight = false;
+    sensorErrorState = null;
+    isSensorRecoveryOpen = false;
+    updateBattlePreflightOverlay();
+    scheduleBattleLaunch();
+    return;
+  }
+
+  if (cameraState === 'unsupported') {
+    isAwaitingPreflight = false;
+    cameraError = { name: 'Unsupported', message: 'navigator.mediaDevices.getUserMedia unavailable' };
+    sensorErrorState = sensorPermissionService.getSensorErrorCopy('unsupported', 'Camera');
+    updateBattlePreflightOverlay();
+    scheduleBattleLaunch();
+    return;
+  }
+
+  isAwaitingPreflight = true;
+  preflightMode = cameraState === 'denied' ? 'denied' : 'primer';
+  sensorErrorState = cameraState === 'denied'
+    ? sensorPermissionService.getSensorErrorCopy('denied', 'Camera')
+    : null;
+  updateBattlePreflightOverlay();
+}
+
+// =========================================================================
 // HARDWARE SENSORS (CAMERA + MIC FUSION + RESILIENT NON-CAMERA FALLBACK)
 // =========================================================================
+function syncCanvasHudInset() {
+  if (typeof document === 'undefined') return;
+  const headerRows = document.getElementById('battle-header-rows');
+  if (!headerRows || typeof headerRows.getBoundingClientRect !== 'function') return;
+  const headerRect = headerRows.getBoundingClientRect();
+  if (!(headerRect.height > 0)) return;
+  // getBoundingClientRect() is already viewport-relative, which is exactly
+  // what the body-level, position:fixed PiP root needs -- this keeps it
+  // clear of the boss HP card on every screen size, phones included,
+  // instead of a fixed CSS offset that only fit one layout.
+  const pipRoot = document.getElementById('battle-video-pip-root');
+  if (pipRoot) {
+    pipRoot.style.top = `${Math.ceil(headerRect.bottom + 8)}px`;
+  }
+}
+
+function syncPriorityAlertSlot() {
+  if (typeof document === 'undefined') return;
+  const colState = store.getBossColosseumState ? store.getBossColosseumState() : {};
+  const deflectBanner = document.getElementById('deflect-flurry-banner');
+  const shieldBanner = document.getElementById('boss-shield-banner');
+  const miniBanner = document.getElementById('mini-challenge-banner');
+  const hygieneBadges = document.getElementById('hygiene-reminder-hud-badges');
+
+  const isBrushPhase = battlePhase === 'brush';
+  const showDeflect = isBrushPhase && Boolean(isDeflectFlurryActive);
+  const showShield = isBrushPhase && !showDeflect && Boolean(colState.isShieldActive);
+  const showMini = isBrushPhase && !showDeflect && !showShield && Boolean(activeMiniChallenge);
+  const showHygiene = isBrushPhase && !showDeflect && !showShield && !showMini;
+
+  if (deflectBanner) {
+    if (showDeflect) {
+      deflectBanner.classList.remove('hidden', 'opacity-0', 'scale-90');
+      deflectBanner.classList.add('flex', 'opacity-100', 'scale-100');
+    } else {
+      deflectBanner.classList.remove('flex', 'opacity-100', 'scale-100');
+      deflectBanner.classList.add('hidden', 'opacity-0', 'scale-90');
+    }
+  }
+
+  if (shieldBanner) {
+    if (showShield) {
+      shieldBanner.classList.remove('hidden', 'opacity-0', 'scale-90');
+      shieldBanner.classList.add('flex', 'opacity-100', 'scale-100');
+    } else {
+      shieldBanner.classList.remove('flex', 'opacity-100', 'scale-100');
+      shieldBanner.classList.add('hidden', 'opacity-0', 'scale-90');
+    }
+  }
+
+  if (miniBanner) {
+    if (showMini) {
+      miniBanner.classList.remove('hidden', 'opacity-0', 'scale-90');
+      miniBanner.classList.add('flex', 'opacity-100', 'scale-100');
+    } else {
+      miniBanner.classList.remove('flex', 'opacity-100', 'scale-100');
+      miniBanner.classList.add('hidden', 'opacity-0', 'scale-90');
+    }
+  }
+
+  if (hygieneBadges) {
+    if (showHygiene) {
+      hygieneBadges.classList.remove('hidden');
+      hygieneBadges.classList.add('flex');
+    } else {
+      hygieneBadges.classList.remove('flex');
+      hygieneBadges.classList.add('hidden');
+    }
+  }
+
+  syncCanvasHudInset();
+}
+
 function updateVisionHudState() {
   if (typeof document === 'undefined') return;
   const video = document.getElementById('ar-camera-feed');
+  const pipCameraFrame = document.getElementById('pip-camera-frame');
   const pipPlaceholder = document.getElementById('pip-placeholder');
   const statusBadge = document.getElementById('vision-status-badge');
   const toggleBtn = document.getElementById('vision-fallback-toggle-btn');
   const liveDot = document.getElementById('vision-live-dot');
   const fallbackScrubBtn = document.getElementById('fallback-scrub-btn');
 
+  if (pipCameraFrame) {
+    if (isCameraActive) {
+      pipCameraFrame.classList.remove('hidden');
+      pipCameraFrame.classList.add('flex');
+    } else {
+      pipCameraFrame.classList.add('hidden');
+      pipCameraFrame.classList.remove('flex');
+    }
+  }
   if (video) {
     if (isCameraActive) video.classList.remove('hidden');
     else video.classList.add('hidden');
@@ -919,24 +1490,26 @@ function updateVisionHudState() {
     if (isCameraActive) {
       if (visionSnapshot.isBrushing) {
         statusBadge.textContent = `AI VISION: BRUSHING ${visionSnapshot.movementSpeed}% ⚡`;
-        statusBadge.className = 'bg-slate-900/90 border border-emerald-400/80 px-2 py-0.5 rounded-full text-[9px] font-black text-emerald-300 shadow-sm backdrop-blur-xs truncate max-w-full';
+        statusBadge.className = 'inline-flex items-center bg-slate-900/90 border border-emerald-400/80 px-2.5 py-0.5 rounded-full text-[11px] font-bold text-emerald-300 shadow-sm backdrop-blur-xs truncate max-w-full';
       } else {
         statusBadge.textContent = 'AI VISION: READY (HOLDING) 🪥';
-        statusBadge.className = 'bg-slate-900/90 border border-amber-400/70 px-2 py-0.5 rounded-full text-[9px] font-black text-amber-300 shadow-sm backdrop-blur-xs truncate max-w-full';
+        statusBadge.className = 'inline-flex items-center bg-slate-900/90 border border-amber-400/70 px-2.5 py-0.5 rounded-full text-[11px] font-bold text-amber-300 shadow-sm backdrop-blur-xs truncate max-w-full';
       }
     } else if (isMicActive || sensorMode === 'audio') {
       statusBadge.textContent = (isMicScrubbing || micCadenceScore > 15) ? `AUDIO SENSE: BRUSHING ${micCadenceScore}% 🎙️` : 'AUDIO SENSE: READY 🎙️';
-      statusBadge.className = 'bg-slate-900/90 border border-cyan-400/70 px-2 py-0.5 rounded-full text-[9px] font-black text-cyan-300 shadow-sm backdrop-blur-xs truncate max-w-full';
+      statusBadge.className = 'inline-flex items-center bg-slate-900/90 border border-cyan-400/70 px-2.5 py-0.5 rounded-full text-[11px] font-bold text-cyan-300 shadow-sm backdrop-blur-xs truncate max-w-full';
     } else {
-      statusBadge.textContent = 'HERO SHIELD AUTO-MODE ✨ (Tap or Scrub!)';
-      statusBadge.className = 'bg-slate-900/90 border border-cyan-400/70 px-2 py-0.5 rounded-full text-[9px] font-black text-cyan-300 shadow-sm backdrop-blur-xs truncate max-w-full';
+      statusBadge.textContent = 'HERO SHIELD AUTO-MODE ✨';
+      statusBadge.className = 'sr-only sm:inline-flex items-center bg-slate-900/90 border border-cyan-400/70 px-2.5 py-0.5 rounded-full text-[11px] font-bold text-cyan-300 shadow-sm backdrop-blur-xs truncate max-w-full';
     }
   }
   if (toggleBtn) {
     toggleBtn.textContent = (isFallbackManualOverride || (!isCameraActive && sensorMode !== 'initializing'))
-      ? '📷 Enable Camera'
+      ? (sensorErrorState?.kind === 'denied' ? '📷 Unlock Camera' : '📷 Enable Camera')
       : '🛡️ Non-Camera Mode';
   }
+  updateSensorRecoveryPanel();
+  syncCanvasHudInset();
 }
 
 function stopStreamTracks(stream) {
@@ -1016,6 +1589,8 @@ async function initSensors() {
     hanaBattle3DService.setVideoElement(video);
     isCameraActive = true;
     cameraError = null;
+    sensorErrorState = null;
+    isSensorRecoveryOpen = false;
     sensorMode = 'vision';
     brushVisionTracker.setMode('vision');
     updateVisionHudState();
@@ -1026,6 +1601,7 @@ async function initSensors() {
           isMicActive = Boolean(ok && brushAudioAnalyzer.isListening());
         }
       }).catch(() => {});
+      initBattleVoiceRecognition();
     }
     return;
   }
@@ -1042,6 +1618,7 @@ async function initSensors() {
 
   if (typeof navigator === 'undefined' || !navigator.mediaDevices || typeof navigator.mediaDevices.getUserMedia !== 'function') {
     cameraError = { name: 'Unsupported', message: 'navigator.mediaDevices.getUserMedia unavailable' };
+    sensorErrorState = sensorPermissionService.getSensorErrorCopy('unsupported', 'Camera');
     activateFallbackMode('Camera API unavailable');
     return;
   }
@@ -1051,6 +1628,7 @@ async function initSensors() {
 
   let acquiredStream = null;
   let lastErr = null;
+  let classifiedErr = null;
 
   // Step 1: Try atomic video + audio
   try {
@@ -1064,10 +1642,28 @@ async function initSensors() {
     });
   } catch (err) {
     lastErr = err;
-    console.warn('Atomic camera + mic failed, retrying video-only:', err?.name || err);
+    classifiedErr = sensorPermissionService.classifySensorError(err, 'Camera');
+    console.warn('Atomic camera + mic failed:', err?.name || err);
   }
   if (isStaleInit()) {
     stopStreamTracks(acquiredStream);
+    return;
+  }
+
+  // Short-circuit immediately on permission denial or busy hardware -- never
+  // cascade into repeated getUserMedia prompts or SpeechRecognition requests.
+  if (!acquiredStream && classifiedErr && (classifiedErr.kind === 'denied' || classifiedErr.kind === 'busy')) {
+    if (classifiedErr.kind === 'denied') {
+      sensorPermissionService.recordDenial('camera');
+      sensorPermissionService.recordDenial('microphone');
+    }
+    cameraError = lastErr;
+    sensorErrorState = classifiedErr;
+    isSensorRecoveryOpen = true;
+    isCameraActive = false;
+    const currentVideoEl = typeof document !== 'undefined' ? document.getElementById('ar-camera-feed') : video;
+    if (currentVideoEl) currentVideoEl.classList.add('hidden');
+    activateFallbackMode(classifiedErr.title);
     return;
   }
 
@@ -1078,12 +1674,27 @@ async function initSensors() {
         video: { width: { ideal: 640 }, height: { ideal: 480 }, facingMode: cameraFacingMode }
       });
       lastErr = null;
+      classifiedErr = null;
     } catch (err) {
       lastErr = err;
+      classifiedErr = sensorPermissionService.classifySensorError(err, 'Camera');
       console.warn('Video-only facingMode failed, checking generic video fallback:', err?.name || err);
     }
     if (isStaleInit()) {
       stopStreamTracks(acquiredStream);
+      return;
+    }
+    if (!acquiredStream && classifiedErr && (classifiedErr.kind === 'denied' || classifiedErr.kind === 'busy')) {
+      if (classifiedErr.kind === 'denied') {
+        sensorPermissionService.recordDenial('camera');
+      }
+      cameraError = lastErr;
+      sensorErrorState = classifiedErr;
+      isSensorRecoveryOpen = true;
+      isCameraActive = false;
+      const currentVideoEl = typeof document !== 'undefined' ? document.getElementById('ar-camera-feed') : video;
+      if (currentVideoEl) currentVideoEl.classList.add('hidden');
+      activateFallbackMode(classifiedErr.title);
       return;
     }
   }
@@ -1093,8 +1704,10 @@ async function initSensors() {
     try {
       acquiredStream = await navigator.mediaDevices.getUserMedia({ video: true });
       lastErr = null;
+      classifiedErr = null;
     } catch (err) {
       lastErr = err;
+      classifiedErr = sensorPermissionService.classifySensorError(err, 'Camera');
     }
     if (isStaleInit()) {
       stopStreamTracks(acquiredStream);
@@ -1110,7 +1723,10 @@ async function initSensors() {
     videoStream = acquiredStream;
     isCameraActive = true;
     cameraError = null;
+    sensorErrorState = null;
+    isSensorRecoveryOpen = false;
     sensorMode = 'vision';
+    sensorPermissionService.recordGrant('camera');
     brushVisionTracker.reset();
     brushVisionTracker.setMode('vision');
 
@@ -1126,17 +1742,20 @@ async function initSensors() {
 
     const audioTracks = typeof acquiredStream.getAudioTracks === 'function' ? acquiredStream.getAudioTracks() : [];
     if (audioTracks.length > 0) {
+      sensorPermissionService.recordGrant('microphone');
       brushAudioAnalyzer.startListening(handleCadenceUpdate, acquiredStream).then((ok) => {
         if (!isStaleInit()) {
           isMicActive = Boolean(ok && brushAudioAnalyzer.isListening());
         }
       }).catch(() => {});
+      initBattleVoiceRecognition();
     }
     return;
   }
 
-  // Step 4: Camera failed (NotAllowedError, NotFoundError, etc.) — try audio-only mic, else explicit Non-Camera Fallback
+  // Step 4: Camera hardware unavailable (e.g. NotFoundError) — try audio-only mic, else explicit Non-Camera Fallback
   cameraError = lastErr || { name: 'NotAvailable', message: 'Camera unavailable' };
+  sensorErrorState = classifiedErr || sensorPermissionService.classifySensorError(cameraError, 'Camera');
   isCameraActive = false;
   const currentVideoEl = typeof document !== 'undefined' ? document.getElementById('ar-camera-feed') : video;
   if (currentVideoEl) currentVideoEl.classList.add('hidden');
@@ -1158,6 +1777,7 @@ async function initSensors() {
       stopStreamTracks(audioStream);
       videoStream = null;
       isMicActive = false;
+      isSensorRecoveryOpen = true;
       activateFallbackMode('Microphone analyzer unavailable');
       return;
     }
@@ -1166,12 +1786,19 @@ async function initSensors() {
     }
     videoStream = audioStream;
     isMicActive = Boolean(brushAudioAnalyzer.isListening());
+    sensorPermissionService.recordGrant('microphone');
     sensorMode = 'audio';
     brushVisionTracker.setMode('audio');
     updateVisionHudState();
+    initBattleVoiceRecognition();
   } catch (e) {
     stopStreamTracks(audioStream);
     if (isStaleInit()) return;
+    const micErr = sensorPermissionService.classifySensorError(e, 'Microphone');
+    if (micErr.kind === 'denied') {
+      sensorPermissionService.recordDenial('microphone');
+    }
+    isSensorRecoveryOpen = true;
     console.warn('Microphone also unavailable; activating Non-Camera Hero Shield Mode.');
     activateFallbackMode(cameraError?.name || 'Camera & mic unavailable');
   }
@@ -1308,6 +1935,9 @@ function handleBattleVoiceTranscript(rawText) {
 
 function initBattleVoiceRecognition() {
   stopBattleVoiceRecognition();
+  if (isFallbackManualOverride) return null;
+  if (sensorErrorState?.kind === 'denied') return null;
+  if (sensorPermissionService.getCachedState('microphone') === 'denied') return null;
   attachCompanionSpeechGateListeners();
   if (typeof window === 'undefined') return null;
   const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
@@ -1330,13 +1960,21 @@ function initBattleVoiceRecognition() {
         }
       }
     };
-    rec.onerror = () => {
-      // Silent fallback to brushing/HUD triggers on not-allowed or audio-capture error
+    rec.onerror = (event) => {
+      const classified = sensorPermissionService.classifySensorError(event?.error || event, 'Microphone');
+      if (classified.kind === 'denied') {
+        sensorPermissionService.recordDenial('microphone');
+        stopBattleVoiceRecognition();
+      }
     };
     battleSpeechRecognizer = rec;
     rec.start();
     return rec;
   } catch (e) {
+    const classified = sensorPermissionService.classifySensorError(e, 'Microphone');
+    if (classified.kind === 'denied') {
+      sensorPermissionService.recordDenial('microphone');
+    }
     battleSpeechRecognizer = null;
     return null;
   }
@@ -1402,7 +2040,7 @@ function startOpticalMotionTracker() {
 
     const nowMs = Date.now();
     const activeQuad = getDentalQuadrant(secondsRemaining, totalDuration);
-    const sensitivity = store.getState().parentSettings?.motionSensitivity || 'medium';
+    const sensitivity = store.getParentSetting('motionSensitivity');
     const video = typeof document !== 'undefined' ? document.getElementById('ar-camera-feed') : null;
 
     if (video && video.readyState >= 2 && !video.paused && motionCtx) {
@@ -1469,9 +2107,8 @@ function triggerDeflectFlurry() {
     const textEl = document.getElementById('deflect-hazard-text');
     if (emojiEl) emojiEl.textContent = currentSugarHazard.emoji;
     if (textEl) textEl.textContent = `${currentSugarHazard.name.toUpperCase()} INCOMING! DEFLECT!`;
-    banner.classList.remove('opacity-0', 'scale-90');
-    banner.classList.add('opacity-100', 'scale-100');
   }
+  syncPriorityAlertSlot();
 
   currentRexCoachText = currentSugarHazard.rexWarning || 'Sugar Hazard incoming! Scrub faster to raise your enamel shield!';
   updateRexDialogue();
@@ -1540,11 +2177,7 @@ function triggerDeflectSuccess() {
 }
 
 function hideDeflectBanner() {
-  const banner = document.getElementById('deflect-flurry-banner');
-  if (banner) {
-    banner.classList.remove('opacity-100', 'scale-100');
-    banner.classList.add('opacity-0', 'scale-90');
-  }
+  syncPriorityAlertSlot();
 }
 
 // =========================================================================
@@ -1555,7 +2188,7 @@ export function advanceToBrushPhase() {
   if (!isBattleRunning || battlePhase !== 'floss') return;
   battlePhase = 'brush';
   const currentBoss = getBattleBoss(selectedBossId);
-  const bossDuration = store.getState().parentSettings?.arBattleDuration || currentBoss.battleDurationSec || 120;
+  const bossDuration = getBattleDurationSec(currentBoss);
   secondsRemaining = bossDuration;
   totalDuration = bossDuration;
 
@@ -1632,7 +2265,16 @@ export function advanceToBrushPhase() {
   syncCockpitHUD();
 }
 
-export function startBattle() {
+// Kept synchronous and unchanged in effect on purpose: the regression suite
+// (scratch/verify_battle_*.js etc.) calls startBattle() directly and asserts
+// on its immediate side effects (intervals registered, isBattleRunning,
+// store state) with no fake-timer advance. The PiP-video intro delay is
+// layered on top at each production UI call site via scheduleBattleLaunch()
+// below, not inside this function, so none of that synchronous contract
+// changes.
+export function startBattle({ manualMode = false, simulate = false } = {}) {
+  if (simulate) manualMode = true;
+  isSimulationModeActive = Boolean(simulate);
   if (battleTimer) {
     clearInterval(battleTimer);
     battleTimer = null;
@@ -1649,6 +2291,10 @@ export function startBattle() {
     clearInterval(autoAssistInterval);
     autoAssistInterval = null;
   }
+  if (simulationDriverInterval) {
+    clearInterval(simulationDriverInterval);
+    simulationDriverInterval = null;
+  }
   if (introCountdownInterval) {
     clearInterval(introCountdownInterval);
     introCountdownInterval = null;
@@ -1662,13 +2308,16 @@ export function startBattle() {
     mouthwashReminderTimeout = null;
   }
   isConcludingVictory = false;
-  isFallbackManualOverride = false;
-  sensorMode = 'initializing';
+  isAwaitingPreflight = false;
+  isFallbackManualOverride = Boolean(manualMode);
+  sensorMode = manualMode ? 'fallback' : 'initializing';
   isBattleRunning = true;
   isBattlePaused = false;
   isCompanionSpeakingNow = false;
   lastCompanionSpeechEndMs = 0;
   lastCompanionSpeechText = '';
+  resetAnnouncerHitCounter();
+  updateBattlePreflightOverlay();
 
   const isExplicit = hasExplicitBossSelection || store.state?.hasExplicitBossSelection || store.state?.selectedBossId === 'sugar_boss';
   if (!isExplicit) {
@@ -1700,7 +2349,7 @@ export function startBattle() {
   // The Parent Panel's "Toothbrush AR Battle Duration Slider" is the single
   // source of truth for every kid's timer, so it always wins over a
   // boss-specific default.
-  const bossDuration = store.getState().parentSettings?.arBattleDuration || currentBoss.battleDurationSec || 120;
+  const bossDuration = getBattleDurationSec(currentBoss);
   
   const kidId = hero?.id || (store.getSelectedKidId ? store.getSelectedKidId() : store.getState().selectedKidId);
   const needsFloss = kidId && store.shouldShowHygieneReminder(kidId, 'floss');
@@ -1748,8 +2397,16 @@ export function startBattle() {
     Sound.setBattleMusicTrack(store.getState?.()?.selectedHero?.equippedGear?.music || 'cosmic_pulse');
   }
   Sound.startBattleRhythm();
-  initSensors();
-  initBattleVoiceRecognition();
+  if (isFallbackManualOverride) {
+    activateFallbackMode('Hero Shield Mode');
+  } else if (sensorPermissionService.isMediaDevicesSupported()) {
+    // initSensors() starts voice recognition only after mic/camera sensors
+    // are authorized, preventing unprimed SpeechRecognition prompts on denial.
+    initSensors();
+  } else {
+    initSensors();
+    initBattleVoiceRecognition();
+  }
 
   if (battlePhase === 'floss') {
     currentRexCoachText = "Time to floss, Little Hero! Clean between those teeth so the sugar villains have nowhere to hide!";
@@ -1840,6 +2497,7 @@ export function startBattle() {
     secondsRemaining--;
 
     store.updateColosseumTimer(secondsRemaining, totalDuration);
+    if (secondsRemaining > 0) maybeSpeakIdleEncouragement();
 
     // F1. Minty Shield 1Hz Lifecycle & Uptime Tracking
     const liveShield = hanaBattle3DService.mintyShieldState || hanaBattle3DService.mintyShield;
@@ -1991,6 +2649,22 @@ export function startBattle() {
       concludeVictory();
     }
   }, 1000);
+
+  // Simulate Battle driver: beyond the hands-free auto-assist scrubbing
+  // above (already active in Hero Shield fallback mode), resolve deflect
+  // flurries and pop the Minty Shield on their own so a full battle plays
+  // out unattended for a visual preview.
+  if (simulationDriverInterval) {
+    clearInterval(simulationDriverInterval);
+    simulationDriverInterval = null;
+  }
+  if (isSimulationModeActive) {
+    simulationDriverInterval = setInterval(() => {
+      if (!isBattleRunning || isBattlePaused) return;
+      if (isDeflectFlurryActive) triggerDeflectSuccess();
+      if (!mintyShieldActive && mintyShieldCharge >= 40) activateMintyShield();
+    }, 350);
+  }
 }
 
 function playIntroCountdown() {
@@ -2084,20 +2758,14 @@ function triggerBossDodgeWarning() {
 
 function hideMiniChallengeBanner() {
   if (typeof document === 'undefined') return;
-  const banner = document.getElementById('mini-challenge-banner');
-  if (banner) {
-    banner.classList.add('opacity-0', 'scale-90');
-  }
+  syncPriorityAlertSlot();
 }
 
 function showMiniChallengeBanner(challenge) {
   if (typeof document === 'undefined') return;
-  const banner = document.getElementById('mini-challenge-banner');
   const label = document.getElementById('mini-challenge-label');
   if (label) label.textContent = challenge.label;
-  if (banner) {
-    banner.classList.remove('opacity-0', 'scale-90');
-  }
+  syncPriorityAlertSlot();
 }
 
 // Mini-Challenge: periodic short-burst bonus objective (Habit Coins reward).
@@ -2381,6 +3049,8 @@ function syncCockpitHUD() {
 
   const hpBar = document.getElementById('boss-hp-bar');
   if (hpBar) hpBar.style.width = `${hpPercent}%`;
+  const hpPctEl = document.getElementById('boss-hp-percent');
+  if (hpPctEl) hpPctEl.textContent = `${hpPercent}%`;
 
   const activeQuad = getDentalQuadrant(secondsRemaining, totalDuration);
 
@@ -2440,54 +3110,50 @@ function syncCockpitHUD() {
     }
   }
 
-  const shieldBanner = document.getElementById('boss-shield-banner');
-  if (shieldBanner) {
-    if (colState.isShieldActive) {
-      shieldBanner.classList.remove('hidden', 'opacity-0', 'scale-90');
-      shieldBanner.classList.add('opacity-100', 'scale-100');
-    } else {
-      shieldBanner.classList.add('opacity-0', 'scale-90', 'hidden');
-      shieldBanner.classList.remove('opacity-100', 'scale-100');
-    }
-  }
+  syncPriorityAlertSlot();
 
   const novaBar = document.getElementById('supernova-charge-bar');
   const novaCharge = Math.min(100, Math.round(colState.choreSupernovaCharge || 0));
-  if (novaBar) novaBar.style.height = `${novaCharge}%`;
+  if (novaBar) novaBar.style.width = `${novaCharge}%`;
 
   const novaBtn = document.getElementById('supernova-blast-btn');
   if (novaBtn) {
     if (novaCharge >= 40) {
       novaBtn.disabled = false;
-      novaBtn.className = 'px-1.5 sm:px-2 py-1 rounded-full text-[8px] sm:text-[9px] font-black uppercase leading-tight transition-all cursor-pointer bg-linear-to-r from-amber-400 to-emerald-400 text-slate-950 shadow-[0_0_12px_rgba(16,185,129,0.8)] animate-pulse';
+      novaBtn.className = 'w-full min-h-[48px] rounded-2xl px-2.5 py-2 border-2 flex flex-col items-center justify-center gap-1.5 shadow-md transition-all bg-linear-to-r from-amber-400 to-emerald-400 text-slate-950 border-cyan-200 shadow-[0_0_16px_rgba(16,185,129,0.7)] animate-pulse cursor-pointer';
     } else {
       novaBtn.disabled = true;
-      novaBtn.className = 'px-1.5 sm:px-2 py-1 rounded-full text-[8px] sm:text-[9px] font-black uppercase leading-tight transition-all bg-slate-800 text-slate-400 cursor-not-allowed';
+      novaBtn.className = 'w-full min-h-[48px] rounded-2xl px-2.5 py-2 border-2 flex flex-col items-center justify-center gap-1.5 shadow-md transition-all bg-slate-900/95 text-cyan-300 border-cyan-400/80 cursor-not-allowed';
     }
   }
 
   const shieldBar = document.getElementById('minty-shield-charge-bar');
   const shieldBtn = document.getElementById('minty-shield-btn');
+  const shieldLabel = document.getElementById('minty-shield-label');
   if (shieldBar || shieldBtn) {
     const st = hanaBattle3DService.mintyShieldState || hanaBattle3DService.mintyShield;
     const isActive = Boolean(mintyShieldActive || (st?.active && (st?.remainingSec ?? 0) > 0 && (st?.integrity ?? 1) > 0));
     const remSec = Math.max(1, Math.ceil(st?.remainingSec || mintyShieldRemainingSec || mintyShieldDurationSec || 5));
     const shieldCharge = Math.min(100, Math.round(mintyShieldCharge));
-    if (shieldBar) shieldBar.style.height = `${isActive ? 100 : shieldCharge}%`;
+    if (shieldBar) shieldBar.style.width = `${isActive ? 100 : shieldCharge}%`;
     if (shieldBtn) {
       shieldBtn.dataset.active = isActive ? 'true' : 'false';
+      const setLabel = (txt) => {
+        if (shieldLabel) shieldLabel.textContent = txt;
+        else shieldBtn.textContent = txt;
+      };
       if (isActive) {
         shieldBtn.disabled = false;
-        shieldBtn.textContent = `${remSec}s ❄️`;
-        shieldBtn.className = 'px-1.5 sm:px-2 py-1 rounded-full text-[8px] sm:text-[9px] font-black uppercase leading-tight border-2 transition-all bg-linear-to-r from-cyan-300 to-sky-400 text-slate-950 border-white shadow-[0_0_14px_rgba(56,189,248,0.85)] cursor-pointer';
+        setLabel(`${remSec}s ❄️`);
+        shieldBtn.className = 'w-full min-h-[48px] rounded-2xl px-2.5 py-2 border-2 flex flex-col items-center justify-center gap-1.5 shadow-md transition-all bg-linear-to-r from-cyan-300 to-sky-400 text-slate-950 border-white shadow-[0_0_16px_rgba(56,189,248,0.85)] cursor-pointer';
       } else if (shieldCharge >= 40) {
         shieldBtn.disabled = false;
-        shieldBtn.textContent = `SHIELD ❄️`;
-        shieldBtn.className = 'px-1.5 sm:px-2 py-1 rounded-full text-[8px] sm:text-[9px] font-black uppercase leading-tight border-2 transition-all bg-linear-to-r from-sky-400 to-cyan-400 text-slate-950 border-cyan-200 shadow-lg animate-pulse cursor-pointer';
+        setLabel(`SHIELD ❄️`);
+        shieldBtn.className = 'w-full min-h-[48px] rounded-2xl px-2.5 py-2 border-2 flex flex-col items-center justify-center gap-1.5 shadow-md transition-all bg-linear-to-r from-sky-400 to-cyan-400 text-slate-950 border-cyan-200 shadow-lg animate-pulse cursor-pointer';
       } else {
         shieldBtn.disabled = true;
-        shieldBtn.textContent = `${shieldCharge}% ❄️`;
-        shieldBtn.className = 'px-1.5 sm:px-2 py-1 rounded-full text-[8px] sm:text-[9px] font-black uppercase leading-tight border-2 transition-all bg-slate-900/90 text-slate-400 border-slate-700 cursor-not-allowed';
+        setLabel(`SHIELD ❄️`);
+        shieldBtn.className = 'w-full min-h-[48px] rounded-2xl px-2.5 py-2 border-2 flex flex-col items-center justify-center gap-1.5 shadow-md transition-all bg-slate-900/95 text-sky-300 border-sky-400/80 cursor-not-allowed';
       }
     }
   }
@@ -2514,6 +3180,11 @@ function concludeVictory() {
       clearInterval(autoAssistInterval);
       autoAssistInterval = null;
     }
+    if (simulationDriverInterval) {
+      clearInterval(simulationDriverInterval);
+      simulationDriverInterval = null;
+    }
+    isSimulationModeActive = false;
     if (deflectFlurryTimer) {
       clearTimeout(deflectFlurryTimer);
       deflectFlurryTimer = null;
@@ -2595,6 +3266,7 @@ function concludeVictory() {
 // automatic in-app-navigation guard below -- neither leaves this module's
 // setInterval/rhythm loop orphaned and running behind a different screen.
 function stopBattleSensorsAndTimers() {
+  cancelBattleIntro();
   if (battleTimer) {
     clearInterval(battleTimer);
     battleTimer = null;
@@ -2611,6 +3283,11 @@ function stopBattleSensorsAndTimers() {
     clearInterval(autoAssistInterval);
     autoAssistInterval = null;
   }
+  if (simulationDriverInterval) {
+    clearInterval(simulationDriverInterval);
+    simulationDriverInterval = null;
+  }
+  isSimulationModeActive = false;
   if (deflectFlurryTimer) {
     clearTimeout(deflectFlurryTimer);
     deflectFlurryTimer = null;
@@ -2642,7 +3319,10 @@ function stopBattleSensorsAndTimers() {
 }
 
 export function quitBattle() {
-  const wasMidBattle = isBattleRunning && secondsRemaining > 0;
+  const wasMidBattle = isBattleRunning && !isAwaitingPreflight && secondsRemaining > 0;
+  preflightCheckToken++;
+  isAwaitingPreflight = false;
+  isSensorRecoveryOpen = false;
   stopBattleSensorsAndTimers();
   isBattleRunning = false;
   isBattlePaused = false;
@@ -2708,6 +3388,10 @@ export function quitBattle() {
 // reward popup, no navigate -- a navigation is already in flight), so it is
 // safe to call synchronously from inside the render/notify cycle.
 export function abandonBattleIfRunning() {
+  preflightCheckToken++;
+  isAwaitingPreflight = false;
+  isSensorRecoveryOpen = false;
+  sensorErrorState = null;
   stopBattleSensorsAndTimers();
   isBattleRunning = false;
   isBattlePaused = false;
@@ -2759,13 +3443,35 @@ function showComicHit(text) {
 export function attachBattleListeners() {
   const colState = store.getBossColosseumState ? store.getBossColosseumState() : {};
 
-  // Auto-launch battle immediately upon entering view if not running & no end-of-battle modal is open
+  // Gate auto-launch behind the shared permission service so first-run users
+  // see the Rex readiness overlay with a paused timer and zero automatic
+  // getUserMedia/SpeechRecognition prompts, while returning granted users
+  // enter immediately with zero extra taps.
   const mountedCanvas = typeof document !== 'undefined' ? document.getElementById('battle-webgl-canvas') : null;
   if (!isBattleRunning && !isConcludingVictory && !colState.isVictoryModalOpen && !colState.isDefeatModalOpen && !colState.hasAwardedVictory) {
-    startBattle();
-    if (typeof document !== 'undefined' && document.getElementById('battle-webgl-canvas') !== mountedCanvas) {
-      return;
+    // Set by the Parent Portal's "Simulate Battle" button (Settings tab)
+    // right before navigating here -- a plain store flag, not a direct
+    // BattleView import, keeps the Parent Portal's module graph light.
+    if (store.state && store.state.pendingBattleSimulation) {
+      store.state.pendingBattleSimulation = false;
+      scheduleBattleLaunch({ manualMode: true, simulate: true });
+      if (typeof document !== 'undefined' && document.getElementById('battle-webgl-canvas') !== mountedCanvas) {
+        return;
+      }
+    } else if (!sensorPermissionService.isMediaDevicesSupported()) {
+      scheduleBattleLaunch();
+      if (typeof document !== 'undefined' && document.getElementById('battle-webgl-canvas') !== mountedCanvas) {
+        return;
+      }
+    } else if (isAwaitingPreflight) {
+      updateBattlePreflightOverlay();
+    } else {
+      checkBattlePreflight(mountedCanvas);
     }
+  }
+
+  if (isSensorRecoveryOpen && sensorErrorState && !isAwaitingPreflight) {
+    bindSensorRecoveryEvents();
   }
 
   // Seamlessly reconnect active video stream if view re-rendered (only when camera video tracks are active)
@@ -2785,6 +3491,9 @@ export function attachBattleListeners() {
     if (placeholder) placeholder.classList.add('hidden');
     video.classList.remove('hidden');
   }
+
+  syncPriorityAlertSlot();
+  syncCanvasHudInset();
 
   // 1. Map Quit Button
   const quitBtn = document.getElementById('battle-quit-btn');
@@ -2959,12 +3668,17 @@ export function attachBattleListeners() {
       Sound.tap();
       const wantsEnableCamera = sensorMode !== 'initializing' && (!isCameraActive || isFallbackManualOverride);
       if (wantsEnableCamera) {
+        if (sensorErrorState?.kind === 'denied') {
+          isSensorRecoveryOpen = true;
+          updateSensorRecoveryPanel();
+        }
         isFallbackManualOverride = false;
         sensorMode = 'initializing';
         updateVisionHudState();
         await initSensors();
       } else {
         isFallbackManualOverride = true;
+        isSensorRecoveryOpen = false;
         stopSensors();
         activateFallbackMode('Switched to Non-Camera Mode');
       }
@@ -3005,7 +3719,34 @@ export function attachBattleListeners() {
     });
   }
 
-  // 7. Victory Modal Actions & Mouthwash Acknowledgment
+  // 7. Victory & Defeat Modal Actions, Safe Image Fallbacks & Mouthwash Acknowledgment
+  const attachAvatarFallbackOnError = (imgId, defaultAvatar) => {
+    if (typeof document === 'undefined') return;
+    const img = document.getElementById(imgId);
+    if (!img) return;
+    const handleError = () => {
+      img.removeEventListener('error', handleError);
+      const parent = img.parentElement;
+      if (!parent) return;
+      const fallbackSpan = document.createElement('span');
+      fallbackSpan.className = 'text-5xl';
+      fallbackSpan.textContent = img.dataset?.fallbackAvatar || img.getAttribute('data-fallback-avatar') || defaultAvatar;
+      if (typeof parent.replaceChild === 'function') {
+        parent.replaceChild(fallbackSpan, img);
+      } else {
+        parent.textContent = '';
+        parent.appendChild(fallbackSpan);
+      }
+    };
+    if (img.complete && img.naturalWidth === 0) {
+      handleError();
+      return;
+    }
+    img.addEventListener('error', handleError, { once: true });
+  };
+  attachAvatarFallbackOnError('victory-cleansed-boss-img', '✨');
+  attachAvatarFallbackOnError('defeat-boss-img', '🍬');
+
   const mouthwashAckBtn = document.getElementById('mouthwash-modal-ack-btn');
   if (mouthwashAckBtn) {
     mouthwashAckBtn.addEventListener('click', () => {
@@ -3173,7 +3914,7 @@ export function attachBattleListeners() {
         store.closeColosseumVictoryModal(false);
       }
       if (!isBattleRunning) {
-        startBattle();
+        scheduleBattleLaunch();
       }
     });
   }
@@ -3237,7 +3978,7 @@ export function attachBattleListeners() {
       }
       store.closeColosseumDefeatModal(false);
       if (!isBattleRunning) {
-        startBattle();
+        scheduleBattleLaunch();
       }
     });
   }

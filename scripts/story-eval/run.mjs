@@ -10,7 +10,7 @@
  *
  * Writes report.json, report.md and a picture gallery (index.html + pictures/) to --out.
  *
- *   node scripts/story-eval/run.mjs [--stories 24] [--picture-stories 6] [--max-pictures 70] [--no-pictures]
+ *   node scripts/story-eval/run.mjs [--stories 24] [--picture-stories 3] [--max-pictures 35] [--no-pictures]
  *        [--concurrency 2] [--out story-eval-out]
  *        [--base https://...hosted.app] [--worker https://...workers.dev] [--baseline docs/story-eval/baseline-summary.json]
  *   node scripts/story-eval/run.mjs --rescore story-eval-out/report.json [--out dir] [--baseline ...]
@@ -18,7 +18,7 @@
  *
  * Picture budget: Workers AI's free plan allows 10,000 neurons a day (about 100 story pictures), shared with the family's
  * own story nights. So by default only a fixed set of 6 stories (cases.js) gets pictures (about 55 with redraws), and no run asks
- * for more than --max-pictures (70) pictures; a run also stops drawing as soon as the Worker says the allowance is used up.
+ * for more than --max-pictures (35) pictures; a run also stops drawing as soon as the Worker says the allowance is used up.
  *
  * Rate limits it stays under (per IP): story route 20/min, picture check 90/min, image Worker 30/min.
  * Uses Playwright's Chromium for HTTP (it honours HTTPS_PROXY) and for shrinking/cropping pictures with the same canvas
@@ -30,7 +30,7 @@ import { chromium } from 'playwright';
 import { evalCases, pictureCases } from './cases.js';
 import { scoreStoryText, aggregate, judgePrompt, parseJudge, compareToBaseline, renderMarkdown } from './score.js';
 import {
-  characterSheetSignature, characterSheetPrompt, characterSheetShortPrompt, characterSheetSeed, heroHairFor, petSkinFor
+  characterSheetSignature, characterSheetPrompt, characterSheetSeed, heroHairFor, petSkinFor
 } from '../../shared/storyEngine/characterSheet.js';
 import { parsePoseVerdict, sheetRejected, shouldRedrawForPose, redrawLine } from '../../shared/storyEngine/picturePose.js';
 import { scenePromptFromPlan, buildDetailedPrompt, extractSceneMoment } from '../../shared/storyEngine/scenes.js';
@@ -56,7 +56,7 @@ const DEFAULT_BASE = 'https://littleheroes-g1--little-heroes-quest-8842.us-east4
 const DEFAULT_WORKER = 'https://little-heroes-free-image-api.recklesswarman.workers.dev';
 
 function parseArgs(argv) {
-  const a = { stories: 24, pictures: true, pictureStories: 6, maxPictures: 70, concurrency: 2, out: 'story-eval-out', base: DEFAULT_BASE, worker: DEFAULT_WORKER, baseline: '', judge: true, rescore: '' };
+  const a = { stories: 24, pictures: true, pictureStories: 3, maxPictures: 35, concurrency: 2, out: 'story-eval-out', base: DEFAULT_BASE, worker: DEFAULT_WORKER, baseline: '', judge: true, rescore: '' };
   for (let i = 0; i < argv.length; i++) {
     const k = argv[i];
     const v = () => argv[++i];
@@ -203,7 +203,7 @@ async function main() {
       let draws = 0;
       for (let attempt = 0; attempt < APP.MAX_SHEET_DRAWS; attempt++) {
         const { uri } = await drawImage({
-          prompt: characterSheetPrompt(look), shortPrompt: characterSheetShortPrompt(look),
+          prompt: characterSheetPrompt(look),
           seed: characterSheetSeed(sig, attempt), negative_prompt: APP.SHEET_NEGATIVE
         }, 40000);
         const small = uri ? await canvasJpeg(uri) : '';
@@ -269,12 +269,11 @@ async function main() {
               setting: 'a magical bedtime realm', centralObject: 'a softly glowing Starlight Lantern',
               chapterIndex: n - 1, sceneType: scene, realmId: c.realmId
             });
-            const shortPrompt = planned ? planned.prompt : prompt.slice(0, 300);
             const pSkin = planned?.petSkin || '';
             const seed = planned?.seed ?? ((Math.floor(Math.random() * 2147483646)) + 1);
             const referenceImages = sheet?.reference ? [sheet.reference] : undefined;
             const pic = { chapter: n, scene, planned: !!planned, petSkin: pSkin || petSkin, drawn: false, redrawn: false, redrawDrawn: false };
-            const first = await drawImage({ prompt, shortPrompt, seed, negative_prompt: APP.PICTURE_NEGATIVE, referenceImages }, referenceImages ? 35000 : 22000);
+            const first = await drawImage({ prompt, seed, negative_prompt: APP.PICTURE_NEGATIVE, referenceImages }, referenceImages ? 35000 : 22000);
             pic.ms = first.ms;
             if (first.quota) { pic.quota = true; return pic; }
             if (!first.uri) return pic;
@@ -286,7 +285,7 @@ async function main() {
               pic.redrawn = true;
               const second = await drawImage({
                 prompt: `${redrawLine(pic.firstVerdict, { petSkin: pSkin, petNoun: planned?.petNoun || '' })} ${prompt}`,
-                shortPrompt, seed: retrySeed(seed), negative_prompt: APP.PICTURE_NEGATIVE, referenceImages
+                seed: retrySeed(seed), negative_prompt: APP.PICTURE_NEGATIVE, referenceImages
               }, referenceImages ? 35000 : 22000);
               if (second.uri) {
                 pic.redrawDrawn = true;

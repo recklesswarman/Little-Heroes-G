@@ -6,6 +6,7 @@
 import { Sound } from '../audio/sfx.js';
 import { getPet3DProfile, isWebGLSupported } from './pet3DService.js';
 import { safeConfetti } from '../utils/safeConfetti.js';
+import { createCanvasAnimationLoop } from '../utils/canvasAnimationLoop.js';
 
 export { isWebGLSupported };
 
@@ -95,27 +96,37 @@ export class Dance3DInteractiveCanvas {
     this.stompRipples = [];
 
     // Safe RequestAnimationFrame loop
-    this.rafId = null;
-    this.isRunning = true;
-    this.lastTimestamp = performance.now();
-    this.loop = this.loop.bind(this);
+    this.animationLoop = createCanvasAnimationLoop({
+      maxDt: 32,
+      unit: 'ms',
+      onFrame: (dt) => {
+        this.time += dt * 0.001;
+        this.update(dt);
+        this.render();
+      }
+    });
 
     this.start();
   }
 
+  get isRunning() {
+    return this.animationLoop.isRunning;
+  }
+
+  get rafId() {
+    return this.animationLoop.rafId;
+  }
+
+  get lastTimestamp() {
+    return this.animationLoop.lastTimestamp;
+  }
+
   start() {
-    this.isRunning = true;
-    if (typeof requestAnimationFrame !== 'undefined') {
-      this.rafId = requestAnimationFrame(this.loop);
-    }
+    this.animationLoop.start();
   }
 
   stop() {
-    this.isRunning = false;
-    if (this.rafId && typeof cancelAnimationFrame !== 'undefined') {
-      cancelAnimationFrame(this.rafId);
-      this.rafId = null;
-    }
+    this.animationLoop.stop();
   }
 
   destroy() {
@@ -233,17 +244,7 @@ export class Dance3DInteractiveCanvas {
   // -------------------------------------------------------------------------
 
   loop(timestamp) {
-    if (!this.isRunning) return;
-    const dt = Math.min(32, timestamp - this.lastTimestamp);
-    this.lastTimestamp = timestamp;
-    this.time += dt * 0.001;
-
-    this.update(dt);
-    this.render();
-
-    if (this.isRunning && typeof requestAnimationFrame !== 'undefined') {
-      this.rafId = requestAnimationFrame(this.loop);
-    }
+    this.animationLoop.tick(timestamp);
   }
 
   update(dt) {

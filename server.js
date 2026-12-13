@@ -5,26 +5,77 @@ import { ipKeyGenerator, rateLimit } from 'express-rate-limit';
 import http from 'http';
 import path from 'path';
 import { fileURLToPath } from 'url';
-import { handleChatRequest, handleBedtimeStoryRequest, handlePictureCheckRequest, attachGeminiLiveWebSocket, getRequestIp } from './server/geminiService.js';
-import { handleStoryIllustrationRequest } from './server/imageGenService.js';
+import { getRequestIp } from './server/requestRateLimit.js';
 import { createLocalAiHandlers } from './server/localAiService.js';
 import { createApiCors } from './server/corsPolicy.js';
-import { handleDictionaryRequest } from './server/dictionaryService.js';
-import { handlePhonicsRequest } from './server/phonicsService.js';
+import { traceMiddleware } from './server/traceContext.js';
 import { createPiRelayHandlers, getPiRelayConfig, RELAY_MAX_AUDIO_BYTES } from './server/piRelayService.js';
-import { handleStoryWeaverBooksRequest } from './server/storyweaverService.js';
-import { handleNotifyRequest } from './server/ntfyService.js';
-import { handleRexAgentRequest } from './server/rexAgentService.js';
-import { handleWeeklyReportRequest } from './server/weeklyReportService.js';
 import { createRexRelay } from './server/rexAgyRelay.js';
-import { calendarService } from './server/calendarService.js';
-import { handleFridgeSnapshot } from './server/fridgeService.js';
-import { fridgeExtrasService } from './server/fridgeExtrasService.js';
 import { netGuardService } from './server/netGuardService.js';
 import { mountMealsRoutes } from './server/mealsService.js';
 import { mountPhet } from './server/phetService.js';
 import { createStoryAudioService } from './server/storyAudioService.js';
 import { handleVoiceSttRequest, handleVoiceTtsRequest, handleVoiceStatusRequest, MAX_AUDIO_BYTES } from './server/voiceLabService.js';
+import { createReadinessHandler, createErrorMiddleware, registerProcessHandlers } from './server/serverHealth.js';
+import { logger, createRequestLoggerMiddleware } from './server/logger.js';
+
+const lazyModule = (modulePath) => {
+  let promise = null;
+  return () => {
+    // A failed import must not stay cached, or one transient error breaks the route until restart.
+    if (!promise) promise = import(modulePath).catch((err) => { promise = null; throw err; });
+    return promise;
+  };
+};
+
+const lazyHandler = (modulePath, exportName) => {
+  const load = lazyModule(modulePath);
+  return async (req, res, next) => {
+    try {
+      const mod = await load();
+      return await mod[exportName](req, res, next);
+    } catch (err) {
+      if (typeof next === 'function') return next(err);
+      if (!res.headersSent) res.status(500).json({ error: 'Internal server error' });
+    }
+  };
+};
+
+const lazyMethod = (modulePath, exportName, methodName) => {
+  const load = lazyModule(modulePath);
+  return async (req, res, next) => {
+    try {
+      const mod = await load();
+      return await mod[exportName][methodName](req, res, next);
+    } catch (err) {
+      if (typeof next === 'function') return next(err);
+      if (!res.headersSent) res.status(500).json({ error: 'Internal server error' });
+    }
+  };
+};
+
+const loadGeminiService = lazyModule('./server/geminiService.js');
+const handleChatRequest = lazyHandler('./server/geminiService.js', 'handleChatRequest');
+const handleBedtimeStoryRequest = lazyHandler('./server/geminiService.js', 'handleBedtimeStoryRequest');
+const handlePictureCheckRequest = lazyHandler('./server/geminiService.js', 'handlePictureCheckRequest');
+const handleStoryIllustrationRequest = lazyHandler('./server/imageGenService.js', 'handleStoryIllustrationRequest');
+const handleDictionaryRequest = lazyHandler('./server/dictionaryService.js', 'handleDictionaryRequest');
+const handlePhonicsRequest = lazyHandler('./server/phonicsService.js', 'handlePhonicsRequest');
+const handleStoryWeaverBooksRequest = lazyHandler('./server/storyweaverService.js', 'handleStoryWeaverBooksRequest');
+const handleNotifyRequest = lazyHandler('./server/ntfyService.js', 'handleNotifyRequest');
+const handleRexAgentRequest = lazyHandler('./server/rexAgentService.js', 'handleRexAgentRequest');
+const handleWeeklyReportRequest = lazyHandler('./server/weeklyReportService.js', 'handleWeeklyReportRequest');
+const handleFridgeSnapshot = lazyHandler('./server/fridgeService.js', 'handleFridgeSnapshot');
+const calendarService = {
+  handlePlanRequest: lazyMethod('./server/calendarService.js', 'calendarService', 'handlePlanRequest')
+};
+const fridgeExtrasService = {
+  handleExtrasRequest: lazyMethod('./server/fridgeExtrasService.js', 'fridgeExtrasService', 'handleExtrasRequest')
+};
+const streamTelemetryService = {
+  handleIngest: lazyMethod('./server/streamTelemetryService.js', 'streamTelemetryService', 'handleIngest'),
+  handleHealth: lazyMethod('./server/streamTelemetryService.js', 'streamTelemetryService', 'handleHealth')
+};
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -35,6 +86,10 @@ const PORT = process.env.PORT || 3000;
 // gzip/brotli for text responses: the app script (about 5.5 MB) goes over the wire as about 1.5 MB. The default
 // filter skips responses that are already compressed (images, audio) and anything a client asks not to compress.
 app.use(compression());
+// W3C Trace Context + X-Request-Id middleware (AsyncLocalStorage) mounted before CORS, /api/rex, and express.json().
+app.use(traceMiddleware());
+// One JSON completion line per API request (path only, never the query string or body).
+app.use('/api', createRequestLoggerMiddleware());
 const staticRequestLimiter = rateLimit({
   windowMs: 60 * 1000,
   limit: 600,
@@ -62,10 +117,25 @@ app.use('/api/rex', rexLimiter, createRexRelay());
 
 app.use(express.json({ limit: '2mb' }));
 
-// Health check endpoint for Cloud Run / App Hosting
+// Health check endpoint for Cloud Run / App Hosting (fast liveness probe)
 app.get('/healthz', (req, res) => {
   res.status(200).send('OK');
 });
+
+// Readiness probe verifying Gemini credentials and configured upstream relays
+app.get('/readyz', createReadinessHandler());
+
+// Stream lifecycle telemetry & live health endpoints (server/streamTelemetryService.js)
+const streamTelemetryLimiter = rateLimit({
+  windowMs: 60 * 1000,
+  limit: 30,
+  standardHeaders: true,
+  legacyHeaders: false,
+  keyGenerator: (req) => ipKeyGenerator(getRequestIp(req)),
+  validate: { xForwardedForHeader: false }
+});
+app.post('/api/telemetry/streams', streamTelemetryLimiter, streamTelemetryService.handleIngest);
+app.get('/api/health/streams', streamTelemetryLimiter, streamTelemetryService.handleHealth);
 
 // Gemini API Endpoints
 app.post('/api/gemini/chat', handleChatRequest);
@@ -126,9 +196,9 @@ if (getPiRelayConfig()) {
   app.get('/api/local/story-audio/:id.wav', voiceLimiter, relay.handleStoryAudioFile);
 } else {
   // Voice lab page (server/voiceLabService.js)
-  app.get('/api/voice/status', handleVoiceStatusRequest);
-  app.post('/api/voice/stt', express.raw({ type: ['audio/wav', 'audio/x-wav', 'application/octet-stream'], limit: MAX_AUDIO_BYTES }), handleVoiceSttRequest);
-  app.post('/api/voice/tts', handleVoiceTtsRequest);
+  app.get('/api/voice/status', voiceLimiter, handleVoiceStatusRequest);
+  app.post('/api/voice/stt', voiceLimiter, express.raw({ type: ['audio/wav', 'audio/x-wav', 'application/octet-stream'], limit: MAX_AUDIO_BYTES }), handleVoiceSttRequest);
+  app.post('/api/voice/tts', voiceLimiter, handleVoiceTtsRequest);
   // Rex's everyday voice (server/localAiService.js): family network, or the relay token from App Hosting
   const localAi = createLocalAiHandlers();
   app.get('/api/local/status', voiceLimiter, localAi.handleStatus);
@@ -205,7 +275,7 @@ if (APP_REDIRECT_ORIGIN) {
   app.use((req, res, next) => {
     if (req.method !== 'GET' && req.method !== 'HEAD') return next();
     const p = req.path || '/';
-    if (p === '/healthz' || p.startsWith('/api/') || p.startsWith('/phet/')) return next();
+    if (p === '/healthz' || p === '/readyz' || p.startsWith('/api/') || p.startsWith('/phet/')) return next();
     const host = String(req.headers.host || '').split(':')[0].toLowerCase();
     if (host === '127.0.0.1' || host === 'localhost' || host === '::1') return next();
     const qs = req.originalUrl.includes('?') ? req.originalUrl.slice(req.originalUrl.indexOf('?')) : '';
@@ -225,8 +295,13 @@ app.use(express.static(distPath, {
   setHeaders: (res, filePath) => {
     if (filePath.includes(path.sep + 'assets' + path.sep)) {
       res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
-    } else if (filePath.endsWith('.html') || filePath.endsWith('.json') || path.basename(filePath) === 'sw.js') {
+    } else if (path.basename(filePath) === 'sw.js') {
       // The vite-plugin-pwa service worker must never be HTTP-cached, or updates stall.
+      res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+      res.setHeader('Pragma', 'no-cache');
+      res.setHeader('Expires', '0');
+    } else if (filePath.endsWith('.html') || filePath.endsWith('.json')) {
+      // HTML and JSON are never cached (CLAUDE.md): a stale index.html would point at removed hashed assets.
       res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
       res.setHeader('Pragma', 'no-cache');
       res.setHeader('Expires', '0');
@@ -246,9 +321,30 @@ app.use((req, res) => {
   res.sendFile(path.join(distPath, 'index.html'));
 });
 
+app.use(createErrorMiddleware());
+
 const server = http.createServer(app);
-attachGeminiLiveWebSocket(server);
+server.on('upgrade', (request, socket, head) => {
+  let pathname = '';
+  try {
+    pathname = new URL(request.url, `http://${request.headers.host || 'localhost'}`).pathname;
+  } catch {
+    return;
+  }
+  if (pathname !== '/api/gemini/live' && pathname !== '/live') return;
+  loadGeminiService()
+    .then((mod) => mod.handleGeminiLiveUpgrade(request, socket, head))
+    .catch((err) => {
+      logger.warn('Gemini Live upgrade error', { event: 'gemini_live_upgrade_error', error: String(err?.message || err).slice(0, 300) });
+      try { socket.destroy(); } catch {}
+    });
+});
+
+registerProcessHandlers({
+  server,
+  onShutdown: () => netGuardService.stop()
+});
 
 server.listen(PORT, '0.0.0.0', () => {
-  console.log(`Production server running on port ${PORT}`);
+  logger.info(`Production server running on port ${PORT}`, { event: 'server_started', port: Number(PORT) || PORT });
 });

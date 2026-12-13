@@ -72,14 +72,32 @@ await test('the icon font is downloaded with only the icons the app uses, and th
   const { build, scanIconNames } = await import('../scripts/build-icon-subset.mjs');
   const { stale, names } = build({ check: true });
   assert.equal(stale, false, 'run `node scripts/build-icon-subset.mjs` after adding an icon');
-  assert.ok(names.length > 100 && names.length < 1500, `${names.length} icons`);
+  assert.ok(names.length > 100 && names.length < 300, `${names.length} icons`);
   const html = readFileSync('index.html', 'utf8');
   const link = html.match(/href="(https:\/\/fonts\.googleapis\.com\/css2\?family=Material\+Symbols\+Outlined[^"]*)"/)[1];
   assert.ok(link.includes('icon_names=') && link.includes('opsz,wght,FILL,GRAD@24,600,0..1,0'), link.slice(0, 120));
+  assert.ok(link.includes('&display=swap'), 'icon font uses display=swap instead of display=block');
+  assert.ok(!link.includes('&display=block'), 'icon font does not use display=block');
   const listed = link.split('icon_names=')[1].split('&')[0].split(',');
   assert.deepEqual(listed, [...listed].sort(), 'Google needs the names sorted');
   for (const must of ['home', 'pets', 'auto_stories', 'shield', 'stars', 'volume_up', 'rocket_launch']) assert.ok(listed.includes(must), must);
+  for (const excluded of ['function', 'http', 'input', '2d']) assert.ok(!listed.includes(excluded), `non-icon token "${excluded}" should be excluded`);
   assert.deepEqual(scanIconNames(), names);
+});
+
+await test('Google Fonts links in index.html are non-blocking and optional reading fonts load on demand', () => {
+  const html = readFileSync('index.html', 'utf8');
+  const headWithoutNoscript = html.replace(/<noscript>[\s\S]*?<\/noscript>/g, '');
+  const fontLinks = [...headWithoutNoscript.matchAll(/<link\b[^>]*href="https:\/\/fonts\.googleapis\.com\/css2[^"]*"[^>]*>/g)].map((m) => m[0]);
+  assert.equal(fontLinks.length, 2, 'two Google Fonts stylesheet links in <head>');
+  for (const tag of fontLinks) {
+    assert.ok(tag.includes('media="print"'), `non-blocking media="print": ${tag.slice(0, 120)}`);
+    assert.ok(tag.includes("onload=\"this.media='all'\""), `non-blocking onload handler: ${tag.slice(0, 120)}`);
+  }
+  assert.match(html, /<noscript>[\s\S]*fonts\.googleapis\.com\/css2\?family=Plus\+Jakarta\+Sans[\s\S]*fonts\.googleapis\.com\/css2\?family=Material\+Symbols\+Outlined[\s\S]*<\/noscript>/, 'noscript fallback links present');
+  assert.ok(!html.includes('Atkinson+Hyperlegible'), 'Atkinson Hyperlegible is deferred until reading-font-mode is enabled');
+  const mainJs = readFileSync('src/main.js', 'utf8');
+  assert.ok(!/^import [^;]*@fontsource\/andika/m.test(mainJs), 'no static @fontsource/andika imports in src/main.js');
 });
 
 await test('an icon name from the AI (or saved data) that is not in the font falls back to a real icon', async () => {

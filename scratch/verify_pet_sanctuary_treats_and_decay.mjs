@@ -34,6 +34,9 @@ const treatIds = SANCTUARY_TREATS.map(t => t.id);
 assert(new Set(treatIds).size === treatIds.length, 'No duplicate treat ids');
 
 console.log('\n--- 2. getPetNeedsWithDecay() is a no-op on first read ---');
+if (!store.state.selectedHero.activePetId) {
+  store.choosePet('1', 'starter');
+}
 const petId = store.state.selectedHero.activePetId;
 const sanct = store.getPetSanctuaryState();
 delete sanct.needsLastTendedAt;
@@ -68,6 +71,7 @@ const rightAfterFeed = store.getPetNeedsWithDecay(petId);
 assert(rightAfterFeed.joy === sanct.petNeedsMap[petId].joy, 'Immediately after tending, the decayed view matches the freshly-updated raw needs');
 
 console.log('\n--- 6. Real Dashboard render shows the gentle Sanctuary nudge when a need is low ---');
+store.completeOnboarding({ save: false });
 sanct.petNeedsMap[petId] = { hunger: 50, hygiene: 95, joy: 95, energy: 95 };
 store.touchPetNeeds(sanct, petId);
 document.body.setMockHtml(renderDashboardView());

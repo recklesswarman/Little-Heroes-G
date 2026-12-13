@@ -17,8 +17,8 @@ on:
         default: '24'
         required: true
       picture_stories:
-        description: 'How many of those stories also get pictures (0 = none; 6 uses about half a day of the free picture allowance)'
-        default: '6'
+        description: 'How many of those stories also get pictures (0 = none; 3, the default, uses about 4,500 of the 10,000 free daily picture units; 6 can use it all)'
+        default: '3'
         required: true
       base:
         description: 'App to test'
@@ -37,8 +37,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 120
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
           cache: 'npm'
@@ -53,7 +53,7 @@ jobs:
           PICTURE_STORIES: ${{ inputs.picture_stories }}
           BASE: ${{ inputs.base }}
         run: |
-          node scripts/story-eval/run.mjs --stories "$STORIES" --picture-stories "$PICTURE_STORIES" --max-pictures 70 \
+          node scripts/story-eval/run.mjs --stories "$STORIES" --picture-stories "$PICTURE_STORIES" --max-pictures 35 \
             --base "$BASE" --out story-eval-out --baseline docs/story-eval/baseline-summary.json
       - name: Show the report
         if: always()
@@ -61,7 +61,7 @@ jobs:
           if [ -f story-eval-out/report.md ]; then cat story-eval-out/report.md >> "$GITHUB_STEP_SUMMARY"; fi
       - name: Save the report and pictures
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: story-eval
           path: story-eval-out

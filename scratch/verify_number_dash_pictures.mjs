@@ -74,7 +74,7 @@ await test('PhET sims: Pi copies first, PhET online otherwise, with credit', asy
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'phet-'));
   fs.writeFileSync(path.join(dir, phetFileName('number-play')), `<html>${'x'.repeat(20000)}</html>`);
   fs.writeFileSync(path.join(dir, phetFileName('make-a-ten')), 'tiny');
-  assert.deepEqual(localPhetSims(dir), ['number-play'], 'only real copies');
+  assert.deepEqual(await localPhetSims(dir), ['number-play'], 'only real copies');
   const app = express();
   mountPhet(app, { dir });
   const server = app.listen(0);

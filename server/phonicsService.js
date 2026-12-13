@@ -10,6 +10,7 @@
 import { cleanWord } from './dictionaryService.js';
 import { isRateLimited, getRequestIp } from './geminiService.js';
 import { countSyllables, kidSounds, soundOut } from '../shared/phonics.js';
+import { logger } from './logger.js';
 
 let dictPromise = null;
 export function loadCmuDictionary() {
@@ -37,7 +38,7 @@ export async function handlePhonicsRequest(req, res) {
     res.setHeader('Cache-Control', 'public, max-age=604800');
     return res.json({ ok: true, ...out });
   } catch (err) {
-    console.warn('Phonics lookup failed:', err?.message || err);
+    logger.warn('Phonics lookup failed', { event: 'phonics_lookup_error', status: 503, error: String(err?.message || err).slice(0, 300) });
     return res.status(503).json({ ok: false, error: 'Phonics is resting.' });
   }
 }

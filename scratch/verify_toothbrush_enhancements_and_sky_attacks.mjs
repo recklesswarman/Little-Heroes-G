@@ -31,7 +31,7 @@ const battleHtml = renderBattleView();
 
 assert(battleHtml.includes('id="battle-timer-capsule"'), 'Found #battle-timer-capsule in BattleView HTML');
 assert(battleHtml.includes('id="battle-timer-display"'), 'Found #battle-timer-display in BattleView HTML');
-assert(battleHtml.includes('left-1/2 -translate-x-1/2'), 'Timer capsule is horizontally centered at top of screen');
+assert(battleHtml.includes('justify-self-center') || battleHtml.includes('left-1/2 -translate-x-1/2'), 'Timer capsule is horizontally centered at top of screen');
 assert(battleHtml.includes('id="battle-quit-btn"'), 'Found #battle-quit-btn in BattleView HTML');
 assert(battleHtml.includes('id="boss-hp-bar"'), 'Found #boss-hp-bar in BattleView HTML');
 

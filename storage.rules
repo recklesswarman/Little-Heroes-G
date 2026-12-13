@@ -21,6 +21,12 @@ service firebase.storage {
     function isValidId(id) {
       return id is string && id.size() >= 1 && id.size() <= 64;
     }
+
+    function isHouseholdMember(householdId) {
+      return isAuthenticated()
+        && isValidId(householdId)
+        && firestore.exists(/databases/(default)/documents/households/$(householdId)/members/$(request.auth.uid));
+    }
     
     // Restrict images to safe raster formats (explicitly exclude SVG to prevent Stored XSS)
     function isAllowedImage() {
@@ -50,31 +56,28 @@ service firebase.storage {
     // Path Rules
     // ===============================================================
 
-    // 1. Household chore photo proofs, logs, and private assets
+    // 1. Household chore photo proofs, hero avatars, studio art, logs, and private assets
     match /households/{householdId}/{allPaths=**} {
-      allow read: if isAuthenticated() && isValidId(householdId);
-      allow create, update: if isAuthenticated() 
-        && isValidId(householdId) 
+      allow get: if isHouseholdMember(householdId);
+      allow list: if false;
+      allow create, update: if isHouseholdMember(householdId)
         && (isAllowedImage() || isAllowedAudio() || isAllowedJson());
-      allow delete: if isAuthenticated() && isValidId(householdId);
+      allow delete: if isHouseholdMember(householdId);
     }
 
-    // 2. Hero avatars (publicly readable so sibling/household profiles can see them)
+    // 2. Legacy hero avatars path (deprecated; new avatars live under /households/{householdId}/heroes/{heroId}/)
+    // Client reads, listings, writes, and deletes are denied; Admin SDK can still migrate legacy objects if needed.
     match /heroes/{heroId}/{allPaths=**} {
-      allow read: if true;
-      allow create, update: if isAuthenticated() 
-        && isValidId(heroId) 
-        && isAllowedImage();
-      allow delete: if isAuthenticated() && isValidId(heroId);
+      allow read, write: if false;
     }
 
     // 3. Bedtime story recordings, bedtime illustrations & audio
     match /bedtime/{householdId}/{allPaths=**} {
-      allow read: if isAuthenticated() && isValidId(householdId);
-      allow create, update: if isAuthenticated() 
-        && isValidId(householdId) 
+      allow get: if isHouseholdMember(householdId);
+      allow list: if false;
+      allow create, update: if isHouseholdMember(householdId)
         && (isAllowedAudio() || isAllowedJson() || isAllowedImage());
-      allow delete: if isAuthenticated() && isValidId(householdId);
+      allow delete: if isHouseholdMember(householdId);
     }
 
     // 4. Public assets (pre-cached lullabies, stickers, starter avatars)

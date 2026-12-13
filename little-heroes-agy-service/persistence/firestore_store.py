@@ -17,19 +17,36 @@ still works without Firestore connectivity.
 """
 from __future__ import annotations
 
+import asyncio
+import functools
 import json
+import logging
 import os
+
+logger = logging.getLogger(__name__)
 import re
+import tempfile
+import threading
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Optional
+from typing import Any, Callable, Optional, TypeVar
 
 import firebase_admin
 from firebase_admin import credentials, firestore
 
-# ── Firebase Admin initialisation (idempotent) ─────────────────────────────
+# ── Firebase Admin initialisation (idempotent, thread-safe) ────────────────
+_firebase_lock = threading.Lock()
+_local_file_lock = threading.Lock()
+_executor_lock = threading.Lock()
 _admin_initialised = False
+_firestore_client = None
+_PERSISTENCE_EXECUTOR: Optional[ThreadPoolExecutor] = None
+PERSISTENCE_MAX_WORKERS = max(1, int(os.environ.get("PERSISTENCE_MAX_WORKERS", "16")))
 _HERO_ID_PATTERN = re.compile(r"[A-Za-z0-9_-]{1,128}")
+_HOUSEHOLD_ID_PATTERN = re.compile(r"^[A-Za-z0-9_-]{4,32}$")
+_UID_PATTERN = re.compile(r"^[A-Za-z0-9_-]{1,128}$")
+_T = TypeVar("_T")
 
 
 def validate_hero_id(hero_id: str) -> str:
@@ -38,18 +55,157 @@ def validate_hero_id(hero_id: str) -> str:
     return hero_id
 
 
-def _ensure_firebase():
+def validate_household_id(household_id: str) -> str:
+    if not isinstance(household_id, str) or not _HOUSEHOLD_ID_PATTERN.fullmatch(household_id):
+        raise ValueError("Invalid household ID")
+    return household_id
+
+
+def validate_uid(uid: str) -> str:
+    if not isinstance(uid, str) or not _UID_PATTERN.fullmatch(uid):
+        raise ValueError("Invalid user ID")
+    return uid
+
+
+def _ensure_firebase_locked() -> None:
     global _admin_initialised
+    if _admin_initialised or getattr(firebase_admin, "_apps", None):
+        _admin_initialised = True
+        return
+    apps = getattr(firebase_admin, "_apps", None)
+    if not (isinstance(apps, dict) and apps):
+        cred_path = os.environ.get("GOOGLE_APPLICATION_CREDENTIALS")
+        if cred_path and Path(cred_path).exists():
+            cred = credentials.Certificate(cred_path)
+            firebase_admin.initialize_app(cred)
+        else:
+            # Cloud Run / GCE: use Application Default Credentials
+            firebase_admin.initialize_app()
+    _admin_initialised = True
+
+
+def ensure_firebase() -> None:
     if _admin_initialised:
         return
-    cred_path = os.environ.get("GOOGLE_APPLICATION_CREDENTIALS")
-    if cred_path and Path(cred_path).exists():
-        cred = credentials.Certificate(cred_path)
-        firebase_admin.initialize_app(cred)
-    else:
-        # Cloud Run / GCE: use Application Default Credentials
-        firebase_admin.initialize_app()
-    _admin_initialised = True
+    with _firebase_lock:
+        _ensure_firebase_locked()
+
+
+_ensure_firebase = ensure_firebase
+
+
+def _get_firestore_client():
+    global _firestore_client
+    if _firestore_client is not None:
+        return _firestore_client
+    with _firebase_lock:
+        if _firestore_client is not None:
+            return _firestore_client
+        _ensure_firebase_locked()
+        _firestore_client = firestore.client()
+        return _firestore_client
+
+
+def verify_household_membership(household_id: str, uid: str) -> bool:
+    """Return True iff households/{household_id}/members/{uid} exists in Firestore."""
+    household_id = validate_household_id(household_id)
+    uid = validate_uid(uid)
+    db = _get_firestore_client()
+    member_doc = (
+        db.collection("households")
+        .document(household_id)
+        .collection("members")
+        .document(uid)
+        .get()
+    )
+    return bool(getattr(member_doc, "exists", False))
+
+
+def _hero_doc_ref(db, hero_id: str, household_id: Optional[str], uid: Optional[str]):
+    """Resolve the hero document reference scoped to household or authenticated uid."""
+    if household_id is not None:
+        household_id = validate_household_id(household_id)
+        return (
+            db.collection("households")
+            .document(household_id)
+            .collection("heroes")
+            .document(hero_id)
+        )
+    uid = validate_uid(uid or "")
+    return (
+        db.collection("users")
+        .document(uid)
+        .collection("heroes")
+        .document(hero_id)
+    )
+
+
+def _resolve_safe_subpath(base_dir: str, *parts: str) -> Path:
+    """Resolve a subpath under base_dir, rejecting any traversal outside base_dir."""
+    base_path = os.path.realpath(base_dir)
+    candidate = os.path.normpath(os.path.join(base_path, *parts))
+    if not candidate.startswith(base_path + os.sep):
+        raise ValueError("Invalid local storage path")
+    return Path(candidate)
+
+
+def _local_hero_dir(save_dir_base: str, hero_id: str, household_id: Optional[str], uid: Optional[str]) -> Path:
+    hero_id = validate_hero_id(hero_id)
+    if household_id is not None:
+        household_id = validate_household_id(household_id)
+        return _resolve_safe_subpath(save_dir_base, "households", household_id, hero_id)
+    uid = validate_uid(uid or "")
+    return _resolve_safe_subpath(save_dir_base, "users", uid, hero_id)
+
+
+def _atomic_write_text(target_path: Path, content: str) -> None:
+    """Atomically replace target_path using a sibling temp file."""
+    target_path.parent.mkdir(parents=True, exist_ok=True)
+    tmp_path: Optional[str] = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode="w",
+            encoding="utf-8",
+            dir=str(target_path.parent),
+            prefix=f".{target_path.name}.",
+            suffix=".tmp",
+            delete=False,
+        ) as tmp_file:
+            tmp_path = tmp_file.name
+            tmp_file.write(content)
+            tmp_file.flush()
+        os.replace(tmp_path, target_path)
+    except BaseException:
+        if tmp_path:
+            try:
+                os.unlink(tmp_path)
+            except OSError:
+                pass
+        raise
+
+
+def get_persistence_executor() -> ThreadPoolExecutor:
+    """Return the shared bounded ThreadPoolExecutor for persistence I/O."""
+    global _PERSISTENCE_EXECUTOR
+    if _PERSISTENCE_EXECUTOR is None:
+        with _executor_lock:
+            if _PERSISTENCE_EXECUTOR is None:
+                _PERSISTENCE_EXECUTOR = ThreadPoolExecutor(
+                    max_workers=PERSISTENCE_MAX_WORKERS,
+                    thread_name_prefix="persistence-io",
+                )
+    return _PERSISTENCE_EXECUTOR
+
+
+async def run_in_persistence_executor(
+    func: Callable[..., _T],
+    *args: Any,
+    **kwargs: Any,
+) -> _T:
+    """Execute a blocking persistence or disk helper on the bounded worker pool."""
+    loop = asyncio.get_running_loop()
+    call = functools.partial(func, *args, **kwargs) if kwargs else functools.partial(func, *args)
+    return await loop.run_in_executor(get_persistence_executor(), call)
 
 
 # ── Public API ──────────────────────────────────────────────────────────────
@@ -58,39 +214,34 @@ def load_conversation_id(
     hero_id: str,
     household_id: Optional[str],
     save_dir_base: str,
+    uid: Optional[str] = None,
 ) -> Optional[str]:
     """Return the persisted AGY conversation_id for this hero, or None."""
     hero_id = validate_hero_id(hero_id)
+    if household_id is not None:
+        household_id = validate_household_id(household_id)
+    else:
+        uid = validate_uid(uid or "")
     # 1. Try Firestore first
     try:
-        _ensure_firebase()
-        db = firestore.client()
-        if household_id:
-            doc = (
-                db.collection("households")
-                .document(household_id)
-                .collection("heroes")
-                .document(hero_id)
-                .collection("rexAgent")
-                .document("state")
-                .get()
-            )
-        else:
-            doc = (
-                db.collection("heroes")
-                .document(hero_id)
-                .collection("rexAgent")
-                .document("state")
-                .get()
-            )
+        db = _get_firestore_client()
+        doc = (
+            _hero_doc_ref(db, hero_id, household_id, uid)
+            .collection("rexAgent")
+            .document("state")
+            .get()
+        )
         if doc.exists:
             data = doc.to_dict()
             return data.get("conversationId")
     except Exception as exc:
-        print(f"[persistence] Firestore read failed, using local fallback: {exc}")
+        logger.warning(
+            "Firestore read failed, using local fallback",
+            extra={"event": "persistence_firestore_read_error", "errorType": type(exc).__name__},
+        )
 
     # 2. Local file fallback
-    local_path = Path(save_dir_base) / hero_id / "conversation_id.txt"
+    local_path = _local_hero_dir(save_dir_base, hero_id, household_id, uid) / "conversation_id.txt"
     if local_path.exists():
         return local_path.read_text().strip() or None
 
@@ -103,29 +254,22 @@ def save_conversation_id(
     conversation_id: str,
     save_dir_base: str,
     total_turns: int = 0,
+    uid: Optional[str] = None,
 ) -> None:
     """Persist the AGY conversation_id for this hero."""
     hero_id = validate_hero_id(hero_id)
+    if household_id is not None:
+        household_id = validate_household_id(household_id)
+    else:
+        uid = validate_uid(uid or "")
     # 1. Firestore
     try:
-        _ensure_firebase()
-        db = firestore.client()
-        if household_id:
-            doc_ref = (
-                db.collection("households")
-                .document(household_id)
-                .collection("heroes")
-                .document(hero_id)
-                .collection("rexAgent")
-                .document("state")
-            )
-        else:
-            doc_ref = (
-                db.collection("heroes")
-                .document(hero_id)
-                .collection("rexAgent")
-                .document("state")
-            )
+        db = _get_firestore_client()
+        doc_ref = (
+            _hero_doc_ref(db, hero_id, household_id, uid)
+            .collection("rexAgent")
+            .document("state")
+        )
         doc_ref.set(
             {
                 "conversationId": conversation_id,
@@ -135,43 +279,45 @@ def save_conversation_id(
             merge=True,
         )
     except Exception as exc:
-        print(f"[persistence] Firestore write failed, using local fallback: {exc}")
+        logger.warning(
+            "Firestore write failed, using local fallback",
+            extra={"event": "persistence_firestore_write_error", "errorType": type(exc).__name__},
+        )
 
     # 2. Local file fallback (always write for offline support)
-    local_dir = Path(save_dir_base) / hero_id
-    local_dir.mkdir(parents=True, exist_ok=True)
-    (local_dir / "conversation_id.txt").write_text(conversation_id)
+    local_file = _local_hero_dir(save_dir_base, hero_id, household_id, uid) / "conversation_id.txt"
+    with _local_file_lock:
+        _atomic_write_text(local_file, conversation_id)
 
 
 def load_rex_memory(
     hero_id: str,
     household_id: Optional[str],
+    uid: Optional[str] = None,
 ) -> dict:
     """Load all long-term Rex facts for this hero from Firestore."""
     hero_id = validate_hero_id(hero_id)
+    if household_id is not None:
+        household_id = validate_household_id(household_id)
+    else:
+        uid = validate_uid(uid or "")
     try:
-        _ensure_firebase()
-        db = firestore.client()
-        if household_id:
-            docs = (
-                db.collection("households")
-                .document(household_id)
-                .collection("heroes")
-                .document(hero_id)
-                .collection("rexMemory")
-                .stream()
-            )
-        else:
-            docs = (
-                db.collection("heroes")
-                .document(hero_id)
-                .collection("rexMemory")
-                .stream()
-            )
+        db = _get_firestore_client()
+        docs = (
+            _hero_doc_ref(db, hero_id, household_id, uid)
+            .collection("rexMemory")
+            .stream()
+        )
         return {doc.id: doc.to_dict().get("value", "") for doc in docs}
     except Exception as exc:
-        print(f"[persistence] Rex memory read failed: {exc}")
-        local_path = Path(os.environ.get("AGY_SAVE_DIR", "/tmp/agents")) / hero_id / "rex_memory.json"
+        logger.warning(
+            "Rex memory read failed",
+            extra={"event": "persistence_rex_memory_read_error", "errorType": type(exc).__name__},
+        )
+        local_path = (
+            _local_hero_dir(os.environ.get("AGY_SAVE_DIR", "/tmp/agents"), hero_id, household_id, uid)
+            / "rex_memory.json"
+        )
         if local_path.exists():
             try:
                 return json.loads(local_path.read_text())
@@ -185,44 +331,147 @@ def save_rex_fact(
     household_id: Optional[str],
     key: str,
     value: str,
+    uid: Optional[str] = None,
 ) -> None:
     """Store a single long-term Rex fact for this hero in Firestore."""
     hero_id = validate_hero_id(hero_id)
+    if household_id is not None:
+        household_id = validate_household_id(household_id)
+    else:
+        uid = validate_uid(uid or "")
     try:
-        _ensure_firebase()
-        db = firestore.client()
-        if household_id:
-            doc_ref = (
-                db.collection("households")
-                .document(household_id)
-                .collection("heroes")
-                .document(hero_id)
-                .collection("rexMemory")
-                .document(key)
-            )
-        else:
-            doc_ref = (
-                db.collection("heroes")
-                .document(hero_id)
-                .collection("rexMemory")
-                .document(key)
-            )
+        db = _get_firestore_client()
+        doc_ref = (
+            _hero_doc_ref(db, hero_id, household_id, uid)
+            .collection("rexMemory")
+            .document(key)
+        )
         doc_ref.set({"value": value, "updatedAt": datetime.now(timezone.utc)}, merge=True)
     except Exception as exc:
-        print(f"[persistence] Rex fact save failed: {exc}")
+        logger.warning(
+            "Rex fact save failed",
+            extra={"event": "persistence_rex_fact_save_error", "errorType": type(exc).__name__},
+        )
 
     # Local file fallback (offline / demo resilience)
     try:
-        local_dir = Path(os.environ.get("AGY_SAVE_DIR", "/tmp/agents")) / hero_id
-        local_dir.mkdir(parents=True, exist_ok=True)
-        local_file = local_dir / "rex_memory.json"
-        mem = {}
-        if local_file.exists():
-            try:
-                mem = json.loads(local_file.read_text())
-            except Exception:
-                pass
-        mem[key] = value
-        local_file.write_text(json.dumps(mem))
+        local_file = (
+            _local_hero_dir(os.environ.get("AGY_SAVE_DIR", "/tmp/agents"), hero_id, household_id, uid)
+            / "rex_memory.json"
+        )
+        with _local_file_lock:
+            mem = {}
+            if local_file.exists():
+                try:
+                    mem = json.loads(local_file.read_text())
+                except Exception:
+                    pass
+            mem[key] = value
+            _atomic_write_text(local_file, json.dumps(mem))
     except Exception as exc:
-        print(f"[persistence] Local memory write failed: {exc}")
+        logger.warning(
+            "Local memory write failed",
+            extra={"event": "persistence_local_memory_write_error", "errorType": type(exc).__name__},
+        )
+
+
+# ── Async wrappers (bounded worker thread pool) ─────────────────────────────
+
+async def load_conversation_id_async(
+    hero_id: str,
+    household_id: Optional[str],
+    save_dir_base: str,
+    uid: Optional[str] = None,
+) -> Optional[str]:
+    """Async wrapper for load_conversation_id on the bounded persistence pool."""
+    if uid is not None:
+        return await run_in_persistence_executor(
+            load_conversation_id,
+            hero_id,
+            household_id,
+            save_dir_base,
+            uid=uid,
+        )
+    return await run_in_persistence_executor(
+        load_conversation_id,
+        hero_id,
+        household_id,
+        save_dir_base,
+    )
+
+
+async def save_conversation_id_async(
+    hero_id: str,
+    household_id: Optional[str],
+    conversation_id: str,
+    save_dir_base: str,
+    total_turns: int = 0,
+    uid: Optional[str] = None,
+) -> None:
+    """Async wrapper for save_conversation_id on the bounded persistence pool."""
+    if uid is not None:
+        await run_in_persistence_executor(
+            save_conversation_id,
+            hero_id,
+            household_id,
+            conversation_id,
+            save_dir_base,
+            total_turns,
+            uid=uid,
+        )
+        return
+    await run_in_persistence_executor(
+        save_conversation_id,
+        hero_id,
+        household_id,
+        conversation_id,
+        save_dir_base,
+        total_turns,
+    )
+
+
+async def load_rex_memory_async(
+    hero_id: str,
+    household_id: Optional[str],
+    uid: Optional[str] = None,
+) -> dict:
+    """Async wrapper for load_rex_memory on the bounded persistence pool."""
+    if uid is not None:
+        return await run_in_persistence_executor(
+            load_rex_memory,
+            hero_id,
+            household_id,
+            uid=uid,
+        )
+    return await run_in_persistence_executor(
+        load_rex_memory,
+        hero_id,
+        household_id,
+    )
+
+
+async def save_rex_fact_async(
+    hero_id: str,
+    household_id: Optional[str],
+    key: str,
+    value: str,
+    uid: Optional[str] = None,
+) -> None:
+    """Async wrapper for save_rex_fact on the bounded persistence pool."""
+    if uid is not None:
+        await run_in_persistence_executor(
+            save_rex_fact,
+            hero_id,
+            household_id,
+            key,
+            value,
+            uid=uid,
+        )
+        return
+    await run_in_persistence_executor(
+        save_rex_fact,
+        hero_id,
+        household_id,
+        key,
+        value,
+    )

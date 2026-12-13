@@ -109,7 +109,7 @@ class FirebaseAILogicService {
     }
   }
 
-  async generateCloudflareImage({ prompt, shortPrompt, seed, negative_prompt, referenceImages, model, mode, image, quality, cutout } = {}) {
+  async generateCloudflareImage({ prompt, seed, negative_prompt, referenceImages, model, mode, image, quality, cutout } = {}) {
     if (!prompt) return null;
     const editing = mode === 'edit' && typeof image === 'string' && /^data:image\/(jpeg|png|webp);base64,/i.test(image);
     const refs = Array.isArray(referenceImages)
@@ -125,7 +125,6 @@ class FirebaseAILogicService {
       const cleanUrl = apiUrl.endsWith('/') ? apiUrl : `${apiUrl}/`;
       const body = {
         prompt,
-        shortPrompt: shortPrompt || prompt,
         seed: usedSeed,
         negative_prompt: negative,
         format: 'base64'
@@ -177,7 +176,6 @@ class FirebaseAILogicService {
           // A fresh session per picture so the server never answers a re-roll from its cache.
           sessionId: `studio-${usedSeed}`,
           prompt,
-          shortPrompt: shortPrompt || prompt,
           seed: usedSeed,
           negative_prompt: negative,
           ...(refs.length ? { referenceImages: refs } : {}),
@@ -201,11 +199,10 @@ class FirebaseAILogicService {
    * Cloudflare image generator first, falling back to the procedural vector icon if it is
    * unavailable, rate-limited, or fails.
    */
-  async resolveItemGraphic({ iconPrompt, shortPrompt, icon, colorTheme, label, referenceImages, seed }) {
+  async resolveItemGraphic({ iconPrompt, icon, colorTheme, label, referenceImages, seed }) {
     try { this._phaseHandler?.('painting'); } catch { /* the UI hook must never break generation */ }
     const image = await this.generateCloudflareImage({
       prompt: iconPrompt,
-      shortPrompt: shortPrompt || SHORT_PROMPTS.get(iconPrompt) || iconPrompt,
       referenceImages: referenceImages || this._activeRefs || undefined,
       seed
     });
@@ -1206,16 +1203,10 @@ function capitalize(str) {
 }
 
 /** Builds the prompt sent to the free Cloudflare image generator for a Parent Portal AI item icon. */
-const SHORT_PROMPTS = new Map();
-
 function buildIconPrompt(category, name, desc, extra = '') {
-  const long = `Single ${category} prop for a kids' game: ${name}. ${desc} ${extra} Centered, whole object in frame, isometric three-quarter view, chunky rounded toy shapes, soft 3D clay render, soft studio light, plain light-grey background, no people, no text, no watermark, bright friendly colours (strictly no pink or purple).`
+  return `Single ${category} prop for a kids' game: ${name}. ${desc} ${extra} Centered, whole object in frame, isometric three-quarter view, chunky rounded toy shapes, soft 3D clay render, soft studio light, plain light-grey background, no people, no text, no watermark, bright friendly colours (strictly no pink or purple).`
     .replace(/\s+/g, ' ')
     .trim();
-  // The CLIP-based fallback models read ~77 tokens, so keep a compact version for them.
-  if (SHORT_PROMPTS.size > 60) SHORT_PROMPTS.clear();
-  SHORT_PROMPTS.set(long, `${name}, cute 3D clay toy ${category} icon, centered, plain background`.slice(0, 200));
-  return long;
 }
 
 /** Exported so the Studio's "new picture" and photo flows build the same prompt the generators use. */

@@ -17,11 +17,17 @@ Adheres strictly to the Little Heroes Bedtime Guidelines:
 from __future__ import annotations
 
 import json
+import logging
 import os
+
+logger = logging.getLogger(__name__)
 from typing import Any, Optional
 from pydantic import BaseModel, Field
 
 from google.antigravity import Agent, LocalAgentConfig, types
+from schemas import AgentUnavailableError
+
+logger = logging.getLogger("little_heroes_agy.bedtime_narrator")
 
 
 class BedtimeChapterResponse(BaseModel):
@@ -137,8 +143,12 @@ Please write Chapter {act_number} following the chapter guidelines (~180-220 wor
                 chapter.speech_rate = rate
                 chapter.voice_pitch = pitch
                 return chapter
+            raise RuntimeError("BedtimeNarrator agent returned empty structured output")
     except Exception as exc:
-        print(f"[BedtimeNarrator] Fallback triggered: {exc}")
+        logger.warning(
+            "BedtimeNarrator fallback triggered",
+            extra={"event": "bedtime_narrator_fallback", "error": str(exc)[:300]},
+        )
 
     # Fallback chapters (~180-220 words per chapter, zero banned stock phrases, zero question prompts)
     if act_number == 4:

@@ -13,7 +13,6 @@ import { store } from '../state/store.js';
 import { Sound } from '../audio/sfx.js';
 import {
   WORLD_BIOMES,
-  PATH_OF_VALOR_WAYPOINTS,
   SECRET_SHRINES,
   TOY_BOX_ENTITIES,
   LANDMARK_ARCHETYPES,
@@ -65,9 +64,15 @@ export class WorldAdventureMapCanvas {
     this.seasonalParticles = []; // seasonal weather particles (petals, leaves, snow)
     this.lighthouseBeamAngle = 0;
 
+    // Dynamic waypoint cache (keeps 60fps loop allocation-free while staying live on hero/chore changes)
+    this._cachedWaypoints = [];
+    this._cachedWaypointKey = '';
+
     // Hero & Pet Walking Path State
-    this.heroPos = { x: -28, y: 1.5, z: -28 };
-    this.petPos = { x: -30, y: 1.5, z: -30 };
+    const initialWaypoints = this.getWaypoints();
+    const startCoords = initialWaypoints[0]?.coordinates || { x: 0, y: 2.0, z: 0 };
+    this.heroPos = { x: startCoords.x, y: startCoords.y, z: startCoords.z };
+    this.petPos = { x: startCoords.x - 2.5, y: startCoords.y, z: startCoords.z - 2.5 };
     this.targetWaypointIdx = 0;
     this.pathProgress = 0;
 
@@ -527,11 +532,12 @@ export class WorldAdventureMapCanvas {
     }
 
     // Hero & Pet Path Walking Lerp
-    const waypoints = PATH_OF_VALOR_WAYPOINTS;
-    const targetWp = waypoints[this.targetWaypointIdx] || waypoints[0];
-    this.heroPos.x += (targetWp.coordinates.x - this.heroPos.x) * 0.04;
-    this.heroPos.y += (targetWp.coordinates.y - this.heroPos.y) * 0.04;
-    this.heroPos.z += (targetWp.coordinates.z - this.heroPos.z) * 0.04;
+    const waypoints = this.getWaypoints();
+    const clampedIdx = waypoints.length > 0 ? Math.min(this.targetWaypointIdx, waypoints.length - 1) : 0;
+    const targetCoords = waypoints[clampedIdx]?.coordinates || { x: 0, y: 2.0, z: 0 };
+    this.heroPos.x += (targetCoords.x - this.heroPos.x) * 0.04;
+    this.heroPos.y += (targetCoords.y - this.heroPos.y) * 0.04;
+    this.heroPos.z += (targetCoords.z - this.heroPos.z) * 0.04;
 
     this.petPos.x += (this.heroPos.x - 2.5 - this.petPos.x) * 0.03;
     this.petPos.y += (this.heroPos.y - this.petPos.y) * 0.03;
@@ -734,9 +740,42 @@ export class WorldAdventureMapCanvas {
     ctx.stroke();
   }
 
+  getWaypoints() {
+    const state = store.getState();
+    const hero = state.selectedHero;
+    const habits = state.habitIslands || [];
+    const tasks = state.taskForest || [];
+    const landmarks = state.worldAdventureMap?.customLandmarks || [];
+    const today = typeof store.householdDayKey === 'function' ? store.householdDayKey() : '';
+    const key = [
+      hero?.id || '',
+      hero?.gameDifficulty || '',
+      hero?.schoolGroup || '',
+      hero?.age ?? '',
+      today,
+      habits.length,
+      tasks.length,
+      landmarks.length,
+      habits.map((h) => `${h.id}:${h.schoolDaysOnly ? 1 : 0}:${(h.heroIds || []).join(',')}`).join('|'),
+      tasks.map((t) => `${t.id}:${t.schoolDaysOnly ? 1 : 0}:${t.calendarShowOn || ''}:${(t.heroIds || []).join(',')}`).join('|')
+    ].join('#');
+
+    if (key !== this._cachedWaypointKey) {
+      this._cachedWaypointKey = key;
+      this._cachedWaypoints = typeof store.getDynamicWaypoints === 'function'
+        ? store.getDynamicWaypoints(hero)
+        : [];
+      if (this._cachedWaypoints.length > 0 && this.targetWaypointIdx >= this._cachedWaypoints.length) {
+        this.targetWaypointIdx = this._cachedWaypoints.length - 1;
+      }
+    }
+    return this._cachedWaypoints;
+  }
+
   drawPathTrail() {
     const ctx = this.ctx;
-    const waypoints = PATH_OF_VALOR_WAYPOINTS;
+    const waypoints = this.getWaypoints();
+    if (waypoints.length < 2) return;
 
     // Draw Cobblestone Waypoint Trail
     ctx.save();
@@ -937,15 +976,16 @@ export class WorldAdventureMapCanvas {
 
   drawWaypointsAndShrines() {
     const ctx = this.ctx;
-    const waypoints = PATH_OF_VALOR_WAYPOINTS;
+    const waypoints = this.getWaypoints();
     const mapState = store.getWorldAdventureMapState();
     const selectedWpId = mapState.selectedWaypointId;
+    const activeTargetIdx = waypoints.length > 0 ? Math.min(this.targetWaypointIdx, waypoints.length - 1) : -1;
 
-    // Draw 8 Waypoints
+    // Draw Dynamic Waypoints
     waypoints.forEach((wp, idx) => {
       const p = this.project3D(wp.coordinates.x, wp.coordinates.y + 1.2, wp.coordinates.z);
       const isSelected = selectedWpId === wp.id;
-      const isNext = idx === this.targetWaypointIdx;
+      const isNext = idx === activeTargetIdx;
 
       ctx.save();
       ctx.translate(p.screenX, p.screenY);
@@ -1458,7 +1498,9 @@ export class WorldAdventureMapCanvas {
   }
 
   setWaypoint(idx) {
-    this.targetWaypointIdx = Math.max(0, Math.min(PATH_OF_VALOR_WAYPOINTS.length - 1, idx));
+    const waypoints = this.getWaypoints();
+    const maxIdx = Math.max(0, waypoints.length - 1);
+    this.targetWaypointIdx = Math.max(0, Math.min(maxIdx, idx));
   }
 
   recenter() {
