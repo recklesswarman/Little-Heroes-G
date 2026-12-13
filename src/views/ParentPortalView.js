@@ -7914,7 +7914,14 @@ export function attachParentPortalListeners() {
       const state = store.getState();
       const syncCode = (state.household?.syncCode || '').trim().toUpperCase();
       const isOffline = typeof navigator !== 'undefined' && navigator.onLine === false;
-      const useLedger = !walletService.isLegacyLedger() && !isOffline && Boolean(syncCode);
+      // In a ledger household only the server decides who is a parent: no local-only change.
+      const useLedger = !walletService.isLegacyLedger() && Boolean(syncCode);
+      if (useLedger && isOffline) {
+        Sound.hit();
+        addParentError = "You're offline. Adding or removing a parent needs a connection, so nothing was changed.";
+        store.notify();
+        return;
+      }
 
       const finishLocalFallback = () => {
         const res = store.addParentUser({ email, displayName: name, role });
@@ -7961,6 +7968,9 @@ export function attachParentPortalListeners() {
         if (Array.isArray(res?.parentEmails)) {
           liveState.household.parentEmails = res.parentEmails;
         }
+        if (Array.isArray(res?.pendingParentEmails)) {
+          liveState.household.pendingParentEmails = res.pendingParentEmails;
+        }
         store.saveState(false);
 
         const handoff = {
@@ -7975,13 +7985,11 @@ export function attachParentPortalListeners() {
         store.notify();
       } catch (err) {
         const code = String(err?.code || '').toLowerCase();
-        if (code === 'unavailable' || code === 'functions/unavailable') {
-          finishLocalFallback();
-          return;
-        }
         Sound.hit();
         addParentSubmitting = false;
-        addParentError = err?.message || 'Could not authorize parent. Please try again.';
+        addParentError = (code === 'unavailable' || code === 'functions/unavailable')
+          ? "Couldn't reach the server, so nothing was changed. Please try again in a moment."
+          : (err?.message || 'Could not authorize parent. Please try again.');
         store.notify();
       }
     });
@@ -7999,7 +8007,11 @@ export function attachParentPortalListeners() {
       const state = store.getState();
       const syncCode = (state.household?.syncCode || '').trim().toUpperCase();
       const isOffline = typeof navigator !== 'undefined' && navigator.onLine === false;
-      const useLedger = !walletService.isLegacyLedger() && !isOffline && Boolean(syncCode);
+      const useLedger = !walletService.isLegacyLedger() && Boolean(syncCode);
+      if (useLedger && isOffline) {
+        alert("You're offline. Adding or removing a parent needs a connection, so nothing was changed.");
+        return;
+      }
 
       const finishLocalRemove = () => {
         const res = store.removeParentUser(targetUid || targetEmail || targetId);
@@ -8038,12 +8050,10 @@ export function attachParentPortalListeners() {
         store.notify();
       } catch (err) {
         const code = String(err?.code || '').toLowerCase();
-        if (code === 'unavailable' || code === 'functions/unavailable') {
-          finishLocalRemove();
-          return;
-        }
         Sound.hit();
-        alert(err?.message || 'Cannot remove parent.');
+        alert((code === 'unavailable' || code === 'functions/unavailable')
+          ? "Couldn't reach the server, so nothing was changed. Please try again in a moment."
+          : (err?.message || 'Cannot remove parent.'));
       }
     });
   });

@@ -272,20 +272,8 @@ class PersistentLinkService {
       const userHouseholdRef = doc(db, "user_households", activeUserId);
       await setDoc(userHouseholdRef, payload, { merge: true });
 
-      // 2. Also index by email only when the authenticated Firebase user has a verified matching email
-      // (firestore.rules requires request.auth.token.email_verified == true for non-UID linkIds)
-      const currentAuthUser = auth?.currentUser;
-      const canWriteEmailIndex = Boolean(
-        activeEmail &&
-        currentAuthUser?.emailVerified === true &&
-        currentAuthUser?.email &&
-        currentAuthUser.email.trim().toLowerCase() === activeEmail.trim().toLowerCase()
-      );
-      if (canWriteEmailIndex) {
-        const emailKey = 'email_' + activeEmail.trim().toLowerCase().replace(/[^a-z0-9]/g, '_');
-        const emailRef = doc(db, "user_households", emailKey);
-        await setDoc(emailRef, payload, { merge: true });
-      }
+      // 2. Email index docs (user_households/email_*) are written only by the ledger Function
+      //    when a parent invites someone; Firestore rules refuse them from the app.
 
       // 3. Record linked account in the household document
       const householdRef = doc(db, "households", session.householdCode);

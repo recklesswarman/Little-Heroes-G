@@ -200,7 +200,9 @@ async function testFunctionsLedgerCoParentFlow() {
 
   const hAfterAdd = (await db.doc(`households/${CODE}`).get()).data();
   assert.equal(hAfterAdd.parents.length, 2);
-  assert.ok(hAfterAdd.parentEmails.includes('jordan@family.com'));
+  // A pending invite grants nothing until accepted: it waits outside parentEmails.
+  assert.equal(hAfterAdd.parentEmails.includes('jordan@family.com'), false);
+  assert.ok(hAfterAdd.pendingParentEmails.includes('jordan@family.com'));
   assert.equal(hAfterAdd.parentUids.includes('parent_jordan_family_com'), true); // pre-existing legacy placeholder untouched until join
   assert.equal(hAfterAdd.parentUids.length, 2); // no new fabricated UID added
 
@@ -249,6 +251,9 @@ async function testFunctionsLedgerCoParentFlow() {
   const jordanEntry = hAfterJoin.parents.find((p) => p.email === 'jordan@family.com');
   assert.equal(jordanEntry.uid, COPARENT_AUTH.uid);
   assert.equal(jordanEntry.status, 'active');
+
+  assert.ok(hAfterJoin.parentEmails.includes('jordan@family.com'), 'accepting moves the email into parentEmails');
+  assert.equal(hAfterJoin.pendingParentEmails.includes('jordan@family.com'), false);
 
   const jordanMember = (await db.doc(`households/${CODE}/members/${COPARENT_AUTH.uid}`).get()).data();
   assert.equal(jordanMember.role, 'parent');
