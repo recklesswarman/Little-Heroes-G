@@ -43,6 +43,7 @@ abandonBattleIfRunning();
 console.log('\n--- 2. Testing Morning Toothbrush AR Battle in Task Forest (DashboardView) ---');
 
 store.state.activeView = 'dashboard';
+store.completeOnboarding({ save: false });
 const dashHtml = renderDashboardView();
 document.body.setMockHtml(dashHtml);
 attachDashboardListeners();

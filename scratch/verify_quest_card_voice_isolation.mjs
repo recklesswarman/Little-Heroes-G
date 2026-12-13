@@ -21,6 +21,7 @@ console.log('\n--- 1. Easy Mode Banner, Speaker Badges, Speaking Pill, and Acces
 const hero = store.getState().selectedHero;
 const origAge = hero.age;
 const origEasyMode = store.isEasyMode.bind(store);
+store.completeOnboarding({ save: false });
 store.isEasyMode = () => true;
 hero.age = 4;
 
