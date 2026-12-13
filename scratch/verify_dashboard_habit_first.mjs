@@ -18,7 +18,10 @@ function assert(cond, msg) {
 
 console.log('\n🧪 Running Habit-First Dashboard & TopHeader Regression Tests...');
 
-// Reset hero to a clean default state with no active alerts
+// Reset hero to a clean default state with no active alerts and unlocked full dashboard
+if (typeof store.completeOnboarding === 'function') {
+  store.completeOnboarding();
+}
 const hero = store.state.selectedHero;
 hero.isScreenTimePaused = false;
 hero.screenTimeMinutes = 45;
