@@ -111,6 +111,7 @@ scratch/verify_no_direct_balance_mutation.mjs
 scratch/verify_number_dash_pictures.mjs
 scratch/verify_onboarding_and_inline_profile_edit.mjs
 scratch/verify_page_weight.mjs
+scratch/verify_parallel_fetches.mjs
 scratch/verify_parent_alerts_hosted.mjs
 scratch/verify_parent_analytics_e2e.mjs
 scratch/verify_parent_panel_pr1.mjs
