@@ -70,7 +70,12 @@ Pull requests targeting `main` run the `agy-service` job in `.github/workflows/c
    PYTHONPATH=little-heroes-agy-service python -c "from fastapi import FastAPI; from main import app; assert isinstance(app, FastAPI); routes = {r.path for r in app.routes}; assert '/health' in routes, f'/health missing from {sorted(routes)}'"
    ```
 
-4. **Build the Docker image** (validates `little-heroes-agy-service/Dockerfile` without pushing):
+4. **Run Python unit tests** (each file in a separate Python process for clean module isolation):
+   ```bash
+   (cd little-heroes-agy-service && python -m unittest -v test_health_and_errors.py && python -m unittest -v test_trace_middleware.py && python -m unittest -v tests/test_persistence_offloading.py && python -m unittest -v tests/test_auth_and_security.py)
+   ```
+
+5. **Build the Docker image** (validates `little-heroes-agy-service/Dockerfile` without pushing):
    ```bash
    docker build -f little-heroes-agy-service/Dockerfile little-heroes-agy-service
    ```
