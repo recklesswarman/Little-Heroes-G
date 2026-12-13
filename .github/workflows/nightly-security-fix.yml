@@ -7,9 +7,9 @@ name: Nightly security fix
 # reported. A failure at any step leaves the PR open and fails this run, which GitHub
 # emails to the repository owner.
 #
-# Pushes and merges made with GITHUB_TOKEN do not trigger other workflows, so CI is
-# called here as a reusable workflow and the deploy workflows are started with
-# workflow_dispatch (the one event GITHUB_TOKEN is allowed to trigger).
+# Pushes and merges made with GITHUB_TOKEN do not trigger other workflows, so CI (on the
+# fix branch) and the deploy workflows (on main) are started with workflow_dispatch, the
+# one event GITHUB_TOKEN is allowed to trigger, and this run waits for each of them.
 
 on:
   schedule:
@@ -89,11 +89,31 @@ jobs:
   ci:
     needs: remediate
     if: needs.remediate.outputs.changed == 'true'
+    runs-on: ubuntu-latest
     permissions:
+      actions: write # dispatch and watch ci.yml
       contents: read
-    uses: ./.github/workflows/ci.yml
-    with:
-      ref: ${{ needs.remediate.outputs.head_sha }}
+    steps:
+      - name: Run CI on the fix branch and wait for it
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          HEAD_SHA: ${{ needs.remediate.outputs.head_sha }}
+        run: |
+          set -euo pipefail
+          # Dispatched on the fix branch itself, so it checks out and caches in that branch's
+          # own context; its checks also show on the PR's head commit.
+          gh workflow run ci.yml --ref "$FIX_BRANCH"
+          id=""
+          for _ in $(seq 1 30); do
+            id=$(gh run list --workflow ci.yml --branch "$FIX_BRANCH" --event workflow_dispatch --limit 10 \
+              --json databaseId,headSha -q "[.[] | select(.headSha == \"$HEAD_SHA\")] | first | .databaseId // empty")
+            [ -n "$id" ] && break
+            sleep 10
+          done
+          [ -n "$id" ] || { echo "::error::CI did not start"; exit 1; }
+          echo "Watching CI run $id"
+          gh run watch "$id" --exit-status --interval 30 > /dev/null
 
   merge:
     needs: [remediate, ci]
