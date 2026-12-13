@@ -2,10 +2,16 @@
 // text exists) and kept on the Pi, so the bedtime story plays in a warm, natural voice with the
 // words lighting up as they are read. Live Rex chat keeps using Piper.
 //
-//   POST /api/local/story-audio            {text}  -> {status:'ready', id, words, duration}
+//   POST /api/local/story-audio            {text, voice?}  -> {status:'ready', id, words, duration}
 //                                                     or 202 {status:'rendering', id} (ask again soon)
 //                                                     or {status:'failed'|'off'} (use Piper / browser voice)
 //   GET  /api/local/story-audio/<id>.wav            the chapter audio
+//
+// The cache/render pipeline is generic (keyed by a hash of text + voice, nothing
+// story-specific), so battle hype lines reuse it with a different, more energetic
+// voice (src/services/battleHypeAudioService.js) rather than growing a second
+// Kokoro pipeline; `voice` is optional and bedtime stories never send it, so their
+// behavior (and cache) is unchanged.
 //
 // The Kokoro service is scripts/pi/voice-extras/voice_extras.py (KOKORO_URL, default
 // http://127.0.0.1:5010 on the Pi). Files live in STORY_AUDIO_DIR (default ~/apps/story-audio),
@@ -116,8 +122,8 @@ export function createStoryAudioService({ env = process.env, fetchImpl = globalT
     } catch { /* best effort */ }
   }
 
-  async function render(id, text) {
-    const { kokoroUrl, voice, dir } = cfg();
+  async function render(id, text, voice) {
+    const { kokoroUrl, dir } = cfg();
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), RENDER_TIMEOUT_MS);
     try {
@@ -150,9 +156,9 @@ export function createStoryAudioService({ env = process.env, fetchImpl = globalT
     running = true;
     try {
       while (queue.length) {
-        const { id, text } = queue.shift();
+        const { id, text, voice } = queue.shift();
         try {
-          await render(id, text);
+          await render(id, text, voice);
         } catch (err) {
           failed.set(id, now());
           logger.warn('Story audio not made', { event: 'story_audio_error', audioId: id, error: String(err?.message || err).slice(0, 300) });
@@ -165,12 +171,17 @@ export function createStoryAudioService({ env = process.env, fetchImpl = globalT
     }
   }
 
-  /** Ready audio, or start reading it in the background. Never throws. */
-  async function request(rawText) {
-    const { kokoroUrl, voice } = cfg();
+  /**
+   * Ready audio, or start reading it in the background. Never throws. `overrideVoice`
+   * lets a caller other than the bedtime story (e.g. battle hype lines) use a different
+   * Kokoro voice from the same pipeline/cache; omitted, behavior is unchanged.
+   */
+  async function request(rawText, overrideVoice) {
+    const { kokoroUrl, voice: defaultVoice } = cfg();
     if (!kokoroUrl) return { status: 'off' };
     const text = cleanStoryText(rawText);
     if (!text) return { status: 'bad' };
+    const voice = VOICE_RE.test(overrideVoice || '') ? overrideVoice : defaultVoice;
     const id = storyAudioId(text, voice);
     const ready = await readReady(id);
     if (ready) return ready;
@@ -179,7 +190,7 @@ export function createStoryAudioService({ env = process.env, fetchImpl = globalT
     if (failedAt && now() - failedAt < FAILED_RETRY_MS) return { status: 'failed', id };
     failed.delete(id);
     pending.add(id);
-    queue.push({ id, text });
+    queue.push({ id, text, voice });
     drain();
     return { status: 'rendering', id };
   }
@@ -189,7 +200,8 @@ export function createStoryAudioService({ env = process.env, fetchImpl = globalT
     if (!isAllowedLocalCaller(req, env)) return res.status(403).json({ status: 'off' });
     const text = typeof req.body?.text === 'string' ? req.body.text : '';
     if (text.length > STORY_AUDIO_MAX_CHARS) return res.status(413).json({ status: 'bad', error: 'Chapter is too long' });
-    const out = await request(text);
+    const voice = typeof req.body?.voice === 'string' ? req.body.voice : undefined;
+    const out = await request(text, voice);
     if (out.status === 'bad') return res.status(400).json({ ...out, error: 'text is required' });
     return res.status(out.status === 'rendering' ? 202 : 200).json(out);
   }
