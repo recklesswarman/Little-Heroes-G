@@ -9,6 +9,8 @@ import { renderPetGearStudioViewer } from '../src/components/PetGearStudioViewer
 import { getAllGearForSocket } from '../src/data/petGearStudioData.js';
 import { renderLandingAuthModal, attachLandingAuthModalListeners } from '../src/components/LandingAuthModal.js';
 import { renderBattleView, attachBattleListeners } from '../src/views/BattleView.js';
+import { renderRewardImage } from '../src/utils/rewardGraphics.js';
+import { renderRewardModal } from '../src/components/RewardModal.js';
 import { firebaseAuth } from '../src/services/firebaseAuthService.js';
 import { parseHabitDeepLinks } from '../src/services/aiDataAssistantService.js';
 
@@ -225,6 +227,142 @@ col.isVictoryModalOpen = originalVictoryOpen;
 col.isDefeatModalOpen = originalDefeatOpen;
 col.victoryReward = originalVictoryReward;
 col.defeatInfo = originalDefeatInfo;
+
+console.log('\n--- 8. renderRewardImage validates and escapes custom item image URLs ---');
+const canaryRewardItem = {
+  id: 'custom_weapon_1',
+  name: 'Canary Blade',
+  category: 'weapons',
+  image: 'https://example.invalid/x.png" data-xss-canary="reproduced'
+};
+const canaryImgHtml = renderRewardImage(canaryRewardItem);
+assert(
+  !/<img\b[^>]*\sdata-xss-canary="reproduced"/i.test(canaryImgHtml),
+  'renderRewardImage blocks attribute breakout in item.image'
+);
+assert(
+  canaryImgHtml.includes('src="/assets/rewards/laser_toothbrush.svg"'),
+  'renderRewardImage falls back to category asset URL when item.image is rejected'
+);
+
+const canaryAssetUrlHtml = renderRewardImage({
+  id: 'custom_unknown_item',
+  name: 'Unsafe Asset',
+  assetUrl: 'javascript:alert(1)'
+});
+assert(
+  !canaryAssetUrlHtml.includes('javascript:alert(1)'),
+  'renderRewardImage rejects javascript: scheme in item.assetUrl'
+);
+assert(
+  canaryAssetUrlHtml.includes('src="/assets/rewards/reward_fallback.svg"'),
+  'renderRewardImage falls back to reward_fallback.svg when custom assetUrl is rejected'
+);
+
+const rawSvgMarkupHtml = renderRewardImage({
+  name: 'Raw SVG',
+  image: 'data:image/svg+xml;utf8,<svg onload="alert(1)">'
+});
+assert(
+  !rawSvgMarkupHtml.includes('onload="alert(1)"') && rawSvgMarkupHtml.includes('src="/assets/rewards/reward_fallback.svg"'),
+  'renderRewardImage rejects raw SVG markup data URLs and falls back safely'
+);
+
+const validHttpsImgHtml = renderRewardImage({
+  id: 'custom_valid_1',
+  name: 'Valid Custom',
+  image: 'https://example.invalid/valid.png?a=1&b=2'
+});
+assert(
+  validHttpsImgHtml.includes('src="https://example.invalid/valid.png?a=1&amp;b=2"'),
+  'renderRewardImage preserves valid https:// image URLs and HTML-escapes ampersands'
+);
+
+const validDataImgHtml = renderRewardImage({
+  id: 'custom_valid_2',
+  name: 'Data Image',
+  assetUrl: 'data:image/png;base64,iVBORw0KGgo='
+});
+assert(
+  validDataImgHtml.includes('src="data:image/png;base64,iVBORw0KGgo="'),
+  'renderRewardImage preserves valid data:image/* URLs'
+);
+
+const validBlobImgHtml = renderRewardImage({
+  id: 'custom_valid_3',
+  name: 'Blob Image',
+  image: 'blob:https://little-heroes-quest-8842.web.app/abcd-1234'
+});
+assert(
+  validBlobImgHtml.includes('src="blob:https://little-heroes-quest-8842.web.app/abcd-1234"'),
+  'renderRewardImage preserves valid blob: URLs'
+);
+
+const validBuiltinImgHtml = renderRewardImage({
+  id: 'laser_toothbrush',
+  name: 'Laser Toothbrush'
+});
+assert(
+  validBuiltinImgHtml.includes('src="/assets/rewards/laser_toothbrush.svg"'),
+  'renderRewardImage preserves built-in /assets/rewards/*.svg images'
+);
+
+console.log('\n--- 9. renderRewardModal validates image URLs and escapes icon names ---');
+const originalRewardModal = store.state.rewardModal;
+const originalActiveView = store.state.activeView;
+store.state.activeView = 'dashboard';
+
+const iconCanary = '<span data-xss-canary="icon-reproduced">x</span>';
+
+// 9a. Unsafe image URL should be rejected and fall back to escaped icon branch
+store.state.rewardModal = {
+  title: 'Custom Reward',
+  message: 'Unlocked!',
+  image: 'https://example.invalid/x.png" data-xss-canary="reproduced',
+  icon: iconCanary
+};
+const unsafeModalHtml = renderRewardModal();
+assert(
+  !/<img\b[^>]*\sdata-xss-canary="reproduced"/i.test(unsafeModalHtml) && !unsafeModalHtml.includes('<img'),
+  'renderRewardModal rejects attribute-breaking reward.image and skips <img> branch'
+);
+assert(
+  !unsafeModalHtml.includes(iconCanary) && unsafeModalHtml.includes(escapeHtml(iconCanary)),
+  'renderRewardModal escapes reward.icon in the icon-only branch'
+);
+
+// 9b. javascript: assetUrl should be rejected
+store.state.rewardModal = {
+  title: 'JS Scheme Reward',
+  message: 'Unlocked!',
+  assetUrl: 'javascript:alert(1)',
+  icon: 'star'
+};
+const jsModalHtml = renderRewardModal();
+assert(
+  !jsModalHtml.includes('javascript:alert(1)') && !jsModalHtml.includes('<img'),
+  'renderRewardModal rejects javascript: reward.assetUrl'
+);
+
+// 9c. Valid image URL renders escaped src and escapes fallback reward.icon
+store.state.rewardModal = {
+  title: 'Valid Reward',
+  message: 'Unlocked!',
+  assetUrl: 'https://example.invalid/reward.png?x=1&y=2',
+  icon: iconCanary
+};
+const validModalHtml = renderRewardModal();
+assert(
+  validModalHtml.includes('src="https://example.invalid/reward.png?x=1&amp;y=2"'),
+  'renderRewardModal renders valid reward.assetUrl with escaped src'
+);
+assert(
+  !validModalHtml.includes(iconCanary) && validModalHtml.includes(escapeHtml(iconCanary)),
+  'renderRewardModal escapes reward.icon in the <img> fallback branch'
+);
+
+store.state.rewardModal = originalRewardModal;
+store.state.activeView = originalActiveView;
 
 console.log('\n(ParentPortalView.js:3775 and ShopView.js:491 were fixed the same way -- verified by direct');
 console.log(' code inspection; not re-exercised here since both require simulating extra UI state/clicks.)');
