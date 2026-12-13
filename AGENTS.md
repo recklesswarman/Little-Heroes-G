@@ -96,6 +96,8 @@ node scratch/verify_cloudflare_worker_origin.mjs
 
 ## Testing Conventions
 
-- Register any new `scratch/verify_*.js`, `scratch/verify_*.mjs`, or `scratch/test_*.cjs` script in `scratch/run_all_tests.js`.
+- **Automatic test discovery**: `scratch/run_all_tests.js` dynamically discovers every `scratch/verify_*.{js,mjs,cjs}`, `scratch/test_*.{js,mjs,cjs}`, and `scratch/adversarial_*.{js,mjs,cjs}` script in `scratch/` — adding a new test requires **no** edits to `scratch/run_all_tests.js`. Only add an entry to `EXCLUDED_TESTS` in `scratch/run_all_tests.js` if the script requires Firebase emulators, Playwright/CDP, or live deployed endpoints.
+- **Build-time icon subsetting**: Material Symbols icons are scanned automatically at Vite dev and build time by `materialIconSubsetPlugin` in `vite.config.js` (powered by `scripts/build-icon-subset.mjs`). Adding a new icon requires **no** edits to `index.html` or `src/data/materialIconSubset.js`.
+- **Store slice boundaries**: `src/state/store.js` is a thin composition facade (~110 lines) that mixes domain slices from `src/state/slices/` onto `Store.prototype` before attaching `ledgerStoreBridge`. Place new state methods in the matching domain slice (`persistenceAndSyncSlice.js`, `heroesSlice.js`, `tasksAndHabitsSlice.js`, `battlesSlice.js`, `petsSlice.js`, `rewardsAndShopSlice.js`, `storiesAndWorldSlice.js`, `parentSettingsSlice.js`, or shared constants/defaults in `shared.js`) and never import `../store.js` from a slice.
 - Use `scratch/setup_mock_env.js` when writing view-rendering tests that need a mock DOM/`document`/`localStorage` under plain Node.
 - Keep `CLAUDE.md` aligned whenever CI or local testing commands change.

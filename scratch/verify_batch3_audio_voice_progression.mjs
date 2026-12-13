@@ -64,14 +64,14 @@ check('DIGITAL_REWARDS_CATALOG has 2 purchasable music_track items with equipSlo
 // 4. Daily streak milestone bonus logic & boss-defeat recording live in store.js source
 // (static source check -- store.js pulls in heavy browser-only deps unsafe to import in Node).
 check('store.js computes one-time daily-streak milestone bonus coins', () => {
-  const src = readFileSync(new URL('../src/state/store.js', import.meta.url), 'utf8');
+  const src = readFileSync(new URL('../src/state/slices/battlesSlice.js', import.meta.url), 'utf8');
   assert.match(src, /DAILY_STREAK_MILESTONES/);
   assert.match(src, /dailyStreakMilestoneBonusCoins/);
   assert.match(src, /isNewStreakDay/);
 });
 
 check('store.js records defeated boss ids for the Boss Trophy Case', () => {
-  const src = readFileSync(new URL('../src/state/store.js', import.meta.url), 'utf8');
+  const src = readFileSync(new URL('../src/state/slices/battlesSlice.js', import.meta.url), 'utf8');
   assert.match(src, /col\.bossesDefeated\.push\(boss\.id\)/);
 });
 

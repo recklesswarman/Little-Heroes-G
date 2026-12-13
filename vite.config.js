@@ -1,9 +1,11 @@
 import 'dotenv/config';
 import { execSync } from 'child_process';
 import { readFileSync } from 'fs';
+import path from 'path';
 import { fileURLToPath } from 'url';
 import { defineConfig } from 'vite';
 import { VitePWA } from 'vite-plugin-pwa';
+import { scanIconNames, moduleText, injectIconSubsetHtml } from './scripts/build-icon-subset.mjs';
 
 // Build version is now generated automatically (package version + git commit),
 // replacing the hand-bumped APP_BUILD_VERSION / CACHE_NAME pair. index.html reads
@@ -420,11 +422,48 @@ function pwaPlugin() {
   });
 }
 
+const MATERIAL_ICON_SUBSET_FILE = path.resolve(fileURLToPath(new URL('./src/data/materialIconSubset.js', import.meta.url)));
+
+// Generates the Material Symbols icon subset at Vite dev and build time so neither
+// index.html nor src/data/materialIconSubset.js carries a committed single-line icon list.
+function materialIconSubsetPlugin() {
+  let cachedNames = null;
+  const getNames = (force = false) => {
+    if (force || !cachedNames) cachedNames = scanIconNames();
+    return cachedNames;
+  };
+  return {
+    name: 'material-icon-subset-plugin',
+    buildStart() {
+      getNames(true);
+    },
+    load(id) {
+      const cleanId = id.split('?')[0];
+      if (path.resolve(cleanId) === MATERIAL_ICON_SUBSET_FILE) {
+        return moduleText(getNames());
+      }
+      return null;
+    },
+    transformIndexHtml(html) {
+      if (!html.includes('Material+Symbols+Outlined')) return html;
+      return injectIconSubsetHtml(html, getNames());
+    },
+    handleHotUpdate({ file, server }) {
+      const norm = path.resolve(file);
+      if (norm !== MATERIAL_ICON_SUBSET_FILE && /\.(js|css|html)$/.test(norm)) {
+        cachedNames = null;
+        const mod = server.moduleGraph.getModuleById(MATERIAL_ICON_SUBSET_FILE);
+        if (mod) server.moduleGraph.invalidateModule(mod);
+      }
+    }
+  };
+}
+
 const isGitHubActions = process.env.GITHUB_ACTIONS === 'true';
 const base = process.env.VITE_BASE_PATH || (process.env.TARGET_HOST === 'firebase' ? '/' : (isGitHubActions ? '/Little-Heroes-G/' : '/'));
 
 export default defineConfig({
-  plugins: [geminiServerPlugin(), pwaPlugin()],
+  plugins: [materialIconSubsetPlugin(), geminiServerPlugin(), pwaPlugin()],
   base,
   build: {
     // Keep AudioWorklet modules as standalone hashed files under dist/assets/

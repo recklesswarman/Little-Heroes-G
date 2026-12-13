@@ -35,7 +35,8 @@ await test('server and browser configs read NTFY_APP_URL / VITE_APP_URL the same
 await test('the app routes #/approvals and /approvals to the parent portal (behind the PIN)', () => {
   const main = fs.readFileSync(new URL('../src/main.js', import.meta.url), 'utf8');
   assert.ok(/hash === 'approvals'/.test(main) && /path === '\/approvals'/.test(main) && /return 'parent_portal'/.test(main));
-  const store = fs.readFileSync(new URL('../src/state/store.js', import.meta.url), 'utf8');
+  const store = fs.readFileSync(new URL('../src/state/store.js', import.meta.url), 'utf8')
+    + '\n' + fs.readFileSync(new URL('../src/state/slices/heroesSlice.js', import.meta.url), 'utf8');
   assert.ok(/targetView === 'parent_portal' && !this\.isParentUnlocked\(\)/.test(store), 'the PIN gate must stay in front of the portal');
 });
 

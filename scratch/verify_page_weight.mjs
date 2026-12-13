@@ -68,13 +68,15 @@ await test('the sanctuary preloads pet pictures when it is first drawn, not when
   } finally { globalThis.Image = RealImage; }
 });
 
-await test('the icon font is downloaded with only the icons the app uses, and the list is up to date', async () => {
-  const { build, scanIconNames } = await import('../scripts/build-icon-subset.mjs');
+await test('the icon font is downloaded with only the icons the app uses, injected at build time', async () => {
+  const { build, scanIconNames, injectIconSubsetHtml, ICON_PLACEHOLDER } = await import('../scripts/build-icon-subset.mjs');
   const { stale, names } = build({ check: true });
-  assert.equal(stale, false, 'run `node scripts/build-icon-subset.mjs` after adding an icon');
+  assert.equal(stale, false, `index.html must keep build-time placeholder icon_names=${ICON_PLACEHOLDER}`);
   assert.ok(names.length > 100 && names.length < 300, `${names.length} icons`);
-  const html = readFileSync('index.html', 'utf8');
-  const link = html.match(/href="(https:\/\/fonts\.googleapis\.com\/css2\?family=Material\+Symbols\+Outlined[^"]*)"/)[1];
+  const rawHtml = readFileSync('index.html', 'utf8');
+  assert.ok(rawHtml.includes(`icon_names=${ICON_PLACEHOLDER}`), 'index.html uses build-time placeholder instead of committed icon list');
+  const transformedHtml = injectIconSubsetHtml(rawHtml, names);
+  const link = transformedHtml.match(/href="(https:\/\/fonts\.googleapis\.com\/css2\?family=Material\+Symbols\+Outlined[^"]*)"/)[1];
   assert.ok(link.includes('icon_names=') && link.includes('opsz,wght,FILL,GRAD@24,600,0..1,0'), link.slice(0, 120));
   assert.ok(link.includes('&display=swap'), 'icon font uses display=swap instead of display=block');
   assert.ok(!link.includes('&display=block'), 'icon font does not use display=block');
@@ -83,6 +85,8 @@ await test('the icon font is downloaded with only the icons the app uses, and th
   for (const must of ['home', 'pets', 'auto_stories', 'shield', 'stars', 'volume_up', 'rocket_launch']) assert.ok(listed.includes(must), must);
   for (const excluded of ['function', 'http', 'input', '2d']) assert.ok(!listed.includes(excluded), `non-icon token "${excluded}" should be excluded`);
   assert.deepEqual(scanIconNames(), names);
+  const viteCfg = readFileSync('vite.config.js', 'utf8');
+  assert.ok(viteCfg.includes('materialIconSubsetPlugin'), 'vite.config.js wires materialIconSubsetPlugin');
 });
 
 await test('Google Fonts links in index.html are non-blocking and optional reading fonts load on demand', () => {

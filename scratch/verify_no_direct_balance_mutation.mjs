@@ -38,7 +38,7 @@ const MUTATION_RE = /\b(hero|selectedHero|targetHero|h|kid)\.(coins|points|xp|sp
 
 const EXEMPT_FILES = new Set([
   'src/services/walletService.js',
-  // store.js legacy methods are intercepted by attachLedgerBridge(store) when !isLegacyLedger()
+  // store.js and its domain slices are mixed onto Store.prototype and intercepted by attachLedgerBridge(store) when !isLegacyLedger()
   'src/state/store.js'
 ]);
 
@@ -47,7 +47,7 @@ const allFiles = walk(SRC_DIR);
 
 for (const absPath of allFiles) {
   const rel = path.relative(REPO_ROOT, absPath).replace(/\\/g, '/');
-  if (rel.startsWith('src/data/') || EXEMPT_FILES.has(rel)) continue;
+  if (rel.startsWith('src/data/') || rel.startsWith('src/state/slices/') || EXEMPT_FILES.has(rel)) continue;
 
   const lines = fs.readFileSync(absPath, 'utf8').split('\n');
   for (let i = 0; i < lines.length; i++) {
@@ -81,10 +81,14 @@ assert.equal(lockModalSrc.includes('mathChallengeEnabled'), false, 'mathChalleng
 assert.equal(lockModalSrc.includes('Math Gate'), false, 'Math Gate tab must be removed');
 console.log('  ✅ Math Gate and src/utils/biometrics.js removed');
 
-// Check unused submitTaskForApproval / addPendingApproval are deleted from store.js
+// Check unused submitTaskForApproval / addPendingApproval are deleted from store.js and all slices
 const storeSrc = fs.readFileSync(path.join(REPO_ROOT, 'src/state/store.js'), 'utf8');
-assert.equal(/^\s*submitTaskForApproval\s*\(/m.test(storeSrc), false, 'submitTaskForApproval must be deleted from store.js');
-assert.equal(/^\s*addPendingApproval\s*\(/m.test(storeSrc), false, 'addPendingApproval must be deleted from store.js');
+const allStoreSrc = [
+  storeSrc,
+  ...walk(path.join(REPO_ROOT, 'src/state/slices')).map((p) => fs.readFileSync(p, 'utf8'))
+].join('\n');
+assert.equal(/^\s*submitTaskForApproval\s*\(/m.test(allStoreSrc), false, 'submitTaskForApproval must be deleted from store.js and slices');
+assert.equal(/^\s*addPendingApproval\s*\(/m.test(allStoreSrc), false, 'addPendingApproval must be deleted from store.js and slices');
 assert.equal(storeSrc.includes('attachLedgerBridge(new Store())'), true, 'store.js must attach ledgerStoreBridge');
 console.log('  ✅ Unused submitTaskForApproval/addPendingApproval removed and ledgerStoreBridge attached');
 

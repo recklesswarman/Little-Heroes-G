@@ -418,10 +418,11 @@ async function run() {
 
   for (const file of walkSrc('src')) {
     const rel = file.replace(/\\/g, '/');
+    const isStoreOrSlice = rel === 'src/state/store.js' || rel.startsWith('src/state/slices/');
     const lines = fs.readFileSync(file, 'utf8').split('\n');
     let currentMethod = '';
     for (let i = 0; i < lines.length; i++) {
-      if (rel === 'src/state/store.js') {
+      if (isStoreOrSlice) {
         const m = lines[i].match(/^  (?:async\s+)?([a-zA-Z0-9_$]+)\s*\([^)]*\)\s*\{/);
         if (m && !['if', 'for', 'while', 'switch', 'catch', 'try', 'else'].includes(m[1])) {
           currentMethod = m[1];
@@ -429,13 +430,13 @@ async function run() {
       }
       if (lines[i].includes('saveState(true')) {
         assert.ok(
-          ALLOWED_IMMEDIATE_FILES.has(rel),
+          isStoreOrSlice || ALLOWED_IMMEDIATE_FILES.has(rel),
           `Unexpected immediate saveState(true) in ${rel}:${i + 1} — routine saves must use debounced saveState()`
         );
-        if (rel === 'src/state/store.js') {
+        if (isStoreOrSlice) {
           assert.ok(
             ALLOWED_STORE_IMMEDIATE_METHODS.has(currentMethod),
-            `Unexpected immediate this.saveState(true) in store.${currentMethod}() at line ${i + 1}`
+            `Unexpected immediate this.saveState(true) in ${rel}::${currentMethod}() at line ${i + 1}`
           );
         }
       }

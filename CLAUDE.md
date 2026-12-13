@@ -62,7 +62,9 @@
 
 ## Testing & Verification
 
-- The regression suite lives in `scratch/` and is driven by `scratch/run_all_tests.js` (`npm test` runs all registered scripts and prints a consolidated failure summary; use `npm test -- --fail-fast` to stop on the first failure during local debugging). Register any new `verify_*.js`/`verify_*.mjs`/`test_*.cjs` test file added there. Note that `scratch/verify_pi_voice_extras.mjs` requires Python 3.12 with `numpy`.
+- **Automatic test discovery**: The regression suite lives in `scratch/` and is driven by `scratch/run_all_tests.js`, which automatically discovers all `verify_*`, `test_*`, and `adversarial_*` scripts (`.js`/`.mjs`/`.cjs`) except those explicitly listed in `EXCLUDED_TESTS` (emulator, Playwright/CDP, live-endpoint, and stress suites). Adding a new root test requires no edits to `scratch/run_all_tests.js`. Use `npm test` for the full suite or `npm test -- --fail-fast` to stop on the first failure. Note that `scratch/verify_pi_voice_extras.mjs` requires Python 3.12 with `numpy`.
+- **Build-time icon subsetting**: `vite.config.js` runs `materialIconSubsetPlugin` (backed by `scripts/build-icon-subset.mjs`) during dev and build to inject the sorted Material Symbols `icon_names` URL into `index.html` and generate `src/data/materialIconSubset.js` in the bundle. Neither file needs manual regeneration when adding icons.
+- **Modular store slices**: `src/state/store.js` is a thin composition facade over domain slices in `src/state/slices/` (`shared.js`, `persistenceAndSyncSlice.js`, `heroesSlice.js`, `tasksAndHabitsSlice.js`, `battlesSlice.js`, `petsSlice.js`, `rewardsAndShopSlice.js`, `storiesAndWorldSlice.js`, `parentSettingsSlice.js`). Edit the relevant domain slice instead of adding logic to `store.js`, and keep slices free of circular imports back to `store.js`.
 - `scratch/setup_mock_env.js` provides a mock DOM/`document`/`localStorage` for running view-rendering tests under plain Node.
 - Always run the root and Firebase Functions checks matching `.github/workflows/ci.yml` (see `AGENTS.md`) prior to pushing:
   - Root: `npm run lint`, `npm test`, and `npm run build`

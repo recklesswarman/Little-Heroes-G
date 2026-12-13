@@ -158,7 +158,10 @@ await test('store.celebrate fires lh:celebrate and the triggers are wired', asyn
   store.celebrate('trophy');
   window.dispatchEvent = prevDispatch;
   assert.deepEqual(seen, ['trophy']);
-  const storeSrc = fs.readFileSync('src/state/store.js', 'utf8');
+  const storeSrc = [
+    'src/state/store.js',
+    ...fs.readdirSync('src/state/slices').filter((f) => f.endsWith('.js')).map((f) => `src/state/slices/${f}`)
+  ].map((p) => fs.readFileSync(p, 'utf8')).join('\n');
   assert.ok(storeSrc.includes("this.celebrate('confetti')"), 'task submission celebrates');
   assert.ok(storeSrc.includes("this.celebrate('coins')"), 'reward claim celebrates');
   assert.ok(fs.readFileSync('src/views/BattleView.js', 'utf8').includes("store.celebrate?.('trophy')"), 'boss win celebrates');
@@ -476,7 +479,10 @@ await test('app wires parent alerts: store events, battle win, client service, s
   store.notifyParents('boss_defeated', { kidName: 'Leo', title: 'Sugar Bandit' });
   window.dispatchEvent = prev;
   assert.deepEqual(seen, [{ kind: 'boss_defeated', kidName: 'Leo', title: 'Sugar Bandit' }]);
-  const storeSrc = fs.readFileSync('src/state/store.js', 'utf8');
+  const storeSrc = [
+    'src/state/store.js',
+    ...fs.readdirSync('src/state/slices').filter((f) => f.endsWith('.js')).map((f) => `src/state/slices/${f}`)
+  ].map((p) => fs.readFileSync(p, 'utf8')).join('\n');
   assert.ok(storeSrc.includes("this.notifyParents('task_submitted'") && storeSrc.includes("this.notifyParents('reward_requested'"));
   assert.ok(fs.readFileSync('src/views/BattleView.js', 'utf8').includes("store.notifyParents?.('boss_defeated'"));
   assert.ok(fs.readFileSync('src/main.js', 'utf8').includes('initParentNotifications()'));
