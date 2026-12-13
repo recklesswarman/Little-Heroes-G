@@ -3,6 +3,7 @@
 // audio pre-unlocking, automatic reconnection loops, and interactive in-game voice commands.
 
 import { getFunctions, httpsCallable } from "firebase/functions";
+import { createCallableTracePayload } from './serverApi.js';
 import { getApp } from "firebase/app";
 import { store } from "../state/store.js";
 import { Sound } from "../audio/sfx.js";
@@ -532,7 +533,8 @@ class RexVoiceEngine {
               avoidTopics: householdAvoidTopics(),
               focusHabits: heroRules.focusAreas,
               interests: Array.isArray(activeHero?.interests) ? activeHero.interests : [],
-              readingLevel: activeHero?.readingLevel || 'early'
+              readingLevel: activeHero?.readingLevel || 'early',
+              _trace: createCallableTracePayload()
             });
             const fnData = fnRes?.data ? { ...fnRes.data } : fnRes?.data;
             if (fnData?.reply) {

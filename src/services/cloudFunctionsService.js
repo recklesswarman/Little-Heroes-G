@@ -3,6 +3,7 @@ import { guardReplyText, householdAvoidTopics, logServerSafetyEvents } from './c
 import { auth, ensureAuthReady, functions } from "../config/firebase.js";
 import { store } from "../state/store.js";
 import { buildFallbackMicroQuests } from "../../shared/fallbackMicroQuests.js";
+import { createCallableTracePayload } from "./serverApi.js";
 
 /**
  * Service to call server-side Firebase Cloud Functions powered by Gemini 3.7 Flash (@google/genai).
@@ -49,7 +50,8 @@ class CloudFunctionsService {
         focusHabits,
         interests,
         readingLevel,
-        avoidTopics: householdAvoidTopics()
+        avoidTopics: householdAvoidTopics(),
+        _trace: createCallableTracePayload()
       });
       logServerSafetyEvents(result.data?.safetyEvents);
       // Checked again here so a reply from any version of the function is safe to show and speak.
@@ -86,7 +88,7 @@ class CloudFunctionsService {
 
     try {
       const callable = httpsCallable(this.functionsInstance, "verifyChoreSubmission");
-      const result = await callable(params);
+      const result = await callable({ ...(params && typeof params === "object" ? params : {}), _trace: createCallableTracePayload() });
       return result.data;
     } catch (err) {
       console.error("Cloud function verifyChoreSubmission error:", {
@@ -123,7 +125,7 @@ class CloudFunctionsService {
 
     try {
       const callable = httpsCallable(this.functionsInstance, "getParentInsights");
-      const result = await callable(params);
+      const result = await callable({ ...(params && typeof params === "object" ? params : {}), _trace: createCallableTracePayload() });
       return result.data;
     } catch (err) {
       console.warn("Cloud function getParentInsights error, falling back:", err);
@@ -154,7 +156,7 @@ class CloudFunctionsService {
     }
     try {
       const callable = httpsCallable(this.functionsInstance, "updateCompanionSettings");
-      const result = await callable({ householdCode, heroId, settings });
+      const result = await callable({ householdCode, heroId, settings, _trace: createCallableTracePayload() });
       return result.data;
     } catch (err) {
       console.warn("Cloud function updateCompanionSettings notice, falling back:", err);
@@ -181,7 +183,7 @@ class CloudFunctionsService {
 
     try {
       const callable = httpsCallable(this.functionsInstance, "generateDailyMicroQuests");
-      const result = await callable(params);
+      const result = await callable({ ...(params && typeof params === "object" ? params : {}), _trace: createCallableTracePayload() });
       return result.data;
     } catch (err) {
       console.warn("Cloud function generateDailyMicroQuests error, falling back:", err);

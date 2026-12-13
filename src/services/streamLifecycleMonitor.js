@@ -14,7 +14,7 @@
  *    POST /api/telemetry/streams, degrading gracefully on static hosts.
  */
 
-import { serverApiUrl } from './serverApi.js';
+import { serverApiUrl, tracedFetch } from './serverApi.js';
 import { DOMAIN_SUBCOLLECTIONS } from '../../shared/domainSync.js';
 
 export const WATCHED_CHURN_STREAMS = Object.freeze([
@@ -196,12 +196,12 @@ export function createStreamLifecycleMonitor({
     const batch = pendingQueue.splice(0, cfg.maxBatchSize);
     try {
       const url = typeof endpointUrl === 'function' ? endpointUrl() : String(endpointUrl);
-      const res = await fetchImpl(url, {
+      const res = await tracedFetch(url, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ events: batch }),
         keepalive: true
-      });
+      }, fetchImpl);
       const contentType = res?.headers?.get?.('content-type') || '';
       if (!res?.ok || (contentType && !contentType.includes('json'))) {
         // Static host fallback (e.g. HTML 200 or 404/405) or server error: degrade gracefully

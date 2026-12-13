@@ -31,7 +31,8 @@ app.use((req: Request, res: Response, next) => {
   const origin = req.headers.origin;
   res.header("Access-Control-Allow-Origin", (typeof origin === "string" ? origin : "*"));
   res.header("Access-Control-Allow-Methods", "GET, POST, OPTIONS");
-  res.header("Access-Control-Allow-Headers", "Content-Type, Authorization, X-Requested-With");
+  res.header("Access-Control-Allow-Headers", "Content-Type, Authorization, X-Requested-With, traceparent, tracestate, X-Request-Id");
+  res.header("Access-Control-Expose-Headers", "X-Request-Id, traceparent");
   if (req.method === "OPTIONS") {
     res.sendStatus(200);
     return;

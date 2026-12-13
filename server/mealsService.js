@@ -25,6 +25,7 @@ import {
 import { dayKey, DEFAULT_TIME_ZONE } from '../shared/familyInsights.js';
 import { fetchHousehold, householdCodesFromEnv, updateHouseholdField } from './householdReader.js';
 import { logger } from './logger.js';
+import { tracedFetch } from './tracedFetch.js';
 
 const SCHOOL_TTL_MS = 3 * 60 * 60 * 1000;
 const SCHOOL_FAIL_TTL_MS = 5 * 60 * 1000;
@@ -44,7 +45,11 @@ export function createSchoolMenuFetcher({ fetchImpl = globalThis.fetch, now = ()
       return hit.body;
     }
     try {
-      const res = await fetchImpl(mealViewerUrl(slug, from, to), { headers: { Accept: 'application/json' }, signal: AbortSignal.timeout(15000) });
+      const res = await tracedFetch(
+        mealViewerUrl(slug, from, to),
+        { headers: { Accept: 'application/json' } },
+        { fetchImpl, timeoutMs: 15000, target: 'mealviewer:school-menu' }
+      );
       if (!res.ok) throw new Error(`MealViewer returned ${res.status}`);
       const body = { ...parseMealViewer(await res.json()), slug, from, to, fetchedAt: new Date(now()).toISOString() };
       cache.set(key, { body, until: now() + SCHOOL_TTL_MS });

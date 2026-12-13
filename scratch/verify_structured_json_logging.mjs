@@ -679,7 +679,9 @@ await test('logs never carry household join codes, child names, emails or chat t
   for (const k of ['email', 'childname', 'householdcode', 'synccode', 'reply', 'audiobase64']) assert.ok(py.includes(k), `python redaction covers ${k}`);
   assert.ok(/payload\.update\(redact_fields\(fields\)\)/.test(readFileSync('little-heroes-agy-service/main.py', 'utf8')), 'log_json redacts its fields');
 
-  assert.ok(/app\.use\('\/api', createRequestLoggerMiddleware\(\)\)/.test(readFileSync('server.js', 'utf8')), 'server.js mounts API request logging');
+  const serverJs = readFileSync('server.js', 'utf8');
+  assert.ok(/app\.use\(traceMiddleware\(\)\)/.test(serverJs), 'server.js mounts unified trace + request logging middleware');
+  assert.ok(!/app\.use\('\/api', createRequestLoggerMiddleware\(\)\)/.test(serverJs), 'server.js does not mount duplicate /api request logger middleware');
 });
 
 if (failures) {

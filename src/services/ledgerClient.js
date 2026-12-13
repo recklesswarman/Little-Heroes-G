@@ -14,6 +14,7 @@ import * as functionsMod from 'firebase/functions';
 import * as firestoreMod from 'firebase/firestore';
 import { db, functions, isFirebaseAvailable, ensureAuthReady } from '../config/firebase.js';
 import { walletService } from './walletService.js';
+import { createCallableTracePayload } from './serverApi.js';
 
 export const OUTBOX_STORAGE_KEY = 'ledger_outbox_v1';
 export const OUTBOX_MAX_AGE_MS = 24 * 60 * 60 * 1000;
@@ -113,8 +114,11 @@ function _isNetworkError(err) {
 }
 
 async function _invokeCallable(payload) {
+  const tracedPayload = payload && typeof payload === 'object'
+    ? { ...payload, _trace: payload._trace || createCallableTracePayload() }
+    : payload;
   if (_callableOverride) {
-    return await _callableOverride(payload);
+    return await _callableOverride(tracedPayload);
   }
   if (!isFirebaseAvailable || !functions || typeof functionsMod.httpsCallable !== 'function') {
     const err = new Error('Firebase Functions unavailable');
@@ -123,7 +127,7 @@ async function _invokeCallable(payload) {
   }
   await ensureAuthReady();
   const fn = functionsMod.httpsCallable(functions, 'ledger');
-  const res = await fn(payload);
+  const res = await fn(tracedPayload);
   return res?.data;
 }
 

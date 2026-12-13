@@ -1,4 +1,5 @@
 import { timingSafeEqual } from 'node:crypto';
+import { tracedFetch } from './tracedFetch.js';
 
 // Rex's everyday offline voice on the family Raspberry Pi (/api/local/*).
 //
@@ -40,7 +41,7 @@ async function fetchWithTimeout(url, init = {}, timeoutMs = UPSTREAM_TIMEOUT_MS,
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
-    const res = await fetchImpl(url, { ...init, signal: controller.signal });
+    const res = await tracedFetch(url, { ...init, signal: controller.signal }, { fetchImpl });
     if (!read) return res;
     return { res, data: res.ok ? await read(res) : null };
   } finally {

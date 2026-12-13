@@ -6,6 +6,7 @@
 //   WEATHER_DISABLED=true       turn it off
 import { openMeteoUrl, parseOpenMeteo, DEFAULT_WEATHER_PLACE } from '../shared/weather.js';
 import { logger } from './logger.js';
+import { tracedFetch } from './tracedFetch.js';
 
 const TTL_MS = 60 * 60 * 1000;
 const STALE_MS = 6 * TTL_MS;
@@ -28,7 +29,11 @@ export function createWeatherService({ env = process.env, fetchImpl = globalThis
     if (cache.failedAt && now() - cache.failedAt < FAIL_RETRY_MS) return cache.body && now() - cache.at < STALE_MS ? cache.body : null;
     try {
       const timeZone = env.CALENDAR_TIME_ZONE || env.REPORT_TIME_ZONE || 'America/New_York';
-      const res = await fetchImpl(openMeteoUrl({ ...weatherPlaceFromEnv(env), timeZone }), { headers: { Accept: 'application/json' }, signal: AbortSignal.timeout(10000) });
+      const res = await tracedFetch(
+        openMeteoUrl({ ...weatherPlaceFromEnv(env), timeZone }),
+        { headers: { Accept: 'application/json' } },
+        { fetchImpl, timeoutMs: 10000, target: 'open-meteo:forecast' }
+      );
       if (!res.ok) throw new Error(`Open-Meteo returned ${res.status}`);
       const body = { ...parseOpenMeteo(await res.json()), fetchedAt: new Date(now()).toISOString() };
       if (!body.days.length) throw new Error('Open-Meteo sent no days');

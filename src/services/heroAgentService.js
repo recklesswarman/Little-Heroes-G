@@ -7,7 +7,7 @@ import { store } from "../state/store.js";
 import { PATH_OF_VALOR_WAYPOINTS } from "../data/worldMapData.js";
 import { getPetById, PETS_DATABASE } from "../data/petsData.js";
 import { askRexAgent, applyRexActions } from './rexAgentClient.js';
-import { rexUrl } from "./serverApi.js";
+import { rexUrl, tracedFetch, createCallableTracePayload } from "./serverApi.js";
 import { guardOutgoingMessage, guardRexData, guardReplyText, guardTextField, householdAvoidTopics, logServerSafetyEvents, admitCompanionTurn } from './companionSafety.js';
 
 // Initialize functions using centralized configuration with explicit us-central1 region
@@ -196,7 +196,7 @@ export async function talkToRexAGY(message, heroId = null, petId = null) {
 
   try {
     const headers = await getRexAuthHeaders({ 'Content-Type': 'application/json' });
-    const res = await fetch(agyEndpoint, {
+    const res = await tracedFetch(agyEndpoint, {
       method: 'POST',
       headers,
       body: JSON.stringify({
@@ -265,6 +265,7 @@ export async function talkToRexAGY(message, heroId = null, petId = null) {
       focusHabits: heroRules.focusAreas,
       interests: Array.isArray(targetHero.interests) ? targetHero.interests : [],
       readingLevel: targetHero.readingLevel || 'early',
+      _trace: createCallableTracePayload(),
     });
     logServerSafetyEvents(result.data.safetyEvents, effectiveHeroId);
     const safe = guardReplyText(result.data.reply, safetyCtx);
@@ -308,7 +309,7 @@ export async function sendRexAudioAGY(audioBlob, heroId = null, petId = null) {
     formData.append('appState', JSON.stringify(appState));
 
     const headers = await getRexAuthHeaders();
-    const res = await fetch(agyAudioEndpoint, {
+    const res = await tracedFetch(agyAudioEndpoint, {
       method: 'POST',
       headers,
       body: formData,
@@ -376,7 +377,7 @@ export async function getBattleCoachAdvice(bossId, bossHpPercent, currentQuadran
     const endpoint = rexUrl('/api/rex/battle-coach');
     try {
       const headers = await getRexAuthHeaders({ 'Content-Type': 'application/json' });
-      const res = await fetch(endpoint, {
+      const res = await tracedFetch(endpoint, {
         method: 'POST',
         headers,
         body: JSON.stringify({
@@ -415,7 +416,7 @@ export async function getQuestGuideDirections(heroName = null, level = 1, comple
   const endpoint = rexUrl('/api/rex/quest-guide');
   try {
     const headers = await getRexAuthHeaders({ 'Content-Type': 'application/json' });
-    const res = await fetch(endpoint, {
+    const res = await tracedFetch(endpoint, {
       method: 'POST',
       headers,
       body: JSON.stringify({
@@ -448,7 +449,7 @@ export async function generateBedtimeChapterAGY(params) {
   const endpoint = rexUrl('/api/rex/bedtime-story');
   try {
     const headers = await getRexAuthHeaders({ 'Content-Type': 'application/json' });
-    const res = await fetch(endpoint, {
+    const res = await tracedFetch(endpoint, {
       method: 'POST',
       headers,
       body: JSON.stringify(params),
@@ -478,7 +479,7 @@ export async function checkProactiveTriggerAGY(params) {
   const endpoint = rexUrl('/api/rex/proactive');
   try {
     const headers = await getRexAuthHeaders({ 'Content-Type': 'application/json' });
-    const res = await fetch(endpoint, {
+    const res = await tracedFetch(endpoint, {
       method: 'POST',
       headers,
       body: JSON.stringify(params),

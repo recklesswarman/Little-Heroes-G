@@ -5,7 +5,7 @@
 // store methods: a chore goes to the Parent Portal for approval, a reward becomes a parent
 // request, and navigation only reaches kid screens (never the Parent Portal).
 import { store } from '../state/store.js';
-import { serverApiUrl } from './serverApi.js';
+import { serverApiUrl, tracedFetch } from './serverApi.js';
 import { buildRexAgentContext } from '../../shared/familyInsights.js';
 import {
   resolveEffectiveFocusHabits,
@@ -61,7 +61,7 @@ export async function askRexAgent({ message, hero, petId = 'rex', childName, app
     parentRules = null;
   }
   try {
-    const res = await fetchImpl(serverApiUrl('/api/rex/agent'), {
+    const res = await tracedFetch(serverApiUrl('/api/rex/agent'), {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -81,7 +81,7 @@ export async function askRexAgent({ message, hero, petId = 'rex', childName, app
         parentRules
       }),
       signal: typeof AbortSignal !== 'undefined' && AbortSignal.timeout ? AbortSignal.timeout(timeoutMs) : undefined
-    });
+    }, fetchImpl);
     if (!res.ok) return null;
     const type = res.headers?.get?.('content-type') || '';
     if (!type.includes('json')) return null; // a static host answered with index.html

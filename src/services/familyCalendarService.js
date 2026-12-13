@@ -5,7 +5,7 @@
 // Every host can ask: the Pi answers directly and App Hosting relays to it. The request carries
 // the household code so only the family's own devices get answers.
 import { store } from '../state/store.js';
-import { serverApiUrl } from './serverApi.js';
+import { serverApiUrl, tracedFetch } from './serverApi.js';
 
 const REFRESH_MS = 30 * 60 * 1000;
 let lastPlan = null;
@@ -30,11 +30,11 @@ export async function refreshFamilyCalendar({ fetchImpl = globalThis.fetch } = {
   if (!householdCode || typeof fetchImpl !== 'function') return null;
   inFlight = (async () => {
     try {
-      const res = await fetchImpl(serverApiUrl('/api/calendar/plan'), {
+      const res = await tracedFetch(serverApiUrl('/api/calendar/plan'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ householdCode, heroes: heroesForRequest(state), days: 7, month: true })
-      });
+      }, fetchImpl);
       if (!res.ok) return null;
       const plan = await res.json();
       if (!plan || plan.configured !== true) return null;

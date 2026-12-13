@@ -82,3 +82,31 @@ export function tracedHeaders(extra = {}) {
   if (!keys.includes('traceparent')) out.traceparent = createTraceparent();
   return out;
 }
+
+/**
+ * Fetch wrapper that attaches fresh W3C traceparent and X-Request-Id headers
+ * (preserving any caller-supplied headers, including Headers instances).
+ */
+export function tracedFetch(url, init = {}, fetchImpl = globalThis.fetch) {
+  const rawHeaders = init?.headers;
+  let extra = {};
+  if (rawHeaders && typeof rawHeaders.forEach === 'function') {
+    rawHeaders.forEach((v, k) => { extra[k] = v; });
+  } else if (rawHeaders && typeof rawHeaders === 'object') {
+    extra = rawHeaders;
+  }
+  return fetchImpl(url, {
+    ...init,
+    headers: tracedHeaders(extra)
+  });
+}
+
+/**
+ * Generates a compact _trace metadata object for Firebase httpsCallable payloads.
+ */
+export function createCallableTracePayload() {
+  return {
+    requestId: createRequestId(),
+    traceparent: createTraceparent()
+  };
+}

@@ -11,6 +11,7 @@
 // style entries, keeps definitions short, and caches answers. If the upstream is down the
 // client falls back to just saying the word.
 import { isRateLimited, getRequestIp, ensureGeminiClient } from './geminiService.js';
+import { tracedFetch } from './tracedFetch.js';
 
 const API_BASE = 'https://api.datamuse.com/words';
 const CACHE_TTL_MS = 7 * 24 * 60 * 60 * 1000;
@@ -124,17 +125,17 @@ export async function defineWord(word, { fetchImpl = globalThis.fetch, now = Dat
   }
 
   if (!value) {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), TIMEOUT_MS);
     try {
-      const res = await fetchImpl(`${API_BASE}?sp=${encodeURIComponent(word)}&md=d&max=1`, { signal: controller.signal });
+      const res = await tracedFetch(
+        `${API_BASE}?sp=${encodeURIComponent(word)}&md=d&max=1`,
+        {},
+        { fetchImpl, timeoutMs: TIMEOUT_MS, target: 'datamuse:/words' }
+      );
       if (!res.ok) return { status: 502 };
       const parsed = parseDictionaryEntry(word, await res.json());
       value = parsed ? { status: 200, entry: parsed } : { status: 404 };
     } catch {
       return { status: 502 };
-    } finally {
-      clearTimeout(timer);
     }
   }
   if (cache.size >= CACHE_MAX) cache.delete(cache.keys().next().value);

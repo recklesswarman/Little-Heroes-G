@@ -1,6 +1,6 @@
 // Browser side of the kids' tablet internet guard (server/netGuardService.js, shared/netGuard.js).
 // Every call carries the household sync code; the Pi checks it against HOUSEHOLD_CODES.
-import { serverApiUrl } from './serverApi.js';
+import { serverApiUrl, tracedFetch } from './serverApi.js';
 import { store } from '../state/store.js';
 
 function householdCode(state) {
@@ -12,11 +12,11 @@ export async function netGuardRequest(action, payload = {}, { fetchImpl = global
   if (!code) return { configured: false, error: 'Link this device to your household first (Settings > Household sync).' };
   if (typeof fetchImpl !== 'function') return { configured: false, error: 'No network' };
   try {
-    const res = await fetchImpl(serverApiUrl('/api/netguard'), {
+    const res = await tracedFetch(serverApiUrl('/api/netguard'), {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ ...payload, action, householdCode: code })
-    });
+    }, fetchImpl);
     const type = res.headers?.get?.('content-type') || '';
     const data = type.includes('json') ? await res.json().catch(() => null) : null;
     return data || { configured: false, error: 'The family Pi did not answer' };

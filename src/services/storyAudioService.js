@@ -3,7 +3,7 @@
 // When the chapter is read aloud and its audio is ready, it plays in the Kokoro voice and each
 // word lights up as it is read ('bedtime-story-word' events). Otherwise the usual voice
 // (Piper or the browser's) reads it, exactly as before.
-import { serverApiUrl } from './serverApi.js';
+import { serverApiUrl, tracedFetch } from './serverApi.js';
 import { speakCompanion, stopCompanionAudio } from './voiceService.js';
 
 const POLL_MS = 10000;
@@ -15,12 +15,12 @@ let playing = null;
 const clean = (text) => String(text || '').replace(/\s+/g, ' ').trim();
 
 async function ask(text, fetchImpl) {
-  const res = await fetchImpl(serverApiUrl('/api/local/story-audio'), {
+  const res = await tracedFetch(serverApiUrl('/api/local/story-audio'), {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ text }),
     signal: AbortSignal.timeout(15000)
-  });
+  }, fetchImpl);
   const type = res.headers?.get?.('content-type') || '';
   if (!type.includes('json')) return { status: 'off' };
   const data = await res.json();

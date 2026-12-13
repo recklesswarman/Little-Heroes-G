@@ -11,7 +11,7 @@ import { store } from '../state/store.js';
 import { isFridgeMode, setFridgeMode } from '../services/fridgeModeService.js';
 import { speakCompanion } from '../services/voiceService.js';
 import { escapeHtml } from '../utils/escapeHtml.js';
-import { serverApiUrl } from '../services/serverApi.js';
+import { serverApiUrl, tracedFetch } from '../services/serverApi.js';
 import { buildFridgeSnapshot } from '../../shared/fridgeSnapshot.js';
 import { getCurrentWeeklyChallenge } from '../data/hygieneBossesData.js';
 import { getLastCalendarPlan, refreshFamilyCalendar } from '../services/familyCalendarService.js';
@@ -437,7 +437,7 @@ export async function loadDeviceWeather({ fetchImpl = globalThis.fetch, now = Da
 /** Snapshot from the Pi, else from this device's own household data, else null. */
 export async function loadFridgeSnapshot({ fetchImpl = globalThis.fetch } = {}) {
   try {
-    const res = await fetchImpl(serverApiUrl('/api/fridge/snapshot'), { cache: 'no-store' });
+    const res = await tracedFetch(serverApiUrl('/api/fridge/snapshot'), { cache: 'no-store' }, fetchImpl);
     if (res.ok) {
       const body = await res.json();
       if (body && Array.isArray(body.heroes)) {
@@ -453,7 +453,7 @@ export async function loadFridgeSnapshot({ fetchImpl = globalThis.fetch } = {}) 
   const weather = plan?.weather ? null : await loadDeviceWeather({ fetchImpl });
   let extras = null;
   try {
-    const res = await fetchImpl(serverApiUrl('/api/fridge/extras'));
+    const res = await tracedFetch(serverApiUrl('/api/fridge/extras'), {}, fetchImpl);
     if (res.ok) extras = await res.json();
   } catch {}
   return buildFridgeSnapshot(state, { calendar: plan, challenge: getCurrentWeeklyChallenge(new Date())?.challenge || null, meals: await loadDeviceMeals(state, { fetchImpl }), weather, extras });

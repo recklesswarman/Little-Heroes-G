@@ -255,6 +255,8 @@ const testFiles = [
   'scratch/verify_household_onboarding_validation.mjs',
   // W3C Trace Context middleware, tracedFetch relay wrapper, CORS, Worker & frontend trace headers:
   'scratch/verify_trace_middleware_and_relays.mjs',
+  // Unified zero-dependency W3C trace propagation & logging across all 5 runtimes:
+  'scratch/verify_unified_w3c_trace_propagation.mjs',
   // Unified stream lifecycle supervisor, WebSocket heartbeats, circuit breaking & telemetry endpoints:
   'scratch/verify_stream_lifecycle_supervisor.mjs',
   // Accessibility: native buttons and stretched primary-action cards (WCAG 2.2 SC 2.1.1, 4.1.2, 2.4.7):

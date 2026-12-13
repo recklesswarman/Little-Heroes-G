@@ -31,7 +31,7 @@ import { memoryForRequest } from '../../shared/storyEngine/memory.js';
 import { lookForAvatarId } from '../../shared/storyEngine/avatarLook.js';
 import { sheetLook, sheetPromptFields, getCharacterReference, waitForCharacterSheet } from './characterSheetService.js';
 import { scenePromptFromPlan } from '../../shared/storyEngine/scenes.js';
-import { getServerApiBase } from './serverApi.js';
+import { getServerApiBase, tracedFetch } from './serverApi.js';
 
 /**
  * Resolves which pet's voice should narrate bedtime stories: a parent-chosen
@@ -693,7 +693,7 @@ class BedtimeStoryService {
         : (process.env.TEST_SERVER_URL || '');
 
       if (baseUrl !== '' || (typeof window !== 'undefined' && window.location?.origin)) {
-        const res = await fetch(`${baseUrl}/api/gemini/bedtime-story`, {
+        const res = await tracedFetch(`${baseUrl}/api/gemini/bedtime-story`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify(this.buildStoryRequestBody(session, actNumber, previousChoice, { realm, moral, pastTitles, recentArchetypes }))
@@ -1033,7 +1033,7 @@ class BedtimeStoryService {
     try {
       const baseUrl = typeof window !== 'undefined' && window.location?.origin ? getServerApiBase() : (process.env.TEST_SERVER_URL || '');
       if (baseUrl !== '' || (typeof window !== 'undefined' && window.location?.origin)) {
-        const res = await fetch(`${baseUrl}/api/gemini/bedtime-story`, {
+        const res = await tracedFetch(`${baseUrl}/api/gemini/bedtime-story`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({

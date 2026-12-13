@@ -11,7 +11,7 @@
 // unreachable, or the line hasn't finished rendering yet -- callers fall back to
 // the existing browser voice (window.speechSynthesis), exactly like bedtime
 // stories fall back when Kokoro isn't ready.
-import { serverApiUrl } from './serverApi.js';
+import { serverApiUrl, tracedFetch } from './serverApi.js';
 
 export const BATTLE_HYPE_VOICE = 'am_adam';
 
@@ -24,12 +24,12 @@ let playing = null;
 const clean = (text) => String(text || '').replace(/\s+/g, ' ').trim();
 
 async function ask(text, fetchImpl) {
-  const res = await fetchImpl(serverApiUrl('/api/local/story-audio'), {
+  const res = await tracedFetch(serverApiUrl('/api/local/story-audio'), {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ text, voice: BATTLE_HYPE_VOICE }),
     signal: AbortSignal.timeout(15000)
-  });
+  }, fetchImpl);
   const type = res.headers?.get?.('content-type') || '';
   if (!type.includes('json')) return { status: 'off' };
   const data = await res.json();

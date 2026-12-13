@@ -2,9 +2,14 @@
 // Uses Node.js built-ins only (node:crypto, node:async_hooks) and writes single-line JSON
 // directly to stdout/stderr with automatic request correlation and secret/privacy redaction.
 import crypto from 'node:crypto';
-import { AsyncLocalStorage } from 'node:async_hooks';
-import { getTraceContext as getW3cTraceContext } from './traceContext.js';
+import {
+  traceStorage,
+  getTraceContext as getW3cTraceContext,
+  traceMiddleware,
+  redactFields
+} from './traceContext.js';
 
+export { redactFields };
 export const SERVICE_NAME = process.env.K_SERVICE || 'little-heroes-web';
 
 const SEVERITY_MAP = Object.freeze({
@@ -17,30 +22,27 @@ const SEVERITY_MAP = Object.freeze({
   critical: 'CRITICAL'
 });
 
-const REDACTED_KEY_RE = /^(authorization|cookie|set-cookie|pin|newpin|currentpin|parentpin|password|passcode|token|secret|apikey|api_key|credential|credentials|passkey|assertion|attestation|transcript|usertranscript|user_transcript|audio|audiobytes|audio_bytes|childmessage|child_message|messagetext|message_text|prompt|email|childname|child_name|kidname|kid_name|idtoken|id_token|x-api-key|usermessage|user_message|text|transcripttext|reply|audiobase64|audio_base64|code|householdcode|household_code|synccode|sync_code|householdsynccode)$/i;
-
-export const requestContext = new AsyncLocalStorage();
+// Alias to the single W3C traceStorage AsyncLocalStorage so logger and tracedFetch share one store.
+export const requestContext = traceStorage;
 
 export function getRequestContext() {
-  const store = requestContext.getStore();
-  if (store) return store;
   const w3c = getW3cTraceContext();
-  if (w3c) {
-    return {
-      requestId: w3c.requestId,
-      traceContext: w3c.traceId,
-      trace: w3c.gcpTrace
-    };
-  }
-  return null;
+  if (!w3c) return null;
+  return {
+    ...w3c,
+    traceContext: w3c.cloudTraceContext || w3c.traceContext || w3c.traceId || null,
+    trace: w3c.gcpTrace || w3c.trace || null
+  };
 }
 
 export function getRequestId() {
-  return requestContext.getStore()?.requestId || null;
+  return getW3cTraceContext()?.requestId || null;
 }
 
 export function getTraceContext() {
-  return requestContext.getStore()?.traceContext || null;
+  const w3c = getW3cTraceContext();
+  if (!w3c) return null;
+  return w3c.cloudTraceContext || w3c.traceContext || w3c.traceId || null;
 }
 
 export function sanitizeHeaderId(value, maxLen = 128) {
@@ -73,32 +75,6 @@ export function formatCloudTrace(traceContext, projectId = process.env.GOOGLE_CL
   return proj ? `projects/${proj}/traces/${traceId}` : traceId;
 }
 
-export function redactFields(value, depth = 0) {
-  if (value === null || value === undefined) return value;
-  if (depth > 4) return '[Truncated]';
-  if (value instanceof Error) {
-    return {
-      name: value.name || 'Error',
-      message: String(value.message || '').slice(0, 300)
-    };
-  }
-  if (Array.isArray(value)) {
-    return value.slice(0, 20).map((item) => redactFields(item, depth + 1));
-  }
-  if (typeof value === 'object') {
-    const out = {};
-    for (const [key, val] of Object.entries(value)) {
-      if (REDACTED_KEY_RE.test(key)) {
-        out[key] = '[REDACTED]';
-      } else {
-        out[key] = redactFields(val, depth + 1);
-      }
-    }
-    return out;
-  }
-  return value;
-}
-
 export function formatLogEntry(level, message, fields = {}) {
   const severity = SEVERITY_MAP[String(level || 'info').toLowerCase()] || 'INFO';
   const ctx = getRequestContext();
@@ -117,6 +93,8 @@ export function formatLogEntry(level, message, fields = {}) {
     service,
     event,
     requestId,
+    ...(ctx?.traceId ? { traceId: ctx.traceId } : {}),
+    ...(ctx?.spanId ? { spanId: ctx.spanId } : {}),
     status,
     latencyMs,
     ...safeFields
@@ -165,46 +143,6 @@ export const logger = {
   }
 };
 
-export function createRequestLoggerMiddleware({ service = SERVICE_NAME, logFn = writeLog } = {}) {
-  return function requestLoggerMiddleware(req, res, next) {
-    const requestId = extractRequestId(req);
-    const traceContext = extractTraceContext(req);
-    const trace = formatCloudTrace(traceContext);
-    req.requestId = requestId;
-    req.traceContext = traceContext;
-
-    if (typeof res.setHeader === 'function') {
-      res.setHeader('X-Request-Id', requestId);
-    }
-
-    const startNs = process.hrtime.bigint();
-    const rawUrl = String(req.originalUrl || req.url || req.path || '/');
-    const pathOnly = rawUrl.split('?')[0] || '/';
-    let logged = false;
-
-    const emitCompletion = () => {
-      if (logged) return;
-      logged = true;
-      const status = Number(res.statusCode) || 200;
-      const latencyMs = Math.round(Number(process.hrtime.bigint() - startNs) / 1e4) / 100;
-      const severity = status >= 500 ? 'ERROR' : status >= 400 ? 'WARNING' : 'INFO';
-      logFn(severity, `${req.method || 'GET'} ${pathOnly} ${status}`, {
-        service,
-        event: 'http_request',
-        requestId,
-        status,
-        latencyMs,
-        method: req.method || 'GET',
-        path: pathOnly,
-        traceContext
-      });
-    };
-
-    if (typeof res.on === 'function') {
-      res.on('finish', emitCompletion);
-      res.on('close', emitCompletion);
-    }
-
-    requestContext.run({ requestId, traceContext, trace }, () => next());
-  };
+export function createRequestLoggerMiddleware({ service = SERVICE_NAME, logFn = writeLog, env = process.env, now = () => Date.now() } = {}) {
+  return traceMiddleware({ env, service, logFn, now });
 }

@@ -11,7 +11,7 @@ import * as logger from "firebase-functions/logger";
 import { GoogleGenAI, Type } from "@google/genai";
 import { getApps, initializeApp } from "firebase-admin/app";
 import { FieldValue, getFirestore } from "firebase-admin/firestore";
-import { logError, logWarn } from "./logging";
+import { logError, logInfo, logWarn, runCallableWithTrace } from "./logging";
 import { logGeminiUsage } from "./storyEngine/geminiUsage";
 import { buildFallbackMicroQuests, isToddlerProfile } from "./fallbackMicroQuests";
 
@@ -108,7 +108,8 @@ export async function moderateSubmission(
       feature: "subagent_moderation",
       model: "gemini-3.8-flash",
       response: res,
-      extra: { hasPhoto: Boolean(photo) }
+      extra: { hasPhoto: Boolean(photo) },
+      logFn: (payload) => logInfo("gemini_usage", "Gemini API usage", payload),
     });
 
     if (res.text) {
@@ -197,7 +198,8 @@ export async function evaluateHabitProof(
       feature: "subagent_habit_verification",
       model: "gemini-3.8-flash",
       response: res,
-      extra: { hasPhoto: Boolean(photo) }
+      extra: { hasPhoto: Boolean(photo) },
+      logFn: (payload) => logInfo("gemini_usage", "Gemini API usage", payload),
     });
 
     if (res.text) {
@@ -268,7 +270,8 @@ export async function calculateRewardsAndProgression(
       feature: "subagent_reward_progression",
       model: "gemini-3.8-flash",
       response: res,
-      extra: { petId }
+      extra: { petId },
+      logFn: (payload) => logInfo("gemini_usage", "Gemini API usage", payload),
     });
 
     if (res.text) {
@@ -306,11 +309,11 @@ export async function calculateRewardsAndProgression(
 // -------------------------------------------------------------------------
 export const verifyChoreSubmission = onCall(
   { secrets: ["GEMINI_API_KEY"], cors: true },
-  async (request) => {
+  async (request) => runCallableWithTrace(request, async (_traceCtx, cleanData) => {
     const ai = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY });
     const db = getFirestore();
 
-    const data = (request.data || {}) as VerifyChoreData;
+    const data = (cleanData || {}) as VerifyChoreData;
     const title = data.taskTitle || data.questTitle || "Daily Hero Quest";
     const hero = data.heroId || data.heroName || "Little Hero";
     const notes = data.evidenceText || data.childNotes || "Done!";
@@ -425,7 +428,7 @@ export const verifyChoreSubmission = onCall(
       petReaction: rewards.petReaction
     };
     return response;
-  }
+  })
 );
 
 // -------------------------------------------------------------------------
@@ -444,9 +447,9 @@ export interface MicroQuestRequest {
 
 export const generateDailyMicroQuests = onCall(
   { secrets: ["GEMINI_API_KEY"], cors: true },
-  async (request) => {
+  async (request) => runCallableWithTrace(request, async (_traceCtx, cleanData) => {
     const ai = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY });
-    const data = (request.data || {}) as MicroQuestRequest;
+    const data = (cleanData || {}) as MicroQuestRequest;
 
     const child = data.childName || data.heroName || data.heroId || "Little Hero";
     const isToddler = isToddlerProfile(data);
@@ -505,7 +508,8 @@ Tailor the tasks to be fun, actionable, and age-appropriate (e.g. for toddlers, 
         feature: "subagent_micro_quests",
         model: "gemini-3.8-flash",
         response: result,
-        extra: { ageTier: isToddler ? "toddler" : "kid" }
+        extra: { ageTier: isToddler ? "toddler" : "kid" },
+        logFn: (payload) => logInfo("gemini_usage", "Gemini API usage", payload),
       });
 
       let quests: any[] = [];
@@ -534,5 +538,5 @@ Tailor the tasks to be fun, actionable, and age-appropriate (e.g. for toddlers, 
       });
       return buildFallbackMicroQuests(data);
     }
-  }
+  })
 );

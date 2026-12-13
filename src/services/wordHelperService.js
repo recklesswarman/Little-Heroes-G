@@ -5,7 +5,7 @@
 // on the app server (App Hosting for the static sites). If the lookup fails, the word is still
 // spoken, so nothing breaks offline.
 import { escapeHtml } from '../utils/escapeHtml.js';
-import { serverApiUrl } from './serverApi.js';
+import { serverApiUrl, tracedFetch } from './serverApi.js';
 import { speakCompanion, isRexSpeaking } from './voiceService.js';
 
 const WORD_PATTERN = /([A-Za-z][A-Za-z'’]*)/;
@@ -32,7 +32,7 @@ export async function lookupWord(word, fetchImpl = globalThis.fetch) {
   if (!key || typeof fetchImpl !== 'function') return null;
   if (cache.has(key)) return cache.get(key);
   try {
-    const res = await fetchImpl(serverApiUrl(`/api/dictionary/define?word=${encodeURIComponent(key)}`));
+    const res = await tracedFetch(serverApiUrl(`/api/dictionary/define?word=${encodeURIComponent(key)}`), {}, fetchImpl);
     const type = res.headers?.get?.('content-type') || '';
     if (!res.ok || !type.includes('json')) return null;
     const data = await res.json();
@@ -52,7 +52,7 @@ export async function lookupPhonics(word, fetchImpl = globalThis.fetch) {
   if (!key || typeof fetchImpl !== 'function') return null;
   if (phonicsCache.has(key)) return phonicsCache.get(key);
   try {
-    const res = await fetchImpl(serverApiUrl(`/api/phonics/word?word=${encodeURIComponent(key)}`));
+    const res = await tracedFetch(serverApiUrl(`/api/phonics/word?word=${encodeURIComponent(key)}`), {}, fetchImpl);
     const type = res.headers?.get?.('content-type') || '';
     if (!res.ok || !type.includes('json')) return null;
     const data = await res.json();
