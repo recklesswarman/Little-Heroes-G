@@ -242,6 +242,8 @@ const testFiles = [
   'scratch/verify_fail_closed_safety_telemetry.mjs',
   // Icon accessibility guard (aria-hidden on decorative Material Symbols + aria-label on icon-only buttons):
   'scratch/verify_icon_accessibility.mjs',
+  // Server-managed co-parent invites and automatic email discovery:
+  'scratch/verify_coparent_invites.mjs',
   // Structured usage logs and threshold ntfy alerts across all 5 runtimes:
   'scratch/verify_usage_logs_and_ntfy_alerts.mjs',
   // Auth wall modal & join validation hardening:
