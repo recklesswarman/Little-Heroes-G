@@ -403,7 +403,7 @@ export function renderFridgeDisplayView() {
     rootClass: 'fixed inset-0 z-[200] bg-slate-950 text-white flex flex-col font-body select-none overflow-hidden',
     showSkipLink: true,
     headerHtml,
-    mainClass: 'flex-1 flex flex-col min-h-0 focus:outline-none',
+    mainClass: 'flex-1 flex flex-col min-h-0',
     mainAttrs: 'data-fridge-body',
     content: renderFridgeBody(lastSnapshot),
     pageTitle: 'Fridge Display',

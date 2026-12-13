@@ -14,14 +14,14 @@ const SKIP_LINK_CLASSES =
   'sr-only focus:not-sr-only focus:fixed focus:top-2 focus:left-2 focus:z-[300] ' +
   'focus:px-4 focus:py-2.5 focus:rounded-xl focus:bg-primary focus:text-on-primary ' +
   'focus:font-headline focus:font-black focus:text-sm focus:shadow-xl ' +
-  'focus:outline-none focus:ring-4 focus:ring-white/80';
+  'focus:ring-4 focus:ring-white/80';
 
 const DEFAULT_ROOT_CLASS =
   'min-h-screen bg-background text-on-surface flex flex-col font-body ' +
   'selection:bg-primary selection:text-on-primary';
 
-const DEFAULT_STANDARD_MAIN_CLASS = 'flex-1 w-full max-w-7xl mx-auto focus:outline-none';
-const DEFAULT_STANDALONE_MAIN_CLASS = 'flex-1 flex flex-col min-h-0 focus:outline-none';
+const DEFAULT_STANDARD_MAIN_CLASS = 'flex-1 w-full max-w-7xl mx-auto';
+const DEFAULT_STANDALONE_MAIN_CLASS = 'flex-1 flex flex-col min-h-0';
 
 function hasPrimaryHeading(html) {
   return typeof html === 'string' && /<h1[\s>]/i.test(html);

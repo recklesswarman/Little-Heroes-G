@@ -218,7 +218,7 @@ function renderApp(options = {}) {
       app.innerHTML = renderAppShell({
         mode: 'standalone',
         rootClass: 'min-h-screen bg-slate-950 flex flex-col font-body text-white select-none',
-        mainClass: 'flex-1 flex flex-col items-center justify-center p-6 text-center focus:outline-none',
+        mainClass: 'flex-1 flex flex-col items-center justify-center p-6 text-center',
         showSkipLink: false,
         pageTitle: 'Rex Needs a Quick Breath!',
         srOnlyHeading: false,
@@ -378,7 +378,7 @@ function _renderAppInternal({ isViewChange = false, deferRouteFocus = false } = 
     app.innerHTML = renderAppShell({
       mode: 'standalone',
       rootClass: 'min-h-screen bg-slate-950 flex flex-col select-none animate-fade-in font-body',
-      mainClass: 'flex-1 flex flex-col items-center justify-center p-6 text-center focus:outline-none',
+      mainClass: 'flex-1 flex flex-col items-center justify-center p-6 text-center',
       showSkipLink: false,
       pageTitle: 'Little Hero Adventures',
       srOnlyHeading: false,
