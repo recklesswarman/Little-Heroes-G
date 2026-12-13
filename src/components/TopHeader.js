@@ -37,7 +37,10 @@ export function renderTopHeader() {
           <div class="w-8 h-8 sm:w-10 sm:h-10 md:w-11 md:h-11 rounded-full overflow-hidden border-2 border-primary bg-surface-variant flex items-center justify-center shadow-inner shrink-0">
             <img class="w-full h-full object-cover group-hover:scale-105 transition-transform" src="${escapeHtml(avatarUrl)}" alt="${escapeHtml(hero.name)}" onerror="this.onerror=null; this.src='${KID_AVATARS[0].url}';" />
           </div>
-          <div class="flex flex-col text-left min-w-0">
+          <!-- Name/title text is hidden on phones (<640px): the avatar (alt = hero name) still labels the
+               button, the dashboard hero strip shows the name, and it leaves room for the Hero HQ,
+               Bedtime and Parents buttons without clipping the header. -->
+          <div class="${isFirstQuest ? 'flex' : 'hidden sm:flex'} flex-col text-left min-w-0">
             <span class="text-[9px] text-on-surface-variant font-black uppercase tracking-wider hidden md:block truncate max-w-[90px]">${escapeHtml(hero.title)}</span>
             <span class="font-headline text-xs sm:text-sm md:text-base font-black text-secondary leading-tight truncate max-w-[58px] sm:max-w-[110px] md:max-w-none">${escapeHtml(hero.name)}</span>
           </div>

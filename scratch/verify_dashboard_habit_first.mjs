@@ -94,6 +94,10 @@ const hqBtnMatch = headerHtml.match(/<button id="header-hero-hq-btn"[^>]*>/);
 assert(Boolean(hqBtnMatch), 'TopHeader renders #header-hero-hq-btn');
 assert(hqBtnMatch && !hqBtnMatch[0].includes('hidden '), 'TopHeader #header-hero-hq-btn is visible on mobile (no hidden class)');
 assert(hqBtnMatch && hqBtnMatch[0].includes('min-w-[44px]') && hqBtnMatch[0].includes('min-h-[44px]'), 'TopHeader #header-hero-hq-btn meets 44x44px touch target');
+// With Hero HQ now shown on phones, the profile name/title block must collapse below `sm`,
+// otherwise the header (overflow-hidden) clips the Parents button at 390px wide.
+const profileBtnHtml = headerHtml.slice(headerHtml.indexOf('id="header-profile-btn"'), headerHtml.indexOf('id="header-hero-hq-btn"'));
+assert(/class="hidden sm:flex flex-col text-left/.test(profileBtnHtml), 'Profile name/title block is hidden on phones when Hero HQ button is shown (keeps Parents button on screen)');
 
 // Verify attachDashboardListeners runs cleanly without errors
 document.body.setMockHtml(dashHtml);
