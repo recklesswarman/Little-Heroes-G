@@ -72,6 +72,7 @@ scratch/verify_email_auth_and_pwa_errors.mjs
 scratch/verify_fail_closed_safety_telemetry.mjs
 scratch/verify_fallback_micro_quests_sync.mjs
 scratch/verify_firestore_rules_and_sync.mjs
+scratch/verify_focus_visible_tokens.mjs
 scratch/verify_form_field_and_image_helpers.mjs
 scratch/verify_fragmentation_and_rewards_fixes.mjs
 scratch/verify_free_voice_solution_e2e.mjs
@@ -184,6 +185,7 @@ scratch/verify_studio_delivery_targeting.mjs
 scratch/verify_studio_escaping_and_pets.mjs
 scratch/verify_studio_image_budget.mjs
 scratch/verify_studio_shop_parity.mjs
+scratch/verify_subagents_auth_cooldown.mjs
 scratch/verify_sync_payload_size.mjs
 scratch/verify_tablet_internet_guard.mjs
 scratch/verify_task_habit_engine_and_sync.mjs
