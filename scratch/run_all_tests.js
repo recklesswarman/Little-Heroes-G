@@ -279,6 +279,8 @@ const testFiles = [
   'scratch/verify_sanctuary_hub_and_gear_consolidation.mjs',
   // Client-side per-child adaptive mastery engine and spaced-repetition router:
   'scratch/verify_adaptive_mastery_engine.mjs',
+  // Parallel fridge, calendar, and household fetches + in-flight deduplication:
+  'scratch/verify_parallel_fetches.mjs',
   // Ops/family ntfy channel split, server-side ops deduplication, and GCP monitoring IaC:
   'scratch/verify_ops_channel_split_and_monitoring.mjs'
 ];
