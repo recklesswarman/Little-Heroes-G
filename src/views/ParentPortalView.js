@@ -4740,8 +4740,13 @@ export function attachParentPortalListeners() {
     if (store.state) store.state.pendingBattleSimulation = true;
     store.navigate('battle');
   });
-  document.getElementById('parent-reload-latest-btn')?.addEventListener('click', () => {
+  document.getElementById('parent-reload-latest-btn')?.addEventListener('click', (e) => {
     Sound.click();
+    // The unregister + cache purge below takes a moment, and the page then replaces
+    // itself -- without this, the button looks unresponsive on a slow tablet connection.
+    const btn = e.currentTarget;
+    btn.disabled = true;
+    btn.innerHTML = '<span class="material-symbols-outlined text-base animate-spin">progress_activity</span> Reloading…';
     if (typeof window.forceAppHardRefresh === 'function') window.forceAppHardRefresh();
     else window.location.reload();
   });

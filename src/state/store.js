@@ -261,7 +261,8 @@ const defaultState = {
     lastSync: 'Not connected',
     parents: [],
     parentUids: [],
-    parentEmails: []
+    parentEmails: [],
+    onboardingStage: 'first_quest' // 'first_quest' | 'completed'
   },
 
   // Active Hero Profile (Starts with 0 pets, prompts starter choice at Stage 1)
@@ -747,6 +748,7 @@ class Store {
         : null;
       if (saved) {
         const parsed = JSON.parse(saved);
+        const savedOnboardingStage = parsed.household?.onboardingStage || parsed.onboardingStage;
         const testIds = ['leo', 'mia', 'sam', 'alex'];
         const isPureMock = parsed.heroes && parsed.heroes.length === 4 && parsed.heroes.every((h) => testIds.includes(h.id));
         if (isPureMock) {
@@ -1345,6 +1347,35 @@ class Store {
           parsed.parentSettings.rexVoice = getRexVoicePersona(parsed.liveRex?.voiceName).id;
         }
 
+        // Progressive Starter Dashboard migration:
+        // Existing households with task history or earned points/coins/xp migrate straight to 'completed';
+        // brand-new households default to 'first_quest'.
+        if (!parsed.household || typeof parsed.household !== 'object') {
+          parsed.household = { ...defaultState.household };
+        }
+        delete parsed.onboardingStage;
+        if (savedOnboardingStage === 'first_quest' || savedOnboardingStage === 'completed') {
+          parsed.household.onboardingStage = savedOnboardingStage;
+        } else {
+          const heroesList = Array.isArray(parsed.heroes) ? parsed.heroes : [];
+          const hasHeroProgress = [parsed.selectedHero, ...heroesList].some((h) => h && (
+            Number(h.points) > 0 ||
+            Number(h.coins) > 0 ||
+            Number(h.tokens) > 0 ||
+            Number(h.xp) > 0 ||
+            Number(h.level) > 1
+          ));
+          const hasTaskHistory = Boolean(
+            (Array.isArray(parsed.taskCompletionLogs) && parsed.taskCompletionLogs.length > 0) ||
+            (Array.isArray(parsed.taskLedgerLogs) && parsed.taskLedgerLogs.length > 0) ||
+            (Array.isArray(parsed.pendingApprovals) && parsed.pendingApprovals.length > 0) ||
+            (Array.isArray(parsed.dentalBattleHistory) && parsed.dentalBattleHistory.length > 0) ||
+            (Array.isArray(parsed.habitIslands) && parsed.habitIslands.some((h) => h && h.completed)) ||
+            (Array.isArray(parsed.taskForest) && parsed.taskForest.some((t) => t && t.completed))
+          );
+          parsed.household.onboardingStage = (hasTaskHistory || hasHeroProgress) ? 'completed' : 'first_quest';
+        }
+
         const loaded = { ...defaultState, ...parsed };
         this.state = loaded;
         this.reconcileCatalogsAndHeroFields(this.state);
@@ -1366,6 +1397,64 @@ class Store {
 
   reloadState() {
     return this.loadState();
+  }
+
+  getOnboardingStage() {
+    return this.state?.household?.onboardingStage === 'completed' ? 'completed' : 'first_quest';
+  }
+
+  isOnboardingFirstQuest() {
+    return this.getOnboardingStage() === 'first_quest';
+  }
+
+  // Complete onboarding: supports both 3-step hero setup wizard payload and progressive first-quest stage unlock
+  completeOnboarding({ name, avatar, gameDifficulty, petId, save = true } = {}) {
+    if (!this.state) return;
+    if (!this.state.household || typeof this.state.household !== 'object') {
+      this.state.household = { ...defaultState.household };
+    }
+    const wasStageCompleted = this.state.household.onboardingStage === 'completed';
+    this.state.household.onboardingStage = 'completed';
+
+    const hasWizardPayload =
+      name !== undefined ||
+      avatar !== undefined ||
+      gameDifficulty !== undefined ||
+      petId !== undefined;
+
+    if (hasWizardPayload) {
+      const hero = (this.state.heroes || []).find((h) => h.id === this.state.selectedHero?.id) || this.state.selectedHero;
+      if (!hero) return;
+      const trimmedName = typeof name === 'string' ? name.trim() : '';
+      if (trimmedName) {
+        hero.name = trimmedName;
+        this.state.selectedHero.name = trimmedName;
+      }
+      if (avatar) {
+        hero.avatar = avatar;
+        this.state.selectedHero.avatar = avatar;
+      }
+      if (gameDifficulty && ['easy', 'medium', 'hard'].includes(gameDifficulty)) {
+        hero.gameDifficulty = gameDifficulty;
+        this.state.selectedHero.gameDifficulty = gameDifficulty;
+      }
+      hero.hasCompletedOnboarding = true;
+      this.state.selectedHero.hasCompletedOnboarding = true;
+
+      if (petId) {
+        this.choosePet(String(petId), 'starter');
+        return;
+      }
+      if (save) {
+        this.saveState();
+        this.notify();
+      }
+      return;
+    }
+
+    if (!wasStageCompleted && save) {
+      this.saveState();
+    }
   }
 
   _getActiveHeroForMirror(stateObj = this.state) {
@@ -3221,6 +3310,7 @@ class Store {
       habit.icon
     );
 
+    this.completeOnboarding({ save: false });
     this.saveState();
   }
 
@@ -3384,6 +3474,7 @@ class Store {
       task.icon
     );
 
+    this.completeOnboarding({ save: false });
     this.saveState();
   }
 
@@ -3525,6 +3616,7 @@ class Store {
 
     try { Sound.coin(); } catch {}
     try { Sound.fanfare(); } catch {}
+    this.completeOnboarding({ save: false });
     this.saveState();
 
     return {
@@ -3649,6 +3741,7 @@ class Store {
       'photo_camera'
     );
 
+    this.completeOnboarding({ save: false });
     this.saveState();
   }
 
@@ -4256,6 +4349,7 @@ class Store {
     speakCompanion(`ROAR! You cleansed ${boss.name}! Your smile is gleaming like diamond armor!`);
 
     this.syncActiveHeroMirrorsToState();
+    this.completeOnboarding({ save: false });
     this.saveState();
 
     return col.victoryReward;
@@ -4823,6 +4917,7 @@ class Store {
       quest.icon || 'auto_awesome'
     );
 
+    this.completeOnboarding({ save: false });
     this.saveState();
   }
 
@@ -8473,34 +8568,6 @@ class Store {
     Sound.fanfare();
   }
 
-  // Complete first-visit onboarding wizard (name, optional avatar, learning tier, starter pet)
-  completeOnboarding({ name, avatar, gameDifficulty, petId } = {}) {
-    const hero = this.state.heroes.find((h) => h.id === this.state.selectedHero.id) || this.state.selectedHero;
-    if (!hero) return;
-    const trimmedName = typeof name === 'string' ? name.trim() : '';
-    if (trimmedName) {
-      hero.name = trimmedName;
-      this.state.selectedHero.name = trimmedName;
-    }
-    if (avatar) {
-      hero.avatar = avatar;
-      this.state.selectedHero.avatar = avatar;
-    }
-    if (gameDifficulty && ['easy', 'medium', 'hard'].includes(gameDifficulty)) {
-      hero.gameDifficulty = gameDifficulty;
-      this.state.selectedHero.gameDifficulty = gameDifficulty;
-    }
-    hero.hasCompletedOnboarding = true;
-    this.state.selectedHero.hasCompletedOnboarding = true;
-
-    if (petId) {
-      this.choosePet(String(petId), 'starter');
-    } else {
-      this.saveState();
-      this.notify();
-    }
-  }
-
   // Skip first-visit onboarding while keeping hasChosenStarterPet=false so Sanctuary still prompts
   skipOnboarding({ name, avatar, gameDifficulty } = {}) {
     const hero = this.state.heroes.find((h) => h.id === this.state.selectedHero.id) || this.state.selectedHero;
@@ -9680,6 +9747,8 @@ class Store {
         'activeUnboxingCrateId',
         'activeDrawer',
         'devices',
+        // The story being read belongs to this device; older builds still push theirs.
+        'activeBedtimeStory',
         // A live AR Toothbrush Battle is single-device and second-to-second (HP,
         // countdown, victory modal); a wholesale overwrite here would reset or
         // clobber an in-progress battle from a stale/foreign snapshot. The

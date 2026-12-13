@@ -71,6 +71,9 @@ store.state.dailyJourneyByHero = {};
 store.state.aiQuests = [];
 store.state.heroAiQuestsMap = {};
 store.state.activeExpeditions = [];
+if (typeof store.completeOnboarding === 'function') {
+  store.completeOnboarding();
+}
 
 await test('1. getActiveTimePhase aligns all 4 local-time phases with WORLD_BIOMES', () => {
   const morning = getActiveTimePhase(new Date(2026, 4, 10, 8, 30));
