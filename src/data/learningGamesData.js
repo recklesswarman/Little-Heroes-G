@@ -1,4 +1,8 @@
 import { GRADE_LEVEL_GAMES } from './gradeLevelSkillsData.js';
+import {
+  selectAdaptiveChallenges,
+  createAdaptiveSession
+} from '../services/adaptiveMasteryEngine.js';
 
 // 5 Comprehensive Educational Adventure Realms (+ Backwards Compatibility Aliases)
 // Supports 3 Difficulty Levels configured per child:
@@ -345,4 +349,21 @@ export function shuffleChallenges(challenges) {
     [shuffled[i], shuffled[j]] = [shuffled[j], shuffled[i]];
   }
   return shuffled;
+}
+
+/**
+ * Adaptive challenge selector that weights struggling standards, spaced-repetition
+ * due items, unseen skills, and ~20% mastered review items. Never mutates source arrays.
+ */
+export function selectAdaptiveGameChallenges(game, difficulty = 'medium', heroProgress = null, options = {}) {
+  return selectAdaptiveChallenges(game, difficulty, heroProgress, options);
+}
+
+/**
+ * Creates a live adaptive quiz session with dynamic stretch promotion (after 3
+ * first-try correct answers), step-down support (after 2 misses on a standard),
+ * and missed-item re-queuing.
+ */
+export function createAdaptiveGameSession(game, difficulty = 'medium', heroProgress = null, options = {}) {
+  return createAdaptiveSession(game, difficulty, heroProgress, options);
 }
