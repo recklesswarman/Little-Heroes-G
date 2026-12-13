@@ -391,8 +391,8 @@ service cloud.firestore {
             !affected.hasAny([
               'heroes', 'heroesMap', 'pendingApprovals', 'resolvedApprovals',
               'inventory', 'heroHQ', 'selectedHero', 'petXpMap', 'petLevelMap', 'petSparkMap',
-              // Who is a parent, and who is revoked, is decided by the ledger Function.
-              'parentUids', 'parentEmails', 'revokedDeviceIds'
+              // Who is a parent, who is invited, and who is revoked, is decided by the ledger Function.
+              'parentUids', 'parentEmails', 'pendingParentEmails', 'parents', 'revokedDeviceIds', 'revokedUids'
             ])
             && (!affected.hasAny(['stateSnapshot']) || !stateSnapshotLedgerFieldsChanged())
             && (!affected.hasAny(['parentSettings', 'stateSnapshot']) || !pinReintroduced())
@@ -523,7 +523,10 @@ service cloud.firestore {
       );
       allow list: if false;
 
+      // email_* docs say which household an email was invited to, and sign-in follows them:
+      // only the ledger Function writes them, so nobody can point another parent's email elsewhere.
       allow create: if isAuthenticated()
+        && !linkId.matches('^email_.*')
         && isValidUserHouseholdPayload()
         && (
           isOwner(linkId) ||
@@ -531,6 +534,7 @@ service cloud.firestore {
         );
 
       allow update: if isAuthenticated()
+        && !linkId.matches('^email_.*')
         && isValidUserHouseholdPayload()
         && (
           isOwner(linkId) ||
