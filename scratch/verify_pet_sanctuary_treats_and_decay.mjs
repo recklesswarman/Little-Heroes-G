@@ -71,6 +71,7 @@ const rightAfterFeed = store.getPetNeedsWithDecay(petId);
 assert(rightAfterFeed.joy === sanct.petNeedsMap[petId].joy, 'Immediately after tending, the decayed view matches the freshly-updated raw needs');
 
 console.log('\n--- 6. Real Dashboard render shows the gentle Sanctuary nudge when a need is low ---');
+store.completeOnboarding({ save: false });
 sanct.petNeedsMap[petId] = { hunger: 50, hygiene: 95, joy: 95, energy: 95 };
 store.touchPetNeeds(sanct, petId);
 document.body.setMockHtml(renderDashboardView());

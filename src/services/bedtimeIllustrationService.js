@@ -89,6 +89,52 @@ export async function prepareReferenceImage(url) {
   return value;
 }
 
+/** Story pictures larger than this (data URI characters) are re-saved as a JPEG. */
+export const STORY_PICTURE_COMPRESS_MIN_CHARS = 150_000;
+/** Longest side of a saved story picture, in pixels. */
+export const STORY_PICTURE_MAX_SIDE = 1024;
+const STORY_PICTURE_QUALITY = 0.82;
+
+/**
+ * A story picture re-saved as a JPEG of at most 1024 px a side. Pictures arrive as PNG data URIs
+ * of about 700 KB; as JPEG they are a fraction of that, which keeps the device's saved state and
+ * the household sync small. Anything that can't be compressed (no canvas, not an inline picture,
+ * a load error, a result that isn't smaller) comes back unchanged.
+ */
+export async function compressStoryPicture(url, { maxSide = STORY_PICTURE_MAX_SIDE, quality = STORY_PICTURE_QUALITY } = {}) {
+  if (!isReferenceCandidate(url) || url.length < STORY_PICTURE_COMPRESS_MIN_CHARS) return url;
+  if (typeof document === 'undefined' || typeof Image === 'undefined') return url;
+  const out = await new Promise((resolve) => {
+    // A picture that never loads must not hold the story back.
+    const giveUp = setTimeout(() => resolve(''), 5000);
+    const done = (value) => { clearTimeout(giveUp); resolve(value); };
+    try {
+      const img = new Image();
+      img.onload = () => {
+        try {
+          const scale = Math.min(1, maxSide / Math.max(img.naturalWidth || 1, img.naturalHeight || 1));
+          const canvas = document.createElement('canvas');
+          canvas.width = Math.max(1, Math.round((img.naturalWidth || 1) * scale));
+          canvas.height = Math.max(1, Math.round((img.naturalHeight || 1) * scale));
+          const ctx = canvas.getContext('2d');
+          if (!ctx) return done('');
+          ctx.imageSmoothingEnabled = true;
+          ctx.imageSmoothingQuality = 'high';
+          ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+          done(canvas.toDataURL('image/jpeg', quality));
+        } catch {
+          done('');
+        }
+      };
+      img.onerror = () => done('');
+      img.src = url;
+    } catch {
+      done('');
+    }
+  });
+  return isReferenceCandidate(out) && out.length < url.length ? out : url;
+}
+
 /** How much of the top of a character sheet is kept as the story reference: head, jacket and hands, no legs or stance. */
 export const SHEET_CROP_FRACTION = 0.72;
 
@@ -407,6 +453,11 @@ export class BedtimeIllustrationService {
         }
 
         if (imageUrl) {
+          try {
+            imageUrl = await compressStoryPicture(imageUrl);
+          } catch {
+            // keep the picture as drawn
+          }
           clientIllustrationCache.set(cacheKey, imageUrl);
 
           // Preload into browser image cache

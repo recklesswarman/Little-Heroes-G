@@ -351,15 +351,16 @@ await test('functions-ledger dispatchLedgerAction & runNightlyReconcile emit str
     );
 
     // 3. Nightly reconcile drift log (using lightweight mock db)
+    const walletData = { version: 2, balances: { GOLD_POINTS: 500 }, held: { GOLD_POINTS: 0 }, pets: {} };
     const hhRef = {
       collection: (name) => {
         if (name === 'wallets') {
           return {
-            get: async () => ({ docs: [{ id: 'hero_1' }] }),
+            get: async () => ({ docs: [{ id: 'hero_1', data: () => walletData }] }),
             doc: () => ({
               get: async () => ({
                 exists: true,
-                data: () => ({ version: 2, balances: { GOLD_POINTS: 500 }, held: { GOLD_POINTS: 0 }, pets: {} })
+                data: () => walletData
               })
             })
           };
@@ -370,15 +371,14 @@ await test('functions-ledger dispatchLedgerAction & runNightlyReconcile emit str
           };
         }
         if (name === 'ledger_transactions') {
-          return {
-            where: () => ({
-              where: () => ({
-                orderBy: () => ({
-                  get: async () => ({ size: 0, docs: [], forEach: () => {} })
-                })
-              })
-            })
+          const txnQuery = {
+            where: () => txnQuery,
+            orderBy: () => txnQuery,
+            limit: () => txnQuery,
+            startAfter: () => txnQuery,
+            get: async () => ({ empty: true, size: 0, docs: [], forEach: () => {} })
           };
+          return txnQuery;
         }
         if (name === 'ledger_reports') {
           return { doc: () => ({ set: async () => {} }) };
@@ -386,14 +386,22 @@ await test('functions-ledger dispatchLedgerAction & runNightlyReconcile emit str
         return { doc: () => ({ get: async () => ({ exists: false, data: () => ({}) }), set: async () => {} }) };
       }
     };
+    const hhQuery = {
+      where: () => hhQuery,
+      orderBy: () => hhQuery,
+      limit: () => hhQuery,
+      startAfter: () => hhQuery,
+      get: async () => ({
+        empty: false,
+        size: 1,
+        docs: [{ id: 'HERO-9999', ref: hhRef }]
+      })
+    };
     const mockDb = {
+      batch: () => ({ set: () => {}, commit: async () => {} }),
       collection: () => ({
         doc: () => hhRef,
-        where: () => ({
-          get: async () => ({
-            docs: [{ id: 'HERO-9999', ref: hhRef }]
-          })
-        })
+        ...hhQuery
       })
     };
     const summary = await runNightlyReconcile(mockDb, '2026-12-09', 'reconcile-req-1');
