@@ -60,6 +60,12 @@ jobs:
         run: npm ci
       - name: Verify workflow action pins
         run: node scripts/verify-workflow-action-pins.mjs
+      - name: Verify Material Symbols icon subset
+        run: |
+          if ! npm run icons:check; then
+            echo "::error::Material Symbols icon subset (src/data/materialIconSubset.js / index.html) is out of date. Run: npm run icons:sync"
+            exit 1
+          fi
       - name: Lint
         run: npm run lint
       - name: Build

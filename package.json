@@ -16,6 +16,8 @@
     "build": "vite build",
     "start": "node server.js",
     "lint": "node --check src/main.js",
+    "icons:sync": "node scripts/build-icon-subset.mjs",
+    "icons:check": "node scripts/build-icon-subset.mjs --check",
     "preview": "vite preview --host 0.0.0.0 --port 3000",
     "test": "node scratch/run_all_tests.js"
   },

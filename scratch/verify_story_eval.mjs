@@ -193,7 +193,7 @@ await test('the workflow is started by hand only and the key reaches only the ev
   const run = readFileSync('scripts/story-eval/run.mjs', 'utf8');
   assert.ok(run.includes('pictureStories: 3, maxPictures: 35'), 'the same defaults locally');
   assert.ok(run.includes('daily free allocation') && run.includes('if (quotaUsedUp) return'), 'stops drawing once the daily allowance is used up');
-  assert.ok(readFileSync('scratch/run_all_tests.js', 'utf8').includes("'scratch/verify_story_eval.mjs'"));
+  assert.ok(readFileSync('scratch/test-manifest.txt', 'utf8').split(/\r?\n/).includes('scratch/verify_story_eval.mjs'));
 });
 
 console.log(`\nTEST RESULTS: ${passed} PASSED, ${failures} FAILED`);
