@@ -1,24 +1,78 @@
 /**
  * announcerService.js
- * Lightweight battle announcer: short, upbeat hype lines fired on key battle
- * moments (hits, streaks, mini-challenges, zone switches). Reuses the
- * project's sole TTS mechanism (window.speechSynthesis) and the existing
- * voice-selection heuristic from voiceService.js for a consistent voice,
- * instead of introducing a new provider or API call per line.
+ * Battle announcer: short, upbeat hype lines fired on key battle moments (hits,
+ * streaks, mini-challenges, zone switches) plus a gentle "idle" encouragement
+ * line when nothing else has fired in a while, so a slow or careful brusher
+ * still gets cheered on. Each trigger has a large pool of lines, drawn with a
+ * shuffle-bag rotation (every line plays once before any repeats, and a line
+ * never repeats back-to-back across a reshuffle) so it stays fresh across a
+ * battle instead of looping the same 4-5 lines.
+ *
+ * Lines play through the Kokoro natural voice (battleHypeAudioService.js, a
+ * fixed pool pre-warmed through the same pipeline bedtime stories use, with a
+ * separate, more energetic voice) when a clip is ready, and fall back to
+ * window.speechSynthesis -- the project's sole other TTS mechanism -- when it
+ * isn't. Either way, 'battle-hype-start'/'battle-hype-end' window events let
+ * BattleView duck the YouTube PiP song while a line speaks.
  *
  * Deliberately separate from voiceService.js's longer companion-dialogue
  * pipeline: hype lines are short, frequent, and must never block on or
  * collide with a companion's narration.
  */
 import { selectPreferredVoice } from './voiceService.js';
+import { playHypeAudio, prewarmHypeLines } from './battleHypeAudioService.js';
 
-const HYPE_LINES = {
-  hit: ['Nice hit!', 'Boom!', 'Scrub power!', 'Take that!', 'Direct hit!'],
-  streak: ['On fire!', "You're unstoppable!", 'Streak power!', 'Keep it going!', 'Combo master!'],
-  miniChallengeStart: ['Bonus time!', 'Go go go!', 'Challenge time!', 'Speed round!'],
-  miniChallengeWin: ['Challenge won!', 'Bonus coins!', 'Crushed it!', 'Awesome work!'],
-  zoneSwitch: ['Zone cleared!', 'New zone!', 'Next spot!', 'Keep scrubbing!']
+export const HYPE_LINES = {
+  hit: [
+    'Nice hit!', 'Boom!', 'Scrub power!', 'Take that!', 'Direct hit!', 'Pow!',
+    'Cavity crusher!', 'Plaque smasher!', 'Bullseye!', 'Clean sweep!',
+    'Right on target!', 'Tartar buster!', "That's the spot!", 'Germs are shaking!',
+    'Smile power!', 'Big swing!', 'Whoa, nice one!', 'Keep that brush moving!',
+    'Sparkle strike!', "You're on it!"
+  ],
+  streak: [
+    'On fire!', "You're unstoppable!", 'Streak power!', 'Keep it going!',
+    'Combo master!', 'Hot streak, hero!', "You're on a roll!",
+    'Unstoppable scrubbing!', 'Streak champion!', 'Nothing can stop you!',
+    'Legendary combo!', "You're crushing it!", 'Super streak!',
+    'Brushing like a pro!', 'Keep that combo alive!', 'Streak of the century!',
+    "You're glowing with power!", 'Riding the streak wave!', 'Unbeatable right now!'
+  ],
+  miniChallengeStart: [
+    'Bonus time!', 'Go go go!', 'Challenge time!', 'Speed round!',
+    'Bonus mission, go!', 'Quick, hero, go!', "Here's your shot!",
+    'Extra coins up for grabs!', 'Time to shine!', 'Fast hands, go!',
+    "Bonus round, let's go!", 'Power surge, go!', 'Show them your speed!',
+    "This one's for bonus coins!"
+  ],
+  miniChallengeWin: [
+    'Challenge won!', 'Bonus coins!', 'Crushed it!', 'Awesome work!',
+    'Challenge champion!', "You nailed it!", 'Bonus secured!', 'Flawless round!',
+    'Way to go, hero!', 'Mission complete!', 'Coins incoming!',
+    'That was amazing!', 'Perfect timing!', "You're a natural!",
+    'Challenge for the win!'
+  ],
+  zoneSwitch: [
+    'Zone cleared!', 'New zone!', 'Next spot!', 'Keep scrubbing!',
+    'Zone secured!', 'On to the next spot!', 'One zone down!',
+    'Moving to new territory!', 'Fresh zone, fresh shine!', 'Next target locked!',
+    'Zone complete, hero!', 'New area, new power!', 'Keep that momentum!',
+    "Let's clean the next spot!"
+  ],
+  idle: [
+    "You've got this, hero!", 'Keep brushing, champion!', 'I believe in you!',
+    'Every scrub counts!', "You're doing great!", 'Stay strong, hero!',
+    'Almost there, keep going!', "Your smile's getting brighter!",
+    'Keep that brush moving!', "You're a brushing superstar!", "Don't stop now!",
+    'Teeth are getting cleaner by the second!', "You're doing awesome!",
+    'Little hero, big effort!', 'Proud of you for brushing!'
+  ]
 };
+
+/** Every line across every trigger, for pre-warming the Kokoro cache once. */
+export function getAllHypeLines() {
+  return Object.values(HYPE_LINES).flat();
+}
 
 let announcerVoice = null;
 let voiceLookupAttempted = false;
@@ -26,6 +80,23 @@ let lastHypeAt = 0;
 const HYPE_GLOBAL_COOLDOWN_MS = 2200;
 let hitSinceLastHype = 0;
 const HIT_HYPE_EVERY_N = 6;
+
+// Idle encouragement: fires only after this much silence from ANY hype trigger.
+const IDLE_MIN_GAP_MS = 20000;
+const IDLE_MAX_GAP_MS = 30000;
+let nextIdleAt = 0;
+
+const bags = new Map(); // trigger -> shuffled lines left to play
+const lastPlayed = new Map(); // trigger -> last line played
+
+function shuffle(arr) {
+  const a = arr.slice();
+  for (let i = a.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [a[i], a[j]] = [a[j], a[i]];
+  }
+  return a;
+}
 
 function isSpeechSynthesisAvailable() {
   return typeof window !== 'undefined' && !!window.speechSynthesis && typeof window.SpeechSynthesisUtterance === 'function';
@@ -49,7 +120,45 @@ function getAnnouncerVoice() {
 function pickLine(trigger) {
   const pool = HYPE_LINES[trigger];
   if (!pool || !pool.length) return null;
-  return pool[Math.floor(Math.random() * pool.length)];
+  let bag = bags.get(trigger);
+  if (!bag || !bag.length) {
+    bag = shuffle(pool);
+    const last = lastPlayed.get(trigger);
+    if (bag.length > 1 && bag[bag.length - 1] === last) {
+      const swapIdx = Math.floor(Math.random() * (bag.length - 1));
+      [bag[swapIdx], bag[bag.length - 1]] = [bag[bag.length - 1], bag[swapIdx]];
+    }
+    bags.set(trigger, bag);
+  }
+  const line = bag.pop();
+  lastPlayed.set(trigger, line);
+  return line;
+}
+
+function dispatchHypeEvent(name, detail) {
+  if (typeof window === 'undefined' || typeof window.dispatchEvent !== 'function') return;
+  try {
+    window.dispatchEvent(new CustomEvent(name, { detail }));
+  } catch (e) {
+    // Non-critical polish signal -- never let it break the battle.
+  }
+}
+
+function speakWithBrowserVoice(line) {
+  try {
+    const utterance = new window.SpeechSynthesisUtterance(line);
+    const voice = getAnnouncerVoice();
+    if (voice) utterance.voice = voice;
+    utterance.rate = 1.15;
+    utterance.pitch = 1.1;
+    utterance.volume = 0.85;
+    utterance.onstart = () => dispatchHypeEvent('battle-hype-start', { line });
+    utterance.onend = () => dispatchHypeEvent('battle-hype-end', { line });
+    utterance.onerror = () => dispatchHypeEvent('battle-hype-end', { line });
+    window.speechSynthesis.speak(utterance);
+  } catch (e) {
+    // Fail silently -- hype lines are a non-critical polish layer.
+  }
 }
 
 /**
@@ -57,11 +166,10 @@ function pickLine(trigger) {
  * Silently skips (never queues/interrupts) if speech is unavailable,
  * already speaking, or within the global cooldown window.
  */
-export function speakHype(trigger) {
+export function speakHype(trigger, nowMs = Date.now()) {
   if (!isSpeechSynthesisAvailable()) return;
   if (window.speechSynthesis.speaking || window.speechSynthesis.pending) return;
 
-  const nowMs = Date.now();
   if (nowMs - lastHypeAt < HYPE_GLOBAL_COOLDOWN_MS) return;
 
   if (trigger === 'hit') {
@@ -73,20 +181,42 @@ export function speakHype(trigger) {
   const line = pickLine(trigger);
   if (!line) return;
 
-  try {
-    const utterance = new window.SpeechSynthesisUtterance(line);
-    const voice = getAnnouncerVoice();
-    if (voice) utterance.voice = voice;
-    utterance.rate = 1.15;
-    utterance.pitch = 1.1;
-    utterance.volume = 0.85;
-    lastHypeAt = nowMs;
-    window.speechSynthesis.speak(utterance);
-  } catch (e) {
-    // Fail silently -- hype lines are a non-critical polish layer.
-  }
+  lastHypeAt = nowMs;
+  const playedKokoro = playHypeAudio(line, {
+    onStart: () => dispatchHypeEvent('battle-hype-start', { line }),
+    onEnded: () => dispatchHypeEvent('battle-hype-end', { line })
+  });
+  if (!playedKokoro) speakWithBrowserVoice(line);
 }
 
-export function resetAnnouncerHitCounter() {
+/** Call once per battle so idle encouragement can't fire the instant it starts. */
+export function resetAnnouncerHitCounter(nowMs = Date.now()) {
   hitSinceLastHype = 0;
+  nextIdleAt = nowMs + IDLE_MIN_GAP_MS + Math.random() * (IDLE_MAX_GAP_MS - IDLE_MIN_GAP_MS);
+  prewarmHypeLines(getAllHypeLines());
+}
+
+/**
+ * Called roughly once a second during the brush phase. Speaks an "idle" hype
+ * line once at least IDLE_MIN_GAP_MS-IDLE_MAX_GAP_MS has passed since the last
+ * hype line of any kind, then reschedules.
+ */
+export function maybeSpeakIdleEncouragement(nowMs = Date.now()) {
+  if (nowMs < nextIdleAt) return;
+  speakHype('idle', nowMs);
+  nextIdleAt = nowMs + IDLE_MIN_GAP_MS + Math.random() * (IDLE_MAX_GAP_MS - IDLE_MIN_GAP_MS);
+}
+
+/** For tests. */
+export function _pickLineForTest(trigger) {
+  return pickLine(trigger);
+}
+
+/** For tests. */
+export function _resetAnnouncerStateForTest() {
+  bags.clear();
+  lastPlayed.clear();
+  lastHypeAt = 0;
+  hitSinceLastHype = 0;
+  nextIdleAt = 0;
 }

@@ -50,6 +50,7 @@ import {
   SEASONS_DATA
 } from '../data/worldMapData.js';
 import { PETS_DATABASE } from '../data/petsData.js';
+import { renderSettingsTab, bindSettingsTab, scheduleRexRulesSync, describeLastSeen } from './SettingsTabPanel.js';
 import { renderStoryControlsTab, bindStoryControlsTab, storyLooksToRedraw, checkStoryLooks } from './StoryControlsPanel.js';
 
 import { renderMealPlannerTab, bindMealPlannerTab } from './MealPlannerPanel.js';
@@ -81,6 +82,11 @@ let isCurrencyRulesExpanded = false;
 let isHouseholdDevicesExpanded = false;
 export function setActiveAdminTab(tab) {
   activeAdminTab = tab;
+}
+
+// Every unlock of the Parent Panel opens on the Action Inbox.
+if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+  window.addEventListener('parent-panel-unlocked', () => { activeAdminTab = 'approvals'; });
 }
 
 const ADMIN_NAV_GROUPS = [
@@ -143,7 +149,31 @@ function flashFeedback(id, text, { error = false, ms = 3500 } = {}) {
 
 let isAddKidModalOpen = false;
 let isAddParentModalOpen = false;
+let addParentSubmitting = false;
+let addParentError = '';
+let addParentSuccess = null;
+let lastAuthorizedParent = null;
 let editingKid = null;
+
+function isParentActive(parent, household) {
+  if (!parent) return false;
+  if (parent.status === 'active') return true;
+  if (parent.status === 'pending') return false;
+  const currentUser = household?.parentUser;
+  if (currentUser?.email && parent.email && currentUser.email.toLowerCase() === parent.email.toLowerCase()) return true;
+  if (currentUser?.uid && parent.uid && currentUser.uid === parent.uid) return true;
+  if (parent.uid && !String(parent.uid).startsWith('parent_') && (household?.parentUids || []).includes(parent.uid)) return true;
+  if (parent.role === 'owner') return true;
+  return false;
+}
+
+function copyTextToClipboard(text) {
+  if (!text) return Promise.resolve(false);
+  if (typeof navigator !== 'undefined' && navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+    return navigator.clipboard.writeText(text).then(() => true).catch(() => false);
+  }
+  return Promise.resolve(false);
+}
 let deletingKid = null;
 let isNewHouseholdModalOpen = false;
 let selectedAvatarUrl = KID_AVATARS[0].url;
@@ -1570,30 +1600,49 @@ export function renderParentPortalView() {
                   </button>
                 </div>
 
+                ${lastAuthorizedParent ? `
+                  <div id="coparent-authorized-banner" class="bg-emerald-500/10 border border-emerald-500/30 rounded-xl px-4 py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                    <div class="flex items-center gap-2.5 text-xs text-emerald-200 font-medium">
+                      <span class="material-symbols-outlined text-emerald-400 text-lg shrink-0" style="font-variation-settings: 'FILL' 1;">check_circle</span>
+                      <span>Co-parent authorized: <strong class="font-bold text-white">${escapeHtml(lastAuthorizedParent.email)}</strong> can sign in with Google to join automatically.</span>
+                    </div>
+                    <button id="coparent-banner-copy-code-btn" type="button" data-sync-code="${escapeHtml(state.household.syncCode || lastAuthorizedParent.syncCode || '')}" class="shrink-0 bg-surface-container-high hover:bg-surface-bright border border-surface-container-highest text-inverse-surface rounded-full px-3.5 py-1.5 text-[11px] font-mono font-bold transition-colors active:scale-95">
+                      Copy Code: ${escapeHtml(state.household.syncCode || lastAuthorizedParent.syncCode || '')}
+                    </button>
+                  </div>
+                ` : ''}
+
                 <!-- Parents List Grid -->
-                <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+                <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
                   ${(state.household.parents || []).map((p) => {
                     const isCurrent = (state.household.parentUser?.email && p.email && state.household.parentUser.email.toLowerCase() === p.email.toLowerCase()) || (state.household.parentUser?.uid && p.uid && state.household.parentUser.uid === p.uid);
                     const isOwner = p.role === 'owner';
+                    const active = isParentActive(p, state.household);
                     const canRemove = (state.household.parents || []).length > 1;
+                    const displayName = escapeHtml(p.displayName || 'Parent Admin');
+                    const emailText = escapeHtml(p.email || 'Admin');
+                    const initial = escapeHtml((p.displayName || p.email || 'P')[0].toUpperCase());
                     return `
-                      <div class="bg-surface-container-high rounded-2xl p-3.5 border-2 border-surface-container-highest flex items-center justify-between gap-3 shadow-inner">
-                        <div class="flex items-center gap-2.5 min-w-0">
-                          <div class="w-10 h-10 rounded-full bg-secondary text-on-secondary flex items-center justify-center font-black text-sm shrink-0 shadow-xs">
-                            ${escapeHtml((p.displayName || p.email || 'P')[0].toUpperCase())}
+                      <div class="bg-surface-container-high rounded-2xl p-4 border-2 border-surface-container-highest flex items-center justify-between gap-3 shadow-inner" data-parent-email="${emailText}">
+                        <div class="flex items-center gap-3 min-w-0">
+                          <div class="w-10 h-10 rounded-full ${isOwner ? 'bg-amber-400/20 border border-amber-400/50 text-amber-300' : 'bg-sky-400/20 border border-sky-400/50 text-sky-300'} flex items-center justify-center font-black text-sm shrink-0 shadow-xs">
+                            ${initial}
                           </div>
                           <div class="flex flex-col min-w-0">
-                            <div class="flex items-center gap-1.5 flex-wrap">
-                              <span class="font-headline text-xs font-black text-inverse-surface truncate">${escapeHtml(p.displayName || 'Parent Admin')}</span>
-                              ${isCurrent ? `<span class="bg-primary/20 text-primary text-[9px] font-black px-1.5 py-0.2 rounded border border-primary/40">You</span>` : ''}
+                            <div class="flex items-center gap-2 flex-wrap">
+                              <span class="font-headline text-sm font-black text-inverse-surface truncate">${displayName}${isCurrent ? ' (You)' : ''}</span>
+                              ${active
+                                ? `<span class="bg-emerald-500/15 border border-emerald-400/40 text-emerald-300 text-[10px] font-bold px-2 py-0.5 rounded-full">Active</span>`
+                                : `<span class="bg-amber-500/15 border border-amber-400/40 text-amber-300 text-[10px] font-bold px-2 py-0.5 rounded-full">Pending Sign-In</span>`
+                              }
                             </div>
-                            <span class="text-[10px] text-on-surface-variant truncate">${escapeHtml(p.email || 'Admin')}</span>
-                            <span class="text-[9px] font-bold text-secondary uppercase tracking-wider">${isOwner ? '👑 Household Owner' : '🛡️ Co-Parent Admin'}</span>
+                            <span class="text-xs text-on-surface-variant truncate">${emailText}</span>
+                            <span class="text-[11px] font-bold text-slate-300 mt-0.5">${isOwner ? 'Household Owner' : 'Co-Parent Admin'}</span>
                           </div>
                         </div>
 
                         ${canRemove ? `
-                          <button data-remove-parent="${p.uid || p.email}" class="remove-parent-btn text-on-surface-variant hover:text-error p-1.5 rounded-lg active:scale-95 transition-colors" title="Remove parent administrator access">
+                          <button data-remove-parent="${escapeHtml(p.uid || p.email || '')}" data-remove-parent-uid="${escapeHtml(p.uid || '')}" data-remove-parent-email="${emailText}" class="remove-parent-btn text-on-surface-variant hover:text-error p-2 rounded-lg active:scale-95 transition-colors shrink-0" title="Remove parent administrator access" aria-label="Remove ${displayName}'s access">
                             <span class="material-symbols-outlined text-base">delete</span>
                           </button>
                         ` : ''}
@@ -4113,848 +4162,7 @@ export function renderParentPortalView() {
       <!-- TAB 7: Sliders & Settings -->
       ${
         activeAdminTab === 'settings'
-          ? `
-        <section class="flex flex-col gap-6 animate-fade-in">
-          
-          <!-- Credits for third-party art, models and sounds used in the Studio and Shop -->
-          <details id="credits-section" class="bg-surface-container rounded-3xl p-4 sm:p-5 border-2 border-surface-container-highest card-shadow">
-            <summary class="cursor-pointer font-headline text-sm font-black text-inverse-surface select-none flex items-center gap-2">
-              <span class="material-symbols-outlined text-primary">favorite</span> Credits
-            </summary>
-            <ul class="mt-3 text-[11px] text-on-surface-variant font-bold list-disc pl-5 flex flex-col gap-1">
-              <li>Icons by game-icons.net (Lorc, Delapouite), CC BY 3.0</li>
-              <li>Emoji art by OpenMoji, CC BY-SA 4.0</li>
-              <li>3D viewer: Google model-viewer (Apache 2.0)</li>
-              <li>3D models: Kenney (kenney.nl, CC0) and Quaternius (quaternius.com, CC0 and Quaternius Asset License)</li>
-              <li>Studio, Sunny, Cozy and Forest lighting: Poly Haven HDRIs (polyhaven.com, CC0)</li>
-              <li>3D models you pick in the Studio show their own credit line on the item</li>
-            </ul>
-          </details>
-
-          <!-- Fridge Display mode (per-device kiosk board) -->
-          <div class="bg-surface-container rounded-3xl p-4 sm:p-5 border-2 border-surface-container-highest card-shadow flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-            <div class="flex items-center gap-3 min-w-0">
-              <div class="w-10 h-10 rounded-2xl bg-surface-container-high text-cyan-300 flex items-center justify-center shrink-0">
-                <span class="material-symbols-outlined" style="font-variation-settings: 'FILL' 1;">kitchen</span>
-              </div>
-              <div class="min-w-0">
-                <h3 class="font-headline text-sm font-black text-inverse-surface">Fridge Display</h3>
-                <p class="text-[11px] text-on-surface-variant font-bold">Turn this device into the family Fridge Display board. Saved on this device only.</p>
-              </div>
-            </div>
-            <button id="parent-fridge-mode-btn" type="button" class="shrink-0 bg-cyan-500/20 hover:bg-cyan-500/30 text-cyan-300 border border-cyan-400/40 font-headline text-xs font-black px-4 py-2.5 rounded-2xl chunky-btn-sm flex items-center justify-center gap-1.5 active:scale-95">
-              <span class="material-symbols-outlined text-base" style="font-variation-settings: 'FILL' 1;">kitchen</span> Turn on Fridge Mode
-            </button>
-          </div>
-
-          <!-- App build + clean reload -->
-          <div class="bg-surface-container rounded-3xl p-4 sm:p-5 border-2 border-surface-container-highest card-shadow flex items-center justify-between gap-3">
-            <div class="flex items-center gap-3 min-w-0">
-              <div class="w-10 h-10 rounded-2xl bg-surface-container-high text-primary flex items-center justify-center shrink-0">
-                <span class="material-symbols-outlined">system_update</span>
-              </div>
-              <div class="min-w-0">
-                <h3 class="font-headline text-sm font-black text-inverse-surface">App build <span class="text-primary">${escapeHtml(getBuildLabel())}</span></h3>
-                <p class="text-[11px] text-on-surface-variant font-bold">Not seeing the newest quests or features? Reload with a clean cache.</p>
-              </div>
-            </div>
-            <button id="parent-reload-latest-btn" type="button" class="shrink-0 bg-primary text-on-primary font-headline text-xs font-black px-4 py-2.5 rounded-2xl chunky-btn-sm flex items-center gap-1.5 active:scale-95">
-              <span class="material-symbols-outlined text-base">refresh</span> Reload latest
-            </button>
-          </div>
-
-          <!-- Mini Games Difficulty Configuration Individually for Each Kid -->
-          <div class="bg-surface-container rounded-3xl p-6 border-2 border-secondary-container card-shadow flex flex-col gap-5">
-            <div class="flex items-center gap-3">
-              <div class="w-12 h-12 rounded-2xl bg-secondary text-on-secondary flex items-center justify-center text-2xl shadow-sm">
-                <span class="material-symbols-outlined" style="font-variation-settings: 'FILL' 1;">psychology</span>
-              </div>
-              <div>
-                <h3 class="font-headline text-base sm:text-lg font-black text-inverse-surface">Mini Games Difficulty Levels (Configured Per Kid)</h3>
-                <p class="text-xs text-on-surface-variant font-bold">Select individual learning levels for each child across all 6 Quest Map mini-games.</p>
-              </div>
-            </div>
-
-            <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
-              ${heroes.map((h) => {
-                const currentDiff = h.gameDifficulty || 'medium';
-                return `
-                  <div class="bg-surface-container-high rounded-2xl p-4 border-2 border-surface-container-highest flex flex-col gap-3">
-                    <div class="flex items-center justify-between">
-                      <div class="flex items-center gap-2.5">
-                        ${renderAccessibleImage({
-                          src: h.avatar,
-                          fallbackSrc: KID_AVATARS[0].url,
-                          decorative: true,
-                          className: 'w-10 h-10 rounded-full border-2 border-primary object-cover'
-                        })}
-                        <div class="flex flex-col">
-                          <span class="font-headline text-sm font-black text-inverse-surface">${escapeHtml(h.name)}</span>
-                          <span class="text-[10px] text-on-surface-variant font-bold">${escapeHtml(h.role)}</span>
-                        </div>
-                      </div>
-                      <span class="text-[10px] font-black uppercase px-2.5 py-1 rounded-full ${
-                        currentDiff === 'easy' ? 'bg-primary/20 text-primary border border-primary/40' :
-                        currentDiff === 'hard' ? 'bg-error/20 text-error border border-error/40' :
-                        'bg-secondary/20 text-secondary border border-secondary/40'
-                      }">
-                        ${currentDiff === 'easy' ? '🟢 Easy (Pre-K & K)' : currentDiff === 'hard' ? '🔵 Hard (2nd Grade)' : '🟡 Medium (Kindergarten Stretch)'}
-                      </span>
-                    </div>
-
-                    <!-- 3 Difficulty Toggle Buttons for this Child -->
-                    ${renderToggleGroup({
-                      ariaLabel: `Difficulty level for ${h.name}`,
-                      className: 'grid grid-cols-3 gap-2 text-center',
-                      items: [
-                        {
-                          pressed: currentDiff === 'easy',
-                          dataAttrs: { 'data-kid-id': h.id, 'data-diff-level': 'easy' },
-                          className: `kid-diff-btn rounded-xl p-2.5 flex flex-col items-center justify-center gap-1 border-2 transition-all ${
-                            currentDiff === 'easy' ? 'bg-primary text-on-primary border-primary-container shadow-xs font-black' : 'bg-surface-container hover:bg-surface-bright text-on-surface-variant border-surface-container-highest'
-                          }`,
-                          content: `
-                        <span class="text-xs font-headline font-black">Easy</span>
-                        <span class="text-[9px] leading-tight ${currentDiff === 'easy' ? 'text-on-primary/90' : 'text-on-surface-variant'}">Pre-K & K · Voice Prompts</span>
-                      `
-                        },
-                        {
-                          pressed: currentDiff === 'medium',
-                          dataAttrs: { 'data-kid-id': h.id, 'data-diff-level': 'medium' },
-                          className: `kid-diff-btn rounded-xl p-2.5 flex flex-col items-center justify-center gap-1 border-2 transition-all ${
-                            currentDiff === 'medium' ? 'bg-secondary text-on-secondary border-secondary-container shadow-xs font-black' : 'bg-surface-container hover:bg-surface-bright text-on-surface-variant border-surface-container-highest'
-                          }`,
-                          content: `
-                        <span class="text-xs font-headline font-black">Medium</span>
-                        <span class="text-[9px] leading-tight ${currentDiff === 'medium' ? 'text-on-secondary/90' : 'text-on-surface-variant'}">Kindergarten Stretch</span>
-                      `
-                        },
-                        {
-                          pressed: currentDiff === 'hard',
-                          dataAttrs: { 'data-kid-id': h.id, 'data-diff-level': 'hard' },
-                          className: `kid-diff-btn rounded-xl p-2.5 flex flex-col items-center justify-center gap-1 border-2 transition-all ${
-                            currentDiff === 'hard' ? 'bg-error text-on-error border-error-container shadow-xs font-black' : 'bg-surface-container hover:bg-surface-bright text-on-surface-variant border-surface-container-highest'
-                          }`,
-                          content: `
-                        <span class="text-xs font-headline font-black">Hard</span>
-                        <span class="text-[9px] leading-tight ${currentDiff === 'hard' ? 'text-on-error/90' : 'text-on-surface-variant'}">2nd Grade · Advanced</span>
-                      `
-                        }
-                      ]
-                    })}
-
-                    <div class="flex items-center justify-between pt-2 border-t border-surface-container-highest">
-                      <p class="text-[10px] text-on-surface-variant italic">
-                        ${currentDiff === 'easy' ? '✨ Realistic toddler voice narration.' : currentDiff === 'hard' ? '🧠 Advanced math & logic.' : '📚 Phonics & counting.'}
-                      </p>
-                      <div class="flex items-center gap-1">
-                        <button data-kid-id="${h.id}" data-reading-font="${h.readingFont ? 'off' : 'on'}" class="kid-reading-font-btn ${h.readingFont ? 'bg-primary text-on-primary border-primary-container' : 'bg-surface-container hover:bg-surface-bright text-primary border-surface-container-highest'} font-headline text-[10px] font-black px-2.5 py-1 rounded-lg border flex items-center gap-1 active:scale-95" title="Easy-reading font (Atkinson Hyperlegible)" aria-pressed="${h.readingFont ? 'true' : 'false'}">
-                          <span class="material-symbols-outlined text-xs">format_size</span> ${h.readingFont ? 'Easy Font On' : 'Easy Font'}
-                        </button>
-                        <button data-kid-id="${h.id}" class="admin-edit-kid-btn bg-surface-container hover:bg-surface-bright text-secondary font-headline text-[10px] font-black px-2.5 py-1 rounded-lg border border-surface-container-highest flex items-center gap-1 active:scale-95" title="Edit Kid Profile">
-                          <span class="material-symbols-outlined text-xs">edit</span> Edit
-                        </button>
-                        <button data-kid-id="${h.id}" class="admin-delete-kid-btn bg-surface-container hover:bg-error/20 text-error font-headline text-[10px] font-black px-2 py-1 rounded-lg border border-surface-container-highest flex items-center gap-1 active:scale-95" title="Delete Kid Profile">
-                          <span class="material-symbols-outlined text-xs">delete</span>
-                        </button>
-                      </div>
-                    </div>
-                  </div>
-                `;
-              }).join('')}
-            </div>
-          </div>
-
-          <!-- Toothbrush AR Battle Duration Slider -->
-          <div class="bg-surface-container rounded-3xl p-6 border-2 border-surface-container-highest card-shadow flex flex-col gap-5">
-            <div class="flex flex-col gap-1">
-              <h3 class="font-headline text-base font-black text-inverse-surface">Toothbrush Battle Length</h3>
-              <p class="text-xs text-on-surface-variant font-medium">The default for every boss. A boss you craft in the Studio keeps the length you picked for it.</p>
-            </div>
-
-            ${renderToggleGroup({
-              ariaLabel: 'Toothbrush battle length',
-              className: 'flex gap-3',
-              items: [
-                {
-                  pressed: settings.arBattleDuration === 60,
-                  dataAttrs: { 'data-duration': '60' },
-                  className: `ar-duration-btn flex-1 py-3 rounded-xl font-headline text-xs font-black ${
-                    settings.arBattleDuration === 60 ? 'bg-primary text-on-primary chunky-btn-sm' : 'bg-surface-container-high text-on-surface-variant'
-                  }`,
-                  content: '1 Minute'
-                },
-                {
-                  pressed: settings.arBattleDuration === 120,
-                  dataAttrs: { 'data-duration': '120' },
-                  className: `ar-duration-btn flex-1 py-3 rounded-xl font-headline text-xs font-black ${
-                    settings.arBattleDuration === 120 ? 'bg-primary text-on-primary chunky-btn-sm' : 'bg-surface-container-high text-on-surface-variant'
-                  }`,
-                  content: '2 Minutes (Recommended)'
-                },
-                {
-                  pressed: settings.arBattleDuration === 180,
-                  dataAttrs: { 'data-duration': '180' },
-                  className: `ar-duration-btn flex-1 py-3 rounded-xl font-headline text-xs font-black ${
-                    settings.arBattleDuration === 180 ? 'bg-primary text-on-primary chunky-btn-sm' : 'bg-surface-container-high text-on-surface-variant'
-                  }`,
-                  content: '3 Minutes'
-                }
-              ]
-            })}
-
-            <div class="flex flex-col gap-2 pt-3 border-t border-surface-container-highest">
-              <div class="flex flex-col gap-0.5">
-                <span class="text-xs font-black text-inverse-surface">Camera Brushing Sensitivity</span>
-                <span class="text-[10px] text-on-surface-variant">How much movement the camera needs to count brushing. Try High if brushing isn't being noticed.</span>
-              </div>
-              <div class="flex gap-2">
-                ${[['low', 'Low'], ['medium', 'Medium (Default)'], ['high', 'High']].map(([v, label]) => `
-                  <button data-motion-sensitivity="${v}" class="motion-sensitivity-btn flex-1 py-2 rounded-xl font-headline text-xs font-black ${
-                    (settings.motionSensitivity || 'medium') === v ? 'bg-primary text-on-primary chunky-btn-sm' : 'bg-surface-container-high text-on-surface-variant'
-                  }">${label}</button>
-                `).join('')}
-              </div>
-            </div>
-          </div>
-
-          <!-- Floss & Mouthwash Daily Reminders (Per Kid) -->
-          <div class="bg-surface-container rounded-3xl p-6 border-2 border-surface-container-highest card-shadow flex flex-col gap-5">
-            <div class="flex items-center gap-3">
-              <div class="w-12 h-12 rounded-2xl bg-primary/20 text-primary border border-primary/40 flex items-center justify-center text-2xl shadow-xs">
-                <span class="material-symbols-outlined" style="font-variation-settings: 'FILL' 1;">health_and_safety</span>
-              </div>
-              <div>
-                <h3 class="font-headline text-base sm:text-lg font-black text-inverse-surface">Floss & Mouthwash Reminders</h3>
-                <p class="text-xs text-on-surface-variant font-bold">Pick which kids need a reminder today. Floss reminders show before the Toothbrush Battle starts; mouthwash reminders show right after it's won.</p>
-              </div>
-            </div>
-
-            <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
-              ${heroes.map((h) => {
-                const flossOn = store.isHygieneReminderActive(h.id, 'floss');
-                const mouthwashOn = store.isHygieneReminderActive(h.id, 'mouthwash');
-                return `
-                  <div class="bg-surface-container-high rounded-2xl p-4 border-2 border-surface-container-highest flex flex-col gap-3">
-                    <div class="flex items-center gap-2.5">
-                      ${renderAccessibleImage({
-                        src: h.avatar,
-                        fallbackSrc: KID_AVATARS[0].url,
-                        decorative: true,
-                        className: 'w-10 h-10 rounded-full border-2 border-primary object-cover'
-                      })}
-                      <div class="flex flex-col">
-                        <span class="font-headline text-sm font-black text-inverse-surface">${escapeHtml(h.name)}</span>
-                        <span class="text-[10px] text-on-surface-variant font-bold">Today's Reminders</span>
-                      </div>
-                    </div>
-
-                    <div class="grid grid-cols-2 gap-2">
-                      ${renderToggleButton({
-                        pressed: Boolean(flossOn),
-                        dataAttrs: { 'data-kid-id': h.id, 'data-reminder-type': 'floss' },
-                        ariaLabel: `Floss reminder for ${h.name}`,
-                        className: `hygiene-reminder-toggle-btn rounded-xl p-2.5 flex flex-col items-center justify-center gap-1 border-2 transition-all ${
-                          flossOn ? 'bg-primary text-on-primary border-primary-container shadow-xs font-black' : 'bg-surface-container hover:bg-surface-bright text-on-surface-variant border-surface-container-highest'
-                        }`,
-                        content: `
-                        <span class="material-symbols-outlined text-lg" style="font-variation-settings: 'FILL' 1;">health_and_safety</span>
-                        <span class="text-[11px] font-headline font-black">Floss${flossOn ? ' ✓' : ''}</span>
-                      `
-                      })}
-
-                      ${renderToggleButton({
-                        pressed: Boolean(mouthwashOn),
-                        dataAttrs: { 'data-kid-id': h.id, 'data-reminder-type': 'mouthwash' },
-                        ariaLabel: `Mouthwash reminder for ${h.name}`,
-                        className: `hygiene-reminder-toggle-btn rounded-xl p-2.5 flex flex-col items-center justify-center gap-1 border-2 transition-all ${
-                          mouthwashOn ? 'bg-secondary text-on-secondary border-secondary-container shadow-xs font-black' : 'bg-surface-container hover:bg-surface-bright text-on-surface-variant border-surface-container-highest'
-                        }`,
-                        content: `
-                        <span class="material-symbols-outlined text-lg" style="font-variation-settings: 'FILL' 1;">water_drop</span>
-                        <span class="text-[11px] font-headline font-black">Mouthwash${mouthwashOn ? ' ✓' : ''}</span>
-                      `
-                      })}
-                    </div>
-                  </div>
-                `;
-              }).join('')}
-            </div>
-          </div>
-
-          <!-- Rex AI Companion Voice Persona -->
-          <div class="bg-surface-container rounded-3xl p-6 border-2 border-primary/30 card-shadow flex flex-col gap-5">
-            <div class="flex items-center gap-3">
-              <div class="w-12 h-12 rounded-2xl bg-primary/20 text-primary border border-primary/40 flex items-center justify-center text-2xl shadow-xs">
-                🦖
-              </div>
-              <div>
-                <h3 class="font-headline text-base sm:text-lg font-black text-inverse-surface">Rex AI Companion Voice Persona</h3>
-                <p class="text-xs text-on-surface-variant font-bold">Pick Rex's voice. Tap ▶ to hear it. Used everywhere Rex speaks and in Live Rex.</p>
-              </div>
-            </div>
-
-            <div id="rex-voice-persona-grid" class="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-5 gap-3">
-              ${(() => {
-                const currentVoice = getRexVoicePersona(settings.rexVoice).id;
-                return REX_VOICE_PERSONAS.map((v) => {
-                  const isSelected = currentVoice === v.id;
-                  return `
-                  <div class="relative">
-                    <button type="button" data-voice-id="${v.id}" aria-pressed="${isSelected}" class="rex-voice-select-btn w-full rounded-2xl p-3 flex flex-col items-center justify-center gap-1.5 border-2 transition-all active:scale-95 ${
-                      isSelected ? 'bg-primary text-on-primary border-primary-container shadow-xs font-black' : 'bg-surface-container-high hover:bg-surface-bright text-inverse-surface border-surface-container-highest'
-                    }">
-                      <span class="material-symbols-outlined text-2xl">${v.icon}</span>
-                      <span class="font-headline text-xs font-black">${v.label}</span>
-                      <span class="text-[9px] text-center leading-tight ${isSelected ? 'text-on-primary/90' : 'text-on-surface-variant'}">${v.desc}</span>
-                    </button>
-                    <button type="button" data-rex-voice-preview="${v.id}" aria-label="Preview ${v.label} voice" title="Preview ${v.label}" class="rex-voice-preview-btn absolute top-1.5 right-1.5 w-7 h-7 rounded-full bg-surface-container-lowest/90 text-primary border border-primary/40 flex items-center justify-center text-xs font-black active:scale-90">▶</button>
-                  </div>
-                `;
-                }).join('');
-              })()}
-            </div>
-            <p class="text-[10px] text-on-surface-variant">On GitHub Pages and web.app, Rex uses the closest voice built into this device. The exact Gemini voice plays in Live Rex on the app server and the family Pi.</p>
-          </div>
-
-          <!-- Companion Phrases Manager (Zero-Lag Tap-to-Speak Rotation) -->
-          ${(() => {
-            const companionPhrases = store.getCompanionPhrases ? store.getCompanionPhrases() : [];
-            return `
-              <div id="parent-companion-phrases-section" class="bg-surface-container rounded-3xl p-6 border-2 border-[#00d2d3]/40 card-shadow flex flex-col gap-5">
-                <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                  <div class="flex items-center gap-3">
-                    <div class="w-12 h-12 rounded-2xl bg-[#00d2d3]/15 text-[#00d2d3] border border-[#00d2d3]/40 flex items-center justify-center text-2xl shadow-xs">
-                      💬
-                    </div>
-                    <div>
-                      <h3 class="font-headline text-base sm:text-lg font-black text-inverse-surface">Companion Phrases</h3>
-                      <p class="text-xs text-on-surface-variant font-bold">Edit or add preset phrases spoken instantly when your child taps their floating companion widget. Use <code class="text-[#00d2d3]">{name}</code> to insert your child's name.</p>
-                    </div>
-                  </div>
-
-                  <div class="flex flex-wrap items-center gap-2">
-                    <span class="px-3 py-1 rounded-full text-[11px] font-headline font-black bg-[#10b981]/15 text-[#10b981] border border-[#10b981]/30">
-                      ${companionPhrases.length} Active Phrases
-                    </span>
-                    <button id="parent-precache-phrases-btn" type="button" class="px-3 py-1.5 rounded-xl text-[11px] font-headline font-black bg-[#0f2334] hover:bg-[#16324a] text-[#00d2d3] border border-[#00d2d3]/40 flex items-center gap-1 active:scale-95 transition-all cursor-pointer">
-                      <span class="material-symbols-outlined text-sm">bolt</span>
-                      <span>Pre-Cache Voices</span>
-                    </button>
-                    <button id="parent-reset-phrases-btn" type="button" class="px-3 py-1.5 rounded-xl text-[11px] font-headline font-black bg-surface-container-high hover:bg-surface-bright text-on-surface-variant border border-surface-container-highest flex items-center gap-1 active:scale-95 transition-all cursor-pointer">
-                      <span class="material-symbols-outlined text-sm">restart_alt</span>
-                      <span>Reset Defaults</span>
-                    </button>
-                  </div>
-                </div>
-
-                <!-- Add New Phrase Form -->
-                <div class="bg-surface-container-high rounded-2xl p-3.5 border border-surface-container-highest flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5">
-                  <select id="parent-new-phrase-category" aria-label="Phrase Category" class="bg-surface-container-lowest text-inverse-surface text-xs font-bold rounded-xl px-3 py-2.5 border border-surface-container-highest focus:outline-none focus:border-[#00d2d3]">
-                    <option value="encouragement">Encouragement</option>
-                    <option value="playful">Playful</option>
-                    <option value="hygiene">Hygiene</option>
-                    <option value="habits">Habits</option>
-                    <option value="kindness">Kindness</option>
-                    <option value="calm">Calm</option>
-                    <option value="custom">Custom</option>
-                  </select>
-                  <input
-                    id="parent-new-phrase-input"
-                    type="text"
-                    aria-label="New companion phrase"
-                    maxlength="220"
-                    placeholder="Type a new companion phrase (e.g. Awesome job today, {name}!)..."
-                    class="flex-1 bg-surface-container-lowest text-inverse-surface text-xs sm:text-sm font-semibold rounded-xl px-3.5 py-2.5 border border-surface-container-highest focus:outline-none focus:border-[#00d2d3]"
-                  />
-                  <button
-                    id="parent-add-phrase-btn"
-                    type="button"
-                    ${(store.getCompanionPhrases?.() || []).length >= MAX_COMPANION_PHRASES ? `disabled title="The list is full (${MAX_COMPANION_PHRASES} phrases). Delete one to add another." aria-disabled="true"` : ''}
-                    class="disabled:opacity-50 px-4 py-2.5 rounded-xl bg-primary text-on-primary font-headline text-xs font-black border border-primary-container shadow-xs flex items-center justify-center gap-1.5 active:scale-95 transition-all cursor-pointer"
-                  >
-                    <span class="material-symbols-outlined text-sm">add_circle</span>
-                    <span>Add Phrase</span>
-                  </button>
-                </div>
-
-                <!-- Scrollable Phrase List -->
-                <div id="parent-phrases-list" class="max-h-80 overflow-y-auto pr-1 flex flex-col gap-2">
-                  ${companionPhrases.map((phrase) => {
-                    const isEditing = editingCompanionPhraseId === phrase.id;
-                    return `
-                      <div data-phrase-row="${escapeHtml(phrase.id)}" class="bg-surface-container-high rounded-2xl px-3.5 py-2.5 border border-surface-container-highest flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
-                        ${isEditing ? `
-                          <div class="flex-1 flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
-                            <input
-                              id="parent-edit-phrase-input"
-                              type="text"
-                              aria-label="Edit companion phrase"
-                              maxlength="220"
-                              value="${escapeHtml(phrase.text)}"
-                              class="flex-1 bg-surface-container-lowest text-inverse-surface text-xs sm:text-sm font-semibold rounded-xl px-3 py-2 border border-[#00d2d3] focus:outline-none"
-                            />
-                            <div class="flex items-center gap-1.5">
-                              <button id="parent-save-edit-phrase-btn" data-phrase-id="${escapeHtml(phrase.id)}" type="button" class="px-3 py-1.5 rounded-xl bg-[#10b981] text-slate-950 font-headline text-xs font-black active:scale-95 cursor-pointer">
-                                Save
-                              </button>
-                              <button id="parent-cancel-edit-phrase-btn" type="button" class="px-3 py-1.5 rounded-xl bg-surface-container-lowest text-on-surface-variant font-headline text-xs font-bold border border-surface-container-highest active:scale-95 cursor-pointer">
-                                Cancel
-                              </button>
-                            </div>
-                          </div>
-                        ` : `
-                          <div class="flex items-start sm:items-center gap-2.5 min-w-0 flex-1">
-                            <span class="px-2 py-0.5 rounded-lg text-[10px] font-black uppercase bg-[#09141e] text-[#ffb961] border border-[#ffb961]/30 shrink-0">
-                              ${escapeHtml(phrase.category || 'phrase')}
-                            </span>
-                            <span class="text-xs sm:text-sm font-semibold text-inverse-surface break-words">
-                              ${escapeHtml(phrase.text)}
-                            </span>
-                          </div>
-                          <div class="flex items-center gap-1.5 shrink-0 self-end sm:self-center">
-                            <button
-                              type="button"
-                              data-phrase-text="${escapeHtml(phrase.text)}"
-                              class="parent-preview-phrase-btn w-8 h-8 rounded-xl bg-[#09141e] hover:bg-[#0f2334] text-[#00d2d3] border border-[#00d2d3]/30 flex items-center justify-center active:scale-95 transition-all cursor-pointer"
-                              title="Preview Voice"
-                            >
-                              <span class="material-symbols-outlined text-sm">volume_up</span>
-                            </button>
-                            <button
-                              type="button"
-                              data-phrase-id="${escapeHtml(phrase.id)}"
-                              class="parent-edit-phrase-btn w-8 h-8 rounded-xl bg-surface-container-lowest hover:bg-surface-bright text-inverse-surface border border-surface-container-highest flex items-center justify-center active:scale-95 transition-all cursor-pointer"
-                              title="Edit Phrase"
-                            >
-                              <span class="material-symbols-outlined text-sm">edit</span>
-                            </button>
-                            <button
-                              type="button"
-                              data-phrase-id="${escapeHtml(phrase.id)}"
-                              class="parent-delete-phrase-btn w-8 h-8 rounded-xl bg-surface-container-lowest hover:bg-red-500/20 text-amber-400 hover:text-red-400 border border-surface-container-highest flex items-center justify-center active:scale-95 transition-all cursor-pointer"
-                              title="Delete Phrase"
-                            >
-                              <span class="material-symbols-outlined text-sm">delete</span>
-                            </button>
-                          </div>
-                        `}
-                      </div>
-                    `;
-                  }).join('')}
-                </div>
-              </div>
-            `;
-          })()}
-
-          <!-- Bedtime AI Storybook Narrator Voice -->
-          <div class="bg-surface-container rounded-3xl p-6 border-2 border-primary/30 card-shadow flex flex-col gap-5">
-            <div class="flex items-center gap-3">
-              <div class="w-12 h-12 rounded-2xl bg-primary/20 text-primary border border-primary/40 flex items-center justify-center text-2xl shadow-xs">
-                📖
-              </div>
-              <div>
-                <h3 class="font-headline text-base sm:text-lg font-black text-inverse-surface">Bedtime Storybook Narrator Voice</h3>
-                <p class="text-xs text-on-surface-variant font-bold">Choose which companion voice reads bedtime stories aloud, regardless of which pet the child has active.</p>
-              </div>
-            </div>
-
-            <div class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-2.5">
-              ${(() => {
-                const sanctuary = store.getBedtimeSanctuaryState();
-                const selectedVoicePetId = store.getBedtimeNarratorPetId() || '';
-                const options = [
-                  { id: '', emoji: '🔄', name: 'Match Active Companion', desc: 'Default' },
-                  ...PETS_DATABASE.map(p => ({ id: p.id, emoji: p.emoji || '🦖', name: p.shortName || p.name, desc: p.archetype || '' }))
-                ];
-                return options.map(opt => {
-                  const isSelected = selectedVoicePetId === opt.id;
-                  return `
-                    <button data-bedtime-voice-pet-id="${escapeHtml(opt.id)}" class="bedtime-voice-select-btn rounded-2xl p-3 flex flex-col items-center justify-center gap-1 border-2 transition-all active:scale-95 ${
-                      isSelected ? 'bg-primary text-on-primary border-primary-container shadow-xs font-black' : 'bg-surface-container-high hover:bg-surface-bright text-inverse-surface border-surface-container-highest'
-                    }">
-                      <span class="text-2xl">${opt.emoji}</span>
-                      <span class="font-headline text-[11px] font-black text-center leading-tight">${escapeHtml(opt.name)}</span>
-                      <span class="text-[9px] text-center leading-tight capitalize ${isSelected ? 'text-on-primary/90' : 'text-on-surface-variant'}">${escapeHtml(opt.desc)}</span>
-                    </button>
-                  `;
-                }).join('');
-              })()}
-            </div>
-          </div>
-
-          <!-- Parental Security & Biometric Locking Settings -->
-          <div class="bg-surface-container rounded-3xl p-6 border-2 border-secondary-container card-shadow flex flex-col gap-5">
-            <div class="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
-              <div class="flex items-center gap-3">
-                <div class="w-12 h-12 rounded-2xl bg-secondary/20 text-secondary border border-secondary/40 flex items-center justify-center text-2xl shadow-xs">
-                  <span class="material-symbols-outlined" style="font-variation-settings: 'FILL' 1;">security</span>
-                </div>
-                <div>
-                  <h3 class="font-headline text-base sm:text-lg font-black text-inverse-surface">Parent Dashboard Security & Lock Settings</h3>
-                  <p class="text-xs text-on-surface-variant font-bold">The PIN always unlocks the Parent Panel. Fingerprint is an optional faster way in. The panel locks itself after 10 minutes without use.</p>
-                </div>
-              </div>
-
-              <!-- Quick Status Badge -->
-              <span class="text-[10px] font-black uppercase px-3 py-1.5 rounded-full bg-secondary/15 text-secondary border border-secondary/30 flex items-center gap-1.5 shadow-xs">
-                <span class="w-2 h-2 rounded-full bg-secondary animate-pulse"></span>
-                ${settings.biometricsEnabled !== false ? 'PIN + Fingerprint' : 'PIN only'}
-              </span>
-            </div>
-
-            <!-- 2 Lock Options Grid (Fingerprint Passkey & PIN) -->
-            <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
-
-              <!-- OPTION 1: WebAuthn Fingerprint / Passkey -->
-              <div class="bg-surface-container-high rounded-2xl p-4.5 border-2 ${
-                settings.biometricsEnabled !== false
-                  ? 'border-primary/60 bg-primary/5 shadow-xs'
-                  : 'border-surface-container-highest opacity-70'
-              } flex flex-col justify-between gap-4 transition-all">
-                <div class="flex flex-col gap-2">
-                  <div class="flex items-center justify-between">
-                    <span class="font-headline text-sm font-black text-inverse-surface flex items-center gap-1.5">
-                      <span class="material-symbols-outlined text-base text-primary">fingerprint</span>
-                      Fingerprint / Passkey
-                    </span>
-
-                    <!-- Toggle Button -->
-                    ${renderToggleButton({
-                      role: 'switch',
-                      checked: settings.biometricsEnabled !== false,
-                      dataAttrs: { 'data-lock-toggle': 'biometrics' },
-                      ariaLabel: 'Fingerprint / Passkey unlock',
-                      className: `lock-option-toggle-btn px-3 py-1 rounded-full text-[10px] font-black uppercase transition-all chunky-btn-sm ${
-                        settings.biometricsEnabled !== false
-                          ? 'bg-primary text-on-primary border-primary-container shadow-xs'
-                          : 'bg-surface-container-lowest text-on-surface-variant border-surface-container'
-                      }`,
-                      content: settings.biometricsEnabled !== false ? '✓ Active' : 'Off'
-                    })}
-                  </div>
-                  <p class="text-xs text-on-surface-variant">Server-verified Touch ID, Face ID, fingerprint, or Windows Hello passkey.</p>
-                </div>
-
-                <div class="flex flex-col gap-2 pt-2 border-t border-surface-container-highest/60">
-                  <button id="test-biometric-btn" ${settings.biometricsEnabled === false || !isPasskeySupported() ? 'disabled' : ''} class="w-full ${
-                    settings.biometricsEnabled !== false && isPasskeySupported()
-                      ? 'bg-primary/20 hover:bg-primary/30 text-primary border-primary/40 active:scale-95'
-                      : 'bg-surface-container-lowest text-on-surface-variant/40 border-transparent cursor-not-allowed'
-                  } font-headline text-xs font-black py-2.5 px-3 rounded-xl border flex items-center justify-center gap-1.5 transition-all">
-                    <span class="material-symbols-outlined text-sm">fingerprint</span>
-                    Set up fingerprint on this device
-                  </button>
-                  <span id="biometric-test-feedback" class="text-[9px] font-bold text-on-surface-variant text-center">${isPasskeySupported() ? 'Passkeys are bound to this address (HTTPS required)' : 'Unavailable on plain HTTP (use PIN on this device)'}</span>
-                </div>
-              </div>
-
-              <!-- OPTION 2: Security PIN -->
-              <div class="bg-surface-container-high rounded-2xl p-4.5 border-2 border-secondary/60 bg-secondary/5 shadow-xs flex flex-col justify-between gap-4 transition-all">
-                <div class="flex flex-col gap-2">
-                  <div class="flex items-center justify-between">
-                    <span class="font-headline text-sm font-black text-inverse-surface flex items-center gap-1.5">
-                      <span class="material-symbols-outlined text-base text-secondary">pin</span>
-                      Parent PIN Gate
-                    </span>
-
-                    <span class="px-3 py-1 rounded-full text-[10px] font-black uppercase bg-secondary text-on-secondary border-secondary-container shadow-xs">✓ Always on</span>
-                  </div>
-                  <p class="text-xs text-on-surface-variant">Require entering your secret 4–8 digit PIN code to unlock the Parent Portal.</p>
-                  ${
-                    !isPasskeySupported()
-                      ? `<p id="pin-http-fallback-note" class="text-[10px] font-bold text-secondary bg-secondary/10 border border-secondary/30 rounded-xl px-2.5 py-1.5 leading-snug">${
-                          settings.pinLockEnabled === false
-                            ? 'Plain HTTP device detected: PIN fallback stays active on this device because Fingerprint passkeys require HTTPS.'
-                            : 'Plain HTTP device detected: this device uses PIN fallback when Fingerprint passkeys are unavailable.'
-                        }</p>`
-                      : ''
-                  }
-                </div>
-
-                <div class="flex flex-col gap-2 pt-2 border-t border-surface-container-highest/60">
-                  <div class="flex items-center gap-2">
-                    <input type="password" inputmode="numeric" pattern="[0-9]*" autocomplete="new-password" aria-label="New parent PIN (4 to 8 digits)" id="parent-setting-pin-input" maxlength="8" placeholder="New 4–8 digit PIN" value="" class="w-full bg-surface-container border-2 border-surface-container-highest rounded-xl px-3 py-2 text-sm font-headline font-black text-secondary tracking-widest text-center focus:border-secondary focus:outline-hidden" />
-                    <button id="save-parent-pin-btn" class="bg-secondary text-on-secondary border-secondary-container active:scale-95 font-headline text-xs font-black px-3.5 py-2 rounded-xl chunky-btn-sm whitespace-nowrap">
-                      Save PIN
-                    </button>
-                  </div>
-                  <span id="pin-save-feedback" role="status" class="text-[9px] font-bold text-primary text-center hidden">✓ PIN updated!</span>
-                  <span id="pin-save-error" role="alert" class="text-[9px] font-bold text-error text-center hidden"></span>
-                </div>
-              </div>
-
-            </div>
-
-            ${(() => {
-              const members = walletService.getMembers();
-              if (!members || members.length === 0) return '';
-              return `
-                <div class="mt-2 pt-4 border-t border-surface-container-highest flex flex-col gap-2">
-                  <h4 class="font-headline text-xs font-black uppercase tracking-wider text-on-surface-variant">Joined Household Devices (${members.length})</h4>
-                  <div class="flex flex-col gap-2">
-                    ${members.map((m) => `
-                      <div class="flex items-center justify-between gap-2 bg-surface-container-high rounded-xl px-3 py-2 border border-surface-container-highest">
-                        <div class="min-w-0">
-                          <div class="text-xs font-black text-inverse-surface truncate">${escapeHtml(m.deviceLabel || 'Hero Device')} <span class="text-[10px] font-bold text-secondary">(${escapeHtml(m.role || 'device')})</span></div>
-                          <div class="text-[10px] text-on-surface-variant truncate">${escapeHtml(describeLastSeen(m.lastSeenAt))}</div>
-                          <details class="text-[10px] text-on-surface-variant"><summary class="cursor-pointer">Details</summary><span class="break-all">ID: ${escapeHtml(m.uid || '')}</span></details>
-                          <div data-revoke-error-for="${escapeHtml(m.uid || '')}" role="alert" class="text-[10px] font-bold text-error hidden"></div>
-                        </div>
-                        <button data-revoke-member-uid="${escapeHtml(m.uid || '')}" data-revoke-member-device="${escapeHtml(m.deviceId || '')}" class="revoke-ledger-member-btn px-2.5 py-1 rounded-lg bg-error/15 text-error border border-error/30 text-[10px] font-black hover:bg-error/25 active:scale-95"><span>Revoke</span></button>
-                      </div>
-                    `).join('')}
-                  </div>
-                </div>
-              `;
-            })()}
-          </div>
-
-          <!-- Task & Button Diagnostics & Clearing Stuck Approvals -->
-          <div class="bg-surface-container rounded-3xl p-6 border-2 border-secondary-container card-shadow flex flex-col gap-4">
-            <div class="flex items-center gap-3">
-              <div class="w-12 h-12 rounded-2xl bg-secondary text-on-secondary flex items-center justify-center text-2xl shadow-sm">
-                <span class="material-symbols-outlined" style="font-variation-settings: 'FILL' 1;">cleaning_services</span>
-              </div>
-              <div>
-                <h3 class="font-headline text-base sm:text-lg font-black text-inverse-surface">Task & Habit Button Reset Controls</h3>
-                <p class="text-xs text-on-surface-variant font-bold">Clear all pending parent approval notifications off buttons if they ever get stuck showing.</p>
-              </div>
-            </div>
-
-            <div class="bg-surface-container-high rounded-2xl p-4 border border-surface-container-highest flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
-              <div>
-                <h4 class="font-headline text-sm font-black text-inverse-surface">Clear Stuck Pending Approvals</h4>
-                <p class="text-xs text-on-surface-variant font-medium">Instantly clears all pending approval badges off buttons and returns all habits and chores to ready status across all child accounts.</p>
-              </div>
-              <button id="admin-settings-clear-pending-btn" class="bg-error text-on-error font-headline text-xs font-black px-4 py-3 rounded-xl chunky-btn-sm active:scale-95 whitespace-nowrap shadow-xs flex items-center gap-1.5 hover:brightness-110">
-                <span class="material-symbols-outlined text-base">mop</span>
-                <span>Clear All Pending Approvals</span>
-              </button>
-            </div>
-          </div>
-
-          <!-- Rex the Dino Live AI Voice Companion Settings (Gemini Live & Interactions API) -->
-          <div class="bg-surface-container rounded-3xl p-6 border-2 border-primary/40 card-shadow flex flex-col gap-5">
-            <div class="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
-              <div class="flex items-center gap-3">
-                <div class="w-12 h-12 rounded-2xl bg-primary/20 text-primary border-2 border-primary flex items-center justify-center text-2xl shadow-sm">
-                  🦖
-                </div>
-                <div>
-                  <h3 class="font-headline text-base sm:text-lg font-black text-inverse-surface">Rex the Dino Live AI Companion</h3>
-                  <p class="text-xs text-on-surface-variant font-bold">Configure Google Gemini Live API & Interactions API for real-time toddler voice guidance.</p>
-                </div>
-              </div>
-
-              <!-- Status Pill -->
-              <span class="text-[10px] font-black uppercase px-3 py-1.5 rounded-full bg-primary/20 text-primary border border-primary/40 flex items-center gap-1.5 shadow-xs">
-                <span class="w-2 h-2 rounded-full bg-primary animate-pulse"></span>
-                Cloud Secret Protection Active
-              </span>
-            </div>
-
-            <!-- Server-Side Secret Management Architecture Notice -->
-            <div class="bg-surface-container-high rounded-2xl p-4 border border-surface-container-highest flex flex-col gap-2.5">
-              <div class="flex items-center gap-2 text-primary font-headline text-xs font-black">
-                <span class="material-symbols-outlined text-base">verified_user</span>
-                <span>Server-Side Secret Manager Integration</span>
-              </div>
-              <p class="text-[11px] text-on-surface-variant leading-relaxed">
-                Gemini AI and Voice models are authenticated securely through server-side environment secrets (<code class="font-mono text-inverse-surface bg-surface-container-lowest px-1.5 py-0.5 rounded">GEMINI_API_KEY</code>). API keys are never exposed to client browsers, public URLs, or local storage.
-              </p>
-            </div>
-
-            <!-- Auto-Listen During Quests Toggle -->
-            <div class="bg-surface-container-high rounded-2xl p-4 border border-surface-container-highest flex items-center justify-between gap-3">
-              <div class="flex flex-col gap-0.5">
-                <span class="font-headline text-xs font-black text-inverse-surface">Auto-Wake Rex in Easy Mode</span>
-                <span class="text-[11px] text-on-surface-variant">Automatically activates Rex's microphone & live voice when a toddler starts any Quest Map mini-game.</span>
-              </div>
-              ${renderToggleButton({
-                id: 'admin-rex-autolisten-toggle',
-                role: 'switch',
-                checked: Boolean(store.getRexAutoWake()),
-                ariaLabel: 'Auto-Wake Rex in Easy Mode',
-                className: `px-3.5 py-1.5 rounded-full text-xs font-black uppercase transition-all chunky-btn-sm ${
-                  store.getRexAutoWake()
-                    ? 'bg-primary text-on-primary border-primary-container shadow-xs'
-                    : 'bg-surface-container-lowest text-on-surface-variant border-surface-container'
-                }`,
-                content: store.getRexAutoWake() ? '✓ Enabled' : 'Disabled'
-              })}
-            </div>
-
-            <!-- DEDICATED PARENTAL CONTROLS SUITE (Bedtime, Tone, Chat Limits & Topic Restrictions) -->
-            <div class="bg-surface-container-high rounded-2xl p-5 border-2 border-secondary-container/60 flex flex-col gap-4">
-              <div class="flex items-center justify-between border-b border-surface-container-highest pb-3">
-                <div class="flex items-center gap-2.5">
-                  <span class="material-symbols-outlined text-secondary text-xl">tune</span>
-                  <div>
-                    <h4 class="font-headline text-sm font-black text-inverse-surface">Parental Rules & Screen-Time Guardrails</h4>
-                    <p class="text-[10px] text-on-surface-variant font-bold">Enforced by Rex before every chat prompt</p>
-                  </div>
-                </div>
-                <span id="companion-rules-feedback" role="status" class="text-[10px] font-bold text-primary hidden"></span>
-                <button id="admin-save-companion-rules-btn" class="bg-secondary text-on-secondary font-headline text-xs font-black px-4 py-2 rounded-xl chunky-btn-sm active:scale-95 shadow-xs hover:brightness-110 flex items-center gap-1.5">
-                  <span class="material-symbols-outlined text-sm">verified_user</span>
-                  <span>Save Rules</span>
-                </button>
-              </div>
-
-              <!-- 0. Rex chat on/off -->
-              <div class="flex items-center justify-between gap-3">
-                <div class="flex flex-col gap-0.5">
-                  <span class="text-xs font-black text-inverse-surface">🦖 Rex Chat</span>
-                  <span class="text-[10px] text-on-surface-variant">When off, Rex rests and won't chat with any kid until you turn him back on.</span>
-                </div>
-                <button id="admin-companion-enabled-toggle" aria-pressed="${settings.companionEnabled !== false}" class="px-3.5 py-1.5 rounded-full text-xs font-black uppercase transition-all chunky-btn-sm ${
-                  settings.companionEnabled !== false
-                    ? 'bg-primary text-on-primary border-primary-container shadow-xs'
-                    : 'bg-surface-container-lowest text-on-surface-variant border-surface-container'
-                }">${settings.companionEnabled !== false ? '✓ On' : 'Off'}</button>
-              </div>
-
-              <!-- 1. Bedtime Hour Selector -->
-              <div class="flex flex-col gap-1.5">
-                <label class="text-xs font-black text-inverse-surface flex items-center justify-between">
-                  <span>🌙 Rex Bedtime Hour</span>
-                  <span class="text-[10px] font-bold text-secondary">${settings.bedtimeHour || 20}:00 (${(settings.bedtimeHour || 20) > 12 ? (settings.bedtimeHour || 20) - 12 + ' PM' : (settings.bedtimeHour || 20) + ' AM'})</span>
-                </label>
-                <div class="grid grid-cols-4 gap-2">
-                  ${[19, 20, 21, 22].map((hour) => {
-                    const isSelected = (settings.bedtimeHour ?? 20) === hour;
-                    const label = hour === 19 ? '7 PM' : hour === 20 ? '8 PM (Default)' : hour === 21 ? '9 PM' : '10 PM';
-                    return `
-                    <button data-companion-bedtime="${hour}" class="companion-bedtime-btn py-2 px-1 rounded-xl text-xs font-headline font-black transition-all border ${
-                      isSelected
-                        ? 'bg-secondary text-on-secondary border-secondary-container shadow-xs'
-                        : 'bg-surface-container hover:bg-surface-bright text-on-surface-variant border-surface-container-highest'
-                    }">
-                      ${label}
-                    </button>
-                  `;
-                  }).join('')}
-                </div>
-                <span class="text-[10px] text-on-surface-variant">After this hour, Rex rests in his cave until morning.</span>
-                ${(() => {
-                  // Rex's bedtime and each kid's Screen Time curfew are separate settings; show both here.
-                  const kids = (store.getState().heroes || []).filter(Boolean);
-                  if (kids.length === 0) return '';
-                  const fmt = (hhmm) => {
-                    const [h, m] = String(hhmm).split(':').map(Number);
-                    if (!Number.isFinite(h)) return 'no curfew';
-                    return `${((h + 11) % 12) + 1}:${String(m || 0).padStart(2, '0')} ${h >= 12 ? 'PM' : 'AM'}`;
-                  };
-                  const list = kids.map((k) => `${escapeHtml(k.name || 'Kid')}: ${k.bedtimeCurfew ? fmt(k.bedtimeCurfew) : 'no curfew'}`).join(' · ');
-                  return `<span class="text-[10px] text-on-surface-variant">Screen Time curfews (set in the Screen Time tab): ${list}</span>`;
-                })()}
-              </div>
-
-              <!-- 2. Companion Tone Style -->
-              <div class="flex flex-col gap-1.5 pt-2 border-t border-surface-container-highest">
-                <label class="text-xs font-black text-inverse-surface">🎭 Companion Tone & Personality</label>
-                <div class="grid grid-cols-3 gap-2">
-                  ${[
-                    { id: 'energetic', label: '⚡ Energetic', desc: 'Bouncy & Adventurous' },
-                    { id: 'gentle', label: '🌸 Gentle', desc: 'Soothing & Loving' },
-                    { id: 'focused', label: '🎯 Focused', desc: 'Study & Habit Helper' }
-                  ].map((t) => {
-                    const isSelected = (settings.tone || 'energetic') === t.id;
-                    return `
-                    <button data-companion-tone="${t.id}" class="companion-tone-btn p-2 rounded-xl text-left border flex flex-col gap-0.5 transition-all ${
-                      isSelected
-                        ? 'bg-primary text-on-primary border-primary-container shadow-xs'
-                        : 'bg-surface-container hover:bg-surface-bright text-on-surface-variant border-surface-container-highest'
-                    }">
-                      <span class="text-xs font-headline font-black">${t.label}</span>
-                      <span class="text-[9px] ${isSelected ? 'text-on-primary/90' : 'text-on-surface-variant'}">${t.desc}</span>
-                    </button>
-                  `;
-                  }).join('')}
-                </div>
-              </div>
-
-              <!-- 3. Maximum Daily Chat Turns Limit -->
-              <div class="flex flex-col gap-1.5 pt-2 border-t border-surface-container-highest">
-                <label class="text-xs font-black text-inverse-surface">⏳ Daily Chat Turn Limit (Screen Time)</label>
-                <div class="grid grid-cols-4 gap-2">
-                  ${[10, 20, 30, UNLIMITED_COMPANION_TURNS].map((limit) => {
-                    const isSelected = (settings.maxDailyTurns ?? 30) === limit;
-                    const label = limit === UNLIMITED_COMPANION_TURNS ? 'Unlimited' : `${limit} Turns`;
-                    return `
-                    <button data-companion-turns="${limit}" class="companion-turns-btn py-2 px-1 rounded-xl text-xs font-headline font-black transition-all border ${
-                      isSelected
-                        ? 'bg-secondary text-on-secondary border-secondary-container shadow-xs'
-                        : 'bg-surface-container hover:bg-surface-bright text-on-surface-variant border-surface-container-highest'
-                    }">
-                      ${label}
-                    </button>
-                  `;
-                  }).join('')}
-                </div>
-              </div>
-
-              <!-- 4. Focus Areas Checkable Tags -->
-              <div class="flex flex-col gap-1.5 pt-2 border-t border-surface-container-highest">
-                <label class="text-xs font-black text-inverse-surface">🌟 Priority Habit Focus Areas</label>
-                <div class="grid grid-cols-2 sm:grid-cols-3 gap-2">
-                  ${[
-                    { id: 'brushing_teeth', label: '🪥 Brushing Teeth' },
-                    { id: 'cleaning_toys', label: '🧸 Cleaning Toys' },
-                    { id: 'healthy_meals', label: '🥦 Healthy Veggies' },
-                    { id: 'drinking_water', label: '💧 Drinking Water' },
-                    { id: 'reading_homework', label: '📚 Reading & Stories' },
-                    { id: 'bedtime_rest', label: '😴 Bedtime Routine' }
-                  ].map((item) => {
-                    const focusList = settings.focusAreas || ['brushing_teeth', 'cleaning_toys'];
-                    const isChecked = focusList.includes(item.id);
-                    return `
-                    <button data-focus-area="${item.id}" class="companion-focus-tag-btn p-2 rounded-xl text-xs font-headline font-black border flex items-center justify-between transition-all ${
-                      isChecked
-                        ? 'bg-primary/20 text-primary border-primary/50 shadow-xs'
-                        : 'bg-surface-container text-on-surface-variant border-surface-container-highest opacity-70'
-                    }">
-                      <span>${item.label}</span>
-                      <span class="text-xs">${isChecked ? '✓' : '+'}</span>
-                    </button>
-                  `;
-                  }).join('')}
-                </div>
-              </div>
-
-              <!-- 5. Restricted Topics -->
-              <div class="flex flex-col gap-1 pt-2 border-t border-surface-container-highest">
-                ${renderFormField({
-                  id: 'admin-restricted-topics-input',
-                  label: '🚫 Restricted / Forbidden Topics',
-                  labelClass: 'text-xs font-black text-inverse-surface',
-                  wrapperClass: null,
-                  controlHtml: `<input
-                  type="text"
-                  id="admin-restricted-topics-input"
-                  data-keep-draft="rex-topics"
-                  placeholder="e.g. scary monsters, sweets, sugar bugs"
-                  value="${escapeHtml((settings.restrictedTopics || []).join(', '))}"
-                  class="bg-surface-container-lowest border-2 border-surface-container-highest rounded-xl px-3.5 py-2.5 text-xs text-inverse-surface focus:outline-hidden focus:border-secondary font-medium"
-                />`
-                })}
-                <span class="text-[10px] text-on-surface-variant">Separate topics with commas. Saves when you press Enter or leave the box. Rex won't bring these up.</span>
-              </div>
-            </div>
-
-            <!-- Diagnostics / Test Button -->
-            <div class="flex items-center justify-between pt-1">
-              <span class="text-[11px] text-on-surface-variant italic">Test bidirectional voice audio to ensure microphone and speakers are functioning.</span>
-              <button id="admin-test-rex-voice-btn" class="bg-secondary/20 hover:bg-secondary/30 text-secondary border border-secondary/40 font-headline text-xs font-black px-4 py-2.5 rounded-xl flex items-center gap-1.5 chunky-btn-sm active:scale-95 shadow-xs">
-                <span class="material-symbols-outlined text-base">record_voice_over</span>
-                <span>Test Live Rex Voice</span>
-              </button>
-            </div>
-          </div>
-
-        </section>
-      `
+          ? renderSettingsTab({ heroes, settings, editingCompanionPhraseId })
           : ''
       }
 
@@ -5004,6 +4212,63 @@ function renderPhotoProofZoomModal() {
 
 function renderAddParentModal() {
   if (!isAddParentModalOpen) return '';
+  const state = store.getState();
+  const syncCode = state.household?.syncCode || '';
+  const householdName = state.household?.name || 'The Hero Family';
+
+  if (addParentSuccess) {
+    const invitedEmail = escapeHtml(addParentSuccess.email || '');
+    const codeText = escapeHtml(addParentSuccess.syncCode || syncCode);
+    const signInInstructions = `You've been added as a Parent Admin for ${householdName} on Little Hero Adventures! Open the app and tap "Continue with Google" using ${addParentSuccess.email} to join automatically. Fallback Household Sync Code: ${addParentSuccess.syncCode || syncCode}`;
+    return `
+      <div id="add-parent-modal-backdrop" class="fixed inset-0 bg-[#09141e]/85 backdrop-blur-md z-50 flex items-center justify-center p-4 animate-fade-in select-none">
+        <div class="bg-surface-container border-4 border-emerald-500/70 rounded-4xl p-6 max-w-md w-full card-shadow-lg flex flex-col gap-4">
+          <div class="flex justify-between items-center border-b-2 border-surface-container-highest pb-3">
+            <div class="flex items-center gap-2">
+              <span class="material-symbols-outlined text-emerald-400 text-2xl" style="font-variation-settings: 'FILL' 1;">check_circle</span>
+              <h2 class="font-headline text-xl font-black text-inverse-surface">Co-Parent Authorized!</h2>
+            </div>
+            <button id="add-parent-modal-close-btn" class="text-on-surface-variant hover:text-error text-2xl p-1">
+              <span class="material-symbols-outlined">close</span>
+            </button>
+          </div>
+
+          <div class="bg-emerald-500/10 border border-emerald-500/30 rounded-2xl p-4 text-xs text-emerald-100 leading-relaxed">
+            <strong class="text-white">${invitedEmail}</strong> can now tap <strong class="text-white">Continue with Google</strong> on their device to join <strong class="text-white">${escapeHtml(householdName)}</strong> automatically as a Parent Administrator.
+          </div>
+
+          <div class="bg-surface-container-high border-2 border-surface-container-highest rounded-2xl p-4 flex flex-col gap-2">
+            <span class="text-[10px] font-black uppercase tracking-wider text-on-surface-variant">Fallback Household Sync Code</span>
+            <div class="flex items-center justify-between gap-2">
+              <span class="font-mono text-lg font-black text-secondary tracking-wider">${codeText}</span>
+              <button id="add-parent-copy-code-btn" type="button" data-sync-code="${codeText}" class="bg-secondary text-on-secondary font-headline text-xs font-black px-3.5 py-2 rounded-xl chunky-btn-sm active:scale-95 hover:brightness-110 flex items-center gap-1.5">
+                <span class="material-symbols-outlined text-sm">content_copy</span>
+                <span>Copy Code</span>
+              </button>
+            </div>
+          </div>
+
+          <div class="flex flex-col gap-2">
+            <span class="text-[10px] font-black uppercase tracking-wider text-on-surface-variant">Shareable Sign-In Instruction</span>
+            <div class="bg-surface-container-lowest border border-surface-container-highest rounded-xl p-3 text-[11px] text-slate-300 leading-relaxed select-text">
+              ${escapeHtml(signInInstructions)}
+            </div>
+            <button id="add-parent-copy-instructions-btn" type="button" data-instructions="${escapeHtml(signInInstructions)}" class="w-full bg-surface-container-high hover:bg-surface-bright text-inverse-surface font-headline text-xs font-black py-2.5 rounded-xl border border-surface-container-highest flex items-center justify-center gap-1.5 active:scale-95">
+              <span class="material-symbols-outlined text-sm">content_copy</span>
+              <span>Copy Sign-In Instructions</span>
+            </button>
+          </div>
+
+          <div class="flex pt-2 border-t border-surface-container-highest">
+            <button id="add-parent-done-btn" type="button" class="w-full bg-emerald-500 hover:bg-emerald-400 text-[#090e1a] font-headline text-xs font-black py-3 rounded-xl chunky-btn shadow-sm active:scale-95">
+              Done
+            </button>
+          </div>
+        </div>
+      </div>
+    `;
+  }
+
   return `
     <div id="add-parent-modal-backdrop" class="fixed inset-0 bg-[#09141e]/85 backdrop-blur-md z-50 flex items-center justify-center p-4 animate-fade-in select-none">
       <div class="bg-surface-container border-4 border-secondary rounded-4xl p-6 max-w-md w-full card-shadow-lg flex flex-col gap-4">
@@ -5018,6 +4283,12 @@ function renderAddParentModal() {
           </button>
         </div>
 
+        ${addParentError ? `
+          <div id="add-parent-error" class="bg-error/15 border border-error/40 text-error text-xs font-bold rounded-xl px-3.5 py-2.5">
+            ${escapeHtml(addParentError)}
+          </div>
+        ` : ''}
+
         <div class="flex flex-col gap-4">
           <div>
             ${renderFormField({
@@ -5027,7 +4298,7 @@ function renderAddParentModal() {
               wrapperClass: null,
               controlHtml: `<input type="email" id="new-parent-email" placeholder="e.g. parent@family.com" class="w-full bg-surface-container-high border-2 border-surface-container-highest rounded-xl px-4 py-3 text-sm font-bold text-inverse-surface focus:border-secondary focus:outline-hidden" />`
             })}
-            <span class="text-[10px] text-on-surface-variant font-medium mt-1 block">Used for Google Sign-In and adult authorization permissions</span>
+            <span class="text-[10px] text-on-surface-variant font-medium mt-1 block">Used for automatic Google Sign-In discovery and adult authorization permissions</span>
           </div>
 
           ${renderFormField({
@@ -5049,11 +4320,11 @@ function renderAddParentModal() {
         </div>
 
         <div class="flex gap-2.5 pt-3 border-t border-surface-container-highest">
-          <button id="add-parent-cancel-btn" class="flex-1 bg-surface-container-high hover:bg-surface-bright text-inverse-surface font-headline text-xs font-black py-3 rounded-xl border border-surface-container-highest chunky-btn-sm active:scale-95">
+          <button id="add-parent-cancel-btn" type="button" class="flex-1 bg-surface-container-high hover:bg-surface-bright text-inverse-surface font-headline text-xs font-black py-3 rounded-xl border border-surface-container-highest chunky-btn-sm active:scale-95">
             Cancel
           </button>
-          <button id="add-parent-submit-btn" class="flex-1 bg-secondary text-on-secondary font-headline text-xs font-black py-3 rounded-xl chunky-btn border-secondary-container shadow-sm hover:brightness-110 active:scale-95">
-            Authorize Parent
+          <button id="add-parent-submit-btn" type="button" ${addParentSubmitting ? 'disabled' : ''} class="flex-1 bg-secondary text-on-secondary font-headline text-xs font-black py-3 rounded-xl chunky-btn border-secondary-container shadow-sm hover:brightness-110 active:scale-95 ${addParentSubmitting ? 'opacity-60 cursor-wait' : ''}">
+            ${addParentSubmitting ? 'Authorizing...' : 'Authorize Parent'}
           </button>
         </div>
 
@@ -5460,6 +4731,15 @@ export function attachParentPortalListeners() {
     setFridgeMode(true);
     store.navigate('fridge');
   });
+  document.getElementById('parent-simulate-battle-btn')?.addEventListener('click', () => {
+    Sound.click();
+    // A plain store flag (not a direct BattleView import) so the Parent
+    // Portal never has to pull in BattleView's whole module graph just to
+    // request a simulated launch -- BattleView reads and clears this flag
+    // itself on mount.
+    if (store.state) store.state.pendingBattleSimulation = true;
+    store.navigate('battle');
+  });
   document.getElementById('parent-reload-latest-btn')?.addEventListener('click', () => {
     Sound.click();
     if (typeof window.forceAppHardRefresh === 'function') window.forceAppHardRefresh();
@@ -5697,13 +4977,6 @@ export function attachParentPortalListeners() {
     }, { armedHtml: '<span class="material-symbols-outlined text-sm text-red-400">check</span>', armedTitle: 'Tap again to delete' });
   });
 
-  const autoListenToggle = document.getElementById('admin-rex-autolisten-toggle');
-  if (autoListenToggle) {
-    autoListenToggle.addEventListener('click', () => {
-      Sound.click();
-      store.setRexAutoWake(!store.getRexAutoWake());
-    });
-  }
 
   const testRexBtn = document.getElementById('admin-test-rex-voice-btn');
   if (testRexBtn) {
@@ -5816,6 +5089,7 @@ export function attachParentPortalListeners() {
   // Story looks saved before the picture check existed are checked once (the Story Controls tab lists any to redraw).
   checkStoryLooksOnce();
   if (activeAdminTab === 'meals') bindMealPlannerTab();
+  if (activeAdminTab === 'settings') bindSettingsTab({ flashFeedback, savedLabel });
   if (activeAdminTab === 'reports') bindWeeklyReportCard();
   if (activeAdminTab === 'screentime') bindTabletInternetCard();
 
@@ -6916,23 +6190,6 @@ export function attachParentPortalListeners() {
   });
 
   // SLIDERS TAB
-  document.querySelectorAll('.ar-duration-btn').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      const dur = parseInt(btn.getAttribute('data-duration'));
-      if (!Number.isFinite(dur)) return;
-      Sound.click();
-      store.updateParentSettings({ arBattleDuration: dur });
-    });
-  });
-
-  document.querySelectorAll('.motion-sensitivity-btn').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      const v = btn.getAttribute('data-motion-sensitivity');
-      if (!['low', 'medium', 'high'].includes(v)) return;
-      Sound.click();
-      store.updateParentSettings({ motionSensitivity: v });
-    });
-  });
 
   // FLOSS & MOUTHWASH DAILY REMINDER TOGGLES (Settings Tab, per kid)
   document.querySelectorAll('.hygiene-reminder-toggle-btn').forEach((btn) => {
@@ -8538,10 +7795,21 @@ export function attachParentPortalListeners() {
   });
 
   // PARENT ADMINISTRATOR MANAGEMENT LISTENERS
+  const closeAddParentModal = () => {
+    isAddParentModalOpen = false;
+    addParentSubmitting = false;
+    addParentError = '';
+    addParentSuccess = null;
+    store.notify();
+  };
+
   const addParentBtn = document.getElementById('admin-add-parent-btn');
   if (addParentBtn) {
     addParentBtn.addEventListener('click', () => {
       isAddParentModalOpen = true;
+      addParentSubmitting = false;
+      addParentError = '';
+      addParentSuccess = null;
       Sound.click();
       store.notify();
     });
@@ -8550,18 +7818,24 @@ export function attachParentPortalListeners() {
   const closeAddParentBtn = document.getElementById('add-parent-modal-close-btn');
   if (closeAddParentBtn) {
     closeAddParentBtn.addEventListener('click', () => {
-      isAddParentModalOpen = false;
       Sound.click();
-      store.notify();
+      closeAddParentModal();
     });
   }
 
   const cancelAddParentBtn = document.getElementById('add-parent-cancel-btn');
   if (cancelAddParentBtn) {
     cancelAddParentBtn.addEventListener('click', () => {
-      isAddParentModalOpen = false;
       Sound.click();
-      store.notify();
+      closeAddParentModal();
+    });
+  }
+
+  const doneAddParentBtn = document.getElementById('add-parent-done-btn');
+  if (doneAddParentBtn) {
+    doneAddParentBtn.addEventListener('click', () => {
+      Sound.click();
+      closeAddParentModal();
     });
   }
 
@@ -8569,51 +7843,217 @@ export function attachParentPortalListeners() {
   if (addParentBackdrop) {
     addParentBackdrop.addEventListener('click', (e) => {
       if (e.target === addParentBackdrop) {
-        isAddParentModalOpen = false;
-        store.notify();
+        closeAddParentModal();
+      }
+    });
+  }
+
+  const bannerCopyCodeBtn = document.getElementById('coparent-banner-copy-code-btn');
+  if (bannerCopyCodeBtn) {
+    bannerCopyCodeBtn.addEventListener('click', async () => {
+      const code = bannerCopyCodeBtn.getAttribute('data-sync-code') || '';
+      await copyTextToClipboard(code);
+      Sound.click();
+      const prev = bannerCopyCodeBtn.textContent;
+      bannerCopyCodeBtn.textContent = 'Copied!';
+      setTimeout(() => {
+        if (bannerCopyCodeBtn.isConnected) bannerCopyCodeBtn.textContent = prev;
+      }, 2000);
+    });
+  }
+
+  const modalCopyCodeBtn = document.getElementById('add-parent-copy-code-btn');
+  if (modalCopyCodeBtn) {
+    modalCopyCodeBtn.addEventListener('click', async () => {
+      const code = modalCopyCodeBtn.getAttribute('data-sync-code') || '';
+      await copyTextToClipboard(code);
+      Sound.click();
+      const labelSpan = modalCopyCodeBtn.querySelector('span:last-child');
+      if (labelSpan) {
+        const prev = labelSpan.textContent;
+        labelSpan.textContent = 'Copied!';
+        setTimeout(() => {
+          if (labelSpan.isConnected) labelSpan.textContent = prev;
+        }, 2000);
+      }
+    });
+  }
+
+  const modalCopyInstructionsBtn = document.getElementById('add-parent-copy-instructions-btn');
+  if (modalCopyInstructionsBtn) {
+    modalCopyInstructionsBtn.addEventListener('click', async () => {
+      const instructions = modalCopyInstructionsBtn.getAttribute('data-instructions') || '';
+      await copyTextToClipboard(instructions);
+      Sound.click();
+      const labelSpan = modalCopyInstructionsBtn.querySelector('span:last-child');
+      if (labelSpan) {
+        const prev = labelSpan.textContent;
+        labelSpan.textContent = 'Copied Instructions!';
+        setTimeout(() => {
+          if (labelSpan.isConnected) labelSpan.textContent = prev;
+        }, 2000);
       }
     });
   }
 
   const submitAddParentBtn = document.getElementById('add-parent-submit-btn');
   if (submitAddParentBtn) {
-    submitAddParentBtn.addEventListener('click', () => {
+    submitAddParentBtn.addEventListener('click', async () => {
+      if (addParentSubmitting) return;
       const email = document.getElementById('new-parent-email')?.value?.trim();
       const name = document.getElementById('new-parent-name')?.value?.trim();
       const role = document.getElementById('new-parent-role')?.value || 'admin';
 
       if (!email || !email.includes('@')) {
-        alert('Please enter a valid email address for the parent user.');
+        addParentError = 'Please enter a valid email address for the parent user.';
+        Sound.hit();
+        store.notify();
         return;
       }
 
-      const res = store.addParentUser({ email, displayName: name, role });
-      if (res.success) {
-        Sound.click();
-        isAddParentModalOpen = false;
-        firestoreSync.pushStateToCloud(true);
-        store.notify();
-      } else {
+      const state = store.getState();
+      const syncCode = (state.household?.syncCode || '').trim().toUpperCase();
+      const isOffline = typeof navigator !== 'undefined' && navigator.onLine === false;
+      // In a ledger household only the server decides who is a parent: no local-only change.
+      const useLedger = !walletService.isLegacyLedger() && Boolean(syncCode);
+      if (useLedger && isOffline) {
         Sound.hit();
-        alert(res.error || 'Failed to add parent user.');
+        addParentError = "You're offline. Adding or removing a parent needs a connection, so nothing was changed.";
+        store.notify();
+        return;
+      }
+
+      const finishLocalFallback = () => {
+        const res = store.addParentUser({ email, displayName: name, role });
+        if (res.success) {
+          Sound.click();
+          if (!isOffline) firestoreSync.pushStateToCloud(true);
+          const handoff = {
+            email: res.parent?.email || email.toLowerCase(),
+            displayName: res.parent?.displayName || name || email.split('@')[0],
+            syncCode
+          };
+          addParentError = '';
+          addParentSuccess = handoff;
+          lastAuthorizedParent = handoff;
+          addParentSubmitting = false;
+          store.notify();
+        } else {
+          Sound.hit();
+          addParentError = res.error || 'Failed to add parent user.';
+          addParentSubmitting = false;
+          store.notify();
+        }
+      };
+
+      if (!useLedger) {
+        finishLocalFallback();
+        return;
+      }
+
+      addParentSubmitting = true;
+      addParentError = '';
+      store.notify();
+
+      try {
+        const res = await ledgerClient.run(
+          'addParent',
+          { email, displayName: name, role },
+          { code: syncCode, queueOnNetworkError: false }
+        );
+        const liveState = store.getState();
+        if (Array.isArray(res?.parents)) {
+          liveState.household.parents = res.parents;
+        }
+        if (Array.isArray(res?.parentEmails)) {
+          liveState.household.parentEmails = res.parentEmails;
+        }
+        if (Array.isArray(res?.pendingParentEmails)) {
+          liveState.household.pendingParentEmails = res.pendingParentEmails;
+        }
+        store.saveState(false);
+
+        const handoff = {
+          email: res?.parent?.email || email.toLowerCase(),
+          displayName: res?.parent?.displayName || name || email.split('@')[0],
+          syncCode
+        };
+        addParentSuccess = handoff;
+        lastAuthorizedParent = handoff;
+        addParentSubmitting = false;
+        Sound.fanfare();
+        store.notify();
+      } catch (err) {
+        const code = String(err?.code || '').toLowerCase();
+        Sound.hit();
+        addParentSubmitting = false;
+        addParentError = (code === 'unavailable' || code === 'functions/unavailable')
+          ? "Couldn't reach the server, so nothing was changed. Please try again in a moment."
+          : (err?.message || 'Could not authorize parent. Please try again.');
+        store.notify();
       }
     });
   }
 
   document.querySelectorAll('.remove-parent-btn').forEach((btn) => {
-    btn.addEventListener('click', (e) => {
+    btn.addEventListener('click', async (e) => {
       e.stopPropagation();
-      const targetId = btn.getAttribute('data-remove-parent');
-      if (!targetId) return;
-      if (confirm('Are you sure you want to remove this parent administrator from the household?')) {
-        const res = store.removeParentUser(targetId);
+      const targetId = btn.getAttribute('data-remove-parent') || '';
+      const targetUid = btn.getAttribute('data-remove-parent-uid') || '';
+      const targetEmail = btn.getAttribute('data-remove-parent-email') || '';
+      if (!targetId && !targetUid && !targetEmail) return;
+      if (!confirm('Are you sure you want to remove this parent administrator from the household?')) return;
+
+      const state = store.getState();
+      const syncCode = (state.household?.syncCode || '').trim().toUpperCase();
+      const isOffline = typeof navigator !== 'undefined' && navigator.onLine === false;
+      const useLedger = !walletService.isLegacyLedger() && Boolean(syncCode);
+      if (useLedger && isOffline) {
+        alert("You're offline. Adding or removing a parent needs a connection, so nothing was changed.");
+        return;
+      }
+
+      const finishLocalRemove = () => {
+        const res = store.removeParentUser(targetUid || targetEmail || targetId);
         if (res.success) {
           Sound.click();
-          firestoreSync.pushStateToCloud(true);
+          if (lastAuthorizedParent && targetEmail && lastAuthorizedParent.email.toLowerCase() === targetEmail.toLowerCase()) {
+            lastAuthorizedParent = null;
+          }
+          if (!isOffline) firestoreSync.pushStateToCloud(true);
           store.notify();
         } else {
           alert(res.error || 'Cannot remove parent.');
         }
+      };
+
+      if (!useLedger) {
+        finishLocalRemove();
+        return;
+      }
+
+      try {
+        const res = await ledgerClient.run(
+          'removeParent',
+          { uid: targetUid, email: targetEmail, targetId },
+          { code: syncCode, queueOnNetworkError: false }
+        );
+        const liveState = store.getState();
+        if (Array.isArray(res?.parents)) liveState.household.parents = res.parents;
+        if (Array.isArray(res?.parentUids)) liveState.household.parentUids = res.parentUids;
+        if (Array.isArray(res?.parentEmails)) liveState.household.parentEmails = res.parentEmails;
+        if (lastAuthorizedParent && targetEmail && lastAuthorizedParent.email.toLowerCase() === targetEmail.toLowerCase()) {
+          lastAuthorizedParent = null;
+        }
+        store.saveState(false);
+        Sound.click();
+        store.notify();
+      } catch (err) {
+        const code = String(err?.code || '').toLowerCase();
+        Sound.hit();
+        alert((code === 'unavailable' || code === 'functions/unavailable')
+          ? "Couldn't reach the server, so nothing was changed. Please try again in a moment."
+          : (err?.message || 'Cannot remove parent.'));
       }
     });
   });
@@ -8888,93 +8328,22 @@ export function attachParentPortalListeners() {
   });
 
   // REX COMPANION PARENTAL CONTROLS LISTENERS (Settings Tab)
-  document.getElementById('admin-companion-enabled-toggle')?.addEventListener('click', () => {
-    Sound.click();
-    const on = store.getState().parentSettings?.companionEnabled !== false;
-    store.updateParentSettings({ companionEnabled: !on });
-  });
-
-  document.querySelectorAll('.companion-bedtime-btn').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      const hour = parseInt(btn.getAttribute('data-companion-bedtime'), 10);
-      if (!isNaN(hour)) {
-        Sound.click();
-        store.updateParentSettings({ bedtimeHour: hour });
-      }
-    });
-  });
-
-  document.querySelectorAll('.companion-tone-btn').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      const tone = btn.getAttribute('data-companion-tone');
-      if (tone) {
-        Sound.click();
-        store.updateParentSettings({ tone });
-      }
-    });
-  });
-
-  document.querySelectorAll('.companion-turns-btn').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      const turns = parseInt(btn.getAttribute('data-companion-turns'), 10);
-      if (!isNaN(turns)) {
-        Sound.click();
-        store.updateParentSettings({ maxDailyTurns: turns });
-      }
-    });
-  });
-
-  document.querySelectorAll('.companion-focus-tag-btn').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      const area = btn.getAttribute('data-focus-area');
-      if (!area) return;
-      const cur = store.getState().parentSettings?.focusAreas || ['brushing_teeth', 'cleaning_toys'];
-      const next = cur.includes(area) ? cur.filter((a) => a !== area) : [...cur, area];
-      Sound.click();
-      store.updateParentSettings({ focusAreas: next });
-    });
-  });
 
   // Restricted Topics save like every other Rex rule: on Enter or when the box
-  // loses focus (the "Save Rules" button also still saves them).
+  // loses focus, then reach the server copy of the rules on their own.
   const restrictedTopicsInput = document.getElementById('admin-restricted-topics-input');
   if (restrictedTopicsInput) {
     restrictedTopicsInput.addEventListener('keydown', (e) => {
       if (e.key === 'Enter') { e.preventDefault(); restrictedTopicsInput.blur(); }
     });
     restrictedTopicsInput.addEventListener('change', () => {
-      if (saveRestrictedTopics(restrictedTopicsInput.value)) Sound.click();
-    });
-  }
-
-  const saveCompanionRulesBtn = document.getElementById('admin-save-companion-rules-btn');
-  if (saveCompanionRulesBtn) {
-    saveCompanionRulesBtn.addEventListener('click', async () => {
-      const restrictedInput = document.getElementById('admin-restricted-topics-input');
-      if (restrictedInput) {
-        saveRestrictedTopics(restrictedInput.value, { force: true });
-      } else {
-        store.saveState();
+      if (saveRestrictedTopics(restrictedTopicsInput.value)) {
+        Sound.click();
+        scheduleRexRulesSync();
       }
-      Sound.click();
-
-      // Only the companion rules go to the Cloud Function (never the PIN),
-      // saved under each kid's id so the chatWithPet fallback finds them
-      // while preserving each child's custom per-hero focusHabits and interests.
-      const state = store.getState();
-      const householdCode = state.household?.syncCode || '';
-      const heroes = (state.heroes || []).filter((h) => h && h.id);
-      const results = await Promise.all(heroes.map((h) =>
-        cloudFunctionsService.updateCompanionSettings({
-          householdCode,
-          heroId: h.id,
-          settings: store.getCompanionRules(h.id)
-        }).catch(() => null)
-      ));
-      const anyCloud = results.some((r) => r && r.status === 'success');
-      flashFeedback('companion-rules-feedback', anyCloud ? '✓ Rules saved' : `✓ Rules ${savedLabel()}`);
     });
   }
+
 }
 
 /**
@@ -9032,19 +8401,5 @@ function saveRestrictedTopics(raw, { force = false } = {}) {
   return true;
 }
 
-// "Last seen 5 min ago" for a member's lastSeenAt (Firestore Timestamp,
-// {seconds}, millis or ISO string). Unknown -> "Last seen: unknown".
-export function describeLastSeen(value, nowMs = Date.now()) {
-  let ms = null;
-  if (value && typeof value.toMillis === 'function') ms = value.toMillis();
-  else if (value && typeof value.seconds === 'number') ms = value.seconds * 1000;
-  else if (typeof value === 'number') ms = value;
-  else if (typeof value === 'string') ms = Date.parse(value);
-  if (!Number.isFinite(ms)) return 'Last seen: unknown';
-  const mins = Math.max(0, Math.round((nowMs - ms) / 60000));
-  if (mins < 2) return 'Last seen just now';
-  if (mins < 60) return `Last seen ${mins} min ago`;
-  const hours = Math.round(mins / 60);
-  if (hours < 48) return `Last seen ${hours} hour${hours === 1 ? '' : 's'} ago`;
-  return `Last seen ${Math.round(hours / 24)} days ago`;
-}
+// Kept importable from here for older tests.
+export { describeLastSeen };
