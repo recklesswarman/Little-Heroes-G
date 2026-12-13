@@ -214,12 +214,19 @@ testAssert(viteCfg.includes("filename: 'sw.js'"), 'generated worker keeps the sw
 console.log('\n--- 4b. Deploy workflows keep the live check AFTER the deploy and Pages has one publisher ---');
 {
   const wf = (name) => fs.readFileSync(path.join(process.cwd(), '.github', 'workflows', name), 'utf8');
-  for (const [file, deployStep] of [['deploy.yml', 'Deploy to GitHub Pages'], ['firebase-hosting-deploy.yml', 'Deploy to Firebase Hosting']]) {
+  for (const [file, deployStep, allowContinueOnError] of [
+    ['deploy.yml', 'Deploy to GitHub Pages', true],
+    ['firebase-hosting-deploy.yml', 'Deploy to Firebase Hosting', false]
+  ]) {
     const text = wf(file);
     const live = text.indexOf('PARITY_LIVE');
     testAssert(live > text.indexOf(deployStep) && text.indexOf(deployStep) > 0, `${file}: the live-site probe runs after "${deployStep}", never before it`);
     const block = text.slice(text.lastIndexOf('- name:', live), live + 120);
-    testAssert(/continue-on-error:\s*true/.test(block), `${file}: the live-site probe cannot fail the deployment`);
+    if (allowContinueOnError) {
+      testAssert(/continue-on-error:\s*true/.test(block), `${file}: the live-site probe cannot fail the deployment`);
+    } else {
+      testAssert(!/continue-on-error:\s*true/.test(block), `${file}: the post-deploy live-site probe fails the workflow on parity errors`);
+    }
     testAssert(!/PARITY_LIVE/.test(text.slice(0, text.indexOf(deployStep))), `${file}: nothing before "${deployStep}" probes the live sites`);
   }
   const workflows = fs.readdirSync(path.join(process.cwd(), '.github', 'workflows'));
