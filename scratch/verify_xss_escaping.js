@@ -9,6 +9,7 @@ import { renderPetGearStudioViewer } from '../src/components/PetGearStudioViewer
 import { getAllGearForSocket } from '../src/data/petGearStudioData.js';
 import { renderLandingAuthModal, attachLandingAuthModalListeners } from '../src/components/LandingAuthModal.js';
 import { renderBattleView, attachBattleListeners } from '../src/views/BattleView.js';
+import { renderGiftCrateWidget, renderGiftCrateModal, attachGiftCrateListeners } from '../src/components/GiftCrateModal.js';
 import { renderRewardImage } from '../src/utils/rewardGraphics.js';
 import { renderRewardModal } from '../src/components/RewardModal.js';
 import { firebaseAuth } from '../src/services/firebaseAuthService.js';
@@ -228,7 +229,138 @@ col.isDefeatModalOpen = originalDefeatOpen;
 col.victoryReward = originalVictoryReward;
 col.defeatInfo = originalDefeatInfo;
 
-console.log('\n--- 8. renderRewardImage validates and escapes custom item image URLs ---');
+console.log('\n--- 8. GiftCrateModal escapes cloud-synced fields and removes inline onclick handlers ---');
+const CRATE_ID_MARKER = 'c1" data-canary="crate-id-breakout';
+const COMFORT_MARKER = '<span data-canary="comfort-tag">x</span>';
+const REFILL_MARKER = '<span data-canary="refill-tag">y</span>';
+const CATEGORY_MARKER = 'gear" data-canary="cat-attr"><span data-canary="cat-tag">g</span>';
+
+store.state.activeView = 'dashboard';
+store.state.pendingGiftCrates = [{
+  id: CRATE_ID_MARKER,
+  targetChildProfile: 'all',
+  unboxed: false,
+  openedByHeroIds: [],
+  category: CATEGORY_MARKER,
+  item: {
+    name: 'Gift Item',
+    category: CATEGORY_MARKER,
+    comfortBuffLabel: COMFORT_MARKER,
+    statRefillTarget: REFILL_MARKER,
+    petVoiceLine: 'Yay!'
+  }
+}];
+store.state.activeUnboxingCrateId = CRATE_ID_MARKER;
+
+const widgetHtml = renderGiftCrateWidget();
+assert(widgetHtml.length > 0, 'renderGiftCrateWidget renders banner for pending crate');
+assert(!widgetHtml.includes(CRATE_ID_MARKER), 'renderGiftCrateWidget escapes activeCrate.id attribute breakout');
+assert(!widgetHtml.includes('onclick='), 'renderGiftCrateWidget emits no inline onclick handlers');
+assert(widgetHtml.includes('data-gift-crate-action="open"'), 'renderGiftCrateWidget uses data-gift-crate-action="open"');
+
+const unopenedModalHtml = renderGiftCrateModal();
+assert(unopenedModalHtml.length > 0, 'renderGiftCrateModal renders unopened crate modal');
+assert(!unopenedModalHtml.includes(CRATE_ID_MARKER), 'unopened GiftCrateModal escapes crate.id attribute breakout');
+assert(!unopenedModalHtml.includes(CATEGORY_MARKER), 'unopened GiftCrateModal normalizes/escapes category');
+assert(!unopenedModalHtml.includes('onclick='), 'unopened GiftCrateModal emits no inline onclick handlers');
+assert(unopenedModalHtml.includes('data-gift-crate-action="unbox"'), 'unopened GiftCrateModal uses data-gift-crate-action="unbox"');
+
+// Opened state
+store.state.pendingGiftCrates[0].unboxed = true;
+store.state.pendingGiftCrates[0].openedByHeroIds = [store.state.selectedHero.id];
+const openedModalHtml = renderGiftCrateModal();
+assert(openedModalHtml.length > 0, 'renderGiftCrateModal renders opened crate modal');
+assert(!openedModalHtml.includes(CRATE_ID_MARKER), 'opened GiftCrateModal escapes crate.id in data-crate-id');
+assert(!openedModalHtml.includes(COMFORT_MARKER), 'opened GiftCrateModal escapes item.comfortBuffLabel');
+assert(!openedModalHtml.includes(REFILL_MARKER), 'opened GiftCrateModal escapes item.statRefillTarget');
+assert(!openedModalHtml.includes(REFILL_MARKER.toUpperCase()), 'opened GiftCrateModal escapes uppercased item.statRefillTarget');
+assert(!openedModalHtml.includes(CATEGORY_MARKER), 'opened GiftCrateModal does not emit raw category marker');
+assert(!openedModalHtml.includes('onclick='), 'opened GiftCrateModal emits no inline onclick handlers');
+assert(openedModalHtml.includes('data-crate-category="gear"'), 'opened GiftCrateModal falls back unknown category to gear');
+assert(openedModalHtml.includes('Use My New 3D GEAR!'), 'opened GiftCrateModal renders safe normalized category label');
+assert(openedModalHtml.includes(escapeHtml(COMFORT_MARKER)), 'opened GiftCrateModal includes escaped comfortBuffLabel');
+assert(openedModalHtml.includes(escapeHtml(REFILL_MARKER.toUpperCase())), 'opened GiftCrateModal includes escaped uppercased statRefillTarget');
+
+// Malformed non-string values for statRefillTarget and category must not throw TypeError
+store.state.pendingGiftCrates = [{
+  id: 'crate_malformed',
+  targetChildProfile: 'all',
+  unboxed: true,
+  openedByHeroIds: [store.state.selectedHero.id],
+  category: { bad: true },
+  item: {
+    name: 'Malformed Item',
+    category: 42,
+    statRefillTarget: 12345,
+    petVoiceLine: 'Hello!'
+  }
+}];
+store.state.activeUnboxingCrateId = 'crate_malformed';
+let malformedHtml = '';
+let malformedThrew = false;
+try {
+  malformedHtml = renderGiftCrateModal();
+} catch (err) {
+  malformedThrew = true;
+}
+assert(!malformedThrew, 'renderGiftCrateModal handles non-string category and statRefillTarget without throwing');
+assert(malformedHtml.includes('data-crate-category="gear"'), 'non-string category falls back safely to gear');
+
+// Delegated click listeners work for open, unbox, replay-voice, claim, and close
+store.state.pendingGiftCrates = [{
+  id: 'crate_click_test',
+  targetChildProfile: 'all',
+  unboxed: false,
+  openedByHeroIds: [],
+  category: 'furniture',
+  item: {
+    name: 'Magic Lamp',
+    category: 'furniture',
+    petVoiceLine: 'Woohoo!'
+  }
+}];
+store.state.activeUnboxingCrateId = null;
+document.body.innerHTML = renderGiftCrateWidget();
+attachGiftCrateListeners();
+document.querySelector('[data-gift-crate-action="open"]').click();
+assert(store.state.activeUnboxingCrateId === 'crate_click_test', 'clicking widget banner opens gift crate modal');
+
+document.body.innerHTML = renderGiftCrateModal();
+attachGiftCrateListeners();
+document.querySelector('[data-gift-crate-action="unbox"]').click();
+assert(store.isGiftCrateOpenFor(store.state.pendingGiftCrates[0], store.state.selectedHero.id), 'clicking unbox opens the gift crate');
+
+document.body.innerHTML = renderGiftCrateModal();
+attachGiftCrateListeners();
+let replayedText = null;
+window.speakCompanionText = (text) => { replayedText = text; };
+document.querySelector('[data-gift-crate-action="replay-voice"]').click();
+assert(replayedText === 'Woohoo!', 'clicking replay-voice replays companion voice line');
+
+let navigatedTo = null;
+const originalNavigate = store.navigate;
+store.navigate = (dest) => { navigatedTo = dest; };
+document.querySelector('[data-gift-crate-action="claim"]').click();
+assert(store.state.activeUnboxingCrateId === null, 'clicking claim closes gift crate modal');
+assert(navigatedTo === 'hero_hq', 'clicking claim navigates furniture crate to hero_hq');
+store.navigate = originalNavigate;
+
+store.state.activeUnboxingCrateId = 'crate_click_test';
+document.body.innerHTML = renderGiftCrateModal();
+attachGiftCrateListeners();
+document.querySelector('[data-gift-crate-action="close"]').click();
+assert(store.state.activeUnboxingCrateId === null, 'clicking close button closes gift crate modal');
+
+// Parent-made custom toys sync between devices: their fields are escaped wherever they are drawn.
+{
+  const { readFileSync } = await import('node:fs');
+  const portal = readFileSync(new URL('../src/views/ParentPortalView.js', import.meta.url), 'utf8');
+  const pen = readFileSync(new URL('../src/views/PetPenView.js', import.meta.url), 'utf8');
+  assert(!/\$\{item\.statRefillTarget/.test(portal) && !/data-toy-id="\$\{item\.id\}"/.test(portal), 'Parent Portal custom toy card escapes its refill target and id');
+  assert(!/\$\{\(toy\.statRefillTarget/.test(pen) && !/data-toy-id="\$\{toy\.id\}"/.test(pen) && !/\$\{toy\.emoji \|\|/.test(pen), 'Pet Pen custom toy button escapes its refill target, id and emoji');
+}
+
+console.log('\n--- 9. renderRewardImage validates and escapes custom item image URLs ---');
 const canaryRewardItem = {
   id: 'custom_weapon_1',
   name: 'Canary Blade',
@@ -307,14 +439,14 @@ assert(
   'renderRewardImage preserves built-in /assets/rewards/*.svg images'
 );
 
-console.log('\n--- 9. renderRewardModal validates image URLs and escapes icon names ---');
+console.log('\n--- 10. renderRewardModal validates image URLs and escapes icon names ---');
 const originalRewardModal = store.state.rewardModal;
 const originalActiveView = store.state.activeView;
 store.state.activeView = 'dashboard';
 
 const iconCanary = '<span data-xss-canary="icon-reproduced">x</span>';
 
-// 9a. Unsafe image URL should be rejected and fall back to escaped icon branch
+// 10a. Unsafe image URL should be rejected and fall back to escaped icon branch
 store.state.rewardModal = {
   title: 'Custom Reward',
   message: 'Unlocked!',
@@ -331,7 +463,7 @@ assert(
   'renderRewardModal escapes reward.icon in the icon-only branch'
 );
 
-// 9b. javascript: assetUrl should be rejected
+// 10b. javascript: assetUrl should be rejected
 store.state.rewardModal = {
   title: 'JS Scheme Reward',
   message: 'Unlocked!',
@@ -344,7 +476,7 @@ assert(
   'renderRewardModal rejects javascript: reward.assetUrl'
 );
 
-// 9c. Valid image URL renders escaped src and escapes fallback reward.icon
+// 10c. Valid image URL renders escaped src and escapes fallback reward.icon
 store.state.rewardModal = {
   title: 'Valid Reward',
   message: 'Unlocked!',
