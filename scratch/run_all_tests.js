@@ -278,7 +278,9 @@ const testFiles = [
   // Sanctuary hub consolidation, unified 4-slot gear state, legacy redirects & ProfileView theme dedup:
   'scratch/verify_sanctuary_hub_and_gear_consolidation.mjs',
   // Client-side per-child adaptive mastery engine and spaced-repetition router:
-  'scratch/verify_adaptive_mastery_engine.mjs'
+  'scratch/verify_adaptive_mastery_engine.mjs',
+  // Battle media controller (immediate start, YouTube PiP offline fallback, audio arbitration, victory teardown):
+  'scratch/verify_battle_media_controller.mjs'
 ];
 
 const TIMEOUT_MS = 180000;
