@@ -26,7 +26,8 @@ check('fridge mode is removed from the kid header and lives in Parent Portal set
   const header = read('src/components/TopHeader.js');
   assert.ok(!header.includes('id="header-fridge-btn"'), 'kid header must not expose fridge mode toggle');
   assert.ok(!header.includes('setFridgeMode('), 'kid header must not call setFridgeMode');
-  const portal = read('src/views/ParentPortalView.js');
+  // The Safety & Sliders tab markup lives in SettingsTabPanel.js.
+  const portal = read('src/views/ParentPortalView.js') + '\n' + read('src/views/SettingsTabPanel.js');
   assert.match(portal, /id="parent-fridge-mode-btn"/);
   assert.match(portal, /setFridgeMode\(true\);\s*store\.navigate\('fridge'\)/);
 });
