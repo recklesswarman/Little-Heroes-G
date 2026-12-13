@@ -46,6 +46,8 @@ const testFiles = [
   'scratch/verify_parent_panel_tabs_render.js',
   'scratch/verify_parent_panel_pr1.mjs',
   'scratch/verify_parent_panel_pr2.mjs',
+  'scratch/verify_sync_payload_size.mjs',
+  'scratch/verify_parent_settings_schema.mjs',
   'scratch/verify_studio_delivery_targeting.mjs',
   'scratch/verify_studio_image_budget.mjs',
   'scratch/verify_studio_escaping_and_pets.mjs',
@@ -191,6 +193,7 @@ const testFiles = [
   'scratch/verify_number_dash_pictures.mjs',
   // Pi voices: Kokoro bedtime story voice with words lighting up, Moonshine fast reading check:
   'scratch/verify_pi_voice_extras.mjs',
+  'scratch/verify_battle_hype_voice.mjs',
   // Screen checks on the Pi after each deploy (Fridge Display + kid screens, Playwright):
   'scratch/verify_pi_screen_checks.mjs',
   // Fridge mode toggle in the header (tablets become the Fridge Display, saved per device):
@@ -214,6 +217,8 @@ const testFiles = [
   'scratch/verify_ledger_parity.mjs',
   // Phase 6: One canonical App Hosting link, retired-host redirects, Pi kiosk URL & cache headers:
   'scratch/verify_phase6_one_link.mjs',
+  // Progressive quest-first starter dashboard & milestone-gated unlock:
+  'scratch/verify_progressive_starter_dashboard.mjs',
   // Backend health probes (/readyz, /health) and global error boundaries:
   'scratch/verify_backend_health_and_errors.mjs',
   // Native JSON structured logging across Express, Functions, Ledger, Worker, and Python AGY:
@@ -238,8 +243,12 @@ const testFiles = [
   'scratch/verify_canvas_helpers.mjs',
   // Fail-closed safety moderation and structured fallback telemetry across all 5 modules:
   'scratch/verify_fail_closed_safety_telemetry.mjs',
+  // Server-managed co-parent invites and automatic email discovery:
+  'scratch/verify_coparent_invites.mjs',
   // Structured usage logs and threshold ntfy alerts across all 5 runtimes:
   'scratch/verify_usage_logs_and_ntfy_alerts.mjs',
+  // Auth wall modal & join validation hardening:
+  'scratch/verify_auth_wall_hardening.mjs',
   // Performance: HTTP revalidation, lazy server imports & parallel wallet hydration:
   'scratch/verify_perf_revalidation_and_hydration.mjs',
   // Household onboarding validation, 13-char sync codes, and avatar-click draft preservation:
@@ -268,6 +277,8 @@ const testFiles = [
   'scratch/verify_onboarding_and_inline_profile_edit.mjs',
   // Sanctuary hub consolidation, unified 4-slot gear state, legacy redirects & ProfileView theme dedup:
   'scratch/verify_sanctuary_hub_and_gear_consolidation.mjs',
+  // Client-side per-child adaptive mastery engine and spaced-repetition router:
+  'scratch/verify_adaptive_mastery_engine.mjs',
   // Subagent auth, hero ownership, and pre-AI cooldown hardening:
   'scratch/verify_subagents_auth_cooldown.mjs'
 ];
