@@ -281,10 +281,14 @@ const testFiles = [
   'scratch/verify_sanctuary_hub_and_gear_consolidation.mjs',
   // Client-side per-child adaptive mastery engine and spaced-repetition router:
   'scratch/verify_adaptive_mastery_engine.mjs',
+  // Raspberry Pi systemd OnFailure alerts, strict exits, fridge kiosk supervision & deploy hardening:
+  'scratch/verify_pi_alerts_and_strict_exits.mjs',
   // Subagent auth, hero ownership, and pre-AI cooldown hardening:
   'scratch/verify_subagents_auth_cooldown.mjs',
   // Parallel fridge, calendar, and household fetches + in-flight deduplication:
   'scratch/verify_parallel_fetches.mjs',
+  // Opt-in PR previews ("preview" label) and channel cleanup on close:
+  'scratch/verify_pr_preview_opt_in.mjs',
   // Persistent Firestore IndexedDB cache, demand-gated listeners, and phased boot sync:
   'scratch/verify_persistent_cache_phased_boot.mjs'
 ];
