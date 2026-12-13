@@ -38,7 +38,7 @@ npm run build
 
 ### 4. Firebase Ledger Functions (`functions-ledger`)
 ```bash
-(cd functions-ledger && npm ci && npm run lint && npm run build)
+(cd functions-ledger && npm ci && npm run lint && npm run build && npm test)
 ```
 
 ### 5. Ledger Firestore Emulator Suite (`ledger-emulator`, requires Java 21)
