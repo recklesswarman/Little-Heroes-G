@@ -1,0 +1,217 @@
+name: Nightly security fix
+
+# Every night: read open Dependabot alerts, apply non-breaking fixes
+# (.github/scripts/security-remediate.mjs), run the full CI suite on the fix branch,
+# squash-merge it into main, then run the deploy workflows and wait for them (and the
+# Firebase App Hosting rollout) to finish. Fixes that need a major upgrade are only
+# reported. A failure at any step leaves the PR open and fails this run, which GitHub
+# emails to the repository owner.
+#
+# Pushes and merges made with GITHUB_TOKEN do not trigger other workflows, so CI (on the
+# fix branch) and the deploy workflows (on main) are started with workflow_dispatch, the
+# one event GITHUB_TOKEN is allowed to trigger, and this run waits for each of them.
+
+on:
+  schedule:
+    - cron: "23 7 * * *" # 07:23 UTC (about 2:23 AM US Eastern)
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: nightly-security-fix
+  cancel-in-progress: false
+
+env:
+  FIX_BRANCH: bot/nightly-security-fix
+  FIX_LABEL: security-autofix
+
+jobs:
+  remediate:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write # push the fix branch
+      pull-requests: write # open / update the PR
+      security-events: read # read Dependabot alerts
+    outputs:
+      changed: ${{ steps.commit.outputs.changed }}
+      head_sha: ${{ steps.commit.outputs.head_sha }}
+    steps:
+      - name: Checkout main
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+
+      - name: Set up Node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+
+      - name: Read open Dependabot alerts
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh api --paginate "repos/${GITHUB_REPOSITORY}/dependabot/alerts?state=open&per_page=100" > "${RUNNER_TEMP}/alerts.json"
+          echo "Open alerts: $(jq -s 'add | length' "${RUNNER_TEMP}/alerts.json")"
+
+      - name: Apply non-breaking fixes
+        run: node .github/scripts/security-remediate.mjs "${RUNNER_TEMP}/alerts.json" "${RUNNER_TEMP}/report.md"
+
+      - name: Commit and open / update the PR
+        id: commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if git diff --quiet; then
+            echo "Nothing to fix tonight."
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git switch -C "$FIX_BRANCH"
+          git commit -am "Nightly security fix: patch vulnerable dependencies ($(date -u +%Y-%m-%d))"
+          git push --force origin "$FIX_BRANCH"
+          gh label create "$FIX_LABEL" --color B60205 --description "Opened by the nightly security fix workflow" --force
+          if [ -n "$(gh pr list --head "$FIX_BRANCH" --state open --json number -q '.[].number')" ]; then
+            gh pr edit "$FIX_BRANCH" --body-file "${RUNNER_TEMP}/report.md"
+          else
+            gh pr create --base main --head "$FIX_BRANCH" --label "$FIX_LABEL" \
+              --title "Nightly security fix: patch vulnerable dependencies" \
+              --body-file "${RUNNER_TEMP}/report.md"
+          fi
+          echo "changed=true" >> "$GITHUB_OUTPUT"
+          echo "head_sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
+  ci:
+    needs: remediate
+    if: needs.remediate.outputs.changed == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write # dispatch and watch ci.yml
+      contents: read
+    steps:
+      - name: Run CI on the fix branch and wait for it
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          HEAD_SHA: ${{ needs.remediate.outputs.head_sha }}
+        run: |
+          set -euo pipefail
+          # Dispatched on the fix branch itself, so it checks out and caches in that branch's
+          # own context; its checks also show on the PR's head commit.
+          gh workflow run ci.yml --ref "$FIX_BRANCH"
+          id=""
+          for _ in $(seq 1 30); do
+            id=$(gh run list --workflow ci.yml --branch "$FIX_BRANCH" --event workflow_dispatch --limit 10 \
+              --json databaseId,headSha -q "[.[] | select(.headSha == \"$HEAD_SHA\")] | first | .databaseId // empty")
+            [ -n "$id" ] && break
+            sleep 10
+          done
+          [ -n "$id" ] || { echo "::error::CI did not start"; exit 1; }
+          echo "Watching CI run $id"
+          gh run watch "$id" --exit-status --interval 30 > /dev/null
+
+  merge:
+    needs: [remediate, ci]
+    if: needs.remediate.outputs.changed == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+    outputs:
+      merge_sha: ${{ steps.merge.outputs.merge_sha }}
+      changed_files: ${{ steps.merge.outputs.changed_files }}
+    steps:
+      - name: Squash-merge the tested commit
+        id: merge
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          HEAD_SHA: ${{ needs.remediate.outputs.head_sha }}
+        run: |
+          set -euo pipefail
+          files=$(gh pr view "$FIX_BRANCH" --json files -q '[.files[].path] | join(" ")')
+          # --match-head-commit: refuse to merge anything other than the commit CI just tested.
+          gh pr merge "$FIX_BRANCH" --squash --delete-branch --match-head-commit "$HEAD_SHA"
+          merge_sha=$(gh pr view "$FIX_BRANCH" --json mergeCommit -q .mergeCommit.oid)
+          echo "Merged as $merge_sha"
+          echo "merge_sha=$merge_sha" >> "$GITHUB_OUTPUT"
+          echo "changed_files=$files" >> "$GITHUB_OUTPUT"
+
+  deploy:
+    needs: merge
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write # dispatch and watch the deploy workflows
+      checks: read # read the App Hosting rollout check
+      contents: read
+    steps:
+      - name: Run deploy workflows and wait for them
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          CHANGED_FILES: ${{ needs.merge.outputs.changed_files }}
+        run: |
+          set -euo pipefail
+          # Same set a normal push to main would run (deploy-worker and Functions only when their paths changed).
+          workflows="deploy.yml firebase-hosting-deploy.yml deploy-pi.yml"
+          case " $CHANGED_FILES" in *" functions/"*|*" functions-ledger/"*) workflows="$workflows firebase-functions-deploy.yml" ;; esac
+          case " $CHANGED_FILES" in *" cloudflare-worker/"*) workflows="$workflows deploy-worker.yml" ;; esac
+
+          started=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+          for wf in $workflows; do gh workflow run "$wf" --ref main; done
+
+          failed=""
+          for wf in $workflows; do
+            id=""
+            for _ in $(seq 1 30); do
+              id=$(gh run list --workflow "$wf" --event workflow_dispatch --branch main --limit 10 \
+                --json databaseId,createdAt -q "[.[] | select(.createdAt >= \"$started\")] | last | .databaseId // empty")
+              [ -n "$id" ] && break
+              sleep 10
+            done
+            if [ -z "$id" ]; then echo "::error::$wf did not start"; failed="$failed $wf"; continue; fi
+            echo "Watching $wf (run $id)"
+            gh run watch "$id" --exit-status --interval 30 > /dev/null || { echo "::error::$wf failed (run $id)"; failed="$failed $wf"; }
+          done
+          [ -z "$failed" ] || { echo "Failed deploys:$failed"; exit 1; }
+
+      - name: Wait for the Firebase App Hosting rollout
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MERGE_SHA: ${{ needs.merge.outputs.merge_sha }}
+        run: |
+          set -euo pipefail
+          # App Hosting deploys main through its GitHub integration and reports a check run on the commit.
+          for _ in $(seq 1 60); do
+            result=$(gh api "repos/${GITHUB_REPOSITORY}/commits/${MERGE_SHA}/check-runs?per_page=100" \
+              -q '[.check_runs[] | select(.app.slug == "firebase-app-hosting")] | first | "\(.status) \(.conclusion)"')
+            echo "App Hosting rollout: ${result:-not reported yet}"
+            case "$result" in
+              "completed success") exit 0 ;;
+              completed*) echo "::error::App Hosting rollout finished as: $result"; exit 1 ;;
+            esac
+            sleep 30
+          done
+          echo "::error::App Hosting rollout did not finish within 30 minutes"
+          exit 1
+
+  report-failure:
+    needs: [remediate, ci, merge, deploy]
+    if: failure() && needs.remediate.outputs.changed == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      pull-requests: write
+    steps:
+      - name: Comment on the PR
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          gh pr comment "$FIX_BRANCH" --body "The nightly security fix stopped before finishing (CI, merge or deploy failed): $RUN_URL" \
+            || echo "No open PR to comment on (it may already be merged); see $RUN_URL"
