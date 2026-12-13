@@ -1,6 +1,7 @@
 [Unit]
 Description=Little Heroes voice extras (Kokoro bedtime voice, Moonshine reading check)
 After=network-online.target
+OnFailure=pi-alert@%n.service
 
 [Service]
 Type=simple
