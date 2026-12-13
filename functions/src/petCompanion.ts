@@ -8,6 +8,10 @@ import {
   CHAT_SAFETY_SETTINGS, TECHNICAL_REASONS, cleanTopics, describeReplyShape, companionSafetyRule, guardChildMessage, guardCompanionReply, safeCompanionLine,
 } from "./storyEngine/companionGuard";
 import { errorSummary, extractRequestIdFromHeaders, logInfo, logWarn } from "./logging";
+import { sanitizeFocusHabits, sanitizeInterests } from "./heroPersonalization";
+import { normalizeHouseholdCode, validateHeroId } from "./heroValidators";
+
+export { normalizeHouseholdCode, validateHeroId };
 
 if (!getApps().length) {
   initializeApp();
@@ -32,81 +36,15 @@ export interface ChatWithPetData {
   readingLevel?: string;
 }
 
-const FOCUS_HABIT_SLUG_RE = /^[a-z_]{2,32}$/;
 const READING_LEVEL_HINTS: Record<string, string> = {
   pre_reader: "pre-reader (use very simple spoken words and playful sounds)",
   early: "early reader (use short, encouraging sentences with simple words)",
   independent: "independent reader (use rich, adventurous vocabulary suited for ages 7-9)",
 };
 
-function sanitizeFocusSlugs(list: unknown): string[] {
-  if (!Array.isArray(list)) return [];
-  const seen = new Set<string>();
-  const out: string[] = [];
-  for (const item of list) {
-    if (typeof item !== "string") continue;
-    const slug = item.trim().toLowerCase();
-    if (!FOCUS_HABIT_SLUG_RE.test(slug) || seen.has(slug)) continue;
-    seen.add(slug);
-    out.push(slug);
-    if (out.length >= 6) break;
-  }
-  return out;
-}
-
-function sanitizeInterestTags(list: unknown): string[] {
-  if (!Array.isArray(list)) return [];
-  const seen = new Set<string>();
-  const out: string[] = [];
-  for (const item of list) {
-    if (typeof item !== "string") continue;
-    const clean = item
-      .replace(/[\r\n\t]+/g, " ")
-      .replace(/[^A-Za-z0-9 &'-]/g, "")
-      .replace(/\s+/g, " ")
-      .trim()
-      .slice(0, 24)
-      .trim();
-    if (!clean) continue;
-    const key = clean.toLowerCase();
-    if (seen.has(key)) continue;
-    seen.add(key);
-    out.push(clean);
-    if (out.length >= 8) break;
-  }
-  return out;
-}
-
 export interface ChatWithPetDeps {
   db?: ReturnType<typeof getFirestore>;
   createAI?: () => { models: { generateContent: (...args: any[]) => Promise<any> } };
-}
-
-const HOUSEHOLD_CODE_PATTERN = /^[A-Za-z0-9_-]{4,32}$/;
-
-export function normalizeHouseholdCode(raw: unknown): string {
-  const code = String(raw || "").trim().toUpperCase();
-  if (!HOUSEHOLD_CODE_PATTERN.test(code)) {
-    throw new HttpsError("invalid-argument", "Invalid household code.");
-  }
-  return code;
-}
-
-export function validateHeroId(raw: unknown): string {
-  if (typeof raw !== "string") {
-    throw new HttpsError("invalid-argument", "Invalid heroId.");
-  }
-  const heroId = raw.trim();
-  if (
-    !heroId ||
-    heroId.length > 128 ||
-    heroId === "." ||
-    heroId.includes("/") ||
-    heroId.includes("..")
-  ) {
-    throw new HttpsError("invalid-argument", "Invalid heroId.");
-  }
-  return heroId;
 }
 
 function heroListContains(list: unknown, heroId: string): boolean {
@@ -350,7 +288,7 @@ You are ${pet.name}, a ${pet.personality} talking to ${childName} (ages 5–8).
 
     let injectedSystemInstruction = (isToddler ? REX_TODDLER_PROMPT : REX_KID_PROMPT) +
       `\n${companionSafetyRule({ avoidTopics })}`;
-    const resolvedFocusHabits = sanitizeFocusSlugs(
+    const resolvedFocusHabits = sanitizeFocusHabits(
       Array.isArray(clientFocusHabits) && clientFocusHabits.length > 0
         ? clientFocusHabits
         : parentRules.focusAreas
@@ -358,7 +296,7 @@ You are ${pet.name}, a ${pet.personality} talking to ${childName} (ages 5–8).
     if (resolvedFocusHabits.length > 0) {
       injectedSystemInstruction += `\nPRIORITY FOCUS HABITS: ${resolvedFocusHabits.map((f) => f.replace(/_/g, " ")).join(", ")}.`;
     }
-    const resolvedInterests = sanitizeInterestTags(
+    const resolvedInterests = sanitizeInterests(
       Array.isArray(parentRules.interests) && parentRules.interests.length > 0
         ? parentRules.interests
         : clientInterests

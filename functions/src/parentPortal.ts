@@ -7,6 +7,10 @@ import { getApps, initializeApp } from "firebase-admin/app";
 import { Firestore, getFirestore, Timestamp } from "firebase-admin/firestore";
 import { errorSummary, extractRequestIdFromHeaders, logError } from "./logging";
 import { logGeminiUsage } from "./storyEngine/geminiUsage";
+import { sanitizeFocusHabits, sanitizeInterests } from "./heroPersonalization";
+import { normalizeHouseholdCode, validateHeroId } from "./heroValidators";
+
+export { normalizeHouseholdCode, validateHeroId };
 
 if (!getApps().length) {
   initializeApp();
@@ -23,46 +27,7 @@ export interface ParentSettings {
   readingLevel?: "pre_reader" | "early" | "independent";
 }
 
-const FOCUS_HABIT_SLUG_RE = /^[a-z_]{2,32}$/;
 const READING_LEVELS = new Set(["pre_reader", "early", "independent"]);
-
-function sanitizeFocusAreas(list: unknown): string[] | undefined {
-  if (!Array.isArray(list)) return undefined;
-  const seen = new Set<string>();
-  const out: string[] = [];
-  for (const item of list) {
-    if (typeof item !== "string") continue;
-    const slug = item.trim().toLowerCase();
-    if (!FOCUS_HABIT_SLUG_RE.test(slug) || seen.has(slug)) continue;
-    seen.add(slug);
-    out.push(slug);
-    if (out.length >= 6) break;
-  }
-  return out;
-}
-
-function sanitizeInterests(list: unknown): string[] | undefined {
-  if (!Array.isArray(list)) return undefined;
-  const seen = new Set<string>();
-  const out: string[] = [];
-  for (const item of list) {
-    if (typeof item !== "string") continue;
-    const clean = item
-      .replace(/[\r\n\t]+/g, " ")
-      .replace(/[^A-Za-z0-9 &'-]/g, "")
-      .replace(/\s+/g, " ")
-      .trim()
-      .slice(0, 24)
-      .trim();
-    if (!clean) continue;
-    const key = clean.toLowerCase();
-    if (seen.has(key)) continue;
-    seen.add(key);
-    out.push(clean);
-    if (out.length >= 8) break;
-  }
-  return out;
-}
 
 function sanitizeReadingLevel(value: unknown): "pre_reader" | "early" | "independent" | undefined {
   if (typeof value !== "string") return undefined;
@@ -79,8 +44,6 @@ export interface ParentAuthContext {
   signInProvider?: string | null;
 }
 
-const HOUSEHOLD_CODE_RE = /^[A-Za-z0-9_-]{4,32}$/;
-const HERO_ID_RE = /^[A-Za-z0-9_-]{1,128}$/;
 const ALLOWED_TONES = new Set<ParentSettings["tone"]>(["gentle", "energetic", "focused"]);
 const ALLOWED_SETTINGS_KEYS = new Set<keyof ParentSettings>([
   "companionEnabled",
@@ -107,28 +70,6 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
   }
   const proto = Object.getPrototypeOf(value);
   return proto === Object.prototype || proto === null;
-}
-
-export function normalizeHouseholdCode(raw: unknown): string {
-  if (typeof raw !== "string") {
-    throw new HttpsError("invalid-argument", "Invalid householdCode.");
-  }
-  const code = raw.trim().toUpperCase();
-  if (!HOUSEHOLD_CODE_RE.test(code)) {
-    throw new HttpsError("invalid-argument", "Invalid householdCode.");
-  }
-  return code;
-}
-
-export function validateHeroId(raw: unknown): string {
-  if (typeof raw !== "string") {
-    throw new HttpsError("invalid-argument", "Invalid heroId.");
-  }
-  const heroId = raw.trim();
-  if (!HERO_ID_RE.test(heroId)) {
-    throw new HttpsError("invalid-argument", "Invalid heroId.");
-  }
-  return heroId;
 }
 
 export function validateCompanionSettings(raw: unknown): Partial<ParentSettings> {
@@ -486,8 +427,8 @@ export const getParentInsights = onCall({ secrets: ["GEMINI_API_KEY"], cors: tru
             ? String(h?.gameDifficulty || h?.difficulty).toLowerCase()
             : "medium",
           readingLevel: sanitizeReadingLevel(h?.readingLevel) || "early",
-          interests: sanitizeInterests(h?.interests) || [],
-          focusHabits: sanitizeFocusAreas(h?.focusHabits) || [],
+          interests: sanitizeInterests(h?.interests),
+          focusHabits: sanitizeFocusHabits(h?.focusHabits),
         }))
       : undefined,
   };

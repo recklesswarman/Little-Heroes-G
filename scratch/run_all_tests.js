@@ -209,6 +209,7 @@ const testFiles = [
   'scratch/verify_ledger_core.mjs',
   'scratch/verify_ledger_core_sync.mjs',
   'scratch/verify_fallback_micro_quests_sync.mjs',
+  'scratch/verify_hero_personalization_sync.mjs',
   // Phase 3: Client wallet service, ledger write paths, outbox, per-kid HQ & static balance-mutation guard:
   'scratch/verify_no_direct_balance_mutation.mjs',
   'scratch/verify_wallet_service.mjs',
