@@ -165,7 +165,8 @@ export async function talkToRexAGY(message, heroId = null, petId = null) {
   const effectiveHeroId = heroId || currentHero.id || store.getSelectedKidId?.() || "hero_1";
   const activePet = store.getActivePet?.();
   const effectivePetId = petId || activePet?.id || "rex";
-  const householdId = state.household?.id || null;
+  // Households are keyed by their sync code (households/{code}); the service checks membership.
+  const householdId = state.household?.id || String(state.household?.syncCode || "").trim().toUpperCase() || null;
   const householdCode = String(state.household?.syncCode || "").trim().toUpperCase();
   const appState = buildAppState(effectiveHeroId);
   const heroName = appState.hero.name || "Little Hero";
@@ -287,7 +288,8 @@ export async function sendRexAudioAGY(audioBlob, heroId = null, petId = null) {
   const effectiveHeroId = heroId || currentHero.id || store.getSelectedKidId?.() || "hero_1";
   const activePet = store.getActivePet?.();
   const effectivePetId = petId || activePet?.id || "rex";
-  const householdId = state.household?.id || null;
+  // Households are keyed by their sync code (households/{code}); the service checks membership.
+  const householdId = state.household?.id || String(state.household?.syncCode || "").trim().toUpperCase() || null;
   const appState = buildAppState(effectiveHeroId);
   const heroName = appState.hero.name || "Little Hero";
   const safetyCtx = { petName: activePet?.shortName || activePet?.name || 'Rex', childName: heroName, heroId: effectiveHeroId };

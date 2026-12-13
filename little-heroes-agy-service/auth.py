@@ -46,6 +46,13 @@ def require_authenticated_uid(
     token = _extract_bearer_token(authorization)
     try:
         ensure_firebase()
+    except Exception as exc:
+        logger.error(
+            "Firebase Admin could not start, so tokens cannot be checked",
+            extra={"event": "auth_firebase_unavailable", "errorType": type(exc).__name__},
+        )
+        raise HTTPException(status_code=503, detail="Authentication is temporarily unavailable")
+    try:
         decoded = firebase_auth.verify_id_token(token)
     except HTTPException:
         raise

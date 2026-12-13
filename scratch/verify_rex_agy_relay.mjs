@@ -106,6 +106,9 @@ await test('client builds /api/rex URLs through the server API helper and attach
   const src = readFileSync(new URL('../src/services/heroAgentService.js', import.meta.url), 'utf8');
   assert.ok(!/:\s*'\/api\/rex\//.test(src), 'heroAgentService still has a hard-coded relative /api/rex path');
   assert.ok(src.includes('getIdToken()'), 'heroAgentService must attach Firebase ID token');
+  // Households are keyed by their sync code; household.id is never set, so without this no membership check runs.
+  assert.equal((src.match(/const householdId = state\.household\?\.id \|\| String\(state\.household\?\.syncCode/g) || []).length, 2,
+    'chat and audio send the household sync code as householdId');
   const reportSrc = readFileSync(new URL('../src/services/aiDevelopmentalReportService.js', import.meta.url), 'utf8');
   assert.ok(reportSrc.includes('getIdToken()'), 'aiDevelopmentalReportService must attach Firebase ID token');
   const server = readFileSync(new URL('../server.js', import.meta.url), 'utf8');

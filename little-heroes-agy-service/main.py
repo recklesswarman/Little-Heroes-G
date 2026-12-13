@@ -32,6 +32,7 @@ from dotenv import load_dotenv
 from fastapi import Depends, FastAPI, HTTPException, Request, UploadFile, File, Form
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
+from starlette.concurrency import run_in_threadpool
 from pydantic import BaseModel, Field
 
 from logging_config import (
@@ -422,7 +423,8 @@ async def rex_chat(
     except ValueError:
         raise HTTPException(status_code=400, detail="Invalid heroId")
 
-    household_id = authorize_household_access(req.householdId, uid)
+    # A blocking Firestore read: keep it off the event loop.
+    household_id = await run_in_threadpool(authorize_household_access, req.householdId, uid)
 
     kid_name = req.heroName or req.childName
     app_state = req.appState or {}
@@ -495,7 +497,7 @@ async def rex_audio(
         raise HTTPException(status_code=400, detail="Invalid heroId")
 
     try:
-        household_id = authorize_household_access(householdId, uid)
+        household_id = await run_in_threadpool(authorize_household_access, householdId, uid)
     except HTTPException:
         await audio.close()
         raise

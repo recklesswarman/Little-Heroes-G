@@ -427,6 +427,35 @@ class AgyAuthAndSecurityTests(unittest.TestCase):
             for mock_fn in (m_chat, m_audio, m_battle, m_quest, m_story, m_report, m_proactive):
                 mock_fn.assert_not_called()
 
+    def test_firebase_admin_failure_is_503_not_a_bad_token(self):
+        with patch.object(agy_auth, "ensure_firebase", side_effect=RuntimeError("no credentials")):
+            res = self.client.post(
+                "/api/rex/chat",
+                headers={"Authorization": "Bearer valid-alice-token"},
+                json={"message": "hi", "heroId": "hero_1"},
+            )
+        self.assertEqual(res.status_code, 503, "a broken Firebase setup is an outage, not a sign-in problem")
+
+    def test_membership_check_runs_off_the_event_loop(self):
+        seen = {}
+
+        def fake_membership(household_id, uid):
+            try:
+                asyncio.get_running_loop()
+                seen["on_loop"] = True
+            except RuntimeError:
+                seen["on_loop"] = False
+            return False
+
+        with patch.object(agy_auth, "verify_household_membership", side_effect=fake_membership):
+            res = self.client.post(
+                "/api/rex/chat",
+                headers={"Authorization": "Bearer valid-bob-token"},
+                json={"message": "hi", "heroId": "hero_1", "householdId": "FAM_1234"},
+            )
+        self.assertEqual(res.status_code, 403)
+        self.assertIs(seen.get("on_loop"), False, "the Firestore read must not block the event loop")
+
     def test_malformed_household_id_returns_400_before_firestore_lookup(self):
         bad_ids = [
             "abc",  # < 4 chars
