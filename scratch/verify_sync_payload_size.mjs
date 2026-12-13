@@ -14,7 +14,7 @@ const ONE_MIB = 1024 * 1024;
 const bigPicture = (n = 700_000) => `data:image/png;base64,${'A'.repeat(n)}`;
 const illustratedStory = (acts = 4) => ({
   id: 'story_test',
-  title: "Kaleb's Adventure",
+  title: "Test Hero's Adventure",
   completed: false,
   acts: Array.from({ length: acts }, (_, i) => ({
     actNumber: i + 1,
