@@ -125,6 +125,7 @@ await test('Express logger middleware emits canonical JSON and propagates X-Requ
     originalUrl: '/api/rex/chat?debug=1',
     path: '/chat',
     headers: {
+      authorization: 'Bearer test-trace-token',
       'content-type': 'application/json',
       'x-request-id': 'req-trace-12345',
       'x-cloud-trace-context': '105445aa7843bc8bf206b12000100000/1;o=1'
@@ -221,7 +222,7 @@ await test('Cloudflare Worker emits canonical JSON completion logs on every resp
     await cfWorker.default.fetch(new Request('https://w.test/health', {
       method: 'GET',
       headers: { 'X-Request-Id': 'cf-health-1' }
-    }), {});
+    }), { AI: { run: async () => fakeImgBytes } }); // healthy only with the AI binding (#237)
 
     // 2. 405 Method Not Allowed
     await cfWorker.default.fetch(new Request('https://w.test/unknown', {
@@ -351,15 +352,16 @@ await test('functions-ledger dispatchLedgerAction & runNightlyReconcile emit str
     );
 
     // 3. Nightly reconcile drift log (using lightweight mock db)
+    const walletData = { version: 2, balances: { GOLD_POINTS: 500 }, held: { GOLD_POINTS: 0 }, pets: {} };
     const hhRef = {
       collection: (name) => {
         if (name === 'wallets') {
           return {
-            get: async () => ({ docs: [{ id: 'hero_1' }] }),
+            get: async () => ({ docs: [{ id: 'hero_1', data: () => walletData }] }),
             doc: () => ({
               get: async () => ({
                 exists: true,
-                data: () => ({ version: 2, balances: { GOLD_POINTS: 500 }, held: { GOLD_POINTS: 0 }, pets: {} })
+                data: () => walletData
               })
             })
           };
@@ -370,15 +372,14 @@ await test('functions-ledger dispatchLedgerAction & runNightlyReconcile emit str
           };
         }
         if (name === 'ledger_transactions') {
-          return {
-            where: () => ({
-              where: () => ({
-                orderBy: () => ({
-                  get: async () => ({ size: 0, docs: [], forEach: () => {} })
-                })
-              })
-            })
+          const txnQuery = {
+            where: () => txnQuery,
+            orderBy: () => txnQuery,
+            limit: () => txnQuery,
+            startAfter: () => txnQuery,
+            get: async () => ({ empty: true, size: 0, docs: [], forEach: () => {} })
           };
+          return txnQuery;
         }
         if (name === 'ledger_reports') {
           return { doc: () => ({ set: async () => {} }) };
@@ -386,14 +387,22 @@ await test('functions-ledger dispatchLedgerAction & runNightlyReconcile emit str
         return { doc: () => ({ get: async () => ({ exists: false, data: () => ({}) }), set: async () => {} }) };
       }
     };
+    const hhQuery = {
+      where: () => hhQuery,
+      orderBy: () => hhQuery,
+      limit: () => hhQuery,
+      startAfter: () => hhQuery,
+      get: async () => ({
+        empty: false,
+        size: 1,
+        docs: [{ id: 'HERO-9999', ref: hhRef }]
+      })
+    };
     const mockDb = {
+      batch: () => ({ set: () => {}, commit: async () => {} }),
       collection: () => ({
         doc: () => hhRef,
-        where: () => ({
-          get: async () => ({
-            docs: [{ id: 'HERO-9999', ref: hhRef }]
-          })
-        })
+        ...hhQuery
       })
     };
     const summary = await runNightlyReconcile(mockDb, '2026-12-09', 'reconcile-req-1');

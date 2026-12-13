@@ -25,6 +25,9 @@ from typing import Any, Optional
 from pydantic import BaseModel, Field
 
 from google.antigravity import Agent, LocalAgentConfig, types
+from schemas import AgentUnavailableError
+
+logger = logging.getLogger("little_heroes_agy.bedtime_narrator")
 
 
 class BedtimeChapterResponse(BaseModel):
@@ -140,6 +143,7 @@ Please write Chapter {act_number} following the chapter guidelines (~180-220 wor
                 chapter.speech_rate = rate
                 chapter.voice_pitch = pitch
                 return chapter
+            raise RuntimeError("BedtimeNarrator agent returned empty structured output")
     except Exception as exc:
         logger.warning(
             "BedtimeNarrator fallback triggered",

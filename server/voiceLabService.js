@@ -181,8 +181,14 @@ export async function handleVoiceTtsRequest(req, res, opts) {
   }
 }
 
-export async function handleVoiceStatusRequest(req, res, opts) {
-  if (rejectOutsideFamilyNetwork(req, res, resolveEnv(opts))) return;
-  res.setHeader?.('Cache-Control', 'no-store');
-  return res.status(200).json({ ok: true, ...(await checkVoiceLabStatus()) });
+export function createVoiceStatusHandler(deps) {
+  return async function handleVoiceStatusRequest(req, res, opts) {
+    if (rejectOutsideFamilyNetwork(req, res, resolveEnv(opts))) return;
+    res.setHeader?.('Cache-Control', 'no-store');
+    const status = await checkVoiceLabStatus(deps);
+    const ok = Boolean(status.whisper?.reachable && status.piper?.reachable);
+    return res.status(ok ? 200 : 503).json({ ok, ...status });
+  };
 }
+
+export const handleVoiceStatusRequest = createVoiceStatusHandler();

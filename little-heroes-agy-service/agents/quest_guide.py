@@ -20,6 +20,9 @@ from typing import Any, Optional
 from pydantic import BaseModel, Field
 
 from google.antigravity import Agent, LocalAgentConfig, types
+from schemas import AgentUnavailableError
+
+logger = logging.getLogger("little_heroes_agy.quest_guide")
 
 
 class QuestGuideResponse(BaseModel):
@@ -119,6 +122,7 @@ async def get_quest_guidance(
             data = await resp.structured_output()
             if data:
                 return QuestGuideResponse(**data)
+            raise RuntimeError("QuestGuide agent returned empty structured output")
     except Exception as exc:
         logger.warning(
             "QuestGuide fallback triggered",

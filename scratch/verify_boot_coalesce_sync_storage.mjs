@@ -5,7 +5,7 @@
  * 1. store._serializeStateForLocalStorage(defaultState) is < 25 KiB while
  *    loadState() losslessly restores pets, profileThemes, digitalGear,
  *    realLifeRewards, parent edits, custom items, and deleted default rewards.
- * 2. Object.keys(store.getState()).length === 77 is preserved.
+ * 2. Object.keys(store.getState()).length === 78 is preserved.
  * 3. store.applyDomainList batches back-to-back calls into 1 localStorage write per microtask.
  * 4. ledgerStoreBridge emits 1 store.notify() per hydrateFromCloud with projected server balances.
  * 5. persistentLink.establishPersistentLink skips cloud writes when the local session
@@ -29,7 +29,7 @@ console.log('🧪 Running boot coalesce, sync dedup, and storage trim checks...'
 // ---------------------------------------------------------------------------
 {
   const initialKeys = Object.keys(store.getState());
-  assert.equal(initialKeys.length, 77, 'Initial top-level key count must remain 77');
+  assert.equal(initialKeys.length, 78, 'Initial top-level key count must remain 78');
   const defaultRaw = store._serializeStateForLocalStorage(store.getState());
   const defaultBytes = Buffer.byteLength(defaultRaw, 'utf8');
   const defaultKiB = defaultBytes / 1024;
