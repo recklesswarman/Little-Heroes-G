@@ -287,6 +287,8 @@ const testFiles = [
   'scratch/verify_subagents_auth_cooldown.mjs',
   // Parallel fridge, calendar, and household fetches + in-flight deduplication:
   'scratch/verify_parallel_fetches.mjs',
+  // Opt-in PR previews ("preview" label) and channel cleanup on close:
+  'scratch/verify_pr_preview_opt_in.mjs',
   // Unified pet catalog resolution, Sanctuary roster live counts, and switch-modal unlock flows:
   'scratch/verify_pet_catalog_and_unlock_flows.mjs'
 ];
