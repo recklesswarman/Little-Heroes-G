@@ -280,7 +280,9 @@ const testFiles = [
   // Client-side per-child adaptive mastery engine and spaced-repetition router:
   'scratch/verify_adaptive_mastery_engine.mjs',
   // Raspberry Pi systemd OnFailure alerts, strict exits, fridge kiosk supervision & deploy hardening:
-  'scratch/verify_pi_alerts_and_strict_exits.mjs'
+  'scratch/verify_pi_alerts_and_strict_exits.mjs',
+  // Parallel fridge, calendar, and household fetches + in-flight deduplication:
+  'scratch/verify_parallel_fetches.mjs'
 ];
 
 const TIMEOUT_MS = 180000;
