@@ -3035,13 +3035,28 @@ class Store {
     const allTodayLogs = [];
     const nonRejectedTodayLogs = [];
 
+    const logs = this.state.taskCompletionLogs || [];
+    const defaultDayKey = this.householdDayKey === Store.prototype.householdDayKey;
+    const nowMs = now instanceof Date ? now.getTime() : new Date(now).getTime();
+    const useFastDayFilter = defaultDayKey && Number.isFinite(nowMs);
+    const dayFormatter = useFastDayFilter ? getHouseholdDayFormatter(this.state?.parentSettings?.timeZone) : null;
+    const MAX_SAME_DAY_DELTA_MS = 26 * 60 * 60 * 1000;
+
     if (!customNeedsRedo || !customCompletions) {
-      const logs = this.state.taskCompletionLogs || [];
       for (let i = 0; i < logs.length; i++) {
         const l = logs[i];
         if (!l) continue;
         if (kidId && l.heroId !== kidId) continue;
-        if (this.householdDayKey(l.completedAt || l.timestamp) !== todayStr) continue;
+        const rawTs = l.completedAt || l.timestamp;
+        if (useFastDayFilter) {
+          const tsMs = rawTs instanceof Date
+            ? rawTs.getTime()
+            : (typeof rawTs === 'number' ? rawTs : Date.parse(rawTs));
+          if (!Number.isFinite(tsMs) || Math.abs(tsMs - nowMs) > MAX_SAME_DAY_DELTA_MS) continue;
+          if (dayFormatter.format(new Date(tsMs)) !== todayStr) continue;
+        } else if (this.householdDayKey(rawTs) !== todayStr) {
+          continue;
+        }
 
         allTodayLogs.push(l);
         if (l.status !== 'rejected') {
