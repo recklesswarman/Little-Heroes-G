@@ -12,8 +12,12 @@
 
 import { logger } from './logger.js';
 
+let _appPromise = null;
+let _appEnvKey = null;
 let _dbPromise = null;
 let _dbEnvKey = null;
+let _authPromise = null;
+let _authEnvKey = null;
 
 /** Whether this process should read the household with the Admin SDK. */
 export function adminReaderEnabled(env = process.env) {
@@ -21,6 +25,28 @@ export function adminReaderEnabled(env = process.env) {
   if (mode === 'rest') return false;
   if (mode === 'admin') return true;
   return Boolean(String(env.GOOGLE_APPLICATION_CREDENTIALS || '').trim());
+}
+
+async function getAdminApp(env = process.env) {
+  if (!adminReaderEnabled(env)) return null;
+  const key = `${env.GOOGLE_APPLICATION_CREDENTIALS || ''}|${env.VITE_FIREBASE_PROJECT_ID || ''}`;
+  if (_appPromise && _appEnvKey === key) return _appPromise;
+  _appEnvKey = key;
+  _appPromise = (async () => {
+    try {
+      const { initializeApp, getApps, applicationDefault } = await import('firebase-admin/app');
+      const name = 'little-heroes-server';
+      const existing = getApps().find((a) => a.name === name);
+      return existing || initializeApp({
+        credential: applicationDefault(),
+        projectId: env.VITE_FIREBASE_PROJECT_ID || 'little-heroes-quest-8842'
+      }, name);
+    } catch (err) {
+      logger.warn('[adminFirestore] Admin SDK unavailable, using the REST reader', { event: 'admin_firestore_fallback', error: String(err?.message || err).slice(0, 300) });
+      return null;
+    }
+  })();
+  return _appPromise;
 }
 
 /**
@@ -34,14 +60,9 @@ export async function getAdminDb(env = process.env) {
   _dbEnvKey = key;
   _dbPromise = (async () => {
     try {
-      const { initializeApp, getApps, applicationDefault } = await import('firebase-admin/app');
+      const app = await getAdminApp(env);
+      if (!app) return null;
       const { getFirestore } = await import('firebase-admin/firestore');
-      const name = 'little-heroes-server';
-      const existing = getApps().find((a) => a.name === name);
-      const app = existing || initializeApp({
-        credential: applicationDefault(),
-        projectId: env.VITE_FIREBASE_PROJECT_ID || 'little-heroes-quest-8842'
-      }, name);
       return getFirestore(app);
     } catch (err) {
       logger.warn('[adminFirestore] Admin SDK unavailable, using the REST reader', { event: 'admin_firestore_fallback', error: String(err?.message || err).slice(0, 300) });
@@ -51,8 +72,35 @@ export async function getAdminDb(env = process.env) {
   return _dbPromise;
 }
 
-/** Test hook: forget the cached Admin Firestore. */
+/**
+ * The Admin Auth client for verifying Firebase ID tokens on the server, or null when
+ * Admin SDK credentials are unavailable.
+ */
+export async function getAdminAuth(env = process.env) {
+  if (!adminReaderEnabled(env)) return null;
+  const key = `${env.GOOGLE_APPLICATION_CREDENTIALS || ''}|${env.VITE_FIREBASE_PROJECT_ID || ''}`;
+  if (_authPromise && _authEnvKey === key) return _authPromise;
+  _authEnvKey = key;
+  _authPromise = (async () => {
+    try {
+      const app = await getAdminApp(env);
+      if (!app) return null;
+      const { getAuth } = await import('firebase-admin/auth');
+      return getAuth(app);
+    } catch (err) {
+      logger.warn('[adminFirestore] Admin Auth unavailable', { event: 'admin_auth_fallback', error: String(err?.message || err).slice(0, 300) });
+      return null;
+    }
+  })();
+  return _authPromise;
+}
+
+/** Test hook: forget the cached Admin Firestore and Auth handles. */
 export function resetAdminDbForTests() {
+  _appPromise = null;
+  _appEnvKey = null;
   _dbPromise = null;
   _dbEnvKey = null;
+  _authPromise = null;
+  _authEnvKey = null;
 }

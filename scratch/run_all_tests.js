@@ -257,6 +257,8 @@ const testFiles = [
   'scratch/verify_trace_middleware_and_relays.mjs',
   // Unified stream lifecycle supervisor, WebSocket heartbeats, circuit breaking & telemetry endpoints:
   'scratch/verify_stream_lifecycle_supervisor.mjs',
+  // Firestore telemetry hub, dynamic health status, atomic cooldown leases, and proactive daily quota warnings:
+  'scratch/verify_telemetry_hub.mjs',
   // Accessibility: native buttons and stretched primary-action cards (WCAG 2.2 SC 2.1.1, 4.1.2, 2.4.7):
   'scratch/verify_a11y_native_buttons.mjs',
   // Slim catalog serialization, lightweight navigate() persistence, and 350ms debounced cloud sync:
