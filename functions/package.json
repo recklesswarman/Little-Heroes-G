@@ -3,7 +3,7 @@
   "scripts": {
     "lint": "eslint .",
     "build": "tsc",
-    "test": "npm run build && node --test test/updateCompanionSettings.test.mjs",
+    "test": "npm run build && node --test test/updateCompanionSettings.test.mjs && node ../scratch/verify_subagents_auth_cooldown.mjs",
     "build:watch": "tsc --watch",
     "serve": "npm run build && firebase emulators:start --only functions",
     "shell": "npm run build && firebase functions:shell",
