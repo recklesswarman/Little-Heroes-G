@@ -1,4 +1,5 @@
 """persistence/__init__.py"""
+
 from .firestore_store import (
     ensure_firebase,
     load_conversation_id,

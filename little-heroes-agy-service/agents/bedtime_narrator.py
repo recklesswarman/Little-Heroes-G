@@ -14,35 +14,38 @@ Adheres strictly to the Little Heroes Bedtime Guidelines:
   • Strict Zero Pink/Purple rule: only slate, emerald green, starlight cyan, solar orange, warm amber
   • No mid-story question prompts; uninterrupted calm slumber reading
 """
+
 from __future__ import annotations
 
-import json
 import logging
 import os
-
-logger = logging.getLogger(__name__)
-from typing import Any, Optional
+from typing import Optional
 from pydantic import BaseModel, Field
 
 from google.antigravity import Agent, LocalAgentConfig, types
-from schemas import AgentUnavailableError
 
 logger = logging.getLogger("little_heroes_agy.bedtime_narrator")
 
 
 class BedtimeChapterResponse(BaseModel):
-    title: str = Field(description="Chapter title, max 4 words (e.g. 'Chapter 1: Twilight Departure')")
+    title: str = Field(
+        description="Chapter title, max 4 words (e.g. 'Chapter 1: Twilight Departure')"
+    )
     text: str = Field(description="Soothing narrative text, target ~180-220 words.")
     prompt_question: str = Field(
         default="The evening trail is quiet and welcoming.",
-        description="For Ch 1-3: a soothing narrative observation. For Ch 4: a soft goodnight whisper."
+        description="For Ch 1-3: a soothing narrative observation. For Ch 4: a soft goodnight whisper.",
     )
     suggestion_chips: list[str] = Field(
-        default_factory=list,
-        description="Optional calm suggestion tags"
+        default_factory=list, description="Optional calm suggestion tags"
     )
-    voice_pitch: float = Field(default=1.0, description="Recommended TTS pitch (e.g. 0.95 for sleepy Ch 4)")
-    speech_rate: float = Field(default=0.88, description="Recommended TTS speech rate (0.94 -> 0.88 -> 0.82 -> 0.76)")
+    voice_pitch: float = Field(
+        default=1.0, description="Recommended TTS pitch (e.g. 0.95 for sleepy Ch 4)"
+    )
+    speech_rate: float = Field(
+        default=0.88,
+        description="Recommended TTS speech rate (0.94 -> 0.88 -> 0.82 -> 0.76)",
+    )
 
 
 BEDTIME_NARRATOR_SYSTEM_PROMPT = """\
@@ -84,10 +87,13 @@ async def generate_bedtime_chapter(
     custom_wish: Optional[str] = None,
     past_titles: Optional[list[str]] = None,
     past_archetypes: Optional[list[str]] = None,
-    past_openings: Optional[list[str]] = None
+    past_openings: Optional[list[str]] = None,
 ) -> BedtimeChapterResponse:
     """Generates a single soothing chapter of a bedtime story using AGY."""
-    use_vertex = os.environ.get("USE_VERTEX", "false").lower() in ("true", "1") or not os.environ.get("GEMINI_API_KEY")
+    use_vertex = os.environ.get("USE_VERTEX", "false").lower() in (
+        "true",
+        "1",
+    ) or not os.environ.get("GEMINI_API_KEY")
     model_name = os.environ.get(
         "GEMINI_MODEL",
         "gemini-2.5-flash" if use_vertex else "gemini-3.8-flash",
@@ -95,7 +101,10 @@ async def generate_bedtime_chapter(
     auth_kwargs = (
         {
             "vertex": True,
-            "project": os.environ.get("GOOGLE_CLOUD_PROJECT", os.environ.get("PROJECT_ID", "little-heroes-quest-8842")),
+            "project": os.environ.get(
+                "GOOGLE_CLOUD_PROJECT",
+                os.environ.get("PROJECT_ID", "little-heroes-quest-8842"),
+            ),
             "location": os.environ.get("GOOGLE_CLOUD_LOCATION", "us-central1"),
         }
         if use_vertex
@@ -124,12 +133,12 @@ Hero: {hero_name}
 Companion Pet: {pet_name}
 Realm: {realm_name}
 Daily Moral Theme: {moral_name} ({moral_guidance})
-Custom Bedtime Wish: {custom_wish or 'none'}
+Custom Bedtime Wish: {custom_wish or "none"}
 Chapter: {act_number} of 4
-Previous Child Choice: {previous_choice or 'Starting the adventure'}
-Past story titles to avoid repeating: {', '.join(past_titles or []) if past_titles else 'None'}
-Past chapter openings to avoid repeating: {', '.join(past_openings or []) if past_openings else 'None'}
-Past archetypes to avoid repeating: {', '.join(past_archetypes or []) if past_archetypes else 'None'}
+Previous Child Choice: {previous_choice or "Starting the adventure"}
+Past story titles to avoid repeating: {", ".join(past_titles or []) if past_titles else "None"}
+Past chapter openings to avoid repeating: {", ".join(past_openings or []) if past_openings else "None"}
+Past archetypes to avoid repeating: {", ".join(past_archetypes or []) if past_archetypes else "None"}
 
 Please write Chapter {act_number} following the chapter guidelines (~180-220 words) with progressive calming pacing and NO questions.
 """
@@ -168,7 +177,7 @@ Please write Chapter {act_number} following the chapter guidelines (~180-220 wor
             prompt_question="Sleep tight, brave hero. Sweet dreams under the stars. 🌙⭐",
             suggestion_chips=[],
             speech_rate=0.76,
-            voice_pitch=0.95
+            voice_pitch=0.95,
         )
     if act_number == 1:
         return BedtimeChapterResponse(
@@ -187,7 +196,7 @@ Please write Chapter {act_number} following the chapter guidelines (~180-220 wor
             prompt_question="The evening trail is quiet and welcoming.",
             suggestion_chips=[],
             speech_rate=rate,
-            voice_pitch=pitch
+            voice_pitch=pitch,
         )
     if act_number == 2:
         return BedtimeChapterResponse(
@@ -206,7 +215,7 @@ Please write Chapter {act_number} following the chapter guidelines (~180-220 wor
             prompt_question="A gentle bedtime mystery unfolds peacefully.",
             suggestion_chips=[],
             speech_rate=rate,
-            voice_pitch=pitch
+            voice_pitch=pitch,
         )
     return BedtimeChapterResponse(
         title="Chapter 3: The Calming Resolution",
@@ -223,5 +232,5 @@ Please write Chapter {act_number} following the chapter guidelines (~180-220 wor
         prompt_question="Kindness and cooperation bring peaceful harmony.",
         suggestion_chips=[],
         speech_rate=rate,
-        voice_pitch=pitch
+        voice_pitch=pitch,
     )

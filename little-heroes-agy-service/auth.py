@@ -4,6 +4,7 @@ auth.py
 Shared FastAPI authentication and household authorization helpers for the
 Little Heroes AGY microservice.
 """
+
 from __future__ import annotations
 
 import logging
@@ -12,14 +13,14 @@ from typing import Optional
 from fastapi import Header, HTTPException
 from firebase_admin import auth as firebase_auth
 
-logger = logging.getLogger(__name__)
-
 from persistence import (
     ensure_firebase,
     validate_household_id,
     validate_uid,
     verify_household_membership,
 )
+
+logger = logging.getLogger(__name__)
 
 
 def _extract_bearer_token(authorization: Optional[str]) -> str:
@@ -49,9 +50,14 @@ def require_authenticated_uid(
     except Exception as exc:
         logger.error(
             "Firebase Admin could not start, so tokens cannot be checked",
-            extra={"event": "auth_firebase_unavailable", "errorType": type(exc).__name__},
+            extra={
+                "event": "auth_firebase_unavailable",
+                "errorType": type(exc).__name__,
+            },
         )
-        raise HTTPException(status_code=503, detail="Authentication is temporarily unavailable")
+        raise HTTPException(
+            status_code=503, detail="Authentication is temporarily unavailable"
+        )
     try:
         decoded = firebase_auth.verify_id_token(token)
     except HTTPException:
@@ -59,7 +65,10 @@ def require_authenticated_uid(
     except Exception as exc:
         logger.warning(
             "Firebase ID token verification failed",
-            extra={"event": "auth_token_verification_failed", "errorType": type(exc).__name__},
+            extra={
+                "event": "auth_token_verification_failed",
+                "errorType": type(exc).__name__,
+            },
         )
         raise HTTPException(
             status_code=401,
@@ -94,9 +103,14 @@ def authorize_household_access(household_id: Optional[str], uid: str) -> Optiona
     except Exception as exc:
         logger.warning(
             "Household membership check failed",
-            extra={"event": "auth_household_membership_check_failed", "errorType": type(exc).__name__},
+            extra={
+                "event": "auth_household_membership_check_failed",
+                "errorType": type(exc).__name__,
+            },
         )
-        raise HTTPException(status_code=503, detail="Unable to verify household membership")
+        raise HTTPException(
+            status_code=503, detail="Unable to verify household membership"
+        )
 
     if not is_member:
         raise HTTPException(

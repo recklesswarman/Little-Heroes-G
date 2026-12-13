@@ -12,6 +12,7 @@ Endpoints:
   POST /api/rex/proactive     — evaluates time-based/event-based proactive nudges
   GET  /health                — Cloud Run health check
 """
+
 from __future__ import annotations
 
 import asyncio
@@ -47,7 +48,6 @@ from logging_config import (
 from agents import (
     chat_with_rex,
     chat_with_rex_audio,
-    FALLBACK_REPLY,
     get_battle_coach_advice,
     BattleCoachResponse,
     get_quest_guidance,
@@ -96,6 +96,7 @@ async def _read_bounded_upload(
     finally:
         await upload.close()
 
+
 app = FastAPI(
     title="Little Heroes AGY Rex Multi-Agent Service",
     description="Persistent AI Companions and Multi-Agent Orchestration powered by Google Antigravity SDK",
@@ -104,9 +105,13 @@ app = FastAPI(
 
 # ── Trace Context & Structured JSON Logging ──────────────────────────────────
 
-_TRACE_CTX: contextvars.ContextVar[dict[str, str]] = contextvars.ContextVar("trace_ctx", default={})
+_TRACE_CTX: contextvars.ContextVar[dict[str, str]] = contextvars.ContextVar(
+    "trace_ctx", default={}
+)
 _W3C_TRACEPARENT_RE = re.compile(r"^00-([0-9a-f]{32})-([0-9a-f]{16})-([0-9a-f]{2})$")
-_CLOUD_TRACE_RE = re.compile(r"^([0-9a-f]{32})(?:/(\d{1,20}))?(?:;o=([01]))?$", re.IGNORECASE)
+_CLOUD_TRACE_RE = re.compile(
+    r"^([0-9a-f]{32})(?:/(\d{1,20}))?(?:;o=([01]))?$", re.IGNORECASE
+)
 _REQUEST_ID_RE = re.compile(r"^[A-Za-z0-9._-]{1,128}$")
 _ZERO_TRACE_ID = "0" * 32
 _ZERO_SPAN_ID = "0" * 16
@@ -128,7 +133,11 @@ def parse_trace_context(headers: Any) -> dict[str, str]:
     raw_req_id = (headers.get("x-request-id") or "").strip()
 
     tp_match = _W3C_TRACEPARENT_RE.match(raw_tp)
-    if tp_match and tp_match.group(1) != _ZERO_TRACE_ID and tp_match.group(2) != _ZERO_SPAN_ID:
+    if (
+        tp_match
+        and tp_match.group(1) != _ZERO_TRACE_ID
+        and tp_match.group(2) != _ZERO_SPAN_ID
+    ):
         trace_id = tp_match.group(1)
         span_id = tp_match.group(2)
         traceparent = raw_tp
@@ -204,7 +213,11 @@ async def trace_middleware(request: Request, call_next):
         duration_ms = max(0, round((time.perf_counter() - start) * 1000))
         response.headers["X-Request-Id"] = ctx["requestId"]
         response.headers["traceparent"] = ctx["traceparent"]
-        severity = "ERROR" if response.status_code >= 500 else ("WARNING" if response.status_code >= 400 else "INFO")
+        severity = (
+            "ERROR"
+            if response.status_code >= 500
+            else ("WARNING" if response.status_code >= 400 else "INFO")
+        )
         log_json(
             severity,
             "http_request",
@@ -236,6 +249,7 @@ async def trace_middleware(request: Request, call_next):
         request_id_var.reset(req_token)
         _TRACE_CTX.reset(token)
 
+
 # ── CORS ──────────────────────────────────────────────────────────────────────
 app.add_middleware(
     CORSMiddleware,
@@ -254,16 +268,21 @@ app.add_middleware(
 
 # ── Request / Response Models ────────────────────────────────────────────────
 
+
 class RexChatRequest(BaseModel):
     message: str = Field(..., description="The child's spoken or typed message.")
     heroId: Optional[str] = Field(None, description="Unique hero profile ID.")
     childId: Optional[str] = Field(None, description="Alias for heroId.")
     hero_id: Optional[str] = Field(None, description="Snake-case alias for heroId.")
     child_id: Optional[str] = Field(None, description="Snake-case alias for childId.")
-    heroName: Optional[str] = Field(None, description="The child's real name (e.g. Leo).")
+    heroName: Optional[str] = Field(
+        None, description="The child's real name (e.g. Leo)."
+    )
     childName: Optional[str] = Field(None, description="Alias for heroName.")
     householdId: Optional[str] = Field(None, description="Firestore household doc ID.")
-    petId: Optional[str] = Field("rex", description="Active pet ID for voice selection.")
+    petId: Optional[str] = Field(
+        "rex", description="Active pet ID for voice selection."
+    )
     appState: dict[str, Any] = Field(
         default_factory=dict,
         description="Live snapshot of the hero's app state from the JS frontend.",
@@ -317,7 +336,10 @@ class ParentReportRequest(BaseModel):
 
 
 class ProactiveCheckinRequest(BaseModel):
-    triggerType: str = Field("bedtime_checkin", description="'bedtime_checkin' | 'morning_streak' | 'weekly_recap'")
+    triggerType: str = Field(
+        "bedtime_checkin",
+        description="'bedtime_checkin' | 'morning_streak' | 'weekly_recap'",
+    )
     heroName: str = "Little Hero"
     streak: int = 1
     brushedEveningToday: bool = False
@@ -328,22 +350,42 @@ class ProactiveCheckinRequest(BaseModel):
 
 # ── Global Exception Handlers ────────────────────────────────────────────────
 
+
 @app.exception_handler(AgentUnavailableError)
 async def agent_unavailable_handler(request: Request, exc: AgentUnavailableError):
-    log_json("ERROR", "agent_unavailable", method=request.method, path=request.url.path,
-             status=503, errorType=type(exc).__name__, errorMessage=str(exc)[:300])
+    log_json(
+        "ERROR",
+        "agent_unavailable",
+        method=request.method,
+        path=request.url.path,
+        status=503,
+        errorType=type(exc).__name__,
+        errorMessage=str(exc)[:300],
+    )
     # Model and quota text stays in the logs; the child's screen gets a plain message.
-    return JSONResponse(status_code=503, content={"detail": "AI agent service unavailable"})
+    return JSONResponse(
+        status_code=503, content={"detail": "AI agent service unavailable"}
+    )
 
 
 @app.exception_handler(Exception)
 async def global_exception_handler(request: Request, exc: Exception):
-    log_json("ERROR", "unhandled_exception", method=request.method, path=request.url.path,
-             status=500, errorType=type(exc).__name__, errorMessage=str(exc)[:300],
-             traceback=traceback.format_exc()[-1024:])
+    log_json(
+        "ERROR",
+        "unhandled_exception",
+        method=request.method,
+        path=request.url.path,
+        status=500,
+        errorType=type(exc).__name__,
+        errorMessage=str(exc)[:300],
+        traceback=traceback.format_exc()[-1024:],
+    )
     return JSONResponse(
         status_code=500,
-        content={"error": "Internal server error", "detail": "An unexpected error occurred."},
+        content={
+            "error": "Internal server error",
+            "detail": "An unexpected error occurred.",
+        },
     )
 
 
@@ -354,6 +396,7 @@ READINESS_TIMEOUT_SECONDS = 2.5
 
 def _check_firestore_sync() -> None:
     from firebase_admin import firestore as fb_firestore
+
     _ensure_firebase()
     db = fb_firestore.client()
     # Lightweight read to verify active Firestore connectivity/credentials
@@ -361,6 +404,7 @@ def _check_firestore_sync() -> None:
 
 
 # ── Routes ───────────────────────────────────────────────────────────────────
+
 
 @app.get("/health")
 @app.get("/api/rex/health")
@@ -377,7 +421,10 @@ _READY_TTL_SECONDS = 10.0
 async def ready():
     now = time.monotonic()
     cached = _READY_CACHE.get("response")
-    if cached is not None and now - float(_READY_CACHE.get("at") or 0.0) < _READY_TTL_SECONDS:
+    if (
+        cached is not None
+        and now - float(_READY_CACHE.get("at") or 0.0) < _READY_TTL_SECONDS
+    ):
         return cached
     response = await _compute_ready()
     _READY_CACHE["at"] = now
@@ -390,16 +437,25 @@ async def _compute_ready():
         os.environ.get("USE_VERTEX", "false").lower() in ("true", "1")
     )
     checks: dict[str, Any] = {
-        "gemini": {"ok": gemini_ok} if gemini_ok else {"ok": False, "error": "Gemini credentials not configured"},
+        "gemini": {"ok": gemini_ok}
+        if gemini_ok
+        else {"ok": False, "error": "Gemini credentials not configured"},
     }
 
     try:
-        await asyncio.wait_for(asyncio.to_thread(_check_firestore_sync), timeout=READINESS_TIMEOUT_SECONDS)
+        await asyncio.wait_for(
+            asyncio.to_thread(_check_firestore_sync), timeout=READINESS_TIMEOUT_SECONDS
+        )
         checks["firestore"] = {"ok": True}
     except asyncio.TimeoutError:
         checks["firestore"] = {"ok": False, "error": "timeout"}
     except Exception as exc:
-        log_json("WARNING", "readiness_firestore_failed", errorType=type(exc).__name__, errorMessage=str(exc)[:300])
+        log_json(
+            "WARNING",
+            "readiness_firestore_failed",
+            errorType=type(exc).__name__,
+            errorMessage=str(exc)[:300],
+        )
         checks["firestore"] = {"ok": False, "error": "unavailable"}
 
     all_ok = all(item.get("ok") is True for item in checks.values())
@@ -417,14 +473,18 @@ async def rex_chat(
     uid: str = Depends(require_authenticated_uid),
 ):
     """Primary child-companion conversation with persistent memory per hero."""
-    raw_hero_id = req.heroId or req.childId or req.hero_id or req.child_id or "hero_guest"
+    raw_hero_id = (
+        req.heroId or req.childId or req.hero_id or req.child_id or "hero_guest"
+    )
     try:
         hero_id = validate_hero_id(raw_hero_id)
     except ValueError:
         raise HTTPException(status_code=400, detail="Invalid heroId")
 
     # A blocking Firestore read: keep it off the event loop.
-    household_id = await run_in_threadpool(authorize_household_access, req.householdId, uid)
+    household_id = await run_in_threadpool(
+        authorize_household_access, req.householdId, uid
+    )
 
     kid_name = req.heroName or req.childName
     app_state = req.appState or {}
@@ -445,7 +505,9 @@ async def rex_chat(
             app_state=app_state,
             uid=uid,
         )
-        if result.parent_note and ("error" in result.parent_note.lower() or "402" in result.parent_note):
+        if result.parent_note and (
+            "error" in result.parent_note.lower() or "402" in result.parent_note
+        ):
             raise HTTPException(
                 status_code=503,
                 detail="Rex companion service unavailable",
@@ -497,7 +559,9 @@ async def rex_audio(
         raise HTTPException(status_code=400, detail="Invalid heroId")
 
     try:
-        household_id = await run_in_threadpool(authorize_household_access, householdId, uid)
+        household_id = await run_in_threadpool(
+            authorize_household_access, householdId, uid
+        )
     except HTTPException:
         await audio.close()
         raise

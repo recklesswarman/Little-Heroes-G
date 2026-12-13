@@ -9,18 +9,15 @@ Roles:
   • Encourages completing real-life chores that unlock magical shrines and toy box rewards
   • Operates autonomously as a subagent under Rex or as a standalone guide endpoint
 """
+
 from __future__ import annotations
 
-import json
 import logging
 import os
-
-logger = logging.getLogger(__name__)
-from typing import Any, Optional
+from typing import Optional
 from pydantic import BaseModel, Field
 
 from google.antigravity import Agent, LocalAgentConfig, types
-from schemas import AgentUnavailableError
 
 logger = logging.getLogger("little_heroes_agy.quest_guide")
 
@@ -31,15 +28,15 @@ class QuestGuideResponse(BaseModel):
     )
     recommended_waypoint_id: Optional[str] = Field(
         default=None,
-        description="ID of the recommended waypoint (e.g. 'wp_wake_up', 'wp_morning_teeth', 'wp_night_teeth', 'wp_bedtime')"
+        description="ID of the recommended waypoint (e.g. 'wp_wake_up', 'wp_morning_teeth', 'wp_night_teeth', 'wp_bedtime')",
     )
     unlocked_biome: Optional[str] = Field(
         default=None,
-        description="Name of biome to highlight (e.g. 'Dino Meadow', 'Crystal Spire', 'Sky Sanctuary')"
+        description="Name of biome to highlight (e.g. 'Dino Meadow', 'Crystal Spire', 'Sky Sanctuary')",
     )
     required_habit_or_chore: Optional[str] = Field(
         default=None,
-        description="Real-life positive action needed to clear this waypoint (e.g. 'Brush evening teeth', 'Put away toys')"
+        description="Real-life positive action needed to clear this waypoint (e.g. 'Brush evening teeth', 'Put away toys')",
     )
 
 
@@ -78,10 +75,13 @@ async def get_quest_guidance(
     hero_name: str,
     level: int,
     completed_waypoints: list[str],
-    current_waypoint_id: Optional[str] = None
+    current_waypoint_id: Optional[str] = None,
 ) -> QuestGuideResponse:
     """Standalone helper to generate personalized quest map advice."""
-    use_vertex = os.environ.get("USE_VERTEX", "false").lower() in ("true", "1") or not os.environ.get("GEMINI_API_KEY")
+    use_vertex = os.environ.get("USE_VERTEX", "false").lower() in (
+        "true",
+        "1",
+    ) or not os.environ.get("GEMINI_API_KEY")
     model_name = os.environ.get(
         "GEMINI_MODEL",
         "gemini-2.5-flash" if use_vertex else "gemini-3.8-flash",
@@ -89,7 +89,10 @@ async def get_quest_guidance(
     auth_kwargs = (
         {
             "vertex": True,
-            "project": os.environ.get("GOOGLE_CLOUD_PROJECT", os.environ.get("PROJECT_ID", "little-heroes-quest-8842")),
+            "project": os.environ.get(
+                "GOOGLE_CLOUD_PROJECT",
+                os.environ.get("PROJECT_ID", "little-heroes-quest-8842"),
+            ),
             "location": os.environ.get("GOOGLE_CLOUD_LOCATION", "us-central1"),
         }
         if use_vertex
@@ -133,5 +136,5 @@ async def get_quest_guidance(
         guidance_text=f"Onward {hero_name}! The Path of Valor awaits your courage. Check the quest map for your next shiny badge!",
         recommended_waypoint_id=current_waypoint_id or "wp_night_teeth",
         unlocked_biome="Dino Meadow",
-        required_habit_or_chore="Daily Adventure Quest"
+        required_habit_or_chore="Daily Adventure Quest",
     )
