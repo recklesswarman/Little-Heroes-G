@@ -3,6 +3,15 @@ import { auth, ensureAuthReady, getFirebaseFunctions } from "../config/firebase.
 import { store } from "../state/store.js";
 import { buildFallbackMicroQuests } from "../../shared/fallbackMicroQuests.js";
 
+function getActiveHouseholdCode() {
+  try {
+    const code = store.getState()?.household?.syncCode;
+    return typeof code === "string" && code.trim() ? code.trim().toUpperCase() : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 /**
  * Service to call server-side Firebase Cloud Functions powered by Gemini 3.7 Flash (@google/genai).
  */
@@ -115,7 +124,12 @@ class CloudFunctionsService {
     }
 
     try {
-      const result = await callable(params);
+      await ensureAuthReady();
+      const resolvedHouseholdCode = params?.householdCode || getActiveHouseholdCode();
+      const result = await callable({
+        ...params,
+        ...(resolvedHouseholdCode ? { householdCode: resolvedHouseholdCode } : {})
+      });
       return result.data;
     } catch (err) {
       console.error("Cloud function verifyChoreSubmission error:", {
@@ -210,7 +224,12 @@ class CloudFunctionsService {
     }
 
     try {
-      const result = await callable(params);
+      await ensureAuthReady();
+      const resolvedHouseholdCode = params?.householdCode || getActiveHouseholdCode();
+      const result = await callable({
+        ...params,
+        ...(resolvedHouseholdCode ? { householdCode: resolvedHouseholdCode } : {})
+      });
       return result.data;
     } catch (err) {
       console.warn("Cloud function generateDailyMicroQuests error, falling back:", err);
