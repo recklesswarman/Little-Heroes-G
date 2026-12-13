@@ -3,7 +3,7 @@
 import { onCall, HttpsError } from "firebase-functions/v2/https";
 import { GoogleGenAI } from "@google/genai";
 import { getApps, initializeApp } from "firebase-admin/app";
-import { FieldValue, getFirestore, Timestamp } from "firebase-admin/firestore";
+import { getFirestore, Timestamp } from "firebase-admin/firestore";
 import {
   CHAT_SAFETY_SETTINGS, TECHNICAL_REASONS, cleanTopics, describeReplyShape, companionSafetyRule, guardChildMessage, guardCompanionReply, safeCompanionLine,
 } from "./storyEngine/companionGuard";
@@ -173,23 +173,39 @@ export async function handleChatWithPet(
   const db = deps.db || getFirestore();
   const householdRef = db.collection("households").doc(householdCode);
 
-  const memberSnap = await householdRef.collection("members").doc(uid).get();
+  const isTrackedHero = Boolean(heroId && heroId !== "Little Hero");
+  let settingsErr: unknown = null;
+  const settingsPromise = isTrackedHero
+    ? db
+        .collection("heroes")
+        .doc(heroId)
+        .collection("settings")
+        .doc("aiCompanion")
+        .get()
+        .catch((err) => {
+          settingsErr = err;
+          return null;
+        })
+    : Promise.resolve(null);
+
+  const [memberSnap, householdHeroSnap, settingsDoc] = await Promise.all([
+    householdRef.collection("members").doc(uid).get(),
+    householdRef.collection("heroes").doc(heroId).get(),
+    settingsPromise,
+  ]);
   if (!memberSnap.exists) {
     throw new HttpsError("permission-denied", "Caller is not a household member.");
   }
 
-  const householdHeroSnap = await householdRef.collection("heroes").doc(heroId).get();
   let ownsHero = householdHeroSnap.exists;
   if (!ownsHero) {
-    const householdSnap = await householdRef.get();
+    const [householdSnap, legacyHeroSnap] = await Promise.all([
+      householdRef.get(),
+      db.collection("heroes").doc(heroId).get(),
+    ]);
     const householdData = householdSnap.exists ? (householdSnap.data() as Record<string, unknown>) : undefined;
-    ownsHero = householdHasHero(householdData, heroId);
-  }
-  if (!ownsHero) {
-    const legacyHeroSnap = await db.collection("heroes").doc(heroId).get();
-    if (legacyHeroSnap.exists && legacyHeroSnap.data()?.parentUid === uid) {
-      ownsHero = true;
-    }
+    ownsHero = householdHasHero(householdData, heroId) ||
+      Boolean(legacyHeroSnap.exists && legacyHeroSnap.data()?.parentUid === uid);
   }
   if (!ownsHero) {
     throw new HttpsError("permission-denied", "Hero does not belong to this household.");
@@ -267,18 +283,13 @@ export async function handleChatWithPet(
       tone: "energetic"
     };
 
-    try {
-      if (heroId && heroId !== "Little Hero") {
-        const settingsDoc = await db.collection("heroes").doc(heroId).collection("settings").doc("aiCompanion").get();
-        if (settingsDoc.exists) {
-          parentRules = { ...parentRules, ...(settingsDoc.data() as any) };
-        }
-      }
-    } catch (parentErr) {
+    if (settingsErr) {
       logWarn("parent_rules_lookup_error", "Parent rules retrieval notice", {
         requestId,
-        error: errorSummary(parentErr),
+        error: errorSummary(settingsErr),
       });
+    } else if (settingsDoc?.exists) {
+      parentRules = { ...parentRules, ...(settingsDoc.data() as any) };
     }
 
     // GUARDRAIL A: Master Companion Switch
@@ -304,30 +315,57 @@ export async function handleChatWithPet(
       };
     }
 
-    // GUARDRAIL D: Daily Screen-Time Chat Turns Limit
-    if (heroId && heroId !== "Little Hero" && (parentRules.maxDailyTurns ?? 30) < 999) {
-      try {
-        const startOfDay = new Date();
-        startOfDay.setHours(0, 0, 0, 0);
-        const todayTurnsSnap = await db
-          .collection("heroes")
-          .doc(heroId)
-          .collection("chatHistory")
-          .where("createdAt", ">=", Timestamp.fromDate(startOfDay))
-          .get();
+    // GUARDRAIL D & Conversational Memory: Fetch daily turn count and recent history in parallel
+    const contents: Array<{ role: "user" | "model"; parts: Array<{ text: string }> }> = [];
+    if (isTrackedHero) {
+      const chatColl = db.collection("heroes").doc(heroId).collection("chatHistory");
+      const maxDailyTurns = parentRules.maxDailyTurns ?? 30;
 
-        const userTurnsToday = todayTurnsSnap.docs.filter((d) => d.data().role === "user").length;
-        if (userTurnsToday >= (parentRules.maxDailyTurns ?? 30)) {
-          return {
-            reply: "*Happy wave!* We had so much fun chatting today! Let's rest our screens now and go play in the real world, Little Hero!"
-          };
-        }
-      } catch (turnsErr) {
-        logWarn("chat_turns_lookup_error", "Turns lookup notice", {
-          requestId,
-          error: errorSummary(turnsErr),
+      const dailyTurnsPromise = maxDailyTurns < 999
+        ? (() => {
+            const startOfDay = new Date();
+            startOfDay.setHours(0, 0, 0, 0);
+            return chatColl
+              .where("role", "==", "user")
+              .where("createdAt", ">=", Timestamp.fromDate(startOfDay))
+              .count()
+              .get()
+              .then((countSnap) => countSnap.data().count)
+              .catch((turnsErr) => {
+                logWarn("chat_turns_lookup_error", "Turns lookup notice", {
+                  requestId,
+                  error: errorSummary(turnsErr),
+                });
+                return 0;
+              });
+          })()
+        : Promise.resolve(0);
+
+      const historyPromise = chatColl
+        .orderBy("createdAt", "desc")
+        .limit(4)
+        .get()
+        .then((historySnap) =>
+          historySnap.docs.reverse().map((doc) => ({
+            role: doc.data().role as "user" | "model",
+            parts: [{ text: (doc.data().text || "") as string }],
+          }))
+        )
+        .catch((histErr) => {
+          logWarn("chat_history_lookup_error", "Chat history lookup notice", {
+            requestId,
+            error: errorSummary(histErr),
+          });
+          return [] as Array<{ role: "user" | "model"; parts: Array<{ text: string }> }>;
         });
+
+      const [userTurnsToday, historyTurns] = await Promise.all([dailyTurnsPromise, historyPromise]);
+      if (maxDailyTurns < 999 && userTurnsToday >= maxDailyTurns) {
+        return {
+          reply: "*Happy wave!* We had so much fun chatting today! Let's rest our screens now and go play in the real world, Little Hero!"
+        };
       }
+      contents.push(...historyTurns);
     }
 
     // 3. Dynamic Persona System Instruction
@@ -371,32 +409,7 @@ You are ${pet.name}, a ${pet.personality} talking to ${childName} (ages 5–8).
       injectedSystemInstruction += `\nREADING LEVEL: ${READING_LEVEL_HINTS[rawReadingLevel]}.`;
     }
 
-    // 4. Conversational Memory: Fetch recent chat history
-    const contents: Array<{ role: "user" | "model"; parts: Array<{ text: string }> }> = [];
-    try {
-      if (heroId && heroId !== "Little Hero") {
-        const historySnap = await db
-          .collection("heroes")
-          .doc(heroId)
-          .collection("chatHistory")
-          .orderBy("createdAt", "desc")
-          .limit(4)
-          .get();
-
-        const historyTurns = historySnap.docs.reverse().map((doc) => ({
-          role: doc.data().role as "user" | "model",
-          parts: [{ text: (doc.data().text || "") as string }],
-        }));
-        contents.push(...historyTurns);
-      }
-    } catch (histErr) {
-      logWarn("chat_history_lookup_error", "Chat history lookup notice", {
-        requestId,
-        error: errorSummary(histErr),
-      });
-    }
-
-    // Contextual prompt injection if a specific habit quest is active
+    // 4. Contextual prompt injection if a specific habit quest is active
     const promptContext = currentHabit
       ? `[Active Quest: ${currentHabit}] Child says: "${message}"`
       : message;
@@ -487,22 +500,25 @@ You are ${pet.name}, a ${pet.personality} talking to ${childName} (ages 5–8).
       }
     }
 
-    // 6. Save conversation turn to Firestore asynchronously
+    // 6. Save conversation turn to Firestore in a single batch with monotonic timestamps
     try {
-      if (heroId && heroId !== "Little Hero") {
+      if (isTrackedHero) {
         const chatColl = db.collection("heroes").doc(heroId).collection("chatHistory");
-        await chatColl.add({
+        const nowMs = Date.now();
+        const batch = db.batch();
+        batch.set(chatColl.doc(), {
           role: "user",
           text: message,
-          createdAt: FieldValue.serverTimestamp(),
+          createdAt: Timestamp.fromMillis(nowMs),
         });
-        await chatColl.add({
+        batch.set(chatColl.doc(), {
           role: "model",
           text: replyText,
           petId: selectedPet,
           petName: pet.name,
-          createdAt: FieldValue.serverTimestamp(),
+          createdAt: Timestamp.fromMillis(nowMs + 1),
         });
+        await batch.commit();
       }
     } catch (saveErr) {
       logWarn("chat_history_save_error", "Could not save chat history to Firestore", {
