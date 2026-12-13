@@ -1,0 +1,54 @@
+name: PR Preview Deploy
+
+# Gives every pull request its own shareable, auto-expiring preview link
+# (a Firebase Hosting preview channel on the SAME project/site used by
+# firebase-hosting-deploy.yml) so changes can be viewed before merging to
+# main, without touching the "live" channel that deploy.yml / that
+# workflow manage. Unlike the live classic-hosting channel, this build is
+# the REAL app (vite build), served at the preview URL's own root, and
+# deployed with firebase.preview.json swapped in for firebase.json -- that
+# alternate config drops the production "/" -> App Hosting redirect (which
+# would otherwise just bounce every preview straight to the live site) but
+# keeps the same SPA rewrite / cache headers / API rewrites as production.
+# firebase.json itself is never modified; the swap only happens inside this
+# ephemeral checkout.
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+
+concurrency:
+  group: "pr-preview-${{ github.event.pull_request.number }}"
+  cancel-in-progress: true
+
+jobs:
+  preview:
+    if: github.event.pull_request.head.repo.full_name == github.repository
+    permissions:
+      checks: write
+      contents: read
+      pull-requests: write
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Set up Node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: "npm"
+      - name: Install dependencies
+        run: npm ci
+      - name: Build app (served at preview URL root, not the GitHub Pages base path)
+        env:
+          VITE_BASE_PATH: "/"
+        run: npm run build
+      - name: Use preview hosting config (drops the prod redirect-to-canonical rule)
+        run: cp firebase.preview.json firebase.json
+      - name: Deploy preview channel
+        uses: FirebaseExtended/action-hosting-deploy@500ac625ca2dd40cbd15f7659af953801858032a # v0.11.0
+        with:
+          repoToken: "${{ secrets.GITHUB_TOKEN }}"
+          firebaseServiceAccount: "${{ secrets.FIREBASE_SERVICE_ACCOUNT }}"
+          projectId: little-heroes-quest-8842
+          expires: 7d
