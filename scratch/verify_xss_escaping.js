@@ -14,6 +14,7 @@ import {
   setActiveAdminTab,
   setSelectedAnalyticsKidIdForTest
 } from '../src/views/ParentPortalView.js';
+import { renderGiftCrateWidget, renderGiftCrateModal, attachGiftCrateListeners } from '../src/components/GiftCrateModal.js';
 import { firebaseAuth } from '../src/services/firebaseAuthService.js';
 import { parseHabitDeepLinks } from '../src/services/aiDataAssistantService.js';
 
@@ -231,7 +232,138 @@ col.isDefeatModalOpen = originalDefeatOpen;
 col.victoryReward = originalVictoryReward;
 col.defeatInfo = originalDefeatInfo;
 
-console.log('\n--- 8. ParentPortalView escapes cloud-synced household fields across tabs ---');
+console.log('\n--- 8. GiftCrateModal escapes cloud-synced fields and removes inline onclick handlers ---');
+const CRATE_ID_MARKER = 'c1" data-canary="crate-id-breakout';
+const COMFORT_MARKER = '<span data-canary="comfort-tag">x</span>';
+const REFILL_MARKER = '<span data-canary="refill-tag">y</span>';
+const CATEGORY_MARKER = 'gear" data-canary="cat-attr"><span data-canary="cat-tag">g</span>';
+
+store.state.activeView = 'dashboard';
+store.state.pendingGiftCrates = [{
+  id: CRATE_ID_MARKER,
+  targetChildProfile: 'all',
+  unboxed: false,
+  openedByHeroIds: [],
+  category: CATEGORY_MARKER,
+  item: {
+    name: 'Gift Item',
+    category: CATEGORY_MARKER,
+    comfortBuffLabel: COMFORT_MARKER,
+    statRefillTarget: REFILL_MARKER,
+    petVoiceLine: 'Yay!'
+  }
+}];
+store.state.activeUnboxingCrateId = CRATE_ID_MARKER;
+
+const widgetHtml = renderGiftCrateWidget();
+assert(widgetHtml.length > 0, 'renderGiftCrateWidget renders banner for pending crate');
+assert(!widgetHtml.includes(CRATE_ID_MARKER), 'renderGiftCrateWidget escapes activeCrate.id attribute breakout');
+assert(!widgetHtml.includes('onclick='), 'renderGiftCrateWidget emits no inline onclick handlers');
+assert(widgetHtml.includes('data-gift-crate-action="open"'), 'renderGiftCrateWidget uses data-gift-crate-action="open"');
+
+const unopenedModalHtml = renderGiftCrateModal();
+assert(unopenedModalHtml.length > 0, 'renderGiftCrateModal renders unopened crate modal');
+assert(!unopenedModalHtml.includes(CRATE_ID_MARKER), 'unopened GiftCrateModal escapes crate.id attribute breakout');
+assert(!unopenedModalHtml.includes(CATEGORY_MARKER), 'unopened GiftCrateModal normalizes/escapes category');
+assert(!unopenedModalHtml.includes('onclick='), 'unopened GiftCrateModal emits no inline onclick handlers');
+assert(unopenedModalHtml.includes('data-gift-crate-action="unbox"'), 'unopened GiftCrateModal uses data-gift-crate-action="unbox"');
+
+// Opened state
+store.state.pendingGiftCrates[0].unboxed = true;
+store.state.pendingGiftCrates[0].openedByHeroIds = [store.state.selectedHero.id];
+const openedModalHtml = renderGiftCrateModal();
+assert(openedModalHtml.length > 0, 'renderGiftCrateModal renders opened crate modal');
+assert(!openedModalHtml.includes(CRATE_ID_MARKER), 'opened GiftCrateModal escapes crate.id in data-crate-id');
+assert(!openedModalHtml.includes(COMFORT_MARKER), 'opened GiftCrateModal escapes item.comfortBuffLabel');
+assert(!openedModalHtml.includes(REFILL_MARKER), 'opened GiftCrateModal escapes item.statRefillTarget');
+assert(!openedModalHtml.includes(REFILL_MARKER.toUpperCase()), 'opened GiftCrateModal escapes uppercased item.statRefillTarget');
+assert(!openedModalHtml.includes(CATEGORY_MARKER), 'opened GiftCrateModal does not emit raw category marker');
+assert(!openedModalHtml.includes('onclick='), 'opened GiftCrateModal emits no inline onclick handlers');
+assert(openedModalHtml.includes('data-crate-category="gear"'), 'opened GiftCrateModal falls back unknown category to gear');
+assert(openedModalHtml.includes('Use My New 3D GEAR!'), 'opened GiftCrateModal renders safe normalized category label');
+assert(openedModalHtml.includes(escapeHtml(COMFORT_MARKER)), 'opened GiftCrateModal includes escaped comfortBuffLabel');
+assert(openedModalHtml.includes(escapeHtml(REFILL_MARKER.toUpperCase())), 'opened GiftCrateModal includes escaped uppercased statRefillTarget');
+
+// Malformed non-string values for statRefillTarget and category must not throw TypeError
+store.state.pendingGiftCrates = [{
+  id: 'crate_malformed',
+  targetChildProfile: 'all',
+  unboxed: true,
+  openedByHeroIds: [store.state.selectedHero.id],
+  category: { bad: true },
+  item: {
+    name: 'Malformed Item',
+    category: 42,
+    statRefillTarget: 12345,
+    petVoiceLine: 'Hello!'
+  }
+}];
+store.state.activeUnboxingCrateId = 'crate_malformed';
+let malformedHtml = '';
+let malformedThrew = false;
+try {
+  malformedHtml = renderGiftCrateModal();
+} catch (err) {
+  malformedThrew = true;
+}
+assert(!malformedThrew, 'renderGiftCrateModal handles non-string category and statRefillTarget without throwing');
+assert(malformedHtml.includes('data-crate-category="gear"'), 'non-string category falls back safely to gear');
+
+// Delegated click listeners work for open, unbox, replay-voice, claim, and close
+store.state.pendingGiftCrates = [{
+  id: 'crate_click_test',
+  targetChildProfile: 'all',
+  unboxed: false,
+  openedByHeroIds: [],
+  category: 'furniture',
+  item: {
+    name: 'Magic Lamp',
+    category: 'furniture',
+    petVoiceLine: 'Woohoo!'
+  }
+}];
+store.state.activeUnboxingCrateId = null;
+document.body.innerHTML = renderGiftCrateWidget();
+attachGiftCrateListeners();
+document.querySelector('[data-gift-crate-action="open"]').click();
+assert(store.state.activeUnboxingCrateId === 'crate_click_test', 'clicking widget banner opens gift crate modal');
+
+document.body.innerHTML = renderGiftCrateModal();
+attachGiftCrateListeners();
+document.querySelector('[data-gift-crate-action="unbox"]').click();
+assert(store.isGiftCrateOpenFor(store.state.pendingGiftCrates[0], store.state.selectedHero.id), 'clicking unbox opens the gift crate');
+
+document.body.innerHTML = renderGiftCrateModal();
+attachGiftCrateListeners();
+let replayedText = null;
+window.speakCompanionText = (text) => { replayedText = text; };
+document.querySelector('[data-gift-crate-action="replay-voice"]').click();
+assert(replayedText === 'Woohoo!', 'clicking replay-voice replays companion voice line');
+
+let navigatedTo = null;
+const originalNavigate = store.navigate;
+store.navigate = (dest) => { navigatedTo = dest; };
+document.querySelector('[data-gift-crate-action="claim"]').click();
+assert(store.state.activeUnboxingCrateId === null, 'clicking claim closes gift crate modal');
+assert(navigatedTo === 'hero_hq', 'clicking claim navigates furniture crate to hero_hq');
+store.navigate = originalNavigate;
+
+store.state.activeUnboxingCrateId = 'crate_click_test';
+document.body.innerHTML = renderGiftCrateModal();
+attachGiftCrateListeners();
+document.querySelector('[data-gift-crate-action="close"]').click();
+assert(store.state.activeUnboxingCrateId === null, 'clicking close button closes gift crate modal');
+
+// Parent-made custom toys sync between devices: their fields are escaped wherever they are drawn.
+{
+  const { readFileSync } = await import('node:fs');
+  const portal = readFileSync(new URL('../src/views/ParentPortalView.js', import.meta.url), 'utf8');
+  const pen = readFileSync(new URL('../src/views/PetPenView.js', import.meta.url), 'utf8');
+  assert(!/\$\{item\.statRefillTarget/.test(portal) && !/data-toy-id="\$\{item\.id\}"/.test(portal), 'Parent Portal custom toy card escapes its refill target and id');
+  assert(!/\$\{\(toy\.statRefillTarget/.test(pen) && !/data-toy-id="\$\{toy\.id\}"/.test(pen) && !/\$\{toy\.emoji \|\|/.test(pen), 'Pet Pen custom toy button escapes its refill target, id and emoji');
+}
+
+console.log('\n--- 9. ParentPortalView escapes cloud-synced household fields across tabs ---');
 {
   const state = store.getState();
   const saved = {
@@ -254,7 +386,7 @@ console.log('\n--- 8. ParentPortalView escapes cloud-synced household fields acr
   };
 
   try {
-    // 8a. Approvals tab
+    // 9a. Approvals tab
     state.pendingApprovals = [
       {
         id: 'req1" data-xss-canary="reqid',
@@ -295,7 +427,7 @@ console.log('\n--- 8. ParentPortalView escapes cloud-synced household fields acr
     assert(approvalsHtml.includes('&lt;b data-xss-canary=&quot;feedback&quot;&gt;Great job&lt;/b&gt;'), 'Approvals tab emits escaped aiFeedback text');
     assert(approvalsHtml.includes('Photo submitted for review.'), 'Approvals tab preserves default fallback when aiFeedback is null');
 
-    // 8b. Tasks tab
+    // 9b. Tasks tab
     state.habitIslands = [];
     state.taskForest = [
       {
@@ -327,7 +459,7 @@ console.log('\n--- 8. ParentPortalView escapes cloud-synced household fields acr
     assert(!tasksHtml.includes('data-task-zone="Task Forest" data-xss-canary="tzone"'), 'Tasks tab escapes t.zone in data-task-zone');
     assert(tasksHtml.includes('All Day') && tasksHtml.includes('star'), 'Tasks tab preserves default fallbacks for icon and timeWindow');
 
-    // 8c. Rewards & Pricing tabs
+    // 9c. Rewards & Pricing tabs
     state.realLifeRewards = [
       {
         id: 'rew1" data-xss-canary="rewid',
@@ -369,7 +501,7 @@ console.log('\n--- 8. ParentPortalView escapes cloud-synced household fields acr
     assert(!pricingHtml.includes('<b data-xss-canary="tname">') && !pricingHtml.includes('<b data-xss-canary="tbadge">'), 'Pricing tab escapes theme name and badgeIcon');
     assert(!pricingHtml.includes('background:url(javascript:alert(1))'), 'Pricing tab rejects non-hex theme primaryColor');
 
-    // 8d. Studio tab custom items
+    // 9d. Studio tab custom items
     state.parentCustomWeapons = [
       {
         id: 'w1" data-xss-canary="wid',
@@ -481,7 +613,7 @@ console.log('\n--- 8. ParentPortalView escapes cloud-synced household fields acr
     assert(!studioHtml.includes('<b data-xss-canary="chstreak">') && !studioHtml.includes('data-chest-id="ch1" data-xss-canary="chid"'), 'Studio escapes hidden chest fields and id');
     assert(!studioHtml.includes('data-landmark-id="lm1" data-xss-canary="lmid"'), 'Studio escapes custom landmark id');
 
-    // 8e. Analytics tab (hero scope header/badge + transaction logs + completion logs)
+    // 9e. Analytics tab (hero scope header/badge + transaction logs + completion logs)
     state.heroes = [
       {
         id: 'hero-analytics-1',
@@ -547,6 +679,9 @@ console.log('\n--- 8. ParentPortalView escapes cloud-synced household fields acr
     setActiveAdminTab('approvals');
   }
 }
+
+console.log('\n(ParentPortalView.js:3775 and ShopView.js:491 were fixed the same way -- verified by direct');
+console.log(' code inspection; not re-exercised here since both require simulating extra UI state/clicks.)');
 
 console.log('\n=============================================');
 console.log(`TEST RESULTS: ${passed} PASSED, ${failed} FAILED`);
