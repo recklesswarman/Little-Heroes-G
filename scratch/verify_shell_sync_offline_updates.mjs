@@ -53,8 +53,12 @@ console.log('\n--- Unified Shell Sync Status, Offline Recovery & Prompted Update
 
 await test('index.html handleChunkOrCacheError preserves SW/Cache when offline and refreshes when online', () => {
   const html = fs.readFileSync('index.html', 'utf8');
-  const scriptMatch = html.match(/<script>([\s\S]*?)<\/script>/);
-  assert.ok(scriptMatch, 'index.html inline bootstrap script must exist');
+  const openTag = '<script>';
+  const closeTag = '</script>';
+  const scriptStart = html.indexOf(openTag);
+  const scriptEnd = scriptStart >= 0 ? html.indexOf(closeTag, scriptStart + openTag.length) : -1;
+  assert.ok(scriptStart >= 0 && scriptEnd > scriptStart, 'index.html inline bootstrap script must exist');
+  const inlineScript = html.slice(scriptStart + openTag.length, scriptEnd);
 
   // Execute the inline script in a lightweight VM sandbox to test offline vs online behavior
   const createSandbox = (onLine) => {
@@ -101,7 +105,7 @@ await test('index.html handleChunkOrCacheError preserves SW/Cache when offline a
       }
     };
     sandbox.window.caches = sandbox.caches;
-    vm.runInNewContext(scriptMatch[1], sandbox);
+    vm.runInNewContext(inlineScript, sandbox);
     assert.equal(typeof sandbox.window.forceAppHardRefresh, 'function', 'manual forceAppHardRefresh escape hatch must remain');
     const origHardRefresh = sandbox.window.forceAppHardRefresh;
     sandbox.window.forceAppHardRefresh = () => {

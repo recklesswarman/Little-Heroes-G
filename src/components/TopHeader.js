@@ -3,7 +3,6 @@ import { Sound } from '../audio/sfx.js';
 import { escapeHtml } from '../utils/escapeHtml.js';
 import { safeImageUrl } from '../utils/safeImageUrl.js';
 import { walletService } from '../services/walletService.js';
-import { firestoreSync } from '../services/firestoreSyncService.js';
 import { CURRENCIES } from '../../shared/ledger/currencies.js';
 import { renderToggleButton } from '../utils/ariaControls.js';
 
@@ -327,7 +326,11 @@ export function attachTopHeaderListeners() {
       syncRetryNotice = '';
       store.notify();
       try {
-        const syncSvc = store.syncService || firestoreSync;
+        let syncSvc = store.syncService;
+        if (!syncSvc) {
+          const mod = await import('../services/firestoreSyncService.js');
+          syncSvc = mod.firestoreSync;
+        }
         if (typeof syncSvc?.syncNow === 'function') {
           await syncSvc.syncNow();
         }
