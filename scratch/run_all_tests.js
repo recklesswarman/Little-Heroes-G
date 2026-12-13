@@ -280,7 +280,9 @@ const testFiles = [
   // Client-side per-child adaptive mastery engine and spaced-repetition router:
   'scratch/verify_adaptive_mastery_engine.mjs',
   // Habit-first dashboard reorder, duplicate removal, and mobile Hero HQ header button:
-  'scratch/verify_dashboard_habit_first.mjs'
+  'scratch/verify_dashboard_habit_first.mjs',
+  // Parallel fridge, calendar, and household fetches + in-flight deduplication:
+  'scratch/verify_parallel_fetches.mjs'
 ];
 
 const TIMEOUT_MS = 180000;
