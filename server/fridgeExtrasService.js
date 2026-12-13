@@ -44,7 +44,8 @@ export function createFridgeExtrasService({ env = process.env, fetchImpl = globa
     if (slot.day === today && slot.value) return slot.value;
     if (slot.day === today && slot.failedAt && now() - slot.failedAt < FAIL_RETRY_MS) return slot.stale || null;
     if (inFlight[name] && inFlight[name].day === today) return inFlight[name].promise;
-    const promise = (async () => {
+    // Start the body after a tick, so even a fetch that throws at once finds `promise` set when `finally` runs.
+    const promise = Promise.resolve().then(async () => {
       try {
         const value = await load();
         slots[name] = { day: today, value, stale: value || slot.stale || null };
@@ -56,7 +57,7 @@ export function createFridgeExtrasService({ env = process.env, fetchImpl = globa
       } finally {
         if (inFlight[name]?.promise === promise) inFlight[name] = null;
       }
-    })();
+    });
     inFlight[name] = { day: today, promise };
     return promise;
   }

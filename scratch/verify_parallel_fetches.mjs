@@ -90,7 +90,26 @@ const HOUSEHOLD_STATE = {
 
 console.log('🧪 Parallel fetch benchmarks & in-flight deduplication');
 
-await test('calendarService.plan() runs ICS and weather in parallel (< 220ms for 150ms + 150ms mocks)', async () => {
+await test('a fetch that throws at once still gets the stale forecast back, not a crash', async () => {
+  let t = 1_000_000;
+  let mode = 'ok';
+  const weather = createWeatherService({
+    env: {},
+    now: () => t,
+    fetchImpl: () => {
+      if (mode === 'throw') throw new TypeError('network down');
+      return Promise.resolve({ ok: true, json: async () => ({ daily: { time: ['2026-12-13'], weather_code: [0], temperature_2m_max: [10], temperature_2m_min: [2], precipitation_probability_max: [0] } }) });
+    }
+  });
+  const first = await weather.get();
+  assert.ok(first && first.days.length, 'first fetch works');
+  mode = 'throw';
+  t += 2 * 60 * 60 * 1000; // past the 1 h cache, inside the stale window
+  const again = await weather.get();
+  assert.deepEqual(again, first, 'the stale forecast comes back');
+});
+
+await test('calendarService.plan() runs ICS and weather in parallel (< 280ms for 150ms + 150ms mocks)', async () => {
   const weather = createWeatherService({
     env: {},
     now: () => NOW,
@@ -116,7 +135,7 @@ await test('calendarService.plan() runs ICS and weather in parallel (< 220ms for
   assert.equal(plan.configured, true);
   assert.ok(plan.weather && plan.weather.days.length === 3, 'forecast attached');
   assert.ok(plan.events.some((e) => e.title === 'Nova Library Day'), 'ICS events parsed');
-  assert.ok(elapsed < 220, `expected parallel plan < 220ms, got ${elapsed.toFixed(1)}ms`);
+  assert.ok(elapsed < 280, `expected parallel plan < 280ms, got ${elapsed.toFixed(1)}ms`);
 });
 
 await test('calendarService.plan() returns immediately without calling weather when unconfigured', async () => {

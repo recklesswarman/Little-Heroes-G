@@ -70,7 +70,8 @@ export function createCalendarService({ env = process.env, fetchImpl = globalThi
     if (cache.events && cache.url === icsUrl && now() - cache.at < CACHE_MS) return cache.events;
     if (inFlight && inFlightUrl === icsUrl) return inFlight;
     inFlightUrl = icsUrl;
-    const p = (async () => {
+    // Start the body after a tick, so even a fetch that throws at once finds `p` set when `finally` runs.
+    const p = Promise.resolve().then(async () => {
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS);
       try {
@@ -92,7 +93,7 @@ export function createCalendarService({ env = process.env, fetchImpl = globalThi
           inFlightUrl = '';
         }
       }
-    })();
+    });
     inFlight = p;
     return p;
   }

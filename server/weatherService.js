@@ -28,7 +28,8 @@ export function createWeatherService({ env = process.env, fetchImpl = globalThis
     if (cache.body && now() - cache.at < TTL_MS) return cache.body;
     if (cache.failedAt && now() - cache.failedAt < FAIL_RETRY_MS) return cache.body && now() - cache.at < STALE_MS ? cache.body : null;
     if (inFlight) return inFlight;
-    const p = (async () => {
+    // Start the body after a tick, so even a fetch that throws at once finds `p` set when `finally` runs.
+    const p = Promise.resolve().then(async () => {
       try {
         const timeZone = env.CALENDAR_TIME_ZONE || env.REPORT_TIME_ZONE || 'America/New_York';
         const res = await fetchImpl(openMeteoUrl({ ...weatherPlaceFromEnv(env), timeZone }), { headers: { Accept: 'application/json' }, signal: AbortSignal.timeout(10000) });
@@ -44,7 +45,7 @@ export function createWeatherService({ env = process.env, fetchImpl = globalThis
       } finally {
         if (inFlight === p) inFlight = null;
       }
-    })();
+    });
     inFlight = p;
     return p;
   }
