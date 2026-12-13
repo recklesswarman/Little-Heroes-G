@@ -467,15 +467,15 @@ export function renderPetPenView() {
             ${customToys.map(toy => `
               <button 
                 class="pen-custom-toy-btn bg-slate-800/80 hover:bg-slate-700 border-2 border-cyan-400/30 hover:border-cyan-400 rounded-2xl p-3 flex flex-col items-center text-center gap-1.5 transition-all active:scale-95 group shadow-md"
-                data-toy-id="${toy.id}"
+                data-toy-id="${escapeHtml(toy.id)}"
                 title="${escapeHtml(toy.desc || toy.name)}"
               >
                 ${toy.modelUrl ? renderInlineModel(toy, { style: 'width:50px;height:50px;background:transparent;', controls: false }) : `
-                  <div class="text-3xl group-hover:scale-115 transition-transform drop-shadow-sm">${toy.emoji || '🎪'}</div>
+                  <div class="text-3xl group-hover:scale-115 transition-transform drop-shadow-sm">${escapeHtml(toy.emoji || '🎪')}</div>
                 `}
                 <span class="font-headline text-xs font-black text-white truncate max-w-full">${escapeHtml(toy.name)}</span>
                 <span class="text-[9px] font-black text-cyan-300 bg-cyan-500/20 px-2 py-0.5 rounded-full border border-cyan-400/30">
-                  +${toy.statRefillAmount || 30} ${(toy.statRefillTarget || 'Joy').toUpperCase()}
+                  +${Number(toy.statRefillAmount) || 30} ${escapeHtml(String(toy.statRefillTarget || 'Joy').toUpperCase())}
                 </span>
               </button>
             `).join('')}
