@@ -279,6 +279,8 @@ const testFiles = [
   'scratch/verify_sanctuary_hub_and_gear_consolidation.mjs',
   // Client-side per-child adaptive mastery engine and spaced-repetition router:
   'scratch/verify_adaptive_mastery_engine.mjs',
+  // Parallel fridge, calendar, and household fetches + in-flight deduplication:
+  'scratch/verify_parallel_fetches.mjs',
   // Unified pet catalog resolution, Sanctuary roster live counts, and switch-modal unlock flows:
   'scratch/verify_pet_catalog_and_unlock_flows.mjs'
 ];
