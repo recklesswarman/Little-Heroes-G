@@ -571,7 +571,7 @@ function _renderAppInternal({ isViewChange = false, deferRouteFocus = false } = 
       ${renderPetLockerModal()}
       ${renderMysterySurpriseModal()}
       ${renderHygieneReminderModal()}
-      ${renderLiveRexWidget()}
+      ${activeView === 'dashboard' && store.isOnboardingFirstQuest?.() ? '' : renderLiveRexWidget()}
       ${renderGiftCrateWidget()}
       ${renderGiftCrateModal()}
     `
