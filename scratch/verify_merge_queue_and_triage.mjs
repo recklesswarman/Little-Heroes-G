@@ -100,10 +100,20 @@ execFileSync(process.execPath, [path.join(repoRoot, 'scripts/verify-workflow-act
   assert.doesNotMatch(freshnessYml, /git\s+push/, 'pr-freshness.yml must never push commits');
 
   const prPreviewYml = readRepoFile('.github/workflows/pr-preview.yml');
-  assert.match(
-    prPreviewYml,
-    /types:\s*\[opened,\s*synchronize,\s*reopened\]/,
-    'pr-preview.yml must not trigger on labeled/unlabeled events'
+  const prPreviewHead = prPreviewYml.slice(0, prPreviewYml.indexOf('\njobs:'));
+  assert.doesNotMatch(
+    prPreviewHead,
+    /^concurrency:/m,
+    'pr-preview.yml must not set workflow-level concurrency (unrelated label changes must not cancel previews)'
+  );
+  assert.ok(
+    prPreviewYml.includes("github.event.action != 'unlabeled'") &&
+      prPreviewYml.includes("(github.event.action != 'labeled' || github.event.label.name == 'preview')"),
+    'pr-preview.yml preview job must ignore non-preview label events (e.g. needs-rebase / has-conflicts)'
+  );
+  assert.ok(
+    prPreviewYml.includes("github.event.action == 'unlabeled' && github.event.label.name == 'preview'"),
+    'pr-preview.yml cleanup job must only react to removal of the preview label'
   );
 }
 

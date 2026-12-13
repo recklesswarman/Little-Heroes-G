@@ -287,6 +287,8 @@ const testFiles = [
   'scratch/verify_subagents_auth_cooldown.mjs',
   // Parallel fridge, calendar, and household fetches + in-flight deduplication:
   'scratch/verify_parallel_fetches.mjs',
+  // Opt-in PR previews ("preview" label) and channel cleanup on close:
+  'scratch/verify_pr_preview_opt_in.mjs',
   // GitHub Merge Queue CI gating, PR freshness triage, stale schedule, and Dependabot grouping:
   'scratch/verify_merge_queue_and_triage.mjs'
 ];
