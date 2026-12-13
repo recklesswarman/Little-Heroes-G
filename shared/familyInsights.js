@@ -34,7 +34,8 @@ function cleanText(value, max = 60) {
 export function recordTime(rec) {
   if (!rec || typeof rec !== 'object') return NaN;
   if (Number.isFinite(rec.timestamp) && rec.timestamp > 1e11) return rec.timestamp;
-  for (const key of ['completedAt', 'dateIso', 'approvedAt', 'timestamp', 'date']) {
+  if (Number.isFinite(rec.openedAt) && rec.openedAt > 1e11) return rec.openedAt;
+  for (const key of ['completedAt', 'dateIso', 'approvedAt', 'openedAt', 'timestamp', 'date']) {
     const v = rec[key];
     if (typeof v === 'string' && v) {
       const t = Date.parse(v);
@@ -114,6 +115,9 @@ export function summarizeHeroWeek(state = {}, hero = {}, { now = Date.now(), day
   const brushSessions = Math.max(brushLogs, battles.length);
   const workouts = arr(state.movementSessionHistory).filter((m) => m && m.heroId === hero.id && inRange(m));
   const workoutMinutes = workouts.reduce((sum, m) => sum + num(m.durationMinutes), 0);
+  const bedtimeStories = arr(hero.bedtimeHistory).filter(inRange).length;
+  const pictureBooksOpened = arr(hero.pictureBookLibrary?.recentlyOpened).filter(inRange).length;
+  const arcadeSessions = arr(hero.arcadeSessionHistory).filter(inRange).length;
 
   const pending = arr(state.pendingApprovals).filter((r) => r && r.kidId === hero.id && (r.status || 'pending') === 'pending');
   const topChores = [...choreTitles.entries()].sort((a, b) => b[1] - a[1]).slice(0, 3).map(([title, count]) => ({ title, count }));
@@ -127,6 +131,9 @@ export function summarizeHeroWeek(state = {}, hero = {}, { now = Date.now(), day
     brushSessions,
     workouts: workouts.length,
     workoutMinutes,
+    bedtimeStories,
+    pictureBooksOpened,
+    arcadeSessions,
     pointsEarned,
     pointsBalance: num(hero.points),
     coinsBalance: num(hero.coins),
@@ -145,6 +152,9 @@ function plural(n, word, many = `${word}s`) {
 export function formatHeroWeek(s) {
   const lines = [`${s.name}: ${plural(s.choresDone, 'chore')} on ${plural(s.activeDays, 'day')}`];
   lines.push(`  Reading sessions: ${s.readingSessions}  |  Brushing: ${s.brushSessions}  |  Workouts: ${s.workouts}${s.workoutMinutes ? ` (${s.workoutMinutes} min)` : ''}`);
+  if (s.bedtimeStories || s.pictureBooksOpened || s.arcadeSessions) {
+    lines.push(`  Bedtime stories: ${s.bedtimeStories || 0}  |  Picture books: ${s.pictureBooksOpened || 0}  |  Arcade: ${s.arcadeSessions || 0}`);
+  }
   lines.push(`  Points earned: ${s.pointsEarned} (balance ${s.pointsBalance})${s.streak > 1 ? `  |  Streak: ${s.streak} days` : ''}`);
   if (s.topChores.length) lines.push(`  Most done: ${s.topChores.map((c) => `${c.title} x${c.count}`).join(', ')}`);
   if (s.pendingChores || s.pendingRewards.length) {

@@ -322,6 +322,7 @@ const defaultState = {
     isScreenTimePaused: false,
     screenTimeLockMessage: 'Rex says: Great job today! Time to play outside or get cozy for bedtime! 🦖🌙',
     arcadeHighScores: {},
+    arcadeSessionHistory: [],
     arcadeCoinsEarnedToday: 0,
     arcadeCoinsLastDate: '',
     dentalBadges: ['enamel_guardian'],
@@ -391,6 +392,7 @@ const defaultState = {
       isScreenTimePaused: false,
       screenTimeLockMessage: 'Rex says: Great job today! Time to play outside or get cozy for bedtime! 🦖🌙',
       arcadeHighScores: {},
+      arcadeSessionHistory: [],
       arcadeCoinsEarnedToday: 0,
       arcadeCoinsLastDate: '',
       dentalBadges: ['enamel_guardian'],
@@ -7911,12 +7913,23 @@ class Store {
       this.addPetTrainingXp(activePet.id, sparksAwarded);
     }
 
+    const nowMs = Date.now();
+    const sessionEntry = {
+      gameId: String(gameId || 'arcade'),
+      score: Math.max(0, Number(score) || 0),
+      timestamp: nowMs,
+      dateIso: new Date(nowMs).toISOString()
+    };
+    const prevArcadeHistory = Array.isArray(h.arcadeSessionHistory) ? h.arcadeSessionHistory : [];
+    h.arcadeSessionHistory = [sessionEntry, ...prevArcadeHistory].slice(0, 50);
+
     // Match in this.state.heroes
     const matchedHero = (this.state.heroes || []).find(hero => hero.id === h.id);
     if (matchedHero) {
       matchedHero.coins = h.coins;
       matchedHero.arcadeCoinsEarnedToday = h.arcadeCoinsEarnedToday;
       matchedHero.arcadeCoinsLastDate = h.arcadeCoinsLastDate;
+      matchedHero.arcadeSessionHistory = [...h.arcadeSessionHistory];
     }
 
     this.saveState();
@@ -9445,6 +9458,7 @@ class Store {
       isScreenTimePaused: false,
       screenTimeLockMessage: 'Rex says: Great job today! Time to play outside or get cozy for bedtime! 🦖🌙',
       arcadeHighScores: {},
+      arcadeSessionHistory: [],
       arcadeCoinsEarnedToday: 0,
       arcadeCoinsLastDate: '',
       dentalBadges: ['enamel_guardian'],
@@ -10088,6 +10102,17 @@ class Store {
           companionTurnsDate: resolve('companionTurnsDate', cloudH.companionTurnsDate, cloudH.companionTurnsDate ?? localH?.companionTurnsDate ?? ''),
           screenTimeLockMessage: resolve('screenTimeLockMessage', cloudH.screenTimeLockMessage, cloudH.screenTimeLockMessage || localH?.screenTimeLockMessage || DEFAULT_SCREEN_TIME_LOCK_MESSAGE),
           arcadeHighScores: cloudH.arcadeHighScores || localH?.arcadeHighScores || {},
+          arcadeSessionHistory: (() => {
+            const byKey = new Map();
+            [...(localH?.arcadeSessionHistory || []), ...(cloudH.arcadeSessionHistory || [])].forEach((entry, idx) => {
+              if (!entry || typeof entry !== 'object') return;
+              const k = `${entry.gameId || 'arcade'}_${entry.timestamp || entry.dateIso || idx}`;
+              if (!byKey.has(k)) byKey.set(k, entry);
+            });
+            return Array.from(byKey.values())
+              .sort((a, b) => (Number(b.timestamp) || new Date(b.dateIso || 0).getTime() || 0) - (Number(a.timestamp) || new Date(a.dateIso || 0).getTime() || 0))
+              .slice(0, 50);
+          })(),
           arcadeCoinsEarnedToday: cloudH.arcadeCoinsEarnedToday !== undefined ? Number(cloudH.arcadeCoinsEarnedToday) : (localH?.arcadeCoinsEarnedToday ?? 0),
           arcadeCoinsLastDate: cloudH.arcadeCoinsLastDate || localH?.arcadeCoinsLastDate || '',
           inventory: Array.from(new Set([...(localH?.inventory || []), ...(cloudH.inventory || [])])).filter(id => !deletedCustomItemIdsSet.has(id)),
