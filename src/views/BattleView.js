@@ -11,7 +11,7 @@ import { DIGITAL_REWARDS_CATALOG } from '../data/digitalRewardsCatalog.js';
 import { getBattleCoachAdvice } from '../services/heroAgentService.js';
 import { resolvePublicAssetUrl } from '../utils/assetUrl.js';
 import { safeConfetti } from '../utils/safeConfetti.js';
-import { speakHype } from '../services/announcerService.js';
+import { speakHype, maybeSpeakIdleEncouragement, resetAnnouncerHitCounter } from '../services/announcerService.js';
 import { resolveSettingValue } from '../data/parentSettingsSchema.js';
 import { sensorPermissionService } from '../services/sensorPermissionService.js';
 import { renderPermissionPrimerCard } from '../components/PermissionPrimerCard.js';
@@ -531,6 +531,22 @@ function destroyBattleVideoPip() {
     const root = document.getElementById('battle-video-pip-root');
     if (root && typeof root.remove === 'function') root.remove();
   }
+}
+
+// Duck the PiP song's volume while a hype line speaks (announcerService.js's
+// 'battle-hype-start'/'-end' events) so the line is heard instead of buried
+// under, or talking over, the music. A no-op whenever no PiP song is playing.
+const BATTLE_VIDEO_DUCK_VOLUME = 25;
+const BATTLE_VIDEO_NORMAL_VOLUME = 100;
+function duckBattleVideoForHype() {
+  try { battleVideoPlayer?.setVolume?.(BATTLE_VIDEO_DUCK_VOLUME); } catch { /* PiP song not playing */ }
+}
+function restoreBattleVideoVolume() {
+  try { battleVideoPlayer?.setVolume?.(BATTLE_VIDEO_NORMAL_VOLUME); } catch { /* PiP song not playing */ }
+}
+if (typeof window !== 'undefined') {
+  window.addEventListener('battle-hype-start', duckBattleVideoForHype);
+  window.addEventListener('battle-hype-end', restoreBattleVideoVolume);
 }
 
 function cancelBattleIntro() {
@@ -2285,6 +2301,7 @@ export function startBattle({ manualMode = false } = {}) {
   isCompanionSpeakingNow = false;
   lastCompanionSpeechEndMs = 0;
   lastCompanionSpeechText = '';
+  resetAnnouncerHitCounter();
   updateBattlePreflightOverlay();
 
   const isExplicit = hasExplicitBossSelection || store.state?.hasExplicitBossSelection || store.state?.selectedBossId === 'sugar_boss';
@@ -2465,6 +2482,7 @@ export function startBattle({ manualMode = false } = {}) {
     secondsRemaining--;
 
     store.updateColosseumTimer(secondsRemaining, totalDuration);
+    if (secondsRemaining > 0) maybeSpeakIdleEncouragement();
 
     // F1. Minty Shield 1Hz Lifecycle & Uptime Tracking
     const liveShield = hanaBattle3DService.mintyShieldState || hanaBattle3DService.mintyShield;
