@@ -44,8 +44,41 @@ const LOCAL_ONLY_STATE_KEYS = new Set([
   'activeHygieneReminder',
   'bossColosseum',
   'aiQuests',
-  'heroAiQuestsMap'
+  'heroAiQuestsMap',
+  // The bedtime story being read right now belongs to the device reading it. Each act
+  // carries an inline picture (about 700 KB), so syncing it filled most of the 1 MiB
+  // household document, and other devices only ever overwrote it with their own copy.
+  'activeBedtimeStory'
 ]);
+
+// Session-only keys that older builds wrote into stateSnapshot: every push deletes them
+// so the cloud copy (with its inline pictures) leaves the household document.
+export const RETIRED_SNAPSHOT_KEYS = ['activeBedtimeStory'];
+
+const INLINE_IMAGE_MIN_CHARS = 4096;
+const isFieldSentinel = (v) => Boolean(v && typeof v === 'object' && (v._methodName || v.__op));
+
+/**
+ * Last-resort trim: removes every inline picture (a data: URL longer than 4 KB) anywhere
+ * in a sanitized push payload, in place. Small inline icons stay. Returns how many it removed.
+ */
+export function stripInlineImagesDeep(val) {
+  let removed = 0;
+  const walk = (node) => {
+    if (!node || typeof node !== 'object' || isFieldSentinel(node)) return;
+    if (Array.isArray(node)) { node.forEach(walk); return; }
+    for (const [k, v] of Object.entries(node)) {
+      if (typeof v === 'string' && v.length > INLINE_IMAGE_MIN_CHARS && v.startsWith('data:')) {
+        delete node[k];
+        removed += 1;
+      } else {
+        walk(v);
+      }
+    }
+  };
+  walk(val);
+  return removed;
+}
 
 // Keys that are already synced as dedicated top-level fields on households/{CODE}.
 // Writing them inside stateSnapshot too doubled/tripled payload size (~390 KB).
@@ -129,6 +162,13 @@ export function buildCloudStateSnapshot(state, { includeDeletes = true, authorit
       }
       if (!Array.isArray(cleanedHh.parentEmails) || cleanedHh.parentEmails.length === 0) {
         delete cleanedHh.parentEmails;
+      }
+      if (authoritative) {
+        // Who the parents are lives in the server-written top-level fields.
+        delete cleanedHh.parents;
+        delete cleanedHh.parentUids;
+        delete cleanedHh.parentEmails;
+        delete cleanedHh.pendingParentEmails;
       }
       snapshot.household = cleanedHh;
       return;
@@ -976,13 +1016,19 @@ class FirestoreSyncService {
         revokedDeviceIds: state.revokedDeviceIds || []
       };
 
-      // Only include parentUids / parentEmails when non-empty so non-parent devices never
-      // overwrite Firestore's parent claims with [] (which triggers permission-denied).
-      if (Array.isArray(state.household?.parentUids) && state.household.parentUids.length > 0) {
-        pushPayload.parentUids = state.household.parentUids;
-      }
-      if (Array.isArray(state.household?.parentEmails) && state.household.parentEmails.length > 0) {
-        pushPayload.parentEmails = state.household.parentEmails;
+      // Only include parentUids / parentEmails in legacy mode (and when non-empty) so non-parent
+      // devices never overwrite Firestore's parent claims with [] and authoritative/migrating
+      // pushes never trip isAllowedAuthoritativeHouseholdUpdate in firestore.rules.
+      // In a ledger household the parent roster is the server's: a stale device must never send it back.
+      if (isAuthoritative) delete pushPayload.parents;
+
+      if (!isAuthoritative) {
+        if (Array.isArray(state.household?.parentUids) && state.household.parentUids.length > 0) {
+          pushPayload.parentUids = state.household.parentUids;
+        }
+        if (Array.isArray(state.household?.parentEmails) && state.household.parentEmails.length > 0) {
+          pushPayload.parentEmails = state.household.parentEmails;
+        }
       }
 
       if (!isAuthoritative) {
@@ -1009,6 +1055,8 @@ class FirestoreSyncService {
         for (const key of DOMAIN_STATE_KEY_SET) pushPayload.stateSnapshot[key] = deleteField();
       }
 
+      for (const key of RETIRED_SNAPSHOT_KEYS) pushPayload.stateSnapshot[key] = deleteField();
+
       const sanitized = sanitizeForFirestore(pushPayload);
 
       // Each hero also carries its own copy of its stories (with the same base64 pictures).
@@ -1016,7 +1064,8 @@ class FirestoreSyncService {
       stripHeroStoryImages(sanitized);
 
       // Guard against Firestore's 1 MiB document size ceiling (which throws invalid-argument):
-      // warn at 750 KB, and if payload > 850 KB strip inline data:image/ blobs from savedHeroCards & bedtimeStoryLibrary.
+      // warn at 750 KB, and if payload > 850 KB strip inline data:image/ blobs from savedHeroCards & bedtimeStoryLibrary,
+      // then from anywhere else if it is still over 850 KB.
       try {
         const approxBytes = JSON.stringify(sanitized).length;
         const householdCode = this.currentCode || 'unknown';
@@ -1039,6 +1088,8 @@ class FirestoreSyncService {
             }
             if (Array.isArray(sanitized.taskCompletionLogs)) sanitized.taskCompletionLogs = sanitized.taskCompletionLogs.slice(0, 50);
             if (Array.isArray(sanitized.taskLedgerLogs)) sanitized.taskLedgerLogs = sanitized.taskLedgerLogs.slice(0, 50);
+            // Still too big: drop every inline picture left anywhere, so the write can't fail.
+            if (JSON.stringify(sanitized).length > 850_000) stripInlineImagesDeep(sanitized);
           }
           const trimmedBytes = trimmed ? JSON.stringify(sanitized).length : approxBytes;
           console.warn(JSON.stringify({
