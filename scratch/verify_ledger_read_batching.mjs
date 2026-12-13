@@ -305,6 +305,7 @@ async function run() {
       { heroId: 'hero_2', starting: { coins: 100, points: 50, level: 1 } }
     );
     assert.equal(openRetry.alreadyDone, true);
+    assert.equal(openRetry.txnId, openRes.txnId);
 
     // 2. closeWallet (1 pre-tx + 1 tx = 2)
     const closeRes = await measure(
@@ -315,6 +316,15 @@ async function run() {
       { heroId: 'hero_2', clientUuid: 'close_1' }
     );
     assert.equal(closeRes.alreadyDone, false);
+    const closeRetry = await measure(
+      'closeWallet (idempotent retry)',
+      { preTx: 1, tx: 1, total: 2 },
+      PARENT_AUTH,
+      'closeWallet',
+      { heroId: 'hero_2', clientUuid: 'close_1' }
+    );
+    assert.equal(closeRetry.alreadyDone, true);
+    assert.equal(closeRetry.txnId, closeRes.txnId);
 
     // 3a. recordActivity (non-habit, non-task -> 1 pre-tx + 1 tx = 2)
     const mathRes = await measure(
