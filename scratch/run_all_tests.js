@@ -46,6 +46,7 @@ const testFiles = [
   'scratch/verify_parent_panel_tabs_render.js',
   'scratch/verify_parent_panel_pr1.mjs',
   'scratch/verify_parent_panel_pr2.mjs',
+  'scratch/verify_sync_payload_size.mjs',
   'scratch/verify_parent_settings_schema.mjs',
   'scratch/verify_studio_delivery_targeting.mjs',
   'scratch/verify_studio_image_budget.mjs',
@@ -194,6 +195,7 @@ const testFiles = [
   'scratch/verify_number_dash_pictures.mjs',
   // Pi voices: Kokoro bedtime story voice with words lighting up, Moonshine fast reading check:
   'scratch/verify_pi_voice_extras.mjs',
+  'scratch/verify_battle_hype_voice.mjs',
   // Screen checks on the Pi after each deploy (Fridge Display + kid screens, Playwright):
   'scratch/verify_pi_screen_checks.mjs',
   // Fridge mode toggle in the header (tablets become the Fridge Display, saved per device):
@@ -217,6 +219,8 @@ const testFiles = [
   'scratch/verify_ledger_parity.mjs',
   // Phase 6: One canonical App Hosting link, retired-host redirects, Pi kiosk URL & cache headers:
   'scratch/verify_phase6_one_link.mjs',
+  // Progressive quest-first starter dashboard & milestone-gated unlock:
+  'scratch/verify_progressive_starter_dashboard.mjs',
   // Backend health probes (/readyz, /health) and global error boundaries:
   'scratch/verify_backend_health_and_errors.mjs',
   // Native JSON structured logging across Express, Functions, Ledger, Worker, and Python AGY:
@@ -241,6 +245,8 @@ const testFiles = [
   'scratch/verify_canvas_helpers.mjs',
   // Fail-closed safety moderation and structured fallback telemetry across all 5 modules:
   'scratch/verify_fail_closed_safety_telemetry.mjs',
+  // Server-managed co-parent invites and automatic email discovery:
+  'scratch/verify_coparent_invites.mjs',
   // Structured usage logs and threshold ntfy alerts across all 5 runtimes:
   'scratch/verify_usage_logs_and_ntfy_alerts.mjs',
   // Auth wall modal & join validation hardening:
@@ -255,6 +261,8 @@ const testFiles = [
   'scratch/verify_stream_lifecycle_supervisor.mjs',
   // Accessibility: native buttons and stretched primary-action cards (WCAG 2.2 SC 2.1.1, 4.1.2, 2.4.7):
   'scratch/verify_a11y_native_buttons.mjs',
+  // Global focus-visible ring tokens, no bare outline suppression, no mouse-click button rings (WCAG 2.2 SC 2.4.7):
+  'scratch/verify_focus_visible_tokens.mjs',
   // Slim catalog serialization, lightweight navigate() persistence, and 350ms debounced cloud sync:
   'scratch/verify_slim_catalog_and_debounced_sync.mjs',
   // Shared form field and accessible image helpers + static accessibility regression scan:
@@ -272,7 +280,17 @@ const testFiles = [
   // Guided first-visit hero setup wizard & inline profile editing:
   'scratch/verify_onboarding_and_inline_profile_edit.mjs',
   // Sanctuary hub consolidation, unified 4-slot gear state, legacy redirects & ProfileView theme dedup:
-  'scratch/verify_sanctuary_hub_and_gear_consolidation.mjs'
+  'scratch/verify_sanctuary_hub_and_gear_consolidation.mjs',
+  // Client-side per-child adaptive mastery engine and spaced-repetition router:
+  'scratch/verify_adaptive_mastery_engine.mjs',
+  // Raspberry Pi systemd OnFailure alerts, strict exits, fridge kiosk supervision & deploy hardening:
+  'scratch/verify_pi_alerts_and_strict_exits.mjs',
+  // Subagent auth, hero ownership, and pre-AI cooldown hardening:
+  'scratch/verify_subagents_auth_cooldown.mjs',
+  // Parallel fridge, calendar, and household fetches + in-flight deduplication:
+  'scratch/verify_parallel_fetches.mjs',
+  // Opt-in PR previews ("preview" label) and channel cleanup on close:
+  'scratch/verify_pr_preview_opt_in.mjs'
 ];
 
 const TIMEOUT_MS = 180000;
