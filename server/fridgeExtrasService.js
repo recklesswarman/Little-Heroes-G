@@ -42,20 +42,29 @@ async function geminiKidFact(events) {
 export function createFridgeExtrasService({ env = process.env, fetchImpl = globalThis.fetch, now = () => Date.now(), kidFact = geminiKidFact } = {}) {
   // One slot per extra: { day, value, failedAt }
   const slots = { space: {}, history: {}, sun: {} };
+  const inFlight = { space: null, history: null, sun: null };
 
   async function daily(name, today, load) {
     const slot = slots[name];
     if (slot.day === today && slot.value) return slot.value;
     if (slot.day === today && slot.failedAt && now() - slot.failedAt < FAIL_RETRY_MS) return slot.stale || null;
-    try {
-      const value = await load();
-      slots[name] = { day: today, value, stale: value || slot.stale || null };
-      return value;
-    } catch (err) {
-      logger.warn(`Fridge ${name} unavailable`, { event: 'fridge_extras_unavailable', slot: name, error: String(err?.message || err).slice(0, 300) });
-      slots[name] = { day: today, value: null, failedAt: now(), stale: slot.value || slot.stale || null };
-      return slots[name].stale;
-    }
+    if (inFlight[name] && inFlight[name].day === today) return inFlight[name].promise;
+    // Start the body after a tick, so even a fetch that throws at once finds `promise` set when `finally` runs.
+    const promise = Promise.resolve().then(async () => {
+      try {
+        const value = await load();
+        slots[name] = { day: today, value, stale: value || slot.stale || null };
+        return value;
+      } catch (err) {
+        logger.warn(`Fridge ${name} unavailable`, { event: 'fridge_extras_unavailable', slot: name, error: String(err?.message || err).slice(0, 300) });
+        slots[name] = { day: today, value: null, failedAt: now(), stale: slot.value || slot.stale || null };
+        return slots[name].stale;
+      } finally {
+        if (inFlight[name]?.promise === promise) inFlight[name] = null;
+      }
+    });
+    inFlight[name] = { day: today, promise };
+    return promise;
   }
 
   /** { space, history, sun } for today; any of them may be null. Never throws. */
