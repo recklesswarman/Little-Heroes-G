@@ -1,6 +1,7 @@
 import './setup_mock_env.js';
-import { startBattle, abandonBattleIfRunning, attachBattleListeners } from '../src/views/BattleView.js';
+import { renderBattleView, startBattle, abandonBattleIfRunning, attachBattleListeners } from '../src/views/BattleView.js';
 import { store } from '../src/state/store.js';
+import { Sound } from '../src/audio/sfx.js';
 
 let passed = 0, failed = 0;
 function assert(cond, msg) {
@@ -71,6 +72,120 @@ const introTimeout = pendingIntroTimeouts.find(t => t.delay >= 1000);
 assert(Boolean(introTimeout), 'Re-entering the Battle view scheduled the PiP video intro delay before auto-starting the battle');
 introTimeout.fn();
 assert(activeIntervals.size >= 3, `Re-entering the Battle view after an abandoned fight auto-starts a new battle once the intro delay elapses - got ${activeIntervals.size} intervals`);
+
+abandonBattleIfRunning();
+
+// --- Parent video settings, PiP controls & audio coordination ---
+const rhythmCalls = [];
+const realStartRhythm = Sound.startBattleRhythm;
+const realStopRhythm = Sound.stopBattleRhythm;
+Sound.startBattleRhythm = (...args) => { rhythmCalls.push('start'); return realStartRhythm.apply(Sound, args); };
+Sound.stopBattleRhythm = (...args) => { rhythmCalls.push('stop'); return realStopRhythm.apply(Sound, args); };
+
+// 1. Disabled PiP launches immediately with no #battle-video-pip-root and starts rhythm audio.
+activeIntervals.clear();
+rhythmCalls.length = 0;
+store.updateParentSettings({ battleVideoEnabled: false, battleVideoIntroDelaySec: 15 });
+window.location.search = '';
+window.location.href = 'http://localhost/';
+attachBattleListeners();
+assert(activeIntervals.size >= 3, 'When battleVideoEnabled is false, battle launches immediately without intro delay');
+assert(!document.getElementById('battle-video-pip-root'), 'When battleVideoEnabled is false, #battle-video-pip-root is not mounted');
+assert(rhythmCalls.includes('start'), 'When battleVideoEnabled is false, Sound.startBattleRhythm() runs');
+abandonBattleIfRunning();
+
+// 2. Custom battleVideoIntroDelaySec (5s) schedules a 5000ms intro timeout when no URL override is set.
+activeIntervals.clear();
+rhythmCalls.length = 0;
+store.updateParentSettings({ battleVideoEnabled: true, battleVideoIntroDelaySec: 5 });
+window.location.search = '';
+window.location.href = 'http://localhost/';
+const customDelayTimeouts = [];
+const realSetTimeoutCustom = global.setTimeout;
+global.setTimeout = (fn, delay) => {
+  customDelayTimeouts.push({ fn, delay });
+  return realSetTimeoutCustom(() => {}, 1 << 30);
+};
+attachBattleListeners();
+global.setTimeout = realSetTimeoutCustom;
+const customIntro = customDelayTimeouts.find(t => t.delay === 5000);
+assert(Boolean(customIntro), 'Custom battleVideoIntroDelaySec=5 schedules a 5000ms intro timeout');
+assert(activeIntervals.size === 0, 'Battle does not start before custom 5s intro delay elapses');
+
+// 3. Tapping #battle-video-skip-btn starts battle immediately and hides the skip button,
+//    while unmuted YouTube PiP prevents Sound.startBattleRhythm() collision.
+const skipBtn = document.getElementById('battle-video-skip-btn');
+assert(Boolean(skipBtn) && !skipBtn.className.includes('hidden'), '#battle-video-skip-btn is rendered and visible while battleIntroPending is true');
+rhythmCalls.length = 0;
+skipBtn.click();
+assert(activeIntervals.size >= 3, 'Clicking #battle-video-skip-btn starts the battle immediately');
+assert(skipBtn.className.includes('hidden'), '#battle-video-skip-btn hides once the battle starts');
+assert(!rhythmCalls.includes('start'), 'Unmuted YouTube PiP prevents Sound.startBattleRhythm() from colliding on startBattle()');
+
+// 4. Tapping #battle-video-mute-btn before YT.Player is ready persists mute into playerVars & onReady and starts rhythm.
+const muteBtn = document.getElementById('battle-video-mute-btn');
+assert(Boolean(muteBtn), '#battle-video-mute-btn is rendered inside the PiP control strip');
+rhythmCalls.length = 0;
+muteBtn.click();
+assert(rhythmCalls.includes('start'), 'Muting YouTube PiP starts Sound.startBattleRhythm() during an active battle');
+
+let lastPlayerOpts = null;
+const playerCalls = [];
+window.YT = {
+  Player: class MockYTPlayer {
+    constructor(elId, opts) {
+      lastPlayerOpts = opts;
+      this.elId = elId;
+      this.opts = opts;
+      this.mute = () => playerCalls.push('mute');
+      this.unMute = () => playerCalls.push('unMute');
+      this.destroy = () => playerCalls.push('destroy');
+      this.setVolume = () => {};
+      this.getPlayerState = () => 1;
+      if (opts?.events?.onReady) opts.events.onReady({ target: this });
+    }
+  }
+};
+if (typeof window.onYouTubeIframeAPIReady === 'function') {
+  window.onYouTubeIframeAPIReady();
+}
+assert(lastPlayerOpts?.playerVars?.mute === 1, 'Pre-ready mute click is persisted into YT.Player playerVars.mute=1');
+assert(playerCalls.includes('mute'), 'Pre-ready mute click is applied via player.mute() in onReady');
+
+// 5. Unmuting YouTube PiP silences rhythm; clicking #rhythm-toggle-btn silences YouTube and starts rhythm.
+rhythmCalls.length = 0;
+playerCalls.length = 0;
+muteBtn.click();
+assert(playerCalls.includes('unMute'), 'Clicking #battle-video-mute-btn again calls battleVideoPlayer.unMute()');
+assert(rhythmCalls.includes('stop') && !rhythmCalls.includes('start'), 'Unmuting YouTube PiP calls Sound.stopBattleRhythm()');
+
+// Render battle view DOM so #rhythm-toggle-btn exists and attach its listener.
+const appRoot = document.getElementById('app') || document.body;
+appRoot.innerHTML = renderBattleView();
+attachBattleListeners();
+const rhythmBtn = document.getElementById('rhythm-toggle-btn');
+rhythmCalls.length = 0;
+playerCalls.length = 0;
+rhythmBtn.click();
+assert(playerCalls.includes('mute'), 'Clicking #rhythm-toggle-btn while YouTube is unmuted mutes YouTube');
+assert(rhythmCalls.includes('start'), 'Clicking #rhythm-toggle-btn starts Sound.startBattleRhythm()');
+
+// Unmute YouTube again, then fail all 4 video IDs -- PiP should hide and rhythm should resume.
+muteBtn.click();
+rhythmCalls.length = 0;
+for (let i = 0; i < 4; i++) {
+  if (lastPlayerOpts?.events?.onError) lastPlayerOpts.events.onError();
+}
+assert(!document.getElementById('battle-video-pip-root'), 'When all 4 YouTube video IDs fail, #battle-video-pip-root is removed');
+assert(rhythmCalls.includes('start'), 'When all 4 YouTube video IDs fail during an active battle, Sound.startBattleRhythm() resumes');
+
+// Cleanup globals & settings
+delete window.YT;
+Sound.startBattleRhythm = realStartRhythm;
+Sound.stopBattleRhythm = realStopRhythm;
+store.updateParentSettings({ battleVideoEnabled: true, battleVideoIntroDelaySec: 15 });
+window.location.search = realLocationSearch;
+window.location.href = 'http://localhost/?battleVideoDelay=0';
 
 abandonBattleIfRunning();
 global.setInterval = realSetInterval;

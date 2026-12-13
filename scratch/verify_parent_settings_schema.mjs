@@ -43,30 +43,49 @@ await check('every schema entry has a valid default, a section and a label', asy
 await check('getParentSetting falls back to the one default for missing or bad values', async () => {
   const ps = store.state.parentSettings;
   delete ps.tone; delete ps.bedtimeHour; delete ps.maxDailyTurns; delete ps.focusAreas;
+  delete ps.battleVideoEnabled; delete ps.battleVideoIntroDelaySec;
   expect(store.getParentSetting('tone') === 'energetic', `tone=${store.getParentSetting('tone')}`);
   expect(store.getParentSetting('bedtimeHour') === 20, 'bedtime default');
   expect(store.getParentSetting('maxDailyTurns') === 30, 'turns default');
+  expect(store.getParentSetting('battleVideoEnabled') === true, 'battleVideoEnabled default');
+  expect(store.getParentSetting('battleVideoIntroDelaySec') === 15, 'battleVideoIntroDelaySec default');
   expect(JSON.stringify(store.getParentSetting('focusAreas')) === '["brushing_teeth","cleaning_toys"]', 'focus default');
   ps.tone = 'grumpy';
   expect(store.getParentSetting('tone') === 'energetic', 'bad tone not replaced by the default');
+  ps.battleVideoIntroDelaySec = 99;
+  expect(store.getParentSetting('battleVideoIntroDelaySec') === 15, 'out-of-range battleVideoIntroDelaySec not replaced by default');
   ps.focusAreas = ['drinking_water', 'retired_tag'];
   expect(JSON.stringify(store.getParentSetting('focusAreas')) === '["drinking_water"]', 'unknown tags not dropped');
   ps.companionEnabled = 'yes'; // older "anything but false is on"
   expect(store.getParentSetting('companionEnabled') === true, 'legacy truthy switch');
-  delete ps.tone; delete ps.focusAreas; delete ps.companionEnabled;
+  delete ps.tone; delete ps.focusAreas; delete ps.companionEnabled; delete ps.battleVideoIntroDelaySec;
 });
 
 await check('updateParentSettings drops values that are not allowed and keeps the rest', async () => {
   const realWarn = console.warn; let warned = '';
   console.warn = (...a) => { warned += a.join(' '); };
   try {
-    store.updateParentSettings({ tone: 'gentle', maxDailyTurns: 12345, restrictedTopics: ['spiders'] });
+    store.updateParentSettings({
+      tone: 'gentle',
+      maxDailyTurns: 12345,
+      battleVideoEnabled: false,
+      battleVideoIntroDelaySec: 5,
+      restrictedTopics: ['spiders']
+    });
+    store.updateParentSettings({
+      battleVideoEnabled: 'nope',
+      battleVideoIntroDelaySec: 45
+    });
   } finally { console.warn = realWarn; }
   const ps = store.getState().parentSettings;
   expect(ps.tone === 'gentle', 'valid tone not saved');
   expect(ps.maxDailyTurns !== 12345, 'invalid turn limit saved');
+  expect(ps.battleVideoEnabled === false, 'valid battleVideoEnabled not saved or overwritten by invalid value');
+  expect(ps.battleVideoIntroDelaySec === 5, 'valid battleVideoIntroDelaySec not saved or overwritten by invalid value');
   expect(JSON.stringify(ps.restrictedTopics) === '["spiders"]', 'non-schema key not passed through');
   expect(/maxDailyTurns/.test(warned), 'no warning for the dropped key');
+  expect(/battleVideoEnabled/.test(warned) && /battleVideoIntroDelaySec/.test(warned), 'no warning for dropped video settings');
+  store.updateParentSettings({ battleVideoEnabled: true, battleVideoIntroDelaySec: 15 });
 });
 
 await check('getCompanionRules reads through the schema', async () => {
@@ -80,7 +99,7 @@ await check('each section of Safety & Sliders renders its own controls', async (
     security: ['parent-setting-pin-input'],
     kids: ['kid-diff-btn'],
     rex: ['admin-companion-enabled-toggle', 'admin-rex-autolisten-toggle', 'companion-tone-btn', 'companion-turns-btn', 'companion-focus-tag-btn', 'companion-bedtime-btn', 'admin-restricted-topics-input', 'rex-voice-select-btn', 'admin-test-rex-voice-btn'],
-    routines: ['ar-duration-btn', 'motion-sensitivity-btn', 'companion-phrases-section'],
+    routines: ['ar-duration-btn', 'motion-sensitivity-btn', 'admin-battle-video-enabled-toggle', 'battle-video-delay-btn', 'companion-phrases-section'],
     maintenance: ['admin-settings-clear-pending-btn', 'credits-section']
   };
   const ctx = { heroes: store.getState().heroes, settings: store.getState().parentSettings };

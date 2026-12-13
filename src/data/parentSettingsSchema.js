@@ -122,6 +122,25 @@ export const PARENT_SETTINGS_SCHEMA = Object.freeze([
       { value: 'high', label: 'High' }
     ],
     ui: { className: 'motion-sensitivity-btn', dataAttr: 'data-motion-sensitivity', columns: 3, tone: 'primary' }
+  },
+  {
+    key: 'battleVideoEnabled', section: 'routines', type: 'toggle', default: true,
+    label: 'Brushing Song Video (YouTube PiP)',
+    hint: 'Shows a kid brushing song video before and during battle. YouTube embeds may show external ads; turn this off to play only the equipped battle track.',
+    ui: { id: 'admin-battle-video-enabled-toggle', on: '✓ On', off: 'Off' }
+  },
+  {
+    key: 'battleVideoIntroDelaySec', section: 'routines', type: 'choice', default: 15,
+    range: { min: 0, max: 30 },
+    label: 'Song Intro Delay',
+    hint: 'How long the brushing song plays before the battle timer starts. Choose 0s to start right away.',
+    options: [
+      { value: 0, label: '0s (Instant)' },
+      { value: 5, label: '5s' },
+      { value: 10, label: '10s' },
+      { value: 15, label: '15s (Default)' }
+    ],
+    ui: { className: 'battle-video-delay-btn', dataAttr: 'data-battle-video-delay', columns: 4, tone: 'primary' }
   }
 ]);
 

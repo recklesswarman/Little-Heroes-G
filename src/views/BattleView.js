@@ -90,6 +90,12 @@ let battleVideoCurrentId = null;
 let battleVideoPlayer = null;
 let battleIntroPending = false;
 let battleIntroTimeoutId = null;
+let battleIntroCountdownTimeoutId = null;
+let battleIntroRemainingSec = 0;
+let pendingBattleLaunchOpts = null;
+let isBattleVideoMuted = false;
+let isBattleVideoFailed = false;
+let isBattleVideoMounted = false;
 
 export function setExplicitBossSelection(val = true) {
   hasExplicitBossSelection = val;
@@ -403,12 +409,130 @@ function checkLaserToothbrushEquipped() {
   return getActiveCombatWeapon().hasWeapon;
 }
 
+function isBattleVideoEnabled() {
+  return resolveSettingValue('battleVideoEnabled', store.getState()?.parentSettings || {}) !== false;
+}
+
 function getBattleVideoIntroDelayMs() {
   if (typeof window !== 'undefined' && window.location?.search) {
-    const override = parseFloat(new URLSearchParams(window.location.search).get('battleVideoDelay'));
-    if (Number.isFinite(override) && override >= 0) return override * 1000;
+    const raw = new URLSearchParams(window.location.search).get('battleVideoDelay');
+    if (raw !== null) {
+      const override = parseFloat(raw);
+      if (Number.isFinite(override) && override >= 0) return override * 1000;
+    }
   }
-  return DEFAULT_BATTLE_VIDEO_INTRO_DELAY_SEC * 1000;
+  const delaySec = resolveSettingValue('battleVideoIntroDelaySec', store.getState()?.parentSettings || {});
+  const safeSec = Number.isFinite(delaySec) && delaySec >= 0 ? delaySec : DEFAULT_BATTLE_VIDEO_INTRO_DELAY_SEC;
+  return safeSec * 1000;
+}
+
+function isBattleVideoAudioActive() {
+  return isBattleVideoEnabled() && isBattleVideoMounted && !isBattleVideoFailed && !isBattleVideoMuted;
+}
+
+function syncRhythmToggleButtonUi() {
+  if (typeof document === 'undefined') return;
+  const rhythmBtn = document.getElementById('rhythm-toggle-btn');
+  if (!rhythmBtn) return;
+  const effectiveOn = isRhythmBeatActive && !isBattleVideoAudioActive();
+  rhythmBtn.setAttribute('aria-pressed', String(effectiveOn));
+  const icon = rhythmBtn.querySelector('span');
+  if (icon) icon.textContent = effectiveOn ? 'music_note' : 'music_off';
+}
+
+function syncBattleVideoControlsUi() {
+  if (typeof document === 'undefined') return;
+  const skipBtn = document.getElementById('battle-video-skip-btn');
+  if (skipBtn) {
+    if (battleIntroPending) {
+      skipBtn.classList.remove('hidden');
+      skipBtn.classList.add('flex');
+    } else {
+      skipBtn.classList.add('hidden');
+      skipBtn.classList.remove('flex');
+    }
+  }
+  const introLabel = document.getElementById('battle-video-intro-label');
+  if (introLabel) {
+    if (battleIntroPending && battleIntroRemainingSec > 0) {
+      introLabel.textContent = `Song Intro · ${battleIntroRemainingSec}s`;
+      introLabel.classList.remove('hidden');
+    } else {
+      introLabel.classList.add('hidden');
+    }
+  }
+  const muteBtn = document.getElementById('battle-video-mute-btn');
+  if (muteBtn) {
+    muteBtn.setAttribute('aria-pressed', String(isBattleVideoMuted));
+    muteBtn.setAttribute('aria-label', isBattleVideoMuted ? 'Unmute battle song video' : 'Mute battle song video');
+    muteBtn.title = isBattleVideoMuted ? 'Unmute video' : 'Mute video';
+  }
+  const muteIcon = document.getElementById('battle-video-mute-icon');
+  if (muteIcon) {
+    muteIcon.textContent = isBattleVideoMuted ? 'volume_off' : 'volume_up';
+  }
+}
+
+function setBattleVideoMuted(muted, { syncRhythm = true } = {}) {
+  isBattleVideoMuted = Boolean(muted);
+  try {
+    if (isBattleVideoMuted) {
+      battleVideoPlayer?.mute?.();
+    } else {
+      battleVideoPlayer?.unMute?.();
+    }
+  } catch { /* player not ready yet; onReady will apply isBattleVideoMuted */ }
+  syncBattleVideoControlsUi();
+  if (syncRhythm) {
+    if (isBattleVideoMuted) {
+      if (isBattleRunning && isRhythmBeatActive) {
+        Sound.startBattleRhythm();
+      }
+    } else {
+      Sound.stopBattleRhythm();
+    }
+  }
+  syncRhythmToggleButtonUi();
+}
+
+function clearBattleIntroTimers() {
+  if (battleIntroTimeoutId) {
+    clearTimeout(battleIntroTimeoutId);
+    battleIntroTimeoutId = null;
+  }
+  if (battleIntroCountdownTimeoutId) {
+    clearTimeout(battleIntroCountdownTimeoutId);
+    battleIntroCountdownTimeoutId = null;
+  }
+  battleIntroRemainingSec = 0;
+}
+
+function scheduleBattleIntroCountdownTick() {
+  if (battleIntroCountdownTimeoutId) {
+    clearTimeout(battleIntroCountdownTimeoutId);
+    battleIntroCountdownTimeoutId = null;
+  }
+  if (!battleIntroPending || battleIntroRemainingSec <= 1) return;
+  battleIntroCountdownTimeoutId = setTimeout(() => {
+    battleIntroCountdownTimeoutId = null;
+    if (!battleIntroPending) return;
+    battleIntroRemainingSec = Math.max(1, battleIntroRemainingSec - 1);
+    syncBattleVideoControlsUi();
+    if (battleIntroRemainingSec > 1) {
+      scheduleBattleIntroCountdownTick();
+    }
+  }, 1000);
+}
+
+function skipBattleVideoIntro() {
+  if (!battleIntroPending) return;
+  const opts = pendingBattleLaunchOpts || {};
+  clearBattleIntroTimers();
+  battleIntroPending = false;
+  pendingBattleLaunchOpts = null;
+  syncBattleVideoControlsUi();
+  Sound.click();
+  startBattle(opts);
 }
 
 function pickBattleVideoId() {
@@ -445,8 +569,18 @@ function createBattleVideoPlayer() {
   } catch { /* already gone */ }
   battleVideoPlayer = new window.YT.Player('battle-video-pip-player', {
     videoId: battleVideoCurrentId,
-    playerVars: { autoplay: 1, mute: 0, controls: 0, playsinline: 1, modestbranding: 1, rel: 0 },
+    playerVars: { autoplay: 1, mute: isBattleVideoMuted ? 1 : 0, controls: 0, playsinline: 1, modestbranding: 1, rel: 0 },
     events: {
+      onReady: (event) => {
+        const player = event?.target || battleVideoPlayer;
+        try {
+          if (isBattleVideoMuted) {
+            player?.mute?.();
+          } else {
+            player?.unMute?.();
+          }
+        } catch { /* ignore */ }
+      },
       onError: () => retryBattleVideoWithNextId(),
       onStateChange: (event) => setBattleVideoPipToggleIcon(event.data === 1)
     }
@@ -477,7 +611,17 @@ function toggleBattleVideoPip() {
 // mutating the shared default list.
 function retryBattleVideoWithNextId() {
   battleVideoRemainingIds = battleVideoRemainingIds.filter(id => id !== battleVideoCurrentId);
-  if (!battleVideoRemainingIds.length) return; // every video failed -- battle proceeds with no PiP song
+  if (!battleVideoRemainingIds.length) {
+    // Every video failed -- hide the PiP and fall back to synthesized rhythm audio.
+    isBattleVideoFailed = true;
+    isBattleVideoMounted = false;
+    destroyBattleVideoPip({ preserveFailed: true });
+    if (isBattleRunning && isRhythmBeatActive) {
+      Sound.startBattleRhythm();
+    }
+    syncRhythmToggleButtonUi();
+    return;
+  }
   battleVideoCurrentId = pickBattleVideoId();
   createBattleVideoPlayer();
 }
@@ -489,55 +633,92 @@ function retryBattleVideoWithNextId() {
 // triggers a re-render, including startBattle() itself. A body-level node
 // survives every one of those replaces untouched. syncCanvasHudInset()
 // repositions it every render to track the actual HUD height so it never
-// sits under the boss HP card.
+// sits under the boss HP card or Non-Camera Mode pill.
 function ensureBattleVideoPipRoot() {
   if (typeof document === 'undefined' || !document.body) return null;
   let root = document.getElementById('battle-video-pip-root');
   if (!root) {
     root = document.createElement('div');
     root.id = 'battle-video-pip-root';
-    root.className = 'fixed z-45 w-20 h-14 sm:w-28 sm:h-20 rounded-xl overflow-hidden border-2 border-cyan-300/70 shadow-[0_0_14px_rgba(6,182,212,0.55)] bg-slate-950 pointer-events-none';
-    root.style.right = '8px';
-    root.style.top = '160px';
+    root.className = 'fixed z-45 w-40 sm:w-48 rounded-2xl overflow-hidden border-2 border-cyan-400/80 shadow-[0_0_16px_rgba(6,182,212,0.5)] bg-slate-950/95 pointer-events-none flex flex-col';
+    root.style.left = '10px';
+    root.style.top = '172px';
     document.body.appendChild(root);
   }
   return root;
 }
 
 function mountBattleVideoPip() {
+  if (!isBattleVideoEnabled()) {
+    destroyBattleVideoPip();
+    return;
+  }
   const root = ensureBattleVideoPipRoot();
   if (!root) return;
+  isBattleVideoFailed = false;
+  isBattleVideoMounted = true;
   battleVideoRemainingIds = [...BATTLE_VIDEO_IDS];
   battleVideoCurrentId = pickBattleVideoId();
-  // The toggle button is a sibling of the player div, not a child of it --
-  // YT.Player replaces its target element outright when the iframe mounts,
-  // so anything nested inside #battle-video-pip-player would be destroyed
-  // along with it.
+  // The control strip is a sibling of the video frame, not a child of
+  // #battle-video-pip-player -- YT.Player replaces its target element outright
+  // when the iframe mounts, so anything nested inside it would be destroyed.
   root.innerHTML = `
-    <div id="battle-video-pip-player" class="w-full h-full pointer-events-none"></div>
-    <button id="battle-video-pip-toggle" type="button" aria-label="Play or pause the battle song" class="absolute bottom-1 right-1 w-6 h-6 rounded-full bg-slate-950/85 border border-cyan-300/70 flex items-center justify-center text-[11px] pointer-events-auto cursor-pointer">
-      <span id="battle-video-pip-toggle-icon">▶️</span>
-    </button>
+    <div id="battle-video-pip-slot" class="relative w-full aspect-video bg-slate-950 overflow-hidden pointer-events-none">
+      <div id="battle-video-pip-player" class="w-full h-full pointer-events-none"></div>
+      <span id="battle-video-intro-label" class="${battleIntroPending && battleIntroRemainingSec > 0 ? '' : 'hidden'} absolute top-1.5 left-1.5 px-2 py-0.5 rounded-full bg-slate-950/85 border border-cyan-400/50 text-[10px] font-black text-cyan-200 tracking-wide pointer-events-none">Song Intro · ${battleIntroRemainingSec}s</span>
+    </div>
+    <div id="battle-video-pip-controls" class="w-full bg-slate-900/95 border-t border-cyan-400/30 px-2 py-1.5 flex items-center justify-between gap-1.5 pointer-events-auto">
+      <div class="flex items-center gap-1.5">
+        <button id="battle-video-skip-btn" type="button" aria-label="Skip song intro and start battle" class="${battleIntroPending ? 'flex' : 'hidden'} items-center gap-0.5 px-2.5 py-1 rounded-full bg-amber-400 hover:bg-amber-300 text-slate-950 font-headline text-[11px] font-black shadow-xs active:scale-95 transition-all cursor-pointer">
+          <span class="material-symbols-outlined text-sm leading-none">skip_next</span>
+          <span>Skip</span>
+        </button>
+        <button id="battle-video-pip-toggle" type="button" aria-label="Play or pause the battle song" class="w-7 h-7 rounded-full bg-slate-950/90 hover:bg-slate-800 border border-cyan-400/60 flex items-center justify-center text-[11px] active:scale-95 transition-all cursor-pointer">
+          <span id="battle-video-pip-toggle-icon">▶️</span>
+        </button>
+      </div>
+      <button id="battle-video-mute-btn" type="button" aria-pressed="${isBattleVideoMuted}" aria-label="${isBattleVideoMuted ? 'Unmute battle song video' : 'Mute battle song video'}" title="${isBattleVideoMuted ? 'Unmute video' : 'Mute video'}" class="w-7 h-7 rounded-full bg-slate-950/90 hover:bg-slate-800 border border-cyan-400/80 text-cyan-300 flex items-center justify-center active:scale-95 transition-all cursor-pointer">
+        <span id="battle-video-mute-icon" class="material-symbols-outlined text-sm leading-none">${isBattleVideoMuted ? 'volume_off' : 'volume_up'}</span>
+      </button>
+    </div>
   `;
   const toggleBtn = document.getElementById('battle-video-pip-toggle');
-  if (toggleBtn) toggleBtn.onclick = toggleBattleVideoPip;
+  if (toggleBtn) toggleBtn.addEventListener('click', toggleBattleVideoPip);
+  const skipBtn = document.getElementById('battle-video-skip-btn');
+  if (skipBtn) skipBtn.addEventListener('click', skipBattleVideoIntro);
+  const muteBtn = document.getElementById('battle-video-mute-btn');
+  if (muteBtn) {
+    muteBtn.addEventListener('click', () => {
+      Sound.click();
+      setBattleVideoMuted(!isBattleVideoMuted);
+    });
+  }
+  syncBattleVideoControlsUi();
   ensureYouTubeApiLoaded(createBattleVideoPlayer);
-  // Position it immediately against the header that's on screen right now --
+  // Position it immediately against the HUD that's on screen right now --
   // attachBattleListeners()'s own syncCanvasHudInset() call may run before
   // this root even exists (e.g. the async camera-preflight path), so don't
   // wait for the next render to get it out from under the HUD.
   syncCanvasHudInset();
 }
 
-function destroyBattleVideoPip() {
+function destroyBattleVideoPip({ preserveFailed = false } = {}) {
   try {
     battleVideoPlayer?.destroy?.();
   } catch { /* already gone */ }
   battleVideoPlayer = null;
   battleVideoCurrentId = null;
+  isBattleVideoMounted = false;
+  if (!preserveFailed) {
+    isBattleVideoFailed = false;
+    isBattleVideoMuted = false;
+  }
   if (typeof document !== 'undefined') {
     const root = document.getElementById('battle-video-pip-root');
-    if (root && typeof root.remove === 'function') root.remove();
+    if (root) {
+      root.innerHTML = '';
+      if (typeof root.remove === 'function') root.remove();
+    }
   }
 }
 
@@ -547,9 +728,11 @@ function destroyBattleVideoPip() {
 const BATTLE_VIDEO_DUCK_VOLUME = 25;
 const BATTLE_VIDEO_NORMAL_VOLUME = 100;
 function duckBattleVideoForHype() {
+  if (isBattleVideoMuted) return;
   try { battleVideoPlayer?.setVolume?.(BATTLE_VIDEO_DUCK_VOLUME); } catch { /* PiP song not playing */ }
 }
 function restoreBattleVideoVolume() {
+  if (isBattleVideoMuted) return;
   try { battleVideoPlayer?.setVolume?.(BATTLE_VIDEO_NORMAL_VOLUME); } catch { /* PiP song not playing */ }
 }
 if (typeof window !== 'undefined') {
@@ -558,11 +741,9 @@ if (typeof window !== 'undefined') {
 }
 
 function cancelBattleIntro() {
-  if (battleIntroTimeoutId) {
-    clearTimeout(battleIntroTimeoutId);
-    battleIntroTimeoutId = null;
-  }
+  clearBattleIntroTimers();
   battleIntroPending = false;
+  pendingBattleLaunchOpts = null;
   destroyBattleVideoPip();
 }
 
@@ -574,21 +755,35 @@ function cancelBattleIntro() {
 // no-ops -- only the first call per launch starts the clock.
 function scheduleBattleLaunch(opts = {}) {
   if (battleIntroPending) return;
-  const delayMs = getBattleVideoIntroDelayMs();
-  mountBattleVideoPip();
-  // ?battleVideoDelay=0 (set by the test harness, see setup_mock_env.js) skips
-  // the wait entirely so scripted battle-launch flows stay synchronous.
-  if (delayMs <= 0) {
+  if (!isBattleVideoEnabled()) {
+    destroyBattleVideoPip();
     startBattle(opts);
     return;
   }
-  battleIntroPending = true;
+  const delayMs = getBattleVideoIntroDelayMs();
+  pendingBattleLaunchOpts = opts;
+  battleIntroPending = delayMs > 0;
+  battleIntroRemainingSec = delayMs > 0 ? Math.ceil(delayMs / 1000) : 0;
+  mountBattleVideoPip();
+  // ?battleVideoDelay=0 (or parent setting 0s) skips the wait entirely so
+  // scripted battle-launch flows stay synchronous.
+  if (delayMs <= 0) {
+    battleIntroPending = false;
+    pendingBattleLaunchOpts = null;
+    syncBattleVideoControlsUi();
+    startBattle(opts);
+    return;
+  }
   if (battleIntroTimeoutId) clearTimeout(battleIntroTimeoutId);
   battleIntroTimeoutId = setTimeout(() => {
-    battleIntroTimeoutId = null;
+    clearBattleIntroTimers();
     battleIntroPending = false;
-    startBattle(opts);
+    const launchOpts = pendingBattleLaunchOpts || opts;
+    pendingBattleLaunchOpts = null;
+    syncBattleVideoControlsUi();
+    startBattle(launchOpts);
   }, delayMs);
+  scheduleBattleIntroCountdownTick();
 }
 
 // =========================================================================
@@ -736,8 +931,8 @@ export function renderBattleView() {
                     <span>${currentSugarHazard.name}</span>
                   </span>
                 ` : ''}
-                <button id="rhythm-toggle-btn" class="min-w-[44px] min-h-[44px] rounded-full bg-slate-900/90 border-2 border-slate-600 text-sky-400 flex items-center justify-center hover:bg-slate-800 active:scale-95 shadow-sm cursor-pointer" title="Toggle Rhythm" aria-label="Toggle Rhythm">
-                  <span class="material-symbols-outlined text-lg sm:text-xl">${isRhythmBeatActive ? 'music_note' : 'music_off'}</span>
+                <button id="rhythm-toggle-btn" type="button" aria-pressed="${isRhythmBeatActive && !isBattleVideoAudioActive()}" class="min-w-[44px] min-h-[44px] rounded-full bg-slate-900/90 border-2 border-slate-600 text-sky-400 flex items-center justify-center hover:bg-slate-800 active:scale-95 shadow-sm cursor-pointer" title="Toggle Rhythm" aria-label="Toggle Rhythm">
+                  <span class="material-symbols-outlined text-lg sm:text-xl">${isRhythmBeatActive && !isBattleVideoAudioActive() ? 'music_note' : 'music_off'}</span>
                 </button>
                 <button id="camera-flip-btn" class="min-w-[44px] min-h-[44px] rounded-full bg-slate-900/90 border-2 border-amber-400/80 text-amber-300 flex items-center justify-center hover:bg-slate-800 active:scale-95 shadow-sm cursor-pointer" title="Flip Camera" aria-label="Flip Camera">
                   <span class="material-symbols-outlined text-lg sm:text-xl">cameraswitch</span>
@@ -1339,7 +1534,7 @@ async function checkBattlePreflight(mountedCanvas) {
     return;
   }
   const colState = store.getBossColosseumState ? store.getBossColosseumState() : {};
-  if (isBattleRunning || isConcludingVictory || colState.isVictoryModalOpen || colState.isDefeatModalOpen || colState.hasAwardedVictory) {
+  if (isBattleRunning || battleIntroPending || isConcludingVictory || colState.isVictoryModalOpen || colState.isDefeatModalOpen || colState.hasAwardedVictory) {
     return;
   }
 
@@ -1374,18 +1569,25 @@ async function checkBattlePreflight(mountedCanvas) {
 // =========================================================================
 function syncCanvasHudInset() {
   if (typeof document === 'undefined') return;
-  const headerRows = document.getElementById('battle-header-rows');
-  if (!headerRows || typeof headerRows.getBoundingClientRect !== 'function') return;
-  const headerRect = headerRows.getBoundingClientRect();
-  if (!(headerRect.height > 0)) return;
-  // getBoundingClientRect() is already viewport-relative, which is exactly
-  // what the body-level, position:fixed PiP root needs -- this keeps it
-  // clear of the boss HP card on every screen size, phones included,
-  // instead of a fixed CSS offset that only fit one layout.
   const pipRoot = document.getElementById('battle-video-pip-root');
-  if (pipRoot) {
-    pipRoot.style.top = `${Math.ceil(headerRect.bottom + 8)}px`;
-  }
+  if (!pipRoot) return;
+  const pipWindow = document.getElementById('pip-window');
+  const headerRows = document.getElementById('battle-header-rows');
+  const pipWindowRect = pipWindow && typeof pipWindow.getBoundingClientRect === 'function'
+    ? pipWindow.getBoundingClientRect()
+    : null;
+  const headerRect = headerRows && typeof headerRows.getBoundingClientRect === 'function'
+    ? headerRows.getBoundingClientRect()
+    : null;
+  const anchorRect = (pipWindowRect && pipWindowRect.height > 0)
+    ? pipWindowRect
+    : (headerRect && headerRect.height > 0 ? headerRect : null);
+  if (!anchorRect) return;
+  // getBoundingClientRect() is already viewport-relative, which is exactly
+  // what the body-level, position:fixed PiP root needs -- placing it below
+  // the Non-Camera Mode pill on the left keeps the boss and SMILE MAP clear.
+  pipRoot.style.top = `${Math.ceil(anchorRect.bottom + 8)}px`;
+  pipRoot.style.left = `${Math.max(10, Math.floor(anchorRect.left || 10))}px`;
 }
 
 function syncPriorityAlertSlot() {
@@ -2396,7 +2598,12 @@ export function startBattle({ manualMode = false, simulate = false } = {}) {
   if (typeof Sound?.setBattleMusicTrack === 'function') {
     Sound.setBattleMusicTrack(store.getState?.()?.selectedHero?.equippedGear?.music || 'cosmic_pulse');
   }
-  Sound.startBattleRhythm();
+  if (isRhythmBeatActive && !isBattleVideoAudioActive()) {
+    Sound.startBattleRhythm();
+  } else {
+    Sound.stopBattleRhythm();
+  }
+  syncRhythmToggleButtonUi();
   if (isFallbackManualOverride) {
     activateFallbackMode('Hero Shield Mode');
   } else if (sensorPermissionService.isMediaDevicesSupported()) {
@@ -3505,15 +3712,19 @@ export function attachBattleListeners() {
   const rhythmBtn = document.getElementById('rhythm-toggle-btn');
   if (rhythmBtn) {
     rhythmBtn.addEventListener('click', () => {
-      isRhythmBeatActive = !isRhythmBeatActive;
+      const rhythmEffectivelyOn = isRhythmBeatActive && !isBattleVideoAudioActive();
       Sound.click();
-      if (isRhythmBeatActive) {
+      if (!rhythmEffectivelyOn) {
+        isRhythmBeatActive = true;
+        if (isBattleVideoAudioActive()) {
+          setBattleVideoMuted(true, { syncRhythm: false });
+        }
         Sound.startBattleRhythm();
       } else {
+        isRhythmBeatActive = false;
         Sound.stopBattleRhythm();
       }
-      const icon = rhythmBtn.querySelector('span');
-      if (icon) icon.textContent = isRhythmBeatActive ? 'music_note' : 'music_off';
+      syncRhythmToggleButtonUi();
     });
   }
 
