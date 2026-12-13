@@ -217,6 +217,8 @@ const testFiles = [
   'scratch/verify_ledger_parity.mjs',
   // Phase 6: One canonical App Hosting link, retired-host redirects, Pi kiosk URL & cache headers:
   'scratch/verify_phase6_one_link.mjs',
+  // Progressive quest-first starter dashboard & milestone-gated unlock:
+  'scratch/verify_progressive_starter_dashboard.mjs',
   // Backend health probes (/readyz, /health) and global error boundaries:
   'scratch/verify_backend_health_and_errors.mjs',
   // Native JSON structured logging across Express, Functions, Ledger, Worker, and Python AGY:
@@ -276,7 +278,9 @@ const testFiles = [
   // Sanctuary hub consolidation, unified 4-slot gear state, legacy redirects & ProfileView theme dedup:
   'scratch/verify_sanctuary_hub_and_gear_consolidation.mjs',
   // Shared 24-pet persona catalog parity, unified chatWithPet adapter, and per-pet history index:
-  'scratch/verify_pet_personas_and_chat_adapter.mjs'
+  'scratch/verify_pet_personas_and_chat_adapter.mjs',
+  // Client-side per-child adaptive mastery engine and spaced-repetition router:
+  'scratch/verify_adaptive_mastery_engine.mjs'
 ];
 
 const TIMEOUT_MS = 180000;
