@@ -279,6 +279,8 @@ const testFiles = [
   'scratch/verify_sanctuary_hub_and_gear_consolidation.mjs',
   // Client-side per-child adaptive mastery engine and spaced-repetition router:
   'scratch/verify_adaptive_mastery_engine.mjs',
+  // Parallel fridge, calendar, and household fetches + in-flight deduplication:
+  'scratch/verify_parallel_fetches.mjs',
   // Unified shell sync status pill/popover, safe offline recovery, and prompted PWA updates:
   'scratch/verify_shell_sync_offline_updates.mjs'
 ];
