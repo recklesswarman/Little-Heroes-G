@@ -42,12 +42,15 @@ export * from '../../shared/domainSync.js';
 // ---------------------------------------------------------------------------------------
 // Live sync
 
+export const CORE_BOOT_DOMAINS = Object.freeze(['tasks', 'habits']);
+
 let _code = null;
 let _db = null;
 let _fs = firestoreMod;
 let _retryDelayMs = null;
 let _generation = 0;
 const _unsubs = Object.fromEntries(DOMAIN_SUBCOLLECTIONS.map((d) => [d, null]));
+const _requestedDomains = new Set();
 let _active = false;
 let _getState = null;
 const _seen = Object.fromEntries(DOMAIN_SUBCOLLECTIONS.map((d) => [d, false]));
@@ -58,6 +61,29 @@ let _writing = Promise.resolve();
 
 export function isDomainSyncActive() {
   return _active;
+}
+
+export function isDomainAttached(sub) {
+  return Boolean(_active && _unsubs[sub]);
+}
+
+/** Demand-gate helper: attach a deferred subcollection listener when its view opens. */
+export function ensureDomain(sub) {
+  if (!sub || !(sub in DOMAIN_STATE_KEYS)) return false;
+  _requestedDomains.add(sub);
+  if (!_active || !_db || !_code) return false;
+  if (_unsubs[sub]) return true;
+  _attach(sub, _generation);
+  return Boolean(_unsubs[sub]);
+}
+
+export function ensureDomains(subs = []) {
+  if (!Array.isArray(subs)) return false;
+  let attached = false;
+  for (const sub of subs) {
+    if (ensureDomain(sub)) attached = true;
+  }
+  return attached;
 }
 
 /** fn({ domain, stateKey, items }) runs with the merged list when a snapshot arrives. */
@@ -115,10 +141,16 @@ function _attach(sub, gen = _generation) {
  * Start listening to a split household's lists.
  * @param getState  () => the store state, read when a snapshot arrives
  */
-export function start(code, firestoreOverride = null, { getState = null, firestoreApi = null, retryDelayMs = null } = {}) {
+export function start(code, firestoreOverride = null, { getState = null, firestoreApi = null, retryDelayMs = null, domains = null } = {}) {
   const normalized = String(code || '').trim().toUpperCase();
   if (!normalized) return false;
-  if (_active && _code === normalized) return true;
+  if (_active && _code === normalized) {
+    if (Array.isArray(domains)) {
+      for (const sub of domains) ensureDomain(sub);
+    }
+    return true;
+  }
+  const preservedRequested = new Set(_requestedDomains);
   stop();
   const fsApi = firestoreApi || firestoreMod;
   const activeDb = firestoreOverride || (isFirebaseAvailable ? db : null);
@@ -130,7 +162,11 @@ export function start(code, firestoreOverride = null, { getState = null, firesto
   _getState = getState;
   _active = true;
   const gen = ++_generation;
-  for (const sub of DOMAIN_SUBCOLLECTIONS) _attach(sub, gen);
+  const initialSubs = Array.isArray(domains)
+    ? Array.from(new Set([...domains, ...preservedRequested])).filter((sub) => sub in DOMAIN_STATE_KEYS)
+    : DOMAIN_SUBCOLLECTIONS;
+  for (const sub of preservedRequested) _requestedDomains.add(sub);
+  for (const sub of initialSubs) _attach(sub, gen);
   return true;
 }
 
@@ -145,6 +181,7 @@ export function stop() {
     _synced[sub] = new Map();
     _syncedSort[sub] = new Map();
   }
+  _requestedDomains.clear();
   _code = null;
   _db = null;
   _fs = firestoreMod;
@@ -207,9 +244,13 @@ export const domainSyncService = {
   DOMAIN_SUBCOLLECTIONS,
   DOMAIN_STATE_KEY_SET,
   NON_CURRENCY_SUBCOLLECTIONS,
+  CORE_BOOT_DOMAINS,
   LOG_LIMIT,
   isSplitHousehold,
   isDomainSyncActive,
+  isDomainAttached,
+  ensureDomain,
+  ensureDomains,
   subscribe,
   start,
   stop,

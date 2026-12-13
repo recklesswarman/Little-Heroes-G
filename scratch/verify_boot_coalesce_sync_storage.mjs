@@ -87,7 +87,7 @@ console.log('🧪 Running boot coalesce, sync dedup, and storage trim checks...'
 }
 
 // ---------------------------------------------------------------------------
-// 2. applyDomainList microtask batching
+// 2. applyDomainList debounced idle batching & immediate flush
 // ---------------------------------------------------------------------------
 {
   let setItemCalls = 0;
@@ -101,13 +101,16 @@ console.log('🧪 Running boot coalesce, sync dedup, and storage trim checks...'
     store.applyDomainList('habitIslands', [{ id: 'h1', title: 'Habit 1' }]);
     store.applyDomainList('taskCompletionLogs', [{ id: 'l1' }]);
     store.applyDomainList('bedtimeStoryLibrary', [{ id: 's1', title: 'Story 1' }]);
-    assert.equal(setItemCalls, 0, 'applyDomainList defers localStorage writes until microtask flush');
+    assert.equal(setItemCalls, 0, 'applyDomainList defers localStorage writes via debounce');
     await Promise.resolve();
-    assert.equal(setItemCalls, 1, '4 back-to-back applyDomainList calls persist once per microtask');
+    assert.equal(setItemCalls, 0, 'applyDomainList does not write synchronously in microtask');
+    assert.equal(store.flushPendingPersist(), true, 'flushPendingPersist flushes coalesced write immediately');
+    assert.equal(setItemCalls, 1, '4 back-to-back applyDomainList calls persist once');
+    assert.equal(store.flushPendingPersist(), false, 'subsequent flushPendingPersist is a no-op when clean');
   } finally {
     localStorage.setItem = origSetItem;
   }
-  console.log('  ✅ applyDomainList microtask batching passed');
+  console.log('  ✅ applyDomainList debounced batching & immediate flush passed');
 }
 
 // ---------------------------------------------------------------------------

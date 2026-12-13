@@ -3,6 +3,8 @@ import { store } from './state/store.js';
 import { captureFieldDrafts, restoreFieldDrafts } from './utils/fieldDrafts.js';
 import { initTactileSoundEngine } from './audio/sfx.js';
 import { firestoreSync } from './services/firestoreSyncService.js';
+import { walletService } from './services/walletService.js';
+import { domainSyncService } from './services/domainSyncService.js';
 
 // Connect centralized Firestore Sync Service to Store
 store.setSyncService(firestoreSync);
@@ -387,6 +389,7 @@ function _renderAppInternal() {
 
   let mainContent = '';
   let attachViewListeners = () => {};
+  ensureViewDataListeners(activeView);
   // A screen that isn't loaded yet shows a loading card and renders again when it arrives.
   const lazyView = (key, renderName, attachName) => {
     const mod = loadedView(key);
@@ -539,17 +542,63 @@ function _renderAppInternal() {
   applyModelTints(app);
 }
 
+const INVENTORY_VIEWS = new Set([
+  'shop', 'pet_sanctuary', 'pet-sanctuary', 'pet_pen', 'pet-pen',
+  'pet_roster', 'pet_detail', 'pet_bath', 'pet_locker', 'evolution',
+  'hero_hq', 'hero_forge', 'hero-forge', 'profile'
+]);
+const STORY_VIEWS = new Set([
+  'bedtime_sanctuary', 'bedtime-sanctuary', 'bedtime_story', 'bedtime-story',
+  'storybook', 'story_library', 'picture_books'
+]);
+const LOG_VIEWS = new Set([
+  'parent_portal', 'hero_hq', 'hero_forge', 'hero-forge', 'profile'
+]);
+
+function ensureViewDataListeners(activeView) {
+  if (!activeView) return;
+  if (INVENTORY_VIEWS.has(activeView) && typeof walletService.ensureInventory === 'function') {
+    walletService.ensureInventory();
+  }
+  if (STORY_VIEWS.has(activeView) && typeof domainSyncService.ensureDomain === 'function') {
+    domainSyncService.ensureDomain('bedtime_stories');
+  }
+  if (LOG_VIEWS.has(activeView) && typeof domainSyncService.ensureDomain === 'function') {
+    domainSyncService.ensureDomain('task_logs');
+  }
+}
+
+const BOOT_COALESCE_DELAY_MS = 200;
+const BOOT_COALESCE_WINDOW_MS = 2000;
+const bootCoalesceDeadline = Date.now() + BOOT_COALESCE_WINDOW_MS;
+let bootCoalesceActive = true;
+let bootCoalesceTimerId = null;
+
 let lastRenderedView = null;
 let activeTransition = null;
 let renderScheduled = false;
 let renderRafId = null;
 
 function cancelScheduledRender() {
+  if (bootCoalesceTimerId !== null) {
+    clearTimeout(bootCoalesceTimerId);
+    bootCoalesceTimerId = null;
+  }
   if (renderRafId !== null && typeof cancelAnimationFrame === 'function') {
     cancelAnimationFrame(renderRafId);
   }
   renderRafId = null;
   renderScheduled = false;
+}
+
+function endBootCoalescingAndFlush() {
+  bootCoalesceActive = false;
+  if (bootCoalesceTimerId !== null) {
+    clearTimeout(bootCoalesceTimerId);
+    bootCoalesceTimerId = null;
+    renderScheduled = false;
+    flushStateUpdate();
+  }
 }
 
 function applyReadingFontMode() {
@@ -621,6 +670,42 @@ function handleStateUpdate() {
     flushStateUpdate();
     return;
   }
+
+  const currentView = store.getState().activeView;
+  const isViewChange = lastRenderedView !== null && lastRenderedView !== currentView;
+
+  if (isViewChange) {
+    // Never delay view navigation: end boot coalescing and render on the next frame immediately.
+    bootCoalesceActive = false;
+    if (bootCoalesceTimerId !== null) {
+      clearTimeout(bootCoalesceTimerId);
+      bootCoalesceTimerId = null;
+      renderScheduled = false;
+    }
+  }
+
+  // Merge cross-frame startup snapshot notifications into one render during the initial boot window.
+  if (bootCoalesceActive && Date.now() < bootCoalesceDeadline) {
+    if (bootCoalesceTimerId !== null) {
+      clearTimeout(bootCoalesceTimerId);
+    }
+    renderScheduled = true;
+    bootCoalesceTimerId = setTimeout(() => {
+      bootCoalesceTimerId = null;
+      renderScheduled = false;
+      if (typeof requestAnimationFrame === 'function') {
+        renderRafId = requestAnimationFrame(() => {
+          renderRafId = null;
+          flushStateUpdate();
+        });
+      } else {
+        flushStateUpdate();
+      }
+    }, BOOT_COALESCE_DELAY_MS);
+    return;
+  }
+
+  bootCoalesceActive = false;
   if (renderScheduled) return;
   renderScheduled = true;
   renderRafId = requestAnimationFrame(() => {
@@ -628,6 +713,11 @@ function handleStateUpdate() {
     renderRafId = null;
     flushStateUpdate();
   });
+}
+
+if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+  window.addEventListener('pointerdown', endBootCoalescingAndFlush, { passive: true, capture: true });
+  window.addEventListener('keydown', endBootCoalescingAndFlush, { passive: true, capture: true });
 }
 
 // Global Keyboard Escape handler for modals (Modern Web Baseline)
@@ -667,6 +757,7 @@ if (store.getState().isHouseholdConfigured && activeHouseholdCode) {
 // and flush any pending debounced cloud writes before tab backgrounding or unload.
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'hidden') {
+    store.flushPendingPersist();
     firestoreSync.flushPendingPush();
     return;
   }
@@ -676,6 +767,7 @@ document.addEventListener('visibilitychange', () => {
 });
 
 window.addEventListener('pagehide', () => {
+  store.flushPendingPersist();
   firestoreSync.flushPendingPush();
 });
 
@@ -761,6 +853,7 @@ window.addEventListener('popstate', () => {
 
 // Initial Render
 cancelScheduledRender();
+lastRenderedView = store.getState().activeView;
 renderApp();
 
 // Offline support: vite-plugin-pwa service worker (see vite.config.js).

@@ -254,6 +254,9 @@ function renderSecuritySection({ heroes, settings, editingCompanionPhraseId, phr
             </div>
 
             ${(() => {
+              if (typeof walletService.ensureMembers === 'function') {
+                walletService.ensureMembers();
+              }
               const members = walletService.getMembers();
               if (!members || members.length === 0) return '';
               return `
