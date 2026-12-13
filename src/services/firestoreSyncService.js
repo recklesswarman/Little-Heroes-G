@@ -129,6 +129,13 @@ export function buildCloudStateSnapshot(state, { includeDeletes = true, authorit
       if (!Array.isArray(cleanedHh.parentEmails) || cleanedHh.parentEmails.length === 0) {
         delete cleanedHh.parentEmails;
       }
+      if (authoritative) {
+        // Who the parents are lives in the server-written top-level fields.
+        delete cleanedHh.parents;
+        delete cleanedHh.parentUids;
+        delete cleanedHh.parentEmails;
+        delete cleanedHh.pendingParentEmails;
+      }
       snapshot.household = cleanedHh;
       return;
     }
@@ -975,13 +982,19 @@ class FirestoreSyncService {
         revokedDeviceIds: state.revokedDeviceIds || []
       };
 
-      // Only include parentUids / parentEmails when non-empty so non-parent devices never
-      // overwrite Firestore's parent claims with [] (which triggers permission-denied).
-      if (Array.isArray(state.household?.parentUids) && state.household.parentUids.length > 0) {
-        pushPayload.parentUids = state.household.parentUids;
-      }
-      if (Array.isArray(state.household?.parentEmails) && state.household.parentEmails.length > 0) {
-        pushPayload.parentEmails = state.household.parentEmails;
+      // Only include parentUids / parentEmails in legacy mode (and when non-empty) so non-parent
+      // devices never overwrite Firestore's parent claims with [] and authoritative/migrating
+      // pushes never trip isAllowedAuthoritativeHouseholdUpdate in firestore.rules.
+      // In a ledger household the parent roster is the server's: a stale device must never send it back.
+      if (isAuthoritative) delete pushPayload.parents;
+
+      if (!isAuthoritative) {
+        if (Array.isArray(state.household?.parentUids) && state.household.parentUids.length > 0) {
+          pushPayload.parentUids = state.household.parentUids;
+        }
+        if (Array.isArray(state.household?.parentEmails) && state.household.parentEmails.length > 0) {
+          pushPayload.parentEmails = state.household.parentEmails;
+        }
       }
 
       if (!isAuthoritative) {
