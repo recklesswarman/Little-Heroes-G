@@ -125,6 +125,10 @@ class TraceMiddlewareTests(unittest.TestCase):
     VALID_REQ_ID = "req-agy-test-001"
 
     def setUp(self):
+        import main as agy_main
+        # Tracing is the point here, not sign-in (tests/test_auth_and_security.py covers that).
+        agy_main.app.dependency_overrides[agy_main.require_authenticated_uid] = lambda: "test_uid"
+        self.addCleanup(agy_main.app.dependency_overrides.clear)
         self._orig_project = os.environ.get("GOOGLE_CLOUD_PROJECT")
         os.environ["GOOGLE_CLOUD_PROJECT"] = "little-heroes-quest-8842"
 
