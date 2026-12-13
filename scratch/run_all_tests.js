@@ -46,6 +46,7 @@ const testFiles = [
   'scratch/verify_parent_panel_tabs_render.js',
   'scratch/verify_parent_panel_pr1.mjs',
   'scratch/verify_parent_panel_pr2.mjs',
+  'scratch/verify_sync_payload_size.mjs',
   'scratch/verify_parent_settings_schema.mjs',
   'scratch/verify_studio_delivery_targeting.mjs',
   'scratch/verify_studio_image_budget.mjs',
@@ -216,6 +217,8 @@ const testFiles = [
   'scratch/verify_ledger_parity.mjs',
   // Phase 6: One canonical App Hosting link, retired-host redirects, Pi kiosk URL & cache headers:
   'scratch/verify_phase6_one_link.mjs',
+  // Progressive quest-first starter dashboard & milestone-gated unlock:
+  'scratch/verify_progressive_starter_dashboard.mjs',
   // Backend health probes (/readyz, /health) and global error boundaries:
   'scratch/verify_backend_health_and_errors.mjs',
   // Native JSON structured logging across Express, Functions, Ledger, Worker, and Python AGY:
