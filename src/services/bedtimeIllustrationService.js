@@ -456,8 +456,8 @@ export class BedtimeIllustrationService {
         if (imageUrl) {
           try {
             imageUrl = await compressStoryPicture(imageUrl);
-          } catch {
-            // keep the picture as drawn
+          } catch (compressErr) {
+            ignoreExpectedError('bedtimeIllustrationService_compress_fallback', compressErr);
           }
           clientIllustrationCache.set(cacheKey, imageUrl);
 
