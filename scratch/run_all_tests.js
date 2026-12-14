@@ -303,7 +303,9 @@ const testFiles = [
   // Accessibility: shared semantic accent button & badge contrast utilities (WCAG 2.2 SC 1.4.3):
   'scratch/verify_accent_button_contrast.mjs',
   // Shared AppShell wrapper, skip-link, route announcer, and main/h1 DOM invariants:
-  'scratch/verify_app_shell_landmarks.mjs'
+  'scratch/verify_app_shell_landmarks.mjs',
+  // Centralized route manifest, History API & title sync, and compact mobile chrome:
+  'scratch/verify_route_manifest_and_mobile_chrome.mjs'
 ];
 
 const TIMEOUT_MS = 180000;
