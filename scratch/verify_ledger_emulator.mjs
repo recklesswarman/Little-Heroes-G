@@ -1,3 +1,4 @@
+import './_require_firestore_emulator.mjs'; // must stay first: refuses to run outside the emulator
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
