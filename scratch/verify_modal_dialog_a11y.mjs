@@ -119,4 +119,26 @@ for (const id of [
   );
 }
 
+// 8. The shared announcer's live regions (#417) stay exposed while a body-mounted dialog is open
+const controllerSrc = read('src/utils/modalDialogA11y.js');
+assert.ok(
+  /LIVE_REGION_IDS\.has\(child\.id\)\) return;/.test(controllerSrc),
+  'Body-mounted dialogs must not make the shared live regions inert or aria-hidden'
+);
+
+// 9. The onboarding wizard is a managed dialog with no Escape handler (it is a mandatory gate)
+const wizardSrc = read('src/components/OnboardingWizardModal.js');
+assert.ok(
+  wizardSrc.includes("modalDialogAttrs('onboarding-wizard', 'onboarding-modal-headline')"),
+  'OnboardingWizardModal must use modalDialogAttrs'
+);
+assert.ok(!mainSrc.includes("registerModalDismissHandler('onboarding-wizard'"), 'The onboarding wizard must not close on Escape');
+
+// 10. Arcade games are managed dialogs; focus lands on the dialog (Space is a game key), Escape acts like Exit
+const arcadeSrc = read('src/arcade/ArcadeModal.js');
+assert.ok(arcadeSrc.includes("root.setAttribute('data-modal-id', 'arcade')"), 'ArcadeModal must register as a managed dialog');
+assert.ok(arcadeSrc.includes("root.setAttribute('data-modal-initial-focus', 'dialog')"), 'ArcadeModal must take initial focus on the dialog itself');
+assert.ok(arcadeSrc.includes("registerModalDismissHandler('arcade'"), 'ArcadeModal must handle Escape');
+assert.ok(controllerSrc.includes("'data-modal-initial-focus') === 'dialog'"), 'Controller must honour data-modal-initial-focus="dialog"');
+
 console.log('✅ All 10 modal components and shared ARIA dialog controller passed static & contract checks!');

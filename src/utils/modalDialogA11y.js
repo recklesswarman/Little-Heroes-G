@@ -13,6 +13,12 @@
  * - Intra-modal focus preservation across state-driven re-renders
  */
 
+import { LIVE_REGION_POLITE_ID, LIVE_REGION_ASSERTIVE_ID } from './liveAnnouncer.js';
+
+// The shared announcer's live regions sit on <body> (#417). They must never be
+// hidden or made inert, or status messages from inside a dialog are not read.
+const LIVE_REGION_IDS = new Set([LIVE_REGION_POLITE_ID, LIVE_REGION_ASSERTIVE_ID]);
+
 const FOCUSABLE_SELECTOR = [
   'a[href]',
   'area[href]',
@@ -266,6 +272,12 @@ function focusElement(el, fieldState = null, { preventScroll = false } = {}) {
  */
 function focusInsideDialog(dialogEl) {
   if (!dialogEl) return;
+  // Dialogs whose content is driven by the keyboard (arcade games use Space to
+  // jump) take focus on the dialog itself so a key press can't trigger a button.
+  if (dialogEl.getAttribute?.('data-modal-initial-focus') === 'dialog') {
+    focusElement(dialogEl);
+    return;
+  }
   const focusables = getFocusableElements(dialogEl);
   const autoFocused = focusables.find((el) => el.hasAttribute('autofocus'));
   const target = autoFocused || focusables[0] || dialogEl;
@@ -384,6 +396,7 @@ function applyBackgroundInert(topDialogEl, appRoot) {
       if (child === container) return;
       const tag = child.tagName;
       if (tag === 'SCRIPT' || tag === 'STYLE' || tag === 'LINK' || tag === 'NOSCRIPT') return;
+      if (LIVE_REGION_IDS.has(child.id)) return;
       child.inert = true;
       child.setAttribute('aria-hidden', 'true');
       child.setAttribute(INERT_MARKER_ATTR, 'true');
