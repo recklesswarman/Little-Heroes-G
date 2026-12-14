@@ -140,7 +140,9 @@ async function runTests() {
     splitIntoSpeechChunks,
     cleanDialogueText,
     workoutAudioClipCache,
-    stopRex
+    stopRex,
+    deleteRetiredVoiceAudioDbs,
+    RETIRED_VOICE_AUDIO_DBS
   } = await import('../src/services/voiceService.js');
   const { DINO_WORKOUTS } = await import('../src/data/petsData.js');
   const { store } = await import('../src/state/store.js');
@@ -358,6 +360,16 @@ async function runTests() {
     assert.ok(runOnChunks.every((c, idx) => c.length <= (idx === 0 ? 180 : 280)), 'Every chunk must obey maxChars limit');
 
     console.log('  ✅ PASS: Neural/natural voices, Edge en-US locale preference, macOS novelty filtering, explicit rex preservation, and run-on bounds verified');
+  }
+
+  // --- Retired Kokoro clip databases are deleted from existing devices ---
+  {
+    const deleted = [];
+    const count = deleteRetiredVoiceAudioDbs({ deleteDatabase: (name) => { deleted.push(name); return {}; } });
+    assert.deepStrictEqual(deleted, ['lh_kokoro_audio_cache_v1', 'lh_voice_audio_cache_v2'], 'Both retired voice clip databases are deleted');
+    assert.strictEqual(count, RETIRED_VOICE_AUDIO_DBS.length, 'Every retired database delete is requested');
+    assert.strictEqual(deleteRetiredVoiceAudioDbs(null), 0, 'Cleanup is a no-op without IndexedDB');
+    console.log('  ✅ PASS: Retired Kokoro voice clip databases are cleaned up');
   }
 
   assert.strictEqual(idbOpenCalls, 0, 'All voice service flows must never call indexedDB.open');

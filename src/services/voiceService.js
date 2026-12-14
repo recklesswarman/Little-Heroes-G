@@ -23,7 +23,27 @@ export const VOICE_DEFAULT_TIMEOUT_MS = 14000;
 // Zero-latency client-side cache for gross-motor cadence cues, companion phrases, and bedtime chapters
 export const workoutAudioClipCache = new Map();
 
+// Older releases saved Kokoro TTS clips (up to 350 raw PCM clips, often tens of MB)
+// in these IndexedDB databases. Nothing reads them any more, so remove them from
+// devices that still have them. Deleting a database that is not there is a no-op.
+export const RETIRED_VOICE_AUDIO_DBS = ['lh_kokoro_audio_cache_v1', 'lh_voice_audio_cache_v2'];
+
+export function deleteRetiredVoiceAudioDbs(idb = typeof indexedDB !== 'undefined' ? indexedDB : null) {
+  if (!idb || typeof idb.deleteDatabase !== 'function') return 0;
+  let requested = 0;
+  for (const name of RETIRED_VOICE_AUDIO_DBS) {
+    try {
+      idb.deleteDatabase(name);
+      requested++;
+    } catch {}
+  }
+  return requested;
+}
+
 if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+  const retiredDbCleanupTimer = setTimeout(() => deleteRetiredVoiceAudioDbs(), 5000);
+  if (typeof retiredDbCleanupTimer?.unref === 'function') retiredDbCleanupTimer.unref();
+
   window.addEventListener('companion-phrases-updated', (e) => {
     const phrases = e?.detail?.phrases;
     const petId = e?.detail?.petId || store?.getActivePet?.()?.id || 'rex';
