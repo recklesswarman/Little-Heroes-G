@@ -16,6 +16,8 @@ jobs:
   build:
     permissions:
       contents: read
+      # actions/configure-pages reads the Pages site settings through the API.
+      pages: read
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -39,7 +41,8 @@ jobs:
       pages: write
       id-token: write
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    # deploy-pages itself waits up to 10 minutes for the deployment, so leave headroom.
+    timeout-minutes: 15
     steps:
       - name: Deploy to GitHub Pages
         id: deployment
