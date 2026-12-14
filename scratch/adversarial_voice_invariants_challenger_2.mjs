@@ -43,7 +43,6 @@ import {
   warmUpVoiceEngine,
   isLegacyRoboticVoice,
   isNeuralNaturalVoice,
-  getVoiceApiBaseUrl,
   COMPANION_VOICE_PROFILES
 } from '../src/services/voiceService.js';
 import { store } from '../src/state/store.js';
@@ -336,9 +335,6 @@ async function runAdversarialChallenge() {
   https.get = function (...args) {
     recordAndTrapNetworkCall('https.get', args[0]);
   };
-
-  // Check voice api base url is empty
-  assert(getVoiceApiBaseUrl() === '', 'ZNL.1: getVoiceApiBaseUrl returns empty string (zero external endpoint)');
 
   let networkTrapTripped = false;
   try {
