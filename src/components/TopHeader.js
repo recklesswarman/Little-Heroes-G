@@ -4,7 +4,7 @@ import { escapeHtml } from '../utils/escapeHtml.js';
 import { safeImageUrl } from '../utils/safeImageUrl.js';
 import { walletService } from '../services/walletService.js';
 import { CURRENCIES } from '../../shared/ledger/currencies.js';
-import { renderToggleButton } from '../utils/ariaControls.js';
+import { renderToggleButton, renderDecorativeIcon, buildLabelInName } from '../utils/ariaControls.js';
 
 /** Short build id for the header badge, e.g. 'v1.0.0-6f8c88f' -> '6f8c88f'. */
 export function getBuildLabel(raw = (typeof window !== 'undefined' ? window.__LITTLE_HEROES_VERSION__ : '')) {
@@ -41,7 +41,7 @@ export function renderTopHeader() {
             <span class="text-[9px] text-on-surface-variant font-black uppercase tracking-wider hidden md:block truncate max-w-[90px]">${escapeHtml(hero.title)}</span>
             <span class="font-headline text-xs sm:text-sm md:text-base font-black text-secondary leading-tight truncate max-w-[58px] sm:max-w-[110px] md:max-w-none">${escapeHtml(hero.name)}</span>
           </div>
-          <span class="material-symbols-outlined text-xs sm:text-sm text-on-surface-variant hidden sm:inline-block shrink-0">expand_more</span>
+          ${renderDecorativeIcon({ icon: 'expand_more', material: true, className: 'text-xs sm:text-sm text-on-surface-variant hidden sm:inline-block shrink-0' })}
         </button>
 
         ${
@@ -49,7 +49,7 @@ export function renderTopHeader() {
             ? `
         <!-- Hero HQ Bedroom & Secret Base Quick Shortcut (Tablet/Desktop) -->
         <button id="header-hero-hq-btn" title="Hero HQ Bedroom & Secret Base" aria-label="Hero HQ" class="hidden md:flex bg-surface-container hover:bg-surface-bright text-primary rounded-2xl px-2.5 py-1.5 sm:px-3 sm:py-2 border-2 border-emerald-400/40 chunky-btn-sm transition-all items-center gap-1 active:scale-95 min-w-[44px] min-h-[44px] shrink-0">
-          <span class="text-sm sm:text-base">🏠</span>
+          ${renderDecorativeIcon('🏠', { className: 'text-sm sm:text-base' })}
           <span class="font-headline text-xs font-black text-emerald-400 hidden lg:inline">HQ</span>
         </button>
         `
@@ -58,7 +58,7 @@ export function renderTopHeader() {
 
         <!-- Bedtime Sanctuary Quick Shortcut -->
         <button id="header-bedtime-btn" title="Bedtime Wind-Down Sanctuary & AI Storybook" aria-label="Bedtime Sanctuary" class="bg-surface-container hover:bg-surface-bright text-[#ffb961] rounded-2xl px-1.5 py-1.5 sm:px-3 sm:py-2 border-2 border-[#ffb961]/40 chunky-btn-sm transition-all flex items-center justify-center gap-1 active:scale-95 min-w-[44px] min-h-[44px] shrink-0">
-          <span class="text-sm sm:text-base">🌙</span>
+          ${renderDecorativeIcon('🌙', { className: 'text-sm sm:text-base' })}
           <span class="font-headline text-xs font-black text-[#ffb961] hidden sm:inline">Bedtime</span>
         </button>
       </div>
@@ -86,16 +86,17 @@ export function renderTopHeader() {
           title: 'Toggle Sound FX',
           ariaLabel: 'Toggle Sound',
           className: 'bg-surface-container text-on-surface-variant rounded-xl w-11 h-11 min-w-[44px] min-h-[44px] chunky-btn-sm border-surface-container-low hover:bg-surface-bright active:scale-95 flex items-center justify-center transition-all shrink-0',
-          content: `
-          <span class="material-symbols-outlined text-base sm:text-lg md:text-xl ${isMuted ? 'text-error' : 'text-primary'}" style="font-variation-settings: 'FILL' 1;">
-            ${isMuted ? 'volume_off' : 'volume_up'}
-          </span>
-        `
+          content: renderDecorativeIcon({
+            icon: isMuted ? 'volume_off' : 'volume_up',
+            material: true,
+            className: `text-base sm:text-lg md:text-xl ${isMuted ? 'text-error' : 'text-primary'}`,
+            style: "font-variation-settings: 'FILL' 1;"
+          })
         })}
 
         <!-- Parent Gate Lock Button -->
-        <button id="header-lock-btn" title="Parent Admin Portal" aria-label="Parent Portal" class="bg-surface-container-highest text-on-surface hover:text-secondary rounded-xl px-1.5 sm:px-3 h-11 min-w-[44px] min-h-[44px] chunky-btn-sm border border-secondary/40 hover:bg-surface-bright active:scale-95 flex items-center justify-center gap-1 transition-all shrink-0 whitespace-nowrap">
-          <span class="material-symbols-outlined text-base sm:text-lg text-secondary shrink-0" style="font-variation-settings: 'FILL' 1;">shield_person</span>
+        <button id="header-lock-btn" title="Parent Admin Portal" aria-label="${escapeHtml(buildLabelInName('Parents', 'Admin Portal'))}" class="bg-surface-container-highest text-on-surface hover:text-secondary rounded-xl px-1.5 sm:px-3 h-11 min-w-[44px] min-h-[44px] chunky-btn-sm border border-secondary/40 hover:bg-surface-bright active:scale-95 flex items-center justify-center gap-1 transition-all shrink-0 whitespace-nowrap">
+          ${renderDecorativeIcon({ icon: 'shield_person', material: true, className: 'text-base sm:text-lg text-secondary shrink-0', style: "font-variation-settings: 'FILL' 1;" })}
           <span class="font-headline text-[11px] sm:text-xs font-black tracking-tight text-inverse-surface whitespace-nowrap">Parents</span>
         </button>
       </div>

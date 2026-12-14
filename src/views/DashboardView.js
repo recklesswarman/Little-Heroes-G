@@ -14,6 +14,7 @@ import { isChoreForHeroToday, dayKey } from '../../shared/familyInsights.js';
 import { getLastCalendarPlan } from '../services/familyCalendarService.js';
 import { BUNDLED_SCHOOL_CALENDAR } from '../../shared/schoolCalendar.js';
 import * as LiveRexWidget from '../components/LiveRexWidget.js';
+import { buildLabelInName, renderDecorativeIcon } from '../utils/ariaControls.js';
 
 const PREFERRED_STARTER_IDS = ['drink_water', 'gentle_words', 'toothbrush_adventure_battle'];
 
@@ -93,11 +94,11 @@ function renderStarterDashboardView({ hero, starterQuests }) {
 
               const actionBtnHtml = isToothbrushQuest
                 ? `<button ${isHabit ? `data-habit-ar-id="${item.id}"` : `data-task-ar-id="${item.id}"`} type="button" class="${isHabit ? 'habit-ar-launch-btn' : 'task-ar-launch-btn'} min-w-[84px] md:w-full min-h-[44px] px-4 py-2 rounded-full bg-rose-500 hover:bg-rose-400 text-white font-headline font-black text-xs sm:text-sm flex items-center justify-center gap-1.5 shrink-0 transition-all active:scale-95 shadow-sm cursor-pointer" title="Launch Toothbrush AR Battle">
-                    <span class="material-symbols-outlined text-base">bolt</span>
+                    ${renderDecorativeIcon({ icon: 'bolt', material: true, className: 'text-base' })}
                     <span>Battle</span>
                   </button>`
                 : `<button ${isHabit ? `data-habit-id="${item.id}"` : `data-task-id="${item.id}"`} type="button" aria-label="Complete ${escapeHtml(item.title)}" class="${isHabit ? 'habit-check-btn' : 'task-check-btn'} w-12 h-12 md:w-full min-w-[48px] min-h-[44px] md:px-4 rounded-full bg-primary hover:brightness-110 text-on-primary font-headline font-black text-sm flex items-center justify-center gap-1.5 shrink-0 transition-all active:scale-95 shadow-sm cursor-pointer" title="Complete Quest">
-                    <span class="material-symbols-outlined text-xl font-black" style="font-variation-settings: 'FILL' 1;">check</span>
+                    ${renderDecorativeIcon({ icon: 'check', material: true, className: 'text-xl font-black', style: "font-variation-settings: 'FILL' 1;" })}
                     <span class="hidden md:inline">Complete</span>
                   </button>`;
 
@@ -187,7 +188,7 @@ export function renderDashboardView() {
           <!-- Playful Fluttering Butterfly -->
           <div class="absolute -top-3 -left-2 text-base animate-butterfly pointer-events-none select-none drop-shadow-sm z-20" title="Fluttering Butterfly">🦋</div>
 
-          <button type="button" id="dash-hero-avatar-trigger" class="btn-reset w-16 h-16 sm:w-20 sm:h-20 rounded-2xl bg-surface-container-high border-4 border-primary overflow-hidden flex items-center justify-center shadow-inner shrink-0 relative cursor-pointer hover:scale-105 active:scale-95 transition-transform animate-idle-bob" title="Tap your hero to giggle or do a backflip!" aria-label="Tap ${escapeHtml(hero.name)} to giggle or do a backflip">
+          <button type="button" id="dash-hero-avatar-trigger" class="btn-reset w-16 h-16 sm:w-20 sm:h-20 rounded-2xl bg-surface-container-high border-4 border-primary overflow-hidden flex items-center justify-center shadow-inner shrink-0 relative cursor-pointer hover:scale-105 active:scale-95 transition-transform animate-idle-bob" title="Tap your hero to giggle or do a backflip!" aria-label="${escapeHtml(buildLabelInName(`LV ${hero.level}`, `Tap ${hero.name} to giggle or do a backflip`))}">
             <img id="dash-hero-avatar-img" class="w-full h-full object-cover select-none" src="${escapeHtml(safeImageUrl(hero.avatar))}" alt="${escapeHtml(hero.name)}" />
             <div class="absolute -bottom-1 -right-1 bg-secondary text-on-secondary font-headline text-[10px] font-black px-1.5 py-0.2 rounded-md shadow-sm">
               LV ${hero.level}
@@ -217,7 +218,7 @@ export function renderDashboardView() {
           hero.hasChosenStarterPet && hero.unlockedPetIds && hero.unlockedPetIds.length > 0
             ? `
         <div class="w-full md:w-auto bg-surface-container-high p-3 sm:p-3.5 rounded-2xl border-2 border-secondary-container/40 flex items-center justify-between md:justify-start gap-3 sm:gap-4 shrink-0">
-          <button type="button" class="btn-reset w-14 h-14 rounded-2xl bg-surface-container overflow-hidden border-2 border-secondary flex items-center justify-center shrink-0 relative cursor-pointer active:scale-95 transition-transform animate-idle-bob" id="dash-active-pet-trigger" title="Tap your pet to giggle or do a backflip!" aria-label="Tap ${escapeHtml(activePet.name)} to giggle or do a backflip">
+          <button type="button" class="btn-reset w-14 h-14 rounded-2xl bg-surface-container overflow-hidden border-2 border-secondary flex items-center justify-center shrink-0 relative cursor-pointer active:scale-95 transition-transform animate-idle-bob" id="dash-active-pet-trigger" title="Tap your pet to giggle or do a backflip!" aria-label="${escapeHtml(buildLabelInName(`Lv${store.getPetLevel(activePet.id)}`, `Tap ${activePet.name} to giggle or do a backflip`))}">
             <img id="dash-active-pet-img" class="w-full h-full object-contain p-1 select-none" src="${escapeHtml(activePet.avatar)}" alt="${escapeHtml(activePet.name)}" />
             <div class="absolute -top-1 -right-1 bg-primary text-on-primary text-[8px] font-black px-1 rounded">Lv${store.getPetLevel(activePet.id)}</div>
           </button>
@@ -250,7 +251,7 @@ export function renderDashboardView() {
             : `
         <div class="w-full md:w-auto bg-surface-container-high p-3 sm:p-3.5 rounded-2xl border-2 border-secondary-container/40 flex items-center justify-between md:justify-start gap-3 sm:gap-4 shrink-0">
           <button type="button" class="btn-reset w-14 h-14 rounded-2xl bg-secondary-container/20 border-2 border-secondary flex items-center justify-center shrink-0 text-2xl animate-pulse cursor-pointer active:scale-95 transition-transform" id="dash-active-pet-trigger" aria-label="Visit Pet Sanctuary to meet companions">
-            <span class="material-symbols-outlined text-secondary text-3xl" style="font-variation-settings: 'FILL' 1;">pets</span>
+            ${renderDecorativeIcon({ icon: 'pets', material: true, className: 'text-secondary text-3xl', style: "font-variation-settings: 'FILL' 1;" })}
           </button>
 
           <div class="flex flex-col min-w-0">
@@ -262,7 +263,7 @@ export function renderDashboardView() {
           </div>
 
           <button id="dash-to-pen-btn" class="bg-linear-to-r from-primary to-secondary text-on-primary font-headline text-xs font-black px-4 py-2.5 min-h-[44px] rounded-xl chunky-btn-sm border-primary-container ml-auto hover:brightness-110 active:scale-95 flex items-center gap-1 shrink-0">
-            <span class="material-symbols-outlined text-base">pets</span> Sanctuary
+            ${renderDecorativeIcon({ icon: 'pets', material: true, className: 'text-base' })} Sanctuary
           </button>
         </div>
         `
@@ -287,7 +288,7 @@ export function renderDashboardView() {
             </div>
           </div>
           <button id="dash-open-expeditions-btn" class="bg-primary text-on-primary font-headline text-xs font-black px-3.5 py-2.5 min-h-[44px] rounded-xl chunky-btn-sm border-primary-container hover:brightness-110 active:scale-95 flex items-center gap-1 shrink-0">
-            <span class="material-symbols-outlined text-sm">explore</span> Camp
+            ${renderDecorativeIcon({ icon: 'explore', material: true, className: 'text-sm' })} Camp
           </button>
         </div>
       ` : ''}
@@ -318,7 +319,7 @@ export function renderDashboardView() {
         </div>
 
         <button id="dash-to-hero-hq-btn" class="w-full sm:w-auto bg-linear-to-r from-primary to-emerald-500 hover:from-primary/90 hover:to-emerald-400 text-on-primary font-headline text-xs sm:text-sm font-black px-5 py-3 min-h-[48px] rounded-2xl shadow-lg border-2 border-emerald-300 flex items-center justify-center gap-2 chunky-btn shrink-0 z-10 active:scale-95">
-          <span class="material-symbols-outlined text-base sm:text-lg">cottage</span> Enter Hero HQ
+          ${renderDecorativeIcon({ icon: 'cottage', material: true, className: 'text-base sm:text-lg' })} Enter Hero HQ
         </button>
       </section>
 
@@ -394,7 +395,7 @@ export function renderDashboardView() {
           </div>
         </div>
         <button id="dash-voice-welcome-btn" class="w-full sm:w-auto bg-linear-to-r from-primary to-emerald-500 text-on-primary font-headline text-xs font-black px-4 py-2.5 min-h-[44px] rounded-xl chunky-btn flex items-center justify-center gap-1.5 hover:brightness-110 active:scale-95 shadow-md shrink-0 animate-pulse border-2 border-primary-container" title="Listen to Rex's daily guidance">
-          <span class="material-symbols-outlined text-base animate-bounce">record_voice_over</span> Hear Rex!
+          ${renderDecorativeIcon({ icon: 'record_voice_over', material: true, className: 'text-base animate-bounce' })} Hear Rex!
         </button>
       </div>
       `
@@ -449,7 +450,7 @@ export function renderDashboardView() {
           </div>
         </div>
         <button id="dash-pet-needs-nudge-btn" class="w-full sm:w-auto bg-primary text-on-primary font-headline text-xs font-black px-4 py-2.5 min-h-[44px] rounded-xl chunky-btn flex items-center justify-center gap-1.5 hover:brightness-110 active:scale-95 shadow-md flex-shrink-0">
-          <span class="material-symbols-outlined text-base">pets</span> Visit Sanctuary
+          ${renderDecorativeIcon({ icon: 'pets', material: true, className: 'text-base' })} Visit Sanctuary
         </button>
       </div>
       `
@@ -522,7 +523,7 @@ export function renderDashboardView() {
         </div>
 
         <button id="dashboard-goto-bedtime-btn" class="w-full sm:w-auto px-4 py-2.5 min-w-[44px] min-h-[44px] rounded-xl bg-linear-to-r from-[#00d2d3] to-primary-container text-surface-container-lowest font-headline font-black text-xs flex items-center justify-center gap-1.5 shadow-sm active:scale-95 transition-all shrink-0 cursor-pointer">
-          <span class="material-symbols-outlined text-sm">auto_stories</span>
+          ${renderDecorativeIcon({ icon: 'auto_stories', material: true, className: 'text-sm' })}
           <span>Open Bedtime Sanctuary 🌙</span>
         </button>
       </div>
@@ -617,7 +618,7 @@ export function renderDashboardView() {
                         <span class="material-symbols-outlined text-sm">star</span> +${h.points} Points
                       </span>
                       <button type="button" data-habit-proof-id="${h.id}" class="habit-proof-btn relative z-10 inline-flex items-center gap-1 ${isPending ? 'bg-amber-500/25 border-amber-500/50 text-amber-300' : 'bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 border-amber-500/40'} border font-headline text-[10px] sm:text-xs font-bold px-3 py-1.5 rounded-xl min-w-[44px] min-h-[44px] active:scale-95 shadow-xs transition-all shrink-0" title="Snap photo proof for +5 bonus tokens!">
-                        <span class="material-symbols-outlined text-sm">photo_camera</span>
+                        ${renderDecorativeIcon({ icon: 'photo_camera', material: true, className: 'text-sm' })}
                         <span>${isPending ? 'Photo Added 📸' : 'Photo +5🪙'}</span>
                       </button>
                       ${statusBadge}
@@ -630,16 +631,14 @@ export function renderDashboardView() {
                     ? `
                   <div class="flex items-center justify-center shrink-0">
                     <button type="button" data-habit-ar-id="${h.id}" class="habit-ar-launch-btn relative z-10 ${isPending ? 'bg-amber-400 border-amber-700 text-slate-950' : 'bg-error-container border-red-950 text-on-error-container'} font-headline text-xs font-black min-h-[56px] px-4 py-2.5 rounded-2xl chunky-btn shadow-chunky-sm flex items-center gap-1.5 hover:brightness-110 active:scale-95 shrink-0" title="${isPending ? 'Toothbrush Battle Submitted (Pending Parent)' : 'Launch Toothbrush AR Battle'}">
-                      <span class="material-symbols-outlined text-base">${isPending ? 'hourglass_top' : 'play_arrow'}</span> ${isPending ? 'Pending' : 'Battle'}
+                      ${renderDecorativeIcon({ icon: isPending ? 'hourglass_top' : 'play_arrow', material: true, className: 'text-base' })} ${isPending ? 'Pending' : 'Battle'}
                     </button>
                   </div>
                 `
                     : `
                   <div class="flex items-center justify-center shrink-0">
                     <button type="button" data-habit-id="${h.id}" class="habit-check-btn tactile-check-btn ${btnClass} rounded-2xl w-14 h-14 min-w-[56px] min-h-[56px] sm:w-16 sm:h-16 sm:min-w-xl sm:min-h-xl flex items-center justify-center shrink-0 active:scale-95 shadow-chunky-sm relative z-10" title="${btnTitle}" aria-label="${btnTitle}: ${escapeHtml(h.title)}">
-                      <span class="material-symbols-outlined text-2xl sm:text-3xl font-black text-white" style="font-variation-settings: 'FILL' 1;">
-                        check
-                      </span>
+                      ${renderDecorativeIcon({ icon: 'check', material: true, className: 'text-2xl sm:text-3xl font-black text-white', style: "font-variation-settings: 'FILL' 1;" })}
                       ${pendingBadgeHtml}
                     </button>
                   </div>
@@ -744,7 +743,7 @@ export function renderDashboardView() {
                       </span>
                       ${!t.isAR ? `
                         <button type="button" data-task-proof-id="${t.id}" class="task-proof-btn relative z-10 inline-flex items-center gap-1 ${isPending ? 'bg-amber-500/25 border-amber-500/50 text-amber-300' : 'bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 border-amber-500/40'} border font-headline text-[10px] sm:text-xs font-bold px-3 py-1.5 rounded-xl min-w-[44px] min-h-[44px] active:scale-95 shadow-xs transition-all shrink-0" title="Snap photo proof for +5 bonus tokens!">
-                          <span class="material-symbols-outlined text-sm">photo_camera</span>
+                          ${renderDecorativeIcon({ icon: 'photo_camera', material: true, className: 'text-sm' })}
                           <span>${isPending ? 'Photo Added 📸' : 'Photo +5🪙'}</span>
                         </button>
                       ` : ''}
@@ -758,16 +757,14 @@ export function renderDashboardView() {
                     ? `
                   <div class="flex items-center justify-center shrink-0">
                     <button type="button" data-task-ar-id="${t.id}" class="task-ar-launch-btn relative z-10 ${isPending ? 'bg-amber-400 border-amber-700 text-slate-950' : 'bg-error-container border-red-950 text-on-error-container'} font-headline text-xs font-black min-h-[56px] px-4 py-2.5 rounded-2xl chunky-btn shadow-chunky-sm flex items-center gap-1.5 hover:brightness-110 active:scale-95 shrink-0" title="${isPending ? 'Toothbrush Battle Submitted (Pending Parent)' : 'Launch Toothbrush AR Battle'}">
-                      <span class="material-symbols-outlined text-base">${isPending ? 'hourglass_top' : 'play_arrow'}</span> ${isPending ? 'Pending' : 'Battle'}
+                      ${renderDecorativeIcon({ icon: isPending ? 'hourglass_top' : 'play_arrow', material: true, className: 'text-base' })} ${isPending ? 'Pending' : 'Battle'}
                     </button>
                   </div>
                 `
                     : `
                   <div class="flex items-center justify-center shrink-0">
                     <button type="button" data-task-id="${t.id}" class="task-check-btn tactile-check-btn ${btnClass} rounded-2xl w-14 h-14 min-w-[56px] min-h-[56px] sm:w-16 sm:h-16 sm:min-w-xl sm:min-h-xl flex items-center justify-center shrink-0 active:scale-95 shadow-chunky-sm relative z-10" title="${btnTitle}" aria-label="${btnTitle}: ${escapeHtml(t.title)}">
-                      <span class="material-symbols-outlined text-2xl sm:text-3xl font-black text-white" style="font-variation-settings: 'FILL' 1;">
-                        check
-                      </span>
+                      ${renderDecorativeIcon({ icon: 'check', material: true, className: 'text-2xl sm:text-3xl font-black text-white', style: "font-variation-settings: 'FILL' 1;" })}
                       ${pendingBadgeHtml}
                     </button>
                   </div>
@@ -789,7 +786,7 @@ export function renderDashboardView() {
             <span class="bg-tertiary/20 text-tertiary text-[9px] font-black uppercase px-2 py-0.5 rounded-full border border-tertiary/40 whitespace-nowrap">Rex's Quest Ideas</span>
           </div>
           <button id="dash-generate-ai-quests-btn" class="bg-linear-to-r from-tertiary to-amber-500 text-slate-900 font-headline text-xs font-black px-3.5 py-2 min-w-[44px] min-h-[44px] rounded-xl chunky-btn-sm border border-tertiary shadow-xs hover:brightness-110 active:scale-95 flex items-center gap-1.5 transition-transform shrink-0 max-w-full" title="Get fun daily quest ideas from Rex tailored to your hero">
-            <span id="ai-quest-btn-icon" class="material-symbols-outlined text-sm">auto_awesome</span>
+            <span id="ai-quest-btn-icon" class="material-symbols-outlined text-sm" aria-hidden="true">auto_awesome</span>
             <span id="ai-quest-btn-text">Generate Quests</span>
           </button>
         </div>
@@ -872,9 +869,7 @@ export function renderDashboardView() {
 
                   <div class="flex items-center justify-center shrink-0">
                     <button type="button" data-ai-quest-id="${q.id}" class="ai-quest-check-btn tactile-check-btn ${btnClass} rounded-2xl w-14 h-14 min-w-[56px] min-h-[56px] sm:w-16 sm:h-16 sm:min-w-xl sm:min-h-xl flex items-center justify-center shrink-0 active:scale-95 shadow-chunky-sm relative z-10" title="${btnTitle}" aria-label="${btnTitle}: ${escapeHtml(q.title)}">
-                      <span class="material-symbols-outlined text-2xl sm:text-3xl font-black text-white" style="font-variation-settings: 'FILL' 1;">
-                        check
-                      </span>
+                      ${renderDecorativeIcon({ icon: 'check', material: true, className: 'text-2xl sm:text-3xl font-black text-white', style: "font-variation-settings: 'FILL' 1;" })}
                       ${pendingBadgeHtml}
                     </button>
                   </div>

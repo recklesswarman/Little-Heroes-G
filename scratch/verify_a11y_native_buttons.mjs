@@ -100,7 +100,7 @@ assert.match(petPen, /<button\s+type="button"[^>]*id="pen-choose-starter-trigger
 assert.match(petPen, /<button\s+type="button"[^>]*data-open-radial-pet="/);
 
 const danceParty = readFile('src/views/DancePartyView.js');
-assert.match(danceParty, /<button\s+type="button"[^>]*id="arcade-pet-actor"[^>]*aria-label=/);
+assert.match(danceParty, /<button\s+type="button"[^>]*id="arcade-pet-actor"[^>]*aria-label="\$\{escapeHtml\(buildLabelInName\('Tap to Warm Up!',/);
 
 const parentPortal = readFile('src/views/ParentPortalView.js');
 assert.match(parentPortal, /<button\s+type="button"[^>]*admin-proof-thumb[^>]*aria-label=/);
@@ -110,7 +110,7 @@ assert.match(petSanctuary, /<button\s+type="button"[\s\S]*?id="magic-egg-pedesta
 
 const giftCrate = readFile('src/components/GiftCrateModal.js');
 assert.match(giftCrate, /<button\s+type="button"\s+id="floating-gift-crate-banner"/);
-assert.match(giftCrate, /<button\s+type="button"[^>]*aria-label="Tap to open surprise gift box"/);
+assert.match(giftCrate, /<button\s+type="button"[^>]*aria-label="\$\{escapeHtml\(buildLabelInName\('TAP ME!', 'Open surprise gift box'\)\)\}"/);
 
 const mysteryModal = readFile('src/components/MysterySurpriseModal.js');
 assert.match(mysteryModal, /<button\s+type="button"\s+id="mystery-tap-target"[^>]*aria-label=/);
