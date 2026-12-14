@@ -117,7 +117,7 @@ export function renderGiftCrateModal() {
               <div class="w-40 h-40 bg-linear-to-tr from-amber-600 via-yellow-400 to-amber-500 rounded-3xl border-4 border-yellow-200 shadow-2xl flex items-center justify-center text-7xl shadow-amber-500/50 transform group-hover:scale-105 group-hover:rotate-1 transition-all duration-300 animate-pulse">
                 🎁
               </div>
-              <div class="absolute -top-2 -right-2 bg-red-500 text-white text-xs font-black px-2 py-0.5 rounded-full shadow-md animate-bounce">
+              <div class="absolute -top-2 -right-2 badge-accent-alert text-xs font-black px-2 py-0.5 rounded-full shadow-md animate-bounce">
                 TAP ME!
               </div>
             </button>
