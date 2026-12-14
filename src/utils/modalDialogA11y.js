@@ -384,6 +384,7 @@ function applyBackgroundInert(topDialogEl, appRoot) {
       if (child === container) return;
       const tag = child.tagName;
       if (tag === 'SCRIPT' || tag === 'STYLE' || tag === 'LINK' || tag === 'NOSCRIPT') return;
+      if (child.hasAttribute?.('aria-live')) return;
       child.inert = true;
       child.setAttribute('aria-hidden', 'true');
       child.setAttribute(INERT_MARKER_ATTR, 'true');
