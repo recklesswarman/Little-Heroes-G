@@ -11,6 +11,7 @@
  */
 
 import { isChoreForHeroToday, dayKey } from '../../shared/familyInsights.js';
+import { getTaskAliasGroup as canonicalTaskAliasGroup } from '../../shared/ledger/ids.js';
 import { BUNDLED_SCHOOL_CALENDAR } from '../../shared/schoolCalendar.js';
 import { resolveHeroPersonalization } from '../../shared/heroPersonalization.js';
 import {
@@ -42,36 +43,7 @@ const BIOME_ELEVATION = {
   crystal_summit: 5.8
 };
 
-const HOMEWORK_DEFAULT_IDS = new Set(['homework', 'homework_reading', 'wp_homework', 'reading']);
-
-function defaultAliasGroup(id) {
-  if (!id) return [];
-  if (id === 'bedtime_brush' || id === 'brush_teeth_pm' || id === 'wp_night_teeth' || id === 'sugar_fortress_night_showdown' || id === 'toothbrush_adventure_battle' || id === 'teeth_pm') {
-    return ['bedtime_brush', 'brush_teeth_pm', 'wp_night_teeth', 'sugar_fortress_night_showdown', 'toothbrush_adventure_battle', 'teeth_pm'];
-  }
-  if (id === 'morning_brush' || id === 'brush_teeth_am' || id === 'wp_morning_teeth' || id === 'brush_teeth' || id === 'teeth_am') {
-    return ['morning_brush', 'brush_teeth_am', 'wp_morning_teeth', 'brush_teeth', 'teeth_am'];
-  }
-  if (id === 'make_bed' || id === 'wp_wake_up' || id === 'bed') {
-    return ['make_bed', 'wp_wake_up', 'bed'];
-  }
-  if (id === 'drink_water' || id === 'wp_hydration' || id === 'water') {
-    return ['drink_water', 'wp_hydration', 'water'];
-  }
-  if (id === 'clean_room' || id === 'clean_toys' || id === 'wp_tidy_room' || id === 'pajamas_tidy' || id === 'toys') {
-    return ['clean_room', 'clean_toys', 'wp_tidy_room', 'pajamas_tidy', 'toys'];
-  }
-  if (id === 'homework' || id === 'homework_reading' || id === 'wp_homework' || id === 'reading') {
-    return ['homework', 'homework_reading', 'wp_homework', 'reading'];
-  }
-  if (id === 'exercise' || id === 'wp_workout' || id === 'workout') {
-    return ['exercise', 'wp_workout', 'workout'];
-  }
-  if (id === 'sleep_on_time' || id === 'night_bedtime' || id === 'wp_bedtime' || id === 'bedtime_story' || id === 'sleep') {
-    return ['sleep_on_time', 'night_bedtime', 'wp_bedtime', 'bedtime_story', 'sleep'];
-  }
-  return [id];
-}
+const HOMEWORK_DEFAULT_IDS = new Set(canonicalTaskAliasGroup('homework'));
 
 function hashString(str) {
   let hash = 2166136261;
@@ -89,7 +61,7 @@ function hashString(str) {
  * unless a parent explicitly adds a custom chore (`task_*`) or explicitly
  * assigns the chore to this child via `heroIds`.
  */
-export function isHiddenByAgeTier(chore, hero, getTaskAliasGroup = defaultAliasGroup) {
+export function isHiddenByAgeTier(chore, hero, getTaskAliasGroup = canonicalTaskAliasGroup) {
   if (!chore || !hero) return false;
   const difficulty = hero.gameDifficulty || hero.difficulty || 'medium';
   if (difficulty !== 'easy') return false;
@@ -302,7 +274,7 @@ export function buildDynamicWaypoints({
   parentSettings = null,
   todayKey = dayKey(Date.now()),
   schoolCalendar = BUNDLED_SCHOOL_CALENDAR,
-  getTaskAliasGroup = defaultAliasGroup,
+  getTaskAliasGroup = canonicalTaskAliasGroup,
   customLandmarks = []
 } = {}) {
   const heroId = hero?.id || null;
