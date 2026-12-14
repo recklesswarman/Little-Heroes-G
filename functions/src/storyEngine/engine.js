@@ -87,6 +87,20 @@ export function buildRequest(body = {}, { realm, moral } = {}) {
     tone: TONES.includes(body.tone) ? body.tone : 'calm',
     ageBand: AGE_BANDS.includes(body.ageBand) ? body.ageBand : '5-6',
     avoidTopics,
+    heroInterests: (Array.isArray(body.heroInterests) ? body.heroInterests : (Array.isArray(body.interests) ? body.interests : []))
+      .map(item => cleanField(typeof item === 'string' ? item : '', 24, { avoidTopics }))
+      .filter(Boolean)
+      .filter((item, idx, arr) => arr.findIndex(x => x.toLowerCase() === item.toLowerCase()) === idx)
+      .slice(0, 8),
+    focusHabits: (Array.isArray(body.focusHabits) ? body.focusHabits : [])
+      .map(item => {
+        if (typeof item !== 'string') return '';
+        const humanized = item.trim().replace(/_/g, ' ');
+        return cleanField(humanized, 40, { avoidTopics });
+      })
+      .filter(Boolean)
+      .filter((item, idx, arr) => arr.findIndex(x => x.toLowerCase() === item.toLowerCase()) === idx)
+      .slice(0, 6),
     userChoices: (Array.isArray(body.userChoices) ? body.userChoices : [])
       .map(c => cleanField(typeof c === 'string' ? c : '', 60)).slice(0, 4),
     // Plot fingerprints of this child's earlier stories, and friends they have met (untrusted input).
