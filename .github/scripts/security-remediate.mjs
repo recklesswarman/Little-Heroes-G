@@ -24,7 +24,7 @@ import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const NPM_DIRS = ['.', 'functions', 'functions-ledger', 'cloudflare-worker'];
-const PIP_FILES = ['little-heroes-agy-service/requirements.txt'];
+const PIP_FILES = ['little-heroes-agy-service/requirements.txt', 'scratch/requirements-test.txt'];
 const NPM_FLAGS = ['--package-lock-only', '--ignore-scripts', '--no-audit', '--no-fund'];
 
 export function loadAlerts(path) {

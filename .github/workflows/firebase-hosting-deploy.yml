@@ -54,10 +54,14 @@ jobs:
         with:
           node-version: 22
       # Check the live sites AFTER deploying (never before: a broken live site must not block the deploy that repairs it).
+      # Strict: the step fails if the classic site, its /api/rex rewrite or the App Hosting site it redirects to is
+      # still wrong after the script's retries (up to PARITY_LIVE_DEADLINE_SECONDS, kept inside this job's
+      # timeout-minutes). It checks content, not which commit is live, so a newer live push still counts as success.
       - name: Verify the live sites
-        continue-on-error: true
         env:
           PARITY_LIVE: '1'
+          PARITY_LIVE_HOSTS: 'classic,rex,app-hosting'
+          PARITY_LIVE_DEADLINE_SECONDS: '300'
         run: |
           sleep 30
           node scratch/verify_multi_host_parity.mjs
