@@ -5,6 +5,9 @@ on:
     branches: ["main"]
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 concurrency:
   group: "firebase-hosting"
   cancel-in-progress: false
@@ -12,13 +15,13 @@ concurrency:
 jobs:
   deploy:
     permissions:
-      checks: write
       contents: read
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # action-hosting-deploy runs firebase-tools with the runner's Node, so pin it here as before.
       - name: Set up Node
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
@@ -36,9 +39,22 @@ jobs:
           firebaseServiceAccount: "${{ secrets.FIREBASE_SERVICE_ACCOUNT }}"
           projectId: little-heroes-quest-8842
           channelId: live
+
+  verify:
+    needs: deploy
+    permissions:
+      contents: read
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Set up Node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
       # Check the live sites AFTER deploying (never before: a broken live site must not block the deploy that repairs it).
       - name: Verify the live sites
-        if: steps.firebase_deploy.outcome == 'success'
         continue-on-error: true
         env:
           PARITY_LIVE: '1'
