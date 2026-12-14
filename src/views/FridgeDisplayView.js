@@ -21,10 +21,6 @@ import { EXTRA_GROUP_LABELS } from '../../shared/schoolMenu.js';
 import { openMeteoUrl, parseOpenMeteo } from '../../shared/weather.js';
 import { eveningState, formatCountdown } from '../../shared/fridgeExtras.js';
 
-if (typeof import.meta !== 'undefined' && import.meta.env) {
-  import('../styles/fridgeDisplay.css').catch(() => {});
-}
-
 const REFRESH_MS = 60 * 1000;
 const CLOCK_MS = 15 * 1000;
 
