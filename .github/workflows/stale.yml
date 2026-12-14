@@ -10,6 +10,10 @@ on:
   - cron: '36 15 * * *'
   workflow_dispatch:
 
+# Read-only default; every job below asks for exactly what it needs.
+permissions:
+  contents: read
+
 jobs:
   stale:
 
