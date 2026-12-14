@@ -2,6 +2,7 @@ import { store } from '../state/store.js';
 import { Sound } from '../audio/sfx.js';
 import { isGuestPreviewSession } from './PreviewOverlay.js';
 import { renderNavItem } from '../utils/ariaControls.js';
+import { shouldHideBottomNav, getActiveNavTarget } from '../routing/routeManifest.js';
 
 const PREVIEW_GATED_TABS = new Set(['dashboard', 'pet_sanctuary', 'shop']);
 
@@ -10,11 +11,12 @@ export function renderBottomNav() {
   const activeView = state.activeView;
   const isGuestPreview = isGuestPreviewSession(state);
 
-  // Don't display bottom navigation bar during full-screen battle cockpits
-  if (['battle', 'ar_battle'].includes(activeView)) {
+  // Hide bottom navigation bar on full-screen battle cockpits and fridge display
+  if (shouldHideBottomNav(activeView)) {
     return '';
   }
 
+  const activeNavTarget = getActiveNavTarget(activeView);
   const isFirstQuest = !isGuestPreview && typeof store.isOnboardingFirstQuest === 'function' ? store.isOnboardingFirstQuest() : false;
 
   const allNavItems = [
@@ -34,11 +36,7 @@ export function renderBottomNav() {
       <div class="${isFirstQuest ? 'max-w-md mx-auto grid grid-cols-3 gap-2' : 'max-w-xl mx-auto grid grid-cols-5 gap-1'} items-center">
         ${navItems
           .map((item) => {
-            const isTabActive =
-              activeView === item.id ||
-              (item.id === 'quest_map' && ['quest_map', 'world_map', 'adventures_map', 'adventure_map'].includes(activeView)) ||
-              (['pet_sanctuary', 'pet_pen'].includes(item.id) && ['pet_sanctuary', 'pet_pen', 'pet_roster', 'pet_detail', 'pet_bath', 'pet_locker', 'dino_workout'].includes(activeView)) ||
-              (item.id === 'dashboard' && ['profile', 'ar_battle', 'hero_hq'].includes(activeView));
+            const isTabActive = activeNavTarget?.region === 'bottom' && activeNavTarget.id === item.id;
             const isLockedInPreview = isGuestPreview && PREVIEW_GATED_TABS.has(item.id);
 
             return renderNavItem({
