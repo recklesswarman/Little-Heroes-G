@@ -661,6 +661,15 @@ input[type="range"]::-webkit-slider-thumb:active {
   font-variation-settings: 'FILL' 1, 'wght' 600, 'GRAD' 0, 'opsz' 24;
 }
 
+/* Header only: the Google Fonts Material Symbols stylesheet is unlayered, so its
+   .material-symbols-outlined { display: inline-block; font-size: 24px } beats every layered
+   Tailwind utility (e.g. `hidden sm:inline-block`, `text-sm`). revert-layer hands display and
+   font-size back to the Tailwind layers for header icons, so they hide and size as written. */
+.app-top-header .material-symbols-outlined {
+  display: revert-layer;
+  font-size: revert-layer;
+}
+
 /* Custom scrollbar for game panels */
 ::-webkit-scrollbar {
   width: 6px;
