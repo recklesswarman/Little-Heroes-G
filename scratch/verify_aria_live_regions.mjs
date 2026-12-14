@@ -375,7 +375,9 @@ check('Messages sent to the shared announcer are not also live regions on screen
   assert.ok(!portalSrc.includes("setAttribute('aria-live', 'off')"));
   assert.ok(portalSrc.includes("announceStatus(addParentError, { politeness: 'assertive' });"));
   assert.ok(portalSrc.includes("announceStatus(errMsg, { politeness: 'assertive' });"));
-  assert.ok(portalSrc.includes("announceStatus(msg, { politeness: 'polite' });"));
+  // Passkey add/remove results are announced once each (success polite, failure assertive).
+  assert.equal((portalSrc.match(/announceStatus\(passkeyActionFeedback\.text, \{ politeness: 'polite' \}\);/g) || []).length, 2);
+  assert.equal((portalSrc.match(/announceStatus\(passkeyActionFeedback\.text, \{ politeness: 'assertive' \}\);/g) || []).length, 2);
 
   const settingsSrc = readRepoFile('src/views/SettingsTabPanel.js');
   for (const id of ['biometric-test-feedback', 'pin-save-feedback', 'pin-save-error']) {
