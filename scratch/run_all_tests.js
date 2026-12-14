@@ -299,6 +299,8 @@ const testFiles = [
   'scratch/verify_workflow_permissions.mjs',
   // Nightly security fix only reports alerts as fixed once npm audit agrees:
   'scratch/verify_security_remediate_audit.mjs',
+  // Accessibility: shared semantic accent button & badge contrast utilities (WCAG 2.2 SC 1.4.3):
+  'scratch/verify_accent_button_contrast.mjs',
   // Dino Workout live DOM updates, phase hydration, paused 3D remounts, tier-scaled circuit rewards & auto-advancing water breaks:
   'scratch/verify_dino_workout_live_dom_and_circuit.mjs'
 ];

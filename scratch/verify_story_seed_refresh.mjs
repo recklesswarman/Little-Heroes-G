@@ -121,6 +121,21 @@ await check('the refresh workflow gives the API key to the "Gather seeds" step o
   assert.ok(!/secrets\./.test(jobEnv) && !/GEMINI_API_KEY/.test(jobEnv.replace(/#.*$/gm, '')), 'no secret at job level');
   assert.ok(src.includes('seedPoolReviewed.js') && src.includes('Sync story engine copies') && !/Delete any seed you do not want from/.test(src));
 });
+await check('the refresh workflow installs the pinned Python test dependencies in the job that runs npm test, before it runs', () => {
+  const src = readFileSync(new URL('../.github/workflows/refresh-story-seeds.yml', import.meta.url), 'utf8').replace(/\r\n/g, '\n');
+  const prepare = src.slice(src.indexOf('\n  prepare:'), src.indexOf('\n  open-pr:'));
+  const openPr = src.slice(src.indexOf('\n  open-pr:'));
+  const py = prepare.indexOf('uses: actions/setup-python@');
+  const pip = prepare.indexOf('python -m pip install --quiet -r scratch/requirements-test.txt');
+  const test = prepare.indexOf('- name: Test and build before opening the PR');
+  assert.ok(py > 0 && pip > py && test > pip, 'setup-python, then pip install -r scratch/requirements-test.txt, then npm test, all in prepare');
+  assert.ok(/python-version: '3\.12'/.test(prepare), 'Python 3.12');
+  assert.ok(!/setup-python|pip install|npm test/.test(openPr), 'open-pr (write token) does not install or test anything');
+  const ci = readFileSync(new URL('../.github/workflows/ci.yml', import.meta.url), 'utf8');
+  assert.ok(ci.includes('python -m pip install --quiet -r scratch/requirements-test.txt'), 'ci.yml root-tests installs the same file');
+  const req = readFileSync(new URL('./requirements-test.txt', import.meta.url), 'utf8');
+  assert.ok(/^numpy==\d+\.\d+\.\d+\s*$/m.test(req), 'numpy is an exact == pin');
+});
 await check('the branch sync workflow keeps the Functions copy in step on seeds/** branches without looping', () => {
   const src = readFileSync(new URL('../.github/workflows/sync-seeds-branch.yml', import.meta.url), 'utf8');
   assert.ok(/branches:\s*\['seeds\/\*\*'\]/.test(src) && /paths:\s*\['shared\/storyEngine\/\*\*'\]/.test(src), 'only seed branches, only engine changes');
