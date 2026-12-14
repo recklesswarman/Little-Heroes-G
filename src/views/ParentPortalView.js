@@ -419,6 +419,16 @@ let selectedAnalyticsTimeframe = '7d';
 let analyticsChatMessages = [];
 let isAssistantStreaming = false;
 
+export function setSelectedAnalyticsKidIdForTest(kidId) {
+  selectedAnalyticsKidId = kidId || 'all';
+}
+
+const SAFE_HEX_COLOR_RE = /^#[0-9a-fA-F]{3,8}$/;
+function safeHexColor(color, fallback = '#06b6d4') {
+  const value = typeof color === 'string' ? color.trim() : '';
+  return SAFE_HEX_COLOR_RE.test(value) ? value : fallback;
+}
+
 export function renderParentPortalView() {
   const state = store.getState();
   const heroes = state.heroes;
@@ -465,7 +475,7 @@ export function renderParentPortalView() {
           </div>
           <div class="min-w-0">
             <h1 class="font-headline text-2xl sm:text-3xl font-black text-secondary leading-tight">Parent Admin Portal</h1>
-            <p class="text-xs text-on-surface-variant font-bold truncate">Household: ${escapeHtml(state.household.name)} • Code: ${state.household.syncCode}</p>
+            <p class="text-xs text-on-surface-variant font-bold truncate">Household: ${escapeHtml(state.household.name)} • Code: ${escapeHtml(state.household.syncCode)}</p>
           </div>
         </div>
 
@@ -671,7 +681,7 @@ export function renderParentPortalView() {
                       <div class="flex flex-col flex-1">
                         <div class="flex items-center gap-2 flex-wrap">
                           <span class="text-[10px] font-black uppercase text-secondary">${escapeHtml(req.kidName)}</span>
-                          <span class="text-[10px] text-on-surface-variant font-bold">• ${req.date}</span>
+                          <span class="text-[10px] text-on-surface-variant font-bold">• ${escapeHtml(req.date)}</span>
                           <span class="text-[9px] font-black px-2 py-0.2 rounded-md ${isTaskPointApproval ? 'bg-tertiary/20 text-tertiary' : 'bg-secondary/20 text-secondary'}">
                             ${isTaskPointApproval ? 'Chore Point Request' : 'Reward Redemption'}
                           </span>
@@ -686,8 +696,8 @@ export function renderParentPortalView() {
                         <div class="text-xs font-bold mt-1 flex flex-wrap items-center gap-x-2 gap-y-1">
                           ${
                             isTaskPointApproval
-                              ? `<span class="text-tertiary">⭐ Pending Approval: <strong>+${pointsAmount} Gold Points</strong></span> &nbsp;•&nbsp; <span class="text-amber-300 font-bold">+${tokensAmount} Tokens 🪙</span> &nbsp;•&nbsp; <span class="text-emerald-300 font-bold">+${xpAmount} XP</span> &nbsp;•&nbsp; <span class="text-sky-300 font-bold">+${sparksAmount} Sparks ⚡</span>`
-                              : `<span class="text-error">🎁 Redemption Cost: <strong>-${req.costPoints} Gold Points ⭐</strong></span>`
+                              ? `<span class="text-tertiary">⭐ Pending Approval: <strong>+${escapeHtml(pointsAmount)} Gold Points</strong></span> &nbsp;•&nbsp; <span class="text-amber-300 font-bold">+${escapeHtml(tokensAmount)} Tokens 🪙</span> &nbsp;•&nbsp; <span class="text-emerald-300 font-bold">+${escapeHtml(xpAmount)} XP</span> &nbsp;•&nbsp; <span class="text-sky-300 font-bold">+${escapeHtml(sparksAmount)} Sparks ⚡</span>`
+                              : `<span class="text-error">🎁 Redemption Cost: <strong>-${escapeHtml(req.costPoints)} Gold Points ⭐</strong></span>`
                           }
                         </div>
 
@@ -709,7 +719,7 @@ export function renderParentPortalView() {
                                 req.aiConfidence
                                   ? `<span class="inline-flex items-center gap-1 bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 text-[10px] font-black px-2.5 py-0.5 rounded-full shadow-xs">
                                       <span class="material-symbols-outlined text-xs">auto_awesome</span>
-                                      ✨ AI Check: ${req.aiConfidence}% Confidence
+                                      ✨ AI Check: ${escapeHtml(req.aiConfidence)}% Confidence
                                     </span>`
                                   : `<span class="inline-flex items-center gap-1 bg-amber-500/20 text-amber-300 border border-amber-500/40 text-[10px] font-black px-2.5 py-0.5 rounded-full shadow-xs">
                                       <span class="material-symbols-outlined text-xs">visibility</span>
@@ -721,7 +731,7 @@ export function renderParentPortalView() {
                               </span>
                             </div>
                             <p class="text-xs text-on-surface-variant font-medium leading-tight mt-0.5">
-                              <span class="font-bold text-inverse-surface">AI Assessment:</span> <em>"${req.aiFeedback || 'Photo submitted for review.'}"</em>
+                              <span class="font-bold text-inverse-surface">AI Assessment:</span> <em>"${escapeHtml(req.aiFeedback || 'Photo submitted for review.')}"</em>
                             </p>
                           </div>
                         </div>
@@ -733,12 +743,12 @@ export function renderParentPortalView() {
 
                     <!-- Action Buttons -->
                     <div class="flex items-center gap-2 w-full sm:w-auto">
-                      <button data-reject-id="${req.id}" class="admin-reject-btn flex-1 sm:flex-none bg-surface-container-high hover:bg-error/20 text-error font-headline text-xs font-black px-4 py-3 rounded-xl border border-error/30 chunky-btn-sm active:scale-95 min-h-[44px]">
+                      <button data-reject-id="${escapeHtml(req.id)}" class="admin-reject-btn flex-1 sm:flex-none bg-surface-container-high hover:bg-error/20 text-error font-headline text-xs font-black px-4 py-3 rounded-xl border border-error/30 chunky-btn-sm active:scale-95 min-h-[44px]">
                         ✕ Reject (0 Points)
                       </button>
                       
-                      <button data-approve-id="${req.id}" class="admin-approve-btn flex-1 sm:flex-none ${isTaskPointApproval ? 'bg-tertiary text-on-tertiary border-tertiary-container' : 'bg-primary text-on-primary border-primary-container'} font-headline text-xs font-black px-5 py-3 rounded-xl chunky-btn shadow-xs hover:brightness-110 active:scale-95 min-h-[44px]">
-                        ${isTaskPointApproval ? `✓ Approve (+${pointsAmount} Gold Points)` : `✓ Fulfill & Deduct (-${req.costPoints} ⭐)`}
+                      <button data-approve-id="${escapeHtml(req.id)}" class="admin-approve-btn flex-1 sm:flex-none ${isTaskPointApproval ? 'bg-tertiary text-on-tertiary border-tertiary-container' : 'bg-primary text-on-primary border-primary-container'} font-headline text-xs font-black px-5 py-3 rounded-xl chunky-btn shadow-xs hover:brightness-110 active:scale-95 min-h-[44px]">
+                        ${isTaskPointApproval ? `✓ Approve (+${escapeHtml(pointsAmount)} Gold Points)` : `✓ Fulfill & Deduct (-${escapeHtml(req.costPoints)} ⭐)`}
                       </button>
                     </div>
                   </div>
@@ -775,7 +785,7 @@ export function renderParentPortalView() {
             <!-- Currency Exchange Rule Badge -->
             <div class="bg-sky-500/10 text-sky-300 border border-sky-500/30 px-3.5 py-1.5 rounded-xl text-xs font-black flex items-center gap-1.5 self-stretch sm:self-auto justify-center">
               <span class="material-symbols-outlined text-sm">currency_exchange</span>
-              <span>Rate guide: 1 Habit Point ⭐ = ${(selectedScreenTimeKidId === 'all' ? heroes[0] : heroes.find((h) => h.id === selectedScreenTimeKidId))?.screenTimeRate ?? 2} min (grant minutes below)</span>
+              <span>Rate guide: 1 Habit Point ⭐ = ${escapeHtml((selectedScreenTimeKidId === 'all' ? heroes[0] : heroes.find((h) => h.id === selectedScreenTimeKidId))?.screenTimeRate ?? 2)} min (grant minutes below)</span>
             </div>
           </div>
 
@@ -791,7 +801,7 @@ export function renderParentPortalView() {
             ${heroes
               .map(
                 (h) => `
-              <button data-screentime-kid="${h.id}" class="screentime-kid-pill shrink-0 px-4 py-2.5 rounded-2xl text-xs font-headline font-black transition-all flex items-center gap-2 ${
+              <button data-screentime-kid="${escapeHtml(h.id)}" class="screentime-kid-pill shrink-0 px-4 py-2.5 rounded-2xl text-xs font-headline font-black transition-all flex items-center gap-2 ${
                 selectedScreenTimeKidId === h.id
                   ? 'bg-sky-500 text-white chunky-btn-sm shadow-xs'
                   : 'bg-surface-container hover:bg-surface-bright text-on-surface-variant border border-surface-container-highest'
@@ -855,7 +865,7 @@ export function renderParentPortalView() {
                   <div class="grid grid-cols-3 gap-2 bg-surface-container-lowest/80 p-3.5 rounded-2xl border border-surface-container-highest text-center">
                     <div class="flex flex-col">
                       <span class="text-[9px] text-on-surface-variant font-black uppercase">Banked Balance</span>
-                      <span class="font-headline text-2xl font-black text-sky-400">${bankedMins}m</span>
+                      <span class="font-headline text-2xl font-black text-sky-400">${escapeHtml(bankedMins)}m</span>
                     </div>
                     <div class="flex flex-col border-x border-surface-container-highest px-1">
                       <span class="text-[9px] text-on-surface-variant font-black uppercase">Daily Used</span>
@@ -884,20 +894,20 @@ export function renderParentPortalView() {
                   <div class="flex items-center justify-between text-xs font-bold text-on-surface-variant bg-surface-container-high/50 px-3.5 py-2 rounded-xl border border-surface-container-highest">
                     <span class="flex items-center gap-1">
                       <span class="material-symbols-outlined text-sm text-amber-400">bedtime</span>
-                      Bedtime Curfew: <strong class="text-inverse-surface">${curfew}</strong>
+                      Bedtime Curfew: <strong class="text-inverse-surface">${escapeHtml(curfew)}</strong>
                     </span>
                     <span class="flex items-center gap-1">
                       <span class="material-symbols-outlined text-sm text-tertiary">star</span>
-                      Rate: <strong class="text-inverse-surface">1 pt = ${rate} min</strong>
+                      Rate: <strong class="text-inverse-surface">1 pt = ${escapeHtml(rate)} min</strong>
                     </span>
                   </div>
 
                   <!-- Quick 1-Tap Parental Actions -->
                   <div class="grid grid-cols-3 gap-2 pt-1 border-t border-surface-container-highest">
-                    <button data-screentime-bonus="${h.id}" class="admin-screentime-bonus-btn bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-300 font-headline text-xs font-black py-2 rounded-xl border border-emerald-500/40 active:scale-95 flex items-center justify-center gap-1 shadow-xs" title="Add 15 bonus minutes">
+                    <button data-screentime-bonus="${escapeHtml(h.id)}" class="admin-screentime-bonus-btn bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-300 font-headline text-xs font-black py-2 rounded-xl border border-emerald-500/40 active:scale-95 flex items-center justify-center gap-1 shadow-xs" title="Add 15 bonus minutes">
                       <span class="material-symbols-outlined text-sm">add_circle</span> +15m Bonus
                     </button>
-                    <button data-screentime-deduct="${h.id}" class="admin-screentime-deduct-btn bg-error/15 hover:bg-error/25 text-error font-headline text-xs font-black py-2 rounded-xl border border-error/30 active:scale-95 flex items-center justify-center gap-1 shadow-xs" title="Deduct 15 minutes">
+                    <button data-screentime-deduct="${escapeHtml(h.id)}" class="admin-screentime-deduct-btn bg-error/15 hover:bg-error/25 text-error font-headline text-xs font-black py-2 rounded-xl border border-error/30 active:scale-95 flex items-center justify-center gap-1 shadow-xs" title="Deduct 15 minutes">
                       <span class="material-symbols-outlined text-sm">remove_circle</span> -15m
                     </button>
                     ${renderToggleButton({
@@ -1055,7 +1065,7 @@ export function renderParentPortalView() {
               ${heroes
                 .map(
                   (h) => `
-                <button data-report-kid="${h.id}" class="report-kid-pill shrink-0 px-4 py-2 rounded-2xl text-xs font-headline font-black transition-all flex items-center gap-2 ${
+                <button data-report-kid="${escapeHtml(h.id)}" class="report-kid-pill shrink-0 px-4 py-2 rounded-2xl text-xs font-headline font-black transition-all flex items-center gap-2 ${
                   selectedReportKidId === h.id
                     ? 'bg-primary text-on-primary chunky-btn-sm shadow-xs'
                     : 'bg-surface-container hover:bg-surface-bright text-on-surface-variant border border-surface-container-highest'
@@ -1495,7 +1505,7 @@ export function renderParentPortalView() {
                         </span>
                       </div>
                       <span class="text-xs text-on-surface-variant font-bold truncate">${escapeHtml(h.role)}</span>
-                      <span class="text-[10px] text-primary font-black mt-0.5">Level ${h.level} • ${h.streak || 1} Day Streak</span>
+                      <span class="text-[10px] text-primary font-black mt-0.5">Level ${escapeHtml(h.level)} • ${escapeHtml(h.streak || 1)} Day Streak</span>
                     </div>
                   </div>
 
@@ -1503,11 +1513,11 @@ export function renderParentPortalView() {
                   <div class="bg-surface-container-high rounded-2xl p-3 flex items-center justify-between border border-surface-container-highest text-xs font-black">
                     <div class="flex items-center gap-1.5 text-secondary">
                       <span class="material-symbols-outlined text-base" style="font-variation-settings: 'FILL' 1;">monetization_on</span>
-                      <span>${(h.coins || 0).toLocaleString()} Tokens</span>
+                      <span>${escapeHtml((Number(h.coins) || 0).toLocaleString())} Tokens</span>
                     </div>
                     <div class="flex items-center gap-1.5 text-tertiary">
                       <span class="material-symbols-outlined text-base">star</span>
-                      <span>${h.points || 0} Points</span>
+                      <span>${escapeHtml(h.points || 0)} Points</span>
                     </div>
                   </div>
 
@@ -1518,17 +1528,17 @@ export function renderParentPortalView() {
                         <span class="material-symbols-outlined text-sm">check_circle</span> Currently Playing
                       </span>
                     ` : `
-                      <button data-switch-hero-id="${h.id}" class="admin-switch-hero-btn bg-surface-container-highest hover:bg-surface-bright text-inverse-surface font-headline text-[11px] font-black px-3 py-1.5 rounded-xl chunky-btn-sm active:scale-95">
+                      <button data-switch-hero-id="${escapeHtml(h.id)}" class="admin-switch-hero-btn bg-surface-container-highest hover:bg-surface-bright text-inverse-surface font-headline text-[11px] font-black px-3 py-1.5 rounded-xl chunky-btn-sm active:scale-95">
                         Set Active
                       </button>
                     `}
 
                     <div class="flex items-center gap-1">
-                      <button data-kid-id="${h.id}" class="admin-edit-kid-btn bg-surface-container-high hover:bg-surface-bright text-secondary font-headline text-xs font-black px-3 py-1.5 rounded-xl border border-surface-container-highest flex items-center gap-1 active:scale-95" title="Edit Kid Profile">
+                      <button data-kid-id="${escapeHtml(h.id)}" class="admin-edit-kid-btn bg-surface-container-high hover:bg-surface-bright text-secondary font-headline text-xs font-black px-3 py-1.5 rounded-xl border border-surface-container-highest flex items-center gap-1 active:scale-95" title="Edit Kid Profile">
                         <span class="material-symbols-outlined text-sm">edit</span>
                         Edit
                       </button>
-                      <button data-kid-id="${h.id}" class="admin-delete-kid-btn bg-surface-container-high hover:bg-error/20 text-error font-headline text-xs font-black px-2.5 py-1.5 rounded-xl border border-surface-container-highest flex items-center gap-1 active:scale-95" title="Delete Kid Profile">
+                      <button data-kid-id="${escapeHtml(h.id)}" class="admin-delete-kid-btn bg-surface-container-high hover:bg-error/20 text-error font-headline text-xs font-black px-2.5 py-1.5 rounded-xl border border-surface-container-highest flex items-center gap-1 active:scale-95" title="Delete Kid Profile">
                         <span class="material-symbols-outlined text-sm">delete</span>
                       </button>
                     </div>
@@ -1549,7 +1559,7 @@ export function renderParentPortalView() {
                   </div>
                   <div class="min-w-0">
                     <h3 class="font-headline text-sm sm:text-base font-black text-inverse-surface truncate">Household &amp; Devices</h3>
-                    <p class="text-[11px] text-on-surface-variant font-bold truncate">${escapeHtml(state.household.name)} • Code ${state.household.syncCode} • ${(state.household.parents || []).length} Admin(s) • ${Object.values(state.devices || {}).filter(d => d && !d.revoked).length || 1} Device(s)</p>
+                    <p class="text-[11px] text-on-surface-variant font-bold truncate">${escapeHtml(state.household.name)} • Code ${escapeHtml(state.household.syncCode)} • ${(state.household.parents || []).length} Admin(s) • ${Object.values(state.devices || {}).filter(d => d && !d.revoked).length || 1} Device(s)</p>
                   </div>
                 </div>
                 <span class="material-symbols-outlined text-xl text-on-surface-variant transition-transform duration-200 shrink-0 ${isHouseholdDevicesExpanded ? 'rotate-180' : ''}">expand_more</span>
@@ -1590,7 +1600,7 @@ export function renderParentPortalView() {
                       })()}
                     </div>
                     <p class="text-xs text-on-surface-variant font-bold mt-0.5">
-                      Sync Code: <span class="text-secondary font-black tracking-wider">${state.household.syncCode}</span> • ${state.household.linkedDevices || 1} Device(s) Linked
+                      Sync Code: <span class="text-secondary font-black tracking-wider">${escapeHtml(state.household.syncCode)}</span> • ${escapeHtml(state.household.linkedDevices || 1)} Device(s) Linked
                     </p>
                   </div>
                 </div>
@@ -1745,14 +1755,14 @@ export function renderParentPortalView() {
                           <div class="flex items-start justify-between gap-2 min-w-0">
                             <div class="flex items-center gap-3 min-w-0">
                               <div class="w-10 h-10 rounded-xl ${isThisDevice ? 'bg-primary text-slate-950' : 'bg-surface-container-highest text-on-surface'} flex items-center justify-center text-xl shrink-0 shadow-xs">
-                                <span class="material-symbols-outlined">${devIcon}</span>
+                                <span class="material-symbols-outlined">${escapeHtml(devIcon)}</span>
                               </div>
                               <div class="flex flex-col min-w-0">
                                 <div class="flex items-center gap-1.5 flex-wrap">
                                   <span class="font-headline text-xs font-black text-inverse-surface truncate">${escapeHtml(devName)}</span>
                                   ${isThisDevice ? `<span class="bg-primary/20 text-primary text-[9px] font-black px-1.5 py-0.5 rounded border border-primary/40">This Device</span>` : ''}
                                 </div>
-                                <span class="text-[10px] text-on-surface-variant font-mono truncate" title="${devId}">ID: ${devId.length > 18 ? devId.substring(0, 16) + '…' : devId}</span>
+                                <span class="text-[10px] text-on-surface-variant font-mono truncate" title="${escapeHtml(devId)}">ID: ${escapeHtml(devId.length > 18 ? devId.substring(0, 16) + '…' : devId)}</span>
                                 <span class="text-[9px] text-on-surface-variant font-bold">Last active: ${lastSeenStr}</span>
                               </div>
                             </div>
@@ -1767,7 +1777,7 @@ export function renderParentPortalView() {
                             <div class="flex items-center gap-1.5">
                               ${!isRevoked ? `
                                 <button 
-                                  data-revoke-device="${devId}" 
+                                  data-revoke-device="${escapeHtml(devId)}" 
                                   data-device-name="${escapeHtml(devName)}"
                                   class="revoke-device-btn bg-error/15 hover:bg-error/25 text-error border border-error/30 font-headline text-[11px] font-black px-2.5 py-1.5 rounded-lg active:scale-95 transition-all flex items-center gap-1"
                                   title="Log this device out of the household"
@@ -1777,7 +1787,7 @@ export function renderParentPortalView() {
                                 </button>
                               ` : `
                                 <button 
-                                  data-remove-device="${devId}" 
+                                  data-remove-device="${escapeHtml(devId)}" 
                                   data-device-name="${escapeHtml(devName)}"
                                   class="remove-device-btn text-[10px] text-on-surface-variant hover:text-error font-bold flex items-center gap-1 border border-surface-container-highest px-2 py-1 rounded-lg hover:bg-surface-container-highest transition-all"
                                   title="Remove this device from the list"
@@ -1915,29 +1925,29 @@ export function renderParentPortalView() {
                     <div class="flex items-center gap-3.5">
                       <div class="flex items-center justify-center w-12 h-12 rounded-xl bg-slate-800 text-emerald-400 border border-slate-700/50 shadow-inner shrink-0">
                         <span class="material-symbols-outlined text-2xl select-none" style="font-variation-settings: 'FILL' 1;">
-                          ${t.icon || 'star'}
+                          ${escapeHtml(t.icon || 'star')}
                         </span>
                       </div>
                       <div class="flex flex-col">
                         <span class="text-xs font-black text-inverse-surface">${escapeHtml(t.title)}</span>
-                        <span class="text-[10px] text-on-surface-variant font-bold">${t.zone} • ${t.timeWindow || 'All Day'}</span>
+                        <span class="text-[10px] text-on-surface-variant font-bold">${escapeHtml(t.zone)} • ${escapeHtml(t.timeWindow || 'All Day')}</span>
                         ${t.calendarShowOn ? '' : `<button type="button" data-school-days-task-id="${escapeHtml(t.id)}" data-school-days-zone="${escapeHtml(t.zone || 'Task Forest')}" data-school-days-on="${t.schoolDaysOnly ? '1' : '0'}" class="admin-school-days-btn mt-1 self-start text-[10px] font-black px-2 py-0.5 rounded-lg border ${t.schoolDaysOnly ? 'bg-primary/20 border-primary text-primary' : 'border-surface-container-highest text-on-surface-variant'}" title="Rest this chore on weekends and no-school days">🏫 ${t.schoolDaysOnly ? 'School days only' : 'Every day'}</button>`}
                         <div class="flex items-center gap-2 text-[11px] font-black mt-1.5 flex-wrap">
                           <label class="flex items-center gap-1 bg-surface-container-high px-2 py-0.5 rounded-lg border border-surface-container-highest" title="Habit Token Reward (Auto-awarded)">
                             <span class="text-secondary text-xs">🪙</span>
                             <span class="text-[10px] text-on-surface-variant font-bold">Tokens:</span>
-                            <input type="number" min="0" max="500" value="${t.id === 'toothbrush_adventure_battle' && state.parentSettings?.toothbrushBattleTokens !== undefined ? state.parentSettings.toothbrushBattleTokens : (t.coins || 0)}" data-task-id="${t.id}" data-task-zone="${t.zone}" class="task-tokens-input w-12 bg-transparent text-secondary font-black text-[11px] text-center border-b border-secondary/40 focus:border-secondary" />
+                            <input type="number" min="0" max="500" value="${escapeHtml(t.id === 'toothbrush_adventure_battle' && state.parentSettings?.toothbrushBattleTokens !== undefined ? state.parentSettings.toothbrushBattleTokens : (t.coins || 0))}" data-task-id="${escapeHtml(t.id)}" data-task-zone="${escapeHtml(t.zone)}" class="task-tokens-input w-12 bg-transparent text-secondary font-black text-[11px] text-center border-b border-secondary/40 focus:border-secondary" />
                           </label>
                           <label class="flex items-center gap-1 bg-surface-container-high px-2 py-0.5 rounded-lg border border-surface-container-highest" title="Points (Requires Parent Approval)">
                             <span class="text-tertiary text-xs">⭐</span>
                             <span class="text-[10px] text-on-surface-variant font-bold">Points:</span>
-                            <input type="number" min="0" max="500" value="${t.id === 'toothbrush_adventure_battle' && state.parentSettings?.toothbrushBattlePoints !== undefined ? state.parentSettings.toothbrushBattlePoints : (t.points || 0)}" data-task-id="${t.id}" data-task-zone="${t.zone}" class="task-points-input w-12 bg-transparent text-tertiary font-black text-[11px] text-center border-b border-tertiary/40 focus:border-tertiary" />
+                            <input type="number" min="0" max="500" value="${escapeHtml(t.id === 'toothbrush_adventure_battle' && state.parentSettings?.toothbrushBattlePoints !== undefined ? state.parentSettings.toothbrushBattlePoints : (t.points || 0))}" data-task-id="${escapeHtml(t.id)}" data-task-zone="${escapeHtml(t.zone)}" class="task-points-input w-12 bg-transparent text-tertiary font-black text-[11px] text-center border-b border-tertiary/40 focus:border-tertiary" />
                           </label>
                         </div>
                       </div>
                     </div>
 
-                    <button data-delete-task-id="${t.id}" data-delete-task-zone="${t.zone}" class="admin-delete-task-btn text-on-surface-variant hover:text-error p-2 rounded-xl border border-transparent hover:border-error/30 transition-colors">
+                    <button data-delete-task-id="${escapeHtml(t.id)}" data-delete-task-zone="${escapeHtml(t.zone)}" class="admin-delete-task-btn text-on-surface-variant hover:text-error p-2 rounded-xl border border-transparent hover:border-error/30 transition-colors">
                       <span class="material-symbols-outlined text-lg">delete</span>
                     </button>
                   </div>
@@ -2045,11 +2055,11 @@ export function renderParentPortalView() {
                       <div class="flex flex-col">
                         <span class="text-xs font-black text-inverse-surface">${escapeHtml(r.title)}</span>
                         <span class="text-[10px] text-on-surface-variant font-bold">${escapeHtml(r.desc)}</span>
-                        <span class="text-xs font-black text-tertiary mt-0.5">${r.costPoints} Gold Points ⭐</span>
+                        <span class="text-xs font-black text-tertiary mt-0.5">${escapeHtml(r.costPoints)} Gold Points ⭐</span>
                       </div>
                     </div>
 
-                    <button data-delete-reward-id="${r.id}" class="admin-delete-reward-btn text-on-surface-variant hover:text-error p-2 rounded-xl border border-transparent hover:border-error/30 transition-colors">
+                    <button data-delete-reward-id="${escapeHtml(r.id)}" class="admin-delete-reward-btn text-on-surface-variant hover:text-error p-2 rounded-xl border border-transparent hover:border-error/30 transition-colors">
                       <span class="material-symbols-outlined text-lg">delete</span>
                     </button>
                   </div>
@@ -2098,7 +2108,7 @@ export function renderParentPortalView() {
                     <span class="text-xs font-bold text-inverse-surface truncate">${escapeHtml(r.title)}</span>
                   </div>
                   <div class="flex items-center gap-1 shrink-0">
-                    <input type="number" data-pricing-reallife-id="${r.id}" aria-label="${escapeHtml(r.title)} price in Gold Points" value="${r.costPoints}" class="w-16 bg-surface-container-lowest border border-tertiary/40 rounded-lg p-1.5 text-xs font-black text-tertiary text-center" />
+                    <input type="number" data-pricing-reallife-id="${escapeHtml(r.id)}" aria-label="${escapeHtml(r.title)} price in Gold Points" value="${escapeHtml(r.costPoints)}" class="w-16 bg-surface-container-lowest border border-tertiary/40 rounded-lg p-1.5 text-xs font-black text-tertiary text-center" />
                     <span class="text-xs text-tertiary font-bold">⭐</span>
                   </div>
                 </div>
@@ -2134,7 +2144,7 @@ export function renderParentPortalView() {
                       <span class="font-headline text-xs font-black text-inverse-surface truncate">${escapeHtml(g.title)}</span>
                       <span class="text-[10px] text-on-surface-variant line-clamp-1">${escapeHtml(g.desc)}</span>
                     </div>
-                    <span class="text-[9px] font-black uppercase text-secondary bg-secondary/15 px-2 py-0.5 rounded-md shrink-0">${g.category || 'Gear'}</span>
+                    <span class="text-[9px] font-black uppercase text-secondary bg-secondary/15 px-2 py-0.5 rounded-md shrink-0">${escapeHtml(g.category || 'Gear')}</span>
                   </div>
 
                   <!-- Price & Stat Bonus Settings -->
@@ -2146,7 +2156,7 @@ export function renderParentPortalView() {
                       labelClass: 'text-[9px] font-black uppercase text-on-surface-variant',
                       wrapperClass: 'flex flex-col gap-1',
                       controlHtml: `<div class="flex items-center gap-1">
-                        <input id="pricing-digital-${escapeHtml(g.id)}" type="number" data-pricing-digital-id="${g.id}" value="${g.costCoins}" min="1" max="5000" class="w-full bg-surface-container-lowest border border-secondary/40 rounded-lg p-1.5 text-xs font-black text-secondary text-center focus:border-secondary" />
+                        <input id="pricing-digital-${escapeHtml(g.id)}" type="number" data-pricing-digital-id="${escapeHtml(g.id)}" value="${escapeHtml(g.costCoins)}" min="1" max="5000" class="w-full bg-surface-container-lowest border border-secondary/40 rounded-lg p-1.5 text-xs font-black text-secondary text-center focus:border-secondary" />
                         <span class="text-xs text-secondary font-bold">🪙</span>
                       </div>`
                     })}
@@ -2158,7 +2168,7 @@ export function renderParentPortalView() {
                       labelClass: 'text-[9px] font-black uppercase text-on-surface-variant',
                       wrapperClass: 'flex flex-col gap-1',
                       controlHtml: `<div class="flex items-center gap-1">
-                        <input id="statbonus-digital-${escapeHtml(g.id)}" type="number" data-statbonus-digital-id="${g.id}" value="${bonusPercent}" min="0" max="200" step="5" class="w-full bg-surface-container-lowest border border-tertiary/40 rounded-lg p-1.5 text-xs font-black text-tertiary text-center focus:border-tertiary" />
+                        <input id="statbonus-digital-${escapeHtml(g.id)}" type="number" data-statbonus-digital-id="${escapeHtml(g.id)}" value="${escapeHtml(bonusPercent)}" min="0" max="200" step="5" class="w-full bg-surface-container-lowest border border-tertiary/40 rounded-lg p-1.5 text-xs font-black text-tertiary text-center focus:border-tertiary" />
                         <span class="text-xs text-tertiary font-bold">%</span>
                       </div>`
                     })}
@@ -2170,7 +2180,7 @@ export function renderParentPortalView() {
                     label: 'Bonus Benefit',
                     labelClass: 'text-[9px] font-black uppercase text-on-surface-variant',
                     wrapperClass: 'flex flex-col gap-1',
-                    controlHtml: `<select id="statbonus-type-${escapeHtml(g.id)}" data-statbonus-type-id="${g.id}" class="w-full bg-surface-container-lowest border border-surface-container-highest rounded-lg p-1.5 text-[10px] font-bold text-inverse-surface">
+                    controlHtml: `<select id="statbonus-type-${escapeHtml(g.id)}" data-statbonus-type-id="${escapeHtml(g.id)}" class="w-full bg-surface-container-lowest border border-surface-container-highest rounded-lg p-1.5 text-[10px] font-bold text-inverse-surface">
                       <option value="coin_boost" ${bonusType === 'coin_boost' ? 'selected' : ''}>🪙 Extra Token Drops</option>
                       <option value="xp_boost" ${bonusType === 'xp_boost' ? 'selected' : ''}>⭐ Adventure XP Multiplier</option>
                       <option value="defense_boost" ${bonusType === 'defense_boost' ? 'selected' : ''}>🛡️ Defense & Armor</option>
@@ -2203,11 +2213,11 @@ export function renderParentPortalView() {
                   (t) => `
                 <div class="bg-surface-container-high rounded-xl p-3 border border-surface-container-highest flex items-center justify-between gap-3">
                   <div class="flex items-center gap-2 truncate">
-                    <span class="material-symbols-outlined text-sm" style="color: ${t.primaryColor}">${t.badgeIcon}</span>
-                    <span class="text-xs font-bold text-inverse-surface truncate">${t.name}</span>
+                    <span class="material-symbols-outlined text-sm" style="color: ${escapeHtml(safeHexColor(t.primaryColor, '#06b6d4'))}">${escapeHtml(t.badgeIcon)}</span>
+                    <span class="text-xs font-bold text-inverse-surface truncate">${escapeHtml(t.name)}</span>
                   </div>
                   <div class="flex items-center gap-1 shrink-0">
-                    <input type="number" data-pricing-theme-id="${t.id}" aria-label="${escapeHtml(t.name)} price in Habit Tokens" value="${t.costCoins}" class="w-20 bg-surface-container-lowest border border-primary/40 rounded-lg p-1.5 text-xs font-black text-secondary text-center" />
+                    <input type="number" data-pricing-theme-id="${escapeHtml(t.id)}" aria-label="${escapeHtml(t.name)} price in Habit Tokens" value="${escapeHtml(t.costCoins)}" class="w-20 bg-surface-container-lowest border border-primary/40 rounded-lg p-1.5 text-xs font-black text-secondary text-center" />
                     <span class="text-xs text-secondary font-bold">🪙</span>
                   </div>
                 </div>
@@ -2945,7 +2955,7 @@ export function renderParentPortalView() {
                 </span>
                 <span class="text-xs font-black text-amber-400 flex items-center gap-1">
                   <span>🪙</span>
-                  <span id="studio-item-price-label">${studioItemPrice} Tokens</span>
+                  <span id="studio-item-price-label">${escapeHtml(studioItemPrice)} Tokens</span>
                 </span>
               </div>
 
@@ -3063,7 +3073,7 @@ export function renderParentPortalView() {
                 <div>
                   <div class="flex items-center justify-between mb-1">
                     <label for="studio-gear-price" class="text-[10px] font-black uppercase text-on-surface-variant">Price in Tokens</label>
-                    <span class="text-xs font-black text-amber-400">🪙 ${studioItemPrice}</span>
+                    <span class="text-xs font-black text-amber-400">🪙 ${escapeHtml(studioItemPrice)}</span>
                   </div>
                   <input 
                     id="studio-gear-price" 
@@ -3071,7 +3081,7 @@ export function renderParentPortalView() {
                     min="25" 
                     max="500" 
                     step="25" 
-                    value="${studioItemPrice}"
+                    value="${escapeHtml(studioItemPrice)}"
                     class="w-full accent-amber-400" 
                   />
                 </div>
@@ -3100,7 +3110,7 @@ export function renderParentPortalView() {
                       <span>${studioActiveCategory === 'weapon' ? 'Battle Attack Power' : 'Gameplay Stat Buff'}</span>
                     </span>
                     <span id="studio-stat-badge" class="px-2 py-0.5 rounded-full text-xs font-black bg-cyan-400/20 text-cyan-300 border border-cyan-400/40">
-                      +${studioStatPercent}% ${formatStatBonusName(studioStatType)}
+                      +${escapeHtml(studioStatPercent)}% ${formatStatBonusName(studioStatType)}
                     </span>
                   </div>
 
@@ -3120,7 +3130,7 @@ export function renderParentPortalView() {
                     <div>
                       <div class="flex items-center justify-between mb-0.5">
                         <label for="studio-gear-stat-percent" class="text-[10px] font-black uppercase text-on-surface-variant">Bonus Power</label>
-                        <span id="studio-stat-percent-label" class="text-xs font-black text-cyan-400">+${studioStatPercent}%</span>
+                        <span id="studio-stat-percent-label" class="text-xs font-black text-cyan-400">+${escapeHtml(studioStatPercent)}%</span>
                       </div>
                       <input 
                         id="studio-gear-stat-percent" 
@@ -3128,7 +3138,7 @@ export function renderParentPortalView() {
                         min="10" 
                         max="50" 
                         step="5" 
-                        value="${studioStatPercent}"
+                        value="${escapeHtml(studioStatPercent)}"
                         class="w-full accent-cyan-400" 
                       />
                     </div>
@@ -3139,7 +3149,7 @@ export function renderParentPortalView() {
                   <div class="flex items-center justify-between">
                     <label for="studio-furniture-comfort-slider" class="text-xs font-headline font-black text-cyan-400 uppercase tracking-wider">HQ Comfort Level</label>
                     <span id="studio-comfort-badge" class="px-2 py-0.5 rounded-full text-xs font-black bg-cyan-400/20 text-cyan-300 border border-cyan-400/40">
-                      +${studioFurnitureComfort} Comfort XP
+                      +${escapeHtml(studioFurnitureComfort)} Comfort XP
                     </span>
                   </div>
                   <div class="flex items-center gap-3">
@@ -3149,10 +3159,10 @@ export function renderParentPortalView() {
                       min="10" 
                       max="50" 
                       step="5" 
-                      value="${studioFurnitureComfort}"
+                      value="${escapeHtml(studioFurnitureComfort)}"
                       class="flex-1 accent-cyan-400" 
                     />
-                    <span id="studio-comfort-val" class="text-xs font-black text-cyan-400 w-24 text-right">+${studioFurnitureComfort} Comfort</span>
+                    <span id="studio-comfort-val" class="text-xs font-black text-cyan-400 w-24 text-right">+${escapeHtml(studioFurnitureComfort)} Comfort</span>
                   </div>
                 </div>
               ` : studioActiveCategory === 'toy' ? `
@@ -3160,7 +3170,7 @@ export function renderParentPortalView() {
                   <div class="flex items-center justify-between">
                     <label for="studio-toy-amount-slider" class="text-xs font-headline font-black text-cyan-400 uppercase tracking-wider">Play Session Refill</label>
                     <span id="studio-toy-badge" class="px-2 py-0.5 rounded-full text-xs font-black bg-cyan-400/20 text-cyan-300 border border-cyan-400/40">
-                      +${studioToyAmount} ${studioToyStat.toUpperCase()}
+                      +${escapeHtml(studioToyAmount)} ${escapeHtml(String(studioToyStat).toUpperCase())}
                     </span>
                   </div>
                   <div class="flex items-center gap-3">
@@ -3170,10 +3180,10 @@ export function renderParentPortalView() {
                       min="10"
                       max="50"
                       step="5"
-                      value="${studioToyAmount}"
+                      value="${escapeHtml(studioToyAmount)}"
                       class="flex-1 accent-cyan-400"
                     />
-                    <span id="studio-toy-amount-val" class="text-xs font-black text-cyan-400 w-24 text-right">+${studioToyAmount} Pts</span>
+                    <span id="studio-toy-amount-val" class="text-xs font-black text-cyan-400 w-24 text-right">+${escapeHtml(studioToyAmount)} Pts</span>
                   </div>
                 </div>
               ` : studioActiveCategory === 'food' ? `
@@ -3181,7 +3191,7 @@ export function renderParentPortalView() {
                   <div class="flex items-center justify-between">
                     <span class="text-xs font-headline font-black text-cyan-400 uppercase tracking-wider">Treat Nutrition & Servings</span>
                     <span id="studio-food-badge" class="px-2 py-0.5 rounded-full text-xs font-black bg-emerald-400/20 text-emerald-300 border border-emerald-400/40">
-                      🍗${studioFoodHungerFill} ⚡${studioFoodEnergyFill} 💖${studioFoodJoyBoost}
+                      🍗${escapeHtml(studioFoodHungerFill)} ⚡${escapeHtml(studioFoodEnergyFill)} 💖${escapeHtml(studioFoodJoyBoost)}
                     </span>
                   </div>
 
@@ -3190,27 +3200,27 @@ export function renderParentPortalView() {
                       id: 'studio-food-hunger-slider',
                       label: 'Hunger',
                       labelClass: 'text-[9px] font-black uppercase text-on-surface-variant block',
-                      controlHtml: `<input id="studio-food-hunger-slider" type="range" min="10" max="60" step="5" value="${studioFoodHungerFill}" class="w-full accent-cyan-400 mt-1" />`
+                      controlHtml: `<input id="studio-food-hunger-slider" type="range" min="10" max="60" step="5" value="${escapeHtml(studioFoodHungerFill)}" class="w-full accent-cyan-400 mt-1" />`
                     })}
                     ${renderFormField({
                       id: 'studio-food-energy-slider',
                       label: 'Energy',
                       labelClass: 'text-[9px] font-black uppercase text-on-surface-variant block',
-                      controlHtml: `<input id="studio-food-energy-slider" type="range" min="0" max="50" step="5" value="${studioFoodEnergyFill}" class="w-full accent-cyan-400 mt-1" />`
+                      controlHtml: `<input id="studio-food-energy-slider" type="range" min="0" max="50" step="5" value="${escapeHtml(studioFoodEnergyFill)}" class="w-full accent-cyan-400 mt-1" />`
                     })}
                     ${renderFormField({
                       id: 'studio-food-joy-slider',
                       label: 'Joy',
                       labelClass: 'text-[9px] font-black uppercase text-on-surface-variant block',
-                      controlHtml: `<input id="studio-food-joy-slider" type="range" min="0" max="50" step="5" value="${studioFoodJoyBoost}" class="w-full accent-cyan-400 mt-1" />`
+                      controlHtml: `<input id="studio-food-joy-slider" type="range" min="0" max="50" step="5" value="${escapeHtml(studioFoodJoyBoost)}" class="w-full accent-cyan-400 mt-1" />`
                     })}
                   </div>
 
                   <div class="flex items-center justify-between pt-1 border-t border-surface-container-highest">
                     <label for="studio-food-quantity-slider" class="text-[10px] font-black uppercase text-on-surface-variant">Servings per Purchase:</label>
                     <div class="flex items-center gap-2">
-                      <input id="studio-food-quantity-slider" type="range" min="1" max="10" step="1" value="${studioFoodQuantity}" class="w-28 accent-cyan-400" />
-                      <span id="studio-food-quantity-val" class="text-xs font-black text-cyan-400">${studioFoodQuantity}x</span>
+                      <input id="studio-food-quantity-slider" type="range" min="1" max="10" step="1" value="${escapeHtml(studioFoodQuantity)}" class="w-28 accent-cyan-400" />
+                      <span id="studio-food-quantity-val" class="text-xs font-black text-cyan-400">${escapeHtml(studioFoodQuantity)}x</span>
                     </div>
                   </div>
                 </div>
@@ -3252,31 +3262,31 @@ export function renderParentPortalView() {
                       <div>
                         <div class="flex items-center justify-between text-[10px] font-black uppercase text-on-surface-variant">
                           <label for="studio-landmark-coins-slider">Tokens</label>
-                          <span id="studio-landmark-coins-val" class="text-cyan-400">🪙 ${studioLandmarkCoins}</span>
+                          <span id="studio-landmark-coins-val" class="text-cyan-400">🪙 ${escapeHtml(studioLandmarkCoins)}</span>
                         </div>
-                        <input id="studio-landmark-coins-slider" type="range" min="15" max="100" step="5" value="${studioLandmarkCoins}" class="w-full accent-cyan-400 mt-1" />
+                        <input id="studio-landmark-coins-slider" type="range" min="15" max="100" step="5" value="${escapeHtml(studioLandmarkCoins)}" class="w-full accent-cyan-400 mt-1" />
                       </div>
                       <div>
                         <div class="flex items-center justify-between text-[10px] font-black uppercase text-on-surface-variant">
                           <label for="studio-landmark-sparks-slider">Sparks</label>
-                          <span id="studio-landmark-sparks-val" class="text-cyan-400">⚡ ${studioLandmarkSparks}</span>
+                          <span id="studio-landmark-sparks-val" class="text-cyan-400">⚡ ${escapeHtml(studioLandmarkSparks)}</span>
                         </div>
-                        <input id="studio-landmark-sparks-slider" type="range" min="5" max="50" step="5" value="${studioLandmarkSparks}" class="w-full accent-cyan-400 mt-1" />
+                        <input id="studio-landmark-sparks-slider" type="range" min="5" max="50" step="5" value="${escapeHtml(studioLandmarkSparks)}" class="w-full accent-cyan-400 mt-1" />
                       </div>
                     </div>
                   ` : `
                     <div class="flex items-center justify-between text-xs font-bold text-amber-400">
                       <label for="studio-stash-streak-slider">Habit Streak Required:</label>
-                      <span id="studio-stash-streak-val">🔥 ${studioBountyStreakDays}-Day Streak</span>
+                      <span id="studio-stash-streak-val">🔥 ${escapeHtml(studioBountyStreakDays)}-Day Streak</span>
                     </div>
-                    <input id="studio-stash-streak-slider" type="range" min="1" max="14" step="1" value="${studioBountyStreakDays}" class="w-full accent-amber-400" />
+                    <input id="studio-stash-streak-slider" type="range" min="1" max="14" step="1" value="${escapeHtml(studioBountyStreakDays)}" class="w-full accent-amber-400" />
                     <select id="studio-stash-biome-select" aria-label="Streak crate biome" class="w-full bg-surface-container border border-surface-container-highest rounded-xl p-2 text-xs font-bold text-inverse-surface focus:border-cyan-400">
                       <option value="whispering_meadows">Whispering Meadows (Morning)</option>
                       <option value="sunken_lagoon">Sunken Lagoon (Afternoon)</option>
                       <option value="molten_volcano">Molten Volcano (Evening)</option>
                       <option value="crystal_summit">Crystal Summit (Bedtime)</option>
                     </select>
-                    <input id="studio-stash-coins-slider" aria-label="Streak crate token reward" type="range" min="50" max="300" step="25" value="${studioItemPrice || 100}" class="w-full accent-cyan-400" />
+                    <input id="studio-stash-coins-slider" aria-label="Streak crate token reward" type="range" min="50" max="300" step="25" value="${escapeHtml(studioItemPrice || 100)}" class="w-full accent-cyan-400" />
                   `}
                 </div>
               ` : studioActiveCategory === 'pet' ? `
@@ -3299,7 +3309,7 @@ export function renderParentPortalView() {
                   <div class="flex items-center justify-between">
                     <span class="text-xs font-headline font-black text-cyan-400 uppercase tracking-wider">Quest Battle Boss</span>
                     <span id="studio-boss-badge" class="px-2 py-0.5 rounded-full text-xs font-black bg-cyan-400/20 text-cyan-300 border border-cyan-400/40">
-                      HP: ${studioBossHp} • Reward: ${studioBossCoins} 🪙
+                      HP: ${escapeHtml(studioBossHp)} • Reward: ${escapeHtml(studioBossCoins)} 🪙
                     </span>
                   </div>
                   <div class="grid grid-cols-2 gap-3">
@@ -3307,13 +3317,13 @@ export function renderParentPortalView() {
                       id: 'studio-boss-hp-slider',
                       label: 'Health (HP)',
                       labelClass: 'text-[9px] font-black uppercase text-on-surface-variant block mb-1',
-                      controlHtml: `<input id="studio-boss-hp-slider" type="range" min="100" max="500" step="25" value="${studioBossHp}" class="w-full accent-cyan-400" />`
+                      controlHtml: `<input id="studio-boss-hp-slider" type="range" min="100" max="500" step="25" value="${escapeHtml(studioBossHp)}" class="w-full accent-cyan-400" />`
                     })}
                     ${renderFormField({
                       id: 'studio-boss-coins-slider',
                       label: 'Token Bounty',
                       labelClass: 'text-[9px] font-black uppercase text-on-surface-variant block mb-1',
-                      controlHtml: `<input id="studio-boss-coins-slider" type="range" min="20" max="120" step="10" value="${studioBossCoins}" class="w-full accent-cyan-400" />`
+                      controlHtml: `<input id="studio-boss-coins-slider" type="range" min="20" max="120" step="10" value="${escapeHtml(studioBossCoins)}" class="w-full accent-cyan-400" />`
                     })}
                   </div>
                 </div>
@@ -3402,7 +3412,7 @@ export function renderParentPortalView() {
                   controlHtml: `<select id="studio-target-child-select" class="flex-1 bg-slate-900 border border-slate-700 rounded-xl p-1.5 text-xs font-bold text-cyan-300">
                     <option value="all">🌟 All Children in Household</option>
                     ${(store.getState().heroes || []).map(h => `
-                      <option value="${h.id}" ${studioTargetChildProfile === h.id ? 'selected' : ''}>🦸 ${escapeHtml(h.name)}</option>
+                      <option value="${escapeHtml(h.id)}" ${studioTargetChildProfile === h.id ? 'selected' : ''}>🦸 ${escapeHtml(h.name)}</option>
                     `).join('')}
                   </select>`
                 })}
@@ -3424,9 +3434,9 @@ export function renderParentPortalView() {
                     })}
                     <div class="flex items-center justify-between text-xs text-slate-300 font-bold">
                       <label for="studio-bounty-streak-slider">Streak:</label>
-                      <span id="studio-bounty-streak-val" class="text-cyan-300 font-black">${studioBountyStreakDays} Days</span>
+                      <span id="studio-bounty-streak-val" class="text-cyan-300 font-black">${escapeHtml(studioBountyStreakDays)} Days</span>
                     </div>
-                    <input type="range" id="studio-bounty-streak-slider" min="1" max="7" value="${studioBountyStreakDays}" class="w-full accent-cyan-400" />
+                    <input type="range" id="studio-bounty-streak-slider" min="1" max="7" value="${escapeHtml(studioBountyStreakDays)}" class="w-full accent-cyan-400" />
                   </div>
                 ` : ''}
               </div>
@@ -3508,15 +3518,15 @@ export function renderParentPortalView() {
                         <div class="min-w-0 flex-1">
                           <div class="flex items-center gap-1.5 flex-wrap">
                             <span class="px-2 py-0.2 rounded-full text-[9px] font-black uppercase bg-cyan-400/20 text-cyan-300 border border-cyan-400/30">⚔️ Weapon</span>
-                            <span class="text-[9px] font-black uppercase text-secondary">🪙 ${item.costCoins} Tokens</span>
+                            <span class="text-[9px] font-black uppercase text-secondary">🪙 ${escapeHtml(item.costCoins)} Tokens</span>
                           </div>
                           <h5 class="font-headline text-xs font-black text-inverse-surface truncate mt-0.5">${escapeHtml(item.name || item.title)}</h5>
                           <span class="text-[10px] text-amber-300 font-bold block truncate">⭐ Crafted by ${escapeHtml(item.craftedBy || 'Mom & Dad')}</span>
                         </div>
                       </div>
                       <div class="flex items-center justify-between pt-1.5 border-t border-surface-container-highest">
-                        <span class="text-[10px] font-black text-emerald-400">${item.statBonusLabel || `+${item.statBonusPercent || 30}% Damage`}</span>
-                        <button class="delete-custom-weapon-btn text-error hover:bg-error/15 p-1 rounded-lg" data-weapon-id="${item.id}" title="Delete Weapon">
+                        <span class="text-[10px] font-black text-emerald-400">${escapeHtml(item.statBonusLabel || `+${item.statBonusPercent || 30}% Damage`)}</span>
+                        <button class="delete-custom-weapon-btn text-error hover:bg-error/15 p-1 rounded-lg" data-weapon-id="${escapeHtml(item.id)}" title="Delete Weapon">
                           <span class="material-symbols-outlined text-sm">delete</span>
                         </button>
                       </div>
@@ -3538,20 +3548,20 @@ export function renderParentPortalView() {
                   ${publishedCustomGear.map(item => `
                     <div class="p-3.5 rounded-2xl bg-surface-container-high border-2 border-amber-400/30 shadow-md flex flex-col justify-between gap-2.5">
                       <div class="flex items-start gap-3">
-                        <div class="w-10 h-10 rounded-xl flex items-center justify-center text-xl shadow-sm shrink-0" style="background-color: ${item.primaryColor || '#06b6d4'};">
+                        <div class="w-10 h-10 rounded-xl flex items-center justify-center text-xl shadow-sm shrink-0" style="background-color: ${escapeHtml(safeHexColor(item.primaryColor, '#06b6d4'))};">
                           ${item.image ? renderAccessibleImage({ src: item.image, decorative: true, className: 'w-8 h-8 object-contain' }) : `<span class="material-symbols-outlined text-white">${escapeHtml(item.icon || 'shield')}</span>`}
                         </div>
                         <div class="min-w-0 flex-1">
                           <div class="flex items-center gap-1.5">
-                            <span class="px-2 py-0.2 rounded-full text-[9px] font-black uppercase bg-amber-400/20 text-amber-400 border border-amber-400/30">${item.socket}</span>
-                            <span class="text-[9px] font-black uppercase text-secondary">🪙 ${item.costCoins} Tokens</span>
+                            <span class="px-2 py-0.2 rounded-full text-[9px] font-black uppercase bg-amber-400/20 text-amber-400 border border-amber-400/30">${escapeHtml(item.socket)}</span>
+                            <span class="text-[9px] font-black uppercase text-secondary">🪙 ${escapeHtml(item.costCoins)} Tokens</span>
                           </div>
                           <h5 class="font-headline text-xs font-black text-inverse-surface truncate mt-0.5">${escapeHtml(item.name)}</h5>
                         </div>
                       </div>
                       <div class="flex items-center justify-between pt-1.5 border-t border-surface-container-highest">
-                        <span class="text-[10px] font-black text-amber-400">${item.statBonusLabel || `+${item.statBonusPercent}% Boost`}</span>
-                        <button class="delete-custom-gear-btn text-error hover:bg-error/15 p-1 rounded-lg" data-gear-id="${item.id}" title="Delete Gear">
+                        <span class="text-[10px] font-black text-amber-400">${escapeHtml(item.statBonusLabel || `+${item.statBonusPercent}% Boost`)}</span>
+                        <button class="delete-custom-gear-btn text-error hover:bg-error/15 p-1 rounded-lg" data-gear-id="${escapeHtml(item.id)}" title="Delete Gear">
                           <span class="material-symbols-outlined text-sm">delete</span>
                         </button>
                       </div>
@@ -3574,19 +3584,19 @@ export function renderParentPortalView() {
                     <div class="p-3.5 rounded-2xl bg-surface-container-high border-2 border-emerald-400/30 shadow-md flex flex-col justify-between gap-2.5">
                       <div class="flex items-start gap-3">
                         <div class="w-10 h-10 rounded-xl bg-emerald-500/20 text-emerald-300 border border-emerald-400/40 flex items-center justify-center text-xl shadow-sm shrink-0">
-                          ${item.icon || '🛋️'}
+                          ${escapeHtml(item.icon || '🛋️')}
                         </div>
                         <div class="min-w-0 flex-1">
                           <div class="flex items-center gap-1.5">
-                            <span class="px-2 py-0.2 rounded-full text-[9px] font-black uppercase bg-emerald-400/20 text-emerald-300 border border-emerald-400/30">${item.slot || 'Furniture'}</span>
-                            <span class="text-[9px] font-black uppercase text-secondary">🪙 ${item.costCoins || 100}</span>
+                            <span class="px-2 py-0.2 rounded-full text-[9px] font-black uppercase bg-emerald-400/20 text-emerald-300 border border-emerald-400/30">${escapeHtml(item.slot || 'Furniture')}</span>
+                            <span class="text-[9px] font-black uppercase text-secondary">🪙 ${escapeHtml(item.costCoins || 100)}</span>
                           </div>
                           <h5 class="font-headline text-xs font-black text-inverse-surface truncate mt-0.5">${escapeHtml(item.name)}</h5>
                         </div>
                       </div>
                       <div class="flex items-center justify-between pt-1.5 border-t border-surface-container-highest">
-                        <span class="text-[10px] font-black text-emerald-300">+${item.comfort || 25} Comfort XP</span>
-                        <button class="delete-custom-furniture-btn text-error hover:bg-error/15 p-1 rounded-lg" data-furniture-id="${item.id}" title="Delete Furniture">
+                        <span class="text-[10px] font-black text-emerald-300">+${escapeHtml(item.comfort || 25)} Comfort XP</span>
+                        <button class="delete-custom-furniture-btn text-error hover:bg-error/15 p-1 rounded-lg" data-furniture-id="${escapeHtml(item.id)}" title="Delete Furniture">
                           <span class="material-symbols-outlined text-sm">delete</span>
                         </button>
                       </div>
@@ -3609,12 +3619,12 @@ export function renderParentPortalView() {
                     <div class="p-3.5 rounded-2xl bg-surface-container-high border-2 border-purple-400/30 shadow-md flex flex-col justify-between gap-2.5">
                       <div class="flex items-start gap-3">
                         <div class="w-10 h-10 rounded-xl bg-purple-500/20 text-purple-300 border border-purple-400/40 flex items-center justify-center text-xl shadow-sm shrink-0">
-                          ${item.emoji || '🎪'}
+                          ${escapeHtml(item.emoji || '🎪')}
                         </div>
                         <div class="min-w-0 flex-1">
                           <div class="flex items-center gap-1.5">
-                            <span class="px-2 py-0.2 rounded-full text-[9px] font-black uppercase bg-purple-400/20 text-purple-300 border border-purple-400/30">${item.toyType || 'Toy'}</span>
-                            <span class="text-[9px] font-black uppercase text-secondary">🪙 ${item.costCoins || 50}</span>
+                            <span class="px-2 py-0.2 rounded-full text-[9px] font-black uppercase bg-purple-400/20 text-purple-300 border border-purple-400/30">${escapeHtml(item.toyType || 'Toy')}</span>
+                            <span class="text-[9px] font-black uppercase text-secondary">🪙 ${escapeHtml(item.costCoins || 50)}</span>
                           </div>
                           <h5 class="font-headline text-xs font-black text-inverse-surface truncate mt-0.5">${escapeHtml(item.name)}</h5>
                         </div>
@@ -3644,23 +3654,23 @@ export function renderParentPortalView() {
                     <div class="p-3.5 rounded-2xl bg-surface-container-high border-2 border-rose-400/30 shadow-md flex flex-col justify-between gap-2.5">
                       <div class="flex items-start gap-3">
                         <div class="w-10 h-10 rounded-xl bg-rose-500/20 text-rose-300 border border-rose-400/40 flex items-center justify-center text-xl shadow-sm shrink-0">
-                          ${item.emoji || '👾'}
+                          ${escapeHtml(item.emoji || '👾')}
                         </div>
                         <div class="min-w-0 flex-1">
                           <div class="flex items-center gap-1.5">
-                            <span class="px-2 py-0.2 rounded-full text-[9px] font-black uppercase bg-rose-400/20 text-rose-300 border border-rose-400/30">${item.domain || 'Villain'}</span>
-                            <span class="text-[9px] font-black uppercase text-secondary">HP ${item.maxHp || 250}</span>
+                            <span class="px-2 py-0.2 rounded-full text-[9px] font-black uppercase bg-rose-400/20 text-rose-300 border border-rose-400/30">${escapeHtml(item.domain || 'Villain')}</span>
+                            <span class="text-[9px] font-black uppercase text-secondary">HP ${escapeHtml(item.maxHp || 250)}</span>
                           </div>
                           <h5 class="font-headline text-xs font-black text-inverse-surface truncate mt-0.5">${escapeHtml(item.name)}</h5>
                         </div>
                       </div>
                       <div class="flex items-center justify-between pt-1.5 border-t border-surface-container-highest">
-                        <span class="text-[10px] font-black text-rose-300">Reward: ${item.rewardCoins || 50} 🪙</span>
+                        <span class="text-[10px] font-black text-rose-300">Reward: ${escapeHtml(item.rewardCoins || 50)} 🪙</span>
                         <div class="flex items-center gap-1.5">
-                          <button class="test-custom-boss-btn bg-primary text-on-primary px-2.5 py-1 rounded-xl text-[10px] font-black flex items-center gap-1 hover:brightness-110 active:scale-95 shadow-xs" data-boss-id="${item.id}" title="Test in Toothbrush Battle">
+                          <button class="test-custom-boss-btn bg-primary text-on-primary px-2.5 py-1 rounded-xl text-[10px] font-black flex items-center gap-1 hover:brightness-110 active:scale-95 shadow-xs" data-boss-id="${escapeHtml(item.id)}" title="Test in Toothbrush Battle">
                             <span class="material-symbols-outlined text-xs">swords</span> Battle
                           </button>
-                          <button class="delete-custom-boss-btn text-error hover:bg-error/15 p-1 rounded-lg" data-boss-id="${item.id}" title="Delete Boss">
+                          <button class="delete-custom-boss-btn text-error hover:bg-error/15 p-1 rounded-lg" data-boss-id="${escapeHtml(item.id)}" title="Delete Boss">
                             <span class="material-symbols-outlined text-sm">delete</span>
                           </button>
                         </div>
@@ -3684,19 +3694,19 @@ export function renderParentPortalView() {
                     <div class="p-3.5 rounded-2xl bg-surface-container-high border-2 border-lime-400/30 shadow-md flex flex-col justify-between gap-2.5">
                       <div class="flex items-start gap-3">
                         <div class="w-10 h-10 rounded-xl bg-lime-500/20 text-lime-300 border border-lime-400/40 flex items-center justify-center text-xl shadow-sm shrink-0">
-                          ${item.emoji || '🍎'}
+                          ${escapeHtml(item.emoji || '🍎')}
                         </div>
                         <div class="min-w-0 flex-1">
                           <div class="flex items-center gap-1.5">
                             <span class="px-2 py-0.2 rounded-full text-[9px] font-black uppercase bg-lime-400/20 text-lime-300 border border-lime-400/30">Snack</span>
-                            <span class="text-[9px] font-black uppercase text-secondary">🪙 ${item.costCoins || 20} • x${item.quantityPerPurchase || 3}</span>
+                            <span class="text-[9px] font-black uppercase text-secondary">🪙 ${escapeHtml(item.costCoins || 20)} • x${escapeHtml(item.quantityPerPurchase || 3)}</span>
                           </div>
                           <h5 class="font-headline text-xs font-black text-inverse-surface truncate mt-0.5">${escapeHtml(item.name)}</h5>
                         </div>
                       </div>
                       <div class="flex items-center justify-between pt-1.5 border-t border-surface-container-highest">
-                        <span class="text-[10px] font-black text-lime-300">🍗${item.hungerFill || 35} ⚡${item.energyFill || 20} 💖${item.joyBoost || 20}</span>
-                        <button class="delete-custom-food-btn text-error hover:bg-error/15 p-1 rounded-lg" data-food-id="${item.id}" title="Delete Food">
+                        <span class="text-[10px] font-black text-lime-300">🍗${escapeHtml(item.hungerFill || 35)} ⚡${escapeHtml(item.energyFill || 20)} 💖${escapeHtml(item.joyBoost || 20)}</span>
+                        <button class="delete-custom-food-btn text-error hover:bg-error/15 p-1 rounded-lg" data-food-id="${escapeHtml(item.id)}" title="Delete Food">
                           <span class="material-symbols-outlined text-sm">delete</span>
                         </button>
                       </div>
@@ -3728,15 +3738,15 @@ export function renderParentPortalView() {
                         <div class="min-w-0 flex-1">
                           <div class="flex items-center gap-1.5">
                             <span class="px-2 py-0.2 rounded-full text-[9px] font-black uppercase bg-amber-400/20 text-amber-300 border border-amber-400/30">Mystery Stash</span>
-                            <span class="text-[9px] font-black uppercase text-secondary">🔥 ${chest.requiredStreak}-Day Streak</span>
+                            <span class="text-[9px] font-black uppercase text-secondary">🔥 ${escapeHtml(chest.requiredStreak)}-Day Streak</span>
                           </div>
                           <h5 class="font-headline text-xs font-black text-inverse-surface truncate mt-0.5">${escapeHtml(chest.title)}</h5>
                           <p class="text-[10px] text-slate-400 truncate">${escapeHtml(chest.description)}</p>
                         </div>
                       </div>
                       <div class="flex items-center justify-between pt-1.5 border-t border-surface-container-highest">
-                        <span class="text-[10px] font-black text-amber-400">🪙 +${chest.rewardCoins} • ⚡ +${chest.rewardSparks}</span>
-                        <button class="delete-parent-chest-btn text-error hover:bg-error/15 p-1 rounded-lg" data-chest-id="${chest.id}" title="Delete Stash">
+                        <span class="text-[10px] font-black text-amber-400">🪙 +${escapeHtml(chest.rewardCoins)} • ⚡ +${escapeHtml(chest.rewardSparks)}</span>
+                        <button class="delete-parent-chest-btn text-error hover:bg-error/15 p-1 rounded-lg" data-chest-id="${escapeHtml(chest.id)}" title="Delete Stash">
                           <span class="material-symbols-outlined text-sm">delete</span>
                         </button>
                       </div>
@@ -3762,8 +3772,8 @@ export function renderParentPortalView() {
                           </div>
                         </div>
                         <div class="flex items-center justify-between pt-1.5 border-t border-surface-container-highest">
-                          <span class="text-[10px] font-black text-emerald-400">🪙 +${landmark.rewardCoins} • ⚡ +${landmark.rewardSparks}</span>
-                          <button class="delete-custom-landmark-btn text-error hover:bg-error/15 p-1 rounded-lg" data-landmark-id="${landmark.id}" title="Delete Landmark">
+                          <span class="text-[10px] font-black text-emerald-400">🪙 +${escapeHtml(landmark.rewardCoins)} • ⚡ +${escapeHtml(landmark.rewardSparks)}</span>
+                          <button class="delete-custom-landmark-btn text-error hover:bg-error/15 p-1 rounded-lg" data-landmark-id="${escapeHtml(landmark.id)}" title="Delete Landmark">
                             <span class="material-symbols-outlined text-sm">delete</span>
                           </button>
                         </div>
@@ -3808,15 +3818,15 @@ export function renderParentPortalView() {
                   <div class="w-full grid grid-cols-3 gap-1 mt-2 pt-2 border-t border-surface-container-highest text-xs font-black">
                     <div class="flex flex-col">
                       <span class="text-[9px] text-on-surface-variant uppercase">Points ⭐</span>
-                      <span class="text-tertiary">${h.points}</span>
+                      <span class="text-tertiary">${escapeHtml(h.points)}</span>
                     </div>
                     <div class="flex flex-col">
                       <span class="text-[9px] text-on-surface-variant uppercase">Tokens 🪙</span>
-                      <span class="text-secondary">${h.coins}</span>
+                      <span class="text-secondary">${escapeHtml(h.coins)}</span>
                     </div>
                     <div class="flex flex-col">
                       <span class="text-[9px] text-on-surface-variant uppercase">Streak 🔥</span>
-                      <span class="text-amber-400">${h.streak || 1}d</span>
+                      <span class="text-amber-400">${escapeHtml(h.streak || 1)}d</span>
                     </div>
                   </div>
                 </div>
@@ -3841,12 +3851,12 @@ export function renderParentPortalView() {
                     <span class="text-[10px] font-black uppercase px-2 py-0.5 rounded-full bg-primary/20 text-primary border border-primary/30">Gemini Grounded</span>
                   </h3>
                   <p class="text-xs text-on-surface-variant font-bold">Ask questions grounded in verified routine logs, streaks, and screen time balance for ${
-                    selectedAnalyticsKidId === 'all' ? 'all children' : (heroes.find(h => h.id === selectedAnalyticsKidId)?.name || 'this child')
+                    selectedAnalyticsKidId === 'all' ? 'all children' : escapeHtml(heroes.find(h => h.id === selectedAnalyticsKidId)?.name || 'this child')
                   }</p>
                 </div>
               </div>
               <span class="text-xs font-black text-on-surface-variant bg-surface-container-high px-3 py-1 rounded-xl hidden sm:inline-block">
-                ${selectedAnalyticsKidId === 'all' ? 'Scope: Household' : `Scope: ${heroes.find(h => h.id === selectedAnalyticsKidId)?.name || 'Kid'}`}
+                ${selectedAnalyticsKidId === 'all' ? 'Scope: Household' : `Scope: ${escapeHtml(heroes.find(h => h.id === selectedAnalyticsKidId)?.name || 'Kid')}`}
               </span>
             </div>
 
@@ -4090,10 +4100,10 @@ export function renderParentPortalView() {
                     .map(
                       (log) => `
                     <tr class="hover:bg-surface-container-high/40 transition-colors">
-                      <td class="py-2 text-on-surface-variant font-medium">${log.time}</td>
+                      <td class="py-2 text-on-surface-variant font-medium">${escapeHtml(log.time)}</td>
                       <td class="py-2 text-primary font-black">${escapeHtml(log.kid)}</td>
                       <td class="py-2 text-inverse-surface font-semibold">${escapeHtml(log.action)}</td>
-                      <td class="py-2 text-right font-black ${log.payout?.includes('Points ⭐') ? 'text-tertiary' : 'text-secondary'}">${log.payout || log.status}</td>
+                      <td class="py-2 text-right font-black ${log.payout?.includes('Points ⭐') ? 'text-tertiary' : 'text-secondary'}">${escapeHtml(log.payout || log.status)}</td>
                     </tr>
                   `
                     )
@@ -4148,9 +4158,9 @@ export function renderParentPortalView() {
                           const isApproved = log.status === 'approved';
                           const isPending = log.status === 'pending';
                           const statusPill = isApproved
-                            ? `<span class="px-2 py-0.5 rounded-md text-[10px] font-black bg-primary/20 text-primary border border-primary/30">✓ +${log.pointsAwarded} ⭐ Approved</span>`
+                            ? `<span class="px-2 py-0.5 rounded-md text-[10px] font-black bg-primary/20 text-primary border border-primary/30">✓ +${escapeHtml(log.pointsAwarded)} ⭐ Approved</span>`
                             : isPending
-                            ? `<span class="px-2 py-0.5 rounded-md text-[10px] font-black bg-amber-500/20 text-amber-400 border border-amber-500/30">⏳ +${log.pointsAwarded} ⭐ Pending</span>`
+                            ? `<span class="px-2 py-0.5 rounded-md text-[10px] font-black bg-amber-500/20 text-amber-400 border border-amber-500/30">⏳ +${escapeHtml(log.pointsAwarded)} ⭐ Pending</span>`
                             : `<span class="px-2 py-0.5 rounded-md text-[10px] font-black bg-error/20 text-error border border-error/30">✕ Declined</span>`;
 
                           const timeDisplay = log.timeString && log.dateString
@@ -4166,14 +4176,14 @@ export function renderParentPortalView() {
                             : 'Declined';
 
                           return `
-                          <tr id="log-row-${log.id}" data-log-id="${log.id}" data-log-task-id="${log.taskId}" class="hover:bg-surface-container-high/40 transition-colors">
-                            <td class="py-2 text-on-surface-variant font-medium text-[11px] whitespace-nowrap">${timeDisplay}</td>
-                            <td class="py-2 text-primary font-black whitespace-nowrap">${log.heroName || 'Hero'}</td>
-                            <td class="py-2 text-inverse-surface font-bold">${log.taskTitle}</td>
-                            <td class="py-2 text-on-surface-variant text-[11px]">${log.zone}</td>
-                            <td class="py-2 text-secondary font-black">+${log.coinsAwarded}</td>
+                          <tr id="log-row-${escapeHtml(log.id)}" data-log-id="${escapeHtml(log.id)}" data-log-task-id="${escapeHtml(log.taskId)}" class="hover:bg-surface-container-high/40 transition-colors">
+                            <td class="py-2 text-on-surface-variant font-medium text-[11px] whitespace-nowrap">${escapeHtml(timeDisplay)}</td>
+                            <td class="py-2 text-primary font-black whitespace-nowrap">${escapeHtml(log.heroName || 'Hero')}</td>
+                            <td class="py-2 text-inverse-surface font-bold">${escapeHtml(log.taskTitle)}</td>
+                            <td class="py-2 text-on-surface-variant text-[11px]">${escapeHtml(log.zone)}</td>
+                            <td class="py-2 text-secondary font-black">+${escapeHtml(log.coinsAwarded)}</td>
                             <td class="py-2">${statusPill}</td>
-                            <td class="py-2 text-right font-medium text-on-surface-variant text-[11px] whitespace-nowrap">${approvedDisplay}</td>
+                            <td class="py-2 text-right font-medium text-on-surface-variant text-[11px] whitespace-nowrap">${escapeHtml(approvedDisplay)}</td>
                           </tr>
                         `;
                         })
@@ -4584,19 +4594,19 @@ function renderEditKidModal() {
               id: 'edit-kid-level',
               label: 'Level ★',
               labelClass: 'block text-xs font-black text-on-surface-variant uppercase mb-1',
-              controlHtml: `<input type="number" id="edit-kid-level" value="${editingKid.level}" min="1" class="w-full bg-surface-container-high border-2 border-surface-container-highest rounded-xl px-3 py-2 text-sm font-bold text-inverse-surface focus:border-secondary" />`
+              controlHtml: `<input type="number" id="edit-kid-level" value="${escapeHtml(editingKid.level)}" min="1" class="w-full bg-surface-container-high border-2 border-surface-container-highest rounded-xl px-3 py-2 text-sm font-bold text-inverse-surface focus:border-secondary" />`
             })}
             ${renderFormField({
               id: 'edit-kid-coins',
               label: 'Tokens 🪙',
               labelClass: 'block text-xs font-black text-on-surface-variant uppercase mb-1',
-              controlHtml: `<input type="number" id="edit-kid-coins" value="${editingKid.coins || 0}" min="0" class="w-full bg-surface-container-high border-2 border-surface-container-highest rounded-xl px-3 py-2 text-sm font-bold text-secondary focus:border-secondary" />`
+              controlHtml: `<input type="number" id="edit-kid-coins" value="${escapeHtml(editingKid.coins || 0)}" min="0" class="w-full bg-surface-container-high border-2 border-surface-container-highest rounded-xl px-3 py-2 text-sm font-bold text-secondary focus:border-secondary" />`
             })}
             ${renderFormField({
               id: 'edit-kid-points',
               label: 'Points ⭐',
               labelClass: 'block text-xs font-black text-on-surface-variant uppercase mb-1',
-              controlHtml: `<input type="number" id="edit-kid-points" value="${editingKid.points || 0}" min="0" class="w-full bg-surface-container-high border-2 border-surface-container-highest rounded-xl px-3 py-2 text-sm font-bold text-tertiary focus:border-tertiary" />`
+              controlHtml: `<input type="number" id="edit-kid-points" value="${escapeHtml(editingKid.points || 0)}" min="0" class="w-full bg-surface-container-high border-2 border-surface-container-highest rounded-xl px-3 py-2 text-sm font-bold text-tertiary focus:border-tertiary" />`
             })}
           </div>
 
