@@ -1058,7 +1058,7 @@ const scenarios = [
         await client.send('Page.navigate', { url: `${baseUrl}/` });
         await waitForCondition(
           client,
-          `Boolean(document.getElementById('dash-to-hero-hq-btn') && document.querySelector('.nav-tab-btn[data-nav-id="shop"]'))`,
+          `Boolean(document.getElementById('header-hero-hq-btn') && document.querySelector('.nav-tab-btn[data-nav-id="shop"]'))`,
           8000,
           'S5 Dashboard mount'
         );
@@ -1207,21 +1207,21 @@ const scenarios = [
         await client.send('Page.navigate', { url: `${baseUrl}/` });
         await waitForCondition(
           client,
-          `Boolean(document.getElementById('dash-to-hero-hq-btn'))`,
+          `Boolean(document.getElementById('header-hero-hq-btn'))`,
           8000,
-          'S6 Dashboard #dash-to-hero-hq-btn'
+          'S6 Header #header-hero-hq-btn'
         );
 
         const dashCheck = await client.eval(`(() => ({
           text: document.body.innerText || '',
-          hasHqBtn: Boolean(document.getElementById('dash-to-hero-hq-btn'))
+          hasHqBtn: Boolean(document.getElementById('header-hero-hq-btn'))
         }))()`);
-        assert.strictEqual(dashCheck.hasHqBtn, true, 'S6: #dash-to-hero-hq-btn must exist on Dashboard');
+        assert.strictEqual(dashCheck.hasHqBtn, true, 'S6: #header-hero-hq-btn must exist in the header on Dashboard');
         assert.ok(/streak/i.test(dashCheck.text) && dashCheck.text.includes('14'), 'S6: Dashboard displays daily brush streak (14)');
         assert.ok(/weekly challenge/i.test(dashCheck.text), 'S6: Dashboard displays Weekly Challenge summary');
 
         // Navigate to Hero HQ via UI button
-        await client.eval(`document.getElementById('dash-to-hero-hq-btn')?.click()`);
+        await client.eval(`document.getElementById('header-hero-hq-btn')?.click()`);
         await waitForCondition(
           client,
           `Boolean(document.getElementById('hq-stage-wrapper') || document.getElementById('hq-view-all-trophies-btn'))`,
