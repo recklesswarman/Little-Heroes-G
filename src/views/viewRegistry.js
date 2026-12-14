@@ -12,6 +12,7 @@
  */
 
 import { ensureCatalog } from '../state/storeCatalogs.js';
+import { resolveRouteEntry, APP_TITLE_SUFFIX } from '../routing/routeManifest.js';
 
 // CSS that only one screen uses ships with that screen's chunk: the loader waits for the
 // stylesheet too, so the first render is already styled (no unstyled flash). A stylesheet that
@@ -122,6 +123,15 @@ const LOADING_LABELS = {
   story_library: 'the Story Library',
   fridge: 'the Fridge Display'
 };
+
+/**
+ * Returns the screen title for any route key or alias. Titles come from the route manifest
+ * (src/routing/routeManifest.js), the same place document.title comes from, so the page
+ * heading, the screen-reader announcement and the browser tab always say the same thing.
+ */
+export function getViewTitle(viewKey) {
+  return resolveRouteEntry(viewKey)?.title || APP_TITLE_SUFFIX;
+}
 
 /** The card shown while a screen loads, or with a retry button if it couldn't be fetched. */
 export function renderViewLoading(key) {

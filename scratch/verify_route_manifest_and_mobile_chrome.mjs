@@ -241,7 +241,7 @@ check('Back/Forward (popstate) into parent_portal locks the session and asks for
 
 check('main.js re-syncs URL and title after each render for screens changed without navigate()', () => {
   const main = fs.readFileSync(new URL('../src/main.js', import.meta.url), 'utf8');
-  const renderAppBody = main.slice(main.indexOf('function renderApp() {'), main.indexOf('function _renderAppInternal()'));
+  const renderAppBody = main.slice(main.indexOf('function renderApp('), main.indexOf('function _renderAppInternal('));
   assert.ok(renderAppBody.includes('syncUrlAndTitleWithView()'), 'renderApp must call syncUrlAndTitleWithView()');
   assert.match(main, /function syncUrlAndTitleWithView\(\)[\s\S]*?_syncBrowserRoute\(activeView, \{ historyMode: 'replace' \}\)/);
 });
