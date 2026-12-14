@@ -43,7 +43,7 @@ import { initRewardAnimations } from './services/rewardAnimationService.js';
 import { initParentNotifications } from './services/parentNotifyService.js';
 import { initAnalytics } from './services/analyticsService.js';
 import { destroyActiveCanvas } from './utils/activeViewCanvasRegistry.js';
-import { isExistingActiveHousehold } from './utils/householdHeuristics.js';
+import { isExistingActiveHousehold, isActiveOnboardingStep } from './utils/householdHeuristics.js';
 
 const app = document.getElementById('app');
 
@@ -309,7 +309,7 @@ function _renderAppInternal() {
 
   // Auto-heal active household devices if valid household signals exist locally AND not revoked
   const isExistingHouseholdDevice = !isRevoked && isExistingActiveHousehold(state);
-  const isInOnboardingFlow = state.householdSetupStep === 'choice' || state.householdSetupStep === 'create' || state.householdSetupStep === 'join';
+  const isInOnboardingFlow = isActiveOnboardingStep(state.householdSetupStep);
 
   if ((!state.isAuthenticated || !state.isHouseholdConfigured) && isExistingHouseholdDevice && !isInOnboardingFlow) {
     state.isAuthenticated = true;

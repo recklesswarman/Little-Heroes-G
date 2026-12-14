@@ -14,7 +14,7 @@ import { store, STORAGE_KEY } from "../state/store.js";
 import { Sound } from "../audio/sfx.js";
 import { persistentLink, isPermissionDeniedError } from "./persistentLinkService.js";
 import { firestoreSync } from "./firestoreSyncService.js";
-import { isExistingActiveHousehold } from "../utils/householdHeuristics.js";
+import { isExistingActiveHousehold, isActiveUnlinkedOnboardingStep } from "../utils/householdHeuristics.js";
 
 const POPUP_FALLBACK_CODES = new Set([
   'auth/popup-blocked',
@@ -191,6 +191,7 @@ class FirebaseAuthService {
     const isStale = () => authGeneration !== this._authGeneration;
     this.currentUser = user;
     const state = store.getState();
+    const wasAuthReady = state.isAuthReady;
     state.isAuthReady = true;
 
     // REVOCATION BARRIER: If device is revoked, prohibit auto-healing into active household
@@ -340,16 +341,32 @@ class FirebaseAuthService {
           }).catch(() => {});
         }
         firestoreSync.startSync(resolvedCode);
+        store.notify();
       } else {
-        if (state.household?.parentUser) {
+        const hadParentUser = Boolean(state.household?.parentUser);
+        if (hadParentUser) {
           delete state.household.parentUser;
         }
+        const preserveStep = isActiveUnlinkedOnboardingStep(state.householdSetupStep);
+        const stateChanged =
+          !wasAuthReady ||
+          hadParentUser ||
+          state.isAuthenticated !== false ||
+          state.isHouseholdConfigured !== false ||
+          (!preserveStep && state.householdSetupStep !== 'auth') ||
+          state.household.lastSync !== "Not connected";
+
         state.isAuthenticated = false;
         state.isHouseholdConfigured = false;
-        state.householdSetupStep = 'auth';
+        if (!preserveStep) {
+          state.householdSetupStep = 'auth';
+        }
         state.household.lastSync = "Not connected";
+
+        if (!preserveStep || stateChanged) {
+          store.notify();
+        }
       }
-      store.notify();
     }
   }
 
