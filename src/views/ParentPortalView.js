@@ -6,7 +6,8 @@ import {
   renderTabList,
   renderToggleButton,
   renderToggleGroup,
-  attachTabListKeyboard
+  attachTabListKeyboard,
+  announceStatus
 } from '../utils/ariaControls.js';
 import { getBuildLabel } from '../components/TopHeader.js';
 import { setFridgeMode } from '../services/fridgeModeService.js';
@@ -145,6 +146,7 @@ export function savedLabel() {
 
 // Show a short confirmation in an element looked up after any re-render.
 function flashFeedback(id, text, { error = false, ms = 3500 } = {}) {
+  announceStatus(text, { politeness: error ? 'assertive' : 'polite' });
   const el = document.getElementById(id);
   if (!el) return;
   el.textContent = text;
@@ -1007,7 +1009,7 @@ export function renderParentPortalView() {
             </div>
 
             <div class="flex items-center justify-end gap-3 pt-2">
-              <span id="screentime-save-feedback" role="status" class="text-[11px] font-bold text-primary hidden"></span>
+              <span id="screentime-save-feedback" class="text-[11px] font-bold text-primary hidden"></span>
               <button id="screentime-save-settings-btn" class="bg-secondary text-on-secondary font-headline text-xs font-black px-6 py-2.5 rounded-xl chunky-btn-sm active:scale-95 shadow-xs flex items-center gap-1.5 hover:brightness-110">
                 <span class="material-symbols-outlined text-sm">save</span>
                 <span>Save Screen Time Policy</span>
@@ -4833,11 +4835,13 @@ export function attachParentPortalListeners() {
       const res = await store.setParentPin(val);
       if (!res.success) {
         Sound.hit();
+        const errMsg = res.error || 'Could not update PIN.';
         const errEl = document.getElementById('pin-save-error');
         if (errEl) {
-          errEl.textContent = res.error || 'Could not update PIN.';
+          errEl.textContent = errMsg;
           errEl.classList.remove('hidden');
         }
+        announceStatus(errMsg, { politeness: 'assertive' });
         return;
       }
       Sound.fanfare();
@@ -4880,6 +4884,7 @@ export function attachParentPortalListeners() {
             text: '✓ Fingerprint passkey registered on this device!',
             isError: false
           };
+          announceStatus(passkeyActionFeedback.text, { politeness: 'polite' });
           await _refreshEnrolledPasskeys(currentHouseholdCode, { force: true });
         }
       } catch (err) {
@@ -4888,6 +4893,7 @@ export function attachParentPortalListeners() {
           text: '✕ ' + (err?.message || 'Passkey setup failed.'),
           isError: true
         };
+        announceStatus(passkeyActionFeedback.text, { politeness: 'assertive' });
         store.notify();
       } finally {
         const btnAfter = document.getElementById('test-biometric-btn');
@@ -4930,6 +4936,7 @@ export function attachParentPortalListeners() {
           text: '✓ Passkey removed.',
           isError: false
         };
+        announceStatus(passkeyActionFeedback.text, { politeness: 'polite' });
         await _refreshEnrolledPasskeys(currentHouseholdCode, { force: true });
       } catch (err) {
         Sound.hit();
@@ -4937,6 +4944,7 @@ export function attachParentPortalListeners() {
           text: '✕ ' + (err?.message || 'Could not remove passkey.'),
           isError: true
         };
+        announceStatus(passkeyActionFeedback.text, { politeness: 'assertive' });
         store.notify();
       }
     });
@@ -5439,6 +5447,7 @@ export function attachParentPortalListeners() {
       currentDevelopmentalReport = null;
       await syncHeroCompanionRules(reportHero.id);
       steeringSaveFeedback = `✓ Applied ${formatFocusHabitLabel(slug)} for ${reportHero.name}`;
+      announceStatus(steeringSaveFeedback, { politeness: 'polite' });
       store.notify();
     });
   });
@@ -5556,6 +5565,7 @@ export function attachParentPortalListeners() {
       steeringSaveFeedback = syncRes?.status === 'success'
         ? `✓ Synced ${reportHero.name}'s Journey`
         : `✓ Saved ${reportHero.name}'s Journey (${savedLabel()})`;
+      announceStatus(steeringSaveFeedback, { politeness: 'polite' });
       store.notify();
     });
   }
@@ -7986,6 +7996,7 @@ export function attachParentPortalListeners() {
       Sound.click();
       const prev = bannerCopyCodeBtn.textContent;
       bannerCopyCodeBtn.textContent = 'Copied!';
+      announceStatus('Household code copied', { politeness: 'polite' });
       setTimeout(() => {
         if (bannerCopyCodeBtn.isConnected) bannerCopyCodeBtn.textContent = prev;
       }, 2000);
@@ -8006,6 +8017,7 @@ export function attachParentPortalListeners() {
           if (labelSpan.isConnected) labelSpan.textContent = prev;
         }, 2000);
       }
+      announceStatus('Household code copied', { politeness: 'polite' });
     });
   }
 
@@ -8023,6 +8035,7 @@ export function attachParentPortalListeners() {
           if (labelSpan.isConnected) labelSpan.textContent = prev;
         }, 2000);
       }
+      announceStatus('Instructions copied', { politeness: 'polite' });
     });
   }
 
@@ -8037,6 +8050,7 @@ export function attachParentPortalListeners() {
       if (!email || !email.includes('@')) {
         addParentError = 'Please enter a valid email address for the parent user.';
         Sound.hit();
+        announceStatus(addParentError, { politeness: 'assertive' });
         store.notify();
         return;
       }
@@ -8049,6 +8063,7 @@ export function attachParentPortalListeners() {
       if (useLedger && isOffline) {
         Sound.hit();
         addParentError = "You're offline. Adding or removing a parent needs a connection, so nothing was changed.";
+        announceStatus(addParentError, { politeness: 'assertive' });
         store.notify();
         return;
       }
@@ -8067,11 +8082,13 @@ export function attachParentPortalListeners() {
           addParentSuccess = handoff;
           lastAuthorizedParent = handoff;
           addParentSubmitting = false;
+          announceStatus(`Co-parent authorized: ${handoff.email} can sign in with Google to join automatically.`, { politeness: 'polite' });
           store.notify();
         } else {
           Sound.hit();
           addParentError = res.error || 'Failed to add parent user.';
           addParentSubmitting = false;
+          announceStatus(addParentError, { politeness: 'assertive' });
           store.notify();
         }
       };
@@ -8112,6 +8129,7 @@ export function attachParentPortalListeners() {
         lastAuthorizedParent = handoff;
         addParentSubmitting = false;
         Sound.fanfare();
+        announceStatus(`Co-parent authorized: ${handoff.email} can sign in with Google to join automatically.`, { politeness: 'polite' });
         store.notify();
       } catch (err) {
         const code = String(err?.code || '').toLowerCase();
@@ -8120,6 +8138,7 @@ export function attachParentPortalListeners() {
         addParentError = (code === 'unavailable' || code === 'functions/unavailable')
           ? "Couldn't reach the server, so nothing was changed. Please try again in a moment."
           : (err?.message || 'Could not authorize parent. Please try again.');
+        announceStatus(addParentError, { politeness: 'assertive' });
         store.notify();
       }
     });
