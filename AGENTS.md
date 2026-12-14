@@ -85,6 +85,8 @@ The same job then checks the Storage security rules (`storage.rules`) against th
 npx --no-install firebase emulators:exec --only firestore,storage --project little-heroes-quest-8842 "node scratch/verify_storage_rules_emulator.mjs"
 ```
 
+Every test that uses `firebase-admin` or `@firebase/rules-unit-testing` imports `scratch/_require_firestore_emulator.mjs` as its **first** import. It stops the test unless `FIRESTORE_EMULATOR_HOST` points at a local emulator (`emulators:exec` sets it). Without it, a machine with Google Cloud application-default credentials would let these tests write into the live `little-heroes-quest-8842` project. Always run them through `emulators:exec` as above, and add the same first import to any new emulator test; `scratch/verify_emulator_guard.mjs` (part of `npm test`) fails if one is missing.
+
 ### 6. AGY Python Microservice (`agy-service`, `little-heroes-agy-service/`)
 
 Pull requests targeting `main` run the `agy-service` job in `.github/workflows/ci.yml` on Python 3.12. Run these exact commands from the repository root to reproduce the CI checks locally before pushing:

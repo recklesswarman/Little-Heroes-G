@@ -2,6 +2,7 @@ import { store } from '../state/store.js';
 import { Sound } from '../audio/sfx.js';
 import { escapeHtml } from '../utils/escapeHtml.js';
 import { safeImageUrl } from '../utils/safeImageUrl.js';
+import { announceStatus } from '../utils/ariaControls.js';
 import { firebaseAuth } from '../services/firebaseAuthService.js';
 import { firestoreSync, isQuotaExhaustedGlobal } from '../services/firestoreSyncService.js';
 import { persistentLink } from '../services/persistentLinkService.js';
@@ -276,7 +277,7 @@ export function renderHouseholdLinkModal() {
           <div class="w-full bg-surface-container-high p-3 rounded-xl border border-surface-container-highest flex items-center justify-between text-xs font-bold">
             <span class="text-on-surface-variant flex items-center gap-1.5">
               <span class="material-symbols-outlined text-sm text-primary">devices</span>
-              ${household.linkedDevices || 1} Family Devices
+              ${Number(household.linkedDevices) || 1} Family Devices
             </span>
             
             <div class="flex items-center gap-2">
@@ -555,6 +556,7 @@ export function attachHouseholdLinkModalListeners() {
       navigator.clipboard?.writeText(code).catch(() => {});
       Sound.fanfare();
       copyBtn.textContent = 'Copied!';
+      announceStatus('Household code copied', { politeness: 'polite' });
       setTimeout(() => {
         copyBtn.textContent = 'Copy Code';
       }, 1500);
