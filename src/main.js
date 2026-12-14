@@ -27,6 +27,7 @@ import { renderDashboardView, attachDashboardListeners } from './views/Dashboard
 // Every other screen loads on first use (see views/viewRegistry.js).
 import { loadedView, loadView, viewLoadFailed, renderViewLoading } from './views/viewRegistry.js';
 import { FRIDGE_VIEW_NAMES } from './views/fridgeViewNames.js';
+import { resolveRouteFromLocation, resolveCanonicalView, formatDocumentTitle } from './routing/routeManifest.js';
 import { isFridgeMode } from './services/fridgeModeService.js';
 import { startFamilyCalendarSync } from './services/familyCalendarService.js';
 import { registerServiceWorker } from './pwa/registerServiceWorker.js';
@@ -189,6 +190,7 @@ window.addEventListener('vite:preloadError', (event) => {
 function renderApp() {
   try {
     _renderAppInternal();
+    syncUrlAndTitleWithView();
   } catch (renderErr) {
     console.error('Fatal renderApp error:', renderErr);
     if (app) {
@@ -359,6 +361,7 @@ function _renderAppInternal() {
     activeView === 'boost' ||
     activeView === '/boost' ||
     activeView === 'adventures_map' ||
+    activeView === 'world_map' ||
     activeView === 'learn' ||
     activeView === '/learn' ||
     DANCE_PARTY_VIEW_NAMES.includes(activeView)
@@ -739,69 +742,39 @@ Promise.all([
   import('./services/analyticsService.js').then(({ initAnalytics }) => initAnalytics())
 ]).catch(() => {});
 
-// Route Resolver for /learn, /boost, and /teamwork-preview shortcuts
-function resolveRouteFromUrl() {
-  if (typeof window === 'undefined') return null;
-
-  // 1. Path normalization: decode percent-encoding, strip repo base, normalize slashes
-  let rawPath = (window.location.pathname || '').toLowerCase();
-  try {
-    rawPath = decodeURIComponent(rawPath);
-  } catch (e) {}
-
-  if (rawPath.startsWith('/little-heroes-g')) {
-    rawPath = rawPath.slice('/little-heroes-g'.length);
+// Some flows set store.state.activeView directly (sign-out, household setup, the locked
+// portal fallback in the render switch) instead of calling store.navigate(). After each
+// render, bring the address bar and document.title back in line with the screen shown,
+// replacing the history entry so Back doesn't revisit a screen that was never shown.
+function syncUrlAndTitleWithView() {
+  if (typeof window === 'undefined' || typeof document === 'undefined') return;
+  const activeView = store.getState().activeView;
+  const canonical = resolveCanonicalView(activeView);
+  if (resolveRouteFromUrl() !== canonical || document.title !== formatDocumentTitle(canonical)) {
+    store._syncBrowserRoute(activeView, { historyMode: 'replace' });
   }
-  let path = rawPath.replace(/\/+/g, '/').replace(/\/+$/, '');
-  if (!path.startsWith('/')) {
-    path = '/' + path;
-  }
-
-  // 2. Hash normalization: decode percent-encoding, strip leading '#/' and query strings/anchors
-  let rawHash = (window.location.hash || '').toLowerCase();
-  try {
-    rawHash = decodeURIComponent(rawHash);
-  } catch (e) {}
-
-  rawHash = rawHash.replace(/^#+/, '').replace(/^\/+/, '');
-  const hash = rawHash.split('?')[0].split('&')[0].split('#')[0].replace(/\/+$/, '');
-
-  if (path === '/fridge' || hash === 'fridge' || hash === 'fridge-display' || hash === 'kiosk') {
-    return 'fridge';
-  }
-  // Parent alert deep link (ntfy "Open Action Inbox"): the parent PIN opens the portal on its Action Inbox.
-  if (path === '/approvals' || hash === 'approvals' || hash === 'parent-approvals') {
-    return 'parent_portal';
-  }
-  if (path === '/learn' || path === 'learn' || hash === 'learn') {
-    return 'adventures_map';
-  }
-  if (path === '/boost' || path === 'boost' || hash === 'boost') {
-    return 'battle';
-  }
-  if (
-    path === '/teamwork-preview' ||
-    path === 'teamwork-preview' ||
-    path === '/teamwork_preview' ||
-    path === 'teamwork_preview' ||
-    hash === 'teamwork-preview' ||
-    hash === 'teamwork_preview'
-  ) {
-    return 'dance_party';
-  }
-  return null;
 }
 
-// A tablet switched to fridge mode (header 🧊 button) opens straight to the Fridge Display.
-const initialRoute = resolveRouteFromUrl() || (isFridgeMode() ? 'fridge' : null);
-if (initialRoute && store.getState().activeView !== initialRoute) {
-  store.navigate(initialRoute);
+// Centralized Route Resolver for all 16 canonical paths and legacy shortcuts
+function resolveRouteFromUrl() {
+  if (typeof window === 'undefined') return null;
+  return resolveRouteFromLocation(window.location.pathname || '', window.location.hash || '');
+}
+
+// A tablet switched to fridge mode (Parent Portal setting) opens straight to the Fridge Display when landing on /.
+const initialRoute = (isFridgeMode() && resolveRouteFromUrl() === 'dashboard')
+  ? 'fridge'
+  : (resolveRouteFromUrl() || (isFridgeMode() ? 'fridge' : null));
+if (initialRoute) {
+  store.navigate(initialRoute, { historyMode: 'replace' });
+} else {
+  store._syncBrowserRoute(store.getState().activeView, { historyMode: 'replace' });
 }
 
 window.addEventListener('popstate', () => {
   const route = resolveRouteFromUrl();
-  if (route && store.getState().activeView !== route) {
-    store.navigate(route);
+  if (route) {
+    store.navigate(route, { historyMode: 'none' });
   }
 });
 
