@@ -9,6 +9,7 @@ import { renderPetGearStudioViewer } from '../src/components/PetGearStudioViewer
 import { getAllGearForSocket } from '../src/data/petGearStudioData.js';
 import { renderLandingAuthModal, attachLandingAuthModalListeners } from '../src/components/LandingAuthModal.js';
 import { renderBattleView, attachBattleListeners } from '../src/views/BattleView.js';
+import { renderShopView, attachShopListeners } from '../src/views/ShopView.js';
 import { renderGiftCrateWidget, renderGiftCrateModal, attachGiftCrateListeners } from '../src/components/GiftCrateModal.js';
 import { firebaseAuth } from '../src/services/firebaseAuthService.js';
 import { parseHabitDeepLinks } from '../src/services/aiDataAssistantService.js';
@@ -358,8 +359,130 @@ assert(store.state.activeUnboxingCrateId === null, 'clicking close button closes
   assert(!/\$\{\(toy\.statRefillTarget/.test(pen) && !/data-toy-id="\$\{toy\.id\}"/.test(pen) && !/\$\{toy\.emoji \|\|/.test(pen), 'Pet Pen custom toy button escapes its refill target, id and emoji');
 }
 
-console.log('\n(ParentPortalView.js:3775 and ShopView.js:491 were fixed the same way -- verified by direct');
-console.log(' code inspection; not re-exercised here since both require simulating extra UI state/clicks.)');
+console.log('\n--- 9. ShopView escapes and validates cloud-synced realLifeRewards, custom gear, and profileThemes ---');
+{
+  const weaponIdCanary = 'w1" data-item-canary="1';
+  const rewardIdCanary = 'r1" data-id-canary="1';
+  const rewardImgCanary = 'https://example.invalid/x.png" data-src-canary="1';
+  const rewardFallbackIconCanary = '<i data-fallback-icon-canary="1">gift</i>';
+  const rewardIconCanary = '<b data-icon-canary="1">ok</b>';
+  const socketCanary = '<b data-socket-canary="1">head</b>';
+  const statLabelCanary = '<b data-bonus-canary="1">+5</b>';
+  const statTypeCanary = '<b data-type-canary="1">power_up</b>';
+  const themeIdCanary = 't1" data-theme-canary="1';
+  const themeBgCanary = 'from-black" data-bg-canary="1';
+  const themeBorderCanary = 'border-red" data-border-canary="1';
+  const themeColorCanary = '#fff" data-color-canary="1';
+  const themeBadgeCanary = '<b data-badge-canary="1">star</b>';
+
+  store.hydrateFromCloud({
+    heroes: [{ id: 'hero-verifier-1', name: 'Verifier Hero', coins: 500, points: 100, inventory: [], unlockedThemes: [] }],
+    selectedHeroId: 'hero-verifier-1',
+    realLifeRewards: [
+      { id: rewardIdCanary, title: 'Canary Image Reward', costPoints: 1, image: rewardImgCanary, icon: rewardFallbackIconCanary },
+      { id: 'r2', title: 'Canary Icon Reward', costPoints: 1, icon: rewardIconCanary },
+      { id: 'r3', title: 'Valid Image Reward', costPoints: 1, image: 'https://example.invalid/valid.png' },
+      { id: 'r4', title: 'JS Scheme Reward', costPoints: 1, image: 'javascript:alert(1)', icon: 'star' }
+    ],
+    parentCustomWeapons: [
+      {
+        id: weaponIdCanary,
+        title: 'Canary Custom Wand',
+        name: 'Canary Custom Wand',
+        category: 'Weapons',
+        deliveryMethod: 'hero_shop',
+        targetChildProfile: 'all',
+        costCoins: 10,
+        targetPetSocket: socketCanary,
+        statBonusLabel: statLabelCanary
+      },
+      {
+        id: 'w2',
+        title: 'Canary Stat Type Wand',
+        name: 'Canary Stat Type Wand',
+        category: 'Weapons',
+        deliveryMethod: 'hero_shop',
+        targetChildProfile: 'all',
+        costCoins: 10,
+        statBonusPercent: 15,
+        statBonusType: statTypeCanary
+      }
+    ],
+    profileThemes: [
+      {
+        id: themeIdCanary,
+        name: 'Canary Theme',
+        desc: 'Theme desc',
+        costCoins: 10,
+        bgGradient: themeBgCanary,
+        cardBorder: themeBorderCanary,
+        primaryColor: themeColorCanary,
+        badgeIcon: themeBadgeCanary
+      }
+    ]
+  });
+  store.state.selectedHero = store.state.heroes.find((h) => h.id === 'hero-verifier-1') || store.state.heroes[0];
+
+  const shopHtml = renderShopView();
+  assert(!shopHtml.includes('src="https://example.invalid/x.png" data-src-canary="1"'), 'ShopView rejects attribute-breaking reward.image URLs');
+  assert(!shopHtml.includes('data-src-canary="1"'), 'ShopView does not emit unescaped reward.image canary');
+  assert(!shopHtml.includes(rewardFallbackIconCanary), 'ShopView escapes fallback reward.icon when reward.image is rejected');
+  assert(shopHtml.includes(escapeHtml(rewardFallbackIconCanary)), 'ShopView falls back to escaped reward.icon span when reward.image is rejected');
+  assert(!shopHtml.includes(rewardIconCanary), 'ShopView does not emit raw reward.icon HTML');
+  assert(shopHtml.includes(escapeHtml(rewardIconCanary)), 'ShopView emits escaped reward.icon text');
+  assert(!shopHtml.includes('data-redeem-id="r1" data-id-canary="1"'), 'ShopView escapes reward.id in data-redeem-id');
+  assert(shopHtml.includes(`data-redeem-id="${escapeHtml(rewardIdCanary)}"`), 'ShopView emits escaped data-redeem-id attribute');
+  assert(shopHtml.includes('src="https://example.invalid/valid.png"'), 'ShopView preserves valid https:// reward.image');
+  assert(!shopHtml.includes('javascript:alert(1)'), 'ShopView rejects javascript: reward.image URLs');
+
+  assert(!shopHtml.includes('data-gear-card-id="w1" data-item-canary="1"'), 'ShopView escapes item.id in data-gear-card-id');
+  assert(!shopHtml.includes('data-inspect-id="w1" data-item-canary="1"'), 'ShopView escapes item.id in data-inspect-id');
+  assert(!shopHtml.includes('data-buy-gear-id="w1" data-item-canary="1"'), 'ShopView escapes item.id in data-buy-gear-id');
+  assert(shopHtml.includes(`data-gear-card-id="${escapeHtml(weaponIdCanary)}"`), 'ShopView emits escaped data-gear-card-id');
+  assert(shopHtml.includes(`data-buy-gear-id="${escapeHtml(weaponIdCanary)}"`), 'ShopView emits escaped data-buy-gear-id');
+  assert(!shopHtml.includes(socketCanary), 'ShopView escapes socketLabel');
+  assert(!shopHtml.includes(statLabelCanary), 'ShopView escapes item.statBonusLabel');
+  assert(!shopHtml.includes('<b data-type-canary="1">'), 'ShopView escapes item.statBonusType');
+
+  assert(!shopHtml.includes('data-theme-canary="1"'), 'ShopView escapes theme.id in data-theme-id');
+  assert(shopHtml.includes(`data-theme-id="${escapeHtml(themeIdCanary)}"`), 'ShopView emits escaped data-theme-id');
+  assert(!shopHtml.includes('data-bg-canary="1"'), 'ShopView sanitizes theme.bgGradient');
+  assert(!shopHtml.includes('data-border-canary="1"'), 'ShopView sanitizes theme.cardBorder');
+  assert(!shopHtml.includes('data-color-canary="1"'), 'ShopView sanitizes theme.primaryColor');
+  assert(!shopHtml.includes(themeBadgeCanary), 'ShopView escapes theme.badgeIcon');
+  assert(shopHtml.includes(escapeHtml(themeBadgeCanary)), 'ShopView emits escaped theme.badgeIcon text');
+
+  // Verify inspect modal escapes item.id and statBonusLabel as well
+  const modalItemId = 'modal-item-1';
+  store.state.digitalGear = [
+    ...(store.state.digitalGear || []),
+    {
+      id: modalItemId,
+      title: 'Modal Canary Weapon',
+      name: 'Modal Canary Weapon',
+      category: 'Weapons',
+      costCoins: 10,
+      statBonusLabel: statLabelCanary
+    }
+  ];
+  document.body.innerHTML = renderShopView();
+  attachShopListeners();
+  const inspectBtn = Array.from(document.querySelectorAll('.gear-card-primary-btn'))
+    .find((btn) => btn.getAttribute('data-gear-card-id') === modalItemId);
+  if (inspectBtn) {
+    inspectBtn.click();
+  }
+  const modalHtml = renderShopView();
+  assert(modalHtml.includes('id="shop-inspect-modal-backdrop"'), 'ShopView opens inspect modal for item');
+  assert(!modalHtml.includes(statLabelCanary), 'ShopView inspect modal does not emit raw statBonusLabel HTML');
+  assert(modalHtml.includes(escapeHtml(statLabelCanary)), 'ShopView inspect modal emits escaped statBonusLabel');
+
+  // Close modal so it does not leak state
+  document.body.innerHTML = modalHtml;
+  attachShopListeners();
+  const closeBtn = document.getElementById('shop-close-inspect-btn');
+  if (closeBtn) closeBtn.click();
+}
 
 console.log('\n=============================================');
 console.log(`TEST RESULTS: ${passed} PASSED, ${failed} FAILED`);
