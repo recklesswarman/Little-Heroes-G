@@ -276,7 +276,7 @@ export function renderHouseholdLinkModal() {
           <div class="w-full bg-surface-container-high p-3 rounded-xl border border-surface-container-highest flex items-center justify-between text-xs font-bold">
             <span class="text-on-surface-variant flex items-center gap-1.5">
               <span class="material-symbols-outlined text-sm text-primary">devices</span>
-              ${household.linkedDevices || 1} Family Devices
+              ${Number(household.linkedDevices) || 1} Family Devices
             </span>
             
             <div class="flex items-center gap-2">
