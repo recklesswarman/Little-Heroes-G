@@ -906,6 +906,8 @@ export function renderDashboardView() {
 
 let lastSpokenHeroId = null;
 let activeSpeakingCard = null;
+// AI Spark Quest ids whose Done tap is still waiting on verification.
+const aiQuestCompletionsInFlight = new Set();
 let activeSpeakingTimer = null;
 let activeSpeakingMinEnd = 0;
 
@@ -1111,10 +1113,10 @@ export function attachDashboardListeners() {
   document.querySelectorAll('.habit-check-btn').forEach((btn) => {
     btn.addEventListener('click', (e) => {
       e.stopPropagation();
-      const habitId = btn.getAttribute('data-habit-id');
-      const habit = (store.getState().habitIslands || []).find((h) => h.id === habitId);
-      triggerQuestVoice(habit?.title || '', habitId || '', habit?.desc || '');
-      store.toggleHabitIsland(habitId);
+      // The Done button only completes: guidance is on the card itself, and the
+      // reward that follows has its own Rex line, so speaking here would be cut off.
+      clearSpeakingCardHighlight();
+      store.toggleHabitIsland(btn.getAttribute('data-habit-id'));
     });
   });
 
@@ -1139,10 +1141,8 @@ export function attachDashboardListeners() {
   document.querySelectorAll('.task-check-btn').forEach((btn) => {
     btn.addEventListener('click', (e) => {
       e.stopPropagation();
-      const taskId = btn.getAttribute('data-task-id');
-      const task = (store.getState().taskForest || []).find((t) => t.id === taskId);
-      triggerQuestVoice(task?.title || '', taskId || '', task?.desc || '');
-      store.toggleTaskForest(taskId);
+      clearSpeakingCardHighlight();
+      store.toggleTaskForest(btn.getAttribute('data-task-id'));
     });
   });
 
@@ -1314,6 +1314,12 @@ export function attachDashboardListeners() {
       const questId = btn.getAttribute('data-ai-quest-id');
       const quest = (store.getAiQuests() || []).find((q) => q.id === questId);
       if (!quest) return;
+      // Verification is awaited before the quest is completed, so a second tap in that
+      // window would complete it (and pay its coins) twice. One tap, one completion.
+      if (aiQuestCompletionsInFlight.has(questId)) return;
+      aiQuestCompletionsInFlight.add(questId);
+      btn.disabled = true;
+      clearSpeakingCardHighlight();
 
       const hero = store.getState().selectedHero;
       Sound.click();
@@ -1334,6 +1340,9 @@ export function attachDashboardListeners() {
         console.warn("Subagent verification fallback:", subagentErr);
         store.completeAiQuest(questId);
         speakRex(quest.petCheer || "Awesome work completing your spark quest!");
+      } finally {
+        aiQuestCompletionsInFlight.delete(questId);
+        btn.disabled = false;
       }
     });
   });

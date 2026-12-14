@@ -191,6 +191,39 @@ if (taskCheckBtns[0]) {
   taskCheckBtns[0].click();
   assert(taskToggleCalls === 1, 'Clicking .task-check-btn completes the task on first tap');
 }
+// A double tap on an AI Spark Quest's Done button while verification is still
+// pending must complete the quest (and pay its coins) exactly once.
+{
+  const { cloudFunctionsService } = await import('../src/services/cloudFunctionsService.js');
+  const origVerify = cloudFunctionsService.verifyChoreSubmission;
+  let verifyCalls = 0;
+  cloudFunctionsService.verifyChoreSubmission = async () => {
+    verifyCalls++;
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    return { coinsEarned: 1, pointsEarned: 1, xpEarned: 1, feedbackForKid: '' };
+  };
+  const aiCheckBtn = document.querySelector('.ai-quest-check-btn');
+  aiCompleteCalls = 0;
+  aiCheckBtn.click();
+  aiCheckBtn.click();
+  await new Promise((resolve) => setTimeout(resolve, 30));
+  assert(verifyCalls === 1 && aiCompleteCalls === 1, `Double-tapping an AI Spark Quest Done button completes it once (verify=${verifyCalls}, complete=${aiCompleteCalls})`);
+  cloudFunctionsService.verifyChoreSubmission = origVerify;
+}
+
+// Guidance lives on the card: the Done buttons don't speak it (the reward's own Rex line would cut it off).
+{
+  const fs = await import('node:fs');
+  const src = fs.readFileSync(new URL('../src/views/DashboardView.js', import.meta.url), 'utf8');
+  const doneHandlers = ['.habit-check-btn', '.task-check-btn'].map((sel) => {
+    const start = src.indexOf(`document.querySelectorAll('${sel}')`);
+    const end = src.indexOf('document.querySelectorAll(', start + 1);
+    return start >= 0 && end > start ? src.slice(start, end) : '';
+  });
+  assert(doneHandlers.every((h) => h && !h.includes('triggerQuestVoice')), 'Habit/Task Done buttons complete without speaking quest guidance');
+  assert(!/quest-speaking-pill[^>]*aria-live/.test(src), 'Speaking pill is not a live region (the shared announcer is the only one)');
+}
+
 if (habitArBtns[0]) {
   habitArBtns[0].click();
   assert(navigateCalls.includes('ar_battle'), 'Clicking .habit-ar-launch-btn navigates to ar_battle');
