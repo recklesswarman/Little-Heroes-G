@@ -148,7 +148,13 @@ async function runIdempotentLedgerTransaction<TCtx>(
     if (options.afterWalletWrite) {
       options.afterWalletWrite(tx, readRes, res);
     }
-    if (Array.isArray(res.extraWrites) && res.extraWrites.length > 0) {
+    // Every successful core plan returns an extraWrites array (often empty).
+    // Anything else means the plan is broken, so fail the whole transaction
+    // rather than commit the wallet change without its side writes.
+    if (res.extraWrites !== undefined && !Array.isArray(res.extraWrites)) {
+      throw new Error("Ledger plan returned malformed extraWrites");
+    }
+    if (res.extraWrites && res.extraWrites.length > 0) {
       await applyExtraWrites(tx, hRef, res.extraWrites);
     }
 
