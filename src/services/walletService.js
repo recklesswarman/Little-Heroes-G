@@ -16,10 +16,33 @@
  * - Applies non-persisted optimistic balance overlays that clear on server convergence or error.
  */
 
-import * as firestoreMod from 'firebase/firestore';
-import { db, isFirebaseAvailable } from '../config/firebase.js';
 import { CURRENCIES } from '../../shared/ledger/currencies.js';
 import { streamLifecycleMonitor } from './streamLifecycleMonitor.js';
+
+let _firestoreMod = null;
+let _firebaseCfg = null;
+let _firestoreLoadPromise = null;
+
+async function _ensureFirestoreLoaded() {
+  if (_firestoreMod && (_firestoreOverride || _firebaseCfg)) {
+    return { firestoreMod: _firestoreMod, fb: _firebaseCfg };
+  }
+  if (!_firestoreLoadPromise) {
+    _firestoreLoadPromise = Promise.all([
+      import('firebase/firestore'),
+      import('../config/firebase.js')
+    ]).then(([fsMod, fbMod]) => {
+      _firestoreMod = fsMod;
+      _firebaseCfg = fbMod;
+      return { firestoreMod: fsMod, fb: fbMod };
+    }).catch((err) => {
+      _firestoreLoadPromise = null;
+      console.warn('[walletService] Firestore lazy load notice:', err?.message || err);
+      return { firestoreMod: null, fb: null };
+    });
+  }
+  return _firestoreLoadPromise;
+}
 
 let _ledgerMode = 'legacy'; // 'legacy' | 'migrating' | 'authoritative'
 let _householdCode = null;
@@ -42,7 +65,7 @@ let _onlineHandler = null;
 let _visibilityHandler = null;
 let _firestoreOverride = null;
 let _firestoreApiOverride = null;
-const _fs = () => _firestoreApiOverride || firestoreMod;
+const _fs = () => _firestoreApiOverride || _firestoreMod;
 let _beforeReconnectFn = null;
 let _startToken = 0;
 
@@ -336,9 +359,12 @@ function _legacyBalanceOf(hero, currency, petId) {
  * Trigger a one-shot server fetch of wallets on reconnect / tab resume.
  */
 export async function refreshFromServer() {
-  const activeDb = _firestoreOverride || db;
+  if (!_firestoreApiOverride || !_firestoreOverride) {
+    await _ensureFirestoreLoaded();
+  }
+  const activeDb = _firestoreOverride || (_firebaseCfg?.isFirebaseAvailable ? _firebaseCfg.db : null);
   const fsApi = _fs();
-  if (!_householdCode || !activeDb || typeof fsApi.getDocsFromServer !== 'function' || typeof fsApi.collection !== 'function') return;
+  if (!_householdCode || !activeDb || !fsApi || typeof fsApi.getDocsFromServer !== 'function' || typeof fsApi.collection !== 'function') return;
   if (_status === 'reconnecting' || _status === 'stale' || _streamHandles.length === 0) {
     if (_streamHandles.length === 0) {
       _attachListeners(_householdCode, _startToken);
@@ -380,10 +406,19 @@ function _mapSignature(map) {
 }
 
 function _attachListeners(normalized, token) {
-  const activeDb = _firestoreOverride || (isFirebaseAvailable ? db : null);
+  if ((!_firestoreApiOverride && !_firestoreMod) || (!_firestoreOverride && !_firebaseCfg)) {
+    _ensureFirestoreLoaded().then(() => {
+      if (_startToken !== token || _householdCode !== normalized) return;
+      if (_firestoreApiOverride || _firestoreMod) _attachListeners(normalized, token);
+      else _notify();
+    });
+    return;
+  }
+  const activeDb = _firestoreOverride || (_firebaseCfg?.isFirebaseAvailable ? _firebaseCfg.db : null);
   const fsApi = _fs();
   if (
     !activeDb ||
+    !fsApi ||
     typeof fsApi.collection !== 'function' ||
     typeof fsApi.onSnapshot !== 'function' ||
     typeof fsApi.getDocsFromServer !== 'function'
