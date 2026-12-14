@@ -72,20 +72,34 @@ function test(name, fn) {
 // Instrument Sound.startBattleRhythm and Sound.stopBattleRhythm
 let rhythmStarts = 0;
 let rhythmStops = 0;
+let lastRhythmAction = null;
 const origStartRhythm = Sound.startBattleRhythm.bind(Sound);
 const origStopRhythm = Sound.stopBattleRhythm.bind(Sound);
+// startBattleRhythm() calls stopBattleRhythm() itself to restart cleanly; that
+// internal call isn't a separate stop, so it isn't counted.
+let insideStart = false;
 Sound.startBattleRhythm = (...args) => {
   rhythmStarts++;
-  return origStartRhythm(...args);
+  insideStart = true;
+  try {
+    return origStartRhythm(...args);
+  } finally {
+    insideStart = false;
+    lastRhythmAction = 'start';
+  }
 };
 Sound.stopBattleRhythm = (...args) => {
-  rhythmStops++;
+  if (!insideStart) {
+    rhythmStops++;
+    lastRhythmAction = 'stop';
+  }
   return origStopRhythm(...args);
 };
 
 function resetSpies() {
   rhythmStarts = 0;
   rhythmStops = 0;
+  lastRhythmAction = null;
   appendedHeadScripts.length = 0;
   delete window.YT;
   delete window.onYouTubeIframeAPIReady;
@@ -139,7 +153,8 @@ test('YouTube API script.onerror removes PiP, invokes fallback callback, and sta
   battleMediaController.mountPip({ onFallback: () => { fallbackCalled = true; } });
   battleMediaController.onBattleStart();
 
-  assert.equal(rhythmStarts, 0, 'Procedural rhythm does not start while PiP is loading');
+  assert.equal(rhythmStarts, 1, 'Stand-in rhythm starts with the battle while the PiP loads (no silent start)');
+  assert.equal(lastRhythmAction, 'start');
   const script = appendedHeadScripts.find(s => s.id === 'youtube-iframe-api-script');
   assert.ok(script && typeof script.onerror === 'function', 'YouTube API script attaches onerror handler');
 
@@ -148,7 +163,7 @@ test('YouTube API script.onerror removes PiP, invokes fallback callback, and sta
   assert.equal(fallbackCalled, true, 'onFallback callback invoked on script.onerror');
   assert.equal(battleMediaController.isPipMounted(), false, 'PiP marked unmounted after error');
   assert.equal(document.getElementById('battle-video-pip-root'), null, '#battle-video-pip-root removed from DOM');
-  assert.equal(rhythmStarts, 1, 'Procedural rhythm starts automatically on fallback when music is enabled');
+  assert.equal(lastRhythmAction, 'start', 'Procedural rhythm keeps playing after the fallback when music is enabled');
 
   battleMediaController.teardown();
 });
@@ -176,7 +191,7 @@ test('YouTube API 4-second timeout removes PiP and falls back to procedural rhyt
 
   assert.equal(fallbackCalled, true, 'onFallback invoked on 4s timeout');
   assert.equal(document.getElementById('battle-video-pip-root'), null, '#battle-video-pip-root removed on timeout');
-  assert.equal(rhythmStarts, 1, 'Procedural rhythm starts on timeout fallback');
+  assert.equal(lastRhythmAction, 'start', 'Procedural rhythm keeps playing after the timeout fallback');
 
   battleMediaController.teardown();
 });
@@ -211,7 +226,7 @@ test('Exhausting all 4 BATTLE_VIDEO_IDS destroys PiP and falls back to procedura
   assert.equal(createdPlayers.length, BATTLE_VIDEO_IDS.length, `Tried all ${BATTLE_VIDEO_IDS.length} video IDs`);
   assert.equal(fallbackCalled, true, 'Fallback invoked after exhausting all IDs');
   assert.equal(document.getElementById('battle-video-pip-root'), null, '#battle-video-pip-root removed after exhausting all IDs');
-  assert.equal(rhythmStarts, 1, 'Procedural rhythm started after exhausting all video IDs');
+  assert.equal(lastRhythmAction, 'start', 'Procedural rhythm plays after exhausting all video IDs');
 
   battleMediaController.teardown();
 });
@@ -245,14 +260,14 @@ test('Audio arbitration prevents overlap, keeps music quiet on PiP pause, and co
   battleMediaController.mountPip();
   battleMediaController.onBattleStart();
   assert.ok(lastPlayer, 'YT.Player created');
-  assert.equal(rhythmStarts, 0, 'No procedural rhythm while PiP is mounted');
+  assert.equal(rhythmStarts, 1, 'Stand-in rhythm plays until the PiP song actually starts');
 
   // Simulate YT enters PLAYING
   lastPlayer.state = 1;
   lastPlayer.cfg.events.onStateChange({ data: 1 });
   assert.equal(battleMediaController.isPipPlaying(), true, 'PiP marked playing');
-  assert.ok(rhythmStops >= 1, 'Sound.stopBattleRhythm called when YT enters PLAYING');
-  assert.equal(rhythmStarts, 0, 'Procedural rhythm still not started');
+  assert.equal(lastRhythmAction, 'stop', 'Sound.stopBattleRhythm called when YT enters PLAYING (no overlap)');
+  assert.equal(rhythmStarts, 1, 'Procedural rhythm not restarted while the song plays');
 
   // Hype voice volume ducking preserved in battleMediaController
   window.dispatchEvent(new CustomEvent('battle-hype-start'));
@@ -264,25 +279,90 @@ test('Audio arbitration prevents overlap, keeps music quiet on PiP pause, and co
   assert.equal(pauseCalls, 1, 'PiP pauseVideo called');
   assert.equal(battleMediaController.isPipPlaying(), false, 'PiP marked not playing');
   assert.equal(battleMediaController.isMusicEnabled(), false, 'Music marked disabled when user pauses PiP');
-  assert.equal(rhythmStarts, 0, 'Pausing PiP does NOT start procedural rhythm');
+  assert.equal(rhythmStarts, 1, 'Pausing PiP does NOT start procedural rhythm');
 
   // Tapping #rhythm-toggle-btn resumes YouTube PiP (does NOT start procedural rhythm)
   battleMediaController.toggleMusic();
   assert.equal(playCalls, 1, 'toggleMusic resumes mounted YouTube PiP');
   assert.equal(battleMediaController.isMusicEnabled(), true, 'Music re-enabled');
-  assert.equal(rhythmStarts, 0, 'Resuming mounted PiP does NOT start procedural rhythm');
+  assert.equal(rhythmStarts, 1, 'Resuming mounted PiP does NOT start procedural rhythm');
 
   // Tapping #rhythm-toggle-btn again pauses YouTube PiP
   battleMediaController.toggleMusic();
   assert.equal(pauseCalls, 2, 'toggleMusic pauses mounted YouTube PiP');
   assert.equal(battleMediaController.isMusicEnabled(), false, 'Music disabled');
-  assert.equal(rhythmStarts, 0, 'Still zero procedural rhythm overlap');
+  assert.equal(rhythmStarts, 1, 'Still zero procedural rhythm overlap');
 
   // After teardown (no PiP mounted), toggleMusic controls procedural rhythm
   battleMediaController.teardown();
   battleMediaController.toggleMusic();
   assert.equal(battleMediaController.isMusicEnabled(), true, 'Music re-enabled without PiP');
-  assert.equal(rhythmStarts, 1, 'toggleMusic starts procedural rhythm when PiP is not mounted');
+  assert.equal(rhythmStarts, 2, 'toggleMusic starts procedural rhythm when PiP is not mounted');
+});
+
+
+// 6b. Autoplay blocked: the song never starts, the rhythm keeps playing, and a tap on the PiP plays it inside the gesture
+test('Autoplay-blocked PiP keeps the stand-in rhythm until the kid taps play, then hands over without overlap', () => {
+  resetSpies();
+  let player = null;
+  window.YT = {
+    PlayerState: { PLAYING: 1, PAUSED: 2, ENDED: 0 },
+    Player: class FakePlayer {
+      constructor(_elId, cfg) { this.cfg = cfg; this.state = -1; player = this; }
+      getPlayerState() { return this.state; }
+      playVideo() { this.state = 1; this.cfg.events.onStateChange({ data: 1 }); }
+      pauseVideo() { this.state = 2; this.cfg.events.onStateChange({ data: 2 }); }
+      stopVideo() {}
+      destroy() {}
+    }
+  };
+  battleMediaController.mountPip();
+  battleMediaController.onBattleStart();
+  assert.equal(lastRhythmAction, 'start', 'rhythm plays while autoplay is blocked');
+  assert.equal(battleMediaController.isPipPlaying(), false);
+  battleMediaController.togglePipPlayback();
+  assert.equal(battleMediaController.isPipPlaying(), true, 'tap starts the song');
+  assert.equal(lastRhythmAction, 'stop', 'rhythm stops when the song starts');
+  // Song ends before the battle does: the beat carries on.
+  player.state = 0;
+  player.cfg.events.onStateChange({ data: 0 });
+  assert.equal(lastRhythmAction, 'start', 'rhythm resumes after the song ends');
+  battleMediaController.teardown();
+  assert.equal(lastRhythmAction, 'stop', 'teardown stops the rhythm');
+});
+
+// 6c. Offline: no PiP, no YouTube script, straight to the rhythm
+test('Offline launch skips the YouTube PiP entirely and plays the built-in rhythm', () => {
+  resetSpies();
+  const desc = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
+  Object.defineProperty(globalThis, 'navigator', { value: { ...(globalThis.navigator || {}), onLine: false }, configurable: true, writable: true });
+  try {
+    let fallbackCalled = false;
+    battleMediaController.mountPip({ onFallback: () => { fallbackCalled = true; } });
+    battleMediaController.onBattleStart();
+    assert.equal(fallbackCalled, true, 'fallback callback runs so a delayed launch starts at once');
+    assert.equal(document.getElementById('battle-video-pip-root'), null, 'no PiP root offline');
+    assert.equal(appendedHeadScripts.length, 0, 'no YouTube script requested offline');
+    assert.equal(lastRhythmAction, 'start', 'rhythm plays offline');
+  } finally {
+    if (desc) Object.defineProperty(globalThis, 'navigator', desc); else delete globalThis.navigator;
+    battleMediaController.teardown();
+  }
+});
+
+// 6d. Repeated launches while the API never loads don't stack callback wrappers
+test('Repeated launches do not chain stale onYouTubeIframeAPIReady wrappers', () => {
+  resetSpies();
+  let foreignCalls = 0;
+  window.onYouTubeIframeAPIReady = () => { foreignCalls++; };
+  for (let i = 0; i < 3; i++) {
+    battleMediaController.mountPip();
+    battleMediaController.teardown();
+  }
+  battleMediaController.mountPip();
+  window.onYouTubeIframeAPIReady();
+  assert.equal(foreignCalls, 1, 'a foreign ready callback still runs exactly once');
+  battleMediaController.teardown();
 });
 
 // 7. Victory teardown removes PiP before voicePrompts.speakBossDefeated() runs

@@ -30,6 +30,23 @@ function getYtPausedState() {
   return (typeof window !== 'undefined' && window.YT?.PlayerState?.PAUSED) ?? 2;
 }
 
+function getYtEndedState() {
+  return (typeof window !== 'undefined' && window.YT?.PlayerState?.ENDED) ?? 0;
+}
+
+// The procedural rhythm stands in whenever the battle is on, music is wanted and
+// the PiP song isn't actually playing (still loading, autoplay blocked, offline,
+// or finished). The PiP's PLAYING event stops it again, so the two never overlap.
+function startStandInRhythmIfWanted() {
+  if (isBattleActive && musicEnabled && !userPausedPip && !isPipPlaying) {
+    Sound.startBattleRhythm();
+  }
+}
+
+function isKnownOffline() {
+  return typeof navigator !== 'undefined' && navigator.onLine === false;
+}
+
 function clearYouTubeApiLoadTimeout() {
   if (youtubeApiLoadTimeoutId) {
     clearTimeout(youtubeApiLoadTimeoutId);
@@ -121,13 +138,22 @@ function ensureYouTubeApiLoaded(onReady, onFail) {
 
   youtubeApiLoadTimeoutId = setTimeout(fail, YOUTUBE_API_LOAD_TIMEOUT_MS);
 
+  // Chain a callback someone else installed, but not our own wrapper from an
+  // earlier battle (that attempt is stale anyway), so repeated offline launches
+  // don't grow an ever-longer chain of closures.
   const previousCallback = window.onYouTubeIframeAPIReady;
-  window.onYouTubeIframeAPIReady = () => {
-    if (typeof previousCallback === 'function') {
-      try { previousCallback(); } catch { /* ignore */ }
+  const foreignCallback = typeof previousCallback === 'function'
+    ? (previousCallback._lhBattleMedia ? previousCallback._lhForeign || null : previousCallback)
+    : null;
+  const readyWrapper = () => {
+    if (foreignCallback) {
+      try { foreignCallback(); } catch { /* ignore */ }
     }
     succeed();
   };
+  readyWrapper._lhBattleMedia = true;
+  readyWrapper._lhForeign = foreignCallback;
+  window.onYouTubeIframeAPIReady = readyWrapper;
 
   const existingScript = document.getElementById('youtube-iframe-api-script');
   if (!existingScript && document.head && typeof document.head.appendChild === 'function') {
@@ -138,16 +164,23 @@ function ensureYouTubeApiLoaded(onReady, onFail) {
       if (typeof script.remove === 'function') script.remove();
       fail();
     };
+    script.onerror._lhBattleMedia = true;
     document.head.appendChild(script);
   } else if (existingScript) {
     const prevOnError = existingScript.onerror;
-    existingScript.onerror = (err) => {
-      if (typeof prevOnError === 'function') {
-        try { prevOnError(err); } catch { /* ignore */ }
+    const foreignOnError = typeof prevOnError === 'function'
+      ? (prevOnError._lhBattleMedia ? prevOnError._lhForeign || null : prevOnError)
+      : null;
+    const errorWrapper = (err) => {
+      if (foreignOnError) {
+        try { foreignOnError(err); } catch { /* ignore */ }
       }
       if (typeof existingScript.remove === 'function') existingScript.remove();
       fail();
     };
+    errorWrapper._lhBattleMedia = true;
+    errorWrapper._lhForeign = foreignOnError;
+    existingScript.onerror = errorWrapper;
   }
 }
 
@@ -197,6 +230,11 @@ function createBattleVideoPlayer() {
               musicEnabled = false;
               syncRhythmToggleIcon();
             }
+          } else if (event?.data === getYtEndedState()) {
+            // The song finished before the battle did: keep the beat going.
+            isPipPlaying = false;
+            syncPipToggleIcon(false);
+            startStandInRhythmIfWanted();
           } else {
             isPipPlaying = false;
             syncPipToggleIcon(false);
@@ -265,8 +303,17 @@ function togglePipPlayback() {
   } else {
     userPausedPip = false;
     musicEnabled = true;
+    // The YouTube player isn't created yet (its script is still loading): keep
+    // the stand-in rhythm rather than going silent behind a "pause" icon.
+    if (!battleVideoPlayer || typeof battleVideoPlayer.playVideo !== 'function') {
+      startStandInRhythmIfWanted();
+      syncRhythmToggleIcon();
+      return;
+    }
     Sound.stopBattleRhythm();
-    try { battleVideoPlayer?.playVideo?.(); } catch { /* ignore */ }
+    // Called straight from the tap, so playVideo() runs inside the user gesture
+    // and is allowed to start sound even where autoplay was blocked.
+    try { battleVideoPlayer.playVideo(); } catch { /* ignore */ }
     syncPipToggleIcon(true);
     syncRhythmToggleIcon();
   }
@@ -299,6 +346,12 @@ if (typeof window !== 'undefined' && typeof window.addEventListener === 'functio
 export const battleMediaController = {
   mountPip({ onPosition, onFallback } = {}) {
     activeFallbackCallback = typeof onFallback === 'function' ? onFallback : null;
+    // Offline: the YouTube song can't load (it is never cached by the service
+    // worker), so skip the PiP and go straight to the built-in rhythm.
+    if (isKnownOffline()) {
+      fallbackToProceduralRhythm();
+      return;
+    }
     const root = ensureBattleVideoPipRoot();
     if (!root) return;
     isPipMounted = true;
@@ -335,10 +388,12 @@ export const battleMediaController = {
 
   onBattleStart() {
     isBattleActive = true;
-    // Never start procedural rhythm while the YouTube PiP is mounted/playing
-    // or while the user has paused/muted music. If the PiP later fails or times
-    // out, fallbackToProceduralRhythm() will start procedural rhythm automatically.
-    if (isPipMounted || isPipPlaying || userPausedPip || !musicEnabled) {
+    // Music starts with the battle (from the kid's tap) instead of waiting for
+    // the YouTube song, which may load slowly, be blocked from autoplaying with
+    // sound, or never load offline. The rhythm stands in only until the PiP
+    // reports PLAYING (which stops it), so the two never play together; a
+    // paused/muted kid gets silence.
+    if (isPipPlaying || userPausedPip || !musicEnabled) {
       Sound.stopBattleRhythm();
     } else {
       Sound.startBattleRhythm();
@@ -350,11 +405,13 @@ export const battleMediaController = {
     musicEnabled = !musicEnabled;
     if (musicEnabled) {
       userPausedPip = false;
-      if (isPipMounted) {
+      if (isPipMounted && battleVideoPlayer && typeof battleVideoPlayer.playVideo === 'function') {
         Sound.stopBattleRhythm();
-        try { battleVideoPlayer?.playVideo?.(); } catch { /* ignore */ }
+        try { battleVideoPlayer.playVideo(); } catch { /* ignore */ }
         syncPipToggleIcon(true);
       } else {
+        // No PiP, or its player isn't created yet: the rhythm plays (and the
+        // PiP's PLAYING event takes over from it if the song starts later).
         Sound.startBattleRhythm();
       }
     } else {
