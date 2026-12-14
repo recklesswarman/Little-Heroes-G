@@ -16,7 +16,7 @@ import { speakHype, maybeSpeakIdleEncouragement, resetAnnouncerHitCounter } from
 import { resolveSettingValue } from '../data/parentSettingsSchema.js';
 import { sensorPermissionService } from '../services/sensorPermissionService.js';
 import { renderPermissionPrimerCard } from '../components/PermissionPrimerCard.js';
-import { renderToggleGroup } from '../utils/ariaControls.js';
+import { renderToggleGroup, announceStatus } from '../utils/ariaControls.js';
 import { battleMediaController } from '../services/battleMediaController.js';
 
 // How long a brushing battle lasts. A boss crafted in the Studio keeps the
@@ -1341,6 +1341,8 @@ function syncCanvasHudInset() {
   }
 }
 
+let lastAnnouncedAlertSlot = null;
+
 function syncPriorityAlertSlot() {
   if (typeof document === 'undefined') return;
   const colState = store.getBossColosseumState ? store.getBossColosseumState() : {};
@@ -1392,6 +1394,37 @@ function syncPriorityAlertSlot() {
     } else {
       hygieneBadges.classList.remove('flex');
       hygieneBadges.classList.add('hidden');
+    }
+  }
+
+  let nextSlotKey = null;
+  let nextSlotMessage = '';
+  let nextSlotPoliteness = 'polite';
+
+  if (showDeflect) {
+    const hazardKey = currentSugarHazard?.id || currentSugarHazard?.name || 'hazard';
+    const hazardText = document.getElementById('deflect-hazard-text')?.textContent?.trim()
+      || (currentSugarHazard ? `${currentSugarHazard.name.toUpperCase()} INCOMING! DEFLECT!` : 'SUGAR HAZARD! SCRUB TO DEFLECT!');
+    nextSlotKey = `deflect:${hazardKey}`;
+    nextSlotMessage = hazardText;
+    nextSlotPoliteness = 'assertive';
+  } else if (showShield) {
+    nextSlotKey = 'shield';
+    nextSlotMessage = 'Sugar shield! Scrub to crack it!';
+    nextSlotPoliteness = 'assertive';
+  } else if (showMini) {
+    const miniLabel = activeMiniChallenge?.label
+      || document.getElementById('mini-challenge-label')?.textContent?.trim()
+      || 'MINI-CHALLENGE!';
+    nextSlotKey = `mini:${activeMiniChallenge?.type || miniLabel}:${activeMiniChallenge?.endSec ?? ''}`;
+    nextSlotMessage = miniLabel;
+    nextSlotPoliteness = 'polite';
+  }
+
+  if (nextSlotKey !== lastAnnouncedAlertSlot) {
+    lastAnnouncedAlertSlot = nextSlotKey;
+    if (nextSlotKey && nextSlotMessage) {
+      announceStatus(nextSlotMessage, { politeness: nextSlotPoliteness });
     }
   }
 
