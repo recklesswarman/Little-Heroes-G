@@ -319,7 +319,7 @@ const testFiles = [
   // Unified per-hero personalization resolver, tier sync, onboarding, ProfileView & feature wiring:
   'scratch/verify_unified_hero_personalization.mjs',
   // Tests never initialize the Firebase web SDK against the live project:
-  'scratch/verify_no_live_firebase_in_tests.mjs'
+  'scratch/verify_no_live_firebase_in_tests.mjs',
 ];
 
 const TIMEOUT_MS = 180000;
