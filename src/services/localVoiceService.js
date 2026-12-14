@@ -6,6 +6,7 @@
 // Anywhere else (GitHub Pages, Firebase) the status check reports everything as
 // unavailable and callers keep using the browser's Web Speech API.
 import { serverApiUrl } from './serverApi.js';
+import { sensorPermissionService } from './sensorPermissionService.js';
 
 const STATUS_TTL_MS = 60 * 1000;
 const STATUS_TIMEOUT_MS = 3000;
@@ -162,14 +163,21 @@ export function recordAndTranscribe({ maxMs = 8000, fast = false } = {}) {
   // cancel(): stop recording, free the microphone, and never upload what was captured.
   const cancel = () => { cancelled = true; stop(); releaseMic(); };
   const result = (async () => {
-    if (typeof navigator === 'undefined' || !navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined') {
-      return null;
+    if (typeof MediaRecorder === 'undefined') {
+      const classification = sensorPermissionService.getSensorErrorCopy('unsupported', 'Microphone');
+      return {
+        error: { name: 'Unsupported', message: 'MediaRecorder unavailable' },
+        classification
+      };
     }
-    try {
-      stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-    } catch {
-      return null;
+    const micResult = await sensorPermissionService.requestMicrophone({ audio: true }, 'Microphone');
+    if (!micResult.stream) {
+      return {
+        error: micResult.error,
+        classification: micResult.classification || sensorPermissionService.classifySensorError(micResult.error, 'Microphone')
+      };
     }
+    stream = micResult.stream;
     if (stopRequested || cancelled) { releaseMic(); return null; }
     const chunks = [];
     const mimeType = ['audio/webm;codecs=opus', 'audio/webm', 'audio/ogg', 'audio/mp4']
