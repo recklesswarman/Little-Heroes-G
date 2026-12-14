@@ -45,6 +45,12 @@ const REVERTIBLE_STATE_KEYS = Object.freeze([
   'taskCompletionLogs', 'habitIslands', 'taskForest', 'activeExpeditions',
   'expeditionHistory', 'heroHQ', 'pendingApprovals', 'inventory', 'equippedPetGear'
 ]);
+// The ones that sync as their own subcollection (shared/domainSync.js).
+const REVERTIBLE_DOMAIN_BY_KEY = Object.freeze({
+  taskCompletionLogs: 'task_logs',
+  habitIslands: 'habits',
+  taskForest: 'tasks'
+});
 
 function clone(v) {
   if (v === undefined) return undefined;
@@ -355,7 +361,12 @@ export function runInShadow(store, original, args) {
       }
     }
     for (const key of REVERTIBLE_STATE_KEYS) {
-      if (same(state[key], stateAfter[key])) state[key] = clone(stateBefore[key]);
+      if (same(state[key], stateAfter[key])) {
+        state[key] = clone(stateBefore[key]);
+        // The action's own push may already have sent these lists: send the undo too.
+        const domain = REVERTIBLE_DOMAIN_BY_KEY[key];
+        if (domain && typeof store.markDomainDirty === 'function' && !same(stateBefore[key], stateAfter[key])) store.markDomainDirty(domain);
+      }
     }
   };
 
