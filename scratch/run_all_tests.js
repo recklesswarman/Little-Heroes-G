@@ -13,6 +13,7 @@ const testFiles = [
   'scratch/verify_item_pictures.mjs',
   'scratch/verify_domain_split_client.mjs',
   'scratch/verify_domain_sync_merge.mjs',
+  'scratch/verify_dirty_domain_single_pass_sync.mjs',
   'scratch/verify_domain_task_logs_bound.mjs',
   'scratch/verify_stripped_save_balances.mjs',
   'scratch/verify_single_hero_copy.mjs',
@@ -283,6 +284,8 @@ const testFiles = [
   'scratch/verify_pet_personas_and_chat_adapter.mjs',
   // Client-side per-child adaptive mastery engine and spaced-repetition router:
   'scratch/verify_adaptive_mastery_engine.mjs',
+  // Habit-first dashboard reorder, duplicate removal, and mobile Hero HQ header button:
+  'scratch/verify_dashboard_habit_first.mjs',
   // Raspberry Pi systemd OnFailure alerts, strict exits, fridge kiosk supervision & deploy hardening:
   'scratch/verify_pi_alerts_and_strict_exits.mjs',
   // Subagent auth, hero ownership, and pre-AI cooldown hardening:
@@ -290,7 +293,9 @@ const testFiles = [
   // Parallel fridge, calendar, and household fetches + in-flight deduplication:
   'scratch/verify_parallel_fetches.mjs',
   // Opt-in PR previews ("preview" label) and channel cleanup on close:
-  'scratch/verify_pr_preview_opt_in.mjs'
+  'scratch/verify_pr_preview_opt_in.mjs',
+  // Nightly security fix only reports alerts as fixed once npm audit agrees:
+  'scratch/verify_security_remediate_audit.mjs'
 ];
 
 const TIMEOUT_MS = 180000;
