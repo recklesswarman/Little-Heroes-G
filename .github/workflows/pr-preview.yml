@@ -61,6 +61,8 @@ jobs:
           cache: "npm"
       - name: Install dependencies
         run: npm ci
+      - name: Lint
+        run: npm run lint
       - name: Build app (served at preview URL root, not the GitHub Pages base path)
         env:
           VITE_BASE_PATH: "/"
@@ -68,12 +70,28 @@ jobs:
       - name: Use preview hosting config (drops the prod redirect-to-canonical rule)
         run: cp firebase.preview.json firebase.json
       - name: Deploy preview channel
+        id: deploy_preview
         uses: FirebaseExtended/action-hosting-deploy@500ac625ca2dd40cbd15f7659af953801858032a # v0.11.0
         with:
           repoToken: "${{ secrets.GITHUB_TOKEN }}"
           firebaseServiceAccount: "${{ secrets.FIREBASE_SERVICE_ACCOUNT }}"
           projectId: little-heroes-quest-8842
           expires: 3d
+      - name: Verify preview URL returns HTTP 200
+        env:
+          PREVIEW_URL: ${{ steps.deploy_preview.outputs.details_url }}
+        run: |
+          if [ -z "$PREVIEW_URL" ]; then
+            echo "::error::Preview channel URL output (details_url) is empty."
+            exit 1
+          fi
+          sleep 5
+          STATUS_CODE=$(curl -sS -L --max-time 20 --retry 3 --retry-delay 5 --retry-connrefused -o /dev/null -w '%{http_code}' "$PREVIEW_URL")
+          echo "Preview URL ${PREVIEW_URL} returned HTTP ${STATUS_CODE}"
+          if [ "$STATUS_CODE" != "200" ]; then
+            echo "::error::Preview URL check failed (expected HTTP 200, got ${STATUS_CODE})"
+            exit 1
+          fi
 
   cleanup:
     # Deletes this pull request's preview channel when the pull request is
