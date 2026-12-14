@@ -699,7 +699,7 @@ function renderFurnitureGrid(slotId, heroHQ, userCoins) {
               <h4 class="font-headline text-sm font-black text-inverse-surface truncate">
                 ${escapeHtml(item.name)}
               </h4>
-              ${isEquipped ? '<span class="bg-emerald-500 text-white text-[9px] font-black px-2 py-0.5 rounded-full">IN ROOM</span>' : ''}
+              ${isEquipped ? '<span class="badge-accent-primary text-[9px] font-black px-2 py-0.5 rounded-full">IN ROOM</span>' : ''}
             </div>
             <p class="text-xs text-on-surface-variant line-clamp-2 mt-0.5">
               ${escapeHtml(item.desc)}
@@ -724,7 +724,7 @@ function renderFurnitureGrid(slotId, heroHQ, userCoins) {
                 Equipped ✅
               </button>
             ` : isUnlocked ? `
-              <button class="hq-equip-item-btn bg-emerald-500 hover:bg-emerald-400 text-white text-xs font-black px-4 py-1.5 rounded-xl shadow-sm chunky-btn-sm" data-slot="${item.slot}" data-item-id="${item.id}">
+              <button class="hq-equip-item-btn btn-accent-primary text-xs font-black px-4 py-1.5 rounded-xl shadow-sm chunky-btn-sm" data-slot="${item.slot}" data-item-id="${item.id}">
                 Place in Room 🪄
               </button>
             ` : `
@@ -943,7 +943,7 @@ function renderTrophyModal(trophy, state) {
           <span class="text-xs font-headline font-black text-emerald-300 flex items-center gap-1.5">
             <span>🦖</span> Rex Companion Praise
           </span>
-          <button id="hq-speak-trophy-btn" class="bg-emerald-500 hover:bg-emerald-400 text-white text-xs font-black px-2.5 py-1 rounded-xl flex items-center gap-1 chunky-btn-sm" data-praise="${trophy.rexPraise}">
+          <button id="hq-speak-trophy-btn" class="btn-accent-primary text-xs font-black px-2.5 py-1 rounded-xl flex items-center gap-1 chunky-btn-sm" data-praise="${trophy.rexPraise}">
             <span class="material-symbols-outlined text-sm">volume_up</span> Hear Rex!
           </button>
         </div>

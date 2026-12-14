@@ -108,6 +108,14 @@ const mockSpeechSynthesis = {
   }
 };
 
+let idbOpenCalls = 0;
+global.indexedDB = {
+  open: () => {
+    idbOpenCalls++;
+    throw new Error('indexedDB.open must never be called by voiceService');
+  }
+};
+
 global.SpeechSynthesisUtterance = MockSpeechSynthesisUtterance;
 global.speechSynthesis = mockSpeechSynthesis;
 global.window = {
@@ -115,24 +123,14 @@ global.window = {
   webkitAudioContext: MockAudioContext,
   speechSynthesis: mockSpeechSynthesis,
   SpeechSynthesisUtterance: MockSpeechSynthesisUtterance,
+  indexedDB: global.indexedDB,
   dispatchEvent: () => true,
   addEventListener: () => {},
   removeEventListener: () => {}
 };
 
-// Simple base64 PCM generator for explicit bundled-PCM tests
-function generateFakeBase64Pcm(length = 100) {
-  const bytes = new Uint8Array(length * 2);
-  for (let i = 0; i < bytes.length; i++) {
-    bytes[i] = (i % 200) + 1;
-  }
-  return Buffer.from(bytes).toString('base64');
-}
-
 async function runTests() {
   const {
-    getAudioCacheKey,
-    fetchPcmTts,
     prefetchCompanionAudio,
     prewarmWorkoutAudio,
     speakCompanion,
@@ -142,67 +140,14 @@ async function runTests() {
     splitIntoSpeechChunks,
     cleanDialogueText,
     workoutAudioClipCache,
-    stopRex
+    stopRex,
+    deleteRetiredVoiceAudioDbs,
+    RETIRED_VOICE_AUDIO_DBS
   } = await import('../src/services/voiceService.js');
   const { DINO_WORKOUTS } = await import('../src/data/petsData.js');
   const { store } = await import('../src/state/store.js');
 
-  // --- Test Suite 1: getAudioCacheKey & voiceStyle ---
-  console.log('--- Test Suite 1: getAudioCacheKey and voiceStyle ---');
-  {
-    const defaultKey = getAudioCacheKey('Once upon a starry night', 'rex');
-    assert.strictEqual(defaultKey, 'rex:Once upon a starry night', 'Default style should omit style tag for backward compatibility');
-
-    const bedtimeKey = getAudioCacheKey('Once upon a starry night', 'rex', 'bedtime');
-    assert.strictEqual(bedtimeKey, 'rex:bedtime:Once upon a starry night', 'Bedtime style key should include :bedtime: tag');
-
-    const petIdBedtimeKey = getAudioCacheKey('Time for sleep', '2', 'bedtime');
-    assert.strictEqual(petIdBedtimeKey, 'raptor:bedtime:Time for sleep', 'Numeric petId should normalize to canonical pet key');
-    console.log('  ✅ PASS: getAudioCacheKey correctly handles defaults, bedtime style, and pet ID normalization');
-  }
-
-  // --- Test Suite 2: fetchPcmTts Extended Timeouts and Payload ---
-  console.log('\n--- Test Suite 2: fetchPcmTts Explicit Endpoint Helper ---');
-  {
-    // 2.0 Empty endpoint makes zero network calls
-    let emptyEndpointCalled = false;
-    global.fetch = async () => {
-      emptyEndpointCalled = true;
-      throw new Error('Should not call fetch when endpoint is empty');
-    };
-    const nullResult = await fetchPcmTts('', 'Test text', 'rex');
-    assert.strictEqual(nullResult, null, 'Empty endpoint must resolve null immediately');
-    assert.strictEqual(emptyEndpointCalled, false, 'Empty endpoint must never call fetch');
-
-    let interceptedFetch = null;
-    global.fetch = async (url, options) => {
-      interceptedFetch = { url, options, body: JSON.parse(options.body) };
-      return {
-        ok: true,
-        json: async () => ({
-          success: true,
-          audio: generateFakeBase64Pcm(50),
-          sampleRate: 24000
-        })
-      };
-    };
-
-    await fetchPcmTts('/custom/test-pcm', 'Workout high knees', 'rex');
-    assert.strictEqual(interceptedFetch.body.voiceStyle, undefined, 'Default style should not pollute payload');
-    assert.strictEqual(interceptedFetch.body.petId, 'rex');
-
-    await fetchPcmTts('/custom/test-pcm', 'Bedtime story chapter', 'rex', 4500, 'bedtime');
-    assert.strictEqual(interceptedFetch.body.voiceStyle, 'bedtime', 'Bedtime style must be sent in request body');
-
-    await fetchPcmTts('/custom/test-pcm', 'Bedtime chapter 2', 'stego', {
-      timeoutMs: 20000,
-      voiceStyle: 'bedtime'
-    });
-    assert.strictEqual(interceptedFetch.body.voiceStyle, 'bedtime');
-    assert.strictEqual(interceptedFetch.body.petId, 'stego');
-
-    console.log('  ✅ PASS: fetchPcmTts skips network when endpoint is empty and supports bedtime options when explicit');
-  }
+  assert.strictEqual(idbOpenCalls, 0, 'Module startup must never call indexedDB.open');
 
   // --- Test Suite 3: Zero-Network Web Speech Pre-Warming & Real Speech Execution ---
   console.log('\n--- Test Suite 3: Zero-Network Web Speech Pre-Warming & Real Speech Execution ---');
@@ -291,48 +236,13 @@ async function runTests() {
     assert.ok(ch3Result && ch3Result.prewarmed === true, 'Polymorphic options object syntax supported');
     assert.ok(workoutAudioClipCache.has(`raptor:bedtime:${chapter3Text}`), 'Cached under raptor bedtime key');
 
-    console.log('  ✅ PASS: prefetchCompanionAudio & prewarmWorkoutAudio make 0 network calls, populate real cache hits, create 0 silent AudioBuffers, and speak via speechSynthesis.speak');
-  }
-
-  // --- Test Suite 4: Bundled PCM AudioBuffer Playback Rate & Pitch Compensation ---
-  console.log('\n--- Test Suite 4: Bundled PCM AudioBuffer Playback Rate & Pitch Compensation ---');
-  {
+    // 3.5 Neither prefetchCompanionAudio nor speakCompanion ever calls indexedDB.open
     workoutAudioClipCache.clear();
-    createdAudioNodes = [];
+    await prefetchCompanionAudio('Starlight lullaby check.', 'rex', { voiceStyle: 'bedtime' });
+    await speakCompanion('Uncached bedtime whisper.', 'rex', null, { voiceStyle: 'bedtime' });
+    assert.strictEqual(idbOpenCalls, 0, 'prefetchCompanionAudio and speakCompanion must never call indexedDB.open');
 
-    // Explicitly seed genuine PCM audio clip into cache to verify playPcmTtsResponse detune math
-    const testStoryLine = 'Close your eyes and listen to the murmuring trees.';
-    workoutAudioClipCache.set(`rex:bedtime:${testStoryLine}`, {
-      success: true,
-      audio: generateFakeBase64Pcm(120),
-      sampleRate: 24000,
-      petId: 'rex',
-      voice: 'bundled'
-    });
-
-    let endedCallbackCalled = false;
-    await speakCompanion(testStoryLine, {
-      rate: 0.82,
-      pitch: 0.95,
-      voiceStyle: 'bedtime',
-      onEnded: () => {
-        endedCallbackCalled = true;
-      }
-    });
-
-    const activeNode = createdAudioNodes[createdAudioNodes.length - 1];
-    assert.ok(activeNode, 'An AudioBufferSourceNode should be created for genuine bundled PCM audio');
-    assert.strictEqual(activeNode.started, true, 'AudioBufferSourceNode must be started');
-    assert.strictEqual(activeNode.playbackRate.value, 0.82, 'playbackRate must be scaled to 0.82 on AudioParam');
-
-    const expectedDetune = (-1200 * Math.log2(0.82)) + (1200 * Math.log2(0.95));
-    assert.ok(Math.abs(activeNode.detune.value - expectedDetune) < 0.01,
-      `detune must cancel playbackRate pitch shift (expected ~${expectedDetune.toFixed(2)}, got ${activeNode.detune.value})`);
-
-    activeNode.onended();
-    assert.strictEqual(endedCallbackCalled, true, 'onEnded callback from options object must be invoked onended');
-
-    console.log('  ✅ PASS: Genuine bundled PCM clips apply playbackRate and pitch-preserving detune compensation');
+    console.log('  ✅ PASS: prefetchCompanionAudio & prewarmWorkoutAudio make 0 network calls, 0 indexedDB.open calls, populate real cache hits, create 0 silent AudioBuffers, and speak via speechSynthesis.speak');
   }
 
   // --- Test Suite 5: Neural/Natural Voice Prioritization over Robotic SAPI5 & Offline Speech ---
@@ -452,7 +362,18 @@ async function runTests() {
     console.log('  ✅ PASS: Neural/natural voices, Edge en-US locale preference, macOS novelty filtering, explicit rex preservation, and run-on bounds verified');
   }
 
-  console.log('\n🎉 ALL VOICE SERVICE, PRE-WARMING & NEURAL VOICE UNIT TESTS PASSED (5/5)!');
+  // --- Retired Kokoro clip databases are deleted from existing devices ---
+  {
+    const deleted = [];
+    const count = deleteRetiredVoiceAudioDbs({ deleteDatabase: (name) => { deleted.push(name); return {}; } });
+    assert.deepStrictEqual(deleted, ['lh_kokoro_audio_cache_v1', 'lh_voice_audio_cache_v2'], 'Both retired voice clip databases are deleted');
+    assert.strictEqual(count, RETIRED_VOICE_AUDIO_DBS.length, 'Every retired database delete is requested');
+    assert.strictEqual(deleteRetiredVoiceAudioDbs(null), 0, 'Cleanup is a no-op without IndexedDB');
+    console.log('  ✅ PASS: Retired Kokoro voice clip databases are cleaned up');
+  }
+
+  assert.strictEqual(idbOpenCalls, 0, 'All voice service flows must never call indexedDB.open');
+  console.log('\n🎉 ALL VOICE SERVICE, PRE-WARMING & NEURAL VOICE UNIT TESTS PASSED (2/2)!');
 }
 
 runTests().then(() => {
