@@ -66,6 +66,7 @@
 - The regression suite lives in `scratch/` and is driven by `scratch/run_all_tests.js` (`npm test` runs all registered scripts and prints a consolidated failure summary; use `npm test -- --fail-fast` to stop on the first failure during local debugging). Register any new `verify_*.js`/`verify_*.mjs`/`test_*.cjs` test file added there. Note that `scratch/verify_pi_voice_extras.mjs` requires Python 3.12 with `numpy`.
 - `scratch/setup_mock_env.js` provides a mock DOM/`document`/`localStorage` for running view-rendering tests under plain Node.
 - Always run the root and Firebase Functions checks matching `.github/workflows/ci.yml` (see `AGENTS.md`) prior to pushing:
+  - Workflows: `npm run lint:workflows` (runs `scripts/verify-workflow-action-pins.mjs` and `actionlint`)
   - Root: `npm run lint`, `npm test`, and `npm run build`
   - Functions: `cd functions && npm ci && npm run lint && npm run build`
   - Ledger functions: `cd functions-ledger && npm ci && npm run lint && npm run build`
