@@ -4,24 +4,17 @@ import { Sound } from '../audio/sfx.js';
 import { escapeHtml } from '../utils/escapeHtml.js';
 import { safeImageUrl } from '../utils/safeImageUrl.js';
 import { speakRex } from '../services/voiceService.js';
-
-const LEARNING_TIERS = [
-  {
-    id: 'easy',
-    label: 'Easy (Toddler 3-4)',
-    description: 'Turns on Rex Spoken Voice Guide and Letter Sounds.'
-  },
-  {
-    id: 'medium',
-    label: 'Medium (5-6)',
-    description: 'Balanced daily quests and phonics practice.'
-  },
-  {
-    id: 'hard',
-    label: 'Hard (7-9)',
-    description: 'Independent reading and advanced math challenges.'
-  }
-];
+import {
+  DEFAULT_STARTER_FOCUS_HABITS,
+  mapDifficultyToReadingLevel,
+  sanitizeReadingLevel,
+  sanitizeFocusHabits,
+  sanitizeInterests
+} from '../../shared/heroPersonalization.js';
+import {
+  renderHeroPersonalizationPanel,
+  attachHeroPersonalizationPanelListeners
+} from './HeroPersonalizationPanel.js';
 
 const wizardDraft = {
   heroId: null,
@@ -29,6 +22,12 @@ const wizardDraft = {
   name: '',
   avatar: KID_AVATARS[0].url,
   gameDifficulty: 'easy',
+  readingLevel: 'pre_reader',
+  readingLevelCustomized: false,
+  focusHabits: [...DEFAULT_STARTER_FOCUS_HABITS],
+  interests: [],
+  showCustomInterestInput: false,
+  customInterestDraft: '',
   selectedPetId: String(PETS_DATABASE[0]?.id || '1')
 };
 
@@ -43,6 +42,16 @@ function syncDraftWithHero(hero) {
     wizardDraft.gameDifficulty = ['easy', 'medium', 'hard'].includes(hero.gameDifficulty)
       ? hero.gameDifficulty
       : 'easy';
+    const mappedReading = mapDifficultyToReadingLevel(wizardDraft.gameDifficulty);
+    wizardDraft.readingLevel = hero.readingLevel
+      ? sanitizeReadingLevel(hero.readingLevel, mappedReading)
+      : mappedReading;
+    wizardDraft.readingLevelCustomized = Boolean(hero.readingLevel && wizardDraft.readingLevel !== mappedReading);
+    const existingHabits = sanitizeFocusHabits(hero.focusHabits);
+    wizardDraft.focusHabits = existingHabits.length > 0 ? existingHabits : [...DEFAULT_STARTER_FOCUS_HABITS];
+    wizardDraft.interests = sanitizeInterests(hero.interests);
+    wizardDraft.showCustomInterestInput = false;
+    wizardDraft.customInterestDraft = '';
     wizardDraft.selectedPetId = String(PETS_DATABASE[0]?.id || '1');
   }
 }
@@ -53,6 +62,12 @@ export function resetOnboardingWizardDraft() {
   wizardDraft.name = '';
   wizardDraft.avatar = KID_AVATARS[0].url;
   wizardDraft.gameDifficulty = 'easy';
+  wizardDraft.readingLevel = 'pre_reader';
+  wizardDraft.readingLevelCustomized = false;
+  wizardDraft.focusHabits = [...DEFAULT_STARTER_FOCUS_HABITS];
+  wizardDraft.interests = [];
+  wizardDraft.showCustomInterestInput = false;
+  wizardDraft.customInterestDraft = '';
   wizardDraft.selectedPetId = String(PETS_DATABASE[0]?.id || '1');
 }
 
@@ -193,45 +208,32 @@ function renderStep1HeroName() {
 function renderStep2LearningTier() {
   const displayName = wizardDraft.name.trim() || 'Your Hero';
   const headline = wizardDraft.name.trim()
-    ? `Choose ${escapeHtml(displayName)}'s Learning Tier`
-    : 'Choose Your Learning Tier';
+    ? `Tailor ${escapeHtml(displayName)}'s Learning & Habits`
+    : 'Choose Your Learning Tier & Habits';
 
   return `
-    <div class="text-center mb-7 shrink-0">
+    <div class="text-center mb-5 shrink-0">
       <h1 id="onboarding-modal-headline" class="font-headline text-2xl sm:text-3xl font-bold tracking-tight text-white">
         ${headline}
       </h1>
-      <p class="text-sm text-slate-400 mt-2">
-        Pick the best fit for your child. You can change this anytime in Profile.
+      <p class="text-sm text-slate-400 mt-1.5">
+        One quick setup for daily quests, reading level, and Rex coaching. You can change this anytime in Profile.
       </p>
     </div>
 
-    <div class="grid grid-cols-1 md:grid-cols-3 gap-4 mb-8" id="onboarding-tier-cards">
-      ${LEARNING_TIERS.map((tier) => {
-        const isSelected = wizardDraft.gameDifficulty === tier.id;
-        return `
-          <button
-            type="button"
-            data-onboarding-tier="${tier.id}"
-            aria-pressed="${isSelected}"
-            class="onboarding-tier-card relative text-left rounded-2xl p-5 min-h-[112px] transition-all duration-150 focus-visible:ring-2 focus-visible:ring-emerald-400/60 cursor-pointer ${
-              isSelected
-                ? 'border-2 border-emerald-500 bg-emerald-500/10'
-                : 'border border-slate-700 bg-slate-800/60 hover:border-slate-600'
-            }"
-          >
-            <span class="absolute top-3.5 right-3.5 w-6 h-6 rounded-full bg-emerald-500 text-slate-950 items-center justify-center ${
-              isSelected ? 'flex' : 'hidden'
-            }">
-              ${renderCheckIcon('w-3.5 h-3.5')}
-            </span>
-            <div class="text-base font-bold text-white pr-7">${tier.label}</div>
-            <p class="text-xs sm:text-sm ${isSelected ? 'text-slate-300' : 'text-slate-400'} mt-2 leading-relaxed">
-              ${tier.description}
-            </p>
-          </button>
-        `;
-      }).join('')}
+    <div class="overflow-y-auto pr-1 flex-1 min-h-0 mb-5">
+      ${renderHeroPersonalizationPanel({
+        idPrefix: 'onboarding-legacy',
+        gameDifficulty: wizardDraft.gameDifficulty,
+        readingLevel: wizardDraft.readingLevel,
+        readingLevelCustomized: wizardDraft.readingLevelCustomized,
+        focusHabits: wizardDraft.focusHabits,
+        interests: wizardDraft.interests,
+        showCustomInterestInput: wizardDraft.showCustomInterestInput,
+        customInterestDraft: wizardDraft.customInterestDraft,
+        showStarterQuestsPreview: false,
+        layout: 'two-column'
+      })}
     </div>
 
     <div class="flex items-center justify-between gap-2 pt-4 border-t border-slate-800 shrink-0">
@@ -351,7 +353,7 @@ export function renderOnboardingWizardModal() {
         role="dialog"
         aria-modal="true"
         aria-labelledby="onboarding-modal-headline"
-        class="w-full max-w-3xl max-h-[92vh] bg-slate-900 border border-emerald-500/30 rounded-2xl shadow-2xl shadow-black/60 p-6 sm:p-8 text-slate-100 flex flex-col overflow-hidden"
+        class="w-full ${wizardDraft.step === 2 ? 'max-w-4xl' : 'max-w-3xl'} max-h-[92vh] bg-slate-900 border border-emerald-500/30 rounded-2xl shadow-2xl shadow-black/60 p-6 sm:p-8 text-slate-100 flex flex-col overflow-hidden"
       >
         ${renderProgressBar(wizardDraft.step)}
         ${wizardDraft.step === 1 ? renderStep1HeroName() : ''}
@@ -393,15 +395,10 @@ export function attachOnboardingWizardModalListeners() {
     });
   });
 
-  document.querySelectorAll('.onboarding-tier-card').forEach((card) => {
-    card.addEventListener('click', () => {
-      const tier = card.getAttribute('data-onboarding-tier');
-      if (tier && ['easy', 'medium', 'hard'].includes(tier)) {
-        wizardDraft.gameDifficulty = tier;
-        Sound.click();
-        store.notify();
-      }
-    });
+  attachHeroPersonalizationPanelListeners({
+    idPrefix: 'onboarding-legacy',
+    draft: wizardDraft,
+    onChange: () => store.notify()
   });
 
   document.querySelectorAll('.onboarding-pet-card').forEach((card) => {
@@ -446,7 +443,10 @@ export function attachOnboardingWizardModalListeners() {
       store.skipOnboarding({
         name: wizardDraft.name,
         avatar: wizardDraft.avatar,
-        gameDifficulty: wizardDraft.step >= 2 ? wizardDraft.gameDifficulty : undefined
+        gameDifficulty: wizardDraft.step >= 2 ? wizardDraft.gameDifficulty : undefined,
+        readingLevel: wizardDraft.step >= 2 ? wizardDraft.readingLevel : undefined,
+        focusHabits: wizardDraft.step >= 2 ? wizardDraft.focusHabits : undefined,
+        interests: wizardDraft.step >= 2 ? wizardDraft.interests : undefined
       });
       resetOnboardingWizardDraft();
     });
@@ -465,6 +465,9 @@ export function attachOnboardingWizardModalListeners() {
         name: wizardDraft.name,
         avatar: wizardDraft.avatar,
         gameDifficulty: wizardDraft.gameDifficulty,
+        readingLevel: wizardDraft.readingLevel,
+        focusHabits: wizardDraft.focusHabits,
+        interests: wizardDraft.interests,
         petId
       });
       resetOnboardingWizardDraft();

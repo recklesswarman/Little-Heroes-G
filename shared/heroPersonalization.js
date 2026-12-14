@@ -20,15 +20,186 @@ export const READING_LEVEL_OPTIONS = [
 ];
 
 export const HERO_FOCUS_HABIT_OPTIONS = [
-  { id: 'brushing_teeth', label: 'Brushing Teeth', emoji: '🪥' },
-  { id: 'cleaning_toys', label: 'Cleaning Toys', emoji: '🧸' },
-  { id: 'healthy_meals', label: 'Healthy Veggies', emoji: '🥦' },
-  { id: 'drinking_water', label: 'Drinking Water', emoji: '💧' },
-  { id: 'reading_homework', label: 'Reading Time', emoji: '📚' },
-  { id: 'bedtime_rest', label: 'Bedtime Wind-Down', emoji: '😴' }
+  { id: 'brushing_teeth', label: 'Brushing Teeth', emoji: '🪥', icon: 'dentistry' },
+  { id: 'reading_homework', label: 'Reading Time', emoji: '📚', icon: 'menu_book' },
+  { id: 'bedtime_rest', label: 'Bedtime Wind-Down', emoji: '😴', icon: 'bedtime' },
+  { id: 'cleaning_toys', label: 'Cleaning Toys', emoji: '🧸', icon: 'toys' },
+  { id: 'healthy_meals', label: 'Healthy Veggies', emoji: '🥦', icon: 'nutrition' },
+  { id: 'drinking_water', label: 'Drinking Water', emoji: '💧', icon: 'water_drop' }
+];
+
+export const DEFAULT_STARTER_FOCUS_HABITS = ['brushing_teeth', 'reading_homework', 'bedtime_rest'];
+
+export const HERO_LEARNING_TIERS = [
+  {
+    id: 'easy',
+    label: 'Easy (Toddler 3-4)',
+    description: 'Rex Spoken Voice Guide & Letter Sounds',
+    icon: 'record_voice_over',
+    accent: 'secondary',
+    readingLevel: 'pre_reader'
+  },
+  {
+    id: 'medium',
+    label: 'Medium (5-6)',
+    description: 'Balanced daily quests and phonics practice',
+    icon: 'auto_stories',
+    accent: 'tertiary',
+    readingLevel: 'early'
+  },
+  {
+    id: 'hard',
+    label: 'Hard (7-9)',
+    description: 'Independent reading and advanced math',
+    icon: 'rocket_launch',
+    accent: 'primary',
+    readingLevel: 'independent'
+  }
+];
+
+export const STARTER_INTEREST_SUGGESTIONS = [
+  { label: 'Space', icon: 'public' },
+  { label: 'Robots', icon: 'smart_toy' },
+  { label: 'Dinosaurs', icon: 'pets' },
+  { label: 'Soccer', icon: 'sports' },
+  { label: 'Ocean Animals', icon: 'waves' }
 ];
 
 export const ALLOWED_FOCUS_HABIT_SLUGS = new Set(HERO_FOCUS_HABIT_OPTIONS.map((h) => h.id));
+
+export function mapDifficultyToReadingLevel(difficulty) {
+  const normalized = typeof difficulty === 'string' ? difficulty.trim().toLowerCase() : '';
+  if (normalized === 'easy') return 'pre_reader';
+  if (normalized === 'hard') return 'independent';
+  return 'early';
+}
+
+const STARTER_HABIT_ISLAND_TEMPLATES = {
+  brushing_teeth: [
+    {
+      id: 'brush_teeth_am',
+      title: 'Morning Toothbrush Quest',
+      subtitle: '2 min brush to banish morning sugar bugs',
+      icon: 'clean_hands',
+      points: 1,
+      tokens: 15,
+      type: 'hygiene',
+      category: 'hygiene',
+      targetPerDay: 1,
+      timeWindow: 'morning'
+    },
+    {
+      id: 'brush_teeth_pm',
+      title: 'Nighttime Toothbrush Quest',
+      subtitle: 'Defeat the Plaque Monster before bed',
+      icon: 'bedtime',
+      points: 1,
+      tokens: 15,
+      type: 'hygiene',
+      category: 'hygiene',
+      targetPerDay: 1,
+      timeWindow: 'evening'
+    }
+  ],
+  cleaning_toys: [
+    {
+      id: 'clean_toys',
+      title: 'Tidy Toys & Hero Base',
+      subtitle: 'Put toys in bins and make bed neat',
+      icon: 'toys',
+      points: 2,
+      tokens: 20,
+      type: 'responsibility',
+      category: 'chores',
+      targetPerDay: 1,
+      timeWindow: 'anytime'
+    }
+  ],
+  healthy_meals: [
+    {
+      id: 'healthy_veggies',
+      title: 'Power-Up Veggies Quest',
+      subtitle: 'Fuel your hero body with colorful veggies',
+      icon: 'nutrition',
+      points: 1,
+      tokens: 15,
+      type: 'health',
+      category: 'health',
+      targetPerDay: 1,
+      timeWindow: 'anytime'
+    }
+  ],
+  drinking_water: [
+    {
+      id: 'drink_water',
+      title: 'Hero Hydration Power-Up',
+      subtitle: 'Drink a glass of water to recharge energy',
+      icon: 'water_drop',
+      points: 1,
+      tokens: 10,
+      type: 'health',
+      category: 'health',
+      targetPerDay: 3,
+      timeWindow: 'anytime'
+    }
+  ],
+  reading_homework: [
+    {
+      id: 'reading_time',
+      title: 'Hero Story & Reading Quest',
+      subtitle: '15-min reading adventure with Rex',
+      icon: 'menu_book',
+      points: 2,
+      tokens: 20,
+      type: 'learning',
+      category: 'learning',
+      targetPerDay: 1,
+      timeWindow: 'afternoon'
+    }
+  ],
+  bedtime_rest: [
+    {
+      id: 'bedtime_wind_down',
+      title: 'Starlight Bedtime Wind-Down',
+      subtitle: 'Calm breathing, cozy story & lights out',
+      icon: 'bedtime',
+      points: 1,
+      tokens: 15,
+      type: 'hygiene',
+      category: 'hygiene',
+      targetPerDay: 1,
+      timeWindow: 'evening'
+    }
+  ]
+};
+
+/**
+ * Builds starter habitIslands tailored to the selected focusHabits slugs.
+ * Falls back to core dentist/parent-approved habits if focusHabits is empty.
+ */
+export function buildStarterHabitIslands(focusHabits) {
+  const sanitized = sanitizeFocusHabits(focusHabits);
+  const slugs = sanitized.length > 0
+    ? sanitized
+    : ['brushing_teeth', 'cleaning_toys', 'drinking_water'];
+
+  const seenIds = new Set();
+  const islands = [];
+  for (const slug of slugs) {
+    const templates = STARTER_HABIT_ISLAND_TEMPLATES[slug];
+    if (!templates) continue;
+    for (const tpl of templates) {
+      if (seenIds.has(tpl.id)) continue;
+      seenIds.add(tpl.id);
+      islands.push({ ...tpl });
+    }
+  }
+
+  if (islands.length === 0) {
+    return buildStarterHabitIslands(['brushing_teeth', 'cleaning_toys', 'drinking_water']);
+  }
+  return islands;
+}
 
 export function sanitizeReadingLevel(value, fallback = 'early') {
   const normalized = typeof value === 'string' ? value.trim().toLowerCase() : '';

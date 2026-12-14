@@ -1,9 +1,23 @@
 import { store, KID_AVATARS } from '../state/store.js';
+import { PETS_DATABASE } from '../data/petsData.js';
 import { renderToggleGroup } from '../utils/ariaControls.js';
 import { firebaseAuth } from '../services/firebaseAuthService.js';
 import { Sound } from '../audio/sfx.js';
 import { speakRex } from '../services/voiceService.js';
 import { escapeHtml } from '../utils/escapeHtml.js';
+import {
+  DEFAULT_STARTER_FOCUS_HABITS,
+  HERO_LEARNING_TIERS,
+  READING_LEVEL_OPTIONS,
+  mapDifficultyToReadingLevel,
+  sanitizeReadingLevel,
+  sanitizeFocusHabits,
+  sanitizeInterests
+} from '../../shared/heroPersonalization.js';
+import {
+  renderHeroPersonalizationPanel,
+  attachHeroPersonalizationPanelListeners
+} from './HeroPersonalizationPanel.js';
 const AVATAR_BTN_BASE_CLASS = 'landing-avatar-btn relative rounded-2xl p-1 border-3 transition-all active:scale-95 min-h-xl flex items-center justify-center';
 const AVATAR_BTN_SELECTED_CLASS = 'border-primary bg-primary/20 scale-105 shadow-md ring-2 ring-primary/50';
 const AVATAR_BTN_UNSELECTED_CLASS = 'border-surface-container-highest bg-surface-container-high hover:border-surface-bright';
@@ -22,6 +36,21 @@ let isJoinLoading = false;
 let familyNameDraft = null;
 let childNameDraft = '';
 let joinCodeDraft = '';
+let createWizardStep = 1; // 1: Family & Hero, 2: Tier & Personalization, 3: Companion & Launch
+let createSelectedPetId = String(PETS_DATABASE[0]?.id || '1');
+let createPersonalizationDraft = createDefaultPersonalizationDraft();
+
+function createDefaultPersonalizationDraft() {
+  return {
+    gameDifficulty: 'medium',
+    readingLevel: mapDifficultyToReadingLevel('medium'),
+    readingLevelCustomized: false,
+    focusHabits: [...DEFAULT_STARTER_FOCUS_HABITS],
+    interests: [],
+    showCustomInterestInput: false,
+    customInterestDraft: ''
+  };
+}
 
 export function setLandingAuthUiState(next = {}) {
   if (typeof next.activeAuthTab === 'string') activeAuthTab = next.activeAuthTab;
@@ -30,6 +59,9 @@ export function setLandingAuthUiState(next = {}) {
   if (typeof next.authSuccessMessage === 'string') authSuccessMessage = next.authSuccessMessage;
   if (typeof next.draftEmail === 'string') draftEmail = next.draftEmail;
   if (typeof next.isAuthLoading === 'boolean') isAuthLoading = next.isAuthLoading;
+  if (typeof next.createWizardStep === 'number' && [1, 2, 3].includes(next.createWizardStep)) {
+    createWizardStep = next.createWizardStep;
+  }
 }
 
 function resetOnboardingDrafts() {
@@ -38,6 +70,9 @@ function resetOnboardingDrafts() {
   joinCodeDraft = '';
   joinErrorMessage = '';
   isJoinLoading = false;
+  createWizardStep = 1;
+  createSelectedPetId = String(PETS_DATABASE[0]?.id || '1');
+  createPersonalizationDraft = createDefaultPersonalizationDraft();
 }
 
 // Typed drafts belong to whoever was signed in; forget them once that parent signs out.
@@ -52,6 +87,9 @@ export function renderLandingAuthModal() {
     childNameDraft = '';
     familyNameDraft = null;
     joinErrorMessage = '';
+    createWizardStep = 1;
+    createSelectedPetId = String(PETS_DATABASE[0]?.id || '1');
+    createPersonalizationDraft = createDefaultPersonalizationDraft();
   }
   lastDraftOwnerUid = draftOwnerUid;
   const step = (!state.isAuthenticated || !state.isHouseholdConfigured) && state.householdSetupStep === 'ready'
@@ -59,6 +97,10 @@ export function renderLandingAuthModal() {
     : (state.householdSetupStep || 'auth');
   const parentUser = state.household?.parentUser && !state.household.parentUser.isAnonymous ? state.household.parentUser : null;
   const parentDisplayName = parentUser?.displayName || 'Parent';
+  const isWideCreateStep = step === 'create';
+  const modalCardClass = isWideCreateStep
+    ? `relative w-full ${createWizardStep === 1 ? 'max-w-2xl' : 'max-w-[1040px]'} bg-surface-container border border-primary/25 rounded-2xl shadow-2xl flex flex-col my-auto overflow-hidden`
+    : 'relative w-full max-w-lg bg-surface-container border-4 border-surface-container-highest/80 rounded-3xl p-5 sm:p-8 card-shadow-lg shadow-2xl flex flex-col gap-5 my-auto overflow-hidden';
 
   return `
     <div id="landing-auth-modal-root" class="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-6 bg-slate-950/90 backdrop-blur-xl overflow-y-auto select-none animate-fade-in">
@@ -67,7 +109,7 @@ export function renderLandingAuthModal() {
       <div class="fixed -top-20 -left-20 w-96 h-96 rounded-full bg-primary/20 blur-3xl pointer-events-none"></div>
       <div class="fixed -bottom-20 -right-20 w-96 h-96 rounded-full bg-secondary/20 blur-3xl pointer-events-none"></div>
 
-      <div class="relative w-full max-w-lg bg-surface-container border-4 border-surface-container-highest/80 rounded-3xl p-5 sm:p-8 card-shadow-lg shadow-2xl flex flex-col gap-5 my-auto overflow-hidden">
+      <div class="${modalCardClass}">
         
         ${step === 'auth' ? renderWelcomeAuthScreen() : ''}
         ${step === 'choice' ? renderHouseholdChoiceScreen(parentDisplayName) : ''}
@@ -463,115 +505,294 @@ function renderHouseholdChoiceScreen(parentDisplayName) {
 }
 
 /**
- * Screen 3: Create New Household Form
+ * Renders the 3-step horizontal stepper for the unified Family Setup flow.
+ */
+function renderCreateSetupStepper(activeStep) {
+  const steps = [
+    { num: 1, label: '1. Family & Hero' },
+    { num: 2, label: '2. Tier & Personalization' },
+    { num: 3, label: '3. Companion & Launch' }
+  ];
+
+  return `
+    <nav aria-label="Setup progress" class="px-5 sm:px-8 py-3 bg-surface-container-low/50 border-b border-outline-variant/40">
+      <ol class="flex items-center justify-center gap-2 sm:gap-3 max-w-2xl mx-auto">
+        ${steps.map((s, idx) => {
+          const isCompleted = s.num < activeStep;
+          const isCurrent = s.num === activeStep;
+          const isLast = idx === steps.length - 1;
+
+          const badgeClass = isCompleted
+            ? 'bg-primary-container text-on-primary-container'
+            : isCurrent
+              ? 'bg-primary-container/20 border-2 border-primary text-primary'
+              : 'bg-surface-container-high border border-outline-variant text-on-surface-variant';
+          const textClass = isCompleted
+            ? 'text-primary'
+            : isCurrent
+              ? 'text-on-surface'
+              : 'text-on-surface-variant';
+          const lineClass = isCompleted ? 'bg-primary/50' : 'bg-outline-variant/60';
+
+          return `
+            <li ${isCurrent ? 'aria-current="step"' : ''} class="flex items-center gap-2">
+              <span class="w-6 h-6 rounded-full ${badgeClass} flex items-center justify-center text-[11px] font-black shrink-0">
+                ${isCompleted ? '<span class="material-symbols-outlined text-[15px]">check</span>' : s.num}
+              </span>
+              <span class="text-xs sm:text-sm font-bold ${textClass} leading-tight">${escapeHtml(s.label)}</span>
+            </li>
+            ${isLast ? '' : `<li aria-hidden="true" class="hidden sm:block w-8 md:w-12 h-[2px] ${lineClass} rounded-full shrink-0"></li>`}
+          `;
+        }).join('')}
+      </ol>
+    </nav>
+  `;
+}
+
+/**
+ * Screen 3: Unified 3-Step Family Setup Flow
+ * Step 1: Family & Hero Basics
+ * Step 2: Learning Tier, Reading Level, Focus Habits & Adventure Interests
+ * Step 3: Starter Companion & Launch
  */
 function renderCreateHouseholdScreen(parentDisplayName) {
   const defaultFamilyName = `The ${parentDisplayName.split(' ')[0] || 'Hero'} Family`;
   const currentFamilyName = familyNameDraft !== null ? familyNameDraft : defaultFamilyName;
+  const childDisplayName = (childNameDraft || '').trim() || 'Your Hero';
+  const selectedPet = PETS_DATABASE.find((p) => String(p.id) === String(createSelectedPetId)) || PETS_DATABASE[0];
+  const selectedTierObj = HERO_LEARNING_TIERS.find((t) => t.id === createPersonalizationDraft.gameDifficulty) || HERO_LEARNING_TIERS[1];
+  const selectedReadingObj = READING_LEVEL_OPTIONS.find((r) => r.id === createPersonalizationDraft.readingLevel) || READING_LEVEL_OPTIONS[1];
+  const activeHabitsCount = sanitizeFocusHabits(createPersonalizationDraft.focusHabits).length;
+
+  const topBackId = createWizardStep === 1 ? 'auth-back-to-choice-btn' : 'btn-create-step-back-top';
 
   return `
-    <!-- Top Back and Header -->
-    <div class="flex items-center justify-between border-b border-surface-container-highest pb-3">
-      <button id="auth-back-to-choice-btn" class="text-on-surface-variant hover:text-white font-headline text-xs font-black flex items-center gap-1 min-h-[44px] px-2 active:scale-95">
-        <span class="material-symbols-outlined text-base">arrow_back</span> Back
+    <!-- Top Bar -->
+    <header class="flex items-center justify-between px-5 sm:px-8 py-3.5 bg-surface-container-low/80 border-b border-outline-variant/60">
+      <button type="button" id="${topBackId}" class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high transition-colors text-xs sm:text-sm font-bold min-h-[40px] active:scale-95 cursor-pointer">
+        <span class="material-symbols-outlined text-[18px]">arrow_back</span>
+        <span>Back</span>
       </button>
-      <span class="text-[11px] font-black uppercase tracking-wider text-primary">Family Setup</span>
-      <div class="w-10"></div>
-    </div>
-
-    <div class="flex flex-col gap-1 text-center">
-      <h2 class="font-headline text-xl sm:text-2xl font-black text-white">
-        Name Your Household 🏰
-      </h2>
-      <p class="text-xs text-slate-300 font-bold">
-        Takes 30 seconds. You can customize anytime in the Parent Portal.
-      </p>
-    </div>
-
-    <form id="new-household-form" class="flex flex-col gap-4">
-      
-      <!-- Field 1: Family Name -->
-      <div class="flex flex-col gap-1.5 text-left">
-        <label for="input-family-name" class="font-headline text-xs font-black text-slate-200">
-          Family Name:
-        </label>
-        <input 
-          id="input-family-name" 
-          type="text" 
-          value="${escapeHtml(currentFamilyName)}" 
-          placeholder="e.g. The Hero Family"
-          required
-          class="bg-surface-container-high border-2 border-surface-container-highest focus:border-primary rounded-2xl px-4 py-3 text-sm font-bold text-white w-full transition-all shadow-inner min-h-[50px]"
-        />
+      <div class="inline-flex items-center gap-2 px-3.5 py-1 rounded-full bg-primary-container/15 border border-primary/30 text-primary text-xs font-bold">
+        <span class="w-2 h-2 rounded-full bg-primary"></span>
+        <span>Family Setup</span>
       </div>
+      <div aria-hidden="true" class="w-[72px]"></div>
+    </header>
 
-      <!-- Field 2: First Child Name -->
-      <div class="flex flex-col gap-1.5 text-left">
-        <label for="input-child-name" class="font-headline text-xs font-black text-slate-200">
-          First Child's Name:
-        </label>
-        <input 
-          id="input-child-name" 
-          type="text" 
-          value="${escapeHtml(childNameDraft)}"
-          placeholder="e.g. Leo or Milo" 
-          required
-          class="bg-surface-container-high border-2 border-surface-container-highest focus:border-primary rounded-2xl px-4 py-3 text-sm font-bold text-white w-full transition-all shadow-inner min-h-[50px]"
-        />
-      </div>
+    ${renderCreateSetupStepper(createWizardStep)}
 
-      <!-- Field 3: Child Avatar Selection -->
-      <div class="flex flex-col gap-2 text-left">
-        <label class="font-headline text-xs font-black text-slate-200">
-          Choose Starter Hero Avatar:
-        </label>
-        ${renderToggleGroup({
-          ariaLabel: 'Choose starter hero avatar',
-          className: 'grid grid-cols-4 gap-2.5',
-          items: KID_AVATARS.map((av) => {
-            const isSelected = selectedAvatar === av.url;
-            return {
-              pressed: isSelected,
-              dataAttrs: { 'data-avatar-url': av.url },
-              title: av.label,
-              ariaLabel: av.label,
-              className: `${AVATAR_BTN_BASE_CLASS} ${isSelected ? AVATAR_BTN_SELECTED_CLASS : AVATAR_BTN_UNSELECTED_CLASS}`,
-              content: `
-                <img src="${av.url}" alt="${escapeHtml(av.label)}" class="w-12 h-12 rounded-xl object-cover" />
-                <div data-avatar-check="true" class="landing-avatar-check absolute -top-1.5 -right-1.5 w-5 h-5 rounded-full bg-primary text-slate-950 flex items-center justify-center text-xs font-black shadow-sm ${isSelected ? '' : 'hidden'}">
-                  ✓
-                </div>
-              `
-            };
-          })
+    ${createWizardStep === 1 ? `
+      <!-- Step 1: Family & Hero Basics -->
+      <form id="new-household-form" class="flex flex-col">
+        <div class="px-5 sm:px-8 py-6 flex flex-col gap-5">
+          <div class="text-center max-w-lg mx-auto">
+            <h2 class="font-headline text-2xl sm:text-3xl font-black text-on-surface">
+              Name Your Household &amp; Hero
+            </h2>
+            <p class="text-xs sm:text-sm text-on-surface-variant font-medium mt-1">
+              Enter your family and first child once. We'll personalize quests and Rex coaching next.
+            </p>
+          </div>
+
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <!-- Field 1: Family Name -->
+            <div class="flex flex-col gap-1.5 text-left">
+              <label for="input-family-name" class="font-headline text-xs font-black text-on-surface">
+                Family Name
+              </label>
+              <input 
+                id="input-family-name" 
+                type="text" 
+                value="${escapeHtml(currentFamilyName)}" 
+                placeholder="e.g. The Hero Family"
+                required
+                class="bg-surface-container-low border-2 border-outline-variant/70 focus:border-primary rounded-xl px-4 py-3 text-sm font-bold text-on-surface w-full transition-all min-h-[48px]"
+              />
+            </div>
+
+            <!-- Field 2: First Child Name -->
+            <div class="flex flex-col gap-1.5 text-left">
+              <label for="input-child-name" class="font-headline text-xs font-black text-on-surface">
+                First Child's Name
+              </label>
+              <input 
+                id="input-child-name" 
+                type="text" 
+                value="${escapeHtml(childNameDraft)}"
+                placeholder="e.g. Maya or Leo" 
+                required
+                class="bg-surface-container-low border-2 border-outline-variant/70 focus:border-primary rounded-xl px-4 py-3 text-sm font-bold text-on-surface w-full transition-all min-h-[48px]"
+              />
+            </div>
+          </div>
+
+          <!-- Field 3: Child Avatar Selection -->
+          <div class="flex flex-col gap-2 text-left">
+            <span class="font-headline text-xs font-black text-on-surface">
+              Choose Starter Hero Avatar
+            </span>
+            ${renderToggleGroup({
+              ariaLabel: 'Choose starter hero avatar',
+              className: 'grid grid-cols-4 sm:grid-cols-5 gap-2.5',
+              items: KID_AVATARS.map((av) => {
+                const isSelected = selectedAvatar === av.url;
+                return {
+                  pressed: isSelected,
+                  dataAttrs: { 'data-avatar-url': av.url },
+                  title: av.label,
+                  ariaLabel: av.label,
+                  className: `${AVATAR_BTN_BASE_CLASS} ${isSelected ? AVATAR_BTN_SELECTED_CLASS : AVATAR_BTN_UNSELECTED_CLASS}`,
+                  content: `
+                    <img src="${av.url}" alt="${escapeHtml(av.label)}" class="w-12 h-12 rounded-xl object-cover" />
+                    <div data-avatar-check="true" class="landing-avatar-check absolute -top-1.5 -right-1.5 w-5 h-5 rounded-full bg-primary text-slate-950 flex items-center justify-center text-xs font-black shadow-sm ${isSelected ? '' : 'hidden'}">
+                      ✓
+                    </div>
+                  `
+                };
+              })
+            })}
+          </div>
+        </div>
+
+        <footer class="flex items-center justify-between px-5 sm:px-8 py-4 bg-surface-container-low/90 border-t border-outline-variant/60">
+          <span class="text-xs font-medium text-on-surface-variant">Step 1 of 3 · Takes ~30 seconds</span>
+          <button
+            type="submit"
+            id="btn-create-step1-next"
+            class="inline-flex items-center gap-2 px-5 sm:px-6 py-2.5 min-h-[44px] rounded-xl bg-primary-container hover:bg-primary text-on-primary-container font-headline text-sm font-black transition-all shadow-[0_0_20px_rgba(16,185,129,0.2)] active:scale-95 cursor-pointer"
+          >
+            <span>Next: Tier &amp; Personalization</span>
+            <span class="material-symbols-outlined text-[18px]">arrow_forward</span>
+          </button>
+        </footer>
+      </form>
+    ` : ''}
+
+    ${createWizardStep === 2 ? `
+      <!-- Step 2: Learning Tier & Personalization -->
+      <div class="px-5 sm:px-8 py-6 flex flex-col gap-5 max-h-[68vh] overflow-y-auto">
+        <div class="text-center max-w-xl mx-auto">
+          <h2 class="font-headline text-2xl sm:text-3xl font-black text-on-surface">
+            Tailor ${escapeHtml(childDisplayName)}'s Learning &amp; Habits
+          </h2>
+          <p class="text-xs sm:text-sm text-on-surface-variant font-medium mt-1">
+            One quick setup for daily quests, reading level, and Rex coaching.
+          </p>
+        </div>
+
+        ${renderHeroPersonalizationPanel({
+          idPrefix: 'landing-create',
+          gameDifficulty: createPersonalizationDraft.gameDifficulty,
+          readingLevel: createPersonalizationDraft.readingLevel,
+          readingLevelCustomized: createPersonalizationDraft.readingLevelCustomized,
+          focusHabits: createPersonalizationDraft.focusHabits,
+          interests: createPersonalizationDraft.interests,
+          showCustomInterestInput: createPersonalizationDraft.showCustomInterestInput,
+          customInterestDraft: createPersonalizationDraft.customInterestDraft,
+          showStarterQuestsPreview: true,
+          layout: 'two-column'
         })}
       </div>
 
-      <!-- Included Starter Pack Preview -->
-      <div class="bg-primary/10 border border-primary/30 rounded-2xl p-3 text-left flex flex-col gap-1 text-[11px] font-bold text-slate-300">
-        <span class="text-primary font-black uppercase text-[10px] tracking-wider">🌟 Included Starter Habits:</span>
-        <div class="flex items-center gap-1.5 text-slate-200">
-          <span>✓ 🪥 Morning & Bedtime Toothbrushing</span>
+      <footer class="flex items-center justify-between px-5 sm:px-8 py-4 bg-surface-container-low/90 border-t border-outline-variant/60">
+        <button
+          type="button"
+          id="btn-create-step-back"
+          class="inline-flex items-center gap-1.5 px-4 py-2.5 min-h-[44px] rounded-xl bg-surface-container-high text-on-surface hover:bg-surface-bright transition-colors text-sm font-bold active:scale-95 cursor-pointer"
+        >
+          <span class="material-symbols-outlined text-[18px]">arrow_back</span>
+          <span>Back</span>
+        </button>
+        <button
+          type="button"
+          id="btn-create-step2-next"
+          class="inline-flex items-center gap-2 px-5 sm:px-6 py-2.5 min-h-[44px] rounded-xl bg-primary-container hover:bg-primary text-on-primary-container font-headline text-sm font-black transition-all shadow-[0_0_20px_rgba(16,185,129,0.2)] active:scale-95 cursor-pointer"
+        >
+          <span>Next: Companion &amp; Launch</span>
+          <span class="material-symbols-outlined text-[18px]">arrow_forward</span>
+        </button>
+      </footer>
+    ` : ''}
+
+    ${createWizardStep === 3 ? `
+      <!-- Step 3: Starter Companion & Launch -->
+      <div class="px-5 sm:px-8 py-6 flex flex-col gap-5 max-h-[68vh] overflow-y-auto">
+        <div class="text-center max-w-xl mx-auto">
+          <h2 class="font-headline text-2xl sm:text-3xl font-black text-on-surface">
+            Choose ${escapeHtml(childDisplayName)}'s First Companion
+          </h2>
+          <p class="text-xs sm:text-sm text-on-surface-variant font-medium mt-1">
+            Pick a Stage 1 starter companion. They'll hatch and grow as ${escapeHtml(childDisplayName)} completes daily quests!
+          </p>
         </div>
-        <div class="flex items-center gap-1.5 text-slate-200">
-          <span>✓ 🧸 Clean Up Toys & Bed</span>
+
+        <!-- Compact Setup Summary Pill -->
+        <div class="flex flex-wrap items-center justify-center gap-2 p-3 rounded-xl bg-surface-container-low border border-outline-variant/60 text-xs font-bold text-on-surface-variant">
+          <span class="px-2.5 py-1 rounded-lg bg-surface-container-high text-on-surface">${escapeHtml(currentFamilyName)}</span>
+          <span class="px-2.5 py-1 rounded-lg bg-primary-container/15 text-primary border border-primary/30">${escapeHtml(selectedTierObj.label)}</span>
+          <span class="px-2.5 py-1 rounded-lg bg-secondary-container/20 text-secondary border border-secondary/35">Reading: ${escapeHtml(selectedReadingObj.label)}</span>
+          <span class="px-2.5 py-1 rounded-lg bg-tertiary/15 text-tertiary border border-tertiary/35">${activeHabitsCount} focus ${activeHabitsCount === 1 ? 'habit' : 'habits'}</span>
         </div>
-        <div class="flex items-center gap-1.5 text-slate-200">
-          <span>✓ 💧 Hydration & Healthy Habits</span>
+
+        <div id="landing-pets-grid" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3" role="group" aria-label="Choose starter companion">
+          ${PETS_DATABASE.map((pet) => {
+            const isSelected = String(pet.id) === String(createSelectedPetId);
+            return `
+              <button
+                type="button"
+                data-landing-pet-id="${escapeHtml(String(pet.id))}"
+                aria-pressed="${isSelected ? 'true' : 'false'}"
+                class="landing-pet-card relative text-left rounded-xl p-3.5 min-h-[108px] flex flex-col gap-2 transition-all cursor-pointer ${
+                  isSelected
+                    ? 'border-2 border-primary bg-primary-container/15 shadow-[0_0_16px_rgba(16,185,129,0.18)]'
+                    : 'border border-outline-variant/70 bg-surface-container-low hover:border-primary/40'
+                }"
+              >
+                <div class="flex items-center justify-between gap-2 w-full">
+                  <span class="text-[10px] font-bold uppercase px-2 py-0.5 rounded-full bg-primary-container/20 text-primary border border-primary/30 whitespace-nowrap shrink-0">
+                    Stage 1
+                  </span>
+                  ${isSelected
+                    ? '<span class="w-5 h-5 rounded-full bg-primary-container text-on-primary-container flex items-center justify-center shrink-0"><span class="material-symbols-outlined text-[14px]">check</span></span>'
+                    : `<span class="text-[10px] font-semibold text-tertiary truncate">${escapeHtml(pet.element)}</span>`
+                  }
+                </div>
+                <div class="flex items-center gap-3">
+                  <div class="w-12 h-12 rounded-xl bg-surface-container-lowest border border-outline-variant/60 flex items-center justify-center p-1 shrink-0">
+                    <img src="${escapeHtml(pet.avatar)}" alt="${escapeHtml(pet.name)}" class="w-full h-full object-contain" onerror="this.style.display='none'; if(this.nextElementSibling) this.nextElementSibling.style.display='flex';" />
+                    <span class="hidden w-full h-full items-center justify-center text-2xl select-none">${escapeHtml(pet.emoji || '🦖')}</span>
+                  </div>
+                  <div class="min-w-0 flex-1">
+                    <div class="text-sm font-bold text-on-surface truncate">${escapeHtml(pet.name)}</div>
+                    <div class="text-[11px] font-semibold text-tertiary/90 truncate">${escapeHtml(pet.title)}</div>
+                  </div>
+                </div>
+              </button>
+            `;
+          }).join('')}
         </div>
       </div>
 
-      <!-- Submit Action Button -->
-      <button 
-        type="submit" 
-        id="btn-launch-family"
-        class="w-full bg-linear-to-r from-primary to-emerald-500 hover:from-primary/90 hover:to-emerald-400 text-slate-950 font-headline text-base sm:text-lg font-black py-4 px-6 min-h-[56px] rounded-2xl shadow-xl flex items-center justify-center gap-2 border-b-4 border-emerald-600 active:translate-y-1 active:border-b-0 transition-all cursor-pointer mt-1"
-      >
-        <span>Launch Family Adventure!</span>
-        <span class="text-xl">🚀</span>
-      </button>
-
-    </form>
+      <footer class="flex items-center justify-between px-5 sm:px-8 py-4 bg-surface-container-low/90 border-t border-outline-variant/60">
+        <button
+          type="button"
+          id="btn-create-step-back"
+          class="inline-flex items-center gap-1.5 px-4 py-2.5 min-h-[44px] rounded-xl bg-surface-container-high text-on-surface hover:bg-surface-bright transition-colors text-sm font-bold active:scale-95 cursor-pointer"
+        >
+          <span class="material-symbols-outlined text-[18px]">arrow_back</span>
+          <span>Back</span>
+        </button>
+        <button
+          type="button"
+          id="btn-launch-family"
+          class="inline-flex items-center gap-2 px-5 sm:px-6 py-2.5 min-h-[48px] rounded-xl bg-primary-container hover:bg-primary text-on-primary-container font-headline text-sm sm:text-base font-black transition-all shadow-[0_0_24px_rgba(16,185,129,0.22)] active:scale-95 cursor-pointer"
+        >
+          <span>Launch with ${escapeHtml(selectedPet?.shortName || selectedPet?.name || 'Companion')}!</span>
+          <span class="material-symbols-outlined text-[18px]">rocket_launch</span>
+        </button>
+      </footer>
+    ` : ''}
   `;
 }
 
@@ -973,24 +1194,91 @@ export function attachLandingAuthModalListeners() {
     });
   });
 
-  // 7. Create New Household Form Submit
+  // 7. Unified 3-Step Create Household Flow Listeners
   const newHouseholdForm = document.getElementById('new-household-form');
   if (newHouseholdForm) {
-    newHouseholdForm.addEventListener('submit', async (e) => {
+    newHouseholdForm.addEventListener('submit', (e) => {
       e.preventDefault();
       const famInput = document.getElementById('input-family-name');
       const kidInput = document.getElementById('input-child-name');
+      if (famInput) familyNameDraft = famInput.value;
+      if (kidInput) childNameDraft = kidInput.value;
+      createWizardStep = 2;
+      Sound.click();
+      store.notify();
+    });
+  }
 
-      const familyName = famInput?.value?.trim() || 'The Hero Family';
-      const childName = kidInput?.value?.trim() || 'Little Hero';
+  // Step 2: Personalization panel listeners
+  if (createWizardStep === 2) {
+    attachHeroPersonalizationPanelListeners({
+      idPrefix: 'landing-create',
+      draft: createPersonalizationDraft,
+      onChange: () => store.notify()
+    });
+  }
+
+  // Step navigation: Back (top bar & footer) and Step 2 -> Step 3 Next
+  const stepBackButtons = [
+    document.getElementById('btn-create-step-back'),
+    document.getElementById('btn-create-step-back-top')
+  ].filter(Boolean);
+  stepBackButtons.forEach((btn) => {
+    btn.addEventListener('click', () => {
+      createWizardStep = Math.max(1, createWizardStep - 1);
+      Sound.click();
+      store.notify();
+    });
+  });
+
+  const step2NextBtn = document.getElementById('btn-create-step2-next');
+  if (step2NextBtn) {
+    step2NextBtn.addEventListener('click', () => {
+      createWizardStep = 3;
+      Sound.click();
+      store.notify();
+    });
+  }
+
+  // Step 3: Companion picker & final Launch
+  document.querySelectorAll('.landing-pet-card').forEach((card) => {
+    card.addEventListener('click', () => {
+      const petId = card.getAttribute('data-landing-pet-id');
+      if (petId) {
+        createSelectedPetId = String(petId);
+        Sound.click();
+        store.notify();
+      }
+    });
+  });
+
+  const launchFamilyBtn = document.getElementById('btn-launch-family');
+  if (launchFamilyBtn) {
+    launchFamilyBtn.addEventListener('click', async () => {
+      const state = store.getState();
+      const parentUser = state.household?.parentUser && !state.household.parentUser.isAnonymous
+        ? state.household.parentUser
+        : null;
+      const defaultFamilyName = `The ${(parentUser?.displayName || 'Parent').split(' ')[0] || 'Hero'} Family`;
+      const familyName = (familyNameDraft !== null ? familyNameDraft : defaultFamilyName).trim() || 'The Hero Family';
+      const childName = (childNameDraft || '').trim() || 'Little Hero';
+      const payload = {
+        familyName,
+        childName,
+        avatar: selectedAvatar,
+        gameDifficulty: createPersonalizationDraft.gameDifficulty,
+        readingLevel: sanitizeReadingLevel(
+          createPersonalizationDraft.readingLevel,
+          mapDifficultyToReadingLevel(createPersonalizationDraft.gameDifficulty)
+        ),
+        focusHabits: sanitizeFocusHabits(createPersonalizationDraft.focusHabits),
+        interests: sanitizeInterests(createPersonalizationDraft.interests),
+        petId: String(createSelectedPetId || PETS_DATABASE[0]?.id || '1')
+      };
 
       resetOnboardingDrafts();
       Sound.fanfare();
-      await store.initNewHousehold({
-        familyName,
-        childName,
-        avatar: selectedAvatar
-      });
+      await store.initNewHousehold(payload);
 
       speakRex(`*Happy roar!* Welcome to Little Hero Adventures, ${childName}! Let's be great heroes together!`);
     });

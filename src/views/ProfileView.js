@@ -6,6 +6,7 @@ import { escapeHtml } from '../utils/escapeHtml.js';
 import { safeImageUrl } from '../utils/safeImageUrl.js';
 import { getCharacterSheet, getSavedSheetInfo, ensureCharacterSheet, checkCharacterSheet, getSheetCheck, sheetRefreshAdvice } from '../services/characterSheetService.js';
 import { storyPetFor, heroSheetLook, storyPetName } from '../services/storySheetLook.js';
+import { mapDifficultyToReadingLevel } from '../../shared/heroPersonalization.js';
 
 // "Design your hero" panel state (this screen only).
 const designer = { open: false, style: '', roll: 0, loadFailed: false };
@@ -651,7 +652,13 @@ export function attachProfileListeners() {
       const hero = store.getState().selectedHero;
       if (!hero || !nextTier || !['easy', 'medium', 'hard'].includes(nextTier)) return;
       Sound.click();
-      store.editHero(hero.id, { gameDifficulty: nextTier });
+      const prevExpectedReading = mapDifficultyToReadingLevel(hero.gameDifficulty || 'medium');
+      const isReadingUncustomized = !hero.readingLevel || hero.readingLevel === prevExpectedReading;
+      const updates = { gameDifficulty: nextTier };
+      if (isReadingUncustomized) {
+        updates.readingLevel = mapDifficultyToReadingLevel(nextTier);
+      }
+      store.editHero(hero.id, updates);
       store.notify();
     });
   });
