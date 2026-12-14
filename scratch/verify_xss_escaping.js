@@ -1,12 +1,11 @@
 import './setup_mock_env.js';
 import { escapeHtml } from '../src/utils/escapeHtml.js';
 import { safeImageUrl } from '../src/utils/safeImageUrl.js';
-import { store } from '../src/state/store.js';
-import { renderDashboardView } from '../src/views/DashboardView.js';
+import { store, KID_AVATARS } from '../src/state/store.js';
+import { renderDashboardView, attachDashboardListeners } from '../src/views/DashboardView.js';
 import { renderProfileView } from '../src/views/ProfileView.js';
 import { renderTopHeader } from '../src/components/TopHeader.js';
-import { renderPetGearStudioViewer } from '../src/components/PetGearStudioViewer.js';
-import { getAllGearForSocket, PET_GEAR_CATALOG } from '../src/data/petGearStudioData.js';
+import { PET_GEAR_CATALOG } from '../src/data/petGearStudioData.js';
 import { renderLandingAuthModal, attachLandingAuthModalListeners } from '../src/components/LandingAuthModal.js';
 import { renderBattleView, attachBattleListeners } from '../src/views/BattleView.js';
 import { renderShopView, attachShopListeners } from '../src/views/ShopView.js';
@@ -67,23 +66,20 @@ const profileHtml = renderProfileView();
 assert(!profileHtml.includes('<img src=x onerror'), 'ProfileView does not emit the raw <img onerror tag');
 assert(profileHtml.includes('&lt;img'), 'ProfileView emits the escaped form of the hero name instead');
 
-console.log('\n--- 4. Pet Gear Studio escapes cloud-synced companion names ---');
-const originalGetPetWithProgress = store.getPetWithProgress;
-store.getPetWithProgress = () => ({ name: XSS_PAYLOAD });
-const gearHtml = renderPetGearStudioViewer();
-assert(!gearHtml.includes('<img src=x onerror'), 'Pet Gear Studio does not emit a raw companion-name tag');
-assert(gearHtml.includes('&lt;img'), 'Pet Gear Studio emits an escaped companion name');
-store.getPetWithProgress = originalGetPetWithProgress;
-
-const originalGetCustomGearDyes = store.getCustomGearDyes;
-const originalGetEquippedPetStudioGear = store.getEquippedPetStudioGear;
-store.getCustomGearDyes = () => ({ back: '#ffffff" onerror="window.__xss_fired = true' });
-store.getEquippedPetStudioGear = () => ({ back: getAllGearForSocket('back')[0].id });
-const unsafeDyeHtml = renderPetGearStudioViewer();
-assert(!unsafeDyeHtml.includes('onerror="window.__xss_fired'), 'Cloud-synced dye values cannot inject HTML attributes');
-assert(unsafeDyeHtml.includes('background-color: #475569;'), 'Invalid dye values fall back to a safe color');
-store.getCustomGearDyes = originalGetCustomGearDyes;
-store.getEquippedPetStudioGear = originalGetEquippedPetStudioGear;
+// Section 4 used to target the Pet Gear Studio viewer, which was deleted as unused. Its gear-dye check had no
+// remaining HTML sink to move to: synced dye colors now only reach canvas fill styles (ParentPortalView's studio
+// stage and petSkeletalBodyService), so only the companion-name check moves here.
+console.log('\n--- 4. PetSanctuaryView escapes cloud-synced companion names ---');
+const originalGetActivePet = store.getActivePet;
+try {
+  const realActivePet = originalGetActivePet.call(store);
+  store.getActivePet = () => ({ ...realActivePet, name: XSS_PAYLOAD });
+  const sanctuaryHtml = renderPetSanctuaryView();
+  assert(!sanctuaryHtml.includes('<img src=x onerror'), 'PetSanctuaryView does not emit a raw companion-name tag');
+  assert(sanctuaryHtml.includes('&lt;img'), 'PetSanctuaryView emits an escaped companion name');
+} finally {
+  store.getActivePet = originalGetActivePet;
+}
 
 console.log('\n--- 5. A sign-in exception is escaped before rendering in LandingAuthModal ---');
 const originalSignInWithGoogle = firebaseAuth.signInWithGoogle;
@@ -364,9 +360,7 @@ assert(store.state.activeUnboxingCrateId === null, 'clicking close button closes
 {
   const { readFileSync } = await import('node:fs');
   const portal = readFileSync(new URL('../src/views/ParentPortalView.js', import.meta.url), 'utf8');
-  const pen = readFileSync(new URL('../src/views/PetPenView.js', import.meta.url), 'utf8');
   assert(!/\$\{item\.statRefillTarget/.test(portal) && !/data-toy-id="\$\{item\.id\}"/.test(portal), 'Parent Portal custom toy card escapes its refill target and id');
-  assert(!/\$\{\(toy\.statRefillTarget/.test(pen) && !/data-toy-id="\$\{toy\.id\}"/.test(pen) && !/\$\{toy\.emoji \|\|/.test(pen), 'Pet Pen custom toy button escapes its refill target, id and emoji');
 }
 
 console.log('\n--- 9. PetSanctuaryView sanitizes custom pets, eggs, treats, gear, and roster images ---');
@@ -1476,6 +1470,314 @@ console.log('\n--- 15. BedtimeStoryView escapes synced fields, validates image U
   store.state.bedtimeStoryLibrary = origLibrary;
   store.notify = origNotify;
 }
+
+console.log('\n--- 16. DashboardView escapes all cloud-synced expedition, curfew, habit, task, and AI quest fields ---');
+const snapshotBeforeDashXss = {
+  heroes: store.state.heroes,
+  selectedHero: store.state.selectedHero,
+  activeExpeditions: store.state.activeExpeditions,
+  habitIslands: store.state.habitIslands,
+  taskForest: store.state.taskForest,
+  aiQuests: store.state.aiQuests,
+  heroAiQuestsMap: store.state.heroAiQuestsMap,
+  household: store.state.household ? { ...store.state.household } : store.state.household
+};
+
+const canaries = {
+  expPet: '<span data-xss-canary="exp-pet">Rex</span>',
+  expBiome: '<span data-xss-canary="exp-biome">Volcano</span>',
+  lockMsg: '<span data-xss-canary="lock-msg">Bedtime</span>',
+  habitId: 'h1" data-xss-canary="habit-id',
+  habitArId: 'brush_h2" data-xss-canary="habit-ar-id',
+  habitIcon: '<b data-xss-canary="habit-icon">star</b>',
+  habitCoins: '<i data-xss-canary="habit-coins">15</i>',
+  habitPoints: '<em data-xss-canary="habit-points">5</em>',
+  taskId: 't1" data-xss-canary="task-id',
+  taskArId: 't2" data-xss-canary="task-ar-id',
+  taskIcon: '<b data-xss-canary="task-icon">bolt</b>',
+  taskTw: '<u data-xss-canary="task-tw">Morning</u>',
+  taskCoins: '<i data-xss-canary="task-coins">20</i>',
+  taskPoints: '<em data-xss-canary="task-points">10</em>',
+  questId: 'q1" data-xss-canary="quest-id',
+  questIcon: '<b data-xss-canary="quest-icon">auto_awesome</b>',
+  questTw: '<u data-xss-canary="quest-tw">Afternoon</u>',
+  questCheer: '<s data-xss-canary="quest-cheer">Go!</s>',
+  questCoins: '<i data-xss-canary="quest-coins">25</i>',
+  questPoints: '<em data-xss-canary="quest-points">10</em>'
+};
+
+const canaryHero = {
+  id: 'hero_canary_1',
+  name: 'Sunny',
+  title: 'Brave Adventurer',
+  level: 2,
+  xp: 10,
+  xpNext: 100,
+  streak: 3,
+  coins: 50,
+  points: 20,
+  screenTimeMinutes: 30,
+  isScreenTimePaused: true,
+  screenTimeLockMessage: canaries.lockMsg,
+  avatar: 'https://example.invalid/avatar.png'
+};
+
+const canaryCloudState = {
+  heroes: [canaryHero],
+  selectedHero: canaryHero,
+  household: { ...(store.state.household || {}), onboardingStage: 'completed' },
+  activeExpeditions: [
+    { petName: canaries.expPet, biomeName: canaries.expBiome }
+  ],
+  habitIslands: [
+    {
+      id: canaries.habitId,
+      title: 'Drink Water',
+      desc: 'Stay hydrated',
+      icon: canaries.habitIcon,
+      coins: canaries.habitCoins,
+      points: canaries.habitPoints
+    },
+    {
+      id: canaries.habitArId,
+      title: 'Brush Teeth',
+      desc: 'Minty fresh',
+      icon: canaries.habitIcon,
+      coins: canaries.habitCoins,
+      points: canaries.habitPoints,
+      isAR: true
+    }
+  ],
+  taskForest: [
+    {
+      id: canaries.taskId,
+      title: 'Make Bed',
+      desc: 'Tidy sheets',
+      icon: canaries.taskIcon,
+      timeWindow: canaries.taskTw,
+      coins: canaries.taskCoins,
+      points: canaries.taskPoints
+    },
+    {
+      id: canaries.taskArId,
+      title: 'AR Brush',
+      desc: 'Defeat sugar bugs',
+      icon: canaries.taskIcon,
+      timeWindow: canaries.taskTw,
+      coins: canaries.taskCoins,
+      points: canaries.taskPoints,
+      isAR: true
+    }
+  ],
+  aiQuests: [
+    {
+      id: canaries.questId,
+      title: 'Kindness Spark',
+      description: 'Help a family member',
+      icon: canaries.questIcon,
+      timeWindow: canaries.questTw,
+      petCheer: canaries.questCheer,
+      coinReward: canaries.questCoins,
+      pointReward: canaries.questPoints
+    }
+  ],
+  heroAiQuestsMap: {
+    [canaryHero.id]: [
+      {
+        id: canaries.questId,
+        title: 'Kindness Spark',
+        description: 'Help a family member',
+        icon: canaries.questIcon,
+        timeWindow: canaries.questTw,
+        petCheer: canaries.questCheer,
+        coinReward: canaries.questCoins,
+        pointReward: canaries.questPoints
+      }
+    ]
+  }
+};
+
+const cloudPayload = JSON.parse(JSON.stringify(canaryCloudState));
+store.hydrateFromCloud({ stateSnapshot: cloudPayload, ...JSON.parse(JSON.stringify(canaryCloudState)) });
+store.state.selectedHero = store.state.heroes.find((h) => h.id === canaryHero.id) || canaryHero;
+store.state.household = { ...(store.state.household || {}), onboardingStage: 'completed' };
+
+const fullDashHtml = renderDashboardView();
+const rawCanaryChecks = [
+  ['expedition petName', canaries.expPet],
+  ['expedition biomeName', canaries.expBiome],
+  ['curfew screenTimeLockMessage', canaries.lockMsg],
+  ['habit card id attribute breakout', `data-habit-card-id="${canaries.habitId}"`],
+  ['habit check id attribute breakout', `data-habit-id="${canaries.habitId}"`],
+  ['habit proof id attribute breakout', `data-habit-proof-id="${canaries.habitId}"`],
+  ['habit AR id attribute breakout', `data-habit-ar-id="${canaries.habitArId}"`],
+  ['habit icon', canaries.habitIcon],
+  ['habit coins', canaries.habitCoins],
+  ['habit points', canaries.habitPoints],
+  ['task card id attribute breakout', `data-task-card-id="${canaries.taskId}"`],
+  ['task check id attribute breakout', `data-task-id="${canaries.taskId}"`],
+  ['task proof id attribute breakout', `data-task-proof-id="${canaries.taskId}"`],
+  ['task AR id attribute breakout', `data-task-ar-id="${canaries.taskArId}"`],
+  ['task icon', canaries.taskIcon],
+  ['task timeWindow', canaries.taskTw],
+  ['task coins', canaries.taskCoins],
+  ['task points', canaries.taskPoints],
+  ['AI quest card id attribute breakout', `data-ai-quest-card-id="${canaries.questId}"`],
+  ['AI quest check id attribute breakout', `data-ai-quest-id="${canaries.questId}"`],
+  ['AI quest icon', canaries.questIcon],
+  ['AI quest timeWindow', canaries.questTw],
+  ['AI quest petCheer', canaries.questCheer],
+  ['AI quest coinReward', canaries.questCoins],
+  ['AI quest pointReward', canaries.questPoints]
+];
+
+for (const [label, rawValue] of rawCanaryChecks) {
+  assert(!fullDashHtml.includes(rawValue), `DashboardView does not emit raw unescaped ${label}`);
+}
+
+// Reward amounts are numbers: a non-numeric synced value is replaced by the
+// default amount instead of being printed (escaped or not).
+const numericCanaryKeys = new Set(['habitCoins', 'habitPoints', 'taskCoins', 'taskPoints', 'questCoins', 'questPoints']);
+for (const [key, value] of Object.entries(canaries)) {
+  if (numericCanaryKeys.has(key)) {
+    assert(!fullDashHtml.includes(escapeHtml(value)), `DashboardView does not print non-numeric ${key} at all`);
+    continue;
+  }
+  assert(fullDashHtml.includes(escapeHtml(value)), `DashboardView emits escaped form for ${key}`);
+}
+assert(fullDashHtml.includes('+0 Tokens') && fullDashHtml.includes('+0 Points'), 'Non-numeric habit/task rewards show 0');
+assert(fullDashHtml.includes('+25 Tokens') && fullDashHtml.includes('+10 Points'), 'Non-numeric AI quest rewards show the 25/10 defaults');
+
+// Verify starter dashboard mode also escapes habit/task ids, icons, coins, and points
+store.state.household = { ...(store.state.household || {}), onboardingStage: 'first_quest' };
+store.state.habitIslands = canaryCloudState.habitIslands;
+store.state.taskForest = canaryCloudState.taskForest;
+const starterDashHtml = renderDashboardView();
+assert(starterDashHtml.includes('data-purpose="starter-quests-section"'), 'Starter DashboardView rendered in first_quest onboarding stage');
+assert(!starterDashHtml.includes(`data-habit-card-id="${canaries.habitId}"`), 'Starter DashboardView escapes habit card id');
+assert(!starterDashHtml.includes(`data-habit-id="${canaries.habitId}"`), 'Starter DashboardView escapes habit button id');
+assert(!starterDashHtml.includes(`data-habit-ar-id="${canaries.habitArId}"`), 'Starter DashboardView escapes habit AR button id');
+assert(!starterDashHtml.includes(`data-task-card-id="${canaries.taskId}"`), 'Starter DashboardView escapes task card id');
+assert(!starterDashHtml.includes(canaries.habitIcon), 'Starter DashboardView escapes habit icon');
+assert(!starterDashHtml.includes(canaries.habitCoins), 'Starter DashboardView escapes habit coins');
+assert(!starterDashHtml.includes(canaries.habitPoints), 'Starter DashboardView escapes habit points');
+assert(starterDashHtml.includes(escapeHtml(canaries.habitId)), 'Starter DashboardView emits escaped habit id');
+assert(starterDashHtml.includes(escapeHtml(canaries.habitArId)), 'Starter DashboardView emits escaped habit AR id');
+assert(starterDashHtml.includes(escapeHtml(canaries.taskId)), 'Starter DashboardView emits escaped task id');
+assert(starterDashHtml.includes('+15 Tokens') && starterDashHtml.includes('+5 Points'), 'Starter DashboardView shows default rewards for non-numeric coins/points');
+assert(!/\sonerror\s*=/i.test(starterDashHtml), 'Starter DashboardView has no inline onerror handler');
+
+// Verify null/undefined fields retain safe fallback defaults
+store.state.household = { ...(store.state.household || {}), onboardingStage: 'completed' };
+store.state.selectedHero = { ...canaryHero, screenTimeLockMessage: undefined };
+store.state.habitIslands = [{ id: 'h_fallback', title: 'Fallback Habit', desc: 'Desc', icon: null, coins: undefined, points: 0 }];
+store.state.taskForest = [{ id: 't_fallback', title: 'Fallback Task', desc: 'Desc', icon: undefined, timeWindow: null, coins: 0, points: null }];
+store.state.heroAiQuestsMap = {
+  [canaryHero.id]: [{ id: 'q_fallback', title: 'Fallback Quest', description: 'Desc', icon: null, timeWindow: undefined, petCheer: null, coinReward: undefined, pointReward: null }]
+};
+const fallbackDashHtml = renderDashboardView();
+assert(fallbackDashHtml.includes('Rex says: Great job today!'), 'Curfew lock message falls back cleanly when undefined');
+assert(fallbackDashHtml.includes('+0 Tokens') && fallbackDashHtml.includes('+0 Points'), 'Null/undefined habit & task coins/points fall back to 0');
+assert(fallbackDashHtml.includes('Daily') && fallbackDashHtml.includes('Let&#39;s do it!'), 'Null/undefined AI quest timeWindow & petCheer fall back cleanly');
+assert(fallbackDashHtml.includes('+25 Tokens') && fallbackDashHtml.includes('+10 Points'), 'Null/undefined AI quest rewards fall back to 25 and 10');
+
+console.log('\n--- 16b. DashboardView hero/pet images, hero numbers, and no double escaping ---');
+{
+  const origCustomPets = store.state.customPets;
+  const origNeeds = store.getPetNeedsWithDecay;
+  const levelCanary = '<b data-xss-canary="hero-level">9</b>';
+  const streakCanary = '<b data-xss-canary="hero-streak">4</b>';
+  const screenCanary = '<b data-xss-canary="hero-screen">30</b>';
+  const petAvatarCanary = 'https://example.invalid/p.png" data-xss-canary="pet-avatar';
+  store.state.customPets = [{
+    id: 'custom_dash_pet_1',
+    name: 'Pip & <Pals>',
+    title: '<i data-xss-canary="pet-title">Buddy</i>',
+    archetype: 'dino',
+    avatar: petAvatarCanary,
+    emoji: '<b data-xss-canary="pet-emoji">🐉</b>',
+    isCustom: true,
+    targetChildProfile: 'all'
+  }];
+  store.state.selectedHero = {
+    ...canaryHero,
+    name: 'Tom & Jerry',
+    avatar: 'javascript:alert(1)',
+    level: levelCanary,
+    streak: streakCanary,
+    screenTimeMinutes: screenCanary,
+    hasChosenStarterPet: true,
+    unlockedPetIds: ['custom_dash_pet_1'],
+    activePetId: 'custom_dash_pet_1'
+  };
+  store.getPetNeedsWithDecay = () => ({ hunger: 10, hygiene: 90, joy: 90, energy: 90 });
+  let html = '';
+  try {
+    html = renderDashboardView();
+  } finally {
+    store.getPetNeedsWithDecay = origNeeds;
+  }
+  assert(html.includes('Sanctuary Check-In'), 'Pet needs nudge rendered for the image checks');
+  assert(!html.includes('javascript:'), 'Unsafe hero avatar URL is not rendered');
+  assert(html.includes('src="https://lh3.googleusercontent.com/'), 'Unsafe hero avatar falls back to the default avatar');
+  assert(!html.includes('data-xss-canary="pet-avatar'), 'Pet avatar URL with a quote cannot break out of src');
+  assert(!html.includes(escapeHtml(petAvatarCanary)), 'Unsafe pet avatar URL is dropped, not just escaped');
+  assert(html.includes(escapeHtml('<b data-xss-canary="pet-emoji">🐉</b>')), 'Pet emoji fallback is escaped');
+  assert(html.includes(escapeHtml('<i data-xss-canary="pet-title">Buddy</i>')), 'Pet title is escaped');
+  for (const c of [levelCanary, streakCanary, screenCanary]) {
+    assert(!html.includes(c) && !html.includes(escapeHtml(c)), `Non-numeric hero value is not printed: ${c}`);
+  }
+  assert(html.includes('LV 1') && html.includes('🔥 0 Day Streak') && html.includes('<strong>0m</strong>'), 'Non-numeric hero level/streak/screen time fall back to numbers');
+  assert(html.includes('Tom &amp; Jerry') && !html.includes('&amp;amp;'), 'Hero name is escaped exactly once');
+  assert(html.includes('Pip &amp; &lt;Pals&gt;') && !html.includes('&amp;lt;'), 'Pet name is escaped exactly once');
+  assert(!/\sonerror\s*=/i.test(html), 'DashboardView has no inline onerror handler');
+  const { readFileSync } = await import('node:fs');
+  const dashSrc = readFileSync(new URL('../src/views/DashboardView.js', import.meta.url), 'utf8');
+  assert(!/onerror\s*=\s*"/i.test(dashSrc), 'DashboardView source has no inline onerror attribute');
+  assert(!dashSrc.includes('data-fallback-src'), 'DashboardView does not read image fallback URLs from DOM attributes');
+
+  // Verify hero avatar error listener falls back once to the bundled default avatar,
+  // ignoring any tampered DOM attribute on the <img> element.
+  const imgListeners = new Map();
+  const imgAttrs = {
+    src: 'https://example.invalid/broken.png',
+    'data-fallback-src': 'https://attacker.invalid/hijacked.png'
+  };
+  let setSrcCalls = 0;
+  const fakeHeroImg = {
+    getAttribute: (k) => imgAttrs[k] ?? null,
+    setAttribute: (k, v) => {
+      if (k === 'src') setSrcCalls++;
+      imgAttrs[k] = String(v);
+    },
+    addEventListener: (ev, fn) => { imgListeners.set(ev, fn); },
+    removeEventListener: (ev, fn) => { if (imgListeners.get(ev) === fn) imgListeners.delete(ev); }
+  };
+  const origQuerySelectorAll = document.querySelectorAll;
+  document.querySelectorAll = (sel) => (sel === '#dash-hero-avatar-img' ? [fakeHeroImg] : []);
+  try {
+    attachDashboardListeners();
+    assert(typeof imgListeners.get('error') === 'function', 'DashboardView attaches error listener to #dash-hero-avatar-img');
+    imgListeners.get('error')?.();
+    assert(imgAttrs.src === KID_AVATARS[0].url, 'Hero avatar error handler falls back to bundled KID_AVATARS[0].url, ignoring DOM attributes');
+    assert(!imgListeners.has('error'), 'Hero avatar error listener removes itself after firing once');
+    assert(setSrcCalls === 1, 'Hero avatar fallback updates src exactly once');
+  } finally {
+    document.querySelectorAll = origQuerySelectorAll;
+  }
+
+  store.state.customPets = origCustomPets;
+}
+
+// Restore store state
+store.state.heroes = snapshotBeforeDashXss.heroes;
+store.state.selectedHero = snapshotBeforeDashXss.selectedHero;
+store.state.activeExpeditions = snapshotBeforeDashXss.activeExpeditions;
+store.state.habitIslands = snapshotBeforeDashXss.habitIslands;
+store.state.taskForest = snapshotBeforeDashXss.taskForest;
+store.state.aiQuests = snapshotBeforeDashXss.aiQuests;
+store.state.heroAiQuestsMap = snapshotBeforeDashXss.heroAiQuestsMap;
+store.state.household = snapshotBeforeDashXss.household;
 
 console.log('\n(ParentPortalView.js:3775 and ShopView.js:491 were fixed the same way -- verified by direct');
 console.log(' code inspection; not re-exercised here since both require simulating extra UI state/clicks.)');

@@ -325,7 +325,23 @@ export async function fetchHouseholdWithAdmin(adminDb, code, opts = {}) {
     return col.get();
   });
 
-  const [sumSnap, ...subSnaps] = await Promise.all([walletPromise, ...subPromises]);
+  // A household created straight onto the ledger never has the kids on its document (devices
+  // can't write them there in ledger mode); their names and avatars live in heroes/{heroId}.
+  const needsHeroProfiles = state.ledgerMode === 'authoritative' &&
+    !(Array.isArray(state.heroes) && state.heroes.length > 0);
+  const heroesPromise = needsHeroProfiles ? hRef.collection('heroes').get() : Promise.resolve(null);
+
+  const [sumSnap, heroesSnap, ...subSnaps] = await Promise.all([walletPromise, heroesPromise, ...subPromises]);
+  if (heroesSnap && !heroesSnap.empty) {
+    state.heroes = heroesSnap.docs
+      .map((d) => {
+        const h = { id: d.id, ...plainFirestoreData(d.data() || {}) };
+        if (h.title === undefined && typeof h.role === 'string') h.title = h.role;
+        return h;
+      })
+      .filter((h) => h && h.id && h.deleted !== true);
+    state.heroesMap = Object.fromEntries(state.heroes.map((h) => [h.id, h]));
+  }
   if (sumSnap && sumSnap.exists) {
     state = mergeWalletSummaryIntoState(state, plainFirestoreData(sumSnap.data() || {}));
   }
