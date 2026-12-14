@@ -10,6 +10,11 @@ import { getAllGearForSocket, PET_GEAR_CATALOG } from '../src/data/petGearStudio
 import { renderLandingAuthModal, attachLandingAuthModalListeners } from '../src/components/LandingAuthModal.js';
 import { renderBattleView, attachBattleListeners } from '../src/views/BattleView.js';
 import { renderPetSanctuaryView, attachPetSanctuaryListeners } from '../src/views/PetSanctuaryView.js';
+import {
+  renderParentPortalView,
+  setActiveAdminTab,
+  setSelectedAnalyticsKidIdForTest
+} from '../src/views/ParentPortalView.js';
 import { renderGiftCrateWidget, renderGiftCrateModal, attachGiftCrateListeners } from '../src/components/GiftCrateModal.js';
 import { firebaseAuth } from '../src/services/firebaseAuthService.js';
 import { parseHabitDeepLinks } from '../src/services/aiDataAssistantService.js';
@@ -517,6 +522,394 @@ console.log('\n--- 9. PetSanctuaryView sanitizes custom pets, eggs, treats, gear
   sanct.activeDrawer = origActiveDrawer;
   PET_GEAR_CATALOG.masks.length = 0;
   PET_GEAR_CATALOG.masks.push(...origMasksCatalog);
+}
+
+console.log('\n--- 10. ParentPortalView escapes cloud-synced household fields across tabs ---');
+{
+  const state = store.getState();
+  const saved = {
+    pendingApprovals: state.pendingApprovals,
+    taskForest: state.taskForest,
+    habitIslands: state.habitIslands,
+    realLifeRewards: state.realLifeRewards,
+    digitalGear: state.digitalGear,
+    profileThemes: state.profileThemes,
+    parentCustomWeapons: state.parentCustomWeapons,
+    parentCustomGear: state.parentCustomGear,
+    parentCustomFurniture: state.parentCustomFurniture,
+    parentCustomToys: state.parentCustomToys,
+    parentCustomBosses: state.parentCustomBosses,
+    parentCustomFood: state.parentCustomFood,
+    worldAdventureMap: state.worldAdventureMap,
+    heroes: state.heroes,
+    taskLedgerLogs: state.taskLedgerLogs,
+    taskCompletionLogs: state.taskCompletionLogs
+  };
+
+  try {
+    // 10a. Approvals tab
+    state.pendingApprovals = [
+      {
+        id: 'req1" data-xss-canary="reqid',
+        type: 'task',
+        kidName: '<b data-xss-canary="kid">Leo</b>',
+        date: '<b data-xss-canary="date">Today</b>',
+        taskTitle: 'Clean Room',
+        pendingPoints: '<b data-xss-canary="pts">15</b>',
+        tokensAwarded: '<b data-xss-canary="tok">20</b>',
+        xpAwarded: '<b data-xss-canary="xp">30</b>',
+        sparksAwarded: '<b data-xss-canary="spk">5</b>',
+        photoUrl: 'https://example.invalid/proof.jpg',
+        aiConfidence: '<b data-xss-canary="conf">98</b>',
+        aiFeedback: '<b data-xss-canary="feedback">Great job</b>'
+      },
+      {
+        id: 'req2" data-xss-canary="reqid2',
+        type: 'reward',
+        kidName: 'Mia',
+        title: 'Ice Cream',
+        costPoints: '<b data-xss-canary="cost">50</b>',
+        photoUrl: 'https://example.invalid/proof2.jpg',
+        aiFeedback: null
+      }
+    ];
+    setActiveAdminTab('approvals');
+    const approvalsHtml = renderParentPortalView();
+    assert(!approvalsHtml.includes('<b data-xss-canary="feedback">'), 'Approvals tab escapes req.aiFeedback');
+    assert(!approvalsHtml.includes('<b data-xss-canary="conf">'), 'Approvals tab escapes req.aiConfidence');
+    assert(!approvalsHtml.includes('<b data-xss-canary="date">'), 'Approvals tab escapes req.date');
+    assert(!approvalsHtml.includes('<b data-xss-canary="pts">'), 'Approvals tab escapes pointsAmount');
+    assert(!approvalsHtml.includes('<b data-xss-canary="tok">'), 'Approvals tab escapes tokensAmount');
+    assert(!approvalsHtml.includes('<b data-xss-canary="xp">'), 'Approvals tab escapes xpAmount');
+    assert(!approvalsHtml.includes('<b data-xss-canary="spk">'), 'Approvals tab escapes sparksAmount');
+    assert(!approvalsHtml.includes('<b data-xss-canary="cost">'), 'Approvals tab escapes req.costPoints');
+    assert(!approvalsHtml.includes('data-reject-id="req1" data-xss-canary="reqid"'), 'Approvals tab escapes req.id in data-reject-id');
+    assert(!approvalsHtml.includes('data-approve-id="req1" data-xss-canary="reqid"'), 'Approvals tab escapes req.id in data-approve-id');
+    assert(approvalsHtml.includes('&lt;b data-xss-canary=&quot;feedback&quot;&gt;Great job&lt;/b&gt;'), 'Approvals tab emits escaped aiFeedback text');
+    assert(approvalsHtml.includes('Photo submitted for review.'), 'Approvals tab preserves default fallback when aiFeedback is null');
+
+    // 10b. Tasks tab
+    state.habitIslands = [];
+    state.taskForest = [
+      {
+        id: 'task1" data-xss-canary="taskid',
+        title: 'Tidy Desk',
+        icon: '<b data-xss-canary="ticon">star</b>',
+        zone: 'Task Forest" data-xss-canary="tzone',
+        timeWindow: '<b data-xss-canary="twindow">Evening</b>',
+        coins: 25,
+        points: 10
+      },
+      {
+        id: 'task2',
+        title: 'Default Fallback Task',
+        zone: 'Task Forest',
+        icon: null,
+        timeWindow: undefined,
+        coins: 10,
+        points: 5
+      }
+    ];
+    setActiveAdminTab('tasks');
+    const tasksHtml = renderParentPortalView();
+    assert(!tasksHtml.includes('<b data-xss-canary="ticon">'), 'Tasks tab escapes t.icon');
+    assert(!tasksHtml.includes('<b data-xss-canary="twindow">'), 'Tasks tab escapes t.timeWindow');
+    assert(!tasksHtml.includes('data-delete-task-id="task1" data-xss-canary="taskid"'), 'Tasks tab escapes t.id in data-delete-task-id');
+    assert(!tasksHtml.includes('data-task-id="task1" data-xss-canary="taskid"'), 'Tasks tab escapes t.id in data-task-id');
+    assert(!tasksHtml.includes('data-delete-task-zone="Task Forest" data-xss-canary="tzone"'), 'Tasks tab escapes t.zone in data-delete-task-zone');
+    assert(!tasksHtml.includes('data-task-zone="Task Forest" data-xss-canary="tzone"'), 'Tasks tab escapes t.zone in data-task-zone');
+    assert(tasksHtml.includes('All Day') && tasksHtml.includes('star'), 'Tasks tab preserves default fallbacks for icon and timeWindow');
+
+    // 10c. Rewards & Pricing tabs
+    state.realLifeRewards = [
+      {
+        id: 'rew1" data-xss-canary="rewid',
+        title: 'Movie Night',
+        desc: 'Family pick',
+        icon: 'movie',
+        costPoints: '<b data-xss-canary="rcost">40</b>'
+      }
+    ];
+    state.digitalGear = [
+      {
+        id: 'gear1" data-xss-canary="gearid',
+        title: 'Star Cape',
+        desc: 'Shiny',
+        category: '<b data-xss-canary="gcat">Cape</b>',
+        costCoins: 50,
+        statBonusPercent: 15
+      }
+    ];
+    state.profileThemes = [
+      {
+        id: 'theme1" data-xss-canary="themeid',
+        name: '<b data-xss-canary="tname">Neon</b>',
+        badgeIcon: '<b data-xss-canary="tbadge">bolt</b>',
+        primaryColor: '#06b6d4; background:url(javascript:alert(1))',
+        costCoins: 100
+      }
+    ];
+    setActiveAdminTab('rewards');
+    const rewardsHtml = renderParentPortalView();
+    assert(!rewardsHtml.includes('<b data-xss-canary="rcost">'), 'Rewards tab escapes r.costPoints');
+    assert(!rewardsHtml.includes('data-delete-reward-id="rew1" data-xss-canary="rewid"'), 'Rewards tab escapes r.id in data-delete-reward-id');
+
+    setActiveAdminTab('pricing');
+    const pricingHtml = renderParentPortalView();
+    assert(!pricingHtml.includes('data-pricing-reallife-id="rew1" data-xss-canary="rewid"'), 'Pricing tab escapes r.id');
+    assert(!pricingHtml.includes('<b data-xss-canary="gcat">'), 'Pricing tab escapes g.category');
+    assert(!pricingHtml.includes('data-pricing-digital-id="gear1" data-xss-canary="gearid"'), 'Pricing tab escapes g.id');
+    assert(!pricingHtml.includes('<b data-xss-canary="tname">') && !pricingHtml.includes('<b data-xss-canary="tbadge">'), 'Pricing tab escapes theme name and badgeIcon');
+    assert(!pricingHtml.includes('background:url(javascript:alert(1))'), 'Pricing tab rejects non-hex theme primaryColor');
+
+    // 10d. Studio tab custom items
+    state.parentCustomWeapons = [
+      {
+        id: 'w1" data-xss-canary="wid',
+        name: 'Laser Brush',
+        costCoins: '<b data-xss-canary="wcost">100</b>',
+        statBonusLabel: '<b data-xss-canary="wbonus">+50% Damage</b>'
+      }
+    ];
+    state.parentCustomGear = [
+      {
+        id: 'cg1" data-xss-canary="cgid',
+        name: 'Rocket Boots',
+        icon: '<b data-xss-canary="cgicon">shield</b>',
+        socket: '<b data-xss-canary="cgsocket">feet</b>',
+        costCoins: 80,
+        statBonusLabel: '<b data-xss-canary="cgbonus">+20% Speed</b>',
+        primaryColor: '#ff0000" onmouseover="window.__xss_fired=true'
+      },
+      {
+        id: 'cg2',
+        name: 'Valid Color Cape',
+        socket: 'back',
+        costCoins: 90,
+        statBonusPercent: 10,
+        primaryColor: '#12ab34'
+      }
+    ];
+    state.parentCustomFurniture = [
+      {
+        id: 'f1" data-xss-canary="fid',
+        name: 'Cloud Couch',
+        icon: '<b data-xss-canary="ficon">couch</b>',
+        slot: '<b data-xss-canary="fslot">Lounge</b>',
+        costCoins: 60,
+        comfort: 25
+      }
+    ];
+    state.parentCustomToys = [
+      {
+        id: 'ty1" data-xss-canary="tyid',
+        name: 'Bouncy Ball',
+        emoji: '<b data-xss-canary="tyemoji">ball</b>',
+        toyType: '<b data-xss-canary="tytype">Ball</b>',
+        costCoins: 40,
+        statRefillAmount: 30,
+        statRefillTarget: '<b data-xss-canary="tytarget">Joy</b>'
+      }
+    ];
+    state.parentCustomBosses = [
+      {
+        id: 'b1" data-xss-canary="bid',
+        name: 'Plaque King',
+        emoji: '<b data-xss-canary="bemoji">boss</b>',
+        domain: '<b data-xss-canary="bdomain">Sugar</b>',
+        maxHp: 250,
+        rewardCoins: 50
+      }
+    ];
+    state.parentCustomFood = [
+      {
+        id: 'fd1" data-xss-canary="fdid',
+        name: 'Berry Crisp',
+        emoji: '<b data-xss-canary="fdemoji">apple</b>',
+        costCoins: 20,
+        quantityPerPurchase: 3,
+        hungerFill: 35,
+        energyFill: 20,
+        joyBoost: 20
+      }
+    ];
+    state.worldAdventureMap = {
+      ...(state.worldAdventureMap || {}),
+      parentHiddenChests: [
+        {
+          id: 'ch1" data-xss-canary="chid',
+          title: 'Secret Chest',
+          description: 'Hidden',
+          requiredStreak: '<b data-xss-canary="chstreak">3</b>',
+          rewardCoins: 50,
+          rewardSparks: 10
+        }
+      ],
+      customLandmarks: [
+        {
+          id: 'lm1" data-xss-canary="lmid',
+          type: 'castle',
+          name: 'Hero Fort',
+          description: 'Tall tower',
+          rewardCoins: 40,
+          rewardSparks: 5
+        }
+      ]
+    };
+    setActiveAdminTab('studio');
+    const studioHtml = renderParentPortalView();
+    assert(!studioHtml.includes('<b data-xss-canary="wbonus">') && !studioHtml.includes('<b data-xss-canary="wcost">'), 'Studio escapes custom weapon statBonusLabel and costCoins');
+    assert(!studioHtml.includes('data-weapon-id="w1" data-xss-canary="wid"'), 'Studio escapes custom weapon id');
+    assert(!studioHtml.includes('onmouseover="window.__xss_fired=true'), 'Studio blocks CSS/attribute injection in gear primaryColor');
+    assert(studioHtml.includes('style="background-color: #06b6d4;"') && studioHtml.includes('style="background-color: #12ab34;"'), 'Studio falls back invalid primaryColor to #06b6d4 and preserves valid hex');
+    assert(!studioHtml.includes('<b data-xss-canary="cgsocket">') && !studioHtml.includes('<b data-xss-canary="cgbonus">') && !studioHtml.includes('<b data-xss-canary="cgicon">'), 'Studio escapes custom gear socket, icon, and statBonusLabel');
+    assert(!studioHtml.includes('data-gear-id="cg1" data-xss-canary="cgid"'), 'Studio escapes custom gear id');
+    assert(!studioHtml.includes('<b data-xss-canary="ficon">') && !studioHtml.includes('<b data-xss-canary="fslot">'), 'Studio escapes custom furniture icon and slot');
+    assert(!studioHtml.includes('data-furniture-id="f1" data-xss-canary="fid"'), 'Studio escapes custom furniture id');
+    assert(!studioHtml.includes('<b data-xss-canary="tyemoji">') && !studioHtml.includes('<b data-xss-canary="tytype">') && !studioHtml.includes('<b data-xss-canary="tytarget">'), 'Studio escapes custom toy emoji, toyType, and statRefillTarget');
+    assert(!studioHtml.includes('data-toy-id="ty1" data-xss-canary="tyid"'), 'Studio escapes custom toy id');
+    assert(!studioHtml.includes('<b data-xss-canary="bemoji">') && !studioHtml.includes('<b data-xss-canary="bdomain">'), 'Studio escapes custom boss emoji and domain');
+    assert(!studioHtml.includes('data-boss-id="b1" data-xss-canary="bid"'), 'Studio escapes custom boss id');
+    assert(!studioHtml.includes('<b data-xss-canary="fdemoji">') && !studioHtml.includes('data-food-id="fd1" data-xss-canary="fdid"'), 'Studio escapes custom food emoji and id');
+    assert(!studioHtml.includes('<b data-xss-canary="chstreak">') && !studioHtml.includes('data-chest-id="ch1" data-xss-canary="chid"'), 'Studio escapes hidden chest fields and id');
+    assert(!studioHtml.includes('data-landmark-id="lm1" data-xss-canary="lmid"'), 'Studio escapes custom landmark id');
+
+    // 10e. Analytics tab (hero scope header/badge + transaction logs + completion logs)
+    state.heroes = [
+      {
+        id: 'hero-analytics-1',
+        name: '<b data-xss-canary="aname">Nova</b>',
+        role: 'Explorer',
+        avatar: 'https://example.invalid/avatar.png',
+        points: '<b data-xss-canary="hpts">12</b>',
+        coins: '<b data-xss-canary="hcoins">34</b>',
+        streak: 5
+      }
+    ];
+    state.taskLedgerLogs = [
+      {
+        time: '<b data-xss-canary="ltime">9:00 AM</b>',
+        kid: '<b data-xss-canary="aname">Nova</b>',
+        action: 'Brushed Teeth',
+        payout: '<b data-xss-canary="lpayout">+10 Tokens</b>'
+      }
+    ];
+    state.taskCompletionLogs = [
+      {
+        id: 'log1" data-xss-canary="logid',
+        taskId: 'tid1" data-xss-canary="logtid',
+        heroId: 'hero-analytics-1',
+        dateString: '<b data-xss-canary="ldate">2026-12-12</b>',
+        timeString: '<b data-xss-canary="ltime2">08:00</b>',
+        heroName: '<b data-xss-canary="lhero">Nova</b>',
+        taskTitle: '<b data-xss-canary="ltitle">Make Bed</b>',
+        zone: '<b data-xss-canary="lzone">Task Forest</b>',
+        coinsAwarded: '<b data-xss-canary="lcoins">15</b>',
+        pointsAwarded: '<b data-xss-canary="lpts">10</b>',
+        status: 'approved'
+      },
+      {
+        id: 'log2',
+        taskId: 'tid2',
+        heroId: 'hero-analytics-1',
+        heroName: null,
+        taskTitle: 'Read Book',
+        zone: 'Habit Islands',
+        coinsAwarded: 10,
+        pointsAwarded: 5,
+        status: 'pending'
+      }
+    ];
+    setSelectedAnalyticsKidIdForTest('hero-analytics-1');
+    setActiveAdminTab('analytics');
+    const analyticsHtml = renderParentPortalView();
+    assert(!analyticsHtml.includes('<b data-xss-canary="aname">'), 'Analytics tab escapes hero name in cards, AI chat header, and scope badge');
+    assert(analyticsHtml.includes('Scope: &lt;b data-xss-canary=&quot;aname&quot;&gt;Nova&lt;/b&gt;'), 'Analytics scope badge renders escaped hero name');
+    assert(!analyticsHtml.includes('<b data-xss-canary="hpts">') && !analyticsHtml.includes('<b data-xss-canary="hcoins">'), 'Analytics hero card escapes points and coins');
+    assert(!analyticsHtml.includes('<b data-xss-canary="ltime">') && !analyticsHtml.includes('<b data-xss-canary="lpayout">'), 'Analytics transaction log escapes time and payout');
+    assert(!analyticsHtml.includes('data-log-id="log1" data-xss-canary="logid"'), 'Completion log escapes log.id');
+    assert(!analyticsHtml.includes('data-log-task-id="tid1" data-xss-canary="logtid"'), 'Completion log escapes log.taskId');
+    assert(!analyticsHtml.includes('<b data-xss-canary="ldate">') && !analyticsHtml.includes('<b data-xss-canary="ltime2">'), 'Completion log escapes timeDisplay');
+    assert(!analyticsHtml.includes('<b data-xss-canary="lhero">'), 'Completion log escapes log.heroName');
+    assert(!analyticsHtml.includes('<b data-xss-canary="ltitle">') && !analyticsHtml.includes('<b data-xss-canary="lzone">'), 'Completion log escapes log.taskTitle and log.zone');
+    assert(!analyticsHtml.includes('<b data-xss-canary="lcoins">') && !analyticsHtml.includes('<b data-xss-canary="lpts">'), 'Completion log escapes log.coinsAwarded and log.pointsAwarded');
+    assert(analyticsHtml.includes('>Hero<'), 'Completion log preserves default Hero fallback when log.heroName is null');
+  } finally {
+    Object.assign(state, saved);
+    setSelectedAnalyticsKidIdForTest('all');
+    setActiveAdminTab('approvals');
+  }
+}
+
+console.log('\n--- 11. ParentPortalView escapes synced hero ids/stats, sync code and device entries ---');
+{
+  const state = store.getState();
+  const saved = { heroes: state.heroes, household: state.household, devices: state.devices };
+  try {
+    state.heroes = [
+      {
+        id: 'hk1" data-xss-canary="heroid',
+        name: 'Nova',
+        role: 'Explorer',
+        avatar: 'https://example.invalid/avatar.png',
+        level: '<b data-xss-canary="hlevel">3</b>',
+        streak: '<b data-xss-canary="hstreak">4</b>',
+        coins: '<b data-xss-canary="kcoins">34</b>',
+        points: '<b data-xss-canary="kpts">12</b>',
+        screenTimeMinutes: '<b data-xss-canary="banked">45</b>',
+        bedtimeCurfew: '<b data-xss-canary="curfew">8pm</b>',
+        screenTimeRate: '<b data-xss-canary="strate">2</b>'
+      }
+    ];
+    state.household = {
+      ...(state.household || {}),
+      name: 'Fam',
+      syncCode: '<b data-xss-canary="synccode">HERO-1</b>',
+      linkedDevices: '<b data-xss-canary="linked">2</b>'
+    };
+    state.devices = {
+      'dev1" data-xss-canary="devid': { name: 'Tablet', icon: '<b data-xss-canary="devicon">x</b>', lastSeen: new Date().toISOString() }
+    };
+
+    setActiveAdminTab('kids');
+    const kidsHtml = renderParentPortalView();
+    assert(!kidsHtml.includes('<b data-xss-canary="synccode">'), 'Parent Portal escapes household.syncCode');
+    assert(kidsHtml.includes('&lt;b data-xss-canary=&quot;synccode&quot;&gt;HERO-1&lt;/b&gt;') && !kidsHtml.includes('&amp;lt;b data-xss-canary'), 'Parent Portal shows sync code escaped exactly once');
+    assert(!kidsHtml.includes('<b data-xss-canary="hlevel">') && !kidsHtml.includes('<b data-xss-canary="hstreak">'), 'Kids tab escapes hero level and streak');
+    assert(!kidsHtml.includes('<b data-xss-canary="kcoins">') && !kidsHtml.includes('<b data-xss-canary="kpts">'), 'Kids tab escapes hero coins and points');
+    assert(!kidsHtml.includes('data-kid-id="hk1" data-xss-canary="heroid"') && !kidsHtml.includes('data-switch-hero-id="hk1" data-xss-canary="heroid"'), 'Kids tab escapes hero id in edit/delete/switch buttons');
+
+    setActiveAdminTab('screentime');
+    const stHtml = renderParentPortalView();
+    assert(!stHtml.includes('data-screentime-kid="hk1" data-xss-canary="heroid"') && !stHtml.includes('data-screentime-bonus="hk1" data-xss-canary="heroid"') && !stHtml.includes('data-screentime-deduct="hk1" data-xss-canary="heroid"'), 'Screen Time tab escapes hero id in pills and bonus/deduct buttons');
+    assert(!stHtml.includes('<b data-xss-canary="banked">') && !stHtml.includes('<b data-xss-canary="curfew">') && !stHtml.includes('<b data-xss-canary="strate">'), 'Screen Time tab escapes banked minutes, curfew and rate');
+
+    setActiveAdminTab('reports');
+    const reportsHtml = renderParentPortalView();
+    assert(!reportsHtml.includes('data-report-kid="hk1" data-xss-canary="heroid"'), 'Reports tab escapes hero id in kid pills');
+  } finally {
+    Object.assign(state, saved);
+    setActiveAdminTab('approvals');
+  }
+  const { readFileSync } = await import('node:fs');
+  const portal = readFileSync(new URL('../src/views/ParentPortalView.js', import.meta.url), 'utf8');
+  assert(!/<option value="\$\{h\.id\}"/.test(portal), 'Studio target-hero select escapes hero id');
+  // The household devices card is collapsed by default, so its synced fields are checked in the source.
+  assert(!/\$\{state\.household\.linkedDevices/.test(portal), 'Household card escapes household.linkedDevices');
+  assert(!/>\$\{devIcon\}</.test(portal), 'Household devices card escapes synced device icon');
+  assert(!/(title|data-revoke-device|data-remove-device)="\$\{devId\}"/.test(portal) && !/ID: \$\{devId/.test(portal), 'Household devices card escapes synced device id in title, text and revoke/remove attributes');
+  assert(!/value="\$\{editingKid\.(level|coins|points)/.test(portal), 'Edit Kid modal escapes level, coins and points input values');
+  // Studio form values can be filled from AI generation output, so every one is escaped where it is drawn.
+  {
+    const studioStart = portal.indexOf("activeAdminTab === 'studio'");
+    const studioEnd = portal.indexOf("activeAdminTab === 'analytics'", studioStart);
+    const studioSrc = portal.slice(studioStart, studioEnd);
+    const rawStudioValue = /\$\{studio(ItemPrice|StatPercent|FurnitureComfort|ToyAmount|FoodHungerFill|FoodEnergyFill|FoodJoyBoost|FoodQuantity|LandmarkCoins|LandmarkSparks|BountyStreakDays|BossHp|BossCoins)( \|\| \d+)?\}/;
+    assert(studioStart > 0 && studioEnd > studioStart, 'Studio section found in ParentPortalView source');
+    assert(!rawStudioValue.test(studioSrc), 'Studio escapes AI-filled price, stat, comfort, toy, food, landmark, bounty and boss values');
+    assert(!/\$\{studioToyStat\.toUpperCase\(\)\}/.test(studioSrc), 'Studio escapes the AI-filled toy stat label');
+    assert(!/escapeHtml\(escapeHtml/.test(portal), 'ParentPortalView never escapes a value twice');
+  }
 }
 
 console.log('\n(ParentPortalView.js:3775 and ShopView.js:491 were fixed the same way -- verified by direct');
