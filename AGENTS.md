@@ -6,7 +6,7 @@ This repository enforces local parity with GitHub Actions CI so changes are veri
 
 ## Local CI Verification Commands
 
-Pull requests targeting `main` run `.github/workflows/ci.yml`, which executes `workflow-lint`, `root-tests`, `root-lint-build`, `functions`, `functions-ledger`, `ledger-emulator`, and `agy-service` in parallel and aggregates all of them except `ledger-emulator` under the required `test` status check.
+Pull requests targeting `main` run `.github/workflows/ci.yml`, which executes `workflow-lint`, `root-tests`, `root-lint-build`, `functions`, `functions-ledger`, `ledger-emulator`, and `agy-service` in parallel and aggregates all of them (including `ledger-emulator`) under the required `test` status check, so a failure in any one of them blocks the merge.
 
 Run the equivalent checks locally from the repository root before opening or updating a pull request:
 
@@ -42,8 +42,10 @@ npm run build
 
 ### 3. Firebase Functions (`functions`)
 ```bash
-(cd functions && npm ci && npm run lint && npm run build)
+(cd functions && npm ci && npm run lint && npm run build && npm test)
 ```
+
+`npm test` in `functions/` runs `test/updateCompanionSettings.test.mjs` and `scratch/verify_subagents_auth_cooldown.mjs` against an in-memory Firestore; it needs no secrets or emulator.
 
 ### 4. Firebase Ledger Functions (`functions-ledger`)
 ```bash
@@ -108,7 +110,14 @@ node scratch/verify_cloudflare_worker_origin.mjs
 - `.github/workflows/pr-preview.yml` deploys a Firebase Hosting preview channel only for pull requests that carry the `preview` label (Firebase allows 50 preview channels per site, so previewing every pull request ran out of channels).
 - Add the `preview` label to get a preview link; it is redeployed on each push while the label stays on. Removing the label, or merging or closing the pull request, deletes the channel (`cleanup` job). Channels also expire after 3 days.
 - Pull requests without the label show the `preview` job as skipped; that is expected and is not a failing check.
+- The `preview` job runs `npm run lint` before building, and after deploying it checks that the preview URL answers HTTP 200 (failing the job otherwise).
 - Local check: `node scratch/verify_pr_preview_opt_in.mjs`.
+
+## Firebase Functions Deploy Checks
+
+- `.github/workflows/firebase-functions-deploy.yml` runs lint, build and `npm test` for both `functions/` and `functions-ledger/` **before** it authenticates to Google Cloud or deploys, so a failing unit test stops the deploy. These tests use no secrets.
+- After the deploy it runs read-only smoke checks and fails the workflow if either is wrong: `GET https://us-central1-little-heroes-quest-8842.cloudfunctions.net/api/health` must return HTTP 200 with `"status": "ok"`, and an unauthenticated `POST` to the `ledger` callable must be rejected with HTTP 401 or 403. Neither spends Gemini quota or writes to Firestore.
+- Local equivalent: `curl -sS https://us-central1-little-heroes-quest-8842.cloudfunctions.net/api/health` and `curl -sS -X POST -H 'Content-Type: application/json' -d '{"data":{}}' https://us-central1-little-heroes-quest-8842.cloudfunctions.net/ledger`.
 
 ## Pull Request Labels
 
