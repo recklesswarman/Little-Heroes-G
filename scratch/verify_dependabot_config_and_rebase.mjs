@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
  * Verifies:
- * 1. `.github/dependabot.yml` defines `groups:` across all six ecosystems and
+ * 1. `.github/dependabot.yml` defines `groups:` across all seven ecosystems and
  *    targeted `ignore:` rules for `@dicebear/core` and ESLint v10 major bumps
  *    without suppressing security updates.
  * 2. `.github/workflows/dependabot-rebase.yml` uses least-privilege permissions,
@@ -39,7 +39,7 @@ function testDependabotConfig() {
 
   // Split into update entries (each starts with `  - package-ecosystem:`)
   const entries = content.split(/\n(?=  - package-ecosystem:)/).slice(1);
-  assert.equal(entries.length, 6, `Expected 6 ecosystem entries, found ${entries.length}`);
+  assert.equal(entries.length, 7, `Expected 7 ecosystem entries, found ${entries.length}`);
 
   const byKey = new Map();
   for (const entry of entries) {
@@ -112,11 +112,13 @@ function testDependabotConfig() {
   assert.ok(worker.includes('"wrangler"'), 'cloudflare-worker missing wrangler group');
   assert.match(worker, /minor-and-patch:/);
 
-  // 6. pip:/little-heroes-agy-service
-  const pip = byKey.get('pip:/little-heroes-agy-service');
-  assert.ok(pip, 'Missing pip:/little-heroes-agy-service entry');
-  assert.match(pip, /python-dependencies:/);
-  assert.ok(pip.includes('"*"'), 'python-dependencies should match "*"');
+  // 6 & 7. pip:/little-heroes-agy-service and pip:/scratch
+  for (const dir of ['/little-heroes-agy-service', '/scratch']) {
+    const pip = byKey.get(`pip:${dir}`);
+    assert.ok(pip, `Missing pip:${dir} entry`);
+    assert.match(pip, /python-dependencies:/);
+    assert.ok(pip.includes('"*"'), `python-dependencies in pip:${dir} should match "*"`);
+  }
 }
 
 function testRebaseWorkflowFile() {
