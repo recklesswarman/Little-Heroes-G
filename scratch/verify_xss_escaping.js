@@ -903,7 +903,7 @@ console.log('\n--- 12. ParentPortalView escapes synced hero ids/stats, sync code
   }
 }
 
-console.log('\n--- 13. BedtimeStoryView escapes synced fields, validates image URLs, blocks raw svgArt, and uses safe DOM error fallback ---');
+console.log('\n--- 15. BedtimeStoryView escapes synced fields, validates image URLs, blocks raw svgArt, and uses safe DOM error fallback ---');
 {
   const origPets = store.state.pets;
   const origHero = store.state.selectedHero;
@@ -923,7 +923,7 @@ console.log('\n--- 13. BedtimeStoryView escapes synced fields, validates image U
     emoji: petEmojiCanary
   }];
 
-  // 13a. Sanctuary hub: pet badge uses DOM error listener instead of inline onerror interpolation
+  // 15a. Sanctuary hub: pet badge uses DOM error listener instead of inline onerror interpolation
   const sanctuaryHtml = renderBedtimeStoryView();
   assert(!sanctuaryHtml.includes(petEmojiCanary), 'BedtimeStoryView does not emit raw pet.emoji markup');
   assert(!sanctuaryHtml.includes(petNameCanary), 'BedtimeStoryView does not emit raw pet.name markup');
@@ -939,13 +939,13 @@ console.log('\n--- 13. BedtimeStoryView escapes synced fields, validates image U
   assert(petFallbackSpans.length === 1, 'Pet badge error listener creates fallback <span>');
   assert(!petFallbackSpans[0].innerHTML && petFallbackSpans[0].textContent.includes('data-pet-emoji-canary'), 'Pet badge error listener populates fallback emoji via textContent');
 
-  // 13b. Unsafe pet avatar URL is rejected before rendering <img>
+  // 15b. Unsafe pet avatar URL is rejected before rendering <img>
   store.state.pets[0].avatar = 'https://example.invalid/pet.png" data-pet-img-canary="1';
   const unsafePetHtml = renderBedtimeStoryView();
   assert(!unsafePetHtml.includes('data-pet-img-canary="1'), 'BedtimeStoryView rejects attribute-breaking pet avatar URLs');
   assert(!unsafePetHtml.includes('data-pet-badge-img="true"'), 'BedtimeStoryView omits pet badge <img> when avatar URL is invalid');
 
-  // 13c. Bookshelf grid & saved story reader with canary payload
+  // 15c. Bookshelf grid & saved story reader with canary payload
   const canaryId = 'story1" data-xss-canary="1';
   const canaryEmoji = '<span data-emoji-canary="1">X</span>';
   const canaryImg = 'https://example.invalid/a.png" data-img-canary="1';
@@ -965,6 +965,7 @@ console.log('\n--- 13. BedtimeStoryView escapes synced fields, validates image U
     {
       id: 'story2',
       title: 'Quiet Night',
+      realmId: 'space',
       acts: [{
         title: 'Chapter 1',
         text: 'Once upon a quiet night.',
@@ -1006,7 +1007,8 @@ console.log('\n--- 13. BedtimeStoryView escapes synced fields, validates image U
   assert(!savedReaderHtml.includes('data-svg-canary="1"'), 'Saved story reader emits zero injected svgArt attributes');
   assert(!savedReaderHtml.includes(canaryChoice), 'Saved story reader escapes act.childChoice');
   assert(savedReaderHtml.includes(escapeHtml(canaryChoice)), 'Saved story reader emits escaped act.childChoice');
-  assert(savedReaderHtml.includes('Starlight scene loading...'), 'Saved story reader falls back to static placeholder for raw svgArt');
+  assert(!savedReaderHtml.includes('Starlight scene loading...') && savedReaderHtml.includes('class="interactive-stars"'),
+    'Saved story reader redraws raw svgArt from the trusted local generator instead of injecting it');
 
   // Open story3 (safe data:image/svg+xml URL) in Saved Story Reader
   document.body.innerHTML = bookshelfHtml;
@@ -1015,7 +1017,7 @@ console.log('\n--- 13. BedtimeStoryView escapes synced fields, validates image U
   const safeSvgReaderHtml = renderBedtimeStoryView();
   assert(safeSvgReaderHtml.includes(`<img src="${escapeHtml(safeSvgDataUrl)}"`), 'Saved story reader renders valid data:image/svg+xml svgArt as <img>');
 
-  // 13d. Story stage escaping (realmEmoji, pet.name, sticker emoji/name, imageUrl, svgArt)
+  // 15d. Story stage escaping (realmEmoji, pet.name, sticker emoji/name, imageUrl, svgArt)
   document.body.innerHTML = renderBedtimeStoryView();
   setupBedtimeStoryListeners();
   document.getElementById('view-bookshelf-tab-btn').click(); // back to sanctuary
@@ -1056,7 +1058,28 @@ console.log('\n--- 13. BedtimeStoryView escapes synced fields, validates image U
   assert(stageHtml.includes(escapeHtml(petNameCanary)), 'Story stage emits escaped pet.name');
   assert(stageHtml.includes(escapeHtml(stickerEmojiCanary)), 'Story stage emits escaped constellationStickerEmoji');
   assert(stageHtml.includes(escapeHtml(stickerNameCanary)), 'Story stage emits escaped constellationStickerName');
-  assert(stageHtml.includes('Starlight scene loading...'), 'Story stage falls back to static placeholder when imageUrl and svgArt are unsafe');
+  assert(stageHtml.includes('data-chime=') && !stageHtml.includes('Starlight scene loading...'),
+    'Story stage redraws trusted fallback art (with tap-to-chime stars) when imageUrl is unsafe and svgArt is raw markup');
+  assert(stageHtml.includes('Chapter 4 of 4'), 'Story stage shows the numeric chapter counter');
+
+  // Synced chapter numbers that are not finite numbers fall back to chapter 1.
+  for (const junk of ['abc', 'Infinity', '<b>2</b>']) {
+    bedtimeStoryService.activeSession.actNumber = junk;
+    const junkHtml = renderBedtimeStoryView();
+    assert(junkHtml.includes('Chapter 1 of 4') && !junkHtml.includes('<b>2</b>') && !junkHtml.includes('Infinity'),
+      `Story stage coerces actNumber ${JSON.stringify(junk)} to a finite chapter number`);
+  }
+  bedtimeStoryService.activeSession.actNumber = 4;
+
+  // Story text is escaped exactly once (no &amp;amp;) and still wrapped in tappable word spans for highlighting.
+  const origActText = bedtimeStoryService.activeSession.acts[0].text;
+  bedtimeStoryService.activeSession.acts[0].text = 'Tom & Mia <b>sleep</b>';
+  const wordsHtml = renderBedtimeStoryView();
+  assert(wordsHtml.includes(' &amp; ') && !wordsHtml.includes('&amp;amp;') && !wordsHtml.includes('<b>sleep</b>'),
+    'Story chapter text is escaped exactly once');
+  assert(wordsHtml.includes('data-word="Tom"') && wordsHtml.includes('data-word="sleep"'),
+    'Story chapter words stay wrapped in tappable spans for read-along highlighting');
+  bedtimeStoryService.activeSession.acts[0].text = origActText;
 
   // Story stage accepts safe data:image/svg+xml in svgArt and valid https:// imageUrl
   bedtimeStoryService.activeSession.acts[0].svgArt = safeSvgDataUrl;

@@ -15,7 +15,7 @@ import { safeImageUrl } from '../utils/safeImageUrl.js';
 import { renderToggleButton } from '../utils/ariaControls.js';
 import { renderFormField } from '../utils/formFieldHelpers.js';
 
-import { BEDTIME_REALMS, BEDTIME_MORALS, CONSTELLATION_STICKERS, getBedtimeRealm } from '../data/bedtimeStoryData.js';
+import { BEDTIME_REALMS, BEDTIME_MORALS, CONSTELLATION_STICKERS, getBedtimeRealm, generateFallbackSvg } from '../data/bedtimeStoryData.js';
 import { bedtimeStoryService, resolveBedtimeNarratorPetId, buildTodayAdventureChips } from '../services/bedtimeStoryService.js';
 import { bedtimeIllustrationService } from '../services/bedtimeIllustrationService.js';
 import { noteBedtimeStarted } from '../services/netGuardClient.js';
@@ -98,16 +98,36 @@ function getSelectedAdventureChips(heroId) {
   return chips.filter(chip => !deselectedAdventureChips.has(adventureChipStateKey(heroId, chip.id)));
 }
 
+// Story sessions and saved stories come back from the cloud-synced household
+// document, so chapter numbers can arrive as strings or junk. Coerce them to
+// finite numbers before they reach text or array indexes.
+function safeNumber(value, fallback = 0) {
+  const n = Number(value);
+  return Number.isFinite(n) ? n : fallback;
+}
+
 /**
- * Render an SVG fallback safely: only emit an image element if svgArt is a valid safe image URL
- * (such as a percent-encoded or base64 data:image/svg+xml URL). Never inject raw HTML/SVG strings.
+ * Render a chapter's fallback art without ever injecting the stored svgArt string.
+ * A safe image URL (such as a data:image/svg+xml URL) is shown as an image element. Inline SVG
+ * markup, which is what the story engine stores, is redrawn here from the trusted local
+ * generator for the story's realm and chapter, so the tap-to-chime stars keep working.
  */
-function renderSafeSvgFallback(svgArt, altText, placeholderHtml = '') {
+function renderSafeSvgFallback(svgArt, altText, placeholderHtml = '', { realmId, chapterNumber } = {}) {
   const safeSvgSrc = safeImageUrl(svgArt);
   if (safeSvgSrc) {
     return `<img src="${escapeHtml(safeSvgSrc)}" alt="${escapeHtml(altText || 'Bedtime Illustration')}" class="w-full h-full object-contain select-none pointer-events-none" />`;
   }
+  if (typeof svgArt === 'string' && svgArt.trim()) {
+    return generateFallbackSvg(realmId, Math.max(1, Math.floor(safeNumber(chapterNumber, 1))), '');
+  }
   return placeholderHtml;
+}
+
+/** A saved story's chapter list, or [] when synced data holds something other than an array. */
+function savedStoryChapters(story) {
+  if (Array.isArray(story?.acts)) return story.acts;
+  if (Array.isArray(story?.chapters)) return story.chapters;
+  return [];
 }
 
 /**
@@ -558,7 +578,7 @@ function renderSanctuaryHub(library, sanctuary, hero, pet, availableMorals) {
  */
 function renderStoryStage(session, pet, hero) {
   if (!session) return '';
-  const currentActNumber = Number(session.actNumber) || 1;
+  const currentActNumber = Math.max(1, Math.floor(safeNumber(session.actNumber, 1)));
   const currentAct = (session.acts && session.acts[currentActNumber - 1]) || (session.acts && session.acts[0]) || {};
   const totalActs = 4; // Canonical 4-chapter narrative arc
   const isLastAct = currentActNumber >= totalActs || Boolean(session.completed);
@@ -656,7 +676,7 @@ function renderStoryStage(session, pet, hero) {
           </div>
         ` : `
           <div class="w-full h-full flex items-center justify-center select-none pointer-events-auto">
-            ${renderSafeSvgFallback(currentAct.svgArt, currentAct.title || 'Bedtime Illustration', '<div class="text-slate-500">Starlight scene loading...</div>')}
+            ${renderSafeSvgFallback(currentAct.svgArt, currentAct.title || 'Bedtime Illustration', '<div class="text-slate-500">Starlight scene loading...</div>', { realmId: session.realmId, chapterNumber: currentActNumber })}
           </div>
         `}
 
@@ -779,7 +799,7 @@ function renderStoryStage(session, pet, hero) {
  */
 function renderBookshelfLibrary(library) {
   if (readingSavedStory) {
-    const chapters = readingSavedStory.acts || readingSavedStory.chapters || [];
+    const chapters = savedStoryChapters(readingSavedStory);
     const act = chapters[currentSavedActIndex] || chapters[0] || {};
     const safeSavedActImageUrl = safeImageUrl(act.imageUrl);
     return `
@@ -811,7 +831,7 @@ function renderBookshelfLibrary(library) {
                 <span>🎨</span><span>3D AI Storybook Art</span>
               </div>
             </div>
-          ` : renderSafeSvgFallback(act.svgArt, act.title || 'Saved Story Chapter', '<div class="text-slate-500">Starlight scene loading...</div>')}
+          ` : renderSafeSvgFallback(act.svgArt, act.title || 'Saved Story Chapter', '<div class="text-slate-500">Starlight scene loading...</div>', { realmId: readingSavedStory.realmId, chapterNumber: currentSavedActIndex + 1 })}
         </div>
 
         <div class="bg-[#09141e] border-2 border-surface-container-highest rounded-3xl p-5 text-left flex flex-col gap-3">
@@ -1104,8 +1124,9 @@ export function setupBedtimeStoryListeners() {
       if (currentAct) {
         currentAct.activeScene = 'scene_b';
         const img = document.getElementById('active-chapter-illustration-img');
-        if (currentAct.imageUrlB) {
-          if (img) img.src = safeImageUrl(currentAct.imageUrlB, '');
+        const safeSceneBUrl = safeImageUrl(currentAct.imageUrlB);
+        if (safeSceneBUrl) {
+          if (img) img.src = safeSceneBUrl;
           updateScenePillStyles('scene_b');
         } else {
           const btnB = document.getElementById('toggle-scene-b-btn');
@@ -1189,7 +1210,7 @@ export function setupBedtimeStoryListeners() {
     window.addEventListener('bedtime-story-scene-switch', (e) => {
       const session = bedtimeStoryService.getActiveSession();
       const currentAct = session?.acts?.[session.actNumber - 1];
-      if (!currentAct || currentAct.chapterNumber !== e.detail?.actNumber || !currentAct.imageUrlB) return;
+      if (!currentAct || currentAct.chapterNumber !== e.detail?.actNumber || !safeImageUrl(currentAct.imageUrlB)) return;
       const img = document.getElementById('active-chapter-illustration-img');
       if (img) {
         img.style.transition = 'opacity 500ms ease';
@@ -1423,7 +1444,7 @@ export function setupBedtimeStoryListeners() {
   });
 
   document.getElementById('saved-story-next-act')?.addEventListener('click', () => {
-    const chapters = readingSavedStory?.acts || readingSavedStory?.chapters || [];
+    const chapters = savedStoryChapters(readingSavedStory);
     if (readingSavedStory && currentSavedActIndex < chapters.length - 1) {
       Sound.tap();
       currentSavedActIndex++;
@@ -1434,7 +1455,7 @@ export function setupBedtimeStoryListeners() {
   document.getElementById('saved-act-read-aloud-btn')?.addEventListener('click', () => {
     unlockVoiceAudio();
     if (readingSavedStory) {
-      const chapters = readingSavedStory.acts || readingSavedStory.chapters || [];
+      const chapters = savedStoryChapters(readingSavedStory);
       const act = chapters[currentSavedActIndex];
       const textToRead = act?.text || act?.chapterText || '';
       if (textToRead) {
