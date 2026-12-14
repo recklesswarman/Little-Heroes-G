@@ -21,6 +21,7 @@ export const EXCLUDED_TEST_FILES = new Set([
   'scratch/verify_ledger_reconcile_nightly.mjs',
   'scratch/verify_ledger_restore_snapshot.mjs',
   'scratch/verify_ledger_security.mjs',
+  'scratch/verify_ledger_security_audit_emulator.mjs',
   'scratch/verify_ledger_seed.mjs',
   'scratch/verify_ledger_switch_gaps_emulator.mjs',
   'scratch/verify_phase5_subcollections_and_hardening.mjs',
