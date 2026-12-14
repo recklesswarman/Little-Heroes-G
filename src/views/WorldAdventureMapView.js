@@ -14,7 +14,7 @@
 
 import { store } from '../state/store.js';
 import { registerCatalog } from '../state/storeCatalogs.js';
-import { renderTabList, attachTabListKeyboard } from '../utils/ariaControls.js';
+import { renderTabList, attachTabListKeyboard, announceStatus } from '../utils/ariaControls.js';
 import { mathVisualSvg } from '../../shared/mathVisuals.js';
 import { Sound } from '../audio/sfx.js';
 import { escapeHtml } from '../utils/escapeHtml.js';
@@ -1333,6 +1333,9 @@ export function attachWorldAdventureMapListeners() {
         const miss = activeAdaptiveSession.recordWrongAnswer();
         store.recordSkillAttempt({ skillKey: miss.skillKey, firstTryCorrect: false, missedCount: 1 });
         btn.classList.add('border-amber-400', 'text-amber-300', 'animate-shake');
+        if (miss?.hint) {
+          announceStatus(`Rex's hint: ${miss.hint}`, { politeness: 'polite' });
+        }
         store.notify();
       }
     });

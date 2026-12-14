@@ -329,25 +329,67 @@ assert.strictEqual(persistentLink.isLinked(), false, 'Failed permission-denied l
 persistentLink.syncPersistentLinkToCloud = origSyncToCloud;
 
 // Verify persistentLinkService does not persist user identity fields (userId/email) in localStorage
-persistentLink.syncPersistentLinkToCloud = async () => {};
+// and verifies reloaded sessions via salted ownerHash.
+let privacySyncCalls = 0;
+persistentLink.syncPersistentLinkToCloud = async () => {
+  privacySyncCalls += 1;
+};
 await persistentLink.establishPersistentLink({
   userId: 'uid_private_check',
   email: 'private-parent@family.org',
   displayName: 'Private Parent',
   householdCode: 'HERO-4242'
 });
+assert.strictEqual(privacySyncCalls, 1, 'Initial establishPersistentLink syncs once');
 const persistedRaw = localStorage.getItem('stitch_persistent_link_session');
 assert(persistedRaw, 'Persistent link metadata must be stored in localStorage');
 const persistedObj = JSON.parse(persistedRaw);
 assert.strictEqual(persistedObj.householdCode, 'HERO-4242', 'Persisted metadata must retain householdCode');
 assert.strictEqual(persistedObj.userId, undefined, 'Persisted localStorage metadata must not store userId');
 assert.strictEqual(persistedObj.email, undefined, 'Persisted localStorage metadata must not store email');
+assert(typeof persistedObj.ownerHash === 'string' && persistedObj.ownerHash.length === 64, 'Persisted localStorage metadata must store salted SHA-256 ownerHash');
 assert.strictEqual(persistentLink.getSession().userId, 'uid_private_check', 'In-memory session retains userId');
-// After a reload, another account on the same household must not inherit this refresh token.
+
+// After a reload, the SAME parent keeps refreshToken and triggers 0 cloud writes inside SLIDE_THROTTLE_MS.
 const ownerToken = persistentLink.getSession().refreshToken;
 persistentLink.session = JSON.parse(localStorage.getItem('stitch_persistent_link_session'));
+await persistentLink.establishPersistentLink({
+  userId: 'uid_private_check',
+  email: 'PRIVATE-PARENT@FAMILY.ORG',
+  displayName: 'Private Parent',
+  householdCode: 'HERO-4242'
+});
+assert.strictEqual(persistentLink.getSession().refreshToken, ownerToken, 'Same parent after reload preserves refreshToken');
+assert.strictEqual(privacySyncCalls, 1, 'Same parent after reload triggers 0 cloud writes inside SLIDE_THROTTLE_MS');
+
+// If crypto.subtle is unavailable (insecure context), ownerHash verification falls back to re-link.
+const origCrypto = globalThis.crypto;
+persistentLink.session = JSON.parse(localStorage.getItem('stitch_persistent_link_session'));
+Object.defineProperty(globalThis, 'crypto', { value: { getRandomValues: origCrypto.getRandomValues.bind(origCrypto) }, configurable: true });
+try {
+  await persistentLink.establishPersistentLink({
+    userId: 'uid_private_check',
+    email: 'private-parent@family.org',
+    displayName: 'Private Parent',
+    householdCode: 'HERO-4242'
+  });
+  assert.notStrictEqual(persistentLink.getSession().refreshToken, ownerToken, 'Without crypto.subtle, reload falls back to minting a fresh refreshToken');
+  assert.strictEqual(privacySyncCalls, 2, 'Without crypto.subtle, reload falls back to cloud re-link');
+} finally {
+  Object.defineProperty(globalThis, 'crypto', { value: origCrypto, configurable: true });
+}
+
+// Re-establish with ownerHash, then verify a DIFFERENT parent after reload gets its own token.
+await persistentLink.establishPersistentLink({
+  userId: 'uid_private_check',
+  email: 'private-parent@family.org',
+  displayName: 'Private Parent',
+  householdCode: 'HERO-4242'
+});
+const freshOwnerToken = persistentLink.getSession().refreshToken;
+persistentLink.session = JSON.parse(localStorage.getItem('stitch_persistent_link_session'));
 await persistentLink.establishPersistentLink({ userId: 'uid_other_parent', email: 'other@family.org', displayName: 'Other', householdCode: 'HERO-4242' });
-assert.notStrictEqual(persistentLink.getSession().refreshToken, ownerToken, 'A different account gets its own link token, never the previous owner\'s');
+assert.notStrictEqual(persistentLink.getSession().refreshToken, freshOwnerToken, 'A different account gets its own link token, never the previous owner\'s');
 persistentLink.clearSession();
 persistentLink.syncPersistentLinkToCloud = origSyncToCloud;
 
