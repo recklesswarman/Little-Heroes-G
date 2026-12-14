@@ -12,7 +12,7 @@ import { ledgerClient } from '../services/ledgerClient.js';
 import { attachLedgerBridge } from '../services/ledgerStoreBridge.js';
 import { CURRENCIES } from '../../shared/ledger/currencies.js';
 import { activityTxnId, getTaskAliasGroup } from '../../shared/ledger/ids.js';
-import { mergeCustomPets, buildPetList, findCustomPet, resolvePet } from './customPets.js';
+import { mergeCustomPets, buildPetList, findCustomPet, resolvePet, isKnownPetId } from './customPets.js';
 import {
   registerCustomPetsProvider,
   sanitizeCustomVoiceLines,
@@ -633,7 +633,7 @@ const defaultState = {
     pin: '1234',
     pinConfigured: false,
     pinLockEnabled: true,
-    biometricsEnabled: true,
+    biometricsEnabled: false,
     arBattleDuration: 120,
     toothbrushBattlePoints: 15,
     toothbrushBattleTokens: 30,
@@ -886,14 +886,14 @@ class Store {
           parsed.petEconomyMigrationApplied = true;
           if (parsed.heroes && parsed.heroes.length > 0) {
             parsed.heroes.forEach((h) => {
-              const validActive = h.activePetId ? resolvePet(parsed.customPets, h.activePetId) : null;
+              const validActive = isKnownPetId(parsed.pets, h.activePetId) ? resolvePet(parsed.pets, h.activePetId) : null;
               h.activePetId = validActive ? String(validActive.id) : '1';
               h.unlockedPetIds = [h.activePetId];
               h.hasChosenStarterPet = true;
             });
           }
           if (parsed.selectedHero) {
-            const validActive = parsed.selectedHero.activePetId ? resolvePet(parsed.customPets, parsed.selectedHero.activePetId) : null;
+            const validActive = isKnownPetId(parsed.pets, parsed.selectedHero.activePetId) ? resolvePet(parsed.pets, parsed.selectedHero.activePetId) : null;
             parsed.selectedHero.activePetId = validActive ? String(validActive.id) : '1';
             parsed.selectedHero.unlockedPetIds = [parsed.selectedHero.activePetId];
             parsed.selectedHero.hasChosenStarterPet = true;
@@ -976,9 +976,9 @@ class Store {
 
         if (parsed.heroes && parsed.heroes.length > 0) {
           parsed.heroes.forEach((h) => {
-            // resolvePet, not getPetById: the catalog lookup answers Rex for a
-            // Parent Studio pet's id, which would swap the kid's pet on every load.
-            const validActive = h.activePetId ? resolvePet(parsed.customPets, h.activePetId) : null;
+            // Validate activePetId against parsed.pets (built-ins + custom pets)
+            // so Parent Studio pets survive reload instead of resetting to Rex.
+            const validActive = isKnownPetId(parsed.pets, h.activePetId) ? resolvePet(parsed.pets, h.activePetId) : null;
             if (h.hasChosenStarterPet === false) {
               h.activePetId = validActive ? String(validActive.id) : null;
               h.unlockedPetIds = Array.isArray(h.unlockedPetIds) ? h.unlockedPetIds.map(String) : [];
@@ -1035,7 +1035,7 @@ class Store {
         }
 
         if (parsed.selectedHero) {
-          const validActive = parsed.selectedHero.activePetId ? resolvePet(parsed.customPets, parsed.selectedHero.activePetId) : null;
+          const validActive = isKnownPetId(parsed.pets, parsed.selectedHero.activePetId) ? resolvePet(parsed.pets, parsed.selectedHero.activePetId) : null;
           if (parsed.selectedHero.hasChosenStarterPet === false) {
             parsed.selectedHero.activePetId = validActive ? String(validActive.id) : null;
             parsed.selectedHero.unlockedPetIds = Array.isArray(parsed.selectedHero.unlockedPetIds)
@@ -2346,9 +2346,21 @@ class Store {
     this.saveState();
   }
 
+  getAllPets() {
+    const customPets = mergeCustomPets(this.state.pets, this.state.customPets);
+    if (
+      Array.isArray(this.state.pets) &&
+      this.state.pets.length === PETS_DATABASE.length + customPets.length &&
+      customPets.every((cp) => this.state.pets.some((p) => p === cp))
+    ) {
+      return this.state.pets;
+    }
+    return buildPetList(customPets);
+  }
+
   getPet(id) {
     if (id === undefined || id === null) return this.getActivePet();
-    const petData = findCustomPet(this.state.customPets, id) || getPetById(id) || PETS_DATABASE[0];
+    const petData = resolvePet(this.getAllPets(), id) || PETS_DATABASE[0];
     const level = this.getPetLevel(petData.id);
     const xp = this.getPetXp(petData.id);
     const levelData = getPetLevelData(level);
@@ -2361,7 +2373,7 @@ class Store {
   getActivePet() {
     const hero = this.state.selectedHero;
     const petId = hero?.activePetId || '1';
-    const petData = findCustomPet(this.state.customPets, petId) || getPetById(petId) || PETS_DATABASE[0];
+    const petData = resolvePet(this.getAllPets(), petId) || PETS_DATABASE[0];
     const level = this.getPetLevel(petData.id);
     const xp = this.getPetXp(petData.id);
     const levelData = getPetLevelData(level);
@@ -2594,7 +2606,15 @@ class Store {
       return true;
     }
     // Parent Studio pets are gifts (instant or in a magic egg), never sold for coins.
-    if (findCustomPet(this.state.customPets, id)) {
+    // Checked against the full pet list too, so a Studio pet that only an older
+    // save kept inside state.pets is never sold either.
+    if (findCustomPet(this.state.customPets, id) || findCustomPet(this.getAllPets(), id)) {
+      Sound.hit();
+      return false;
+    }
+    // Only a built-in catalog pet, by its exact id, can be bought: an unknown id
+    // would otherwise be charged for and then resolve to Rex.
+    if (!PETS_DATABASE.some((p) => String(p.id) === id)) {
       Sound.hit();
       return false;
     }
@@ -2610,7 +2630,7 @@ class Store {
       );
       return false;
     }
-    const pet = resolvePet(this.state.customPets, id);
+    const pet = resolvePet(this.getAllPets(), id);
     this.state.selectedHero.coins -= PET_PRICE_COINS;
     hero.coins = this.state.selectedHero.coins;
     hero.unlockedPetIds.push(id);
@@ -9802,6 +9822,82 @@ class Store {
     this.state.isHouseholdConfigured = true;
     this.state.householdSetupStep = 'ready';
     this.state.activeView = 'dashboard';
+    if (this.state.parentSettings) {
+      this.state.parentSettings.biometricsEnabled = false;
+    }
+
+    // Bootstrap new households directly in authoritative ledger mode when online and signed in
+    // with a real parent account. In a ledger household only the ledger Function can change who
+    // the parents are, and it only accepts a real account: a household created from an anonymous
+    // (guest / family tablet) sign-in would have no parent who could ever manage it, and a later
+    // Google sign-in gets a new uid. Those households start in legacy mode, as before.
+    // If offline or Cloud Functions / Auth cannot be reached, fall back to legacy mode
+    // so onboarding is never blocked.
+    let activeCode = randomCode;
+    let authoritativeCreated = false;
+    const isOffline = typeof navigator !== 'undefined' && navigator.onLine === false;
+    const hasRealParentAccount = Boolean(
+      user && user.uid && user.isAnonymous !== true && !String(user.uid).startsWith('parent_')
+    );
+    if (!isOffline && hasRealParentAccount) {
+      let timeZone = 'America/New_York';
+      try {
+        timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone || timeZone;
+      } catch { /* ignore */ }
+      const deviceId = this.syncService?.getDeviceId
+        ? this.syncService.getDeviceId()
+        : (typeof localStorage !== 'undefined' ? localStorage.getItem('stitch_device_id') : null) || 'client';
+      const deviceLabel = this.syncService?.getDeviceName
+        ? this.syncService.getDeviceName()
+        : 'Parent Device';
+      const firstHeroPayload = {
+        id: starterHero.id,
+        name: starterHero.name,
+        role: starterHero.title,
+        avatar: starterHero.avatar,
+        points: starterHero.points,
+        coins: starterHero.coins,
+        level: starterHero.level
+      };
+
+      for (let attempt = 0; attempt < 3; attempt++) {
+        try {
+          const createRes = await ledgerClient.run(
+            'createHousehold',
+            {
+              name: this.state.household.name,
+              timeZone,
+              deviceId,
+              deviceLabel,
+              firstHero: firstHeroPayload
+            },
+            { code: activeCode, queueOnNetworkError: false, silent: true }
+          );
+          if (createRes && createRes.created) {
+            authoritativeCreated = true;
+            break;
+          }
+          break;
+        } catch (err) {
+          const errCode = String(err?.code || '').replace(/^functions\//, '');
+          if (errCode === 'already-exists' && attempt < 2) {
+            // Same strength as the first code: the household code is what devices join with.
+            activeCode = `HERO-${generateHouseholdCodeSuffix(8)}`;
+            continue;
+          }
+          console.warn('[store] createHousehold unavailable; falling back to legacy mode:', err?.code || err?.message || err);
+          break;
+        }
+      }
+    }
+
+    this.state.household.syncCode = activeCode;
+    if (authoritativeCreated) {
+      ledgerClient.setActiveHouseholdCode(activeCode);
+      walletService.setLedgerMode('authoritative');
+    } else {
+      walletService.setLedgerMode('legacy');
+    }
 
     // Establish persistent linking
     if (this.persistentLinkService && user) {
@@ -9810,7 +9906,7 @@ class Store {
           userId: user.uid,
           email: user.email,
           displayName: user.displayName,
-          householdCode: randomCode
+          householdCode: activeCode
         });
       } catch (err) {
         console.warn('Could not establish persistent link:', err);
@@ -9820,12 +9916,17 @@ class Store {
     this.saveState();
 
     if (this.syncService) {
-      this.syncService.startSync(randomCode);
+      this.syncService.startSync(activeCode);
       this.syncService.pushStateToCloud(true);
     }
 
     this.notify();
-    return { success: true, syncCode: randomCode, householdName: this.state.household.name };
+    return {
+      success: true,
+      syncCode: activeCode,
+      householdName: this.state.household.name,
+      ledgerMode: authoritativeCreated ? 'authoritative' : 'legacy'
+    };
   }
 
   /**
@@ -13277,9 +13378,9 @@ class Store {
       summarySentence
     };
 
-    // 3. Active pet companion details from PETS_DATABASE
+    // 3. Active pet companion details from unified pet catalog
     const activePetId = String(hero?.activePetId || '1');
-    const petFromDb = resolvePet(this.state.customPets, activePetId) || PETS_DATABASE[0];
+    const petFromDb = resolvePet(this.getAllPets(), activePetId) || PETS_DATABASE[0];
 
     const activePet = {
       id: petFromDb?.id || activePetId,

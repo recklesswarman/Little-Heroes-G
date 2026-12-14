@@ -253,7 +253,7 @@ check('9. PetSanctuaryView normalizes custom pet archetypes and updates tab coun
   assert.ok(html.includes('Mystics (6)'), 'Mystics tab count should include dragon custom pet (5 built-in + 1 custom)');
   assert.ok(html.includes('Mechs (3)'), 'Mechs tab count should include robot custom pet (2 built-in + 1 custom)');
   assert.ok(html.includes('Beasts (7)'), 'Beasts tab count should include beast custom pet (6 built-in + 1 custom)');
-  assert.ok(html.includes('Parent Studio'), 'Custom pet card should show Parent Studio badge');
+  assert.ok(html.includes('Parent Crafted'), 'Custom pet card should show Parent Crafted badge');
   assert.ok(html.includes('Brush Teeth · +25% Coins'), 'Custom pet card should show assignedHabit synergy badge');
   store.getPetSanctuaryState().activeDrawer = null;
 });

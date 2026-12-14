@@ -33,6 +33,7 @@ const ARCHETYPE_ALIASES = {
   dinosaur: 'dino',
   dragon: 'mystic',
   mystic: 'mystic',
+  mystics: 'mystic',
   beast: 'beast',
   aquatic: 'aquatic',
   mech: 'mech',
