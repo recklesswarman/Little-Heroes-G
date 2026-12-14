@@ -80,6 +80,12 @@ if (isMain) {
   );
 
   const TIMEOUT_MS = 180000;
+
+  // No test may reach the live Firebase project: src/config/firebase.js skips the web SDK
+  // when this is set (it ignores FIRESTORE_EMULATOR_HOST otherwise). The live opt-in is
+  // dropped so a developer's shell setting can't leak into the suite.
+  const childEnv = { ...process.env, LITTLE_HEROES_OFFLINE_TESTS: '1' };
+  delete childEnv.LITTLE_HEROES_LIVE_FIREBASE;
   const formatDuration = (ms) => (ms >= 1000 ? `${(ms / 1000).toFixed(2)}s` : `${ms}ms`);
 
   let passedCount = 0;
@@ -90,7 +96,7 @@ if (isMain) {
   for (const file of testFiles) {
     console.log(`\n▶️  Executing: ${file}`);
     const startMs = Date.now();
-    const result = spawnSync('node', [file], { stdio: 'inherit', timeout: TIMEOUT_MS });
+    const result = spawnSync('node', [file], { stdio: 'inherit', timeout: TIMEOUT_MS, env: childEnv });
     const durationMs = Date.now() - startMs;
 
     if (result.error?.code === 'ETIMEDOUT') {
