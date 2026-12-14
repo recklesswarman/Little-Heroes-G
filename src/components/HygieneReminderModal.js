@@ -2,6 +2,7 @@ import { store } from '../state/store.js';
 import { Sound } from '../audio/sfx.js';
 import { speakRex } from '../services/voiceService.js';
 import confetti from 'canvas-confetti';
+import { modalDialogAttrs } from '../utils/modalDialogA11y.js';
 
 const REMINDER_COPY = {
   floss: {
@@ -46,7 +47,7 @@ export function renderHygieneReminderModal() {
         <div class="w-[500px] h-[500px] rounded-full ${isFloss ? 'bg-primary/20' : 'bg-secondary/20'} blur-3xl animate-pulse pointer-events-none"></div>
       </div>
 
-      <div class="relative z-20 w-full max-w-md bg-surface-container rounded-3xl p-6 sm:p-8 border-4 ${isFloss ? 'border-primary' : 'border-secondary'} shadow-[0_20px_60px_rgba(0,0,0,0.8)] flex flex-col items-center text-center gap-5">
+      <div ${modalDialogAttrs('hygiene-reminder', 'hygiene-reminder-modal-title')} class="relative z-20 w-full max-w-md bg-surface-container rounded-3xl p-6 sm:p-8 border-4 ${isFloss ? 'border-primary' : 'border-secondary'} shadow-[0_20px_60px_rgba(0,0,0,0.8)] flex flex-col items-center text-center gap-5">
 
         <span class="inline-flex items-center gap-1.5 px-3.5 py-1 rounded-full text-xs font-black uppercase tracking-wider ${
           isFloss ? 'bg-primary/20 text-primary border border-primary/40' : 'bg-secondary/20 text-secondary border border-secondary/40'
@@ -62,7 +63,7 @@ export function renderHygieneReminderModal() {
         </div>
 
         <div class="flex flex-col items-center gap-1.5">
-          <h2 class="font-headline text-2xl sm:text-3xl font-black text-inverse-surface text-shadow">${copy.title}</h2>
+          <h2 id="hygiene-reminder-modal-title" class="font-headline text-2xl sm:text-3xl font-black text-inverse-surface text-shadow">${copy.title}</h2>
           <p class="text-xs sm:text-sm font-bold text-on-surface-variant max-w-xs">${copy.message}</p>
         </div>
 
