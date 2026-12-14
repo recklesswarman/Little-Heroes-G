@@ -2192,10 +2192,15 @@ class Store {
   }
 
   getAllPets() {
-    if (Array.isArray(this.state.pets) && this.state.pets.length > 0) {
+    const customPets = mergeCustomPets(this.state.pets, this.state.customPets);
+    if (
+      Array.isArray(this.state.pets) &&
+      this.state.pets.length === PETS_DATABASE.length + customPets.length &&
+      customPets.every((cp) => this.state.pets.some((p) => p === cp))
+    ) {
       return this.state.pets;
     }
-    return buildPetList(this.state.customPets);
+    return buildPetList(customPets);
   }
 
   getPet(id) {
