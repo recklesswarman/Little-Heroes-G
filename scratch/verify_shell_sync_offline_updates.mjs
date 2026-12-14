@@ -135,17 +135,16 @@ await test('index.html handleChunkOrCacheError preserves SW/Cache when offline a
   assert.equal(onlineBox.getCounts().hardRefreshCalls, 1, 'online stale chunk error should still trigger recovery');
 });
 
-await test('main.js guards vite:preloadError offline, catches heroAgentService import, and notifies store on offline/online', () => {
+await test('main.js guards vite:preloadError offline, avoids uncaught startup heroAgentService import, and notifies store on offline/online', () => {
   const mainSrc = fs.readFileSync('src/main.js', 'utf8');
   assert.match(
     mainSrc,
     /window\.addEventListener\('vite:preloadError',\s*\(event\)\s*=>\s*\{\s*if\s*\(typeof navigator !== 'undefined' && navigator\.onLine === false\)\s*return;/,
     'vite:preloadError must bail out when navigator.onLine === false'
   );
-  assert.match(
-    mainSrc,
-    /import\('\.\/services\/heroAgentService\.js'\)[\s\S]*?\.catch\(/,
-    'startup heroAgentService dynamic import must have a .catch() handler'
+  assert.ok(
+    !/^import\('\.\/services\/heroAgentService\.js'\)/m.test(mainSrc),
+    'main.js must not perform an eager top-level startup import of heroAgentService.js'
   );
   assert.match(
     mainSrc,
