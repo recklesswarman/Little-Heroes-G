@@ -5,6 +5,7 @@
  *   npx firebase-tools emulators:exec --only firestore --project little-heroes-quest-8842 \
  *     "node scratch/verify_ledger_reconcile_nightly.mjs"
  */
+import './_require_firestore_emulator.mjs'; // must stay first: refuses to run outside the emulator
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 import { performance } from 'node:perf_hooks';
