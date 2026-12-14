@@ -2,24 +2,71 @@
 // Every call carries the household sync code; the Pi checks it against HOUSEHOLD_CODES.
 import { serverApiUrl } from './serverApi.js';
 import { store } from '../state/store.js';
+import { auth, ensureAuthReady } from '../config/firebase.js';
 
 function householdCode(state) {
   return String(state?.household?.syncCode || '').trim().toUpperCase();
 }
 
-export async function netGuardRequest(action, payload = {}, { fetchImpl = globalThis.fetch, state = store.getState?.() || {} } = {}) {
+async function resolveParentIdToken({ authImpl = auth, getIdToken = null } = {}) {
+  try {
+    if (typeof getIdToken === 'function') {
+      const token = await getIdToken();
+      return typeof token === 'string' ? token.trim() : '';
+    }
+    let user = authImpl?.currentUser || null;
+    if (!user && authImpl === auth && typeof ensureAuthReady === 'function') {
+      user = await ensureAuthReady();
+    }
+    if (typeof user?.getIdToken === 'function') {
+      const token = await user.getIdToken();
+      return typeof token === 'string' ? token.trim() : '';
+    }
+  } catch {
+    // Fall through; the server will reject privileged actions if a token is required.
+  }
+  return '';
+}
+
+export async function netGuardRequest(action, payload = {}, {
+  fetchImpl = globalThis.fetch,
+  state = store.getState?.() || {},
+  authImpl = auth,
+  getIdToken = null
+} = {}) {
   const code = householdCode(state);
   if (!code) return { configured: false, error: 'Link this device to your household first (Settings > Household sync).' };
   if (typeof fetchImpl !== 'function') return { configured: false, error: 'No network' };
+  const headers = { 'Content-Type': 'application/json' };
+  if (action !== 'bedtime') {
+    const token = await resolveParentIdToken({ authImpl, getIdToken });
+    if (token) headers['X-Parent-Id-Token'] = token;
+  }
   try {
     const res = await fetchImpl(serverApiUrl('/api/netguard'), {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers,
       body: JSON.stringify({ ...payload, action, householdCode: code })
     });
     const type = res.headers?.get?.('content-type') || '';
     const data = type.includes('json') ? await res.json().catch(() => null) : null;
-    return data || { configured: false, error: 'The family Pi did not answer' };
+    const isAuthError = res.status === 401 || res.status === 403;
+    if (data) {
+      if (isAuthError) {
+        return {
+          ...data,
+          status: res.status,
+          authRequired: data.authRequired !== undefined ? Boolean(data.authRequired) : true
+        };
+      }
+      return data;
+    }
+    return {
+      configured: false,
+      status: res.status,
+      authRequired: isAuthError,
+      error: isAuthError ? 'Parent session expired. Please re-enter your PIN.' : 'The family Pi did not answer'
+    };
   } catch {
     return { configured: false, error: 'The family Pi did not answer' };
   }
