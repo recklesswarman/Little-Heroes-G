@@ -288,7 +288,9 @@ const testFiles = [
   // Parallel fridge, calendar, and household fetches + in-flight deduplication:
   'scratch/verify_parallel_fetches.mjs',
   // Opt-in PR previews ("preview" label) and channel cleanup on close:
-  'scratch/verify_pr_preview_opt_in.mjs'
+  'scratch/verify_pr_preview_opt_in.mjs',
+  // Accessibility: shared semantic accent button & badge contrast utilities (WCAG 2.2 SC 1.4.3):
+  'scratch/verify_accent_button_contrast.mjs'
 ];
 
 const TIMEOUT_MS = 180000;

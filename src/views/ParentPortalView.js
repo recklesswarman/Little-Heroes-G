@@ -746,7 +746,7 @@ export function renderParentPortalView() {
           <div id="screentime-kid-pill-bar" class="flex items-center gap-2 overflow-x-auto pb-1 hide-scrollbar">
             <button data-screentime-kid="all" class="screentime-kid-pill shrink-0 px-4 py-2.5 rounded-2xl text-xs font-headline font-black transition-all ${
               selectedScreenTimeKidId === 'all'
-                ? 'bg-sky-500 text-white chunky-btn-sm shadow-xs'
+                ? 'btn-accent-info chunky-btn-sm shadow-xs'
                 : 'bg-surface-container hover:bg-surface-bright text-on-surface-variant border border-surface-container-highest'
             }">
               👨‍👩‍👧‍👦 All Kids (${heroes.length})
@@ -756,7 +756,7 @@ export function renderParentPortalView() {
                 (h) => `
               <button data-screentime-kid="${h.id}" class="screentime-kid-pill shrink-0 px-4 py-2.5 rounded-2xl text-xs font-headline font-black transition-all flex items-center gap-2 ${
                 selectedScreenTimeKidId === h.id
-                  ? 'bg-sky-500 text-white chunky-btn-sm shadow-xs'
+                  ? 'btn-accent-info chunky-btn-sm shadow-xs'
                   : 'bg-surface-container hover:bg-surface-bright text-on-surface-variant border border-surface-container-highest'
               }">
                 ${renderAccessibleImage({
