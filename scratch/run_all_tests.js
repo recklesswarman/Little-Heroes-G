@@ -304,6 +304,8 @@ const testFiles = [
   'scratch/verify_accent_button_contrast.mjs',
   // Shared AppShell wrapper, skip-link, route announcer, and main/h1 DOM invariants:
   'scratch/verify_app_shell_landmarks.mjs',
+  // Battle media controller (immediate start, YouTube PiP offline fallback, audio arbitration, victory teardown):
+  'scratch/verify_battle_media_controller.mjs',
   // Centralized route manifest, History API & title sync, and compact mobile chrome:
   'scratch/verify_route_manifest_and_mobile_chrome.mjs'
 ];
