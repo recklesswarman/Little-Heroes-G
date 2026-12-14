@@ -96,6 +96,12 @@ node scratch/verify_cloudflare_worker_origin.mjs
 - Pull requests without the label show the `preview` job as skipped; that is expected and is not a failing check.
 - Local check: `node scratch/verify_pr_preview_opt_in.mjs`.
 
+## Pull Request Labels
+
+- `.github/workflows/label.yml` runs `actions/labeler` on `pull_request` (not `pull_request_target`) and applies the labels in `.github/labeler.yml` (v5+ schema: `changed-files` / `any-glob-to-any-file`) by the paths a pull request changes.
+- Pull requests from forks and from Dependabot get a read-only token, so the `label` job is skipped for them; that is expected and is not a failing check.
+- Local check: `node scratch/verify_labeler_config.mjs` (every pattern must point at a real path).
+
 ## Post-Deploy Live Checks (strict)
 
 - After deploying, the `verify` jobs in `.github/workflows/deploy.yml` (GitHub Pages) and `.github/workflows/firebase-hosting-deploy.yml` (classic Firebase Hosting) run `PARITY_LIVE=1 node scratch/verify_multi_host_parity.mjs` and **fail the workflow** if a host is still wrong. They run only on pushes to `main` and manual dispatch, never on pull requests, and use no secrets.
