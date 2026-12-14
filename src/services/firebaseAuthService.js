@@ -17,6 +17,13 @@ import { firestoreSync } from "./firestoreSyncService.js";
 import { isExistingActiveHousehold } from "../utils/householdHeuristics.js";
 import { trackEvent } from "./analyticsService.js";
 
+// A household code read back from user_households is used in Firestore paths and shown in
+// the UI: accept only the shape firestore.rules allows (isValidHouseholdCode), else ignore it.
+function normalizeLinkedHouseholdCode(code) {
+  const normalized = typeof code === 'string' ? code.trim().toUpperCase() : '';
+  return /^[A-Z0-9_-]{4,32}$/.test(normalized) ? normalized : '';
+}
+
 const POPUP_FALLBACK_CODES = new Set([
   'auth/popup-blocked',
   'auth/cancelled-popup-request',
@@ -237,7 +244,7 @@ class FirebaseAuthService {
     }
 
     if (user && !user.isAnonymous) {
-      console.log("Firebase Auth: User authenticated as", user.displayName || user.email || user.uid);
+      console.log("Firebase Auth: parent account signed in");
       store.clearAuthError();
 
       // Evaluate local household status BEFORE writing state.household.parentUser
@@ -258,19 +265,25 @@ class FirebaseAuthService {
       state.household.lastSync = "Cloud Connected";
 
       // 1. CROSS-DEVICE DISCOVERY:
-      // Check if this account already owns an existing household in Firestore
+      // Always ask the cloud which household this account belongs to (UID and email lookups
+      // run in parallel; the UID match wins), so a household switch made on another device is
+      // followed after a reload. The persistent-link throttle only skips the link *write*.
       try {
-        const existingLink = await persistentLink.lookupHouseholdForUser(user.uid) || (user.email ? await persistentLink.lookupHouseholdForUser(user.email) : null);
+        const [uidLink, emailLink] = await Promise.all([
+          persistentLink.lookupHouseholdForUser(user.uid),
+          user.email ? persistentLink.lookupHouseholdForUser(user.email) : Promise.resolve(null)
+        ]);
         if (isStale()) return;
-        if (existingLink && existingLink.householdCode) {
-          const targetCode = existingLink.householdCode.trim().toUpperCase();
+        const existingLink = [uidLink, emailLink].find((link) => normalizeLinkedHouseholdCode(link?.householdCode));
+        if (existingLink) {
+          const targetCode = normalizeLinkedHouseholdCode(existingLink.householdCode);
           const alreadySynced = firestoreSync.currentCode === targetCode && Boolean(firestoreSync.unsubscribe);
           if (!alreadySynced) {
-            console.log(`🏠 Multi-Device Sync: User ${user.email} belongs to Household ${targetCode}. Joining & hydrating all data...`);
+            console.log('🏠 Multi-Device Sync: this account belongs to a household. Joining & hydrating all data...');
             await firestoreSync.joinHousehold(targetCode);
             if (isStale()) return;
           } else {
-            console.log(`🏠 Multi-Device Sync: Already actively synced to Household ${targetCode}; skipping redundant join.`);
+            console.log('🏠 Multi-Device Sync: already synced to this household; skipping redundant join.');
           }
           state.household.syncCode = targetCode;
           state.isAuthenticated = true;
@@ -284,8 +297,14 @@ class FirebaseAuthService {
             displayName: state.household.parentUser.displayName,
             householdCode: targetCode
           };
-          if (!persistentLink.isSessionCurrent || !persistentLink.isSessionCurrent(linkParams)) {
+          const isTargetCurrent = Boolean(
+            persistentLink.isSessionCurrent &&
+            await persistentLink.isSessionCurrent(linkParams)
+          );
+          if (isStale()) return;
+          if (!isTargetCurrent) {
             await persistentLink.establishPersistentLink(linkParams);
+            if (isStale()) return;
           }
           trackEvent('auth_outcome', {
             step: 'ready',
@@ -366,7 +385,7 @@ class FirebaseAuthService {
 
       if (hasConfiguredHousehold) {
         const resolvedCode = (activeHouseholdCode && activeHouseholdCode.length >= 4) ? activeHouseholdCode : 'HERO-8842';
-        console.log(`🛡️ Active household device retained for Household ${resolvedCode || state.household?.name || 'Active'}`);
+        console.log('🛡️ Active household device retained');
         state.household.syncCode = resolvedCode;
         state.isAuthenticated = true;
         state.isHouseholdConfigured = true;

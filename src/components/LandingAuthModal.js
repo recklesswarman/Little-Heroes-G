@@ -1042,6 +1042,8 @@ export function attachLandingAuthModalListeners() {
   if (newHouseholdForm) {
     newHouseholdForm.addEventListener('submit', async (e) => {
       e.preventDefault();
+      if (newHouseholdForm.dataset.submitting === '1') return;
+      const submitBtn = newHouseholdForm.querySelector('button[type="submit"]');
       const famInput = document.getElementById('input-family-name');
       const kidInput = document.getElementById('input-child-name');
 
@@ -1052,16 +1054,23 @@ export function attachLandingAuthModalListeners() {
         step: 'create',
         method: 'create_household'
       });
-      lastTrackedOnboardingStep = null;
-      resetOnboardingDrafts();
-      Sound.fanfare();
-      await store.initNewHousehold({
-        familyName,
-        childName,
-        avatar: selectedAvatar
-      });
 
-      speakRex(`*Happy roar!* Welcome to Little Hero Adventures, ${childName}! Let's be great heroes together!`);
+      newHouseholdForm.dataset.submitting = '1';
+      if (submitBtn) submitBtn.disabled = true;
+      try {
+        resetOnboardingDrafts();
+        await store.initNewHousehold({
+          familyName,
+          childName,
+          avatar: selectedAvatar
+        });
+        lastTrackedOnboardingStep = null;
+        Sound.fanfare();
+        speakRex(`*Happy roar!* Welcome to Little Hero Adventures, ${childName}! Let's be great heroes together!`);
+      } finally {
+        delete newHouseholdForm.dataset.submitting;
+        if (submitBtn) submitBtn.disabled = false;
+      }
     });
   }
 
