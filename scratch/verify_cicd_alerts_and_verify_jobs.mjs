@@ -228,10 +228,10 @@ await check('injecting an HTML response for a JS bundle causes verify_multi_host
     const res = spawnSync(
       'node',
       ['--import', stubFile, 'scratch/verify_multi_host_parity.mjs'],
-      { env: { ...process.env, PARITY_LIVE: '1' }, encoding: 'utf8', timeout: 30000 }
+      { env: { ...process.env, PARITY_LIVE: '1', PARITY_LIVE_DEADLINE_SECONDS: '0' }, encoding: 'utf8', timeout: 30000 }
     );
     assert.equal(res.status, 1, `expected exit code 1 on HTML-for-JS defect, got ${res.status}`);
-    assert.match(res.stderr, /LIVE HOST DEFECTS DETECTED|MULTI-HOST PARITY FAILED/);
+    assert.match(res.stderr, /LIVE HOST\(S\) FAILED|LIVE HOST DEFECTS DETECTED|MULTI-HOST PARITY FAILED/);
   } finally {
     try { unlinkSync(stubFile); } catch { /* ignore */ }
   }

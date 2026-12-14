@@ -86,14 +86,30 @@ jobs:
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
+      # Check the live sites AFTER deploying (never before: a broken live site must not block the deploy that repairs it).
+      # Strict: the step fails if Pages (or the App Hosting site it redirects to) is still wrong after the script's
+      # retries (up to PARITY_LIVE_DEADLINE_SECONDS, kept inside this job's timeout-minutes). It checks content, not
+      # which commit is live, so a newer push that is already live still counts as success.
       - name: Verify the live sites
         env:
           PARITY_LIVE: '1'
+          PARITY_LIVE_HOSTS: 'pages,app-hosting'
+          PARITY_LIVE_DEADLINE_SECONDS: '300'
         run: |
           sleep 45
           node scratch/verify_multi_host_parity.mjs
+
+  alert-verify-failure:
+    needs: verify
+    if: failure()
+    permissions:
+      contents: read
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Notify failure via ntfy
-        if: failure()
         uses: ./.github/actions/notify-ntfy
         with:
           ntfy_url: ${{ secrets.NTFY_URL }}
