@@ -241,7 +241,7 @@ export function renderBedtimeStoryView() {
       </header>
 
       <!-- MAIN CONTENT VIEW ROUTING (Optimized for Phones & Tablets: pb-32 to clear fixed bottom navigation) -->
-      <main class="relative z-10 flex-1 max-w-5xl w-full mx-auto px-3 sm:px-6 py-4 sm:py-6 pb-32 sm:pb-36 flex flex-col justify-start">
+      <section aria-label="Bedtime Story Content" class="relative z-10 flex-1 max-w-5xl w-full mx-auto px-3 sm:px-6 py-4 sm:py-6 pb-32 sm:pb-36 flex flex-col justify-start">
         ${activeViewMode === 'sanctuary' ? renderSanctuaryHub(library, sanctuary, hero, pet, availableMorals) : ''}
         ${activeViewMode === 'story' ? renderStoryStage(session, pet, hero) : ''}
         ${activeViewMode === 'bookshelf' ? renderBookshelfLibrary(library) : ''}
@@ -257,7 +257,7 @@ export function renderBedtimeStoryView() {
             ${renderIcon('arrow_forward', { className: 'text-sm' })}
           </button>
         </div>
-      </main>
+      </section>
 
     </div>
   `;

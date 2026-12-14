@@ -296,7 +296,7 @@ export function renderPetLockerModal() {
                       </div>
                     </div>
 
-                    <button data-equip-item="${item.title}" data-slot="${activeTab}" class="px-4 py-2 rounded-xl font-headline text-xs font-black chunky-btn-sm shrink-0 transition-all ${
+                    <button data-equip-item="${escapeHtml(item.title)}" data-slot="${escapeHtml(activeTab)}" class="px-4 py-2 rounded-xl font-headline text-xs font-black chunky-btn-sm shrink-0 transition-all ${
                       isEquipped
                         ? 'bg-error/20 hover:bg-error/30 text-error border-2 border-error/40'
                         : 'bg-linear-to-r from-amber-500 to-amber-400 text-black shadow-xs hover:brightness-110'
@@ -340,7 +340,10 @@ export function attachPetLockerModalListeners() {
   tabBtns.forEach((btn) => {
     btn.addEventListener('click', () => {
       Sound.click();
-      activeTab = btn.getAttribute('data-slot-tab');
+      const nextTab = btn.getAttribute('data-slot-tab');
+      if (nextTab === 'hat' || nextTab === 'cape' || nextTab === 'aura') {
+        activeTab = nextTab;
+      }
       store.notify();
     });
   });
