@@ -20,17 +20,38 @@ jobs:
       contents: read
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    # Exact tool versions with their release SHA-256s, so the lint result only
+    # changes when someone bumps these lines (never "latest", never curl | bash).
+    env:
+      ACTIONLINT_VERSION: 1.7.12
+      ACTIONLINT_SHA256: 8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8
+      SHELLCHECK_VERSION: 0.12.0
+      SHELLCHECK_SHA256: 28827970d4166f58329182a0593f506ea54b40e34f18414ff43392baff9dc754
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Verify workflow action pins
         run: node scripts/verify-workflow-action-pins.mjs
+      - name: Install pinned actionlint and shellcheck (checksum-verified)
+        run: |
+          set -euo pipefail
+          tools="${RUNNER_TEMP}/workflow-lint-tools"
+          mkdir -p "$tools"
+          cd "$tools"
+          curl -fsSL --retry 3 --retry-all-errors -o actionlint.tar.gz \
+            "https://github.com/rhysd/actionlint/releases/download/v${ACTIONLINT_VERSION}/actionlint_${ACTIONLINT_VERSION}_linux_amd64.tar.gz"
+          echo "${ACTIONLINT_SHA256}  actionlint.tar.gz" | sha256sum -c -
+          tar -xzf actionlint.tar.gz actionlint
+          curl -fsSL --retry 3 --retry-all-errors -o shellcheck.tar.xz \
+            "https://github.com/koalaman/shellcheck/releases/download/v${SHELLCHECK_VERSION}/shellcheck-v${SHELLCHECK_VERSION}.linux.x86_64.tar.xz"
+          echo "${SHELLCHECK_SHA256}  shellcheck.tar.xz" | sha256sum -c -
+          tar -xJf shellcheck.tar.xz --strip-components=1 "shellcheck-v${SHELLCHECK_VERSION}/shellcheck"
+          echo "$tools" >> "$GITHUB_PATH"
       - name: Lint GitHub Actions workflows
-        uses: raven-actions/actionlint@b2c081142d48083ced1b35912160cab58b91b816 # v2.3.0
-        with:
-          shellcheck: true
-          pyflakes: false
-          fail-on-error: true
+        run: |
+          actionlint -version
+          shellcheck --version
+          actionlint -color -shellcheck="$(command -v shellcheck)" -pyflakes=
 
   root-tests:
     permissions:

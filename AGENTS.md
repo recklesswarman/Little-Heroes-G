@@ -15,10 +15,9 @@ Run the equivalent checks locally from the repository root before opening or upd
 npm run lint:workflows
 ```
 Runs `node scripts/verify-workflow-action-pins.mjs` and `actionlint` (with `.github/actionlint.yaml` and `shellcheck` integration when `shellcheck` is installed) across all files in `.github/workflows/`.
-- **Installing `actionlint` (and `shellcheck`) locally**:
-  - macOS (Homebrew): `brew install actionlint shellcheck`
-  - Go: `go install github.com/rhysd/actionlint/cmd/actionlint@latest`
-  - Prebuilt binary: download from [rhysd/actionlint releases](https://github.com/rhysd/actionlint/releases) (and install `shellcheck` via your package manager, e.g. `sudo apt-get install shellcheck`).
+- CI uses actionlint `1.7.12` and shellcheck `0.12.0`, downloaded from their GitHub releases and checked against the SHA-256s pinned in the `workflow-lint` job (`ACTIONLINT_*` / `SHELLCHECK_*` env). Use the same versions locally so results match:
+  - Prebuilt binary: download `v1.7.12` from [rhysd/actionlint releases](https://github.com/rhysd/actionlint/releases/tag/v1.7.12) and check it against that release's `actionlint_1.7.12_checksums.txt`; shellcheck `v0.12.0` from [koalaman/shellcheck releases](https://github.com/koalaman/shellcheck/releases/tag/v0.12.0).
+  - Go: `go install github.com/rhysd/actionlint/cmd/actionlint@v1.7.12`
 
 ### 1. Root Tests (`root-tests`)
 - **Full suite (default, continue-and-summarize)**:
@@ -109,7 +108,7 @@ node scratch/verify_cloudflare_worker_origin.mjs
 ## GitHub Actions Pinning & Linting Policy
 
 - Every remote `uses:` reference in `.github/workflows/*.yml` **must** be pinned to an exact 40-character lowercase hexadecimal commit SHA with a trailing version comment (for example, `uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0`).
-- The `workflow-lint` job in `.github/workflows/ci.yml` runs `node scripts/verify-workflow-action-pins.mjs` and `actionlint` (with `shellcheck` enabled and `.github/actionlint.yaml` for the self-hosted `pi` runner label) on every pull request targeting `main`, and is required by the `test` aggregator check.
+- The `workflow-lint` job in `.github/workflows/ci.yml` runs `node scripts/verify-workflow-action-pins.mjs` and a pinned, checksum-verified `actionlint` (with a pinned `shellcheck` and `.github/actionlint.yaml` for the self-hosted `pi` runner label) on every pull request targeting `main`, and is required by the `test` aggregator check.
 - Run `npm run lint:workflows` locally before pushing any workflow edits.
 - Weekly dependency and GitHub Actions SHA updates are automated via `.github/dependabot.yml`.
 

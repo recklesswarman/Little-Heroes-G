@@ -1,3 +1,5 @@
+# Only extra runner label: deploy-pi.yml runs on the self-hosted Raspberry Pi
+# runner ([self-hosted, pi]). No other actionlint checks are ignored.
 self-hosted-runner:
   labels:
     - pi
