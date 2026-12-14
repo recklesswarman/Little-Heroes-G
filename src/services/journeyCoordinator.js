@@ -15,7 +15,22 @@
 
 import { WORLD_BIOMES, PATH_OF_VALOR_WAYPOINTS } from '../data/worldMapData.js';
 import { PETS_DATABASE } from '../data/petsData.js';
-import { ADVENTURE_GAMES } from '../data/learningGamesData.js';
+import { getCatalog } from '../state/storeCatalogs.js';
+
+const LEARNING_GAME_SUBJECTS_FALLBACK = [
+  { id: 'phonics_forest', subject: 'Phonics & Reading' },
+  { id: 'number_galaxy', subject: 'Math & Numbers' },
+  { id: 'shape_kingdom', subject: 'Geometry & Shapes' },
+  { id: 'emotion_safari', subject: 'Social-Emotional & Feelings' },
+  { id: 'science_lab', subject: 'Science & Nature' },
+  { id: 'counting_castle', subject: 'Math & Numbers' },
+  { id: 'shape_shifter', subject: 'Geometry & Shapes' },
+  { id: 'rex_reading_rocket', subject: 'Reading Skills (Grade Level)' },
+  { id: 'rex_math_mountain', subject: 'Math Skills (Grade Level)' },
+  { id: 'rex_read_along', subject: 'Reading Out Loud (Grade Level)' },
+  { id: 'rex_word_wall', subject: 'Sight Words & Phonics (Grade Level)' },
+  { id: 'rex_number_dash', subject: 'Math Facts (Grade Level)' }
+];
 
 export const JOURNEY_PHASES = [
   {
@@ -506,9 +521,10 @@ export function buildAiMicroQuestPayload(storeOrState, options = {}) {
 
   // Learning gaps: subjects from ADVENTURE_GAMES with 0 or < 2 stars in gameMasteryMap
   const masteryMap = state.gameMasteryMap || {};
+  const adventureGames = getCatalog('learningGames')?.ADVENTURE_GAMES || LEARNING_GAME_SUBJECTS_FALLBACK;
   const learningGaps = Array.from(
     new Set(
-      ADVENTURE_GAMES.filter((g) => (masteryMap[g.id]?.stars || 0) < 2)
+      adventureGames.filter((g) => (masteryMap[g.id]?.stars || 0) < 2)
         .map((g) => g.subject)
         .filter(Boolean)
     )

@@ -619,6 +619,33 @@ await test('benchmark (1,000 historical task_logs + 200 bedtime_stories): >95% f
   console.log('');
 });
 
+await test('ledger-created household (no kids on the doc): Admin reader takes names from heroes/{heroId}', async () => {
+  const snapOf = (items) => ({ empty: items.length === 0, docs: items.map((it) => ({ id: it.id, data: () => ({ ...it }) })) });
+  const reads = [];
+  const hRef = {
+    async get() { return { exists: true, data: () => ({ ledgerMode: 'authoritative', householdName: 'New Family' }) }; },
+    collection(name) {
+      if (name === 'public') {
+        return { doc: () => ({ async get() { return { exists: true, data: () => ({ heroes: { hero_1: { coins: 7, points: 3, level: 2 } } }) }; } }) };
+      }
+      return {
+        where() { return this; },
+        async get() {
+          reads.push(name);
+          return name === 'heroes' ? snapOf([{ id: 'hero_1', name: 'Nova', role: 'Explorer', avatar: 'a.png' }]) : snapOf([]);
+        }
+      };
+    }
+  };
+  const db = { collection: () => ({ doc: () => hRef }) };
+  const state = await fetchHouseholdWithAdmin(db, 'HERO-NEW1');
+  assert.ok(reads.includes('heroes'), 'heroes subcollection read');
+  assert.equal(state.heroes.length, 1);
+  assert.equal(state.heroes[0].name, 'Nova', 'name from heroes/{heroId}, not the hero id');
+  assert.equal(state.heroes[0].title, 'Explorer');
+  assert.equal(state.heroes[0].coins, 7, 'balances still from walletSummary');
+});
+
 if (failures) {
   console.error(`\n❌ ${failures} check(s) failed`);
   process.exit(1);

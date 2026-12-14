@@ -14,7 +14,7 @@
 
 import { store } from '../state/store.js';
 import { registerCatalog } from '../state/storeCatalogs.js';
-import { renderTabList, attachTabListKeyboard } from '../utils/ariaControls.js';
+import { renderTabList, attachTabListKeyboard, announceStatus } from '../utils/ariaControls.js';
 import { mathVisualSvg } from '../../shared/mathVisuals.js';
 import { Sound } from '../audio/sfx.js';
 import { escapeHtml } from '../utils/escapeHtml.js';
@@ -412,13 +412,16 @@ function getCategoryMeta(category) {
 }
 
 function renderSourceTag(wp) {
+  const tags = [];
+  if (wp?.isPriorityFocus) {
+    tags.push(`<span class="px-1.5 py-0.2 rounded-full text-[9px] font-extrabold bg-emerald-500/20 text-emerald-300 border border-emerald-400/45" data-priority-focus="true">PRIORITY FOCUS</span>`);
+  }
   if (wp?.sourceType === 'calendar') {
-    return `<span class="px-1.5 py-0.2 rounded-full text-[9px] font-extrabold bg-amber-500/15 text-amber-300 border border-amber-400/40">CALENDAR TONIGHT</span>`;
+    tags.push(`<span class="px-1.5 py-0.2 rounded-full text-[9px] font-extrabold bg-amber-500/15 text-amber-300 border border-amber-400/40">CALENDAR TONIGHT</span>`);
+  } else if (wp?.sourceType === 'custom') {
+    tags.push(`<span class="px-1.5 py-0.2 rounded-full text-[9px] font-extrabold bg-cyan-500/15 text-cyan-300 border border-cyan-400/40">CUSTOM</span>`);
   }
-  if (wp?.sourceType === 'custom') {
-    return `<span class="px-1.5 py-0.2 rounded-full text-[9px] font-extrabold bg-cyan-500/15 text-cyan-300 border border-cyan-400/40">CUSTOM</span>`;
-  }
-  return '';
+  return tags.join(' ');
 }
 
 function renderTodaysPathTab(hero, activePet, mapState, waypoints = []) {
@@ -1256,6 +1259,9 @@ export function attachWorldAdventureMapListeners() {
         const miss = activeAdaptiveSession.recordWrongAnswer();
         store.recordSkillAttempt({ skillKey: miss.skillKey, firstTryCorrect: false, missedCount: 1 });
         btn.classList.add('border-amber-400', 'text-amber-300', 'animate-shake');
+        if (miss?.hint) {
+          announceStatus(`Rex's hint: ${miss.hint}`, { politeness: 'polite' });
+        }
         store.notify();
       }
     });
