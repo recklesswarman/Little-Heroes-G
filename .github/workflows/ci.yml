@@ -15,6 +15,23 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  workflow-lint:
+    permissions:
+      contents: read
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Verify workflow action pins
+        run: node scripts/verify-workflow-action-pins.mjs
+      - name: Lint GitHub Actions workflows
+        uses: raven-actions/actionlint@b2c081142d48083ced1b35912160cab58b91b816 # v2.3.0
+        with:
+          shellcheck: true
+          pyflakes: false
+          fail-on-error: true
+
   root-tests:
     permissions:
       contents: read
@@ -125,6 +142,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     needs:
+      - workflow-lint
       - root-tests
       - root-lint-build
       - functions
@@ -133,16 +151,19 @@ jobs:
     steps:
       - name: Verify required CI jobs succeeded
         env:
+          WORKFLOW_LINT_RESULT: ${{ needs.workflow-lint.result }}
           ROOT_TESTS_RESULT: ${{ needs.root-tests.result }}
           ROOT_LINT_BUILD_RESULT: ${{ needs.root-lint-build.result }}
           FUNCTIONS_RESULT: ${{ needs.functions.result }}
           FUNCTIONS_LEDGER_RESULT: ${{ needs.functions-ledger.result }}
         run: |
+          echo "workflow-lint: ${WORKFLOW_LINT_RESULT}"
           echo "root-tests: ${ROOT_TESTS_RESULT}"
           echo "root-lint-build: ${ROOT_LINT_BUILD_RESULT}"
           echo "functions: ${FUNCTIONS_RESULT}"
           echo "functions-ledger: ${FUNCTIONS_LEDGER_RESULT}"
-          if [ "${ROOT_TESTS_RESULT}" != "success" ] || \
+          if [ "${WORKFLOW_LINT_RESULT}" != "success" ] || \
+             [ "${ROOT_TESTS_RESULT}" != "success" ] || \
              [ "${ROOT_LINT_BUILD_RESULT}" != "success" ] || \
              [ "${FUNCTIONS_RESULT}" != "success" ] || \
              [ "${FUNCTIONS_LEDGER_RESULT}" != "success" ]; then

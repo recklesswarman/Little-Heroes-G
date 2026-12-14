@@ -6,9 +6,19 @@ This repository enforces local parity with GitHub Actions CI so changes are veri
 
 ## Local CI Verification Commands
 
-Pull requests targeting `main` run `.github/workflows/ci.yml`, which executes `root-tests`, `root-lint-build`, `functions`, `functions-ledger`, `ledger-emulator`, and `agy-service` in parallel and aggregates the first four under the required `test` status check.
+Pull requests targeting `main` run `.github/workflows/ci.yml`, which executes `workflow-lint`, `root-tests`, `root-lint-build`, `functions`, `functions-ledger`, `ledger-emulator`, and `agy-service` in parallel and aggregates the first five under the required `test` status check.
 
 Run the equivalent checks locally from the repository root before opening or updating a pull request:
+
+### 0. Workflow Lint (`workflow-lint`)
+```bash
+npm run lint:workflows
+```
+Runs `node scripts/verify-workflow-action-pins.mjs` and `actionlint` (with `.github/actionlint.yaml` and `shellcheck` integration when `shellcheck` is installed) across all files in `.github/workflows/`.
+- **Installing `actionlint` (and `shellcheck`) locally**:
+  - macOS (Homebrew): `brew install actionlint shellcheck`
+  - Go: `go install github.com/rhysd/actionlint/cmd/actionlint@latest`
+  - Prebuilt binary: download from [rhysd/actionlint releases](https://github.com/rhysd/actionlint/releases) (and install `shellcheck` via your package manager, e.g. `sudo apt-get install shellcheck`).
 
 ### 1. Root Tests (`root-tests`)
 - **Full suite (default, continue-and-summarize)**:
@@ -96,10 +106,11 @@ node scratch/verify_cloudflare_worker_origin.mjs
 - Pull requests without the label show the `preview` job as skipped; that is expected and is not a failing check.
 - Local check: `node scratch/verify_pr_preview_opt_in.mjs`.
 
-## GitHub Actions Pinning Policy
+## GitHub Actions Pinning & Linting Policy
 
 - Every remote `uses:` reference in `.github/workflows/*.yml` **must** be pinned to an exact 40-character lowercase hexadecimal commit SHA with a trailing version comment (for example, `uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0`).
-- The `root-lint-build` job in `.github/workflows/ci.yml` runs `node scripts/verify-workflow-action-pins.mjs` on every pull request targeting `main` and fails fast if any unpinned tag is introduced.
+- The `workflow-lint` job in `.github/workflows/ci.yml` runs `node scripts/verify-workflow-action-pins.mjs` and `actionlint` (with `shellcheck` enabled and `.github/actionlint.yaml` for the self-hosted `pi` runner label) on every pull request targeting `main`, and is required by the `test` aggregator check.
+- Run `npm run lint:workflows` locally before pushing any workflow edits.
 - Weekly dependency and GitHub Actions SHA updates are automated via `.github/dependabot.yml`.
 
 ## Testing Conventions
