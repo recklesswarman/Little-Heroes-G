@@ -208,6 +208,8 @@ const testFiles = [
   'scratch/verify_ledger_bug_repro.mjs',
   // Phase 1: Shared ledger core (curves, ids, double-entry planner, no-float check, functions-ledger sync):
   'scratch/verify_ledger_core.mjs',
+  // Canonical task alias groups match the old local copies for every caller (PR #365):
+  'scratch/verify_task_alias_old_vs_new.mjs',
   'scratch/verify_ledger_core_sync.mjs',
   'scratch/verify_fallback_micro_quests_sync.mjs',
   // Phase 3: Client wallet service, ledger write paths, outbox, per-kid HQ & static balance-mutation guard:
