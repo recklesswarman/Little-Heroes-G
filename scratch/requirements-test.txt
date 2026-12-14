@@ -1,0 +1,5 @@
+# Python packages `npm test` needs (CI root-tests job and the refresh-story-seeds pre-PR gate).
+# scratch/verify_pi_voice_extras.mjs runs scratch/fixtures/check_voice_extras.py, which imports
+# scripts/pi/voice-extras/voice_extras.py; that needs numpy (kokoro_onnx and soundfile are stubbed).
+# Python 3.12. Keep this an exact `==` pin so the nightly security fix can bump it.
+numpy==2.5.5
