@@ -680,6 +680,66 @@ console.log('\n--- 9. ParentPortalView escapes cloud-synced household fields acr
   }
 }
 
+console.log('\n--- 10. ParentPortalView escapes synced hero ids/stats, sync code and device entries ---');
+{
+  const state = store.getState();
+  const saved = { heroes: state.heroes, household: state.household, devices: state.devices };
+  try {
+    state.heroes = [
+      {
+        id: 'hk1" data-xss-canary="heroid',
+        name: 'Nova',
+        role: 'Explorer',
+        avatar: 'https://example.invalid/avatar.png',
+        level: '<b data-xss-canary="hlevel">3</b>',
+        streak: '<b data-xss-canary="hstreak">4</b>',
+        coins: '<b data-xss-canary="kcoins">34</b>',
+        points: '<b data-xss-canary="kpts">12</b>',
+        screenTimeMinutes: '<b data-xss-canary="banked">45</b>',
+        bedtimeCurfew: '<b data-xss-canary="curfew">8pm</b>',
+        screenTimeRate: '<b data-xss-canary="strate">2</b>'
+      }
+    ];
+    state.household = {
+      ...(state.household || {}),
+      name: 'Fam',
+      syncCode: '<b data-xss-canary="synccode">HERO-1</b>',
+      linkedDevices: '<b data-xss-canary="linked">2</b>'
+    };
+    state.devices = {
+      'dev1" data-xss-canary="devid': { name: 'Tablet', icon: '<b data-xss-canary="devicon">x</b>', lastSeen: new Date().toISOString() }
+    };
+
+    setActiveAdminTab('kids');
+    const kidsHtml = renderParentPortalView();
+    assert(!kidsHtml.includes('<b data-xss-canary="synccode">'), 'Parent Portal escapes household.syncCode');
+    assert(kidsHtml.includes('&lt;b data-xss-canary=&quot;synccode&quot;&gt;HERO-1&lt;/b&gt;') && !kidsHtml.includes('&amp;lt;b data-xss-canary'), 'Parent Portal shows sync code escaped exactly once');
+    assert(!kidsHtml.includes('<b data-xss-canary="hlevel">') && !kidsHtml.includes('<b data-xss-canary="hstreak">'), 'Kids tab escapes hero level and streak');
+    assert(!kidsHtml.includes('<b data-xss-canary="kcoins">') && !kidsHtml.includes('<b data-xss-canary="kpts">'), 'Kids tab escapes hero coins and points');
+    assert(!kidsHtml.includes('data-kid-id="hk1" data-xss-canary="heroid"') && !kidsHtml.includes('data-switch-hero-id="hk1" data-xss-canary="heroid"'), 'Kids tab escapes hero id in edit/delete/switch buttons');
+
+    setActiveAdminTab('screentime');
+    const stHtml = renderParentPortalView();
+    assert(!stHtml.includes('data-screentime-kid="hk1" data-xss-canary="heroid"') && !stHtml.includes('data-screentime-bonus="hk1" data-xss-canary="heroid"') && !stHtml.includes('data-screentime-deduct="hk1" data-xss-canary="heroid"'), 'Screen Time tab escapes hero id in pills and bonus/deduct buttons');
+    assert(!stHtml.includes('<b data-xss-canary="banked">') && !stHtml.includes('<b data-xss-canary="curfew">') && !stHtml.includes('<b data-xss-canary="strate">'), 'Screen Time tab escapes banked minutes, curfew and rate');
+
+    setActiveAdminTab('reports');
+    const reportsHtml = renderParentPortalView();
+    assert(!reportsHtml.includes('data-report-kid="hk1" data-xss-canary="heroid"'), 'Reports tab escapes hero id in kid pills');
+  } finally {
+    Object.assign(state, saved);
+    setActiveAdminTab('approvals');
+  }
+  const { readFileSync } = await import('node:fs');
+  const portal = readFileSync(new URL('../src/views/ParentPortalView.js', import.meta.url), 'utf8');
+  assert(!/<option value="\$\{h\.id\}"/.test(portal), 'Studio target-hero select escapes hero id');
+  // The household devices card is collapsed by default, so its synced fields are checked in the source.
+  assert(!/\$\{state\.household\.linkedDevices/.test(portal), 'Household card escapes household.linkedDevices');
+  assert(!/>\$\{devIcon\}</.test(portal), 'Household devices card escapes synced device icon');
+  assert(!/(title|data-revoke-device|data-remove-device)="\$\{devId\}"/.test(portal) && !/ID: \$\{devId/.test(portal), 'Household devices card escapes synced device id in title, text and revoke/remove attributes');
+  assert(!/value="\$\{editingKid\.(level|coins|points)/.test(portal), 'Edit Kid modal escapes level, coins and points input values');
+}
+
 console.log('\n(ParentPortalView.js:3775 and ShopView.js:491 were fixed the same way -- verified by direct');
 console.log(' code inspection; not re-exercised here since both require simulating extra UI state/clicks.)');
 
