@@ -6,7 +6,7 @@ This repository enforces local parity with GitHub Actions CI (`.github/workflows
 
 ## Prerequisites
 
-- **Node.js 22** (required for root app, `functions/`, `functions-ledger/`, and `cloudflare-worker/`)
+- **Node.js 22** (22.22.1 or later for the `lint-staged` pre-commit hook; required for root app, `functions/`, `functions-ledger/`, and `cloudflare-worker/`)
 - **Python 3.12 with `numpy`** (required by `scratch/fixtures/check_voice_extras.py`, executed during `npm test`, and for `little-heroes-agy-service/`):
   ```bash
   python -m pip install --quiet numpy
@@ -15,7 +15,7 @@ This repository enforces local parity with GitHub Actions CI (`.github/workflows
 
 ## Pre-Commit Hooks (Husky + lint-staged)
 
-Running `npm install` at the repository root automatically installs Git hooks via Husky (`prepare` script in `package.json`). On every `git commit`, `.husky/pre-commit` runs `npx lint-staged` in strict mode (any non-zero exit code aborts the commit) with path-scoped checks defined in `lint-staged.config.js`:
+Running `npm install` / `npm ci` at the repository root installs the Git hook via Husky (`prepare` runs `scripts/install-git-hooks.mjs`). That script does nothing, and never fails the install, in CI (`CI` set), with `HUSKY=0`, without a `.git` directory (Firebase App Hosting's Cloud Build) or without husky (`npm ci --omit=dev`). On every `git commit`, `.husky/pre-commit` runs `npx --no -- lint-staged` (any non-zero exit code aborts the commit) with path-scoped checks defined in `lint-staged.config.js`.
 
 - **Root JavaScript files (`*.{js,mjs,cjs}`, excluding sub-packages)**: `node --check <file>` on each staged file
 - **`functions/**/*.{js,ts}`**: `npm --prefix functions run lint`

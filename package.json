@@ -19,7 +19,7 @@
     "lint:workflows": "node scripts/verify-workflow-action-pins.mjs && actionlint -pyflakes=",
     "preview": "vite preview --host 0.0.0.0 --port 3000",
     "test": "node scratch/run_all_tests.js",
-    "prepare": "husky || true"
+    "prepare": "node scripts/install-git-hooks.mjs"
   },
   "dependencies": {
     "@dicebear/adventurer": "^9.4.2",

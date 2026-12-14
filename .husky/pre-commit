@@ -1,2 +1,1 @@
-set -e
-npx lint-staged
+npx --no -- lint-staged
