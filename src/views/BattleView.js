@@ -16,6 +16,7 @@ import { speakHype, maybeSpeakIdleEncouragement, resetAnnouncerHitCounter } from
 import { resolveSettingValue } from '../data/parentSettingsSchema.js';
 import { sensorPermissionService } from '../services/sensorPermissionService.js';
 import { renderPermissionPrimerCard } from '../components/PermissionPrimerCard.js';
+import { resolveHeroPersonalization, formatInterestEncouragement } from '../../shared/heroPersonalization.js';
 import { renderToggleGroup, announceStatus } from '../utils/ariaControls.js';
 import { battleMediaController } from '../services/battleMediaController.js';
 
@@ -41,8 +42,8 @@ const BATTLE_DIFFICULTY = {
   hard: { bombIntervalMs: 13000, autoAssistIdleMs: 2400 }
 };
 function getDifficultyTier(hero) {
-  const tier = hero?.gameDifficulty;
-  return ['easy', 'medium', 'hard'].includes(tier) ? tier : 'medium';
+  const parentSettings = typeof store.getState === 'function' ? store.getState()?.parentSettings : null;
+  return resolveHeroPersonalization(hero, parentSettings).gameDifficulty;
 }
 
 // Resolves the currently-selected kid's id the same way across every call
@@ -587,6 +588,8 @@ export function renderBattleView() {
   const hygieneKidId = hygieneKid?.id || (store.getSelectedKidId ? store.getSelectedKidId() : store.getState().selectedKidId);
   const showFlossBadge = hygieneKidId ? store.isHygieneReminderActive(hygieneKidId, 'floss') : false;
   const showMouthwashBadge = hygieneKidId ? store.isHygieneReminderActive(hygieneKidId, 'mouthwash') : false;
+  const parentSettings = typeof store.getState === 'function' ? store.getState()?.parentSettings : null;
+  const battleEncouragement = formatInterestEncouragement(hygieneKid, 'battle', parentSettings);
 
   // List of primary hygiene bosses for bottom villain dock
   const availableVillains = HYGIENE_BOSSES.map(b => ({
@@ -744,6 +747,12 @@ export function renderBattleView() {
                 </div>
               </div>
             `}
+            ${battleEncouragement ? `
+              <div data-interest-encouragement="battle" class="relative z-20 w-full bg-emerald-950/85 border border-emerald-400/50 px-3.5 py-1 rounded-full flex items-center justify-center gap-1.5 pointer-events-none shadow-sm">
+                <span class="text-xs shrink-0">✨</span>
+                <span class="text-[11px] font-bold text-emerald-200 truncate">${escapeHtml(battleEncouragement)}</span>
+              </div>
+            ` : ''}
 
             <!-- Live Announcer Caption Banner (WCAG 2.2 SC 1.2.1 / SC 4.1.3) -->
             <div id="battle-hype-caption" role="status" aria-live="polite" aria-atomic="true" class="relative z-20 w-full flex justify-center pointer-events-none">
