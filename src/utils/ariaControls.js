@@ -216,3 +216,12 @@ export function attachTabListKeyboard(containerId, onSelect) {
     }
   });
 }
+
+// The shared live-region announcer lives in liveAnnouncer.js; re-exported here so views
+// that already import their ARIA helpers from this module keep one import.
+export {
+  LIVE_REGION_POLITE_ID,
+  LIVE_REGION_ASSERTIVE_ID,
+  initLiveRegions,
+  announceStatus
+} from './liveAnnouncer.js';
