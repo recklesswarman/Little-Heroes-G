@@ -13,6 +13,7 @@
  * 7. Runs cleanupPreCutoverSnapshot and verifies snapshot deletion.
  */
 
+import './_require_firestore_emulator.mjs'; // must stay first: refuses to run outside the emulator
 import fs from 'node:fs';
 import path from 'node:path';
 import assert from 'node:assert/strict';

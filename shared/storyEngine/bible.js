@@ -3,7 +3,7 @@
 // chapter request, so the server stays stateless. Anything arriving from a client or an LLM is
 // re-normalized here -- never trusted.
 
-import { cleanField } from './safety.js';
+import { cleanField, matchesAvoidTopic } from './safety.js';
 import { slug } from './json.js';
 import { pickUnusedCombo, PROBLEM_TYPES, TWIST_TYPES, cleanProblemType, cleanTwistType } from './ledger.js';
 import { reservedFriendNames, friendNameIdeas } from './friendNames.js';
@@ -260,6 +260,18 @@ export function buildBiblePrompt(request, { recentTitles = [], recentArchetypes 
   if (request.realm) suggestions.push(`Setting idea: ${request.realm.name} (${request.realm.subtitle || ''})`);
   if (request.moral) suggestions.push(`Gentle lesson idea: ${request.moral.name} - ${request.moral.moralGuidance || ''}`);
   if (request.customWish) suggestions.push(`Parent's wish: ${request.customWish}`);
+  const avoidList = Array.isArray(request.avoidTopics) ? request.avoidTopics : [];
+  const rawInterests = Array.isArray(request.heroInterests) ? request.heroInterests : (Array.isArray(request.interests) ? request.interests : []);
+  const safeInterests = rawInterests
+    .map(i => cleanField(typeof i === 'string' ? i : '', 24, { avoidTopics: avoidList }))
+    .filter(i => i && !matchesAvoidTopic(i, avoidList))
+    .slice(0, 8);
+  if (safeInterests.length) suggestions.push(`Hero's favorite interests (optional story spark): ${safeInterests.join(', ')}`);
+  const safeFocusHabits = (Array.isArray(request.focusHabits) ? request.focusHabits : [])
+    .map(h => cleanField(typeof h === 'string' ? h.replace(/_/g, ' ') : '', 40, { avoidTopics: avoidList }))
+    .filter(h => h && !matchesAvoidTopic(h, avoidList))
+    .slice(0, 6);
+  if (safeFocusHabits.length) suggestions.push(`Hero's focus habits (optional gentle nod): ${safeFocusHabits.join(', ')}`);
   if (request.daytimeAccomplishments?.length) suggestions.push(`Today's daytime accomplishments (optional gentle nod): ${request.daytimeAccomplishments.join(', ')}`);
   if (request.petExpeditions?.length) suggestions.push(`Today's companion expeditions (optional gentle nod): ${request.petExpeditions.join(', ')}`);
   if (request.equippedGear) suggestions.push(`Hero's equipped gear (optional fun prop): ${request.equippedGear}`);
