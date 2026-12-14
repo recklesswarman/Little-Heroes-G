@@ -302,6 +302,10 @@ const testFiles = [
   'scratch/verify_security_remediate_audit.mjs',
   // Accessibility: shared semantic accent button & badge contrast utilities (WCAG 2.2 SC 1.4.3):
   'scratch/verify_accent_button_contrast.mjs',
+  // Battle media controller (immediate start, YouTube PiP offline fallback, audio arbitration, victory teardown):
+  'scratch/verify_battle_media_controller.mjs',
+  // Centralized route manifest, History API & title sync, and compact mobile chrome:
+  'scratch/verify_route_manifest_and_mobile_chrome.mjs',
   // Dependabot ecosystem groups, peer-conflict major ignores, and auto-rebase workflow:
   'scratch/verify_dependabot_config_and_rebase.mjs'
 ];
