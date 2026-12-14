@@ -151,6 +151,9 @@ export class ArcadeModal {
 
     const root = document.createElement('div');
     root.id = 'arcade-modal-root';
+    root.setAttribute('role', 'dialog');
+    root.setAttribute('aria-modal', 'true');
+    root.setAttribute('aria-label', 'Arcade game');
     root.className = 'fixed inset-0 z-50 bg-[#09141e]/95 backdrop-blur-md flex items-center justify-center p-4 animate-fade-in select-none';
 
     const lockMsg = store.getScreenTimeLockMessage ? store.getScreenTimeLockMessage(this.hero) : 'Time for bedtime!';
@@ -193,6 +196,9 @@ export class ArcadeModal {
 
     const root = document.createElement('div');
     root.id = 'arcade-modal-root';
+    root.setAttribute('role', 'dialog');
+    root.setAttribute('aria-modal', 'true');
+    root.setAttribute('aria-label', 'Arcade game');
     root.className = 'fixed inset-0 z-50 bg-[#09141e]/98 backdrop-blur-md flex flex-col animate-fade-in select-none';
 
     const petName = this.activePet ? escapeHtml(this.activePet.name) : 'Companion';
@@ -239,7 +245,7 @@ export class ArcadeModal {
       </header>
 
       <!-- Main Canvas Viewport Container -->
-      <main id="arcade-viewport" class="relative flex-1 w-full flex items-center justify-center p-2 sm:p-4 overflow-hidden">
+      <div id="arcade-viewport" class="relative flex-1 w-full flex items-center justify-center p-2 sm:p-4 overflow-hidden">
         <canvas id="arcade-canvas" tabindex="0" role="application" aria-label="${escapeHtml(this.meta.title)} interactive game canvas" class="block rounded-2xl shadow-2xl border-2 border-secondary/30 touch-none max-w-full max-h-full focus-visible:ring-2 focus-visible:ring-cyan-400"></canvas>
 
         <!-- Overlays (Pause, Game Over) -->
@@ -272,7 +278,7 @@ export class ArcadeModal {
         <div id="arcade-touch-controls" class="absolute bottom-4 left-0 right-0 px-6 flex justify-between items-center pointer-events-none z-10">
           <!-- Populated if game requires explicit buttons -->
         </div>
-      </main>
+      </div>
     `;
 
     document.body.appendChild(root);
