@@ -73,6 +73,18 @@ assert(store.state.household.syncCode === initResult.syncCode, 'store.state.hous
 console.log('\n--- 3. firestoreSync.joinHousehold requireExisting checks (NOT_FOUND, TIMEOUT, existing 13-char & legacy 9-char) ---');
 const origFetchDoc = firestoreSync._fetchHouseholdDoc;
 setCallableForTest(async () => ({ joined: true, alreadyMember: false, role: 'member' }));
+// joinHousehold clears this device's revocation flag with updateDoc after the lookup. Under Node
+// Firestore points at an unreachable emulator (never the live project), where that write would
+// wait forever, so record it instead.
+const origUpdateDoc = firestoreSync._updateDoc;
+const revocationWrites = [];
+firestoreSync._updateDoc = async (ref, data) => { revocationWrites.push({ ref, data }); };
+// A successful join also links the signed-in parent's session (a Firestore write); record it too.
+const origEstablishLink = store.persistentLinkService?.establishPersistentLink;
+const linkCalls = [];
+if (store.persistentLinkService) {
+  store.persistentLinkService.establishPersistentLink = async (args) => { linkCalls.push(args); return { success: true }; };
+}
 
 // Reset to unconfigured stranger state
 store.state.isAuthenticated = false;
@@ -111,6 +123,8 @@ firestoreSync.startSync = (code, cb) => {
 const valid13Res = await store.joinExistingHousehold('  hero-8k4m9p2x  ');
 assert(valid13Res.success === true, '13-character whitespace-padded code connects to matching household');
 assert(store.state.household.syncCode === 'HERO-8K4M9P2X', 'Normalized 13-char code is saved in store');
+assert(!store.persistentLinkService || linkCalls.some((c) => c.householdCode === 'HERO-8K4M9P2X'), 'Join links the parent session to the joined household');
+assert(revocationWrites.some((w) => w.ref?.path === 'households/HERO-8K4M9P2X'), 'Join clears this device\'s revocation on the joined household doc');
 assert(store.state.isHouseholdConfigured === true && store.state.isAuthenticated === true, 'Valid join configures household and authenticates device');
 
 // 3d. Legacy 9-char code -> backward-compatible success
@@ -144,6 +158,8 @@ assert(store.state.household.syncCode === '', 'store.joinExistingHousehold does 
 
 firestoreSync._fetchHouseholdDoc = origFetchDoc;
 setCallableForTest(null);
+firestoreSync._updateDoc = origUpdateDoc;
+if (store.persistentLinkService && origEstablishLink) store.persistentLinkService.establishPersistentLink = origEstablishLink;
 firestoreSync.startSync = origStartSync;
 firestoreSync.pushStateToCloud = origPushState;
 
