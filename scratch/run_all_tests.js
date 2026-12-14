@@ -302,6 +302,8 @@ const testFiles = [
   'scratch/verify_security_remediate_audit.mjs',
   // Accessibility: shared semantic accent button & badge contrast utilities (WCAG 2.2 SC 1.4.3):
   'scratch/verify_accent_button_contrast.mjs',
+  // Battle media controller (immediate start, YouTube PiP offline fallback, audio arbitration, victory teardown):
+  'scratch/verify_battle_media_controller.mjs',
   // Centralized route manifest, History API & title sync, and compact mobile chrome:
   'scratch/verify_route_manifest_and_mobile_chrome.mjs',
   // Accessible battle PiP controls, mute sync, and live announcer captions (WCAG 2.2 SC 1.4.2, 1.2.1, 1.2.2, 4.1.2):

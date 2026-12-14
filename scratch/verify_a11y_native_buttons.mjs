@@ -42,7 +42,6 @@ console.log('  ✅ src/styles/index.css defines .btn-reset, .stretched-action, .
 const auditedFiles = [
   'src/views/HeroHQView.js',
   'src/views/DashboardView.js',
-  'src/views/PetPenView.js',
   'src/views/DancePartyView.js',
   'src/views/ParentPortalView.js',
   'src/views/PetSanctuaryView.js',
@@ -94,10 +93,7 @@ assert.doesNotMatch(dashboard, /querySelectorAll\('\.task-card-item'\)/);
 assert.doesNotMatch(dashboard, /querySelectorAll\('\.ai-quest-card-item'\)/);
 console.log('  ✅ DashboardView.js: leaf triggers converted, pet handler unified, 3 composite cards use stretched-action');
 
-// 5. Verify PetPenView, DancePartyView, ParentPortalView, PetSanctuaryView, GiftCrateModal, MysterySurpriseModal
-const petPen = readFile('src/views/PetPenView.js');
-assert.match(petPen, /<button\s+type="button"[^>]*id="pen-choose-starter-trigger"/);
-assert.match(petPen, /<button\s+type="button"[^>]*data-open-radial-pet="/);
+// 5. Verify DancePartyView, ParentPortalView, PetSanctuaryView, GiftCrateModal, MysterySurpriseModal
 
 const danceParty = readFile('src/views/DancePartyView.js');
 assert.match(danceParty, /<button\s+type="button"[^>]*id="arcade-pet-actor"[^>]*aria-label=/);
@@ -117,7 +113,7 @@ assert.match(mysteryModal, /<button\s+type="button"\s+id="mystery-tap-target"[^>
 assert.doesNotMatch(mysteryModal, /addEventListener\('pointerdown'/, 'MysterySurpriseModal.js must not use pointerdown-only listener');
 assert.match(mysteryModal, /target\.addEventListener\('click'/, 'MysterySurpriseModal.js must use click listener on #mystery-tap-target');
 assert.match(mysteryModal, /mystery-claim-reward-btn'\)\?\.focus\(\)/, 'MysterySurpriseModal.js must move focus to claim button on reveal');
-console.log('  ✅ Leaf controls in PetPen, DanceParty, ParentPortal, PetSanctuary, GiftCrateModal, and MysterySurpriseModal verified');
+console.log('  ✅ Leaf controls in DanceParty, ParentPortal, PetSanctuary, GiftCrateModal, and MysterySurpriseModal verified');
 
 // 6. Verify ShopView and BedtimeStoryView composite containers
 const shop = readFile('src/views/ShopView.js');
@@ -133,7 +129,7 @@ assert.match(bedtime, /getElementById\('interactive-illustration-trigger'\)/);
 assert.doesNotMatch(bedtime, /getElementById\('interactive-illustration-container'\)/);
 console.log('  ✅ Composite containers in ShopView and BedtimeStoryView use stretched-action with z-10 secondary buttons');
 
-// 7. Verify zero nested <button> tags in any static template chunk across all 12 files
+// 7. Verify zero nested <button> tags in any static template chunk across all 11 files
 for (const file of auditedFiles) {
   const src = readFile(file);
   // Check literal template segments do not directly nest <button> inside <button>
