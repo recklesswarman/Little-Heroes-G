@@ -319,7 +319,7 @@ const testFiles = [
   // Unified quest card voice guidance & isolated completion/AR buttons:
   'scratch/verify_quest_card_voice_isolation.mjs',
   // Tests never initialize the Firebase web SDK against the live project:
-  'scratch/verify_no_live_firebase_in_tests.mjs'
+  'scratch/verify_no_live_firebase_in_tests.mjs',
 ];
 
 const TIMEOUT_MS = 180000;
