@@ -6,7 +6,7 @@ import { bootstrapCloudServices } from './services/cloudBootstrap.js';
 import { preloadDeferredCatalogs } from './state/storeCatalogs.js';
 
 // Layout Components (always-visible shell only; modals & widgets load lazily via modalRegistry)
-import { renderAppShell, attachAppShellListeners, announceRouteChange } from './components/AppShell.js';
+import { renderAppShell, attachAppShellListeners, announceRouteChange, focusMainHeading, ensureRouteAnnouncer } from './components/AppShell.js';
 import { renderTopHeader, attachTopHeaderListeners } from './components/TopHeader.js';
 import { renderBottomNav, attachBottomNavListeners } from './components/BottomNav.js';
 import {
@@ -161,7 +161,11 @@ function requestView(key) {
     )
     .finally(() => {
       viewsAwaitingRender.delete(key);
-      renderApp({ isViewChange: Boolean(loadedView(key)) });
+      // Only a screen the user navigated to (not one opened by the first page load) moves
+      // focus and is announced when its file arrives -- or when it fails, so the retry card is.
+      const focusRoute = routeFocusAwaitingView === key;
+      if (focusRoute) routeFocusAwaitingView = null;
+      renderApp({ isViewChange: focusRoute });
     });
 }
 
@@ -188,14 +192,29 @@ window.addEventListener('vite:preloadError', (event) => {
   window.location.reload();
 });
 
+// Route focus & announcements are owned here (AppShell); the URL and document.title are owned
+// by the route manifest + store._syncBrowserRoute (syncUrlAndTitleWithView below).
 let pendingRouteFocusTitle = null;
+// A lazy screen the user navigated to that was still loading: focus/announce once it renders.
+let routeFocusAwaitingView = null;
+// Whether the last full render included an open modal (they render '' while closed).
+let modalOpenInLastRender = false;
+
+function isModalOpen() {
+  if (modalOpenInLastRender) return true;
+  // Dialogs that mount themselves on <body> (arcade games, chore photo proof, onboarding).
+  try {
+    return Boolean(document.querySelector('#arcade-modal-root, [aria-modal="true"]'));
+  } catch {
+    return false;
+  }
+}
 
 function focusMainContentAndAnnounce(pageTitle) {
-  const main = document.getElementById('main-content');
-  if (main && typeof main.focus === 'function') {
-    main.focus({ preventScroll: true });
-  }
   announceRouteChange(pageTitle);
+  // An open dialog (e.g. the Parent Portal PIN lock Back/Forward reopens) keeps focus.
+  if (isModalOpen()) return;
+  focusMainHeading(document);
 }
 
 function renderApp(options = {}) {
@@ -240,13 +259,19 @@ function _renderAppInternal({ isViewChange = false, deferRouteFocus = false } = 
   const savedFocusedField = captureFocusedFieldState();
   const savedFieldDrafts = captureFieldDrafts(app);
 
-  const finalizeFocus = (pageTitle) => {
+  modalOpenInLastRender = false;
+
+  const finalizeFocus = (pageTitle, loadingKey = null) => {
     if (savedFocusedField) {
       restoreFocusedFieldState(savedFocusedField);
       return;
     }
     if (isViewChange) {
-      if (deferRouteFocus) {
+      routeFocusAwaitingView = null;
+      if (loadingKey) {
+        // Wait for the screen itself; requestView() renders again when it arrives.
+        routeFocusAwaitingView = loadingKey;
+      } else if (deferRouteFocus) {
         pendingRouteFocusTitle = pageTitle;
       } else {
         focusMainContentAndAnnounce(pageTitle);
@@ -278,7 +303,7 @@ function _renderAppInternal({ isViewChange = false, deferRouteFocus = false } = 
       });
       attachAppShellListeners(app);
       requestView('fridge');
-      finalizeFocus(fridgeTitle);
+      finalizeFocus(fridgeTitle, viewLoadFailed('fridge') ? null : 'fridge');
     } else if (!document.getElementById('fridge-display-root')) {
       app.innerHTML = fridge.renderFridgeDisplayView();
       attachAppShellListeners(app);
@@ -463,11 +488,13 @@ function _renderAppInternal({ isViewChange = false, deferRouteFocus = false } = 
   let mainContent = '';
   let attachViewListeners = () => {};
   let isLoadingView = false;
+  let loadingViewKey = null;
   // A screen that isn't loaded yet shows a loading card and renders again when it arrives.
   const lazyView = (key, renderName, attachName) => {
     const mod = loadedView(key);
     if (mod) return { mainContent: mod[renderName](), attachViewListeners: mod[attachName] };
     isLoadingView = true;
+    if (!viewLoadFailed(key)) loadingViewKey = key;
     requestView(key);
     return { mainContent: renderViewLoading(key), attachViewListeners: () => {} };
   };
@@ -617,6 +644,11 @@ function _renderAppInternal({ isViewChange = false, deferRouteFocus = false } = 
   }
   const giftCrateWidgetHtml = giftCrateMod ? giftCrateMod.renderGiftCrateWidget() : '';
   const giftCrateModalHtml = giftCrateMod ? giftCrateMod.renderGiftCrateModal() : '';
+  modalOpenInLastRender =
+    [rewardModalHtml, parentLockHtml, householdLinkHtml, petSelectionHtml, onboardingWizardHtml,
+      petLockerHtml, mysterySurpriseHtml, hygieneReminderHtml, giftCrateModalHtml]
+      .some((html) => typeof html === 'string' && html.trim() !== '') ||
+    Boolean(state.liveRex?.isOpen);
 
   const resolvedView = store.getState().activeView;
   const pageTitle = getViewTitle(resolvedView);
@@ -665,7 +697,7 @@ function _renderAppInternal({ isViewChange = false, deferRouteFocus = false } = 
   loadedModal('gift_crate')?.attachGiftCrateListeners();
   attachViewListeners();
   restoreFieldDrafts(savedFieldDrafts);
-  finalizeFocus(pageTitle);
+  finalizeFocus(pageTitle, loadingViewKey);
   ensureModelViewerIfUsed(app);
   ensureAndikaIfUsed(app);
   applyModelTints(app);
@@ -861,6 +893,9 @@ window.addEventListener('popstate', () => {
 });
 
 // Stage 1: Initial Shell / Dashboard Render (from localStorage, before cloud SDKs download)
+// The live region goes in first, so it is already in the page when the first route change
+// writes to it (screen readers ignore text put into a region inserted at the same moment).
+ensureRouteAnnouncer();
 lastRenderedView = store.getState().activeView;
 cancelScheduledRender();
 renderApp();

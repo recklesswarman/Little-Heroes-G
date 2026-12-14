@@ -6,7 +6,10 @@
  * - Skip-to-main-content link as the first focusable element (WCAG 2.2 SC 2.4.1)
  * - Single <main id="main-content" tabindex="-1"> landmark (WCAG 2.2 SC 1.3.1, H101, ARIA11)
  * - Guaranteed <h1> heading per screen (optional sr-only heading via G115/G141)
- * - Polite live region (#route-announcer) for screen-reader route announcements
+ * - One polite live region (#route-announcer) for screen-reader route announcements.
+ *   It lives on <body>, outside #app, so it survives the app re-rendering #app on every
+ *   store change; a live region that is replaced right after its text is set is often
+ *   not read out.
  */
 import { escapeHtml } from '../utils/escapeHtml.js';
 
@@ -93,7 +96,6 @@ export function renderAppShell({
           ${srHeadingHtml}
           ${content}
         </main>
-        <div id="route-announcer" class="sr-only" aria-live="polite" aria-atomic="true"></div>
       </div>
     `;
   }
@@ -108,7 +110,6 @@ export function renderAppShell({
       </main>
       ${navHtml}
       ${modalsHtml}
-      <div id="route-announcer" class="sr-only" aria-live="polite" aria-atomic="true"></div>
     </div>
   `;
 }
@@ -147,15 +148,40 @@ export function attachAppShellListeners(root = typeof document !== 'undefined' ?
  * Clears and re-sets text on the next animation frame so screen readers
  * (especially VoiceOver/Safari) reliably announce repeated or rapid navigations.
  */
+export const ROUTE_ANNOUNCER_ID = 'route-announcer';
+
+/**
+ * Returns the app's single polite live region, creating it on <body> the first time.
+ * (Open PR #417 adds a shared announcer; once it lands, route announcements should go
+ * through it instead of this region.)
+ */
+export function ensureRouteAnnouncer() {
+  if (typeof document === 'undefined' || typeof document.getElementById !== 'function') return null;
+  const existing = document.getElementById(ROUTE_ANNOUNCER_ID);
+  if (existing) return existing;
+  if (typeof document.createElement !== 'function' || !document.body || typeof document.body.appendChild !== 'function') {
+    return null;
+  }
+  const el = document.createElement('div');
+  el.id = ROUTE_ANNOUNCER_ID;
+  el.className = 'sr-only';
+  if (typeof el.setAttribute === 'function') {
+    el.setAttribute('aria-live', 'polite');
+    el.setAttribute('aria-atomic', 'true');
+  }
+  document.body.appendChild(el);
+  return el;
+}
+
 export function announceRouteChange(pageTitle) {
-  if (!pageTitle || typeof document === 'undefined' || typeof document.getElementById !== 'function') return;
-  const announcer = document.getElementById('route-announcer');
+  if (!pageTitle) return;
+  const announcer = ensureRouteAnnouncer();
   if (!announcer) return;
 
   announcer.textContent = '';
   const apply = () => {
-    const el = document.getElementById('route-announcer');
-    if (el) el.textContent = String(pageTitle);
+    const el = document.getElementById(ROUTE_ANNOUNCER_ID) || announcer;
+    el.textContent = String(pageTitle);
   };
 
   if (typeof requestAnimationFrame === 'function') {
@@ -163,4 +189,26 @@ export function announceRouteChange(pageTitle) {
   } else {
     apply();
   }
+}
+
+/**
+ * Moves focus to the screen's main heading (the first <h1> inside #main-content), or to
+ * <main> itself if there is none. The heading gets tabindex="-1" so it can take focus
+ * without joining the Tab order.
+ */
+export function focusMainHeading(root = typeof document !== 'undefined' ? document : null) {
+  if (!root || typeof root.querySelector !== 'function') return null;
+  const main = root.querySelector('#main-content');
+  if (!main) return null;
+  const heading = typeof main.querySelector === 'function' ? main.querySelector('h1') : null;
+  const target = heading || main;
+  if (heading && typeof heading.setAttribute === 'function') {
+    if (typeof heading.hasAttribute !== 'function' || !heading.hasAttribute('tabindex')) {
+      heading.setAttribute('tabindex', '-1');
+    }
+  }
+  if (typeof target.focus === 'function') {
+    target.focus({ preventScroll: true });
+  }
+  return target;
 }

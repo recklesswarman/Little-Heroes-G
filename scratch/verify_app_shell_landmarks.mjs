@@ -4,11 +4,12 @@ import './setup_mock_env.js';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 
-import { renderAppShell, attachAppShellListeners, announceRouteChange } from '../src/components/AppShell.js';
+import { renderAppShell, attachAppShellListeners, announceRouteChange, focusMainHeading } from '../src/components/AppShell.js';
 import { renderTopHeader } from '../src/components/TopHeader.js';
 import { renderBottomNav } from '../src/components/BottomNav.js';
 import { renderLandingAuthModal } from '../src/components/LandingAuthModal.js';
-import { LAZY_VIEW_KEYS, loadView, renderViewLoading, getViewTitle, VIEW_TITLES } from '../src/views/viewRegistry.js';
+import { LAZY_VIEW_KEYS, loadView, renderViewLoading, getViewTitle } from '../src/views/viewRegistry.js';
+import { formatDocumentTitle } from '../src/routing/routeManifest.js';
 import { renderDashboardView } from '../src/views/DashboardView.js';
 import { store } from '../src/state/store.js';
 
@@ -37,12 +38,14 @@ function assertShellInvariants(html, label) {
   assert.equal(mainCount, 1, `${label}: expected mainCount === 1, got ${mainCount}`);
   assert.equal(h1Count, 1, `${label}: expected h1Count === 1, got ${h1Count}`);
   assert.match(html, /<main\b[^>]*\bid="main-content"[^>]*\btabindex="-1"/i, `${label}: <main> must have id="main-content" and tabindex="-1"`);
-  assert.match(html, /<div\b[^>]*\bid="route-announcer"[^>]*\baria-live="polite"[^>]*\baria-atomic="true"/i, `${label}: must include polite #route-announcer`);
+  // The one live region lives on <body> (ensureRouteAnnouncer), never inside the re-rendered shell.
+  assert.ok(!/id="route-announcer"/.test(html), `${label}: shell must not render its own #route-announcer`);
+  assert.ok(!/aria-live=/.test(html.replace(/<main\b[\s\S]*<\/main>/i, '')), `${label}: shell chrome must not add live regions`);
 }
 
 console.log('🧪 Running AppShell & Landmark Invariant Tests...\n');
 
-await test('AppShell standard mode renders skip link first, single <main>, <header>, <nav>, and live announcer', () => {
+await test('AppShell standard mode renders skip link first, single <main>, <header> and <nav>, no live region in the shell', () => {
   const html = renderAppShell({
     mode: 'standard',
     content: '<h1>Test Heading</h1><p>Body</p>',
@@ -146,12 +149,63 @@ await test('announceRouteChange updates #route-announcer text', () => {
   }
 });
 
-await test('VIEW_TITLES and getViewTitle cover dashboard and all lazy view keys', () => {
-  assert.ok(VIEW_TITLES.dashboard, 'dashboard title exists');
-  for (const key of LAZY_VIEW_KEYS) {
+await test('getViewTitle covers dashboard and all lazy view keys and matches document.title', () => {
+  for (const key of ['dashboard', ...LAZY_VIEW_KEYS]) {
     const title = getViewTitle(key);
     assert.ok(title && title !== 'Little Hero Adventures', `expected specific title for ${key}, got "${title}"`);
+    assert.equal(formatDocumentTitle(key), `${title} - Little Hero Adventures`, `${key}: heading/announcement title must match document.title`);
   }
+});
+
+await test('announceRouteChange creates one persistent live region on <body> and reuses it', () => {
+  const created = [];
+  const origCreate = document.createElement;
+  const origGetById = document.getElementById;
+  const origBody = document.body;
+  const origRaf = globalThis.requestAnimationFrame;
+  let region = null;
+  document.createElement = (tag) => {
+    const el = { tagName: String(tag).toUpperCase(), attrs: {}, textContent: '', setAttribute(k, v) { this.attrs[k] = String(v); } };
+    created.push(el);
+    return el;
+  };
+  document.getElementById = (id) => (id === 'route-announcer' ? region : null);
+  Object.defineProperty(document, 'body', { configurable: true, writable: true, value: { appendChild(el) { region = el; } } });
+  globalThis.requestAnimationFrame = (cb) => cb();
+  try {
+    announceRouteChange('Hero Shop');
+    announceRouteChange('Pet Sanctuary');
+    assert.equal(created.length, 1, 'only one live region is ever created');
+    assert.equal(region.id, 'route-announcer');
+    assert.equal(region.attrs['aria-live'], 'polite');
+    assert.equal(region.attrs['aria-atomic'], 'true');
+    assert.equal(region.textContent, 'Pet Sanctuary');
+  } finally {
+    document.createElement = origCreate;
+    document.getElementById = origGetById;
+    Object.defineProperty(document, 'body', { configurable: true, writable: true, value: origBody });
+    globalThis.requestAnimationFrame = origRaf;
+  }
+});
+
+await test('focusMainHeading focuses the <h1> inside <main> (tabindex -1), falling back to <main>', () => {
+  const calls = [];
+  const heading = {
+    attrs: {},
+    classList: { add() {} },
+    hasAttribute(k) { return k in this.attrs; },
+    setAttribute(k, v) { this.attrs[k] = v; },
+    focus(opts) { calls.push(['h1', opts]); }
+  };
+  const main = { querySelector: (sel) => (sel === 'h1' ? heading : null), focus() { calls.push(['main']); } };
+  const root = { querySelector: (sel) => (sel === '#main-content' ? main : null) };
+  assert.equal(focusMainHeading(root), heading);
+  assert.equal(heading.attrs.tabindex, '-1');
+  assert.deepEqual(calls, [['h1', { preventScroll: true }]]);
+
+  const bareMain = { querySelector: () => null, focus() { calls.push(['main']); } };
+  assert.equal(focusMainHeading({ querySelector: () => bareMain }), bareMain);
+  assert.deepEqual(calls.at(-1), ['main']);
 });
 
 await test('Four target views (pet_sanctuary, bedtime_story, battle, fridge) satisfy mainCount=1 and h1Count=1', async () => {
@@ -315,11 +369,15 @@ await test('All standard views satisfy mainCount=1 and h1Count=1 when wrapped in
 
 await test('src/main.js routes all render branches through renderAppShell and gates focus on isViewChange', () => {
   const main = readFileSync('src/main.js', 'utf8');
-  assert.ok(main.includes("import { renderAppShell, attachAppShellListeners, announceRouteChange } from './components/AppShell.js';"));
+  assert.match(main, /import \{ renderAppShell, attachAppShellListeners, announceRouteChange, focusMainHeading, ensureRouteAnnouncer \} from '\.\/components\/AppShell\.js';/);
   assert.ok(!main.includes('<main class="flex-1 w-full max-w-7xl mx-auto">'), 'inline <main> removed from main.js');
   assert.ok(main.includes('transition.updateCallbackDone'), 'post-transition focus waits for startViewTransition DOM update');
   assert.ok(main.includes('if (savedFocusedField)'), 'in-view focus preservation takes precedence');
   assert.ok(main.includes('if (isViewChange)'), 'route focus/announcement gated on isViewChange');
+  assert.ok(/if \(isModalOpen\(\)\) return;\s*focusMainHeading\(document\)/.test(main), 'route focus skipped while a modal is open');
+  assert.ok(main.includes('const focusRoute = routeFocusAwaitingView === key;'), 'a lazy screen only takes focus when the user navigated to it (not on first load)');
+  assert.ok(!/document\.title\s*=/.test(main), 'main.js never sets document.title (the store/route manifest owns it)');
+  assert.ok(main.includes('ensureRouteAnnouncer();'), 'live region exists before the first route change');
 });
 
 console.log(`\nTEST RESULTS: ${passed} PASSED, ${failed} FAILED`);
