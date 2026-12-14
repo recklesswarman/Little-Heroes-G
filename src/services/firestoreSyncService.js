@@ -1020,8 +1020,7 @@ class FirestoreSyncService {
         updatedAt: timestamp,
         lastWriterSessionId: this.sessionId,
         lastWriterDeviceId: this.deviceId,
-        devices: { [this.deviceId]: myDeviceRecord },
-        revokedDeviceIds: state.revokedDeviceIds || []
+        devices: { [this.deviceId]: myDeviceRecord }
       };
 
       // Only include parentUids / parentEmails in legacy mode (and when non-empty) so non-parent
@@ -1037,6 +1036,7 @@ class FirestoreSyncService {
         if (Array.isArray(state.household?.parentEmails) && state.household.parentEmails.length > 0) {
           pushPayload.parentEmails = state.household.parentEmails;
         }
+        pushPayload.revokedDeviceIds = state.revokedDeviceIds || [];
       }
 
       if (!isAuthoritative) {
