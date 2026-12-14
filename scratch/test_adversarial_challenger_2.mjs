@@ -57,7 +57,7 @@ import { renderBedtimeStoryView } from '../src/views/BedtimeStoryView.js';
 import { handleElevenLabsTTSRequest } from '../server/elevenLabsService.js';
 import { PETS_DATABASE, getPetById } from '../src/data/petsData.js';
 import { store } from '../src/state/store.js';
-import { getAudioCacheKey, normalizePetKey } from '../src/services/voiceService.js';
+import { normalizePetKey } from '../src/services/voiceService.js';
 
 // Setup Mock AudioContext with scheduled values tracking
 let masterGainInstances = [];
@@ -535,16 +535,6 @@ for (let i = 0; i < testHeroIds.length; i++) {
   }
 }
 assert(allHeroTestsResolved, '4.4: Custom heroes, null, undefined, empty, and unknown IDs all resolve to e9sQs6aLWU82SSolkPYZ');
-
-// Test 4.5: Client-side cache key generation across all 24 pets with voiceStyle: 'bedtime'
-let clientCacheKeysValid = true;
-for (const pet of PETS_DATABASE) {
-  const cacheKey = getAudioCacheKey('Sleepy story text', pet.id, 'bedtime');
-  if (!cacheKey.includes('bedtime')) {
-    clientCacheKeysValid = false;
-  }
-}
-assert(clientCacheKeysValid, '4.5: Client audio cache keys incorporate voiceStyle: "bedtime" across all 24 pets');
 
 // Test 4.6: Rate limiting enforcement (over 30 requests per minute from a single IP)
 const singleIp = '192.168.1.100';

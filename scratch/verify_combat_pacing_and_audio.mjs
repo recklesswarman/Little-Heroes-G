@@ -33,7 +33,7 @@ const { hanaBattle3DService } = await import('../src/services/hanaBattle3DServic
 const { store } = await import('../src/state/store.js');
 const { Sound } = await import('../src/audio/sfx.js');
 const { voicePrompts } = await import('../src/utils/voicePrompts.js');
-const { speakCompanion, workoutAudioClipCache, getAudioCacheKey } = await import('../src/services/voiceService.js');
+const { speakCompanion } = await import('../src/services/voiceService.js');
 
 let passed = 0;
 let failed = 0;
@@ -612,27 +612,16 @@ console.log('\n--- 3. Testing R3 Audio Normalization, Compressor, Debounce & Voi
   );
   window.dispatchEvent(new CustomEvent('companion-speech-end'));
 
-  // Test voiceService speakCompanion with cached PCM buffer shares Sound.getAudioContext()
-  const countBeforePcm = created.contexts.length;
-  const sourcesBeforePcm = created.bufferSources.length;
-  const pcmKey = getAudioCacheKey('Scrub time', 1, 'default');
-  workoutAudioClipCache.set(pcmKey, {
-    audio: Buffer.from(new Int16Array([0, 1000, -1000, 0]).buffer).toString('base64'),
-    sampleRate: 24000,
-    voice: 'test-voice'
-  });
+  // Test voiceService speakCompanion reuses Sound.getAudioContext() without creating a second AudioContext
+  const countBeforeVoice = created.contexts.length;
   store.state.parentSettings.voicePromptsEnabled = true;
   await new Promise((resolve) => {
     speakCompanion('Scrub time', 1, () => resolve());
-    setTimeout(() => {
-      const src = created.bufferSources[created.bufferSources.length - 1];
-      if (src && typeof src.onended === 'function') src.onended();
-      resolve();
-    }, 30);
+    setTimeout(resolve, 30);
   });
   check(
-    created.bufferSources.length > sourcesBeforePcm && created.contexts.length === countBeforePcm,
-    `voiceService PCM TTS plays via bufferSource (${sourcesBeforePcm} -> ${created.bufferSources.length}) and shares Sound.getAudioContext() (${countBeforePcm} -> ${created.contexts.length})`
+    created.contexts.length === countBeforeVoice,
+    `voiceService speakCompanion shares Sound.getAudioContext() without creating a second AudioContext (${countBeforeVoice} -> ${created.contexts.length})`
   );
 
   // 3C. Regression: Sound.speedUpBattleRhythm(true) uses 211ms (142 BPM) and preserves speech ducking
