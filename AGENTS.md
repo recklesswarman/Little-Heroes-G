@@ -102,6 +102,12 @@ node scratch/verify_cloudflare_worker_origin.mjs
 - The `root-lint-build` job in `.github/workflows/ci.yml` runs `node scripts/verify-workflow-action-pins.mjs` on every pull request targeting `main` and fails fast if any unpinned tag is introduced.
 - Weekly dependency and GitHub Actions SHA updates are automated via `.github/dependabot.yml`.
 
+## GitHub Actions Token Permissions
+
+- Every workflow sets a read-only default (`permissions: contents: read`, or `{}`); only the job that publishes asks for write access. Pages: `build` (`contents: read`, `pages: read` for `configure-pages`) → `deploy` (`pages: write`, `id-token: write`) → `verify` (read-only). Story seeds: `prepare` (read-only) uploads an artifact → `open-pr` / `commit` downloads it and pushes.
+- Self-hosted (Pi) jobs never run for pull requests.
+- Local check (also part of `npm test`): `node scratch/verify_workflow_permissions.mjs`.
+
 ## Raspberry Pi Deploy Pinning & Checksums
 
 - `.github/workflows/deploy-pi.yml` passes `DEPLOY_SHA: ${{ github.sha }}` so the Pi checks out the exact commit SHA in detached HEAD mode, and `scripts/pi/setup-voice-extras.sh` installs pinned Python packages (`scripts/pi/voice-extras/requirements.txt`), a SHA-pinned `useful-moonshine-onnx` commit, and verifies Kokoro model files against `scripts/pi/voice-extras/SHA256SUMS`.
