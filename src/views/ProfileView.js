@@ -1,4 +1,5 @@
 import { store, KID_AVATARS } from '../state/store.js';
+import { mapDifficultyToReadingLevel } from '../../shared/heroPersonalization.js';
 import { PETS_DATABASE, getPetById } from '../data/petsData.js';
 import { Sound } from '../audio/sfx.js';
 import { processProfilePhoto } from '../utils/photoUploader.js';
@@ -651,7 +652,12 @@ export function attachProfileListeners() {
       const hero = store.getState().selectedHero;
       if (!hero || !nextTier || !['easy', 'medium', 'hard'].includes(nextTier)) return;
       Sound.click();
-      store.editHero(hero.id, { gameDifficulty: nextTier });
+      const patch = { gameDifficulty: nextTier };
+      if (!hero.readingLevelManual) {
+        patch.readingLevel = mapDifficultyToReadingLevel(nextTier);
+        patch.readingLevelManual = false;
+      }
+      store.editHero(hero.id, patch);
       store.notify();
     });
   });

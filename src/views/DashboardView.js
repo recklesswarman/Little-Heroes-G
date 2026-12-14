@@ -14,6 +14,188 @@ import { isChoreForHeroToday, dayKey } from '../../shared/familyInsights.js';
 import { getLastCalendarPlan } from '../services/familyCalendarService.js';
 import { BUNDLED_SCHOOL_CALENDAR } from '../../shared/schoolCalendar.js';
 import * as LiveRexWidget from '../components/LiveRexWidget.js';
+import {
+  HERO_FOCUS_HABIT_OPTIONS,
+  READING_LEVEL_OPTIONS,
+  PRESET_HERO_INTERESTS,
+  MAX_HERO_INTEREST_LENGTH,
+  mapDifficultyToReadingLevel,
+  sanitizeReadingLevel,
+  sanitizeInterests,
+  sanitizeInterestTag,
+  sanitizeFocusHabits
+} from '../../shared/heroPersonalization.js';
+
+const personalizationDraftByHeroId = new Map();
+
+export function resetPersonalizationCardDraft() {
+  personalizationDraftByHeroId.clear();
+}
+
+export function shouldShowPersonalizationCard(hero) {
+  if (!hero || hero.personalizationCardDismissed) return false;
+  return sanitizeInterests(hero.interests).length === 0 && sanitizeFocusHabits(hero.focusHabits).length === 0;
+}
+
+function getOrInitPersonalizationDraft(hero) {
+  const heroId = hero?.id || 'hero_1';
+  const derivedReading = sanitizeReadingLevel(
+    hero?.readingLevel,
+    mapDifficultyToReadingLevel(hero?.gameDifficulty || 'medium')
+  );
+  const existing = personalizationDraftByHeroId.get(heroId);
+  if (existing) {
+    if (!existing.readingLevelTouched) {
+      existing.readingLevel = derivedReading;
+    }
+    return existing;
+  }
+  const fresh = {
+    focusHabits: [],
+    interests: [],
+    customInterests: [],
+    readingLevel: derivedReading,
+    readingLevelTouched: false
+  };
+  personalizationDraftByHeroId.set(heroId, fresh);
+  return fresh;
+}
+
+function renderPersonalizationCard(hero) {
+  if (!shouldShowPersonalizationCard(hero)) return '';
+  const draft = getOrInitPersonalizationDraft(hero);
+  const activeReadingOpt =
+    READING_LEVEL_OPTIONS.find((opt) => opt.id === draft.readingLevel) || READING_LEVEL_OPTIONS[1];
+  const readingSummary = `${activeReadingOpt.label} (${activeReadingOpt.shortDesc})`;
+  const allInterestChips = [...PRESET_HERO_INTERESTS];
+  for (const tag of draft.customInterests) {
+    if (!allInterestChips.some((existing) => existing.toLowerCase() === tag.toLowerCase())) {
+      allInterestChips.push(tag);
+    }
+  }
+
+  return `
+      <!-- PROGRESSIVE PERSONALIZE REX & DAILY QUESTS CARD -->
+      <section id="dash-personalize-card" data-purpose="personalize-rex-card" class="bg-surface-container rounded-2xl sm:rounded-3xl border-2 border-primary/30 p-4 sm:p-5 card-shadow flex flex-col gap-3.5 w-full max-w-full min-w-0 animate-fade-in">
+        <div class="flex items-start justify-between gap-3">
+          <div class="flex items-center gap-3 min-w-0">
+            <div class="w-9 h-9 sm:w-10 sm:h-10 rounded-xl bg-primary/15 border border-primary/30 flex items-center justify-center text-primary shrink-0">
+              <span class="material-symbols-outlined text-[20px]" style="font-variation-settings: 'FILL' 1;">auto_awesome</span>
+            </div>
+            <div class="min-w-0">
+              <h2 class="font-headline text-base sm:text-lg font-black text-inverse-surface leading-tight">Personalize Rex &amp; Daily Quests</h2>
+              <p class="text-xs text-on-surface-variant font-medium leading-snug mt-0.5">
+                Reading level ${draft.readingLevelTouched ? 'set' : 'auto-set'} to <span class="text-secondary font-bold">${escapeHtml(readingSummary)}</span>. Pick habits and interests to tailor Rex.
+              </p>
+            </div>
+          </div>
+          <button id="dash-personalize-dismiss-btn" type="button" class="text-xs font-bold text-on-surface-variant hover:text-inverse-surface px-2.5 py-1.5 rounded-lg hover:bg-surface-container-high transition-colors shrink-0 cursor-pointer">
+            Dismiss
+          </button>
+        </div>
+
+        <div class="grid grid-cols-1 lg:grid-cols-12 gap-4 pt-3 border-t border-surface-container-highest">
+          <!-- Left: Focus Habits & Reading Level -->
+          <div class="lg:col-span-6 flex flex-col justify-between gap-3">
+            <div>
+              <div class="text-[11px] font-bold text-on-surface-variant mb-1.5">Focus Habits</div>
+              <div class="flex flex-wrap gap-1.5" id="dash-personalize-habits-group">
+                ${HERO_FOCUS_HABIT_OPTIONS.map((opt) => {
+                  const isSelected = draft.focusHabits.includes(opt.id);
+                  return `
+                    <button
+                      type="button"
+                      data-personalize-habit="${escapeHtml(opt.id)}"
+                      data-selected="${isSelected ? 'true' : 'false'}"
+                      aria-pressed="${isSelected ? 'true' : 'false'}"
+                      class="dash-personalize-habit-chip px-3 py-1.5 rounded-full text-xs font-bold border transition-all active:scale-95 inline-flex items-center gap-1 cursor-pointer ${
+                        isSelected
+                          ? 'bg-primary text-on-primary border-primary shadow-xs'
+                          : 'bg-surface-container-high text-on-surface-variant border-surface-container-highest hover:text-inverse-surface'
+                      }"
+                    >
+                      ${isSelected ? '<span class="material-symbols-outlined text-[15px]">check</span>' : ''}
+                      <span>${escapeHtml(opt.label)}</span>
+                    </button>
+                  `;
+                }).join('')}
+              </div>
+            </div>
+
+            <div class="flex flex-wrap items-center gap-2.5 pt-0.5">
+              <span class="text-[11px] font-bold text-on-surface-variant">Reading Level:</span>
+              <div class="inline-flex bg-surface-container-lowest p-0.5 rounded-full border border-surface-container-highest" id="dash-personalize-reading-group">
+                ${READING_LEVEL_OPTIONS.map((lvl) => {
+                  const isActive = draft.readingLevel === lvl.id;
+                  return `
+                    <button
+                      type="button"
+                      data-personalize-reading="${escapeHtml(lvl.id)}"
+                      data-active="${isActive ? 'true' : 'false'}"
+                      aria-pressed="${isActive ? 'true' : 'false'}"
+                      class="dash-personalize-reading-pill px-3 py-1 rounded-full text-[11px] font-bold border transition-all cursor-pointer ${
+                        isActive
+                          ? 'bg-secondary/20 text-secondary border-secondary/50'
+                          : 'text-on-surface-variant hover:text-inverse-surface border-transparent'
+                      }"
+                    >${escapeHtml(lvl.label)}</button>
+                  `;
+                }).join('')}
+              </div>
+            </div>
+          </div>
+
+          <!-- Right: Adventure Interests & Save CTA -->
+          <div class="lg:col-span-6 flex flex-col justify-between gap-3">
+            <div>
+              <div class="text-[11px] font-bold text-on-surface-variant mb-1.5">Adventure Interests</div>
+              <div class="flex flex-wrap gap-1.5" id="dash-personalize-interests-group">
+                ${allInterestChips.map((tag) => {
+                  const isSelected = draft.interests.some((i) => i.toLowerCase() === tag.toLowerCase());
+                  return `
+                    <button
+                      type="button"
+                      data-personalize-interest="${escapeHtml(tag)}"
+                      data-selected="${isSelected ? 'true' : 'false'}"
+                      aria-pressed="${isSelected ? 'true' : 'false'}"
+                      class="dash-personalize-interest-chip px-3 py-1.5 rounded-lg text-xs font-bold border transition-all active:scale-95 cursor-pointer ${
+                        isSelected
+                          ? 'bg-secondary/15 text-secondary border-secondary/50'
+                          : 'bg-surface-container-high text-on-surface-variant border-surface-container-highest hover:text-inverse-surface'
+                      }"
+                    >${escapeHtml(tag)}</button>
+                  `;
+                }).join('')}
+              </div>
+            </div>
+
+            <div class="flex flex-wrap items-center justify-between gap-2.5 pt-0.5">
+              <div class="flex items-center gap-1.5 flex-1 min-w-[160px] max-w-[230px]">
+                <input
+                  id="dash-personalize-interest-input"
+                  name="personalizeInterest"
+                  type="text"
+                  autocomplete="off"
+                  maxlength="${MAX_HERO_INTEREST_LENGTH}"
+                  aria-label="Add adventure interest"
+                  placeholder="+ Add interest"
+                  class="w-full bg-surface-container-lowest border border-surface-container-highest rounded-xl px-3 py-2 text-xs text-inverse-surface placeholder:text-on-surface-variant/70 focus:border-primary transition-colors"
+                />
+              </div>
+              <button
+                id="dash-personalize-save-btn"
+                type="button"
+                class="px-4 py-2 min-h-[40px] rounded-xl bg-primary hover:brightness-110 text-on-primary font-headline text-xs sm:text-sm font-black transition-all active:scale-95 inline-flex items-center gap-1.5 shadow-sm cursor-pointer shrink-0"
+              >
+                <span class="material-symbols-outlined text-[17px]" style="font-variation-settings: 'FILL' 1;">auto_awesome</span>
+                <span>Save &amp; Personalize Rex</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      </section>
+  `;
+}
 
 const PREFERRED_STARTER_IDS = ['drink_water', 'gentle_words', 'toothbrush_adventure_battle'];
 
@@ -268,6 +450,8 @@ export function renderDashboardView() {
         `
         }
       </section>
+
+      ${renderPersonalizationCard(hero)}
 
       <!-- Active Expeditions Mini-Tracker -->
       ${state.activeExpeditions && state.activeExpeditions.length > 0 ? `
@@ -992,6 +1176,121 @@ export function attachDashboardListeners() {
     exploreAllBtn.addEventListener('click', () => {
       Sound.whoosh();
       store.completeOnboarding();
+    });
+  }
+
+  // ── Progressive Personalize Rex & Daily Quests Card Listeners ─────────────
+  const personalizeDismissBtn = document.getElementById('dash-personalize-dismiss-btn');
+  if (personalizeDismissBtn) {
+    personalizeDismissBtn.addEventListener('click', () => {
+      const hero = store.getState().selectedHero;
+      if (!hero) return;
+      Sound.click();
+      personalizationDraftByHeroId.delete(hero.id);
+      store.dismissPersonalizationCard(hero.id);
+    });
+  }
+
+  document.querySelectorAll('.dash-personalize-habit-chip').forEach((chip) => {
+    chip.addEventListener('click', () => {
+      const slug = chip.getAttribute('data-personalize-habit');
+      const hero = store.getState().selectedHero;
+      if (!slug || !hero) return;
+      const draft = getOrInitPersonalizationDraft(hero);
+      if (draft.focusHabits.includes(slug)) {
+        draft.focusHabits = draft.focusHabits.filter((h) => h !== slug);
+      } else {
+        draft.focusHabits = sanitizeFocusHabits([...draft.focusHabits, slug]);
+      }
+      Sound.click();
+      store.notify();
+    });
+  });
+
+  document.querySelectorAll('.dash-personalize-reading-pill').forEach((pill) => {
+    pill.addEventListener('click', () => {
+      const lvl = pill.getAttribute('data-personalize-reading');
+      const hero = store.getState().selectedHero;
+      if (!lvl || !hero) return;
+      const draft = getOrInitPersonalizationDraft(hero);
+      draft.readingLevel = sanitizeReadingLevel(lvl);
+      draft.readingLevelTouched = true;
+      Sound.click();
+      store.notify();
+    });
+  });
+
+  document.querySelectorAll('.dash-personalize-interest-chip').forEach((chip) => {
+    chip.addEventListener('click', () => {
+      const tag = chip.getAttribute('data-personalize-interest');
+      const hero = store.getState().selectedHero;
+      if (!tag || !hero) return;
+      const draft = getOrInitPersonalizationDraft(hero);
+      const exists = draft.interests.some((i) => i.toLowerCase() === tag.toLowerCase());
+      if (exists) {
+        draft.interests = draft.interests.filter((i) => i.toLowerCase() !== tag.toLowerCase());
+      } else {
+        draft.interests = sanitizeInterests([...draft.interests, tag]);
+      }
+      Sound.click();
+      store.notify();
+    });
+  });
+
+  const personalizeInterestInput = document.getElementById('dash-personalize-interest-input');
+  if (personalizeInterestInput) {
+    personalizeInterestInput.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        const hero = store.getState().selectedHero;
+        if (!hero) return;
+        const clean = sanitizeInterestTag(personalizeInterestInput.value);
+        if (!clean) return;
+        const draft = getOrInitPersonalizationDraft(hero);
+        if (!draft.customInterests.some((t) => t.toLowerCase() === clean.toLowerCase())) {
+          draft.customInterests.push(clean);
+        }
+        draft.interests = sanitizeInterests([...draft.interests, clean]);
+        personalizeInterestInput.value = '';
+        Sound.click();
+        store.notify();
+      }
+    });
+  }
+
+  const personalizeSaveBtn = document.getElementById('dash-personalize-save-btn');
+  if (personalizeSaveBtn) {
+    personalizeSaveBtn.addEventListener('click', () => {
+      const hero = store.getState().selectedHero;
+      if (!hero) return;
+      const draft = getOrInitPersonalizationDraft(hero);
+      const pendingInput = document.getElementById('dash-personalize-interest-input');
+      const pendingTag = pendingInput ? sanitizeInterestTag(pendingInput.value) : '';
+      const combinedInterests = pendingTag ? [...draft.interests, pendingTag] : draft.interests;
+
+      const cleanFocusHabits = sanitizeFocusHabits(draft.focusHabits);
+      const cleanInterests = sanitizeInterests(combinedInterests);
+      const derivedDefault = mapDifficultyToReadingLevel(hero.gameDifficulty || 'medium');
+      const cleanReadingLevel = sanitizeReadingLevel(draft.readingLevel, derivedDefault);
+      const isManualReading = Boolean(draft.readingLevelTouched || cleanReadingLevel !== derivedDefault);
+
+      store.editHero(hero.id, {
+        focusHabits: cleanFocusHabits,
+        interests: cleanInterests,
+        readingLevel: cleanReadingLevel,
+        readingLevelManual: isManualReading,
+        personalizationCardDismissed: true
+      });
+      store.ensureFocusHabitIslands(cleanFocusHabits);
+      if (typeof store.updateHeroProfile === 'function') {
+        store.updateHeroProfile(hero.id, {
+          focusHabits: cleanFocusHabits,
+          interests: cleanInterests,
+          readingLevel: cleanReadingLevel
+        }).catch(() => {});
+      }
+      personalizationDraftByHeroId.delete(hero.id);
+      store.notify();
     });
   }
 

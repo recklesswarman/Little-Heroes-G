@@ -288,7 +288,9 @@ const testFiles = [
   // Parallel fridge, calendar, and household fetches + in-flight deduplication:
   'scratch/verify_parallel_fetches.mjs',
   // Opt-in PR previews ("preview" label) and channel cleanup on close:
-  'scratch/verify_pr_preview_opt_in.mjs'
+  'scratch/verify_pr_preview_opt_in.mjs',
+  // Auto-derived reading level and progressive dashboard personalization card:
+  'scratch/verify_auto_reading_level_and_personalization_card.mjs'
 ];
 
 const TIMEOUT_MS = 180000;

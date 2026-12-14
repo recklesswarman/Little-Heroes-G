@@ -30,6 +30,114 @@ export const HERO_FOCUS_HABIT_OPTIONS = [
 
 export const ALLOWED_FOCUS_HABIT_SLUGS = new Set(HERO_FOCUS_HABIT_OPTIONS.map((h) => h.id));
 
+export const PRESET_HERO_INTERESTS = [
+  'Dinosaurs',
+  'Space',
+  'Soccer',
+  'Robots',
+  'Ocean Animals'
+];
+
+export const FOCUS_HABIT_STARTER_ISLANDS = {
+  brushing_teeth: {
+    id: 'brush_teeth_am',
+    title: 'Morning Toothbrush Quest',
+    zone: 'Habit Islands',
+    icon: 'clean_hands',
+    coins: 15,
+    tokens: 15,
+    points: 5,
+    xp: 20,
+    completed: false,
+    pointsApproved: false,
+    desc: 'Brush for 2 minutes to keep your hero smile sparkling!',
+    subtitle: 'Brush for 2 minutes to keep your hero smile sparkling!',
+    focusHabitSlug: 'brushing_teeth'
+  },
+  cleaning_toys: {
+    id: 'clean_toys',
+    title: 'Tidy Toys & Hero Base',
+    zone: 'Habit Islands',
+    icon: 'toys',
+    coins: 20,
+    tokens: 20,
+    points: 10,
+    xp: 25,
+    completed: false,
+    pointsApproved: false,
+    desc: 'Put toys in bins and keep your hero base neat.',
+    subtitle: 'Put toys in bins and keep your hero base neat.',
+    focusHabitSlug: 'cleaning_toys'
+  },
+  healthy_meals: {
+    id: 'healthy_snack',
+    title: 'Eat Fruit or Veggie Snack',
+    zone: 'Habit Islands',
+    icon: 'nutrition',
+    coins: 20,
+    tokens: 20,
+    points: 5,
+    xp: 20,
+    completed: false,
+    pointsApproved: false,
+    desc: 'Crunch on apples, carrots, or berries for instant vitality.',
+    subtitle: 'Crunch on apples, carrots, or berries for instant vitality.',
+    focusHabitSlug: 'healthy_meals'
+  },
+  drinking_water: {
+    id: 'drink_water',
+    title: 'Hero Hydration Power-Up',
+    zone: 'Habit Islands',
+    icon: 'water_drop',
+    coins: 15,
+    tokens: 15,
+    points: 5,
+    xp: 20,
+    completed: false,
+    pointsApproved: false,
+    desc: 'Drink 4 cups of water today to keep your energy full.',
+    subtitle: 'Drink 4 cups of water today to keep your energy full.',
+    focusHabitSlug: 'drinking_water'
+  },
+  reading_homework: {
+    id: 'reading_time',
+    title: 'Reading Time Adventure',
+    zone: 'Habit Islands',
+    icon: 'menu_book',
+    coins: 25,
+    tokens: 25,
+    points: 10,
+    xp: 30,
+    completed: false,
+    pointsApproved: false,
+    desc: 'Enjoy 10 minutes of stories, phonics, or reading practice.',
+    subtitle: 'Enjoy 10 minutes of stories, phonics, or reading practice.',
+    focusHabitSlug: 'reading_homework'
+  },
+  bedtime_rest: {
+    id: 'bedtime_wind_down',
+    title: 'Bedtime Wind-Down Quest',
+    zone: 'Habit Islands',
+    icon: 'bedtime',
+    coins: 20,
+    tokens: 20,
+    points: 10,
+    xp: 25,
+    completed: false,
+    pointsApproved: false,
+    desc: 'Pajamas on, cozy wind-down, and ready for sweet dreams.',
+    subtitle: 'Pajamas on, cozy wind-down, and ready for sweet dreams.',
+    focusHabitSlug: 'bedtime_rest'
+  }
+};
+
+export function mapDifficultyToReadingLevel(difficulty) {
+  const normalized = typeof difficulty === 'string' ? difficulty.trim().toLowerCase() : '';
+  if (normalized === 'easy') return 'pre_reader';
+  if (normalized === 'hard') return 'independent';
+  return 'early';
+}
+
 export function sanitizeReadingLevel(value, fallback = 'early') {
   const normalized = typeof value === 'string' ? value.trim().toLowerCase() : '';
   return READING_LEVELS.includes(normalized) ? normalized : fallback;
