@@ -493,7 +493,8 @@ const persistentLinkPath = path.join(REPO_ROOT, 'src/services/persistentLinkServ
 const persistentLinkCode = fs.readFileSync(persistentLinkPath, 'utf8');
 
 check(persistentLinkCode.includes('ensureAuthReady'), 'persistentLinkService imports ensureAuthReady from firebase.js');
-check(persistentLinkCode.includes('await ensureAuthReady()') && persistentLinkCode.includes('async syncPersistentLinkToCloud'), 'persistentLinkService.syncPersistentLinkToCloud() awaits ensureAuthReady()');
+// Firestore calls go through this.firestoreApi (defaults to the real SDK + ensureAuthReady) so tests can stub them.
+check(/firestoreApi = \{[^}]*ensureAuthReady[^}]*\}/.test(persistentLinkCode) && persistentLinkCode.includes('async writePersistentLinkToCloud') && persistentLinkCode.includes('await this.firestoreApi.ensureAuthReady()'), 'persistentLinkService.syncPersistentLinkToCloud() awaits ensureAuthReady()');
 check(persistentLinkCode.includes('async lookupHouseholdForUser'), 'persistentLinkService.lookupHouseholdForUser() awaits ensureAuthReady()');
 check(persistentLinkCode.includes('session.userId || auth?.currentUser?.uid'), 'persistentLinkService falls back to active auth.currentUser.uid if session.userId is empty');
 
