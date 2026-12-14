@@ -8,6 +8,7 @@ import { speakCompanion } from '../services/voiceService.js';
 import { Sound } from '../audio/sfx.js';
 import { LETTER_SOUNDS, letterSpeech } from '../../shared/phonics.js';
 import { LETTER_SOUNDS_STANDARDS } from '../services/adaptiveMasteryEngine.js';
+import { announceStatus } from '../utils/ariaControls.js';
 
 // Explorer Palette accents: aero cyan, emerald, solar amber, quantum mint, oceanic cobalt, thunder gold (zero pink/purple)
 const COLORS = ['#00d2ff', '#2ecc71', '#f39c12', '#00f5d4', '#2980b9', '#f1c40f'];
@@ -82,7 +83,9 @@ export function attachLetterSoundsListeners() {
         kind: 'letter',
         itemId: card.letter
       });
-      speakCompanion(letterSpeech(card), { petId: 'rex' });
+      const speech = letterSpeech(card);
+      speakCompanion(speech, { petId: 'rex' });
+      announceStatus(speech, { politeness: 'polite' });
       const saved = store.recordLetterPractice(card.letter);
       if (!saved) store.notify();
     });
@@ -92,7 +95,9 @@ export function attachLetterSoundsListeners() {
     const card = LETTER_SOUNDS.find((c) => c.letter === letter);
     if (!card) return;
     Sound.click?.();
-    speakCompanion(letterSpeech(card), { petId: 'rex' });
+    const speech = letterSpeech(card);
+    speakCompanion(speech, { petId: 'rex' });
+    announceStatus(speech, { politeness: 'polite' });
   });
   document.querySelector('[data-letters-quiz]')?.addEventListener('click', () => {
     Sound.click?.();
