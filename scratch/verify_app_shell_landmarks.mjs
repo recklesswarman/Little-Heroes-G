@@ -4,7 +4,7 @@ import './setup_mock_env.js';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 
-import { renderAppShell, attachAppShellListeners, announceRouteChange, focusMainHeading } from '../src/components/AppShell.js';
+import { renderAppShell, attachAppShellListeners, announceRouteChange, focusMainHeading, ROUTE_ANNOUNCER_ID } from '../src/components/AppShell.js';
 import { renderTopHeader } from '../src/components/TopHeader.js';
 import { renderBottomNav } from '../src/components/BottomNav.js';
 import { renderLandingAuthModal } from '../src/components/LandingAuthModal.js';
@@ -39,7 +39,7 @@ function assertShellInvariants(html, label) {
   assert.equal(h1Count, 1, `${label}: expected h1Count === 1, got ${h1Count}`);
   assert.match(html, /<main\b[^>]*\bid="main-content"[^>]*\btabindex="-1"/i, `${label}: <main> must have id="main-content" and tabindex="-1"`);
   // The one live region lives on <body> (ensureRouteAnnouncer), never inside the re-rendered shell.
-  assert.ok(!/id="route-announcer"/.test(html), `${label}: shell must not render its own #route-announcer`);
+  assert.ok(!html.includes(`id="${ROUTE_ANNOUNCER_ID}"`), `${label}: shell must not render its own route live region`);
   assert.ok(!/aria-live=/.test(html.replace(/<main\b[\s\S]*<\/main>/i, '')), `${label}: shell chrome must not add live regions`);
 }
 
@@ -134,11 +134,11 @@ await test('attachAppShellListeners intercepts skip-link click without changing 
   }
 });
 
-await test('announceRouteChange updates #route-announcer text', () => {
-  const announcer = { id: 'route-announcer', textContent: '' };
+await test('announceRouteChange updates the shared polite live region text', () => {
+  const announcer = { id: ROUTE_ANNOUNCER_ID, textContent: '' };
   const origGetById = document.getElementById;
   const origRaf = globalThis.requestAnimationFrame;
-  document.getElementById = (id) => (id === 'route-announcer' ? announcer : origGetById.call(document, id));
+  document.getElementById = (id) => (id === ROUTE_ANNOUNCER_ID ? announcer : origGetById.call(document, id));
   globalThis.requestAnimationFrame = (cb) => cb();
   try {
     announceRouteChange('Pet Sanctuary');
@@ -169,14 +169,15 @@ await test('announceRouteChange creates one persistent live region on <body> and
     created.push(el);
     return el;
   };
-  document.getElementById = (id) => (id === 'route-announcer' ? region : null);
+  document.getElementById = (id) => (id === ROUTE_ANNOUNCER_ID ? region : null);
   Object.defineProperty(document, 'body', { configurable: true, writable: true, value: { appendChild(el) { region = el; } } });
   globalThis.requestAnimationFrame = (cb) => cb();
   try {
     announceRouteChange('Hero Shop');
     announceRouteChange('Pet Sanctuary');
     assert.equal(created.length, 1, 'only one live region is ever created');
-    assert.equal(region.id, 'route-announcer');
+    assert.equal(region.id, ROUTE_ANNOUNCER_ID);
+    assert.equal(region.attrs.role, 'status');
     assert.equal(region.attrs['aria-live'], 'polite');
     assert.equal(region.attrs['aria-atomic'], 'true');
     assert.equal(region.textContent, 'Pet Sanctuary');
