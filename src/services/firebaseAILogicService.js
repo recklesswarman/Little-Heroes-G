@@ -1,5 +1,5 @@
 import { secureRandomInteger } from '../utils/secureRandom.js';
-import { app, isFirebaseAvailable } from '../config/firebase.js';
+import { app, isFirebaseAvailable, isNodeOfflineMode } from '../config/firebase.js';
 import { generate3DIcon } from '../utils/graphicsGenerator.js';
 import { THREE_D_ASSETS, getThreeDAssetsByCategory, matchBestThreeDAsset } from '../data/threeDAssetCatalog.js';
 import { serverApiUrl } from './serverApi.js';
@@ -15,7 +15,8 @@ class FirebaseAILogicService {
   }
 
   async init() {
-    if (!isFirebaseAvailable || !app) {
+    // Firebase AI Logic has no emulator: under Node tests it would call live Vertex AI.
+    if (!isFirebaseAvailable || !app || isNodeOfflineMode) {
       console.log("Firebase AI Logic running in intelligent local offline mode");
       return;
     }
