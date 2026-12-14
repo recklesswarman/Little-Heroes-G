@@ -1,8 +1,13 @@
-import { auth, ensureAuthReady } from "../config/firebase.js";
 import { speakCompanion } from "./voiceService.js";
 import { store } from "../state/store.js";
-import { PATH_OF_VALOR_WAYPOINTS } from "../data/worldMapData.js";
+import { registerCatalog } from "../state/storeCatalogs.js";
+import * as worldMapMod from "../data/worldMapData.js";
+import * as dynamicWaypointsMod from "../utils/dynamicWaypoints.js";
 import { getPetById, PETS_DATABASE } from "../data/petsData.js";
+
+// Register the whole module: the store also reads SECRET_SHRINES from this catalog.
+registerCatalog("worldMap", worldMapMod);
+registerCatalog("dynamicWaypoints", dynamicWaypointsMod);
 import { askRexAgent, applyRexActions } from './rexAgentClient.js';
 import { rexUrl } from "./serverApi.js";
 import { cloudFunctionsService } from "./cloudFunctionsService.js";
@@ -22,6 +27,7 @@ const AGY_REX_URL = import.meta.env?.VITE_AGY_REX_URL || '';
 async function getRexAuthHeaders(extraHeaders = {}) {
   const headers = { ...extraHeaders };
   try {
+    const { auth } = await import("../config/firebase.js");
     if (auth && !auth.currentUser && typeof auth.authStateReady === 'function') {
       await auth.authStateReady();
     }
@@ -73,7 +79,7 @@ export function buildAppState(heroId) {
 
   // Quest progress snapshot derived from live per-hero daily task completions
   // (the same per-child waypoints the World Adventure Map shows today)
-  const waypoints = store.getDynamicWaypoints?.(hero) || PATH_OF_VALOR_WAYPOINTS;
+  const waypoints = store.getDynamicWaypoints?.(hero) || worldMapMod.PATH_OF_VALOR_WAYPOINTS;
   const completedQuestIds = waypoints
     .filter(wp => (store.getTaskCompletionsToday?.(wp.choreId || wp.choreKey, effectiveHeroId) || []).length > 0)
     .map(wp => wp.id);
@@ -227,7 +233,7 @@ export async function talkToRexAGY(message, heroId = null, petId = null) {
     if (!householdCode) {
       throw new Error("No active household code for chatWithPet");
     }
-    await ensureAuthReady?.();
+    await cloudFunctionsService.ensureAuthReady?.();
     const now = new Date();
     const targetHero = (state.heroes || []).find((h) => h && h.id === effectiveHeroId) || state.selectedHero || {};
     const heroRules = store.getCompanionRules?.(effectiveHeroId) || {};

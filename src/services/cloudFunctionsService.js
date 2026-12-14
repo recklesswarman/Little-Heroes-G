@@ -1,6 +1,5 @@
-import { httpsCallable } from "firebase/functions";
 import { guardReplyText, householdAvoidTopics, logServerSafetyEvents } from './companionSafety.js';
-import { auth, ensureAuthReady, functions } from "../config/firebase.js";
+import { auth, ensureAuthReady, getFirebaseFunctions } from "../config/firebase.js";
 import { store } from "../state/store.js";
 import { buildFallbackMicroQuests } from "../../shared/fallbackMicroQuests.js";
 
@@ -93,9 +92,52 @@ export function buildChatWithPetPayload(params = {}, deps = {}) {
  */
 class CloudFunctionsService {
   constructor() {
-    this.functionsInstance = functions;
-    this.callableFactory = httpsCallable;
+    this._functionsLoaded = false;
+    this._functionsInstance = null;
+    this._httpsCallable = null;
+    this.callableFactory = null;
     this.ensureAuthReady = ensureAuthReady;
+  }
+
+  get functionsInstance() {
+    return this._functionsInstance;
+  }
+
+  set functionsInstance(value) {
+    this._functionsInstance = value;
+    this._functionsLoaded = value !== null && value !== undefined;
+  }
+
+  // Loads the Functions SDK on first use. A failed load (offline before the chunk was
+  // ever cached) returns null so callers take their offline fallback, and is retried
+  // on the next call instead of being remembered.
+  async _getCallable(name) {
+    if (this._functionsInstance && typeof this.callableFactory === 'function') {
+      return this.callableFactory(this._functionsInstance, name);
+    }
+    try {
+      if (!this._functionsLoaded) {
+        const [fnInstance, fnMod] = await Promise.all([
+          getFirebaseFunctions(),
+          import("firebase/functions")
+        ]);
+        this._httpsCallable = fnMod?.httpsCallable || null;
+        if (fnInstance) {
+          this._functionsInstance = fnInstance;
+          this._functionsLoaded = true;
+        }
+      } else if (this._functionsInstance && !this._httpsCallable) {
+        const fnMod = await import("firebase/functions");
+        this._httpsCallable = fnMod?.httpsCallable || null;
+      }
+    } catch (err) {
+      console.warn("Cloud Functions SDK unavailable (offline mode):", err?.message || err);
+      return null;
+    }
+    if (!this._functionsInstance || typeof this._httpsCallable !== 'function') {
+      return null;
+    }
+    return this._httpsCallable(this._functionsInstance, name);
   }
 
   /**
@@ -122,7 +164,8 @@ class CloudFunctionsService {
     const payload = buildChatWithPetPayload(params);
     const fallbackPetName = params.petName || store.getActivePet?.()?.name || "Hero Pet";
 
-    if (!this.functionsInstance || !payload.householdCode) {
+    const callable = payload.householdCode ? await this._getCallable("chatWithPet") : null;
+    if (!callable || !payload.householdCode) {
       return {
         reply: `*${fallbackPetName} gives a warm happy purr!* (Offline mode)`,
         petName: fallbackPetName,
@@ -137,7 +180,6 @@ class CloudFunctionsService {
       if (auth && !user && !auth.currentUser) {
         throw new Error("Firebase auth required for chatWithPet");
       }
-      const callable = this.callableFactory(this.functionsInstance, "chatWithPet");
       const result = await callable(payload);
       const rawData = result?.data || {};
       logServerSafetyEvents(rawData.safetyEvents, payload.heroId);
@@ -177,14 +219,14 @@ class CloudFunctionsService {
    * @returns {Promise<{verified: boolean, confidenceScore: number, feedbackForKid: string, parentRecommendation: string, xpEarned: number, coinsEarned: number, badgeEarned?: string}>}
    */
   async verifyChoreSubmission(params) {
-    if (!this.functionsInstance) {
+    const callable = await this._getCallable("verifyChoreSubmission");
+    if (!callable) {
       throw new Error("Cloud function verifyChoreSubmission unavailable (offline mode)");
     }
 
     try {
       await ensureAuthReady();
       const resolvedHouseholdCode = params?.householdCode || getActiveHouseholdCode();
-      const callable = httpsCallable(this.functionsInstance, "verifyChoreSubmission");
       const result = await callable({
         ...params,
         ...(resolvedHouseholdCode ? { householdCode: resolvedHouseholdCode } : {})
@@ -210,7 +252,8 @@ class CloudFunctionsService {
    * @returns {Promise<{household: string, insights: Object, generatedAt: string}>}
    */
   async getParentInsights(params) {
-    if (!this.functionsInstance) {
+    const callable = await this._getCallable("getParentInsights");
+    if (!callable) {
       return {
         household: params.householdName || "The Hero Family",
         insights: {
@@ -224,7 +267,6 @@ class CloudFunctionsService {
     }
 
     try {
-      const callable = httpsCallable(this.functionsInstance, "getParentInsights");
       const result = await callable(params);
       return result.data;
     } catch (err) {
@@ -251,11 +293,11 @@ class CloudFunctionsService {
    * @returns {Promise<{status: string, updated: Object}>}
    */
   async updateCompanionSettings({ householdCode, heroId, settings }) {
-    if (!this.functionsInstance) {
+    const callable = await this._getCallable("updateCompanionSettings");
+    if (!callable) {
       return { status: "offline", updated: settings };
     }
     try {
-      const callable = httpsCallable(this.functionsInstance, "updateCompanionSettings");
       const result = await callable({ householdCode, heroId, settings });
       return result.data;
     } catch (err) {
@@ -277,14 +319,14 @@ class CloudFunctionsService {
    * @returns {Promise<{success: boolean, quests: Array<Object>, generatedAt: string}>}
    */
   async generateDailyMicroQuests(params = {}) {
-    if (!this.functionsInstance) {
+    const callable = await this._getCallable("generateDailyMicroQuests");
+    if (!callable) {
       return buildFallbackMicroQuests(params);
     }
 
     try {
       await ensureAuthReady();
       const resolvedHouseholdCode = params?.householdCode || getActiveHouseholdCode();
-      const callable = httpsCallable(this.functionsInstance, "generateDailyMicroQuests");
       const result = await callable({
         ...params,
         ...(resolvedHouseholdCode ? { householdCode: resolvedHouseholdCode } : {})

@@ -4,7 +4,6 @@
 
 import { store } from "../state/store.js";
 import { Sound } from "../audio/sfx.js";
-import { ensureAuthReady } from "../config/firebase.js";
 import { geminiLiveService } from "./geminiLiveService.js";
 import { speakCompanion, unlockVoiceAudio, isRexSpeaking } from "./voiceService.js";
 import { triggerInteractiveCelebration } from "../components/InteractiveCelebrationOverlay.js";
@@ -503,7 +502,7 @@ class RexVoiceEngine {
       try {
         const householdCode = String(store.getState?.()?.household?.syncCode || '').trim().toUpperCase();
         if (householdCode) {
-          await ensureAuthReady?.();
+          await cloudFunctionsService.ensureAuthReady?.();
           const heroRules = store.getCompanionRules?.(activeHero?.id) || {};
           const fnData = await cloudFunctionsService.chatWithPet({
             householdCode,
