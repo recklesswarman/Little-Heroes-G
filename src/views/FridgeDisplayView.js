@@ -534,7 +534,6 @@ export function attachFridgeDisplayListeners() {
   root.querySelector('[data-fridge-exit]')?.addEventListener('click', () => {
     setFridgeMode(false);
     stopFridgeDisplay();
-    try { if (location.hash.replace(/^#\/?/, '').startsWith('fridge')) history.replaceState(null, '', location.pathname + location.search); } catch {}
-    store.navigate('dashboard');
+    store.navigate('dashboard', { historyMode: 'replace' });
   });
 }
