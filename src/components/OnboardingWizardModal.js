@@ -4,7 +4,9 @@ import { Sound } from '../audio/sfx.js';
 import { escapeHtml } from '../utils/escapeHtml.js';
 import { safeImageUrl } from '../utils/safeImageUrl.js';
 import { speakRex } from '../services/voiceService.js';
-import { FRIDGE_VIEW_NAMES } from '../views/fridgeViewNames.js';
+import { isOnboardingWizardAllowedView } from './onboardingWizardViews.js';
+
+export { isOnboardingWizardAllowedView };
 
 const LEARNING_TIERS = [
   {
@@ -24,32 +26,11 @@ const LEARNING_TIERS = [
   }
 ];
 
-const NON_CHILD_WIZARD_VIEWS = new Set([
-  'parent_portal',
-  ...FRIDGE_VIEW_NAMES,
-  'dance_party',
-  'teamwork_preview',
-  'teamwork-preview',
-  '/teamwork-preview',
-  '/teamwork_preview',
-  'battle',
-  'boost',
-  '/boost',
-  'adventures_map',
-  'learn',
-  '/learn'
-]);
-
 const STEP_META = {
   profile: { id: 'profile', label: 'Hero Name' },
   tier: { id: 'tier', label: 'Learning Tier' },
   companion: { id: 'companion', label: 'First Companion' }
 };
-
-export function isOnboardingWizardAllowedView(activeView) {
-  if (!activeView) return true;
-  return !NON_CHILD_WIZARD_VIEWS.has(String(activeView));
-}
 
 export function getOnboardingWizardSteps(hero) {
   if (!hero) return ['profile', 'tier', 'companion'];
