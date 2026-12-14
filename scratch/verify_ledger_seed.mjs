@@ -8,6 +8,7 @@
  *
  * Run inside `firebase emulators:exec --only firestore`.
  */
+import './_require_firestore_emulator.mjs'; // must stay first: refuses to run outside the emulator
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 import { buildLedgerSeed, seedHousehold, waypointRewards } from '../scripts/ledger/seed_ledger.mjs';
