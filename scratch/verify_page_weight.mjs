@@ -94,10 +94,36 @@ await test('Google Fonts links in index.html are non-blocking and optional readi
     assert.ok(tag.includes('media="print"'), `non-blocking media="print": ${tag.slice(0, 120)}`);
     assert.ok(tag.includes("onload=\"this.media='all'\""), `non-blocking onload handler: ${tag.slice(0, 120)}`);
   }
-  assert.match(html, /<noscript>[\s\S]*fonts\.googleapis\.com\/css2\?family=Plus\+Jakarta\+Sans[\s\S]*fonts\.googleapis\.com\/css2\?family=Material\+Symbols\+Outlined[\s\S]*<\/noscript>/, 'noscript fallback links present');
+  const noscriptMatch = html.match(/<noscript>[\s\S]*?<\/noscript>/);
+  assert.ok(noscriptMatch, 'noscript fallback block present');
+  assert.match(noscriptMatch[0], /fonts\.googleapis\.com\/css2\?family=Plus\+Jakarta\+Sans/, 'noscript keeps text font fallback');
+  assert.ok(!noscriptMatch[0].includes('Material+Symbols+Outlined'), 'noscript does not duplicate Material Symbols Outlined URL');
+  const iconFontUrls = [...html.matchAll(/fonts\.googleapis\.com\/css2\?family=Material\+Symbols\+Outlined/g)];
+  assert.equal(iconFontUrls.length, 1, 'index.html contains only one Material Symbols Outlined URL');
+  assert.match(html, /<link\b[^>]*rel="icon"[^>]*href="favicon-32\.png"/, 'page favicon uses lightweight favicon-32.png');
+  assert.match(html, /<link\b[^>]*rel="apple-touch-icon"[^>]*href="icon-192\.png"/, 'apple-touch-icon uses icon-192.png');
   assert.ok(!html.includes('Atkinson+Hyperlegible'), 'Atkinson Hyperlegible is deferred until reading-font-mode is enabled');
   const mainJs = readFileSync('src/main.js', 'utf8');
   assert.ok(!/^import [^;]*@fontsource\/andika/m.test(mainJs), 'no static @fontsource/andika imports in src/main.js');
+});
+
+await test('PWA icons and favicon are valid compressed PNGs within size budgets', () => {
+  const PNG_SIG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+  const specs = [
+    { path: 'public/favicon-32.png', width: 32, height: 32, maxBytes: 4 * 1024 },
+    { path: 'public/icon-192.png', width: 192, height: 192, maxBytes: 25 * 1024 },
+    { path: 'public/icon-512.png', width: 512, height: 512, maxBytes: 80 * 1024 }
+  ];
+  for (const spec of specs) {
+    assert.ok(existsSync(spec.path), `${spec.path} exists`);
+    const buf = readFileSync(spec.path);
+    assert.ok(buf.subarray(0, 8).equals(PNG_SIG), `${spec.path} has valid PNG signature`);
+    const width = buf.readUInt32BE(16);
+    const height = buf.readUInt32BE(20);
+    assert.equal(width, spec.width, `${spec.path} width is ${spec.width}`);
+    assert.equal(height, spec.height, `${spec.path} height is ${spec.height}`);
+    assert.ok(buf.length <= spec.maxBytes, `${spec.path} is ${buf.length} bytes (budget <= ${spec.maxBytes})`);
+  }
 });
 
 await test('an icon name from the AI (or saved data) that is not in the font falls back to a real icon', async () => {
