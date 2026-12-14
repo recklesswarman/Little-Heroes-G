@@ -62,12 +62,37 @@ function _rpContext() {
   return { rpId, origin };
 }
 
-export async function registerPasskey(label = 'Parent Device') {
+export function getCurrentRpId() {
+  return String(_rpContext().rpId || '').trim().toLowerCase();
+}
+
+/**
+ * The signed-in user's own passkeys (the server only lists a passkey to the user who registered
+ * it) and how many passkeys the whole household has for the site.
+ */
+export async function fetchPasskeys({ rpId, code } = {}) {
+  const args = {};
+  if (rpId) args.rpId = String(rpId).trim().toLowerCase();
+  const opts = { queueOnNetworkError: false, silent: true };
+  if (code) opts.code = code;
+  const res = await ledgerClient.run('listPasskeys', args, opts);
+  const passkeys = Array.isArray(res?.passkeys) ? res.passkeys : [];
+  const count = Number(res?.householdPasskeyCount);
+  return { passkeys, householdPasskeyCount: Number.isFinite(count) ? count : passkeys.length };
+}
+
+export async function listPasskeys(opts = {}) {
+  return (await fetchPasskeys(opts)).passkeys;
+}
+
+export async function registerPasskey(label = 'Parent Device', { code } = {}) {
   if (!isPasskeySupported()) {
     throw new Error('Passkeys require HTTPS on this device.');
   }
   const { rpId, origin } = _rpContext();
-  const beginRes = await ledgerClient.run('passkeyRegisterBegin', { rpId, origin }, { queueOnNetworkError: false });
+  const runOpts = { queueOnNetworkError: false, silent: true };
+  if (code) runOpts.code = code;
+  const beginRes = await ledgerClient.run('passkeyRegisterBegin', { rpId, origin }, runOpts);
   const options = beginRes?.options;
   if (!options) throw new Error('Could not start passkey registration.');
 
@@ -99,15 +124,17 @@ export async function registerPasskey(label = 'Parent Device') {
     clientExtensionResults: typeof credential.getClientExtensionResults === 'function' ? credential.getClientExtensionResults() : {}
   };
 
-  return await ledgerClient.run('passkeyRegisterFinish', { rpId, origin, label, response }, { queueOnNetworkError: false });
+  return await ledgerClient.run('passkeyRegisterFinish', { rpId, origin, label, response }, runOpts);
 }
 
-export async function authenticateWithPasskey() {
+export async function authenticateWithPasskey({ code } = {}) {
   if (!isPasskeySupported()) {
     throw new Error('Passkeys require HTTPS on this device.');
   }
   const { rpId, origin } = _rpContext();
-  const beginRes = await ledgerClient.run('passkeyAuthBegin', { rpId, origin }, { queueOnNetworkError: false });
+  const runOpts = { queueOnNetworkError: false, silent: true };
+  if (code) runOpts.code = code;
+  const beginRes = await ledgerClient.run('passkeyAuthBegin', { rpId, origin }, runOpts);
   const options = beginRes?.options;
   if (!options) throw new Error('No passkeys registered for this address.');
 
@@ -136,9 +163,11 @@ export async function authenticateWithPasskey() {
     clientExtensionResults: typeof credential.getClientExtensionResults === 'function' ? credential.getClientExtensionResults() : {}
   };
 
-  return await ledgerClient.run('passkeyAuthFinish', { rpId, origin, response }, { queueOnNetworkError: false });
+  return await ledgerClient.run('passkeyAuthFinish', { rpId, origin, response }, runOpts);
 }
 
-export async function removePasskey(credentialId) {
-  return await ledgerClient.run('removePasskey', { credentialId }, { queueOnNetworkError: false });
+export async function removePasskey(credentialId, { code } = {}) {
+  const runOpts = { queueOnNetworkError: false, silent: true };
+  if (code) runOpts.code = code;
+  return await ledgerClient.run('removePasskey', { credentialId }, runOpts);
 }

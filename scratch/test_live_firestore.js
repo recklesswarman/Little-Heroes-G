@@ -1,3 +1,4 @@
+import "./_require_live_firebase_opt_in.mjs";
 import { initializeApp } from "firebase/app";
 import { getFirestore, doc, setDoc, getDoc, deleteDoc } from "firebase/firestore";
 import { firebaseConfig, firestoreDatabaseId } from "../src/config/firebase.js";

@@ -14,6 +14,7 @@
  *
  * Run inside `firebase emulators:exec --only firestore`.
  */
+import './_require_firestore_emulator.mjs'; // must stay first: refuses to run outside the emulator
 import './setup_mock_env.js';
 import fs from 'node:fs';
 import path from 'node:path';

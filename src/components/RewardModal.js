@@ -5,6 +5,7 @@ import { triggerInteractiveCelebration, closeInteractiveCelebration } from './In
 import { escapeHtml } from '../utils/escapeHtml.js';
 import { safeImageUrl } from '../utils/safeImageUrl.js';
 import { resolvePublicAssetUrl } from '../utils/assetUrl.js';
+import { modalDialogAttrs } from '../utils/modalDialogA11y.js';
 
 let shaderAnimationId = null;
 
@@ -110,7 +111,7 @@ export function renderRewardModal() {
   const centerContentHtml = generateCelebrationIcon(reward);
 
   return `
-    <div id="reward-modal-backdrop" class="fixed inset-0 bg-background/90 backdrop-blur-md z-50 flex items-center justify-center p-4 animate-fade-in select-none overflow-hidden">
+    <div id="reward-modal-backdrop" class="fixed inset-0 bg-background/90 backdrop-blur-md z-[60] flex items-center justify-center p-4 animate-fade-in select-none overflow-hidden">
       
       <!-- Celebration Shader Background (Transparent WebGL Canvas Animation) -->
       <div class="absolute inset-0 z-0 pointer-events-none">
@@ -121,7 +122,7 @@ export function renderRewardModal() {
       <div class="relative z-10 w-full max-w-md px-margin-mobile flex flex-col items-center justify-center h-full">
         
         <!-- Reward Card Container (Stitch Design Specification) -->
-        <div class="bg-surface-container-high rounded-4xl p-6 sm:p-8 w-full max-h-[90vh] overflow-y-auto my-auto flex flex-col items-center justify-center shadow-[0_12px_0_0_#121d26] border-2 border-outline-variant relative text-center animate-scale-up">
+        <div ${modalDialogAttrs('reward', 'reward-modal-title')} class="bg-surface-container-high rounded-4xl p-6 sm:p-8 w-full max-h-[90vh] overflow-y-auto my-auto flex flex-col items-center justify-center shadow-[0_12px_0_0_#121d26] border-2 border-outline-variant relative text-center animate-scale-up">
           
           <!-- Confetti/Stars Decorative Elements (Purely CSS/HTML) -->
           <div class="absolute top-4 left-4 text-secondary rotate-12 pointer-events-none">
@@ -138,9 +139,9 @@ export function renderRewardModal() {
           </div>
 
           <!-- Headline -->
-          <h1 class="font-headline-lg-mobile text-2xl sm:text-3xl font-black ${titleColor} mb-6 text-center uppercase tracking-wide drop-shadow-lg">
+          <h2 id="reward-modal-title" class="font-headline-lg-mobile text-2xl sm:text-3xl font-black ${titleColor} mb-6 text-center uppercase tracking-wide drop-shadow-lg">
             ${escapeHtml(reward.title) || 'AWESOME JOB!'}
-          </h1>
+          </h2>
 
           <!-- 3D Celebration Portal Circle with Generated Task / Reward Icon -->
           <div class="relative w-44 h-44 sm:w-48 sm:h-48 mb-6 animate-float glow-effect rounded-full bg-surface-container flex items-center justify-center overflow-hidden shrink-0">
@@ -330,6 +331,17 @@ function clearRewardAutoCloseTimers() {
     clearInterval(rewardCountdownInterval);
     rewardCountdownInterval = null;
   }
+}
+
+export function dismissRewardModal() {
+  clearRewardAutoCloseTimers();
+  if (shaderAnimationId) {
+    cancelAnimationFrame(shaderAnimationId);
+    shaderAnimationId = null;
+  }
+  closeInteractiveCelebration();
+  store.closeReward();
+  return true;
 }
 
 export function attachRewardModalListeners() {

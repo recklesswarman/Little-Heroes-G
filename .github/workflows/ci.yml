@@ -128,6 +128,9 @@ jobs:
       - name: Build functions
         working-directory: functions
         run: npm run build
+      - name: Test functions
+        working-directory: functions
+        run: npm test
 
   functions-ledger:
     permissions:
@@ -168,6 +171,8 @@ jobs:
       - root-lint-build
       - functions
       - functions-ledger
+      - ledger-emulator
+      - agy-service
     if: always()
     steps:
       - name: Verify required CI jobs succeeded
@@ -177,17 +182,23 @@ jobs:
           ROOT_LINT_BUILD_RESULT: ${{ needs.root-lint-build.result }}
           FUNCTIONS_RESULT: ${{ needs.functions.result }}
           FUNCTIONS_LEDGER_RESULT: ${{ needs.functions-ledger.result }}
+          LEDGER_EMULATOR_RESULT: ${{ needs.ledger-emulator.result }}
+          AGY_SERVICE_RESULT: ${{ needs.agy-service.result }}
         run: |
           echo "workflow-lint: ${WORKFLOW_LINT_RESULT}"
           echo "root-tests: ${ROOT_TESTS_RESULT}"
           echo "root-lint-build: ${ROOT_LINT_BUILD_RESULT}"
           echo "functions: ${FUNCTIONS_RESULT}"
           echo "functions-ledger: ${FUNCTIONS_LEDGER_RESULT}"
+          echo "ledger-emulator: ${LEDGER_EMULATOR_RESULT}"
+          echo "agy-service: ${AGY_SERVICE_RESULT}"
           if [ "${WORKFLOW_LINT_RESULT}" != "success" ] || \
              [ "${ROOT_TESTS_RESULT}" != "success" ] || \
              [ "${ROOT_LINT_BUILD_RESULT}" != "success" ] || \
              [ "${FUNCTIONS_RESULT}" != "success" ] || \
-             [ "${FUNCTIONS_LEDGER_RESULT}" != "success" ]; then
+             [ "${FUNCTIONS_LEDGER_RESULT}" != "success" ] || \
+             [ "${LEDGER_EMULATOR_RESULT}" != "success" ] || \
+             [ "${AGY_SERVICE_RESULT}" != "success" ]; then
             echo "One or more required CI jobs did not succeed."
             exit 1
           fi
@@ -219,7 +230,7 @@ jobs:
         working-directory: functions-ledger
         run: npm ci && npm run build
       - name: Run ledger rules, handler, rollback & Phase 5 emulator tests
-        run: npx --no-install firebase emulators:exec --only firestore --project little-heroes-quest-8842 "node scratch/verify_ledger_emulator.mjs && node scratch/verify_ledger_backfill_rollback.mjs && node scratch/verify_ledger_restore_snapshot.mjs && node scratch/verify_ledger_bridge_contract.mjs && node scratch/verify_ledger_security.mjs && node scratch/verify_ledger_seed.mjs && node scratch/verify_household_admin_reader.mjs && node scratch/verify_domain_split_emulator.mjs && node scratch/verify_phase5_subcollections_and_hardening.mjs && node scratch/verify_household_copy_emulator.mjs && node scratch/verify_ledger_switch_gaps_emulator.mjs && node scratch/verify_ledger_practice_flows.mjs && node scratch/verify_ledger_read_batching.mjs && node scratch/verify_ledger_reconcile_nightly.mjs"
+        run: npx --no-install firebase emulators:exec --only firestore --project little-heroes-quest-8842 "node scratch/verify_ledger_emulator.mjs && node scratch/verify_ledger_backfill_rollback.mjs && node scratch/verify_ledger_restore_snapshot.mjs && node scratch/verify_ledger_bridge_contract.mjs && node scratch/verify_ledger_security.mjs && node scratch/verify_ledger_security_audit_emulator.mjs && node scratch/verify_ledger_seed.mjs && node scratch/verify_household_admin_reader.mjs && node scratch/verify_domain_split_emulator.mjs && node scratch/verify_phase5_subcollections_and_hardening.mjs && node scratch/verify_household_copy_emulator.mjs && node scratch/verify_ledger_switch_gaps_emulator.mjs && node scratch/verify_ledger_practice_flows.mjs && node scratch/verify_ledger_read_batching.mjs && node scratch/verify_ledger_reconcile_nightly.mjs"
       - name: Run Storage security rules emulator tests
         run: npx --no-install firebase emulators:exec --only firestore,storage --project little-heroes-quest-8842 "node scratch/verify_storage_rules_emulator.mjs"
 
@@ -227,6 +238,7 @@ jobs:
     permissions:
       contents: read
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -243,6 +255,13 @@ jobs:
       - name: Verify FastAPI app import and /health route
         run: |
           PYTHONPATH=little-heroes-agy-service python -c "from fastapi import FastAPI; from main import app; assert isinstance(app, FastAPI); routes = {r.path for r in app.routes}; assert '/health' in routes, f'/health missing from {sorted(routes)}'"
+      - name: Run Python unit tests
+        working-directory: little-heroes-agy-service
+        run: |
+          python -m unittest -v test_health_and_errors.py
+          python -m unittest -v test_trace_middleware.py
+          python -m unittest -v tests/test_persistence_offloading.py
+          python -m unittest -v tests/test_auth_and_security.py
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
       - name: Build Docker image
