@@ -303,7 +303,9 @@ const testFiles = [
   // Nightly security fix only reports alerts as fixed once npm audit agrees:
   'scratch/verify_security_remediate_audit.mjs',
   // Accessibility: shared semantic accent button & badge contrast utilities (WCAG 2.2 SC 1.4.3):
-  'scratch/verify_accent_button_contrast.mjs'
+  'scratch/verify_accent_button_contrast.mjs',
+  // Centralized route manifest, History API & title sync, and compact mobile chrome:
+  'scratch/verify_route_manifest_and_mobile_chrome.mjs'
 ];
 
 const TIMEOUT_MS = 180000;
