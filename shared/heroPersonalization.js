@@ -19,6 +19,17 @@ export const READING_LEVEL_OPTIONS = [
   { id: 'independent', label: 'Independent', shortDesc: 'Chapter stories' }
 ];
 
+export const HERO_INTEREST_QUICK_PICKS = [
+  'Dinosaurs',
+  'Space',
+  'Ocean',
+  'Trains',
+  'Soccer',
+  'Robots',
+  'Animals',
+  'Art'
+];
+
 export const HERO_FOCUS_HABIT_OPTIONS = [
   { id: 'brushing_teeth', label: 'Brushing Teeth', emoji: '🪥' },
   { id: 'cleaning_toys', label: 'Cleaning Toys', emoji: '🧸' },
@@ -29,6 +40,52 @@ export const HERO_FOCUS_HABIT_OPTIONS = [
 ];
 
 export const ALLOWED_FOCUS_HABIT_SLUGS = new Set(HERO_FOCUS_HABIT_OPTIONS.map((h) => h.id));
+
+const VALID_DIFFICULTIES = ['easy', 'medium', 'hard'];
+const VALID_AGE_BANDS = ['3-4', '5-6', '7-8'];
+
+export function difficultyToReadingLevel(difficulty) {
+  const norm = typeof difficulty === 'string' ? difficulty.trim().toLowerCase() : '';
+  if (norm === 'easy') return 'pre_reader';
+  if (norm === 'hard') return 'independent';
+  return 'early';
+}
+
+export function readingLevelToDifficulty(readingLevel) {
+  const norm = typeof readingLevel === 'string' ? readingLevel.trim().toLowerCase() : '';
+  if (norm === 'pre_reader') return 'easy';
+  if (norm === 'independent') return 'hard';
+  return 'medium';
+}
+
+export function readingLevelToAgeBand(readingLevel) {
+  const norm = typeof readingLevel === 'string' ? readingLevel.trim().toLowerCase() : '';
+  if (norm === 'pre_reader') return '3-4';
+  if (norm === 'independent') return '7-8';
+  return '5-6';
+}
+
+export function ageBandToReadingLevel(ageBand) {
+  const norm = typeof ageBand === 'string' ? ageBand.trim() : '';
+  if (norm === '3-4') return 'pre_reader';
+  if (norm === '7-8') return 'independent';
+  return 'early';
+}
+
+export function readingLevelToBookLevel(readingLevel) {
+  const norm = typeof readingLevel === 'string' ? readingLevel.trim().toLowerCase() : '';
+  if (norm === 'pre_reader') return 1;
+  if (norm === 'independent') return 3;
+  return 2;
+}
+
+export function difficultyToAgeBand(difficulty) {
+  return readingLevelToAgeBand(difficultyToReadingLevel(difficulty));
+}
+
+export function ageBandToDifficulty(ageBand) {
+  return readingLevelToDifficulty(ageBandToReadingLevel(ageBand));
+}
 
 export function sanitizeReadingLevel(value, fallback = 'early') {
   const normalized = typeof value === 'string' ? value.trim().toLowerCase() : '';
@@ -120,4 +177,88 @@ export function resolveEffectiveFocusHabits(hero, parentSettings) {
   const household = sanitizeFocusHabits(parentSettings?.focusAreas);
   if (household.length > 0) return household;
   return ['brushing_teeth', 'cleaning_toys'];
+}
+
+/**
+ * Single deterministic resolver for per-hero personalization across all surfaces
+ * (Bedtime Stories, Picture Book Library, World Adventure Map, Movement & Battle).
+ *
+ * Canonical tier mapping:
+ *   easy   <-> pre_reader  <-> ageBand '3-4' <-> bookLevel 1
+ *   medium <-> early       <-> ageBand '5-6' <-> bookLevel 2
+ *   hard   <-> independent <-> ageBand '7-8' <-> bookLevel 3
+ *
+ * Precedence:
+ *   1. Explicit hero.readingLevel (pre_reader | early | independent)
+ *   2. Explicit non-default hero.storyProfile.ageBand ('3-4' | '7-8')
+ *   3. Explicit hero.gameDifficulty (easy | medium | hard)
+ *   4. Explicit hero.storyProfile.ageBand ('5-6')
+ *   5. Safe defaults (medium / early / '5-6' / bookLevel 2)
+ */
+export function resolveHeroPersonalization(hero, parentSettings = null) {
+  const interests = sanitizeInterests(hero?.interests);
+  const perHeroHabits = sanitizeFocusHabits(hero?.focusHabits);
+  const householdHabits = sanitizeFocusHabits(parentSettings?.focusAreas);
+  const focusHabits = perHeroHabits.length > 0 ? perHeroHabits : householdHabits;
+
+  const rawReading = typeof hero?.readingLevel === 'string' ? hero.readingLevel.trim().toLowerCase() : '';
+  const hasExplicitReading = READING_LEVELS.includes(rawReading);
+
+  const rawDiff = typeof hero?.gameDifficulty === 'string' ? hero.gameDifficulty.trim().toLowerCase() : '';
+  const hasExplicitDiff = VALID_DIFFICULTIES.includes(rawDiff);
+
+  const rawAgeBand = typeof hero?.storyProfile?.ageBand === 'string' ? hero.storyProfile.ageBand.trim() : '';
+  const hasExplicitAgeBand = VALID_AGE_BANDS.includes(rawAgeBand);
+  const hasManualAgeOverride = Boolean(hero?.storyAgeBandOverride);
+
+  let readingLevel = 'early';
+  let gameDifficulty = 'medium';
+  let ageBand = '5-6';
+
+  if (hasExplicitReading) {
+    readingLevel = rawReading;
+    gameDifficulty = hasExplicitDiff ? rawDiff : readingLevelToDifficulty(readingLevel);
+    ageBand = hasManualAgeOverride && hasExplicitAgeBand ? rawAgeBand : readingLevelToAgeBand(readingLevel);
+  } else if (hasExplicitAgeBand && (rawAgeBand === '3-4' || rawAgeBand === '7-8')) {
+    ageBand = rawAgeBand;
+    readingLevel = ageBandToReadingLevel(ageBand);
+    gameDifficulty = hasExplicitDiff ? rawDiff : ageBandToDifficulty(ageBand);
+  } else if (hasExplicitDiff) {
+    gameDifficulty = rawDiff;
+    readingLevel = difficultyToReadingLevel(gameDifficulty);
+    ageBand = hasManualAgeOverride && hasExplicitAgeBand ? rawAgeBand : difficultyToAgeBand(gameDifficulty);
+  } else if (hasExplicitAgeBand) {
+    ageBand = rawAgeBand;
+    readingLevel = ageBandToReadingLevel(ageBand);
+    gameDifficulty = ageBandToDifficulty(ageBand);
+  }
+
+  const bookLevel = readingLevelToBookLevel(readingLevel);
+
+  return {
+    interests,
+    focusHabits,
+    readingLevel,
+    gameDifficulty,
+    ageBand,
+    bookLevel
+  };
+}
+
+/**
+ * Returns a short, safe interest-aware encouragement callout for movement and
+ * battle views, or '' when the hero has no saved interests.
+ */
+export function formatInterestEncouragement(hero, context = 'workout', parentSettings = null) {
+  const { interests } = resolveHeroPersonalization(hero, parentSettings);
+  if (!interests.length) return '';
+  const top = interests[0];
+  const heroName = typeof hero?.name === 'string' && hero.name.trim() ? hero.name.trim() : 'Hero';
+  if (context === 'dance') {
+    return `Channel your ${top} energy on the dance floor, ${heroName}!`;
+  }
+  if (context === 'battle') {
+    return `Power up your ${top} hero energy and scrub those sugar villains away!`;
+  }
+  return `Powered by ${top} adventure energy — stomp strong, ${heroName}!`;
 }
