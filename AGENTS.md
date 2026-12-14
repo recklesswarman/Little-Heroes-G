@@ -89,11 +89,24 @@ node scratch/verify_worker_contract.mjs
 node scratch/verify_cloudflare_worker_origin.mjs
 ```
 
+## Pull Request Previews (opt-in)
+
+- `.github/workflows/pr-preview.yml` deploys a Firebase Hosting preview channel only for pull requests that carry the `preview` label (Firebase allows 50 preview channels per site, so previewing every pull request ran out of channels).
+- Add the `preview` label to get a preview link; it is redeployed on each push while the label stays on. Removing the label, or merging or closing the pull request, deletes the channel (`cleanup` job). Channels also expire after 3 days.
+- Pull requests without the label show the `preview` job as skipped; that is expected and is not a failing check.
+- Local check: `node scratch/verify_pr_preview_opt_in.mjs`.
+
 ## GitHub Actions Pinning Policy
 
 - Every remote `uses:` reference in `.github/workflows/*.yml` **must** be pinned to an exact 40-character lowercase hexadecimal commit SHA with a trailing version comment (for example, `uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0`).
 - The `root-lint-build` job in `.github/workflows/ci.yml` runs `node scripts/verify-workflow-action-pins.mjs` on every pull request targeting `main` and fails fast if any unpinned tag is introduced.
 - Weekly dependency and GitHub Actions SHA updates are automated via `.github/dependabot.yml`.
+
+## GitHub Actions Token Permissions
+
+- Every workflow sets a read-only default (`permissions: contents: read`, or `{}`); only the job that publishes asks for write access. Pages: `build` (`contents: read`, `pages: read` for `configure-pages`) → `deploy` (`pages: write`, `id-token: write`) → `verify` (read-only). Story seeds: `prepare` (read-only) uploads an artifact → `open-pr` / `commit` downloads it and pushes.
+- Self-hosted (Pi) jobs never run for pull requests.
+- Local check (also part of `npm test`): `node scratch/verify_workflow_permissions.mjs`.
 
 ## Testing Conventions
 
