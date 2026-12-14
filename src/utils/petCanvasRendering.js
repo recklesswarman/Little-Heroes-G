@@ -35,20 +35,21 @@ export function createPetSpriteCache({
 
   return {
     getReadySprite(petId, fallbackProfileId = 'rex', customAvatarSrc = undefined) {
-      let petImgSrc = null;
+      let spriteSrc = null;
       if (customAvatarSrc !== undefined) {
-        petImgSrc = safeImageUrl(customAvatarSrc, '');
-        if (!petImgSrc) {
+        spriteSrc = safeImageUrl(customAvatarSrc, '');
+        if (!spriteSrc) {
           return null;
         }
       } else {
         const safePetKey = resolvePetSpriteKey(petId, fallbackProfileId);
         // The same address as every other pet picture, so the browser fetches and caches it once.
-        petImgSrc = `assets/pets/${safePetKey}.webp`;
+        const petImgSrc = `assets/pets/${safePetKey}.webp`;
+        spriteSrc = petImgSrc;
       }
 
-      if (!cachedImg || cachedSrc !== petImgSrc) {
-        cachedSrc = petImgSrc;
+      if (!cachedImg || cachedSrc !== spriteSrc) {
+        cachedSrc = spriteSrc;
         cachedLoaded = false;
         cachedFailed = false;
         const img = createImage();
@@ -66,7 +67,7 @@ export function createPetSpriteCache({
               cachedFailed = true;
             }
           };
-          img.src = petImgSrc;
+          img.src = spriteSrc;
         }
       }
 
