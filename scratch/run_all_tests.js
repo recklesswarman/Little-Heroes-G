@@ -183,6 +183,7 @@ const testFiles = [
   'scratch/verify_picture_pose_check.mjs',
   'scratch/verify_page_weight.mjs',
   'scratch/verify_lazy_views.mjs',
+  'scratch/verify_bundle_budget.mjs',
   'scratch/verify_sheet_refresh.mjs',
   'scratch/verify_story_eval.mjs',
   'scratch/verify_friend_names.mjs',
@@ -302,7 +303,9 @@ const testFiles = [
   // Accessibility: shared semantic accent button & badge contrast utilities (WCAG 2.2 SC 1.4.3):
   'scratch/verify_accent_button_contrast.mjs',
   // Battle media controller (immediate start, YouTube PiP offline fallback, audio arbitration, victory teardown):
-  'scratch/verify_battle_media_controller.mjs'
+  'scratch/verify_battle_media_controller.mjs',
+  // Centralized route manifest, History API & title sync, and compact mobile chrome:
+  'scratch/verify_route_manifest_and_mobile_chrome.mjs'
 ];
 
 const TIMEOUT_MS = 180000;
