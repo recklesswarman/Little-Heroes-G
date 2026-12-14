@@ -83,7 +83,7 @@ function renderStarterDashboardView({ hero, starterQuests }) {
               const isWater = item.id === 'drink_water';
 
               const iconBoxClass = isToothbrushQuest
-                ? 'bg-rose-500/15 border-rose-500/30 text-rose-400'
+                ? 'bg-amber-500/15 border-amber-500/30 text-amber-400'
                 : isWater
                 ? 'bg-sky-500/15 border-sky-500/30 text-sky-400'
                 : 'bg-emerald-500/15 border-emerald-500/30 text-emerald-400';
@@ -92,7 +92,7 @@ function renderStarterDashboardView({ hero, starterQuests }) {
               const cardClass = isHabit ? 'habit-card-item' : 'task-card-item';
 
               const actionBtnHtml = isToothbrushQuest
-                ? `<button ${isHabit ? `data-habit-ar-id="${item.id}"` : `data-task-ar-id="${item.id}"`} type="button" class="${isHabit ? 'habit-ar-launch-btn' : 'task-ar-launch-btn'} min-w-[84px] md:w-full min-h-[44px] px-4 py-2 rounded-full bg-rose-500 hover:bg-rose-400 text-white font-headline font-black text-xs sm:text-sm flex items-center justify-center gap-1.5 shrink-0 transition-all active:scale-95 shadow-sm cursor-pointer" title="Launch Toothbrush AR Battle">
+                ? `<button ${isHabit ? `data-habit-ar-id="${item.id}"` : `data-task-ar-id="${item.id}"`} type="button" class="${isHabit ? 'habit-ar-launch-btn' : 'task-ar-launch-btn'} min-w-[84px] md:w-full min-h-[44px] px-4 py-2 rounded-full btn-accent-action font-headline font-black text-xs sm:text-sm flex items-center justify-center gap-1.5 shrink-0 transition-all active:scale-95 shadow-sm cursor-pointer" title="Launch Toothbrush AR Battle">
                     <span class="material-symbols-outlined text-base">bolt</span>
                     <span>Battle</span>
                   </button>`

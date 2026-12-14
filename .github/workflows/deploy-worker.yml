@@ -122,7 +122,8 @@ jobs:
         run: |
           W="https://little-heroes-free-image-api.recklesswarman.workers.dev"
           sleep 5
-          curl -sf "$W/health" | grep -q '"status":"ok"' || { echo "::error::health check failed"; exit 1; }
+          health=$(curl -sf "$W/health") || { echo "::error::health check failed"; exit 1; }
+          grep -q '"status":"ok"' <<< "$health" || { echo "::error::health check failed"; exit 1; }
           code=$(curl -s -o /dev/null -w '%{http_code}' -X POST "$W/" -H 'Origin: https://not-allowed.example' -H 'Content-Type: application/json' -d '{"prompt":"x"}')
           [ "$code" = "403" ] || { echo "::error::origin check returned $code, expected 403"; exit 1; }
           head -c 4000000 /dev/zero | tr '\0' 'a' | sed 's/^/{"prompt":"/;s/$/"}/' > big.json
