@@ -17,6 +17,7 @@
  * Run inside `npx firebase-tools emulators:exec --only firestore --project little-heroes-quest-8842`.
  */
 
+import './_require_firestore_emulator.mjs';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
