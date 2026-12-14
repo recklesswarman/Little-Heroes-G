@@ -1,4 +1,10 @@
 import { Sound } from '../audio/sfx.js';
+import {
+  resolveRouteEntry,
+  resolveCanonicalView,
+  formatDocumentTitle,
+  buildRouteUrl
+} from '../routing/routeManifest.js';
 import { safeConfetti } from '../utils/safeConfetti.js';
 const confetti = safeConfetti;
 import { walletService, isLegacyLedger } from '../services/walletService.js';
@@ -2184,10 +2190,34 @@ class Store {
     return this.state?.selectedKidId || this.getSelectedHero()?.id || (this.state?.heroes && this.state.heroes[0]?.id) || null;
   }
 
+  _syncBrowserRoute(viewName, { historyMode = 'push' } = {}) {
+    const canonicalView = resolveCanonicalView(viewName);
+    if (typeof document !== 'undefined') {
+      document.title = formatDocumentTitle(canonicalView);
+    }
+    if (historyMode === 'none') return;
+    if (typeof window === 'undefined' || !window.history || !window.location) return;
+    const targetUrl = buildRouteUrl(canonicalView, window.location);
+    const currentUrl = `${window.location.pathname || '/'}${window.location.search || ''}`;
+    const hasHash = Boolean(window.location.hash);
+    try {
+      if (historyMode === 'replace') {
+        if (typeof window.history.replaceState === 'function') {
+          window.history.replaceState({ view: canonicalView }, '', targetUrl);
+        }
+      } else if (historyMode === 'push') {
+        if ((currentUrl !== targetUrl || hasHash) && typeof window.history.pushState === 'function') {
+          window.history.pushState({ view: canonicalView }, '', targetUrl);
+        }
+      }
+    } catch {}
+  }
+
   navigate(viewName, params = {}) {
     let targetView = viewName;
     let requestedSanctuaryDrawer = params?.drawer || null;
     const requestedWardrobeCategory = params?.wardrobeCategory || null;
+    const historyMode = params?.historyMode || 'push';
 
     const legacySanctuaryDrawers = {
       pet_bath: 'bath',
@@ -2195,18 +2225,25 @@ class Store {
       pet_locker: 'wardrobe'
     };
 
-    if (targetView === 'learn' || targetView === '/learn') {
+    if (legacySanctuaryDrawers[targetView]) {
+      requestedSanctuaryDrawer = requestedSanctuaryDrawer || legacySanctuaryDrawers[targetView];
+      targetView = 'pet_sanctuary';
+    } else if (targetView === 'learn' || targetView === '/learn') {
       targetView = 'adventures_map';
     } else if (targetView === 'boost' || targetView === '/boost') {
       targetView = 'battle';
     } else if (targetView === 'hero_forge' || targetView === 'hero-forge') {
       targetView = 'hero_hq';
-    } else if (legacySanctuaryDrawers[targetView]) {
-      requestedSanctuaryDrawer = requestedSanctuaryDrawer || legacySanctuaryDrawers[targetView];
-      targetView = 'pet_sanctuary';
     }
 
-    if (targetView === 'pet_sanctuary' && (requestedSanctuaryDrawer || requestedWardrobeCategory)) {
+    const resolvedEntry = resolveRouteEntry(targetView);
+    const canonicalTarget = resolvedEntry ? resolvedEntry.id : resolveCanonicalView(targetView);
+    const preservedAliases = new Set(['ar_battle', 'dental_battle', 'quest_map', 'adventures_map', 'bedtime_sanctuary', 'letters']);
+    if (resolvedEntry && !preservedAliases.has(targetView)) {
+      targetView = canonicalTarget;
+    }
+
+    if (canonicalTarget === 'pet_sanctuary' && (requestedSanctuaryDrawer || requestedWardrobeCategory)) {
       const sanct = this.getPetSanctuaryState();
       if (requestedSanctuaryDrawer) {
         sanct.activeDrawer = requestedSanctuaryDrawer;
@@ -2216,17 +2253,38 @@ class Store {
       }
     }
 
-    if ((targetView === 'parent_portal' && !this.isParentUnlocked()) || (targetView === 'parent_studio' && !this.isParentUnlocked())) {
+    // The header gear always asks for a fresh PIN, so once a parent leaves the portal
+    // there is no way back in without one. Keep it that way for the browser's Back and
+    // Forward buttons (popstate, historyMode 'none') and for page-load deep links
+    // ('replace'): only an in-app unlock (default 'push') may open the portal directly.
+    const isParentTarget = canonicalTarget === 'parent_portal' || canonicalTarget === 'parent_studio';
+    const currentCanonicalView = resolveCanonicalView(this.state.activeView);
+    const isInParentArea = currentCanonicalView === 'parent_portal' || currentCanonicalView === 'parent_studio';
+    const enteringPortalFromHistory = isParentTarget &&
+      historyMode !== 'push' &&
+      !isInParentArea;
+    if (enteringPortalFromHistory && this.isParentUnlocked()) {
+      this.lockParentSession();
+    }
+    if ((canonicalTarget === 'parent_portal' && !this.isParentUnlocked()) || (canonicalTarget === 'parent_studio' && !this.isParentUnlocked())) {
+      const wasChanged = currentCanonicalView !== 'dashboard';
+      this.state.activeView = 'dashboard';
+      this._syncBrowserRoute('dashboard', { historyMode: 'replace' });
+      if (wasChanged) {
+        this._persistViewState();
+        this.notify();
+      }
       if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function') {
         window.dispatchEvent(new CustomEvent('open-parent-modal'));
       }
       return;
     }
 
-    const isBattleTarget = ['battle', 'ar_battle', 'dental_battle', 'boost', '/boost'].includes(targetView);
-    const wasBattleView = ['battle', 'ar_battle', 'dental_battle', 'boost', '/boost'].includes(this.state.activeView);
+    const canonicalCurrent = resolveCanonicalView(this.state.activeView);
+    const isBattleTarget = canonicalTarget === 'battle';
+    const wasBattleView = canonicalCurrent === 'battle';
 
-    if (this.state.activeView !== targetView) {
+    if (canonicalCurrent !== canonicalTarget) {
       if (wasBattleView && !isBattleTarget) {
         const col = this.getBossColosseumState();
         col.isVictoryModalOpen = false;
@@ -2248,6 +2306,7 @@ class Store {
       this.state.activeView = targetView;
       if (params.petId) this.state.selectedPetDetailId = params.petId;
       if (params.gameId) this.state.selectedAdventureGameId = params.gameId;
+      this._syncBrowserRoute(canonicalTarget, { historyMode });
       Sound.click();
       this._persistViewState();
       this.notify();
@@ -2256,10 +2315,10 @@ class Store {
       }
 
       // When kid selects the pet sanctuary for the first time after profile creation:
-      if (targetView === 'hero_hq') {
+      if (canonicalTarget === 'hero_hq') {
         this.checkHQMilestoneUnlocks();
       }
-      if (targetView === 'pet_pen' || targetView === 'pet_sanctuary') {
+      if (canonicalTarget === 'pet_sanctuary') {
         const hero = this.state.selectedHero;
         if (!hero?.hasChosenStarterPet || !hero?.unlockedPetIds || hero.unlockedPetIds.length === 0) {
           setTimeout(() => {
@@ -2267,13 +2326,18 @@ class Store {
           }, 350);
         }
       }
-    } else if (targetView === 'pet_pen' || targetView === 'pet_sanctuary') {
-      if (requestedSanctuaryDrawer || requestedWardrobeCategory) {
-        this.notify();
+    } else {
+      if (historyMode === 'replace' || historyMode === 'none') {
+        this._syncBrowserRoute(canonicalTarget, { historyMode });
       }
-      const hero = this.state.selectedHero;
-      if (!hero?.hasChosenStarterPet || !hero?.unlockedPetIds || hero.unlockedPetIds.length === 0) {
-        this.openPetSelectionModal('starter');
+      if (canonicalTarget === 'pet_sanctuary') {
+        if (requestedSanctuaryDrawer || requestedWardrobeCategory) {
+          this.notify();
+        }
+        const hero = this.state.selectedHero;
+        if (!hero?.hasChosenStarterPet || !hero?.unlockedPetIds || hero.unlockedPetIds.length === 0) {
+          this.openPetSelectionModal('starter');
+        }
       }
     }
   }
