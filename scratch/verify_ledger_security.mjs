@@ -13,6 +13,7 @@
  *
  * Run inside `firebase emulators:exec --only firestore`.
  */
+import './_require_firestore_emulator.mjs'; // must stay first: refuses to run outside the emulator
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
@@ -138,8 +139,11 @@ async function run() {
 
     // --- Passkeys only for the app's own sites ---
     await rejects(call(TABLET, 'passkeyRegisterBegin', { rpId: 'evil.example', origin: 'https://evil.example' }, T), 'permission-denied', 'passkey on another site');
-    await rejects(call(TABLET, 'passkeyRegisterBegin', { rpId: 'little-heroes-quest-8842.web.app', origin: 'https://evil.example' }, T), 'permission-denied', 'origin not matching rpId');
-    const pk = await call(TABLET, 'passkeyRegisterBegin', { rpId: 'little-heroes-quest-8842.web.app', origin: 'https://little-heroes-quest-8842.web.app' }, T);
+    await rejects(call(TABLET, 'passkeyRegisterBegin', { rpId: 'littleheroes-g1--little-heroes-quest-8842.us-east4.hosted.app', origin: 'https://evil.example' }, T), 'permission-denied', 'origin not matching rpId');
+    // The retired static hosts only redirect to App Hosting; github.io is shared by every Pages site of the account.
+    await rejects(call(TABLET, 'passkeyRegisterBegin', { rpId: 'little-heroes-quest-8842.web.app', origin: 'https://little-heroes-quest-8842.web.app' }, T), 'permission-denied', 'retired static host');
+    await rejects(call(TABLET, 'passkeyRegisterBegin', { rpId: 'recklesswarman.github.io', origin: 'https://recklesswarman.github.io' }, T), 'permission-denied', 'shared github.io host');
+    const pk = await call(TABLET, 'passkeyRegisterBegin', { rpId: 'littleheroes-g1--little-heroes-quest-8842.us-east4.hosted.app', origin: 'https://littleheroes-g1--little-heroes-quest-8842.us-east4.hosted.app' }, T);
     assert.ok(pk, 'passkey registration starts on the app site');
     console.log('  ✅ passkeys only work on the app\'s own sites');
 

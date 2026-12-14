@@ -6,12 +6,12 @@
  * - Skip-to-main-content link as the first focusable element (WCAG 2.2 SC 2.4.1)
  * - Single <main id="main-content" tabindex="-1"> landmark (WCAG 2.2 SC 1.3.1, H101, ARIA11)
  * - Guaranteed <h1> heading per screen (optional sr-only heading via G115/G141)
- * - One polite live region (#route-announcer) for screen-reader route announcements.
- *   It lives on <body>, outside #app, so it survives the app re-rendering #app on every
- *   store change; a live region that is replaced right after its text is set is often
- *   not read out.
+ * - Route announcements go through the app's one shared announcer
+ *   (src/utils/liveAnnouncer.js): its polite region lives on <body>, outside #app, so it
+ *   survives the app re-rendering #app on every store change.
  */
 import { escapeHtml } from '../utils/escapeHtml.js';
+import { announceStatus, initLiveRegions, LIVE_REGION_POLITE_ID } from '../utils/liveAnnouncer.js';
 
 const SKIP_LINK_CLASSES =
   'sr-only focus:not-sr-only focus:fixed focus:top-2 focus:left-2 focus:z-[300] ' +
@@ -143,52 +143,22 @@ export function attachAppShellListeners(root = typeof document !== 'undefined' ?
   });
 }
 
-/**
- * Announces a route transition via the polite live region (#route-announcer).
- * Clears and re-sets text on the next animation frame so screen readers
- * (especially VoiceOver/Safari) reliably announce repeated or rapid navigations.
- */
-export const ROUTE_ANNOUNCER_ID = 'route-announcer';
+/** Route changes are read from the shared polite live region. */
+export const ROUTE_ANNOUNCER_ID = LIVE_REGION_POLITE_ID;
 
 /**
- * Returns the app's single polite live region, creating it on <body> the first time.
- * (Open PR #417 adds a shared announcer; once it lands, route announcements should go
- * through it instead of this region.)
+ * Mounts the shared live regions on <body> (call before the first render) and returns
+ * the polite one that route changes are announced in.
  */
 export function ensureRouteAnnouncer() {
-  if (typeof document === 'undefined' || typeof document.getElementById !== 'function') return null;
-  const existing = document.getElementById(ROUTE_ANNOUNCER_ID);
-  if (existing) return existing;
-  if (typeof document.createElement !== 'function' || !document.body || typeof document.body.appendChild !== 'function') {
-    return null;
-  }
-  const el = document.createElement('div');
-  el.id = ROUTE_ANNOUNCER_ID;
-  el.className = 'sr-only';
-  if (typeof el.setAttribute === 'function') {
-    el.setAttribute('aria-live', 'polite');
-    el.setAttribute('aria-atomic', 'true');
-  }
-  document.body.appendChild(el);
-  return el;
+  const regions = initLiveRegions();
+  return regions ? regions.polite : null;
 }
 
+/** Announces a route change (the new screen's title) politely, without moving focus. */
 export function announceRouteChange(pageTitle) {
   if (!pageTitle) return;
-  const announcer = ensureRouteAnnouncer();
-  if (!announcer) return;
-
-  announcer.textContent = '';
-  const apply = () => {
-    const el = document.getElementById(ROUTE_ANNOUNCER_ID) || announcer;
-    el.textContent = String(pageTitle);
-  };
-
-  if (typeof requestAnimationFrame === 'function') {
-    requestAnimationFrame(apply);
-  } else {
-    apply();
-  }
+  announceStatus(String(pageTitle), { politeness: 'polite' });
 }
 
 /**
