@@ -272,6 +272,8 @@ const testFiles = [
   'scratch/verify_form_field_and_image_helpers.mjs',
   // Shared vanilla JS ARIA primitives with roving tabindex:
   'scratch/verify_aria_controls.mjs',
+  // Shared persistent live-region announcer (WCAG 2.2 SC 4.1.3):
+  'scratch/verify_aria_live_regions.mjs',
   // Per-hero personalization profile & closed-loop report steering:
   'scratch/verify_per_hero_personalization_and_steering.mjs',
   // Shared sensor permission service with pre-flight primers & recovery (Toothbrush Battle + Chore Photo Proof):
