@@ -1057,7 +1057,7 @@ function renderDiscoParty(hero, activePet, petAvatarUrl, petName) {
 export function attachDancePartyEvents() {
   const hero = store.getState().selectedHero;
   if (arcadeMode === 'movement_session') {
-    // See PetPenView.js's identical registration for why this is needed --
+    // See src/utils/activeViewCanvasRegistry.js (registerActiveCanvas) for why this is needed --
     // Dance3DViewer.js alone never stops this canvas's RAF loop on navigate-away.
     const danceCoachController = initDance3DViewer('dance-coach-3d-canvas', {
       petId: store.getActivePet()?.id || 'rex',
