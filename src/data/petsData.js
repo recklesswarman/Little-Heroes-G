@@ -778,7 +778,9 @@ export const SANCTUARY_TREATS = [
 
 export function getPetArchetype(pet) {
   if (!pet) return PET_ARCHETYPES.dino;
-  const key = typeof pet === 'string' ? pet : (pet.archetype || 'dino');
+  const raw = typeof pet === 'string' ? pet : (pet.archetype || 'dino');
+  const norm = String(raw || 'dino').toLowerCase().trim();
+  const key = norm === 'dragon' ? 'mystic' : norm === 'robot' ? 'mech' : norm;
   return PET_ARCHETYPES[key] || PET_ARCHETYPES.dino;
 }
 

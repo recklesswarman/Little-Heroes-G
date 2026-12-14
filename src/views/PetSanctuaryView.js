@@ -16,6 +16,11 @@ import { Sound } from '../audio/sfx.js';
 import { registerActiveCanvas } from '../utils/activeViewCanvasRegistry.js';
 import { preserveScrollPosition } from '../utils/scrollPreserve.js';
 import { customPetsForHero } from '../state/customPets.js';
+import {
+  normalizePetArchetype,
+  sanitizeAvatarUrl,
+  formatAssignedHabitLabel
+} from '../state/petProfileResolver.js';
 
 let activeCanvasInstance = null;
 let eggCrackTaps = {}; // { [eggId]: tapCount }
@@ -874,21 +879,24 @@ function renderRosterDrawer(activePet) {
   const studioPets = customPetsForHero(rosterState.customPets, rosterState.selectedHero);
   const filter = selectedRosterFilter === 'studio' && studioPets.length === 0 ? 'all' : (selectedRosterFilter || 'all');
 
+  const allRosterPets = [...PETS_DATABASE, ...studioPets];
+  const countByArchetype = (arch) => allRosterPets.filter(p => normalizePetArchetype(p) === arch).length;
+
   const filterTabs = [
-    { id: 'all', label: `All (${PETS_DATABASE.length + studioPets.length})`, icon: 'apps' },
-    { id: 'dino', label: 'Dinos (8)', icon: 'cruelty_free' },
-    { id: 'mystic', label: 'Mystics (5)', icon: 'auto_awesome' },
-    { id: 'beast', label: 'Beasts (6)', icon: 'pets' },
-    { id: 'aquatic', label: 'Aquatic (3)', icon: 'water' },
-    { id: 'mech', label: 'Mechs (2)', icon: 'smart_toy' },
+    { id: 'all', label: `All (${allRosterPets.length})`, icon: 'apps' },
+    { id: 'dino', label: `Dinos (${countByArchetype('dino')})`, icon: 'cruelty_free' },
+    { id: 'mystic', label: `Mystics (${countByArchetype('mystic')})`, icon: 'auto_awesome' },
+    { id: 'beast', label: `Beasts (${countByArchetype('beast')})`, icon: 'pets' },
+    { id: 'aquatic', label: `Aquatic (${countByArchetype('aquatic')})`, icon: 'water' },
+    { id: 'mech', label: `Mechs (${countByArchetype('mech')})`, icon: 'smart_toy' },
     ...(studioPets.length ? [{ id: 'studio', label: `Studio (${studioPets.length})`, icon: 'palette' }] : [])
   ];
 
   const filteredPets = filter === 'all'
-    ? [...PETS_DATABASE, ...studioPets]
+    ? allRosterPets
     : filter === 'studio'
       ? studioPets
-      : PETS_DATABASE.filter(p => (p.archetype || 'dino') === filter);
+      : allRosterPets.filter(p => normalizePetArchetype(p) === filter);
 
   return `
     <div class="flex flex-col gap-4">
@@ -934,7 +942,11 @@ function renderRosterDrawer(activePet) {
           const level = store.getPetLevel(pet.id);
           const levelData = getPetLevelData(level);
           const statBonus = calculatePetStatBonus(pet, level);
-          const petImg = pet.avatar || `assets/pets/${pet.key || 'rex'}.webp`;
+          const safeCustomAvatar = pet.isCustom ? sanitizeAvatarUrl(pet.avatar) : '';
+          const petImg = pet.isCustom
+            ? (safeCustomAvatar || `assets/pets/${pet.key || 'rex'}.webp`)
+            : (pet.avatar || `assets/pets/${pet.key || 'rex'}.webp`);
+          const assignedHabitLabel = pet.isCustom && pet.assignedHabit ? formatAssignedHabitLabel(pet.assignedHabit) : '';
 
           return `
             <div 
@@ -960,14 +972,27 @@ function renderRosterDrawer(activePet) {
                   ${!isOwned ? `<span class="material-symbols-outlined absolute text-2xl text-amber-300/95 drop-shadow-md pointer-events-none">lock</span>` : ''}
                 </div>
                 <div class="flex flex-col min-w-0">
-                  <div class="flex items-center gap-1.5">
+                  <div class="flex items-center gap-1.5 flex-wrap">
                     <span class="font-headline font-black text-sm text-on-surface truncate">${escapeHtml(pet.name)}</span>
+                    ${pet.isCustom ? `
+                      <span class="px-1.5 py-0.2 rounded-md text-[9px] font-black uppercase tracking-wider bg-cyan-500/20 text-cyan-300 border border-cyan-400/40 inline-flex items-center gap-0.5">
+                        <span class="material-symbols-outlined text-[10px]">auto_awesome</span>
+                        <span>Parent Studio</span>
+                      </span>
+                    ` : ''}
                     <span class="px-1.5 py-0.2 rounded-md text-[9px] font-black uppercase tracking-wider bg-secondary/20 text-secondary border border-secondary/40">
                       ${archetype.name}
                     </span>
                   </div>
                   <span class="text-[11px] font-bold text-cyan-300 mt-0.5">Lvl ${level}: ${levelData.title}</span>
-                  <span class="text-[10px] font-black text-emerald-400 mt-0.5">${statBonus.label}</span>
+                  ${assignedHabitLabel ? `
+                    <span class="text-[10px] font-black text-amber-300 mt-0.5 inline-flex items-center gap-1">
+                      <span class="material-symbols-outlined text-[12px]">auto_awesome</span>
+                      <span>${escapeHtml(assignedHabitLabel)} · +25% Coins</span>
+                    </span>
+                  ` : `
+                    <span class="text-[10px] font-black text-emerald-400 mt-0.5">${statBonus.label}</span>
+                  `}
                 </div>
               </div>
 

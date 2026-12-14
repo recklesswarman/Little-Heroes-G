@@ -58,9 +58,10 @@ export class Dance3DInteractiveCanvas {
   constructor(canvasElement, options = {}) {
     this.canvas = canvasElement;
     this.ctx = canvasElement.getContext('2d');
-    this.petId = options.petId || 'rex';
+    this.pet = options.pet || null;
+    this.petId = options.petId || (this.pet && this.pet.id) || 'rex';
     this.stage = options.stage || 1;
-    this.profile = getPet3DProfile(this.petId);
+    this.profile = getPet3DProfile(this.pet || this.petId);
     this.width = canvasElement.width || 320;
     this.height = canvasElement.height || 320;
 
@@ -636,7 +637,8 @@ export class Dance3DInteractiveCanvas {
     ctx.fillStyle = '#f472b6';
     ctx.fill();
 
-    // Ears / Horns based on pet species
+    // Ears / Horns / Finlets / Visor based on pet species or normalized archetype
+    const arch = p.archetype || (p.id === 'aqua' ? 'aquatic' : p.id === 'barnaby' ? 'beast' : p.id === 'pip' ? 'mystic' : p.id === 'bella' ? 'bella' : 'dino');
     if (p.id === 'bella') {
       // Bunny Ears
       ctx.fillStyle = p.baseColor;
@@ -649,7 +651,57 @@ export class Dance3DInteractiveCanvas {
       ctx.ellipse(-14, -42, 4, 16, -0.15, 0, Math.PI * 2);
       ctx.ellipse(14, -42, 4, 16, 0.15, 0, Math.PI * 2);
       ctx.fill();
-    } else if (p.id === 'rex') {
+    } else if (arch === 'aquatic') {
+      // Aquatic Finlets
+      ctx.fillStyle = p.accentColor;
+      ctx.beginPath();
+      ctx.ellipse(-34, -8, 12, 6, -0.45, 0, Math.PI * 2);
+      ctx.ellipse(34, -8, 12, 6, 0.45, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.beginPath();
+      ctx.moveTo(-6, -33);
+      ctx.lineTo(0, -45);
+      ctx.lineTo(6, -33);
+      ctx.closePath();
+      ctx.fill();
+    } else if (arch === 'beast') {
+      // Round Beast / Bear Ears
+      ctx.fillStyle = p.baseColor;
+      ctx.beginPath();
+      ctx.arc(-22, -26, 11, 0, Math.PI * 2);
+      ctx.arc(22, -26, 11, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = p.bellyColor;
+      ctx.beginPath();
+      ctx.arc(-22, -26, 6, 0, Math.PI * 2);
+      ctx.arc(22, -26, 6, 0, Math.PI * 2);
+      ctx.fill();
+    } else if (arch === 'mystic') {
+      // Mystic / Dragon Crest Horns
+      ctx.fillStyle = p.accentColor;
+      ctx.beginPath();
+      ctx.moveTo(-18, -28);
+      ctx.lineTo(-24, -46);
+      ctx.lineTo(-8, -32);
+      ctx.closePath();
+      ctx.moveTo(18, -28);
+      ctx.lineTo(24, -46);
+      ctx.lineTo(8, -32);
+      ctx.closePath();
+      ctx.fill();
+    } else if (arch === 'mech') {
+      // Tech Mech Antenna & Crest
+      ctx.strokeStyle = p.accentColor;
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.moveTo(0, -34);
+      ctx.lineTo(0, -48);
+      ctx.stroke();
+      ctx.fillStyle = p.accentColor;
+      ctx.beginPath();
+      ctx.arc(0, -50, 5, 0, Math.PI * 2);
+      ctx.fill();
+    } else if (p.id === 'rex' || arch === 'dino') {
       // Dino Head Crest
       ctx.fillStyle = p.accentColor;
       ctx.beginPath();

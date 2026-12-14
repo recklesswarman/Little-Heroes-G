@@ -7,7 +7,9 @@ import { getBuildLabel } from '../components/TopHeader.js';
 import { renderFormField, renderAccessibleImage } from '../utils/formFieldHelpers.js';
 import { isPasskeySupported } from '../services/passkeyClient.js';
 import { walletService } from '../services/walletService.js';
-import { PETS_DATABASE } from '../data/petsData.js';
+import { PETS_DATABASE, PET_ARCHETYPES } from '../data/petsData.js';
+import { customPetsForHero } from '../state/customPets.js';
+import { normalizePetArchetype, sanitizeAvatarUrl } from '../state/petProfileResolver.js';
 import { GRADE_LEVEL_GAMES, getStandardsForGame } from '../data/gradeLevelSkillsData.js';
 import { REX_VOICE_PERSONAS, getRexVoicePersona } from '../data/rexVoicePersonas.js';
 import {
@@ -646,11 +648,24 @@ function renderRoutinesSection({ heroes, settings, editingCompanionPhraseId, phr
 
             <div class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-2.5">
               ${(() => {
-                const sanctuary = store.getBedtimeSanctuaryState();
+                const state = store.getState();
                 const selectedVoicePetId = store.getBedtimeNarratorPetId() || '';
+                const eligibleCustomPets = customPetsForHero(state.customPets, store.getSelectedHero?.() || state.selectedHero);
                 const options = [
                   { id: '', emoji: '🔄', name: 'Match Active Companion', desc: 'Default' },
-                  ...PETS_DATABASE.map(p => ({ id: p.id, emoji: p.emoji || '🦖', name: p.shortName || p.name, desc: p.archetype || '' }))
+                  ...PETS_DATABASE.map(p => ({ id: p.id, emoji: p.emoji || '🦖', name: p.shortName || p.name, desc: p.archetype || '' })),
+                  ...eligibleCustomPets.map(p => {
+                    const arch = normalizePetArchetype(p);
+                    const archMeta = PET_ARCHETYPES[arch] || PET_ARCHETYPES.dino;
+                    return {
+                      id: String(p.id),
+                      emoji: p.emoji || archMeta.emoji,
+                      avatar: sanitizeAvatarUrl(p.avatar),
+                      name: p.shortName || p.name,
+                      desc: arch,
+                      isCustom: true
+                    };
+                  })
                 ];
                 return options.map(opt => {
                   const isSelected = selectedVoicePetId === opt.id;
@@ -658,7 +673,10 @@ function renderRoutinesSection({ heroes, settings, editingCompanionPhraseId, phr
                     <button data-bedtime-voice-pet-id="${escapeHtml(opt.id)}" class="bedtime-voice-select-btn rounded-2xl p-3 flex flex-col items-center justify-center gap-1 border-2 transition-all active:scale-95 ${
                       isSelected ? 'bg-primary text-on-primary border-primary-container shadow-xs font-black' : 'bg-surface-container-high hover:bg-surface-bright text-inverse-surface border-surface-container-highest'
                     }">
-                      <span class="text-2xl">${opt.emoji}</span>
+                      ${opt.isCustom && opt.avatar
+                        ? `<img src="${escapeHtml(opt.avatar)}" alt="${escapeHtml(opt.name)}" class="w-8 h-8 rounded-full object-cover border border-cyan-400/50" />`
+                        : `<span class="text-2xl">${escapeHtml(opt.emoji)}</span>`
+                      }
                       <span class="font-headline text-[11px] font-black text-center leading-tight">${escapeHtml(opt.name)}</span>
                       <span class="text-[9px] text-center leading-tight capitalize ${isSelected ? 'text-on-primary/90' : 'text-on-surface-variant'}">${escapeHtml(opt.desc)}</span>
                     </button>
