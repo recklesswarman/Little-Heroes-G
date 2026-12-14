@@ -6,7 +6,7 @@ This repository enforces local parity with GitHub Actions CI so changes are veri
 
 ## Local CI Verification Commands
 
-Pull requests targeting `main` run `.github/workflows/ci.yml`, which executes `workflow-lint`, `root-tests`, `root-lint-build`, `functions`, `functions-ledger`, `ledger-emulator`, and `agy-service` in parallel and aggregates the first five under the required `test` status check.
+Pull requests targeting `main` run `.github/workflows/ci.yml`, which executes `workflow-lint`, `root-tests`, `root-lint-build`, `functions`, `functions-ledger`, `ledger-emulator`, and `agy-service` in parallel and aggregates all of them except `ledger-emulator` under the required `test` status check.
 
 Run the equivalent checks locally from the repository root before opening or updating a pull request:
 
