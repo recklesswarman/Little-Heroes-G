@@ -4,6 +4,7 @@ import { Sound } from '../audio/sfx.js';
 import { escapeHtml } from '../utils/escapeHtml.js';
 import { safeImageUrl } from '../utils/safeImageUrl.js';
 import { speakRex } from '../services/voiceService.js';
+import { modalDialogAttrs } from '../utils/modalDialogA11y.js';
 
 const LEARNING_TIERS = [
   {
@@ -113,9 +114,9 @@ function renderProgressBar(currentStep) {
 function renderStep1HeroName() {
   return `
     <div class="text-center mb-6 shrink-0">
-      <h1 id="onboarding-modal-headline" class="font-headline text-2xl sm:text-3xl font-bold tracking-tight text-white">
+      <h2 id="onboarding-modal-headline" class="font-headline text-2xl sm:text-3xl font-bold tracking-tight text-white">
         Welcome! Let's Name Your Hero
-      </h1>
+      </h2>
       <p class="text-sm text-slate-400 mt-2">
         Personalize your child's profile to get started. You can change this anytime in Profile.
       </p>
@@ -198,9 +199,9 @@ function renderStep2LearningTier() {
 
   return `
     <div class="text-center mb-7 shrink-0">
-      <h1 id="onboarding-modal-headline" class="font-headline text-2xl sm:text-3xl font-bold tracking-tight text-white">
+      <h2 id="onboarding-modal-headline" class="font-headline text-2xl sm:text-3xl font-bold tracking-tight text-white">
         ${headline}
-      </h1>
+      </h2>
       <p class="text-sm text-slate-400 mt-2">
         Pick the best fit for your child. You can change this anytime in Profile.
       </p>
@@ -269,9 +270,9 @@ function renderStep3StarterCompanion() {
 
   return `
     <div class="text-center mb-4 shrink-0">
-      <h1 id="onboarding-modal-headline" class="font-headline text-2xl sm:text-3xl font-bold tracking-tight text-white">
+      <h2 id="onboarding-modal-headline" class="font-headline text-2xl sm:text-3xl font-bold tracking-tight text-white">
         ${headline}
-      </h1>
+      </h2>
       <p class="text-sm text-slate-400 mt-1.5">
         Pick a Stage 1 starter companion. They'll hatch and grow as you complete daily quests!
       </p>
@@ -348,9 +349,7 @@ export function renderOnboardingWizardModal() {
     <div id="onboarding-wizard-backdrop" class="fixed inset-0 z-50 bg-slate-950/75 backdrop-blur-sm flex items-center justify-center p-4 sm:p-6 animate-fade-in">
       <div
         id="onboarding-wizard-modal"
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="onboarding-modal-headline"
+        ${modalDialogAttrs('onboarding-wizard', 'onboarding-modal-headline')}
         class="w-full max-w-3xl max-h-[92vh] bg-slate-900 border border-emerald-500/30 rounded-2xl shadow-2xl shadow-black/60 p-6 sm:p-8 text-slate-100 flex flex-col overflow-hidden"
       >
         ${renderProgressBar(wizardDraft.step)}
