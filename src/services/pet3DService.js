@@ -3,6 +3,7 @@
 // and procedural real-time 3D canvas rendering for all 5 companion pets.
 
 import { Sound } from '../audio/sfx.js';
+import { applyCanvasAccessibility, bindCanvasKeydown } from '../utils/canvasAccessibility.js';
 import { speakRex } from './voiceService.js';
 import confetti from 'canvas-confetti';
 import { isWebGLSupported } from '../utils/webglSupport.js';
@@ -250,11 +251,16 @@ export class Pet3DInteractiveCanvas {
     this.snacks = [];
     this.sparks = [];
 
-    // Drag tracking
+    // Drag tracking & listener cleanup
     this.isDragging = false;
     this.lastPointerX = 0;
     this.lastPointerY = 0;
     this.animFrameId = null;
+    this._keydownCleanup = null;
+
+    applyCanvasAccessibility(this.canvas, {
+      label: `${this.profile.name} 3D companion viewer. Use Left and Right arrow keys to rotate, Up and Down to tilt, Enter or Space to hop, and R or 0 to reset view.`
+    });
 
     this.bindEvents();
     this.startLoop();
@@ -271,17 +277,31 @@ export class Pet3DInteractiveCanvas {
     this.stageData = this.profile.stages[this.stage] || this.profile.stages[1];
   }
 
+  rotateBy(deltaRad = 0.35) {
+    this.targetRotationY += deltaRad;
+  }
+
+  tiltBy(deltaRad = 0.15) {
+    this.targetRotationX = Math.max(-0.4, Math.min(0.4, this.targetRotationX + deltaRad));
+  }
+
+  resetRotation() {
+    this.targetRotationY = 0;
+    this.targetRotationX = 0.15;
+  }
+
   bindEvents() {
     const el = this.canvas;
+    if (!el) return;
 
-    el.addEventListener('pointerdown', (e) => {
+    this._onPointerDown = (e) => {
       this.isDragging = true;
       this.lastPointerX = e.clientX;
       this.lastPointerY = e.clientY;
       this.handlePointerTap(e);
-    });
+    };
 
-    window.addEventListener('pointermove', (e) => {
+    this._onPointerMove = (e) => {
       if (!this.isDragging) return;
       const dx = e.clientX - this.lastPointerX;
       const dy = e.clientY - this.lastPointerY;
@@ -290,15 +310,43 @@ export class Pet3DInteractiveCanvas {
 
       this.targetRotationY += dx * 0.015;
       this.targetRotationX = Math.max(-0.4, Math.min(0.4, this.targetRotationX + dy * 0.01));
-    });
+    };
 
-    window.addEventListener('pointerup', () => {
+    this._onPointerUp = () => {
       this.isDragging = false;
-    });
+    };
 
-    window.addEventListener('pointercancel', () => {
-      this.isDragging = false;
-    });
+    this._onKeyDown = (e) => {
+      const key = e.key;
+      const code = e.code;
+      if (key === 'ArrowLeft' || code === 'ArrowLeft') {
+        if (e.preventDefault) e.preventDefault();
+        this.rotateBy(-0.35);
+      } else if (key === 'ArrowRight' || code === 'ArrowRight') {
+        if (e.preventDefault) e.preventDefault();
+        this.rotateBy(0.35);
+      } else if (key === 'ArrowUp' || code === 'ArrowUp') {
+        if (e.preventDefault) e.preventDefault();
+        this.tiltBy(-0.15);
+      } else if (key === 'ArrowDown' || code === 'ArrowDown') {
+        if (e.preventDefault) e.preventDefault();
+        this.tiltBy(0.15);
+      } else if (key === 'r' || key === 'R' || key === '0' || key === 'Home') {
+        if (e.preventDefault) e.preventDefault();
+        this.resetRotation();
+      } else if (key === 'Enter' || code === 'Enter' || key === ' ' || code === 'Space') {
+        if (e.preventDefault) e.preventDefault();
+        this.triggerHop();
+      }
+    };
+
+    el.addEventListener('pointerdown', this._onPointerDown);
+    if (typeof window !== 'undefined') {
+      window.addEventListener('pointermove', this._onPointerMove);
+      window.addEventListener('pointerup', this._onPointerUp);
+      window.addEventListener('pointercancel', this._onPointerUp);
+    }
+    this._keydownCleanup = bindCanvasKeydown(el, this._onKeyDown, { target: el });
   }
 
   handlePointerTap(e) {
@@ -448,6 +496,20 @@ export class Pet3DInteractiveCanvas {
       const cancel = typeof window !== 'undefined' && window.cancelAnimationFrame ? window.cancelAnimationFrame.bind(window) : clearTimeout;
       cancel(this.animFrameId);
       this.animFrameId = null;
+    }
+    if (typeof this._keydownCleanup === 'function') {
+      this._keydownCleanup();
+      this._keydownCleanup = null;
+    }
+    if (this.canvas && this._onPointerDown) {
+      this.canvas.removeEventListener('pointerdown', this._onPointerDown);
+    }
+    if (typeof window !== 'undefined') {
+      if (this._onPointerMove) window.removeEventListener('pointermove', this._onPointerMove);
+      if (this._onPointerUp) {
+        window.removeEventListener('pointerup', this._onPointerUp);
+        window.removeEventListener('pointercancel', this._onPointerUp);
+      }
     }
   }
 

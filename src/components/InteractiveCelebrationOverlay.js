@@ -1,6 +1,11 @@
 import { Sound } from '../audio/sfx.js';
 import { speakRex } from '../services/voiceService.js';
 import { store } from '../state/store.js';
+import {
+  applyCanvasAccessibility,
+  bindCanvasKeydown,
+  focusCanvasSafely
+} from '../utils/canvasAccessibility.js';
 
 let activeParticles = [];
 let animFrameId = null;
@@ -10,6 +15,7 @@ let isOverlayActive = false;
 let poppedStarsCount = 0;
 let lastPointerPos = null;
 let resizeHandler = null;
+let keydownCleanup = null;
 
 class InteractiveParticle {
   constructor(w, h) {
@@ -164,12 +170,12 @@ export function triggerInteractiveCelebration(particleCount = 50) {
 
   overlay.innerHTML = `
     <!-- Top Pop Counter & Encouragement -->
-    <div class="flex items-center justify-between pointer-events-none z-10 max-w-xl mx-auto w-full gap-2">
-      <div class="flex items-center gap-2">
+    <div class="flex flex-wrap items-center justify-between pointer-events-none z-10 max-w-2xl mx-auto w-full gap-2">
+      <div class="flex items-center gap-2 flex-wrap">
         <div class="bg-surface-container/90 backdrop-blur-md border-2 border-primary/50 px-3.5 py-2 rounded-2xl shadow-xl flex items-center gap-2">
-          <span class="text-xl animate-bounce">✨</span>
+          <span class="text-xl animate-bounce" aria-hidden="true">✨</span>
           <span class="font-headline text-xs sm:text-sm font-black text-primary">
-            Swipe & Pop the Stars!
+            Tap, Press Space, or Click Pop Star!
           </span>
           <span id="pop-counter-badge" class="bg-primary text-on-primary font-black text-xs px-2 py-0.5 rounded-full shadow-sm">
             ${poppedStarsCount} Popped
@@ -178,18 +184,23 @@ export function triggerInteractiveCelebration(particleCount = 50) {
 
         <!-- 15-Second Timed Super Hero Celebration Countdown -->
         <div class="bg-amber-400 text-amber-950 border-2 border-amber-300 font-headline text-xs sm:text-sm font-black px-3 py-2 rounded-2xl shadow-xl flex items-center gap-1">
-          <span class="material-symbols-outlined text-sm">timer</span>
+          <span class="material-symbols-outlined text-sm" aria-hidden="true">timer</span>
           <span id="celebration-timer-display">${celebrationSecondsRemaining}s</span>
         </div>
       </div>
 
-      <button id="interactive-celebration-close-btn" class="pointer-events-auto bg-surface-container-highest hover:bg-surface-bright text-on-surface font-headline text-xs font-black px-3.5 py-2 rounded-xl border border-surface-bright chunky-btn-sm active:scale-95 shadow-sm">
-        Done ✨
-      </button>
+      <div class="flex items-center gap-2 pointer-events-auto">
+        <button id="interactive-celebration-pop-btn" type="button" class="min-w-[44px] min-h-[44px] bg-emerald-500 hover:bg-emerald-400 text-[#09141e] font-headline text-xs sm:text-sm font-black px-4 py-2 rounded-xl border-2 border-cyan-300 chunky-btn-sm active:scale-95 shadow-lg focus-visible:ring-2 focus-visible:ring-cyan-400 cursor-pointer">
+          Pop Star ⭐
+        </button>
+        <button id="interactive-celebration-close-btn" type="button" class="min-w-[44px] min-h-[44px] bg-surface-container-highest hover:bg-surface-bright text-on-surface font-headline text-xs font-black px-3.5 py-2 rounded-xl border border-surface-bright chunky-btn-sm active:scale-95 shadow-sm focus-visible:ring-2 focus-visible:ring-cyan-400 cursor-pointer">
+          Done ✨
+        </button>
+      </div>
     </div>
 
     <!-- Interactive Canvas Layer -->
-    <canvas id="interactive-celebration-canvas" class="absolute inset-0 w-full h-full cursor-pointer touch-none"></canvas>
+    <canvas id="interactive-celebration-canvas" tabindex="0" role="application" aria-label="Interactive celebration stars. Press Space or Enter to pop a glowing star, or Escape to close." class="absolute inset-0 w-full h-full cursor-pointer touch-none focus-visible:ring-2 focus-visible:ring-cyan-400"></canvas>
 
     <!-- Floating pop popup layer -->
     <div id="interactive-pop-floating-layer" class="absolute inset-0 pointer-events-none overflow-hidden"></div>
@@ -197,6 +208,9 @@ export function triggerInteractiveCelebration(particleCount = 50) {
 
   canvas = document.getElementById('interactive-celebration-canvas');
   if (canvas) {
+    applyCanvasAccessibility(canvas, {
+      label: 'Interactive celebration stars. Press Space or Enter to pop a glowing star, or Escape to close.'
+    });
     canvas.width = window.innerWidth;
     canvas.height = window.innerHeight;
     ctx = canvas.getContext('2d');
@@ -208,6 +222,7 @@ export function triggerInteractiveCelebration(particleCount = 50) {
 
     startAnimationLoop();
     attachParticleInteractionListeners();
+    focusCanvasSafely(canvas);
   }
 
   // Active 15-second countdown timer
@@ -232,6 +247,14 @@ export function triggerInteractiveCelebration(particleCount = 50) {
       store.closeReward();
     }
   }, CELEBRATION_DURATION_SECONDS * 1000);
+
+  // Pop Star button listener
+  const popBtn = document.getElementById('interactive-celebration-pop-btn');
+  if (popBtn) {
+    popBtn.addEventListener('click', () => {
+      popNextAvailableParticle();
+    });
+  }
 
   // Close button listener
   const closeBtn = document.getElementById('interactive-celebration-close-btn');
@@ -318,6 +341,35 @@ function attachParticleInteractionListeners() {
     }
   });
 
+  if (keydownCleanup) {
+    keydownCleanup();
+    keydownCleanup = null;
+  }
+  keydownCleanup = bindCanvasKeydown(
+    canvas,
+    (e) => {
+      if (!isOverlayActive) return;
+      const key = e.key;
+      const code = e.code;
+      if (key === 'Escape' || code === 'Escape') {
+        if (e.preventDefault) e.preventDefault();
+        Sound.pop();
+        closeInteractiveCelebration();
+        if (store && store.getState().rewardModal) {
+          store.closeReward();
+        }
+        return;
+      }
+      if (key === ' ' || code === 'Space' || key === 'Enter' || code === 'Enter') {
+        // Let focused buttons (like Done or Pop Star) handle their own Enter/Space activation
+        if (e.target && e.target.tagName === 'BUTTON') return;
+        if (e.preventDefault) e.preventDefault();
+        popNextAvailableParticle();
+      }
+    },
+    { target: typeof window !== 'undefined' ? window : canvas }
+  );
+
   if (resizeHandler) {
     window.removeEventListener('resize', resizeHandler);
   }
@@ -328,6 +380,14 @@ function attachParticleInteractionListeners() {
     }
   };
   window.addEventListener('resize', resizeHandler);
+}
+
+export function popNextAvailableParticle() {
+  if (!isOverlayActive || !activeParticles || activeParticles.length === 0) return false;
+  const candidate = activeParticles.find((p) => !p.isPopped);
+  if (!candidate) return false;
+  popParticle(candidate, candidate.x, candidate.y);
+  return true;
 }
 
 function popParticle(particle, clickX, clickY) {
@@ -399,6 +459,10 @@ export function closeInteractiveCelebration() {
   if (animFrameId) {
     cancelAnimationFrame(animFrameId);
     animFrameId = null;
+  }
+  if (keydownCleanup) {
+    keydownCleanup();
+    keydownCleanup = null;
   }
   if (resizeHandler) {
     window.removeEventListener('resize', resizeHandler);

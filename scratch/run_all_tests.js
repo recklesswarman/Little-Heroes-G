@@ -288,7 +288,9 @@ const testFiles = [
   // Parallel fridge, calendar, and household fetches + in-flight deduplication:
   'scratch/verify_parallel_fetches.mjs',
   // Opt-in PR previews ("preview" label) and channel cleanup on close:
-  'scratch/verify_pr_preview_opt_in.mjs'
+  'scratch/verify_pr_preview_opt_in.mjs',
+  // Shared keyboard scaffolding and docked canvas control toolbars (WCAG 2.2 SC 2.1.1, 2.5.1, 2.5.7):
+  'scratch/verify_canvas_keyboard_and_toolbars.mjs'
 ];
 
 const TIMEOUT_MS = 180000;

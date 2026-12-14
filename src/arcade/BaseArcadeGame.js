@@ -11,6 +11,12 @@
  * ZERO pink or purple.
  */
 
+import {
+  applyCanvasAccessibility,
+  bindCanvasKeydown,
+  focusCanvasSafely
+} from '../utils/canvasAccessibility.js';
+
 export class BaseArcadeGame {
   constructor(canvas, options = {}, config = {}) {
     this.canvas = canvas;
@@ -18,6 +24,7 @@ export class BaseArcadeGame {
     this.options = options;
     this.pet = options.pet || { id: '1', name: 'Rex', color: '#10b981', emoji: '🦖' };
     this.toddlerMode = Boolean(options.toddlerMode);
+    this.ariaLabel = options.ariaLabel || config.ariaLabel || 'Interactive Starlight Arcade game canvas';
 
     this.width = (canvas && canvas.width) || 640;
     this.height = (canvas && canvas.height) || 400;
@@ -34,8 +41,39 @@ export class BaseArcadeGame {
     this.particles = [];
     this.petImage = null;
 
+    // Shared keyboard listener cleanup
+    this._keydownCleanup = null;
+
     this.loop = this.loop.bind(this);
+    this.configureCanvasAccessibility(this.ariaLabel);
     this.loadPetImage();
+  }
+
+  configureCanvasAccessibility(label) {
+    if (label) this.ariaLabel = label;
+    return applyCanvasAccessibility(this.canvas, {
+      label: this.ariaLabel,
+      role: 'application',
+      tabIndex: 0
+    });
+  }
+
+  focusCanvas() {
+    return focusCanvasSafely(this.canvas);
+  }
+
+  bindKeyboard(handler, { target = null } = {}) {
+    this.unbindKeyboard();
+    const resolvedTarget = target || (typeof window !== 'undefined' ? window : this.canvas);
+    this._keydownCleanup = bindCanvasKeydown(this.canvas, handler, { target: resolvedTarget });
+    return this._keydownCleanup;
+  }
+
+  unbindKeyboard() {
+    if (typeof this._keydownCleanup === 'function') {
+      this._keydownCleanup();
+      this._keydownCleanup = null;
+    }
   }
 
   loadPetImage() {
@@ -53,7 +91,9 @@ export class BaseArcadeGame {
     this.toddlerMode = Boolean(enabled);
   }
 
-  unbindEvents() {}
+  unbindEvents() {
+    this.unbindKeyboard();
+  }
 
   getCanvasCoords(e) {
     const rect = this.canvas.getBoundingClientRect();
@@ -102,6 +142,7 @@ export class BaseArcadeGame {
       this.animId = null;
     }
     this.unbindEvents();
+    this.unbindKeyboard();
   }
 
   loop(timestamp) {

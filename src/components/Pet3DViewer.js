@@ -36,7 +36,10 @@ export function renderPet3DViewer({
         id="${canvasId}" 
         width="${width}" 
         height="${height}" 
-        class="pet-3d-canvas w-full h-full object-contain touch-none"
+        tabindex="0"
+        role="application"
+        aria-label="${escapeHtml(petName)} 3D companion viewer. Use Left and Right arrow keys to rotate, Up and Down to tilt, Enter or Space to hop, and R or 0 to reset view."
+        class="pet-3d-canvas w-full h-full object-contain touch-none focus-visible:ring-2 focus-visible:ring-cyan-400"
         data-pet-id="${petId}"
         data-stage="${stage}"
         data-mode="${mode}"
@@ -50,10 +53,10 @@ export function renderPet3DViewer({
         class="hidden w-4/5 h-4/5 object-contain pointer-events-none animate-idle-bob"
       />
 
-      <!-- Drag to Rotate 3D Hint Badge -->
-      <div class="absolute bottom-2 inset-x-0 flex justify-center pointer-events-none opacity-80 group-hover:opacity-100 transition-opacity">
-        <span class="bg-black/50 backdrop-blur-xs text-white/90 text-[10px] font-headline font-black px-2.5 py-0.5 rounded-full border border-white/20 flex items-center gap-1 shadow-sm">
-          <span class="material-symbols-outlined text-[12px] animate-spin">360</span> Drag to rotate 3D
+      <!-- Rotate 3D Hint Badge -->
+      <div class="absolute bottom-2 inset-x-0 flex justify-center pointer-events-none opacity-85 group-hover:opacity-100 transition-opacity">
+        <span class="bg-[#09141e]/85 backdrop-blur-xs text-cyan-200 text-[10px] font-headline font-black px-2.5 py-0.5 rounded-full border border-cyan-500/40 flex items-center gap-1 shadow-sm">
+          <span class="material-symbols-outlined text-[12px] animate-spin" aria-hidden="true">360</span> Drag, arrow keys, or buttons to rotate 3D
         </span>
       </div>
 
@@ -63,6 +66,21 @@ export function renderPet3DViewer({
           Stage ${stage}: ${stageData.title.split(' ')[0]}
         </span>
       </div>
+    </div>
+
+    <!-- Single-Pointer 3D Rotation Toolbar (WCAG 2.2 SC 2.1.1 & 2.5.7) -->
+    <div class="flex items-center justify-center gap-2 mt-2.5 z-10" role="group" aria-label="3D pet rotation controls">
+      <button id="${canvasId}-rotate-left-btn" type="button" aria-label="Rotate Left" title="Rotate Left (Arrow Left)" class="min-w-[44px] min-h-[44px] px-3 py-1.5 rounded-xl bg-[#0d1523] hover:bg-[#142033] text-cyan-300 border border-cyan-500/40 font-headline text-xs font-black flex items-center justify-center gap-1 shadow-sm transition-all active:scale-95 focus-visible:ring-2 focus-visible:ring-cyan-400 cursor-pointer">
+        <span aria-hidden="true">↺</span>
+        <span>Rotate Left</span>
+      </button>
+      <button id="${canvasId}-rotate-reset-btn" type="button" aria-label="Reset 3D Rotation" title="Reset View (R)" class="min-w-[44px] min-h-[44px] px-3 py-1.5 rounded-xl bg-[#0d1523] hover:bg-[#142033] text-amber-300 border border-amber-500/40 font-headline text-xs font-black flex items-center justify-center gap-1 shadow-sm transition-all active:scale-95 focus-visible:ring-2 focus-visible:ring-cyan-400 cursor-pointer">
+        <span>Reset</span>
+      </button>
+      <button id="${canvasId}-rotate-right-btn" type="button" aria-label="Rotate Right" title="Rotate Right (Arrow Right)" class="min-w-[44px] min-h-[44px] px-3 py-1.5 rounded-xl bg-[#0d1523] hover:bg-[#142033] text-cyan-300 border border-cyan-500/40 font-headline text-xs font-black flex items-center justify-center gap-1 shadow-sm transition-all active:scale-95 focus-visible:ring-2 focus-visible:ring-cyan-400 cursor-pointer">
+        <span>Rotate Right</span>
+        <span aria-hidden="true">↻</span>
+      </button>
     </div>
 
     <!-- Tactile Micro-Interaction Quick Tray (Petting, Tickles, Treats) -->
@@ -117,6 +135,31 @@ export function initPet3DViewer(canvasId, options = {}) {
     const fallbackImg = document.getElementById(`${canvasId}-fallback-img`);
     if (fallbackImg) fallbackImg.classList.remove('hidden');
     return null;
+  }
+
+  // Hook Single-Pointer 3D Rotation Buttons
+  const rotateLeftBtn = document.getElementById(`${canvasId}-rotate-left-btn`);
+  if (rotateLeftBtn) {
+    rotateLeftBtn.addEventListener('click', () => {
+      controller.rotateBy(-0.45);
+      if (typeof Sound?.click === 'function') Sound.click();
+    });
+  }
+
+  const rotateResetBtn = document.getElementById(`${canvasId}-rotate-reset-btn`);
+  if (rotateResetBtn) {
+    rotateResetBtn.addEventListener('click', () => {
+      controller.resetRotation();
+      if (typeof Sound?.click === 'function') Sound.click();
+    });
+  }
+
+  const rotateRightBtn = document.getElementById(`${canvasId}-rotate-right-btn`);
+  if (rotateRightBtn) {
+    rotateRightBtn.addEventListener('click', () => {
+      controller.rotateBy(0.45);
+      if (typeof Sound?.click === 'function') Sound.click();
+    });
   }
 
   // Hook Quick Tray Control Buttons
