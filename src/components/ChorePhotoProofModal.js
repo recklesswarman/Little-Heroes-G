@@ -500,7 +500,7 @@ class ChorePhotoProofModal {
             <!-- Captured Image Preview -->
             <div id="chore-preview-container" class="w-full h-full hidden relative">
               <img id="chore-preview-img" class="w-full h-full object-cover" alt="Proof Preview" />
-              <div class="absolute bottom-2 left-2 bg-emerald-500 text-white text-xs font-black px-3 py-1 rounded-xl flex items-center gap-1 shadow-sm">
+              <div class="absolute bottom-2 left-2 badge-accent-primary text-xs font-black px-3 py-1 rounded-xl flex items-center gap-1 shadow-sm">
                 <span class="material-symbols-outlined text-sm">check_circle</span> Ready to Send!
               </div>
             </div>
