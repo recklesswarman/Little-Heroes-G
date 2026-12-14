@@ -39,7 +39,6 @@ import {
   isRexSpeaking,
   prewarmWorkoutAudio,
   workoutAudioClipCache,
-  getAudioCacheKey,
   cleanDialogueText,
   normalizePetKey,
   COMPANION_VOICE_PROFILES
