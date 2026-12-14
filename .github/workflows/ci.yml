@@ -130,6 +130,9 @@ jobs:
       - name: Build functions
         working-directory: functions
         run: npm run build
+      - name: Test functions
+        working-directory: functions
+        run: npm test
 
   functions-ledger:
     permissions:
