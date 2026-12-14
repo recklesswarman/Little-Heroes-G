@@ -261,8 +261,9 @@ async function run() {
     const docs = await allAuditDocs();
     const byEventOutcome = (ev, oc) => docs.filter((d) => d.event === ev && (!oc || d.outcome === oc));
 
-    // TABLET already joined as a parent when it created the household; KID and GOOGLE_PARENT are new.
-    assert.equal(byEventOutcome('household_join', 'allowed').length, 2, 'only new memberships audited');
+    // TABLET changes role from creator ("parent") to "device" on first joinHousehold; KID and GOOGLE_PARENT are new;
+    // KID's repeat join (same role) does not write another audit document.
+    assert.equal(byEventOutcome('household_join', 'allowed').length, 3, 'new memberships and role changes audited, repeat joins skipped');
     // A denial for a caller-supplied household code is logged, never written under that household.
     assert.equal(byEventOutcome('auth_denied', 'denied').length, 0, 'catch-all denials are log-only');
     const deniedLog = capturedLogs.find((l) => l.payload?.event === 'auth_denied');
