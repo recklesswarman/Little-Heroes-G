@@ -5,6 +5,7 @@ import { escapeHtml } from '../utils/escapeHtml.js';
 import { safeImageUrl } from '../utils/safeImageUrl.js';
 import { speakRex } from '../services/voiceService.js';
 import { isOnboardingWizardAllowedView } from './onboardingWizardViews.js';
+import { modalDialogAttrs } from '../utils/modalDialogA11y.js';
 
 export { isOnboardingWizardAllowedView };
 
@@ -466,9 +467,7 @@ export function renderOnboardingWizardModal() {
     <div id="onboarding-wizard-backdrop" class="fixed inset-0 z-50 bg-slate-950/75 backdrop-blur-sm flex items-center justify-center p-4 sm:p-6 animate-fade-in">
       <div
         id="onboarding-wizard-modal"
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="onboarding-modal-headline"
+        ${modalDialogAttrs('onboarding-wizard', 'onboarding-modal-headline')}
         data-onboarding-step="${escapeHtml(activeStepId)}"
         class="w-full max-w-[740px] max-h-[92vh] bg-[#0e1726] border border-emerald-400/25 rounded-3xl shadow-2xl shadow-black/75 p-6 sm:p-10 text-slate-100 flex flex-col overflow-hidden"
       >
