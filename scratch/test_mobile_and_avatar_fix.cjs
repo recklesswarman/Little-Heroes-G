@@ -85,8 +85,14 @@ async function run() {
   const headerHtml = renderTopHeader();
   // Tailwind v4 renamed flex-shrink-0 -> shrink-0 (same CSS, new utility name).
   assert(headerHtml.includes('shrink-0'), 'Profile button must have shrink-0');
-  assert(headerHtml.includes('id="header-hero-hq-btn"') && !headerHtml.includes('hidden md:flex'), 'Hero HQ button is visible as a compact icon button on mobile screens');
-  assert(headerHtml.includes('id="header-currency-pill"') && headerHtml.includes('id="header-points"') && headerHtml.includes('id="header-coins"'), 'TopHeader renders unified dual-currency pill with Gold Points and Habit Coins');
+  assert(
+    headerHtml.includes('id="header-hero-hq-btn"') && !headerHtml.includes('hidden md:flex') && headerHtml.includes('hidden lg:inline'),
+    'Hero HQ button uses compact icon-only layout on narrow mobile screens to prevent avatar overlap'
+  );
+  assert(
+    headerHtml.includes('id="header-currency-pill"') && headerHtml.includes('id="header-points"') && headerHtml.includes('id="header-coins"'),
+    'TopHeader renders unified dual-currency pill with Gold Points and Habit Coins'
+  );
   console.log('  ✅ PASS: TopHeader profile button is protected from squash (shrink-0)');
   console.log('  ✅ PASS: TopHeader renders compact Hero HQ button and unified dual-currency pill on mobile');
 

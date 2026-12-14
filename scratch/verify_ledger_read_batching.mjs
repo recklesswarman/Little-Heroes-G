@@ -305,6 +305,7 @@ async function run() {
       { heroId: 'hero_2', starting: { coins: 100, points: 50, level: 1 } }
     );
     assert.equal(openRetry.alreadyDone, true);
+    assert.equal(openRetry.txnId, openRes.txnId);
 
     // 2. closeWallet (1 pre-tx + 1 tx = 2)
     const closeRes = await measure(
@@ -315,6 +316,15 @@ async function run() {
       { heroId: 'hero_2', clientUuid: 'close_1' }
     );
     assert.equal(closeRes.alreadyDone, false);
+    const closeRetry = await measure(
+      'closeWallet (idempotent retry)',
+      { preTx: 1, tx: 1, total: 2 },
+      PARENT_AUTH,
+      'closeWallet',
+      { heroId: 'hero_2', clientUuid: 'close_1' }
+    );
+    assert.equal(closeRetry.alreadyDone, true);
+    assert.equal(closeRetry.txnId, closeRes.txnId);
 
     // 3a. recordActivity (non-habit, non-task -> 1 pre-tx + 1 tx = 2)
     const mathRes = await measure(
@@ -535,6 +545,58 @@ async function run() {
       { heroId: 'hero_1', currency: 'HABIT_TOKENS', amount: 25, clientUuid: 'adj_1', memo: 'bonus' }
     );
     assert.equal(adjustRes.alreadyDone, false);
+
+    // --- Shared transaction helper contract (runIdempotentLedgerTransaction) ---
+    const walletDoc = (heroId) => rawDb.doc(`households/${CODE}/wallets/${heroId}`);
+    const txnCount = async () => (await rawDb.collection(`households/${CODE}/ledger_transactions`).get()).size;
+
+    // Replays of money moves return the original txnId and never charge or pay twice.
+    const replays = [
+      ['spend', KID_AUTH, { heroId: 'hero_1', currency: 'PET_SPARKS', amount: 10, petId: 'pet_2', reason: 'shop_spark_spend', clientUuid: 'spend_1' }, spendRes],
+      ['adjust', PARENT_AUTH, { heroId: 'hero_1', currency: 'HABIT_TOKENS', amount: 25, clientUuid: 'adj_1', memo: 'bonus' }, adjustRes],
+      ['purchase', KID_AUTH, { heroId: 'hero_1', kind: 'hq_furniture', itemId: 'dino_bed', clientUuid: 'buy_furn_1' }, purchaseFurn],
+      ['consume', KID_AUTH, { heroId: 'hero_1', itemId: 'pet_treat', clientUuid: 'eat_1' }, consumeRes]
+    ];
+    for (const [action, auth, args, firstRes] of replays) {
+      const walletBefore = (await walletDoc('hero_1').get()).data();
+      const countBefore = await txnCount();
+      const again = await measure(`${action} (idempotent retry)`, { preTx: 1, tx: 1, total: 2 }, auth, action, args);
+      assert.equal(again.alreadyDone, true, `${action} retry: alreadyDone`);
+      assert.equal(again.txnId, firstRes.txnId, `${action} retry: same txnId`);
+      assert.equal(again.txnDoc, undefined, `${action} retry: no txnDoc`);
+      assert.deepEqual((await walletDoc('hero_1').get()).data(), walletBefore, `${action} retry: wallet unchanged`);
+      assert.equal(await txnCount(), countBefore, `${action} retry: no new ledger transaction`);
+    }
+
+    // A missing wallet is reported before a missing catalog/inventory doc.
+    await expectError(
+      dispatchLedgerAction(db, KID_AUTH, { action: 'purchase', code: CODE, args: { heroId: 'hero_nobody', kind: 'hq_furniture', itemId: 'no_such_item', clientUuid: 'p_missing' } }, { nowMs: BASE_NOW }),
+      'not-found', /Wallet not found/, 'purchase: wallet checked before catalog'
+    );
+    await expectError(
+      dispatchLedgerAction(db, KID_AUTH, { action: 'purchase', code: CODE, args: { heroId: 'hero_1', kind: 'hq_furniture', itemId: 'no_such_item', clientUuid: 'p_missing' } }, { nowMs: BASE_NOW }),
+      'not-found', /Catalog item not found/, 'purchase: missing catalog item'
+    );
+    await expectError(
+      dispatchLedgerAction(db, KID_AUTH, { action: 'requestReward', code: CODE, args: { heroId: 'hero_nobody', rewardId: 'no_such_reward', requestId: 'rr_missing' } }, { nowMs: BASE_NOW }),
+      'not-found', /Wallet not found/, 'requestReward: wallet checked before catalog'
+    );
+    await expectError(
+      dispatchLedgerAction(db, KID_AUTH, { action: 'consume', code: CODE, args: { heroId: 'hero_1', itemId: 'no_such_treat', clientUuid: 'c_missing' } }, { nowMs: BASE_NOW }),
+      'not-found', /Consumable not found/, 'consume: missing inventory'
+    );
+
+    // A rejected plan surfaces as failed-precondition and writes nothing.
+    {
+      const walletBefore = (await walletDoc('hero_1').get()).data();
+      const countBefore = await txnCount();
+      await expectError(
+        dispatchLedgerAction(db, KID_AUTH, { action: 'spend', code: CODE, args: { heroId: 'hero_1', currency: 'PET_SPARKS', amount: 99999, petId: 'pet_2', reason: 'shop_spark_spend', clientUuid: 'spend_too_much' } }, { nowMs: BASE_NOW }),
+        'failed-precondition', /Not enough Pet Sparks/, 'spend: overdraft rejected'
+      );
+      assert.deepEqual((await walletDoc('hero_1').get()).data(), walletBefore, 'overdraft: wallet unchanged');
+      assert.equal(await txnCount(), countBefore, 'overdraft: no ledger transaction written');
+    }
 
     // --- Error precedence checks: ledgerMode -> members/{uid} -> parent_sessions/{uid} ---
     const hRef = rawDb.collection('households').doc(CODE);
