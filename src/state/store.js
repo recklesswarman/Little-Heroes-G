@@ -1753,6 +1753,8 @@ class Store {
       unlockedPetIds: (sHero.unlockedPetIds || []).map(String),
       hasChosenStarterPet: sHero.hasChosenStarterPet ?? ((sHero.unlockedPetIds || []).length > 0),
       hasCompletedOnboarding: Boolean(sHero.hasCompletedOnboarding ?? listHero?.hasCompletedOnboarding),
+      onboardingProfileConfigured: Boolean(sHero.onboardingProfileConfigured ?? listHero?.onboardingProfileConfigured),
+      onboardingTierConfigured: Boolean(sHero.onboardingTierConfigured ?? listHero?.onboardingTierConfigured),
       habitatSlots: sHero.habitatSlots || 1,
       streak: sHero.streak || 1,
       stars: sHero.stars ?? listHero?.stars ?? 0,
@@ -6646,19 +6648,25 @@ class Store {
     hero.unlockedPetIds = hero.unlockedPetIds.map(String);
 
     const isAlreadyUnlocked = hero.unlockedPetIds.includes(pId);
-    if (!isAlreadyUnlocked) {
-      hero.unlockedPetIds.push(pId);
-    }
-    hero.activePetId = pId;
-
     if (type === 'starter') {
+      if (!hero.hasChosenStarterPet || (hero.habitatSlots || 1) <= 1) {
+        hero.unlockedPetIds = [pId];
+      } else if (!isAlreadyUnlocked) {
+        hero.unlockedPetIds.push(pId);
+      }
       hero.hasChosenStarterPet = true;
       hero.habitatSlots = Math.max(1, hero.habitatSlots || 1);
-    } else if (type === 'second_pet') {
-      hero.habitatSlots = Math.max(2, hero.habitatSlots || 2);
-    } else if (type === 'third_pet') {
-      hero.habitatSlots = Math.max(3, hero.habitatSlots || 3);
+    } else {
+      if (!isAlreadyUnlocked) {
+        hero.unlockedPetIds.push(pId);
+      }
+      if (type === 'second_pet') {
+        hero.habitatSlots = Math.max(2, hero.habitatSlots || 2);
+      } else if (type === 'third_pet') {
+        hero.habitatSlots = Math.max(3, hero.habitatSlots || 3);
+      }
     }
+    hero.activePetId = pId;
 
     this.state.selectedHero.activePetId = pId;
     this.state.selectedHero.unlockedPetIds = [...hero.unlockedPetIds];
@@ -8443,6 +8451,8 @@ class Store {
         this.state.selectedHero.hasChosenStarterPet = hero.hasChosenStarterPet ?? (this.state.selectedHero.unlockedPetIds.length > 0);
       }
       this.state.selectedHero.hasCompletedOnboarding = Boolean(hero.hasCompletedOnboarding);
+      this.state.selectedHero.onboardingProfileConfigured = Boolean(hero.onboardingProfileConfigured);
+      this.state.selectedHero.onboardingTierConfigured = Boolean(hero.onboardingTierConfigured);
       this.state.selectedHero.habitatSlots = hero.habitatSlots || 1;
       this.state.selectedHero.streak = hero.streak || 1;
       this.state.selectedHero.stars = hero.stars ?? 0;
@@ -8535,7 +8545,8 @@ class Store {
     focusHabits = [],
     level = 1,
     coins = 0,
-    points = 0
+    points = 0,
+    switchToHero = true
   }) {
     if (!name || !name.trim()) return;
     const newHero = {
@@ -8553,6 +8564,9 @@ class Store {
       activePetId: null,
       unlockedPetIds: [],
       hasChosenStarterPet: false,
+      hasCompletedOnboarding: false,
+      onboardingProfileConfigured: true,
+      onboardingTierConfigured: true,
       habitatSlots: 1,
       streak: 1,
       stars: 0,
@@ -8591,7 +8605,12 @@ class Store {
       this.state.deletedHeroIds = this.state.deletedHeroIds.filter((id) => id !== newHero.id);
     }
     this.state.heroes.push(newHero);
-    this.switchHero(newHero.id);
+    if (switchToHero) {
+      this.switchHero(newHero.id);
+    } else {
+      Sound.fanfare();
+      this.saveState();
+    }
     return newHero;
   }
 
@@ -9420,9 +9439,12 @@ class Store {
       petSparkMap: {},
       streak: 1,
       stars: 0,
-      activePetId: '1',
-      unlockedPetIds: ['1'],
-      hasChosenStarterPet: true,
+      activePetId: null,
+      unlockedPetIds: [],
+      hasChosenStarterPet: false,
+      hasCompletedOnboarding: false,
+      onboardingProfileConfigured: true,
+      onboardingTierConfigured: false,
       habitatSlots: 1,
       gameDifficulty: 'medium',
       equippedProfileTheme: 'theme_dragon_emerald',
@@ -10003,12 +10025,21 @@ class Store {
           ...(cloudH.unlockedPetIds || []),
           ...(localH?.unlockedPetIds || [])
         ])).map(String);
-        const resolvedActivePet = resolve(
-          'activePetId',
-          cloudH.activePetId,
-          localH?.activePetId || cloudH?.activePetId || rawUnlocked[0] || '1'
+        const explicitlyNoStarterPet = Boolean(
+          (cloudH.hasChosenStarterPet === false || cloudH.hasCompletedOnboarding === false) &&
+          localH?.hasChosenStarterPet !== true &&
+          rawUnlocked.length === 0
         );
-        const unlockedPetIds = Array.from(new Set([...rawUnlocked, resolvedActivePet].filter(Boolean))).map(String);
+        const resolvedActivePet = explicitlyNoStarterPet
+          ? null
+          : resolve(
+              'activePetId',
+              cloudH.activePetId,
+              localH?.activePetId || cloudH?.activePetId || rawUnlocked[0] || '1'
+            );
+        const unlockedPetIds = explicitlyNoStarterPet
+          ? []
+          : Array.from(new Set([...rawUnlocked, resolvedActivePet].filter(Boolean))).map(String);
         const resolvedSparks = resolve('sparks', num(cloudH.sparks), preferLocalRewards ? (localH.sparks ?? 0) : (cloudH.sparks !== undefined ? Number(cloudH.sparks) : (localH?.sparks ?? 0)));
         const lsSparks = Number(localStamps.sparks) || 0;
         const csSparks = Number(cloudStamps.sparks) || 0;
@@ -10051,18 +10082,20 @@ class Store {
           }),
           unlockedPetIds,
           habitatSlots: Math.max(cloudH.habitatSlots || 1, localH?.habitatSlots || 1, unlockedPetIds.length || 1),
-          hasChosenStarterPet: cloudH.hasChosenStarterPet ?? (unlockedPetIds.length > 0),
+          hasChosenStarterPet: explicitlyNoStarterPet ? false : (cloudH.hasChosenStarterPet ?? (unlockedPetIds.length > 0)),
           // Older cloud heroes have no hasCompletedOnboarding. Derive it the way loadState() does,
           // so an established kid never sees the first-visit wizard on a new device; once done, it stays done.
           hasCompletedOnboarding: Boolean(
             cloudH.hasCompletedOnboarding === true ||
             localH?.hasCompletedOnboarding === true ||
-            (cloudH.hasCompletedOnboarding === undefined && (
+            (cloudH.hasCompletedOnboarding === undefined && localH?.hasCompletedOnboarding !== false && (
               cloudH.hasChosenStarterPet === true ||
               unlockedPetIds.length > 0 ||
               Boolean((cloudH.name || '').trim() && (cloudH.name || '').trim() !== 'Little Hero')
             ))
           ),
+          onboardingProfileConfigured: Boolean(cloudH.onboardingProfileConfigured ?? localH?.onboardingProfileConfigured),
+          onboardingTierConfigured: Boolean(cloudH.onboardingTierConfigured ?? localH?.onboardingTierConfigured),
           activePetId: resolvedActivePet,
           fieldStamps,
           streak: Math.max(cloudH.streak || 1, localH?.streak || 1),
