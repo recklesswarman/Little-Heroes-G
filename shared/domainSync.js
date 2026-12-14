@@ -115,9 +115,31 @@ export function stripHeroStoryImages(payload) {
   return payload;
 }
 
+function inlineStoryImageLength(story) {
+  let total = 0;
+  if (isInlineImage(story.coverImage)) total += story.coverImage.length;
+  if (Array.isArray(story.pages)) {
+    for (const p of story.pages) {
+      if (p && typeof p === 'object' && isInlineImage(p.image)) total += p.image.length;
+    }
+  }
+  if (Array.isArray(story.acts)) {
+    for (const a of story.acts) {
+      if (!a || typeof a !== 'object') continue;
+      if (isInlineImage(a.imageUrl)) total += a.imageUrl.length;
+      if (isInlineImage(a.imageUrlB)) total += a.imageUrlB.length;
+      if (isInlineImage(a.image)) total += a.image.length;
+    }
+  }
+  return total;
+}
+
 /** A story too big for one document keeps its text and drops its inline pictures. */
 export function fitStoryInDoc(story) {
   if (!story || typeof story !== 'object') return story;
+  const imageBytes = inlineStoryImageLength(story);
+  if (imageBytes === 0) return story;
+  if (imageBytes > MAX_DOC_BYTES) return stripStoryImages(story);
   if (JSON.stringify(story).length <= MAX_DOC_BYTES) return story;
   return stripStoryImages(story);
 }
@@ -137,19 +159,22 @@ function normalizeTaskLog(item) {
   return { ...item, completedAt: iso };
 }
 
-function prepareDomainItem(domain, item) {
-  if (domain === 'bedtime_stories') return fitStoryInDoc(item);
-  if (domain === 'task_logs') return normalizeTaskLog(item);
-  return item;
+/** Single-pass preparation: fit oversized stories, normalize task logs, make Firestore-safe, normalize id, and key. */
+export function prepareDomainItem(domain, item) {
+  const prepared =
+    domain === 'bedtime_stories' ? fitStoryInDoc(item)
+    : domain === 'task_logs' ? normalizeTaskLog(item)
+    : item;
+  const data = firestoreSafe(stripDomainMeta(prepared));
+  // The cloud stores the id as the document id (a string).
+  if (data && typeof data === 'object' && itemId(data)) data.id = itemId(data);
+  const key = stableStringify(data);
+  return { data, key };
 }
 
 /** What the cloud would hold for an item (without the order), to compare versions. */
 export function contentKey(domain, item) {
-  const prepared = prepareDomainItem(domain, item);
-  const safe = firestoreSafe(stripDomainMeta(prepared));
-  // The cloud stores the id as the document id (a string).
-  if (safe && typeof safe === 'object' && itemId(safe)) safe.id = itemId(safe);
-  return stableStringify(safe);
+  return prepareDomainItem(domain, item).key;
 }
 
 /**
@@ -177,11 +202,9 @@ export function planDomainWrites(domain, localItems, { synced = new Map(), synce
     if (!id || seen.has(id)) continue;
     seen.add(id);
     const sort = position++;
-    const key = contentKey(domain, raw);
+    const { data, key } = prepareDomainItem(domain, raw);
     const moved = ordered && syncedSort.get(id) !== sort;
     if (synced.get(id) === key && !moved) continue;
-    const prepared = prepareDomainItem(domain, raw);
-    const data = firestoreSafe(stripDomainMeta(prepared));
     upserts.push({ id, data: ordered ? { ...data, [SORT_FIELD]: sort } : data, key, sort });
   }
   if (domain !== 'task_logs') {
@@ -228,6 +251,7 @@ export function mergeRemoteDomain(domain, localItems, remoteItems, { synced = ne
   const nextSort = new Map();
   const localById = new Map(local.map((l) => [itemId(l), l]));
   const out = [];
+  let hasLocalPending = false;
   for (const r of remote) {
     const remoteKey = contentKey(domain, r.item);
     nextSynced.set(r.id, remoteKey);
@@ -239,7 +263,10 @@ export function mergeRemoteDomain(domain, localItems, remoteItems, { synced = ne
       const localKey = contentKey(domain, l);
       const localEdit = agreed !== undefined && localKey !== agreed && remoteKey === agreed;
       const keepResolved = domain === 'task_logs' && isResolved(l) && !isResolved(r.item);
-      if (localEdit || keepResolved) pick = l;
+      if (localEdit || keepResolved) {
+        pick = l;
+        hasLocalPending = true;
+      }
     }
     out.push(pick);
   }
@@ -253,12 +280,13 @@ export function mergeRemoteDomain(domain, localItems, remoteItems, { synced = ne
     if (firstSnapshot && domain !== 'task_logs') return;
     if (ordered) out.splice(Math.min(localIndex, out.length), 0, l);
     else out.push(l);
+    hasLocalPending = true;
   });
 
   if (domain === 'task_logs') {
     out.sort((a, b) => logTime(b) - logTime(a));
-    return { items: out.slice(0, LOG_LIMIT), synced: nextSynced, syncedSort: nextSort };
+    return { items: out.slice(0, LOG_LIMIT), synced: nextSynced, syncedSort: nextSort, hasLocalPending };
   }
-  return { items: out, synced: nextSynced, syncedSort: nextSort };
+  return { items: out, synced: nextSynced, syncedSort: nextSort, hasLocalPending };
 }
 

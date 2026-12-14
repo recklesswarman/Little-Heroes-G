@@ -150,8 +150,8 @@ await test('4. Calendar sync is gated on configured household and syncCode', asy
 await test('5. Duplicate voice warmup, eager IDB/getVoices, and redundant heroAgentService dynamic import are removed', () => {
   assert.ok(!mainSrc.includes('warmUpVoiceEngine()'), 'main.js must not call duplicate warmUpVoiceEngine()');
   assert.ok(!mainSrc.includes("import('./services/heroAgentService.js')"), 'main.js must not run redundant dynamic import of heroAgentService.js');
-  assert.ok(voiceServiceSrc.includes('requestIdleCallback'), 'voiceService.js defers startup hydration and voice enumeration via requestIdleCallback');
-  assert.ok(voiceServiceSrc.includes('scheduleAudioCacheHydration()'), 'voiceService.js hydrates IDB cache on idle or first interaction');
+  assert.ok(voiceServiceSrc.includes('requestIdleCallback'), 'voiceService.js defers startup voice enumeration via requestIdleCallback');
+  assert.ok(!voiceServiceSrc.includes('hydrateAudioCacheFromIdb'), 'voiceService.js does not eagerly hydrate removed IndexedDB audio cache');
 });
 
 await test('6. Default hero avatar is a local WebP and initial Dashboard/TopHeader images have sizing & priority hints', async () => {
@@ -187,8 +187,8 @@ await test('6. Default hero avatar is a local WebP and initial Dashboard/TopHead
   state.selectedHero.unlockedPetIds = ['1'];
   state.selectedHero.activePetId = '1';
   const dashHtml = renderDashboardView();
-  assert.ok(dashHtml.includes('id="dash-hero-avatar-img"') && dashHtml.includes('width="80" height="80" decoding="async" fetchpriority="high"'), 'Dashboard hero avatar has width, height, decoding="async", and fetchpriority="high"');
-  assert.ok(dashHtml.includes('id="dash-active-pet-img"') && dashHtml.includes('width="56" height="56" decoding="async" fetchpriority="high"'), 'Dashboard active pet img has width, height, decoding="async", and fetchpriority="high"');
+  assert.ok(dashHtml.includes('id="dash-hero-avatar-img"') && dashHtml.includes('width="48" height="48" decoding="async" fetchpriority="high"'), 'Dashboard hero avatar has width, height, decoding="async", and fetchpriority="high"');
+  assert.ok(dashHtml.includes('id="dash-active-pet-img"') && dashHtml.includes('width="44" height="44" decoding="async" fetchpriority="high"'), 'Dashboard active pet img has width, height, decoding="async", and fetchpriority="high"');
   assert.ok(topHeaderSrc.includes('decoding="async"') && dashboardSrc.includes('fetchpriority="high"'), 'Source templates contain image hints');
 });
 

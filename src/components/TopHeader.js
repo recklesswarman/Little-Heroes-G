@@ -14,15 +14,24 @@ export function getBuildLabel(raw = (typeof window !== 'undefined' ? window.__LI
   return label || 'build';
 }
 
+/**
+ * Gold Points balance text for a hero, read from the wallet ledger (or the legacy
+ * hero.points field when the legacy ledger is active). Shared by the header Points
+ * pill and the phone-only Points chip on the dashboard so both always agree.
+ */
+export function getGoldPointsDisplay(hero) {
+  return walletService.isLegacyLedger()
+    ? String(hero?.points || 0)
+    : walletService.formatBalance(hero?.id, CURRENCIES.GOLD_POINTS, null, hero);
+}
+
 export function renderTopHeader() {
   const state = store.getState();
   const hero = state.selectedHero;
   const isMuted = Sound.isMuted();
   const avatarUrl = safeImageUrl(hero.avatar, KID_AVATARS[0].url);
   const isFirstQuest = typeof store.isOnboardingFirstQuest === 'function' ? store.isOnboardingFirstQuest() : false;
-  const pointsDisplay = walletService.isLegacyLedger()
-    ? String(hero.points || 0)
-    : walletService.formatBalance(hero.id, CURRENCIES.GOLD_POINTS, null, hero);
+  const pointsDisplay = getGoldPointsDisplay(hero);
   const coinsVal = walletService.isLegacyLedger()
     ? (Number(hero.coins) || 0)
     : walletService.balanceOf(hero.id, CURRENCIES.HABIT_TOKENS, null, hero);
@@ -30,16 +39,19 @@ export function renderTopHeader() {
   const showReconnectingPill = !walletService.isLegacyLedger() && walletService.getStatus() !== 'live';
 
   return `
-    <header class="bg-surface/95 backdrop-blur-md font-headline docked sticky top-0 border-b-4 border-surface-container-highest shadow-chunky-sm flex justify-between items-center px-1.5 sm:px-4 md:px-8 h-16 sm:h-18 md:h-20 w-full z-40 max-w-full select-none overflow-hidden">
+    <header class="app-top-header bg-surface/95 backdrop-blur-md font-headline docked sticky top-0 border-b-4 border-surface-container-highest shadow-chunky-sm flex justify-between items-center px-1.5 sm:px-4 md:px-8 h-16 sm:h-18 md:h-20 w-full z-40 max-w-full select-none overflow-hidden">
       <!-- Left: App Brand & Hero Avatar -->
-      <div class="flex items-center gap-1 sm:gap-2 md:gap-2.5 shrink-0 min-w-0">
-        <button id="header-profile-btn" class="flex items-center gap-1 sm:gap-2 bg-surface-container hover:bg-surface-bright rounded-2xl p-1 sm:p-1.5 pr-1.5 sm:pr-3 border-2 border-surface-container-highest chunky-btn-sm transition-all group active:scale-95 min-w-[44px] min-h-[44px] shrink-0">
+      <div class="flex items-center gap-1 sm:gap-2 md:gap-2.5 min-w-0 flex-1">
+        <button id="header-profile-btn" class="flex items-center gap-1 sm:gap-2 bg-surface-container hover:bg-surface-bright rounded-2xl p-1 sm:p-1.5 pr-1.5 sm:pr-3 border-2 border-surface-container-highest chunky-btn-sm transition-all group active:scale-95 min-h-[44px] min-w-[46px] max-w-full">
           <div class="w-8 h-8 sm:w-10 sm:h-10 md:w-11 md:h-11 rounded-full overflow-hidden border-2 border-primary bg-surface-variant flex items-center justify-center shadow-inner shrink-0">
             <img class="w-full h-full object-cover group-hover:scale-105 transition-transform" width="44" height="44" decoding="async" src="${escapeHtml(avatarUrl)}" alt="${escapeHtml(hero.name)}" onerror="this.onerror=null; this.src='${KID_AVATARS[0].url}';" />
           </div>
-          <div class="flex flex-col text-left min-w-0">
+          <!-- Name/title: the profile button may shrink (down to its avatar) and the name truncates with an ellipsis,
+               so it never pushes the other header buttons off-screen. Below 375px there is no room for
+               a readable name, so only the avatar (alt = hero name) shows there. -->
+          <div class="hidden min-[375px]:flex flex-col text-left min-w-0">
             <span class="text-[9px] text-on-surface-variant font-black uppercase tracking-wider hidden md:block truncate max-w-[90px]">${escapeHtml(hero.title)}</span>
-            <span class="font-headline text-xs sm:text-sm md:text-base font-black text-secondary leading-tight truncate max-w-[58px] sm:max-w-[110px] md:max-w-none">${escapeHtml(hero.name)}</span>
+            <span id="header-hero-name" class="block font-headline text-xs sm:text-sm md:text-base font-black text-secondary leading-tight truncate max-w-[72px] sm:max-w-[110px] md:max-w-[160px]">${escapeHtml(hero.name)}</span>
           </div>
           <span class="material-symbols-outlined text-xs sm:text-sm text-on-surface-variant hidden sm:inline-block shrink-0">expand_more</span>
         </button>
@@ -47,8 +59,8 @@ export function renderTopHeader() {
         ${
           !isFirstQuest
             ? `
-        <!-- Hero HQ Bedroom & Secret Base Quick Shortcut (Tablet/Desktop) -->
-        <button id="header-hero-hq-btn" title="Hero HQ Bedroom & Secret Base" aria-label="Hero HQ" class="hidden md:flex bg-surface-container hover:bg-surface-bright text-primary rounded-2xl px-2.5 py-1.5 sm:px-3 sm:py-2 border-2 border-emerald-400/40 chunky-btn-sm transition-all items-center gap-1 active:scale-95 min-w-[44px] min-h-[44px] shrink-0">
+        <!-- Hero HQ Bedroom & Secret Base Quick Shortcut -->
+        <button id="header-hero-hq-btn" title="Hero HQ Bedroom & Secret Base" aria-label="Hero HQ" class="flex bg-surface-container hover:bg-surface-bright text-primary rounded-2xl px-2 py-1.5 sm:px-3 sm:py-2 border-2 border-emerald-400/40 chunky-btn-sm transition-all items-center justify-center gap-1 active:scale-95 min-w-[44px] min-h-[44px] shrink-0">
           <span class="text-sm sm:text-base">🏠</span>
           <span class="font-headline text-xs font-black text-emerald-400 hidden lg:inline">HQ</span>
         </button>
@@ -64,7 +76,7 @@ export function renderTopHeader() {
       </div>
 
       <!-- Right: Dual Currencies (Points ⭐ & Coins 🪙), Sound & Parent Gate -->
-      <div class="flex items-center gap-1 sm:gap-1.5 md:gap-2.5 shrink-0">
+      <div class="flex items-center gap-0.5 min-[375px]:gap-1 sm:gap-1.5 md:gap-2.5 shrink-0">
         ${showReconnectingPill ? `<span id="ledger-reconnecting-pill" class="text-[10px] font-black uppercase px-2 py-1 rounded-full bg-amber-500/20 text-amber-300 border border-amber-400/40 animate-pulse">Reconnecting…</span>` : ''}
         <!-- Points (⭐) - Real-Life Reward Currency (Tablet/Desktop, hidden on narrow phones) -->
         <div title="Gold Points: Used for Real-Life Rewards (Needs Parent Approval)" class="hidden sm:flex items-center bg-surface-container-high rounded-full px-2 py-1 sm:px-2.5 sm:py-1.5 border-2 border-tertiary-container/70 gap-1 shadow-xs shrink-0 min-h-[36px]">
@@ -73,7 +85,7 @@ export function renderTopHeader() {
         </div>
 
         <!-- Habit Coins (🪙) - In-App Game & Gear Currency -->
-        <div title="Habit Coins: Earned from all in-app quests & games" class="flex items-center bg-surface-container-high rounded-full px-2 py-1 sm:px-2.5 sm:py-1.5 border-2 border-secondary-container/70 gap-1 shadow-xs shrink-0 min-h-[36px]">
+        <div title="Habit Coins: Earned from all in-app quests & games" class="flex items-center bg-surface-container-high rounded-full px-1.5 min-[375px]:px-2 py-1 sm:px-2.5 sm:py-1.5 border-2 border-secondary-container/70 gap-1 shadow-xs shrink-0 min-h-[36px]">
           <span class="material-symbols-outlined text-secondary animate-coin text-sm sm:text-base md:text-lg" style="font-variation-settings: 'FILL' 1;">monetization_on</span>
           <span id="header-coins" class="font-headline text-xs sm:text-sm font-black text-secondary">${escapeHtml(coinsDisplay)}</span>
         </div>
@@ -93,10 +105,10 @@ export function renderTopHeader() {
         `
         })}
 
-        <!-- Parent Gate Lock Button -->
-        <button id="header-lock-btn" title="Parent Admin Portal" aria-label="Parent Portal" class="bg-surface-container-highest text-on-surface hover:text-secondary rounded-xl px-1.5 sm:px-3 h-11 min-w-[44px] min-h-[44px] chunky-btn-sm border border-secondary/40 hover:bg-surface-bright active:scale-95 flex items-center justify-center gap-1 transition-all shrink-0 whitespace-nowrap">
-          <span class="material-symbols-outlined text-base sm:text-lg text-secondary shrink-0" style="font-variation-settings: 'FILL' 1;">shield_person</span>
-          <span class="font-headline text-[11px] sm:text-xs font-black tracking-tight text-inverse-surface whitespace-nowrap">Parents</span>
+        <!-- Parent Gate Lock Button: icon-only gear. Its keyboard focus ring (3px outline) comes from
+             the shared .chunky-btn-sm:focus-visible rule in src/styles/index.css. -->
+        <button id="header-lock-btn" title="Parents" aria-label="Parents" class="bg-surface-container-highest text-secondary hover:text-inverse-surface rounded-xl w-11 h-11 min-w-[44px] min-h-[44px] chunky-btn-sm border border-secondary/40 hover:bg-surface-bright active:scale-95 flex items-center justify-center transition-all shrink-0">
+          <span class="material-symbols-outlined text-xl sm:text-2xl" aria-hidden="true" style="font-variation-settings: 'FILL' 1;">settings</span>
         </button>
       </div>
     </header>
