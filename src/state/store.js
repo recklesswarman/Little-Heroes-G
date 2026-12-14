@@ -2149,7 +2149,6 @@ class Store {
   }
 
   _performLocalSaveFlush() {
-    this.syncSelectedHeroWithHeroes();
     this.stampHeroFieldChanges();
     this.stampParentSettingsChanges();
     this._domainPersistDirty = false;
@@ -2239,6 +2238,7 @@ class Store {
       return;
     }
     try {
+      this.syncSelectedHeroWithHeroes();
       if (immediate) {
         this._localSavePending = false;
         this._performLocalSaveFlush();
@@ -2246,7 +2246,6 @@ class Store {
           this.syncService.pushStateToCloud(true);
         }
       } else {
-        this.syncSelectedHeroWithHeroes();
         this._scheduleLocalSave();
         if (this.syncService) {
           this.syncService.pushStateToCloud(false);
