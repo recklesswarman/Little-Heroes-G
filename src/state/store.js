@@ -17,7 +17,14 @@ import {
   sanitizeInterests,
   sanitizeReadingLevel,
   sanitizeFocusHabits,
-  resolveEffectiveFocusHabits
+  resolveEffectiveFocusHabits,
+  difficultyToReadingLevel,
+  readingLevelToDifficulty,
+  readingLevelToAgeBand,
+  ageBandToReadingLevel,
+  readingLevelToBookLevel,
+  difficultyToAgeBand,
+  ageBandToDifficulty
 } from '../../shared/heroPersonalization.js';
 import { PETS_DATABASE, getPetById, getPetArchetype, getPetBondBonus, SANCTUARY_TREATS, makePetSvg, getPetLevelData, calculatePetStatBonus, getDailyRotatingPetCoach, getWorkoutById } from '../data/petsData.js';
 import { PROFILE_THEMES } from '../data/profileThemesData.js';
@@ -208,8 +215,36 @@ export const HERO_STAMPED_FIELDS = [
   'screenTimeUsedToday', 'screenTimeUsageDate', 'dailyMaxScreenTime', 'bedtimeCurfew',
   'screenTimeRate', 'isScreenTimePaused', 'screenTimeLockMessage',
   // Rex chat turns the kid used today (Daily Chat Turn Limit).
-  'companionTurnsToday', 'companionTurnsDate'
+  'companionTurnsToday', 'companionTurnsDate',
+  // Per-hero personalization a parent edits on one device: the learning/reading
+  // tier (kept in step across gameDifficulty, readingLevel and the story age
+  // band) and the kid's interests and focus habits. 'storyAgeBand' is
+  // hero.storyProfile.ageBand (see readHeroStampedField).
+  'gameDifficulty', 'readingLevel', 'storyAgeBand', 'storyAgeBandOverride', 'interests', 'focusHabits'
 ];
+
+// The tier fields move together: whichever device changed the tier last wins
+// all of them, so a merge never mixes one device's reading level with
+// another device's difficulty.
+export const HERO_TIER_STAMPED_FIELDS = ['gameDifficulty', 'readingLevel', 'storyAgeBand', 'storyAgeBandOverride'];
+
+// Stamped fields that live inside a nested hero object.
+const HERO_NESTED_STAMPED_FIELDS = {
+  storyAgeBand: (h) => h?.storyProfile?.ageBand
+};
+
+export function readHeroStampedField(hero, field) {
+  const read = HERO_NESTED_STAMPED_FIELDS[field];
+  return read ? read(hero) : hero?.[field];
+}
+
+// Baseline/compare form of a stamped value. Arrays and objects are compared by
+// content, so an in-place change is still seen and a fresh copy with the same
+// content is not mistaken for a change.
+function stampedFieldSnapshot(value) {
+  if (value === undefined || value === null) return value;
+  return typeof value === 'object' ? JSON.stringify(value) : String(value);
+}
 
 // parentSettings keys are stamped the same way (parentSettings.fieldStamps), so
 // a device re-saving an old copy can't undo a parent's change (e.g. a new PIN).
@@ -864,7 +899,7 @@ class Store {
     (this.state?.heroes || []).forEach((h) => {
       if (!h || !h.id) return;
       const snap = {};
-      HERO_STAMPED_FIELDS.forEach((f) => { snap[f] = h[f]; });
+      HERO_STAMPED_FIELDS.forEach((f) => { snap[f] = stampedFieldSnapshot(readHeroStampedField(h, f)); });
       this._heroFieldBaseline[h.id] = snap;
     });
   }
@@ -884,7 +919,7 @@ class Store {
         // while the household was on the ledger) is being filled in, not changed:
         // stamping it would make a default 0 beat the real value in the cloud.
         if (prev[f] === undefined || prev[f] === null) return;
-        if (String(h[f] ?? '') !== String(prev[f] ?? '')) {
+        if ((stampedFieldSnapshot(readHeroStampedField(h, f)) ?? '') !== prev[f]) {
           h.fieldStamps = { ...(h.fieldStamps || {}), [f]: now };
         }
       });
@@ -1565,7 +1600,7 @@ class Store {
   }
 
   // Complete onboarding: supports both 3-step hero setup wizard payload and progressive first-quest stage unlock
-  completeOnboarding({ name, avatar, gameDifficulty, petId, save = true } = {}) {
+  completeOnboarding({ name, avatar, gameDifficulty, readingLevel, interests, focusHabits, petId, save = true } = {}) {
     if (!this.state) return;
     if (!this.state.household || typeof this.state.household !== 'object') {
       this.state.household = { ...defaultState.household };
@@ -1577,6 +1612,9 @@ class Store {
       name !== undefined ||
       avatar !== undefined ||
       gameDifficulty !== undefined ||
+      readingLevel !== undefined ||
+      interests !== undefined ||
+      focusHabits !== undefined ||
       petId !== undefined;
 
     if (hasWizardPayload) {
@@ -1591,9 +1629,43 @@ class Store {
         hero.avatar = avatar;
         this.state.selectedHero.avatar = avatar;
       }
-      if (gameDifficulty && ['easy', 'medium', 'hard'].includes(gameDifficulty)) {
-        hero.gameDifficulty = gameDifficulty;
-        this.state.selectedHero.gameDifficulty = gameDifficulty;
+      if (interests !== undefined) {
+        const cleanInterests = sanitizeInterests(interests);
+        hero.interests = cleanInterests;
+        this.state.selectedHero.interests = [...cleanInterests];
+      }
+      if (focusHabits !== undefined) {
+        const cleanHabits = sanitizeFocusHabits(focusHabits);
+        hero.focusHabits = cleanHabits;
+        this.state.selectedHero.focusHabits = [...cleanHabits];
+      }
+      const validDiff = gameDifficulty && ['easy', 'medium', 'hard'].includes(gameDifficulty) ? gameDifficulty : null;
+      const validReading = typeof readingLevel === 'string' && ['pre_reader', 'early', 'independent'].includes(readingLevel.trim().toLowerCase())
+        ? sanitizeReadingLevel(readingLevel)
+        : null;
+      if (validDiff || validReading) {
+        const nextReading = validReading || difficultyToReadingLevel(validDiff);
+        const nextDiff = validDiff || readingLevelToDifficulty(nextReading);
+        const nextAgeBand = readingLevelToAgeBand(nextReading);
+        const nextBookLevel = readingLevelToBookLevel(nextReading);
+        hero.gameDifficulty = nextDiff;
+        hero.readingLevel = nextReading;
+        hero.storyProfile = normalizeStoryProfile({ ...normalizeStoryProfile(hero.storyProfile), ageBand: nextAgeBand });
+        hero.storyAgeBandOverride = false;
+        const nextLib = normalizePictureBookLibrary(
+          { ...(hero.pictureBookLibrary || {}), preferredLevel: String(nextBookLevel), readAlongOnly: nextBookLevel === 1 },
+          hero
+        );
+        hero.pictureBookLibrary = nextLib;
+        this.state.selectedHero.gameDifficulty = nextDiff;
+        this.state.selectedHero.readingLevel = nextReading;
+        this.state.selectedHero.storyProfile = { ...hero.storyProfile };
+        this.state.selectedHero.storyAgeBandOverride = false;
+        this.state.selectedHero.pictureBookLibrary = {
+          ...nextLib,
+          savedSlugs: [...nextLib.savedSlugs],
+          recentlyOpened: nextLib.recentlyOpened.map((item) => ({ ...item }))
+        };
       }
       hero.hasCompletedOnboarding = true;
       this.state.selectedHero.hasCompletedOnboarding = true;
@@ -3591,6 +3663,7 @@ class Store {
       habitIslands: this.state.habitIslands || [],
       taskForest: this.state.taskForest || [],
       hero,
+      parentSettings: this.state.parentSettings || null,
       todayKey,
       schoolCalendar,
       getTaskAliasGroup: (id) => this.getTaskAliasGroup(id),
@@ -9140,6 +9213,7 @@ class Store {
       }
       this.state.selectedHero.storyMemory = normalizeStoryMemory(hero.storyMemory);
       this.state.selectedHero.storyProfile = normalizeStoryProfile(hero.storyProfile);
+      this.state.selectedHero.storyAgeBandOverride = Boolean(hero.storyAgeBandOverride);
       this.state.selectedHero.pictureBookLibrary = normalizePictureBookLibrary(hero.pictureBookLibrary, hero);
       this._ensureHeroHygieneFields(hero);
       this._ensureHeroJourneyFields(hero);
@@ -9198,7 +9272,7 @@ class Store {
     role = 'Adventurer',
     avatar,
     gameDifficulty = 'medium',
-    readingLevel = 'early',
+    readingLevel = undefined,
     interests = [],
     focusHabits = [],
     level = 1,
@@ -9206,6 +9280,11 @@ class Store {
     points = 0
   }) {
     if (!name || !name.trim()) return;
+    const resolvedDiff = ['easy', 'medium', 'hard'].includes(gameDifficulty) ? gameDifficulty : 'medium';
+    const resolvedReading = readingLevel !== undefined
+      ? sanitizeReadingLevel(readingLevel)
+      : difficultyToReadingLevel(resolvedDiff);
+    const resolvedAgeBand = readingLevelToAgeBand(resolvedReading);
     const newHero = {
       id: 'hero_' + Date.now() + '_' + Math.random().toString(36).slice(2, 8),
       name: name.trim(),
@@ -9226,8 +9305,9 @@ class Store {
       stars: 0,
       practicedLetters: [],
       completionRate: 100,
-      gameDifficulty: gameDifficulty || 'medium',
-      readingLevel: sanitizeReadingLevel(readingLevel),
+      gameDifficulty: resolvedDiff,
+      readingLevel: resolvedReading,
+      storyProfile: normalizeStoryProfile({ ageBand: resolvedAgeBand }),
       interests: sanitizeInterests(interests),
       focusHabits: sanitizeFocusHabits(focusHabits),
       equippedProfileTheme: 'theme_dragon_emerald',
@@ -9268,6 +9348,8 @@ class Store {
   editHero(heroId, updatedData) {
     const hero = this.state.heroes.find((h) => h.id === heroId);
     if (!hero) return;
+    const prevDifficulty = hero.gameDifficulty || 'medium';
+    const prevReadingLevel = sanitizeReadingLevel(hero.readingLevel, difficultyToReadingLevel(prevDifficulty));
     if (updatedData.name !== undefined) hero.name = updatedData.name.trim() || hero.name;
     if (updatedData.role !== undefined) hero.role = updatedData.role.trim() || hero.role;
     if (updatedData.avatar !== undefined) hero.avatar = updatedData.avatar;
@@ -9275,8 +9357,41 @@ class Store {
       const d = updatedData.avatarDesign;
       hero.avatarDesign = { style: String(d.style || '').slice(0, 20), seed: String(d.seed || '').slice(0, 40), background: String(d.background || '').slice(0, 6) };
     }
-    if (updatedData.gameDifficulty !== undefined) hero.gameDifficulty = updatedData.gameDifficulty;
-    if (updatedData.readingLevel !== undefined) hero.readingLevel = sanitizeReadingLevel(updatedData.readingLevel);
+    const hasDiffUpdate = updatedData.gameDifficulty !== undefined && ['easy', 'medium', 'hard'].includes(updatedData.gameDifficulty);
+    const hasReadingUpdate = updatedData.readingLevel !== undefined;
+    const nextDiffCandidate = hasDiffUpdate ? updatedData.gameDifficulty : prevDifficulty;
+    const nextReadingCandidate = hasReadingUpdate ? sanitizeReadingLevel(updatedData.readingLevel) : prevReadingLevel;
+    const diffChanged = hasDiffUpdate && nextDiffCandidate !== prevDifficulty;
+    const readingChanged = hasReadingUpdate && nextReadingCandidate !== prevReadingLevel;
+
+    if (hasDiffUpdate || hasReadingUpdate) {
+      let syncedDiff = nextDiffCandidate;
+      let syncedReading = nextReadingCandidate;
+      if (readingChanged && !diffChanged) {
+        syncedDiff = readingLevelToDifficulty(syncedReading);
+      } else if (diffChanged && !readingChanged) {
+        syncedReading = difficultyToReadingLevel(syncedDiff);
+      } else if (hasDiffUpdate && !hasReadingUpdate) {
+        syncedReading = difficultyToReadingLevel(syncedDiff);
+      } else if (hasReadingUpdate && !hasDiffUpdate) {
+        syncedDiff = readingLevelToDifficulty(syncedReading);
+      }
+      hero.gameDifficulty = syncedDiff;
+      hero.readingLevel = syncedReading;
+
+      const targetAgeBand = readingLevelToAgeBand(syncedReading);
+      const currentProfile = normalizeStoryProfile(hero.storyProfile);
+      if (!hero.storyAgeBandOverride) {
+        hero.storyProfile = normalizeStoryProfile({ ...currentProfile, ageBand: targetAgeBand });
+      }
+      const nextBookLevel = readingLevelToBookLevel(syncedReading);
+      if (diffChanged || readingChanged || !hero.pictureBookLibrary) {
+        hero.pictureBookLibrary = normalizePictureBookLibrary(
+          { ...(hero.pictureBookLibrary || {}), preferredLevel: String(nextBookLevel), readAlongOnly: nextBookLevel === 1 },
+          hero
+        );
+      }
+    }
     if (updatedData.interests !== undefined) hero.interests = sanitizeInterests(updatedData.interests);
     if (updatedData.focusHabits !== undefined) hero.focusHabits = sanitizeFocusHabits(updatedData.focusHabits);
     if (updatedData.level !== undefined) hero.level = Math.max(1, Number(updatedData.level));
@@ -9307,6 +9422,14 @@ class Store {
       if (hero.avatarDesign) this.state.selectedHero.avatarDesign = { ...hero.avatarDesign };
       this.state.selectedHero.gameDifficulty = hero.gameDifficulty;
       this.state.selectedHero.readingLevel = sanitizeReadingLevel(hero.readingLevel);
+      if (hero.storyProfile) this.state.selectedHero.storyProfile = { ...normalizeStoryProfile(hero.storyProfile) };
+      if (hero.pictureBookLibrary) {
+        this.state.selectedHero.pictureBookLibrary = {
+          ...hero.pictureBookLibrary,
+          savedSlugs: [...(hero.pictureBookLibrary.savedSlugs || [])],
+          recentlyOpened: (hero.pictureBookLibrary.recentlyOpened || []).map((item) => ({ ...item }))
+        };
+      }
       this.state.selectedHero.interests = sanitizeInterests(hero.interests);
       this.state.selectedHero.focusHabits = sanitizeFocusHabits(hero.focusHabits);
       this.state.selectedHero.level = hero.level;
@@ -9325,7 +9448,7 @@ class Store {
   }
 
   // Skip first-visit onboarding while keeping hasChosenStarterPet=false so Sanctuary still prompts
-  skipOnboarding({ name, avatar, gameDifficulty } = {}) {
+  skipOnboarding({ name, avatar, gameDifficulty, readingLevel, interests, focusHabits } = {}) {
     const hero = this.state.heroes.find((h) => h.id === this.state.selectedHero.id) || this.state.selectedHero;
     if (!hero) return;
     const trimmedName = typeof name === 'string' ? name.trim() : '';
@@ -9337,9 +9460,43 @@ class Store {
       hero.avatar = avatar;
       this.state.selectedHero.avatar = avatar;
     }
-    if (gameDifficulty && ['easy', 'medium', 'hard'].includes(gameDifficulty)) {
-      hero.gameDifficulty = gameDifficulty;
-      this.state.selectedHero.gameDifficulty = gameDifficulty;
+    if (interests !== undefined) {
+      const cleanInterests = sanitizeInterests(interests);
+      hero.interests = cleanInterests;
+      this.state.selectedHero.interests = [...cleanInterests];
+    }
+    if (focusHabits !== undefined) {
+      const cleanHabits = sanitizeFocusHabits(focusHabits);
+      hero.focusHabits = cleanHabits;
+      this.state.selectedHero.focusHabits = [...cleanHabits];
+    }
+    const validDiff = gameDifficulty && ['easy', 'medium', 'hard'].includes(gameDifficulty) ? gameDifficulty : null;
+    const validReading = typeof readingLevel === 'string' && ['pre_reader', 'early', 'independent'].includes(readingLevel.trim().toLowerCase())
+      ? sanitizeReadingLevel(readingLevel)
+      : null;
+    if (validDiff || validReading) {
+      const nextReading = validReading || difficultyToReadingLevel(validDiff);
+      const nextDiff = validDiff || readingLevelToDifficulty(nextReading);
+      const nextAgeBand = readingLevelToAgeBand(nextReading);
+      const nextBookLevel = readingLevelToBookLevel(nextReading);
+      hero.gameDifficulty = nextDiff;
+      hero.readingLevel = nextReading;
+      hero.storyProfile = normalizeStoryProfile({ ...normalizeStoryProfile(hero.storyProfile), ageBand: nextAgeBand });
+      hero.storyAgeBandOverride = false;
+      const nextLib = normalizePictureBookLibrary(
+        { ...(hero.pictureBookLibrary || {}), preferredLevel: String(nextBookLevel), readAlongOnly: nextBookLevel === 1 },
+        hero
+      );
+      hero.pictureBookLibrary = nextLib;
+      this.state.selectedHero.gameDifficulty = nextDiff;
+      this.state.selectedHero.readingLevel = nextReading;
+      this.state.selectedHero.storyProfile = { ...hero.storyProfile };
+      this.state.selectedHero.storyAgeBandOverride = false;
+      this.state.selectedHero.pictureBookLibrary = {
+        ...nextLib,
+        savedSlugs: [...nextLib.savedSlugs],
+        recentlyOpened: nextLib.recentlyOpened.map((item) => ({ ...item }))
+      };
     }
     hero.hasCompletedOnboarding = true;
     this.state.selectedHero.hasCompletedOnboarding = true;
@@ -10830,10 +10987,49 @@ class Store {
         if (localSparksWon && JSON.stringify(mergedPetSparkMap) !== JSON.stringify(cloudH.petSparkMap || {})) {
           repairPushNeeded = true;
         }
+        // Learning/reading tier: one decision for the whole group, so the most
+        // recent tier change wins every tier field (difficulty, reading level,
+        // story age band, picture-book level) and a device re-saving an old copy
+        // can't undo a parent's newer change. Unstamped data keeps cloud-wins.
+        const tierLocalStamp = Math.max(0, ...HERO_TIER_STAMPED_FIELDS.map((f) => Number(localStamps[f]) || 0));
+        const tierCloudStamp = Math.max(0, ...HERO_TIER_STAMPED_FIELDS.map((f) => Number(cloudStamps[f]) || 0));
+        HERO_TIER_STAMPED_FIELDS.forEach((f) => {
+          const stamp = Math.max(Number(localStamps[f]) || 0, Number(cloudStamps[f]) || 0);
+          if (stamp) fieldStamps[f] = stamp;
+        });
+        const localTierWins = Boolean(localH) && tierLocalStamp > tierCloudStamp;
+        if (localTierWins && HERO_TIER_STAMPED_FIELDS.some(
+          (f) => (stampedFieldSnapshot(readHeroStampedField(localH, f)) ?? '') !== (stampedFieldSnapshot(readHeroStampedField(cloudH, f)) ?? '')
+        )) {
+          repairPushNeeded = true;
+        }
+        const cloudStoryProfile = normalizeStoryProfile(cloudH.storyProfile ?? localH?.storyProfile);
+        const mergedStoryProfile = localTierWins
+          ? normalizeStoryProfile({ ...cloudStoryProfile, ageBand: normalizeStoryProfile(localH.storyProfile).ageBand })
+          : cloudStoryProfile;
+        const tierHero = localTierWins ? localH : { ...(localH || {}), ...cloudH };
+        const mergedGameDifficulty = localTierWins
+          ? (localH.gameDifficulty || cloudH.gameDifficulty || 'medium')
+          : (cloudH.gameDifficulty || localH?.gameDifficulty || 'medium');
+        const mergedTierHint = {
+          gameDifficulty: mergedGameDifficulty,
+          readingLevel: tierHero.readingLevel,
+          storyProfile: mergedStoryProfile,
+          storyAgeBandOverride: tierHero.storyAgeBandOverride
+        };
+        let mergedPictureBookLibrary = mergePictureBookLibrary(localH?.pictureBookLibrary, cloudH.pictureBookLibrary, mergedTierHint);
+        if (localTierWins && localH.pictureBookLibrary) {
+          const localLib = normalizePictureBookLibrary(localH.pictureBookLibrary, mergedTierHint);
+          mergedPictureBookLibrary = { ...mergedPictureBookLibrary, preferredLevel: localLib.preferredLevel, readAlongOnly: localLib.readAlongOnly };
+        }
         return {
           ...defaultState.selectedHero,
           ...localH,
           ...cloudH,
+          readingLevel: tierHero.readingLevel,
+          storyAgeBandOverride: Boolean(tierHero.storyAgeBandOverride),
+          interests: resolve('interests', cloudH.interests, cloudH.interests ?? localH?.interests),
+          focusHabits: resolve('focusHabits', cloudH.focusHabits, cloudH.focusHabits ?? localH?.focusHabits),
           coins: resolve('coins', num(cloudH.coins), preferLocalRewards ? (localH.coins ?? 0) : (cloudH.coins !== undefined ? Number(cloudH.coins) : (localH?.coins ?? 0))),
           points: resolve('points', num(cloudH.points), preferLocalRewards ? (localH.points ?? 0) : (cloudH.points !== undefined ? Number(cloudH.points) : (localH?.points ?? 0))),
           tokens: resolve('tokens', num(cloudH.tokens), preferLocalRewards ? (localH.tokens ?? localH.coins ?? 0) : (cloudH.tokens !== undefined ? Number(cloudH.tokens) : (localH?.tokens ?? (cloudH.coins !== undefined ? Number(cloudH.coins) : 0)))),
@@ -10844,12 +11040,10 @@ class Store {
           evolutionSparks: resolve('evolutionSparks', num(cloudH.evolutionSparks), preferLocalRewards ? (localH.evolutionSparks ?? localH.sparks ?? 0) : (cloudH.evolutionSparks !== undefined ? Number(cloudH.evolutionSparks) : (localH?.evolutionSparks ?? 0))),
           petSparkMap: mergedPetSparkMap,
           storyMemory: mergeStoryMemory(localH?.storyMemory, cloudH.storyMemory),
-          // Settings, not history: the cloud copy wins when it has one, otherwise keep this device's.
-          storyProfile: normalizeStoryProfile(cloudH.storyProfile ?? localH?.storyProfile),
-          pictureBookLibrary: mergePictureBookLibrary(localH?.pictureBookLibrary, cloudH.pictureBookLibrary, {
-            gameDifficulty: cloudH.gameDifficulty || localH?.gameDifficulty || 'medium',
-            storyProfile: normalizeStoryProfile(cloudH.storyProfile ?? localH?.storyProfile)
-          }),
+          // Settings, not history: the cloud copy wins when it has one, otherwise keep this device's
+          // (except the tier fields above, which follow the newest tier change).
+          storyProfile: mergedStoryProfile,
+          pictureBookLibrary: mergedPictureBookLibrary,
           unlockedPetIds,
           habitatSlots: Math.max(cloudH.habitatSlots || 1, localH?.habitatSlots || 1, unlockedPetIds.length || 1),
           hasChosenStarterPet: cloudH.hasChosenStarterPet ?? (unlockedPetIds.length > 0),
@@ -10871,7 +11065,7 @@ class Store {
           role: cloudH.role || localH?.role || cloudH.title || 'Brave Adventurer',
           title: cloudH.title || localH?.title || cloudH.role || 'Brave Adventurer',
           avatar: cloudH.avatar || localH?.avatar || defaultState.selectedHero.avatar,
-          gameDifficulty: cloudH.gameDifficulty || localH?.gameDifficulty || 'medium',
+          gameDifficulty: mergedGameDifficulty,
           equippedProfileTheme: cloudH.equippedProfileTheme || localH?.equippedProfileTheme || 'theme_dragon_emerald',
           unlockedThemes: Array.from(new Set([...(cloudH.unlockedThemes || []), ...(localH?.unlockedThemes || ['theme_dragon_emerald'])])),
           equippedGear: { ...(localH?.equippedGear || {}), ...(cloudH.equippedGear || {}) },
@@ -14204,6 +14398,28 @@ class Store {
     target.storyProfile = next;
     if (inArray && inArray !== target) inArray.storyProfile = { ...next };
     if (inArray && inArray === target && sel && sel.id === heroId) sel.storyProfile = { ...next };
+
+    // When a parent explicitly sets ageBand in Story Controls, mark manual override and
+    // synchronize readingLevel, gameDifficulty, and default pictureBookLibrary tier.
+    if (patch && typeof patch === 'object' && typeof patch.ageBand === 'string' && ['3-4', '5-6', '7-8'].includes(patch.ageBand)) {
+      const syncedReading = ageBandToReadingLevel(next.ageBand);
+      const syncedDiff = ageBandToDifficulty(next.ageBand);
+      const nextBookLevel = readingLevelToBookLevel(syncedReading);
+      const applyTierSync = (h) => {
+        if (!h) return;
+        h.storyAgeBandOverride = true;
+        h.readingLevel = syncedReading;
+        h.gameDifficulty = syncedDiff;
+        h.pictureBookLibrary = normalizePictureBookLibrary(
+          { ...(h.pictureBookLibrary || {}), preferredLevel: String(nextBookLevel), readAlongOnly: nextBookLevel === 1 },
+          h
+        );
+      };
+      applyTierSync(target);
+      if (inArray && inArray !== target) applyTierSync(inArray);
+      if (sel && sel.id === heroId && sel !== target) applyTierSync(sel);
+    }
+
     this.saveState();
     return next;
   }
