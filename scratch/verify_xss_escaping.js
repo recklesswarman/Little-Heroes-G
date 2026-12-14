@@ -17,6 +17,8 @@ import {
 import { renderGiftCrateWidget, renderGiftCrateModal, attachGiftCrateListeners } from '../src/components/GiftCrateModal.js';
 import { renderBedtimeStoryView, setupBedtimeStoryListeners } from '../src/views/BedtimeStoryView.js';
 import { bedtimeStoryService } from '../src/services/bedtimeStoryService.js';
+import { renderRewardImage } from '../src/utils/rewardGraphics.js';
+import { renderRewardModal } from '../src/components/RewardModal.js';
 import { firebaseAuth } from '../src/services/firebaseAuthService.js';
 import { parseHabitDeepLinks } from '../src/services/aiDataAssistantService.js';
 
@@ -365,7 +367,155 @@ assert(store.state.activeUnboxingCrateId === null, 'clicking close button closes
   assert(!/\$\{\(toy\.statRefillTarget/.test(pen) && !/data-toy-id="\$\{toy\.id\}"/.test(pen) && !/\$\{toy\.emoji \|\|/.test(pen), 'Pet Pen custom toy button escapes its refill target, id and emoji');
 }
 
-console.log('\n--- 9. ParentPortalView escapes cloud-synced household fields across tabs ---');
+console.log('\n--- 9. renderRewardImage validates and escapes custom item image URLs ---');
+const canaryRewardItem = {
+  id: 'custom_weapon_1',
+  name: 'Canary Blade',
+  category: 'weapons',
+  image: 'https://example.invalid/x.png" data-xss-canary="reproduced'
+};
+const canaryImgHtml = renderRewardImage(canaryRewardItem);
+assert(
+  !/<img\b[^>]*\sdata-xss-canary="reproduced"/i.test(canaryImgHtml),
+  'renderRewardImage blocks attribute breakout in item.image'
+);
+assert(
+  canaryImgHtml.includes('src="/assets/rewards/laser_toothbrush.svg"'),
+  'renderRewardImage falls back to category asset URL when item.image is rejected'
+);
+
+const canaryAssetUrlHtml = renderRewardImage({
+  id: 'custom_unknown_item',
+  name: 'Unsafe Asset',
+  assetUrl: 'javascript:alert(1)'
+});
+assert(
+  !canaryAssetUrlHtml.includes('javascript:alert(1)'),
+  'renderRewardImage rejects javascript: scheme in item.assetUrl'
+);
+assert(
+  canaryAssetUrlHtml.includes('src="/assets/rewards/reward_fallback.svg"'),
+  'renderRewardImage falls back to reward_fallback.svg when custom assetUrl is rejected'
+);
+
+const rawSvgMarkupHtml = renderRewardImage({
+  name: 'Raw SVG',
+  image: 'data:image/svg+xml;utf8,<svg onload="alert(1)">'
+});
+assert(
+  !rawSvgMarkupHtml.includes('onload="alert(1)"') && rawSvgMarkupHtml.includes('src="/assets/rewards/reward_fallback.svg"'),
+  'renderRewardImage rejects raw SVG markup data URLs and falls back safely'
+);
+
+const validHttpsImgHtml = renderRewardImage({
+  id: 'custom_valid_1',
+  name: 'Valid Custom',
+  image: 'https://example.invalid/valid.png?a=1&b=2'
+});
+assert(
+  validHttpsImgHtml.includes('src="https://example.invalid/valid.png?a=1&amp;b=2"'),
+  'renderRewardImage preserves valid https:// image URLs and HTML-escapes ampersands'
+);
+
+const validDataImgHtml = renderRewardImage({
+  id: 'custom_valid_2',
+  name: 'Data Image',
+  assetUrl: 'data:image/png;base64,iVBORw0KGgo='
+});
+assert(
+  validDataImgHtml.includes('src="data:image/png;base64,iVBORw0KGgo="'),
+  'renderRewardImage preserves valid data:image/* URLs'
+);
+
+const validBlobImgHtml = renderRewardImage({
+  id: 'custom_valid_3',
+  name: 'Blob Image',
+  image: 'blob:https://little-heroes-quest-8842.web.app/abcd-1234'
+});
+assert(
+  validBlobImgHtml.includes('src="blob:https://little-heroes-quest-8842.web.app/abcd-1234"'),
+  'renderRewardImage preserves valid blob: URLs'
+);
+
+const validBuiltinImgHtml = renderRewardImage({
+  id: 'laser_toothbrush',
+  name: 'Laser Toothbrush'
+});
+assert(
+  validBuiltinImgHtml.includes('src="/assets/rewards/laser_toothbrush.svg"'),
+  'renderRewardImage preserves built-in /assets/rewards/*.svg images'
+);
+
+console.log('\n--- 10. renderRewardModal validates image URLs and escapes icon names ---');
+const originalRewardModal = store.state.rewardModal;
+const originalActiveView = store.state.activeView;
+store.state.activeView = 'dashboard';
+
+const iconCanary = '<span data-xss-canary="icon-reproduced">x</span>';
+
+// 10a. Unsafe image URL should be rejected and fall back to escaped icon branch
+store.state.rewardModal = {
+  title: 'Custom Reward',
+  message: 'Unlocked!',
+  image: 'https://example.invalid/x.png" data-xss-canary="reproduced',
+  icon: iconCanary
+};
+const unsafeModalHtml = renderRewardModal();
+assert(
+  !/<img\b[^>]*\sdata-xss-canary="reproduced"/i.test(unsafeModalHtml) && !unsafeModalHtml.includes('<img'),
+  'renderRewardModal rejects attribute-breaking reward.image and skips <img> branch'
+);
+assert(
+  !unsafeModalHtml.includes(iconCanary) && unsafeModalHtml.includes(escapeHtml(iconCanary)),
+  'renderRewardModal escapes reward.icon in the icon-only branch'
+);
+
+// 10b. javascript: assetUrl should be rejected
+store.state.rewardModal = {
+  title: 'JS Scheme Reward',
+  message: 'Unlocked!',
+  assetUrl: 'javascript:alert(1)',
+  icon: 'star'
+};
+const jsModalHtml = renderRewardModal();
+assert(
+  !jsModalHtml.includes('javascript:alert(1)') && !jsModalHtml.includes('<img'),
+  'renderRewardModal rejects javascript: reward.assetUrl'
+);
+
+// 10c. Valid image URL renders escaped src and escapes fallback reward.icon
+store.state.rewardModal = {
+  title: 'Valid Reward',
+  message: 'Unlocked!',
+  assetUrl: 'https://example.invalid/reward.png?x=1&y=2',
+  icon: iconCanary
+};
+const validModalHtml = renderRewardModal();
+assert(
+  validModalHtml.includes('src="https://example.invalid/reward.png?x=1&amp;y=2"'),
+  'renderRewardModal renders valid reward.assetUrl with escaped src'
+);
+assert(
+  !validModalHtml.includes(iconCanary) && validModalHtml.includes(escapeHtml(iconCanary)),
+  'renderRewardModal escapes reward.icon in the <img> fallback branch'
+);
+
+// 10d. Coin and XP amounts can come from synced task data, so they are escaped too
+store.state.rewardModal = { title: 'Coins', message: 'Unlocked!', coins: iconCanary, xp: 5, icon: 'star' };
+const coinsModalHtml = renderRewardModal();
+assert(
+  !coinsModalHtml.includes(iconCanary) && coinsModalHtml.includes(escapeHtml(iconCanary)),
+  'renderRewardModal escapes reward.coins'
+);
+
+// 10e. Material Symbols ligature names are unchanged by escaping
+store.state.rewardModal = { title: 'Icon', message: 'Unlocked!', icon: 'military_tech' };
+assert(/>\s*military_tech\s*</.test(renderRewardModal()), 'renderRewardModal keeps Material Symbols ligature names intact');
+
+store.state.rewardModal = originalRewardModal;
+store.state.activeView = originalActiveView;
+
+console.log('\n--- 11. ParentPortalView escapes cloud-synced household fields across tabs ---');
 {
   const state = store.getState();
   const saved = {
@@ -682,7 +832,7 @@ console.log('\n--- 9. ParentPortalView escapes cloud-synced household fields acr
   }
 }
 
-console.log('\n--- 10. ParentPortalView escapes synced hero ids/stats, sync code and device entries ---');
+console.log('\n--- 12. ParentPortalView escapes synced hero ids/stats, sync code and device entries ---');
 {
   const state = store.getState();
   const saved = { heroes: state.heroes, household: state.household, devices: state.devices };
@@ -753,7 +903,7 @@ console.log('\n--- 10. ParentPortalView escapes synced hero ids/stats, sync code
   }
 }
 
-console.log('\n--- 11. BedtimeStoryView escapes synced fields, validates image URLs, blocks raw svgArt, and uses safe DOM error fallback ---');
+console.log('\n--- 13. BedtimeStoryView escapes synced fields, validates image URLs, blocks raw svgArt, and uses safe DOM error fallback ---');
 {
   const origPets = store.state.pets;
   const origHero = store.state.selectedHero;
@@ -773,7 +923,7 @@ console.log('\n--- 11. BedtimeStoryView escapes synced fields, validates image U
     emoji: petEmojiCanary
   }];
 
-  // 11a. Sanctuary hub: pet badge uses DOM error listener instead of inline onerror interpolation
+  // 13a. Sanctuary hub: pet badge uses DOM error listener instead of inline onerror interpolation
   const sanctuaryHtml = renderBedtimeStoryView();
   assert(!sanctuaryHtml.includes(petEmojiCanary), 'BedtimeStoryView does not emit raw pet.emoji markup');
   assert(!sanctuaryHtml.includes(petNameCanary), 'BedtimeStoryView does not emit raw pet.name markup');
@@ -789,13 +939,13 @@ console.log('\n--- 11. BedtimeStoryView escapes synced fields, validates image U
   assert(petFallbackSpans.length === 1, 'Pet badge error listener creates fallback <span>');
   assert(!petFallbackSpans[0].innerHTML && petFallbackSpans[0].textContent.includes('data-pet-emoji-canary'), 'Pet badge error listener populates fallback emoji via textContent');
 
-  // 11b. Unsafe pet avatar URL is rejected before rendering <img>
+  // 13b. Unsafe pet avatar URL is rejected before rendering <img>
   store.state.pets[0].avatar = 'https://example.invalid/pet.png" data-pet-img-canary="1';
   const unsafePetHtml = renderBedtimeStoryView();
   assert(!unsafePetHtml.includes('data-pet-img-canary="1'), 'BedtimeStoryView rejects attribute-breaking pet avatar URLs');
   assert(!unsafePetHtml.includes('data-pet-badge-img="true"'), 'BedtimeStoryView omits pet badge <img> when avatar URL is invalid');
 
-  // 11c. Bookshelf grid & saved story reader with canary payload
+  // 13c. Bookshelf grid & saved story reader with canary payload
   const canaryId = 'story1" data-xss-canary="1';
   const canaryEmoji = '<span data-emoji-canary="1">X</span>';
   const canaryImg = 'https://example.invalid/a.png" data-img-canary="1';
@@ -865,7 +1015,7 @@ console.log('\n--- 11. BedtimeStoryView escapes synced fields, validates image U
   const safeSvgReaderHtml = renderBedtimeStoryView();
   assert(safeSvgReaderHtml.includes(`<img src="${escapeHtml(safeSvgDataUrl)}"`), 'Saved story reader renders valid data:image/svg+xml svgArt as <img>');
 
-  // 11d. Story stage escaping (realmEmoji, pet.name, sticker emoji/name, imageUrl, svgArt)
+  // 13d. Story stage escaping (realmEmoji, pet.name, sticker emoji/name, imageUrl, svgArt)
   document.body.innerHTML = renderBedtimeStoryView();
   setupBedtimeStoryListeners();
   document.getElementById('view-bookshelf-tab-btn').click(); // back to sanctuary
