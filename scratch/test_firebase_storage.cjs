@@ -41,12 +41,17 @@ async function run() {
     'storageBucket must be configured'
   );
   assert('storage' in firebaseConfigModule, 'storage instance must be exported');
-  if (firebaseConfigModule.storage) {
-    firebaseConfigModule.storage.maxUploadRetryTime = 1000;
-    firebaseConfigModule.storage.maxOperationRetryTime = 1000;
-  }
   assert('isStorageAvailable' in firebaseConfigModule, 'isStorageAvailable flag must be exported');
   console.log('  ✅ PASS: Firebase config includes valid storageBucket and storage instance export');
+
+  // Under Node the web SDK is wired to an unreachable local emulator, never the live bucket.
+  assert.strictEqual(firebaseConfigModule.isNodeOfflineMode, true, 'Node test runs keep the Firebase web SDK offline');
+  const storageInstance = await firebaseConfigModule.getFirebaseStorage();
+  assert(storageInstance, 'getFirebaseStorage() still returns a Storage instance under Node');
+  assert.strictEqual(storageInstance._host, '127.0.0.1:1', 'Storage points at the unreachable local emulator, not firebasestorage.googleapis.com');
+  assert.strictEqual(storageInstance._protocol, 'http', 'Storage emulator uses plain local http');
+  assert(storageInstance.maxUploadRetryTime <= 1000, 'Uploads give up quickly against the unreachable emulator');
+  console.log('  ✅ PASS: Storage is wired to 127.0.0.1:1 under Node, so no live Storage calls are possible');
 
   console.log('\n--- 2. Testing FirebaseStorageService API & Methods ---');
   const { firebaseStorageService } = await import('../src/services/firebaseStorageService.js');
@@ -73,7 +78,9 @@ async function run() {
   
   assert(uploadResult.downloadUrl, 'Upload result must provide a downloadUrl (or fallback URI)');
   assert(uploadResult.fullPath.includes('chores/test_chore_123.webp'), 'Path must be preserved');
-  console.log('  ✅ PASS: uploadDataUrl returns robust downloadUrl without uncaught exceptions');
+  assert.strictEqual(uploadResult.isFallback, true, 'Upload to the unreachable emulator is reported as a fallback');
+  assert.strictEqual(uploadResult.downloadUrl, sampleDataUrl, 'Offline fallback keeps the original data URL so the image still shows');
+  console.log('  ✅ PASS: uploadDataUrl falls back to the data URL without uncaught exceptions');
 
   console.log('\n--- 4. Testing Domain-Specific Chore Photo Proof Helper ---');
   const choreProofResult = await firebaseStorageService.uploadChorePhotoProof(
@@ -83,6 +90,8 @@ async function run() {
     sampleDataUrl
   );
   assert(choreProofResult.downloadUrl, 'Chore proof result must contain downloadUrl');
+  assert.strictEqual(choreProofResult.isFallback, true, 'Offline chore proof is reported as a fallback');
+  assert.strictEqual(choreProofResult.downloadUrl, sampleDataUrl, 'Offline chore proof keeps the data URL');
   assert(choreProofResult.storagePath.includes('households/household-abc/chores/brush_teeth_hero-kalep_'), 'Storage path taxonomy matches spec');
   console.log('  ✅ PASS: uploadChorePhotoProof formats taxonomy: ' + choreProofResult.storagePath);
 
@@ -93,6 +102,7 @@ async function run() {
     sampleDataUrl
   );
   assert(avatarResult.downloadUrl, 'Avatar result must contain downloadUrl');
+  assert.strictEqual(avatarResult.isFallback, true, 'Offline avatar upload is reported as a fallback');
   assert(
     avatarResult.storagePath.includes('households/household-abc/heroes/hero-kalep/avatar_'),
     'Storage path taxonomy must scope avatars under households/{householdId}/heroes/{heroId}/'
