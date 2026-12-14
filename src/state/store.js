@@ -2246,6 +2246,16 @@ class Store {
       }
     }
 
+    // The header gear always asks for a fresh PIN, so once a parent leaves the portal
+    // there is no way back in without one. Keep it that way for the browser's Back and
+    // Forward buttons (popstate, historyMode 'none') and for page-load deep links
+    // ('replace'): only an in-app unlock (default 'push') may open the portal directly.
+    const enteringPortalFromHistory = canonicalTarget === 'parent_portal' &&
+      historyMode !== 'push' &&
+      resolveCanonicalView(this.state.activeView) !== 'parent_portal';
+    if (enteringPortalFromHistory && this.isParentUnlocked()) {
+      this.lockParentSession();
+    }
     if (canonicalTarget === 'parent_portal' && !this.isParentUnlocked()) {
       const wasChanged = resolveCanonicalView(this.state.activeView) !== 'dashboard';
       this.state.activeView = 'dashboard';

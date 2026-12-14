@@ -195,6 +195,57 @@ check('Locked parent_portal navigation blocks entry, replaces URL with /, and di
   }
 });
 
+// 4b. Back/Forward into the portal asks for a fresh PIN even while the session is unlocked
+check('Back/Forward (popstate) into parent_portal locks the session and asks for the PIN again', () => {
+  const events = [];
+  const origHistory = window.history;
+  const origLocation = window.location;
+  const origDispatch = window.dispatchEvent;
+
+  window.location = { pathname: '/parent-portal', search: '', hash: '' };
+  window.history = { pushState() {}, replaceState() {} };
+  window.dispatchEvent = (evt) => {
+    events.push(evt?.type);
+    return true;
+  };
+
+  try {
+    store.state.activeView = 'shop';
+    store.isParentSessionUnlocked = true; // parent left the portal via the bottom nav
+    store.navigate('parent_portal', { historyMode: 'none' });
+    assert.equal(store.isParentUnlocked(), false, 'history navigation must lock the parent session');
+    assert.equal(resolveCanonicalView(store.state.activeView), 'dashboard', 'portal must not open from history');
+    assert.ok(events.includes('open-parent-modal'), 'PIN modal must be requested');
+
+    // A popstate that stays inside the portal (e.g. an in-page #anchor) must not lock it.
+    events.length = 0;
+    store.isParentSessionUnlocked = true;
+    store.state.activeView = 'parent_portal';
+    store.navigate('parent_portal', { historyMode: 'none' });
+    assert.equal(store.isParentUnlocked(), true, 'staying in the portal keeps the session');
+    assert.equal(store.state.activeView, 'parent_portal');
+    assert.ok(!events.includes('open-parent-modal'));
+
+    // The in-app unlock path (default push) still opens the portal directly.
+    store.state.activeView = 'dashboard';
+    store.navigate('parent_portal');
+    assert.equal(store.state.activeView, 'parent_portal');
+  } finally {
+    store.lockParentSession();
+    store.state.activeView = 'dashboard';
+    window.history = origHistory;
+    window.location = origLocation;
+    window.dispatchEvent = origDispatch;
+  }
+});
+
+check('main.js re-syncs URL and title after each render for screens changed without navigate()', () => {
+  const main = fs.readFileSync(new URL('../src/main.js', import.meta.url), 'utf8');
+  const renderAppBody = main.slice(main.indexOf('function renderApp() {'), main.indexOf('function _renderAppInternal()'));
+  assert.ok(renderAppBody.includes('syncUrlAndTitleWithView()'), 'renderApp must call syncUrlAndTitleWithView()');
+  assert.match(main, /function syncUrlAndTitleWithView\(\)[\s\S]*?_syncBrowserRoute\(activeView, \{ historyMode: 'replace' \}\)/);
+});
+
 // 5. BottomNav hide rules and active tab indicators
 check('BottomNav hides on all battle aliases and fridge views', () => {
   const hiddenViews = ['battle', 'ar_battle', 'dental_battle', 'boost', '/boost', ...FRIDGE_VIEW_NAMES];

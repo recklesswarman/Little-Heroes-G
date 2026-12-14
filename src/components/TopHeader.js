@@ -97,12 +97,12 @@ export function renderTopHeader() {
         ${showReconnectingPill ? `<span id="ledger-reconnecting-pill" class="text-[10px] font-black uppercase px-2 py-1 rounded-full bg-amber-500/20 text-amber-300 border border-amber-400/40 animate-pulse hidden sm:inline-flex">Reconnecting…</span>` : ''}
         <!-- Unified Dual-Currency Pill (Gold Points shown at sm+ here and in dashboard hero strip on phones) -->
         <div id="header-currency-pill" class="flex items-center bg-surface-container-high rounded-full px-1.5 min-[375px]:px-2 py-1 sm:px-2.5 sm:py-1.5 border-2 border-secondary-container/70 gap-1 sm:gap-2 shadow-xs shrink-0 min-h-[36px]">
-          <div title="Gold Points: Used for Real-Life Rewards (Needs Parent Approval)" aria-label="Gold Points" class="hidden sm:flex items-center gap-1 shrink-0">
+          <div title="Gold Points: Used for Real-Life Rewards (Needs Parent Approval)" role="group" aria-label="Gold Points" class="hidden sm:flex items-center gap-1 shrink-0">
             <span class="material-symbols-outlined text-tertiary text-sm sm:text-base md:text-lg leading-none" style="font-variation-settings: 'FILL' 1;">star</span>
             <span id="header-points" class="font-headline text-xs sm:text-sm font-black text-tertiary leading-none">${escapeHtml(pointsDisplay)}</span>
           </div>
           <span aria-hidden="true" class="hidden sm:inline-block w-px h-3.5 bg-outline-variant/60 shrink-0"></span>
-          <div title="Habit Coins: Earned from all in-app quests & games" aria-label="Habit Coins" class="flex items-center gap-1 shrink-0">
+          <div title="Habit Coins: Earned from all in-app quests & games" role="group" aria-label="Habit Coins" class="flex items-center gap-1 shrink-0">
             <span class="material-symbols-outlined text-secondary animate-coin text-sm sm:text-base md:text-lg leading-none" style="font-variation-settings: 'FILL' 1;">monetization_on</span>
             <span id="header-coins" class="font-headline text-xs sm:text-sm font-black text-secondary leading-none">${escapeHtml(coinsDisplay)}</span>
           </div>

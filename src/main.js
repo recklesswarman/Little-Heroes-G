@@ -27,7 +27,7 @@ import { renderDashboardView, attachDashboardListeners } from './views/Dashboard
 // Every other screen loads on first use (see views/viewRegistry.js).
 import { loadedView, loadView, viewLoadFailed, renderViewLoading } from './views/viewRegistry.js';
 import { FRIDGE_VIEW_NAMES } from './views/fridgeViewNames.js';
-import { resolveRouteFromLocation } from './routing/routeManifest.js';
+import { resolveRouteFromLocation, resolveCanonicalView, formatDocumentTitle } from './routing/routeManifest.js';
 import { isFridgeMode } from './services/fridgeModeService.js';
 import { startFamilyCalendarSync } from './services/familyCalendarService.js';
 import { registerServiceWorker } from './pwa/registerServiceWorker.js';
@@ -190,6 +190,7 @@ window.addEventListener('vite:preloadError', (event) => {
 function renderApp() {
   try {
     _renderAppInternal();
+    syncUrlAndTitleWithView();
   } catch (renderErr) {
     console.error('Fatal renderApp error:', renderErr);
     if (app) {
@@ -740,6 +741,19 @@ Promise.all([
   import('./services/parentNotifyService.js').then(({ initParentNotifications }) => initParentNotifications()),
   import('./services/analyticsService.js').then(({ initAnalytics }) => initAnalytics())
 ]).catch(() => {});
+
+// Some flows set store.state.activeView directly (sign-out, household setup, the locked
+// portal fallback in the render switch) instead of calling store.navigate(). After each
+// render, bring the address bar and document.title back in line with the screen shown,
+// replacing the history entry so Back doesn't revisit a screen that was never shown.
+function syncUrlAndTitleWithView() {
+  if (typeof window === 'undefined' || typeof document === 'undefined') return;
+  const activeView = store.getState().activeView;
+  const canonical = resolveCanonicalView(activeView);
+  if (resolveRouteFromUrl() !== canonical || document.title !== formatDocumentTitle(canonical)) {
+    store._syncBrowserRoute(activeView, { historyMode: 'replace' });
+  }
+}
 
 // Centralized Route Resolver for all 16 canonical paths and legacy shortcuts
 function resolveRouteFromUrl() {
