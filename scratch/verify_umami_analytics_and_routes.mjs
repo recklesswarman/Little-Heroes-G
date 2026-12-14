@@ -282,6 +282,10 @@ await test('store onboarding funnel emits step changes, completion, and /dashboa
   const tracked = installUmamiSpy();
 
   const origSync = store.syncService;
+  const origEstablishLink = store.persistentLinkService?.establishPersistentLink;
+  if (store.persistentLinkService) {
+    store.persistentLinkService.establishPersistentLink = async () => ({ success: true });
+  }
   store.syncService = {
     startSync: () => {},
     pushStateToCloud: () => {},
@@ -360,6 +364,9 @@ await test('store onboarding funnel emits step changes, completion, and /dashboa
     assert.ok(!JSON.stringify(tracked).includes('HERO-7777'));
   } finally {
     store.syncService = origSync;
+    if (store.persistentLinkService && origEstablishLink) {
+      store.persistentLinkService.establishPersistentLink = origEstablishLink;
+    }
   }
 });
 
