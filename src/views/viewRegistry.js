@@ -11,6 +11,18 @@
  * arrives.
  */
 
+import { ensureCatalog } from '../state/storeCatalogs.js';
+import { resolveRouteEntry, APP_TITLE_SUFFIX } from '../routing/routeManifest.js';
+
+// CSS that only one screen uses ships with that screen's chunk: the loader waits for the
+// stylesheet too, so the first render is already styled (no unstyled flash). A stylesheet that
+// fails to load never blocks the screen. Vite builds only: plain Node (scratch tests) can't
+// import .css files, and there import.meta.env is undefined.
+function withViewStyles(loadScreen, loadStyles) {
+  if (!import.meta.env) return loadScreen();
+  return Promise.all([loadScreen(), loadStyles().catch(() => {})]).then(([mod]) => mod);
+}
+
 const LOADERS = {
   world_map: () => import('./WorldAdventureMapView.js'),
   pet_sanctuary: () => import('./PetSanctuaryView.js'),
@@ -22,14 +34,30 @@ const LOADERS = {
   profile: () => import('./ProfileView.js'),
   hero_hq: () => import('./HeroHQView.js'),
   parent_portal: () => import('./ParentPortalView.js'),
-  bedtime_story: () => import('./BedtimeStoryView.js'),
+  bedtime_story: () => withViewStyles(() => import('./BedtimeStoryView.js'), () => import('../styles/bedtimeStory.css')),
   letter_sounds: () => import('./LetterSoundsView.js'),
   math_lab: () => import('./MathLabView.js'),
   story_library: () => import('./StoryLibraryView.js'),
-  fridge: () => import('./FridgeDisplayView.js')
+  fridge: () => withViewStyles(() => import('./FridgeDisplayView.js'), () => import('../styles/fridgeDisplay.css'))
 };
 
 export const LAZY_VIEW_KEYS = Object.freeze(Object.keys(LOADERS));
+
+// Non-Dashboard catalogs registered into storeCatalogs before each lazy screen renders.
+const VIEW_CATALOGS = {
+  world_map: ['worldMap', 'dynamicWaypoints', 'learningGames', 'adaptiveMastery'],
+  pet_sanctuary: ['petGearStudio', 'petExpeditions', 'penToys'],
+  pet_locker: ['petGearStudio'],
+  shop: ['threeDAssets', 'petGearStudio', 'heroHQ'],
+  battle: ['hygieneBosses', 'petGearStudio'],
+  dance_party: ['movementRoutines'],
+  hero_hq: ['heroHQ', 'petGearStudio', 'hygieneBosses'],
+  parent_portal: ['petGearStudio', 'threeDAssets', 'worldMap', 'dynamicWaypoints', 'heroHQ', 'hygieneBosses', 'storyMemory', 'storyControls', 'mealPlan', 'adaptiveMastery'],
+  bedtime_story: ['bedtimeStory', 'storyMemory', 'storyControls'],
+  letter_sounds: ['adaptiveMastery'],
+  math_lab: ['adaptiveMastery'],
+  fridge: ['mealPlan']
+};
 
 const loaded = new Map();
 const pending = new Map();
@@ -52,8 +80,12 @@ export function loadView(key) {
   const loader = LOADERS[key];
   if (!loader) return Promise.reject(new Error(`Unknown view: ${key}`));
   failed.delete(key);
-  const request = loader()
-    .then((mod) => {
+  const catalogKeys = VIEW_CATALOGS[key] || [];
+  const request = Promise.all([
+    loader(),
+    ...catalogKeys.map((c) => ensureCatalog(c))
+  ])
+    .then(([mod]) => {
       // When main.js handles Vite's vite:preloadError (to reload into a new build), the import resolves to undefined
       // instead of failing. That is a failed load, not a screen.
       if (!mod || typeof mod !== 'object') throw new Error(`The ${key} screen did not load`);
@@ -88,6 +120,15 @@ const LOADING_LABELS = {
   story_library: 'the Story Library',
   fridge: 'the Fridge Display'
 };
+
+/**
+ * Returns the screen title for any route key or alias. Titles come from the route manifest
+ * (src/routing/routeManifest.js), the same place document.title comes from, so the page
+ * heading, the screen-reader announcement and the browser tab always say the same thing.
+ */
+export function getViewTitle(viewKey) {
+  return resolveRouteEntry(viewKey)?.title || APP_TITLE_SUFFIX;
+}
 
 /** The card shown while a screen loads, or with a retry button if it couldn't be fetched. */
 export function renderViewLoading(key) {

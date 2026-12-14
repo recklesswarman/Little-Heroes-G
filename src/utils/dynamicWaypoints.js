@@ -11,7 +11,9 @@
  */
 
 import { isChoreForHeroToday, dayKey } from '../../shared/familyInsights.js';
+import { getTaskAliasGroup as canonicalTaskAliasGroup } from '../../shared/ledger/ids.js';
 import { BUNDLED_SCHOOL_CALENDAR } from '../../shared/schoolCalendar.js';
+import { resolveHeroPersonalization } from '../../shared/heroPersonalization.js';
 import {
   WORLD_BIOMES,
   PATH_OF_VALOR_WAYPOINTS,
@@ -41,36 +43,7 @@ const BIOME_ELEVATION = {
   crystal_summit: 5.8
 };
 
-const HOMEWORK_DEFAULT_IDS = new Set(['homework', 'homework_reading', 'wp_homework', 'reading']);
-
-function defaultAliasGroup(id) {
-  if (!id) return [];
-  if (id === 'bedtime_brush' || id === 'brush_teeth_pm' || id === 'wp_night_teeth' || id === 'sugar_fortress_night_showdown' || id === 'toothbrush_adventure_battle' || id === 'teeth_pm') {
-    return ['bedtime_brush', 'brush_teeth_pm', 'wp_night_teeth', 'sugar_fortress_night_showdown', 'toothbrush_adventure_battle', 'teeth_pm'];
-  }
-  if (id === 'morning_brush' || id === 'brush_teeth_am' || id === 'wp_morning_teeth' || id === 'brush_teeth' || id === 'teeth_am') {
-    return ['morning_brush', 'brush_teeth_am', 'wp_morning_teeth', 'brush_teeth', 'teeth_am'];
-  }
-  if (id === 'make_bed' || id === 'wp_wake_up' || id === 'bed') {
-    return ['make_bed', 'wp_wake_up', 'bed'];
-  }
-  if (id === 'drink_water' || id === 'wp_hydration' || id === 'water') {
-    return ['drink_water', 'wp_hydration', 'water'];
-  }
-  if (id === 'clean_room' || id === 'clean_toys' || id === 'wp_tidy_room' || id === 'pajamas_tidy' || id === 'toys') {
-    return ['clean_room', 'clean_toys', 'wp_tidy_room', 'pajamas_tidy', 'toys'];
-  }
-  if (id === 'homework' || id === 'homework_reading' || id === 'wp_homework' || id === 'reading') {
-    return ['homework', 'homework_reading', 'wp_homework', 'reading'];
-  }
-  if (id === 'exercise' || id === 'wp_workout' || id === 'workout') {
-    return ['exercise', 'wp_workout', 'workout'];
-  }
-  if (id === 'sleep_on_time' || id === 'night_bedtime' || id === 'wp_bedtime' || id === 'bedtime_story' || id === 'sleep') {
-    return ['sleep_on_time', 'night_bedtime', 'wp_bedtime', 'bedtime_story', 'sleep'];
-  }
-  return [id];
-}
+const HOMEWORK_DEFAULT_IDS = new Set(canonicalTaskAliasGroup('homework'));
 
 function hashString(str) {
   let hash = 2166136261;
@@ -88,7 +61,7 @@ function hashString(str) {
  * unless a parent explicitly adds a custom chore (`task_*`) or explicitly
  * assigns the chore to this child via `heroIds`.
  */
-export function isHiddenByAgeTier(chore, hero, getTaskAliasGroup = defaultAliasGroup) {
+export function isHiddenByAgeTier(chore, hero, getTaskAliasGroup = canonicalTaskAliasGroup) {
   if (!chore || !hero) return false;
   const difficulty = hero.gameDifficulty || hero.difficulty || 'medium';
   if (difficulty !== 'easy') return false;
@@ -241,6 +214,56 @@ function findMatchingStaticTemplate(chore, getTaskAliasGroup, usedTemplateIds) {
   return null;
 }
 
+const FOCUS_HABIT_MATCHERS = {
+  brushing_teeth: {
+    ids: new Set(['morning_brush', 'bedtime_brush', 'brush_teeth_am', 'brush_teeth_pm', 'wp_morning_teeth', 'wp_night_teeth', 'brush_teeth', 'teeth_am', 'teeth_pm', 'sugar_fortress_night_showdown', 'toothbrush_adventure_battle']),
+    pattern: /brush|teeth|dental|floss/i
+  },
+  cleaning_toys: {
+    ids: new Set(['clean_room', 'clean_toys', 'wp_tidy_room', 'pajamas_tidy', 'toys', 'make_bed', 'wp_wake_up']),
+    pattern: /toy|clean|tidy|room/i
+  },
+  healthy_meals: {
+    ids: new Set(['healthy_meals', 'eat_veggies', 'veggies']),
+    pattern: /veggie|meal|eat|food|dinner|breakfast|lunch|fruit|healthy/i
+  },
+  drinking_water: {
+    ids: new Set(['drink_water', 'wp_hydration', 'water']),
+    pattern: /water|hydrat|drink/i
+  },
+  reading_homework: {
+    ids: new Set(['homework', 'homework_reading', 'wp_homework', 'reading']),
+    pattern: /read|homework|book|study|phonics/i
+  },
+  bedtime_rest: {
+    ids: new Set(['sleep_on_time', 'night_bedtime', 'wp_bedtime', 'bedtime_story', 'sleep']),
+    pattern: /bedtime|sleep|rest|wind[\s_-]?down/i
+  }
+};
+
+function matchFocusHabitForChore(chore, tpl, focusHabits, getTaskAliasGroup) {
+  if (!Array.isArray(focusHabits) || focusHabits.length === 0) return null;
+  const aliases = new Set([
+    ...getTaskAliasGroup(chore?.id),
+    ...(tpl?.id ? [tpl.id] : []),
+    ...(tpl?.choreKey ? [tpl.choreKey] : []),
+    ...(chore?.id ? [String(chore.id)] : [])
+  ]);
+  const text = `${chore?.id || ''} ${chore?.title || ''} ${tpl?.id || ''} ${tpl?.title || ''}`;
+  for (const slug of focusHabits) {
+    const matcher = FOCUS_HABIT_MATCHERS[slug];
+    if (matcher) {
+      for (const alias of aliases) {
+        if (matcher.ids.has(alias)) return slug;
+      }
+      if (matcher.pattern.test(text)) return slug;
+    } else if (slug && text.toLowerCase().includes(slug.replace(/_/g, ' '))) {
+      return slug;
+    }
+  }
+  return null;
+}
+
 /**
  * Build the ordered list of dynamic waypoints for `hero` on `todayKey`.
  */
@@ -248,12 +271,14 @@ export function buildDynamicWaypoints({
   habitIslands = [],
   taskForest = [],
   hero = null,
+  parentSettings = null,
   todayKey = dayKey(Date.now()),
   schoolCalendar = BUNDLED_SCHOOL_CALENDAR,
-  getTaskAliasGroup = defaultAliasGroup,
+  getTaskAliasGroup = canonicalTaskAliasGroup,
   customLandmarks = []
 } = {}) {
   const heroId = hero?.id || null;
+  const { focusHabits } = resolveHeroPersonalization(hero, parentSettings);
   const choreOpts = { hero, schoolCalendar: schoolCalendar || BUNDLED_SCHOOL_CALENDAR };
 
   // Collect active chores from both zones, deduplicating by chore.id
@@ -298,6 +323,9 @@ export function buildDynamicWaypoints({
     const rewardXp = tpl.id === 'wp_bedtime' ? 20 : tpl.rewardXp;
     const rewardSparks = tpl.id === 'wp_bedtime' ? 15 : tpl.rewardSparks;
 
+    const matchedFocusHabit = matchFocusHabitForChore(chore, tpl, focusHabits, getTaskAliasGroup);
+    const isPriorityFocus = Boolean(matchedFocusHabit);
+
     rawWaypoints.push({
       id: tpl.id,
       staticTemplateId: tpl.id,
@@ -320,9 +348,13 @@ export function buildDynamicWaypoints({
       sourceType,
       isCustom,
       isCalendar,
+      isPriorityFocus,
+      focusHabitSlug: matchedFocusHabit,
+      focusBadgeLabel: isPriorityFocus ? 'Priority Focus' : null,
       schoolDaysOnly: Boolean(chore.schoolDaysOnly),
       zone: chore.zone || 'Task Forest',
       _phaseRank: PHASE_ORDER[tpl.category] ?? 1,
+      _focusRank: isPriorityFocus && tpl.id !== 'wp_bedtime' ? 0 : 1,
       _subRank: tpl.id === 'wp_bedtime' ? 999 : tpl.stepNumber,
       _origIdx: originalIdx
     });
@@ -342,6 +374,9 @@ export function buildDynamicWaypoints({
     const points = Number.isFinite(Number(chore.points)) && Number(chore.points) >= 0 ? Number(chore.points) : Math.round(coins / 2);
     const xp = Number.isFinite(Number(chore.xp)) && Number(chore.xp) > 0 ? Number(chore.xp) : 20;
     const sparks = Number.isFinite(Number(chore.sparks)) && Number(chore.sparks) > 0 ? Number(chore.sparks) : Math.max(5, Math.round(coins / 2));
+
+    const matchedFocusHabit = matchFocusHabitForChore(chore, null, focusHabits, getTaskAliasGroup);
+    const isPriorityFocus = Boolean(matchedFocusHabit);
 
     rawWaypoints.push({
       id,
@@ -365,9 +400,13 @@ export function buildDynamicWaypoints({
       sourceType,
       isCustom,
       isCalendar,
+      isPriorityFocus,
+      focusHabitSlug: matchedFocusHabit,
+      focusBadgeLabel: isPriorityFocus ? 'Priority Focus' : null,
       schoolDaysOnly: Boolean(chore.schoolDaysOnly),
       zone: chore.zone || 'Task Forest',
       _phaseRank: PHASE_ORDER[phase] ?? 1,
+      _focusRank: isPriorityFocus ? 0 : 1,
       _subRank: isCalendar ? 50 : 100 + originalIdx,
       _origIdx: originalIdx
     });
@@ -375,12 +414,13 @@ export function buildDynamicWaypoints({
 
   rawWaypoints.sort((a, b) => {
     if (a._phaseRank !== b._phaseRank) return a._phaseRank - b._phaseRank;
+    if (a._focusRank !== b._focusRank) return a._focusRank - b._focusRank;
     if (a._subRank !== b._subRank) return a._subRank - b._subRank;
     return a._origIdx - b._origIdx;
   });
 
   return rawWaypoints.map((wp, index) => {
-    const { _phaseRank, _subRank, _origIdx, ...clean } = wp;
+    const { _phaseRank, _focusRank, _subRank, _origIdx, ...clean } = wp;
     return {
       ...clean,
       stepNumber: index + 1
