@@ -96,6 +96,13 @@ node scratch/verify_cloudflare_worker_origin.mjs
 - Pull requests without the label show the `preview` job as skipped; that is expected and is not a failing check.
 - Local check: `node scratch/verify_pr_preview_opt_in.mjs`.
 
+## Post-Deploy Live Checks (strict)
+
+- After deploying, the `verify` jobs in `.github/workflows/deploy.yml` (GitHub Pages) and `.github/workflows/firebase-hosting-deploy.yml` (classic Firebase Hosting) run `PARITY_LIVE=1 node scratch/verify_multi_host_parity.mjs` and **fail the workflow** if a host is still wrong. They run only on pushes to `main` and manual dispatch, never on pull requests, and use no secrets.
+- `PARITY_LIVE_HOSTS` picks the hosts each workflow answers for (`pages,app-hosting` and `classic,rex,app-hosting`; ids: `app-hosting`, `rex`, `pages`, `classic`). Every failure (HTTP error, wrong content, timeout, no route) is retried with backoff until `PARITY_LIVE_DEADLINE_SECONDS` (300), which must fit inside the job's `timeout-minutes` with the initial `sleep`.
+- The checks compare content (redirect target, title, bundle), not which commit is live, so App Hosting rollout lag or a newer push being live never fails them.
+- Local check against the live sites (read-only GETs): `PARITY_LIVE=1 PARITY_LIVE_HOSTS=pages,app-hosting node scratch/verify_multi_host_parity.mjs`. Without `PARITY_LIVE=1` (as in `npm test`) only the offline workflow checks run.
+
 ## GitHub Actions Pinning Policy
 
 - Every remote `uses:` reference in `.github/workflows/*.yml` **must** be pinned to an exact 40-character lowercase hexadecimal commit SHA with a trailing version comment (for example, `uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0`).
