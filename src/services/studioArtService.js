@@ -5,8 +5,6 @@
 // a picture into a small square WebP and, when Cloud Storage is available, keeps only a
 // link in the household data.
 
-import { firebaseStorageService } from './firebaseStorageService.js';
-
 /** A raster picture the Studio can keep: a raster data URI or an https URL (not the SVG icon). */
 export function isGeneratedPicture(url) {
   const s = String(url || '');
@@ -85,11 +83,14 @@ export async function persistStudioImage(dataUri, { itemId, householdCode, keepA
   const code = String(householdCode || '').replace(/[^a-zA-Z0-9_-]/g, '_');
   const id = String(itemId || `item_${Date.now()}`).replace(/[^a-zA-Z0-9_-]/g, '_');
   try {
-    if (code && firebaseStorageService.isReady()) {
-      const res = await firebaseStorageService.uploadDataUrl(`households/${code}/studio/${id}.${thumb.startsWith('data:image/png') ? 'png' : 'webp'}`, thumb, {
-        customMetadata: { kind: 'studio-prop' }
-      });
-      if (res && !res.isFallback && /^https:\/\//i.test(res.downloadUrl || '')) return res.downloadUrl;
+    if (code) {
+      const { firebaseStorageService } = await import('./firebaseStorageService.js');
+      if (firebaseStorageService.isReady()) {
+        const res = await firebaseStorageService.uploadDataUrl(`households/${code}/studio/${id}.${thumb.startsWith('data:image/png') ? 'png' : 'webp'}`, thumb, {
+          customMetadata: { kind: 'studio-prop' }
+        });
+        if (res && !res.isFallback && /^https:\/\//i.test(res.downloadUrl || '')) return res.downloadUrl;
+      }
     }
   } catch (err) {
     console.warn('[studioArt] Storage upload failed, keeping the small picture inline:', err?.message || err);
