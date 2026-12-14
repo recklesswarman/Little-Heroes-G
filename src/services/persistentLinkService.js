@@ -25,6 +25,13 @@ export function isPermissionDeniedError(err) {
   );
 }
 
+// The ownerHash lets a reloaded page recognise the parent who created the stored link
+// (localStorage keeps no uid or email) without writing that identity to disk. It is
+// SHA-256(refreshToken:uid:email); the refreshToken is a random per-link value, so it acts
+// as a per-device salt rather than a shared secret. It is NOT a security boundary (the token
+// sits next to it in localStorage, and Firebase Auth + Firestore rules decide access); it
+// only decides whether the existing link token is reused and a cloud write can be skipped.
+// Without crypto.subtle (plain-HTTP origins) there is no hash and the link is simply re-made.
 async function computeOwnerHash({ refreshToken, userId, email } = {}) {
   if (!refreshToken || !userId) return null;
   const subtle = globalThis.crypto?.subtle;
@@ -54,6 +61,10 @@ async function computeOwnerHash({ refreshToken, userId, email } = {}) {
 class PersistentLinkService {
   constructor() {
     this.session = this.loadLocalSession();
+    // Bumped whenever the session is replaced or cleared, so a queued cloud write for an
+    // older session (or one queued before sign-out) is dropped instead of landing last.
+    this.sessionGeneration = 0;
+    this.cloudSyncChain = Promise.resolve();
     this.heartbeatTimer = null;
     this.firestoreApi = {
       doc,
@@ -104,6 +115,7 @@ class PersistentLinkService {
    * user identity fields (userId, email, displayName) remain in memory and Firebase Auth.
    */
   saveLocalSession(session) {
+    if (session !== this.session) this.sessionGeneration += 1;
     this.session = session;
     try {
       if (session) {
@@ -154,11 +166,14 @@ class PersistentLinkService {
     const normalizedEmail = (email || '').trim().toLowerCase();
     const existingCode = (existing.householdCode || '').trim().toUpperCase();
     const lastSlidAt = Number(existing.lastSlidAt) || 0;
+    const sinceLastSlide = now - lastSlidAt;
     if (
       !existing.refreshToken ||
       (token && existing.refreshToken !== token) ||
       existingCode !== normalizedCode ||
-      (now - lastSlidAt) >= SLIDE_THROTTLE_MS
+      // A lastSlidAt in the future (device clock was ahead) must not keep the throttle on.
+      sinceLastSlide < 0 ||
+      sinceLastSlide >= SLIDE_THROTTLE_MS
     ) {
       return false;
     }
@@ -254,7 +269,7 @@ class PersistentLinkService {
       throw err;
     }
 
-    console.log(`🔗 Persistent Linking Active (Sliding Window): User ${email || userId} bound to Household ${newSession.householdCode}`);
+    console.log('🔗 Persistent Linking Active (Sliding Window)');
     return newSession;
   }
 
@@ -268,7 +283,9 @@ class PersistentLinkService {
 
     const now = Date.now();
     // Only slide if at least 30 minutes have elapsed since last slide to preserve write quota
-    if (now - this.session.lastSlidAt < SLIDE_THROTTLE_MS) {
+    // (a lastSlidAt in the future, from a clock that was ahead, does not count as recent).
+    const sinceLastSlide = now - (Number(this.session.lastSlidAt) || 0);
+    if (sinceLastSlide >= 0 && sinceLastSlide < SLIDE_THROTTLE_MS) {
       return;
     }
 
@@ -279,7 +296,9 @@ class PersistentLinkService {
 
     // Update cloud record
     await this.syncPersistentLinkToCloud(this.session).catch(() => {});
-    console.log(`⏳ Persistent link sliding window extended for ${this.session.householdCode} (Expires: ${new Date(this.session.expiresAt).toLocaleDateString()})`);
+    if (this.session) {
+      console.log(`⏳ Persistent link sliding window extended (expires ${new Date(this.session.expiresAt).toLocaleDateString()})`);
+    }
   }
 
   /**
@@ -305,15 +324,29 @@ class PersistentLinkService {
   /**
    * Bind user account to household in Firestore
    */
-  async syncPersistentLinkToCloud(session) {
+  syncPersistentLinkToCloud(session) {
+    // Writes run one after another, newest last. A write queued for a session that has since
+    // been replaced (another household, another account) or cleared (sign-out) is skipped, so
+    // an older link can never land after a newer one.
+    const generation = this.sessionGeneration;
+    const run = () => {
+      if (generation !== this.sessionGeneration) return undefined;
+      return this.writePersistentLinkToCloud(session);
+    };
+    const result = this.cloudSyncChain.then(run, run);
+    this.cloudSyncChain = result.catch(() => {});
+    return result;
+  }
+
+  async writePersistentLinkToCloud(session) {
     if (!isFirebaseAvailable || !db || !session || isQuotaExhaustedGlobal()) return;
+    // A parent's link reloaded from localStorage has no uid until handleAuthUser checks the
+    // ownerHash. Until then do not write it under whoever happens to be signed in: that could
+    // put an old household back into user_households after the parent moved household.
+    if (session.ownerHash && !session.userId) return;
 
     try {
-      if (this.firestoreApi.ensureAuthReady !== ensureAuthReady) {
-        await this.firestoreApi.ensureAuthReady();
-      } else {
-        await ensureAuthReady();
-      }
+      await this.firestoreApi.ensureAuthReady();
       const activeUserId = session.userId || auth?.currentUser?.uid;
       if (!activeUserId) return;
       const activeEmail = session.email || auth?.currentUser?.email || '';
@@ -397,18 +430,14 @@ class PersistentLinkService {
       : rawInput;
 
     try {
-      if (this.firestoreApi.ensureAuthReady !== ensureAuthReady) {
-        await this.firestoreApi.ensureAuthReady();
-      } else {
-        await ensureAuthReady();
-      }
+      await this.firestoreApi.ensureAuthReady();
       const lookupRef = this.firestoreApi.doc(db, "user_households", lookupKey);
       const snap = await this.firestoreApi.getDoc(lookupRef);
 
       if (snap.exists()) {
         const data = snap.data();
         if (data.householdCode) {
-          console.log(`🔍 Found existing linked household ${data.householdCode} for ${userIdOrEmail}`);
+          console.log(`🔍 Found an existing linked household (${isEmail ? 'email' : 'account'} match)`);
           return {
             householdCode: data.householdCode,
             data: data
@@ -434,7 +463,6 @@ class PersistentLinkService {
    * Clear session on explicit sign out
    */
   clearSession() {
-    this.session = null;
     this.saveLocalSession(null);
   }
 }
