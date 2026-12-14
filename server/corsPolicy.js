@@ -30,6 +30,7 @@ export function createApiCors({ env = process.env } = {}) {
     const origin = typeof req.headers?.origin === 'string' ? req.headers.origin : '';
     const path = String(req.path || req.url || '');
     const mealsApi = path.startsWith('/meals/v1');
+    const netguardApi = path === '/netguard' || path.startsWith('/netguard/');
     const rexApi = path.startsWith('/rex');
     const calendarApi = path.startsWith('/calendar');
     const ok = Boolean(origin) && (allowed.has(origin) || (mealsApi && mealsOrigins.has(origin)));
@@ -41,7 +42,9 @@ export function createApiCors({ env = process.env } = {}) {
         'Access-Control-Allow-Headers',
         (mealsApi || rexApi || calendarApi)
           ? 'Content-Type, Authorization, traceparent, tracestate, X-Request-Id'
-          : 'Content-Type, traceparent, tracestate, X-Request-Id'
+          : (netguardApi
+            ? 'Content-Type, Authorization, X-Parent-Id-Token, traceparent, tracestate, X-Request-Id'
+            : 'Content-Type, traceparent, tracestate, X-Request-Id')
       );
       res.setHeader('Access-Control-Expose-Headers', 'X-Request-Id, traceparent');
       res.setHeader('Access-Control-Max-Age', '600');

@@ -9,6 +9,10 @@
 //   - GOOGLE_APPLICATION_CREDENTIALS points at a service account key file (the Pi), or
 //   - HOUSEHOLD_READER=admin (a host with built-in credentials, such as App Hosting).
 // HOUSEHOLD_READER=rest forces the old REST path. With neither, nothing changes.
+//
+// NETGUARD_ADMIN_AUTH=1 is a narrower opt-in for a host with built-in credentials (App Hosting):
+// only the NetGuard parent-session check (getNetGuardAdminAuth / getNetGuardAdminDb) uses the
+// Admin SDK; the household reads above keep their REST path.
 
 import { logger } from './logger.js';
 
@@ -25,8 +29,17 @@ export function adminReaderEnabled(env = process.env) {
   return Boolean(String(env.GOOGLE_APPLICATION_CREDENTIALS || '').trim());
 }
 
+/**
+ * Whether the NetGuard parent-session check may use the Admin SDK: whenever the household
+ * reader does, or when NETGUARD_ADMIN_AUTH opts in to Application Default Credentials.
+ */
+export function netGuardAdminEnabled(env = process.env) {
+  const flag = String(env.NETGUARD_ADMIN_AUTH || '').trim().toLowerCase();
+  if (flag === '1' || flag === 'true' || flag === 'yes') return true;
+  return adminReaderEnabled(env);
+}
+
 async function getAdminApp(env = process.env) {
-  if (!adminReaderEnabled(env)) return null;
   const key = `${env.GOOGLE_APPLICATION_CREDENTIALS || ''}|${env.VITE_FIREBASE_PROJECT_ID || ''}`;
   if (_appPromise && _envKey === key) return _appPromise;
   _envKey = key;
@@ -42,7 +55,7 @@ async function getAdminApp(env = process.env) {
         projectId: env.VITE_FIREBASE_PROJECT_ID || 'little-heroes-quest-8842'
       }, name);
     } catch (err) {
-      logger.warn('[adminFirestore] Admin SDK unavailable, using the REST reader', { event: 'admin_firestore_fallback', error: String(err?.message || err).slice(0, 300) });
+      logger.warn('[adminFirestore] Admin SDK unavailable', { event: 'admin_sdk_unavailable', error: String(err?.message || err).slice(0, 300) });
       return null;
     }
   })();
@@ -55,12 +68,14 @@ async function getAdminApp(env = process.env) {
  */
 export async function getAdminDb(env = process.env) {
   if (!adminReaderEnabled(env)) return null;
-  const key = `${env.GOOGLE_APPLICATION_CREDENTIALS || ''}|${env.VITE_FIREBASE_PROJECT_ID || ''}`;
-  if (_dbPromise && _envKey === key) return _dbPromise;
-  const appPromise = getAdminApp(env);
+  return getAdminDbUnchecked(env);
+}
+
+async function getAdminDbUnchecked(env) {
+  const app = await getAdminApp(env);
+  if (!app) return null;
+  if (_dbPromise) return _dbPromise;
   _dbPromise = (async () => {
-    const app = await appPromise;
-    if (!app) return null;
     try {
       const { getFirestore } = await import('firebase-admin/firestore');
       return getFirestore(app);
@@ -73,17 +88,19 @@ export async function getAdminDb(env = process.env) {
 }
 
 /**
- * The Admin Auth instance for this process, or null when it has no credentials (or the package
+ * The Admin Auth for this process, or null when it has no credentials (or the package
  * cannot load). Created once and reused.
  */
 export async function getAdminAuth(env = process.env) {
   if (!adminReaderEnabled(env)) return null;
-  const key = `${env.GOOGLE_APPLICATION_CREDENTIALS || ''}|${env.VITE_FIREBASE_PROJECT_ID || ''}`;
-  if (_authPromise && _envKey === key) return _authPromise;
-  const appPromise = getAdminApp(env);
+  return getAdminAuthUnchecked(env);
+}
+
+async function getAdminAuthUnchecked(env) {
+  const app = await getAdminApp(env);
+  if (!app) return null;
+  if (_authPromise) return _authPromise;
   _authPromise = (async () => {
-    const app = await appPromise;
-    if (!app) return null;
     try {
       const { getAuth } = await import('firebase-admin/auth');
       return getAuth(app);
@@ -95,7 +112,19 @@ export async function getAdminAuth(env = process.env) {
   return _authPromise;
 }
 
-/** Test hook: forget the cached Admin Firestore/Auth instances. */
+/** Admin Auth for the NetGuard parent-session check only (see netGuardAdminEnabled). */
+export async function getNetGuardAdminAuth(env = process.env) {
+  if (!netGuardAdminEnabled(env)) return null;
+  return getAdminAuthUnchecked(env);
+}
+
+/** Admin Firestore for the NetGuard parent-session check only (see netGuardAdminEnabled). */
+export async function getNetGuardAdminDb(env = process.env) {
+  if (!netGuardAdminEnabled(env)) return null;
+  return getAdminDbUnchecked(env);
+}
+
+/** Test hook: forget the cached Admin SDK instances. */
 export function resetAdminDbForTests() {
   _appPromise = null;
   _dbPromise = null;
