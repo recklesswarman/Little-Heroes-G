@@ -259,7 +259,8 @@ check('Child A earns trophy_realm_mastermind', trophiesA.some((t) => t.id === 't
 
 const dashHtmlA = renderDashboardView();
 check('DashboardView shows Child A active expedition', dashHtmlA.includes('Companion Pet Exploring') && dashHtmlA.includes('1 Out'));
-check('DashboardView shows Child A Starlight Night badge', dashHtmlA.includes('Starlight Night'));
+const hqHtmlA = renderHeroHQView();
+check('HeroHQView shows Child A Starlight Night badge', hqHtmlA.includes('Starlight Night'));
 
 // =========================================================================
 // SWITCH TO CHILD B
@@ -312,10 +313,10 @@ check('Child B does NOT earn trophy_realm_mastermind', !trophiesB.some((t) => t.
 
 const dashHtmlB = renderDashboardView();
 check('DashboardView hides Child A expedition for Child B', !dashHtmlB.includes('Companion Pet Exploring'));
-check('DashboardView shows Daytime Glow badge for Child B', dashHtmlB.includes('Daytime Glow') && !dashHtmlB.includes('Starlight Night'));
 
 const hqHtmlB = renderHeroHQView();
 check('HeroHQView renders cleanly for Child B', typeof hqHtmlB === 'string' && hqHtmlB.length > 100);
+check('HeroHQView shows Daytime Glow badge for Child B', hqHtmlB.includes('Daytime Glow') && !hqHtmlB.includes('Starlight Night'));
 store.setWorldMapTab('island');
 const mapHtmlB = renderWorldAdventureMapView();
 check('WorldAdventureMapView shows 0 Apples for Child B', mapHtmlB.includes('0 Apples'));
