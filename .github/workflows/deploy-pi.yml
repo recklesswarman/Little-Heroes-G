@@ -43,7 +43,7 @@ jobs:
         run: |
           rm -rf screen-checks && mkdir -p screen-checks
           if [ -d ~/apps/screen-checks/pictures ]; then
-            cp -r ~/apps/screen-checks/pictures/. screen-checks/ || true
+            cp -R ~/apps/screen-checks/pictures/. screen-checks/ || true
           fi
           echo "count=$(find screen-checks -name '*.png' | wc -l)" >> "$GITHUB_OUTPUT"
         id: pictures
