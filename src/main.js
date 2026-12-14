@@ -27,10 +27,11 @@ import { renderDashboardView, attachDashboardListeners } from './views/Dashboard
 // Every other screen loads on first use (see views/viewRegistry.js).
 import { loadedView, loadView, viewLoadFailed, renderViewLoading } from './views/viewRegistry.js';
 import { FRIDGE_VIEW_NAMES } from './views/fridgeViewNames.js';
+import { resolveRouteFromLocation, resolveCanonicalView, formatDocumentTitle } from './routing/routeManifest.js';
 import { isFridgeMode } from './services/fridgeModeService.js';
 import { startFamilyCalendarSync } from './services/familyCalendarService.js';
 import { registerServiceWorker } from './pwa/registerServiceWorker.js';
-import { syncVirtualRoute, getOnboardingRoute, getCanonicalViewRoute } from './services/analyticsService.js';
+import { trackPageView, syncVirtualRoute, getOnboardingRoute, getCanonicalViewRoute } from './services/analyticsService.js';
 import { destroyActiveCanvas } from './utils/activeViewCanvasRegistry.js';
 import { isExistingActiveHousehold } from './utils/householdHeuristics.js';
 
@@ -191,6 +192,7 @@ window.addEventListener('vite:preloadError', (event) => {
 function renderApp() {
   try {
     _renderAppInternal();
+    syncUrlAndTitleWithView();
   } catch (renderErr) {
     console.error('Fatal renderApp error:', renderErr);
     if (app) {
@@ -235,7 +237,8 @@ function _renderAppInternal() {
   // needs no sign-in on the Pi (it reads /api/fridge/snapshot), so it comes before the
   // auth wall, and it is not rebuilt on every store change.
   if (FRIDGE_VIEW_NAMES.includes(activeView)) {
-    syncVirtualRoute(getCanonicalViewRoute('fridge'), { replace: isHandlingPopState });
+    const fridgeRoute = getCanonicalViewRoute('fridge');
+    trackPageView(fridgeRoute.path, fridgeRoute.title);
     const fridge = loadedView('fridge');
     if (!fridge) {
       app.innerHTML = renderViewLoading('fridge');
@@ -362,6 +365,7 @@ function _renderAppInternal() {
     activeView === 'boost' ||
     activeView === '/boost' ||
     activeView === 'adventures_map' ||
+    activeView === 'world_map' ||
     activeView === 'learn' ||
     activeView === '/learn' ||
     DANCE_PARTY_VIEW_NAMES.includes(activeView)
@@ -516,8 +520,9 @@ function _renderAppInternal() {
       break;
   }
 
-  // Emit virtual page view and synchronize hash-safe browser URL for the active app view
-  syncVirtualRoute(getCanonicalViewRoute(state.activeView), { replace: isHandlingPopState });
+  // Emit virtual page view for the active app view (browser URL & title are synced by routeManifest)
+  const activeRoute = getCanonicalViewRoute(state.activeView);
+  trackPageView(activeRoute.path, activeRoute.title);
 
   // Lazy Modal & Widget Resolution (load each modal chunk only when open or triggered)
   const renderLazyModal = (key, isNeeded, renderFnName) => {
@@ -750,60 +755,38 @@ Promise.all([
   import('./services/analyticsService.js').then(({ initAnalytics }) => initAnalytics())
 ]).catch(() => {});
 
-// Route Resolver for /learn, /boost, and /teamwork-preview shortcuts
+// Some flows set store.state.activeView directly (sign-out, household setup, the locked
+// portal fallback in the render switch) instead of calling store.navigate(). After each
+// render, bring the address bar and document.title back in line with the screen shown,
+// replacing the history entry so Back doesn't revisit a screen that was never shown.
+function syncUrlAndTitleWithView() {
+  if (typeof window === 'undefined' || typeof document === 'undefined') return;
+  const state = store.getState();
+  const activeView = state.activeView;
+  const isDirectPreview = Boolean(
+    activeView === 'dance_party' ||
+    activeView === 'battle' ||
+    activeView === 'boost' ||
+    activeView === '/boost' ||
+    activeView === 'adventures_map' ||
+    activeView === 'world_map' ||
+    activeView === 'learn' ||
+    activeView === '/learn' ||
+    DANCE_PARTY_VIEW_NAMES.includes(activeView)
+  );
+  if ((!state.isAuthenticated || !state.isHouseholdConfigured) && !FRIDGE_VIEW_NAMES.includes(activeView) && !isDirectPreview) {
+    return;
+  }
+  const canonical = resolveCanonicalView(activeView);
+  if (resolveRouteFromUrl() !== canonical || document.title !== formatDocumentTitle(canonical)) {
+    store._syncBrowserRoute(activeView, { historyMode: 'replace' });
+  }
+}
+
+// Centralized Route Resolver for all 16 canonical paths and legacy shortcuts
 function resolveRouteFromUrl() {
   if (typeof window === 'undefined') return null;
-
-  // 1. Path normalization: decode percent-encoding, strip repo base, normalize slashes
-  let rawPath = (window.location.pathname || '').toLowerCase();
-  try {
-    rawPath = decodeURIComponent(rawPath);
-  } catch (e) {}
-
-  if (rawPath.startsWith('/little-heroes-g')) {
-    rawPath = rawPath.slice('/little-heroes-g'.length);
-  }
-  let path = rawPath.replace(/\/+/g, '/').replace(/\/+$/, '');
-  if (!path.startsWith('/')) {
-    path = '/' + path;
-  }
-
-  // 2. Hash normalization: decode percent-encoding, strip leading '#/' and query strings/anchors
-  let rawHash = (window.location.hash || '').toLowerCase();
-  try {
-    rawHash = decodeURIComponent(rawHash);
-  } catch (e) {}
-
-  rawHash = rawHash.replace(/^#+/, '').replace(/^\/+/, '');
-  const hash = rawHash.split('?')[0].split('&')[0].split('#')[0].replace(/\/+$/, '');
-
-  if (path === '/fridge' || hash === 'fridge' || hash === 'fridge-display' || hash === 'kiosk') {
-    return 'fridge';
-  }
-  // Parent alert deep link (ntfy "Open Action Inbox"): the parent PIN opens the portal on its Action Inbox.
-  if (path === '/approvals' || hash === 'approvals' || hash === 'parent-approvals' || hash === 'parent-portal') {
-    return 'parent_portal';
-  }
-  if (hash === 'dashboard') {
-    return 'dashboard';
-  }
-  if (path === '/learn' || path === 'learn' || hash === 'learn') {
-    return 'adventures_map';
-  }
-  if (path === '/boost' || path === 'boost' || hash === 'boost') {
-    return 'battle';
-  }
-  if (
-    path === '/teamwork-preview' ||
-    path === 'teamwork-preview' ||
-    path === '/teamwork_preview' ||
-    path === 'teamwork_preview' ||
-    hash === 'teamwork-preview' ||
-    hash === 'teamwork_preview'
-  ) {
-    return 'dance_party';
-  }
-  return null;
+  return resolveRouteFromLocation(window.location.pathname || '', window.location.hash || '');
 }
 
 function resolveOnboardingStepFromUrl() {
@@ -811,7 +794,7 @@ function resolveOnboardingStepFromUrl() {
   let rawHash = (window.location.hash || '').toLowerCase();
   try {
     rawHash = decodeURIComponent(rawHash);
-  } catch (e) {}
+  } catch {}
   rawHash = rawHash.replace(/^#+/, '').replace(/^\/+/, '');
   const hash = rawHash.split('?')[0].split('&')[0].split('#')[0].replace(/\/+$/, '');
   if (hash === 'onboarding/auth') return 'auth';
@@ -821,10 +804,15 @@ function resolveOnboardingStepFromUrl() {
   return null;
 }
 
-// A tablet switched to fridge mode (header 🧊 button) opens straight to the Fridge Display.
-const initialRoute = resolveRouteFromUrl() || (isFridgeMode() ? 'fridge' : null);
-if (initialRoute && store.getState().activeView !== initialRoute) {
-  store.navigate(initialRoute);
+// A tablet switched to fridge mode (Parent Portal setting) opens straight to the Fridge Display when landing on /.
+const initialOnboardingStep = resolveOnboardingStepFromUrl();
+const initialRoute = (isFridgeMode() && resolveRouteFromUrl() === 'dashboard')
+  ? 'fridge'
+  : (resolveRouteFromUrl() || (isFridgeMode() ? 'fridge' : null));
+if (initialRoute && !initialOnboardingStep) {
+  store.navigate(initialRoute, { historyMode: 'replace' });
+} else if (!initialOnboardingStep) {
+  store._syncBrowserRoute(store.getState().activeView, { historyMode: 'replace' });
 }
 
 window.addEventListener('popstate', () => {
@@ -843,8 +831,8 @@ window.addEventListener('popstate', () => {
       return;
     }
     const route = resolveRouteFromUrl();
-    if (route && state.activeView !== route) {
-      store.navigate(route);
+    if (route) {
+      store.navigate(route, { historyMode: 'none' });
     }
   } finally {
     isHandlingPopState = false;
