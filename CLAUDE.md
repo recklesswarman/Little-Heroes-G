@@ -21,7 +21,7 @@
   `little-heroes-agy-service/` (AI companion agents, Cloud Run service
   `little-heroes-rex-agy`) is verified on pull requests by the `agy-service` job
   in `.github/workflows/ci.yml` (Python compilation, dependency installation,
-  FastAPI import/route smoke check, and Docker image build; see `AGENTS.md` for
+  FastAPI import/route smoke check, Python unit tests, and Docker image build; see `AGENTS.md` for
   the matching local commands). Cloud Run deployment remains manual
   (`gcloud run deploy`, see its own README) and "Deploy Everywhere" above
   doesn't cover it. The client calls `/api/rex/*` on the app's own server
