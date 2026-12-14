@@ -273,6 +273,8 @@ const testFiles = [
   'scratch/verify_form_field_and_image_helpers.mjs',
   // Shared vanilla JS ARIA primitives with roving tabindex:
   'scratch/verify_aria_controls.mjs',
+  // Shared persistent live-region announcer (WCAG 2.2 SC 4.1.3):
+  'scratch/verify_aria_live_regions.mjs',
   // Per-hero personalization profile & closed-loop report steering:
   'scratch/verify_per_hero_personalization_and_steering.mjs',
   // Shared sensor permission service with pre-flight primers & recovery (Toothbrush Battle + Chore Photo Proof):
@@ -303,10 +305,18 @@ const testFiles = [
   'scratch/verify_security_remediate_audit.mjs',
   // Accessibility: shared semantic accent button & badge contrast utilities (WCAG 2.2 SC 1.4.3):
   'scratch/verify_accent_button_contrast.mjs',
+  // Authoritative household bootstrap & full passkey lifecycle:
+  'scratch/verify_passkey_lifecycle.mjs',
+  // Shared AppShell wrapper, skip-link, route announcer, and main/h1 DOM invariants:
+  'scratch/verify_app_shell_landmarks.mjs',
   // Battle media controller (immediate start, YouTube PiP offline fallback, audio arbitration, victory teardown):
   'scratch/verify_battle_media_controller.mjs',
   // Centralized route manifest, History API & title sync, and compact mobile chrome:
-  'scratch/verify_route_manifest_and_mobile_chrome.mjs'
+  'scratch/verify_route_manifest_and_mobile_chrome.mjs',
+  // Unified pet catalog resolution, Sanctuary roster live counts, and switch-modal unlock flows:
+  'scratch/verify_pet_catalog_and_unlock_flows.mjs',
+  // Firebase emulator tests refuse to run unless FIRESTORE_EMULATOR_HOST points at a local emulator:
+  'scratch/verify_emulator_guard.mjs'
 ];
 
 const TIMEOUT_MS = 180000;
