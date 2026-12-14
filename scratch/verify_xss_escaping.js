@@ -498,6 +498,18 @@ assert(
   'renderRewardModal escapes reward.icon in the <img> fallback branch'
 );
 
+// 10d. Coin and XP amounts can come from synced task data, so they are escaped too
+store.state.rewardModal = { title: 'Coins', message: 'Unlocked!', coins: iconCanary, xp: 5, icon: 'star' };
+const coinsModalHtml = renderRewardModal();
+assert(
+  !coinsModalHtml.includes(iconCanary) && coinsModalHtml.includes(escapeHtml(iconCanary)),
+  'renderRewardModal escapes reward.coins'
+);
+
+// 10e. Material Symbols ligature names are unchanged by escaping
+store.state.rewardModal = { title: 'Icon', message: 'Unlocked!', icon: 'military_tech' };
+assert(/>\s*military_tech\s*</.test(renderRewardModal()), 'renderRewardModal keeps Material Symbols ligature names intact');
+
 store.state.rewardModal = originalRewardModal;
 store.state.activeView = originalActiveView;
 

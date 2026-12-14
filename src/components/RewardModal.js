@@ -164,7 +164,7 @@ export function renderRewardModal() {
               <div class="bg-secondary text-on-secondary rounded-full p-1 flex items-center justify-center shadow-inner">
                 <span class="material-symbols-outlined text-base sm:text-lg" style="font-variation-settings: 'FILL' 1;">generating_tokens</span>
               </div>
-              <span class="font-headline text-xl sm:text-2xl text-secondary font-black">+${reward.coins || 50}</span>
+              <span class="font-headline text-xl sm:text-2xl text-secondary font-black">+${escapeHtml(reward.coins || 50)}</span>
               <span class="font-headline text-xs sm:text-sm text-on-surface font-bold uppercase tracking-wider">Habit Coins</span>
               ${
                 reward.xp > 0
@@ -172,7 +172,7 @@ export function renderRewardModal() {
                 <div class="w-px h-5 bg-white/20"></div>
                 <div class="flex items-center gap-1 text-primary font-headline text-xs sm:text-sm font-black">
                   <span class="material-symbols-outlined text-base">bolt</span>
-                  +${reward.xp} XP
+                  +${escapeHtml(reward.xp)} XP
                 </div>
               `
                   : ''
