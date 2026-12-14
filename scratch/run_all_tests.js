@@ -305,11 +305,7 @@ const testFiles = [
   // Battle media controller (immediate start, YouTube PiP offline fallback, audio arbitration, victory teardown):
   'scratch/verify_battle_media_controller.mjs',
   // Centralized route manifest, History API & title sync, and compact mobile chrome:
-  'scratch/verify_route_manifest_and_mobile_chrome.mjs',
-  // Centralized route manifest, History API & title sync, and compact mobile chrome:
-  'scratch/verify_route_manifest_and_mobile_chrome.mjs',
-  // Battle media controller (immediate start, YouTube PiP offline fallback, audio arbitration, victory teardown):
-  'scratch/verify_battle_media_controller.mjs'
+  'scratch/verify_route_manifest_and_mobile_chrome.mjs'
 ];
 
 const TIMEOUT_MS = 180000;
