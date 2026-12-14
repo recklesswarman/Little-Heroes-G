@@ -72,6 +72,12 @@ export function resetOnboardingWizardDraft() {
   wizardDraft.selectedPetId = String(PETS_DATABASE[0]?.id || '1');
 }
 
+export function setOnboardingWizardStepForTest(step) {
+  const hero = store.getState()?.selectedHero;
+  if (hero) syncDraftWithHero(hero);
+  wizardDraft.step = Number(step) || 1;
+}
+
 function renderCheckIcon(sizeClass = 'w-4 h-4') {
   return `
     <svg aria-hidden="true" class="${sizeClass}" fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -444,8 +450,8 @@ export function attachOnboardingWizardModalListeners() {
         avatar: wizardDraft.avatar,
         gameDifficulty: wizardDraft.step >= 2 ? wizardDraft.gameDifficulty : undefined,
         readingLevel: wizardDraft.step >= 2 ? wizardDraft.readingLevel : undefined,
-        focusHabits: wizardDraft.step >= 2 ? wizardDraft.focusHabits : undefined,
-        interests: wizardDraft.step >= 2 ? wizardDraft.interests : undefined
+        focusHabits: wizardDraft.step >= 2 ? [...wizardDraft.focusHabits] : undefined,
+        interests: wizardDraft.step >= 2 ? [...wizardDraft.interests] : undefined
       });
       resetOnboardingWizardDraft();
     });
@@ -465,8 +471,8 @@ export function attachOnboardingWizardModalListeners() {
         avatar: wizardDraft.avatar,
         gameDifficulty: wizardDraft.gameDifficulty,
         readingLevel: wizardDraft.readingLevel,
-        focusHabits: wizardDraft.focusHabits,
-        interests: wizardDraft.interests,
+        focusHabits: [...wizardDraft.focusHabits],
+        interests: [...wizardDraft.interests],
         petId
       });
       resetOnboardingWizardDraft();

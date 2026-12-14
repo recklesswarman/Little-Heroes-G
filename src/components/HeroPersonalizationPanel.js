@@ -161,7 +161,7 @@ export function renderHeroPersonalizationPanel({
         </div>
 
         <!-- 2-Column Grid of 6 Focus Habit Toggle Chips -->
-        <div class="grid grid-cols-1 sm:grid-cols-2 gap-2" role="group" aria-label="Focus habits">
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-2" role="group" aria-label="Optional focus habits">
           ${HERO_FOCUS_HABIT_OPTIONS.map((habit) => {
             const isSelected = safeHabits.includes(habit.id);
             return `
@@ -170,7 +170,7 @@ export function renderHeroPersonalizationPanel({
                 data-hp-prefix="${escapeHtml(idPrefix)}"
                 data-hp-habit="${escapeHtml(habit.id)}"
                 aria-pressed="${isSelected ? 'true' : 'false'}"
-                class="hp-habit-chip flex items-center justify-between gap-2 px-3 py-2.5 rounded-xl transition-all cursor-pointer ${
+                class="hp-habit-chip onboarding-habit-chip flex items-center justify-between gap-2 px-3 py-2.5 rounded-xl transition-all cursor-pointer ${
                   isSelected
                     ? 'bg-primary-container/15 border border-primary/50 text-on-surface'
                     : 'bg-surface-container-low border border-outline-variant/60 text-on-surface-variant hover:text-on-surface hover:border-outline'
@@ -199,7 +199,7 @@ export function renderHeroPersonalizationPanel({
             <span class="text-[10px] font-bold text-on-surface-variant">${safeInterests.length}/${MAX_HERO_INTERESTS}</span>
           </div>
 
-          <div class="flex flex-wrap items-center gap-2" role="group" aria-label="Adventure interests">
+          <div class="flex flex-wrap items-center gap-2" role="group" aria-label="Optional adventure interests">
             ${STARTER_INTEREST_SUGGESTIONS.map((item) => {
               const isSelected = interestLowerSet.has(item.label.toLowerCase());
               return `
@@ -208,7 +208,7 @@ export function renderHeroPersonalizationPanel({
                   data-hp-prefix="${escapeHtml(idPrefix)}"
                   data-hp-interest="${escapeHtml(item.label)}"
                   aria-pressed="${isSelected ? 'true' : 'false'}"
-                  class="hp-interest-chip inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer ${
+                  class="hp-interest-chip onboarding-interest-chip inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer ${
                     isSelected
                       ? 'bg-secondary-container/20 border border-secondary/50 text-secondary'
                       : 'bg-surface-container-low border border-outline-variant/70 text-on-surface-variant hover:text-on-surface'
