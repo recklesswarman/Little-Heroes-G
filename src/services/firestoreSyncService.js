@@ -1,5 +1,6 @@
 import { doc, getDoc, setDoc, onSnapshot, updateDoc, deleteField, arrayRemove } from "firebase/firestore";
-import { auth, db, isFirebaseAvailable, ensureAuthReady } from "../config/firebase.js";
+import { db, isFirebaseAvailable, ensureAuthReady } from "../config/firebase.js";
+import { auth } from "../config/firebase.js";
 import { store, STORAGE_KEY, HERO_STAMPED_FIELDS } from "../state/store.js";
 import { DIGITAL_REWARDS_CATALOG } from "../data/digitalRewardsCatalog.js";
 import {
