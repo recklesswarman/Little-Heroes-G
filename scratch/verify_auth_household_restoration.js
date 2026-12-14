@@ -27,6 +27,9 @@ global.window = {
     windowListeners[event] = windowListeners[event] || [];
     windowListeners[event].push(fn);
   },
+  removeEventListener: (event, fn) => {
+    windowListeners[event] = (windowListeners[event] || []).filter((f) => f !== fn);
+  },
   dispatchEvent: (event) => {
     const type = typeof event === 'string' ? event : event?.type;
     (windowListeners[type] || []).forEach((fn) => fn(event));
@@ -37,6 +40,7 @@ global.window = {
 global.document = {
   getElementById: () => null,
   addEventListener: () => {},
+  removeEventListener: () => {},
   visibilityState: 'visible'
 };
 
