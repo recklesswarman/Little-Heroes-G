@@ -1,5 +1,5 @@
 import { doc, getDoc, setDoc, onSnapshot, updateDoc, deleteField, arrayRemove } from "firebase/firestore";
-import { db, isFirebaseAvailable, ensureAuthReady } from "../config/firebase.js";
+import { auth, db, isFirebaseAvailable, ensureAuthReady } from "../config/firebase.js";
 import { store, STORAGE_KEY, HERO_STAMPED_FIELDS } from "../state/store.js";
 import { DIGITAL_REWARDS_CATALOG } from "../data/digitalRewardsCatalog.js";
 import {
@@ -147,6 +147,18 @@ export function stripDomainLists(cloudData) {
   return cloudData;
 }
 
+function canPushParentEmails(state) {
+  const parentUser = state?.household?.parentUser;
+  if (parentUser && !parentUser.isAnonymous && parentUser.emailVerified === false) {
+    return false;
+  }
+  const liveAuthUser = auth?.currentUser;
+  if (liveAuthUser && !liveAuthUser.isAnonymous && liveAuthUser.emailVerified !== true) {
+    return false;
+  }
+  return true;
+}
+
 export function buildCloudStateSnapshot(state, { includeDeletes = true, authoritative = !walletService.isLegacyLedger() } = {}) {
   const snapshot = {};
   Object.entries(state || {}).forEach(([key, value]) => {
@@ -159,7 +171,7 @@ export function buildCloudStateSnapshot(state, { includeDeletes = true, authorit
       if (!Array.isArray(cleanedHh.parentUids) || cleanedHh.parentUids.length === 0) {
         delete cleanedHh.parentUids;
       }
-      if (!Array.isArray(cleanedHh.parentEmails) || cleanedHh.parentEmails.length === 0) {
+      if (!canPushParentEmails(state) || !Array.isArray(cleanedHh.parentEmails) || cleanedHh.parentEmails.length === 0) {
         delete cleanedHh.parentEmails;
       }
       if (authoritative) {
@@ -1025,7 +1037,7 @@ class FirestoreSyncService {
         if (Array.isArray(state.household?.parentUids) && state.household.parentUids.length > 0) {
           pushPayload.parentUids = state.household.parentUids;
         }
-        if (Array.isArray(state.household?.parentEmails) && state.household.parentEmails.length > 0) {
+        if (canPushParentEmails(state) && Array.isArray(state.household?.parentEmails) && state.household.parentEmails.length > 0) {
           pushPayload.parentEmails = state.household.parentEmails;
         }
       }

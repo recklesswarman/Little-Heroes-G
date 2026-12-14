@@ -9389,6 +9389,8 @@ class Store {
       addedAt: new Date().toISOString()
     };
 
+    const isVerifiedOwnerEmail = Boolean(ownerRecord.email && user?.emailVerified === true);
+
     this.state.household = {
       syncCode: randomCode,
       name: (familyName || `The ${childName || 'Hero'} Family`).trim(),
@@ -9396,7 +9398,7 @@ class Store {
       lastSync: 'Cloud Connected',
       parents: [ownerRecord],
       parentUids: [ownerRecord.uid],
-      parentEmails: ownerRecord.email ? [ownerRecord.email] : [],
+      parentEmails: isVerifiedOwnerEmail ? [ownerRecord.email] : [],
       parentUser: user || ownerRecord
     };
 
