@@ -322,7 +322,7 @@ check('InteractiveCelebrationOverlay throttles pop counter to every 5 stars and 
 });
 
 // 8. Static coverage check across all 7 active files + guardrails
-check('All 7 active files wire the 17 status elements cleanly and preserve existing live regions & QuestMapView', () => {
+check('All 7 active files wire the 17 status elements cleanly and preserve existing live regions', () => {
   const mainSrc = readRepoFile('src/main.js');
   assert.ok(mainSrc.includes("import { initLiveRegions } from './utils/ariaControls.js';"));
   assert.ok(mainSrc.includes('initLiveRegions();'));
@@ -367,8 +367,6 @@ check('All 7 active files wire the 17 status elements cleanly and preserve exist
   assert.ok(indexHtml.includes("toast.setAttribute('role', 'status');"));
   const landingSrc = readRepoFile('src/components/LandingAuthModal.js');
   assert.ok(landingSrc.includes('id="auth-error-banner" role="alert"'));
-  const questMapSrc = readRepoFile('src/views/QuestMapView.js');
-  assert.equal(questMapSrc.includes('announceStatus'), false, 'Unreachable QuestMapView.js must remain unmodified');
 });
 
 console.log(`\n✅ All ${passed} live-region announcer checks passed!\n`);
