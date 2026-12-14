@@ -23,7 +23,7 @@ import { initializeTestEnvironment, assertFails, assertSucceeds } from '@firebas
 import { collection, doc, getDoc, getDocs, setDoc, updateDoc, deleteDoc } from 'firebase/firestore';
 
 const ledgerRequire = createRequire(new URL('../functions-ledger/package.json', import.meta.url));
-const { initializeApp } = ledgerRequire('firebase-admin/app');
+const { initializeApp, deleteApp } = ledgerRequire('firebase-admin/app');
 const { getFirestore, Timestamp } = ledgerRequire('firebase-admin/firestore');
 const { dispatchLedgerAction } = ledgerRequire('./lib/handler.js');
 const { AUDIT_TTL_MS, recordSecurityEvent } = ledgerRequire('./lib/securityAudit.js');
@@ -67,7 +67,8 @@ async function run() {
   });
   await testEnv.clearFirestore();
 
-  const db = getFirestore(initializeApp({ projectId: PROJECT_ID }, 'security-audit-admin'));
+  const adminApp = initializeApp({ projectId: PROJECT_ID }, 'security-audit-admin');
+  const db = getFirestore(adminApp);
   const hRef = db.collection('households').doc(CODE);
   const auditCol = hRef.collection('security_audit');
   const call = (auth, action, args = {}, nowMs = NOW, extraOpts = {}) =>
@@ -288,7 +289,9 @@ async function run() {
     assert.equal(byEventOutcome('passkey_remove', 'allowed').length, 1, 'passkey removal audited');
 
     // Verify 90-day expireAt TTL and zero secret leakage across all audit docs & logs
-    const serializedDocs = JSON.stringify(docs);
+    // Exclude randomly generated Firestore document IDs so a 4-digit PIN cannot false-positive on an auto-ID.
+    const docsWithoutId = docs.map(({ id: _docId, ...rest }) => rest);
+    const serializedDocs = JSON.stringify(docsWithoutId);
     const serializedLogs = JSON.stringify(capturedLogs);
     assert.ok(!serializedDocs.includes(FIRST_PIN), 'audit docs must never contain raw first PIN');
     assert.ok(!serializedDocs.includes(SECOND_PIN), 'audit docs must never contain raw second PIN');
@@ -370,11 +373,12 @@ async function run() {
     loggerMod.info = origInfo;
     loggerMod.warn = origWarn;
     loggerMod.error = origError;
+    await deleteApp(adminApp);
     await testEnv.cleanup();
   }
 }
 
-run().catch((err) => {
+run().then(() => process.exit(0)).catch((err) => {
   console.error('❌ Security audit emulator test failed:', err);
   process.exit(1);
 });
