@@ -18,6 +18,7 @@ import {
 import { store } from '../src/state/store.js';
 import { domainSyncService } from '../src/services/domainSyncService.js';
 import { firestoreSync } from '../src/services/firestoreSyncService.js';
+import { runInShadow } from '../src/services/ledgerShadow.js';
 
 const agreed = (domain, items) => {
   const synced = new Map();
@@ -218,9 +219,25 @@ async function run() {
       assert.deepEqual(store.getDirtyDomains(), [], 'non-domain edits leave dirtyDomains empty');
 
       await firestoreSync._doPush();
-      assert.equal(pushCalls.length, 0, 'unrelated _doPush makes zero pushDomains calls');
-      assert.equal(planCalls, 0, 'unrelated _doPush makes zero planDomainWrites calls');
-      console.log('  ✅ _doPush after non-domain state change skips all four subcollections');
+      assert.equal(pushCalls.length, 1, 'unrelated _doPush makes one pushDomains call');
+      assert.deepEqual(new Set(pushCalls[0].domains), new Set(['tasks', 'habits']), 'unrelated _doPush only compares the small chore/habit lists');
+      assert.equal(planCalls, 0, 'unrelated _doPush plans no task logs or stories');
+      console.log('  ✅ _doPush after non-domain state change skips task logs and stories');
+
+      // 4b. A chore edited in place without a dirty mark (the Parent Portal's Tokens/Points
+      // inputs do exactly this, then call saveState) must still reach the cloud.
+      store.clearDirtyDomains();
+      pushCalls = [];
+      state.taskForest = [{ id: 'chore_rates', title: 'Rates', coins: 10, points: 5 }];
+      state.habitIslands = [{ id: 'habit_rates', title: 'Habit', coins: 10, points: 5 }];
+      state.taskForest[0].coins = 99;
+      state.habitIslands[0].points = 42;
+      assert.deepEqual(store.getDirtyDomains(), [], 'in-place view edit sets no dirty mark');
+      await firestoreSync._doPush();
+      assert.equal(pushCalls.length, 1, 'unmarked chore edit still pushes');
+      assert.ok(pushCalls[0].domains.includes('tasks'), 'unmarked chore edit pushes tasks');
+      assert.ok(pushCalls[0].domains.includes('habits'), 'unmarked habit edit pushes habits');
+      console.log('  ✅ unmarked in-place chore/habit edits are still pushed');
 
       // -----------------------------------------------------------------------
       // 5. In-place store mutations mark dirty, push only that domain, and clear after commit
@@ -233,7 +250,7 @@ async function run() {
       assert.deepEqual(store.getDirtyDomains(), ['bedtime_stories'], 'toggleFavoriteBedtimeStory marks bedtime_stories dirty');
       await firestoreSync._doPush();
       assert.equal(pushCalls.length, 1);
-      assert.deepEqual(pushCalls[0].domains, ['bedtime_stories'], '_doPush pushes only bedtime_stories');
+      assert.deepEqual(new Set(pushCalls[0].domains), new Set(['tasks', 'habits', 'bedtime_stories']), '_doPush pushes bedtime_stories (plus the always-compared chores/habits), not task logs');
       assert.deepEqual(store.getDirtyDomains(), [], 'dirty flag cleared after commit succeeds');
 
       // 5b. Commit failure preserves dirty flag for retry
@@ -277,7 +294,7 @@ async function run() {
       assert.ok(!afterChore.has('bedtime_stories'), 'toggleTaskForest does not mark bedtime_stories dirty');
       await firestoreSync._doPush();
       assert.equal(pushCalls.length, 1);
-      assert.deepEqual(new Set(pushCalls[0].domains), new Set(['tasks', 'task_logs']));
+      assert.deepEqual(new Set(pushCalls[0].domains), new Set(['tasks', 'habits', 'task_logs']));
       assert.deepEqual(store.getDirtyDomains(), []);
 
       // 5e. Log approval (approveParentRequest) marks task_logs and tasks dirty
@@ -355,6 +372,41 @@ async function run() {
       domainSyncService.subscribe = origSubscribe;
       domainSyncService.pushDomains = origPushDomains;
     }
+  }
+
+  // -------------------------------------------------------------------------
+  // 7. A ledger action the server refuses is undone locally; the undo must be pushed
+  //    even if the action's own push already went out and cleared the dirty marks.
+  // -------------------------------------------------------------------------
+  {
+    const marked = [];
+    const fake = {
+      state: { taskCompletionLogs: [], habitIslands: [], taskForest: [{ id: 'c1', completed: false }], heroes: [] },
+      markDomainDirty(d) { marked.push(d); }
+    };
+    const shadow = runInShadow(fake, function () {
+      this.state.taskCompletionLogs.unshift({ id: 'log_refused', status: 'pending' });
+      this.state.taskForest[0].completed = true;
+    }, []);
+    assert.equal(shadow.changed, true);
+    marked.length = 0; // the action's push committed and cleared its marks
+    shadow.revert();
+    assert.equal(fake.state.taskCompletionLogs.length, 0, 'revert removed the refused log');
+    assert.ok(marked.includes('task_logs'), 'revert marks task_logs dirty so the removal is pushed');
+    assert.ok(marked.includes('tasks'), 'revert marks tasks dirty');
+    assert.ok(!marked.includes('habits'), 'revert leaves untouched lists clean');
+    console.log('  ✅ ledger revert marks the reverted lists dirty');
+  }
+
+  // -------------------------------------------------------------------------
+  // 8. resetAllProgress replaces every list: all four must be pushed.
+  // -------------------------------------------------------------------------
+  {
+    const marked = new Set();
+    const fake = { state: {}, markDomainDirty(d) { marked.add(d); }, saveState() {} };
+    Object.getPrototypeOf(store).resetAllProgress.call(fake);
+    assert.deepEqual(marked, new Set(['tasks', 'habits', 'task_logs', 'bedtime_stories']), 'resetAllProgress marks every domain dirty');
+    console.log('  ✅ resetAllProgress marks every domain dirty');
   }
 
   // Verify DOMAIN_SUBCOLLECTIONS export untouched

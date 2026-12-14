@@ -173,7 +173,8 @@ const legacyUnrelated = bench('legacy unrelated save', ITERS, () => {
   }
 });
 const newUnrelated = bench('new unrelated save (dirtyDomains=[])', ITERS, () => {
-  const dirtyDomains = [];
+  // Chores and habits are always compared (firestoreSyncService ALWAYS_PUSHED_DOMAINS).
+  const dirtyDomains = ['tasks', 'habits'];
   for (const d of dirtyDomains) {
     planDomainWrites(d, state[DOMAIN_STATE_KEYS[d]], { synced: syncedByDomain[d], syncedSort: syncedSortByDomain[d] });
   }
@@ -207,8 +208,9 @@ const legacyChoreEdit = bench('legacy single chore edit', ITERS, () => {
     legacyPlanDomainWrites(d, items, { synced: syncedByDomain[d], syncedSort: syncedSortByDomain[d] });
   }
 });
-const newChoreEdit = bench('new single chore edit (domains=[tasks])', ITERS, () => {
+const newChoreEdit = bench('new single chore edit (domains=[tasks, habits])', ITERS, () => {
   planDomainWrites('tasks', editedTasks, { synced: syncedByDomain.tasks, syncedSort: syncedSortByDomain.tasks });
+  planDomainWrites('habits', state.habitIslands, { synced: syncedByDomain.habits, syncedSort: syncedSortByDomain.habits });
 });
 
 // Scenario 4: Single-item bedtime story favorite toggle push
@@ -221,6 +223,8 @@ const legacyStoryEdit = bench('legacy single story edit (all domains + double cl
 });
 const newStoryEdit = bench('new single story edit (domains=[bedtime_stories] + single pass)', ITERS, () => {
   planDomainWrites('bedtime_stories', editedStories, { synced: syncedByDomain.bedtime_stories, syncedSort: syncedSortByDomain.bedtime_stories });
+  planDomainWrites('tasks', state.taskForest, { synced: syncedByDomain.tasks, syncedSort: syncedSortByDomain.tasks });
+  planDomainWrites('habits', state.habitIslands, { synced: syncedByDomain.habits, syncedSort: syncedSortByDomain.habits });
 });
 
 console.log('\n📊 Domain Sync Main-Thread Benchmark (300 task logs, 12 chores, 8 habits, 10 illustrated stories)');

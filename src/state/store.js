@@ -13832,6 +13832,7 @@ class Store {
 
   resetAllProgress() {
     this.state = JSON.parse(JSON.stringify(defaultState));
+    ['tasks', 'habits', 'task_logs', 'bedtime_stories'].forEach((d) => this.markDomainDirty(d));
     this.saveState(true);
   }
 }

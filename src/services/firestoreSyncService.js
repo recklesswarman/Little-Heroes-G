@@ -24,6 +24,7 @@ const CLOUD_SYNC_DEBOUNCE_MS = 350;
 const PUSH_FAILURE_RING_MAX = 20;
 const RETRY_BASE_DELAY_MS = 2000;
 const RETRY_MAX_DELAY_MS = 60000;
+const ALWAYS_PUSHED_DOMAINS = Object.freeze(['tasks', 'habits']);
 
 // These values describe the local UI/session and should never overwrite another
 // device's active screen or authentication state.
@@ -1121,7 +1122,10 @@ class FirestoreSyncService {
 
       if (split) {
         const dirtySnapshot = store.getDirtyDomainVersions();
-        const dirtyDomains = Array.from(dirtySnapshot.keys());
+        // Chores and habits are small and are changed in place from many places (views
+        // included), so they are always compared; only task logs and stories, the big lists,
+        // wait for a dirty mark.
+        const dirtyDomains = Array.from(new Set([...ALWAYS_PUSHED_DOMAINS, ...dirtySnapshot.keys()]));
         if (dirtyDomains.length > 0) {
           await domainSyncService.pushDomains(state, {
             domains: dirtyDomains,
