@@ -1,8 +1,8 @@
 import './setup_mock_env.js';
 import { escapeHtml } from '../src/utils/escapeHtml.js';
 import { safeImageUrl } from '../src/utils/safeImageUrl.js';
-import { store } from '../src/state/store.js';
-import { renderDashboardView } from '../src/views/DashboardView.js';
+import { store, KID_AVATARS } from '../src/state/store.js';
+import { renderDashboardView, attachDashboardListeners } from '../src/views/DashboardView.js';
 import { renderProfileView } from '../src/views/ProfileView.js';
 import { renderTopHeader } from '../src/components/TopHeader.js';
 import { PET_GEAR_CATALOG } from '../src/data/petGearStudioData.js';
@@ -1734,6 +1734,38 @@ console.log('\n--- 16b. DashboardView hero/pet images, hero numbers, and no doub
   const { readFileSync } = await import('node:fs');
   const dashSrc = readFileSync(new URL('../src/views/DashboardView.js', import.meta.url), 'utf8');
   assert(!/onerror\s*=\s*"/i.test(dashSrc), 'DashboardView source has no inline onerror attribute');
+  assert(!dashSrc.includes('data-fallback-src'), 'DashboardView does not read image fallback URLs from DOM attributes');
+
+  // Verify hero avatar error listener falls back once to the bundled default avatar,
+  // ignoring any tampered DOM attribute on the <img> element.
+  const imgListeners = new Map();
+  const imgAttrs = {
+    src: 'https://example.invalid/broken.png',
+    'data-fallback-src': 'https://attacker.invalid/hijacked.png'
+  };
+  let setSrcCalls = 0;
+  const fakeHeroImg = {
+    getAttribute: (k) => imgAttrs[k] ?? null,
+    setAttribute: (k, v) => {
+      if (k === 'src') setSrcCalls++;
+      imgAttrs[k] = String(v);
+    },
+    addEventListener: (ev, fn) => { imgListeners.set(ev, fn); },
+    removeEventListener: (ev, fn) => { if (imgListeners.get(ev) === fn) imgListeners.delete(ev); }
+  };
+  const origQuerySelectorAll = document.querySelectorAll;
+  document.querySelectorAll = (sel) => (sel === '#dash-hero-avatar-img' ? [fakeHeroImg] : []);
+  try {
+    attachDashboardListeners();
+    assert(typeof imgListeners.get('error') === 'function', 'DashboardView attaches error listener to #dash-hero-avatar-img');
+    imgListeners.get('error')?.();
+    assert(imgAttrs.src === KID_AVATARS[0].url, 'Hero avatar error handler falls back to bundled KID_AVATARS[0].url, ignoring DOM attributes');
+    assert(!imgListeners.has('error'), 'Hero avatar error listener removes itself after firing once');
+    assert(setSrcCalls === 1, 'Hero avatar fallback updates src exactly once');
+  } finally {
+    document.querySelectorAll = origQuerySelectorAll;
+  }
+
   store.state.customPets = origCustomPets;
 }
 

@@ -56,7 +56,7 @@ function renderStarterDashboardView({ hero, starterQuests }) {
         <!-- Left: Hero Avatar & Level -->
         <div class="order-1 flex items-center gap-3 shrink-0 min-w-0">
           <div id="dash-hero-avatar-trigger" class="w-11 h-11 sm:w-12 sm:h-12 rounded-xl bg-surface-container-high border-2 border-primary overflow-hidden flex items-center justify-center shadow-inner shrink-0 cursor-pointer hover:scale-105 active:scale-95 transition-transform" title="Tap your hero to giggle or do a backflip!">
-            <img id="dash-hero-avatar-img" class="w-full h-full object-cover select-none" src="${escapeHtml(avatarUrl)}" alt="${escapeHtml(hero.name)}" data-fallback-src="${escapeHtml(KID_AVATARS[0].url)}" />
+            <img id="dash-hero-avatar-img" class="w-full h-full object-cover select-none" src="${escapeHtml(avatarUrl)}" alt="${escapeHtml(hero.name)}" />
           </div>
           <div class="min-w-0">
             <h1 class="font-headline text-base sm:text-lg font-black text-inverse-surface leading-tight truncate">${escapeHtml(hero.name)}</h1>
@@ -287,7 +287,7 @@ export function renderDashboardView() {
         <div class="flex items-center gap-3 w-full md:w-auto relative min-w-0 flex-1">
           <button type="button" id="dash-hero-avatar-trigger" class="btn-reset relative shrink-0 w-12 h-12 min-w-[48px] min-h-[48px] cursor-pointer hover:scale-105 active:scale-95 transition-transform animate-idle-bob" title="Tap your hero to giggle or do a backflip!" aria-label="Tap ${escapeHtml(hero.name)} to giggle or do a backflip">
             <div class="w-full h-full rounded-xl bg-surface-container-high border-2 border-primary overflow-hidden flex items-center justify-center shadow-inner">
-              <img id="dash-hero-avatar-img" class="w-full h-full object-cover select-none" src="${escapeHtml(safeImageUrl(hero.avatar, KID_AVATARS[0].url))}" alt="${escapeHtml(hero.name)}" data-fallback-src="${escapeHtml(KID_AVATARS[0].url)}" />
+              <img id="dash-hero-avatar-img" class="w-full h-full object-cover select-none" src="${escapeHtml(safeImageUrl(hero.avatar, KID_AVATARS[0].url))}" alt="${escapeHtml(hero.name)}" />
             </div>
             <div class="absolute -bottom-1 -right-1 bg-secondary text-on-secondary font-headline text-[9px] font-black px-1.5 py-0.2 rounded-md shadow-sm leading-tight">
               LV ${safeNumber(hero.level, 1)}
@@ -1072,13 +1072,16 @@ export function attachDashboardListeners() {
   });
 
   // Image fallbacks are bound here instead of inline onerror attributes: the
-  // fallback URL is read from a data attribute and only used once, and pet
-  // images fall back to the emoji span that follows them.
-  document.querySelectorAll('#dash-hero-avatar-img[data-fallback-src]').forEach((img) => {
+  // hero avatar falls back once to the bundled default avatar URL (never read
+  // from a DOM attribute), and pet images fall back to the emoji span that
+  // follows them.
+  const defaultHeroAvatar = safeImageUrl(KID_AVATARS[0]?.url);
+  document.querySelectorAll('#dash-hero-avatar-img').forEach((img) => {
     const onError = () => {
       img.removeEventListener('error', onError);
-      const fallback = safeImageUrl(img.getAttribute('data-fallback-src'));
-      if (fallback && img.getAttribute('src') !== fallback) img.setAttribute('src', fallback);
+      if (defaultHeroAvatar && img.getAttribute('src') !== defaultHeroAvatar) {
+        img.setAttribute('src', defaultHeroAvatar);
+      }
     };
     img.addEventListener('error', onError);
   });
