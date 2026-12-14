@@ -84,19 +84,25 @@ check(rulesContent.includes('allow delete: if false;'), 'firestore.rules enforce
 // -----------------------------------------------------------------------------
 console.log('\n🔑 --- Suite 2: Client Auth Initialization & ensureAuthReady() ---');
 
-const { auth, isFirebaseAvailable, ensureAuthReady, firebaseConfig } = await import('../src/config/firebase.js');
+const { auth, db, isFirebaseAvailable, isNodeOfflineMode, ensureAuthReady, firebaseConfig } = await import('../src/config/firebase.js');
 
 const firebaseConfigSrc = fs.readFileSync(path.join(REPO_ROOT, 'src/config/firebase.js'), 'utf8');
 check(!/^\s*ensureAuthReady\s*\(/m.test(firebaseConfigSrc), 'src/config/firebase.js does not eagerly call ensureAuthReady() at module top level (lazy anonymous auth)');
 
 check(typeof ensureAuthReady === 'function', 'ensureAuthReady is exported as a function from src/config/firebase.js');
 check(typeof firebaseConfig === 'object' && firebaseConfig.projectId === 'little-heroes-quest-8842', 'firebaseConfig points to projectId "little-heroes-quest-8842"');
+// Under Node the web SDK is wired to unreachable local emulators (it would otherwise sign in
+// anonymously against the live project), so the anonymous sign-in below fails locally.
+check(isNodeOfflineMode === true && isFirebaseAvailable === true, 'Node test run uses the offline-wired Firebase web SDK');
+check(auth?.emulatorConfig?.host === '127.0.0.1' && auth?.emulatorConfig?.port === 1, 'Auth points at the unreachable emulator 127.0.0.1:1, not identitytoolkit.googleapis.com');
+check(db?._settings?.host === '127.0.0.1:1', 'Firestore points at the unreachable emulator 127.0.0.1:1, not firestore.googleapis.com');
 
 // Test ensureAuthReady resolution
 let resolvedUser = null;
 try {
   resolvedUser = await ensureAuthReady();
   check(resolvedUser !== undefined, 'ensureAuthReady() resolves cleanly without unhandled rejection');
+  check(resolvedUser === null, 'ensureAuthReady() resolves null when the anonymous sign-in cannot reach a server (offline fallback)');
 } catch (err) {
   check(false, 'ensureAuthReady() should not throw uncaught error', err.message);
 }
