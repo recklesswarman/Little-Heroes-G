@@ -55,6 +55,17 @@ export function loadModal(key) {
 }
 
 const awaitingRender = new Set();
+// Last failed load time per modal. requestModal() is called from every render, so
+// without a pause a chunk that can't load (offline before it was ever cached) would
+// be re-requested in a tight render -> fail -> render loop.
+const failedAt = new Map();
+const RETRY_AFTER_FAILURE_MS = 15000;
+let onlineRetryWired = false;
+
+/** True when the last attempt to load this modal failed. */
+export function modalLoadFailed(key) {
+  return failedAt.has(key);
+}
 
 /**
  * Triggers a lazy load for a modal if not already loaded, and calls onReady()
@@ -62,9 +73,25 @@ const awaitingRender = new Set();
  */
 export function requestModal(key, onReady) {
   if (loaded.has(key) || awaitingRender.has(key)) return;
+  const lastFailure = failedAt.get(key);
+  if (lastFailure && Date.now() - lastFailure < RETRY_AFTER_FAILURE_MS) return;
   awaitingRender.add(key);
   loadModal(key)
-    .catch((err) => console.warn(`Couldn't load modal ${key}:`, err))
+    .then(() => {
+      failedAt.delete(key);
+    })
+    .catch((err) => {
+      failedAt.set(key, Date.now());
+      console.warn(`Couldn't load modal ${key}:`, err);
+      if (!onlineRetryWired && typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+        onlineRetryWired = true;
+        window.addEventListener('online', () => {
+          onlineRetryWired = false;
+          failedAt.clear();
+          if (typeof onReady === 'function') onReady();
+        }, { once: true });
+      }
+    })
     .finally(() => {
       awaitingRender.delete(key);
       if (typeof onReady === 'function') onReady();

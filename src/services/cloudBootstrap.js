@@ -8,11 +8,23 @@
  */
 
 import { store } from '../state/store.js';
-import { preloadStoryEngineHelpers } from '../state/storeCatalogs.js';
+import { preloadStoryEngineHelpers, storyEngineHelpersReady } from '../state/storeCatalogs.js';
 
 let bootstrapPromise = null;
 let cloudServices = null;
 let listenersWired = false;
+let retryWired = false;
+
+// A bootstrap that failed (offline before the Firebase chunks were ever cached)
+// must not stay failed for the whole session: retry once the device is back online.
+function retryBootstrapWhenOnline() {
+  if (retryWired || typeof window === 'undefined' || typeof window.addEventListener !== 'function') return;
+  retryWired = true;
+  window.addEventListener('online', () => {
+    retryWired = false;
+    if (!cloudServices) bootstrapCloudServices();
+  }, { once: true });
+}
 
 function wireSyncLifecycleListeners(firestoreSync) {
   if (listenersWired || typeof window === 'undefined' || typeof document === 'undefined') return;
@@ -56,11 +68,19 @@ export function bootstrapCloudServices() {
 
   bootstrapPromise = (async () => {
     try {
+      // The cloud merge (hydrateFromCloud) needs the real story-memory, story-controls and
+      // meal-plan helpers: the store's stand-ins can't merge two devices' data without
+      // losing one side. Load them first, and don't connect sync or auth (which hydrates
+      // on sign-in) until they are here.
+      await preloadStoryEngineHelpers();
+      if (!storyEngineHelpersReady()) {
+        throw new Error('story and meal plan helpers did not load');
+      }
+
       const [firebaseCfg, { firestoreSync }, { firebaseAuth }] = await Promise.all([
         import('../config/firebase.js'),
         import('./firestoreSyncService.js'),
-        import('./firebaseAuthService.js'),
-        preloadStoryEngineHelpers().catch(() => {})
+        import('./firebaseAuthService.js')
       ]);
 
       // Connect centralized Firestore Sync Service to Store (firebaseAuthService already
@@ -91,6 +111,8 @@ export function bootstrapCloudServices() {
       return cloudServices;
     } catch (err) {
       console.warn('[cloudBootstrap] Cloud services load notice (running local-first):', err?.message || err);
+      bootstrapPromise = null;
+      retryBootstrapWhenOnline();
       const state = store.getState();
       if (!state.isAuthReady) {
         state.isAuthReady = true;

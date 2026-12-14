@@ -188,7 +188,14 @@ class AIVisionChoreService {
       console.log('🌐 Syncing ' + queue.length + ' offline chore proofs...');
       const remaining = [];
 
-      const { cloudFunctionsService } = await import('./cloudFunctionsService.js');
+      let cloudFunctionsService;
+      try {
+        ({ cloudFunctionsService } = await import('./cloudFunctionsService.js'));
+      } catch (err) {
+        // Still offline for this chunk: keep the whole queue for the next sync.
+        console.warn('[AIVisionChoreService] Cloud verification unavailable, keeping queued proofs:', err?.message || err);
+        return;
+      }
       for (const item of queue) {
         try {
           await cloudFunctionsService.verifyChoreSubmission({

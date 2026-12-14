@@ -15,9 +15,24 @@ import { walletService } from './walletService.js';
 let _firebaseBundlePromise = null;
 function _loadFirebaseConfig() {
   if (!_firebaseBundlePromise) {
-    _firebaseBundlePromise = import('../config/firebase.js');
+    _firebaseBundlePromise = import('../config/firebase.js').catch((err) => {
+      // Never remember a failed chunk load: the next call (e.g. the 'online' flush) retries.
+      _firebaseBundlePromise = null;
+      throw err;
+    });
   }
   return _firebaseBundlePromise;
+}
+
+// A Firebase chunk that can't be fetched (offline before it was ever cached) is a
+// network problem: tag it 'unavailable' so the transaction stays in the outbox
+// instead of being dropped as a server rejection. Browsers word this error
+// differently ("Failed to fetch dynamically imported module", "error loading
+// dynamically imported module", "Importing a module script failed").
+function _asUnavailable(err) {
+  const wrapped = new Error(`Firebase SDK could not load: ${err?.message || err}`);
+  wrapped.code = 'unavailable';
+  return wrapped;
 }
 
 export const OUTBOX_STORAGE_KEY = 'ledger_outbox_v1';
@@ -121,11 +136,18 @@ async function _invokeCallable(payload) {
   if (_callableOverride) {
     return await _callableOverride(payload);
   }
-  const [fb, functionsMod] = await Promise.all([
-    _loadFirebaseConfig(),
-    import('firebase/functions')
-  ]);
-  const fnInstance = await fb.getFirebaseFunctions?.();
+  let fb;
+  let functionsMod;
+  let fnInstance;
+  try {
+    [fb, functionsMod] = await Promise.all([
+      _loadFirebaseConfig(),
+      import('firebase/functions')
+    ]);
+    fnInstance = await fb.getFirebaseFunctions?.();
+  } catch (err) {
+    throw _asUnavailable(err);
+  }
   if (!fb.isFirebaseAvailable || !fnInstance || typeof functionsMod.httpsCallable !== 'function') {
     const err = new Error('Firebase Functions unavailable');
     err.code = 'unavailable';
@@ -259,10 +281,17 @@ export async function joinHouseholdOnStart(code, deviceId = '', deviceLabel = 'H
 export async function updateHeroProfileFields(code, heroId, fields = {}, counters = {}, firestoreOverride = null) {
   const normalized = String(code || _activeHouseholdCode || '').trim().toUpperCase();
   if (!normalized || !heroId) return false;
-  const [firestoreMod, fb] = await Promise.all([
-    import('firebase/firestore'),
-    firestoreOverride ? Promise.resolve(null) : _loadFirebaseConfig()
-  ]);
+  let firestoreMod;
+  let fb;
+  try {
+    [firestoreMod, fb] = await Promise.all([
+      import('firebase/firestore'),
+      firestoreOverride ? Promise.resolve(null) : _loadFirebaseConfig()
+    ]);
+  } catch (err) {
+    console.warn('[ledgerClient] Firestore SDK unavailable for profile update:', err?.message || err);
+    return false;
+  }
   const activeDb = firestoreOverride || (fb?.isFirebaseAvailable ? fb.db : null);
   if (!activeDb || typeof firestoreMod.doc !== 'function' || typeof firestoreMod.updateDoc !== 'function') return false;
 

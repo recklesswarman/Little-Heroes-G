@@ -3,6 +3,7 @@ import { store } from './state/store.js';
 import { captureFieldDrafts, restoreFieldDrafts } from './utils/fieldDrafts.js';
 import { initTactileSoundEngine } from './audio/sfx.js';
 import { bootstrapCloudServices } from './services/cloudBootstrap.js';
+import { preloadDeferredCatalogs } from './state/storeCatalogs.js';
 
 // Layout Components (always-visible shell only; modals & widgets load lazily via modalRegistry)
 import { renderTopHeader, attachTopHeaderListeners } from './components/TopHeader.js';
@@ -11,6 +12,7 @@ import {
   loadedModal,
   loadModal,
   requestModal,
+  modalLoadFailed,
   initLazyModalEventBridges,
   renderLiveRexShellPlaceholder,
   attachLiveRexShellListener
@@ -365,12 +367,22 @@ function _renderAppInternal() {
   if ((!state.isAuthenticated || !state.isHouseholdConfigured) && !isDirectPreview) {
     const landingAuth = loadedModal('landing_auth');
     if (!landingAuth) {
+      // The sign-in screen is its own file. If it can't be fetched (offline on a device
+      // that never loaded it), say so instead of spinning forever.
+      const landingFailed = modalLoadFailed('landing_auth');
       app.innerHTML = `
         <div class="min-h-screen bg-slate-950 flex flex-col items-center justify-center p-6 text-center select-none animate-fade-in font-body">
-          <div class="text-5xl mb-3 animate-bounce" role="img" aria-label="Rex">🦖</div>
-          <h2 class="font-headline text-xl font-black text-white tracking-tight">Opening Little Hero Adventures...</h2>
+          <div class="text-5xl mb-3 ${landingFailed ? '' : 'animate-bounce'}" role="img" aria-label="Rex">🦖</div>
+          <h2 class="font-headline text-xl font-black text-white tracking-tight">${landingFailed ? "Can't open sign-in right now" : 'Opening Little Hero Adventures...'}</h2>
+          ${landingFailed ? `
+            <p class="text-sm text-slate-300 mt-2 max-w-xs">Check the internet connection. Sign-in opens by itself when the connection is back.</p>
+            <button id="landing-retry-btn" type="button" class="mt-4 min-h-[44px] px-5 py-2 rounded-xl bg-primary text-on-primary font-headline font-black text-sm">Try again</button>
+          ` : ''}
         </div>
       `;
+      document.getElementById('landing-retry-btn')?.addEventListener('click', () => {
+        window.location.reload();
+      });
       requestModal('landing_auth', renderApp);
       restoreFocusedFieldState(savedFocusedField);
       return;
@@ -796,6 +808,15 @@ window.addEventListener('popstate', () => {
 // Stage 1: Initial Shell / Dashboard Render (from localStorage, before cloud SDKs download)
 cancelScheduledRender();
 renderApp();
+
+// Deferred catalogs (bosses, gear, furniture, learning games, workouts...) load right after
+// the first paint: Dashboard actions use them too, so they can't wait for their screens.
+const scheduleIdle = typeof window !== 'undefined' && typeof window.requestIdleCallback === 'function'
+  ? (fn) => window.requestIdleCallback(fn, { timeout: 2000 })
+  : (fn) => setTimeout(fn, 0);
+scheduleIdle(() => {
+  preloadDeferredCatalogs().catch(() => {});
+});
 
 // Stage 2: Post-Paint Async Cloud Bootstrap (Firebase Auth + Firestore Real-Time Sync)
 Promise.resolve().then(() => {

@@ -19,7 +19,10 @@ import { gzipSync } from 'node:zlib';
 
 const ROOT = process.cwd();
 const DIST_ASSETS = path.join(ROOT, 'dist', 'assets');
-const MAX_ENTRY_GZIP_KB = 200;
+// origin/main before the split shipped a ~620 KiB gzip entry chunk (Firebase SDKs, every
+// modal and catalog). After the split it is ~200 KiB. 240 KiB leaves room for normal
+// feature growth while still failing loudly if Firebase or the closed modals creep back in.
+const MAX_ENTRY_GZIP_KB = 240;
 
 let failures = 0;
 async function test(name, fn) {
@@ -134,5 +137,28 @@ await test('src/main.js preserves two-stage bootstrap, 1200ms auth gate, preload
   assert.ok(main.includes("'vite:preloadError'"), 'preserves Vite preload recovery');
 });
 
-console.log(`\nBUNDLE BUDGET RESULTS: ${5 - failures} PASSED, ${failures} FAILED`);
+await test('lazy chunks that fail to load (offline, never cached) degrade gracefully and retry', () => {
+  const bootstrap = readFileSync(path.join(ROOT, 'src/services/cloudBootstrap.js'), 'utf8');
+  assert.ok(/bootstrapPromise = null;/.test(bootstrap), 'a failed cloud bootstrap is not remembered');
+  assert.ok(/addEventListener\('online'/.test(bootstrap), 'a failed cloud bootstrap retries when the device comes back online');
+  assert.ok(
+    bootstrap.indexOf('storyEngineHelpersReady()') !== -1 &&
+      bootstrap.indexOf('storyEngineHelpersReady()') < bootstrap.indexOf("import('./firestoreSyncService.js')"),
+    'cloud sync and auth wait for the real story/meal-plan merge helpers'
+  );
+
+  const registry = readFileSync(path.join(ROOT, 'src/components/modalRegistry.js'), 'utf8');
+  assert.ok(registry.includes('RETRY_AFTER_FAILURE_MS'), 'a modal that failed to load is not re-requested on every render');
+  assert.ok(registry.includes('export function modalLoadFailed('), 'main.js can tell a failed sign-in load from a slow one');
+
+  const catalogs = readFileSync(path.join(ROOT, 'src/state/storeCatalogs.js'), 'utf8');
+  assert.ok(catalogs.includes('export function preloadDeferredCatalogs('), 'deferred catalogs can be preloaded after first paint');
+  const main = readFileSync(path.join(ROOT, 'src/main.js'), 'utf8');
+  assert.ok(main.includes('preloadDeferredCatalogs()'), 'main.js preloads deferred catalogs after the first paint');
+
+  const ledger = readFileSync(path.join(ROOT, 'src/services/ledgerClient.js'), 'utf8');
+  assert.ok(ledger.includes('_asUnavailable(err)'), 'a Firebase chunk load failure keeps ledger writes in the outbox');
+});
+
+console.log(`\nBUNDLE BUDGET RESULTS: ${6 - failures} PASSED, ${failures} FAILED`);
 process.exit(failures ? 1 : 0);

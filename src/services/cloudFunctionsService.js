@@ -31,18 +31,28 @@ class CloudFunctionsService {
     this._functionsLoaded = true;
   }
 
+  // Loads the Functions SDK on first use. A failed load (offline before the chunk was
+  // ever cached) returns null so callers take their offline fallback, and is retried
+  // on the next call instead of being remembered.
   async _getCallable(name) {
-    if (!this._functionsLoaded) {
-      const [fnInstance, fnMod] = await Promise.all([
-        getFirebaseFunctions(),
-        import("firebase/functions")
-      ]);
-      this._functionsInstance = fnInstance;
-      this._httpsCallable = fnMod?.httpsCallable || null;
-      this._functionsLoaded = true;
-    } else if (this._functionsInstance && !this._httpsCallable) {
-      const fnMod = await import("firebase/functions");
-      this._httpsCallable = fnMod?.httpsCallable || null;
+    try {
+      if (!this._functionsLoaded) {
+        const [fnInstance, fnMod] = await Promise.all([
+          getFirebaseFunctions(),
+          import("firebase/functions")
+        ]);
+        this._httpsCallable = fnMod?.httpsCallable || null;
+        if (fnInstance) {
+          this._functionsInstance = fnInstance;
+          this._functionsLoaded = true;
+        }
+      } else if (this._functionsInstance && !this._httpsCallable) {
+        const fnMod = await import("firebase/functions");
+        this._httpsCallable = fnMod?.httpsCallable || null;
+      }
+    } catch (err) {
+      console.warn("Cloud Functions SDK unavailable (offline mode):", err?.message || err);
+      return null;
     }
     if (!this._functionsInstance || typeof this._httpsCallable !== 'function') {
       return null;

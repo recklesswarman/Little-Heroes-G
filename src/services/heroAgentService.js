@@ -1,11 +1,12 @@
 import { speakCompanion } from "./voiceService.js";
 import { store } from "../state/store.js";
 import { registerCatalog } from "../state/storeCatalogs.js";
-import { PATH_OF_VALOR_WAYPOINTS } from "../data/worldMapData.js";
+import * as worldMapMod from "../data/worldMapData.js";
 import * as dynamicWaypointsMod from "../utils/dynamicWaypoints.js";
 import { getPetById, PETS_DATABASE } from "../data/petsData.js";
 
-registerCatalog("worldMap", { PATH_OF_VALOR_WAYPOINTS });
+// Register the whole module: the store also reads SECRET_SHRINES from this catalog.
+registerCatalog("worldMap", worldMapMod);
 registerCatalog("dynamicWaypoints", dynamicWaypointsMod);
 import { askRexAgent, applyRexActions } from './rexAgentClient.js';
 import { rexUrl } from "./serverApi.js";
@@ -76,7 +77,7 @@ export function buildAppState(heroId) {
 
   // Quest progress snapshot derived from live per-hero daily task completions
   // (the same per-child waypoints the World Adventure Map shows today)
-  const waypoints = store.getDynamicWaypoints?.(hero) || PATH_OF_VALOR_WAYPOINTS;
+  const waypoints = store.getDynamicWaypoints?.(hero) || worldMapMod.PATH_OF_VALOR_WAYPOINTS;
   const completedQuestIds = waypoints
     .filter(wp => (store.getTaskCompletionsToday?.(wp.choreId || wp.choreKey, effectiveHeroId) || []).length > 0)
     .map(wp => wp.id);

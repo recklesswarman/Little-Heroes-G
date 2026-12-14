@@ -118,6 +118,33 @@ export function preloadStoryEngineHelpers() {
   ]);
 }
 
+/** True once every helper the cloud merge needs (story memory/controls, meal plan) is loaded. */
+export function storyEngineHelpersReady() {
+  return Boolean(getCatalog('storyMemory') && getCatalog('storyControls') && getCatalog('mealPlan'));
+}
+
+export const DEFERRED_CATALOG_KEYS = Object.freeze(Object.keys(LOADERS));
+
+let retryOnOnlineWired = false;
+
+/**
+ * Loads every deferred catalog in the background after the first paint. The store's
+ * Dashboard paths (chore rewards with gear buffs, workouts, boss rotation, learning
+ * game progress) read these catalogs too, so they must not wait for the matching
+ * screen to be opened. Loading them once while online also puts the chunks in the
+ * service worker's runtime cache for later offline launches. A catalog that fails to
+ * load (offline before it was ever cached) is retried when the device comes back online.
+ */
+export function preloadDeferredCatalogs() {
+  if (!retryOnOnlineWired && typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+    retryOnOnlineWired = true;
+    window.addEventListener('online', () => {
+      if (DEFERRED_CATALOG_KEYS.some((key) => !registry.has(key))) preloadDeferredCatalogs();
+    });
+  }
+  return Promise.all(DEFERRED_CATALOG_KEYS.map((key) => ensureCatalog(key)));
+}
+
 // In Node.js test environments (dead-code eliminated in Vite browser builds),
 // pre-warm storyEngine helpers so hot sync paths don't pay first-require latency.
 if (typeof import.meta.env === 'undefined' && typeof process !== 'undefined' && process.versions?.node) {

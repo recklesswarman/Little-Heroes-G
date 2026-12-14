@@ -24,7 +24,11 @@ const STORAGE_ATTRIBUTION_METADATA = {
 let _storageSdkPromise = null;
 function loadStorageSdk() {
   if (!_storageSdkPromise) {
-    _storageSdkPromise = import("firebase/storage");
+    _storageSdkPromise = import("firebase/storage").catch((err) => {
+      // Retry on the next upload instead of remembering an offline chunk failure.
+      _storageSdkPromise = null;
+      throw err;
+    });
   }
   return _storageSdkPromise;
 }
