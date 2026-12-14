@@ -29,6 +29,7 @@ import {
   sanitizeInterestTag,
   sanitizeReadingLevel,
   sanitizeFocusHabits,
+  mapDifficultyToReadingLevel,
   mapSuggestedHabitToSlug,
   formatFocusHabitLabel,
   resolveEffectiveFocusHabits
@@ -148,6 +149,20 @@ function flashFeedback(id, text, { error = false, ms = 3500 } = {}) {
 }
 
 let isAddKidModalOpen = false;
+let newKidPersonalizationDraft = {
+  readingLevel: 'early',
+  readingLevelCustomized: false,
+  focusHabits: [],
+  interests: []
+};
+function resetNewKidPersonalizationDraft() {
+  newKidPersonalizationDraft = {
+    readingLevel: 'early',
+    readingLevelCustomized: false,
+    focusHabits: [],
+    interests: []
+  };
+}
 let isAddParentModalOpen = false;
 let addParentSubmitting = false;
 let addParentError = '';
@@ -4438,6 +4453,77 @@ function renderAddKidModal() {
               controlHtml: `<input type="number" id="new-kid-points" value="0" min="0" class="w-full bg-surface-container-high border-2 border-surface-container-highest rounded-xl px-4 py-2.5 text-sm font-bold text-tertiary focus:border-tertiary" />`
             })}
           </div>
+
+          <!-- Optional Reading Level (Auto-mapped from Learning Difficulty) -->
+          <div>
+            <div class="flex items-center justify-between mb-1">
+              <label class="block text-xs font-black text-on-surface-variant uppercase">Reading Level</label>
+              <span class="text-[10px] font-bold text-secondary">Auto-matched to tier</span>
+            </div>
+            <div class="grid grid-cols-3 gap-2">
+              ${READING_LEVEL_OPTIONS.map((lvl) => {
+                const checked = sanitizeReadingLevel(newKidPersonalizationDraft.readingLevel) === lvl.id;
+                return `
+                  <label class="flex flex-col items-center justify-center p-2.5 rounded-xl border-2 cursor-pointer text-center new-reading-choice-label ${checked ? 'border-primary bg-primary/20 text-primary' : 'border-surface-container-highest bg-surface-container-high text-on-surface-variant'}">
+                    <input type="radio" name="new-kid-reading" value="${lvl.id}" class="hidden" ${checked ? 'checked' : ''} />
+                    <span class="text-xs font-black">${lvl.label}</span>
+                    <span class="text-[9px] font-bold">${lvl.shortDesc}</span>
+                  </label>
+                `;
+              }).join('')}
+            </div>
+          </div>
+
+          <!-- Optional Focus Habits -->
+          <div>
+            <div class="flex items-center justify-between mb-1">
+              <label class="block text-xs font-black text-on-surface-variant uppercase">Focus Habits (Optional)</label>
+              <span class="text-[10px] font-bold text-on-surface-variant">Max ${MAX_HERO_FOCUS_HABITS}</span>
+            </div>
+            <div class="flex flex-wrap gap-2" id="new-kid-focus-habits-group">
+              ${HERO_FOCUS_HABIT_OPTIONS.map((opt) => {
+                const isSelected = newKidPersonalizationDraft.focusHabits.includes(opt.id);
+                return `
+                  <button
+                    type="button"
+                    data-new-habit="${opt.id}"
+                    data-active="${isSelected ? 'true' : 'false'}"
+                    class="new-kid-habit-chip px-3 py-1.5 rounded-full text-xs font-bold border transition-all ${
+                      isSelected
+                        ? 'bg-primary/20 border-primary text-primary'
+                        : 'bg-surface-container-high border-surface-container-highest text-on-surface-variant hover:text-inverse-surface'
+                    }"
+                  >${opt.emoji} ${opt.label}${isSelected ? ' ✓' : ''}</button>
+                `;
+              }).join('')}
+            </div>
+          </div>
+
+          <!-- Optional Adventure Interests -->
+          <div>
+            <div class="flex items-center justify-between mb-1">
+              <label for="new-kid-add-interest-input" class="block text-xs font-black text-on-surface-variant uppercase">Adventure Interests (Optional)</label>
+              <span class="text-[10px] font-bold text-on-surface-variant">Max ${MAX_HERO_INTERESTS} tags</span>
+            </div>
+            <div class="flex flex-wrap gap-1.5 mb-2" id="new-kid-interests-container">
+              ${sanitizeInterests(newKidPersonalizationDraft.interests).map((tag) => `
+                <span class="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-surface-container-high border border-surface-container-highest text-xs font-bold text-inverse-surface">
+                  <span>${escapeHtml(tag)}</span>
+                  <button type="button" class="new-kid-remove-interest-btn text-on-surface-variant hover:text-error leading-none" data-interest="${escapeHtml(tag)}" aria-label="Remove ${escapeHtml(tag)}">×</button>
+                </span>
+              `).join('')}
+            </div>
+            <div class="flex items-center gap-2">
+              <input
+                type="text"
+                id="new-kid-add-interest-input"
+                maxlength="${MAX_HERO_INTEREST_LENGTH}"
+                placeholder="e.g. Dinosaurs, Space, Soccer"
+                class="flex-1 bg-surface-container-high border-2 border-surface-container-highest rounded-xl px-3 py-2 text-xs font-bold text-inverse-surface focus:border-secondary"
+              />
+              <button type="button" id="new-kid-add-interest-btn" class="px-3.5 py-2 rounded-xl bg-surface-container-high hover:bg-surface-bright border border-surface-container-highest text-xs font-black text-inverse-surface">Add</button>
+            </div>
+          </div>
         </div>
 
         <div class="flex gap-2.5 pt-3 border-t border-surface-container-highest">
@@ -5427,10 +5513,14 @@ export function attachParentPortalListeners() {
       const reportHero = state.heroes.find((h) => h.id === heroId);
       if (!reportHero) return;
       const draft = getOrInitSteeringDraft(reportHero, state.parentSettings);
+      const nextReadingLevel = sanitizeReadingLevel(draft.readingLevel);
       const patch = {
         focusHabits: sanitizeFocusHabits(draft.focusHabits),
         gameDifficulty: draft.gameDifficulty,
-        readingLevel: sanitizeReadingLevel(draft.readingLevel),
+        readingLevel: nextReadingLevel,
+        readingLevelCustomized:
+          Boolean(reportHero.readingLevelCustomized) ||
+          nextReadingLevel !== mapDifficultyToReadingLevel(draft.gameDifficulty || 'medium'),
         interests: sanitizeInterests(draft.interests)
       };
       store.editHero(reportHero.id, patch);
@@ -5642,6 +5732,7 @@ export function attachParentPortalListeners() {
     openAddKidBtn.addEventListener('click', () => {
       isAddKidModalOpen = true;
       selectedAvatarUrl = KID_AVATARS[0].url;
+      resetNewKidPersonalizationDraft();
       Sound.click();
       store.notify();
     });
@@ -5727,10 +5818,131 @@ export function attachParentPortalListeners() {
         if (input.value === 'easy') label.classList.add('border-primary', 'bg-primary/15');
         else if (input.value === 'hard') label.classList.add('border-error', 'bg-error/15');
         else label.classList.add('border-secondary', 'bg-secondary/15');
+
+        if (!newKidPersonalizationDraft.readingLevelCustomized) {
+          const mapped = mapDifficultyToReadingLevel(input.value);
+          newKidPersonalizationDraft.readingLevel = mapped;
+          document.querySelectorAll('.new-reading-choice-label').forEach((rl) => {
+            const rInput = rl.querySelector('input[name="new-kid-reading"]');
+            const isMatch = rInput && rInput.value === mapped;
+            if (rInput) rInput.checked = Boolean(isMatch);
+            rl.classList.toggle('border-primary', Boolean(isMatch));
+            rl.classList.toggle('bg-primary/20', Boolean(isMatch));
+            rl.classList.toggle('text-primary', Boolean(isMatch));
+            rl.classList.toggle('border-surface-container-highest', !isMatch);
+            rl.classList.toggle('bg-surface-container-high', !isMatch);
+            rl.classList.toggle('text-on-surface-variant', !isMatch);
+          });
+        }
       }
       Sound.click();
     });
   });
+
+  document.querySelectorAll('.new-reading-choice-label').forEach((label) => {
+    label.addEventListener('click', () => {
+      document.querySelectorAll('.new-reading-choice-label').forEach((l) => {
+        l.classList.remove('border-primary', 'bg-primary/20', 'text-primary');
+        l.classList.add('border-surface-container-highest', 'bg-surface-container-high', 'text-on-surface-variant');
+      });
+      const input = label.querySelector('input[name="new-kid-reading"]');
+      if (input) {
+        input.checked = true;
+        const diffInput = document.querySelector('input[name="new-kid-diff"]:checked');
+        const currentDiff = diffInput ? diffInput.value : 'medium';
+        const cleanReading = sanitizeReadingLevel(input.value, mapDifficultyToReadingLevel(currentDiff));
+        newKidPersonalizationDraft.readingLevel = cleanReading;
+        newKidPersonalizationDraft.readingLevelCustomized =
+          cleanReading !== mapDifficultyToReadingLevel(currentDiff);
+        label.classList.remove('border-surface-container-highest', 'bg-surface-container-high', 'text-on-surface-variant');
+        label.classList.add('border-primary', 'bg-primary/20', 'text-primary');
+      }
+      Sound.click();
+    });
+  });
+
+  document.querySelectorAll('.new-kid-habit-chip').forEach((chip) => {
+    chip.addEventListener('click', () => {
+      const slug = chip.getAttribute('data-new-habit');
+      if (!slug) return;
+      const current = sanitizeFocusHabits(newKidPersonalizationDraft.focusHabits);
+      const isSelected = current.includes(slug);
+      newKidPersonalizationDraft.focusHabits = isSelected
+        ? current.filter((h) => h !== slug)
+        : sanitizeFocusHabits([...current, slug]);
+      const nowActive = newKidPersonalizationDraft.focusHabits.includes(slug);
+      chip.setAttribute('data-active', nowActive ? 'true' : 'false');
+      chip.className = `new-kid-habit-chip px-3 py-1.5 rounded-full text-xs font-bold border transition-all ${
+        nowActive
+          ? 'bg-primary/20 border-primary text-primary'
+          : 'bg-surface-container-high border-surface-container-highest text-on-surface-variant hover:text-inverse-surface'
+      }`;
+      const opt = HERO_FOCUS_HABIT_OPTIONS.find((h) => h.id === slug);
+      if (opt) chip.textContent = `${opt.emoji} ${opt.label}${nowActive ? ' ✓' : ''}`;
+      Sound.click();
+    });
+  });
+
+  const renderNewKidInterestChips = () => {
+    const container = document.getElementById('new-kid-interests-container');
+    if (!container) return;
+    container.innerHTML = sanitizeInterests(newKidPersonalizationDraft.interests)
+      .map(
+        (tag) => `
+          <span class="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-surface-container-high border border-surface-container-highest text-xs font-bold text-inverse-surface">
+            <span>${escapeHtml(tag)}</span>
+            <button type="button" class="new-kid-remove-interest-btn text-on-surface-variant hover:text-error leading-none" data-interest="${escapeHtml(tag)}" aria-label="Remove ${escapeHtml(tag)}">×</button>
+          </span>
+        `
+      )
+      .join('');
+    container.querySelectorAll('.new-kid-remove-interest-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const tag = btn.getAttribute('data-interest') || '';
+        newKidPersonalizationDraft.interests = sanitizeInterests(
+          newKidPersonalizationDraft.interests.filter((t) => t.toLowerCase() !== tag.toLowerCase())
+        );
+        Sound.click();
+        renderNewKidInterestChips();
+      });
+    });
+  };
+  document.querySelectorAll('.new-kid-remove-interest-btn').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const tag = btn.getAttribute('data-interest') || '';
+      newKidPersonalizationDraft.interests = sanitizeInterests(
+        newKidPersonalizationDraft.interests.filter((t) => t.toLowerCase() !== tag.toLowerCase())
+      );
+      Sound.click();
+      renderNewKidInterestChips();
+    });
+  });
+
+  const newKidInterestInput = document.getElementById('new-kid-add-interest-input');
+  const newKidAddInterestBtn = document.getElementById('new-kid-add-interest-btn');
+  const addNewKidInterestFromInput = () => {
+    if (!newKidInterestInput) return;
+    const clean = sanitizeInterestTag(newKidInterestInput.value);
+    if (!clean) return;
+    newKidPersonalizationDraft.interests = sanitizeInterests([
+      ...newKidPersonalizationDraft.interests,
+      clean
+    ]);
+    newKidInterestInput.value = '';
+    Sound.click();
+    renderNewKidInterestChips();
+  };
+  if (newKidAddInterestBtn) {
+    newKidAddInterestBtn.addEventListener('click', addNewKidInterestFromInput);
+  }
+  if (newKidInterestInput) {
+    newKidInterestInput.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        addNewKidInterestFromInput();
+      }
+    });
+  }
 
   const submitAddKidBtn = document.getElementById('add-kid-submit-btn');
   if (submitAddKidBtn) {
@@ -5740,6 +5952,15 @@ export function attachParentPortalListeners() {
       const avatar = safeImageUrl(document.getElementById('new-kid-avatar-val')?.value || selectedAvatarUrl, KID_AVATARS[0].url);
       const diffInput = document.querySelector('input[name="new-kid-diff"]:checked');
       const diff = diffInput ? diffInput.value : 'medium';
+      const readingInput = document.querySelector('input[name="new-kid-reading"]:checked');
+      const mappedReading = mapDifficultyToReadingLevel(diff);
+      const readingLevel = readingInput
+        ? sanitizeReadingLevel(readingInput.value, mappedReading)
+        : mappedReading;
+      const readingLevelCustomized =
+        Boolean(newKidPersonalizationDraft.readingLevelCustomized) || readingLevel !== mappedReading;
+      const focusHabits = sanitizeFocusHabits(newKidPersonalizationDraft.focusHabits);
+      const interests = sanitizeInterests(newKidPersonalizationDraft.interests);
       const coins = parseInt(document.getElementById('new-kid-coins')?.value || '50', 10);
       const points = parseInt(document.getElementById('new-kid-points')?.value || '0', 10);
 
@@ -5757,10 +5978,15 @@ export function attachParentPortalListeners() {
         role: role ? role.trim() : 'Dragon Explorer',
         avatar,
         gameDifficulty: diff,
+        readingLevel,
+        readingLevelCustomized,
+        focusHabits,
+        interests,
         coins,
         points
       });
 
+      resetNewKidPersonalizationDraft();
       isAddKidModalOpen = false;
       store.notify();
     });
@@ -5958,6 +6184,9 @@ export function attachParentPortalListeners() {
         avatar,
         gameDifficulty: diff,
         readingLevel,
+        readingLevelCustomized:
+          Boolean(editingKid.readingLevelCustomized) ||
+          readingLevel !== mapDifficultyToReadingLevel(diff || 'medium'),
         focusHabits,
         interests,
         level,

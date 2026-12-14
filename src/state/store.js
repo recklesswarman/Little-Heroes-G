@@ -11,7 +11,9 @@ import {
   sanitizeInterests,
   sanitizeReadingLevel,
   sanitizeFocusHabits,
-  resolveEffectiveFocusHabits
+  resolveEffectiveFocusHabits,
+  mapDifficultyToReadingLevel,
+  buildStarterHabitIslands
 } from '../../shared/heroPersonalization.js';
 import { PETS_DATABASE, getPetById, getPetArchetype, getPetBondBonus, SANCTUARY_TREATS, makePetSvg, getPetLevelData, calculatePetStatBonus, getDailyRotatingPetCoach, getWorkoutById } from '../data/petsData.js';
 import { ADVENTURE_GAMES } from '../data/learningGamesData.js';
@@ -1414,8 +1416,18 @@ class Store {
     return this.getOnboardingStage() === 'first_quest';
   }
 
-  // Complete onboarding: supports both 3-step hero setup wizard payload and progressive first-quest stage unlock
-  completeOnboarding({ name, avatar, gameDifficulty, petId, save = true } = {}) {
+  // Complete onboarding: supports both 4-step hero setup wizard payload and progressive first-quest stage unlock
+  completeOnboarding({
+    name,
+    avatar,
+    gameDifficulty,
+    readingLevel,
+    readingLevelCustomized,
+    focusHabits,
+    interests,
+    petId,
+    save = true
+  } = {}) {
     if (!this.state) return;
     if (!this.state.household || typeof this.state.household !== 'object') {
       this.state.household = { ...defaultState.household };
@@ -1427,6 +1439,9 @@ class Store {
       name !== undefined ||
       avatar !== undefined ||
       gameDifficulty !== undefined ||
+      readingLevel !== undefined ||
+      focusHabits !== undefined ||
+      interests !== undefined ||
       petId !== undefined;
 
     if (hasWizardPayload) {
@@ -1445,6 +1460,37 @@ class Store {
         hero.gameDifficulty = gameDifficulty;
         this.state.selectedHero.gameDifficulty = gameDifficulty;
       }
+      const effectiveDifficulty = hero.gameDifficulty || this.state.selectedHero.gameDifficulty || 'medium';
+      const mappedReadingLevel = mapDifficultyToReadingLevel(effectiveDifficulty);
+      const isCustomized =
+        readingLevelCustomized !== undefined
+          ? Boolean(readingLevelCustomized)
+          : Boolean(hero.readingLevelCustomized);
+      const resolvedReadingLevel =
+        readingLevel !== undefined
+          ? sanitizeReadingLevel(readingLevel, mappedReadingLevel)
+          : isCustomized
+            ? sanitizeReadingLevel(hero.readingLevel, mappedReadingLevel)
+            : mappedReadingLevel;
+      hero.readingLevel = resolvedReadingLevel;
+      this.state.selectedHero.readingLevel = resolvedReadingLevel;
+      hero.readingLevelCustomized = isCustomized;
+      this.state.selectedHero.readingLevelCustomized = isCustomized;
+
+      if (focusHabits !== undefined) {
+        const cleanFocusHabits = sanitizeFocusHabits(focusHabits);
+        hero.focusHabits = cleanFocusHabits;
+        this.state.selectedHero.focusHabits = [...cleanFocusHabits];
+        if (cleanFocusHabits.length > 0) {
+          this.state.habitIslands = buildStarterHabitIslands(cleanFocusHabits);
+        }
+      }
+      if (interests !== undefined) {
+        const cleanInterests = sanitizeInterests(interests);
+        hero.interests = cleanInterests;
+        this.state.selectedHero.interests = [...cleanInterests];
+      }
+
       hero.hasCompletedOnboarding = true;
       this.state.selectedHero.hasCompletedOnboarding = true;
 
@@ -1761,6 +1807,13 @@ class Store {
         : (Array.isArray(listHero?.practicedLetters) ? [...listHero.practicedLetters] : []),
       completionRate: sHero.completionRate ?? 100,
       gameDifficulty: sHero.gameDifficulty || 'medium',
+      readingLevel: sanitizeReadingLevel(
+        sHero.readingLevel ?? listHero?.readingLevel,
+        mapDifficultyToReadingLevel(sHero.gameDifficulty || listHero?.gameDifficulty || 'medium')
+      ),
+      readingLevelCustomized: Boolean(sHero.readingLevelCustomized ?? listHero?.readingLevelCustomized),
+      interests: sanitizeInterests(sHero.interests !== undefined ? sHero.interests : listHero?.interests),
+      focusHabits: sanitizeFocusHabits(sHero.focusHabits !== undefined ? sHero.focusHabits : listHero?.focusHabits),
       readingFont: Boolean(sHero.readingFont),
       equippedProfileTheme: sHero.equippedProfileTheme || 'theme_dragon_emerald',
       unlockedThemes: [...(sHero.unlockedThemes || ['theme_dragon_emerald'])],
@@ -8448,7 +8501,11 @@ class Store {
       this.state.selectedHero.stars = hero.stars ?? 0;
       this.state.selectedHero.practicedLetters = Array.isArray(hero.practicedLetters) ? [...hero.practicedLetters] : [];
       this.state.selectedHero.gameDifficulty = hero.gameDifficulty || 'medium';
-      this.state.selectedHero.readingLevel = sanitizeReadingLevel(hero.readingLevel);
+      this.state.selectedHero.readingLevel = sanitizeReadingLevel(
+        hero.readingLevel,
+        mapDifficultyToReadingLevel(hero.gameDifficulty || 'medium')
+      );
+      this.state.selectedHero.readingLevelCustomized = Boolean(hero.readingLevelCustomized);
       this.state.selectedHero.interests = sanitizeInterests(hero.interests);
       this.state.selectedHero.focusHabits = sanitizeFocusHabits(hero.focusHabits);
       this.state.selectedHero.readingFont = Boolean(hero.readingFont);
@@ -8530,7 +8587,8 @@ class Store {
     role = 'Adventurer',
     avatar,
     gameDifficulty = 'medium',
-    readingLevel = 'early',
+    readingLevel,
+    readingLevelCustomized = false,
     interests = [],
     focusHabits = [],
     level = 1,
@@ -8538,6 +8596,12 @@ class Store {
     points = 0
   }) {
     if (!name || !name.trim()) return;
+    const effectiveDifficulty = ['easy', 'medium', 'hard'].includes(gameDifficulty) ? gameDifficulty : 'medium';
+    const mappedReadingLevel = mapDifficultyToReadingLevel(effectiveDifficulty);
+    const resolvedReadingLevel =
+      readingLevel !== undefined
+        ? sanitizeReadingLevel(readingLevel, mappedReadingLevel)
+        : mappedReadingLevel;
     const newHero = {
       id: 'hero_' + Date.now() + '_' + Math.random().toString(36).slice(2, 8),
       name: name.trim(),
@@ -8558,8 +8622,9 @@ class Store {
       stars: 0,
       practicedLetters: [],
       completionRate: 100,
-      gameDifficulty: gameDifficulty || 'medium',
-      readingLevel: sanitizeReadingLevel(readingLevel),
+      gameDifficulty: effectiveDifficulty,
+      readingLevel: resolvedReadingLevel,
+      readingLevelCustomized: Boolean(readingLevelCustomized),
       interests: sanitizeInterests(interests),
       focusHabits: sanitizeFocusHabits(focusHabits),
       equippedProfileTheme: 'theme_dragon_emerald',
@@ -8608,6 +8673,7 @@ class Store {
     }
     if (updatedData.gameDifficulty !== undefined) hero.gameDifficulty = updatedData.gameDifficulty;
     if (updatedData.readingLevel !== undefined) hero.readingLevel = sanitizeReadingLevel(updatedData.readingLevel);
+    if (updatedData.readingLevelCustomized !== undefined) hero.readingLevelCustomized = Boolean(updatedData.readingLevelCustomized);
     if (updatedData.interests !== undefined) hero.interests = sanitizeInterests(updatedData.interests);
     if (updatedData.focusHabits !== undefined) hero.focusHabits = sanitizeFocusHabits(updatedData.focusHabits);
     if (updatedData.level !== undefined) hero.level = Math.max(1, Number(updatedData.level));
@@ -8637,7 +8703,13 @@ class Store {
       this.state.selectedHero.avatar = hero.avatar;
       if (hero.avatarDesign) this.state.selectedHero.avatarDesign = { ...hero.avatarDesign };
       this.state.selectedHero.gameDifficulty = hero.gameDifficulty;
-      this.state.selectedHero.readingLevel = sanitizeReadingLevel(hero.readingLevel);
+      this.state.selectedHero.readingLevel = sanitizeReadingLevel(
+        hero.readingLevel,
+        mapDifficultyToReadingLevel(hero.gameDifficulty || 'medium')
+      );
+      if (hero.readingLevelCustomized !== undefined) {
+        this.state.selectedHero.readingLevelCustomized = Boolean(hero.readingLevelCustomized);
+      }
       this.state.selectedHero.interests = sanitizeInterests(hero.interests);
       this.state.selectedHero.focusHabits = sanitizeFocusHabits(hero.focusHabits);
       this.state.selectedHero.level = hero.level;
@@ -8656,7 +8728,15 @@ class Store {
   }
 
   // Skip first-visit onboarding while keeping hasChosenStarterPet=false so Sanctuary still prompts
-  skipOnboarding({ name, avatar, gameDifficulty } = {}) {
+  skipOnboarding({
+    name,
+    avatar,
+    gameDifficulty,
+    readingLevel,
+    readingLevelCustomized,
+    focusHabits,
+    interests
+  } = {}) {
     const hero = this.state.heroes.find((h) => h.id === this.state.selectedHero.id) || this.state.selectedHero;
     if (!hero) return;
     const trimmedName = typeof name === 'string' ? name.trim() : '';
@@ -8672,6 +8752,37 @@ class Store {
       hero.gameDifficulty = gameDifficulty;
       this.state.selectedHero.gameDifficulty = gameDifficulty;
     }
+    const effectiveDifficulty = hero.gameDifficulty || this.state.selectedHero.gameDifficulty || 'medium';
+    const mappedReadingLevel = mapDifficultyToReadingLevel(effectiveDifficulty);
+    const isCustomized =
+      readingLevelCustomized !== undefined
+        ? Boolean(readingLevelCustomized)
+        : Boolean(hero.readingLevelCustomized);
+    const resolvedReadingLevel =
+      readingLevel !== undefined
+        ? sanitizeReadingLevel(readingLevel, mappedReadingLevel)
+        : isCustomized
+          ? sanitizeReadingLevel(hero.readingLevel, mappedReadingLevel)
+          : mappedReadingLevel;
+    hero.readingLevel = resolvedReadingLevel;
+    this.state.selectedHero.readingLevel = resolvedReadingLevel;
+    hero.readingLevelCustomized = isCustomized;
+    this.state.selectedHero.readingLevelCustomized = isCustomized;
+
+    if (focusHabits !== undefined) {
+      const cleanFocusHabits = sanitizeFocusHabits(focusHabits);
+      hero.focusHabits = cleanFocusHabits;
+      this.state.selectedHero.focusHabits = [...cleanFocusHabits];
+      if (cleanFocusHabits.length > 0) {
+        this.state.habitIslands = buildStarterHabitIslands(cleanFocusHabits);
+      }
+    }
+    if (interests !== undefined) {
+      const cleanInterests = sanitizeInterests(interests);
+      hero.interests = cleanInterests;
+      this.state.selectedHero.interests = [...cleanInterests];
+    }
+
     hero.hasCompletedOnboarding = true;
     this.state.selectedHero.hasCompletedOnboarding = true;
     this.saveState();
@@ -9371,7 +9482,17 @@ class Store {
    * Initialize a fresh, isolated household for a verified parent user.
    * Generates a unique 13-character sync code (HERO-XXXXXXXX) and starter habits.
    */
-  async initNewHousehold({ familyName, childName, avatar, parentUser }) {
+  async initNewHousehold({
+    familyName,
+    childName,
+    avatar,
+    parentUser,
+    gameDifficulty = 'medium',
+    readingLevel,
+    readingLevelCustomized = false,
+    focusHabits = [],
+    interests = []
+  }) {
     const randomCode = `HERO-${generateHouseholdCodeSuffix(8)}`;
     const user = parentUser || this.state.household?.parentUser;
 
@@ -9402,6 +9523,14 @@ class Store {
 
     const starterAvatar = avatar || KID_AVATARS[0].url;
     const heroName = (childName || 'Little Hero').trim();
+    const effectiveDifficulty = ['easy', 'medium', 'hard'].includes(gameDifficulty) ? gameDifficulty : 'medium';
+    const mappedReadingLevel = mapDifficultyToReadingLevel(effectiveDifficulty);
+    const resolvedReadingLevel =
+      readingLevel !== undefined
+        ? sanitizeReadingLevel(readingLevel, mappedReadingLevel)
+        : mappedReadingLevel;
+    const cleanFocusHabits = sanitizeFocusHabits(focusHabits);
+    const cleanInterests = sanitizeInterests(interests);
 
     const starterHero = {
       id: 'hero_1',
@@ -9424,7 +9553,11 @@ class Store {
       unlockedPetIds: ['1'],
       hasChosenStarterPet: true,
       habitatSlots: 1,
-      gameDifficulty: 'medium',
+      gameDifficulty: effectiveDifficulty,
+      readingLevel: resolvedReadingLevel,
+      readingLevelCustomized: Boolean(readingLevelCustomized),
+      interests: cleanInterests,
+      focusHabits: cleanFocusHabits,
       equippedProfileTheme: 'theme_dragon_emerald',
       unlockedThemes: ['theme_dragon_emerald'],
       equippedGear: {},
@@ -9473,57 +9606,8 @@ class Store {
     this.state.taskCompletionLogs = [];
     this.state.taskLedgerLogs = [];
 
-    // Clean starter habits (Dentist & Parent Approved)
-    this.state.habitIslands = [
-      {
-        id: 'brush_teeth_am',
-        title: 'Morning Toothbrush Quest',
-        subtitle: '2 min brush to banish morning sugar bugs',
-        icon: 'clean_hands',
-        points: 1,
-        tokens: 15,
-        type: 'hygiene',
-        category: 'hygiene',
-        targetPerDay: 1,
-        timeWindow: 'morning'
-      },
-      {
-        id: 'brush_teeth_pm',
-        title: 'Nighttime Toothbrush Quest',
-        subtitle: 'Defeat the Plaque Monster before bed',
-        icon: 'bedtime',
-        points: 1,
-        tokens: 15,
-        type: 'hygiene',
-        category: 'hygiene',
-        targetPerDay: 1,
-        timeWindow: 'evening'
-      },
-      {
-        id: 'clean_toys',
-        title: 'Tidy Toys & Hero Base',
-        subtitle: 'Put toys in bins and make bed neat',
-        icon: 'toys',
-        points: 2,
-        tokens: 20,
-        type: 'responsibility',
-        category: 'chores',
-        targetPerDay: 1,
-        timeWindow: 'anytime'
-      },
-      {
-        id: 'drink_water',
-        title: 'Hero Hydration Power-Up',
-        subtitle: 'Drink a glass of water to recharge energy',
-        icon: 'water_drop',
-        points: 1,
-        tokens: 10,
-        type: 'health',
-        category: 'health',
-        targetPerDay: 3,
-        timeWindow: 'anytime'
-      }
-    ];
+    // Starter habits generated from focusHabits (falls back to default 4 islands when empty)
+    this.state.habitIslands = buildStarterHabitIslands(cleanFocusHabits);
 
     this.state.isAuthenticated = true;
     this.state.isHouseholdConfigured = true;

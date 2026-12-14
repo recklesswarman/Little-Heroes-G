@@ -30,6 +30,204 @@ export const HERO_FOCUS_HABIT_OPTIONS = [
 
 export const ALLOWED_FOCUS_HABIT_SLUGS = new Set(HERO_FOCUS_HABIT_OPTIONS.map((h) => h.id));
 
+export const DIFFICULTY_TO_READING_LEVEL = {
+  easy: 'pre_reader',
+  medium: 'early',
+  hard: 'independent'
+};
+
+export const HERO_INTEREST_PRESETS = [
+  { label: 'Dinosaurs', emoji: '🦕' },
+  { label: 'Space', emoji: '🚀' },
+  { label: 'Soccer', emoji: '⚽' },
+  { label: 'Ocean Animals', emoji: '🐬' },
+  { label: 'Robots', emoji: '🤖' },
+  { label: 'Superheroes', emoji: '🦸' }
+];
+
+export const STARTER_HABIT_ISLAND_CATALOG = {
+  brushing_teeth: [
+    {
+      id: 'brush_teeth_am',
+      title: 'Morning Toothbrush Quest',
+      subtitle: '2 min brush to banish morning sugar bugs',
+      desc: '2 min brush to banish morning sugar bugs',
+      zone: 'Habit Islands',
+      icon: 'clean_hands',
+      points: 1,
+      tokens: 15,
+      coins: 15,
+      xp: 25,
+      type: 'hygiene',
+      category: 'hygiene',
+      targetPerDay: 1,
+      timeWindow: 'morning',
+      completed: false,
+      pointsApproved: false,
+      isAR: true
+    },
+    {
+      id: 'brush_teeth_pm',
+      title: 'Nighttime Toothbrush Quest',
+      subtitle: 'Defeat the Plaque Monster before bed',
+      desc: 'Defeat the Plaque Monster before bed',
+      zone: 'Habit Islands',
+      icon: 'bedtime',
+      points: 1,
+      tokens: 15,
+      coins: 15,
+      xp: 25,
+      type: 'hygiene',
+      category: 'hygiene',
+      targetPerDay: 1,
+      timeWindow: 'evening',
+      completed: false,
+      pointsApproved: false,
+      isAR: true
+    }
+  ],
+  cleaning_toys: [
+    {
+      id: 'clean_toys',
+      title: 'Tidy Toys & Hero Base',
+      subtitle: 'Put toys in bins and make bed neat',
+      desc: 'Put toys in bins and make bed neat',
+      zone: 'Habit Islands',
+      icon: 'toys',
+      points: 2,
+      tokens: 20,
+      coins: 20,
+      xp: 30,
+      type: 'responsibility',
+      category: 'chores',
+      targetPerDay: 1,
+      timeWindow: 'anytime',
+      completed: false,
+      pointsApproved: false
+    }
+  ],
+  healthy_meals: [
+    {
+      id: 'healthy_snack',
+      title: 'Eat Fruit or Veggie Snack',
+      subtitle: 'Crunch on apples, carrots, or berries for instant vitality',
+      desc: 'Crunch on apples, carrots, or berries for instant vitality',
+      zone: 'Habit Islands',
+      icon: 'nutrition',
+      points: 1,
+      tokens: 15,
+      coins: 15,
+      xp: 20,
+      type: 'health',
+      category: 'health',
+      targetPerDay: 1,
+      timeWindow: 'anytime',
+      completed: false,
+      pointsApproved: false
+    }
+  ],
+  drinking_water: [
+    {
+      id: 'drink_water',
+      title: 'Hero Hydration Power-Up',
+      subtitle: 'Drink a glass of water to recharge energy',
+      desc: 'Drink a glass of water to recharge energy',
+      zone: 'Habit Islands',
+      icon: 'water_drop',
+      points: 1,
+      tokens: 10,
+      coins: 10,
+      xp: 20,
+      type: 'health',
+      category: 'health',
+      targetPerDay: 3,
+      timeWindow: 'anytime',
+      completed: false,
+      pointsApproved: false
+    }
+  ],
+  reading_homework: [
+    {
+      id: 'reading_homework_habit',
+      title: 'Daily Reading & Story Quest',
+      subtitle: 'Read a story or practice phonics for 10-15 minutes',
+      desc: 'Read a story or practice phonics for 10-15 minutes',
+      zone: 'Habit Islands',
+      icon: 'menu_book',
+      points: 2,
+      tokens: 20,
+      coins: 20,
+      xp: 30,
+      type: 'learning',
+      category: 'learning',
+      targetPerDay: 1,
+      timeWindow: 'afternoon',
+      completed: false,
+      pointsApproved: false
+    }
+  ],
+  bedtime_rest: [
+    {
+      id: 'bedtime_wind_down',
+      title: 'Cozy Bedtime Wind-Down',
+      subtitle: 'Pajamas on, calm breathing, and ready for rest',
+      desc: 'Pajamas on, calm breathing, and ready for rest',
+      zone: 'Habit Islands',
+      icon: 'bedtime',
+      points: 2,
+      tokens: 15,
+      coins: 15,
+      xp: 25,
+      type: 'rest',
+      category: 'rest',
+      targetPerDay: 1,
+      timeWindow: 'evening',
+      completed: false,
+      pointsApproved: false
+    }
+  ]
+};
+
+export const DEFAULT_STARTER_HABIT_SLUGS = ['brushing_teeth', 'cleaning_toys', 'drinking_water'];
+
+export function mapDifficultyToReadingLevel(gameDifficulty, fallback = 'early') {
+  const normalized = typeof gameDifficulty === 'string' ? gameDifficulty.trim().toLowerCase() : '';
+  if (Object.prototype.hasOwnProperty.call(DIFFICULTY_TO_READING_LEVEL, normalized)) {
+    return DIFFICULTY_TO_READING_LEVEL[normalized];
+  }
+  return sanitizeReadingLevel(fallback, 'early');
+}
+
+export function buildStarterHabitIslands(focusHabits = []) {
+  const cleanSlugs = sanitizeFocusHabits(focusHabits);
+  const effectiveSlugs = cleanSlugs.length > 0 ? cleanSlugs : DEFAULT_STARTER_HABIT_SLUGS;
+  const seenIds = new Set();
+  const islands = [];
+
+  for (const slug of effectiveSlugs) {
+    const entries = STARTER_HABIT_ISLAND_CATALOG[slug];
+    if (!Array.isArray(entries)) continue;
+    for (const item of entries) {
+      if (!item || !item.id || seenIds.has(item.id)) continue;
+      seenIds.add(item.id);
+      islands.push({ ...item });
+    }
+  }
+
+  if (islands.length === 0) {
+    for (const slug of DEFAULT_STARTER_HABIT_SLUGS) {
+      for (const item of STARTER_HABIT_ISLAND_CATALOG[slug] || []) {
+        if (!seenIds.has(item.id)) {
+          seenIds.add(item.id);
+          islands.push({ ...item });
+        }
+      }
+    }
+  }
+
+  return islands;
+}
+
 export function sanitizeReadingLevel(value, fallback = 'early') {
   const normalized = typeof value === 'string' ? value.trim().toLowerCase() : '';
   return READING_LEVELS.includes(normalized) ? normalized : fallback;
