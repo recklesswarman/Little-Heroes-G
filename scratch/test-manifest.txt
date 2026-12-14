@@ -64,6 +64,7 @@ scratch/verify_daytime_story_chips.mjs
 scratch/verify_digital_rewards_complete_loop.mjs
 scratch/verify_dino_workout_e2e.mjs
 scratch/verify_direct_preview_routing.mjs
+scratch/verify_dirty_domain_single_pass_sync.mjs
 scratch/verify_domain_split_client.mjs
 scratch/verify_domain_sync_merge.mjs
 scratch/verify_domain_task_logs_bound.mjs
