@@ -47,7 +47,7 @@ console.log('🧪 Running Persistent Firestore Cache & Phased Boot Sync Verifica
 }
 
 // ---------------------------------------------------------------------------
-// 3. handleAuthUser short-circuits when firestoreSync is already subscribed to localCode
+// 3. handleAuthUser skips redundant join, link write, and saveState when already subscribed
 // ---------------------------------------------------------------------------
 {
   const state = store.getState();
@@ -65,17 +65,23 @@ console.log('🧪 Running Persistent Firestore Cache & Phased Boot Sync Verifica
 
   let lookupCalls = 0;
   let establishCalls = 0;
+  let joinCalls = 0;
   const origLookup = persistentLink.lookupHouseholdForUser.bind(persistentLink);
   const origEstablish = persistentLink.establishPersistentLink.bind(persistentLink);
   const origIsCurrent = persistentLink.isSessionCurrent?.bind(persistentLink);
+  const origJoin = firestoreSync.joinHousehold.bind(firestoreSync);
   const origCode = firestoreSync.currentCode;
   const origUnsub = firestoreSync.unsubscribe;
   const origSaveState = store.saveState.bind(store);
   let saveStateCalls = 0;
 
-  persistentLink.lookupHouseholdForUser = async () => { lookupCalls += 1; return null; };
+  persistentLink.lookupHouseholdForUser = async (key) => {
+    lookupCalls += 1;
+    return key === 'parent_uid_1' ? { householdCode: 'FAMBOOT1' } : null;
+  };
   persistentLink.establishPersistentLink = async () => { establishCalls += 1; };
-  persistentLink.isSessionCurrent = () => true;
+  persistentLink.isSessionCurrent = async () => true;
+  firestoreSync.joinHousehold = async () => { joinCalls += 1; };
   firestoreSync.currentCode = 'FAMBOOT1';
   firestoreSync.unsubscribe = () => {};
   store.saveState = (...args) => { saveStateCalls += 1; return origSaveState(...args); };
@@ -88,18 +94,20 @@ console.log('🧪 Running Persistent Firestore Cache & Phased Boot Sync Verifica
       photoURL: null,
       isAnonymous: false
     });
-    assert.equal(lookupCalls, 0, 'handleAuthUser must skip lookupHouseholdForUser when already subscribed');
+    assert.equal(lookupCalls, 2, 'handleAuthUser runs parallel UID + email lookups to detect cross-device household switches');
+    assert.equal(joinCalls, 0, 'handleAuthUser must skip joinHousehold when already subscribed to target household');
     assert.equal(establishCalls, 0, 'handleAuthUser must skip establishPersistentLink when session is current');
     assert.equal(saveStateCalls, 0, 'handleAuthUser must skip redundant synchronous saveState on unchanged returning boot');
   } finally {
     persistentLink.lookupHouseholdForUser = origLookup;
     persistentLink.establishPersistentLink = origEstablish;
     if (origIsCurrent) persistentLink.isSessionCurrent = origIsCurrent;
+    firestoreSync.joinHousehold = origJoin;
     firestoreSync.currentCode = origCode;
     firestoreSync.unsubscribe = origUnsub;
     store.saveState = origSaveState;
   }
-  console.log('  ✅ 3. handleAuthUser short-circuits redundant lookupHouseholdForUser & saveState on returning boot');
+  console.log('  ✅ 3. handleAuthUser skips redundant join, link write, and saveState on returning boot');
 }
 
 // ---------------------------------------------------------------------------

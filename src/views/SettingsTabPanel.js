@@ -375,8 +375,8 @@ function renderSecuritySection({ settings, enrolledPasskeys = [], enrolledPasske
                       Save PIN
                     </button>
                   </div>
-                  <span id="pin-save-feedback" role="status" class="text-[9px] font-bold text-primary text-center hidden">✓ PIN updated!</span>
-                  <span id="pin-save-error" role="alert" class="text-[9px] font-bold text-error text-center hidden"></span>
+                  <span id="pin-save-feedback" class="text-[9px] font-bold text-primary text-center hidden">✓ PIN updated!</span>
+                  <span id="pin-save-error" class="text-[9px] font-bold text-error text-center hidden"></span>
                 </div>
               </div>
 

@@ -151,7 +151,7 @@ console.log('🧪 Running boot coalesce, sync dedup, and storage trim checks...'
 }
 
 // ---------------------------------------------------------------------------
-// 4. persistentLink.establishPersistentLink throttling
+// 4. persistentLink.establishPersistentLink throttling & reload ownerHash
 // ---------------------------------------------------------------------------
 {
   let cloudSyncCalls = 0;
@@ -161,7 +161,7 @@ console.log('🧪 Running boot coalesce, sync dedup, and storage trim checks...'
   };
   try {
     persistentLink.saveLocalSession(null);
-    await persistentLink.establishPersistentLink({
+    const initialSession = await persistentLink.establishPersistentLink({
       userId: 'uid_parent_1',
       email: 'parent@example.com',
       displayName: 'Parent',
@@ -169,7 +169,12 @@ console.log('🧪 Running boot coalesce, sync dedup, and storage trim checks...'
     });
     assert.equal(cloudSyncCalls, 1, 'First establishPersistentLink writes to cloud');
 
-    // Repeat with same user/email/household within sliding window -> skipped!
+    const storedAfterEstablish = JSON.parse(localStorage.getItem('stitch_persistent_link_session'));
+    assert.equal(storedAfterEstablish.userId, undefined, 'localStorage must not store userId');
+    assert.equal(storedAfterEstablish.email, undefined, 'localStorage must not store email');
+    assert.ok(typeof storedAfterEstablish.ownerHash === 'string' && storedAfterEstablish.ownerHash.length === 64, 'localStorage must store 64-hex SHA-256 ownerHash');
+
+    // Repeat in-memory with same user/email/household within sliding window -> skipped!
     await persistentLink.establishPersistentLink({
       userId: 'uid_parent_1',
       email: 'PARENT@EXAMPLE.COM',
@@ -178,6 +183,53 @@ console.log('🧪 Running boot coalesce, sync dedup, and storage trim checks...'
     });
     assert.equal(cloudSyncCalls, 1, 'Matching active session skips redundant cloud writes');
 
+    // Simulate page reload (in-memory userId/email lost, only localStorage metadata loaded)
+    persistentLink.session = JSON.parse(localStorage.getItem('stitch_persistent_link_session'));
+    assert.equal(persistentLink.getSession().userId, undefined, 'Reloaded session starts without in-memory userId');
+    assert.equal(persistentLink.getSession().email, undefined, 'Reloaded session starts without in-memory email');
+
+    const reloadedSession = await persistentLink.establishPersistentLink({
+      userId: 'uid_parent_1',
+      email: 'PARENT@EXAMPLE.COM',
+      displayName: 'Parent',
+      householdCode: 'HERO-1111'
+    });
+    assert.equal(cloudSyncCalls, 1, 'Reloaded session for same parent triggers 0 cloud writes inside SLIDE_THROTTLE_MS');
+    assert.equal(reloadedSession.refreshToken, initialSession.refreshToken, 'Reloaded session for same parent preserves refreshToken');
+    assert.equal(reloadedSession.userId, 'uid_parent_1', 'Reloaded session restores userId in memory');
+    assert.equal(reloadedSession.email, 'PARENT@EXAMPLE.COM', 'Reloaded session restores email in memory');
+    const storedAfterReload = JSON.parse(localStorage.getItem('stitch_persistent_link_session'));
+    assert.equal(storedAfterReload.userId, undefined, 'localStorage still omits userId after reload restore');
+    assert.equal(storedAfterReload.email, undefined, 'localStorage still omits email after reload restore');
+
+    // Simulate reload past SLIDE_THROTTLE_MS -> preserves refreshToken while sliding window
+    const expiredThrottleMeta = JSON.parse(localStorage.getItem('stitch_persistent_link_session'));
+    expiredThrottleMeta.lastSlidAt = Date.now() - (31 * 60 * 1000);
+    persistentLink.session = expiredThrottleMeta;
+    const slidSession = await persistentLink.establishPersistentLink({
+      userId: 'uid_parent_1',
+      email: 'parent@example.com',
+      displayName: 'Parent',
+      householdCode: 'HERO-1111'
+    });
+    assert.equal(cloudSyncCalls, 2, 'Reloaded session past SLIDE_THROTTLE_MS slides window to cloud');
+    assert.equal(slidSession.refreshToken, initialSession.refreshToken, 'Reloaded session past SLIDE_THROTTLE_MS preserves refreshToken');
+
+    // Older localStorage entry without ownerHash -> fails once, mints fresh token, writes ownerHash
+    const legacyMeta = JSON.parse(localStorage.getItem('stitch_persistent_link_session'));
+    delete legacyMeta.ownerHash;
+    persistentLink.session = legacyMeta;
+    const upgradedSession = await persistentLink.establishPersistentLink({
+      userId: 'uid_parent_1',
+      email: 'parent@example.com',
+      displayName: 'Parent',
+      householdCode: 'HERO-1111'
+    });
+    assert.equal(cloudSyncCalls, 3, 'Legacy entry without ownerHash re-links once');
+    assert.notEqual(upgradedSession.refreshToken, initialSession.refreshToken, 'Legacy entry without ownerHash mints fresh refreshToken');
+    const storedAfterUpgrade = JSON.parse(localStorage.getItem('stitch_persistent_link_session'));
+    assert.ok(typeof storedAfterUpgrade.ownerHash === 'string' && storedAfterUpgrade.ownerHash.length === 64, 'Legacy entry writes ownerHash on re-link');
+
     // Switch household -> writes!
     await persistentLink.establishPersistentLink({
       userId: 'uid_parent_1',
@@ -185,11 +237,287 @@ console.log('🧪 Running boot coalesce, sync dedup, and storage trim checks...'
       displayName: 'Parent',
       householdCode: 'HERO-2222'
     });
-    assert.equal(cloudSyncCalls, 2, 'Switching household writes updated persistent link');
+    assert.equal(cloudSyncCalls, 4, 'Switching household writes updated persistent link');
   } finally {
     persistentLink.syncPersistentLinkToCloud = origSync;
   }
-  console.log('  ✅ persistentLink throttling passed');
+  console.log('  ✅ persistentLink reload ownerHash & throttling passed');
+}
+
+// ---------------------------------------------------------------------------
+// 5. lookupHouseholdForUser single email read & parallel syncPersistentLinkToCloud
+// ---------------------------------------------------------------------------
+{
+  const origApi = { ...persistentLink.firestoreApi };
+  try {
+    const requestedDocs = [];
+    let getDocCalls = 0;
+    persistentLink.firestoreApi = {
+      ...origApi,
+      ensureAuthReady: async () => null,
+      doc: (_db, col, id) => ({ col, id }),
+      getDoc: async (ref) => {
+        getDocCalls += 1;
+        requestedDocs.push(`${ref.col}/${ref.id}`);
+        return {
+          exists: () => ref.id === 'email_parent_example_com',
+          data: () => ({ householdCode: 'HERO-3333' })
+        };
+      }
+    };
+
+    const emailLookup = await persistentLink.lookupHouseholdForUser('Parent@Example.com');
+    assert.equal(getDocCalls, 1, 'lookupHouseholdForUser must issue exactly 1 getDoc for email addresses');
+    assert.deepEqual(requestedDocs, ['user_households/email_parent_example_com'], 'lookupHouseholdForUser must query email_<normalized> directly without raw email read');
+    assert.equal(emailLookup?.householdCode, 'HERO-3333', 'lookupHouseholdForUser returns matched householdCode');
+
+    // Verify syncPersistentLinkToCloud dispatches user_households and households writes in parallel
+    let resolveSetDoc;
+    let resolveUpdateDoc;
+    let setDocStarted = false;
+    let updateDocStarted = false;
+    let bothInFlightTogether = false;
+
+    persistentLink.firestoreApi = {
+      ...origApi,
+      ensureAuthReady: async () => null,
+      doc: (_db, col, id) => ({ col, id }),
+      setDoc: (ref) => {
+        if (ref.col === 'user_households') {
+          setDocStarted = true;
+          if (updateDocStarted) bothInFlightTogether = true;
+          return new Promise((resolve) => { resolveSetDoc = resolve; });
+        }
+        return Promise.resolve();
+      },
+      updateDoc: (ref) => {
+        if (ref.col === 'households') {
+          updateDocStarted = true;
+          if (setDocStarted) bothInFlightTogether = true;
+          return new Promise((resolve) => { resolveUpdateDoc = resolve; });
+        }
+        return Promise.resolve();
+      }
+    };
+
+    const syncPromise = persistentLink.syncPersistentLinkToCloud({
+      userId: 'uid_parallel_1',
+      email: 'parallel@example.com',
+      displayName: 'Parallel Parent',
+      householdCode: 'HERO-3333',
+      refreshToken: 'tok_parallel',
+      issuedAt: Date.now(),
+      lastSlidAt: Date.now(),
+      expiresAt: Date.now() + 60000
+    });
+
+    // Yield microtasks so the queued write, ensureAuthReady and both writes launch
+    for (let i = 0; i < 20 && !(setDocStarted && updateDocStarted); i++) await Promise.resolve();
+    assert.equal(setDocStarted, true, 'user_households setDoc must start');
+    assert.equal(updateDocStarted, true, 'households updateDoc must start before user_households setDoc resolves');
+    assert.equal(bothInFlightTogether, true, 'syncPersistentLinkToCloud must dispatch writes concurrently');
+
+    resolveSetDoc();
+    resolveUpdateDoc();
+    await syncPromise;
+  } finally {
+    persistentLink.firestoreApi = origApi;
+  }
+  console.log('  ✅ single-read email lookup & parallel cloud writes passed');
+}
+
+// ---------------------------------------------------------------------------
+// 6. Cloud link writes: newest wins, sign-out drops queued writes, unverified reloads wait,
+//    and a device clock that was ahead cannot keep the reload throttle on.
+// ---------------------------------------------------------------------------
+{
+  const origApi = { ...persistentLink.firestoreApi };
+  const writes = [];
+  const gates = [];
+  persistentLink.firestoreApi = {
+    ...origApi,
+    ensureAuthReady: async () => null,
+    doc: (_db, col, id) => ({ col, id }),
+    setDoc: (ref, data) => {
+      if (ref.col === 'user_households') {
+        return new Promise((resolve) => gates.push(() => { writes.push(data.householdCode); resolve(); }));
+      }
+      return Promise.resolve();
+    },
+    updateDoc: async () => {}
+  };
+  const flush = async () => {
+    for (let i = 0; i < 50; i++) {
+      await Promise.resolve();
+      while (gates.length) gates.shift()();
+    }
+  };
+  try {
+    persistentLink.clearSession();
+    const now = Date.now();
+    const base = { userId: 'uid_order_1', email: 'order@example.com', refreshToken: 'tok_order', issuedAt: now, lastSlidAt: now, expiresAt: now + 60000, status: 'linked' };
+
+    // An older session's write queued before a newer session must not land last.
+    const older = { ...base, householdCode: 'HERO-OLD1' };
+    persistentLink.saveLocalSession(older);
+    const p1 = persistentLink.syncPersistentLinkToCloud(older);
+    const newer = { ...base, householdCode: 'HERO-NEW1' };
+    persistentLink.saveLocalSession(newer);
+    const p2 = persistentLink.syncPersistentLinkToCloud(newer);
+    await flush();
+    await Promise.all([p1, p2]);
+    assert.deepEqual(writes, ['HERO-NEW1'], 'only the newest session is written');
+
+    // A write still queued at sign-out is dropped.
+    writes.length = 0;
+    const p3 = persistentLink.syncPersistentLinkToCloud(newer);
+    persistentLink.clearSession();
+    await flush();
+    await p3;
+    assert.deepEqual(writes, [], 'sign-out drops queued link writes');
+
+    // A parent link reloaded from localStorage (ownerHash, no uid yet) is not written under
+    // whoever is signed in until handleAuthUser has verified it.
+    const reloaded = { ...base, householdCode: 'HERO-NEW1', ownerHash: 'a'.repeat(64) };
+    delete reloaded.userId;
+    delete reloaded.email;
+    persistentLink.saveLocalSession(reloaded);
+    persistentLink.session = reloaded;
+    await persistentLink.syncPersistentLinkToCloud(reloaded);
+    await flush();
+    assert.deepEqual(writes, [], 'unverified reloaded parent link is not written');
+
+    // Clock skew: lastSlidAt in the future must not count as "recently slid".
+    const future = { ...base, householdCode: 'HERO-SKEW', lastSlidAt: now + 7 * 24 * 60 * 60 * 1000, expiresAt: now + 30 * 24 * 60 * 60 * 1000 };
+    persistentLink.saveLocalSession(future);
+    assert.equal(
+      await persistentLink.isSessionCurrent({ userId: 'uid_order_1', email: 'order@example.com', householdCode: 'HERO-SKEW' }),
+      false,
+      'a lastSlidAt in the future does not keep the throttle on'
+    );
+  } finally {
+    persistentLink.firestoreApi = origApi;
+    persistentLink.clearSession();
+  }
+  console.log('  ✅ ordered link writes, sign-out drop, unverified reload & clock-skew passed');
+}
+
+// ---------------------------------------------------------------------------
+// 7. firebaseAuth.handleAuthUser: parallel lookups always run (household switches made on
+//    another device are followed after a reload); the throttle only skips the link write.
+// ---------------------------------------------------------------------------
+{
+  const { firebaseAuth } = await import('../src/services/firebaseAuthService.js');
+  const { firestoreSync } = await import('../src/services/firestoreSyncService.js');
+  const origLookup = persistentLink.lookupHouseholdForUser;
+  const origEstablish = persistentLink.establishPersistentLink;
+  const origSyncToCloud = persistentLink.syncPersistentLinkToCloud;
+  const origJoin = firestoreSync.joinHousehold;
+  const origCurrentCode = firestoreSync.currentCode;
+  const origUnsub = firestoreSync.unsubscribe;
+
+  try {
+    // Seed a valid persistent link and simulate reload
+    persistentLink.syncPersistentLinkToCloud = async () => {};
+    await persistentLink.establishPersistentLink({
+      userId: 'uid_fast_1',
+      email: 'fast@example.com',
+      displayName: 'Fast Parent',
+      householdCode: 'HERO-5555'
+    });
+    persistentLink.session = JSON.parse(localStorage.getItem('stitch_persistent_link_session'));
+
+    let lookupCalls = 0;
+    let establishCalls = 0;
+    let joinCalls = 0;
+    let cloudCode = 'HERO-5555';
+    persistentLink.lookupHouseholdForUser = async (arg) => {
+      lookupCalls += 1;
+      return arg === 'uid_fast_1' ? { householdCode: cloudCode } : null;
+    };
+    persistentLink.establishPersistentLink = async (...args) => {
+      establishCalls += 1;
+      return origEstablish.apply(persistentLink, args);
+    };
+    firestoreSync.joinHousehold = async () => {
+      joinCalls += 1;
+    };
+
+    // Same household, link slid recently, already synced -> lookups run, no link write, no join
+    store.state.household.syncCode = 'HERO-5555';
+    firestoreSync.currentCode = 'HERO-5555';
+    firestoreSync.unsubscribe = () => {};
+    await firebaseAuth.handleAuthUser({ uid: 'uid_fast_1', email: 'fast@example.com', displayName: 'Fast Parent', isAnonymous: false });
+    assert.equal(lookupCalls, 2, 'UID and email lookups still run after a reload');
+    assert.equal(establishCalls, 0, 'reloaded link for the same parent and household is not re-written');
+    assert.equal(joinCalls, 0, 'no join when already synced');
+    assert.equal(persistentLink.getSession().userId, 'uid_fast_1', 'ownerHash check restored the parent in memory');
+
+    // The parent moved to another household on another device -> this device follows it
+    persistentLink.session = JSON.parse(localStorage.getItem('stitch_persistent_link_session'));
+    cloudCode = 'HERO-6666';
+    await firebaseAuth.handleAuthUser({ uid: 'uid_fast_1', email: 'fast@example.com', displayName: 'Fast Parent', isAnonymous: false });
+    assert.equal(store.getState().household.syncCode, 'HERO-6666', 'household switch made elsewhere is followed after reload');
+    assert.equal(joinCalls, 1, 'joins the new household once');
+    assert.equal(establishCalls, 1, 'link is re-written for the new household');
+    assert.equal(persistentLink.getSession().householdCode, 'HERO-6666');
+
+    // A malformed code in the cloud record is ignored rather than used in paths or the UI
+    persistentLink.clearSession();
+    store.state.household.syncCode = '';
+    firestoreSync.currentCode = null;
+    firestoreSync.unsubscribe = null;
+    persistentLink.lookupHouseholdForUser = async () => ({ householdCode: '<img src=x onerror=alert(1)>' });
+    await firebaseAuth.handleAuthUser({ uid: 'uid_bad_1', email: 'bad@example.com', displayName: 'Bad', isAnonymous: false });
+    assert.notEqual(store.getState().household.syncCode, '<IMG SRC=X ONERROR=ALERT(1)>', 'malformed household code is ignored');
+    assert.ok(!/[<>]/.test(store.getState().household.syncCode || ''), 'no markup in syncCode');
+
+    // Cold boot (no current session) -> parallel UID + email lookups, preferring UID match
+    persistentLink.clearSession();
+    store.state.household.syncCode = '';
+    let uidLookupStarted = false;
+    let emailLookupStarted = false;
+    let lookupsInParallel = false;
+    let resolveUid;
+    let resolveEmail;
+
+    persistentLink.lookupHouseholdForUser = (arg) => {
+      if (arg === 'uid_cold_1') {
+        uidLookupStarted = true;
+        if (emailLookupStarted) lookupsInParallel = true;
+        return new Promise((resolve) => { resolveUid = resolve; });
+      }
+      emailLookupStarted = true;
+      if (uidLookupStarted) lookupsInParallel = true;
+      return new Promise((resolve) => { resolveEmail = resolve; });
+    };
+
+    const coldPromise = firebaseAuth.handleAuthUser({
+      uid: 'uid_cold_1',
+      email: 'cold@example.com',
+      displayName: 'Cold Parent',
+      isAnonymous: false
+    });
+    await Promise.resolve();
+    await Promise.resolve();
+    assert.equal(uidLookupStarted, true, 'Cold boot starts UID lookup');
+    assert.equal(emailLookupStarted, true, 'Cold boot starts email lookup concurrently');
+    assert.equal(lookupsInParallel, true, 'Cold boot runs UID and email lookups in parallel');
+
+    resolveEmail({ householdCode: 'HERO-EMAIL' });
+    resolveUid({ householdCode: 'HERO-UID1' });
+    await coldPromise;
+    assert.equal(store.getState().household.syncCode, 'HERO-UID1', 'Cold boot prefers UID match over email match');
+  } finally {
+    persistentLink.lookupHouseholdForUser = origLookup;
+    persistentLink.establishPersistentLink = origEstablish;
+    persistentLink.syncPersistentLinkToCloud = origSyncToCloud;
+    firestoreSync.joinHousehold = origJoin;
+    firestoreSync.currentCode = origCurrentCode;
+    firestoreSync.unsubscribe = origUnsub;
+    persistentLink.clearSession();
+  }
+  console.log('  ✅ handleAuthUser parallel lookups, household-switch follow & code validation passed');
 }
 
 console.log('🎉 All boot coalesce, sync dedup, and storage trim checks passed!');
