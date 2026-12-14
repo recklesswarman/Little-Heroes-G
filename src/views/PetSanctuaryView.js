@@ -9,6 +9,7 @@
 
 import { store, PET_PRICE_COINS } from '../state/store.js';
 import { escapeHtml } from '../utils/escapeHtml.js';
+import { safeImageUrl } from '../utils/safeImageUrl.js';
 import { PETS_DATABASE, getPetArchetype, getPetBondBonus, getPetById, getPetLevelData, calculatePetStatBonus, getDailyRotatingPetCoach, DINO_WORKOUTS } from '../data/petsData.js';
 import { PET_GEAR_CATALOG, getGearHaloStyle, normalizeGearSlot, getGearItem, calculateActiveGearBuffs } from '../data/petGearStudioData.js';
 import { PetSanctuaryCanvas } from '../components/PetSanctuaryCanvas.js';
@@ -23,6 +24,12 @@ let expeditionInterval = null;
 let selectedRosterFilter = 'all';
 let selectedWardrobeCategory = 'masks';
 let isCareToolbarOpen = false; // Collapsible FAB state on mobile / side rail
+
+const SAFE_PET_KEY_RE = /^[a-z0-9_-]+$/i;
+function safePetKey(key) {
+  const trimmed = typeof key === 'string' ? key.trim() : '';
+  return SAFE_PET_KEY_RE.test(trimmed) ? trimmed : 'rex';
+}
 
 export function renderPetSanctuaryView() {
   const state = store.getState();
@@ -54,6 +61,8 @@ export function renderPetSanctuaryView() {
 
   // Unified 4-slot Hero Gear for this pet (string IDs via store.equippedPetGearMap)
   const equippedGear = store.getEquippedPetStudioGear(activePet.id);
+  const activePetFallbackAvatar = `assets/pets/${safePetKey(activePet.key)}.webp`;
+  const activePetAvatar = safeImageUrl(activePet.avatar, activePetFallbackAvatar);
 
   return `
     <div class="min-h-screen bg-surface-container-lowest text-on-background flex flex-col font-body select-none pb-24 sm:pb-28 animate-fade-in relative overflow-x-hidden">
@@ -75,7 +84,7 @@ export function renderPetSanctuaryView() {
 
           <div class="flex items-center gap-2">
             <div class="w-11 h-11 rounded-2xl bg-surface-container-high border-2 border-primary/50 flex items-center justify-center overflow-hidden shadow-inner p-1">
-              <img src="${activePet.avatar || `assets/pets/${activePet.key || 'rex'}.webp`}" alt="${escapeHtml(activePet.name)}" class="w-full h-full object-contain">
+              <img src="${escapeHtml(activePetAvatar)}" alt="${escapeHtml(activePet.name)}" class="w-full h-full object-contain">
             </div>
             <div class="flex flex-col">
               <div class="flex items-center gap-1.5">
@@ -152,7 +161,7 @@ export function renderPetSanctuaryView() {
           <!-- Habit Synergy Tag -->
           <div class="pointer-events-auto px-3 py-1 rounded-xl bg-surface-container/80 backdrop-blur-md border border-surface-container-highest text-on-surface text-[11px] font-bold flex items-center gap-1.5 shadow-sm">
             <span class="material-symbols-outlined text-xs text-secondary">verified</span>
-            <span>${activePet.perk || archetype.habitBonus || 'Bravery Boost: +10% Quest XP'}</span>
+            <span>${escapeHtml(activePet.perk || archetype.habitBonus || 'Bravery Boost: +10% Quest XP')}</span>
           </div>
         </div>
 
@@ -191,7 +200,7 @@ export function renderPetSanctuaryView() {
               type="button"
               id="magic-egg-pedestal" 
               class="btn-reset absolute z-20 bottom-8 px-6 py-4 rounded-3xl bg-surface-container/95 backdrop-blur-lg border-2 border-tertiary shadow-2xl flex flex-col items-center gap-2 animate-bounce cursor-pointer active:scale-95 transition-all max-w-xs"
-              data-egg-id="${egg.id}"
+              data-egg-id="${escapeHtml(egg.id)}"
               aria-label="Crack mysterious magic egg, ${remaining} tap${remaining === 1 ? '' : 's'} left"
             >
               <div class="relative w-16 h-20 flex items-center justify-center">
@@ -440,14 +449,14 @@ function renderFeedDrawer(pet, needs) {
             return `
             <button
               class="${outOfStock ? 'buy-treat-pack-btn' : 'feed-treat-btn'} flex flex-col items-center text-center p-3.5 rounded-2xl ${outOfStock ? 'bg-amber-950/40 border-amber-500/40 hover:bg-amber-950/60' : 'bg-surface-container-high hover:bg-surface-bright border-surface-container-highest'} border-2 active:scale-95 transition-all shadow-sm group"
-              data-treat-id="${treat.id}"
+              data-treat-id="${escapeHtml(treat.id)}"
             >
-              <span class="text-3xl sm:text-4xl group-hover:scale-110 transition-transform ${outOfStock ? 'grayscale opacity-60' : ''}">${outOfStock ? '🔒' : treat.emoji}</span>
-              <span class="font-headline font-black text-xs text-on-surface mt-2">${treat.name}</span>
+              <span class="text-3xl sm:text-4xl group-hover:scale-110 transition-transform ${outOfStock ? 'grayscale opacity-60' : ''}">${outOfStock ? '🔒' : escapeHtml(treat.emoji)}</span>
+              <span class="font-headline font-black text-xs text-on-surface mt-2">${escapeHtml(treat.name)}</span>
               ${
                 outOfStock
-                  ? `<span class="text-[10px] font-black text-amber-400 mt-0.5">🪙 Buy Pack: ${treat.costCoins}</span>`
-                  : `<span class="text-[10px] font-bold text-secondary mt-0.5">+${treat.hungerFill || treat.hunger || 25} Hunger</span>
+                  ? `<span class="text-[10px] font-black text-amber-400 mt-0.5">🪙 Buy Pack: ${escapeHtml(treat.costCoins)}</span>`
+                  : `<span class="text-[10px] font-bold text-secondary mt-0.5">+${escapeHtml(treat.hungerFill || treat.hunger || 25)} Hunger</span>
                      <span class="text-[10px] font-black text-primary">${isFree ? 'Always Free' : servingsLabel}</span>`
               }
               ${authorBadge}
@@ -534,7 +543,7 @@ function renderWardrobeDrawer(pet, equippedGear) {
                 </span>
                 ${hasItem ? `
                   <span class="px-1.5 py-0.5 rounded-md text-[9px] font-black uppercase ${halo.text} bg-slate-950 border ${halo.border}">
-                    L${itemData.level || 1}
+                    L${escapeHtml(itemData.level || 1)}
                   </span>
                 ` : ''}
               </div>
@@ -544,7 +553,7 @@ function renderWardrobeDrawer(pet, equippedGear) {
                   hasItem ? `${halo.bg} border ${halo.border}` : 'bg-surface-container border border-surface-container-highest/60'
                 }">
                   ${hasItem ? `
-                    <span class="material-symbols-outlined text-lg ${halo.text}">${itemData.icon || cat.icon}</span>
+                    <span class="material-symbols-outlined text-lg ${halo.text}">${escapeHtml(itemData.icon || cat.icon)}</span>
                   ` : `
                     <span class="material-symbols-outlined text-lg text-on-surface-variant/40">add</span>
                   `}
@@ -554,7 +563,7 @@ function renderWardrobeDrawer(pet, equippedGear) {
                     ${hasItem ? escapeHtml(itemData.name || 'Equipped') : '+ Add'}
                   </span>
                   ${hasItem && itemData.statBonusLabel ? `
-                    <span class="text-[9px] font-bold text-emerald-400 truncate">${itemData.statBonusLabel}</span>
+                    <span class="text-[9px] font-bold text-emerald-400 truncate">${escapeHtml(itemData.statBonusLabel)}</span>
                   ` : ''}
                 </div>
               </div>
@@ -586,7 +595,7 @@ function renderWardrobeDrawer(pet, equippedGear) {
           <span class="text-xs font-black text-on-surface">Active Set Bonus:</span>
           <div class="flex flex-wrap gap-1.5">
             ${buffs.activeBuffLabels.map(l => `
-              <span class="px-2 py-0.5 rounded-lg bg-primary/20 text-primary-fixed border border-primary/40 text-[10px] font-black">${l}</span>
+              <span class="px-2 py-0.5 rounded-lg bg-primary/20 text-primary-fixed border border-primary/40 text-[10px] font-black">${escapeHtml(l)}</span>
             `).join('')}
           </div>
         </div>
@@ -625,17 +634,17 @@ function renderWardrobeDrawer(pet, equippedGear) {
               }">
                 <div class="flex items-center gap-3 min-w-0">
                   <div class="w-12 h-12 rounded-2xl shrink-0 flex items-center justify-center ${halo.bg} border-2 ${halo.border} ${halo.haloShadow}">
-                    <span class="material-symbols-outlined text-xl ${halo.text}">${!isOwned ? 'lock' : (item.icon || 'shield')}</span>
+                    <span class="material-symbols-outlined text-xl ${halo.text}">${!isOwned ? 'lock' : escapeHtml(item.icon || 'shield')}</span>
                   </div>
                   <div class="flex flex-col min-w-0">
                     <div class="flex items-center gap-1.5">
                       <span class="font-headline font-black text-xs text-on-surface truncate">${escapeHtml(item.name)}</span>
                       <span class="px-1.5 py-0.2 rounded-md text-[9px] font-black uppercase ${halo.text} bg-slate-950 border ${halo.border}">
-                        ${item.levelLabel || `Lv.${item.level}`}
+                        ${escapeHtml(item.levelLabel || `Lv.${item.level}`)}
                       </span>
                     </div>
                     <span class="text-[10px] text-on-surface-variant truncate">${escapeHtml(item.desc)}</span>
-                    <span class="text-[10px] font-black text-emerald-400 mt-0.5">${item.statBonusLabel}</span>
+                    <span class="text-[10px] font-black text-emerald-400 mt-0.5">${escapeHtml(item.statBonusLabel)}</span>
                   </div>
                 </div>
 
@@ -643,7 +652,7 @@ function renderWardrobeDrawer(pet, equippedGear) {
                   <button
                     class="buy-wardrobe-gear-btn px-3 py-2 rounded-xl font-headline font-black text-xs shrink-0 active:scale-95 transition-all bg-amber-500 text-slate-950 border-b-2 border-amber-700 hover:brightness-110 shadow-xs"
                     data-category="${activeCategory}"
-                    data-gear-id="${item.id}"
+                    data-gear-id="${escapeHtml(item.id)}"
                   >
                     🪙 ${price}
                   </button>
@@ -655,7 +664,7 @@ function renderWardrobeDrawer(pet, equippedGear) {
                         : 'bg-primary text-slate-950 border-b-2 border-[#1b7a43] hover:bg-emerald-400 shadow-xs'
                     }"
                     data-category="${activeCategory}"
-                    data-gear-id="${item.id}"
+                    data-gear-id="${escapeHtml(item.id)}"
                   >
                     ${isEquipped ? 'UNEQUIP' : 'EQUIP'}
                   </button>
@@ -934,7 +943,9 @@ function renderRosterDrawer(activePet) {
           const level = store.getPetLevel(pet.id);
           const levelData = getPetLevelData(level);
           const statBonus = calculatePetStatBonus(pet, level);
-          const petImg = pet.avatar || `assets/pets/${pet.key || 'rex'}.webp`;
+          const petKey = safePetKey(pet.key);
+          const petFallbackImg = `assets/pets/${petKey}.webp`;
+          const petImg = safeImageUrl(pet.avatar, petFallbackImg);
 
           return `
             <div 
@@ -953,9 +964,9 @@ function renderRosterDrawer(activePet) {
                   <img 
                     src="${escapeHtml(petImg)}"
                     alt="${escapeHtml(pet.name)}"
-                    class="w-full h-full object-contain filter drop-shadow-sm hover:scale-105 transition-transform ${!isOwned ? 'grayscale opacity-60' : ''}"
+                    class="roster-pet-img w-full h-full object-contain filter drop-shadow-sm hover:scale-105 transition-transform ${!isOwned ? 'grayscale opacity-60' : ''}"
                     loading="lazy"
-                    onerror="this.onerror=null; this.src='assets/pets/${pet.key || 'rex'}.png';"
+                    data-fallback-key="${escapeHtml(petKey)}"
                   >
                   ${!isOwned ? `<span class="material-symbols-outlined absolute text-2xl text-amber-300/95 drop-shadow-md pointer-events-none">lock</span>` : ''}
                 </div>
@@ -973,7 +984,7 @@ function renderRosterDrawer(activePet) {
 
               <div class="mt-3 pt-2.5 border-t border-surface-container-highest/60 flex items-center justify-between gap-2">
                 <span class="text-[10px] text-on-surface-variant font-medium truncate max-w-[130px]">
-                  ${pet.workoutName || 'Hero Stomp'}
+                  ${escapeHtml(pet.workoutName || 'Hero Stomp')}
                 </span>
                 ${isActive ? `
                   <span class="px-3 py-1 rounded-xl bg-primary text-slate-950 font-black text-[11px] uppercase tracking-wider flex items-center gap-1 shadow-xs">
@@ -983,7 +994,7 @@ function renderRosterDrawer(activePet) {
                 ` : isOwned ? `
                   <button 
                     class="switch-pet-btn px-3 py-1 rounded-xl bg-surface-container hover:bg-primary hover:text-slate-950 text-on-surface font-black text-[11px] uppercase tracking-wider border border-surface-container-highest active:scale-95 transition-all"
-                    data-pet-id="${pet.id}"
+                    data-pet-id="${escapeHtml(pet.id)}"
                   >
                     SELECT
                   </button>
@@ -995,7 +1006,7 @@ function renderRosterDrawer(activePet) {
                 ` : `
                   <button 
                     class="unlock-sanctuary-pet-btn px-3 py-1 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-black text-[11px] uppercase tracking-wider border-b-2 border-amber-700 active:scale-95 transition-all inline-flex items-center gap-1 shadow-xs shrink-0"
-                    data-pet-id="${pet.id}"
+                    data-pet-id="${escapeHtml(pet.id)}"
                   >
                     <span class="material-symbols-outlined text-xs">lock_open</span>
                     <span>UNLOCK ${PET_PRICE_COINS} 🪙</span>
@@ -1284,6 +1295,17 @@ export function attachPetSanctuaryListeners() {
         Sound.bloop();
         store.equipPetStudioGear(activePet.id, cat, null);
       }
+    });
+  });
+
+  // Roster Pet Image Fallback (replaces inline onerror handler)
+  document.querySelectorAll('.roster-pet-img').forEach(img => {
+    let fallbackApplied = false;
+    img.addEventListener('error', () => {
+      if (fallbackApplied) return;
+      const key = safePetKey(img.getAttribute('data-fallback-key'));
+      fallbackApplied = true;
+      img.src = `assets/pets/${key}.png`; // onerror fallback
     });
   });
 

@@ -6,9 +6,10 @@ import { renderDashboardView } from '../src/views/DashboardView.js';
 import { renderProfileView } from '../src/views/ProfileView.js';
 import { renderTopHeader } from '../src/components/TopHeader.js';
 import { renderPetGearStudioViewer } from '../src/components/PetGearStudioViewer.js';
-import { getAllGearForSocket } from '../src/data/petGearStudioData.js';
+import { getAllGearForSocket, PET_GEAR_CATALOG } from '../src/data/petGearStudioData.js';
 import { renderLandingAuthModal, attachLandingAuthModalListeners } from '../src/components/LandingAuthModal.js';
 import { renderBattleView, attachBattleListeners } from '../src/views/BattleView.js';
+import { renderPetSanctuaryView, attachPetSanctuaryListeners } from '../src/views/PetSanctuaryView.js';
 import { renderGiftCrateWidget, renderGiftCrateModal, attachGiftCrateListeners } from '../src/components/GiftCrateModal.js';
 import { firebaseAuth } from '../src/services/firebaseAuthService.js';
 import { parseHabitDeepLinks } from '../src/services/aiDataAssistantService.js';
@@ -356,6 +357,159 @@ assert(store.state.activeUnboxingCrateId === null, 'clicking close button closes
   const pen = readFileSync(new URL('../src/views/PetPenView.js', import.meta.url), 'utf8');
   assert(!/\$\{item\.statRefillTarget/.test(portal) && !/data-toy-id="\$\{item\.id\}"/.test(portal), 'Parent Portal custom toy card escapes its refill target and id');
   assert(!/\$\{\(toy\.statRefillTarget/.test(pen) && !/data-toy-id="\$\{toy\.id\}"/.test(pen) && !/\$\{toy\.emoji \|\|/.test(pen), 'Pet Pen custom toy button escapes its refill target, id and emoji');
+}
+
+console.log('\n--- 9. PetSanctuaryView sanitizes custom pets, eggs, treats, gear, and roster images ---');
+{
+  const hero = store.state.selectedHero;
+  const origCustomPets = store.state.customPets;
+  const origParentCustomFood = store.state.parentCustomFood;
+  const origParentCustomGear = store.state.parentCustomGear;
+  const origActivePetId = hero.activePetId;
+  const origUnlockedPetIds = Array.isArray(hero.unlockedPetIds) ? [...hero.unlockedPetIds] : [];
+  const origEquippedMap = store.state.equippedPetGearMap;
+  const origHeroEquippedMap = hero.equippedPetGearMap;
+  const sanct = store.getPetSanctuaryState();
+  const origUnhatchedEggs = sanct.unhatchedEggs;
+  const origActiveDrawer = sanct.activeDrawer;
+  const origMasksCatalog = [...PET_GEAR_CATALOG.masks];
+
+  const canaryActivePetId = 'custom_pet_active_1';
+  const canaryRosterPetId = 'pet_canary" data-pet-id-canary="1';
+  const canaryAvatarAttr = 'https://example.invalid/p.png" data-avatar-canary="1';
+  const canaryPerk = '<span data-perk-canary="1">Canary Perk</span>';
+  const canaryEggId = 'egg1" data-egg-canary="1';
+  const canaryTreatId = 'f1" data-treat-canary="1';
+  const canaryTreatName = '<span data-name-canary="1">Apple</span>';
+  const canaryTreatEmoji = '<b data-emoji-canary="1">🍎</b>';
+  const canaryGearId = 'g1" data-gear-canary="1';
+  const canaryGearIcon = '<i data-gear-icon-canary="1">star</i>';
+  const canaryGearLevel = '<u data-gear-level-canary="1">Lv.1</u>';
+  const canaryGearStat = '<em data-gear-stat-canary="1">+5 XP</em>';
+  const canaryWorkoutName = '<span data-workout-canary="1">Roar Stomp</span>';
+
+  const activeCustomPet = {
+    id: canaryActivePetId,
+    name: 'Canary Dino',
+    key: "bad' onclick='alert(1)",
+    archetype: 'dino',
+    avatar: canaryAvatarAttr,
+    perk: canaryPerk,
+    workoutName: canaryWorkoutName,
+    isCustom: true,
+    targetChildProfile: 'all'
+  };
+  const rosterCustomPet = {
+    id: canaryRosterPetId,
+    name: 'Roster Canary',
+    key: "bad' onerror='alert(1)",
+    archetype: 'dino',
+    avatar: 'javascript:alert(1)',
+    perk: canaryPerk,
+    workoutName: canaryWorkoutName,
+    isCustom: true,
+    targetChildProfile: 'all'
+  };
+  const customGearItem = {
+    id: canaryGearId,
+    socket: 'masks',
+    name: 'Canary Mask',
+    desc: 'Safe desc',
+    icon: canaryGearIcon,
+    level: 1,
+    levelLabel: canaryGearLevel,
+    statBonusLabel: canaryGearStat,
+    isCustom: true
+  };
+
+  store.state.customPets = [activeCustomPet, rosterCustomPet];
+  hero.activePetId = canaryActivePetId;
+  hero.unlockedPetIds = [...origUnlockedPetIds, canaryActivePetId, canaryRosterPetId];
+  sanct.unhatchedEggs = [{ id: canaryEggId, targetChildProfile: 'all' }];
+  store.state.parentCustomFood = [{
+    id: canaryTreatId,
+    name: canaryTreatName,
+    emoji: canaryTreatEmoji,
+    costCoins: 0,
+    isParentCrafted: true
+  }];
+  store.state.parentCustomGear = [customGearItem];
+  PET_GEAR_CATALOG.masks.unshift(customGearItem);
+  store.state.equippedPetGearMap = { [canaryActivePetId]: { masks: canaryGearId } };
+  hero.equippedPetGearMap = { [canaryActivePetId]: { masks: canaryGearId } };
+
+  // 9a. Main view (header avatar, perk, unhatched egg)
+  sanct.activeDrawer = null;
+  const mainSanctHtml = renderPetSanctuaryView();
+  assert(!mainSanctHtml.includes('data-avatar-canary="1"'), 'PetSanctuaryView rejects attribute-breaking activePet.avatar');
+  assert(mainSanctHtml.includes('src="assets/pets/rex.webp"'), 'PetSanctuaryView falls back to sanitized rex.webp when avatar and key are unsafe');
+  assert(!mainSanctHtml.includes(canaryPerk) && mainSanctHtml.includes(escapeHtml(canaryPerk)), 'PetSanctuaryView escapes activePet.perk');
+  assert(!mainSanctHtml.includes('data-egg-canary="1"') && mainSanctHtml.includes(`data-egg-id="${escapeHtml(canaryEggId)}"`), 'PetSanctuaryView escapes egg.id');
+
+  // Valid avatar URLs remain preserved
+  for (const validUrl of [
+    'https://example.com/pet.png',
+    'data:image/png;base64,Zm9v',
+    'blob:https://little-heroes-quest-8842.web.app/pet1',
+    'assets/pets/rex.webp'
+  ]) {
+    activeCustomPet.avatar = validUrl;
+    const validHtml = renderPetSanctuaryView();
+    assert(validHtml.includes(`src="${escapeHtml(validUrl)}"`), `PetSanctuaryView preserves valid avatar URL: ${validUrl.slice(0, 28)}`);
+  }
+  activeCustomPet.avatar = 'javascript:alert(1)';
+  const jsAvatarHtml = renderPetSanctuaryView();
+  assert(!jsAvatarHtml.includes('javascript:alert(1)'), 'PetSanctuaryView blocks javascript: activePet.avatar');
+  activeCustomPet.avatar = canaryAvatarAttr;
+
+  // 9b. Feed drawer
+  sanct.activeDrawer = 'feed';
+  const feedHtml = renderPetSanctuaryView();
+  assert(!feedHtml.includes('data-treat-canary="1"') && feedHtml.includes(`data-treat-id="${escapeHtml(canaryTreatId)}"`), 'Feed drawer escapes treat.id');
+  assert(!feedHtml.includes(canaryTreatEmoji) && feedHtml.includes(escapeHtml(canaryTreatEmoji)), 'Feed drawer escapes treat.emoji');
+  assert(!feedHtml.includes(canaryTreatName) && feedHtml.includes(escapeHtml(canaryTreatName)), 'Feed drawer escapes treat.name');
+
+  // 9c. Wardrobe drawer (both spotlight pedestal & catalog list)
+  sanct.activeDrawer = 'wardrobe';
+  const wardrobeHtml = renderPetSanctuaryView();
+  assert(!wardrobeHtml.includes('data-gear-canary="1"') && wardrobeHtml.includes(`data-gear-id="${escapeHtml(canaryGearId)}"`), 'Wardrobe drawer escapes item.id');
+  assert(!wardrobeHtml.includes(canaryGearIcon) && wardrobeHtml.includes(escapeHtml(canaryGearIcon)), 'Wardrobe drawer escapes item.icon and itemData.icon');
+  assert(!wardrobeHtml.includes(canaryGearLevel) && wardrobeHtml.includes(escapeHtml(canaryGearLevel)), 'Wardrobe drawer escapes item.levelLabel');
+  assert(!wardrobeHtml.includes(canaryGearStat) && wardrobeHtml.includes(escapeHtml(canaryGearStat)), 'Wardrobe drawer escapes item.statBonusLabel and itemData.statBonusLabel');
+
+  // 9d. Roster drawer (avatar URL, no inline onerror, workoutName, pet.id, DOM fallback listener)
+  sanct.activeDrawer = 'roster';
+  const rosterHtml = renderPetSanctuaryView();
+  assert(!rosterHtml.includes('javascript:alert(1)'), 'Roster drawer blocks javascript: pet.avatar');
+  assert(!rosterHtml.includes('data-avatar-canary="1"'), 'Roster drawer rejects attribute-breaking pet.avatar');
+  assert(!rosterHtml.includes('onerror='), 'Roster drawer emits no inline onerror attribute');
+  assert(!rosterHtml.includes(canaryWorkoutName) && rosterHtml.includes(escapeHtml(canaryWorkoutName)), 'Roster drawer escapes pet.workoutName');
+  assert(!rosterHtml.includes('data-pet-id-canary="1"') && rosterHtml.includes(`data-pet-id="${escapeHtml(canaryRosterPetId)}"`), 'Roster drawer escapes pet.id');
+  assert(rosterHtml.includes('data-fallback-key="rex"'), 'Roster drawer sanitizes pet.key for data-fallback-key');
+
+  // Verify DOM error listener swaps roster image to fallback src once
+  document.body.innerHTML = rosterHtml;
+  attachPetSanctuaryListeners();
+  const rosterImgs = document.querySelectorAll('.roster-pet-img');
+  assert(rosterImgs.length > 0, 'Roster drawer mounts .roster-pet-img elements');
+  if (rosterImgs.length > 0) {
+    const sampleImg = rosterImgs[rosterImgs.length - 1];
+    sampleImg.dispatchEvent({ type: 'error' });
+    assert(sampleImg.src === 'assets/pets/rex.png', 'Roster image error listener applies sanitized fallback src');
+  }
+
+  // Restore store & catalog state
+  store.state.customPets = origCustomPets;
+  store.state.parentCustomFood = origParentCustomFood;
+  store.state.parentCustomGear = origParentCustomGear;
+  hero.activePetId = origActivePetId;
+  hero.unlockedPetIds = origUnlockedPetIds;
+  store.state.equippedPetGearMap = origEquippedMap;
+  hero.equippedPetGearMap = origHeroEquippedMap;
+  sanct.unhatchedEggs = origUnhatchedEggs;
+  sanct.activeDrawer = origActiveDrawer;
+  PET_GEAR_CATALOG.masks.length = 0;
+  PET_GEAR_CATALOG.masks.push(...origMasksCatalog);
 }
 
 console.log('\n(ParentPortalView.js:3775 and ShopView.js:491 were fixed the same way -- verified by direct');
