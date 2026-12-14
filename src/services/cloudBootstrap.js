@@ -1,0 +1,130 @@
+/**
+ * src/services/cloudBootstrap.js
+ *
+ * Stage-2 async cloud bootstrap invoked right after initial shell render in src/main.js.
+ * Defers firebase/app, firebase/auth, firebase/firestore, firebaseAuthService, and
+ * firestoreSyncService out of the cold-start critical path so returning families see the
+ * Dashboard from localStorage immediately and new visitors reach the auth screen fast.
+ */
+
+import { store } from '../state/store.js';
+import { preloadStoryEngineHelpers, storyEngineHelpersReady } from '../state/storeCatalogs.js';
+import { createResumeSyncHandler } from './resumeSyncCoordinator.js';
+
+let bootstrapPromise = null;
+let cloudServices = null;
+let listenersWired = false;
+let retryWired = false;
+
+// A bootstrap that failed (offline before the Firebase chunks were ever cached)
+// must not stay failed for the whole session: retry once the device is back online.
+function retryBootstrapWhenOnline() {
+  if (retryWired || typeof window === 'undefined' || typeof window.addEventListener !== 'function') return;
+  retryWired = true;
+  window.addEventListener('online', () => {
+    retryWired = false;
+    if (!cloudServices) bootstrapCloudServices();
+  }, { once: true });
+}
+
+function wireSyncLifecycleListeners(firestoreSync) {
+  if (listenersWired || typeof window === 'undefined' || typeof document === 'undefined') return;
+  listenersWired = true;
+
+  const handleCoalescedResumeSync = createResumeSyncHandler({
+    getState: () => store.getState(),
+    syncNow: (opts) => firestoreSync.syncNow(opts)
+  });
+
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'hidden') {
+      firestoreSync.flushPendingPush();
+      return;
+    }
+    if (document.visibilityState === 'visible') {
+      handleCoalescedResumeSync('visibilitychange');
+    }
+  });
+
+  window.addEventListener('pagehide', () => {
+    firestoreSync.flushPendingPush();
+  });
+
+  window.addEventListener('focus', () => {
+    handleCoalescedResumeSync('focus');
+  });
+
+  window.addEventListener('online', () => {
+    handleCoalescedResumeSync('online');
+  });
+}
+
+/**
+ * Loads Firebase Auth and Firestore Sync services asynchronously, connects them to
+ * the store singleton, and establishes real-time onSnapshot sync for configured households.
+ */
+export function bootstrapCloudServices() {
+  if (bootstrapPromise) return bootstrapPromise;
+
+  bootstrapPromise = (async () => {
+    try {
+      // The cloud merge (hydrateFromCloud) needs the real story-memory, story-controls and
+      // meal-plan helpers: the store's stand-ins can't merge two devices' data without
+      // losing one side. Load them first, and don't connect sync or auth (which hydrates
+      // on sign-in) until they are here.
+      await preloadStoryEngineHelpers();
+      if (!storyEngineHelpersReady()) {
+        throw new Error('story and meal plan helpers did not load');
+      }
+
+      const [firebaseCfg, { firestoreSync }, { firebaseAuth }] = await Promise.all([
+        import('../config/firebase.js'),
+        import('./firestoreSyncService.js'),
+        import('./firebaseAuthService.js')
+      ]);
+
+      // Connect centralized Firestore Sync Service to Store (firebaseAuthService already
+      // connects firebaseAuth & persistentLink on import, and we ensure sync is wired too)
+      store.setSyncService(firestoreSync);
+
+      cloudServices = {
+        isFirebaseAvailable: Boolean(firebaseCfg.isFirebaseAvailable),
+        firestoreSync,
+        firebaseAuth
+      };
+
+      // Start Real-Time Live Multi-Device Sync ONLY if household is configured
+      const state = store.getState();
+      const activeHouseholdCode = state.household?.syncCode;
+      if (state.isHouseholdConfigured && activeHouseholdCode) {
+        firestoreSync.startSync(activeHouseholdCode);
+      }
+
+      wireSyncLifecycleListeners(firestoreSync);
+
+      // If Firebase is unavailable in this environment, release the auth readiness gate immediately
+      if (!firebaseCfg.isFirebaseAvailable && !state.isAuthReady) {
+        state.isAuthReady = true;
+        store.notify();
+      }
+
+      return cloudServices;
+    } catch (err) {
+      console.warn('[cloudBootstrap] Cloud services load notice (running local-first):', err?.message || err);
+      bootstrapPromise = null;
+      retryBootstrapWhenOnline();
+      const state = store.getState();
+      if (!state.isAuthReady) {
+        state.isAuthReady = true;
+        store.notify();
+      }
+      return { isFirebaseAvailable: false, firestoreSync: null, firebaseAuth: null };
+    }
+  })();
+
+  return bootstrapPromise;
+}
+
+export function getCloudServices() {
+  return cloudServices;
+}

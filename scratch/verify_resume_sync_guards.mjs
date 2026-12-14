@@ -371,18 +371,21 @@ try {
   // 8. Static wiring verification
   // ---------------------------------------------------------------------------
   const mainSrc = fs.readFileSync(path.join(REPO_ROOT, 'src/main.js'), 'utf8');
-  assert.ok(mainSrc.includes('createResumeSyncHandler'), 'src/main.js must use createResumeSyncHandler');
-  assert.ok(mainSrc.includes("handleCoalescedResumeSync('visibilitychange')"), 'src/main.js visibilitychange must use coalesced handler');
-  assert.ok(mainSrc.includes("handleCoalescedResumeSync('focus')"), 'src/main.js focus must use coalesced handler');
-  assert.ok(mainSrc.includes("handleCoalescedResumeSync('online')"), 'src/main.js online must use coalesced handler');
-  assert.ok(mainSrc.includes('firestoreSync.flushPendingPush()'), 'src/main.js must preserve flushPendingPush on hidden/pagehide');
+  assert.ok(mainSrc.includes('bootstrapCloudServices'), 'src/main.js must invoke bootstrapCloudServices');
+
+  const cloudBootstrapSrc = fs.readFileSync(path.join(REPO_ROOT, 'src/services/cloudBootstrap.js'), 'utf8');
+  assert.ok(cloudBootstrapSrc.includes('createResumeSyncHandler'), 'src/services/cloudBootstrap.js must use createResumeSyncHandler');
+  assert.ok(cloudBootstrapSrc.includes("handleCoalescedResumeSync('visibilitychange')"), 'src/services/cloudBootstrap.js visibilitychange must use coalesced handler');
+  assert.ok(cloudBootstrapSrc.includes("handleCoalescedResumeSync('focus')"), 'src/services/cloudBootstrap.js focus must use coalesced handler');
+  assert.ok(cloudBootstrapSrc.includes("handleCoalescedResumeSync('online')"), 'src/services/cloudBootstrap.js online must use coalesced handler');
+  assert.ok(cloudBootstrapSrc.includes('firestoreSync.flushPendingPush()'), 'src/services/cloudBootstrap.js must preserve flushPendingPush on hidden/pagehide');
 
   const portalSrc = fs.readFileSync(path.join(REPO_ROOT, 'src/views/ParentPortalView.js'), 'utf8');
   assert.ok(portalSrc.includes('firestoreSync.syncNow({ force: true })'), 'ParentPortalView Sync Now must pass { force: true }');
 
   const modalSrc = fs.readFileSync(path.join(REPO_ROOT, 'src/components/HouseholdLinkModal.js'), 'utf8');
   assert.ok(modalSrc.includes('firestoreSync.syncNow({ force: true })'), 'HouseholdLinkModal Sync Now must pass { force: true }');
-  console.log('  ✅ Source wiring checks passed for main.js, ParentPortalView.js, and HouseholdLinkModal.js');
+  console.log('  ✅ Source wiring checks passed for main.js, cloudBootstrap.js, ParentPortalView.js, and HouseholdLinkModal.js');
 
   console.log('\n🎉 All resume sync coalescing, presence, and wallet guard tests passed!');
 } finally {
