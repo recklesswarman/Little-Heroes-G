@@ -15,7 +15,7 @@ import { safeImageUrl } from '../utils/safeImageUrl.js';
 import { renderToggleButton } from '../utils/ariaControls.js';
 import { renderFormField } from '../utils/formFieldHelpers.js';
 
-import { BEDTIME_REALMS, BEDTIME_MORALS, CONSTELLATION_STICKERS, getBedtimeRealm } from '../data/bedtimeStoryData.js';
+import { BEDTIME_REALMS, BEDTIME_MORALS, CONSTELLATION_STICKERS, getBedtimeRealm, generateFallbackSvg } from '../data/bedtimeStoryData.js';
 import { bedtimeStoryService, resolveBedtimeNarratorPetId, buildTodayAdventureChips } from '../services/bedtimeStoryService.js';
 import { bedtimeIllustrationService } from '../services/bedtimeIllustrationService.js';
 import { noteBedtimeStarted } from '../services/netGuardClient.js';
@@ -133,6 +133,38 @@ function getSelectedAdventureChips(heroId) {
   return chips.filter(chip => !deselectedAdventureChips.has(adventureChipStateKey(heroId, chip.id)));
 }
 
+// Story sessions and saved stories come back from the cloud-synced household
+// document, so chapter numbers can arrive as strings or junk. Coerce them to
+// finite numbers before they reach text or array indexes.
+function safeNumber(value, fallback = 0) {
+  const n = Number(value);
+  return Number.isFinite(n) ? n : fallback;
+}
+
+/**
+ * Render a chapter's fallback art without ever injecting the stored svgArt string.
+ * A safe image URL (such as a data:image/svg+xml URL) is shown as an image element. Inline SVG
+ * markup, which is what the story engine stores, is redrawn here from the trusted local
+ * generator for the story's realm and chapter, so the tap-to-chime stars keep working.
+ */
+function renderSafeSvgFallback(svgArt, altText, placeholderHtml = '', { realmId, chapterNumber } = {}) {
+  const safeSvgSrc = safeImageUrl(svgArt);
+  if (safeSvgSrc) {
+    return `<img src="${escapeHtml(safeSvgSrc)}" alt="${escapeHtml(altText || 'Bedtime Illustration')}" class="w-full h-full object-contain select-none pointer-events-none" />`;
+  }
+  if (typeof svgArt === 'string' && svgArt.trim()) {
+    return generateFallbackSvg(realmId, Math.max(1, Math.floor(safeNumber(chapterNumber, 1))), '');
+  }
+  return placeholderHtml;
+}
+
+/** A saved story's chapter list, or [] when synced data holds something other than an array. */
+function savedStoryChapters(story) {
+  if (Array.isArray(story?.acts)) return story.acts;
+  if (Array.isArray(story?.chapters)) return story.chapters;
+  return [];
+}
+
 /**
  * Helper to render Kid Hero Avatar with active Pet Companion badge overlay
  * Safely guards against image URL vs emoji strings, preventing raw token spillage
@@ -142,8 +174,10 @@ function renderHeroWithPetBadge(hero, pet) {
   const heroName = escapeHtml(hero?.name || 'Hero');
   
   const petAvatar = pet?.avatar || pet?.image || `assets/pets/${pet?.key || 'rex'}.webp`;
-  const petEmoji = escapeHtml(pet?.emoji || '🦖');
+  const rawPetEmoji = pet?.emoji || '🦖';
+  const petEmoji = escapeHtml(rawPetEmoji);
   const isPetImg = typeof petAvatar === 'string' && (petAvatar.startsWith('http') || petAvatar.startsWith('data:') || petAvatar.startsWith('assets/') || petAvatar.includes('/'));
+  const safePetAvatar = isPetImg ? safeImageUrl(petAvatar) : '';
 
   return `
     <div class="relative w-14 h-14 sm:w-18 sm:h-18 shrink-0">
@@ -158,8 +192,8 @@ function renderHeroWithPetBadge(hero, pet) {
       </div>
       <!-- Active Pet Companion Badge Overlay -->
       <div class="absolute -bottom-1 -right-1 sm:bottom-0 sm:right-0 w-7 h-7 sm:w-8 sm:h-8 rounded-xl bg-[#09141e] border-2 border-[#ffb961] p-0.5 flex items-center justify-center shadow-lg overflow-hidden" title="${escapeHtml(pet?.name || 'Companion')}">
-        ${isPetImg 
-          ? `<img src="${escapeHtml(safeImageUrl(petAvatar))}" alt="${escapeHtml(pet?.name || 'Companion')}" class="w-full h-full object-contain select-none pointer-events-none" onerror="this.onerror=null; this.parentElement.innerHTML='<span class=\\'text-xs sm:text-sm select-none\\'>${petEmoji}</span>';" />`
+        ${safePetAvatar
+          ? `<img src="${escapeHtml(safePetAvatar)}" alt="${escapeHtml(pet?.name || 'Companion')}" data-pet-badge-img="true" data-pet-fallback-emoji="${petEmoji}" class="w-full h-full object-contain select-none pointer-events-none" />`
           : `<span class="text-xs sm:text-sm select-none">${petEmoji}</span>`
         }
       </div>
@@ -612,7 +646,7 @@ function renderStoryStage(session, pet, hero) {
       </div>
     `;
   }
-  const currentActNumber = session.actNumber || 1;
+  const currentActNumber = Math.max(1, Math.floor(safeNumber(session.actNumber, 1)));
   const currentAct = (session.acts && session.acts[currentActNumber - 1]) || (session.acts && session.acts[0]) || {};
   const totalActs = 4; // Canonical 4-chapter narrative arc
   const isLastAct = currentActNumber >= totalActs || Boolean(session.completed);
@@ -620,6 +654,11 @@ function renderStoryStage(session, pet, hero) {
   const showAutoAdvancePill = Boolean(autoAdvanceActive && !isParentMode);
   const sanctuary = store.getBedtimeSanctuaryState();
   const isAutoRead = sanctuary.autoReadMode !== false;
+  const safeImageUrlA = safeImageUrl(currentAct.imageUrl);
+  const safeImageUrlB = safeImageUrl(currentAct.imageUrlB);
+  const activeIllustrationUrl = (currentAct.activeScene === 'scene_b' && safeImageUrlB)
+    ? safeImageUrlB
+    : (safeImageUrlA || safeImageUrlB);
 
   return `
     <div class="flex flex-col gap-4 animate-fade-in text-left">
@@ -627,7 +666,7 @@ function renderStoryStage(session, pet, hero) {
       <!-- CHAPTER PROGRESS HEADER (Responsive) -->
       <div class="flex items-center justify-between bg-[#09141e] px-3.5 py-2 sm:px-4 sm:py-2.5 rounded-2xl border border-surface-container-highest gap-2">
         <div class="flex items-center gap-2 min-w-0">
-          <span class="text-xl shrink-0">${session.realmEmoji || '📖'}</span>
+          <span class="text-xl shrink-0">${escapeHtml(session.realmEmoji || '📖')}</span>
           <div class="min-w-0">
             <h3 class="font-headline font-black text-xs text-white truncate">
               ${escapeHtml(session.realmName || '')} • Chapter ${currentActNumber} of ${totalActs}
@@ -689,12 +728,12 @@ function renderStoryStage(session, pet, hero) {
           <span class="sr-only">Tap stars or scenery for gentle lullaby chimes</span>
         </button>
         
-        ${(currentAct.imageUrl || currentAct.imageUrlB) ? `
+        ${activeIllustrationUrl ? `
           <!-- 3D Pixar / Claymation AI Illustration with Ken Burns Subtle Motion -->
           <div class="relative w-full h-full min-h-[220px] sm:min-h-[340px] md:min-h-[400px] flex items-center justify-center overflow-hidden rounded-3xl group bg-[#050f18] select-none">
             <img 
               id="active-chapter-illustration-img"
-              src="${(currentAct.activeScene === 'scene_b' && currentAct.imageUrlB) ? currentAct.imageUrlB : (currentAct.imageUrl || currentAct.imageUrlB)}" 
+              src="${escapeHtml(activeIllustrationUrl)}" 
               alt="${escapeHtml(currentAct.title || 'Bedtime Illustration')}" 
               class="w-full h-full object-cover transition-transform duration-1000 ease-out group-hover:scale-105 pointer-events-none" 
             />
@@ -706,12 +745,12 @@ function renderStoryStage(session, pet, hero) {
           </div>
         ` : `
           <div class="w-full h-full flex items-center justify-center select-none pointer-events-auto">
-            ${currentAct.svgArt || '<div class="text-slate-500">Starlight scene loading...</div>'}
+            ${renderSafeSvgFallback(currentAct.svgArt, currentAct.title || 'Bedtime Illustration', '<div class="text-slate-500">Starlight scene loading...</div>', { realmId: session.realmId, chapterNumber: currentActNumber })}
           </div>
         `}
 
         <!-- Dual Scene Toggle: Scene 1 (Journey) vs Scene 2 (Climax) -->
-        ${(currentAct.imageUrl || currentAct.imageUrlB) ? `
+        ${activeIllustrationUrl ? `
           <div id="dual-scene-toggle-pill" class="absolute bottom-2.5 sm:bottom-3 left-1/2 -translate-x-1/2 flex items-center gap-1 bg-[#09141e]/90 backdrop-blur-xs px-1.5 py-1 rounded-2xl border border-surface-container-highest shadow-lg z-10">
             <button type="button" id="toggle-scene-a-btn" data-scene="scene_a" class="relative z-10 px-2.5 py-0.5 sm:py-1 rounded-xl text-[10px] sm:text-xs font-black transition-all flex items-center gap-1 cursor-pointer ${
               (currentAct.activeScene !== 'scene_b')
@@ -728,7 +767,7 @@ function renderStoryStage(session, pet, hero) {
             }">
               <span>✨</span>
               <span>Scene 2: Climax</span>
-              ${!currentAct.imageUrlB ? '<span class="text-[9px] opacity-70 animate-pulse">(...)</span>' : ''}
+              ${!safeImageUrlB ? '<span class="text-[9px] opacity-70 animate-pulse">(...)</span>' : ''}
             </button>
           </div>
         ` : ''}
@@ -741,7 +780,7 @@ function renderStoryStage(session, pet, hero) {
 
         <!-- Narration Mode Watermark -->
         <div class="absolute top-2.5 right-2.5 sm:top-3 sm:right-3 bg-[#09141e]/85 backdrop-blur-xs px-2 sm:px-2.5 py-0.5 sm:py-1 rounded-full text-[9px] sm:text-[10px] font-bold text-[#ffb961] border border-[#ffb961]/30 pointer-events-none flex items-center gap-1">
-          <span>${isParentMode ? '📖 Parent Mode' : `🦖 ${pet?.name || 'Rex'} Narrating`}</span>
+          <span>${isParentMode ? '📖 Parent Mode' : `🦖 ${escapeHtml(pet?.name || 'Rex')} Narrating`}</span>
         </div>
 
         ${isGeneratingScene ? `
@@ -792,7 +831,7 @@ function renderStoryStage(session, pet, hero) {
           <div class="bg-linear-to-r from-[#081c15] via-[#0b241c] to-[#0f2334] p-4 sm:p-5 rounded-2xl border-2 border-primary-container/40 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 text-left">
             <div class="flex items-center gap-3">
               <div class="w-12 h-12 sm:w-14 sm:h-14 rounded-2xl bg-surface-container-lowest border-2 border-[#ffb961] flex items-center justify-center text-2xl sm:text-3xl shadow-[0_0_15px_rgba(255,185,97,0.4)] shrink-0 animate-bounce">
-                ${session.constellationStickerEmoji || '✨'}
+                ${escapeHtml(session.constellationStickerEmoji || '✨')}
               </div>
               <div>
                 <span class="text-[10px] font-black uppercase text-primary-container flex items-center gap-1">
@@ -800,7 +839,7 @@ function renderStoryStage(session, pet, hero) {
                   <span>Bedtime Slumber Complete!</span>
                 </span>
                 <h4 class="font-headline font-black text-xs sm:text-sm text-white">
-                  Earned ${session.constellationStickerName || 'Starlight Star'}! +30 Tokens 🪙 +20 XP ⭐
+                  Earned ${escapeHtml(session.constellationStickerName || 'Starlight Star')}! +30 Tokens 🪙 +20 XP ⭐
                 </h4>
                 <p class="text-[10px] sm:text-[11px] text-slate-400 mt-0.5">
                   Ambient lullaby looping... Sweet dreams under the stars.
@@ -831,8 +870,9 @@ function renderStoryStage(session, pet, hero) {
  */
 function renderBookshelfLibrary(library) {
   if (readingSavedStory) {
-    const chapters = readingSavedStory.acts || readingSavedStory.chapters || [];
+    const chapters = savedStoryChapters(readingSavedStory);
     const act = chapters[currentSavedActIndex] || chapters[0] || {};
+    const safeSavedActImageUrl = safeImageUrl(act.imageUrl);
     return `
       <div class="flex flex-col gap-5 animate-fade-in text-left">
         <div class="flex items-center justify-between bg-[#09141e] p-3 rounded-2xl border border-surface-container-highest">
@@ -854,28 +894,28 @@ function renderBookshelfLibrary(library) {
         </div>
 
         <div class="relative bg-surface-container-lowest rounded-3xl sm:rounded-4xl border-4 border-surface-container-highest shadow-[0_16px_0_0_#030910] min-h-[300px] overflow-hidden flex items-center justify-center">
-          ${act.imageUrl ? `
+          ${safeSavedActImageUrl ? `
             <div class="relative w-full h-full min-h-[300px] max-h-[50vh] flex items-center justify-center bg-[#050f18] group">
-              <img src="${escapeHtml(safeImageUrl(act.imageUrl))}" alt="${escapeHtml(act.title || 'Saved Story Chapter')}" class="w-full h-full object-cover select-none" />
+              <img src="${escapeHtml(safeSavedActImageUrl)}" alt="${escapeHtml(act.title || 'Saved Story Chapter')}" class="w-full h-full object-cover select-none" />
               <div class="absolute inset-0 bg-radial-[circle_at_center,_transparent_50%,_#09141e_100%] opacity-50 pointer-events-none"></div>
               <div class="absolute bottom-3 left-3 bg-[#09141e]/85 backdrop-blur-xs px-2.5 py-1 rounded-full text-[10px] font-bold text-[#00d2d3] border border-[#00d2d3]/40 flex items-center gap-1 shadow-md">
                 <span>🎨</span><span>3D AI Storybook Art</span>
               </div>
             </div>
-          ` : (act.svgArt || '')}
+          ` : renderSafeSvgFallback(act.svgArt, act.title || 'Saved Story Chapter', '<div class="text-slate-500">Starlight scene loading...</div>', { realmId: readingSavedStory.realmId, chapterNumber: currentSavedActIndex + 1 })}
         </div>
 
         <div class="bg-[#09141e] border-2 border-surface-container-highest rounded-3xl p-5 text-left flex flex-col gap-3">
           <div class="flex items-center justify-between">
             <h3 class="font-headline font-black text-base text-white">${escapeHtml(act.title || `Chapter ${currentSavedActIndex + 1}`)}</h3>
-            <button data-toggle-fav="${readingSavedStory.id}" class="text-sm ${readingSavedStory.isFavorite ? 'text-[#ffb961]' : 'text-slate-500'}">
+            <button data-toggle-fav="${escapeHtml(readingSavedStory.id)}" class="text-sm ${readingSavedStory.isFavorite ? 'text-[#ffb961]' : 'text-slate-500'}">
               ${readingSavedStory.isFavorite ? '★ Favorited' : '☆ Favorite'}
             </button>
           </div>
           <div data-story-words>${renderStoryBlocks(act)}</div>
           ${act.childChoice ? `
             <div class="bg-[#0f2334] px-3 py-1.5 rounded-xl border border-[#00d2d3]/30 text-xs text-[#ffb961] font-bold">
-              ★ Hero Choice: "${act.childChoice}"
+              ★ Hero Choice: "${escapeHtml(act.childChoice)}"
             </div>
           ` : ''}
           <div class="flex items-center gap-2 pt-2">
@@ -939,12 +979,14 @@ function renderBookshelfLibrary(library) {
           ${filteredLibrary.map((story) => {
             const formattedDate = new Date(story.savedAt || story.createdAt || Date.now()).toLocaleDateString();
             const sticker = CONSTELLATION_STICKERS.find(s => s.id === story.constellationStickerId);
+            const safeCoverImageUrl = safeImageUrl(story.acts?.[0]?.imageUrl) || safeImageUrl(story.imageUrl);
+            const escapedStoryId = escapeHtml(story.id);
             return `
               <div class="bg-[#09141e] rounded-3xl p-4 border-2 border-surface-container-highest shadow-md hover:border-[#00d2d3]/50 transition-all flex flex-col justify-between gap-3 relative">
                 <div>
-                  ${(story.acts?.[0]?.imageUrl || story.imageUrl) ? `
+                  ${safeCoverImageUrl ? `
                     <div class="w-full h-32 rounded-2xl overflow-hidden mb-3 border border-surface-container-highest relative bg-[#050f18]">
-                      <img src="${story.acts?.[0]?.imageUrl || story.imageUrl}" alt="${escapeHtml(story.title)}" class="w-full h-full object-cover select-none" loading="lazy" />
+                      <img src="${escapeHtml(safeCoverImageUrl)}" alt="${escapeHtml(story.title)}" class="w-full h-full object-cover select-none" loading="lazy" />
                       <div class="absolute top-2 right-2 bg-[#09141e]/85 backdrop-blur-xs px-2 py-0.5 rounded-full text-[9px] font-bold text-[#00d2d3] border border-[#00d2d3]/30">
                         🎨 3D AI Art
                       </div>
@@ -952,10 +994,10 @@ function renderBookshelfLibrary(library) {
                   ` : ''}
                   <div class="flex items-center justify-between text-xs text-slate-400 font-bold mb-2">
                     <span class="flex items-center gap-1">
-                      <span>${story.realmEmoji || '📖'}</span>
+                      <span>${escapeHtml(story.realmEmoji || '📖')}</span>
                       <span>${escapeHtml(story.realmName || 'Adventure')}</span>
                     </span>
-                    <button data-toggle-fav="${story.id}" class="text-base ${story.isFavorite ? 'text-[#ffb961]' : 'text-slate-600 hover:text-slate-400'}">
+                    <button data-toggle-fav="${escapedStoryId}" class="text-base ${story.isFavorite ? 'text-[#ffb961]' : 'text-slate-600 hover:text-slate-400'}">
                       ${story.isFavorite ? '★' : '☆'}
                     </button>
                   </div>
@@ -979,7 +1021,7 @@ function renderBookshelfLibrary(library) {
 
                 <div class="flex items-center justify-between gap-2 pt-2 border-t border-surface-container-highest/60 text-xs text-slate-400">
                   <span>${formattedDate}</span>
-                  <button data-open-saved-story="${story.id}" class="px-3.5 py-1.5 rounded-xl bg-[#1b3d58] hover:bg-[#255073] text-[#00d2d3] font-headline font-black text-xs flex items-center gap-1 active:scale-95 transition-all">
+                  <button data-open-saved-story="${escapedStoryId}" class="px-3.5 py-1.5 rounded-xl bg-[#1b3d58] hover:bg-[#255073] text-[#00d2d3] font-headline font-black text-xs flex items-center gap-1 active:scale-95 transition-all">
                     <span class="material-symbols-outlined text-sm">menu_book</span>
                     <span>Read</span>
                   </button>
@@ -1001,6 +1043,28 @@ export function setupBedtimeStoryListeners() {
   // Pi-hole turns its internet off (the app keeps working) until morning. Once per evening.
   noteBedtimeStarted(store.getState().selectedHero?.id);
   bindSheetRefreshBanner();
+  // Safe DOM error fallback for pet companion badge images (uses textContent, never inline onerror)
+  document.querySelectorAll('[data-pet-badge-img]').forEach((img) => {
+    const handleError = () => {
+      img.removeEventListener('error', handleError);
+      const parent = img.parentElement;
+      if (!parent) return;
+      const fallbackSpan = document.createElement('span');
+      fallbackSpan.className = 'text-xs sm:text-sm select-none';
+      fallbackSpan.textContent = img.dataset?.petFallbackEmoji || img.getAttribute('data-pet-fallback-emoji') || '🦖';
+      if (typeof parent.replaceChild === 'function') {
+        parent.replaceChild(fallbackSpan, img);
+      } else {
+        parent.textContent = '';
+        parent.appendChild(fallbackSpan);
+      }
+    };
+    if (img.complete && img.naturalWidth === 0) {
+      handleError();
+      return;
+    }
+    img.addEventListener('error', handleError, { once: true });
+  });
   // Tap any word in the story to hear it and see a short meaning.
   attachWordHelper(document.getElementById('main-content') || document.body);
   // Navigation / Back
@@ -1132,8 +1196,9 @@ export function setupBedtimeStoryListeners() {
       if (currentAct) {
         currentAct.activeScene = 'scene_b';
         const img = document.getElementById('active-chapter-illustration-img');
-        if (currentAct.imageUrlB) {
-          if (img) img.src = safeImageUrl(currentAct.imageUrlB, '');
+        const safeSceneBUrl = safeImageUrl(currentAct.imageUrlB);
+        if (safeSceneBUrl) {
+          if (img) img.src = safeSceneBUrl;
           updateScenePillStyles('scene_b');
         } else {
           const btnB = document.getElementById('toggle-scene-b-btn');
@@ -1217,7 +1282,7 @@ export function setupBedtimeStoryListeners() {
     window.addEventListener('bedtime-story-scene-switch', (e) => {
       const session = bedtimeStoryService.getActiveSession();
       const currentAct = session?.acts?.[session.actNumber - 1];
-      if (!currentAct || currentAct.chapterNumber !== e.detail?.actNumber || !currentAct.imageUrlB) return;
+      if (!currentAct || currentAct.chapterNumber !== e.detail?.actNumber || !safeImageUrl(currentAct.imageUrlB)) return;
       const img = document.getElementById('active-chapter-illustration-img');
       if (img) {
         img.style.transition = 'opacity 500ms ease';
@@ -1526,7 +1591,7 @@ export function setupBedtimeStoryListeners() {
   });
 
   document.getElementById('saved-story-next-act')?.addEventListener('click', () => {
-    const chapters = readingSavedStory?.acts || readingSavedStory?.chapters || [];
+    const chapters = savedStoryChapters(readingSavedStory);
     if (readingSavedStory && currentSavedActIndex < chapters.length - 1) {
       Sound.tap();
       currentSavedActIndex++;
@@ -1537,7 +1602,7 @@ export function setupBedtimeStoryListeners() {
   document.getElementById('saved-act-read-aloud-btn')?.addEventListener('click', () => {
     unlockVoiceAudio();
     if (readingSavedStory) {
-      const chapters = readingSavedStory.acts || readingSavedStory.chapters || [];
+      const chapters = savedStoryChapters(readingSavedStory);
       const act = chapters[currentSavedActIndex];
       const textToRead = act?.text || act?.chapterText || '';
       if (textToRead) {

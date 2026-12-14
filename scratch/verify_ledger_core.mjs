@@ -2,6 +2,8 @@ import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
 import './setup_mock_env.js';
 import { store } from '../src/state/store.js';
+import { isHiddenByAgeTier, buildDynamicWaypoints } from '../src/utils/dynamicWaypoints.js';
+import { READING_TASK_IDS, BRUSH_TASK_IDS } from '../shared/familyInsights.js';
 import {
   CURRENCIES,
   ALL_CURRENCIES,
@@ -127,7 +129,7 @@ console.log('🧪 Running Phase 1: Shared Ledger Core Tests...');
   console.log('  ✅ Hero (1..60) and Pet (1..25) XP curve round-trips match store.js');
 }
 
-// 5. Task alias table parity with src/state/store.js getTaskAliasGroup
+// 5. Task alias table parity across store.js, dynamicWaypoints.js, and familyInsights.js
 {
   for (const group of TASK_ALIAS_GROUPS) {
     for (const alias of group) {
@@ -136,8 +138,69 @@ console.log('🧪 Running Phase 1: Shared Ledger Core Tests...');
         store.getTaskAliasGroup(alias),
         `Alias group mismatch with store.js for ${alias}`
       );
+      assert.deepEqual(
+        store.getChoreAliases(alias),
+        getTaskAliasGroup(alias),
+        `getChoreAliases mismatch with shared/ledger/ids.js for ${alias}`
+      );
     }
   }
+  for (const edge of ['', null, undefined, 'custom_unmapped_chore']) {
+    assert.deepEqual(
+      store.getTaskAliasGroup(edge),
+      getTaskAliasGroup(edge),
+      `Edge-case alias mismatch with store.js for ${String(edge)}`
+    );
+  }
+
+  // dynamicWaypoints age-tier filtering parity for all homework aliases
+  const easyHero = { id: 'hero_easy', gameDifficulty: 'easy' };
+  const mediumHero = { id: 'hero_med', gameDifficulty: 'medium' };
+  for (const hwAlias of getTaskAliasGroup('homework')) {
+    assert.equal(
+      isHiddenByAgeTier({ id: hwAlias }, easyHero),
+      true,
+      `Expected isHiddenByAgeTier to hide homework alias ${hwAlias} for easy hero`
+    );
+    assert.equal(
+      isHiddenByAgeTier({ id: hwAlias, heroIds: ['hero_easy'] }, easyHero),
+      false,
+      `Expected explicitly assigned homework alias ${hwAlias} to remain visible`
+    );
+    assert.equal(
+      isHiddenByAgeTier({ id: hwAlias }, mediumHero),
+      false,
+      `Expected homework alias ${hwAlias} to remain visible for medium hero`
+    );
+  }
+  assert.equal(isHiddenByAgeTier({ id: 'morning_brush' }, easyHero), false);
+
+  // dynamicWaypoints built-in template matching parity via canonical aliases
+  const aliasWaypoints = buildDynamicWaypoints({
+    hero: mediumHero,
+    todayKey: '2026-11-25',
+    habitIslands: [
+      { id: 'brush_teeth_am', title: 'AM Brush', timeWindow: 'morning' },
+      { id: 'brush_teeth_pm', title: 'PM Brush', timeWindow: 'bedtime' }
+    ],
+    taskForest: [
+      { id: 'pajamas_tidy', title: 'Tidy Up', timeWindow: 'evening' },
+      { id: 'bedtime_story', title: 'Bedtime', timeWindow: 'bedtime' }
+    ]
+  });
+  const byChoreId = new Map(aliasWaypoints.map((w) => [w.choreId, w.id]));
+  assert.equal(byChoreId.get('brush_teeth_am'), 'wp_morning_teeth');
+  assert.equal(byChoreId.get('brush_teeth_pm'), 'wp_night_teeth');
+  assert.equal(byChoreId.get('pajamas_tidy'), 'wp_tidy_room');
+  assert.equal(byChoreId.get('bedtime_story'), 'wp_bedtime');
+
+  // shared/familyInsights.js READING_TASK_IDS and BRUSH_TASK_IDS parity
+  assert.deepEqual(READING_TASK_IDS, getTaskAliasGroup('homework'));
+  assert.deepEqual(BRUSH_TASK_IDS, [
+    ...getTaskAliasGroup('morning_brush'),
+    ...getTaskAliasGroup('bedtime_brush')
+  ]);
+
   assert.equal(canonicalTaskId('bedtime_story'), canonicalTaskId('sleep_on_time'));
   assert.equal(canonicalTaskId('pajamas_tidy'), canonicalTaskId('clean_room'));
   assert.equal(canonicalTaskId('toothbrush_adventure_battle'), canonicalTaskId('bedtime_brush'));
@@ -145,7 +208,7 @@ console.log('🧪 Running Phase 1: Shared Ledger Core Tests...');
   assert.equal(rewardRuleDocId('habit', 'brush_teeth_am'), 'habit:morning_brush');
   assert.equal(inventoryDocId('hero_1', 'sword_1'), 'hero_1__sword_1');
   assert.ok(activityTxnId('hero_1', 'habit', 'morning_brush', 'cyc_1').startsWith('act_'));
-  console.log('  ✅ Task alias table matches store.js getTaskAliasGroup');
+  console.log('  ✅ Task alias parity verified across store.js, dynamicWaypoints.js, and familyInsights.js');
 }
 
 // 6. Multi-level-up crossing 3 levels gives exact 150 bonus tokens + 2x sparks Pet XP coupling
