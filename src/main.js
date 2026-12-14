@@ -6,6 +6,7 @@ import { bootstrapCloudServices } from './services/cloudBootstrap.js';
 import { preloadDeferredCatalogs } from './state/storeCatalogs.js';
 
 // Layout Components (always-visible shell only; modals & widgets load lazily via modalRegistry)
+import { renderAppShell, attachAppShellListeners, announceRouteChange, focusMainHeading, ensureRouteAnnouncer } from './components/AppShell.js';
 import { renderTopHeader, attachTopHeaderListeners, closeSyncStatusPopover } from './components/TopHeader.js';
 import { renderUpdateReadyPrompt, attachUpdateReadyPromptListeners } from './components/UpdateReadyPrompt.js';
 import { subscribePwaUpdate } from './pwa/pwaUpdateState.js';
@@ -27,7 +28,7 @@ import { applyModelTints } from './utils/modelViewerTint.js';
 // Views
 import { renderDashboardView, attachDashboardListeners } from './views/DashboardView.js';
 // Every other screen loads on first use (see views/viewRegistry.js).
-import { loadedView, loadView, viewLoadFailed, renderViewLoading } from './views/viewRegistry.js';
+import { loadedView, loadView, viewLoadFailed, renderViewLoading, getViewTitle } from './views/viewRegistry.js';
 import { FRIDGE_VIEW_NAMES } from './views/fridgeViewNames.js';
 import { resolveRouteFromLocation, resolveCanonicalView, formatDocumentTitle } from './routing/routeManifest.js';
 import { isFridgeMode } from './services/fridgeModeService.js';
@@ -162,7 +163,11 @@ function requestView(key) {
     )
     .finally(() => {
       viewsAwaitingRender.delete(key);
-      renderApp();
+      // Only a screen the user navigated to (not one opened by the first page load) moves
+      // focus and is announced when its file arrives -- or when it fails, so the retry card is.
+      const focusRoute = routeFocusAwaitingView === key;
+      if (focusRoute) routeFocusAwaitingView = null;
+      renderApp({ isViewChange: focusRoute });
     });
 }
 
@@ -190,17 +195,48 @@ window.addEventListener('vite:preloadError', (event) => {
   window.location.reload();
 });
 
-function renderApp() {
+// Route focus & announcements are owned here (AppShell); the URL and document.title are owned
+// by the route manifest + store._syncBrowserRoute (syncUrlAndTitleWithView below).
+let pendingRouteFocusTitle = null;
+// A lazy screen the user navigated to that was still loading: focus/announce once it renders.
+let routeFocusAwaitingView = null;
+// Whether the last full render included an open modal (they render '' while closed).
+let modalOpenInLastRender = false;
+
+function isModalOpen() {
+  if (modalOpenInLastRender) return true;
+  // Dialogs that mount themselves on <body> (arcade games, chore photo proof, onboarding).
   try {
-    _renderAppInternal();
+    return Boolean(document.querySelector('#arcade-modal-root, [aria-modal="true"]'));
+  } catch {
+    return false;
+  }
+}
+
+function focusMainContentAndAnnounce(pageTitle) {
+  announceRouteChange(pageTitle);
+  // An open dialog (e.g. the Parent Portal PIN lock Back/Forward reopens) keeps focus.
+  if (isModalOpen()) return;
+  focusMainHeading(document);
+}
+
+function renderApp(options = {}) {
+  try {
+    _renderAppInternal(options);
     syncUrlAndTitleWithView();
   } catch (renderErr) {
     console.error('Fatal renderApp error:', renderErr);
     if (app) {
-      app.innerHTML = `
-        <div class="min-h-screen bg-slate-950 flex flex-col items-center justify-center p-6 text-center select-none font-body text-white">
-          <div class="text-5xl mb-4">🦖</div>
-          <h2 class="text-xl font-black mb-2">Rex Needs a Quick Breath!</h2>
+      app.innerHTML = renderAppShell({
+        mode: 'standalone',
+        rootClass: 'min-h-screen bg-slate-950 flex flex-col font-body text-white select-none',
+        mainClass: 'flex-1 flex flex-col items-center justify-center p-6 text-center',
+        showSkipLink: false,
+        pageTitle: 'Rex Needs a Quick Breath!',
+        srOnlyHeading: false,
+        content: `
+          <div class="text-5xl mb-4" aria-hidden="true">🦖</div>
+          <h1 class="text-xl font-black mb-2">Rex Needs a Quick Breath!</h1>
           <p class="text-sm text-slate-400 mb-4 max-w-sm">Something stumbled while loading this screen. Tap below to reload.</p>
           <div class="flex gap-3">
             <button onclick="window.location.reload()" class="bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-black px-4 py-2 rounded-xl text-sm cursor-pointer">
@@ -210,13 +246,13 @@ function renderApp() {
               Clear Cache & Reset
             </button>
           </div>
-        </div>
-      `;
+        `
+      });
     }
   }
 }
 
-function _renderAppInternal() {
+function _renderAppInternal({ isViewChange = false, deferRouteFocus = false } = {}) {
   // Capture once per render, before any of the branches below replace
   // app.innerHTML -- there are three separate replacement points (the auth
   // splash, the landing/auth wall, and the main app shell) and any of them
@@ -225,6 +261,26 @@ function _renderAppInternal() {
   // resolves in the background).
   const savedFocusedField = captureFocusedFieldState();
   const savedFieldDrafts = captureFieldDrafts(app);
+
+  modalOpenInLastRender = false;
+
+  const finalizeFocus = (pageTitle, loadingKey = null) => {
+    if (savedFocusedField) {
+      restoreFocusedFieldState(savedFocusedField);
+      return;
+    }
+    if (isViewChange) {
+      routeFocusAwaitingView = null;
+      if (loadingKey) {
+        // Wait for the screen itself; requestView() renders again when it arrives.
+        routeFocusAwaitingView = loadingKey;
+      } else if (deferRouteFocus) {
+        pendingRouteFocusTitle = pageTitle;
+      } else {
+        focusMainContentAndAnnounce(pageTitle);
+      }
+    }
+  };
 
   // Stop any canvas-backed view's requestAnimationFrame loop from the
   // previous render before tearing down/rebuilding app.innerHTML below --
@@ -239,12 +295,23 @@ function _renderAppInternal() {
   // auth wall, and it is not rebuilt on every store change.
   if (FRIDGE_VIEW_NAMES.includes(activeView)) {
     const fridge = loadedView('fridge');
+    const fridgeTitle = getViewTitle('fridge');
     if (!fridge) {
-      app.innerHTML = renderViewLoading('fridge');
+      app.innerHTML = renderAppShell({
+        mode: 'standalone',
+        content: renderViewLoading('fridge'),
+        pageTitle: fridgeTitle,
+        srOnlyHeading: true,
+        showSkipLink: false
+      });
+      attachAppShellListeners(app);
       requestView('fridge');
+      finalizeFocus(fridgeTitle, viewLoadFailed('fridge') ? null : 'fridge');
     } else if (!document.getElementById('fridge-display-root')) {
       app.innerHTML = fridge.renderFridgeDisplayView();
+      attachAppShellListeners(app);
       fridge.attachFridgeDisplayListeners();
+      finalizeFocus(fridgeTitle);
     }
     return;
   }
@@ -328,8 +395,14 @@ function _renderAppInternal() {
   if ((!state.isAuthenticated || !state.isHouseholdConfigured) && !state.isAuthReady && isCloudAuthExpected) {
     // Prefetch LandingAuthModal in the background so it renders immediately when isAuthReady flips
     loadModal('landing_auth').catch(() => {});
-    app.innerHTML = `
-      <div class="min-h-screen bg-slate-950 flex flex-col items-center justify-center p-6 text-center select-none animate-fade-in font-body">
+    app.innerHTML = renderAppShell({
+      mode: 'standalone',
+      rootClass: 'min-h-screen bg-slate-950 flex flex-col select-none animate-fade-in font-body',
+      mainClass: 'flex-1 flex flex-col items-center justify-center p-6 text-center',
+      showSkipLink: false,
+      pageTitle: 'Little Hero Adventures',
+      srOnlyHeading: false,
+      content: `
         <div class="relative mb-5">
           <div class="w-20 h-20 sm:w-24 sm:h-24 rounded-3xl bg-linear-to-br from-primary via-emerald-500 to-teal-400 p-1 shadow-xl shadow-primary/30 flex items-center justify-center animate-bounce">
             <span class="text-4xl sm:text-5xl" role="img" aria-label="Rex">🦖</span>
@@ -338,18 +411,19 @@ function _renderAppInternal() {
             CONNECTING
           </span>
         </div>
-        <h2 class="font-headline text-xl sm:text-2xl font-black text-white tracking-tight">
+        <h1 class="font-headline text-xl sm:text-2xl font-black text-white tracking-tight">
           Opening Little Hero Adventures...
-        </h2>
+        </h1>
         <p class="text-xs sm:text-sm text-slate-400 mt-1 font-bold max-w-xs">
           Waking up Rex and restoring your family headquarters...
         </p>
         <div class="mt-6 w-32 h-1.5 bg-surface-container-highest rounded-full overflow-hidden">
           <div class="h-full bg-linear-to-r from-primary to-emerald-400 rounded-full animate-pulse w-full"></div>
         </div>
-      </div>
-    `;
-    restoreFocusedFieldState(savedFocusedField);
+      `
+    });
+    attachAppShellListeners(app);
+    finalizeFocus('Little Hero Adventures');
     return;
   }
 
@@ -376,39 +450,54 @@ function _renderAppInternal() {
       // The sign-in screen is its own file. If it can't be fetched (offline on a device
       // that never loaded it), say so instead of spinning forever.
       const landingFailed = modalLoadFailed('landing_auth');
-      app.innerHTML = `
-        <div class="min-h-screen bg-slate-950 flex flex-col items-center justify-center p-6 text-center select-none animate-fade-in font-body">
+      const landingLoadingTitle = landingFailed ? "Can't open sign-in right now" : 'Little Hero Adventures';
+      app.innerHTML = renderAppShell({
+        mode: 'standalone',
+        rootClass: 'min-h-screen bg-slate-950 flex flex-col select-none animate-fade-in font-body',
+        mainClass: 'flex-1 flex flex-col items-center justify-center p-6 text-center',
+        showSkipLink: false,
+        pageTitle: landingLoadingTitle,
+        srOnlyHeading: false,
+        content: `
           <div class="text-5xl mb-3 ${landingFailed ? '' : 'animate-bounce'}" role="img" aria-label="Rex">🦖</div>
-          <h2 class="font-headline text-xl font-black text-white tracking-tight">${landingFailed ? "Can't open sign-in right now" : 'Opening Little Hero Adventures...'}</h2>
+          <h1 class="font-headline text-xl font-black text-white tracking-tight">${landingFailed ? "Can't open sign-in right now" : 'Opening Little Hero Adventures...'}</h1>
           ${landingFailed ? `
             <p class="text-sm text-slate-300 mt-2 max-w-xs">Check the internet connection. Sign-in opens by itself when the connection is back.</p>
             <button id="landing-retry-btn" type="button" class="mt-4 min-h-[44px] px-5 py-2 rounded-xl bg-primary text-on-primary font-headline font-black text-sm">Try again</button>
           ` : ''}
-        </div>
-      `;
+        `
+      });
+      attachAppShellListeners(app);
       document.getElementById('landing-retry-btn')?.addEventListener('click', () => {
         window.location.reload();
       });
       requestModal('landing_auth', renderApp);
-      restoreFocusedFieldState(savedFocusedField);
+      finalizeFocus(landingLoadingTitle);
       return;
     }
-    app.innerHTML = `
-      <div class="min-h-screen bg-background text-on-surface flex flex-col font-body selection:bg-primary selection:text-on-primary">
-        ${landingAuth.renderLandingAuthModal()}
-      </div>
-    `;
+    app.innerHTML = renderAppShell({
+      mode: 'standalone',
+      content: landingAuth.renderLandingAuthModal(),
+      pageTitle: 'Little Hero Adventures',
+      srOnlyHeading: 'auto',
+      showSkipLink: false
+    });
+    attachAppShellListeners(app);
     landingAuth.attachLandingAuthModalListeners();
-    restoreFocusedFieldState(savedFocusedField);
+    finalizeFocus('Little Hero Adventures');
     return;
   }
 
   let mainContent = '';
   let attachViewListeners = () => {};
+  let isLoadingView = false;
+  let loadingViewKey = null;
   // A screen that isn't loaded yet shows a loading card and renders again when it arrives.
   const lazyView = (key, renderName, attachName) => {
     const mod = loadedView(key);
     if (mod) return { mainContent: mod[renderName](), attachViewListeners: mod[attachName] };
+    isLoadingView = true;
+    if (!viewLoadFailed(key)) loadingViewKey = key;
     requestView(key);
     return { mainContent: renderViewLoading(key), attachViewListeners: () => {} };
   };
@@ -558,16 +647,25 @@ function _renderAppInternal() {
   }
   const giftCrateWidgetHtml = giftCrateMod ? giftCrateMod.renderGiftCrateWidget() : '';
   const giftCrateModalHtml = giftCrateMod ? giftCrateMod.renderGiftCrateModal() : '';
+  modalOpenInLastRender =
+    [rewardModalHtml, parentLockHtml, householdLinkHtml, petSelectionHtml, onboardingWizardHtml,
+      petLockerHtml, mysterySurpriseHtml, hygieneReminderHtml, giftCrateModalHtml]
+      .some((html) => typeof html === 'string' && html.trim() !== '') ||
+    Boolean(state.liveRex?.isOpen);
+
+  const resolvedView = store.getState().activeView;
+  const pageTitle = getViewTitle(resolvedView);
+  const needsSrOnlyHeading = isLoadingView || BATTLE_VIEW_NAMES.includes(resolvedView);
 
   // Render Full Application Shell
-  app.innerHTML = `
-    <div class="min-h-screen bg-background text-on-surface flex flex-col font-body selection:bg-primary selection:text-on-primary">
-      ${renderTopHeader()}
-      ${renderUpdateReadyPrompt()}
-      <main class="flex-1 w-full max-w-7xl mx-auto">
-        ${mainContent}
-      </main>
-      ${renderBottomNav()}
+  app.innerHTML = renderAppShell({
+    mode: 'standard',
+    content: mainContent,
+    pageTitle,
+    srOnlyHeading: needsSrOnlyHeading ? true : 'auto',
+    headerHtml: `${renderTopHeader()}${renderUpdateReadyPrompt()}`,
+    navHtml: renderBottomNav(),
+    modalsHtml: `
       ${rewardModalHtml}
       ${parentLockHtml}
       ${householdLinkHtml}
@@ -579,10 +677,11 @@ function _renderAppInternal() {
       ${liveRexHtml}
       ${giftCrateWidgetHtml}
       ${giftCrateModalHtml}
-    </div>
-  `;
+    `
+  });
 
   // Attach All Component Listeners (only for loaded modals)
+  attachAppShellListeners(app);
   attachTopHeaderListeners();
   attachUpdateReadyPromptListeners();
   attachBottomNavListeners();
@@ -602,7 +701,7 @@ function _renderAppInternal() {
   loadedModal('gift_crate')?.attachGiftCrateListeners();
   attachViewListeners();
   restoreFieldDrafts(savedFieldDrafts);
-  restoreFocusedFieldState(savedFocusedField);
+  finalizeFocus(pageTitle, loadingViewKey);
   ensureModelViewerIfUsed(app);
   ensureAndikaIfUsed(app);
   applyModelTints(app);
@@ -652,13 +751,27 @@ function flushStateUpdate() {
     }
 
     try {
+      pendingRouteFocusTitle = null;
       const transition = document.startViewTransition(() => {
-        renderApp();
+        renderApp({ isViewChange: true, deferRouteFocus: true });
       });
       activeTransition = transition;
 
+      const flushDeferredRouteFocus = () => {
+        if (pendingRouteFocusTitle) {
+          const titleToAnnounce = pendingRouteFocusTitle;
+          pendingRouteFocusTitle = null;
+          focusMainContentAndAnnounce(titleToAnnounce);
+        }
+      };
+
       // Handle transition promises to catch "Transition was skipped" rejections gracefully
       if (transition) {
+        if (transition.updateCallbackDone) {
+          transition.updateCallbackDone.then(flushDeferredRouteFocus, flushDeferredRouteFocus);
+        } else {
+          flushDeferredRouteFocus();
+        }
         if (transition.ready) {
           transition.ready.catch(() => {
             // Handled: Transition was skipped or aborted
@@ -682,7 +795,7 @@ function flushStateUpdate() {
     }
   }
 
-  renderApp();
+  renderApp({ isViewChange });
 }
 
 function handleStateUpdate() {
@@ -795,6 +908,10 @@ window.addEventListener('popstate', () => {
 });
 
 // Stage 1: Initial Shell / Dashboard Render (from localStorage, before cloud SDKs download)
+// The live region goes in first, so it is already in the page when the first route change
+// writes to it (screen readers ignore text put into a region inserted at the same moment).
+ensureRouteAnnouncer();
+lastRenderedView = store.getState().activeView;
 cancelScheduledRender();
 renderApp();
 
