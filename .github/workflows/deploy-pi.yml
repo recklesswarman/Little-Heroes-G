@@ -21,9 +21,27 @@ jobs:
     timeout-minutes: 30
     env:
       XDG_RUNTIME_DIR: /run/user/1000
+      DEPLOY_SHA: ${{ github.sha }}
     steps:
       - name: Pull, build and restart Little Heroes on the Pi
-        run: ~/bin/update-little-heroes.sh main
+        env:
+          SKIP_INSTALL_EXTRAS: "1"
+        run: |
+          set -euo pipefail
+          if [ -x "$HOME/bin/update-little-heroes.sh" ] && grep -q 'DEPLOY_SHA' "$HOME/bin/update-little-heroes.sh"; then
+            "$HOME/bin/update-little-heroes.sh" "$DEPLOY_SHA"
+          else
+            APP_DIR="$HOME/apps/little-heroes"
+            if [ ! -d "$APP_DIR/.git" ]; then
+              git clone -q https://github.com/recklesswarman/Little-Heroes-G.git "$APP_DIR"
+            fi
+            git -C "$APP_DIR" fetch -q origin "$DEPLOY_SHA"
+            TMP_UPDATE="$(mktemp)"
+            trap 'rm -f "$TMP_UPDATE"' EXIT
+            git -C "$APP_DIR" show "${DEPLOY_SHA}:scripts/pi/update-little-heroes.sh" > "$TMP_UPDATE"
+            chmod 0755 "$TMP_UPDATE"
+            bash "$TMP_UPDATE" "$DEPLOY_SHA"
+          fi
       - name: Install the Fridge Display shortcut and Pi extras
         run: bash ~/apps/little-heroes/scripts/pi/install-extras.sh
 

@@ -288,7 +288,9 @@ const testFiles = [
   // Parallel fridge, calendar, and household fetches + in-flight deduplication:
   'scratch/verify_parallel_fetches.mjs',
   // Opt-in PR previews ("preview" label) and channel cleanup on close:
-  'scratch/verify_pr_preview_opt_in.mjs'
+  'scratch/verify_pr_preview_opt_in.mjs',
+  // Pi commit-SHA deploy pinning, voice-extras dependency pinning & SHA-256 checksum verification:
+  'scratch/verify_pi_deploy_pinning.mjs'
 ];
 
 const TIMEOUT_MS = 180000;

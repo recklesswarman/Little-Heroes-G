@@ -102,6 +102,11 @@ node scratch/verify_cloudflare_worker_origin.mjs
 - The `root-lint-build` job in `.github/workflows/ci.yml` runs `node scripts/verify-workflow-action-pins.mjs` on every pull request targeting `main` and fails fast if any unpinned tag is introduced.
 - Weekly dependency and GitHub Actions SHA updates are automated via `.github/dependabot.yml`.
 
+## Raspberry Pi Deploy Pinning & Checksums
+
+- `.github/workflows/deploy-pi.yml` passes `DEPLOY_SHA: ${{ github.sha }}` so the Pi checks out the exact commit SHA in detached HEAD mode, and `scripts/pi/setup-voice-extras.sh` installs pinned Python packages (`scripts/pi/voice-extras/requirements.txt`), a SHA-pinned `useful-moonshine-onnx` commit, and verifies Kokoro model files against `scripts/pi/voice-extras/SHA256SUMS`.
+- Local check (also included in `npm test`): `node scratch/verify_pi_deploy_pinning.mjs`.
+
 ## Testing Conventions
 
 - Register any new `scratch/verify_*.js`, `scratch/verify_*.mjs`, or `scratch/test_*.cjs` script in `scratch/run_all_tests.js`.
