@@ -302,6 +302,8 @@ const testFiles = [
   'scratch/verify_security_remediate_audit.mjs',
   // Accessibility: shared semantic accent button & badge contrast utilities (WCAG 2.2 SC 1.4.3):
   'scratch/verify_accent_button_contrast.mjs',
+  // Centralized route manifest, History API & title sync, and compact mobile chrome:
+  'scratch/verify_route_manifest_and_mobile_chrome.mjs',
   // Pi commit-SHA deploy pinning, voice-extras dependency pinning & SHA-256 checksum verification:
   'scratch/verify_pi_deploy_pinning.mjs'
 ];
