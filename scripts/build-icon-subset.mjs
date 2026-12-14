@@ -100,8 +100,8 @@ export function build({ check = false } = {}) {
   const names = scanIconNames();
   const html = readFileSync(HTML, 'utf8');
   const placeholderCount = html.split(ICON_FONT_HREF_PLACEHOLDER).length - 1;
-  if (placeholderCount < 2) {
-    throw new Error(`index.html: expected ${ICON_FONT_HREF_PLACEHOLDER} placeholder in both stylesheet and <noscript> links`);
+  if (placeholderCount !== 1) {
+    throw new Error(`index.html: expected exactly one ${ICON_FONT_HREF_PLACEHOLDER} placeholder in Material Symbols stylesheet link`);
   }
   return { stale: false, names, href: fontHref(names), check };
 }
