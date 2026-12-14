@@ -110,7 +110,7 @@ export function renderRewardModal() {
   const centerContentHtml = generateCelebrationIcon(reward);
 
   return `
-    <div id="reward-modal-backdrop" class="fixed inset-0 bg-background/90 backdrop-blur-md z-50 flex items-center justify-center p-4 animate-fade-in select-none overflow-hidden">
+    <div id="reward-modal-backdrop" class="fixed inset-0 bg-background/90 backdrop-blur-md z-[60] flex items-center justify-center p-4 animate-fade-in select-none overflow-hidden">
       
       <!-- Celebration Shader Background (Transparent WebGL Canvas Animation) -->
       <div class="absolute inset-0 z-0 pointer-events-none">

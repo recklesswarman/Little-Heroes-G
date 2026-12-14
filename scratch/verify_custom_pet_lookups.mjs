@@ -109,7 +109,7 @@ check('sanctuary roster lists the kid\'s custom pets', () => {
   assert.ok(html.includes(EGG_PET_NAME), 'custom pet waiting in an egg missing from roster');
   assert.ok(!html.includes(OTHER_KID_PET_NAME), 'another kid\'s custom pet shown in this roster');
   assert.ok(html.includes(`All (${PETS_DATABASE.length + 2})`), 'All tab count does not include custom pets');
-  assert.ok(html.includes('Studio (2)'), 'no Studio filter tab');
+  assert.ok(html.includes('Custom (2)'), 'no Custom filter tab');
   assert.ok(html.includes('In a magic egg'), 'unhatched custom pet should not offer a coin unlock');
   assert.ok(!new RegExp(`unlock-sanctuary-pet-btn[^>]*data-pet-id="${EGG_PET_ID}"`).test(html), 'coin unlock button offered for a custom pet');
   store.getPetSanctuaryState().activeDrawer = null;
