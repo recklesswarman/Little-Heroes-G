@@ -258,7 +258,7 @@ check('ariaControls: renderDecorativeIcon and buildLabelInName follow WCAG 2.2 G
   assert.equal(buildLabelInName('Parents', 'Parents, Admin Portal'), 'Parents, Admin Portal');
 });
 
-check('TopHeader: #header-lock-btn hides shield_person and starts accessible name with "Parents"', () => {
+check('TopHeader: #header-lock-btn hides settings icon and names the button "Parents"', () => {
   const html = renderTopHeader();
   const buttons = auditButtonsLabelInName(html, 'TopHeader');
   const lockBtn = buttons.find((b) => extractAttr(b.openTag, 'id') === 'header-lock-btn');
@@ -266,9 +266,9 @@ check('TopHeader: #header-lock-btn hides shield_person and starts accessible nam
 
   const ariaLabel = extractAttr(lockBtn.openTag, 'aria-label');
   const { visibleText, unhiddenMaterialIcons } = inspectButtonFragment(lockBtn.innerHtml);
-  assert.equal(visibleText, 'Parents');
+  assert.equal(visibleText, '');
   assert.equal(unhiddenMaterialIcons.length, 0);
-  assert.ok(ariaLabel && normalizeLabel(ariaLabel).startsWith('parents'), `expected aria-label starting with "Parents", got "${ariaLabel}"`);
+  assert.equal(ariaLabel, 'Parents');
 });
 
 check('DashboardView: full dashboard avatar/pet triggers start accessible names with visible level badges', () => {
