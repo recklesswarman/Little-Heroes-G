@@ -8,7 +8,6 @@ import {
   createEmptyHeroProgress
 } from '../src/services/adaptiveMasteryEngine.js';
 import { renderWorldAdventureMapView, attachWorldAdventureMapListeners } from '../src/views/WorldAdventureMapView.js';
-import { renderQuestMapView, attachQuestMapListeners } from '../src/views/QuestMapView.js';
 import { renderMathLabView, attachMathLabListeners } from '../src/views/MathLabView.js';
 import { renderLetterSoundsView, attachLetterSoundsListeners } from '../src/views/LetterSoundsView.js';
 import { renderParentPortalView, attachParentPortalListeners, setActiveAdminTab } from '../src/views/ParentPortalView.js';
@@ -216,11 +215,9 @@ console.log('\n--- 5. ParentPortalView: Auto-Adaptive toggle & all 35 Common Cor
   assert(store.isHeroAutoAdaptive('kid_alpha') === !beforeAdaptive, 'Clicking Auto-Adaptive toggle flips per-child state');
 }
 
-console.log('\n--- 6. QuestMapView: renders and uses real-score playAdventureGame ---');
+console.log('\n--- 6. store.playAdventureGame: persists real score instead of hardcoded 3/3 ---');
 {
   store.switchHero('kid_alpha');
-  const qmHtml = renderQuestMapView();
-  assert(qmHtml.includes('data-map-game-id="rex_reading_rocket"'), 'QuestMapView renders Reading Rocket stop');
   const beforeStars = store.getGameMastery('phonics_forest', 'kid_alpha');
   store.playAdventureGame('phonics_forest', true, 7, 12);
   const afterStars = store.getGameMastery('phonics_forest', 'kid_alpha');

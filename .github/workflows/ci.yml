@@ -130,6 +130,9 @@ jobs:
       - name: Build functions
         working-directory: functions
         run: npm run build
+      - name: Test functions
+        working-directory: functions
+        run: npm test
 
   functions-ledger:
     permissions:
@@ -170,6 +173,7 @@ jobs:
       - root-lint-build
       - functions
       - functions-ledger
+      - ledger-emulator
       - agy-service
     if: always()
     steps:
@@ -180,6 +184,7 @@ jobs:
           ROOT_LINT_BUILD_RESULT: ${{ needs.root-lint-build.result }}
           FUNCTIONS_RESULT: ${{ needs.functions.result }}
           FUNCTIONS_LEDGER_RESULT: ${{ needs.functions-ledger.result }}
+          LEDGER_EMULATOR_RESULT: ${{ needs.ledger-emulator.result }}
           AGY_SERVICE_RESULT: ${{ needs.agy-service.result }}
         run: |
           echo "workflow-lint: ${WORKFLOW_LINT_RESULT}"
@@ -187,12 +192,14 @@ jobs:
           echo "root-lint-build: ${ROOT_LINT_BUILD_RESULT}"
           echo "functions: ${FUNCTIONS_RESULT}"
           echo "functions-ledger: ${FUNCTIONS_LEDGER_RESULT}"
+          echo "ledger-emulator: ${LEDGER_EMULATOR_RESULT}"
           echo "agy-service: ${AGY_SERVICE_RESULT}"
           if [ "${WORKFLOW_LINT_RESULT}" != "success" ] || \
              [ "${ROOT_TESTS_RESULT}" != "success" ] || \
              [ "${ROOT_LINT_BUILD_RESULT}" != "success" ] || \
              [ "${FUNCTIONS_RESULT}" != "success" ] || \
              [ "${FUNCTIONS_LEDGER_RESULT}" != "success" ] || \
+             [ "${LEDGER_EMULATOR_RESULT}" != "success" ] || \
              [ "${AGY_SERVICE_RESULT}" != "success" ]; then
             echo "One or more required CI jobs did not succeed."
             exit 1
