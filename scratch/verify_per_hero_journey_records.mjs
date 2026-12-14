@@ -14,7 +14,7 @@ const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..').re
 const TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'journey-isolation-'));
 
 const stubs = {
-  'firebase-config.js': `export const app = {}; export const auth = null; export const db = {}; export const storage = null; export const isStorageAvailable = false; export const functions = null; export const googleProvider = null; export const isFirebaseAvailable = true; export const firestoreDatabaseId = ''; export const firebaseConfig = {}; export const ensureAuthReady = async () => null;`,
+  'firebase-config.js': `export const app = {}; export const auth = null; export const db = {}; export const storage = null; export const isStorageAvailable = false; export const functions = null; export const googleProvider = null; export const isFirebaseAvailable = true; export const firestoreDatabaseId = ''; export const firebaseConfig = {}; export const ensureAuthReady = async () => null; export const getFirebaseFunctions = async () => null; export const getFirebaseStorage = async () => null;`,
   'firestore.js': `export const deleteField = () => ({__op:'delete'}); export const arrayRemove = () => ({}); export const arrayUnion = () => ({}); export const serverTimestamp = () => new Date().toISOString(); export const increment = (n) => n; export const doc = () => ({}); export const collection = () => ({}); export const getFirestore = () => ({}); export const setDoc = async () => {}; export const updateDoc = async () => {}; export const getDoc = async () => ({exists:()=>false,data:()=>null}); export const onSnapshot = () => () => {};`,
   'functions.js': `export const getFunctions = () => ({}); export const httpsCallable = () => async () => ({ data: {} });`,
   'storage.js': `export const ref = () => ({}); export const uploadBytes = async () => ({}); export const uploadBytesResumable = () => ({ on: () => {} }); export const uploadString = async () => ({}); export const getDownloadURL = async () => ''; export const getMetadata = async () => ({}); export const deleteObject = async () => {}; export const listAll = async () => ({ items: [] });`,
@@ -24,6 +24,23 @@ const stubs = {
   'celebration.js': `export function triggerInteractiveCelebration() {} export function closeInteractiveCelebration() {}`,
   'firebaseai.js': `export const SPLINE_3D_PRESETS = {}; export const firebaseAI = {}; export const THREE_D_ASSETS = []; export const getThreeDAssetsByCategory = () => []; export const matchBestThreeDAsset = () => null;`,
   'entry.js': `
+    import { registerCatalog } from '${REPO}/src/state/storeCatalogs.js';
+    import * as heroHQMod from '${REPO}/src/data/heroHQData.js';
+    import * as worldMapMod from '${REPO}/src/data/worldMapData.js';
+    import * as petExpeditionsMod from '${REPO}/src/data/petExpeditionsData.js';
+    import * as learningGamesMod from '${REPO}/src/data/learningGamesData.js';
+    import * as adaptiveMasteryMod from '${REPO}/src/services/adaptiveMasteryEngine.js';
+    import * as movementRoutinesMod from '${REPO}/src/data/movementRoutinesData.js';
+    import * as hygieneBossesMod from '${REPO}/src/data/hygieneBossesData.js';
+    import * as bedtimeStoryMod from '${REPO}/src/data/bedtimeStoryData.js';
+    registerCatalog('heroHQ', heroHQMod);
+    registerCatalog('worldMap', worldMapMod);
+    registerCatalog('petExpeditions', petExpeditionsMod);
+    registerCatalog('learningGames', learningGamesMod);
+    registerCatalog('adaptiveMastery', adaptiveMasteryMod);
+    registerCatalog('movementRoutines', movementRoutinesMod);
+    registerCatalog('hygieneBosses', hygieneBossesMod);
+    registerCatalog('bedtimeStory', bedtimeStoryMod);
     import { store } from '${REPO}/src/state/store.js';
     import { getTrophiesForDisplay, FURNITURE_ITEMS } from '${REPO}/src/data/heroHQData.js';
     import { SECRET_SHRINES } from '${REPO}/src/data/worldMapData.js';

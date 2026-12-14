@@ -23,7 +23,7 @@
 import { walletService } from './walletService.js';
 import { legacyHeroFromLedger, ledgerTotalsFromLegacyHero } from '../../shared/ledgerProjection.js';
 import { HERO_LEVEL_UP_BONUS_TOKENS } from '../../shared/ledger/curves.js';
-import { DEFAULT_HQ_THEME_ID } from '../data/heroHQData.js';
+import { DEFAULT_HQ_THEME_ID } from '../data/heroHQDefaults.js';
 
 // Same list as ledgerHeroFields() in firestore.rules: the server owns these.
 export const LEDGER_HERO_KEYS = Object.freeze([
