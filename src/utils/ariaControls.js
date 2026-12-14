@@ -176,93 +176,11 @@ export function attachTabListKeyboard(containerId, onSelect) {
   });
 }
 
-export const LIVE_REGION_POLITE_ID = 'lh-live-region-polite';
-export const LIVE_REGION_ASSERTIVE_ID = 'lh-live-region-assertive';
-
-const pendingLiveFrames = {
-  polite: null,
-  assertive: null
-};
-
-function ensureLiveRegion(id, role, politeness) {
-  let el = document.getElementById(id);
-  if (!el) {
-    el = document.createElement('div');
-    el.id = id;
-  }
-  el.className = 'sr-only';
-  el.setAttribute('role', role);
-  el.setAttribute('aria-live', politeness);
-  el.setAttribute('aria-atomic', 'true');
-  if (el.parentElement !== document.body) {
-    document.body.appendChild(el);
-  }
-  return el;
-}
-
-/**
- * Mounts persistent visually-hidden polite and assertive ARIA live regions
- * directly on document.body (outside #app) so full app.innerHTML re-renders
- * never destroy them. Safe to call repeatedly or in non-DOM test environments.
- */
-export function initLiveRegions() {
-  if (typeof document === 'undefined' || !document.body) return null;
-  const polite = ensureLiveRegion(LIVE_REGION_POLITE_ID, 'status', 'polite');
-  const assertive = ensureLiveRegion(LIVE_REGION_ASSERTIVE_ID, 'alert', 'assertive');
-  return { polite, assertive };
-}
-
-/**
- * Announces a status message to assistive technologies via the persistent
- * app-shell live regions without shifting keyboard focus.
- * Clears the target region before writing on the next animation frame so
- * repeated identical messages re-announce reliably.
- *
- * @param {string} message
- * @param {{ politeness?: 'polite' | 'assertive' }} [options]
- * @returns {boolean}
- */
-export function announceStatus(message, { politeness = 'polite' } = {}) {
-  if (typeof document === 'undefined' || !document.body) return false;
-  const text = typeof message === 'string' ? message.trim() : String(message ?? '').trim();
-  if (!text) return false;
-
-  const regions = initLiveRegions();
-  if (!regions) return false;
-
-  const channel = politeness === 'assertive' ? 'assertive' : 'polite';
-  const region = channel === 'assertive' ? regions.assertive : regions.polite;
-  if (!region) return false;
-
-  const pending = pendingLiveFrames[channel];
-  if (pending) {
-    if (pending.kind === 'raf' && typeof cancelAnimationFrame === 'function') {
-      cancelAnimationFrame(pending.id);
-    } else if (pending.kind === 'timeout') {
-      clearTimeout(pending.id);
-    }
-    pendingLiveFrames[channel] = null;
-  }
-
-  region.textContent = '';
-
-  const commit = () => {
-    pendingLiveFrames[channel] = null;
-    region.textContent = text;
-  };
-
-  if (typeof requestAnimationFrame === 'function') {
-    pendingLiveFrames[channel] = {
-      kind: 'raf',
-      id: requestAnimationFrame(commit)
-    };
-  } else {
-    pendingLiveFrames[channel] = {
-      kind: 'timeout',
-      id: setTimeout(commit, 0)
-    };
-  }
-
-  return true;
-}
-
+// The shared live-region announcer lives in liveAnnouncer.js; re-exported here so views
+// that already import their ARIA helpers from this module keep one import.
+export {
+  LIVE_REGION_POLITE_ID,
+  LIVE_REGION_ASSERTIVE_ID,
+  initLiveRegions,
+  announceStatus
+} from './liveAnnouncer.js';

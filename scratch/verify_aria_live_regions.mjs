@@ -10,6 +10,11 @@ import {
   initLiveRegions,
   announceStatus
 } from '../src/utils/ariaControls.js';
+import {
+  ROUTE_ANNOUNCER_ID,
+  ensureRouteAnnouncer,
+  announceRouteChange
+} from '../src/components/AppShell.js';
 import { store } from '../src/state/store.js';
 import {
   renderLetterSoundsView,
@@ -191,9 +196,10 @@ check('LetterSoundsView announces selected phonics card politely and marks [data
     `Expected polite announcement for letter M, got "${polite.textContent}"`
   );
 
-  // Re-render to inspect [data-letter-focus]
+  // The on-screen card is not a live region itself (the shared announcer reads it once)
   const html = renderLetterSoundsView();
-  assert.ok(html.includes('data-letter-focus="M" role="status" aria-live="off"'));
+  assert.ok(html.includes('data-letter-focus="M"'));
+  assert.ok(!/data-letter-focus="M"[^>]*(role="(status|alert)"|aria-live=)/.test(html));
 });
 
 // 6. WorldAdventureMapView quiz hint banner announcement + role="status" aria-live="off"
@@ -231,7 +237,8 @@ check('WorldAdventureMapView announces new quiz hint politely and marks [data-qu
   assert.ok(announcedHint.startsWith("Rex's hint:"), 'Expected wrong quiz option to announce Rex hint politely');
 
   const hintHtml = renderWorldAdventureMapView();
-  assert.ok(hintHtml.includes('data-quiz-hint-banner role="status" aria-live="off"'));
+  assert.ok(hintHtml.includes('data-quiz-hint-banner'));
+  assert.ok(!/data-quiz-hint-banner[^>]*(role="(status|alert)"|aria-live=)/.test(hintHtml));
 
   // Clean up active mini-game
   const exitBtn = document.getElementById('world-game-exit-btn');
@@ -272,8 +279,8 @@ check('InteractiveCelebrationOverlay throttles pop counter to every 5 stars and 
 
     const overlay = document.getElementById('interactive-celebration-container');
     assert.ok(overlay, 'Expected celebration overlay');
-    assert.ok(overlay.innerHTML.includes('id="pop-counter-badge" role="status" aria-live="off"'));
-    assert.ok(overlay.innerHTML.includes('id="celebration-timer-display" aria-live="off"'));
+    assert.ok(!/id="pop-counter-badge"[^>]*(role=|aria-live=)/.test(overlay.innerHTML));
+    assert.ok(!/id="celebration-timer-display"[^>]*(role=|aria-live=)/.test(overlay.innerHTML));
 
     // Start milestone announced once
     assert.equal(announcements.length, 1);
@@ -321,40 +328,67 @@ check('InteractiveCelebrationOverlay throttles pop counter to every 5 stars and 
   assert.ok(overlaySrc.includes('announceStatus(`${poppedStarsCount} stars popped!`, { politeness: \'polite\' })'));
 });
 
-// 8. Static coverage check across all 7 active files + guardrails
-check('All 7 active files wire the 17 status elements cleanly and preserve existing live regions', () => {
-  const mainSrc = readRepoFile('src/main.js');
-  assert.ok(mainSrc.includes("import { initLiveRegions } from './utils/ariaControls.js';"));
-  assert.ok(mainSrc.includes('initLiveRegions();'));
+// 8. One shared announcer: route changes go through it, and nothing it announces is also
+//    a live region of its own (that would read each message twice).
+check('Route announcements use the shared polite region; there is no second route live region', () => {
+  const regions = initLiveRegions();
+  const before = document.body.children.length;
+  assert.equal(ensureRouteAnnouncer(), regions.polite);
+  assert.equal(ROUTE_ANNOUNCER_ID, LIVE_REGION_POLITE_ID);
+  announceRouteChange('Hero Shop');
+  flushRaf();
+  assert.equal(regions.polite.textContent, 'Hero Shop');
+  // Navigating to the same screen again is still read out (cleared, then set)
+  announceRouteChange('Hero Shop');
+  assert.equal(regions.polite.textContent, '');
+  flushRaf();
+  assert.equal(regions.polite.textContent, 'Hero Shop');
+  // A newer polite message in the same frame replaces the queued one (no doubling)
+  announceRouteChange('Pet Sanctuary');
+  announceStatus('Household code copied');
+  flushRaf();
+  assert.equal(regions.polite.textContent, 'Household code copied');
+  assert.equal(rafQueue.length, 0);
+  assert.equal(document.body.children.length, before, 'no extra live region is created');
+  assert.equal(document.getElementById('route-announcer'), null, 'the old #route-announcer is gone');
 
+  const appShellSrc = readRepoFile('src/components/AppShell.js');
+  assert.ok(appShellSrc.includes("from '../utils/liveAnnouncer.js'"));
+  assert.ok(!/setAttribute\('aria-live'/.test(appShellSrc), 'AppShell must not build its own live region');
+  const mainSrc = readRepoFile('src/main.js');
+  assert.ok(mainSrc.includes('ensureRouteAnnouncer();'));
+  assert.ok(!mainSrc.includes('initLiveRegions'), 'main.js mounts the regions once, via ensureRouteAnnouncer()');
+});
+
+check('Messages sent to the shared announcer are not also live regions on screen', () => {
+  const noLive = (src, marker) => {
+    const at = src.indexOf(marker);
+    assert.ok(at >= 0, `missing ${marker}`);
+    const tag = src.slice(src.lastIndexOf('<', at), src.indexOf('>', at) + 1);
+    assert.ok(!/role="(status|alert)"|aria-live=/.test(tag), `${marker} must not be a live region: ${tag}`);
+  };
   const portalSrc = readRepoFile('src/views/ParentPortalView.js');
+  for (const id of ['steering-save-feedback', 'coparent-authorized-banner', 'studio-spline-url-input-msg', 'add-parent-error', 'screentime-save-feedback']) {
+    noLive(portalSrc, `id="${id}"`);
+  }
   assert.ok(portalSrc.includes("announceStatus(text, { politeness: error ? 'assertive' : 'polite' });"));
-  assert.ok(portalSrc.includes("el.setAttribute('aria-live', 'off');"));
-  assert.ok(portalSrc.includes('id="steering-save-feedback" role="status" aria-live="off"'));
-  assert.ok(portalSrc.includes('id="coparent-authorized-banner" role="status" aria-live="off"'));
-  assert.ok(portalSrc.includes('id="studio-spline-url-input-msg" role="alert" aria-live="off"'));
-  assert.ok(portalSrc.includes('id="add-parent-error" role="alert" aria-live="off"'));
-  assert.ok(portalSrc.includes("announceStatus('Household code copied', { politeness: 'polite' });"));
-  assert.ok(portalSrc.includes("announceStatus('Instructions copied', { politeness: 'polite' });"));
-  assert.ok(portalSrc.includes("announceStatus(steeringSaveFeedback, { politeness: 'polite' });"));
+  assert.ok(!portalSrc.includes("setAttribute('aria-live', 'off')"));
   assert.ok(portalSrc.includes("announceStatus(addParentError, { politeness: 'assertive' });"));
-  assert.ok(portalSrc.includes("announceStatus(msg, { politeness: 'polite' });"));
   assert.ok(portalSrc.includes("announceStatus(errMsg, { politeness: 'assertive' });"));
+  assert.ok(portalSrc.includes("announceStatus(msg, { politeness: 'polite' });"));
 
   const settingsSrc = readRepoFile('src/views/SettingsTabPanel.js');
-  assert.ok(settingsSrc.includes('id="biometric-test-feedback" role="status" aria-live="off"'));
-  // Existing live regions at L249-L250 remain intact
-  assert.ok(settingsSrc.includes('id="pin-save-feedback" role="status"'));
-  assert.ok(settingsSrc.includes('id="pin-save-error" role="alert"'));
+  for (const id of ['biometric-test-feedback', 'pin-save-feedback', 'pin-save-error']) {
+    noLive(settingsSrc, `id="${id}"`);
+  }
 
   const battleSrc = readRepoFile('src/views/BattleView.js');
-  assert.ok(battleSrc.includes('id="deflect-flurry-banner" role="alert" aria-live="off"'));
-  assert.ok(battleSrc.includes('id="boss-shield-banner" role="alert" aria-live="off"'));
-  assert.ok(battleSrc.includes('id="mini-challenge-banner" role="status" aria-live="off"'));
+  for (const id of ['deflect-flurry-banner', 'boss-shield-banner', 'mini-challenge-banner']) {
+    noLive(battleSrc, `id="${id}"`);
+  }
   assert.ok(battleSrc.includes('lastAnnouncedAlertSlot'));
   assert.ok(battleSrc.includes("nextSlotPoliteness = 'assertive';"));
   assert.ok(battleSrc.includes("nextSlotPoliteness = 'polite';"));
-  // Verify updateMiniChallengeTick does not call announceStatus
   const tickStart = battleSrc.indexOf('function updateMiniChallengeTick');
   const tickEnd = battleSrc.indexOf('function resolveMiniChallenge');
   assert.ok(tickStart > 0 && tickEnd > tickStart);
@@ -362,7 +396,7 @@ check('All 7 active files wire the 17 status elements cleanly and preserve exist
   assert.equal(tickBody.includes('announceStatus'), false, 'mini-challenge 1s tick must not announce');
   assert.equal(tickBody.includes('syncPriorityAlertSlot'), false, 'mini-challenge 1s tick must not re-sync slot');
 
-  // Preservation checks
+  // Unrelated live regions stay as they were
   const indexHtml = readRepoFile('index.html');
   assert.ok(indexHtml.includes("toast.setAttribute('role', 'status');"));
   const landingSrc = readRepoFile('src/components/LandingAuthModal.js');

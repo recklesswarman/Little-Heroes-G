@@ -34,7 +34,6 @@ import { startFamilyCalendarSync } from './services/familyCalendarService.js';
 import { registerServiceWorker } from './pwa/registerServiceWorker.js';
 import { destroyActiveCanvas } from './utils/activeViewCanvasRegistry.js';
 import { isExistingActiveHousehold } from './utils/householdHeuristics.js';
-import { initLiveRegions } from './utils/ariaControls.js';
 
 const app = document.getElementById('app');
 
@@ -845,7 +844,6 @@ setTimeout(() => {
 }, 1200);
 
 // Initial Listeners & Store Subscription
-initLiveRegions();
 initTactileSoundEngine();
 initLazyModalEventBridges(renderApp);
 store.subscribe(handleStateUpdate);
@@ -895,8 +893,9 @@ window.addEventListener('popstate', () => {
 });
 
 // Stage 1: Initial Shell / Dashboard Render (from localStorage, before cloud SDKs download)
-// The live region goes in first, so it is already in the page when the first route change
-// writes to it (screen readers ignore text put into a region inserted at the same moment).
+// The shared live regions (polite + assertive, src/utils/liveAnnouncer.js) go in first, so
+// they are already in the page when the first announcement is written (screen readers ignore
+// text put into a region inserted at the same moment).
 ensureRouteAnnouncer();
 lastRenderedView = store.getState().activeView;
 cancelScheduledRender();

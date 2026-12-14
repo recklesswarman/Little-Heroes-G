@@ -147,7 +147,7 @@ export function renderWorldAdventureMapView() {
           </div>
 
           ${activeHint ? `
-          <div data-quiz-hint-banner role="status" aria-live="off" class="bg-amber-500/10 border-2 border-amber-400/50 rounded-2xl p-4 text-left flex items-start gap-3 animate-fade-in">
+          <div data-quiz-hint-banner class="bg-amber-500/10 border-2 border-amber-400/50 rounded-2xl p-4 text-left flex items-start gap-3 animate-fade-in">
             <div class="w-9 h-9 rounded-xl bg-amber-500/20 border border-amber-400/40 text-amber-300 flex items-center justify-center shrink-0">
               <span class="material-symbols-outlined text-xl">lightbulb</span>
             </div>

@@ -172,7 +172,7 @@ export function triggerInteractiveCelebration(particleCount = 50) {
           <span class="font-headline text-xs sm:text-sm font-black text-primary">
             Swipe & Pop the Stars!
           </span>
-          <span id="pop-counter-badge" role="status" aria-live="off" class="bg-primary text-on-primary font-black text-xs px-2 py-0.5 rounded-full shadow-sm">
+          <span id="pop-counter-badge" class="bg-primary text-on-primary font-black text-xs px-2 py-0.5 rounded-full shadow-sm">
             ${poppedStarsCount} Popped
           </span>
         </div>
@@ -180,7 +180,7 @@ export function triggerInteractiveCelebration(particleCount = 50) {
         <!-- 15-Second Timed Super Hero Celebration Countdown -->
         <div class="bg-amber-400 text-amber-950 border-2 border-amber-300 font-headline text-xs sm:text-sm font-black px-3 py-2 rounded-2xl shadow-xl flex items-center gap-1">
           <span class="material-symbols-outlined text-sm">timer</span>
-          <span id="celebration-timer-display" aria-live="off">${celebrationSecondsRemaining}s</span>
+          <span id="celebration-timer-display">${celebrationSecondsRemaining}s</span>
         </div>
       </div>
 

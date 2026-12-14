@@ -142,7 +142,6 @@ function flashFeedback(id, text, { error = false, ms = 3500 } = {}) {
   announceStatus(text, { politeness: error ? 'assertive' : 'polite' });
   const el = document.getElementById(id);
   if (!el) return;
-  el.setAttribute('aria-live', 'off');
   el.textContent = text;
   el.classList.remove('hidden', 'text-primary', 'text-error');
   el.classList.add(error ? 'text-error' : 'text-primary');
@@ -969,7 +968,7 @@ export function renderParentPortalView() {
             </div>
 
             <div class="flex items-center justify-end gap-3 pt-2">
-              <span id="screentime-save-feedback" role="status" class="text-[11px] font-bold text-primary hidden"></span>
+              <span id="screentime-save-feedback" class="text-[11px] font-bold text-primary hidden"></span>
               <button id="screentime-save-settings-btn" class="bg-secondary text-on-secondary font-headline text-xs font-black px-6 py-2.5 rounded-xl chunky-btn-sm active:scale-95 shadow-xs flex items-center gap-1.5 hover:brightness-110">
                 <span class="material-symbols-outlined text-sm">save</span>
                 <span>Save Screen Time Policy</span>
@@ -1403,7 +1402,7 @@ export function renderParentPortalView() {
                         <span class="material-symbols-outlined text-base">sync</span>
                         <span>Save &amp; Sync ${escapeHtml(reportHero.name)}'s Journey</span>
                       </button>
-                      <span id="steering-save-feedback" role="status" aria-live="off" class="text-[11px] font-bold text-primary text-center min-h-4">${escapeHtml(steeringSaveFeedback)}</span>
+                      <span id="steering-save-feedback" class="text-[11px] font-bold text-primary text-center min-h-4">${escapeHtml(steeringSaveFeedback)}</span>
                     </div>
                   `}
                 </div>
@@ -1614,7 +1613,7 @@ export function renderParentPortalView() {
                 </div>
 
                 ${lastAuthorizedParent ? `
-                  <div id="coparent-authorized-banner" role="status" aria-live="off" class="bg-emerald-500/10 border border-emerald-500/30 rounded-xl px-4 py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div id="coparent-authorized-banner" class="bg-emerald-500/10 border border-emerald-500/30 rounded-xl px-4 py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                     <div class="flex items-center gap-2.5 text-xs text-emerald-200 font-medium">
                       <span class="material-symbols-outlined text-emerald-400 text-lg shrink-0" style="font-variation-settings: 'FILL' 1;">check_circle</span>
                       <span>Co-parent authorized: <strong class="font-bold text-white">${escapeHtml(lastAuthorizedParent.email)}</strong> can sign in with Google to join automatically.</span>
@@ -2721,7 +2720,7 @@ export function renderParentPortalView() {
                     Load
                   </button>
                 </div>
-                <p id="studio-spline-url-input-msg" role="alert" aria-live="off" class="text-[10px] font-bold text-error"></p>
+                <p id="studio-spline-url-input-msg" class="text-[10px] font-bold text-error"></p>
               </div>
               </details>
 
@@ -4297,7 +4296,7 @@ function renderAddParentModal() {
         </div>
 
         ${addParentError ? `
-          <div id="add-parent-error" role="alert" aria-live="off" class="bg-error/15 border border-error/40 text-error text-xs font-bold rounded-xl px-3.5 py-2.5">
+          <div id="add-parent-error" class="bg-error/15 border border-error/40 text-error text-xs font-bold rounded-xl px-3.5 py-2.5">
             ${escapeHtml(addParentError)}
           </div>
         ` : ''}
@@ -4798,7 +4797,6 @@ export function attachParentPortalListeners() {
         const errMsg = res.error || 'Could not update PIN.';
         const errEl = document.getElementById('pin-save-error');
         if (errEl) {
-          errEl.setAttribute('aria-live', 'off');
           errEl.textContent = errMsg;
           errEl.classList.remove('hidden');
         }

@@ -33,7 +33,7 @@ export function renderLetterSoundsView() {
         <button type="button" data-letters-quiz class="px-5 py-2.5 rounded-xl bg-linear-to-r from-[#00d2ff] to-[#2ecc71] text-slate-950 font-headline font-black text-sm shrink-0 shadow-lg border-b-4 border-[#00677f]/50 active:scale-95 transition-transform">Quiz me! 🦖</button>
       </div>
       ${card ? `
-      <div class="rounded-3xl bg-slate-900/80 border-2 border-[#f39c12]/80 p-5 flex flex-wrap items-center justify-between gap-5 shadow-md" data-letter-focus="${card.letter}" role="status" aria-live="off">
+      <div class="rounded-3xl bg-slate-900/80 border-2 border-[#f39c12]/80 p-5 flex flex-wrap items-center justify-between gap-5 shadow-md" data-letter-focus="${card.letter}">
         <div class="flex items-center gap-5">
           <div class="kid-read text-6xl sm:text-7xl font-black text-white leading-none min-w-[88px] text-center">${card.letter}${card.letter.toLowerCase()}</div>
           <div class="flex items-center gap-4">

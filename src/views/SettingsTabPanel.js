@@ -212,7 +212,7 @@ function renderSecuritySection({ heroes, settings, editingCompanionPhraseId, phr
                     <span class="material-symbols-outlined text-sm">fingerprint</span>
                     Set up fingerprint on this device
                   </button>
-                  <span id="biometric-test-feedback" role="status" aria-live="off" class="text-[9px] font-bold text-on-surface-variant text-center">${isPasskeySupported() ? 'Passkeys are bound to this address (HTTPS required)' : 'Unavailable on plain HTTP (use PIN on this device)'}</span>
+                  <span id="biometric-test-feedback" class="text-[9px] font-bold text-on-surface-variant text-center">${isPasskeySupported() ? 'Passkeys are bound to this address (HTTPS required)' : 'Unavailable on plain HTTP (use PIN on this device)'}</span>
                 </div>
               </div>
 
@@ -246,8 +246,8 @@ function renderSecuritySection({ heroes, settings, editingCompanionPhraseId, phr
                       Save PIN
                     </button>
                   </div>
-                  <span id="pin-save-feedback" role="status" class="text-[9px] font-bold text-primary text-center hidden">✓ PIN updated!</span>
-                  <span id="pin-save-error" role="alert" class="text-[9px] font-bold text-error text-center hidden"></span>
+                  <span id="pin-save-feedback" class="text-[9px] font-bold text-primary text-center hidden">✓ PIN updated!</span>
+                  <span id="pin-save-error" class="text-[9px] font-bold text-error text-center hidden"></span>
                 </div>
               </div>
 
