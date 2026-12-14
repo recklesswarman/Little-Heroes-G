@@ -184,6 +184,7 @@ const testFiles = [
   'scratch/verify_page_weight.mjs',
   'scratch/verify_bundle_budgets_and_rum.mjs',
   'scratch/verify_lazy_views.mjs',
+  'scratch/verify_bundle_budget.mjs',
   'scratch/verify_sheet_refresh.mjs',
   'scratch/verify_story_eval.mjs',
   'scratch/verify_friend_names.mjs',
