@@ -94,10 +94,28 @@ const hqBtnMatch = headerHtml.match(/<button id="header-hero-hq-btn"[^>]*>/);
 assert(Boolean(hqBtnMatch), 'TopHeader renders #header-hero-hq-btn');
 assert(hqBtnMatch && !hqBtnMatch[0].includes('hidden '), 'TopHeader #header-hero-hq-btn is visible on mobile (no hidden class)');
 assert(hqBtnMatch && hqBtnMatch[0].includes('min-w-[44px]') && hqBtnMatch[0].includes('min-h-[44px]'), 'TopHeader #header-hero-hq-btn meets 44x44px touch target');
-// With Hero HQ now shown on phones, the profile name/title block must collapse below `sm`,
-// otherwise the header (overflow-hidden) clips the Parents button at 390px wide.
-const profileBtnHtml = headerHtml.slice(headerHtml.indexOf('id="header-profile-btn"'), headerHtml.indexOf('id="header-hero-hq-btn"'));
-assert(/class="hidden md:flex flex-col text-left/.test(profileBtnHtml), 'Profile name/title block is hidden below md when Hero HQ button is shown (keeps Parents button on screen)');
+// With Hero HQ now shown on phones, the header (overflow-hidden) must still fit: the profile button
+// may shrink and the hero name truncates instead of pushing the Parents gear off-screen.
+const profileBtnTag = (headerHtml.match(/<button id="header-profile-btn"[^>]*>/) || [''])[0];
+assert(!/\bshrink-0\b/.test(profileBtnTag) && profileBtnTag.includes('min-w-[46px]'), 'Profile button can shrink (no shrink-0) but never below its 44px+ avatar target (min-w-[46px])');
+const leftGroupTag = headerHtml.slice(headerHtml.lastIndexOf('<div', headerHtml.indexOf('id="header-profile-btn"')), headerHtml.indexOf('id="header-profile-btn"'));
+assert(/min-w-0/.test(leftGroupTag) && !/\bshrink-0\b/.test(leftGroupTag), 'Header left group can shrink (min-w-0, no shrink-0)');
+const heroNameTag = (headerHtml.match(/<span id="header-hero-name"[^>]*>/) || [''])[0];
+assert(/\btruncate\b/.test(heroNameTag) && /max-w-\[72px\]/.test(heroNameTag) && /sm:max-w-\[110px\]/.test(heroNameTag) && /md:max-w-\[160px\]/.test(heroNameTag), 'Hero name truncates with an ellipsis and has a max width per breakpoint');
+assert(/class="hidden min-\[375px\]:flex flex-col text-left/.test(headerHtml), 'Hero name shows from 375px up (hidden only on the narrowest phones)');
+
+console.log('\n--- 4b. Parents button is an icon-only gear ---');
+const lockStart = headerHtml.indexOf('<button id="header-lock-btn"');
+const lockHtml = lockStart === -1 ? '' : headerHtml.slice(lockStart, headerHtml.indexOf('</button>', lockStart));
+const lockTag = (lockHtml.match(/^<button[^>]*>/) || [''])[0];
+assert(lockStart !== -1, 'Header keeps #header-lock-btn');
+assert(lockTag.includes('aria-label="Parents"') && lockTag.includes('title="Parents"'), 'Gear button has aria-label="Parents" and title="Parents"');
+assert(/>\s*settings\s*</.test(lockHtml) && !lockHtml.includes('shield_person'), 'Gear button shows the settings icon');
+assert(lockHtml.replace(/<span class="material-symbols-outlined[^>]*>[^<]*<\/span>/g, '').replace(/<[^>]*>/g, '').trim() === '', 'Gear button has no visible text label');
+assert(lockTag.includes('min-w-[44px]') && lockTag.includes('min-h-[44px]'), 'Gear button keeps a 44x44px tap target');
+const headerCss = fs.readFileSync(new URL('../src/styles/index.css', import.meta.url), 'utf8');
+assert(/\bchunky-btn-sm\b/.test(lockTag) && /\.chunky-btn-sm:focus-visible\s*\{[^}]*outline:/.test(headerCss), 'Gear button gets the shared visible focus-visible outline (.chunky-btn-sm)');
+assert(headerHtml.includes('class="app-top-header ') && /\.app-top-header \.material-symbols-outlined\s*\{[^}]*display:\s*revert-layer/.test(headerCss), 'Header-scoped CSS lets `hidden sm:inline-block` hide header icons on phones');
 
 console.log('\n--- 5. Gold Points stay visible on phones (header pill is hidden below sm) ---');
 hero.points = 4321;
