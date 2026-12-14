@@ -255,8 +255,13 @@ jobs:
       - name: Verify FastAPI app import and /health route
         run: |
           PYTHONPATH=little-heroes-agy-service python -c "from fastapi import FastAPI; from main import app; assert isinstance(app, FastAPI); routes = {r.path for r in app.routes}; assert '/health' in routes, f'/health missing from {sorted(routes)}'"
-      - name: Run AGY service unit tests
-        run: python -m unittest discover -s little-heroes-agy-service/tests -v
+      - name: Run Python unit tests
+        working-directory: little-heroes-agy-service
+        run: |
+          python -m unittest -v test_health_and_errors.py
+          python -m unittest -v test_trace_middleware.py
+          python -m unittest -v tests/test_persistence_offloading.py
+          python -m unittest -v tests/test_auth_and_security.py
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
       - name: Build Docker image
