@@ -256,16 +256,20 @@ await check('cloudFunctionsService.js awaits ensureAuthReady before subagent cal
   const verifyStart = src.indexOf('async verifyChoreSubmission(');
   const verifyEnd = src.indexOf('async getParentInsights(');
   const verifyBlock = src.slice(verifyStart, verifyEnd);
+  const findCallableInvoke = (block) => {
+    const idx = block.indexOf('httpsCallable');
+    return idx !== -1 ? idx : block.indexOf('await callable(');
+  };
   assert.ok(verifyBlock.indexOf('await ensureAuthReady()') !== -1, 'verifyChoreSubmission must await ensureAuthReady()');
   assert.ok(
-    verifyBlock.indexOf('await ensureAuthReady()') < verifyBlock.indexOf('httpsCallable'),
-    'verifyChoreSubmission must await ensureAuthReady() before httpsCallable'
+    findCallableInvoke(verifyBlock) !== -1 && verifyBlock.indexOf('await ensureAuthReady()') < findCallableInvoke(verifyBlock),
+    'verifyChoreSubmission must await ensureAuthReady() before invoking callable'
   );
   const microBlock = src.slice(src.indexOf('async generateDailyMicroQuests('));
   assert.ok(microBlock.indexOf('await ensureAuthReady()') !== -1, 'generateDailyMicroQuests must await ensureAuthReady()');
   assert.ok(
-    microBlock.indexOf('await ensureAuthReady()') < microBlock.indexOf('httpsCallable'),
-    'generateDailyMicroQuests must await ensureAuthReady() before httpsCallable'
+    findCallableInvoke(microBlock) !== -1 && microBlock.indexOf('await ensureAuthReady()') < findCallableInvoke(microBlock),
+    'generateDailyMicroQuests must await ensureAuthReady() before invoking callable'
   );
 });
 
