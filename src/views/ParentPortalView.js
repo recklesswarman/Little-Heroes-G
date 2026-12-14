@@ -2918,7 +2918,7 @@ export function renderParentPortalView() {
                 </span>
                 <span class="text-xs font-black text-amber-400 flex items-center gap-1">
                   <span>🪙</span>
-                  <span id="studio-item-price-label">${studioItemPrice} Tokens</span>
+                  <span id="studio-item-price-label">${escapeHtml(studioItemPrice)} Tokens</span>
                 </span>
               </div>
 
@@ -3036,7 +3036,7 @@ export function renderParentPortalView() {
                 <div>
                   <div class="flex items-center justify-between mb-1">
                     <label for="studio-gear-price" class="text-[10px] font-black uppercase text-on-surface-variant">Price in Tokens</label>
-                    <span class="text-xs font-black text-amber-400">🪙 ${studioItemPrice}</span>
+                    <span class="text-xs font-black text-amber-400">🪙 ${escapeHtml(studioItemPrice)}</span>
                   </div>
                   <input 
                     id="studio-gear-price" 
@@ -3044,7 +3044,7 @@ export function renderParentPortalView() {
                     min="25" 
                     max="500" 
                     step="25" 
-                    value="${studioItemPrice}"
+                    value="${escapeHtml(studioItemPrice)}"
                     class="w-full accent-amber-400" 
                   />
                 </div>
@@ -3073,7 +3073,7 @@ export function renderParentPortalView() {
                       <span>${studioActiveCategory === 'weapon' ? 'Battle Attack Power' : 'Gameplay Stat Buff'}</span>
                     </span>
                     <span id="studio-stat-badge" class="px-2 py-0.5 rounded-full text-xs font-black bg-cyan-400/20 text-cyan-300 border border-cyan-400/40">
-                      +${studioStatPercent}% ${formatStatBonusName(studioStatType)}
+                      +${escapeHtml(studioStatPercent)}% ${formatStatBonusName(studioStatType)}
                     </span>
                   </div>
 
@@ -3093,7 +3093,7 @@ export function renderParentPortalView() {
                     <div>
                       <div class="flex items-center justify-between mb-0.5">
                         <label for="studio-gear-stat-percent" class="text-[10px] font-black uppercase text-on-surface-variant">Bonus Power</label>
-                        <span id="studio-stat-percent-label" class="text-xs font-black text-cyan-400">+${studioStatPercent}%</span>
+                        <span id="studio-stat-percent-label" class="text-xs font-black text-cyan-400">+${escapeHtml(studioStatPercent)}%</span>
                       </div>
                       <input 
                         id="studio-gear-stat-percent" 
@@ -3101,7 +3101,7 @@ export function renderParentPortalView() {
                         min="10" 
                         max="50" 
                         step="5" 
-                        value="${studioStatPercent}"
+                        value="${escapeHtml(studioStatPercent)}"
                         class="w-full accent-cyan-400" 
                       />
                     </div>
@@ -3112,7 +3112,7 @@ export function renderParentPortalView() {
                   <div class="flex items-center justify-between">
                     <label for="studio-furniture-comfort-slider" class="text-xs font-headline font-black text-cyan-400 uppercase tracking-wider">HQ Comfort Level</label>
                     <span id="studio-comfort-badge" class="px-2 py-0.5 rounded-full text-xs font-black bg-cyan-400/20 text-cyan-300 border border-cyan-400/40">
-                      +${studioFurnitureComfort} Comfort XP
+                      +${escapeHtml(studioFurnitureComfort)} Comfort XP
                     </span>
                   </div>
                   <div class="flex items-center gap-3">
@@ -3122,10 +3122,10 @@ export function renderParentPortalView() {
                       min="10" 
                       max="50" 
                       step="5" 
-                      value="${studioFurnitureComfort}"
+                      value="${escapeHtml(studioFurnitureComfort)}"
                       class="flex-1 accent-cyan-400" 
                     />
-                    <span id="studio-comfort-val" class="text-xs font-black text-cyan-400 w-24 text-right">+${studioFurnitureComfort} Comfort</span>
+                    <span id="studio-comfort-val" class="text-xs font-black text-cyan-400 w-24 text-right">+${escapeHtml(studioFurnitureComfort)} Comfort</span>
                   </div>
                 </div>
               ` : studioActiveCategory === 'toy' ? `
@@ -3133,7 +3133,7 @@ export function renderParentPortalView() {
                   <div class="flex items-center justify-between">
                     <label for="studio-toy-amount-slider" class="text-xs font-headline font-black text-cyan-400 uppercase tracking-wider">Play Session Refill</label>
                     <span id="studio-toy-badge" class="px-2 py-0.5 rounded-full text-xs font-black bg-cyan-400/20 text-cyan-300 border border-cyan-400/40">
-                      +${studioToyAmount} ${studioToyStat.toUpperCase()}
+                      +${escapeHtml(studioToyAmount)} ${escapeHtml(String(studioToyStat).toUpperCase())}
                     </span>
                   </div>
                   <div class="flex items-center gap-3">
@@ -3143,10 +3143,10 @@ export function renderParentPortalView() {
                       min="10"
                       max="50"
                       step="5"
-                      value="${studioToyAmount}"
+                      value="${escapeHtml(studioToyAmount)}"
                       class="flex-1 accent-cyan-400"
                     />
-                    <span id="studio-toy-amount-val" class="text-xs font-black text-cyan-400 w-24 text-right">+${studioToyAmount} Pts</span>
+                    <span id="studio-toy-amount-val" class="text-xs font-black text-cyan-400 w-24 text-right">+${escapeHtml(studioToyAmount)} Pts</span>
                   </div>
                 </div>
               ` : studioActiveCategory === 'food' ? `
@@ -3154,7 +3154,7 @@ export function renderParentPortalView() {
                   <div class="flex items-center justify-between">
                     <span class="text-xs font-headline font-black text-cyan-400 uppercase tracking-wider">Treat Nutrition & Servings</span>
                     <span id="studio-food-badge" class="px-2 py-0.5 rounded-full text-xs font-black bg-emerald-400/20 text-emerald-300 border border-emerald-400/40">
-                      🍗${studioFoodHungerFill} ⚡${studioFoodEnergyFill} 💖${studioFoodJoyBoost}
+                      🍗${escapeHtml(studioFoodHungerFill)} ⚡${escapeHtml(studioFoodEnergyFill)} 💖${escapeHtml(studioFoodJoyBoost)}
                     </span>
                   </div>
 
@@ -3163,27 +3163,27 @@ export function renderParentPortalView() {
                       id: 'studio-food-hunger-slider',
                       label: 'Hunger',
                       labelClass: 'text-[9px] font-black uppercase text-on-surface-variant block',
-                      controlHtml: `<input id="studio-food-hunger-slider" type="range" min="10" max="60" step="5" value="${studioFoodHungerFill}" class="w-full accent-cyan-400 mt-1" />`
+                      controlHtml: `<input id="studio-food-hunger-slider" type="range" min="10" max="60" step="5" value="${escapeHtml(studioFoodHungerFill)}" class="w-full accent-cyan-400 mt-1" />`
                     })}
                     ${renderFormField({
                       id: 'studio-food-energy-slider',
                       label: 'Energy',
                       labelClass: 'text-[9px] font-black uppercase text-on-surface-variant block',
-                      controlHtml: `<input id="studio-food-energy-slider" type="range" min="0" max="50" step="5" value="${studioFoodEnergyFill}" class="w-full accent-cyan-400 mt-1" />`
+                      controlHtml: `<input id="studio-food-energy-slider" type="range" min="0" max="50" step="5" value="${escapeHtml(studioFoodEnergyFill)}" class="w-full accent-cyan-400 mt-1" />`
                     })}
                     ${renderFormField({
                       id: 'studio-food-joy-slider',
                       label: 'Joy',
                       labelClass: 'text-[9px] font-black uppercase text-on-surface-variant block',
-                      controlHtml: `<input id="studio-food-joy-slider" type="range" min="0" max="50" step="5" value="${studioFoodJoyBoost}" class="w-full accent-cyan-400 mt-1" />`
+                      controlHtml: `<input id="studio-food-joy-slider" type="range" min="0" max="50" step="5" value="${escapeHtml(studioFoodJoyBoost)}" class="w-full accent-cyan-400 mt-1" />`
                     })}
                   </div>
 
                   <div class="flex items-center justify-between pt-1 border-t border-surface-container-highest">
                     <label for="studio-food-quantity-slider" class="text-[10px] font-black uppercase text-on-surface-variant">Servings per Purchase:</label>
                     <div class="flex items-center gap-2">
-                      <input id="studio-food-quantity-slider" type="range" min="1" max="10" step="1" value="${studioFoodQuantity}" class="w-28 accent-cyan-400" />
-                      <span id="studio-food-quantity-val" class="text-xs font-black text-cyan-400">${studioFoodQuantity}x</span>
+                      <input id="studio-food-quantity-slider" type="range" min="1" max="10" step="1" value="${escapeHtml(studioFoodQuantity)}" class="w-28 accent-cyan-400" />
+                      <span id="studio-food-quantity-val" class="text-xs font-black text-cyan-400">${escapeHtml(studioFoodQuantity)}x</span>
                     </div>
                   </div>
                 </div>
@@ -3225,31 +3225,31 @@ export function renderParentPortalView() {
                       <div>
                         <div class="flex items-center justify-between text-[10px] font-black uppercase text-on-surface-variant">
                           <label for="studio-landmark-coins-slider">Tokens</label>
-                          <span id="studio-landmark-coins-val" class="text-cyan-400">🪙 ${studioLandmarkCoins}</span>
+                          <span id="studio-landmark-coins-val" class="text-cyan-400">🪙 ${escapeHtml(studioLandmarkCoins)}</span>
                         </div>
-                        <input id="studio-landmark-coins-slider" type="range" min="15" max="100" step="5" value="${studioLandmarkCoins}" class="w-full accent-cyan-400 mt-1" />
+                        <input id="studio-landmark-coins-slider" type="range" min="15" max="100" step="5" value="${escapeHtml(studioLandmarkCoins)}" class="w-full accent-cyan-400 mt-1" />
                       </div>
                       <div>
                         <div class="flex items-center justify-between text-[10px] font-black uppercase text-on-surface-variant">
                           <label for="studio-landmark-sparks-slider">Sparks</label>
-                          <span id="studio-landmark-sparks-val" class="text-cyan-400">⚡ ${studioLandmarkSparks}</span>
+                          <span id="studio-landmark-sparks-val" class="text-cyan-400">⚡ ${escapeHtml(studioLandmarkSparks)}</span>
                         </div>
-                        <input id="studio-landmark-sparks-slider" type="range" min="5" max="50" step="5" value="${studioLandmarkSparks}" class="w-full accent-cyan-400 mt-1" />
+                        <input id="studio-landmark-sparks-slider" type="range" min="5" max="50" step="5" value="${escapeHtml(studioLandmarkSparks)}" class="w-full accent-cyan-400 mt-1" />
                       </div>
                     </div>
                   ` : `
                     <div class="flex items-center justify-between text-xs font-bold text-amber-400">
                       <label for="studio-stash-streak-slider">Habit Streak Required:</label>
-                      <span id="studio-stash-streak-val">🔥 ${studioBountyStreakDays}-Day Streak</span>
+                      <span id="studio-stash-streak-val">🔥 ${escapeHtml(studioBountyStreakDays)}-Day Streak</span>
                     </div>
-                    <input id="studio-stash-streak-slider" type="range" min="1" max="14" step="1" value="${studioBountyStreakDays}" class="w-full accent-amber-400" />
+                    <input id="studio-stash-streak-slider" type="range" min="1" max="14" step="1" value="${escapeHtml(studioBountyStreakDays)}" class="w-full accent-amber-400" />
                     <select id="studio-stash-biome-select" aria-label="Streak crate biome" class="w-full bg-surface-container border border-surface-container-highest rounded-xl p-2 text-xs font-bold text-inverse-surface focus:border-cyan-400">
                       <option value="whispering_meadows">Whispering Meadows (Morning)</option>
                       <option value="sunken_lagoon">Sunken Lagoon (Afternoon)</option>
                       <option value="molten_volcano">Molten Volcano (Evening)</option>
                       <option value="crystal_summit">Crystal Summit (Bedtime)</option>
                     </select>
-                    <input id="studio-stash-coins-slider" aria-label="Streak crate token reward" type="range" min="50" max="300" step="25" value="${studioItemPrice || 100}" class="w-full accent-cyan-400" />
+                    <input id="studio-stash-coins-slider" aria-label="Streak crate token reward" type="range" min="50" max="300" step="25" value="${escapeHtml(studioItemPrice || 100)}" class="w-full accent-cyan-400" />
                   `}
                 </div>
               ` : studioActiveCategory === 'pet' ? `
@@ -3272,7 +3272,7 @@ export function renderParentPortalView() {
                   <div class="flex items-center justify-between">
                     <span class="text-xs font-headline font-black text-cyan-400 uppercase tracking-wider">Quest Battle Boss</span>
                     <span id="studio-boss-badge" class="px-2 py-0.5 rounded-full text-xs font-black bg-cyan-400/20 text-cyan-300 border border-cyan-400/40">
-                      HP: ${studioBossHp} • Reward: ${studioBossCoins} 🪙
+                      HP: ${escapeHtml(studioBossHp)} • Reward: ${escapeHtml(studioBossCoins)} 🪙
                     </span>
                   </div>
                   <div class="grid grid-cols-2 gap-3">
@@ -3280,13 +3280,13 @@ export function renderParentPortalView() {
                       id: 'studio-boss-hp-slider',
                       label: 'Health (HP)',
                       labelClass: 'text-[9px] font-black uppercase text-on-surface-variant block mb-1',
-                      controlHtml: `<input id="studio-boss-hp-slider" type="range" min="100" max="500" step="25" value="${studioBossHp}" class="w-full accent-cyan-400" />`
+                      controlHtml: `<input id="studio-boss-hp-slider" type="range" min="100" max="500" step="25" value="${escapeHtml(studioBossHp)}" class="w-full accent-cyan-400" />`
                     })}
                     ${renderFormField({
                       id: 'studio-boss-coins-slider',
                       label: 'Token Bounty',
                       labelClass: 'text-[9px] font-black uppercase text-on-surface-variant block mb-1',
-                      controlHtml: `<input id="studio-boss-coins-slider" type="range" min="20" max="120" step="10" value="${studioBossCoins}" class="w-full accent-cyan-400" />`
+                      controlHtml: `<input id="studio-boss-coins-slider" type="range" min="20" max="120" step="10" value="${escapeHtml(studioBossCoins)}" class="w-full accent-cyan-400" />`
                     })}
                   </div>
                 </div>
@@ -3397,9 +3397,9 @@ export function renderParentPortalView() {
                     })}
                     <div class="flex items-center justify-between text-xs text-slate-300 font-bold">
                       <label for="studio-bounty-streak-slider">Streak:</label>
-                      <span id="studio-bounty-streak-val" class="text-cyan-300 font-black">${studioBountyStreakDays} Days</span>
+                      <span id="studio-bounty-streak-val" class="text-cyan-300 font-black">${escapeHtml(studioBountyStreakDays)} Days</span>
                     </div>
-                    <input type="range" id="studio-bounty-streak-slider" min="1" max="7" value="${studioBountyStreakDays}" class="w-full accent-cyan-400" />
+                    <input type="range" id="studio-bounty-streak-slider" min="1" max="7" value="${escapeHtml(studioBountyStreakDays)}" class="w-full accent-cyan-400" />
                   </div>
                 ` : ''}
               </div>

@@ -738,6 +738,17 @@ console.log('\n--- 10. ParentPortalView escapes synced hero ids/stats, sync code
   assert(!/>\$\{devIcon\}</.test(portal), 'Household devices card escapes synced device icon');
   assert(!/(title|data-revoke-device|data-remove-device)="\$\{devId\}"/.test(portal) && !/ID: \$\{devId/.test(portal), 'Household devices card escapes synced device id in title, text and revoke/remove attributes');
   assert(!/value="\$\{editingKid\.(level|coins|points)/.test(portal), 'Edit Kid modal escapes level, coins and points input values');
+  // Studio form values can be filled from AI generation output, so every one is escaped where it is drawn.
+  {
+    const studioStart = portal.indexOf("activeAdminTab === 'studio'");
+    const studioEnd = portal.indexOf("activeAdminTab === 'analytics'", studioStart);
+    const studioSrc = portal.slice(studioStart, studioEnd);
+    const rawStudioValue = /\$\{studio(ItemPrice|StatPercent|FurnitureComfort|ToyAmount|FoodHungerFill|FoodEnergyFill|FoodJoyBoost|FoodQuantity|LandmarkCoins|LandmarkSparks|BountyStreakDays|BossHp|BossCoins)( \|\| \d+)?\}/;
+    assert(studioStart > 0 && studioEnd > studioStart, 'Studio section found in ParentPortalView source');
+    assert(!rawStudioValue.test(studioSrc), 'Studio escapes AI-filled price, stat, comfort, toy, food, landmark, bounty and boss values');
+    assert(!/\$\{studioToyStat\.toUpperCase\(\)\}/.test(studioSrc), 'Studio escapes the AI-filled toy stat label');
+    assert(!/escapeHtml\(escapeHtml/.test(portal), 'ParentPortalView never escapes a value twice');
+  }
 }
 
 console.log('\n(ParentPortalView.js:3775 and ShopView.js:491 were fixed the same way -- verified by direct');
