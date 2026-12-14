@@ -149,12 +149,14 @@ await test('idle encouragement fires only after a gap, then reschedules', () => 
   assert.equal(spoken.length, 0, 'does not fire again immediately after rescheduling');
 });
 
-await test('battle voice is pre-warmed and ducks the PiP song in BattleView', () => {
-  const src = fs.readFileSync(new URL('../src/views/BattleView.js', import.meta.url), 'utf8');
-  assert.ok(src.includes('resetAnnouncerHitCounter()'), 'battle start pre-warms the Kokoro cache');
-  assert.ok(src.includes('maybeSpeakIdleEncouragement()'), 'the 1Hz loop checks for idle encouragement');
-  assert.ok(src.includes("addEventListener('battle-hype-start'") && src.includes("addEventListener('battle-hype-end'"), 'listens for hype events to duck/restore the PiP song');
-  assert.ok(src.includes('setVolume?.(BATTLE_VIDEO_DUCK_VOLUME)') && src.includes('setVolume?.(BATTLE_VIDEO_NORMAL_VOLUME)'));
+await test('battle voice is pre-warmed and ducks the PiP song in battleMediaController', () => {
+  const battleSrc = fs.readFileSync(new URL('../src/views/BattleView.js', import.meta.url), 'utf8');
+  const mediaSrc = fs.readFileSync(new URL('../src/services/battleMediaController.js', import.meta.url), 'utf8');
+  assert.ok(battleSrc.includes('resetAnnouncerHitCounter()'), 'battle start pre-warms the Kokoro cache');
+  assert.ok(battleSrc.includes('maybeSpeakIdleEncouragement()'), 'the 1Hz loop checks for idle encouragement');
+  assert.ok(battleSrc.includes('battleMediaController'), 'BattleView delegates media control to battleMediaController');
+  assert.ok(mediaSrc.includes("addEventListener('battle-hype-start'") && mediaSrc.includes("addEventListener('battle-hype-end'"), 'listens for hype events to duck/restore the PiP song');
+  assert.ok(mediaSrc.includes('setVolume?.(BATTLE_VIDEO_DUCK_VOLUME)') && mediaSrc.includes('setVolume?.(BATTLE_VIDEO_NORMAL_VOLUME)'));
 });
 
 if (failures) {
