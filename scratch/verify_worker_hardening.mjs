@@ -61,7 +61,7 @@ await test('logs are one JSON line per event, at the right level', () => {
 });
 
 await test('the source logs structured events only and keeps internal error text out of responses', () => {
-  const src = readFileSync('cloudflare-worker/worker.js', 'utf8');
+  const src = readFileSync('cloudflare-worker/worker.js', 'utf8').replace(/\r\n/g, '\n');
   const raw = src.split('\n').filter(l => /console\.(log|warn|error)\(/.test(l) && !/console\.(log|warn|error)\(line\)/.test(l));
   assert.deepEqual(raw, [], 'every log goes through logEvent');
   assert.ok(!/details: err\.message/.test(src), 'the 500 response does not return the exception text');
@@ -79,7 +79,7 @@ await test('every named export of the entry module is something the Workers runt
 });
 
 await test('wrangler.toml: a reviewed compatibility date, logs and traces on', () => {
-  const toml = readFileSync('cloudflare-worker/wrangler.toml', 'utf8');
+  const toml = readFileSync('cloudflare-worker/wrangler.toml', 'utf8').replace(/\r\n/g, '\n');
   const date = toml.match(/^compatibility_date = "(\d{4}-\d{2}-\d{2})"/m)[1];
   assert.ok(date >= '2026-01-01', `compatibility_date ${date}`);
   assert.match(toml, /\[observability\]\nenabled = true/);
@@ -89,7 +89,7 @@ await test('wrangler.toml: a reviewed compatibility date, logs and traces on', (
 });
 
 await test('the Worker deploys from GitHub Actions on main, after a build, unit checks and a token check', () => {
-  const wf = readFileSync('.github/workflows/deploy-worker.yml', 'utf8');
+  const wf = readFileSync('.github/workflows/deploy-worker.yml', 'utf8').replace(/\r\n/g, '\n');
   assert.match(wf, /push:\n    branches: \["main"\]\n    paths:\n      - "cloudflare-worker\/\*\*"/);
   assert.ok(wf.includes('pull_request:'), 'pull requests run the checks');
   assert.ok(wf.includes("if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')"), 'only main deploys');
