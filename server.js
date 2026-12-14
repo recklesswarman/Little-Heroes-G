@@ -6,6 +6,7 @@ import http from 'http';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { getRequestIp } from './server/requestRateLimit.js';
+import { createRateLimitHandler } from './server/securityLogger.js';
 import { createLocalAiHandlers } from './server/localAiService.js';
 import { createApiCors } from './server/corsPolicy.js';
 import { traceMiddleware } from './server/traceContext.js';
@@ -96,6 +97,7 @@ const staticRequestLimiter = rateLimit({
   standardHeaders: true,
   legacyHeaders: false,
   keyGenerator: (req) => ipKeyGenerator(getRequestIp(req)),
+  handler: createRateLimitHandler('staticRequestLimiter', { getIp: getRequestIp }),
   validate: { xForwardedForHeader: false }
 });
 
@@ -111,6 +113,7 @@ const rexLimiter = rateLimit({
   standardHeaders: true,
   legacyHeaders: false,
   keyGenerator: (req) => ipKeyGenerator(getRequestIp(req)),
+  handler: createRateLimitHandler('rexLimiter', { getIp: getRequestIp }),
   validate: { xForwardedForHeader: false }
 });
 app.use('/api/rex', rexLimiter, createRexRelay());
@@ -179,6 +182,7 @@ const voiceLimiter = rateLimit({
   standardHeaders: true,
   legacyHeaders: false,
   keyGenerator: (req) => ipKeyGenerator(getRequestIp(req)),
+  handler: createRateLimitHandler('voiceLimiter', { getIp: getRequestIp }),
   validate: { xForwardedForHeader: false }
 });
 const rawAudio = (limit) => express.raw({ type: ['audio/*', 'video/webm', 'application/octet-stream'], limit });
