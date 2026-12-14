@@ -318,6 +318,8 @@ const testFiles = [
   'scratch/verify_pet_catalog_and_unlock_flows.mjs',
   // Firebase emulator tests refuse to run unless FIRESTORE_EMULATOR_HOST points at a local emulator:
   'scratch/verify_emulator_guard.mjs',
+  // Unified per-hero personalization resolver, tier sync, onboarding, ProfileView & feature wiring:
+  'scratch/verify_unified_hero_personalization.mjs',
   // Unified quest card voice guidance & isolated completion/AR buttons:
   'scratch/verify_quest_card_voice_isolation.mjs',
   // Tests never initialize the Firebase web SDK against the live project:
