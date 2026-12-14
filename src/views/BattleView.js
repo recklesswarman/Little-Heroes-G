@@ -1254,11 +1254,11 @@ function renderVictoryModal(colState, selectedBoss) {
             <span class="material-symbols-outlined text-lg font-bold">apartment</span> VIEW TROPHY IN HERO HQ
           </button>
 
-          ${store.state?.previousView === 'bedtime_story' ? `
+          ${['bedtime_story', 'bedtime_sanctuary'].includes(store.state?.previousView) ? `
             <button id="colosseum-return-bedtime-btn" class="w-full py-3 min-h-[44px] rounded-2xl bg-linear-to-r from-[#00d2d3] to-[#0284c7] text-surface-container-lowest font-headline font-black text-xs uppercase tracking-wider shadow-[0_4px_0_0_#05253b] hover:brightness-110 active:scale-95 transition-all flex items-center justify-center gap-1.5 cursor-pointer">
               <span class="material-symbols-outlined text-base">auto_stories</span> CONTINUE BEDTIME ROUTINE (STEP 2)
             </button>
-          ` : store.state?.previousView === 'quest_map' ? `
+          ` : ['quest_map', 'world_map', 'adventures_map'].includes(store.state?.previousView) ? `
             <button id="colosseum-return-map-btn" class="w-full py-2.5 min-h-[44px] rounded-2xl bg-slate-800 text-amber-400 border border-amber-400/40 font-headline font-bold text-xs uppercase hover:bg-slate-700 active:scale-95 transition-all flex items-center justify-center gap-1 cursor-pointer">
               <span class="material-symbols-outlined text-base">explore</span> RETURN TO WORLD MAP (QUEST 7)
             </button>
@@ -3544,9 +3544,9 @@ export function quitBattle() {
   // genuine exit with no chance of a "Try Again" reusing the breadcrumb.
   if (store.state) store.state.activeWaypointChoreKey = null;
 
-  const targetView = (store.state && store.state.previousView === 'quest_map')
+  const targetView = (store.state && ['quest_map', 'world_map', 'adventures_map'].includes(store.state.previousView))
     ? 'quest_map'
-    : (store.state && store.state.previousView === 'bedtime_story')
+    : (store.state && ['bedtime_story', 'bedtime_sanctuary'].includes(store.state.previousView))
       ? 'bedtime_story'
       : 'dashboard';
   store.navigate(targetView);
@@ -4119,9 +4119,9 @@ export function attachBattleListeners() {
       if (store.state) store.state.activeWaypointChoreKey = null;
       pendingRetryExplicitBossId = null;
       store.closeColosseumDefeatModal(true);
-      const targetView = (store.state && store.state.previousView === 'quest_map')
+      const targetView = (store.state && ['quest_map', 'world_map', 'adventures_map'].includes(store.state.previousView))
         ? 'quest_map'
-        : (store.state && store.state.previousView === 'bedtime_story')
+        : (store.state && ['bedtime_story', 'bedtime_sanctuary'].includes(store.state.previousView))
           ? 'bedtime_story'
           : 'dashboard';
       store.navigate(targetView);
