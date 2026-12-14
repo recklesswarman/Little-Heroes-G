@@ -13,6 +13,15 @@
 
 import { ensureCatalog } from '../state/storeCatalogs.js';
 
+// CSS that only one screen uses ships with that screen's chunk: the loader waits for the
+// stylesheet too, so the first render is already styled (no unstyled flash). A stylesheet that
+// fails to load never blocks the screen. Vite builds only: plain Node (scratch tests) can't
+// import .css files, and there import.meta.env is undefined.
+function withViewStyles(loadScreen, loadStyles) {
+  if (!import.meta.env) return loadScreen();
+  return Promise.all([loadScreen(), loadStyles().catch(() => {})]).then(([mod]) => mod);
+}
+
 const LOADERS = {
   world_map: () => import('./WorldAdventureMapView.js'),
   pet_sanctuary: () => import('./PetSanctuaryView.js'),
@@ -24,11 +33,11 @@ const LOADERS = {
   profile: () => import('./ProfileView.js'),
   hero_hq: () => import('./HeroHQView.js'),
   parent_portal: () => import('./ParentPortalView.js'),
-  bedtime_story: () => import('./BedtimeStoryView.js'),
+  bedtime_story: () => withViewStyles(() => import('./BedtimeStoryView.js'), () => import('../styles/bedtimeStory.css')),
   letter_sounds: () => import('./LetterSoundsView.js'),
   math_lab: () => import('./MathLabView.js'),
   story_library: () => import('./StoryLibraryView.js'),
-  fridge: () => import('./FridgeDisplayView.js')
+  fridge: () => withViewStyles(() => import('./FridgeDisplayView.js'), () => import('../styles/fridgeDisplay.css'))
 };
 
 export const LAZY_VIEW_KEYS = Object.freeze(Object.keys(LOADERS));
