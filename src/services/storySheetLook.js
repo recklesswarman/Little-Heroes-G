@@ -3,8 +3,7 @@
  * the Profile, Story Time and the Parent Portal so all three talk about the same sheet.
  */
 import { KID_AVATARS, store } from '../state/store.js';
-import { findCustomPet } from '../state/customPets.js';
-import { PETS_DATABASE } from '../data/petsData.js';
+import { resolvePet } from '../state/customPets.js';
 import { sheetLook } from './characterSheetService.js';
 import { lookForAvatarId } from '../../shared/storyEngine/avatarLook.js';
 import { petSpeciesFromName } from '../../shared/storyEngine/engine.js';
@@ -12,8 +11,10 @@ import { petSpeciesFromName } from '../../shared/storyEngine/engine.js';
 /** The kid's active companion: a Parent Studio pet, else the pet catalogue (Rex when none is set). */
 export function storyPetFor(hero) {
   const petId = String(hero?.activePetId || '1');
-  return findCustomPet(store.getState?.().customPets, petId)
-    || PETS_DATABASE.find((p) => String(p.id) === petId || p.key === petId) || PETS_DATABASE[0];
+  const petList = typeof store.getAllPets === 'function'
+    ? store.getAllPets()
+    : (store.getState?.().pets || store.getState?.().customPets);
+  return resolvePet(petList, petId);
 }
 
 /** { heroId, heroLook, petId, petSpecies } for the kid's sheet. */
