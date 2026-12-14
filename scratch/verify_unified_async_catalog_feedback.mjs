@@ -210,8 +210,8 @@ test('FridgeDisplayView tracks loading/error/unconfigured states without flashin
   assert.ok(dayHtml.includes('fridge-main-grid'), 'day layout uses responsive .fridge-main-grid class');
   assert.ok(!dayHtml.includes('grid-template-columns:'), 'no fixed inline grid-template-columns style');
 
-  const cssSrc = readFileSync('src/styles/index.css', 'utf8');
-  assert.ok(cssSrc.includes('.fridge-main-grid') && cssSrc.includes('min-width: 1024px'), 'responsive 1024px breakpoint defined in index.css');
+  const cssSrc = readFileSync('src/styles/fridgeDisplay.css', 'utf8');
+  assert.ok(cssSrc.includes('.fridge-main-grid') && cssSrc.includes('min-width: 1024px'), 'responsive 1024px breakpoint defined in fridgeDisplay.css');
 });
 
 console.log(`\nTEST RESULTS: ${passed} PASSED, ${failed} FAILED`);
