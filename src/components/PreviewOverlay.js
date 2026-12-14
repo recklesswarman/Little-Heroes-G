@@ -1,6 +1,7 @@
 import { store } from '../state/store.js';
 import { Sound } from '../audio/sfx.js';
 import { escapeHtml } from '../utils/escapeHtml.js';
+import { modalDialogAttrs } from '../utils/modalDialogA11y.js';
 
 export const PREVIEWABLE_VIEWS = [
   'adventures_map',
@@ -132,7 +133,7 @@ export function renderPreviewSignUpSheet() {
   const featureName = escapeHtml(state.previewSignUpPrompt.feature || 'this feature');
 
   return `
-    <div id="preview-signup-sheet" role="dialog" aria-modal="true" aria-labelledby="preview-signup-title" class="fixed inset-0 z-[70] flex items-end sm:items-center justify-center p-3 sm:p-6 bg-slate-950/75 backdrop-blur-sm animate-fade-in select-none">
+    <div id="preview-signup-sheet" ${modalDialogAttrs('preview-signup', 'preview-signup-title')} class="fixed inset-0 z-[70] flex items-end sm:items-center justify-center p-3 sm:p-6 bg-slate-950/75 backdrop-blur-sm animate-fade-in select-none">
       <div class="w-full max-w-md bg-[#0d1522] border-2 border-emerald-400/50 rounded-3xl p-5 sm:p-6 shadow-2xl flex flex-col gap-4 relative">
         <button
           id="preview-signup-close-btn"

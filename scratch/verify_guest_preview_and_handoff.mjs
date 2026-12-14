@@ -75,6 +75,9 @@ store.setSyncService({
   broadcastState: () => {},
   joinHousehold: async () => ({ success: true })
 });
+if (store.persistentLinkService) {
+  store.persistentLinkService.establishPersistentLink = async () => ({ success: true });
+}
 
 document.body.setMockHtml(renderLandingAuthModal());
 attachLandingAuthModalListeners();

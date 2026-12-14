@@ -3,6 +3,7 @@ import { renderToggleGroup } from '../utils/ariaControls.js';
 import { firebaseAuth } from '../services/firebaseAuthService.js';
 import { Sound } from '../audio/sfx.js';
 import { speakRex } from '../services/voiceService.js';
+import { modalDialogAttrs } from '../utils/modalDialogA11y.js';
 import { escapeHtml } from '../utils/escapeHtml.js';
 import { safeImageUrl } from '../utils/safeImageUrl.js';
 import { getInstallPromptState, promptPwaInstall, subscribeInstallPrompt } from '../pwa/installPrompt.js';
@@ -100,7 +101,7 @@ export function renderLandingAuthModal() {
       <div class="fixed -top-20 -left-20 w-96 h-96 rounded-full bg-primary/20 blur-3xl pointer-events-none"></div>
       <div class="fixed -bottom-20 -right-20 w-96 h-96 rounded-full bg-secondary/20 blur-3xl pointer-events-none"></div>
 
-      <div class="relative w-full ${cardWidthClass} rounded-[32px] p-5 sm:p-7 card-shadow-lg shadow-2xl border flex flex-col gap-5 my-auto overflow-hidden">
+      <div ${modalDialogAttrs('landing-auth', 'landing-auth-modal-title')} class="relative w-full ${cardWidthClass} rounded-[32px] p-5 sm:p-7 card-shadow-lg shadow-2xl border flex flex-col gap-5 my-auto overflow-hidden">
         
         ${step === 'auth' ? renderWelcomeAuthScreen() : ''}
         ${step === 'choice' ? renderHouseholdChoiceScreen(parentDisplayName) : ''}
@@ -166,7 +167,7 @@ function renderWelcomeAuthScreen() {
       </span>
 
       <div class="flex flex-col gap-1">
-        <h1 class="font-headline text-2xl sm:text-3xl font-black text-white tracking-tight leading-tight">
+        <h1 id="landing-auth-modal-title" class="font-headline text-2xl sm:text-3xl font-black text-white tracking-tight leading-tight">
           Little Hero Adventures
         </h1>
         <p class="text-xs sm:text-sm text-slate-300 font-semibold max-w-xs mx-auto leading-snug">
@@ -446,7 +447,7 @@ function renderHouseholdChoiceScreen(parentDisplayName) {
       <div class="w-14 h-14 rounded-2xl bg-secondary/20 text-secondary border border-secondary/40 flex items-center justify-center text-2xl shadow-xs">
         👋
       </div>
-      <h2 class="font-headline text-xl sm:text-2xl font-black text-white">
+      <h2 id="landing-auth-modal-title" class="font-headline text-xl sm:text-2xl font-black text-white">
         Welcome, ${safeParentName}!
       </h2>
       <p class="text-xs sm:text-sm text-slate-300 font-bold max-w-sm mx-auto">
@@ -531,7 +532,7 @@ function renderCreateHouseholdScreen(parentDisplayName) {
     </div>
 
     <div class="flex flex-col gap-1 text-center">
-      <h2 class="font-headline text-xl sm:text-2xl font-black text-white">
+      <h2 id="landing-auth-modal-title" class="font-headline text-xl sm:text-2xl font-black text-white">
         Name Your Household 🏰
       </h2>
       <p class="text-xs text-slate-300 font-bold">
@@ -691,7 +692,7 @@ function renderJoinHouseholdScreen() {
     </div>
 
     <div class="flex flex-col gap-1.5 text-center">
-      <h2 class="font-headline text-2xl sm:text-3xl font-black text-white tracking-tight">
+      <h2 id="landing-auth-modal-title" class="font-headline text-2xl sm:text-3xl font-black text-white tracking-tight">
         Enter Family Sync Code
       </h2>
       <p class="text-xs sm:text-sm text-slate-300 font-bold max-w-sm mx-auto">
@@ -791,7 +792,7 @@ function renderHouseholdHandoffScreen() {
       <p class="text-[11px] font-headline font-bold uppercase tracking-widest text-emerald-400 mb-1">
         Step 3 of 3 · Family Handoff
       </p>
-      <h1 class="font-headline text-2xl font-black tracking-tight text-white">
+      <h1 id="landing-auth-modal-title" class="font-headline text-2xl font-black tracking-tight text-white">
         Your Family HQ is Ready!
       </h1>
     </header>
@@ -966,6 +967,29 @@ async function copyTextToClipboard(text) {
   } catch {
     return false;
   }
+}
+
+/**
+ * Handles Escape key in LandingAuthModal: steps back from create/join sub-steps,
+ * while keeping mandatory auth/choice gates open.
+ */
+export function handleLandingAuthEscape() {
+  const state = store.getState();
+  const step = (!state.isAuthenticated || !state.isHouseholdConfigured) && state.householdSetupStep === 'ready'
+    ? 'auth'
+    : (state.householdSetupStep || 'auth');
+  if (step === 'create' || step === 'join') {
+    Sound.click();
+    resetOnboardingDrafts();
+    const parentUser = state.household?.parentUser;
+    if (parentUser && !parentUser.isAnonymous && parentUser.uid) {
+      store.setHouseholdSetupStep('choice');
+    } else {
+      store.setHouseholdSetupStep('auth');
+    }
+    return true;
+  }
+  return false;
 }
 
 /**
