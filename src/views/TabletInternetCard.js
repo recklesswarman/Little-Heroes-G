@@ -188,12 +188,30 @@ function currentSettings() {
   };
 }
 
+function handleParentAuthExpired(data) {
+  if (!data?.authRequired) return false;
+  view.error = true;
+  view.message = data.error || 'Parent session expired. Please re-enter your PIN.';
+  store.lockParentSession?.();
+  // lockParentSession() leaves the Parent Portal, which unmounts this card (and view.message);
+  // the PIN modal shows this reason instead.
+  store.parentLockReason = 'expired';
+  if (typeof globalThis.window?.dispatchEvent === 'function' && typeof globalThis.CustomEvent === 'function') {
+    globalThis.window.dispatchEvent(new globalThis.CustomEvent('open-parent-modal'));
+  }
+  return true;
+}
+
 async function run(action, payload, { busy = 'all', message = '' } = {}) {
   view.busy = busy;
   view.message = '';
   store.notify?.();
   const data = await netGuardRequest(action, payload);
   view.busy = '';
+  if (handleParentAuthExpired(data)) {
+    store.notify?.();
+    return data;
+  }
   if (data && (data.configured !== undefined || data.tablets)) {
     const devices = data.devices || view.data?.devices;
     view.data = { ...data, devices };
@@ -211,6 +229,10 @@ async function load(force = false) {
   store.notify?.();
   const data = await netGuardRequest('status', { includeDevices: true });
   view.loading = false;
+  if (handleParentAuthExpired(data)) {
+    store.notify?.();
+    return;
+  }
   view.data = data;
   view.loadedAt = Date.now();
   store.notify?.();
@@ -270,6 +292,11 @@ export function bindTabletInternetCard() {
 /** Re-read the Pi now (e.g. after a Bedtime Curfew change, which load() then syncs to the Pi). */
 export function refreshTabletInternetCard() {
   return load(true);
+}
+
+/** Tests only. */
+export function _handleParentAuthExpiredForTests(data) {
+  return handleParentAuthExpired(data);
 }
 
 /** Tests only. */
