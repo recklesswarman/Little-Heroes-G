@@ -1199,6 +1199,8 @@ export function attachLandingAuthModalListeners() {
   if (newHouseholdForm) {
     newHouseholdForm.addEventListener('submit', (e) => {
       e.preventDefault();
+      if (newHouseholdForm.dataset.submitting === '1') return;
+      const submitBtn = newHouseholdForm.querySelector('button[type="submit"]');
       const famInput = document.getElementById('input-family-name');
       const kidInput = document.getElementById('input-child-name');
       if (famInput) familyNameDraft = famInput.value;
@@ -1255,6 +1257,7 @@ export function attachLandingAuthModalListeners() {
   const launchFamilyBtn = document.getElementById('btn-launch-family');
   if (launchFamilyBtn) {
     launchFamilyBtn.addEventListener('click', async () => {
+      if (launchFamilyBtn.dataset?.submitting === '1') return;
       const state = store.getState();
       const parentUser = state.household?.parentUser && !state.household.parentUser.isAnonymous
         ? state.household.parentUser
@@ -1276,11 +1279,17 @@ export function attachLandingAuthModalListeners() {
         petId: String(createSelectedPetId || PETS_DATABASE[0]?.id || '1')
       };
 
-      resetOnboardingDrafts();
-      Sound.fanfare();
-      await store.initNewHousehold(payload);
-
-      speakRex(`*Happy roar!* Welcome to Little Hero Adventures, ${childName}! Let's be great heroes together!`);
+      if (launchFamilyBtn.dataset) launchFamilyBtn.dataset.submitting = '1';
+      launchFamilyBtn.disabled = true;
+      try {
+        resetOnboardingDrafts();
+        await store.initNewHousehold(payload);
+        Sound.fanfare();
+        speakRex(`*Happy roar!* Welcome to Little Hero Adventures, ${childName}! Let's be great heroes together!`);
+      } finally {
+        if (launchFamilyBtn.dataset) delete launchFamilyBtn.dataset.submitting;
+        launchFamilyBtn.disabled = false;
+      }
     });
   }
 
