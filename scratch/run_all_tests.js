@@ -185,6 +185,7 @@ const testFiles = [
   'scratch/verify_picture_pose_check.mjs',
   'scratch/verify_page_weight.mjs',
   'scratch/verify_lazy_views.mjs',
+  'scratch/verify_bundle_budget.mjs',
   'scratch/verify_sheet_refresh.mjs',
   'scratch/verify_story_eval.mjs',
   'scratch/verify_friend_names.mjs',
@@ -300,7 +301,9 @@ const testFiles = [
   // Read-only workflow token defaults; write access only in the jobs that publish:
   'scratch/verify_workflow_permissions.mjs',
   // Nightly security fix only reports alerts as fixed once npm audit agrees:
-  'scratch/verify_security_remediate_audit.mjs'
+  'scratch/verify_security_remediate_audit.mjs',
+  // Accessibility: shared semantic accent button & badge contrast utilities (WCAG 2.2 SC 1.4.3):
+  'scratch/verify_accent_button_contrast.mjs'
 ];
 
 const TIMEOUT_MS = 180000;
