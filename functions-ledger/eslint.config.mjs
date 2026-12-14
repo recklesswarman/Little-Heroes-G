@@ -6,8 +6,6 @@ export default [
   {
     ignores: [
       "lib/**",
-      // Generated copy of shared/storyEngine (scripts/sync-story-engine.mjs); edit the source there.
-      "src/storyEngine/**",
       "eslint.config.*",
     ],
   },
