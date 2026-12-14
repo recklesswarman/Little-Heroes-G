@@ -1364,7 +1364,9 @@ export function attachLandingAuthModalListeners() {
   if (newHouseholdForm) {
     newHouseholdForm.addEventListener('submit', async (e) => {
       e.preventDefault();
+      if (newHouseholdForm.dataset.submitting === '1') return;
       ensureDraftChildrenValid();
+      const submitBtn = newHouseholdForm.querySelector('button[type="submit"]');
       const famInput = document.getElementById('input-family-name');
       const familyName = famInput?.value?.trim() || (familyNameDraft || '').trim() || 'The Hero Family';
 
@@ -1393,24 +1395,31 @@ export function attachLandingAuthModalListeners() {
         });
       }
 
-      resetOnboardingDrafts();
-      Sound.fanfare();
-      handoffCopiedFeedback = false;
-      handoffShareFeedback = '';
-      handoffShowManualInstall = false;
-      handoffInstallMessage = '';
-      handoffShowQuickAdd = false;
+      newHouseholdForm.dataset.submitting = '1';
+      if (submitBtn) submitBtn.disabled = true;
+      try {
+        resetOnboardingDrafts();
+        handoffCopiedFeedback = false;
+        handoffShareFeedback = '';
+        handoffShowManualInstall = false;
+        handoffInstallMessage = '';
+        handoffShowQuickAdd = false;
 
-      await store.initNewHousehold({
-        familyName,
-        childName: childrenPayload[0].name,
-        avatar: childrenPayload[0].avatar,
-        children: childrenPayload
-      });
+        await store.initNewHousehold({
+          familyName,
+          childName: childrenPayload[0].name,
+          avatar: childrenPayload[0].avatar,
+          children: childrenPayload
+        });
 
-      resetCreateHouseholdDraft();
-      const namesLabel = childrenPayload.map((c) => c.name).join(' and ');
-      speakRex(`*Happy roar!* Welcome to Little Hero Adventures, ${namesLabel}! Your Family HQ is ready!`);
+        resetCreateHouseholdDraft();
+        Sound.fanfare();
+        const namesLabel = childrenPayload.map((c) => c.name).join(' and ');
+        speakRex(`*Happy roar!* Welcome to Little Hero Adventures, ${namesLabel}! Your Family HQ is ready!`);
+      } finally {
+        delete newHouseholdForm.dataset.submitting;
+        if (submitBtn) submitBtn.disabled = false;
+      }
     });
   }
 
