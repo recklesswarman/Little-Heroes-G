@@ -221,6 +221,24 @@ console.log('\n--- 4b. Deploy workflows keep the live check AFTER the deploy and
     const block = text.slice(text.lastIndexOf('- name:', live), live + 120);
     testAssert(!/continue-on-error:\s*true/.test(block), `${file}: the post-deploy live-site probe fails strictly (no continue-on-error: true)`);
     testAssert(!/PARITY_LIVE/.test(text.slice(0, text.indexOf(deployStep))), `${file}: nothing before "${deployStep}" probes the live sites`);
+    const on = text.slice(text.indexOf('\non:'), text.indexOf('\npermissions:'));
+    testAssert(/\n  push:\s*\n\s+branches: \["main"\]/.test(on) && !/pull_request/.test(on), `${file}: runs on pushes to main (and manual dispatch), never on pull_request`);
+    const verifyJob = text.slice(text.indexOf('\n  verify:'));
+    const hosts = (verifyJob.match(/PARITY_LIVE_HOSTS: '([^']+)'/) || [])[1] || '';
+    testAssert(hosts && hosts.split(',').every((h) => ['app-hosting', 'rex', 'pages', 'classic'].includes(h)), `${file}: PARITY_LIVE_HOSTS names known hosts only (${hosts})`);
+    const deadline = Number((verifyJob.match(/PARITY_LIVE_DEADLINE_SECONDS: '(\d+)'/) || [])[1]);
+    const sleepSeconds = Number((verifyJob.match(/sleep (\d+)/) || [])[1] || 0);
+    const jobMinutes = Number((verifyJob.match(/timeout-minutes: (\d+)/) || [])[1]);
+    // Leave 2 minutes for checkout, setup-node and the final attempt's requests.
+    testAssert(deadline > 0 && sleepSeconds + deadline + 120 <= jobMinutes * 60, `${file}: sleep ${sleepSeconds}s + retry deadline ${deadline}s fit inside timeout-minutes ${jobMinutes}`);
+    testAssert(!/secrets\.|\$\{\{/.test(verifyJob), `${file}: the verify job uses no secrets or expressions`);
+  }
+  if (process.env.PARITY_LIVE !== '1') { // the child below runs with PARITY_LIVE=1, so it does not recurse
+    const { spawnSync } = await import('node:child_process');
+    const r = spawnSync(process.execPath, ['scratch/verify_multi_host_parity.mjs'], {
+      env: { ...process.env, PARITY_LIVE: '1', PARITY_LIVE_HOSTS: 'pages,not-a-host' }, encoding: 'utf8', timeout: 60000
+    });
+    testAssert(r.status === 1 && /unknown host\(s\): not-a-host/.test(r.stderr), 'an unknown PARITY_LIVE_HOSTS entry fails before any network request');
   }
   const workflows = fs.readdirSync(path.join(process.cwd(), '.github', 'workflows'));
   const pagesPublishers = workflows.filter(f => /deploy-pages|upload-pages-artifact/.test(wf(f)));
@@ -234,13 +252,15 @@ console.log('\n--- 4b. Deploy workflows keep the live check AFTER the deploy and
 console.log('\n--- 5. Probing Live Multi-Host Endpoints (Synthetic HTTP Health Checks) ---');
 // The live probes look at what is deployed NOW, so they cannot gate the deploy that replaces it: from 2026-11-15 a stray
 // workflow published the raw repo to Pages, this probe failed, and neither real deploy could run to repair it. They are
-// opt-in (PARITY_LIVE=1) and run as a step AFTER each deploy (see deploy.yml and firebase-hosting-deploy.yml).
+// opt-in (PARITY_LIVE=1) and run as a step AFTER each deploy (see deploy.yml and firebase-hosting-deploy.yml). With
+// PARITY_LIVE=1 they are strict: a host that is unreachable or wrong after the retries below fails the run (exit 1).
 const LIVE_PROBES = process.env.PARITY_LIVE === '1';
 if (!LIVE_PROBES) console.log('  (skipped: set PARITY_LIVE=1 to probe the live sites; the deploy workflows do this after deploying)');
 
 const CANONICAL_ORIGIN = 'https://littleheroes-g1--little-heroes-quest-8842.us-east4.hosted.app';
 const endpointsToProbe = [
   {
+    id: 'app-hosting',
     name: 'Firebase App Hosting (Cloud Run littleheroes-g1)',
     url: `${CANONICAL_ORIGIN}/`,
     expectedTitle: 'Little Hero Adventures',
@@ -248,6 +268,7 @@ const endpointsToProbe = [
     mustUseRootAssets: true
   },
   {
+    id: 'rex',
     name: 'Cloud Run AGY Microservice Health',
     url: 'https://little-heroes-quest-8842.web.app/api/rex/health',
     expectedTitle: null,
@@ -255,146 +276,147 @@ const endpointsToProbe = [
     isJson: true
   },
   {
+    id: 'pages',
     name: 'GitHub Pages (redirect to canonical App Hosting)',
     url: 'https://recklesswarman.github.io/Little-Heroes-G/',
     isRedirect: true
   },
   {
+    id: 'classic',
     name: 'Classic Firebase Hosting (redirect to canonical App Hosting)',
     url: 'https://little-heroes-quest-8842.web.app/',
     isRedirect: true
   }
 ];
 
-let liveProbesRun = 0;
-let liveProbesSucceeded = 0;
-const hostDefects = [];
-const skippedProbes = [];
+// Each deploy workflow names the hosts it is responsible for (PARITY_LIVE_HOSTS=pages,app-hosting), so a Rex outage
+// does not turn the GitHub Pages deploy red. Unset means every host.
+const requestedHosts = (process.env.PARITY_LIVE_HOSTS || '').split(',').map((s) => s.trim()).filter(Boolean);
+const unknownHosts = requestedHosts.filter((id) => !endpointsToProbe.some((ep) => ep.id === id));
+if (LIVE_PROBES && unknownHosts.length) {
+  console.error(`  ❌ FAIL: PARITY_LIVE_HOSTS names unknown host(s): ${unknownHosts.join(', ')} (known: ${endpointsToProbe.map((ep) => ep.id).join(', ')})`);
+  process.exit(1);
+}
+const selectedEndpoints = requestedHosts.length ? endpointsToProbe.filter((ep) => requestedHosts.includes(ep.id)) : endpointsToProbe;
 
-for (const ep of (LIVE_PROBES ? endpointsToProbe : [])) {
-  liveProbesRun++;
-  console.log(`\n  ▶️ Probing ${ep.name} at: ${ep.url}`);
-  try {
-    const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), 30000);
-    const res = await fetchWithRetry(ep.url, {
-      signal: controller.signal,
-      redirect: ep.isRedirect ? 'manual' : 'follow'
-    });
-    clearTimeout(timeout);
+// Right after a deploy a host can still be settling (CDN edges, App Hosting rollout, Cloud Run cold start), so every
+// failure (HTTP error, wrong content, timeout, no route) is retried with backoff until a shared deadline. Only a host
+// that is still wrong at the deadline fails the workflow. The deadline must stay inside the verify job's timeout-minutes.
+const LIVE_DEADLINE_MS = Math.max(0, Number(process.env.PARITY_LIVE_DEADLINE_SECONDS || 300)) * 1000;
+const REQUEST_TIMEOUT_MS = 20000;
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-    if (ep.isRedirect) {
-      if (res.status === 301 || res.status === 302 || res.status === 308) {
-        const loc = res.headers.get('location') || '';
-        let locOrigin = '';
-        try {
-          locOrigin = new URL(loc, ep.url).origin;
-        } catch {
-          locOrigin = '';
-        }
-        testAssert(
-          locOrigin === CANONICAL_APP_ORIGIN,
-          `${ep.name} returned HTTP ${res.status} redirect to ${CANONICAL_APP_ORIGIN} (Location: ${loc})`
-        );
-      } else {
-        testAssert(res.status === 200, `${ep.name} returned HTTP 200 redirect page (received ${res.status})`);
-        const html = await res.text();
-        const foundOrigins = (html.match(/https:\/\/[a-z0-9.-]+/gi) || []).map((u) => {
-          try { return new URL(u).origin; } catch { return ''; }
-        });
-        testAssert(
-          foundOrigins.some((origin) => origin === CANONICAL_APP_ORIGIN) && html.includes('location.replace'),
-          `${ep.name} serves client redirect pointing to ${CANONICAL_APP_ORIGIN}`
-        );
+// One attempt at one host. Throws on the first problem; returns the passed checks so they are counted once.
+async function probeOnce(ep) {
+  const passed = [];
+  const expect = (condition, message) => {
+    if (!condition) throw new Error(`Assertion failed: ${message}`);
+    passed.push(message);
+  };
+  const res = await fetchWithRetry(ep.url, {
+    signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+    redirect: ep.isRedirect ? 'manual' : 'follow'
+  });
+
+  if (ep.isRedirect) {
+    if (res.status === 301 || res.status === 302 || res.status === 308) {
+      const loc = res.headers.get('location') || '';
+      let locOrigin = '';
+      try {
+        locOrigin = new URL(loc, ep.url).origin;
+      } catch {
+        locOrigin = '';
       }
-      liveProbesSucceeded++;
-      continue;
-    }
-
-    testAssert(res.status === 200, `${ep.name} returned HTTP 200 (received ${res.status})`);
-
-    if (ep.isJson) {
-      const data = await res.json();
-      testAssert(data.status === 'ok', `${ep.name} returned status === "ok"`);
-      testAssert(data.service === 'little-heroes-rex-agy', `${ep.name} service name matches "little-heroes-rex-agy"`);
-      testAssert(Boolean(data.version), `${ep.name} reports version: ${data.version}`);
-      console.log(`     JSON Payload: status=${data.status}, service=${data.service}, version=${data.version}`);
-      liveProbesSucceeded++;
-    } else if (ep.isSpa) {
+      expect(locOrigin === CANONICAL_APP_ORIGIN, `${ep.name} returned HTTP ${res.status} redirect to ${CANONICAL_APP_ORIGIN} (Location: ${loc})`);
+    } else {
+      expect(res.status === 200, `${ep.name} returned HTTP 200 redirect page (received ${res.status})`);
       const html = await res.text();
-      testAssert(html.includes(`<title>${ep.expectedTitle}</title>`), `${ep.name} serves HTML containing title "${ep.expectedTitle}"`);
-      testAssert(html.includes('id="app"'), `${ep.name} serves root mount point #app`);
-
-      const scriptMatch = html.match(/<script type="module" crossorigin src="([^"]+)">/);
-      testAssert(Boolean(scriptMatch), `${ep.name} contains entrypoint script module tag`);
-      const scriptPath = scriptMatch ? scriptMatch[1] : '';
-      console.log(`     Discovered script bundle: ${scriptPath}`);
-
-      if (ep.mustUseRootAssets) {
-        testAssert(
-          scriptPath.startsWith('/assets/'),
-          `${ep.name} script path starts with root "/assets/" (received: ${scriptPath})`
-        );
-      }
-
-      // Fetch the bundle asset to verify HTTP 200, application/javascript, and non-empty compilation
-      const bundleUrl = new URL(scriptPath, ep.url).href;
-      console.log(`     Fetching asset bundle: ${bundleUrl}`);
-      const assetRes = await fetchWithRetry(bundleUrl);
-      testAssert(assetRes.status === 200, `${ep.name} bundle asset returned HTTP 200 (${assetRes.status})`);
-      const assetType = assetRes.headers.get('content-type') || '';
-
-      if (assetType.includes('text/html')) {
-        const defectMsg = `${ep.name} returned HTML (404 fallback) instead of JavaScript for bundle ${bundleUrl} (Script src was configured as "${scriptPath}"). Redeployment with VITE_BASE_PATH='/' is required.`;
-        console.warn(`  ⚠️ PENDING DEPLOYMENT DEFECT: ${defectMsg}`);
-        hostDefects.push(defectMsg);
-      } else {
-        testAssert(
-          assetType.includes('javascript') || assetType.includes('octet-stream') || assetType.includes('text/plain'),
-          `${ep.name} bundle asset returns JavaScript content type (received: ${assetType})`
-        );
-        const assetCode = await assetRes.text();
-        testAssert(assetCode.length > 50000, `${ep.name} bundle asset is authentic compiled production JS (${assetCode.length} bytes, >50KB)`);
-        testAssert(!assetCode.includes('<!DOCTYPE html>'), `${ep.name} bundle is genuine JavaScript, not HTML 404 rewrite`);
-        liveProbesSucceeded++;
-      }
+      const foundOrigins = (html.match(/https:\/\/[a-z0-9.-]+/gi) || []).map((u) => {
+        try { return new URL(u).origin; } catch { return ''; }
+      });
+      expect(
+        foundOrigins.some((origin) => origin === CANONICAL_APP_ORIGIN) && html.includes('location.replace'),
+        `${ep.name} serves client redirect pointing to ${CANONICAL_APP_ORIGIN}`
+      );
     }
-  } catch (err) {
-    // A genuine assertion failure (bad status/title/content-type/etc.) means
-    // this host's deployment is actually broken -- keep failing the whole
-    // suite loudly for that, same as every other testAssert() failure.
-    const isAssertionFailure = err.message && err.message.startsWith('Assertion failed:');
-    if (isAssertionFailure) {
-      console.error(`  ⚠️ Live probe error for ${ep.name}:`, err.message);
-      throw err;
+    return passed;
+  }
+
+  expect(res.status === 200, `${ep.name} returned HTTP 200 (received ${res.status})`);
+
+  if (ep.isJson) {
+    const data = await res.json();
+    expect(data.status === 'ok', `${ep.name} returned status === "ok"`);
+    expect(data.service === 'little-heroes-rex-agy', `${ep.name} service name matches "little-heroes-rex-agy"`);
+    expect(Boolean(data.version), `${ep.name} reports version: ${data.version}`);
+    console.log(`     JSON Payload: status=${data.status}, service=${data.service}, version=${data.version}`);
+    return passed;
+  }
+
+  const html = await res.text();
+  expect(html.includes(`<title>${ep.expectedTitle}</title>`), `${ep.name} serves HTML containing title "${ep.expectedTitle}"`);
+  expect(html.includes('id="app"'), `${ep.name} serves root mount point #app`);
+  const scriptMatch = html.match(/<script type="module" crossorigin src="([^"]+)">/);
+  expect(Boolean(scriptMatch), `${ep.name} contains entrypoint script module tag`);
+  const scriptPath = scriptMatch[1];
+  console.log(`     Discovered script bundle: ${scriptPath}`);
+  if (ep.mustUseRootAssets) {
+    expect(scriptPath.startsWith('/assets/'), `${ep.name} script path starts with root "/assets/" (received: ${scriptPath})`);
+  }
+  // Fetch the bundle asset to verify HTTP 200, a JavaScript content type, and real compiled code (not an HTML fallback).
+  const bundleUrl = new URL(scriptPath, ep.url).href;
+  console.log(`     Fetching asset bundle: ${bundleUrl}`);
+  const assetRes = await fetchWithRetry(bundleUrl, { signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS) });
+  expect(assetRes.status === 200, `${ep.name} bundle asset returned HTTP 200 (${assetRes.status})`);
+  const assetType = assetRes.headers.get('content-type') || '';
+  expect(
+    !assetType.includes('text/html'),
+    `${ep.name} serves JavaScript, not an HTML fallback, for bundle ${bundleUrl} (script src "${scriptPath}"; a redeploy with VITE_BASE_PATH='/' fixes this)`
+  );
+  expect(
+    assetType.includes('javascript') || assetType.includes('octet-stream') || assetType.includes('text/plain'),
+    `${ep.name} bundle asset returns JavaScript content type (received: ${assetType})`
+  );
+  const assetCode = await assetRes.text();
+  expect(assetCode.length > 50000, `${ep.name} bundle asset is authentic compiled production JS (${assetCode.length} bytes, >50KB)`);
+  expect(!assetCode.includes('<!DOCTYPE html>'), `${ep.name} bundle is genuine JavaScript, not HTML 404 rewrite`);
+  return passed;
+}
+
+let liveProbesSucceeded = 0;
+const liveFailures = [];
+const liveStarted = Date.now();
+
+for (const ep of (LIVE_PROBES ? selectedEndpoints : [])) {
+  console.log(`\n  ▶️ Probing ${ep.name} at: ${ep.url}`);
+  for (let attempt = 1; ; attempt++) {
+    try {
+      const passed = await probeOnce(ep);
+      passed.forEach((message) => testAssert(true, message));
+      liveProbesSucceeded++;
+      break;
+    } catch (err) {
+      const reason = `${err?.message || String(err)}${err?.cause?.code ? ` (${err.cause.code})` : ''}`;
+      const waitMs = Math.min(10000 * attempt, 30000);
+      if (Date.now() + waitMs > liveStarted + LIVE_DEADLINE_MS) {
+        console.error(`  ❌ FAIL: ${ep.name} still failing after ${attempt} attempt(s): ${reason}`);
+        liveFailures.push(`${ep.name}: ${reason}`);
+        break;
+      }
+      console.warn(`     (attempt ${attempt}) ${reason}; retrying in ${waitMs / 1000}s`);
+      await sleep(waitMs);
     }
-    // Anything else here (DNS/ENOTFOUND, connection refused, timeout/abort)
-    // means THIS environment has no route to the host, not that the
-    // deployment is broken. Failing hard on that would silently abort every
-    // test registered after this file in run_all_tests.js (which breaks on
-    // the first non-zero exit), hiding real regressions elsewhere -- so skip
-    // the probe instead of crashing the whole suite over a sandbox's network
-    // restrictions.
-    console.warn(`  ⚠️ SKIPPED ${ep.name}: no network route to host in this environment (${err.message})`);
-    skippedProbes.push(ep.name);
   }
 }
 
-if (hostDefects.length > 0) {
-  console.log(`\n⚠️  LIVE HOST DEFECTS DETECTED (${hostDefects.length}):`);
-  hostDefects.forEach((d, i) => console.log(`   ${i + 1}. ${d}`));
-}
-
-if (skippedProbes.length > 0) {
-  console.log(`\n⚠️  SKIPPED ${skippedProbes.length} LIVE PROBE(S) (no network access in this environment):`);
-  skippedProbes.forEach((name, i) => console.log(`   ${i + 1}. ${name}`));
-}
-
 console.log(`\n=============================================================`);
-console.log(`🎉 ALL ${passedTests}/${totalTests} MULTI-HOST PARITY CHECKS PASSED!`);
-console.log(`📡 Verified ${liveProbesSucceeded}/${liveProbesRun} live endpoints with matching v3.3.0 parity.`);
-if (hostDefects.length > 0) {
-  console.log(`⚠️  NOTE: ${hostDefects.length} host(s) pending redeployment by Worker M1.`);
+if (liveFailures.length > 0) {
+  console.error(`❌ ${liveFailures.length} LIVE HOST(S) FAILED after retrying for up to ${LIVE_DEADLINE_MS / 1000}s:`);
+  liveFailures.forEach((f, i) => console.error(`   ${i + 1}. ${f}`));
+  console.log(`=============================================================\n`);
+  process.exit(1);
 }
+console.log(`🎉 ALL ${passedTests}/${totalTests} MULTI-HOST PARITY CHECKS PASSED!`);
+if (LIVE_PROBES) console.log(`📡 Verified ${liveProbesSucceeded}/${selectedEndpoints.length} live endpoint(s): ${selectedEndpoints.map((ep) => ep.id).join(', ')}.`);
 console.log(`=============================================================\n`);
 process.exit(0);
