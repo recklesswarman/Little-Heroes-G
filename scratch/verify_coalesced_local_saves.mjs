@@ -296,25 +296,32 @@ async function run() {
     store.setSyncService(savedSyncService);
 
     const mainSrc = fs.readFileSync(path.resolve('src/main.js'), 'utf8');
-    const visBlock = mainSrc.slice(
-      mainSrc.indexOf("document.addEventListener('visibilitychange'"),
-      mainSrc.indexOf("window.addEventListener('pagehide'")
+    const bootstrapSrc = fs.readFileSync(path.resolve('src/services/cloudBootstrap.js'), 'utf8');
+    const visBlock = bootstrapSrc.slice(
+      bootstrapSrc.indexOf("document.addEventListener('visibilitychange'"),
+      bootstrapSrc.indexOf("window.addEventListener('pagehide'")
     );
-    const pagehideBlock = mainSrc.slice(
-      mainSrc.indexOf("window.addEventListener('pagehide'"),
-      mainSrc.indexOf("window.addEventListener('focus'")
+    const pagehideBlock = bootstrapSrc.slice(
+      bootstrapSrc.indexOf("window.addEventListener('pagehide'"),
+      bootstrapSrc.indexOf("window.addEventListener('focus'")
     );
     assert.ok(
       visBlock.indexOf('store.flushPendingLocalSave()') !== -1 &&
       visBlock.indexOf('store.flushPendingLocalSave()') < visBlock.indexOf('firestoreSync.flushPendingPush()'),
-      'visibilitychange(hidden) must call store.flushPendingLocalSave() before firestoreSync.flushPendingPush()'
+      'cloudBootstrap visibilitychange(hidden) must call store.flushPendingLocalSave() before firestoreSync.flushPendingPush()'
     );
     assert.ok(
       pagehideBlock.indexOf('store.flushPendingLocalSave()') !== -1 &&
       pagehideBlock.indexOf('store.flushPendingLocalSave()') < pagehideBlock.indexOf('firestoreSync.flushPendingPush()'),
-      'pagehide must call store.flushPendingLocalSave() before firestoreSync.flushPendingPush()'
+      'cloudBootstrap pagehide must call store.flushPendingLocalSave() before firestoreSync.flushPendingPush()'
     );
-    console.log('  ✅ 5. flushPendingLocalSave() & src/main.js visibilitychange/pagehide wiring verified');
+    assert.ok(
+      mainSrc.includes("document.addEventListener('visibilitychange'") &&
+      mainSrc.includes("window.addEventListener('pagehide'") &&
+      mainSrc.includes('store.flushPendingLocalSave()'),
+      'src/main.js must also flush pending local saves on visibilitychange(hidden) and pagehide for Stage-1/offline durability'
+    );
+    console.log('  ✅ 5. flushPendingLocalSave() & Stage-1/Stage-2 visibilitychange/pagehide wiring verified');
   }
 
   // -------------------------------------------------------------------------
