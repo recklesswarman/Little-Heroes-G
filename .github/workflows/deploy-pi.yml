@@ -60,7 +60,9 @@ jobs:
         if: always()
         run: |
           rm -rf screen-checks && mkdir -p screen-checks
-          [ -d ~/apps/screen-checks/pictures ] && cp -r ~/apps/screen-checks/pictures/. screen-checks/ || true
+          if [ -d ~/apps/screen-checks/pictures ]; then
+            cp -R ~/apps/screen-checks/pictures/. screen-checks/ || true
+          fi
           echo "count=$(find screen-checks -name '*.png' | wc -l)" >> "$GITHUB_OUTPUT"
         id: pictures
       - name: Upload before/after pictures
