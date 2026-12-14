@@ -11,6 +11,7 @@ import { isLegacyLedger } from '../services/walletService.js';
 import { speakRex } from '../services/voiceService.js';
 import { escapeHtml } from '../utils/escapeHtml.js';
 import { renderIcon, renderIconButton } from '../utils/icon.js';
+import { modalDialogAttrs } from '../utils/modalDialogA11y.js';
 import { renderTabList, attachTabListKeyboard } from '../utils/ariaControls.js';
 import { renderFormField } from '../utils/formFieldHelpers.js';
 
@@ -83,7 +84,7 @@ export function renderParentLockModal() {
 
   return `
     <div id="parent-modal-backdrop" class="fixed inset-0 bg-background/85 backdrop-blur-md z-50 flex items-center justify-center p-4 animate-fade-in select-none">
-      <div class="bg-surface-container border-4 border-secondary/50 rounded-3xl p-6 sm:p-7 max-w-md w-full max-h-[90vh] overflow-y-auto my-auto card-shadow-lg flex flex-col gap-5 relative">
+      <div ${modalDialogAttrs('parent-lock', 'parent-lock-modal-title')} class="bg-surface-container border-4 border-secondary/50 rounded-3xl p-6 sm:p-7 max-w-md w-full max-h-[90vh] overflow-y-auto my-auto card-shadow-lg flex flex-col gap-5 relative">
 
         <!-- Header -->
         <div class="flex justify-between items-center border-b-2 border-surface-container-highest pb-3">
@@ -92,11 +93,11 @@ export function renderParentLockModal() {
               ${renderIcon('shield_person', { filled: true })}
             </div>
             <div>
-              <h2 class="font-headline text-lg sm:text-xl font-black text-inverse-surface">${showPinSetup && allowPin ? 'Parent Portal Setup' : 'Parent Security Gate'}</h2>
+              <h2 id="parent-lock-modal-title" class="font-headline text-lg sm:text-xl font-black text-inverse-surface">${showPinSetup && allowPin ? 'Parent Portal Setup' : 'Parent Security Gate'}</h2>
               <p class="text-[11px] text-on-surface-variant font-bold">${showPinSetup && allowPin ? 'Create a parent PIN to protect adult controls' : 'Adult verification required for dashboard'}</p>
             </div>
           </div>
-          ${renderIconButton({ icon: 'close', label: 'Close Gate', id: 'parent-modal-close', className: 'w-11 h-11 min-w-[44px] min-h-[44px] rounded-2xl flex items-center justify-center text-on-surface-variant hover:text-error text-2xl active:scale-95 transition-transform', title: 'Close Gate' })}
+          ${renderIconButton({ icon: 'close', label: 'Close Parent Security Gate', id: 'parent-modal-close', className: 'w-11 h-11 min-w-[44px] min-h-[44px] rounded-2xl flex items-center justify-center text-on-surface-variant hover:text-error text-2xl active:scale-95 transition-transform', title: 'Close Gate' })}
         </div>
 
         <!-- Two-tab selector: Fingerprint & PIN -->

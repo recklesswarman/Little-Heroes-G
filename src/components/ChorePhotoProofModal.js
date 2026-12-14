@@ -6,6 +6,13 @@ import { escapeHtml } from '../utils/escapeHtml.js';
 import { safeImageUrl } from '../utils/safeImageUrl.js';
 import { processPhotoFitWithinBounds } from '../utils/photoUploader.js';
 import { renderIcon, renderIconButton } from '../utils/icon.js';
+import {
+  modalDialogAttrs,
+  initModalDialogA11y,
+  captureOpenerForExternalModal,
+  syncModalDialogA11y,
+  registerModalDismissHandler
+} from '../utils/modalDialogA11y.js';
 import { sensorPermissionService } from '../services/sensorPermissionService.js';
 import { renderPermissionPrimerCard } from './PermissionPrimerCard.js';
 
@@ -28,6 +35,8 @@ class ChorePhotoProofModal {
   }
 
   open(task) {
+    initModalDialogA11y();
+    const opener = captureOpenerForExternalModal();
     this.stopCamera();
     this.task = task;
     this.isOpen = true;
@@ -39,6 +48,7 @@ class ChorePhotoProofModal {
 
     this.render();
     this.bindEvents();
+    syncModalDialogA11y({ externalOpener: opener });
     this.setSnapButtonActive(false);
     this.setSubmitButtonEnabled(false);
 
@@ -79,6 +89,7 @@ class ChorePhotoProofModal {
     this.isOpen = false;
     const modalEl = document.getElementById('chore-photo-modal-root');
     if (modalEl) modalEl.remove();
+    syncModalDialogA11y();
   }
 
   setSnapButtonActive(active) {
@@ -443,7 +454,7 @@ class ChorePhotoProofModal {
     root.className = 'fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/90 backdrop-blur-md animate-fade-in';
 
     root.innerHTML = `
-      <div role="dialog" aria-modal="true" aria-labelledby="chore-modal-title" class="bg-[#111827] rounded-[28px] border-2 border-emerald-400/80 max-w-md w-full overflow-hidden shadow-2xl flex flex-col relative">
+      <div ${modalDialogAttrs('chore-photo-proof', 'chore-photo-modal-title')} class="bg-[#111827] rounded-[28px] border-2 border-emerald-400/80 max-w-md w-full overflow-hidden shadow-2xl flex flex-col relative">
         
         <!-- Header with Cheering Rex Frame -->
         <div class="bg-linear-to-r from-emerald-400 via-emerald-500 to-teal-500 px-4 py-4 text-white flex items-center justify-between gap-2 relative">
@@ -452,7 +463,7 @@ class ChorePhotoProofModal {
               ${renderIcon('photo_camera', { className: 'text-2xl text-white' })}
             </div>
             <div class="min-w-0">
-              <h2 id="chore-modal-title" class="font-headline text-lg font-black leading-tight tracking-tight">Snap Chore Proof</h2>
+              <h2 id="chore-photo-modal-title" class="font-headline text-lg font-black leading-tight tracking-tight">Snap Chore Proof</h2>
               <p class="text-xs text-emerald-50 font-semibold truncate max-w-[180px] sm:max-w-[220px]">${escapeHtml(this.task.title)}</p>
             </div>
           </div>
@@ -508,10 +519,10 @@ class ChorePhotoProofModal {
             <p id="chore-controls-helper" class="text-slate-400 text-xs font-medium">
               Select a photo to send
             </p>
-            <label id="chore-upload-label" class="hidden bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-600 font-headline text-xs font-bold px-3 py-2.5 min-h-[44px] rounded-2xl flex items-center gap-1.5 cursor-pointer active:scale-95 shadow-xs" title="Choose from gallery">
+            <label id="chore-upload-label" for="chore-file-input" class="hidden relative bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-600 font-headline text-xs font-bold px-3 py-2.5 min-h-[44px] rounded-2xl flex items-center gap-1.5 cursor-pointer active:scale-95 shadow-xs focus-within:ring-2 focus-within:ring-primary focus-within:ring-offset-2 focus-within:ring-offset-slate-900" title="Choose from gallery">
               ${renderIcon('add_photo_alternate', { className: 'text-lg text-emerald-400' })}
               <span class="hidden sm:inline">Upload</span>
-              <input type="file" id="chore-file-input" accept="image/*" class="hidden" />
+              <input type="file" id="chore-file-input" accept="image/*" aria-label="Upload chore proof photo from gallery" class="sr-only" />
             </label>
 
             <!-- Snap / Retake Center Button -->
@@ -576,3 +587,9 @@ class ChorePhotoProofModal {
 }
 
 export const chorePhotoProofModal = new ChorePhotoProofModal();
+
+registerModalDismissHandler('chore-photo-proof', () => {
+  if (!chorePhotoProofModal.isOpen) return false;
+  chorePhotoProofModal.close();
+  return true;
+});

@@ -15,6 +15,12 @@ import { Sound } from '../audio/sfx.js';
 import { speakCompanion, stopCompanionAudio } from '../services/voiceService.js';
 import { escapeHtml } from '../utils/escapeHtml.js';
 import confetti from 'canvas-confetti';
+import {
+  initModalDialogA11y,
+  captureOpenerForExternalModal,
+  syncModalDialogA11y,
+  registerModalDismissHandler
+} from '../utils/modalDialogA11y.js';
 
 import { StarlightRunnerGame } from './StarlightRunnerGame.js';
 import { GermBustersGame } from './GermBustersGame.js';
@@ -65,6 +71,9 @@ export const ARCADE_GAMES_METADATA = {
   }
 };
 
+// The open arcade dialog, so Escape can act like its own Exit / Back button.
+let activeArcadeModal = null;
+
 export class ArcadeModal {
   static SCREEN_TIME_TICK_MS = 60000;
 
@@ -93,6 +102,8 @@ export class ArcadeModal {
   }
 
   open() {
+    initModalDialogA11y();
+    this.dialogOpener = captureOpenerForExternalModal();
     // Check bedtime curfew / screen time lock first!
     if (store.isScreenTimeLocked && store.isScreenTimeLocked(this.hero)) {
       this.renderCurfewLockModal();
@@ -142,6 +153,8 @@ export class ArcadeModal {
       this.modalEl.parentNode.removeChild(this.modalEl);
     }
     this.modalEl = null;
+    if (activeArcadeModal === this) activeArcadeModal = null;
+    syncModalDialogA11y();
     Sound.click();
     store.notify();
   }
@@ -155,6 +168,9 @@ export class ArcadeModal {
     root.setAttribute('role', 'dialog');
     root.setAttribute('aria-modal', 'true');
     root.setAttribute('aria-label', 'Arcade game');
+    root.setAttribute('data-modal-id', 'arcade');
+    root.setAttribute('data-modal-initial-focus', 'dialog');
+    root.setAttribute('tabindex', '-1');
     root.className = 'fixed inset-0 z-50 bg-[#09141e]/95 backdrop-blur-md flex items-center justify-center p-4 animate-fade-in select-none';
 
     const lockMsg = store.getScreenTimeLockMessage ? store.getScreenTimeLockMessage(this.hero) : 'Time for bedtime!';
@@ -182,6 +198,8 @@ export class ArcadeModal {
 
     document.body.appendChild(root);
     this.modalEl = root;
+    activeArcadeModal = this;
+    syncModalDialogA11y({ externalOpener: this.dialogOpener });
 
     const closeBtn = root.querySelector('#curfew-close-btn');
     if (closeBtn) {
@@ -200,6 +218,9 @@ export class ArcadeModal {
     root.setAttribute('role', 'dialog');
     root.setAttribute('aria-modal', 'true');
     root.setAttribute('aria-label', 'Arcade game');
+    root.setAttribute('data-modal-id', 'arcade');
+    root.setAttribute('data-modal-initial-focus', 'dialog');
+    root.setAttribute('tabindex', '-1');
     root.className = 'fixed inset-0 z-50 bg-[#09141e]/98 backdrop-blur-md flex flex-col animate-fade-in select-none';
 
     const petName = this.activePet ? escapeHtml(this.activePet.name) : 'Companion';
@@ -280,6 +301,8 @@ export class ArcadeModal {
 
     document.body.appendChild(root);
     this.modalEl = root;
+    activeArcadeModal = this;
+    syncModalDialogA11y({ externalOpener: this.dialogOpener });
 
     this.bindModalEvents();
   }
@@ -645,3 +668,13 @@ export class ArcadeModal {
     }
   }
 }
+
+// Escape does what the on-screen Exit (or curfew Back) button does: a round in
+// progress still ends through handleGameOver so the coins earned are kept.
+registerModalDismissHandler('arcade', () => {
+  const root = activeArcadeModal?.modalEl;
+  const btn = root?.querySelector?.('#curfew-close-btn, #arcade-exit-btn');
+  if (!btn) return false;
+  btn.click();
+  return true;
+});
