@@ -5,7 +5,7 @@ import { walletService, isLegacyLedger } from '../services/walletService.js';
 import { ledgerClient } from '../services/ledgerClient.js';
 import { attachLedgerBridge } from '../services/ledgerStoreBridge.js';
 import { CURRENCIES } from '../../shared/ledger/currencies.js';
-import { activityTxnId } from '../../shared/ledger/ids.js';
+import { activityTxnId, getTaskAliasGroup } from '../../shared/ledger/ids.js';
 import { mergeCustomPets, buildPetList, findCustomPet, resolvePet } from './customPets.js';
 import {
   sanitizeInterests,
@@ -3012,32 +3012,7 @@ class Store {
 
   // ROUTINE & TASK QUERY HELPERS
   getTaskAliasGroup(id) {
-    if (!id) return [];
-    if (id === 'bedtime_brush' || id === 'brush_teeth_pm' || id === 'wp_night_teeth' || id === 'sugar_fortress_night_showdown' || id === 'toothbrush_adventure_battle' || id === 'teeth_pm') {
-      return ['bedtime_brush', 'brush_teeth_pm', 'wp_night_teeth', 'sugar_fortress_night_showdown', 'toothbrush_adventure_battle', 'teeth_pm'];
-    }
-    if (id === 'morning_brush' || id === 'brush_teeth_am' || id === 'wp_morning_teeth' || id === 'brush_teeth' || id === 'teeth_am') {
-      return ['morning_brush', 'brush_teeth_am', 'wp_morning_teeth', 'brush_teeth', 'teeth_am'];
-    }
-    if (id === 'make_bed' || id === 'wp_wake_up' || id === 'bed') {
-      return ['make_bed', 'wp_wake_up', 'bed'];
-    }
-    if (id === 'drink_water' || id === 'wp_hydration' || id === 'water') {
-      return ['drink_water', 'wp_hydration', 'water'];
-    }
-    if (id === 'clean_room' || id === 'clean_toys' || id === 'wp_tidy_room' || id === 'pajamas_tidy' || id === 'toys') {
-      return ['clean_room', 'clean_toys', 'wp_tidy_room', 'pajamas_tidy', 'toys'];
-    }
-    if (id === 'homework' || id === 'homework_reading' || id === 'wp_homework' || id === 'reading') {
-      return ['homework', 'homework_reading', 'wp_homework', 'reading'];
-    }
-    if (id === 'exercise' || id === 'wp_workout' || id === 'workout') {
-      return ['exercise', 'wp_workout', 'workout'];
-    }
-    if (id === 'sleep_on_time' || id === 'night_bedtime' || id === 'wp_bedtime' || id === 'bedtime_story' || id === 'sleep') {
-      return ['sleep_on_time', 'night_bedtime', 'wp_bedtime', 'bedtime_story', 'sleep'];
-    }
-    return [id];
+    return getTaskAliasGroup(id);
   }
 
   getChoreAliases(taskIdOrKey) {
