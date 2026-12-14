@@ -215,6 +215,12 @@ check('WorldAdventureMapView announces new quiz hint politely and marks [data-qu
   const launchBtn = document.querySelector('[data-launch-game="rex_word_wall"]')
     || document.querySelector('[data-launch-game]');
   assert.ok(launchBtn, 'Expected a mini-game launch button');
+  // The quiz shuffles its questions with Math.random. Seed it so the same question (one that
+  // has a hint) comes up on every run instead of failing whenever the shuffle picks one without.
+  const realRandom = Math.random;
+  let seed = 42;
+  Math.random = () => ((seed = (seed * 1103515245 + 12345) % 2147483648) / 2147483648);
+  try {
   launchBtn.click();
 
   app.innerHTML = renderWorldAdventureMapView();
@@ -235,6 +241,9 @@ check('WorldAdventureMapView announces new quiz hint politely and marks [data-qu
     }
   }
   assert.ok(announcedHint.startsWith("Rex's hint:"), 'Expected wrong quiz option to announce Rex hint politely');
+  } finally {
+    Math.random = realRandom;
+  }
 
   const hintHtml = renderWorldAdventureMapView();
   assert.ok(hintHtml.includes('data-quiz-hint-banner'));

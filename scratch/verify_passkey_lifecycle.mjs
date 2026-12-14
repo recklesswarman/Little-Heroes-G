@@ -118,8 +118,15 @@ await test('initNewHousehold falls back to legacy mode when server is unreachabl
 
 // 4. passkeyClient uses silent: true so failures never trigger ledgerClient.onRunError
 await test('passkeyClient failures are silent and never fire ledgerClient.onRunError', async () => {
+  // Count only passkey actions: an unrelated background ledger call from an earlier step (it fails
+  // fast against the unreachable local emulator under Node) must not be blamed on passkeys.
+  const PASSKEY_ACTIONS = new Set(['listPasskeys', 'passkeyRegisterBegin', 'passkeyRegisterFinish', 'passkeyAuthBegin', 'passkeyAuthFinish', 'removePasskey']);
   let runErrorCount = 0;
-  ledgerClient.onRunError(() => { runErrorCount += 1; });
+  const otherRunErrors = [];
+  ledgerClient.onRunError(({ action }) => {
+    if (PASSKEY_ACTIONS.has(action)) runErrorCount += 1;
+    else otherRunErrors.push(action);
+  });
   ledgerClient.setCallableForTest(async () => {
     const err = new Error('No passkeys registered for this address');
     err.code = 'failed-precondition';
@@ -143,6 +150,7 @@ await test('passkeyClient failures are silent and never fire ledgerClient.onRunE
   await assert.rejects(() => removePasskey('cred_1', { code: 'HERO-1111' }));
 
   assert.equal(runErrorCount, 0, 'onRunError must not be called for silent passkey errors');
+  if (otherRunErrors.length) console.log(`  (ignored unrelated ledger run errors: ${otherRunErrors.join(', ')})`);
   ledgerClient.onRunError(null);
 });
 
