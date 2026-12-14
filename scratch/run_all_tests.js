@@ -13,6 +13,7 @@ const testFiles = [
   'scratch/verify_item_pictures.mjs',
   'scratch/verify_domain_split_client.mjs',
   'scratch/verify_domain_sync_merge.mjs',
+  'scratch/verify_dirty_domain_single_pass_sync.mjs',
   'scratch/verify_domain_task_logs_bound.mjs',
   'scratch/verify_stripped_save_balances.mjs',
   'scratch/verify_single_hero_copy.mjs',
@@ -288,7 +289,9 @@ const testFiles = [
   // Subagent auth, hero ownership, and pre-AI cooldown hardening:
   'scratch/verify_subagents_auth_cooldown.mjs',
   // Parallel fridge, calendar, and household fetches + in-flight deduplication:
-  'scratch/verify_parallel_fetches.mjs'
+  'scratch/verify_parallel_fetches.mjs',
+  // Opt-in PR previews ("preview" label) and channel cleanup on close:
+  'scratch/verify_pr_preview_opt_in.mjs'
 ];
 
 const TIMEOUT_MS = 180000;
