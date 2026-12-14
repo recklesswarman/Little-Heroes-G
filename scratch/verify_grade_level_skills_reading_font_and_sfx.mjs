@@ -41,13 +41,13 @@ for (const g of GRADE_LEVEL_GAMES) {
 }
 assert(GRADE_LEVEL_LABELS.easy.includes('Kindergarten') && GRADE_LEVEL_LABELS.hard === '2nd Grade', 'Difficulty labels name the grades');
 
-console.log('\n--- 2. Quest map shows the new stops and the skill badge ---');
+console.log('\n--- 2. World adventure map shows the new stops and the skill badge ---');
 store.state.heroes = [{ id: 'hero_1', name: 'Kid', gameDifficulty: 'hard', coins: 0, pets: [] }];
 store.state.selectedHero = { ...store.state.selectedHero, ...store.state.heroes[0] };
-store.state.activeView = 'quest_map';
+store.state.activeView = 'world_map';
 const mapHtml = renderWorldAdventureMapView();
-assert(mapHtml.includes('data-launch-game="rex_reading_rocket"'), 'World Adventure Map has a Reading Rocket stop');
-assert(mapHtml.includes('data-launch-game="rex_math_mountain"'), 'World Adventure Map has a Math Mountain stop');
+assert(mapHtml.includes('data-launch-game="rex_reading_rocket"'), 'World adventure map has a Reading Rocket stop');
+assert(mapHtml.includes('data-launch-game="rex_math_mountain"'), 'World adventure map has a Math Mountain stop');
 
 console.log('\n--- 3. Easy-reading font toggle is per kid ---');
 store.state.heroes = [

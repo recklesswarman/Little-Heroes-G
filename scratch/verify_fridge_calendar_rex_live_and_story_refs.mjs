@@ -13,6 +13,7 @@ import { parseReferenceImages, buildReferencePrompt } from '../cloudflare-worker
 import worker from '../cloudflare-worker/worker.js';
 import { store } from '../src/state/store.js';
 import { renderFridgeBody, renderMonthGrid, isNightTime, FRIDGE_VIEW_NAMES } from '../src/views/FridgeDisplayView.js';
+import { resolveRouteFromLocation } from '../src/routing/routeManifest.js';
 import { geminiLiveService } from '../src/services/geminiLiveService.js';
 import { bedtimeStoryService } from '../src/services/bedtimeStoryService.js';
 import { isReferenceCandidate } from '../src/services/bedtimeIllustrationService.js';
@@ -220,7 +221,9 @@ await test('view: escapes names, day mode lists heroes, night mode dims; #fridge
   assert.ok(renderFridgeBody(null).includes('HOUSEHOLD_CODES'));
   assert.ok(FRIDGE_VIEW_NAMES.includes('fridge'));
   const main = readFileSync('src/main.js', 'utf8');
-  assert.ok(main.includes("hash === 'fridge'") && main.includes('fridge.renderFridgeDisplayView()') && main.includes('startFamilyCalendarSync()'));
+  assert.equal(resolveRouteFromLocation('/fridge', ''), 'fridge');
+  assert.equal(resolveRouteFromLocation('/', '#fridge'), 'fridge');
+  assert.ok(main.includes('resolveRouteFromLocation(') && main.includes('fridge.renderFridgeDisplayView()') && main.includes('startFamilyCalendarSync()'));
   assert.ok(main.indexOf('FRIDGE_VIEW_NAMES.includes(activeView)') < main.indexOf('Strict Auth Wall Gate'), 'fridge renders before the auth wall (no sign-in on the Pi)');
 });
 

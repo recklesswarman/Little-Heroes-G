@@ -42,12 +42,34 @@ await test('every registered screen is used, and every screen file is reachable'
   const used = new Set([...lazyCalls.map((c) => c[0]), 'fridge']);
   for (const key of LAZY_VIEW_KEYS) assert.ok(used.has(key), `${key} is opened somewhere in main.js`);
   const registry = readFileSync('src/views/viewRegistry.js', 'utf8');
-  const helpers = new Set(['DashboardView', 'viewRegistry', 'fridgeViewNames', 'PetPenView', 'MealPlannerPanel', 'SettingsTabPanel', 'StoryControlsPanel', 'TabletInternetCard', 'WeeklyReportCard', 'readAlongPanel']);
+  const helpers = new Set(['DashboardView', 'viewRegistry', 'fridgeViewNames', 'MealPlannerPanel', 'SettingsTabPanel', 'StoryControlsPanel', 'TabletInternetCard', 'WeeklyReportCard', 'readAlongPanel']);
   for (const file of readdirSync('src/views')) {
     const name = file.replace(/\.js$/, '');
     if (helpers.has(name)) continue;
     assert.ok(registry.includes(`import('./${file}')`), `${file} is loaded through the registry`);
   }
+});
+
+await test('old Pet Pen and Quest Map links open the live Pet Sanctuary and World Map screens', async () => {
+  const { resolveRouteFromLocation, resolveCanonicalView } = await import('../src/routing/routeManifest.js');
+  const { store } = await import('../src/state/store.js');
+  const cases = [['pet_pen', 'pet_sanctuary'], ['pet-pen', 'pet_sanctuary'], ['quest_map', 'world_map'], ['quest-map', 'world_map']];
+  for (const [old, live] of cases) {
+    assert.equal(resolveCanonicalView(old), live, `navigate('${old}')`);
+    assert.equal(resolveRouteFromLocation(`/${old}`, ''), live, `/${old}`);
+    assert.equal(resolveRouteFromLocation('/Little-Heroes-G/', `#${old}`), live, `#${old}`);
+    // In the app: navigate to the old name, then main.js's switch must render the live screen for it.
+    store.navigate(old);
+    const view = store.state.activeView;
+    assert.ok(main.includes(`case '${view}':`), `main.js renders '${view}' (from ${old})`);
+    const afterCase = main.slice(main.indexOf(`case '${view}':`));
+    const firstRender = afterCase.match(/lazyView\('([a-z_]+)'/);
+    assert.equal(firstRender?.[1], live, `navigate('${old}') shows the ${live} screen`);
+  }
+  store.navigate('dashboard');
+  const { LAZY_VIEW_KEYS } = await import('../src/views/viewRegistry.js');
+  assert.ok(!LAZY_VIEW_KEYS.includes('pet_pen') && !LAZY_VIEW_KEYS.includes('quest_map'), 'no loader for the deleted screens');
+  assert.ok(!readdirSync('src/views').some((f) => /^(PetPenView|QuestMapView)\.js$/.test(f)), 'the deleted screen files are gone');
 });
 
 await test('an unknown screen or a failed fetch reports clearly; the loading card offers a retry', async () => {

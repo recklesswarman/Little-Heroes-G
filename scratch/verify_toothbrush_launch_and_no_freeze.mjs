@@ -121,7 +121,7 @@ assert(navigatedView === 'ar_battle', 'Clicking World Map Boss Waypoint navigate
 abandonBattleIfRunning();
 store.getTaskCompletionsToday = origGetCompletions;
 
-console.log('\n--- 6. Testing BattleView Re-entrancy & In-Game Switcher ---');
+console.log('\n--- 5. Testing BattleView Re-entrancy & In-Game Switcher ---');
 
 document.body.setMockHtml(renderBattleView());
 attachBattleListeners();
@@ -143,7 +143,7 @@ abandonBattleIfRunning();
 unsubscribe();
 store.navigate = originalNavigate;
 
-console.log('\n--- 7. Testing Negative-dt Guard in renderLoop (quit/restart overlap regression) ---');
+console.log('\n--- 6. Testing Negative-dt Guard in renderLoop (quit/restart overlap regression) ---');
 
 // Live-played repro: quitting mid-battle then hitting "Battle Again" could
 // leave an old render-loop animation-frame chain overlapping briefly with a
