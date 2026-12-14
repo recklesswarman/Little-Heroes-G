@@ -4,6 +4,10 @@ on:
   issues:
     types: [opened]
 
+# Read-only default; every job below asks for exactly what it needs.
+permissions:
+  contents: read
+
 jobs:
   summary:
     runs-on: ubuntu-latest
