@@ -39,8 +39,12 @@ backend:
           - server/**
           - server.js
           - functions/**
+          - functions-ledger/**
+          - little-heroes-agy-service/**
           - firebase.json
           - firestore.rules
+          - firestore.indexes.json
+          - storage.rules
 
 ci-deploy:
   - changed-files:
@@ -60,3 +64,8 @@ dependencies:
           - package-lock.json
           - functions/package.json
           - functions/package-lock.json
+          - functions-ledger/package.json
+          - functions-ledger/package-lock.json
+          - cloudflare-worker/package.json
+          - cloudflare-worker/package-lock.json
+          - little-heroes-agy-service/requirements.txt

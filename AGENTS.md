@@ -96,6 +96,12 @@ node scratch/verify_cloudflare_worker_origin.mjs
 - Pull requests without the label show the `preview` job as skipped; that is expected and is not a failing check.
 - Local check: `node scratch/verify_pr_preview_opt_in.mjs`.
 
+## Pull Request Labels
+
+- `.github/workflows/label.yml` runs `actions/labeler` on `pull_request` (not `pull_request_target`) and applies the labels in `.github/labeler.yml` (v5+ schema: `changed-files` / `any-glob-to-any-file`) by the paths a pull request changes.
+- Pull requests from forks and from Dependabot get a read-only token, so the `label` job is skipped for them; that is expected and is not a failing check.
+- Local check: `node scratch/verify_labeler_config.mjs` (every pattern must point at a real path).
+
 ## GitHub Actions Pinning Policy
 
 - Every remote `uses:` reference in `.github/workflows/*.yml` **must** be pinned to an exact 40-character lowercase hexadecimal commit SHA with a trailing version comment (for example, `uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0`).
