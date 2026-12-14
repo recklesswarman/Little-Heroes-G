@@ -28,9 +28,6 @@ const BRIGHT_BG_CLASSES = new Set([
   'bg-cyan-500',
 ]);
 
-// Dead/unimported legacy views excluded from active regression scanning.
-const DEAD_FILES = new Set(['src/views/QuestMapView.js']);
-
 function extractClassLists(src) {
   const results = [];
   // 1. Static HTML class="..." attributes (strip ${...} interpolations so
@@ -141,9 +138,7 @@ assert.match(read('src/components/GiftCrateModal.js'), /badge-accent-alert[^>]*>
 console.log('  OK all 8 accent controls across 5 active files use semantic utilities');
 
 // 3. Scan active files under src/views/ and src/components/ for bright bg + text-white
-const activeFiles = [...walk('src/views'), ...walk('src/components')].filter(
-  (rel) => !DEAD_FILES.has(rel)
-);
+const activeFiles = [...walk('src/views'), ...walk('src/components')];
 const allViolations = [];
 for (const rel of activeFiles) {
   const violations = findLowContrastPairs(read(rel));
