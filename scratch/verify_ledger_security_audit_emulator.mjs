@@ -87,7 +87,8 @@ async function run() {
     );
     const unauthLog = capturedLogs.find((l) => l.payload?.event === 'auth_unauthenticated');
     assert.ok(unauthLog, 'unauthenticated call must emit structured log');
-    assert.equal(unauthLog.payload.householdCode, CODE);
+    assert.ok(unauthLog.payload.householdTag && unauthLog.payload.householdTag !== CODE, 'household code is tagged, not raw');
+    assert.ok(!JSON.stringify(unauthLog.payload).includes(CODE), 'raw household code never logged');
     assert.equal(unauthLog.payload.details.action, 'verifyParentPin');
     console.log('  ✅ unauthenticated dispatch emits structured log');
 
@@ -104,6 +105,8 @@ async function run() {
     await call(TABLET, 'joinHousehold', { deviceId: 'tablet_1', deviceLabel: 'Family Tablet' }, NOW + 100);
     await call(KID, 'joinHousehold', { deviceId: 'kid_1', deviceLabel: 'Kid Tablet' }, NOW + 200);
     await call(GOOGLE_PARENT, 'joinHousehold', { deviceId: 'parent_phone', deviceLabel: 'Parent Phone' }, NOW + 300);
+    // Re-joining on every app start is not an audit event.
+    await call(KID, 'joinHousehold', { deviceId: 'kid_1', deviceLabel: 'Kid Tablet' }, NOW + 310);
 
     // 2. Authorization failure in dispatchLedgerAction (non-member calling recordActivity)
     await rejects(
@@ -138,6 +141,12 @@ async function run() {
       call(TABLET, 'verifyParentPin', { pin: SECOND_PIN, deviceId: 'tablet_1' }, NOW + 2000),
       'resource-exhausted',
       'locked tablet attempt'
+    );
+    // Repeated taps on a locked PIN pad keep one audit document per actor per window.
+    await rejects(
+      call(TABLET, 'verifyParentPin', { pin: SECOND_PIN, deviceId: 'tablet_1' }, NOW + 2050),
+      'resource-exhausted',
+      'locked tablet attempt (repeat)'
     );
     const bypass = await call(GOOGLE_PARENT, 'verifyParentPin', { pin: SECOND_PIN, deviceId: 'parent_phone' }, NOW + 2100);
     assert.equal(bypass.unlocked, true);
@@ -251,9 +260,13 @@ async function run() {
     const docs = await allAuditDocs();
     const byEventOutcome = (ev, oc) => docs.filter((d) => d.event === ev && (!oc || d.outcome === oc));
 
-    assert.ok(byEventOutcome('household_join', 'allowed').length >= 3, 'household joins audited');
-    assert.equal(byEventOutcome('auth_denied', 'denied').length, 1, 'unauthorized action audited');
-    assert.equal(byEventOutcome('auth_denied', 'denied')[0].details.action, 'recordActivity');
+    // TABLET already joined as a parent when it created the household; KID and GOOGLE_PARENT are new.
+    assert.equal(byEventOutcome('household_join', 'allowed').length, 2, 'only new memberships audited');
+    // A denial for a caller-supplied household code is logged, never written under that household.
+    assert.equal(byEventOutcome('auth_denied', 'denied').length, 0, 'catch-all denials are log-only');
+    const deniedLog = capturedLogs.find((l) => l.payload?.event === 'auth_denied');
+    assert.ok(deniedLog, 'unauthorized action logged');
+    assert.equal(deniedLog.payload.details.action, 'recordActivity');
     assert.equal(byEventOutcome('pin_verify', 'not_configured').length, 1, 'pin not_configured audited');
     assert.equal(byEventOutcome('pin_first_claim', 'allowed').length, 1, 'first-PIN claim audited');
     assert.equal(byEventOutcome('pin_change', 'allowed').length, 1, 'PIN change audited');
@@ -281,6 +294,11 @@ async function run() {
     assert.ok(!serializedDocs.includes(SECOND_PIN), 'audit docs must never contain raw second PIN');
     assert.ok(!serializedLogs.includes(FIRST_PIN), 'structured logs must never contain raw first PIN');
     assert.ok(!serializedLogs.includes(SECOND_PIN), 'structured logs must never contain raw second PIN');
+    const securityLogs = JSON.stringify(capturedLogs.filter((l) => l.msg === 'security_event' || l.msg === 'security_audit_write_failed'));
+    for (const secret of [CODE, TABLET.uid, KID.uid, GOOGLE_PARENT.uid, 'parent@example.com', 'kid_1', 'parent_phone', 'Parent iPhone']) {
+      assert.ok(!securityLogs.includes(secret), `security logs must not contain raw ${secret}`);
+      assert.ok(!serializedDocs.includes(secret), `audit docs must not contain raw ${secret}`);
+    }
 
     for (const d of docs) {
       assert.ok(d.createdAt instanceof Timestamp, `doc ${d.event} missing createdAt Timestamp`);

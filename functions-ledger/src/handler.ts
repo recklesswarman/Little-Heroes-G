@@ -21,7 +21,7 @@ import {
   handleRemovePasskey,
   handleListPasskeys
 } from "./passkeys";
-import { isSecurityAudited, logSecurityEvent, recordSecurityEvent } from "./securityAudit";
+import { isSecurityAudited, logSecurityEvent } from "./securityAudit";
 import {
   errorSummary,
   extractRequestId,
@@ -523,7 +523,9 @@ async function executeLedgerAction(
       (err.code === "permission-denied" || err.code === "unauthenticated") &&
       !isSecurityAudited(err)
     ) {
-      await recordSecurityEvent(db, code, auth, {
+      // Log only: the code here is whatever the caller sent, so writing an audit
+      // document would let anyone create documents under any household path.
+      logSecurityEvent(code, auth, {
         event: "auth_denied",
         outcome: "denied",
         severity: "WARNING",
@@ -531,8 +533,7 @@ async function executeLedgerAction(
         nowMs,
         details: {
           action: action || "unknown",
-          errorCode: err.code,
-          reason: err.message
+          errorCode: err.code
         }
       });
     }

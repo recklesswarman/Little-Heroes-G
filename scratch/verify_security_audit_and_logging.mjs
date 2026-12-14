@@ -10,7 +10,7 @@
  */
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { logSecurityEvent, createRateLimitHandler, hashIp, sanitizeDetails } from '../server/securityLogger.js';
+import { logSecurityEvent, createRateLimitHandler, hashIp, sanitizeDetails, resetSecurityLogThrottleForTest } from '../server/securityLogger.js';
 import { createMealsHandlers } from '../server/mealsService.js';
 import { isRateLimited, handleChatRequest, handleGeminiLiveUpgrade } from '../server/geminiService.js';
 import worker from '../cloudflare-worker/worker.js';
@@ -273,6 +273,21 @@ await check('server.js wires createRateLimitHandler into staticRequestLimiter, r
   assert.equal(parsed.statusCode, 429);
   assert.equal(parsed.reason, 'rexLimiter');
   assert.deepEqual(parsed.details, { limiter: 'rexLimiter' });
+});
+
+await check('a flood of rejected requests logs once per caller per window, and IPs hash by network', async () => {
+  resetSecurityLogThrottleForTest();
+  const emitted = [];
+  const handler = createRateLimitHandler('floodLimiter', { writer: (line) => emitted.push(line) });
+  for (let i = 0; i < 50; i++) {
+    handler({ method: 'GET', originalUrl: '/x', headers: { 'x-forwarded-for': '198.51.100.9' } }, makeMockRes(), () => {}, { statusCode: 429 });
+  }
+  handler({ method: 'GET', originalUrl: '/x', headers: { 'x-forwarded-for': '192.0.2.77' } }, makeMockRes(), () => {}, { statusCode: 429 });
+  assert.equal(emitted.length, 2, `expected 2 log lines, got ${emitted.length}`);
+  // A single address can't be recovered from the hash by trying every IPv4 address.
+  assert.equal(hashIp('203.0.113.42'), hashIp('203.0.113.7'));
+  assert.notEqual(hashIp('203.0.113.42'), hashIp('203.0.114.42'));
+  assert.equal(hashIp('::ffff:203.0.113.42'), hashIp('203.0.113.42'));
 });
 
 await check('cloudflare-worker/worker.js emits structured JSON via console.warn on 403 origin blocks and 429 rate limits', async () => {

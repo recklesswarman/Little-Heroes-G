@@ -297,13 +297,14 @@ export async function handleJoinHousehold(
 
     if (existing.exists) {
       const effectiveDeviceId = deviceId || String(existing.data()?.deviceId || "");
+      const roleChanged = existing.data()?.role !== role;
       tx.update(memRef, {
         deviceId: effectiveDeviceId,
         deviceLabel,
         role,
         lastSeenAt: nowTs
       });
-      return { status: "joined" as const, alreadyMember: true, role, effectiveDeviceId };
+      return { status: "joined" as const, alreadyMember: true, role, effectiveDeviceId, roleChanged };
     }
 
     tx.set(memRef, {
@@ -314,7 +315,7 @@ export async function handleJoinHousehold(
       joinedAt: nowTs,
       lastSeenAt: nowTs
     });
-    return { status: "joined" as const, alreadyMember: false, role, effectiveDeviceId: deviceId };
+    return { status: "joined" as const, alreadyMember: false, role, effectiveDeviceId: deviceId, roleChanged: true };
   });
 
   if (txResult.status === "revoked") {
@@ -332,14 +333,18 @@ export async function handleJoinHousehold(
     throw markSecurityAudited(new HttpsError("permission-denied", "Device has been revoked"));
   }
 
-  await recordSecurityEvent(db, code, auth, {
-    event: "household_join",
-    outcome: "allowed",
-    severity: "INFO",
-    deviceId: txResult.effectiveDeviceId || null,
-    nowMs,
-    details: { role: txResult.role, alreadyMember: txResult.alreadyMember, deviceLabel }
-  });
+  // Every device re-joins on each app start; only a new member or a role change
+  // is an audit event (otherwise each start would write a document).
+  if (txResult.roleChanged) {
+    await recordSecurityEvent(db, code, auth, {
+      event: "household_join",
+      outcome: "allowed",
+      severity: "INFO",
+      deviceId: txResult.effectiveDeviceId || null,
+      nowMs,
+      details: { role: txResult.role, alreadyMember: txResult.alreadyMember }
+    });
+  }
   return { joined: true, alreadyMember: txResult.alreadyMember, role: txResult.role };
 }
 

@@ -13,10 +13,43 @@ export function getClientIp(req) {
   return req?.socket?.remoteAddress || req?.ip || 'unknown';
 }
 
+// The network (IPv4 /24, IPv6 /48) is hashed, not the address: a hash of a
+// full IPv4 address can be reversed by trying all 2^32 of them.
 export function hashIp(ip) {
   const raw = String(ip || '').trim();
   if (!raw || raw.toLowerCase() === 'unknown') return 'unknown';
-  return `ip_${createHash('sha256').update(raw).digest('hex').slice(0, 16)}`;
+  let network = raw.replace(/^::ffff:/i, '');
+  const v4 = network.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.\d{1,3}$/);
+  if (v4) {
+    network = `${v4[1]}.${v4[2]}.${v4[3]}.0/24`;
+  } else if (network.includes(':')) {
+    network = `${network.toLowerCase().split(':').slice(0, 3).join(':')}::/48`;
+  }
+  return `ip_${createHash('sha256').update(`little-heroes-log:${network}`).digest('hex').slice(0, 16)}`;
+}
+
+// A flood of rejected requests logs one line per caller and limiter each
+// window instead of one per request.
+const SECURITY_LOG_THROTTLE_MS = 60 * 1000;
+const SECURITY_LOG_THROTTLE_MAX_KEYS = 5000;
+const lastSecurityLogAt = new Map();
+
+export function shouldLogSecurityEvent(key, now = Date.now(), windowMs = SECURITY_LOG_THROTTLE_MS) {
+  const k = String(key || 'unknown');
+  const last = lastSecurityLogAt.get(k);
+  if (last !== undefined && now - last < windowMs) return false;
+  if (lastSecurityLogAt.size >= SECURITY_LOG_THROTTLE_MAX_KEYS) {
+    for (const [oldKey, at] of lastSecurityLogAt) {
+      if (now - at >= windowMs) lastSecurityLogAt.delete(oldKey);
+    }
+    if (lastSecurityLogAt.size >= SECURITY_LOG_THROTTLE_MAX_KEYS) lastSecurityLogAt.clear();
+  }
+  lastSecurityLogAt.set(k, now);
+  return true;
+}
+
+export function resetSecurityLogThrottleForTest() {
+  lastSecurityLogAt.clear();
 }
 
 function sanitizeValue(value, depth = 0) {
@@ -92,7 +125,8 @@ export function createRateLimitHandler(
 ) {
   return (req, res, _next, options) => {
     const statusCode = options?.statusCode || 429;
-    logSecurityEvent(
+    const ip = getIp(req);
+    if (shouldLogSecurityEvent(`${limiterName}|${ip}`)) logSecurityEvent(
       {
         service,
         event: 'rate_limit_exceeded',
@@ -100,7 +134,7 @@ export function createRateLimitHandler(
         route: req?.originalUrl || req?.url || req?.path || '/',
         method: req?.method,
         statusCode,
-        ip: getIp(req),
+        ip,
         reason: limiterName,
         details: { limiter: limiterName }
       },

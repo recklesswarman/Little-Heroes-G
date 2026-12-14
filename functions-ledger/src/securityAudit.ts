@@ -1,6 +1,7 @@
 import crypto from "node:crypto";
 import { Firestore, Timestamp } from "firebase-admin/firestore";
 import * as logger from "firebase-functions/logger";
+import { householdTag } from "./logging";
 
 export const AUDIT_TTL_DAYS = 90;
 export const AUDIT_TTL_MS = AUDIT_TTL_DAYS * 24 * 60 * 60 * 1000;
@@ -22,7 +23,16 @@ export interface SecurityEventInput {
   details?: Record<string, unknown>;
 }
 
-const SENSITIVE_KEY_PATTERN = /(^|[_-])(pin|newpin|pinhash|pinsalt|salt|token|secret|password|authorization|cookie|signature|apikey|attestation|clientdatajson|authenticatordata|publickey)($|[_-])/i;
+const SENSITIVE_KEY_PATTERN = /(^|[_-])(pin|newpin|pinhash|pinsalt|salt|token|secret|password|authorization|cookie|signature|apikey|attestation|clientdatajson|authenticatordata|publickey|email|label|devicelabel)($|[_-])/i;
+// Account and device ids are personal identifiers: keep a short one-way tag
+// (same scheme as householdTag in logging.ts) so entries still correlate.
+const UID_KEY_PATTERN = /^(uid|uids|targetuid|actoruid|revokeduids)$/i;
+const DEVICE_KEY_PATTERN = /^(deviceid|targetdeviceid|actordeviceid)$/i;
+// Repeatable denials (a revoked tablet retrying on every start, a locked PIN
+// pad tapped over and over) keep at most one audit document per actor, event
+// and outcome in each window; the structured log still records every one.
+export const AUDIT_THROTTLE_WINDOW_MS = 10 * 60 * 1000;
+const THROTTLED_OUTCOMES = new Set(["locked", "not_configured", "denied"]);
 const MAX_DETAIL_STRING_LEN = 160;
 const SECURITY_AUDITED_SYMBOL = Symbol("securityAudited");
 
@@ -35,10 +45,32 @@ export function isSecurityAudited(err: unknown): boolean {
   return Boolean(err && typeof err === "object" && (err as Record<symbol, unknown>)[SECURITY_AUDITED_SYMBOL]);
 }
 
+function idTag(prefix: string, value: unknown): string | null {
+  if (value === null || value === undefined || value === "") return null;
+  return prefix + crypto.createHash("sha256").update("little-heroes-log:" + String(value)).digest("hex").slice(0, 10);
+}
+
+export function uidTag(uid: unknown): string | null {
+  return idTag("uid_", uid);
+}
+
+export function deviceTag(deviceId: unknown): string | null {
+  return idTag("dev_", deviceId);
+}
+
+// The network (IPv4 /24, IPv6 /48) is hashed, not the address: a hash of a
+// full IPv4 address can be reversed by trying all 2^32 of them.
 export function hashIp(ip?: string | null): string | null {
   const raw = String(ip || "").trim();
   if (!raw || raw.toLowerCase() === "unknown") return null;
-  const digest = crypto.createHash("sha256").update(raw).digest("hex").slice(0, 16);
+  let network = raw.replace(/^::ffff:/i, "");
+  const v4 = network.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.\d{1,3}$/);
+  if (v4) {
+    network = `${v4[1]}.${v4[2]}.${v4[3]}.0/24`;
+  } else if (network.includes(":")) {
+    network = `${network.toLowerCase().split(":").slice(0, 3).join(":")}::/48`;
+  }
+  const digest = crypto.createHash("sha256").update("little-heroes-log:" + network).digest("hex").slice(0, 16);
   return `ip_${digest}`;
 }
 
@@ -59,6 +91,14 @@ function sanitizeValue(value: unknown, depth = 0): unknown {
     for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
       if (SENSITIVE_KEY_PATTERN.test(k)) continue;
       if (v === undefined) continue;
+      if (UID_KEY_PATTERN.test(k)) {
+        out[k] = Array.isArray(v) ? v.slice(0, 25).map(uidTag) : uidTag(v);
+        continue;
+      }
+      if (DEVICE_KEY_PATTERN.test(k)) {
+        out[k] = deviceTag(v);
+        continue;
+      }
       out[k] = sanitizeValue(v, depth + 1);
     }
     return out;
@@ -80,10 +120,10 @@ export interface SecurityLogPayload {
   event: string;
   outcome: string;
   severity: SecuritySeverity;
-  householdCode: string | null;
-  actorUid: string | null;
+  householdTag: string | null;
+  actorUidTag: string | null;
   actorProvider: string | null;
-  deviceId: string | null;
+  deviceTag: string | null;
   ipHash: string | null;
   timestamp: string;
   details: Record<string, unknown>;
@@ -100,20 +140,38 @@ export function logSecurityEvent(
 ): SecurityLogPayload {
   const nowMs = input.nowMs ?? Date.now();
   const severity: SecuritySeverity = input.severity ?? "INFO";
-  const payload: SecurityLogPayload = {
-    category: "security",
-    service: "functions-ledger",
-    event: String(input.event || "unknown").slice(0, 80),
-    outcome: String(input.outcome || "unknown").slice(0, 60),
-    severity,
-    householdCode: code ? String(code).slice(0, 32) : null,
-    actorUid: auth?.uid ? String(auth.uid).slice(0, 128) : null,
-    actorProvider: auth?.signInProvider ? String(auth.signInProvider).slice(0, 64) : null,
-    deviceId: input.deviceId ? String(input.deviceId).trim().slice(0, 128) : null,
-    ipHash: hashIp(input.ip),
-    timestamp: new Date(nowMs).toISOString(),
-    details: sanitizeDetails(input.details)
-  };
+  let payload: SecurityLogPayload;
+  try {
+    payload = {
+      category: "security",
+      service: "functions-ledger",
+      event: String(input.event || "unknown").slice(0, 80),
+      outcome: String(input.outcome || "unknown").slice(0, 60),
+      severity,
+      householdTag: code ? householdTag(String(code).slice(0, 32)) : null,
+      actorUidTag: auth?.uid ? uidTag(String(auth.uid).slice(0, 128)) : null,
+      actorProvider: auth?.signInProvider ? String(auth.signInProvider).slice(0, 64) : null,
+      deviceTag: input.deviceId ? deviceTag(String(input.deviceId).trim().slice(0, 128)) : null,
+      ipHash: hashIp(input.ip),
+      timestamp: new Date(nowMs).toISOString(),
+      details: sanitizeDetails(input.details)
+    };
+  } catch {
+    payload = {
+      category: "security",
+      service: "functions-ledger",
+      event: "unknown",
+      outcome: "unknown",
+      severity,
+      householdTag: null,
+      actorUidTag: null,
+      actorProvider: null,
+      deviceTag: null,
+      ipHash: null,
+      timestamp: new Date(nowMs).toISOString(),
+      details: {}
+    };
+  }
 
   try {
     if (severity === "ERROR") {
@@ -143,22 +201,40 @@ export async function recordSecurityEvent(
   input: SecurityEventInput
 ): Promise<void> {
   const nowMs = input.nowMs ?? Date.now();
-  const payload = logSecurityEvent(code, auth, { ...input, nowMs });
+  let payload: SecurityLogPayload | null = null;
 
   try {
+    payload = logSecurityEvent(code, auth, { ...input, nowMs });
+    // The household is the document path, so the audit doc doesn't repeat its tag.
+    const { householdTag: _omit, ...docFields } = payload;
+    void _omit;
     const auditDoc = {
-      ...payload,
+      ...docFields,
       createdAt: Timestamp.fromMillis(nowMs),
+      // Deleted by the Firestore TTL policy on security_audit.expireAt (firestore.indexes.json).
       expireAt: Timestamp.fromMillis(nowMs + AUDIT_TTL_MS)
     };
-    await db.collection("households").doc(code).collection("security_audit").add(auditDoc);
+    const auditCol = db.collection("households").doc(code).collection("security_audit");
+    if (THROTTLED_OUTCOMES.has(payload.outcome)) {
+      const bucket = Math.floor(nowMs / AUDIT_THROTTLE_WINDOW_MS);
+      const key = `${payload.event}|${payload.outcome}|${auth?.uid || "anon"}|${bucket}`;
+      const docId = "t_" + crypto.createHash("sha256").update(key).digest("hex").slice(0, 32);
+      try {
+        await auditCol.doc(docId).create(auditDoc);
+      } catch (err) {
+        // ALREADY_EXISTS: this actor's denial is already on record for this window.
+        if ((err as { code?: unknown })?.code !== 6) throw err;
+      }
+    } else {
+      await auditCol.add(auditDoc);
+    }
   } catch (err) {
     try {
       logger.warn("security_audit_write_failed", {
         category: "security",
         service: "functions-ledger",
-        householdCode: payload.householdCode,
-        event: payload.event,
+        householdTag: householdTag(code),
+        event: payload?.event ?? String(input?.event || "unknown").slice(0, 80),
         error: err instanceof Error ? err.message.slice(0, 160) : String(err).slice(0, 160)
       });
     } catch {

@@ -1,6 +1,6 @@
 // Lightweight per-IP rate limiter and IP helper shared across server routes
 // without pulling in heavy AI or story-engine modules at cold startup.
-import { logSecurityEvent } from './securityLogger.js';
+import { logSecurityEvent, shouldLogSecurityEvent } from './securityLogger.js';
 
 const rateLimitHits = new Map();
 
@@ -13,7 +13,7 @@ export function isRateLimited(key, maxHits, windowMs) {
     const sep = keyStr.indexOf(':');
     const route = sep > 0 ? keyStr.slice(0, sep) : keyStr;
     const ip = sep > 0 ? keyStr.slice(sep + 1) : 'unknown';
-    logSecurityEvent({
+    if (shouldLogSecurityEvent(`mem|${keyStr}`, now, windowMs)) logSecurityEvent({
       service: 'little-heroes-server',
       event: 'rate_limit_exceeded',
       severity: 'WARNING',
