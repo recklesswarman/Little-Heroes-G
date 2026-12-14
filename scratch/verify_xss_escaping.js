@@ -66,6 +66,9 @@ const profileHtml = renderProfileView();
 assert(!profileHtml.includes('<img src=x onerror'), 'ProfileView does not emit the raw <img onerror tag');
 assert(profileHtml.includes('&lt;img'), 'ProfileView emits the escaped form of the hero name instead');
 
+// Section 4 used to target the Pet Gear Studio viewer, which was deleted as unused. Its gear-dye check had no
+// remaining HTML sink to move to: synced dye colors now only reach canvas fill styles (ParentPortalView's studio
+// stage and petSkeletalBodyService), so only the companion-name check moves here.
 console.log('\n--- 4. PetSanctuaryView escapes cloud-synced companion names ---');
 const originalGetActivePet = store.getActivePet;
 try {
