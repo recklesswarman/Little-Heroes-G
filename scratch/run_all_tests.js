@@ -314,6 +314,8 @@ const testFiles = [
   'scratch/verify_battle_media_controller.mjs',
   // Centralized route manifest, History API & title sync, and compact mobile chrome:
   'scratch/verify_route_manifest_and_mobile_chrome.mjs',
+  // Unified pet catalog resolution, Sanctuary roster live counts, and switch-modal unlock flows:
+  'scratch/verify_pet_catalog_and_unlock_flows.mjs',
   // Firebase emulator tests refuse to run unless FIRESTORE_EMULATOR_HOST points at a local emulator:
   'scratch/verify_emulator_guard.mjs'
 ];

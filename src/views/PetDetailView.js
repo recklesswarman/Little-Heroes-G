@@ -9,7 +9,7 @@ export function renderPetDetailView() {
   const state = store.getState();
   const hero = state.selectedHero || {};
   const petId = state.selectedPetDetailId || '1';
-  const pet = resolvePet(state.customPets, petId);
+  const pet = resolvePet(typeof store.getAllPets === 'function' ? store.getAllPets() : state.customPets, petId);
   const archetype = getPetArchetype(pet);
   const level = store.getPetLevel(pet.id);
   const levelData = getPetLevelData(level);
