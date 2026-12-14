@@ -69,6 +69,7 @@ export const tasksAndHabitsSlice = {
       });
       changed = true;
     }
+    if (changed) this.markDomainDirty('tasks');
     if (changed && save) this.saveState();
     return changed;
   },
@@ -81,6 +82,7 @@ export const tasksAndHabitsSlice = {
     if (!task) return false;
     if (on) task.schoolDaysOnly = true;
     else delete task.schoolDaysOnly;
+    this.markDomainDirty(zone === 'Habit Islands' ? 'habits' : 'tasks');
     this.saveState();
     return true;
   },
@@ -112,8 +114,10 @@ export const tasksAndHabitsSlice = {
 
     if (isHabit) {
       this.state.habitIslands.push(newItem);
+      this.markDomainDirty('habits');
     } else {
       this.state.taskForest.push(newItem);
+      this.markDomainDirty('tasks');
     }
 
     this.logAction(`Parent created new chore: '${newItem.title}'`, `+${newItem.coins} Tokens 🪙, +${newItem.points} Points ⭐`);
@@ -133,8 +137,10 @@ export const tasksAndHabitsSlice = {
   deleteTask(taskId, zone) {
     if (zone === 'Habit Islands') {
       this.state.habitIslands = this.state.habitIslands.filter(t => t.id !== taskId);
+      this.markDomainDirty('habits');
     } else {
       this.state.taskForest = this.state.taskForest.filter(t => t.id !== taskId);
+      this.markDomainDirty('tasks');
     }
     this.state.pendingApprovals = this.state.pendingApprovals.filter(r => r.taskId !== taskId);
     Sound.click();
@@ -326,22 +332,29 @@ export const tasksAndHabitsSlice = {
     if (!taskIdOrKey || !config) return;
     const aliases = this.getTaskAliasGroup(taskIdOrKey);
     let found = false;
+    let touchedTasks = false;
+    let touchedHabits = false;
     (this.state.taskForest || []).forEach(t => {
       if (aliases.includes(t.id)) {
         Object.assign(t, config);
         found = true;
+        touchedTasks = true;
       }
     });
     (this.state.habitIslands || []).forEach(h => {
       if (aliases.includes(h.id)) {
         Object.assign(h, config);
         found = true;
+        touchedHabits = true;
       }
     });
     if (!found) {
       if (!this.state.taskForest) this.state.taskForest = [];
       this.state.taskForest.push({ id: taskIdOrKey, ...config });
+      touchedTasks = true;
     }
+    if (touchedTasks) this.markDomainDirty('tasks');
+    if (touchedHabits) this.markDomainDirty('habits');
     this.saveState();
   },
 
@@ -523,10 +536,12 @@ export const tasksAndHabitsSlice = {
     if (this.state.taskCompletionLogs.length > 200) {
       this.state.taskCompletionLogs.pop();
     }
+    this.markDomainDirty('task_logs');
 
     // Set temporary pending flag for active card UI state
     habit.completed = true;
     habit.pointsApproved = false;
+    this.markDomainDirty('habits');
 
     // 1:1 Parity: Also set matching aliases in taskForest
     const aliases = this.getTaskAliasGroup(habit.id);
@@ -534,6 +549,7 @@ export const tasksAndHabitsSlice = {
       if (aliases.includes(t.id)) {
         t.completed = true;
         t.pointsApproved = false;
+        this.markDomainDirty('tasks');
       }
     });
 
@@ -679,9 +695,11 @@ export const tasksAndHabitsSlice = {
     if (this.state.taskCompletionLogs.length > 200) {
       this.state.taskCompletionLogs.pop();
     }
+    this.markDomainDirty('task_logs');
 
     task.completed = true;
     task.pointsApproved = false;
+    this.markDomainDirty('tasks');
 
     // 1:1 Parity: Also set matching aliases in habitIslands
     const aliases = this.getTaskAliasGroup(task.id);
@@ -689,6 +707,7 @@ export const tasksAndHabitsSlice = {
       if (aliases.includes(h.id)) {
         h.completed = true;
         h.pointsApproved = false;
+        this.markDomainDirty('habits');
       }
     });
 
@@ -836,7 +855,10 @@ export const tasksAndHabitsSlice = {
       currentHero.coins = (currentHero.coins || 0) + finalCoins;
       this.addXP(finalXP);
       this.addPetSparks(currentHero.activePetId, sparksToAward);
-      if (item) item.completed = true;
+      if (item) {
+        item.completed = true;
+        this.markDomainDirty(habit ? 'habits' : 'tasks');
+      }
     } finally {
       this._suppressRewardModal = false;
     }
@@ -870,6 +892,7 @@ export const tasksAndHabitsSlice = {
     if (!this.state.taskCompletionLogs) this.state.taskCompletionLogs = [];
     this.state.taskCompletionLogs.unshift(completionLog);
     if (this.state.taskCompletionLogs.length > 200) this.state.taskCompletionLogs.pop();
+    this.markDomainDirty('task_logs');
 
     this.enqueuePendingApproval({
       id: approvalReqId,
@@ -966,9 +989,11 @@ export const tasksAndHabitsSlice = {
     if (this.state.taskCompletionLogs.length > 200) {
       this.state.taskCompletionLogs.pop();
     }
+    this.markDomainDirty('task_logs');
 
     task.completed = true;
     task.pointsApproved = false;
+    this.markDomainDirty(task.zone === 'Habit Islands' ? 'habits' : 'tasks');
 
     // 🪙 Tokens, XP, and Sparks auto-issued
     currentHero.coins += totalCoins;
@@ -1116,6 +1141,7 @@ export const tasksAndHabitsSlice = {
     if (this.state.taskCompletionLogs.length > 200) {
       this.state.taskCompletionLogs.pop();
     }
+    this.markDomainDirty('task_logs');
 
     quest.completed = true;
     if (this.state.heroAiQuestsMap?.[heroId]) {
@@ -1199,6 +1225,7 @@ export const tasksAndHabitsSlice = {
         if (logEntry) {
           logEntry.status = 'approved';
           logEntry.approvedAt = nowIso;
+          this.markDomainDirty('task_logs');
         }
       }
 
@@ -1210,12 +1237,14 @@ export const tasksAndHabitsSlice = {
           if (aliases.includes(h.id) || (isBrushTask && h.id === 'toothbrush_adventure_battle')) {
             h.completed = false;
             h.pointsApproved = false;
+            this.markDomainDirty('habits');
           }
         });
         (this.state.taskForest || []).forEach(t => {
           if (aliases.includes(t.id)) {
             t.completed = false;
             t.pointsApproved = false;
+            this.markDomainDirty('tasks');
           }
         });
       }
@@ -1272,6 +1301,7 @@ export const tasksAndHabitsSlice = {
         if (logEntry) {
           logEntry.status = 'rejected';
           logEntry.rejectedAt = nowIso;
+          this.markDomainDirty('task_logs');
         }
       }
 
@@ -1370,12 +1400,14 @@ export const tasksAndHabitsSlice = {
           if (aliases.includes(h.id) || (isBrushTask && h.id === 'toothbrush_adventure_battle')) {
             h.completed = false;
             h.pointsApproved = false;
+            this.markDomainDirty('habits');
           }
         });
         (this.state.taskForest || []).forEach(t => {
           if (aliases.includes(t.id)) {
             t.completed = false;
             t.pointsApproved = false;
+            this.markDomainDirty('tasks');
           }
         });
       }
@@ -1412,24 +1444,27 @@ export const tasksAndHabitsSlice = {
         if (l.status === 'pending') {
           l.status = 'rejected';
           l.rejectedAt = nowIso;
+          this.markDomainDirty('task_logs');
         }
       });
     }
 
     // 2. Reset all habit islands to uncompleted / not pending
-    if (this.state.habitIslands) {
+    if (this.state.habitIslands && this.state.habitIslands.length > 0) {
       this.state.habitIslands.forEach((h) => {
         h.completed = false;
         h.pointsApproved = false;
       });
+      this.markDomainDirty('habits');
     }
 
     // 3. Reset all task forest chores to uncompleted / not pending
-    if (this.state.taskForest) {
+    if (this.state.taskForest && this.state.taskForest.length > 0) {
       this.state.taskForest.forEach((t) => {
         t.completed = false;
         t.pointsApproved = false;
       });
+      this.markDomainDirty('tasks');
     }
 
     this.logAction('Parent Cleared All Pending Approvals', 'All pending approval notifications and button states were reset to ready.');

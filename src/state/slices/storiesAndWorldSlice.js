@@ -353,6 +353,7 @@ export const storiesAndWorldSlice = {
     if (this.state.taskCompletionLogs.length > 200) {
       this.state.taskCompletionLogs.pop();
     }
+    this.markDomainDirty('task_logs');
 
     if (!this.state.pendingApprovals) this.state.pendingApprovals = [];
     this.state.pendingApprovals.push({
@@ -485,6 +486,7 @@ export const storiesAndWorldSlice = {
     if (this.state.taskCompletionLogs.length > 200) {
       this.state.taskCompletionLogs.pop();
     }
+    this.markDomainDirty('task_logs');
 
     if (!this.state.pendingApprovals) this.state.pendingApprovals = [];
     this.state.pendingApprovals.push({
@@ -691,6 +693,7 @@ export const storiesAndWorldSlice = {
     if (this.state.taskCompletionLogs.length > 200) {
       this.state.taskCompletionLogs.pop();
     }
+    this.markDomainDirty('task_logs');
 
     if (!this.state.pendingApprovals) this.state.pendingApprovals = [];
     this.state.pendingApprovals.push({
@@ -798,6 +801,7 @@ export const storiesAndWorldSlice = {
     if (this.state.taskCompletionLogs.length > 200) {
       this.state.taskCompletionLogs.pop();
     }
+    this.markDomainDirty('task_logs');
 
     if (!this.state.pendingApprovals) this.state.pendingApprovals = [];
     this.state.pendingApprovals.push({
@@ -947,6 +951,7 @@ export const storiesAndWorldSlice = {
     if (this.state.taskCompletionLogs.length > 200) {
       this.state.taskCompletionLogs.pop();
     }
+    this.markDomainDirty('task_logs');
 
     if (!this.state.pendingApprovals) this.state.pendingApprovals = [];
     this.state.pendingApprovals.push({
@@ -1066,12 +1071,14 @@ export const storiesAndWorldSlice = {
       if (aliases.includes(h.id)) {
         h.completed = true;
         h.pointsApproved = false;
+        this.markDomainDirty('habits');
       }
     });
     (this.state.taskForest || []).forEach(t => {
       if (aliases.includes(t.id)) {
         t.completed = true;
         t.pointsApproved = false;
+        this.markDomainDirty('tasks');
       }
     });
 
@@ -1101,6 +1108,7 @@ export const storiesAndWorldSlice = {
       rejectedAt: null
     });
     if (this.state.taskCompletionLogs.length > 200) this.state.taskCompletionLogs.pop();
+    this.markDomainDirty('task_logs');
 
     if (!this.state.pendingApprovals) this.state.pendingApprovals = [];
     this.state.pendingApprovals.push({
@@ -1221,6 +1229,7 @@ export const storiesAndWorldSlice = {
         rejectedAt: null
       });
       if (this.state.taskCompletionLogs.length > 200) this.state.taskCompletionLogs.pop();
+      this.markDomainDirty('task_logs');
 
       if (!this.state.pendingApprovals) this.state.pendingApprovals = [];
       this.state.pendingApprovals.push({
@@ -1395,6 +1404,7 @@ export const storiesAndWorldSlice = {
     const story = this.state.bedtimeStoryLibrary.find(s => s.id === storyId);
     if (!story) return false;
     story.isFavorite = !story.isFavorite;
+    this.markDomainDirty('bedtime_stories');
     this.saveState();
     return story.isFavorite;
   },
@@ -1438,6 +1448,7 @@ export const storiesAndWorldSlice = {
     } else {
       this.state.bedtimeStoryLibrary.unshift(newStory);
     }
+    this.markDomainDirty('bedtime_stories');
 
     // Also mirror to child profile for sibling bookshelf isolation
     if (targetHero) {
@@ -1727,6 +1738,7 @@ export const storiesAndWorldSlice = {
         rejectedAt: null
       });
       if (this.state.taskCompletionLogs.length > 200) this.state.taskCompletionLogs.pop();
+      this.markDomainDirty('task_logs');
 
       // Gold Points are NEVER auto-issued. Queue Gold Points in pendingApprovals with full delta schema
       this.enqueuePendingApproval({
@@ -1755,12 +1767,14 @@ export const storiesAndWorldSlice = {
       if (aliases.includes(h.id)) {
         h.completed = true;
         h.pointsApproved = false;
+        this.markDomainDirty('habits');
       }
     });
     (this.state.taskForest || []).forEach(t => {
       if (aliases.includes(t.id)) {
         t.completed = true;
         t.pointsApproved = false;
+        this.markDomainDirty('tasks');
       }
     });
 

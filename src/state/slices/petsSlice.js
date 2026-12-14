@@ -577,6 +577,7 @@ export const petsSlice = {
     if (this.state.taskCompletionLogs.length > 200) {
       this.state.taskCompletionLogs.pop();
     }
+    this.markDomainDirty('task_logs');
 
     this.enqueuePendingApproval({
       id: approvalReqId,
@@ -2282,6 +2283,7 @@ export const petsSlice = {
     if (this.state.taskCompletionLogs.length > 200) {
       this.state.taskCompletionLogs.pop();
     }
+    this.markDomainDirty('task_logs');
 
     this.saveState();
     return streakData;

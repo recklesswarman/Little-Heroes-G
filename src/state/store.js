@@ -37,6 +37,8 @@ class Store {
     this.subscribers = new Set();
     this.isParentSessionUnlocked = false;
     this.syncService = null;
+    this._dirtyDomains = new Map();
+    this._dirtyDomainSeq = 0;
     this._domainPersistScheduled = false;
     this._domainPersistDirty = false;
     if (typeof localStorage !== 'undefined') {

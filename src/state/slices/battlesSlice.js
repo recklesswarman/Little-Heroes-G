@@ -328,6 +328,7 @@ export const battlesSlice = {
       if (morningTask) {
         morningTask.completed = true;
         morningTask.pointsApproved = false;
+        this.markDomainDirty('tasks');
       }
     } else {
       if (currentHero) {
@@ -340,6 +341,7 @@ export const battlesSlice = {
       if (eveningTask) {
         eveningTask.completed = true;
         eveningTask.pointsApproved = false;
+        this.markDomainDirty('tasks');
       }
       if (!hasPendingBattleApproval) {
         this.syncHabitPetCare('brush_teeth', 'daily_routine', petId, false, true);
@@ -349,11 +351,13 @@ export const battlesSlice = {
     if (habitBrush) {
       habitBrush.completed = true;
       habitBrush.pointsApproved = false;
+      this.markDomainDirty('habits');
     }
     const dedicatedToothTask = this.state.habitIslands ? this.state.habitIslands.find(h => h.id === 'toothbrush_adventure_battle') : null;
     if (dedicatedToothTask) {
       dedicatedToothTask.completed = true;
       dedicatedToothTask.pointsApproved = false;
+      this.markDomainDirty('habits');
     }
 
     // 4. Per-Kid Dental Badges Evaluation (all 8 badges)
@@ -515,6 +519,7 @@ export const battlesSlice = {
       if (this.state.taskCompletionLogs.length > 200) {
         this.state.taskCompletionLogs.pop();
       }
+      this.markDomainDirty('task_logs');
 
       if (!hasPendingBattleApproval) {
         this.enqueuePendingApproval({

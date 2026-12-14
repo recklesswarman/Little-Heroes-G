@@ -1330,6 +1330,43 @@ export const persistenceAndSyncSlice = {
   },
 
   /**
+   * Phase 5: track which domain subcollections ('tasks', 'habits', 'task_logs', 'bedtime_stories')
+   * have local mutations that need to be pushed on the next cloud sync.
+   */
+  markDomainDirty(domain) {
+    if (domain === 'tasks' || domain === 'habits' || domain === 'task_logs' || domain === 'bedtime_stories') {
+      this._dirtyDomainSeq = (this._dirtyDomainSeq || 0) + 1;
+      this._dirtyDomains.set(domain, this._dirtyDomainSeq);
+    }
+  },
+
+  getDirtyDomains() {
+    return Array.from(this._dirtyDomains.keys());
+  },
+
+  getDirtyDomainVersions() {
+    return new Map(this._dirtyDomains);
+  },
+
+  clearDirtyDomains(domainsOrSnapshot = null) {
+    if (domainsOrSnapshot == null) {
+      this._dirtyDomains.clear();
+      return;
+    }
+    if (domainsOrSnapshot instanceof Map) {
+      for (const [domain, ver] of domainsOrSnapshot.entries()) {
+        if (this._dirtyDomains.get(domain) === ver) {
+          this._dirtyDomains.delete(domain);
+        }
+      }
+      return;
+    }
+    for (const domain of domainsOrSnapshot) {
+      this._dirtyDomains.delete(domain);
+    }
+  },
+
+  /**
    * Phase 5: put a list synced from its own subcollection (chores, habits, task logs,
    * bedtime stories) into the state and the local copy, without pushing the household doc.
    */
@@ -1493,6 +1530,8 @@ export const persistenceAndSyncSlice = {
     this.state.pendingApprovals = [];
     this.state.taskCompletionLogs = [];
     this.state.taskLedgerLogs = [];
+    this.markDomainDirty('task_logs');
+    this.markDomainDirty('habits');
 
     // Clean starter habits (Dentist & Parent Approved)
     this.state.habitIslands = [
@@ -2958,6 +2997,7 @@ export const persistenceAndSyncSlice = {
 
   resetAllProgress() {
     this.state = JSON.parse(JSON.stringify(defaultState));
+    ['tasks', 'habits', 'task_logs', 'bedtime_stories'].forEach((d) => this.markDomainDirty(d));
     this.saveState(true);
   }
 };
