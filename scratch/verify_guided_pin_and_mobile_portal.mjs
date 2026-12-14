@@ -1,4 +1,4 @@
-// Regression test: Guided first-time PIN setup, labeled Parents header button,
+// Regression test: Guided first-time PIN setup, Parents gear header button,
 // grouped mobile Parent Portal navigation, Quick Family Setup, and Kids tab layout.
 import './setup_mock_env.js';
 import assert from 'node:assert/strict';
@@ -22,14 +22,14 @@ async function check(name, fn) {
 
 console.log('🛡️ --- Verifying Guided PIN Setup & Mobile Portal Navigation --- 🛡️');
 
-await check('TopHeader #header-lock-btn renders visible Parents label with >=44px height', () => {
+await check('TopHeader #header-lock-btn is an icon-only gear named "Parents" with a >=44px target', () => {
   const html = renderTopHeader();
   const idx = html.indexOf('id="header-lock-btn"');
   assert.ok(idx > 0, '#header-lock-btn should be rendered');
   const snippet = html.slice(idx, html.indexOf('</button>', idx));
-  assert.ok(snippet.includes('shield_person'), 'shield_person icon should remain present');
-  assert.ok(snippet.includes('Parents'), 'visible Parents label should be rendered');
-  assert.ok(snippet.includes('min-h-[44px]'), '#header-lock-btn should enforce >=44px height');
+  assert.ok(/>\s*settings\s*</.test(snippet), 'settings (gear) icon should be rendered');
+  assert.ok(snippet.includes('aria-label="Parents"'), 'gear button should be named "Parents" for screen readers');
+  assert.ok(snippet.includes('min-w-[44px]') && snippet.includes('min-h-[44px]'), '#header-lock-btn should enforce a >=44x44px target');
 });
 
 await check('ParentLockModal shows first-time PIN setup with 1234 disclosure when pinConfigured is false, and hides 1234 once configured', async () => {
