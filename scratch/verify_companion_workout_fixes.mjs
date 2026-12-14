@@ -1,6 +1,7 @@
 import './setup_mock_env.js';
 import { store } from '../src/state/store.js';
 import { getDailyRotatingPetCoach, PETS_DATABASE } from '../src/data/petsData.js';
+import { escapeHtml } from '../src/utils/escapeHtml.js';
 
 let passed = 0;
 let failed = 0;
@@ -51,7 +52,7 @@ console.log('\n--- 2. Pet roster cards show each pet\'s own real signature move 
 store.getPetSanctuaryState().activeDrawer = 'roster';
 const rosterHtml = mod.renderPetSanctuaryView();
 for (const pet of PETS_DATABASE.slice(0, 3)) {
-  assert(rosterHtml.includes(pet.workoutName), `Roster shows ${pet.name}'s real move ("${pet.workoutName}"), not a generic fallback`);
+  assert(rosterHtml.includes(escapeHtml(pet.workoutName)), `Roster shows ${pet.name}'s real move ("${pet.workoutName}"), not a generic fallback`);
 }
 
 console.log(`\n=============================================`);
