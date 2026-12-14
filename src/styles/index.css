@@ -243,6 +243,40 @@
   color: var(--color-slate-300, #cbd5e1);
 }
 
+@utility btn-accent-primary {
+  background-color: var(--color-primary);
+  color: var(--color-on-primary);
+  &:hover {
+    filter: brightness(1.1);
+  }
+}
+
+@utility btn-accent-action {
+  background-color: var(--color-secondary);
+  color: var(--color-on-secondary);
+  &:hover {
+    filter: brightness(1.1);
+  }
+}
+
+@utility btn-accent-info {
+  background-color: var(--color-tertiary-container);
+  color: var(--color-on-tertiary-fixed);
+  &:hover {
+    filter: brightness(1.1);
+  }
+}
+
+@utility badge-accent-primary {
+  background-color: var(--color-primary);
+  color: var(--color-on-primary);
+}
+
+@utility badge-accent-alert {
+  background-color: var(--color-error-container);
+  color: var(--color-on-error-container);
+}
+
 /* Chunky Tactile 3D Buttons & Physical Play Elements */
 .chunky-btn {
   position: relative;
