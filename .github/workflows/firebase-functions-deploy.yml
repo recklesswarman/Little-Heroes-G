@@ -17,6 +17,10 @@ concurrency:
   group: "firebase-functions"
   cancel-in-progress: false
 
+# Read-only default; every job below asks for exactly what it needs.
+permissions:
+  contents: read
+
 jobs:
   deploy:
     permissions:
@@ -33,8 +37,12 @@ jobs:
           node-version: 22
           cache: 'npm'
           cache-dependency-path: |
+            package-lock.json
             functions/package-lock.json
             functions-ledger/package-lock.json
+
+      - name: Install root dependencies
+        run: npm ci
 
       - name: Install function dependencies
         working-directory: functions
@@ -48,6 +56,10 @@ jobs:
         working-directory: functions
         run: npm run build
 
+      - name: Test functions
+        working-directory: functions
+        run: npm test
+
       - name: Install ledger function dependencies
         working-directory: functions-ledger
         run: npm ci
@@ -60,6 +72,10 @@ jobs:
         working-directory: functions-ledger
         run: npm run build
 
+      - name: Test ledger functions
+        working-directory: functions-ledger
+        run: npm test
+
       - name: Authenticate to Google Cloud
         uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3.0.0
         with:
@@ -70,4 +86,31 @@ jobs:
           echo "Deploying as: $(jq -r '.client_email // "unknown"' "$GOOGLE_APPLICATION_CREDENTIALS")"
 
       - name: Deploy Firebase Functions, Firestore Rules & Indexes, and Storage Rules
-        run: npx firebase-tools@latest deploy --only functions,firestore:rules,firestore:indexes,storage --project little-heroes-quest-8842 --non-interactive --force
+        run: npx --no-install firebase deploy --only functions,firestore:rules,firestore:indexes,storage --project little-heroes-quest-8842 --non-interactive --force
+
+      # Read-only post-deploy smoke checks (never spend Gemini AI quota or mutate Firestore).
+      - name: Post-deploy smoke checks
+        run: |
+          sleep 5
+          HEALTH_URL="https://us-central1-little-heroes-quest-8842.cloudfunctions.net/api/health"
+          HEALTH_BODY=$(mktemp)
+          HEALTH_CODE=$(curl -sS --max-time 20 --retry 3 --retry-delay 5 --retry-connrefused -o "$HEALTH_BODY" -w '%{http_code}' "$HEALTH_URL")
+          echo "voiceApi /health HTTP ${HEALTH_CODE}: $(cat "$HEALTH_BODY")"
+          if [ "$HEALTH_CODE" != "200" ] || ! jq -e '.status == "ok"' "$HEALTH_BODY" >/dev/null 2>&1; then
+            echo "::error::voiceApi /health smoke check failed (HTTP ${HEALTH_CODE})"
+            rm -f "$HEALTH_BODY"
+            exit 1
+          fi
+          rm -f "$HEALTH_BODY"
+
+          LEDGER_URL="https://us-central1-little-heroes-quest-8842.cloudfunctions.net/ledger"
+          LEDGER_BODY=$(mktemp)
+          LEDGER_CODE=$(curl -sS --max-time 20 --retry 3 --retry-delay 5 --retry-connrefused -o "$LEDGER_BODY" -w '%{http_code}' -X POST "$LEDGER_URL" -H 'Content-Type: application/json' -d '{"data":{}}')
+          echo "ledger unauthenticated HTTP ${LEDGER_CODE}: $(cat "$LEDGER_BODY")"
+          if [ "$LEDGER_CODE" != "401" ] && [ "$LEDGER_CODE" != "403" ]; then
+            echo "::error::ledger auth-rejection smoke check failed (expected HTTP 401 or 403, got ${LEDGER_CODE})"
+            rm -f "$LEDGER_BODY"
+            exit 1
+          fi
+          rm -f "$LEDGER_BODY"
+          echo "Post-deploy smoke checks passed: voiceApi /health HTTP 200 (status ok), ledger unauthenticated HTTP ${LEDGER_CODE}."

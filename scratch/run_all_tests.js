@@ -13,6 +13,7 @@ const testFiles = [
   'scratch/verify_item_pictures.mjs',
   'scratch/verify_domain_split_client.mjs',
   'scratch/verify_domain_sync_merge.mjs',
+  'scratch/verify_dirty_domain_single_pass_sync.mjs',
   'scratch/verify_domain_task_logs_bound.mjs',
   'scratch/verify_stripped_save_balances.mjs',
   'scratch/verify_single_hero_copy.mjs',
@@ -182,6 +183,7 @@ const testFiles = [
   'scratch/verify_picture_pose_check.mjs',
   'scratch/verify_page_weight.mjs',
   'scratch/verify_lazy_views.mjs',
+  'scratch/verify_bundle_budget.mjs',
   'scratch/verify_sheet_refresh.mjs',
   'scratch/verify_story_eval.mjs',
   'scratch/verify_friend_names.mjs',
@@ -194,6 +196,7 @@ const testFiles = [
   // Pi voices: Kokoro bedtime story voice with words lighting up, Moonshine fast reading check:
   'scratch/verify_pi_voice_extras.mjs',
   'scratch/verify_battle_hype_voice.mjs',
+  'scratch/verify_kokoro_audio_client.mjs',
   // Screen checks on the Pi after each deploy (Fridge Display + kid screens, Playwright):
   'scratch/verify_pi_screen_checks.mjs',
   // Fridge mode toggle in the header (tablets become the Fridge Display, saved per device):
@@ -207,6 +210,8 @@ const testFiles = [
   'scratch/verify_ledger_bug_repro.mjs',
   // Phase 1: Shared ledger core (curves, ids, double-entry planner, no-float check, functions-ledger sync):
   'scratch/verify_ledger_core.mjs',
+  // Canonical task alias groups match the old local copies for every caller (PR #365):
+  'scratch/verify_task_alias_old_vs_new.mjs',
   'scratch/verify_ledger_core_sync.mjs',
   'scratch/verify_fallback_micro_quests_sync.mjs',
   'scratch/verify_hero_personalization_sync.mjs',
@@ -260,12 +265,16 @@ const testFiles = [
   'scratch/verify_stream_lifecycle_supervisor.mjs',
   // Accessibility: native buttons and stretched primary-action cards (WCAG 2.2 SC 2.1.1, 4.1.2, 2.4.7):
   'scratch/verify_a11y_native_buttons.mjs',
+  // Global focus-visible ring tokens, no bare outline suppression, no mouse-click button rings (WCAG 2.2 SC 2.4.7):
+  'scratch/verify_focus_visible_tokens.mjs',
   // Slim catalog serialization, lightweight navigate() persistence, and 350ms debounced cloud sync:
   'scratch/verify_slim_catalog_and_debounced_sync.mjs',
   // Shared form field and accessible image helpers + static accessibility regression scan:
   'scratch/verify_form_field_and_image_helpers.mjs',
   // Shared vanilla JS ARIA primitives with roving tabindex:
   'scratch/verify_aria_controls.mjs',
+  // Shared persistent live-region announcer (WCAG 2.2 SC 4.1.3):
+  'scratch/verify_aria_live_regions.mjs',
   // Per-hero personalization profile & closed-loop report steering:
   'scratch/verify_per_hero_personalization_and_steering.mjs',
   // Shared sensor permission service with pre-flight primers & recovery (Toothbrush Battle + Chore Photo Proof):
@@ -279,7 +288,33 @@ const testFiles = [
   // Sanctuary hub consolidation, unified 4-slot gear state, legacy redirects & ProfileView theme dedup:
   'scratch/verify_sanctuary_hub_and_gear_consolidation.mjs',
   // Client-side per-child adaptive mastery engine and spaced-repetition router:
-  'scratch/verify_adaptive_mastery_engine.mjs'
+  'scratch/verify_adaptive_mastery_engine.mjs',
+  // Habit-first dashboard reorder, duplicate removal, and mobile Hero HQ header button:
+  'scratch/verify_dashboard_habit_first.mjs',
+  // Raspberry Pi systemd OnFailure alerts, strict exits, fridge kiosk supervision & deploy hardening:
+  'scratch/verify_pi_alerts_and_strict_exits.mjs',
+  // Subagent auth, hero ownership, and pre-AI cooldown hardening:
+  'scratch/verify_subagents_auth_cooldown.mjs',
+  // Parallel fridge, calendar, and household fetches + in-flight deduplication:
+  'scratch/verify_parallel_fetches.mjs',
+  // Opt-in PR previews ("preview" label) and channel cleanup on close:
+  'scratch/verify_pr_preview_opt_in.mjs',
+  // Read-only workflow token defaults; write access only in the jobs that publish:
+  'scratch/verify_workflow_permissions.mjs',
+  // Nightly security fix only reports alerts as fixed once npm audit agrees:
+  'scratch/verify_security_remediate_audit.mjs',
+  // Accessibility: shared semantic accent button & badge contrast utilities (WCAG 2.2 SC 1.4.3):
+  'scratch/verify_accent_button_contrast.mjs',
+  // Authoritative household bootstrap & full passkey lifecycle:
+  'scratch/verify_passkey_lifecycle.mjs',
+  // Shared AppShell wrapper, skip-link, route announcer, and main/h1 DOM invariants:
+  'scratch/verify_app_shell_landmarks.mjs',
+  // Battle media controller (immediate start, YouTube PiP offline fallback, audio arbitration, victory teardown):
+  'scratch/verify_battle_media_controller.mjs',
+  // Centralized route manifest, History API & title sync, and compact mobile chrome:
+  'scratch/verify_route_manifest_and_mobile_chrome.mjs',
+  // Firebase emulator tests refuse to run unless FIRESTORE_EMULATOR_HOST points at a local emulator:
+  'scratch/verify_emulator_guard.mjs'
 ];
 
 const TIMEOUT_MS = 180000;
