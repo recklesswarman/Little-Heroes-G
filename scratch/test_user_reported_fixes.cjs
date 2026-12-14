@@ -36,7 +36,7 @@ async function runAll() {
   const { renderPetSelectionModal } = await import('../src/components/PetSelectionModal.js');
   const { renderProfileView } = await import('../src/views/ProfileView.js');
   const { renderHeroHQView } = await import('../src/views/HeroHQView.js');
-  const { renderPetPenView } = await import('../src/views/PetPenView.js');
+  const { renderPetSanctuaryView } = await import('../src/views/PetSanctuaryView.js');
 
   console.log('--- 1. Procedural Bedtime Lullaby Synthesizer ---');
 
@@ -214,10 +214,11 @@ async function runAll() {
     assert.strictEqual(hqHtml.includes('HERO FORGE &amp; 3D TINKERING LAB'), false, 'Hero Forge title must be removed from HeroHQView');
   });
 
-  it('PetPenView contains zero Hero Forge or Tinkering Lab buttons', () => {
-    const penHtml = renderPetPenView();
-    assert.strictEqual(penHtml.includes('pen-open-forge-btn'), false, 'pen-open-forge-btn must be removed');
-    assert.strictEqual(penHtml.includes('Tinkering Lab'), false, 'Tinkering Lab text must be removed from PetPenView');
+  it('PetSanctuaryView contains zero Hero Forge or Tinkering Lab buttons', () => {
+    const sanctuaryHtml = renderPetSanctuaryView();
+    assert.strictEqual(sanctuaryHtml.includes('pen-open-forge-btn'), false, 'pen-open-forge-btn must be removed');
+    assert.strictEqual(sanctuaryHtml.includes('Hero Forge'), false, 'Hero Forge text must be removed from PetSanctuaryView');
+    assert.strictEqual(sanctuaryHtml.includes('Tinkering Lab'), false, 'Tinkering Lab text must be removed from PetSanctuaryView');
   });
 
   it('store.navigate safely redirects hero_forge and hero-forge to hero_hq', () => {

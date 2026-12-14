@@ -302,6 +302,8 @@ const testFiles = [
   'scratch/verify_security_remediate_audit.mjs',
   // Accessibility: shared semantic accent button & badge contrast utilities (WCAG 2.2 SC 1.4.3):
   'scratch/verify_accent_button_contrast.mjs',
+  // Centralized route manifest, History API & title sync, and compact mobile chrome:
+  'scratch/verify_route_manifest_and_mobile_chrome.mjs',
   // Inline per-child heroIds assignment chips in Task Manager and store:
   'scratch/verify_task_hero_assignment_chips.mjs'
 ];
