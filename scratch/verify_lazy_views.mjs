@@ -64,6 +64,23 @@ await test('an unknown screen or a failed fetch reports clearly; the loading car
   assert.ok(registry.includes("if (!mod || typeof mod !== 'object') throw new Error("), 'an empty module is a failed load');
 });
 
+await test('screen-only CSS loads with its screen chunk (styled on first render), not from the app shell', () => {
+  const registry = readFileSync('src/views/viewRegistry.js', 'utf8');
+  const shellCss = readFileSync('src/styles/index.css', 'utf8');
+  for (const [key, view, css, selector] of [
+    ['bedtime_story', 'BedtimeStoryView', 'bedtimeStory', '.lh-reading-now'],
+    ['fridge', 'FridgeDisplayView', 'fridgeDisplay', '#fridge-display-root[data-evening="true"]']
+  ]) {
+    assert.ok(
+      registry.includes(`${key}: () => withViewStyles(() => import('./${view}.js'), () => import('../styles/${css}.css'))`),
+      `${key} loader waits for ${css}.css together with ${view}.js`
+    );
+    assert.ok(readFileSync(`src/styles/${css}.css`, 'utf8').includes(selector), `${selector} lives in ${css}.css`);
+    assert.ok(!shellCss.includes(selector), `${selector} is no longer in the app shell CSS`);
+  }
+  assert.ok(registry.includes('loadStyles().catch(() => {})'), 'a stylesheet that fails to load never blocks the screen');
+});
+
 await test('the fridge route names live outside the fridge screen (still re-exported for old imports)', async () => {
   const { FRIDGE_VIEW_NAMES } = await import('../src/views/fridgeViewNames.js');
   const fridge = await import('../src/views/FridgeDisplayView.js');
