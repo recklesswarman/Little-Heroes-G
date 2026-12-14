@@ -12,6 +12,7 @@ import {
   sanitizeInterests,
   sanitizeFocusHabits
 } from '../../shared/heroPersonalization.js';
+import { modalDialogAttrs } from '../utils/modalDialogA11y.js';
 
 const LEARNING_TIERS = [
   {
@@ -430,9 +431,7 @@ export function renderOnboardingWizardModal() {
     <div id="onboarding-wizard-backdrop" class="fixed inset-0 z-50 bg-slate-950/75 backdrop-blur-sm flex items-center justify-center p-4 sm:p-6 animate-fade-in">
       <div
         id="onboarding-wizard-modal"
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="onboarding-modal-headline"
+        ${modalDialogAttrs('onboarding-wizard', 'onboarding-modal-headline')}
         class="w-full max-w-3xl max-h-[92vh] bg-slate-900 border border-emerald-500/30 rounded-2xl shadow-2xl shadow-black/60 p-6 sm:p-8 text-slate-100 flex flex-col overflow-hidden"
       >
         ${renderProgressBar(wizardDraft.step)}
