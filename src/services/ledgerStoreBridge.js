@@ -848,6 +848,10 @@ export function attachLedgerBridge(store) {
 
   _wrapShadow(store, 'buyPet', function (shadow, petId) {
     const heroId = _heroId(this);
+    // store.buyPet only charges for a pet the kid does not own yet. Picking an
+    // owned pet (or a second tap on Unlock) just equips it: save that switch,
+    // but never send a purchase for it.
+    if (!_charged(shadow, heroId)) return null;
     const clientTxnId = _nextNonce(`buy_pet_${petId}`);
     return ledgerClient.run('purchase', {
       heroId,

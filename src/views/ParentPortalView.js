@@ -5,12 +5,20 @@ import { escapeHtml } from '../utils/escapeHtml.js';
 import {
   renderTabList,
   renderToggleButton,
-  attachTabListKeyboard
+  attachTabListKeyboard,
+  announceStatus
 } from '../utils/ariaControls.js';
 import { setFridgeMode } from '../services/fridgeModeService.js';
 import { safeImageUrl } from '../utils/safeImageUrl.js';
 import { renderFormField, renderAccessibleImage } from '../utils/formFieldHelpers.js';
-import { registerPasskey } from '../services/passkeyClient.js';
+import {
+  registerPasskey,
+  removePasskey,
+  listPasskeys,
+  fetchPasskeys,
+  isPasskeySupported,
+  getCurrentRpId
+} from '../services/passkeyClient.js';
 import { ledgerClient } from '../services/ledgerClient.js';
 import { walletService } from '../services/walletService.js';
 import { firestoreSync, getDeviceFriendlyName, getDeviceIcon } from '../services/firestoreSyncService.js';
@@ -132,6 +140,7 @@ export function savedLabel() {
 
 // Show a short confirmation in an element looked up after any re-render.
 function flashFeedback(id, text, { error = false, ms = 3500 } = {}) {
+  announceStatus(text, { politeness: error ? 'assertive' : 'polite' });
   const el = document.getElementById(id);
   if (!el) return;
   el.textContent = text;
@@ -173,6 +182,40 @@ let isNewHouseholdModalOpen = false;
 let selectedAvatarUrl = KID_AVATARS[0].url;
 let activeParentInsights = null;
 let isLoadingInsights = false;
+let enrolledPasskeys = [];
+let enrolledPasskeysLoadedForCode = null;
+let enrolledPasskeysLoading = false;
+let passkeyActionFeedback = null; // { text: string, isError: boolean } | null
+
+export function setEnrolledPasskeysForTest(list, code = null) {
+  enrolledPasskeys = Array.isArray(list) ? list.map((item) => ({ ...item })) : [];
+  enrolledPasskeysLoadedForCode = code;
+  enrolledPasskeysLoading = false;
+  passkeyActionFeedback = null;
+}
+
+async function _refreshEnrolledPasskeys(householdCode, { force = false } = {}) {
+  const code = String(householdCode || '').trim().toUpperCase();
+  if (!code || walletService.isLegacyLedger()) {
+    enrolledPasskeys = [];
+    enrolledPasskeysLoadedForCode = null;
+    enrolledPasskeysLoading = false;
+    return;
+  }
+  if (!force && (enrolledPasskeysLoading || enrolledPasskeysLoadedForCode === code)) return;
+  enrolledPasskeysLoading = true;
+  try {
+    const items = await listPasskeys({ code });
+    enrolledPasskeys = Array.isArray(items) ? items : [];
+    enrolledPasskeysLoadedForCode = code;
+  } catch {
+    // Keep existing list on transient error; inline actions report their own errors
+    enrolledPasskeysLoadedForCode = code;
+  } finally {
+    enrolledPasskeysLoading = false;
+    store.notify();
+  }
+}
 
 // The six companion archetypes the Studio can craft (module scope: the render and the click handlers both use it).
 const STUDIO_PET_THEMES = [
@@ -957,7 +1000,7 @@ export function renderParentPortalView() {
             </div>
 
             <div class="flex items-center justify-end gap-3 pt-2">
-              <span id="screentime-save-feedback" role="status" class="text-[11px] font-bold text-primary hidden"></span>
+              <span id="screentime-save-feedback" class="text-[11px] font-bold text-primary hidden"></span>
               <button id="screentime-save-settings-btn" class="bg-secondary text-on-secondary font-headline text-xs font-black px-6 py-2.5 rounded-xl chunky-btn-sm active:scale-95 shadow-xs flex items-center gap-1.5 hover:brightness-110">
                 <span class="material-symbols-outlined text-sm">save</span>
                 <span>Save Screen Time Policy</span>
@@ -4163,7 +4206,7 @@ export function renderParentPortalView() {
       <!-- TAB 7: Sliders & Settings -->
       ${
         activeAdminTab === 'settings'
-          ? renderSettingsTab({ heroes, settings, editingCompanionPhraseId })
+          ? renderSettingsTab({ heroes, settings, editingCompanionPhraseId, enrolledPasskeys, enrolledPasskeysLoading, passkeyActionFeedback })
           : ''
       }
 
@@ -4769,7 +4812,7 @@ export function attachParentPortalListeners() {
       // on plain-HTTP devices like the Pi). Only Fingerprint can be switched off.
       if (type !== 'biometrics') return;
       Sound.click();
-      store.updateParentSettings({ biometricsEnabled: settings.biometricsEnabled === false });
+      store.updateParentSettings({ biometricsEnabled: !settings.biometricsEnabled });
     });
   });
 
@@ -4783,11 +4826,13 @@ export function attachParentPortalListeners() {
       const res = await store.setParentPin(val);
       if (!res.success) {
         Sound.hit();
+        const errMsg = res.error || 'Could not update PIN.';
         const errEl = document.getElementById('pin-save-error');
         if (errEl) {
-          errEl.textContent = res.error || 'Could not update PIN.';
+          errEl.textContent = errMsg;
           errEl.classList.remove('hidden');
         }
+        announceStatus(errMsg, { politeness: 'assertive' });
         return;
       }
       Sound.fanfare();
@@ -4806,29 +4851,95 @@ export function attachParentPortalListeners() {
   }
 
   const testBioBtn = document.getElementById('test-biometric-btn');
-  const bioFeedback = document.getElementById('biometric-test-feedback');
+  const currentHouseholdCode = String(
+    store.getState().household?.syncCode || ledgerClient.getActiveHouseholdCode() || ''
+  ).trim().toUpperCase();
+
+  if (activeAdminTab === 'settings' && !walletService.isLegacyLedger() && currentHouseholdCode) {
+    _refreshEnrolledPasskeys(currentHouseholdCode);
+  }
+
   if (testBioBtn) {
     testBioBtn.addEventListener('click', async () => {
+      if (testBioBtn.disabled) return;
       Sound.click();
+      testBioBtn.disabled = true;
+      passkeyActionFeedback = null;
       try {
         const label = getDeviceFriendlyName();
-        const res = await registerPasskey(label);
+        const res = await registerPasskey(label, { code: currentHouseholdCode || undefined });
         if (res && res.registered) {
           Sound.fanfare();
-          if (bioFeedback) {
-            bioFeedback.textContent = '✓ Fingerprint passkey registered on this device!';
-            bioFeedback.className = 'text-[10px] font-black text-primary';
-          }
+          store.updateParentSettings({ biometricsEnabled: true });
+          passkeyActionFeedback = {
+            text: '✓ Fingerprint passkey registered on this device!',
+            isError: false
+          };
+          announceStatus(passkeyActionFeedback.text, { politeness: 'polite' });
+          await _refreshEnrolledPasskeys(currentHouseholdCode, { force: true });
         }
       } catch (err) {
         Sound.hit();
-        if (bioFeedback) {
-          bioFeedback.textContent = '✕ ' + (err.message || 'Passkey setup failed.');
-          bioFeedback.className = 'text-[10px] font-bold text-error';
+        passkeyActionFeedback = {
+          text: '✕ ' + (err?.message || 'Passkey setup failed.'),
+          isError: true
+        };
+        announceStatus(passkeyActionFeedback.text, { politeness: 'assertive' });
+        store.notify();
+      } finally {
+        const btnAfter = document.getElementById('test-biometric-btn');
+        if (btnAfter && !walletService.isLegacyLedger() && isPasskeySupported()) {
+          btnAfter.disabled = false;
         }
       }
     });
   }
+
+  document.querySelectorAll('.remove-passkey-btn').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const credentialId = btn.getAttribute('data-passkey-id') || '';
+      if (!credentialId || btn.disabled) return;
+      Sound.click();
+      btn.disabled = true;
+      btn.textContent = 'Removing…';
+      passkeyActionFeedback = null;
+      try {
+        await removePasskey(credentialId, { code: currentHouseholdCode || undefined });
+        Sound.fanfare();
+        enrolledPasskeys = enrolledPasskeys.filter((pk) => pk.id !== credentialId);
+        // Fingerprint unlock is a household setting: only switch it off when no parent has a
+        // passkey left for this site (the list above only holds this parent's own).
+        let householdLeftForRp = 0;
+        try {
+          ({ householdPasskeyCount: householdLeftForRp } = await fetchPasskeys({
+            rpId: getCurrentRpId(),
+            code: currentHouseholdCode || undefined
+          }));
+        } catch {
+          householdLeftForRp = enrolledPasskeys.filter(
+            (pk) => String(pk.rpId || '').toLowerCase() === getCurrentRpId()
+          ).length;
+        }
+        if (householdLeftForRp === 0) {
+          store.updateParentSettings({ biometricsEnabled: false });
+        }
+        passkeyActionFeedback = {
+          text: '✓ Passkey removed.',
+          isError: false
+        };
+        announceStatus(passkeyActionFeedback.text, { politeness: 'polite' });
+        await _refreshEnrolledPasskeys(currentHouseholdCode, { force: true });
+      } catch (err) {
+        Sound.hit();
+        passkeyActionFeedback = {
+          text: '✕ ' + (err?.message || 'Could not remove passkey.'),
+          isError: true
+        };
+        announceStatus(passkeyActionFeedback.text, { politeness: 'assertive' });
+        store.notify();
+      }
+    });
+  });
 
   document.querySelectorAll('.revoke-ledger-member-btn').forEach((btn) => {
     attachTwoTapConfirm(btn, async () => {
@@ -5325,6 +5436,7 @@ export function attachParentPortalListeners() {
       store.updateHeroProfile(reportHero.id, { focusHabits: nextHabits });
       await syncHeroCompanionRules(reportHero.id);
       steeringSaveFeedback = `✓ Applied ${formatFocusHabitLabel(slug)} for ${reportHero.name}`;
+      announceStatus(steeringSaveFeedback, { politeness: 'polite' });
       store.notify();
     });
   });
@@ -5440,6 +5552,7 @@ export function attachParentPortalListeners() {
       steeringSaveFeedback = syncRes?.status === 'success'
         ? `✓ Synced ${reportHero.name}'s Journey`
         : `✓ Saved ${reportHero.name}'s Journey (${savedLabel()})`;
+      announceStatus(steeringSaveFeedback, { politeness: 'polite' });
       store.notify();
     });
   }
@@ -7868,6 +7981,7 @@ export function attachParentPortalListeners() {
       Sound.click();
       const prev = bannerCopyCodeBtn.textContent;
       bannerCopyCodeBtn.textContent = 'Copied!';
+      announceStatus('Household code copied', { politeness: 'polite' });
       setTimeout(() => {
         if (bannerCopyCodeBtn.isConnected) bannerCopyCodeBtn.textContent = prev;
       }, 2000);
@@ -7888,6 +8002,7 @@ export function attachParentPortalListeners() {
           if (labelSpan.isConnected) labelSpan.textContent = prev;
         }, 2000);
       }
+      announceStatus('Household code copied', { politeness: 'polite' });
     });
   }
 
@@ -7905,6 +8020,7 @@ export function attachParentPortalListeners() {
           if (labelSpan.isConnected) labelSpan.textContent = prev;
         }, 2000);
       }
+      announceStatus('Instructions copied', { politeness: 'polite' });
     });
   }
 
@@ -7919,6 +8035,7 @@ export function attachParentPortalListeners() {
       if (!email || !email.includes('@')) {
         addParentError = 'Please enter a valid email address for the parent user.';
         Sound.hit();
+        announceStatus(addParentError, { politeness: 'assertive' });
         store.notify();
         return;
       }
@@ -7931,6 +8048,7 @@ export function attachParentPortalListeners() {
       if (useLedger && isOffline) {
         Sound.hit();
         addParentError = "You're offline. Adding or removing a parent needs a connection, so nothing was changed.";
+        announceStatus(addParentError, { politeness: 'assertive' });
         store.notify();
         return;
       }
@@ -7949,11 +8067,13 @@ export function attachParentPortalListeners() {
           addParentSuccess = handoff;
           lastAuthorizedParent = handoff;
           addParentSubmitting = false;
+          announceStatus(`Co-parent authorized: ${handoff.email} can sign in with Google to join automatically.`, { politeness: 'polite' });
           store.notify();
         } else {
           Sound.hit();
           addParentError = res.error || 'Failed to add parent user.';
           addParentSubmitting = false;
+          announceStatus(addParentError, { politeness: 'assertive' });
           store.notify();
         }
       };
@@ -7994,6 +8114,7 @@ export function attachParentPortalListeners() {
         lastAuthorizedParent = handoff;
         addParentSubmitting = false;
         Sound.fanfare();
+        announceStatus(`Co-parent authorized: ${handoff.email} can sign in with Google to join automatically.`, { politeness: 'polite' });
         store.notify();
       } catch (err) {
         const code = String(err?.code || '').toLowerCase();
@@ -8002,6 +8123,7 @@ export function attachParentPortalListeners() {
         addParentError = (code === 'unavailable' || code === 'functions/unavailable')
           ? "Couldn't reach the server, so nothing was changed. Please try again in a moment."
           : (err?.message || 'Could not authorize parent. Please try again.');
+        announceStatus(addParentError, { politeness: 'assertive' });
         store.notify();
       }
     });
