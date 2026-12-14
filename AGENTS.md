@@ -2,13 +2,44 @@
 
 For general repository conventions, deployment architecture, PWA caching, store migration conventions, and Node/Firebase workflows, see `CLAUDE.md`.
 
-This repository enforces local parity with GitHub Actions CI so changes are verified before pushing.
+This repository enforces local parity with GitHub Actions CI (`.github/workflows/ci.yml` and `.github/workflows/deploy-worker.yml`) so changes are verified before pushing.
+
+## Prerequisites
+
+- **Node.js 22** (22.22.1 or later for the `lint-staged` pre-commit hook; required for root app, `functions/`, `functions-ledger/`, and `cloudflare-worker/`)
+- **Python 3.12 with `numpy`** (required by `scratch/fixtures/check_voice_extras.py`, executed during `npm test`, and for `little-heroes-agy-service/`):
+  ```bash
+  python -m pip install --quiet numpy
+  ```
+- **Java 21 (Temurin / OpenJDK 21)** (required for the Firebase Firestore emulator suite)
+
+## Pre-Commit Hooks (Husky + lint-staged)
+
+Running `npm install` / `npm ci` at the repository root installs the Git hook via Husky (`prepare` runs `scripts/install-git-hooks.mjs`). That script does nothing, and never fails the install, in CI (`CI` set), with `HUSKY=0`, without a `.git` directory (Firebase App Hosting's Cloud Build) or without husky (`npm ci --omit=dev`). On every `git commit`, `.husky/pre-commit` runs `npx --no -- lint-staged` (any non-zero exit code aborts the commit) with path-scoped checks defined in `lint-staged.config.js`.
+
+- **Root JavaScript files (`*.{js,mjs,cjs}`, excluding sub-packages)**: `node --check <file>` on each staged file
+- **`functions/**/*.{js,ts}`**: `npm --prefix functions run lint`
+- **`functions-ledger/**/*.{js,ts}`**: `npm --prefix functions-ledger run lint`
+- **`cloudflare-worker/**/*`**: runs the three Worker verification scripts (`scratch/verify_worker_hardening.mjs`, `scratch/verify_worker_contract.mjs`, `scratch/verify_cloudflare_worker_origin.mjs`)
+
+If you stage changes in `functions/` or `functions-ledger/` without its `node_modules` installed, the hook fails with an explicit setup error instead of silently skipping ESLint. Install sub-package dependencies first (`npm --prefix functions ci` or `npm --prefix functions-ledger ci`).
+
+The pre-commit hook intentionally stays fast by running only staged lint/syntax/unit checks. Run the full verification commands below before pushing or opening a PR.
 
 ## Local CI Verification Commands
 
-Pull requests targeting `main` run `.github/workflows/ci.yml`, which executes `root-tests`, `root-lint-build`, `functions`, `functions-ledger`, `ledger-emulator`, and `agy-service` in parallel and aggregates the first four under the required `test` status check.
+Pull requests targeting `main` run `.github/workflows/ci.yml`, which executes `workflow-lint`, `root-tests`, `root-lint-build`, `functions`, `functions-ledger`, `ledger-emulator`, and `agy-service` in parallel and aggregates all of them (including `ledger-emulator`) under the required `test` status check, so a failure in any one of them blocks the merge.
 
 Run the equivalent checks locally from the repository root before opening or updating a pull request:
+
+### 0. Workflow Lint (`workflow-lint`)
+```bash
+npm run lint:workflows
+```
+Runs `node scripts/verify-workflow-action-pins.mjs` and `actionlint` (with `.github/actionlint.yaml` and `shellcheck` integration when `shellcheck` is installed) across all files in `.github/workflows/`.
+- CI uses actionlint `1.7.12` and shellcheck `0.12.0`, downloaded from their GitHub releases and checked against the SHA-256s pinned in the `workflow-lint` job (`ACTIONLINT_*` / `SHELLCHECK_*` env). Use the same versions locally so results match:
+  - Prebuilt binary: download `v1.7.12` from [rhysd/actionlint releases](https://github.com/rhysd/actionlint/releases/tag/v1.7.12) and check it against that release's `actionlint_1.7.12_checksums.txt`; shellcheck `v0.12.0` from [koalaman/shellcheck releases](https://github.com/koalaman/shellcheck/releases/tag/v0.12.0).
+  - Go: `go install github.com/rhysd/actionlint/cmd/actionlint@v1.7.12`
 
 ### 1. Root Tests (`root-tests`)
 - **Full suite (default, continue-and-summarize)**:
@@ -33,8 +64,10 @@ npm run build
 
 ### 3. Firebase Functions (`functions`)
 ```bash
-(cd functions && npm ci && npm run lint && npm run build)
+(cd functions && npm ci && npm run lint && npm run build && npm test)
 ```
+
+`npm test` in `functions/` runs `test/updateCompanionSettings.test.mjs` and `scratch/verify_subagents_auth_cooldown.mjs` against an in-memory Firestore; it needs no secrets or emulator.
 
 ### 4. Firebase Ledger Functions (`functions-ledger`)
 ```bash
@@ -71,7 +104,12 @@ Pull requests targeting `main` run the `agy-service` job in `.github/workflows/c
    PYTHONPATH=little-heroes-agy-service python -c "from fastapi import FastAPI; from main import app; assert isinstance(app, FastAPI); routes = {r.path for r in app.routes}; assert '/health' in routes, f'/health missing from {sorted(routes)}'"
    ```
 
-4. **Build the Docker image** (validates `little-heroes-agy-service/Dockerfile` without pushing):
+4. **Run Python unit tests** (each file in a separate Python process for clean module isolation):
+   ```bash
+   (cd little-heroes-agy-service && python -m unittest -v test_health_and_errors.py && python -m unittest -v test_trace_middleware.py && python -m unittest -v tests/test_persistence_offloading.py && python -m unittest -v tests/test_auth_and_security.py)
+   ```
+
+5. **Build the Docker image** (validates `little-heroes-agy-service/Dockerfile` without pushing):
    ```bash
    docker build -f little-heroes-agy-service/Dockerfile little-heroes-agy-service
    ```
@@ -80,26 +118,54 @@ Pull requests targeting `main` run the `agy-service` job in `.github/workflows/c
    docker buildx build -f little-heroes-agy-service/Dockerfile little-heroes-agy-service
    ```
 
-### 7. Cloudflare Image Worker (`cloudflare-worker/`)
+### 7. Cloudflare Image Worker (`cloudflare-worker/`, `.github/workflows/deploy-worker.yml`)
 
 When modifying the Cloudflare image Worker (`cloudflare-worker/`), also run:
 ```bash
+# Install Wrangler and run dry-run build without deploying
+npm --prefix cloudflare-worker ci
+(cd cloudflare-worker && npx wrangler deploy --dry-run --outdir dist)
+
+# Run Worker unit checks from repository root
 node scratch/verify_worker_hardening.mjs
 node scratch/verify_worker_contract.mjs
 node scratch/verify_cloudflare_worker_origin.mjs
 ```
+
+*(Note: CI also validates the `CLOUDFLARE_API_TOKEN` repository secret against the Cloudflare API on non-fork pull requests; that check is CI-only and does not need to be run locally.)*
 
 ## Pull Request Previews (opt-in)
 
 - `.github/workflows/pr-preview.yml` deploys a Firebase Hosting preview channel only for pull requests that carry the `preview` label (Firebase allows 50 preview channels per site, so previewing every pull request ran out of channels).
 - Add the `preview` label to get a preview link; it is redeployed on each push while the label stays on. Removing the label, or merging or closing the pull request, deletes the channel (`cleanup` job). Channels also expire after 3 days.
 - Pull requests without the label show the `preview` job as skipped; that is expected and is not a failing check.
+- The `preview` job runs `npm run lint` before building, and after deploying it checks that the preview URL answers HTTP 200 (failing the job otherwise).
 - Local check: `node scratch/verify_pr_preview_opt_in.mjs`.
 
-## GitHub Actions Pinning Policy
+## Firebase Functions Deploy Checks
+
+- `.github/workflows/firebase-functions-deploy.yml` runs lint, build and `npm test` for both `functions/` and `functions-ledger/` **before** it authenticates to Google Cloud or deploys, so a failing unit test stops the deploy. These tests use no secrets.
+- After the deploy it runs read-only smoke checks and fails the workflow if either is wrong: `GET https://us-central1-little-heroes-quest-8842.cloudfunctions.net/api/health` must return HTTP 200 with `"status": "ok"`, and an unauthenticated `POST` to the `ledger` callable must be rejected with HTTP 401 or 403. Neither spends Gemini quota or writes to Firestore.
+- Local equivalent: `curl -sS https://us-central1-little-heroes-quest-8842.cloudfunctions.net/api/health` and `curl -sS -X POST -H 'Content-Type: application/json' -d '{"data":{}}' https://us-central1-little-heroes-quest-8842.cloudfunctions.net/ledger`.
+
+## Pull Request Labels
+
+- `.github/workflows/label.yml` runs `actions/labeler` on `pull_request` (not `pull_request_target`) and applies the labels in `.github/labeler.yml` (v5+ schema: `changed-files` / `any-glob-to-any-file`) by the paths a pull request changes.
+- Pull requests from forks and from Dependabot get a read-only token, so the `label` job is skipped for them; that is expected and is not a failing check.
+- Local check: `node scratch/verify_labeler_config.mjs` (every pattern must point at a real path).
+
+## Post-Deploy Live Checks (strict)
+
+- After deploying, the `verify` jobs in `.github/workflows/deploy.yml` (GitHub Pages) and `.github/workflows/firebase-hosting-deploy.yml` (classic Firebase Hosting) run `PARITY_LIVE=1 node scratch/verify_multi_host_parity.mjs` and **fail the workflow** if a host is still wrong. They run only on pushes to `main` and manual dispatch, never on pull requests, and use no secrets.
+- `PARITY_LIVE_HOSTS` picks the hosts each workflow answers for (`pages,app-hosting` and `classic,rex,app-hosting`; ids: `app-hosting`, `rex`, `pages`, `classic`). Every failure (HTTP error, wrong content, timeout, no route) is retried with backoff until `PARITY_LIVE_DEADLINE_SECONDS` (300), which must fit inside the job's `timeout-minutes` with the initial `sleep`.
+- The checks compare content (redirect target, title, bundle), not which commit is live, so App Hosting rollout lag or a newer push being live never fails them.
+- Local check against the live sites (read-only GETs): `PARITY_LIVE=1 PARITY_LIVE_HOSTS=pages,app-hosting node scratch/verify_multi_host_parity.mjs`. Without `PARITY_LIVE=1` (as in `npm test`) only the offline workflow checks run.
+
+## GitHub Actions Pinning & Linting Policy
 
 - Every remote `uses:` reference in `.github/workflows/*.yml` **must** be pinned to an exact 40-character lowercase hexadecimal commit SHA with a trailing version comment (for example, `uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0`).
-- The `root-lint-build` job in `.github/workflows/ci.yml` runs `node scripts/verify-workflow-action-pins.mjs` on every pull request targeting `main` and fails fast if any unpinned tag is introduced.
+- The `workflow-lint` job in `.github/workflows/ci.yml` runs `node scripts/verify-workflow-action-pins.mjs` and a pinned, checksum-verified `actionlint` (with a pinned `shellcheck` and `.github/actionlint.yaml` for the self-hosted `pi` runner label) on every pull request targeting `main`, and is required by the `test` aggregator check.
+- Run `npm run lint:workflows` locally before pushing any workflow edits.
 - Weekly dependency and GitHub Actions SHA updates are automated via `.github/dependabot.yml`.
 
 ## GitHub Actions Token Permissions
