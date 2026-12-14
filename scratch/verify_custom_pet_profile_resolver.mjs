@@ -219,12 +219,20 @@ check('7. pickRandomCompanionPhrase blends customVoiceLines into taps and bedtim
   const bedtimePicked = store.pickRandomCompanionPhrase({ category: 'bedtime' });
   assert.equal(bedtimePicked.text, 'Drift off on gentle starlight waves, little hero...');
 
-  // Sampling multiple times should include the custom cheer line
-  const seen = new Set();
-  for (let i = 0; i < 60; i++) {
-    seen.add(store.pickRandomCompanionPhrase().text);
+  // Deterministically verify custom cheer line is in the candidate pool (index 0)
+  store._recentCompanionPhraseIds = [];
+  const origRandom = Math.random;
+  try {
+    Math.random = () => 0;
+    const firstPicked = store.pickRandomCompanionPhrase();
+    assert.equal(
+      firstPicked.text,
+      'Splashy cheer! Brush those pearly whites, Hero!',
+      'Custom cheer line should be blended into companion phrases'
+    );
+  } finally {
+    Math.random = origRandom;
   }
-  assert.ok(seen.has('Splashy cheer! Brush those pearly whites, Hero!'), 'Custom cheer line should be blended into companion phrases');
 });
 
 check('8. SettingsTabPanel Bedtime Storybook Narrator Voice picker lists eligible custom pets', () => {
