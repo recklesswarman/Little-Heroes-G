@@ -46,14 +46,14 @@ export function renderPetSkeletalFaceViewer({
   const profile = getPetFaceProfile(pet || resolvedPetId);
 
   return `
-  <div class="pet-skeletal-face-wrapper relative flex items-center justify-center select-none ${className}" data-canvas-id="${escapeHtml(canvasId)}">
+  <div class="pet-skeletal-face-wrapper relative flex items-center justify-center select-none ${escapeHtml(className)}" data-canvas-id="${escapeHtml(canvasId)}">
     <canvas 
       id="${escapeHtml(canvasId)}" 
-      width="${width}" 
-      height="${height}" 
+      width="${Number(width) || 120}" 
+      height="${Number(height) || 120}" 
       class="pet-skeletal-face-canvas w-full h-full object-contain touch-none cursor-pointer rounded-full transition-transform active:scale-95"
       data-pet-id="${escapeHtml(resolvedPetId)}"
-      data-interactive="${isInteractive}"
+      data-interactive="${Boolean(isInteractive)}"
       aria-label="${escapeHtml(profile.name)} animated face"
       role="img"
     ></canvas>
