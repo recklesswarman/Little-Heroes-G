@@ -23,6 +23,7 @@
  */
 
 import { store } from '../state/store.js';
+import { resolveHeroPersonalization, formatInterestEncouragement } from '../../shared/heroPersonalization.js';
 import { getPetById, getWorkoutById, getDailyRotatingPetCoach, DINO_WORKOUTS } from '../data/petsData.js';
 import { WorkoutHero3DStage } from '../components/WorkoutHero3DStage.js';
 import { WorkoutHeroDuoCanvas } from '../components/WorkoutHeroDuoCanvas.js';
@@ -95,10 +96,13 @@ export function renderDinoWorkoutView() {
   const state = store.getState();
   const hero = state.selectedHero || {};
 
-  // Default to the active hero's gameDifficulty tier on every fresh launch or hero change
-  const heroTierKey = `${hero.id || 'default'}:${hero.gameDifficulty || 'medium'}`;
+  // Default to the active hero's resolved difficulty tier on every fresh launch or hero change
+  const personalization = resolveHeroPersonalization(hero, state.parentSettings);
+  const resolvedDifficulty = personalization.gameDifficulty;
+  const interestCheer = formatInterestEncouragement(hero, 'workout', state.parentSettings);
+  const heroTierKey = `${hero.id || 'default'}:${resolvedDifficulty}`;
   if (initializedForHeroKey !== heroTierKey) {
-    selectedDurationTier = getDurationTierForDifficulty(hero.gameDifficulty);
+    selectedDurationTier = getDurationTierForDifficulty(resolvedDifficulty);
     initializedForHeroKey = heroTierKey;
     if (workoutPhase === 'idle') {
       const defaultDur = (DURATION_TIERS[selectedDurationTier] || DURATION_TIERS.junior).duration;
@@ -307,6 +311,12 @@ export function renderDinoWorkoutView() {
               <span class="material-symbols-outlined text-xs">tips_and_updates</span>
               <span>Form Tip: ${escapeHtml(workout.formCues || workout.visualPose)}</span>
             </p>
+            ${interestCheer ? `
+              <p data-interest-encouragement="workout" class="text-[11px] font-bold text-teal-300 mt-1.5 flex items-center gap-1">
+                <span class="material-symbols-outlined text-xs">auto_awesome</span>
+                <span>${escapeHtml(interestCheer)}</span>
+              </p>
+            ` : ''}
           </div>
         </div>
 

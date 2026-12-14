@@ -25,6 +25,7 @@ import confetti from 'canvas-confetti';
 import { voicePrompts } from '../utils/voicePrompts.js';
 import { launchArcadeGame, closeActiveArcadeGame } from '../arcade/arcadeManager.js';
 import { buildLabelInName, renderDecorativeIcon } from '../utils/ariaControls.js';
+import { resolveHeroPersonalization, formatInterestEncouragement } from '../../shared/heroPersonalization.js';
 
 // -------------------------------------------------------------
 // Difficulty tiers: reuses each kid's existing gameDifficulty
@@ -32,8 +33,7 @@ import { buildLabelInName, renderDecorativeIcon } from '../utils/ariaControls.js
 // same field set in the Parent Portal for the quiz realms.
 // -------------------------------------------------------------
 function getDifficultyTier(hero) {
-  const tier = hero?.gameDifficulty;
-  return ['easy', 'medium', 'hard'].includes(tier) ? tier : 'medium';
+  return resolveHeroPersonalization(hero, store.getState?.()?.parentSettings).gameDifficulty;
 }
 function isToddlerHero(hero) {
   return store.isEasyMode ? store.isEasyMode() : getDifficultyTier(hero) === 'easy';
@@ -250,6 +250,15 @@ export function renderDancePartyView() {
             ${petSpeech}
             <div class="absolute -bottom-2 left-1/2 -translate-x-1/2 w-3 h-3 bg-surface-container-high border-r-2 border-b-2 border-secondary/60 rotate-45"></div>
           </div>
+          ${(() => {
+            const interestCheer = formatInterestEncouragement(hero, 'dance', state.parentSettings);
+            return interestCheer ? `
+              <div data-interest-encouragement="dance" class="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-teal-500/15 border border-teal-400/35 text-teal-200 text-[11px] font-bold text-center">
+                <span class="material-symbols-outlined text-xs">auto_awesome</span>
+                <span>${escapeHtml(interestCheer)}</span>
+              </div>
+            ` : '';
+          })()}
 
           <!-- Pet Avatar Actor -->
           <button type="button" id="arcade-pet-actor" class="btn-reset relative cursor-pointer group select-none rounded-full" aria-label="${escapeHtml(buildLabelInName('Tap to Warm Up!', petName))}">
