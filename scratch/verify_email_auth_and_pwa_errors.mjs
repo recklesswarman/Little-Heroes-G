@@ -58,6 +58,7 @@ const { persistentLink, isPermissionDeniedError } = await import('../src/service
 const { renderLandingAuthModal, setLandingAuthUiState } = await import('../src/components/LandingAuthModal.js');
 const { renderHouseholdLinkModal, setHouseholdLinkModalState } = await import('../src/components/HouseholdLinkModal.js');
 const { markQuotaExhaustedGlobal, buildCloudStateSnapshot, firestoreSync } = await import('../src/services/firestoreSyncService.js');
+const { ledgerClient } = await import('../src/services/ledgerClient.js');
 
 // Keep Firestore network calls stubbed for deterministic unit tests
 markQuotaExhaustedGlobal(24 * 60 * 60 * 1000);
@@ -276,6 +277,7 @@ const origStartSync = firestoreSync.startSync;
 const origPushState = firestoreSync.pushStateToCloud;
 firestoreSync.startSync = () => {};
 firestoreSync.pushStateToCloud = () => {};
+ledgerClient.setCallableForTest(async () => ({ created: false }));
 await store.initNewHousehold({ familyName: 'Unverified Family', childName: 'Leo' });
 assert.deepStrictEqual(store.state.household.parentUids, ['firebase_real_uid_email_1'], 'initNewHousehold must populate parentUids for UID-based auth');
 assert.deepStrictEqual(store.state.household.parentEmails, [], 'initNewHousehold must leave parentEmails empty when emailVerified is false');
@@ -337,6 +339,7 @@ assert.strictEqual(createdDespiteVerifyErr.uid, 'firebase_real_uid_email_1', 'si
 persistentLink.establishPersistentLink = origEstablishLink;
 firestoreSync.startSync = origStartSync;
 firestoreSync.pushStateToCloud = origPushState;
+ledgerClient._resetForTest();
 pass('Email verification dispatch, truthful choice/household banners, unverified parentEmails gating, resend rate-limit, and refreshEmailVerification backfill work end-to-end');
 
 firebaseAuth.authApi.signInWithEmailAndPassword = async (_auth, email, _password) => ({
