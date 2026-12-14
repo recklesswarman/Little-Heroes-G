@@ -512,6 +512,45 @@ console.log('\n--- 9. PetSanctuaryView sanitizes custom pets, eggs, treats, gear
     assert(sampleImg.src === 'assets/pets/rex.png', 'Roster image error listener applies sanitized fallback src');
   }
 
+  // 9e. Counters that arrive as strings from sync are coerced to numbers, and
+  // values are escaped exactly once (no &amp;amp;), icon ligatures untouched.
+  {
+    const numCanary = '<img src=x data-num-canary="1">';
+    const origPetXpMap = hero.petXpMap;
+    const origNeeds = sanct.petNeedsMap?.[canaryActivePetId];
+    const origTended = sanct.needsLastTendedAt?.[canaryActivePetId];
+    const origStreak = hero.workoutStreakData;
+    const origConsumables = hero.consumables;
+
+    hero.petXpMap = { ...(origPetXpMap || {}), [canaryActivePetId]: numCanary };
+    sanct.petNeedsMap = sanct.petNeedsMap || {};
+    sanct.petNeedsMap[canaryActivePetId] = { hunger: numCanary, joy: numCanary, hygiene: numCanary, energy: 50 };
+    if (sanct.needsLastTendedAt) delete sanct.needsLastTendedAt[canaryActivePetId];
+    hero.workoutStreakData = { currentStreak: numCanary, lastDate: null, stamps: [] };
+    activeCustomPet.baseBonusPercent = numCanary;
+    activeCustomPet.name = 'Tom & Jerry';
+    store.state.parentCustomFood.push({ id: 'f2', name: 'Pie', emoji: '🥧', costCoins: 5, usageType: 'multi_use', maxServings: numCanary, isParentCrafted: true });
+    hero.consumables = { f2: 2 };
+
+    const htmls = ['null', 'feed', 'bath', 'workout', 'roster'].map(d => {
+      sanct.activeDrawer = d === 'null' ? null : d;
+      if (d === 'bath' && sanct.needsLastTendedAt) delete sanct.needsLastTendedAt[canaryActivePetId];
+      if (d === 'feed' && sanct.needsLastTendedAt) delete sanct.needsLastTendedAt[canaryActivePetId];
+      return renderPetSanctuaryView();
+    });
+    assert(htmls.every(h => !h.includes('<img src=x data-num-canary')), 'Synced string XP, needs, streak, bonus percent and servings never reach the markup unescaped');
+    assert(htmls[0].includes('Tom &amp; Jerry') && !htmls.some(h => h.includes('&amp;amp;')), 'PetSanctuaryView escapes the pet name exactly once');
+    sanct.activeDrawer = 'wardrobe';
+    customGearItem.icon = 'star';
+    assert(/>\s*star\s*</.test(renderPetSanctuaryView()), 'Wardrobe keeps Material Symbols ligature names intact');
+
+    hero.petXpMap = origPetXpMap;
+    if (origNeeds === undefined) delete sanct.petNeedsMap[canaryActivePetId]; else sanct.petNeedsMap[canaryActivePetId] = origNeeds;
+    if (origTended !== undefined) sanct.needsLastTendedAt[canaryActivePetId] = origTended;
+    hero.workoutStreakData = origStreak;
+    hero.consumables = origConsumables;
+  }
+
   // Restore store & catalog state
   store.state.customPets = origCustomPets;
   store.state.parentCustomFood = origParentCustomFood;

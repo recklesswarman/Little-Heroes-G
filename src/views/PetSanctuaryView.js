@@ -31,6 +31,14 @@ function safePetKey(key) {
   return SAFE_PET_KEY_RE.test(trimmed) ? trimmed : 'rex';
 }
 
+// Pet XP, needs and streak counters live in the cloud-synced household
+// document, so they can arrive as strings. Coerce them to finite numbers
+// before they reach text or a style attribute.
+function safeNumber(value, fallback = 0) {
+  const n = Number(value);
+  return Number.isFinite(n) ? n : fallback;
+}
+
 const VALID_WARDROBE_CATEGORIES = new Set(['masks', 'capes', 'armor', 'boots']);
 function safeWardrobeCategory(cat) {
   const normalized = typeof cat === 'string' ? cat.trim() : '';
@@ -45,7 +53,7 @@ export function renderPetSanctuaryView() {
   const petLevel = store.getPetLevel(activePet.id);
   const petLevelData = getPetLevelData(petLevel);
   const petStatBonus = calculatePetStatBonus(activePet, petLevel);
-  const petXp = store.getPetXp(activePet.id);
+  const petXp = safeNumber(store.getPetXp(activePet.id));
   const xpNeeded = petLevelData.xpNeededForNext || 100;
 
   const sanctuaryState = store.getPetSanctuaryState();
@@ -63,7 +71,13 @@ export function renderPetSanctuaryView() {
   // Active Pet Needs (gentle real-time decay applied on top of the last
   // tended values -- never mutates stored progress, just softens the
   // display the longer a pet goes unvisited)
-  const needs = store.getPetNeedsWithDecay(activePet.id);
+  const rawNeeds = store.getPetNeedsWithDecay(activePet.id) || {};
+  const needs = {
+    hunger: safeNumber(rawNeeds.hunger, 75),
+    hygiene: safeNumber(rawNeeds.hygiene, 80),
+    joy: safeNumber(rawNeeds.joy, 85),
+    energy: safeNumber(rawNeeds.energy, 90)
+  };
 
   // Unified 4-slot Hero Gear for this pet (string IDs via store.equippedPetGearMap)
   const equippedGear = store.getEquippedPetStudioGear(activePet.id);
@@ -99,7 +113,7 @@ export function renderPetSanctuaryView() {
                   ${archetype.name}
                 </span>
               </div>
-              <span class="text-[11px] font-bold text-secondary">Level ${petLevel}: ${petLevelData.title} • ${petStatBonus.label}</span>
+              <span class="text-[11px] font-bold text-secondary">Level ${petLevel}: ${petLevelData.title} • ${escapeHtml(petStatBonus.label)}</span>
             </div>
           </div>
         </div>
@@ -445,7 +459,7 @@ function renderFeedDrawer(pet, needs) {
             const stock = store.getTreatStock(treat.id);
             const isFree = treat.costCoins <= 0;
             const outOfStock = !isFree && stock <= 0;
-            const maxServings = treat.maxServings || treat.quantityPerPurchase || 3;
+            const maxServings = safeNumber(treat.maxServings || treat.quantityPerPurchase, 3) || 3;
             const servingsLabel = (treat.usageType === 'multi_use' || treat.quantityPerPurchase > 1)
               ? `${stock}/${maxServings} Servings`
               : `${stock} left`;
@@ -778,7 +792,7 @@ function renderWorkoutDrawer(pet) {
         <div class="flex items-center justify-between">
           <div class="flex items-center gap-2">
             <span class="material-symbols-outlined text-amber-400 text-base">local_fire_department</span>
-            <span class="font-headline font-black text-xs text-on-surface">7-Day Workout Streak: <span class="text-amber-400">${streakData.currentStreak || 0} Days</span></span>
+            <span class="font-headline font-black text-xs text-on-surface">7-Day Workout Streak: <span class="text-amber-400">${safeNumber(streakData.currentStreak)} Days</span></span>
           </div>
           <span class="text-[10px] font-bold text-on-surface-variant">Stamp daily to keep active!</span>
         </div>
@@ -984,7 +998,7 @@ function renderRosterDrawer(activePet) {
                     </span>
                   </div>
                   <span class="text-[11px] font-bold text-cyan-300 mt-0.5">Lvl ${level}: ${levelData.title}</span>
-                  <span class="text-[10px] font-black text-emerald-400 mt-0.5">${statBonus.label}</span>
+                  <span class="text-[10px] font-black text-emerald-400 mt-0.5">${escapeHtml(statBonus.label)}</span>
                 </div>
               </div>
 
