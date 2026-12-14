@@ -9,6 +9,7 @@
  */
 
 import { escapeHtml } from './escapeHtml.js';
+import { safeImageUrl } from './safeImageUrl.js';
 import { resolvePublicAssetUrl } from './assetUrl.js';
 import { emojiArtUrl } from './emojiArt.js';
 import { gameIconFor, gameIconUrl } from './gameIcons.js';
@@ -153,21 +154,27 @@ export function renderRewardImage(item = {}, classNames = 'w-full h-full object-
   // Items without their own picture show OpenMoji emoji art or a game-icons icon before the generic fallback.
   if (!safeItem.assetUrl && !safeItem.image) {
     const art = (safeItem.emoji && emojiArtUrl(safeItem.emoji)) || gameIconUrl(gameIconFor(safeItem.iconId, ''));
-    if (art) return `<img class="${classNames}" src="${art}" alt="${escapeHtml(title)}" loading="lazy" />`;
+    const safeArt = safeImageUrl(art, '');
+    if (safeArt) return `<img class="${classNames}" src="${escapeHtml(safeArt)}" alt="${escapeHtml(title)}" loading="lazy" />`;
   }
-  const rawUrl = safeItem.assetUrl || safeItem.image || (safeItem.id ? getRewardAssetUrl(safeItem.id, safeItem.category) : '');
-  
-  // Guard against string literal "undefined" or missing values
-  let safeSrc = rawUrl;
-  if (!safeSrc || safeSrc === 'undefined' || safeSrc === 'null') {
-    safeSrc = safeItem.id ? getRewardAssetUrl(safeItem.id, safeItem.category) : REWARD_ASSET_MAP.reward_fallback;
+  const fallbackUrl = resolvePublicAssetUrl(
+    safeItem.id ? getRewardAssetUrl(safeItem.id, safeItem.category) : REWARD_ASSET_MAP.reward_fallback
+  );
+  const rawUrl = safeItem.assetUrl || safeItem.image;
+
+  // Guard against string literal "undefined"/"null" or unsafe URLs before resolving
+  let safeSrc = fallbackUrl;
+  if (rawUrl && rawUrl !== 'undefined' && rawUrl !== 'null') {
+    const validatedRaw = safeImageUrl(rawUrl, '');
+    if (validatedRaw) {
+      safeSrc = safeImageUrl(resolvePublicAssetUrl(validatedRaw), fallbackUrl);
+    }
   }
-  safeSrc = resolvePublicAssetUrl(safeSrc);
 
   const safeAlt = escapeHtml(title);
   const fallback = DEFAULT_FALLBACK_DATA_URI;
 
-  return `<img class="${classNames}" src="${safeSrc}" alt="${safeAlt}" loading="lazy" onerror="if(this.src!=='${fallback}'){this.onerror=null;this.src='${fallback}';}" />`;
+  return `<img class="${classNames}" src="${escapeHtml(safeSrc)}" alt="${safeAlt}" loading="lazy" onerror="if(this.src!=='${fallback}'){this.onerror=null;this.src='${fallback}';}" />`;
 }
 
 /**
