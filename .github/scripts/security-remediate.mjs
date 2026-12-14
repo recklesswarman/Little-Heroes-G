@@ -49,7 +49,7 @@ function run(cwd, args) {
   execFileSync(npmCmd, args, { cwd, stdio: 'inherit', shell: process.platform === 'win32' });
 }
 
-function auditCount(cwd) {
+function audit(cwd) {
   const npmCmd = process.platform === 'win32' ? 'npm.cmd' : 'npm';
   let out;
   try {
@@ -58,10 +58,48 @@ function auditCount(cwd) {
     out = err.stdout; // npm audit exits 1 when it finds vulnerabilities
   }
   try {
-    const v = JSON.parse(out).metadata?.vulnerabilities || {};
-    return Object.values(v).reduce((n, c) => n + (Number(c) || 0), 0) - (Number(v.total) || 0);
+    return JSON.parse(out);
   } catch {
-    return -1; // unknown: let audit fix try
+    return null; // unknown
+  }
+}
+
+function auditCount(cwd) {
+  const report = audit(cwd);
+  if (!report) return -1; // unknown: let audit fix try
+  const v = report.metadata?.vulnerabilities || {};
+  return Object.values(v).reduce((n, c) => n + (Number(c) || 0), 0) - (Number(v.total) || 0);
+}
+
+// GHSA ids npm audit still reports for this lockfile, each with the packages that pull the
+// vulnerable version in (null when npm audit could not run, so nothing is claimed as verified).
+function remainingAdvisories(cwd) {
+  const report = audit(cwd);
+  if (!report?.vulnerabilities) return null;
+  const left = new Map();
+  for (const [name, vuln] of Object.entries(report.vulnerabilities)) {
+    for (const via of vuln.via || []) {
+      const id = typeof via === 'object' && String(via.url || '').match(/GHSA-[\w-]+/i)?.[0];
+      if (id) left.set(id.toUpperCase(), { name, effects: vuln.effects || [] });
+    }
+  }
+  return left;
+}
+
+// Packages in the lockfile that declare `name` as a dependency (npm audit leaves `effects` empty
+// when the vulnerable package is not itself flagged in its dependents).
+function dependentsOf(dir, name) {
+  try {
+    const pkgs = JSON.parse(readFileSync(join(dir, 'package-lock.json'), 'utf8')).packages || {};
+    const out = new Set();
+    for (const [path, meta] of Object.entries(pkgs)) {
+      if (!path) continue;
+      const declared = { ...meta.dependencies, ...meta.optionalDependencies, ...meta.peerDependencies };
+      if (name in declared) out.add(path.replace(/^.*node_modules\//, ''));
+    }
+    return [...out];
+  } catch {
+    return [];
   }
 }
 
@@ -91,6 +129,7 @@ for (const dir of NPM_DIRS) {
   );
 
   const transitive = new Set();
+  const attempted = [];
   for (const a of mine) {
     const name = a.dependency.package.name;
     const patched = a.security_vulnerability?.first_patched_version?.identifier;
@@ -109,7 +148,7 @@ for (const dir of NPM_DIRS) {
     }
     try {
       run(dir, ['install', `${name}@^${patched}`, devDeps[name] !== undefined ? '--save-dev' : '--save', ...NPM_FLAGS]);
-      fixed.push(`${describe(a)} -> ^${patched}`);
+      attempted.push({ a, note: ` -> ^${patched}` });
     } catch (err) {
       commandErrors.push(`${dir}: npm install ${name}@^${patched} failed (${err.status})`);
     }
@@ -118,7 +157,7 @@ for (const dir of NPM_DIRS) {
   if (transitive.size) {
     try {
       run(dir, ['update', ...transitive, ...NPM_FLAGS]);
-      for (const a of mine.filter((x) => transitive.has(x.dependency.package.name))) fixed.push(`${describe(a)} (lockfile refresh)`);
+      for (const a of mine.filter((x) => transitive.has(x.dependency.package.name))) attempted.push({ a, note: ' (lockfile refresh)' });
     } catch (err) {
       commandErrors.push(`${dir}: npm update ${[...transitive].join(' ')} failed (${err.status})`);
     }
@@ -127,11 +166,28 @@ for (const dir of NPM_DIRS) {
   // Non-breaking audit fixes for anything else (npm advisories Dependabot may not have raised yet).
   // Skipped when npm audit is clean, so a clean lockfile is never rewritten just to normalise it.
   // `npm audit fix` exits non-zero when some issues remain unfixable without --force; that is expected.
-  if (auditCount(dir) === 0) continue;
-  try {
-    run(dir, ['audit', 'fix', '--package-lock-only', '--ignore-scripts', '--no-fund']);
-  } catch {
-    skipped.push(`\`${dir}\`: \`npm audit\` still reports issues that need a breaking upgrade (see the job log)`);
+  if (auditCount(dir) !== 0) {
+    try {
+      run(dir, ['audit', 'fix', '--package-lock-only', '--ignore-scripts', '--no-fund']);
+    } catch {
+      skipped.push(`\`${dir}\`: \`npm audit\` still reports issues that need a breaking upgrade (see the job log)`);
+    }
+  }
+
+  // Only claim a fix once npm audit no longer reports the alert's advisory for this lockfile.
+  const left = remainingAdvisories(dir);
+  for (const { a, note } of attempted) {
+    const ghsa = String(a.security_advisory?.ghsa_id || '').toUpperCase();
+    if (!left) {
+      fixed.push(`${describe(a)}${note} (unverified: npm audit did not run)`);
+    } else if (ghsa && left.has(ghsa)) {
+      const { name, effects: auditEffects } = left.get(ghsa);
+      const effects = auditEffects.length ? auditEffects : dependentsOf(dir, name);
+      const via = effects.length ? `; pulled in by ${effects.map((e) => `\`${e}\``).join(', ')}` : '';
+      skipped.push(`${describe(a)}: still vulnerable after a non-breaking refresh${via}; waits for an upstream release or a breaking upgrade`);
+    } else {
+      fixed.push(`${describe(a)}${note}`);
+    }
   }
 }
 
