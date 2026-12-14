@@ -376,15 +376,18 @@ async function run() {
   firestoreSync._setDoc = origSetDoc;
   firestoreSync._ensureAuthReady = origEnsureAuth;
 
-  // Verify src/main.js wires both pagehide and visibilitychange (hidden) flush hooks
+  // Verify bootstrap (src/main.js or Stage-2 src/services/cloudBootstrap.js) wires both pagehide and visibilitychange (hidden) flush hooks
   const mainSrc = fs.readFileSync(path.resolve('src/main.js'), 'utf8');
+  const cloudBootstrapPath = path.resolve('src/services/cloudBootstrap.js');
+  const bootstrapSrc = fs.existsSync(cloudBootstrapPath) ? fs.readFileSync(cloudBootstrapPath, 'utf8') : '';
+  const lifecycleSrc = `${mainSrc}\n${bootstrapSrc}`;
   assert.ok(
-    mainSrc.includes("document.visibilityState === 'hidden'") && mainSrc.includes('firestoreSync.flushPendingPush()'),
-    'src/main.js must flush pending pushes on visibilitychange -> hidden'
+    lifecycleSrc.includes("document.visibilityState === 'hidden'") && lifecycleSrc.includes('firestoreSync.flushPendingPush()'),
+    'src/main.js or src/services/cloudBootstrap.js must flush pending pushes on visibilitychange -> hidden'
   );
   assert.ok(
-    mainSrc.includes("window.addEventListener('pagehide'"),
-    'src/main.js must register a pagehide listener to flush pending pushes'
+    lifecycleSrc.includes("window.addEventListener('pagehide'"),
+    'src/main.js or src/services/cloudBootstrap.js must register a pagehide listener to flush pending pushes'
   );
   console.log('  ✅ 6. Rapid routine mutations coalesce through 350 ms debounce and flush on pagehide/hidden');
 

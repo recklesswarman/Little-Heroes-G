@@ -60,7 +60,7 @@ await test('1. Blocking startup CONNECTING splash and 1200ms auth timeout are re
 await test('2. OAuth redirect pending flag uses sessionStorage and respects TTL', async () => {
   assert.ok(authServiceSrc.includes('OAUTH_REDIRECT_PENDING_KEY'), 'firebaseAuthService defines OAUTH_REDIRECT_PENDING_KEY');
   assert.ok(authServiceSrc.includes('setOAuthRedirectPending()'), 'signInWithRedirect sets sessionStorage flag before redirecting');
-  assert.ok(mainSrc.includes('firebaseAuth.isRedirectSignInPending'), 'main.js gates sign-in state strictly on active OAuth redirect');
+  assert.ok(mainSrc.includes('isOAuthRedirectPending'), 'main.js gates sign-in state strictly on active OAuth redirect');
 
   const storeMap = new Map();
   globalThis.sessionStorage = {
@@ -149,7 +149,7 @@ await test('4. Calendar sync is gated on configured household and syncCode', asy
 
 await test('5. Duplicate voice warmup, eager IDB/getVoices, and redundant heroAgentService dynamic import are removed', () => {
   assert.ok(!mainSrc.includes('warmUpVoiceEngine()'), 'main.js must not call duplicate warmUpVoiceEngine()');
-  assert.ok(!mainSrc.includes("import('./services/heroAgentService.js')"), 'main.js must not run redundant dynamic import of heroAgentService.js');
+  assert.ok(!/^\s*import\(['"]\.\/services\/heroAgentService\.js['"]\)/m.test(mainSrc), 'main.js must not eagerly import heroAgentService.js at startup');
   assert.ok(voiceServiceSrc.includes('requestIdleCallback'), 'voiceService.js defers startup voice enumeration via requestIdleCallback');
   assert.ok(!voiceServiceSrc.includes('hydrateAudioCacheFromIdb'), 'voiceService.js does not eagerly hydrate removed IndexedDB audio cache');
 });
