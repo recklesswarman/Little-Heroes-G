@@ -15,6 +15,7 @@
  *
  * Run inside `firebase emulators:exec --only firestore`.
  */
+import './_require_firestore_emulator.mjs';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
@@ -150,7 +151,7 @@ async function run() {
     );
 
     // 7. Passkey register, clone detection, lockout, auth ok, and remove
-    const RP_ID = 'little-heroes-quest-8842.web.app';
+    const RP_ID = 'littleheroes-g1--little-heroes-quest-8842.us-east4.hosted.app';
     const ORIGIN = `https://${RP_ID}`;
     await call(GOOGLE_PARENT, 'passkeyRegisterBegin', { rpId: RP_ID, origin: ORIGIN }, NOW + 2400);
     const reg = await call(
