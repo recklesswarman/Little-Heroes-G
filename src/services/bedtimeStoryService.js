@@ -855,10 +855,14 @@ class BedtimeStoryService {
     const magicItem = session.childContext?.gearAndChoices?.magicItem || '';
     const petBackstory = session.childContext?.activePet?.backstory || '';
     const state = store.getState ? store.getState() : (store.state || {});
+    // Only this session's kid: never fall back to whichever kid is selected now,
+    // or a sibling's interests would leak into this story.
     const heroRecord = (state.heroes || []).find((h) => h.id === session.heroId)
-      || (state.selectedHero?.id === session.heroId ? state.selectedHero : state.selectedHero)
-      || null;
-    const personalization = resolveHeroPersonalization(heroRecord, state.parentSettings);
+      || (session.heroId && state.selectedHero?.id === session.heroId ? state.selectedHero : null);
+    // No live record for this kid: use the context captured for them at story start.
+    const personalization = heroRecord
+      ? resolveHeroPersonalization(heroRecord, state.parentSettings)
+      : { interests: [], focusHabits: [] };
     const heroInterests = personalization.interests.length
       ? personalization.interests
       : (session.childContext?.child?.interests || []);

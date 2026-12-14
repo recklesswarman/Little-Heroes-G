@@ -306,5 +306,78 @@ test('DancePartyView, DinoWorkoutView, and BattleView render interest encouragem
   assert.ok(battleHtml.includes('Dinosaurs'), 'BattleView encouragement mentions hero interest');
 });
 
+// 9. Two kids: a story built for one kid never picks up the selected sibling's interests
+test('bedtime story request uses only its own kid\'s interests when a sibling is selected', () => {
+  const firstId = store.getSelectedHero().id;
+  const sib = store.addHero({ name: 'Sib', gameDifficulty: 'hard', interests: ['Trains'], focusHabits: ['drinking_water'] });
+  store.switchHero(firstId);
+  const selected = store.getSelectedHero();
+  assert.notEqual(sib.id, selected.id);
+  const sibCtx = buildChildStoryContext(sib.id);
+  const body = bedtimeStoryService.buildStoryRequestBody(
+    { heroId: sib.id, childContext: sibCtx, storyProfile: store.getStoryProfile(sib.id), heroName: 'Sib', petName: 'Rex' },
+    1, null, { realm: { title: 'Starlight Forest' }, moral: { title: 'Bravery' } }
+  );
+  assert.deepEqual(body.heroInterests, ['Trains']);
+  assert.deepEqual(body.focusHabits, ['drinking_water']);
+  // A kid that is no longer in the list falls back to its own captured context, not the selected kid.
+  const ghost = bedtimeStoryService.buildStoryRequestBody(
+    { heroId: 'hero_gone', childContext: { child: { interests: ['Robots'], focusHabits: ['healthy_meals'] } }, storyProfile: store.getStoryProfile(sib.id), heroName: 'Ghost', petName: 'Rex' },
+    1, null, { realm: { title: 'Starlight Forest' }, moral: { title: 'Bravery' } }
+  );
+  assert.deepEqual(ghost.heroInterests, ['Robots']);
+  assert.deepEqual(ghost.focusHabits, ['healthy_meals']);
+  const sibInState = store.getState().heroes.find((h) => h.id === sib.id);
+  assert.deepEqual(sibInState.interests, ['Trains']);
+  assert.ok(!selected.interests.includes('Trains'), 'selected kid untouched');
+});
+
+// 10. Cross-device tier merge: the newest tier change wins every tier field; an old copy can't undo it
+test('cloud merge keeps the newest tier change and does not mix tier fields across devices', () => {
+  const kid = store.addHero({ name: 'Tierkid', gameDifficulty: 'medium', interests: ['Art'] });
+  store.saveState(true);
+  const local = () => store.getState().heroes.find((h) => h.id === kid.id);
+  const cloudCopy = (overrides = {}, stamps = {}) => {
+    const h = JSON.parse(JSON.stringify(local()));
+    return { ...h, ...overrides, fieldStamps: { ...(h.fieldStamps || {}), ...stamps } };
+  };
+  const hydrate = (cloudHero) => {
+    const heroesMap = {};
+    store.getState().heroes.forEach((h) => { heroesMap[h.id] = JSON.parse(JSON.stringify(h)); });
+    heroesMap[cloudHero.id] = cloudHero;
+    store.hydrateFromCloud({ heroesMap, household: store.getState().household, parentSettings: store.getState().parentSettings });
+  };
+
+  // A stale cloud copy (another device re-saving an old hero) arrives after this
+  // device's parent set the tier to Hard: the local tier is kept, whole.
+  const stale = cloudCopy();
+  store.editHero(kid.id, { gameDifficulty: 'hard' });
+  store.saveState(true);
+  assert.ok(Number(local().fieldStamps?.gameDifficulty) > 0, 'tier change is stamped');
+  hydrate(stale);
+  assert.equal(local().gameDifficulty, 'hard');
+  assert.equal(local().readingLevel, 'independent');
+  assert.equal(local().storyProfile.ageBand, '7-8');
+  assert.equal(String(local().pictureBookLibrary.preferredLevel), '3');
+
+  // A newer tier change from another device wins over this device's older one.
+  const future = Date.now() + 60_000;
+  hydrate(cloudCopy(
+    { gameDifficulty: 'easy', readingLevel: 'pre_reader', storyProfile: { ...local().storyProfile, ageBand: '3-4' }, pictureBookLibrary: { ...local().pictureBookLibrary, preferredLevel: '1', readAlongOnly: true } },
+    { gameDifficulty: future, readingLevel: future, storyAgeBand: future }
+  ));
+  assert.equal(local().gameDifficulty, 'easy');
+  assert.equal(local().readingLevel, 'pre_reader');
+  assert.equal(local().storyProfile.ageBand, '3-4');
+  assert.equal(String(local().pictureBookLibrary.preferredLevel), '1');
+
+  // Interests are stamped too: a newer local edit survives a stale cloud copy.
+  const staleInterests = cloudCopy();
+  store.editHero(kid.id, { interests: ['Art', 'Space'] });
+  store.saveState(true);
+  hydrate(staleInterests);
+  assert.deepEqual(local().interests, ['Art', 'Space']);
+});
+
 console.log(`\nPASS: verify_unified_hero_personalization (${passed} assertions groups passed)`);
 process.exit(0);

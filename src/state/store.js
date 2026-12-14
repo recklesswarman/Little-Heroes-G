@@ -215,8 +215,36 @@ export const HERO_STAMPED_FIELDS = [
   'screenTimeUsedToday', 'screenTimeUsageDate', 'dailyMaxScreenTime', 'bedtimeCurfew',
   'screenTimeRate', 'isScreenTimePaused', 'screenTimeLockMessage',
   // Rex chat turns the kid used today (Daily Chat Turn Limit).
-  'companionTurnsToday', 'companionTurnsDate'
+  'companionTurnsToday', 'companionTurnsDate',
+  // Per-hero personalization a parent edits on one device: the learning/reading
+  // tier (kept in step across gameDifficulty, readingLevel and the story age
+  // band) and the kid's interests and focus habits. 'storyAgeBand' is
+  // hero.storyProfile.ageBand (see readHeroStampedField).
+  'gameDifficulty', 'readingLevel', 'storyAgeBand', 'storyAgeBandOverride', 'interests', 'focusHabits'
 ];
+
+// The tier fields move together: whichever device changed the tier last wins
+// all of them, so a merge never mixes one device's reading level with
+// another device's difficulty.
+export const HERO_TIER_STAMPED_FIELDS = ['gameDifficulty', 'readingLevel', 'storyAgeBand', 'storyAgeBandOverride'];
+
+// Stamped fields that live inside a nested hero object.
+const HERO_NESTED_STAMPED_FIELDS = {
+  storyAgeBand: (h) => h?.storyProfile?.ageBand
+};
+
+export function readHeroStampedField(hero, field) {
+  const read = HERO_NESTED_STAMPED_FIELDS[field];
+  return read ? read(hero) : hero?.[field];
+}
+
+// Baseline/compare form of a stamped value. Arrays and objects are compared by
+// content, so an in-place change is still seen and a fresh copy with the same
+// content is not mistaken for a change.
+function stampedFieldSnapshot(value) {
+  if (value === undefined || value === null) return value;
+  return typeof value === 'object' ? JSON.stringify(value) : String(value);
+}
 
 // parentSettings keys are stamped the same way (parentSettings.fieldStamps), so
 // a device re-saving an old copy can't undo a parent's change (e.g. a new PIN).
@@ -818,7 +846,7 @@ class Store {
     (this.state?.heroes || []).forEach((h) => {
       if (!h || !h.id) return;
       const snap = {};
-      HERO_STAMPED_FIELDS.forEach((f) => { snap[f] = h[f]; });
+      HERO_STAMPED_FIELDS.forEach((f) => { snap[f] = stampedFieldSnapshot(readHeroStampedField(h, f)); });
       this._heroFieldBaseline[h.id] = snap;
     });
   }
@@ -838,7 +866,7 @@ class Store {
         // while the household was on the ledger) is being filled in, not changed:
         // stamping it would make a default 0 beat the real value in the cloud.
         if (prev[f] === undefined || prev[f] === null) return;
-        if (String(h[f] ?? '') !== String(prev[f] ?? '')) {
+        if ((stampedFieldSnapshot(readHeroStampedField(h, f)) ?? '') !== prev[f]) {
           h.fieldStamps = { ...(h.fieldStamps || {}), [f]: now };
         }
       });
@@ -10497,10 +10525,49 @@ class Store {
         if (localSparksWon && JSON.stringify(mergedPetSparkMap) !== JSON.stringify(cloudH.petSparkMap || {})) {
           repairPushNeeded = true;
         }
+        // Learning/reading tier: one decision for the whole group, so the most
+        // recent tier change wins every tier field (difficulty, reading level,
+        // story age band, picture-book level) and a device re-saving an old copy
+        // can't undo a parent's newer change. Unstamped data keeps cloud-wins.
+        const tierLocalStamp = Math.max(0, ...HERO_TIER_STAMPED_FIELDS.map((f) => Number(localStamps[f]) || 0));
+        const tierCloudStamp = Math.max(0, ...HERO_TIER_STAMPED_FIELDS.map((f) => Number(cloudStamps[f]) || 0));
+        HERO_TIER_STAMPED_FIELDS.forEach((f) => {
+          const stamp = Math.max(Number(localStamps[f]) || 0, Number(cloudStamps[f]) || 0);
+          if (stamp) fieldStamps[f] = stamp;
+        });
+        const localTierWins = Boolean(localH) && tierLocalStamp > tierCloudStamp;
+        if (localTierWins && HERO_TIER_STAMPED_FIELDS.some(
+          (f) => (stampedFieldSnapshot(readHeroStampedField(localH, f)) ?? '') !== (stampedFieldSnapshot(readHeroStampedField(cloudH, f)) ?? '')
+        )) {
+          repairPushNeeded = true;
+        }
+        const cloudStoryProfile = normalizeStoryProfile(cloudH.storyProfile ?? localH?.storyProfile);
+        const mergedStoryProfile = localTierWins
+          ? normalizeStoryProfile({ ...cloudStoryProfile, ageBand: normalizeStoryProfile(localH.storyProfile).ageBand })
+          : cloudStoryProfile;
+        const tierHero = localTierWins ? localH : { ...(localH || {}), ...cloudH };
+        const mergedGameDifficulty = localTierWins
+          ? (localH.gameDifficulty || cloudH.gameDifficulty || 'medium')
+          : (cloudH.gameDifficulty || localH?.gameDifficulty || 'medium');
+        const mergedTierHint = {
+          gameDifficulty: mergedGameDifficulty,
+          readingLevel: tierHero.readingLevel,
+          storyProfile: mergedStoryProfile,
+          storyAgeBandOverride: tierHero.storyAgeBandOverride
+        };
+        let mergedPictureBookLibrary = mergePictureBookLibrary(localH?.pictureBookLibrary, cloudH.pictureBookLibrary, mergedTierHint);
+        if (localTierWins && localH.pictureBookLibrary) {
+          const localLib = normalizePictureBookLibrary(localH.pictureBookLibrary, mergedTierHint);
+          mergedPictureBookLibrary = { ...mergedPictureBookLibrary, preferredLevel: localLib.preferredLevel, readAlongOnly: localLib.readAlongOnly };
+        }
         return {
           ...defaultState.selectedHero,
           ...localH,
           ...cloudH,
+          readingLevel: tierHero.readingLevel,
+          storyAgeBandOverride: Boolean(tierHero.storyAgeBandOverride),
+          interests: resolve('interests', cloudH.interests, cloudH.interests ?? localH?.interests),
+          focusHabits: resolve('focusHabits', cloudH.focusHabits, cloudH.focusHabits ?? localH?.focusHabits),
           coins: resolve('coins', num(cloudH.coins), preferLocalRewards ? (localH.coins ?? 0) : (cloudH.coins !== undefined ? Number(cloudH.coins) : (localH?.coins ?? 0))),
           points: resolve('points', num(cloudH.points), preferLocalRewards ? (localH.points ?? 0) : (cloudH.points !== undefined ? Number(cloudH.points) : (localH?.points ?? 0))),
           tokens: resolve('tokens', num(cloudH.tokens), preferLocalRewards ? (localH.tokens ?? localH.coins ?? 0) : (cloudH.tokens !== undefined ? Number(cloudH.tokens) : (localH?.tokens ?? (cloudH.coins !== undefined ? Number(cloudH.coins) : 0)))),
@@ -10511,12 +10578,10 @@ class Store {
           evolutionSparks: resolve('evolutionSparks', num(cloudH.evolutionSparks), preferLocalRewards ? (localH.evolutionSparks ?? localH.sparks ?? 0) : (cloudH.evolutionSparks !== undefined ? Number(cloudH.evolutionSparks) : (localH?.evolutionSparks ?? 0))),
           petSparkMap: mergedPetSparkMap,
           storyMemory: mergeStoryMemory(localH?.storyMemory, cloudH.storyMemory),
-          // Settings, not history: the cloud copy wins when it has one, otherwise keep this device's.
-          storyProfile: normalizeStoryProfile(cloudH.storyProfile ?? localH?.storyProfile),
-          pictureBookLibrary: mergePictureBookLibrary(localH?.pictureBookLibrary, cloudH.pictureBookLibrary, {
-            gameDifficulty: cloudH.gameDifficulty || localH?.gameDifficulty || 'medium',
-            storyProfile: normalizeStoryProfile(cloudH.storyProfile ?? localH?.storyProfile)
-          }),
+          // Settings, not history: the cloud copy wins when it has one, otherwise keep this device's
+          // (except the tier fields above, which follow the newest tier change).
+          storyProfile: mergedStoryProfile,
+          pictureBookLibrary: mergedPictureBookLibrary,
           unlockedPetIds,
           habitatSlots: Math.max(cloudH.habitatSlots || 1, localH?.habitatSlots || 1, unlockedPetIds.length || 1),
           hasChosenStarterPet: cloudH.hasChosenStarterPet ?? (unlockedPetIds.length > 0),
@@ -10538,7 +10603,7 @@ class Store {
           role: cloudH.role || localH?.role || cloudH.title || 'Brave Adventurer',
           title: cloudH.title || localH?.title || cloudH.role || 'Brave Adventurer',
           avatar: cloudH.avatar || localH?.avatar || defaultState.selectedHero.avatar,
-          gameDifficulty: cloudH.gameDifficulty || localH?.gameDifficulty || 'medium',
+          gameDifficulty: mergedGameDifficulty,
           equippedProfileTheme: cloudH.equippedProfileTheme || localH?.equippedProfileTheme || 'theme_dragon_emerald',
           unlockedThemes: Array.from(new Set([...(cloudH.unlockedThemes || []), ...(localH?.unlockedThemes || ['theme_dragon_emerald'])])),
           equippedGear: { ...(localH?.equippedGear || {}), ...(cloudH.equippedGear || {}) },
