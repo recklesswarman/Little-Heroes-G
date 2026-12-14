@@ -105,7 +105,7 @@ class CloudFunctionsService {
 
   set functionsInstance(value) {
     this._functionsInstance = value;
-    this._functionsLoaded = value !== null && value !== undefined;
+    this._functionsLoaded = true;
   }
 
   // Loads the Functions SDK on first use. A failed load (offline before the chunk was

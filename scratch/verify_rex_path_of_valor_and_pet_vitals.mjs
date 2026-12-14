@@ -69,7 +69,7 @@ const stubMap = [
   [/services\/voiceService\.js$/, 'voice.js'],
   [/InteractiveCelebrationOverlay\.js$/, 'celebration.js'],
   [/firebaseAILogicService\.js$/, 'firebaseai.js'],
-  [/services\/cloudFunctionsService\.js$/, 'cloud-functions.js'],
+  [/cloudFunctionsService\.js$/, 'cloud-functions.js'],
   [/components\/ChorePhotoProofModal\.js$/, 'chore-photo-modal.js'],
   [/services\/familyCalendarService\.js$/, 'family-calendar.js'],
 ];
