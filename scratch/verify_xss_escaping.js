@@ -1635,9 +1635,18 @@ for (const [label, rawValue] of rawCanaryChecks) {
   assert(!fullDashHtml.includes(rawValue), `DashboardView does not emit raw unescaped ${label}`);
 }
 
+// Reward amounts are numbers: a non-numeric synced value is replaced by the
+// default amount instead of being printed (escaped or not).
+const numericCanaryKeys = new Set(['habitCoins', 'habitPoints', 'taskCoins', 'taskPoints', 'questCoins', 'questPoints']);
 for (const [key, value] of Object.entries(canaries)) {
+  if (numericCanaryKeys.has(key)) {
+    assert(!fullDashHtml.includes(escapeHtml(value)), `DashboardView does not print non-numeric ${key} at all`);
+    continue;
+  }
   assert(fullDashHtml.includes(escapeHtml(value)), `DashboardView emits escaped form for ${key}`);
 }
+assert(fullDashHtml.includes('+0 Tokens') && fullDashHtml.includes('+0 Points'), 'Non-numeric habit/task rewards show 0');
+assert(fullDashHtml.includes('+25 Tokens') && fullDashHtml.includes('+10 Points'), 'Non-numeric AI quest rewards show the 25/10 defaults');
 
 // Verify starter dashboard mode also escapes habit/task ids, icons, coins, and points
 store.state.household = { ...(store.state.household || {}), onboardingStage: 'first_quest' };
@@ -1655,6 +1664,8 @@ assert(!starterDashHtml.includes(canaries.habitPoints), 'Starter DashboardView e
 assert(starterDashHtml.includes(escapeHtml(canaries.habitId)), 'Starter DashboardView emits escaped habit id');
 assert(starterDashHtml.includes(escapeHtml(canaries.habitArId)), 'Starter DashboardView emits escaped habit AR id');
 assert(starterDashHtml.includes(escapeHtml(canaries.taskId)), 'Starter DashboardView emits escaped task id');
+assert(starterDashHtml.includes('+15 Tokens') && starterDashHtml.includes('+5 Points'), 'Starter DashboardView shows default rewards for non-numeric coins/points');
+assert(!/\sonerror\s*=/i.test(starterDashHtml), 'Starter DashboardView has no inline onerror handler');
 
 // Verify null/undefined fields retain safe fallback defaults
 store.state.household = { ...(store.state.household || {}), onboardingStage: 'completed' };
@@ -1669,6 +1680,62 @@ assert(fallbackDashHtml.includes('Rex says: Great job today!'), 'Curfew lock mes
 assert(fallbackDashHtml.includes('+0 Tokens') && fallbackDashHtml.includes('+0 Points'), 'Null/undefined habit & task coins/points fall back to 0');
 assert(fallbackDashHtml.includes('Daily') && fallbackDashHtml.includes('Let&#39;s do it!'), 'Null/undefined AI quest timeWindow & petCheer fall back cleanly');
 assert(fallbackDashHtml.includes('+25 Tokens') && fallbackDashHtml.includes('+10 Points'), 'Null/undefined AI quest rewards fall back to 25 and 10');
+
+console.log('\n--- 16b. DashboardView hero/pet images, hero numbers, and no double escaping ---');
+{
+  const origCustomPets = store.state.customPets;
+  const origNeeds = store.getPetNeedsWithDecay;
+  const levelCanary = '<b data-xss-canary="hero-level">9</b>';
+  const streakCanary = '<b data-xss-canary="hero-streak">4</b>';
+  const screenCanary = '<b data-xss-canary="hero-screen">30</b>';
+  const petAvatarCanary = 'https://example.invalid/p.png" data-xss-canary="pet-avatar';
+  store.state.customPets = [{
+    id: 'custom_dash_pet_1',
+    name: 'Pip & <Pals>',
+    title: '<i data-xss-canary="pet-title">Buddy</i>',
+    archetype: 'dino',
+    avatar: petAvatarCanary,
+    emoji: '<b data-xss-canary="pet-emoji">🐉</b>',
+    isCustom: true,
+    targetChildProfile: 'all'
+  }];
+  store.state.selectedHero = {
+    ...canaryHero,
+    name: 'Tom & Jerry',
+    avatar: 'javascript:alert(1)',
+    level: levelCanary,
+    streak: streakCanary,
+    screenTimeMinutes: screenCanary,
+    hasChosenStarterPet: true,
+    unlockedPetIds: ['custom_dash_pet_1'],
+    activePetId: 'custom_dash_pet_1'
+  };
+  store.getPetNeedsWithDecay = () => ({ hunger: 10, hygiene: 90, joy: 90, energy: 90 });
+  let html = '';
+  try {
+    html = renderDashboardView();
+  } finally {
+    store.getPetNeedsWithDecay = origNeeds;
+  }
+  assert(html.includes('Sanctuary Check-In'), 'Pet needs nudge rendered for the image checks');
+  assert(!html.includes('javascript:'), 'Unsafe hero avatar URL is not rendered');
+  assert(html.includes('src="https://lh3.googleusercontent.com/'), 'Unsafe hero avatar falls back to the default avatar');
+  assert(!html.includes('data-xss-canary="pet-avatar'), 'Pet avatar URL with a quote cannot break out of src');
+  assert(!html.includes(escapeHtml(petAvatarCanary)), 'Unsafe pet avatar URL is dropped, not just escaped');
+  assert(html.includes(escapeHtml('<b data-xss-canary="pet-emoji">🐉</b>')), 'Pet emoji fallback is escaped');
+  assert(html.includes(escapeHtml('<i data-xss-canary="pet-title">Buddy</i>')), 'Pet title is escaped');
+  for (const c of [levelCanary, streakCanary, screenCanary]) {
+    assert(!html.includes(c) && !html.includes(escapeHtml(c)), `Non-numeric hero value is not printed: ${c}`);
+  }
+  assert(html.includes('LV 1') && html.includes('🔥 0 Day Streak') && html.includes('<strong>0m</strong>'), 'Non-numeric hero level/streak/screen time fall back to numbers');
+  assert(html.includes('Tom &amp; Jerry') && !html.includes('&amp;amp;'), 'Hero name is escaped exactly once');
+  assert(html.includes('Pip &amp; &lt;Pals&gt;') && !html.includes('&amp;lt;'), 'Pet name is escaped exactly once');
+  assert(!/\sonerror\s*=/i.test(html), 'DashboardView has no inline onerror handler');
+  const { readFileSync } = await import('node:fs');
+  const dashSrc = readFileSync(new URL('../src/views/DashboardView.js', import.meta.url), 'utf8');
+  assert(!/onerror\s*=\s*"/i.test(dashSrc), 'DashboardView source has no inline onerror attribute');
+  store.state.customPets = origCustomPets;
+}
 
 // Restore store state
 store.state.heroes = snapshotBeforeDashXss.heroes;

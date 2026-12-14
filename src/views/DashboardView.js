@@ -13,6 +13,14 @@ import { BUNDLED_SCHOOL_CALENDAR } from '../../shared/schoolCalendar.js';
 import { getLoadedLiveRexModule, renderLiveRexShellPlaceholder } from '../components/liveRexShell.js';
 import { getGoldPointsDisplay } from '../components/TopHeader.js';
 
+// Counts and rewards can arrive from cloud-synced household data, so they are
+// coerced to finite numbers before they reach the page (same helper as the Shop
+// and Pet Sanctuary views); a non-numeric value shows the fallback instead.
+function safeNumber(value, fallback = 0) {
+  const n = Number(value);
+  return Number.isFinite(n) ? n : fallback;
+}
+
 const PREFERRED_STARTER_IDS = ['drink_water', 'gentle_words', 'toothbrush_adventure_battle'];
 
 function selectStarterQuests(habitIslands = [], taskForest = []) {
@@ -48,11 +56,11 @@ function renderStarterDashboardView({ hero, starterQuests }) {
         <!-- Left: Hero Avatar & Level -->
         <div class="order-1 flex items-center gap-3 shrink-0 min-w-0">
           <div id="dash-hero-avatar-trigger" class="w-11 h-11 sm:w-12 sm:h-12 rounded-xl bg-surface-container-high border-2 border-primary overflow-hidden flex items-center justify-center shadow-inner shrink-0 cursor-pointer hover:scale-105 active:scale-95 transition-transform" title="Tap your hero to giggle or do a backflip!">
-            <img id="dash-hero-avatar-img" class="w-full h-full object-cover select-none" src="${escapeHtml(avatarUrl)}" alt="${escapeHtml(hero.name)}" onerror="this.onerror=null; this.src='${KID_AVATARS[0].url}';" />
+            <img id="dash-hero-avatar-img" class="w-full h-full object-cover select-none" src="${escapeHtml(avatarUrl)}" alt="${escapeHtml(hero.name)}" data-fallback-src="${escapeHtml(KID_AVATARS[0].url)}" />
           </div>
           <div class="min-w-0">
             <h1 class="font-headline text-base sm:text-lg font-black text-inverse-surface leading-tight truncate">${escapeHtml(hero.name)}</h1>
-            <p class="text-xs font-bold text-on-surface-variant truncate">Level ${escapeHtml(hero.level || 1)} • ${escapeHtml(hero.title || 'Brave Adventurer')}</p>
+            <p class="text-xs font-bold text-on-surface-variant truncate">Level ${safeNumber(hero.level, 1) || 1} • ${escapeHtml(hero.title || 'Brave Adventurer')}</p>
           </div>
         </div>
 
@@ -111,8 +119,8 @@ function renderStarterDashboardView({ hero, starterQuests }) {
                     </div>
 
                     <div class="flex flex-wrap items-center gap-1.5 sm:gap-2">
-                      <span class="px-2.5 py-0.5 rounded-full bg-amber-500/15 border border-amber-500/30 text-secondary text-[11px] sm:text-xs font-black whitespace-nowrap">+${escapeHtml(item.coins || 15)} Tokens</span>
-                      <span class="px-2.5 py-0.5 rounded-full bg-sky-500/15 border border-sky-500/30 text-tertiary text-[11px] sm:text-xs font-black whitespace-nowrap">+${escapeHtml(item.points || 5)} Points</span>
+                      <span class="px-2.5 py-0.5 rounded-full bg-amber-500/15 border border-amber-500/30 text-secondary text-[11px] sm:text-xs font-black whitespace-nowrap">+${safeNumber(item.coins) || 15} Tokens</span>
+                      <span class="px-2.5 py-0.5 rounded-full bg-sky-500/15 border border-sky-500/30 text-tertiary text-[11px] sm:text-xs font-black whitespace-nowrap">+${safeNumber(item.points) || 5} Points</span>
                     </div>
                   </div>
 
@@ -228,8 +236,8 @@ export function renderDashboardView() {
         <div class="flex items-center gap-3 min-w-0 flex-1">
           <div class="w-10 h-10 rounded-xl bg-primary/15 text-primary border border-primary/40 flex items-center justify-center text-xl shrink-0 overflow-hidden shadow-inner p-1">
             ${
-              activePet?.avatar
-                ? `<img src="${escapeHtml(activePet.avatar)}" alt="${escapeHtml(activePet.name || 'Pet')}" class="w-full h-full object-contain select-none" onerror="this.style.display='none'; if(this.nextElementSibling) this.nextElementSibling.style.display='block';" /><span class="hidden text-xl select-none">${escapeHtml(activePet?.emoji || '🦖')}</span>`
+              safeImageUrl(activePet?.avatar)
+                ? `<img src="${escapeHtml(safeImageUrl(activePet.avatar))}" alt="${escapeHtml(activePet.name || 'Pet')}" data-dash-fallback-next class="w-full h-full object-contain select-none" /><span class="hidden text-xl select-none">${escapeHtml(activePet?.emoji || '🦖')}</span>`
                 : `<span class="text-xl select-none">${escapeHtml(activePet?.emoji || '🦖')}</span>`
             }
           </div>
@@ -279,10 +287,10 @@ export function renderDashboardView() {
         <div class="flex items-center gap-3 w-full md:w-auto relative min-w-0 flex-1">
           <button type="button" id="dash-hero-avatar-trigger" class="btn-reset relative shrink-0 w-12 h-12 min-w-[48px] min-h-[48px] cursor-pointer hover:scale-105 active:scale-95 transition-transform animate-idle-bob" title="Tap your hero to giggle or do a backflip!" aria-label="Tap ${escapeHtml(hero.name)} to giggle or do a backflip">
             <div class="w-full h-full rounded-xl bg-surface-container-high border-2 border-primary overflow-hidden flex items-center justify-center shadow-inner">
-              <img id="dash-hero-avatar-img" class="w-full h-full object-cover select-none" src="${escapeHtml(safeImageUrl(hero.avatar))}" alt="${escapeHtml(hero.name)}" />
+              <img id="dash-hero-avatar-img" class="w-full h-full object-cover select-none" src="${escapeHtml(safeImageUrl(hero.avatar, KID_AVATARS[0].url))}" alt="${escapeHtml(hero.name)}" data-fallback-src="${escapeHtml(KID_AVATARS[0].url)}" />
             </div>
             <div class="absolute -bottom-1 -right-1 bg-secondary text-on-secondary font-headline text-[9px] font-black px-1.5 py-0.2 rounded-md shadow-sm leading-tight">
-              LV ${escapeHtml(hero.level)}
+              LV ${safeNumber(hero.level, 1)}
             </div>
           </button>
 
@@ -290,12 +298,12 @@ export function renderDashboardView() {
             <div class="flex items-center flex-wrap gap-1.5 sm:gap-2">
               <h1 class="font-headline text-base sm:text-lg font-black text-inverse-surface truncate" title="${escapeHtml(hero.title || '')}">${escapeHtml(hero.name)}</h1>
               <span class="text-[11px] bg-secondary-container/40 text-secondary font-black px-2 py-0.5 rounded-full border border-secondary-container flex items-center gap-1 whitespace-nowrap">
-                <span>🔥 ${escapeHtml(hero.streak)} Day Streak</span>
+                <span>🔥 ${safeNumber(hero.streak)} Day Streak</span>
                 ${store.getPetStreakShield().isActive ? '<span class="text-[9px] badge-opaque-primary px-1.5 py-0.5 rounded-full font-black" title="Pet Streak Shield Active! Joyful companions protect your streak">🛡️ Shield</span>' : ''}
               </span>
               <span class="flex items-center gap-1 text-[11px] font-bold ${hero.isScreenTimePaused ? 'text-amber-300 bg-amber-500/20 border-amber-500/40' : 'text-sky-300 bg-sky-500/15 border-sky-500/30'} px-2 py-0.5 rounded-full border whitespace-nowrap">
                 <span class="material-symbols-outlined text-xs">${hero.isScreenTimePaused ? 'pause_circle' : 'schedule'}</span>
-                <span>Screen Time: <strong>${escapeHtml(hero.screenTimeMinutes || 0)}m</strong></span>
+                <span>Screen Time: <strong>${safeNumber(hero.screenTimeMinutes)}m</strong></span>
                 ${hero.isScreenTimePaused ? '<span class="text-[9px] bg-amber-400 text-slate-900 uppercase px-1 rounded font-black">Locked</span>' : ''}
               </span>
               <!-- Phone-only Gold Points chip: the header hides its Points pill below sm to fit -->
@@ -311,7 +319,7 @@ export function renderDashboardView() {
               <div class="w-32 sm:w-44 bg-surface-container-lowest h-2 rounded-full overflow-hidden border border-surface-container-highest relative shadow-inner shrink-0">
                 <div class="bg-linear-to-r from-primary to-primary-container h-full rounded-full transition-all duration-500" style="width: ${xpPercent}%;"></div>
               </div>
-              <span class="text-[10px] text-on-surface-variant font-bold whitespace-nowrap">${escapeHtml(xpCurrent)} / ${escapeHtml(xpNext)} XP to Level ${escapeHtml((Number(hero.level) || 1) + 1)}</span>
+              <span class="text-[10px] text-on-surface-variant font-bold whitespace-nowrap">${xpCurrent} / ${xpNext} XP to Level ${(safeNumber(hero.level, 1) || 1) + 1}</span>
             </div>
           </div>
         </div>
@@ -324,9 +332,9 @@ export function renderDashboardView() {
           <div class="flex items-center gap-2 min-w-0">
             <button type="button" class="btn-reset relative shrink-0 w-11 h-11 min-w-[44px] min-h-[44px] cursor-pointer active:scale-95 transition-transform animate-idle-bob" id="dash-active-pet-trigger" title="Tap your pet to giggle or do a backflip!" aria-label="Tap ${escapeHtml(activePet.name)} to giggle or do a backflip">
               <div class="w-full h-full rounded-xl bg-surface-container overflow-hidden border-2 border-secondary flex items-center justify-center">
-                <img id="dash-active-pet-img" class="w-full h-full object-contain p-0.5 select-none" src="${escapeHtml(activePet.avatar)}" alt="${escapeHtml(activePet.name)}" />
+                <img id="dash-active-pet-img" class="w-full h-full object-contain p-0.5 select-none" src="${escapeHtml(safeImageUrl(activePet.avatar))}" alt="${escapeHtml(activePet.name)}" />
               </div>
-              <div class="absolute -top-1 -right-1 bg-primary text-on-primary text-[8px] font-black px-1 rounded leading-tight shadow-xs">Lv${store.getPetLevel(activePet.id)}</div>
+              <div class="absolute -top-1 -right-1 bg-primary text-on-primary text-[8px] font-black px-1 rounded leading-tight shadow-xs">Lv${safeNumber(store.getPetLevel(activePet.id), 1)}</div>
             </button>
             <div class="flex flex-col min-w-0 leading-tight">
               <span class="font-headline text-xs font-black text-secondary flex items-center gap-1 truncate">
@@ -460,10 +468,10 @@ export function renderDashboardView() {
                     
                     <div class="flex items-center flex-wrap gap-1.5 sm:gap-2 text-[11px] sm:text-xs font-black mt-1">
                       <span class="text-secondary flex items-center gap-0.5 whitespace-nowrap">
-                        <span class="material-symbols-outlined text-sm">monetization_on</span> +${escapeHtml(h.coins ?? 0)} Tokens
+                        <span class="material-symbols-outlined text-sm">monetization_on</span> +${safeNumber(h.coins)} Tokens
                       </span>
                       <span class="text-tertiary flex items-center gap-0.5 whitespace-nowrap">
-                        <span class="material-symbols-outlined text-sm">star</span> +${escapeHtml(h.points ?? 0)} Points
+                        <span class="material-symbols-outlined text-sm">star</span> +${safeNumber(h.points)} Points
                       </span>
                       <button type="button" data-habit-proof-id="${escapedHabitId}" class="habit-proof-btn relative z-10 inline-flex items-center gap-1 ${isPending ? 'bg-amber-500/25 border-amber-500/50 text-amber-300' : 'bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 border-amber-500/40'} border font-headline text-[10px] sm:text-xs font-bold px-3 py-1.5 rounded-xl min-w-[44px] min-h-[44px] active:scale-95 shadow-xs transition-all shrink-0" title="Snap photo proof for +5 bonus tokens!">
                         <span class="material-symbols-outlined text-sm">photo_camera</span>
@@ -587,10 +595,10 @@ export function renderDashboardView() {
                     
                     <div class="flex items-center flex-wrap gap-1.5 sm:gap-2 text-[11px] sm:text-xs font-black mt-1">
                       <span class="text-secondary flex items-center gap-0.5 whitespace-nowrap">
-                        <span class="material-symbols-outlined text-sm">monetization_on</span> +${escapeHtml(t.coins ?? 0)} Tokens
+                        <span class="material-symbols-outlined text-sm">monetization_on</span> +${safeNumber(t.coins)} Tokens
                       </span>
                       <span class="text-tertiary flex items-center gap-0.5 whitespace-nowrap">
-                        <span class="material-symbols-outlined text-sm">star</span> +${escapeHtml(t.points ?? 0)} Points
+                        <span class="material-symbols-outlined text-sm">star</span> +${safeNumber(t.points)} Points
                       </span>
                       ${!t.isAR ? `
                         <button type="button" data-task-proof-id="${escapedTaskId}" class="task-proof-btn relative z-10 inline-flex items-center gap-1 ${isPending ? 'bg-amber-500/25 border-amber-500/50 text-amber-300' : 'bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 border-amber-500/40'} border font-headline text-[10px] sm:text-xs font-bold px-3 py-1.5 rounded-xl min-w-[44px] min-h-[44px] active:scale-95 shadow-xs transition-all shrink-0" title="Snap photo proof for +5 bonus tokens!">
@@ -653,7 +661,7 @@ export function renderDashboardView() {
                   Daily Brush Streak
                 </span>
                 <span class="font-headline text-base sm:text-lg font-black text-inverse-surface truncate">
-                  ${escapeHtml(dailyBrushStreakCount)} Day Brush Streak
+                  ${safeNumber(dailyBrushStreakCount)} Day Brush Streak
                 </span>
                 <span class="text-[11px] font-bold text-emerald-400">
                   ${brushStreakMultiplier.toFixed(2).replace(/0$/, '')}x Bonus Multiplier Active (+${Math.round((brushStreakMultiplier - 1) * 100)}%)
@@ -661,7 +669,7 @@ export function renderDashboardView() {
               </div>
             </div>
             <span class="bg-cyan-500/20 text-cyan-300 border border-cyan-400/50 font-headline text-xs font-black px-3 py-1.5 rounded-xl shrink-0">
-              ${escapeHtml(dailyBrushStreakCount)} 🔥
+              ${safeNumber(dailyBrushStreakCount)} 🔥
             </span>
           </div>
 
@@ -685,10 +693,10 @@ export function renderDashboardView() {
             </div>
             <div class="flex flex-col items-end shrink-0">
               <span class="bg-amber-500/20 text-amber-300 border border-amber-400/50 font-headline text-xs font-black px-3 py-1 rounded-xl">
-                ${escapeHtml(weeklyChallengeState.progress)} / ${escapeHtml(weeklyChallengeState.target)}
+                ${safeNumber(weeklyChallengeState.progress)} / ${safeNumber(weeklyChallengeState.target)}
               </span>
               <span class="text-[9px] font-black text-emerald-400 mt-1">
-                ${weeklyChallengeState.completed ? 'Completed ✓' : `+${escapeHtml(activeWeeklyChallenge?.rewardCoins || 75)} 🪙`}
+                ${weeklyChallengeState.completed ? 'Completed ✓' : `+${safeNumber(activeWeeklyChallenge?.rewardCoins) || 75} 🪙`}
               </span>
             </div>
           </div>
@@ -799,10 +807,10 @@ export function renderDashboardView() {
                       
                       <div class="flex items-center flex-wrap gap-1.5 sm:gap-2 text-[11px] sm:text-xs font-black mt-1">
                         <span class="text-secondary flex items-center gap-0.5 whitespace-nowrap">
-                          <span class="material-symbols-outlined text-sm">monetization_on</span> +${escapeHtml(q.coinReward || 25)} Tokens
+                          <span class="material-symbols-outlined text-sm">monetization_on</span> +${safeNumber(q.coinReward) || 25} Tokens
                         </span>
                         <span class="text-tertiary flex items-center gap-0.5 whitespace-nowrap">
-                          <span class="material-symbols-outlined text-sm">star</span> +${escapeHtml(q.pointReward || 10)} Points
+                          <span class="material-symbols-outlined text-sm">star</span> +${safeNumber(q.pointReward) || 10} Points
                         </span>
                         ${statusBadge}
                       </div>
@@ -1061,6 +1069,26 @@ export function attachDashboardListeners() {
       e.stopPropagation();
       launchToothbrushBattle();
     });
+  });
+
+  // Image fallbacks are bound here instead of inline onerror attributes: the
+  // fallback URL is read from a data attribute and only used once, and pet
+  // images fall back to the emoji span that follows them.
+  document.querySelectorAll('#dash-hero-avatar-img[data-fallback-src]').forEach((img) => {
+    const onError = () => {
+      img.removeEventListener('error', onError);
+      const fallback = safeImageUrl(img.getAttribute('data-fallback-src'));
+      if (fallback && img.getAttribute('src') !== fallback) img.setAttribute('src', fallback);
+    };
+    img.addEventListener('error', onError);
+  });
+  document.querySelectorAll('img[data-dash-fallback-next]').forEach((img) => {
+    const onError = () => {
+      img.removeEventListener('error', onError);
+      img.style.display = 'none';
+      if (img.nextElementSibling) img.nextElementSibling.style.display = 'block';
+    };
+    img.addEventListener('error', onError);
   });
 
   // Hero Character Tap Reaction (Backflip or Giggle)
