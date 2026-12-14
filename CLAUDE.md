@@ -63,6 +63,7 @@
 
 ## Testing & Verification
 
+- A root `npm install` / `npm ci` on a developer checkout installs a Husky pre-commit hook (`.husky/pre-commit`, `lint-staged.config.js`) that runs quick checks on staged files only; it is skipped in CI and when `.git` or husky is missing (see `AGENTS.md`).
 - The regression suite lives in `scratch/` and is driven by `scratch/run_all_tests.js` (`npm test` automatically discovers and runs all `verify_*`, `test_*`, and `adversarial_*` `.js`/`.mjs`/`.cjs` scripts in deterministic sorted order—excluding emulator, Playwright, and live-endpoint scripts in `EXCLUDED_TEST_FILES`—and prints a consolidated failure summary; use `npm test -- --fail-fast` to stop on the first failure during local debugging). New default tests are picked up automatically without editing `scratch/run_all_tests.js`. Note that `scratch/verify_pi_voice_extras.mjs` requires Python 3.12 with `numpy`.
 - `scratch/setup_mock_env.js` provides a mock DOM/`document`/`localStorage` for running view-rendering tests under plain Node.
 - Always run the root and Firebase Functions checks matching `.github/workflows/ci.yml` (see `AGENTS.md`) prior to pushing:
