@@ -27,14 +27,20 @@ const check = (name, fn) => {
   }
 };
 
+const BASIC_HTML_ENTITIES = {
+  '&amp;': '&',
+  '&lt;': '<',
+  '&gt;': '>',
+  '&quot;': '"',
+  '&#39;': "'",
+  '&nbsp;': ' '
+};
+
 function decodeBasicEntities(str) {
-  return String(str || '')
-    .replace(/&amp;/g, '&')
-    .replace(/&lt;/g, '<')
-    .replace(/&gt;/g, '>')
-    .replace(/&quot;/g, '"')
-    .replace(/&#39;/g, "'")
-    .replace(/&nbsp;/g, ' ');
+  return String(str || '').replace(
+    /&(?:amp|lt|gt|quot|#39|nbsp);/g,
+    (entity) => BASIC_HTML_ENTITIES[entity] ?? entity
+  );
 }
 
 function normalizeLabel(str) {
@@ -340,19 +346,26 @@ check('HeroHQView: stage buttons, 4 gear slots, and showcase modal buttons pass 
     assert.ok(normalizeLabel(accessibleText).startsWith(normalizeLabel(visibleText)));
   }
 
-  // Also render and audit the All Trophies Showcase modal
+  // Also render and audit the All Trophies Showcase modal using a static mock stub (no innerHTML)
   const host = document.createElement('div');
-  host.innerHTML = html;
-  attachHeroHQListeners();
-  const openBtn = document.getElementById('hq-view-all-trophies-btn');
-  if (openBtn && typeof openBtn.click === 'function') {
+  host.setMockHtml(
+    '<div class="hero-hq-container"><button id="hq-view-all-trophies-btn"></button><button id="hq-close-all-trophies-btn"></button></div>'
+  );
+  try {
+    attachHeroHQListeners();
+    const openBtn = document.getElementById('hq-view-all-trophies-btn');
+    assert.ok(openBtn, 'missing mock #hq-view-all-trophies-btn');
     openBtn.click();
     const modalHtml = renderHeroHQView();
-    if (modalHtml.includes('hq-showcase-weapon-pedestal-slot')) {
-      auditButtonsLabelInName(modalHtml, 'HeroHQView (Showcase Modal)');
-    }
+    assert.ok(
+      modalHtml.includes('hq-showcase-weapon-pedestal-slot'),
+      'expected HeroHQView showcase modal to render after clicking #hq-view-all-trophies-btn'
+    );
+    auditButtonsLabelInName(modalHtml, 'HeroHQView (Showcase Modal)');
+  } finally {
     const closeBtn = document.getElementById('hq-close-all-trophies-btn');
     if (closeBtn && typeof closeBtn.click === 'function') closeBtn.click();
+    host.setMockHtml('');
   }
 });
 
