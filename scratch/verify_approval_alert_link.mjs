@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import { buildNtfyRequest, DEFAULT_APP_URL } from '../src/services/ntfyEvents.js';
 import { getNtfyConfig } from '../server/ntfyService.js';
 import { getDirectNtfyConfig } from '../src/services/parentNotifyService.js';
+import { resolveRouteFromLocation } from '../src/routing/routeManifest.js';
 
 let failures = 0;
 async function test(name, fn) { try { await fn(); console.log(`  ✅ ${name}`); } catch (e) { failures++; console.error(`  ❌ ${name}\n     ${e.message}`); } }
@@ -33,10 +34,13 @@ await test('server and browser configs read NTFY_APP_URL / VITE_APP_URL the same
   assert.equal(getDirectNtfyConfig({ VITE_NTFY_PUBLIC_URL: 'https://n.example', VITE_NTFY_PUBLISH_TOKEN: 't', VITE_APP_URL: '' }).appUrl, '');
 });
 await test('the app routes #/approvals and /approvals to the parent portal (behind the PIN)', () => {
+  assert.equal(resolveRouteFromLocation('/approvals', ''), 'parent_portal');
+  assert.equal(resolveRouteFromLocation('/', '#/approvals'), 'parent_portal');
+  assert.equal(resolveRouteFromLocation('/', '#approvals'), 'parent_portal');
   const main = fs.readFileSync(new URL('../src/main.js', import.meta.url), 'utf8');
-  assert.ok(/hash === 'approvals'/.test(main) && /path === '\/approvals'/.test(main) && /return 'parent_portal'/.test(main));
+  assert.ok(main.includes('resolveRouteFromLocation('), 'main.js must delegate route resolution to routeManifest');
   const store = fs.readFileSync(new URL('../src/state/store.js', import.meta.url), 'utf8');
-  assert.ok(/targetView === 'parent_portal' && !this\.isParentUnlocked\(\)/.test(store), 'the PIN gate must stay in front of the portal');
+  assert.ok(/(targetView|canonicalTarget) === 'parent_portal' && !this\.isParentUnlocked\(\)/.test(store), 'the PIN gate must stay in front of the portal');
 });
 
 if (failures) { console.error(`\n❌ ${failures} approval link check(s) failed`); process.exit(1); }
