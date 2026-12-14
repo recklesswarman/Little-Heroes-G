@@ -1,19 +1,16 @@
 import { store, KID_AVATARS } from '../state/store.js';
+import { ensureCatalog } from '../state/storeCatalogs.js';
 import { escapeHtml } from '../utils/escapeHtml.js';
 import { safeImageUrl } from '../utils/safeImageUrl.js';
 import { getTaskVisualSvg } from '../utils/taskVisuals.js';
 import { speakRex } from '../services/voiceService.js';
 import { Sound } from '../audio/sfx.js';
-import confetti from 'canvas-confetti';
-import { cloudFunctionsService } from '../services/cloudFunctionsService.js';
-import { chorePhotoProofModal } from '../components/ChorePhotoProofModal.js';
-import { checkProactiveTriggerAGY } from '../services/heroAgentService.js';
-import { PATH_OF_VALOR_WAYPOINTS } from '../data/worldMapData.js';
-import { getCurrentWeeklyChallenge } from '../data/hygieneBossesData.js';
+import { safeConfetti as confetti } from '../utils/safeConfetti.js';
+import { getCurrentWeeklyChallenge } from '../data/weeklyChallengesData.js';
 import { isChoreForHeroToday, dayKey } from '../../shared/familyInsights.js';
 import { getLastCalendarPlan } from '../services/familyCalendarService.js';
 import { BUNDLED_SCHOOL_CALENDAR } from '../../shared/schoolCalendar.js';
-import * as LiveRexWidget from '../components/LiveRexWidget.js';
+import { getLoadedLiveRexModule, renderLiveRexShellPlaceholder } from '../components/liveRexShell.js';
 import { getGoldPointsDisplay } from '../components/TopHeader.js';
 
 const PREFERRED_STARTER_IDS = ['drink_water', 'gentle_words', 'toothbrush_adventure_battle'];
@@ -61,7 +58,7 @@ function renderStarterDashboardView({ hero, starterQuests }) {
 
         <!-- Right: Docked Companion Cheer Button (zero floating overlap) -->
         <div class="order-2 lg:order-3 flex items-center gap-2 shrink-0">
-          ${typeof LiveRexWidget.renderLiveRexWidget === 'function' ? LiveRexWidget.renderLiveRexWidget({ docked: true }) : ''}
+          ${getLoadedLiveRexModule()?.renderLiveRexWidget ? getLoadedLiveRexModule().renderLiveRexWidget({ docked: true }) : renderLiveRexShellPlaceholder({ docked: true })}
         </div>
 
         <!-- Center/Inline: Plain-Language Tokens & Points Guide -->
@@ -964,7 +961,7 @@ export function buildProactiveCheckinPayload(state = store.getState(), now = new
   const todayStr = now.toDateString();
   const lastBrushedEvening = heroObj.lastBrushedEvening !== undefined ? heroObj.lastBrushedEvening : state?.lastBrushedEvening;
   const lastBrushedMorning = heroObj.lastBrushedMorning !== undefined ? heroObj.lastBrushedMorning : state?.lastBrushedMorning;
-  const waypoints = store.getDynamicWaypoints?.(heroObj) || PATH_OF_VALOR_WAYPOINTS;
+  const waypoints = store.getDynamicWaypoints?.(heroObj) || [];
   const completedQuestsCount = waypoints.filter(
     (wp) => (store.getTaskCompletionsToday?.(wp.choreId || wp.choreKey, heroObj.id) || []).length > 0
   ).length;
@@ -1005,7 +1002,7 @@ export function attachDashboardListeners() {
     });
   }
 
-  // ── Proactive AGY Companion Check-In Nudge (session-cached per hero) ──────
+  // ── Proactive AGY Companion Check-In Nudge (session-cached per hero, deferred) ─
   const isFirstQuest = typeof store.isOnboardingFirstQuest === 'function' ? store.isOnboardingFirstQuest() : false;
   if (!isFirstQuest) {
     const heroObj = store.getState().selectedHero || {};
@@ -1033,29 +1030,35 @@ export function attachDashboardListeners() {
       }
     } else {
       proactiveCheckinCache.set(proactiveHeroKey, { status: 'pending', result: null });
-      checkProactiveTriggerAGY(buildProactiveCheckinPayload(store.getState())).then((proactiveResult) => {
-        const hasNotify = Boolean(proactiveResult?.should_notify && proactiveResult.rex_message?.reply);
-        const nextEntry = hasNotify
-          ? { status: 'ready', result: proactiveResult }
-          : { status: 'none', result: null };
-        proactiveCheckinCache.set(proactiveHeroKey, nextEntry);
-        const activeHeroKey = store.getState().selectedHero?.id || 'default';
-        if (activeHeroKey !== proactiveHeroKey) return;
-        const container = document.getElementById('rex-proactive-container');
-        if (container) {
-          container.innerHTML = renderProactiveCheckinContent(nextEntry);
-          if (hasNotify) bindProactiveAction(proactiveResult);
-        }
-      }).catch(() => {
-        const nextEntry = { status: 'none', result: null };
-        proactiveCheckinCache.set(proactiveHeroKey, nextEntry);
-        const activeHeroKey = store.getState().selectedHero?.id || 'default';
-        if (activeHeroKey !== proactiveHeroKey) return;
-        const container = document.getElementById('rex-proactive-container');
-        if (container) {
-          container.innerHTML = renderProactiveCheckinContent(nextEntry);
-        }
-      });
+      Promise.all([
+        import('../services/heroAgentService.js'),
+        ensureCatalog('dynamicWaypoints')
+      ])
+        .then(([{ checkProactiveTriggerAGY }]) => checkProactiveTriggerAGY(buildProactiveCheckinPayload(store.getState())))
+        .then((proactiveResult) => {
+          const hasNotify = Boolean(proactiveResult?.should_notify && proactiveResult.rex_message?.reply);
+          const nextEntry = hasNotify
+            ? { status: 'ready', result: proactiveResult }
+            : { status: 'none', result: null };
+          proactiveCheckinCache.set(proactiveHeroKey, nextEntry);
+          const activeHeroKey = store.getState().selectedHero?.id || 'default';
+          if (activeHeroKey !== proactiveHeroKey) return;
+          const container = document.getElementById('rex-proactive-container');
+          if (container) {
+            container.innerHTML = renderProactiveCheckinContent(nextEntry);
+            if (hasNotify) bindProactiveAction(proactiveResult);
+          }
+        })
+        .catch(() => {
+          const nextEntry = { status: 'none', result: null };
+          proactiveCheckinCache.set(proactiveHeroKey, nextEntry);
+          const activeHeroKey = store.getState().selectedHero?.id || 'default';
+          if (activeHeroKey !== proactiveHeroKey) return;
+          const container = document.getElementById('rex-proactive-container');
+          if (container) {
+            container.innerHTML = renderProactiveCheckinContent(nextEntry);
+          }
+        });
     }
   }
 
@@ -1231,6 +1234,7 @@ export function attachDashboardListeners() {
     const completedHabits = logs.slice(0, 10).map((l) => l.taskTitle).filter(Boolean);
 
     try {
+      const { cloudFunctionsService } = await import('../services/cloudFunctionsService.js');
       const res = await cloudFunctionsService.generateDailyMicroQuests({
         heroId: heroKey,
         heroName: hero?.name || 'Little Hero',
@@ -1278,6 +1282,7 @@ export function attachDashboardListeners() {
 
       // Submit to Gemini subagent verification pipeline
       try {
+        const { cloudFunctionsService } = await import('../services/cloudFunctionsService.js');
         const result = await cloudFunctionsService.verifyChoreSubmission({
           heroId: hero?.id,
           taskId: quest.id,
@@ -1314,7 +1319,9 @@ export function attachDashboardListeners() {
       const task = store.getState().taskForest.find((t) => t.id === taskId);
       if (task) {
         Sound.click();
-        chorePhotoProofModal.open(task);
+        import('../components/ChorePhotoProofModal.js')
+          .then(({ chorePhotoProofModal }) => chorePhotoProofModal.open(task))
+          .catch((err) => console.warn('Failed to open chore photo modal:', err));
       }
     });
   });
@@ -1326,7 +1333,9 @@ export function attachDashboardListeners() {
       const habit = store.getState().habitIslands.find((h) => h.id === habitId);
       if (habit) {
         Sound.click();
-        chorePhotoProofModal.open(habit);
+        import('../components/ChorePhotoProofModal.js')
+          .then(({ chorePhotoProofModal }) => chorePhotoProofModal.open(habit))
+          .catch((err) => console.warn('Failed to open chore photo modal:', err));
       }
     });
   });
