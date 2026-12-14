@@ -219,7 +219,7 @@ console.log('\n--- 4b. Deploy workflows keep the live check AFTER the deploy and
     const live = text.indexOf('PARITY_LIVE');
     testAssert(live > text.indexOf(deployStep) && text.indexOf(deployStep) > 0, `${file}: the live-site probe runs after "${deployStep}", never before it`);
     const block = text.slice(text.lastIndexOf('- name:', live), live + 120);
-    testAssert(/continue-on-error:\s*true/.test(block), `${file}: the live-site probe cannot fail the deployment`);
+    testAssert(!/continue-on-error:\s*true/.test(block), `${file}: the post-deploy live-site probe fails strictly (no continue-on-error: true)`);
     testAssert(!/PARITY_LIVE/.test(text.slice(0, text.indexOf(deployStep))), `${file}: nothing before "${deployStep}" probes the live sites`);
   }
   const workflows = fs.readdirSync(path.join(process.cwd(), '.github', 'workflows'));

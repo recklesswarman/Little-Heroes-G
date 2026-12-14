@@ -40,10 +40,9 @@ jobs:
         id: deployment
         uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
       # Check the live sites AFTER deploying (never before: a broken live site must not block the deploy that repairs it).
-      # Shown as a warning when something is off; it does not fail the deployment.
+      # Fails the workflow loudly if live parity checks detect an issue.
       - name: Verify the live sites
         if: steps.deployment.outcome == 'success'
-        continue-on-error: true
         env:
           PARITY_LIVE: '1'
         run: |
