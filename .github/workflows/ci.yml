@@ -171,6 +171,7 @@ jobs:
       - functions
       - functions-ledger
       - ledger-emulator
+      - agy-service
     if: always()
     steps:
       - name: Verify required CI jobs succeeded
@@ -181,6 +182,7 @@ jobs:
           FUNCTIONS_RESULT: ${{ needs.functions.result }}
           FUNCTIONS_LEDGER_RESULT: ${{ needs.functions-ledger.result }}
           LEDGER_EMULATOR_RESULT: ${{ needs.ledger-emulator.result }}
+          AGY_SERVICE_RESULT: ${{ needs.agy-service.result }}
         run: |
           echo "workflow-lint: ${WORKFLOW_LINT_RESULT}"
           echo "root-tests: ${ROOT_TESTS_RESULT}"
@@ -188,12 +190,14 @@ jobs:
           echo "functions: ${FUNCTIONS_RESULT}"
           echo "functions-ledger: ${FUNCTIONS_LEDGER_RESULT}"
           echo "ledger-emulator: ${LEDGER_EMULATOR_RESULT}"
+          echo "agy-service: ${AGY_SERVICE_RESULT}"
           if [ "${WORKFLOW_LINT_RESULT}" != "success" ] || \
              [ "${ROOT_TESTS_RESULT}" != "success" ] || \
              [ "${ROOT_LINT_BUILD_RESULT}" != "success" ] || \
              [ "${FUNCTIONS_RESULT}" != "success" ] || \
              [ "${FUNCTIONS_LEDGER_RESULT}" != "success" ] || \
-             [ "${LEDGER_EMULATOR_RESULT}" != "success" ]; then
+             [ "${LEDGER_EMULATOR_RESULT}" != "success" ] || \
+             [ "${AGY_SERVICE_RESULT}" != "success" ]; then
             echo "One or more required CI jobs did not succeed."
             exit 1
           fi
@@ -233,6 +237,7 @@ jobs:
     permissions:
       contents: read
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -249,6 +254,13 @@ jobs:
       - name: Verify FastAPI app import and /health route
         run: |
           PYTHONPATH=little-heroes-agy-service python -c "from fastapi import FastAPI; from main import app; assert isinstance(app, FastAPI); routes = {r.path for r in app.routes}; assert '/health' in routes, f'/health missing from {sorted(routes)}'"
+      - name: Run Python unit tests
+        working-directory: little-heroes-agy-service
+        run: |
+          python -m unittest -v test_health_and_errors.py
+          python -m unittest -v test_trace_middleware.py
+          python -m unittest -v tests/test_persistence_offloading.py
+          python -m unittest -v tests/test_auth_and_security.py
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
       - name: Build Docker image
