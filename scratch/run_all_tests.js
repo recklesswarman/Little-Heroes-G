@@ -318,6 +318,8 @@ const testFiles = [
   'scratch/verify_pet_catalog_and_unlock_flows.mjs',
   // Firebase emulator tests refuse to run unless FIRESTORE_EMULATOR_HOST points at a local emulator:
   'scratch/verify_emulator_guard.mjs',
+  // Unified structured security logging across server, meals API, Gemini rate limiters, and Cloudflare Worker:
+  'scratch/verify_security_audit_and_logging.mjs',
   // Persistent Firestore IndexedDB cache, demand-gated listeners, and phased boot sync:
   'scratch/verify_persistent_cache_phased_boot.mjs',
   // Unified per-hero personalization resolver, tier sync, onboarding, ProfileView & feature wiring:
