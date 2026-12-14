@@ -14,6 +14,7 @@
  *   node scratch/verify_ledger_read_batching.mjs --baseline   (report only, no wave assertions)
  *   node scratch/verify_ledger_read_batching.mjs --benchmark  (also run latency benchmark)
  */
+import './_require_firestore_emulator.mjs'; // must stay first: refuses to run outside the emulator
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
