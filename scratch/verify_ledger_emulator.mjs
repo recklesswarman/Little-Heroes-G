@@ -1,3 +1,4 @@
+import './_require_firestore_emulator.mjs'; // must stay first: refuses to run outside the emulator
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
@@ -171,11 +172,13 @@ async function run() {
     }, { nowMs: BASE_NOW });
     console.log('  ✅ PIN 5-try lockout, Google parent bypass, and 20-min session expiry verified');
 
+    const CANON_RP_ID = 'littleheroes-g1--little-heroes-quest-8842.us-east4.hosted.app';
+    const CANON_ORIGIN = `https://${CANON_RP_ID}`;
     // 4. Passkeys: synced counter=0 allowed on repeat, non-increasing non-zero counter rejected, PIN lockout does NOT block passkey
     await adminDb.doc(`households/${CODE}/private/passkeys`).set({
       credentials: {
-        cred_synced: { id: 'cred_synced', publicKey: Buffer.from('k1').toString('base64url'), counter: 0, label: 'iPhone', rpId: 'little-heroes-quest-8842.web.app', createdAt: new Date(BASE_NOW).toISOString() },
-        cred_hw: { id: 'cred_hw', publicKey: Buffer.from('k2').toString('base64url'), counter: 5, label: 'YubiKey', rpId: 'little-heroes-quest-8842.web.app', createdAt: new Date(BASE_NOW).toISOString() }
+        cred_synced: { id: 'cred_synced', publicKey: Buffer.from('k1').toString('base64url'), counter: 0, label: 'iPhone', rpId: CANON_RP_ID, createdAt: new Date(BASE_NOW).toISOString() },
+        cred_hw: { id: 'cred_hw', publicKey: Buffer.from('k2').toString('base64url'), counter: 5, label: 'YubiKey', rpId: CANON_RP_ID, createdAt: new Date(BASE_NOW).toISOString() }
       }
     });
     // Re-trigger PIN lockout via kid
@@ -190,7 +193,7 @@ async function run() {
       await dispatchLedgerAction(adminDb, KID_AUTH, {
         action: 'passkeyAuthBegin',
         code: CODE,
-        args: { rpId: 'little-heroes-quest-8842.web.app', origin: 'https://little-heroes-quest-8842.web.app' }
+        args: { rpId: CANON_RP_ID, origin: CANON_ORIGIN }
       }, { nowMs: BASE_NOW + 100 });
       const res = await dispatchLedgerAction(
         adminDb,
@@ -198,7 +201,7 @@ async function run() {
         {
           action: 'passkeyAuthFinish',
           code: CODE,
-          args: { rpId: 'little-heroes-quest-8842.web.app', origin: 'https://little-heroes-quest-8842.web.app', response: { id: 'cred_synced' } }
+          args: { rpId: CANON_RP_ID, origin: CANON_ORIGIN, response: { id: 'cred_synced' } }
         },
         {
           nowMs: BASE_NOW + 100,
@@ -212,7 +215,7 @@ async function run() {
       dispatchLedgerAction(adminDb, KID_AUTH, {
         action: 'passkeyAuthFinish',
         code: CODE,
-        args: { rpId: 'little-heroes-quest-8842.web.app', origin: 'https://little-heroes-quest-8842.web.app', response: { id: 'cred_synced' } }
+        args: { rpId: CANON_RP_ID, origin: CANON_ORIGIN, response: { id: 'cred_synced' } }
       }, { nowMs: BASE_NOW + 100, verifyPasskeyAuth: async () => ({ verified: true, authenticationInfo: { newCounter: 0 } }) }),
       'replayed challenge must be rejected'
     );
@@ -220,17 +223,65 @@ async function run() {
     await dispatchLedgerAction(adminDb, KID_AUTH, {
       action: 'passkeyAuthBegin',
       code: CODE,
-      args: { rpId: 'little-heroes-quest-8842.web.app', origin: 'https://little-heroes-quest-8842.web.app' }
+      args: { rpId: CANON_RP_ID, origin: CANON_ORIGIN }
     }, { nowMs: BASE_NOW + 100 });
     await expectHttpsError(
       dispatchLedgerAction(adminDb, KID_AUTH, {
         action: 'passkeyAuthFinish',
         code: CODE,
-        args: { rpId: 'little-heroes-quest-8842.web.app', origin: 'https://little-heroes-quest-8842.web.app', response: { id: 'cred_hw' } }
+        args: { rpId: CANON_RP_ID, origin: CANON_ORIGIN, response: { id: 'cred_hw' } }
       }, { nowMs: BASE_NOW + 100, verifyPasskeyAuth: async () => ({ verified: true, authenticationInfo: { newCounter: 5 } }) }),
       'non-increasing non-zero counter must be rejected'
     );
     console.log('  ✅ Passkeys (counter 0->0 repeat, replay rejected, non-increasing non-zero rejected, independent of PIN lockout) verified');
+
+    // 4b. listPasskeys: returns non-sensitive metadata only (no publicKey/counter), supports rpId filter, rejects non-members
+    const listedAll = await dispatchLedgerAction(adminDb, KID_AUTH, {
+      action: 'listPasskeys',
+      code: CODE,
+      args: {}
+    }, { nowMs: BASE_NOW + 120 });
+    // KID_AUTH unlocked with a passkey above, so it has a parent session: passkeys from before owners
+    // were recorded (no ownerUid) are listed to any unlocked parent session.
+    assert.equal(listedAll.passkeys.length, 2, 'listPasskeys should return both unowned (legacy) passkeys to an unlocked session');
+    assert.equal(listedAll.householdPasskeyCount, 2);
+    for (const pk of listedAll.passkeys) {
+      assert.deepEqual(Object.keys(pk).sort(), ['createdAt', 'id', 'label', 'legacy', 'rpId'], 'listPasskeys must only return non-sensitive metadata');
+      assert.equal(pk.legacy, true);
+      assert.equal('publicKey' in pk, false, 'publicKey must never be returned');
+      assert.equal('counter' in pk, false, 'counter must never be returned');
+    }
+    const listedFiltered = await dispatchLedgerAction(adminDb, KID_AUTH, {
+      action: 'listPasskeys',
+      code: CODE,
+      args: { rpId: 'other.example.com' }
+    }, { nowMs: BASE_NOW + 120 });
+    assert.equal(listedFiltered.passkeys.length, 0, 'listPasskeys rpId filter should exclude non-matching hosts');
+    await expectHttpsError(
+      dispatchLedgerAction(adminDb, { uid: 'stranger_uid' }, { action: 'listPasskeys', code: CODE, args: {} }, { nowMs: BASE_NOW + 120 }),
+      'non-member listPasskeys must be rejected'
+    );
+    console.log('  ✅ listPasskeys (metadata-only, rpId filter, member-gated) verified');
+
+    // 4c. Owner-only list/remove, and removal really deletes the credential
+    await adminDb.doc(`households/${CODE}/private/passkeys`).set({
+      credentials: {
+        cred_owned: { id: 'cred_owned', publicKey: Buffer.from('k3').toString('base64url'), counter: 0, label: 'Dad Phone', rpId: CANON_RP_ID, createdAt: new Date(BASE_NOW).toISOString(), ownerUid: PARENT_AUTH.uid }
+      }
+    }, { merge: true });
+    const kidList = await dispatchLedgerAction(adminDb, KID_AUTH, { action: 'listPasskeys', code: CODE, args: {} }, { nowMs: BASE_NOW + 130 });
+    assert.equal(kidList.passkeys.some((pk) => pk.id === 'cred_owned'), false, "another parent's passkey is never listed");
+    assert.equal(kidList.householdPasskeyCount, 3, 'the count still includes it (the lock screen needs it)');
+    await expectHttpsError(
+      dispatchLedgerAction(adminDb, KID_AUTH, { action: 'removePasskey', code: CODE, args: { credentialId: 'cred_owned' } }, { nowMs: BASE_NOW + 130 }),
+      "removing another parent's passkey must be rejected"
+    );
+    const ownerList = await dispatchLedgerAction(adminDb, PARENT_AUTH, { action: 'listPasskeys', code: CODE, args: {} }, { nowMs: BASE_NOW + 130 });
+    assert.ok(ownerList.passkeys.some((pk) => pk.id === 'cred_owned' && pk.legacy === false), 'the owner sees their passkey');
+    await dispatchLedgerAction(adminDb, PARENT_AUTH, { action: 'removePasskey', code: CODE, args: { credentialId: 'cred_owned' } }, { nowMs: BASE_NOW + 130 });
+    const afterRemove = (await adminDb.doc(`households/${CODE}/private/passkeys`).get()).data()?.credentials || {};
+    assert.equal('cred_owned' in afterRemove, false, 'removePasskey must delete the credential, not merge it back');
+    console.log('  ✅ owner-only passkey list/remove, and removal deletes the credential');
 
     // 5. Seed reward_rules & catalog via parent session
     await dispatchLedgerAction(adminDb, PARENT_AUTH, { action: 'verifyParentPin', code: CODE, args: { pin: '4321' } }, { nowMs: BASE_NOW });
