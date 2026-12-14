@@ -628,7 +628,7 @@ const defaultState = {
     pin: '1234',
     pinConfigured: false,
     pinLockEnabled: true,
-    biometricsEnabled: true,
+    biometricsEnabled: false,
     arBattleDuration: 120,
     toothbrushBattlePoints: 15,
     toothbrushBattleTokens: 30,
@@ -9787,6 +9787,82 @@ class Store {
     this.state.isHouseholdConfigured = true;
     this.state.householdSetupStep = 'ready';
     this.state.activeView = 'dashboard';
+    if (this.state.parentSettings) {
+      this.state.parentSettings.biometricsEnabled = false;
+    }
+
+    // Bootstrap new households directly in authoritative ledger mode when online and signed in
+    // with a real parent account. In a ledger household only the ledger Function can change who
+    // the parents are, and it only accepts a real account: a household created from an anonymous
+    // (guest / family tablet) sign-in would have no parent who could ever manage it, and a later
+    // Google sign-in gets a new uid. Those households start in legacy mode, as before.
+    // If offline or Cloud Functions / Auth cannot be reached, fall back to legacy mode
+    // so onboarding is never blocked.
+    let activeCode = randomCode;
+    let authoritativeCreated = false;
+    const isOffline = typeof navigator !== 'undefined' && navigator.onLine === false;
+    const hasRealParentAccount = Boolean(
+      user && user.uid && user.isAnonymous !== true && !String(user.uid).startsWith('parent_')
+    );
+    if (!isOffline && hasRealParentAccount) {
+      let timeZone = 'America/New_York';
+      try {
+        timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone || timeZone;
+      } catch { /* ignore */ }
+      const deviceId = this.syncService?.getDeviceId
+        ? this.syncService.getDeviceId()
+        : (typeof localStorage !== 'undefined' ? localStorage.getItem('stitch_device_id') : null) || 'client';
+      const deviceLabel = this.syncService?.getDeviceName
+        ? this.syncService.getDeviceName()
+        : 'Parent Device';
+      const firstHeroPayload = {
+        id: starterHero.id,
+        name: starterHero.name,
+        role: starterHero.title,
+        avatar: starterHero.avatar,
+        points: starterHero.points,
+        coins: starterHero.coins,
+        level: starterHero.level
+      };
+
+      for (let attempt = 0; attempt < 3; attempt++) {
+        try {
+          const createRes = await ledgerClient.run(
+            'createHousehold',
+            {
+              name: this.state.household.name,
+              timeZone,
+              deviceId,
+              deviceLabel,
+              firstHero: firstHeroPayload
+            },
+            { code: activeCode, queueOnNetworkError: false, silent: true }
+          );
+          if (createRes && createRes.created) {
+            authoritativeCreated = true;
+            break;
+          }
+          break;
+        } catch (err) {
+          const errCode = String(err?.code || '').replace(/^functions\//, '');
+          if (errCode === 'already-exists' && attempt < 2) {
+            // Same strength as the first code: the household code is what devices join with.
+            activeCode = `HERO-${generateHouseholdCodeSuffix(8)}`;
+            continue;
+          }
+          console.warn('[store] createHousehold unavailable; falling back to legacy mode:', err?.code || err?.message || err);
+          break;
+        }
+      }
+    }
+
+    this.state.household.syncCode = activeCode;
+    if (authoritativeCreated) {
+      ledgerClient.setActiveHouseholdCode(activeCode);
+      walletService.setLedgerMode('authoritative');
+    } else {
+      walletService.setLedgerMode('legacy');
+    }
 
     // Establish persistent linking
     if (this.persistentLinkService && user) {
@@ -9795,7 +9871,7 @@ class Store {
           userId: user.uid,
           email: user.email,
           displayName: user.displayName,
-          householdCode: randomCode
+          householdCode: activeCode
         });
       } catch (err) {
         console.warn('Could not establish persistent link:', err);
@@ -9805,12 +9881,17 @@ class Store {
     this.saveState();
 
     if (this.syncService) {
-      this.syncService.startSync(randomCode);
+      this.syncService.startSync(activeCode);
       this.syncService.pushStateToCloud(true);
     }
 
     this.notify();
-    return { success: true, syncCode: randomCode, householdName: this.state.household.name };
+    return {
+      success: true,
+      syncCode: activeCode,
+      householdName: this.state.household.name,
+      ledgerMode: authoritativeCreated ? 'authoritative' : 'legacy'
+    };
   }
 
   /**

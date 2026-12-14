@@ -18,6 +18,7 @@
  * Run inside:
  *   npx firebase-tools emulators:exec --only firestore,storage --project little-heroes-quest-8842 "node scratch/verify_storage_rules_emulator.mjs"
  */
+import './_require_firestore_emulator.mjs'; // must stay first: refuses to run outside the emulator
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
