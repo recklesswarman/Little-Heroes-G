@@ -222,6 +222,8 @@ const testFiles = [
   'scratch/verify_ledger_parity.mjs',
   // Phase 6: One canonical App Hosting link, retired-host redirects, Pi kiosk URL & cache headers:
   'scratch/verify_phase6_one_link.mjs',
+  // Shared ARIA dialog controller & 10 modal WCAG 2.2 Level A checks:
+  'scratch/verify_modal_dialog_a11y.mjs',
   // Progressive quest-first starter dashboard & milestone-gated unlock:
   'scratch/verify_progressive_starter_dashboard.mjs',
   // Backend health probes (/readyz, /health) and global error boundaries:
@@ -316,6 +318,10 @@ const testFiles = [
   'scratch/verify_pet_catalog_and_unlock_flows.mjs',
   // Firebase emulator tests refuse to run unless FIRESTORE_EMULATOR_HOST points at a local emulator:
   'scratch/verify_emulator_guard.mjs',
+  // Unified per-hero personalization resolver, tier sync, onboarding, ProfileView & feature wiring:
+  'scratch/verify_unified_hero_personalization.mjs',
+  // Unified quest card voice guidance & isolated completion/AR buttons:
+  'scratch/verify_quest_card_voice_isolation.mjs',
   // Tests never initialize the Firebase web SDK against the live project:
   'scratch/verify_no_live_firebase_in_tests.mjs',
   // Shared keyboard scaffolding and docked canvas control toolbars (WCAG 2.2 SC 2.1.1, 2.5.1, 2.5.7):
