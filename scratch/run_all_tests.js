@@ -303,7 +303,9 @@ const testFiles = [
   // Accessibility: shared semantic accent button & badge contrast utilities (WCAG 2.2 SC 1.4.3):
   'scratch/verify_accent_button_contrast.mjs',
   // Authoritative household bootstrap & full passkey lifecycle:
-  'scratch/verify_passkey_lifecycle.mjs'
+  'scratch/verify_passkey_lifecycle.mjs',
+  // Centralized route manifest, History API & title sync, and compact mobile chrome:
+  'scratch/verify_route_manifest_and_mobile_chrome.mjs'
 ];
 
 const TIMEOUT_MS = 180000;
