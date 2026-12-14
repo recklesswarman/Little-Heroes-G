@@ -10,8 +10,12 @@
 //   the Pi over the same Tailscale Funnel path and token Rex's voice uses (PI_RELAY_URL / _TOKEN).
 //
 // Every request needs one of the family's household codes (HOUSEHOLD_CODES on the Pi), and the Pi
-// also needs the family network or the relay token. The parent PIN guards the buttons in the app.
+// also needs the family network or the relay token. Every privileged action (all but "bedtime" and
+// a device-free "status") also needs the caller's Firebase ID token and an unexpired, PIN-unlocked
+// parent_sessions/{uid} document, checked with the Admin SDK on App Hosting and again on the Pi.
 //   NETGUARD=off          turn the whole feature off on this server
+//   NETGUARD_ADMIN_AUTH=1 let that check use Application Default Credentials (App Hosting) without
+//                         switching the household reads to the Admin SDK (the Pi's key file is enough)
 //   NETGUARD_FILE         where the settings are saved
 //   PIHOLE_URL            Pi-hole web address (default http://127.0.0.1); also marks Pi-hole as present
 import { existsSync } from 'node:fs';
@@ -29,7 +33,7 @@ import { isFamilyNetworkRequest, hasValidRelayToken } from './localAiService.js'
 import { getPiRelayConfig } from './piRelayService.js';
 import { isKnownHouseholdCode } from './calendarService.js';
 import { sendNtfy } from './ntfyService.js';
-import { getAdminAuth, getAdminDb } from './adminFirestore.js';
+import { getNetGuardAdminAuth, getNetGuardAdminDb } from './adminFirestore.js';
 import { tracedFetch } from './tracedFetch.js';
 
 const TICK_MS = 60 * 1000;
@@ -65,11 +69,6 @@ export function extractParentIdToken(req, env = process.env) {
   return authHeader.slice(7).trim();
 }
 
-function isRealAccount(decoded) {
-  const provider = String(decoded?.firebase?.sign_in_provider || decoded?.signInProvider || '');
-  return provider !== '' && provider !== 'anonymous' && provider !== 'custom';
-}
-
 function parseExpiresAtMs(expiresAt) {
   if (typeof expiresAt?.toMillis === 'function') return expiresAt.toMillis();
   if (typeof expiresAt === 'number') return expiresAt;
@@ -82,8 +81,8 @@ export async function verifyParentAuthorization({
   householdCode,
   env = process.env,
   now = () => Date.now(),
-  getAdminAuthImpl = getAdminAuth,
-  getAdminDbImpl = getAdminDb
+  getAdminAuthImpl = getNetGuardAdminAuth,
+  getAdminDbImpl = getNetGuardAdminDb
 } = {}) {
   const code = String(householdCode || '').trim().toUpperCase();
   if (!/^[A-Z0-9_-]{4,32}$/.test(code)) {
@@ -138,28 +137,19 @@ export async function verifyParentAuthorization({
       hRef.collection('members').doc(uid).get(),
       hRef.collection('parent_sessions').doc(uid).get()
     ]);
-    if (!hSnap.exists) {
-      return { ok: false, status: 403, data: { configured: false, ok: false, authRequired: false, error: 'Unknown household' } };
-    }
-    const hData = hSnap.data() || {};
+    const hData = hSnap.exists ? (hSnap.data() || {}) : {};
     const revokedUids = Array.isArray(hData.revokedUids) ? hData.revokedUids : [];
-    if (revokedUids.includes(uid) || !memSnap.exists) {
-      return { ok: false, status: 403, data: { configured: true, ok: false, authRequired: true, error: 'Caller is not a household member' } };
+    // A missing household and a non-member get the same answer, so the response does not
+    // reveal which household codes exist.
+    if (!hSnap.exists || revokedUids.includes(uid) || !memSnap.exists) {
+      return { ok: false, status: 403, data: { configured: true, ok: false, authRequired: true, error: 'Not authorized for this household' } };
     }
-    const nowMs = now();
+    // Every privileged action needs the PIN-unlocked parent session, signed-in parent
+    // account or not (a signed-in account alone is not enough).
     if (sessSnap.exists) {
       const expMs = parseExpiresAtMs(sessSnap.data()?.expiresAt);
-      if (Number.isFinite(expMs) && expMs > nowMs) {
+      if (Number.isFinite(expMs) && expMs > now()) {
         return { ok: true, uid, token, via: 'parent_session' };
-      }
-    }
-    if (isRealAccount(decoded)) {
-      const parentUids = Array.isArray(hData.parentUids) ? hData.parentUids : [];
-      const parentEmails = Array.isArray(hData.parentEmails) ? hData.parentEmails : [];
-      const email = typeof decoded.email === 'string' ? decoded.email : '';
-      const emailVerified = decoded.email_verified === true || decoded.emailVerified === true;
-      if (parentUids.includes(uid) || (emailVerified && email && parentEmails.includes(email))) {
-        return { ok: true, uid, token, via: 'real_account_parent' };
       }
     }
     return {
@@ -219,8 +209,8 @@ export function createNetGuardService({
   notify = (kind, data) => sendNtfy(kind, data),
   now = () => Date.now(),
   fileIo = { readFile, writeFile, rename, mkdir },
-  getAdminAuthImpl = getAdminAuth,
-  getAdminDbImpl = getAdminDb,
+  getAdminAuthImpl = getNetGuardAdminAuth,
+  getAdminDbImpl = getNetGuardAdminDb,
   verifyParent = null,
   logger = null
 } = {}) {

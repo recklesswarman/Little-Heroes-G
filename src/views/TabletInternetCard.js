@@ -193,6 +193,9 @@ function handleParentAuthExpired(data) {
   view.error = true;
   view.message = data.error || 'Parent session expired. Please re-enter your PIN.';
   store.lockParentSession?.();
+  // lockParentSession() leaves the Parent Portal, which unmounts this card (and view.message);
+  // the PIN modal shows this reason instead.
+  store.parentLockReason = 'expired';
   if (typeof globalThis.window?.dispatchEvent === 'function' && typeof globalThis.CustomEvent === 'function') {
     globalThis.window.dispatchEvent(new globalThis.CustomEvent('open-parent-modal'));
   }
@@ -289,6 +292,11 @@ export function bindTabletInternetCard() {
 /** Re-read the Pi now (e.g. after a Bedtime Curfew change, which load() then syncs to the Pi). */
 export function refreshTabletInternetCard() {
   return load(true);
+}
+
+/** Tests only. */
+export function _handleParentAuthExpiredForTests(data) {
+  return handleParentAuthExpired(data);
 }
 
 /** Tests only. */

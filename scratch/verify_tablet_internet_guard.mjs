@@ -15,7 +15,11 @@ import { createPiholeClient } from '../server/piholeClient.js';
 import { createApiCors } from '../server/corsPolicy.js';
 import { buildNtfyRequest } from '../src/services/ntfyEvents.js';
 import { noteBedtimeStarted, netGuardRequest } from '../src/services/netGuardClient.js';
-import { renderTabletInternetCard, _resetTabletInternetCard } from '../src/views/TabletInternetCard.js';
+import { renderTabletInternetCard, _resetTabletInternetCard, _handleParentAuthExpiredForTests } from '../src/views/TabletInternetCard.js';
+import { store } from '../src/state/store.js';
+import {
+  adminReaderEnabled, netGuardAdminEnabled, getAdminDb, getAdminAuth, getNetGuardAdminAuth, getNetGuardAdminDb, resetAdminDbForTests
+} from '../server/adminFirestore.js';
 
 let failures = 0;
 async function test(name, fn) {
@@ -358,7 +362,7 @@ await test('App Hosting verifies parent before relaying to Pi and forwards X-Par
       HERO42: {
         doc: { parentUids: ['parent_1'], parentEmails: ['mom@example.com'] },
         members: { parent_1: { uid: 'parent_1', role: 'parent' } },
-        parent_sessions: {}
+        parent_sessions: { parent_1: { uid: 'parent_1', expiresAt: { toMillis: () => at('16:20') } } }
       }
     }
   });
@@ -499,14 +503,31 @@ await test('parent authorization rejects all privileged actions without valid pa
   assert.equal(res.statusCode, 200);
   assert.ok(Array.isArray(res.body.devices) && res.body.devices.length > 0);
 
-  // 5. Valid verified parent email with real account -> 200
-  res = fakeRes();
+  // 5. A signed-in real parent account (verified email in parentEmails, parent member) without
+  //    a PIN-unlocked parent session is refused: the account alone never bypasses the PIN.
+  for (const payload of privilegedPayloads) {
+    res = fakeRes();
+    await service.handleRequest({ ...lanReq(payload), headers: { 'x-parent-id-token': 'tok-verified-email' } }, res);
+    assert.equal(res.statusCode, 403, `signed-in parent without a PIN session must be refused for ${payload.action}`);
+    assert.equal(res.body.authRequired, true);
+    assert.equal(res.body.devices, undefined);
+    assert.match(res.body.error, /Parent session required/);
+  }
+  assert.equal(pihole.db.calls.length, callsAfterSeed, '0 Pi-hole mutations from a signed-in parent without a PIN session');
+
+  // 5b. An unknown household answers exactly like a household the caller is not a member of.
+  const unknownRes = fakeRes();
   await service.handleRequest({
-    ...lanReq({ householdCode: 'HERO42', action: 'off', tabletId: 'nova-tab' }),
-    headers: { 'x-parent-id-token': 'tok-verified-email' }
-  }, res);
-  assert.equal(res.statusCode, 200);
-  assert.equal(res.body.ok, true);
+    path: '/api/local/netguard',
+    body: { householdCode: 'HERO42', action: 'remove-all' },
+    headers: { 'x-parent-id-token': 'tok-non-member' },
+    socket: { remoteAddress: '192.168.1.71' }
+  }, unknownRes);
+  const { service: otherHousehold } = makeService({ nowRef, env: { HOUSEHOLD_CODES: 'HERO42,GHOST9' }, ...admin });
+  const ghostRes = fakeRes();
+  await otherHousehold.handleRequest({ ...lanReq({ householdCode: 'GHOST9', action: 'remove-all' }), headers: { 'x-parent-id-token': 'tok-session-ok' } }, ghostRes);
+  assert.equal(ghostRes.statusCode, unknownRes.statusCode);
+  assert.deepEqual(ghostRes.body, unknownRes.body, 'no household-existence oracle');
 
   // 6. Bedtime action from child's device still works without parent token and never exposes devices
   assert.equal(requiresParentAuth({ action: 'bedtime', heroId: 'h_nova', includeDevices: true }), false);
@@ -619,6 +640,55 @@ await test('Bedtime Sanctuary sends "bedtime" once per evening, never in the mor
   assert.deepEqual(sent.map(([a, p]) => [a, p.heroId]), [['bedtime', 'h_nova'], ['bedtime', 'h_milo']]);
 });
 
+await test('NETGUARD_ADMIN_AUTH gives only the NetGuard check Admin credentials (App Hosting); household reads stay REST', async () => {
+  const hosting = { NETGUARD_ADMIN_AUTH: '1', VITE_FIREBASE_PROJECT_ID: 'little-heroes-quest-8842' };
+  const pi = { GOOGLE_APPLICATION_CREDENTIALS: '/home/pi/key.json', VITE_FIREBASE_PROJECT_ID: 'little-heroes-quest-8842' };
+  resetAdminDbForTests();
+  try {
+    // Household reads are NOT switched to the Admin SDK by the NetGuard flag.
+    assert.equal(adminReaderEnabled(hosting), false, 'household reader keeps REST on App Hosting');
+    assert.equal(await getAdminDb(hosting), null, 'getAdminDb stays null with only NETGUARD_ADMIN_AUTH');
+    assert.equal(await getAdminAuth(hosting), null, 'getAdminAuth stays null with only NETGUARD_ADMIN_AUTH');
+    // The NetGuard parent check does get Admin Auth + Firestore (Application Default Credentials).
+    assert.equal(netGuardAdminEnabled(hosting), true);
+    assert.ok(await getNetGuardAdminAuth(hosting), 'NetGuard Admin Auth available with only NETGUARD_ADMIN_AUTH');
+    assert.ok(await getNetGuardAdminDb(hosting), 'NetGuard Admin Firestore available with only NETGUARD_ADMIN_AUTH');
+    for (const off of ['', '0', 'false', 'no']) assert.equal(netGuardAdminEnabled({ NETGUARD_ADMIN_AUTH: off }), false);
+    // Pi: the key file still enables both, exactly as before.
+    assert.equal(netGuardAdminEnabled(pi), true);
+    assert.equal(adminReaderEnabled(pi), true);
+    // Local dev (neither): no Admin SDK, NetGuard fails closed.
+    assert.equal(netGuardAdminEnabled({}), false);
+    assert.equal(await getNetGuardAdminAuth({}), null);
+    assert.equal(await getNetGuardAdminDb({}), null);
+
+    // The service's default lookup uses the NetGuard opt-in: without it, fail closed with the
+    // Admin-credentials error; with it, the check runs (and asks for the parent's sign-in).
+    const nowRef = { t: at('16:00') };
+    const sent = [];
+    const fetchImpl = async (url, init) => { sent.push([url, init]); return { ok: true, status: 200, json: async () => ({ configured: true }) }; };
+    const relayEnv = { PI_RELAY_URL: 'https://meshlink.tail9d175a.ts.net/pi-voice', PI_RELAY_TOKEN: 't'.repeat(32), NETGUARD_FILE: '/nonexistent/x.json' };
+    const closed = createNetGuardService({ env: { ...relayEnv, VITE_FIREBASE_PROJECT_ID: 'little-heroes-quest-8842' }, fetchImpl, now: () => nowRef.t });
+    if (closed.config.local) return; // running on a machine that really has Pi-hole
+    let res = fakeRes();
+    await closed.handleRequest({ path: '/api/netguard', body: { householdCode: 'HERO42', action: 'remove-all' }, headers: {}, socket: {} }, res);
+    assert.equal(res.statusCode, 403);
+    assert.match(res.body.error, /Admin credentials/);
+    const opened = createNetGuardService({ env: { ...relayEnv, ...hosting }, fetchImpl, now: () => nowRef.t });
+    res = fakeRes();
+    await opened.handleRequest({ path: '/api/netguard', body: { householdCode: 'HERO42', action: 'remove-all' }, headers: {}, socket: {} }, res);
+    assert.equal(res.statusCode, 401, 'Admin auth available on App Hosting: asks for the parent sign-in instead of failing closed');
+    assert.equal(res.body.authRequired, true);
+    assert.equal(sent.length, 0, 'nothing relayed without a verified parent');
+  } finally {
+    resetAdminDbForTests();
+  }
+  // apphosting.yaml sets the flag for the runtime only.
+  const yaml = readFileSync(new URL('../apphosting.yaml', import.meta.url), 'utf8').replace(/\r\n/g, '\n');
+  assert.match(yaml, /\n  - variable: NETGUARD_ADMIN_AUTH\n    value: "1"\n    availability:\n      - RUNTIME\n/);
+  assert.doesNotMatch(yaml, /HOUSEHOLD_READER/, 'App Hosting household reads stay on REST');
+});
+
 await test('client needs the household code, attaches X-Parent-Id-Token, and propagates 401/403 authRequired', async () => {
   const noCode = await netGuardRequest('status', {}, { state: {}, fetchImpl: async () => { throw new Error('no call'); } });
   assert.equal(noCode.configured, false);
@@ -660,6 +730,18 @@ await test('client needs the household code, attaches X-Parent-Id-Token, and pro
   });
   assert.equal(expired.status, 403);
   assert.equal(expired.authRequired, true);
+});
+
+await test('an expired or missing parent session locks the Parent Panel with the expired notice', () => {
+  store.isParentSessionUnlocked = true;
+  store.parentLockReason = null;
+  assert.equal(_handleParentAuthExpiredForTests({ configured: true, ok: false, authRequired: false, error: 'Unknown household' }), false);
+  assert.equal(store.isParentSessionUnlocked, true, 'non-auth errors do not lock');
+  assert.equal(_handleParentAuthExpiredForTests({ configured: true, ok: false, authRequired: true, error: 'Parent session expired. Please re-enter your PIN.' }), true);
+  assert.equal(store.isParentSessionUnlocked, false);
+  // The card is unmounted when the panel locks, so the PIN modal carries the reason itself.
+  assert.equal(store.parentLockReason, 'expired');
+  store.parentLockReason = null;
 });
 
 await test('Parent Portal card shows each tablet, its status and the setup steps', () => {
