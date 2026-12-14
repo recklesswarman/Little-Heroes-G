@@ -16,6 +16,7 @@ import {
   registerPasskey,
   removePasskey,
   listPasskeys,
+  fetchPasskeys,
   isPasskeySupported,
   getCurrentRpId
 } from '../services/passkeyClient.js';
@@ -4909,11 +4910,20 @@ export function attachParentPortalListeners() {
         await removePasskey(credentialId, { code: currentHouseholdCode || undefined });
         Sound.fanfare();
         enrolledPasskeys = enrolledPasskeys.filter((pk) => pk.id !== credentialId);
-        const currentRpId = getCurrentRpId();
-        const remainingForRp = enrolledPasskeys.filter(
-          (pk) => String(pk.rpId || '').toLowerCase() === currentRpId
-        );
-        if (enrolledPasskeys.length === 0 || remainingForRp.length === 0) {
+        // Fingerprint unlock is a household setting: only switch it off when no parent has a
+        // passkey left for this site (the list above only holds this parent's own).
+        let householdLeftForRp = 0;
+        try {
+          ({ householdPasskeyCount: householdLeftForRp } = await fetchPasskeys({
+            rpId: getCurrentRpId(),
+            code: currentHouseholdCode || undefined
+          }));
+        } catch {
+          householdLeftForRp = enrolledPasskeys.filter(
+            (pk) => String(pk.rpId || '').toLowerCase() === getCurrentRpId()
+          ).length;
+        }
+        if (householdLeftForRp === 0) {
           store.updateParentSettings({ biometricsEnabled: false });
         }
         passkeyActionFeedback = {

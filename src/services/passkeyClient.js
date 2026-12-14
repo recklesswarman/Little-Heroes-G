@@ -66,13 +66,23 @@ export function getCurrentRpId() {
   return String(_rpContext().rpId || '').trim().toLowerCase();
 }
 
-export async function listPasskeys({ rpId, code } = {}) {
+/**
+ * The signed-in user's own passkeys (the server only lists a passkey to the user who registered
+ * it) and how many passkeys the whole household has for the site.
+ */
+export async function fetchPasskeys({ rpId, code } = {}) {
   const args = {};
   if (rpId) args.rpId = String(rpId).trim().toLowerCase();
   const opts = { queueOnNetworkError: false, silent: true };
   if (code) opts.code = code;
   const res = await ledgerClient.run('listPasskeys', args, opts);
-  return Array.isArray(res?.passkeys) ? res.passkeys : [];
+  const passkeys = Array.isArray(res?.passkeys) ? res.passkeys : [];
+  const count = Number(res?.householdPasskeyCount);
+  return { passkeys, householdPasskeyCount: Number.isFinite(count) ? count : passkeys.length };
+}
+
+export async function listPasskeys(opts = {}) {
+  return (await fetchPasskeys(opts)).passkeys;
 }
 
 export async function registerPasskey(label = 'Parent Device', { code } = {}) {

@@ -62,7 +62,8 @@ await test('initNewHousehold calls createHousehold when online and sets authorit
 
   const res = await store.initNewHousehold({
     familyName: 'Test Hero Family',
-    childName: 'Nova'
+    childName: 'Nova',
+    parentUser: { uid: 'google_parent_uid', email: 'parent@example.com', displayName: 'Parent', isAnonymous: false }
   });
 
   assert.equal(res.success, true);
@@ -77,6 +78,25 @@ await test('initNewHousehold calls createHousehold when online and sets authorit
   assert.equal(store.getState().parentSettings.biometricsEnabled, false);
 });
 
+// 2b. A guest / anonymous sign-in keeps the old legacy bootstrap: in a ledger household only a
+// real parent account can ever be made a parent, so an anonymous creator would lock parents out.
+await test('initNewHousehold stays legacy (no createHousehold call) without a real parent account', async () => {
+  for (const parentUser of [undefined, { uid: 'anon_uid', isAnonymous: true }]) {
+    const calls = [];
+    walletService.setLedgerMode('legacy');
+    store.state.household = { ...(store.state.household || {}), parentUser: undefined };
+    ledgerClient.setCallableForTest(async (payload) => {
+      calls.push(payload);
+      return { created: true, code: payload.code };
+    });
+    const res = await store.initNewHousehold({ familyName: 'Guest Family', childName: 'Kit', parentUser });
+    assert.equal(res.success, true);
+    assert.equal(res.ledgerMode, 'legacy');
+    assert.equal(calls.filter((c) => c.action === 'createHousehold').length, 0, 'no ledger household for an anonymous creator');
+    assert.match(res.syncCode, /^HERO-[A-Z0-9]{8}$/i, 'full-strength household code');
+  }
+});
+
 // 3. initNewHousehold offline / unreachable -> falls back to legacy mode without blocking
 await test('initNewHousehold falls back to legacy mode when server is unreachable', async () => {
   ledgerClient.setCallableForTest(async () => {
@@ -87,7 +107,8 @@ await test('initNewHousehold falls back to legacy mode when server is unreachabl
 
   const res = await store.initNewHousehold({
     familyName: 'Offline Family',
-    childName: 'Rex'
+    childName: 'Rex',
+    parentUser: { uid: 'google_parent_uid', email: 'parent@example.com', isAnonymous: false }
   });
 
   assert.equal(res.success, true);
@@ -208,6 +229,18 @@ await test('ParentLockModal shows and selects Fingerprint tab when authoritative
   const html = await openLockModal();
   assert.ok(html.includes('data-auth-tab="fingerprint"'), 'Fingerprint tab should be visible');
   assert.ok(html.includes('Scan Fingerprint / Face ID'), 'Fingerprint tab should be active by default');
+  closeParentModal();
+});
+
+await test("ParentLockModal offers Fingerprint when another parent's passkey exists for the site (owner-only list)", async () => {
+  walletService.setLedgerMode('authoritative');
+  store.state.parentSettings.biometricsEnabled = true;
+  ledgerClient.setCallableForTest(async (payload) => {
+    if (payload.action === 'listPasskeys') return { passkeys: [], householdPasskeyCount: 1 };
+    return {};
+  });
+  const html = await openLockModal();
+  assert.ok(html.includes('data-auth-tab="fingerprint"'), 'Fingerprint tab should be visible');
   closeParentModal();
 });
 

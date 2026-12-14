@@ -9771,13 +9771,20 @@ class Store {
       this.state.parentSettings.biometricsEnabled = false;
     }
 
-    // Bootstrap new households directly in authoritative ledger mode when online.
+    // Bootstrap new households directly in authoritative ledger mode when online and signed in
+    // with a real parent account. In a ledger household only the ledger Function can change who
+    // the parents are, and it only accepts a real account: a household created from an anonymous
+    // (guest / family tablet) sign-in would have no parent who could ever manage it, and a later
+    // Google sign-in gets a new uid. Those households start in legacy mode, as before.
     // If offline or Cloud Functions / Auth cannot be reached, fall back to legacy mode
     // so onboarding is never blocked.
     let activeCode = randomCode;
     let authoritativeCreated = false;
     const isOffline = typeof navigator !== 'undefined' && navigator.onLine === false;
-    if (!isOffline) {
+    const hasRealParentAccount = Boolean(
+      user && user.uid && user.isAnonymous !== true && !String(user.uid).startsWith('parent_')
+    );
+    if (!isOffline && hasRealParentAccount) {
       let timeZone = 'America/New_York';
       try {
         timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone || timeZone;
@@ -9819,7 +9826,8 @@ class Store {
         } catch (err) {
           const errCode = String(err?.code || '').replace(/^functions\//, '');
           if (errCode === 'already-exists' && attempt < 2) {
-            activeCode = `HERO-${secureRandomInteger(1000, 9999)}`;
+            // Same strength as the first code: the household code is what devices join with.
+            activeCode = `HERO-${generateHouseholdCodeSuffix(8)}`;
             continue;
           }
           console.warn('[store] createHousehold unavailable; falling back to legacy mode:', err?.code || err?.message || err);

@@ -3,7 +3,7 @@ import { Sound } from '../audio/sfx.js';
 import {
   isPlatformPasskeyAvailable,
   authenticateWithPasskey,
-  listPasskeys,
+  fetchPasskeys,
   getCurrentRpId
 } from '../services/passkeyClient.js';
 import { ledgerClient } from '../services/ledgerClient.js';
@@ -307,8 +307,9 @@ export function initParentLockModal() {
         store.getState().household?.syncCode || ledgerClient.getActiveHouseholdCode() || ''
       ).trim().toUpperCase();
       try {
-        const enrolled = await listPasskeys({ rpId: getCurrentRpId(), code: householdCode || undefined });
-        hasEnrolledPasskey = Array.isArray(enrolled) && enrolled.length > 0;
+        // Any parent's passkey for this site can unlock here (not only this device user's own).
+        const { householdPasskeyCount } = await fetchPasskeys({ rpId: getCurrentRpId(), code: householdCode || undefined });
+        hasEnrolledPasskey = householdPasskeyCount > 0;
       } catch {
         hasEnrolledPasskey = false;
       }

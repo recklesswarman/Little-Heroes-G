@@ -540,7 +540,7 @@ async function executeLedgerAction(
     return handleRemovePasskey(db, code, auth, args, nowMs);
   }
   if (action === "listPasskeys") {
-    return handleListPasskeys(db, code, auth, args);
+    return handleListPasskeys(db, code, auth, args, nowMs);
   }
 
   // --- Household creation ---
