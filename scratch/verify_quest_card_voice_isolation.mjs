@@ -177,6 +177,7 @@ const habitProofBtn = document.querySelector('.habit-proof-btn');
 const taskProofBtn = document.querySelector('.task-proof-btn');
 if (habitProofBtn) habitProofBtn.click();
 if (taskProofBtn) taskProofBtn.click();
+await new Promise((resolve) => setTimeout(resolve, 0));
 assert(photoModalCalls >= 1, 'Tapping Photo +5 buttons opens chorePhotoProofModal');
 assert(habitToggleCalls === 0 && taskToggleCalls === 0, 'Photo proof buttons do not trigger instant chore completion');
 
