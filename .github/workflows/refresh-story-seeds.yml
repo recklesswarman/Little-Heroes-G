@@ -9,17 +9,20 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write
-  pull-requests: write
+  contents: read
 
 concurrency:
   group: refresh-story-seeds
   cancel-in-progress: false
 
 jobs:
-  refresh:
+  prepare:
+    permissions:
+      contents: read
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    outputs:
+      changed: ${{ steps.diff.outputs.changed }}
     env:
       # No secrets at job level: only the "Gather seeds" step below gets the API key, so dependency installs,
       # tests and the build never see it.
@@ -47,10 +50,49 @@ jobs:
           npm test
           npm run build
           cd functions && npm ci && npm run lint && npm run build
-      - name: Open pull request
+      - name: Stage refreshed seed files
         if: steps.diff.outputs.changed == 'true'
+        run: |
+          stage="$RUNNER_TEMP/seed-refresh-artifact"
+          rm -rf "$stage"
+          mkdir -p "$stage/shared/storyEngine" "$stage/functions/src"
+          cp shared/storyEngine/seedPoolReviewed.js "$stage/shared/storyEngine/seedPoolReviewed.js"
+          cp -R functions/src/storyEngine "$stage/functions/src/storyEngine"
+          cp "$SEED_REPORT_FILE" "$stage/seed-report.md"
+      - name: Upload refreshed seed artifact
+        if: steps.diff.outputs.changed == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: refreshed-story-seeds
+          path: ${{ runner.temp }}/seed-refresh-artifact
+          if-no-files-found: error
+          retention-days: 1
+
+  open-pr:
+    needs: prepare
+    if: needs.prepare.outputs.changed == 'true'
+    permissions:
+      contents: write
+      pull-requests: write
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Download refreshed seed artifact
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: refreshed-story-seeds
+          path: ${{ runner.temp }}/seed-refresh-artifact
+      - name: Apply refreshed seed files
+        run: |
+          stage="$RUNNER_TEMP/seed-refresh-artifact"
+          cp "$stage/shared/storyEngine/seedPoolReviewed.js" shared/storyEngine/seedPoolReviewed.js
+          rm -rf functions/src/storyEngine
+          cp -R "$stage/functions/src/storyEngine" functions/src/storyEngine
+      - name: Open pull request
         env:
           GH_TOKEN: ${{ github.token }}
+          SEED_REPORT_FILE: ${{ runner.temp }}/seed-refresh-artifact/seed-report.md
         run: |
           branch="seeds/refresh-$(date -u +%Y%m%d)"
           git config user.name "github-actions[bot]"
