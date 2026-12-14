@@ -291,7 +291,9 @@ const testFiles = [
   // Parallel fridge, calendar, and household fetches + in-flight deduplication:
   'scratch/verify_parallel_fetches.mjs',
   // Opt-in PR previews ("preview" label) and channel cleanup on close:
-  'scratch/verify_pr_preview_opt_in.mjs'
+  'scratch/verify_pr_preview_opt_in.mjs',
+  // Nightly security fix only reports alerts as fixed once npm audit agrees:
+  'scratch/verify_security_remediate_audit.mjs'
 ];
 
 const TIMEOUT_MS = 180000;
