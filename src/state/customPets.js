@@ -78,7 +78,8 @@ export function resolvePet(petList, id) {
           p &&
           (String(p.id) === idStr ||
             String(p.id).toLowerCase() === lower ||
-            (p.key && p.key.toLowerCase() === lower))
+            // A synced custom pet's key may not be a string.
+            (p.key !== undefined && p.key !== null && String(p.key).toLowerCase() === lower))
       );
       if (listMatch) return listMatch;
     }

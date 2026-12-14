@@ -2,11 +2,18 @@ import { store, PET_PRICE_COINS } from '../state/store.js';
 import { PETS_DATABASE } from '../data/petsData.js';
 import { Sound } from '../audio/sfx.js';
 import { escapeHtml } from '../utils/escapeHtml.js';
+import { safeImageUrl } from '../utils/safeImageUrl.js';
 import { speakRex } from '../services/voiceService.js';
 import { preserveScrollPosition } from '../utils/scrollPreserve.js';
 import { customPetsForHero, isCustomPet } from '../state/customPets.js';
 
 let activeElementFilter = 'All';
+
+// A Parent Studio pet's key is synced data and becomes part of an image path.
+function safePetKey(key) {
+  const k = String(key ?? '').trim();
+  return /^[a-z0-9_-]{1,40}$/i.test(k) ? k : 'rex';
+}
 
 export function renderPetSelectionModal() {
   const state = store.getState();
@@ -15,7 +22,7 @@ export function renderPetSelectionModal() {
   if (!modal || !modal.isOpen) return '';
 
   const hero = state.selectedHero || {};
-  const heroCoins = Number(hero.coins || 0);
+  const heroCoins = Math.max(0, Number(hero.coins) || 0);
   const unlockedIds = (hero.unlockedPetIds || []).map(String);
   const activePetId = String(hero.activePetId || unlockedIds[0] || '1');
   const modalType = modal.type || 'starter'; // 'starter', 'second_pet', 'third_pet', 'switch'
@@ -201,7 +208,7 @@ export function renderPetSelectionModal() {
                     <div class="w-24 h-24 rounded-full bg-surface-container-lowest border-2 ${
                       isLocked ? 'border-amber-400/40' : 'border-surface-container-highest'
                     } flex items-center justify-center p-2 shadow-inner group-hover:scale-105 transition-transform relative">
-                      <img class="w-full h-full object-contain drop-shadow-md ${isLocked ? 'grayscale opacity-50' : ''}" src="${escapeHtml(pet.avatar || `assets/pets/${pet.key || 'rex'}.webp`)}" alt="${escapeHtml(pet.name)}" />
+                      <img class="w-full h-full object-contain drop-shadow-md ${isLocked ? 'grayscale opacity-50' : ''}" src="${escapeHtml(safeImageUrl(pet.avatar, `assets/pets/${safePetKey(pet.key)}.webp`))}" alt="${escapeHtml(pet.name)}" />
                       ${isLocked ? '<span class="material-symbols-outlined absolute text-3xl text-amber-300 drop-shadow-md pointer-events-none">lock</span>' : ''}
                     </div>
 
@@ -219,7 +226,7 @@ export function renderPetSelectionModal() {
                   </div>
 
                   <!-- Choose / Unlock Pet Button -->
-                  <button data-choose-pet-id="${pet.id}" class="choose-pet-btn w-full ${btnClass} font-headline text-xs font-black py-2.5 px-3 rounded-xl chunky-btn flex items-center justify-center gap-1.5 transition-all">
+                  <button data-choose-pet-id="${escapeHtml(pet.id)}" class="choose-pet-btn w-full ${btnClass} font-headline text-xs font-black py-2.5 px-3 rounded-xl chunky-btn flex items-center justify-center gap-1.5 transition-all">
                     <span class="material-symbols-outlined text-base">${btnIcon}</span>
                     <span>${btnLabel}</span>
                   </button>

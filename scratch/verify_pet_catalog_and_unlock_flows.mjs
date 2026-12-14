@@ -18,6 +18,10 @@ import { renderPetDetailView } from '../src/views/PetDetailView.js';
 import { renderPetLockerModal } from '../src/components/PetLockerModal.js';
 import { storyPetFor } from '../src/services/storySheetLook.js';
 import { buildChildStoryContext } from '../src/services/bedtimeStoryService.js';
+import { preloadDeferredCatalogs, DEFERRED_CATALOG_KEYS, getCatalog } from '../src/state/storeCatalogs.js';
+import { escapeHtml } from '../src/utils/escapeHtml.js';
+import { walletService } from '../src/services/walletService.js';
+import { ledgerClient } from '../src/services/ledgerClient.js';
 
 let failures = 0;
 function check(name, fn) {
@@ -222,6 +226,173 @@ check('Profile hero cards, Pet Detail, Pet Locker, Story Sheet, and Bedtime Stor
   assert.equal(storyPetFor(s.selectedHero).name, CUSTOM_NAME, 'Story Sheet companion did not resolve custom pet');
   assert.equal(buildChildStoryContext(s.selectedHero.id).activePet.name, CUSTOM_NAME, 'Bedtime Story context did not resolve custom pet');
 });
+
+check('buying a locked pet twice charges once; owned, unknown, and Studio pets are never charged', () => {
+  const s = store.getState();
+  s.selectedHero.coins = 400;
+  s.selectedHero.activePetId = '1';
+  s.selectedHero.unlockedPetIds = ['1', CUSTOM_ID];
+  assert.equal(store.buyPet('4'), true);
+  assert.equal(s.selectedHero.coins, 400 - PET_PRICE_COINS);
+  assert.equal(store.buyPet('4'), true, 'second tap equips the now-owned pet');
+  assert.equal(s.selectedHero.coins, 400 - PET_PRICE_COINS, 'second tap charged again');
+  assert.equal(s.selectedHero.unlockedPetIds.filter((id) => String(id) === '4').length, 1, 'pet id added twice');
+
+  const before = s.selectedHero.coins;
+  assert.equal(store.buyPet('missing_pet_999'), false, 'unknown pet id was sold');
+  assert.equal(store.buyPet('REX'), false, 'a key/case variant id was sold as a new pet');
+  assert.equal(store.buyPet(CUSTOM_ID), true, 'owned Studio pet should just equip');
+  // A Studio pet that only an old save kept inside state.pets is still a gift, never sold.
+  const legacyOnly = { id: 'ai_pet_legacy_only', name: 'Legacy Pup', isCustom: true, archetype: 'beast' };
+  s.pets = [...s.pets, legacyOnly];
+  assert.equal(store.buyPet('ai_pet_legacy_only'), false, 'Studio pet found only in state.pets was sold');
+  s.pets = s.pets.filter((pet) => pet.id !== 'ai_pet_legacy_only');
+  assert.equal(s.selectedHero.coins, before, 'coins changed on a refused purchase');
+});
+
+check('a locked pet cannot be equipped for free from the switch modal or setActivePet', () => {
+  const s = store.getState();
+  s.selectedHero.coins = 0;
+  s.selectedHero.activePetId = '1';
+  s.selectedHero.unlockedPetIds = ['1'];
+  assert.equal(store.setActivePet('6'), false);
+  assert.equal(String(s.selectedHero.activePetId), '1');
+  s.petSelectionModal = { isOpen: true, type: 'switch' };
+  document.body.setMockHtml(renderPetSelectionModal());
+  attachPetSelectionModalListeners();
+  const btn = document.querySelectorAll('.choose-pet-btn').find((b) => b.getAttribute('data-choose-pet-id') === '6');
+  assert.ok(btn, 'locked pet button missing');
+  btn.click();
+  assert.equal(String(s.selectedHero.activePetId), '1', 'locked pet was equipped without paying');
+  assert.ok(!s.selectedHero.unlockedPetIds.map(String).includes('6'), 'locked pet was unlocked for free');
+  s.petSelectionModal = { isOpen: false };
+  s.rewardModal = null;
+});
+
+check('resolution never crashes on a missing pet or odd synced pet data', () => {
+  assert.equal(resolvePet(undefined, 'missing_pet_999').id, PETS_DATABASE[0].id);
+  assert.equal(resolvePet([], undefined).id, PETS_DATABASE[0].id);
+  assert.equal(resolvePet([null, { id: 'x', key: 42 }], '42').id, 'x', 'numeric key crashed or did not match');
+  const s = store.getState();
+  const prevActive = s.selectedHero.activePetId;
+  s.selectedHero.activePetId = 'pet_that_was_deleted';
+  assert.equal(store.getActivePet().id, PETS_DATABASE[0].id, 'missing active pet should fall back to Rex');
+  s.petLockerModal = { isOpen: true, petId: 'pet_that_was_deleted' };
+  assert.ok(renderPetLockerModal().includes('Pet Dressing Room'), 'Pet Locker crashed on a missing pet');
+  s.petLockerModal = { isOpen: false };
+  s.selectedPetDetailId = 'pet_that_was_deleted';
+  assert.ok(typeof renderPetDetailView() === 'string');
+  s.selectedHero.activePetId = prevActive;
+});
+
+check('Studio pet fields are escaped and image URLs checked in the switch modal and Pet Locker', () => {
+  const s = store.getState();
+  const evilId = 'ai_pet_evil" data-xss-canary="id';
+  const evil = {
+    id: evilId,
+    name: '<img src=x data-xss-canary="name">',
+    key: '"><svg data-xss-canary="key">',
+    avatar: 'https://example.invalid/p.png" data-xss-canary="avatar',
+    title: '<b data-xss-canary="title">t</b>',
+    backstory: '<i data-xss-canary="story">s</i>',
+    habitBonus: '<u data-xss-canary="bonus">b</u>',
+    element: '<s data-xss-canary="elem">e</s>',
+    isCustom: true,
+    archetype: 'beast',
+    targetChildProfile: 'all'
+  };
+  s.customPets = [...s.customPets, evil];
+  s.pets = [...s.pets, evil];
+  s.selectedHero.unlockedPetIds = ['1', CUSTOM_ID, evilId];
+  s.selectedHero.activePetId = '1';
+  s.petSelectionModal = { isOpen: true, type: 'switch' };
+  const modalHtml = renderPetSelectionModal();
+  s.petLockerModal = { isOpen: true, petId: evilId };
+  s.equippedPetGearSlots = { ...(s.equippedPetGearSlots || {}), [evilId]: { hat: '<b data-xss-canary="hat">Hat</b>', cape: null, aura: null } };
+  const lockerHtml = renderPetLockerModal();
+  for (const [label, html] of [['switch modal', modalHtml], ['Pet Locker', lockerHtml]]) {
+    const leak = html.match(/<[^>]*\sdata-xss-canary="[^>]*>/);
+    assert.ok(!leak, `${label} let a synced Studio pet field break out of its text or attribute: ${leak?.[0]}`);
+    assert.ok(!html.includes('example.invalid/p.png'), `${label} rendered an unsafe avatar URL`);
+  }
+  assert.ok(modalHtml.includes(`data-choose-pet-id="${escapeHtml(evilId)}"`), 'switch modal pet id is escaped');
+  assert.ok(lockerHtml.includes(`data-switch-pet="${escapeHtml(evilId)}"`), 'Pet Locker switcher id is escaped');
+  assert.ok(modalHtml.includes('assets/pets/rex.webp'), 'unsafe Studio key/avatar falls back to the Rex image');
+  s.petSelectionModal = { isOpen: false };
+  s.petLockerModal = { isOpen: false };
+  s.customPets = s.customPets.filter((pet) => pet.id !== evilId);
+  s.pets = s.pets.filter((pet) => pet.id !== evilId);
+  s.selectedHero.unlockedPetIds = ['1', CUSTOM_ID];
+});
+
+// Pet resolution must not wait on the deferred (lazy) catalogs from main's two-stage
+// boot: the same answers before and after preloadDeferredCatalogs() finishes.
+{
+  const snapshot = () => {
+    const all = store.getAllPets();
+    return JSON.stringify([
+      all.length,
+      resolvePet(all, CUSTOM_ID)?.name,
+      resolvePet(all, 'missing_pet_999')?.id,
+      store.getActivePet()?.id,
+      storyPetFor(store.getState().selectedHero)?.id
+    ]);
+  };
+  const before = snapshot();
+  await preloadDeferredCatalogs();
+  check('pet resolution is the same before and after the deferred catalogs load', () => {
+    assert.ok(DEFERRED_CATALOG_KEYS.every((key) => getCatalog(key)), 'deferred catalogs did not finish loading');
+    assert.equal(snapshot(), before);
+  });
+}
+
+// Ledger mode: store.buyPet runs in a shadow and the bridge sends the purchase.
+{
+  const calls = [];
+  // Profile saves go to Firestore: capture them here so this test never writes anywhere.
+  const profileWrites = [];
+  const realUpdateProfile = ledgerClient.updateHeroProfileFields;
+  ledgerClient.updateHeroProfileFields = async (code, heroId, fields) => { profileWrites.push({ heroId, fields }); };
+  walletService._resetForTest();
+  ledgerClient._resetForTest();
+  ledgerClient.setActiveHouseholdCode('TESTFAM');
+  ledgerClient.setCallableForTest(async (payload) => { calls.push(payload); return { ok: true }; });
+  const s = store.getState();
+  const heroId = String(s.selectedHero.id);
+  walletService.setLedgerMode('authoritative');
+  walletService._injectSnapshotForTest({
+    wallets: { [heroId]: { version: 1, balances: { HABIT_TOKENS: 500, GOLD_POINTS: 0, HERO_XP: 0 } } },
+    heroes: [{ id: heroId, name: s.selectedHero.name, activePetId: '1' }],
+    approvals: [],
+    inventory: [],
+    fromCache: false
+  });
+  s.selectedHero.coins = 500;
+  s.selectedHero.activePetId = '1';
+  s.selectedHero.unlockedPetIds = ['1', CUSTOM_ID];
+  const settle = async () => { try { await store.__lastLedgerOp; } catch { /* reverted */ } };
+  const purchases = () => calls.filter((c) => c.action === 'purchase' && c.args?.kind === 'pet');
+
+  store.buyPet('8');
+  await settle();
+  const firstCount = purchases().length;
+  store.buyPet('8');
+  await settle();
+  store.buyPet(CUSTOM_ID);
+  await settle();
+  store.buyPet('missing_pet_999');
+  await settle();
+  check('ledger mode: one purchase per locked pet; owned/unknown pets send no purchase', () => {
+    assert.equal(firstCount, 1, 'locked pet purchase was not sent to the ledger');
+    assert.equal(purchases().length, 1, 'an owned, repeated, or unknown pet sent another purchase');
+    assert.equal(purchases()[0].args.itemId, '8');
+    assert.ok(profileWrites.some((w) => String(w.fields?.activePetId) === CUSTOM_ID), 'equipping an owned pet was not saved');
+  });
+  ledgerClient.updateHeroProfileFields = realUpdateProfile;
+  ledgerClient.setCallableForTest(null);
+  walletService._resetForTest();
+  ledgerClient._resetForTest();
+}
 
 if (failures > 0) {
   console.error(`\n❌ ${failures} check(s) failed.`);
