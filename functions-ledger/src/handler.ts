@@ -84,6 +84,88 @@ async function applyExtraWrites(
   }
 }
 
+interface LedgerPlanResult {
+  error?: string;
+  txnDoc: Record<string, unknown>;
+  walletAfter: Record<string, unknown>;
+  extraWrites?: Array<{ collection: string; docId: string; op: string; data?: Record<string, unknown> }>;
+}
+
+interface PreparedLedgerTransaction<TCtx> {
+  txnId: string;
+  txnRef: FirebaseFirestore.DocumentReference;
+  walletRef: FirebaseFirestore.DocumentReference;
+  existing: FirebaseFirestore.DocumentSnapshot;
+  wSnap: FirebaseFirestore.DocumentSnapshot;
+  ctx: TCtx;
+}
+
+type ReadLedgerTransactionResult<TCtx> =
+  | { earlyResult: Record<string, unknown> }
+  | PreparedLedgerTransaction<TCtx>;
+
+function earlyTransactionResult(earlyResult: Record<string, unknown>): { earlyResult: Record<string, unknown> } {
+  return { earlyResult };
+}
+
+interface RunIdempotentLedgerTransactionOptions<TCtx> {
+  requireWallet?: boolean;
+  includeTxnDoc?: boolean;
+  read: (tx: Transaction) => Promise<ReadLedgerTransactionResult<TCtx>>;
+  plan: (prepared: PreparedLedgerTransaction<TCtx>) => LedgerPlanResult;
+  afterWalletWrite?: (
+    tx: Transaction,
+    prepared: PreparedLedgerTransaction<TCtx>,
+    res: LedgerPlanResult
+  ) => void;
+}
+
+async function runIdempotentLedgerTransaction<TCtx>(
+  db: Firestore,
+  hRef: FirebaseFirestore.DocumentReference,
+  options: RunIdempotentLedgerTransactionOptions<TCtx>
+): Promise<Record<string, unknown>> {
+  const requireWallet = options.requireWallet !== false;
+  return db.runTransaction(async (tx) => {
+    const readRes = await options.read(tx);
+    if ("earlyResult" in readRes) {
+      return readRes.earlyResult;
+    }
+
+    const { txnId, txnRef, walletRef, existing, wSnap } = readRes;
+    if (existing.exists) {
+      return { alreadyDone: true, wallet: wSnap.data(), txnId };
+    }
+    if (requireWallet && !wSnap.exists) {
+      throw new HttpsError("not-found", "Wallet not found");
+    }
+
+    const res = options.plan(readRes);
+    if (res.error) {
+      throw new HttpsError("failed-precondition", res.error);
+    }
+
+    tx.create(txnRef, res.txnDoc);
+    tx.set(walletRef, res.walletAfter);
+    if (options.afterWalletWrite) {
+      options.afterWalletWrite(tx, readRes, res);
+    }
+    // Every successful core plan returns an extraWrites array (often empty).
+    // Anything else means the plan is broken, so fail the whole transaction
+    // rather than commit the wallet change without its side writes.
+    if (res.extraWrites !== undefined && !Array.isArray(res.extraWrites)) {
+      throw new Error("Ledger plan returned malformed extraWrites");
+    }
+    if (res.extraWrites && res.extraWrites.length > 0) {
+      await applyExtraWrites(tx, hRef, res.extraWrites);
+    }
+
+    return options.includeTxnDoc
+      ? { alreadyDone: false, wallet: res.walletAfter, txnId, txnDoc: res.txnDoc }
+      : { alreadyDone: false, wallet: res.walletAfter, txnId };
+  });
+}
+
 function parseCurvesSnapshot(snap: FirebaseFirestore.DocumentSnapshot): number[] {
   const arr = snap.data()?.heroCumXp;
   return Array.isArray(arr) && arr.length >= 2 ? arr : curvesMod.DEFAULT_HERO_CUM_XP_TABLE;
@@ -603,33 +685,31 @@ async function executeLedgerAction(
     const walletRef = hRef.collection("wallets").doc(heroId);
     const curvesRef = hRef.collection("ledger_config").doc("curves");
 
-    return db.runTransaction(async (tx) => {
-      const [existing, wSnap, curvesSnap] = await tx.getAll(txnRef, walletRef, curvesRef);
-      if (existing.exists) {
-        return { alreadyDone: true, wallet: wSnap.data() };
-      }
-      const curves = parseCurvesSnapshot(curvesSnap);
-      const res = core.plan("openWallet", {
+    return runIdempotentLedgerTransaction(db, hRef, {
+      requireWallet: false,
+      read: async (tx) => {
+        const [existing, wSnap, curvesSnap] = await tx.getAll(txnRef, walletRef, curvesRef);
+        return { txnId, txnRef, walletRef, existing, wSnap, ctx: { curvesSnap } };
+      },
+      plan: ({ ctx }) => core.plan("openWallet", {
         heroId,
         starting: (args.starting as Record<string, unknown>) || {},
-        curves,
+        curves: parseCurvesSnapshot(ctx.curvesSnap),
         txnId,
         now: nowIso,
         actor: { uid: auth.uid, deviceId, role: "parent" }
-      });
-      if (res.error) throw new HttpsError("failed-precondition", res.error);
-      tx.create(txnRef, res.txnDoc);
-      tx.set(walletRef, res.walletAfter);
-      const profile = (args.profile as Record<string, unknown>) || {};
-      tx.set(hRef.collection("heroes").doc(heroId), {
-        id: heroId,
-        name: String(profile.name || "Little Hero"),
-        role: String(profile.role || "Adventurer"),
-        avatar: String(profile.avatar || ""),
-        hq: profile.hq || { themeId: "dino_fortress", isNightMode: false, equippedFurniture: {} },
-        updatedAt: nowIso
-      });
-      return { alreadyDone: false, wallet: res.walletAfter, txnId };
+      }),
+      afterWalletWrite: (tx) => {
+        const profile = (args.profile as Record<string, unknown>) || {};
+        tx.set(hRef.collection("heroes").doc(heroId), {
+          id: heroId,
+          name: String(profile.name || "Little Hero"),
+          role: String(profile.role || "Adventurer"),
+          avatar: String(profile.avatar || ""),
+          hq: profile.hq || { themeId: "dino_fortress", isNightMode: false, equippedFurniture: {} },
+          updatedAt: nowIso
+        });
+      }
     });
   }
 
@@ -641,23 +721,18 @@ async function executeLedgerAction(
     const txnRef = hRef.collection("ledger_transactions").doc(txnId);
     const walletRef = hRef.collection("wallets").doc(heroId);
 
-    return db.runTransaction(async (tx) => {
-      const [existing, wSnap] = await tx.getAll(txnRef, walletRef);
-      if (existing.exists) {
-        return { alreadyDone: true, wallet: wSnap.data() };
-      }
-      if (!wSnap.exists) throw new HttpsError("not-found", "Wallet not found");
-      const res = core.plan("closeWallet", {
+    return runIdempotentLedgerTransaction(db, hRef, {
+      read: async (tx) => {
+        const [existing, wSnap] = await tx.getAll(txnRef, walletRef);
+        return { txnId, txnRef, walletRef, existing, wSnap, ctx: undefined };
+      },
+      plan: ({ wSnap }) => core.plan("closeWallet", {
         wallet: wSnap.data(),
         clientUuid,
         txnId,
         now: nowIso,
         actor: { uid: auth.uid, deviceId, role: "parent" }
-      });
-      if (res.error) throw new HttpsError("failed-precondition", res.error);
-      tx.create(txnRef, res.txnDoc);
-      tx.set(walletRef, res.walletAfter);
-      return { alreadyDone: false, wallet: res.walletAfter, txnId };
+      })
     });
   }
 
@@ -695,179 +770,196 @@ async function executeLedgerAction(
     const genericRuleRef = hRef.collection("reward_rules").doc(ids.sanitizeIdSegment(activityType, "activityType"));
     const specificRuleRef = specificRuleId ? hRef.collection("reward_rules").doc(specificRuleId) : null;
 
-    return db.runTransaction(async (tx) => {
-      let wSnap: FirebaseFirestore.DocumentSnapshot;
-      let householdConfigSnap: FirebaseFirestore.DocumentSnapshot;
-      let curvesSnap: FirebaseFirestore.DocumentSnapshot;
-      let lockSnap: FirebaseFirestore.DocumentSnapshot;
-      let specificSnap: FirebaseFirestore.DocumentSnapshot | null = null;
-      let genericSnap: FirebaseFirestore.DocumentSnapshot | null = null;
-      let existing: FirebaseFirestore.DocumentSnapshot;
-      let claimRef: FirebaseFirestore.DocumentReference | null = null;
-      let claimSnap: FirebaseFirestore.DocumentSnapshot | null = null;
-      let day: string;
-      let cycleId: string;
-      let txnId: string;
-      let txnRef: FirebaseFirestore.DocumentReference;
+    return runIdempotentLedgerTransaction(db, hRef, {
+      includeTxnDoc: true,
+      read: async (tx) => {
+        let wSnap: FirebaseFirestore.DocumentSnapshot;
+        let householdConfigSnap: FirebaseFirestore.DocumentSnapshot;
+        let curvesSnap: FirebaseFirestore.DocumentSnapshot;
+        let lockSnap: FirebaseFirestore.DocumentSnapshot;
+        let specificSnap: FirebaseFirestore.DocumentSnapshot | null = null;
+        let genericSnap: FirebaseFirestore.DocumentSnapshot | null = null;
+        let existing: FirebaseFirestore.DocumentSnapshot;
+        let claimRef: FirebaseFirestore.DocumentReference | null = null;
+        let claimSnap: FirebaseFirestore.DocumentSnapshot | null = null;
+        let day: string;
+        let cycleId: string;
+        let txnId: string;
+        let txnRef: FirebaseFirestore.DocumentReference;
 
-      const includeSpecific = Boolean(specificRuleRef && specificRuleRef.path !== genericRuleRef.path);
-      if (!isHabitOrTask && !isBrushBattle) {
-        // Non-habit/non-task/non-brush-battle activities know their cycleId and txnId upfront,
-        // so all required documents are fetched in 1 batched transaction wave.
-        cycleId = clientCycleId;
-        txnId = ids.activityTxnId(heroId, activityType, activityId, cycleId);
-        txnRef = hRef.collection("ledger_transactions").doc(txnId);
-        const wave1Refs: FirebaseFirestore.DocumentReference[] = [
-          walletRef,
-          householdConfigRef,
-          curvesRef,
-          lockRef,
-          txnRef,
-          genericRuleRef
-        ];
-        if (includeSpecific && specificRuleRef) {
-          wave1Refs.push(specificRuleRef);
-        }
-        const wave1Snaps = await tx.getAll(...wave1Refs);
-        wSnap = wave1Snaps[0];
-        householdConfigSnap = wave1Snaps[1];
-        curvesSnap = wave1Snaps[2];
-        lockSnap = wave1Snaps[3];
-        existing = wave1Snaps[4];
-        genericSnap = wave1Snaps[5];
-        specificSnap = includeSpecific ? wave1Snaps[6] : null;
-        day = formatDayInTimeZone(nowMs, parseTimeZoneSnapshot(householdConfigSnap));
-      } else {
-        // Wave 1: fetch all upfront documents in a single batch.
-        const wave1Refs: FirebaseFirestore.DocumentReference[] = [
-          walletRef,
-          householdConfigRef,
-          curvesRef,
-          lockRef
-        ];
-        if (isHabitOrTask) {
-          wave1Refs.push(specificRuleRef!);
-        } else {
-          wave1Refs.push(genericRuleRef);
+        const includeSpecific = Boolean(specificRuleRef && specificRuleRef.path !== genericRuleRef.path);
+        if (!isHabitOrTask && !isBrushBattle) {
+          // Non-habit/non-task/non-brush-battle activities know their cycleId and txnId upfront,
+          // so all required documents are fetched in 1 batched transaction wave.
+          cycleId = clientCycleId;
+          txnId = ids.activityTxnId(heroId, activityType, activityId, cycleId);
+          txnRef = hRef.collection("ledger_transactions").doc(txnId);
+          const wave1Refs: FirebaseFirestore.DocumentReference[] = [
+            walletRef,
+            householdConfigRef,
+            curvesRef,
+            lockRef,
+            txnRef,
+            genericRuleRef
+          ];
           if (includeSpecific && specificRuleRef) {
             wave1Refs.push(specificRuleRef);
           }
-        }
-        const wave1Snaps = await tx.getAll(...wave1Refs);
-        wSnap = wave1Snaps[0];
-        householdConfigSnap = wave1Snaps[1];
-        curvesSnap = wave1Snaps[2];
-        lockSnap = wave1Snaps[3];
-        if (isHabitOrTask) {
-          specificSnap = wave1Snaps[4];
+          const wave1Snaps = await tx.getAll(...wave1Refs);
+          wSnap = wave1Snaps[0];
+          householdConfigSnap = wave1Snaps[1];
+          curvesSnap = wave1Snaps[2];
+          lockSnap = wave1Snaps[3];
+          existing = wave1Snaps[4];
+          genericSnap = wave1Snaps[5];
+          specificSnap = includeSpecific ? wave1Snaps[6] : null;
+          day = formatDayInTimeZone(nowMs, parseTimeZoneSnapshot(householdConfigSnap));
         } else {
-          genericSnap = wave1Snaps[4];
-          specificSnap = includeSpecific ? wave1Snaps[5] : null;
+          // Wave 1: fetch all upfront documents in a single batch.
+          const wave1Refs: FirebaseFirestore.DocumentReference[] = [
+            walletRef,
+            householdConfigRef,
+            curvesRef,
+            lockRef
+          ];
+          if (isHabitOrTask) {
+            wave1Refs.push(specificRuleRef!);
+          } else {
+            wave1Refs.push(genericRuleRef);
+            if (includeSpecific && specificRuleRef) {
+              wave1Refs.push(specificRuleRef);
+            }
+          }
+          const wave1Snaps = await tx.getAll(...wave1Refs);
+          wSnap = wave1Snaps[0];
+          householdConfigSnap = wave1Snaps[1];
+          curvesSnap = wave1Snaps[2];
+          lockSnap = wave1Snaps[3];
+          if (isHabitOrTask) {
+            specificSnap = wave1Snaps[4];
+          } else {
+            genericSnap = wave1Snaps[4];
+            specificSnap = includeSpecific ? wave1Snaps[5] : null;
+          }
+
+          const timeZone = parseTimeZoneSnapshot(householdConfigSnap);
+          day = formatDayInTimeZone(nowMs, timeZone);
+          const specificRule = specificSnap?.exists ? specificSnap.data() : null;
+
+          // Habits and brushing are once per household day per kid. Any other chore that
+          // goes to a parent can be done again once the parent has approved or rejected
+          // the last one: the app sends each completion's own id, and the activity lock
+          // allows one waiting at a time. A client that sends just the day keeps the
+          // once-a-day rule.
+          const repeatSubmission = activityType === "task" &&
+            !ids.ONCE_A_DAY_CHORE_KEYS.has(lockKey) &&
+            Boolean(specificRule?.approvalGated || (Number(specificRule?.points) || 0) > 0) &&
+            clientCycleId !== "" && clientCycleId !== day;
+
+          // Once per household day per kid for habits, chores, and toothbrush battles.
+          // The server picks the cycle (the day, or the day plus the Needs Redo request
+          // after a parent rejects), so retries and repeat taps resolve to the same txn.
+          if (repeatSubmission) {
+            cycleId = `${day}_${ids.sanitizeIdSegment(clientCycleId, "cycleId").slice(0, 60)}`;
+          } else {
+            const redo = (wSnap.data()?.needsRedo || {})[lockKey];
+            cycleId = redo?.requestId ? `${day}_redo_${ids.sanitizeIdSegment(String(redo.requestId), "requestId")}` : day;
+            if (brushSlot) cycleId = `${cycleId}_${brushSlot}`;
+            claimRef = hRef.collection("daily_claims").doc(ids.activityLockDocId(heroId, `${lockKey}__${day}`));
+          }
+
+          txnId = ids.activityTxnId(heroId, activityType, activityId, cycleId);
+          txnRef = hRef.collection("ledger_transactions").doc(txnId);
+
+          // Wave 2: fetch dependent txnRef and optional daily claim doc together.
+          if (claimRef) {
+            [existing, claimSnap] = await tx.getAll(txnRef, claimRef);
+          } else {
+            existing = await tx.get(txnRef);
+          }
         }
 
-        const timeZone = parseTimeZoneSnapshot(householdConfigSnap);
-        day = formatDayInTimeZone(nowMs, timeZone);
-        const specificRule = specificSnap?.exists ? specificSnap.data() : null;
-
-        // Habits and brushing are once per household day per kid. Any other chore that
-        // goes to a parent can be done again once the parent has approved or rejected
-        // the last one: the app sends each completion's own id, and the activity lock
-        // allows one waiting at a time. A client that sends just the day keeps the
-        // once-a-day rule.
-        const repeatSubmission = activityType === "task" &&
-          !ids.ONCE_A_DAY_CHORE_KEYS.has(lockKey) &&
-          Boolean(specificRule?.approvalGated || (Number(specificRule?.points) || 0) > 0) &&
-          clientCycleId !== "" && clientCycleId !== day;
-
-        // Once per household day per kid for habits, chores, and toothbrush battles.
-        // The server picks the cycle (the day, or the day plus the Needs Redo request
-        // after a parent rejects), so retries and repeat taps resolve to the same txn.
-        if (repeatSubmission) {
-          cycleId = `${day}_${ids.sanitizeIdSegment(clientCycleId, "cycleId").slice(0, 60)}`;
-        } else {
+        if (!existing.exists && claimSnap?.exists) {
+          // Only a Needs Redo that came after today's claim reopens the habit.
           const redo = (wSnap.data()?.needsRedo || {})[lockKey];
-          cycleId = redo?.requestId ? `${day}_redo_${ids.sanitizeIdSegment(String(redo.requestId), "requestId")}` : day;
-          if (brushSlot) cycleId = `${cycleId}_${brushSlot}`;
-          claimRef = hRef.collection("daily_claims").doc(ids.activityLockDocId(heroId, `${lockKey}__${day}`));
+          const reopenedByRedo = Boolean(redo) && claimSnap.data()?.cycleId !== cycleId;
+          if (!reopenedByRedo) {
+            return earlyTransactionResult({
+              alreadyDone: true,
+              alreadyPaidToday: true,
+              wallet: wSnap.data(),
+              txnId: String(claimSnap.data()?.txnId || "")
+            });
+          }
         }
 
-        txnId = ids.activityTxnId(heroId, activityType, activityId, cycleId);
-        txnRef = hRef.collection("ledger_transactions").doc(txnId);
+        return {
+          txnId,
+          txnRef,
+          walletRef,
+          existing,
+          wSnap,
+          ctx: { curvesSnap, lockSnap, specificSnap, genericSnap, claimRef, day, cycleId }
+        };
+      },
+      plan: ({ txnId, wSnap, ctx }) => {
+        const curves = parseCurvesSnapshot(ctx.curvesSnap);
 
-        // Wave 2: fetch dependent txnRef and optional daily claim doc together.
-        if (claimRef) {
-          [existing, claimSnap] = await tx.getAll(txnRef, claimRef);
-        } else {
-          existing = await tx.get(txnRef);
+        let ruleSnap = ctx.specificSnap;
+        if (!ruleSnap || !ruleSnap.exists) {
+          if (isHabitOrTask) {
+            throw new HttpsError("failed-precondition", `Missing reward rule for ${specificRuleId}`);
+          }
+          ruleSnap = ctx.genericSnap;
+        }
+        if (!ruleSnap || !ruleSnap.exists || ruleSnap.data()?.active === false) {
+          throw new HttpsError("failed-precondition", `Missing or inactive reward rule for ${activityType}`);
+        }
+
+        // Bonuses (streaks, pet gear, weekly challenges) arrive as what the app worked
+        // out; the server turns them into a buff on the rule's own amount, capped by
+        // the rule's maxBuffPercent, so a tablet can never pay more than that.
+        const rule = ruleSnap.data() || {};
+        const maxBuff = Math.max(0, Math.trunc(Number(rule.maxBuffPercent ?? 50)) || 0);
+        const buffFor = (explicit: unknown, observed: unknown, base: unknown): number => {
+          const fromArgs = Math.max(0, Math.trunc(Number(explicit)) || 0);
+          const fromObserved = observed === undefined || observed === null
+            ? 0
+            : curvesMod.buffPercentFromObserved(Math.max(0, Math.trunc(Number(base)) || 0), observed, maxBuff);
+          return Math.min(maxBuff, Math.max(fromArgs, fromObserved));
+        };
+
+        return core.plan("recordActivity", {
+          wallet: wSnap.data(),
+          rule,
+          activityType,
+          activityId,
+          cycleId: ctx.cycleId,
+          petId: args.petId ?? null,
+          buffPercentTokens: buffFor(args.buffPercentTokens, args.observedTokens, rule.tokens ?? 0),
+          buffPercentXp: buffFor(args.buffPercentXp, args.observedXp, rule.xp ?? 0),
+          day: ctx.day,
+          title: String(args.title || rawActivityId),
+          existingLock: ctx.lockSnap.exists ? ctx.lockSnap.data() : null,
+          lockTaskId: brushSlot,
+          curves,
+          txnId,
+          now: nowIso,
+          actor: { uid: auth.uid, deviceId, role: "device" }
+        });
+      },
+      afterWalletWrite: (tx, { txnId, ctx }) => {
+        if (ctx.claimRef) {
+          tx.set(ctx.claimRef, {
+            heroId,
+            lockKey,
+            day: ctx.day,
+            cycleId: ctx.cycleId,
+            txnId,
+            createdAt: nowIso
+          });
         }
       }
-
-      if (existing.exists) {
-        return { alreadyDone: true, wallet: wSnap.data(), txnId };
-      }
-      if (claimSnap?.exists) {
-        // Only a Needs Redo that came after today's claim reopens the habit.
-        const redo = (wSnap.data()?.needsRedo || {})[lockKey];
-        const reopenedByRedo = Boolean(redo) && claimSnap.data()?.cycleId !== cycleId;
-        if (!reopenedByRedo) {
-          return { alreadyDone: true, alreadyPaidToday: true, wallet: wSnap.data(), txnId: String(claimSnap.data()?.txnId || "") };
-        }
-      }
-
-      if (!wSnap.exists) throw new HttpsError("not-found", "Wallet not found");
-      const curves = parseCurvesSnapshot(curvesSnap);
-
-      let ruleSnap = specificSnap;
-      if (!ruleSnap || !ruleSnap.exists) {
-        if (isHabitOrTask) {
-          throw new HttpsError("failed-precondition", `Missing reward rule for ${specificRuleId}`);
-        }
-        ruleSnap = genericSnap;
-      }
-      if (!ruleSnap || !ruleSnap.exists || ruleSnap.data()?.active === false) {
-        throw new HttpsError("failed-precondition", `Missing or inactive reward rule for ${activityType}`);
-      }
-
-      // Bonuses (streaks, pet gear, weekly challenges) arrive as what the app worked
-      // out; the server turns them into a buff on the rule's own amount, capped by
-      // the rule's maxBuffPercent, so a tablet can never pay more than that.
-      const rule = ruleSnap.data() || {};
-      const maxBuff = Math.max(0, Math.trunc(Number(rule.maxBuffPercent ?? 50)) || 0);
-      const buffFor = (explicit: unknown, observed: unknown, base: unknown): number => {
-        const fromArgs = Math.max(0, Math.trunc(Number(explicit)) || 0);
-        const fromObserved = observed === undefined || observed === null
-          ? 0
-          : curvesMod.buffPercentFromObserved(Math.max(0, Math.trunc(Number(base)) || 0), observed, maxBuff);
-        return Math.min(maxBuff, Math.max(fromArgs, fromObserved));
-      };
-
-      const res = core.plan("recordActivity", {
-        wallet: wSnap.data(),
-        rule,
-        activityType,
-        activityId,
-        cycleId,
-        petId: args.petId ?? null,
-        buffPercentTokens: buffFor(args.buffPercentTokens, args.observedTokens, rule.tokens ?? 0),
-        buffPercentXp: buffFor(args.buffPercentXp, args.observedXp, rule.xp ?? 0),
-        day,
-        title: String(args.title || rawActivityId),
-        existingLock: lockSnap.exists ? lockSnap.data() : null,
-        lockTaskId: brushSlot,
-        curves,
-        txnId,
-        now: nowIso,
-        actor: { uid: auth.uid, deviceId, role: "device" }
-      });
-      if (res.error) throw new HttpsError("failed-precondition", res.error);
-
-      tx.create(txnRef, res.txnDoc);
-      tx.set(walletRef, res.walletAfter);
-      if (claimRef) {
-        tx.set(claimRef, { heroId, lockKey, day, cycleId, txnId, createdAt: nowIso });
-      }
-      await applyExtraWrites(tx, hRef, res.extraWrites);
-      return { alreadyDone: false, wallet: res.walletAfter, txnId, txnDoc: res.txnDoc };
     });
   }
 
@@ -880,55 +972,54 @@ async function executeLedgerAction(
     const reqRef = hRef.collection("approval_requests").doc(requestId);
     const curvesRef = hRef.collection("ledger_config").doc("curves");
 
-    return db.runTransaction(async (tx) => {
-      // Wave 1: fetch txn, approval request, and (for rejectTask) curves upfront.
-      const wave1Refs: FirebaseFirestore.DocumentReference[] = action === "rejectTask"
-        ? [txnRef, reqRef, curvesRef]
-        : [txnRef, reqRef];
-      const [existing, reqSnap, curvesSnap] = await tx.getAll(...wave1Refs);
+    return runIdempotentLedgerTransaction(db, hRef, {
+      includeTxnDoc: true,
+      read: async (tx) => {
+        // Wave 1: fetch txn, approval request, and (for rejectTask) curves upfront.
+        const wave1Refs: FirebaseFirestore.DocumentReference[] = action === "rejectTask"
+          ? [txnRef, reqRef, curvesRef]
+          : [txnRef, reqRef];
+        const [existing, reqSnap, curvesSnap] = await tx.getAll(...wave1Refs);
 
-      if (existing.exists) {
-        const heroId = String(reqSnap.data()?.heroId || existing.data()?.heroId || "");
-        const wSnap = heroId ? await tx.get(hRef.collection("wallets").doc(heroId)) : null;
-        return { alreadyDone: true, wallet: wSnap?.data(), txnId };
+        if (existing.exists) {
+          const heroId = String(reqSnap.data()?.heroId || existing.data()?.heroId || "");
+          const wSnap = heroId ? await tx.get(hRef.collection("wallets").doc(heroId)) : null;
+          return earlyTransactionResult({ alreadyDone: true, wallet: wSnap?.data(), txnId });
+        }
+        if (!reqSnap.exists) throw new HttpsError("not-found", "Approval request not found");
+        const reqData = reqSnap.data() || {};
+        const heroId = String(reqData.heroId || "");
+        const walletRef = hRef.collection("wallets").doc(heroId);
+
+        // Wave 2: fetch wallet and (for rejectTask) original earnTxn together.
+        let wSnap: FirebaseFirestore.DocumentSnapshot;
+        let earnTxn = null;
+        if (action === "rejectTask" && reqData.earnTxnId) {
+          const earnRef = hRef.collection("ledger_transactions").doc(String(reqData.earnTxnId));
+          const [fetchedWallet, earnSnap] = await tx.getAll(walletRef, earnRef);
+          wSnap = fetchedWallet;
+          earnTxn = earnSnap.exists ? earnSnap.data() : null;
+        } else {
+          wSnap = await tx.get(walletRef);
+        }
+
+        return { txnId, txnRef, walletRef, existing, wSnap, ctx: { reqData, earnTxn, curvesSnap } };
+      },
+      plan: ({ wSnap, ctx }) => {
+        const curves = action === "rejectTask"
+          ? parseCurvesSnapshot(ctx.curvesSnap)
+          : curvesMod.DEFAULT_HERO_CUM_XP_TABLE;
+
+        return core.plan(action, {
+          wallet: wSnap.data(),
+          request: ctx.reqData,
+          earnTxn: ctx.earnTxn,
+          curves,
+          txnId,
+          now: nowIso,
+          actor: { uid: auth.uid, deviceId, role: "parent" }
+        });
       }
-      if (!reqSnap.exists) throw new HttpsError("not-found", "Approval request not found");
-      const reqData = reqSnap.data() || {};
-      const heroId = String(reqData.heroId || "");
-      const walletRef = hRef.collection("wallets").doc(heroId);
-
-      // Wave 2: fetch wallet and (for rejectTask) original earnTxn together.
-      let wSnap: FirebaseFirestore.DocumentSnapshot;
-      let earnTxn = null;
-      if (action === "rejectTask" && reqData.earnTxnId) {
-        const earnRef = hRef.collection("ledger_transactions").doc(String(reqData.earnTxnId));
-        const [fetchedWallet, earnSnap] = await tx.getAll(walletRef, earnRef);
-        wSnap = fetchedWallet;
-        earnTxn = earnSnap.exists ? earnSnap.data() : null;
-      } else {
-        wSnap = await tx.get(walletRef);
-      }
-      if (!wSnap.exists) throw new HttpsError("not-found", "Wallet not found");
-
-      const curves = action === "rejectTask"
-        ? parseCurvesSnapshot(curvesSnap)
-        : curvesMod.DEFAULT_HERO_CUM_XP_TABLE;
-
-      const res = core.plan(action, {
-        wallet: wSnap.data(),
-        request: reqData,
-        earnTxn,
-        curves,
-        txnId,
-        now: nowIso,
-        actor: { uid: auth.uid, deviceId, role: "parent" }
-      });
-      if (res.error) throw new HttpsError("failed-precondition", res.error);
-
-      tx.create(txnRef, res.txnDoc);
-      tx.set(walletRef, res.walletAfter);
-      await applyExtraWrites(tx, hRef, res.extraWrites);
-      return { alreadyDone: false, wallet: res.walletAfter, txnId, txnDoc: res.txnDoc };
     });
   }
 
@@ -945,28 +1036,23 @@ async function executeLedgerAction(
     const walletRef = hRef.collection("wallets").doc(heroId);
     const catRef = hRef.collection("catalog").doc(ids.catalogDocId("reward", rewardId));
 
-    return db.runTransaction(async (tx) => {
-      const [existing, wSnap, catSnap] = await tx.getAll(txnRef, walletRef, catRef);
-      if (existing.exists) {
-        return { alreadyDone: true, wallet: wSnap.data(), txnId };
+    return runIdempotentLedgerTransaction(db, hRef, {
+      read: async (tx) => {
+        const [existing, wSnap, catSnap] = await tx.getAll(txnRef, walletRef, catRef);
+        return { txnId, txnRef, walletRef, existing, wSnap, ctx: { catSnap } };
+      },
+      plan: ({ wSnap, ctx }) => {
+        if (!ctx.catSnap.exists) throw new HttpsError("not-found", "Reward not found in catalog");
+
+        return core.plan("requestReward", {
+          wallet: wSnap.data(),
+          catalogItem: ctx.catSnap.data(),
+          requestId,
+          txnId,
+          now: nowIso,
+          actor: { uid: auth.uid, deviceId, role: "device" }
+        });
       }
-      if (!wSnap.exists) throw new HttpsError("not-found", "Wallet not found");
-      if (!catSnap.exists) throw new HttpsError("not-found", "Reward not found in catalog");
-
-      const res = core.plan("requestReward", {
-        wallet: wSnap.data(),
-        catalogItem: catSnap.data(),
-        requestId,
-        txnId,
-        now: nowIso,
-        actor: { uid: auth.uid, deviceId, role: "device" }
-      });
-      if (res.error) throw new HttpsError("failed-precondition", res.error);
-
-      tx.create(txnRef, res.txnDoc);
-      tx.set(walletRef, res.walletAfter);
-      await applyExtraWrites(tx, hRef, res.extraWrites);
-      return { alreadyDone: false, wallet: res.walletAfter, txnId };
     });
   }
 
@@ -979,37 +1065,33 @@ async function executeLedgerAction(
     const holdRef = hRef.collection("holds").doc(requestId);
     const reqRef = hRef.collection("approval_requests").doc(requestId);
 
-    return db.runTransaction(async (tx) => {
-      // Wave 1: fetch txn, hold, and approval request together.
-      const [existing, holdSnap, reqSnap] = await tx.getAll(txnRef, holdRef, reqRef);
-      if (existing.exists) {
-        const heroId = String(holdSnap.data()?.heroId || existing.data()?.heroId || "");
-        const wSnap = heroId ? await tx.get(hRef.collection("wallets").doc(heroId)) : null;
-        return { alreadyDone: true, wallet: wSnap?.data(), txnId };
-      }
-      if (!holdSnap.exists || !reqSnap.exists) {
-        throw new HttpsError("not-found", "Reward hold or request not found");
-      }
-      const heroId = String(holdSnap.data()?.heroId || "");
-      const walletRef = hRef.collection("wallets").doc(heroId);
-      // Wave 2: fetch wallet using heroId from the hold document.
-      const wSnap = await tx.get(walletRef);
-      if (!wSnap.exists) throw new HttpsError("not-found", "Wallet not found");
+    return runIdempotentLedgerTransaction(db, hRef, {
+      read: async (tx) => {
+        // Wave 1: fetch txn, hold, and approval request together.
+        const [existing, holdSnap, reqSnap] = await tx.getAll(txnRef, holdRef, reqRef);
+        if (existing.exists) {
+          const heroId = String(holdSnap.data()?.heroId || existing.data()?.heroId || "");
+          const wSnap = heroId ? await tx.get(hRef.collection("wallets").doc(heroId)) : null;
+          return earlyTransactionResult({ alreadyDone: true, wallet: wSnap?.data(), txnId });
+        }
+        if (!holdSnap.exists || !reqSnap.exists) {
+          throw new HttpsError("not-found", "Reward hold or request not found");
+        }
+        const heroId = String(holdSnap.data()?.heroId || "");
+        const walletRef = hRef.collection("wallets").doc(heroId);
+        // Wave 2: fetch wallet using heroId from the hold document.
+        const wSnap = await tx.get(walletRef);
 
-      const res = core.plan(action, {
+        return { txnId, txnRef, walletRef, existing, wSnap, ctx: { holdSnap, reqSnap } };
+      },
+      plan: ({ wSnap, ctx }) => core.plan(action, {
         wallet: wSnap.data(),
-        hold: holdSnap.data(),
-        request: reqSnap.data(),
+        hold: ctx.holdSnap.data(),
+        request: ctx.reqSnap.data(),
         txnId,
         now: nowIso,
         actor: { uid: auth.uid, deviceId, role: "parent" }
-      });
-      if (res.error) throw new HttpsError("failed-precondition", res.error);
-
-      tx.create(txnRef, res.txnDoc);
-      tx.set(walletRef, res.walletAfter);
-      await applyExtraWrites(tx, hRef, res.extraWrites);
-      return { alreadyDone: false, wallet: res.walletAfter, txnId };
+      })
     });
   }
 
@@ -1028,41 +1110,35 @@ async function executeLedgerAction(
     const catRef = hRef.collection("catalog").doc(ids.catalogDocId(kind, itemId));
     const invRef = hRef.collection("inventory").doc(ids.inventoryDocId(heroId, itemId));
 
-    return db.runTransaction(async (tx) => {
-      const docRefs: FirebaseFirestore.DocumentReference[] = kind === "fee"
-        ? [txnRef, walletRef, catRef]
-        : [txnRef, walletRef, catRef, invRef];
-      const [docSnaps, petSlotInfo] = await Promise.all([
-        tx.getAll(...docRefs),
-        kind === "pet"
-          ? countOwnedPetsAndSlots(tx, hRef, heroId)
-          : Promise.resolve({ ownedPetCount: 0, extraHabitatSlots: 0 })
-      ]);
-      const [existing, wSnap, catSnap, invSnap] = docSnaps;
+    return runIdempotentLedgerTransaction(db, hRef, {
+      read: async (tx) => {
+        const docRefs: FirebaseFirestore.DocumentReference[] = kind === "fee"
+          ? [txnRef, walletRef, catRef]
+          : [txnRef, walletRef, catRef, invRef];
+        const [docSnaps, petSlotInfo] = await Promise.all([
+          tx.getAll(...docRefs),
+          kind === "pet"
+            ? countOwnedPetsAndSlots(tx, hRef, heroId)
+            : Promise.resolve({ ownedPetCount: 0, extraHabitatSlots: 0 })
+        ]);
+        const [existing, wSnap, catSnap, invSnap] = docSnaps;
+        return { txnId, txnRef, walletRef, existing, wSnap, ctx: { catSnap, invSnap, petSlotInfo } };
+      },
+      plan: ({ wSnap, ctx }) => {
+        if (!ctx.catSnap.exists) throw new HttpsError("not-found", "Catalog item not found");
 
-      if (existing.exists) {
-        return { alreadyDone: true, wallet: wSnap.data(), txnId };
+        return core.plan("purchase", {
+          wallet: wSnap.data(),
+          catalogItem: ctx.catSnap.data(),
+          existingInventory: ctx.invSnap?.exists ? ctx.invSnap.data() : null,
+          petId: args.petId ?? null,
+          ...ctx.petSlotInfo,
+          clientUuid,
+          txnId,
+          now: nowIso,
+          actor: { uid: auth.uid, deviceId, role: "device" }
+        });
       }
-      if (!wSnap.exists) throw new HttpsError("not-found", "Wallet not found");
-      if (!catSnap.exists) throw new HttpsError("not-found", "Catalog item not found");
-
-      const res = core.plan("purchase", {
-        wallet: wSnap.data(),
-        catalogItem: catSnap.data(),
-        existingInventory: invSnap?.exists ? invSnap.data() : null,
-        petId: args.petId ?? null,
-        ...petSlotInfo,
-        clientUuid,
-        txnId,
-        now: nowIso,
-        actor: { uid: auth.uid, deviceId, role: "device" }
-      });
-      if (res.error) throw new HttpsError("failed-precondition", res.error);
-
-      tx.create(txnRef, res.txnDoc);
-      tx.set(walletRef, res.walletAfter);
-      await applyExtraWrites(tx, hRef, res.extraWrites);
-      return { alreadyDone: false, wallet: res.walletAfter, txnId };
     });
   }
 
@@ -1088,53 +1164,44 @@ async function executeLedgerAction(
       ? hRef.collection("inventory").doc(ids.inventoryDocId(heroId, eggItemId))
       : null;
 
-    return db.runTransaction(async (tx) => {
-      const sameEggAsInv = Boolean(eggRef && eggRef.path === invRef.path);
-      const docRefs: FirebaseFirestore.DocumentReference[] = eggRef && !sameEggAsInv
-        ? [txnRef, walletRef, invRef, catRef, eggRef]
-        : [txnRef, walletRef, invRef, catRef];
+    return runIdempotentLedgerTransaction(db, hRef, {
+      read: async (tx) => {
+        const sameEggAsInv = Boolean(eggRef && eggRef.path === invRef.path);
+        const docRefs: FirebaseFirestore.DocumentReference[] = eggRef && !sameEggAsInv
+          ? [txnRef, walletRef, invRef, catRef, eggRef]
+          : [txnRef, walletRef, invRef, catRef];
 
-      // Look the item up under every kind, so a device can't dodge the price by
-      // claiming a different kind for a paid itemId. Run queries in parallel with tx.getAll.
-      const [docSnaps, sameItemSnap, petSlotInfo] = await Promise.all([
-        tx.getAll(...docRefs),
-        isParentReason
-          ? Promise.resolve(null)
-          : tx.get(hRef.collection("catalog").where("itemId", "==", itemId)),
-        kind === "pet" || reason === "starter_pet"
-          ? countOwnedPetsAndSlots(tx, hRef, heroId)
-          : Promise.resolve({ ownedPetCount: 0, extraHabitatSlots: 0 })
-      ]);
-      const [existing, wSnap, invSnap, catSnap, fetchedEggSnap] = docSnaps;
-      const eggSnap = sameEggAsInv ? invSnap : (fetchedEggSnap ?? null);
-
-      if (existing.exists) {
-        return { alreadyDone: true, wallet: wSnap.data(), txnId };
-      }
-      if (!wSnap.exists) throw new HttpsError("not-found", "Wallet not found");
-
-      const res = core.plan("grantItem", {
+        // Look the item up under every kind, so a device can't dodge the price by
+        // claiming a different kind for a paid itemId. Run queries in parallel with tx.getAll.
+        const [docSnaps, sameItemSnap, petSlotInfo] = await Promise.all([
+          tx.getAll(...docRefs),
+          isParentReason
+            ? Promise.resolve(null)
+            : tx.get(hRef.collection("catalog").where("itemId", "==", itemId)),
+          kind === "pet" || reason === "starter_pet"
+            ? countOwnedPetsAndSlots(tx, hRef, heroId)
+            : Promise.resolve({ ownedPetCount: 0, extraHabitatSlots: 0 })
+        ]);
+        const [existing, wSnap, invSnap, catSnap, fetchedEggSnap] = docSnaps;
+        const eggSnap = sameEggAsInv ? invSnap : (fetchedEggSnap ?? null);
+        return { txnId, txnRef, walletRef, existing, wSnap, ctx: { invSnap, catSnap, eggSnap, sameItemSnap, petSlotInfo } };
+      },
+      plan: ({ wSnap, ctx }) => core.plan("grantItem", {
         wallet: wSnap.data(),
         itemId,
         kind,
         reason,
-        catalogItem: catSnap.exists ? catSnap.data() : null,
-        existingInventory: invSnap.exists ? invSnap.data() : null,
-        eggInventory: eggSnap?.exists ? eggSnap.data() : null,
-        ...petSlotInfo,
-        catalogEntriesForItem: sameItemSnap ? sameItemSnap.docs.map((d) => d.data()) : [],
+        catalogItem: ctx.catSnap.exists ? ctx.catSnap.data() : null,
+        existingInventory: ctx.invSnap.exists ? ctx.invSnap.data() : null,
+        eggInventory: ctx.eggSnap?.exists ? ctx.eggSnap.data() : null,
+        ...ctx.petSlotInfo,
+        catalogEntriesForItem: ctx.sameItemSnap ? ctx.sameItemSnap.docs.map((d) => d.data()) : [],
         isParentSession: isParentReason,
         uniqueSuffix,
         txnId,
         now: nowIso,
         actor: { uid: auth.uid, deviceId, role: isParentReason ? "parent" : "device" }
-      });
-      if (res.error) throw new HttpsError("failed-precondition", res.error);
-
-      tx.create(txnRef, res.txnDoc);
-      tx.set(walletRef, res.walletAfter);
-      await applyExtraWrites(tx, hRef, res.extraWrites);
-      return { alreadyDone: false, wallet: res.walletAfter, txnId };
+      })
     });
   }
 
@@ -1149,29 +1216,24 @@ async function executeLedgerAction(
     const walletRef = hRef.collection("wallets").doc(heroId);
     const invRef = hRef.collection("inventory").doc(ids.inventoryDocId(heroId, itemId));
 
-    return db.runTransaction(async (tx) => {
-      const [existing, wSnap, invSnap] = await tx.getAll(txnRef, walletRef, invRef);
-      if (existing.exists) {
-        return { alreadyDone: true, wallet: wSnap.data(), txnId };
+    return runIdempotentLedgerTransaction(db, hRef, {
+      read: async (tx) => {
+        const [existing, wSnap, invSnap] = await tx.getAll(txnRef, walletRef, invRef);
+        return { txnId, txnRef, walletRef, existing, wSnap, ctx: { invSnap } };
+      },
+      plan: ({ wSnap, ctx }) => {
+        if (!ctx.invSnap.exists) throw new HttpsError("not-found", "Inventory item not found");
+
+        return core.plan("revokeItem", {
+          wallet: wSnap.data(),
+          existingInventory: ctx.invSnap.data(),
+          qty: Number(args.qty) || 1,
+          clientUuid,
+          txnId,
+          now: nowIso,
+          actor: { uid: auth.uid, deviceId, role: "parent" }
+        });
       }
-      if (!wSnap.exists) throw new HttpsError("not-found", "Wallet not found");
-      if (!invSnap.exists) throw new HttpsError("not-found", "Inventory item not found");
-
-      const res = core.plan("revokeItem", {
-        wallet: wSnap.data(),
-        existingInventory: invSnap.data(),
-        qty: Number(args.qty) || 1,
-        clientUuid,
-        txnId,
-        now: nowIso,
-        actor: { uid: auth.uid, deviceId, role: "parent" }
-      });
-      if (res.error) throw new HttpsError("failed-precondition", res.error);
-
-      tx.create(txnRef, res.txnDoc);
-      tx.set(walletRef, res.walletAfter);
-      await applyExtraWrites(tx, hRef, res.extraWrites);
-      return { alreadyDone: false, wallet: res.walletAfter, txnId };
     });
   }
 
@@ -1188,28 +1250,23 @@ async function executeLedgerAction(
     const walletRef = hRef.collection("wallets").doc(heroId);
     const invRef = hRef.collection("inventory").doc(ids.inventoryDocId(heroId, itemId));
 
-    return db.runTransaction(async (tx) => {
-      const [existing, wSnap, invSnap] = await tx.getAll(txnRef, walletRef, invRef);
-      if (existing.exists) {
-        return { alreadyDone: true, wallet: wSnap.data(), txnId };
+    return runIdempotentLedgerTransaction(db, hRef, {
+      read: async (tx) => {
+        const [existing, wSnap, invSnap] = await tx.getAll(txnRef, walletRef, invRef);
+        return { txnId, txnRef, walletRef, existing, wSnap, ctx: { invSnap } };
+      },
+      plan: ({ wSnap, ctx }) => {
+        if (!ctx.invSnap.exists) throw new HttpsError("not-found", "Consumable not found");
+
+        return core.plan("consume", {
+          wallet: wSnap.data(),
+          existingInventory: ctx.invSnap.data(),
+          clientUuid,
+          txnId,
+          now: nowIso,
+          actor: { uid: auth.uid, deviceId, role: "device" }
+        });
       }
-      if (!wSnap.exists) throw new HttpsError("not-found", "Wallet not found");
-      if (!invSnap.exists) throw new HttpsError("not-found", "Consumable not found");
-
-      const res = core.plan("consume", {
-        wallet: wSnap.data(),
-        existingInventory: invSnap.data(),
-        clientUuid,
-        txnId,
-        now: nowIso,
-        actor: { uid: auth.uid, deviceId, role: "device" }
-      });
-      if (res.error) throw new HttpsError("failed-precondition", res.error);
-
-      tx.create(txnRef, res.txnDoc);
-      tx.set(walletRef, res.walletAfter);
-      await applyExtraWrites(tx, hRef, res.extraWrites);
-      return { alreadyDone: false, wallet: res.walletAfter, txnId };
     });
   }
 
@@ -1225,14 +1282,12 @@ async function executeLedgerAction(
     const txnRef = hRef.collection("ledger_transactions").doc(txnId);
     const walletRef = hRef.collection("wallets").doc(heroId);
 
-    return db.runTransaction(async (tx) => {
-      const [existing, wSnap] = await tx.getAll(txnRef, walletRef);
-      if (existing.exists) {
-        return { alreadyDone: true, wallet: wSnap.data(), txnId };
-      }
-      if (!wSnap.exists) throw new HttpsError("not-found", "Wallet not found");
-
-      const res = core.plan("spend", {
+    return runIdempotentLedgerTransaction(db, hRef, {
+      read: async (tx) => {
+        const [existing, wSnap] = await tx.getAll(txnRef, walletRef);
+        return { txnId, txnRef, walletRef, existing, wSnap, ctx: undefined };
+      },
+      plan: ({ wSnap }) => core.plan("spend", {
         wallet: wSnap.data(),
         currency: args.currency,
         amount: Number(args.amount),
@@ -1242,12 +1297,7 @@ async function executeLedgerAction(
         txnId,
         now: nowIso,
         actor: { uid: auth.uid, deviceId, role: "device" }
-      });
-      if (res.error) throw new HttpsError("failed-precondition", res.error);
-
-      tx.create(txnRef, res.txnDoc);
-      tx.set(walletRef, res.walletAfter);
-      return { alreadyDone: false, wallet: res.walletAfter, txnId };
+      })
     });
   }
 
@@ -1261,15 +1311,12 @@ async function executeLedgerAction(
     const walletRef = hRef.collection("wallets").doc(heroId);
     const curvesRef = hRef.collection("ledger_config").doc("curves");
 
-    return db.runTransaction(async (tx) => {
-      const [existing, wSnap, curvesSnap] = await tx.getAll(txnRef, walletRef, curvesRef);
-      if (existing.exists) {
-        return { alreadyDone: true, wallet: wSnap.data(), txnId };
-      }
-      if (!wSnap.exists) throw new HttpsError("not-found", "Wallet not found");
-      const curves = parseCurvesSnapshot(curvesSnap);
-
-      const res = core.plan("adjust", {
+    return runIdempotentLedgerTransaction(db, hRef, {
+      read: async (tx) => {
+        const [existing, wSnap, curvesSnap] = await tx.getAll(txnRef, walletRef, curvesRef);
+        return { txnId, txnRef, walletRef, existing, wSnap, ctx: { curvesSnap } };
+      },
+      plan: ({ wSnap, ctx }) => core.plan("adjust", {
         wallet: wSnap.data(),
         currency: args.currency,
         amount: args.amount !== undefined ? Number(args.amount) : undefined,
@@ -1277,16 +1324,11 @@ async function executeLedgerAction(
         petId: args.petId ?? null,
         memo: String(args.memo || ""),
         clientUuid,
-        curves,
+        curves: parseCurvesSnapshot(ctx.curvesSnap),
         txnId,
         now: nowIso,
         actor: { uid: auth.uid, deviceId, role: "parent" }
-      });
-      if (res.error) throw new HttpsError("failed-precondition", res.error);
-
-      tx.create(txnRef, res.txnDoc);
-      tx.set(walletRef, res.walletAfter);
-      return { alreadyDone: false, wallet: res.walletAfter, txnId };
+      })
     });
   }
 
