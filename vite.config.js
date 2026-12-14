@@ -324,7 +324,8 @@ function pwaPlugin() {
       globPatterns: [
         'index.html',
         'manifest.json',
-        'icon-*.png',
+        'favicon-32.png',
+        'icon-192.png',
         'assets/index-*.{js,css}',
         'assets/serverApi-*.js',
         'assets/workbox-window*.js'

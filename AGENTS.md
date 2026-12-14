@@ -21,7 +21,7 @@ Run the equivalent checks locally from the repository root before opening or upd
   npm test -- --fail-fast
   ```
   (Equivalently: `node scratch/run_all_tests.js --fail-fast`.)
-- **Python prerequisite**: `scratch/verify_pi_voice_extras.mjs` invokes `python3 scratch/fixtures/check_voice_extras.py`, which requires Python 3.12 with `numpy` (`python -m pip install --quiet numpy`).
+- **Python prerequisite**: `scratch/verify_pi_voice_extras.mjs` invokes `python3 scratch/fixtures/check_voice_extras.py`, which requires Python 3.12 with `numpy` (`python -m pip install --quiet -r scratch/requirements-test.txt`). The same pinned file is installed by the `root-tests` job in `.github/workflows/ci.yml` and by the pre-PR test gate in `.github/workflows/refresh-story-seeds.yml`.
 
 ### 2. Root Lint & Build (`root-lint-build`)
 ```bash
@@ -96,11 +96,24 @@ node scratch/verify_cloudflare_worker_origin.mjs
 - Pull requests without the label show the `preview` job as skipped; that is expected and is not a failing check.
 - Local check: `node scratch/verify_pr_preview_opt_in.mjs`.
 
+## Post-Deploy Live Checks (strict)
+
+- After deploying, the `verify` jobs in `.github/workflows/deploy.yml` (GitHub Pages) and `.github/workflows/firebase-hosting-deploy.yml` (classic Firebase Hosting) run `PARITY_LIVE=1 node scratch/verify_multi_host_parity.mjs` and **fail the workflow** if a host is still wrong. They run only on pushes to `main` and manual dispatch, never on pull requests, and use no secrets.
+- `PARITY_LIVE_HOSTS` picks the hosts each workflow answers for (`pages,app-hosting` and `classic,rex,app-hosting`; ids: `app-hosting`, `rex`, `pages`, `classic`). Every failure (HTTP error, wrong content, timeout, no route) is retried with backoff until `PARITY_LIVE_DEADLINE_SECONDS` (300), which must fit inside the job's `timeout-minutes` with the initial `sleep`.
+- The checks compare content (redirect target, title, bundle), not which commit is live, so App Hosting rollout lag or a newer push being live never fails them.
+- Local check against the live sites (read-only GETs): `PARITY_LIVE=1 PARITY_LIVE_HOSTS=pages,app-hosting node scratch/verify_multi_host_parity.mjs`. Without `PARITY_LIVE=1` (as in `npm test`) only the offline workflow checks run.
+
 ## GitHub Actions Pinning Policy
 
 - Every remote `uses:` reference in `.github/workflows/*.yml` **must** be pinned to an exact 40-character lowercase hexadecimal commit SHA with a trailing version comment (for example, `uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0`).
 - The `root-lint-build` job in `.github/workflows/ci.yml` runs `node scripts/verify-workflow-action-pins.mjs` on every pull request targeting `main` and fails fast if any unpinned tag is introduced.
 - Weekly dependency and GitHub Actions SHA updates are automated via `.github/dependabot.yml`.
+
+## GitHub Actions Token Permissions
+
+- Every workflow sets a read-only default (`permissions: contents: read`, or `{}`); only the job that publishes asks for write access. Pages: `build` (`contents: read`, `pages: read` for `configure-pages`) → `deploy` (`pages: write`, `id-token: write`) → `verify` (read-only). Story seeds: `prepare` (read-only) uploads an artifact → `open-pr` / `commit` downloads it and pushes.
+- Self-hosted (Pi) jobs never run for pull requests.
+- Local check (also part of `npm test`): `node scratch/verify_workflow_permissions.mjs`.
 
 ## Testing Conventions
 

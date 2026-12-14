@@ -26,10 +26,12 @@ await test('vite.config.js restricts precaching to the initial app shell and low
   assert.ok(!cfg.includes("'**/*.{js,css,html,ico}'"), 'broad wildcard glob must be removed');
   assert.ok(!cfg.includes("'lottie/*.json'"), 'lottie files must not be precached');
   assert.ok(!cfg.includes("'assets/andika-*.woff2'"), 'deferred reading fonts must not be precached');
+  assert.ok(!cfg.includes("'icon-*.png'"), 'icon-512.png must not be precached via icon-*.png glob');
   for (const needle of [
     "'index.html'",
     "'manifest.json'",
-    "'icon-*.png'",
+    "'favicon-32.png'",
+    "'icon-192.png'",
     "'assets/index-*.{js,css}'",
     "'assets/serverApi-*.js'",
     "'assets/workbox-window*.js'",
@@ -98,6 +100,7 @@ await test('dist/sw.js (when built) precaches <= 10 shell entries with zero lazy
     /heroAvatarMaker/i,
     /lottie/i,
     /\.woff2$/i,
+    /icon-512\.png/i,
     /voice-lab\.html/i,
     /404\.html/i
   ];
