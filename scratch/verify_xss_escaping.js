@@ -1227,6 +1227,58 @@ console.log('\n--- 14. ShopView escapes and validates cloud-synced realLifeRewar
   attachShopListeners();
   const closeBtn = document.getElementById('shop-close-inspect-btn');
   if (closeBtn) closeBtn.click();
+
+  // 14b. Synced prices, balances and servings are coerced to numbers, the
+  // price shown is the one store.buyDigitalGear() charges, and buy buttons
+  // hand the store the item id.
+  const numHero = store.state.selectedHero;
+  const defaultPriceItem = { id: 'price-canary-1', title: 'Default Price Wand', name: 'Default Price Wand', category: 'Weapons', defaultPrice: 75, rarity: 7 };
+  const junkPriceItem = {
+    id: 'price-canary-2',
+    title: 'Junk Price Snack',
+    name: 'Junk Price Snack',
+    category: 'Snacks',
+    costCoins: '<b data-price-canary="1">9</b>',
+    costSparks: '<b data-sparks-canary="1">1</b>',
+    maxServings: '<b data-serv-canary="1">2</b>'
+  };
+  store.state.digitalGear = [defaultPriceItem, junkPriceItem, ...(store.state.digitalGear || [])];
+  numHero.coins = 500;
+  numHero.points = '<b data-points-canary="1">5</b>';
+  numHero.inventory = [];
+  numHero.consumables = [{ id: 'price-canary-2', servingsRemaining: '<b data-cons-canary="1">2</b>' }];
+  let numHtml = '';
+  try {
+    numHtml = renderShopView();
+  } catch (err) {
+    console.error(err);
+  }
+  assert(numHtml.includes('data-gear-card-id="price-canary-1"'), 'ShopView renders an item whose synced rarity is not a string');
+  assert(
+    !numHtml.includes('data-price-canary') && !numHtml.includes('data-sparks-canary') && !numHtml.includes('data-serv-canary'),
+    'ShopView coerces synced item prices, spark costs and servings to numbers'
+  );
+  assert(!numHtml.includes('data-points-canary') && !numHtml.includes('data-cons-canary'), 'ShopView coerces synced hero points and snack servings to numbers');
+  assert(numHtml.includes('<span>75 Tokens</span>'), 'ShopView shows the defaultPrice the store charges when an item has no costCoins');
+
+  const origBuy = store.buyDigitalGear;
+  const boughtIds = [];
+  store.buyDigitalGear = (id) => {
+    boughtIds.push(id);
+    return origBuy.call(store, id);
+  };
+  const origMystery = store.openMysterySurprise;
+  store.openMysterySurprise = () => {};
+  document.body.innerHTML = numHtml;
+  attachShopListeners();
+  const buyButtons = Array.from(document.querySelectorAll('.buy-gear-btn'));
+  const defaultPriceBtn = buyButtons.find((btn) => btn.getAttribute('data-buy-gear-id') === 'price-canary-1');
+  const coinsBefore = Number(store.state.selectedHero.coins);
+  if (defaultPriceBtn) defaultPriceBtn.click();
+  assert(boughtIds[0] === 'price-canary-1', 'Buy button passes the item id to store.buyDigitalGear');
+  assert(coinsBefore - Number(store.state.selectedHero.coins) === 75, 'The store charges the 75 Tokens the Shop showed');
+  store.buyDigitalGear = origBuy;
+  store.openMysterySurprise = origMystery;
 }
 
 console.log('\n--- 15. BedtimeStoryView escapes synced fields, validates image URLs, blocks raw svgArt, and uses safe DOM error fallback ---');
