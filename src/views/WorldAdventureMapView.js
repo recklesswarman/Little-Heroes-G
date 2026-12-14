@@ -13,7 +13,7 @@
  */
 
 import { store } from '../state/store.js';
-import { renderTabList, attachTabListKeyboard } from '../utils/ariaControls.js';
+import { renderTabList, attachTabListKeyboard, announceStatus } from '../utils/ariaControls.js';
 import { mathVisualSvg } from '../../shared/mathVisuals.js';
 import { Sound } from '../audio/sfx.js';
 import { escapeHtml } from '../utils/escapeHtml.js';
@@ -134,7 +134,7 @@ export function renderWorldAdventureMapView() {
           </div>
 
           ${activeHint ? `
-          <div data-quiz-hint-banner class="bg-amber-500/10 border-2 border-amber-400/50 rounded-2xl p-4 text-left flex items-start gap-3 animate-fade-in">
+          <div data-quiz-hint-banner role="status" aria-live="off" class="bg-amber-500/10 border-2 border-amber-400/50 rounded-2xl p-4 text-left flex items-start gap-3 animate-fade-in">
             <div class="w-9 h-9 rounded-xl bg-amber-500/20 border border-amber-400/40 text-amber-300 flex items-center justify-center shrink-0">
               <span class="material-symbols-outlined text-xl">lightbulb</span>
             </div>
@@ -1238,6 +1238,9 @@ export function attachWorldAdventureMapListeners() {
         const miss = activeAdaptiveSession.recordWrongAnswer();
         store.recordSkillAttempt({ skillKey: miss.skillKey, firstTryCorrect: false, missedCount: 1 });
         btn.classList.add('border-amber-400', 'text-amber-300', 'animate-shake');
+        if (miss?.hint) {
+          announceStatus(`Rex's hint: ${miss.hint}`, { politeness: 'polite' });
+        }
         store.notify();
       }
     });

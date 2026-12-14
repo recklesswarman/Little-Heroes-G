@@ -16,6 +16,7 @@ import { speakHype, maybeSpeakIdleEncouragement, resetAnnouncerHitCounter } from
 import { resolveSettingValue } from '../data/parentSettingsSchema.js';
 import { sensorPermissionService } from '../services/sensorPermissionService.js';
 import { renderPermissionPrimerCard } from '../components/PermissionPrimerCard.js';
+import { announceStatus } from '../utils/ariaControls.js';
 
 // How long a brushing battle lasts. A boss crafted in the Studio keeps the
 // length the parent picked for it; every other boss uses the household default
@@ -803,7 +804,7 @@ export function renderBattleView() {
             <!-- Consolidated Prioritized Alert Slot (Only highest-priority active banner shown) -->
             <div id="battle-priority-alert-slot" class="relative z-20 w-full flex flex-col items-center pointer-events-none empty:hidden">
               <!-- Priority 1: Deflect Flurry Incoming Hazard -->
-              <div id="deflect-flurry-banner" class="hidden w-full justify-center transition-all duration-300 opacity-0 scale-90">
+              <div id="deflect-flurry-banner" role="alert" aria-live="off" class="hidden w-full justify-center transition-all duration-300 opacity-0 scale-90">
                 <div class="bg-linear-to-r from-amber-500 via-rose-500 to-amber-500 text-slate-950 font-headline font-black text-xs sm:text-sm px-4 py-1.5 rounded-full shadow-[0_0_24px_rgba(245,158,11,0.9)] border-2 border-white animate-bounce flex items-center gap-2 max-w-full">
                   <span id="deflect-hazard-emoji" class="text-base shrink-0">${currentSugarHazard?.emoji || '🍬'}</span>
                   <span id="deflect-hazard-text" class="truncate">${currentSugarHazard ? `${currentSugarHazard.name.toUpperCase()} INCOMING! DEFLECT!` : 'SUGAR HAZARD! SCRUB TO DEFLECT!'}</span>
@@ -812,13 +813,13 @@ export function renderBattleView() {
               </div>
 
               <!-- Priority 2: Boss Sugar Shield Banner -->
-              <div id="boss-shield-banner" class="${battlePhase === 'brush' && colState.isShieldActive ? 'flex opacity-100 scale-100' : 'hidden opacity-0 scale-90'} bg-amber-950/95 border-2 border-amber-400 px-3.5 py-1 rounded-full shadow-[0_0_18px_rgba(241,196,15,0.65)] items-center gap-1.5 transition-all duration-300">
+              <div id="boss-shield-banner" role="alert" aria-live="off" class="${battlePhase === 'brush' && colState.isShieldActive ? 'flex opacity-100 scale-100' : 'hidden opacity-0 scale-90'} bg-amber-950/95 border-2 border-amber-400 px-3.5 py-1 rounded-full shadow-[0_0_18px_rgba(241,196,15,0.65)] items-center gap-1.5 transition-all duration-300">
                 <span class="text-sm shrink-0">🛡️</span>
                 <span class="text-[11px] sm:text-xs font-black text-amber-300 uppercase tracking-wide">SUGAR SHIELD! SCRUB TO CRACK IT!</span>
               </div>
 
               <!-- Priority 3: Timed Mini-Challenge Banner -->
-              <div id="mini-challenge-banner" class="hidden w-full justify-center transition-all duration-300 opacity-0 scale-90">
+              <div id="mini-challenge-banner" role="status" aria-live="off" class="hidden w-full justify-center transition-all duration-300 opacity-0 scale-90">
                 <div class="bg-linear-to-r from-fuchsia-500 via-violet-500 to-fuchsia-500 text-white font-headline font-black text-[11px] sm:text-xs px-4 py-1.5 rounded-full shadow-[0_0_20px_rgba(168,85,247,0.75)] border-2 border-white/70 flex items-center gap-2">
                   <span class="text-sm shrink-0">⭐</span>
                   <span id="mini-challenge-label">MINI-CHALLENGE!</span>
@@ -1388,6 +1389,8 @@ function syncCanvasHudInset() {
   }
 }
 
+let lastAnnouncedAlertSlot = null;
+
 function syncPriorityAlertSlot() {
   if (typeof document === 'undefined') return;
   const colState = store.getBossColosseumState ? store.getBossColosseumState() : {};
@@ -1439,6 +1442,37 @@ function syncPriorityAlertSlot() {
     } else {
       hygieneBadges.classList.remove('flex');
       hygieneBadges.classList.add('hidden');
+    }
+  }
+
+  let nextSlotKey = null;
+  let nextSlotMessage = '';
+  let nextSlotPoliteness = 'polite';
+
+  if (showDeflect) {
+    const hazardKey = currentSugarHazard?.id || currentSugarHazard?.name || 'hazard';
+    const hazardText = document.getElementById('deflect-hazard-text')?.textContent?.trim()
+      || (currentSugarHazard ? `${currentSugarHazard.name.toUpperCase()} INCOMING! DEFLECT!` : 'SUGAR HAZARD! SCRUB TO DEFLECT!');
+    nextSlotKey = `deflect:${hazardKey}`;
+    nextSlotMessage = hazardText;
+    nextSlotPoliteness = 'assertive';
+  } else if (showShield) {
+    nextSlotKey = 'shield';
+    nextSlotMessage = 'Sugar shield! Scrub to crack it!';
+    nextSlotPoliteness = 'assertive';
+  } else if (showMini) {
+    const miniLabel = activeMiniChallenge?.label
+      || document.getElementById('mini-challenge-label')?.textContent?.trim()
+      || 'MINI-CHALLENGE!';
+    nextSlotKey = `mini:${activeMiniChallenge?.type || miniLabel}:${activeMiniChallenge?.endSec ?? ''}`;
+    nextSlotMessage = miniLabel;
+    nextSlotPoliteness = 'polite';
+  }
+
+  if (nextSlotKey !== lastAnnouncedAlertSlot) {
+    lastAnnouncedAlertSlot = nextSlotKey;
+    if (nextSlotKey && nextSlotMessage) {
+      announceStatus(nextSlotMessage, { politeness: nextSlotPoliteness });
     }
   }
 

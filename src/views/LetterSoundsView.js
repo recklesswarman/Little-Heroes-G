@@ -7,6 +7,7 @@ import { speakCompanion } from '../services/voiceService.js';
 import { Sound } from '../audio/sfx.js';
 import { LETTER_SOUNDS, letterSpeech } from '../../shared/phonics.js';
 import { LETTER_SOUNDS_STANDARDS } from '../services/adaptiveMasteryEngine.js';
+import { announceStatus } from '../utils/ariaControls.js';
 
 // Explorer Palette accents: aero cyan, emerald, solar amber, quantum mint, oceanic cobalt, thunder gold (zero pink/purple)
 const COLORS = ['#00d2ff', '#2ecc71', '#f39c12', '#00f5d4', '#2980b9', '#f1c40f'];
@@ -32,7 +33,7 @@ export function renderLetterSoundsView() {
         <button type="button" data-letters-quiz class="px-5 py-2.5 rounded-xl bg-linear-to-r from-[#00d2ff] to-[#2ecc71] text-slate-950 font-headline font-black text-sm shrink-0 shadow-lg border-b-4 border-[#00677f]/50 active:scale-95 transition-transform">Quiz me! 🦖</button>
       </div>
       ${card ? `
-      <div class="rounded-3xl bg-slate-900/80 border-2 border-[#f39c12]/80 p-5 flex flex-wrap items-center justify-between gap-5 shadow-md" data-letter-focus="${card.letter}">
+      <div class="rounded-3xl bg-slate-900/80 border-2 border-[#f39c12]/80 p-5 flex flex-wrap items-center justify-between gap-5 shadow-md" data-letter-focus="${card.letter}" role="status" aria-live="off">
         <div class="flex items-center gap-5">
           <div class="kid-read text-6xl sm:text-7xl font-black text-white leading-none min-w-[88px] text-center">${card.letter}${card.letter.toLowerCase()}</div>
           <div class="flex items-center gap-4">
@@ -81,7 +82,9 @@ export function attachLetterSoundsListeners() {
         kind: 'letter',
         itemId: card.letter
       });
-      speakCompanion(letterSpeech(card), { petId: 'rex' });
+      const speech = letterSpeech(card);
+      speakCompanion(speech, { petId: 'rex' });
+      announceStatus(speech, { politeness: 'polite' });
       const saved = store.recordLetterPractice(card.letter);
       if (!saved) store.notify();
     });
@@ -91,7 +94,9 @@ export function attachLetterSoundsListeners() {
     const card = LETTER_SOUNDS.find((c) => c.letter === letter);
     if (!card) return;
     Sound.click?.();
-    speakCompanion(letterSpeech(card), { petId: 'rex' });
+    const speech = letterSpeech(card);
+    speakCompanion(speech, { petId: 'rex' });
+    announceStatus(speech, { politeness: 'polite' });
   });
   document.querySelector('[data-letters-quiz]')?.addEventListener('click', () => {
     Sound.click?.();

@@ -44,6 +44,7 @@ import { initParentNotifications } from './services/parentNotifyService.js';
 import { initAnalytics } from './services/analyticsService.js';
 import { destroyActiveCanvas } from './utils/activeViewCanvasRegistry.js';
 import { isExistingActiveHousehold } from './utils/householdHeuristics.js';
+import { initLiveRegions } from './utils/ariaControls.js';
 
 const app = document.getElementById('app');
 
@@ -648,6 +649,7 @@ window.addEventListener('keydown', (e) => {
 });
 
 // Initial Listeners & Store Subscription
+initLiveRegions();
 initTactileSoundEngine();
 initRewardAnimations();
 initParentNotifications();
