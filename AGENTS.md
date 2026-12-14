@@ -21,7 +21,7 @@ Run the equivalent checks locally from the repository root before opening or upd
   npm test -- --fail-fast
   ```
   (Equivalently: `node scratch/run_all_tests.js --fail-fast`.)
-- **Python prerequisite**: `scratch/verify_pi_voice_extras.mjs` invokes `python3 scratch/fixtures/check_voice_extras.py`, which requires Python 3.12 with `numpy` (`python -m pip install --quiet numpy`).
+- **Python prerequisite**: `scratch/verify_pi_voice_extras.mjs` invokes `python3 scratch/fixtures/check_voice_extras.py`, which requires Python 3.12 with `numpy` (`python -m pip install --quiet -r scratch/requirements-test.txt`). The same pinned file is installed by the `root-tests` job in `.github/workflows/ci.yml` and by the pre-PR test gate in `.github/workflows/refresh-story-seeds.yml`.
 
 ### 2. Root Lint & Build (`root-lint-build`)
 ```bash
