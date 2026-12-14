@@ -3,6 +3,7 @@ import { Sound } from '../audio/sfx.js';
 import { speakRex } from '../services/voiceService.js';
 import { triggerInteractiveCelebration, closeInteractiveCelebration } from './InteractiveCelebrationOverlay.js';
 import { escapeHtml } from '../utils/escapeHtml.js';
+import { safeImageUrl } from '../utils/safeImageUrl.js';
 import { resolvePublicAssetUrl } from '../utils/assetUrl.js';
 
 let shaderAnimationId = null;
@@ -14,18 +15,22 @@ function generateCelebrationIcon(reward) {
 
   // 1. If an explicit image URL is provided (e.g. task image, reward image, pet avatar)
   const rawImageSrc = reward.assetUrl || reward.image;
-  const imageSrc = rawImageSrc ? resolvePublicAssetUrl(rawImageSrc) : null;
-  if (imageSrc && imageSrc !== 'undefined' && imageSrc !== 'null') {
+  const validatedRawImageSrc =
+    rawImageSrc && rawImageSrc !== 'undefined' && rawImageSrc !== 'null'
+      ? safeImageUrl(rawImageSrc, '')
+      : '';
+  const imageSrc = validatedRawImageSrc ? safeImageUrl(resolvePublicAssetUrl(validatedRawImageSrc), '') : '';
+  if (imageSrc) {
     return `
       <img
-        src="${imageSrc}"
+        src="${escapeHtml(imageSrc)}"
         alt="${escapeHtml(reward.title || reward.name) || 'Celebration'}"
         class="w-28 h-28 sm:w-32 sm:h-32 object-contain filter drop-shadow-[0_8px_16px_rgba(0,0,0,0.6)] z-10 animate-pulse-subtle"
         onerror="this.style.display='none'; if(this.nextElementSibling) this.nextElementSibling.style.display='flex';"
       />
       <div class="hidden w-24 h-24 sm:w-28 sm:h-28 rounded-full bg-surface-container-highest/80 border-2 border-primary/40 items-center justify-center shadow-lg z-10 text-primary">
         <span class="material-symbols-outlined text-6xl sm:text-7xl" style="font-variation-settings: 'FILL' 1;">
-          ${reward.icon || 'military_tech'}
+          ${escapeHtml(reward.icon || 'military_tech')}
         </span>
       </div>
     `;
@@ -69,7 +74,7 @@ function generateCelebrationIcon(reward) {
   return `
     <div class="w-24 h-24 sm:w-28 sm:h-28 rounded-full bg-surface-container-highest/75 border-2 ${isWarning ? 'border-secondary/50' : 'border-primary/50'} flex items-center justify-center shadow-inner z-10 ${iconColor}">
       <span class="material-symbols-outlined text-5xl sm:text-6xl drop-shadow-[0_4px_16px_${glowColor}]" style="font-variation-settings: 'FILL' 1;">
-        ${iconName}
+        ${escapeHtml(iconName)}
       </span>
     </div>
   `;
@@ -159,7 +164,7 @@ export function renderRewardModal() {
               <div class="bg-secondary text-on-secondary rounded-full p-1 flex items-center justify-center shadow-inner">
                 <span class="material-symbols-outlined text-base sm:text-lg" style="font-variation-settings: 'FILL' 1;">generating_tokens</span>
               </div>
-              <span class="font-headline text-xl sm:text-2xl text-secondary font-black">+${reward.coins || 50}</span>
+              <span class="font-headline text-xl sm:text-2xl text-secondary font-black">+${escapeHtml(reward.coins || 50)}</span>
               <span class="font-headline text-xs sm:text-sm text-on-surface font-bold uppercase tracking-wider">Habit Coins</span>
               ${
                 reward.xp > 0
@@ -167,7 +172,7 @@ export function renderRewardModal() {
                 <div class="w-px h-5 bg-white/20"></div>
                 <div class="flex items-center gap-1 text-primary font-headline text-xs sm:text-sm font-black">
                   <span class="material-symbols-outlined text-base">bolt</span>
-                  +${reward.xp} XP
+                  +${escapeHtml(reward.xp)} XP
                 </div>
               `
                   : ''
