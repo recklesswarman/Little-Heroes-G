@@ -87,10 +87,16 @@ import main as agy_main  # noqa: E402
 
 
 class TestAgyHealthAndErrors(unittest.TestCase):
+    def _reset_ready_cache(self):
+        agy_main._READY_CACHE["at"] = 0.0
+        agy_main._READY_CACHE["response"] = None
+
     def setUp(self):
         # These tests are about errors and health, not sign-in (tests/test_auth_and_security.py covers that).
         agy_main.app.dependency_overrides[agy_main.require_authenticated_uid] = lambda: "test_uid"
         self.addCleanup(agy_main.app.dependency_overrides.clear)
+        self._reset_ready_cache()
+        self.addCleanup(self._reset_ready_cache)
         self.client = TestClient(agy_main.app, raise_server_exceptions=False)
 
     def test_liveness_health_routes(self):
@@ -132,6 +138,7 @@ class TestAgyHealthAndErrors(unittest.TestCase):
         def _slow():
             time.sleep(0.2)
 
+        self._reset_ready_cache()
         with patch.dict(os.environ, {"GEMINI_API_KEY": "test-key"}, clear=False), \
              patch.object(agy_main, "READINESS_TIMEOUT_SECONDS", 0.02), \
              patch.object(agy_main, "_check_firestore_sync", side_effect=_slow):
@@ -146,16 +153,28 @@ class TestAgyHealthAndErrors(unittest.TestCase):
             body = res.json()
             self.assertEqual(body["error"], "Internal server error")
 
-    def test_specialist_agents_propagate_503_and_proactive_reports_degraded_on_error(self):
-        # Active specialist agents use the stubbed Agent which raises RuntimeError -> HTTP 503.
+    def test_specialist_agents_return_friendly_fallbacks_and_proactive_reports_degraded_on_error(self):
+        # Active specialist agents use the stubbed Agent which raises RuntimeError ->
+        # friendly HTTP 200 fallbacks so a brief model outage never shows the child an error.
         cases = [
-            ("/api/rex/battle-coach", {"bossId": "sugar_bandit", "heroName": "Leo"}),
-            ("/api/rex/parent-report", {"childName": "Leo", "weekLabel": "This Week"}),
+            ("/api/rex/battle-coach", {"bossId": "sugar_bandit", "heroName": "Leo"}, "coach_text"),
+            ("/api/rex/parent-report", {"childName": "Leo", "weekLabel": "This Week"}, "executive_summary"),
         ]
-        for path, payload in cases:
+        for path, payload, expected_key in cases:
             with self.subTest(path=path):
                 res = self.client.post(path, json=payload)
-                self.assertEqual(res.status_code, 503, f"Expected 503 for {path}, got {res.status_code}: {res.text}")
+                self.assertEqual(res.status_code, 200, f"Expected 200 fallback for {path}, got {res.status_code}: {res.text}")
+                self.assertIn(expected_key, res.json())
+
+        # Explicit AgentUnavailableError is still mapped to HTTP 503 by the global handler.
+        with patch.object(
+            agy_main,
+            "get_battle_coach_advice",
+            new=AsyncMock(side_effect=agy_main.AgentUnavailableError("quota exceeded")),
+        ):
+            res = self.client.post("/api/rex/battle-coach", json={"bossId": "sugar_bandit", "heroName": "Leo"})
+            self.assertEqual(res.status_code, 503)
+            self.assertEqual(res.json()["detail"], "AI agent service unavailable")
 
         # Proactive triggers use explicit degraded telemetry (degraded=True + fallback_reason)
         # verified by scratch/verify_fail_closed_safety_telemetry.mjs.

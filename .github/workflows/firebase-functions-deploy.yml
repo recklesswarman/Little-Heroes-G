@@ -17,6 +17,10 @@ concurrency:
   group: "firebase-functions"
   cancel-in-progress: false
 
+# Read-only default; every job below asks for exactly what it needs.
+permissions:
+  contents: read
+
 jobs:
   deploy:
     permissions:
@@ -33,8 +37,12 @@ jobs:
           node-version: 22
           cache: 'npm'
           cache-dependency-path: |
+            package-lock.json
             functions/package-lock.json
             functions-ledger/package-lock.json
+
+      - name: Install root dependencies
+        run: npm ci
 
       - name: Install function dependencies
         working-directory: functions
@@ -70,4 +78,4 @@ jobs:
           echo "Deploying as: $(jq -r '.client_email // "unknown"' "$GOOGLE_APPLICATION_CREDENTIALS")"
 
       - name: Deploy Firebase Functions, Firestore Rules & Indexes, and Storage Rules
-        run: npx firebase-tools@latest deploy --only functions,firestore:rules,firestore:indexes,storage --project little-heroes-quest-8842 --non-interactive --force
+        run: npx --no-install firebase deploy --only functions,firestore:rules,firestore:indexes,storage --project little-heroes-quest-8842 --non-interactive --force

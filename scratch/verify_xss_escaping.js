@@ -6,10 +6,20 @@ import { renderDashboardView } from '../src/views/DashboardView.js';
 import { renderProfileView } from '../src/views/ProfileView.js';
 import { renderTopHeader } from '../src/components/TopHeader.js';
 import { renderPetGearStudioViewer } from '../src/components/PetGearStudioViewer.js';
-import { getAllGearForSocket } from '../src/data/petGearStudioData.js';
+import { getAllGearForSocket, PET_GEAR_CATALOG } from '../src/data/petGearStudioData.js';
 import { renderLandingAuthModal, attachLandingAuthModalListeners } from '../src/components/LandingAuthModal.js';
 import { renderBattleView, attachBattleListeners } from '../src/views/BattleView.js';
+import { renderPetSanctuaryView, attachPetSanctuaryListeners } from '../src/views/PetSanctuaryView.js';
+import {
+  renderParentPortalView,
+  setActiveAdminTab,
+  setSelectedAnalyticsKidIdForTest
+} from '../src/views/ParentPortalView.js';
 import { renderGiftCrateWidget, renderGiftCrateModal, attachGiftCrateListeners } from '../src/components/GiftCrateModal.js';
+import { renderBedtimeStoryView, setupBedtimeStoryListeners } from '../src/views/BedtimeStoryView.js';
+import { bedtimeStoryService } from '../src/services/bedtimeStoryService.js';
+import { renderRewardImage } from '../src/utils/rewardGraphics.js';
+import { renderRewardModal } from '../src/components/RewardModal.js';
 import { firebaseAuth } from '../src/services/firebaseAuthService.js';
 import { parseHabitDeepLinks } from '../src/services/aiDataAssistantService.js';
 
@@ -356,6 +366,937 @@ assert(store.state.activeUnboxingCrateId === null, 'clicking close button closes
   const pen = readFileSync(new URL('../src/views/PetPenView.js', import.meta.url), 'utf8');
   assert(!/\$\{item\.statRefillTarget/.test(portal) && !/data-toy-id="\$\{item\.id\}"/.test(portal), 'Parent Portal custom toy card escapes its refill target and id');
   assert(!/\$\{\(toy\.statRefillTarget/.test(pen) && !/data-toy-id="\$\{toy\.id\}"/.test(pen) && !/\$\{toy\.emoji \|\|/.test(pen), 'Pet Pen custom toy button escapes its refill target, id and emoji');
+}
+
+console.log('\n--- 9. PetSanctuaryView sanitizes custom pets, eggs, treats, gear, and roster images ---');
+{
+  const hero = store.state.selectedHero;
+  const origCustomPets = store.state.customPets;
+  const origParentCustomFood = store.state.parentCustomFood;
+  const origParentCustomGear = store.state.parentCustomGear;
+  const origActivePetId = hero.activePetId;
+  const origUnlockedPetIds = Array.isArray(hero.unlockedPetIds) ? [...hero.unlockedPetIds] : [];
+  const origEquippedMap = store.state.equippedPetGearMap;
+  const origHeroEquippedMap = hero.equippedPetGearMap;
+  const sanct = store.getPetSanctuaryState();
+  const origUnhatchedEggs = sanct.unhatchedEggs;
+  const origActiveDrawer = sanct.activeDrawer;
+  const origMasksCatalog = [...PET_GEAR_CATALOG.masks];
+
+  const canaryActivePetId = 'custom_pet_active_1';
+  const canaryRosterPetId = 'pet_canary" data-pet-id-canary="1';
+  const canaryAvatarAttr = 'https://example.invalid/p.png" data-avatar-canary="1';
+  const canaryPerk = '<span data-perk-canary="1">Canary Perk</span>';
+  const canaryEggId = 'egg1" data-egg-canary="1';
+  const canaryTreatId = 'f1" data-treat-canary="1';
+  const canaryTreatName = '<span data-name-canary="1">Apple</span>';
+  const canaryTreatEmoji = '<b data-emoji-canary="1">🍎</b>';
+  const canaryGearId = 'g1" data-gear-canary="1';
+  const canaryGearIcon = '<i data-gear-icon-canary="1">star</i>';
+  const canaryGearLevel = '<u data-gear-level-canary="1">Lv.1</u>';
+  const canaryGearStat = '<em data-gear-stat-canary="1">+5 XP</em>';
+  const canaryWorkoutName = '<span data-workout-canary="1">Roar Stomp</span>';
+
+  const activeCustomPet = {
+    id: canaryActivePetId,
+    name: 'Canary Dino',
+    key: "bad' onclick='alert(1)",
+    archetype: 'dino',
+    avatar: canaryAvatarAttr,
+    perk: canaryPerk,
+    workoutName: canaryWorkoutName,
+    isCustom: true,
+    targetChildProfile: 'all'
+  };
+  const rosterCustomPet = {
+    id: canaryRosterPetId,
+    name: 'Roster Canary',
+    key: "bad' onerror='alert(1)",
+    archetype: 'dino',
+    avatar: 'javascript:alert(1)',
+    perk: canaryPerk,
+    workoutName: canaryWorkoutName,
+    isCustom: true,
+    targetChildProfile: 'all'
+  };
+  const customGearItem = {
+    id: canaryGearId,
+    socket: 'masks',
+    name: 'Canary Mask',
+    desc: 'Safe desc',
+    icon: canaryGearIcon,
+    level: 1,
+    levelLabel: canaryGearLevel,
+    statBonusLabel: canaryGearStat,
+    isCustom: true
+  };
+
+  store.state.customPets = [activeCustomPet, rosterCustomPet];
+  hero.activePetId = canaryActivePetId;
+  hero.unlockedPetIds = [...origUnlockedPetIds, canaryActivePetId, canaryRosterPetId];
+  sanct.unhatchedEggs = [{ id: canaryEggId, targetChildProfile: 'all' }];
+  store.state.parentCustomFood = [{
+    id: canaryTreatId,
+    name: canaryTreatName,
+    emoji: canaryTreatEmoji,
+    costCoins: 0,
+    isParentCrafted: true
+  }];
+  store.state.parentCustomGear = [customGearItem];
+  PET_GEAR_CATALOG.masks.unshift(customGearItem);
+  store.state.equippedPetGearMap = { [canaryActivePetId]: { masks: canaryGearId } };
+  hero.equippedPetGearMap = { [canaryActivePetId]: { masks: canaryGearId } };
+
+  // 9a. Main view (header avatar, perk, unhatched egg)
+  sanct.activeDrawer = null;
+  const mainSanctHtml = renderPetSanctuaryView();
+  assert(!mainSanctHtml.includes('data-avatar-canary="1"'), 'PetSanctuaryView rejects attribute-breaking activePet.avatar');
+  assert(mainSanctHtml.includes('src="assets/pets/rex.webp"'), 'PetSanctuaryView falls back to sanitized rex.webp when avatar and key are unsafe');
+  assert(!mainSanctHtml.includes(canaryPerk) && mainSanctHtml.includes(escapeHtml(canaryPerk)), 'PetSanctuaryView escapes activePet.perk');
+  assert(!mainSanctHtml.includes('data-egg-canary="1"') && mainSanctHtml.includes(`data-egg-id="${escapeHtml(canaryEggId)}"`), 'PetSanctuaryView escapes egg.id');
+
+  // Valid avatar URLs remain preserved
+  for (const validUrl of [
+    'https://example.com/pet.png',
+    'data:image/png;base64,Zm9v',
+    'blob:https://little-heroes-quest-8842.web.app/pet1',
+    'assets/pets/rex.webp'
+  ]) {
+    activeCustomPet.avatar = validUrl;
+    const validHtml = renderPetSanctuaryView();
+    assert(validHtml.includes(`src="${escapeHtml(validUrl)}"`), `PetSanctuaryView preserves valid avatar URL: ${validUrl.slice(0, 28)}`);
+  }
+  activeCustomPet.avatar = 'javascript:alert(1)';
+  const jsAvatarHtml = renderPetSanctuaryView();
+  assert(!jsAvatarHtml.includes('javascript:alert(1)'), 'PetSanctuaryView blocks javascript: activePet.avatar');
+  activeCustomPet.avatar = canaryAvatarAttr;
+
+  // 9b. Feed drawer
+  sanct.activeDrawer = 'feed';
+  const feedHtml = renderPetSanctuaryView();
+  assert(!feedHtml.includes('data-treat-canary="1"') && feedHtml.includes(`data-treat-id="${escapeHtml(canaryTreatId)}"`), 'Feed drawer escapes treat.id');
+  assert(!feedHtml.includes(canaryTreatEmoji) && feedHtml.includes(escapeHtml(canaryTreatEmoji)), 'Feed drawer escapes treat.emoji');
+  assert(!feedHtml.includes(canaryTreatName) && feedHtml.includes(escapeHtml(canaryTreatName)), 'Feed drawer escapes treat.name');
+
+  // 9c. Wardrobe drawer (both spotlight pedestal & catalog list)
+  sanct.activeDrawer = 'wardrobe';
+  const wardrobeHtml = renderPetSanctuaryView();
+  assert(!wardrobeHtml.includes('data-gear-canary="1"') && wardrobeHtml.includes(`data-gear-id="${escapeHtml(canaryGearId)}"`), 'Wardrobe drawer escapes item.id');
+  assert(!wardrobeHtml.includes(canaryGearIcon) && wardrobeHtml.includes(escapeHtml(canaryGearIcon)), 'Wardrobe drawer escapes item.icon and itemData.icon');
+  assert(!wardrobeHtml.includes(canaryGearLevel) && wardrobeHtml.includes(escapeHtml(canaryGearLevel)), 'Wardrobe drawer escapes item.levelLabel');
+  assert(!wardrobeHtml.includes(canaryGearStat) && wardrobeHtml.includes(escapeHtml(canaryGearStat)), 'Wardrobe drawer escapes item.statBonusLabel and itemData.statBonusLabel');
+
+  // Untrusted data-category values from DOM attributes fall back safely to 'masks'
+  document.body.setMockHtml('<button class="wardrobe-category-tab" data-category="constructor"></button>');
+  attachPetSanctuaryListeners();
+  document.querySelector('.wardrobe-category-tab').click();
+  const safeFallbackWardrobeHtml = renderPetSanctuaryView();
+  assert(safeFallbackWardrobeHtml.includes('data-category="masks"'), 'Wardrobe drawer falls back to masks when data-category is untrusted');
+
+  // 9d. Roster drawer (avatar URL, no inline onerror, workoutName, pet.id, DOM fallback listener)
+  sanct.activeDrawer = 'roster';
+  const rosterHtml = renderPetSanctuaryView();
+  assert(!rosterHtml.includes('javascript:alert(1)'), 'Roster drawer blocks javascript: pet.avatar');
+  assert(!rosterHtml.includes('data-avatar-canary="1"'), 'Roster drawer rejects attribute-breaking pet.avatar');
+  assert(!rosterHtml.includes('onerror='), 'Roster drawer emits no inline onerror attribute');
+  assert(!rosterHtml.includes(canaryWorkoutName) && rosterHtml.includes(escapeHtml(canaryWorkoutName)), 'Roster drawer escapes pet.workoutName');
+  assert(!rosterHtml.includes('data-pet-id-canary="1"') && rosterHtml.includes(`data-pet-id="${escapeHtml(canaryRosterPetId)}"`), 'Roster drawer escapes pet.id');
+  assert(rosterHtml.includes('data-fallback-key="rex"'), 'Roster drawer sanitizes pet.key for data-fallback-key');
+
+  // Verify DOM error listener swaps roster image to fallback src once
+  document.body.setMockHtml(rosterHtml);
+  attachPetSanctuaryListeners();
+  const rosterImgs = document.querySelectorAll('.roster-pet-img');
+  assert(rosterImgs.length > 0, 'Roster drawer mounts .roster-pet-img elements');
+  if (rosterImgs.length > 0) {
+    const sampleImg = rosterImgs[rosterImgs.length - 1];
+    sampleImg.dispatchEvent({ type: 'error' });
+    assert(sampleImg.src === 'assets/pets/rex.png', 'Roster image error listener applies sanitized fallback src');
+  }
+
+  // 9e. Counters that arrive as strings from sync are coerced to numbers, and
+  // values are escaped exactly once (no &amp;amp;), icon ligatures untouched.
+  {
+    const numCanary = '<img src=x data-num-canary="1">';
+    const origPetXpMap = hero.petXpMap;
+    const origNeeds = sanct.petNeedsMap?.[canaryActivePetId];
+    const origTended = sanct.needsLastTendedAt?.[canaryActivePetId];
+    const origStreak = hero.workoutStreakData;
+    const origConsumables = hero.consumables;
+
+    hero.petXpMap = { ...(origPetXpMap || {}), [canaryActivePetId]: numCanary };
+    sanct.petNeedsMap = sanct.petNeedsMap || {};
+    sanct.petNeedsMap[canaryActivePetId] = { hunger: numCanary, joy: numCanary, hygiene: numCanary, energy: 50 };
+    if (sanct.needsLastTendedAt) delete sanct.needsLastTendedAt[canaryActivePetId];
+    hero.workoutStreakData = { currentStreak: numCanary, lastDate: null, stamps: [] };
+    activeCustomPet.baseBonusPercent = numCanary;
+    activeCustomPet.name = 'Tom & Jerry';
+    store.state.parentCustomFood.push({ id: 'f2', name: 'Pie', emoji: '🥧', costCoins: 5, usageType: 'multi_use', maxServings: numCanary, isParentCrafted: true });
+    hero.consumables = { f2: 2 };
+
+    const htmls = ['null', 'feed', 'bath', 'workout', 'roster'].map(d => {
+      sanct.activeDrawer = d === 'null' ? null : d;
+      if (d === 'bath' && sanct.needsLastTendedAt) delete sanct.needsLastTendedAt[canaryActivePetId];
+      if (d === 'feed' && sanct.needsLastTendedAt) delete sanct.needsLastTendedAt[canaryActivePetId];
+      return renderPetSanctuaryView();
+    });
+    assert(htmls.every(h => !h.includes('<img src=x data-num-canary')), 'Synced string XP, needs, streak, bonus percent and servings never reach the markup unescaped');
+    assert(htmls[0].includes('Tom &amp; Jerry') && !htmls.some(h => h.includes('&amp;amp;')), 'PetSanctuaryView escapes the pet name exactly once');
+    sanct.activeDrawer = 'wardrobe';
+    customGearItem.icon = 'star';
+    assert(/>\s*star\s*</.test(renderPetSanctuaryView()), 'Wardrobe keeps Material Symbols ligature names intact');
+
+    hero.petXpMap = origPetXpMap;
+    if (origNeeds === undefined) delete sanct.petNeedsMap[canaryActivePetId]; else sanct.petNeedsMap[canaryActivePetId] = origNeeds;
+    if (origTended !== undefined) sanct.needsLastTendedAt[canaryActivePetId] = origTended;
+    hero.workoutStreakData = origStreak;
+    hero.consumables = origConsumables;
+  }
+
+  // Restore store & catalog state
+  store.state.customPets = origCustomPets;
+  store.state.parentCustomFood = origParentCustomFood;
+  store.state.parentCustomGear = origParentCustomGear;
+  hero.activePetId = origActivePetId;
+  hero.unlockedPetIds = origUnlockedPetIds;
+  store.state.equippedPetGearMap = origEquippedMap;
+  hero.equippedPetGearMap = origHeroEquippedMap;
+  sanct.unhatchedEggs = origUnhatchedEggs;
+  sanct.activeDrawer = origActiveDrawer;
+  PET_GEAR_CATALOG.masks.length = 0;
+  PET_GEAR_CATALOG.masks.push(...origMasksCatalog);
+}
+
+console.log('\n--- 10. renderRewardImage validates and escapes custom item image URLs ---');
+const canaryRewardItem = {
+  id: 'custom_weapon_1',
+  name: 'Canary Blade',
+  category: 'weapons',
+  image: 'https://example.invalid/x.png" data-xss-canary="reproduced'
+};
+const canaryImgHtml = renderRewardImage(canaryRewardItem);
+assert(
+  !/<img\b[^>]*\sdata-xss-canary="reproduced"/i.test(canaryImgHtml),
+  'renderRewardImage blocks attribute breakout in item.image'
+);
+assert(
+  canaryImgHtml.includes('src="/assets/rewards/laser_toothbrush.svg"'),
+  'renderRewardImage falls back to category asset URL when item.image is rejected'
+);
+
+const canaryAssetUrlHtml = renderRewardImage({
+  id: 'custom_unknown_item',
+  name: 'Unsafe Asset',
+  assetUrl: 'javascript:alert(1)'
+});
+assert(
+  !canaryAssetUrlHtml.includes('javascript:alert(1)'),
+  'renderRewardImage rejects javascript: scheme in item.assetUrl'
+);
+assert(
+  canaryAssetUrlHtml.includes('src="/assets/rewards/reward_fallback.svg"'),
+  'renderRewardImage falls back to reward_fallback.svg when custom assetUrl is rejected'
+);
+
+const rawSvgMarkupHtml = renderRewardImage({
+  name: 'Raw SVG',
+  image: 'data:image/svg+xml;utf8,<svg onload="alert(1)">'
+});
+assert(
+  !rawSvgMarkupHtml.includes('onload="alert(1)"') && rawSvgMarkupHtml.includes('src="/assets/rewards/reward_fallback.svg"'),
+  'renderRewardImage rejects raw SVG markup data URLs and falls back safely'
+);
+
+const validHttpsImgHtml = renderRewardImage({
+  id: 'custom_valid_1',
+  name: 'Valid Custom',
+  image: 'https://example.invalid/valid.png?a=1&b=2'
+});
+assert(
+  validHttpsImgHtml.includes('src="https://example.invalid/valid.png?a=1&amp;b=2"'),
+  'renderRewardImage preserves valid https:// image URLs and HTML-escapes ampersands'
+);
+
+const validDataImgHtml = renderRewardImage({
+  id: 'custom_valid_2',
+  name: 'Data Image',
+  assetUrl: 'data:image/png;base64,iVBORw0KGgo='
+});
+assert(
+  validDataImgHtml.includes('src="data:image/png;base64,iVBORw0KGgo="'),
+  'renderRewardImage preserves valid data:image/* URLs'
+);
+
+const validBlobImgHtml = renderRewardImage({
+  id: 'custom_valid_3',
+  name: 'Blob Image',
+  image: 'blob:https://little-heroes-quest-8842.web.app/abcd-1234'
+});
+assert(
+  validBlobImgHtml.includes('src="blob:https://little-heroes-quest-8842.web.app/abcd-1234"'),
+  'renderRewardImage preserves valid blob: URLs'
+);
+
+const validBuiltinImgHtml = renderRewardImage({
+  id: 'laser_toothbrush',
+  name: 'Laser Toothbrush'
+});
+assert(
+  validBuiltinImgHtml.includes('src="/assets/rewards/laser_toothbrush.svg"'),
+  'renderRewardImage preserves built-in /assets/rewards/*.svg images'
+);
+
+console.log('\n--- 11. renderRewardModal validates image URLs and escapes icon names ---');
+const originalRewardModal = store.state.rewardModal;
+const originalActiveView = store.state.activeView;
+store.state.activeView = 'dashboard';
+
+const iconCanary = '<span data-xss-canary="icon-reproduced">x</span>';
+
+// 11a. Unsafe image URL should be rejected and fall back to escaped icon branch
+store.state.rewardModal = {
+  title: 'Custom Reward',
+  message: 'Unlocked!',
+  image: 'https://example.invalid/x.png" data-xss-canary="reproduced',
+  icon: iconCanary
+};
+const unsafeModalHtml = renderRewardModal();
+assert(
+  !/<img\b[^>]*\sdata-xss-canary="reproduced"/i.test(unsafeModalHtml) && !unsafeModalHtml.includes('<img'),
+  'renderRewardModal rejects attribute-breaking reward.image and skips <img> branch'
+);
+assert(
+  !unsafeModalHtml.includes(iconCanary) && unsafeModalHtml.includes(escapeHtml(iconCanary)),
+  'renderRewardModal escapes reward.icon in the icon-only branch'
+);
+
+// 11b. javascript: assetUrl should be rejected
+store.state.rewardModal = {
+  title: 'JS Scheme Reward',
+  message: 'Unlocked!',
+  assetUrl: 'javascript:alert(1)',
+  icon: 'star'
+};
+const jsModalHtml = renderRewardModal();
+assert(
+  !jsModalHtml.includes('javascript:alert(1)') && !jsModalHtml.includes('<img'),
+  'renderRewardModal rejects javascript: reward.assetUrl'
+);
+
+// 11c. Valid image URL renders escaped src and escapes fallback reward.icon
+store.state.rewardModal = {
+  title: 'Valid Reward',
+  message: 'Unlocked!',
+  assetUrl: 'https://example.invalid/reward.png?x=1&y=2',
+  icon: iconCanary
+};
+const validModalHtml = renderRewardModal();
+assert(
+  validModalHtml.includes('src="https://example.invalid/reward.png?x=1&amp;y=2"'),
+  'renderRewardModal renders valid reward.assetUrl with escaped src'
+);
+assert(
+  !validModalHtml.includes(iconCanary) && validModalHtml.includes(escapeHtml(iconCanary)),
+  'renderRewardModal escapes reward.icon in the <img> fallback branch'
+);
+
+// 11d. Coin and XP amounts can come from synced task data, so they are escaped too
+store.state.rewardModal = { title: 'Coins', message: 'Unlocked!', coins: iconCanary, xp: 5, icon: 'star' };
+const coinsModalHtml = renderRewardModal();
+assert(
+  !coinsModalHtml.includes(iconCanary) && coinsModalHtml.includes(escapeHtml(iconCanary)),
+  'renderRewardModal escapes reward.coins'
+);
+
+// 11e. Material Symbols ligature names are unchanged by escaping
+store.state.rewardModal = { title: 'Icon', message: 'Unlocked!', icon: 'military_tech' };
+assert(/>\s*military_tech\s*</.test(renderRewardModal()), 'renderRewardModal keeps Material Symbols ligature names intact');
+
+store.state.rewardModal = originalRewardModal;
+store.state.activeView = originalActiveView;
+
+console.log('\n--- 12. ParentPortalView escapes cloud-synced household fields across tabs ---');
+{
+  const state = store.getState();
+  const saved = {
+    pendingApprovals: state.pendingApprovals,
+    taskForest: state.taskForest,
+    habitIslands: state.habitIslands,
+    realLifeRewards: state.realLifeRewards,
+    digitalGear: state.digitalGear,
+    profileThemes: state.profileThemes,
+    parentCustomWeapons: state.parentCustomWeapons,
+    parentCustomGear: state.parentCustomGear,
+    parentCustomFurniture: state.parentCustomFurniture,
+    parentCustomToys: state.parentCustomToys,
+    parentCustomBosses: state.parentCustomBosses,
+    parentCustomFood: state.parentCustomFood,
+    worldAdventureMap: state.worldAdventureMap,
+    heroes: state.heroes,
+    taskLedgerLogs: state.taskLedgerLogs,
+    taskCompletionLogs: state.taskCompletionLogs
+  };
+
+  try {
+    // 10a. Approvals tab
+    state.pendingApprovals = [
+      {
+        id: 'req1" data-xss-canary="reqid',
+        type: 'task',
+        kidName: '<b data-xss-canary="kid">Leo</b>',
+        date: '<b data-xss-canary="date">Today</b>',
+        taskTitle: 'Clean Room',
+        pendingPoints: '<b data-xss-canary="pts">15</b>',
+        tokensAwarded: '<b data-xss-canary="tok">20</b>',
+        xpAwarded: '<b data-xss-canary="xp">30</b>',
+        sparksAwarded: '<b data-xss-canary="spk">5</b>',
+        photoUrl: 'https://example.invalid/proof.jpg',
+        aiConfidence: '<b data-xss-canary="conf">98</b>',
+        aiFeedback: '<b data-xss-canary="feedback">Great job</b>'
+      },
+      {
+        id: 'req2" data-xss-canary="reqid2',
+        type: 'reward',
+        kidName: 'Mia',
+        title: 'Ice Cream',
+        costPoints: '<b data-xss-canary="cost">50</b>',
+        photoUrl: 'https://example.invalid/proof2.jpg',
+        aiFeedback: null
+      }
+    ];
+    setActiveAdminTab('approvals');
+    const approvalsHtml = renderParentPortalView();
+    assert(!approvalsHtml.includes('<b data-xss-canary="feedback">'), 'Approvals tab escapes req.aiFeedback');
+    assert(!approvalsHtml.includes('<b data-xss-canary="conf">'), 'Approvals tab escapes req.aiConfidence');
+    assert(!approvalsHtml.includes('<b data-xss-canary="date">'), 'Approvals tab escapes req.date');
+    assert(!approvalsHtml.includes('<b data-xss-canary="pts">'), 'Approvals tab escapes pointsAmount');
+    assert(!approvalsHtml.includes('<b data-xss-canary="tok">'), 'Approvals tab escapes tokensAmount');
+    assert(!approvalsHtml.includes('<b data-xss-canary="xp">'), 'Approvals tab escapes xpAmount');
+    assert(!approvalsHtml.includes('<b data-xss-canary="spk">'), 'Approvals tab escapes sparksAmount');
+    assert(!approvalsHtml.includes('<b data-xss-canary="cost">'), 'Approvals tab escapes req.costPoints');
+    assert(!approvalsHtml.includes('data-reject-id="req1" data-xss-canary="reqid"'), 'Approvals tab escapes req.id in data-reject-id');
+    assert(!approvalsHtml.includes('data-approve-id="req1" data-xss-canary="reqid"'), 'Approvals tab escapes req.id in data-approve-id');
+    assert(approvalsHtml.includes('&lt;b data-xss-canary=&quot;feedback&quot;&gt;Great job&lt;/b&gt;'), 'Approvals tab emits escaped aiFeedback text');
+    assert(approvalsHtml.includes('Photo submitted for review.'), 'Approvals tab preserves default fallback when aiFeedback is null');
+
+    // 10b. Tasks tab
+    state.habitIslands = [];
+    state.taskForest = [
+      {
+        id: 'task1" data-xss-canary="taskid',
+        title: 'Tidy Desk',
+        icon: '<b data-xss-canary="ticon">star</b>',
+        zone: 'Task Forest" data-xss-canary="tzone',
+        timeWindow: '<b data-xss-canary="twindow">Evening</b>',
+        coins: 25,
+        points: 10
+      },
+      {
+        id: 'task2',
+        title: 'Default Fallback Task',
+        zone: 'Task Forest',
+        icon: null,
+        timeWindow: undefined,
+        coins: 10,
+        points: 5
+      }
+    ];
+    setActiveAdminTab('tasks');
+    const tasksHtml = renderParentPortalView();
+    assert(!tasksHtml.includes('<b data-xss-canary="ticon">'), 'Tasks tab escapes t.icon');
+    assert(!tasksHtml.includes('<b data-xss-canary="twindow">'), 'Tasks tab escapes t.timeWindow');
+    assert(!tasksHtml.includes('data-delete-task-id="task1" data-xss-canary="taskid"'), 'Tasks tab escapes t.id in data-delete-task-id');
+    assert(!tasksHtml.includes('data-task-id="task1" data-xss-canary="taskid"'), 'Tasks tab escapes t.id in data-task-id');
+    assert(!tasksHtml.includes('data-delete-task-zone="Task Forest" data-xss-canary="tzone"'), 'Tasks tab escapes t.zone in data-delete-task-zone');
+    assert(!tasksHtml.includes('data-task-zone="Task Forest" data-xss-canary="tzone"'), 'Tasks tab escapes t.zone in data-task-zone');
+    assert(tasksHtml.includes('All Day') && tasksHtml.includes('star'), 'Tasks tab preserves default fallbacks for icon and timeWindow');
+
+    // 10c. Rewards & Pricing tabs
+    state.realLifeRewards = [
+      {
+        id: 'rew1" data-xss-canary="rewid',
+        title: 'Movie Night',
+        desc: 'Family pick',
+        icon: 'movie',
+        costPoints: '<b data-xss-canary="rcost">40</b>'
+      }
+    ];
+    state.digitalGear = [
+      {
+        id: 'gear1" data-xss-canary="gearid',
+        title: 'Star Cape',
+        desc: 'Shiny',
+        category: '<b data-xss-canary="gcat">Cape</b>',
+        costCoins: 50,
+        statBonusPercent: 15
+      }
+    ];
+    state.profileThemes = [
+      {
+        id: 'theme1" data-xss-canary="themeid',
+        name: '<b data-xss-canary="tname">Neon</b>',
+        badgeIcon: '<b data-xss-canary="tbadge">bolt</b>',
+        primaryColor: '#06b6d4; background:url(javascript:alert(1))',
+        costCoins: 100
+      }
+    ];
+    setActiveAdminTab('rewards');
+    const rewardsHtml = renderParentPortalView();
+    assert(!rewardsHtml.includes('<b data-xss-canary="rcost">'), 'Rewards tab escapes r.costPoints');
+    assert(!rewardsHtml.includes('data-delete-reward-id="rew1" data-xss-canary="rewid"'), 'Rewards tab escapes r.id in data-delete-reward-id');
+
+    setActiveAdminTab('pricing');
+    const pricingHtml = renderParentPortalView();
+    assert(!pricingHtml.includes('data-pricing-reallife-id="rew1" data-xss-canary="rewid"'), 'Pricing tab escapes r.id');
+    assert(!pricingHtml.includes('<b data-xss-canary="gcat">'), 'Pricing tab escapes g.category');
+    assert(!pricingHtml.includes('data-pricing-digital-id="gear1" data-xss-canary="gearid"'), 'Pricing tab escapes g.id');
+    assert(!pricingHtml.includes('<b data-xss-canary="tname">') && !pricingHtml.includes('<b data-xss-canary="tbadge">'), 'Pricing tab escapes theme name and badgeIcon');
+    assert(!pricingHtml.includes('background:url(javascript:alert(1))'), 'Pricing tab rejects non-hex theme primaryColor');
+
+    // 10d. Studio tab custom items
+    state.parentCustomWeapons = [
+      {
+        id: 'w1" data-xss-canary="wid',
+        name: 'Laser Brush',
+        costCoins: '<b data-xss-canary="wcost">100</b>',
+        statBonusLabel: '<b data-xss-canary="wbonus">+50% Damage</b>'
+      }
+    ];
+    state.parentCustomGear = [
+      {
+        id: 'cg1" data-xss-canary="cgid',
+        name: 'Rocket Boots',
+        icon: '<b data-xss-canary="cgicon">shield</b>',
+        socket: '<b data-xss-canary="cgsocket">feet</b>',
+        costCoins: 80,
+        statBonusLabel: '<b data-xss-canary="cgbonus">+20% Speed</b>',
+        primaryColor: '#ff0000" onmouseover="window.__xss_fired=true'
+      },
+      {
+        id: 'cg2',
+        name: 'Valid Color Cape',
+        socket: 'back',
+        costCoins: 90,
+        statBonusPercent: 10,
+        primaryColor: '#12ab34'
+      }
+    ];
+    state.parentCustomFurniture = [
+      {
+        id: 'f1" data-xss-canary="fid',
+        name: 'Cloud Couch',
+        icon: '<b data-xss-canary="ficon">couch</b>',
+        slot: '<b data-xss-canary="fslot">Lounge</b>',
+        costCoins: 60,
+        comfort: 25
+      }
+    ];
+    state.parentCustomToys = [
+      {
+        id: 'ty1" data-xss-canary="tyid',
+        name: 'Bouncy Ball',
+        emoji: '<b data-xss-canary="tyemoji">ball</b>',
+        toyType: '<b data-xss-canary="tytype">Ball</b>',
+        costCoins: 40,
+        statRefillAmount: 30,
+        statRefillTarget: '<b data-xss-canary="tytarget">Joy</b>'
+      }
+    ];
+    state.parentCustomBosses = [
+      {
+        id: 'b1" data-xss-canary="bid',
+        name: 'Plaque King',
+        emoji: '<b data-xss-canary="bemoji">boss</b>',
+        domain: '<b data-xss-canary="bdomain">Sugar</b>',
+        maxHp: 250,
+        rewardCoins: 50
+      }
+    ];
+    state.parentCustomFood = [
+      {
+        id: 'fd1" data-xss-canary="fdid',
+        name: 'Berry Crisp',
+        emoji: '<b data-xss-canary="fdemoji">apple</b>',
+        costCoins: 20,
+        quantityPerPurchase: 3,
+        hungerFill: 35,
+        energyFill: 20,
+        joyBoost: 20
+      }
+    ];
+    state.worldAdventureMap = {
+      ...(state.worldAdventureMap || {}),
+      parentHiddenChests: [
+        {
+          id: 'ch1" data-xss-canary="chid',
+          title: 'Secret Chest',
+          description: 'Hidden',
+          requiredStreak: '<b data-xss-canary="chstreak">3</b>',
+          rewardCoins: 50,
+          rewardSparks: 10
+        }
+      ],
+      customLandmarks: [
+        {
+          id: 'lm1" data-xss-canary="lmid',
+          type: 'castle',
+          name: 'Hero Fort',
+          description: 'Tall tower',
+          rewardCoins: 40,
+          rewardSparks: 5
+        }
+      ]
+    };
+    setActiveAdminTab('studio');
+    const studioHtml = renderParentPortalView();
+    assert(!studioHtml.includes('<b data-xss-canary="wbonus">') && !studioHtml.includes('<b data-xss-canary="wcost">'), 'Studio escapes custom weapon statBonusLabel and costCoins');
+    assert(!studioHtml.includes('data-weapon-id="w1" data-xss-canary="wid"'), 'Studio escapes custom weapon id');
+    assert(!studioHtml.includes('onmouseover="window.__xss_fired=true'), 'Studio blocks CSS/attribute injection in gear primaryColor');
+    assert(studioHtml.includes('style="background-color: #06b6d4;"') && studioHtml.includes('style="background-color: #12ab34;"'), 'Studio falls back invalid primaryColor to #06b6d4 and preserves valid hex');
+    assert(!studioHtml.includes('<b data-xss-canary="cgsocket">') && !studioHtml.includes('<b data-xss-canary="cgbonus">') && !studioHtml.includes('<b data-xss-canary="cgicon">'), 'Studio escapes custom gear socket, icon, and statBonusLabel');
+    assert(!studioHtml.includes('data-gear-id="cg1" data-xss-canary="cgid"'), 'Studio escapes custom gear id');
+    assert(!studioHtml.includes('<b data-xss-canary="ficon">') && !studioHtml.includes('<b data-xss-canary="fslot">'), 'Studio escapes custom furniture icon and slot');
+    assert(!studioHtml.includes('data-furniture-id="f1" data-xss-canary="fid"'), 'Studio escapes custom furniture id');
+    assert(!studioHtml.includes('<b data-xss-canary="tyemoji">') && !studioHtml.includes('<b data-xss-canary="tytype">') && !studioHtml.includes('<b data-xss-canary="tytarget">'), 'Studio escapes custom toy emoji, toyType, and statRefillTarget');
+    assert(!studioHtml.includes('data-toy-id="ty1" data-xss-canary="tyid"'), 'Studio escapes custom toy id');
+    assert(!studioHtml.includes('<b data-xss-canary="bemoji">') && !studioHtml.includes('<b data-xss-canary="bdomain">'), 'Studio escapes custom boss emoji and domain');
+    assert(!studioHtml.includes('data-boss-id="b1" data-xss-canary="bid"'), 'Studio escapes custom boss id');
+    assert(!studioHtml.includes('<b data-xss-canary="fdemoji">') && !studioHtml.includes('data-food-id="fd1" data-xss-canary="fdid"'), 'Studio escapes custom food emoji and id');
+    assert(!studioHtml.includes('<b data-xss-canary="chstreak">') && !studioHtml.includes('data-chest-id="ch1" data-xss-canary="chid"'), 'Studio escapes hidden chest fields and id');
+    assert(!studioHtml.includes('data-landmark-id="lm1" data-xss-canary="lmid"'), 'Studio escapes custom landmark id');
+
+    // 10e. Analytics tab (hero scope header/badge + transaction logs + completion logs)
+    state.heroes = [
+      {
+        id: 'hero-analytics-1',
+        name: '<b data-xss-canary="aname">Nova</b>',
+        role: 'Explorer',
+        avatar: 'https://example.invalid/avatar.png',
+        points: '<b data-xss-canary="hpts">12</b>',
+        coins: '<b data-xss-canary="hcoins">34</b>',
+        streak: 5
+      }
+    ];
+    state.taskLedgerLogs = [
+      {
+        time: '<b data-xss-canary="ltime">9:00 AM</b>',
+        kid: '<b data-xss-canary="aname">Nova</b>',
+        action: 'Brushed Teeth',
+        payout: '<b data-xss-canary="lpayout">+10 Tokens</b>'
+      }
+    ];
+    state.taskCompletionLogs = [
+      {
+        id: 'log1" data-xss-canary="logid',
+        taskId: 'tid1" data-xss-canary="logtid',
+        heroId: 'hero-analytics-1',
+        dateString: '<b data-xss-canary="ldate">2026-12-12</b>',
+        timeString: '<b data-xss-canary="ltime2">08:00</b>',
+        heroName: '<b data-xss-canary="lhero">Nova</b>',
+        taskTitle: '<b data-xss-canary="ltitle">Make Bed</b>',
+        zone: '<b data-xss-canary="lzone">Task Forest</b>',
+        coinsAwarded: '<b data-xss-canary="lcoins">15</b>',
+        pointsAwarded: '<b data-xss-canary="lpts">10</b>',
+        status: 'approved'
+      },
+      {
+        id: 'log2',
+        taskId: 'tid2',
+        heroId: 'hero-analytics-1',
+        heroName: null,
+        taskTitle: 'Read Book',
+        zone: 'Habit Islands',
+        coinsAwarded: 10,
+        pointsAwarded: 5,
+        status: 'pending'
+      }
+    ];
+    setSelectedAnalyticsKidIdForTest('hero-analytics-1');
+    setActiveAdminTab('analytics');
+    const analyticsHtml = renderParentPortalView();
+    assert(!analyticsHtml.includes('<b data-xss-canary="aname">'), 'Analytics tab escapes hero name in cards, AI chat header, and scope badge');
+    assert(analyticsHtml.includes('Scope: &lt;b data-xss-canary=&quot;aname&quot;&gt;Nova&lt;/b&gt;'), 'Analytics scope badge renders escaped hero name');
+    assert(!analyticsHtml.includes('<b data-xss-canary="hpts">') && !analyticsHtml.includes('<b data-xss-canary="hcoins">'), 'Analytics hero card escapes points and coins');
+    assert(!analyticsHtml.includes('<b data-xss-canary="ltime">') && !analyticsHtml.includes('<b data-xss-canary="lpayout">'), 'Analytics transaction log escapes time and payout');
+    assert(!analyticsHtml.includes('data-log-id="log1" data-xss-canary="logid"'), 'Completion log escapes log.id');
+    assert(!analyticsHtml.includes('data-log-task-id="tid1" data-xss-canary="logtid"'), 'Completion log escapes log.taskId');
+    assert(!analyticsHtml.includes('<b data-xss-canary="ldate">') && !analyticsHtml.includes('<b data-xss-canary="ltime2">'), 'Completion log escapes timeDisplay');
+    assert(!analyticsHtml.includes('<b data-xss-canary="lhero">'), 'Completion log escapes log.heroName');
+    assert(!analyticsHtml.includes('<b data-xss-canary="ltitle">') && !analyticsHtml.includes('<b data-xss-canary="lzone">'), 'Completion log escapes log.taskTitle and log.zone');
+    assert(!analyticsHtml.includes('<b data-xss-canary="lcoins">') && !analyticsHtml.includes('<b data-xss-canary="lpts">'), 'Completion log escapes log.coinsAwarded and log.pointsAwarded');
+    assert(analyticsHtml.includes('>Hero<'), 'Completion log preserves default Hero fallback when log.heroName is null');
+  } finally {
+    Object.assign(state, saved);
+    setSelectedAnalyticsKidIdForTest('all');
+    setActiveAdminTab('approvals');
+  }
+}
+
+console.log('\n--- 13. ParentPortalView escapes synced hero ids/stats, sync code and device entries ---');
+{
+  const state = store.getState();
+  const saved = { heroes: state.heroes, household: state.household, devices: state.devices };
+  try {
+    state.heroes = [
+      {
+        id: 'hk1" data-xss-canary="heroid',
+        name: 'Nova',
+        role: 'Explorer',
+        avatar: 'https://example.invalid/avatar.png',
+        level: '<b data-xss-canary="hlevel">3</b>',
+        streak: '<b data-xss-canary="hstreak">4</b>',
+        coins: '<b data-xss-canary="kcoins">34</b>',
+        points: '<b data-xss-canary="kpts">12</b>',
+        screenTimeMinutes: '<b data-xss-canary="banked">45</b>',
+        bedtimeCurfew: '<b data-xss-canary="curfew">8pm</b>',
+        screenTimeRate: '<b data-xss-canary="strate">2</b>'
+      }
+    ];
+    state.household = {
+      ...(state.household || {}),
+      name: 'Fam',
+      syncCode: '<b data-xss-canary="synccode">HERO-1</b>',
+      linkedDevices: '<b data-xss-canary="linked">2</b>'
+    };
+    state.devices = {
+      'dev1" data-xss-canary="devid': { name: 'Tablet', icon: '<b data-xss-canary="devicon">x</b>', lastSeen: new Date().toISOString() }
+    };
+
+    setActiveAdminTab('kids');
+    const kidsHtml = renderParentPortalView();
+    assert(!kidsHtml.includes('<b data-xss-canary="synccode">'), 'Parent Portal escapes household.syncCode');
+    assert(kidsHtml.includes('&lt;b data-xss-canary=&quot;synccode&quot;&gt;HERO-1&lt;/b&gt;') && !kidsHtml.includes('&amp;lt;b data-xss-canary'), 'Parent Portal shows sync code escaped exactly once');
+    assert(!kidsHtml.includes('<b data-xss-canary="hlevel">') && !kidsHtml.includes('<b data-xss-canary="hstreak">'), 'Kids tab escapes hero level and streak');
+    assert(!kidsHtml.includes('<b data-xss-canary="kcoins">') && !kidsHtml.includes('<b data-xss-canary="kpts">'), 'Kids tab escapes hero coins and points');
+    assert(!kidsHtml.includes('data-kid-id="hk1" data-xss-canary="heroid"') && !kidsHtml.includes('data-switch-hero-id="hk1" data-xss-canary="heroid"'), 'Kids tab escapes hero id in edit/delete/switch buttons');
+
+    setActiveAdminTab('screentime');
+    const stHtml = renderParentPortalView();
+    assert(!stHtml.includes('data-screentime-kid="hk1" data-xss-canary="heroid"') && !stHtml.includes('data-screentime-bonus="hk1" data-xss-canary="heroid"') && !stHtml.includes('data-screentime-deduct="hk1" data-xss-canary="heroid"'), 'Screen Time tab escapes hero id in pills and bonus/deduct buttons');
+    assert(!stHtml.includes('<b data-xss-canary="banked">') && !stHtml.includes('<b data-xss-canary="curfew">') && !stHtml.includes('<b data-xss-canary="strate">'), 'Screen Time tab escapes banked minutes, curfew and rate');
+
+    setActiveAdminTab('reports');
+    const reportsHtml = renderParentPortalView();
+    assert(!reportsHtml.includes('data-report-kid="hk1" data-xss-canary="heroid"'), 'Reports tab escapes hero id in kid pills');
+  } finally {
+    Object.assign(state, saved);
+    setActiveAdminTab('approvals');
+  }
+  const { readFileSync } = await import('node:fs');
+  const portal = readFileSync(new URL('../src/views/ParentPortalView.js', import.meta.url), 'utf8');
+  assert(!/<option value="\$\{h\.id\}"/.test(portal), 'Studio target-hero select escapes hero id');
+  // The household devices card is collapsed by default, so its synced fields are checked in the source.
+  assert(!/\$\{state\.household\.linkedDevices/.test(portal), 'Household card escapes household.linkedDevices');
+  assert(!/>\$\{devIcon\}</.test(portal), 'Household devices card escapes synced device icon');
+  assert(!/(title|data-revoke-device|data-remove-device)="\$\{devId\}"/.test(portal) && !/ID: \$\{devId/.test(portal), 'Household devices card escapes synced device id in title, text and revoke/remove attributes');
+  assert(!/value="\$\{editingKid\.(level|coins|points)/.test(portal), 'Edit Kid modal escapes level, coins and points input values');
+  // Studio form values can be filled from AI generation output, so every one is escaped where it is drawn.
+  {
+    const studioStart = portal.indexOf("activeAdminTab === 'studio'");
+    const studioEnd = portal.indexOf("activeAdminTab === 'analytics'", studioStart);
+    const studioSrc = portal.slice(studioStart, studioEnd);
+    const rawStudioValue = /\$\{studio(ItemPrice|StatPercent|FurnitureComfort|ToyAmount|FoodHungerFill|FoodEnergyFill|FoodJoyBoost|FoodQuantity|LandmarkCoins|LandmarkSparks|BountyStreakDays|BossHp|BossCoins)( \|\| \d+)?\}/;
+    assert(studioStart > 0 && studioEnd > studioStart, 'Studio section found in ParentPortalView source');
+    assert(!rawStudioValue.test(studioSrc), 'Studio escapes AI-filled price, stat, comfort, toy, food, landmark, bounty and boss values');
+    assert(!/\$\{studioToyStat\.toUpperCase\(\)\}/.test(studioSrc), 'Studio escapes the AI-filled toy stat label');
+    assert(!/escapeHtml\(escapeHtml/.test(portal), 'ParentPortalView never escapes a value twice');
+  }
+}
+
+console.log('\n--- 15. BedtimeStoryView escapes synced fields, validates image URLs, blocks raw svgArt, and uses safe DOM error fallback ---');
+{
+  const origPets = store.state.pets;
+  const origHero = store.state.selectedHero;
+  const origLibrary = store.state.bedtimeStoryLibrary;
+  const origSession = bedtimeStoryService.activeSession;
+  const origStartStory = bedtimeStoryService.startStory;
+  const origNotify = store.notify;
+  store.notify = () => {};
+
+  const petEmojiCanary = `<span data-pet-emoji-canary="1">'X'</span>`;
+  const petNameCanary = '<b data-pet-name-canary="1">Rex</b>';
+  store.state.selectedHero = { ...origHero, id: 'hero_bedtime_xss', name: 'Leo', activePetId: 'pet_xss_1' };
+  store.state.pets = [{
+    id: 'pet_xss_1',
+    name: petNameCanary,
+    avatar: 'https://example.invalid/pet.png',
+    emoji: petEmojiCanary
+  }];
+
+  // 15a. Sanctuary hub: pet badge uses DOM error listener instead of inline onerror interpolation
+  const sanctuaryHtml = renderBedtimeStoryView();
+  assert(!sanctuaryHtml.includes(petEmojiCanary), 'BedtimeStoryView does not emit raw pet.emoji markup');
+  assert(!sanctuaryHtml.includes(petNameCanary), 'BedtimeStoryView does not emit raw pet.name markup');
+  assert(!sanctuaryHtml.includes('this.parentElement.innerHTML'), 'BedtimeStoryView pet badge does not use inline onerror innerHTML interpolation');
+  assert(sanctuaryHtml.includes('data-pet-badge-img="true"'), 'BedtimeStoryView pet badge img opts into DOM error fallback');
+
+  document.body.innerHTML = sanctuaryHtml;
+  setupBedtimeStoryListeners();
+  const petBadgeImg = document.querySelector('[data-pet-badge-img]');
+  assert(Boolean(petBadgeImg), 'Pet badge <img> mounts in DOM');
+  petBadgeImg.dispatchEvent({ type: 'error' });
+  const petFallbackSpans = document.body.children.filter(el => el.tagName === 'SPAN' && el.className === 'text-xs sm:text-sm select-none');
+  assert(petFallbackSpans.length === 1, 'Pet badge error listener creates fallback <span>');
+  assert(!petFallbackSpans[0].innerHTML && petFallbackSpans[0].textContent.includes('data-pet-emoji-canary'), 'Pet badge error listener populates fallback emoji via textContent');
+
+  // 15b. Unsafe pet avatar URL is rejected before rendering <img>
+  store.state.pets[0].avatar = 'https://example.invalid/pet.png" data-pet-img-canary="1';
+  const unsafePetHtml = renderBedtimeStoryView();
+  assert(!unsafePetHtml.includes('data-pet-img-canary="1'), 'BedtimeStoryView rejects attribute-breaking pet avatar URLs');
+  assert(!unsafePetHtml.includes('data-pet-badge-img="true"'), 'BedtimeStoryView omits pet badge <img> when avatar URL is invalid');
+
+  // 15c. Bookshelf grid & saved story reader with canary payload
+  const canaryId = 'story1" data-xss-canary="1';
+  const canaryEmoji = '<span data-emoji-canary="1">X</span>';
+  const canaryImg = 'https://example.invalid/a.png" data-img-canary="1';
+  const canarySvg = '<div data-svg-canary="1"></div>';
+  const canaryChoice = '<b data-choice-canary="1">choice</b>';
+  const safeSvgDataUrl = `data:image/svg+xml;utf8,${encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg"></svg>')}`;
+
+  store.state.bedtimeStoryLibrary = [
+    {
+      id: canaryId,
+      title: 'Starlight Test',
+      realmEmoji: canaryEmoji,
+      realmName: 'Space',
+      imageUrl: canaryImg,
+      acts: [{ title: 'Chapter 1', text: 'A calm starlight journey.' }]
+    },
+    {
+      id: 'story2',
+      title: 'Quiet Night',
+      realmId: 'space',
+      acts: [{
+        title: 'Chapter 1',
+        text: 'Once upon a quiet night.',
+        svgArt: canarySvg,
+        childChoice: canaryChoice
+      }]
+    },
+    {
+      id: 'story3',
+      title: 'Safe SVG Story',
+      imageUrl: 'https://example.invalid/cover.png',
+      acts: [{
+        title: 'Chapter 1',
+        text: 'Safe SVG data URL.',
+        svgArt: safeSvgDataUrl
+      }]
+    }
+  ];
+
+  // Switch to Bookshelf mode
+  document.body.innerHTML = renderBedtimeStoryView();
+  setupBedtimeStoryListeners();
+  document.getElementById('view-bookshelf-tab-btn').click();
+  const bookshelfHtml = renderBedtimeStoryView();
+  assert(!bookshelfHtml.includes('data-xss-canary="1'), 'Bookshelf escapes story.id attribute values');
+  assert(!bookshelfHtml.includes('data-img-canary="1'), 'Bookshelf rejects attribute-breaking cover imageUrl');
+  assert(!bookshelfHtml.includes('https://example.invalid/a.png'), 'Bookshelf omits invalid cover image container');
+  assert(!bookshelfHtml.includes(canaryEmoji), 'Bookshelf escapes story.realmEmoji');
+  assert(bookshelfHtml.includes(escapeHtml(canaryId)), 'Bookshelf emits escaped story.id');
+  assert(bookshelfHtml.includes(escapeHtml(canaryEmoji)), 'Bookshelf emits escaped story.realmEmoji');
+  assert(bookshelfHtml.includes('src="https://example.invalid/cover.png"'), 'Bookshelf preserves valid https:// cover imageUrl');
+
+  // Open story2 in Saved Story Reader
+  document.body.innerHTML = bookshelfHtml;
+  setupBedtimeStoryListeners();
+  document.querySelector('[data-open-saved-story="story2"]').click();
+  const savedReaderHtml = renderBedtimeStoryView();
+  assert(!savedReaderHtml.includes(canarySvg), 'Saved story reader blocks raw act.svgArt HTML injection');
+  assert(!savedReaderHtml.includes('data-svg-canary="1"'), 'Saved story reader emits zero injected svgArt attributes');
+  assert(!savedReaderHtml.includes(canaryChoice), 'Saved story reader escapes act.childChoice');
+  assert(savedReaderHtml.includes(escapeHtml(canaryChoice)), 'Saved story reader emits escaped act.childChoice');
+  assert(!savedReaderHtml.includes('Starlight scene loading...') && savedReaderHtml.includes('class="interactive-stars"'),
+    'Saved story reader redraws raw svgArt from the trusted local generator instead of injecting it');
+
+  // Open story3 (safe data:image/svg+xml URL) in Saved Story Reader
+  document.body.innerHTML = bookshelfHtml;
+  setupBedtimeStoryListeners();
+  document.querySelector('[data-open-saved-story="story3"]').click();
+  const safeSvgReaderHtml = renderBedtimeStoryView();
+  assert(safeSvgReaderHtml.includes(`<img src="${escapeHtml(safeSvgDataUrl)}"`), 'Saved story reader renders valid data:image/svg+xml svgArt as <img>');
+
+  // 15d. Story stage escaping (realmEmoji, pet.name, sticker emoji/name, imageUrl, svgArt)
+  document.body.innerHTML = renderBedtimeStoryView();
+  setupBedtimeStoryListeners();
+  document.getElementById('view-bookshelf-tab-btn').click(); // back to sanctuary
+  const stickerEmojiCanary = '<i data-sticker-emoji="1">S</i>';
+  const stickerNameCanary = '<u data-sticker-name="1">Star</u>';
+  bedtimeStoryService.startStory = async () => {
+    bedtimeStoryService.activeSession = {
+      id: 'sess_xss',
+      actNumber: 4,
+      completed: true,
+      narrationMode: 'rex',
+      realmName: 'Cosmic Realm',
+      realmEmoji: canaryEmoji,
+      moralName: 'Kindness',
+      constellationStickerEmoji: stickerEmojiCanary,
+      constellationStickerName: stickerNameCanary,
+      acts: [{
+        title: 'Finale',
+        text: 'Sweet dreams.',
+        imageUrl: canaryImg,
+        svgArt: canarySvg
+      }]
+    };
+  };
+  document.body.innerHTML = renderBedtimeStoryView();
+  setupBedtimeStoryListeners();
+  document.getElementById('start-custom-story-btn').click();
+  await new Promise(resolve => setTimeout(resolve, 0));
+
+  const stageHtml = renderBedtimeStoryView();
+  assert(!stageHtml.includes(canaryEmoji), 'Story stage escapes session.realmEmoji');
+  assert(!stageHtml.includes(petNameCanary), 'Story stage escapes pet.name in narration watermark');
+  assert(!stageHtml.includes(stickerEmojiCanary), 'Story stage escapes session.constellationStickerEmoji');
+  assert(!stageHtml.includes(stickerNameCanary), 'Story stage escapes session.constellationStickerName');
+  assert(!stageHtml.includes('data-img-canary="1'), 'Story stage rejects attribute-breaking act imageUrl');
+  assert(!stageHtml.includes('data-svg-canary="1"'), 'Story stage blocks raw currentAct.svgArt HTML injection');
+  assert(stageHtml.includes(escapeHtml(canaryEmoji)), 'Story stage emits escaped session.realmEmoji');
+  assert(stageHtml.includes(escapeHtml(petNameCanary)), 'Story stage emits escaped pet.name');
+  assert(stageHtml.includes(escapeHtml(stickerEmojiCanary)), 'Story stage emits escaped constellationStickerEmoji');
+  assert(stageHtml.includes(escapeHtml(stickerNameCanary)), 'Story stage emits escaped constellationStickerName');
+  assert(stageHtml.includes('data-chime=') && !stageHtml.includes('Starlight scene loading...'),
+    'Story stage redraws trusted fallback art (with tap-to-chime stars) when imageUrl is unsafe and svgArt is raw markup');
+  assert(stageHtml.includes('Chapter 4 of 4'), 'Story stage shows the numeric chapter counter');
+
+  // Synced chapter numbers that are not finite numbers fall back to chapter 1.
+  for (const junk of ['abc', 'Infinity', '<b>2</b>']) {
+    bedtimeStoryService.activeSession.actNumber = junk;
+    const junkHtml = renderBedtimeStoryView();
+    assert(junkHtml.includes('Chapter 1 of 4') && !junkHtml.includes('<b>2</b>') && !junkHtml.includes('Infinity'),
+      `Story stage coerces actNumber ${JSON.stringify(junk)} to a finite chapter number`);
+  }
+  bedtimeStoryService.activeSession.actNumber = 4;
+
+  // Story text is escaped exactly once (no &amp;amp;) and still wrapped in tappable word spans for highlighting.
+  const origActText = bedtimeStoryService.activeSession.acts[0].text;
+  bedtimeStoryService.activeSession.acts[0].text = 'Tom & Mia <b>sleep</b>';
+  const wordsHtml = renderBedtimeStoryView();
+  assert(wordsHtml.includes(' &amp; ') && !wordsHtml.includes('&amp;amp;') && !wordsHtml.includes('<b>sleep</b>'),
+    'Story chapter text is escaped exactly once');
+  assert(wordsHtml.includes('data-word="Tom"') && wordsHtml.includes('data-word="sleep"'),
+    'Story chapter words stay wrapped in tappable spans for read-along highlighting');
+  bedtimeStoryService.activeSession.acts[0].text = origActText;
+
+  // Story stage accepts safe data:image/svg+xml in svgArt and valid https:// imageUrl
+  bedtimeStoryService.activeSession.acts[0].svgArt = safeSvgDataUrl;
+  const stageSafeSvgHtml = renderBedtimeStoryView();
+  assert(stageSafeSvgHtml.includes(`<img src="${escapeHtml(safeSvgDataUrl)}"`), 'Story stage renders valid data:image/svg+xml svgArt as <img>');
+
+  bedtimeStoryService.activeSession.acts[0].imageUrl = 'https://example.invalid/stage-art.png';
+  const stageSafeImgHtml = renderBedtimeStoryView();
+  assert(stageSafeImgHtml.includes('src="https://example.invalid/stage-art.png"'), 'Story stage renders valid https:// illustration URL');
+
+  // Restore state
+  bedtimeStoryService.activeSession = origSession;
+  bedtimeStoryService.startStory = origStartStory;
+  store.state.pets = origPets;
+  store.state.selectedHero = origHero;
+  store.state.bedtimeStoryLibrary = origLibrary;
+  store.notify = origNotify;
 }
 
 console.log('\n(ParentPortalView.js:3775 and ShopView.js:491 were fixed the same way -- verified by direct');
