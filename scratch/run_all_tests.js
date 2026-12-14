@@ -288,7 +288,9 @@ const testFiles = [
   // Parallel fridge, calendar, and household fetches + in-flight deduplication:
   'scratch/verify_parallel_fetches.mjs',
   // Opt-in PR previews ("preview" label) and channel cleanup on close:
-  'scratch/verify_pr_preview_opt_in.mjs'
+  'scratch/verify_pr_preview_opt_in.mjs',
+  // Inline per-child heroIds assignment chips in Task Manager and store:
+  'scratch/verify_task_hero_assignment_chips.mjs'
 ];
 
 const TIMEOUT_MS = 180000;
