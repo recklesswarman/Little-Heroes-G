@@ -1,5 +1,5 @@
 import { store, KID_AVATARS } from '../state/store.js';
-import { PETS_DATABASE, getPetById } from '../data/petsData.js';
+import { resolvePet } from '../state/customPets.js';
 import { Sound } from '../audio/sfx.js';
 import { processProfilePhoto } from '../utils/photoUploader.js';
 import { escapeHtml } from '../utils/escapeHtml.js';
@@ -125,8 +125,8 @@ export function renderProfileView() {
 
   // Active Companion Pet for this kid's profile
   const activePetId = String(currentHero.activePetId || currentHero.unlockedPetIds?.[0] || '1');
-  const allPets = state.pets || [];
-  const activePet = allPets.find(p => String(p.id) === activePetId || p.key === activePetId) || getPetById(activePetId) || PETS_DATABASE[0];
+  const allPets = typeof store.getAllPets === 'function' ? store.getAllPets() : (state.pets || []);
+  const activePet = resolvePet(allPets, activePetId);
   const petLevel = store.getPetLevel(activePet.id);
   const unlockedPetsCount = (currentHero.unlockedPetIds || []).length;
   const activeDifficulty = (currentHero.gameDifficulty || 'medium').toLowerCase();
@@ -345,7 +345,7 @@ export function renderProfileView() {
               const isSelected = currentHero.id === h.id;
               const kidDiff = h.gameDifficulty || 'medium';
               const hPetId = String(h.activePetId || (h.unlockedPetIds?.[0] || '1'));
-              const hPet = allPets.find((p) => String(p.id) === hPetId) || PETS_DATABASE[0];
+              const hPet = resolvePet(allPets, hPetId);
 
               return `
               <button data-hero-id="${h.id}" class="select-hero-btn bg-surface-container rounded-3xl p-4 border-3 ${
