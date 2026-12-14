@@ -16,6 +16,7 @@ import { speakHype, maybeSpeakIdleEncouragement, resetAnnouncerHitCounter } from
 import { resolveSettingValue } from '../data/parentSettingsSchema.js';
 import { sensorPermissionService } from '../services/sensorPermissionService.js';
 import { renderPermissionPrimerCard } from '../components/PermissionPrimerCard.js';
+import { renderToggleGroup } from '../utils/ariaControls.js';
 
 // How long a brushing battle lasts. A boss crafted in the Studio keeps the
 // length the parent picked for it; every other boss uses the household default
@@ -88,8 +89,13 @@ const DEFAULT_BATTLE_VIDEO_INTRO_DELAY_SEC = 15;
 let battleVideoRemainingIds = [...BATTLE_VIDEO_IDS];
 let battleVideoCurrentId = null;
 let battleVideoPlayer = null;
+let battleVideoIsPlaying = false;
+let battleVideoLocalMuted = false;
 let battleIntroPending = false;
 let battleIntroTimeoutId = null;
+let activeHypeCaptionLine = '';
+let battleHypeCaptionShownAt = 0;
+let battleHypeCaptionHideTimer = null;
 
 export function setExplicitBossSelection(val = true) {
   hasExplicitBossSelection = val;
@@ -435,6 +441,60 @@ function ensureYouTubeApiLoaded(onReady) {
   }
 }
 
+function isBattleVideoEffectivelyMuted() {
+  return Boolean(Sound?.isMuted?.() || battleVideoLocalMuted);
+}
+
+function syncBattleVideoIframeA11y() {
+  if (typeof document === 'undefined') return;
+  let iframe = null;
+  try {
+    iframe = typeof battleVideoPlayer?.getIframe === 'function' ? battleVideoPlayer.getIframe() : null;
+  } catch {
+    iframe = null;
+  }
+  if (!iframe) {
+    const root = document.getElementById('battle-video-pip-root');
+    iframe = root?.querySelector?.('iframe') || null;
+  }
+  if (iframe && typeof iframe.setAttribute === 'function') {
+    iframe.setAttribute('tabindex', '-1');
+    iframe.setAttribute('title', 'Battle song video');
+  }
+}
+
+function syncBattleVideoMuteButton() {
+  if (typeof document === 'undefined') return;
+  const muted = isBattleVideoEffectivelyMuted();
+  const muteBtn = document.getElementById('battle-video-pip-mute');
+  if (muteBtn) {
+    muteBtn.setAttribute('aria-pressed', muted ? 'true' : 'false');
+    const label = muted ? 'Unmute battle song' : 'Mute battle song';
+    muteBtn.setAttribute('aria-label', label);
+    muteBtn.setAttribute('title', label);
+    if (muteBtn.classList) {
+      muteBtn.classList.toggle('border-amber-400/80', muted);
+      muteBtn.classList.toggle('text-amber-300', muted);
+      muteBtn.classList.toggle('border-cyan-400/80', !muted);
+      muteBtn.classList.toggle('text-cyan-300', !muted);
+    }
+  }
+  const icon = document.getElementById('battle-video-pip-mute-icon');
+  if (icon) icon.textContent = muted ? 'volume_off' : 'volume_up';
+}
+
+function applyBattleVideoMuteState() {
+  const muted = isBattleVideoEffectivelyMuted();
+  try {
+    if (muted) {
+      battleVideoPlayer?.mute?.();
+    } else {
+      battleVideoPlayer?.unMute?.();
+    }
+  } catch { /* PiP player not ready */ }
+  syncBattleVideoMuteButton();
+}
+
 function createBattleVideoPlayer() {
   if (typeof window === 'undefined' || typeof document === 'undefined') return;
   if (!window.YT || typeof window.YT.Player !== 'function' || !battleVideoCurrentId) return;
@@ -443,33 +503,66 @@ function createBattleVideoPlayer() {
   try {
     battleVideoPlayer?.destroy?.();
   } catch { /* already gone */ }
+  const startMuted = isBattleVideoEffectivelyMuted();
   battleVideoPlayer = new window.YT.Player('battle-video-pip-player', {
     videoId: battleVideoCurrentId,
-    playerVars: { autoplay: 1, mute: 0, controls: 0, playsinline: 1, modestbranding: 1, rel: 0 },
+    playerVars: {
+      autoplay: 1,
+      mute: startMuted ? 1 : 0,
+      controls: 0,
+      playsinline: 1,
+      modestbranding: 1,
+      rel: 0,
+      cc_load_policy: 1,
+      cc_lang_pref: 'en'
+    },
     events: {
+      onReady: () => {
+        syncBattleVideoIframeA11y();
+        applyBattleVideoMuteState();
+      },
       onError: () => retryBattleVideoWithNextId(),
-      onStateChange: (event) => setBattleVideoPipToggleIcon(event.data === 1)
+      onStateChange: (event) => setBattleVideoPipToggleState(event.data === 1)
     }
   });
+  syncBattleVideoIframeA11y();
+  syncBattleVideoMuteButton();
 }
 
 // Browsers can -- and kids-mode WebViews often do -- block autoplay-with-sound
 // even on a battle launch that starts from a real tap, so the PiP always
-// needs a way to start/stop it by hand, not just rely on autoplay succeeding.
-function setBattleVideoPipToggleIcon(isPlaying) {
+// needs accessible controls in #battle-top-hud to start/stop or mute it by hand.
+function setBattleVideoPipToggleState(isPlaying) {
+  battleVideoIsPlaying = Boolean(isPlaying);
   if (typeof document === 'undefined') return;
+  const toggleBtn = document.getElementById('battle-video-pip-toggle');
+  if (toggleBtn) {
+    toggleBtn.setAttribute('aria-pressed', battleVideoIsPlaying ? 'true' : 'false');
+    const label = battleVideoIsPlaying ? 'Pause battle song' : 'Play battle song';
+    toggleBtn.setAttribute('aria-label', label);
+    toggleBtn.setAttribute('title', label);
+  }
   const icon = document.getElementById('battle-video-pip-toggle-icon');
-  if (icon) icon.textContent = isPlaying ? '⏸️' : '▶️';
+  if (icon) icon.textContent = battleVideoIsPlaying ? 'pause' : 'play_arrow';
 }
 
 function toggleBattleVideoPip() {
-  if (!battleVideoPlayer || typeof battleVideoPlayer.getPlayerState !== 'function') return;
-  const isPlaying = battleVideoPlayer.getPlayerState() === 1;
+  if (!battleVideoPlayer) return;
+  const isPlaying = typeof battleVideoPlayer.getPlayerState === 'function'
+    ? battleVideoPlayer.getPlayerState() === 1
+    : battleVideoIsPlaying;
   if (isPlaying) {
     battleVideoPlayer.pauseVideo?.();
+    setBattleVideoPipToggleState(false);
   } else {
     battleVideoPlayer.playVideo?.();
+    setBattleVideoPipToggleState(true);
   }
+}
+
+function toggleBattleVideoMute() {
+  battleVideoLocalMuted = !battleVideoLocalMuted;
+  applyBattleVideoMuteState();
 }
 
 // A battle-launch is in flight whenever the PiP slot exists in the DOM, so
@@ -487,16 +580,17 @@ function retryBattleVideoWithNextId() {
 // diffing (see main.js) -- a YouTube iframe mounted inside that template
 // would get torn down (and the song would stop) the instant anything
 // triggers a re-render, including startBattle() itself. A body-level node
-// survives every one of those replaces untouched. syncCanvasHudInset()
-// repositions it every render to track the actual HUD height so it never
-// sits under the boss HP card.
+// survives every one of those replaces untouched. Interactive controls live
+// inside #battle-top-hud for proper tab order, while syncCanvasHudInset()
+// repositions this non-interactive frame every render so it never sits under
+// the boss HP card.
 function ensureBattleVideoPipRoot() {
   if (typeof document === 'undefined' || !document.body) return null;
   let root = document.getElementById('battle-video-pip-root');
   if (!root) {
     root = document.createElement('div');
     root.id = 'battle-video-pip-root';
-    root.className = 'fixed z-45 w-20 h-14 sm:w-28 sm:h-20 rounded-xl overflow-hidden border-2 border-cyan-300/70 shadow-[0_0_14px_rgba(6,182,212,0.55)] bg-slate-950 pointer-events-none';
+    root.className = 'fixed z-45 w-28 h-20 sm:w-44 sm:h-28 rounded-xl overflow-hidden border-2 border-cyan-300/70 shadow-[0_0_14px_rgba(6,182,212,0.55)] bg-slate-950 pointer-events-none';
     root.style.right = '8px';
     root.style.top = '160px';
     document.body.appendChild(root);
@@ -509,18 +603,10 @@ function mountBattleVideoPip() {
   if (!root) return;
   battleVideoRemainingIds = [...BATTLE_VIDEO_IDS];
   battleVideoCurrentId = pickBattleVideoId();
-  // The toggle button is a sibling of the player div, not a child of it --
-  // YT.Player replaces its target element outright when the iframe mounts,
-  // so anything nested inside #battle-video-pip-player would be destroyed
-  // along with it.
-  root.innerHTML = `
-    <div id="battle-video-pip-player" class="w-full h-full pointer-events-none"></div>
-    <button id="battle-video-pip-toggle" type="button" aria-label="Play or pause the battle song" class="absolute bottom-1 right-1 w-6 h-6 rounded-full bg-slate-950/85 border border-cyan-300/70 flex items-center justify-center text-[11px] pointer-events-auto cursor-pointer">
-      <span id="battle-video-pip-toggle-icon">▶️</span>
-    </button>
-  `;
-  const toggleBtn = document.getElementById('battle-video-pip-toggle');
-  if (toggleBtn) toggleBtn.onclick = toggleBattleVideoPip;
+  battleVideoIsPlaying = false;
+  root.innerHTML = `<div id="battle-video-pip-player" class="w-full h-full pointer-events-none"></div>`;
+  setBattleVideoPipToggleState(false);
+  syncBattleVideoMuteButton();
   ensureYouTubeApiLoaded(createBattleVideoPlayer);
   // Position it immediately against the header that's on screen right now --
   // attachBattleListeners()'s own syncCanvasHudInset() call may run before
@@ -535,6 +621,8 @@ function destroyBattleVideoPip() {
   } catch { /* already gone */ }
   battleVideoPlayer = null;
   battleVideoCurrentId = null;
+  battleVideoIsPlaying = false;
+  battleVideoLocalMuted = false;
   if (typeof document !== 'undefined') {
     const root = document.getElementById('battle-video-pip-root');
     if (root && typeof root.remove === 'function') root.remove();
@@ -542,19 +630,73 @@ function destroyBattleVideoPip() {
 }
 
 // Duck the PiP song's volume while a hype line speaks (announcerService.js's
-// 'battle-hype-start'/'-end' events) so the line is heard instead of buried
-// under, or talking over, the music. A no-op whenever no PiP song is playing.
+// 'battle-hype-start'/'-end' events) and display live captions in #battle-hype-caption
+// so every announcer line is accessible to deaf/hard-of-hearing and muted players.
 const BATTLE_VIDEO_DUCK_VOLUME = 25;
 const BATTLE_VIDEO_NORMAL_VOLUME = 100;
-function duckBattleVideoForHype() {
-  try { battleVideoPlayer?.setVolume?.(BATTLE_VIDEO_DUCK_VOLUME); } catch { /* PiP song not playing */ }
+const BATTLE_HYPE_CAPTION_MIN_MS = 2600;
+
+function clearBattleHypeCaptionTimer() {
+  if (battleHypeCaptionHideTimer) {
+    clearTimeout(battleHypeCaptionHideTimer);
+    battleHypeCaptionHideTimer = null;
+  }
 }
-function restoreBattleVideoVolume() {
-  try { battleVideoPlayer?.setVolume?.(BATTLE_VIDEO_NORMAL_VOLUME); } catch { /* PiP song not playing */ }
+
+function renderBattleHypeCaptionDom(line) {
+  if (typeof document === 'undefined') return;
+  const pill = document.getElementById('battle-hype-caption-pill');
+  const textEl = document.getElementById('battle-hype-caption-text');
+  const trimmed = String(line || '').trim();
+  if (textEl) textEl.textContent = trimmed;
+  if (pill && pill.classList) {
+    pill.classList.toggle('hidden', !trimmed);
+    pill.classList.toggle('inline-flex', Boolean(trimmed));
+  }
 }
-if (typeof window !== 'undefined') {
-  window.addEventListener('battle-hype-start', duckBattleVideoForHype);
-  window.addEventListener('battle-hype-end', restoreBattleVideoVolume);
+
+function clearBattleHypeCaption() {
+  clearBattleHypeCaptionTimer();
+  activeHypeCaptionLine = '';
+  battleHypeCaptionShownAt = 0;
+  renderBattleHypeCaptionDom('');
+}
+
+function handleBattleHypeStart(event) {
+  const line = String(event?.detail?.line || '').trim();
+  if (line) {
+    clearBattleHypeCaptionTimer();
+    activeHypeCaptionLine = line;
+    battleHypeCaptionShownAt = Date.now();
+    renderBattleHypeCaptionDom(line);
+  }
+  if (!isBattleVideoEffectivelyMuted()) {
+    try { battleVideoPlayer?.setVolume?.(BATTLE_VIDEO_DUCK_VOLUME); } catch { /* PiP song not playing */ }
+  }
+}
+
+function handleBattleHypeEnd() {
+  if (!isBattleVideoEffectivelyMuted()) {
+    try { battleVideoPlayer?.setVolume?.(BATTLE_VIDEO_NORMAL_VOLUME); } catch { /* PiP song not playing */ }
+  }
+  if (!activeHypeCaptionLine) return;
+  clearBattleHypeCaptionTimer();
+  const elapsed = Date.now() - battleHypeCaptionShownAt;
+  const remaining = Math.max(0, BATTLE_HYPE_CAPTION_MIN_MS - elapsed);
+  battleHypeCaptionHideTimer = setTimeout(() => {
+    clearBattleHypeCaption();
+  }, remaining);
+  if (typeof battleHypeCaptionHideTimer?.unref === 'function') {
+    battleHypeCaptionHideTimer.unref();
+  }
+}
+
+if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+  window.addEventListener('battle-hype-start', handleBattleHypeStart);
+  window.addEventListener('battle-hype-end', handleBattleHypeEnd);
+  window.addEventListener('sound-mute-changed', () => {
+    applyBattleVideoMuteState();
+  });
 }
 
 function cancelBattleIntro() {
@@ -736,11 +878,34 @@ export function renderBattleView() {
                     <span>${currentSugarHazard.name}</span>
                   </span>
                 ` : ''}
+                ${renderToggleGroup({
+                  id: 'battle-video-pip-controls',
+                  ariaLabel: 'Battle song video controls',
+                  className: 'flex items-center gap-1.5',
+                  items: [
+                    {
+                      id: 'battle-video-pip-toggle',
+                      pressed: battleVideoIsPlaying,
+                      ariaLabel: battleVideoIsPlaying ? 'Pause battle song' : 'Play battle song',
+                      title: battleVideoIsPlaying ? 'Pause battle song' : 'Play battle song',
+                      className: 'min-w-[44px] min-h-[44px] rounded-full bg-slate-900/90 border-2 border-cyan-400/80 text-cyan-300 flex items-center justify-center hover:bg-slate-800 active:scale-95 shadow-sm cursor-pointer',
+                      content: `<span id="battle-video-pip-toggle-icon" class="material-symbols-outlined text-lg sm:text-xl" aria-hidden="true">${battleVideoIsPlaying ? 'pause' : 'play_arrow'}</span>`
+                    },
+                    {
+                      id: 'battle-video-pip-mute',
+                      pressed: isBattleVideoEffectivelyMuted(),
+                      ariaLabel: isBattleVideoEffectivelyMuted() ? 'Unmute battle song' : 'Mute battle song',
+                      title: isBattleVideoEffectivelyMuted() ? 'Unmute battle song' : 'Mute battle song',
+                      className: `min-w-[44px] min-h-[44px] rounded-full bg-slate-900/90 border-2 ${isBattleVideoEffectivelyMuted() ? 'border-amber-400/80 text-amber-300' : 'border-cyan-400/80 text-cyan-300'} flex items-center justify-center hover:bg-slate-800 active:scale-95 shadow-sm cursor-pointer`,
+                      content: `<span id="battle-video-pip-mute-icon" class="material-symbols-outlined text-lg sm:text-xl" aria-hidden="true">${isBattleVideoEffectivelyMuted() ? 'volume_off' : 'volume_up'}</span>`
+                    }
+                  ]
+                })}
                 <button id="rhythm-toggle-btn" class="min-w-[44px] min-h-[44px] rounded-full bg-slate-900/90 border-2 border-slate-600 text-sky-400 flex items-center justify-center hover:bg-slate-800 active:scale-95 shadow-sm cursor-pointer" title="Toggle Rhythm" aria-label="Toggle Rhythm">
-                  <span class="material-symbols-outlined text-lg sm:text-xl">${isRhythmBeatActive ? 'music_note' : 'music_off'}</span>
+                  <span class="material-symbols-outlined text-lg sm:text-xl" aria-hidden="true">${isRhythmBeatActive ? 'music_note' : 'music_off'}</span>
                 </button>
                 <button id="camera-flip-btn" class="min-w-[44px] min-h-[44px] rounded-full bg-slate-900/90 border-2 border-amber-400/80 text-amber-300 flex items-center justify-center hover:bg-slate-800 active:scale-95 shadow-sm cursor-pointer" title="Flip Camera" aria-label="Flip Camera">
-                  <span class="material-symbols-outlined text-lg sm:text-xl">cameraswitch</span>
+                  <span class="material-symbols-outlined text-lg sm:text-xl" aria-hidden="true">cameraswitch</span>
                 </button>
               </div>
             </div>
@@ -799,6 +964,14 @@ export function renderBattleView() {
                 </div>
               </div>
             `}
+
+            <!-- Live Announcer Caption Banner (WCAG 2.2 SC 1.2.1 / SC 4.1.3) -->
+            <div id="battle-hype-caption" role="status" aria-live="polite" aria-atomic="true" class="relative z-20 w-full flex justify-center pointer-events-none">
+              <div id="battle-hype-caption-pill" class="${activeHypeCaptionLine ? 'inline-flex' : 'hidden'} items-center gap-2 bg-slate-900/95 border-2 border-cyan-400/90 text-slate-100 px-3.5 py-1 rounded-full shadow-[0_0_16px_rgba(6,182,212,0.45)] max-w-full">
+                <span class="material-symbols-outlined text-base text-amber-300 shrink-0" aria-hidden="true">campaign</span>
+                <span id="battle-hype-caption-text" class="text-xs sm:text-sm font-headline font-black tracking-wide text-cyan-100 truncate">${activeHypeCaptionLine ? escapeHtml(activeHypeCaptionLine) : ''}</span>
+              </div>
+            </div>
 
             <!-- Consolidated Prioritized Alert Slot (Only highest-priority active banner shown) -->
             <div id="battle-priority-alert-slot" class="relative z-20 w-full flex flex-col items-center pointer-events-none empty:hidden">
@@ -3304,6 +3477,7 @@ function stopBattleSensorsAndTimers() {
     clearTimeout(mouthwashReminderTimeout);
     mouthwashReminderTimeout = null;
   }
+  clearBattleHypeCaption();
 
   Sound.stopBattleRhythm();
   if (typeof Sound?.speedUpBattleRhythm === 'function') Sound.speedUpBattleRhythm(false);
@@ -3499,6 +3673,16 @@ export function attachBattleListeners() {
   const quitBtn = document.getElementById('battle-quit-btn');
   if (quitBtn) {
     quitBtn.addEventListener('click', quitBattle);
+  }
+
+  // 1B. Battle Song Video PiP Controls (Play/Pause + Independent Mute)
+  const pipToggleBtn = document.getElementById('battle-video-pip-toggle');
+  if (pipToggleBtn) {
+    pipToggleBtn.addEventListener('click', toggleBattleVideoPip);
+  }
+  const pipMuteBtn = document.getElementById('battle-video-pip-mute');
+  if (pipMuteBtn) {
+    pipMuteBtn.addEventListener('click', toggleBattleVideoMute);
   }
 
   // 2. Audio Rhythm Toggle

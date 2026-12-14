@@ -12,6 +12,7 @@
 // the existing browser voice (window.speechSynthesis), exactly like bedtime
 // stories fall back when Kokoro isn't ready.
 import { serverApiUrl } from './serverApi.js';
+import { Sound } from '../audio/sfx.js';
 
 export const BATTLE_HYPE_VOICE = 'am_adam';
 
@@ -84,11 +85,21 @@ export function stopHypeAudio() {
   try { p.audio.pause(); } catch { /* already stopped */ }
 }
 
+if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+  window.addEventListener('sound-mute-changed', (event) => {
+    if (event?.detail?.muted) {
+      stopHypeAudio();
+    }
+  });
+}
+
 /**
  * Plays a hype line in the Kokoro voice. Returns false (and plays nothing) when
- * its clip is not ready, so the caller can speak it with the browser voice instead.
+ * global sound is muted or its clip is not ready, so the caller can handle
+ * muted captions or fall back to the browser voice instead.
  */
 export function playHypeAudio(rawText, { onStart = null, onEnded = null } = {}) {
+  if (Sound?.isMuted?.()) return false;
   const ready = readyHypeAudio(rawText);
   if (!ready || typeof Audio === 'undefined') return false;
   stopHypeAudio();

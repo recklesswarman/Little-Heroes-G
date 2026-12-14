@@ -21,6 +21,7 @@
  */
 import { selectPreferredVoice } from './voiceService.js';
 import { playHypeAudio, prewarmHypeLines } from './battleHypeAudioService.js';
+import { Sound } from '../audio/sfx.js';
 
 export const HYPE_LINES = {
   hit: [
@@ -78,6 +79,8 @@ let announcerVoice = null;
 let voiceLookupAttempted = false;
 let lastHypeAt = 0;
 const HYPE_GLOBAL_COOLDOWN_MS = 2200;
+const SILENT_HYPE_DURATION_MS = 2800;
+let silentHypeEndTimer = null;
 let hitSinceLastHype = 0;
 const HIT_HYPE_EVERY_N = 6;
 
@@ -138,10 +141,44 @@ function pickLine(trigger) {
 function dispatchHypeEvent(name, detail) {
   if (typeof window === 'undefined' || typeof window.dispatchEvent !== 'function') return;
   try {
-    window.dispatchEvent(new CustomEvent(name, { detail }));
+    const EventCtor = window.CustomEvent || (typeof CustomEvent === 'function' ? CustomEvent : null);
+    if (!EventCtor) return;
+    window.dispatchEvent(new EventCtor(name, { detail }));
   } catch (e) {
     // Non-critical polish signal -- never let it break the battle.
   }
+}
+
+function clearSilentHypeEndTimer() {
+  if (silentHypeEndTimer) {
+    clearTimeout(silentHypeEndTimer);
+    silentHypeEndTimer = null;
+  }
+}
+
+function emitSilentHypeCaption(line, muted) {
+  clearSilentHypeEndTimer();
+  dispatchHypeEvent('battle-hype-start', { line, muted });
+  if (typeof window === 'undefined' || typeof window.dispatchEvent !== 'function') return;
+  silentHypeEndTimer = setTimeout(() => {
+    silentHypeEndTimer = null;
+    dispatchHypeEvent('battle-hype-end', { line, muted });
+  }, SILENT_HYPE_DURATION_MS);
+  if (typeof silentHypeEndTimer?.unref === 'function') {
+    silentHypeEndTimer.unref();
+  }
+}
+
+if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+  window.addEventListener('sound-mute-changed', (event) => {
+    if (event?.detail?.muted && isSpeechSynthesisAvailable()) {
+      try {
+        window.speechSynthesis.cancel();
+      } catch {
+        // Ignore browser speech cancel errors.
+      }
+    }
+  });
 }
 
 function speakWithBrowserVoice(line) {
@@ -152,9 +189,9 @@ function speakWithBrowserVoice(line) {
     utterance.rate = 1.15;
     utterance.pitch = 1.1;
     utterance.volume = 0.85;
-    utterance.onstart = () => dispatchHypeEvent('battle-hype-start', { line });
-    utterance.onend = () => dispatchHypeEvent('battle-hype-end', { line });
-    utterance.onerror = () => dispatchHypeEvent('battle-hype-end', { line });
+    utterance.onstart = () => dispatchHypeEvent('battle-hype-start', { line, muted: false });
+    utterance.onend = () => dispatchHypeEvent('battle-hype-end', { line, muted: false });
+    utterance.onerror = () => dispatchHypeEvent('battle-hype-end', { line, muted: false });
     window.speechSynthesis.speak(utterance);
   } catch (e) {
     // Fail silently -- hype lines are a non-critical polish layer.
@@ -163,12 +200,13 @@ function speakWithBrowserVoice(line) {
 
 /**
  * Fire a short announcer hype line for a battle moment.
- * Silently skips (never queues/interrupts) if speech is unavailable,
- * already speaking, or within the global cooldown window.
+ * Respects global Sound.isMuted() for audio playback while always emitting
+ * battle-hype-start/battle-hype-end events so live captions stay visible.
  */
 export function speakHype(trigger, nowMs = Date.now()) {
-  if (!isSpeechSynthesisAvailable()) return;
-  if (window.speechSynthesis.speaking || window.speechSynthesis.pending) return;
+  const muted = Boolean(Sound?.isMuted?.());
+  const speechAvailable = isSpeechSynthesisAvailable();
+  if (!muted && speechAvailable && (window.speechSynthesis.speaking || window.speechSynthesis.pending)) return;
 
   if (nowMs - lastHypeAt < HYPE_GLOBAL_COOLDOWN_MS) return;
 
@@ -182,11 +220,24 @@ export function speakHype(trigger, nowMs = Date.now()) {
   if (!line) return;
 
   lastHypeAt = nowMs;
+
+  if (muted) {
+    emitSilentHypeCaption(line, true);
+    return;
+  }
+
+  clearSilentHypeEndTimer();
   const playedKokoro = playHypeAudio(line, {
-    onStart: () => dispatchHypeEvent('battle-hype-start', { line }),
-    onEnded: () => dispatchHypeEvent('battle-hype-end', { line })
+    onStart: () => dispatchHypeEvent('battle-hype-start', { line, muted: false }),
+    onEnded: () => dispatchHypeEvent('battle-hype-end', { line, muted: false })
   });
-  if (!playedKokoro) speakWithBrowserVoice(line);
+  if (!playedKokoro) {
+    if (speechAvailable) {
+      speakWithBrowserVoice(line);
+    } else {
+      emitSilentHypeCaption(line, false);
+    }
+  }
 }
 
 /** Call once per battle so idle encouragement can't fire the instant it starts. */
@@ -214,6 +265,7 @@ export function _pickLineForTest(trigger) {
 
 /** For tests. */
 export function _resetAnnouncerStateForTest() {
+  clearSilentHypeEndTimer();
   bags.clear();
   lastPlayed.clear();
   lastHypeAt = 0;
