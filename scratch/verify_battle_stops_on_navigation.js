@@ -112,17 +112,16 @@ const customIntro = customDelayTimeouts.find(t => t.delay === 5000);
 assert(Boolean(customIntro), 'Custom battleVideoIntroDelaySec=5 schedules a 5000ms intro timeout');
 assert(activeIntervals.size === 0, 'Battle does not start before custom 5s intro delay elapses');
 
-// 3. Tapping #battle-video-skip-btn starts battle immediately and hides the skip button,
-//    while unmuted YouTube PiP prevents Sound.startBattleRhythm() collision.
+// 3. Tapping #battle-video-skip-btn starts battle immediately and hides the skip button.
 const skipBtn = document.getElementById('battle-video-skip-btn');
 assert(Boolean(skipBtn) && !skipBtn.className.includes('hidden'), '#battle-video-skip-btn is rendered and visible while battleIntroPending is true');
 rhythmCalls.length = 0;
 skipBtn.click();
 assert(activeIntervals.size >= 3, 'Clicking #battle-video-skip-btn starts the battle immediately');
 assert(skipBtn.className.includes('hidden'), '#battle-video-skip-btn hides once the battle starts');
-assert(!rhythmCalls.includes('start'), 'Unmuted YouTube PiP prevents Sound.startBattleRhythm() from colliding on startBattle()');
+assert(rhythmCalls.includes('start'), 'Stand-in rhythm starts immediately with the battle until YouTube reports PLAYING');
 
-// 4. Tapping #battle-video-mute-btn before YT.Player is ready persists mute into playerVars & onReady and starts rhythm.
+// 4. Tapping #battle-video-mute-btn before YT.Player is ready persists mute into playerVars & onReady and keeps rhythm playing.
 const muteBtn = document.getElementById('battle-video-mute-btn');
 assert(Boolean(muteBtn), '#battle-video-mute-btn is rendered inside the PiP control strip');
 rhythmCalls.length = 0;
@@ -132,16 +131,21 @@ assert(rhythmCalls.includes('start'), 'Muting YouTube PiP starts Sound.startBatt
 let lastPlayerOpts = null;
 const playerCalls = [];
 window.YT = {
+  PlayerState: { PLAYING: 1, PAUSED: 2, ENDED: 0 },
   Player: class MockYTPlayer {
     constructor(elId, opts) {
       lastPlayerOpts = opts;
       this.elId = elId;
       this.opts = opts;
+      this.state = 1;
       this.mute = () => playerCalls.push('mute');
       this.unMute = () => playerCalls.push('unMute');
+      this.pauseVideo = () => { playerCalls.push('pauseVideo'); this.state = 2; opts?.events?.onStateChange?.({ data: 2 }); };
+      this.playVideo = () => { playerCalls.push('playVideo'); this.state = 1; opts?.events?.onStateChange?.({ data: 1 }); };
+      this.stopVideo = () => { this.state = 0; };
       this.destroy = () => playerCalls.push('destroy');
       this.setVolume = () => {};
-      this.getPlayerState = () => 1;
+      this.getPlayerState = () => this.state;
       if (opts?.events?.onReady) opts.events.onReady({ target: this });
     }
   }
@@ -152,12 +156,12 @@ if (typeof window.onYouTubeIframeAPIReady === 'function') {
 assert(lastPlayerOpts?.playerVars?.mute === 1, 'Pre-ready mute click is persisted into YT.Player playerVars.mute=1');
 assert(playerCalls.includes('mute'), 'Pre-ready mute click is applied via player.mute() in onReady');
 
-// 5. Unmuting YouTube PiP silences rhythm; clicking #rhythm-toggle-btn silences YouTube and starts rhythm.
+// 5. Unmuting YouTube PiP while PLAYING silences rhythm; clicking #rhythm-toggle-btn pauses YouTube and silences music.
 rhythmCalls.length = 0;
 playerCalls.length = 0;
 muteBtn.click();
 assert(playerCalls.includes('unMute'), 'Clicking #battle-video-mute-btn again calls battleVideoPlayer.unMute()');
-assert(rhythmCalls.includes('stop') && !rhythmCalls.includes('start'), 'Unmuting YouTube PiP calls Sound.stopBattleRhythm()');
+assert(rhythmCalls.includes('stop') && !rhythmCalls.includes('start'), 'Unmuting playing YouTube PiP calls Sound.stopBattleRhythm()');
 
 // Render battle view DOM so #rhythm-toggle-btn exists and attach its listener.
 const appRoot = document.getElementById('app') || document.body;
@@ -167,11 +171,11 @@ const rhythmBtn = document.getElementById('rhythm-toggle-btn');
 rhythmCalls.length = 0;
 playerCalls.length = 0;
 rhythmBtn.click();
-assert(playerCalls.includes('mute'), 'Clicking #rhythm-toggle-btn while YouTube is unmuted mutes YouTube');
-assert(rhythmCalls.includes('start'), 'Clicking #rhythm-toggle-btn starts Sound.startBattleRhythm()');
+assert(playerCalls.includes('pauseVideo'), 'Clicking #rhythm-toggle-btn while YouTube is playing pauses YouTube');
+assert(rhythmCalls.includes('stop'), 'Clicking #rhythm-toggle-btn stops Sound.stopBattleRhythm()');
 
-// Unmute YouTube again, then fail all 4 video IDs -- PiP should hide and rhythm should resume.
-muteBtn.click();
+// Resume music via #rhythm-toggle-btn, then fail all 4 video IDs -- PiP should hide and rhythm should resume.
+rhythmBtn.click();
 rhythmCalls.length = 0;
 for (let i = 0; i < 4; i++) {
   if (lastPlayerOpts?.events?.onError) lastPlayerOpts.events.onError();
@@ -183,7 +187,7 @@ assert(rhythmCalls.includes('start'), 'When all 4 YouTube video IDs fail during 
 delete window.YT;
 Sound.startBattleRhythm = realStartRhythm;
 Sound.stopBattleRhythm = realStopRhythm;
-store.updateParentSettings({ battleVideoEnabled: true, battleVideoIntroDelaySec: 15 });
+store.updateParentSettings({ battleVideoEnabled: true, battleVideoIntroDelaySec: 0 });
 window.location.search = realLocationSearch;
 window.location.href = 'http://localhost/?battleVideoDelay=0';
 

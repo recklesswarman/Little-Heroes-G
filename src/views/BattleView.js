@@ -16,6 +16,7 @@ import { speakHype, maybeSpeakIdleEncouragement, resetAnnouncerHitCounter } from
 import { resolveSettingValue } from '../data/parentSettingsSchema.js';
 import { sensorPermissionService } from '../services/sensorPermissionService.js';
 import { renderPermissionPrimerCard } from '../components/PermissionPrimerCard.js';
+import { battleMediaController } from '../services/battleMediaController.js';
 
 // How long a brushing battle lasts. A boss crafted in the Studio keeps the
 // length the parent picked for it; every other boss uses the household default
@@ -69,33 +70,18 @@ let lastSpokenQuadId = null;
 let isBattleRunning = false;
 let isBattlePaused = false;
 let isConcludingVictory = false;
-let isRhythmBeatActive = true;
 let isIntroCountingDown = false;
 let currentSugarHazard = null;
 
-// ================= Rotating YouTube Song PiP (battle intro + ambiance) =================
-// Curated kid-brushing songs from other channels. These are standard YouTube
-// embeds, so ads always remain possible -- that's outside what this app can
-// control -- but using bare video IDs (no playlist/radio params) at least
-// keeps autoplay from wandering into an unrelated "Up Next" video.
-const BATTLE_VIDEO_IDS = ['gdcn9KbNTQY', 'wCio_xVlgQ0', '3X4Udn7lbuY', 'Ek7SaRfqvB4'];
-
-// The toothbrush battle (timers/sensors/scoring) starts this many seconds
-// after the battle screen opens, giving the PiP song's hook (most of these
-// kick in ~10s) time to play first. Append ?battleVideoDelay=<seconds> to the
-// URL to retune/retest the timing without editing code.
-const DEFAULT_BATTLE_VIDEO_INTRO_DELAY_SEC = 15;
-let battleVideoRemainingIds = [...BATTLE_VIDEO_IDS];
-let battleVideoCurrentId = null;
-let battleVideoPlayer = null;
+// ================= Battle Launch Timing =================
+// Start the toothbrush battle (timers/sensors/scoring) immediately by default.
+// Append ?battleVideoDelay=<seconds> to the URL to defer launch for testing.
+const DEFAULT_BATTLE_VIDEO_INTRO_DELAY_SEC = 0;
 let battleIntroPending = false;
 let battleIntroTimeoutId = null;
 let battleIntroCountdownTimeoutId = null;
 let battleIntroRemainingSec = 0;
 let pendingBattleLaunchOpts = null;
-let isBattleVideoMuted = false;
-let isBattleVideoFailed = false;
-let isBattleVideoMounted = false;
 
 export function setExplicitBossSelection(val = true) {
   hasExplicitBossSelection = val;
@@ -426,75 +412,6 @@ function getBattleVideoIntroDelayMs() {
   return safeSec * 1000;
 }
 
-function isBattleVideoAudioActive() {
-  return isBattleVideoEnabled() && isBattleVideoMounted && !isBattleVideoFailed && !isBattleVideoMuted;
-}
-
-function syncRhythmToggleButtonUi() {
-  if (typeof document === 'undefined') return;
-  const rhythmBtn = document.getElementById('rhythm-toggle-btn');
-  if (!rhythmBtn) return;
-  const effectiveOn = isRhythmBeatActive && !isBattleVideoAudioActive();
-  rhythmBtn.setAttribute('aria-pressed', String(effectiveOn));
-  const icon = rhythmBtn.querySelector('span');
-  if (icon) icon.textContent = effectiveOn ? 'music_note' : 'music_off';
-}
-
-function syncBattleVideoControlsUi() {
-  if (typeof document === 'undefined') return;
-  const skipBtn = document.getElementById('battle-video-skip-btn');
-  if (skipBtn) {
-    if (battleIntroPending) {
-      skipBtn.classList.remove('hidden');
-      skipBtn.classList.add('flex');
-    } else {
-      skipBtn.classList.add('hidden');
-      skipBtn.classList.remove('flex');
-    }
-  }
-  const introLabel = document.getElementById('battle-video-intro-label');
-  if (introLabel) {
-    if (battleIntroPending && battleIntroRemainingSec > 0) {
-      introLabel.textContent = `Song Intro · ${battleIntroRemainingSec}s`;
-      introLabel.classList.remove('hidden');
-    } else {
-      introLabel.classList.add('hidden');
-    }
-  }
-  const muteBtn = document.getElementById('battle-video-mute-btn');
-  if (muteBtn) {
-    muteBtn.setAttribute('aria-pressed', String(isBattleVideoMuted));
-    muteBtn.setAttribute('aria-label', isBattleVideoMuted ? 'Unmute battle song video' : 'Mute battle song video');
-    muteBtn.title = isBattleVideoMuted ? 'Unmute video' : 'Mute video';
-  }
-  const muteIcon = document.getElementById('battle-video-mute-icon');
-  if (muteIcon) {
-    muteIcon.textContent = isBattleVideoMuted ? 'volume_off' : 'volume_up';
-  }
-}
-
-function setBattleVideoMuted(muted, { syncRhythm = true } = {}) {
-  isBattleVideoMuted = Boolean(muted);
-  try {
-    if (isBattleVideoMuted) {
-      battleVideoPlayer?.mute?.();
-    } else {
-      battleVideoPlayer?.unMute?.();
-    }
-  } catch { /* player not ready yet; onReady will apply isBattleVideoMuted */ }
-  syncBattleVideoControlsUi();
-  if (syncRhythm) {
-    if (isBattleVideoMuted) {
-      if (isBattleRunning && isRhythmBeatActive) {
-        Sound.startBattleRhythm();
-      }
-    } else {
-      Sound.stopBattleRhythm();
-    }
-  }
-  syncRhythmToggleButtonUi();
-}
-
 function clearBattleIntroTimers() {
   if (battleIntroTimeoutId) {
     clearTimeout(battleIntroTimeoutId);
@@ -517,7 +434,10 @@ function scheduleBattleIntroCountdownTick() {
     battleIntroCountdownTimeoutId = null;
     if (!battleIntroPending) return;
     battleIntroRemainingSec = Math.max(1, battleIntroRemainingSec - 1);
-    syncBattleVideoControlsUi();
+    battleMediaController.syncIntroControls({
+      pending: battleIntroPending,
+      remainingSec: battleIntroRemainingSec
+    });
     if (battleIntroRemainingSec > 1) {
       scheduleBattleIntroCountdownTick();
     }
@@ -530,259 +450,74 @@ function skipBattleVideoIntro() {
   clearBattleIntroTimers();
   battleIntroPending = false;
   pendingBattleLaunchOpts = null;
-  syncBattleVideoControlsUi();
+  battleMediaController.syncIntroControls({ pending: false, remainingSec: 0 });
   Sound.click();
   startBattle(opts);
 }
 
-function pickBattleVideoId() {
-  const pool = battleVideoRemainingIds.length ? battleVideoRemainingIds : BATTLE_VIDEO_IDS;
-  return pool[Math.floor(Math.random() * pool.length)];
-}
-
-function ensureYouTubeApiLoaded(onReady) {
-  if (typeof window === 'undefined' || typeof document === 'undefined') return;
-  if (window.YT && typeof window.YT.Player === 'function') {
-    onReady();
-    return;
-  }
-  const previousCallback = window.onYouTubeIframeAPIReady;
-  window.onYouTubeIframeAPIReady = () => {
-    if (typeof previousCallback === 'function') previousCallback();
-    onReady();
-  };
-  if (document.head && typeof document.head.appendChild === 'function' && !document.getElementById('youtube-iframe-api-script')) {
-    const script = document.createElement('script');
-    script.id = 'youtube-iframe-api-script';
-    script.src = 'https://www.youtube.com/iframe_api';
-    document.head.appendChild(script);
-  }
-}
-
-function createBattleVideoPlayer() {
-  if (typeof window === 'undefined' || typeof document === 'undefined') return;
-  if (!window.YT || typeof window.YT.Player !== 'function' || !battleVideoCurrentId) return;
-  const target = document.getElementById('battle-video-pip-player');
-  if (!target) return;
-  try {
-    battleVideoPlayer?.destroy?.();
-  } catch { /* already gone */ }
-  battleVideoPlayer = new window.YT.Player('battle-video-pip-player', {
-    videoId: battleVideoCurrentId,
-    playerVars: { autoplay: 1, mute: isBattleVideoMuted ? 1 : 0, controls: 0, playsinline: 1, modestbranding: 1, rel: 0 },
-    events: {
-      onReady: (event) => {
-        const player = event?.target || battleVideoPlayer;
-        try {
-          if (isBattleVideoMuted) {
-            player?.mute?.();
-          } else {
-            player?.unMute?.();
-          }
-        } catch { /* ignore */ }
-      },
-      onError: () => retryBattleVideoWithNextId(),
-      onStateChange: (event) => setBattleVideoPipToggleIcon(event.data === 1)
-    }
-  });
-}
-
-// Browsers can -- and kids-mode WebViews often do -- block autoplay-with-sound
-// even on a battle launch that starts from a real tap, so the PiP always
-// needs a way to start/stop it by hand, not just rely on autoplay succeeding.
-function setBattleVideoPipToggleIcon(isPlaying) {
-  if (typeof document === 'undefined') return;
-  const icon = document.getElementById('battle-video-pip-toggle-icon');
-  if (icon) icon.textContent = isPlaying ? '⏸️' : '▶️';
-}
-
-function toggleBattleVideoPip() {
-  if (!battleVideoPlayer || typeof battleVideoPlayer.getPlayerState !== 'function') return;
-  const isPlaying = battleVideoPlayer.getPlayerState() === 1;
-  if (isPlaying) {
-    battleVideoPlayer.pauseVideo?.();
-  } else {
-    battleVideoPlayer.playVideo?.();
-  }
-}
-
-// A battle-launch is in flight whenever the PiP slot exists in the DOM, so
-// skip failed IDs just for the rest of THIS battle launch rather than
-// mutating the shared default list.
-function retryBattleVideoWithNextId() {
-  battleVideoRemainingIds = battleVideoRemainingIds.filter(id => id !== battleVideoCurrentId);
-  if (!battleVideoRemainingIds.length) {
-    // Every video failed -- hide the PiP and fall back to synthesized rhythm audio.
-    isBattleVideoFailed = true;
-    isBattleVideoMounted = false;
-    destroyBattleVideoPip({ preserveFailed: true });
-    if (isBattleRunning && isRhythmBeatActive) {
-      Sound.startBattleRhythm();
-    }
-    syncRhythmToggleButtonUi();
-    return;
-  }
-  battleVideoCurrentId = pickBattleVideoId();
-  createBattleVideoPlayer();
-}
-
-// Lives as a direct child of <body>, outside #app, because every view
-// re-render in this codebase is a full app.innerHTML replace with no DOM
-// diffing (see main.js) -- a YouTube iframe mounted inside that template
-// would get torn down (and the song would stop) the instant anything
-// triggers a re-render, including startBattle() itself. A body-level node
-// survives every one of those replaces untouched. syncCanvasHudInset()
-// repositions it every render to track the actual HUD height so it never
-// sits under the boss HP card or Non-Camera Mode pill.
-function ensureBattleVideoPipRoot() {
-  if (typeof document === 'undefined' || !document.body) return null;
-  let root = document.getElementById('battle-video-pip-root');
-  if (!root) {
-    root = document.createElement('div');
-    root.id = 'battle-video-pip-root';
-    root.className = 'fixed z-45 w-40 sm:w-48 rounded-2xl overflow-hidden border-2 border-cyan-400/80 shadow-[0_0_16px_rgba(6,182,212,0.5)] bg-slate-950/95 pointer-events-none flex flex-col';
-    root.style.left = '10px';
-    root.style.top = '172px';
-    document.body.appendChild(root);
-  }
-  return root;
-}
-
-function mountBattleVideoPip() {
-  if (!isBattleVideoEnabled()) {
-    destroyBattleVideoPip();
-    return;
-  }
-  const root = ensureBattleVideoPipRoot();
-  if (!root) return;
-  isBattleVideoFailed = false;
-  isBattleVideoMounted = true;
-  battleVideoRemainingIds = [...BATTLE_VIDEO_IDS];
-  battleVideoCurrentId = pickBattleVideoId();
-  // The control strip is a sibling of the video frame, not a child of
-  // #battle-video-pip-player -- YT.Player replaces its target element outright
-  // when the iframe mounts, so anything nested inside it would be destroyed.
-  root.innerHTML = `
-    <div id="battle-video-pip-slot" class="relative w-full aspect-video bg-slate-950 overflow-hidden pointer-events-none">
-      <div id="battle-video-pip-player" class="w-full h-full pointer-events-none"></div>
-      <span id="battle-video-intro-label" class="${battleIntroPending && battleIntroRemainingSec > 0 ? '' : 'hidden'} absolute top-1.5 left-1.5 px-2 py-0.5 rounded-full bg-slate-950/85 border border-cyan-400/50 text-[10px] font-black text-cyan-200 tracking-wide pointer-events-none">Song Intro · ${battleIntroRemainingSec}s</span>
-    </div>
-    <div id="battle-video-pip-controls" class="w-full bg-slate-900/95 border-t border-cyan-400/30 px-2 py-1.5 flex items-center justify-between gap-1.5 pointer-events-auto">
-      <div class="flex items-center gap-1.5">
-        <button id="battle-video-skip-btn" type="button" aria-label="Skip song intro and start battle" class="${battleIntroPending ? 'flex' : 'hidden'} items-center gap-0.5 px-2.5 py-1 rounded-full bg-amber-400 hover:bg-amber-300 text-slate-950 font-headline text-[11px] font-black shadow-xs active:scale-95 transition-all cursor-pointer">
-          <span class="material-symbols-outlined text-sm leading-none">skip_next</span>
-          <span>Skip</span>
-        </button>
-        <button id="battle-video-pip-toggle" type="button" aria-label="Play or pause the battle song" class="w-7 h-7 rounded-full bg-slate-950/90 hover:bg-slate-800 border border-cyan-400/60 flex items-center justify-center text-[11px] active:scale-95 transition-all cursor-pointer">
-          <span id="battle-video-pip-toggle-icon">▶️</span>
-        </button>
-      </div>
-      <button id="battle-video-mute-btn" type="button" aria-pressed="${isBattleVideoMuted}" aria-label="${isBattleVideoMuted ? 'Unmute battle song video' : 'Mute battle song video'}" title="${isBattleVideoMuted ? 'Unmute video' : 'Mute video'}" class="w-7 h-7 rounded-full bg-slate-950/90 hover:bg-slate-800 border border-cyan-400/80 text-cyan-300 flex items-center justify-center active:scale-95 transition-all cursor-pointer">
-        <span id="battle-video-mute-icon" class="material-symbols-outlined text-sm leading-none">${isBattleVideoMuted ? 'volume_off' : 'volume_up'}</span>
-      </button>
-    </div>
-  `;
-  const toggleBtn = document.getElementById('battle-video-pip-toggle');
-  if (toggleBtn) toggleBtn.addEventListener('click', toggleBattleVideoPip);
-  const skipBtn = document.getElementById('battle-video-skip-btn');
-  if (skipBtn) skipBtn.addEventListener('click', skipBattleVideoIntro);
-  const muteBtn = document.getElementById('battle-video-mute-btn');
-  if (muteBtn) {
-    muteBtn.addEventListener('click', () => {
-      Sound.click();
-      setBattleVideoMuted(!isBattleVideoMuted);
-    });
-  }
-  syncBattleVideoControlsUi();
-  ensureYouTubeApiLoaded(createBattleVideoPlayer);
-  // Position it immediately against the HUD that's on screen right now --
-  // attachBattleListeners()'s own syncCanvasHudInset() call may run before
-  // this root even exists (e.g. the async camera-preflight path), so don't
-  // wait for the next render to get it out from under the HUD.
-  syncCanvasHudInset();
-}
-
-function destroyBattleVideoPip({ preserveFailed = false } = {}) {
-  try {
-    battleVideoPlayer?.destroy?.();
-  } catch { /* already gone */ }
-  battleVideoPlayer = null;
-  battleVideoCurrentId = null;
-  isBattleVideoMounted = false;
-  if (!preserveFailed) {
-    isBattleVideoFailed = false;
-    isBattleVideoMuted = false;
-  }
-  if (typeof document !== 'undefined') {
-    const root = document.getElementById('battle-video-pip-root');
-    if (root) {
-      root.innerHTML = '';
-      if (typeof root.remove === 'function') root.remove();
-    }
-  }
-}
-
-// Duck the PiP song's volume while a hype line speaks (announcerService.js's
-// 'battle-hype-start'/'-end' events) so the line is heard instead of buried
-// under, or talking over, the music. A no-op whenever no PiP song is playing.
-const BATTLE_VIDEO_DUCK_VOLUME = 25;
-const BATTLE_VIDEO_NORMAL_VOLUME = 100;
-function duckBattleVideoForHype() {
-  if (isBattleVideoMuted) return;
-  try { battleVideoPlayer?.setVolume?.(BATTLE_VIDEO_DUCK_VOLUME); } catch { /* PiP song not playing */ }
-}
-function restoreBattleVideoVolume() {
-  if (isBattleVideoMuted) return;
-  try { battleVideoPlayer?.setVolume?.(BATTLE_VIDEO_NORMAL_VOLUME); } catch { /* PiP song not playing */ }
-}
-if (typeof window !== 'undefined') {
-  window.addEventListener('battle-hype-start', duckBattleVideoForHype);
-  window.addEventListener('battle-hype-end', restoreBattleVideoVolume);
-}
-
-function cancelBattleIntro() {
+function cancelBattleIntroTimer() {
   clearBattleIntroTimers();
   battleIntroPending = false;
   pendingBattleLaunchOpts = null;
-  destroyBattleVideoPip();
+}
+
+function cancelBattleIntro() {
+  cancelBattleIntroTimer();
+  battleMediaController.teardown();
 }
 
 // Called from the production UI flow (preflight callbacks, retry/rematch
-// buttons) in place of startBattle() directly, so the kid sees the PiP song
-// playing the instant the battle screen opens and the toothbrush battle
-// itself begins once the intro delay elapses. Re-entrant calls while an
-// intro is already pending (e.g. a re-render retrying camera preflight) are
-// no-ops -- only the first call per launch starts the clock.
+// buttons) in place of startBattle() directly. Starts immediately by default
+// (DEFAULT_BATTLE_VIDEO_INTRO_DELAY_SEC = 0) while supporting parent-configured
+// battleVideoIntroDelaySec and ?battleVideoDelay=<sec> overrides. Re-entrant
+// calls while an intro is already pending are no-ops -- only the first call per
+// launch starts the clock.
 function scheduleBattleLaunch(opts = {}) {
   if (battleIntroPending) return;
   if (!isBattleVideoEnabled()) {
-    destroyBattleVideoPip();
+    battleMediaController.teardown();
     startBattle(opts);
     return;
   }
   const delayMs = getBattleVideoIntroDelayMs();
-  pendingBattleLaunchOpts = opts;
-  battleIntroPending = delayMs > 0;
-  battleIntroRemainingSec = delayMs > 0 ? Math.ceil(delayMs / 1000) : 0;
-  mountBattleVideoPip();
-  // ?battleVideoDelay=0 (or parent setting 0s) skips the wait entirely so
-  // scripted battle-launch flows stay synchronous.
+  const handlePipFallback = () => {
+    const wasPending = battleIntroPending;
+    const launchOpts = pendingBattleLaunchOpts || opts;
+    cancelBattleIntroTimer();
+    if (wasPending && !isBattleRunning) {
+      startBattle(launchOpts);
+    }
+  };
   if (delayMs <= 0) {
     battleIntroPending = false;
     pendingBattleLaunchOpts = null;
-    syncBattleVideoControlsUi();
+    battleMediaController.mountPip({
+      onPosition: syncCanvasHudInset,
+      onFallback: handlePipFallback,
+      onSkipIntro: skipBattleVideoIntro,
+      introPending: false,
+      introRemainingSec: 0
+    });
     startBattle(opts);
     return;
   }
+  pendingBattleLaunchOpts = opts;
+  battleIntroPending = true;
+  battleIntroRemainingSec = Math.ceil(delayMs / 1000);
   if (battleIntroTimeoutId) clearTimeout(battleIntroTimeoutId);
   battleIntroTimeoutId = setTimeout(() => {
-    clearBattleIntroTimers();
-    battleIntroPending = false;
     const launchOpts = pendingBattleLaunchOpts || opts;
-    pendingBattleLaunchOpts = null;
-    syncBattleVideoControlsUi();
+    cancelBattleIntroTimer();
+    battleMediaController.syncIntroControls({ pending: false, remainingSec: 0 });
     startBattle(launchOpts);
   }, delayMs);
+  battleMediaController.mountPip({
+    onPosition: syncCanvasHudInset,
+    onFallback: handlePipFallback,
+    onSkipIntro: skipBattleVideoIntro,
+    introPending: true,
+    introRemainingSec: battleIntroRemainingSec
+  });
   scheduleBattleIntroCountdownTick();
 }
 
@@ -931,8 +666,8 @@ export function renderBattleView() {
                     <span>${currentSugarHazard.name}</span>
                   </span>
                 ` : ''}
-                <button id="rhythm-toggle-btn" type="button" aria-pressed="${isRhythmBeatActive && !isBattleVideoAudioActive()}" class="min-w-[44px] min-h-[44px] rounded-full bg-slate-900/90 border-2 border-slate-600 text-sky-400 flex items-center justify-center hover:bg-slate-800 active:scale-95 shadow-sm cursor-pointer" title="Toggle Rhythm" aria-label="Toggle Rhythm">
-                  <span class="material-symbols-outlined text-lg sm:text-xl">${isRhythmBeatActive && !isBattleVideoAudioActive() ? 'music_note' : 'music_off'}</span>
+                <button id="rhythm-toggle-btn" type="button" aria-pressed="${battleMediaController.isMusicEnabled()}" class="min-w-[44px] min-h-[44px] rounded-full bg-slate-900/90 border-2 border-slate-600 text-sky-400 flex items-center justify-center hover:bg-slate-800 active:scale-95 shadow-sm cursor-pointer" title="Toggle Rhythm" aria-label="Toggle Rhythm">
+                  <span class="material-symbols-outlined text-lg sm:text-xl">${battleMediaController.isMusicEnabled() ? 'music_note' : 'music_off'}</span>
                 </button>
                 <button id="camera-flip-btn" class="min-w-[44px] min-h-[44px] rounded-full bg-slate-900/90 border-2 border-amber-400/80 text-amber-300 flex items-center justify-center hover:bg-slate-800 active:scale-95 shadow-sm cursor-pointer" title="Flip Camera" aria-label="Flip Camera">
                   <span class="material-symbols-outlined text-lg sm:text-xl">cameraswitch</span>
@@ -1588,6 +1323,7 @@ function syncCanvasHudInset() {
   // the Non-Camera Mode pill on the left keeps the boss and SMILE MAP clear.
   pipRoot.style.top = `${Math.ceil(anchorRect.bottom + 8)}px`;
   pipRoot.style.left = `${Math.max(10, Math.floor(anchorRect.left || 10))}px`;
+  pipRoot.style.right = 'auto';
 }
 
 function syncPriorityAlertSlot() {
@@ -2598,12 +2334,7 @@ export function startBattle({ manualMode = false, simulate = false } = {}) {
   if (typeof Sound?.setBattleMusicTrack === 'function') {
     Sound.setBattleMusicTrack(store.getState?.()?.selectedHero?.equippedGear?.music || 'cosmic_pulse');
   }
-  if (isRhythmBeatActive && !isBattleVideoAudioActive()) {
-    Sound.startBattleRhythm();
-  } else {
-    Sound.stopBattleRhythm();
-  }
-  syncRhythmToggleButtonUi();
+  battleMediaController.onBattleStart();
   if (isFallbackManualOverride) {
     activateFallbackMode('Hero Shield Mode');
   } else if (sensorPermissionService.isMediaDevicesSupported()) {
@@ -3371,6 +3102,7 @@ function syncCockpitHUD() {
 function concludeVictory() {
   isConcludingVictory = true;
   try {
+    battleMediaController.teardown();
     if (battleTimer) {
       clearInterval(battleTimer);
       battleTimer = null;
@@ -3474,6 +3206,7 @@ function concludeVictory() {
 // setInterval/rhythm loop orphaned and running behind a different screen.
 function stopBattleSensorsAndTimers() {
   cancelBattleIntro();
+  battleMediaController.teardown();
   if (battleTimer) {
     clearInterval(battleTimer);
     battleTimer = null;
@@ -3708,23 +3441,12 @@ export function attachBattleListeners() {
     quitBtn.addEventListener('click', quitBattle);
   }
 
-  // 2. Audio Rhythm Toggle
+  // 2. Audio Rhythm / Battle Music Toggle
   const rhythmBtn = document.getElementById('rhythm-toggle-btn');
   if (rhythmBtn) {
     rhythmBtn.addEventListener('click', () => {
-      const rhythmEffectivelyOn = isRhythmBeatActive && !isBattleVideoAudioActive();
       Sound.click();
-      if (!rhythmEffectivelyOn) {
-        isRhythmBeatActive = true;
-        if (isBattleVideoAudioActive()) {
-          setBattleVideoMuted(true, { syncRhythm: false });
-        }
-        Sound.startBattleRhythm();
-      } else {
-        isRhythmBeatActive = false;
-        Sound.stopBattleRhythm();
-      }
-      syncRhythmToggleButtonUi();
+      battleMediaController.toggleMusic();
     });
   }
 
