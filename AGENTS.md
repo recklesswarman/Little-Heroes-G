@@ -102,6 +102,12 @@ node scratch/verify_cloudflare_worker_origin.mjs
 - The `root-lint-build` job in `.github/workflows/ci.yml` runs `node scripts/verify-workflow-action-pins.mjs` on every pull request targeting `main` and fails fast if any unpinned tag is introduced.
 - Weekly dependency and GitHub Actions SHA updates are automated via `.github/dependabot.yml`.
 
+## GitHub Actions Token Permissions
+
+- Every workflow sets a read-only default (`permissions: contents: read`, or `{}`); only the job that publishes asks for write access. Pages: `build` (`contents: read`, `pages: read` for `configure-pages`) → `deploy` (`pages: write`, `id-token: write`) → `verify` (read-only). Story seeds: `prepare` (read-only) uploads an artifact → `open-pr` / `commit` downloads it and pushes.
+- Self-hosted (Pi) jobs never run for pull requests.
+- Local check (also part of `npm test`): `node scratch/verify_workflow_permissions.mjs`.
+
 ## Testing Conventions
 
 - `scratch/run_all_tests.js` automatically discovers any `scratch/verify_*`, `scratch/test_*`, or `scratch/adversarial_*` script (`.js`, `.mjs`, or `.cjs`) in deterministic sorted order—do **not** edit `scratch/run_all_tests.js` when adding a new default test. Only add an entry to `EXCLUDED_TEST_FILES` in `scratch/run_all_tests.js` if a new script requires Firebase emulators, Playwright/CDP, or live network endpoints.
