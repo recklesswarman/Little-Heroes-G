@@ -1,6 +1,6 @@
 // Deterministic Firestore-safe IDs and canonical task alias groups.
-// TASK_ALIAS_GROUPS must match getTaskAliasGroup() in src/state/store.js exactly;
-// scratch/verify_ledger_core.mjs asserts parity.
+// src/state/store.js, src/utils/dynamicWaypoints.js, and shared/familyInsights.js
+// import getTaskAliasGroup() directly from here; scratch/verify_ledger_core.mjs asserts parity.
 
 export const TASK_ALIAS_GROUPS = Object.freeze([
   Object.freeze(["bedtime_brush", "brush_teeth_pm", "wp_night_teeth", "sugar_fortress_night_showdown", "toothbrush_adventure_battle", "teeth_pm"]),
