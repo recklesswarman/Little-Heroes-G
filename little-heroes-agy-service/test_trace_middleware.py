@@ -11,6 +11,7 @@ import sys
 import types
 import unittest
 from pathlib import Path
+from unittest.mock import AsyncMock, patch
 
 SERVICE_DIR = Path(__file__).resolve().parent
 if str(SERVICE_DIR) not in sys.path:
@@ -18,9 +19,7 @@ if str(SERVICE_DIR) not in sys.path:
 
 
 def _install_stubs():
-    """Stub optional runtime modules and agents/triggers so main.py can be tested without external SDKs."""
-    from pydantic import BaseModel
-
+    """Stub optional third-party runtime modules if not installed in the test environment."""
     if "dotenv" not in sys.modules:
         try:
             __import__("dotenv")
@@ -37,38 +36,59 @@ def _install_stubs():
             uvicorn_mod.run = lambda *args, **kwargs: None
             sys.modules["uvicorn"] = uvicorn_mod
 
-    agents_mod = types.ModuleType("agents")
+    if "firebase_admin" not in sys.modules:
+        try:
+            __import__("firebase_admin")
+        except ModuleNotFoundError:
+            fb_mod = types.ModuleType("firebase_admin")
+            fb_mod._apps = {}
+            fb_mod.initialize_app = lambda *args, **kwargs: None
+            fb_auth = types.ModuleType("firebase_admin.auth")
+            fb_auth.verify_id_token = lambda token: {"uid": "test_uid"}
+            fb_creds = types.ModuleType("firebase_admin.credentials")
+            fb_creds.Certificate = lambda path: path
+            fb_fs = types.ModuleType("firebase_admin.firestore")
+            fb_fs.client = lambda: None
+            fb_mod.auth = fb_auth
+            fb_mod.credentials = fb_creds
+            fb_mod.firestore = fb_fs
+            sys.modules["firebase_admin"] = fb_mod
+            sys.modules["firebase_admin.auth"] = fb_auth
+            sys.modules["firebase_admin.credentials"] = fb_creds
+            sys.modules["firebase_admin.firestore"] = fb_fs
 
-    class _DummyModel(BaseModel):
-        ok: bool = True
+    if "google.antigravity" not in sys.modules:
+        try:
+            __import__("google.antigravity")
+        except ModuleNotFoundError:
+            google_mod = sys.modules.setdefault("google", types.ModuleType("google"))
+            agy_mod = types.ModuleType("google.antigravity")
+            agy_types = types.ModuleType("google.antigravity.types")
 
-    async def _chat_with_rex(**kwargs):
-        raise RuntimeError("simulated gemini failure")
+            class _StubObj:
+                def __init__(self, *args, **kwargs):
+                    self.args = args
+                    self.kwargs = kwargs
 
-    async def _chat_with_rex_audio(**kwargs):
-        raise RuntimeError("simulated audio failure")
+            class _AgentBehavior:
+                AUTONOMOUS = "AUTONOMOUS"
 
-    async def _noop(**kwargs):
-        return _DummyModel()
+            agy_types.SubagentConfig = _StubObj
+            agy_types.SubagentCapabilities = _StubObj
+            agy_types.AgentBehavior = _AgentBehavior
+            agy_types.BudgetConfig = _StubObj
+            agy_types.CapabilitiesConfig = _StubObj
+            agy_types.CompactionConfig = _StubObj
+            agy_types.__getattr__ = lambda _name: _StubObj
 
-    agents_mod.chat_with_rex = _chat_with_rex
-    agents_mod.chat_with_rex_audio = _chat_with_rex_audio
-    agents_mod.FALLBACK_REPLY = "fallback"
-    agents_mod.get_battle_coach_advice = _noop
-    agents_mod.BattleCoachResponse = _DummyModel
-    agents_mod.get_quest_guidance = _noop
-    agents_mod.QuestGuideResponse = _DummyModel
-    agents_mod.generate_bedtime_chapter = _noop
-    agents_mod.BedtimeChapterResponse = _DummyModel
-    agents_mod.generate_developmental_report = _noop
-    agents_mod.DevelopmentalReportResponse = _DummyModel
-
-    triggers_mod = types.ModuleType("triggers")
-    triggers_mod.evaluate_proactive_trigger = _noop
-    triggers_mod.ProactiveTriggerResult = _DummyModel
-
-    sys.modules["agents"] = agents_mod
-    sys.modules["triggers"] = triggers_mod
+            agy_mod.Agent = _StubObj
+            agy_mod.LocalAgentConfig = _StubObj
+            agy_mod.ToolContext = _StubObj
+            agy_mod.types = agy_types
+            agy_mod.__getattr__ = lambda _name: _StubObj
+            google_mod.antigravity = agy_mod
+            sys.modules["google.antigravity"] = agy_mod
+            sys.modules["google.antigravity.types"] = agy_types
 
 
 _install_stubs()
@@ -215,19 +235,24 @@ class TraceMiddlewareTests(unittest.TestCase):
 
     def test_rex_chat_error_emits_correlated_json_and_preserves_503(self):
         payload = json.dumps({"message": "Hi Rex", "heroName": "Leo"}).encode("utf-8")
-        status, headers, body, _, stderr_text = asyncio.run(
-            _call_asgi(
-                main.app,
-                "POST",
-                "/api/rex/chat",
-                headers={
-                    "Content-Type": "application/json",
-                    "traceparent": self.VALID_TP,
-                    "X-Request-Id": self.VALID_REQ_ID,
-                },
-                body=payload,
+        with patch.object(
+            main,
+            "chat_with_rex",
+            new=AsyncMock(side_effect=RuntimeError("simulated gemini failure")),
+        ):
+            status, headers, body, _, stderr_text = asyncio.run(
+                _call_asgi(
+                    main.app,
+                    "POST",
+                    "/api/rex/chat",
+                    headers={
+                        "Content-Type": "application/json",
+                        "traceparent": self.VALID_TP,
+                        "X-Request-Id": self.VALID_REQ_ID,
+                    },
+                    body=payload,
+                )
             )
-        )
         self.assertEqual(status, 503)
         self.assertEqual(headers.get("x-request-id"), self.VALID_REQ_ID)
         self.assertIn("Rex companion service unavailable", json.loads(body)["detail"])
@@ -247,7 +272,7 @@ class TraceMiddlewareTests(unittest.TestCase):
             chat_err["logging.googleapis.com/trace"],
             f"projects/little-heroes-quest-8842/traces/{self.VALID_TRACE_ID}",
         )
-        self.assertIn("simulated gemini failure", chat_err["errorMessage"])
+        self.assertEqual(chat_err["errorType"], "RuntimeError")
 
     def test_rex_audio_error_emits_correlated_json_and_preserves_canned_reply(self):
         boundary = "----TestBoundary123"
@@ -266,19 +291,24 @@ class TraceMiddlewareTests(unittest.TestCase):
             ).encode("utf-8")
         )
 
-        status, headers, body, _, stderr_text = asyncio.run(
-            _call_asgi(
-                main.app,
-                "POST",
-                "/api/rex/audio",
-                headers={
-                    "Content-Type": f"multipart/form-data; boundary={boundary}",
-                    "traceparent": self.VALID_TP,
-                    "X-Request-Id": self.VALID_REQ_ID,
-                },
-                body=multipart_body,
+        with patch.object(
+            main,
+            "chat_with_rex_audio",
+            new=AsyncMock(side_effect=RuntimeError("simulated audio failure")),
+        ):
+            status, headers, body, _, stderr_text = asyncio.run(
+                _call_asgi(
+                    main.app,
+                    "POST",
+                    "/api/rex/audio",
+                    headers={
+                        "Content-Type": f"multipart/form-data; boundary={boundary}",
+                        "traceparent": self.VALID_TP,
+                        "X-Request-Id": self.VALID_REQ_ID,
+                    },
+                    body=multipart_body,
+                )
             )
-        )
         self.assertEqual(status, 200)
         self.assertEqual(headers.get("x-request-id"), self.VALID_REQ_ID)
         data = json.loads(body)
