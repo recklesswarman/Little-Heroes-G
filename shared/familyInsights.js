@@ -11,16 +11,16 @@
 //    Picture Book Library is NOT a reading session (Dj's rule), so any log that looks like
 //    a picture book is skipped even if it carries a reading task id.
 
-export const READING_TASK_IDS = ['homework', 'homework_reading', 'wp_homework', 'reading'];
+import { getTaskAliasGroup } from './ledger/ids.js';
+import { BUNDLED_SCHOOL_CALENDAR, schoolDayInfo } from './schoolCalendar.js';
+
+export const READING_TASK_IDS = getTaskAliasGroup('homework');
 export const BRUSH_TASK_IDS = [
-  'morning_brush', 'brush_teeth_am', 'wp_morning_teeth', 'brush_teeth', 'teeth_am',
-  'bedtime_brush', 'brush_teeth_pm', 'wp_night_teeth', 'sugar_fortress_night_showdown',
-  'toothbrush_adventure_battle', 'teeth_pm'
+  ...getTaskAliasGroup('morning_brush'),
+  ...getTaskAliasGroup('bedtime_brush')
 ];
 export const DEFAULT_TIME_ZONE = 'America/New_York';
 const DAY_MS = 24 * 60 * 60 * 1000;
-
-import { BUNDLED_SCHOOL_CALENDAR, schoolDayInfo } from './schoolCalendar.js';
 
 const arr = (v) => (Array.isArray(v) ? v : []);
 const num = (v) => (Number.isFinite(Number(v)) ? Number(v) : 0);
