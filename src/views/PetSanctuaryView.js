@@ -31,6 +31,12 @@ function safePetKey(key) {
   return SAFE_PET_KEY_RE.test(trimmed) ? trimmed : 'rex';
 }
 
+const VALID_WARDROBE_CATEGORIES = new Set(['masks', 'capes', 'armor', 'boots']);
+function safeWardrobeCategory(cat) {
+  const normalized = typeof cat === 'string' ? cat.trim() : '';
+  return VALID_WARDROBE_CATEGORIES.has(normalized) ? normalized : 'masks';
+}
+
 export function renderPetSanctuaryView() {
   const state = store.getState();
   const hero = state.selectedHero || {};
@@ -47,7 +53,7 @@ export function renderPetSanctuaryView() {
   const isPearly = store.getPearlyGleamStatus(activePet.id);
   const activeDrawer = sanctuaryState.activeDrawer; // null | 'feed' | 'bath' | 'wardrobe' | 'roster' | 'workout' | 'expedition'
   if (sanctuaryState.wardrobeCategory) {
-    selectedWardrobeCategory = sanctuaryState.wardrobeCategory;
+    selectedWardrobeCategory = safeWardrobeCategory(sanctuaryState.wardrobeCategory);
     delete sanctuaryState.wardrobeCategory;
   }
   const unhatchedEggs = (sanctuaryState.unhatchedEggs || []).filter(
@@ -518,7 +524,7 @@ function renderWardrobeDrawer(pet, equippedGear) {
     { id: 'boots', name: 'Boots', icon: 'footprint', legacyKey: 'feet' }
   ];
 
-  const activeCategory = selectedWardrobeCategory || 'masks';
+  const activeCategory = safeWardrobeCategory(selectedWardrobeCategory);
   const availableItems = PET_GEAR_CATALOG[activeCategory] || [];
   const buffs = calculateActiveGearBuffs(equippedGear);
 
@@ -651,7 +657,7 @@ function renderWardrobeDrawer(pet, equippedGear) {
                 ${!isOwned ? `
                   <button
                     class="buy-wardrobe-gear-btn px-3 py-2 rounded-xl font-headline font-black text-xs shrink-0 active:scale-95 transition-all bg-amber-500 text-slate-950 border-b-2 border-amber-700 hover:brightness-110 shadow-xs"
-                    data-category="${activeCategory}"
+                    data-category="${escapeHtml(activeCategory)}"
                     data-gear-id="${escapeHtml(item.id)}"
                   >
                     🪙 ${price}
@@ -663,7 +669,7 @@ function renderWardrobeDrawer(pet, equippedGear) {
                         ? 'bg-rose-500/20 text-rose-300 border border-rose-500/40 hover:bg-rose-500/30'
                         : 'bg-primary text-slate-950 border-b-2 border-[#1b7a43] hover:bg-emerald-400 shadow-xs'
                     }"
-                    data-category="${activeCategory}"
+                    data-category="${escapeHtml(activeCategory)}"
                     data-gear-id="${escapeHtml(item.id)}"
                   >
                     ${isEquipped ? 'UNEQUIP' : 'EQUIP'}
@@ -1255,7 +1261,7 @@ export function attachPetSanctuaryListeners() {
   document.querySelectorAll('.wardrobe-category-tab').forEach(btn => {
     btn.addEventListener('click', () => {
       Sound.bloop();
-      selectedWardrobeCategory = btn.getAttribute('data-category') || 'masks';
+      selectedWardrobeCategory = safeWardrobeCategory(btn.getAttribute('data-category'));
       store.notify();
     });
   });

@@ -477,6 +477,13 @@ console.log('\n--- 9. PetSanctuaryView sanitizes custom pets, eggs, treats, gear
   assert(!wardrobeHtml.includes(canaryGearLevel) && wardrobeHtml.includes(escapeHtml(canaryGearLevel)), 'Wardrobe drawer escapes item.levelLabel');
   assert(!wardrobeHtml.includes(canaryGearStat) && wardrobeHtml.includes(escapeHtml(canaryGearStat)), 'Wardrobe drawer escapes item.statBonusLabel and itemData.statBonusLabel');
 
+  // Untrusted data-category values from DOM attributes fall back safely to 'masks'
+  document.body.setMockHtml('<button class="wardrobe-category-tab" data-category="constructor"></button>');
+  attachPetSanctuaryListeners();
+  document.querySelector('.wardrobe-category-tab').click();
+  const safeFallbackWardrobeHtml = renderPetSanctuaryView();
+  assert(safeFallbackWardrobeHtml.includes('data-category="masks"'), 'Wardrobe drawer falls back to masks when data-category is untrusted');
+
   // 9d. Roster drawer (avatar URL, no inline onerror, workoutName, pet.id, DOM fallback listener)
   sanct.activeDrawer = 'roster';
   const rosterHtml = renderPetSanctuaryView();
@@ -488,7 +495,7 @@ console.log('\n--- 9. PetSanctuaryView sanitizes custom pets, eggs, treats, gear
   assert(rosterHtml.includes('data-fallback-key="rex"'), 'Roster drawer sanitizes pet.key for data-fallback-key');
 
   // Verify DOM error listener swaps roster image to fallback src once
-  document.body.innerHTML = rosterHtml;
+  document.body.setMockHtml(rosterHtml);
   attachPetSanctuaryListeners();
   const rosterImgs = document.querySelectorAll('.roster-pet-img');
   assert(rosterImgs.length > 0, 'Roster drawer mounts .roster-pet-img elements');
