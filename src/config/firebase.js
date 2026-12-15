@@ -1,8 +1,6 @@
 import { initializeApp } from "firebase/app";
-import { getAuth, GoogleAuthProvider, setPersistence, browserLocalPersistence, signInAnonymously } from "firebase/auth";
-import { getFirestore } from "firebase/firestore";
-import { getFunctions } from "firebase/functions";
-import { getStorage } from "firebase/storage";
+import { getAuth, GoogleAuthProvider, setPersistence, browserLocalPersistence, signInAnonymously, connectAuthEmulator } from "firebase/auth";
+import { getFirestore, connectFirestoreEmulator } from "firebase/firestore";
 
 // Official Real Firebase Applet Project Configuration for Little Heroes Adventures
 const firebaseConfig = {
@@ -18,6 +16,37 @@ const firebaseConfig = {
 // named one -- leave this unset so getFirestore(app) below picks the
 // default database instead of pointing at a named database ID.
 const firestoreDatabaseId = (typeof import.meta !== 'undefined' && import.meta.env?.VITE_FIREBASE_DATABASE_ID) || "";
+const defaultFunctionsRegion = (typeof import.meta !== 'undefined' && import.meta.env?.VITE_FIREBASE_FUNCTIONS_REGION) || "us-central1";
+
+/**
+ * Node test safety switch. Under plain Node (the scratch/ tests) the web SDK would
+ * talk to the live project: it ignores FIRESTORE_EMULATOR_HOST, so tests used to sign
+ * in anonymously, create households and call Cloud Functions and Vertex AI there.
+ * Under Node every service is therefore wired to emulators on an unreachable local
+ * port (127.0.0.1:1): the SDK objects exist, so tests that stub SDK calls keep
+ * working, but any real call fails locally and nothing reaches Google. Firebase AI
+ * Logic has no emulator, so it stays off (firebaseAILogicService checks
+ * isNodeOfflineMode). A hand-run live tool can opt in with
+ * LITTLE_HEROES_LIVE_FIREBASE=1; LITTLE_HEROES_OFFLINE_TESTS=1 (set by
+ * scratch/run_all_tests.js) always wins over that opt-in.
+ *
+ * Browsers have no Node `process`, so this is always false there. `process` is read
+ * through globalThis (never as a bare `process.env.X`) so no bundler define or shim
+ * can rewrite it, and the flag names lack the VITE_ prefix, so Vite never inlines
+ * them into import.meta.env.
+ */
+function detectNodeOfflineMode() {
+  const nodeProcess = typeof globalThis !== 'undefined' ? globalThis.process : undefined;
+  if (typeof nodeProcess === 'undefined' || !nodeProcess?.versions?.node) return false;
+  const env = nodeProcess.env || {};
+  if (env.LITTLE_HEROES_OFFLINE_TESTS === '1') return true;
+  return env.LITTLE_HEROES_LIVE_FIREBASE !== '1';
+}
+
+const isNodeOfflineMode = detectNodeOfflineMode();
+// Nothing listens on port 1, so every emulator call is refused locally.
+const OFFLINE_EMULATOR_HOST = '127.0.0.1';
+const OFFLINE_EMULATOR_PORT = 1;
 
 let app = null;
 let auth = null;
@@ -29,6 +58,76 @@ let isFirebaseAvailable = false;
 let isStorageAvailable = false;
 
 let authReadyPromise = null;
+let storagePromise = null;
+let functionsPromise = null;
+
+/**
+ * Lazily loads firebase/storage and returns the Storage instance on first use.
+ */
+async function getFirebaseStorage() {
+  if (storage) return storage;
+  if (!isFirebaseAvailable || !app) return null;
+  if (!storagePromise) {
+    storagePromise = import("firebase/storage")
+      .then(({ getStorage, connectStorageEmulator }) => {
+        const instance = getStorage(app);
+        if (isNodeOfflineMode) {
+          connectStorageEmulator(instance, OFFLINE_EMULATOR_HOST, OFFLINE_EMULATOR_PORT);
+          // Fail fast against the unreachable emulator instead of retrying for minutes.
+          instance.maxUploadRetryTime = 1000;
+          instance.maxOperationRetryTime = 1000;
+        }
+        storage = instance;
+        isStorageAvailable = true;
+        return storage;
+      })
+      .catch((storageErr) => {
+        storagePromise = null;
+        console.warn("Firebase Storage initialization notice:", storageErr.message);
+        return null;
+      });
+  }
+  return storagePromise;
+}
+
+const wiredFunctions = new WeakSet();
+function wireFunctionsForNode(instance, connectFunctionsEmulator) {
+  if (isNodeOfflineMode && instance && !wiredFunctions.has(instance)) {
+    connectFunctionsEmulator(instance, OFFLINE_EMULATOR_HOST, OFFLINE_EMULATOR_PORT);
+    wiredFunctions.add(instance);
+  }
+  return instance;
+}
+
+/**
+ * Lazily loads firebase/functions and returns the Functions instance on first use.
+ */
+async function getFirebaseFunctions(region = defaultFunctionsRegion) {
+  if (functions && region === defaultFunctionsRegion) return functions;
+  if (!isFirebaseAvailable || !app) return null;
+  if (region !== defaultFunctionsRegion) {
+    try {
+      const { getFunctions, connectFunctionsEmulator } = await import("firebase/functions");
+      return wireFunctionsForNode(getFunctions(app, region), connectFunctionsEmulator);
+    } catch (fnErr) {
+      console.warn("Firebase Functions initialization notice:", fnErr.message);
+      return null;
+    }
+  }
+  if (!functionsPromise) {
+    functionsPromise = import("firebase/functions")
+      .then(({ getFunctions, connectFunctionsEmulator }) => {
+        functions = wireFunctionsForNode(getFunctions(app, defaultFunctionsRegion), connectFunctionsEmulator);
+        return functions;
+      })
+      .catch((fnErr) => {
+        functionsPromise = null;
+        console.warn("Firebase Functions initialization notice:", fnErr.message);
+        return null;
+      });
+  }
+  return functionsPromise;
+}
 
 /**
  * Ensures an authenticated session is ready before Firestore operations.
@@ -62,46 +161,73 @@ function ensureAuthReady() {
   return authReadyPromise;
 }
 
-try {
-  app = initializeApp(firebaseConfig);
-  auth = getAuth(app);
-  
-  // Ensure Firebase Auth session survives tab closing and reloads
-  setPersistence(auth, browserLocalPersistence).catch((err) => {
-    console.warn("Auth persistence notice:", err.message);
-  });
+initializeFirebase();
 
-  // Connect to the specific Cloud Firestore database instance
-  if (firestoreDatabaseId) {
-    db = getFirestore(app, firestoreDatabaseId);
-  } else {
-    db = getFirestore(app);
-  }
-
-  const functionsRegion = (typeof import.meta !== 'undefined' && import.meta.env?.VITE_FIREBASE_FUNCTIONS_REGION) || "us-central1";
+function initializeFirebase() {
   try {
-    functions = getFunctions(app, functionsRegion);
-  } catch (fnErr) {
-    console.warn("Firebase Functions initialization notice:", fnErr.message);
+    app = initializeApp(firebaseConfig);
+    auth = getAuth(app);
+    if (isNodeOfflineMode) {
+      connectAuthEmulator(auth, `http://${OFFLINE_EMULATOR_HOST}:${OFFLINE_EMULATOR_PORT}`, { disableWarnings: true });
+    }
+
+    // Ensure Firebase Auth session survives tab closing and reloads
+    setPersistence(auth, browserLocalPersistence).catch((err) => {
+      console.warn("Auth persistence notice:", err.message);
+    });
+
+    // Connect to the specific Cloud Firestore database instance
+    if (firestoreDatabaseId) {
+      db = getFirestore(app, firestoreDatabaseId);
+    } else {
+      db = getFirestore(app);
+    }
+    if (isNodeOfflineMode) {
+      connectFirestoreEmulator(db, OFFLINE_EMULATOR_HOST, OFFLINE_EMULATOR_PORT);
+    }
+
+    // Cloud Storage and Cloud Functions load lazily on first use via
+    // getFirebaseStorage() and getFirebaseFunctions() to keep the cold-start bundle small.
+    isStorageAvailable = Boolean(firebaseConfig.storageBucket);
+
+    googleProvider = new GoogleAuthProvider();
+    googleProvider.setCustomParameters({ prompt: 'select_account' });
+    isFirebaseAvailable = true;
+
+    if (isNodeOfflineMode) {
+      console.log(`Firebase offline under Node (tests): wired to unreachable local emulators at ${OFFLINE_EMULATOR_HOST}:${OFFLINE_EMULATOR_PORT}, never the live project. Set LITTLE_HEROES_LIVE_FIREBASE=1 to opt in.`);
+      return;
+    }
+    console.log(`🔥 Firebase initialized successfully for project: ${firebaseConfig.projectId} (DB: ${firestoreDatabaseId}, Storage: ${firebaseConfig.storageBucket})`);
+  } catch (e) {
+    if (isNodeOfflineMode) {
+      // Never leave a half-wired SDK (e.g. a db not yet pointed at the emulator) under Node.
+      app = null;
+      auth = null;
+      db = null;
+      googleProvider = null;
+      isFirebaseAvailable = false;
+      isStorageAvailable = false;
+    }
+    console.warn("Firebase initialized with local fallback:", e.message);
   }
-
-  // Connect to Cloud Storage
-  try {
-    storage = getStorage(app);
-    isStorageAvailable = true;
-  } catch (storageErr) {
-    console.warn("Firebase Storage initialization notice:", storageErr.message);
-  }
-
-  googleProvider = new GoogleAuthProvider();
-  googleProvider.setCustomParameters({ prompt: 'select_account' });
-  isFirebaseAvailable = true;
-
-  console.log(`🔥 Firebase initialized successfully for project: ${firebaseConfig.projectId} (DB: ${firestoreDatabaseId}, Storage: ${firebaseConfig.storageBucket})`);
-} catch (e) {
-  console.warn("Firebase initialized with local fallback:", e.message);
 }
 
-export { app, auth, db, functions, storage, googleProvider, isFirebaseAvailable, isStorageAvailable, firestoreDatabaseId, firebaseConfig, ensureAuthReady };
+export {
+  app,
+  auth,
+  db,
+  functions,
+  storage,
+  googleProvider,
+  isFirebaseAvailable,
+  isStorageAvailable,
+  isNodeOfflineMode,
+  firestoreDatabaseId,
+  firebaseConfig,
+  ensureAuthReady,
+  getFirebaseStorage,
+  getFirebaseFunctions
+};
 
 

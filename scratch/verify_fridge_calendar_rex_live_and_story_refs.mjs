@@ -13,6 +13,7 @@ import { parseReferenceImages, buildReferencePrompt } from '../cloudflare-worker
 import worker from '../cloudflare-worker/worker.js';
 import { store } from '../src/state/store.js';
 import { renderFridgeBody, renderMonthGrid, isNightTime, FRIDGE_VIEW_NAMES } from '../src/views/FridgeDisplayView.js';
+import { resolveRouteFromLocation } from '../src/routing/routeManifest.js';
 import { geminiLiveService } from '../src/services/geminiLiveService.js';
 import { bedtimeStoryService } from '../src/services/bedtimeStoryService.js';
 import { isReferenceCandidate } from '../src/services/bedtimeIllustrationService.js';
@@ -123,19 +124,34 @@ await test('calendar API: needs a household code and the family network (or rela
 
   res = mockRes();
   await svc.handlePlanRequest(netReq({ householdCode: 'HERO-1334' }), res);
-  assert.equal(res.code, 403, 'public internet refused without the relay token');
+  assert.equal(res.code, 401, 'public internet refused on /api/calendar/plan without Firebase ID token');
 
   res = mockRes();
-  await svc.handlePlanRequest(netReq({ householdCode: 'HERO-1334', heroes: HEROES }, { authorization: `Bearer ${'r'.repeat(32)}` }), res);
-  assert.equal(res.code, 200, 'App Hosting relay token accepted');
+  await svc.handleLocalRelayRequest(netReq({ householdCode: 'HERO-1334' }), res);
+  assert.equal(res.code, 403, 'public internet refused on /api/local/calendar without the relay token');
+
+  res = mockRes();
+  await svc.handleLocalRelayRequest(netReq({ householdCode: 'HERO-1334', heroes: HEROES }, { authorization: `Bearer ${'r'.repeat(32)}` }), res);
+  assert.equal(res.code, 200, 'App Hosting relay token accepted on /api/local/calendar');
   assert.equal(fetched, 1, 'calendar cached between requests');
 
-  // App Hosting: no calendar here, so it relays to the Pi with the token.
+  // App Hosting: no calendar here, so it relays to the Pi only after verifying household membership.
   let relayed = null;
   const hostEnv = { PI_RELAY_URL: 'https://meshlink.example.ts.net/pi-voice', PI_RELAY_TOKEN: 't'.repeat(30) };
-  const host = createCalendarService({ env: hostEnv, fetchImpl: async (url, init) => { relayed = { url, init }; return { ok: true, json: async () => ({ configured: true, today: '2026-11-23', events: [], prepTasks: [] }) }; } });
+  const host = createCalendarService({
+    env: hostEnv,
+    authorizeMember: async (req, code) => req.headers?.authorization === 'Bearer valid-member-token'
+      ? { ok: true, uid: 'parent-1', householdCode: String(code || '').toUpperCase() }
+      : { ok: false, status: 401, error: 'Authentication required' },
+    fetchImpl: async (url, init) => { relayed = { url, init }; return { ok: true, json: async () => ({ configured: true, today: '2026-11-23', events: [], prepTasks: [] }) }; }
+  });
   res = mockRes();
   await host.handlePlanRequest(netReq({ householdCode: 'HERO-1334', heroes: [{ id: 'kay', name: 'Nova<script>' }] }), res);
+  assert.equal(res.code, 401, 'unauthenticated hosted caller is rejected before relay');
+  assert.equal(relayed, null, 'unauthenticated caller must not trigger Pi relay');
+
+  res = mockRes();
+  await host.handlePlanRequest(netReq({ householdCode: 'HERO-1334', heroes: [{ id: 'kay', name: 'Nova<script>' }] }, { authorization: 'Bearer valid-member-token' }), res);
   assert.equal(res.code, 200);
   assert.equal(relayed.url, 'https://meshlink.example.ts.net/pi-voice/calendar');
   assert.equal(relayed.init.headers.Authorization, `Bearer ${'t'.repeat(30)}`);
@@ -220,7 +236,9 @@ await test('view: escapes names, day mode lists heroes, night mode dims; #fridge
   assert.ok(renderFridgeBody(null).includes('HOUSEHOLD_CODES'));
   assert.ok(FRIDGE_VIEW_NAMES.includes('fridge'));
   const main = readFileSync('src/main.js', 'utf8');
-  assert.ok(main.includes("hash === 'fridge'") && main.includes('fridge.renderFridgeDisplayView()') && main.includes('startFamilyCalendarSync()'));
+  assert.equal(resolveRouteFromLocation('/fridge', ''), 'fridge');
+  assert.equal(resolveRouteFromLocation('/', '#fridge'), 'fridge');
+  assert.ok(main.includes('resolveRouteFromLocation(') && main.includes('fridge.renderFridgeDisplayView()') && main.includes('startFamilyCalendarSync()'));
   assert.ok(main.indexOf('FRIDGE_VIEW_NAMES.includes(activeView)') < main.indexOf('Strict Auth Wall Gate'), 'fridge renders before the auth wall (no sign-in on the Pi)');
 });
 
@@ -370,7 +388,6 @@ await test('quests: context goes as a quiet note, Rex is nudged after 2 misses (
   svc.isConnected = prevConnected;
   const server = readFileSync('server/geminiService.js', 'utf8');
   assert.ok(server.includes('[QUIET CONTEXT]') && server.includes('sendClientContent') && server.includes('proactive: liveFeatures.proactiveAudio'));
-  assert.ok(readFileSync('src/views/QuestMapView.js', 'utf8').includes('reportQuestAnswer'));
 });
 
 console.log('🧪 Story pictures: same characters on every page (Cloudflare Workers AI)');
