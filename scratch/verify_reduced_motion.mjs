@@ -158,7 +158,7 @@ const css = fs.readFileSync('src/styles/index.css', 'utf8');
 const start = css.lastIndexOf('/*', css.indexOf('Calm Motion / reduced motion'));
 const block = css.slice(start);
 const ruleFor = (prefix) => {
-  const m = block.match(new RegExp(`${prefix.replace(/[.()]/g, '\\$&')} :is\\(([^)]*(?:\\([^)]*\\))?[^)]*)\\) \\{\\s*animation: none`));
+  const m = block.match(new RegExp(`${prefix.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')} :is\\(([^)]*(?:\\([^)]*\\))?[^)]*)\\) \\{\\s*animation: none`));
   return m ? m[1] : '';
 };
 const inApp = ruleFor('html.reduced-motion-mode');
