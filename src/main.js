@@ -15,7 +15,6 @@ import {
   requestModal,
   modalLoadFailed,
   initLazyModalEventBridges,
-  renderLiveRexShellPlaceholder,
   attachLiveRexShellListener
 } from './components/modalRegistry.js';
 import { stopRex, warmUpVoiceEngine } from './services/voiceService.js';
@@ -42,6 +41,7 @@ import {
   registerModalDismissHandler,
   setFallbackEscapeHandler
 } from './utils/modalDialogA11y.js';
+import { prefersReducedMotion, applyCalmMotionClass, watchOsReducedMotion } from './utils/reducedMotion.js';
 
 const app = document.getElementById('app');
 
@@ -550,16 +550,12 @@ function _renderAppInternal({ isViewChange = false, deferRouteFocus = false } = 
   const mysterySurpriseHtml = renderLazyModal('mystery_surprise', Boolean(state.mysterySurprise?.isOpen), 'renderMysterySurpriseModal');
   const hygieneReminderHtml = renderLazyModal('hygiene_reminder', Boolean(state.activeHygieneReminder?.type), 'renderHygieneReminderModal');
 
+  // The companion cheer button is docked in TopHeader (or the first-quest dashboard);
+  // LiveRexWidget.js stays lazy: a light placeholder shows until it loads.
   const liveRexMod = loadedModal('live_rex');
   if (!liveRexMod && state.liveRex?.isOpen) {
     requestModal('live_rex', renderApp);
   }
-  const isDockedFirstQuestLiveRex = activeView === 'dashboard' && Boolean(store.isOnboardingFirstQuest?.());
-  const liveRexHtml = isDockedFirstQuestLiveRex
-    ? ''
-    : liveRexMod
-      ? liveRexMod.renderLiveRexWidget()
-      : renderLiveRexShellPlaceholder();
 
   const giftCrateMod = loadedModal('gift_crate');
   if (!giftCrateMod && needsGiftCrate) {
@@ -594,7 +590,6 @@ function _renderAppInternal({ isViewChange = false, deferRouteFocus = false } = 
       ${petLockerHtml}
       ${mysterySurpriseHtml}
       ${hygieneReminderHtml}
-      ${liveRexHtml}
       ${giftCrateWidgetHtml}
       ${giftCrateModalHtml}
     `
@@ -701,6 +696,7 @@ function applyReadingFontMode() {
 
 function flushStateUpdate() {
   applyReadingFontMode();
+  applyCalmMotionClass();
   const currentView = store.getState().activeView;
   const isViewChange = lastRenderedView !== null && lastRenderedView !== currentView;
   lastRenderedView = currentView;
@@ -710,7 +706,7 @@ function flushStateUpdate() {
   if (
     isViewChange &&
     typeof document.startViewTransition === 'function' &&
-    !window.matchMedia('(prefers-reduced-motion: reduce)').matches
+    !prefersReducedMotion()
   ) {
     // If a previous view transition is still in progress, skip it safely
     if (activeTransition && typeof activeTransition.skipTransition === 'function') {
@@ -915,6 +911,9 @@ initTactileSoundEngine();
 initLazyModalEventBridges(renderApp);
 store.subscribe(handleStateUpdate);
 applyReadingFontMode();
+// Calm Motion is per device: the OS setting by default, the header toggle overrides it.
+applyCalmMotionClass();
+watchOsReducedMotion(() => store.notify());
 
 // Non-critical post-paint startup services (deferred out of cold-start entry chunk)
 Promise.all([
