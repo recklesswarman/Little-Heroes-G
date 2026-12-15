@@ -27,7 +27,7 @@ await test('fresh store defaults to onboardingStage: first_quest', () => {
   assert.equal(store.isOnboardingFirstQuest(), true);
 });
 
-await test('starter dashboard renders focused hero banner, 3 starter quests, docked Rex, and <= 12 total buttons', () => {
+await test('starter dashboard renders focused hero banner, 3 starter quests, docked Rex, and <= 13 total buttons', () => {
   localStorage.clear();
   store.reloadState();
 
@@ -56,9 +56,9 @@ await test('starter dashboard renders focused hero banner, 3 starter quests, doc
   assert.ok(dashHtml.includes('id="dash-explore-all-btn"'), 'Explore all activities button rendered');
   assert.ok(!dashHtml.includes('Hero HQ Playroom'), 'Full dashboard sections hidden during first_quest');
 
-  // Count all <button elements across header + starter dashboard + bottom nav
+  // Count all <button elements across header (including Calm Motion a11y toggle) + starter dashboard + bottom nav
   const buttonCount = (fullShellHtml.match(/<button\b/g) || []).length;
-  assert.ok(buttonCount <= 12, `Expected <= 12 total buttons in first_quest shell, got ${buttonCount}`);
+  assert.ok(buttonCount <= 13, `Expected <= 13 total buttons in first_quest shell, got ${buttonCount}`);
 
   // No internal jargon
   assert.ok(!fullShellHtml.includes('Subagent Powered'));
