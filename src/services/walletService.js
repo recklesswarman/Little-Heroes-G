@@ -17,6 +17,7 @@
  */
 
 import { CURRENCIES } from '../../shared/ledger/currencies.js';
+import { reportError, ignoreExpectedError } from './telemetryService.js';
 import { streamLifecycleMonitor } from './streamLifecycleMonitor.js';
 
 let _firestoreMod = null;
@@ -412,7 +413,7 @@ export async function refreshFromServer(options = {}) {
       for (const handle of _streamHandles) {
         const st = handle.getState();
         if (st.status === 'circuit_open' || st.status === 'reconnecting') {
-          handle.reconnectNow({ resetCircuit: true }).catch(() => {});
+          handle.reconnectNow({ resetCircuit: true }).catch((err) => reportError(err, { service: 'walletService', op: 'reconnectNow.refresh' }));
         }
       }
     }
@@ -459,7 +460,7 @@ export async function refreshFromServer(options = {}) {
 
 function _clearUnsubs() {
   for (const unsub of _unsubs) {
-    try { unsub(); } catch { /* ignore */ }
+    try { unsub(); } catch (err) { ignoreExpectedError('wallet_unsubscribe', err); }
   }
   _unsubs = [];
   _streamHandles = [];

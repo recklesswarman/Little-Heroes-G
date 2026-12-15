@@ -10,6 +10,7 @@
 import { store } from '../state/store.js';
 import { preloadStoryEngineHelpers, storyEngineHelpersReady } from '../state/storeCatalogs.js';
 import { createResumeSyncHandler } from './resumeSyncCoordinator.js';
+import { reportError } from './telemetryService.js';
 
 let bootstrapPromise = null;
 let cloudServices = null;
@@ -33,7 +34,10 @@ function wireSyncLifecycleListeners(firestoreSync) {
 
   const handleCoalescedResumeSync = createResumeSyncHandler({
     getState: () => store.getState(),
-    syncNow: (opts) => firestoreSync.syncNow(opts)
+    syncNow: (opts) => firestoreSync.syncNow(opts).catch((err) => {
+      reportError(err, { service: 'cloudBootstrap', op: 'firestoreSync.syncNow', trigger: opts?.trigger || 'resume' });
+      return null;
+    })
   });
 
   document.addEventListener('visibilitychange', () => {
