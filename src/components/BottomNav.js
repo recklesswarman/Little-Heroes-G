@@ -1,6 +1,7 @@
 import { store } from '../state/store.js';
 import { Sound } from '../audio/sfx.js';
 import { isGuestPreviewSession } from './PreviewOverlay.js';
+import { renderIcon } from '../utils/icon.js';
 import { renderNavItem } from '../utils/ariaControls.js';
 import { shouldHideBottomNav, getActiveNavTarget } from '../routing/routeManifest.js';
 
@@ -52,14 +53,8 @@ export function renderBottomNav() {
                   : 'text-on-surface-variant hover:text-primary hover:bg-surface-container-high/50'
               } ${isLockedInPreview ? 'opacity-80' : ''}`,
               content: `
-              ${isLockedInPreview ? `
-                <span aria-hidden="true" class="material-symbols-outlined absolute top-1 right-1.5 text-[12px] text-amber-400">lock</span>
-              ` : ''}
-              <span class="material-symbols-outlined text-2xl transition-transform ${isTabActive ? 'scale-110' : ''}" style="font-variation-settings: 'FILL' ${
-                isTabActive ? '1' : '0'
-              };">
-                ${item.icon}
-              </span>
+              ${isLockedInPreview ? renderIcon('lock', { className: 'absolute top-1 right-1.5 text-[12px] text-amber-400' }) : ''}
+              ${renderIcon(item.icon, { className: `text-2xl transition-transform ${isTabActive ? 'scale-110' : ''}`, filled: isTabActive })}
               <span class="font-headline text-[11px] font-black tracking-tight leading-tight mt-0.5">
                 ${item.label}
               </span>

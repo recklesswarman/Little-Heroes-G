@@ -2,6 +2,7 @@ import { store } from '../state/store.js';
 import { Sound } from '../audio/sfx.js';
 import { escapeHtml } from '../utils/escapeHtml.js';
 import { modalDialogAttrs } from '../utils/modalDialogA11y.js';
+import { renderIcon } from '../utils/icon.js';
 
 export const PREVIEWABLE_VIEWS = [
   'adventures_map',
@@ -141,7 +142,7 @@ export function renderPreviewSignUpSheet() {
           aria-label="Close sign-up prompt"
           class="absolute top-3.5 right-3.5 w-9 h-9 rounded-full bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white flex items-center justify-center transition-colors cursor-pointer"
         >
-          <span class="material-symbols-outlined text-lg">close</span>
+          ${renderIcon('close', { className: 'text-lg' })}
         </button>
 
         <div class="flex items-center gap-3 pr-8">

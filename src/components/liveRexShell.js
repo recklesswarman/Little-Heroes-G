@@ -10,6 +10,7 @@
 import { store } from '../state/store.js';
 import { escapeHtml } from '../utils/escapeHtml.js';
 import { safeImageUrl } from '../utils/safeImageUrl.js';
+import { renderIcon } from '../utils/icon.js';
 
 let loadedLiveRexMod = null;
 
@@ -57,7 +58,7 @@ export function renderLiveRexShellPlaceholder({ docked = false } = {}) {
           id="live-rex-status-badge"
           class="absolute -bottom-0.5 -right-0.5 w-5 h-5 rounded-full flex items-center justify-center text-[10px] shadow-md border-2 border-[#09141e] pointer-events-none transition-all bg-[#10b981] text-slate-950 group-hover:bg-[#ffb961]"
         >
-          <span class="material-symbols-outlined text-[12px]">pets</span>
+          ${renderIcon('pets', { className: 'text-[12px]' })}
         </div>
       </button>
     </div>

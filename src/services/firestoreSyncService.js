@@ -17,6 +17,7 @@ import { domainSyncService, isSplitHousehold, DOMAIN_STATE_KEY_SET } from "./dom
 import { stripStoryImages, stripHeroStoryImages } from "../../shared/domainSync.js";
 import { sendThrottledOpsAlert } from "./parentNotifyService.js";
 import { streamLifecycleMonitor } from "./streamLifecycleMonitor.js";
+import { usableHouseholdCode, isRetiredSharedHouseholdCode } from "../utils/householdHeuristics.js";
 
 const DEVICE_ID_KEY = 'stitch_device_id';
 const QUOTA_EXHAUSTED_KEY = 'firestore_quota_exhausted_until';
@@ -498,7 +499,8 @@ class FirestoreSyncService {
     }
 
     const state = store.getState();
-    const code = (householdCode || state.household?.syncCode || '').trim().toUpperCase();
+    // Only the device's own household: no code (or the retired shared code) stays local-only.
+    const code = usableHouseholdCode(householdCode || state.household?.syncCode);
     if (!code) {
       if (onInitialSync) onInitialSync(null);
       return;
@@ -650,6 +652,13 @@ class FirestoreSyncService {
     // would build a broken document path.
     if (!cleanCode || !/^[A-Z0-9_-]{4,32}$/.test(cleanCode)) {
       return { success: false, code: 'INVALID_CODE', error: 'Please enter a valid household code.' };
+    }
+    if (isRetiredSharedHouseholdCode(cleanCode)) {
+      return {
+        success: false,
+        code: 'RETIRED_CODE',
+        error: 'That is an old shared code that is no longer used. Ask your family\'s parent for your household\'s own code, or create a new household.'
+      };
     }
 
     let verifiedCloudData = null;
