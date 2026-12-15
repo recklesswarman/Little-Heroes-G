@@ -41,7 +41,7 @@ const stubs = {
   'firestore.js': `export const deleteField = () => ({__op:'delete'}); export const arrayRemove = () => ({}); export const arrayUnion = () => ({}); export const serverTimestamp = () => new Date().toISOString(); export const increment = (n) => n; export const doc = () => ({}); export const collection = () => ({}); export const getFirestore = () => ({}); export const setDoc = async () => {}; export const updateDoc = async () => {}; export const getDoc = async () => ({exists:()=>false,data:()=>null}); export const onSnapshot = () => () => {};`,
   'sound.js': `export const Sound = new Proxy({}, { get: () => () => {} }); export function initTactileSoundEngine() {}`,
   'confetti.js': `export default function confetti() {}`,
-  'voice.js': `export const COMPANION_VOICE_PROFILES = {}; export const cleanDialogueText = (t) => t; export const unlockVoiceAudio = () => {}; export const stopRex = () => {}; export const stopCompanionAudio = () => {}; export const isRexSpeaking = () => false; export const isCompanionSpeaking = () => false; export const selectPreferredVoice = () => null; export const getCompanionVoiceParams = () => ({}); export const speakCompanion = async () => {}; export const speakRex = () => {};`,
+  'voice.js': `export const COMPANION_VOICE_PROFILES = {}; export const cleanDialogueText = (t) => t; export const unlockVoiceAudio = () => {}; export const warmUpVoiceEngine = () => {}; export const prewarmPhrasesAudio = async () => {}; export const stopRex = () => {}; export const stopCompanionAudio = () => {}; export const isRexSpeaking = () => false; export const isCompanionSpeaking = () => false; export const selectPreferredVoice = () => null; export const getCompanionVoiceParams = () => ({}); export const speakCompanion = async () => {}; export const speakRex = () => {};`,
   'celebration.js': `export function triggerInteractiveCelebration() {} export function closeInteractiveCelebration() {}`,
   'firebaseai.js': `export const SPLINE_3D_PRESETS = {}; export const firebaseAI = {}; export const THREE_D_ASSETS = []; export const getThreeDAssetsByCategory = () => []; export const matchBestThreeDAsset = () => null;`,
   'cloud-functions.js': `export const cloudFunctionsService = { chatWithPet: async () => ({}), verifyChoreSubmission: async () => ({}), getParentInsights: async () => ({}), updateCompanionSettings: async () => ({}), generateDailyMicroQuests: async () => ({ success: true, quests: [] }) }; export const cloudFunctions = cloudFunctionsService;`,
@@ -245,14 +245,18 @@ await check('askRexAgent forwards questProgress and petVitals in appState to /ap
   assert.equal(capturedBody.appState.petVitals.hunger, heroAPetStats.hunger);
 });
 
-await check('server/rexAgentService exposes get_quest_progress & get_pet_vitals and handles older clients safely', async () => {
+await check('server/rexAgentService embeds questProgress & petVitals in round-0 (1 call) and handles older clients safely', async () => {
   const names = REX_TOOL_DECLARATIONS.map((d) => d.name);
-  assert.ok(names.includes('get_quest_progress'));
-  assert.ok(names.includes('get_pet_vitals'));
+  assert.deepEqual(names, ['mark_chore_done', 'ask_for_reward', 'open_screen']);
+  assert.ok(!names.includes('get_quest_progress'));
+  assert.ok(!names.includes('get_pet_vitals'));
 
   const prompt = buildRexAgentSystemPrompt('You are Rex.');
-  assert.match(prompt, /get_quest_progress/);
-  assert.match(prompt, /get_pet_vitals/);
+  assert.match(prompt, /Path of Valor quest progress/i);
+  assert.match(prompt, /pet vitals/i);
+  assert.match(prompt, /snapshot/i);
+  assert.ok(!prompt.includes('get_quest_progress'), 'system prompt must not instruct calling get_quest_progress');
+  assert.ok(!prompt.includes('get_pet_vitals'), 'system prompt must not instruct calling get_pet_vitals');
 
   // Older client omitting questProgress and petVitals
   const emptyCtx = sanitizeAgentContext({}, {});
@@ -263,29 +267,23 @@ await check('server/rexAgentService exposes get_quest_progress & get_pet_vitals 
   assert.equal(emptyCtx.petVitals.hunger, null);
   assert.equal(emptyCtx.petVitals.onExpedition, false);
 
-  // Full client payload via HTTP handler + tool call loop
+  // Full client payload via HTTP handler: questProgress and petVitals arrive in round-0 and answer in 1 call
   const snapA = buildAppState(heroAId);
   let callCount = 0;
   const ai = {
     models: {
       generateContent: async (req) => {
         callCount++;
-        if (callCount === 1) {
-          return {
-            functionCalls: [
-              { id: 'q1', name: 'get_quest_progress', args: {} },
-              { id: 'p1', name: 'get_pet_vitals', args: {} }
-            ]
-          };
-        }
-        const responses = req.contents.at(-1).parts.map((p) => p.functionResponse);
-        const qpResp = responses.find((r) => r.name === 'get_quest_progress').response;
-        const pvResp = responses.find((r) => r.name === 'get_pet_vitals').response;
-        assert.equal(qpResp.completedWaypointCount, 2);
-        assert.equal(qpResp.totalWaypoints, heroAWaypoints.length);
-        assert.equal(qpResp.currentWaypointId, 'wp_hydration');
-        assert.equal(pvResp.hunger, heroAPetStats.hunger);
-        assert.equal(pvResp.level, heroAPetLevel);
+        const userText = req.contents.at(-1).parts[0].text;
+        const jsonStart = userText.indexOf('<child_app_snapshot>');
+        assert.ok(jsonStart !== -1, 'round-0 user turn must include embedded JSON snapshot');
+        const embedded = JSON.parse(userText.slice(jsonStart + '<child_app_snapshot>'.length, userText.indexOf('</child_app_snapshot>')));
+        assert.equal(embedded.questProgress.completedWaypointCount, 2);
+        assert.equal(embedded.questProgress.totalWaypoints, heroAWaypoints.length);
+        assert.equal(embedded.questProgress.currentWaypointId, 'wp_hydration');
+        assert.equal(embedded.petVitals.hunger, heroAPetStats.hunger);
+        assert.equal(embedded.petVitals.level, heroAPetLevel);
+        assert.ok(!req.config.systemInstruction.includes('Dragon Sip Hydration'), 'snapshot titles must not enter systemInstruction');
         return { text: 'You finished 2 quests! Next is Dragon Sip Hydration, and Raptor is full and happy!' };
       }
     }
@@ -308,10 +306,11 @@ await check('server/rexAgentService exposes get_quest_progress & get_pet_vitals 
     socket: {}
   }, mockRes);
   assert.equal(mockRes.code, 200);
-  assert.deepEqual(mockRes.body.toolsUsed, ['get_quest_progress', 'get_pet_vitals']);
+  assert.equal(callCount, 1, 'quest + pet vitals data turn must finish in 1 Gemini call');
+  assert.deepEqual(mockRes.body.toolsUsed, []);
   assert.match(mockRes.body.reply, /Dragon Sip Hydration/);
 
-  // Direct runRexTool check with missing context fields
+  // Direct runRexTool legacy fallback check with missing context fields
   assert.equal(runRexTool('get_quest_progress', {}, {}).result.totalWaypoints, 8);
   assert.equal(runRexTool('get_pet_vitals', {}, {}).result.onExpedition, false);
 });

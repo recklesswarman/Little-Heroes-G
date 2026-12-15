@@ -2,6 +2,7 @@ import { hanaBattle3DService } from '../services/hanaBattle3DService.js';
 import { store } from '../state/store.js';
 import { Sound } from '../audio/sfx.js';
 import { escapeHtml } from '../utils/escapeHtml.js';
+import { safeImageUrl } from '../utils/safeImageUrl.js';
 import confetti from 'canvas-confetti';
 import { voicePrompts } from '../utils/voicePrompts.js';
 import { HYGIENE_BOSSES, DENTAL_BADGES, DENTAL_QUADRANTS, getDentalQuadrant, SUGAR_ATTACK_HAZARDS, getSugarHazardById } from '../data/hygieneBossesData.js';
@@ -11,10 +12,14 @@ import { DIGITAL_REWARDS_CATALOG } from '../data/digitalRewardsCatalog.js';
 import { getBattleCoachAdvice } from '../services/heroAgentService.js';
 import { resolvePublicAssetUrl } from '../utils/assetUrl.js';
 import { safeConfetti } from '../utils/safeConfetti.js';
-import { speakHype } from '../services/announcerService.js';
+import { speakHype, maybeSpeakIdleEncouragement, resetAnnouncerHitCounter } from '../services/announcerService.js';
+import { renderIcon, renderIconButton } from '../utils/icon.js';
 import { resolveSettingValue } from '../data/parentSettingsSchema.js';
 import { sensorPermissionService } from '../services/sensorPermissionService.js';
 import { renderPermissionPrimerCard } from '../components/PermissionPrimerCard.js';
+import { resolveHeroPersonalization, formatInterestEncouragement } from '../../shared/heroPersonalization.js';
+import { announceStatus } from '../utils/ariaControls.js';
+import { battleMediaController } from '../services/battleMediaController.js';
 
 // How long a brushing battle lasts. A boss crafted in the Studio keeps the
 // length the parent picked for it; every other boss uses the household default
@@ -38,8 +43,8 @@ const BATTLE_DIFFICULTY = {
   hard: { bombIntervalMs: 13000, autoAssistIdleMs: 2400 }
 };
 function getDifficultyTier(hero) {
-  const tier = hero?.gameDifficulty;
-  return ['easy', 'medium', 'hard'].includes(tier) ? tier : 'medium';
+  const parentSettings = typeof store.getState === 'function' ? store.getState()?.parentSettings : null;
+  return resolveHeroPersonalization(hero, parentSettings).gameDifficulty;
 }
 
 // Resolves the currently-selected kid's id the same way across every call
@@ -68,25 +73,13 @@ let lastSpokenQuadId = null;
 let isBattleRunning = false;
 let isBattlePaused = false;
 let isConcludingVictory = false;
-let isRhythmBeatActive = true;
 let isIntroCountingDown = false;
 let currentSugarHazard = null;
 
-// ================= Rotating YouTube Song PiP (battle intro + ambiance) =================
-// Curated kid-brushing songs from other channels. These are standard YouTube
-// embeds, so ads always remain possible -- that's outside what this app can
-// control -- but using bare video IDs (no playlist/radio params) at least
-// keeps autoplay from wandering into an unrelated "Up Next" video.
-const BATTLE_VIDEO_IDS = ['gdcn9KbNTQY', 'wCio_xVlgQ0', '3X4Udn7lbuY', 'Ek7SaRfqvB4'];
-
-// The toothbrush battle (timers/sensors/scoring) starts this many seconds
-// after the battle screen opens, giving the PiP song's hook (most of these
-// kick in ~10s) time to play first. Append ?battleVideoDelay=<seconds> to the
-// URL to retune/retest the timing without editing code.
-const DEFAULT_BATTLE_VIDEO_INTRO_DELAY_SEC = 15;
-let battleVideoRemainingIds = [...BATTLE_VIDEO_IDS];
-let battleVideoCurrentId = null;
-let battleVideoPlayer = null;
+// ================= Battle Launch Timing =================
+// Start the toothbrush battle (timers/sensors/scoring) immediately by default.
+// Append ?battleVideoDelay=<seconds> to the URL to defer launch for testing.
+const DEFAULT_BATTLE_VIDEO_INTRO_DELAY_SEC = 0;
 let battleIntroPending = false;
 let battleIntroTimeoutId = null;
 
@@ -162,6 +155,13 @@ let lastFoamSplashImpactAt = 0;
 let volleyCount = 0;
 let autoAssistInterval = null;
 let isAutoAssistPulseActive = false;
+// Simulate Battle mode (Parent Portal > Settings): drives the existing
+// Hero Shield / Non-Camera fallback auto-assist hands-free, and additionally
+// resolves deflect flurries and activates the Minty Shield on its own, so a
+// parent can watch a full battle play out -- sound on, no toothbrush or
+// camera -- to preview in-progress visual/gameplay changes.
+let simulationDriverInterval = null;
+let isSimulationModeActive = false;
 let totalScrubHits = 0;
 let currentCombo = 0;
 let isPointerScrubbing = false;
@@ -403,99 +403,39 @@ function getBattleVideoIntroDelayMs() {
   return DEFAULT_BATTLE_VIDEO_INTRO_DELAY_SEC * 1000;
 }
 
-function pickBattleVideoId() {
-  const pool = battleVideoRemainingIds.length ? battleVideoRemainingIds : BATTLE_VIDEO_IDS;
-  return pool[Math.floor(Math.random() * pool.length)];
-}
-
-function ensureYouTubeApiLoaded(onReady) {
-  if (typeof window === 'undefined' || typeof document === 'undefined') return;
-  if (window.YT && typeof window.YT.Player === 'function') {
-    onReady();
-    return;
-  }
-  const previousCallback = window.onYouTubeIframeAPIReady;
-  window.onYouTubeIframeAPIReady = () => {
-    if (typeof previousCallback === 'function') previousCallback();
-    onReady();
-  };
-  if (document.head && typeof document.head.appendChild === 'function' && !document.getElementById('youtube-iframe-api-script')) {
-    const script = document.createElement('script');
-    script.id = 'youtube-iframe-api-script';
-    script.src = 'https://www.youtube.com/iframe_api';
-    document.head.appendChild(script);
-  }
-}
-
-function createBattleVideoPlayer() {
-  if (typeof window === 'undefined' || typeof document === 'undefined') return;
-  if (!window.YT || typeof window.YT.Player !== 'function' || !battleVideoCurrentId) return;
-  const target = document.getElementById('battle-video-pip-player');
-  if (!target) return;
-  try {
-    battleVideoPlayer?.destroy?.();
-  } catch { /* already gone */ }
-  battleVideoPlayer = new window.YT.Player('battle-video-pip-player', {
-    videoId: battleVideoCurrentId,
-    playerVars: { autoplay: 1, mute: 0, controls: 0, playsinline: 1, modestbranding: 1, rel: 0 },
-    events: {
-      onError: () => retryBattleVideoWithNextId()
-    }
-  });
-}
-
-// A battle-launch is in flight whenever the PiP slot exists in the DOM, so
-// skip failed IDs just for the rest of THIS battle launch rather than
-// mutating the shared default list.
-function retryBattleVideoWithNextId() {
-  battleVideoRemainingIds = battleVideoRemainingIds.filter(id => id !== battleVideoCurrentId);
-  if (!battleVideoRemainingIds.length) return; // every video failed -- battle proceeds with no PiP song
-  battleVideoCurrentId = pickBattleVideoId();
-  createBattleVideoPlayer();
-}
-
-function mountBattleVideoPip() {
-  if (typeof document === 'undefined') return;
-  const slot = document.getElementById('battle-video-pip-slot');
-  if (!slot) return;
-  battleVideoRemainingIds = [...BATTLE_VIDEO_IDS];
-  battleVideoCurrentId = pickBattleVideoId();
-  slot.innerHTML = '<div id="battle-video-pip-player" class="w-full h-full"></div>';
-  ensureYouTubeApiLoaded(createBattleVideoPlayer);
-}
-
-function destroyBattleVideoPip() {
-  try {
-    battleVideoPlayer?.destroy?.();
-  } catch { /* already gone */ }
-  battleVideoPlayer = null;
-  battleVideoCurrentId = null;
-  const slot = typeof document !== 'undefined' ? document.getElementById('battle-video-pip-slot') : null;
-  if (slot) slot.innerHTML = '';
-}
-
-function cancelBattleIntro() {
+function cancelBattleIntroTimer() {
   if (battleIntroTimeoutId) {
     clearTimeout(battleIntroTimeoutId);
     battleIntroTimeoutId = null;
   }
   battleIntroPending = false;
-  destroyBattleVideoPip();
+}
+
+function cancelBattleIntro() {
+  cancelBattleIntroTimer();
+  battleMediaController.teardown();
 }
 
 // Called from the production UI flow (preflight callbacks, retry/rematch
-// buttons) in place of startBattle() directly, so the kid sees the PiP song
-// playing the instant the battle screen opens and the toothbrush battle
-// itself begins once the intro delay elapses. Re-entrant calls while an
-// intro is already pending (e.g. a re-render retrying camera preflight) are
-// no-ops -- only the first call per launch starts the clock.
+// buttons) in place of startBattle() directly. Starts immediately by default
+// (DEFAULT_BATTLE_VIDEO_INTRO_DELAY_SEC = 0) while keeping ?battleVideoDelay=<sec>
+// support for deferred-launch tests. Re-entrant calls while an intro is already
+// pending are no-ops -- only the first call per launch starts the clock.
 function scheduleBattleLaunch(opts = {}) {
   if (battleIntroPending) return;
   const delayMs = getBattleVideoIntroDelayMs();
-  mountBattleVideoPip();
-  // ?battleVideoDelay=0 (set by the test harness, see setup_mock_env.js) skips
-  // the wait entirely so scripted battle-launch flows stay synchronous.
+  const handlePipFallback = () => {
+    const wasPending = battleIntroPending;
+    cancelBattleIntroTimer();
+    if (wasPending && !isBattleRunning) {
+      startBattle(opts);
+    }
+  };
   if (delayMs <= 0) {
+    battleMediaController.mountPip({
+      onPosition: syncCanvasHudInset,
+      onFallback: handlePipFallback
+    });
     startBattle(opts);
     return;
   }
@@ -506,6 +446,10 @@ function scheduleBattleLaunch(opts = {}) {
     battleIntroPending = false;
     startBattle(opts);
   }, delayMs);
+  battleMediaController.mountPip({
+    onPosition: syncCanvasHudInset,
+    onFallback: handlePipFallback
+  });
 }
 
 // =========================================================================
@@ -582,6 +526,8 @@ export function renderBattleView() {
   const hygieneKidId = hygieneKid?.id || (store.getSelectedKidId ? store.getSelectedKidId() : store.getState().selectedKidId);
   const showFlossBadge = hygieneKidId ? store.isHygieneReminderActive(hygieneKidId, 'floss') : false;
   const showMouthwashBadge = hygieneKidId ? store.isHygieneReminderActive(hygieneKidId, 'mouthwash') : false;
+  const parentSettings = typeof store.getState === 'function' ? store.getState()?.parentSettings : null;
+  const battleEncouragement = formatInterestEncouragement(hygieneKid, 'battle', parentSettings);
 
   // List of primary hygiene bosses for bottom villain dock
   const availableVillains = HYGIENE_BOSSES.map(b => ({
@@ -616,10 +562,10 @@ export function renderBattleView() {
         </div>
       ` : ''}
 
-      <!-- ================= 1C. ROTATING YOUTUBE SONG PIP (TOP-RIGHT, OFF TO THE SIDE) ================= -->
-      <div id="battle-video-pip" class="absolute z-15 top-14 sm:top-16 right-1.5 sm:right-2 w-20 h-14 sm:w-28 sm:h-[72px] rounded-xl overflow-hidden border-2 border-cyan-300/70 shadow-[0_0_14px_rgba(6,182,212,0.55)] bg-slate-950 pointer-events-none">
-        <div id="battle-video-pip-slot" class="w-full h-full"></div>
-      </div>
+      <!-- The rotating YouTube song PiP is NOT rendered here: it lives as a
+           body-level node (see ensureBattleVideoPipRoot() below) because
+           this whole template is torn down and rebuilt on every store
+           re-render, which would otherwise restart the video constantly. -->
 
       <!-- ================= 2. FLOW-BASED RESPONSIVE HUD OVERLAY ================= -->
       <div class="relative flex flex-col justify-between h-full w-full pointer-events-none">
@@ -632,20 +578,19 @@ export function renderBattleView() {
             <div class="relative z-45 grid grid-cols-[1fr_auto_1fr] items-center gap-1.5 sm:gap-2">
               <div class="justify-self-start pointer-events-auto flex items-center">
                 <button id="battle-quit-btn" class="min-w-[44px] min-h-[44px] bg-linear-to-b from-amber-400 to-amber-500 hover:brightness-110 text-slate-950 font-black text-xs sm:text-sm px-2.5 sm:px-3.5 py-2 rounded-full border-2 border-amber-200 shadow-[0_3px_0_0_#b45309] flex items-center justify-center gap-1 active:translate-y-0.5 active:shadow-none transition-all shrink-0 cursor-pointer" title="Return to Map" aria-label="Return to Map">
-                  <span class="material-symbols-outlined text-lg sm:text-xl font-black">arrow_back</span>
+                  ${renderIcon('arrow_back', { className: 'text-lg sm:text-xl font-black' })}
                   <span class="hidden sm:inline">Map</span>
                 </button>
               </div>
 
               <div class="justify-self-center pointer-events-auto">
                 <div id="battle-timer-capsule" class="bg-slate-900/95 backdrop-blur-md px-4 sm:px-5 py-1.5 rounded-full border-2 ${battlePhase === 'floss' ? 'border-emerald-400 shadow-[0_0_20px_rgba(16,185,129,0.55)]' : 'border-amber-400 shadow-[0_0_20px_rgba(251,191,36,0.55)]'} flex items-center gap-1.5 sm:gap-2">
-                  <span class="material-symbols-outlined ${battlePhase === 'floss' ? 'text-emerald-400' : 'text-amber-400'} text-xl sm:text-2xl animate-pulse">timer</span>
+                  ${renderIcon('timer', { className: `${battlePhase === 'floss' ? 'text-emerald-400' : 'text-amber-400'} text-xl sm:text-2xl animate-pulse` })}
                   <span id="battle-timer-display" class="font-headline text-xl sm:text-2xl font-black tabular-nums ${battlePhase === 'floss' ? 'text-emerald-300 drop-shadow-[0_0_12px_rgba(16,185,129,0.9)]' : 'text-amber-300 drop-shadow-[0_0_12px_rgba(251,191,36,0.9)]'} tracking-wider">
                     ${timeStr}
                   </span>
                 </div>
               </div>
-
               <div class="justify-self-end pointer-events-auto flex items-center gap-1.5">
                 ${currentSugarHazard ? `
                   <span id="sugar-hazard-badge" class="hidden md:flex items-center gap-1 text-[11px] font-black text-amber-200 bg-amber-950/85 border border-amber-400/60 px-2.5 py-1 rounded-full shadow-sm backdrop-blur-xs animate-pulse shrink-0">
@@ -654,12 +599,8 @@ export function renderBattleView() {
                     <span>${currentSugarHazard.name}</span>
                   </span>
                 ` : ''}
-                <button id="rhythm-toggle-btn" class="min-w-[44px] min-h-[44px] rounded-full bg-slate-900/90 border-2 border-slate-600 text-sky-400 flex items-center justify-center hover:bg-slate-800 active:scale-95 shadow-sm cursor-pointer" title="Toggle Rhythm" aria-label="Toggle Rhythm">
-                  <span class="material-symbols-outlined text-lg sm:text-xl">${isRhythmBeatActive ? 'music_note' : 'music_off'}</span>
-                </button>
-                <button id="camera-flip-btn" class="min-w-[44px] min-h-[44px] rounded-full bg-slate-900/90 border-2 border-amber-400/80 text-amber-300 flex items-center justify-center hover:bg-slate-800 active:scale-95 shadow-sm cursor-pointer" title="Flip Camera" aria-label="Flip Camera">
-                  <span class="material-symbols-outlined text-lg sm:text-xl">cameraswitch</span>
-                </button>
+                ${renderIconButton({ icon: battleMediaController.isMusicEnabled() ? 'music_note' : 'music_off', label: 'Toggle Rhythm', id: 'rhythm-toggle-btn', className: 'min-w-[44px] min-h-[44px] rounded-full bg-slate-900/90 border-2 border-slate-600 text-sky-400 flex items-center justify-center hover:bg-slate-800 active:scale-95 shadow-sm cursor-pointer', title: 'Toggle Rhythm', iconClass: 'text-lg sm:text-xl' })}
+                ${renderIconButton({ icon: 'cameraswitch', label: 'Flip Camera', id: 'camera-flip-btn', className: 'min-w-[44px] min-h-[44px] rounded-full bg-slate-900/90 border-2 border-amber-400/80 text-amber-300 flex items-center justify-center hover:bg-slate-800 active:scale-95 shadow-sm cursor-pointer', title: 'Flip Camera', iconClass: 'text-lg sm:text-xl' })}
               </div>
             </div>
 
@@ -678,7 +619,7 @@ export function renderBattleView() {
                 </div>
               ` : `
                 <span class="text-xl sm:text-2xl filter drop-shadow-sm shrink-0">
-                  ${currentBoss.emoji || currentBoss.avatar || '🍬'}
+                  ${escapeHtml(currentBoss.emoji || currentBoss.avatar || '🍬')}
                 </span>
                 <div class="flex flex-col min-w-0 flex-1 gap-1">
                   <div class="flex items-center justify-between gap-2">
@@ -701,7 +642,7 @@ export function renderBattleView() {
                   <span id="current-zone-status-text" class="text-xs font-bold text-white truncate">Clean between your teeth!</span>
                 </div>
                 <button id="battle-done-floss-btn" class="pointer-events-auto min-h-[44px] bg-linear-to-r from-emerald-400 via-teal-400 to-cyan-400 hover:brightness-110 text-slate-950 font-headline font-black text-xs px-5 py-2 rounded-full shadow-lg border-2 border-white/40 active:scale-95 transition-all flex items-center gap-1.5 cursor-pointer">
-                  <span class="material-symbols-outlined text-base font-black">check_circle</span> Done Flossing! 🪥
+                  ${renderIcon('check_circle', { className: 'text-base font-black' })} Done Flossing! 🪥
                 </button>
               </div>
             ` : `
@@ -717,6 +658,12 @@ export function renderBattleView() {
                 </div>
               </div>
             `}
+            ${battleEncouragement ? `
+              <div data-interest-encouragement="battle" class="relative z-20 w-full bg-emerald-950/85 border border-emerald-400/50 px-3.5 py-1 rounded-full flex items-center justify-center gap-1.5 pointer-events-none shadow-sm">
+                <span class="text-xs shrink-0">✨</span>
+                <span class="text-[11px] font-bold text-emerald-200 truncate">${escapeHtml(battleEncouragement)}</span>
+              </div>
+            ` : ''}
 
             <!-- Consolidated Prioritized Alert Slot (Only highest-priority active banner shown) -->
             <div id="battle-priority-alert-slot" class="relative z-20 w-full flex flex-col items-center pointer-events-none empty:hidden">
@@ -749,13 +696,13 @@ export function renderBattleView() {
                 <div id="hygiene-reminder-hud-badges" class="${colState.isShieldActive ? 'hidden' : 'flex'} flex-wrap items-center justify-center gap-1.5">
                   ${showFlossBadge ? `
                     <span id="floss-reminder-hud-badge" class="flex items-center gap-1 text-[11px] font-black text-emerald-300 bg-emerald-950/85 border border-emerald-400/60 px-2.5 py-0.5 rounded-full shadow-sm backdrop-blur-xs">
-                      <span class="material-symbols-outlined text-sm" style="font-variation-settings: 'FILL' 1;">health_and_safety</span>
+                      ${renderIcon('health_and_safety', { className: 'text-sm', filled: true })}
                       Floss Time! 🦷
                     </span>
                   ` : ''}
                   ${showMouthwashBadge ? `
                     <span id="mouthwash-reminder-hud-badge" class="flex items-center gap-1 text-[11px] font-black text-secondary bg-secondary/15 border border-secondary/50 px-2.5 py-0.5 rounded-full shadow-sm backdrop-blur-xs">
-                      <span class="material-symbols-outlined text-sm" style="font-variation-settings: 'FILL' 1;">water_drop</span>
+                      ${renderIcon('water_drop', { className: 'text-sm', filled: true })}
                       Rinse with Mouthwash after!
                     </span>
                   ` : ''}
@@ -784,7 +731,7 @@ export function renderBattleView() {
                 ${isFallbackManualOverride || (!isCameraActive && sensorMode !== 'initializing') ? (sensorErrorState?.kind === 'denied' ? '📷 Unlock Camera' : '📷 Enable Camera') : '🛡️ Non-Camera Mode'}
               </button>
               <div id="vision-status-badge" class="${isCameraActive || isMicActive || sensorMode === 'audio' ? 'inline-flex' : 'sr-only sm:inline-flex'} items-center bg-slate-900/90 border border-cyan-400/60 px-2.5 py-0.5 rounded-full text-[11px] font-bold text-cyan-300 shadow-sm backdrop-blur-xs truncate max-w-full">
-                ${isCameraActive ? 'AI VISION: READY 🪥' : ((isMicActive || sensorMode === 'audio') ? 'AUDIO SENSE: READY 🎙️' : 'HERO SHIELD AUTO-MODE ✨')}
+                ${isCameraActive ? 'AI VISION: READY 🪥' : ((isMicActive || sensorMode === 'audio') ? 'AUDIO SENSE: READY 🎙️' : (isSimulationModeActive ? '🤖 SIMULATING BATTLE' : 'HERO SHIELD AUTO-MODE ✨'))}
               </div>
             </div>
           </div>
@@ -833,8 +780,8 @@ export function renderBattleView() {
             ${availableVillains.map(v => {
               const isSelected = v.id === selectedBossId;
               return `
-                <button data-villain-id="${v.id}" aria-label="${escapeHtml(v.name)}" title="${escapeHtml(v.name)}" class="villain-switch-btn shrink-0 min-w-[44px] min-h-[44px] flex items-center justify-center gap-1 px-2 sm:px-2.5 py-1 rounded-full text-lg sm:text-base font-black transition-all cursor-pointer ${isSelected ? 'bg-linear-to-r from-amber-400 to-amber-500 text-slate-950 shadow-md ring-2 ring-amber-300 scale-105' : 'bg-slate-800/80 text-slate-300 hover:bg-slate-700'}">
-                  <span>${v.emoji}</span>
+                <button data-villain-id="${escapeHtml(v.id)}" aria-label="${escapeHtml(v.name)}" title="${escapeHtml(v.name)}" class="villain-switch-btn shrink-0 min-w-[44px] min-h-[44px] flex items-center justify-center gap-1 px-2 sm:px-2.5 py-1 rounded-full text-lg sm:text-base font-black transition-all cursor-pointer ${isSelected ? 'bg-linear-to-r from-amber-400 to-amber-500 text-slate-950 shadow-md ring-2 ring-amber-300 scale-105' : 'bg-slate-800/80 text-slate-300 hover:bg-slate-700'}">
+                  <span>${escapeHtml(v.emoji)}</span>
                   <span class="hidden sm:inline text-xs">${escapeHtml(v.name)}</span>
                 </button>
               `;
@@ -909,7 +856,9 @@ function renderVictoryModal(colState, selectedBoss) {
     ? reward.badgesUnlocked
     : (Array.isArray(hygieneKid?.dentalBadges) ? hygieneKid.dentalBadges : (store.state?.dentalBadges || []));
   const unlockedBadgeObjects = DENTAL_BADGES.filter(b => unlockedBadgeIds.includes(b.id));
-  const resolvedCleansedImage = currentBoss.cleansedImage ? resolvePublicAssetUrl(currentBoss.cleansedImage) : '';
+  const validatedCleansedImage = safeImageUrl(currentBoss.cleansedImage);
+  const resolvedCleansedImage = validatedCleansedImage ? safeImageUrl(resolvePublicAssetUrl(validatedCleansedImage)) : '';
+  const cleansedFallbackAvatar = currentBoss.cleansedAvatar || currentBoss.avatar || '✨';
 
   return `
     <div id="colosseum-victory-modal" class="fixed inset-0 z-40 bg-black/75 backdrop-blur-xs flex items-center justify-center p-4 animate-fade-in">
@@ -920,8 +869,8 @@ function renderVictoryModal(colState, selectedBoss) {
           <div class="absolute -inset-3 rounded-full bg-linear-to-r from-pink-500 via-amber-400 via-emerald-400 via-cyan-400 to-purple-500 blur-md opacity-85 animate-pulse"></div>
           <div class="relative w-24 h-24 sm:w-28 sm:h-28 rounded-full border-4 border-emerald-400 bg-slate-900/90 overflow-hidden shadow-[0_0_35px_rgba(52,211,153,0.8)] flex items-center justify-center">
             ${resolvedCleansedImage
-              ? `<img src="${resolvedCleansedImage}" alt="${escapeHtml(reward.cleansedTitle)}" class="w-full h-full object-cover" onerror="this.onerror=null; this.parentElement.innerHTML='<span class=\\'text-5xl\\'>${currentBoss.cleansedAvatar || currentBoss.avatar || '✨'}</span>';" />`
-              : `<span class="text-5xl animate-bounce">${currentBoss.cleansedAvatar || currentBoss.avatar || '✨'}</span>`
+              ? `<img id="victory-cleansed-boss-img" src="${escapeHtml(resolvedCleansedImage)}" alt="${escapeHtml(reward.cleansedTitle)}" data-fallback-avatar="${escapeHtml(cleansedFallbackAvatar)}" class="w-full h-full object-cover" />`
+              : `<span class="text-5xl animate-bounce">${escapeHtml(cleansedFallbackAvatar)}</span>`
             }
           </div>
           <div class="absolute -bottom-1 -right-1 bg-amber-400 text-slate-950 rounded-full p-1 border-2 border-white text-xs font-black shadow-sm flex items-center justify-center">
@@ -980,35 +929,35 @@ function renderVictoryModal(colState, selectedBoss) {
         ${showMouthwashInModal ? `
           <div id="mouthwash-victory-card" class="w-full bg-secondary/15 rounded-2xl p-3 border-2 border-secondary/50 flex flex-col items-center gap-1.5 mb-3 shadow-[0_0_20px_rgba(6,182,212,0.25)] animate-pulse">
             <div class="flex items-center gap-1.5 text-secondary font-headline font-black text-xs uppercase tracking-wider">
-              <span class="material-symbols-outlined text-base" style="font-variation-settings: 'FILL' 1;">water_drop</span>
+              ${renderIcon('water_drop', { className: 'text-base', filled: true })}
               DON'T FORGET TO RINSE, LITTLE HERO! 💧🦖
             </div>
             <p class="text-[11px] font-bold text-slate-200">
               Swish your mouthwash for a fresh, sparkling clean smile!
             </p>
             <button id="mouthwash-modal-ack-btn" class="mt-1 px-4 py-1.5 rounded-xl ${isMouthwashAcknowledged ? 'bg-emerald-600 text-white cursor-default' : 'bg-secondary text-on-secondary cursor-pointer hover:brightness-110 active:scale-95'} font-headline font-black text-xs transition-all flex items-center gap-1">
-              <span class="material-symbols-outlined text-sm">check_circle</span> ${isMouthwashAcknowledged ? 'Rinsed ✓' : 'I Rinsed! 💧✨'}
+              ${renderIcon('check_circle', { className: 'text-sm' })} ${isMouthwashAcknowledged ? 'Rinsed ✓' : 'I Rinsed! 💧✨'}
             </button>
           </div>
         ` : ''}
 
         <div class="w-full flex flex-col gap-2">
           <button id="colosseum-visit-hq-btn" class="w-full py-3 min-h-[48px] rounded-2xl bg-emerald-500 text-slate-950 font-headline font-black text-sm uppercase tracking-wider shadow-[0_6px_0_0_#047857] hover:brightness-110 active:scale-95 transition-all flex items-center justify-center gap-1.5 cursor-pointer">
-            <span class="material-symbols-outlined text-lg font-bold">apartment</span> VIEW TROPHY IN HERO HQ
+            ${renderIcon('apartment', { className: 'text-lg font-bold' })} VIEW TROPHY IN HERO HQ
           </button>
 
-          ${store.state?.previousView === 'bedtime_story' ? `
+          ${['bedtime_story', 'bedtime_sanctuary'].includes(store.state?.previousView) ? `
             <button id="colosseum-return-bedtime-btn" class="w-full py-3 min-h-[44px] rounded-2xl bg-linear-to-r from-[#00d2d3] to-[#0284c7] text-surface-container-lowest font-headline font-black text-xs uppercase tracking-wider shadow-[0_4px_0_0_#05253b] hover:brightness-110 active:scale-95 transition-all flex items-center justify-center gap-1.5 cursor-pointer">
-              <span class="material-symbols-outlined text-base">auto_stories</span> CONTINUE BEDTIME ROUTINE (STEP 2)
+              ${renderIcon('auto_stories', { className: 'text-base' })} CONTINUE BEDTIME ROUTINE (STEP 2)
             </button>
-          ` : store.state?.previousView === 'quest_map' ? `
+          ` : ['quest_map', 'world_map', 'adventures_map'].includes(store.state?.previousView) ? `
             <button id="colosseum-return-map-btn" class="w-full py-2.5 min-h-[44px] rounded-2xl bg-slate-800 text-amber-400 border border-amber-400/40 font-headline font-bold text-xs uppercase hover:bg-slate-700 active:scale-95 transition-all flex items-center justify-center gap-1 cursor-pointer">
-              <span class="material-symbols-outlined text-base">explore</span> RETURN TO WORLD MAP (QUEST 7)
+              ${renderIcon('explore', { className: 'text-base' })} RETURN TO WORLD MAP (QUEST 7)
             </button>
           ` : ''}
           
           <button id="colosseum-play-again-btn" class="w-full py-2.5 min-h-[44px] rounded-2xl bg-slate-800 text-cyan-400 border-2 border-slate-700 font-headline font-bold text-xs uppercase hover:bg-slate-700 active:scale-95 transition-all flex items-center justify-center gap-1 cursor-pointer">
-            <span class="material-symbols-outlined text-base">replay</span> BATTLE AGAIN
+            ${renderIcon('replay', { className: 'text-base' })} BATTLE AGAIN
           </button>
         </div>
 
@@ -1034,12 +983,12 @@ function renderDefeatModal(colState) {
         <div class="relative mb-3 flex items-center justify-center">
           <div class="absolute -inset-3 rounded-full bg-amber-500/30 blur-md"></div>
           <div class="relative w-24 h-24 sm:w-28 sm:h-28 rounded-full border-4 border-amber-500 bg-slate-900/90 overflow-hidden shadow-[0_0_35px_rgba(245,158,11,0.5)] flex items-center justify-center">
-            <img src="${sugarVillainEscapedImg}" alt="${info.bossName} escaped" class="w-full h-full object-cover" onerror="this.onerror=null; this.parentElement.innerHTML='<span class=\\'text-5xl\\'>${info.bossAvatar}</span>';" />
+            <img id="defeat-boss-img" src="${escapeHtml(sugarVillainEscapedImg)}" alt="${escapeHtml(info.bossName)} escaped" data-fallback-avatar="${escapeHtml(info.bossAvatar || '🍬')}" class="w-full h-full object-cover" />
           </div>
         </div>
 
         <h2 class="font-headline font-black text-xl sm:text-2xl text-amber-400 tracking-tight uppercase">
-          ${info.bossName} Escaped!
+          ${escapeHtml(info.bossName)} Escaped!
         </h2>
         <p class="font-headline font-bold text-xs text-slate-300 mt-1 mb-4">
           Brush for the full routine next time to cleanse the villain, earn your sparks, and unlock your 3D HQ trophy!
@@ -1047,11 +996,11 @@ function renderDefeatModal(colState) {
 
         <div class="w-full flex flex-col gap-2">
           <button id="colosseum-defeat-return-btn" class="w-full py-3 min-h-[48px] rounded-2xl bg-amber-500 text-slate-950 font-headline font-black text-sm uppercase tracking-wider shadow-[0_6px_0_0_#b45309] hover:brightness-110 active:scale-95 transition-all flex items-center justify-center gap-1.5">
-            <span class="material-symbols-outlined text-lg font-bold">apartment</span> RETURN TO HERO HQ
+            ${renderIcon('apartment', { className: 'text-lg font-bold' })} RETURN TO HERO HQ
           </button>
 
           <button id="colosseum-defeat-retry-btn" class="w-full py-2.5 min-h-[44px] rounded-2xl bg-slate-800 text-cyan-400 border-2 border-slate-700 font-headline font-bold text-xs uppercase hover:bg-slate-700 active:scale-95 transition-all flex items-center justify-center gap-1">
-            <span class="material-symbols-outlined text-base">replay</span> BATTLE AGAIN
+            ${renderIcon('replay', { className: 'text-base' })} BATTLE AGAIN
           </button>
         </div>
 
@@ -1290,20 +1239,21 @@ async function checkBattlePreflight(mountedCanvas) {
 // =========================================================================
 function syncCanvasHudInset() {
   if (typeof document === 'undefined') return;
-  const canvas = document.getElementById('battle-webgl-canvas');
   const headerRows = document.getElementById('battle-header-rows');
-  if (!canvas || !headerRows || typeof canvas.getBoundingClientRect !== 'function' || typeof headerRows.getBoundingClientRect !== 'function') {
-    return;
-  }
-  const canvasRect = canvas.getBoundingClientRect();
+  if (!headerRows || typeof headerRows.getBoundingClientRect !== 'function') return;
   const headerRect = headerRows.getBoundingClientRect();
-  if (headerRect.height > 0) {
-    const inset = Math.ceil(headerRect.bottom - canvasRect.top + 8);
-    if (inset > 0) {
-      hanaBattle3DService.setHudTopInset?.(inset);
-    }
+  if (!(headerRect.height > 0)) return;
+  // getBoundingClientRect() is already viewport-relative, which is exactly
+  // what the body-level, position:fixed PiP root needs -- this keeps it
+  // clear of the boss HP card on every screen size, phones included,
+  // instead of a fixed CSS offset that only fit one layout.
+  const pipRoot = document.getElementById('battle-video-pip-root');
+  if (pipRoot) {
+    pipRoot.style.top = `${Math.ceil(headerRect.bottom + 8)}px`;
   }
 }
+
+let lastAnnouncedAlertSlot = null;
 
 function syncPriorityAlertSlot() {
   if (typeof document === 'undefined') return;
@@ -1356,6 +1306,37 @@ function syncPriorityAlertSlot() {
     } else {
       hygieneBadges.classList.remove('flex');
       hygieneBadges.classList.add('hidden');
+    }
+  }
+
+  let nextSlotKey = null;
+  let nextSlotMessage = '';
+  let nextSlotPoliteness = 'polite';
+
+  if (showDeflect) {
+    const hazardKey = currentSugarHazard?.id || currentSugarHazard?.name || 'hazard';
+    const hazardText = document.getElementById('deflect-hazard-text')?.textContent?.trim()
+      || (currentSugarHazard ? `${currentSugarHazard.name.toUpperCase()} INCOMING! DEFLECT!` : 'SUGAR HAZARD! SCRUB TO DEFLECT!');
+    nextSlotKey = `deflect:${hazardKey}`;
+    nextSlotMessage = hazardText;
+    nextSlotPoliteness = 'assertive';
+  } else if (showShield) {
+    nextSlotKey = 'shield';
+    nextSlotMessage = 'Sugar shield! Scrub to crack it!';
+    nextSlotPoliteness = 'assertive';
+  } else if (showMini) {
+    const miniLabel = activeMiniChallenge?.label
+      || document.getElementById('mini-challenge-label')?.textContent?.trim()
+      || 'MINI-CHALLENGE!';
+    nextSlotKey = `mini:${activeMiniChallenge?.type || miniLabel}:${activeMiniChallenge?.endSec ?? ''}`;
+    nextSlotMessage = miniLabel;
+    nextSlotPoliteness = 'polite';
+  }
+
+  if (nextSlotKey !== lastAnnouncedAlertSlot) {
+    lastAnnouncedAlertSlot = nextSlotKey;
+    if (nextSlotKey && nextSlotMessage) {
+      announceStatus(nextSlotMessage, { politeness: nextSlotPoliteness });
     }
   }
 
@@ -2189,7 +2170,9 @@ export function advanceToBrushPhase() {
 // layered on top at each production UI call site via scheduleBattleLaunch()
 // below, not inside this function, so none of that synchronous contract
 // changes.
-export function startBattle({ manualMode = false } = {}) {
+export function startBattle({ manualMode = false, simulate = false } = {}) {
+  if (simulate) manualMode = true;
+  isSimulationModeActive = Boolean(simulate);
   if (battleTimer) {
     clearInterval(battleTimer);
     battleTimer = null;
@@ -2205,6 +2188,10 @@ export function startBattle({ manualMode = false } = {}) {
   if (autoAssistInterval) {
     clearInterval(autoAssistInterval);
     autoAssistInterval = null;
+  }
+  if (simulationDriverInterval) {
+    clearInterval(simulationDriverInterval);
+    simulationDriverInterval = null;
   }
   if (introCountdownInterval) {
     clearInterval(introCountdownInterval);
@@ -2227,6 +2214,7 @@ export function startBattle({ manualMode = false } = {}) {
   isCompanionSpeakingNow = false;
   lastCompanionSpeechEndMs = 0;
   lastCompanionSpeechText = '';
+  resetAnnouncerHitCounter();
   updateBattlePreflightOverlay();
 
   const isExplicit = hasExplicitBossSelection || store.state?.hasExplicitBossSelection || store.state?.selectedBossId === 'sugar_boss';
@@ -2306,7 +2294,7 @@ export function startBattle({ manualMode = false } = {}) {
   if (typeof Sound?.setBattleMusicTrack === 'function') {
     Sound.setBattleMusicTrack(store.getState?.()?.selectedHero?.equippedGear?.music || 'cosmic_pulse');
   }
-  Sound.startBattleRhythm();
+  battleMediaController.onBattleStart();
   if (isFallbackManualOverride) {
     activateFallbackMode('Hero Shield Mode');
   } else if (sensorPermissionService.isMediaDevicesSupported()) {
@@ -2407,6 +2395,7 @@ export function startBattle({ manualMode = false } = {}) {
     secondsRemaining--;
 
     store.updateColosseumTimer(secondsRemaining, totalDuration);
+    if (secondsRemaining > 0) maybeSpeakIdleEncouragement();
 
     // F1. Minty Shield 1Hz Lifecycle & Uptime Tracking
     const liveShield = hanaBattle3DService.mintyShieldState || hanaBattle3DService.mintyShield;
@@ -2558,6 +2547,22 @@ export function startBattle({ manualMode = false } = {}) {
       concludeVictory();
     }
   }, 1000);
+
+  // Simulate Battle driver: beyond the hands-free auto-assist scrubbing
+  // above (already active in Hero Shield fallback mode), resolve deflect
+  // flurries and pop the Minty Shield on their own so a full battle plays
+  // out unattended for a visual preview.
+  if (simulationDriverInterval) {
+    clearInterval(simulationDriverInterval);
+    simulationDriverInterval = null;
+  }
+  if (isSimulationModeActive) {
+    simulationDriverInterval = setInterval(() => {
+      if (!isBattleRunning || isBattlePaused) return;
+      if (isDeflectFlurryActive) triggerDeflectSuccess();
+      if (!mintyShieldActive && mintyShieldCharge >= 40) activateMintyShield();
+    }, 350);
+  }
 }
 
 function playIntroCountdown() {
@@ -3057,6 +3062,7 @@ function syncCockpitHUD() {
 function concludeVictory() {
   isConcludingVictory = true;
   try {
+    battleMediaController.teardown();
     if (battleTimer) {
       clearInterval(battleTimer);
       battleTimer = null;
@@ -3073,6 +3079,11 @@ function concludeVictory() {
       clearInterval(autoAssistInterval);
       autoAssistInterval = null;
     }
+    if (simulationDriverInterval) {
+      clearInterval(simulationDriverInterval);
+      simulationDriverInterval = null;
+    }
+    isSimulationModeActive = false;
     if (deflectFlurryTimer) {
       clearTimeout(deflectFlurryTimer);
       deflectFlurryTimer = null;
@@ -3155,6 +3166,7 @@ function concludeVictory() {
 // setInterval/rhythm loop orphaned and running behind a different screen.
 function stopBattleSensorsAndTimers() {
   cancelBattleIntro();
+  battleMediaController.teardown();
   if (battleTimer) {
     clearInterval(battleTimer);
     battleTimer = null;
@@ -3171,6 +3183,11 @@ function stopBattleSensorsAndTimers() {
     clearInterval(autoAssistInterval);
     autoAssistInterval = null;
   }
+  if (simulationDriverInterval) {
+    clearInterval(simulationDriverInterval);
+    simulationDriverInterval = null;
+  }
+  isSimulationModeActive = false;
   if (deflectFlurryTimer) {
     clearTimeout(deflectFlurryTimer);
     deflectFlurryTimer = null;
@@ -3253,9 +3270,9 @@ export function quitBattle() {
   // genuine exit with no chance of a "Try Again" reusing the breadcrumb.
   if (store.state) store.state.activeWaypointChoreKey = null;
 
-  const targetView = (store.state && store.state.previousView === 'quest_map')
+  const targetView = (store.state && ['quest_map', 'world_map', 'adventures_map'].includes(store.state.previousView))
     ? 'quest_map'
-    : (store.state && store.state.previousView === 'bedtime_story')
+    : (store.state && ['bedtime_story', 'bedtime_sanctuary'].includes(store.state.previousView))
       ? 'bedtime_story'
       : 'dashboard';
   store.navigate(targetView);
@@ -3332,7 +3349,16 @@ export function attachBattleListeners() {
   // enter immediately with zero extra taps.
   const mountedCanvas = typeof document !== 'undefined' ? document.getElementById('battle-webgl-canvas') : null;
   if (!isBattleRunning && !isConcludingVictory && !colState.isVictoryModalOpen && !colState.isDefeatModalOpen && !colState.hasAwardedVictory) {
-    if (!sensorPermissionService.isMediaDevicesSupported()) {
+    // Set by the Parent Portal's "Simulate Battle" button (Settings tab)
+    // right before navigating here -- a plain store flag, not a direct
+    // BattleView import, keeps the Parent Portal's module graph light.
+    if (store.state && store.state.pendingBattleSimulation) {
+      store.state.pendingBattleSimulation = false;
+      scheduleBattleLaunch({ manualMode: true, simulate: true });
+      if (typeof document !== 'undefined' && document.getElementById('battle-webgl-canvas') !== mountedCanvas) {
+        return;
+      }
+    } else if (!sensorPermissionService.isMediaDevicesSupported()) {
       scheduleBattleLaunch();
       if (typeof document !== 'undefined' && document.getElementById('battle-webgl-canvas') !== mountedCanvas) {
         return;
@@ -3375,19 +3401,12 @@ export function attachBattleListeners() {
     quitBtn.addEventListener('click', quitBattle);
   }
 
-  // 2. Audio Rhythm Toggle
+  // 2. Audio Rhythm / Battle Music Toggle
   const rhythmBtn = document.getElementById('rhythm-toggle-btn');
   if (rhythmBtn) {
     rhythmBtn.addEventListener('click', () => {
-      isRhythmBeatActive = !isRhythmBeatActive;
       Sound.click();
-      if (isRhythmBeatActive) {
-        Sound.startBattleRhythm();
-      } else {
-        Sound.stopBattleRhythm();
-      }
-      const icon = rhythmBtn.querySelector('span');
-      if (icon) icon.textContent = isRhythmBeatActive ? 'music_note' : 'music_off';
+      battleMediaController.toggleMusic();
     });
   }
 
@@ -3593,7 +3612,34 @@ export function attachBattleListeners() {
     });
   }
 
-  // 7. Victory Modal Actions & Mouthwash Acknowledgment
+  // 7. Victory & Defeat Modal Actions, Safe Image Fallbacks & Mouthwash Acknowledgment
+  const attachAvatarFallbackOnError = (imgId, defaultAvatar) => {
+    if (typeof document === 'undefined') return;
+    const img = document.getElementById(imgId);
+    if (!img) return;
+    const handleError = () => {
+      img.removeEventListener('error', handleError);
+      const parent = img.parentElement;
+      if (!parent) return;
+      const fallbackSpan = document.createElement('span');
+      fallbackSpan.className = 'text-5xl';
+      fallbackSpan.textContent = img.dataset?.fallbackAvatar || img.getAttribute('data-fallback-avatar') || defaultAvatar;
+      if (typeof parent.replaceChild === 'function') {
+        parent.replaceChild(fallbackSpan, img);
+      } else {
+        parent.textContent = '';
+        parent.appendChild(fallbackSpan);
+      }
+    };
+    if (img.complete && img.naturalWidth === 0) {
+      handleError();
+      return;
+    }
+    img.addEventListener('error', handleError, { once: true });
+  };
+  attachAvatarFallbackOnError('victory-cleansed-boss-img', '✨');
+  attachAvatarFallbackOnError('defeat-boss-img', '🍬');
+
   const mouthwashAckBtn = document.getElementById('mouthwash-modal-ack-btn');
   if (mouthwashAckBtn) {
     mouthwashAckBtn.addEventListener('click', () => {
@@ -3604,7 +3650,7 @@ export function attachBattleListeners() {
         mouthwashAckBtn.dataset.acknowledged = 'true';
         mouthwashAckBtn.disabled = true;
         mouthwashAckBtn.className = 'mt-1 px-4 py-1.5 rounded-xl bg-emerald-600 text-white cursor-default font-headline font-black text-xs transition-all flex items-center gap-1';
-        mouthwashAckBtn.innerHTML = '<span class="material-symbols-outlined text-sm">check_circle</span> Rinsed ✓';
+        mouthwashAckBtn.innerHTML = `${renderIcon('check_circle', { className: 'text-sm' })} Rinsed ✓`;
         if (typeof Sound?.fanfare === 'function') Sound.fanfare();
         store.acknowledgeHygieneReminder(kidId, 'mouthwash');
       }
@@ -3782,9 +3828,9 @@ export function attachBattleListeners() {
       if (store.state) store.state.activeWaypointChoreKey = null;
       pendingRetryExplicitBossId = null;
       store.closeColosseumDefeatModal(true);
-      const targetView = (store.state && store.state.previousView === 'quest_map')
+      const targetView = (store.state && ['quest_map', 'world_map', 'adventures_map'].includes(store.state.previousView))
         ? 'quest_map'
-        : (store.state && store.state.previousView === 'bedtime_story')
+        : (store.state && ['bedtime_story', 'bedtime_sanctuary'].includes(store.state.previousView))
           ? 'bedtime_story'
           : 'dashboard';
       store.navigate(targetView);

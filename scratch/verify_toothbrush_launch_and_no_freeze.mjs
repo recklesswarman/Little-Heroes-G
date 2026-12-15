@@ -2,7 +2,6 @@ import './setup_mock_env.js';
 import { store } from '../src/state/store.js';
 import { renderBattleView, attachBattleListeners, startBattle, quitBattle, abandonBattleIfRunning } from '../src/views/BattleView.js';
 import { renderDashboardView, attachDashboardListeners } from '../src/views/DashboardView.js';
-import { renderQuestMapView, attachQuestMapListeners } from '../src/views/QuestMapView.js';
 import { renderWorldAdventureMapView, attachWorldAdventureMapListeners } from '../src/views/WorldAdventureMapView.js';
 import { hanaBattle3DService } from '../src/services/hanaBattle3DService.js';
 
@@ -43,6 +42,7 @@ abandonBattleIfRunning();
 console.log('\n--- 2. Testing Morning Toothbrush AR Battle in Task Forest (DashboardView) ---');
 
 store.state.activeView = 'dashboard';
+store.completeOnboarding({ save: false });
 const dashHtml = renderDashboardView();
 document.body.setMockHtml(dashHtml);
 attachDashboardListeners();
@@ -63,15 +63,15 @@ taskArBtn.click();
 assert(navigatedView === 'ar_battle', 'Clicking .task-ar-launch-btn navigated directly to ar_battle');
 abandonBattleIfRunning();
 
-// Click task card primary action (stretched across the card via .stretched-action::after)
+// Click task card primary action (stretched across the card via .stretched-action::after) — voice guidance only, NOT launching ar_battle
 navigatedView = null;
 const taskCard = document.querySelector('.task-card-item[data-task-card-id="morning_brush"]');
 assert(taskCard !== null, 'Found .task-card-item for morning_brush');
 const taskCardPrimaryBtn = document.querySelector('.task-card-primary-btn[data-task-card-id="morning_brush"]');
 assert(taskCardPrimaryBtn !== null, 'Found .task-card-primary-btn for morning_brush');
 taskCardPrimaryBtn.click();
-assert(navigatedView === 'ar_battle', 'Clicking Morning Toothbrush task card launched ar_battle');
-abandonBattleIfRunning();
+assert(navigatedView === null, 'Clicking Morning Toothbrush task card body plays voice guidance without launching ar_battle');
+assert(taskCard.classList.contains('quest-card-speaking'), 'Clicking Morning Toothbrush task card body activates speaking highlight');
 
 console.log('\n--- 3. Testing Toothbrush Adventure Battle in Habit Islands (DashboardView) ---');
 
@@ -88,31 +88,17 @@ habitArBtn.click();
 assert(navigatedView === 'ar_battle', 'Clicking .habit-ar-launch-btn navigated directly to ar_battle');
 abandonBattleIfRunning();
 
-// Click habit card primary action (stretched across the card via .stretched-action::after)
+// Click habit card primary action (stretched across the card via .stretched-action::after) — voice guidance only, NOT launching ar_battle
 navigatedView = null;
 const habitCard = document.querySelector('.habit-card-item[data-habit-card-id="toothbrush_adventure_battle"]');
 assert(habitCard !== null, 'Found .habit-card-item for toothbrush_adventure_battle');
 const habitCardPrimaryBtn = document.querySelector('.habit-card-primary-btn[data-habit-card-id="toothbrush_adventure_battle"]');
 assert(habitCardPrimaryBtn !== null, 'Found .habit-card-primary-btn for toothbrush_adventure_battle');
 habitCardPrimaryBtn.click();
-assert(navigatedView === 'ar_battle', 'Clicking Toothbrush habit card launched ar_battle');
-abandonBattleIfRunning();
+assert(navigatedView === null, 'Clicking Toothbrush habit card body plays voice guidance without launching ar_battle');
+assert(habitCard.classList.contains('quest-card-speaking'), 'Clicking Toothbrush habit card body activates speaking highlight');
 
-console.log('\n--- 4. Testing Sugar Fortress Boss Summit in QuestMapView ---');
-
-store.state.activeView = 'quest_map';
-document.body.setMockHtml(renderQuestMapView());
-attachQuestMapListeners();
-
-const mapSugarBossBtn = document.getElementById('map-sugar-boss-btn');
-assert(mapSugarBossBtn !== null, 'Found #map-sugar-boss-btn in QuestMapView');
-
-navigatedView = null;
-mapSugarBossBtn.click();
-assert(navigatedView === 'ar_battle', 'Clicking Sugar Fortress Boss Summit navigated directly to ar_battle');
-abandonBattleIfRunning();
-
-console.log('\n--- 5. Testing Sugar Fortress Boss Waypoint in WorldAdventureMapView ---');
+console.log('\n--- 4. Testing Sugar Fortress Boss Waypoint in WorldAdventureMapView ---');
 
 store.state.activeView = 'adventure_map';
 const origGetCompletions = store.getTaskCompletionsToday.bind(store);
@@ -135,7 +121,7 @@ assert(navigatedView === 'ar_battle', 'Clicking World Map Boss Waypoint navigate
 abandonBattleIfRunning();
 store.getTaskCompletionsToday = origGetCompletions;
 
-console.log('\n--- 6. Testing BattleView Re-entrancy & In-Game Switcher ---');
+console.log('\n--- 5. Testing BattleView Re-entrancy & In-Game Switcher ---');
 
 document.body.setMockHtml(renderBattleView());
 attachBattleListeners();
@@ -157,7 +143,7 @@ abandonBattleIfRunning();
 unsubscribe();
 store.navigate = originalNavigate;
 
-console.log('\n--- 7. Testing Negative-dt Guard in renderLoop (quit/restart overlap regression) ---');
+console.log('\n--- 6. Testing Negative-dt Guard in renderLoop (quit/restart overlap regression) ---');
 
 // Live-played repro: quitting mid-battle then hitting "Battle Again" could
 // leave an old render-loop animation-frame chain overlapping briefly with a

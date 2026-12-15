@@ -1,6 +1,7 @@
 import crypto from "node:crypto";
-import { Firestore, Timestamp } from "firebase-admin/firestore";
+import { FieldValue, Firestore, Timestamp } from "firebase-admin/firestore";
 import { HttpsError } from "firebase-functions/v2/https";
+import { markSecurityAudited, recordSecurityEvent } from "./securityAudit";
 
 export const PIN_SESSION_TTL_MS = 20 * 60 * 1000;
 export const LOCKOUT_DURATION_MS = 15 * 60 * 1000;
@@ -22,6 +23,20 @@ export function isRealAccount(auth: AuthContext): boolean {
   const p = String(auth.signInProvider || "");
   return p !== "" && p !== "anonymous" && p !== "custom";
 }
+
+// Household codes that were once handed out by the app as a shared default to
+// every device without a code of its own, so unrelated families ended up in one
+// household. Nobody new may join, be invited to or create one of these; existing
+// member docs stay as they are. The app keeps the same list in
+// src/utils/householdHeuristics.js (RETIRED_SHARED_HOUSEHOLD_CODES).
+export const RETIRED_SHARED_HOUSEHOLD_CODES: ReadonlySet<string> = new Set(["HERO-8842"]);
+
+export function isRetiredSharedHouseholdCode(code: unknown): boolean {
+  return RETIRED_SHARED_HOUSEHOLD_CODES.has(String(code || "").trim().toUpperCase());
+}
+
+export const RETIRED_SHARED_HOUSEHOLD_MESSAGE =
+  "This shared household code is retired. Create your own household or join your family's code.";
 
 export function normalizeCode(raw: unknown): string {
   const code = String(raw || "").trim().toUpperCase();
@@ -49,6 +64,14 @@ export function householdRef(db: Firestore, code: string) {
   return db.collection("households").doc(code);
 }
 
+export function sanitizeEmailKey(email: string): string {
+  return "email_" + email.trim().toLowerCase().replace(/[^a-z0-9]/g, "_");
+}
+
+function legacyParentPlaceholderId(email: string): string {
+  return "parent_" + email.trim().toLowerCase().replace(/[^a-z0-9]/g, "_");
+}
+
 export async function isGoogleParent(
   db: Firestore,
   code: string,
@@ -61,7 +84,8 @@ export async function isGoogleParent(
   const parentUids: string[] = Array.isArray(data.parentUids) ? data.parentUids : [];
   if (parentUids.includes(auth.uid)) return true;
   if (auth.emailVerified && auth.email && Array.isArray(data.parentEmails)) {
-    return data.parentEmails.includes(auth.email);
+    const normalizedEmail = auth.email.trim().toLowerCase();
+    return data.parentEmails.some((e) => String(e || "").trim().toLowerCase() === normalizedEmail);
   }
   return false;
 }
@@ -122,6 +146,31 @@ export async function requireParentSession(
   assertParentSessionSnapshot(sessSnap, nowMs);
 }
 
+/**
+ * For changing who the parents are: a real account (never the shared tablet's anonymous
+ * sign-in or a PIN alone), whose membership is a parent one, with an unlocked parent session.
+ */
+export async function requireRealParentSession(
+  db: Firestore,
+  code: string,
+  auth: AuthContext,
+  nowMs: number = Date.now()
+): Promise<void> {
+  if (!isRealAccount(auth)) {
+    throw new HttpsError("permission-denied", "Sign in with a parent account to manage parents");
+  }
+  const hRef = householdRef(db, code);
+  const [memSnap, sessSnap] = await db.getAll(
+    hRef.collection("members").doc(auth.uid),
+    hRef.collection("parent_sessions").doc(auth.uid)
+  );
+  const member = assertMemberSnapshot(memSnap);
+  if (member.role !== "parent") {
+    throw new HttpsError("permission-denied", "Only a parent can manage parents");
+  }
+  assertParentSessionSnapshot(sessSnap, nowMs);
+}
+
 export async function requireLedgerAccess(
   db: Firestore,
   code: string,
@@ -163,47 +212,390 @@ export async function handleJoinHousehold(
   db: Firestore,
   code: string,
   auth: AuthContext,
-  args: Record<string, unknown>
+  args: Record<string, unknown>,
+  nowMs: number = Date.now()
 ) {
   const deviceId = String(args.deviceId || "").trim();
   const deviceLabel = String(args.deviceLabel || "Hero Device").trim().slice(0, 80);
   const hRef = householdRef(db, code);
-  const hSnap = await hRef.get();
-  if (!hSnap.exists) {
-    throw new HttpsError("not-found", "Household not found");
-  }
-  const hData = hSnap.data() || {};
-  const revoked: string[] = Array.isArray(hData.revokedDeviceIds) ? hData.revokedDeviceIds : [];
-  const revokedUids: string[] = Array.isArray(hData.revokedUids) ? hData.revokedUids : [];
-  if ((deviceId && revoked.includes(deviceId)) || revokedUids.includes(auth.uid)) {
-    throw new HttpsError("permission-denied", "Device has been revoked");
-  }
-
-  const parentUids: string[] = Array.isArray(hData.parentUids) ? hData.parentUids : [];
-  const role = isRealAccount(auth) && parentUids.includes(auth.uid) ? "parent" : "device";
-  const nowTs = Timestamp.now();
   const memRef = hRef.collection("members").doc(auth.uid);
-  const existing = await memRef.get();
+  const nowTs = Timestamp.fromMillis(nowMs);
+  const nowIso = new Date(nowMs).toISOString();
 
-  if (existing.exists) {
-    await memRef.update({
-      deviceId: deviceId || existing.data()?.deviceId || "",
-      deviceLabel,
+  const txResult = await db.runTransaction(async (tx) => {
+    const hSnap = await tx.get(hRef);
+    if (!hSnap.exists) {
+      throw new HttpsError("not-found", "Household not found");
+    }
+    const existing = await tx.get(memRef);
+    // Existing members of a retired shared household keep their doc; nobody new is added.
+    if (!existing.exists && isRetiredSharedHouseholdCode(code)) {
+      throw new HttpsError("failed-precondition", RETIRED_SHARED_HOUSEHOLD_MESSAGE);
+    }
+
+    const hData = hSnap.data() || {};
+    const revoked: string[] = Array.isArray(hData.revokedDeviceIds) ? hData.revokedDeviceIds : [];
+    const revokedUids: string[] = Array.isArray(hData.revokedUids) ? hData.revokedUids : [];
+
+    const parentUids: string[] = Array.isArray(hData.parentUids) ? hData.parentUids : [];
+    const parentEmails: string[] = Array.isArray(hData.parentEmails) ? hData.parentEmails : [];
+    // Invites wait here until accepted, so they grant nothing (in Firestore rules or here) before then.
+    const pendingParentEmails: string[] = Array.isArray(hData.pendingParentEmails) ? hData.pendingParentEmails : [];
+    const realAccount = isRealAccount(auth);
+    const normalizedEmail = (auth.email || "").trim().toLowerCase();
+    const verifiedEmail = realAccount && auth.emailVerified === true && normalizedEmail.length > 0;
+    const sameEmail = (e: unknown) => String(e || "").trim().toLowerCase() === normalizedEmail;
+    const matchedByPendingInvite = verifiedEmail && pendingParentEmails.some(sameEmail);
+    const matchedByUid = realAccount && parentUids.includes(auth.uid);
+    const matchedByEmail = verifiedEmail && (parentEmails.some(sameEmail) || matchedByPendingInvite);
+
+    // A removed parent stays out, unless a parent has invited them again since.
+    const matchedByDeviceId = Boolean(deviceId && revoked.includes(deviceId));
+    const uidRevoked = revokedUids.includes(auth.uid);
+    const matchedByUidRevoked = uidRevoked && !matchedByPendingInvite;
+    if (matchedByDeviceId || matchedByUidRevoked) {
+      return {
+        status: "revoked" as const,
+        matchedByDeviceId,
+        matchedByUid: matchedByUidRevoked
+      };
+    }
+    const role = (matchedByUid || matchedByEmail) ? "parent" : "device";
+
+    if (matchedByEmail) {
+      const placeholderId = legacyParentPlaceholderId(normalizedEmail);
+      const nextParentUids = parentUids.filter((id) => id !== placeholderId);
+      if (!nextParentUids.includes(auth.uid)) {
+        nextParentUids.push(auth.uid);
+      }
+
+      const rawParents: Array<Record<string, unknown>> = Array.isArray(hData.parents) ? hData.parents : [];
+      let parentEntryUpdated = false;
+      const nextParents = rawParents.map((p) => {
+        if (!p || typeof p !== "object") return p;
+        const pEmail = String(p.email || "").trim().toLowerCase();
+        const pUid = String(p.uid || "");
+        if (pEmail === normalizedEmail || pUid === placeholderId) {
+          parentEntryUpdated = true;
+          return {
+            ...p,
+            uid: auth.uid,
+            email: normalizedEmail,
+            status: "active",
+            joinedAt: p.joinedAt || nowIso
+          };
+        }
+        return p;
+      });
+
+      const uidsChanged = nextParentUids.length !== parentUids.length
+        || nextParentUids.some((id, idx) => parentUids[idx] !== id);
+      if (uidsChanged || parentEntryUpdated || matchedByPendingInvite || uidRevoked) {
+        // Accepting an invite moves the email from pending to parentEmails and lifts an old removal.
+        const nextParentEmails = parentEmails.some(sameEmail) ? parentEmails : [...parentEmails, normalizedEmail];
+        tx.update(hRef, {
+          parentUids: nextParentUids,
+          parents: nextParents,
+          parentEmails: nextParentEmails,
+          pendingParentEmails: pendingParentEmails.filter((e) => !sameEmail(e)),
+          revokedUids: revokedUids.filter((id) => id !== auth.uid),
+          updatedAt: nowIso
+        });
+      }
+
+      const emailLinkRef = db.collection("user_households").doc(sanitizeEmailKey(normalizedEmail));
+      tx.set(emailLinkRef, {
+        userId: auth.uid,
+        email: normalizedEmail,
+        householdCode: code,
+        status: "active",
+        updatedAt: nowIso
+      }, { merge: true });
+    }
+
+    if (existing.exists) {
+      const effectiveDeviceId = deviceId || String(existing.data()?.deviceId || "");
+      const roleChanged = existing.data()?.role !== role;
+      tx.update(memRef, {
+        deviceId: effectiveDeviceId,
+        deviceLabel,
+        role,
+        lastSeenAt: nowTs
+      });
+      return { status: "joined" as const, alreadyMember: true, role, effectiveDeviceId, roleChanged };
+    }
+
+    tx.set(memRef, {
+      uid: auth.uid,
       role,
+      deviceId,
+      deviceLabel,
+      joinedAt: nowTs,
       lastSeenAt: nowTs
     });
-    return { joined: true, alreadyMember: true, role };
+    return { status: "joined" as const, alreadyMember: false, role, effectiveDeviceId: deviceId, roleChanged: true };
+  });
+
+  if (txResult.status === "revoked") {
+    await recordSecurityEvent(db, code, auth, {
+      event: "household_join_revoked",
+      outcome: "denied",
+      severity: "WARNING",
+      deviceId: deviceId || null,
+      nowMs,
+      details: {
+        matchedByDeviceId: txResult.matchedByDeviceId,
+        matchedByUid: txResult.matchedByUid
+      }
+    });
+    throw markSecurityAudited(new HttpsError("permission-denied", "Device has been revoked"));
   }
 
-  await memRef.set({
-    uid: auth.uid,
-    role,
-    deviceId,
-    deviceLabel,
-    joinedAt: nowTs,
-    lastSeenAt: nowTs
+  // Every device re-joins on each app start; only a new member or a role change
+  // is an audit event (otherwise each start would write a document).
+  if (txResult.roleChanged) {
+    await recordSecurityEvent(db, code, auth, {
+      event: "household_join",
+      outcome: "allowed",
+      severity: "INFO",
+      deviceId: txResult.effectiveDeviceId || null,
+      nowMs,
+      details: { role: txResult.role, alreadyMember: txResult.alreadyMember }
+    });
+  }
+  return { joined: true, alreadyMember: txResult.alreadyMember, role: txResult.role };
+}
+
+export async function handleAddParent(
+  db: Firestore,
+  code: string,
+  auth: AuthContext,
+  args: Record<string, unknown>,
+  nowMs: number = Date.now()
+) {
+  if (isRetiredSharedHouseholdCode(code)) {
+    throw new HttpsError("failed-precondition", RETIRED_SHARED_HOUSEHOLD_MESSAGE);
+  }
+  await requireRealParentSession(db, code, auth, nowMs);
+
+  const rawEmail = String(args.email || "").trim().toLowerCase();
+  if (!rawEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(rawEmail) || rawEmail.length > 254) {
+    throw new HttpsError("invalid-argument", "Please provide a valid parent email address");
+  }
+  const displayName = String(args.displayName || "").trim().slice(0, 80) || rawEmail.split("@")[0] || "Parent Admin";
+  // The owner is whoever created the household; an invite never makes another owner.
+  const role = "admin";
+  const nowIso = new Date(nowMs).toISOString();
+  const hRef = householdRef(db, code);
+  const emailLinkRef = db.collection("user_households").doc(sanitizeEmailKey(rawEmail));
+
+  return db.runTransaction(async (tx) => {
+    const hSnap = await tx.get(hRef);
+    if (!hSnap.exists) {
+      throw new HttpsError("not-found", "Household not found");
+    }
+    const hData = hSnap.data() || {};
+    const existingParents: Array<Record<string, unknown>> = Array.isArray(hData.parents) ? [...hData.parents] : [];
+    const existingEmails: string[] = Array.isArray(hData.parentEmails) ? [...hData.parentEmails] : [];
+    const existingPending: string[] = Array.isArray(hData.pendingParentEmails) ? [...hData.pendingParentEmails] : [];
+    const existingUids: string[] = Array.isArray(hData.parentUids) ? [...hData.parentUids] : [];
+
+    // If a legacy/new household has no parents array yet, seed the calling parent so count stays accurate.
+    if (existingParents.length === 0 && existingUids.includes(auth.uid)) {
+      const callerEmail = (auth.email || "").trim().toLowerCase();
+      existingParents.push({
+        uid: auth.uid,
+        email: callerEmail,
+        displayName: callerEmail ? callerEmail.split("@")[0] : "Household Owner",
+        role: "owner",
+        status: "active",
+        addedAt: nowIso
+      });
+    }
+
+    const alreadyExists = existingParents.some(
+      (p) => p && typeof p === "object" && String(p.email || "").trim().toLowerCase() === rawEmail
+    );
+    if (alreadyExists) {
+      throw new HttpsError("already-exists", "This parent is already added to the household");
+    }
+
+    const newParent = {
+      uid: null,
+      email: rawEmail,
+      displayName,
+      role,
+      status: "pending",
+      addedAt: nowIso,
+      addedByUid: auth.uid
+    };
+
+    const nextParents = [...existingParents, newParent];
+    const hasPending = existingPending.some((e) => String(e || "").trim().toLowerCase() === rawEmail);
+    const nextPending = hasPending ? existingPending : [...existingPending, rawEmail];
+
+    tx.update(hRef, {
+      parents: nextParents,
+      pendingParentEmails: nextPending,
+      updatedAt: nowIso
+    });
+
+    // Only this function writes email index docs; drop any userId an older client left on it.
+    tx.set(emailLinkRef, {
+      email: rawEmail,
+      displayName,
+      householdCode: code,
+      invitedByUid: auth.uid,
+      status: "pending",
+      userId: FieldValue.delete(),
+      updatedAt: nowIso
+    }, { merge: true });
+
+    return {
+      added: true,
+      parent: newParent,
+      parents: nextParents,
+      parentEmails: existingEmails,
+      pendingParentEmails: nextPending
+    };
   });
-  return { joined: true, alreadyMember: false, role };
+}
+
+export async function handleRemoveParent(
+  db: Firestore,
+  code: string,
+  auth: AuthContext,
+  args: Record<string, unknown>,
+  nowMs: number = Date.now()
+) {
+  await requireRealParentSession(db, code, auth, nowMs);
+
+  const targetUidArg = String(args.uid || args.targetUid || "").trim();
+  const targetEmailArg = String(args.email || "").trim().toLowerCase();
+  const targetIdArg = String(args.targetId || "").trim();
+  if (!targetUidArg && !targetEmailArg && !targetIdArg) {
+    throw new HttpsError("invalid-argument", "Target parent uid or email is required");
+  }
+
+  const nowIso = new Date(nowMs).toISOString();
+  const hRef = householdRef(db, code);
+
+  return db.runTransaction(async (tx) => {
+    const hSnap = await tx.get(hRef);
+    if (!hSnap.exists) {
+      throw new HttpsError("not-found", "Household not found");
+    }
+    const hData = hSnap.data() || {};
+    const existingParents: Array<Record<string, unknown>> = Array.isArray(hData.parents) ? hData.parents : [];
+    const existingUids: string[] = Array.isArray(hData.parentUids) ? hData.parentUids : [];
+    const existingEmails: string[] = Array.isArray(hData.parentEmails) ? hData.parentEmails : [];
+    const existingPending: string[] = Array.isArray(hData.pendingParentEmails) ? hData.pendingParentEmails : [];
+    const existingRevokedUids: string[] = Array.isArray(hData.revokedUids) ? hData.revokedUids : [];
+
+    if (existingParents.length <= 1) {
+      throw new HttpsError("failed-precondition", "Cannot remove the last remaining parent administrator");
+    }
+
+    const targetIndex = existingParents.findIndex((p) => {
+      if (!p || typeof p !== "object") return false;
+      const pUid = String(p.uid || "").trim();
+      const pEmail = String(p.email || "").trim().toLowerCase();
+      if (targetUidArg && pUid && pUid === targetUidArg) return true;
+      if (targetEmailArg && pEmail && pEmail === targetEmailArg) return true;
+      if (targetIdArg && ((pUid && pUid === targetIdArg) || (pEmail && pEmail === targetIdArg.toLowerCase()))) {
+        return true;
+      }
+      return false;
+    });
+
+    if (targetIndex === -1) {
+      throw new HttpsError("not-found", "Parent administrator not found in household");
+    }
+
+    const target = existingParents[targetIndex];
+    // Only an owner can remove an owner, and the last owner always stays.
+    if (target.role === "owner") {
+      const caller = existingParents.find((p) => p && typeof p === "object" && String(p.uid || "") === auth.uid);
+      if (!caller || caller.role !== "owner") {
+        throw new HttpsError("permission-denied", "Only the household owner can remove an owner");
+      }
+      const owners = existingParents.filter((p) => p && typeof p === "object" && p.role === "owner");
+      if (owners.length <= 1) {
+        throw new HttpsError("failed-precondition", "The household needs at least one owner");
+      }
+    }
+    const targetUid = String(target.uid || targetUidArg || "").trim();
+    const targetEmail = String(target.email || targetEmailArg || "").trim().toLowerCase();
+    const isRealTargetUid = Boolean(targetUid && !targetUid.startsWith("parent_"));
+
+    const emailLinkRef = targetEmail
+      ? db.collection("user_households").doc(sanitizeEmailKey(targetEmail))
+      : null;
+    const uidLinkRef = isRealTargetUid
+      ? db.collection("user_households").doc(targetUid)
+      : null;
+
+    // Firestore transactions require all reads before writes
+    const emailLinkSnap = emailLinkRef ? await tx.get(emailLinkRef) : null;
+    const uidLinkSnap = uidLinkRef ? await tx.get(uidLinkRef) : null;
+
+    const nextParents = existingParents.filter((_, idx) => idx !== targetIndex);
+    if (nextParents.length === 0) {
+      throw new HttpsError("failed-precondition", "Cannot remove the last remaining parent administrator");
+    }
+
+    const uidsToDrop = new Set<string>();
+    if (targetUid) uidsToDrop.add(targetUid);
+    if (targetEmail) uidsToDrop.add(legacyParentPlaceholderId(targetEmail));
+
+    const nextParentUids = existingUids.filter((id) => !uidsToDrop.has(id));
+    const nextParentEmails = targetEmail
+      ? existingEmails.filter((e) => String(e || "").trim().toLowerCase() !== targetEmail)
+      : existingEmails;
+
+    const nextPending = targetEmail
+      ? existingPending.filter((e) => String(e || "").trim().toLowerCase() !== targetEmail)
+      : existingPending;
+    // A removed parent can't rejoin with the household code (a fresh invite lifts this).
+    const nextRevokedUids = isRealTargetUid
+      ? Array.from(new Set([...existingRevokedUids, targetUid])).slice(-150)
+      : existingRevokedUids;
+
+    tx.update(hRef, {
+      parents: nextParents,
+      parentUids: nextParentUids,
+      parentEmails: nextParentEmails,
+      pendingParentEmails: nextPending,
+      revokedUids: nextRevokedUids,
+      updatedAt: nowIso
+    });
+
+    if (isRealTargetUid) {
+      tx.delete(hRef.collection("members").doc(targetUid));
+      tx.delete(hRef.collection("parent_sessions").doc(targetUid));
+    }
+
+    if (emailLinkRef && emailLinkSnap?.exists) {
+      const linkedCode = String(emailLinkSnap.data()?.householdCode || "").trim().toUpperCase();
+      if (linkedCode === code) {
+        tx.delete(emailLinkRef);
+      }
+    }
+
+    if (uidLinkRef && uidLinkSnap?.exists) {
+      const linkedCode = String(uidLinkSnap.data()?.householdCode || "").trim().toUpperCase();
+      if (linkedCode === code) {
+        tx.delete(uidLinkRef);
+      }
+    }
+
+    return {
+      removed: true,
+      parents: nextParents,
+      parentUids: nextParentUids,
+      parentEmails: nextParentEmails
+    };
+  });
 }
 
 export async function handleRevokeDevice(
@@ -251,6 +643,19 @@ export async function handleRevokeDevice(
   });
 
   await batch.commit();
+  await recordSecurityEvent(db, code, auth, {
+    event: "device_revoke",
+    outcome: "allowed",
+    severity: "WARNING",
+    deviceId: String(args.actorDeviceId || "").trim() || null,
+    nowMs,
+    details: {
+      targetUid: targetUid || null,
+      targetDeviceId: targetDeviceId || null,
+      revokedUidCount: uidsToRevoke.size,
+      revokedUids: Array.from(uidsToRevoke)
+    }
+  });
   return { revoked: true };
 }
 
@@ -270,6 +675,7 @@ export async function handleVerifyParentPin(
   const bypassLockout = await isGoogleParent(db, code, auth);
   const authRef = householdRef(db, code).collection("private").doc("parentAuth");
 
+  const actorDeviceId = String(args.deviceId || "").trim() || null;
   const result = await db.runTransaction(async (tx) => {
     const authSnap = await tx.get(authRef);
     if (!authSnap.exists) {
@@ -292,10 +698,10 @@ export async function handleVerifyParentPin(
           failedAttempts: 0,
           lockedUntil: Timestamp.fromMillis(nowMs + LOCKOUT_DURATION_MS)
         });
-        return { status: "just_locked" as const };
+        return { status: "just_locked" as const, failedAttempts: nextFails };
       }
       tx.update(authRef, { failedAttempts: nextFails });
-      return { status: "wrong" as const };
+      return { status: "wrong" as const, failedAttempts: nextFails };
     }
 
     tx.update(authRef, { failedAttempts: 0, lockedUntil: null });
@@ -303,19 +709,58 @@ export async function handleVerifyParentPin(
   });
 
   if (result.status === "not_configured") {
+    await recordSecurityEvent(db, code, auth, {
+      event: "pin_verify",
+      outcome: "not_configured",
+      severity: "WARNING",
+      deviceId: actorDeviceId,
+      nowMs
+    });
     throw new HttpsError("failed-precondition", "Parent PIN is not configured");
   }
   if (result.status === "locked") {
+    await recordSecurityEvent(db, code, auth, {
+      event: "pin_verify",
+      outcome: "locked",
+      severity: "WARNING",
+      deviceId: actorDeviceId,
+      nowMs,
+      details: { bypassLockout: false }
+    });
     throw new HttpsError("resource-exhausted", "PIN entry is temporarily locked");
   }
   if (result.status === "just_locked") {
+    await recordSecurityEvent(db, code, auth, {
+      event: "pin_verify",
+      outcome: "just_locked",
+      severity: "WARNING",
+      deviceId: actorDeviceId,
+      nowMs,
+      details: { failedAttempts: result.failedAttempts, lockoutDurationMs: LOCKOUT_DURATION_MS }
+    });
     throw new HttpsError("resource-exhausted", "Too many wrong PIN attempts; locked for 15 minutes");
   }
   if (result.status === "ok") {
     const session = await issueParentSession(db, code, auth.uid, nowMs);
+    await recordSecurityEvent(db, code, auth, {
+      event: "pin_verify",
+      outcome: "ok",
+      severity: "INFO",
+      deviceId: actorDeviceId,
+      nowMs,
+      details: { bypassLockout }
+    });
     return { unlocked: true, ...session };
   }
-  throw new HttpsError("permission-denied", "Incorrect PIN");
+  await recordSecurityEvent(db, code, auth, {
+    event: "pin_verify",
+    outcome: "wrong",
+    severity: "WARNING",
+    deviceId: actorDeviceId,
+    nowMs,
+    details: { failedAttempts: result.failedAttempts }
+  });
+  throw markSecurityAudited(new HttpsError("permission-denied", "Incorrect PIN"));
 }
 
 export async function handleSetParentPin(
@@ -332,17 +777,14 @@ export async function handleSetParentPin(
 
   const authRef = householdRef(db, code).collection("private").doc("parentAuth");
   const googleParent = await isGoogleParent(db, code, auth);
-  if (googleParent) {
-    await requireMember(db, code, auth);
-  } else {
+  await requireMember(db, code, auth);
+  const existing = await authRef.get();
+  const isFirstClaim = !(existing.exists && existing.data()?.pinHash);
+  if (!googleParent && !isFirstClaim) {
     // First-time setup on the family tablet: no PIN exists yet, so any member
     // may set the first one (as in legacy mode). Changing an existing PIN needs
     // the current one (a parent session) or a real parent account.
-    await requireMember(db, code, auth);
-    const existing = await authRef.get();
-    if (existing.exists && existing.data()?.pinHash) {
-      await requireParentSession(db, code, auth, nowMs);
-    }
+    await requireParentSession(db, code, auth, nowMs);
   }
 
   const { hash, salt } = hashPin(newPin);
@@ -353,6 +795,15 @@ export async function handleSetParentPin(
     failedAttempts: 0,
     lockedUntil: null,
     updatedAt: Timestamp.fromMillis(nowMs)
+  });
+
+  await recordSecurityEvent(db, code, auth, {
+    event: isFirstClaim ? "pin_first_claim" : "pin_change",
+    outcome: "allowed",
+    severity: isFirstClaim ? "WARNING" : "INFO",
+    deviceId: String(args.deviceId || "").trim() || null,
+    nowMs,
+    details: { isFirstClaim, googleParent }
   });
 
   return { updated: true };

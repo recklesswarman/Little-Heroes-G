@@ -1,16 +1,24 @@
 import { store } from '../state/store.js';
 import { Sound } from '../audio/sfx.js';
-import { isPlatformPasskeyAvailable, authenticateWithPasskey } from '../services/passkeyClient.js';
+import {
+  isPlatformPasskeyAvailable,
+  authenticateWithPasskey,
+  fetchPasskeys,
+  getCurrentRpId
+} from '../services/passkeyClient.js';
 import { ledgerClient } from '../services/ledgerClient.js';
 import { isLegacyLedger } from '../services/walletService.js';
 import { speakRex } from '../services/voiceService.js';
 import { escapeHtml } from '../utils/escapeHtml.js';
+import { renderIcon, renderIconButton } from '../utils/icon.js';
+import { modalDialogAttrs } from '../utils/modalDialogA11y.js';
 import { renderTabList, attachTabListKeyboard } from '../utils/ariaControls.js';
 import { renderFormField } from '../utils/formFieldHelpers.js';
 
 let isOpen = false;
 let activeAuthTab = 'pin'; // 'fingerprint' | 'pin'
 let hasPasskey = false;
+let hasEnrolledPasskey = false;
 let passkeyStatusMsg = '';
 let pinErrorMsg = '';
 let isVerifying = false;
@@ -46,10 +54,10 @@ function isFirstTimePinSetup(settings = {}) {
 }
 
 export function resolveParentLockGates(settings = {}, passkeyAvailable = false) {
-  const biometricsEnabled = settings.biometricsEnabled !== false;
+  const biometricsEnabled = Boolean(settings.biometricsEnabled);
   const allowFingerprint = Boolean(passkeyAvailable) && biometricsEnabled;
   const pinEnabled = settings.pinLockEnabled !== false;
-  // WebAuthn passkeys require HTTPS; plain HTTP (e.g. Pi kiosk) falls back to PIN to avoid lockout.
+  // WebAuthn passkeys require authoritative mode, HTTPS, and an enrolled passkey; otherwise fall back to PIN to avoid lockout.
   const allowPin = pinEnabled || !allowFingerprint;
   const pinFallbackActive = !allowFingerprint && (!pinEnabled || biometricsEnabled);
   return { allowFingerprint, allowPin, pinFallbackActive };
@@ -61,7 +69,8 @@ export function renderParentLockModal() {
   const settings = store.getState().parentSettings || {};
   const firstTimeSetup = isFirstTimePinSetup(settings);
   const showPinSetup = firstTimeSetup || needsFirstPin;
-  const { allowFingerprint, allowPin, pinFallbackActive } = resolveParentLockGates(settings, hasPasskey);
+  const passkeyUsable = !isLegacyLedger() && hasPasskey && hasEnrolledPasskey;
+  const { allowFingerprint, allowPin, pinFallbackActive } = resolveParentLockGates(settings, passkeyUsable);
 
   const enabledTabs = [];
   if (allowFingerprint) enabledTabs.push({ id: 'fingerprint', label: 'Fingerprint', icon: 'fingerprint' });
@@ -75,22 +84,20 @@ export function renderParentLockModal() {
 
   return `
     <div id="parent-modal-backdrop" class="fixed inset-0 bg-background/85 backdrop-blur-md z-50 flex items-center justify-center p-4 animate-fade-in select-none">
-      <div class="bg-surface-container border-4 border-secondary/50 rounded-3xl p-6 sm:p-7 max-w-md w-full max-h-[90vh] overflow-y-auto my-auto card-shadow-lg flex flex-col gap-5 relative">
+      <div ${modalDialogAttrs('parent-lock', 'parent-lock-modal-title')} class="bg-surface-container border-4 border-secondary/50 rounded-3xl p-6 sm:p-7 max-w-md w-full max-h-[90vh] overflow-y-auto my-auto card-shadow-lg flex flex-col gap-5 relative">
 
         <!-- Header -->
         <div class="flex justify-between items-center border-b-2 border-surface-container-highest pb-3">
           <div class="flex items-center gap-2.5">
             <div class="w-10 h-10 rounded-2xl bg-secondary/20 text-secondary border border-secondary/40 flex items-center justify-center text-xl shadow-xs">
-              <span class="material-symbols-outlined" style="font-variation-settings: 'FILL' 1;">shield_person</span>
+              ${renderIcon('shield_person', { filled: true })}
             </div>
             <div>
-              <h2 class="font-headline text-lg sm:text-xl font-black text-inverse-surface">${showPinSetup && allowPin ? 'Parent Portal Setup' : 'Parent Security Gate'}</h2>
+              <h2 id="parent-lock-modal-title" class="font-headline text-lg sm:text-xl font-black text-inverse-surface">${showPinSetup && allowPin ? 'Parent Portal Setup' : 'Parent Security Gate'}</h2>
               <p class="text-[11px] text-on-surface-variant font-bold">${showPinSetup && allowPin ? 'Create a parent PIN to protect adult controls' : 'Adult verification required for dashboard'}</p>
             </div>
           </div>
-          <button id="parent-modal-close" class="w-11 h-11 min-w-[44px] min-h-[44px] rounded-2xl flex items-center justify-center text-on-surface-variant hover:text-error text-2xl active:scale-95 transition-transform" title="Close Gate">
-            <span class="material-symbols-outlined">close</span>
-          </button>
+          ${renderIconButton({ icon: 'close', label: 'Close Parent Security Gate', id: 'parent-modal-close', className: 'w-11 h-11 min-w-[44px] min-h-[44px] rounded-2xl flex items-center justify-center text-on-surface-variant hover:text-error text-2xl active:scale-95 transition-transform', title: 'Close Gate' })}
         </div>
 
         <!-- Two-tab selector: Fingerprint & PIN -->
@@ -111,7 +118,7 @@ export function renderParentLockModal() {
                       : 'text-on-surface-variant hover:text-secondary'
                   }`,
                   content: `
-                <span class="material-symbols-outlined text-base">${tab.icon}</span>
+                ${renderIcon(tab.icon, { className: 'text-base' })}
                 <span>${tab.label}</span>
               `
                 }))
@@ -120,7 +127,7 @@ export function renderParentLockModal() {
           <div class="flex flex-col gap-2.5">
             <div class="bg-surface-container-high py-2 px-4 rounded-full border border-surface-container-highest text-center">
               <span class="text-[11px] font-black uppercase tracking-wider text-secondary flex items-center justify-center gap-1.5">
-                <span class="material-symbols-outlined text-sm">${enabledTabs[0].icon}</span>
+                ${renderIcon(enabledTabs[0].icon, { className: 'text-sm' })}
                 ${showPinSetup && enabledTabs[0].id === 'pin' ? 'First-Time Setup: Create Parent PIN' : `Active Verification: ${enabledTabs[0].label}`}
               </span>
             </div>
@@ -128,7 +135,7 @@ export function renderParentLockModal() {
               pinFallbackActive
                 ? `
               <div id="parent-pin-fallback-notice" role="status" class="w-full rounded-xl bg-secondary/10 border border-secondary/30 px-3.5 py-2 flex items-center gap-2.5 text-left">
-                <span class="material-symbols-outlined text-base text-secondary shrink-0">info</span>
+                ${renderIcon('info', { className: 'text-base text-secondary shrink-0' })}
                 <p class="text-[11.5px] font-semibold text-inverse-surface/90 leading-snug">Fingerprint is unavailable on this device. PIN fallback is active.</p>
               </div>
             `
@@ -144,7 +151,7 @@ export function renderParentLockModal() {
             ? `
           <div${enabledTabs.length > 1 ? ' id="parent-auth-tabpanel-fingerprint" role="tabpanel" aria-labelledby="parent-auth-tab-fingerprint"' : ''} class="flex flex-col items-center gap-4 py-2 text-center animate-fade-in">
             <div class="w-20 h-20 rounded-full bg-secondary/15 text-secondary border-3 border-secondary/40 flex items-center justify-center text-4xl shadow-inner animate-pulse-glow">
-              <span class="material-symbols-outlined text-5xl">fingerprint</span>
+              ${renderIcon('fingerprint', { className: 'text-5xl' })}
             </div>
 
             <div>
@@ -153,7 +160,7 @@ export function renderParentLockModal() {
             </div>
 
             <button id="parent-biometric-trigger-btn" ${isVerifying ? 'disabled' : ''} class="w-full bg-linear-to-r from-secondary to-primary text-on-secondary font-headline text-sm font-black py-4 px-6 rounded-2xl chunky-btn border-secondary-container shadow-md hover:brightness-110 active:scale-95 flex items-center justify-center gap-2.5 disabled:opacity-60">
-              <span class="material-symbols-outlined text-2xl">fingerprint</span>
+              ${renderIcon('fingerprint', { className: 'text-2xl' })}
               <span>${isVerifying ? 'Verifying…' : 'Scan Fingerprint / Face ID'}</span>
             </button>
 
@@ -186,14 +193,14 @@ export function renderParentLockModal() {
             <div class="flex flex-col gap-2.5 w-full max-w-xs">
               <input id="parent-pin-setup-input" type="password" inputmode="numeric" pattern="[0-9]*" autocomplete="new-password" maxlength="8" aria-label="New Parent PIN (4 to 8 digits)" placeholder="New PIN (4–8 digits)" class="bg-surface-container-high border-2 ${
                 pinErrorMsg ? 'border-error ring-2 ring-error/50' : 'border-surface-container-highest focus:border-secondary'
-              } rounded-2xl px-4 py-3 text-center text-xl font-headline tracking-widest text-inverse-surface w-full focus:outline-hidden transition-all shadow-inner" autofocus />
+              } rounded-2xl px-4 py-3 text-center text-xl font-headline tracking-widest text-inverse-surface w-full transition-all shadow-inner" autofocus />
 
               <input id="parent-pin-confirm-input" type="password" inputmode="numeric" pattern="[0-9]*" autocomplete="new-password" maxlength="8" aria-label="Confirm Parent PIN" placeholder="Confirm PIN" class="bg-surface-container-high border-2 ${
                 pinErrorMsg ? 'border-error ring-2 ring-error/50' : 'border-surface-container-highest focus:border-secondary'
-              } rounded-2xl px-4 py-3 text-center text-xl font-headline tracking-widest text-inverse-surface w-full focus:outline-hidden transition-all shadow-inner" />
+              } rounded-2xl px-4 py-3 text-center text-xl font-headline tracking-widest text-inverse-surface w-full transition-all shadow-inner" />
 
               <button id="parent-pin-setup-submit" ${isVerifying ? 'disabled' : ''} class="w-full min-h-[44px] bg-secondary text-on-secondary font-headline text-sm font-black py-3.5 rounded-2xl chunky-btn border-secondary-container shadow-md hover:brightness-110 active:scale-95 flex items-center justify-center gap-2 disabled:opacity-60">
-                <span class="material-symbols-outlined text-lg">lock_open</span>
+                ${renderIcon('lock_open', { className: 'text-lg' })}
                 <span>${isVerifying ? 'Saving…' : 'Save PIN & Unlock'}</span>
               </button>
 
@@ -231,11 +238,11 @@ export function renderParentLockModal() {
                 wrapperClass: null,
                 controlHtml: `<input id="parent-pin-input" type="password" inputmode="numeric" pattern="[0-9]*" autocomplete="off" maxlength="8" placeholder="••••" class="bg-surface-container-high border-2 ${
                   pinErrorMsg ? 'border-error ring-2 ring-error/50' : 'border-secondary/60 focus:border-secondary'
-                } rounded-2xl px-4 py-3.5 text-center text-2xl font-headline tracking-widest text-inverse-surface w-full focus:outline-hidden transition-all shadow-inner" autofocus />`
+                } rounded-2xl px-4 py-3.5 text-center text-2xl font-headline tracking-widest text-inverse-surface w-full transition-all shadow-inner" autofocus />`
               })}
 
               <button id="parent-pin-submit" ${isVerifying ? 'disabled' : ''} class="w-full bg-secondary text-on-secondary font-headline text-sm font-black py-3.5 rounded-2xl chunky-btn border-secondary-container shadow-md hover:brightness-110 active:scale-95 flex items-center justify-center gap-2 disabled:opacity-60">
-                <span class="material-symbols-outlined text-lg">lock_open</span>
+                ${renderIcon('lock_open', { className: 'text-lg' })}
                 <span>${isVerifying ? 'Checking…' : 'Verify & Unlock'}</span>
               </button>
             </div>
@@ -253,7 +260,7 @@ export function renderParentLockModal() {
                 allowFingerprint
                   ? `
                 <button id="parent-pin-forgot-fingerprint-btn" type="button" class="w-full min-h-[40px] rounded-xl bg-secondary/15 hover:bg-secondary/25 border border-secondary/35 text-secondary font-headline text-xs font-black px-3 py-2 flex items-center justify-center gap-1.5 active:scale-95 transition-all">
-                  <span class="material-symbols-outlined text-base">fingerprint</span>
+                  ${renderIcon('fingerprint', { className: 'text-base' })}
                   <span>Forgot PIN? Unlock with Fingerprint</span>
                 </button>
               `
@@ -289,9 +296,26 @@ export function closeParentModal() {
 
 export function initParentLockModal() {
   window.addEventListener('open-parent-modal', async () => {
-    hasPasskey = await isPlatformPasskeyAvailable();
     const settings = store.getState().parentSettings || {};
-    const { allowFingerprint, allowPin } = resolveParentLockGates(settings, hasPasskey);
+    const isAuthoritative = !isLegacyLedger();
+    const biometricsOn = Boolean(settings.biometricsEnabled);
+    hasPasskey = isAuthoritative && biometricsOn ? await isPlatformPasskeyAvailable() : false;
+    hasEnrolledPasskey = false;
+
+    if (isAuthoritative && biometricsOn && hasPasskey) {
+      const householdCode = String(
+        store.getState().household?.syncCode || ledgerClient.getActiveHouseholdCode() || ''
+      ).trim().toUpperCase();
+      try {
+        // Any parent's passkey for this site can unlock here (not only this device user's own).
+        const { householdPasskeyCount } = await fetchPasskeys({ rpId: getCurrentRpId(), code: householdCode || undefined });
+        hasEnrolledPasskey = householdPasskeyCount > 0;
+      } catch {
+        hasEnrolledPasskey = false;
+      }
+    }
+
+    const { allowFingerprint, allowPin } = resolveParentLockGates(settings, isAuthoritative && hasPasskey && hasEnrolledPasskey);
     const firstTimeSetup = isFirstTimePinSetup(settings);
 
     activeAuthTab = firstTimeSetup && allowPin ? 'pin' : (allowFingerprint ? 'fingerprint' : 'pin');
@@ -375,7 +399,10 @@ export function attachParentLockListeners() {
       passkeyStatusMsg = '';
       store.notify();
       try {
-        const result = await authenticateWithPasskey();
+        const householdCode = String(
+          store.getState().household?.syncCode || ledgerClient.getActiveHouseholdCode() || ''
+        ).trim().toUpperCase();
+        const result = await authenticateWithPasskey({ code: householdCode || undefined });
         if (result && result.unlocked) {
           Sound.fanfare();
           isOpen = false;
@@ -388,7 +415,10 @@ export function attachParentLockListeners() {
         console.warn('Passkey auth error:', err);
         Sound.hit();
         isVerifying = false;
-        const { allowPin } = resolveParentLockGates(store.getState().parentSettings || {}, hasPasskey);
+        const { allowPin } = resolveParentLockGates(
+          store.getState().parentSettings || {},
+          !isLegacyLedger() && hasPasskey && hasEnrolledPasskey
+        );
         passkeyStatusMsg = err?.message || (allowPin ? 'Fingerprint scan failed or was cancelled. Try your PIN.' : 'Fingerprint scan failed or was cancelled. Try again.');
         store.notify();
       }

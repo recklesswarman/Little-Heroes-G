@@ -3,7 +3,7 @@
   "scripts": {
     "lint": "eslint .",
     "build": "tsc",
-    "test": "npm run build && node --test test/updateCompanionSettings.test.mjs",
+    "test": "npm run build && node --test test/updateCompanionSettings.test.mjs test/petCompanion.test.mjs && node ../scratch/verify_subagents_auth_cooldown.mjs",
     "build:watch": "tsc --watch",
     "serve": "npm run build && firebase emulators:start --only functions",
     "shell": "npm run build && firebase functions:shell",
@@ -17,17 +17,14 @@
   "main": "lib/index.js",
   "dependencies": {
     "@google/genai": "^2.23.0",
-    "express": "^5.2.1",
-    "firebase-admin": "^14.4.0",
+    "express": "^5.3.0",
+    "firebase-admin": "^14.6.0",
     "firebase-functions": "^7.4.0"
   },
   "devDependencies": {
     "@eslint/js": "^9.0.0",
     "@types/express": "^5.0.6",
-    "@typescript-eslint/eslint-plugin": "^8.26.0",
-    "@typescript-eslint/parser": "^8.26.0",
     "eslint": "^9.0.0",
-    "eslint-plugin-import": "^2.31.0",
     "globals": "^15.15.0",
     "typescript": "^5.7.3",
     "typescript-eslint": "^8.26.0"

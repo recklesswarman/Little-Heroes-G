@@ -13,35 +13,47 @@
  */
 
 import { store } from '../state/store.js';
-import { renderTabList, attachTabListKeyboard } from '../utils/ariaControls.js';
+import { registerCatalog } from '../state/storeCatalogs.js';
+import { renderTabList, attachTabListKeyboard, announceStatus } from '../utils/ariaControls.js';
 import { mathVisualSvg } from '../../shared/mathVisuals.js';
 import { Sound } from '../audio/sfx.js';
 import { escapeHtml } from '../utils/escapeHtml.js';
 import { renderAccessibleImage } from '../utils/formFieldHelpers.js';
 import {
   WORLD_BIOMES,
+  PATH_OF_VALOR_WAYPOINTS,
   SECRET_SHRINES,
   TOY_BOX_ENTITIES,
   LANDMARK_ARCHETYPES,
   SEASONS_DATA
 } from '../data/worldMapData.js';
+import * as dynamicWaypointsMod from '../utils/dynamicWaypoints.js';
+
+registerCatalog('worldMap', {
+  WORLD_BIOMES,
+  PATH_OF_VALOR_WAYPOINTS,
+  SECRET_SHRINES,
+  TOY_BOX_ENTITIES,
+  LANDMARK_ARCHETYPES,
+  SEASONS_DATA
+});
+registerCatalog('dynamicWaypoints', dynamicWaypointsMod);
 import { WorldAdventureMapCanvas } from '../components/WorldAdventureMapCanvas.js';
-import { ADVENTURE_GAMES, getGameChallenges, shuffleChallenges } from '../data/learningGamesData.js';
+import { ADVENTURE_GAMES, getGameChallenges, shuffleChallenges, createAdaptiveGameSession } from '../data/learningGamesData.js';
+import { getSkillKey } from '../services/adaptiveMasteryEngine.js';
+import { STANDARD_DESCRIPTIONS } from '../data/gradeLevelSkillsData.js';
 import { geminiLiveService } from '../services/geminiLiveService.js';
 import { renderRexAvatarSvg } from '../components/LiveRexWidget.js';
 import { voicePrompts } from '../utils/voicePrompts.js';
 import confetti from 'canvas-confetti';
 import { renderReadAlongPanel, attachReadAlongPanel, stopReadAlong } from './readAlongPanel.js';
+import { renderIcon, renderIconButton } from '../utils/icon.js';
 
 let activeCanvasInstance = null;
 let activeMiniGame = null;
 let currentMiniGameIdx = 0;
-// A shuffled copy of the active mini-game's challenge array, computed once
-// per session at launch so repeated play-throughs of the same realm/tier
-// don't show the exact same question order every time. Render and the
-// answer-click handler both read this single cached copy so their indices
-// never drift apart.
 let activeChallengeSet = null;
+let activeAdaptiveSession = null;
 let selectedModalWaypoint = null;
 let selectedModalLandmark = null;
 
@@ -67,60 +79,90 @@ export function renderWorldAdventureMapView() {
     if (requestedGame) {
       activeMiniGame = requestedGame;
       currentMiniGameIdx = 0;
-      activeChallengeSet = shuffleChallenges(getGameChallenges(requestedGame, kidDifficulty));
+      activeAdaptiveSession = createAdaptiveGameSession(
+        requestedGame,
+        kidDifficulty,
+        store.getHeroGameProgress(hero?.id),
+        { autoAdaptive: store.isHeroAutoAdaptive(hero?.id) }
+      );
+      activeChallengeSet = activeAdaptiveSession.queue;
     }
   }
 
   // 1. IF PLAYING AN ADVENTURE MINI-GAME (Phonics, Math, etc.)
   if (activeMiniGame) {
-    const challenges = activeChallengeSet || getGameChallenges(activeMiniGame, kidDifficulty);
-    const challenge = challenges[currentMiniGameIdx] || challenges[0];
+    const challenges = activeAdaptiveSession ? activeAdaptiveSession.queue : (activeChallengeSet || getGameChallenges(activeMiniGame, kidDifficulty));
+    const idx = activeAdaptiveSession ? activeAdaptiveSession.index : currentMiniGameIdx;
+    const challenge = activeAdaptiveSession ? activeAdaptiveSession.getCurrentChallenge() : (challenges[idx] || challenges[0]);
+    const activeHint = activeAdaptiveSession?.activeHint || null;
+    const tierShiftMsg = activeAdaptiveSession?.tierShiftMessage || '';
+    const isStretch = Boolean(challenge?._isStretch);
+    const isReview = Boolean(challenge?._isReview);
+    const isSupport = Boolean(challenge?._isSupport);
+    const stdCode = challenge?.standard || null;
 
     return `
       <div class="max-w-2xl mx-auto px-4 pt-4 pb-32 flex flex-col gap-5 animate-fade-in select-none">
         
         <!-- Header -->
-        <div class="flex items-center justify-between">
+        <div class="flex items-center justify-between gap-2 flex-wrap">
           <button id="world-game-exit-btn" class="bg-surface-container hover:bg-surface-bright text-on-surface-variant font-headline text-xs font-bold px-4 py-2.5 rounded-2xl border-2 border-surface-container-highest flex items-center gap-1.5 chunky-btn-sm active:scale-95">
-            <span class="material-symbols-outlined text-base">arrow_back</span> Return to World Map
+            ${renderIcon('arrow_back', { className: 'text-base' })} Return to World Map
           </button>
-          <div class="flex items-center gap-2">
-            <span class="text-xs font-black uppercase text-[#f39c12]">${activeMiniGame.subject}</span>
-            <span class="bg-surface-container-high px-3 py-1 rounded-full text-xs font-bold text-primary border border-primary/30">
-              Challenge ${currentMiniGameIdx + 1} / ${challenges.length}
+          <div class="flex items-center gap-2 flex-wrap">
+            <span class="text-xs font-black uppercase text-amber-400">${escapeHtml(activeMiniGame.subject)}</span>
+            ${stdCode ? `<span class="hidden sm:inline bg-cyan-500/15 text-cyan-300 px-2.5 py-0.5 rounded-full text-[10px] font-extrabold border border-cyan-400/40" title="${escapeHtml(STANDARD_DESCRIPTIONS[stdCode] || '')}">${escapeHtml(stdCode)}</span>` : ''}
+            <span class="bg-[#131d2e] px-3 py-1 rounded-full text-xs font-bold text-emerald-400 border border-emerald-500/40">
+              Challenge ${idx + 1} / ${challenges.length}
             </span>
           </div>
         </div>
 
         <!-- Question Arena Card -->
-        <div class="bg-[#09141e] rounded-4xl p-6 sm:p-8 border-4 border-surface-container-highest shadow-[0_12px_0_0_#050f18] flex flex-col gap-6 text-center relative overflow-hidden">
+        <div class="bg-[#0b121e] rounded-4xl p-6 sm:p-8 border-4 border-slate-800 shadow-[0_12px_0_0_#050f18] flex flex-col gap-5 text-center relative overflow-hidden">
           <div class="flex items-center justify-center gap-3">
-            <div class="w-14 h-14 rounded-2xl flex items-center justify-center text-3xl shadow-md border-2 border-surface-bright" style="background-color: ${activeMiniGame.color}25; color: ${activeMiniGame.color};">
-              <span class="material-symbols-outlined text-3xl">${activeMiniGame.icon}</span>
+            <div class="w-14 h-14 rounded-2xl flex items-center justify-center text-3xl shadow-md border border-cyan-400/40" style="background-color: ${activeMiniGame.color}25; color: ${activeMiniGame.color};">
+              ${renderIcon(activeMiniGame.icon, { className: 'text-3xl' })}
             </div>
             <div class="flex flex-col text-left">
-              <h2 class="font-headline text-xl font-black text-white">${activeMiniGame.title}</h2>
-              <p class="text-xs text-slate-300 font-bold">${activeMiniGame.desc}</p>
+              <div class="flex items-center gap-2 flex-wrap">
+                <h2 class="font-headline text-xl font-black text-white">${activeMiniGame.title}</h2>
+                ${isStretch ? `<span class="bg-cyan-500/15 border border-cyan-400/40 text-cyan-300 text-[10px] font-extrabold uppercase px-2 py-0.5 rounded-full">⚡ Stretch</span>` : ''}
+                ${isReview ? `<span class="bg-amber-500/15 border border-amber-400/40 text-amber-300 text-[10px] font-extrabold uppercase px-2 py-0.5 rounded-full">🔄 Review</span>` : ''}
+                ${isSupport ? `<span class="bg-emerald-500/15 border border-emerald-400/40 text-emerald-300 text-[10px] font-extrabold uppercase px-2 py-0.5 rounded-full">🌱 Guided</span>` : ''}
+              </div>
+              <p class="text-xs text-slate-300 font-bold">${escapeHtml(tierShiftMsg || activeMiniGame.desc)}</p>
             </div>
           </div>
 
           ${activeMiniGame.mode === 'read-along'
-            ? `<div class="bg-[#0f2334] rounded-3xl p-6 border-2 border-surface-container-highest shadow-inner">
-                ${renderReadAlongPanel(challenge, kidDifficulty)}
+            ? `<div class="bg-[#121c2e] rounded-3xl p-6 border-2 border-slate-800 shadow-inner">
+                ${renderReadAlongPanel(challenge, activeAdaptiveSession?.currentTier || kidDifficulty)}
               </div>`
             : `
-          <div class="bg-[#0f2334] rounded-3xl p-6 border-2 border-surface-container-highest shadow-inner">
-            <p class="kid-read font-headline text-xl sm:text-2xl font-black text-primary-container leading-snug">
-              ${challenge.question}
+          <div class="bg-[#121c2e] rounded-3xl p-6 border-2 border-slate-800 shadow-inner">
+            <p class="kid-read font-headline text-xl sm:text-2xl font-black text-emerald-300 leading-snug">
+              ${escapeHtml(challenge.question)}
             </p>
             ${challenge.visual ? `<div class="mt-4 flex justify-center" data-math-picture>${mathVisualSvg(challenge.visual)}</div>` : ''}
           </div>
 
+          ${activeHint ? `
+          <div data-quiz-hint-banner class="bg-amber-500/10 border-2 border-amber-400/50 rounded-2xl p-4 text-left flex items-start gap-3 animate-fade-in">
+            <div class="w-9 h-9 rounded-xl bg-amber-500/20 border border-amber-400/40 text-amber-300 flex items-center justify-center shrink-0">
+              ${renderIcon('lightbulb', { className: 'text-xl' })}
+            </div>
+            <div class="min-w-0">
+              <span class="block text-[10px] font-extrabold uppercase tracking-wider text-amber-300">Rex's Hint — Try Again!</span>
+              <p class="text-sm font-bold text-slate-100 mt-0.5">${escapeHtml(activeHint)}</p>
+            </div>
+          </div>` : ''}
+
           <div class="grid grid-cols-1 gap-3" id="world-mini-game-options">
-            ${challenge.options.map((opt, idx) => `
-              <button data-opt-idx="${idx}" class="world-game-opt-btn bg-[#162a3b] hover:bg-[#1f384d] text-white font-headline text-base font-black py-4 px-6 rounded-2xl border-2 border-surface-container-highest flex items-center justify-between active:scale-98 transition-all hover:border-primary-container">
-                <span class="kid-read text-lg">${opt}</span>
-                <span class="w-7 h-7 rounded-full bg-[#09141e] flex items-center justify-center text-xs text-slate-300">${String.fromCharCode(65 + idx)}</span>
+            ${challenge.options.map((opt, optIndex) => `
+              <button data-opt-idx="${optIndex}" class="world-game-opt-btn bg-[#131d2e] hover:bg-[#1a2842] text-white font-headline text-base font-black py-4 px-6 rounded-2xl border-2 border-slate-700/80 flex items-center justify-between active:scale-98 transition-all hover:border-cyan-400/60">
+                <span class="kid-read text-lg">${escapeHtml(opt)}</span>
+                <span class="w-7 h-7 rounded-full bg-[#0b121e] flex items-center justify-center text-xs text-slate-300">${String.fromCharCode(65 + optIndex)}</span>
               </button>
             `).join('')}
           </div>
@@ -139,7 +181,7 @@ export function renderWorldAdventureMapView() {
         <div>
           <div class="flex items-center gap-2">
             <h1 class="font-headline text-2xl sm:text-3xl font-black text-white flex items-center gap-2">
-              <span class="material-symbols-outlined text-primary-container text-3xl" style="font-variation-settings: 'FILL' 1;">explore</span>
+              ${renderIcon('explore', { className: 'text-primary-container text-3xl', filled: true })}
               World Adventure Map
             </h1>
             <span class="text-[10px] font-black uppercase px-2.5 py-0.5 rounded-full border bg-primary/20 text-primary border-primary/30">
@@ -160,7 +202,7 @@ export function renderWorldAdventureMapView() {
             <div class="flex flex-col">
               <span class="text-[9px] font-black uppercase text-slate-300">${escapeHtml(activePet.name)}</span>
               <span class="font-headline text-[11px] font-black text-[#f39c12] flex items-center gap-0.5">
-                <span class="material-symbols-outlined text-xs">bolt</span> ${activePet.energy || 85}%
+                ${renderIcon('bolt', { className: 'text-xs' })} ${activePet.energy || 85}%
               </span>
             </div>
           </div>
@@ -190,7 +232,7 @@ export function renderWorldAdventureMapView() {
                 : 'text-slate-300 hover:text-white hover:bg-surface-container-high/40'
             }`,
             content: `
-          <span class="material-symbols-outlined text-base sm:text-lg" style="font-variation-settings: 'FILL' 1;">route</span>
+          ${renderIcon('route', { className: 'text-base sm:text-lg', filled: true })}
           <span>TODAY'S PATH (${dynamicWaypoints.length} ${dynamicWaypoints.length === 1 ? 'STOP' : 'STOPS'})</span>
         `
           },
@@ -205,7 +247,7 @@ export function renderWorldAdventureMapView() {
                 : 'text-slate-300 hover:text-white hover:bg-surface-container-high/40'
             }`,
             content: `
-          <span class="material-symbols-outlined text-base sm:text-lg" style="font-variation-settings: 'FILL' 1;">public</span>
+          ${renderIcon('public', { className: 'text-base sm:text-lg', filled: true })}
           <span>3D ADVENTURE ISLAND</span>
         `
           }
@@ -236,6 +278,125 @@ function getTimeOfDayDefault() {
   return 'bedtime';
 }
 
+function renderAdaptiveMasteryHub(hero) {
+  const recData = store.getRecommendedQuestForHero(hero?.id);
+  const recommended = recData?.recommended;
+  const gradeAlignedIds = new Set(ADVENTURE_GAMES.filter(g => g.gradeAligned).map(g => g.id));
+  const realms = (recData?.realms || []).filter((r) => gradeAlignedIds.has(r.gameId) || !r.gradeAligned);
+  const autoAdaptive = store.isHeroAutoAdaptive(hero?.id);
+
+  // Compute SVG ring dashoffset for 2*pi*26 = 163.36
+  const recPct = recommended ? recommended.masteryPercent : 0;
+  const circumference = 163.36;
+  const dashOffset = (circumference * (1 - recPct / 100)).toFixed(2);
+
+  const renderStars = (count) => {
+    return [1, 2, 3].map((n) => `
+      ${renderIcon('star', { className: `text-base ${n <= count ? 'text-amber-400' : 'text-slate-700'}`, filled: true })}
+    `).join('');
+  };
+
+  const getMasteryTone = (pct) => {
+    if (pct >= 80) return { text: 'text-emerald-400', bar: 'bg-emerald-400' };
+    if (pct >= 65) return { text: 'text-cyan-400', bar: 'bg-cyan-400' };
+    return { text: 'text-amber-400', bar: 'bg-amber-400' };
+  };
+
+  return `
+    <!-- RECOMMENDED NEXT QUEST HERO CARD (STRICT EXPLORER PALETTE) -->
+    ${recommended ? `
+    <section class="bg-[#121c2e] border border-emerald-500/50 rounded-3xl p-5 sm:p-6 shadow-[0_0_24px_-4px_rgba(34,197,94,0.22)] flex flex-col gap-4" data-purpose="recommended-next-quest">
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <span class="text-xs font-extrabold tracking-wider uppercase text-emerald-400">
+          Recommended Next Quest
+        </span>
+        <div class="flex flex-wrap items-center gap-2">
+          <span class="bg-cyan-500/15 border border-cyan-400/40 text-cyan-300 text-[11px] font-extrabold tracking-wide uppercase px-2.5 py-0.5 rounded-full">
+            ${autoAdaptive ? 'AUTO-ADAPTIVE' : 'MANUAL LEVEL'}
+          </span>
+          ${recommended.isDue ? `
+          <span class="bg-amber-500/15 border border-amber-400/40 text-amber-300 text-[11px] font-extrabold tracking-wide uppercase px-2.5 py-0.5 rounded-full">
+            DUE FOR REVIEW
+          </span>` : `
+          <span class="bg-emerald-500/15 border border-emerald-400/40 text-emerald-300 text-[11px] font-extrabold tracking-wide uppercase px-2.5 py-0.5 rounded-full">
+            NEXT GROWTH STEP
+          </span>`}
+        </div>
+      </div>
+
+      <div class="flex flex-col lg:flex-row lg:items-center justify-between gap-5">
+        <div class="flex items-center gap-4 sm:gap-5">
+          <div class="w-14 h-14 sm:w-16 sm:h-16 rounded-2xl bg-cyan-500/15 border border-cyan-400/40 flex items-center justify-center text-cyan-300 shrink-0">
+            ${renderIcon(recommended.icon, { className: 'text-3xl' })}
+          </div>
+          <div class="min-w-0">
+            <h2 class="font-headline text-xl sm:text-2xl font-bold text-white leading-snug">
+              ${escapeHtml(recommended.title)}
+            </h2>
+            <p class="text-xs sm:text-sm text-slate-300 mt-0.5">
+              Focus Skill: <span class="text-cyan-300 font-semibold">${escapeHtml(recommended.focusLabel)}</span>
+            </p>
+          </div>
+          <div aria-label="${recPct} percent mastery" class="hidden sm:flex items-center justify-center relative w-16 h-16 shrink-0 ml-2">
+            <svg class="w-16 h-16 -rotate-90" viewBox="0 0 64 64">
+              <circle cx="32" cy="32" fill="none" r="26" stroke="#1e293b" stroke-width="6"></circle>
+              <circle cx="32" cy="32" fill="none" r="26" stroke="#22c55e" stroke-dasharray="${circumference}" stroke-dashoffset="${dashOffset}" stroke-linecap="round" stroke-width="6"></circle>
+            </svg>
+            <span class="absolute text-xs font-extrabold text-emerald-300">${recPct}%</span>
+          </div>
+        </div>
+
+        <div class="flex items-center justify-between sm:justify-end gap-4">
+          <span class="sm:hidden inline-flex items-center px-3 py-1 rounded-full bg-emerald-500/15 border border-emerald-500/40 text-emerald-300 text-xs font-extrabold">
+            ${recPct}% Mastery
+          </span>
+          <button type="button" data-launch-game="${recommended.gameId}" class="w-full sm:w-auto inline-flex items-center justify-center gap-2.5 bg-[#22c55e] hover:bg-[#16a34a] active:scale-[0.99] text-[#052e16] font-headline font-extrabold text-sm sm:text-base px-6 py-3.5 rounded-2xl transition-all shadow-lg shadow-emerald-500/20 cursor-pointer">
+            ${renderIcon('play_circle', { className: 'text-xl', filled: true })}
+            <span>Play Adaptive Quest</span>
+          </button>
+        </div>
+      </div>
+    </section>
+    ` : ''}
+
+    <!-- YOUR MASTERY REALMS 3-COLUMN GRID -->
+    <section class="space-y-4 pt-1" data-purpose="mastery-realms-section">
+      <div class="flex flex-col sm:flex-row sm:items-end justify-between gap-1">
+        <h2 class="font-headline text-lg sm:text-xl font-bold text-white">Your Mastery Realms</h2>
+        <p class="text-xs font-medium text-slate-400">Sorted by what helps you grow next</p>
+      </div>
+
+      <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+        ${realms.map((r) => {
+          const tone = getMasteryTone(r.masteryPercent);
+          return `
+            <button type="button" data-launch-game="${r.gameId}" data-purpose="realm-card" class="bg-[#131d2e] border border-slate-800 hover:border-cyan-400/40 rounded-2xl p-5 flex flex-col justify-between gap-4 text-left transition-all hover:-translate-y-0.5 active:scale-[0.99] cursor-pointer">
+              <div class="flex items-start justify-between gap-3 w-full">
+                <div class="min-w-0">
+                  <h3 class="font-headline text-base font-bold text-white leading-snug truncate">${escapeHtml(r.title)}</h3>
+                  ${r.isDue ? `<span class="inline-block mt-1 text-[10px] font-extrabold uppercase tracking-wide text-amber-300 bg-amber-500/15 border border-amber-400/30 px-2 py-0.5 rounded-full">Due for review</span>` : ''}
+                </div>
+                <span class="text-xs font-extrabold ${tone.text} shrink-0">${r.masteryPercent}%</span>
+              </div>
+              <div class="space-y-3 w-full">
+                <div class="w-full h-2.5 bg-slate-800 rounded-full overflow-hidden">
+                  <div class="h-full ${tone.bar} rounded-full transition-all" style="width: ${r.masteryPercent}%;"></div>
+                </div>
+                <div class="flex items-center justify-between text-xs">
+                  <div aria-label="${r.stars} of 3 stars" class="flex items-center gap-0.5">
+                    ${renderStars(r.stars)}
+                  </div>
+                  <span class="text-slate-400 font-semibold">${r.stars} of 3 stars</span>
+                </div>
+              </div>
+            </button>
+          `;
+        }).join('')}
+      </div>
+    </section>
+  `;
+}
+
 function getCategoryMeta(category) {
   switch (category) {
     case 'morning':
@@ -252,13 +413,16 @@ function getCategoryMeta(category) {
 }
 
 function renderSourceTag(wp) {
+  const tags = [];
+  if (wp?.isPriorityFocus) {
+    tags.push(`<span class="px-1.5 py-0.2 rounded-full text-[9px] font-extrabold bg-emerald-500/20 text-emerald-300 border border-emerald-400/45" data-priority-focus="true">PRIORITY FOCUS</span>`);
+  }
   if (wp?.sourceType === 'calendar') {
-    return `<span class="px-1.5 py-0.2 rounded-full text-[9px] font-extrabold bg-amber-500/15 text-amber-300 border border-amber-400/40">CALENDAR TONIGHT</span>`;
+    tags.push(`<span class="px-1.5 py-0.2 rounded-full text-[9px] font-extrabold bg-amber-500/15 text-amber-300 border border-amber-400/40">CALENDAR TONIGHT</span>`);
+  } else if (wp?.sourceType === 'custom') {
+    tags.push(`<span class="px-1.5 py-0.2 rounded-full text-[9px] font-extrabold bg-cyan-500/15 text-cyan-300 border border-cyan-400/40">CUSTOM</span>`);
   }
-  if (wp?.sourceType === 'custom') {
-    return `<span class="px-1.5 py-0.2 rounded-full text-[9px] font-extrabold bg-cyan-500/15 text-cyan-300 border border-cyan-400/40">CUSTOM</span>`;
-  }
-  return '';
+  return tags.join(' ');
 }
 
 function renderTodaysPathTab(hero, activePet, mapState, waypoints = []) {
@@ -273,7 +437,7 @@ function renderTodaysPathTab(hero, activePet, mapState, waypoints = []) {
       <div class="bg-linear-to-r from-[#0e2a20] via-[#0b1f22] to-[#09141e] border-3 border-primary-container/70 rounded-3xl p-5 shadow-[0_8px_0_0_#050f18] flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4" data-all-clear-banner="true">
         <div class="flex items-center gap-3.5">
           <div class="w-14 h-14 rounded-2xl bg-primary-container/20 border-2 border-primary-container flex items-center justify-center text-primary-container shrink-0 shadow-inner">
-            <span class="material-symbols-outlined text-3xl" style="font-variation-settings: 'FILL' 1;">emoji_events</span>
+            ${renderIcon('emoji_events', { className: 'text-3xl', filled: true })}
           </div>
           <div class="flex flex-col">
             <div class="flex items-center gap-2 flex-wrap">
@@ -298,7 +462,7 @@ function renderTodaysPathTab(hero, activePet, mapState, waypoints = []) {
 
         <div class="flex items-center gap-2 w-full sm:w-auto">
           <button id="path-explore-island-btn" class="w-full sm:w-auto px-5 py-3 rounded-2xl bg-linear-to-r from-[#00d2d3] to-[#01a3a4] text-surface-container-lowest font-headline font-black text-xs sm:text-sm tracking-wide shadow-[0_4px_0_0_#065261] active:translate-y-1 active:shadow-none flex items-center justify-center gap-2 cursor-pointer">
-            <span class="material-symbols-outlined text-base">public</span>
+            ${renderIcon('public', { className: 'text-base' })}
             <span>EXPLORE 3D ISLAND</span>
           </button>
         </div>
@@ -309,7 +473,7 @@ function renderTodaysPathTab(hero, activePet, mapState, waypoints = []) {
       <div class="bg-linear-to-r from-[#122838] via-[#0b1b26] to-[#09141e] border-3 border-primary-container/60 rounded-3xl p-5 shadow-[0_8px_0_0_#050f18] flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
         <div class="flex items-center gap-3.5">
           <div class="w-14 h-14 rounded-2xl bg-primary-container/20 border-2 border-primary-container flex items-center justify-center text-primary-container shrink-0 shadow-inner">
-            <span class="material-symbols-outlined text-3xl" style="font-variation-settings: 'FILL' 1;">${escapeHtml(nextWaypoint.icon)}</span>
+            ${renderIcon(nextWaypoint.icon, { className: 'text-3xl', filled: true })}
           </div>
           <div class="flex flex-col">
             <div class="flex items-center gap-2 flex-wrap">
@@ -323,7 +487,7 @@ function renderTodaysPathTab(hero, activePet, mapState, waypoints = []) {
               ${renderSourceTag(nextWaypoint)}
               ${nextNeedsRedo ? `
                 <span class="text-[10px] font-black uppercase px-2 py-0.5 rounded-md bg-amber-500/20 text-amber-300 border border-amber-500/40 flex items-center gap-1">
-                  <span class="material-symbols-outlined text-xs">restart_alt</span> Needs Redo: Try again today!
+                  ${renderIcon('restart_alt', { className: 'text-xs' })} Needs Redo: Try again today!
                 </span>
               ` : ''}
             </div>
@@ -335,7 +499,7 @@ function renderTodaysPathTab(hero, activePet, mapState, waypoints = []) {
         <div class="flex items-center gap-2 w-full sm:w-auto">
           ${nextWaypoint.linkedBossId ? `
             <button id="path-launch-boss-btn" class="w-full sm:w-auto px-5 py-3 rounded-2xl bg-linear-to-r from-red-600 to-amber-600 text-white font-headline font-black text-xs sm:text-sm tracking-wide shadow-[0_4px_0_0_#4a0008] active:translate-y-1 active:shadow-none flex items-center justify-center gap-2 cursor-pointer animate-pulse">
-              <span class="material-symbols-outlined text-base">swords</span>
+              ${renderIcon('swords', { className: 'text-base' })}
               <span>BATTLE BOSS!</span>
             </button>
           ` : (nextWaypoint.isBedtimeStory || nextWaypoint.id === 'wp_bedtime') ? `
@@ -345,7 +509,7 @@ function renderTodaysPathTab(hero, activePet, mapState, waypoints = []) {
             </button>
           ` : `
             <button data-complete-waypoint="${escapeHtml(nextWaypoint.id)}" class="w-full sm:w-auto px-5 py-3 rounded-2xl bg-linear-to-r from-primary-container to-[#27ae60] text-surface-container-lowest font-headline font-black text-xs sm:text-sm tracking-wide shadow-[0_4px_0_0_#145237] active:translate-y-1 active:shadow-none flex items-center justify-center gap-2 cursor-pointer">
-              <span class="material-symbols-outlined text-base">${nextNeedsRedo ? 'restart_alt' : 'check_circle'}</span>
+              ${renderIcon(nextNeedsRedo ? 'restart_alt' : 'check_circle', { className: 'text-base' })}
               <span>${nextNeedsRedo ? 'REDO HABIT' : 'COMPLETE HABIT'}</span>
             </button>
           `}
@@ -355,6 +519,8 @@ function renderTodaysPathTab(hero, activePet, mapState, waypoints = []) {
 
   return `
     <div id="world-map-tabpanel-path" role="tabpanel" aria-labelledby="tab-btn-path" class="flex flex-col gap-5 animate-fade-in">
+      ${renderAdaptiveMasteryHub(hero)}
+
       ${bannerHtml}
 
       <!-- SEQUENTIAL ROUTINE STOPS LIST -->
@@ -391,9 +557,9 @@ function renderTodaysPathTab(hero, activePet, mapState, waypoints = []) {
                 }">
                   ${
                     needsRedo
-                      ? '<span class="material-symbols-outlined font-black">restart_alt</span>'
+                      ? renderIcon('restart_alt', { className: 'font-black' })
                       : isDone
-                      ? '<span class="material-symbols-outlined font-black">check</span>'
+                      ? renderIcon('check', { className: 'font-black' })
                       : `<span class="font-headline font-black">${wp.stepNumber}</span>`
                   }
                 </div>
@@ -405,7 +571,7 @@ function renderTodaysPathTab(hero, activePet, mapState, waypoints = []) {
                     ${renderSourceTag(wp)}
                     ${needsRedo ? `
                       <span class="text-[9px] font-black uppercase px-2 py-0.2 rounded-md bg-amber-500/20 text-amber-300 border border-amber-500/40 flex items-center gap-1">
-                        <span class="material-symbols-outlined text-[11px]">restart_alt</span> Needs Redo
+                        ${renderIcon('restart_alt', { className: 'text-[11px]' })} Needs Redo
                       </span>
                     ` : ''}
                   </div>
@@ -420,37 +586,12 @@ function renderTodaysPathTab(hero, activePet, mapState, waypoints = []) {
                 </div>
               </div>
 
-              <button data-view-waypoint="${escapeHtml(wp.id)}" class="bg-[#1b3d58] hover:bg-[#255073] text-white p-2.5 rounded-xl border border-surface-container-highest chunky-btn-sm active:scale-95 shrink-0" title="Inspect Stop">
-                <span class="material-symbols-outlined text-base">arrow_forward</span>
-              </button>
+              ${renderIconButton({ icon: 'arrow_forward', label: `Inspect stop: ${wp.title || wp.id}`, className: 'bg-[#1b3d58] hover:bg-[#255073] text-white p-2.5 rounded-xl border border-surface-container-highest chunky-btn-sm active:scale-95 shrink-0', title: 'Inspect Stop', attrs: { 'data-view-waypoint': wp.id }, iconClass: 'text-base' })}
             </div>
           `;
         }).join('')}
       </div>
       ` : ''}
-
-      <!-- LEARNING ADVENTURES REALMS SHORTCUT CARDS -->
-      <div class="mt-4 bg-[#09141e] rounded-3xl p-5 border-3 border-surface-container-highest shadow-md flex flex-col gap-3">
-        <div class="flex items-center justify-between">
-          <div class="flex items-center gap-2">
-            <span class="material-symbols-outlined text-[#f39c12]">school</span>
-            <span class="font-headline font-black text-sm text-white">Pet Learning Mini-Games</span>
-          </div>
-          <span class="text-[11px] font-bold text-slate-300">Earn +25 Tokens per game!</span>
-        </div>
-
-        <div class="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
-          ${[...ADVENTURE_GAMES.filter(g => g.gradeAligned), ...ADVENTURE_GAMES.filter(g => !g.gradeAligned).slice(0, 3)].map(g => `
-            <button data-launch-game="${g.id}" class="bg-[#0f2334] hover:bg-[#16334a] p-3 rounded-2xl border-2 border-surface-container-highest flex items-center gap-2.5 text-left active:scale-95 transition-all">
-              <span class="material-symbols-outlined text-2xl text-primary-container">${g.icon}</span>
-              <div class="flex flex-col min-w-0">
-                <span class="font-headline text-xs font-black text-white truncate">${g.title}</span>
-                <span class="text-[10px] text-slate-400 font-bold">${g.subject}</span>
-              </div>
-            </button>
-          `).join('')}
-        </div>
-      </div>
 
     </div>
   `;
@@ -493,7 +634,7 @@ function renderIslandSandboxTab(hero, activePet, mapState, timeOfDay) {
           <button id="island-toggle-lullaby-btn" class="px-3 py-1.5 rounded-xl font-headline text-xs font-black flex items-center gap-1.5 chunky-btn-sm transition-all ${
             isLullabyActive ? 'bg-[#ffb961] text-surface-container-lowest shadow-sm' : 'bg-surface-container-high text-slate-300 hover:text-white'
           }">
-            <span class="material-symbols-outlined text-sm">music_note</span>
+            ${renderIcon('music_note', { className: 'text-sm' })}
             <span>${isLullabyActive ? 'Lullaby Playing' : 'Play Lullaby'}</span>
           </button>
 
@@ -505,7 +646,7 @@ function renderIslandSandboxTab(hero, activePet, mapState, timeOfDay) {
 
           <!-- Recenter Camera -->
           <button id="island-recenter-cam-btn" class="bg-surface-container-high hover:bg-surface-bright text-white px-3 py-1.5 rounded-xl font-headline text-xs font-black flex items-center gap-1 chunky-btn-sm active:scale-95">
-            <span class="material-symbols-outlined text-sm">restart_alt</span>
+            ${renderIcon('restart_alt', { className: 'text-sm' })}
             <span>Reset View</span>
           </button>
         </div>
@@ -584,11 +725,11 @@ function renderLandmarkModal(landmark, hero) {
         <div class="bg-[#0f2334] rounded-2xl p-4 border-2 border-surface-container-highest flex flex-col gap-2.5 text-left">
           <div class="flex items-center justify-between">
             <span class="text-[10px] font-black uppercase text-[#ffb961] flex items-center gap-1">
-              <span class="material-symbols-outlined text-xs">auto_stories</span>
+              ${renderIcon('auto_stories', { className: 'text-xs' })}
               <span>Secret Landmark Lore</span>
             </span>
             <button id="modal-speak-lore-btn" class="bg-[#1b3d58] hover:bg-[#255073] text-white px-2.5 py-1 rounded-lg text-[10px] font-black flex items-center gap-1 active:scale-95 cursor-pointer">
-              <span class="material-symbols-outlined text-xs">volume_up</span>
+              ${renderIcon('volume_up', { className: 'text-xs' })}
               <span>Listen</span>
             </button>
           </div>
@@ -610,7 +751,7 @@ function renderLandmarkModal(landmark, hero) {
         </div>
 
         <button id="modal-claim-landmark-btn" class="w-full py-3.5 rounded-2xl bg-linear-to-r from-primary-container to-[#27ae60] text-surface-container-lowest font-headline font-black text-sm tracking-wide shadow-[0_4px_0_0_#145237] active:translate-y-1 active:shadow-none flex items-center justify-center gap-2 cursor-pointer">
-          <span class="material-symbols-outlined text-lg">celebration</span>
+          ${renderIcon('celebration', { className: 'text-lg' })}
           <span>EXPLORE & CLAIM BOUNTY</span>
         </button>
 
@@ -643,7 +784,7 @@ function renderWaypointModal(wp, hero) {
 
         <!-- Icon & Title -->
         <div class="w-16 h-16 rounded-2xl mx-auto flex items-center justify-center text-3xl shadow-inner border-2 border-surface-bright" style="background-color: ${wp.color}25; color: ${wp.color};">
-          <span class="material-symbols-outlined text-4xl">${escapeHtml(wp.icon)}</span>
+          ${renderIcon(wp.icon, { className: 'text-4xl' })}
         </div>
 
         <div class="flex flex-col gap-1">
@@ -657,7 +798,7 @@ function renderWaypointModal(wp, hero) {
 
         ${needsRedo ? `
           <div class="bg-amber-500/15 border-2 border-amber-500/40 rounded-2xl p-3 flex items-center justify-center gap-2 text-amber-300 font-headline text-xs font-black animate-pulse">
-            <span class="material-symbols-outlined text-base">restart_alt</span>
+            ${renderIcon('restart_alt', { className: 'text-base' })}
             <span>Needs Redo: Ready to retry and submit for parent sign-off!</span>
           </div>
         ` : ''}
@@ -686,7 +827,7 @@ function renderWaypointModal(wp, hero) {
         <div class="flex flex-col gap-2 pt-2">
           ${wp.linkedBossId ? `
             <button id="modal-boss-fight-btn" class="w-full py-4 rounded-2xl bg-linear-to-r from-red-600 to-amber-600 text-white font-headline text-base font-black tracking-wide shadow-[0_6px_0_0_#4a0008] active:translate-y-1 active:shadow-none flex items-center justify-center gap-2 cursor-pointer animate-pulse">
-              <span class="material-symbols-outlined text-2xl">swords</span>
+              ${renderIcon('swords', { className: 'text-2xl' })}
               <span>LAUNCH HYGIENE BOSS BATTLE!</span>
             </button>
           ` : wp.id === 'wp_bedtime' ? `
@@ -695,12 +836,12 @@ function renderWaypointModal(wp, hero) {
               <span>READ BEDTIME AI STORYBOOK</span>
             </button>
             <button id="modal-complete-chore-btn" class="w-full py-3 rounded-2xl bg-[#0f2334] text-slate-300 hover:text-white border border-surface-container-highest font-headline text-xs font-black tracking-wide flex items-center justify-center gap-2 cursor-pointer">
-              <span class="material-symbols-outlined text-base">${needsRedo ? 'restart_alt' : 'check_circle'}</span>
+              ${renderIcon(needsRedo ? 'restart_alt' : 'check_circle', { className: 'text-base' })}
               <span>${needsRedo ? 'REDO CHORE & COMPLETE' : isDone ? 'COMPLETED TODAY' : 'MARK CHORE COMPLETE WITHOUT STORY'}</span>
             </button>
           ` : `
             <button id="modal-complete-chore-btn" class="w-full py-4 rounded-2xl bg-linear-to-r from-primary-container to-[#27ae60] text-surface-container-lowest font-headline text-base font-black tracking-wide shadow-[0_6px_0_0_#145237] active:translate-y-1 active:shadow-none flex items-center justify-center gap-2 cursor-pointer">
-              <span class="material-symbols-outlined text-2xl">${needsRedo ? 'restart_alt' : 'check_circle'}</span>
+              ${renderIcon(needsRedo ? 'restart_alt' : 'check_circle', { className: 'text-2xl' })}
               <span>${needsRedo ? 'REDO CHORE & COMPLETE' : isDone ? 'COMPLETED TODAY' : 'MARK CHORE COMPLETE'}</span>
             </button>
           `}
@@ -973,40 +1114,75 @@ export function attachWorldAdventureMapListeners() {
     });
   }
 
-  // 5. Mini-game launcher
+  // 5. Mini-game launcher (uses adaptive mastery engine & spaced-repetition router)
   document.querySelectorAll('[data-launch-game]').forEach((btn) => {
     btn.addEventListener('click', () => {
       const gId = btn.getAttribute('data-launch-game');
       const game = ADVENTURE_GAMES.find(g => g.id === gId);
       if (game) {
         Sound.click();
-        const kidDiff = store.getState().selectedHero?.gameDifficulty || 'medium';
+        const hero = store.getState().selectedHero;
+        const kidDiff = hero?.gameDifficulty || 'medium';
         activeMiniGame = game;
         currentMiniGameIdx = 0;
-        activeChallengeSet = shuffleChallenges(getGameChallenges(game, kidDiff));
+        activeAdaptiveSession = createAdaptiveGameSession(
+          game,
+          kidDiff,
+          store.getHeroGameProgress(hero?.id),
+          { autoAdaptive: store.isHeroAutoAdaptive(hero?.id) }
+        );
+        activeChallengeSet = activeAdaptiveSession.queue;
         store.notify();
       }
     });
   });
 
-  // Read-Along: the child reads a sentence out loud; the panel calls back when they tap Next.
+  // Read-Along: the child reads a sentence out loud; the panel calls back on misses and passes.
   if (activeMiniGame?.mode === 'read-along') {
-    const kidDiff = store.getState().selectedHero?.gameDifficulty || 'medium';
-    const challenges = activeChallengeSet || getGameChallenges(activeMiniGame, kidDiff);
+    const hero = store.getState().selectedHero;
+    const kidDiff = activeAdaptiveSession?.currentTier || hero?.gameDifficulty || 'medium';
+    const currentChallenge = activeAdaptiveSession
+      ? activeAdaptiveSession.getCurrentChallenge()
+      : (activeChallengeSet || getGameChallenges(activeMiniGame, kidDiff))[currentMiniGameIdx];
     attachReadAlongPanel({
-      challenge: challenges[currentMiniGameIdx] || challenges[0],
+      challenge: currentChallenge,
       difficulty: kidDiff,
-      onPass: () => {
-        if (!activeMiniGame) return;
-        if (currentMiniGameIdx + 1 < challenges.length) {
-          currentMiniGameIdx++;
-          store.notify();
-          return;
+      onResult: (res) => {
+        if (!activeMiniGame || !currentChallenge) return;
+        const skillKey = currentChallenge._skillKey || getSkillKey(activeMiniGame, currentChallenge);
+        if (!res.passed) {
+          activeAdaptiveSession?.recordWrongAnswer();
+          store.recordSkillAttempt({ skillKey, firstTryCorrect: false, missedCount: 1 });
         }
-        store.awardWorldMapRewards(25, 20, `world_read_along_${activeMiniGame?.id || 'realm'}`);
+      },
+      onPass: (passInfo = {}) => {
+        if (!activeMiniGame) return;
+        const game = activeMiniGame;
+        if (activeAdaptiveSession) {
+          const outcome = activeAdaptiveSession.recordCorrectAnswer();
+          if (outcome.firstTry || passInfo.firstTry) {
+            store.recordSkillAttempt({ skillKey: outcome.skillKey, firstTryCorrect: true });
+          }
+          currentMiniGameIdx = activeAdaptiveSession.index;
+          if (!outcome.done) {
+            store.notify();
+            return;
+          }
+          store.recordAdventureGameMastery(game.id, outcome.score, outcome.maxScore);
+        } else {
+          const challenges = activeChallengeSet || getGameChallenges(game, kidDiff);
+          if (currentMiniGameIdx + 1 < challenges.length) {
+            currentMiniGameIdx++;
+            store.notify();
+            return;
+          }
+          store.recordAdventureGameMastery(game.id, challenges.length, challenges.length);
+        }
+        store.awardWorldMapRewards(25, 20, `world_read_along_${game.id || 'realm'}`);
         activeMiniGame = null;
         currentMiniGameIdx = 0;
         activeChallengeSet = null;
+        activeAdaptiveSession = null;
         store.showReward('Realm Challenge Cleared!', 'You earned +25 Coins & +20 XP!', 25, 10);
       }
     });
@@ -1019,6 +1195,7 @@ export function attachWorldAdventureMapListeners() {
       activeMiniGame = null;
       currentMiniGameIdx = 0;
       activeChallengeSet = null;
+      activeAdaptiveSession = null;
       store.notify();
     });
   }
@@ -1026,30 +1203,60 @@ export function attachWorldAdventureMapListeners() {
   document.querySelectorAll('.world-game-opt-btn').forEach((btn) => {
     btn.addEventListener('click', () => {
       if (!activeMiniGame) return;
-      const challenges = activeChallengeSet || getGameChallenges(activeMiniGame, store.getState().selectedHero?.gameDifficulty || 'medium');
-      const challenge = challenges[currentMiniGameIdx] || challenges[0];
+      const hero = store.getState().selectedHero;
+      const kidDiff = hero?.gameDifficulty || 'medium';
+      if (!activeAdaptiveSession) {
+        activeAdaptiveSession = createAdaptiveGameSession(
+          activeMiniGame,
+          kidDiff,
+          store.getHeroGameProgress(hero?.id),
+          { autoAdaptive: store.isHeroAutoAdaptive(hero?.id) }
+        );
+        activeChallengeSet = activeAdaptiveSession.queue;
+      }
+      const challenge = activeAdaptiveSession.getCurrentChallenge();
       const optIdx = parseInt(btn.getAttribute('data-opt-idx'), 10);
 
       if (optIdx === challenge.answer) {
         Sound.correctAnswer();
         confetti({ particleCount: 40, spread: 60, origin: { y: 0.6 } });
         btn.classList.add('bg-emerald-500/20', 'border-emerald-400');
+
+        const outcome = activeAdaptiveSession.recordCorrectAnswer();
+        if (outcome.firstTry) {
+          store.recordSkillAttempt({ skillKey: outcome.skillKey, firstTryCorrect: true });
+        }
+        currentMiniGameIdx = activeAdaptiveSession.index;
+
         setTimeout(() => {
-          if (currentMiniGameIdx + 1 < challenges.length) {
-            currentMiniGameIdx++;
+          if (!activeMiniGame) return;
+          if (!outcome.done) {
             store.notify();
           } else {
-            store.awardWorldMapRewards(25, 20, `world_quiz_${activeMiniGame?.id || 'realm'}`);
+            const gId = activeMiniGame.id || 'realm';
+            store.recordAdventureGameMastery(gId, outcome.score, outcome.maxScore);
+            store.awardWorldMapRewards(25, 20, `world_quiz_${gId}`);
             activeMiniGame = null;
             currentMiniGameIdx = 0;
             activeChallengeSet = null;
-            store.showReward('Realm Challenge Cleared!', 'You earned +25 Coins & +20 XP!', 25, 10);
+            activeAdaptiveSession = null;
+            store.showReward(
+              'Realm Challenge Cleared!',
+              `First-try score: ${outcome.score}/${outcome.maxScore}! You earned +25 Coins & +20 XP!`,
+              25,
+              10
+            );
           }
-        }, 500);
+        }, 450);
       } else {
         Sound.wrongAnswer();
-        btn.classList.add('border-red-500', 'text-red-400', 'animate-shake');
-        setTimeout(() => btn.classList.remove('border-red-500', 'text-red-400', 'animate-shake'), 600);
+        const miss = activeAdaptiveSession.recordWrongAnswer();
+        store.recordSkillAttempt({ skillKey: miss.skillKey, firstTryCorrect: false, missedCount: 1 });
+        btn.classList.add('border-amber-400', 'text-amber-300', 'animate-shake');
+        if (miss?.hint) {
+          announceStatus(`Rex's hint: ${miss.hint}`, { politeness: 'polite' });
+        }
+        store.notify();
       }
     });
   });

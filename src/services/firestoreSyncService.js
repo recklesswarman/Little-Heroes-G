@@ -17,6 +17,7 @@ import { domainSyncService, isSplitHousehold, DOMAIN_STATE_KEY_SET } from "./dom
 import { stripStoryImages, stripHeroStoryImages } from "../../shared/domainSync.js";
 import { sendThrottledOpsAlert } from "./parentNotifyService.js";
 import { streamLifecycleMonitor } from "./streamLifecycleMonitor.js";
+import { usableHouseholdCode, isRetiredSharedHouseholdCode } from "../utils/householdHeuristics.js";
 
 const DEVICE_ID_KEY = 'stitch_device_id';
 const QUOTA_EXHAUSTED_KEY = 'firestore_quota_exhausted_until';
@@ -24,6 +25,7 @@ const CLOUD_SYNC_DEBOUNCE_MS = 350;
 const PUSH_FAILURE_RING_MAX = 20;
 const RETRY_BASE_DELAY_MS = 2000;
 const RETRY_MAX_DELAY_MS = 60000;
+const ALWAYS_PUSHED_DOMAINS = Object.freeze(['tasks', 'habits']);
 
 // These values describe the local UI/session and should never overwrite another
 // device's active screen or authentication state.
@@ -43,8 +45,41 @@ const LOCAL_ONLY_STATE_KEYS = new Set([
   'activeHygieneReminder',
   'bossColosseum',
   'aiQuests',
-  'heroAiQuestsMap'
+  'heroAiQuestsMap',
+  // The bedtime story being read right now belongs to the device reading it. Each act
+  // carries an inline picture (about 700 KB), so syncing it filled most of the 1 MiB
+  // household document, and other devices only ever overwrote it with their own copy.
+  'activeBedtimeStory'
 ]);
+
+// Session-only keys that older builds wrote into stateSnapshot: every push deletes them
+// so the cloud copy (with its inline pictures) leaves the household document.
+export const RETIRED_SNAPSHOT_KEYS = ['activeBedtimeStory'];
+
+const INLINE_IMAGE_MIN_CHARS = 4096;
+const isFieldSentinel = (v) => Boolean(v && typeof v === 'object' && (v._methodName || v.__op));
+
+/**
+ * Last-resort trim: removes every inline picture (a data: URL longer than 4 KB) anywhere
+ * in a sanitized push payload, in place. Small inline icons stay. Returns how many it removed.
+ */
+export function stripInlineImagesDeep(val) {
+  let removed = 0;
+  const walk = (node) => {
+    if (!node || typeof node !== 'object' || isFieldSentinel(node)) return;
+    if (Array.isArray(node)) { node.forEach(walk); return; }
+    for (const [k, v] of Object.entries(node)) {
+      if (typeof v === 'string' && v.length > INLINE_IMAGE_MIN_CHARS && v.startsWith('data:')) {
+        delete node[k];
+        removed += 1;
+      } else {
+        walk(v);
+      }
+    }
+  };
+  walk(val);
+  return removed;
+}
 
 // Keys that are already synced as dedicated top-level fields on households/{CODE}.
 // Writing them inside stateSnapshot too doubled/tripled payload size (~390 KB).
@@ -128,6 +163,13 @@ export function buildCloudStateSnapshot(state, { includeDeletes = true, authorit
       }
       if (!Array.isArray(cleanedHh.parentEmails) || cleanedHh.parentEmails.length === 0) {
         delete cleanedHh.parentEmails;
+      }
+      if (authoritative) {
+        // Who the parents are lives in the server-written top-level fields.
+        delete cleanedHh.parents;
+        delete cleanedHh.parentUids;
+        delete cleanedHh.parentEmails;
+        delete cleanedHh.pendingParentEmails;
       }
       snapshot.household = cleanedHh;
       return;
@@ -455,7 +497,8 @@ class FirestoreSyncService {
     }
 
     const state = store.getState();
-    const code = (householdCode || state.household?.syncCode || '').trim().toUpperCase();
+    // Only the device's own household: no code (or the retired shared code) stays local-only.
+    const code = usableHouseholdCode(householdCode || state.household?.syncCode);
     if (!code) {
       if (onInitialSync) onInitialSync(null);
       return;
@@ -607,6 +650,13 @@ class FirestoreSyncService {
     // would build a broken document path.
     if (!cleanCode || !/^[A-Z0-9_-]{4,32}$/.test(cleanCode)) {
       return { success: false, code: 'INVALID_CODE', error: 'Please enter a valid household code.' };
+    }
+    if (isRetiredSharedHouseholdCode(cleanCode)) {
+      return {
+        success: false,
+        code: 'RETIRED_CODE',
+        error: 'That is an old shared code that is no longer used. Ask your family\'s parent for your household\'s own code, or create a new household.'
+      };
     }
 
     let verifiedCloudData = null;
@@ -971,17 +1021,23 @@ class FirestoreSyncService {
         updatedAt: timestamp,
         lastWriterSessionId: this.sessionId,
         lastWriterDeviceId: this.deviceId,
-        devices: { [this.deviceId]: myDeviceRecord },
-        revokedDeviceIds: state.revokedDeviceIds || []
+        devices: { [this.deviceId]: myDeviceRecord }
       };
 
-      // Only include parentUids / parentEmails when non-empty so non-parent devices never
-      // overwrite Firestore's parent claims with [] (which triggers permission-denied).
-      if (Array.isArray(state.household?.parentUids) && state.household.parentUids.length > 0) {
-        pushPayload.parentUids = state.household.parentUids;
-      }
-      if (Array.isArray(state.household?.parentEmails) && state.household.parentEmails.length > 0) {
-        pushPayload.parentEmails = state.household.parentEmails;
+      // Only include parentUids / parentEmails in legacy mode (and when non-empty) so non-parent
+      // devices never overwrite Firestore's parent claims with [] and authoritative/migrating
+      // pushes never trip isAllowedAuthoritativeHouseholdUpdate in firestore.rules.
+      // In a ledger household the parent roster is the server's: a stale device must never send it back.
+      if (isAuthoritative) delete pushPayload.parents;
+
+      if (!isAuthoritative) {
+        if (Array.isArray(state.household?.parentUids) && state.household.parentUids.length > 0) {
+          pushPayload.parentUids = state.household.parentUids;
+        }
+        if (Array.isArray(state.household?.parentEmails) && state.household.parentEmails.length > 0) {
+          pushPayload.parentEmails = state.household.parentEmails;
+        }
+        pushPayload.revokedDeviceIds = state.revokedDeviceIds || [];
       }
 
       if (!isAuthoritative) {
@@ -1008,6 +1064,8 @@ class FirestoreSyncService {
         for (const key of DOMAIN_STATE_KEY_SET) pushPayload.stateSnapshot[key] = deleteField();
       }
 
+      for (const key of RETIRED_SNAPSHOT_KEYS) pushPayload.stateSnapshot[key] = deleteField();
+
       const sanitized = sanitizeForFirestore(pushPayload);
 
       // Each hero also carries its own copy of its stories (with the same base64 pictures).
@@ -1015,7 +1073,8 @@ class FirestoreSyncService {
       stripHeroStoryImages(sanitized);
 
       // Guard against Firestore's 1 MiB document size ceiling (which throws invalid-argument):
-      // warn at 750 KB, and if payload > 850 KB strip inline data:image/ blobs from savedHeroCards & bedtimeStoryLibrary.
+      // warn at 750 KB, and if payload > 850 KB strip inline data:image/ blobs from savedHeroCards & bedtimeStoryLibrary,
+      // then from anywhere else if it is still over 850 KB.
       try {
         const approxBytes = JSON.stringify(sanitized).length;
         const householdCode = this.currentCode || 'unknown';
@@ -1038,6 +1097,8 @@ class FirestoreSyncService {
             }
             if (Array.isArray(sanitized.taskCompletionLogs)) sanitized.taskCompletionLogs = sanitized.taskCompletionLogs.slice(0, 50);
             if (Array.isArray(sanitized.taskLedgerLogs)) sanitized.taskLedgerLogs = sanitized.taskLedgerLogs.slice(0, 50);
+            // Still too big: drop every inline picture left anywhere, so the write can't fail.
+            if (JSON.stringify(sanitized).length > 850_000) stripInlineImagesDeep(sanitized);
           }
           const trimmedBytes = trimmed ? JSON.stringify(sanitized).length : approxBytes;
           console.warn(JSON.stringify({
@@ -1069,7 +1130,23 @@ class FirestoreSyncService {
       await this._setDoc(docRef, sanitized, { merge: true });
 
       if (split) {
-        await domainSyncService.pushDomains(state);
+        const dirtySnapshot = store.getDirtyDomainVersions();
+        // Chores and habits are small and are changed in place from many places (views
+        // included), so they are always compared; only task logs and stories, the big lists,
+        // wait for a dirty mark.
+        const dirtyDomains = Array.from(new Set([...ALWAYS_PUSHED_DOMAINS, ...dirtySnapshot.keys()]));
+        if (dirtyDomains.length > 0) {
+          await domainSyncService.pushDomains(state, {
+            domains: dirtyDomains,
+            onCommitted: (committed) => {
+              const committedSnapshot = new Map();
+              for (const d of committed) {
+                if (dirtySnapshot.has(d)) committedSnapshot.set(d, dirtySnapshot.get(d));
+              }
+              store.clearDirtyDomains(committedSnapshot);
+            }
+          });
+        }
       }
 
       state.household.lastSync = "Synced Just Now";
@@ -1454,12 +1531,22 @@ class FirestoreSyncService {
         this.domainSplit = true;
         domainSyncService.start(code, null, { getState: () => store.getState() });
         if (!this._domainUnsub) {
-          this._domainUnsub = domainSyncService.subscribe(({ stateKey, items }) => {
+          this._domainUnsub = domainSyncService.subscribe(({ domain, stateKey, items, hasLocalPending }) => {
             store.applyDomainList(stateKey, items);
             // Edits this device made that the cloud hasn't seen yet, if any.
-            domainSyncService.pushDomains(store.getState()).catch((err) => {
-              console.warn('[sync] list write failed', err?.code || err?.message);
-            });
+            if (hasLocalPending) {
+              const dirtyVer = store.getDirtyDomainVersions().get(domain);
+              domainSyncService.pushDomains(store.getState(), {
+                domains: [domain],
+                onCommitted: (committed) => {
+                  if (dirtyVer !== undefined && committed.includes(domain)) {
+                    store.clearDirtyDomains(new Map([[domain, dirtyVer]]));
+                  }
+                }
+              }).catch((err) => {
+                console.warn('[sync] list write failed', err?.code || err?.message);
+              });
+            }
           });
         }
       }
