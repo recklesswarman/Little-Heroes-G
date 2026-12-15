@@ -1,6 +1,8 @@
 import { escapeHtml } from './escapeHtml.js';
 import { safeIconName } from '../data/materialIconSubset.js';
 
+const ATTR_NAME_RE = /^[a-zA-Z_:][-a-zA-Z0-9_:.]*$/;
+
 function resolveIconName(name, options = {}) {
   const { safe = false, fallback } = options;
   if (safe || fallback !== undefined) {
@@ -92,7 +94,8 @@ export function createIconElement(name, options = {}) {
  * @param {string} [config.id] - Optional button id.
  * @param {string} [config.className] - Optional button CSS classes.
  * @param {string} [config.title] - Optional tooltip title attribute.
- * @param {Record<string, string | number | boolean | null | undefined> | string} [config.attrs] - Additional HTML attributes.
+ * @param {Record<string, string | number | boolean | null | undefined>} [config.attrs] - Additional HTML attributes
+ *   (values are escaped; names must be plain attribute names, and inline on* handlers are refused).
  * @param {string} [config.iconClass] - Optional extra CSS classes for the inner icon span.
  * @param {boolean} [config.filled] - Optional filled state for the inner icon span.
  * @param {string} [config.iconStyle] - Optional inline style for the inner icon span.
@@ -124,17 +127,22 @@ export function renderIconButton({
   if (title) parts.push(`title="${escapeHtml(title)}"`);
   parts.push(`aria-label="${escapeHtml(cleanLabel)}"`);
 
-  if (attrs && typeof attrs === 'object') {
+  if (attrs !== null && attrs !== undefined) {
+    // Only an object: a raw attribute string would skip escaping.
+    if (typeof attrs !== 'object' || Array.isArray(attrs)) {
+      throw new Error('renderIconButton attrs must be an object of attribute names to values');
+    }
     for (const [key, val] of Object.entries(attrs)) {
+      if (!ATTR_NAME_RE.test(key) || /^on/i.test(key)) {
+        throw new Error(`renderIconButton: invalid attribute name ${JSON.stringify(key)}`);
+      }
       if (val === null || val === undefined || val === false) continue;
       if (val === true) {
-        parts.push(escapeHtml(key));
+        parts.push(key);
       } else {
-        parts.push(`${escapeHtml(key)}="${escapeHtml(val)}"`);
+        parts.push(`${key}="${escapeHtml(val)}"`);
       }
     }
-  } else if (typeof attrs === 'string' && attrs.trim()) {
-    parts.push(attrs.trim());
   }
 
   const mergedIconOptions = {

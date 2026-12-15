@@ -1054,7 +1054,7 @@ export function attachDashboardListeners() {
                   <div class="min-w-0">
                     <span class="text-[10px] font-black uppercase tracking-wider text-emerald-400 flex items-center gap-1">
                       <span>Rex Proactive Check-In</span>
-                      ${renderIcon('sparkles', { className: 'text-[12px]' })}
+                      ${renderIcon('auto_awesome', { className: 'text-[12px]' })}
                     </span>
                     <p class="text-xs sm:text-sm font-bold text-inverse-surface truncate mt-0.5">${escapeHtml(proactiveResult.rex_message.reply)}</p>
                   </div>

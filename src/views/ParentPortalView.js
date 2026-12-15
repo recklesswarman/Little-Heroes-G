@@ -1545,7 +1545,7 @@ export function renderParentPortalView() {
                         ${renderIcon('edit', { className: 'text-sm' })}
                         Edit
                       </button>
-                      ${renderIconButton({ icon: 'delete', label: 'Delete Kid Profile', className: 'admin-delete-kid-btn bg-surface-container-high hover:bg-error/20 text-error font-headline text-xs font-black px-2.5 py-1.5 rounded-xl border border-surface-container-highest flex items-center gap-1 active:scale-95', title: 'Delete Kid Profile', attrs: { 'data-kid-id': h.id }, iconClass: 'text-sm' })}
+                      ${renderIconButton({ icon: 'delete', label: `Delete kid profile: ${h.name || 'Hero'}`, className: 'admin-delete-kid-btn bg-surface-container-high hover:bg-error/20 text-error font-headline text-xs font-black px-2.5 py-1.5 rounded-xl border border-surface-container-highest flex items-center gap-1 active:scale-95', title: 'Delete Kid Profile', attrs: { 'data-kid-id': h.id }, iconClass: 'text-sm' })}
                     </div>
                   </div>
 
@@ -1948,7 +1948,7 @@ export function renderParentPortalView() {
                       </div>
                     </div>
 
-                    ${renderIconButton({ icon: 'delete', label: 'Delete Task', className: 'admin-delete-task-btn text-on-surface-variant hover:text-error p-2 rounded-xl border border-transparent hover:border-error/30 transition-colors', attrs: { 'data-delete-task-id': t.id, 'data-delete-task-zone': t.zone }, iconClass: 'text-lg' })}
+                    ${renderIconButton({ icon: 'delete', label: `Delete task: ${t.title || t.id}`, className: 'admin-delete-task-btn text-on-surface-variant hover:text-error p-2 rounded-xl border border-transparent hover:border-error/30 transition-colors', attrs: { 'data-delete-task-id': t.id, 'data-delete-task-zone': t.zone }, iconClass: 'text-lg' })}
                   </div>
                 `;
                 })
@@ -2058,7 +2058,7 @@ export function renderParentPortalView() {
                       </div>
                     </div>
 
-                    ${renderIconButton({ icon: 'delete', label: 'Delete Reward', className: 'admin-delete-reward-btn text-on-surface-variant hover:text-error p-2 rounded-xl border border-transparent hover:border-error/30 transition-colors', attrs: { 'data-delete-reward-id': r.id }, iconClass: 'text-lg' })}
+                    ${renderIconButton({ icon: 'delete', label: `Delete reward: ${r.title || r.id}`, className: 'admin-delete-reward-btn text-on-surface-variant hover:text-error p-2 rounded-xl border border-transparent hover:border-error/30 transition-colors', attrs: { 'data-delete-reward-id': r.id }, iconClass: 'text-lg' })}
                   </div>
                 `;
                 })
@@ -3523,7 +3523,7 @@ export function renderParentPortalView() {
                       </div>
                       <div class="flex items-center justify-between pt-1.5 border-t border-surface-container-highest">
                         <span class="text-[10px] font-black text-emerald-400">${escapeHtml(item.statBonusLabel || `+${item.statBonusPercent || 30}% Damage`)}</span>
-                        ${renderIconButton({ icon: 'delete', label: 'Delete Weapon', className: 'delete-custom-weapon-btn text-error hover:bg-error/15 p-1 rounded-lg', title: 'Delete Weapon', attrs: { 'data-weapon-id': item.id }, iconClass: 'text-sm' })}
+                        ${renderIconButton({ icon: 'delete', label: `Delete weapon: ${item.name || item.title || item.id}`, className: 'delete-custom-weapon-btn text-error hover:bg-error/15 p-1 rounded-lg', title: 'Delete Weapon', attrs: { 'data-weapon-id': item.id }, iconClass: 'text-sm' })}
                       </div>
                     </div>
                   `).join('')}
@@ -3556,7 +3556,7 @@ export function renderParentPortalView() {
                       </div>
                       <div class="flex items-center justify-between pt-1.5 border-t border-surface-container-highest">
                         <span class="text-[10px] font-black text-amber-400">${escapeHtml(item.statBonusLabel || `+${item.statBonusPercent}% Boost`)}</span>
-                        ${renderIconButton({ icon: 'delete', label: 'Delete Gear', className: 'delete-custom-gear-btn text-error hover:bg-error/15 p-1 rounded-lg', title: 'Delete Gear', attrs: { 'data-gear-id': item.id }, iconClass: 'text-sm' })}
+                        ${renderIconButton({ icon: 'delete', label: `Delete gear: ${item.name || item.id}`, className: 'delete-custom-gear-btn text-error hover:bg-error/15 p-1 rounded-lg', title: 'Delete Gear', attrs: { 'data-gear-id': item.id }, iconClass: 'text-sm' })}
                       </div>
                     </div>
                   `).join('')}
@@ -3589,7 +3589,7 @@ export function renderParentPortalView() {
                       </div>
                       <div class="flex items-center justify-between pt-1.5 border-t border-surface-container-highest">
                         <span class="text-[10px] font-black text-emerald-300">+${escapeHtml(item.comfort || 25)} Comfort XP</span>
-                        ${renderIconButton({ icon: 'delete', label: 'Delete Furniture', className: 'delete-custom-furniture-btn text-error hover:bg-error/15 p-1 rounded-lg', title: 'Delete Furniture', attrs: { 'data-furniture-id': item.id }, iconClass: 'text-sm' })}
+                        ${renderIconButton({ icon: 'delete', label: `Delete furniture: ${item.name || item.id}`, className: 'delete-custom-furniture-btn text-error hover:bg-error/15 p-1 rounded-lg', title: 'Delete Furniture', attrs: { 'data-furniture-id': item.id }, iconClass: 'text-sm' })}
                       </div>
                     </div>
                   `).join('')}
@@ -3622,7 +3622,7 @@ export function renderParentPortalView() {
                       </div>
                       <div class="flex items-center justify-between pt-1.5 border-t border-surface-container-highest">
                         <span class="text-[10px] font-black text-purple-300">+${Number(item.statRefillAmount) || 30} ${escapeHtml(item.statRefillTarget || 'Joy')}</span>
-                        ${renderIconButton({ icon: 'delete', label: 'Delete Toy', className: 'delete-custom-toy-btn text-error hover:bg-error/15 p-1 rounded-lg', title: 'Delete Toy', attrs: { 'data-toy-id': item.id }, iconClass: 'text-sm' })}
+                        ${renderIconButton({ icon: 'delete', label: `Delete toy: ${item.name || item.id}`, className: 'delete-custom-toy-btn text-error hover:bg-error/15 p-1 rounded-lg', title: 'Delete Toy', attrs: { 'data-toy-id': item.id }, iconClass: 'text-sm' })}
                       </div>
                     </div>
                   `).join('')}
@@ -3659,7 +3659,7 @@ export function renderParentPortalView() {
                           <button class="test-custom-boss-btn bg-primary text-on-primary px-2.5 py-1 rounded-xl text-[10px] font-black flex items-center gap-1 hover:brightness-110 active:scale-95 shadow-xs" data-boss-id="${escapeHtml(item.id)}" title="Test in Toothbrush Battle">
                             ${renderIcon('swords', { className: 'text-xs' })} Battle
                           </button>
-                          ${renderIconButton({ icon: 'delete', label: 'Delete Boss', className: 'delete-custom-boss-btn text-error hover:bg-error/15 p-1 rounded-lg', title: 'Delete Boss', attrs: { 'data-boss-id': item.id }, iconClass: 'text-sm' })}
+                          ${renderIconButton({ icon: 'delete', label: `Delete boss: ${item.name || item.id}`, className: 'delete-custom-boss-btn text-error hover:bg-error/15 p-1 rounded-lg', title: 'Delete Boss', attrs: { 'data-boss-id': item.id }, iconClass: 'text-sm' })}
                         </div>
                       </div>
                     </div>
@@ -3693,7 +3693,7 @@ export function renderParentPortalView() {
                       </div>
                       <div class="flex items-center justify-between pt-1.5 border-t border-surface-container-highest">
                         <span class="text-[10px] font-black text-lime-300">🍗${escapeHtml(item.hungerFill || 35)} ⚡${escapeHtml(item.energyFill || 20)} 💖${escapeHtml(item.joyBoost || 20)}</span>
-                        ${renderIconButton({ icon: 'delete', label: 'Delete Food', className: 'delete-custom-food-btn text-error hover:bg-error/15 p-1 rounded-lg', title: 'Delete Food', attrs: { 'data-food-id': item.id }, iconClass: 'text-sm' })}
+                        ${renderIconButton({ icon: 'delete', label: `Delete food: ${item.name || item.id}`, className: 'delete-custom-food-btn text-error hover:bg-error/15 p-1 rounded-lg', title: 'Delete Food', attrs: { 'data-food-id': item.id }, iconClass: 'text-sm' })}
                       </div>
                     </div>
                   `).join('')}
@@ -3731,7 +3731,7 @@ export function renderParentPortalView() {
                       </div>
                       <div class="flex items-center justify-between pt-1.5 border-t border-surface-container-highest">
                         <span class="text-[10px] font-black text-amber-400">🪙 +${escapeHtml(chest.rewardCoins)} • ⚡ +${escapeHtml(chest.rewardSparks)}</span>
-                        ${renderIconButton({ icon: 'delete', label: 'Delete Stash', className: 'delete-parent-chest-btn text-error hover:bg-error/15 p-1 rounded-lg', title: 'Delete Stash', attrs: { 'data-chest-id': chest.id }, iconClass: 'text-sm' })}
+                        ${renderIconButton({ icon: 'delete', label: `Delete stash: ${chest.title || chest.id}`, className: 'delete-parent-chest-btn text-error hover:bg-error/15 p-1 rounded-lg', title: 'Delete Stash', attrs: { 'data-chest-id': chest.id }, iconClass: 'text-sm' })}
                       </div>
                     </div>
                   `).join('')}
@@ -3756,7 +3756,7 @@ export function renderParentPortalView() {
                         </div>
                         <div class="flex items-center justify-between pt-1.5 border-t border-surface-container-highest">
                           <span class="text-[10px] font-black text-emerald-400">🪙 +${escapeHtml(landmark.rewardCoins)} • ⚡ +${escapeHtml(landmark.rewardSparks)}</span>
-                          ${renderIconButton({ icon: 'delete', label: 'Delete Landmark', className: 'delete-custom-landmark-btn text-error hover:bg-error/15 p-1 rounded-lg', title: 'Delete Landmark', attrs: { 'data-landmark-id': landmark.id }, iconClass: 'text-sm' })}
+                          ${renderIconButton({ icon: 'delete', label: `Delete landmark: ${landmark.name || landmark.id}`, className: 'delete-custom-landmark-btn text-error hover:bg-error/15 p-1 rounded-lg', title: 'Delete Landmark', attrs: { 'data-landmark-id': landmark.id }, iconClass: 'text-sm' })}
                         </div>
                       </div>
                     `;

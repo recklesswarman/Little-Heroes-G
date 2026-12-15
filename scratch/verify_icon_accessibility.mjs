@@ -6,6 +6,7 @@ import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
 import path from 'node:path';
 import { renderIcon, createIconElement, renderIconButton } from '../src/utils/icon.js';
+import { MATERIAL_ICON_NAMES } from '../src/data/materialIconSubset.js';
 
 let failures = 0;
 async function test(name, fn) {
@@ -24,6 +25,47 @@ function walkJs(dir) {
     if (d.isDirectory()) return walkJs(p);
     return d.name.endsWith('.js') ? [p] : [];
   });
+}
+
+const isIconHelper = (file) => file.replace(/\\/g, '/').endsWith('src/utils/icon.js');
+
+// Text of a call's arguments, from just after "(" to its matching ")" (skips quoted strings).
+function callArgs(src, start) {
+  let i = start;
+  let depth = 1;
+  for (; i < src.length && depth > 0; i++) {
+    const ch = src[i];
+    if (ch === '(' || ch === '{' || ch === '[') depth++;
+    else if (ch === ')' || ch === '}' || ch === ']') depth--;
+    else if (ch === "'" || ch === '"' || ch === '`') {
+      const quote = ch;
+      for (i++; i < src.length && src[i] !== quote; i++) if (src[i] === '\\') i++;
+    }
+  }
+  return src.slice(start, i - 1);
+}
+
+function firstArgument(args) {
+  let depth = 0;
+  for (let i = 0; i < args.length; i++) {
+    const ch = args[i];
+    if (ch === '(' || ch === '{' || ch === '[') depth++;
+    else if (ch === ')' || ch === '}' || ch === ']') depth--;
+    else if (ch === ',' && depth === 0) return args.slice(0, i);
+    else if (ch === "'" || ch === '"' || ch === '`') {
+      const quote = ch;
+      for (i++; i < args.length && args[i] !== quote; i++) if (args[i] === '\\') i++;
+    }
+  }
+  return args;
+}
+
+/** Quoted icon names in an icon expression (operands of comparisons are not icons). */
+function quotedIconNames(expr) {
+  const withoutComparisons = expr
+    .replace(/[!=]==?\s*(['"])[^'"]*\1/g, '')
+    .replace(/(['"])[^'"]*\1\s*[!=]==?/g, '');
+  return [...withoutComparisons.matchAll(/(['"])([^'"]*)\1/g)].map((m) => m[2]);
 }
 
 function stripRenderIconCalls(str) {
@@ -189,6 +231,68 @@ await test('every icon-only <button> in src/ has aria-label or aria-labelledby',
   }
 
   assert.deepEqual(offenders, [], `Icon-only <button> elements missing aria-label/aria-labelledby:\n${offenders.join('\n')}`);
+});
+
+await test('renderIconButton escapes attribute values and refuses raw attribute strings, bad names and inline handlers', () => {
+  assert.throws(() => renderIconButton({ icon: 'close', label: 'Close', attrs: 'onclick="alert(1)"' }), /must be an object/);
+  assert.throws(() => renderIconButton({ icon: 'close', label: 'Close', attrs: { 'x" onclick="alert(1)': 'y' } }), /invalid attribute name/);
+  assert.throws(() => renderIconButton({ icon: 'close', label: 'Close', attrs: { onclick: 'alert(1)' } }), /invalid attribute name/);
+  const html = renderIconButton({ icon: 'delete', label: 'Delete task: <b>"Bed"</b>', attrs: { 'data-id': 'a"><img src=x>' } });
+  assert.ok(html.includes('aria-label="Delete task: &lt;b&gt;&quot;Bed&quot;&lt;/b&gt;"'), html);
+  assert.ok(html.includes('data-id="a&quot;&gt;&lt;img src=x&gt;"'), html);
+  assert.ok(!html.includes('<img'), html);
+});
+
+await test('the material-symbols-outlined class is only applied through src/utils/icon.js (any element, any API)', () => {
+  // A leading "." is a CSS selector (querySelector('.material-symbols-outlined')), which is fine.
+  const offenders = [];
+  for (const file of [...walkJs('src'), 'index.html']) {
+    if (isIconHelper(file)) continue;
+    const content = readFileSync(file, 'utf8');
+    for (const m of content.matchAll(/material-symbols-outlined/g)) {
+      if (content[m.index - 1] === '.') continue;
+      offenders.push(`${file}:${content.slice(0, m.index).split('\n').length}`);
+    }
+  }
+  assert.deepEqual(offenders, [], `Use renderIcon()/createIconElement() instead of the raw icon class:\n${offenders.join('\n')}`);
+});
+
+await test('every static icon name passed to the icon helpers is in the downloaded icon subset', () => {
+  const known = new Set(MATERIAL_ICON_NAMES);
+  const offenders = [];
+  for (const file of walkJs('src')) {
+    if (isIconHelper(file)) continue;
+    const content = readFileSync(file, 'utf8');
+    for (const m of content.matchAll(/\b(renderIcon|createIconElement|renderIconButton)\s*\(/g)) {
+      const args = callArgs(content, m.index + m[0].length);
+      const expr = m[1] === 'renderIconButton'
+        ? (args.match(/\bicon:\s*([\s\S]*?)(?:,\s*[A-Za-z]+\s*:|\s*\}\s*$)/) || [])[1] || ''
+        : firstArgument(args);
+      for (const name of quotedIconNames(expr)) {
+        if (!known.has(name)) offenders.push(`${file}:${content.slice(0, m.index).split('\n').length} "${name}"`);
+      }
+    }
+  }
+  assert.deepEqual(offenders, [], `Icon names missing from src/data/materialIconSubset.js (they would show as text; fix the name or run scripts/build-icon-subset.mjs):\n${offenders.join('\n')}`);
+});
+
+await test('icon-only buttons for list items name the item they act on', () => {
+  // A button carrying per-item data-* attributes is one of many identical icons in a list, so
+  // "Delete Task" x 10 is not enough: the label must interpolate the item (e.g. its title).
+  const offenders = [];
+  for (const file of walkJs('src')) {
+    if (isIconHelper(file)) continue;
+    const content = readFileSync(file, 'utf8');
+    for (const m of content.matchAll(/\brenderIconButton\s*\(/g)) {
+      const args = callArgs(content, m.index + m[0].length);
+      if (!/\battrs:\s*\{[^}]*['"]data-/.test(args)) continue;
+      const label = (args.match(/\blabel:\s*(`[^`]*`|'[^']*'|"[^"]*")/) || [])[1] || '';
+      if (!(label.startsWith('`') && label.includes('${'))) {
+        offenders.push(`${file}:${content.slice(0, m.index).split('\n').length} label ${label || '(not a literal)'}`);
+      }
+    }
+  }
+  assert.deepEqual(offenders, [], `List-item icon buttons need item-specific labels:\n${offenders.join('\n')}`);
 });
 
 await test('stripHtmlMarkup removes icon spans, HTML comments, tags, and malformed markup without leaving comment or tag starts', () => {

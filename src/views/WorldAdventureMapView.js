@@ -586,7 +586,7 @@ function renderTodaysPathTab(hero, activePet, mapState, waypoints = []) {
                 </div>
               </div>
 
-              ${renderIconButton({ icon: 'arrow_forward', label: 'Inspect Stop', className: 'bg-[#1b3d58] hover:bg-[#255073] text-white p-2.5 rounded-xl border border-surface-container-highest chunky-btn-sm active:scale-95 shrink-0', title: 'Inspect Stop', attrs: { 'data-view-waypoint': wp.id }, iconClass: 'text-base' })}
+              ${renderIconButton({ icon: 'arrow_forward', label: `Inspect stop: ${wp.title || wp.id}`, className: 'bg-[#1b3d58] hover:bg-[#255073] text-white p-2.5 rounded-xl border border-surface-container-highest chunky-btn-sm active:scale-95 shrink-0', title: 'Inspect Stop', attrs: { 'data-view-waypoint': wp.id }, iconClass: 'text-base' })}
             </div>
           `;
         }).join('')}

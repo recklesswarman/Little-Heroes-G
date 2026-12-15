@@ -902,7 +902,7 @@ function renderRoutinesSection({ heroes, settings, editingCompanionPhraseId, phr
                           <div class="flex items-center gap-1.5 shrink-0 self-end sm:self-center">
                             ${renderIconButton({
                               icon: 'volume_up',
-                              label: 'Preview Voice',
+                              label: `Preview phrase: ${String(phrase.text || '').slice(0, 60)}`,
                               title: 'Preview Voice',
                               className: 'parent-preview-phrase-btn w-8 h-8 rounded-xl bg-[#09141e] hover:bg-[#0f2334] text-[#00d2d3] border border-[#00d2d3]/30 flex items-center justify-center active:scale-95 transition-all cursor-pointer',
                               attrs: { 'data-phrase-text': phrase.text },
@@ -910,7 +910,7 @@ function renderRoutinesSection({ heroes, settings, editingCompanionPhraseId, phr
                             })}
                             ${renderIconButton({
                               icon: 'edit',
-                              label: 'Edit Phrase',
+                              label: `Edit phrase: ${String(phrase.text || '').slice(0, 60)}`,
                               title: 'Edit Phrase',
                               className: 'parent-edit-phrase-btn w-8 h-8 rounded-xl bg-surface-container-lowest hover:bg-surface-bright text-inverse-surface border border-surface-container-highest flex items-center justify-center active:scale-95 transition-all cursor-pointer',
                               attrs: { 'data-phrase-id': phrase.id },
@@ -918,7 +918,7 @@ function renderRoutinesSection({ heroes, settings, editingCompanionPhraseId, phr
                             })}
                             ${renderIconButton({
                               icon: 'delete',
-                              label: 'Delete Phrase',
+                              label: `Delete phrase: ${String(phrase.text || '').slice(0, 60)}`,
                               title: 'Delete Phrase',
                               className: 'parent-delete-phrase-btn w-8 h-8 rounded-xl bg-surface-container-lowest hover:bg-red-500/20 text-amber-400 hover:text-red-400 border border-surface-container-highest flex items-center justify-center active:scale-95 transition-all cursor-pointer',
                               attrs: { 'data-phrase-id': phrase.id },
