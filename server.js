@@ -68,7 +68,8 @@ const handleRexAgentRequest = lazyHandler('./server/rexAgentService.js', 'handle
 const handleWeeklyReportRequest = lazyHandler('./server/weeklyReportService.js', 'handleWeeklyReportRequest');
 const handleFridgeSnapshot = lazyHandler('./server/fridgeService.js', 'handleFridgeSnapshot');
 const calendarService = {
-  handlePlanRequest: lazyMethod('./server/calendarService.js', 'calendarService', 'handlePlanRequest')
+  handlePlanRequest: lazyMethod('./server/calendarService.js', 'calendarService', 'handlePlanRequest'),
+  handleLocalRelayRequest: lazyMethod('./server/calendarService.js', 'calendarService', 'handleLocalRelayRequest')
 };
 const fridgeExtrasService = {
   handleExtrasRequest: lazyMethod('./server/fridgeExtrasService.js', 'fridgeExtrasService', 'handleExtrasRequest')
@@ -218,7 +219,7 @@ if (getPiRelayConfig()) {
 // it reads GOOGLE_CALENDAR_ICS_URL; elsewhere it relays to the Pi. /api/local/calendar is the
 // Pi end of that relay (same Tailscale Funnel path as Rex's voice).
 app.post('/api/calendar/plan', voiceLimiter, calendarService.handlePlanRequest);
-app.post('/api/local/calendar', voiceLimiter, calendarService.handlePlanRequest);
+app.post('/api/local/calendar', voiceLimiter, calendarService.handleLocalRelayRequest);
 // Fridge Display data for the Pi's kiosk screen (server/fridgeService.js, family network only)
 app.get('/api/fridge/snapshot', voiceLimiter, handleFridgeSnapshot);
 // Space picture, On this day fact and sunset for the fridge (public data, any device)
