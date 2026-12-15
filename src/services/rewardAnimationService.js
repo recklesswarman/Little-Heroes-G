@@ -9,6 +9,8 @@ import { ignoreExpectedError } from './telemetryService.js';
 // VITE_LOTTIE_CONFETTI_URL / VITE_LOTTIE_TROPHY_URL / VITE_LOTTIE_COINS_URL to a
 // JSON URL (for example a lottie.host link). Respects prefers-reduced-motion.
 
+import { prefersReducedMotion } from '../utils/reducedMotion.js';
+
 export const REWARD_ANIMATION_KINDS = ['confetti', 'coins', 'trophy'];
 // Higher wins when two celebrations overlap (a battle win also submits a task).
 const PRIORITY = { confetti: 1, coins: 2, trophy: 3 };
@@ -26,14 +28,6 @@ export function rewardAnimationUrl(kind) {
   if (override && /^https:\/\//i.test(override)) return override;
   const base = env('BASE_URL') || '/';
   return `${base.replace(/\/?$/, '/')}lottie/${kind}.json`;
-}
-
-function prefersReducedMotion() {
-  try {
-    return typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches === true;
-  } catch {
-    return false;
-  }
 }
 
 function loadLottie() {
