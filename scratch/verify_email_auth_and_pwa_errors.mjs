@@ -462,7 +462,7 @@ try {
     userId: 'uid_rejected',
     email: 'parent@family.org',
     displayName: 'Parent',
-    householdCode: 'HERO-8842'
+    householdCode: 'HERO-4321'
   });
 } catch (err) {
   linkPermErr = err;
