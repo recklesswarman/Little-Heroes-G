@@ -48,8 +48,8 @@ assert(joinHtml.includes('id="input-join-code"'), 'Join screen renders #input-jo
 assert(joinHtml.includes('maxlength="20"'), '#input-join-code allows up to 20 characters (no 12-char truncation)');
 assert(!joinHtml.includes('maxlength="12"'), '#input-join-code no longer enforces maxlength="12"');
 assert(joinHtml.includes('HERO-8K4M9P2X') && joinHtml.includes('HERO-1234'), 'Join helper copy shows both 13-char and legacy 9-char examples');
-// HERO-8842 is the app's fallback household code: never advertise it on the public sign-in screen.
-assert(!joinHtml.includes('HERO-8842'), 'Join helper copy does not advertise the real fallback code HERO-8842');
+// HERO-8842 is the retired shared household code: never advertise it on the public sign-in screen.
+assert(!joinHtml.includes('HERO-8842'), 'Join helper copy does not advertise the retired shared code HERO-8842');
 assert(!joinHtml.includes('rose-') && !joinHtml.includes('pink-') && !joinHtml.includes('purple-'), 'Join screen uses no rose, pink, or purple accents');
 
 console.log('\n--- 2. initNewHousehold generates 13-character HERO-XXXXXXXX codes ---');
@@ -133,15 +133,15 @@ store.state.isHouseholdConfigured = false;
 store.state.householdSetupStep = 'join';
 store.state.household.syncCode = '';
 firestoreSync._fetchHouseholdDoc = async (code) => ({
-  exists: () => code === 'HERO-8842',
+  exists: () => code === 'HERO-4321',
   data: () => ({ householdName: 'The Legacy Family' })
 });
 firestoreSync.startSync = (code, cb) => {
   cb({ exists: () => true, data: () => ({ householdName: 'The Legacy Family' }) });
 };
-const validLegacyRes = await store.joinExistingHousehold('hero-8842');
+const validLegacyRes = await store.joinExistingHousehold('hero-4321');
 assert(validLegacyRes.success === true, 'Legacy 9-character HERO-XXXX code remains supported');
-assert(store.state.household.syncCode === 'HERO-8842', 'Legacy 9-character code is preserved');
+assert(store.state.household.syncCode === 'HERO-4321', 'Legacy 9-character code is preserved');
 
 // 3e. store.joinExistingHousehold blocks ghost household on NOT_FOUND
 store.state.isAuthenticated = false;

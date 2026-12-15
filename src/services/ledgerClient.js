@@ -11,6 +11,7 @@
  */
 
 import { walletService } from './walletService.js';
+import { usableHouseholdCode } from '../utils/householdHeuristics.js';
 
 let _firebaseBundlePromise = null;
 function _loadFirebaseConfig() {
@@ -261,7 +262,8 @@ export async function flushOutbox(nowMs = Date.now()) {
  * Already-enrolled devices and verified Google parents refresh membership without an invite token.
  */
 export async function joinHouseholdOnStart(code, deviceId = '', deviceLabel = 'Hero Device', inviteToken = '') {
-  const normalized = String(code || '').trim().toUpperCase();
+  // Never join a retired shared household (or a malformed code); the Function refuses it too.
+  const normalized = usableHouseholdCode(String(code || ''));
   if (!normalized) return null;
   setActiveHouseholdCode(normalized);
   _ensureAutoFlushListeners();
@@ -283,7 +285,7 @@ export async function joinHouseholdOnStart(code, deviceId = '', deviceLabel = 'H
  * and surfaces server errors (such as permission-denied for missing/expired invite tokens).
  */
 export async function joinHouseholdWithInvite(code, inviteToken = '', deviceId = '', deviceLabel = 'Hero Device') {
-  const normalized = String(code || '').trim().toUpperCase();
+  const normalized = usableHouseholdCode(String(code || ''));
   if (!normalized) {
     const err = new Error('Invalid household code');
     err.code = 'invalid-argument';

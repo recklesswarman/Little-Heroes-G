@@ -28,6 +28,20 @@ export function isRealAccount(auth: AuthContext): boolean {
   return p !== "" && p !== "anonymous" && p !== "custom";
 }
 
+// Household codes that were once handed out by the app as a shared default to
+// every device without a code of its own, so unrelated families ended up in one
+// household. Nobody new may join, be invited to or create one of these; existing
+// member docs stay as they are. The app keeps the same list in
+// src/utils/householdHeuristics.js (RETIRED_SHARED_HOUSEHOLD_CODES).
+export const RETIRED_SHARED_HOUSEHOLD_CODES: ReadonlySet<string> = new Set(["HERO-8842"]);
+
+export function isRetiredSharedHouseholdCode(code: unknown): boolean {
+  return RETIRED_SHARED_HOUSEHOLD_CODES.has(String(code || "").trim().toUpperCase());
+}
+
+export const RETIRED_SHARED_HOUSEHOLD_MESSAGE =
+  "This shared household code is retired. Create your own household or join your family's code.";
+
 export function normalizeCode(raw: unknown): string {
   const code = String(raw || "").trim().toUpperCase();
   if (!/^[A-Za-z0-9_-]{4,32}$/.test(code)) {
@@ -267,6 +281,9 @@ export async function handleCreateInviteToken(
   args: Record<string, unknown>,
   nowMs: number = Date.now()
 ) {
+  if (isRetiredSharedHouseholdCode(code)) {
+    throw new HttpsError("failed-precondition", RETIRED_SHARED_HOUSEHOLD_MESSAGE);
+  }
   await requireParentOrGoogleParent(db, code, auth, nowMs);
 
   const requestedTtl = Number(args.ttlMs);
@@ -389,6 +406,10 @@ export async function handleJoinHousehold(
       throw new HttpsError("not-found", "Household not found");
     }
     const existing = await tx.get(memRef);
+    // Existing members of a retired shared household keep their doc; nobody new is added.
+    if (!existing.exists && isRetiredSharedHouseholdCode(code)) {
+      throw new HttpsError("failed-precondition", RETIRED_SHARED_HOUSEHOLD_MESSAGE);
+    }
 
     const hData = hSnap.data() || {};
     const revoked: string[] = Array.isArray(hData.revokedDeviceIds) ? hData.revokedDeviceIds : [];
@@ -577,6 +598,9 @@ export async function handleAddParent(
   args: Record<string, unknown>,
   nowMs: number = Date.now()
 ) {
+  if (isRetiredSharedHouseholdCode(code)) {
+    throw new HttpsError("failed-precondition", RETIRED_SHARED_HOUSEHOLD_MESSAGE);
+  }
   await requireRealParentSession(db, code, auth, nowMs);
 
   const rawEmail = String(args.email || "").trim().toLowerCase();

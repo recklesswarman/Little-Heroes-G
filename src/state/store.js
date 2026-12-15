@@ -33,7 +33,12 @@ import { ROUTINES, HABIT_ISLANDS } from '../constants/routines.js';
 import { getCurrentWeeklyChallenge } from '../data/weeklyChallengesData.js';
 import { DEFAULT_HQ_THEME_ID, createDefaultHeroHQ } from '../data/heroHQDefaults.js';
 import { speakCompanion } from '../services/voiceService.js';
-import { isExistingActiveHousehold, generateHouseholdCodeSuffix } from '../utils/householdHeuristics.js';
+import {
+  isExistingActiveHousehold,
+  usableHouseholdCode,
+  isRetiredSharedHouseholdCode,
+  generateHouseholdCode
+} from '../utils/householdHeuristics.js';
 import { generateId } from '../utils/idGenerator.js';
 import { secureRandomHex, secureRandomInteger } from '../utils/secureRandom.js';
 import { dayKey } from '../../shared/familyInsights.js';
@@ -1372,21 +1377,25 @@ class Store {
             const rawSession = localStorage.getItem('stitch_persistent_link_session');
             if (rawSession) {
               const session = JSON.parse(rawSession);
-              if (session && session.householdCode && session.householdCode.trim().length >= 4) {
-                persistentCode = session.householdCode.trim().toUpperCase();
-              }
+              // A link to a retired shared code is not this device's household.
+              persistentCode = usableHouseholdCode(session?.householdCode) || null;
             }
           }
         } catch {
           // Ignore parse error
         }
 
-        if (persistentCode && (!parsed.household.syncCode || !parsed.household.syncCode.trim())) {
+        // A stored retired shared code means "no household": drop it so nothing
+        // below syncs, joins or links to it. Local heroes/progress are kept.
+        if (!usableHouseholdCode(parsed.household.syncCode)) {
+          parsed.household.syncCode = '';
+        }
+        if (persistentCode && !parsed.household.syncCode) {
           parsed.household.syncCode = persistentCode;
         }
 
         // Identify whether this device has an active household configured
-        const currentCode = (parsed.household?.syncCode || persistentCode || '').trim().toUpperCase();
+        const currentCode = usableHouseholdCode(parsed.household?.syncCode) || persistentCode || '';
 
         const myDeviceId = typeof localStorage !== 'undefined' ? localStorage.getItem('stitch_device_id') : null;
         const isDeviceRevoked = Boolean(
@@ -1408,8 +1417,10 @@ class Store {
           parsed.isHouseholdConfigured = true;
           parsed.householdSetupStep = 'ready';
           parsed.isDeviceRevoked = false;
-          const resolvedCode = (currentCode || persistentCode || 'HERO-8842').trim().toUpperCase();
-          parsed.household.syncCode = resolvedCode;
+          // No usable code (none, or the retired shared one) keeps the device's
+          // heroes and progress running local-only until a parent creates a
+          // household or joins one by code. Never fall back to a shared code.
+          parsed.household.syncCode = currentCode;
           if (!parsed.household.name || !parsed.household.name.trim()) {
             parsed.household.name = 'The Hero Family';
           }
@@ -9157,7 +9168,7 @@ class Store {
 
   // Create a brand new household
   createNewHousehold(familyName = 'The Hero Family') {
-    const newSyncCode = 'HERO-' + generateHouseholdCodeSuffix();
+    const newSyncCode = generateHouseholdCode();
     this.state.household = {
       syncCode: newSyncCode,
       name: familyName.trim() || 'The Hero Family',
@@ -9785,7 +9796,7 @@ class Store {
    * Generates a unique 13-character sync code (HERO-XXXXXXXX) and starter habits.
    */
   async initNewHousehold({ familyName, childName, avatar, parentUser }) {
-    const randomCode = `HERO-${generateHouseholdCodeSuffix(8)}`;
+    const randomCode = generateHouseholdCode(8);
     const user = parentUser || this.state.household?.parentUser;
 
     const ownerRecord = user ? {
@@ -10004,7 +10015,7 @@ class Store {
           const errCode = String(err?.code || '').replace(/^functions\//, '');
           if (errCode === 'already-exists' && attempt < 2) {
             // Same strength as the first code: the household code is what devices join with.
-            activeCode = `HERO-${generateHouseholdCodeSuffix(8)}`;
+            activeCode = generateHouseholdCode(8);
             continue;
           }
           console.warn('[store] createHousehold unavailable; falling back to legacy mode:', err?.code || err?.message || err);
@@ -10061,7 +10072,15 @@ class Store {
       return {
         success: false,
         code: 'INVALID_CODE',
-        error: 'Please enter a valid household sync code (e.g. HERO-8K4M9P2X or HERO-8842).'
+        error: 'Please enter a valid household sync code (e.g. HERO-8K4M9P2X).'
+      };
+    }
+
+    if (isRetiredSharedHouseholdCode(cleanCode)) {
+      return {
+        success: false,
+        code: 'RETIRED_CODE',
+        error: `"${cleanCode}" is an old shared code that is no longer used. Ask your family's parent for your household's own code, or create a new household.`
       };
     }
 

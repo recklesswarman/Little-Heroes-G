@@ -211,11 +211,11 @@ function pass(msg) {
     pass('firestoreSync.joinHousehold() accepts verified 13-character HERO-ABCD2345 code');
 
     // 2d. Legacy 4-digit code still succeeds when doc exists
-    const okLegacy = await firestoreSync.joinHousehold('HERO-8842');
+    const okLegacy = await firestoreSync.joinHousehold('HERO-4321');
     assert.strictEqual(okLegacy.success, true, 'Existing legacy 4-digit household must still succeed');
     assert.strictEqual(okLegacy.isNew, false, 'Legacy household must report isNew: false');
-    assert.strictEqual(state.household.syncCode, 'HERO-8842', 'syncCode must update to legacy code');
-    pass('firestoreSync.joinHousehold() preserves compatibility with legacy 4-digit HERO-8842 codes');
+    assert.strictEqual(state.household.syncCode, 'HERO-4321', 'syncCode must update to legacy code');
+    pass('firestoreSync.joinHousehold() preserves compatibility with legacy 4-digit codes (e.g. HERO-4321)');
   } finally {
     firestoreSync._getDoc = origGetDoc;
     firestoreSync._doc = origDoc;

@@ -340,7 +340,7 @@ async function testClientModules() {
   // 1. store.addParentUser does not insert fabricated parent_* into parentUids
   store.state.household = {
     name: 'The Hero Family',
-    syncCode: 'HERO-8842',
+    syncCode: 'HERO-4321',
     parents: [{ uid: 'uid_owner', email: 'alex@family.com', displayName: 'Alex', role: 'owner', status: 'active' }],
     parentUids: ['uid_owner'],
     parentEmails: ['alex@family.com']
@@ -370,9 +370,9 @@ async function testClientModules() {
     joinHousehold: async () => ({ success: true }),
     pushStateToCloud: () => {}
   });
-  const joinRes = await store.joinExistingHousehold('HERO-8842');
+  const joinRes = await store.joinExistingHousehold('HERO-4321');
   assert.equal(joinRes.success, true);
-  assert.equal(ledgerCalls.some((c) => c.action === 'joinHousehold' && c.code === 'HERO-8842'), true, 'joinExistingHousehold triggers joinHouseholdOnStart');
+  assert.equal(ledgerCalls.some((c) => c.action === 'joinHousehold' && c.code === 'HERO-4321'), true, 'joinExistingHousehold triggers joinHouseholdOnStart');
   ledgerClient._resetForTest();
 
   // 4. Static contract checks on persistentLinkService, firestoreSyncService, ParentPortalView
