@@ -19,6 +19,7 @@ import {
   renderHeroPersonalizationPanel,
   attachHeroPersonalizationPanelListeners
 } from './HeroPersonalizationPanel.js';
+import { usableHouseholdCode } from '../utils/householdHeuristics.js';
 const AVATAR_BTN_BASE_CLASS = 'landing-avatar-btn relative rounded-2xl p-1 border-3 transition-all active:scale-95 min-h-xl flex items-center justify-center';
 const AVATAR_BTN_SELECTED_CLASS = 'border-primary bg-primary/20 scale-105 shadow-md ring-2 ring-primary/50';
 const AVATAR_BTN_UNSELECTED_CLASS = 'border-surface-container-highest bg-surface-container-high hover:border-surface-bright';
@@ -128,7 +129,8 @@ export function renderLandingAuthModal() {
  */
 function renderWelcomeAuthScreen() {
   const state = store.getState();
-  const existingCode = (state.household?.syncCode || '').trim().toUpperCase();
+  // The retired shared code counts as no code: it is never shown or resumed.
+  const existingCode = usableHouseholdCode(state.household?.syncCode);
   const existingName = state.household?.name || 'My Family';
   const hasParent = Boolean(
     (state.household?.parentUser &&
@@ -156,8 +158,9 @@ function renderWelcomeAuthScreen() {
     ))
   );
 
-  const hasExistingHousehold = Boolean(!isDeviceRevoked && ((existingCode && existingCode.length >= 4) || hasParent || hasCustomHeroes));
-  const displayCode = (existingCode && existingCode.length >= 4) ? existingCode : 'HERO-8842';
+  const hasExistingHousehold = Boolean(!isDeviceRevoked && (existingCode || hasParent || hasCustomHeroes));
+  // Without a household code of its own, Resume keeps this device's heroes local-only.
+  const displayCode = existingCode || 'this device only';
   const activeAuthError = authErrorMessage || store.getAuthError();
 
   const emailSubmitLabel = isAuthLoading
@@ -944,9 +947,8 @@ export function attachLandingAuthModalListeners() {
       state.isAuthenticated = true;
       state.isHouseholdConfigured = true;
       state.householdSetupStep = 'ready';
-      if (!state.household.syncCode || state.household.syncCode.trim().length < 4) {
-        state.household.syncCode = 'HERO-8842';
-      }
+      // No usable code: resume local-only. Never assign a default household code.
+      state.household.syncCode = usableHouseholdCode(state.household.syncCode);
       store.saveState(true);
       store.notify();
     });
