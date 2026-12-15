@@ -166,6 +166,8 @@ const testFiles = [
   // Rex function calling (/api/rex/agent) and the Sunday parent report (ntfy):
   'scratch/verify_rex_function_calling_and_weekly_report.mjs',
   'scratch/verify_rex_path_of_valor_and_pet_vitals.mjs',
+  'scratch/verify_rex_inline_context_benchmark.mjs',
+  'scratch/verify_rex_snapshot_hardening.mjs',
   'scratch/verify_fridge_calendar_rex_live_and_story_refs.mjs',
   'scratch/verify_hq_pen_models.mjs',
   // School breakfast/lunch (MealViewer), meal planner, its API, fridge card and lunch alert:
@@ -251,6 +253,8 @@ const testFiles = [
   'scratch/verify_canvas_helpers.mjs',
   // Fail-closed safety moderation and structured fallback telemetry across all 5 modules:
   'scratch/verify_fail_closed_safety_telemetry.mjs',
+  // Icon accessibility guard (aria-hidden on decorative Material Symbols + aria-label on icon-only buttons):
+  'scratch/verify_icon_accessibility.mjs',
   // Server-managed co-parent invites and automatic email discovery:
   'scratch/verify_coparent_invites.mjs',
   // Structured usage logs and threshold ntfy alerts across all 5 runtimes:
@@ -327,6 +331,8 @@ const testFiles = [
   'scratch/verify_quest_card_voice_isolation.mjs',
   // Tests never initialize the Firebase web SDK against the live project:
   'scratch/verify_no_live_firebase_in_tests.mjs',
+  // Firebase ID token & household membership auth on POST /api/calendar/plan and Pi relay isolation:
+  'scratch/verify_calendar_plan_auth.mjs',
   // Coalesced resume sync, 5-minute presence freshness guard, and walletService refresh guards:
   'scratch/verify_resume_sync_guards.mjs',
 ];
