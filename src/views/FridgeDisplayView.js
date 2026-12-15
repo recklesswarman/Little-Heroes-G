@@ -20,6 +20,7 @@ import { normalizeMealPlan, buildMealDays, MEAL_LABELS, MEAL_EMOJI } from '../..
 import { EXTRA_GROUP_LABELS } from '../../shared/schoolMenu.js';
 import { openMeteoUrl, parseOpenMeteo } from '../../shared/weather.js';
 import { eveningState, formatCountdown } from '../../shared/fridgeExtras.js';
+import { renderIcon } from '../utils/icon.js';
 import { renderAppShell } from '../components/AppShell.js';
 
 const REFRESH_MS = 60 * 1000;
@@ -447,7 +448,7 @@ export function renderFridgeDisplayView() {
       <div class="flex items-center gap-3 shrink-0">
         <span class="text-xs sm:text-sm font-bold text-slate-300" data-fridge-updated></span>
         ${isFridgeMode() ? `<button type="button" data-fridge-exit class="min-h-[44px] px-4 rounded-full bg-slate-800/60 text-slate-300 flex items-center gap-2 font-bold">
-          <span class="material-symbols-outlined text-lg" aria-hidden="true">kitchen</span><span>Fridge mode off</span>
+          ${renderIcon('kitchen', { className: 'text-lg' })}<span>Fridge mode off</span>
         </button>` : `<button type="button" data-fridge-exit class="min-w-[44px] min-h-[44px] w-11 h-11 rounded-full bg-slate-800/60 text-slate-400 flex items-center justify-center" aria-label="Leave fridge display">
           <span class="text-xl font-black" aria-hidden="true">✕</span>
         </button>`}
