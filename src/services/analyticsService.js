@@ -4,6 +4,8 @@
 //   VITE_UMAMI_HOST        e.g. https://meshlink.tail9d175a.ts.net/umami
 //   VITE_UMAMI_WEBSITE_ID  the website's id from the Umami dashboard (not a secret)
 // Nothing loads when either is missing, or when the browser sends Do Not Track.
+import { ignoreExpectedError } from './telemetryService.js';
+
 const TRACKED_DOMAINS = [
   'recklesswarman.github.io',
   'little-heroes-quest-8842.web.app',
@@ -169,8 +171,8 @@ function dispatchEntry(entry, tracker) {
         tracker(entry.name);
       }
     }
-  } catch {
-    // Never throw uncaught errors from analytics calls.
+  } catch (err) {
+    ignoreExpectedError('umami_tracker_invocation_failed', err);
   }
 }
 
@@ -267,8 +269,8 @@ export function syncVirtualRoute(routeOrPath, options = {}) {
         if (typeof win.history[historyMethod] === 'function') {
           try {
             win.history[historyMethod]({ virtualPath: normalizedPath }, '', nextUrl);
-          } catch {
-            // Ignore history API restrictions in sandboxed/opaque origins.
+          } catch (err) {
+            ignoreExpectedError('history_api_restricted_origin', err);
           }
         }
       }

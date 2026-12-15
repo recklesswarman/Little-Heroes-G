@@ -16,6 +16,7 @@ import { persistentLink, isPermissionDeniedError } from "./persistentLinkService
 import { firestoreSync } from "./firestoreSyncService.js";
 import { isExistingActiveHousehold, hasLocalHouseholdProgress, usableHouseholdCode } from "../utils/householdHeuristics.js";
 import { trackEvent } from "./analyticsService.js";
+import { reportError, ignoreExpectedError } from "./telemetryService.js";
 
 // A household code read back from user_households is used in Firestore paths and shown in
 // the UI: accept only the shape firestore.rules allows (isValidHouseholdCode), else ignore it.
@@ -166,7 +167,7 @@ class FirebaseAuthService {
         wasRedirectPending = sessionStorage.getItem('lh_google_redirect_pending') === '1';
         sessionStorage.removeItem('lh_google_redirect_pending');
       }
-    } catch (e) {}
+    } catch (e) { ignoreExpectedError('firebaseAuthService.sessionStorage', e); }
 
     try {
       const result = await this.authApi.getRedirectResult(auth);
@@ -329,6 +330,7 @@ class FirebaseAuthService {
             displayName: state.household.parentUser.displayName,
             householdCode: targetCode
           }).catch((linkErr) => {
+            reportError(linkErr, { service: 'firebaseAuthService', op: 'establishPersistentLink.signedIn' });
             if (isPermissionDeniedError(linkErr)) {
               console.error("Failed to link parent account to household (permission-denied):", linkErr.message);
               store.setAuthError('Signed in, but cloud household linking was rejected by security rules. Please try again.');
@@ -427,7 +429,7 @@ class FirebaseAuthService {
           persistentLink.establishPersistentLink({
             householdCode: resolvedCode,
             displayName: state.household?.name || 'Household Device'
-          }).catch(() => {});
+          }).catch((err) => reportError(err, { service: 'firebaseAuthService', op: 'establishPersistentLink.retained' }));
         }
         firestoreSync.startSync(resolvedCode);
       } else {
@@ -468,7 +470,7 @@ class FirebaseAuthService {
           if (typeof sessionStorage !== 'undefined') {
             sessionStorage.setItem('lh_google_redirect_pending', '1');
           }
-        } catch (e) {}
+        } catch (e) { ignoreExpectedError('firebaseAuthService.sessionStorage', e); }
         await this.authApi.signInWithRedirect(auth, googleProvider);
         return null;
       } catch (redirErr) {
@@ -476,7 +478,7 @@ class FirebaseAuthService {
           if (typeof sessionStorage !== 'undefined') {
             sessionStorage.removeItem('lh_google_redirect_pending');
           }
-        } catch (e) {}
+        } catch (e) { ignoreExpectedError('firebaseAuthService.sessionStorage', e); }
         console.warn("Standalone PWA redirect sign-in error:", redirErr?.code || redirErr?.message);
         const friendlyErr = createFriendlyAuthError(redirErr, 'google-redirect');
         store.setAuthError(friendlyErr.message);
@@ -522,7 +524,7 @@ class FirebaseAuthService {
             if (typeof sessionStorage !== 'undefined') {
               sessionStorage.setItem('lh_google_redirect_pending', '1');
             }
-          } catch (e) {}
+          } catch (e) { ignoreExpectedError('firebaseAuthService.sessionStorage', e); }
           await this.authApi.signInWithRedirect(auth, googleProvider);
           return null;
         } catch (redirErr) {
@@ -530,7 +532,7 @@ class FirebaseAuthService {
             if (typeof sessionStorage !== 'undefined') {
               sessionStorage.removeItem('lh_google_redirect_pending');
             }
-          } catch (e) {}
+          } catch (e) { ignoreExpectedError('firebaseAuthService.sessionStorage', e); }
           console.warn("Redirect sign-in error:", redirErr?.code || redirErr?.message);
           trackEvent('auth_google_signin_outcome', {
             step: 'auth',
@@ -713,7 +715,7 @@ class FirebaseAuthService {
       if (typeof localStorage !== 'undefined') {
         localStorage.removeItem(STORAGE_KEY);
       }
-    } catch (e) {}
+    } catch (err) { ignoreExpectedError('auth_signout_storage_clear', err); }
 
     Sound.click();
     store.notify();
