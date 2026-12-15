@@ -242,7 +242,7 @@ export async function talkToRexAGY(message, heroId = null, petId = null) {
         const { signInAnonymously } = await import("firebase/auth");
         await signInAnonymously(fb.auth);
       } catch (err) {
-        ignoreExpectedError('heroAgentService_fallback', err);
+        ignoreExpectedError('anonymous sign-in failed; the auth check below throws a clear error', err);
       }
     }
     if (fb.auth && !fb.auth.currentUser) {

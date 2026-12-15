@@ -136,7 +136,7 @@ export function listenWithBrowserSpeech({ maxMs = 8000, lang = 'en-US' } = {}) {
     };
     rec.onend = () => { clearTimeout(timer); resolve(best); };
     try { rec.start(); } catch { resolve(null); }
-    timer = setTimeout(() => { try { rec.stop(); } catch (err) { ignoreExpectedError('readAlongService_fallback', err); } }, maxMs);
+    timer = setTimeout(() => { try { rec.stop(); } catch (err) { ignoreExpectedError('speech recognition already stopped', err); } }, maxMs);
   });
-  return { stop: () => { try { rec.stop(); } catch (err) { ignoreExpectedError('readAlongService_fallback', err); } }, result };
+  return { stop: () => { try { rec.stop(); } catch (err) { ignoreExpectedError('speech recognition already stopped', err); } }, result };
 }

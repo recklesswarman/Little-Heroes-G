@@ -47,7 +47,7 @@ export function resolveBedtimeNarratorPetId(fallbackPetId) {
       ? store.getBedtimeNarratorPetId()
       : store.getBedtimeSanctuaryState?.()?.bedtimeVoicePetId;
     if (override) return override;
-  } catch (err) { ignoreExpectedError('bedtimeStoryService_fallback', err); }
+  } catch (err) { ignoreExpectedError('narrator override not set up yet; use the default narrator', err); }
   // Dedicated unified bedtime narrator (Luna soothing storyteller) for cohesive storybook narration
   return 'luna';
 }
@@ -349,7 +349,7 @@ class BedtimeStoryService {
     if (this.recognition && this.isListening) {
       try {
         this.recognition.stop();
-      } catch (e) { ignoreExpectedError('bedtimeStoryService_fallback', e); }
+      } catch (e) { ignoreExpectedError('speech recognition already stopped', e); }
     }
     this.isListening = false;
   }
@@ -416,7 +416,7 @@ class BedtimeStoryService {
     customWish = sanitizeWish(customWish, { avoidTopics: store.getStoryControls().avoidTopics });
     if (typedWish && !customWish) {
       // The wish was filtered (or is against a topic the parent asked to avoid): tell the parent, never keep the text.
-      try { store.logStorySafetyEvent({ kind: 'wish-blocked', reason: 'wish-filtered', heroId }); } catch (err) { ignoreExpectedError('bedtimeStoryService_fallback', err); }
+      try { store.logStorySafetyEvent({ kind: 'wish-blocked', reason: 'wish-filtered', heroId }); } catch (err) { reportError(err, { service: 'bedtimeStoryService', op: 'logStorySafetyEvent.wishBlocked' }); }
     }
     const context = buildChildStoryContext(heroId, { realmId, moralId, customWish, ...options });
 
@@ -480,7 +480,7 @@ class BedtimeStoryService {
     // Auto-save active story to history/bookshelf immediately so no story is ever lost
     try {
       store.saveBedtimeStory(this.activeSession, this.activeSession.heroId);
-    } catch (err) { ignoreExpectedError('bedtimeStoryService_fallback', err); }
+    } catch (err) { reportError(err, { service: 'bedtimeStoryService', op: 'saveBedtimeStory.start' }); }
 
     // Narrate Chapter 1
     this.narrateAct(act1.text, this.activeSession.petId, 1);
@@ -526,7 +526,7 @@ class BedtimeStoryService {
       // Auto-save updated chapter progress to bookshelf
       try {
         store.saveBedtimeStory(this.activeSession, this.activeSession.heroId);
-      } catch (err) { ignoreExpectedError('bedtimeStoryService_fallback', err); }
+      } catch (err) { reportError(err, { service: 'bedtimeStoryService', op: 'saveBedtimeStory.chapter' }); }
 
       if (nextActNumber === 4 || nextAct.isSleepingEnd) {
         this.activeSession.completed = true;
@@ -918,7 +918,7 @@ class BedtimeStoryService {
       session.storyBible = apiData.storyBible;
     }
     for (const event of Array.isArray(apiData.safetyEvents) ? apiData.safetyEvents : []) {
-      try { store.logStorySafetyEvent({ ...event, heroId: session.heroId }); } catch (err) { ignoreExpectedError('bedtimeStoryService_fallback', err); }
+      try { store.logStorySafetyEvent({ ...event, heroId: session.heroId }); } catch (err) { reportError(err, { service: 'bedtimeStoryService', op: 'logStorySafetyEvent.server' }); }
     }
     const chData = (Array.isArray(apiData.chapters) && apiData.chapters[actNumber - 1]) || apiData;
     if (!chData || !(chData.text || chData.chapterText)) return null;
@@ -1088,7 +1088,7 @@ class BedtimeStoryService {
           }
         }
       }
-    } catch (e) { ignoreExpectedError('bedtimeStoryService_fallback', e); }
+    } catch (e) { ignoreExpectedError('story server unavailable; fall back to the next story source', e); }
 
     return generateFullBedtimeStory(
       realm.id,

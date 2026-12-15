@@ -421,7 +421,7 @@ export class BedtimeIllustrationService {
                   imageUrl = data.imageUrl;
                 }
               }
-            } catch (proxyErr) { ignoreExpectedError('bedtimeIllustrationService_fallback', proxyErr); }
+            } catch (proxyErr) { ignoreExpectedError('illustration proxy unavailable; keep the built-in picture', proxyErr); }
           }
           return imageUrl;
         };

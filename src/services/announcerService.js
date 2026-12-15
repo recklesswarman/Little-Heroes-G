@@ -158,7 +158,7 @@ function speakWithBrowserVoice(line) {
     utterance.onerror = () => dispatchHypeEvent('battle-hype-end', { line });
     window.speechSynthesis.speak(utterance);
   } catch (e) {
-    ignoreExpectedError('announcerService_fallback', e);
+    ignoreExpectedError('speechSynthesis unavailable or blocked; hype lines are optional', e);
   }
 }
 

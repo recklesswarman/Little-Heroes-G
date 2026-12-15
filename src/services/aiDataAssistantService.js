@@ -330,7 +330,7 @@ INSTRUCTIONS:
           return;
         }
       }
-    } catch (serverErr) { ignoreExpectedError('aiDataAssistantService_fallback', serverErr); }
+    } catch (serverErr) { ignoreExpectedError('server AI route unavailable (offline or static host); use the on-device answer', serverErr); }
   }
 
   // Tier 3: Intelligent Grounded Local Rule Synthesizer (Offline / Static Hosting / Tests)

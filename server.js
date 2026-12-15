@@ -106,14 +106,16 @@ const staticRequestLimiter = rateLimit({
 // Cross-origin access for the family's static sites only (see server/corsPolicy.js).
 app.use('/api', createApiCors());
 
-// First-party client error telemetry beacon (8 KB limit, rate-limited, structured Cloud Logging).
-// Mounted before express.json({ limit: '2mb' }) so payloads over 8 KB are rejected with 413.
+// First-party client error telemetry beacon (server/telemetryService.js): allowlisted fields
+// only, 8 KB cap, per-network rate limit, logged to this server's structured log and nowhere
+// else. Mounted before express.json({ limit: '2mb' }) so payloads over 8 KB get 413.
 const telemetryLimiter = rateLimit({
   windowMs: 60 * 1000,
   limit: 30,
   standardHeaders: true,
   legacyHeaders: false,
   keyGenerator: (req) => ipKeyGenerator(getRequestIp(req)),
+  handler: createRateLimitHandler('telemetryLimiter', { getIp: getRequestIp }),
   validate: { xForwardedForHeader: false }
 });
 const telemetryBodyParser = express.text({

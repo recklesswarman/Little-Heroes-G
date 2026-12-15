@@ -39,7 +39,7 @@ class RexVoiceEngine {
         this.setState("listening");
         try {
           Sound.chirp();
-        } catch (err) { ignoreExpectedError('rexCompanionEngine_fallback', err); }
+        } catch (err) { ignoreExpectedError('UI sound blocked until a user gesture', err); }
       };
 
       this.recognition.onresult = async (event) => {
@@ -111,7 +111,7 @@ class RexVoiceEngine {
           // Retry again if still active
           if (this.shouldKeepListening) {
             setTimeout(() => {
-              try { if (this.shouldKeepListening) this.recognition.start(); } catch (err) { ignoreExpectedError('rexCompanionEngine_fallback', err); }
+              try { if (this.shouldKeepListening) this.recognition.start(); } catch (err) { ignoreExpectedError('recognition restart raced an in-flight start (InvalidStateError)', err); }
             }, 300);
           }
         }
@@ -324,7 +324,7 @@ class RexVoiceEngine {
       if (this.restartTimeout) clearTimeout(this.restartTimeout);
       try {
         this.recognition?.stop();
-      } catch (err) { ignoreExpectedError('rexCompanionEngine_fallback', err); }
+      } catch (err) { ignoreExpectedError('speech recognition already stopped', err); }
       this.setState("idle");
     } else {
       if (!this.recognition) {
@@ -345,7 +345,7 @@ class RexVoiceEngine {
           setTimeout(() => {
             if (this.shouldKeepListening) this.recognition.start();
           }, 200);
-        } catch (err) { ignoreExpectedError('rexCompanionEngine_fallback', err); }
+        } catch (err) { ignoreExpectedError('recognition restart raced an in-flight start (InvalidStateError)', err); }
       }
     }
   }
@@ -371,7 +371,7 @@ class RexVoiceEngine {
         setTimeout(() => {
           if (this.shouldKeepListening) this.recognition.start();
         }, 200);
-      } catch (err) { ignoreExpectedError('rexCompanionEngine_fallback', err); }
+      } catch (err) { ignoreExpectedError('recognition restart raced an in-flight start (InvalidStateError)', err); }
     }
   }
 
@@ -380,7 +380,7 @@ class RexVoiceEngine {
     if (this.restartTimeout) clearTimeout(this.restartTimeout);
     try {
       this.recognition?.stop();
-    } catch (err) { ignoreExpectedError('rexCompanionEngine_fallback', err); }
+    } catch (err) { ignoreExpectedError('speech recognition already stopped', err); }
     this.isListening = false;
     if (this.currentState === "listening") {
       this.setState("idle");
@@ -410,7 +410,7 @@ class RexVoiceEngine {
         setTimeout(() => {
           if (this.isWalkie) this.recognition.start();
         }, 150);
-      } catch (err) { ignoreExpectedError('rexCompanionEngine_fallback', err); }
+      } catch (err) { ignoreExpectedError('recognition restart raced an in-flight start (InvalidStateError)', err); }
     }
   }
 
@@ -420,7 +420,7 @@ class RexVoiceEngine {
     if (this.restartTimeout) clearTimeout(this.restartTimeout);
     try {
       this.recognition?.stop();
-    } catch (err) { ignoreExpectedError('rexCompanionEngine_fallback', err); }
+    } catch (err) { ignoreExpectedError('speech recognition already stopped', err); }
     this.isListening = false;
     const text = (this.lastWalkieTranscript || "").trim();
     this.lastWalkieTranscript = "";
@@ -443,7 +443,7 @@ class RexVoiceEngine {
     if (this.restartTimeout) clearTimeout(this.restartTimeout);
     try {
       this.recognition?.stop();
-    } catch (err) { ignoreExpectedError('rexCompanionEngine_fallback', err); }
+    } catch (err) { ignoreExpectedError('speech recognition already stopped', err); }
     this.setState("idle");
   }
 

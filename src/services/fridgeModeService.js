@@ -19,6 +19,6 @@ export function setFridgeMode(on) {
     const s = storage();
     if (on) s?.setItem(FRIDGE_MODE_KEY, 'on');
     else s?.removeItem(FRIDGE_MODE_KEY);
-  } catch (err) { ignoreExpectedError('fridgeModeService_fallback', err); }
+  } catch (err) { ignoreExpectedError('localStorage blocked (private window); fridge mode lasts until reload', err); }
   return Boolean(on);
 }

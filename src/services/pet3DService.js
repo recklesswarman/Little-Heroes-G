@@ -431,7 +431,7 @@ export class Pet3DInteractiveCanvas {
         spread: 90,
         origin: { y: 0.6 }
       });
-    } catch (e) { ignoreExpectedError('pet3DService_fallback', e); }
+    } catch (e) { ignoreExpectedError('confetti unavailable; the celebration is optional', e); }
   }
 
   startLoop() {

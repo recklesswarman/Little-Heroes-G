@@ -23,7 +23,6 @@ function computeBuildVersion() {
   return `v${pkgVersion}-${sha || Date.now().toString(36)}`;
 }
 process.env.VITE_APP_BUILD_VERSION = computeBuildVersion();
-process.env.VITE_SERVER_API_BASE = process.env.VITE_SERVER_API_BASE || '';
 
 async function setupGeminiMiddleware(server) {
   let geminiService = null;

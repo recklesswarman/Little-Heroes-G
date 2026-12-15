@@ -47,7 +47,7 @@ function loadLottie() {
 function stopActive() {
   if (!active) return;
   clearTimeout(active.timer);
-  try { active.anim?.destroy(); } catch (err) { ignoreExpectedError('rewardAnimationService_fallback', err); }
+  try { active.anim?.destroy(); } catch (err) { ignoreExpectedError('Lottie animation already destroyed', err); }
   active.el?.remove();
   active = null;
 }

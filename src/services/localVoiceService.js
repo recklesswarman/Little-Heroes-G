@@ -76,7 +76,7 @@ export function isLocalVoicePreferred() {
 export function setLocalVoicePreferred(enabled) {
   try {
     globalThis.localStorage?.setItem(PREF_KEY, enabled ? '1' : '0');
-  } catch (err) { ignoreExpectedError('localVoiceService_fallback', err); }
+  } catch (err) { ignoreExpectedError('localStorage blocked; the preference lasts until reload', err); }
 }
 
 export async function isLocalVoiceAvailable() {
@@ -154,7 +154,7 @@ export function recordAndTranscribe({ maxMs = 8000, fast = false } = {}) {
   let timer = null;
   let stopRequested = false;
   let cancelled = false;
-  const releaseMic = () => { try { stream?.getTracks().forEach((track) => track.stop()); } catch (err) { ignoreExpectedError('localVoiceService_fallback', err); } };
+  const releaseMic = () => { try { stream?.getTracks().forEach((track) => track.stop()); } catch (err) { ignoreExpectedError('microphone tracks already stopped', err); } };
   const stop = () => {
     stopRequested = true;
     if (timer) clearTimeout(timer);

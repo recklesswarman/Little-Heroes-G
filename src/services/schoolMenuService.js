@@ -30,7 +30,7 @@ function writeCache(key, body) {
   memory.set(key, entry);
   try {
     globalThis.localStorage?.setItem(CACHE_PREFIX + key, JSON.stringify(entry));
-  } catch (err) { ignoreExpectedError('schoolMenuService_fallback', err); }
+  } catch (err) { ignoreExpectedError('localStorage full or blocked; the in-memory cache still works', err); }
 }
 
 /**
@@ -50,7 +50,7 @@ export async function loadSchoolMenu({ slug = DEFAULT_SCHOOL.slug, from, days = 
       writeCache(key, body);
       return body;
     }
-  } catch (err) { ignoreExpectedError('schoolMenuService_fallback', err); }
+  } catch (err) { ignoreExpectedError('MealViewer unavailable; try the next menu source', err); }
   try {
     const res = await fetchImpl(serverApiUrl(`/api/meals/school?school=${encodeURIComponent(school)}&from=${from}&days=${days}`), { cache: 'no-store' });
     if (res.ok) {
@@ -58,7 +58,7 @@ export async function loadSchoolMenu({ slug = DEFAULT_SCHOOL.slug, from, days = 
       writeCache(key, body);
       return body;
     }
-  } catch (err) { ignoreExpectedError('schoolMenuService_fallback', err); }
+  } catch (err) { ignoreExpectedError('menu server unavailable; try the next menu source', err); }
   return hit?.body || null;
 }
 

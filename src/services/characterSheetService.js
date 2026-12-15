@@ -44,7 +44,7 @@ function readSaved(heroId) {
 }
 
 function save(heroId, value) {
-  try { storage()?.setItem(KEY_PREFIX + heroId, JSON.stringify(value)); } catch (err) { ignoreExpectedError('characterSheetService_fallback', err); }
+  try { storage()?.setItem(KEY_PREFIX + heroId, JSON.stringify(value)); } catch (err) { ignoreExpectedError('localStorage full or blocked; the sheet is redrawn next time', err); }
 }
 
 /** The look inputs for a kid: { heroId, heroLook, petId, petSpecies }. */
@@ -131,7 +131,7 @@ export function ensureCharacterSheet(look, { redraw = false, fetchImpl = globalT
           try {
             const c = await crop(saved.image);
             if (isReferenceCandidate(c)) save(l.heroId, { ...saved, crop: c });
-          } catch (err) { ignoreExpectedError('characterSheetService_fallback', err); }
+          } catch (err) { ignoreExpectedError('crop failed on an undecodable image; use the whole sheet', err); }
           return existing;
         })();
       }

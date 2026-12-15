@@ -66,7 +66,7 @@ export async function toThumbnail(src, { size = 256, type = 'image/webp', qualit
     return '';
   } finally {
     if (url.startsWith('blob:')) {
-      try { URL.revokeObjectURL(url); } catch (err) { ignoreExpectedError('studioArtService_fallback', err); }
+      try { URL.revokeObjectURL(url); } catch (err) { ignoreExpectedError('blob URL already revoked', err); }
     }
   }
 }

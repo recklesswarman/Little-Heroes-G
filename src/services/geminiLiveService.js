@@ -82,7 +82,7 @@ class GeminiLiveService {
       if (this.audioInputContext && this.audioInputContext.state === 'suspended') {
         await this.audioInputContext.resume();
       }
-    } catch (err) { ignoreExpectedError('geminiLiveService_fallback', err); }
+    } catch (err) { ignoreExpectedError('AudioContext resume blocked until a user gesture', err); }
   }
 
   setQuestContext(context) {
@@ -346,7 +346,7 @@ class GeminiLiveService {
                 this.isConnecting = false;
                 this.startMicrophone().then(() => {
                   this.updateStatus('listening', `${petName} is listening! Speak now!`);
-                  try { Sound.chirp(); } catch (err) { ignoreExpectedError('geminiLiveService_fallback', err); }
+                  try { Sound.chirp(); } catch (err) { ignoreExpectedError('UI sound blocked until a user gesture', err); }
                   if (this.currentQuestContext) {
                     this.sendQuestContextUpdate(this.currentQuestContext);
                   }
@@ -359,7 +359,7 @@ class GeminiLiveService {
               }
               return;
             }
-          } catch (err) { ignoreExpectedError('geminiLiveService_fallback', err); }
+          } catch (err) { ignoreExpectedError('non-JSON or unexpected live-socket frame', err); }
           this.handleServerMessage(event.data);
         };
 
@@ -509,22 +509,22 @@ class GeminiLiveService {
       try {
         this.audioWorkletNode.port.onmessage = null;
         this.audioWorkletNode.port.close();
-      } catch (err) { ignoreExpectedError('geminiLiveService_fallback', err); }
+      } catch (err) { ignoreExpectedError('audio node already disconnected or closed', err); }
       try {
         this.audioWorkletNode.disconnect();
-      } catch (err) { ignoreExpectedError('geminiLiveService_fallback', err); }
+      } catch (err) { ignoreExpectedError('audio node already disconnected or closed', err); }
       this.audioWorkletNode = null;
     }
     if (this.mediaStreamSource) {
       try {
         this.mediaStreamSource.disconnect();
-      } catch (err) { ignoreExpectedError('geminiLiveService_fallback', err); }
+      } catch (err) { ignoreExpectedError('audio node already disconnected or closed', err); }
       this.mediaStreamSource = null;
     }
     if (this.silentGainNode) {
       try {
         this.silentGainNode.disconnect();
-      } catch (err) { ignoreExpectedError('geminiLiveService_fallback', err); }
+      } catch (err) { ignoreExpectedError('audio node already disconnected or closed', err); }
       this.silentGainNode = null;
     }
     if (this.mediaStream) {
@@ -534,7 +534,7 @@ class GeminiLiveService {
     if (this.audioInputContext && this.audioInputContext.state !== 'closed') {
       try {
         this.audioInputContext.close();
-      } catch (err) { ignoreExpectedError('geminiLiveService_fallback', err); }
+      } catch (err) { ignoreExpectedError('audio node already disconnected or closed', err); }
       this.audioInputContext = null;
     }
   }
@@ -560,7 +560,7 @@ class GeminiLiveService {
             ? `Walkie-Talkie 📻 Tap button to speak to ${petName}!`
             : `Talk Freely 🗣️ Speak anytime, ${petName} is listening!`;
           this.updateStatus(this.voiceMode === 'walkie' ? 'idle' : 'listening', msg);
-          try { Sound.chirp(); } catch (err) { ignoreExpectedError('geminiLiveService_fallback', err); }
+          try { Sound.chirp(); } catch (err) { ignoreExpectedError('UI sound blocked until a user gesture', err); }
           if (this.currentQuestContext) {
             this.sendQuestContextUpdate(this.currentQuestContext);
           }
@@ -608,8 +608,8 @@ class GeminiLiveService {
         try {
           import('./rexCompanionEngine.js').then(({ rexEngine }) => {
             rexEngine.tryHandleInGameSpeech(data.userText);
-          }).catch((err) => ignoreExpectedError('geminiLiveService_fallback', err));
-        } catch (err) { ignoreExpectedError('geminiLiveService_fallback', err); }
+          }).catch((err) => reportError(err, { service: 'geminiLiveService', op: 'importRexEngine.inGameSpeech' }));
+        } catch (err) { ignoreExpectedError('import() threw synchronously; in-game speech commands are optional', err); }
       }
 
       // 6. Turn Complete
@@ -703,7 +703,7 @@ class GeminiLiveService {
       try {
         source.stop();
         source.disconnect();
-      } catch (err) { ignoreExpectedError('geminiLiveService_fallback', err); }
+      } catch (err) { ignoreExpectedError('audio node already disconnected or closed', err); }
     }
     this.activeAudioSources = [];
     if (this.audioOutputContext) {
@@ -724,7 +724,7 @@ class GeminiLiveService {
     this.cleanup();
     const petName = store.getActivePet?.()?.name || 'Rex the Dino';
     this.updateStatus('idle', `${petName} is resting. Tap to talk!`);
-    try { Sound.chirp(); } catch (err) { ignoreExpectedError('geminiLiveService_fallback', err); }
+    try { Sound.chirp(); } catch (err) { ignoreExpectedError('UI sound blocked until a user gesture', err); }
   }
 
   cleanup() {
@@ -738,7 +738,7 @@ class GeminiLiveService {
     if (this.ws) {
       try {
         this.ws.close();
-      } catch (err) { ignoreExpectedError('geminiLiveService_fallback', err); }
+      } catch (err) { ignoreExpectedError('socket already closed', err); }
       this.ws = null;
     }
     this._manualDisconnect = false;
@@ -827,7 +827,7 @@ class GeminiLiveService {
             return cfRes.reply;
           }
         }
-      } catch (err) { ignoreExpectedError('geminiLiveService_fallback', err); }
+      } catch (err) { ignoreExpectedError('cloud fallback reply unavailable; keep the offline reply', err); }
 
       const clean = promptText.toLowerCase();
       let fallback = `*Happy roar!* You are doing super, Little Hero! Let's do our quests together!`;

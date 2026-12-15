@@ -94,39 +94,35 @@
     window.__lhLastBootError = null;
     window.__lhStartupTimerScheduled = false;
 
-    function resolveBootTelemetryUrl() {
-      const rawBase = '%VITE_SERVER_API_BASE%';
-      const base = /^https:\/\//i.test(rawBase) ? rawBase.replace(/\/+$/, '') : '';
-      return base + '/api/telemetry/errors';
-    }
-
     function sendImmediateBootBeacon(entry) {
       if (window.__lhBootBeaconsSent >= 3) return false;
       window.__lhBootBeaconsSent += 1;
       try {
-        const url = resolveBootTelemetryUrl();
+        // Same-origin only: the app and its API share one origin (App Hosting, the Pi).
+        // The server reduces message/stack to an error kind and file:line frames (src/utils/telemetrySchema.js).
+        const url = '/api/telemetry/errors';
         const body = JSON.stringify({
           version: entry.version,
           route: entry.route,
           service: 'bootstrap',
-          op: entry.source,
+          source: entry.source,
           severity: 'fatal',
           fatal: true,
           name: entry.name,
           message: entry.message,
-          stack: entry.stack,
-          timestamp: entry.timestamp
+          stack: entry.stack
         });
         if (navigator && typeof navigator.sendBeacon === 'function') {
-          const blob = new Blob([body], { type: 'application/json' });
+          const blob = new Blob([body], { type: 'text/plain' });
           if (navigator.sendBeacon(url, blob)) return true;
         }
         if (typeof fetch === 'function') {
           fetch(url, {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
+            headers: { 'Content-Type': 'text/plain' },
             body: body,
-            keepalive: true
+            keepalive: true,
+            credentials: 'omit'
           }).catch(function() {});
           return true;
         }
@@ -191,7 +187,7 @@
         entry.sent = true;
         window.__lhReportError(
           { name: entry.name, message: entry.message, stack: entry.stack },
-          { service: 'window', op: entry.source, route: entry.route, version: entry.version }
+          { service: 'window', source: entry.source, route: entry.route, version: entry.version }
         );
       }
 
