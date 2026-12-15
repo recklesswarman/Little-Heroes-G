@@ -4,6 +4,7 @@ import { store } from "../state/store.js";
 import { isQuotaExhaustedGlobal, markQuotaExhaustedGlobal, isQuotaError } from "./firestoreSyncService.js";
 import { secureRandomHex } from "../utils/secureRandom.js";
 import { reportError, ignoreExpectedError } from "./telemetryService.js";
+import { usableHouseholdCode } from "../utils/householdHeuristics.js";
 
 const LINK_SESSION_STORAGE_KEY = 'stitch_persistent_link_session';
 // 30 days sliding window duration (in milliseconds)
@@ -102,7 +103,14 @@ class PersistentLinkService {
     try {
       const raw = localStorage.getItem(LINK_SESSION_STORAGE_KEY);
       if (raw) {
-        return JSON.parse(raw);
+        const parsed = JSON.parse(raw);
+        // A link to no usable household (e.g. the retired shared code) is dropped, so it is
+        // never slid forward or written back to the cloud. Only link metadata is removed.
+        if (!parsed || !usableHouseholdCode(parsed.householdCode)) {
+          localStorage.removeItem(LINK_SESSION_STORAGE_KEY);
+          return null;
+        }
+        return parsed;
       }
     } catch (e) {
       console.warn("Error reading persistent link session:", e);
@@ -163,7 +171,8 @@ class PersistentLinkService {
     if (!existing || existing.status !== 'linked' || now >= existing.expiresAt) {
       return false;
     }
-    const normalizedCode = (householdCode || store.getState().household.syncCode || 'HERO-8842').trim().toUpperCase();
+    const normalizedCode = usableHouseholdCode(householdCode || store.getState().household.syncCode);
+    if (!normalizedCode) return false;
     const normalizedEmail = (email || '').trim().toLowerCase();
     const existingCode = (existing.householdCode || '').trim().toUpperCase();
     const lastSlidAt = Number(existing.lastSlidAt) || 0;
@@ -212,7 +221,13 @@ class PersistentLinkService {
     const now = Date.now();
     const existing = this.session;
 
-    const resolvedHouseholdCode = (householdCode || store.getState().household.syncCode || 'HERO-8842').trim().toUpperCase();
+    // Only the device's own household is ever linked: no code (or the retired shared
+    // code) means there is nothing to link yet, and nothing is written.
+    const resolvedHouseholdCode = usableHouseholdCode(householdCode || store.getState().household.syncCode);
+    if (!resolvedHouseholdCode) {
+      console.warn("Persistent link skipped: this device has no household code yet.");
+      return null;
+    }
 
     if (await this.isSessionCurrent({ userId, email, householdCode: resolvedHouseholdCode, token }, now)) {
       return existing;
@@ -341,6 +356,7 @@ class PersistentLinkService {
 
   async writePersistentLinkToCloud(session) {
     if (!isFirebaseAvailable || !db || !session || isQuotaExhaustedGlobal()) return;
+    if (!usableHouseholdCode(session.householdCode)) return;
     // A parent's link reloaded from localStorage has no uid until handleAuthUser checks the
     // ownerHash. Until then do not write it under whoever happens to be signed in: that could
     // put an old household back into user_households after the parent moved household.
