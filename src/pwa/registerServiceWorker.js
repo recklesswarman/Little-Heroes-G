@@ -3,6 +3,7 @@
 // means a new deploy installs in the background, takes over with skipWaiting +
 // clientsClaim, and the page reloads itself once onto the new build.
 import { registerSW } from 'virtual:pwa-register';
+import { reportError } from '../services/telemetryService.js';
 
 // Caches made by the old hand-written worker were named "little-heroes-<version>".
 // Workbox only cleans up its own precaches, so remove the legacy ones once.
@@ -41,11 +42,15 @@ export function registerServiceWorker() {
       onRegisteredSW(swUrl, registration) {
         // Check for a fresh build every hour while the app stays open on a tablet.
         if (registration) {
-          setInterval(() => registration.update().catch(() => {}), 60 * 60 * 1000);
+          setInterval(
+            () => registration.update().catch((err) => reportError(err, { service: 'pwa', op: 'serviceWorker.update' })),
+            60 * 60 * 1000
+          );
         }
       },
       onRegisterError(err) {
         console.warn('[PWA] Service Worker registration skipped:', err);
+        reportError(err, { service: 'pwa', op: 'serviceWorker.register', severity: 'warning' });
       }
     });
   };

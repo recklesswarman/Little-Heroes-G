@@ -5,6 +5,8 @@
 // a bounded, valid shape stored inside each hero object (hero.pictureBookLibrary)
 // so store.getState() keeps its exact 77 top-level keys.
 
+import { resolveHeroPersonalization } from '../heroPersonalization.js';
+
 export const PICTURE_BOOK_SAVED_MAX = 30;
 export const PICTURE_BOOK_RECENT_MAX = 20;
 
@@ -17,27 +19,15 @@ function cleanText(value, max = 160) {
 }
 
 /**
- * Map a hero's reading tier (1, 2, or 3) from storyProfile.ageBand with fallback
- * to gameDifficulty:
- *   '3-4' or 'easy'   -> 1
- *   '5-6' or 'medium' -> 2
- *   '7-8' or 'hard'   -> 3
- *
- * Note: normalizeStoryProfile(undefined) defaults ageBand to '5-6', so when
- * ageBand is '5-6' we still honor an explicit 'easy' or 'hard' gameDifficulty.
+ * Map a hero's reading tier (1, 2, or 3) using the unified hero personalization
+ * resolver (honoring hero.readingLevel first, then storyProfile.ageBand, then
+ * gameDifficulty):
+ *   'pre_reader' / '3-4' / 'easy'   -> 1
+ *   'early'      / '5-6' / 'medium' -> 2
+ *   'independent'/ '7-8' / 'hard'   -> 3
  */
 export function defaultReadingLevelForHero(hero) {
-  const ageBand = hero?.storyProfile?.ageBand;
-  if (ageBand === '3-4') return 1;
-  if (ageBand === '7-8') return 3;
-
-  const diff = hero?.gameDifficulty;
-  if (diff === 'easy') return 1;
-  if (diff === 'hard') return 3;
-  if (diff === 'medium') return 2;
-
-  if (ageBand === '5-6') return 2;
-  return 2;
+  return resolveHeroPersonalization(hero).bookLevel;
 }
 
 export function normalizeRecentPictureBook(raw) {
