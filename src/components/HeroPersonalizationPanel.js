@@ -15,6 +15,7 @@ import {
 } from '../../shared/heroPersonalization.js';
 import { escapeHtml } from '../utils/escapeHtml.js';
 import { renderFormField } from '../utils/formFieldHelpers.js';
+import { renderIcon } from '../utils/icon.js';
 import { Sound } from '../audio/sfx.js';
 
 /**
@@ -99,7 +100,7 @@ export function renderHeroPersonalizationPanel({
               >
                 <div class="flex items-start gap-3 min-w-0">
                   <div class="w-9 h-9 rounded-lg ${getTierAccentClasses(tier, isSelected)} flex items-center justify-center shrink-0 mt-0.5">
-                    <span class="material-symbols-outlined text-[20px]">${escapeHtml(tier.icon)}</span>
+                    ${renderIcon(tier.icon, { className: 'text-[20px]', safe: true })}
                   </div>
                   <div class="min-w-0">
                     <div class="font-headline text-sm font-black text-on-surface leading-snug">${escapeHtml(tier.label)}</div>
@@ -111,7 +112,7 @@ export function renderHeroPersonalizationPanel({
                     ? 'bg-primary-container text-on-primary-container'
                     : 'border-2 border-outline-variant'
                 }">
-                  ${isSelected ? '<span class="material-symbols-outlined text-[15px]">check</span>' : ''}
+                  ${isSelected ? renderIcon('check', { className: 'text-[15px]' }) : ''}
                 </span>
               </button>
             `;
@@ -121,7 +122,7 @@ export function renderHeroPersonalizationPanel({
         <!-- Inline Reading Level Segmented Toggle -->
         <div class="p-3 rounded-xl bg-surface-container-low border border-outline-variant/60 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
           <div class="flex items-center gap-2 min-w-0">
-            <span class="material-symbols-outlined text-[18px] text-secondary shrink-0">menu_book</span>
+            ${renderIcon('menu_book', { className: 'text-[18px] text-secondary shrink-0' })}
             <span class="text-xs font-bold text-on-surface-variant">
               Reading Level <span class="text-on-surface-variant/80">(${isAutoMatched ? 'auto-matched' : 'custom'})</span>
             </span>
@@ -177,7 +178,7 @@ export function renderHeroPersonalizationPanel({
                 }"
               >
                 <span class="flex items-center gap-2 text-xs font-bold min-w-0">
-                  <span class="material-symbols-outlined text-[18px] shrink-0 ${isSelected ? 'text-primary' : 'text-on-surface-variant'}">${escapeHtml(habit.icon || 'stars')}</span>
+                  ${renderIcon(habit.icon || 'stars', { className: `text-[18px] shrink-0 ${isSelected ? 'text-primary' : 'text-on-surface-variant'}`, safe: true, fallback: 'stars' })}
                   <span class="truncate">${escapeHtml(habit.label)}</span>
                 </span>
                 <span class="w-5 h-5 rounded-full shrink-0 flex items-center justify-center ${
@@ -185,7 +186,7 @@ export function renderHeroPersonalizationPanel({
                     ? 'bg-primary-container text-on-primary-container'
                     : 'border-2 border-outline-variant'
                 }">
-                  ${isSelected ? '<span class="material-symbols-outlined text-[13px]">check</span>' : ''}
+                  ${isSelected ? renderIcon('check', { className: 'text-[13px]' }) : ''}
                 </span>
               </button>
             `;
@@ -214,7 +215,7 @@ export function renderHeroPersonalizationPanel({
                       : 'bg-surface-container-low border border-outline-variant/70 text-on-surface-variant hover:text-on-surface'
                   }"
                 >
-                  ${isSelected && item.icon ? `<span class="material-symbols-outlined text-[15px]">${escapeHtml(item.icon)}</span>` : ''}
+                  ${isSelected && item.icon ? renderIcon(item.icon, { className: 'text-[15px]', safe: true }) : ''}
                   <span>${escapeHtml(item.label)}</span>
                 </button>
               `;
@@ -229,7 +230,7 @@ export function renderHeroPersonalizationPanel({
                 class="hp-remove-interest-chip inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-secondary-container/20 border border-secondary/50 text-secondary text-xs font-bold transition-all cursor-pointer hover:bg-secondary-container/30"
               >
                 <span>${escapeHtml(tag)}</span>
-                <span class="material-symbols-outlined text-[14px]">close</span>
+                ${renderIcon('close', { className: 'text-[14px]' })}
               </button>
             `).join('')}
 
@@ -280,7 +281,7 @@ export function renderHeroPersonalizationPanel({
           <div class="p-3.5 rounded-xl bg-tertiary/10 border border-tertiary/35 flex flex-col gap-2">
             <div class="flex items-center justify-between gap-2">
               <div class="flex items-center gap-1.5 text-tertiary font-headline text-xs sm:text-sm font-black">
-                <span class="material-symbols-outlined text-[18px]">stars</span>
+                ${renderIcon('stars', { className: 'text-[18px]' })}
                 <span>Starter Quests Ready</span>
               </div>
               <span class="text-[11px] font-bold text-tertiary/90">${starterQuests.length} matched</span>

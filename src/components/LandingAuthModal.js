@@ -4,6 +4,7 @@ import { renderToggleGroup } from '../utils/ariaControls.js';
 import { firebaseAuth } from '../services/firebaseAuthService.js';
 import { Sound } from '../audio/sfx.js';
 import { speakRex } from '../services/voiceService.js';
+import { renderIcon } from '../utils/icon.js';
 import { modalDialogAttrs } from '../utils/modalDialogA11y.js';
 import { escapeHtml } from '../utils/escapeHtml.js';
 import {
@@ -223,7 +224,7 @@ function renderWelcomeAuthScreen() {
     <!-- Revocation Notice if device was logged out by parent -->
     ${isDeviceRevoked ? `
       <div class="bg-amber-500/20 border-2 border-amber-500/50 rounded-2xl p-3 text-amber-300 text-xs font-bold flex items-center gap-2.5">
-        <span class="material-symbols-outlined text-xl shrink-0">phonelink_erase</span>
+        ${renderIcon('phonelink_erase', { className: 'text-xl shrink-0' })}
         <span><strong class="font-headline font-black">Device Logged Out by Parent:</strong> This device was logged out of the household by a parent. Please enter your family sync code below or sign in to reconnect.</span>
       </div>
     ` : ''}
@@ -233,7 +234,7 @@ function renderWelcomeAuthScreen() {
       <div id="auth-error-banner" role="alert" class="bg-secondary/10 border border-secondary/40 rounded-2xl p-3.5 text-secondary-fixed text-xs font-bold flex flex-col gap-2.5 text-left">
         <div class="flex items-start justify-between gap-3">
           <div class="flex items-start gap-2.5 min-w-0 flex-1">
-            <span class="material-symbols-outlined text-base text-secondary shrink-0 mt-0.5">warning</span>
+            ${renderIcon('warning', { className: 'text-base text-secondary shrink-0 mt-0.5' })}
             <span data-auth-error-message="true" class="leading-relaxed break-words"></span>
           </div>
           ${activeAuthTab === 'google' ? `
@@ -271,7 +272,7 @@ function renderWelcomeAuthScreen() {
     <!-- Inline Success Notice (e.g. Password Reset Sent) -->
     ${authSuccessMessage ? `
       <div role="status" class="bg-emerald-500/20 border-2 border-emerald-400/50 rounded-2xl p-3 text-emerald-200 text-xs font-bold flex items-start gap-2 text-left">
-        <span class="material-symbols-outlined text-base text-emerald-300 shrink-0 mt-0.5">check_circle</span>
+        ${renderIcon('check_circle', { className: 'text-base text-emerald-300 shrink-0 mt-0.5' })}
         <span data-auth-success-message="true" class="leading-snug"></span>
       </div>
     ` : ''}
@@ -541,7 +542,7 @@ function renderCreateSetupStepper(activeStep) {
           return `
             <li ${isCurrent ? 'aria-current="step"' : ''} class="flex items-center gap-2">
               <span class="w-6 h-6 rounded-full ${badgeClass} flex items-center justify-center text-[11px] font-black shrink-0">
-                ${isCompleted ? '<span class="material-symbols-outlined text-[15px]">check</span>' : s.num}
+                ${isCompleted ? renderIcon('check', { className: 'text-[15px]' }) : s.num}
               </span>
               <span class="text-xs sm:text-sm font-bold ${textClass} leading-tight">${escapeHtml(s.label)}</span>
             </li>
@@ -574,7 +575,7 @@ function renderCreateHouseholdScreen(parentDisplayName) {
     <!-- Top Bar -->
     <header class="flex items-center justify-between px-5 sm:px-8 py-3.5 bg-surface-container-low/80 border-b border-outline-variant/60">
       <button type="button" id="${topBackId}" class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high transition-colors text-xs sm:text-sm font-bold min-h-[40px] active:scale-95 cursor-pointer">
-        <span class="material-symbols-outlined text-[18px]">arrow_back</span>
+        ${renderIcon('arrow_back', { className: 'text-[18px]' })}
         <span>Back</span>
       </button>
       <div class="inline-flex items-center gap-2 px-3.5 py-1 rounded-full bg-primary-container/15 border border-primary/30 text-primary text-xs font-bold">
@@ -667,7 +668,7 @@ function renderCreateHouseholdScreen(parentDisplayName) {
             class="inline-flex items-center gap-2 px-5 sm:px-6 py-2.5 min-h-[44px] rounded-xl bg-primary-container hover:bg-primary text-on-primary-container font-headline text-sm font-black transition-all shadow-[0_0_20px_rgba(16,185,129,0.2)] active:scale-95 cursor-pointer"
           >
             <span>Next: Tier &amp; Personalization</span>
-            <span class="material-symbols-outlined text-[18px]">arrow_forward</span>
+            ${renderIcon('arrow_forward', { className: 'text-[18px]' })}
           </button>
         </footer>
       </form>
@@ -705,7 +706,7 @@ function renderCreateHouseholdScreen(parentDisplayName) {
           id="btn-create-step-back"
           class="inline-flex items-center gap-1.5 px-4 py-2.5 min-h-[44px] rounded-xl bg-surface-container-high text-on-surface hover:bg-surface-bright transition-colors text-sm font-bold active:scale-95 cursor-pointer"
         >
-          <span class="material-symbols-outlined text-[18px]">arrow_back</span>
+          ${renderIcon('arrow_back', { className: 'text-[18px]' })}
           <span>Back</span>
         </button>
         <button
@@ -714,7 +715,7 @@ function renderCreateHouseholdScreen(parentDisplayName) {
           class="inline-flex items-center gap-2 px-5 sm:px-6 py-2.5 min-h-[44px] rounded-xl bg-primary-container hover:bg-primary text-on-primary-container font-headline text-sm font-black transition-all shadow-[0_0_20px_rgba(16,185,129,0.2)] active:scale-95 cursor-pointer"
         >
           <span>Next: Companion &amp; Launch</span>
-          <span class="material-symbols-outlined text-[18px]">arrow_forward</span>
+          ${renderIcon('arrow_forward', { className: 'text-[18px]' })}
         </button>
       </footer>
     ` : ''}
@@ -758,7 +759,7 @@ function renderCreateHouseholdScreen(parentDisplayName) {
                     Stage 1
                   </span>
                   ${isSelected
-                    ? '<span class="w-5 h-5 rounded-full bg-primary-container text-on-primary-container flex items-center justify-center shrink-0"><span class="material-symbols-outlined text-[14px]">check</span></span>'
+                    ? `<span class="w-5 h-5 rounded-full bg-primary-container text-on-primary-container flex items-center justify-center shrink-0">${renderIcon('check', { className: 'text-[14px]' })}</span>`
                     : `<span class="text-[10px] font-semibold text-tertiary truncate">${escapeHtml(pet.element)}</span>`
                   }
                 </div>
@@ -784,7 +785,7 @@ function renderCreateHouseholdScreen(parentDisplayName) {
           id="btn-create-step-back"
           class="inline-flex items-center gap-1.5 px-4 py-2.5 min-h-[44px] rounded-xl bg-surface-container-high text-on-surface hover:bg-surface-bright transition-colors text-sm font-bold active:scale-95 cursor-pointer"
         >
-          <span class="material-symbols-outlined text-[18px]">arrow_back</span>
+          ${renderIcon('arrow_back', { className: 'text-[18px]' })}
           <span>Back</span>
         </button>
         <button
@@ -793,7 +794,7 @@ function renderCreateHouseholdScreen(parentDisplayName) {
           class="inline-flex items-center gap-2 px-5 sm:px-6 py-2.5 min-h-[48px] rounded-xl bg-primary-container hover:bg-primary text-on-primary-container font-headline text-sm sm:text-base font-black transition-all shadow-[0_0_24px_rgba(16,185,129,0.22)] active:scale-95 cursor-pointer"
         >
           <span>Launch with ${escapeHtml(selectedPet?.shortName || selectedPet?.name || 'Companion')}!</span>
-          <span class="material-symbols-outlined text-[18px]">rocket_launch</span>
+          ${renderIcon('rocket_launch', { className: 'text-[18px]' })}
         </button>
       </footer>
     ` : ''}
@@ -808,7 +809,7 @@ function renderJoinHouseholdScreen() {
     <!-- Top Back and Header -->
     <div class="flex items-center justify-between border-b border-surface-container-highest pb-3">
       <button id="auth-back-to-choice-btn" class="text-on-surface-variant hover:text-white font-headline text-xs font-black flex items-center gap-1 min-h-[44px] px-2 active:scale-95">
-        <span class="material-symbols-outlined text-base">arrow_back</span> Back
+        ${renderIcon('arrow_back', { className: 'text-base' })} Back
       </button>
       <span class="text-[11px] font-black uppercase tracking-widest text-tertiary-container">Device Link</span>
       <div class="w-10"></div>
@@ -848,7 +849,7 @@ function renderJoinHouseholdScreen() {
       ${joinErrorMessage ? `
         <div id="join-error-banner" role="alert" class="flex items-center justify-between gap-3 p-3.5 rounded-2xl bg-secondary/10 border border-secondary/40">
           <div class="flex items-start gap-2.5 min-w-0 flex-1 text-left">
-            <span class="material-symbols-outlined text-secondary shrink-0 mt-0.5 text-lg">warning</span>
+            ${renderIcon('warning', { className: 'text-secondary shrink-0 mt-0.5 text-lg' })}
             <p data-join-error-message="true" class="text-xs font-bold text-secondary-fixed leading-relaxed">${escapeHtml(joinErrorMessage)}</p>
           </div>
           <button
@@ -870,7 +871,7 @@ function renderJoinHouseholdScreen() {
         ${isJoinLoading ? 'disabled' : ''}
       >
         ${isJoinLoading
-          ? '<span class="material-symbols-outlined text-lg animate-spin">sync</span><span>Connecting...</span>'
+          ? `${renderIcon('sync', { className: 'text-lg animate-spin' })}<span>Connecting...</span>`
           : '<span>Connect &amp; Sync Device</span>'
         }
       </button>
