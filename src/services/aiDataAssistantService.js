@@ -15,6 +15,7 @@ import { store } from '../state/store.js';
 import { firebaseAI } from './firebaseAILogicService.js';
 import { escapeHtml } from '../utils/escapeHtml.js';
 import { serverApiUrl } from './serverApi.js';
+import { ignoreExpectedError } from './telemetryService.js';
 import { renderIcon } from '../utils/icon.js';
 
 /**
@@ -329,9 +330,7 @@ INSTRUCTIONS:
           return;
         }
       }
-    } catch (serverErr) {
-      // Server not running or offline (e.g. static hosting)
-    }
+    } catch (serverErr) { ignoreExpectedError('server AI route unavailable (offline or static host); use the on-device answer', serverErr); }
   }
 
   // Tier 3: Intelligent Grounded Local Rule Synthesizer (Offline / Static Hosting / Tests)

@@ -4,6 +4,8 @@
 //   VITE_UMAMI_HOST        e.g. https://meshlink.tail9d175a.ts.net/umami
 //   VITE_UMAMI_WEBSITE_ID  the website's id from the Umami dashboard (not a secret)
 // Nothing loads when either is missing, or when the browser sends Do Not Track.
+import { ignoreExpectedError } from './telemetryService.js';
+
 const TRACKED_DOMAINS = [
   'recklesswarman.github.io',
   'little-heroes-quest-8842.web.app',
@@ -74,7 +76,9 @@ export function flushPerfEventQueue(
     try {
       trackFn(item.name.trim(), sanitizePerfPayload(item.data));
       flushed++;
-    } catch { /* ignore tracker errors */ }
+    } catch (err) {
+      ignoreExpectedError('umami preboot queue track failed', err);
+    }
   }
 
   while (pendingPerfEvents.length > 0) {
@@ -82,7 +86,9 @@ export function flushPerfEventQueue(
     try {
       trackFn(item.name, item.data);
       flushed++;
-    } catch { /* ignore tracker errors */ }
+    } catch (err) {
+      ignoreExpectedError('umami pending queue track failed', err);
+    }
   }
   return flushed;
 }
@@ -174,7 +180,9 @@ export function initStartupTelemetry({
       if (entries && entries.length > 0 && Number.isFinite(entries[0].startTime)) {
         fcpMs = Math.round(entries[0].startTime);
       }
-    } catch { /* ignore */ }
+    } catch (err) {
+      ignoreExpectedError('performance paint timing lookup unsupported', err);
+    }
   };
 
   const stop = () => {
@@ -184,11 +192,19 @@ export function initStartupTelemetry({
     }
     while (observers.length > 0) {
       const obs = observers.pop();
-      try { obs.disconnect(); } catch { /* ignore */ }
+      try {
+        obs.disconnect();
+      } catch (err) {
+        ignoreExpectedError('PerformanceObserver disconnect failed during teardown', err);
+      }
     }
     while (cleanups.length > 0) {
       const fn = cleanups.pop();
-      try { fn(); } catch { /* ignore */ }
+      try {
+        fn();
+      } catch (err) {
+        ignoreExpectedError('startup telemetry listener cleanup failed', err);
+      }
     }
   };
 
@@ -231,7 +247,9 @@ export function initStartupTelemetry({
       });
       paintObs.observe({ type: 'paint', buffered: true });
       observers.push(paintObs);
-    } catch { /* unsupported entry type */ }
+    } catch (err) {
+      ignoreExpectedError('PerformanceObserver paint entry type unsupported', err);
+    }
 
     try {
       const lcpObs = new PerfObserver((list) => {
@@ -246,7 +264,9 @@ export function initStartupTelemetry({
       });
       lcpObs.observe({ type: 'largest-contentful-paint', buffered: true });
       observers.push(lcpObs);
-    } catch { /* unsupported entry type */ }
+    } catch (err) {
+      ignoreExpectedError('PerformanceObserver largest-contentful-paint entry type unsupported', err);
+    }
   }
 
   readFcpFallback();
