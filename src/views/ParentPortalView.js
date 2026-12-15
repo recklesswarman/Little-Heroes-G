@@ -6,13 +6,21 @@ import {
   renderTabList,
   renderToggleButton,
   renderToggleGroup,
-  attachTabListKeyboard
+  attachTabListKeyboard,
+  announceStatus
 } from '../utils/ariaControls.js';
 import { getBuildLabel } from '../components/TopHeader.js';
 import { setFridgeMode } from '../services/fridgeModeService.js';
 import { safeImageUrl } from '../utils/safeImageUrl.js';
 import { renderFormField, renderAccessibleImage } from '../utils/formFieldHelpers.js';
-import { registerPasskey, isPasskeySupported } from '../services/passkeyClient.js';
+import {
+  registerPasskey,
+  removePasskey,
+  listPasskeys,
+  fetchPasskeys,
+  isPasskeySupported,
+  getCurrentRpId
+} from '../services/passkeyClient.js';
 import { ledgerClient } from '../services/ledgerClient.js';
 import { walletService } from '../services/walletService.js';
 import { firestoreSync, getDeviceFriendlyName, getDeviceIcon } from '../services/firestoreSyncService.js';
@@ -52,6 +60,7 @@ import {
   parseHabitDeepLinks
 } from '../services/aiDataAssistantService.js';
 import { AVOID_MAX, cleanTopic } from '../../shared/storyEngine/controls.js';
+import { renderIcon, renderIconButton } from '../utils/icon.js';
 
 // The Portal re-renders on every change; the story-look checks only need starting once per app session (each sheet is checked once, ever).
 let storyLooksChecked = false;
@@ -154,6 +163,7 @@ export function savedLabel() {
 
 // Show a short confirmation in an element looked up after any re-render.
 function flashFeedback(id, text, { error = false, ms = 3500 } = {}) {
+  announceStatus(text, { politeness: error ? 'assertive' : 'polite' });
   const el = document.getElementById(id);
   if (!el) return;
   el.textContent = text;
@@ -195,6 +205,40 @@ let isNewHouseholdModalOpen = false;
 let selectedAvatarUrl = KID_AVATARS[0].url;
 let activeParentInsights = null;
 let isLoadingInsights = false;
+let enrolledPasskeys = [];
+let enrolledPasskeysLoadedForCode = null;
+let enrolledPasskeysLoading = false;
+let passkeyActionFeedback = null; // { text: string, isError: boolean } | null
+
+export function setEnrolledPasskeysForTest(list, code = null) {
+  enrolledPasskeys = Array.isArray(list) ? list.map((item) => ({ ...item })) : [];
+  enrolledPasskeysLoadedForCode = code;
+  enrolledPasskeysLoading = false;
+  passkeyActionFeedback = null;
+}
+
+async function _refreshEnrolledPasskeys(householdCode, { force = false } = {}) {
+  const code = String(householdCode || '').trim().toUpperCase();
+  if (!code || walletService.isLegacyLedger()) {
+    enrolledPasskeys = [];
+    enrolledPasskeysLoadedForCode = null;
+    enrolledPasskeysLoading = false;
+    return;
+  }
+  if (!force && (enrolledPasskeysLoading || enrolledPasskeysLoadedForCode === code)) return;
+  enrolledPasskeysLoading = true;
+  try {
+    const items = await listPasskeys({ code });
+    enrolledPasskeys = Array.isArray(items) ? items : [];
+    enrolledPasskeysLoadedForCode = code;
+  } catch {
+    // Keep existing list on transient error; inline actions report their own errors
+    enrolledPasskeysLoadedForCode = code;
+  } finally {
+    enrolledPasskeysLoading = false;
+    store.notify();
+  }
+}
 
 
 
@@ -338,22 +382,22 @@ export function renderParentPortalView() {
       <div class="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3 border-b-2 border-surface-container-highest pb-3">
         <div class="flex items-center gap-3">
           <div class="w-12 h-12 rounded-full bg-secondary text-on-secondary flex items-center justify-center text-2xl shadow-md shrink-0">
-            <span class="material-symbols-outlined" style="font-variation-settings: 'FILL' 1;">shield_person</span>
+            ${renderIcon('shield_person', { filled: true })}
           </div>
           <div class="min-w-0">
             <h1 class="font-headline text-2xl sm:text-3xl font-black text-secondary leading-tight">Parent Admin Portal</h1>
-            <p class="text-xs text-on-surface-variant font-bold truncate">Household: ${escapeHtml(state.household.name)} • Code: ${escapeHtml(state.household.syncCode)}</p>
+            <p class="text-xs text-on-surface-variant font-bold truncate">Household: ${escapeHtml(state.household.name)} • Code: ${escapeHtml(state.household.syncCode || 'not linked yet')}</p>
           </div>
         </div>
 
         <!-- Header Action Buttons -->
         <div class="flex items-center gap-2.5 flex-wrap">
           <button id="admin-open-studio-header-btn" type="button" class="bg-surface-container hover:bg-surface-bright text-inverse-surface border border-surface-container-highest font-headline text-xs font-black px-4 py-2.5 rounded-full flex items-center gap-1.5 active:scale-95 shadow-xs min-h-[44px] transition-colors">
-            <span class="material-symbols-outlined text-base text-secondary">auto_awesome</span>
+            ${renderIcon('auto_awesome', { className: 'text-base text-secondary' })}
             <span>Open 3D Studio</span>
           </button>
           <button id="admin-lock-exit-btn" type="button" class="bg-error/20 hover:bg-error/30 text-error border-2 border-error/40 font-headline text-xs font-black px-5 py-2.5 rounded-full flex items-center gap-1.5 chunky-btn-sm active:scale-95 shadow-xs min-h-[44px]" title="Lock Parent Dashboard and return to Kid Mode">
-            <span class="material-symbols-outlined text-base">lock</span>
+            ${renderIcon('lock', { className: 'text-base' })}
             <span>Lock &amp; Exit to Kids</span>
           </button>
         </div>
@@ -370,7 +414,7 @@ export function renderParentPortalView() {
                 ? 'bg-secondary text-on-secondary chunky-btn-sm border-secondary-container shadow-sm'
                 : 'bg-surface-container hover:bg-surface-bright text-on-surface-variant border border-surface-container-highest'
             }">
-              <span class="material-symbols-outlined text-base shrink-0">${domain.icon}</span>
+              ${renderIcon(domain.icon, { className: 'text-base shrink-0' })}
               <span>${domain.label}</span>
               ${domain.count > 0 ? `<span class="bg-error text-on-error text-[10px] font-black px-1.5 py-0.2 rounded-full">${domain.count}</span>` : ''}
             </button>
@@ -399,7 +443,7 @@ export function renderParentPortalView() {
                       : 'bg-surface-container-high/60 hover:bg-surface-bright text-on-surface-variant border border-surface-container-highest'
                   }`,
                   content: `
-                    <span class="material-symbols-outlined text-sm">${sub.icon}</span>
+                    ${renderIcon(sub.icon, { className: 'text-sm' })}
                     <span>${sub.label}</span>
                     ${sub.count > 0 ? `<span class="bg-error text-on-error text-[10px] font-black px-1.5 py-0.2 rounded-full">${sub.count}</span>` : ''}
                   `
@@ -467,7 +511,7 @@ export function renderParentPortalView() {
           <div class="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3">
             <div>
               <h2 class="font-headline text-lg font-black text-inverse-surface flex items-center gap-2">
-                <span class="material-symbols-outlined text-secondary">inbox</span>
+                ${renderIcon('inbox', { className: 'text-secondary' })}
                 Pending Sign-off Requests (${pending.length})
               </h2>
               <span class="text-xs font-bold text-on-surface-variant">Review task submissions &amp; rewards</span>
@@ -479,7 +523,7 @@ export function renderParentPortalView() {
                 pending.length > 0
                   ? `
                 <button id="admin-approve-all-btn" type="button" class="flex-1 sm:flex-none bg-primary text-on-primary font-headline text-xs font-black px-4 py-2.5 rounded-xl border border-primary-container chunky-btn-sm active:scale-95 shadow-xs flex items-center gap-1.5 hover:brightness-110 min-h-[44px]">
-                  <span class="material-symbols-outlined text-base">done_all</span>
+                  ${renderIcon('done_all', { className: 'text-base' })}
                   <span>Approve All (${pending.length})</span>
                 </button>
               `
@@ -487,7 +531,7 @@ export function renderParentPortalView() {
               }
 
               <button id="inbox-currency-info-toggle" type="button" aria-expanded="${isCurrencyPolicyOpen ? 'true' : 'false'}" aria-controls="inbox-currency-info-panel" class="inline-flex items-center gap-1.5 text-xs font-bold text-on-surface-variant hover:text-secondary transition-colors py-2 min-h-[44px]">
-                <span class="material-symbols-outlined text-base">info</span>
+                ${renderIcon('info', { className: 'text-base' })}
                 <span>How Tokens &amp; Points work</span>
               </button>
             </div>
@@ -500,7 +544,7 @@ export function renderParentPortalView() {
             <div id="inbox-currency-info-panel" class="bg-surface-container/70 border border-secondary-container/50 rounded-2xl p-4 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 text-xs animate-fade-in">
               <div class="flex flex-col gap-1">
                 <span class="font-headline font-black text-secondary flex items-center gap-1">
-                  <span class="material-symbols-outlined text-sm">account_balance_wallet</span>
+                  ${renderIcon('account_balance_wallet', { className: 'text-sm' })}
                   Verified Currency &amp; Parent Approval System
                 </span>
                 <span class="text-on-surface-variant font-medium">
@@ -521,7 +565,7 @@ export function renderParentPortalView() {
               ? `
             <div class="bg-surface-container rounded-3xl px-6 py-16 text-center border-2 border-surface-container-highest card-shadow flex flex-col items-center justify-center gap-3">
               <div class="w-10 h-10 rounded-full bg-primary flex items-center justify-center shadow-md">
-                <span class="material-symbols-outlined text-2xl text-on-primary">check</span>
+                ${renderIcon('check', { className: 'text-2xl text-on-primary' })}
               </div>
               <h3 class="font-headline text-lg font-black text-inverse-surface">Inbox is Clear!</h3>
               <p class="text-xs text-on-surface-variant max-w-md">All completed chores have been verified and rewards signed off.</p>
@@ -541,7 +585,7 @@ export function renderParentPortalView() {
                   <div class="bg-surface-container rounded-3xl p-5 border-2 ${isTaskPointApproval ? 'border-tertiary-container/80' : 'border-secondary-container/80'} card-shadow flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
                     <div class="flex items-start gap-3.5 flex-1">
                       <div class="w-14 h-14 rounded-2xl ${isTaskPointApproval ? 'bg-tertiary-container/20 text-tertiary border-2 border-tertiary-container' : 'bg-secondary-container/20 text-secondary border-2 border-secondary-container'} flex items-center justify-center text-2xl shrink-0 mt-0.5">
-                        <span class="material-symbols-outlined">${isTaskPointApproval ? 'stars' : 'card_giftcard'}</span>
+                        ${renderIcon(isTaskPointApproval ? 'stars' : 'card_giftcard')}
                       </div>
                       <div class="flex flex-col flex-1">
                         <div class="flex items-center gap-2 flex-wrap">
@@ -552,7 +596,7 @@ export function renderParentPortalView() {
                           </span>
                           ${req.hasPhotoProof || req.photoUrl ? `
                             <span class="text-[9px] font-black px-2 py-0.2 rounded-md bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 flex items-center gap-1">
-                              <span class="material-symbols-outlined text-[11px]">photo_camera</span> Photo Proof
+                              ${renderIcon('photo_camera', { className: 'text-[11px]' })} Photo Proof
                             </span>
                           ` : ''}
                         </div>
@@ -574,7 +618,7 @@ export function renderParentPortalView() {
                           <button type="button" class="btn-reset relative w-24 h-18 sm:w-28 sm:h-20 rounded-xl overflow-hidden border-2 border-primary/50 cursor-pointer hover:scale-105 active:scale-95 transition-transform shrink-0 shadow-xs admin-proof-thumb" data-full-img="${escapeHtml(safeImageUrl(req.photoUrl))}" title="Click to view full photo proof" aria-label="View full photo proof for ${escapeHtml(req.taskTitle || req.title || 'chore submission')}">
                             <img src="${escapeHtml(safeImageUrl(req.photoUrl))}" alt="Proof Thumbnail" class="w-full h-full object-cover" />
                             <div class="absolute inset-0 bg-black/25 hover:bg-transparent flex items-center justify-center transition-colors">
-                              <span class="material-symbols-outlined text-white text-base drop-shadow-sm">zoom_in</span>
+                              ${renderIcon('zoom_in', { className: 'text-white text-base drop-shadow-sm' })}
                             </div>
                           </button>
 
@@ -583,11 +627,11 @@ export function renderParentPortalView() {
                               ${
                                 req.aiConfidence
                                   ? `<span class="inline-flex items-center gap-1 bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 text-[10px] font-black px-2.5 py-0.5 rounded-full shadow-xs">
-                                      <span class="material-symbols-outlined text-xs">auto_awesome</span>
+                                      ${renderIcon('auto_awesome', { className: 'text-xs' })}
                                       ✨ AI Check: ${escapeHtml(req.aiConfidence)}% Confidence
                                     </span>`
                                   : `<span class="inline-flex items-center gap-1 bg-amber-500/20 text-amber-300 border border-amber-500/40 text-[10px] font-black px-2.5 py-0.5 rounded-full shadow-xs">
-                                      <span class="material-symbols-outlined text-xs">visibility</span>
+                                      ${renderIcon('visibility', { className: 'text-xs' })}
                                       👀 Manual Review Needed
                                     </span>`
                               }
@@ -639,7 +683,7 @@ export function renderParentPortalView() {
           <div class="bg-surface-container rounded-3xl p-5 sm:p-6 border-2 border-sky-500/40 card-shadow flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
             <div class="flex items-center gap-3.5">
               <div class="w-12 h-12 rounded-2xl bg-sky-500/20 text-sky-400 border border-sky-500/30 flex items-center justify-center text-2xl shadow-sm shrink-0">
-                <span class="material-symbols-outlined" style="font-variation-settings: 'FILL' 1;">schedule</span>
+                ${renderIcon('schedule', { filled: true })}
               </div>
               <div>
                 <h2 class="font-headline text-lg sm:text-xl font-black text-inverse-surface">Screen Time & Privileges Bank</h2>
@@ -649,7 +693,7 @@ export function renderParentPortalView() {
 
             <!-- Currency Exchange Rule Badge -->
             <div class="bg-sky-500/10 text-sky-300 border border-sky-500/30 px-3.5 py-1.5 rounded-xl text-xs font-black flex items-center gap-1.5 self-stretch sm:self-auto justify-center">
-              <span class="material-symbols-outlined text-sm">currency_exchange</span>
+              ${renderIcon('currency_exchange', { className: 'text-sm' })}
               <span>Rate guide: 1 Habit Point ⭐ = ${escapeHtml((selectedScreenTimeKidId === 'all' ? heroes[0] : heroes.find((h) => h.id === selectedScreenTimeKidId))?.screenTimeRate ?? 2)} min (grant minutes below)</span>
             </div>
           </div>
@@ -721,7 +765,7 @@ export function renderParentPortalView() {
                         ? 'bg-amber-500/20 text-amber-300 border border-amber-500/40 flex items-center gap-1'
                         : 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 flex items-center gap-1'
                     }">
-                      <span class="material-symbols-outlined text-xs">${isPaused ? 'pause_circle' : 'check_circle'}</span>
+                      ${renderIcon(isPaused ? 'pause_circle' : 'check_circle', { className: 'text-xs' })}
                       ${isPaused ? 'Locked / Paused' : 'Bank Active'}
                     </span>
                   </div>
@@ -758,11 +802,11 @@ export function renderParentPortalView() {
                   <!-- Curfew & Conversion Rate Details -->
                   <div class="flex items-center justify-between text-xs font-bold text-on-surface-variant bg-surface-container-high/50 px-3.5 py-2 rounded-xl border border-surface-container-highest">
                     <span class="flex items-center gap-1">
-                      <span class="material-symbols-outlined text-sm text-amber-400">bedtime</span>
+                      ${renderIcon('bedtime', { className: 'text-sm text-amber-400' })}
                       Bedtime Curfew: <strong class="text-inverse-surface">${escapeHtml(curfew)}</strong>
                     </span>
                     <span class="flex items-center gap-1">
-                      <span class="material-symbols-outlined text-sm text-tertiary">star</span>
+                      ${renderIcon('star', { className: 'text-sm text-tertiary' })}
                       Rate: <strong class="text-inverse-surface">1 pt = ${escapeHtml(rate)} min</strong>
                     </span>
                   </div>
@@ -770,10 +814,10 @@ export function renderParentPortalView() {
                   <!-- Quick 1-Tap Parental Actions -->
                   <div class="grid grid-cols-3 gap-2 pt-1 border-t border-surface-container-highest">
                     <button data-screentime-bonus="${escapeHtml(h.id)}" class="admin-screentime-bonus-btn bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-300 font-headline text-xs font-black py-2 rounded-xl border border-emerald-500/40 active:scale-95 flex items-center justify-center gap-1 shadow-xs" title="Add 15 bonus minutes">
-                      <span class="material-symbols-outlined text-sm">add_circle</span> +15m Bonus
+                      ${renderIcon('add_circle', { className: 'text-sm' })} +15m Bonus
                     </button>
                     <button data-screentime-deduct="${escapeHtml(h.id)}" class="admin-screentime-deduct-btn bg-error/15 hover:bg-error/25 text-error font-headline text-xs font-black py-2 rounded-xl border border-error/30 active:scale-95 flex items-center justify-center gap-1 shadow-xs" title="Deduct 15 minutes">
-                      <span class="material-symbols-outlined text-sm">remove_circle</span> -15m
+                      ${renderIcon('remove_circle', { className: 'text-sm' })} -15m
                     </button>
                     ${renderToggleButton({
                       pressed: Boolean(isPaused),
@@ -783,7 +827,7 @@ export function renderParentPortalView() {
                       className: `admin-screentime-toggle-btn ${
                         isPaused ? 'bg-sky-500/20 text-sky-300 border-sky-500/40' : 'bg-amber-500/20 text-amber-300 border-amber-500/40'
                       } font-headline text-xs font-black py-2 rounded-xl border active:scale-95 flex items-center justify-center gap-1 shadow-xs`,
-                      content: `<span class="material-symbols-outlined text-sm">${isPaused ? 'play_arrow' : 'lock'}</span> ${isPaused ? 'Resume' : 'Pause'}`
+                      content: `${renderIcon(isPaused ? 'play_arrow' : 'lock', { className: 'text-sm' })} ${isPaused ? 'Resume' : 'Pause'}`
                     })}
                   </div>
                 </div>
@@ -814,7 +858,7 @@ export function renderParentPortalView() {
           <div class="bg-surface-container rounded-3xl p-5 sm:p-6 border-2 border-secondary-container card-shadow flex flex-col gap-4">
             <div class="flex items-center justify-between border-b border-surface-container-highest pb-3">
               <div class="flex items-center gap-2">
-                <span class="material-symbols-outlined text-secondary text-2xl">tune</span>
+                ${renderIcon('tune', { className: 'text-secondary text-2xl' })}
                 <h3 class="font-headline text-base font-black text-inverse-surface">Screen Time Governance Settings</h3>
               </div>
               <span class="text-xs font-bold text-on-surface-variant">Applies to: ${selectedScreenTimeKidId === 'all' ? 'All Kids' : escapeHtml(heroes.find(h => h.id === selectedScreenTimeKidId)?.name || 'Selected Kid')}</span>
@@ -825,7 +869,7 @@ export function renderParentPortalView() {
               <!-- Conversion Rate -->
               <div class="flex flex-col gap-1.5">
                 <label for="screentime-rate-select" class="text-xs font-black text-inverse-surface flex items-center gap-1">
-                  <span class="material-symbols-outlined text-sm text-tertiary">star</span>
+                  ${renderIcon('star', { className: 'text-sm text-tertiary' })}
                   Conversion Rate (Minutes per Point)
                 </label>
                 <select data-keep-draft="st-${escapeHtml(String(selectedScreenTimeKidId))}" id="screentime-rate-select" class="bg-surface-container-lowest border-2 border-surface-container-highest rounded-xl px-3 py-2.5 text-xs font-bold text-inverse-surface focus:border-primary">
@@ -836,7 +880,7 @@ export function renderParentPortalView() {
               <!-- Daily Maximum Cap -->
               <div class="flex flex-col gap-1.5">
                 <label for="screentime-cap-select" class="text-xs font-black text-inverse-surface flex items-center gap-1">
-                  <span class="material-symbols-outlined text-sm text-sky-400">timer</span>
+                  ${renderIcon('timer', { className: 'text-sm text-sky-400' })}
                   Daily Maximum Cap
                 </label>
                 <select data-keep-draft="st-${escapeHtml(String(selectedScreenTimeKidId))}" id="screentime-cap-select" class="bg-surface-container-lowest border-2 border-surface-container-highest rounded-xl px-3 py-2.5 text-xs font-bold text-inverse-surface focus:border-primary">
@@ -848,7 +892,7 @@ export function renderParentPortalView() {
             <!-- Co-Located Bedtime Schedule Card (Bedtime Curfew Lock + Rex Bedtime Hour) -->
             <div id="bedtime-schedule-card" class="bg-surface-container-high rounded-2xl p-4 sm:p-5 border-2 border-amber-500/30 flex flex-col gap-4">
               <div class="flex items-center gap-2 border-b border-surface-container-highest pb-2.5">
-                <span class="material-symbols-outlined text-amber-400 text-xl">bedtime</span>
+                ${renderIcon('bedtime', { className: 'text-amber-400 text-xl' })}
                 <div>
                   <h4 class="font-headline text-sm font-black text-inverse-surface">Bedtime Schedule</h4>
                   <p class="text-[11px] text-on-surface-variant font-medium">Configure screen curfew lock and Rex companion bedtime together in one place.</p>
@@ -859,7 +903,7 @@ export function renderParentPortalView() {
                 <!-- Bedtime Curfew Lock -->
                 <div class="flex flex-col gap-1.5 bg-surface-container rounded-xl p-3.5 border border-surface-container-highest">
                   <label for="screentime-curfew-input" class="text-xs font-black text-inverse-surface flex items-center gap-1">
-                    <span class="material-symbols-outlined text-sm text-amber-400">bedtime</span>
+                    ${renderIcon('bedtime', { className: 'text-sm text-amber-400' })}
                     Bedtime Curfew Lock
                   </label>
                   <input type="time" data-keep-draft="st-${escapeHtml(String(selectedScreenTimeKidId))}" id="screentime-curfew-input" value="${escapeHtml(pCurfew || '20:00')}" ${pCurfew === '' ? 'disabled' : ''} class="bg-surface-container-lowest border-2 border-surface-container-highest rounded-xl px-3 py-2 text-xs font-bold text-inverse-surface focus:border-primary ${pCurfew === '' ? 'opacity-50' : ''}" />
@@ -898,16 +942,16 @@ export function renderParentPortalView() {
             <!-- Gentle Rex Bedtime/Curfew Message -->
             <div class="flex flex-col gap-1.5">
               <label for="screentime-lockout-msg" class="text-xs font-black text-inverse-surface flex items-center gap-1">
-                <span class="material-symbols-outlined text-sm text-primary">chat_bubble</span>
+                ${renderIcon('chat_bubble', { className: 'text-sm text-primary' })}
                 Rex Gentle Curfew & Pause Message (Shown to Child)
               </label>
               <input type="text" data-keep-draft="st-${escapeHtml(String(selectedScreenTimeKidId))}" id="screentime-lockout-msg" maxlength="160" value="${escapeHtml(pMsg)}" class="bg-surface-container-lowest border-2 border-surface-container-highest rounded-xl px-3.5 py-2.5 text-xs font-bold text-inverse-surface focus:border-primary" />
             </div>
 
             <div class="flex items-center justify-end gap-3 pt-2">
-              <span id="screentime-save-feedback" role="status" class="text-[11px] font-bold text-primary hidden"></span>
+              <span id="screentime-save-feedback" class="text-[11px] font-bold text-primary hidden"></span>
               <button id="screentime-save-settings-btn" class="bg-secondary text-on-secondary font-headline text-xs font-black px-6 py-2.5 rounded-xl chunky-btn-sm active:scale-95 shadow-xs flex items-center gap-1.5 hover:brightness-110">
-                <span class="material-symbols-outlined text-sm">save</span>
+                ${renderIcon('save', { className: 'text-sm' })}
                 <span>Save Screen Time Policy</span>
               </button>
             </div>
@@ -930,7 +974,7 @@ export function renderParentPortalView() {
           <div class="bg-surface-container rounded-3xl p-5 sm:p-6 border-2 border-primary/40 card-shadow flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
             <div class="flex items-center gap-3.5">
               <div class="w-12 h-12 rounded-2xl bg-primary/20 text-primary border border-primary/30 flex items-center justify-center text-2xl shadow-sm shrink-0">
-                <span class="material-symbols-outlined" style="font-variation-settings: 'FILL' 1;">psychology</span>
+                ${renderIcon('psychology', { filled: true })}
               </div>
               <div>
                 <div class="flex items-center gap-2">
@@ -943,11 +987,11 @@ export function renderParentPortalView() {
 
             <div class="flex items-center gap-2 w-full sm:w-auto">
               <button id="report-regenerate-btn" class="flex-1 sm:flex-none bg-primary text-on-primary font-headline text-xs font-black px-4 py-2.5 rounded-xl chunky-btn-sm border border-primary-container shadow-xs flex items-center justify-center gap-1.5 hover:brightness-110 active:scale-95">
-                <span class="material-symbols-outlined text-sm ${isLoadingReport ? 'animate-spin' : ''}">refresh</span>
+                ${renderIcon('refresh', { className: `text-sm ${isLoadingReport ? 'animate-spin' : ''}` })}
                 <span>${isLoadingReport ? 'Analyzing...' : 'Regenerate Analysis'}</span>
               </button>
               <button id="report-print-btn" class="bg-surface-container hover:bg-surface-bright text-on-surface-variant font-headline text-xs font-black px-3.5 py-2.5 rounded-xl border border-surface-container-highest active:scale-95 flex items-center gap-1" title="Export or print report">
-                <span class="material-symbols-outlined text-sm">print</span>
+                ${renderIcon('print', { className: 'text-sm' })}
                 <span>Print / Export</span>
               </button>
             </div>
@@ -1051,14 +1095,14 @@ export function renderParentPortalView() {
                       ? 'bg-surface-container-low border-surface-container-highest text-on-surface-variant'
                       : 'bg-primary/10 border-primary/40 text-primary'
                   }">
-                    <span class="material-symbols-outlined text-sm">${report.isEmpty ? 'hourglass_empty' : 'verified'}</span>
+                    ${renderIcon(report.isEmpty ? 'hourglass_empty' : 'verified', { className: 'text-sm' })}
                     <span>${report.isEmpty ? 'No Activity Yet' : `${report.consistencyScore}% Consistency`}</span>
                   </span>
                 </div>
 
                 ${report.isEmpty ? `
                   <div id="report-empty-state" class="bg-surface-container-low border border-dashed border-surface-container-highest rounded-2xl p-4 flex items-start gap-3">
-                    <span class="material-symbols-outlined text-on-surface-variant text-xl shrink-0">info</span>
+                    ${renderIcon('info', { className: 'text-on-surface-variant text-xl shrink-0' })}
                     <div class="text-xs text-on-surface-variant font-semibold leading-relaxed">
                       <span class="font-black text-inverse-surface block mb-0.5">Quiet week so far for ${escapeHtml(report.childName)}</span>
                       Zero routines, brushing battles, reading sessions, or workouts were logged in this 7-day window. All counts below reflect real logs — use the Journey Steering panel to pick focus habits and adventure interests for next week.
@@ -1087,7 +1131,7 @@ export function renderParentPortalView() {
                         <div class="flex items-center justify-between gap-2">
                           <div class="flex items-center gap-2.5 min-w-0">
                             <div class="w-9 h-9 rounded-xl border flex items-center justify-center shrink-0 ${iconWrapClass}">
-                              <span class="material-symbols-outlined text-lg">${pillar.icon}</span>
+                              ${renderIcon(pillar.icon, { className: 'text-lg' })}
                             </div>
                             <h4 class="font-headline text-sm font-black text-inverse-surface truncate">${escapeHtml(pillar.name)}</h4>
                           </div>
@@ -1154,7 +1198,7 @@ export function renderParentPortalView() {
                   <div class="bg-surface-container border border-secondary/40 rounded-2xl px-5 py-4 flex flex-wrap items-center justify-between gap-3 card-shadow">
                     <div class="flex items-center gap-3.5 min-w-0">
                       <div class="w-10 h-10 rounded-xl bg-secondary/15 border border-secondary/30 flex items-center justify-center shrink-0">
-                        <span class="material-symbols-outlined text-secondary text-xl">camping</span>
+                        ${renderIcon('camping', { className: 'text-secondary text-xl' })}
                       </div>
                       <div class="min-w-0">
                         <p class="text-[10px] font-black uppercase tracking-wider text-secondary">Recommended Reward</p>
@@ -1172,7 +1216,7 @@ export function renderParentPortalView() {
                           : 'bg-secondary text-on-secondary hover:brightness-110 active:scale-95 chunky-btn-sm'
                       }"
                     >
-                      <span class="material-symbols-outlined text-base">${rewardAlreadyAdded ? 'check_circle' : 'add_shopping_cart'}</span>
+                      ${renderIcon(rewardAlreadyAdded ? 'check_circle' : 'add_shopping_cart', { className: 'text-base' })}
                       <span>${rewardAlreadyAdded ? 'Added to Hero Shop' : 'Add to Hero Shop'}</span>
                     </button>
                   </div>
@@ -1186,7 +1230,7 @@ export function renderParentPortalView() {
                     <div class="flex flex-col gap-3">
                       <div class="flex items-center gap-2.5">
                         <div class="w-10 h-10 rounded-xl bg-primary/15 border border-primary/30 flex items-center justify-center text-primary">
-                          <span class="material-symbols-outlined">tune</span>
+                          ${renderIcon('tune')}
                         </div>
                         <div>
                           <h3 class="font-headline text-base font-black text-inverse-surface">Steer a Child's Journey</h3>
@@ -1336,7 +1380,7 @@ export function renderParentPortalView() {
                         data-hero-id="${escapeHtml(reportHero.id)}"
                         class="w-full py-2.5 px-4 rounded-xl bg-primary text-on-primary font-headline text-xs font-black hover:brightness-110 active:scale-95 transition-all chunky-btn-sm flex items-center justify-center gap-1.5"
                       >
-                        <span class="material-symbols-outlined text-base">sync</span>
+                        ${renderIcon('sync', { className: 'text-base' })}
                         <span>Save &amp; Sync ${escapeHtml(reportHero.name)}'s Journey</span>
                       </button>
                       <span id="steering-save-feedback" class="text-[11px] font-bold text-primary text-center min-h-4">${escapeHtml(steeringSaveFeedback)}</span>
@@ -1362,14 +1406,14 @@ export function renderParentPortalView() {
           <div class="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3">
             <div>
               <h2 class="font-headline text-lg font-black text-inverse-surface flex items-center gap-2">
-                <span class="material-symbols-outlined text-primary">diversity_1</span>
+                ${renderIcon('diversity_1', { className: 'text-primary' })}
                 Children & Adventurer Profiles (${heroes.length})
               </h2>
               <p class="text-xs text-on-surface-variant font-bold">Manage each child's name, role, avatar, learning difficulty, and reward balances.</p>
             </div>
 
             <button id="admin-open-add-kid-btn" class="bg-primary text-on-primary font-headline text-xs font-black px-4 py-2.5 min-h-[44px] rounded-xl chunky-btn border-primary-container flex items-center gap-1.5 active:scale-95 hover:brightness-110 shadow-sm">
-              <span class="material-symbols-outlined text-base">person_add</span>
+              ${renderIcon('person_add', { className: 'text-base' })}
               Add New Kid
             </button>
           </div>
@@ -1414,11 +1458,11 @@ export function renderParentPortalView() {
                   <!-- Middle: Coins & Points Stats -->
                   <div class="bg-surface-container-high rounded-2xl p-3 flex items-center justify-between border border-surface-container-highest text-xs font-black">
                     <div class="flex items-center gap-1.5 text-secondary">
-                      <span class="material-symbols-outlined text-base" style="font-variation-settings: 'FILL' 1;">monetization_on</span>
+                      ${renderIcon('monetization_on', { className: 'text-base', filled: true })}
                       <span>${escapeHtml((Number(h.coins) || 0).toLocaleString())} Tokens</span>
                     </div>
                     <div class="flex items-center gap-1.5 text-tertiary">
-                      <span class="material-symbols-outlined text-base">star</span>
+                      ${renderIcon('star', { className: 'text-base' })}
                       <span>${escapeHtml(h.points || 0)} Points</span>
                     </div>
                   </div>
@@ -1427,7 +1471,7 @@ export function renderParentPortalView() {
                   <div class="pt-2 border-t border-surface-container-highest flex items-center justify-between gap-2">
                     ${isActiveHero ? `
                       <span class="text-primary text-xs font-black flex items-center gap-1">
-                        <span class="material-symbols-outlined text-sm">check_circle</span> Currently Playing
+                        ${renderIcon('check_circle', { className: 'text-sm' })} Currently Playing
                       </span>
                     ` : `
                       <button data-switch-hero-id="${escapeHtml(h.id)}" class="admin-switch-hero-btn bg-surface-container-highest hover:bg-surface-bright text-inverse-surface font-headline text-[11px] font-black px-3 py-1.5 rounded-xl chunky-btn-sm active:scale-95">
@@ -1437,12 +1481,10 @@ export function renderParentPortalView() {
 
                     <div class="flex items-center gap-1">
                       <button data-kid-id="${escapeHtml(h.id)}" class="admin-edit-kid-btn bg-surface-container-high hover:bg-surface-bright text-secondary font-headline text-xs font-black px-3 py-1.5 rounded-xl border border-surface-container-highest flex items-center gap-1 active:scale-95" title="Edit Kid Profile">
-                        <span class="material-symbols-outlined text-sm">edit</span>
+                        ${renderIcon('edit', { className: 'text-sm' })}
                         Edit
                       </button>
-                      <button data-kid-id="${escapeHtml(h.id)}" class="admin-delete-kid-btn bg-surface-container-high hover:bg-error/20 text-error font-headline text-xs font-black px-2.5 py-1.5 rounded-xl border border-surface-container-highest flex items-center gap-1 active:scale-95" title="Delete Kid Profile">
-                        <span class="material-symbols-outlined text-sm">delete</span>
-                      </button>
+                      ${renderIconButton({ icon: 'delete', label: `Delete kid profile: ${h.name || 'Hero'}`, className: 'admin-delete-kid-btn bg-surface-container-high hover:bg-error/20 text-error font-headline text-xs font-black px-2.5 py-1.5 rounded-xl border border-surface-container-highest flex items-center gap-1 active:scale-95', title: 'Delete Kid Profile', attrs: { 'data-kid-id': h.id }, iconClass: 'text-sm' })}
                     </div>
                   </div>
 
@@ -1457,17 +1499,17 @@ export function renderParentPortalView() {
               <button id="admin-household-devices-toggle" type="button" aria-expanded="${isHouseholdDevicesExpanded ? 'true' : 'false'}" class="flex-1 min-w-0 min-h-[44px] flex items-center justify-between gap-3 text-left hover:bg-surface-bright/40 rounded-2xl px-1.5 py-1 transition-colors">
                 <div class="flex items-center gap-3 min-w-0">
                   <div class="w-9 h-9 rounded-xl bg-secondary/20 text-secondary border border-secondary/40 flex items-center justify-center shrink-0">
-                    <span class="material-symbols-outlined text-lg" style="font-variation-settings: 'FILL' 1;">home</span>
+                    ${renderIcon('home', { className: 'text-lg', filled: true })}
                   </div>
                   <div class="min-w-0">
                     <h3 class="font-headline text-sm sm:text-base font-black text-inverse-surface truncate">Household &amp; Devices</h3>
                     <p class="text-[11px] text-on-surface-variant font-bold truncate">${escapeHtml(state.household.name)} • Code ${escapeHtml(state.household.syncCode)} • ${(state.household.parents || []).length} Admin(s) • ${Object.values(state.devices || {}).filter(d => d && !d.revoked).length || 1} Device(s)</p>
                   </div>
                 </div>
-                <span class="material-symbols-outlined text-xl text-on-surface-variant transition-transform duration-200 shrink-0 ${isHouseholdDevicesExpanded ? 'rotate-180' : ''}">expand_more</span>
+                ${renderIcon('expand_more', { className: `text-xl text-on-surface-variant transition-transform duration-200 shrink-0 ${isHouseholdDevicesExpanded ? 'rotate-180' : ''}` })}
               </button>
               <button id="admin-link-household-btn" type="button" class="shrink-0 min-h-[44px] bg-surface-container-high hover:bg-surface-bright text-inverse-surface font-headline text-xs font-black px-3 py-2 rounded-xl border border-surface-container-highest flex items-center gap-1.5 active:scale-95 transition-colors">
-                <span class="material-symbols-outlined text-sm">devices</span>
+                ${renderIcon('devices', { className: 'text-sm' })}
                 <span>Device Link</span>
               </button>
             </div>
@@ -1480,7 +1522,7 @@ export function renderParentPortalView() {
               <div class="bg-surface-container rounded-3xl p-5 sm:p-6 border-2 border-secondary-container card-shadow flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
                 <div class="flex items-center gap-3.5">
                   <div class="w-12 h-12 rounded-2xl bg-secondary text-on-secondary flex items-center justify-center text-2xl shadow-sm shrink-0">
-                    <span class="material-symbols-outlined" style="font-variation-settings: 'FILL' 1;">home</span>
+                    ${renderIcon('home', { filled: true })}
                   </div>
                   <div>
                     <div class="flex items-center gap-2 flex-wrap">
@@ -1509,19 +1551,19 @@ export function renderParentPortalView() {
 
                 <div class="flex flex-wrap items-center gap-2 w-full sm:w-auto">
                   <button id="admin-create-household-btn" class="bg-secondary text-on-secondary font-headline text-xs font-black px-4 py-2.5 rounded-xl chunky-btn-sm border-secondary-container flex items-center gap-1.5 active:scale-95 hover:brightness-110 shadow-xs">
-                    <span class="material-symbols-outlined text-sm">add_home</span>
+                    ${renderIcon('add_home', { className: 'text-sm' })}
                     Create New Household
                   </button>
                   <button id="admin-sync-now-btn" class="bg-primary/20 hover:bg-primary/30 text-primary border border-primary/40 font-headline text-xs font-black px-3.5 py-2.5 rounded-xl flex items-center gap-1.5 active:scale-95 transition-all shadow-xs" title="Perform a real-time data pull to verify device data is synced across all family devices">
-                    <span class="material-symbols-outlined text-sm">sync</span>
+                    ${renderIcon('sync', { className: 'text-sm' })}
                     Sync Now
                   </button>
                   <button id="admin-remove-test-data-btn" class="bg-surface-container-high hover:bg-error/20 hover:text-error text-on-surface-variant font-headline text-xs font-black px-3.5 py-2.5 rounded-xl border border-surface-container-highest flex items-center gap-1.5 active:scale-95 transition-colors" title="Remove all default test kids and start with fresh family">
-                    <span class="material-symbols-outlined text-sm">mop</span>
+                    ${renderIcon('mop', { className: 'text-sm' })}
                     Remove Test Kids
                   </button>
                   <button id="admin-signout-household-btn" class="bg-error/20 hover:bg-error/30 text-error border border-error/40 font-headline text-xs font-black px-3.5 py-2.5 rounded-xl flex items-center gap-1.5 active:scale-95 transition-all shadow-xs" title="Disconnect device from household and return to Google sign-in">
-                    <span class="material-symbols-outlined text-sm">logout</span>
+                    ${renderIcon('logout', { className: 'text-sm' })}
                     Sign Out / Switch Family
                   </button>
                 </div>
@@ -1532,7 +1574,7 @@ export function renderParentPortalView() {
                 <div class="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3 border-b border-surface-container-highest pb-3">
                   <div class="flex items-center gap-3">
                     <div class="w-10 h-10 rounded-2xl bg-secondary/20 text-secondary border border-secondary/40 flex items-center justify-center text-xl shadow-xs shrink-0">
-                      <span class="material-symbols-outlined" style="font-variation-settings: 'FILL' 1;">shield_person</span>
+                      ${renderIcon('shield_person', { filled: true })}
                     </div>
                     <div>
                       <div class="flex items-center gap-2">
@@ -1544,7 +1586,7 @@ export function renderParentPortalView() {
                   </div>
 
                   <button id="admin-add-parent-btn" class="bg-secondary text-on-secondary font-headline text-xs font-black px-4 py-2.5 rounded-xl chunky-btn-sm border-secondary-container flex items-center gap-1.5 active:scale-95 hover:brightness-110 shadow-xs">
-                    <span class="material-symbols-outlined text-sm">person_add</span>
+                    ${renderIcon('person_add', { className: 'text-sm' })}
                     Add Parent User
                   </button>
                 </div>
@@ -1552,7 +1594,7 @@ export function renderParentPortalView() {
                 ${lastAuthorizedParent ? `
                   <div id="coparent-authorized-banner" class="bg-emerald-500/10 border border-emerald-500/30 rounded-xl px-4 py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                     <div class="flex items-center gap-2.5 text-xs text-emerald-200 font-medium">
-                      <span class="material-symbols-outlined text-emerald-400 text-lg shrink-0" style="font-variation-settings: 'FILL' 1;">check_circle</span>
+                      ${renderIcon('check_circle', { className: 'text-emerald-400 text-lg shrink-0', filled: true })}
                       <span>Co-parent authorized: <strong class="font-bold text-white">${escapeHtml(lastAuthorizedParent.email)}</strong> can sign in with Google to join automatically.</span>
                     </div>
                     <button id="coparent-banner-copy-code-btn" type="button" data-sync-code="${escapeHtml(state.household.syncCode || lastAuthorizedParent.syncCode || '')}" class="shrink-0 bg-surface-container-high hover:bg-surface-bright border border-surface-container-highest text-inverse-surface rounded-full px-3.5 py-1.5 text-[11px] font-mono font-bold transition-colors active:scale-95">
@@ -1591,9 +1633,7 @@ export function renderParentPortalView() {
                         </div>
 
                         ${canRemove ? `
-                          <button data-remove-parent="${escapeHtml(p.uid || p.email || '')}" data-remove-parent-uid="${escapeHtml(p.uid || '')}" data-remove-parent-email="${emailText}" class="remove-parent-btn text-on-surface-variant hover:text-error p-2 rounded-lg active:scale-95 transition-colors shrink-0" title="Remove parent administrator access" aria-label="Remove ${displayName}'s access">
-                            <span class="material-symbols-outlined text-base">delete</span>
-                          </button>
+                          ${renderIconButton({ icon: 'delete', label: `Remove ${p.displayName || 'Parent Admin'}'s access`, className: 'remove-parent-btn text-on-surface-variant hover:text-error p-2 rounded-lg active:scale-95 transition-colors shrink-0', title: 'Remove parent administrator access', attrs: { 'data-remove-parent': p.uid || p.email || '', 'data-remove-parent-uid': p.uid || '', 'data-remove-parent-email': p.email || 'Admin' }, iconClass: 'text-base' })}
                         ` : ''}
                       </div>
                     `;
@@ -1606,7 +1646,7 @@ export function renderParentPortalView() {
                 <div class="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3 border-b border-surface-container-highest pb-3">
                   <div class="flex items-center gap-3">
                     <div class="w-10 h-10 rounded-2xl bg-primary/20 text-primary border border-primary/40 flex items-center justify-center text-xl shadow-xs shrink-0">
-                      <span class="material-symbols-outlined" style="font-variation-settings: 'FILL' 1;">devices</span>
+                      ${renderIcon('devices', { filled: true })}
                     </div>
                     <div>
                       <div class="flex items-center gap-2">
@@ -1657,7 +1697,7 @@ export function renderParentPortalView() {
                           <div class="flex items-start justify-between gap-2 min-w-0">
                             <div class="flex items-center gap-3 min-w-0">
                               <div class="w-10 h-10 rounded-xl ${isThisDevice ? 'bg-primary text-slate-950' : 'bg-surface-container-highest text-on-surface'} flex items-center justify-center text-xl shrink-0 shadow-xs">
-                                <span class="material-symbols-outlined">${escapeHtml(devIcon)}</span>
+                                ${renderIcon(devIcon)}
                               </div>
                               <div class="flex flex-col min-w-0">
                                 <div class="flex items-center gap-1.5 flex-wrap">
@@ -1684,7 +1724,7 @@ export function renderParentPortalView() {
                                   class="revoke-device-btn bg-error/15 hover:bg-error/25 text-error border border-error/30 font-headline text-[11px] font-black px-2.5 py-1.5 rounded-lg active:scale-95 transition-all flex items-center gap-1"
                                   title="Log this device out of the household"
                                 >
-                                  <span class="material-symbols-outlined text-xs">logout</span>
+                                  ${renderIcon('logout', { className: 'text-xs' })}
                                   ${isThisDevice ? 'Log Out This Device' : 'Log Out'}
                                 </button>
                               ` : `
@@ -1694,7 +1734,7 @@ export function renderParentPortalView() {
                                   class="remove-device-btn text-[10px] text-on-surface-variant hover:text-error font-bold flex items-center gap-1 border border-surface-container-highest px-2 py-1 rounded-lg hover:bg-surface-container-highest transition-all"
                                   title="Remove this device from the list"
                                 >
-                                  <span class="material-symbols-outlined text-xs">delete</span>
+                                  ${renderIcon('delete', { className: 'text-xs' })}
                                   Remove
                                 </button>
                               `}
@@ -1725,7 +1765,7 @@ export function renderParentPortalView() {
           <div class="flex justify-between items-center">
             <div>
               <h2 class="font-headline text-lg font-black text-inverse-surface flex items-center gap-2">
-                <span class="material-symbols-outlined text-primary">add_task</span>
+                ${renderIcon('add_task', { className: 'text-primary' })}
                 Task & Routines Manager
               </h2>
               <p class="text-xs text-on-surface-variant">Create and assign new chores, routines, and daily habits for your kids.</p>
@@ -1735,7 +1775,7 @@ export function renderParentPortalView() {
           <!-- Create New Task Form Card -->
           <div class="bg-surface-container rounded-3xl p-6 border-2 border-primary-container card-shadow flex flex-col gap-4">
             <h3 class="font-headline text-base font-black text-primary flex items-center gap-2">
-              <span class="material-symbols-outlined">playlist_add</span>
+              ${renderIcon('playlist_add')}
               Add New Task or Habit
             </h3>
 
@@ -1826,9 +1866,7 @@ export function renderParentPortalView() {
                   <div class="bg-surface-container rounded-2xl p-4 border border-surface-container-highest flex items-center justify-between card-shadow">
                     <div class="flex items-center gap-3.5">
                       <div class="flex items-center justify-center w-12 h-12 rounded-xl bg-slate-800 text-emerald-400 border border-slate-700/50 shadow-inner shrink-0">
-                        <span class="material-symbols-outlined text-2xl select-none" style="font-variation-settings: 'FILL' 1;">
-                          ${escapeHtml(t.icon || 'star')}
-                        </span>
+                        ${renderIcon(t.icon || 'star', { className: 'text-2xl select-none', filled: true })}
                       </div>
                       <div class="flex flex-col">
                         <span class="text-xs font-black text-inverse-surface">${escapeHtml(t.title)}</span>
@@ -1849,9 +1887,7 @@ export function renderParentPortalView() {
                       </div>
                     </div>
 
-                    <button data-delete-task-id="${escapeHtml(t.id)}" data-delete-task-zone="${escapeHtml(t.zone)}" class="admin-delete-task-btn text-on-surface-variant hover:text-error p-2 rounded-xl border border-transparent hover:border-error/30 transition-colors">
-                      <span class="material-symbols-outlined text-lg">delete</span>
-                    </button>
+                    ${renderIconButton({ icon: 'delete', label: `Delete task: ${t.title || t.id}`, className: 'admin-delete-task-btn text-on-surface-variant hover:text-error p-2 rounded-xl border border-transparent hover:border-error/30 transition-colors', attrs: { 'data-delete-task-id': t.id, 'data-delete-task-zone': t.zone }, iconClass: 'text-lg' })}
                   </div>
                 `;
                 })
@@ -1872,7 +1908,7 @@ export function renderParentPortalView() {
           <div id="rewards-studio-launch-card" class="bg-surface-container rounded-3xl p-5 sm:p-6 border-2 border-secondary-container/70 card-shadow flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
             <div class="flex items-center gap-4">
               <div class="w-12 h-12 rounded-2xl bg-secondary/20 text-secondary border border-secondary/40 flex items-center justify-center text-2xl shrink-0">
-                <span class="material-symbols-outlined" style="font-variation-settings: 'FILL' 1;">auto_awesome</span>
+                ${renderIcon('auto_awesome', { filled: true })}
               </div>
               <div>
                 <h2 class="font-headline text-base sm:text-lg font-black text-inverse-surface">3D Studio &amp; AI Crafting</h2>
@@ -1880,7 +1916,7 @@ export function renderParentPortalView() {
               </div>
             </div>
             <button id="admin-open-studio-card-btn" type="button" class="bg-secondary text-on-secondary font-headline text-xs font-black px-5 py-3 rounded-xl chunky-btn-sm active:scale-95 shadow-sm flex items-center gap-2 shrink-0 hover:brightness-110 min-h-[44px]">
-              <span class="material-symbols-outlined text-base">auto_awesome</span>
+              ${renderIcon('auto_awesome', { className: 'text-base' })}
               <span>Open 3D Studio</span>
             </button>
           </div>
@@ -1888,7 +1924,7 @@ export function renderParentPortalView() {
           <div class="flex justify-between items-center">
             <div>
               <h2 class="font-headline text-lg font-black text-inverse-surface flex items-center gap-2">
-                <span class="material-symbols-outlined text-tertiary">card_giftcard</span>
+                ${renderIcon('card_giftcard', { className: 'text-tertiary' })}
                 Real-Life Reward Privileges
               </h2>
               <p class="text-xs text-on-surface-variant">Create tangible real-world privileges that require Points (⭐) and your sign-off to redeem.</p>
@@ -1898,7 +1934,7 @@ export function renderParentPortalView() {
           <!-- Create Custom Real-Life Reward Card -->
           <div class="bg-surface-container rounded-3xl p-6 border-2 border-tertiary-container card-shadow flex flex-col gap-4">
             <h3 class="font-headline text-base font-black text-tertiary flex items-center gap-2">
-              <span class="material-symbols-outlined">add_circle</span>
+              ${renderIcon('add_circle')}
               Add New Real-Life Privilege to Shop
             </h3>
 
@@ -1969,7 +2005,7 @@ export function renderParentPortalView() {
                   <div class="bg-surface-container rounded-2xl p-4 border border-surface-container-highest flex items-center justify-between card-shadow">
                     <div class="flex items-center gap-3.5">
                       <div class="w-12 h-12 rounded-xl bg-surface-container-high text-tertiary flex items-center justify-center text-2xl overflow-hidden p-1 border border-surface-container-highest">
-                        ${r.image ? renderAccessibleImage({ src: r.image, decorative: true, className: 'w-full h-full object-contain' }) : `<span class="material-symbols-outlined">${escapeHtml(r.icon)}</span>`}
+                        ${r.image ? renderAccessibleImage({ src: r.image, decorative: true, className: 'w-full h-full object-contain' }) : renderIcon(r.icon)}
                       </div>
                       <div class="flex flex-col">
                         <span class="text-xs font-black text-inverse-surface">${escapeHtml(r.title)}</span>
@@ -1978,9 +2014,7 @@ export function renderParentPortalView() {
                       </div>
                     </div>
 
-                    <button data-delete-reward-id="${escapeHtml(r.id)}" class="admin-delete-reward-btn text-on-surface-variant hover:text-error p-2 rounded-xl border border-transparent hover:border-error/30 transition-colors">
-                      <span class="material-symbols-outlined text-lg">delete</span>
-                    </button>
+                    ${renderIconButton({ icon: 'delete', label: `Delete reward: ${r.title || r.id}`, className: 'admin-delete-reward-btn text-on-surface-variant hover:text-error p-2 rounded-xl border border-transparent hover:border-error/30 transition-colors', attrs: { 'data-delete-reward-id': r.id }, iconClass: 'text-lg' })}
                   </div>
                 `;
                 })
@@ -2000,7 +2034,7 @@ export function renderParentPortalView() {
           <div class="flex justify-between items-center">
             <div>
               <h2 class="font-headline text-lg font-black text-inverse-surface flex items-center gap-2">
-                <span class="material-symbols-outlined text-secondary">payments</span>
+                ${renderIcon('payments', { className: 'text-secondary' })}
                 Shop Pricing & Cost Editor
               </h2>
               <p class="text-xs text-on-surface-variant">Adjust prices for every Real-Life reward (Points ⭐) and Digital Goodie (Tokens 🪙).</p>
@@ -2014,7 +2048,7 @@ export function renderParentPortalView() {
           <!-- Section 1: Real-Life Rewards Pricing (Points ⭐) -->
           <div class="bg-surface-container rounded-3xl p-5 border-2 border-tertiary-container/60 card-shadow flex flex-col gap-4">
             <h3 class="font-headline text-sm font-black text-tertiary flex items-center gap-2">
-              <span class="material-symbols-outlined">star</span>
+              ${renderIcon('star')}
               Real-Life Privileges Pricing (Cost in Gold Points ⭐)
             </h3>
 
@@ -2042,7 +2076,7 @@ export function renderParentPortalView() {
             <div class="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-2">
               <div>
                 <h3 class="font-headline text-sm font-black text-secondary flex items-center gap-2">
-                  <span class="material-symbols-outlined">monetization_on</span>
+                  ${renderIcon('monetization_on')}
                   Digital Goodies & Gear (Pricing & Stat Bonus Multipliers)
                 </h3>
                 <p class="text-[11px] text-on-surface-variant font-bold">Configure token prices and stat bonus percentages for each digital gear item.</p>
@@ -2122,7 +2156,7 @@ export function renderParentPortalView() {
           <!-- Section 3: Profile Themes Pricing (Tokens 🪙) -->
           <div class="bg-surface-container rounded-3xl p-5 border-2 border-primary/40 card-shadow flex flex-col gap-4">
             <h3 class="font-headline text-sm font-black text-primary flex items-center gap-2">
-              <span class="material-symbols-outlined">palette</span>
+              ${renderIcon('palette')}
               Kids Profile Themes Pricing (Cost in Habit Tokens 🪙)
             </h3>
 
@@ -2132,7 +2166,7 @@ export function renderParentPortalView() {
                   (t) => `
                 <div class="bg-surface-container-high rounded-xl p-3 border border-surface-container-highest flex items-center justify-between gap-3">
                   <div class="flex items-center gap-2 truncate">
-                    <span class="material-symbols-outlined text-sm" style="color: ${escapeHtml(safeHexColor(t.primaryColor, '#06b6d4'))}">${escapeHtml(t.badgeIcon)}</span>
+                    ${renderIcon(t.badgeIcon, { className: 'text-sm', style: `color: ${safeHexColor(t.primaryColor, '#06b6d4')}` })}
                     <span class="text-xs font-bold text-inverse-surface truncate">${escapeHtml(t.name)}</span>
                   </div>
                   <div class="flex items-center gap-1 shrink-0">
@@ -2161,7 +2195,7 @@ export function renderParentPortalView() {
         <section class="flex flex-col gap-6 animate-fade-in">
           <div class="flex items-center justify-between">
             <h2 class="font-headline text-lg font-black text-inverse-surface flex items-center gap-2">
-              <span class="material-symbols-outlined text-secondary">monitoring</span>
+              ${renderIcon('monitoring', { className: 'text-secondary' })}
               Parent & Developmental Analytics Dashboard
             </h2>
           </div>
@@ -2205,7 +2239,7 @@ export function renderParentPortalView() {
             <div class="flex items-center justify-between border-b border-surface-container-highest pb-3">
               <div class="flex items-center gap-3">
                 <div class="w-10 h-10 rounded-2xl bg-primary/20 text-primary flex items-center justify-center text-xl shadow-inner">
-                  <span class="material-symbols-outlined text-2xl" style="font-variation-settings: 'FILL' 1;">psychology</span>
+                  ${renderIcon('psychology', { className: 'text-2xl', filled: true })}
                 </div>
                 <div>
                   <h3 class="font-headline text-base font-black text-inverse-surface flex items-center gap-2">
@@ -2242,7 +2276,7 @@ export function renderParentPortalView() {
             <div id="analytics-chat-thread" class="min-h-48 max-h-80 overflow-y-auto p-4 rounded-2xl bg-surface-container-lowest/80 border border-surface-container-highest flex flex-col gap-3">
               ${analyticsChatMessages.length === 0 ? `
                 <div class="text-center py-6 flex flex-col items-center gap-2 text-on-surface-variant text-xs">
-                  <span class="material-symbols-outlined text-3xl text-primary/60">forum</span>
+                  ${renderIcon('forum', { className: 'text-3xl text-primary/60' })}
                   <p class="font-bold">Ask anything about daily habit logs, streak milestones, or media time balance.</p>
                   <p class="text-[11px] opacity-80">Click any suggestion chip above or type your question below.</p>
                 </div>
@@ -2285,7 +2319,7 @@ export function renderParentPortalView() {
                 id="analytics-chat-send-btn"
                 class="bg-primary hover:brightness-110 text-on-primary font-headline text-xs font-black px-4 sm:px-5 py-3 rounded-2xl chunky-btn shadow-md active:scale-95 flex items-center gap-1.5 shrink-0 transition-all cursor-pointer"
               >
-                <span class="material-symbols-outlined text-base">send</span>
+                ${renderIcon('send', { className: 'text-base' })}
                 <span class="hidden sm:inline">Ask AI</span>
               </button>
             </form>
@@ -2313,7 +2347,7 @@ export function renderParentPortalView() {
                   </div>
                 </div>
                 <button id="admin-refresh-insights-btn" class="bg-surface-container-high hover:bg-surface-bright text-primary border border-primary/30 font-headline text-xs font-black px-3 py-1.5 rounded-xl chunky-btn-sm active:scale-95 flex items-center gap-1.5 shadow-xs">
-                  <span class="material-symbols-outlined text-sm">refresh</span>
+                  ${renderIcon('refresh', { className: 'text-sm' })}
                   <span>Refresh Analysis</span>
                 </button>
               </div>
@@ -2328,7 +2362,7 @@ export function renderParentPortalView() {
                 <!-- Praise Highlights -->
                 <div class="bg-surface-container-lowest/80 p-4 rounded-2xl border border-emerald-500/30 flex flex-col gap-2">
                   <span class="text-[10px] font-black uppercase text-emerald-400 tracking-wider flex items-center gap-1">
-                    <span class="material-symbols-outlined text-xs">emoji_events</span>
+                    ${renderIcon('emoji_events', { className: 'text-xs' })}
                     <span>Praise & Celebrate</span>
                   </span>
                   <ul class="flex flex-col gap-1.5 text-xs font-semibold text-inverse-surface">
@@ -2339,7 +2373,7 @@ export function renderParentPortalView() {
                 <!-- Parent Coaching Tips -->
                 <div class="bg-surface-container-lowest/80 p-4 rounded-2xl border border-sky-500/30 flex flex-col gap-2">
                   <span class="text-[10px] font-black uppercase text-sky-400 tracking-wider flex items-center gap-1">
-                    <span class="material-symbols-outlined text-xs">lightbulb</span>
+                    ${renderIcon('lightbulb', { className: 'text-xs' })}
                     <span>Pediatric Advice</span>
                   </span>
                   <ul class="flex flex-col gap-1.5 text-xs font-semibold text-inverse-surface">
@@ -2358,7 +2392,7 @@ export function renderParentPortalView() {
                   <div class="bg-surface-container-lowest/80 p-4 rounded-2xl border border-primary/30 flex flex-col gap-2.5">
                     <div class="flex items-center justify-between gap-2">
                       <span class="text-[10px] font-black uppercase text-primary tracking-wider flex items-center gap-1">
-                        <span class="material-symbols-outlined text-xs">target</span>
+                        ${renderIcon('target', { className: 'text-xs' })}
                         <span>Recommended Focus Habits</span>
                       </span>
                       ${targetInsightsHero ? `<span class="text-[10px] font-bold text-on-surface-variant">Applies to ${escapeHtml(targetInsightsHero.name)}</span>` : ''}
@@ -2412,7 +2446,7 @@ export function renderParentPortalView() {
                       data-reward-title="${escapeHtml(activeParentInsights.recommendedReward)}"
                       ${insightsRewardAdded ? 'disabled' : ''}
                     >
-                      <span class="material-symbols-outlined text-sm">${insightsRewardAdded ? 'check_circle' : 'add_shopping_cart'}</span>
+                      ${renderIcon(insightsRewardAdded ? 'check_circle' : 'add_shopping_cart', { className: 'text-sm' })}
                       <span>${insightsRewardAdded ? 'Added to Hero Shop' : 'Add to Hero Shop'}</span>
                     </button>
                   </div>
@@ -2424,7 +2458,7 @@ export function renderParentPortalView() {
             <div class="bg-linear-to-r from-primary/10 via-surface-container to-secondary/10 rounded-3xl p-6 border-2 border-primary/30 card-shadow flex flex-col sm:flex-row items-center justify-between gap-4">
               <div class="flex items-center gap-3.5">
                 <div class="w-12 h-12 rounded-2xl bg-primary/20 text-primary flex items-center justify-center text-2xl shadow-inner">
-                  <span class="material-symbols-outlined text-3xl">psychology</span>
+                  ${renderIcon('psychology', { className: 'text-3xl' })}
                 </div>
                 <div>
                   <h3 class="font-headline text-base font-black text-inverse-surface">AI Pediatric Habit Insights</h3>
@@ -2432,7 +2466,7 @@ export function renderParentPortalView() {
                 </div>
               </div>
               <button id="admin-generate-insights-btn" class="w-full sm:w-auto bg-primary text-on-primary font-headline text-xs font-black px-5 py-3 rounded-2xl chunky-btn shadow-md hover:brightness-110 active:scale-95 flex items-center justify-center gap-2 whitespace-nowrap">
-                <span class="material-symbols-outlined text-base">auto_awesome</span>
+                ${renderIcon('auto_awesome', { className: 'text-base' })}
                 <span>Generate AI Insights</span>
               </button>
             </div>
@@ -2480,7 +2514,7 @@ export function renderParentPortalView() {
             <div class="flex items-center justify-between">
               <div>
                 <h3 class="font-headline text-sm font-black text-inverse-surface flex items-center gap-2">
-                  <span class="material-symbols-outlined text-primary text-base">history</span>
+                  ${renderIcon('history', { className: 'text-primary text-base' })}
                   Routine & Task Completion Audit Log (${
                     completionLogs.filter((l) => selectedAnalyticsKidId === 'all' || !l.heroId || l.heroId === selectedAnalyticsKidId).length
                   })
@@ -2571,7 +2605,7 @@ export function renderParentPortalView() {
       <!-- TAB 7: Sliders & Settings -->
       ${
         activeAdminTab === 'settings'
-          ? renderSettingsTab({ heroes, settings, editingCompanionPhraseId })
+          ? renderSettingsTab({ heroes, settings, editingCompanionPhraseId, enrolledPasskeys, enrolledPasskeysLoading, passkeyActionFeedback })
           : ''
       }
 
@@ -2596,12 +2630,10 @@ function renderPhotoProofZoomModal() {
       <div class="bg-surface-container border-4 border-primary rounded-4xl max-w-xl w-full card-shadow-lg flex flex-col overflow-hidden animate-scale-up">
         <div class="bg-linear-to-r from-primary to-emerald-600 p-4 text-white flex items-center justify-between">
           <div class="flex items-center gap-2.5">
-            <span class="material-symbols-outlined text-xl">photo_camera</span>
+            ${renderIcon('photo_camera', { className: 'text-xl' })}
             <h3 class="font-headline text-base font-black">Chore Proof Verification Photo</h3>
           </div>
-          <button id="admin-proof-zoom-close-btn" class="w-8 h-8 rounded-full bg-black/20 hover:bg-black/40 text-white flex items-center justify-center">
-            <span class="material-symbols-outlined text-lg">close</span>
-          </button>
+          ${renderIconButton({ icon: 'close', label: 'Close Photo Preview', id: 'admin-proof-zoom-close-btn', className: 'w-8 h-8 rounded-full bg-black/20 hover:bg-black/40 text-white flex items-center justify-center', iconClass: 'text-lg' })}
         </div>
 
         <div class="p-4 bg-black flex items-center justify-center min-h-[300px]">
@@ -2634,12 +2666,10 @@ function renderAddParentModal() {
         <div class="bg-surface-container border-4 border-emerald-500/70 rounded-4xl p-6 max-w-md w-full card-shadow-lg flex flex-col gap-4">
           <div class="flex justify-between items-center border-b-2 border-surface-container-highest pb-3">
             <div class="flex items-center gap-2">
-              <span class="material-symbols-outlined text-emerald-400 text-2xl" style="font-variation-settings: 'FILL' 1;">check_circle</span>
+              ${renderIcon('check_circle', { className: 'text-emerald-400 text-2xl', filled: true })}
               <h2 class="font-headline text-xl font-black text-inverse-surface">Co-Parent Authorized!</h2>
             </div>
-            <button id="add-parent-modal-close-btn" class="text-on-surface-variant hover:text-error text-2xl p-1">
-              <span class="material-symbols-outlined">close</span>
-            </button>
+            ${renderIconButton({ icon: 'close', label: 'Close Add Parent modal', id: 'add-parent-modal-close-btn', className: 'text-on-surface-variant hover:text-error text-2xl p-1' })}
           </div>
 
           <div class="bg-emerald-500/10 border border-emerald-500/30 rounded-2xl p-4 text-xs text-emerald-100 leading-relaxed">
@@ -2651,7 +2681,7 @@ function renderAddParentModal() {
             <div class="flex items-center justify-between gap-2">
               <span class="font-mono text-lg font-black text-secondary tracking-wider">${codeText}</span>
               <button id="add-parent-copy-code-btn" type="button" data-sync-code="${codeText}" class="bg-secondary text-on-secondary font-headline text-xs font-black px-3.5 py-2 rounded-xl chunky-btn-sm active:scale-95 hover:brightness-110 flex items-center gap-1.5">
-                <span class="material-symbols-outlined text-sm">content_copy</span>
+                ${renderIcon('content_copy', { className: 'text-sm' })}
                 <span>Copy Code</span>
               </button>
             </div>
@@ -2663,7 +2693,7 @@ function renderAddParentModal() {
               ${escapeHtml(signInInstructions)}
             </div>
             <button id="add-parent-copy-instructions-btn" type="button" data-instructions="${escapeHtml(signInInstructions)}" class="w-full bg-surface-container-high hover:bg-surface-bright text-inverse-surface font-headline text-xs font-black py-2.5 rounded-xl border border-surface-container-highest flex items-center justify-center gap-1.5 active:scale-95">
-              <span class="material-symbols-outlined text-sm">content_copy</span>
+              ${renderIcon('content_copy', { className: 'text-sm' })}
               <span>Copy Sign-In Instructions</span>
             </button>
           </div>
@@ -2684,12 +2714,10 @@ function renderAddParentModal() {
         
         <div class="flex justify-between items-center border-b-2 border-surface-container-highest pb-3">
           <div class="flex items-center gap-2">
-            <span class="material-symbols-outlined text-secondary text-2xl">person_add</span>
+            ${renderIcon('person_add', { className: 'text-secondary text-2xl' })}
             <h2 class="font-headline text-xl font-black text-inverse-surface">Add Parent Administrator</h2>
           </div>
-          <button id="add-parent-modal-close-btn" class="text-on-surface-variant hover:text-error text-2xl p-1">
-            <span class="material-symbols-outlined">close</span>
-          </button>
+          ${renderIconButton({ icon: 'close', label: 'Close Add Parent Modal', id: 'add-parent-modal-close-btn', className: 'text-on-surface-variant hover:text-error text-2xl p-1' })}
         </div>
 
         ${addParentError ? `
@@ -2750,12 +2778,10 @@ function renderAddKidModal() {
         
         <div class="flex justify-between items-center border-b-2 border-surface-container-highest pb-3">
           <div class="flex items-center gap-2">
-            <span class="material-symbols-outlined text-primary text-2xl">person_add</span>
+            ${renderIcon('person_add', { className: 'text-primary text-2xl' })}
             <h2 class="font-headline text-xl font-black text-inverse-surface">Add New Adventurer</h2>
           </div>
-          <button id="add-kid-modal-close-btn" class="text-on-surface-variant hover:text-error text-2xl p-1">
-            <span class="material-symbols-outlined">close</span>
-          </button>
+          ${renderIconButton({ icon: 'close', label: 'Close Add Kid Modal', id: 'add-kid-modal-close-btn', className: 'text-on-surface-variant hover:text-error text-2xl p-1' })}
         </div>
 
         <div class="flex flex-col gap-4">
@@ -2789,7 +2815,7 @@ function renderAddKidModal() {
               <span class="text-[10px] text-on-surface-variant font-bold">Upload a photo or pick an avatar below</span>
             </div>
             <label for="new-kid-photo-input" class="bg-primary text-on-primary font-headline text-xs font-black px-3.5 py-2.5 rounded-xl chunky-btn-sm border-primary-container cursor-pointer hover:brightness-110 active:scale-95 flex items-center gap-1.5 shadow-xs">
-              <span class="material-symbols-outlined text-sm">photo_camera</span>
+              ${renderIcon('photo_camera', { className: 'text-sm' })}
               Upload
             </label>
             <input type="file" id="new-kid-photo-input" accept="image/*" class="hidden" />
@@ -2871,12 +2897,10 @@ function renderEditKidModal() {
         
         <div class="flex justify-between items-center border-b-2 border-surface-container-highest pb-3">
           <div class="flex items-center gap-2">
-            <span class="material-symbols-outlined text-secondary text-2xl">edit</span>
+            ${renderIcon('edit', { className: 'text-secondary text-2xl' })}
             <h2 class="font-headline text-xl font-black text-inverse-surface">Edit ${escapeHtml(editingKid.name)}</h2>
           </div>
-          <button id="edit-kid-modal-close-btn" class="text-on-surface-variant hover:text-error text-2xl p-1">
-            <span class="material-symbols-outlined">close</span>
-          </button>
+          ${renderIconButton({ icon: 'close', label: 'Close Edit Kid Modal', id: 'edit-kid-modal-close-btn', className: 'text-on-surface-variant hover:text-error text-2xl p-1' })}
         </div>
 
         <div class="flex flex-col gap-4">
@@ -2910,7 +2934,7 @@ function renderEditKidModal() {
               <span class="text-[10px] text-on-surface-variant font-bold">Upload a photo of your child from this device</span>
             </div>
             <label for="edit-kid-photo-input" class="bg-secondary text-on-secondary font-headline text-xs font-black px-3.5 py-2.5 rounded-xl chunky-btn-sm border-secondary-container cursor-pointer hover:brightness-110 active:scale-95 flex items-center gap-1.5 shadow-xs">
-              <span class="material-symbols-outlined text-sm">photo_camera</span>
+              ${renderIcon('photo_camera', { className: 'text-sm' })}
               Upload
             </label>
             <input type="file" id="edit-kid-photo-input" accept="image/*" class="hidden" />
@@ -3067,7 +3091,7 @@ function renderDeleteKidModal() {
       <div class="bg-surface-container border-4 border-error rounded-4xl p-6 max-w-md w-full card-shadow-lg flex flex-col items-center text-center gap-4 animate-scale-up">
         
         <div class="w-16 h-16 rounded-3xl bg-error/20 text-error flex items-center justify-center text-3xl border-2 border-error/40 shadow-sm">
-          <span class="material-symbols-outlined text-4xl">delete_forever</span>
+          ${renderIcon('delete_forever', { className: 'text-4xl' })}
         </div>
 
         <div>
@@ -3099,12 +3123,10 @@ function renderNewHouseholdModal() {
         
         <div class="flex justify-between items-center border-b-2 border-surface-container-highest pb-3">
           <div class="flex items-center gap-2">
-            <span class="material-symbols-outlined text-secondary text-2xl">add_home</span>
+            ${renderIcon('add_home', { className: 'text-secondary text-2xl' })}
             <h2 class="font-headline text-xl font-black text-inverse-surface">Create New Household</h2>
           </div>
-          <button id="new-household-close-btn" class="text-on-surface-variant hover:text-error text-2xl p-1">
-            <span class="material-symbols-outlined">close</span>
-          </button>
+          ${renderIconButton({ icon: 'close', label: 'Close New Household Modal', id: 'new-household-close-btn', className: 'text-on-surface-variant hover:text-error text-2xl p-1' })}
         </div>
 
         <div class="flex flex-col gap-3">
@@ -3155,7 +3177,7 @@ export function attachParentPortalListeners() {
     // itself -- without this, the button looks unresponsive on a slow tablet connection.
     const btn = e.currentTarget;
     btn.disabled = true;
-    btn.innerHTML = '<span class="material-symbols-outlined text-base animate-spin">progress_activity</span> Reloading…';
+    btn.innerHTML = `${renderIcon('progress_activity', { className: 'text-base animate-spin' })} Reloading…`;
     if (typeof window.forceAppHardRefresh === 'function') window.forceAppHardRefresh();
     else window.location.reload();
   });
@@ -3177,7 +3199,7 @@ export function attachParentPortalListeners() {
       // on plain-HTTP devices like the Pi). Only Fingerprint can be switched off.
       if (type !== 'biometrics') return;
       Sound.click();
-      store.updateParentSettings({ biometricsEnabled: settings.biometricsEnabled === false });
+      store.updateParentSettings({ biometricsEnabled: !Boolean(settings.biometricsEnabled) });
     });
   });
 
@@ -3191,11 +3213,13 @@ export function attachParentPortalListeners() {
       const res = await store.setParentPin(val);
       if (!res.success) {
         Sound.hit();
+        const errMsg = res.error || 'Could not update PIN.';
         const errEl = document.getElementById('pin-save-error');
         if (errEl) {
-          errEl.textContent = res.error || 'Could not update PIN.';
+          errEl.textContent = errMsg;
           errEl.classList.remove('hidden');
         }
+        announceStatus(errMsg, { politeness: 'assertive' });
         return;
       }
       Sound.fanfare();
@@ -3214,29 +3238,95 @@ export function attachParentPortalListeners() {
   }
 
   const testBioBtn = document.getElementById('test-biometric-btn');
-  const bioFeedback = document.getElementById('biometric-test-feedback');
+  const currentHouseholdCode = String(
+    store.getState().household?.syncCode || ledgerClient.getActiveHouseholdCode() || ''
+  ).trim().toUpperCase();
+
+  if (activeAdminTab === 'settings' && !walletService.isLegacyLedger() && currentHouseholdCode) {
+    _refreshEnrolledPasskeys(currentHouseholdCode);
+  }
+
   if (testBioBtn) {
     testBioBtn.addEventListener('click', async () => {
+      if (testBioBtn.disabled) return;
       Sound.click();
+      testBioBtn.disabled = true;
+      passkeyActionFeedback = null;
       try {
         const label = getDeviceFriendlyName();
-        const res = await registerPasskey(label);
+        const res = await registerPasskey(label, { code: currentHouseholdCode || undefined });
         if (res && res.registered) {
           Sound.fanfare();
-          if (bioFeedback) {
-            bioFeedback.textContent = '✓ Fingerprint passkey registered on this device!';
-            bioFeedback.className = 'text-[10px] font-black text-primary';
-          }
+          store.updateParentSettings({ biometricsEnabled: true });
+          passkeyActionFeedback = {
+            text: '✓ Fingerprint passkey registered on this device!',
+            isError: false
+          };
+          announceStatus(passkeyActionFeedback.text, { politeness: 'polite' });
+          await _refreshEnrolledPasskeys(currentHouseholdCode, { force: true });
         }
       } catch (err) {
         Sound.hit();
-        if (bioFeedback) {
-          bioFeedback.textContent = '✕ ' + (err.message || 'Passkey setup failed.');
-          bioFeedback.className = 'text-[10px] font-bold text-error';
+        passkeyActionFeedback = {
+          text: '✕ ' + (err?.message || 'Passkey setup failed.'),
+          isError: true
+        };
+        announceStatus(passkeyActionFeedback.text, { politeness: 'assertive' });
+        store.notify();
+      } finally {
+        const btnAfter = document.getElementById('test-biometric-btn');
+        if (btnAfter && !walletService.isLegacyLedger() && isPasskeySupported()) {
+          btnAfter.disabled = false;
         }
       }
     });
   }
+
+  document.querySelectorAll('.remove-passkey-btn').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const credentialId = btn.getAttribute('data-passkey-id') || '';
+      if (!credentialId || btn.disabled) return;
+      Sound.click();
+      btn.disabled = true;
+      btn.textContent = 'Removing…';
+      passkeyActionFeedback = null;
+      try {
+        await removePasskey(credentialId, { code: currentHouseholdCode || undefined });
+        Sound.fanfare();
+        enrolledPasskeys = enrolledPasskeys.filter((pk) => pk.id !== credentialId);
+        // Fingerprint unlock is a household setting: only switch it off when no parent has a
+        // passkey left for this site (the list above only holds this parent's own).
+        let householdLeftForRp = 0;
+        try {
+          ({ householdPasskeyCount: householdLeftForRp } = await fetchPasskeys({
+            rpId: getCurrentRpId(),
+            code: currentHouseholdCode || undefined
+          }));
+        } catch {
+          householdLeftForRp = enrolledPasskeys.filter(
+            (pk) => String(pk.rpId || '').toLowerCase() === getCurrentRpId()
+          ).length;
+        }
+        if (householdLeftForRp === 0) {
+          store.updateParentSettings({ biometricsEnabled: false });
+        }
+        passkeyActionFeedback = {
+          text: '✓ Passkey removed.',
+          isError: false
+        };
+        announceStatus(passkeyActionFeedback.text, { politeness: 'polite' });
+        await _refreshEnrolledPasskeys(currentHouseholdCode, { force: true });
+      } catch (err) {
+        Sound.hit();
+        passkeyActionFeedback = {
+          text: '✕ ' + (err?.message || 'Could not remove passkey.'),
+          isError: true
+        };
+        announceStatus(passkeyActionFeedback.text, { politeness: 'assertive' });
+        store.notify();
+      }
+    });
+  });
 
   document.querySelectorAll('.revoke-ledger-member-btn').forEach((btn) => {
     attachTwoTapConfirm(btn, async () => {
@@ -3312,10 +3402,10 @@ export function attachParentPortalListeners() {
     const btn = e.currentTarget;
     const phrases = (store.getCompanionPhrases?.() || []).map((p) => p.text).filter(Boolean);
     if (btn) {
-      btn.innerHTML = '<span class="material-symbols-outlined text-sm animate-spin">sync</span><span>Caching...</span>';
+      btn.innerHTML = `${renderIcon('sync', { className: 'text-sm animate-spin' })}<span>Caching...</span>`;
     }
     const show = (icon, label) => {
-      if (btn && btn.isConnected) btn.innerHTML = `<span class="material-symbols-outlined text-sm">${icon}</span><span>${escapeHtml(label)}</span>`;
+      if (btn && btn.isConnected) btn.innerHTML = `${renderIcon(icon, { className: 'text-sm' })}<span>${escapeHtml(label)}</span>`;
     };
     // Report what actually happened instead of a fixed "done" timer.
     prewarmPhrasesAudio(phrases, store.getActivePet?.()?.id || 'rex')
@@ -3388,7 +3478,7 @@ export function attachParentPortalListeners() {
       Sound.click();
       if (editingCompanionPhraseId === id) editingCompanionPhraseId = null;
       if (!store.deleteCompanionPhrase(id)) store.notify(); // nothing deleted (last phrase): put the button back
-    }, { armedHtml: '<span class="material-symbols-outlined text-sm text-red-400">check</span>', armedTitle: 'Tap again to delete' });
+    }, { armedHtml: renderIcon('check', { className: 'text-sm text-red-400' }), armedTitle: 'Tap again to delete' });
   });
 
 
@@ -3742,6 +3832,7 @@ export function attachParentPortalListeners() {
       store.updateHeroProfile(reportHero.id, { focusHabits: nextHabits });
       await syncHeroCompanionRules(reportHero.id);
       steeringSaveFeedback = `✓ Applied ${formatFocusHabitLabel(slug)} for ${reportHero.name}`;
+      announceStatus(steeringSaveFeedback, { politeness: 'polite' });
       store.notify();
     });
   });
@@ -3857,6 +3948,7 @@ export function attachParentPortalListeners() {
       steeringSaveFeedback = syncRes?.status === 'success'
         ? `✓ Synced ${reportHero.name}'s Journey`
         : `✓ Saved ${reportHero.name}'s Journey (${savedLabel()})`;
+      announceStatus(steeringSaveFeedback, { politeness: 'polite' });
       store.notify();
     });
   }
@@ -4499,7 +4591,7 @@ export function attachParentPortalListeners() {
     syncNowBtn.addEventListener('click', async () => {
       syncNowBtn.disabled = true;
       syncNowBtn.innerHTML = `
-        <span class="material-symbols-outlined text-sm animate-spin">sync</span>
+        ${renderIcon('sync', { className: 'text-sm animate-spin' })}
         Verifying...
       `;
       const res = await firestoreSync.syncNow();
@@ -4508,14 +4600,14 @@ export function attachParentPortalListeners() {
       if (res && res.verified) {
         Sound.fanfare();
         syncNowBtn.innerHTML = `
-          <span class="material-symbols-outlined text-sm text-primary">check_circle</span>
+          ${renderIcon('check_circle', { className: 'text-sm text-primary' })}
           Verified In Sync!
         `;
         alert(`✅ Cloud Sync Verified!\n\nHousehold: ${res.householdName} (${res.code})\nKids Synced: ${res.kids?.join(', ') || res.kidCount + ' kid(s)'}\nConnected Devices: ${res.deviceCount}\n\nAll devices in this household are verified in real time.`);
       } else {
         Sound.hit();
         syncNowBtn.innerHTML = `
-          <span class="material-symbols-outlined text-sm text-error">error</span>
+          ${renderIcon('error', { className: 'text-sm text-error' })}
           Sync Error
         `;
         alert(`Cloud Sync Note: ${res?.error || 'Local mode active.'}`);
@@ -4523,7 +4615,7 @@ export function attachParentPortalListeners() {
 
       setTimeout(() => {
         syncNowBtn.innerHTML = `
-          <span class="material-symbols-outlined text-sm">sync</span>
+          ${renderIcon('sync', { className: 'text-sm' })}
           Sync Now
         `;
       }, 3000);
@@ -4570,7 +4662,7 @@ export function attachParentPortalListeners() {
       const isSelf = devId === myDeviceId;
 
       const confirmMsg = isSelf
-        ? `Are you sure you want to log THIS device out of your household?\n\nYou will be returned to the Welcome screen and will need to re-enter your family sync code (${store.getState().household?.syncCode || 'HERO-XXXX'}) to reconnect.`
+        ? `Are you sure you want to log THIS device out of your household?\n\nYou will be returned to the Welcome screen and will need to re-enter your family sync code${store.getState().household?.syncCode ? ` (${store.getState().household.syncCode})` : ''} to reconnect.`
         : `Are you sure you want to log out device "${devName}" (${devId.length > 16 ? devId.substring(0, 14) + '…' : devId}) from this household?\n\nThis device will be immediately logged out and required to re-enter the family sync code to reconnect.`;
 
       if (window.confirm(confirmMsg)) {
@@ -4695,6 +4787,7 @@ export function attachParentPortalListeners() {
       Sound.click();
       const prev = bannerCopyCodeBtn.textContent;
       bannerCopyCodeBtn.textContent = 'Copied!';
+      announceStatus('Household code copied', { politeness: 'polite' });
       setTimeout(() => {
         if (bannerCopyCodeBtn.isConnected) bannerCopyCodeBtn.textContent = prev;
       }, 2000);
@@ -4715,6 +4808,7 @@ export function attachParentPortalListeners() {
           if (labelSpan.isConnected) labelSpan.textContent = prev;
         }, 2000);
       }
+      announceStatus('Household code copied', { politeness: 'polite' });
     });
   }
 
@@ -4732,6 +4826,7 @@ export function attachParentPortalListeners() {
           if (labelSpan.isConnected) labelSpan.textContent = prev;
         }, 2000);
       }
+      announceStatus('Instructions copied', { politeness: 'polite' });
     });
   }
 
@@ -4746,6 +4841,7 @@ export function attachParentPortalListeners() {
       if (!email || !email.includes('@')) {
         addParentError = 'Please enter a valid email address for the parent user.';
         Sound.hit();
+        announceStatus(addParentError, { politeness: 'assertive' });
         store.notify();
         return;
       }
@@ -4758,6 +4854,7 @@ export function attachParentPortalListeners() {
       if (useLedger && isOffline) {
         Sound.hit();
         addParentError = "You're offline. Adding or removing a parent needs a connection, so nothing was changed.";
+        announceStatus(addParentError, { politeness: 'assertive' });
         store.notify();
         return;
       }
@@ -4776,11 +4873,13 @@ export function attachParentPortalListeners() {
           addParentSuccess = handoff;
           lastAuthorizedParent = handoff;
           addParentSubmitting = false;
+          announceStatus(`Co-parent authorized: ${handoff.email} can sign in with Google to join automatically.`, { politeness: 'polite' });
           store.notify();
         } else {
           Sound.hit();
           addParentError = res.error || 'Failed to add parent user.';
           addParentSubmitting = false;
+          announceStatus(addParentError, { politeness: 'assertive' });
           store.notify();
         }
       };
@@ -4821,6 +4920,7 @@ export function attachParentPortalListeners() {
         lastAuthorizedParent = handoff;
         addParentSubmitting = false;
         Sound.fanfare();
+        announceStatus(`Co-parent authorized: ${handoff.email} can sign in with Google to join automatically.`, { politeness: 'polite' });
         store.notify();
       } catch (err) {
         const code = String(err?.code || '').toLowerCase();
@@ -4829,6 +4929,7 @@ export function attachParentPortalListeners() {
         addParentError = (code === 'unavailable' || code === 'functions/unavailable')
           ? "Couldn't reach the server, so nothing was changed. Please try again in a moment."
           : (err?.message || 'Could not authorize parent. Please try again.');
+        announceStatus(addParentError, { politeness: 'assertive' });
         store.notify();
       }
     });

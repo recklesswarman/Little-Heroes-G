@@ -13,9 +13,12 @@ import { getBattleCoachAdvice } from '../services/heroAgentService.js';
 import { resolvePublicAssetUrl } from '../utils/assetUrl.js';
 import { safeConfetti } from '../utils/safeConfetti.js';
 import { speakHype, maybeSpeakIdleEncouragement, resetAnnouncerHitCounter } from '../services/announcerService.js';
+import { renderIcon, renderIconButton } from '../utils/icon.js';
 import { resolveSettingValue } from '../data/parentSettingsSchema.js';
 import { sensorPermissionService } from '../services/sensorPermissionService.js';
 import { renderPermissionPrimerCard } from '../components/PermissionPrimerCard.js';
+import { resolveHeroPersonalization, formatInterestEncouragement } from '../../shared/heroPersonalization.js';
+import { announceStatus } from '../utils/ariaControls.js';
 import { battleMediaController } from '../services/battleMediaController.js';
 
 // How long a brushing battle lasts. A boss crafted in the Studio keeps the
@@ -40,8 +43,8 @@ const BATTLE_DIFFICULTY = {
   hard: { bombIntervalMs: 13000, autoAssistIdleMs: 2400 }
 };
 function getDifficultyTier(hero) {
-  const tier = hero?.gameDifficulty;
-  return ['easy', 'medium', 'hard'].includes(tier) ? tier : 'medium';
+  const parentSettings = typeof store.getState === 'function' ? store.getState()?.parentSettings : null;
+  return resolveHeroPersonalization(hero, parentSettings).gameDifficulty;
 }
 
 // Resolves the currently-selected kid's id the same way across every call
@@ -523,6 +526,8 @@ export function renderBattleView() {
   const hygieneKidId = hygieneKid?.id || (store.getSelectedKidId ? store.getSelectedKidId() : store.getState().selectedKidId);
   const showFlossBadge = hygieneKidId ? store.isHygieneReminderActive(hygieneKidId, 'floss') : false;
   const showMouthwashBadge = hygieneKidId ? store.isHygieneReminderActive(hygieneKidId, 'mouthwash') : false;
+  const parentSettings = typeof store.getState === 'function' ? store.getState()?.parentSettings : null;
+  const battleEncouragement = formatInterestEncouragement(hygieneKid, 'battle', parentSettings);
 
   // List of primary hygiene bosses for bottom villain dock
   const availableVillains = HYGIENE_BOSSES.map(b => ({
@@ -573,14 +578,14 @@ export function renderBattleView() {
             <div class="relative z-45 grid grid-cols-[1fr_auto_1fr] items-center gap-1.5 sm:gap-2">
               <div class="justify-self-start pointer-events-auto flex items-center">
                 <button id="battle-quit-btn" class="min-w-[44px] min-h-[44px] bg-linear-to-b from-amber-400 to-amber-500 hover:brightness-110 text-slate-950 font-black text-xs sm:text-sm px-2.5 sm:px-3.5 py-2 rounded-full border-2 border-amber-200 shadow-[0_3px_0_0_#b45309] flex items-center justify-center gap-1 active:translate-y-0.5 active:shadow-none transition-all shrink-0 cursor-pointer" title="Return to Map" aria-label="Return to Map">
-                  <span class="material-symbols-outlined text-lg sm:text-xl font-black">arrow_back</span>
+                  ${renderIcon('arrow_back', { className: 'text-lg sm:text-xl font-black' })}
                   <span class="hidden sm:inline">Map</span>
                 </button>
               </div>
 
               <div class="justify-self-center pointer-events-auto">
                 <div id="battle-timer-capsule" class="bg-slate-900/95 backdrop-blur-md px-4 sm:px-5 py-1.5 rounded-full border-2 ${battlePhase === 'floss' ? 'border-emerald-400 shadow-[0_0_20px_rgba(16,185,129,0.55)]' : 'border-amber-400 shadow-[0_0_20px_rgba(251,191,36,0.55)]'} flex items-center gap-1.5 sm:gap-2">
-                  <span class="material-symbols-outlined ${battlePhase === 'floss' ? 'text-emerald-400' : 'text-amber-400'} text-xl sm:text-2xl animate-pulse">timer</span>
+                  ${renderIcon('timer', { className: `${battlePhase === 'floss' ? 'text-emerald-400' : 'text-amber-400'} text-xl sm:text-2xl animate-pulse` })}
                   <span id="battle-timer-display" class="font-headline text-xl sm:text-2xl font-black tabular-nums ${battlePhase === 'floss' ? 'text-emerald-300 drop-shadow-[0_0_12px_rgba(16,185,129,0.9)]' : 'text-amber-300 drop-shadow-[0_0_12px_rgba(251,191,36,0.9)]'} tracking-wider">
                     ${timeStr}
                   </span>
@@ -594,12 +599,8 @@ export function renderBattleView() {
                     <span>${currentSugarHazard.name}</span>
                   </span>
                 ` : ''}
-                <button id="rhythm-toggle-btn" class="min-w-[44px] min-h-[44px] rounded-full bg-slate-900/90 border-2 border-slate-600 text-sky-400 flex items-center justify-center hover:bg-slate-800 active:scale-95 shadow-sm cursor-pointer" title="Toggle Rhythm" aria-label="Toggle Rhythm">
-                  <span class="material-symbols-outlined text-lg sm:text-xl">${battleMediaController.isMusicEnabled() ? 'music_note' : 'music_off'}</span>
-                </button>
-                <button id="camera-flip-btn" class="min-w-[44px] min-h-[44px] rounded-full bg-slate-900/90 border-2 border-amber-400/80 text-amber-300 flex items-center justify-center hover:bg-slate-800 active:scale-95 shadow-sm cursor-pointer" title="Flip Camera" aria-label="Flip Camera">
-                  <span class="material-symbols-outlined text-lg sm:text-xl">cameraswitch</span>
-                </button>
+                ${renderIconButton({ icon: battleMediaController.isMusicEnabled() ? 'music_note' : 'music_off', label: 'Toggle Rhythm', id: 'rhythm-toggle-btn', className: 'min-w-[44px] min-h-[44px] rounded-full bg-slate-900/90 border-2 border-slate-600 text-sky-400 flex items-center justify-center hover:bg-slate-800 active:scale-95 shadow-sm cursor-pointer', title: 'Toggle Rhythm', iconClass: 'text-lg sm:text-xl' })}
+                ${renderIconButton({ icon: 'cameraswitch', label: 'Flip Camera', id: 'camera-flip-btn', className: 'min-w-[44px] min-h-[44px] rounded-full bg-slate-900/90 border-2 border-amber-400/80 text-amber-300 flex items-center justify-center hover:bg-slate-800 active:scale-95 shadow-sm cursor-pointer', title: 'Flip Camera', iconClass: 'text-lg sm:text-xl' })}
               </div>
             </div>
 
@@ -641,7 +642,7 @@ export function renderBattleView() {
                   <span id="current-zone-status-text" class="text-xs font-bold text-white truncate">Clean between your teeth!</span>
                 </div>
                 <button id="battle-done-floss-btn" class="pointer-events-auto min-h-[44px] bg-linear-to-r from-emerald-400 via-teal-400 to-cyan-400 hover:brightness-110 text-slate-950 font-headline font-black text-xs px-5 py-2 rounded-full shadow-lg border-2 border-white/40 active:scale-95 transition-all flex items-center gap-1.5 cursor-pointer">
-                  <span class="material-symbols-outlined text-base font-black">check_circle</span> Done Flossing! 🪥
+                  ${renderIcon('check_circle', { className: 'text-base font-black' })} Done Flossing! 🪥
                 </button>
               </div>
             ` : `
@@ -657,6 +658,12 @@ export function renderBattleView() {
                 </div>
               </div>
             `}
+            ${battleEncouragement ? `
+              <div data-interest-encouragement="battle" class="relative z-20 w-full bg-emerald-950/85 border border-emerald-400/50 px-3.5 py-1 rounded-full flex items-center justify-center gap-1.5 pointer-events-none shadow-sm">
+                <span class="text-xs shrink-0">✨</span>
+                <span class="text-[11px] font-bold text-emerald-200 truncate">${escapeHtml(battleEncouragement)}</span>
+              </div>
+            ` : ''}
 
             <!-- Consolidated Prioritized Alert Slot (Only highest-priority active banner shown) -->
             <div id="battle-priority-alert-slot" class="relative z-20 w-full flex flex-col items-center pointer-events-none empty:hidden">
@@ -689,13 +696,13 @@ export function renderBattleView() {
                 <div id="hygiene-reminder-hud-badges" class="${colState.isShieldActive ? 'hidden' : 'flex'} flex-wrap items-center justify-center gap-1.5">
                   ${showFlossBadge ? `
                     <span id="floss-reminder-hud-badge" class="flex items-center gap-1 text-[11px] font-black text-emerald-300 bg-emerald-950/85 border border-emerald-400/60 px-2.5 py-0.5 rounded-full shadow-sm backdrop-blur-xs">
-                      <span class="material-symbols-outlined text-sm" style="font-variation-settings: 'FILL' 1;">health_and_safety</span>
+                      ${renderIcon('health_and_safety', { className: 'text-sm', filled: true })}
                       Floss Time! 🦷
                     </span>
                   ` : ''}
                   ${showMouthwashBadge ? `
                     <span id="mouthwash-reminder-hud-badge" class="flex items-center gap-1 text-[11px] font-black text-secondary bg-secondary/15 border border-secondary/50 px-2.5 py-0.5 rounded-full shadow-sm backdrop-blur-xs">
-                      <span class="material-symbols-outlined text-sm" style="font-variation-settings: 'FILL' 1;">water_drop</span>
+                      ${renderIcon('water_drop', { className: 'text-sm', filled: true })}
                       Rinse with Mouthwash after!
                     </span>
                   ` : ''}
@@ -922,35 +929,35 @@ function renderVictoryModal(colState, selectedBoss) {
         ${showMouthwashInModal ? `
           <div id="mouthwash-victory-card" class="w-full bg-secondary/15 rounded-2xl p-3 border-2 border-secondary/50 flex flex-col items-center gap-1.5 mb-3 shadow-[0_0_20px_rgba(6,182,212,0.25)] animate-pulse">
             <div class="flex items-center gap-1.5 text-secondary font-headline font-black text-xs uppercase tracking-wider">
-              <span class="material-symbols-outlined text-base" style="font-variation-settings: 'FILL' 1;">water_drop</span>
+              ${renderIcon('water_drop', { className: 'text-base', filled: true })}
               DON'T FORGET TO RINSE, LITTLE HERO! 💧🦖
             </div>
             <p class="text-[11px] font-bold text-slate-200">
               Swish your mouthwash for a fresh, sparkling clean smile!
             </p>
             <button id="mouthwash-modal-ack-btn" class="mt-1 px-4 py-1.5 rounded-xl ${isMouthwashAcknowledged ? 'bg-emerald-600 text-white cursor-default' : 'bg-secondary text-on-secondary cursor-pointer hover:brightness-110 active:scale-95'} font-headline font-black text-xs transition-all flex items-center gap-1">
-              <span class="material-symbols-outlined text-sm">check_circle</span> ${isMouthwashAcknowledged ? 'Rinsed ✓' : 'I Rinsed! 💧✨'}
+              ${renderIcon('check_circle', { className: 'text-sm' })} ${isMouthwashAcknowledged ? 'Rinsed ✓' : 'I Rinsed! 💧✨'}
             </button>
           </div>
         ` : ''}
 
         <div class="w-full flex flex-col gap-2">
           <button id="colosseum-visit-hq-btn" class="w-full py-3 min-h-[48px] rounded-2xl bg-emerald-500 text-slate-950 font-headline font-black text-sm uppercase tracking-wider shadow-[0_6px_0_0_#047857] hover:brightness-110 active:scale-95 transition-all flex items-center justify-center gap-1.5 cursor-pointer">
-            <span class="material-symbols-outlined text-lg font-bold">apartment</span> VIEW TROPHY IN HERO HQ
+            ${renderIcon('apartment', { className: 'text-lg font-bold' })} VIEW TROPHY IN HERO HQ
           </button>
 
           ${['bedtime_story', 'bedtime_sanctuary'].includes(store.state?.previousView) ? `
             <button id="colosseum-return-bedtime-btn" class="w-full py-3 min-h-[44px] rounded-2xl bg-linear-to-r from-[#00d2d3] to-[#0284c7] text-surface-container-lowest font-headline font-black text-xs uppercase tracking-wider shadow-[0_4px_0_0_#05253b] hover:brightness-110 active:scale-95 transition-all flex items-center justify-center gap-1.5 cursor-pointer">
-              <span class="material-symbols-outlined text-base">auto_stories</span> CONTINUE BEDTIME ROUTINE (STEP 2)
+              ${renderIcon('auto_stories', { className: 'text-base' })} CONTINUE BEDTIME ROUTINE (STEP 2)
             </button>
           ` : ['quest_map', 'world_map', 'adventures_map'].includes(store.state?.previousView) ? `
             <button id="colosseum-return-map-btn" class="w-full py-2.5 min-h-[44px] rounded-2xl bg-slate-800 text-amber-400 border border-amber-400/40 font-headline font-bold text-xs uppercase hover:bg-slate-700 active:scale-95 transition-all flex items-center justify-center gap-1 cursor-pointer">
-              <span class="material-symbols-outlined text-base">explore</span> RETURN TO WORLD MAP (QUEST 7)
+              ${renderIcon('explore', { className: 'text-base' })} RETURN TO WORLD MAP (QUEST 7)
             </button>
           ` : ''}
           
           <button id="colosseum-play-again-btn" class="w-full py-2.5 min-h-[44px] rounded-2xl bg-slate-800 text-cyan-400 border-2 border-slate-700 font-headline font-bold text-xs uppercase hover:bg-slate-700 active:scale-95 transition-all flex items-center justify-center gap-1 cursor-pointer">
-            <span class="material-symbols-outlined text-base">replay</span> BATTLE AGAIN
+            ${renderIcon('replay', { className: 'text-base' })} BATTLE AGAIN
           </button>
         </div>
 
@@ -989,11 +996,11 @@ function renderDefeatModal(colState) {
 
         <div class="w-full flex flex-col gap-2">
           <button id="colosseum-defeat-return-btn" class="w-full py-3 min-h-[48px] rounded-2xl bg-amber-500 text-slate-950 font-headline font-black text-sm uppercase tracking-wider shadow-[0_6px_0_0_#b45309] hover:brightness-110 active:scale-95 transition-all flex items-center justify-center gap-1.5">
-            <span class="material-symbols-outlined text-lg font-bold">apartment</span> RETURN TO HERO HQ
+            ${renderIcon('apartment', { className: 'text-lg font-bold' })} RETURN TO HERO HQ
           </button>
 
           <button id="colosseum-defeat-retry-btn" class="w-full py-2.5 min-h-[44px] rounded-2xl bg-slate-800 text-cyan-400 border-2 border-slate-700 font-headline font-bold text-xs uppercase hover:bg-slate-700 active:scale-95 transition-all flex items-center justify-center gap-1">
-            <span class="material-symbols-outlined text-base">replay</span> BATTLE AGAIN
+            ${renderIcon('replay', { className: 'text-base' })} BATTLE AGAIN
           </button>
         </div>
 
@@ -1246,6 +1253,8 @@ function syncCanvasHudInset() {
   }
 }
 
+let lastAnnouncedAlertSlot = null;
+
 function syncPriorityAlertSlot() {
   if (typeof document === 'undefined') return;
   const colState = store.getBossColosseumState ? store.getBossColosseumState() : {};
@@ -1297,6 +1306,37 @@ function syncPriorityAlertSlot() {
     } else {
       hygieneBadges.classList.remove('flex');
       hygieneBadges.classList.add('hidden');
+    }
+  }
+
+  let nextSlotKey = null;
+  let nextSlotMessage = '';
+  let nextSlotPoliteness = 'polite';
+
+  if (showDeflect) {
+    const hazardKey = currentSugarHazard?.id || currentSugarHazard?.name || 'hazard';
+    const hazardText = document.getElementById('deflect-hazard-text')?.textContent?.trim()
+      || (currentSugarHazard ? `${currentSugarHazard.name.toUpperCase()} INCOMING! DEFLECT!` : 'SUGAR HAZARD! SCRUB TO DEFLECT!');
+    nextSlotKey = `deflect:${hazardKey}`;
+    nextSlotMessage = hazardText;
+    nextSlotPoliteness = 'assertive';
+  } else if (showShield) {
+    nextSlotKey = 'shield';
+    nextSlotMessage = 'Sugar shield! Scrub to crack it!';
+    nextSlotPoliteness = 'assertive';
+  } else if (showMini) {
+    const miniLabel = activeMiniChallenge?.label
+      || document.getElementById('mini-challenge-label')?.textContent?.trim()
+      || 'MINI-CHALLENGE!';
+    nextSlotKey = `mini:${activeMiniChallenge?.type || miniLabel}:${activeMiniChallenge?.endSec ?? ''}`;
+    nextSlotMessage = miniLabel;
+    nextSlotPoliteness = 'polite';
+  }
+
+  if (nextSlotKey !== lastAnnouncedAlertSlot) {
+    lastAnnouncedAlertSlot = nextSlotKey;
+    if (nextSlotKey && nextSlotMessage) {
+      announceStatus(nextSlotMessage, { politeness: nextSlotPoliteness });
     }
   }
 
@@ -3610,7 +3650,7 @@ export function attachBattleListeners() {
         mouthwashAckBtn.dataset.acknowledged = 'true';
         mouthwashAckBtn.disabled = true;
         mouthwashAckBtn.className = 'mt-1 px-4 py-1.5 rounded-xl bg-emerald-600 text-white cursor-default font-headline font-black text-xs transition-all flex items-center gap-1';
-        mouthwashAckBtn.innerHTML = '<span class="material-symbols-outlined text-sm">check_circle</span> Rinsed ✓';
+        mouthwashAckBtn.innerHTML = `${renderIcon('check_circle', { className: 'text-sm' })} Rinsed ✓`;
         if (typeof Sound?.fanfare === 'function') Sound.fanfare();
         store.acknowledgeHygieneReminder(kidId, 'mouthwash');
       }

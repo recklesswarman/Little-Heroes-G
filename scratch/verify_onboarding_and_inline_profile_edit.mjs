@@ -140,7 +140,7 @@ console.log('  ✅ PASS: Requirement 7 — ProfileView inline controls & store.e
 // 6. Legacy localStorage migration skips onboarding for existing households
 localStorage.clear();
 localStorage.setItem(STORAGE_KEY, JSON.stringify({
-  household: { syncCode: 'HERO-8842', name: 'The Legacy Family', parents: [{ uid: 'p1', displayName: 'Parent' }] },
+  household: { syncCode: 'HERO-4321', name: 'The Legacy Family', parents: [{ uid: 'p1', displayName: 'Parent' }] },
   selectedHero: { id: 'hero_1', name: 'Leo', activePetId: '1', unlockedPetIds: ['1'], gameDifficulty: 'medium' },
   heroes: [{ id: 'hero_1', name: 'Leo', role: 'Brave Adventurer', activePetId: '1', unlockedPetIds: ['1'], gameDifficulty: 'medium' }]
 }));

@@ -15,6 +15,19 @@ import {
   LANDMARK_ARCHETYPES,
   BIOME_PLACEMENT_PRESETS
 } from '../data/worldMapData.js';
+import { renderIcon, renderIconButton } from '../utils/icon.js';
+import { announceStatus } from '../utils/ariaControls.js';
+
+function flashFeedback(id, text, { error = false, ms = 3500 } = {}) {
+  announceStatus(text, { politeness: error ? 'assertive' : 'polite' });
+  const el = document.getElementById(id);
+  if (!el) return;
+  el.textContent = text;
+  el.classList.remove('hidden', 'text-primary', 'text-error');
+  el.classList.add(error ? 'text-error' : 'text-primary');
+  clearTimeout(el._flashTimer);
+  el._flashTimer = setTimeout(() => { if (el.isConnected) el.classList.add('hidden'); }, ms);
+}
 
 const SAFE_HEX_COLOR_RE = /^#[0-9a-fA-F]{3,8}$/;
 function safeHexColor(color, fallback = '#06b6d4') {
@@ -280,7 +293,7 @@ export function renderParentStudioContent() {
 
             <!-- Published Summary Badge -->
             <div class="flex items-center gap-2 self-end sm:self-auto bg-slate-800/90 px-3.5 py-1.5 rounded-2xl border border-cyan-400/30 shadow-sm">
-              <span class="material-symbols-outlined text-cyan-400 text-sm">inventory_2</span>
+              ${renderIcon('inventory_2', { className: 'text-cyan-400 text-sm' })}
               <span class="text-xs font-headline font-black text-cyan-200">
                 ${publishedCustomWeapons.length + publishedCustomGear.length + publishedCustomFurniture.length + publishedCustomToys.length + publishedCustomBosses.length + publishedCustomFood.length} Published
               </span>
@@ -326,7 +339,7 @@ export function renderParentStudioContent() {
             <!-- Curated Sparks Inspiration Bar -->
             <div class="pt-2 border-t border-surface-container-highest flex flex-col sm:flex-row sm:items-center justify-between gap-2">
               <div class="flex items-center gap-1.5 text-[11px] font-black text-amber-300">
-                <span class="material-symbols-outlined text-sm text-amber-400">flash_on</span>
+                ${renderIcon('flash_on', { className: 'text-sm text-amber-400' })}
                 <span>Quick Sparks (${studioActiveCategory.toUpperCase()}):</span>
               </div>
               <div class="flex flex-wrap items-center gap-1.5 flex-1 sm:justify-end">
@@ -451,7 +464,7 @@ export function renderParentStudioContent() {
                 }"
                 ${studioGenStatus !== 'idle' ? 'disabled aria-busy="true"' : ''}
               >
-                <span class="material-symbols-outlined text-base ${studioGenStatus !== 'idle' ? 'animate-spin' : ''}">${studioGenStatus !== 'idle' ? 'progress_activity' : 'auto_awesome'}</span>
+                ${renderIcon(studioGenStatus !== 'idle' ? 'progress_activity' : 'auto_awesome', { className: `text-base ${studioGenStatus !== 'idle' ? 'animate-spin' : ''}` })}
                 <span>${studioGenStatus === 'writing' ? 'Writing the idea…' : studioGenStatus === 'painting' ? 'Painting the picture…' : '✨ Generate with AI'}</span>
               </button>
 
@@ -630,7 +643,7 @@ export function renderParentStudioContent() {
               <div class="w-full p-2.5 bg-slate-800/80 rounded-2xl border border-cyan-400/30 flex flex-col gap-1.5">
                 <div class="flex items-center justify-between text-[11px] font-bold text-cyan-300">
                   <span class="flex items-center gap-1">
-                    <span class="material-symbols-outlined text-xs">view_in_ar</span>
+                    ${renderIcon('view_in_ar', { className: 'text-xs' })}
                     <span>3D Asset Models</span>
                   </span>
                   <span class="text-[10px] text-slate-400">PBR / GLB</span>
@@ -881,7 +894,7 @@ export function renderParentStudioContent() {
               <!-- Item Details Header -->
               <div class="flex items-center justify-between border-b border-surface-container-highest pb-2.5">
                 <span class="font-headline text-xs font-black uppercase tracking-wider text-inverse-surface flex items-center gap-1.5">
-                  <span class="material-symbols-outlined text-sm text-cyan-500">settings</span>
+                  ${renderIcon('settings', { className: 'text-sm text-cyan-500' })}
                   <span>Reward Specifications & Economy</span>
                 </span>
                 <span class="text-xs font-black text-amber-400 flex items-center gap-1">
@@ -1012,7 +1025,7 @@ export function renderParentStudioContent() {
                 <div class="p-3.5 bg-surface-container-high/60 rounded-2xl border border-surface-container-highest flex flex-col gap-2.5">
                   <div class="flex items-center justify-between">
                     <span class="text-xs font-headline font-black text-cyan-400 uppercase tracking-wider flex items-center gap-1">
-                      <span class="material-symbols-outlined text-sm">trending_up</span>
+                      ${renderIcon('trending_up', { className: 'text-sm' })}
                       <span>${studioActiveCategory === 'weapon' ? 'Battle Attack Power' : 'Gameplay Stat Buff'}</span>
                     </span>
                     <span id="studio-stat-badge" class="px-2 py-0.5 rounded-full text-xs font-black bg-cyan-400/20 text-cyan-300 border border-cyan-400/40">
@@ -1236,7 +1249,7 @@ export function renderParentStudioContent() {
 
                 <div>
                   <label for="studio-item-voiceline" class="text-[10px] font-black uppercase text-on-surface-variant block mb-1 flex items-center gap-1">
-                    <span class="material-symbols-outlined text-xs text-cyan-400">record_voice_over</span>
+                    ${renderIcon('record_voice_over', { className: 'text-xs text-cyan-400' })}
                     <span>${studioActiveCategory === 'boss' ? 'Boss Taunt Rally' : 'Rex Voice Line'}</span>
                   </label>
                   <input 
@@ -1251,7 +1264,7 @@ export function renderParentStudioContent() {
 
                 <div>
                   <label for="studio-crafted-by-input" class="text-[10px] font-black uppercase text-on-surface-variant block mb-1 flex items-center gap-1">
-                    <span class="material-symbols-outlined text-xs text-amber-400">palette</span>
+                    ${renderIcon('palette', { className: 'text-xs text-amber-400' })}
                     <span>Crafted By (Author Signature Badge)</span>
                   </label>
                   <input 
@@ -1268,7 +1281,7 @@ export function renderParentStudioContent() {
               <div class="bg-slate-800/80 p-3.5 rounded-2xl border border-cyan-400/30 flex flex-col gap-2.5 text-white">
                 <div class="flex items-center justify-between">
                   <span class="text-xs font-headline font-black uppercase text-cyan-300 flex items-center gap-1.5">
-                    <span class="material-symbols-outlined text-sm">local_shipping</span>
+                    ${renderIcon('local_shipping', { className: 'text-sm' })}
                     <span>Delivery Option & Child Profile</span>
                   </span>
                 </div>
@@ -1377,7 +1390,7 @@ export function renderParentStudioContent() {
             <div class="flex items-center justify-between border-b border-surface-container-highest pb-3">
               <div>
                 <h3 class="font-headline text-base sm:text-lg font-black text-inverse-surface flex items-center gap-2">
-                  <span class="material-symbols-outlined text-amber-500">verified</span>
+                  ${renderIcon('verified', { className: 'text-amber-500' })}
                   <span>Published Parent Creations Collection</span>
                 </h3>
                 <p class="text-xs text-on-surface-variant">All custom gear, furniture, toys and bosses crafted in the studio.</p>
@@ -1397,7 +1410,7 @@ export function renderParentStudioContent() {
                     <div class="p-3.5 rounded-2xl bg-surface-container-high border-2 border-cyan-400/40 shadow-md flex flex-col justify-between gap-2.5">
                       <div class="flex items-start gap-3">
                         <div class="w-10 h-10 rounded-xl bg-cyan-950/80 border border-cyan-400/40 flex items-center justify-center text-xl shadow-sm shrink-0">
-                          ${item.image ? `<img src="${escapeHtml(safeImageUrl(item.image))}" alt="${escapeHtml(item.name || item.title || 'Custom weapon')}" class="w-8 h-8 object-contain" />` : `<span class="material-symbols-outlined text-cyan-300">swords</span>`}
+                          ${item.image ? `<img src="${escapeHtml(safeImageUrl(item.image))}" alt="${escapeHtml(item.name || item.title || 'Custom weapon')}" class="w-8 h-8 object-contain" />` : renderIcon('swords', { className: 'text-cyan-300' })}
                         </div>
                         <div class="min-w-0 flex-1">
                           <div class="flex items-center gap-1.5 flex-wrap">
@@ -1410,9 +1423,7 @@ export function renderParentStudioContent() {
                       </div>
                       <div class="flex items-center justify-between pt-1.5 border-t border-surface-container-highest">
                         <span class="text-[10px] font-black text-emerald-400">${escapeHtml(item.statBonusLabel || `+${item.statBonusPercent || 30}% Damage`)}</span>
-                        <button class="delete-custom-weapon-btn text-error hover:bg-error/15 p-1 rounded-lg" data-weapon-id="${escapeHtml(item.id)}" title="Delete Weapon">
-                          <span class="material-symbols-outlined text-sm">delete</span>
-                        </button>
+                        ${renderIconButton({ icon: 'delete', label: `Delete weapon: ${item.name || item.title || item.id}`, className: 'delete-custom-weapon-btn text-error hover:bg-error/15 p-1 rounded-lg', title: 'Delete Weapon', attrs: { 'data-weapon-id': item.id }, iconClass: 'text-sm' })}
                       </div>
                     </div>
                   `).join('')}
@@ -1433,7 +1444,7 @@ export function renderParentStudioContent() {
                     <div class="p-3.5 rounded-2xl bg-surface-container-high border-2 border-amber-400/30 shadow-md flex flex-col justify-between gap-2.5">
                       <div class="flex items-start gap-3">
                         <div class="w-10 h-10 rounded-xl flex items-center justify-center text-xl shadow-sm shrink-0" style="background-color: ${escapeHtml(safeHexColor(item.primaryColor, '#06b6d4'))};">
-                          ${item.image ? `<img src="${escapeHtml(safeImageUrl(item.image))}" alt="${escapeHtml(item.name || 'Custom gear')}" class="w-8 h-8 object-contain" />` : `<span class="material-symbols-outlined text-white">${escapeHtml(item.icon || 'shield')}</span>`}
+                          ${item.image ? `<img src="${escapeHtml(safeImageUrl(item.image))}" alt="${escapeHtml(item.name || 'Custom gear')}" class="w-8 h-8 object-contain" />` : renderIcon(item.icon || 'shield', { className: 'text-white' })}
                         </div>
                         <div class="min-w-0 flex-1">
                           <div class="flex items-center gap-1.5">
@@ -1445,9 +1456,7 @@ export function renderParentStudioContent() {
                       </div>
                       <div class="flex items-center justify-between pt-1.5 border-t border-surface-container-highest">
                         <span class="text-[10px] font-black text-amber-400">${escapeHtml(item.statBonusLabel || `+${item.statBonusPercent}% Boost`)}</span>
-                        <button class="delete-custom-gear-btn text-error hover:bg-error/15 p-1 rounded-lg" data-gear-id="${escapeHtml(item.id)}" title="Delete Gear">
-                          <span class="material-symbols-outlined text-sm">delete</span>
-                        </button>
+                        ${renderIconButton({ icon: 'delete', label: `Delete gear: ${item.name || item.id}`, className: 'delete-custom-gear-btn text-error hover:bg-error/15 p-1 rounded-lg', title: 'Delete Gear', attrs: { 'data-gear-id': item.id }, iconClass: 'text-sm' })}
                       </div>
                     </div>
                   `).join('')}
@@ -1480,9 +1489,7 @@ export function renderParentStudioContent() {
                       </div>
                       <div class="flex items-center justify-between pt-1.5 border-t border-surface-container-highest">
                         <span class="text-[10px] font-black text-emerald-300">+${escapeHtml(item.comfort || 25)} Comfort XP</span>
-                        <button class="delete-custom-furniture-btn text-error hover:bg-error/15 p-1 rounded-lg" data-furniture-id="${escapeHtml(item.id)}" title="Delete Furniture">
-                          <span class="material-symbols-outlined text-sm">delete</span>
-                        </button>
+                        ${renderIconButton({ icon: 'delete', label: `Delete furniture: ${item.name || item.id}`, className: 'delete-custom-furniture-btn text-error hover:bg-error/15 p-1 rounded-lg', title: 'Delete Furniture', attrs: { 'data-furniture-id': item.id }, iconClass: 'text-sm' })}
                       </div>
                     </div>
                   `).join('')}
@@ -1515,9 +1522,7 @@ export function renderParentStudioContent() {
                       </div>
                       <div class="flex items-center justify-between pt-1.5 border-t border-surface-container-highest">
                         <span class="text-[10px] font-black text-purple-300">+${Number(item.statRefillAmount) || 30} ${escapeHtml(item.statRefillTarget || 'Joy')}</span>
-                        <button class="delete-custom-toy-btn text-error hover:bg-error/15 p-1 rounded-lg" data-toy-id="${escapeHtml(item.id)}" title="Delete Toy">
-                          <span class="material-symbols-outlined text-sm">delete</span>
-                        </button>
+                        ${renderIconButton({ icon: 'delete', label: `Delete toy: ${item.name || item.id}`, className: 'delete-custom-toy-btn text-error hover:bg-error/15 p-1 rounded-lg', title: 'Delete Toy', attrs: { 'data-toy-id': item.id }, iconClass: 'text-sm' })}
                       </div>
                     </div>
                   `).join('')}
@@ -1552,11 +1557,9 @@ export function renderParentStudioContent() {
                         <span class="text-[10px] font-black text-rose-300">Reward: ${escapeHtml(item.rewardCoins || 50)} 🪙</span>
                         <div class="flex items-center gap-1.5">
                           <button class="test-custom-boss-btn bg-primary text-on-primary px-2.5 py-1 rounded-xl text-[10px] font-black flex items-center gap-1 hover:brightness-110 active:scale-95 shadow-xs" data-boss-id="${escapeHtml(item.id)}" title="Test in Toothbrush Battle">
-                            <span class="material-symbols-outlined text-xs">swords</span> Battle
+                            ${renderIcon('swords', { className: 'text-xs' })} Battle
                           </button>
-                          <button class="delete-custom-boss-btn text-error hover:bg-error/15 p-1 rounded-lg" data-boss-id="${escapeHtml(item.id)}" title="Delete Boss">
-                            <span class="material-symbols-outlined text-sm">delete</span>
-                          </button>
+                          ${renderIconButton({ icon: 'delete', label: `Delete boss: ${item.name || item.id}`, className: 'delete-custom-boss-btn text-error hover:bg-error/15 p-1 rounded-lg', title: 'Delete Boss', attrs: { 'data-boss-id': item.id }, iconClass: 'text-sm' })}
                         </div>
                       </div>
                     </div>
@@ -1590,9 +1593,7 @@ export function renderParentStudioContent() {
                       </div>
                       <div class="flex items-center justify-between pt-1.5 border-t border-surface-container-highest">
                         <span class="text-[10px] font-black text-lime-300">🍗${escapeHtml(item.hungerFill || 35)} ⚡${escapeHtml(item.energyFill || 20)} 💖${escapeHtml(item.joyBoost || 20)}</span>
-                        <button class="delete-custom-food-btn text-error hover:bg-error/15 p-1 rounded-lg" data-food-id="${escapeHtml(item.id)}" title="Delete Food">
-                          <span class="material-symbols-outlined text-sm">delete</span>
-                        </button>
+                        ${renderIconButton({ icon: 'delete', label: `Delete food: ${item.name || item.id}`, className: 'delete-custom-food-btn text-error hover:bg-error/15 p-1 rounded-lg', title: 'Delete Food', attrs: { 'data-food-id': item.id }, iconClass: 'text-sm' })}
                       </div>
                     </div>
                   `).join('')}
@@ -1630,9 +1631,7 @@ export function renderParentStudioContent() {
                       </div>
                       <div class="flex items-center justify-between pt-1.5 border-t border-surface-container-highest">
                         <span class="text-[10px] font-black text-amber-400">🪙 +${escapeHtml(chest.rewardCoins)} • ⚡ +${escapeHtml(chest.rewardSparks)}</span>
-                        <button class="delete-parent-chest-btn text-error hover:bg-error/15 p-1 rounded-lg" data-chest-id="${escapeHtml(chest.id)}" title="Delete Stash">
-                          <span class="material-symbols-outlined text-sm">delete</span>
-                        </button>
+                        ${renderIconButton({ icon: 'delete', label: `Delete stash: ${chest.title || chest.id}`, className: 'delete-parent-chest-btn text-error hover:bg-error/15 p-1 rounded-lg', title: 'Delete Stash', attrs: { 'data-chest-id': chest.id }, iconClass: 'text-sm' })}
                       </div>
                     </div>
                   `).join('')}
@@ -1657,9 +1656,7 @@ export function renderParentStudioContent() {
                         </div>
                         <div class="flex items-center justify-between pt-1.5 border-t border-surface-container-highest">
                           <span class="text-[10px] font-black text-emerald-400">🪙 +${escapeHtml(landmark.rewardCoins)} • ⚡ +${escapeHtml(landmark.rewardSparks)}</span>
-                          <button class="delete-custom-landmark-btn text-error hover:bg-error/15 p-1 rounded-lg" data-landmark-id="${escapeHtml(landmark.id)}" title="Delete Landmark">
-                            <span class="material-symbols-outlined text-sm">delete</span>
-                          </button>
+                          ${renderIconButton({ icon: 'delete', label: `Delete landmark: ${landmark.name || landmark.id}`, className: 'delete-custom-landmark-btn text-error hover:bg-error/15 p-1 rounded-lg', title: 'Delete Landmark', attrs: { 'data-landmark-id': landmark.id }, iconClass: 'text-sm' })}
                         </div>
                       </div>
                     `;
@@ -1682,7 +1679,7 @@ export function renderParentStudioView() {
       <div class="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3 border-b-2 border-surface-container-highest pb-4">
         <div class="flex items-center gap-3">
           <div class="w-12 h-12 rounded-2xl bg-secondary text-on-secondary flex items-center justify-center text-2xl shadow-md">
-            <span class="material-symbols-outlined" style="font-variation-settings: 'FILL' 1;">auto_awesome</span>
+            ${renderIcon('auto_awesome', { filled: true })}
           </div>
           <div>
             <h1 class="font-headline text-2xl sm:text-3xl font-black text-secondary">3D Studio &amp; AI Crafting</h1>
@@ -1692,11 +1689,11 @@ export function renderParentStudioView() {
 
         <div class="flex items-center gap-2 flex-wrap">
           <button id="studio-back-to-portal-btn" type="button" class="bg-surface-container hover:bg-surface-bright text-inverse-surface border-2 border-surface-container-highest font-headline text-xs font-black px-4 py-2.5 rounded-xl flex items-center gap-1.5 chunky-btn-sm active:scale-95 shadow-xs min-h-[44px]">
-            <span class="material-symbols-outlined text-base">arrow_back</span>
+            ${renderIcon('arrow_back', { className: 'text-base' })}
             <span>Back to Parent Portal</span>
           </button>
           <button id="studio-lock-exit-btn" type="button" class="bg-error/20 hover:bg-error/30 text-error border-2 border-error/40 font-headline text-xs font-black px-4 py-2.5 rounded-xl flex items-center gap-1.5 chunky-btn-sm active:scale-95 shadow-xs min-h-[44px]" title="Lock Parent Dashboard and return to Kid Mode">
-            <span class="material-symbols-outlined text-base">lock</span>
+            ${renderIcon('lock', { className: 'text-base' })}
             <span>Lock &amp; Exit to Kids</span>
           </button>
         </div>

@@ -776,10 +776,16 @@ export const SANCTUARY_TREATS = [
   { id: 'moonlit_pear', name: 'Moonlit Silver Pear', emoji: '🍐', color: '#0ea5e9', hunger: 40, hungerFill: 40, energyFill: 25, joyBoost: 50, xpBoost: 60, costCoins: 30, quantityPerPurchase: 2, unlockedByDefault: true, lore: 'Only ripens under a full moon -- the rarest, happiest treat in the Sanctuary.' }
 ];
 
+export function normalizePetArchetype(archetype) {
+  const raw = String(archetype || 'dino').toLowerCase().trim();
+  if (raw === 'dragon' || raw === 'mystics') return 'mystic';
+  return PET_ARCHETYPES[raw] ? raw : 'dino';
+}
+
 export function getPetArchetype(pet) {
   if (!pet) return PET_ARCHETYPES.dino;
-  const key = typeof pet === 'string' ? pet : (pet.archetype || 'dino');
-  return PET_ARCHETYPES[key] || PET_ARCHETYPES.dino;
+  const raw = typeof pet === 'string' ? pet : (pet.archetype || 'dino');
+  return PET_ARCHETYPES[normalizePetArchetype(raw)] || PET_ARCHETYPES.dino;
 }
 
 export function getPetLevelData(level = 1) {

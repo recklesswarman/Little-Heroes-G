@@ -33,7 +33,7 @@ export const DEFAULT_SETTINGS_SECTION = 'security';
  */
 export const PARENT_SETTINGS_SCHEMA = Object.freeze([
   {
-    key: 'biometricsEnabled', section: 'security', type: 'toggle', default: true,
+    key: 'biometricsEnabled', section: 'security', type: 'toggle', default: false,
     label: 'Fingerprint unlock'
   },
   {
