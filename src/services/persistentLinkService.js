@@ -3,6 +3,7 @@ import { db, isFirebaseAvailable, ensureAuthReady, auth } from "../config/fireba
 import { store } from "../state/store.js";
 import { isQuotaExhaustedGlobal, markQuotaExhaustedGlobal, isQuotaError } from "./firestoreSyncService.js";
 import { secureRandomHex } from "../utils/secureRandom.js";
+import { reportError, ignoreExpectedError } from "./telemetryService.js";
 import { usableHouseholdCode } from "../utils/householdHeuristics.js";
 
 const LINK_SESSION_STORAGE_KEY = 'stitch_persistent_link_session';
@@ -310,7 +311,7 @@ class PersistentLinkService {
     this.saveLocalSession(this.session);
 
     // Update cloud record
-    await this.syncPersistentLinkToCloud(this.session).catch(() => {});
+    await this.syncPersistentLinkToCloud(this.session).catch((err) => reportError(err, { service: 'persistentLinkService', op: 'syncPersistentLinkToCloud', severity: 'warning' }));
     if (this.session) {
       console.log(`⏳ Persistent link sliding window extended (expires ${new Date(this.session.expiresAt).toLocaleDateString()})`);
     }
@@ -349,7 +350,7 @@ class PersistentLinkService {
       return this.writePersistentLinkToCloud(session);
     };
     const result = this.cloudSyncChain.then(run, run);
-    this.cloudSyncChain = result.catch(() => {});
+    this.cloudSyncChain = result.catch((err) => ignoreExpectedError('persistentLink_cloud_sync_chain_reset', err));
     return result;
   }
 
