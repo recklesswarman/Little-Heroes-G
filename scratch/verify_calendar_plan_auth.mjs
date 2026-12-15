@@ -12,6 +12,7 @@ import {
   verifyCalendarMemberRequest
 } from '../server/calendarService.js';
 import { createApiCors } from '../server/corsPolicy.js';
+import { resetSecurityLogThrottleForTest } from '../server/securityLogger.js';
 import { store } from '../src/state/store.js';
 import { refreshFamilyCalendar, isLocalCalendarOrigin } from '../src/services/familyCalendarService.js';
 
@@ -112,35 +113,30 @@ await test('extractBearerToken parses Bearer tokens safely without regex backtra
   assert.equal(extractBearerToken({ headers: {} }), '');
 });
 
-await test('isVerifiedHouseholdMember checks members/{uid}, parentUids, and legacy user_households/{uid}', async () => {
+await test('isVerifiedHouseholdMember trusts only households/{code}/members/{uid} (minus revokedUids), never parentUids, user_households or retired codes', async () => {
   const db = createMockDb({
     households: {
-      TEST1234: { parentUids: ['parent-uid'], revokedUids: ['revoked-uid'] },
-      STRICT99: { parentUids: ['strict-parent'], strictMemberReads: true }
+      TEST1234: { parentUids: ['parent-only-uid'], revokedUids: ['revoked-uid'] },
+      'HERO-8842': { parentUids: [] }
     },
     members: {
-      'TEST1234/member-uid': { role: 'child' },
-      'STRICT99/strict-member': { role: 'parent' }
+      'TEST1234/member-uid': { role: 'parent' },
+      'TEST1234/revoked-uid': { role: 'parent' },
+      'GHOST404/ghost-uid': { role: 'parent' },
+      'HERO-8842/shared-uid': { role: 'parent' }
     },
-    userHouseholds: {
-      'legacy-uid': { userId: 'legacy-uid', householdCode: 'TEST1234' },
-      'spoof-uid': { userId: 'other-uid', householdCode: 'TEST1234' },
-      'strict-legacy': { userId: 'strict-legacy', householdCode: 'STRICT99' },
-      'revoked-uid': { userId: 'revoked-uid', householdCode: 'TEST1234' },
-      'ghost-uid': { userId: 'ghost-uid', householdCode: 'GHOST404' }
-    }
+    // A client may write its own user_households link to ANY household code (firestore.rules
+    // only checks userId == auth.uid), so such a link must never grant membership.
+    userHouseholds: { 'self-linked-uid': { userId: 'self-linked-uid', householdCode: 'TEST1234' } }
   });
-
   assert.equal(await isVerifiedHouseholdMember(db, 'test1234', 'member-uid'), true, 'members subcollection allowed');
-  assert.equal(await isVerifiedHouseholdMember(db, 'TEST1234', 'parent-uid'), true, 'parentUids allowed');
-  assert.equal(await isVerifiedHouseholdMember(db, 'TEST1234', 'legacy-uid'), true, 'legacy user_households allowed');
+  assert.equal(await isVerifiedHouseholdMember(db, 'TEST1234', 'parent-only-uid'), false, 'parentUids alone (claimable) is not membership');
+  assert.equal(await isVerifiedHouseholdMember(db, 'TEST1234', 'self-linked-uid'), false, 'self-written user_households link is not membership');
+  assert.equal(await isVerifiedHouseholdMember(db, 'TEST1234', 'revoked-uid'), false, 'revoked UID denied even with a member doc');
   assert.equal(await isVerifiedHouseholdMember(db, 'TEST1234', 'outsider-uid'), false, 'non-member denied');
-  assert.equal(await isVerifiedHouseholdMember(db, 'TEST1234', 'spoof-uid'), false, 'mismatched userId denied');
-  assert.equal(await isVerifiedHouseholdMember(db, 'TEST1234', 'revoked-uid'), false, 'revoked UID denied');
   assert.equal(await isVerifiedHouseholdMember(db, 'GHOST404', 'ghost-uid'), false, 'non-existent household denied');
-  assert.equal(await isVerifiedHouseholdMember(db, 'STRICT99', 'strict-member'), true, 'strict members/{uid} allowed');
-  assert.equal(await isVerifiedHouseholdMember(db, 'STRICT99', 'strict-parent'), true, 'strict parentUids allowed');
-  assert.equal(await isVerifiedHouseholdMember(db, 'STRICT99', 'strict-legacy'), false, 'strict household rejects user_households fallback');
+  assert.equal(await isVerifiedHouseholdMember(db, 'HERO-8842', 'shared-uid'), false, 'retired shared HERO-8842 denied');
+  assert.equal(await isVerifiedHouseholdMember(db, ' hero-8842 ', 'shared-uid'), false, 'retired code denied in any case/spacing');
 });
 
 await test('POST /api/calendar/plan on hosted server: 401 unauthenticated/expired, 403 non-member, 503 no Admin SDK, 200 member', async () => {
@@ -209,6 +205,18 @@ await test('POST /api/calendar/plan on hosted server: 401 unauthenticated/expire
   assert.equal(res.code, 401);
   assert.equal(relayCalls, 0);
 
+  // 4b. parentUids alone is not membership -> 403, no relay
+  res = mockRes();
+  await svc.handlePlanRequest(netReq({ householdCode: 'TEST1234' }, { authorization: 'Bearer valid-parent' }), res);
+  assert.equal(res.code, 403);
+  assert.equal(relayCalls, 0);
+
+  // 4c. Retired shared household code -> 403 before any membership lookup, no relay
+  res = mockRes();
+  await svc.handlePlanRequest(netReq({ householdCode: 'HERO-8842' }, { authorization: 'Bearer valid-member' }), res);
+  assert.equal(res.code, 403);
+  assert.equal(relayCalls, 0);
+
   // 5. Authenticated household member -> 200 and relays to Pi
   res = mockRes();
   await svc.handlePlanRequest(netReq({ householdCode: 'test1234' }, { authorization: 'Bearer valid-member' }), res);
@@ -230,7 +238,8 @@ await test('POST /api/calendar/plan on hosted server: 401 unauthenticated/expire
 
 await test('Pi-side routes: /api/calendar/plan allows direct LAN or verified member; /api/local/calendar allows LAN or relay token only', async () => {
   const db = createMockDb({
-    households: { TEST1234: { parentUids: ['parent-1'] } }
+    households: { TEST1234: { parentUids: ['parent-1'] } },
+    members: { 'TEST1234/parent-1': { role: 'parent' } }
   });
   const piEnv = {
     GOOGLE_CALENDAR_ICS_URL: 'https://calendar.google.com/calendar/ical/x/private/basic.ics',
@@ -270,6 +279,20 @@ await test('Pi-side routes: /api/calendar/plan allows direct LAN or verified mem
   await svc.handlePlanRequest(netReq({ householdCode: 'TEST1234' }, { authorization: 'Bearer parent-tok' }), res);
   assert.equal(res.code, 200);
   assert.equal(res.body.configured, true);
+
+  // The Pi never serves the retired shared code, even if an old HOUSEHOLD_CODES still lists it
+  const retiredSvc = createCalendarService({
+    env: { ...piEnv, HOUSEHOLD_CODES: 'TEST1234,HERO-8842' },
+    now: () => NOW,
+    fetchImpl: async () => ({ ok: true, text: async () => ICS })
+  });
+  res = mockRes();
+  await retiredSvc.handlePlanRequest(lanReq({ householdCode: 'HERO-8842' }), res);
+  assert.equal(res.code, 403);
+  assert.ok(!JSON.stringify(res.body).includes('CANARY_PRIVATE_CALENDAR_EVENT'));
+  res = mockRes();
+  await retiredSvc.handleLocalRelayRequest(netReq({ householdCode: 'HERO-8842' }, { authorization: `Bearer ${'r'.repeat(32)}` }), res);
+  assert.equal(res.code, 403);
 
   // /api/local/calendar rejects external requests without relay token (403)
   res = mockRes();
@@ -325,6 +348,19 @@ await test('familyCalendarService attaches Firebase ID token and skips remote ca
     assert.equal(isLocalCalendarOrigin({ apiBase: '', locationObj: { hostname: 'localhost' } }), true);
     assert.equal(isLocalCalendarOrigin({ apiBase: '', locationObj: { hostname: 'littleheroes-g1--little-heroes-quest-8842.us-east4.hosted.app' } }), false);
     assert.equal(isLocalCalendarOrigin({ apiBase: 'https://littleheroes-g1.hosted.app', locationObj: { hostname: 'localhost' } }), false);
+
+    // Retired shared code (HERO-8842) -> no request at all, even when signed in
+    store.state.household.syncCode = 'HERO-8842';
+    let retiredCalls = 0;
+    const retired = await refreshFamilyCalendar({
+      authImpl: { currentUser: { getIdToken: async () => 'fb-id-token-xyz' } },
+      apiBase: '',
+      locationObj: { hostname: '192.168.1.10' },
+      fetchImpl: async () => { retiredCalls++; return { ok: true, json: async () => ({ configured: true }) }; }
+    });
+    assert.equal(retired, null);
+    assert.equal(retiredCalls, 0, 'retired shared household code must not be sent');
+    store.state.household.syncCode = 'TEST1234';
 
     // Unsigned on hosted origin -> skips fetch quietly
     let calls = 0;
@@ -449,9 +485,56 @@ await test('verifyCalendarMemberRequest fails closed with 503 when Admin Auth is
   assert.equal(r.status, 503);
 });
 
+await test('default Admin accessors are the member-check ones App Hosting enables (NETGUARD_ADMIN_AUTH), not the household reader', async () => {
+  const { adminReaderEnabled, netGuardAdminEnabled } = await import('../server/adminFirestore.js');
+  // App Hosting sets only NETGUARD_ADMIN_AUTH=1: the household reader (getAdminDb) is off there,
+  // so defaulting to it would answer every hosted calendar request with 503.
+  const appHostingEnv = { NETGUARD_ADMIN_AUTH: '1' };
+  assert.equal(adminReaderEnabled(appHostingEnv), false);
+  assert.equal(netGuardAdminEnabled(appHostingEnv), true);
+  assert.match(readFileSync('apphosting.yaml', 'utf8'), /variable: NETGUARD_ADMIN_AUTH\s+value: "1"/);
+  const src = readFileSync('server/calendarService.js', 'utf8');
+  assert.ok(src.includes('getAdminAuthImpl = getMemberCheckAdminAuth, getAdminDbImpl = getMemberCheckAdminDb'));
+  assert.ok(!/\bgetAdminDb\b|\bgetAdminAuth\b/.test(src), 'calendar auth must not use the household-reader accessors');
+});
+
+await test('auth rejections go to the throttled security log with a hashed IP and never the token', async () => {
+  resetSecurityLogThrottleForTest();
+  const lines = [];
+  const origWrite = process.stderr.write;
+  process.stderr.write = (chunk, ...rest) => {
+    const text = String(chunk);
+    if (text.includes('calendar_auth_rejected')) { lines.push(text); return true; }
+    return origWrite.call(process.stderr, chunk, ...rest);
+  };
+  try {
+    const db = createMockDb({ households: { TEST1234: {} } });
+    for (let i = 0; i < 5; i++) {
+      const r = await verifyCalendarMemberRequest(
+        netReq({}, { authorization: 'Bearer secret-token-value-abc' }),
+        'TEST1234',
+        { getAdminDbImpl: async () => db, verifyIdTokenImpl: async () => { const e = new Error('bad'); e.code = 'auth/argument-error'; throw e; } }
+      );
+      assert.equal(r.status, 401);
+    }
+  } finally {
+    process.stderr.write = origWrite;
+  }
+  assert.equal(lines.length, 1, 'repeated rejections from one caller are throttled to one line');
+  const entry = JSON.parse(lines[0]);
+  assert.equal(entry.category, 'security');
+  assert.equal(entry.statusCode, 401);
+  assert.equal(entry.reason, 'auth/argument-error');
+  assert.match(entry.callerIpHash, /^ip_[0-9a-f]{16}$/);
+  assert.ok(!lines[0].includes('secret-token-value-abc'), 'token must never be logged');
+  assert.ok(!lines[0].includes('198.51.100.42'), 'raw IP must never be logged');
+});
+
 if (failures) {
   console.error(`\n❌ ${failures} calendar auth check(s) failed`);
-  process.exit(1);
+  process.exitCode = 1;
+} else {
+  console.log('\n✅ All calendar plan auth & membership checks passed');
 }
-console.log('\n✅ All calendar plan auth & membership checks passed');
-process.exit(0);
+// No process.exit(): exiting while the test HTTP server's sockets are still closing aborts
+// Node on Windows (libuv UV_HANDLE_CLOSING assertion, exit 127) even when every check passed.

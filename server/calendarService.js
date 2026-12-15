@@ -15,8 +15,10 @@ import { parseIcs, buildCalendarPlan, DEFAULT_CALENDAR_TIME_ZONE } from '../shar
 import { householdCodesFromEnv } from './householdReader.js';
 import { isFamilyNetworkRequest, hasValidRelayToken } from './localAiService.js';
 import { getPiRelayConfig } from './piRelayService.js';
-import { getAdminAuth, getAdminDb } from './adminFirestore.js';
+import { getMemberCheckAdminAuth, getMemberCheckAdminDb } from './adminFirestore.js';
 import { logger as serviceLogger } from './logger.js';
+import { getClientIp, logSecurityEvent, shouldLogSecurityEvent } from './securityLogger.js';
+import { usableHouseholdCode } from '../src/utils/householdHeuristics.js';
 import { weatherService as defaultWeather } from './weatherService.js';
 import { loadSchoolCalendar as defaultSchoolCalendar } from './schoolCalendarService.js';
 import { SCHOOL_GROUPS } from '../shared/schoolCalendar.js';
@@ -26,7 +28,6 @@ const CACHE_MS = 10 * 60 * 1000;
 const MAX_ICS_BYTES = 3 * 1024 * 1024;
 const FETCH_TIMEOUT_MS = 15000;
 const RELAY_TIMEOUT_MS = 20000;
-const HOUSEHOLD_CODE_RE = /^[A-Z0-9_-]{4,32}$/;
 
 export function getCalendarConfig(env = process.env) {
   const url = String(env.GOOGLE_CALENDAR_ICS_URL || '').trim();
@@ -50,9 +51,12 @@ export function extractBearerToken(req) {
   return header.slice(7).trim();
 }
 
+/**
+ * The household code, normalized, or '' when it is malformed or a retired shared code
+ * (RETIRED_SHARED_HOUSEHOLD_CODES): a retired code is shared by unrelated families, so its membership proves nothing.
+ */
 export function normalizeHouseholdCode(code) {
-  const clean = String(code || '').trim().toUpperCase();
-  return HOUSEHOLD_CODE_RE.test(clean) ? clean : '';
+  return usableHouseholdCode(typeof code === 'string' ? code : '');
 }
 
 /** True when `code` is one of HOUSEHOLD_CODES. */
@@ -63,10 +67,12 @@ export function isKnownHouseholdCode(code, env = process.env) {
 }
 
 /**
- * Checks whether `uid` belongs to `householdCode` in Firestore via:
- *   1. `households/{householdCode}/members/{uid}` (authoritative subcollection)
- *   2. `households/{householdCode}` (`parentUids`, honoring `revokedUids`)
- *   3. `user_households/{uid}` (legacy fallback when `strictMemberReads !== true`)
+ * True when `uid` is a member of `householdCode`, using the same source as firestore.rules
+ * (isHouseholdMember) and the NetGuard parent check: the household exists, the uid is not in
+ * its `revokedUids`, and `households/{code}/members/{uid}` exists. Those member docs are only
+ * written by the ledger Function. `parentUids` and `user_households/{uid}` are NOT proof:
+ * a client can write its own `user_households` link to any code, and an unclaimed household's
+ * `parentUids` can be claimed by any signed-in user.
  */
 export async function isVerifiedHouseholdMember(db, householdCode, uid) {
   const cleanCode = normalizeHouseholdCode(householdCode);
@@ -74,23 +80,28 @@ export async function isVerifiedHouseholdMember(db, householdCode, uid) {
   if (!db || !cleanCode || !cleanUid) return false;
 
   const householdRef = db.collection('households').doc(cleanCode);
-  const memberSnap = await householdRef.collection('members').doc(cleanUid).get();
-  if (memberSnap?.exists) return true;
+  const [householdSnap, memberSnap] = await Promise.all([
+    householdRef.get(),
+    householdRef.collection('members').doc(cleanUid).get()
+  ]);
+  if (!householdSnap?.exists || !memberSnap?.exists) return false;
+  const revokedUids = householdSnap.data()?.revokedUids;
+  return !(Array.isArray(revokedUids) && revokedUids.includes(cleanUid));
+}
 
-  const householdSnap = await householdRef.get();
-  if (!householdSnap?.exists) return false;
-  const hData = householdSnap.data() || {};
-  if (Array.isArray(hData.revokedUids) && hData.revokedUids.includes(cleanUid)) return false;
-  if (Array.isArray(hData.parentUids) && hData.parentUids.includes(cleanUid)) return true;
-
-  if (hData.strictMemberReads === true) return false;
-
-  const linkSnap = await db.collection('user_households').doc(cleanUid).get();
-  if (!linkSnap?.exists) return false;
-  const linkData = linkSnap.data() || {};
-  const linkedCode = normalizeHouseholdCode(linkData.householdCode);
-  const linkUid = linkData.userId ? String(linkData.userId).trim() : cleanUid;
-  return linkedCode === cleanCode && linkUid === cleanUid;
+// Rejections go to the structured security log with a hashed caller network, throttled to one
+// line per caller and reason each minute, so a flood of bad tokens cannot flood the logs.
+function logCalendarAuthRejection(req, statusCode, reason) {
+  const ip = getClientIp(req);
+  if (!shouldLogSecurityEvent(`calendar_auth|${reason}|${ip}`)) return;
+  logSecurityEvent({
+    event: 'calendar_auth_rejected',
+    route: req?.originalUrl || req?.url || '/api/calendar/plan',
+    method: req?.method || 'POST',
+    statusCode,
+    ip,
+    reason
+  });
 }
 
 /**
@@ -101,15 +112,17 @@ export async function isVerifiedHouseholdMember(db, householdCode, uid) {
 export async function verifyCalendarMemberRequest(
   req,
   rawHouseholdCode,
-  { env = process.env, getAdminAuthImpl = getAdminAuth, getAdminDbImpl = getAdminDb, verifyIdTokenImpl = null } = {}
+  { env = process.env, getAdminAuthImpl = getMemberCheckAdminAuth, getAdminDbImpl = getMemberCheckAdminDb, verifyIdTokenImpl = null } = {}
 ) {
   const token = extractBearerToken(req);
   if (!token) {
+    logCalendarAuthRejection(req, 401, 'missing_token');
     return { ok: false, status: 401, error: 'Authentication required' };
   }
 
   const householdCode = normalizeHouseholdCode(rawHouseholdCode);
   if (!householdCode) {
+    logCalendarAuthRejection(req, 403, 'unusable_household_code');
     return { ok: false, status: 403, error: 'Unknown household' };
   }
 
@@ -139,11 +152,7 @@ export async function verifyCalendarMemberRequest(
   try {
     decoded = await verifyFn(token);
   } catch (err) {
-    serviceLogger.warn('Calendar ID token verification failed', {
-      event: 'calendar_auth_invalid_token',
-      status: 401,
-      error: String(err?.code || err?.message || err).slice(0, 120)
-    });
+    logCalendarAuthRejection(req, 401, String(err?.code || 'invalid_token').slice(0, 60));
     return { ok: false, status: 401, error: 'Invalid or expired authentication token' };
   }
 
@@ -155,6 +164,9 @@ export async function verifyCalendarMemberRequest(
   try {
     const member = await isVerifiedHouseholdMember(db, householdCode, uid);
     if (!member) {
+      // A missing household and a non-member get the same answer, so the response does not
+      // reveal which household codes exist.
+      logCalendarAuthRejection(req, 403, 'not_household_member');
       return { ok: false, status: 403, error: 'Not a member of this household' };
     }
     return { ok: true, uid, householdCode };
@@ -187,8 +199,8 @@ export function createCalendarService({
   weather = defaultWeather,
   schoolCalendar = defaultSchoolCalendar,
   logger = null,
-  getAdminAuthImpl = getAdminAuth,
-  getAdminDbImpl = getAdminDb,
+  getAdminAuthImpl = getMemberCheckAdminAuth,
+  getAdminDbImpl = getMemberCheckAdminDb,
   verifyIdTokenImpl = null,
   authorizeMember = null
 } = {}) {

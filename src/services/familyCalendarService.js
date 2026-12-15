@@ -7,6 +7,7 @@
 import { store } from '../state/store.js';
 import { auth } from '../config/firebase.js';
 import { getServerApiBase, serverApiUrl } from './serverApi.js';
+import { usableHouseholdCode } from '../utils/householdHeuristics.js';
 
 const REFRESH_MS = 30 * 60 * 1000;
 let lastPlan = null;
@@ -67,7 +68,8 @@ export async function refreshFamilyCalendar({
 } = {}) {
   if (inFlight) return inFlight;
   const state = store.getState();
-  const householdCode = String(state.household?.syncCode || '').trim().toUpperCase();
+  // No usable code (none, malformed or a retired shared code): no calendar request.
+  const householdCode = usableHouseholdCode(state.household?.syncCode);
   if (!householdCode || typeof fetchImpl !== 'function') return null;
   inFlight = (async () => {
     try {
