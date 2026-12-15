@@ -7,6 +7,7 @@
 // unavailable and callers keep using the browser's Web Speech API.
 import { serverApiUrl } from './serverApi.js';
 import { sensorPermissionService } from './sensorPermissionService.js';
+import { ignoreExpectedError } from './telemetryService.js';
 
 const STATUS_TTL_MS = 60 * 1000;
 const STATUS_TIMEOUT_MS = 3000;
@@ -76,7 +77,7 @@ export function isLocalVoicePreferred() {
 export function setLocalVoicePreferred(enabled) {
   try {
     globalThis.localStorage?.setItem(PREF_KEY, enabled ? '1' : '0');
-  } catch {}
+  } catch (err) { ignoreExpectedError('localStorage blocked; the preference lasts until reload', err); }
 }
 
 export async function isLocalVoiceAvailable() {
@@ -154,7 +155,7 @@ export function recordAndTranscribe({ maxMs = 8000, fast = false } = {}) {
   let timer = null;
   let stopRequested = false;
   let cancelled = false;
-  const releaseMic = () => { try { stream?.getTracks().forEach((track) => track.stop()); } catch {} };
+  const releaseMic = () => { try { stream?.getTracks().forEach((track) => track.stop()); } catch (err) { ignoreExpectedError('microphone tracks already stopped', err); } };
   const stop = () => {
     stopRequested = true;
     if (timer) clearTimeout(timer);
