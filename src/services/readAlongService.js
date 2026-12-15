@@ -1,3 +1,4 @@
+import { ignoreExpectedError } from './telemetryService.js';
 // Read-Along: checks what a child said against the sentence they were asked to read.
 //
 // The transcript comes from Whisper on the family Pi (see localVoiceService.js) or, when the
@@ -135,7 +136,7 @@ export function listenWithBrowserSpeech({ maxMs = 8000, lang = 'en-US' } = {}) {
     };
     rec.onend = () => { clearTimeout(timer); resolve(best); };
     try { rec.start(); } catch { resolve(null); }
-    timer = setTimeout(() => { try { rec.stop(); } catch { /* ignore */ } }, maxMs);
+    timer = setTimeout(() => { try { rec.stop(); } catch (err) { ignoreExpectedError('speech recognition already stopped', err); } }, maxMs);
   });
-  return { stop: () => { try { rec.stop(); } catch { /* ignore */ } }, result };
+  return { stop: () => { try { rec.stop(); } catch (err) { ignoreExpectedError('speech recognition already stopped', err); } }, result };
 }

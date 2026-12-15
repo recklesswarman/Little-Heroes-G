@@ -16,6 +16,7 @@ import { store } from '../state/store.js';
 import { DINO_WORKOUTS } from '../data/petsData.js';
 import { Sound } from '../audio/sfx.js';
 import { isLocalVoiceAvailable, fetchLocalSpeechUrl } from './localVoiceService.js';
+import { reportError, ignoreExpectedError } from './telemetryService.js';
 
 // Default voice timeout contract
 export const VOICE_DEFAULT_TIMEOUT_MS = 14000;
@@ -35,7 +36,7 @@ export function deleteRetiredVoiceAudioDbs(idb = typeof indexedDB !== 'undefined
     try {
       idb.deleteDatabase(name);
       requested++;
-    } catch { /* ignore */ }
+    } catch (err) { ignoreExpectedError('voice_delete_retired_idb', err); }
   }
   return requested;
 }
@@ -43,12 +44,11 @@ export function deleteRetiredVoiceAudioDbs(idb = typeof indexedDB !== 'undefined
 if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
   const retiredDbCleanupTimer = setTimeout(() => deleteRetiredVoiceAudioDbs(), 5000);
   if (typeof retiredDbCleanupTimer?.unref === 'function') retiredDbCleanupTimer.unref();
-
   window.addEventListener('companion-phrases-updated', (e) => {
     const phrases = e?.detail?.phrases;
     const petId = e?.detail?.petId || store?.getActivePet?.()?.id || 'rex';
     if (Array.isArray(phrases) && phrases.length > 0) {
-      prewarmPhrasesAudio(phrases, petId).catch(() => {});
+      prewarmPhrasesAudio(phrases, petId).catch((err) => reportError(err, { service: 'voiceService', op: 'prewarmPhrasesAudio', severity: 'warning' }));
     }
   });
 }
@@ -167,7 +167,7 @@ function dispatchSpeechEvent(eventName, detail = {}) {
       if (CustomEventClass) {
         win.dispatchEvent(new CustomEventClass(eventName, { detail }));
       }
-    } catch { /* ignore */ }
+    } catch (err) { ignoreExpectedError('CustomEvent dispatch unsupported in this WebView', err); }
   }
 }
 
@@ -317,9 +317,9 @@ function ensureSharedAudioContextReady() {
       }
     }
     if (sharedAudioContext && sharedAudioContext.state === 'suspended') {
-      sharedAudioContext.resume().catch(() => {});
+      sharedAudioContext.resume().catch((err) => ignoreExpectedError('AudioContext resume blocked until a user gesture', err));
     }
-  } catch { /* ignore */ }
+  } catch (err) { ignoreExpectedError('AudioContext resume blocked until a user gesture', err); }
   return sharedAudioContext;
 }
 
@@ -334,7 +334,7 @@ function notifyVoicesChanged() {
   if (voicesChangedWaiters.length > 0) {
     const waiters = voicesChangedWaiters.splice(0, voicesChangedWaiters.length);
     for (const resolve of waiters) {
-      try { resolve(); } catch { /* ignore */ }
+      resolve();
     }
   }
 }
@@ -384,7 +384,7 @@ async function ensureVoicesReady(synth, maxWaitMs = 90) {
         const prev = synth.onvoiceschanged;
         const wrapped = (ev) => {
           if (typeof prev === 'function') {
-            try { prev(ev); } catch { /* ignore */ }
+            try { prev(ev); } catch (err) { ignoreExpectedError('a previously installed onvoiceschanged handler threw; keep ours running', err); }
           }
           notifyVoicesChanged();
         };
@@ -409,7 +409,7 @@ if (typeof window !== 'undefined') {
       window.removeEventListener('touchstart', handleFirstInteraction);
       window.removeEventListener('click', handleFirstInteraction);
       window.removeEventListener('keydown', handleFirstInteraction);
-    } catch { /* ignore */ }
+    } catch (err) { ignoreExpectedError('removeEventListener unavailable outside a browser', err); }
   };
 
   function handleFirstInteraction() {
@@ -421,7 +421,7 @@ if (typeof window !== 'undefined') {
       const { text, petId, onEnded, options } = pendingUnlockSpeech;
       pendingUnlockSpeech = null;
       if (!isRexSpeaking()) {
-        speakCompanion(text, petId, onEnded, options).catch(() => {});
+        speakCompanion(text, petId, onEnded, options).catch((err) => ignoreExpectedError('deferred speech failed (e.g. not-allowed); the next tap retries', err));
       }
     }
   }
@@ -437,7 +437,7 @@ if (typeof window !== 'undefined') {
       if (typeof window.speechSynthesis.getVoices === 'function') {
         window.speechSynthesis.getVoices();
       }
-    } catch { /* ignore */ }
+    } catch (err) { ignoreExpectedError('speechSynthesis voices not ready in this browser', err); }
   }
 }
 
@@ -456,7 +456,7 @@ export function unlockVoiceAudio() {
       if (typeof synth.getVoices === 'function') {
         synth.getVoices();
       }
-    } catch { /* ignore */ }
+    } catch (err) { ignoreExpectedError('speechSynthesis voices not ready in this browser', err); }
   }
 
   ensureSharedAudioContextReady();
@@ -493,7 +493,7 @@ export const stopRex = () => {
     try {
       currentAudio.pause();
       currentAudio.currentTime = 0;
-    } catch { /* ignore */ }
+    } catch (err) { ignoreExpectedError('audio element already stopped', err); }
     currentAudio = null;
   }
 
@@ -502,7 +502,7 @@ export const stopRex = () => {
   if (synth) {
     try {
       synth.cancel();
-    } catch { /* ignore */ }
+    } catch (err) { ignoreExpectedError('speechSynthesis.cancel on an idle synth', err); }
   }
   activeUtterances.clear();
   store.setLiveRexState({ isSpeaking: false, status: 'idle' }, true);
@@ -854,7 +854,7 @@ function speakWithSpeechSynthesis(text, petId = 'rex', onEnded = null, options =
           try {
             synth.pause();
             synth.resume();
-          } catch { /* ignore */ }
+          } catch (err) { ignoreExpectedError('keep-alive pause/resume on an idle synth', err); }
         }
       }, 9000);
       if (currentKeepAliveInterval && typeof currentKeepAliveInterval.unref === 'function') {
@@ -975,7 +975,7 @@ export function warmUpVoiceEngine() {
   if (synth && typeof synth.getVoices === 'function') {
     try {
       synth.getVoices();
-    } catch { /* ignore */ }
+    } catch (err) { ignoreExpectedError('speechSynthesis voices not ready in this browser', err); }
   }
 }
 
@@ -1237,7 +1237,7 @@ async function playLocalPiperSpeech(cleanSpoken, petId, callback, myGeneration) 
   const url = await fetchLocalSpeechUrl(cleanSpoken);
   if (!url) return false;
   if (myGeneration !== speechGeneration) {
-    try { URL.revokeObjectURL(url); } catch { /* ignore */ }
+    try { URL.revokeObjectURL(url); } catch (err) { ignoreExpectedError('blob URL already revoked', err); }
     return false;
   }
 
@@ -1254,9 +1254,9 @@ async function playLocalPiperSpeech(cleanSpoken, petId, callback, myGeneration) 
       if (watchdog) clearTimeout(watchdog);
       audio.onended = audio.onerror = audio.onpause = audio.onplaying = null;
       if (!played) {
-        try { audio.pause(); } catch { /* ignore */ }
+        try { audio.pause(); } catch (err) { ignoreExpectedError('audio element already stopped', err); }
       }
-      try { URL.revokeObjectURL(url); } catch { /* ignore */ }
+      try { URL.revokeObjectURL(url); } catch (err) { ignoreExpectedError('blob URL already revoked', err); }
       if (currentAudio === audio) currentAudio = null;
       // Once Rex has started talking, never replay the line with Web Speech.
       const handled = played || started;
@@ -1276,7 +1276,7 @@ async function playLocalPiperSpeech(cleanSpoken, petId, callback, myGeneration) 
       if (settled || started) return;
       started = true;
       if (watchdog) clearTimeout(watchdog);
-      watchdog = setTimeout(() => { try { audio.pause(); } catch { /* ignore */ } finish(true); }, LOCAL_VOICE_MAX_PLAY_MS);
+      watchdog = setTimeout(() => { try { audio.pause(); } catch (err) { ignoreExpectedError('audio element already stopped', err); } finish(true); }, LOCAL_VOICE_MAX_PLAY_MS);
       store.setLiveRexState({ isSpeaking: true, status: 'speaking' }, true);
       dispatchSpeechEvent('companion-speech-start', { text: cleanSpoken, petId, voice: 'piper' });
       syllableTimer = setInterval(() => {
@@ -1349,7 +1349,7 @@ export const speakCompanion = async (text, petIdOrOptions = null, onEndedOrOptio
     try {
       const active = store?.getActivePet?.();
       if (active?.id) petId = String(active.id);
-    } catch { /* ignore */ }
+    } catch (err) { ignoreExpectedError('store not ready; speak with the default voice', err); }
   }
   if (!petId) {
     petId = 'rex';

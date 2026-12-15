@@ -82,6 +82,49 @@ function sanitizeHexColor(value, fallback = 'currentColor') {
   return escapeHtml(trimmed);
 }
 
+/**
+ * Shared affordability evaluator for Hero Shop items (Habit Tokens + Pet Sparks).
+ */
+export function getShopItemAffordability(item, hero = {}, activePetSparks = null) {
+  const itemPrice = shopCoinPrice(item);
+  const itemSparks = shopSparkPrice(item);
+  const currentCoins = Math.max(0, safeNumber(hero?.coins));
+  const currentSparks = activePetSparks !== null && activePetSparks !== undefined
+    ? Math.max(0, safeNumber(activePetSparks))
+    : Math.max(
+        0,
+        safeNumber(
+          typeof store.getPetSparks === 'function'
+            ? store.getPetSparks(hero?.activePetId || 1, hero?.id)
+            : (hero?.sparks || hero?.evolutionSparks)
+        )
+      );
+
+  const missingCoins = Math.max(0, itemPrice - currentCoins);
+  const missingSparks = Math.max(0, itemSparks - currentSparks);
+  const canAfford = missingCoins === 0 && missingSparks === 0;
+
+  let shortageLabel = '';
+  if (missingCoins > 0 && missingSparks > 0) {
+    shortageLabel = `Need ${missingCoins} Habit Token${missingCoins === 1 ? '' : 's'} & ${missingSparks} Pet Spark${missingSparks === 1 ? '' : 's'}`;
+  } else if (missingSparks > 0) {
+    shortageLabel = `Need ${missingSparks} more Pet Spark${missingSparks === 1 ? '' : 's'}`;
+  } else if (missingCoins > 0) {
+    shortageLabel = `Need ${missingCoins} more Habit Token${missingCoins === 1 ? '' : 's'}`;
+  }
+
+  return {
+    itemPrice,
+    itemSparks,
+    currentCoins,
+    currentSparks,
+    missingCoins,
+    missingSparks,
+    canAfford,
+    shortageLabel
+  };
+}
+
 export function renderShopView() {
   const state = store.getState();
   const hero = state.selectedHero || {};
@@ -96,28 +139,9 @@ export function renderShopView() {
     )
   );
   const recentlyUnlocked = state.recentlyUnlocked || [];
-  const parentWeapons = store.getParentCustomWeapons ? store.getParentCustomWeapons() : [];
-  const parentGear = store.getParentCustomGear ? store.getParentCustomGear() : [];
-  const parentFood = store.getParentCustomFood ? store.getParentCustomFood() : [];
-  // A parent-crafted item shows in the Shop only when it was published to the Shop,
-  // and only for the kid it was made for (gift crates and bounties never appear here).
-  const isShopVisibleToHero = (item) => {
-    if (!item) return false;
-    // Something this kid already owns (a gift they opened, a finished bounty) stays so they can equip it.
-    const owned = hero.inventory || [];
-    if (owned.includes(item.id) || owned.includes(item.title) || owned.includes(item.name)) return true;
-    if (item.deliveryMethod && item.deliveryMethod !== 'hero_shop') return false;
-    const target = item.targetChildProfile;
-    if (target && target !== 'all' && hero.id && target !== hero.id) return false;
-    return true;
-  };
-  const digitalGear = [...(state.digitalGear || [])].filter(isShopVisibleToHero);
-
-  [...parentWeapons, ...parentGear, ...parentFood].forEach((item) => {
-    if (item && item.id && isShopVisibleToHero(item) && !digitalGear.some((d) => d.id === item.id)) {
-      digitalGear.unshift(item);
-    }
-  });
+  const digitalGear = typeof store.getShopCatalog === 'function'
+    ? store.getShopCatalog({ hero, visibleOnly: true })
+    : [...(state.digitalGear || [])];
 
   const currentShopSeason = store.getEffectiveSeason();
   const profileThemes = (state.profileThemes || []).filter((t) => !t.seasonId || t.seasonId === currentShopSeason);
@@ -361,9 +385,8 @@ export function renderShopView() {
                     isEquipped = (state.equippedPetGear === item.title) || (Array.isArray(hero.equippedGear) && hero.equippedGear.includes(item.id));
                   }
 
-                  const itemPrice = shopCoinPrice(item);
-                  const itemSparks = shopSparkPrice(item);
-                  const canAfford = heroCoins >= itemPrice && heroSparks >= itemSparks;
+                  const affordability = getShopItemAffordability(item, hero, heroSparks);
+                  const { itemPrice, itemSparks, canAfford, shortageLabel } = affordability;
                   const isParentCrafted = Boolean(item.isParentCrafted || item.isCustomAI);
                   const socketIconMap = { head: '👑 Head', back: '🚀 Back', chest: '🛡️ Chest', feet: '👟 Paws', weapon: '⚔️ Weapon' };
                   const targetSocket = item.targetPetSocket || item.equipSlot;
@@ -468,7 +491,7 @@ export function renderShopView() {
                             `
                               : `
                               <button type="button" disabled class="btn-disabled-surface relative z-10 min-h-[44px] font-headline text-xs font-black px-4 py-2 rounded-xl">
-                                Need ${Math.max(0, itemPrice - heroCoins)} more
+                                ${escapeHtml(shortageLabel)}
                               </button>
                             `
                             : isFood
@@ -494,7 +517,7 @@ export function renderShopView() {
                             `
                               : `
                               <button type="button" disabled class="btn-disabled-surface relative z-10 min-h-[44px] font-headline text-xs font-black px-4 py-2 rounded-xl">
-                                Need ${Math.max(0, itemPrice - heroCoins)} more
+                                ${escapeHtml(shortageLabel)}
                               </button>
                             `
                             : isBadgeOrTrophy && isOwned
@@ -523,7 +546,7 @@ export function renderShopView() {
                         `
                             : `
                           <button type="button" disabled class="btn-disabled-surface relative z-10 min-h-[44px] font-headline text-xs font-black px-4 py-2 rounded-xl">
-                            Need ${Math.max(0, itemPrice - heroCoins)} more
+                            ${escapeHtml(shortageLabel)}
                           </button>
                         `
                         }
@@ -736,14 +759,8 @@ function renderShopItemInspectModal(item, hero, state) {
   } else {
     isEquipped = (state.equippedPetGear === item.title) || (Array.isArray(hero?.equippedGear) && hero.equippedGear.includes(item.id));
   }
-  const itemPrice = shopCoinPrice(item);
-  const itemSparks = shopSparkPrice(item);
-  const heroCoins = Math.max(0, safeNumber(hero?.coins));
-  const heroSparks = Math.max(
-    0,
-    safeNumber(typeof store.getPetSparks === 'function' ? store.getPetSparks(hero?.activePetId || 1, hero?.id) : hero?.sparks)
-  );
-  const canAfford = heroCoins >= itemPrice && heroSparks >= itemSparks;
+  const affordability = getShopItemAffordability(item, hero);
+  const { itemPrice, itemSparks, canAfford, shortageLabel } = affordability;
 
   return `
   <div id="shop-inspect-modal-backdrop" class="fixed inset-0 bg-black/80 backdrop-blur-md z-50 flex items-center justify-center p-4 animate-fade-in font-body">
@@ -813,9 +830,16 @@ function renderShopItemInspectModal(item, hero, state) {
 
       <!-- Actions -->
       <div class="w-full pt-2 border-t border-white/10 flex items-center justify-between gap-3">
-        <div class="flex items-center gap-1 text-secondary font-headline text-sm font-black">
-          ${renderIcon('monetization_on', { className: 'text-base' })}
-          <span>${itemPrice} Tokens</span>
+        <div class="flex items-center gap-2 text-secondary font-headline text-sm font-black flex-wrap">
+          <span class="flex items-center gap-1">
+            ${renderIcon('monetization_on', { className: 'text-base' })}
+            <span>${itemPrice} Tokens</span>
+          </span>
+          ${itemSparks > 0 ? `
+            <span class="text-xs font-black text-cyan-300 bg-cyan-950/60 border border-cyan-500/40 px-2 py-0.5 rounded-full">
+              ⚡ ${itemSparks} Sparks
+            </span>
+          ` : ''}
         </div>
 
         <div>
@@ -825,27 +849,31 @@ function renderShopItemInspectModal(item, hero, state) {
                 <span>✅</span> Equipped in Battle
               </span>
             ` : isOwned ? `
-              <button data-equip-weapon-id="${escapeHtml(item.id)}" class="shop-equip-weapon-btn bg-cyan-500 hover:bg-cyan-400 text-slate-950 font-headline text-xs font-black px-5 py-2.5 rounded-xl border border-cyan-300 shadow-sm chunky-btn-sm active:scale-95">
+              <button data-equip-weapon-id="${escapeHtml(item.id)}" class="shop-equip-weapon-btn min-h-[44px] bg-cyan-500 hover:bg-cyan-400 text-slate-950 font-headline text-xs font-black px-5 py-2.5 rounded-xl border border-cyan-300 shadow-sm chunky-btn-sm active:scale-95">
                 Equip Weapon
               </button>
             ` : canAfford ? `
-              <button data-buy-gear-id="${escapeHtml(item.id)}" class="buy-gear-btn bg-secondary text-on-secondary font-headline text-xs font-black px-5 py-2.5 rounded-xl chunky-btn border-secondary-container shadow-sm hover:brightness-110 active:scale-95">
+              <button data-buy-gear-id="${escapeHtml(item.id)}" data-cost-sparks="${itemSparks}" class="buy-gear-btn min-h-[44px] bg-secondary text-on-secondary font-headline text-xs font-black px-5 py-2.5 rounded-xl chunky-btn border-secondary-container shadow-sm hover:brightness-110 active:scale-95">
                 Buy Weapon
               </button>
             ` : `
-              <span class="text-xs text-on-surface-variant font-bold">Need ${Math.max(0, itemPrice - heroCoins)} more</span>
+              <button type="button" disabled class="min-h-[44px] bg-surface-container-highest text-on-surface-variant font-headline text-xs font-black px-4 py-2 rounded-xl border border-surface-container-low opacity-70 cursor-not-allowed">
+                ${escapeHtml(shortageLabel)}
+              </button>
             `}
           ` : isFood ? `
             ${servingsCount > 0 ? `
-              <button data-feed-snack-id="${escapeHtml(item.id)}" class="shop-feed-snack-btn bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-headline text-xs font-black px-5 py-2.5 rounded-xl border border-emerald-300 shadow-sm chunky-btn-sm active:scale-95 flex items-center gap-1">
+              <button data-feed-snack-id="${escapeHtml(item.id)}" class="shop-feed-snack-btn min-h-[44px] bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-headline text-xs font-black px-5 py-2.5 rounded-xl border border-emerald-300 shadow-sm chunky-btn-sm active:scale-95 flex items-center gap-1">
                 <span>🍽️</span> Feed Rex (${servingsCount})
               </button>
             ` : canAfford ? `
-              <button data-buy-gear-id="${escapeHtml(item.id)}" class="buy-gear-btn bg-secondary text-on-secondary font-headline text-xs font-black px-5 py-2.5 rounded-xl chunky-btn border-secondary-container shadow-sm hover:brightness-110 active:scale-95">
+              <button data-buy-gear-id="${escapeHtml(item.id)}" data-cost-sparks="${itemSparks}" class="buy-gear-btn min-h-[44px] bg-secondary text-on-secondary font-headline text-xs font-black px-5 py-2.5 rounded-xl chunky-btn border-secondary-container shadow-sm hover:brightness-110 active:scale-95">
                 Buy Snack (${shopServingsPerPurchase(item)}x)
               </button>
             ` : `
-              <span class="text-xs text-on-surface-variant font-bold">Need ${Math.max(0, itemPrice - heroCoins)} more</span>
+              <button type="button" disabled class="min-h-[44px] bg-surface-container-highest text-on-surface-variant font-headline text-xs font-black px-4 py-2 rounded-xl border border-surface-container-low opacity-70 cursor-not-allowed">
+                ${escapeHtml(shortageLabel)}
+              </button>
             `}
           ` : `
             ${isEquipped ? `
@@ -853,15 +881,17 @@ function renderShopItemInspectModal(item, hero, state) {
                 Equipped
               </span>
             ` : isOwned ? `
-              <button data-buy-gear-id="${escapeHtml(item.id)}" class="buy-gear-btn bg-surface-container-high hover:bg-surface-bright text-inverse-surface font-headline text-xs font-black px-5 py-2.5 rounded-xl border border-surface-container-highest chunky-btn-sm active:scale-95">
+              <button data-buy-gear-id="${escapeHtml(item.id)}" data-cost-sparks="${itemSparks}" class="buy-gear-btn min-h-[44px] bg-surface-container-high hover:bg-surface-bright text-inverse-surface font-headline text-xs font-black px-5 py-2.5 rounded-xl border border-surface-container-highest chunky-btn-sm active:scale-95">
                 Equip
               </button>
             ` : canAfford ? `
-              <button data-buy-gear-id="${escapeHtml(item.id)}" class="buy-gear-btn bg-secondary text-on-secondary font-headline text-xs font-black px-5 py-2.5 rounded-xl chunky-btn border-secondary-container shadow-sm hover:brightness-110 active:scale-95">
+              <button data-buy-gear-id="${escapeHtml(item.id)}" data-cost-sparks="${itemSparks}" class="buy-gear-btn min-h-[44px] bg-secondary text-on-secondary font-headline text-xs font-black px-5 py-2.5 rounded-xl chunky-btn border-secondary-container shadow-sm hover:brightness-110 active:scale-95">
                 Buy Now
               </button>
             ` : `
-              <span class="text-xs text-on-surface-variant font-bold">Need ${Math.max(0, itemPrice - heroCoins)} more</span>
+              <button type="button" disabled class="min-h-[44px] bg-surface-container-highest text-on-surface-variant font-headline text-xs font-black px-4 py-2 rounded-xl border border-surface-container-low opacity-70 cursor-not-allowed">
+                ${escapeHtml(shortageLabel)}
+              </button>
             `}
           `}
         </div>
@@ -901,7 +931,7 @@ export function attachShopListeners() {
   document.querySelectorAll('.gear-card-primary-btn').forEach((btn) => {
     btn.addEventListener('click', () => {
       const id = btn.getAttribute('data-gear-card-id');
-      const item = (store.getState().digitalGear || []).find((g) => g.id === id);
+      const item = store.findShopItem(id);
       if (item) {
         inspectingShopItem = item;
         Sound.bloop();
@@ -922,7 +952,7 @@ export function attachShopListeners() {
     btn.addEventListener('click', (e) => {
       e.stopPropagation();
       const id = btn.getAttribute('data-inspect-id');
-      const item = (store.getState().digitalGear || []).find((g) => g.id === id);
+      const item = store.findShopItem(id);
       if (item) {
         inspectingShopItem = item;
         Sound.bloop();
@@ -968,7 +998,7 @@ export function attachShopListeners() {
     btn.addEventListener('click', (e) => {
       e.stopPropagation();
       const id = btn.getAttribute('data-equip-weapon-id');
-      const item = (store.getState().digitalGear || []).find((g) => g.id === id);
+      const item = store.findShopItem(id);
       store.equipHeroWeapon(id);
       Sound.gearSnap();
       if (item?.voiceLine) {
@@ -997,12 +1027,13 @@ export function attachShopListeners() {
       e.stopPropagation();
       const id = btn.getAttribute('data-buy-gear-id');
       const state = store.getState();
-      const item = (state.digitalGear || []).find((g) => g.id === id);
+      const item = store.findShopItem(id, { hero: state.selectedHero, visibleOnly: true });
       const isOwned = (state.selectedHero?.inventory || []).includes(item?.title) || (state.selectedHero?.inventory || []).includes(item?.id) || (state.selectedHero?.inventory || []).includes(item?.name);
+      const { canAfford } = item ? getShopItemAffordability(item, state.selectedHero) : { canAfford: false };
 
       if (item && isOwned && item.category !== 'Snacks') {
         speakRex(`Awesome! You equipped the ${item.title || item.name}! Super hero power!`);
-      } else if (item && safeNumber(state.selectedHero?.coins) >= shopCoinPrice(item)) {
+      } else if (item && canAfford) {
         if (item.category === 'Snacks') {
           speakRex(item.voiceLine || "Delicious pet snacks have arrived! Feed them to Rex!");
         } else if (item.category === 'Weapons') {
