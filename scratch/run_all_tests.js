@@ -34,6 +34,7 @@ const testFiles = [
   'scratch/verify_chore_photo_preserves_aspect_ratio.js',
   'scratch/verify_multi_kid_hygiene_isolation.js',
   'scratch/verify_auth_household_restoration.js',
+  'scratch/verify_no_shared_household_fallback.mjs',
   'scratch/verify_email_auth_and_pwa_errors.mjs',
   'scratch/verify_realtime_sync_and_device_revocation.js',
   'scratch/verify_live_rex_companion.js',

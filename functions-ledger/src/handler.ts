@@ -11,7 +11,9 @@ import {
   handleRemoveParent,
   handleRevokeDevice,
   handleVerifyParentPin,
-  handleSetParentPin
+  handleSetParentPin,
+  isRetiredSharedHouseholdCode,
+  RETIRED_SHARED_HOUSEHOLD_MESSAGE
 } from "./auth";
 import {
   handlePasskeyRegisterBegin,
@@ -594,6 +596,10 @@ async function dispatchLedgerActionInner(
 
   // --- Household creation ---
   if (action === "createHousehold") {
+    // A retired shared code is never a new household's code (it already exists anyway).
+    if (isRetiredSharedHouseholdCode(code)) {
+      throw new HttpsError("invalid-argument", RETIRED_SHARED_HOUSEHOLD_MESSAGE);
+    }
     const name = String(args.name || "The Hero Family").trim().slice(0, 100);
     const timeZone = String(args.timeZone || "America/New_York").trim();
     const firstHero = args.firstHero as Record<string, unknown> | undefined;
