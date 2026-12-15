@@ -15,6 +15,44 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  workflow-lint:
+    permissions:
+      contents: read
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    # Exact tool versions with their release SHA-256s, so the lint result only
+    # changes when someone bumps these lines (never "latest", never curl | bash).
+    env:
+      ACTIONLINT_VERSION: 1.7.12
+      ACTIONLINT_SHA256: 8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8
+      SHELLCHECK_VERSION: 0.12.0
+      SHELLCHECK_SHA256: 28827970d4166f58329182a0593f506ea54b40e34f18414ff43392baff9dc754
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Verify workflow action pins
+        run: node scripts/verify-workflow-action-pins.mjs
+      - name: Install pinned actionlint and shellcheck (checksum-verified)
+        run: |
+          set -euo pipefail
+          tools="${RUNNER_TEMP}/workflow-lint-tools"
+          mkdir -p "$tools"
+          cd "$tools"
+          curl -fsSL --retry 3 --retry-all-errors -o actionlint.tar.gz \
+            "https://github.com/rhysd/actionlint/releases/download/v${ACTIONLINT_VERSION}/actionlint_${ACTIONLINT_VERSION}_linux_amd64.tar.gz"
+          echo "${ACTIONLINT_SHA256}  actionlint.tar.gz" | sha256sum -c -
+          tar -xzf actionlint.tar.gz actionlint
+          curl -fsSL --retry 3 --retry-all-errors -o shellcheck.tar.xz \
+            "https://github.com/koalaman/shellcheck/releases/download/v${SHELLCHECK_VERSION}/shellcheck-v${SHELLCHECK_VERSION}.linux.x86_64.tar.xz"
+          echo "${SHELLCHECK_SHA256}  shellcheck.tar.xz" | sha256sum -c -
+          tar -xJf shellcheck.tar.xz --strip-components=1 "shellcheck-v${SHELLCHECK_VERSION}/shellcheck"
+          echo "$tools" >> "$GITHUB_PATH"
+      - name: Lint GitHub Actions workflows
+        run: |
+          actionlint -version
+          shellcheck --version
+          actionlint -color -shellcheck="$(command -v shellcheck)" -pyflakes=
+
   root-tests:
     permissions:
       contents: read
@@ -36,7 +74,7 @@ jobs:
         with:
           python-version: '3.12'
       - name: Install Python test dependencies
-        run: python -m pip install --quiet numpy
+        run: python -m pip install --quiet -r scratch/requirements-test.txt
       - name: Install dependencies
         run: npm ci
       - name: Test
@@ -90,6 +128,9 @@ jobs:
       - name: Build functions
         working-directory: functions
         run: npm run build
+      - name: Test functions
+        working-directory: functions
+        run: npm test
 
   functions-ledger:
     permissions:
@@ -125,27 +166,39 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     needs:
+      - workflow-lint
       - root-tests
       - root-lint-build
       - functions
       - functions-ledger
+      - ledger-emulator
+      - agy-service
     if: always()
     steps:
       - name: Verify required CI jobs succeeded
         env:
+          WORKFLOW_LINT_RESULT: ${{ needs.workflow-lint.result }}
           ROOT_TESTS_RESULT: ${{ needs.root-tests.result }}
           ROOT_LINT_BUILD_RESULT: ${{ needs.root-lint-build.result }}
           FUNCTIONS_RESULT: ${{ needs.functions.result }}
           FUNCTIONS_LEDGER_RESULT: ${{ needs.functions-ledger.result }}
+          LEDGER_EMULATOR_RESULT: ${{ needs.ledger-emulator.result }}
+          AGY_SERVICE_RESULT: ${{ needs.agy-service.result }}
         run: |
+          echo "workflow-lint: ${WORKFLOW_LINT_RESULT}"
           echo "root-tests: ${ROOT_TESTS_RESULT}"
           echo "root-lint-build: ${ROOT_LINT_BUILD_RESULT}"
           echo "functions: ${FUNCTIONS_RESULT}"
           echo "functions-ledger: ${FUNCTIONS_LEDGER_RESULT}"
-          if [ "${ROOT_TESTS_RESULT}" != "success" ] || \
+          echo "ledger-emulator: ${LEDGER_EMULATOR_RESULT}"
+          echo "agy-service: ${AGY_SERVICE_RESULT}"
+          if [ "${WORKFLOW_LINT_RESULT}" != "success" ] || \
+             [ "${ROOT_TESTS_RESULT}" != "success" ] || \
              [ "${ROOT_LINT_BUILD_RESULT}" != "success" ] || \
              [ "${FUNCTIONS_RESULT}" != "success" ] || \
-             [ "${FUNCTIONS_LEDGER_RESULT}" != "success" ]; then
+             [ "${FUNCTIONS_LEDGER_RESULT}" != "success" ] || \
+             [ "${LEDGER_EMULATOR_RESULT}" != "success" ] || \
+             [ "${AGY_SERVICE_RESULT}" != "success" ]; then
             echo "One or more required CI jobs did not succeed."
             exit 1
           fi
@@ -177,7 +230,7 @@ jobs:
         working-directory: functions-ledger
         run: npm ci && npm run build
       - name: Run ledger rules, handler, rollback & Phase 5 emulator tests
-        run: npx --no-install firebase emulators:exec --only firestore --project little-heroes-quest-8842 "node scratch/verify_ledger_emulator.mjs && node scratch/verify_ledger_backfill_rollback.mjs && node scratch/verify_ledger_restore_snapshot.mjs && node scratch/verify_ledger_bridge_contract.mjs && node scratch/verify_ledger_security.mjs && node scratch/verify_ledger_seed.mjs && node scratch/verify_household_admin_reader.mjs && node scratch/verify_domain_split_emulator.mjs && node scratch/verify_phase5_subcollections_and_hardening.mjs && node scratch/verify_household_copy_emulator.mjs && node scratch/verify_ledger_switch_gaps_emulator.mjs && node scratch/verify_ledger_practice_flows.mjs && node scratch/verify_ledger_read_batching.mjs && node scratch/verify_ledger_reconcile_nightly.mjs"
+        run: npx --no-install firebase emulators:exec --only firestore --project little-heroes-quest-8842 "node scratch/verify_ledger_emulator.mjs && node scratch/verify_ledger_backfill_rollback.mjs && node scratch/verify_ledger_restore_snapshot.mjs && node scratch/verify_ledger_bridge_contract.mjs && node scratch/verify_ledger_security.mjs && node scratch/verify_ledger_security_audit_emulator.mjs && node scratch/verify_ledger_seed.mjs && node scratch/verify_household_admin_reader.mjs && node scratch/verify_domain_split_emulator.mjs && node scratch/verify_phase5_subcollections_and_hardening.mjs && node scratch/verify_household_copy_emulator.mjs && node scratch/verify_ledger_switch_gaps_emulator.mjs && node scratch/verify_ledger_practice_flows.mjs && node scratch/verify_ledger_read_batching.mjs && node scratch/verify_ledger_reconcile_nightly.mjs"
       - name: Run Storage security rules emulator tests
         run: npx --no-install firebase emulators:exec --only firestore,storage --project little-heroes-quest-8842 "node scratch/verify_storage_rules_emulator.mjs"
 
@@ -185,6 +238,7 @@ jobs:
     permissions:
       contents: read
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -201,6 +255,13 @@ jobs:
       - name: Verify FastAPI app import and /health route
         run: |
           PYTHONPATH=little-heroes-agy-service python -c "from fastapi import FastAPI; from main import app; assert isinstance(app, FastAPI); routes = {r.path for r in app.routes}; assert '/health' in routes, f'/health missing from {sorted(routes)}'"
+      - name: Run Python unit tests
+        working-directory: little-heroes-agy-service
+        run: |
+          python -m unittest -v test_health_and_errors.py
+          python -m unittest -v test_trace_middleware.py
+          python -m unittest -v tests/test_persistence_offloading.py
+          python -m unittest -v tests/test_auth_and_security.py
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
       - name: Build Docker image

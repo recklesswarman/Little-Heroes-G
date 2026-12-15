@@ -253,7 +253,9 @@ async function setupFamilyApiMiddleware(server) {
         shim(res);
         const raw = await readRawBody(req, 32 * 1024);
         req.body = raw.length ? JSON.parse(raw.toString('utf8')) : {};
-        return await calendar.calendarService.handlePlanRequest(req, res);
+        return url === '/api/local/calendar'
+          ? await calendar.calendarService.handleLocalRelayRequest(req, res)
+          : await calendar.calendarService.handlePlanRequest(req, res);
       }
       if (netGuard && (url === '/api/netguard' || url === '/api/local/netguard') && req.method === 'POST') {
         shim(res);
@@ -320,7 +322,8 @@ function pwaPlugin() {
       globPatterns: [
         'index.html',
         'manifest.json',
-        'icon-*.png',
+        'favicon-32.png',
+        'icon-192.png',
         'assets/index-*.{js,css}',
         'assets/serverApi-*.js',
         'assets/workbox-window*.js'
@@ -435,6 +438,42 @@ export default defineConfig({
       input: {
         index: fileURLToPath(new URL('./index.html', import.meta.url)),
         voiceLab: fileURLToPath(new URL('./voice-lab.html', import.meta.url))
+      },
+      output: {
+        manualChunks(id) {
+          if (id.includes('node_modules')) {
+            if (
+              id.includes('@firebase/firestore') ||
+              id.includes('/firebase/firestore/') ||
+              id.includes('@firebase/webchannel-wrapper') ||
+              id.includes('/re2js/')
+            ) {
+              return 'firebase-firestore';
+            }
+            if (id.includes('@firebase/auth') || id.includes('/firebase/auth/')) {
+              return 'firebase-auth';
+            }
+            if (id.includes('@firebase/storage') || id.includes('/firebase/storage/')) {
+              return 'firebase-storage';
+            }
+            if (id.includes('@firebase/functions') || id.includes('/firebase/functions/')) {
+              return 'firebase-functions';
+            }
+            if (id.includes('@firebase/ai') || id.includes('/firebase/ai/')) {
+              return 'firebase-ai';
+            }
+            if (
+              id.includes('@firebase/app') ||
+              id.includes('/firebase/app/') ||
+              id.includes('@firebase/util') ||
+              id.includes('@firebase/component') ||
+              id.includes('@firebase/logger')
+            ) {
+              return 'firebase-core';
+            }
+          }
+          return undefined;
+        }
       }
     }
   },
