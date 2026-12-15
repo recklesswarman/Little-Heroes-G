@@ -12,6 +12,7 @@ import { escapeHtml } from '../utils/escapeHtml.js';
 import { buildMealDays, MEAL_TYPES, MEAL_LABELS, MEAL_EMOJI } from '../../shared/mealPlan.js';
 import { addDays, schoolSlugFrom, EXTRA_GROUP_LABELS } from '../../shared/schoolMenu.js';
 import { loadSchoolMenu, localDayKey, weekStart } from '../services/schoolMenuService.js';
+import { renderIcon } from '../utils/icon.js';
 
 let weekOffset = 0;
 const schoolCache = new Map(); // `${slug}|${from}` -> { menu, at } (menu null = could not load)
@@ -50,7 +51,7 @@ function renderMeal(type, meal) {
         ${e.notes ? `<span class="block text-[11px] font-medium text-on-surface-variant">${escapeHtml(e.notes)}</span>` : ''}
         ${e.recipeUrl ? `<a class="block text-[11px] text-secondary underline" href="${escapeHtml(e.recipeUrl)}" target="_blank" rel="noopener noreferrer">Recipe</a>` : ''}</span>
       <button type="button" data-meal-delete="${escapeHtml(e.id)}" class="w-9 h-9 rounded-full hover:bg-error/15 text-error flex items-center justify-center" aria-label="Remove ${escapeHtml(e.title)}">
-        <span class="material-symbols-outlined text-base">delete</span></button>
+        ${renderIcon('delete', { className: 'text-base' })}</button>
     </div>`).join('');
   const school = meal.school?.main?.length
     ? `<div class="text-sm"><span class="text-[10px] font-black uppercase text-on-surface-variant">School:</span> ${meal.school.main.map((m) => `${escapeHtml(m.emoji)} ${escapeHtml(m.name)}`).join(' <span class="text-on-surface-variant">or</span> ')}</div>${renderExtras(meal.school.extras)}`
@@ -86,9 +87,9 @@ export function renderMealPlannerTab() {
           <p class="text-xs text-on-surface-variant font-medium" id="meal-school-status">${status}</p>
         </div>
         <div class="flex items-center gap-2">
-          <button type="button" data-meal-week="-1" class="bg-surface rounded-xl border-2 border-secondary-container w-11 h-11 flex items-center justify-center" aria-label="Previous week"><span class="material-symbols-outlined">chevron_left</span></button>
+          <button type="button" data-meal-week="-1" class="bg-surface rounded-xl border-2 border-secondary-container w-11 h-11 flex items-center justify-center" aria-label="Previous week">${renderIcon('chevron_left')}</button>
           <span class="text-sm font-black min-w-[9rem] text-center">Week of ${escapeHtml(new Date(`${from}T00:00:00Z`).toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' }))}</span>
-          <button type="button" data-meal-week="1" class="bg-surface rounded-xl border-2 border-secondary-container w-11 h-11 flex items-center justify-center" aria-label="Next week"><span class="material-symbols-outlined">chevron_right</span></button>
+          <button type="button" data-meal-week="1" class="bg-surface rounded-xl border-2 border-secondary-container w-11 h-11 flex items-center justify-center" aria-label="Next week">${renderIcon('chevron_right')}</button>
           ${weekOffset ? '<button type="button" data-meal-week="0" class="text-xs font-black text-secondary px-3 min-h-[44px]">This week</button>' : ''}
         </div>
       </div>

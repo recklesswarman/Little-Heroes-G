@@ -25,6 +25,8 @@ import { Sound } from '../audio/sfx.js';
 import confetti from 'canvas-confetti';
 import { voicePrompts } from '../utils/voicePrompts.js';
 import { launchArcadeGame, closeActiveArcadeGame } from '../arcade/arcadeManager.js';
+import { renderIcon } from '../utils/icon.js';
+import { resolveHeroPersonalization, formatInterestEncouragement } from '../../shared/heroPersonalization.js';
 
 // -------------------------------------------------------------
 // Difficulty tiers: reuses each kid's existing gameDifficulty
@@ -32,8 +34,7 @@ import { launchArcadeGame, closeActiveArcadeGame } from '../arcade/arcadeManager
 // same field set in the Parent Portal for the quiz realms.
 // -------------------------------------------------------------
 function getDifficultyTier(hero) {
-  const tier = hero?.gameDifficulty;
-  return ['easy', 'medium', 'hard'].includes(tier) ? tier : 'medium';
+  return resolveHeroPersonalization(hero, store.getState?.()?.parentSettings).gameDifficulty;
 }
 function isToddlerHero(hero) {
   return store.isEasyMode ? store.isEasyMode() : getDifficultyTier(hero) === 'easy';
@@ -208,18 +209,18 @@ export function renderDancePartyView() {
       <!-- Top Navigation Header -->
       <div class="flex items-center justify-between">
         <button id="arcade-back-dash-btn" class="bg-surface-container hover:bg-surface-bright text-on-surface-variant font-headline text-xs font-black px-3.5 py-2.5 min-h-[44px] rounded-2xl border-2 border-surface-container-highest flex items-center gap-1.5 chunky-btn-sm active:scale-95">
-          <span class="material-symbols-outlined text-base">arrow_back</span> Quests
+          ${renderIcon('arrow_back', { className: 'text-base' })} Quests
         </button>
 
         <div class="flex items-center gap-2">
           <div class="bg-surface-container-high px-4 py-1.5 rounded-full border-2 border-primary-container text-xs font-black text-primary flex items-center gap-1.5 shadow-xs">
-            <span class="material-symbols-outlined text-base animate-pulse">fitness_center</span>
+            ${renderIcon('fitness_center', { className: 'text-base animate-pulse' })}
             <span>HERO MOVEMENT & DANCE</span>
           </div>
         </div>
 
         <div class="flex items-center gap-2 bg-surface-container-high px-3.5 py-1.5 rounded-full border-2 border-secondary-container shadow-xs">
-          <span class="material-symbols-outlined text-secondary text-base animate-coin" style="font-variation-settings: 'FILL' 1;">monetization_on</span>
+          ${renderIcon('monetization_on', { className: 'text-secondary text-base animate-coin', filled: true })}
           <span class="font-headline text-xs font-black text-secondary">${(hero.coins || 0).toLocaleString()} 🪙</span>
         </div>
       </div>
@@ -234,13 +235,13 @@ export function renderDancePartyView() {
         <!-- Header Badges -->
         <div class="w-full flex justify-between items-center z-10">
           <div class="flex items-center gap-2 bg-surface-container-highest/80 backdrop-blur-md px-3 py-1 rounded-full text-xs font-black text-primary border border-primary/30">
-            <span class="material-symbols-outlined text-sm">pets</span>
+            ${renderIcon('pets', { className: 'text-sm' })}
             <span>${petName}</span>
             <span class="text-secondary text-[10px] uppercase font-bold">• Dance Duo</span>
           </div>
 
           <div class="flex items-center gap-1.5 bg-surface-container-highest/80 backdrop-blur-md px-3 py-1 rounded-full text-xs font-bold text-amber-400 border border-amber-500/30">
-            <span class="material-symbols-outlined text-sm text-amber-400" style="font-variation-settings: 'FILL' 1;">bolt</span>
+            ${renderIcon('bolt', { className: 'text-sm text-amber-400', filled: true })}
             <span class="font-black text-on-surface">Active Play: ${movementStats.totalMinutes} Mins</span>
           </div>
         </div>
@@ -251,6 +252,15 @@ export function renderDancePartyView() {
             ${petSpeech}
             <div class="absolute -bottom-2 left-1/2 -translate-x-1/2 w-3 h-3 bg-surface-container-high border-r-2 border-b-2 border-secondary/60 rotate-45"></div>
           </div>
+          ${(() => {
+            const interestCheer = formatInterestEncouragement(hero, 'dance', state.parentSettings);
+            return interestCheer ? `
+              <div data-interest-encouragement="dance" class="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-teal-500/15 border border-teal-400/35 text-teal-200 text-[11px] font-bold text-center">
+                ${renderIcon('auto_awesome', { className: 'text-xs' })}
+                <span>${escapeHtml(interestCheer)}</span>
+              </div>
+            ` : '';
+          })()}
 
           <!-- Pet Avatar Actor -->
           <button type="button" id="arcade-pet-actor" class="btn-reset relative cursor-pointer group select-none rounded-full" aria-label="Tap ${petName} to warm up">
@@ -290,7 +300,7 @@ export function renderDancePartyView() {
       <section class="flex flex-col gap-4">
         <div class="flex justify-between items-center px-1">
           <div class="flex items-center gap-2">
-            <span class="material-symbols-outlined text-secondary text-2xl" style="font-variation-settings: 'FILL' 1;">directions_run</span>
+            ${renderIcon('directions_run', { className: 'text-secondary text-2xl', filled: true })}
             <h2 class="font-headline text-xl font-black text-inverse-surface">Guided Movement Quests</h2>
           </div>
           <span class="text-xs font-bold text-secondary">+20 Training XP ⚡ per Routine</span>
@@ -305,7 +315,7 @@ export function renderDancePartyView() {
               
               <div class="flex items-start gap-4">
                 <div class="w-16 h-16 rounded-2xl flex items-center justify-center text-3xl shadow-inner border-2 border-surface-container-highest shrink-0" style="background-color: ${routine.color}25; color: ${routine.color};">
-                  <span class="material-symbols-outlined text-3xl" style="font-variation-settings: 'FILL' 1;">${routine.icon}</span>
+                  ${renderIcon(routine.icon, { className: 'text-3xl', filled: true })}
                 </div>
                 <div class="flex flex-col flex-1 min-w-0">
                   <div class="flex items-center justify-between gap-2 flex-wrap">
@@ -320,7 +330,7 @@ export function renderDancePartyView() {
                       aria-controls="parent-tip-${routine.id}"
                       class="parent-tip-toggle-btn inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-surface-container-high/90 hover:bg-surface-bright border border-surface-container-highest text-[11px] font-semibold text-on-surface-variant hover:text-inverse-surface transition-colors shrink-0"
                     >
-                      <span class="material-symbols-outlined text-[13px]">info</span>
+                      ${renderIcon('info', { className: 'text-[13px]' })}
                       <span>Parent tip</span>
                     </button>
                   </div>
@@ -333,7 +343,7 @@ export function renderDancePartyView() {
                 <div id="parent-tip-${routine.id}" role="region" aria-label="Parent tip for ${escapeHtml(routine.title)}" class="bg-surface-container-high/95 border border-primary/40 rounded-2xl p-3 text-left flex flex-col gap-1 shadow-md animate-fade-in">
                   <div class="flex items-center justify-between gap-2">
                     <span class="text-[10px] font-black uppercase tracking-wider text-primary flex items-center gap-1">
-                      <span class="material-symbols-outlined text-xs">info</span>
+                      ${renderIcon('info', { className: 'text-xs' })}
                       Parent Tip · ${escapeHtml(routine.pediatricMarker)}
                     </span>
                     <button type="button" data-parent-tip-close="${routine.id}" aria-label="Close parent tip" class="text-on-surface-variant hover:text-inverse-surface text-xs font-black px-1.5 py-0.5 rounded-lg">✕</button>
@@ -376,7 +386,7 @@ export function renderDancePartyView() {
       <section class="flex flex-col gap-3 pt-2">
         <div class="flex justify-between items-center px-1">
           <div class="flex items-center gap-2">
-            <span class="material-symbols-outlined text-secondary text-2xl" style="font-variation-settings: 'FILL' 1;">stars</span>
+            ${renderIcon('stars', { className: 'text-secondary text-2xl', filled: true })}
             <h2 class="font-headline text-lg font-black text-inverse-surface">New Starlight Arcade</h2>
           </div>
           <span class="text-xs font-bold text-amber-400">Playground Inspired • 60 FPS</span>
@@ -458,7 +468,7 @@ export function renderDancePartyView() {
       <section class="flex flex-col gap-3 pt-2">
         <div class="flex justify-between items-center px-1">
           <div class="flex items-center gap-2">
-            <span class="material-symbols-outlined text-primary text-2xl" style="font-variation-settings: 'FILL' 1;">sports_esports</span>
+            ${renderIcon('sports_esports', { className: 'text-primary text-2xl', filled: true })}
             <h2 class="font-headline text-lg font-black text-inverse-surface">Original Classics</h2>
           </div>
           <span class="text-xs font-bold text-on-surface-variant">Quick Fun & Training XP</span>
@@ -606,7 +616,7 @@ function renderMovementSession(hero, activePet, petAvatarUrl, petName) {
       <!-- Top Session Bar -->
       <div class="flex items-center justify-between">
         <button id="movement-exit-to-hub-btn" class="bg-surface-container hover:bg-surface-bright text-on-surface-variant font-headline text-xs font-black px-3.5 py-2.5 min-h-[44px] rounded-2xl border-2 border-surface-container-highest flex items-center gap-1.5 chunky-btn-sm active:scale-95">
-          <span class="material-symbols-outlined text-base">arrow_back</span> Hub
+          ${renderIcon('arrow_back', { className: 'text-base' })} Hub
         </button>
 
         <div class="flex items-center gap-2">
@@ -618,13 +628,13 @@ function renderMovementSession(hero, activePet, petAvatarUrl, petName) {
         <div class="flex items-center gap-2">
           <!-- Audio Mute Toggle -->
           <button id="movement-toggle-audio-btn" class="bg-surface-container hover:bg-surface-bright px-3 py-2 min-h-[44px] rounded-xl border border-surface-container-highest text-xs font-black flex items-center gap-1">
-            <span class="material-symbols-outlined text-sm">${isMusicMuted ? 'volume_off' : 'volume_up'}</span>
+            ${renderIcon(isMusicMuted ? 'volume_off' : 'volume_up', { className: 'text-sm' })}
             <span>${isMusicMuted ? 'Muted' : 'Music ON'}</span>
           </button>
 
           <!-- Countdown Timer -->
           <div class="bg-surface-container-high px-3.5 py-1.5 rounded-full border-2 border-primary text-xs font-black text-primary flex items-center gap-1">
-            <span class="material-symbols-outlined text-sm">timer</span>
+            ${renderIcon('timer', { className: 'text-sm' })}
             <span id="movement-total-timer-val">${totalRoutineTimeLeft}s</span>
           </div>
         </div>
@@ -662,7 +672,7 @@ function renderMovementSession(hero, activePet, petAvatarUrl, petName) {
           </div>
 
           <div class="flex items-center gap-1.5 bg-surface-container-highest/90 backdrop-blur-md px-3 py-1 rounded-full text-xs font-bold text-amber-400 border border-amber-400/30">
-            <span class="material-symbols-outlined text-sm" style="font-variation-settings: 'FILL' 1;">bolt</span>
+            ${renderIcon('bolt', { className: 'text-sm', filled: true })}
             <span id="movement-groove-combo-val">Groove Combo: ${grooveCombo}%</span>
           </div>
         </div>
@@ -719,7 +729,7 @@ function renderMovementSession(hero, activePet, petAvatarUrl, petName) {
         <div class="w-full max-w-md z-10 flex flex-col gap-1.5">
           <div class="flex justify-between items-center text-xs font-black px-1">
             <span class="text-secondary flex items-center gap-1">
-              <span class="material-symbols-outlined text-sm">electric_bolt</span> Groove Energy
+              ${renderIcon('electric_bolt', { className: 'text-sm' })} Groove Energy
             </span>
             <span id="movement-groove-status" class="${isFeverActive ? 'text-amber-400 font-extrabold animate-pulse' : 'text-on-surface-variant'}">
               ${isFeverActive ? '🔥 FEVER BURST ACTIVE! +10 SPARKS!' : `${grooveCombo}% / 100%`}
@@ -767,7 +777,7 @@ function renderMovementSession(hero, activePet, petAvatarUrl, petName) {
         </div>
 
         <button id="movement-next-pose-btn" class="bg-surface-container-high hover:bg-surface-bright text-primary font-headline text-xs font-black px-4 py-2.5 rounded-xl border border-primary/40 chunky-btn-sm active:scale-95 flex items-center gap-1">
-          <span>Next</span> <span class="material-symbols-outlined text-sm">skip_next</span>
+          <span>Next</span> ${renderIcon('skip_next', { className: 'text-sm' })}
         </button>
       </div>
 
@@ -785,17 +795,17 @@ function renderTreatCatchGame(hero, activePet, petAvatarUrl, petName) {
       <!-- Top Bar -->
       <div class="flex items-center justify-between">
         <button id="game-exit-to-hub-btn" class="bg-surface-container hover:bg-surface-bright text-on-surface-variant font-headline text-xs font-black px-3.5 py-2.5 rounded-2xl border-2 border-surface-container-highest flex items-center gap-1.5 chunky-btn-sm active:scale-95">
-          <span class="material-symbols-outlined text-base">arrow_back</span> Movement Hub
+          ${renderIcon('arrow_back', { className: 'text-base' })} Movement Hub
         </button>
 
         <div class="flex items-center gap-3">
           <div class="bg-surface-container-high px-4 py-1.5 rounded-full border-2 border-secondary text-xs font-black text-secondary flex items-center gap-1">
-            <span class="material-symbols-outlined text-sm">timer</span>
+            ${renderIcon('timer', { className: 'text-sm' })}
             <span>Time: <strong id="treat-timer-val" class="text-base">${treatTimeLeft}s</strong></span>
           </div>
 
           <div class="bg-surface-container-high px-4 py-1.5 rounded-full border-2 border-primary text-xs font-black text-primary flex items-center gap-1">
-            <span class="material-symbols-outlined text-sm">star</span>
+            ${renderIcon('star', { className: 'text-sm' })}
             <span>Score: <strong id="treat-score-val" class="text-base">${treatScore}</strong></span>
           </div>
         </div>
@@ -849,7 +859,7 @@ function renderMemoryMatchGame(hero, activePet, petAvatarUrl, petName) {
       <!-- Top Bar -->
       <div class="flex items-center justify-between">
         <button id="game-exit-to-hub-btn" class="bg-surface-container hover:bg-surface-bright text-on-surface-variant font-headline text-xs font-black px-3.5 py-2.5 rounded-2xl border-2 border-surface-container-highest flex items-center gap-1.5 chunky-btn-sm active:scale-95">
-          <span class="material-symbols-outlined text-base">arrow_back</span> Movement Hub
+          ${renderIcon('arrow_back', { className: 'text-base' })} Movement Hub
         </button>
 
         <h1 class="font-headline text-lg font-black text-inverse-surface">Memory Match</h1>
@@ -901,11 +911,11 @@ function renderColorDashGame(hero, activePet, petAvatarUrl, petName) {
     <div class="max-w-2xl mx-auto px-4 pt-4 pb-28 flex flex-col gap-5 animate-fade-in select-none">
       <div class="flex items-center justify-between">
         <button id="game-exit-to-hub-btn" class="bg-surface-container hover:bg-surface-bright text-on-surface-variant font-headline text-xs font-black px-3.5 py-2.5 rounded-2xl border-2 border-surface-container-highest flex items-center gap-1.5 chunky-btn-sm active:scale-95">
-          <span class="material-symbols-outlined text-base">arrow_back</span> Movement Hub
+          ${renderIcon('arrow_back', { className: 'text-base' })} Movement Hub
         </button>
         <h1 class="font-headline text-lg font-black text-inverse-surface">Color Dash</h1>
         <div class="bg-surface-container-high px-3 py-1.5 rounded-full border-2 border-primary text-xs font-black text-primary flex items-center gap-1">
-          <span class="material-symbols-outlined text-sm">star</span> ${colorDashScore}/${cfg.rounds}
+          ${renderIcon('star', { className: 'text-sm' })} ${colorDashScore}/${cfg.rounds}
         </div>
       </div>
 
@@ -949,11 +959,11 @@ function renderEchoMatchGame(hero, activePet, petAvatarUrl, petName) {
     <div class="max-w-2xl mx-auto px-4 pt-4 pb-28 flex flex-col gap-5 animate-fade-in select-none">
       <div class="flex items-center justify-between">
         <button id="game-exit-to-hub-btn" class="bg-surface-container hover:bg-surface-bright text-on-surface-variant font-headline text-xs font-black px-3.5 py-2.5 rounded-2xl border-2 border-surface-container-highest flex items-center gap-1.5 chunky-btn-sm active:scale-95">
-          <span class="material-symbols-outlined text-base">arrow_back</span> Movement Hub
+          ${renderIcon('arrow_back', { className: 'text-base' })} Movement Hub
         </button>
         <h1 class="font-headline text-lg font-black text-inverse-surface">Echo Match</h1>
         <div class="bg-surface-container-high px-3 py-1.5 rounded-full border-2 border-amber-400 text-xs font-black text-amber-300 flex items-center gap-1">
-          <span class="material-symbols-outlined text-sm">graphic_eq</span> <span id="echo-sequence-len">${echoSequence.length || 0}</span>
+          ${renderIcon('graphic_eq', { className: 'text-sm' })} <span id="echo-sequence-len">${echoSequence.length || 0}</span>
         </div>
       </div>
 
@@ -996,11 +1006,11 @@ function renderDiscoParty(hero, activePet, petAvatarUrl, petName, state) {
       <!-- Top Navigation -->
       <div class="flex items-center justify-between">
         <button id="game-exit-to-hub-btn" class="bg-surface-container hover:bg-surface-bright text-on-surface-variant font-headline text-xs font-black px-3.5 py-2 rounded-2xl border-2 border-surface-container-highest flex items-center gap-1.5 chunky-btn-sm active:scale-95">
-          <span class="material-symbols-outlined text-base">arrow_back</span> Movement Hub
+          ${renderIcon('arrow_back', { className: 'text-base' })} Movement Hub
         </button>
         <h1 class="font-headline text-xl font-black text-secondary text-shadow">Pet Disco Rhythm Groove</h1>
         <div class="bg-surface-container-high px-3 py-1 rounded-full text-xs font-black text-secondary border border-secondary-container/40 flex items-center gap-1">
-          <span class="material-symbols-outlined text-sm">music_note</span> Synth Mode
+          ${renderIcon('music_note', { className: 'text-sm' })} Synth Mode
         </div>
       </div>
 
@@ -1011,10 +1021,10 @@ function renderDiscoParty(hero, activePet, petAvatarUrl, petName, state) {
 
         <div class="w-full flex justify-between items-center z-10">
           <span class="bg-surface-container-highest/80 backdrop-blur-md px-3 py-1 rounded-full text-xs font-black text-primary flex items-center gap-1">
-            <span class="material-symbols-outlined text-sm">speaker</span> Party Beat
+            ${renderIcon('speaker', { className: 'text-sm' })} Party Beat
           </span>
           <span class="bg-surface-container-highest/80 backdrop-blur-md px-3 py-1 rounded-full text-xs font-black text-secondary flex items-center gap-1">
-            <span class="material-symbols-outlined text-sm">celebration</span> Streak: ${hero.streak || 1} Days
+            ${renderIcon('celebration', { className: 'text-sm' })} Streak: ${hero.streak || 1} Days
           </span>
         </div>
 
@@ -1073,7 +1083,7 @@ function renderDiscoParty(hero, activePet, petAvatarUrl, petName, state) {
         <button id="disco-toggle-music-btn" class="w-full sm:w-1/2 ${
           isDancing ? 'bg-error text-on-error border-error-container' : 'bg-primary text-on-primary border-primary-container'
         } font-headline text-xs font-black py-3 rounded-2xl chunky-btn shadow-chunky-sm active:scale-95 flex items-center justify-center gap-2">
-          <span class="material-symbols-outlined text-base">${isDancing ? 'pause' : 'play_arrow'}</span>
+          ${renderIcon(isDancing ? 'pause' : 'play_arrow', { className: 'text-base' })}
           <span>${isDancing ? 'PAUSE DISCO BEAT' : 'START PARTY MUSIC!'}</span>
         </button>
 
