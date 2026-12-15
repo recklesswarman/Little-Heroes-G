@@ -149,12 +149,18 @@ await test('schema rejects identifiers that are not code (spaces, emails, long v
 
 await test('schema maps routes onto manifest paths and drops params, queries and hashes', () => {
   assert.equal(normalizeTelemetryRoute('/shop'), '/shop');
+  assert.equal(normalizeTelemetryRoute('/shop///'), '/shop');
+  assert.equal(normalizeTelemetryRoute('///'), '/');
   assert.equal(normalizeTelemetryRoute('/Little-Heroes-G/shop/HERO-8842?x=1#y'), '/shop');
   assert.equal(normalizeTelemetryRoute('https://host.example/map?code=K7Q2ZP'), '/map');
   assert.equal(normalizeTelemetryRoute('/join/K7Q2ZP'), '/other');
   assert.equal(normalizeTelemetryRoute('/leo-smith'), '/other');
   assert.equal(normalizeTelemetryRoute(''), '/');
   assert.equal(normalizeTelemetryRoute({}), '/');
+  const t0 = performance.now();
+  assert.equal(normalizeTelemetryRoute(`${'/'.repeat(60000)}a`), '/other');
+  assert.equal(normalizeTelemetryRoute('/'.repeat(60000)), '/');
+  assert.ok(performance.now() - t0 < 250, 'normalizeTelemetryRoute must run in linear time on slash-heavy inputs');
 });
 
 await test('schema classifies messages into a fixed kind enum', () => {

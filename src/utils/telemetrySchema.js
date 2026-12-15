@@ -110,7 +110,10 @@ export function normalizeTelemetryRoute(value) {
   if (abs) str = abs[1] || '/';
   str = str.split(/[?#]/)[0].replace(GH_PAGES_BASE_RE, '') || '/';
   if (!str.startsWith('/')) str = `/${str}`;
-  str = str.toLowerCase().replace(/\/+$/, '') || '/';
+  str = str.toLowerCase();
+  let end = str.length;
+  while (end > 0 && str.charCodeAt(end - 1) === 47) end -= 1;
+  str = end > 0 ? str.slice(0, end) : '/';
   if (str === '/' || str === '/index.html') return '/';
   for (const path of ROUTE_PATHS) {
     if (path === '/') continue;
