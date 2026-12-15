@@ -13,6 +13,7 @@
 // stories fall back when Kokoro isn't ready.
 import { createKokoroAudioClient } from './kokoroAudioClient.js';
 import { Sound } from '../audio/sfx.js';
+import { ignoreExpectedError } from './telemetryService.js';
 
 export const BATTLE_HYPE_VOICE = 'am_adam';
 
@@ -33,7 +34,7 @@ export function prepareHypeAudio(rawText, options) {
 /** Pre-warms every line in the pool, best effort, without blocking the caller. */
 export function prewarmHypeLines(lines) {
   for (const line of lines || []) {
-    prepareHypeAudio(line).catch(() => {});
+    prepareHypeAudio(line).catch((err) => ignoreExpectedError('battleHypeAudioService_prewarm', err));
   }
 }
 
