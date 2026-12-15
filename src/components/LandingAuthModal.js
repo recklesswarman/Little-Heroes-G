@@ -3,8 +3,10 @@ import { renderToggleGroup } from '../utils/ariaControls.js';
 import { firebaseAuth } from '../services/firebaseAuthService.js';
 import { Sound } from '../audio/sfx.js';
 import { speakRex } from '../services/voiceService.js';
+import { renderIcon } from '../utils/icon.js';
 import { modalDialogAttrs } from '../utils/modalDialogA11y.js';
 import { escapeHtml } from '../utils/escapeHtml.js';
+import { usableHouseholdCode } from '../utils/householdHeuristics.js';
 const AVATAR_BTN_BASE_CLASS = 'landing-avatar-btn relative rounded-2xl p-1 border-3 transition-all active:scale-95 min-h-xl flex items-center justify-center';
 const AVATAR_BTN_SELECTED_CLASS = 'border-primary bg-primary/20 scale-105 shadow-md ring-2 ring-primary/50';
 const AVATAR_BTN_UNSELECTED_CLASS = 'border-surface-container-highest bg-surface-container-high hover:border-surface-bright';
@@ -86,7 +88,8 @@ export function renderLandingAuthModal() {
  */
 function renderWelcomeAuthScreen() {
   const state = store.getState();
-  const existingCode = (state.household?.syncCode || '').trim().toUpperCase();
+  // The retired shared code counts as no code: it is never shown or resumed.
+  const existingCode = usableHouseholdCode(state.household?.syncCode);
   const existingName = state.household?.name || 'My Family';
   const hasParent = Boolean(
     (state.household?.parentUser &&
@@ -114,8 +117,9 @@ function renderWelcomeAuthScreen() {
     ))
   );
 
-  const hasExistingHousehold = Boolean(!isDeviceRevoked && ((existingCode && existingCode.length >= 4) || hasParent || hasCustomHeroes));
-  const displayCode = (existingCode && existingCode.length >= 4) ? existingCode : 'HERO-8842';
+  const hasExistingHousehold = Boolean(!isDeviceRevoked && (existingCode || hasParent || hasCustomHeroes));
+  // Without a household code of its own, Resume keeps this device's heroes local-only.
+  const displayCode = existingCode || 'this device only';
   const activeAuthError = authErrorMessage || store.getAuthError();
 
   const emailSubmitLabel = isAuthLoading
@@ -178,7 +182,7 @@ function renderWelcomeAuthScreen() {
     <!-- Revocation Notice if device was logged out by parent -->
     ${isDeviceRevoked ? `
       <div class="bg-amber-500/20 border-2 border-amber-500/50 rounded-2xl p-3 text-amber-300 text-xs font-bold flex items-center gap-2.5">
-        <span class="material-symbols-outlined text-xl shrink-0">phonelink_erase</span>
+        ${renderIcon('phonelink_erase', { className: 'text-xl shrink-0' })}
         <span><strong class="font-headline font-black">Device Logged Out by Parent:</strong> This device was logged out of the household by a parent. Please enter your family sync code below or sign in to reconnect.</span>
       </div>
     ` : ''}
@@ -188,7 +192,7 @@ function renderWelcomeAuthScreen() {
       <div id="auth-error-banner" role="alert" class="bg-secondary/10 border border-secondary/40 rounded-2xl p-3.5 text-secondary-fixed text-xs font-bold flex flex-col gap-2.5 text-left">
         <div class="flex items-start justify-between gap-3">
           <div class="flex items-start gap-2.5 min-w-0 flex-1">
-            <span class="material-symbols-outlined text-base text-secondary shrink-0 mt-0.5">warning</span>
+            ${renderIcon('warning', { className: 'text-base text-secondary shrink-0 mt-0.5' })}
             <span data-auth-error-message="true" class="leading-relaxed break-words"></span>
           </div>
           ${activeAuthTab === 'google' ? `
@@ -226,7 +230,7 @@ function renderWelcomeAuthScreen() {
     <!-- Inline Success Notice (e.g. Password Reset Sent) -->
     ${authSuccessMessage ? `
       <div role="status" class="bg-emerald-500/20 border-2 border-emerald-400/50 rounded-2xl p-3 text-emerald-200 text-xs font-bold flex items-start gap-2 text-left">
-        <span class="material-symbols-outlined text-base text-emerald-300 shrink-0 mt-0.5">check_circle</span>
+        ${renderIcon('check_circle', { className: 'text-base text-emerald-300 shrink-0 mt-0.5' })}
         <span data-auth-success-message="true" class="leading-snug"></span>
       </div>
     ` : ''}
@@ -474,7 +478,7 @@ function renderCreateHouseholdScreen(parentDisplayName) {
     <!-- Top Back and Header -->
     <div class="flex items-center justify-between border-b border-surface-container-highest pb-3">
       <button id="auth-back-to-choice-btn" class="text-on-surface-variant hover:text-white font-headline text-xs font-black flex items-center gap-1 min-h-[44px] px-2 active:scale-95">
-        <span class="material-symbols-outlined text-base">arrow_back</span> Back
+        ${renderIcon('arrow_back', { className: 'text-base' })} Back
       </button>
       <span class="text-[11px] font-black uppercase tracking-wider text-primary">Family Setup</span>
       <div class="w-10"></div>
@@ -584,7 +588,7 @@ function renderJoinHouseholdScreen() {
     <!-- Top Back and Header -->
     <div class="flex items-center justify-between border-b border-surface-container-highest pb-3">
       <button id="auth-back-to-choice-btn" class="text-on-surface-variant hover:text-white font-headline text-xs font-black flex items-center gap-1 min-h-[44px] px-2 active:scale-95">
-        <span class="material-symbols-outlined text-base">arrow_back</span> Back
+        ${renderIcon('arrow_back', { className: 'text-base' })} Back
       </button>
       <span class="text-[11px] font-black uppercase tracking-widest text-tertiary-container">Device Link</span>
       <div class="w-10"></div>
@@ -624,7 +628,7 @@ function renderJoinHouseholdScreen() {
       ${joinErrorMessage ? `
         <div id="join-error-banner" role="alert" class="flex items-center justify-between gap-3 p-3.5 rounded-2xl bg-secondary/10 border border-secondary/40">
           <div class="flex items-start gap-2.5 min-w-0 flex-1 text-left">
-            <span class="material-symbols-outlined text-secondary shrink-0 mt-0.5 text-lg">warning</span>
+            ${renderIcon('warning', { className: 'text-secondary shrink-0 mt-0.5 text-lg' })}
             <p data-join-error-message="true" class="text-xs font-bold text-secondary-fixed leading-relaxed">${escapeHtml(joinErrorMessage)}</p>
           </div>
           <button
@@ -646,7 +650,7 @@ function renderJoinHouseholdScreen() {
         ${isJoinLoading ? 'disabled' : ''}
       >
         ${isJoinLoading
-          ? '<span class="material-symbols-outlined text-lg animate-spin">sync</span><span>Connecting...</span>'
+          ? `${renderIcon('sync', { className: 'text-lg animate-spin' })}<span>Connecting...</span>`
           : '<span>Connect &amp; Sync Device</span>'
         }
       </button>
@@ -723,9 +727,8 @@ export function attachLandingAuthModalListeners() {
       state.isAuthenticated = true;
       state.isHouseholdConfigured = true;
       state.householdSetupStep = 'ready';
-      if (!state.household.syncCode || state.household.syncCode.trim().length < 4) {
-        state.household.syncCode = 'HERO-8842';
-      }
+      // No usable code: resume local-only. Never assign a default household code.
+      state.household.syncCode = usableHouseholdCode(state.household.syncCode);
       store.saveState(true);
       store.notify();
     });
