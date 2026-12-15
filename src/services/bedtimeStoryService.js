@@ -21,8 +21,7 @@ import {
   generateProceduralBedtimeStory,
   generateFullBedtimeStory
 } from '../data/bedtimeStoryData.js';
-import { PETS_DATABASE } from '../data/petsData.js';
-import { findCustomPet } from '../state/customPets.js';
+import { resolvePet } from '../state/customPets.js';
 import { bedtimeIllustrationService, randomPictureSeed } from './bedtimeIllustrationService.js';
 import { sanitizeWish } from '../../shared/storyEngine/safety.js';
 import { petSpeciesFromName, buildRequest, generateBedtimeChapter } from '../../shared/storyEngine/engine.js';
@@ -32,6 +31,7 @@ import { lookForAvatarId } from '../../shared/storyEngine/avatarLook.js';
 import { sheetLook, sheetPromptFields, getCharacterReference, waitForCharacterSheet } from './characterSheetService.js';
 import { scenePromptFromPlan } from '../../shared/storyEngine/scenes.js';
 import { getServerApiBase } from './serverApi.js';
+import { resolveHeroPersonalization } from '../../shared/heroPersonalization.js';
 
 /**
  * Resolves which pet's voice should narrate bedtime stories: a parent-chosen
@@ -83,8 +83,9 @@ export function buildChildStoryContext(heroId = null, options = {}) {
   const effectiveHeroId = heroId || selectedHero.id || 'hero_1';
   const hero = heroes.find(h => h.id === effectiveHeroId) || selectedHero;
 
-  // 1. Child Profile
-  const ageTier = hero.age ? (hero.age <= 4 ? '3-4' : hero.age <= 6 ? '5-6' : '7+') : '5-6';
+  // 1. Child Profile (resolved deterministically via shared personalization resolver)
+  const personalization = resolveHeroPersonalization(hero, state.parentSettings);
+  const ageTier = personalization.ageBand;
   const level = Number(hero.level) || 1;
   const title = hero.title || (level >= 10 ? 'Grand Master Hero' : level >= 5 ? 'Brave Starlight Guardian' : 'Little Explorer');
   const streak = Number(hero.streak) || 1;
@@ -114,9 +115,10 @@ export function buildChildStoryContext(heroId = null, options = {}) {
     ? `Today in daytime adventures, ${hero.name || 'our little hero'} heroically ${summarySentence}.`
     : '';
 
-  // 3. Active Companion Pet (a Parent Studio pet, else the built-in catalog)
+  // 3. Active Companion Pet (unified pet catalog: Parent Studio pets + built-in catalog)
   const petId = String(hero.activePetId || '1');
-  const petData = findCustomPet(state.customPets, petId) || PETS_DATABASE.find(p => String(p.id) === petId || p.key === petId) || PETS_DATABASE[0];
+  const petList = typeof store.getAllPets === 'function' ? store.getAllPets() : (state.pets || state.customPets);
+  const petData = resolvePet(petList, petId);
 
   // 4. Equipped Hero Gear & Story Choices
   const resolveHeroWeapon = () => {
@@ -153,6 +155,9 @@ export function buildChildStoryContext(heroId = null, options = {}) {
       heroId: effectiveHeroId,
       name: hero.name || 'Little Hero',
       ageTier,
+      readingLevel: personalization.readingLevel,
+      interests: personalization.interests,
+      focusHabits: personalization.focusHabits,
       level,
       title,
       streak
@@ -849,6 +854,21 @@ class BedtimeStoryService {
       : (session.childContext?.gearAndChoices?.equippedWeapon?.title || session.childContext?.gearAndChoices?.equippedWeapon?.name || '');
     const magicItem = session.childContext?.gearAndChoices?.magicItem || '';
     const petBackstory = session.childContext?.activePet?.backstory || '';
+    const state = store.getState ? store.getState() : (store.state || {});
+    // Only this session's kid: never fall back to whichever kid is selected now,
+    // or a sibling's interests would leak into this story.
+    const heroRecord = (state.heroes || []).find((h) => h.id === session.heroId)
+      || (session.heroId && state.selectedHero?.id === session.heroId ? state.selectedHero : null);
+    // No live record for this kid: use the context captured for them at story start.
+    const personalization = heroRecord
+      ? resolveHeroPersonalization(heroRecord, state.parentSettings)
+      : { interests: [], focusHabits: [] };
+    const heroInterests = personalization.interests.length
+      ? personalization.interests
+      : (session.childContext?.child?.interests || []);
+    const focusHabits = personalization.focusHabits.length
+      ? personalization.focusHabits
+      : (session.childContext?.child?.focusHabits || []);
     return {
       heroName,
       heroId: session.heroId,
@@ -863,6 +883,8 @@ class BedtimeStoryService {
       ...sheetPromptFields(this.sheetLookFor(session)),
       // Parent controls: reading level, tone, pronouns, topics to avoid, research on/off, own ideas.
       ...store.getStoryRequestFields(session.heroId),
+      heroInterests,
+      focusHabits,
       realmId: realm.id,
       moralId: moral.id,
       customWish,

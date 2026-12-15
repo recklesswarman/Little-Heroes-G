@@ -1,6 +1,8 @@
 import { Sound } from '../audio/sfx.js';
 import { speakRex } from '../services/voiceService.js';
 import { store } from '../state/store.js';
+import { renderIcon } from '../utils/icon.js';
+import { announceStatus } from '../utils/ariaControls.js';
 
 let activeParticles = [];
 let animFrameId = null;
@@ -178,7 +180,7 @@ export function triggerInteractiveCelebration(particleCount = 50) {
 
         <!-- 15-Second Timed Super Hero Celebration Countdown -->
         <div class="bg-amber-400 text-amber-950 border-2 border-amber-300 font-headline text-xs sm:text-sm font-black px-3 py-2 rounded-2xl shadow-xl flex items-center gap-1">
-          <span class="material-symbols-outlined text-sm">timer</span>
+          ${renderIcon('timer', { className: 'text-sm' })}
           <span id="celebration-timer-display">${celebrationSecondsRemaining}s</span>
         </div>
       </div>
@@ -210,6 +212,9 @@ export function triggerInteractiveCelebration(particleCount = 50) {
     attachParticleInteractionListeners();
   }
 
+  // Announce celebration start milestone once (avoid announcing every 1s tick)
+  announceStatus(`Celebration started! ${CELEBRATION_DURATION_SECONDS} seconds to pop stars.`, { politeness: 'polite' });
+
   // Active 15-second countdown timer
   celebrationTimerInterval = setInterval(() => {
     celebrationSecondsRemaining--;
@@ -217,7 +222,11 @@ export function triggerInteractiveCelebration(particleCount = 50) {
     if (timerElem) {
       timerElem.textContent = `${Math.max(0, celebrationSecondsRemaining)}s`;
     }
+    if (celebrationSecondsRemaining === 5) {
+      announceStatus('5 seconds left!', { politeness: 'polite' });
+    }
     if (celebrationSecondsRemaining <= 0) {
+      announceStatus(`Celebration complete! You popped ${poppedStarsCount} stars.`, { politeness: 'polite' });
       if (celebrationTimerInterval) {
         clearInterval(celebrationTimerInterval);
         celebrationTimerInterval = null;
@@ -349,6 +358,9 @@ function popParticle(particle, clickX, clickY) {
     badge.textContent = `${poppedStarsCount} Popped!`;
     badge.classList.add('scale-125');
     setTimeout(() => badge.classList.remove('scale-125'), 150);
+  }
+  if (poppedStarsCount > 0 && poppedStarsCount % 5 === 0) {
+    announceStatus(`${poppedStarsCount} stars popped!`, { politeness: 'polite' });
   }
 
   // Spawn floating score label (+1 Star! ✨)
