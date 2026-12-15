@@ -1,4 +1,5 @@
 import { Sound } from '../audio/sfx.js';
+import { renderIcon } from '../utils/icon.js';
 
 // Curated kid-brushing songs from other channels. These are standard YouTube
 // embeds, so ads always remain possible -- that's outside what this app can
@@ -367,7 +368,7 @@ export const battleMediaController = {
     root.innerHTML = `
       <div id="battle-video-pip-player" class="w-full h-full pointer-events-none"></div>
       <button id="battle-video-pip-toggle" type="button" aria-label="Play or pause the battle song" aria-pressed="false" class="absolute bottom-1 right-1 min-w-[44px] min-h-[44px] rounded-full bg-slate-900/90 hover:bg-slate-800 border-2 border-cyan-400/80 text-amber-300 shadow-[0_0_10px_rgba(6,182,212,0.4)] flex items-center justify-center pointer-events-auto cursor-pointer active:scale-95 transition-all">
-        <span id="battle-video-pip-toggle-icon" class="material-symbols-outlined text-xl text-amber-300" style="font-variation-settings: 'FILL' 1;">play_arrow</span>
+        ${renderIcon('play_arrow', { id: 'battle-video-pip-toggle-icon', className: 'text-xl text-amber-300', filled: true })}
       </button>
     `;
     const toggleBtn = document.getElementById('battle-video-pip-toggle');

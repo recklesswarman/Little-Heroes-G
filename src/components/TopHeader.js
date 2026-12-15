@@ -4,6 +4,7 @@ import { escapeHtml } from '../utils/escapeHtml.js';
 import { safeImageUrl } from '../utils/safeImageUrl.js';
 import { walletService } from '../services/walletService.js';
 import { CURRENCIES } from '../../shared/ledger/currencies.js';
+import { renderIcon } from '../utils/icon.js';
 import { renderToggleButton } from '../utils/ariaControls.js';
 import { getActiveNavTarget } from '../routing/routeManifest.js';
 
@@ -61,7 +62,7 @@ export function renderTopHeader() {
             <span id="header-hero-name" class="block font-headline text-xs sm:text-sm md:text-base font-black text-secondary leading-tight truncate max-w-[72px] sm:max-w-[110px] md:max-w-[160px]">${escapeHtml(hero.name)}</span>
           </div>
           <span class="hidden sm:inline-flex items-center shrink-0">
-            <span class="material-symbols-outlined text-sm text-on-surface-variant">expand_more</span>
+            ${renderIcon('expand_more', { className: 'text-sm text-on-surface-variant' })}
           </span>
         </button>
 
@@ -74,7 +75,7 @@ export function renderTopHeader() {
             ? 'bg-emerald-500/20 text-emerald-300 border-emerald-400 ring-2 ring-emerald-400/80 ring-offset-1 ring-offset-surface'
             : 'bg-surface-container hover:bg-surface-bright text-emerald-400 border-emerald-400/50'
         }">
-          <span class="material-symbols-outlined text-[18px] sm:text-[20px] leading-none" style="font-variation-settings: 'FILL' ${isHeroHQActive ? '1' : '0'};">home</span>
+          ${renderIcon('home', { className: 'text-[18px] sm:text-[20px] leading-none', style: `font-variation-settings: 'FILL' ${isHeroHQActive ? '1' : '0'};` })}
           <span class="font-headline text-xs font-black text-emerald-400 hidden lg:inline">HQ</span>
         </button>
         `
@@ -98,12 +99,12 @@ export function renderTopHeader() {
         <!-- Unified Dual-Currency Pill (Gold Points shown at sm+ here and in dashboard hero strip on phones) -->
         <div id="header-currency-pill" class="flex items-center bg-surface-container-high rounded-full px-1.5 min-[375px]:px-2 py-1 sm:px-2.5 sm:py-1.5 border-2 border-secondary-container/70 gap-1 sm:gap-2 shadow-xs shrink-0 min-h-[36px]">
           <div title="Gold Points: Used for Real-Life Rewards (Needs Parent Approval)" role="group" aria-label="Gold Points" class="hidden sm:flex items-center gap-1 shrink-0">
-            <span class="material-symbols-outlined text-tertiary text-sm sm:text-base md:text-lg leading-none" style="font-variation-settings: 'FILL' 1;">star</span>
+            ${renderIcon('star', { className: 'text-tertiary text-sm sm:text-base md:text-lg leading-none', filled: true })}
             <span id="header-points" class="font-headline text-xs sm:text-sm font-black text-tertiary leading-none">${escapeHtml(pointsDisplay)}</span>
           </div>
           <span aria-hidden="true" class="hidden sm:inline-block w-px h-3.5 bg-outline-variant/60 shrink-0"></span>
           <div title="Habit Coins: Earned from all in-app quests & games" role="group" aria-label="Habit Coins" class="flex items-center gap-1 shrink-0">
-            <span class="material-symbols-outlined text-secondary animate-coin text-sm sm:text-base md:text-lg leading-none" style="font-variation-settings: 'FILL' 1;">monetization_on</span>
+            ${renderIcon('monetization_on', { className: 'text-secondary animate-coin text-sm sm:text-base md:text-lg leading-none', filled: true })}
             <span id="header-coins" class="font-headline text-xs sm:text-sm font-black text-secondary leading-none">${escapeHtml(coinsDisplay)}</span>
           </div>
         </div>
@@ -117,9 +118,7 @@ export function renderTopHeader() {
           ariaLabel: 'Toggle Sound',
           className: 'bg-surface-container text-on-surface-variant rounded-xl w-11 h-11 min-w-[44px] min-h-[44px] chunky-btn-sm border-surface-container-low hover:bg-surface-bright active:scale-95 flex items-center justify-center transition-all shrink-0',
           content: `
-          <span class="material-symbols-outlined text-[18px] sm:text-[20px] ${isMuted ? 'text-error' : 'text-primary'}" style="font-variation-settings: 'FILL' 1;">
-            ${isMuted ? 'volume_off' : 'volume_up'}
-          </span>
+          ${renderIcon(isMuted ? 'volume_off' : 'volume_up', { className: `text-[18px] sm:text-[20px] ${isMuted ? 'text-error' : 'text-primary'}`, filled: true })}
         `
         })}
 
@@ -130,7 +129,7 @@ export function renderTopHeader() {
             ? 'bg-secondary/20 text-secondary border-secondary ring-2 ring-secondary/80 ring-offset-1 ring-offset-surface'
             : 'bg-surface-container-highest text-secondary hover:text-inverse-surface border-secondary/40 hover:bg-surface-bright'
         }">
-          <span class="material-symbols-outlined text-xl sm:text-2xl" aria-hidden="true" style="font-variation-settings: 'FILL' 1;">settings</span>
+          ${renderIcon('settings', { className: 'text-xl sm:text-2xl', filled: true })}
         </button>
       </div>
     </header>
