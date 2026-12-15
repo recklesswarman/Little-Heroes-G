@@ -178,6 +178,12 @@ node scratch/verify_cloudflare_worker_origin.mjs
 - Self-hosted (Pi) jobs never run for pull requests.
 - Local check (also part of `npm test`): `node scratch/verify_workflow_permissions.mjs`.
 
+## Household Codes (no shared default)
+
+- A device with no household code has **no household**: it never gets a default code and never joins, syncs to or links to one. With local heroes/progress it runs local-only (`syncCode` is `''`); otherwise it shows the sign-in wall, or the create-or-join choice for a signed-in parent. It reaches the cloud only after the parent creates a household (fresh `HERO-XXXXXXXX` from `generateHouseholdCode()`) or joins one by code.
+- `HERO-8842` was once that shared default and put unrelated families in one household. It is listed in `RETIRED_SHARED_HOUSEHOLD_CODES` (`src/utils/householdHeuristics.js`, and the ledger's copy in `functions-ledger/src/auth.ts`). A stored copy counts as no household (`usableHouseholdCode()` returns `''`); the ledger refuses new members, invites and creation for it, while existing member docs stay.
+- Never write `|| 'HERO-…'` or similar literal fallbacks for a household code. `scratch/verify_no_shared_household_fallback.mjs` fails on them.
+
 ## Testing Conventions
 
 - `scratch/run_all_tests.js` automatically discovers any `scratch/verify_*`, `scratch/test_*`, or `scratch/adversarial_*` script (`.js`, `.mjs`, or `.cjs`) in deterministic sorted order—do **not** edit `scratch/run_all_tests.js` when adding a new default test. Only add an entry to `EXCLUDED_TEST_FILES` in `scratch/run_all_tests.js` if a new script requires Firebase emulators, Playwright/CDP, or live network endpoints.
