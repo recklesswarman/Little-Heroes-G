@@ -1,4 +1,5 @@
 import { Sound } from '../audio/sfx.js';
+import { ignoreExpectedError } from './telemetryService.js';
 import { renderIcon, renderIconButton } from '../utils/icon.js';
 
 // Curated kid-brushing songs from other channels. These are standard YouTube
@@ -130,7 +131,9 @@ function setMuted(muted) {
     } else {
       battleVideoPlayer?.unMute?.();
     }
-  } catch { /* player not ready yet; onReady will apply isMuted */ }
+  } catch (err) {
+    ignoreExpectedError('battleMediaController.setMuted', err);
+  }
   syncMuteButtonUi();
   if (isMuted) {
     startStandInRhythmIfWanted();
@@ -151,10 +154,14 @@ function destroyBattleVideoPipDomAndPlayer() {
   clearYouTubeApiLoadTimeout();
   try {
     battleVideoPlayer?.stopVideo?.();
-  } catch { /* already stopped */ }
+  } catch (err) {
+    ignoreExpectedError('battleMediaController.stopVideo', err);
+  }
   try {
     battleVideoPlayer?.destroy?.();
-  } catch { /* already gone */ }
+  } catch (err) {
+    ignoreExpectedError('battleMediaController.destroyPlayer', err);
+  }
   battleVideoPlayer = null;
   battleVideoCurrentId = null;
   isPipMounted = false;
@@ -218,7 +225,7 @@ function ensureYouTubeApiLoaded(onReady, onFail) {
     : null;
   const readyWrapper = () => {
     if (foreignCallback) {
-      try { foreignCallback(); } catch { /* ignore */ }
+      try { foreignCallback(); } catch (err) { ignoreExpectedError('battleMediaController.foreignReadyCallback', err); }
     }
     succeed();
   };
@@ -244,7 +251,7 @@ function ensureYouTubeApiLoaded(onReady, onFail) {
       : null;
     const errorWrapper = (err) => {
       if (foreignOnError) {
-        try { foreignOnError(err); } catch { /* ignore */ }
+        try { foreignOnError(err); } catch (cbErr) { ignoreExpectedError('battleMediaController.foreignErrorCallback', cbErr); }
       }
       if (typeof existingScript.remove === 'function') existingScript.remove();
       fail();
@@ -264,7 +271,9 @@ function createBattleVideoPlayer() {
   const attemptId = youtubeApiLoadAttemptId;
   try {
     battleVideoPlayer?.destroy?.();
-  } catch { /* already gone */ }
+  } catch (err) {
+    ignoreExpectedError('battleMediaController.destroyPreviousPlayer', err);
+  }
   try {
     battleVideoPlayer = new window.YT.Player('battle-video-pip-player', {
       videoId: battleVideoCurrentId,
@@ -286,7 +295,9 @@ function createBattleVideoPlayer() {
             } else {
               player?.unMute?.();
             }
-          } catch { /* ignore */ }
+          } catch (err) {
+            ignoreExpectedError('battleMediaController.applyInitialMute', err);
+          }
         },
         onError: () => {
           if (!isPipMounted || attemptId !== youtubeApiLoadAttemptId) return;
@@ -383,7 +394,7 @@ function togglePipPlayback() {
     musicEnabled = false;
     isPipPlaying = false;
     Sound.stopBattleRhythm();
-    try { battleVideoPlayer?.pauseVideo?.(); } catch { /* ignore */ }
+    try { battleVideoPlayer?.pauseVideo?.(); } catch (err) { ignoreExpectedError('battleMediaController.pauseVideo', err); }
     syncPipToggleIcon(false);
     syncRhythmToggleIcon();
   } else {
@@ -399,7 +410,7 @@ function togglePipPlayback() {
     Sound.stopBattleRhythm();
     // Called straight from the tap, so playVideo() runs inside the user gesture
     // and is allowed to start sound even where autoplay was blocked.
-    try { battleVideoPlayer.playVideo(); } catch { /* ignore */ }
+    try { battleVideoPlayer.playVideo(); } catch (err) { ignoreExpectedError('battleMediaController.playVideo', err); }
     syncPipToggleIcon(true);
     syncRhythmToggleIcon();
   }
@@ -410,12 +421,12 @@ function togglePipPlayback() {
 // under, or talking over, the music. A no-op whenever no PiP song is playing.
 function duckBattleVideoForHype() {
   if (isMuted) return;
-  try { battleVideoPlayer?.setVolume?.(BATTLE_VIDEO_DUCK_VOLUME); } catch { /* PiP song not playing */ }
+  try { battleVideoPlayer?.setVolume?.(BATTLE_VIDEO_DUCK_VOLUME); } catch (err) { ignoreExpectedError('battleMediaController.duckVolume', err); }
 }
 
 function restoreBattleVideoVolume() {
   if (isMuted) return;
-  try { battleVideoPlayer?.setVolume?.(BATTLE_VIDEO_NORMAL_VOLUME); } catch { /* PiP song not playing */ }
+  try { battleVideoPlayer?.setVolume?.(BATTLE_VIDEO_NORMAL_VOLUME); } catch (err) { ignoreExpectedError('battleMediaController.restoreVolume', err); }
 }
 
 if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
@@ -536,7 +547,7 @@ export const battleMediaController = {
       userPausedPip = false;
       if (isPipMounted && !isMuted && battleVideoPlayer && typeof battleVideoPlayer.playVideo === 'function') {
         Sound.stopBattleRhythm();
-        try { battleVideoPlayer.playVideo(); } catch { /* ignore */ }
+        try { battleVideoPlayer.playVideo(); } catch (err) { ignoreExpectedError('battleMediaController.togglePlayVideo', err); }
         syncPipToggleIcon(true);
       } else {
         // No PiP, muted PiP, or its player isn't created yet: the rhythm plays
@@ -548,7 +559,7 @@ export const battleMediaController = {
       isPipPlaying = false;
       Sound.stopBattleRhythm();
       if (isPipMounted) {
-        try { battleVideoPlayer?.pauseVideo?.(); } catch { /* ignore */ }
+        try { battleVideoPlayer?.pauseVideo?.(); } catch (err) { ignoreExpectedError('battleMediaController.togglePauseVideo', err); }
         syncPipToggleIcon(false);
       }
     }
