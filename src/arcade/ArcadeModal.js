@@ -15,11 +15,18 @@ import { Sound } from '../audio/sfx.js';
 import { speakCompanion, stopCompanionAudio } from '../services/voiceService.js';
 import { escapeHtml } from '../utils/escapeHtml.js';
 import confetti from 'canvas-confetti';
+import {
+  initModalDialogA11y,
+  captureOpenerForExternalModal,
+  syncModalDialogA11y,
+  registerModalDismissHandler
+} from '../utils/modalDialogA11y.js';
 
 import { StarlightRunnerGame } from './StarlightRunnerGame.js';
 import { GermBustersGame } from './GermBustersGame.js';
 import { BubbleCannonGame } from './BubbleCannonGame.js';
 import { MazeExplorerGame } from './MazeExplorerGame.js';
+import { renderIcon, renderIconButton } from '../utils/icon.js';
 
 export const ARCADE_GAMES_METADATA = {
   starlight_runner: {
@@ -64,6 +71,9 @@ export const ARCADE_GAMES_METADATA = {
   }
 };
 
+// The open arcade dialog, so Escape can act like its own Exit / Back button.
+let activeArcadeModal = null;
+
 export class ArcadeModal {
   static SCREEN_TIME_TICK_MS = 60000;
 
@@ -92,6 +102,8 @@ export class ArcadeModal {
   }
 
   open() {
+    initModalDialogA11y();
+    this.dialogOpener = captureOpenerForExternalModal();
     // Check bedtime curfew / screen time lock first!
     if (store.isScreenTimeLocked && store.isScreenTimeLocked(this.hero)) {
       this.renderCurfewLockModal();
@@ -141,6 +153,8 @@ export class ArcadeModal {
       this.modalEl.parentNode.removeChild(this.modalEl);
     }
     this.modalEl = null;
+    if (activeArcadeModal === this) activeArcadeModal = null;
+    syncModalDialogA11y();
     Sound.click();
     store.notify();
   }
@@ -151,6 +165,12 @@ export class ArcadeModal {
 
     const root = document.createElement('div');
     root.id = 'arcade-modal-root';
+    root.setAttribute('role', 'dialog');
+    root.setAttribute('aria-modal', 'true');
+    root.setAttribute('aria-label', 'Arcade game');
+    root.setAttribute('data-modal-id', 'arcade');
+    root.setAttribute('data-modal-initial-focus', 'dialog');
+    root.setAttribute('tabindex', '-1');
     root.className = 'fixed inset-0 z-50 bg-[#09141e]/95 backdrop-blur-md flex items-center justify-center p-4 animate-fade-in select-none';
 
     const lockMsg = store.getScreenTimeLockMessage ? store.getScreenTimeLockMessage(this.hero) : 'Time for bedtime!';
@@ -178,6 +198,8 @@ export class ArcadeModal {
 
     document.body.appendChild(root);
     this.modalEl = root;
+    activeArcadeModal = this;
+    syncModalDialogA11y({ externalOpener: this.dialogOpener });
 
     const closeBtn = root.querySelector('#curfew-close-btn');
     if (closeBtn) {
@@ -193,6 +215,12 @@ export class ArcadeModal {
 
     const root = document.createElement('div');
     root.id = 'arcade-modal-root';
+    root.setAttribute('role', 'dialog');
+    root.setAttribute('aria-modal', 'true');
+    root.setAttribute('aria-label', 'Arcade game');
+    root.setAttribute('data-modal-id', 'arcade');
+    root.setAttribute('data-modal-initial-focus', 'dialog');
+    root.setAttribute('tabindex', '-1');
     root.className = 'fixed inset-0 z-50 bg-[#09141e]/98 backdrop-blur-md flex flex-col animate-fade-in select-none';
 
     const petName = this.activePet ? escapeHtml(this.activePet.name) : 'Companion';
@@ -205,7 +233,7 @@ export class ArcadeModal {
         
         <!-- Left: Exit Button -->
         <button id="arcade-exit-btn" class="bg-surface-container hover:bg-surface-bright text-on-surface-variant font-headline text-xs font-black px-3.5 py-2 rounded-xl border border-surface-container-highest flex items-center gap-1.5 chunky-btn-sm active:scale-95">
-          <span class="material-symbols-outlined text-base">arrow_back</span>
+          ${renderIcon('arrow_back', { className: 'text-base' })}
           <span class="hidden sm:inline">Exit</span>
         </button>
 
@@ -227,19 +255,15 @@ export class ArcadeModal {
           </button>
 
           <!-- Audio Mute Toggle -->
-          <button id="arcade-sound-btn" class="bg-surface-container hover:bg-surface-bright p-2 rounded-xl border border-surface-container-highest text-inverse-surface flex items-center justify-center active:scale-95" title="Toggle Sound">
-            <span class="material-symbols-outlined text-base">${this.isMuted ? 'volume_off' : 'volume_up'}</span>
-          </button>
+          ${renderIconButton({ icon: this.isMuted ? 'volume_off' : 'volume_up', label: 'Toggle Sound', id: 'arcade-sound-btn', className: 'bg-surface-container hover:bg-surface-bright p-2 rounded-xl border border-surface-container-highest text-inverse-surface flex items-center justify-center active:scale-95', title: 'Toggle Sound', iconClass: 'text-base' })}
 
           <!-- Pause Button -->
-          <button id="arcade-pause-btn" class="bg-surface-container hover:bg-surface-bright p-2 rounded-xl border border-surface-container-highest text-inverse-surface flex items-center justify-center active:scale-95" title="Pause Game">
-            <span class="material-symbols-outlined text-base">pause</span>
-          </button>
+          ${renderIconButton({ icon: 'pause', label: 'Pause Game', id: 'arcade-pause-btn', className: 'bg-surface-container hover:bg-surface-bright p-2 rounded-xl border border-surface-container-highest text-inverse-surface flex items-center justify-center active:scale-95', title: 'Pause Game', iconClass: 'text-base' })}
         </div>
       </header>
 
       <!-- Main Canvas Viewport Container -->
-      <main id="arcade-viewport" class="relative flex-1 w-full flex items-center justify-center p-2 sm:p-4 overflow-hidden">
+      <div id="arcade-viewport" class="relative flex-1 w-full flex items-center justify-center p-2 sm:p-4 overflow-hidden">
         <canvas id="arcade-canvas" class="block rounded-2xl shadow-2xl border-2 border-secondary/30 touch-none max-w-full max-h-full"></canvas>
 
         <!-- Overlays (Pause, Game Over) -->
@@ -272,11 +296,13 @@ export class ArcadeModal {
         <div id="arcade-touch-controls" class="absolute bottom-4 left-0 right-0 px-6 flex justify-between items-center pointer-events-none z-10">
           <!-- Populated if game requires explicit buttons -->
         </div>
-      </main>
+      </div>
     `;
 
     document.body.appendChild(root);
     this.modalEl = root;
+    activeArcadeModal = this;
+    syncModalDialogA11y({ externalOpener: this.dialogOpener });
 
     this.bindModalEvents();
   }
@@ -642,3 +668,13 @@ export class ArcadeModal {
     }
   }
 }
+
+// Escape does what the on-screen Exit (or curfew Back) button does: a round in
+// progress still ends through handleGameOver so the coins earned are kept.
+registerModalDismissHandler('arcade', () => {
+  const root = activeArcadeModal?.modalEl;
+  const btn = root?.querySelector?.('#curfew-close-btn, #arcade-exit-btn');
+  if (!btn) return false;
+  btn.click();
+  return true;
+});

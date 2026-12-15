@@ -16,6 +16,7 @@
 
 import { serverApiUrl } from './serverApi.js';
 import { DOMAIN_SUBCOLLECTIONS } from '../../shared/domainSync.js';
+import { ignoreExpectedError } from './telemetryService.js';
 
 export const WATCHED_CHURN_STREAMS = Object.freeze([
   'wallets',
@@ -183,12 +184,12 @@ export function createStreamLifecycleMonitor({
       : (waitUntilReady > 0 ? waitUntilReady : cfg.flushDebounceMs);
 
     if (delayMs === 0 && pendingQueue.length >= cfg.maxBatchSize) {
-      flushTelemetry().catch(() => {});
+      flushTelemetry().catch((err) => ignoreExpectedError('stream_telemetry_flush_batch', err));
       return;
     }
     flushTimer = setTimeout(() => {
       flushTimer = null;
-      flushTelemetry().catch(() => {});
+      flushTelemetry().catch((err) => ignoreExpectedError('stream_telemetry_flush_timer', err));
     }, delayMs);
     if (typeof flushTimer?.unref === 'function') {
       flushTimer.unref();
@@ -257,8 +258,8 @@ export function createStreamLifecycleMonitor({
       if (typeof token === 'string' && token.trim()) {
         return `Bearer ${token.trim()}`;
       }
-    } catch {
-      // Proceed without auth header; server will reject cleanly if auth is required
+    } catch (err) {
+      ignoreExpectedError('stream_telemetry_auth_header_unavailable', err);
     }
     return null;
   }
@@ -334,7 +335,7 @@ export function createStreamLifecycleMonitor({
       recoverDegradedStreams('online');
       backendUnavailableUntil = 0;
       if (pendingQueue.length > 0) {
-        flushTelemetry().catch(() => {});
+        flushTelemetry().catch((err) => ignoreExpectedError('stream_telemetry_flush_online', err));
       }
     };
     visibilityListener = () => {
@@ -412,7 +413,7 @@ export function createStreamLifecycleMonitor({
 
     const detachCurrent = () => {
       if (typeof unsub === 'function') {
-        try { unsub(); } catch { /* ignore */ }
+        try { unsub(); } catch (err) { ignoreExpectedError('stream_supervisor_unsub', err); }
       }
       unsub = null;
     };
@@ -434,7 +435,7 @@ export function createStreamLifecycleMonitor({
         syncStateMap();
         try {
           onStateChange?.(nextStatus, detail);
-        } catch { /* ignore */ }
+        } catch (err) { ignoreExpectedError('stream_supervisor_state_callback', err); }
       } else {
         syncStateMap();
       }
@@ -498,7 +499,7 @@ export function createStreamLifecycleMonitor({
 
         try {
           onError?.(err);
-        } catch { /* ignore */ }
+        } catch (cbErr) { ignoreExpectedError('stream_supervisor_error_callback', cbErr); }
 
         if (consecutiveErrors <= maxRetries) {
           setStatus('reconnecting', { err, errorCode, attempt: consecutiveErrors });
@@ -517,7 +518,7 @@ export function createStreamLifecycleMonitor({
             typeof beforeReconnect === 'function'
           ) {
             clearRetry();
-            reconnectNow({ resetCircuit: false, trigger: 'permission_denied_immediate' }).catch(() => {});
+            reconnectNow({ resetCircuit: false, trigger: 'permission_denied_immediate' }).catch((reconnectErr) => ignoreExpectedError('stream_supervisor_immediate_reconnect', reconnectErr));
           } else {
             const delayMs = computeBackoffMs(consecutiveErrors, baseDelayMs, maxDelayMs);
             clearRetry();
@@ -561,8 +562,9 @@ export function createStreamLifecycleMonitor({
         reconnectingInFlight = true;
         try {
           await beforeReconnect();
-        } catch {
+        } catch (err) {
           // Proceed to attach attempt; if still unauthorized, handleErr tracks retries
+          ignoreExpectedError('stream_supervisor_before_reconnect', err);
         } finally {
           reconnectingInFlight = false;
         }

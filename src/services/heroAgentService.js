@@ -1,24 +1,17 @@
-import { getApp } from "firebase/app";
-import { getFunctions, httpsCallable } from "firebase/functions";
-import { auth, ensureAuthReady, functions as existingFunctions } from "../config/firebase.js";
-import { signInAnonymously } from "firebase/auth";
 import { speakCompanion } from "./voiceService.js";
 import { store } from "../state/store.js";
-import { PATH_OF_VALOR_WAYPOINTS } from "../data/worldMapData.js";
+import { registerCatalog } from "../state/storeCatalogs.js";
+import * as worldMapMod from "../data/worldMapData.js";
+import * as dynamicWaypointsMod from "../utils/dynamicWaypoints.js";
 import { getPetById, PETS_DATABASE } from "../data/petsData.js";
+
+// Register the whole module: the store also reads SECRET_SHRINES from this catalog.
+registerCatalog("worldMap", worldMapMod);
+registerCatalog("dynamicWaypoints", dynamicWaypointsMod);
 import { askRexAgent, applyRexActions } from './rexAgentClient.js';
 import { rexUrl } from "./serverApi.js";
 import { guardOutgoingMessage, guardRexData, guardReplyText, guardTextField, householdAvoidTopics, logServerSafetyEvents, admitCompanionTurn } from './companionSafety.js';
-
-// Initialize functions using centralized configuration with explicit us-central1 region
-let functions = existingFunctions;
-if (!functions) {
-  try {
-    functions = getFunctions(getApp(), "us-central1");
-  } catch {
-    functions = getFunctions();
-  }
-}
+import { ignoreExpectedError } from './telemetryService.js';
 
 // ── AGY Rex microservice URL ──────────────────────────────────────────────────
 // In development, VITE_AGY_REX_URL can point at a local uvicorn server (python main.py).
@@ -85,7 +78,7 @@ export function buildAppState(heroId) {
 
   // Quest progress snapshot derived from live per-hero daily task completions
   // (the same per-child waypoints the World Adventure Map shows today)
-  const waypoints = store.getDynamicWaypoints?.(hero) || PATH_OF_VALOR_WAYPOINTS;
+  const waypoints = store.getDynamicWaypoints?.(hero) || worldMapMod.PATH_OF_VALOR_WAYPOINTS;
   const completedQuestIds = waypoints
     .filter(wp => (store.getTaskCompletionsToday?.(wp.choreId || wp.choreKey, effectiveHeroId) || []).length > 0)
     .map(wp => wp.id);
@@ -239,13 +232,24 @@ export async function talkToRexAGY(message, heroId = null, petId = null) {
     if (!householdCode) {
       throw new Error("No active household code for chatWithPet");
     }
-    const user = (await ensureAuthReady?.()) || auth?.currentUser || null;
-    if (!user && auth) {
-      try { await signInAnonymously(auth); } catch {}
+    const [fb, { httpsCallable }] = await Promise.all([
+      import("../config/firebase.js"),
+      import("firebase/functions")
+    ]);
+    const user = (await fb.ensureAuthReady?.()) || fb.auth?.currentUser || null;
+    if (!user && fb.auth) {
+      try {
+        const { signInAnonymously } = await import("firebase/auth");
+        await signInAnonymously(fb.auth);
+      } catch (err) {
+        ignoreExpectedError('anonymous sign-in failed; the auth check below throws a clear error', err);
+      }
     }
-    if (auth && !auth.currentUser) {
+    if (fb.auth && !fb.auth.currentUser) {
       throw new Error("Firebase auth required for chatWithPet");
     }
+    const functions = await fb.getFirebaseFunctions("us-central1");
+    if (!functions) throw new Error("Firebase Functions unavailable");
     const isToddler = store.isEasyMode?.() ?? true;
     const chatWithPetFn = httpsCallable(functions, "chatWithPet");
     const now = new Date();

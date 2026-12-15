@@ -1,9 +1,10 @@
 import { secureRandomInteger } from '../utils/secureRandom.js';
-import { app, isFirebaseAvailable } from '../config/firebase.js';
+import { app, isFirebaseAvailable, isNodeOfflineMode } from '../config/firebase.js';
 import { generate3DIcon } from '../utils/graphicsGenerator.js';
 import { THREE_D_ASSETS, getThreeDAssetsByCategory, matchBestThreeDAsset } from '../data/threeDAssetCatalog.js';
 import { serverApiUrl } from './serverApi.js';
 import { safeIconName } from '../data/materialIconSubset.js';
+import { reportError } from './telemetryService.js';
 
 class FirebaseAILogicService {
   constructor() {
@@ -14,7 +15,8 @@ class FirebaseAILogicService {
   }
 
   async init() {
-    if (!isFirebaseAvailable || !app) {
+    // Firebase AI Logic has no emulator: under Node tests it would call live Vertex AI.
+    if (!isFirebaseAvailable || !app || isNodeOfflineMode) {
       console.log("Firebase AI Logic running in intelligent local offline mode");
       return;
     }
@@ -200,7 +202,7 @@ class FirebaseAILogicService {
    * unavailable, rate-limited, or fails.
    */
   async resolveItemGraphic({ iconPrompt, icon, colorTheme, label, referenceImages, seed }) {
-    try { this._phaseHandler?.('painting'); } catch { /* the UI hook must never break generation */ }
+    try { this._phaseHandler?.('painting'); } catch (err) { reportError(err, { service: 'firebaseAILogicService', op: 'phaseHandler.painting', severity: 'warning' }); }
     const image = await this.generateCloudflareImage({
       prompt: iconPrompt,
       referenceImages: referenceImages || this._activeRefs || undefined,

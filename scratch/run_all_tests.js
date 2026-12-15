@@ -13,6 +13,7 @@ const testFiles = [
   'scratch/verify_item_pictures.mjs',
   'scratch/verify_domain_split_client.mjs',
   'scratch/verify_domain_sync_merge.mjs',
+  'scratch/verify_dirty_domain_single_pass_sync.mjs',
   'scratch/verify_domain_task_logs_bound.mjs',
   'scratch/verify_stripped_save_balances.mjs',
   'scratch/verify_single_hero_copy.mjs',
@@ -33,6 +34,7 @@ const testFiles = [
   'scratch/verify_chore_photo_preserves_aspect_ratio.js',
   'scratch/verify_multi_kid_hygiene_isolation.js',
   'scratch/verify_auth_household_restoration.js',
+  'scratch/verify_no_shared_household_fallback.mjs',
   'scratch/verify_email_auth_and_pwa_errors.mjs',
   'scratch/verify_realtime_sync_and_device_revocation.js',
   'scratch/verify_live_rex_companion.js',
@@ -164,6 +166,8 @@ const testFiles = [
   // Rex function calling (/api/rex/agent) and the Sunday parent report (ntfy):
   'scratch/verify_rex_function_calling_and_weekly_report.mjs',
   'scratch/verify_rex_path_of_valor_and_pet_vitals.mjs',
+  'scratch/verify_rex_inline_context_benchmark.mjs',
+  'scratch/verify_rex_snapshot_hardening.mjs',
   'scratch/verify_fridge_calendar_rex_live_and_story_refs.mjs',
   'scratch/verify_hq_pen_models.mjs',
   // School breakfast/lunch (MealViewer), meal planner, its API, fridge card and lunch alert:
@@ -182,6 +186,7 @@ const testFiles = [
   'scratch/verify_picture_pose_check.mjs',
   'scratch/verify_page_weight.mjs',
   'scratch/verify_lazy_views.mjs',
+  'scratch/verify_bundle_budget.mjs',
   'scratch/verify_sheet_refresh.mjs',
   'scratch/verify_story_eval.mjs',
   'scratch/verify_friend_names.mjs',
@@ -194,6 +199,7 @@ const testFiles = [
   // Pi voices: Kokoro bedtime story voice with words lighting up, Moonshine fast reading check:
   'scratch/verify_pi_voice_extras.mjs',
   'scratch/verify_battle_hype_voice.mjs',
+  'scratch/verify_kokoro_audio_client.mjs',
   // Screen checks on the Pi after each deploy (Fridge Display + kid screens, Playwright):
   'scratch/verify_pi_screen_checks.mjs',
   // Fridge mode toggle in the header (tablets become the Fridge Display, saved per device):
@@ -207,6 +213,8 @@ const testFiles = [
   'scratch/verify_ledger_bug_repro.mjs',
   // Phase 1: Shared ledger core (curves, ids, double-entry planner, no-float check, functions-ledger sync):
   'scratch/verify_ledger_core.mjs',
+  // Canonical task alias groups match the old local copies for every caller (PR #365):
+  'scratch/verify_task_alias_old_vs_new.mjs',
   'scratch/verify_ledger_core_sync.mjs',
   'scratch/verify_fallback_micro_quests_sync.mjs',
   // Phase 3: Client wallet service, ledger write paths, outbox, per-kid HQ & static balance-mutation guard:
@@ -217,6 +225,8 @@ const testFiles = [
   'scratch/verify_ledger_parity.mjs',
   // Phase 6: One canonical App Hosting link, retired-host redirects, Pi kiosk URL & cache headers:
   'scratch/verify_phase6_one_link.mjs',
+  // Shared ARIA dialog controller & 10 modal WCAG 2.2 Level A checks:
+  'scratch/verify_modal_dialog_a11y.mjs',
   // Progressive quest-first starter dashboard & milestone-gated unlock:
   'scratch/verify_progressive_starter_dashboard.mjs',
   // Backend health probes (/readyz, /health) and global error boundaries:
@@ -243,6 +253,8 @@ const testFiles = [
   'scratch/verify_canvas_helpers.mjs',
   // Fail-closed safety moderation and structured fallback telemetry across all 5 modules:
   'scratch/verify_fail_closed_safety_telemetry.mjs',
+  // Icon accessibility guard (aria-hidden on decorative Material Symbols + aria-label on icon-only buttons):
+  'scratch/verify_icon_accessibility.mjs',
   // Server-managed co-parent invites and automatic email discovery:
   'scratch/verify_coparent_invites.mjs',
   // Structured usage logs and threshold ntfy alerts across all 5 runtimes:
@@ -269,6 +281,8 @@ const testFiles = [
   'scratch/verify_form_field_and_image_helpers.mjs',
   // Shared vanilla JS ARIA primitives with roving tabindex:
   'scratch/verify_aria_controls.mjs',
+  // Shared persistent live-region announcer (WCAG 2.2 SC 4.1.3):
+  'scratch/verify_aria_live_regions.mjs',
   // Per-hero personalization profile & closed-loop report steering:
   'scratch/verify_per_hero_personalization_and_steering.mjs',
   // Shared sensor permission service with pre-flight primers & recovery (Toothbrush Battle + Chore Photo Proof):
@@ -279,10 +293,16 @@ const testFiles = [
   'scratch/verify_label_in_name.mjs',
   // Guided first-visit hero setup wizard & inline profile editing:
   'scratch/verify_onboarding_and_inline_profile_edit.mjs',
+  // First-party error telemetry beacon, reportError helper, and silent-catch lint guard:
+  'scratch/verify_error_telemetry.mjs',
   // Sanctuary hub consolidation, unified 4-slot gear state, legacy redirects & ProfileView theme dedup:
   'scratch/verify_sanctuary_hub_and_gear_consolidation.mjs',
   // Client-side per-child adaptive mastery engine and spaced-repetition router:
   'scratch/verify_adaptive_mastery_engine.mjs',
+  // Unified async state, Shop catalog lookup & affordability, & Fridge Display resilience:
+  'scratch/verify_unified_async_catalog_feedback.mjs',
+  // Habit-first dashboard reorder, duplicate removal, and mobile Hero HQ header button:
+  'scratch/verify_dashboard_habit_first.mjs',
   // Raspberry Pi systemd OnFailure alerts, strict exits, fridge kiosk supervision & deploy hardening:
   'scratch/verify_pi_alerts_and_strict_exits.mjs',
   // Subagent auth, hero ownership, and pre-AI cooldown hardening:
@@ -290,10 +310,46 @@ const testFiles = [
   // Parallel fridge, calendar, and household fetches + in-flight deduplication:
   'scratch/verify_parallel_fetches.mjs',
   // Opt-in PR previews ("preview" label) and channel cleanup on close:
-  'scratch/verify_pr_preview_opt_in.mjs'
+  'scratch/verify_pr_preview_opt_in.mjs',
+  // Read-only workflow token defaults; write access only in the jobs that publish:
+  'scratch/verify_workflow_permissions.mjs',
+  // Nightly security fix only reports alerts as fixed once npm audit agrees:
+  'scratch/verify_security_remediate_audit.mjs',
+  // Accessibility: shared semantic accent button & badge contrast utilities (WCAG 2.2 SC 1.4.3):
+  'scratch/verify_accent_button_contrast.mjs',
+  // Authoritative household bootstrap & full passkey lifecycle:
+  'scratch/verify_passkey_lifecycle.mjs',
+  // Shared AppShell wrapper, skip-link, route announcer, and main/h1 DOM invariants:
+  'scratch/verify_app_shell_landmarks.mjs',
+  // Battle media controller (immediate start, YouTube PiP offline fallback, audio arbitration, victory teardown):
+  'scratch/verify_battle_media_controller.mjs',
+  // Centralized route manifest, History API & title sync, and compact mobile chrome:
+  'scratch/verify_route_manifest_and_mobile_chrome.mjs',
+  // Unified pet catalog resolution, Sanctuary roster live counts, and switch-modal unlock flows:
+  'scratch/verify_pet_catalog_and_unlock_flows.mjs',
+  // Firebase emulator tests refuse to run unless FIRESTORE_EMULATOR_HOST points at a local emulator:
+  'scratch/verify_emulator_guard.mjs',
+  // Unified structured security logging across server, meals API, Gemini rate limiters, and Cloudflare Worker:
+  'scratch/verify_security_audit_and_logging.mjs',
+  // Unified per-hero personalization resolver, tier sync, onboarding, ProfileView & feature wiring:
+  'scratch/verify_unified_hero_personalization.mjs',
+  // Unified quest card voice guidance & isolated completion/AR buttons:
+  'scratch/verify_quest_card_voice_isolation.mjs',
+  // Tests never initialize the Firebase web SDK against the live project:
+  'scratch/verify_no_live_firebase_in_tests.mjs',
+  // Firebase ID token & household membership auth on POST /api/calendar/plan and Pi relay isolation:
+  'scratch/verify_calendar_plan_auth.mjs',
+  // In-app Calm Motion / reduced-motion toggle, CSS rules, and shared utility:
+  'scratch/verify_reduced_motion.mjs',
 ];
 
 const TIMEOUT_MS = 180000;
+
+// No test may reach the live Firebase project: src/config/firebase.js skips the web SDK
+// when this is set (it ignores FIRESTORE_EMULATOR_HOST otherwise). The live opt-in is
+// dropped so a developer's shell setting can't leak into the suite.
+const childEnv = { ...process.env, LITTLE_HEROES_OFFLINE_TESTS: '1' };
+delete childEnv.LITTLE_HEROES_LIVE_FIREBASE;
 const formatDuration = (ms) => (ms >= 1000 ? `${(ms / 1000).toFixed(2)}s` : `${ms}ms`);
 
 let passedCount = 0;
@@ -304,7 +360,7 @@ const suiteStartMs = Date.now();
 for (const file of testFiles) {
   console.log(`\n▶️  Executing: ${file}`);
   const startMs = Date.now();
-  const result = spawnSync('node', [file], { stdio: 'inherit', timeout: TIMEOUT_MS });
+  const result = spawnSync('node', [file], { stdio: 'inherit', timeout: TIMEOUT_MS, env: childEnv });
   const durationMs = Date.now() - startMs;
 
   if (result.error?.code === 'ETIMEDOUT') {

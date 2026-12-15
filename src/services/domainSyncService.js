@@ -20,6 +20,7 @@
 
 import * as firestoreMod from 'firebase/firestore';
 import { db, isFirebaseAvailable } from '../config/firebase.js';
+import { reportError, ignoreExpectedError } from './telemetryService.js';
 import { streamLifecycleMonitor } from './streamLifecycleMonitor.js';
 import {
   DOMAIN_SYNC_MODE_FIELD,
@@ -60,7 +61,7 @@ export function isDomainSyncActive() {
   return _active;
 }
 
-/** fn({ domain, stateKey, items }) runs with the merged list when a snapshot arrives. */
+/** fn({ domain, stateKey, items, hasLocalPending }) runs with the merged list when a snapshot arrives. */
 export function subscribe(fn) {
   if (typeof fn !== 'function') return () => {};
   _listeners.add(fn);
@@ -89,7 +90,7 @@ function _attach(sub, gen = _generation) {
       _syncedSort[sub] = merged.syncedSort;
       _seen[sub] = true;
       for (const fn of _listeners) {
-        try { fn({ domain: sub, stateKey, items: merged.items }); } catch (err) { console.warn('[domainSync] subscriber error:', err?.message || err); }
+        try { fn({ domain: sub, stateKey, items: merged.items, hasLocalPending: merged.hasLocalPending }); } catch (err) { console.warn('[domainSync] subscriber error:', err?.message || err); }
       }
     },
     onError: (err) => {
@@ -103,7 +104,7 @@ function _attach(sub, gen = _generation) {
   const handle = streamLifecycleMonitor.superviseSnapshot(sub, supervisorOptions);
   const stopHandle = () => handle.stop();
   if (!_active || gen !== _generation) {
-    try { stopHandle(); } catch { /* ignore */ }
+    try { stopHandle(); } catch (err) { ignoreExpectedError('domain_sync_stale_stop', err); }
     if (_unsubs[sub] === stopHandle) _unsubs[sub] = null;
   } else {
     _unsubs[sub] = stopHandle;
@@ -138,7 +139,7 @@ export function stop() {
   _generation++;
   for (const sub of DOMAIN_SUBCOLLECTIONS) {
     if (_unsubs[sub]) {
-      try { _unsubs[sub](); } catch { /* ignore */ }
+      try { _unsubs[sub](); } catch (err) { ignoreExpectedError('domain_sync_unsubscribe', err); }
       _unsubs[sub] = null;
     }
     _seen[sub] = false;
@@ -159,9 +160,16 @@ export function stop() {
  * is only written after its first snapshot, so a device never deletes or overwrites what it
  * hasn't seen. Pushes run one at a time, in order.
  *
+ * @param state    store state
+ * @param options  optional `{ domains?: Iterable<string>, onCommitted?: (domains: string[]) => void }`
  * @returns {Promise<{ written: number, deleted: number }>}
  */
-export function pushDomains(state) {
+export function pushDomains(state, options = {}) {
+  const requested = options && options.domains != null
+    ? Array.from(new Set(Array.from(options.domains).filter((d) => DOMAIN_SUBCOLLECTIONS.includes(d))))
+    : DOMAIN_SUBCOLLECTIONS;
+  const onCommitted = typeof options?.onCommitted === 'function' ? options.onCommitted : null;
+  if (requested.length === 0) return Promise.resolve({ written: 0, deleted: 0 });
   const run = async () => {
     if (!_active || !_db || !_code) return { written: 0, deleted: 0 };
     if (typeof _fs.writeBatch !== 'function' || typeof _fs.doc !== 'function') return { written: 0, deleted: 0 };
@@ -172,10 +180,12 @@ export function pushDomains(state) {
     let deleted = 0;
     const ops = [];
     const after = [];
+    const processedDomains = [];
     const stamp = new Date().toISOString();
-    for (const sub of DOMAIN_SUBCOLLECTIONS) {
+    for (const sub of requested) {
       if (!_seen[sub]) continue;
-      const plan = planDomainWrites(sub, state?.[DOMAIN_STATE_KEYS[sub]], { synced: _synced[sub], syncedSort: _syncedSort[sub] });
+      processedDomains.push(sub);
+      const plan = domainSyncService.planDomainWrites(sub, state?.[DOMAIN_STATE_KEYS[sub]], { synced: _synced[sub], syncedSort: _syncedSort[sub] });
       for (const u of plan.upserts) {
         ops.push((batch) => batch.set(fsApi.doc(dbRef, 'households', code, sub, u.id), { ...u.data, id: u.id, [STAMP_FIELD]: stamp }));
         after.push(() => { _synced[sub].set(u.id, u.key); if (ORDERED_DOMAINS.has(sub)) _syncedSort[sub].set(u.id, u.sort); });
@@ -192,11 +202,14 @@ export function pushDomains(state) {
       ops.slice(i, i + 450).forEach((op) => op(batch));
       await batch.commit();
     }
-    if (_code === code) after.forEach((fn) => fn());
+    if (_code === code) {
+      after.forEach((fn) => fn());
+      if (onCommitted && processedDomains.length > 0) onCommitted(processedDomains);
+    }
     return { written, deleted };
   };
   const next = _writing.then(run, run);
-  _writing = next.catch(() => {});
+  _writing = next.catch((err) => reportError(err, { service: 'domainSyncService', op: 'pushDomains' }));
   return next;
 }
 

@@ -21,17 +21,18 @@ import {
   generateProceduralBedtimeStory,
   generateFullBedtimeStory
 } from '../data/bedtimeStoryData.js';
-import { PETS_DATABASE } from '../data/petsData.js';
-import { findCustomPet } from '../state/customPets.js';
+import { resolvePet } from '../state/customPets.js';
 import { bedtimeIllustrationService, randomPictureSeed } from './bedtimeIllustrationService.js';
 import { sanitizeWish } from '../../shared/storyEngine/safety.js';
 import { petSpeciesFromName, buildRequest, generateBedtimeChapter } from '../../shared/storyEngine/engine.js';
 import { makeFirebaseGenerate } from './firebaseEngineAdapter.js';
 import { memoryForRequest } from '../../shared/storyEngine/memory.js';
 import { lookForAvatarId } from '../../shared/storyEngine/avatarLook.js';
+import { reportError, ignoreExpectedError } from './telemetryService.js';
 import { sheetLook, sheetPromptFields, getCharacterReference, waitForCharacterSheet } from './characterSheetService.js';
 import { scenePromptFromPlan } from '../../shared/storyEngine/scenes.js';
 import { getServerApiBase } from './serverApi.js';
+import { resolveHeroPersonalization } from '../../shared/heroPersonalization.js';
 
 /**
  * Resolves which pet's voice should narrate bedtime stories: a parent-chosen
@@ -46,7 +47,7 @@ export function resolveBedtimeNarratorPetId(fallbackPetId) {
       ? store.getBedtimeNarratorPetId()
       : store.getBedtimeSanctuaryState?.()?.bedtimeVoicePetId;
     if (override) return override;
-  } catch {}
+  } catch (err) { ignoreExpectedError('narrator override not set up yet; use the default narrator', err); }
   // Dedicated unified bedtime narrator (Luna soothing storyteller) for cohesive storybook narration
   return 'luna';
 }
@@ -83,8 +84,9 @@ export function buildChildStoryContext(heroId = null, options = {}) {
   const effectiveHeroId = heroId || selectedHero.id || 'hero_1';
   const hero = heroes.find(h => h.id === effectiveHeroId) || selectedHero;
 
-  // 1. Child Profile
-  const ageTier = hero.age ? (hero.age <= 4 ? '3-4' : hero.age <= 6 ? '5-6' : '7+') : '5-6';
+  // 1. Child Profile (resolved deterministically via shared personalization resolver)
+  const personalization = resolveHeroPersonalization(hero, state.parentSettings);
+  const ageTier = personalization.ageBand;
   const level = Number(hero.level) || 1;
   const title = hero.title || (level >= 10 ? 'Grand Master Hero' : level >= 5 ? 'Brave Starlight Guardian' : 'Little Explorer');
   const streak = Number(hero.streak) || 1;
@@ -114,9 +116,10 @@ export function buildChildStoryContext(heroId = null, options = {}) {
     ? `Today in daytime adventures, ${hero.name || 'our little hero'} heroically ${summarySentence}.`
     : '';
 
-  // 3. Active Companion Pet (a Parent Studio pet, else the built-in catalog)
+  // 3. Active Companion Pet (unified pet catalog: Parent Studio pets + built-in catalog)
   const petId = String(hero.activePetId || '1');
-  const petData = findCustomPet(state.customPets, petId) || PETS_DATABASE.find(p => String(p.id) === petId || p.key === petId) || PETS_DATABASE[0];
+  const petList = typeof store.getAllPets === 'function' ? store.getAllPets() : (state.pets || state.customPets);
+  const petData = resolvePet(petList, petId);
 
   // 4. Equipped Hero Gear & Story Choices
   const resolveHeroWeapon = () => {
@@ -153,6 +156,9 @@ export function buildChildStoryContext(heroId = null, options = {}) {
       heroId: effectiveHeroId,
       name: hero.name || 'Little Hero',
       ageTier,
+      readingLevel: personalization.readingLevel,
+      interests: personalization.interests,
+      focusHabits: personalization.focusHabits,
       level,
       title,
       streak
@@ -343,7 +349,7 @@ class BedtimeStoryService {
     if (this.recognition && this.isListening) {
       try {
         this.recognition.stop();
-      } catch (e) {}
+      } catch (e) { ignoreExpectedError('speech recognition already stopped', e); }
     }
     this.isListening = false;
   }
@@ -410,7 +416,7 @@ class BedtimeStoryService {
     customWish = sanitizeWish(customWish, { avoidTopics: store.getStoryControls().avoidTopics });
     if (typedWish && !customWish) {
       // The wish was filtered (or is against a topic the parent asked to avoid): tell the parent, never keep the text.
-      try { store.logStorySafetyEvent({ kind: 'wish-blocked', reason: 'wish-filtered', heroId }); } catch { /* best effort */ }
+      try { store.logStorySafetyEvent({ kind: 'wish-blocked', reason: 'wish-filtered', heroId }); } catch (err) { reportError(err, { service: 'bedtimeStoryService', op: 'logStorySafetyEvent.wishBlocked' }); }
     }
     const context = buildChildStoryContext(heroId, { realmId, moralId, customWish, ...options });
 
@@ -474,7 +480,7 @@ class BedtimeStoryService {
     // Auto-save active story to history/bookshelf immediately so no story is ever lost
     try {
       store.saveBedtimeStory(this.activeSession, this.activeSession.heroId);
-    } catch {}
+    } catch (err) { reportError(err, { service: 'bedtimeStoryService', op: 'saveBedtimeStory.start' }); }
 
     // Narrate Chapter 1
     this.narrateAct(act1.text, this.activeSession.petId, 1);
@@ -520,7 +526,7 @@ class BedtimeStoryService {
       // Auto-save updated chapter progress to bookshelf
       try {
         store.saveBedtimeStory(this.activeSession, this.activeSession.heroId);
-      } catch {}
+      } catch (err) { reportError(err, { service: 'bedtimeStoryService', op: 'saveBedtimeStory.chapter' }); }
 
       if (nextActNumber === 4 || nextAct.isSleepingEnd) {
         this.activeSession.completed = true;
@@ -707,6 +713,7 @@ class BedtimeStoryService {
       }
     } catch (routeErr) {
       // No server route on this host (or offline): the in-browser engine below takes over.
+      ignoreExpectedError('bedtime_story_server_route_fallback', routeErr);
     } finally {
       this.isGenerating = false;
     }
@@ -740,9 +747,9 @@ class BedtimeStoryService {
     // Attach 3D Pixar / Claymation illustration from Cloudflare Workers AI (Dual-Scene: Scene A Journey + Scene B Climax)
     if (generatedAct) {
       // The Pi starts reading this chapter in the Kokoro voice now, so it is ready when it is read aloud.
-      prepareStoryAudio(generatedAct.text || generatedAct.chapterText || '').catch(() => {});
+      prepareStoryAudio(generatedAct.text || generatedAct.chapterText || '').catch((err) => reportError(err, { service: 'bedtimeStoryService', op: 'prepareStoryAudio', severity: 'warning' }));
       // Wait (briefly) for the character sheet so even chapter 1 is drawn from it.
-      try { await sheetJob; } catch { /* pictures go ahead without it */ }
+      try { await sheetJob; } catch (err) { ignoreExpectedError('bedtime_story_character_sheet_fallback', err); }
       // Both pictures of the chapter start as soon as its text exists (scene B does not wait for scene A).
       bedtimeIllustrationService.generateChapterIllustration({
         sessionId: session?.id,
@@ -766,7 +773,9 @@ class BedtimeStoryService {
           if (session && Array.isArray(session.acts) && session.acts.length > 0) {
             try {
               store.saveBedtimeStory(session, session.heroId);
-            } catch {}
+            } catch (err) {
+              reportError(err, { service: 'bedtimeStoryService', op: 'saveBedtimeStory.sceneB', severity: 'warning' });
+            }
           }
           if (typeof window !== 'undefined') {
             window.dispatchEvent(new CustomEvent('bedtime-story-scene-b-loaded', {
@@ -774,7 +783,7 @@ class BedtimeStoryService {
             }));
           }
         }
-      }).catch(() => {});
+      }).catch((err) => reportError(err, { service: 'bedtimeStoryService', op: 'generateChapterIllustration.sceneB', severity: 'warning' }));
 
       try {
         const illResult = await bedtimeIllustrationService.generateChapterIllustration({
@@ -849,6 +858,21 @@ class BedtimeStoryService {
       : (session.childContext?.gearAndChoices?.equippedWeapon?.title || session.childContext?.gearAndChoices?.equippedWeapon?.name || '');
     const magicItem = session.childContext?.gearAndChoices?.magicItem || '';
     const petBackstory = session.childContext?.activePet?.backstory || '';
+    const state = store.getState ? store.getState() : (store.state || {});
+    // Only this session's kid: never fall back to whichever kid is selected now,
+    // or a sibling's interests would leak into this story.
+    const heroRecord = (state.heroes || []).find((h) => h.id === session.heroId)
+      || (session.heroId && state.selectedHero?.id === session.heroId ? state.selectedHero : null);
+    // No live record for this kid: use the context captured for them at story start.
+    const personalization = heroRecord
+      ? resolveHeroPersonalization(heroRecord, state.parentSettings)
+      : { interests: [], focusHabits: [] };
+    const heroInterests = personalization.interests.length
+      ? personalization.interests
+      : (session.childContext?.child?.interests || []);
+    const focusHabits = personalization.focusHabits.length
+      ? personalization.focusHabits
+      : (session.childContext?.child?.focusHabits || []);
     return {
       heroName,
       heroId: session.heroId,
@@ -863,6 +887,8 @@ class BedtimeStoryService {
       ...sheetPromptFields(this.sheetLookFor(session)),
       // Parent controls: reading level, tone, pronouns, topics to avoid, research on/off, own ideas.
       ...store.getStoryRequestFields(session.heroId),
+      heroInterests,
+      focusHabits,
       realmId: realm.id,
       moralId: moral.id,
       customWish,
@@ -892,7 +918,7 @@ class BedtimeStoryService {
       session.storyBible = apiData.storyBible;
     }
     for (const event of Array.isArray(apiData.safetyEvents) ? apiData.safetyEvents : []) {
-      try { store.logStorySafetyEvent({ ...event, heroId: session.heroId }); } catch { /* the log is best effort */ }
+      try { store.logStorySafetyEvent({ ...event, heroId: session.heroId }); } catch (err) { reportError(err, { service: 'bedtimeStoryService', op: 'logStorySafetyEvent.server' }); }
     }
     const chData = (Array.isArray(apiData.chapters) && apiData.chapters[actNumber - 1]) || apiData;
     if (!chData || !(chData.text || chData.chapterText)) return null;
@@ -1062,7 +1088,7 @@ class BedtimeStoryService {
           }
         }
       }
-    } catch (e) {}
+    } catch (e) { ignoreExpectedError('story server unavailable; fall back to the next story source', e); }
 
     return generateFullBedtimeStory(
       realm.id,

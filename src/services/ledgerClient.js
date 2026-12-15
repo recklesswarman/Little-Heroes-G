@@ -10,10 +10,32 @@
  * - Provides `updateHeroProfileFields()` for field-level `updateDoc` + `increment()` on `heroes/{heroId}`.
  */
 
-import * as functionsMod from 'firebase/functions';
-import * as firestoreMod from 'firebase/firestore';
-import { db, functions, isFirebaseAvailable, ensureAuthReady } from '../config/firebase.js';
 import { walletService } from './walletService.js';
+import { reportError, ignoreExpectedError } from './telemetryService.js';
+import { usableHouseholdCode } from '../utils/householdHeuristics.js';
+
+let _firebaseBundlePromise = null;
+function _loadFirebaseConfig() {
+  if (!_firebaseBundlePromise) {
+    _firebaseBundlePromise = import('../config/firebase.js').catch((err) => {
+      // Never remember a failed chunk load: the next call (e.g. the 'online' flush) retries.
+      _firebaseBundlePromise = null;
+      throw err;
+    });
+  }
+  return _firebaseBundlePromise;
+}
+
+// A Firebase chunk that can't be fetched (offline before it was ever cached) is a
+// network problem: tag it 'unavailable' so the transaction stays in the outbox
+// instead of being dropped as a server rejection. Browsers word this error
+// differently ("Failed to fetch dynamically imported module", "error loading
+// dynamically imported module", "Importing a module script failed").
+function _asUnavailable(err) {
+  const wrapped = new Error(`Firebase SDK could not load: ${err?.message || err}`);
+  wrapped.code = 'unavailable';
+  return wrapped;
+}
 
 export const OUTBOX_STORAGE_KEY = 'ledger_outbox_v1';
 export const OUTBOX_MAX_AGE_MS = 24 * 60 * 60 * 1000;
@@ -53,7 +75,7 @@ export function onRunError(fn) {
 
 function _reportRunError(action, err) {
   if (typeof _runErrorHandler !== 'function') return;
-  try { _runErrorHandler({ action, err }); } catch { /* ignore */ }
+  try { _runErrorHandler({ action, err }); } catch (cbErr) { ignoreExpectedError('ledger_run_error_callback', cbErr); }
 }
 
 export function onOutboxExpired(fn) {
@@ -63,7 +85,7 @@ export function onOutboxExpired(fn) {
 function _getStorage() {
   try {
     if (typeof localStorage !== 'undefined') return localStorage;
-  } catch { /* ignore */ }
+  } catch (err) { ignoreExpectedError('ledger_outbox_storage_unavailable', err); }
   return null;
 }
 
@@ -116,13 +138,25 @@ async function _invokeCallable(payload) {
   if (_callableOverride) {
     return await _callableOverride(payload);
   }
-  if (!isFirebaseAvailable || !functions || typeof functionsMod.httpsCallable !== 'function') {
+  let fb;
+  let functionsMod;
+  let fnInstance;
+  try {
+    [fb, functionsMod] = await Promise.all([
+      _loadFirebaseConfig(),
+      import('firebase/functions')
+    ]);
+    fnInstance = await fb.getFirebaseFunctions?.();
+  } catch (err) {
+    throw _asUnavailable(err);
+  }
+  if (!fb.isFirebaseAvailable || !fnInstance || typeof functionsMod.httpsCallable !== 'function') {
     const err = new Error('Firebase Functions unavailable');
     err.code = 'unavailable';
     throw err;
   }
-  await ensureAuthReady();
-  const fn = functionsMod.httpsCallable(functions, 'ledger');
+  await fb.ensureAuthReady();
+  const fn = functionsMod.httpsCallable(fnInstance, 'ledger');
   const res = await fn(payload);
   return res?.data;
 }
@@ -193,7 +227,7 @@ export async function flushOutbox(nowMs = Date.now()) {
       if (nowMs - (Number(entry.firstAttemptAt) || 0) > OUTBOX_MAX_AGE_MS) {
         expired++;
         if (typeof _outboxExpiredHandler === 'function') {
-          try { _outboxExpiredHandler(entry); } catch { /* ignore */ }
+          try { _outboxExpiredHandler(entry); } catch (cbErr) { ignoreExpectedError('ledger_outbox_expired_callback', cbErr); }
         }
         continue;
       }
@@ -228,7 +262,8 @@ export async function flushOutbox(nowMs = Date.now()) {
  * S1: Join household membership on every app start (both legacy and authoritative modes).
  */
 export async function joinHouseholdOnStart(code, deviceId = '', deviceLabel = 'Hero Device') {
-  const normalized = String(code || '').trim().toUpperCase();
+  // Never join a retired shared household (or a malformed code); the Function refuses it too.
+  const normalized = usableHouseholdCode(String(code || ''));
   if (!normalized) return null;
   setActiveHouseholdCode(normalized);
   _ensureAutoFlushListeners();
@@ -249,7 +284,18 @@ export async function joinHouseholdOnStart(code, deviceId = '', deviceLabel = 'H
 export async function updateHeroProfileFields(code, heroId, fields = {}, counters = {}, firestoreOverride = null) {
   const normalized = String(code || _activeHouseholdCode || '').trim().toUpperCase();
   if (!normalized || !heroId) return false;
-  const activeDb = firestoreOverride || (isFirebaseAvailable ? db : null);
+  let firestoreMod;
+  let fb;
+  try {
+    [firestoreMod, fb] = await Promise.all([
+      import('firebase/firestore'),
+      firestoreOverride ? Promise.resolve(null) : _loadFirebaseConfig()
+    ]);
+  } catch (err) {
+    console.warn('[ledgerClient] Firestore SDK unavailable for profile update:', err?.message || err);
+    return false;
+  }
+  const activeDb = firestoreOverride || (fb?.isFirebaseAvailable ? fb.db : null);
   if (!activeDb || typeof firestoreMod.doc !== 'function' || typeof firestoreMod.updateDoc !== 'function') return false;
 
   const patch = {};
@@ -273,19 +319,19 @@ function _ensureAutoFlushListeners() {
   _initializedListeners = true;
   if (typeof window !== 'undefined') {
     window.addEventListener('online', () => {
-      flushOutbox().catch(() => {});
+      flushOutbox().catch((err) => reportError(err, { service: 'ledgerClient', op: 'flushOutbox.online' }));
     });
   }
   if (typeof document !== 'undefined') {
     document.addEventListener('visibilitychange', () => {
       if (document.visibilityState === 'visible') {
-        flushOutbox().catch(() => {});
+        flushOutbox().catch((err) => reportError(err, { service: 'ledgerClient', op: 'flushOutbox.visibilitychange' }));
       }
     });
   }
   walletService.subscribe((evt) => {
     if (evt.status === 'live') {
-      flushOutbox().catch(() => {});
+      flushOutbox().catch((err) => reportError(err, { service: 'ledgerClient', op: 'flushOutbox.walletLive' }));
     }
   });
 }

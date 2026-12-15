@@ -15,8 +15,10 @@ import { walletService } from "./walletService.js";
 import { ledgerClient } from "./ledgerClient.js";
 import { domainSyncService, isSplitHousehold, DOMAIN_STATE_KEY_SET } from "./domainSyncService.js";
 import { stripStoryImages, stripHeroStoryImages } from "../../shared/domainSync.js";
+import { reportError, ignoreExpectedError } from "./telemetryService.js";
 import { sendThrottledOpsAlert } from "./parentNotifyService.js";
 import { streamLifecycleMonitor } from "./streamLifecycleMonitor.js";
+import { usableHouseholdCode, isRetiredSharedHouseholdCode } from "../utils/householdHeuristics.js";
 
 const DEVICE_ID_KEY = 'stitch_device_id';
 const QUOTA_EXHAUSTED_KEY = 'firestore_quota_exhausted_until';
@@ -24,6 +26,7 @@ const CLOUD_SYNC_DEBOUNCE_MS = 350;
 const PUSH_FAILURE_RING_MAX = 20;
 const RETRY_BASE_DELAY_MS = 2000;
 const RETRY_MAX_DELAY_MS = 60000;
+const ALWAYS_PUSHED_DOMAINS = Object.freeze(['tasks', 'habits']);
 
 // These values describe the local UI/session and should never overwrite another
 // device's active screen or authentication state.
@@ -198,8 +201,8 @@ export function isQuotaExhaustedGlobal() {
       }
       localStorage.removeItem(QUOTA_EXHAUSTED_KEY);
     }
-  } catch {
-    // Ignore storage errors
+  } catch (err) {
+    ignoreExpectedError('quota_storage_read', err);
   }
   return false;
 }
@@ -214,8 +217,8 @@ export function markQuotaExhaustedGlobal(cooldownMs) {
     const until = Date.now() + duration;
     localStorage.setItem(QUOTA_EXHAUSTED_KEY, String(until));
     console.info(`🛡️ Firestore write quota protected until ${new Date(until).toLocaleTimeString()}. Using local-first storage.`);
-  } catch {
-    // Ignore storage errors
+  } catch (err) {
+    ignoreExpectedError('quota_storage_write', err);
   }
 }
 
@@ -323,8 +326,8 @@ class FirestoreSyncService {
         if (user && typeof user.getIdToken === 'function') {
           return await user.getIdToken();
         }
-      } catch {
-        // Non-blocking: telemetry degrades cleanly when unauthenticated
+      } catch (err) {
+        ignoreExpectedError('telemetry_auth_token_unauthenticated', err);
       }
       return '';
     });
@@ -401,8 +404,8 @@ class FirestoreSyncService {
         const remaining = Number(raw) - Date.now();
         if (remaining > 0) delay = remaining + 50;
       }
-    } catch {
-      // ignore storage errors
+    } catch (err) {
+      ignoreExpectedError('quota_retry_storage_read', err);
     }
     this.quotaRetryTimer = setTimeout(() => {
       this.quotaRetryTimer = null;
@@ -476,13 +479,13 @@ class FirestoreSyncService {
         errorCode,
         cooldownMs
       }));
-    } catch {
-      // non-blocking telemetry
+    } catch (logErr) {
+      ignoreExpectedError('firestore_quota_cooldown_log', logErr);
     }
     // Never put the household code in an alert: it is the join credential, and ntfy shows it on lock screens.
     sendThrottledOpsAlert('firestore_quota_cooldown', {
       title: `${errorCode}, ${Math.round(cooldownMs / 1000)}s cooldown`
-    }).catch(() => {});
+    }).catch((alertErr) => ignoreExpectedError('firestore_quota_cooldown_alert', alertErr));
 
     try {
       const state = store.getState();
@@ -490,8 +493,8 @@ class FirestoreSyncService {
         state.household.lastSync = "Live Read-Only (Write Quota Paused)";
         store.notify();
       }
-    } catch {
-      // store update fallback
+    } catch (err) {
+      ignoreExpectedError('quota_store_notify_fallback', err);
     }
   }
 
@@ -521,7 +524,8 @@ class FirestoreSyncService {
     }
 
     const state = store.getState();
-    const code = (householdCode || state.household?.syncCode || '').trim().toUpperCase();
+    // Only the device's own household: no code (or the retired shared code) stays local-only.
+    const code = usableHouseholdCode(householdCode || state.household?.syncCode);
     if (!code) {
       if (onInitialSync) onInitialSync(null);
       return;
@@ -607,7 +611,7 @@ class FirestoreSyncService {
 
           // Slide the persistent link window forward (RFC 6749 Section 6)
           if (!this.isQuotaExhausted()) {
-            persistentLink.slideWindow().catch(() => {});
+            persistentLink.slideWindow().catch((err) => reportError(err, { service: 'firestoreSyncService', op: 'persistentLink.slideWindow.snapshot' }));
           }
 
           if (isFirstSnapshot) {
@@ -676,6 +680,13 @@ class FirestoreSyncService {
     // would build a broken document path.
     if (!cleanCode || !/^[A-Z0-9_-]{4,32}$/.test(cleanCode)) {
       return { success: false, code: 'INVALID_CODE', error: 'Please enter a valid household code.' };
+    }
+    if (isRetiredSharedHouseholdCode(cleanCode)) {
+      return {
+        success: false,
+        code: 'RETIRED_CODE',
+        error: 'That is an old shared code that is no longer used. Ask your family\'s parent for your household\'s own code, or create a new household.'
+      };
     }
 
     let verifiedCloudData = null;
@@ -771,9 +782,9 @@ class FirestoreSyncService {
         revokedDeviceIds: arrayRemove(this.deviceId)
       }).then(() => {
         this.recordFirestoreOps({ writes: 1 });
-      }).catch(() => {});
-    } catch {
-      // Ignore updateDoc error if write fails; read subscription still proceeds
+      }).catch((err) => ignoreExpectedError('initial_join_doc_not_found', err));
+    } catch (err) {
+      ignoreExpectedError('initial_join_update_doc', err);
     }
 
     this.stopSync();
@@ -976,8 +987,8 @@ class FirestoreSyncService {
         if (deletedId) {
           try {
             heroesMap[deletedId] = deleteField();
-          } catch {
-            // fallback
+          } catch (err) {
+            ignoreExpectedError('firestore_delete_field_fallback', err);
           }
         }
       });
@@ -1042,8 +1053,7 @@ class FirestoreSyncService {
         updatedAt: timestamp,
         lastWriterSessionId: this.sessionId,
         lastWriterDeviceId: this.deviceId,
-        devices: { [this.deviceId]: myDeviceRecord },
-        revokedDeviceIds: state.revokedDeviceIds || []
+        devices: { [this.deviceId]: myDeviceRecord }
       };
 
       // Only include parentUids / parentEmails in legacy mode (and when non-empty) so non-parent
@@ -1059,6 +1069,7 @@ class FirestoreSyncService {
         if (Array.isArray(state.household?.parentEmails) && state.household.parentEmails.length > 0) {
           pushPayload.parentEmails = state.household.parentEmails;
         }
+        pushPayload.revokedDeviceIds = state.revokedDeviceIds || [];
       }
 
       if (!isAuthoritative) {
@@ -1134,17 +1145,18 @@ class FirestoreSyncService {
           const trimmedKb = Math.round(trimmedBytes / 1024);
           sendThrottledOpsAlert('firestore_size_warning', {
             title: trimmed ? `${sizeKb} KB (trimmed to ${trimmedKb} KB)` : `${sizeKb} KB`
-          }).catch(() => {});
+          }).catch((err) => ignoreExpectedError('firestore_size_warning_alert', err));
         }
       } catch (guardErr) {
+        reportError(guardErr, { service: 'firestoreSyncService', op: 'payloadSizeCheck', severity: 'warning' });
         try {
           console.warn(JSON.stringify({
             event: 'firestore_size_guard_error',
             householdCode: this.currentCode || 'unknown',
             message: String(guardErr?.message || guardErr || 'unknown').slice(0, 120)
           }));
-        } catch {
-          // non-blocking telemetry
+        } catch (logErr) {
+          ignoreExpectedError('firestore_size_guard_log', logErr);
         }
       }
 
@@ -1152,7 +1164,23 @@ class FirestoreSyncService {
       this.recordFirestoreOps({ writes: 1 });
 
       if (split) {
-        await domainSyncService.pushDomains(state);
+        const dirtySnapshot = store.getDirtyDomainVersions();
+        // Chores and habits are small and are changed in place from many places (views
+        // included), so they are always compared; only task logs and stories, the big lists,
+        // wait for a dirty mark.
+        const dirtyDomains = Array.from(new Set([...ALWAYS_PUSHED_DOMAINS, ...dirtySnapshot.keys()]));
+        if (dirtyDomains.length > 0) {
+          await domainSyncService.pushDomains(state, {
+            domains: dirtyDomains,
+            onCommitted: (committed) => {
+              const committedSnapshot = new Map();
+              for (const d of committed) {
+                if (dirtySnapshot.has(d)) committedSnapshot.set(d, dirtySnapshot.get(d));
+              }
+              store.clearDirtyDomains(committedSnapshot);
+            }
+          });
+        }
       }
 
       state.household.lastSync = "Synced Just Now";
@@ -1162,7 +1190,7 @@ class FirestoreSyncService {
       this._clearRetryTimer();
 
       // Slide persistent link window forward (RFC 6749 Section 6)
-      persistentLink.slideWindow().catch(() => {});
+      persistentLink.slideWindow().catch((err) => reportError(err, { service: 'firestoreSyncService', op: 'persistentLink.slideWindow.push' }));
     } catch (error) {
       if (isQuotaError(error)) {
         this.lastPushError = 'quota';
@@ -1517,7 +1545,7 @@ class FirestoreSyncService {
     };
 
     // Launch membership join in the background so returning devices hydrate wallets immediately.
-    ensureSharedJoin().catch(() => {});
+    ensureSharedJoin().catch((err) => ignoreExpectedError('background_household_join', err));
 
     walletService.start(code, {
       onBeforeReconnect: async () => {
@@ -1540,12 +1568,22 @@ class FirestoreSyncService {
         this.domainSplit = true;
         domainSyncService.start(code, null, { getState: () => store.getState() });
         if (!this._domainUnsub) {
-          this._domainUnsub = domainSyncService.subscribe(({ stateKey, items }) => {
+          this._domainUnsub = domainSyncService.subscribe(({ domain, stateKey, items, hasLocalPending }) => {
             store.applyDomainList(stateKey, items);
             // Edits this device made that the cloud hasn't seen yet, if any.
-            domainSyncService.pushDomains(store.getState()).catch((err) => {
-              console.warn('[sync] list write failed', err?.code || err?.message);
-            });
+            if (hasLocalPending) {
+              const dirtyVer = store.getDirtyDomainVersions().get(domain);
+              domainSyncService.pushDomains(store.getState(), {
+                domains: [domain],
+                onCommitted: (committed) => {
+                  if (dirtyVer !== undefined && committed.includes(domain)) {
+                    store.clearDirtyDomains(new Map([[domain, dirtyVer]]));
+                  }
+                }
+              }).catch((err) => {
+                console.warn('[sync] list write failed', err?.code || err?.message);
+              });
+            }
           });
         }
       }
@@ -1565,8 +1603,8 @@ class FirestoreSyncService {
     if (this.unsubscribe) {
       try {
         this.unsubscribe();
-      } catch {
-        // Safe unsubscribe
+      } catch (err) {
+        ignoreExpectedError('firestore_unsubscribe', err);
       }
       this.unsubscribe = null;
       this._householdStreamHandle = null;

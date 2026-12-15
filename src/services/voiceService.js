@@ -7,7 +7,7 @@
 //    - Toddler-friendly cartoon personas via dynamic acoustic shaping (pitch: 0.80 - 1.45, rate: 0.76 - 1.15).
 //    - 24 companion pet profiles + bedtime_narrator with distinct acoustic matrix.
 //    - Accurate facial lip-sync event dispatching (companion-speech-start, companion-speech-syllable, companion-speech-end).
-// 2. Persistent IndexedDB + In-Memory Fast-Path Audio Cache (`workoutAudioClipCache`) for bundled audio assets.
+// 2. In-Memory Prewarmed Text & Chunk Cache (`workoutAudioClipCache`) for zero-latency speech dispatch.
 // 3. Pipelined Multi-Sentence Streaming for AI Storybook with progressive bedtime calming rates (0.94 -> 0.76).
 // 4. Chrome 15s pause bug prevention via sentence chunking, keepalive pulse, and garbage collection retention.
 // 5. Browser Autoplay & Synchronous Gesture Pre-Unlock Engine.
@@ -16,6 +16,7 @@ import { store } from '../state/store.js';
 import { DINO_WORKOUTS } from '../data/petsData.js';
 import { Sound } from '../audio/sfx.js';
 import { isLocalVoiceAvailable, fetchLocalSpeechUrl } from './localVoiceService.js';
+import { reportError, ignoreExpectedError } from './telemetryService.js';
 
 // Default voice timeout contract
 export const VOICE_DEFAULT_TIMEOUT_MS = 14000;
@@ -23,135 +24,31 @@ export const VOICE_DEFAULT_TIMEOUT_MS = 14000;
 // Zero-latency client-side cache for gross-motor cadence cues, companion phrases, and bedtime chapters
 export const workoutAudioClipCache = new Map();
 
-// Core app-wide voice guidance cues pre-warmed for 0ms response
-export const CORE_APP_GUIDANCE_PHRASES = [
-  '3, 2, 1, BRUSH!',
-  'Great job! You found the right answer!',
-  'Hooray! That is correct! You are a super hero!',
-  'Awesome work! Your companion is so happy!',
-  'You did it! Super hero power!',
-  'Almost there! Give it another try!',
-  "Oops! That button is just for grown-ups!",
-  "3... 2... 1... FREEZE! Don't move a muscle!",
-  'Perfect ice statue! You held so still! Bonus sparks earned!',
-  'Unfreeze and dance! Shake those wiggles out!',
-  'Time to floss, Little Hero! Clean between those teeth so the sugar villains have nowhere to hide!'
-];
+// Older releases saved Kokoro TTS clips (up to 350 raw PCM clips, often tens of MB)
+// in these IndexedDB databases. Nothing reads them any more, so remove them from
+// devices that still have them. Deleting a database that is not there is a no-op.
+export const RETIRED_VOICE_AUDIO_DBS = ['lh_kokoro_audio_cache_v1', 'lh_voice_audio_cache_v2'];
 
-// ── Persistent IndexedDB Audio Cache (Browser-only, graceful no-op in Node) ──
-const IDB_NAME = 'lh_voice_audio_cache_v2';
-const IDB_STORE = 'clips';
-const IDB_MAX_ENTRIES = 350;
-let idbPromise = null;
-
-function openAudioCacheDb() {
-  if (typeof indexedDB === 'undefined') return Promise.resolve(null);
-  if (idbPromise) return idbPromise;
-  idbPromise = new Promise((resolve) => {
+export function deleteRetiredVoiceAudioDbs(idb = typeof indexedDB !== 'undefined' ? indexedDB : null) {
+  if (!idb || typeof idb.deleteDatabase !== 'function') return 0;
+  let requested = 0;
+  for (const name of RETIRED_VOICE_AUDIO_DBS) {
     try {
-      const req = indexedDB.open(IDB_NAME, 1);
-      req.onupgradeneeded = () => {
-        const db = req.result;
-        if (!db.objectStoreNames.contains(IDB_STORE)) {
-          db.createObjectStore(IDB_STORE, { keyPath: 'key' });
-        }
-      };
-      req.onsuccess = () => resolve(req.result);
-      req.onerror = () => resolve(null);
-    } catch {
-      resolve(null);
-    }
-  });
-  return idbPromise;
+      idb.deleteDatabase(name);
+      requested++;
+    } catch (err) { ignoreExpectedError('voice_delete_retired_idb', err); }
+  }
+  return requested;
 }
 
-async function getAudioClipFromIdb(key) {
-  if (typeof indexedDB === 'undefined' || !key) return null;
-  const db = await openAudioCacheDb();
-  if (!db) return null;
-  return new Promise((resolve) => {
-    try {
-      if (!db.objectStoreNames.contains(IDB_STORE)) {
-        return resolve(null);
-      }
-      const tx = db.transaction(IDB_STORE, 'readonly');
-      const req = tx.objectStore(IDB_STORE).get(key);
-      req.onsuccess = () => resolve(req.result || null);
-      req.onerror = () => resolve(null);
-    } catch {
-      resolve(null);
-    }
-  });
-}
-
-function saveAudioClipToIdb(key, data) {
-  if (typeof indexedDB === 'undefined' || !key || !data?.audio) return;
-  openAudioCacheDb().then((db) => {
-    if (!db) return;
-    try {
-      if (!db.objectStoreNames.contains(IDB_STORE)) return;
-      const tx = db.transaction(IDB_STORE, 'readwrite');
-      const objStore = tx.objectStore(IDB_STORE);
-      objStore.put({
-        key,
-        audio: data.audio,
-        sampleRate: data.sampleRate || 24000,
-        voice: data.voice || '',
-        petId: data.petId || 'rex',
-        savedAt: Date.now()
-      });
-      const countReq = objStore.count();
-      countReq.onsuccess = () => {
-        if (countReq.result > IDB_MAX_ENTRIES) {
-          const cursorReq = objStore.openCursor();
-          let deleted = 0;
-          const toDelete = countReq.result - IDB_MAX_ENTRIES;
-          cursorReq.onsuccess = (e) => {
-            const cursor = e.target.result;
-            if (cursor && deleted < toDelete) {
-              cursor.delete();
-              deleted++;
-              cursor.continue();
-            }
-          };
-        }
-      };
-    } catch {}
-  }).catch(() => {});
-}
-
-async function hydrateAudioCacheFromIdb() {
-  if (typeof indexedDB === 'undefined') return;
-  const db = await openAudioCacheDb();
-  if (!db) return;
-  try {
-    if (!db.objectStoreNames.contains(IDB_STORE)) return;
-    const tx = db.transaction(IDB_STORE, 'readonly');
-    const req = tx.objectStore(IDB_STORE).getAll();
-    req.onsuccess = () => {
-      const rows = Array.isArray(req.result) ? req.result : [];
-      for (const row of rows) {
-        if (row?.key && row?.audio && !workoutAudioClipCache.has(row.key)) {
-          workoutAudioClipCache.set(row.key, {
-            success: true,
-            audio: row.audio,
-            sampleRate: row.sampleRate || 24000,
-            voice: row.voice || '',
-            petId: row.petId || 'rex'
-          });
-        }
-      }
-    };
-  } catch {}
-}
-
-if (typeof window !== 'undefined' && typeof indexedDB !== 'undefined') {
-  hydrateAudioCacheFromIdb().catch(() => {});
+if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+  const retiredDbCleanupTimer = setTimeout(() => deleteRetiredVoiceAudioDbs(), 5000);
+  if (typeof retiredDbCleanupTimer?.unref === 'function') retiredDbCleanupTimer.unref();
   window.addEventListener('companion-phrases-updated', (e) => {
     const phrases = e?.detail?.phrases;
     const petId = e?.detail?.petId || store?.getActivePet?.()?.id || 'rex';
     if (Array.isArray(phrases) && phrases.length > 0) {
-      prewarmPhrasesAudio(phrases, petId).catch(() => {});
+      prewarmPhrasesAudio(phrases, petId).catch((err) => reportError(err, { service: 'voiceService', op: 'prewarmPhrasesAudio', severity: 'warning' }));
     }
   });
 }
@@ -189,16 +86,6 @@ export function normalizePetKey(petId) {
     '24': 'ollie'
   };
   return idMap[raw] || raw;
-}
-
-/**
- * Generates cache key for workout and bedtime audio clips, with optional voiceStyle
- */
-export function getAudioCacheKey(text, petId = 'rex', voiceStyle = 'default') {
-  const clean = cleanDialogueText(text);
-  const norm = normalizePetKey(petId);
-  const style = voiceStyle && voiceStyle !== 'default' ? voiceStyle : 'default';
-  return style !== 'default' ? `${norm}:${style}:${clean}` : `${norm}:${clean}`;
 }
 
 export const PET_VOICE_PROFILE_DATA = [
@@ -254,7 +141,6 @@ export const COMPANION_VOICE_PROFILES = PET_VOICE_PROFILE_DATA.reduce((acc, pet)
 }, {});
 
 let currentAudio = null;
-let currentAudioSource = null;
 let currentSyllableInterval = null;
 let currentKeepAliveInterval = null;
 let currentUtteranceWatchdog = null;
@@ -282,7 +168,7 @@ function dispatchSpeechEvent(eventName, detail = {}) {
       if (CustomEventClass) {
         win.dispatchEvent(new CustomEventClass(eventName, { detail }));
       }
-    } catch {}
+    } catch (err) { ignoreExpectedError('CustomEvent dispatch unsupported in this WebView', err); }
   }
 }
 
@@ -436,11 +322,11 @@ function ensureSharedAudioContextReady() {
         if (sharedAudioContext && sharedAudioContext.state === 'running') {
           audioContextUnlocked = true;
         }
-      }).catch(() => {});
+      }).catch((err) => ignoreExpectedError('AudioContext resume blocked until a user gesture', err));
     } else if (sharedAudioContext && sharedAudioContext.state === 'running') {
       audioContextUnlocked = true;
     }
-  } catch {}
+  } catch (err) { ignoreExpectedError('AudioContext resume blocked until a user gesture', err); }
   return sharedAudioContext;
 }
 
@@ -455,7 +341,7 @@ function notifyVoicesChanged() {
   if (voicesChangedWaiters.length > 0) {
     const waiters = voicesChangedWaiters.splice(0, voicesChangedWaiters.length);
     for (const resolve of waiters) {
-      try { resolve(); } catch {}
+      resolve();
     }
   }
 }
@@ -505,7 +391,7 @@ async function ensureVoicesReady(synth, maxWaitMs = 90) {
         const prev = synth.onvoiceschanged;
         const wrapped = (ev) => {
           if (typeof prev === 'function') {
-            try { prev(ev); } catch {}
+            try { prev(ev); } catch (err) { ignoreExpectedError('a previously installed onvoiceschanged handler threw; keep ours running', err); }
           }
           notifyVoicesChanged();
         };
@@ -530,7 +416,7 @@ if (typeof window !== 'undefined') {
       window.removeEventListener('touchstart', handleFirstInteraction);
       window.removeEventListener('click', handleFirstInteraction);
       window.removeEventListener('keydown', handleFirstInteraction);
-    } catch {}
+    } catch (err) { ignoreExpectedError('removeEventListener unavailable outside a browser', err); }
   };
 
   function handleFirstInteraction() {
@@ -542,7 +428,7 @@ if (typeof window !== 'undefined') {
       const { text, petId, onEnded, options } = pendingUnlockSpeech;
       pendingUnlockSpeech = null;
       if (!isRexSpeaking()) {
-        speakCompanion(text, petId, onEnded, options).catch(() => {});
+        speakCompanion(text, petId, onEnded, options).catch((err) => ignoreExpectedError('deferred speech failed (e.g. not-allowed); the next tap retries', err));
       }
     }
   }
@@ -558,7 +444,7 @@ if (typeof window !== 'undefined') {
       if (typeof window.speechSynthesis.getVoices === 'function') {
         window.speechSynthesis.getVoices();
       }
-    } catch {}
+    } catch (err) { ignoreExpectedError('speechSynthesis voices not ready in this browser', err); }
   }
 }
 
@@ -577,7 +463,7 @@ export function unlockVoiceAudio() {
       if (typeof synth.getVoices === 'function') {
         synth.getVoices();
       }
-    } catch {}
+    } catch (err) { ignoreExpectedError('speechSynthesis voices not ready in this browser', err); }
   }
 
   ensureSharedAudioContextReady();
@@ -605,15 +491,6 @@ export const stopRex = () => {
     currentKeepAliveInterval = null;
   }
 
-  if (currentAudioSource) {
-    try {
-      currentAudioSource.onended = null;
-      currentAudioSource.stop();
-      currentAudioSource.disconnect();
-    } catch {}
-    currentAudioSource = null;
-  }
-
   if (currentSyllableInterval) {
     clearInterval(currentSyllableInterval);
     currentSyllableInterval = null;
@@ -623,7 +500,7 @@ export const stopRex = () => {
     try {
       currentAudio.pause();
       currentAudio.currentTime = 0;
-    } catch {}
+    } catch (err) { ignoreExpectedError('audio element already stopped', err); }
     currentAudio = null;
   }
 
@@ -632,7 +509,7 @@ export const stopRex = () => {
   if (synth) {
     try {
       synth.cancel();
-    } catch {}
+    } catch (err) { ignoreExpectedError('speechSynthesis.cancel on an idle synth', err); }
   }
   activeUtterance = null;
   store.setLiveRexState({ isSpeaking: false, status: 'idle' }, true);
@@ -645,7 +522,7 @@ export const stopCompanionAudio = stopRex;
  * Check if the companion is currently playing audio or speaking
  */
 export const isRexSpeaking = () => {
-  if (currentAudioSource || currentSentenceChainTimer) return true;
+  if (currentSentenceChainTimer) return true;
   if (currentAudio && !currentAudio.paused && !currentAudio.ended) {
     return true;
   }
@@ -983,7 +860,7 @@ function speakWithSpeechSynthesis(text, petId = 'rex', onEnded = null, options =
           try {
             synth.pause();
             synth.resume();
-          } catch {}
+          } catch (err) { ignoreExpectedError('keep-alive pause/resume on an idle synth', err); }
         }
       }, 9000);
       if (currentKeepAliveInterval && typeof currentKeepAliveInterval.unref === 'function') {
@@ -1080,39 +957,7 @@ function speakWithSpeechSynthesis(text, petId = 'rex', onEnded = null, options =
   }
 }
 
-function base64ToFloat32Array(base64Data) {
-  const binaryString = typeof atob === 'function' ? atob(base64Data) : Buffer.from(base64Data, 'base64').toString('binary');
-  const bytes = new Uint8Array(binaryString.length);
-  for (let i = 0; i < binaryString.length; i++) {
-    bytes[i] = binaryString.charCodeAt(i);
-  }
-  const int16Array = new Int16Array(bytes.buffer);
-  const float32Array = new Float32Array(int16Array.length);
-  for (let i = 0; i < int16Array.length; i++) {
-    float32Array[i] = int16Array[i] / 32768.0;
-  }
-  return float32Array;
-}
-
-function storeInClientAudioCache(cleanSpoken, petId, voiceStyle, data) {
-  if (!data || (!data.audio && !data.audioBuffer)) return;
-  const normKey = normalizePetKey(petId);
-  const rawId = String(petId || 'rex').toLowerCase().trim();
-  if (voiceStyle && voiceStyle !== 'default') {
-    const styleKey = `${normKey}:${voiceStyle}:${cleanSpoken}`;
-    workoutAudioClipCache.set(styleKey, data);
-    workoutAudioClipCache.set(`${rawId}:${voiceStyle}:${cleanSpoken}`, data);
-    saveAudioClipToIdb(styleKey, data);
-  } else {
-    const genericKey = `${normKey}:${cleanSpoken}`;
-    workoutAudioClipCache.set(genericKey, data);
-    workoutAudioClipCache.set(`${rawId}:${cleanSpoken}`, data);
-    workoutAudioClipCache.set(cleanSpoken, data);
-    saveAudioClipToIdb(genericKey, data);
-  }
-}
-
-async function lookupClientAudioCache(cleanSpoken, petId, voiceStyle) {
+function lookupClientAudioCache(cleanSpoken, petId, voiceStyle) {
   const normKey = normalizePetKey(petId);
   const rawId = String(petId || 'rex').toLowerCase().trim();
   const styleKey = `${normKey}:${voiceStyle}:${cleanSpoken}`;
@@ -1120,151 +965,9 @@ async function lookupClientAudioCache(cleanSpoken, petId, voiceStyle) {
   const genericKey = `${normKey}:${cleanSpoken}`;
   const rawKey = `${rawId}:${cleanSpoken}`;
 
-  const memHit = (voiceStyle && voiceStyle !== 'default')
-    ? (workoutAudioClipCache.get(styleKey) || workoutAudioClipCache.get(rawStyleKey))
-    : (workoutAudioClipCache.get(genericKey) || workoutAudioClipCache.get(rawKey) || workoutAudioClipCache.get(cleanSpoken));
-
-  if (memHit) return memHit;
-
-  if (typeof indexedDB !== 'undefined') {
-    const idbKey = (voiceStyle && voiceStyle !== 'default') ? styleKey : genericKey;
-    const idbHit = await getAudioClipFromIdb(idbKey);
-    if (idbHit && idbHit.audio) {
-      workoutAudioClipCache.set(idbKey, idbHit);
-      return idbHit;
-    }
-  }
-  return null;
-}
-
-/**
- * Plays a base64 raw-PCM16 TTS response through the shared AudioContext,
- * wiring up speech-start/syllable/end events for facial lip-sync.
- */
-async function playPcmTtsResponse(data, cleanSpoken, petId, callback, myGeneration, options = {}) {
-  if (!data || (!data.audio && !data.audioBuffer)) return false;
-
-  const ctx = ensureSharedAudioContextReady();
-  if (!ctx) return false;
-
-  if (ctx.state === 'suspended') {
-    await ctx.resume().catch(() => {});
-  }
-
-  if (typeof myGeneration === 'number' && myGeneration !== speechGeneration) {
-    return false;
-  }
-
-  if (currentAudioSource) {
-    try {
-      currentAudioSource.onended = null;
-      currentAudioSource.stop();
-      currentAudioSource.disconnect();
-    } catch {}
-    currentAudioSource = null;
-  }
-
-  let audioBuffer = data.audioBuffer;
-  if (!audioBuffer && data.audio) {
-    try {
-      const float32 = base64ToFloat32Array(data.audio);
-      const sampleRate = data.sampleRate || 24000;
-      audioBuffer = ctx.createBuffer(1, float32.length, sampleRate);
-      audioBuffer.copyToChannel(float32, 0);
-      data.audioBuffer = audioBuffer;
-    } catch (e) {
-      console.warn('Failed to decode PCM audio data:', e);
-      return false;
-    }
-  }
-  if (!audioBuffer) return false;
-
-  const source = ctx.createBufferSource();
-  source.buffer = audioBuffer;
-
-  const rate = typeof options?.rate === 'number' && Number.isFinite(options.rate) && options.rate > 0
-    ? options.rate
-    : 1.0;
-
-  if (source.playbackRate && typeof source.playbackRate.setValueAtTime === 'function') {
-    try {
-      source.playbackRate.setValueAtTime(rate, ctx.currentTime);
-    } catch {
-      source.playbackRate.value = rate;
-    }
-  } else if (source.playbackRate) {
-    source.playbackRate.value = rate;
-  }
-
-  if (source.detune) {
-    const callerPitch = typeof options?.pitch === 'number' && Number.isFinite(options.pitch) && options.pitch > 0
-      ? options.pitch
-      : 1.0;
-    const detuneCents = (-1200 * Math.log2(rate)) + (1200 * Math.log2(callerPitch));
-    try {
-      if (typeof source.detune.setValueAtTime === 'function') {
-        source.detune.setValueAtTime(detuneCents, ctx.currentTime);
-      } else {
-        source.detune.value = detuneCents;
-      }
-    } catch {
-      source.detune.value = detuneCents;
-    }
-  }
-
-  const voiceBus = (typeof Sound?.getVoiceGainNode === 'function') ? Sound.getVoiceGainNode(ctx) : null;
-  source.connect(voiceBus || ctx.destination);
-  currentAudioSource = source;
-  pendingUnlockSpeech = null;
-
-  if (!options.isContinuationChunk) {
-    store.setLiveRexState({ isSpeaking: true, status: 'speaking' }, true);
-    dispatchSpeechEvent('companion-speech-start', { text: cleanSpoken, petId, voice: data.voice || '' });
-  }
-
-  if (currentSyllableInterval) {
-    clearInterval(currentSyllableInterval);
-  }
-  currentSyllableInterval = setInterval(() => {
-    if (!currentAudioSource) {
-      clearInterval(currentSyllableInterval);
-      currentSyllableInterval = null;
-      return;
-    }
-    dispatchSpeechEvent('companion-speech-syllable', { text: cleanSpoken, petId });
-  }, 110);
-  if (currentSyllableInterval && typeof currentSyllableInterval.unref === 'function') {
-    currentSyllableInterval.unref();
-  }
-
-  source.onended = () => {
-    if (currentAudioSource === source) {
-      currentAudioSource = null;
-    }
-    if (currentSyllableInterval) {
-      clearInterval(currentSyllableInterval);
-      currentSyllableInterval = null;
-    }
-    if (options.isIntermediateChunk) {
-      if (typeof callback === 'function') callback();
-      return;
-    }
-    store.setLiveRexState({ isSpeaking: false, status: 'idle' }, true);
-    dispatchSpeechEvent('companion-speech-end', { petId });
-    if (typeof callback === 'function') {
-      callback();
-    }
-  };
-
-  source.start(0);
-  return true;
-}
-
-/**
- * Resolves the Voice API base URL (empty string for zero-cost client-side engine)
- */
-export function getVoiceApiBaseUrl() {
-  return '';
+  return (voiceStyle && voiceStyle !== 'default')
+    ? (workoutAudioClipCache.get(styleKey) || workoutAudioClipCache.get(rawStyleKey) || null)
+    : (workoutAudioClipCache.get(genericKey) || workoutAudioClipCache.get(rawKey) || workoutAudioClipCache.get(cleanSpoken) || null);
 }
 
 /**
@@ -1278,68 +981,7 @@ export function warmUpVoiceEngine() {
   if (synth && typeof synth.getVoices === 'function') {
     try {
       synth.getVoices();
-    } catch {}
-  }
-}
-
-/**
- * Backward-compatible PCM TTS fetch helper.
- * If an explicit endpoint is passed, executes fetch; otherwise resolves null
- * without making network requests.
- */
-export async function fetchPcmTts(endpoint, cleanSpoken, petId, timeoutMsOrOptions = VOICE_DEFAULT_TIMEOUT_MS, voiceStyle = 'default') {
-  if (!endpoint) {
-    return null;
-  }
-
-  let timeoutMs = VOICE_DEFAULT_TIMEOUT_MS;
-  let style = voiceStyle || 'default';
-
-  if (timeoutMsOrOptions && typeof timeoutMsOrOptions === 'object') {
-    if (typeof timeoutMsOrOptions.timeoutMs === 'number') {
-      timeoutMs = timeoutMsOrOptions.timeoutMs;
-    }
-    if (timeoutMsOrOptions.voiceStyle) {
-      style = timeoutMsOrOptions.voiceStyle;
-    }
-  } else if (typeof timeoutMsOrOptions === 'number' && timeoutMsOrOptions > 0) {
-    timeoutMs = timeoutMsOrOptions;
-  }
-
-  if (style === 'bedtime') {
-    if (timeoutMs === VOICE_DEFAULT_TIMEOUT_MS || timeoutMs <= 4500 || !timeoutMs) {
-      timeoutMs = 18000;
-    }
-  }
-
-  if (typeof fetch !== 'function') return null;
-
-  const controller = typeof AbortController === 'function' ? new AbortController() : null;
-  const timeoutId = controller ? setTimeout(() => controller.abort(), timeoutMs) : null;
-
-  try {
-    const bodyPayload = {
-      text: cleanSpoken,
-      petId
-    };
-    if (style && style !== 'default') {
-      bodyPayload.voiceStyle = style;
-    }
-
-    const response = await fetch(endpoint, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(bodyPayload),
-      signal: controller?.signal
-    });
-
-    if (!response.ok) return null;
-    const data = await response.json();
-    return data && (data.audio || data.audioBuffer) ? data : null;
-  } catch {
-    return null;
-  } finally {
-    if (timeoutId) clearTimeout(timeoutId);
+    } catch (err) { ignoreExpectedError('speechSynthesis voices not ready in this browser', err); }
   }
 }
 
@@ -1501,32 +1143,10 @@ export async function prefetchCompanionAudio(text, petIdOrOptions = 'rex', optio
   const genericKey = `${normKey}:${cleanSpoken}`;
   const rawKey = `${rawId}:${cleanSpoken}`;
 
-  // 1. Check in-memory or IndexedDB cache
-  const existing =
-    (voiceStyle && voiceStyle !== 'default'
-      ? (workoutAudioClipCache.get(styleKey) || workoutAudioClipCache.get(rawStyleKey))
-      : (workoutAudioClipCache.get(genericKey) || workoutAudioClipCache.get(rawKey) || workoutAudioClipCache.get(cleanSpoken))) ||
-    await lookupClientAudioCache(cleanSpoken, petId, voiceStyle);
+  // 1. Check in-memory prewarmed cache
+  const existing = lookupClientAudioCache(cleanSpoken, petId, voiceStyle);
 
   if (existing) {
-    if (!existing.prewarmed && !existing.audioBuffer && existing.audio) {
-      const ctx = ensureSharedAudioContextReady();
-      if (ctx) {
-        try {
-          const float32 = base64ToFloat32Array(existing.audio);
-          const buffer = ctx.createBuffer(1, float32.length, existing.sampleRate || 24000);
-          buffer.copyToChannel(float32, 0);
-          existing.audioBuffer = buffer;
-        } catch {}
-      }
-    }
-    if (!existing.prewarmed && existing.audioBuffer) {
-      const res = existing.audioBuffer;
-      res.audio = existing.audio;
-      res.sampleRate = existing.sampleRate;
-      res.audioBuffer = existing.audioBuffer;
-      return res;
-    }
     return existing;
   }
 
@@ -1623,7 +1243,7 @@ async function playLocalPiperSpeech(cleanSpoken, petId, callback, myGeneration) 
   const url = await fetchLocalSpeechUrl(cleanSpoken);
   if (!url) return false;
   if (myGeneration !== speechGeneration) {
-    try { URL.revokeObjectURL(url); } catch {}
+    try { URL.revokeObjectURL(url); } catch (err) { ignoreExpectedError('blob URL already revoked', err); }
     return false;
   }
 
@@ -1640,9 +1260,9 @@ async function playLocalPiperSpeech(cleanSpoken, petId, callback, myGeneration) 
       if (watchdog) clearTimeout(watchdog);
       audio.onended = audio.onerror = audio.onpause = audio.onplaying = null;
       if (!played) {
-        try { audio.pause(); } catch {}
+        try { audio.pause(); } catch (err) { ignoreExpectedError('audio element already stopped', err); }
       }
-      try { URL.revokeObjectURL(url); } catch {}
+      try { URL.revokeObjectURL(url); } catch (err) { ignoreExpectedError('blob URL already revoked', err); }
       if (currentAudio === audio) currentAudio = null;
       // Once Rex has started talking, never replay the line with Web Speech.
       const handled = played || started;
@@ -1662,7 +1282,7 @@ async function playLocalPiperSpeech(cleanSpoken, petId, callback, myGeneration) 
       if (settled || started) return;
       started = true;
       if (watchdog) clearTimeout(watchdog);
-      watchdog = setTimeout(() => { try { audio.pause(); } catch {} finish(true); }, LOCAL_VOICE_MAX_PLAY_MS);
+      watchdog = setTimeout(() => { try { audio.pause(); } catch (err) { ignoreExpectedError('audio element already stopped', err); } finish(true); }, LOCAL_VOICE_MAX_PLAY_MS);
       store.setLiveRexState({ isSpeaking: true, status: 'speaking' }, true);
       dispatchSpeechEvent('companion-speech-start', { text: cleanSpoken, petId, voice: 'piper' });
       syllableTimer = setInterval(() => {
@@ -1735,7 +1355,7 @@ export const speakCompanion = async (text, petIdOrOptions = null, onEndedOrOptio
     try {
       const active = store?.getActivePet?.();
       if (active?.id) petId = String(active.id);
-    } catch {}
+    } catch (err) { ignoreExpectedError('store not ready; speak with the default voice', err); }
   }
   if (!petId) {
     petId = 'rex';
@@ -1759,15 +1379,8 @@ export const speakCompanion = async (text, petIdOrOptions = null, onEndedOrOptio
   // chosen persona skips them and speaks through Web Speech instead.
   const rexPersonaActive = isRexPersonaActiveFor(petId);
 
-  // --- Fast Path: Bundled PCM AudioBuffer Cache (only for genuine non-prewarmed PCM clips) ---
-  const cachedData = await lookupClientAudioCache(cleanSpoken, petId, voiceStyle);
-  if (myGeneration !== speechGeneration) return;
-
-  if (!rexPersonaActive && cachedData && !cachedData.prewarmed && (cachedData.audio || cachedData.audioBuffer)) {
-    const played = await playPcmTtsResponse(cachedData, cleanSpoken, petId, callback, myGeneration, opts);
-    if (played) return;
-    if (myGeneration !== speechGeneration) return;
-  }
+  // --- Fast Path: In-Memory Prewarmed Text & Chunk Cache ---
+  const cachedData = lookupClientAudioCache(cleanSpoken, petId, voiceStyle);
 
   // --- Family Pi voice: Rex speaks with offline Piper TTS when server.js on the Pi offers it ---
   if (petId === 'rex' && !rexPersonaActive && opts.engine !== 'web-speech' && hasUserInteracted) {
