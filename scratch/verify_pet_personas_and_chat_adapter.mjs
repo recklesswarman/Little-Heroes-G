@@ -252,10 +252,10 @@ await check('functions/src/petCompanion.ts and firestore.indexes.json enforce pe
   assert.ok(fnSrc.includes('role: "user",\n          text: message,\n          petId: canonicalPetId,'), 'user chatHistory write must include canonicalPetId');
   assert.ok(fnSrc.includes('role: "model",\n          text: replyText,\n          petId: canonicalPetId,'), 'model chatHistory write must include canonicalPetId');
 
-  // Verify daily turn limit query remains hero-wide (no petId filter in Guardrail D)
-  const guardrailDSection = fnSrc.slice(fnSrc.indexOf('GUARDRAIL D:'), fnSrc.indexOf('// 3. Dynamic Persona'));
-  assert.ok(guardrailDSection.includes('.where("createdAt", ">="'), 'daily turn limit must still query by createdAt');
-  assert.ok(!guardrailDSection.includes('petId'), 'daily turn limit must remain hero-wide across all pets');
+  // Verify daily turn limit remains hero-wide (keyed by hero dailyUsage/{day}, no petId filter)
+  const dailyTurnSection = fnSrc.slice(fnSrc.indexOf('const usageRef ='), fnSrc.indexOf('const historyPromise ='));
+  assert.ok(dailyTurnSection.includes('.collection("dailyUsage").doc(dailyTurnsDayKey('), 'daily turn limit must use hero-wide dailyUsage/{day} counter');
+  assert.ok(!dailyTurnSection.includes('petId'), 'daily turn limit must remain hero-wide across all pets');
 
   // Verify firestore.indexes.json has (petId ASC, createdAt DESC) on chatHistory
   const indexesJson = JSON.parse(readFileSync('firestore.indexes.json', 'utf8'));
