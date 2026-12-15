@@ -11,6 +11,7 @@
 // Turn off on a build with VITE_PARENT_NOTIFY=false.
 import { buildNtfyRequest, NTFY_EVENT_KINDS } from './ntfyEvents.js';
 import { serverApiUrl } from './serverApi.js';
+import { reportError, ignoreExpectedError } from './telemetryService.js';
 
 function readEnv(name) {
   try {
@@ -41,7 +42,10 @@ async function postViaAppServer(payload, fetchImpl) {
     if (!res.ok) return false;
     const type = res.headers?.get?.('content-type') || '';
     if (!type.includes('json')) return false; // static host served index.html
-    const data = await res.json().catch(() => null);
+    const data = await res.json().catch((err) => {
+      reportError(err, { service: 'parentNotifyService', op: 'postViaAppServer.parseJson', severity: 'warning' });
+      return null;
+    });
     return data?.ok === true && data?.sent === true;
   } catch {
     return false;
@@ -70,8 +74,8 @@ function readLastAlertTimestamp(key) {
       const raw = Number(localStorage.getItem(`${OPS_ALERT_STORAGE_PREFIX}${key}`) || 0);
       if (Number.isFinite(raw) && raw > mem) return raw;
     }
-  } catch {
-    // ignore storage errors
+  } catch (err) {
+    ignoreExpectedError('parent_notify_read_cooldown_storage', err);
   }
   return mem;
 }
@@ -82,8 +86,8 @@ function writeLastAlertTimestamp(key, ts) {
     if (typeof localStorage !== 'undefined') {
       localStorage.setItem(`${OPS_ALERT_STORAGE_PREFIX}${key}`, String(ts));
     }
-  } catch {
-    // ignore storage errors
+  } catch (err) {
+    ignoreExpectedError('parent_notify_write_cooldown_storage', err);
   }
 }
 
@@ -95,8 +99,8 @@ export function resetOpsAlertCooldowns() {
         localStorage.removeItem(`${OPS_ALERT_STORAGE_PREFIX}${kind}`);
       }
     }
-  } catch {
-    // ignore storage errors
+  } catch (err) {
+    ignoreExpectedError('parent_notify_reset_cooldown_storage', err);
   }
 }
 
@@ -148,6 +152,6 @@ export function initParentNotifications() {
   window.addEventListener('lh:parent-notify', e => {
     const detail = e?.detail || {};
     if (!detail.kind) return;
-    sendParentAlert(detail).catch(() => {});
+    sendParentAlert(detail).catch((err) => reportError(err, { service: 'parentNotifyService', op: 'sendParentAlert' }));
   });
 }

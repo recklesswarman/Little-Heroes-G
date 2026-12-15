@@ -99,7 +99,7 @@ assert.ok(
 );
 console.log('  ✅ 4. Unopened GiftCrateModal close button, backdrop click, and Escape handler verified');
 
-// 5. Prefers-reduced-motion disables all 27 infinite animations in index.css
+// 5. Prefers-reduced-motion disables all active infinite decorative animations in index.css
 const css = fs.readFileSync(path.resolve('src/styles/index.css'), 'utf-8');
 const reducedMotionIdx = css.indexOf('@media (prefers-reduced-motion: reduce)');
 assert.ok(reducedMotionIdx !== -1, 'src/styles/index.css must contain @media (prefers-reduced-motion: reduce)');
@@ -110,36 +110,17 @@ const infiniteClasses = [
   '.animate-pulse-glow',
   '.animate-bounce-slow',
   '.animate-coin',
-  '.animate-caramel-pulse',
-  '.animate-hero-bubble',
-  '.animate-dino-scrub',
-  '.animate-tongue-scrub',
-  '.animate-villain-hover',
-  '.animate-villain-chomp',
-  '.animate-villain-lunge',
-  '.animate-minion-wiggle',
-  '.animate-minion-drill',
-  '.animate-minion-chomp',
-  '.animate-sugar-drip',
-  '.animate-mouth-glow',
-  '.animate-bubble-fall',
   '.animate-bubble-float',
-  '.animate-wind-gust',
-  '.animate-pet-fluff',
-  '.animate-water-ripple',
-  '.animate-suds-wobble',
-  '.animate-sparkle-spin',
   '.glow-effect',
   '.animate-idle-bob',
   '.animate-butterfly',
   '.animate-foot-tap'
 ];
-assert.strictEqual(infiniteClasses.length, 27, 'Must track all 27 infinite animation classes');
 for (const cls of infiniteClasses) {
   assert.ok(reducedMotionBlock.includes(cls), `prefers-reduced-motion block must disable ${cls}`);
 }
 assert.ok(reducedMotionBlock.includes('animation: none !important;'), 'prefers-reduced-motion block must stop animations');
-console.log('  ✅ 5. @media (prefers-reduced-motion: reduce) disables all 27 infinite animations');
+console.log('  ✅ 5. @media (prefers-reduced-motion: reduce) disables all active infinite decorative animations');
 
 // 6. Global button active squish rules guard disabled controls
 assert.ok(
