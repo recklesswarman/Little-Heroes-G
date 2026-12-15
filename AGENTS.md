@@ -183,6 +183,12 @@ node scratch/verify_cloudflare_worker_origin.mjs
 - `.github/workflows/deploy-pi.yml` passes `DEPLOY_SHA: ${{ github.sha }}` so the Pi checks out the exact commit SHA in detached HEAD mode, and `scripts/pi/setup-voice-extras.sh` installs pinned Python packages (`scripts/pi/voice-extras/requirements.txt`), a SHA-pinned `useful-moonshine-onnx` commit, and verifies Kokoro model files against `scripts/pi/voice-extras/SHA256SUMS`.
 - Local check (also included in `npm test`): `node scratch/verify_pi_deploy_pinning.mjs`.
 
+## Household Codes (no shared default)
+
+- A device with no household code has **no household**: it never gets a default code and never joins, syncs to or links to one. With local heroes/progress it runs local-only (`syncCode` is `''`); otherwise it shows the sign-in wall, or the create-or-join choice for a signed-in parent. It reaches the cloud only after the parent creates a household (fresh `HERO-XXXXXXXX` from `generateHouseholdCode()`) or joins one by code.
+- `HERO-8842` was once that shared default and put unrelated families in one household. It is listed in `RETIRED_SHARED_HOUSEHOLD_CODES` (`src/utils/householdHeuristics.js`, and the ledger's copy in `functions-ledger/src/auth.ts`). A stored copy counts as no household (`usableHouseholdCode()` returns `''`); the ledger refuses new members, invites and creation for it, while existing member docs stay.
+- Never write `|| 'HERO-…'` or similar literal fallbacks for a household code. `scratch/verify_no_shared_household_fallback.mjs` fails on them.
+
 ## Testing Conventions
 
 - Register any new `scratch/verify_*.js`, `scratch/verify_*.mjs`, or `scratch/test_*.cjs` script in `scratch/run_all_tests.js`.
