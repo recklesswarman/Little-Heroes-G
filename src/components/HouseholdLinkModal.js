@@ -151,7 +151,7 @@ export function renderHouseholdLinkModal() {
                 </div>
               ` : (householdVerifyFeedback && householdVerifyTone === 'success' ? `
                 <div role="status" class="bg-emerald-500/20 border border-emerald-400/50 rounded-xl p-2.5 text-emerald-200 text-[11px] font-bold flex items-start gap-2">
-                  <span class="material-symbols-outlined text-sm text-emerald-300 shrink-0 mt-0.5">check_circle</span>
+                  ${renderIcon('check_circle', { className: 'text-sm text-emerald-300 shrink-0 mt-0.5' })}
                   <span data-household-verify-feedback="true" class="leading-snug">${escapeHtml(householdVerifyFeedback)}</span>
                 </div>
               ` : '')}

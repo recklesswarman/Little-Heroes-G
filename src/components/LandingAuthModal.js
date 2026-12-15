@@ -557,7 +557,7 @@ function renderHouseholdChoiceScreen(parentDisplayName, parentUser = null) {
       </section>
     ` : (verificationFeedbackMessage && verificationFeedbackTone === 'success' ? `
       <div role="status" class="bg-emerald-500/20 border border-emerald-400/50 rounded-2xl p-3 text-emerald-200 text-xs font-bold flex items-start gap-2 text-left">
-        <span class="material-symbols-outlined text-base text-emerald-300 shrink-0 mt-0.5">check_circle</span>
+        ${renderIcon('check_circle', { className: 'text-base text-emerald-300 shrink-0 mt-0.5' })}
         <span data-choice-verification-feedback="true" class="leading-snug">${escapeHtml(verificationFeedbackMessage)}</span>
       </div>
     ` : '')}
