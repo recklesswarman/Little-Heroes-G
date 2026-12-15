@@ -1,4 +1,5 @@
 import { Sound } from '../audio/sfx.js';
+import { renderIcon, renderIconButton } from '../utils/icon.js';
 
 // Curated kid-brushing songs from other channels. These are standard YouTube
 // embeds, so ads always remain possible -- that's outside what this app can
@@ -457,14 +458,20 @@ export const battleMediaController = {
       <div id="battle-video-pip-player" class="w-full h-full pointer-events-none"></div>
       <span id="battle-video-intro-label" class="${introPending && introRemainingSec > 0 ? '' : 'hidden'} absolute top-1 left-1 px-1.5 py-0.5 rounded-full bg-slate-950/85 border border-cyan-400/50 text-[9px] font-black text-cyan-200 tracking-wide pointer-events-none">Song Intro · ${introRemainingSec}s</span>
       <button id="battle-video-skip-btn" type="button" aria-label="Skip song intro and start battle" class="${introPending ? 'flex' : 'hidden'} absolute top-1 right-1 items-center gap-0.5 px-2 py-0.5 rounded-full bg-amber-400 hover:bg-amber-300 text-slate-950 font-headline text-[10px] font-black shadow-xs pointer-events-auto cursor-pointer active:scale-95 transition-all">
-        <span class="material-symbols-outlined text-xs leading-none">skip_next</span>
+        ${renderIcon('skip_next', { className: 'text-xs leading-none' })}
         <span>Skip</span>
       </button>
-      <button id="battle-video-mute-btn" type="button" aria-pressed="${isMuted}" aria-label="${isMuted ? 'Unmute battle song video' : 'Mute battle song video'}" title="${isMuted ? 'Unmute video' : 'Mute video'}" class="absolute bottom-1 left-1 w-8 h-8 rounded-full bg-slate-900/90 hover:bg-slate-800 border-2 border-cyan-400/80 text-cyan-300 flex items-center justify-center pointer-events-auto cursor-pointer active:scale-95 transition-all">
-        <span id="battle-video-mute-icon" class="material-symbols-outlined text-sm leading-none">${isMuted ? 'volume_off' : 'volume_up'}</span>
-      </button>
+      ${renderIconButton({
+        icon: isMuted ? 'volume_off' : 'volume_up',
+        label: isMuted ? 'Unmute battle song video' : 'Mute battle song video',
+        id: 'battle-video-mute-btn',
+        title: isMuted ? 'Unmute video' : 'Mute video',
+        className: 'absolute bottom-1 left-1 w-8 h-8 rounded-full bg-slate-900/90 hover:bg-slate-800 border-2 border-cyan-400/80 text-cyan-300 flex items-center justify-center pointer-events-auto cursor-pointer active:scale-95 transition-all',
+        attrs: { 'aria-pressed': String(isMuted) },
+        iconOptions: { id: 'battle-video-mute-icon', className: 'text-sm leading-none' }
+      })}
       <button id="battle-video-pip-toggle" type="button" aria-label="Play or pause the battle song" aria-pressed="false" class="absolute bottom-1 right-1 min-w-[44px] min-h-[44px] rounded-full bg-slate-900/90 hover:bg-slate-800 border-2 border-cyan-400/80 text-amber-300 shadow-[0_0_10px_rgba(6,182,212,0.4)] flex items-center justify-center pointer-events-auto cursor-pointer active:scale-95 transition-all">
-        <span id="battle-video-pip-toggle-icon" class="material-symbols-outlined text-xl text-amber-300" style="font-variation-settings: 'FILL' 1;">play_arrow</span>
+        ${renderIcon('play_arrow', { id: 'battle-video-pip-toggle-icon', className: 'text-xl text-amber-300', filled: true })}
       </button>
     `;
     const toggleBtn = document.getElementById('battle-video-pip-toggle');
