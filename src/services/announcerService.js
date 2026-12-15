@@ -20,6 +20,7 @@
  * collide with a companion's narration.
  */
 import { selectPreferredVoice } from './voiceService.js';
+import { ignoreExpectedError } from './telemetryService.js';
 import { playHypeAudio, prewarmHypeLines } from './battleHypeAudioService.js';
 
 export const HYPE_LINES = {
@@ -140,7 +141,7 @@ function dispatchHypeEvent(name, detail) {
   try {
     window.dispatchEvent(new CustomEvent(name, { detail }));
   } catch (e) {
-    // Non-critical polish signal -- never let it break the battle.
+    ignoreExpectedError('announcerService_dispatch_hype_event', e);
   }
 }
 
@@ -157,7 +158,7 @@ function speakWithBrowserVoice(line) {
     utterance.onerror = () => dispatchHypeEvent('battle-hype-end', { line });
     window.speechSynthesis.speak(utterance);
   } catch (e) {
-    // Fail silently -- hype lines are a non-critical polish layer.
+    ignoreExpectedError('speechSynthesis unavailable or blocked; hype lines are optional', e);
   }
 }
 

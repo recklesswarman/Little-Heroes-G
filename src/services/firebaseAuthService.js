@@ -21,6 +21,7 @@ import {
   setOAuthRedirectPending,
   clearOAuthRedirectPending
 } from "../utils/oauthRedirectPending.js";
+import { reportError, ignoreExpectedError } from "./telemetryService.js";
 
 export { OAUTH_REDIRECT_PENDING_KEY, isOAuthRedirectPending };
 
@@ -312,6 +313,7 @@ class FirebaseAuthService {
             displayName: state.household.parentUser.displayName,
             householdCode: targetCode
           }).catch((linkErr) => {
+            reportError(linkErr, { service: 'firebaseAuthService', op: 'establishPersistentLink.signedIn' });
             if (isPermissionDeniedError(linkErr)) {
               console.error("Failed to link parent account to household (permission-denied):", linkErr.message);
               store.setAuthError('Signed in, but cloud household linking was rejected by security rules. Please try again.');
@@ -386,7 +388,7 @@ class FirebaseAuthService {
           persistentLink.establishPersistentLink({
             householdCode: resolvedCode,
             displayName: state.household?.name || 'Household Device'
-          }).catch(() => {});
+          }).catch((err) => reportError(err, { service: 'firebaseAuthService', op: 'establishPersistentLink.retained' }));
         }
         firestoreSync.startSync(resolvedCode);
       } else {
@@ -612,7 +614,7 @@ class FirebaseAuthService {
       if (typeof localStorage !== 'undefined') {
         localStorage.removeItem(STORAGE_KEY);
       }
-    } catch (e) {}
+    } catch (err) { ignoreExpectedError('auth_signout_storage_clear', err); }
 
     Sound.click();
     store.notify();
