@@ -12,6 +12,7 @@ import { askRexAgent, applyRexActions } from './rexAgentClient.js';
 import { rexUrl } from "./serverApi.js";
 import { cloudFunctionsService } from "./cloudFunctionsService.js";
 import { guardOutgoingMessage, guardRexData, guardReplyText, guardTextField, admitCompanionTurn } from './companionSafety.js';
+import { ignoreExpectedError } from './telemetryService.js';
 
 // ── AGY Rex microservice URL ──────────────────────────────────────────────────
 // In development, VITE_AGY_REX_URL can point at a local uvicorn server (python main.py).
@@ -254,8 +255,8 @@ export async function talkToRexAGY(message, heroId = null, petId = null) {
     if (cfRes?.reply && !cfRes.offline && !cfRes.fallback) {
       return { reply: cfRes.reply, emotion: cfRes.blocked ? 'calm' : 'excited', voiceTone: cfRes.blocked ? 'gentle' : 'energetic' };
     }
-  } catch {
-    // Fall through to resilient local cheer below
+  } catch (err) {
+    ignoreExpectedError('chatWithPet Cloud Function fallback unavailable; using local cheer', err);
   }
   return {
     reply: `*Happy cheer!* Rawr! Great job, ${heroName}! Let's explore and have fun together! 🦖✨`,
