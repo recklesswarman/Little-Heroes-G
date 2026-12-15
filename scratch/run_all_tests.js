@@ -253,6 +253,8 @@ const testFiles = [
   'scratch/verify_canvas_helpers.mjs',
   // Fail-closed safety moderation and structured fallback telemetry across all 5 modules:
   'scratch/verify_fail_closed_safety_telemetry.mjs',
+  // Icon accessibility guard (aria-hidden on decorative Material Symbols + aria-label on icon-only buttons):
+  'scratch/verify_icon_accessibility.mjs',
   // Server-managed co-parent invites and automatic email discovery:
   'scratch/verify_coparent_invites.mjs',
   // Structured usage logs and threshold ntfy alerts across all 5 runtimes:
