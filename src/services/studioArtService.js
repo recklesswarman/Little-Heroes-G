@@ -5,6 +5,8 @@
 // a picture into a small square WebP and, when Cloud Storage is available, keeps only a
 // link in the household data.
 
+import { ignoreExpectedError } from './telemetryService.js';
+
 /** A raster picture the Studio can keep: a raster data URI or an https URL (not the SVG icon). */
 export function isGeneratedPicture(url) {
   const s = String(url || '');
@@ -64,7 +66,7 @@ export async function toThumbnail(src, { size = 256, type = 'image/webp', qualit
     return '';
   } finally {
     if (url.startsWith('blob:')) {
-      try { URL.revokeObjectURL(url); } catch { /* ignore */ }
+      try { URL.revokeObjectURL(url); } catch (err) { ignoreExpectedError('blob URL already revoked', err); }
     }
   }
 }
