@@ -6,6 +6,7 @@ import { Sound } from '../audio/sfx.js';
 import { applyCanvasAccessibility, bindCanvasKeydown } from '../utils/canvasAccessibility.js';
 import { speakRex } from './voiceService.js';
 import confetti from 'canvas-confetti';
+import { ignoreExpectedError } from './telemetryService.js';
 import { isWebGLSupported } from '../utils/webglSupport.js';
 
 export { isWebGLSupported };
@@ -478,7 +479,7 @@ export class Pet3DInteractiveCanvas {
         spread: 90,
         origin: { y: 0.6 }
       });
-    } catch (e) {}
+    } catch (e) { ignoreExpectedError('confetti unavailable; the celebration is optional', e); }
   }
 
   startLoop() {
