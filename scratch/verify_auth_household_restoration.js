@@ -27,6 +27,9 @@ global.window = {
     windowListeners[event] = windowListeners[event] || [];
     windowListeners[event].push(fn);
   },
+  removeEventListener: (event, fn) => {
+    windowListeners[event] = (windowListeners[event] || []).filter((f) => f !== fn);
+  },
   dispatchEvent: (event) => {
     const type = typeof event === 'string' ? event : event?.type;
     (windowListeners[type] || []).forEach((fn) => fn(event));
@@ -37,6 +40,7 @@ global.window = {
 global.document = {
   getElementById: () => null,
   addEventListener: () => {},
+  removeEventListener: () => {},
   visibilityState: 'visible'
 };
 
@@ -74,7 +78,7 @@ pass("Brand-new stranger device is strictly gated with isAuthenticated=false and
 localStorage.clear();
 const activeHouseholdMock = {
   household: {
-    syncCode: 'HERO-8842',
+    syncCode: 'HERO-4321',
     name: 'The Smith Family',
     linkedDevices: 2,
     parents: [{ uid: 'p1', displayName: 'Parent Alice' }]
@@ -87,9 +91,9 @@ state = store.getState();
 assert.strictEqual(state.isAuthenticated, true, "Active household device must be authenticated");
 assert.strictEqual(state.isHouseholdConfigured, true, "Active household device must have configured household");
 assert.strictEqual(state.householdSetupStep, 'ready', "Active household device step must be 'ready'");
-assert.strictEqual(state.household.syncCode, 'HERO-8842', "Sync code must not be wiped");
+assert.strictEqual(state.household.syncCode, 'HERO-4321', "Sync code must not be wiped");
 assert.strictEqual(state.household.name, 'The Smith Family', "Household name must be preserved");
-pass("Active household device with HERO-8842 restores isAuthenticated=true and keeps syncCode without wiping");
+pass("Active household device with a legacy 4-digit code restores isAuthenticated=true and keeps syncCode without wiping");
 
 // TEST 3: Active Household Device with persistent link session is restored on reload
 localStorage.clear();
@@ -158,11 +162,11 @@ pass("Google Sign-In correctly binds Google user to active local household syncC
 // TEST 7: LandingAuthModal renders Resume button if syncCode exists
 state.isAuthenticated = false;
 state.isHouseholdConfigured = false;
-state.household.syncCode = 'HERO-8842';
+state.household.syncCode = 'HERO-4321';
 state.household.name = 'The Hero Family';
 const htmlWithCode = renderLandingAuthModal();
 assert(htmlWithCode.includes('auth-resume-household-btn'), "Modal must contain resume button when code is present");
-assert(htmlWithCode.includes('HERO-8842'), "Modal must display detected sync code");
+assert(htmlWithCode.includes('HERO-4321'), "Modal must display detected sync code");
 assert(htmlWithCode.includes('auth-enter-code-direct-btn'), "Modal must contain direct sync code link");
 pass("LandingAuthModal renders Resume button for detected sync code and direct sync code entry");
 
@@ -183,8 +187,9 @@ state = store.getState();
 assert.strictEqual(state.isAuthenticated, true, "Device with parent email must be authenticated");
 assert.strictEqual(state.isHouseholdConfigured, true, "Device with parent email must be configured");
 assert.strictEqual(state.householdSetupStep, 'ready', "Device with parent email step must be 'ready'");
-assert.strictEqual(Boolean(state.household.syncCode && state.household.syncCode.length >= 4), true, "Sync code must be auto-healed/assigned");
-pass("Active household device with parent email restores isAuthenticated=true and assigns valid syncCode");
+// No shared fallback household: without a code of its own the device runs local-only.
+assert.strictEqual(state.household.syncCode, '', "No household code may be assigned to a device that has none");
+pass("Active household device with parent email restores isAuthenticated=true and stays local-only without a code");
 
 // TEST 9: Active device with custom heroes / points whose syncCode was wiped is restored
 localStorage.clear();
@@ -210,8 +215,10 @@ state = store.getState();
 assert.strictEqual(state.isAuthenticated, true, "Device with custom kid hero Maya must be authenticated");
 assert.strictEqual(state.isHouseholdConfigured, true, "Device with custom kid hero Maya must be configured");
 assert.strictEqual(state.householdSetupStep, 'ready', "Device with custom kid hero step must be 'ready'");
-assert.strictEqual(state.household.syncCode, 'HERO-8842', "Canonical fallback syncCode HERO-8842 assigned");
-pass("Active household device with custom heroes/points whose syncCode was wiped is fully restored");
+assert.strictEqual(state.household.syncCode, '', "No shared fallback syncCode may be assigned");
+assert.strictEqual(state.heroes[0].name, 'Maya', "Local hero progress must be kept");
+assert.strictEqual(Number(state.heroes[0].coins), 350, "Local hero coins must be kept");
+pass("Active household device with custom heroes/points whose syncCode was wiped keeps its heroes local-only");
 
 // TEST 10: Google Sign-in on active household device with empty syncCode binds and enters dashboard
 state.household.syncCode = '';
@@ -227,8 +234,10 @@ state = store.getState();
 assert.strictEqual(state.isAuthenticated, true, "Google user on active household must be authenticated");
 assert.strictEqual(state.isHouseholdConfigured, true, "Google user on active household must remain configured");
 assert.strictEqual(state.householdSetupStep, 'ready', "Google user on active household must NOT be demoted to choice");
+// The device's own persistent link (from TEST 6) is reused; a shared fallback code never is.
 assert.strictEqual(Boolean(state.household.syncCode && state.household.syncCode.length >= 4), true, "Valid syncCode must be bound");
-pass("Google Sign-In on active device with empty syncCode binds and stays in ready dashboard mode");
+assert.notStrictEqual(state.household.syncCode, 'HERO-8842', "The retired shared code must never be bound");
+pass("Google Sign-In on active device with empty syncCode binds its own linked code and stays in ready dashboard mode");
 
 // TEST 11: Anonymous handleAuthUser() on empty storage stays on auth without setting parentUser or HERO-8842
 localStorage.clear();
@@ -320,7 +329,7 @@ pass("HouseholdLinkModal keeps #auth-google-signin-btn visible for anonymous ses
 localStorage.clear();
 localStorage.setItem(STORAGE_KEY, JSON.stringify({
   household: {
-    syncCode: 'HERO-8842',
+    syncCode: 'HERO-4321',
     name: 'The Smith Family',
     parentUser: { uid: 'real_parent_uid', email: 'mom@example.com', displayName: 'Mom', isAnonymous: false }
   },

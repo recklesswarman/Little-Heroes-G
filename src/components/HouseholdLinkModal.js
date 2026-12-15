@@ -2,9 +2,12 @@ import { store } from '../state/store.js';
 import { Sound } from '../audio/sfx.js';
 import { escapeHtml } from '../utils/escapeHtml.js';
 import { safeImageUrl } from '../utils/safeImageUrl.js';
+import { announceStatus } from '../utils/ariaControls.js';
 import { firebaseAuth } from '../services/firebaseAuthService.js';
 import { firestoreSync, isQuotaExhaustedGlobal } from '../services/firestoreSyncService.js';
 import { persistentLink } from '../services/persistentLinkService.js';
+import { modalDialogAttrs } from '../utils/modalDialogA11y.js';
+import { usableHouseholdCode } from '../utils/householdHeuristics.js';
 
 let isHouseholdModalOpen = false;
 let householdAuthTab = 'google'; // 'google' | 'email'
@@ -44,16 +47,16 @@ export function renderHouseholdLinkModal() {
 
   return `
     <div id="household-modal-backdrop" class="fixed inset-0 bg-background/85 backdrop-blur-md z-50 flex items-center justify-center p-4 overflow-y-auto animate-fade-in select-none">
-      <div class="bg-surface-container border-4 border-primary rounded-3xl p-5 sm:p-6 max-w-md w-full max-h-[90vh] overflow-y-auto card-shadow-lg flex flex-col gap-4 relative my-auto">
+      <div ${modalDialogAttrs('household-link', 'household-link-modal-title')} class="bg-surface-container border-4 border-primary rounded-3xl p-5 sm:p-6 max-w-md w-full max-h-[90vh] overflow-y-auto card-shadow-lg flex flex-col gap-4 relative my-auto">
         
         <!-- Header -->
         <div class="flex justify-between items-center border-b-2 border-surface-container-highest pb-3">
           <div class="flex items-center gap-2">
             <span class="material-symbols-outlined text-primary text-2xl" style="font-variation-settings: 'FILL' 1;">sync</span>
-            <h2 class="font-headline text-xl font-black text-inverse-surface">Household Cloud Sync</h2>
+            <h2 id="household-link-modal-title" class="font-headline text-xl font-black text-inverse-surface">Household Cloud Sync</h2>
           </div>
-          <button id="household-modal-close" class="text-on-surface-variant hover:text-error text-2xl p-1">
-            <span class="material-symbols-outlined">close</span>
+          <button id="household-modal-close" type="button" aria-label="Close Household Cloud Sync" class="text-on-surface-variant hover:text-error text-2xl p-1">
+            <span class="material-symbols-outlined" aria-hidden="true">close</span>
           </button>
         </div>
 
@@ -261,8 +264,13 @@ export function renderHouseholdLinkModal() {
         <div class="flex flex-col items-center text-center gap-3 py-1">
           <div class="w-full bg-surface-container-lowest p-3.5 rounded-2xl border-2 border-primary/40 flex flex-col items-center gap-1 shadow-inner">
             <span class="text-[10px] font-black uppercase text-secondary tracking-widest">${escapeHtml(household.name)} Sync Code</span>
-            <span class="font-headline text-2xl font-black text-primary tracking-widest">${escapeHtml(household.syncCode)}</span>
-            <span class="text-[10px] text-on-surface-variant font-bold">Use on other family tablets or phones to sync this household</span>
+            ${usableHouseholdCode(household.syncCode) ? `
+              <span class="font-headline text-2xl font-black text-primary tracking-widest">${escapeHtml(usableHouseholdCode(household.syncCode))}</span>
+              <span class="text-[10px] text-on-surface-variant font-bold">Use on other family tablets or phones to sync this household</span>
+            ` : `
+              <span class="font-headline text-lg font-black text-amber-300 tracking-wide">Not linked yet</span>
+              <span class="text-[10px] text-on-surface-variant font-bold">Heroes are saved on this device only. Create a household or join one with your family's code to sync.</span>
+            `}
           </div>
 
           ${isQuotaExhaustedGlobal() ? `
@@ -276,7 +284,7 @@ export function renderHouseholdLinkModal() {
           <div class="w-full bg-surface-container-high p-3 rounded-xl border border-surface-container-highest flex items-center justify-between text-xs font-bold">
             <span class="text-on-surface-variant flex items-center gap-1.5">
               <span class="material-symbols-outlined text-sm text-primary">devices</span>
-              ${household.linkedDevices || 1} Family Devices
+              ${Number(household.linkedDevices) || 1} Family Devices
             </span>
             
             <div class="flex items-center gap-2">
@@ -322,11 +330,22 @@ export function renderHouseholdLinkModal() {
   `;
 }
 
+export function closeHouseholdModal() {
+  if (!isHouseholdModalOpen) return false;
+  isHouseholdModalOpen = false;
+  store.notify();
+  return true;
+}
+
 export function initHouseholdModal() {
   window.addEventListener('open-household-modal', () => {
     if (!store.isParentUnlocked()) return;
     isHouseholdModalOpen = true;
     store.notify();
+  });
+
+  window.addEventListener('close-household-modal', () => {
+    closeHouseholdModal();
   });
 }
 
@@ -551,10 +570,16 @@ export function attachHouseholdLinkModalListeners() {
   const copyBtn = document.getElementById('household-copy-btn');
   if (copyBtn) {
     copyBtn.addEventListener('click', () => {
-      const code = store.getState().household.syncCode || 'HERO-8842';
+      const code = usableHouseholdCode(store.getState().household.syncCode);
+      if (!code) {
+        Sound.hit();
+        announceStatus('This device has no household code yet. Create a household or join one first.', { politeness: 'polite' });
+        return;
+      }
       navigator.clipboard?.writeText(code).catch(() => {});
       Sound.fanfare();
       copyBtn.textContent = 'Copied!';
+      announceStatus('Household code copied', { politeness: 'polite' });
       setTimeout(() => {
         copyBtn.textContent = 'Copy Code';
       }, 1500);

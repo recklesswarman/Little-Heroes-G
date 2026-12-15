@@ -3,6 +3,7 @@ import { db, isFirebaseAvailable, ensureAuthReady, auth } from "../config/fireba
 import { store } from "../state/store.js";
 import { isQuotaExhaustedGlobal, markQuotaExhaustedGlobal, isQuotaError } from "./firestoreSyncService.js";
 import { secureRandomHex } from "../utils/secureRandom.js";
+import { usableHouseholdCode } from "../utils/householdHeuristics.js";
 
 const LINK_SESSION_STORAGE_KEY = 'stitch_persistent_link_session';
 // 30 days sliding window duration (in milliseconds)
@@ -25,6 +26,30 @@ export function isPermissionDeniedError(err) {
   );
 }
 
+// The ownerHash lets a reloaded page recognise the parent who created the stored link
+// (localStorage keeps no uid or email) without writing that identity to disk. It is
+// SHA-256(refreshToken:uid:email); the refreshToken is a random per-link value, so it acts
+// as a per-device salt rather than a shared secret. It is NOT a security boundary (the token
+// sits next to it in localStorage, and Firebase Auth + Firestore rules decide access); it
+// only decides whether the existing link token is reused and a cloud write can be skipped.
+// Without crypto.subtle (plain-HTTP origins) there is no hash and the link is simply re-made.
+async function computeOwnerHash({ refreshToken, userId, email } = {}) {
+  if (!refreshToken || !userId) return null;
+  const subtle = globalThis.crypto?.subtle;
+  if (!subtle || typeof subtle.digest !== 'function' || typeof TextEncoder === 'undefined') {
+    return null;
+  }
+  try {
+    const normalizedEmail = (email || '').trim().toLowerCase();
+    const payload = `${refreshToken}:${userId}:${normalizedEmail}`;
+    const bytes = new TextEncoder().encode(payload);
+    const digest = await subtle.digest('SHA-256', bytes);
+    return Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, '0')).join('');
+  } catch {
+    return null;
+  }
+}
+
 /**
  * PersistentLinkService implements Persistent Linking with a "sliding window" approach
  * referencing RFC 6749 Section 6.
@@ -37,7 +62,18 @@ export function isPermissionDeniedError(err) {
 class PersistentLinkService {
   constructor() {
     this.session = this.loadLocalSession();
+    // Bumped whenever the session is replaced or cleared, so a queued cloud write for an
+    // older session (or one queued before sign-out) is dropped instead of landing last.
+    this.sessionGeneration = 0;
+    this.cloudSyncChain = Promise.resolve();
     this.heartbeatTimer = null;
+    this.firestoreApi = {
+      doc,
+      getDoc,
+      setDoc,
+      updateDoc,
+      ensureAuthReady
+    };
     this.init();
   }
 
@@ -66,7 +102,14 @@ class PersistentLinkService {
     try {
       const raw = localStorage.getItem(LINK_SESSION_STORAGE_KEY);
       if (raw) {
-        return JSON.parse(raw);
+        const parsed = JSON.parse(raw);
+        // A link to no usable household (e.g. the retired shared code) is dropped, so it is
+        // never slid forward or written back to the cloud. Only link metadata is removed.
+        if (!parsed || !usableHouseholdCode(parsed.householdCode)) {
+          localStorage.removeItem(LINK_SESSION_STORAGE_KEY);
+          return null;
+        }
+        return parsed;
       }
     } catch (e) {
       console.warn("Error reading persistent link session:", e);
@@ -80,12 +123,14 @@ class PersistentLinkService {
    * user identity fields (userId, email, displayName) remain in memory and Firebase Auth.
    */
   saveLocalSession(session) {
+    if (session !== this.session) this.sessionGeneration += 1;
     this.session = session;
     try {
       if (session) {
         const persistedMetadata = {
           householdCode: session.householdCode,
           refreshToken: session.refreshToken,
+          ...(session.ownerHash ? { ownerHash: session.ownerHash } : {}),
           issuedAt: session.issuedAt,
           lastSlidAt: session.lastSlidAt,
           expiresAt: session.expiresAt,
@@ -120,24 +165,50 @@ class PersistentLinkService {
    * Check whether the local session already matches the user and household
    * within the active sliding-window throttle interval.
    */
-  isSessionCurrent({ userId, email, householdCode, token } = {}, now = Date.now()) {
+  async isSessionCurrent({ userId, email, householdCode, token } = {}, now = Date.now()) {
     const existing = this.session;
     if (!existing || existing.status !== 'linked' || now >= existing.expiresAt) {
       return false;
     }
-    const normalizedCode = (householdCode || store.getState().household.syncCode || 'HERO-8842').trim().toUpperCase();
+    const normalizedCode = usableHouseholdCode(householdCode || store.getState().household.syncCode);
+    if (!normalizedCode) return false;
     const normalizedEmail = (email || '').trim().toLowerCase();
     const existingCode = (existing.householdCode || '').trim().toUpperCase();
-    const existingEmail = (existing.email || '').trim().toLowerCase();
     const lastSlidAt = Number(existing.lastSlidAt) || 0;
-    return Boolean(
-      existing.refreshToken &&
-      (!token || existing.refreshToken === token) &&
-      (existing.userId || '') === (userId || '') &&
-      existingEmail === normalizedEmail &&
-      existingCode === normalizedCode &&
-      (now - lastSlidAt) < SLIDE_THROTTLE_MS
-    );
+    const sinceLastSlide = now - lastSlidAt;
+    if (
+      !existing.refreshToken ||
+      (token && existing.refreshToken !== token) ||
+      existingCode !== normalizedCode ||
+      // A lastSlidAt in the future (device clock was ahead) must not keep the throttle on.
+      sinceLastSlide < 0 ||
+      sinceLastSlide >= SLIDE_THROTTLE_MS
+    ) {
+      return false;
+    }
+
+    if (existing.userId) {
+      const existingEmail = (existing.email || '').trim().toLowerCase();
+      return existing.userId === (userId || '') && existingEmail === normalizedEmail;
+    }
+
+    if (!existing.ownerHash || !userId) {
+      return false;
+    }
+
+    const candidateHash = await computeOwnerHash({
+      refreshToken: existing.refreshToken,
+      userId,
+      email: normalizedEmail
+    });
+    if (!candidateHash || candidateHash !== existing.ownerHash) {
+      return false;
+    }
+
+    // Restore identity in memory only; never persisted to localStorage
+    existing.userId = userId;
+    existing.email = email || '';
+    return true;
   }
 
   /**
@@ -149,21 +220,41 @@ class PersistentLinkService {
     const now = Date.now();
     const existing = this.session;
 
-    const resolvedHouseholdCode = (householdCode || store.getState().household.syncCode || 'HERO-8842').trim().toUpperCase();
+    // Only the device's own household is ever linked: no code (or the retired shared
+    // code) means there is nothing to link yet, and nothing is written.
+    const resolvedHouseholdCode = usableHouseholdCode(householdCode || store.getState().household.syncCode);
+    if (!resolvedHouseholdCode) {
+      console.warn("Persistent link skipped: this device has no household code yet.");
+      return null;
+    }
 
-    if (this.isSessionCurrent({ userId, email, householdCode: resolvedHouseholdCode, token }, now)) {
+    if (await this.isSessionCurrent({ userId, email, householdCode: resolvedHouseholdCode, token }, now)) {
       return existing;
     }
 
-    // Use existing refreshToken if available to prevent rotation race conditions
-    // Only an in-memory session knows its owner (identity is never written to localStorage), so after
-    // a reload no account, including another parent on the same household, inherits the old token.
-    const isSameLinkOwner = Boolean(
-      existing && existing.refreshToken && existing.userId && userId && existing.userId === userId
-    );
+    // Use existing refreshToken if the current account owns it to prevent rotation race conditions.
+    // After a reload, ownership is verified via the salted SHA-256 ownerHash without storing clear-text identity.
+    let isSameLinkOwner = false;
+    if (existing && existing.refreshToken && userId) {
+      if (existing.userId) {
+        isSameLinkOwner = existing.userId === userId;
+      } else if (existing.ownerHash) {
+        const candidateHash = await computeOwnerHash({
+          refreshToken: existing.refreshToken,
+          userId,
+          email
+        });
+        isSameLinkOwner = Boolean(candidateHash && candidateHash === existing.ownerHash);
+      }
+    }
     const stableToken = isSameLinkOwner
       ? existing.refreshToken
       : (token || `link_tok_${secureRandomHex(16)}_${now.toString(36)}`);
+    const ownerHash = await computeOwnerHash({
+      refreshToken: stableToken,
+      userId,
+      email
+    });
 
     const newSession = {
       userId,
@@ -171,7 +262,8 @@ class PersistentLinkService {
       displayName: displayName || 'Parent Admin',
       householdCode: resolvedHouseholdCode,
       refreshToken: stableToken, // Stable identifier preserved across refreshes
-      issuedAt: (existing && existing.issuedAt) ? existing.issuedAt : now,
+      ...(ownerHash ? { ownerHash } : {}),
+      issuedAt: (isSameLinkOwner && existing && existing.issuedAt) ? existing.issuedAt : now,
       lastSlidAt: now,
       expiresAt: now + SLIDING_WINDOW_MS, // Sliding window extended forward
       status: 'linked',
@@ -192,7 +284,7 @@ class PersistentLinkService {
       throw err;
     }
 
-    console.log(`🔗 Persistent Linking Active (Sliding Window): User ${email || userId} bound to Household ${newSession.householdCode}`);
+    console.log('🔗 Persistent Linking Active (Sliding Window)');
     return newSession;
   }
 
@@ -206,7 +298,9 @@ class PersistentLinkService {
 
     const now = Date.now();
     // Only slide if at least 30 minutes have elapsed since last slide to preserve write quota
-    if (now - this.session.lastSlidAt < SLIDE_THROTTLE_MS) {
+    // (a lastSlidAt in the future, from a clock that was ahead, does not count as recent).
+    const sinceLastSlide = now - (Number(this.session.lastSlidAt) || 0);
+    if (sinceLastSlide >= 0 && sinceLastSlide < SLIDE_THROTTLE_MS) {
       return;
     }
 
@@ -217,7 +311,9 @@ class PersistentLinkService {
 
     // Update cloud record
     await this.syncPersistentLinkToCloud(this.session).catch(() => {});
-    console.log(`⏳ Persistent link sliding window extended for ${this.session.householdCode} (Expires: ${new Date(this.session.expiresAt).toLocaleDateString()})`);
+    if (this.session) {
+      console.log(`⏳ Persistent link sliding window extended (expires ${new Date(this.session.expiresAt).toLocaleDateString()})`);
+    }
   }
 
   /**
@@ -243,11 +339,30 @@ class PersistentLinkService {
   /**
    * Bind user account to household in Firestore
    */
-  async syncPersistentLinkToCloud(session) {
+  syncPersistentLinkToCloud(session) {
+    // Writes run one after another, newest last. A write queued for a session that has since
+    // been replaced (another household, another account) or cleared (sign-out) is skipped, so
+    // an older link can never land after a newer one.
+    const generation = this.sessionGeneration;
+    const run = () => {
+      if (generation !== this.sessionGeneration) return undefined;
+      return this.writePersistentLinkToCloud(session);
+    };
+    const result = this.cloudSyncChain.then(run, run);
+    this.cloudSyncChain = result.catch(() => {});
+    return result;
+  }
+
+  async writePersistentLinkToCloud(session) {
     if (!isFirebaseAvailable || !db || !session || isQuotaExhaustedGlobal()) return;
+    if (!usableHouseholdCode(session.householdCode)) return;
+    // A parent's link reloaded from localStorage has no uid until handleAuthUser checks the
+    // ownerHash. Until then do not write it under whoever happens to be signed in: that could
+    // put an old household back into user_households after the parent moved household.
+    if (session.ownerHash && !session.userId) return;
 
     try {
-      await ensureAuthReady();
+      await this.firestoreApi.ensureAuthReady();
       const activeUserId = session.userId || auth?.currentUser?.uid;
       if (!activeUserId) return;
       const activeEmail = session.email || auth?.currentUser?.email || '';
@@ -268,39 +383,36 @@ class PersistentLinkService {
         }
       };
 
-      // 1. Save under primary user key
-      const userHouseholdRef = doc(db, "user_households", activeUserId);
-      await setDoc(userHouseholdRef, payload, { merge: true });
+      // 1. Save under primary user key & 2. Record linked account in the household document in parallel.
+      // Email index docs (user_households/email_*) are written only by the ledger Function
+      // when a parent invites someone; Firestore rules refuse them from the app.
+      const userHouseholdRef = this.firestoreApi.doc(db, "user_households", activeUserId);
+      const householdRef = this.firestoreApi.doc(db, "households", session.householdCode);
+      const linkedAccountEntry = {
+        email: activeEmail,
+        displayName: activeDisplayName,
+        lastActive: new Date().toISOString()
+      };
 
-      // 2. Email index docs (user_households/email_*) are written only by the ledger Function
-      //    when a parent invites someone; Firestore rules refuse them from the app.
-
-      // 3. Record linked account in the household document
-      const householdRef = doc(db, "households", session.householdCode);
-      await updateDoc(householdRef, {
-        [`linkedAccounts.${activeUserId}`]: {
-          email: activeEmail,
-          displayName: activeDisplayName,
-          lastActive: new Date().toISOString()
-        }
-      }).catch(async (updateErr) => {
-        if (isQuotaError(updateErr)) {
-          markQuotaExhaustedGlobal();
-          return;
-        }
-        if (isPermissionDeniedError(updateErr)) {
-          throw updateErr;
-        }
-        await setDoc(householdRef, {
-          linkedAccounts: {
-            [activeUserId]: {
-              email: activeEmail,
-              displayName: activeDisplayName,
-              lastActive: new Date().toISOString()
-            }
+      await Promise.all([
+        this.firestoreApi.setDoc(userHouseholdRef, payload, { merge: true }),
+        this.firestoreApi.updateDoc(householdRef, {
+          [`linkedAccounts.${activeUserId}`]: linkedAccountEntry
+        }).catch(async (updateErr) => {
+          if (isQuotaError(updateErr)) {
+            markQuotaExhaustedGlobal();
+            return;
           }
-        }, { merge: true });
-      });
+          if (isPermissionDeniedError(updateErr)) {
+            throw updateErr;
+          }
+          await this.firestoreApi.setDoc(householdRef, {
+            linkedAccounts: {
+              [activeUserId]: linkedAccountEntry
+            }
+          }, { merge: true });
+        })
+      ]);
 
     } catch (e) {
       if (isQuotaError(e)) {
@@ -334,14 +446,14 @@ class PersistentLinkService {
       : rawInput;
 
     try {
-      await ensureAuthReady();
-      const lookupRef = doc(db, "user_households", lookupKey);
-      const snap = await getDoc(lookupRef);
+      await this.firestoreApi.ensureAuthReady();
+      const lookupRef = this.firestoreApi.doc(db, "user_households", lookupKey);
+      const snap = await this.firestoreApi.getDoc(lookupRef);
 
       if (snap.exists()) {
         const data = snap.data();
         if (data.householdCode) {
-          console.log(`🔍 Found existing linked household ${data.householdCode} for ${userIdOrEmail}`);
+          console.log(`🔍 Found an existing linked household (${isEmail ? 'email' : 'account'} match)`);
           return {
             householdCode: data.householdCode,
             data: data
@@ -367,7 +479,6 @@ class PersistentLinkService {
    * Clear session on explicit sign out
    */
   clearSession() {
-    this.session = null;
     this.saveLocalSession(null);
   }
 }
