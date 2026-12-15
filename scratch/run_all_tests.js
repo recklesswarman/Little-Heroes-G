@@ -331,8 +331,10 @@ const testFiles = [
   'scratch/verify_quest_card_voice_isolation.mjs',
   // Tests never initialize the Firebase web SDK against the live project:
   'scratch/verify_no_live_firebase_in_tests.mjs',
+  // Firebase ID token & household membership auth on POST /api/calendar/plan and Pi relay isolation:
+  'scratch/verify_calendar_plan_auth.mjs',
   // Docked companion cheer in TopHeader & shell accessibility guards:
-  'scratch/verify_shell_a11y_and_docked_companion.mjs'
+  'scratch/verify_shell_a11y_and_docked_companion.mjs',
 ];
 
 const TIMEOUT_MS = 180000;
