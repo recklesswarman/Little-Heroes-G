@@ -33,7 +33,7 @@ import { isFridgeMode } from './services/fridgeModeService.js';
 import { startFamilyCalendarSync } from './services/familyCalendarService.js';
 import { registerServiceWorker } from './pwa/registerServiceWorker.js';
 import { destroyActiveCanvas } from './utils/activeViewCanvasRegistry.js';
-import { isExistingActiveHousehold } from './utils/householdHeuristics.js';
+import { isExistingActiveHousehold, usableHouseholdCode } from './utils/householdHeuristics.js';
 import {
   initModalDialogA11y,
   captureFocusBeforeRender,
@@ -286,9 +286,9 @@ function _renderAppInternal({ isViewChange = false, deferRouteFocus = false } = 
     state.isAuthenticated = true;
     state.isHouseholdConfigured = true;
     state.householdSetupStep = 'ready';
-    if (!state.household.syncCode || state.household.syncCode.trim().length < 4) {
-      state.household.syncCode = (state.household?.syncCode || '').trim().toUpperCase() || 'HERO-8842';
-    }
+    // No usable code (none, or the retired shared one): run local-only with the
+    // device's own heroes. Never assign a default household code.
+    state.household.syncCode = usableHouseholdCode(state.household.syncCode);
   } else if (isRevoked) {
     state.isAuthenticated = false;
     state.isHouseholdConfigured = false;
