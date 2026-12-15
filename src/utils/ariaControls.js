@@ -1,4 +1,5 @@
 import { escapeHtml } from './escapeHtml.js';
+import { renderIcon } from './icon.js';
 
 function serializeDataAttrs(dataAttrs) {
   if (!dataAttrs || typeof dataAttrs !== 'object') return '';
@@ -35,12 +36,10 @@ export function renderDecorativeIcon(iconOrOptions, maybeOptions = {}) {
       : { ...maybeOptions, icon: iconOrOptions };
   const { icon = '', className = '', style = '', material = false } = opts;
   const trimmedClass = String(className || '').trim();
-  const hasMaterialClass = /\bmaterial-symbols-outlined\b/.test(trimmedClass);
-  const classes =
-    material && !hasMaterialClass
-      ? `material-symbols-outlined${trimmedClass ? ` ${trimmedClass}` : ''}`
-      : trimmedClass;
-  const classAttr = classes ? ` class="${escapeHtml(classes)}"` : '';
+  if (material) {
+    return renderIcon(icon, { className: trimmedClass, style });
+  }
+  const classAttr = trimmedClass ? ` class="${escapeHtml(trimmedClass)}"` : '';
   const styleAttr = style ? ` style="${escapeHtml(style)}"` : '';
   return `<span${classAttr}${styleAttr} aria-hidden="true">${escapeHtml(icon)}</span>`;
 }

@@ -54,8 +54,13 @@ const closeButtonChecks = [
 
 for (const check of closeButtonChecks) {
   const src = read(check.file);
-  const regex = new RegExp(`<button[^>]*id="${check.id}"[^>]*aria-label="[^"]+"`, 's');
-  assert.ok(regex.test(src), `${check.file}: #${check.id} must have a non-empty aria-label`);
+  const rawButtonRegex = new RegExp(`<button[^>]*id="${check.id}"[^>]*aria-label="[^"]+"`, 's');
+  const iconButtonCall = src.match(new RegExp(`renderIconButton\\(\\{[^}]*id:\\s*['"]${check.id}['"][^}]*\\}\\)`, 's'));
+  const hasIconButtonLabel = Boolean(iconButtonCall && /label:\s*['"][^'"]+['"]/.test(iconButtonCall[0]));
+  assert.ok(
+    rawButtonRegex.test(src) || hasIconButtonLabel,
+    `${check.file}: #${check.id} must have a non-empty aria-label`
+  );
 }
 
 // 4. Verify MysterySurpriseModal uses native <button type="button" id="mystery-tap-target">
