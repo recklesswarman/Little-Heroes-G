@@ -275,9 +275,9 @@ await check('server/rexAgentService embeds questProgress & petVitals in round-0 
       generateContent: async (req) => {
         callCount++;
         const userText = req.contents.at(-1).parts[0].text;
-        const jsonStart = userText.indexOf('{');
+        const jsonStart = userText.indexOf('<child_app_snapshot>');
         assert.ok(jsonStart !== -1, 'round-0 user turn must include embedded JSON snapshot');
-        const embedded = JSON.parse(userText.slice(jsonStart));
+        const embedded = JSON.parse(userText.slice(jsonStart + '<child_app_snapshot>'.length, userText.indexOf('</child_app_snapshot>')));
         assert.equal(embedded.questProgress.completedWaypointCount, 2);
         assert.equal(embedded.questProgress.totalWaypoints, heroAWaypoints.length);
         assert.equal(embedded.questProgress.currentWaypointId, 'wp_hydration');

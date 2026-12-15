@@ -144,12 +144,15 @@ await test('regression guard: REX_TOOL_DECLARATIONS exposes only the 3 action to
 });
 
 await test('formatContextSnapshot produces compact JSON and handles missing context safely', () => {
-  assert.equal(formatContextSnapshot(null), '');
-  assert.equal(formatContextSnapshot(undefined), '');
+  for (const missing of [null, undefined]) {
+    const empty = formatContextSnapshot(missing);
+    assert.match(empty, /"available":false/, 'a missing snapshot must be stated, not silently omitted');
+    assert.match(empty, /do not guess/i);
+  }
   const ctx = sanitizeAgentContext(buildRexAgentContext(state, state.heroes[0], { now: NOW }), appState);
   const block = formatContextSnapshot(ctx);
   assert.ok(block.includes('untrusted data'));
-  const jsonPart = block.slice(block.indexOf('{'));
+  const jsonPart = block.slice(block.indexOf('<child_app_snapshot>') + '<child_app_snapshot>'.length, block.indexOf('</child_app_snapshot>'));
   assert.ok(!jsonPart.includes('\n  '), 'snapshot JSON must be compact (no pretty-print indentation)');
   assert.deepEqual(JSON.parse(jsonPart), ctx);
 });
