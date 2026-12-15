@@ -18,6 +18,7 @@ import { speakCompanion, stopCompanionAudio } from '../services/voiceService.js'
 import { getLocalAiStatus, recordAndTranscribe } from '../services/localVoiceService.js';
 import { scoreReading, listenWithBrowserSpeech } from '../services/readAlongService.js';
 import confetti from 'canvas-confetti';
+import { renderIcon } from '../utils/icon.js';
 
 const RECORD_SECONDS = { easy: 6, medium: 8, hard: 10 };
 const WORD_BASE = 'ra-word font-headline font-black rounded-2xl px-3 py-2 border-2 transition-colors active:scale-95';
@@ -42,13 +43,13 @@ export function renderReadAlongPanel(challenge, difficulty = 'medium') {
       <p id="ra-status" class="text-sm font-bold text-on-surface-variant min-h-[1.5rem]" role="status" aria-live="polite">${PROMPT}</p>
       <div class="flex flex-wrap items-center justify-center gap-3">
         <button type="button" id="ra-hear" class="bg-secondary text-on-secondary font-headline text-sm font-black px-4 py-3 rounded-2xl chunky-btn-sm flex items-center gap-1.5 active:scale-95">
-          <span class="material-symbols-outlined text-base">volume_up</span> Hear Rex read it
+          ${renderIcon('volume_up', { className: 'text-base' })} Hear Rex read it
         </button>
         <button type="button" id="ra-record" class="bg-primary text-on-primary font-headline text-lg font-black px-6 py-4 rounded-2xl chunky-btn flex items-center gap-2 active:scale-95">
-          <span class="material-symbols-outlined text-2xl">mic</span> <span id="ra-record-label">Read it!</span>
+          ${renderIcon('mic', { className: 'text-2xl' })} <span id="ra-record-label">Read it!</span>
         </button>
         <button type="button" id="ra-next" class="hidden bg-primary text-on-primary font-headline text-lg font-black px-6 py-4 rounded-2xl chunky-btn flex items-center gap-2 active:scale-95">
-          Next <span class="material-symbols-outlined text-2xl">arrow_forward</span>
+          Next ${renderIcon('arrow_forward', { className: 'text-2xl' })}
         </button>
       </div>
     </div>`;

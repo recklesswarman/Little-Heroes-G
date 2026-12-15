@@ -200,6 +200,17 @@ node scratch/verify_cloudflare_worker_origin.mjs
 - Self-hosted (Pi) jobs never run for pull requests.
 - Local check (also part of `npm test`): `node scratch/verify_workflow_permissions.mjs`.
 
+## Household Codes (no shared default)
+
+- A device with no household code has **no household**: it never gets a default code and never joins, syncs to or links to one. With local heroes/progress it runs local-only (`syncCode` is `''`); otherwise it shows the sign-in wall, or the create-or-join choice for a signed-in parent. It reaches the cloud only after the parent creates a household (fresh `HERO-XXXXXXXX` from `generateHouseholdCode()`) or joins one by code.
+- `HERO-8842` was once that shared default and put unrelated families in one household. It is listed in `RETIRED_SHARED_HOUSEHOLD_CODES` (`src/utils/householdHeuristics.js`, and the ledger's copy in `functions-ledger/src/auth.ts`). A stored copy counts as no household (`usableHouseholdCode()` returns `''`); the ledger refuses new members, invites and creation for it, while existing member docs stay.
+- Never write `|| 'HERO-…'` or similar literal fallbacks for a household code. `scratch/verify_no_shared_household_fallback.mjs` fails on them.
+
+## Icons (Material Symbols)
+
+- Render icons only through `src/utils/icon.js`: `renderIcon()` / `createIconElement()` for decorative icons (always `aria-hidden="true"`) and `renderIconButton({ icon, label })` for icon-only buttons (the `label` becomes the required `aria-label`; buttons in a list name their item, e.g. `` `Delete task: ${t.title}` ``). Pass static icon names as quoted literals so `scripts/build-icon-subset.mjs` finds them, and rerun it when icons change.
+- `scratch/verify_icon_accessibility.mjs` fails on the raw `material-symbols-outlined` class outside the helper, icon-only buttons without a name, list-item icon buttons with a generic name, and icon names missing from `src/data/materialIconSubset.js`.
+
 ## Testing Conventions
 
 - Register any new `scratch/verify_*.js`, `scratch/verify_*.mjs`, or `scratch/test_*.cjs` script in `scratch/run_all_tests.js`.
