@@ -133,7 +133,7 @@ store.loadState();
 
 const comprehensiveCloudPayload = {
   household: {
-    syncCode: 'HERO-8842',
+    syncCode: 'HERO-4321',
     name: 'The Adventure Family'
   },
   heroes: [
@@ -182,7 +182,7 @@ const comprehensiveCloudPayload = {
 store.hydrateFromCloud(comprehensiveCloudPayload);
 let state = store.getState();
 
-assert.strictEqual(state.household.syncCode, 'HERO-8842');
+assert.strictEqual(state.household.syncCode, 'HERO-4321');
 assert.strictEqual(state.heroes[0].points, 450);
 assert.strictEqual(state.heroes[0].coins, 900);
 assert.strictEqual(state.heroes[0].tokens, 35);
@@ -275,11 +275,11 @@ pass("LandingAuthModal renders clear revocation notice and requires re-entering 
 // =========================================================================
 // TEST 8: Device Re-Authentication via Sync Code
 // =========================================================================
-await store.joinExistingHousehold('HERO-8842');
+await store.joinExistingHousehold('HERO-4321');
 state = store.getState();
 
 assert.strictEqual(state.isDeviceRevoked, false, "Re-joining household must clear isDeviceRevoked");
-assert.strictEqual(state.household.syncCode, 'HERO-8842', "Sync code must be set to re-entered code");
+assert.strictEqual(state.household.syncCode, 'HERO-4321', "Sync code must be set to re-entered code");
 assert.strictEqual(state.isHouseholdConfigured, true, "Household must be configured upon re-joining");
 assert.strictEqual(state.isAuthenticated, true, "Device must be re-authenticated");
 assert.strictEqual(state.householdSetupStep, 'ready', "Household setup step must return to 'ready'");
@@ -379,7 +379,7 @@ pass("removeDevice cleanly removes decommissioned device from household records"
 // Restore original device ID and state
 firestoreSync.deviceId = originalDeviceId;
 state.isDeviceRevoked = false;
-await store.joinExistingHousehold('HERO-8842');
+await store.joinExistingHousehold('HERO-4321');
 
 console.log(`\n=============================================================`);
 console.log(`ALL ${passedCount} REAL-TIME SYNC & REVOCATION TESTS PASSED!`);
