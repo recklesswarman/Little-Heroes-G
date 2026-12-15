@@ -265,7 +265,9 @@ async function setupFamilyApiMiddleware(server) {
         shim(res);
         const raw = await readRawBody(req, 32 * 1024);
         req.body = raw.length ? JSON.parse(raw.toString('utf8')) : {};
-        return await calendar.calendarService.handlePlanRequest(req, res);
+        return url === '/api/local/calendar'
+          ? await calendar.calendarService.handleLocalRelayRequest(req, res)
+          : await calendar.calendarService.handlePlanRequest(req, res);
       }
       if (netGuard && (url === '/api/netguard' || url === '/api/local/netguard') && req.method === 'POST') {
         shim(res);
