@@ -2,6 +2,7 @@
 import { Sound } from '../audio/sfx.js';
 import { store } from '../state/store.js';
 import { burstForItem } from '../utils/itemConfetti.js';
+import { reportError } from './telemetryService.js';
 
 const RARE = new Set(['rare', 'epic', 'legendary']);
 
@@ -13,5 +14,5 @@ export function celebrateItem(item, { event = 'publish', origin } = {}) {
     else Sound.fanfare?.();
     store.celebrate(event === 'buy' ? 'coins' : rare ? 'trophy' : 'confetti');
     burstForItem(item || {}, origin);
-  } catch { /* celebration must never break a reward flow */ }
+  } catch (err) { reportError(err, { service: 'rewardCelebration', op: 'celebrate', severity: 'warning' }); }
 }
