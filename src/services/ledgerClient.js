@@ -11,6 +11,7 @@
  */
 
 import { walletService } from './walletService.js';
+import { usableHouseholdCode } from '../utils/householdHeuristics.js';
 
 let _firebaseBundlePromise = null;
 function _loadFirebaseConfig() {
@@ -260,7 +261,8 @@ export async function flushOutbox(nowMs = Date.now()) {
  * S1: Join household membership on every app start (both legacy and authoritative modes).
  */
 export async function joinHouseholdOnStart(code, deviceId = '', deviceLabel = 'Hero Device') {
-  const normalized = String(code || '').trim().toUpperCase();
+  // Never join a retired shared household (or a malformed code); the Function refuses it too.
+  const normalized = usableHouseholdCode(String(code || ''));
   if (!normalized) return null;
   setActiveHouseholdCode(normalized);
   _ensureAutoFlushListeners();
