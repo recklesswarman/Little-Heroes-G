@@ -291,6 +291,8 @@ const testFiles = [
   'scratch/verify_label_in_name.mjs',
   // Guided first-visit hero setup wizard & inline profile editing:
   'scratch/verify_onboarding_and_inline_profile_edit.mjs',
+  // First-party error telemetry beacon, reportError helper, and silent-catch lint guard:
+  'scratch/verify_error_telemetry.mjs',
   // Sanctuary hub consolidation, unified 4-slot gear state, legacy redirects & ProfileView theme dedup:
   'scratch/verify_sanctuary_hub_and_gear_consolidation.mjs',
   // Client-side per-child adaptive mastery engine and spaced-repetition router:
@@ -333,6 +335,8 @@ const testFiles = [
   'scratch/verify_no_live_firebase_in_tests.mjs',
   // Firebase ID token & household membership auth on POST /api/calendar/plan and Pi relay isolation:
   'scratch/verify_calendar_plan_auth.mjs',
+  // In-app Calm Motion / reduced-motion toggle, CSS rules, and shared utility:
+  'scratch/verify_reduced_motion.mjs',
   // Shared ntfy alert action, decoupled verify jobs, and AGY CI:
   'scratch/verify_cicd_alerts_and_verify_jobs.mjs',
 ];
