@@ -16,6 +16,7 @@ import {
   initPetSkeletalFaceViewer,
   getActivePetSkeletalInstance
 } from './PetSkeletalFaceViewer.js';
+import { renderIcon } from '../utils/icon.js';
 
 let lastTapTimestamp = 0;
 let reactionCounter = 0;
@@ -169,7 +170,7 @@ export function renderLiveRexWidget({ docked = false } = {}) {
             : 'bg-[#10b981] text-slate-950 group-hover:bg-[#ffb961]'
         }"
       >
-        <span class="material-symbols-outlined" style="font-size: 10px; line-height: 1;">${isSpeaking ? 'volume_up' : 'pets'}</span>
+        ${renderIcon(isSpeaking ? 'volume_up' : 'pets', { style: 'font-size: 10px; line-height: 1;' })}
       </div>
     </button>
   `;
@@ -193,7 +194,7 @@ function syncFloatingWidgetVisualState(speaking) {
     }
     if (badge) {
       badge.className = 'absolute -bottom-0.5 -right-0.5 w-4 h-4 rounded-full flex items-center justify-center shadow-md border border-[#09141e] pointer-events-none transition-all bg-[#00d2d3] text-slate-950 animate-bounce';
-      badge.innerHTML = '<span class="material-symbols-outlined" style="font-size: 10px; line-height: 1;">volume_up</span>';
+      badge.innerHTML = renderIcon('volume_up', { style: 'font-size: 10px; line-height: 1;' });
     }
   } else {
     floatRig?.stopSpeaking?.();
@@ -207,7 +208,7 @@ function syncFloatingWidgetVisualState(speaking) {
     }
     if (badge) {
       badge.className = 'absolute -bottom-0.5 -right-0.5 w-4 h-4 rounded-full flex items-center justify-center shadow-md border border-[#09141e] pointer-events-none transition-all bg-[#10b981] text-slate-950 group-hover:bg-[#ffb961]';
-      badge.innerHTML = '<span class="material-symbols-outlined" style="font-size: 10px; line-height: 1;">pets</span>';
+      badge.innerHTML = renderIcon('pets', { style: 'font-size: 10px; line-height: 1;' });
     }
   }
 }
