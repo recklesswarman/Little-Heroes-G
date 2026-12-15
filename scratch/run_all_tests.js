@@ -331,8 +331,10 @@ const testFiles = [
   'scratch/verify_quest_card_voice_isolation.mjs',
   // Tests never initialize the Firebase web SDK against the live project:
   'scratch/verify_no_live_firebase_in_tests.mjs',
+  // Firebase ID token & household membership auth on POST /api/calendar/plan and Pi relay isolation:
+  'scratch/verify_calendar_plan_auth.mjs',
   // Shared keyboard scaffolding and docked canvas control toolbars (WCAG 2.2 SC 2.1.1, 2.5.1, 2.5.7):
-  'scratch/verify_canvas_keyboard_and_toolbars.mjs'
+  'scratch/verify_canvas_keyboard_and_toolbars.mjs',
 ];
 
 const TIMEOUT_MS = 180000;
