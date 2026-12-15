@@ -22,6 +22,7 @@ import { openMeteoUrl, parseOpenMeteo } from '../../shared/weather.js';
 import { eveningState, formatCountdown } from '../../shared/fridgeExtras.js';
 import { renderIcon } from '../utils/icon.js';
 import { renderAppShell } from '../components/AppShell.js';
+import { announceStatus } from '../utils/ariaControls.js';
 
 const REFRESH_MS = 60 * 1000;
 const CLOCK_MS = 15 * 1000;
@@ -32,11 +33,17 @@ let wakeLock = null;
 let lastSnapshot = null;
 let lastSource = '';
 let loadStatus = 'loading'; // 'loading' | 'ready' | 'unconfigured' | 'error'
+// Bumped by every load and by stopFridgeDisplay(): a load that finishes after a newer
+// one started, or after the display was left, changes nothing.
+let paintSeq = 0;
+
+export const FRIDGE_LOAD_ERROR_MESSAGE = "Couldn't load the family display. Check your connection and try again.";
 
 export function resetFridgeDisplayState() {
   lastSnapshot = null;
   lastSource = '';
   loadStatus = 'loading';
+  paintSeq++;
 }
 
 const CAL_VIEW_KEY = 'lh-fridge-calendar-view';
@@ -333,7 +340,7 @@ export function renderFridgeBody(snapshot, { now = new Date(), calendarView = ge
     if (effectiveStatus === 'loading') {
       return `
         <h1 class="sr-only">Fridge Display</h1>
-        <div class="flex-1 flex flex-col gap-4 p-4 sm:p-6" data-fridge-loading aria-busy="true" aria-live="polite">
+        <div class="flex-1 flex flex-col gap-4 p-4 sm:p-6" data-fridge-loading aria-busy="true">
           <div class="flex items-center gap-3 text-slate-300">
             <span class="text-3xl animate-pulse" aria-hidden="true">🦖</span>
             <p class="font-headline text-xl sm:text-2xl font-black text-white">Loading family display...</p>
@@ -370,7 +377,7 @@ export function renderFridgeBody(snapshot, { now = new Date(), calendarView = ge
     }
     if (effectiveStatus === 'error') {
       return `
-        <div class="flex-1 flex flex-col items-center justify-center text-center gap-4 p-6 sm:p-8" data-fridge-error role="alert">
+        <div class="flex-1 flex flex-col items-center justify-center text-center gap-4 p-6 sm:p-8" data-fridge-error>
           <div class="text-6xl" aria-hidden="true">🦕</div>
           <h1 class="font-headline text-2xl sm:text-4xl font-black text-white">Couldn't load the family display</h1>
           <p class="text-base sm:text-xl text-slate-300 font-bold max-w-xl">Check your connection and try again in a moment.</p>
@@ -572,6 +579,7 @@ function onVisibility() {
 }
 
 export function stopFridgeDisplay() {
+  paintSeq++;
   clearInterval(refreshTimer);
   clearInterval(clockTimer);
   refreshTimer = null;
@@ -590,17 +598,29 @@ export function attachFridgeDisplayListeners() {
     const body = root.querySelector('[data-fridge-body]');
     if (body) body.innerHTML = renderFridgeBody(lastSnapshot, { status: effectiveStatus });
   };
-  const paint = async () => {
-    if (!lastSnapshot) {
+  // showLoading: only the first load and a Retry show the skeleton; the background
+  // refresh leaves a settled "not set up" or error screen in place until it has news.
+  const paint = async ({ showLoading = false } = {}) => {
+    const seq = ++paintSeq;
+    if (!lastSnapshot && showLoading) {
       loadStatus = 'loading';
       renderCurrentBody();
     }
-    const result = await loadFridgeSnapshotWithStatus();
+    let result;
+    try {
+      result = await loadFridgeSnapshotWithStatus();
+    } catch (err) {
+      console.warn('[fridge] load failed:', err?.message || err);
+      result = { status: 'error', snapshot: null };
+    }
+    if (seq !== paintSeq) return;
+    const wasError = loadStatus === 'error';
     if (result.snapshot) {
       lastSnapshot = result.snapshot;
       loadStatus = 'ready';
     } else if (!lastSnapshot) {
       loadStatus = result.status;
+      if (loadStatus === 'error' && !wasError) announceStatus(FRIDGE_LOAD_ERROR_MESSAGE, { politeness: 'assertive' });
     }
     renderCurrentBody();
     const updated = root.querySelector('[data-fridge-updated]');
@@ -612,9 +632,7 @@ export function attachFridgeDisplayListeners() {
     root.addEventListener('click', (ev) => {
       const retryBtn = ev.target?.closest?.('[data-fridge-retry]');
       if (retryBtn) {
-        loadStatus = 'loading';
-        renderCurrentBody();
-        paint();
+        paint({ showLoading: true });
         return;
       }
       const say = ev.target?.closest?.('[data-fridge-say]');
@@ -633,9 +651,9 @@ export function attachFridgeDisplayListeners() {
     });
   }
   stopFridgeDisplay();
-  paint();
+  paint({ showLoading: !lastSnapshot });
   updateClock(root);
-  refreshTimer = setInterval(paint, REFRESH_MS);
+  refreshTimer = setInterval(() => paint(), REFRESH_MS);
   clockTimer = setInterval(() => {
     const was = `${root.dataset.night}|${root.dataset.evening}`;
     updateClock(root);

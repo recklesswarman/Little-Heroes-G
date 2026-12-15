@@ -5069,14 +5069,17 @@ class Store {
     const questList = Array.isArray(quests) ? quests : [];
     const currentHero = this.state.selectedHero;
     const hId = heroId || currentHero?.id || 'hero_1';
+    // Quests that arrive after the kid switched heroes belong to the hero they were
+    // asked for, never to whoever is selected now.
+    const isForSelectedHero = !currentHero || !currentHero.id || currentHero.id === hId;
 
-    this.state.aiQuests = questList;
+    if (isForSelectedHero) this.state.aiQuests = questList;
     if (!this.state.heroAiQuestsMap) {
       this.state.heroAiQuestsMap = {};
     }
     this.state.heroAiQuestsMap[hId] = questList;
 
-    if (currentHero) {
+    if (currentHero && isForSelectedHero) {
       currentHero.aiQuests = questList;
     }
     const heroIdx = (this.state.heroes || []).findIndex((h) => h.id === hId);
@@ -7230,28 +7233,33 @@ class Store {
     return this.getMintyShieldUpgradeDurationBonusSec(heroId);
   }
 
+  // A parent-crafted item shows in (and can be bought from) the Shop only when it was
+  // published to the Shop, and only for the kid it was made for: gift crates and
+  // bounties are delivered another way. Anything the kid already owns stays visible
+  // so it can still be equipped.
+  isShopItemVisibleToHero(item, hero = null) {
+    if (!item) return false;
+    const activeHero = hero || this.state.selectedHero || {};
+    const owned = Array.isArray(activeHero.inventory) ? activeHero.inventory : [];
+    if (owned.includes(item.id) || owned.includes(item.title) || owned.includes(item.name)) return true;
+    if (item.deliveryMethod && item.deliveryMethod !== 'hero_shop') return false;
+    const target = item.targetChildProfile;
+    if (target && target !== 'all' && activeHero.id && target !== activeHero.id) return false;
+    return true;
+  }
+
   getShopCatalog({ hero = null, visibleOnly = false } = {}) {
     const activeHero = hero || this.state.selectedHero || {};
     const parentWeapons = typeof this.getParentCustomWeapons === 'function' ? this.getParentCustomWeapons() : [];
     const parentGear = typeof this.getParentCustomGear === 'function' ? this.getParentCustomGear() : [];
     const parentFood = typeof this.getParentCustomFood === 'function' ? this.getParentCustomFood() : [];
+    const isShown = (item) => Boolean(item) && (!visibleOnly || this.isShopItemVisibleToHero(item, activeHero));
 
-    const isShopVisibleToHero = (item) => {
-      if (!item) return false;
-      if (!visibleOnly) return true;
-      const owned = Array.isArray(activeHero.inventory) ? activeHero.inventory : [];
-      if (owned.includes(item.id) || owned.includes(item.title) || owned.includes(item.name)) return true;
-      if (item.deliveryMethod && item.deliveryMethod !== 'hero_shop') return false;
-      const target = item.targetChildProfile;
-      if (target && target !== 'all' && activeHero.id && target !== activeHero.id) return false;
-      return true;
-    };
-
-    const catalog = [...(this.state.digitalGear || [])].filter(isShopVisibleToHero);
+    const catalog = [...(this.state.digitalGear || [])].filter(isShown);
     const seenIds = new Set(catalog.map((d) => d?.id).filter(Boolean));
 
     [...parentWeapons, ...parentGear, ...parentFood].forEach((item) => {
-      if (item && item.id && isShopVisibleToHero(item) && !seenIds.has(item.id)) {
+      if (item && item.id && isShown(item) && !seenIds.has(item.id)) {
         seenIds.add(item.id);
         catalog.unshift(item);
       }
@@ -7260,19 +7268,30 @@ class Store {
     return catalog;
   }
 
-  findShopItem(itemId) {
+  // One lookup for every Shop item. Built-in catalogs win over a parent-crafted item
+  // with the same id, so a synced custom item can never change a built-in price.
+  // With visibleOnly, an item this hero cannot see in the Shop (a gift crate, a bounty,
+  // another kid's item) is not found, so it cannot be bought from the Shop either.
+  findShopItem(itemId, { hero = null, visibleOnly = false } = {}) {
     if (!itemId) return null;
-    const unified = this.getShopCatalog();
-    return (
-      unified.find((i) => i.id === itemId) ||
-      DIGITAL_REWARDS_CATALOG.find((i) => i.id === itemId) ||
-      _getThreeDAssets().find((i) => i.id === itemId) ||
-      null
-    );
+    const byId = (i) => i && i.id === itemId;
+    const parentItems = [
+      ...(typeof this.getParentCustomWeapons === 'function' ? this.getParentCustomWeapons() : []),
+      ...(typeof this.getParentCustomGear === 'function' ? this.getParentCustomGear() : []),
+      ...(typeof this.getParentCustomFood === 'function' ? this.getParentCustomFood() : [])
+    ];
+    const item = (this.state.digitalGear || []).find(byId) ||
+      DIGITAL_REWARDS_CATALOG.find(byId) ||
+      _getThreeDAssets().find(byId) ||
+      parentItems.find(byId) ||
+      null;
+    if (!item) return null;
+    if (visibleOnly && !this.isShopItemVisibleToHero(item, hero)) return null;
+    return item;
   }
 
   buyDigitalGear(gearId) {
-    const item = this.findShopItem(gearId);
+    const item = this.findShopItem(gearId, { hero: this.state.selectedHero, visibleOnly: true });
     if (!item) return { success: false, reason: 'Item not found' };
 
     const hero = this.state.selectedHero;

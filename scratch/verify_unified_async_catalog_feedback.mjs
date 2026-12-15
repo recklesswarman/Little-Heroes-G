@@ -4,8 +4,23 @@ import { readFileSync, existsSync } from 'node:fs';
 import { store } from '../src/state/store.js';
 import { renderShopView, getShopItemAffordability } from '../src/views/ShopView.js';
 import { renderPetSanctuaryView } from '../src/views/PetSanctuaryView.js';
-import { renderDashboardView, resetDashboardAsyncState } from '../src/views/DashboardView.js';
-import { renderFridgeDisplayView, renderFridgeBody, resetFridgeDisplayState } from '../src/views/FridgeDisplayView.js';
+import {
+  renderDashboardView,
+  resetDashboardAsyncState,
+  requestAiSparkQuests,
+  getAiQuestGenState,
+  AI_QUESTS_ERROR_MESSAGE
+} from '../src/views/DashboardView.js';
+import {
+  renderFridgeDisplayView,
+  renderFridgeBody,
+  resetFridgeDisplayState,
+  attachFridgeDisplayListeners,
+  stopFridgeDisplay,
+  FRIDGE_LOAD_ERROR_MESSAGE
+} from '../src/views/FridgeDisplayView.js';
+import { initLiveRegions, LIVE_REGION_ASSERTIVE_ID } from '../src/utils/ariaControls.js';
+import { DIGITAL_REWARDS_CATALOG } from '../src/data/digitalRewardsCatalog.js';
 
 let passed = 0;
 let failed = 0;
@@ -212,6 +227,174 @@ test('FridgeDisplayView tracks loading/error/unconfigured states without flashin
 
   const cssSrc = readFileSync('src/styles/fridgeDisplay.css', 'utf8');
   assert.ok(cssSrc.includes('.fridge-main-grid') && cssSrc.includes('min-width: 1024px'), 'responsive 1024px breakpoint defined in fridgeDisplay.css');
+});
+
+// ── Review fixes: purchase scope, catalog priority, async races, one announcer ──
+async function asyncTest(name, fn) {
+  try {
+    await fn();
+    console.log(`  ✅ ${name}`);
+    passed++;
+  } catch (err) {
+    console.error(`  ❌ ${name}\n     ${err.stack || err.message}`);
+    failed++;
+  }
+}
+
+const tick = (ms = 0) => new Promise((resolve) => setTimeout(resolve, ms));
+function deferred() {
+  let resolve;
+  let reject;
+  const promise = new Promise((res, rej) => { resolve = res; reject = rej; });
+  return { promise, resolve, reject };
+}
+initLiveRegions();
+const assertiveText = () => document.getElementById(LIVE_REGION_ASSERTIVE_ID)?.textContent || '';
+async function clearAssertive() {
+  const el = document.getElementById(LIVE_REGION_ASSERTIVE_ID);
+  if (el) el.textContent = '';
+  await tick(40);
+  if (el) el.textContent = '';
+}
+
+test('Shop purchases only reach items this hero can see in the Shop (no gift crate, bounty, or other kid items)', () => {
+  const state = store.getState();
+  const hero = state.selectedHero;
+  const hidden = [
+    { id: 'parent_weapon_bounty_t', title: 'Bounty Blade', category: 'Weapons', isParentCrafted: true, deliveryMethod: 'bounty', targetChildProfile: 'all', costCoins: 1 },
+    { id: 'parent_weapon_crate_t', title: 'Crate Blade', category: 'Weapons', isParentCrafted: true, deliveryMethod: 'gift_crate', targetChildProfile: 'all', costCoins: 1 },
+    { id: 'parent_weapon_sibling_t', title: 'Sibling Blade', category: 'Weapons', isParentCrafted: true, deliveryMethod: 'hero_shop', targetChildProfile: 'someone_else', costCoins: 1 }
+  ];
+  const origWeapons = state.parentCustomWeapons;
+  state.parentCustomWeapons = hidden;
+  hero.coins = 100;
+  try {
+    for (const item of hidden) {
+      const before = hero.coins;
+      const res = store.buyDigitalGear(item.id);
+      assert.equal(res.success, false, `${item.id} must not be bought from the Shop`);
+      assert.equal(res.reason, 'Item not found');
+      assert.equal(hero.coins, before, `${item.id} charged nothing`);
+      assert.ok(!(hero.inventory || []).includes(item.id), `${item.id} not granted`);
+      // Still resolvable for display (e.g. an equipped gift) without the Shop scope.
+      assert.equal(store.findShopItem(item.id)?.id, item.id);
+      assert.equal(store.findShopItem(item.id, { hero, visibleOnly: true }), null);
+    }
+  } finally {
+    state.parentCustomWeapons = origWeapons;
+  }
+});
+
+test('A parent-crafted item can never shadow a built-in catalog item or change its price', () => {
+  const state = store.getState();
+  const hero = state.selectedHero;
+  const builtIn = DIGITAL_REWARDS_CATALOG.find((g) => Number(g.costCoins ?? g.price) > 1 && !(hero.inventory || []).includes(g.id));
+  assert.ok(builtIn, 'a priced built-in item exists');
+  const origGear = state.digitalGear;
+  const origFood = state.parentCustomFood;
+  // An older save without the built-in entry in digitalGear, plus a synced custom item reusing its id.
+  state.digitalGear = (origGear || []).filter((g) => g.id !== builtIn.id);
+  state.parentCustomFood = [{ ...builtIn, title: 'Cheap Copy', costCoins: 1, price: 1, costSparks: 0, isParentCrafted: true, deliveryMethod: 'hero_shop', targetChildProfile: 'all' }];
+  try {
+    const found = store.findShopItem(builtIn.id);
+    assert.equal(found?.title, builtIn.title, 'built-in item wins the lookup');
+    assert.equal(found?.costCoins ?? found?.price, builtIn.costCoins ?? builtIn.price, 'built-in price kept');
+  } finally {
+    state.digitalGear = origGear;
+    state.parentCustomFood = origFood;
+  }
+});
+
+await asyncTest('AI Spark Quests: a stale reply never overwrites a newer request, and quests stay with their hero', async () => {
+  resetDashboardAsyncState();
+  const state = store.getState();
+  const heroA = state.selectedHero;
+  const heroB = { ...(state.heroes || []).find((h) => h.id !== heroA.id) || { id: 'hero_race_b', name: 'Racer B' } };
+  const replies = [deferred(), deferred()];
+  let call = 0;
+  const loadService = async () => ({ cloudFunctionsService: { generateDailyMicroQuests: () => replies[call++].promise } });
+
+  const reqA = requestAiSparkQuests({ loadService });
+  await tick();
+  assert.equal(getAiQuestGenState().status, 'loading');
+  state.selectedHero = heroB;
+  try {
+    const reqB = requestAiSparkQuests({ loadService });
+    await tick();
+    assert.equal(getAiQuestGenState().heroId, heroB.id);
+
+    replies[0].resolve({ quests: [{ id: 'quest_from_a', title: 'A quest' }] });
+    await reqA;
+    const afterA = getAiQuestGenState();
+    assert.equal(afterA.status, 'loading', 'hero A reply leaves hero B still loading');
+    assert.equal(afterA.heroId, heroB.id);
+    assert.ok(!store.getAiQuests(heroB.id).some((q) => q.id === 'quest_from_a'), "hero A's quests never show for hero B");
+    assert.ok(store.getAiQuests(heroA.id).some((q) => q.id === 'quest_from_a'), "hero A's quests are kept for hero A");
+
+    await clearAssertive();
+    replies[1].reject(new Error('offline'));
+    await reqB;
+    assert.equal(getAiQuestGenState().status, 'error', 'failure ends in error, not stuck loading');
+    const html = renderDashboardView();
+    assert.ok(html.includes('data-ai-quests-status="error"'));
+    assert.ok(!/id="dash-generate-ai-quests-btn"[^>]*\sdisabled/.test(html), 'Generate button is enabled again after an error');
+    assert.ok(html.includes('id="dash-retry-ai-quests-btn"'), 'retry button shown');
+    await tick(40);
+    assert.equal(assertiveText(), AI_QUESTS_ERROR_MESSAGE, 'error announced through the shared announcer');
+  } finally {
+    state.selectedHero = heroA;
+    resetDashboardAsyncState();
+  }
+});
+
+test('New async UI adds no live regions of its own (one shared announcer)', () => {
+  const liveRe = /aria-live=|role="(alert|status)"/;
+  const dashSrc = readFileSync('src/views/DashboardView.js', 'utf8');
+  const banner = dashSrc.slice(dashSrc.indexOf('id="dash-ai-quests-error-banner"') - 20, dashSrc.indexOf('id="dash-retry-ai-quests-btn"'));
+  assert.ok(!liveRe.test(banner), 'AI quest error banner is not a live region');
+  for (const status of ['loading', 'error', 'unconfigured']) {
+    assert.ok(!liveRe.test(renderFridgeBody(null, { status })), `fridge ${status} body is not a live region`);
+  }
+});
+
+await asyncTest('Fridge Display: a load that finishes after leaving the display changes nothing; a failed load is announced once', async () => {
+  const origFetch = globalThis.fetch;
+  const state = store.getState();
+  const origHeroes = state.heroes;
+  const origConfigured = state.isHouseholdConfigured;
+  try {
+    resetFridgeDisplayState();
+    const late = deferred();
+    globalThis.fetch = () => late.promise;
+    const app = document.getElementById('app') || document.body;
+    app.innerHTML = renderFridgeDisplayView();
+    attachFridgeDisplayListeners();
+    stopFridgeDisplay();
+    late.resolve({ ok: true, status: 200, json: async () => ({ heroes: [{ id: 'h1', name: 'LateNova', done: 0, total: 1, chores: [] }], events: [] }) });
+    await tick(20);
+    const afterLeave = renderFridgeDisplayView();
+    assert.ok(afterLeave.includes('data-fridge-loading') && !afterLeave.includes('LateNova'), 'stale snapshot ignored after the display was left');
+
+    // Pi unreachable and nothing on this device: friendly error, announced via the shared announcer.
+    resetFridgeDisplayState();
+    state.heroes = [];
+    state.isHouseholdConfigured = false;
+    await clearAssertive();
+    globalThis.fetch = async () => { throw new Error('offline'); };
+    app.innerHTML = renderFridgeDisplayView();
+    attachFridgeDisplayListeners();
+    await tick(40);
+    const html = renderFridgeDisplayView();
+    assert.ok(html.includes('data-fridge-error') && html.includes('data-fridge-retry'), 'error state with retry');
+    assert.equal(assertiveText(), FRIDGE_LOAD_ERROR_MESSAGE);
+    stopFridgeDisplay();
+  } finally {
+    stopFridgeDisplay();
+    globalThis.fetch = origFetch;
+    state.heroes = origHeroes;
+    state.isHouseholdConfigured = origConfigured;
+    resetFridgeDisplayState();
+  }
 });
 
 console.log(`\nTEST RESULTS: ${passed} PASSED, ${failed} FAILED`);

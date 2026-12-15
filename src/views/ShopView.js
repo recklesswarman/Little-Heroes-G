@@ -1027,7 +1027,7 @@ export function attachShopListeners() {
       e.stopPropagation();
       const id = btn.getAttribute('data-buy-gear-id');
       const state = store.getState();
-      const item = store.findShopItem(id);
+      const item = store.findShopItem(id, { hero: state.selectedHero, visibleOnly: true });
       const isOwned = (state.selectedHero?.inventory || []).includes(item?.title) || (state.selectedHero?.inventory || []).includes(item?.id) || (state.selectedHero?.inventory || []).includes(item?.name);
       const { canAfford } = item ? getShopItemAffordability(item, state.selectedHero) : { canAfford: false };
 

@@ -11,6 +11,7 @@ import { isChoreForHeroToday, dayKey } from '../../shared/familyInsights.js';
 import { getLastCalendarPlan } from '../services/familyCalendarService.js';
 import { BUNDLED_SCHOOL_CALENDAR } from '../../shared/schoolCalendar.js';
 import { renderIcon } from '../utils/icon.js';
+import { announceStatus } from '../utils/ariaControls.js';
 import { getLoadedLiveRexModule, renderLiveRexShellPlaceholder } from '../components/liveRexShell.js';
 import { getGoldPointsDisplay } from '../components/TopHeader.js';
 
@@ -145,12 +146,22 @@ function renderStarterDashboardView({ hero, starterQuests }) {
   `;
 }
 
-let aiQuestGenState = { status: 'idle', heroId: null }; // 'idle' | 'loading' | 'error'
+// requestId ties the state to the request that set it: a reply that arrives after a
+// newer request (another hero, or a retry) never overwrites the newer state.
+let aiQuestGenState = { status: 'idle', heroId: null, requestId: 0 }; // 'idle' | 'loading' | 'error'
+let aiQuestRequestSeq = 0;
 const proactiveCheckinCache = new Map(); // heroId -> { status: 'pending' | 'ready' | 'none', result: object | null }
 
+export const AI_QUESTS_ERROR_MESSAGE = "Rex couldn't fetch new quests. Check your connection and try again.";
+
 export function resetDashboardAsyncState() {
-  aiQuestGenState = { status: 'idle', heroId: null };
+  aiQuestGenState = { status: 'idle', heroId: null, requestId: 0 };
   proactiveCheckinCache.clear();
+}
+
+/** Current AI Spark Quests request state (for tests and diagnostics). */
+export function getAiQuestGenState() {
+  return { ...aiQuestGenState };
 }
 
 function renderProactiveCheckinContent(cached) {
@@ -805,7 +816,7 @@ export function renderDashboardView() {
           const isGeneratingAi = aiStatus === 'loading';
           const isAiError = aiStatus === 'error';
           const recoveryBannerHtml = isAiError ? `
-          <div id="dash-ai-quests-error-banner" role="alert" class="bg-surface-container/90 border-2 border-dashed border-amber-500/60 rounded-3xl px-5 py-7 flex flex-col items-center text-center shadow-lg gap-1 w-full max-w-full min-w-0">
+          <div id="dash-ai-quests-error-banner" class="bg-surface-container/90 border-2 border-dashed border-amber-500/60 rounded-3xl px-5 py-7 flex flex-col items-center text-center shadow-lg gap-1 w-full max-w-full min-w-0">
             <div class="w-14 h-14 rounded-2xl bg-amber-500/15 border border-amber-400/35 flex items-center justify-center text-3xl mb-2">
               🦕
             </div>
@@ -1078,6 +1089,69 @@ export function buildProactiveCheckinPayload(state = store.getState(), now = new
   };
 }
 
+/**
+ * Asks Rex for AI Spark Quests for the selected hero. Only the newest request may
+ * change the button/banner state, the error is announced once through the shared
+ * announcer (the banner itself is not a live region), and a hero who is no longer
+ * selected is not spoken to.
+ */
+export async function requestAiSparkQuests({ loadService = () => import('../services/cloudFunctionsService.js') } = {}) {
+  const hero = store.getState().selectedHero;
+  const heroKey = hero?.id || 'hero_1';
+  if (aiQuestGenState.status === 'loading' && aiQuestGenState.heroId === heroKey) return;
+
+  Sound.sparkle();
+  const activePet = store.getActivePet();
+  const isEasy = store.isEasyMode();
+
+  const requestId = ++aiQuestRequestSeq;
+  aiQuestGenState = { status: 'loading', heroId: heroKey, requestId };
+  store.notify();
+
+  // Extract recently completed habit titles to inform personalized quest generation
+  const logs = store.getState().taskCompletionLogs || [];
+  const completedHabits = logs.slice(0, 10).map((l) => l.taskTitle).filter(Boolean);
+
+  const isLatest = () => aiQuestGenState.requestId === requestId;
+  const stillSelected = () => (store.getState().selectedHero?.id || 'hero_1') === heroKey;
+  let quests = null;
+  try {
+    const { cloudFunctionsService } = await loadService();
+    const res = await cloudFunctionsService.generateDailyMicroQuests({
+      heroId: heroKey,
+      heroName: hero?.name || 'Little Hero',
+      childAge: isEasy ? 3 : 6,
+      ageTier: isEasy ? 'toddler' : 'kid',
+      petId: activePet?.id || 'rex',
+      completedHabits
+    });
+    quests = Array.isArray(res?.quests) && res.quests.length > 0 ? res.quests : null;
+  } catch (err) {
+    console.warn('Failed to generate AI quests:', err);
+  }
+
+  // The quests belong to the hero they were asked for, even if another hero is shown now.
+  if (quests) store.setAiQuests(quests, hero?.id);
+  if (!isLatest()) return;
+
+  aiQuestGenState = { status: quests ? 'idle' : 'error', heroId: heroKey, requestId };
+  if (!quests) {
+    store.notify();
+    if (stillSelected()) announceStatus(AI_QUESTS_ERROR_MESSAGE, { politeness: 'assertive' });
+    return;
+  }
+  if (!stillSelected()) {
+    store.notify();
+    return;
+  }
+  try {
+    Sound.fanfare();
+    speakRex(`*Happy giggle!* Hooray! I created ${quests.length} new spark quests for you!`);
+  } catch (err) {
+    console.warn('AI quest celebration failed:', err);
+  }
+}
+
 export function attachDashboardListeners() {
   clearSpeakingCardHighlight();
   const isEasy = store.isEasyMode();
@@ -1153,7 +1227,8 @@ export function attachDashboardListeners() {
             if (hasNotify) bindProactiveAction(proactiveResult);
           }
         })
-        .catch(() => {
+        .catch((err) => {
+          console.warn('Rex proactive check-in failed:', err?.message || err);
           const nextEntry = { status: 'none', result: null };
           proactiveCheckinCache.set(proactiveHeroKey, nextEntry);
           const activeHeroKey = store.getState().selectedHero?.id || 'default';
@@ -1334,48 +1409,7 @@ export function attachDashboardListeners() {
   }
 
   // AI Spark Quests Generation & Retry Listener
-  const triggerAiQuestGeneration = async () => {
-    const hero = store.getState().selectedHero;
-    const heroKey = hero?.id || 'hero_1';
-    if (aiQuestGenState.status === 'loading' && aiQuestGenState.heroId === heroKey) return;
-
-    Sound.sparkle();
-    const activePet = store.getActivePet();
-    const isEasy = store.isEasyMode();
-
-    aiQuestGenState = { status: 'loading', heroId: heroKey };
-    store.notify();
-
-    // Extract recently completed habit titles to inform personalized quest generation
-    const logs = store.getState().taskCompletionLogs || [];
-    const completedHabits = logs.slice(0, 10).map((l) => l.taskTitle).filter(Boolean);
-
-    try {
-      const { cloudFunctionsService } = await import('../services/cloudFunctionsService.js');
-      const res = await cloudFunctionsService.generateDailyMicroQuests({
-        heroId: heroKey,
-        heroName: hero?.name || 'Little Hero',
-        childAge: isEasy ? 3 : 6,
-        ageTier: isEasy ? 'toddler' : 'kid',
-        petId: activePet?.id || 'rex',
-        completedHabits
-      });
-
-      if (res?.quests && res.quests.length > 0) {
-        aiQuestGenState = { status: 'idle', heroId: heroKey };
-        store.setAiQuests(res.quests, hero?.id);
-        Sound.fanfare();
-        speakRex(`*Happy giggle!* Hooray! I created ${res.quests.length} new spark quests for you!`);
-      } else {
-        aiQuestGenState = { status: 'error', heroId: heroKey };
-        store.notify();
-      }
-    } catch (err) {
-      console.warn("Failed to generate AI quests:", err);
-      aiQuestGenState = { status: 'error', heroId: heroKey };
-      store.notify();
-    }
-  };
+  const triggerAiQuestGeneration = () => requestAiSparkQuests();
   const generateQuestsBtn = document.getElementById('dash-generate-ai-quests-btn');
   if (generateQuestsBtn) {
     generateQuestsBtn.addEventListener('click', triggerAiQuestGeneration);
