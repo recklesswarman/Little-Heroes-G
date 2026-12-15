@@ -6,6 +6,7 @@ import http from 'http';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { getRequestIp } from './server/requestRateLimit.js';
+import { createRateLimitHandler } from './server/securityLogger.js';
 import { createLocalAiHandlers } from './server/localAiService.js';
 import { createApiCors } from './server/corsPolicy.js';
 import { traceMiddleware } from './server/traceContext.js';
@@ -67,7 +68,8 @@ const handleRexAgentRequest = lazyHandler('./server/rexAgentService.js', 'handle
 const handleWeeklyReportRequest = lazyHandler('./server/weeklyReportService.js', 'handleWeeklyReportRequest');
 const handleFridgeSnapshot = lazyHandler('./server/fridgeService.js', 'handleFridgeSnapshot');
 const calendarService = {
-  handlePlanRequest: lazyMethod('./server/calendarService.js', 'calendarService', 'handlePlanRequest')
+  handlePlanRequest: lazyMethod('./server/calendarService.js', 'calendarService', 'handlePlanRequest'),
+  handleLocalRelayRequest: lazyMethod('./server/calendarService.js', 'calendarService', 'handleLocalRelayRequest')
 };
 const fridgeExtrasService = {
   handleExtrasRequest: lazyMethod('./server/fridgeExtrasService.js', 'fridgeExtrasService', 'handleExtrasRequest')
@@ -96,6 +98,7 @@ const staticRequestLimiter = rateLimit({
   standardHeaders: true,
   legacyHeaders: false,
   keyGenerator: (req) => ipKeyGenerator(getRequestIp(req)),
+  handler: createRateLimitHandler('staticRequestLimiter', { getIp: getRequestIp }),
   validate: { xForwardedForHeader: false }
 });
 
@@ -111,6 +114,7 @@ const rexLimiter = rateLimit({
   standardHeaders: true,
   legacyHeaders: false,
   keyGenerator: (req) => ipKeyGenerator(getRequestIp(req)),
+  handler: createRateLimitHandler('rexLimiter', { getIp: getRequestIp }),
   validate: { xForwardedForHeader: false }
 });
 app.use('/api/rex', rexLimiter, createRexRelay());
@@ -179,6 +183,7 @@ const voiceLimiter = rateLimit({
   standardHeaders: true,
   legacyHeaders: false,
   keyGenerator: (req) => ipKeyGenerator(getRequestIp(req)),
+  handler: createRateLimitHandler('voiceLimiter', { getIp: getRequestIp }),
   validate: { xForwardedForHeader: false }
 });
 const rawAudio = (limit) => express.raw({ type: ['audio/*', 'video/webm', 'application/octet-stream'], limit });
@@ -215,7 +220,7 @@ if (getPiRelayConfig()) {
 // it reads GOOGLE_CALENDAR_ICS_URL; elsewhere it relays to the Pi. /api/local/calendar is the
 // Pi end of that relay (same Tailscale Funnel path as Rex's voice).
 app.post('/api/calendar/plan', voiceLimiter, calendarService.handlePlanRequest);
-app.post('/api/local/calendar', voiceLimiter, calendarService.handlePlanRequest);
+app.post('/api/local/calendar', voiceLimiter, calendarService.handleLocalRelayRequest);
 // Fridge Display data for the Pi's kiosk screen (server/fridgeService.js, family network only)
 app.get('/api/fridge/snapshot', voiceLimiter, handleFridgeSnapshot);
 // Space picture, On this day fact and sunset for the fridge (public data, any device)
