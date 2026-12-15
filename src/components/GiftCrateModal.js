@@ -249,7 +249,8 @@ export function attachGiftCrateListeners() {
 
   if (typeof document !== 'undefined') {
     const backdrop = document.getElementById('gift-crate-modal-backdrop');
-    if (backdrop) {
+    if (backdrop && !backdrop._giftCrateBound) {
+      backdrop._giftCrateBound = true;
       backdrop.addEventListener('click', (e) => {
         if (e.target === backdrop) {
           window.closeGiftCrateModal?.();

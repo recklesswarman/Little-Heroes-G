@@ -17,6 +17,7 @@ import {
   getActivePetSkeletalInstance
 } from './PetSkeletalFaceViewer.js';
 import { renderIcon } from '../utils/icon.js';
+import { COMPANION_DOCK_HIDDEN_VIEWS, shouldShowDockedCompanion, DOCKED_COMPANION_BTN_SIZE } from './liveRexShell.js';
 
 let lastTapTimestamp = 0;
 let reactionCounter = 0;
@@ -100,21 +101,11 @@ export function renderRexAvatarSvg({ isListening = false, isThinking = false, is
   `;
 }
 
-export const COMPANION_DOCK_HIDDEN_VIEWS = new Set([
-  'parent_portal',
-  'battle',
-  'ar_battle',
-  'dental_battle',
-  'boost',
-  '/boost'
-]);
+export { COMPANION_DOCK_HIDDEN_VIEWS, shouldShowDockedCompanion };
 
-export function shouldShowDockedCompanion(activeView) {
-  const view = activeView ?? store.getState()?.activeView;
-  return !COMPANION_DOCK_HIDDEN_VIEWS.has(view);
-}
-
-export function renderLiveRexWidget({ docked = false } = {}) {
+// Always docked now (in TopHeader, or in the first-quest dashboard): there is no
+// floating overlay any more.
+export function renderLiveRexWidget() {
   const state = store.getState();
   if (!shouldShowDockedCompanion(state.activeView)) {
     return '';
@@ -125,9 +116,7 @@ export function renderLiveRexWidget({ docked = false } = {}) {
   const activePet = store.getActivePet?.() || { id: 'rex', name: 'Rex the Dino', emoji: '🦖' };
   const petName = escapeHtml(activePet.name || 'Rex the Dino');
   const petId = String(activePet.id || 'rex');
-  const btnSizeClass = docked
-    ? 'w-11 h-11 min-w-[44px] min-h-[44px]'
-    : 'w-10 h-10 sm:w-11 sm:h-11 min-w-lg sm:min-w-[44px] min-h-lg sm:min-h-[44px]';
+  const btnSizeClass = DOCKED_COMPANION_BTN_SIZE;
 
   return `
     <button

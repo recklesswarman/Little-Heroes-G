@@ -862,8 +862,10 @@ html [data-word-phonics] {
 
 /* Reduced Motion Accessibility Guard
    Matches JS prefers-reduced-motion checks in src/main.js, itemConfetti.js,
-   and rewardAnimationService.js by pausing all 27 infinite keyframe loops
-   and shortening decorative transitions. */
+   and rewardAnimationService.js: stops every infinite keyframe loop defined in
+   this file (scratch/verify_shell_a11y_and_docked_companion.mjs finds them all
+   and fails if one is missing here) plus Tailwind's looping utilities, and
+   shortens decorative transitions. */
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,
@@ -877,25 +879,7 @@ html [data-word-phonics] {
   .animate-pulse-glow,
   .animate-bounce-slow,
   .animate-coin,
-  .animate-caramel-pulse,
-  .animate-hero-bubble,
-  .animate-dino-scrub,
-  .animate-tongue-scrub,
-  .animate-villain-hover,
-  .animate-villain-chomp,
-  .animate-villain-lunge,
-  .animate-minion-wiggle,
-  .animate-minion-drill,
-  .animate-minion-chomp,
-  .animate-sugar-drip,
-  .animate-mouth-glow,
-  .animate-bubble-fall,
   .animate-bubble-float,
-  .animate-wind-gust,
-  .animate-pet-fluff,
-  .animate-water-ripple,
-  .animate-suds-wobble,
-  .animate-sparkle-spin,
   .glow-effect,
   .animate-idle-bob,
   .animate-butterfly,

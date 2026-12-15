@@ -14,7 +14,8 @@ import {
   loadModal,
   requestModal,
   modalLoadFailed,
-  initLazyModalEventBridges
+  initLazyModalEventBridges,
+  attachLiveRexShellListener
 } from './components/modalRegistry.js';
 import { stopRex, warmUpVoiceEngine } from './services/voiceService.js';
 import { ensureModelViewerIfUsed } from './utils/modelViewerLoader.js';
@@ -539,6 +540,13 @@ function _renderAppInternal({ isViewChange = false, deferRouteFocus = false } = 
   const mysterySurpriseHtml = renderLazyModal('mystery_surprise', Boolean(state.mysterySurprise?.isOpen), 'renderMysterySurpriseModal');
   const hygieneReminderHtml = renderLazyModal('hygiene_reminder', Boolean(state.activeHygieneReminder?.type), 'renderHygieneReminderModal');
 
+  // The companion cheer button is docked in TopHeader (or the first-quest dashboard);
+  // LiveRexWidget.js stays lazy: a light placeholder shows until it loads.
+  const liveRexMod = loadedModal('live_rex');
+  if (!liveRexMod && state.liveRex?.isOpen) {
+    requestModal('live_rex', renderApp);
+  }
+
   const giftCrateMod = loadedModal('gift_crate');
   if (!giftCrateMod && needsGiftCrate) {
     requestModal('gift_crate', renderApp);
@@ -589,6 +597,11 @@ function _renderAppInternal({ isViewChange = false, deferRouteFocus = false } = 
   loadedModal('pet_locker')?.attachPetLockerModalListeners();
   loadedModal('mystery_surprise')?.attachMysterySurpriseModalListeners();
   loadedModal('hygiene_reminder')?.attachHygieneReminderModalListeners();
+  if (liveRexMod) {
+    liveRexMod.attachLiveRexWidgetListeners();
+  } else {
+    attachLiveRexShellListener(renderApp);
+  }
   loadedModal('gift_crate')?.attachGiftCrateListeners();
   attachViewListeners();
   restoreFieldDrafts(savedFieldDrafts);

@@ -140,7 +140,7 @@ console.log('\n--- 7. Testing Docked Live Rex Header Button & Battle Hiding ---'
 store.state.activeView = 'dashboard';
 const rexHtml = renderLiveRexWidget();
 
-assert(rexHtml.includes('w-10 h-10 sm:w-11 sm:h-11'), 'Docked Live Rex mascot button has compact w-10 h-10 sm:w-11 sm:h-11 header footprint');
+assert(rexHtml.includes('w-11 h-11 min-w-[44px] min-h-[44px]'), 'Docked Live Rex mascot button has the 44x44 header tap target');
 assert(rexHtml.includes('width="40"') && rexHtml.includes('height="40"'), 'Skeletal face viewer canvas sized to 40x40');
 assert(rexHtml.includes('w-4 h-4'), 'Status pill badge sized to compact w-4 h-4');
 assert(!rexHtml.includes('fixed bottom-20'), 'Live Rex widget no longer uses fixed bottom-right overlay positioning');

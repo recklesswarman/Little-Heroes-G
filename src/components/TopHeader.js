@@ -4,7 +4,7 @@ import { escapeHtml } from '../utils/escapeHtml.js';
 import { safeImageUrl } from '../utils/safeImageUrl.js';
 import { walletService } from '../services/walletService.js';
 import { CURRENCIES } from '../../shared/ledger/currencies.js';
-import { renderLiveRexWidget, attachLiveRexWidgetListeners } from './LiveRexWidget.js';
+import { renderDockedCompanion } from './liveRexShell.js';
 import { renderIcon } from '../utils/icon.js';
 import { renderToggleButton } from '../utils/ariaControls.js';
 import { getActiveNavTarget } from '../routing/routeManifest.js';
@@ -26,6 +26,17 @@ export function getGoldPointsDisplay(hero) {
   return walletService.isLegacyLedger()
     ? String(hero?.points || 0)
     : walletService.formatBalance(hero?.id, CURRENCIES.GOLD_POINTS, null, hero);
+}
+
+// Docked companion cheer button (between Bedtime and the coin pill). Not on battle or
+// parent views, nor on the first-quest dashboard (DashboardView docks it there).
+// Below 375px the header has no room for a fourth left-side button next to the coin
+// pill, sound and parent buttons, so it is not shown there rather than crowding them.
+export function renderHeaderCompanionDock(state, isFirstQuest) {
+  if (isFirstQuest && state.activeView === 'dashboard') return '';
+  const companionHtml = renderDockedCompanion(state.activeView);
+  if (!companionHtml) return '';
+  return `<div id="header-companion-dock" class="hidden min-[375px]:flex items-center shrink-0">${companionHtml}</div>`;
 }
 
 export function renderTopHeader() {
@@ -93,8 +104,7 @@ export function renderTopHeader() {
           <span class="font-headline text-xs font-black text-[#ffb961] hidden sm:inline">Bedtime</span>
         </button>
 
-        <!-- Docked Companion Cheer Avatar (hidden on battle, parent, and starter-dashboard views where DashboardView docks it) -->
-        ${isFirstQuest && state.activeView === 'dashboard' ? '' : renderLiveRexWidget()}
+        ${renderHeaderCompanionDock(state, isFirstQuest)}
       </div>
 
       <!-- Right: Unified Dual-Currency Pill (Points ⭐ on sm+ & Coins 🪙), Sound & Parent Gate -->
@@ -182,5 +192,4 @@ export function attachTopHeaderListeners() {
       window.dispatchEvent(new CustomEvent('open-parent-modal'));
     });
   }
-  attachLiveRexWidgetListeners();
 }
