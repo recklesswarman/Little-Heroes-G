@@ -5,6 +5,7 @@ import { escapeHtml } from '../utils/escapeHtml.js';
 import { safeImageUrl } from '../utils/safeImageUrl.js';
 import { speakRex } from '../services/voiceService.js';
 import { preserveScrollPosition } from '../utils/scrollPreserve.js';
+import { renderIcon, renderIconButton } from '../utils/icon.js';
 import { modalDialogAttrs } from '../utils/modalDialogA11y.js';
 import { customPetsForHero, isCustomPet } from '../state/customPets.js';
 
@@ -89,7 +90,7 @@ export function renderPetSelectionModal() {
         <div class="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-2 border-b-2 border-surface-container-highest pb-3 shrink-0">
           <div class="flex items-center gap-3">
             <div class="w-12 h-12 rounded-2xl bg-primary text-on-primary flex items-center justify-center text-2xl shadow-md shrink-0">
-              <span class="material-symbols-outlined" style="font-variation-settings: 'FILL' 1;">pets</span>
+              ${renderIcon('pets', { filled: true })}
             </div>
             <div>
               <div class="flex items-center gap-2 flex-wrap">
@@ -116,9 +117,7 @@ export function renderPetSelectionModal() {
             ${
               modalType !== 'starter'
                 ? `
-              <button id="pet-selection-close-btn" type="button" class="text-on-surface-variant hover:text-error text-2xl p-1 active:scale-95 transition-transform" title="Dismiss" aria-label="Close companion modal">
-                <span class="material-symbols-outlined" aria-hidden="true">close</span>
-              </button>
+              ${renderIconButton({ icon: 'close', label: 'Close companion modal', id: 'pet-selection-close-btn', className: 'text-on-surface-variant hover:text-error text-2xl p-1 active:scale-95 transition-transform', title: 'Dismiss' })}
             `
                 : ''
             }
@@ -199,7 +198,7 @@ export function renderPetSelectionModal() {
                     <!-- Status Pill & Element Tag -->
                     <div class="w-full flex justify-between items-center gap-1 text-[10px] font-black uppercase">
                       <span class="${statusPillClass} px-2 py-0.5 rounded-full border inline-flex items-center gap-1 shrink-0">
-                        ${isLocked ? '<span class="material-symbols-outlined text-[11px]">lock</span>' : ''}
+                        ${isLocked ? renderIcon('lock', { className: 'text-[11px]' }) : ''}
                         <span>${statusPillLabel}</span>
                       </span>
                       <span class="text-secondary font-bold truncate">${escapeHtml(pet.element || 'Starlight')}</span>
@@ -210,7 +209,7 @@ export function renderPetSelectionModal() {
                       isLocked ? 'border-amber-400/40' : 'border-surface-container-highest'
                     } flex items-center justify-center p-2 shadow-inner group-hover:scale-105 transition-transform relative">
                       <img class="w-full h-full object-contain drop-shadow-md ${isLocked ? 'grayscale opacity-50' : ''}" src="${escapeHtml(safeImageUrl(pet.avatar, `assets/pets/${safePetKey(pet.key)}.webp`))}" alt="${escapeHtml(pet.name)}" />
-                      ${isLocked ? '<span class="material-symbols-outlined absolute text-3xl text-amber-300 drop-shadow-md pointer-events-none">lock</span>' : ''}
+                      ${isLocked ? renderIcon('lock', { className: 'absolute text-3xl text-amber-300 drop-shadow-md pointer-events-none' }) : ''}
                     </div>
 
                     <!-- Name & Lore -->
@@ -228,7 +227,7 @@ export function renderPetSelectionModal() {
 
                   <!-- Choose / Unlock Pet Button -->
                   <button data-choose-pet-id="${escapeHtml(pet.id)}" class="choose-pet-btn w-full ${btnClass} font-headline text-xs font-black py-2.5 px-3 rounded-xl chunky-btn flex items-center justify-center gap-1.5 transition-all">
-                    <span class="material-symbols-outlined text-base">${btnIcon}</span>
+                    ${renderIcon(btnIcon, { className: 'text-base' })}
                     <span>${btnLabel}</span>
                   </button>
 
@@ -242,7 +241,7 @@ export function renderPetSelectionModal() {
         <!-- Footer Guidance -->
         <div class="bg-surface-container-high rounded-2xl p-2.5 border border-surface-container-highest flex items-center justify-between text-[11px] text-on-surface-variant shrink-0">
           <span class="flex items-center gap-1.5 font-bold">
-            <span class="material-symbols-outlined text-sm text-primary">verified</span>
+            ${renderIcon('verified', { className: 'text-sm text-primary' })}
             All companions start at Stage 1 and grow into legendary Titans as you complete habits and AR battles!
           </span>
           <span class="font-black text-secondary uppercase">${filteredPets.length} Companions Available</span>
