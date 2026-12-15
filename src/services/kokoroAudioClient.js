@@ -62,7 +62,12 @@ export function createKokoroAudioClient({ voice = '', pollMs = 10000, pollForMs 
     const p = playing;
     playing = null;
     if (!p) return;
-    try { p.audio.pause(); } catch { /* already stopped */ }
+    try {
+      p.audio.pause();
+    } catch {
+      p.finish(false);
+      return;
+    }
     p.finish(false);
   }
 

@@ -10,6 +10,7 @@ import { speakCompanion, unlockVoiceAudio, isRexSpeaking } from "./voiceService.
 import { triggerInteractiveCelebration } from "../components/InteractiveCelebrationOverlay.js";
 import { talkToRexAGY } from "./heroAgentService.js";
 import { guardReplyText, householdAvoidTopics, logServerSafetyEvents } from "./companionSafety.js";
+import { ignoreExpectedError } from './telemetryService.js';
 
 // Habits pay out once per household day per kid; this is what Rex says on a repeat claim.
 const ALREADY_DONE_LINE = "You already earned your reward for that today! Amazing job keeping it up, see you tomorrow!";
@@ -39,9 +40,7 @@ class RexVoiceEngine {
         this.setState("listening");
         try {
           Sound.chirp();
-        } catch {
-          // ignore
-        }
+        } catch (err) { ignoreExpectedError('UI sound blocked until a user gesture', err); }
       };
 
       this.recognition.onresult = async (event) => {
@@ -113,7 +112,7 @@ class RexVoiceEngine {
           // Retry again if still active
           if (this.shouldKeepListening) {
             setTimeout(() => {
-              try { if (this.shouldKeepListening) this.recognition.start(); } catch {}
+              try { if (this.shouldKeepListening) this.recognition.start(); } catch (err) { ignoreExpectedError('recognition restart raced an in-flight start (InvalidStateError)', err); }
             }, 300);
           }
         }
@@ -326,9 +325,7 @@ class RexVoiceEngine {
       if (this.restartTimeout) clearTimeout(this.restartTimeout);
       try {
         this.recognition?.stop();
-      } catch {
-        // ignore
-      }
+      } catch (err) { ignoreExpectedError('speech recognition already stopped', err); }
       this.setState("idle");
     } else {
       if (!this.recognition) {
@@ -349,7 +346,7 @@ class RexVoiceEngine {
           setTimeout(() => {
             if (this.shouldKeepListening) this.recognition.start();
           }, 200);
-        } catch {}
+        } catch (err) { ignoreExpectedError('recognition restart raced an in-flight start (InvalidStateError)', err); }
       }
     }
   }
@@ -375,7 +372,7 @@ class RexVoiceEngine {
         setTimeout(() => {
           if (this.shouldKeepListening) this.recognition.start();
         }, 200);
-      } catch {}
+      } catch (err) { ignoreExpectedError('recognition restart raced an in-flight start (InvalidStateError)', err); }
     }
   }
 
@@ -384,7 +381,7 @@ class RexVoiceEngine {
     if (this.restartTimeout) clearTimeout(this.restartTimeout);
     try {
       this.recognition?.stop();
-    } catch {}
+    } catch (err) { ignoreExpectedError('speech recognition already stopped', err); }
     this.isListening = false;
     if (this.currentState === "listening") {
       this.setState("idle");
@@ -414,7 +411,7 @@ class RexVoiceEngine {
         setTimeout(() => {
           if (this.isWalkie) this.recognition.start();
         }, 150);
-      } catch {}
+      } catch (err) { ignoreExpectedError('recognition restart raced an in-flight start (InvalidStateError)', err); }
     }
   }
 
@@ -424,7 +421,7 @@ class RexVoiceEngine {
     if (this.restartTimeout) clearTimeout(this.restartTimeout);
     try {
       this.recognition?.stop();
-    } catch {}
+    } catch (err) { ignoreExpectedError('speech recognition already stopped', err); }
     this.isListening = false;
     const text = (this.lastWalkieTranscript || "").trim();
     this.lastWalkieTranscript = "";
@@ -447,7 +444,7 @@ class RexVoiceEngine {
     if (this.restartTimeout) clearTimeout(this.restartTimeout);
     try {
       this.recognition?.stop();
-    } catch {}
+    } catch (err) { ignoreExpectedError('speech recognition already stopped', err); }
     this.setState("idle");
   }
 
@@ -515,7 +512,9 @@ class RexVoiceEngine {
             try {
               const { signInAnonymously } = await import("firebase/auth");
               await signInAnonymously(fb.auth);
-            } catch {}
+            } catch (authErr) {
+              ignoreExpectedError('rex_companion_anon_auth', authErr);
+            }
           }
           if (!fb.auth || fb.auth.currentUser) {
             const chatCallable = httpsCallable(functions, 'chatWithPet');

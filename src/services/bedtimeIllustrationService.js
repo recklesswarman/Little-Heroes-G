@@ -14,6 +14,7 @@ import {
 import { DEFAULT_HERO_LOOK_DETAILED } from '../../shared/storyEngine/avatarLook.js';
 import { checkPicturePose, shouldRedrawForPose, redrawLine, petColourMismatch, poseCheckEnabled } from './picturePoseCheck.js';
 import { tracedFetch } from './serverApi.js';
+import { ignoreExpectedError } from './telemetryService.js';
 
 const clientIllustrationCache = new Map();
 
@@ -421,9 +422,7 @@ export class BedtimeIllustrationService {
                   imageUrl = data.imageUrl;
                 }
               }
-            } catch (proxyErr) {
-              // Ignored
-            }
+            } catch (proxyErr) { ignoreExpectedError('illustration proxy unavailable; keep the built-in picture', proxyErr); }
           }
           return imageUrl;
         };
@@ -458,8 +457,8 @@ export class BedtimeIllustrationService {
         if (imageUrl) {
           try {
             imageUrl = await compressStoryPicture(imageUrl);
-          } catch {
-            // keep the picture as drawn
+          } catch (compressErr) {
+            ignoreExpectedError('bedtimeIllustrationService_compress_fallback', compressErr);
           }
           clientIllustrationCache.set(cacheKey, imageUrl);
 

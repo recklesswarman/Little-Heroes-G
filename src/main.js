@@ -32,6 +32,7 @@ import { resolveRouteFromLocation, resolveCanonicalView, formatDocumentTitle } f
 import { isFridgeMode } from './services/fridgeModeService.js';
 import { startFamilyCalendarSync } from './services/familyCalendarService.js';
 import { registerServiceWorker } from './pwa/registerServiceWorker.js';
+import { reportError, flushQueuedErrors, ignoreExpectedError } from './services/telemetryService.js';
 import { destroyActiveCanvas } from './utils/activeViewCanvasRegistry.js';
 import { isExistingActiveHousehold, usableHouseholdCode } from './utils/householdHeuristics.js';
 import {
@@ -68,9 +69,12 @@ function requestView(key) {
   loadView(key)
     .then(
       () => {
-        try { sessionStorage.removeItem('lh_preload_reload'); } catch {}
+        try { sessionStorage.removeItem('lh_preload_reload'); } catch (err) { ignoreExpectedError('session_storage_clear', err); }
       },
-      (err) => console.warn(`Couldn't load the ${key} screen:`, err)
+      (err) => {
+        console.warn(`Couldn't load the ${key} screen:`, err);
+        reportError(err, { service: 'main', op: `loadView:${key}` });
+      }
     )
     .finally(() => {
       viewsAwaitingRender.delete(key);
@@ -87,7 +91,7 @@ if (app) {
     const retry = e.target?.closest?.('[data-view-retry]');
     if (!retry) return;
     const key = retry.getAttribute('data-view-retry');
-    loadView(key).catch(() => {}); // clears the failure, so the render below waits for it
+    loadView(key).catch((err) => reportError(err, { service: 'main', op: `retryView:${key}` })); // clears the failure, so the render below waits for it
     renderApp();
   });
 }
@@ -133,9 +137,13 @@ function focusMainContentAndAnnounce(pageTitle) {
 function renderApp(options = {}) {
   try {
     _renderAppInternal(options);
+    if (typeof window !== 'undefined') {
+      window.__lhAppMounted = true;
+    }
     syncUrlAndTitleWithView();
   } catch (renderErr) {
     console.error('Fatal renderApp error:', renderErr);
+    reportError(renderErr, { service: 'main', op: 'renderApp', fatal: true, severity: 'fatal' });
     if (app) {
       app.innerHTML = renderAppShell({
         mode: 'standalone',
@@ -808,6 +816,7 @@ setTimeout(() => {
 }, 1200);
 
 // Initial Listeners & Store Subscription
+flushQueuedErrors();
 initTactileSoundEngine();
 initLazyModalEventBridges(renderApp);
 store.subscribe(handleStateUpdate);

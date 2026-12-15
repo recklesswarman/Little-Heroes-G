@@ -12,6 +12,7 @@
 
 import { walletService } from './walletService.js';
 import { createCallableTracePayload } from './serverApi.js';
+import { reportError, ignoreExpectedError } from './telemetryService.js';
 import { usableHouseholdCode } from '../utils/householdHeuristics.js';
 
 let _firebaseBundlePromise = null;
@@ -75,7 +76,7 @@ export function onRunError(fn) {
 
 function _reportRunError(action, err) {
   if (typeof _runErrorHandler !== 'function') return;
-  try { _runErrorHandler({ action, err }); } catch { /* ignore */ }
+  try { _runErrorHandler({ action, err }); } catch (cbErr) { ignoreExpectedError('ledger_run_error_callback', cbErr); }
 }
 
 export function onOutboxExpired(fn) {
@@ -85,7 +86,7 @@ export function onOutboxExpired(fn) {
 function _getStorage() {
   try {
     if (typeof localStorage !== 'undefined') return localStorage;
-  } catch { /* ignore */ }
+  } catch (err) { ignoreExpectedError('ledger_outbox_storage_unavailable', err); }
   return null;
 }
 
@@ -230,7 +231,7 @@ export async function flushOutbox(nowMs = Date.now()) {
       if (nowMs - (Number(entry.firstAttemptAt) || 0) > OUTBOX_MAX_AGE_MS) {
         expired++;
         if (typeof _outboxExpiredHandler === 'function') {
-          try { _outboxExpiredHandler(entry); } catch { /* ignore */ }
+          try { _outboxExpiredHandler(entry); } catch (cbErr) { ignoreExpectedError('ledger_outbox_expired_callback', cbErr); }
         }
         continue;
       }
@@ -322,19 +323,19 @@ function _ensureAutoFlushListeners() {
   _initializedListeners = true;
   if (typeof window !== 'undefined') {
     window.addEventListener('online', () => {
-      flushOutbox().catch(() => {});
+      flushOutbox().catch((err) => reportError(err, { service: 'ledgerClient', op: 'flushOutbox.online' }));
     });
   }
   if (typeof document !== 'undefined') {
     document.addEventListener('visibilitychange', () => {
       if (document.visibilityState === 'visible') {
-        flushOutbox().catch(() => {});
+        flushOutbox().catch((err) => reportError(err, { service: 'ledgerClient', op: 'flushOutbox.visibilitychange' }));
       }
     });
   }
   walletService.subscribe((evt) => {
     if (evt.status === 'live') {
-      flushOutbox().catch(() => {});
+      flushOutbox().catch((err) => reportError(err, { service: 'ledgerClient', op: 'flushOutbox.walletLive' }));
     }
   });
 }
