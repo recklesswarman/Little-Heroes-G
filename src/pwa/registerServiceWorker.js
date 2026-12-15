@@ -12,6 +12,7 @@ import {
   applyPendingUpdate,
   dismissPendingUpdate
 } from './pwaUpdateState.js';
+import { reportError } from '../services/telemetryService.js';
 
 export {
   getPwaUpdateState,
@@ -64,11 +65,15 @@ export function registerServiceWorker() {
       onRegisteredSW(swUrl, registration) {
         // Check for a fresh build every hour while the app stays open on a tablet.
         if (registration) {
-          setInterval(() => registration.update().catch(() => {}), 60 * 60 * 1000);
+          setInterval(
+            () => registration.update().catch((err) => reportError(err, { service: 'pwa', op: 'serviceWorker.update' })),
+            60 * 60 * 1000
+          );
         }
       },
       onRegisterError(err) {
         console.warn('[PWA] Service Worker registration skipped:', err);
+        reportError(err, { service: 'pwa', op: 'serviceWorker.register', severity: 'warning' });
       }
     });
     setPwaUpdateHandler(updateSW);

@@ -5,6 +5,7 @@ import {
   dismissPendingUpdate
 } from '../pwa/pwaUpdateState.js';
 import { Sound } from '../audio/sfx.js';
+import { renderIcon } from '../utils/icon.js';
 
 export function renderUpdateReadyPrompt() {
   if (!isPwaUpdatePromptVisible()) return '';
@@ -20,7 +21,7 @@ export function renderUpdateReadyPrompt() {
     >
       <div class="flex items-start gap-2.5">
         <div class="w-8 h-8 rounded-xl bg-primary/15 border border-primary/30 flex items-center justify-center shrink-0 mt-0.5 text-primary">
-          <span class="material-symbols-outlined text-lg" aria-hidden="true">auto_awesome</span>
+          ${renderIcon('auto_awesome', { className: 'text-lg' })}
         </div>
         <div class="flex-1 min-w-0">
           <h2 class="font-headline text-xs font-black text-on-surface leading-tight">Update ready</h2>

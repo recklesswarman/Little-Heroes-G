@@ -153,6 +153,12 @@ async function setupFamilyApiMiddleware(server) {
   let calendar = null;
   let fridge = null;
   let netGuard = null;
+  let telemetry = null;
+  try {
+    telemetry = await import('./server/telemetryService.js');
+  } catch (err) {
+    console.warn('Telemetry middleware notice:', err.message);
+  }
   try {
     netGuard = await import('./server/netGuardService.js');
   } catch (err) {
@@ -237,6 +243,11 @@ async function setupFamilyApiMiddleware(server) {
         req.body = raw.length ? JSON.parse(raw.toString('utf8')) : {};
         return await ntfy.handleNotifyRequest(req, res);
       }
+      if (telemetry && url === '/api/telemetry/errors' && req.method === 'POST') {
+        shim(res);
+        req.body = await readRawBody(req, telemetry.MAX_TELEMETRY_BYTES);
+        return telemetry.handleTelemetryErrorRequest(req, res);
+      }
       if (rexAgent && url === '/api/rex/agent' && req.method === 'POST') {
         shim(res);
         const raw = await readRawBody(req, 256 * 1024);
@@ -253,7 +264,9 @@ async function setupFamilyApiMiddleware(server) {
         shim(res);
         const raw = await readRawBody(req, 32 * 1024);
         req.body = raw.length ? JSON.parse(raw.toString('utf8')) : {};
-        return await calendar.calendarService.handlePlanRequest(req, res);
+        return url === '/api/local/calendar'
+          ? await calendar.calendarService.handleLocalRelayRequest(req, res)
+          : await calendar.calendarService.handlePlanRequest(req, res);
       }
       if (netGuard && (url === '/api/netguard' || url === '/api/local/netguard') && req.method === 'POST') {
         shim(res);

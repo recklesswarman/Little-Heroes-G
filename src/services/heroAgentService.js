@@ -11,6 +11,7 @@ registerCatalog("dynamicWaypoints", dynamicWaypointsMod);
 import { askRexAgent, applyRexActions } from './rexAgentClient.js';
 import { rexUrl } from "./serverApi.js";
 import { guardOutgoingMessage, guardRexData, guardReplyText, guardTextField, householdAvoidTopics, logServerSafetyEvents, admitCompanionTurn } from './companionSafety.js';
+import { ignoreExpectedError } from './telemetryService.js';
 
 // ── AGY Rex microservice URL ──────────────────────────────────────────────────
 // In development, VITE_AGY_REX_URL can point at a local uvicorn server (python main.py).
@@ -240,7 +241,9 @@ export async function talkToRexAGY(message, heroId = null, petId = null) {
       try {
         const { signInAnonymously } = await import("firebase/auth");
         await signInAnonymously(fb.auth);
-      } catch {}
+      } catch (err) {
+        ignoreExpectedError('anonymous sign-in failed; the auth check below throws a clear error', err);
+      }
     }
     if (fb.auth && !fb.auth.currentUser) {
       throw new Error("Firebase auth required for chatWithPet");

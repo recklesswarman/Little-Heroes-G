@@ -61,6 +61,7 @@ node scripts/verify-workflow-action-pins.mjs
 npm run lint
 npm run build
 ```
+`npm run lint` runs `node --check src/main.js` and `node scripts/check_silent_catches.mjs`, which fails on empty `catch` blocks (comment-only included), `.catch(() => {})`, and `ignoreExpectedError(...)` calls without a specific string-literal reason anywhere in `src/services/`. Report real failures with `reportError(err, { service, op })` and mark benign browser fallbacks with `ignoreExpectedError('why this failure is expected', err)` (both from `src/services/telemetryService.js`; reports go only to this app's own `POST /api/telemetry/errors`, which logs an allowlisted, free-text-free record defined in `src/utils/telemetrySchema.js`).
 
 ### 3. Firebase Functions (`functions`)
 ```bash
@@ -177,6 +178,17 @@ node scratch/verify_cloudflare_worker_origin.mjs
 - Every workflow sets a read-only default (`permissions: contents: read`, or `{}`); only the job that publishes asks for write access. Pages: `build` (`contents: read`, `pages: read` for `configure-pages`) → `deploy` (`pages: write`, `id-token: write`) → `verify` (read-only). Story seeds: `prepare` (read-only) uploads an artifact → `open-pr` / `commit` downloads it and pushes.
 - Self-hosted (Pi) jobs never run for pull requests.
 - Local check (also part of `npm test`): `node scratch/verify_workflow_permissions.mjs`.
+
+## Household Codes (no shared default)
+
+- A device with no household code has **no household**: it never gets a default code and never joins, syncs to or links to one. With local heroes/progress it runs local-only (`syncCode` is `''`); otherwise it shows the sign-in wall, or the create-or-join choice for a signed-in parent. It reaches the cloud only after the parent creates a household (fresh `HERO-XXXXXXXX` from `generateHouseholdCode()`) or joins one by code.
+- `HERO-8842` was once that shared default and put unrelated families in one household. It is listed in `RETIRED_SHARED_HOUSEHOLD_CODES` (`src/utils/householdHeuristics.js`, and the ledger's copy in `functions-ledger/src/auth.ts`). A stored copy counts as no household (`usableHouseholdCode()` returns `''`); the ledger refuses new members, invites and creation for it, while existing member docs stay.
+- Never write `|| 'HERO-…'` or similar literal fallbacks for a household code. `scratch/verify_no_shared_household_fallback.mjs` fails on them.
+
+## Icons (Material Symbols)
+
+- Render icons only through `src/utils/icon.js`: `renderIcon()` / `createIconElement()` for decorative icons (always `aria-hidden="true"`) and `renderIconButton({ icon, label })` for icon-only buttons (the `label` becomes the required `aria-label`; buttons in a list name their item, e.g. `` `Delete task: ${t.title}` ``). Pass static icon names as quoted literals so `scripts/build-icon-subset.mjs` finds them, and rerun it when icons change.
+- `scratch/verify_icon_accessibility.mjs` fails on the raw `material-symbols-outlined` class outside the helper, icon-only buttons without a name, list-item icon buttons with a generic name, and icon names missing from `src/data/materialIconSubset.js`.
 
 ## Testing Conventions
 
