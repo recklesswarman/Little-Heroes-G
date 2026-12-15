@@ -61,6 +61,7 @@ node scripts/verify-workflow-action-pins.mjs
 npm run lint
 npm run build
 ```
+`npm run lint` runs `node --check src/main.js` and `node scripts/check_silent_catches.mjs`, which fails on empty `catch` blocks (comment-only included), `.catch(() => {})`, and `ignoreExpectedError(...)` calls without a specific string-literal reason anywhere in `src/services/`. Report real failures with `reportError(err, { service, op })` and mark benign browser fallbacks with `ignoreExpectedError('why this failure is expected', err)` (both from `src/services/telemetryService.js`; reports go only to this app's own `POST /api/telemetry/errors`, which logs an allowlisted, free-text-free record defined in `src/utils/telemetrySchema.js`).
 
 ### 3. Firebase Functions (`functions`)
 ```bash
