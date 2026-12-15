@@ -11,8 +11,10 @@
 // HOUSEHOLD_READER=rest forces the old REST path. With neither, nothing changes.
 //
 // NETGUARD_ADMIN_AUTH=1 is a narrower opt-in for a host with built-in credentials (App Hosting):
-// only the NetGuard parent-session check (getNetGuardAdminAuth / getNetGuardAdminDb) uses the
-// Admin SDK; the household reads above keep their REST path.
+// only the signed-in member checks use the Admin SDK -- the NetGuard parent-session check
+// (getNetGuardAdminAuth / getNetGuardAdminDb) and the family calendar's household-membership
+// check (getMemberCheckAdminAuth / getMemberCheckAdminDb). The household reads above keep their
+// REST path.
 
 import { logger } from './logger.js';
 
@@ -120,6 +122,21 @@ export async function getNetGuardAdminAuth(env = process.env) {
 
 /** Admin Firestore for the NetGuard parent-session check only (see netGuardAdminEnabled). */
 export async function getNetGuardAdminDb(env = process.env) {
+  if (!netGuardAdminEnabled(env)) return null;
+  return getAdminDbUnchecked(env);
+}
+
+/**
+ * Admin Auth / Firestore for verifying a signed-in caller's household membership
+ * (server/calendarService.js). Same gate as the NetGuard check: available on the Pi (service
+ * account) and on App Hosting (NETGUARD_ADMIN_AUTH=1); null elsewhere, and callers fail closed.
+ */
+export async function getMemberCheckAdminAuth(env = process.env) {
+  if (!netGuardAdminEnabled(env)) return null;
+  return getAdminAuthUnchecked(env);
+}
+
+export async function getMemberCheckAdminDb(env = process.env) {
   if (!netGuardAdminEnabled(env)) return null;
   return getAdminDbUnchecked(env);
 }
