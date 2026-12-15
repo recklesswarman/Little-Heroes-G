@@ -9,6 +9,7 @@
 
 import { store } from '../state/store.js';
 import { preloadStoryEngineHelpers, storyEngineHelpersReady } from '../state/storeCatalogs.js';
+import { reportError } from './telemetryService.js';
 
 let bootstrapPromise = null;
 let cloudServices = null;
@@ -38,7 +39,7 @@ function wireSyncLifecycleListeners(firestoreSync) {
       return;
     }
     if (document.visibilityState === 'visible' && store.getState().isHouseholdConfigured && !store.getState().isPreviewMode) {
-      firestoreSync.syncNow().catch(() => {});
+      firestoreSync.syncNow().catch((err) => reportError(err, { service: 'cloudBootstrap', op: 'firestoreSync.syncNow', trigger: 'visibilitychange' }));
     }
   });
 
@@ -50,7 +51,7 @@ function wireSyncLifecycleListeners(firestoreSync) {
 
   window.addEventListener('focus', () => {
     if (store.getState().isHouseholdConfigured && !store.getState().isPreviewMode) {
-      firestoreSync.syncNow().catch(() => {});
+      firestoreSync.syncNow().catch((err) => reportError(err, { service: 'cloudBootstrap', op: 'firestoreSync.syncNow', trigger: 'focus' }));
     }
   });
 
@@ -58,7 +59,7 @@ function wireSyncLifecycleListeners(firestoreSync) {
     const code = store.getState().household.syncCode;
     if (store.getState().isHouseholdConfigured && code && !store.getState().isPreviewMode) {
       firestoreSync.startSync(code);
-      firestoreSync.syncNow().catch(() => {});
+      firestoreSync.syncNow().catch((err) => reportError(err, { service: 'cloudBootstrap', op: 'firestoreSync.syncNow', trigger: 'online' }));
     }
   });
 }
