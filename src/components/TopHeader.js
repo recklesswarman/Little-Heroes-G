@@ -4,6 +4,7 @@ import { escapeHtml } from '../utils/escapeHtml.js';
 import { safeImageUrl } from '../utils/safeImageUrl.js';
 import { walletService } from '../services/walletService.js';
 import { CURRENCIES } from '../../shared/ledger/currencies.js';
+import { osPrefersReducedMotion, prefersReducedMotion, getCalmMotionPreference, toggleCalmMotion } from '../utils/reducedMotion.js';
 import { renderIcon } from '../utils/icon.js';
 import { renderToggleButton } from '../utils/ariaControls.js';
 import { getActiveNavTarget } from '../routing/routeManifest.js';
@@ -31,6 +32,14 @@ export function renderTopHeader() {
   const state = store.getState();
   const hero = state.selectedHero;
   const isMuted = Sound.isMuted();
+  // Calm Motion is a per-device setting (src/utils/reducedMotion.js): OS default, toggle overrides.
+  const isCalmMotion = prefersReducedMotion();
+  const calmMotionFollowsOs = getCalmMotionPreference() === 'system' && osPrefersReducedMotion();
+  const motionTitle = calmMotionFollowsOs
+    ? 'Calm Motion is on (from this device\'s reduce-motion setting). Tap to turn animations back on'
+    : isCalmMotion
+      ? 'Calm Motion is on for this device. Tap to turn animations back on'
+      : 'Calm Motion: tap to pause moving decorations on this device';
   const avatarUrl = safeImageUrl(hero.avatar, KID_AVATARS[0].url);
   const isFirstQuest = typeof store.isOnboardingFirstQuest === 'function' ? store.isOnboardingFirstQuest() : false;
   const pointsDisplay = getGoldPointsDisplay(hero);
@@ -109,6 +118,16 @@ export function renderTopHeader() {
           </div>
         </div>
 
+        <!-- Calm Motion toggle (per device). Static name + aria-pressed carries the state. -->
+        ${renderToggleButton({
+          id: 'header-motion-btn',
+          pressed: isCalmMotion,
+          title: motionTitle,
+          ariaLabel: 'Calm Motion',
+          className: `bg-surface-container text-on-surface-variant rounded-xl w-10 h-10 sm:w-11 sm:h-11 min-w-[40px] sm:min-w-[44px] min-h-[40px] sm:min-h-[44px] chunky-btn-sm ${isCalmMotion ? 'border-primary/60' : 'border-surface-container-low'} hover:bg-surface-bright active:scale-95 flex items-center justify-center transition-all shrink-0`,
+          content: renderIcon(isCalmMotion ? 'motion_photos_off' : 'animation', { className: `text-base sm:text-lg md:text-xl ${isCalmMotion ? 'text-primary' : 'text-tertiary'}`, filled: true })
+        })}
+
         <!-- Sound Toggle Button -->
         ${renderToggleButton({
           id: 'header-sound-btn',
@@ -157,6 +176,19 @@ export function attachTopHeaderListeners() {
     bedtimeBtn.addEventListener('click', () => {
       Sound.bloop();
       store.navigate('bedtime_sanctuary');
+    });
+  }
+
+  const motionBtn = document.getElementById('header-motion-btn');
+  if (motionBtn) {
+    motionBtn.addEventListener('click', () => {
+      toggleCalmMotion();
+      Sound.click();
+      store.notify();
+      // The header re-renders on the next frame; keep keyboard focus on the (new) toggle.
+      if (typeof requestAnimationFrame === 'function') {
+        requestAnimationFrame(() => document.getElementById('header-motion-btn')?.focus?.());
+      }
     });
   }
 
