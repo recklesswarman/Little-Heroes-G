@@ -859,35 +859,46 @@ html [data-word-phonics] {
   font-family: 'Andika', 'Atkinson Hyperlegible', Quicksand, sans-serif;
   letter-spacing: 0.02em;
 }
+/* ==========================================================================
+   Calm Motion / reduced motion (WCAG 2.2 SC 2.2.2 & 2.3.3), per device.
+   src/utils/reducedMotion.js sets html.reduced-motion-mode from the OS setting or the
+   header toggle. The @media copy covers the first paint before JS runs and is switched
+   off by html.motion-allowed when the user turned motion back on for this device.
+   Only decorative infinite loops and button squish transitions stop. Deliberately NOT
+   stopped: .animate-spin (progress spinners) and .animate-pulse (loading/listening status),
+   focus rings, one-shot entrance/reaction animations (fade-in, scale-up, giggle, backflip,
+   heart-float), and canvas/Lottie game loops, which CSS does not drive.
+   ========================================================================== */
+html.reduced-motion-mode {
+  scroll-behavior: auto !important;
+}
 
-/* Reduced Motion Accessibility Guard
-   Matches JS prefers-reduced-motion checks in src/main.js, itemConfetti.js,
-   and rewardAnimationService.js: stops every infinite keyframe loop defined in
-   this file (scratch/verify_shell_a11y_and_docked_companion.mjs finds them all
-   and fails if one is missing here) plus Tailwind's looping utilities, and
-   shortens decorative transitions. */
+html.reduced-motion-mode :is(.animate-float, .animate-pulse-glow, .animate-bounce-slow, .animate-coin, .animate-bubble-float, .animate-idle-bob, .animate-butterfly, .animate-foot-tap, .glow-effect, .animate-bounce, .animate-ping) {
+  animation: none !important;
+}
+
+html.reduced-motion-mode :is(.chunky-btn, .chunky-btn-sm, .chunky-btn-lg, .chunky-button-primary, .tactile-check-btn, .nav-tab-btn, .squishy-toy-btn, button:not(.no-squish)) {
+  transition: none !important;
+}
+
+html.reduced-motion-mode :is(.chunky-btn, .chunky-btn-sm, .chunky-btn-lg, .chunky-button-primary, .tactile-check-btn, .nav-tab-btn, .squishy-toy-btn, button:not(.no-squish)):active {
+  transform: none !important;
+}
+
 @media (prefers-reduced-motion: reduce) {
-  *,
-  *::before,
-  *::after {
+  html:not(.motion-allowed) {
     scroll-behavior: auto !important;
-    transition-duration: 0.01ms !important;
-    transition-delay: 0ms !important;
   }
 
-  .animate-float,
-  .animate-pulse-glow,
-  .animate-bounce-slow,
-  .animate-coin,
-  .animate-bubble-float,
-  .glow-effect,
-  .animate-idle-bob,
-  .animate-butterfly,
-  .animate-foot-tap,
-  .animate-bounce,
-  .animate-pulse,
-  .animate-ping,
-  .animate-spin {
+  html:not(.motion-allowed) :is(.animate-float, .animate-pulse-glow, .animate-bounce-slow, .animate-coin, .animate-bubble-float, .animate-idle-bob, .animate-butterfly, .animate-foot-tap, .glow-effect, .animate-bounce, .animate-ping) {
     animation: none !important;
+  }
+
+  html:not(.motion-allowed) :is(.chunky-btn, .chunky-btn-sm, .chunky-btn-lg, .chunky-button-primary, .tactile-check-btn, .nav-tab-btn, .squishy-toy-btn, button:not(.no-squish)) {
+    transition: none !important;
+  }
+
+  html:not(.motion-allowed) :is(.chunky-btn, .chunky-btn-sm, .chunky-btn-lg, .chunky-button-primary, .tactile-check-btn, .nav-tab-btn, .squishy-toy-btn, button:not(.no-squish)):active {
+    transform: none !important;
   }
 }

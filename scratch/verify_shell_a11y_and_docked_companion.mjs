@@ -48,10 +48,16 @@ function checkDockedHeader(label) {
   const coinsIdx = header.indexOf('id="header-coins"');
   assert.ok(moonIdx > 0 && rexIdx > moonIdx && coinsIdx > rexIdx, `${label}: companion sits between the Bedtime button and the coins`);
   // Small phones: the header already holds profile, HQ, Bedtime, coins, sound and parent
-  // buttons, so the companion is only shown from 375px up, at the header's 44px size.
+  // buttons (plus #259's Calm Motion toggle), so the companion is only shown from 428px
+  // up (measured with the built CSS), at the header's 44px size.
   const dock = header.match(/<div id="header-companion-dock" class="([^"]*)">/);
   assert.ok(dock, `${label}: companion wrapped in #header-companion-dock`);
-  assert.ok(/(^|\s)hidden(\s|$)/.test(dock[1]) && dock[1].includes('min-[375px]:flex'), `${label}: hidden below 375px`);
+  assert.ok(/(^|\s)hidden(\s|$)/.test(dock[1]) && dock[1].includes('min-[428px]:flex'), `${label}: hidden below 428px`);
+  // The left group scrolls on its own instead of ever painting over the coins and gear.
+  const leftGroup = header.match(/<div id="header-left-group" class="([^"]*)">/);
+  assert.ok(leftGroup && leftGroup[1].includes('min-w-0') && leftGroup[1].includes('overflow-x-auto') && leftGroup[1].includes('no-scrollbar'),
+    `${label}: header left group is a min-w-0 horizontal scroller`);
+  assert.ok(leftGroup[1].includes('p-[5px]'), `${label}: left group pads 5px so focus rings are not clipped`);
   const btnClass = header.match(/id="live-rex-floating-btn"[\s\S]*?class="([^"]*)"/)[1];
   assert.ok(btnClass.includes('w-11 h-11 min-w-[44px] min-h-[44px]'), `${label}: 44x44 tap target like the other header buttons`);
   assert.ok(!/\bmin-[wh]-lg\b/.test(header), `${label}: no container-size min-w-lg/min-h-lg (32rem) classes`);
@@ -64,7 +70,7 @@ const liveRexModule = await import('../src/components/LiveRexWidget.js');
 setLoadedLiveRexModule(liveRexModule);
 const loadedHeader = checkDockedHeader('loaded');
 assert.ok(loadedHeader.includes('floating-mascot-skeletal-canvas'), 'after it loads, the header shows the skeletal companion face');
-console.log('  ✅ 2. Companion cheer docked in TopHeader (lazy placeholder, then loaded widget), 44px, hidden below 375px');
+console.log('  ✅ 2. Companion cheer docked in TopHeader (lazy placeholder, then loaded widget), 44px, hidden below 428px, left group scrolls instead of overlapping');
 
 // 3. Hidden on battle and parent_portal views, and on the first-quest dashboard (DashboardView docks it there)
 const hiddenViews = ['parent_portal', 'battle', 'ar_battle', 'dental_battle', 'boost', '/boost'];
@@ -134,47 +140,67 @@ assert.ok(
 );
 console.log('  ✅ 4. Unopened GiftCrateModal close button, backdrop click, and Escape handler verified');
 
-// 5. prefers-reduced-motion stops every infinite animation defined in the stylesheets.
-//    The list is read from the CSS itself, so a new looping animation that is not
-//    added to the reduced-motion block fails here; a block entry with no definition
-//    (a dead selector) fails too.
+// 5. One motion policy: #259's Calm Motion. html.reduced-motion-mode (OS default or the
+//    header toggle) and the first-paint @media copy (switched off by html.motion-allowed)
+//    stop the same decorative loops. Every infinite animation defined in src/styles is read
+//    from the CSS, so a new looping decoration missing from either list fails here; an
+//    entry that matches no loop (a dead selector) fails too. Spinners and pulse (loading /
+//    listening status) are essential feedback and keep running.
 const stylesDir = path.resolve('src/styles');
+const stripComments = (txt) => txt.replace(/\/\*[\s\S]*?\*\//g, '');
 const css = fs.readFileSync(path.join(stylesDir, 'index.css'), 'utf-8');
+const cssNoComments = stripComments(css);
 const allCss = fs.readdirSync(stylesDir).filter((n) => n.endsWith('.css'))
-  .map((n) => fs.readFileSync(path.join(stylesDir, n), 'utf-8').replace(/\/\*[\s\S]*?\*\//g, ''))
+  .map((n) => stripComments(fs.readFileSync(path.join(stylesDir, n), 'utf-8')))
   .join('\n');
-const reducedMotionIdx = css.indexOf('@media (prefers-reduced-motion: reduce)');
-assert.ok(reducedMotionIdx !== -1, 'src/styles/index.css must contain @media (prefers-reduced-motion: reduce)');
-const reducedMotionCss = css.slice(reducedMotionIdx).replace(/\/\*[\s\S]*?\*\//g, '');
-const stoppedSelectors = new Set();
-for (const m of reducedMotionCss.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
-  if (/animation\s*:\s*none\s*!important/.test(m[2])) {
-    m[1].split(',').map((x) => x.trim()).filter(Boolean).forEach((sel) => stoppedSelectors.add(sel));
+assert.strictEqual((cssNoComments.match(/@media\s*\(prefers-reduced-motion:\s*reduce\)/g) || []).length, 1,
+  'exactly one prefers-reduced-motion block (no second, competing policy)');
+const mediaIdx = cssNoComments.search(/@media\s*\(prefers-reduced-motion:\s*reduce\)/);
+
+function stoppedClasses(scopeRe, text) {
+  const found = new Set();
+  for (const m of text.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
+    if (!/animation\s*:\s*none\s*!important/.test(m[2])) continue;
+    const sel = m[1].trim();
+    if (!scopeRe.test(sel)) continue;
+    const inner = sel.match(/:is\(([^)]*)\)/);
+    (inner ? inner[1] : sel).split(',').map((x) => x.trim()).filter(Boolean).forEach((c) => found.add(c));
   }
+  return found;
 }
-const outsideReduced = allCss.replace(css.slice(reducedMotionIdx).replace(/\/\*[\s\S]*?\*\//g, ''), '');
+const calmModeStops = stoppedClasses(/^html\.reduced-motion-mode\b/, cssNoComments);
+const mediaStops = stoppedClasses(/^html:not\(\.motion-allowed\)/, cssNoComments.slice(mediaIdx));
+assert.ok(calmModeStops.size > 0 && mediaStops.size > 0, 'found both Calm Motion stop lists');
+assert.deepStrictEqual([...calmModeStops].sort(), [...mediaStops].sort(), 'Calm Motion mode and the first-paint @media copy stop the same loops');
+
 const loopingSelectors = new Set();
-for (const m of outsideReduced.matchAll(/([^{}@]+)\{([^{}]*)\}/g)) {
+for (const m of allCss.matchAll(/([^{}@]+)\{([^{}]*)\}/g)) {
   if (/animation(-iteration-count)?\s*:[^;]*\binfinite\b/.test(m[2])) {
     m[1].split(',').map((x) => x.trim()).filter(Boolean).forEach((sel) => loopingSelectors.add(sel));
   }
 }
 assert.ok(loopingSelectors.size > 0, 'found the looping animations in src/styles');
 for (const sel of loopingSelectors) {
-  assert.ok(stoppedSelectors.has(sel), `prefers-reduced-motion block must stop the infinite animation on ${sel}`);
+  assert.ok(calmModeStops.has(sel), `Calm Motion must stop the infinite decorative animation on ${sel}`);
 }
-const TAILWIND_LOOPS = new Set(['.animate-spin', '.animate-ping', '.animate-pulse', '.animate-bounce']);
-for (const sel of stoppedSelectors) {
-  if (sel === '*' || sel.startsWith('*')) continue;
-  assert.ok(loopingSelectors.has(sel) || TAILWIND_LOOPS.has(sel), `reduced-motion entry ${sel} matches no looping animation (dead selector)`);
+const TAILWIND_DECORATIVE_LOOPS = new Set(['.animate-bounce', '.animate-ping']);
+const ESSENTIAL_FEEDBACK = ['.animate-spin', '.animate-pulse'];
+for (const sel of calmModeStops) {
+  assert.ok(loopingSelectors.has(sel) || TAILWIND_DECORATIVE_LOOPS.has(sel), `Calm Motion entry ${sel} matches no looping animation (dead selector)`);
 }
-console.log(`  ✅ 5. @media (prefers-reduced-motion: reduce) stops all ${loopingSelectors.size} infinite animations in src/styles plus Tailwind loops`);
+for (const sel of ESSENTIAL_FEEDBACK) {
+  assert.ok(!calmModeStops.has(sel), `${sel} (progress / listening status) keeps running under Calm Motion`);
+  assert.ok(!new RegExp(`${sel.replace('.', '\\.')}(?![\\w-])[^{}]*\\{[^{}]*animation\\s*:\\s*none`).test(cssNoComments), `no rule anywhere stops ${sel}`);
+}
+console.log(`  ✅ 5. One Calm Motion policy stops all ${loopingSelectors.size} infinite decorations in src/styles (+ Tailwind bounce/ping), keeps spin/pulse`);
 
 // 6. No :active squish/press rule in index.css deforms a disabled control.
-//    Range-slider thumbs are not buttons and are not covered by :disabled styling.
+//    Range-slider thumbs are not buttons, and Calm Motion's own `transform: none` overrides
+//    remove the press effect rather than add one.
 const activeSelectors = [];
-for (const m of css.replace(/\/\*[\s\S]*?\*\//g, '').matchAll(/([^{}]+)\{/g)) {
-  m[1].split(',').map((x) => x.trim()).filter((sel) => sel.includes(':active')).forEach((sel) => activeSelectors.push(sel));
+for (const m of cssNoComments.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
+  if (/^\s*transform\s*:\s*none\s*!important;?\s*$/.test(m[2])) continue;
+  m[1].split(/,(?![^(]*\))/).map((x) => x.trim()).filter((sel) => sel.includes(':active')).forEach((sel) => activeSelectors.push(sel));
 }
 assert.ok(activeSelectors.length > 0, 'found :active rules');
 for (const sel of activeSelectors) {
