@@ -47,6 +47,7 @@ import { renderRexAvatarSvg } from '../components/LiveRexWidget.js';
 import { voicePrompts } from '../utils/voicePrompts.js';
 import confetti from 'canvas-confetti';
 import { renderReadAlongPanel, attachReadAlongPanel, stopReadAlong } from './readAlongPanel.js';
+import { renderIcon, renderIconButton } from '../utils/icon.js';
 
 let activeCanvasInstance = null;
 let activeMiniGame = null;
@@ -106,7 +107,7 @@ export function renderWorldAdventureMapView() {
         <!-- Header -->
         <div class="flex items-center justify-between gap-2 flex-wrap">
           <button id="world-game-exit-btn" class="bg-surface-container hover:bg-surface-bright text-on-surface-variant font-headline text-xs font-bold px-4 py-2.5 rounded-2xl border-2 border-surface-container-highest flex items-center gap-1.5 chunky-btn-sm active:scale-95">
-            <span class="material-symbols-outlined text-base">arrow_back</span> Return to World Map
+            ${renderIcon('arrow_back', { className: 'text-base' })} Return to World Map
           </button>
           <div class="flex items-center gap-2 flex-wrap">
             <span class="text-xs font-black uppercase text-amber-400">${escapeHtml(activeMiniGame.subject)}</span>
@@ -121,7 +122,7 @@ export function renderWorldAdventureMapView() {
         <div class="bg-[#0b121e] rounded-4xl p-6 sm:p-8 border-4 border-slate-800 shadow-[0_12px_0_0_#050f18] flex flex-col gap-5 text-center relative overflow-hidden">
           <div class="flex items-center justify-center gap-3">
             <div class="w-14 h-14 rounded-2xl flex items-center justify-center text-3xl shadow-md border border-cyan-400/40" style="background-color: ${activeMiniGame.color}25; color: ${activeMiniGame.color};">
-              <span class="material-symbols-outlined text-3xl">${activeMiniGame.icon}</span>
+              ${renderIcon(activeMiniGame.icon, { className: 'text-3xl' })}
             </div>
             <div class="flex flex-col text-left">
               <div class="flex items-center gap-2 flex-wrap">
@@ -149,7 +150,7 @@ export function renderWorldAdventureMapView() {
           ${activeHint ? `
           <div data-quiz-hint-banner class="bg-amber-500/10 border-2 border-amber-400/50 rounded-2xl p-4 text-left flex items-start gap-3 animate-fade-in">
             <div class="w-9 h-9 rounded-xl bg-amber-500/20 border border-amber-400/40 text-amber-300 flex items-center justify-center shrink-0">
-              <span class="material-symbols-outlined text-xl">lightbulb</span>
+              ${renderIcon('lightbulb', { className: 'text-xl' })}
             </div>
             <div class="min-w-0">
               <span class="block text-[10px] font-extrabold uppercase tracking-wider text-amber-300">Rex's Hint — Try Again!</span>
@@ -184,7 +185,7 @@ export function renderWorldAdventureMapView() {
         <div>
           <div class="flex items-center gap-2">
             <h1 class="font-headline text-2xl sm:text-3xl font-black text-white flex items-center gap-2">
-              <span class="material-symbols-outlined text-primary-container text-3xl" style="font-variation-settings: 'FILL' 1;">explore</span>
+              ${renderIcon('explore', { className: 'text-primary-container text-3xl', filled: true })}
               World Adventure Map
             </h1>
             <span class="text-[10px] font-black uppercase px-2.5 py-0.5 rounded-full border bg-primary/20 text-primary border-primary/30">
@@ -205,7 +206,7 @@ export function renderWorldAdventureMapView() {
             <div class="flex flex-col">
               <span class="text-[9px] font-black uppercase text-slate-300">${escapeHtml(activePet.name)}</span>
               <span class="font-headline text-[11px] font-black text-[#f39c12] flex items-center gap-0.5">
-                <span class="material-symbols-outlined text-xs">bolt</span> ${activePet.energy || 85}%
+                ${renderIcon('bolt', { className: 'text-xs' })} ${activePet.energy || 85}%
               </span>
             </div>
           </div>
@@ -235,7 +236,7 @@ export function renderWorldAdventureMapView() {
                 : 'text-slate-300 hover:text-white hover:bg-surface-container-high/40'
             }`,
             content: `
-          <span class="material-symbols-outlined text-base sm:text-lg" style="font-variation-settings: 'FILL' 1;">route</span>
+          ${renderIcon('route', { className: 'text-base sm:text-lg', filled: true })}
           <span>TODAY'S PATH (${dynamicWaypoints.length} ${dynamicWaypoints.length === 1 ? 'STOP' : 'STOPS'})</span>
         `
           },
@@ -250,7 +251,7 @@ export function renderWorldAdventureMapView() {
                 : 'text-slate-300 hover:text-white hover:bg-surface-container-high/40'
             }`,
             content: `
-          <span class="material-symbols-outlined text-base sm:text-lg" style="font-variation-settings: 'FILL' 1;">public</span>
+          ${renderIcon('public', { className: 'text-base sm:text-lg', filled: true })}
           <span>3D ADVENTURE ISLAND</span>
         `
           }
@@ -295,7 +296,7 @@ function renderAdaptiveMasteryHub(hero) {
 
   const renderStars = (count) => {
     return [1, 2, 3].map((n) => `
-      <span class="material-symbols-outlined text-base ${n <= count ? 'text-amber-400' : 'text-slate-700'}" style="font-variation-settings: 'FILL' 1;">star</span>
+      ${renderIcon('star', { className: `text-base ${n <= count ? 'text-amber-400' : 'text-slate-700'}`, filled: true })}
     `).join('');
   };
 
@@ -330,7 +331,7 @@ function renderAdaptiveMasteryHub(hero) {
       <div class="flex flex-col lg:flex-row lg:items-center justify-between gap-5">
         <div class="flex items-center gap-4 sm:gap-5">
           <div class="w-14 h-14 sm:w-16 sm:h-16 rounded-2xl bg-cyan-500/15 border border-cyan-400/40 flex items-center justify-center text-cyan-300 shrink-0">
-            <span class="material-symbols-outlined text-3xl">${recommended.icon}</span>
+            ${renderIcon(recommended.icon, { className: 'text-3xl' })}
           </div>
           <div class="min-w-0">
             <h2 class="font-headline text-xl sm:text-2xl font-bold text-white leading-snug">
@@ -354,7 +355,7 @@ function renderAdaptiveMasteryHub(hero) {
             ${recPct}% Mastery
           </span>
           <button type="button" data-launch-game="${recommended.gameId}" class="w-full sm:w-auto inline-flex items-center justify-center gap-2.5 bg-[#22c55e] hover:bg-[#16a34a] active:scale-[0.99] text-[#052e16] font-headline font-extrabold text-sm sm:text-base px-6 py-3.5 rounded-2xl transition-all shadow-lg shadow-emerald-500/20 cursor-pointer">
-            <span class="material-symbols-outlined text-xl" style="font-variation-settings: 'FILL' 1;">play_circle</span>
+            ${renderIcon('play_circle', { className: 'text-xl', filled: true })}
             <span>Play Adaptive Quest</span>
           </button>
         </div>
@@ -442,7 +443,7 @@ function renderTodaysPathTab(hero, activePet, mapState, waypoints = [], todaySta
       <div class="bg-linear-to-r from-[#0e2a20] via-[#0b1f22] to-[#09141e] border-3 border-primary-container/70 rounded-3xl p-5 shadow-[0_8px_0_0_#050f18] flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4" data-all-clear-banner="true">
         <div class="flex items-center gap-3.5">
           <div class="w-14 h-14 rounded-2xl bg-primary-container/20 border-2 border-primary-container flex items-center justify-center text-primary-container shrink-0 shadow-inner">
-            <span class="material-symbols-outlined text-3xl" style="font-variation-settings: 'FILL' 1;">emoji_events</span>
+            ${renderIcon('emoji_events', { className: 'text-3xl', filled: true })}
           </div>
           <div class="flex flex-col">
             <div class="flex items-center gap-2 flex-wrap">
@@ -467,7 +468,7 @@ function renderTodaysPathTab(hero, activePet, mapState, waypoints = [], todaySta
 
         <div class="flex items-center gap-2 w-full sm:w-auto">
           <button id="path-explore-island-btn" class="w-full sm:w-auto px-5 py-3 rounded-2xl bg-linear-to-r from-[#00d2d3] to-[#01a3a4] text-surface-container-lowest font-headline font-black text-xs sm:text-sm tracking-wide shadow-[0_4px_0_0_#065261] active:translate-y-1 active:shadow-none flex items-center justify-center gap-2 cursor-pointer">
-            <span class="material-symbols-outlined text-base">public</span>
+            ${renderIcon('public', { className: 'text-base' })}
             <span>EXPLORE 3D ISLAND</span>
           </button>
         </div>
@@ -478,7 +479,7 @@ function renderTodaysPathTab(hero, activePet, mapState, waypoints = [], todaySta
       <div class="bg-linear-to-r from-[#122838] via-[#0b1b26] to-[#09141e] border-3 border-primary-container/60 rounded-3xl p-5 shadow-[0_8px_0_0_#050f18] flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
         <div class="flex items-center gap-3.5">
           <div class="w-14 h-14 rounded-2xl bg-primary-container/20 border-2 border-primary-container flex items-center justify-center text-primary-container shrink-0 shadow-inner">
-            <span class="material-symbols-outlined text-3xl" style="font-variation-settings: 'FILL' 1;">${escapeHtml(nextWaypoint.icon)}</span>
+            ${renderIcon(nextWaypoint.icon, { className: 'text-3xl', filled: true })}
           </div>
           <div class="flex flex-col">
             <div class="flex items-center gap-2 flex-wrap">
@@ -492,7 +493,7 @@ function renderTodaysPathTab(hero, activePet, mapState, waypoints = [], todaySta
               ${renderSourceTag(nextWaypoint)}
               ${nextNeedsRedo ? `
                 <span class="text-[10px] font-black uppercase px-2 py-0.5 rounded-md bg-amber-500/20 text-amber-300 border border-amber-500/40 flex items-center gap-1">
-                  <span class="material-symbols-outlined text-xs">restart_alt</span> Needs Redo: Try again today!
+                  ${renderIcon('restart_alt', { className: 'text-xs' })} Needs Redo: Try again today!
                 </span>
               ` : ''}
             </div>
@@ -504,7 +505,7 @@ function renderTodaysPathTab(hero, activePet, mapState, waypoints = [], todaySta
         <div class="flex items-center gap-2 w-full sm:w-auto">
           ${nextWaypoint.linkedBossId ? `
             <button id="path-launch-boss-btn" class="w-full sm:w-auto px-5 py-3 rounded-2xl bg-linear-to-r from-red-600 to-amber-600 text-white font-headline font-black text-xs sm:text-sm tracking-wide shadow-[0_4px_0_0_#4a0008] active:translate-y-1 active:shadow-none flex items-center justify-center gap-2 cursor-pointer animate-pulse">
-              <span class="material-symbols-outlined text-base">swords</span>
+              ${renderIcon('swords', { className: 'text-base' })}
               <span>BATTLE BOSS!</span>
             </button>
           ` : (nextWaypoint.isBedtimeStory || nextWaypoint.id === 'wp_bedtime') ? `
@@ -514,7 +515,7 @@ function renderTodaysPathTab(hero, activePet, mapState, waypoints = [], todaySta
             </button>
           ` : `
             <button data-complete-waypoint="${escapeHtml(nextWaypoint.id)}" class="w-full sm:w-auto px-5 py-3 rounded-2xl bg-linear-to-r from-primary-container to-[#27ae60] text-surface-container-lowest font-headline font-black text-xs sm:text-sm tracking-wide shadow-[0_4px_0_0_#145237] active:translate-y-1 active:shadow-none flex items-center justify-center gap-2 cursor-pointer">
-              <span class="material-symbols-outlined text-base">${nextNeedsRedo ? 'restart_alt' : 'check_circle'}</span>
+              ${renderIcon(nextNeedsRedo ? 'restart_alt' : 'check_circle', { className: 'text-base' })}
               <span>${nextNeedsRedo ? 'REDO HABIT' : 'COMPLETE HABIT'}</span>
             </button>
           `}
@@ -564,9 +565,9 @@ function renderTodaysPathTab(hero, activePet, mapState, waypoints = [], todaySta
                 }">
                   ${
                     needsRedo
-                      ? '<span class="material-symbols-outlined font-black">restart_alt</span>'
+                      ? renderIcon('restart_alt', { className: 'font-black' })
                       : isDone
-                      ? '<span class="material-symbols-outlined font-black">check</span>'
+                      ? renderIcon('check', { className: 'font-black' })
                       : `<span class="font-headline font-black">${wp.stepNumber}</span>`
                   }
                 </div>
@@ -578,7 +579,7 @@ function renderTodaysPathTab(hero, activePet, mapState, waypoints = [], todaySta
                     ${renderSourceTag(wp)}
                     ${needsRedo ? `
                       <span class="text-[9px] font-black uppercase px-2 py-0.2 rounded-md bg-amber-500/20 text-amber-300 border border-amber-500/40 flex items-center gap-1">
-                        <span class="material-symbols-outlined text-[11px]">restart_alt</span> Needs Redo
+                        ${renderIcon('restart_alt', { className: 'text-[11px]' })} Needs Redo
                       </span>
                     ` : ''}
                   </div>
@@ -593,9 +594,7 @@ function renderTodaysPathTab(hero, activePet, mapState, waypoints = [], todaySta
                 </div>
               </div>
 
-              <button data-view-waypoint="${escapeHtml(wp.id)}" class="bg-[#1b3d58] hover:bg-[#255073] text-white p-2.5 rounded-xl border border-surface-container-highest chunky-btn-sm active:scale-95 shrink-0" title="Inspect Stop">
-                <span class="material-symbols-outlined text-base">arrow_forward</span>
-              </button>
+              ${renderIconButton({ icon: 'arrow_forward', label: `Inspect stop: ${wp.title || wp.id}`, className: 'bg-[#1b3d58] hover:bg-[#255073] text-white p-2.5 rounded-xl border border-surface-container-highest chunky-btn-sm active:scale-95 shrink-0', title: 'Inspect Stop', attrs: { 'data-view-waypoint': wp.id }, iconClass: 'text-base' })}
             </div>
           `;
         }).join('')}
@@ -643,7 +642,7 @@ function renderIslandSandboxTab(hero, activePet, mapState, timeOfDay) {
           <button id="island-toggle-lullaby-btn" class="px-3 py-1.5 rounded-xl font-headline text-xs font-black flex items-center gap-1.5 chunky-btn-sm transition-all ${
             isLullabyActive ? 'bg-[#ffb961] text-surface-container-lowest shadow-sm' : 'bg-surface-container-high text-slate-300 hover:text-white'
           }">
-            <span class="material-symbols-outlined text-sm">music_note</span>
+            ${renderIcon('music_note', { className: 'text-sm' })}
             <span>${isLullabyActive ? 'Lullaby Playing' : 'Play Lullaby'}</span>
           </button>
 
@@ -655,7 +654,7 @@ function renderIslandSandboxTab(hero, activePet, mapState, timeOfDay) {
 
           <!-- Recenter Camera -->
           <button id="island-recenter-cam-btn" class="bg-surface-container-high hover:bg-surface-bright text-white px-3 py-1.5 rounded-xl font-headline text-xs font-black flex items-center gap-1 chunky-btn-sm active:scale-95">
-            <span class="material-symbols-outlined text-sm">restart_alt</span>
+            ${renderIcon('restart_alt', { className: 'text-sm' })}
             <span>Reset View</span>
           </button>
         </div>
@@ -734,11 +733,11 @@ function renderLandmarkModal(landmark, hero) {
         <div class="bg-[#0f2334] rounded-2xl p-4 border-2 border-surface-container-highest flex flex-col gap-2.5 text-left">
           <div class="flex items-center justify-between">
             <span class="text-[10px] font-black uppercase text-[#ffb961] flex items-center gap-1">
-              <span class="material-symbols-outlined text-xs">auto_stories</span>
+              ${renderIcon('auto_stories', { className: 'text-xs' })}
               <span>Secret Landmark Lore</span>
             </span>
             <button id="modal-speak-lore-btn" class="bg-[#1b3d58] hover:bg-[#255073] text-white px-2.5 py-1 rounded-lg text-[10px] font-black flex items-center gap-1 active:scale-95 cursor-pointer">
-              <span class="material-symbols-outlined text-xs">volume_up</span>
+              ${renderIcon('volume_up', { className: 'text-xs' })}
               <span>Listen</span>
             </button>
           </div>
@@ -760,7 +759,7 @@ function renderLandmarkModal(landmark, hero) {
         </div>
 
         <button id="modal-claim-landmark-btn" class="w-full py-3.5 rounded-2xl bg-linear-to-r from-primary-container to-[#27ae60] text-surface-container-lowest font-headline font-black text-sm tracking-wide shadow-[0_4px_0_0_#145237] active:translate-y-1 active:shadow-none flex items-center justify-center gap-2 cursor-pointer">
-          <span class="material-symbols-outlined text-lg">celebration</span>
+          ${renderIcon('celebration', { className: 'text-lg' })}
           <span>EXPLORE & CLAIM BOUNTY</span>
         </button>
 
@@ -795,7 +794,7 @@ function renderWaypointModal(wp, hero, todayStatus = null) {
 
         <!-- Icon & Title -->
         <div class="w-16 h-16 rounded-2xl mx-auto flex items-center justify-center text-3xl shadow-inner border-2 border-surface-bright" style="background-color: ${wp.color}25; color: ${wp.color};">
-          <span class="material-symbols-outlined text-4xl">${escapeHtml(wp.icon)}</span>
+          ${renderIcon(wp.icon, { className: 'text-4xl' })}
         </div>
 
         <div class="flex flex-col gap-1">
@@ -809,7 +808,7 @@ function renderWaypointModal(wp, hero, todayStatus = null) {
 
         ${needsRedo ? `
           <div class="bg-amber-500/15 border-2 border-amber-500/40 rounded-2xl p-3 flex items-center justify-center gap-2 text-amber-300 font-headline text-xs font-black animate-pulse">
-            <span class="material-symbols-outlined text-base">restart_alt</span>
+            ${renderIcon('restart_alt', { className: 'text-base' })}
             <span>Needs Redo: Ready to retry and submit for parent sign-off!</span>
           </div>
         ` : ''}
@@ -838,7 +837,7 @@ function renderWaypointModal(wp, hero, todayStatus = null) {
         <div class="flex flex-col gap-2 pt-2">
           ${wp.linkedBossId ? `
             <button id="modal-boss-fight-btn" class="w-full py-4 rounded-2xl bg-linear-to-r from-red-600 to-amber-600 text-white font-headline text-base font-black tracking-wide shadow-[0_6px_0_0_#4a0008] active:translate-y-1 active:shadow-none flex items-center justify-center gap-2 cursor-pointer animate-pulse">
-              <span class="material-symbols-outlined text-2xl">swords</span>
+              ${renderIcon('swords', { className: 'text-2xl' })}
               <span>LAUNCH HYGIENE BOSS BATTLE!</span>
             </button>
           ` : wp.id === 'wp_bedtime' ? `
@@ -847,12 +846,12 @@ function renderWaypointModal(wp, hero, todayStatus = null) {
               <span>READ BEDTIME AI STORYBOOK</span>
             </button>
             <button id="modal-complete-chore-btn" class="w-full py-3 rounded-2xl bg-[#0f2334] text-slate-300 hover:text-white border border-surface-container-highest font-headline text-xs font-black tracking-wide flex items-center justify-center gap-2 cursor-pointer">
-              <span class="material-symbols-outlined text-base">${needsRedo ? 'restart_alt' : 'check_circle'}</span>
+              ${renderIcon(needsRedo ? 'restart_alt' : 'check_circle', { className: 'text-base' })}
               <span>${needsRedo ? 'REDO CHORE & COMPLETE' : isDone ? 'COMPLETED TODAY' : 'MARK CHORE COMPLETE WITHOUT STORY'}</span>
             </button>
           ` : `
             <button id="modal-complete-chore-btn" class="w-full py-4 rounded-2xl bg-linear-to-r from-primary-container to-[#27ae60] text-surface-container-lowest font-headline text-base font-black tracking-wide shadow-[0_6px_0_0_#145237] active:translate-y-1 active:shadow-none flex items-center justify-center gap-2 cursor-pointer">
-              <span class="material-symbols-outlined text-2xl">${needsRedo ? 'restart_alt' : 'check_circle'}</span>
+              ${renderIcon(needsRedo ? 'restart_alt' : 'check_circle', { className: 'text-2xl' })}
               <span>${needsRedo ? 'REDO CHORE & COMPLETE' : isDone ? 'COMPLETED TODAY' : 'MARK CHORE COMPLETE'}</span>
             </button>
           `}
