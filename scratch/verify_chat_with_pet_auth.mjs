@@ -134,26 +134,6 @@ function createMockDb(initialDocs = {}) {
       where(field, op, value) {
         return makeQuery(collPath, [...filters, { field, op, value }]);
       },
-      count() {
-        return {
-          async get() {
-            accessLog.push({ op: 'count', path: collPath, filters });
-            const items = (subcollections.get(collPath) || []).filter((item) =>
-              filters.every(({ field, op, value }) => {
-                const v = item[field];
-                if (op === '==') return v === value;
-                if (op === '>=') {
-                  const lhs = v?.toMillis ? v.toMillis() : v;
-                  const rhs = value?.toMillis ? value.toMillis() : value;
-                  return lhs >= rhs;
-                }
-                return true;
-              })
-            );
-            return { data: () => ({ count: items.length }) };
-          },
-        };
-      },
       async get() {
         accessLog.push({ op: 'query', path: collPath, filters });
         const items = subcollections.get(collPath) || [];
@@ -198,6 +178,24 @@ function createMockDb(initialDocs = {}) {
   return {
     collection(name) {
       return makeCollRef(name);
+    },
+    async runTransaction(fn) {
+      const staged = [];
+      const result = await fn({
+        async get(ref) {
+          accessLog.push({ op: 'txGet', path: ref.path });
+          const value = docs.get(ref.path);
+          return { exists: docs.has(ref.path), data: () => value };
+        },
+        set(ref, payload, opts) {
+          staged.push({ ref, payload, opts });
+        },
+      });
+      for (const { ref, payload, opts } of staged) {
+        accessLog.push({ op: 'set', path: ref.path, payload });
+        docs.set(ref.path, { ...(opts?.merge ? docs.get(ref.path) || {} : {}), ...payload });
+      }
+      return result;
     },
     batch() {
       const ops = [];
@@ -327,7 +325,7 @@ await check('rejects authenticated caller who is not a member of the household',
   );
   assert.equal(ai.calls, 0, 'non-member must not invoke Gemini');
   assert.ok(
-    !db.accessLog.some((e) => e.op === 'add' || e.op === 'set' || e.path.includes('chatHistory') || e.path === 'heroes/hero_milo'),
+    !db.accessLog.some((e) => e.op === 'add' || e.op === 'set' || e.path.includes('chatHistory') || e.path.includes('dailyUsage') || e.path === 'heroes/hero_milo'),
     'non-member must not touch chatHistory, legacy hero docs, or perform writes'
   );
 });
@@ -351,7 +349,7 @@ await check('rejects authenticated member of household B trying to access househ
   );
   assert.equal(ai.calls, 0, 'cross-household caller must not invoke Gemini');
   assert.ok(
-    !db.accessLog.some((e) => e.op === 'add' || e.op === 'set' || e.path.includes('chatHistory')),
+    !db.accessLog.some((e) => e.op === 'add' || e.op === 'set' || e.path.includes('chatHistory') || e.path.includes('dailyUsage')),
     'cross-household caller must not read or write chatHistory or perform writes'
   );
 });

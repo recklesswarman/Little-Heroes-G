@@ -3,7 +3,7 @@
 import { onCall, HttpsError } from "firebase-functions/v2/https";
 import { GoogleGenAI } from "@google/genai";
 import { getApps, initializeApp } from "firebase-admin/app";
-import { getFirestore, Timestamp } from "firebase-admin/firestore";
+import { DocumentReference, FieldValue, getFirestore, Timestamp } from "firebase-admin/firestore";
 import {
   CHAT_SAFETY_SETTINGS, TECHNICAL_REASONS, cleanTopics, describeReplyShape, companionSafetyRule, guardChildMessage, guardCompanionReply, safeCompanionLine,
 } from "./storyEngine/companionGuard";
@@ -120,6 +120,15 @@ function heroListContains(list: unknown, heroId: string): boolean {
 function heroMapContains(map: unknown, heroId: string): boolean {
   if (!map || typeof map !== "object" || Array.isArray(map)) return false;
   return Object.prototype.hasOwnProperty.call(map, heroId) && Boolean((map as Record<string, unknown>)[heroId]);
+}
+
+// The day the daily chat-turn limit counts, on the server's clock (Cloud Functions run in UTC),
+// the same day the limit used before. Never the client's hour or offset: those could move a child
+// into a fresh day.
+export function dailyTurnsDayKey(nowMs: number): string {
+  const d = new Date(nowMs);
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 }
 
 function householdHasHero(householdData: Record<string, unknown> | undefined, heroId: string): boolean {
@@ -315,31 +324,34 @@ export async function handleChatWithPet(
       };
     }
 
-    // GUARDRAIL D & Conversational Memory: Fetch daily turn count and recent history in parallel
+    let reservedTurnRef: DocumentReference | null = null;
+
+    // GUARDRAIL D & Conversational Memory: reserve today's chat turn and fetch recent history in parallel.
+    // The turn is reserved in a transaction on heroes/{heroId}/dailyUsage/{day} (server-only, like all
+    // of heroes/**), so concurrent calls cannot all slip under the limit: each one reads and bumps the
+    // counter atomically. If the model call then fails, the turn is given back.
     const contents: Array<{ role: "user" | "model"; parts: Array<{ text: string }> }> = [];
     if (isTrackedHero) {
       const chatColl = db.collection("heroes").doc(heroId).collection("chatHistory");
-      const maxDailyTurns = parentRules.maxDailyTurns ?? 30;
+      const configuredTurns = Number(parentRules.maxDailyTurns ?? 30);
+      const maxDailyTurns = Number.isFinite(configuredTurns) ? configuredTurns : 30;
+      const usageRef = db.collection("heroes").doc(heroId).collection("dailyUsage").doc(dailyTurnsDayKey(Date.now()));
 
-      const dailyTurnsPromise = maxDailyTurns < 999
-        ? (() => {
-            const startOfDay = new Date();
-            startOfDay.setHours(0, 0, 0, 0);
-            return chatColl
-              .where("role", "==", "user")
-              .where("createdAt", ">=", Timestamp.fromDate(startOfDay))
-              .count()
-              .get()
-              .then((countSnap) => countSnap.data().count)
-              .catch((turnsErr) => {
-                logWarn("chat_turns_lookup_error", "Turns lookup notice", {
-                  requestId,
-                  error: errorSummary(turnsErr),
-                });
-                return 0;
-              });
-          })()
-        : Promise.resolve(0);
+      const dailyTurnsPromise: Promise<"capped" | "reserved" | "unchecked"> = maxDailyTurns < 999
+        ? Promise.resolve().then(() => db.runTransaction(async (tx) => {
+            const usageSnap = await tx.get(usageRef);
+            const used = usageSnap.exists ? Number(usageSnap.data()?.userTurns) || 0 : 0;
+            if (used >= maxDailyTurns) return "capped" as const;
+            tx.set(usageRef, { userTurns: used + 1, updatedAt: FieldValue.serverTimestamp() }, { merge: true });
+            return "reserved" as const;
+          })).catch((turnsErr) => {
+            logWarn("chat_turns_lookup_error", "Turns lookup notice", {
+              requestId,
+              error: errorSummary(turnsErr),
+            });
+            return "unchecked" as const;
+          })
+        : Promise.resolve("unchecked" as const);
 
       const historyPromise = chatColl
         .orderBy("createdAt", "desc")
@@ -359,8 +371,9 @@ export async function handleChatWithPet(
           return [] as Array<{ role: "user" | "model"; parts: Array<{ text: string }> }>;
         });
 
-      const [userTurnsToday, historyTurns] = await Promise.all([dailyTurnsPromise, historyPromise]);
-      if (maxDailyTurns < 999 && userTurnsToday >= maxDailyTurns) {
+      const [turnStatus, historyTurns] = await Promise.all([dailyTurnsPromise, historyPromise]);
+      if (turnStatus === "reserved") reservedTurnRef = usageRef;
+      if (turnStatus === "capped") {
         return {
           reply: "*Happy wave!* We had so much fun chatting today! Let's rest our screens now and go play in the real world, Little Hero!"
         };
@@ -469,7 +482,26 @@ You are ${pet.name}, a ${pet.personality} talking to ${childName} (ages 5–8).
     // Check the reply before a child sees or hears it. A failed reply is replaced by a kind fixed line and
     // reported (reason code only) so the app can show it in the parent's safety log.
     const safetyEvents: Array<{ kind: string; reason: string }> = [];
-    let response = await generateReply(baseTokens);
+    let response: ModelReply;
+    try {
+      response = await generateReply(baseTokens);
+    } catch (modelErr) {
+      // No reply reached the child: give the reserved turn back so a failed call does not use one up.
+      const turnRef = reservedTurnRef as DocumentReference | null;
+      if (turnRef) {
+        await db.runTransaction(async (tx) => {
+          const usageSnap = await tx.get(turnRef);
+          const used = usageSnap.exists ? Number(usageSnap.data()?.userTurns) || 0 : 0;
+          if (used > 0) tx.set(turnRef, { userTurns: used - 1, updatedAt: FieldValue.serverTimestamp() }, { merge: true });
+        }).catch((refundErr) => {
+          logWarn("chat_turn_refund_error", "Could not give back the reserved chat turn", {
+            requestId,
+            error: errorSummary(refundErr),
+          });
+        });
+      }
+      throw modelErr;
+    }
     let checked = guardCompanionReply(response.text, { avoidTopics });
     logReply("first", response, checked);
     // An empty or cut-off reply is a technical failure: ask the model once more (with more room if it ran out
