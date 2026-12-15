@@ -22,6 +22,7 @@ import { openMeteoUrl, parseOpenMeteo } from '../../shared/weather.js';
 import { eveningState, formatCountdown } from '../../shared/fridgeExtras.js';
 import { renderIcon } from '../utils/icon.js';
 import { renderAppShell } from '../components/AppShell.js';
+import { announceStatus } from '../utils/ariaControls.js';
 
 const REFRESH_MS = 60 * 1000;
 const CLOCK_MS = 15 * 1000;
@@ -31,6 +32,19 @@ let clockTimer = null;
 let wakeLock = null;
 let lastSnapshot = null;
 let lastSource = '';
+let loadStatus = 'loading'; // 'loading' | 'ready' | 'unconfigured' | 'error'
+// Bumped by every load and by stopFridgeDisplay(): a load that finishes after a newer
+// one started, or after the display was left, changes nothing.
+let paintSeq = 0;
+
+export const FRIDGE_LOAD_ERROR_MESSAGE = "Couldn't load the family display. Check your connection and try again.";
+
+export function resetFridgeDisplayState() {
+  lastSnapshot = null;
+  lastSource = '';
+  loadStatus = 'loading';
+  paintSeq++;
+}
 
 const CAL_VIEW_KEY = 'lh-fridge-calendar-view';
 /** 'week' or 'month', remembered on this screen. */
@@ -320,13 +334,63 @@ export function renderWeather(snapshot, { now = new Date(), compact = false } = 
     </section>`;
 }
 
-export function renderFridgeBody(snapshot, { now = new Date(), calendarView = getCalendarView() } = {}) {
+export function renderFridgeBody(snapshot, { now = new Date(), calendarView = getCalendarView(), status } = {}) {
+  const effectiveStatus = status || (snapshot ? 'ready' : 'unconfigured');
   if (!snapshot) {
+    if (effectiveStatus === 'loading') {
+      return `
+        <h1 class="sr-only">Fridge Display</h1>
+        <div class="flex-1 flex flex-col gap-4 p-4 sm:p-6" data-fridge-loading aria-busy="true">
+          <div class="flex items-center gap-3 text-slate-300">
+            <span class="text-3xl animate-pulse" aria-hidden="true">🦖</span>
+            <p class="font-headline text-xl sm:text-2xl font-black text-white">Loading family display...</p>
+          </div>
+          <div class="fridge-main-grid flex-1 gap-4" style="--fridge-hero-cols: 2; --fridge-sidebar-col: minmax(280px, 0.8fr);">
+            <div class="bg-slate-900/70 rounded-3xl border-2 border-slate-800 p-5 flex flex-col gap-4 animate-pulse min-h-[240px]">
+              <div class="flex items-center gap-3">
+                <div class="w-16 h-16 rounded-2xl bg-slate-800"></div>
+                <div class="flex-1 space-y-2">
+                  <div class="h-6 bg-slate-800 rounded-xl w-1/2"></div>
+                  <div class="h-4 bg-slate-800/80 rounded-lg w-1/3"></div>
+                </div>
+              </div>
+              <div class="h-14 bg-slate-800/70 rounded-2xl w-full"></div>
+              <div class="h-14 bg-slate-800/70 rounded-2xl w-full"></div>
+            </div>
+            <div class="bg-slate-900/70 rounded-3xl border-2 border-slate-800 p-5 flex flex-col gap-4 animate-pulse min-h-[240px]">
+              <div class="flex items-center gap-3">
+                <div class="w-16 h-16 rounded-2xl bg-slate-800"></div>
+                <div class="flex-1 space-y-2">
+                  <div class="h-6 bg-slate-800 rounded-xl w-1/2"></div>
+                  <div class="h-4 bg-slate-800/80 rounded-lg w-1/3"></div>
+                </div>
+              </div>
+              <div class="h-14 bg-slate-800/70 rounded-2xl w-full"></div>
+              <div class="h-14 bg-slate-800/70 rounded-2xl w-full"></div>
+            </div>
+            <aside class="flex flex-col gap-4">
+              <div class="bg-slate-900/70 rounded-3xl border-2 border-slate-800 p-5 h-36 animate-pulse"></div>
+              <div class="bg-slate-900/70 rounded-3xl border-2 border-slate-800 p-5 h-44 animate-pulse"></div>
+            </aside>
+          </div>
+        </div>`;
+    }
+    if (effectiveStatus === 'error') {
+      return `
+        <div class="flex-1 flex flex-col items-center justify-center text-center gap-4 p-6 sm:p-8" data-fridge-error>
+          <div class="text-6xl" aria-hidden="true">🦕</div>
+          <h1 class="font-headline text-2xl sm:text-4xl font-black text-white">Couldn't load the family display</h1>
+          <p class="text-base sm:text-xl text-slate-300 font-bold max-w-xl">Check your connection and try again in a moment.</p>
+          <button type="button" data-fridge-retry class="min-h-[44px] px-6 py-3 rounded-2xl bg-amber-400 hover:bg-amber-300 text-slate-950 font-headline text-base font-black shadow-md active:scale-95 transition-transform">
+            Try Again
+          </button>
+        </div>`;
+    }
     return `
-      <div class="flex-1 flex flex-col items-center justify-center text-center gap-4 p-8">
+      <div class="flex-1 flex flex-col items-center justify-center text-center gap-4 p-6 sm:p-8" data-fridge-unconfigured>
         <div class="text-7xl">🦖</div>
-        <h1 class="font-headline text-4xl font-black text-white">Fridge Display</h1>
-        <p class="text-xl text-slate-300 font-bold max-w-xl">Waiting for family data. On the Pi, set HOUSEHOLD_CODES in ~/apps/little-heroes.env. On other screens, join this device to your household first.</p>
+        <h1 class="font-headline text-3xl sm:text-4xl font-black text-white">Fridge Display</h1>
+        <p class="text-base sm:text-xl text-slate-300 font-bold max-w-xl">Waiting for family data. On the Pi, set HOUSEHOLD_CODES in ~/apps/little-heroes.env. On other screens, join this device to your household first.</p>
       </div>`;
   }
   const night = isNightTime(now, snapshot.bedtimeHour);
@@ -339,10 +403,10 @@ export function renderFridgeBody(snapshot, { now = new Date(), calendarView = ge
   if (night) {
     return `
       <h1 class="sr-only">Fridge Display</h1>
-      <div class="flex-1 flex flex-col items-center justify-center text-center gap-6 p-8 opacity-80">
+      <div class="flex-1 flex flex-col items-center justify-center text-center gap-6 p-6 sm:p-8 opacity-80">
         <div class="text-6xl">🌙</div>
-        <div class="fridge-clock font-headline text-8xl font-black text-slate-200" data-fridge-clock></div>
-        <p class="text-3xl font-black text-slate-300">Goodnight, heroes! Rex is sleeping too.</p>
+        <div class="fridge-clock font-headline text-6xl sm:text-8xl font-black text-slate-200" data-fridge-clock></div>
+        <p class="text-2xl sm:text-3xl font-black text-slate-300">Goodnight, heroes! Rex is sleeping too.</p>
         ${tomorrowEvents.length ? `<div class="max-w-xl w-full text-left">${renderEvents({ ...snapshot, events: tomorrowEvents })}</div>` : ''}
         ${tomorrowLunch ? `<div class="max-w-xl w-full text-left">${tomorrowLunch}</div>` : ''}
         ${renderWeather(snapshot, { now, compact: true })}
@@ -353,9 +417,9 @@ export function renderFridgeBody(snapshot, { now = new Date(), calendarView = ge
   return `
     <h1 class="sr-only">Fridge Display</h1>
     ${renderBedtimeCountdown(snapshot, now)}
-    <div class="flex-1 grid gap-4 p-4 min-h-0${evening ? ' fridge-evening' : ''}"${evening ? ' data-fridge-evening' : ''} style="grid-template-columns: repeat(${cols}, minmax(0, 1fr)) ${monthView ? 'minmax(420px, 1.8fr)' : 'minmax(280px, 0.8fr)'};">
+    <div class="fridge-main-grid flex-1 gap-4 p-4 min-h-0${evening ? ' fridge-evening' : ''}"${evening ? ' data-fridge-evening' : ''} style="--fridge-hero-cols: ${cols}; --fridge-sidebar-col: ${monthView ? 'minmax(420px, 1.8fr)' : 'minmax(280px, 0.8fr)'};">
       ${snapshot.heroes.map(renderHero).join('') || '<p class="text-2xl text-slate-300 font-bold">No hero profiles yet.</p>'}
-      <aside class="flex flex-col gap-4 min-w-0 min-h-0 overflow-y-auto">
+      <aside class="flex flex-col gap-4 min-w-0 min-h-0 lg:overflow-y-auto">
         ${renderWeather(snapshot, { now })}
         <section class="bg-slate-900/80 rounded-3xl border-2 border-slate-700 p-4">
           <div class="flex items-center justify-between gap-2 mb-3">
@@ -381,17 +445,18 @@ export function renderFridgeBody(snapshot, { now = new Date(), calendarView = ge
 }
 
 export function renderFridgeDisplayView() {
+  const effectiveStatus = lastSnapshot ? 'ready' : loadStatus;
   const headerHtml = `
-    <header class="flex items-center justify-between px-6 pt-4">
-      <div class="flex items-baseline gap-4">
-        <span class="fridge-clock font-headline text-5xl font-black" data-fridge-clock></span>
-        <span class="text-2xl font-bold text-slate-300" data-fridge-date></span>
+    <header class="flex flex-wrap items-center justify-between gap-2 px-4 sm:px-6 pt-4 shrink-0">
+      <div class="flex items-baseline gap-3 sm:gap-4 min-w-0 flex-wrap">
+        <span class="fridge-clock font-headline text-3xl sm:text-5xl font-black" data-fridge-clock></span>
+        <span class="text-base sm:text-2xl font-bold text-slate-300" data-fridge-date></span>
       </div>
-      <div class="flex items-center gap-3">
-        <span class="text-sm font-bold text-slate-300" data-fridge-updated></span>
-        ${isFridgeMode() ? `<button type="button" data-fridge-exit class="h-11 px-4 rounded-full bg-slate-800/60 text-slate-300 flex items-center gap-2 font-bold">
+      <div class="flex items-center gap-3 shrink-0">
+        <span class="text-xs sm:text-sm font-bold text-slate-300" data-fridge-updated></span>
+        ${isFridgeMode() ? `<button type="button" data-fridge-exit class="min-h-[44px] px-4 rounded-full bg-slate-800/60 text-slate-300 flex items-center gap-2 font-bold">
           ${renderIcon('kitchen', { className: 'text-lg' })}<span>Fridge mode off</span>
-        </button>` : `<button type="button" data-fridge-exit class="w-11 h-11 rounded-full bg-slate-800/60 text-slate-400 flex items-center justify-center" aria-label="Leave fridge display">
+        </button>` : `<button type="button" data-fridge-exit class="min-w-[44px] min-h-[44px] w-11 h-11 rounded-full bg-slate-800/60 text-slate-400 flex items-center justify-center" aria-label="Leave fridge display">
           <span class="text-xl font-black" aria-hidden="true">✕</span>
         </button>`}
       </div>
@@ -401,12 +466,12 @@ export function renderFridgeDisplayView() {
   return renderAppShell({
     mode: 'standalone',
     rootId: 'fridge-display-root',
-    rootClass: 'fixed inset-0 z-[200] bg-slate-950 text-white flex flex-col font-body select-none overflow-hidden',
+    rootClass: 'fixed inset-0 z-[200] bg-slate-950 text-white flex flex-col font-body select-none overflow-y-auto overflow-x-hidden lg:overflow-hidden',
     showSkipLink: true,
     headerHtml,
     mainClass: 'flex-1 flex flex-col min-h-0',
     mainAttrs: 'data-fridge-body',
-    content: renderFridgeBody(lastSnapshot),
+    content: renderFridgeBody(lastSnapshot, { status: effectiveStatus }),
     pageTitle: 'Fridge Display',
     srOnlyHeading: false
   });
@@ -449,29 +514,53 @@ export async function loadDeviceWeather({ fetchImpl = globalThis.fetch, now = Da
   return deviceWeather.body;
 }
 
-/** Snapshot from the Pi, else from this device's own household data, else null. */
-export async function loadFridgeSnapshot({ fetchImpl = globalThis.fetch } = {}) {
+/** Snapshot from the Pi, else from this device's own household data, else null + load status. */
+async function loadFridgeSnapshotWithStatus({ fetchImpl = globalThis.fetch } = {}) {
+  let piError = false;
   try {
     const res = await tracedFetch(serverApiUrl('/api/fridge/snapshot'), { cache: 'no-store' }, fetchImpl);
     if (res.ok) {
       const body = await res.json();
       if (body && Array.isArray(body.heroes)) {
         lastSource = 'pi';
-        return body;
+        return { status: 'ready', snapshot: body };
       }
+    } else if (res.status >= 500) {
+      piError = true;
     }
-  } catch {}
+  } catch {
+    piError = true;
+  }
   const state = store.getState();
-  if (!state.isHouseholdConfigured && !(state.heroes || []).length) return null;
-  const plan = getLastCalendarPlan() || await refreshFamilyCalendar();
-  lastSource = 'device';
-  const weather = plan?.weather ? null : await loadDeviceWeather({ fetchImpl });
-  let extras = null;
+  if (!state.isHouseholdConfigured && !(state.heroes || []).length) {
+    return { status: piError ? 'error' : 'unconfigured', snapshot: null };
+  }
   try {
-    const res = await tracedFetch(serverApiUrl('/api/fridge/extras'), {}, fetchImpl);
-    if (res.ok) extras = await res.json();
-  } catch {}
-  return buildFridgeSnapshot(state, { calendar: plan, challenge: getCurrentWeeklyChallenge(new Date())?.challenge || null, meals: await loadDeviceMeals(state, { fetchImpl }), weather, extras });
+    const plan = getLastCalendarPlan() || await refreshFamilyCalendar();
+    lastSource = 'device';
+    const weather = plan?.weather ? null : await loadDeviceWeather({ fetchImpl });
+    let extras = null;
+    try {
+      const res = await tracedFetch(serverApiUrl('/api/fridge/extras'), {}, fetchImpl);
+      if (res.ok) extras = await res.json();
+    } catch {}
+    const snapshot = buildFridgeSnapshot(state, {
+      calendar: plan,
+      challenge: getCurrentWeeklyChallenge(new Date())?.challenge || null,
+      meals: await loadDeviceMeals(state, { fetchImpl }),
+      weather,
+      extras
+    });
+    return { status: 'ready', snapshot };
+  } catch {
+    return { status: 'error', snapshot: null };
+  }
+}
+
+/** Snapshot from the Pi, else from this device's own household data, else null. */
+export async function loadFridgeSnapshot({ fetchImpl = globalThis.fetch } = {}) {
+  const result = await loadFridgeSnapshotWithStatus({ fetchImpl });
+  return result.snapshot;
 }
 
 async function requestWakeLock() {
@@ -490,6 +579,7 @@ function onVisibility() {
 }
 
 export function stopFridgeDisplay() {
+  paintSeq++;
   clearInterval(refreshTimer);
   clearInterval(clockTimer);
   refreshTimer = null;
@@ -502,11 +592,37 @@ export function stopFridgeDisplay() {
 export function attachFridgeDisplayListeners() {
   const root = document.getElementById('fridge-display-root');
   if (!root) return;
-  const paint = async () => {
-    const snapshot = await loadFridgeSnapshot();
-    if (snapshot) lastSnapshot = snapshot;
+  const renderCurrentBody = () => {
+    const effectiveStatus = lastSnapshot ? 'ready' : loadStatus;
+    root.dataset.fridgeStatus = effectiveStatus;
     const body = root.querySelector('[data-fridge-body]');
-    if (body) body.innerHTML = renderFridgeBody(lastSnapshot);
+    if (body) body.innerHTML = renderFridgeBody(lastSnapshot, { status: effectiveStatus });
+  };
+  // showLoading: only the first load and a Retry show the skeleton; the background
+  // refresh leaves a settled "not set up" or error screen in place until it has news.
+  const paint = async ({ showLoading = false } = {}) => {
+    const seq = ++paintSeq;
+    if (!lastSnapshot && showLoading) {
+      loadStatus = 'loading';
+      renderCurrentBody();
+    }
+    let result;
+    try {
+      result = await loadFridgeSnapshotWithStatus();
+    } catch (err) {
+      console.warn('[fridge] load failed:', err?.message || err);
+      result = { status: 'error', snapshot: null };
+    }
+    if (seq !== paintSeq) return;
+    const wasError = loadStatus === 'error';
+    if (result.snapshot) {
+      lastSnapshot = result.snapshot;
+      loadStatus = 'ready';
+    } else if (!lastSnapshot) {
+      loadStatus = result.status;
+      if (loadStatus === 'error' && !wasError) announceStatus(FRIDGE_LOAD_ERROR_MESSAGE, { politeness: 'assertive' });
+    }
+    renderCurrentBody();
     const updated = root.querySelector('[data-fridge-updated]');
     if (updated && lastSnapshot) updated.textContent = `Updated ${new Date().toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })}${lastSource === 'device' ? '' : ' · Pi'}${lastSnapshot.stale ? ' (offline)' : ''}`;
     updateClock(root);
@@ -514,6 +630,11 @@ export function attachFridgeDisplayListeners() {
   if (!root.dataset.calSwitch) {
     root.dataset.calSwitch = '1';
     root.addEventListener('click', (ev) => {
+      const retryBtn = ev.target?.closest?.('[data-fridge-retry]');
+      if (retryBtn) {
+        paint({ showLoading: true });
+        return;
+      }
       const say = ev.target?.closest?.('[data-fridge-say]');
       if (say) {
         const text = say.closest('[data-fridge-space], [data-fridge-history]')?.querySelector('[data-fridge-say-text]')?.textContent || '';
@@ -525,21 +646,19 @@ export function attachFridgeDisplayListeners() {
       const btn = ev.target?.closest?.('[data-fridge-cal-view]');
       if (!btn && !mealBtn) return;
       if (btn) setCalendarView(btn.dataset.fridgeCalView);
-      const body = root.querySelector('[data-fridge-body]');
-      if (body) body.innerHTML = renderFridgeBody(lastSnapshot);
+      renderCurrentBody();
       updateClock(root);
     });
   }
   stopFridgeDisplay();
-  paint();
+  paint({ showLoading: !lastSnapshot });
   updateClock(root);
-  refreshTimer = setInterval(paint, REFRESH_MS);
+  refreshTimer = setInterval(() => paint(), REFRESH_MS);
   clockTimer = setInterval(() => {
     const was = `${root.dataset.night}|${root.dataset.evening}`;
     updateClock(root);
     if (was !== `${root.dataset.night}|${root.dataset.evening}`) {
-      const body = root.querySelector('[data-fridge-body]');
-      if (body) body.innerHTML = renderFridgeBody(lastSnapshot);
+      renderCurrentBody();
       updateClock(root);
     }
   }, CLOCK_MS);
