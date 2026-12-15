@@ -353,6 +353,7 @@ await test('calendarService and netGuardService relays propagate trace headers a
   const calSvc = createCalendarService({
     env: PI_ENV,
     logger: (p, line) => { logs.push(p); rawLines.push(line); },
+    authorizeMember: async (_req, code) => ({ ok: true, uid: 'trace-user', householdCode: code }),
     fetchImpl: async (_url, init) => {
       calHeaders = init.headers;
       return new Response('ICS upstream error 500', { status: 500 });
