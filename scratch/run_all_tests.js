@@ -34,6 +34,7 @@ const testFiles = [
   'scratch/verify_chore_photo_preserves_aspect_ratio.js',
   'scratch/verify_multi_kid_hygiene_isolation.js',
   'scratch/verify_auth_household_restoration.js',
+  'scratch/verify_no_shared_household_fallback.mjs',
   'scratch/verify_email_auth_and_pwa_errors.mjs',
   'scratch/verify_realtime_sync_and_device_revocation.js',
   'scratch/verify_live_rex_companion.js',
@@ -318,6 +319,8 @@ const testFiles = [
   'scratch/verify_pet_catalog_and_unlock_flows.mjs',
   // Firebase emulator tests refuse to run unless FIRESTORE_EMULATOR_HOST points at a local emulator:
   'scratch/verify_emulator_guard.mjs',
+  // Unified structured security logging across server, meals API, Gemini rate limiters, and Cloudflare Worker:
+  'scratch/verify_security_audit_and_logging.mjs',
   // Unified per-hero personalization resolver, tier sync, onboarding, ProfileView & feature wiring:
   'scratch/verify_unified_hero_personalization.mjs',
   // Unified quest card voice guidance & isolated completion/AR buttons:
