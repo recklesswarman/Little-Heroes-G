@@ -77,9 +77,10 @@ env:
     secret: PI_RELAY_TOKEN
     availability:
       - RUNTIME
-  # NetGuard (tablet internet) parent-session check: lets only that check use the Admin SDK
-  # with App Hosting's built-in credentials (Application Default Credentials). Household reads
-  # keep their REST path. No secret or IAM change needed.
+  # NetGuard (tablet internet) parent-session check and the family calendar's household
+  # membership check (POST /api/calendar/plan): lets only those checks use the Admin SDK with
+  # App Hosting's built-in credentials (Application Default Credentials). Household reads keep
+  # their REST path. No secret or IAM change needed.
   - variable: NETGUARD_ADMIN_AUTH
     value: "1"
     availability:

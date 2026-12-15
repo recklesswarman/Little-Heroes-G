@@ -34,6 +34,7 @@ const testFiles = [
   'scratch/verify_chore_photo_preserves_aspect_ratio.js',
   'scratch/verify_multi_kid_hygiene_isolation.js',
   'scratch/verify_auth_household_restoration.js',
+  'scratch/verify_no_shared_household_fallback.mjs',
   'scratch/verify_email_auth_and_pwa_errors.mjs',
   'scratch/verify_realtime_sync_and_device_revocation.js',
   'scratch/verify_live_rex_companion.js',
@@ -165,6 +166,8 @@ const testFiles = [
   // Rex function calling (/api/rex/agent) and the Sunday parent report (ntfy):
   'scratch/verify_rex_function_calling_and_weekly_report.mjs',
   'scratch/verify_rex_path_of_valor_and_pet_vitals.mjs',
+  'scratch/verify_rex_inline_context_benchmark.mjs',
+  'scratch/verify_rex_snapshot_hardening.mjs',
   'scratch/verify_fridge_calendar_rex_live_and_story_refs.mjs',
   'scratch/verify_hq_pen_models.mjs',
   // School breakfast/lunch (MealViewer), meal planner, its API, fridge card and lunch alert:
@@ -250,6 +253,8 @@ const testFiles = [
   'scratch/verify_canvas_helpers.mjs',
   // Fail-closed safety moderation and structured fallback telemetry across all 5 modules:
   'scratch/verify_fail_closed_safety_telemetry.mjs',
+  // Icon accessibility guard (aria-hidden on decorative Material Symbols + aria-label on icon-only buttons):
+  'scratch/verify_icon_accessibility.mjs',
   // Server-managed co-parent invites and automatic email discovery:
   'scratch/verify_coparent_invites.mjs',
   // Structured usage logs and threshold ntfy alerts across all 5 runtimes:
@@ -318,12 +323,16 @@ const testFiles = [
   'scratch/verify_pet_catalog_and_unlock_flows.mjs',
   // Firebase emulator tests refuse to run unless FIRESTORE_EMULATOR_HOST points at a local emulator:
   'scratch/verify_emulator_guard.mjs',
+  // Unified structured security logging across server, meals API, Gemini rate limiters, and Cloudflare Worker:
+  'scratch/verify_security_audit_and_logging.mjs',
   // Unified per-hero personalization resolver, tier sync, onboarding, ProfileView & feature wiring:
   'scratch/verify_unified_hero_personalization.mjs',
   // Unified quest card voice guidance & isolated completion/AR buttons:
   'scratch/verify_quest_card_voice_isolation.mjs',
   // Tests never initialize the Firebase web SDK against the live project:
   'scratch/verify_no_live_firebase_in_tests.mjs',
+  // Firebase ID token & household membership auth on POST /api/calendar/plan and Pi relay isolation:
+  'scratch/verify_calendar_plan_auth.mjs',
   // Ops/family ntfy channel split, server-side ops deduplication, and GCP monitoring IaC:
   'scratch/verify_ops_channel_split_and_monitoring.mjs',
 ];

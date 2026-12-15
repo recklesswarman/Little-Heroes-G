@@ -515,7 +515,7 @@ await test('telemetry strips PII/secrets, caps batch size at 20, and degrades gr
     sessionId: 'abc-123',
     childName: 'Nova',
     transcript: 'secret bedtime talk',
-    householdCode: 'HERO-8842',
+    householdCode: 'HERO-4321',
     pin: '1234',
     token: 'secret-token'
   });
