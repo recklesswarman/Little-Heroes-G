@@ -42,6 +42,7 @@ import {
   registerModalDismissHandler,
   setFallbackEscapeHandler
 } from './utils/modalDialogA11y.js';
+import { prefersReducedMotion, applyCalmMotionClass, watchOsReducedMotion } from './utils/reducedMotion.js';
 
 const app = document.getElementById('app');
 
@@ -648,6 +649,7 @@ function applyReadingFontMode() {
 
 function flushStateUpdate() {
   applyReadingFontMode();
+  applyCalmMotionClass();
   const currentView = store.getState().activeView;
   const isViewChange = lastRenderedView !== null && lastRenderedView !== currentView;
   lastRenderedView = currentView;
@@ -657,7 +659,7 @@ function flushStateUpdate() {
   if (
     isViewChange &&
     typeof document.startViewTransition === 'function' &&
-    !window.matchMedia('(prefers-reduced-motion: reduce)').matches
+    !prefersReducedMotion()
   ) {
     // If a previous view transition is still in progress, skip it safely
     if (activeTransition && typeof activeTransition.skipTransition === 'function') {
@@ -821,6 +823,9 @@ initTactileSoundEngine();
 initLazyModalEventBridges(renderApp);
 store.subscribe(handleStateUpdate);
 applyReadingFontMode();
+// Calm Motion is per device: the OS setting by default, the header toggle overrides it.
+applyCalmMotionClass();
+watchOsReducedMotion(() => store.notify());
 
 // Non-critical post-paint startup services (deferred out of cold-start entry chunk)
 Promise.all([
