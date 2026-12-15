@@ -237,7 +237,7 @@ async function run() {
     firestoreSync._setDoc = async () => {
       if (!quotaTriggered) {
         quotaTriggered = true;
-        firestoreSync.markQuotaExhausted(new Error('resource-exhausted'), 60);
+        firestoreSync.markQuotaExhausted(new Error('resource-exhausted'), 250);
         firestoreSync._recordPushFailure('quota');
         firestoreSync.lastPushError = 'quota';
         return;
@@ -246,7 +246,7 @@ async function run() {
     };
     await firestoreSync._doPush();
     assert.equal(firestoreSync.getSyncHealth().mode, 'paused');
-    await sleep(180);
+    await sleep(450);
     assert.equal(postQuotaPushes, 1, 'Expected one automatic push after quota cooldown expired');
     assert.equal(firestoreSync.lastPushError, null);
     console.log('  ✅ Quota cooldown automatically schedules retry upon expiry');

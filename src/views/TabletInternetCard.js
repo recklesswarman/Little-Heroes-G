@@ -7,6 +7,7 @@ import { escapeHtml } from '../utils/escapeHtml.js';
 import { renderFormField } from '../utils/formFieldHelpers.js';
 import { netGuardRequest } from '../services/netGuardClient.js';
 import { formatTime, REASON_TEXT, MAX_TABLETS, DEFAULT_MORNING } from '../../shared/netGuard.js';
+import { renderIcon } from '../utils/icon.js';
 
 const STALE_MS = 30 * 1000;
 let view = { loading: false, loadedAt: 0, data: null, busy: '', message: '', error: '' };
@@ -44,7 +45,7 @@ function statusChip(t) {
 function tabletRow(t, nowMs) {
   const hero = heroes().find((h) => h.id === t.heroId);
   const busy = view.busy === t.id;
-  const btn = (action, icon, label) => `<button data-netguard-action="${action}" data-tablet-id="${escapeHtml(t.id)}" class="bg-surface-container-high text-inverse-surface font-headline text-[11px] font-black px-3 py-2 rounded-xl border border-surface-container-highest flex items-center gap-1 active:scale-95 min-h-[40px] ${busy ? 'opacity-60' : ''}" ${busy ? 'disabled' : ''}><span class="material-symbols-outlined text-sm">${icon}</span>${label}</button>`;
+  const btn = (action, icon, label) => `<button data-netguard-action="${action}" data-tablet-id="${escapeHtml(t.id)}" class="bg-surface-container-high text-inverse-surface font-headline text-[11px] font-black px-3 py-2 rounded-xl border border-surface-container-highest flex items-center gap-1 active:scale-95 min-h-[40px] ${busy ? 'opacity-60' : ''}" ${busy ? 'disabled' : ''}>${renderIcon(icon, { className: 'text-sm' })}${label}</button>`;
   return `
     <div class="rounded-2xl bg-surface-container-high/60 border border-surface-container-highest p-3 flex flex-col gap-2">
       <div class="flex flex-wrap items-center justify-between gap-2">
@@ -164,7 +165,7 @@ export function renderTabletInternetCard() {
   return `
     <div id="tablet-internet-card" class="bg-surface-container rounded-3xl p-5 border-2 border-sky-500/30 card-shadow flex flex-col gap-3">
       <div>
-        <h3 class="font-headline font-black text-base text-inverse-surface flex items-center gap-2"><span class="material-symbols-outlined text-sky-400">router</span>Kids' tablet internet</h3>
+        <h3 class="font-headline font-black text-base text-inverse-surface flex items-center gap-2">${renderIcon('router', { className: 'text-sky-400' })}Kids' tablet internet</h3>
         <p class="text-xs text-on-surface-variant font-bold">Through the Pi-hole on the family Pi. YouTube Restricted Mode and SafeSearch all day. Internet goes off when the Bedtime Sanctuary opens in the evening, or at the Bedtime Curfew at the latest. The Little Heroes app keeps working.</p>
       </div>
       ${body}
