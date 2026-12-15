@@ -105,28 +105,62 @@ await test('tools validate actions: chores go to a parent, games and done chores
   assert.equal(runRexTool('open_screen', { screen: 'parent_portal' }, ctx, actions).result.ok, false);
   assert.equal(runRexTool('open_screen', { screen: 'rewards' }, ctx, actions).action.view, 'shop');
   assert.ok(!Object.values(REX_SCREENS).includes('parent_portal'));
-  assert.deepEqual(REX_TOOL_DECLARATIONS.map((d) => d.name), ['get_todays_chores', 'get_points_and_rewards', 'get_my_week', 'get_quest_progress', 'get_pet_vitals', 'mark_chore_done', 'ask_for_reward', 'open_screen']);
+  assert.deepEqual(REX_TOOL_DECLARATIONS.map((d) => d.name), ['mark_chore_done', 'ask_for_reward', 'open_screen']);
 });
 
-await test('function-calling loop feeds tool results back to Gemini', async () => {
+await test('function-calling loop embeds snapshot in round-0: data turns take 1 call, mark_chore_done takes 2 calls', async () => {
+  const ctx = sanitizeAgentContext(buildRexAgentContext(state, state.heroes[0], { now: NOW }));
+
+  // 1) Data Q&A turn finishes in 1 Gemini call using the embedded round-0 snapshot
+  const dataCalls = [];
+  const dataAi = { models: { generateContent: async (req) => {
+    dataCalls.push(req);
+    assert.equal(req.config.tools[0].functionDeclarations.length, 3);
+    assert.deepEqual(req.config.tools[0].functionDeclarations.map((d) => d.name), ['mark_chore_done', 'ask_for_reward', 'open_screen']);
+    const userTurnText = req.contents.at(-1).parts[0].text;
+    assert.ok(userTurnText.includes('"chores"'), 'round-0 user turn must embed chores snapshot');
+    assert.ok(userTurnText.includes('"drink_water"'), 'round-0 user turn must include chore ids');
+    assert.ok(userTurnText.includes('"points":60'), 'round-0 user turn must include points');
+    assert.ok(!req.config.systemInstruction.includes('Drink 4 Cups of Water'), 'untrusted snapshot titles must stay out of systemInstruction');
+    // History entries must not contain duplicated snapshots
+    for (const h of req.contents.slice(0, -1)) {
+      assert.ok(!h.parts[0].text.includes('Child app snapshot'), 'history must not duplicate snapshot');
+    }
+    return { text: 'You have 60 points and still need to drink your water today!' };
+  } } };
+  const dataTurn = await runRexAgentTurn({
+    ai: dataAi,
+    model: 'm',
+    systemInstruction: 's',
+    history: [{ role: 'user', text: 'Hi Rex' }, { role: 'model', text: 'Roar! Hi Mia!' }],
+    message: 'How many points do I have?',
+    context: structuredClone(ctx)
+  });
+  assert.equal(dataCalls.length, 1);
+  assert.deepEqual(dataTurn.toolsUsed, []);
+  assert.deepEqual(dataTurn.actions, []);
+  assert.match(dataTurn.reply, /60 points/);
+
+  // 2) Action turn (mark_chore_done) finishes in 2 Gemini calls without a read-only lookup round
   const calls = [];
   const ai = { models: { generateContent: async (req) => {
     calls.push(req);
     if (calls.length === 1) {
-      assert.ok(req.config.tools[0].functionDeclarations.length === 8);
-      return { functionCalls: [{ id: 'c1', name: 'get_todays_chores', args: {} }, { id: 'c2', name: 'mark_chore_done', args: { chore_id: 'drink_water' } }] };
+      assert.equal(req.config.tools[0].functionDeclarations.length, 3);
+      assert.ok(req.contents[0].parts[0].text.includes('"drink_water"'), 'round-0 snapshot provides chore_id directly');
+      return { functionCalls: [{ id: 'c1', name: 'mark_chore_done', args: { chore_id: 'drink_water' } }] };
     }
     const fr = req.contents.at(-1).parts.map((p) => p.functionResponse);
-    assert.equal(fr[0].name, 'get_todays_chores');
-    assert.equal(fr[1].response.sentToParent, true);
+    assert.equal(fr.length, 1);
+    assert.equal(fr[0].name, 'mark_chore_done');
+    assert.equal(fr[0].response.sentToParent, true);
     return { text: 'Roar! Great job drinking water! A grown-up will check it.' };
   } } };
-  const ctx = sanitizeAgentContext(buildRexAgentContext(state, state.heroes[0], { now: NOW }));
-  const turn = await runRexAgentTurn({ ai, model: 'm', systemInstruction: 's', message: 'I drank my water', context: ctx });
+  const turn = await runRexAgentTurn({ ai, model: 'm', systemInstruction: 's', message: 'I drank my water', context: structuredClone(ctx) });
   assert.equal(calls.length, 2);
   assert.match(turn.reply, /grown-up/);
   assert.deepEqual(turn.actions.map((a) => a.type), ['submit_chore']);
-  assert.deepEqual(turn.toolsUsed, ['get_todays_chores', 'mark_chore_done']);
+  assert.deepEqual(turn.toolsUsed, ['mark_chore_done']);
 });
 
 await test('HTTP handler: 503 without a key, JSON reply with actions when configured', async () => {
