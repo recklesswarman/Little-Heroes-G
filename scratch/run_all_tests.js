@@ -291,10 +291,14 @@ const testFiles = [
   'scratch/verify_label_in_name.mjs',
   // Guided first-visit hero setup wizard & inline profile editing:
   'scratch/verify_onboarding_and_inline_profile_edit.mjs',
+  // First-party error telemetry beacon, reportError helper, and silent-catch lint guard:
+  'scratch/verify_error_telemetry.mjs',
   // Sanctuary hub consolidation, unified 4-slot gear state, legacy redirects & ProfileView theme dedup:
   'scratch/verify_sanctuary_hub_and_gear_consolidation.mjs',
   // Client-side per-child adaptive mastery engine and spaced-repetition router:
   'scratch/verify_adaptive_mastery_engine.mjs',
+  // Unified async state, Shop catalog lookup & affordability, & Fridge Display resilience:
+  'scratch/verify_unified_async_catalog_feedback.mjs',
   // Habit-first dashboard reorder, duplicate removal, and mobile Hero HQ header button:
   'scratch/verify_dashboard_habit_first.mjs',
   // Raspberry Pi systemd OnFailure alerts, strict exits, fridge kiosk supervision & deploy hardening:
@@ -333,6 +337,8 @@ const testFiles = [
   'scratch/verify_no_live_firebase_in_tests.mjs',
   // Firebase ID token & household membership auth on POST /api/calendar/plan and Pi relay isolation:
   'scratch/verify_calendar_plan_auth.mjs',
+  // In-app Calm Motion / reduced-motion toggle, CSS rules, and shared utility:
+  'scratch/verify_reduced_motion.mjs',
   // Ops/family ntfy channel split, server-side ops deduplication, and GCP monitoring IaC:
   'scratch/verify_ops_channel_split_and_monitoring.mjs',
 ];
