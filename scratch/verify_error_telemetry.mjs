@@ -489,11 +489,12 @@ await test('countCompanionTurn failure reaches telemetry at runtime', async () =
   try {
     store.countCompanionTurn = () => { throw new Error('quota exceeded'); };
     store.logStorySafetyEvent = () => {};
-    const gate = admitCompanionTurn({ heroId: 'hero_1', text: 'hi' });
-    if (gate.ok) {
-      assert.equal(reported.length, 1);
-      assert.equal(reported[0].op, 'countCompanionTurn');
-    }
+    const midday = new Date();
+    midday.setHours(12, 0, 0, 0);
+    const gate = admitCompanionTurn({ heroId: 'hero_1', now: midday });
+    assert.equal(gate.ok, true, `gate must admit the turn at midday: ${JSON.stringify(gate)}`);
+    assert.equal(reported.length, 1);
+    assert.equal(reported[0].op, 'countCompanionTurn');
   } finally {
     store.countCompanionTurn = prevCount;
     store.logStorySafetyEvent = prevLog;
