@@ -162,7 +162,7 @@ check('HouseholdLinkModal #household-copy-btn keeps text swap and announces Hous
   const { polite } = initLiveRegions();
   polite.textContent = '';
   const app = document.getElementById('app');
-  store.state.household.syncCode = 'HERO-8842';
+  store.state.household.syncCode = 'HERO-4321';
   store.unlockParentSession();
   setHouseholdLinkModalState({ isOpen: true });
   app.innerHTML = renderHouseholdLinkModal();
