@@ -11,7 +11,9 @@ import {
   handleRemoveParent,
   handleRevokeDevice,
   handleVerifyParentPin,
-  handleSetParentPin
+  handleSetParentPin,
+  isRetiredSharedHouseholdCode,
+  RETIRED_SHARED_HOUSEHOLD_MESSAGE
 } from "./auth";
 import {
   handlePasskeyRegisterBegin,
@@ -21,6 +23,7 @@ import {
   handleRemovePasskey,
   handleListPasskeys
 } from "./passkeys";
+import { isSecurityAudited, logSecurityEvent } from "./securityAudit";
 import {
   errorSummary,
   extractRequestId,
@@ -45,6 +48,7 @@ export interface DispatchOptions {
   nowMs?: number;
   requestId?: string;
   verifyPasskeyAuth?: Parameters<typeof handlePasskeyAuthFinish>[5];
+  verifyPasskeyRegister?: Parameters<typeof handlePasskeyRegisterFinish>[5];
 }
 
 function formatDayInTimeZone(nowMs: number, timeZone: string): string {
@@ -395,7 +399,7 @@ const LEDGER_MONEY_ACTIONS = new Set([
 ]);
 
 const LEDGER_AUTH_ACTIONS = new Set([
-  "joinHousehold", "revokeDevice", "verifyParentPin", "setParentPin",
+  "joinHousehold", "addParent", "removeParent", "revokeDevice", "verifyParentPin", "setParentPin",
   "passkeyRegisterBegin", "passkeyRegisterFinish", "passkeyAuthBegin", "passkeyAuthFinish", "removePasskey"
 ]);
 
@@ -492,17 +496,64 @@ async function executeLedgerAction(
   rawData: Record<string, unknown>,
   opts: DispatchOptions = {}
 ): Promise<Record<string, unknown>> {
+  const nowMs = opts.nowMs ?? Date.now();
+  const action = String(rawData?.action || "").trim();
   if (!auth || !auth.uid) {
+    const rawCode = typeof rawData?.code === "string"
+      ? rawData.code.trim().toUpperCase().slice(0, 32)
+      : null;
+    logSecurityEvent(rawCode || null, null, {
+      event: "auth_unauthenticated",
+      outcome: "denied",
+      severity: "WARNING",
+      nowMs,
+      details: { action: action || "unknown" }
+    });
     throw new HttpsError("unauthenticated", "Authentication required");
   }
-  const action = String(rawData?.action || "").trim();
   const code = normalizeCode(rawData?.code);
   const args = (rawData?.args && typeof rawData.args === "object")
     ? (rawData.args as Record<string, unknown>)
     : {};
-  const nowMs = opts.nowMs ?? Date.now();
-  const nowIso = new Date(nowMs).toISOString();
   const deviceId = String(args.deviceId || rawData?.deviceId || "client");
+
+  try {
+    return await dispatchLedgerActionInner(db, auth, action, code, args, deviceId, nowMs, opts);
+  } catch (err) {
+    if (
+      err instanceof HttpsError &&
+      (err.code === "permission-denied" || err.code === "unauthenticated") &&
+      !isSecurityAudited(err)
+    ) {
+      // Log only: the code here is whatever the caller sent, so writing an audit
+      // document would let anyone create documents under any household path.
+      logSecurityEvent(code, auth, {
+        event: "auth_denied",
+        outcome: "denied",
+        severity: "WARNING",
+        deviceId,
+        nowMs,
+        details: {
+          action: action || "unknown",
+          errorCode: err.code
+        }
+      });
+    }
+    throw err;
+  }
+}
+
+async function dispatchLedgerActionInner(
+  db: Firestore,
+  auth: AuthContext,
+  action: string,
+  code: string,
+  args: Record<string, unknown>,
+  deviceId: string,
+  nowMs: number,
+  opts: DispatchOptions
+): Promise<Record<string, unknown>> {
+  const nowIso = new Date(nowMs).toISOString();
   const hRef = householdRef(db, code);
 
   // --- Auth & membership actions ---
@@ -528,7 +579,7 @@ async function executeLedgerAction(
     return handlePasskeyRegisterBegin(db, code, auth, args, nowMs);
   }
   if (action === "passkeyRegisterFinish") {
-    return handlePasskeyRegisterFinish(db, code, auth, args, nowMs);
+    return handlePasskeyRegisterFinish(db, code, auth, args, nowMs, opts.verifyPasskeyRegister);
   }
   if (action === "passkeyAuthBegin") {
     return handlePasskeyAuthBegin(db, code, auth, args, nowMs);
@@ -545,6 +596,10 @@ async function executeLedgerAction(
 
   // --- Household creation ---
   if (action === "createHousehold") {
+    // A retired shared code is never a new household's code (it already exists anyway).
+    if (isRetiredSharedHouseholdCode(code)) {
+      throw new HttpsError("invalid-argument", RETIRED_SHARED_HOUSEHOLD_MESSAGE);
+    }
     const name = String(args.name || "The Hero Family").trim().slice(0, 100);
     const timeZone = String(args.timeZone || "America/New_York").trim();
     const firstHero = args.firstHero as Record<string, unknown> | undefined;
