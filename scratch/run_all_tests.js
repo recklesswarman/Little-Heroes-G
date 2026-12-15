@@ -34,6 +34,7 @@ const testFiles = [
   'scratch/verify_chore_photo_preserves_aspect_ratio.js',
   'scratch/verify_multi_kid_hygiene_isolation.js',
   'scratch/verify_auth_household_restoration.js',
+  'scratch/verify_no_shared_household_fallback.mjs',
   'scratch/verify_email_auth_and_pwa_errors.mjs',
   'scratch/verify_realtime_sync_and_device_revocation.js',
   'scratch/verify_live_rex_companion.js',
@@ -165,6 +166,8 @@ const testFiles = [
   // Rex function calling (/api/rex/agent) and the Sunday parent report (ntfy):
   'scratch/verify_rex_function_calling_and_weekly_report.mjs',
   'scratch/verify_rex_path_of_valor_and_pet_vitals.mjs',
+  'scratch/verify_rex_inline_context_benchmark.mjs',
+  'scratch/verify_rex_snapshot_hardening.mjs',
   'scratch/verify_fridge_calendar_rex_live_and_story_refs.mjs',
   'scratch/verify_hq_pen_models.mjs',
   // School breakfast/lunch (MealViewer), meal planner, its API, fridge card and lunch alert:
@@ -222,6 +225,8 @@ const testFiles = [
   'scratch/verify_ledger_parity.mjs',
   // Phase 6: One canonical App Hosting link, retired-host redirects, Pi kiosk URL & cache headers:
   'scratch/verify_phase6_one_link.mjs',
+  // Shared ARIA dialog controller & 10 modal WCAG 2.2 Level A checks:
+  'scratch/verify_modal_dialog_a11y.mjs',
   // Progressive quest-first starter dashboard & milestone-gated unlock:
   'scratch/verify_progressive_starter_dashboard.mjs',
   // Backend health probes (/readyz, /health) and global error boundaries:
@@ -248,6 +253,8 @@ const testFiles = [
   'scratch/verify_canvas_helpers.mjs',
   // Fail-closed safety moderation and structured fallback telemetry across all 5 modules:
   'scratch/verify_fail_closed_safety_telemetry.mjs',
+  // Icon accessibility guard (aria-hidden on decorative Material Symbols + aria-label on icon-only buttons):
+  'scratch/verify_icon_accessibility.mjs',
   // Server-managed co-parent invites and automatic email discovery:
   'scratch/verify_coparent_invites.mjs',
   // Structured usage logs and threshold ntfy alerts across all 5 runtimes:
@@ -315,10 +322,24 @@ const testFiles = [
   // Unified pet catalog resolution, Sanctuary roster live counts, and switch-modal unlock flows:
   'scratch/verify_pet_catalog_and_unlock_flows.mjs',
   // Firebase emulator tests refuse to run unless FIRESTORE_EMULATOR_HOST points at a local emulator:
-  'scratch/verify_emulator_guard.mjs'
+  'scratch/verify_emulator_guard.mjs',
+  // Unified structured security logging across server, meals API, Gemini rate limiters, and Cloudflare Worker:
+  'scratch/verify_security_audit_and_logging.mjs',
+  // Unified per-hero personalization resolver, tier sync, onboarding, ProfileView & feature wiring:
+  'scratch/verify_unified_hero_personalization.mjs',
+  // Unified quest card voice guidance & isolated completion/AR buttons:
+  'scratch/verify_quest_card_voice_isolation.mjs',
+  // Tests never initialize the Firebase web SDK against the live project:
+  'scratch/verify_no_live_firebase_in_tests.mjs',
 ];
 
 const TIMEOUT_MS = 180000;
+
+// No test may reach the live Firebase project: src/config/firebase.js skips the web SDK
+// when this is set (it ignores FIRESTORE_EMULATOR_HOST otherwise). The live opt-in is
+// dropped so a developer's shell setting can't leak into the suite.
+const childEnv = { ...process.env, LITTLE_HEROES_OFFLINE_TESTS: '1' };
+delete childEnv.LITTLE_HEROES_LIVE_FIREBASE;
 const formatDuration = (ms) => (ms >= 1000 ? `${(ms / 1000).toFixed(2)}s` : `${ms}ms`);
 
 let passedCount = 0;
@@ -329,7 +350,7 @@ const suiteStartMs = Date.now();
 for (const file of testFiles) {
   console.log(`\n▶️  Executing: ${file}`);
   const startMs = Date.now();
-  const result = spawnSync('node', [file], { stdio: 'inherit', timeout: TIMEOUT_MS });
+  const result = spawnSync('node', [file], { stdio: 'inherit', timeout: TIMEOUT_MS, env: childEnv });
   const durationMs = Date.now() - startMs;
 
   if (result.error?.code === 'ETIMEDOUT') {
