@@ -1,3 +1,4 @@
+import { ignoreExpectedError } from './telemetryService.js';
 // Lottie reward animations for finished tasks, reward claims and boss-battle wins.
 //
 // The store fires `lh:celebrate` window events (store.celebrate(kind)); this
@@ -7,6 +8,8 @@
 // instead, download its "Lottie JSON" over that file, or set
 // VITE_LOTTIE_CONFETTI_URL / VITE_LOTTIE_TROPHY_URL / VITE_LOTTIE_COINS_URL to a
 // JSON URL (for example a lottie.host link). Respects prefers-reduced-motion.
+
+import { prefersReducedMotion } from '../utils/reducedMotion.js';
 
 export const REWARD_ANIMATION_KINDS = ['confetti', 'coins', 'trophy'];
 // Higher wins when two celebrations overlap (a battle win also submits a task).
@@ -27,14 +30,6 @@ export function rewardAnimationUrl(kind) {
   return `${base.replace(/\/?$/, '/')}lottie/${kind}.json`;
 }
 
-function prefersReducedMotion() {
-  try {
-    return typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches === true;
-  } catch {
-    return false;
-  }
-}
-
 function loadLottie() {
   if (!lottiePromise) {
     // The "light" SVG-only player (~150 KB) is all these animations need.
@@ -46,7 +41,7 @@ function loadLottie() {
 function stopActive() {
   if (!active) return;
   clearTimeout(active.timer);
-  try { active.anim?.destroy(); } catch { /* already gone */ }
+  try { active.anim?.destroy(); } catch (err) { ignoreExpectedError('Lottie animation already destroyed', err); }
   active.el?.remove();
   active = null;
 }
