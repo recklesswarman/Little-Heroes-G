@@ -12,7 +12,7 @@ import { getLastCalendarPlan } from '../services/familyCalendarService.js';
 import { BUNDLED_SCHOOL_CALENDAR } from '../../shared/schoolCalendar.js';
 import { renderIcon } from '../utils/icon.js';
 import { announceStatus } from '../utils/ariaControls.js';
-import { getLoadedLiveRexModule, renderLiveRexShellPlaceholder } from '../components/liveRexShell.js';
+import { renderDockedCompanion } from '../components/liveRexShell.js';
 import { getGoldPointsDisplay } from '../components/TopHeader.js';
 
 // Counts and rewards can arrive from cloud-synced household data, so they are
@@ -68,7 +68,7 @@ function renderStarterDashboardView({ hero, starterQuests }) {
 
         <!-- Right: Docked Companion Cheer Button (zero floating overlap) -->
         <div class="order-2 lg:order-3 flex items-center gap-2 shrink-0">
-          ${getLoadedLiveRexModule()?.renderLiveRexWidget ? getLoadedLiveRexModule().renderLiveRexWidget({ docked: true }) : renderLiveRexShellPlaceholder({ docked: true })}
+          ${renderDockedCompanion('dashboard')}
         </div>
 
         <!-- Center/Inline: Plain-Language Tokens & Points Guide -->
