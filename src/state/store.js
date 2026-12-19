@@ -49,6 +49,37 @@ import {
 import { generateId } from '../utils/idGenerator.js';
 import { secureRandomHex, secureRandomInteger } from '../utils/secureRandom.js';
 import { dayKey } from '../../shared/familyInsights.js';
+
+const HOUSEHOLD_DAY_FORMATTERS = new Map();
+const HOUSEHOLD_DAY_FORMATTER_CACHE_LIMIT = 64;
+let defaultHouseholdDayFormatter = null;
+
+function getDefaultHouseholdDayFormatter() {
+  if (!defaultHouseholdDayFormatter) {
+    defaultHouseholdDayFormatter = new Intl.DateTimeFormat('en-CA');
+  }
+  return defaultHouseholdDayFormatter;
+}
+
+function getHouseholdDayFormatter(tz) {
+  if (!tz || typeof tz !== 'string') {
+    return getDefaultHouseholdDayFormatter();
+  }
+  const cached = HOUSEHOLD_DAY_FORMATTERS.get(tz);
+  if (cached) return cached;
+  let formatter;
+  try {
+    formatter = new Intl.DateTimeFormat('en-CA', { timeZone: tz });
+  } catch {
+    formatter = getDefaultHouseholdDayFormatter();
+  }
+  if (HOUSEHOLD_DAY_FORMATTERS.size >= HOUSEHOLD_DAY_FORMATTER_CACHE_LIMIT) {
+    const oldestKey = HOUSEHOLD_DAY_FORMATTERS.keys().next().value;
+    HOUSEHOLD_DAY_FORMATTERS.delete(oldestKey);
+  }
+  HOUSEHOLD_DAY_FORMATTERS.set(tz, formatter);
+  return formatter;
+}
 import { BUNDLED_SCHOOL_CALENDAR } from '../../shared/schoolCalendar.js';
 import { DIGITAL_REWARDS_CATALOG } from '../data/digitalRewardsCatalog.js';
 import {
@@ -434,9 +465,8 @@ const defaultState = {
   householdSetupStep: 'auth', // 'auth' | 'choice' | 'create' | 'join' | 'handoff' | 'ready'
   isDeviceRevoked: false,
   revokedDeviceIds: [],
-  activeView: 'dashboard', // dashboard, quest_map, pet_pen, pet_roster, pet_detail, pet_bath, shop, ar_battle, evolution, dance_party, profile, parent_portal, adventures_map, adventure_game
+  activeView: 'dashboard', // dashboard, quest_map, pet_pen, pet_roster, pet_bath, shop, ar_battle, evolution, dance_party, profile, parent_portal, adventures_map, adventure_game
   previousView: 'dashboard',
-  selectedPetDetailId: 1,
   selectedAdventureGameId: null,
   parentCustomWeapons: [],
   parentCustomGear: [],
@@ -822,11 +852,6 @@ const defaultState = {
   // breakfast/lunch menu. Synced in stateSnapshot.mealPlan with a per-entry newest-wins merge
   // (see mergeMealPlans in hydrateFromCloud); other apps write it through /api/meals/v1.
   mealPlan: defaultMealPlan(),
-
-  // Transient single-device prompt currently on screen for the active kid:
-  // { type: 'floss' | 'mouthwash', kidId, payload }. Never synced to the
-  // cloud/other devices (see localOnlyKeys in mergeCloudState).
-  activeHygieneReminder: null,
 
   // Live Interactive Rex the Dino (Gemini Live & Interactions API)
   liveRex: {
@@ -1438,9 +1463,20 @@ class Store {
         // and sanitize legacy permanent lockouts so routines are repeatable
         if (parsed.habitIslands) {
           parsed.habitIslands.forEach((h) => {
+            if (!h) return;
             const def = HABIT_ISLANDS.find((d) => d.id === h.id);
             if (def) {
               h.icon = def.icon;
+            }
+            if (h.coins === undefined && h.tokens !== undefined) {
+              const migratedCoins = Number(h.tokens);
+              if (Number.isFinite(migratedCoins)) h.coins = migratedCoins;
+            }
+            if (h.xp === undefined) {
+              h.xp = def?.xp ?? 15;
+            }
+            if (h.desc === undefined && (h.subtitle || def?.desc)) {
+              h.desc = h.subtitle || def.desc;
             }
             delete h.image;
             if (!pendingTaskIds.has(h.id)) {
@@ -1631,6 +1667,7 @@ class Store {
           incomingStage: savedOnboardingStage
         });
 
+        delete parsed.activeHygieneReminder;
         const loaded = this._attachEphemeralPreviewAccessors({ ...defaultState, ...parsed });
         this.state = loaded;
         this.reconcileCatalogsAndHeroFields(this.state);
@@ -1866,7 +1903,7 @@ class Store {
   }
 
   // Complete onboarding: supports both 3-step hero setup wizard payload and progressive first-quest stage unlock
-  completeOnboarding({ name, avatar, gameDifficulty, readingLevel, interests, focusHabits, petId, save = true } = {}) {
+  completeOnboarding({ name, avatar, gameDifficulty, readingLevel, focusHabits, interests, petId, save = true } = {}) {
     if (!this.state) return;
     if (!this.state.household || typeof this.state.household !== 'object') {
       this.state.household = { ...defaultState.household };
@@ -1877,8 +1914,8 @@ class Store {
       avatar !== undefined ||
       gameDifficulty !== undefined ||
       readingLevel !== undefined ||
-      interests !== undefined ||
       focusHabits !== undefined ||
+      interests !== undefined ||
       petId !== undefined;
 
     const hero = (this.state.heroes || []).find((h) => h.id === this.state.selectedHero?.id) || this.state.selectedHero;
@@ -2229,7 +2266,7 @@ class Store {
     });
     HERO_MIRROR_NON_ENUMERABLE_KEYS.forEach((prop) => {
       try {
-        // Remove any stale own enumerable property so Object.keys(store.state).length remains strictly 76.
+        // Remove any stale own enumerable property so Object.keys(store.state).length remains strictly 77.
         const desc = Object.getOwnPropertyDescriptor(stateObj, prop);
         if (!desc || desc.enumerable || desc.get === undefined) {
           if (prop in stateObj) {
@@ -2379,6 +2416,20 @@ class Store {
     if (!Array.isArray(stateObj.habitIslands)) {
       stateObj.habitIslands = HABIT_ISLANDS.map((h) => ({ ...h }));
     } else {
+      stateObj.habitIslands.forEach((h) => {
+        if (!h) return;
+        const def = HABIT_ISLANDS.find((d) => d.id === h.id);
+        if (h.coins === undefined && h.tokens !== undefined) {
+          const migratedCoins = Number(h.tokens);
+          if (Number.isFinite(migratedCoins)) h.coins = migratedCoins;
+        }
+        if (h.xp === undefined) {
+          h.xp = def?.xp ?? 15;
+        }
+        if (h.desc === undefined && (h.subtitle || def?.desc)) {
+          h.desc = h.subtitle || def.desc;
+        }
+      });
       HABIT_ISLANDS.forEach((def) => {
         if (!stateObj.habitIslands.some((h) => h && h.id === def.id)) {
           stateObj.habitIslands.push({ ...def });
@@ -2636,7 +2687,6 @@ class Store {
     try {
       localStorage.setItem(VIEW_STATE_STORAGE_KEY, JSON.stringify({
         activeView: this.state?.activeView || 'dashboard',
-        selectedPetDetailId: this.state?.selectedPetDetailId ?? null,
         selectedAdventureGameId: this.state?.selectedAdventureGameId ?? null
       }));
     } catch (e) {}
@@ -2651,9 +2701,6 @@ class Store {
       if (!viewState || typeof viewState !== 'object') return;
       if (typeof viewState.activeView === 'string' && viewState.activeView) {
         targetState.activeView = viewState.activeView;
-      }
-      if ('selectedPetDetailId' in viewState) {
-        targetState.selectedPetDetailId = viewState.selectedPetDetailId;
       }
       if ('selectedAdventureGameId' in viewState) {
         targetState.selectedAdventureGameId = viewState.selectedAdventureGameId;
@@ -2888,6 +2935,7 @@ class Store {
     const legacySanctuaryDrawers = {
       pet_bath: 'bath',
       pet_roster: 'roster',
+      pet_detail: 'roster',
       pet_locker: 'wardrobe'
     };
 
@@ -3001,7 +3049,6 @@ class Store {
       }
       this.state.previousView = this.state.activeView;
       this.state.activeView = targetView;
-      if (params.petId) this.state.selectedPetDetailId = params.petId;
       if (params.gameId) this.state.selectedAdventureGameId = params.gameId;
       this._syncBrowserRoute(canonicalTarget, { historyMode });
       Sound.click();
@@ -3154,7 +3201,14 @@ class Store {
     return hero?.petXpMap?.[id] ?? this.state.petXpMap?.[id] ?? 0;
   }
 
-  addPetTrainingXp(petId, amount = 25, skipSave = false) {
+  _isHeroMismatch(heroId) {
+    if (!heroId) return false;
+    const activeHeroId = this.state.selectedHero?.id || null;
+    return Boolean(activeHeroId && String(heroId) !== String(activeHeroId));
+  }
+
+  addPetTrainingXp(petId, amount = 25, skipSave = false, heroId = null) {
+    if (this._isHeroMismatch(heroId)) return null;
     const id = petId !== undefined && petId !== null ? String(petId) : (this.state.selectedHero?.activePetId || '1');
     const hero = this.state.selectedHero;
     if (hero) {
@@ -3442,6 +3496,41 @@ class Store {
     return true;
   }
 
+  // Normalize a task's heroIds array against current household heroes.
+  // Returns null (meaning "all kids" / omit heroIds) when empty, invalid, or all heroes are selected.
+  normalizeTaskHeroIds(heroIds) {
+    if (!Array.isArray(heroIds) || heroIds.length === 0) return null;
+    const validIds = (Array.isArray(this.state.heroes) ? this.state.heroes : [])
+      .map((h) => h && h.id)
+      .filter((id) => typeof id === 'string' && id.length > 0);
+    const validSet = new Set(validIds);
+    const filtered = [];
+    for (const id of heroIds) {
+      if (typeof id === 'string' && validSet.has(id) && !filtered.includes(id)) {
+        filtered.push(id);
+      }
+    }
+    if (filtered.length === 0) return null;
+    if (validIds.length > 0 && filtered.length >= validIds.length) return null;
+    return filtered;
+  }
+
+  // Update per-child assignment (heroIds) on any non-calendar item in habitIslands or taskForest.
+  setTaskHeroIds(taskId, zone, heroIds) {
+    const list = zone === 'Habit Islands' ? this.state.habitIslands : this.state.taskForest;
+    const task = (Array.isArray(list) ? list : []).find((t) => t && t.id === taskId);
+    if (!task) return false;
+    if (task.calendarShowOn || task.fromCalendar || (typeof task.id === 'string' && task.id.startsWith('cal_'))) {
+      return false;
+    }
+    const normalized = this.normalizeTaskHeroIds(heroIds);
+    if (normalized && normalized.length > 0) task.heroIds = normalized;
+    else delete task.heroIds;
+    this.markDomainDirty(zone === 'Habit Islands' ? 'habits' : 'tasks');
+    this.saveState();
+    return true;
+  }
+
   // 1. ADD NEW TASK / ROUTINE (Parent Portal)
   addNewTask(taskData) {
     const isHabit = taskData.zone === 'Habit Islands';
@@ -3450,6 +3539,7 @@ class Store {
     const iconName = taskData.icon || (isHabit ? 'favorite' : 'checklist');
     const colorTheme = isHabit ? 'green' : 'blue';
     const generatedGraphic = generate3DIcon(iconName, colorTheme, taskData.title.slice(0, 12));
+    const normalizedHeroIds = this.normalizeTaskHeroIds(taskData.heroIds);
 
     const newItem = {
       id: newId,
@@ -3464,7 +3554,8 @@ class Store {
       completed: false,
       pointsApproved: false,
       desc: taskData.desc || 'Custom parent-assigned task routine.',
-      ...(taskData.schoolDaysOnly === true ? { schoolDaysOnly: true } : {})
+      ...(taskData.schoolDaysOnly === true ? { schoolDaysOnly: true } : {}),
+      ...(normalizedHeroIds ? { heroIds: normalizedHeroIds } : {})
     };
 
     if (isHabit) {
@@ -3862,13 +3953,152 @@ class Store {
       actualTaskId = null;
     }
     const kidId = actualHeroId || this.state.selectedHero?.id;
-    if (actualTaskId && !includeRejected && this.isTaskNeedsRedo(actualTaskId, kidId)) {
-      return [];
-    }
+    const targetIds = actualTaskId ? this.getTaskAliasGroup(actualTaskId) : null;
     const todayStr = this.householdDayKey();
-    return this.getTaskCompletions(actualTaskId, kidId, includeRejected).filter((l) => (
-      this.householdDayKey(l.completedAt || l.timestamp) === todayStr
-    ));
+    const logs = this.state.taskCompletionLogs || [];
+    const results = [];
+    let checkedLatest = false;
+
+    for (let i = 0; i < logs.length; i++) {
+      const l = logs[i];
+      if (!l) continue;
+      if (targetIds && !targetIds.includes(l.taskId)) continue;
+      if (kidId && l.heroId !== kidId) continue;
+      if (this.householdDayKey(l.completedAt || l.timestamp) !== todayStr) continue;
+
+      if (actualTaskId && !includeRejected && !checkedLatest) {
+        checkedLatest = true;
+        if (l.status === 'rejected' && !this.isTaskPendingApproval(actualTaskId, kidId)) {
+          return [];
+        }
+      }
+
+      if (includeRejected || l.status !== 'rejected') {
+        results.push(l);
+      }
+    }
+
+    return results;
+  }
+
+  // Read-only per-render status snapshot for a single hero on the current
+  // household day. Scans pendingApprovals once and taskCompletionLogs once,
+  // indexing entries by canonical alias key for O(1) lookups without mutating
+  // or persisting anything on this.state.
+  getTodayTaskStatusSnapshot(heroId = null, now = Date.now()) {
+    const kidId = heroId || this.state.selectedHero?.id;
+    const todayStr = this.householdDayKey(now);
+    const canonicalKey = (id) => (id ? (this.getTaskAliasGroup(id)[0] || id) : '');
+    const customPending = this.isTaskPendingApproval !== Store.prototype.isTaskPendingApproval;
+    const customNeedsRedo = this.isTaskNeedsRedo !== Store.prototype.isTaskNeedsRedo;
+    const customCompletions = this.getTaskCompletionsToday !== Store.prototype.getTaskCompletionsToday;
+
+    const pendingKeys = new Set();
+    if (!customPending || !customNeedsRedo || !customCompletions) {
+      const approvals = this.state.pendingApprovals || [];
+      for (let i = 0; i < approvals.length; i++) {
+        const r = approvals[i];
+        if (!r || r.status !== 'pending' || !r.taskId) continue;
+        if (kidId && r.kidId !== kidId) continue;
+        pendingKeys.add(canonicalKey(r.taskId));
+      }
+    }
+
+    const latestStatusByKey = new Map();
+    const allLogsByKey = new Map();
+    const nonRejectedLogsByKey = new Map();
+    const allTodayLogs = [];
+    const nonRejectedTodayLogs = [];
+
+    const logs = this.state.taskCompletionLogs || [];
+    const defaultDayKey = this.householdDayKey === Store.prototype.householdDayKey;
+    const nowMs = now instanceof Date ? now.getTime() : new Date(now).getTime();
+    const useFastDayFilter = defaultDayKey && Number.isFinite(nowMs);
+    const dayFormatter = useFastDayFilter ? getHouseholdDayFormatter(this.state?.parentSettings?.timeZone) : null;
+    const MAX_SAME_DAY_DELTA_MS = 26 * 60 * 60 * 1000;
+
+    if (!customNeedsRedo || !customCompletions) {
+      for (let i = 0; i < logs.length; i++) {
+        const l = logs[i];
+        if (!l) continue;
+        if (kidId && l.heroId !== kidId) continue;
+        const rawTs = l.completedAt || l.timestamp;
+        if (useFastDayFilter) {
+          const tsMs = rawTs instanceof Date
+            ? rawTs.getTime()
+            : (typeof rawTs === 'number' ? rawTs : Date.parse(rawTs));
+          if (!Number.isFinite(tsMs) || Math.abs(tsMs - nowMs) > MAX_SAME_DAY_DELTA_MS) continue;
+          if (dayFormatter.format(new Date(tsMs)) !== todayStr) continue;
+        } else if (this.householdDayKey(rawTs) !== todayStr) {
+          continue;
+        }
+
+        allTodayLogs.push(l);
+        if (l.status !== 'rejected') {
+          nonRejectedTodayLogs.push(l);
+        }
+
+        const key = canonicalKey(l.taskId);
+        if (!key) continue;
+
+        if (!latestStatusByKey.has(key)) {
+          latestStatusByKey.set(key, l.status);
+        }
+
+        let allList = allLogsByKey.get(key);
+        if (!allList) {
+          allList = [];
+          allLogsByKey.set(key, allList);
+        }
+        allList.push(l);
+
+        if (l.status !== 'rejected') {
+          let nonRejectedList = nonRejectedLogsByKey.get(key);
+          if (!nonRejectedList) {
+            nonRejectedList = [];
+            nonRejectedLogsByKey.set(key, nonRejectedList);
+          }
+          nonRejectedList.push(l);
+        }
+      }
+    }
+
+    const isPending = customPending
+      ? (taskId) => this.isTaskPendingApproval(taskId, kidId)
+      : (taskId) => {
+          if (!taskId) return false;
+          return pendingKeys.has(canonicalKey(taskId));
+        };
+
+    const isNeedsRedo = customNeedsRedo
+      ? (taskId) => this.isTaskNeedsRedo(taskId, kidId)
+      : (taskId) => {
+          if (!taskId) return false;
+          const key = canonicalKey(taskId);
+          return latestStatusByKey.get(key) === 'rejected' && !pendingKeys.has(key);
+        };
+
+    const getCompletionsToday = customCompletions
+      ? (taskId, includeRejected = false) => this.getTaskCompletionsToday(taskId, kidId, includeRejected)
+      : (taskId, includeRejected = false) => {
+          if (!taskId) {
+            return (includeRejected ? allTodayLogs : nonRejectedTodayLogs).slice();
+          }
+          const key = canonicalKey(taskId);
+          if (!includeRejected && latestStatusByKey.get(key) === 'rejected' && !pendingKeys.has(key)) {
+            return [];
+          }
+          const list = includeRejected ? allLogsByKey.get(key) : nonRejectedLogsByKey.get(key);
+          return list ? list.slice() : [];
+        };
+
+    return {
+      heroId: kidId,
+      todayStr,
+      isPending,
+      isNeedsRedo,
+      getCompletionsToday
+    };
   }
 
   // The household's local calendar day (YYYY-MM-DD) for a time, using the
@@ -3878,11 +4108,7 @@ class Store {
     const d = when instanceof Date ? when : new Date(when);
     if (Number.isNaN(d.getTime())) return '';
     const tz = this.state?.parentSettings?.timeZone;
-    try {
-      return new Intl.DateTimeFormat('en-CA', tz ? { timeZone: tz } : {}).format(d);
-    } catch {
-      return new Intl.DateTimeFormat('en-CA').format(d);
-    }
+    return getHouseholdDayFormatter(tz).format(d);
   }
 
   // A habit or chore pays out at most once per household day per kid (alias
@@ -4133,6 +4359,21 @@ class Store {
     const approvalReqId = 'task_habit_' + habit.id + '_' + Date.now();
     const nowIso = new Date().toISOString();
 
+    const aliases = this.getTaskAliasGroup(habit.id);
+    const rawBaseCoins = Number(habit.coins ?? habit.tokens ?? 10);
+    const baseCoins = Number.isFinite(rawBaseCoins) ? rawBaseCoins : 10;
+    const rawBaseXP = Number(habit.xp ?? 15);
+    const baseXP = Number.isFinite(rawBaseXP) ? rawBaseXP : 15;
+    // Factor in Pet Gear Stat Buffs & Custom Pet Assigned Habit Synergy
+    const petBuffs = this.getActivePetGearBuffs ? this.getActivePetGearBuffs(currentHero.activePetId) : { coin_boost: 0, xp_boost: 0 };
+    const activePet = this.getActivePet ? this.getActivePet() : null;
+    const habitSynergy = evaluateCustomPetHabitSynergy(activePet, habit.id, habit.title, aliases, baseCoins);
+    const gearBonusCoins = petBuffs.coin_boost > 0 ? Math.ceil(baseCoins * (petBuffs.coin_boost / 100)) : 0;
+    const bonusCoins = gearBonusCoins + habitSynergy.bonusCoins;
+    const finalCoins = baseCoins + bonusCoins;
+    const bonusXP = petBuffs.xp_boost > 0 ? Math.ceil(baseXP * (petBuffs.xp_boost / 100)) : 0;
+    const finalXP = baseXP + bonusXP;
+
     const sparksEarned = habit.sparks || 15;
     const completionLog = {
       id: logId,
@@ -4145,15 +4386,23 @@ class Store {
       timestamp: Date.now(),
       dateString: new Date().toLocaleDateString(),
       timeString: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-      coinsAwarded: habit.coins,
+      coinsAwarded: finalCoins,
       pointsAwarded: habit.points,
-      xpAwarded: habit.xp,
+      xpAwarded: finalXP,
       sparksAwarded: sparksEarned,
       status: 'pending',
       approvalRequestId: approvalReqId,
       approvedAt: null,
       rejectedAt: null
     };
+    if (habitSynergy.matched) {
+      completionLog.customPetSynergy = {
+        petId: String(activePet.id),
+        petName: habitSynergy.petName,
+        habitLabel: habitSynergy.habitLabel,
+        bonusCoins: habitSynergy.bonusCoins
+      };
+    }
 
     if (!this.state.taskCompletionLogs) {
       this.state.taskCompletionLogs = [];
@@ -4170,7 +4419,6 @@ class Store {
     this.markDomainDirty('habits');
 
     // 1:1 Parity: Also set matching aliases in taskForest
-    const aliases = this.getTaskAliasGroup(habit.id);
     (this.state.taskForest || []).forEach(t => {
       if (aliases.includes(t.id)) {
         t.completed = true;
@@ -4178,26 +4426,6 @@ class Store {
         this.markDomainDirty('tasks');
       }
     });
-
-    // Factor in Pet Gear Stat Buffs & Custom Pet Assigned Habit Synergy
-    const petBuffs = this.getActivePetGearBuffs ? this.getActivePetGearBuffs(currentHero.activePetId) : { coin_boost: 0, xp_boost: 0 };
-    const activePet = this.getActivePet ? this.getActivePet() : null;
-    const habitSynergy = evaluateCustomPetHabitSynergy(activePet, habit.id, habit.title, aliases, habit.coins || 10);
-    const gearBonusCoins = petBuffs.coin_boost > 0 ? Math.ceil((habit.coins || 10) * (petBuffs.coin_boost / 100)) : 0;
-    const bonusCoins = gearBonusCoins + habitSynergy.bonusCoins;
-    const finalCoins = (habit.coins || 10) + bonusCoins;
-    const bonusXP = petBuffs.xp_boost > 0 ? Math.ceil((habit.xp || 15) * (petBuffs.xp_boost / 100)) : 0;
-    const finalXP = (habit.xp || 15) + bonusXP;
-    completionLog.coinsAwarded = finalCoins;
-    if (habitSynergy.matched) {
-      completionLog.customPetSynergy = {
-        petId: String(activePet.id),
-        petName: habitSynergy.petName,
-        habitLabel: habitSynergy.habitLabel,
-        bonusCoins: habitSynergy.bonusCoins
-      };
-    }
-
     // 🪙 Tokens, Hero XP, and Pet Sparks are auto-issued immediately
     currentHero.coins += finalCoins;
     this.addXP(finalXP);
@@ -9407,7 +9635,8 @@ class Store {
     };
   }
 
-  completeMovementRoutine(routineId, durationMinutes = 2, posesCompleted = 4, feverBursts = 1) {
+  completeMovementRoutine(routineId, durationMinutes = 2, posesCompleted = 4, feverBursts = 1, heroId = null) {
+    if (this._isHeroMismatch(heroId)) return null;
     const routine = getMovementRoutine(routineId);
     const currentHero = this.state.selectedHero;
     const activePet = this.getActivePet();
@@ -9739,7 +9968,13 @@ class Store {
         this.state.activeBedtimeStory = null;
         for (const listener of this.heroSwitchListeners) {
           try {
-            listener({ previousHeroId, nextHeroId: hero.id, hero });
+            listener({
+              previousHeroId,
+              prevHeroId: previousHeroId,
+              nextHeroId: hero.id,
+              hero,
+              reason: 'hero_switch'
+            });
           } catch (e) {
             console.error('Hero switch listener error', e);
           }
@@ -9775,9 +10010,10 @@ class Store {
   }) {
     if (!name || !name.trim()) return;
     const resolvedDiff = ['easy', 'medium', 'hard'].includes(gameDifficulty) ? gameDifficulty : 'medium';
+    const mappedReading = difficultyToReadingLevel(resolvedDiff);
     const resolvedReading = readingLevel !== undefined
-      ? sanitizeReadingLevel(readingLevel)
-      : difficultyToReadingLevel(resolvedDiff);
+      ? sanitizeReadingLevel(readingLevel, mappedReading)
+      : mappedReading;
     const resolvedAgeBand = readingLevelToAgeBand(resolvedReading);
     const newHero = {
       id: 'hero_' + Date.now() + '_' + Math.random().toString(36).slice(2, 8),
@@ -9870,11 +10106,7 @@ class Store {
     if (hasDiffUpdate || hasReadingUpdate) {
       let syncedDiff = nextDiffCandidate;
       let syncedReading = nextReadingCandidate;
-      if (readingChanged && !diffChanged) {
-        syncedDiff = readingLevelToDifficulty(syncedReading);
-      } else if (diffChanged && !readingChanged) {
-        syncedReading = difficultyToReadingLevel(syncedDiff);
-      } else if (hasDiffUpdate && !hasReadingUpdate) {
+      if (hasDiffUpdate && !hasReadingUpdate) {
         syncedReading = difficultyToReadingLevel(syncedDiff);
       } else if (hasReadingUpdate && !hasDiffUpdate) {
         syncedDiff = readingLevelToDifficulty(syncedReading);
@@ -9957,7 +10189,7 @@ class Store {
   }
 
   // Skip first-visit onboarding while keeping hasChosenStarterPet=false so Sanctuary still prompts
-  skipOnboarding({ name, avatar, gameDifficulty, readingLevel, interests, focusHabits } = {}) {
+  skipOnboarding({ name, avatar, gameDifficulty, readingLevel, focusHabits, interests } = {}) {
     const hero = this.state.heroes.find((h) => h.id === this.state.selectedHero.id) || this.state.selectedHero;
     if (!hero) return;
     const trimmedName = typeof name === 'string' ? name.trim() : '';
@@ -10023,6 +10255,20 @@ class Store {
     if (this.state.pendingApprovals) {
       this.state.pendingApprovals = this.state.pendingApprovals.filter((p) => p.kidId !== heroId);
     }
+    const stripDeletedHeroFromTasks = (list, domain) => {
+      if (!Array.isArray(list)) return;
+      let modified = false;
+      for (const task of list) {
+        if (!task || !Array.isArray(task.heroIds) || !task.heroIds.includes(heroId)) continue;
+        const remaining = task.heroIds.filter((id) => id !== heroId);
+        if (remaining.length === 0) delete task.heroIds;
+        else task.heroIds = remaining;
+        modified = true;
+      }
+      if (modified) this.markDomainDirty(domain);
+    };
+    stripDeletedHeroFromTasks(this.state.habitIslands, 'habits');
+    stripDeletedHeroFromTasks(this.state.taskForest, 'tasks');
     this.state.heroes = this.state.heroes.filter((h) => h.id !== heroId);
     if (this.state.heroes.length === 0) {
       // Ensure there's always at least 1 hero
@@ -10318,42 +10564,6 @@ class Store {
   // already seen it yet today (so a battle retry doesn't re-nag them).
   shouldShowHygieneReminder(kidId, type) {
     return this.isHygieneReminderActive(kidId, type) && !this.hasAcknowledgedHygieneReminderToday(kidId, type);
-  }
-
-  // Puts the full-screen Floss/Mouthwash reminder prompt on screen for the
-  // active kid. `payload` is plain serializable data consumed once the kid
-  // acknowledges it -- e.g. { navTo } to continue into the AR battle for a
-  // floss reminder, or the just-finished battle's reward args for mouthwash.
-  openHygieneReminder(type, payload = null) {
-    const kidId = this.state.selectedHero?.id;
-    if (!kidId) return;
-    this.state.activeHygieneReminder = { type, kidId, payload };
-    this.notify();
-  }
-
-  closeHygieneReminder() {
-    this.state.activeHygieneReminder = null;
-    this.notify();
-  }
-
-  // Called when the kid taps "Got it!" on the reminder prompt: records
-  // today's acknowledgement so it won't reappear, then resumes whatever the
-  // reminder was blocking (entering the battle, or crediting the victory).
-  acknowledgeActiveHygieneReminder() {
-    const active = this.state.activeHygieneReminder;
-    if (!active) return;
-    const rec = this.getHygieneReminderRecord(active.kidId);
-    rec[`${active.type}AckDate`] = new Date().toDateString();
-    this.state.activeHygieneReminder = null;
-    this.saveState();
-
-    if (active.type === 'floss' && active.payload?.navTo) {
-      this.navigate(active.payload.navTo);
-    } else if (active.type === 'mouthwash' && active.payload) {
-      const { bossId, durationSec, avgCadence } = active.payload;
-      this.completeToothbrushBattle(bossId, durationSec, avgCadence);
-    }
-    this.notify();
   }
 
   toggleLiveRexModal(forceOpen) {
@@ -10761,7 +10971,29 @@ class Store {
     this.saveState();
   }
 
-  _buildStarterHero({ id, name, avatar, color = '#2ecc71' }) {
+  _buildStarterHero({
+    id,
+    name,
+    avatar,
+    color = '#2ecc71',
+    gameDifficulty = 'medium',
+    readingLevel,
+    focusHabits,
+    interests = [],
+    petId = null,
+    hasCompletedOnboarding = false,
+    onboardingProfileConfigured = true,
+    onboardingTierConfigured = false
+  }) {
+    const safeDifficulty = ['easy', 'medium', 'hard'].includes(gameDifficulty) ? gameDifficulty : 'medium';
+    const mappedReading = difficultyToReadingLevel(safeDifficulty);
+    const safeReadingLevel = readingLevel !== undefined
+      ? sanitizeReadingLevel(readingLevel, mappedReading)
+      : mappedReading;
+    const safeFocusHabits = sanitizeFocusHabits(focusHabits);
+    const safeInterests = sanitizeInterests(interests);
+    const resolvedPetId = petId ? String(petId) : null;
+
     return {
       id,
       name: (name || 'Little Hero').trim() || 'Little Hero',
@@ -10779,15 +11011,18 @@ class Store {
       petSparkMap: {},
       streak: 1,
       stars: 0,
-      activePetId: null,
-      unlockedPetIds: [],
-      hasChosenStarterPet: false,
-      hasCompletedOnboarding: false,
+      activePetId: resolvedPetId,
+      unlockedPetIds: resolvedPetId ? [resolvedPetId] : [],
+      hasChosenStarterPet: Boolean(resolvedPetId),
+      hasCompletedOnboarding: Boolean(hasCompletedOnboarding),
       onboardingStage: 'first_quest',
-      onboardingProfileConfigured: true,
-      onboardingTierConfigured: false,
+      onboardingProfileConfigured: Boolean(onboardingProfileConfigured),
+      onboardingTierConfigured: Boolean(onboardingTierConfigured),
       habitatSlots: 1,
-      gameDifficulty: 'medium',
+      gameDifficulty: safeDifficulty,
+      readingLevel: safeReadingLevel,
+      focusHabits: safeFocusHabits,
+      interests: safeInterests,
       equippedProfileTheme: 'theme_dragon_emerald',
       unlockedThemes: ['theme_dragon_emerald'],
       equippedGear: {},
@@ -10833,10 +11068,24 @@ class Store {
   /**
    * Initialize a fresh, isolated household for a verified parent user.
    * Accepts either `children` (1 to 4 child profile objects `{ name, avatar }`)
-   * or legacy single-child `{ childName, avatar }`. Generates a unique 13-char
-   * sync code (HERO-XXXXXXXX) and transitions to the post-setup `handoff` step.
+   * or legacy single-child `{ childName, avatar }`, plus optional unified
+   * personalization fields (`gameDifficulty`, `readingLevel`, `focusHabits`,
+   * `interests`, `petId`). Generates a unique 13-char sync code (HERO-XXXXXXXX)
+   * and transitions to the post-setup `handoff` step.
    */
-  async initNewHousehold({ familyName, childName, avatar, children, parentUser }) {
+  async initNewHousehold({
+    familyName,
+    childName,
+    avatar,
+    children,
+    parentUser,
+    gameDifficulty,
+    readingLevel,
+    focusHabits,
+    interests = [],
+    petId,
+    hasCompletedOnboarding
+  }) {
     const randomCode = generateHouseholdCode(8);
     const user = parentUser || this.state.household?.parentUser;
 
@@ -10872,13 +11121,37 @@ class Store {
       });
     }
 
+    const hasExplicitPet = petId !== undefined && petId !== null && String(petId).trim() !== '';
+    const isUnifiedSetupComplete = hasCompletedOnboarding !== undefined
+      ? Boolean(hasCompletedOnboarding)
+      : hasExplicitPet;
+    const safeDifficulty = ['easy', 'medium', 'hard'].includes(gameDifficulty) ? gameDifficulty : 'medium';
+    const mappedReading = difficultyToReadingLevel(safeDifficulty);
+    const safeReadingLevel = readingLevel !== undefined
+      ? sanitizeReadingLevel(readingLevel, mappedReading)
+      : mappedReading;
+    const safeFocusHabits = sanitizeFocusHabits(focusHabits);
+    const safeInterests = sanitizeInterests(interests);
+    const safePetId = hasExplicitPet
+      ? String(petId)
+      : (isUnifiedSetupComplete ? String(PETS_DATABASE[0]?.id || '1') : null);
+    const tierConfigured = Boolean(gameDifficulty !== undefined || isUnifiedSetupComplete);
+
     const heroPalette = ['#2ecc71', '#38bdf8', '#f59e0b', '#a855f7'];
     const createdHeroes = normalizedChildren.slice(0, 4).map((child, idx) =>
       this._buildStarterHero({
         id: `hero_${idx + 1}`,
         name: child.name,
         avatar: child.avatar,
-        color: heroPalette[idx % heroPalette.length]
+        color: heroPalette[idx % heroPalette.length],
+        gameDifficulty: safeDifficulty,
+        readingLevel: safeReadingLevel,
+        focusHabits: safeFocusHabits,
+        interests: safeInterests,
+        petId: safePetId,
+        hasCompletedOnboarding: isUnifiedSetupComplete,
+        onboardingProfileConfigured: true,
+        onboardingTierConfigured: tierConfigured
       })
     );
 
@@ -10905,57 +11178,13 @@ class Store {
     this.markDomainDirty('task_logs');
     this.markDomainDirty('habits');
 
-    // Clean starter habits (Dentist & Parent Approved)
-    this.state.habitIslands = [
-      {
-        id: 'brush_teeth_am',
-        title: 'Morning Toothbrush Quest',
-        subtitle: '2 min brush to banish morning sugar bugs',
-        icon: 'clean_hands',
-        points: 1,
-        tokens: 15,
-        type: 'hygiene',
-        category: 'hygiene',
-        targetPerDay: 1,
-        timeWindow: 'morning'
-      },
-      {
-        id: 'brush_teeth_pm',
-        title: 'Nighttime Toothbrush Quest',
-        subtitle: 'Defeat the Plaque Monster before bed',
-        icon: 'bedtime',
-        points: 1,
-        tokens: 15,
-        type: 'hygiene',
-        category: 'hygiene',
-        targetPerDay: 1,
-        timeWindow: 'evening'
-      },
-      {
-        id: 'clean_toys',
-        title: 'Tidy Toys & Hero Base',
-        subtitle: 'Put toys in bins and make bed neat',
-        icon: 'toys',
-        points: 2,
-        tokens: 20,
-        type: 'responsibility',
-        category: 'chores',
-        targetPerDay: 1,
-        timeWindow: 'anytime'
-      },
-      {
-        id: 'drink_water',
-        title: 'Hero Hydration Power-Up',
-        subtitle: 'Drink a glass of water to recharge energy',
-        icon: 'water_drop',
-        points: 1,
-        tokens: 10,
-        type: 'health',
-        category: 'health',
-        targetPerDay: 3,
-        timeWindow: 'anytime'
-      }
-    ];
+    if (this.state.parentSettings && typeof this.state.parentSettings === 'object' && safeFocusHabits.length > 0) {
+      this.state.parentSettings.focusAreas = [...safeFocusHabits];
+    }
+
+    // Build starter habits tailored to selected focusHabits (with dentist & parent-approved fallback)
+    const { buildStarterHabitIslands } = await import('../../shared/heroPersonalizationPresets.js');
+    this.state.habitIslands = buildStarterHabitIslands(safeFocusHabits);
 
     this.state.isPreviewMode = false;
     this.state.previewSignUpPrompt = null;
@@ -11360,7 +11589,6 @@ class Store {
         'petSelectionModal',
         'rewardModal',
         'mysterySurprise',
-        'activeHygieneReminder',
         'activeUnboxingCrateId',
         'activeDrawer',
         'devices',
@@ -12370,7 +12598,18 @@ class Store {
       this.state.taskForest = cloudData.taskForest;
     }
     if (cloudData.habitIslands && Array.isArray(cloudData.habitIslands)) {
-      this.state.habitIslands = cloudData.habitIslands;
+      this.state.habitIslands = cloudData.habitIslands.map((h) => {
+        if (!h) return h;
+        const copy = { ...h };
+        if (copy.coins === undefined && copy.tokens !== undefined) {
+          const migratedCoins = Number(copy.tokens);
+          if (Number.isFinite(migratedCoins)) copy.coins = migratedCoins;
+        }
+        if (copy.desc === undefined && copy.subtitle) {
+          copy.desc = copy.subtitle;
+        }
+        return copy;
+      });
     }
     if (cloudData.realLifeRewards && Array.isArray(cloudData.realLifeRewards)) {
       this.state.realLifeRewards = cloudData.realLifeRewards;
@@ -15709,7 +15948,8 @@ class Store {
   // PHASE 3: AUTHORITATIVE LEDGER & PER-KID HQ HELPERS
   // =========================================================================
 
-  awardDancePartyRewards(coins, sourceKey = 'dance_party') {
+  awardDancePartyRewards(coins, sourceKey = 'dance_party', heroId = null) {
+    if (this._isHeroMismatch(heroId)) return null;
     const amt = Math.trunc(Number(coins) || 0);
     if (amt <= 0) return null;
     const hero = this.getSelectedHero() || this.state.selectedHero;
@@ -15731,7 +15971,8 @@ class Store {
     });
   }
 
-  awardWorldMapRewards(coins, xp, sourceKey = 'world_map') {
+  awardWorldMapRewards(coins, xp, sourceKey = 'world_map', heroId = null) {
+    if (this._isHeroMismatch(heroId)) return null;
     const c = Math.trunc(Number(coins) || 0);
     const x = Math.trunc(Number(xp) || 0);
     const hero = this.getSelectedHero() || this.state.selectedHero;
