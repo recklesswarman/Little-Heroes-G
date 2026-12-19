@@ -1658,6 +1658,7 @@ assert(fullDashHtml.includes('+25 Tokens') && fullDashHtml.includes('+10 Points'
 
 // Verify starter dashboard mode also escapes habit/task ids, icons, coins, and points
 store.state.household = { ...(store.state.household || {}), onboardingStage: 'first_quest' };
+if (store.state.selectedHero) store.state.selectedHero.onboardingStage = 'first_quest';
 store.state.habitIslands = canaryCloudState.habitIslands;
 store.state.taskForest = canaryCloudState.taskForest;
 const starterDashHtml = renderDashboardView();
@@ -1677,7 +1678,7 @@ assert(!/\sonerror\s*=/i.test(starterDashHtml), 'Starter DashboardView has no in
 
 // Verify null/undefined fields retain safe fallback defaults
 store.state.household = { ...(store.state.household || {}), onboardingStage: 'completed' };
-store.state.selectedHero = { ...canaryHero, screenTimeLockMessage: undefined };
+store.state.selectedHero = { ...canaryHero, onboardingStage: 'completed', screenTimeLockMessage: undefined };
 store.state.habitIslands = [{ id: 'h_fallback', title: 'Fallback Habit', desc: 'Desc', icon: null, coins: undefined, points: 0 }];
 store.state.taskForest = [{ id: 't_fallback', title: 'Fallback Task', desc: 'Desc', icon: undefined, timeWindow: null, coins: 0, points: null }];
 store.state.heroAiQuestsMap = {
