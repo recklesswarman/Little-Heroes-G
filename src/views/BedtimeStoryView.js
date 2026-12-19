@@ -12,7 +12,7 @@ import { Sound } from '../audio/sfx.js';
 import { wrapTappableWords, attachWordHelper } from '../services/wordHelperService.js';
 import { escapeHtml } from '../utils/escapeHtml.js';
 import { safeImageUrl } from '../utils/safeImageUrl.js';
-import { renderToggleButton } from '../utils/ariaControls.js';
+import { renderToggleButton, renderToggleGroup } from '../utils/ariaControls.js';
 import { renderFormField } from '../utils/formFieldHelpers.js';
 
 import { BEDTIME_REALMS, BEDTIME_MORALS, CONSTELLATION_STICKERS, getBedtimeRealm, generateFallbackSvg } from '../data/bedtimeStoryData.js';
@@ -447,20 +447,28 @@ function renderSanctuaryHub(library, sanctuary, hero, pet, availableMorals) {
           </div>
 
           <!-- Dual Narration Toggle -->
-          <div class="flex items-center gap-1.5 bg-surface-container-lowest p-1.5 rounded-2xl border border-surface-container-highest self-start sm:self-auto flex-wrap">
-            <button id="toggle-narration-rex" class="px-3 py-1.5 rounded-xl text-xs font-headline font-black flex items-center gap-1.5 transition-all min-h-[36px] ${
-              narrationMode === 'rex' ? 'bg-[#00d2d3] text-black' : 'text-slate-400 hover:text-white'
-            }">
-              <span>🦖</span>
-              <span>Rex Narrates</span>
-            </button>
-            <button id="toggle-narration-parent" class="px-3 py-1.5 rounded-xl text-xs font-headline font-black flex items-center gap-1.5 transition-all min-h-[36px] ${
-              narrationMode === 'parent' ? 'bg-[#ffb961] text-black' : 'text-slate-400 hover:text-white'
-            }">
-              <span>📖</span>
-              <span>Parent Read Aloud</span>
-            </button>
-          </div>
+          ${renderToggleGroup({
+            ariaLabel: 'Story narration mode',
+            className: 'flex items-center gap-1.5 bg-surface-container-lowest p-1.5 rounded-2xl border border-surface-container-highest self-start sm:self-auto flex-wrap',
+            items: [
+              {
+                id: 'toggle-narration-rex',
+                pressed: narrationMode === 'rex',
+                className: `px-3 py-1.5 rounded-xl text-xs font-headline font-black flex items-center gap-1.5 transition-all min-h-[36px] ${
+                  narrationMode === 'rex' ? 'bg-[#00d2d3] text-black' : 'text-slate-400 hover:text-white'
+                }`,
+                content: '<span>🦖</span><span>Rex Narrates</span>'
+              },
+              {
+                id: 'toggle-narration-parent',
+                pressed: narrationMode === 'parent',
+                className: `px-3 py-1.5 rounded-xl text-xs font-headline font-black flex items-center gap-1.5 transition-all min-h-[36px] ${
+                  narrationMode === 'parent' ? 'bg-[#ffb961] text-black' : 'text-slate-400 hover:text-white'
+                }`,
+                content: '<span>📖</span><span>Parent Read Aloud</span>'
+              }
+            ]
+          })}
         </div>
 
         <!-- 1. REALM SELECTION (4 CANONICAL REALMS - 2x2 on Mobile, 4x1 on Desktop) -->
@@ -468,15 +476,20 @@ function renderSanctuaryHub(library, sanctuary, hero, pet, availableMorals) {
           <label class="block text-xs font-headline font-black uppercase text-slate-300 tracking-wider mb-2.5">
             1. Select Fantasy Realm:
           </label>
-          <div class="grid grid-cols-2 lg:grid-cols-4 gap-2.5 sm:gap-3">
-            ${BEDTIME_REALMS.map((realm) => {
+          ${renderToggleGroup({
+            ariaLabel: 'Fantasy realm',
+            className: 'grid grid-cols-2 lg:grid-cols-4 gap-2.5 sm:gap-3',
+            items: BEDTIME_REALMS.map((realm) => {
               const isSelected = realm.id === selectedRealmId;
-              return `
-                <button data-select-realm="${realm.id}" class="group text-left p-3 sm:p-4 rounded-2xl border-2 transition-all cursor-pointer relative overflow-hidden ${
+              return {
+                pressed: isSelected,
+                dataAttrs: { 'data-select-realm': realm.id },
+                className: `group text-left p-3 sm:p-4 rounded-2xl border-2 transition-all cursor-pointer relative overflow-hidden ${
                   isSelected
                     ? 'border-[#00d2d3] bg-[#0c2233] shadow-[0_0_20px_rgba(0,210,211,0.25)]'
                     : 'border-surface-container-highest bg-[#07131d] hover:border-slate-500'
-                }">
+                }`,
+                content: `
                   <div class="flex items-center justify-between mb-2">
                     <span class="text-2xl">${realm.emoji}</span>
                     ${renderIcon(isSelected ? 'radio_button_checked' : 'radio_button_unchecked', { className: `text-sm ${isSelected ? 'text-[#00d2d3]' : 'text-slate-500'}` })}
@@ -487,10 +500,10 @@ function renderSanctuaryHub(library, sanctuary, hero, pet, availableMorals) {
                   <p class="text-[10px] sm:text-[11px] text-slate-400 mt-0.5 line-clamp-2">
                     ${realm.subtitle}
                   </p>
-                </button>
-              `;
-            }).join('')}
-          </div>
+                `
+              };
+            })
+          })}
         </div>
 
         <!-- 2. 30-DAY NON-REPEATING MORAL WHEEL -->
@@ -504,15 +517,20 @@ function renderSanctuaryHub(library, sanctuary, hero, pet, availableMorals) {
               <span>30-Day Anti-Repetition Active</span>
             </span>
           </div>
-          <div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2 sm:gap-2.5">
-            ${availableMorals.map((moral) => {
+          ${renderToggleGroup({
+            ariaLabel: "Today's bedtime moral",
+            className: 'grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2 sm:gap-2.5',
+            items: availableMorals.map((moral) => {
               const isChosen = moral.id === selectedMoralId;
-              return `
-                <button data-select-moral="${moral.id}" class="p-2.5 sm:p-3 rounded-2xl border-2 text-left transition-all cursor-pointer ${
+              return {
+                pressed: isChosen,
+                dataAttrs: { 'data-select-moral': moral.id },
+                className: `p-2.5 sm:p-3 rounded-2xl border-2 text-left transition-all cursor-pointer ${
                   isChosen
                     ? 'border-[#ffb961] bg-[#1a2318] shadow-md'
                     : 'border-surface-container-highest bg-[#07131d] hover:border-slate-500'
-                }">
+                }`,
+                content: `
                   <div class="flex items-center justify-between mb-1.5">
                     <span class="text-xl">${moral.emoji}</span>
                     ${renderIcon(isChosen ? 'check_circle' : 'circle', { className: `text-xs ${isChosen ? 'text-[#ffb961]' : 'text-slate-600'}` })}
@@ -523,10 +541,10 @@ function renderSanctuaryHub(library, sanctuary, hero, pet, availableMorals) {
                   <p class="text-[10px] text-slate-400 line-clamp-2 mt-1">
                     ${moral.tagline}
                   </p>
-                </button>
-              `;
-            }).join('')}
-          </div>
+                `
+              };
+            })
+          })}
         </div>
 
         <!-- 3. FROM TODAY'S ADVENTURES (SELECTABLE STORY CHIPS) -->
@@ -677,15 +695,21 @@ function renderStoryStage(session, pet, hero) {
         <!-- Progress Dots & Auto-Read / Auto-Advance Badge -->
         <div class="flex items-center gap-2 shrink-0">
           <!-- Hands-Free Auto-Read Mode Toggle Button -->
-          <button id="toggle-autoread-btn" class="px-2.5 py-1 sm:px-3 sm:py-1.5 rounded-xl border text-[10px] sm:text-xs font-black flex items-center gap-1.5 transition-all cursor-pointer ${
-            isAutoRead
-              ? 'bg-[#00d2d3]/20 text-[#00d2d3] border-[#00d2d3]/60 shadow-[0_0_10px_rgba(0,210,211,0.25)]'
-              : 'bg-[#0f2334] text-slate-400 border-surface-container-highest hover:text-white'
-          }" title="Toggle Hands-Free Auto-Read All 4 Chapters">
+          ${renderToggleButton({
+            id: 'toggle-autoread-btn',
+            pressed: isAutoRead,
+            title: 'Toggle Hands-Free Auto-Read All 4 Chapters',
+            className: `px-2.5 py-1 sm:px-3 sm:py-1.5 rounded-xl border text-[10px] sm:text-xs font-black flex items-center gap-1.5 transition-all cursor-pointer ${
+              isAutoRead
+                ? 'bg-[#00d2d3]/20 text-[#00d2d3] border-[#00d2d3]/60 shadow-[0_0_10px_rgba(0,210,211,0.25)]'
+                : 'bg-[#0f2334] text-slate-400 border-surface-container-highest hover:text-white'
+            }`,
+            content: `
             ${renderIcon('auto_mode', { className: 'text-xs sm:text-sm' })}
             <span class="hidden xs:inline">${isAutoRead ? 'Auto-Read: ON' : 'Auto-Read: OFF'}</span>
             <span class="xs:hidden">${isAutoRead ? 'Auto: ON' : 'Auto: OFF'}</span>
-          </button>
+          `
+          })}
 
           <div class="flex items-center gap-1 sm:gap-1.5">
             ${Array.from({ length: totalActs }, (_, i) => i + 1).map(step => `
@@ -905,9 +929,15 @@ function renderBookshelfLibrary(library) {
         <div class="bg-[#09141e] border-2 border-surface-container-highest rounded-3xl p-5 text-left flex flex-col gap-3">
           <div class="flex items-center justify-between">
             <h3 class="font-headline font-black text-base text-white">${escapeHtml(act.title || `Chapter ${currentSavedActIndex + 1}`)}</h3>
-            <button data-toggle-fav="${escapeHtml(readingSavedStory.id)}" class="text-sm ${readingSavedStory.isFavorite ? 'text-[#ffb961]' : 'text-slate-500'}">
-              ${readingSavedStory.isFavorite ? '★ Favorited' : '☆ Favorite'}
-            </button>
+            ${renderToggleButton({
+              pressed: Boolean(readingSavedStory.isFavorite),
+              dataAttrs: { 'data-toggle-fav': readingSavedStory.id },
+              ariaLabel: readingSavedStory.isFavorite
+                ? `Remove ${readingSavedStory.title || 'story'} from favorites`
+                : `Add ${readingSavedStory.title || 'story'} to favorites`,
+              className: `text-sm ${readingSavedStory.isFavorite ? 'text-[#ffb961]' : 'text-slate-500'}`,
+              content: readingSavedStory.isFavorite ? '★ Favorited' : '☆ Favorite'
+            })}
           </div>
           <div data-story-words>${renderStoryBlocks(act)}</div>
           ${act.childChoice ? `
@@ -940,18 +970,28 @@ function renderBookshelfLibrary(library) {
         
         <div class="flex items-center gap-2">
           <!-- Filter Tabs -->
-          <div class="bg-[#09141e] p-1 rounded-xl border border-surface-container-highest flex items-center gap-1">
-            <button id="filter-bookshelf-all" class="px-3 py-1 rounded-lg text-xs font-bold ${
-              activeBookshelfFilter === 'all' ? 'bg-[#00d2d3] text-black' : 'text-slate-400'
-            }">
-              All (${library.length})
-            </button>
-            <button id="filter-bookshelf-favs" class="px-3 py-1 rounded-lg text-xs font-bold ${
-              activeBookshelfFilter === 'favorites' ? 'bg-[#ffb961] text-black' : 'text-slate-400'
-            }">
-              Favorites ⭐
-            </button>
-          </div>
+          ${renderToggleGroup({
+            ariaLabel: 'Filter bedtime bookshelf',
+            className: 'bg-[#09141e] p-1 rounded-xl border border-surface-container-highest flex items-center gap-1',
+            items: [
+              {
+                id: 'filter-bookshelf-all',
+                pressed: activeBookshelfFilter === 'all',
+                className: `px-3 py-1 rounded-lg text-xs font-bold ${
+                  activeBookshelfFilter === 'all' ? 'bg-[#00d2d3] text-black' : 'text-slate-400'
+                }`,
+                content: `All (${library.length})`
+              },
+              {
+                id: 'filter-bookshelf-favs',
+                pressed: activeBookshelfFilter === 'favorites',
+                className: `px-3 py-1 rounded-lg text-xs font-bold ${
+                  activeBookshelfFilter === 'favorites' ? 'bg-[#ffb961] text-black' : 'text-slate-400'
+                }`,
+                content: 'Favorites ⭐'
+              }
+            ]
+          })}
 
           <button id="bookshelf-new-adventure-btn" class="px-3.5 py-1.5 rounded-xl bg-primary-container text-black font-headline font-black text-xs flex items-center gap-1.5 active:scale-95 shadow-sm">
             ${renderIcon('add', { className: 'text-sm' })}
@@ -994,9 +1034,15 @@ function renderBookshelfLibrary(library) {
                       <span>${escapeHtml(story.realmEmoji || '📖')}</span>
                       <span>${escapeHtml(story.realmName || 'Adventure')}</span>
                     </span>
-                    <button data-toggle-fav="${escapedStoryId}" class="text-base ${story.isFavorite ? 'text-[#ffb961]' : 'text-slate-600 hover:text-slate-400'}">
-                      ${story.isFavorite ? '★' : '☆'}
-                    </button>
+                    ${renderToggleButton({
+                      pressed: Boolean(story.isFavorite),
+                      dataAttrs: { 'data-toggle-fav': story.id },
+                      ariaLabel: story.isFavorite
+                        ? `Remove ${story.title || 'story'} from favorites`
+                        : `Add ${story.title || 'story'} to favorites`,
+                      className: `text-base ${story.isFavorite ? 'text-[#ffb961]' : 'text-slate-600 hover:text-slate-400'}`,
+                      content: `<span aria-hidden="true">${story.isFavorite ? '★' : '☆'}</span>`
+                    })}
                   </div>
 
                   <h3 class="font-headline font-black text-sm text-white leading-tight">
