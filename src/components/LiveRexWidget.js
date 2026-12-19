@@ -8,7 +8,7 @@
 // 4. Strict Explorer Palette compliance (zero pink or purple).
 
 import { store } from '../state/store.js';
-import { escapeHtml } from '../utils/escapeHtml.js';
+import { sanitizeCustomVoiceLines } from '../state/petProfileResolver.js';
 import { speakCompanion, isRexSpeaking, unlockVoiceAudio, warmUpVoiceEngine, prewarmPhrasesAudio } from '../services/voiceService.js';
 import { Sound } from '../audio/sfx.js';
 import {
@@ -17,7 +17,7 @@ import {
   getActivePetSkeletalInstance
 } from './PetSkeletalFaceViewer.js';
 import { renderIcon } from '../utils/icon.js';
-import { COMPANION_DOCK_HIDDEN_VIEWS, shouldShowDockedCompanion, DOCKED_COMPANION_BTN_SIZE } from './liveRexShell.js';
+import { COMPANION_DOCK_HIDDEN_VIEWS, shouldShowDockedCompanion, renderDockedCompanionButton } from './liveRexShell.js';
 
 let lastTapTimestamp = 0;
 let reactionCounter = 0;
@@ -114,55 +114,21 @@ export function renderLiveRexWidget() {
   const liveRex = state.liveRex || {};
   const isSpeaking = Boolean(liveRex.isSpeaking) || isRexSpeaking();
   const activePet = store.getActivePet?.() || { id: 'rex', name: 'Rex the Dino', emoji: '🦖' };
-  const petName = escapeHtml(activePet.name || 'Rex the Dino');
   const petId = String(activePet.id || 'rex');
-  const btnSizeClass = DOCKED_COMPANION_BTN_SIZE;
 
-  return `
-    <button
-      id="live-rex-floating-btn"
-      type="button"
-      aria-label="Tap ${petName} for a hero cheer"
-      title="Tap ${petName}"
-      class="relative ${btnSizeClass} rounded-full bg-[#09141e] border-2 ${
-        isSpeaking
-          ? 'border-[#00d2d3] ring-2 ring-[#10b981]/60 shadow-[0_0_16px_rgba(0,210,211,0.65)] scale-105'
-          : 'border-[#10b981] hover:border-[#00d2d3] shadow-[0_3px_10px_rgba(0,0,0,0.45)] hover:scale-105'
-      } flex items-center justify-center p-0.5 transition-all duration-200 active:scale-95 cursor-pointer group shrink-0 select-none"
-    >
-      <!-- Animated Aura Ripples (Visual Response Indicator - Zero Text Bubble) -->
-      <span
-        id="live-rex-speaking-rings"
-        class="absolute -inset-1 rounded-full border-2 border-[#00d2d3] pointer-events-none transition-opacity duration-200 ${
-          isSpeaking ? 'opacity-90 animate-ping' : 'opacity-0'
-        }"
-      ></span>
-
-      <!-- Animated Procedural Skeletal Companion Face -->
-      <div class="w-full h-full rounded-full overflow-hidden flex items-center justify-center bg-[#0f2334] pointer-events-none">
-        ${renderPetSkeletalFaceViewer({
-          canvasId: 'floating-mascot-skeletal-canvas',
-          petId,
-          width: 40,
-          height: 40,
-          isInteractive: false,
-          className: 'w-full h-full pointer-events-none'
-        })}
-      </div>
-
-      <!-- Subtle Audio Motion Badge -->
-      <div
-        id="live-rex-status-badge"
-        class="absolute -bottom-0.5 -right-0.5 w-4 h-4 rounded-full flex items-center justify-center shadow-md border border-[#09141e] pointer-events-none transition-all ${
-          isSpeaking
-            ? 'bg-[#00d2d3] text-slate-950 animate-bounce'
-            : 'bg-[#10b981] text-slate-950 group-hover:bg-[#ffb961]'
-        }"
-      >
-        ${renderIcon(isSpeaking ? 'volume_up' : 'pets', { style: 'font-size: 10px; line-height: 1;' })}
-      </div>
-    </button>
-  `;
+  return renderDockedCompanionButton({
+    petName: activePet.name,
+    faceHtml: renderPetSkeletalFaceViewer({
+      canvasId: 'floating-mascot-skeletal-canvas',
+      petId,
+      pet: activePet,
+      width: 40,
+      height: 40,
+      isInteractive: false,
+      className: 'w-full h-full pointer-events-none'
+    }),
+    isSpeaking
+  });
 }
 
 function syncFloatingWidgetVisualState(speaking) {
@@ -212,6 +178,7 @@ export function attachLiveRexWidgetListeners() {
 
   // 1. Mount skeletal face rig on the floating companion disc
   const rig = initPetSkeletalFaceViewer('floating-mascot-skeletal-canvas', {
+    pet: activePet,
     petId: activePetId,
     isInteractive: false
   });
@@ -221,7 +188,9 @@ export function attachLiveRexWidgetListeners() {
 
   // 2. Initialize voice engine & pre-cache all preset/custom phrases for the active pet
   warmUpVoiceEngine();
-  const phrases = (store.getCompanionPhrases?.() || []).map((p) => p.text).filter(Boolean);
+  const basePhrases = (store.getCompanionPhrases?.() || []).map((p) => p.text).filter(Boolean);
+  const customPhrases = activePet?.isCustom ? sanitizeCustomVoiceLines(activePet.customVoiceLines) : [];
+  const phrases = [...customPhrases, ...basePhrases];
   const sig = `${activePetId}:${phrases.length}`;
   if (sig !== prewarmedPetSignature && phrases.length > 0) {
     prewarmedPetSignature = sig;

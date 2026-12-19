@@ -16,6 +16,12 @@ import { store } from '../state/store.js';
 import { DINO_WORKOUTS } from '../data/petsData.js';
 import { Sound } from '../audio/sfx.js';
 import { isLocalVoiceAvailable, fetchLocalSpeechUrl } from './localVoiceService.js';
+import {
+  resolveCustomPet,
+  getCustomPetVoiceKey,
+  normalizePetArchetype,
+  sanitizeCustomText
+} from '../state/petProfileResolver.js';
 import { reportError, ignoreExpectedError } from './telemetryService.js';
 
 // Default voice timeout contract
@@ -697,6 +703,20 @@ export function selectPreferredVoice(voicesOrPreferred = 'daniel', maybePreferre
  * Gets voice parameters for the given pet companion
  */
 export function getCompanionVoiceParams(petId = 'rex') {
+  const customPet = resolveCustomPet(petId, store?.getState?.()?.customPets || null);
+  if (customPet) {
+    const archetype = normalizePetArchetype(customPet);
+    const voiceKey = getCustomPetVoiceKey(customPet);
+    const baseProfile = COMPANION_VOICE_PROFILES[voiceKey] || COMPANION_VOICE_PROFILES.rex;
+    return {
+      ...baseProfile,
+      id: String(customPet.id),
+      key: String(customPet.id),
+      name: sanitizeCustomText(customPet.name, 80) || baseProfile.name,
+      archetype,
+      isCustom: true
+    };
+  }
   const raw = String(petId || 'rex').toLowerCase().trim();
   const normId = raw.replace(/\s+/g, '_');
   const canonicalKey = normalizePetKey(normId);

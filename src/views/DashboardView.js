@@ -243,7 +243,7 @@ export function renderDashboardView() {
   const xpCurrent = Number(hero?.xp) || 0;
   const xpNext = Number(hero?.xpNext) || 100;
   const xpPercent = Math.min(100, Math.max(0, (xpCurrent / xpNext) * 100));
-  const activeExpeditions = state.activeExpeditions || [];
+  const activeExpeditions = Array.isArray(hero?.activeExpeditions) ? hero.activeExpeditions : (state.activeExpeditions || []);
 
   // Consolidated contextual alerts (rendered only when at least one alert is active)
   const activeAlerts = [];
@@ -1475,6 +1475,16 @@ export function attachDashboardListeners() {
   });
 
   // Chore Photo Proof Modal Triggers
+  const openChorePhotoProof = (item) => {
+    const loadModal = import('../components/ChorePhotoProofModal.js');
+    const loadCss = import.meta.env
+      ? import('../styles/chorePhotoProofModal.css').catch(() => {})
+      : Promise.resolve();
+    Promise.all([loadModal, loadCss])
+      .then(([{ chorePhotoProofModal }]) => chorePhotoProofModal.open(item))
+      .catch((err) => console.warn('Failed to open chore photo modal:', err));
+  };
+
   document.querySelectorAll('.task-proof-btn').forEach((btn) => {
     btn.addEventListener('click', (e) => {
       e.stopPropagation();
@@ -1482,9 +1492,7 @@ export function attachDashboardListeners() {
       const task = store.getState().taskForest.find((t) => t.id === taskId);
       if (task) {
         Sound.click();
-        import('../components/ChorePhotoProofModal.js')
-          .then(({ chorePhotoProofModal }) => chorePhotoProofModal.open(task))
-          .catch((err) => console.warn('Failed to open chore photo modal:', err));
+        openChorePhotoProof(task);
       }
     });
   });
@@ -1496,9 +1504,7 @@ export function attachDashboardListeners() {
       const habit = store.getState().habitIslands.find((h) => h.id === habitId);
       if (habit) {
         Sound.click();
-        import('../components/ChorePhotoProofModal.js')
-          .then(({ chorePhotoProofModal }) => chorePhotoProofModal.open(habit))
-          .catch((err) => console.warn('Failed to open chore photo modal:', err));
+        openChorePhotoProof(habit);
       }
     });
   });
