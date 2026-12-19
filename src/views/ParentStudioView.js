@@ -1,5 +1,7 @@
 import { store } from '../state/store.js';
 import { Sound } from '../audio/sfx.js';
+import { sensorPermissionService } from '../services/sensorPermissionService.js';
+import { renderPermissionPrimerCard } from '../components/PermissionPrimerCard.js';
 import { escapeHtml } from '../utils/escapeHtml.js';
 import { HABIT_COINS, COINS } from '../utils/userCopy.js';
 import { safeImageUrl } from '../utils/safeImageUrl.js';
@@ -168,6 +170,8 @@ let isRecordingVoice = false;
 let studioUploadedImageBase64 = null;
 let isChildEyePreviewOpen = false;
 let studioSpeechRecognition = null;
+let studioVoicePermissionMode = null; // null | 'primer' | 'denied' | 'not_found' | 'busy' | 'unsupported'
+let studioVoicePermissionError = null;
 
 // World Stash & 3D Landmark Studio State
 let studioWorldStashMode = 'landmark'; // 'landmark', 'mystery_stash'
@@ -470,6 +474,44 @@ export function renderParentStudioContent() {
               </button>
 
             </div>
+            ${studioVoicePermissionMode ? (() => {
+              if (studioVoicePermissionMode === 'primer') {
+                return renderPermissionPrimerCard({
+                  id: 'studio-voice-permission-card',
+                  mode: 'primer',
+                  badgeIcon: 'mic',
+                  title: 'Use Microphone to Dictate Ideas?',
+                  description: 'Speak your prop idea out loud to fill the prompt box. Your family audio stays private.',
+                  compact: true,
+                  primaryAction: {
+                    id: 'studio-voice-allow-btn',
+                    label: 'Allow Microphone',
+                    icon: 'mic'
+                  },
+                  secondaryAction: {
+                    id: 'studio-voice-type-btn',
+                    label: 'Type idea instead',
+                    icon: 'edit'
+                  }
+                });
+              }
+              const copy = studioVoicePermissionError || sensorPermissionService.getSensorErrorCopy(studioVoicePermissionMode, 'Microphone');
+              return renderPermissionPrimerCard({
+                id: 'studio-voice-permission-card',
+                mode: copy.kind,
+                badgeIcon: copy.kind === 'denied' ? 'mic_off' : 'shield',
+                title: copy.title,
+                description: copy.steps && copy.steps.length > 0 ? '' : copy.message,
+                steps: copy.steps || [],
+                compact: true,
+                primaryAction: copy.canRetry
+                  ? { id: 'studio-voice-retry-btn', label: 'Try Again', icon: 'refresh' }
+                  : { id: 'studio-voice-type-btn', label: 'Type idea instead', icon: 'edit' },
+                secondaryAction: copy.canRetry
+                  ? { id: 'studio-voice-type-btn', label: 'Type idea instead', icon: 'edit' }
+                  : null
+              });
+            })() : ''}
             ${studioGenerateError ? `
               <div role="alert" class="flex items-center justify-between gap-2 text-xs font-bold text-error bg-error/10 border border-error/30 rounded-xl px-3 py-2">
                 <span>${escapeHtml(studioGenerateError)}</span>
@@ -2896,6 +2938,65 @@ export function attachParentStudioListeners() {
     });
 
     // Say the idea out loud (button only exists when the browser supports it).
+    function startStudioVoiceRecognition() {
+      const Rec = typeof window !== 'undefined' ? (window.SpeechRecognition || window.webkitSpeechRecognition) : null;
+      if (!Rec) {
+        studioVoicePermissionMode = 'unsupported';
+        studioVoicePermissionError = sensorPermissionService.getSensorErrorCopy('unsupported', 'Microphone');
+        isRecordingVoice = false;
+        store.notify();
+        return;
+      }
+      studioVoicePermissionMode = null;
+      studioVoicePermissionError = null;
+      const rec = new Rec();
+      studioSpeechRecognition = rec;
+      rec.lang = 'en-US';
+      rec.interimResults = false;
+      rec.maxAlternatives = 1;
+      rec.onstart = () => {
+        sensorPermissionService.recordGrant('microphone');
+      };
+      rec.onresult = (ev) => {
+        sensorPermissionService.recordGrant('microphone');
+        const text = ev.results?.[0]?.[0]?.transcript;
+        if (text) studioPromptText = text.trim().slice(0, 200);
+      };
+      rec.onend = () => {
+        isRecordingVoice = false;
+        studioSpeechRecognition = null;
+        store.notify();
+      };
+      rec.onerror = (ev) => {
+        isRecordingVoice = false;
+        studioSpeechRecognition = null;
+        const errCode = String(ev?.error || '').toLowerCase();
+        if (errCode && errCode !== 'no-speech' && errCode !== 'aborted') {
+          const classified = sensorPermissionService.classifySensorError(errCode, 'Microphone');
+          if (classified.kind === 'denied') {
+            sensorPermissionService.recordDenial('microphone');
+          }
+          studioVoicePermissionMode = classified.kind;
+          studioVoicePermissionError = classified;
+        }
+        store.notify();
+      };
+      isRecordingVoice = true;
+      try {
+        rec.start();
+      } catch (err) {
+        isRecordingVoice = false;
+        studioSpeechRecognition = null;
+        const classified = sensorPermissionService.classifySensorError(err, 'Microphone');
+        if (classified.kind === 'denied') {
+          sensorPermissionService.recordDenial('microphone');
+        }
+        studioVoicePermissionMode = classified.kind;
+        studioVoicePermissionError = classified;
+      }
+      store.notify();
+    }
+
     document.getElementById('studio-voice-mic-btn')?.addEventListener('click', () => {
       const Rec = window.SpeechRecognition || window.webkitSpeechRecognition;
       if (!Rec) return;
@@ -2903,20 +3004,43 @@ export function attachParentStudioListeners() {
         try { studioSpeechRecognition.stop(); } catch { /* ignore */ }
         return;
       }
-      const rec = new Rec();
-      studioSpeechRecognition = rec;
-      rec.lang = 'en-US';
-      rec.interimResults = false;
-      rec.maxAlternatives = 1;
-      rec.onresult = (ev) => {
-        const text = ev.results?.[0]?.[0]?.transcript;
-        if (text) studioPromptText = text.trim().slice(0, 200);
-      };
-      rec.onend = () => { isRecordingVoice = false; studioSpeechRecognition = null; store.notify(); };
-      rec.onerror = () => { isRecordingVoice = false; studioSpeechRecognition = null; store.notify(); };
-      isRecordingVoice = true;
-      try { rec.start(); } catch { isRecordingVoice = false; }
+      sensorPermissionService.queryPermission('microphone').then((permState) => {
+        if (permState === 'granted') {
+          startStudioVoiceRecognition();
+          return;
+        }
+        if (permState === 'prompt') {
+          studioVoicePermissionMode = 'primer';
+          studioVoicePermissionError = null;
+          store.notify();
+          return;
+        }
+        studioVoicePermissionMode = permState;
+        studioVoicePermissionError = sensorPermissionService.getSensorErrorCopy(permState, 'Microphone');
+        store.notify();
+      }).catch(() => {
+        studioVoicePermissionMode = 'primer';
+        studioVoicePermissionError = null;
+        store.notify();
+      });
+    });
+
+    document.getElementById('studio-voice-allow-btn')?.addEventListener('click', () => {
+      // Runs directly inside click handler to preserve user-gesture activation on Safari/mobile.
+      startStudioVoiceRecognition();
+    });
+
+    document.getElementById('studio-voice-retry-btn')?.addEventListener('click', () => {
+      // Runs directly inside click handler to preserve user-gesture activation on Safari/mobile.
+      startStudioVoiceRecognition();
+    });
+
+    document.getElementById('studio-voice-type-btn')?.addEventListener('click', () => {
+      studioVoicePermissionMode = null;
+      studioVoicePermissionError = null;
+      Sound.click();
       store.notify();
+      document.getElementById('studio-ai-prompt')?.focus?.();
     });
 
     document.querySelectorAll('.studio-lighting-btn').forEach(btn => {
