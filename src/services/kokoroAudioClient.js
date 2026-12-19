@@ -11,50 +11,61 @@ const clean = (text) => String(text || '').replace(/\s+/g, ' ').trim();
  * its configured default voice.
  */
 export function createKokoroAudioClient({ voice = '', pollMs = 10000, pollForMs = 360000 } = {}) {
-  const entries = new Map(); // cleaned text -> { status, id, ... }
+  const defaultVoice = String(voice || '').trim();
+  const entries = new Map(); // `${effectiveVoice}\0${cleanedText}` -> { status, id, ... }
   const pollers = new Map();
   let playing = null;
 
-  async function ask(text, fetchImpl) {
-    const payload = voice ? { text, voice } : { text };
+  const resolveVoice = (callVoice) => String(callVoice || '').trim() || defaultVoice;
+  const cacheKey = (text, effectiveVoice) => `${effectiveVoice}\0${text}`;
+
+  async function ask(text, effectiveVoice, fetchImpl) {
+    const payload = effectiveVoice ? { text, voice: effectiveVoice } : { text };
     const res = await fetchImpl(serverApiUrl('/api/local/story-audio'), {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload),
       signal: AbortSignal.timeout(15000)
     });
+    if (res?.status === 429) return { status: 'rate_limited' };
     const type = res.headers?.get?.('content-type') || '';
     if (!type.includes('json')) return { status: 'off' };
     const data = await res.json();
     return data && typeof data === 'object' ? data : { status: 'off' };
   }
 
-  function prepare(rawText, { fetchImpl = globalThis.fetch, pollMs: stepMs = pollMs, pollForMs: maxMs = pollForMs, now = Date.now } = {}) {
+  function prepare(rawText, { voice: callVoice = '', fetchImpl = globalThis.fetch, pollMs: stepMs = pollMs, pollForMs: maxMs = pollForMs, now = Date.now } = {}) {
     const text = clean(rawText);
     if (!text || typeof fetchImpl !== 'function') return Promise.resolve({ status: 'off' });
-    const known = entries.get(text);
+    const effectiveVoice = resolveVoice(callVoice);
+    const key = cacheKey(text, effectiveVoice);
+    const known = entries.get(key);
     if (known && known.status !== 'rendering') return Promise.resolve(known);
-    if (pollers.has(text)) return pollers.get(text);
+    if (pollers.has(key)) return pollers.get(key);
     const started = now();
     const job = (async () => {
       try {
         for (;;) {
           let out;
-          try { out = await ask(text, fetchImpl); } catch { out = { status: 'off' }; }
-          entries.set(text, out);
+          try { out = await ask(text, effectiveVoice, fetchImpl); } catch { out = { status: 'off' }; }
+          if (out.status === 'rate_limited') return out;
+          entries.set(key, out);
           if (out.status !== 'rendering' || now() - started > maxMs) return out;
           await new Promise((resolve) => setTimeout(resolve, stepMs));
         }
       } finally {
-        pollers.delete(text);
+        pollers.delete(key);
       }
     })();
-    pollers.set(text, job);
+    pollers.set(key, job);
     return job;
   }
 
-  function ready(rawText) {
-    const e = entries.get(clean(rawText));
+  function ready(rawText, options = {}) {
+    const text = clean(rawText);
+    if (!text) return null;
+    const callVoice = typeof options === 'string' ? options : options?.voice;
+    const e = entries.get(cacheKey(text, resolveVoice(callVoice)));
     return e && e.status === 'ready' && e.id ? e : null;
   }
 
@@ -62,12 +73,17 @@ export function createKokoroAudioClient({ voice = '', pollMs = 10000, pollForMs 
     const p = playing;
     playing = null;
     if (!p) return;
-    try { p.audio.pause(); } catch { /* already stopped */ }
+    try {
+      p.audio.pause();
+    } catch {
+      p.finish(false);
+      return;
+    }
     p.finish(false);
   }
 
-  function play(rawText, { configureAudio = null, onStart = null, onEnded = null, onStop = null } = {}) {
-    const item = ready(rawText);
+  function play(rawText, { voice: callVoice = '', configureAudio = null, onStart = null, onEnded = null, onStop = null } = {}) {
+    const item = ready(rawText, { voice: callVoice });
     if (!item || typeof Audio === 'undefined') return false;
     stop();
     const audio = new Audio(serverApiUrl(`/api/local/story-audio/${item.id}.wav`));

@@ -6,7 +6,7 @@ import { modalDialogAttrs } from '../src/utils/modalDialogA11y.js';
 const root = process.cwd();
 const read = (rel) => fs.readFileSync(path.join(root, rel), 'utf8');
 
-console.log('🧪 Verifying shared ARIA dialog controller and all 10 modal components...');
+console.log('🧪 Verifying shared ARIA dialog controller and all 9 modal components...');
 
 // 1. Verify modalDialogAttrs output
 const attrs = modalDialogAttrs('test-modal', 'test-title');
@@ -16,16 +16,16 @@ assert.ok(attrs.includes('aria-labelledby="test-title"'), 'modalDialogAttrs must
 assert.ok(attrs.includes('data-modal-id="test-modal"'), 'modalDialogAttrs must include data-modal-id');
 assert.ok(attrs.includes('tabindex="-1"'), 'modalDialogAttrs must include tabindex="-1"');
 
-// 2. Verify all 10 modal components use modalDialogAttrs and have matching heading IDs
+// 2. Verify all 9 modal components use modalDialogAttrs and have matching heading IDs
 const modalSpecs = [
   { file: 'src/components/LandingAuthModal.js', modalId: 'landing-auth', titleId: 'landing-auth-modal-title' },
   { file: 'src/components/RewardModal.js', modalId: 'reward', titleId: 'reward-modal-title' },
+  { file: 'src/components/FeedbackNoticeModal.js', modalId: 'feedback-notice', titleId: 'feedback-notice-title' },
   { file: 'src/components/ParentLockModal.js', modalId: 'parent-lock', titleId: 'parent-lock-modal-title' },
   { file: 'src/components/HouseholdLinkModal.js', modalId: 'household-link', titleId: 'household-link-modal-title' },
   { file: 'src/components/PetSelectionModal.js', modalId: 'pet-selection', titleId: 'pet-selection-modal-title' },
   { file: 'src/components/PetLockerModal.js', modalId: 'pet-locker', titleId: 'pet-locker-modal-title' },
   { file: 'src/components/MysterySurpriseModal.js', modalId: 'mystery-surprise', titleId: 'mystery-surprise-modal-title' },
-  { file: 'src/components/HygieneReminderModal.js', modalId: 'hygiene-reminder', titleId: 'hygiene-reminder-modal-title' },
   { file: 'src/components/GiftCrateModal.js', modalId: 'gift-crate', titleId: 'gift-crate-modal-title' },
   { file: 'src/components/ChorePhotoProofModal.js', modalId: 'chore-photo-proof', titleId: 'chore-photo-modal-title' }
 ];
@@ -54,8 +54,13 @@ const closeButtonChecks = [
 
 for (const check of closeButtonChecks) {
   const src = read(check.file);
-  const regex = new RegExp(`<button[^>]*id="${check.id}"[^>]*aria-label="[^"]+"`, 's');
-  assert.ok(regex.test(src), `${check.file}: #${check.id} must have a non-empty aria-label`);
+  const rawButtonRegex = new RegExp(`<button[^>]*id="${check.id}"[^>]*aria-label="[^"]+"`, 's');
+  const iconButtonCall = src.match(new RegExp(`renderIconButton\\(\\{[^}]*id:\\s*['"]${check.id}['"][^}]*\\}\\)`, 's'));
+  const hasIconButtonLabel = Boolean(iconButtonCall && /label:\s*['"][^'"]+['"]/.test(iconButtonCall[0]));
+  assert.ok(
+    rawButtonRegex.test(src) || hasIconButtonLabel,
+    `${check.file}: #${check.id} must have a non-empty aria-label`
+  );
 }
 
 // 4. Verify MysterySurpriseModal uses native <button type="button" id="mystery-tap-target">
@@ -105,12 +110,12 @@ assert.ok(mainSrc.includes('initModalDialogA11y()'), 'main.js must initialize mo
 for (const id of [
   'landing-auth',
   'reward',
+  'feedback-notice',
   'parent-lock',
   'household-link',
   'pet-selection',
   'pet-locker',
   'mystery-surprise',
-  'hygiene-reminder',
   'gift-crate'
 ]) {
   assert.ok(

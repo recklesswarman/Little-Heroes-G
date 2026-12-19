@@ -16,7 +16,10 @@ import { BaseArcadeGame } from './BaseArcadeGame.js';
 
 export class GermBustersGame extends BaseArcadeGame {
   constructor(canvas, options = {}) {
-    super(canvas, options, { maxDt: 0.1 });
+    super(canvas, options, {
+      maxDt: 0.1,
+      ariaLabel: 'Germ Busters game. Press number keys 1 through 6 to whack burrows, or use Arrow keys to choose a burrow and Space or Enter to whack.'
+    });
 
     // Round timer & stats
     this.timeLeft = this.toddlerMode ? 40 : 30;
@@ -36,8 +39,12 @@ export class GermBustersGame extends BaseArcadeGame {
     this.mascotBounce = 0;
     this.mascotCheerTimer = 0;
 
+    // Keyboard burrow selection (0-5 in 2x3 grid)
+    this.selectedBurrowIndex = 0;
+
     // Event binding
     this.handlePointerDown = this.handlePointerDown.bind(this);
+    this.handleKeyDown = this.handleKeyDown.bind(this);
     this.bindEvents();
   }
 
@@ -77,12 +84,77 @@ export class GermBustersGame extends BaseArcadeGame {
   bindEvents() {
     if (!this.canvas) return;
     this.canvas.addEventListener('pointerdown', this.handlePointerDown, { passive: false });
+    this.bindKeyboard(this.handleKeyDown);
   }
 
   unbindEvents() {
     if (this.canvas) {
       this.canvas.removeEventListener('pointerdown', this.handlePointerDown);
     }
+    super.unbindEvents();
+  }
+
+  handleKeyDown(e) {
+    if (!this.running || this.paused || this.destroyed) return;
+    const key = e.key;
+    const code = e.code;
+
+    // Direct number keys 1..6 whack the corresponding burrow
+    if (key >= '1' && key <= '6') {
+      if (e.preventDefault) e.preventDefault();
+      this.whackBurrowByIndex(Number(key) - 1);
+      return;
+    }
+    if (typeof code === 'string' && /^(Digit|Numpad)[1-6]$/.test(code)) {
+      if (e.preventDefault) e.preventDefault();
+      this.whackBurrowByIndex(Number(code.slice(-1)) - 1);
+      return;
+    }
+
+    if (key === 'ArrowLeft' || code === 'ArrowLeft') {
+      if (e.preventDefault) e.preventDefault();
+      this.moveSelectedBurrow(-1, 0);
+    } else if (key === 'ArrowRight' || code === 'ArrowRight') {
+      if (e.preventDefault) e.preventDefault();
+      this.moveSelectedBurrow(1, 0);
+    } else if (key === 'ArrowUp' || code === 'ArrowUp') {
+      if (e.preventDefault) e.preventDefault();
+      this.moveSelectedBurrow(0, -1);
+    } else if (key === 'ArrowDown' || code === 'ArrowDown') {
+      if (e.preventDefault) e.preventDefault();
+      this.moveSelectedBurrow(0, 1);
+    } else if (key === ' ' || code === 'Space' || key === 'Enter' || code === 'Enter') {
+      if (e.target && e.target.tagName === 'BUTTON') return;
+      if (e.preventDefault) e.preventDefault();
+      this.whackBurrowByIndex(this.selectedBurrowIndex);
+    }
+  }
+
+  moveSelectedBurrow(dx, dy) {
+    const cols = 3;
+    const rows = 2;
+    const curRow = Math.floor(this.selectedBurrowIndex / cols);
+    const curCol = this.selectedBurrowIndex % cols;
+    const nextRow = (curRow + dy + rows) % rows;
+    const nextCol = (curCol + dx + cols) % cols;
+    this.selectedBurrowIndex = nextRow * cols + nextCol;
+  }
+
+  whackBurrowByIndex(index) {
+    if (!this.running || this.paused || this.destroyed) return false;
+    const b = this.burrows[index];
+    if (!b) return false;
+    this.selectedBurrowIndex = index;
+    if (b.bug && b.bug.state !== 'whacked') {
+      this.whackBug(b);
+      return true;
+    }
+    b.rippleTimer = 0.4;
+    Sound.chirp();
+    if (!this.toddlerMode) {
+      this.streak = 0;
+    }
+    return false;
   }
 
   handlePointerDown(e) {
@@ -399,11 +471,26 @@ export class GermBustersGame extends BaseArcadeGame {
 
     // Front rim of tooth cavity (gleaming tooth crown in Explorer Palette)
     ctx.fillStyle = 'rgba(255, 255, 255, 0.12)';
-    ctx.strokeStyle = '#00d2d3';
-    ctx.lineWidth = 2;
+    ctx.strokeStyle = b.id === this.selectedBurrowIndex ? '#f59e0b' : '#00d2d3';
+    ctx.lineWidth = b.id === this.selectedBurrowIndex ? 3 : 2;
     ctx.beginPath();
     ctx.arc(cx, cy + 14, b.radius * 0.85, 0, Math.PI);
     ctx.stroke();
+
+    // Burrow key badge (1-6) for keyboard play
+    ctx.fillStyle = b.id === this.selectedBurrowIndex ? '#f59e0b' : '#0d2235';
+    ctx.strokeStyle = b.id === this.selectedBurrowIndex ? '#fef3c7' : '#00d2d3';
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.arc(cx, cy + 30, 11, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.fillStyle = b.id === this.selectedBurrowIndex ? '#09141e' : '#00d2d3';
+    ctx.font = 'bold 11px "Plus Jakarta Sans", sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(String(b.id + 1), cx, cy + 30);
 
     ctx.restore();
   }
@@ -455,33 +542,35 @@ export class GermBustersGame extends BaseArcadeGame {
   }
 
   renderHUD(ctx) {
-    ctx.save();
-    // Timer Pill (Top Center)
-    ctx.fillStyle = 'rgba(9, 20, 30, 0.8)';
-    ctx.strokeStyle = '#00d2d3';
-    ctx.lineWidth = 1.5;
-    this.roundRect(ctx, this.width / 2 - 55, 12, 110, 34, 10, true, true);
+    const modeLabel = this.streak >= 3
+      ? `🔥 ${this.streak}x Combo!`
+      : (this.toddlerMode ? '👶 Toddler Mode' : '🚀 Big Kid');
 
-    ctx.fillStyle = this.timeLeft <= 5 ? '#f59e0b' : '#00d2d3';
-    ctx.font = 'bold 15px "Plus Jakarta Sans", sans-serif';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText(`⏱️ ${Math.ceil(this.timeLeft)}s`, this.width / 2, 29);
-
-    // Score Pill (Top Left)
-    this.roundRect(ctx, 16, 12, 120, 34, 10, true, true);
-    ctx.fillStyle = '#ffb961';
-    ctx.font = 'bold 14px "Plus Jakarta Sans", sans-serif';
-    ctx.textAlign = 'left';
-    ctx.fillText(`⭐ ${this.score}`, 28, 29);
-
-    // Streak / Mode Pill (Top Right)
-    ctx.fillStyle = this.streak >= 3 ? '#10b981' : '#00d2d3';
-    ctx.font = 'bold 12px "Plus Jakarta Sans", sans-serif';
-    ctx.textAlign = 'right';
-    const modeLabel = this.streak >= 3 ? `🔥 ${this.streak}x Combo!` : (this.toddlerMode ? '👶 Toddler Mode' : '🚀 Big Kid');
-    ctx.fillText(modeLabel, this.width - 20, 29);
-
-    ctx.restore();
+    this.renderTopHud(ctx, {
+      scoreText: `⭐ ${this.score}`,
+      scorePill: {
+        x: 16,
+        y: 12,
+        width: 120,
+        height: 34,
+        textX: 28,
+        textY: 29
+      },
+      centerPill: {
+        x: this.width / 2 - 55,
+        y: 12,
+        width: 110,
+        height: 34,
+        text: `⏱️ ${Math.ceil(this.timeLeft)}s`,
+        textX: this.width / 2,
+        textY: 29,
+        textColor: this.timeLeft <= 5 ? '#f59e0b' : '#00d2d3',
+        font: 'bold 15px "Plus Jakarta Sans", sans-serif',
+        textAlign: 'center'
+      },
+      rightText: modeLabel,
+      rightColor: this.streak >= 3 ? '#10b981' : '#00d2d3',
+      rightY: 29
+    });
   }
 }

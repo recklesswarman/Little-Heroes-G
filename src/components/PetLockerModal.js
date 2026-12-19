@@ -5,6 +5,7 @@ import { speakRex } from '../services/voiceService.js';
 import { escapeHtml } from '../utils/escapeHtml.js';
 import { safeImageUrl } from '../utils/safeImageUrl.js';
 import { preserveScrollPosition } from '../utils/scrollPreserve.js';
+import { renderIcon, renderIconButton } from '../utils/icon.js';
 import { modalDialogAttrs } from '../utils/modalDialogA11y.js';
 
 export const PET_GEAR_CATALOG = {
@@ -144,7 +145,7 @@ export function renderPetLockerModal() {
         <div class="flex items-center justify-between border-b-2 border-surface-container-highest pb-3">
           <div class="flex items-center gap-3">
             <div class="w-12 h-12 rounded-2xl bg-linear-to-tr from-amber-500 to-amber-300 text-on-primary flex items-center justify-center text-2xl shadow-md shrink-0">
-              <span class="material-symbols-outlined text-3xl text-black">checkroom</span>
+              ${renderIcon('checkroom', { className: 'text-3xl text-black' })}
             </div>
             <div>
               <h2 id="pet-locker-modal-title" class="font-headline text-lg sm:text-xl font-black text-inverse-surface flex items-center gap-2">
@@ -157,9 +158,7 @@ export function renderPetLockerModal() {
             </div>
           </div>
 
-          <button id="pet-locker-close-btn" type="button" aria-label="Close Pet Dressing Room" class="w-10 h-10 rounded-2xl bg-surface-container-highest hover:bg-surface-bright text-on-surface flex items-center justify-center transition-colors">
-            <span class="material-symbols-outlined" aria-hidden="true">close</span>
-          </button>
+          ${renderIconButton({ icon: 'close', label: 'Close Pet Dressing Room', id: 'pet-locker-close-btn', className: 'w-10 h-10 rounded-2xl bg-surface-container-highest hover:bg-surface-bright text-on-surface flex items-center justify-center transition-colors' })}
         </div>
 
         <!-- Companion Switcher (if child has multiple companions) -->
@@ -256,21 +255,21 @@ export function renderPetLockerModal() {
                   ? 'bg-amber-500 text-black shadow-md'
                   : 'text-on-surface-variant hover:text-on-surface'
               }">
-                <span class="material-symbols-outlined text-base">auto_fix_high</span> Hats / Helms
+                ${renderIcon('auto_fix_high', { className: 'text-base' })} Hats / Helms
               </button>
               <button data-slot-tab="cape" class="py-2.5 rounded-xl font-headline text-xs font-black flex items-center justify-center gap-1.5 transition-all ${
                 activeTab === 'cape'
                   ? 'bg-amber-500 text-black shadow-md'
                   : 'text-on-surface-variant hover:text-on-surface'
               }">
-                <span class="material-symbols-outlined text-base">flight</span> Capes & Wings
+                ${renderIcon('flight', { className: 'text-base' })} Capes & Wings
               </button>
               <button data-slot-tab="aura" class="py-2.5 rounded-xl font-headline text-xs font-black flex items-center justify-center gap-1.5 transition-all ${
                 activeTab === 'aura'
                   ? 'bg-amber-500 text-black shadow-md'
                   : 'text-on-surface-variant hover:text-on-surface'
               }">
-                <span class="material-symbols-outlined text-base">stars</span> Glow Auras
+                ${renderIcon('stars', { className: 'text-base' })} Glow Auras
               </button>
             </div>
 

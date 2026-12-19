@@ -23,7 +23,10 @@ const BUBBLE_COLORS = [
 
 export class BubbleCannonGame extends BaseArcadeGame {
   constructor(canvas, options = {}) {
-    super(canvas, options, { maxDt: 0.08 });
+    super(canvas, options, {
+      maxDt: 0.08,
+      ariaLabel: 'Celestial Bubble Cannon game. Use Left and Right arrow keys to aim, and Space or Enter to fire an orb.'
+    });
 
     // Grid configuration
     this.cols = 8;
@@ -61,6 +64,7 @@ export class BubbleCannonGame extends BaseArcadeGame {
     this.handlePointerDown = this.handlePointerDown.bind(this);
     this.handlePointerMove = this.handlePointerMove.bind(this);
     this.handlePointerUp = this.handlePointerUp.bind(this);
+    this.handleKeyDown = this.handleKeyDown.bind(this);
     this.bindEvents();
   }
 
@@ -106,6 +110,7 @@ export class BubbleCannonGame extends BaseArcadeGame {
     this.canvas.addEventListener('pointerdown', this.handlePointerDown, { passive: false });
     this.canvas.addEventListener('pointermove', this.handlePointerMove, { passive: false });
     this.canvas.addEventListener('pointerup', this.handlePointerUp, { passive: false });
+    this.bindKeyboard(this.handleKeyDown);
   }
 
   unbindEvents() {
@@ -114,6 +119,42 @@ export class BubbleCannonGame extends BaseArcadeGame {
       this.canvas.removeEventListener('pointermove', this.handlePointerMove);
       this.canvas.removeEventListener('pointerup', this.handlePointerUp);
     }
+    super.unbindEvents();
+  }
+
+  handleKeyDown(e) {
+    if (!this.running || this.paused || this.destroyed) return;
+    const key = e.key;
+    const code = e.code;
+
+    if (key === 'ArrowLeft' || code === 'ArrowLeft' || key === 'a' || key === 'A') {
+      if (e.preventDefault) e.preventDefault();
+      this.aimLeft();
+    } else if (key === 'ArrowRight' || code === 'ArrowRight' || key === 'd' || key === 'D') {
+      if (e.preventDefault) e.preventDefault();
+      this.aimRight();
+    } else if (key === ' ' || code === 'Space' || key === 'Enter' || code === 'Enter' || key === 'ArrowUp' || code === 'ArrowUp') {
+      // Do not double-fire when a toolbar button itself has keyboard focus
+      if (e.target && e.target.tagName === 'BUTTON') return;
+      if (e.preventDefault) e.preventDefault();
+      this.fireOrb();
+    }
+  }
+
+  adjustAim(deltaRad) {
+    if (this.destroyed) return;
+    const minAngle = -Math.PI * 0.9;
+    const maxAngle = -Math.PI * 0.1;
+    this.aimAngle = Math.max(minAngle, Math.min(maxAngle, this.aimAngle + deltaRad));
+    this.isAiming = true;
+  }
+
+  aimLeft(step = 0.12) {
+    this.adjustAim(-Math.abs(step));
+  }
+
+  aimRight(step = 0.12) {
+    this.adjustAim(Math.abs(step));
   }
 
   handlePointerDown(e) {
@@ -713,26 +754,14 @@ export class BubbleCannonGame extends BaseArcadeGame {
   }
 
   renderHUD(ctx) {
-    ctx.save();
-    // Score Pill (Top Left)
-    ctx.fillStyle = 'rgba(9, 20, 30, 0.8)';
-    ctx.strokeStyle = '#00d2d3';
-    ctx.lineWidth = 1.5;
-    this.roundRect(ctx, 16, 12, 120, 32, 10, true, true);
+    const label = this.streak >= 2
+      ? `🔥 ${this.streak}x Combo!`
+      : (this.toddlerMode ? '👶 Toddler Laser' : `Shots: ${this.shotsFired}`);
 
-    ctx.fillStyle = '#ffb961';
-    ctx.font = 'bold 14px "Plus Jakarta Sans", sans-serif';
-    ctx.textAlign = 'left';
-    ctx.textBaseline = 'middle';
-    ctx.fillText(`⭐ ${this.score}`, 28, 28);
-
-    // Shots / Mode (Top Right)
-    ctx.fillStyle = this.streak >= 2 ? '#f59e0b' : '#10b981';
-    ctx.font = 'bold 12px "Plus Jakarta Sans", sans-serif';
-    ctx.textAlign = 'right';
-    const label = this.streak >= 2 ? `🔥 ${this.streak}x Combo!` : (this.toddlerMode ? '👶 Toddler Laser' : `Shots: ${this.shotsFired}`);
-    ctx.fillText(label, this.width - 20, 28);
-
-    ctx.restore();
+    this.renderTopHud(ctx, {
+      scoreText: `⭐ ${this.score}`,
+      rightText: label,
+      rightColor: this.streak >= 2 ? '#f59e0b' : '#10b981'
+    });
   }
 }

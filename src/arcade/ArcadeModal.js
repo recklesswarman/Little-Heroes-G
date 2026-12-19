@@ -14,7 +14,7 @@ import { store } from '../state/store.js';
 import { Sound } from '../audio/sfx.js';
 import { speakCompanion, stopCompanionAudio } from '../services/voiceService.js';
 import { escapeHtml } from '../utils/escapeHtml.js';
-import confetti from 'canvas-confetti';
+import { safeConfetti as confetti } from '../utils/safeConfetti.js';
 import {
   initModalDialogA11y,
   captureOpenerForExternalModal,
@@ -26,6 +26,7 @@ import { StarlightRunnerGame } from './StarlightRunnerGame.js';
 import { GermBustersGame } from './GermBustersGame.js';
 import { BubbleCannonGame } from './BubbleCannonGame.js';
 import { MazeExplorerGame } from './MazeExplorerGame.js';
+import { renderIcon, renderIconButton } from '../utils/icon.js';
 
 export const ARCADE_GAMES_METADATA = {
   starlight_runner: {
@@ -232,7 +233,7 @@ export class ArcadeModal {
         
         <!-- Left: Exit Button -->
         <button id="arcade-exit-btn" class="bg-surface-container hover:bg-surface-bright text-on-surface-variant font-headline text-xs font-black px-3.5 py-2 rounded-xl border border-surface-container-highest flex items-center gap-1.5 chunky-btn-sm active:scale-95">
-          <span class="material-symbols-outlined text-base">arrow_back</span>
+          ${renderIcon('arrow_back', { className: 'text-base' })}
           <span class="hidden sm:inline">Exit</span>
         </button>
 
@@ -254,20 +255,16 @@ export class ArcadeModal {
           </button>
 
           <!-- Audio Mute Toggle -->
-          <button id="arcade-sound-btn" class="bg-surface-container hover:bg-surface-bright p-2 rounded-xl border border-surface-container-highest text-inverse-surface flex items-center justify-center active:scale-95" title="Toggle Sound">
-            <span class="material-symbols-outlined text-base">${this.isMuted ? 'volume_off' : 'volume_up'}</span>
-          </button>
+          ${renderIconButton({ icon: this.isMuted ? 'volume_off' : 'volume_up', label: 'Toggle Sound', id: 'arcade-sound-btn', className: 'bg-surface-container hover:bg-surface-bright p-2 rounded-xl border border-surface-container-highest text-inverse-surface flex items-center justify-center active:scale-95', title: 'Toggle Sound', iconClass: 'text-base' })}
 
           <!-- Pause Button -->
-          <button id="arcade-pause-btn" class="bg-surface-container hover:bg-surface-bright p-2 rounded-xl border border-surface-container-highest text-inverse-surface flex items-center justify-center active:scale-95" title="Pause Game">
-            <span class="material-symbols-outlined text-base">pause</span>
-          </button>
+          ${renderIconButton({ icon: 'pause', label: 'Pause Game', id: 'arcade-pause-btn', className: 'bg-surface-container hover:bg-surface-bright p-2 rounded-xl border border-surface-container-highest text-inverse-surface flex items-center justify-center active:scale-95', title: 'Pause Game', iconClass: 'text-base' })}
         </div>
       </header>
 
       <!-- Main Canvas Viewport Container -->
       <div id="arcade-viewport" class="relative flex-1 w-full flex items-center justify-center p-2 sm:p-4 overflow-hidden">
-        <canvas id="arcade-canvas" class="block rounded-2xl shadow-2xl border-2 border-secondary/30 touch-none max-w-full max-h-full"></canvas>
+        <canvas id="arcade-canvas" tabindex="0" role="application" aria-label="${escapeHtml(this.meta.title)} interactive game canvas" class="block rounded-2xl shadow-2xl border-2 border-secondary/30 touch-none max-w-full max-h-full focus-visible:ring-2 focus-visible:ring-cyan-400"></canvas>
 
         <!-- Overlays (Pause, Game Over) -->
         <div id="arcade-pause-overlay" class="hidden absolute inset-0 bg-[#09141e]/90 backdrop-blur-sm z-20 flex flex-col items-center justify-center gap-4 p-6 text-center animate-fade-in">
@@ -439,16 +436,94 @@ export class ArcadeModal {
       this.setupRunnerTouchButton();
     } else if (this.gameId === 'germ_busters') {
       this.gameInstance = new GermBustersGame(this.canvasEl, gameOptions);
+      this.setupGermBustersControls();
     } else if (this.gameId === 'bubble_cannon') {
       this.gameInstance = new BubbleCannonGame(this.canvasEl, gameOptions);
+      this.setupBubbleCannonControls();
     } else if (this.gameId === 'maze_explorer') {
       this.gameInstance = new MazeExplorerGame(this.canvasEl, gameOptions);
       this.setupMazeTouchDPad();
     } else {
       this.gameInstance = new StarlightRunnerGame(this.canvasEl, gameOptions);
+      this.setupRunnerTouchButton();
     }
 
     this.gameInstance.start();
+    if (typeof this.gameInstance.focusCanvas === 'function') {
+      this.gameInstance.focusCanvas();
+    }
+  }
+
+  setupBubbleCannonControls() {
+    const controls = this.modalEl.querySelector('#arcade-touch-controls');
+    if (!controls) return;
+    controls.innerHTML = `
+      <div class="pointer-events-auto mx-auto flex items-center gap-2.5 bg-[#0d1523]/95 border border-cyan-500/40 rounded-2xl px-3 py-2 shadow-xl backdrop-blur-md" role="group" aria-label="Bubble Cannon controls">
+        <button id="touch-cannon-left-btn" type="button" aria-label="Aim Left" class="min-w-[44px] min-h-[44px] px-4 py-2 rounded-xl bg-[#142033] hover:bg-[#1b2c45] border border-cyan-400/50 text-cyan-200 font-headline text-xs sm:text-sm font-black flex items-center justify-center gap-1.5 active:scale-95 focus-visible:ring-2 focus-visible:ring-cyan-400">
+          <span aria-hidden="true">⬅️</span>
+          <span>Aim Left</span>
+        </button>
+        <button id="touch-cannon-fire-btn" type="button" aria-label="Fire Orb" class="min-w-[44px] min-h-[44px] px-5 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 border-2 border-cyan-300 text-[#09141e] font-headline text-xs sm:text-sm font-black flex items-center justify-center gap-1.5 shadow-lg active:scale-95 focus-visible:ring-2 focus-visible:ring-amber-300">
+          <span aria-hidden="true">🫧</span>
+          <span>Fire</span>
+        </button>
+        <button id="touch-cannon-right-btn" type="button" aria-label="Aim Right" class="min-w-[44px] min-h-[44px] px-4 py-2 rounded-xl bg-[#142033] hover:bg-[#1b2c45] border border-cyan-400/50 text-cyan-200 font-headline text-xs sm:text-sm font-black flex items-center justify-center gap-1.5 active:scale-95 focus-visible:ring-2 focus-visible:ring-cyan-400">
+          <span>Aim Right</span>
+          <span aria-hidden="true">➡️</span>
+        </button>
+      </div>
+    `;
+
+    const leftBtn = controls.querySelector('#touch-cannon-left-btn');
+    const fireBtn = controls.querySelector('#touch-cannon-fire-btn');
+    const rightBtn = controls.querySelector('#touch-cannon-right-btn');
+
+    if (leftBtn) {
+      leftBtn.addEventListener('click', () => {
+        if (this.gameInstance && typeof this.gameInstance.aimLeft === 'function') {
+          this.gameInstance.aimLeft();
+        }
+      });
+    }
+    if (fireBtn) {
+      fireBtn.addEventListener('click', () => {
+        if (this.gameInstance && typeof this.gameInstance.fireOrb === 'function') {
+          this.gameInstance.fireOrb();
+        }
+      });
+    }
+    if (rightBtn) {
+      rightBtn.addEventListener('click', () => {
+        if (this.gameInstance && typeof this.gameInstance.aimRight === 'function') {
+          this.gameInstance.aimRight();
+        }
+      });
+    }
+  }
+
+  setupGermBustersControls() {
+    const controls = this.modalEl.querySelector('#arcade-touch-controls');
+    if (!controls) return;
+    const buttonsHtml = [1, 2, 3, 4, 5, 6].map((num, idx) => `
+      <button type="button" data-burrow-index="${idx}" aria-label="Whack Burrow ${num}" class="min-w-[44px] min-h-[44px] px-3 py-2 rounded-xl bg-[#142033] hover:bg-[#1b2c45] border border-cyan-400/50 text-cyan-200 font-headline text-xs font-black flex items-center justify-center gap-1 active:scale-95 focus-visible:ring-2 focus-visible:ring-amber-400">
+        <span>Burrow ${num}</span>
+      </button>
+    `).join('');
+
+    controls.innerHTML = `
+      <div class="pointer-events-auto mx-auto grid grid-cols-3 sm:grid-cols-6 gap-1.5 bg-[#0d1523]/95 border border-cyan-500/40 rounded-2xl p-2 shadow-xl backdrop-blur-md" role="group" aria-label="Germ Busters burrow buttons">
+        ${buttonsHtml}
+      </div>
+    `;
+
+    controls.querySelectorAll('button[data-burrow-index]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const idx = Number(btn.getAttribute('data-burrow-index'));
+        if (this.gameInstance && typeof this.gameInstance.whackBurrowByIndex === 'function') {
+          this.gameInstance.whackBurrowByIndex(idx);
+        }
+      });
+    });
   }
 
   setupRunnerTouchButton() {
@@ -508,8 +583,13 @@ export class ArcadeModal {
     const viewport = this.modalEl.querySelector('#arcade-viewport');
     if (!viewport) return;
 
-    const hasBottomTouchBar = (this.gameId === 'starlight_runner' || this.gameId === 'maze_explorer');
-    const bottomReserve = hasBottomTouchBar ? 64 : 24;
+    const hasBottomTouchBar = (
+      this.gameId === 'starlight_runner' ||
+      this.gameId === 'maze_explorer' ||
+      this.gameId === 'bubble_cannon' ||
+      this.gameId === 'germ_busters'
+    );
+    const bottomReserve = hasBottomTouchBar ? 84 : 24;
 
     const availableW = viewport.clientWidth - 24;
     const availableH = viewport.clientHeight - bottomReserve;
