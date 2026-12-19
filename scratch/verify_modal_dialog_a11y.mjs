@@ -20,6 +20,7 @@ assert.ok(attrs.includes('tabindex="-1"'), 'modalDialogAttrs must include tabind
 const modalSpecs = [
   { file: 'src/components/LandingAuthModal.js', modalId: 'landing-auth', titleId: 'landing-auth-modal-title' },
   { file: 'src/components/RewardModal.js', modalId: 'reward', titleId: 'reward-modal-title' },
+  { file: 'src/components/FeedbackNoticeModal.js', modalId: 'feedback-notice', titleId: 'feedback-notice-title' },
   { file: 'src/components/ParentLockModal.js', modalId: 'parent-lock', titleId: 'parent-lock-modal-title' },
   { file: 'src/components/HouseholdLinkModal.js', modalId: 'household-link', titleId: 'household-link-modal-title' },
   { file: 'src/components/PetSelectionModal.js', modalId: 'pet-selection', titleId: 'pet-selection-modal-title' },
@@ -109,6 +110,7 @@ assert.ok(mainSrc.includes('initModalDialogA11y()'), 'main.js must initialize mo
 for (const id of [
   'landing-auth',
   'reward',
+  'feedback-notice',
   'parent-lock',
   'household-link',
   'pet-selection',
