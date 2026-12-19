@@ -425,6 +425,17 @@ function getPreviousCalendarDateKey(date = new Date()) {
   return getLocalCalendarDateKey(prev);
 }
 
+function hasHeroEarnedProgress(hero) {
+  if (!hero || typeof hero !== 'object') return false;
+  return (
+    Number(hero.points) > 0 ||
+    Number(hero.coins) > 0 ||
+    Number(hero.tokens) > 0 ||
+    Number(hero.xp) > 0 ||
+    Number(hero.level) > 1
+  );
+}
+
 // Union of two resolved-approval lists by id (newest timestamp wins), capped
 // to the most recent entries so the synced household doc can't grow forever.
 const RESOLVED_APPROVALS_CAP = 300;
@@ -555,6 +566,7 @@ const defaultState = {
     unlockedPetIds: [],
     hasChosenStarterPet: false,
     hasCompletedOnboarding: false,
+    onboardingStage: 'first_quest',
     habitatSlots: 24,
     petLevelMap: { ...DEFAULT_PET_LEVEL_MAP },
     petXpMap: { ...DEFAULT_PET_XP_MAP },
@@ -620,6 +632,7 @@ const defaultState = {
       unlockedPetIds: [],
       hasChosenStarterPet: false,
       hasCompletedOnboarding: false,
+      onboardingStage: 'first_quest',
       habitatSlots: 24,
       petLevelMap: { ...DEFAULT_PET_LEVEL_MAP },
       petXpMap: { ...DEFAULT_PET_XP_MAP },
@@ -800,6 +813,7 @@ const defaultState = {
     toothbrushBattlePoints: 15,
     toothbrushBattleTokens: 30,
     motionSensitivity: 'medium',
+    timerMode: 'standard',
     // Rex's voice persona (see src/data/rexVoicePersonas.js). Household-wide.
     rexVoice: 'Puck',
     // Story controls (household): topics to avoid, research on/off, the parent's own story ideas.
@@ -1699,6 +1713,10 @@ class Store {
   }
 
   getOnboardingStage() {
+    const heroStage = this.state?.selectedHero?.onboardingStage;
+    if (heroStage === 'completed' || heroStage === 'first_quest') {
+      return heroStage;
+    }
     return this.state?.household?.onboardingStage === 'completed' ? 'completed' : 'first_quest';
   }
 
@@ -1707,9 +1725,10 @@ class Store {
   }
 
   /**
-   * Monotonically reconcile household.onboardingStage ('first_quest' -> 'completed').
-   * Never reverts a completed household back to 'first_quest'.
-   * Returns true if onboardingStage transitioned to 'completed'.
+   * Monotonically reconcile household and per-hero onboardingStage ('first_quest' -> 'completed').
+   * Never reverts a completed household or hero back to 'first_quest', while preserving
+   * explicit per-hero 'first_quest' siblings that have no earned progress or task history.
+   * Returns true if household or any hero onboardingStage transitioned to 'completed'.
    */
   reconcileOnboardingStage({ targetState = this.state, incomingStage = null, persist = false, notify = false } = {}) {
     if (!targetState || typeof targetState !== 'object') return false;
@@ -1725,7 +1744,95 @@ class Store {
     ) ? 'completed' : 'first_quest';
 
     targetState.household.onboardingStage = nextStage;
-    const promoted = !isAlreadyCompleted && nextStage === 'completed';
+    let promoted = !isAlreadyCompleted && nextStage === 'completed';
+
+    const heroesList = Array.isArray(targetState.heroes) ? targetState.heroes : [];
+    const selectedHeroId = targetState.selectedHero?.id || null;
+    const isSingleHero = heroesList.length <= 1;
+    const householdCompleted = nextStage === 'completed';
+
+    const hasHeroProgress = (hero, isSelectedHero) => {
+      if (!hero || typeof hero !== 'object') return false;
+      if (hasHeroEarnedProgress(hero)) return true;
+      const heroId = hero.id;
+      const matchesEntry = (entry) => {
+        if (!entry || typeof entry !== 'object') return false;
+        if (entry.heroId) return Boolean(heroId && entry.heroId === heroId);
+        return isSingleHero || isSelectedHero;
+      };
+      if (
+        (Array.isArray(targetState.taskCompletionLogs) && targetState.taskCompletionLogs.some(matchesEntry)) ||
+        (Array.isArray(targetState.taskLedgerLogs) && targetState.taskLedgerLogs.some(matchesEntry)) ||
+        (Array.isArray(targetState.pendingApprovals) && targetState.pendingApprovals.some(matchesEntry)) ||
+        (Array.isArray(targetState.dentalBattleHistory) && targetState.dentalBattleHistory.some(matchesEntry))
+      ) {
+        return true;
+      }
+      if (isSelectedHero) {
+        if (
+          (Array.isArray(targetState.habitIslands) && targetState.habitIslands.some((h) => h && h.completed)) ||
+          (Array.isArray(targetState.taskForest) && targetState.taskForest.some((t) => t && t.completed))
+        ) {
+          return true;
+        }
+      }
+      return false;
+    };
+
+    const isUntouchedDefaultPlaceholder = (hero) => Boolean(
+      hero &&
+      hero.id === 'hero_1' &&
+      hero.hasCompletedOnboarding === false &&
+      (!hero.name || hero.name === 'Little Hero')
+    );
+
+    const explicitHouseholdCompleted = isAlreadyCompleted || incomingStage === 'completed';
+
+    heroesList.forEach((h) => {
+      if (!h || typeof h !== 'object') return;
+      const prevHeroStage = h.onboardingStage;
+      if (prevHeroStage === 'completed') return;
+      const isPlaceholder = isUntouchedDefaultPlaceholder(h);
+      const isExplicitFirstQuest = prevHeroStage === 'first_quest' && !isPlaceholder;
+      if (isExplicitFirstQuest) return;
+      const isSelected = Boolean(selectedHeroId && h.id === selectedHeroId);
+      if (hasHeroProgress(h, isSelected) || explicitHouseholdCompleted || (isPlaceholder && householdCompleted)) {
+        h.onboardingStage = 'completed';
+        promoted = true;
+      } else {
+        h.onboardingStage = 'first_quest';
+      }
+    });
+
+    if (targetState.selectedHero && typeof targetState.selectedHero === 'object') {
+      const sel = targetState.selectedHero;
+      const prevSelStage = sel.onboardingStage;
+      const matchingHero = heroesList.find((h) => h && h.id === sel.id);
+      if (prevSelStage === 'completed') {
+        if (matchingHero && matchingHero.onboardingStage !== 'completed') {
+          matchingHero.onboardingStage = 'completed';
+        }
+      } else {
+        const isSelPlaceholder = isUntouchedDefaultPlaceholder(sel);
+        const isExplicitSelFirstQuest = prevSelStage === 'first_quest' && !isSelPlaceholder;
+        if (matchingHero?.onboardingStage === 'completed') {
+          sel.onboardingStage = 'completed';
+          promoted = true;
+        } else if (!isExplicitSelFirstQuest) {
+          if (matchingHero && matchingHero.onboardingStage === 'first_quest') {
+            sel.onboardingStage = 'first_quest';
+          } else if (hasHeroProgress(sel, true) || explicitHouseholdCompleted || (isSelPlaceholder && householdCompleted)) {
+            sel.onboardingStage = 'completed';
+            if (matchingHero && matchingHero.onboardingStage !== 'completed') {
+              matchingHero.onboardingStage = 'completed';
+            }
+            promoted = true;
+          } else {
+            sel.onboardingStage = 'first_quest';
+          }
+        }
+      }
+    }
 
     if (promoted && persist) {
       try {
@@ -1788,8 +1895,6 @@ class Store {
     if (!this.state.household || typeof this.state.household !== 'object') {
       this.state.household = { ...defaultState.household };
     }
-    const wasStageCompleted = this.state.household.onboardingStage === 'completed';
-    this.state.household.onboardingStage = 'completed';
 
     const hasWizardPayload =
       name !== undefined ||
@@ -1800,8 +1905,9 @@ class Store {
       focusHabits !== undefined ||
       petId !== undefined;
 
+    const hero = (this.state.heroes || []).find((h) => h.id === this.state.selectedHero?.id) || this.state.selectedHero;
+
     if (hasWizardPayload) {
-      const hero = (this.state.heroes || []).find((h) => h.id === this.state.selectedHero?.id) || this.state.selectedHero;
       if (!hero) return;
       const trimmedName = typeof name === 'string' ? name.trim() : '';
       if (trimmedName) {
@@ -1864,6 +1970,15 @@ class Store {
       }
       return;
     }
+
+    const wasStageCompleted = this.getOnboardingStage() === 'completed';
+    if (hero) {
+      hero.onboardingStage = 'completed';
+    }
+    if (this.state.selectedHero) {
+      this.state.selectedHero.onboardingStage = 'completed';
+    }
+    this.state.household.onboardingStage = 'completed';
 
     if (!wasStageCompleted && save) {
       this.saveState();
@@ -2381,6 +2496,12 @@ class Store {
       unlockedPetIds: (sHero.unlockedPetIds || []).map(String),
       hasChosenStarterPet: sHero.hasChosenStarterPet ?? ((sHero.unlockedPetIds || []).length > 0),
       hasCompletedOnboarding: Boolean(sHero.hasCompletedOnboarding ?? listHero?.hasCompletedOnboarding),
+      onboardingStage:
+        sHero.onboardingStage === 'completed' || sHero.onboardingStage === 'first_quest'
+          ? sHero.onboardingStage
+          : (listHero?.onboardingStage === 'completed' || listHero?.onboardingStage === 'first_quest'
+              ? listHero.onboardingStage
+              : (this.state?.household?.onboardingStage === 'completed' ? 'completed' : 'first_quest')),
       onboardingProfileConfigured: Boolean(sHero.onboardingProfileConfigured ?? listHero?.onboardingProfileConfigured),
       onboardingTierConfigured: Boolean(sHero.onboardingTierConfigured ?? listHero?.onboardingTierConfigured),
       habitatSlots: sHero.habitatSlots || 1,
@@ -9545,6 +9666,10 @@ class Store {
         this.state.selectedHero.hasChosenStarterPet = hero.hasChosenStarterPet ?? (this.state.selectedHero.unlockedPetIds.length > 0);
       }
       this.state.selectedHero.hasCompletedOnboarding = Boolean(hero.hasCompletedOnboarding);
+      this.state.selectedHero.onboardingStage =
+        hero.onboardingStage === 'completed' || hero.onboardingStage === 'first_quest'
+          ? hero.onboardingStage
+          : (this.state?.household?.onboardingStage === 'completed' ? 'completed' : 'first_quest');
       this.state.selectedHero.onboardingProfileConfigured = Boolean(hero.onboardingProfileConfigured);
       this.state.selectedHero.onboardingTierConfigured = Boolean(hero.onboardingTierConfigured);
       this.state.selectedHero.habitatSlots = hero.habitatSlots || 1;
@@ -9668,6 +9793,8 @@ class Store {
     level = 1,
     coins = 0,
     points = 0,
+    hasCompletedOnboarding = false,
+    onboardingStage = 'first_quest',
     switchToHero = true
   }) {
     if (!name || !name.trim()) return;
@@ -9691,7 +9818,8 @@ class Store {
       activePetId: null,
       unlockedPetIds: [],
       hasChosenStarterPet: false,
-      hasCompletedOnboarding: false,
+      hasCompletedOnboarding: hasCompletedOnboarding === true,
+      onboardingStage: onboardingStage === 'completed' ? 'completed' : 'first_quest',
       onboardingProfileConfigured: true,
       onboardingTierConfigured: true,
       habitatSlots: 1,
@@ -9811,6 +9939,9 @@ class Store {
     }
     if (updatedData.hasChosenStarterPet !== undefined) hero.hasChosenStarterPet = Boolean(updatedData.hasChosenStarterPet);
     if (updatedData.hasCompletedOnboarding !== undefined) hero.hasCompletedOnboarding = Boolean(updatedData.hasCompletedOnboarding);
+    if (updatedData.onboardingStage === 'completed' || updatedData.onboardingStage === 'first_quest') {
+      hero.onboardingStage = updatedData.onboardingStage;
+    }
     if (updatedData.habitatSlots !== undefined) hero.habitatSlots = Math.max(1, Number(updatedData.habitatSlots));
 
     // If currently active hero was edited, synchronize selectedHero
@@ -9839,6 +9970,9 @@ class Store {
       if (hero.unlockedPetIds) this.state.selectedHero.unlockedPetIds = [...hero.unlockedPetIds];
       if (hero.hasChosenStarterPet !== undefined) this.state.selectedHero.hasChosenStarterPet = hero.hasChosenStarterPet;
       if (hero.hasCompletedOnboarding !== undefined) this.state.selectedHero.hasCompletedOnboarding = hero.hasCompletedOnboarding;
+      if (hero.onboardingStage === 'completed' || hero.onboardingStage === 'first_quest') {
+        this.state.selectedHero.onboardingStage = hero.onboardingStage;
+      }
       if (hero.habitatSlots !== undefined) this.state.selectedHero.habitatSlots = hero.habitatSlots;
     }
 
@@ -10006,6 +10140,7 @@ class Store {
       activePetId: null,
       unlockedPetIds: [],
       hasChosenStarterPet: false,
+      onboardingStage: 'first_quest',
       habitatSlots: 1,
       streak: 1,
       completionRate: 100,
@@ -10393,6 +10528,10 @@ class Store {
     return resolveSettingValue(key, this.state?.parentSettings || {});
   }
 
+  getTimerMode() {
+    return this.getParentSetting('timerMode');
+  }
+
   updateParentSettings(newSettings, { immediate = false } = {}) {
     // Schema settings only take allowed values; anything else is dropped (never thrown).
     const { clean, rejected } = validateSettingsPatch(newSettings);
@@ -10668,6 +10807,7 @@ class Store {
       unlockedPetIds: [],
       hasChosenStarterPet: false,
       hasCompletedOnboarding: false,
+      onboardingStage: 'first_quest',
       onboardingProfileConfigured: true,
       onboardingTierConfigured: false,
       habitatSlots: 1,
@@ -11621,6 +11761,21 @@ class Store {
               Boolean((cloudH.name || '').trim() && (cloudH.name || '').trim() !== 'Little Hero')
             ))
           ),
+          onboardingStage: (() => {
+            if (localH?.onboardingStage === 'completed' || cloudH.onboardingStage === 'completed') {
+              if (localH?.onboardingStage === 'completed' && cloudH.onboardingStage === 'first_quest') {
+                repairPushNeeded = true;
+              }
+              return 'completed';
+            }
+            if (cloudH.onboardingStage === 'first_quest') {
+              return 'first_quest';
+            }
+            if (incomingOnboardingStage === 'completed' || hasHeroEarnedProgress(cloudH)) {
+              return 'completed';
+            }
+            return undefined;
+          })(),
           onboardingProfileConfigured: Boolean(cloudH.onboardingProfileConfigured ?? localH?.onboardingProfileConfigured),
           onboardingTierConfigured: Boolean(cloudH.onboardingTierConfigured ?? localH?.onboardingTierConfigured),
           activePetId: resolvedActivePet,
@@ -11941,6 +12096,7 @@ class Store {
           activePetId: null,
           unlockedPetIds: [],
           hasChosenStarterPet: false,
+          onboardingStage: 'first_quest',
           habitatSlots: 1,
           streak: 1,
           completionRate: 100,

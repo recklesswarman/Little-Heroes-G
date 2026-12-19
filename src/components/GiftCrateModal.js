@@ -15,6 +15,7 @@ import { safeImageUrl } from '../utils/safeImageUrl.js';
 import { safeSplineEmbedUrl } from '../utils/safeSplineUrl.js';
 import { realModelUrl } from '../utils/itemModel.js';
 import { speakCompanion } from '../services/voiceService.js';
+import { buildLabelInName } from '../utils/ariaControls.js';
 import { modalDialogAttrs } from '../utils/modalDialogA11y.js';
 
 const ALLOWED_GIFT_CRATE_CATEGORIES = new Set(['gear', 'furniture', 'toy', 'boss']);
@@ -35,24 +36,25 @@ export function renderGiftCrateWidget() {
 
   const activeCrate = crates[0];
   const item = activeCrate.item || {};
+  const displayItemName = item.name || 'New Hero Creation!';
 
   return `
     <button type="button" id="floating-gift-crate-banner" 
       class="btn-reset fixed bottom-20 left-4 sm:bottom-24 sm:left-6 z-50 animate-bounce cursor-pointer group"
-      aria-label="Open surprise gift: ${escapeHtml(item.name) || 'New Hero Creation'}"
+      aria-label="${escapeHtml(buildLabelInName(`Surprise Gift! ${displayItemName}`, 'Open'))}"
       data-gift-crate-action="open"
       data-crate-id="${escapeHtml(activeCrate.id)}">
       <div class="bg-linear-to-r from-amber-500 via-yellow-400 to-orange-500 p-1 rounded-2xl shadow-2xl shadow-amber-500/50 flex items-center gap-3 pr-4 pl-3 py-2 border-2 border-white/80 hover:scale-105 transition-transform">
-        <div class="w-12 h-12 bg-white/20 rounded-xl flex items-center justify-center text-3xl animate-pulse">
+        <div class="w-12 h-12 bg-white/20 rounded-xl flex items-center justify-center text-3xl animate-pulse" aria-hidden="true">
           🎁
         </div>
         <div class="text-left">
           <div class="text-[10px] uppercase font-black tracking-wider text-amber-950 flex items-center gap-1">
-            <span class="inline-block w-2 h-2 rounded-full bg-red-600 animate-ping"></span>
+            <span class="inline-block w-2 h-2 rounded-full bg-red-600 animate-ping" aria-hidden="true"></span>
             Surprise Gift!
           </div>
           <div class="text-xs font-bold text-amber-950 truncate max-w-[130px]">
-            ${escapeHtml(item.name) || 'New Hero Creation!'}
+            ${escapeHtml(displayItemName)}
           </div>
         </div>
       </div>
@@ -116,9 +118,9 @@ export function renderGiftCrateModal() {
         ${!isOpened ? `
           <!-- UNOPENED CRATE STATE -->
           <div class="py-6 flex flex-col items-center">
-            <button type="button" class="btn-reset relative cursor-pointer group" aria-label="Tap to open surprise gift box" data-gift-crate-action="unbox" data-crate-id="${escapeHtml(crate.id)}">
+            <button type="button" class="btn-reset relative cursor-pointer group" aria-label="${escapeHtml(buildLabelInName('TAP ME!', 'Open surprise gift box'))}" data-gift-crate-action="unbox" data-crate-id="${escapeHtml(crate.id)}">
               <!-- Golden Chest -->
-              <div class="w-40 h-40 bg-linear-to-tr from-amber-600 via-yellow-400 to-amber-500 rounded-3xl border-4 border-yellow-200 shadow-2xl flex items-center justify-center text-7xl shadow-amber-500/50 transform group-hover:scale-105 group-hover:rotate-1 transition-all duration-300 animate-pulse">
+              <div class="w-40 h-40 bg-linear-to-tr from-amber-600 via-yellow-400 to-amber-500 rounded-3xl border-4 border-yellow-200 shadow-2xl flex items-center justify-center text-7xl shadow-amber-500/50 transform group-hover:scale-105 group-hover:rotate-1 transition-all duration-300 animate-pulse" aria-hidden="true">
                 🎁
               </div>
               <div class="absolute -top-2 -right-2 badge-accent-alert text-xs font-black px-2 py-0.5 rounded-full shadow-md animate-bounce">
