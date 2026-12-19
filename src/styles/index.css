@@ -1,109 +1,21 @@
 @import 'tailwindcss' source(none);
-@source '../';
-@source '../../index.html';
+@import './theme.css';
 
-@custom-variant dark (&:is(.dark *));
+@source '../../index.html';
+@source '../main.js';
+@source '../views/DashboardView.js';
+@source '../views/viewRegistry.js';
+@source '../components/AppShell.js';
+@source '../components/TopHeader.js';
+@source '../components/BottomNav.js';
+@source '../components/liveRexShell.js';
+@source '../components/Pet3DViewer.js';
+@source '../utils/icon.js';
+@source '../utils/liveAnnouncer.js';
+@source '../utils/ariaControls.js';
+@source '../utils/rewardGraphics.js';
 
 @theme {
-  /* Tailwind v4 resolves max-w-{name} against --spacing-{name} when a key of
-     that name exists there, before falling back to its own built-in
-     --container-{name} scale -- our custom spacing scale below reuses the
-     same xs/sm/md/lg/xl names (intentionally, so p-lg/gap-md/etc. pick up
-     these project-specific values), which silently hijacked max-w-xs
-     through max-w-xl to those spacing values instead of Tailwind's standard
-     max-width sizes. Pin max-width's own scale back explicitly so it isn't
-     shadowed by the spacing one.
-     (min-w-lg/min-h-lg etc. are NOT re-pinned here: this project's buttons
-     intentionally rely on those resolving through the same spacing scale
-     for a "40px base / 44px at sm:" minimum tap-target pattern.) */
-  --max-width-xs: 20rem;
-  --max-width-sm: 24rem;
-  --max-width-md: 28rem;
-  --max-width-lg: 32rem;
-  --max-width-xl: 36rem;
-
-  --color-surface: #09141e;
-  --color-surface-dim: #09141e;
-  --color-surface-bright: #2f3a45;
-  --color-surface-container-lowest: #050f18;
-  --color-surface-container-low: #121d26;
-  --color-surface-container: #16212b;
-  --color-surface-container-high: #202b35;
-  --color-surface-container-highest: #2b3640;
-  --color-on-surface: #d8e4f1;
-  --color-on-surface-variant: #bbcbbb;
-  --color-inverse-surface: #d8e4f1;
-  --color-inverse-on-surface: #27323c;
-  --color-outline: #869486;
-  --color-outline-variant: #3d4a3e;
-  --color-surface-tint: #4ae183;
-  --color-primary: #54e98a;
-  --color-on-primary: #003919;
-  --color-primary-container: #2ecc71;
-  --color-on-primary-container: #005027;
-  --color-inverse-primary: #006d37;
-  --color-secondary: #ffb961;
-  --color-on-secondary: #472a00;
-  --color-secondary-container: #e89300;
-  --color-on-secondary-container: #563400;
-  --color-tertiary: #a3d3ff;
-  --color-on-tertiary: #003351;
-  --color-tertiary-container: #5fbaff;
-  --color-on-tertiary-container: #004970;
-  --color-error: #ffb4ab;
-  --color-on-error: #690005;
-  --color-error-container: #93000a;
-  --color-on-error-container: #ffdad6;
-  --color-primary-fixed: #6bfe9c;
-  --color-primary-fixed-dim: #4ae183;
-  --color-on-primary-fixed: #00210c;
-  --color-on-primary-fixed-variant: #005228;
-  --color-secondary-fixed: #ffddb9;
-  --color-secondary-fixed-dim: #ffb961;
-  --color-on-secondary-fixed: #2b1700;
-  --color-on-secondary-fixed-variant: #663e00;
-  --color-tertiary-fixed: #cce5ff;
-  --color-tertiary-fixed-dim: #92ccff;
-  --color-on-tertiary-fixed: #001d31;
-  --color-on-tertiary-fixed-variant: #004b73;
-  --color-background: #09141e;
-  --color-on-background: #d8e4f1;
-  --color-surface-variant: #2b3640;
-
-  --breakpoint-xs: 400px;
-
-  --radius: 0.5rem;
-  --radius-sm: 0.25rem;
-  --radius-md: 0.75rem;
-  --radius-lg: 1rem;
-  --radius-xl: 1.5rem;
-  --radius-2xl: 1.75rem;
-  --radius-3xl: 2rem;
-  --radius-full: 9999px;
-
-  --spacing-base: 8px;
-  --spacing-xs: 4px;
-  --spacing-sm: 12px;
-  --spacing-md: 24px;
-  --spacing-lg: 40px;
-  --spacing-xl: 64px;
-  --spacing-gutter: 16px;
-  --spacing-margin-mobile: 20px;
-
-  --font-sans: Quicksand, sans-serif;
-  --font-headline: 'Plus Jakarta Sans', sans-serif;
-  --font-body: Quicksand, sans-serif;
-  --font-display-lg: 'Plus Jakarta Sans', sans-serif;
-  --font-headline-lg: 'Plus Jakarta Sans', sans-serif;
-  --font-headline-lg-mobile: 'Plus Jakarta Sans', sans-serif;
-  --font-body-lg: Quicksand, sans-serif;
-  --font-body-md: Quicksand, sans-serif;
-  --font-label-xl: Quicksand, sans-serif;
-
-  --shadow-chunky-sm: 0 4px 0 0 rgba(0, 0, 0, 0.3);
-  --shadow-chunky-md: 0 8px 0 0 rgba(0, 0, 0, 0.4);
-  --shadow-chunky-lg: 0 12px 0 0 rgba(0, 0, 0, 0.5);
-
   --focus-ring-color: #54e98a;
   --focus-ring-offset-color: #09141e;
   --focus-ring-width: 3px;
@@ -191,91 +103,7 @@
   }
 }
 
-@utility text-shadow {
-  text-shadow: 0 2px 0 rgba(0, 0, 0, 0.6);
-}
-
-@utility text-shadow-lg {
-  text-shadow:
-    0 3px 0 rgba(0, 0, 0, 0.8),
-    0 0 12px rgba(84, 233, 138, 0.4);
-}
-
-@utility card-shadow {
-  box-shadow: 0 8px 0 0 rgba(0, 0, 0, 0.45);
-}
-
-@utility card-shadow-lg {
-  box-shadow: 0 12px 0 0 rgba(0, 0, 0, 0.55);
-}
-
-@utility card-shadow-sm {
-  box-shadow: 0 4px 0 0 rgba(0, 0, 0, 0.35);
-}
-
-@utility glow-primary {
-  filter: drop-shadow(0 0 16px rgba(84, 233, 138, 0.5));
-}
-
-@utility glow-secondary {
-  filter: drop-shadow(0 0 16px rgba(255, 185, 97, 0.5));
-}
-
-@utility glow-tertiary {
-  filter: drop-shadow(0 0 16px rgba(163, 211, 255, 0.5));
-}
-
-/* Accessible contrast utility classes (WCAG 2.2 AA) */
-@utility btn-disabled-surface {
-  background-color: var(--color-surface-container-highest);
-  color: var(--color-on-surface-variant);
-  border: 1px solid var(--color-outline-variant);
-  cursor: not-allowed;
-}
-
-@utility badge-opaque-primary {
-  background-color: var(--color-surface-container-lowest);
-  color: var(--color-primary);
-  border: 1px solid color-mix(in srgb, var(--color-primary) 60%, transparent);
-}
-
-@utility text-muted-accessible {
-  color: var(--color-slate-300, #cbd5e1);
-}
-
-@utility btn-accent-primary {
-  background-color: var(--color-primary);
-  color: var(--color-on-primary);
-  &:hover {
-    filter: brightness(1.1);
-  }
-}
-
-@utility btn-accent-action {
-  background-color: var(--color-secondary);
-  color: var(--color-on-secondary);
-  &:hover {
-    filter: brightness(1.1);
-  }
-}
-
-@utility btn-accent-info {
-  background-color: var(--color-tertiary-container);
-  color: var(--color-on-tertiary-fixed);
-  &:hover {
-    filter: brightness(1.1);
-  }
-}
-
-@utility badge-accent-primary {
-  background-color: var(--color-primary);
-  color: var(--color-on-primary);
-}
-
-@utility badge-accent-alert {
-  background-color: var(--color-error-container);
-  color: var(--color-on-error-container);
-}
+/* Custom utilities live in ./theme.css so lazy stylesheets can @reference them */
 
 /* Chunky Tactile 3D Buttons & Physical Play Elements */
 .chunky-btn {
@@ -608,77 +436,6 @@ input[type="range"]::-webkit-slider-thumb:active {
   display: none;
 }
 
-/* ==========================================================================
-   Pet Pen Active Animations
-   ========================================================================== */
-@keyframes bubbleFloatBob {
-  0%, 100% {
-    transform: translateY(0) scale(1) rotate(0deg);
-  }
-  50% {
-    transform: translateY(-14px) scale(1.08) rotate(4deg);
-  }
-}
-
-.animate-bubble-float {
-  animation: bubbleFloatBob 3.2s ease-in-out infinite;
-}
-
-@keyframes floatHeartUp {
-  0% {
-    transform: translateY(0) scale(0.6);
-    opacity: 0;
-  }
-  20% {
-    opacity: 1;
-    transform: translateY(-20px) scale(1.1);
-  }
-  80% {
-    opacity: 0.9;
-  }
-  100% {
-    transform: translateY(-130px) scale(1.3) translateX(var(--drift-x, 10px));
-    opacity: 0;
-  }
-}
-
-.animate-heart-float {
-  animation: floatHeartUp 1.8s cubic-bezier(0.16, 1, 0.3, 1) forwards;
-}
-
-/* Stitch Celebration Screen Guidelines (projects/18234324608305690559/screens/c7dfaea902db4070ac615789d1252f67) */
-.chunky-button-primary {
-  border-bottom: 8px solid #005027;
-  transition: all 0.1s ease;
-}
-.chunky-button-primary:hover {
-  filter: brightness(1.08);
-}
-.chunky-button-primary:not(:disabled):not([aria-disabled="true"]):active {
-  transform: translateY(4px);
-  border-bottom-width: 4px;
-  filter: brightness(0.95);
-}
-
-.glass-pill {
-  background: rgba(255, 255, 255, 0.08);
-  backdrop-filter: blur(10px);
-  border: 2px solid rgba(255, 255, 255, 0.18);
-}
-
-@keyframes pulse-glow {
-  0%, 100% {
-    box-shadow: 0 0 20px 5px rgba(84, 233, 138, 0.35);
-  }
-  50% {
-    box-shadow: 0 0 42px 16px rgba(84, 233, 138, 0.65);
-  }
-}
-
-.glow-effect {
-  animation: pulse-glow 2.2s ease-in-out infinite;
-}
-
 /* =========================================================================
    1. BOUNCY UI BUTTONS (Tactile Physical Toy Squish & Spring Physics)
    ========================================================================= */
@@ -688,7 +445,6 @@ button:not(.no-squish):not(.stretched-action), .tactile-check-btn, .nav-tab-btn,
               box-shadow 0.22s cubic-bezier(0.34, 1.56, 0.64, 1), 
               border-bottom-width 0.08s ease, 
               filter 0.15s ease !important;
-  will-change: transform;
   user-select: none;
   -webkit-tap-highlight-color: transparent;
 }
@@ -726,32 +482,6 @@ button:not(.no-squish):not(.stretched-action):not(:disabled):not([aria-disabled=
 
 .animate-idle-bob {
   animation: characterIdleBob 3.5s ease-in-out infinite;
-}
-
-/* Fluttering butterfly hovering around characters */
-@keyframes butterflyFlutter {
-  0% {
-    transform: translate(0, 0) rotate(0deg) scale(1);
-  }
-  20% {
-    transform: translate(35px, -24px) rotate(15deg) scale(1.1);
-  }
-  40% {
-    transform: translate(60px, -10px) rotate(-10deg) scale(0.95);
-  }
-  60% {
-    transform: translate(25px, -45px) rotate(20deg) scale(1.05);
-  }
-  80% {
-    transform: translate(-20px, -20px) rotate(-18deg) scale(1);
-  }
-  100% {
-    transform: translate(0, 0) rotate(0deg) scale(1);
-  }
-}
-
-.animate-butterfly {
-  animation: butterflyFlutter 6s ease-in-out infinite;
 }
 
 /* Playful character backflip reaction */
@@ -806,26 +536,6 @@ button:not(.no-squish):not(.stretched-action):not(:disabled):not([aria-disabled=
   animation: characterGiggle 0.65s cubic-bezier(0.34, 1.56, 0.64, 1) forwards;
 }
 
-/* Idle foot tapping or ear wiggle */
-@keyframes characterFootTap {
-  0%, 80%, 100% {
-    transform: rotate(0deg);
-  }
-  85% {
-    transform: rotate(-8deg) translateY(-3px);
-  }
-  90% {
-    transform: rotate(0deg);
-  }
-  95% {
-    transform: rotate(-8deg) translateY(-3px);
-  }
-}
-
-.animate-foot-tap {
-  animation: characterFootTap 4.5s ease-in-out infinite;
-}
-
 
 
 
@@ -873,7 +583,7 @@ html.reduced-motion-mode {
   scroll-behavior: auto !important;
 }
 
-html.reduced-motion-mode :is(.animate-float, .animate-pulse-glow, .animate-bounce-slow, .animate-coin, .animate-bubble-float, .animate-idle-bob, .animate-butterfly, .animate-foot-tap, .glow-effect, .animate-bounce, .animate-ping) {
+html.reduced-motion-mode :is(.animate-float, .animate-pulse-glow, .animate-bounce-slow, .animate-coin, .animate-idle-bob, .glow-effect, .animate-bounce, .animate-ping) {
   animation: none !important;
 }
 
@@ -890,7 +600,7 @@ html.reduced-motion-mode :is(.chunky-btn, .chunky-btn-sm, .chunky-btn-lg, .chunk
     scroll-behavior: auto !important;
   }
 
-  html:not(.motion-allowed) :is(.animate-float, .animate-pulse-glow, .animate-bounce-slow, .animate-coin, .animate-bubble-float, .animate-idle-bob, .animate-butterfly, .animate-foot-tap, .glow-effect, .animate-bounce, .animate-ping) {
+  html:not(.motion-allowed) :is(.animate-float, .animate-pulse-glow, .animate-bounce-slow, .animate-coin, .animate-idle-bob, .glow-effect, .animate-bounce, .animate-ping) {
     animation: none !important;
   }
 

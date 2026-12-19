@@ -58,10 +58,18 @@ async function runAsyncTests() {
     aggregateMetrics,
     getRoutineConsistencyOption,
     getScreenTimeBalanceOption,
+    loadEcharts,
     renderAnalyticsChartsSection
   } = await import('../src/components/ParentAnalyticsCharts.js');
 
   const { store } = await import('../src/state/store.js');
+
+  test('loadEcharts registers AriaComponent without static ECharts imports', () => {
+    const src = fs.readFileSync(path.join(rootDir, 'src/components/ParentAnalyticsCharts.js'), 'utf8');
+    assert(!/^import [^;]*from 'echarts/m.test(src), 'ParentAnalyticsCharts.js must not statically import echarts');
+    assert(src.includes('components.AriaComponent'), 'loadEcharts must register components.AriaComponent');
+    assert.strictEqual(typeof loadEcharts, 'function', 'loadEcharts must be exported');
+  });
 
   test('renderAnalyticsChartsSection returns structured DOM with kid pills, timeframe toggle, and chart containers', () => {
     const html = renderAnalyticsChartsSection('all', '7d');
@@ -70,6 +78,67 @@ async function runAsyncTests() {
     assert(html.includes('data-analytics-timeframe="7d"'), 'Must contain 7d timeframe button');
     assert(html.includes('data-analytics-timeframe="30d"'), 'Must contain 30d timeframe button');
     assert(html.includes('data-analytics-kid="all"'), 'Must contain All Kids selector pill');
+  });
+
+  test('renderAnalyticsChartsSection outputs ARIA region landmarks, img roles, and 7-day/30-day daily data tables', () => {
+    const html7d = renderAnalyticsChartsSection('all', '7d');
+    assert(html7d.includes('role="region" aria-labelledby="analytics-routine-heading"'), 'Routine card must be a labeled region');
+    assert(html7d.includes('role="region" aria-labelledby="analytics-screentime-heading"'), 'Screen time card must be a labeled region');
+    assert(html7d.includes('id="analytics-routine-heading"'), 'Routine heading must have matching id');
+    assert(html7d.includes('id="analytics-screentime-heading"'), 'Screen time heading must have matching id');
+    assert(html7d.includes('id="chart-routine-consistency" class="w-full h-72 sm:h-84" role="img"'), 'Routine chart container must have role="img"');
+    assert(html7d.includes('aria-describedby="routine-data-table-summary"'), 'Routine chart must reference its data table summary');
+    assert(html7d.includes('id="chart-screentime-balance" class="w-full h-72 sm:h-84" role="img"'), 'Screen time chart container must have role="img"');
+    assert(html7d.includes('aria-describedby="screentime-data-table-summary"'), 'Screen time chart must reference its data table summary');
+    assert(html7d.includes('<details class="group" data-analytics-table="routine">'), 'Routine card must include native <details> disclosure');
+    assert(html7d.includes('<details class="group" data-analytics-table="screentime">'), 'Screen time card must include native <details> disclosure');
+    assert(html7d.includes('View daily data table'), 'Disclosure summary must label the daily data table');
+    assert(html7d.includes('<caption class="sr-only">'), 'Tables must include accessible captions');
+    assert(html7d.includes('<th scope="col"'), 'Tables must include scope="col" column headers');
+
+    const routineRows7d = html7d.match(/id="routine-daily-data-table"[\s\S]*?<tbody[^>]*>([\s\S]*?)<\/tbody>/)?.[1]?.match(/<tr\b/g) || [];
+    const screenRows7d = html7d.match(/id="screentime-daily-data-table"[\s\S]*?<tbody[^>]*>([\s\S]*?)<\/tbody>/)?.[1]?.match(/<tr\b/g) || [];
+    assert.strictEqual(routineRows7d.length, 7, `7-day routine table must render 7 rows (got ${routineRows7d.length})`);
+    assert.strictEqual(screenRows7d.length, 7, `7-day screen time table must render 7 rows (got ${screenRows7d.length})`);
+
+    const html30d = renderAnalyticsChartsSection('all', '30d');
+    const routineRows30d = html30d.match(/id="routine-daily-data-table"[\s\S]*?<tbody[^>]*>([\s\S]*?)<\/tbody>/)?.[1]?.match(/<tr\b/g) || [];
+    const screenRows30d = html30d.match(/id="screentime-daily-data-table"[\s\S]*?<tbody[^>]*>([\s\S]*?)<\/tbody>/)?.[1]?.match(/<tr\b/g) || [];
+    assert.strictEqual(routineRows30d.length, 30, `30-day routine table must render 30 rows (got ${routineRows30d.length})`);
+    assert.strictEqual(screenRows30d.length, 30, `30-day screen time table must render 30 rows (got ${screenRows30d.length})`);
+  });
+
+  test('both chart options enable ECharts ARIA with dynamic data-driven descriptions', () => {
+    const metrics7d = aggregateMetrics('all', '7d');
+    const routine7d = getRoutineConsistencyOption(metrics7d.routine);
+    assert.strictEqual(routine7d.aria?.enabled, true, 'Routine option must set aria.enabled = true');
+    assert.strictEqual(routine7d.aria?.label?.enabled, true, 'Routine option must set aria.label.enabled = true');
+    assert(typeof routine7d.aria?.label?.description === 'string' && routine7d.aria.label.description.includes('7-day'), 'Routine ARIA description must include 7-day timeframe');
+    assert(routine7d.aria.label.description.includes('Average daily completion rate:'), 'Routine ARIA description must include average completion rate');
+    assert(routine7d.aria.label.description.includes('Active streak:'), 'Routine ARIA description must include active streak');
+    assert(routine7d.aria.label.description.includes('Milestones reached:'), 'Routine ARIA description must include milestones');
+
+    const screen7d = getScreenTimeBalanceOption(metrics7d.screenTime);
+    assert.strictEqual(screen7d.aria?.enabled, true, 'Screen time option must set aria.enabled = true');
+    assert.strictEqual(screen7d.aria?.label?.enabled, true, 'Screen time option must set aria.label.enabled = true');
+    assert(typeof screen7d.aria?.label?.description === 'string' && screen7d.aria.label.description.includes('7-day'), 'Screen time ARIA description must include 7-day timeframe');
+    assert(screen7d.aria.label.description.includes(`Daily cap: ${metrics7d.screenTime.dailyCap}m`), 'Screen time ARIA description must include daily cap');
+
+    const capWarningOpt = getScreenTimeBalanceOption({
+      dates: ['Mon 1/1', 'Tue 1/2'],
+      earnedMinutes: [40, 50],
+      redeemedMinutes: [60, 20],
+      netBalance: [-20, 30],
+      dailyCap: 60,
+      is30d: false
+    });
+    assert(capWarningOpt.aria.label.description.includes('Daily cap warning: 1 day reached or exceeded the 60m cap (Mon 1/1)'), 'Screen time ARIA description must report daily cap warnings');
+
+    const metrics30d = aggregateMetrics('all', '30d');
+    const routine30d = getRoutineConsistencyOption(metrics30d.routine);
+    const screen30d = getScreenTimeBalanceOption(metrics30d.screenTime);
+    assert(routine30d.aria.label.description.includes('30-day'), '30-day routine ARIA description must reflect 30-day timeframe');
+    assert(screen30d.aria.label.description.includes('30-day'), '30-day screen time ARIA description must reflect 30-day timeframe');
   });
 
   test('aggregateMetrics generates correct 7-day metrics for household aggregate', () => {
