@@ -68,7 +68,7 @@ npm run build
 (cd functions && npm ci && npm run lint && npm run build && npm test)
 ```
 
-`npm test` in `functions/` runs `test/updateCompanionSettings.test.mjs`, `test/petCompanion.test.mjs`, and `scratch/verify_subagents_auth_cooldown.mjs` against an in-memory Firestore; it needs no secrets or emulator.
+`npm test` in `functions/` runs `test/updateCompanionSettings.test.mjs`, `test/petCompanion.test.mjs`, `test/verifyChoreSubmission.test.mjs`, and `scratch/verify_subagents_auth_cooldown.mjs` against an in-memory Firestore; it needs no secrets or emulator.
 
 ### 4. Firebase Ledger Functions (`functions-ledger`)
 ```bash
