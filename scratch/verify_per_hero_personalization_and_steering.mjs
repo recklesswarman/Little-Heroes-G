@@ -36,9 +36,9 @@ async function test(name, fn) {
 
 console.log('\n🧪 --- Verifying Per-Hero Personalization & Closed-Loop Report Steering --- 🧪\n');
 
-await test('store.getState() keeps strictly 76 top-level keys', () => {
+await test('store.getState() keeps strictly 77 top-level keys', () => {
   const keys = Object.keys(store.getState());
-  assert.equal(keys.length, 76, `Expected 76 top-level keys, got ${keys.length}`);
+  assert.equal(keys.length, 77, `Expected 77 top-level keys, got ${keys.length}`);
 });
 
 await test('sanitizers enforce caps and block prompt injection', () => {
