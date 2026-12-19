@@ -323,6 +323,8 @@ const testFiles = [
   'scratch/verify_pr_preview_opt_in.mjs',
   // Read-only workflow token defaults; write access only in the jobs that publish:
   'scratch/verify_workflow_permissions.mjs',
+  // Unified shell sync status pill/popover, safe offline recovery, and prompted PWA updates:
+  'scratch/verify_shell_sync_offline_updates.mjs',
   // Nightly security fix only reports alerts as fixed once npm audit agrees:
   'scratch/verify_security_remediate_audit.mjs',
   // Accessibility: shared semantic accent button & badge contrast utilities (WCAG 2.2 SC 1.4.3):
@@ -357,6 +359,8 @@ const testFiles = [
   'scratch/verify_bedtime_stage_lifecycle_and_blocks.mjs',
   // Pet Detail XSS sanitization, safe image URL fallback, and numeric vital/bonus coercion:
   'scratch/verify_pet_detail_xss.mjs',
+  // SettingsTabPanel Kids section hero ID HTML attribute escaping:
+  'scratch/verify_kids_settings_hero_id_escaping.mjs',
   // Canonical 24-pet registry, WS init handshake, hero context payload & audio safety gate:
   'scratch/verify_canonical_pet_and_hero_context.mjs',
 ];
