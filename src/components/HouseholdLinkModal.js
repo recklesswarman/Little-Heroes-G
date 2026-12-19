@@ -2,7 +2,7 @@ import { store } from '../state/store.js';
 import { Sound } from '../audio/sfx.js';
 import { escapeHtml } from '../utils/escapeHtml.js';
 import { safeImageUrl } from '../utils/safeImageUrl.js';
-import { announceStatus } from '../utils/ariaControls.js';
+import { announceStatus, renderTabList, renderTabPanel, bindTabList } from '../utils/ariaControls.js';
 import { firebaseAuth } from '../services/firebaseAuthService.js';
 import { firestoreSync, isQuotaExhaustedGlobal } from '../services/firestoreSyncService.js';
 import { persistentLink } from '../services/persistentLinkService.js';
@@ -143,32 +143,35 @@ export function renderHouseholdLinkModal() {
               ` : ''}
 
               <!-- Segmented Google | Email Switcher -->
-              <div
-                role="tablist"
-                aria-label="Household parent sign-in method"
-                class="w-full bg-surface-container-lowest border border-surface-container-highest rounded-full p-1 grid grid-cols-2 gap-1"
-              >
-                <button
-                  id="household-tab-google"
-                  type="button"
-                  role="tab"
-                  aria-selected="${householdAuthTab === 'google' ? 'true' : 'false'}"
-                  class="min-h-[48px] rounded-full text-xs font-headline transition-all cursor-pointer ${householdAuthTab === 'google' ? 'bg-primary text-slate-950 font-black shadow-sm' : 'text-on-surface-variant hover:text-white font-bold'}"
-                >
-                  Google
-                </button>
-                <button
-                  id="household-tab-email"
-                  type="button"
-                  role="tab"
-                  aria-selected="${householdAuthTab === 'email' ? 'true' : 'false'}"
-                  class="min-h-[48px] rounded-full text-xs font-headline transition-all cursor-pointer ${householdAuthTab === 'email' ? 'bg-primary text-slate-950 font-black shadow-sm' : 'text-on-surface-variant hover:text-white font-bold'}"
-                >
-                  Email
-                </button>
-              </div>
+              ${renderTabList({
+                id: 'household-auth-tablist',
+                ariaLabel: 'Household parent sign-in method',
+                className: 'w-full bg-surface-container-lowest border border-surface-container-highest rounded-full p-1 grid grid-cols-2 gap-1',
+                items: [
+                  {
+                    id: 'household-tab-google',
+                    controls: 'household-tabpanel-google',
+                    selected: householdAuthTab === 'google',
+                    dataAttrs: { 'data-household-auth-tab': 'google' },
+                    className: `min-h-[48px] rounded-full text-xs font-headline transition-all cursor-pointer ${householdAuthTab === 'google' ? 'bg-primary text-slate-950 font-black shadow-sm' : 'text-on-surface-variant hover:text-white font-bold'}`,
+                    content: 'Google'
+                  },
+                  {
+                    id: 'household-tab-email',
+                    controls: 'household-tabpanel-email',
+                    selected: householdAuthTab === 'email',
+                    dataAttrs: { 'data-household-auth-tab': 'email' },
+                    className: `min-h-[48px] rounded-full text-xs font-headline transition-all cursor-pointer ${householdAuthTab === 'email' ? 'bg-primary text-slate-950 font-black shadow-sm' : 'text-on-surface-variant hover:text-white font-bold'}`,
+                    content: 'Email'
+                  }
+                ]
+              })}
 
-              ${householdAuthTab === 'google' ? `
+              ${renderTabPanel({
+                id: `household-tabpanel-${householdAuthTab}`,
+                labelledBy: `household-tab-${householdAuthTab}`,
+                className: 'w-full',
+                content: householdAuthTab === 'google' ? `
                 <!-- Google Sign In Button -->
                 <button
                   id="auth-google-signin-btn"
@@ -270,7 +273,8 @@ export function renderHouseholdLinkModal() {
                     `}
                   </div>
                 </form>
-              `}
+              `
+              })}
             </div>
           `
           }
@@ -395,31 +399,18 @@ export function attachHouseholdLinkModalListeners() {
     });
   }
 
-  const tabGoogleBtn = document.getElementById('household-tab-google');
-  if (tabGoogleBtn) {
-    tabGoogleBtn.addEventListener('click', () => {
-      if (householdAuthTab === 'google') return;
+  bindTabList('household-auth-tablist', {
+    onSelect: (tabEl) => {
+      const nextTab = tabEl.getAttribute('data-household-auth-tab');
+      if (!nextTab || householdAuthTab === nextTab) return;
       Sound.click();
-      householdAuthTab = 'google';
+      householdAuthTab = nextTab;
       householdAuthError = '';
       householdAuthSuccess = '';
       store.clearAuthError();
       store.notify();
-    });
-  }
-
-  const tabEmailBtn = document.getElementById('household-tab-email');
-  if (tabEmailBtn) {
-    tabEmailBtn.addEventListener('click', () => {
-      if (householdAuthTab === 'email') return;
-      Sound.click();
-      householdAuthTab = 'email';
-      householdAuthError = '';
-      householdAuthSuccess = '';
-      store.clearAuthError();
-      store.notify();
-    });
-  }
+    }
+  });
 
   const modeSignUpBtn = document.getElementById('household-mode-signup-btn');
   if (modeSignUpBtn) {
