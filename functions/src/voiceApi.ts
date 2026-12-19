@@ -25,7 +25,31 @@ import { makeGeminiGenerate } from "./storyEngine/gemini";
 import { checkPictureWithGemini } from "./storyEngine/picturePose";
 import { createRequestLoggingMiddleware, createStoryLogger, logError, logWarn } from "./logging";
 
+export const RATE_LIMIT_MAX_KEYS = 5000;
+const MAX_TRUST_PROXY_HOPS = 16;
+
+export function resolveTrustProxyHops(env: Record<string, string | undefined> = process.env): number {
+  const raw = env?.TRUST_PROXY_HOPS;
+  if (raw !== undefined && String(raw).trim() !== "") {
+    const normalized = String(raw).trim().toLowerCase();
+    if (normalized === "false" || normalized === "0" || normalized === "off" || normalized === "no") {
+      return 0;
+    }
+    if (/^\d+$/.test(normalized)) {
+      const parsed = Number.parseInt(normalized, 10);
+      return parsed > 0 ? Math.min(parsed, MAX_TRUST_PROXY_HOPS) : 0;
+    }
+    return 0;
+  }
+  if (env?.K_SERVICE || env?.FUNCTION_TARGET) {
+    return 1;
+  }
+  return 0;
+}
+
 const app = express();
+const trustProxyHops = resolveTrustProxyHops();
+app.set("trust proxy", trustProxyHops > 0 ? trustProxyHops : false);
 app.use(createRequestLoggingMiddleware());
 app.use((req: Request, res: Response, next) => {
   const origin = req.headers.origin;
@@ -52,27 +76,60 @@ app.get(["/health", "/api/gemini/health"], (_req: Request, res: Response) => {
   });
 });
 
-// --- Minimal in-memory per-IP rate limiter (same shape as server/geminiService.js) ---
-const rateLimitHits = new Map<string, number[]>();
+// --- Minimal in-memory per-IP rate limiter (bounded, same shape as server/requestRateLimit.js) ---
+interface RateLimitEntry {
+  hits: number[];
+  expiresAt: number;
+}
 
-function isRateLimited(key: string, maxHits: number, windowMs: number): boolean {
-  const now = Date.now();
-  const hits = (rateLimitHits.get(key) || []).filter((t) => now - t < windowMs);
+const rateLimitHits = new Map<string, RateLimitEntry>();
+
+function evictRateLimitEntries(now: number): void {
+  for (const [oldKey, entry] of rateLimitHits) {
+    if (entry.expiresAt <= now) {
+      rateLimitHits.delete(oldKey);
+    }
+  }
+  if (rateLimitHits.size >= RATE_LIMIT_MAX_KEYS) {
+    for (const oldKey of rateLimitHits.keys()) {
+      rateLimitHits.delete(oldKey);
+      if (rateLimitHits.size < RATE_LIMIT_MAX_KEYS) break;
+    }
+  }
+}
+
+export function isRateLimited(key: string, maxHits: number, windowMs: number, now: number = Date.now()): boolean {
+  const existing = rateLimitHits.get(key);
+  const hits = (existing ? existing.hits : []).filter((t) => now - t < windowMs);
   if (hits.length >= maxHits) {
-    rateLimitHits.set(key, hits);
+    if (hits.length > 0) {
+      rateLimitHits.set(key, { hits, expiresAt: hits[hits.length - 1] + windowMs });
+    } else if (existing) {
+      rateLimitHits.delete(key);
+    }
     return true;
   }
+  if (!existing && rateLimitHits.size >= RATE_LIMIT_MAX_KEYS) {
+    evictRateLimitEntries(now);
+  }
   hits.push(now);
-  rateLimitHits.set(key, hits);
+  rateLimitHits.set(key, { hits, expiresAt: now + windowMs });
   return false;
 }
 
-function getRequestIp(req: Request): string {
-  const forwarded = req.headers["x-forwarded-for"];
-  if (typeof forwarded === "string" && forwarded.trim()) {
-    return forwarded.split(",")[0].trim();
+export function getRateLimitStoreSize(): number {
+  return rateLimitHits.size;
+}
+
+export function resetRateLimitStoreForTest(): void {
+  rateLimitHits.clear();
+}
+
+export function getRequestIp(req: Request): string {
+  if (typeof req.ip === "string" && req.ip.trim()) {
+    return req.ip.trim();
   }
-  return req.socket?.remoteAddress || req.ip || "unknown";
+  return req.socket?.remoteAddress || "unknown";
 }
 
 function errorMessage(error: unknown, fallback: string): string {

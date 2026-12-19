@@ -11,8 +11,8 @@ import { makeGeminiGenerate } from '../shared/storyEngine/gemini.js';
 import { logGeminiUsage } from '../shared/storyEngine/geminiUsage.js';
 import { checkPictureWithGemini } from '../shared/storyEngine/picturePose.js';
 import { logger } from './logger.js';
-import { isRateLimited, getRequestIp } from './requestRateLimit.js';
-export { isRateLimited, getRequestIp };
+import { isRateLimited, getRequestIp, getUpgradeRequestIp } from './requestRateLimit.js';
+export { isRateLimited, getRequestIp, getUpgradeRequestIp };
 
 let WebSocketServer = null;
 let GoogleGenAI = null;
@@ -911,7 +911,7 @@ function createLiveWss(WssCtor, options = {}) {
 export async function handleGeminiLiveUpgrade(request, socket, head, options = {}) {
   const url = new URL(request.url, `http://${request.headers.host || 'localhost'}`);
   if (url.pathname !== '/api/gemini/live' && url.pathname !== '/live') return;
-  const ip = getRequestIp(request);
+  const ip = getUpgradeRequestIp(request, { trustProxyHops: options.trustProxyHops });
   if (isRateLimited(`live:${ip}`, 10, 60_000)) {
     socket.write('HTTP/1.1 429 Too Many Requests\r\n\r\n');
     socket.destroy();
@@ -953,7 +953,7 @@ export function attachGeminiLiveWebSocket(httpServer, options = {}) {
   httpServer.on('upgrade', (request, socket, head) => {
     const url = new URL(request.url, `http://${request.headers.host || 'localhost'}`);
     if (url.pathname === '/api/gemini/live' || url.pathname === '/live') {
-      const ip = getRequestIp(request);
+      const ip = getUpgradeRequestIp(request, { trustProxyHops: options.trustProxyHops });
       if (isRateLimited(`live:${ip}`, 10, 60_000)) {
         socket.write('HTTP/1.1 429 Too Many Requests\r\n\r\n');
         socket.destroy();
