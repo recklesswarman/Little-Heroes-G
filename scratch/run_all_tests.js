@@ -288,6 +288,8 @@ const testFiles = [
   'scratch/verify_form_field_and_image_helpers.mjs',
   // Shared vanilla JS ARIA primitives with roving tabindex:
   'scratch/verify_aria_controls.mjs',
+  // Shared adjustable timer controller & WCAG 2.2.1 timing controls across 5 flows:
+  'scratch/verify_adjustable_timers.mjs',
   // Shared persistent live-region announcer (WCAG 2.2 SC 4.1.3):
   'scratch/verify_aria_live_regions.mjs',
   // Per-hero personalization profile & closed-loop report steering:
@@ -359,14 +361,22 @@ const testFiles = [
   'scratch/verify_reduced_motion.mjs',
   // Centralized hero-switch teardown hooks & explicit heroId attribution:
   'scratch/verify_hero_switch_teardown_and_attribution.mjs',
+  // Coalesced resume sync, 5-minute presence freshness guard, and walletService refresh guards:
+  'scratch/verify_resume_sync_guards.mjs',
   // Bedtime Storybook stage lifecycle guards, error recovery, auto-advance pill sync, and Bookshelf blocks:
   'scratch/verify_bedtime_stage_lifecycle_and_blocks.mjs',
+  // Unified Hero HQ 2D figurine stage, empty pedestal pinning, timer teardown, and per-hero ledger parity:
+  'scratch/verify_hero_hq_stage_and_state.mjs',
   // Pet Detail XSS sanitization, safe image URL fallback, and numeric vital/bonus coercion:
   'scratch/verify_pet_detail_xss.mjs',
   // SettingsTabPanel Kids section hero ID HTML attribute escaping:
   'scratch/verify_kids_settings_hero_id_escaping.mjs',
+  // Inline per-child heroIds assignment chips in Task Manager and store:
+  'scratch/verify_task_hero_assignment_chips.mjs',
   // Dino Workout live DOM updates, phase hydration, paused 3D remounts, tier-scaled circuit rewards & auto-advancing water breaks:
   'scratch/verify_dino_workout_live_dom_and_circuit.mjs',
+  // Docs vs CI parity guard (AGENTS.md and CLAUDE.md stay aligned with ci.yml and functions/package.json):
+  'scratch/verify_docs_ci_parity.mjs',
 ];
 
 const TIMEOUT_MS = 180000;
