@@ -24,6 +24,8 @@ import {
   sanitizeReadingLevel,
   sanitizeFocusHabits,
   resolveEffectiveFocusHabits,
+  FOCUS_HABIT_STARTER_QUEST_MAP,
+  matchFocusHabit,
   difficultyToReadingLevel,
   readingLevelToDifficulty,
   readingLevelToAgeBand,
@@ -1718,6 +1720,44 @@ class Store {
     return promoted;
   }
 
+  // Idempotently seed missing starter habits/routines for chosen focus habits without
+  // duplicating existing entries or overwriting custom parent-edited chores.
+  _seedFocusHabitStarterQuests(focusHabits) {
+    if (!this.state || !Array.isArray(focusHabits) || focusHabits.length === 0) return false;
+    if (!Array.isArray(this.state.habitIslands)) this.state.habitIslands = [];
+    if (!Array.isArray(this.state.taskForest)) this.state.taskForest = [];
+
+    let seeded = false;
+    for (const slug of focusHabits) {
+      const mapping = FOCUS_HABIT_STARTER_QUEST_MAP[slug];
+      if (!mapping) continue;
+
+      const existingAll = [...this.state.habitIslands, ...this.state.taskForest];
+      const alreadyPresent = existingAll.some(
+        (item) =>
+          item &&
+          (item.id === mapping.id || matchFocusHabit(item, [slug], { getTaskAliasGroup }) === slug)
+      );
+      if (alreadyPresent) continue;
+
+      const catalog = mapping.zone === 'taskForest' ? ROUTINES : HABIT_ISLANDS;
+      const template = catalog.find((entry) => entry && entry.id === mapping.id);
+      if (!template) continue;
+
+      if (mapping.zone === 'taskForest') {
+        this.state.taskForest.push({ ...template });
+      } else {
+        this.state.habitIslands.push({ ...template });
+      }
+      seeded = true;
+    }
+
+    if (seeded) {
+      this.markDomainDirty('habits');
+    }
+    return seeded;
+  }
+
   // Complete onboarding: supports both 3-step hero setup wizard payload and progressive first-quest stage unlock
   completeOnboarding({ name, avatar, gameDifficulty, readingLevel, interests, focusHabits, petId, save = true } = {}) {
     if (!this.state) return;
@@ -1757,6 +1797,7 @@ class Store {
         const cleanHabits = sanitizeFocusHabits(focusHabits);
         hero.focusHabits = cleanHabits;
         this.state.selectedHero.focusHabits = [...cleanHabits];
+        this._seedFocusHabitStarterQuests(cleanHabits);
       }
       const validDiff = gameDifficulty && ['easy', 'medium', 'hard'].includes(gameDifficulty) ? gameDifficulty : null;
       const validReading = typeof readingLevel === 'string' && ['pre_reader', 'early', 'independent'].includes(readingLevel.trim().toLowerCase())
@@ -9774,6 +9815,7 @@ class Store {
       const cleanHabits = sanitizeFocusHabits(focusHabits);
       hero.focusHabits = cleanHabits;
       this.state.selectedHero.focusHabits = [...cleanHabits];
+      this._seedFocusHabitStarterQuests(cleanHabits);
     }
     const validDiff = gameDifficulty && ['easy', 'medium', 'hard'].includes(gameDifficulty) ? gameDifficulty : null;
     const validReading = typeof readingLevel === 'string' && ['pre_reader', 'early', 'independent'].includes(readingLevel.trim().toLowerCase())
