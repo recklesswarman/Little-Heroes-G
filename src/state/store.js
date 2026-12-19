@@ -1463,9 +1463,20 @@ class Store {
         // and sanitize legacy permanent lockouts so routines are repeatable
         if (parsed.habitIslands) {
           parsed.habitIslands.forEach((h) => {
+            if (!h) return;
             const def = HABIT_ISLANDS.find((d) => d.id === h.id);
             if (def) {
               h.icon = def.icon;
+            }
+            if (h.coins === undefined && h.tokens !== undefined) {
+              const migratedCoins = Number(h.tokens);
+              if (Number.isFinite(migratedCoins)) h.coins = migratedCoins;
+            }
+            if (h.xp === undefined) {
+              h.xp = def?.xp ?? 15;
+            }
+            if (h.desc === undefined && (h.subtitle || def?.desc)) {
+              h.desc = h.subtitle || def.desc;
             }
             delete h.image;
             if (!pendingTaskIds.has(h.id)) {
@@ -2405,6 +2416,20 @@ class Store {
     if (!Array.isArray(stateObj.habitIslands)) {
       stateObj.habitIslands = HABIT_ISLANDS.map((h) => ({ ...h }));
     } else {
+      stateObj.habitIslands.forEach((h) => {
+        if (!h) return;
+        const def = HABIT_ISLANDS.find((d) => d.id === h.id);
+        if (h.coins === undefined && h.tokens !== undefined) {
+          const migratedCoins = Number(h.tokens);
+          if (Number.isFinite(migratedCoins)) h.coins = migratedCoins;
+        }
+        if (h.xp === undefined) {
+          h.xp = def?.xp ?? 15;
+        }
+        if (h.desc === undefined && (h.subtitle || def?.desc)) {
+          h.desc = h.subtitle || def.desc;
+        }
+      });
       HABIT_ISLANDS.forEach((def) => {
         if (!stateObj.habitIslands.some((h) => h && h.id === def.id)) {
           stateObj.habitIslands.push({ ...def });
@@ -4334,6 +4359,21 @@ class Store {
     const approvalReqId = 'task_habit_' + habit.id + '_' + Date.now();
     const nowIso = new Date().toISOString();
 
+    const aliases = this.getTaskAliasGroup(habit.id);
+    const rawBaseCoins = Number(habit.coins ?? habit.tokens ?? 10);
+    const baseCoins = Number.isFinite(rawBaseCoins) ? rawBaseCoins : 10;
+    const rawBaseXP = Number(habit.xp ?? 15);
+    const baseXP = Number.isFinite(rawBaseXP) ? rawBaseXP : 15;
+    // Factor in Pet Gear Stat Buffs & Custom Pet Assigned Habit Synergy
+    const petBuffs = this.getActivePetGearBuffs ? this.getActivePetGearBuffs(currentHero.activePetId) : { coin_boost: 0, xp_boost: 0 };
+    const activePet = this.getActivePet ? this.getActivePet() : null;
+    const habitSynergy = evaluateCustomPetHabitSynergy(activePet, habit.id, habit.title, aliases, baseCoins);
+    const gearBonusCoins = petBuffs.coin_boost > 0 ? Math.ceil(baseCoins * (petBuffs.coin_boost / 100)) : 0;
+    const bonusCoins = gearBonusCoins + habitSynergy.bonusCoins;
+    const finalCoins = baseCoins + bonusCoins;
+    const bonusXP = petBuffs.xp_boost > 0 ? Math.ceil(baseXP * (petBuffs.xp_boost / 100)) : 0;
+    const finalXP = baseXP + bonusXP;
+
     const sparksEarned = habit.sparks || 15;
     const completionLog = {
       id: logId,
@@ -4346,15 +4386,23 @@ class Store {
       timestamp: Date.now(),
       dateString: new Date().toLocaleDateString(),
       timeString: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-      coinsAwarded: habit.coins,
+      coinsAwarded: finalCoins,
       pointsAwarded: habit.points,
-      xpAwarded: habit.xp,
+      xpAwarded: finalXP,
       sparksAwarded: sparksEarned,
       status: 'pending',
       approvalRequestId: approvalReqId,
       approvedAt: null,
       rejectedAt: null
     };
+    if (habitSynergy.matched) {
+      completionLog.customPetSynergy = {
+        petId: String(activePet.id),
+        petName: habitSynergy.petName,
+        habitLabel: habitSynergy.habitLabel,
+        bonusCoins: habitSynergy.bonusCoins
+      };
+    }
 
     if (!this.state.taskCompletionLogs) {
       this.state.taskCompletionLogs = [];
@@ -4371,7 +4419,6 @@ class Store {
     this.markDomainDirty('habits');
 
     // 1:1 Parity: Also set matching aliases in taskForest
-    const aliases = this.getTaskAliasGroup(habit.id);
     (this.state.taskForest || []).forEach(t => {
       if (aliases.includes(t.id)) {
         t.completed = true;
@@ -4379,26 +4426,6 @@ class Store {
         this.markDomainDirty('tasks');
       }
     });
-
-    // Factor in Pet Gear Stat Buffs & Custom Pet Assigned Habit Synergy
-    const petBuffs = this.getActivePetGearBuffs ? this.getActivePetGearBuffs(currentHero.activePetId) : { coin_boost: 0, xp_boost: 0 };
-    const activePet = this.getActivePet ? this.getActivePet() : null;
-    const habitSynergy = evaluateCustomPetHabitSynergy(activePet, habit.id, habit.title, aliases, habit.coins || 10);
-    const gearBonusCoins = petBuffs.coin_boost > 0 ? Math.ceil((habit.coins || 10) * (petBuffs.coin_boost / 100)) : 0;
-    const bonusCoins = gearBonusCoins + habitSynergy.bonusCoins;
-    const finalCoins = (habit.coins || 10) + bonusCoins;
-    const bonusXP = petBuffs.xp_boost > 0 ? Math.ceil((habit.xp || 15) * (petBuffs.xp_boost / 100)) : 0;
-    const finalXP = (habit.xp || 15) + bonusXP;
-    completionLog.coinsAwarded = finalCoins;
-    if (habitSynergy.matched) {
-      completionLog.customPetSynergy = {
-        petId: String(activePet.id),
-        petName: habitSynergy.petName,
-        habitLabel: habitSynergy.habitLabel,
-        bonusCoins: habitSynergy.bonusCoins
-      };
-    }
-
     // 🪙 Tokens, Hero XP, and Pet Sparks are auto-issued immediately
     currentHero.coins += finalCoins;
     this.addXP(finalXP);
@@ -12571,7 +12598,18 @@ class Store {
       this.state.taskForest = cloudData.taskForest;
     }
     if (cloudData.habitIslands && Array.isArray(cloudData.habitIslands)) {
-      this.state.habitIslands = cloudData.habitIslands;
+      this.state.habitIslands = cloudData.habitIslands.map((h) => {
+        if (!h) return h;
+        const copy = { ...h };
+        if (copy.coins === undefined && copy.tokens !== undefined) {
+          const migratedCoins = Number(copy.tokens);
+          if (Number.isFinite(migratedCoins)) copy.coins = migratedCoins;
+        }
+        if (copy.desc === undefined && copy.subtitle) {
+          copy.desc = copy.subtitle;
+        }
+        return copy;
+      });
     }
     if (cloudData.realLifeRewards && Array.isArray(cloudData.realLifeRewards)) {
       this.state.realLifeRewards = cloudData.realLifeRewards;
