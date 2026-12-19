@@ -10,6 +10,7 @@
 
 import { getGeminiLiveStreamStats } from './geminiService.js';
 import { sendNtfy, getNtfyConfig } from './ntfyService.js';
+import { logger as canonicalLogger } from './logger.js';
 
 export const ALLOWED_TELEMETRY_TYPES = new Set([
   'ws_error',
@@ -76,8 +77,8 @@ export function sanitizeStreamTelemetryEvent(raw, nowMs = Date.now()) {
   const phase = cleanShortString(raw.phase, 24);
   if (phase) out.phase = phase;
 
-  const code = cleanNumber(raw.code);
-  if (code !== undefined) out.code = code;
+  const closeCode = cleanNumber(raw.closeCode ?? raw.code);
+  if (closeCode !== undefined) out.closeCode = closeCode;
 
   const count = cleanNumber(raw.count);
   if (count !== undefined) out.count = count;
@@ -104,7 +105,7 @@ export function createStreamTelemetryService({
   getNtfyConfigImpl = getNtfyConfig,
   env = process.env,
   now = () => Date.now(),
-  logger = console,
+  logger = canonicalLogger,
   maxBatchSize = DEFAULT_MAX_BATCH_SIZE,
   maxRecentEvents = DEFAULT_MAX_RECENT_EVENTS,
   alertCooldownMs = DEFAULT_ALERT_COOLDOWN_MS
@@ -163,12 +164,19 @@ export function createStreamTelemetryService({
         detail
       }, { config })
     ).catch((err) => {
-      logger?.warn?.(JSON.stringify({
-        ts: new Date(now()).toISOString(),
+      const fields = {
         component: 'stream_telemetry',
         event: 'ntfy_forward_failed',
         error: cleanShortString(err?.message || String(err), 120)
-      }));
+      };
+      if (logger === canonicalLogger || typeof logger?.child === 'function') {
+        logger.warn('Stream telemetry ntfy forward failed', fields);
+      } else {
+        logger?.warn?.(JSON.stringify({
+          ts: new Date(now()).toISOString(),
+          ...fields
+        }));
+      }
     });
   }
 
@@ -194,12 +202,19 @@ export function createStreamTelemetryService({
       }
       accepted.push(clean);
 
-      logger?.warn?.(JSON.stringify({
-        ts: clean.receivedAt,
+      const fields = {
         component: 'stream_telemetry',
         event: 'client_stream_anomaly',
         ...clean
-      }));
+      };
+      if (logger === canonicalLogger || typeof logger?.child === 'function') {
+        logger.warn('Client stream anomaly', fields);
+      } else {
+        logger?.warn?.(JSON.stringify({
+          ts: clean.receivedAt,
+          ...fields
+        }));
+      }
 
       maybeForwardStormAlert(clean, currentNow);
     }

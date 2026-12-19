@@ -277,6 +277,7 @@ export class DailyImageCounter {
   }
 
   async fetch(request) {
+    const trace = parseWorkerTraceContext(request);
     try {
       const read = request.method === "POST" ? await readJsonBody(request, 4096) : { body: {} };
       if (read.tooLarge) return json({ error: "Request body is too large" }, 413);
@@ -310,7 +311,12 @@ export class DailyImageCounter {
 
       return json({ date, count, limit, remaining, pct, warningThreshold, shouldAlert }, 200);
     } catch (err) {
-      logEvent("warn", "daily_counter_do_failed", { message: String(err && err.message ? err.message : err).slice(0, 200) });
+      logEvent("warn", "daily_counter_do_failed", {
+        requestId: trace.requestId,
+        traceId: trace.traceId,
+        spanId: trace.spanId,
+        message: String(err && err.message ? err.message : err).slice(0, 200)
+      });
       return json({ error: "Failed to update daily image counter" }, 500);
     }
   }
@@ -320,7 +326,14 @@ export class DailyImageCounter {
  * Increment the daily UTC image counter binding (Durable Object or KV-like store) and log
  * threshold warnings at 70% and 90% of the daily free allowance. Never throws.
  */
-export async function recordDailyImageUsage(env, { model = "unknown", route = "/", now = Date.now() } = {}) {
+export async function recordDailyImageUsage(env, { model = "unknown", route = "/", now = Date.now(), traceContext = null } = {}) {
+  const traceFields = traceContext && typeof traceContext === "object"
+    ? {
+        ...(traceContext.requestId ? { requestId: traceContext.requestId } : {}),
+        ...(traceContext.traceId ? { traceId: traceContext.traceId } : {}),
+        ...(traceContext.spanId ? { spanId: traceContext.spanId } : {})
+      }
+    : {};
   try {
     if (!env || !env.DAILY_IMAGE_COUNTER) return null;
     const date = utcDateKey(now);
@@ -330,9 +343,14 @@ export async function recordDailyImageUsage(env, { model = "unknown", route = "/
     if (typeof env.DAILY_IMAGE_COUNTER.idFromName === "function" && typeof env.DAILY_IMAGE_COUNTER.get === "function") {
       const id = env.DAILY_IMAGE_COUNTER.idFromName(date);
       const stub = env.DAILY_IMAGE_COUNTER.get(id);
+      const doHeaders = { "Content-Type": "application/json" };
+      if (traceContext && typeof traceContext === "object") {
+        if (traceContext.traceparent) doHeaders.traceparent = traceContext.traceparent;
+        if (traceContext.requestId) doHeaders["X-Request-Id"] = traceContext.requestId;
+      }
       const resp = await stub.fetch("https://daily-counter.internal/increment", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: doHeaders,
         body: JSON.stringify({ date, limit, now })
       });
       if (resp && resp.ok) {
@@ -361,6 +379,7 @@ export async function recordDailyImageUsage(env, { model = "unknown", route = "/
     if (!usage) return null;
     if (usage.warningThreshold !== null && usage.warningThreshold !== undefined) {
       logEvent("warn", "daily_image_quota_warning", {
+        ...traceFields,
         thresholdPct: usage.warningThreshold,
         dailyCount: usage.count,
         dailyLimit: usage.limit,
@@ -372,7 +391,10 @@ export async function recordDailyImageUsage(env, { model = "unknown", route = "/
     }
     return usage;
   } catch (err) {
-    logEvent("warn", "daily_counter_failed", { message: String(err && err.message ? err.message : err).slice(0, 200) });
+    logEvent("warn", "daily_counter_failed", {
+      ...traceFields,
+      message: String(err && err.message ? err.message : err).slice(0, 200)
+    });
     return null;
   }
 }
@@ -491,7 +513,7 @@ export default {
     const startMs = Date.now();
     const trace = parseWorkerTraceContext(request);
     const requestId = trace.requestId;
-    const traceFields = { traceId: trace.traceId, requestId: trace.requestId };
+    const traceFields = { traceId: trace.traceId, spanId: trace.spanId, requestId: trace.requestId };
     const url = new URL(request.url);
     const origin = request.headers.get("Origin");
     const originAllowed = !!origin && getAllowedOrigins(env).includes(origin);
@@ -680,7 +702,7 @@ export default {
           }, 502, corsHeaders), "image_edit_failed", { mode: "edit", failedModels: attempts.length });
         }
         const done = await finish(bytes, usedModel);
-        const dailyUsage = await recordDailyImageUsage(env, { model: usedModel, route: url.pathname });
+        const dailyUsage = await recordDailyImageUsage(env, { model: usedModel, route: url.pathname, traceContext: trace });
         if (dailyUsage && dailyUsage.shouldAlert) {
           const alertPromise = dispatchWorkerQuotaAlert(env, dailyUsage);
           if (ctx && typeof ctx.waitUntil === "function") ctx.waitUntil(alertPromise);
@@ -744,7 +766,7 @@ export default {
       }
 
       const done = await finish(bytes, usedModel);
-      const dailyUsage = await recordDailyImageUsage(env, { model: usedModel, route: url.pathname });
+      const dailyUsage = await recordDailyImageUsage(env, { model: usedModel, route: url.pathname, traceContext: trace });
       if (dailyUsage && dailyUsage.shouldAlert) {
         const alertPromise = dispatchWorkerQuotaAlert(env, dailyUsage);
         if (ctx && typeof ctx.waitUntil === "function") ctx.waitUntil(alertPromise);

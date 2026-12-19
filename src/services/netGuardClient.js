@@ -1,6 +1,6 @@
 // Browser side of the kids' tablet internet guard (server/netGuardService.js, shared/netGuard.js).
 // Every call carries the household sync code; the Pi checks it against HOUSEHOLD_CODES.
-import { serverApiUrl } from './serverApi.js';
+import { serverApiUrl, tracedFetch } from './serverApi.js';
 import { store } from '../state/store.js';
 import { auth, ensureAuthReady } from '../config/firebase.js';
 import { reportError, ignoreExpectedError } from './telemetryService.js';
@@ -45,11 +45,11 @@ export async function netGuardRequest(action, payload = {}, {
     if (token) headers['X-Parent-Id-Token'] = token;
   }
   try {
-    const res = await fetchImpl(serverApiUrl('/api/netguard'), {
+    const res = await tracedFetch(serverApiUrl('/api/netguard'), {
       method: 'POST',
       headers,
       body: JSON.stringify({ ...payload, action, householdCode: code })
-    });
+    }, fetchImpl);
     const type = res.headers?.get?.('content-type') || '';
     const data = type.includes('json') ? await res.json().catch(() => null) : null;
     const isAuthError = res.status === 401 || res.status === 403;

@@ -2,6 +2,7 @@ import { guardReplyText, householdAvoidTopics, logServerSafetyEvents } from './c
 import { auth, ensureAuthReady, getFirebaseFunctions } from "../config/firebase.js";
 import { store } from "../state/store.js";
 import { buildFallbackMicroQuests } from "../../shared/fallbackMicroQuests.js";
+import { createCallableTracePayload } from "./serverApi.js";
 
 function getActiveHouseholdCode() {
   try {
@@ -97,7 +98,8 @@ class CloudFunctionsService {
         focusHabits,
         interests,
         readingLevel,
-        avoidTopics: householdAvoidTopics()
+        avoidTopics: householdAvoidTopics(),
+        _trace: createCallableTracePayload()
       });
       logServerSafetyEvents(result.data?.safetyEvents);
       // Checked again here so a reply from any version of the function is safe to show and speak.
@@ -137,8 +139,9 @@ class CloudFunctionsService {
       await ensureAuthReady();
       const resolvedHouseholdCode = params?.householdCode || getActiveHouseholdCode();
       const result = await callable({
-        ...params,
-        ...(resolvedHouseholdCode ? { householdCode: resolvedHouseholdCode } : {})
+        ...(params && typeof params === "object" ? params : {}),
+        ...(resolvedHouseholdCode ? { householdCode: resolvedHouseholdCode } : {}),
+        _trace: createCallableTracePayload()
       });
       return result.data;
     } catch (err) {
@@ -176,7 +179,7 @@ class CloudFunctionsService {
     }
 
     try {
-      const result = await callable(params);
+      const result = await callable({ ...(params && typeof params === "object" ? params : {}), _trace: createCallableTracePayload() });
       return result.data;
     } catch (err) {
       console.warn("Cloud function getParentInsights error, falling back:", err);
@@ -207,7 +210,7 @@ class CloudFunctionsService {
       return { status: "offline", updated: settings };
     }
     try {
-      const result = await callable({ householdCode, heroId, settings });
+      const result = await callable({ householdCode, heroId, settings, _trace: createCallableTracePayload() });
       return result.data;
     } catch (err) {
       console.warn("Cloud function updateCompanionSettings notice, falling back:", err);
@@ -237,8 +240,9 @@ class CloudFunctionsService {
       await ensureAuthReady();
       const resolvedHouseholdCode = params?.householdCode || getActiveHouseholdCode();
       const result = await callable({
-        ...params,
-        ...(resolvedHouseholdCode ? { householdCode: resolvedHouseholdCode } : {})
+        ...(params && typeof params === "object" ? params : {}),
+        ...(resolvedHouseholdCode ? { householdCode: resolvedHouseholdCode } : {}),
+        _trace: createCallableTracePayload()
       });
       return result.data;
     } catch (err) {

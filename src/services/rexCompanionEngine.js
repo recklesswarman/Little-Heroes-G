@@ -2,6 +2,7 @@
 // Dual-engine SpeechRecognition + unified VoiceService speech synthesis,
 // audio pre-unlocking, automatic reconnection loops, and interactive in-game voice commands.
 
+import { createCallableTracePayload } from './serverApi.js';
 import { store } from "../state/store.js";
 import { Sound } from "../audio/sfx.js";
 import { geminiLiveService } from "./geminiLiveService.js";
@@ -528,7 +529,8 @@ class RexVoiceEngine {
               avoidTopics: householdAvoidTopics(),
               focusHabits: heroRules.focusAreas,
               interests: Array.isArray(activeHero?.interests) ? activeHero.interests : [],
-              readingLevel: activeHero?.readingLevel || 'early'
+              readingLevel: activeHero?.readingLevel || 'early',
+              _trace: createCallableTracePayload()
             });
             const fnData = fnRes?.data ? { ...fnRes.data } : fnRes?.data;
             if (fnData?.reply) {

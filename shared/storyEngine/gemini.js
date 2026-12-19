@@ -35,7 +35,8 @@ export function makeGeminiGenerate(ai, { model = DEFAULT_STORY_MODEL, feature = 
         feature,
         model,
         response,
-        extra: { json: Boolean(json), grounded: Boolean(grounded), attempt }
+        extra: { json: Boolean(json), grounded: Boolean(grounded), attempt },
+        logFn: typeof logger?.info === 'function' ? (payload) => logger.info('Gemini API usage', payload) : null
       });
       return response.text || '';
     };

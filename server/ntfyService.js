@@ -8,6 +8,7 @@
 //   NTFY_ENABLED set to "false" to turn alerts off
 import { isRateLimited, getRequestIp } from './requestRateLimit.js';
 import { NTFY_EVENT_KINDS, buildNtfyRequest as buildSharedNtfyRequest } from '../src/services/ntfyEvents.js';
+import { tracedFetch } from './tracedFetch.js';
 
 export { NTFY_EVENT_KINDS };
 
@@ -61,14 +62,12 @@ export async function sendNtfy(kind, data, { config = getNtfyConfig(), fetchImpl
   if (!config.enabled) return { sent: false, reason: 'disabled' };
   const req = buildNtfyRequest(kind, data, config);
   if (!req) return { sent: false, reason: 'unknown-kind' };
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 5000);
-  try {
-    const resp = await fetchImpl(req.url, { ...req.init, signal: controller.signal });
-    return { sent: resp.ok, status: resp.status };
-  } finally {
-    clearTimeout(timer);
-  }
+  const resp = await tracedFetch(req.url, req.init, {
+    fetchImpl,
+    timeoutMs: 5000,
+    target: 'ntfy:publish'
+  });
+  return { sent: resp.ok, status: resp.status };
 }
 
 export async function handleNotifyRequest(req, res) {

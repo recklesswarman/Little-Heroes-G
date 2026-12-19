@@ -40,13 +40,22 @@ export function extractGeminiUsage(response) {
  *   feature: string,
  *   model: string,
  *   response: any,
- *   extra?: Record<string, string | number | boolean | null | undefined>
- * }} params
+ *   extra?: Record<string, string | number | boolean | null | undefined>,
+ *   logFn?: ((payload: Record<string, any>) => void) | null,
+ *   context?: {
+ *     service?: string,
+ *     requestId?: string | null,
+ *     traceId?: string | null,
+ *     spanId?: string | null,
+ *     cloudTrace?: string | null
+ *   } | null
+ * }} [params]
  * @returns {Record<string, any> | null}
  */
-export function logGeminiUsage({ feature, model, response, extra } = { feature: 'unknown', model: 'unknown', response: null }) {
+export function logGeminiUsage({ feature, model, response, extra, logFn, context } = { feature: 'unknown', model: 'unknown', response: null }) {
   try {
     const usage = extractGeminiUsage(response);
+    /** @type {Record<string, any>} */
     const payload = {
       severity: 'INFO',
       event: 'gemini_usage',
@@ -54,6 +63,23 @@ export function logGeminiUsage({ feature, model, response, extra } = { feature: 
       model: String(model || 'unknown'),
       ...usage
     };
+    if (context && typeof context === 'object') {
+      if (typeof context.service === 'string' && context.service) {
+        payload.service = context.service.slice(0, 64);
+      }
+      if (typeof context.requestId === 'string' && context.requestId) {
+        payload.requestId = context.requestId.slice(0, 64);
+      }
+      if (typeof context.traceId === 'string' && context.traceId) {
+        payload.traceId = context.traceId.slice(0, 64);
+      }
+      if (typeof context.spanId === 'string' && context.spanId) {
+        payload.spanId = context.spanId.slice(0, 64);
+      }
+      if (typeof context.cloudTrace === 'string' && context.cloudTrace) {
+        payload['logging.googleapis.com/trace'] = context.cloudTrace.slice(0, 128);
+      }
+    }
     if (extra && typeof extra === 'object') {
       for (const [key, val] of Object.entries(extra)) {
         if (val === undefined) continue;
@@ -64,7 +90,11 @@ export function logGeminiUsage({ feature, model, response, extra } = { feature: 
         }
       }
     }
-    console.log(JSON.stringify(payload));
+    if (typeof logFn === 'function') {
+      logFn(payload);
+    } else {
+      console.log(JSON.stringify(payload));
+    }
     return payload;
   } catch {
     return null;

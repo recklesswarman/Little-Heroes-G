@@ -10,7 +10,7 @@
 //    The message text comes from the same whitelist as the server (ntfyEvents.js).
 // Turn off on a build with VITE_PARENT_NOTIFY=false.
 import { buildNtfyRequest, NTFY_EVENT_KINDS } from './ntfyEvents.js';
-import { serverApiUrl } from './serverApi.js';
+import { serverApiUrl, tracedFetch } from './serverApi.js';
 import { reportError, ignoreExpectedError } from './telemetryService.js';
 
 function readEnv(name) {
@@ -33,12 +33,12 @@ export function getDirectNtfyConfig(env = null) {
 
 async function postViaAppServer(payload, fetchImpl) {
   try {
-    const res = await fetchImpl(serverApiUrl('/api/notify'), {
+    const res = await tracedFetch(serverApiUrl('/api/notify'), {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload),
       keepalive: true
-    });
+    }, fetchImpl);
     if (!res.ok) return false;
     const type = res.headers?.get?.('content-type') || '';
     if (!type.includes('json')) return false; // static host served index.html

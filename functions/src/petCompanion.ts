@@ -7,7 +7,7 @@ import { DocumentReference, FieldValue, getFirestore, Timestamp } from "firebase
 import {
   CHAT_SAFETY_SETTINGS, TECHNICAL_REASONS, cleanTopics, describeReplyShape, companionSafetyRule, guardChildMessage, guardCompanionReply, safeCompanionLine,
 } from "./storyEngine/companionGuard";
-import { errorSummary, extractRequestIdFromHeaders, logInfo, logWarn } from "./logging";
+import { errorSummary, extractRequestIdFromHeaders, logInfo, logWarn, runCallableWithTrace } from "./logging";
 
 if (!getApps().length) {
   initializeApp();
@@ -564,6 +564,9 @@ You are ${pet.name}, a ${pet.personality} talking to ${childName} (ages 5–8).
 
 export const chatWithPet = onCall(
   { secrets: ["GEMINI_API_KEY"], cors: true },
-  async (request) => handleChatWithPet(request)
+  async (request) => runCallableWithTrace(request, (_traceCtx, cleanData) => handleChatWithPet({
+    ...request,
+    data: cleanData,
+  }))
 );
 

@@ -1,7 +1,7 @@
 // Shared Kokoro client factory for server/storyAudioService.js (POST /api/local/story-audio,
 // GET /api/local/story-audio/<id>.wav). Each instance owns its own cache, in-flight pollers,
 // and active Audio handle so callers (bedtime stories, battle hype lines) never collide.
-import { serverApiUrl } from './serverApi.js';
+import { serverApiUrl, tracedFetch } from './serverApi.js';
 
 const clean = (text) => String(text || '').replace(/\s+/g, ' ').trim();
 
@@ -21,12 +21,12 @@ export function createKokoroAudioClient({ voice = '', pollMs = 10000, pollForMs 
 
   async function ask(text, effectiveVoice, fetchImpl) {
     const payload = effectiveVoice ? { text, voice: effectiveVoice } : { text };
-    const res = await fetchImpl(serverApiUrl('/api/local/story-audio'), {
+    const res = await tracedFetch(serverApiUrl('/api/local/story-audio'), {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload),
       signal: AbortSignal.timeout(15000)
-    });
+    }, fetchImpl);
     if (res?.status === 429) return { status: 'rate_limited' };
     const type = res.headers?.get?.('content-type') || '';
     if (!type.includes('json')) return { status: 'off' };

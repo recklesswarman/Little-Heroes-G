@@ -5,7 +5,7 @@
 //   /api/local/stt     -> whisper.cpp speech-to-text ({ text })
 // Anywhere else (GitHub Pages, Firebase) the status check reports everything as
 // unavailable and callers keep using the browser's Web Speech API.
-import { serverApiUrl } from './serverApi.js';
+import { serverApiUrl, tracedFetch } from './serverApi.js';
 import { ignoreExpectedError } from './telemetryService.js';
 
 const STATUS_TTL_MS = 60 * 1000;
@@ -27,7 +27,7 @@ async function fetchWithTimeout(url, init = {}, timeoutMs = 20000, read = null) 
   const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
   const timer = controller ? setTimeout(() => controller.abort(), timeoutMs) : null;
   try {
-    const res = await fetch(url, controller ? { ...init, signal: controller.signal } : init);
+    const res = await tracedFetch(url, controller ? { ...init, signal: controller.signal } : init);
     if (!read) return res;
     return { res, data: res.ok ? await read(res) : null };
   } finally {

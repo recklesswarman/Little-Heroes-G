@@ -40,7 +40,6 @@ import { FRIDGE_VIEW_NAMES } from './views/fridgeViewNames.js';
 import { resolveRouteFromLocation, resolveCanonicalView, formatDocumentTitle } from './routing/routeManifest.js';
 import { isFridgeMode } from './services/fridgeModeService.js';
 import { startFamilyCalendarSync } from './services/familyCalendarService.js';
-import { registerServiceWorker } from './pwa/registerServiceWorker.js';
 import { initInstallPromptCapture } from './pwa/installPrompt.js';
 import { reportError, flushQueuedErrors, ignoreExpectedError } from './services/telemetryService.js';
 import { destroyActiveCanvas } from './utils/activeViewCanvasRegistry.js';
@@ -954,7 +953,9 @@ Promise.resolve().then(() => {
 });
 
 // Offline support: vite-plugin-pwa service worker (see vite.config.js).
-registerServiceWorker();
+import('./pwa/registerServiceWorker.js')
+  .then(({ registerServiceWorker }) => registerServiceWorker())
+  .catch((err) => ignoreExpectedError('Service worker registration module unavailable in this environment', err));
 
 // Family calendar "get ready" chores (shared/calendarPrep.js), refreshed every 30 minutes.
 startFamilyCalendarSync();

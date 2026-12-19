@@ -376,7 +376,8 @@ export async function runRexAgentTurn({ ai, model, systemInstruction, history = 
       feature: 'rex_agent',
       model,
       response,
-      extra: { round, toolCalls: calls.length }
+      extra: { round, toolCalls: calls.length },
+      logFn: (payload) => logger.info('Gemini API usage', payload)
     });
     if (!calls.length || round === MAX_TOOL_ROUNDS) {
       return { reply: String(response?.text || '').trim(), actions, toolsUsed };
