@@ -66,6 +66,7 @@ import {
 } from '../services/aiDataAssistantService.js';
 import { AVOID_MAX, cleanTopic } from '../../shared/storyEngine/controls.js';
 import { renderIcon, renderIconButton } from '../utils/icon.js';
+import { createAdjustableTimer } from '../utils/adjustableTimer.js';
 
 // The Portal re-renders on every change; the story-look checks only need starting once per app session (each sheet is checked once, ever).
 let storyLooksChecked = false;
@@ -167,15 +168,108 @@ export function savedLabel() {
 }
 
 // Show a short confirmation in an element looked up after any re-render.
-function flashFeedback(id, text, { error = false, ms = 3500 } = {}) {
+// Pauses auto-hide on focus or hover, respects household timerMode, and offers a manual Dismiss button.
+export function flashFeedback(id, text, { error = false, ms = 3500 } = {}) {
   announceStatus(text, { politeness: error ? 'assertive' : 'polite' });
   const el = document.getElementById(id);
   if (!el) return;
-  el.textContent = text;
+
+  if (typeof el._flashCleanup === 'function') {
+    el._flashCleanup();
+  }
+  clearTimeout(el._flashTimer);
+  el._flashTimer = null;
+
+  const timerMode = store.getTimerMode?.() || store.getParentSetting?.('timerMode') || 'standard';
+  let isHovered = false;
+  let isFocused = false;
+  let timer = null;
+
+  const dismiss = () => {
+    if (typeof el._flashCleanup === 'function') {
+      el._flashCleanup();
+    }
+    if (el.isConnected !== false && el.classList) {
+      el.classList.add('hidden');
+    }
+  };
+
+  if (typeof document !== 'undefined' && typeof document.createElement === 'function' && typeof el.appendChild === 'function') {
+    el.textContent = '';
+    const msgSpan = document.createElement('span');
+    msgSpan.textContent = text;
+    el.appendChild(msgSpan);
+
+    const dismissBtn = document.createElement('button');
+    dismissBtn.type = 'button';
+    dismissBtn.setAttribute('data-flash-dismiss', '1');
+    dismissBtn.setAttribute('aria-label', 'Dismiss message');
+    dismissBtn.className = 'ml-2 inline-flex items-center justify-center min-h-[44px] min-w-[44px] px-2.5 py-1 rounded-xl border border-current/30 text-xs font-headline font-black hover:bg-white/10 focus-visible:ring-2 focus-visible:ring-tertiary cursor-pointer';
+    dismissBtn.textContent = 'Dismiss';
+    dismissBtn.addEventListener('click', (e) => {
+      e?.preventDefault?.();
+      e?.stopPropagation?.();
+      dismiss();
+    });
+    el.appendChild(dismissBtn);
+  } else {
+    el.textContent = text;
+  }
+
   el.classList.remove('hidden', 'text-primary', 'text-error');
   el.classList.add(error ? 'text-error' : 'text-primary');
-  clearTimeout(el._flashTimer);
-  el._flashTimer = setTimeout(() => { if (el.isConnected) el.classList.add('hidden'); }, ms);
+
+  const onMouseEnter = () => {
+    isHovered = true;
+    timer?.pause();
+  };
+  const onMouseLeave = () => {
+    isHovered = false;
+    if (!isFocused) timer?.resume();
+  };
+  const onFocusIn = () => {
+    isFocused = true;
+    timer?.pause();
+  };
+  const onFocusOut = () => {
+    isFocused = false;
+    if (!isHovered) timer?.resume();
+  };
+
+  if (typeof el.addEventListener === 'function') {
+    el.addEventListener('mouseenter', onMouseEnter);
+    el.addEventListener('mouseleave', onMouseLeave);
+    el.addEventListener('focusin', onFocusIn);
+    el.addEventListener('focusout', onFocusOut);
+  }
+
+  timer = createAdjustableTimer({
+    durationMs: ms,
+    timerMode,
+    warnAtMs: 0,
+    tickMs: Math.min(1000, Math.max(100, ms)),
+    onExpire: () => {
+      if (el.isConnected !== false) {
+        dismiss();
+      }
+    }
+  });
+  timer.start();
+  el._flashTimer = timer;
+  el._flashCleanup = () => {
+    if (timer) {
+      timer.cancel();
+      timer = null;
+    }
+    el._flashTimer = null;
+    if (typeof el.removeEventListener === 'function') {
+      el.removeEventListener('mouseenter', onMouseEnter);
+      el.removeEventListener('mouseleave', onMouseLeave);
+      el.removeEventListener('focusin', onFocusIn);
+      el.removeEventListener('focusout', onFocusOut);
+    }
+    el._flashCleanup = null;
+  };
 }
 
 let isAddKidModalOpen = false;
@@ -5422,7 +5516,8 @@ export function attachParentPortalListeners() {
 /**
  * Two-tap confirmation for destructive buttons (no browser dialogs). The
  * first tap arms the button and changes its label; a second tap within
- * `windowMs` runs the action. The button disarms itself after the window.
+ * the household-scaled window runs the action. Supports inline Cancel,
+ * Escape to disarm, Extended (10x), and Off (stays armed until confirmed/canceled).
  */
 export function attachTwoTapConfirm(btn, action, { windowMs = 4000, armedLabel = 'Tap again to confirm', armedHtml = null, armedTitle = null } = {}) {
   if (!btn) return;
@@ -5433,17 +5528,89 @@ export function attachTwoTapConfirm(btn, action, { windowMs = 4000, armedLabel =
   const originalHtml = armedHtml ? btn.innerHTML : null;
   const originalTitle = btn.getAttribute ? btn.getAttribute('title') : null;
   let timer = null;
+  let cancelBtn = null;
+  let escapeHandler = null;
+
   const setArmedView = (armed) => {
     if (labelEl) labelEl.textContent = armed ? armedLabel : originalLabel;
     else btn.innerHTML = armed ? armedHtml : originalHtml;
     if (armedTitle && btn.setAttribute) btn.setAttribute('title', armed ? armedTitle : (originalTitle || ''));
   };
-  const disarm = () => {
-    if (timer) clearTimeout(timer);
-    timer = null;
+
+  const removeCancelControl = () => {
+    if (cancelBtn) {
+      const cancelParent = cancelBtn.parentNode || cancelBtn.parentElement;
+      if (typeof cancelBtn.remove === 'function') {
+        cancelBtn.remove();
+      } else if (cancelParent && typeof cancelParent.removeChild === 'function') {
+        cancelParent.removeChild(cancelBtn);
+      }
+      cancelBtn = null;
+    }
+    if (escapeHandler) {
+      if (typeof document !== 'undefined' && typeof document.removeEventListener === 'function') {
+        document.removeEventListener('keydown', escapeHandler);
+      }
+      if (typeof btn.removeEventListener === 'function') {
+        btn.removeEventListener('keydown', escapeHandler);
+      }
+      escapeHandler = null;
+    }
+  };
+
+  const disarm = ({ canceled = false } = {}) => {
+    if (timer) {
+      timer.cancel();
+      timer = null;
+    }
+    removeCancelControl();
     delete btn.dataset.confirmArmed;
     setArmedView(false);
+    if (canceled) {
+      announceStatus('Confirmation canceled.', { politeness: 'polite' });
+      if (typeof btn.focus === 'function') btn.focus();
+    }
   };
+
+  const mountCancelControl = () => {
+    removeCancelControl();
+    escapeHandler = (e) => {
+      if (e && e.key === 'Escape' && btn.dataset.confirmArmed === '1') {
+        if (typeof e.preventDefault === 'function') e.preventDefault();
+        if (typeof e.stopPropagation === 'function') e.stopPropagation();
+        disarm({ canceled: true });
+      }
+    };
+    if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
+      document.addEventListener('keydown', escapeHandler);
+    }
+    if (typeof btn.addEventListener === 'function') {
+      btn.addEventListener('keydown', escapeHandler);
+    }
+
+    const parent = btn.parentNode || btn.parentElement;
+    if (typeof document !== 'undefined' && typeof document.createElement === 'function' && parent) {
+      cancelBtn = document.createElement('button');
+      cancelBtn.type = 'button';
+      cancelBtn.setAttribute('data-confirm-cancel', '1');
+      cancelBtn.setAttribute('aria-label', 'Cancel confirmation');
+      cancelBtn.className = 'inline-flex items-center justify-center min-h-[44px] min-w-[44px] px-3 py-1.5 rounded-xl bg-surface-container-highest hover:bg-surface-bright text-on-surface border border-outline-variant font-headline text-xs font-black focus-visible:ring-2 focus-visible:ring-tertiary cursor-pointer';
+      cancelBtn.textContent = 'Cancel';
+      cancelBtn.addEventListener('click', (e) => {
+        if (typeof e.preventDefault === 'function') e.preventDefault();
+        if (typeof e.stopPropagation === 'function') e.stopPropagation();
+        disarm({ canceled: true });
+      });
+      if (typeof btn.insertAdjacentElement === 'function') {
+        btn.insertAdjacentElement('afterend', cancelBtn);
+      } else if (typeof parent.insertBefore === 'function') {
+        parent.insertBefore(cancelBtn, btn.nextSibling || null);
+      } else if (typeof parent.appendChild === 'function') {
+        parent.appendChild(cancelBtn);
+      }
+    }
+  };
+
   btn.addEventListener('click', () => {
     if (btn.dataset.confirmArmed === '1') {
       disarm();
@@ -5452,7 +5619,17 @@ export function attachTwoTapConfirm(btn, action, { windowMs = 4000, armedLabel =
     }
     btn.dataset.confirmArmed = '1';
     setArmedView(true);
-    timer = setTimeout(disarm, windowMs);
+    mountCancelControl();
+    announceStatus('Action armed. Activate again to confirm, or press Cancel or Escape.', { politeness: 'polite' });
+
+    const timerMode = store.getTimerMode?.() || store.getParentSetting?.('timerMode') || 'standard';
+    timer = createAdjustableTimer({
+      durationMs: windowMs,
+      timerMode,
+      warnAtMs: 0,
+      onExpire: () => disarm()
+    });
+    timer.start();
   });
 }
 
