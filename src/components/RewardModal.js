@@ -84,7 +84,7 @@ export function renderRewardModal() {
   const state = store.getState();
   const reward = state.rewardModal;
   // Parent portal is for parents, so no celebration popups should ever appear there
-  if (!reward || state.activeView === 'parent_portal') return '';
+  if (!reward || state.activeView === 'parent_portal' || state.activeView === 'parent_studio') return '';
 
   const isEscaped = reward.title?.includes('Escaped');
   const isDeclined = reward.title?.includes('Declined') || reward.title?.includes('Rejected');
@@ -359,7 +359,7 @@ export function dismissRewardModal() {
 
 export function attachRewardModalListeners() {
   const state = store.getState();
-  if (state.activeView === 'parent_portal') return;
+  if (state.activeView === 'parent_portal' || state.activeView === 'parent_studio') return;
 
   const backdrop = document.getElementById('reward-modal-backdrop');
   if (!backdrop) {
