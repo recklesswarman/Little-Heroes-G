@@ -3,7 +3,7 @@
  *
  * Lazy modal & widget registry so closed modals (LandingAuthModal, RewardModal,
  * ParentLockModal, HouseholdLinkModal, PetSelectionModal, PetLockerModal,
- * MysterySurpriseModal, HygieneReminderModal, LiveRexWidget, GiftCrateModal)
+ * MysterySurpriseModal, LiveRexWidget, GiftCrateModal)
  * are code-split out of the cold-start main entry bundle and loaded only when
  * their open state or trigger event fires.
  */
@@ -28,7 +28,6 @@ const LOADERS = {
   onboarding_wizard: () => withModalStyles(() => import('./OnboardingWizardModal.js'), () => import('../styles/onboardingWizardModal.css')),
   pet_locker: () => withModalStyles(() => import('./PetLockerModal.js'), () => import('../styles/petLockerModal.css')),
   mystery_surprise: () => withModalStyles(() => import('./MysterySurpriseModal.js'), () => import('../styles/mysterySurpriseModal.css')),
-  hygiene_reminder: () => withModalStyles(() => import('./HygieneReminderModal.js'), () => import('../styles/hygieneReminderModal.css')),
   live_rex: () => withModalStyles(() => import('./LiveRexWidget.js'), () => import('../styles/liveRexWidget.css')),
   gift_crate: () => withModalStyles(() => import('./GiftCrateModal.js'), () => import('../styles/giftCrateModal.css')),
   preview_overlay: () => import('./PreviewOverlay.js'),

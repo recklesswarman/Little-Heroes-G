@@ -2,12 +2,12 @@
 // so they are easy to review or remove. Art comes from OpenMoji (emoji) and game-icons (iconId); there is no
 // placeholder 3D model. Palette rule: no pink or purple. Snacks are healthy.
 
-import { THREE_D_ASSETS } from './threeDAssetCatalog.js';
+import { SEED_THREE_D_ASSETS } from './seedThreeDAssets.js';
 import { REWARD_ASSET_MAP } from '../utils/rewardGraphics.js';
 
 // Real 3D models for the Shop. The picture on the card is the model's rendered thumbnail; the detail view spins the model.
 const realWeapon = (assetId, rarity, price, percent) => {
-  const a = THREE_D_ASSETS.find((x) => x.id === assetId);
+  const a = SEED_THREE_D_ASSETS.find((x) => x.id === assetId);
   return base(`weapons_${assetId.replace('weapon_', '')}`, {
     name: a.name, desc: a.description, category: 'Weapons', subCategory: 'weapon', equipSlot: 'weapon', rarity, price,
     statBonusType: 'damage_boost', statBonusPercent: percent, statBonusLabel: `+${percent}% Sugar Bug Damage`,
@@ -15,7 +15,7 @@ const realWeapon = (assetId, rarity, price, percent) => {
   });
 };
 const realSnack = (assetId, price, joy) => {
-  const a = THREE_D_ASSETS.find((x) => x.id === assetId);
+  const a = SEED_THREE_D_ASSETS.find((x) => x.id === assetId);
   return base(`snacks_${assetId.replace('food_', '')}`, {
     name: a.name, desc: a.description, category: 'Snacks', subCategory: 'food', rarity: 'common', price,
     statBonusType: 'joy_boost', statBonusPercent: joy, statBonusLabel: `+${joy} Joy`, usageType: 'multi_use', servingsMax: 3, maxServings: 3,
