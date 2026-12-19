@@ -1105,6 +1105,19 @@ export function generateProceduralBedtimeStory(
   };
 }
 
+let storyIdSequence = 0;
+
+function generateUniqueStoryId() {
+  storyIdSequence += 1;
+  if (globalThis.crypto?.getRandomValues) {
+    const bytes = new Uint32Array(2);
+    globalThis.crypto.getRandomValues(bytes);
+    const suffix = bytes[0].toString(16).padStart(8, '0') + bytes[1].toString(16).padStart(8, '0');
+    return `story_${Date.now()}_${storyIdSequence}_${suffix}`;
+  }
+  return `story_${Date.now()}_${storyIdSequence}`;
+}
+
 /**
  * Generate a complete 4-Chapter Bedtime Story Payload
  * Conforms to PROJECT.md § Interface Contracts.
@@ -1138,7 +1151,7 @@ export function generateFullBedtimeStory(
 
   return {
     success: true,
-    storyId: `story_${Date.now()}_${Math.floor(Math.random() * 1000)}`,
+    storyId: generateUniqueStoryId(),
     title: `${hName} and ${pName}'s ${realm.name} Journey`,
     theme: moral.id,
     realm: realm.id,
