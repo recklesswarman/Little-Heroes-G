@@ -185,9 +185,7 @@ if (hero.heroHQ && typeof hero.heroHQ === 'object') {
   if (hero.heroHQ.placedFurniture) {
     hero.heroHQ.placedFurniture = { ...hq.equippedFurniture };
   }
-  if (hero.heroHQ.unlockedFurnitureIds) {
-    hero.heroHQ.unlockedFurnitureIds = hero.heroHQ.unlockedFurnitureIds.filter((id) => id !== CANARY_BED_LOCKED_ID);
-  }
+  hero.heroHQ.unlockedFurnitureIds = (hero.heroHQ.unlockedFurnitureIds || []).filter((id) => id !== CANARY_BED_LOCKED_ID);
 }
 if (state.hqFurnitureOwners && state.hqFurnitureOwners[CANARY_BED_LOCKED_ID]) {
   delete state.hqFurnitureOwners[CANARY_BED_LOCKED_ID];
