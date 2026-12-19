@@ -8,7 +8,7 @@ import {
 import { cleanName } from '../shared/storyEngine/safety.js';
 import { buildRequest, generateBedtimeChapter, generateBedtimeStory } from '../shared/storyEngine/engine.js';
 import { makeGeminiGenerate } from '../shared/storyEngine/gemini.js';
-import { logGeminiUsage } from '../shared/storyEngine/geminiUsage.js';
+import { logGeminiUsage, startGeminiTimer } from '../shared/storyEngine/geminiUsage.js';
 import { checkPictureWithGemini } from '../shared/storyEngine/picturePose.js';
 import { logger } from './logger.js';
 import { isRateLimited, getRequestIp } from './requestRateLimit.js';
@@ -35,6 +35,13 @@ function logWsLifecycle(level, payload, logger = console) {
   fn(entry);
 }
 
+function base64ByteLength(b64) {
+  if (typeof b64 !== 'string' || !b64.length) return 0;
+  const len = b64.length;
+  const padding = b64.endsWith('==') ? 2 : (b64.endsWith('=') ? 1 : 0);
+  return Math.max(0, Math.floor((len * 3) / 4) - padding);
+}
+
 const wsStreamStats = {
   activeConnections: 0,
   totalConnections: 0,
@@ -43,7 +50,13 @@ const wsStreamStats = {
   totalPreReadyFailures: 0,
   totalUpstreamErrors: 0,
   totalMessagesIn: 0,
-  totalMessagesOut: 0
+  totalMessagesOut: 0,
+  totalPromptTokens: 0,
+  totalCandidatesTokens: 0,
+  totalTokens: 0,
+  totalAudioInputBytes: 0,
+  totalAudioOutputBytes: 0,
+  totalEstimatedAudioSeconds: 0
 };
 
 export function getGeminiLiveStreamStats() {
@@ -62,6 +75,12 @@ export function resetGeminiLiveStreamStats() {
   wsStreamStats.totalUpstreamErrors = 0;
   wsStreamStats.totalMessagesIn = 0;
   wsStreamStats.totalMessagesOut = 0;
+  wsStreamStats.totalPromptTokens = 0;
+  wsStreamStats.totalCandidatesTokens = 0;
+  wsStreamStats.totalTokens = 0;
+  wsStreamStats.totalAudioInputBytes = 0;
+  wsStreamStats.totalAudioOutputBytes = 0;
+  wsStreamStats.totalEstimatedAudioSeconds = 0;
 }
 
 async function loadWs({ logger = console } = {}) {
@@ -393,14 +412,31 @@ export async function handleChatRequest(req, res) {
       history: formattedHistory
     });
 
-    const response = await chat.sendMessage({
-      message: userMessage
-    });
+    const elapsed = startGeminiTimer();
+    let response;
+    try {
+      response = await chat.sendMessage({
+        message: userMessage
+      });
+    } catch (sendErr) {
+      logGeminiUsage({
+        feature: 'express_chat',
+        model,
+        response: null,
+        latencyMs: elapsed(),
+        outcome: 'error',
+        errorCode: sendErr?.status ?? sendErr?.code ?? sendErr?.name ?? 'error',
+        extra: { petId: normalizedPetId, speedMode: String(speedMode || 'smart') }
+      });
+      throw sendErr;
+    }
 
     logGeminiUsage({
       feature: 'express_chat',
       model,
       response,
+      latencyMs: elapsed(),
+      outcome: 'ok',
       extra: { petId: normalizedPetId, speedMode: String(speedMode || 'smart') }
     });
 
@@ -556,6 +592,11 @@ function createLiveWss(WssCtor, options = {}) {
     let liveFeatures = { affectiveDialog: false, proactiveAudio: false };
     let messagesIn = 0;
     let messagesOut = 0;
+    let promptTokenCount = 0;
+    let candidatesTokenCount = 0;
+    let totalTokenCount = 0;
+    let audioInputBytes = 0;
+    let audioOutputBytes = 0;
     let isHeartbeatAlive = true;
     let heartbeatTimer = null;
     let closedRecorded = false;
@@ -603,6 +644,10 @@ function createLiveWss(WssCtor, options = {}) {
       closeUpstreamSession();
       wsStreamStats.activeConnections = Math.max(0, wsStreamStats.activeConnections - 1);
       wsStreamStats.totalClosed += 1;
+      const estimatedAudioSeconds = Number(((audioInputBytes / 32000) + (audioOutputBytes / 48000)).toFixed(2));
+      wsStreamStats.totalEstimatedAudioSeconds = Number(
+        (wsStreamStats.totalEstimatedAudioSeconds + estimatedAudioSeconds).toFixed(2)
+      );
       logWsLifecycle('log', {
         event: 'ws_close',
         sessionId,
@@ -613,6 +658,12 @@ function createLiveWss(WssCtor, options = {}) {
         durationMs: Date.now() - connectedAt,
         messagesIn,
         messagesOut,
+        promptTokenCount,
+        candidatesTokenCount,
+        totalTokenCount,
+        audioInputBytes,
+        audioOutputBytes,
+        estimatedAudioSeconds,
         activeConnections: wsStreamStats.activeConnections
       }, logger);
     };
@@ -698,12 +749,33 @@ function createLiveWss(WssCtor, options = {}) {
 
       const callbacks = {
         onmessage: (message) => {
+          const usageMeta = message?.usageMetadata;
+          if (usageMeta && typeof usageMeta === 'object') {
+            const p = typeof usageMeta.promptTokenCount === 'number' && Number.isFinite(usageMeta.promptTokenCount)
+              ? usageMeta.promptTokenCount
+              : 0;
+            const cRaw = usageMeta.candidatesTokenCount ?? usageMeta.responseTokenCount;
+            const c = typeof cRaw === 'number' && Number.isFinite(cRaw) ? cRaw : 0;
+            const t = typeof usageMeta.totalTokenCount === 'number' && Number.isFinite(usageMeta.totalTokenCount)
+              ? usageMeta.totalTokenCount
+              : (p + c);
+            promptTokenCount += p;
+            candidatesTokenCount += c;
+            totalTokenCount += t;
+            wsStreamStats.totalPromptTokens += p;
+            wsStreamStats.totalCandidatesTokens += c;
+            wsStreamStats.totalTokens += t;
+          }
+
           if (!isSessionAlive || clientWs.readyState !== clientWs.OPEN) return;
 
           const content = message.serverContent;
           if (content?.modelTurn?.parts) {
             for (const part of content.modelTurn.parts) {
               if (part.inlineData?.data) {
+                const outBytes = base64ByteLength(part.inlineData.data);
+                audioOutputBytes += outBytes;
+                wsStreamStats.totalAudioOutputBytes += outBytes;
                 sendToClient({ audio: part.inlineData.data });
               }
               if (part.text) {
@@ -841,6 +913,9 @@ function createLiveWss(WssCtor, options = {}) {
 
           // User microphone PCM (16kHz little-endian base64)
           if (msg.audio) {
+            const inBytes = base64ByteLength(msg.audio);
+            audioInputBytes += inBytes;
+            wsStreamStats.totalAudioInputBytes += inBytes;
             session.sendRealtimeInput({
               audio: {
                 data: msg.audio,

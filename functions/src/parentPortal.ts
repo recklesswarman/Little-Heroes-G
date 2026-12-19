@@ -6,7 +6,7 @@ import { GoogleGenAI, Type } from "@google/genai";
 import { getApps, initializeApp } from "firebase-admin/app";
 import { Firestore, getFirestore, Timestamp } from "firebase-admin/firestore";
 import { errorSummary, extractRequestIdFromHeaders, logError } from "./logging";
-import { logGeminiUsage } from "./storyEngine/geminiUsage";
+import { logGeminiUsage, startGeminiTimer } from "./storyEngine/geminiUsage";
 
 if (!getApps().length) {
   initializeApp();
@@ -525,54 +525,72 @@ Generate a concise, uplifting Parent Insight report in valid JSON:
 }`;
 
   try {
-    const response = await ai.models.generateContent({
-      model: "gemini-3.8-flash",
-      contents: prompt,
-      config: {
-        systemInstruction: "You are an expert pediatric psychologist and positive parenting guide. Provide encouraging, constructive, actionable family habit insights in strict structured JSON.",
-        responseMimeType: "application/json",
-        responseSchema: {
-          type: Type.OBJECT,
-          properties: {
-            executiveSummary: {
-              type: Type.STRING,
-              description: "Brief overview of family momentum and positive reinforcement"
+    const elapsed = startGeminiTimer();
+    let response;
+    try {
+      response = await ai.models.generateContent({
+        model: "gemini-3.8-flash",
+        contents: prompt,
+        config: {
+          systemInstruction: "You are an expert pediatric psychologist and positive parenting guide. Provide encouraging, constructive, actionable family habit insights in strict structured JSON.",
+          responseMimeType: "application/json",
+          responseSchema: {
+            type: Type.OBJECT,
+            properties: {
+              executiveSummary: {
+                type: Type.STRING,
+                description: "Brief overview of family momentum and positive reinforcement"
+              },
+              praiseHighlights: {
+                type: Type.ARRAY,
+                items: { type: Type.STRING },
+                description: "Specific milestones or earnest efforts to praise the children for"
+              },
+              habitFocusAreas: {
+                type: Type.ARRAY,
+                items: { type: Type.STRING },
+                description: "Gentle suggestions for habits or routines to focus on next"
+              },
+              parentTips: {
+                type: Type.ARRAY,
+                items: { type: Type.STRING },
+                description: "Actionable positive parenting tips tailored to the family"
+              },
+              recommendedReward: {
+                type: Type.STRING,
+                description: "Real-world non-screen bonding activity or family reward"
+              }
             },
-            praiseHighlights: {
-              type: Type.ARRAY,
-              items: { type: Type.STRING },
-              description: "Specific milestones or earnest efforts to praise the children for"
-            },
-            habitFocusAreas: {
-              type: Type.ARRAY,
-              items: { type: Type.STRING },
-              description: "Gentle suggestions for habits or routines to focus on next"
-            },
-            parentTips: {
-              type: Type.ARRAY,
-              items: { type: Type.STRING },
-              description: "Actionable positive parenting tips tailored to the family"
-            },
-            recommendedReward: {
-              type: Type.STRING,
-              description: "Real-world non-screen bonding activity or family reward"
-            }
+            required: [
+              "executiveSummary",
+              "praiseHighlights",
+              "habitFocusAreas",
+              "parentTips",
+              "recommendedReward"
+            ]
           },
-          required: [
-            "executiveSummary",
-            "praiseHighlights",
-            "habitFocusAreas",
-            "parentTips",
-            "recommendedReward"
-          ]
-        },
-        maxOutputTokens: 500
-      }
-    });
+          maxOutputTokens: 500
+        }
+      });
+    } catch (callErr: any) {
+      logGeminiUsage({
+        feature: "parent_insights",
+        model: "gemini-3.8-flash",
+        response: null,
+        latencyMs: elapsed(),
+        outcome: "error",
+        fallbackUsed: true,
+        errorCode: callErr?.status ?? callErr?.code ?? callErr?.name ?? "error",
+        extra: { heroCount: Array.isArray(data.heroes) ? data.heroes.length : 0 }
+      });
+      throw callErr;
+    }
     logGeminiUsage({
       feature: "parent_insights",
       model: "gemini-3.8-flash",
       response,
+      latencyMs: elapsed(),
+      outcome: "ok",
       extra: { heroCount: Array.isArray(data.heroes) ? data.heroes.length : 0 }
     });
 
