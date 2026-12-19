@@ -9,7 +9,6 @@
 @source '../components/TopHeader.js';
 @source '../components/BottomNav.js';
 @source '../components/liveRexShell.js';
-@source '../components/Pet3DViewer.js';
 @source '../utils/icon.js';
 @source '../utils/liveAnnouncer.js';
 @source '../utils/ariaControls.js';
@@ -45,6 +44,12 @@
     outline-offset: var(--focus-ring-offset);
     box-shadow: 0 0 0 var(--focus-ring-offset) var(--focus-ring-offset-color);
     scroll-margin-block: 5rem;
+  }
+
+  input::placeholder,
+  textarea::placeholder {
+    color: var(--color-on-surface-variant);
+    opacity: 1;
   }
 }
 
@@ -121,6 +126,36 @@
     inset: 0;
     z-index: 1;
     cursor: pointer;
+  }
+
+  /* Shared WCAG 2.2 SC 2.5.8 / SC 2.5.5 touch target utilities (Technique C42) */
+  .touch-target-min {
+    min-width: 24px;
+    min-height: 24px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+  }
+
+  .touch-target-kid {
+    min-width: 44px;
+    min-height: 44px;
+  }
+
+  .touch-target-expand {
+    position: relative;
+  }
+
+  .touch-target-expand::after {
+    content: '';
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    transform: translate(-50%, -50%);
+    min-width: 32px;
+    min-height: 32px;
+    width: max(100%, 32px);
+    height: max(100%, 32px);
   }
 
   /* Shared Reflow Layout Primitives (WCAG 2.2 SC 1.4.10, C31 / C33) */
