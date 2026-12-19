@@ -3438,6 +3438,41 @@ class Store {
     return true;
   }
 
+  // Normalize a task's heroIds array against current household heroes.
+  // Returns null (meaning "all kids" / omit heroIds) when empty, invalid, or all heroes are selected.
+  normalizeTaskHeroIds(heroIds) {
+    if (!Array.isArray(heroIds) || heroIds.length === 0) return null;
+    const validIds = (Array.isArray(this.state.heroes) ? this.state.heroes : [])
+      .map((h) => h && h.id)
+      .filter((id) => typeof id === 'string' && id.length > 0);
+    const validSet = new Set(validIds);
+    const filtered = [];
+    for (const id of heroIds) {
+      if (typeof id === 'string' && validSet.has(id) && !filtered.includes(id)) {
+        filtered.push(id);
+      }
+    }
+    if (filtered.length === 0) return null;
+    if (validIds.length > 0 && filtered.length >= validIds.length) return null;
+    return filtered;
+  }
+
+  // Update per-child assignment (heroIds) on any non-calendar item in habitIslands or taskForest.
+  setTaskHeroIds(taskId, zone, heroIds) {
+    const list = zone === 'Habit Islands' ? this.state.habitIslands : this.state.taskForest;
+    const task = (Array.isArray(list) ? list : []).find((t) => t && t.id === taskId);
+    if (!task) return false;
+    if (task.calendarShowOn || task.fromCalendar || (typeof task.id === 'string' && task.id.startsWith('cal_'))) {
+      return false;
+    }
+    const normalized = this.normalizeTaskHeroIds(heroIds);
+    if (normalized && normalized.length > 0) task.heroIds = normalized;
+    else delete task.heroIds;
+    this.markDomainDirty(zone === 'Habit Islands' ? 'habits' : 'tasks');
+    this.saveState();
+    return true;
+  }
+
   // 1. ADD NEW TASK / ROUTINE (Parent Portal)
   addNewTask(taskData) {
     const isHabit = taskData.zone === 'Habit Islands';
@@ -3446,6 +3481,7 @@ class Store {
     const iconName = taskData.icon || (isHabit ? 'favorite' : 'checklist');
     const colorTheme = isHabit ? 'green' : 'blue';
     const generatedGraphic = generate3DIcon(iconName, colorTheme, taskData.title.slice(0, 12));
+    const normalizedHeroIds = this.normalizeTaskHeroIds(taskData.heroIds);
 
     const newItem = {
       id: newId,
@@ -3460,7 +3496,8 @@ class Store {
       completed: false,
       pointsApproved: false,
       desc: taskData.desc || 'Custom parent-assigned task routine.',
-      ...(taskData.schoolDaysOnly === true ? { schoolDaysOnly: true } : {})
+      ...(taskData.schoolDaysOnly === true ? { schoolDaysOnly: true } : {}),
+      ...(normalizedHeroIds ? { heroIds: normalizedHeroIds } : {})
     };
 
     if (isHabit) {
@@ -10019,6 +10056,20 @@ class Store {
     if (this.state.pendingApprovals) {
       this.state.pendingApprovals = this.state.pendingApprovals.filter((p) => p.kidId !== heroId);
     }
+    const stripDeletedHeroFromTasks = (list, domain) => {
+      if (!Array.isArray(list)) return;
+      let modified = false;
+      for (const task of list) {
+        if (!task || !Array.isArray(task.heroIds) || !task.heroIds.includes(heroId)) continue;
+        const remaining = task.heroIds.filter((id) => id !== heroId);
+        if (remaining.length === 0) delete task.heroIds;
+        else task.heroIds = remaining;
+        modified = true;
+      }
+      if (modified) this.markDomainDirty(domain);
+    };
+    stripDeletedHeroFromTasks(this.state.habitIslands, 'habits');
+    stripDeletedHeroFromTasks(this.state.taskForest, 'tasks');
     this.state.heroes = this.state.heroes.filter((h) => h.id !== heroId);
     if (this.state.heroes.length === 0) {
       // Ensure there's always at least 1 hero
