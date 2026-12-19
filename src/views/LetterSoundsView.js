@@ -4,7 +4,7 @@
 import { store } from '../state/store.js';
 import { escapeHtml } from '../utils/escapeHtml.js';
 import { renderIcon } from '../utils/icon.js';
-import { speakCompanion } from '../services/voiceService.js';
+import { speakCompanion, stopCompanionAudio } from '../services/voiceService.js';
 import { Sound } from '../audio/sfx.js';
 import { LETTER_SOUNDS, letterSpeech } from '../../shared/phonics.js';
 import { LETTER_SOUNDS_STANDARDS } from '../services/adaptiveMasteryEngine.js';
@@ -13,9 +13,25 @@ import { announceStatus } from '../utils/ariaControls.js';
 // Explorer Palette accents: aero cyan, emerald, solar amber, quantum mint, oceanic cobalt, thunder gold (zero pink/purple)
 const COLORS = ['#00d2ff', '#2ecc71', '#f39c12', '#00f5d4', '#2980b9', '#f1c40f'];
 let selected = null;
+let selectedHeroId = null;
+
+export function abandonSession() {
+  selected = null;
+  selectedHeroId = null;
+  stopCompanionAudio();
+}
+
+export function resetSession(_reason = 'reset') {
+  abandonSession();
+}
 
 export function renderLetterSoundsView() {
   const hero = store.getState().selectedHero || {};
+  const activeHeroId = hero?.id || null;
+  if (selectedHeroId && activeHeroId && selectedHeroId !== activeHeroId) {
+    selected = null;
+    selectedHeroId = null;
+  }
   const practiced = new Set(Array.isArray(hero.practicedLetters) ? hero.practicedLetters : []);
   const card = LETTER_SOUNDS.find((c) => c.letter === selected) || null;
   return `
@@ -78,6 +94,7 @@ export function attachLetterSoundsListeners() {
       if (!card) return;
       Sound.click?.();
       selected = card.letter;
+      selectedHeroId = store.getState().selectedHero?.id || null;
       store.recordPracticeExposure({
         skillKeys: LETTER_SOUNDS_STANDARDS,
         kind: 'letter',

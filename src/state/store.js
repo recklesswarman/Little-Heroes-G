@@ -783,6 +783,7 @@ const defaultState = {
 class Store {
   constructor() {
     this.subscribers = new Set();
+    this.heroSwitchListeners = new Set();
     this.isParentSessionUnlocked = false;
     this.syncService = null;
     this._dirtyDomains = new Map();
@@ -2513,7 +2514,22 @@ class Store {
     return hero?.petXpMap?.[id] ?? this.state.petXpMap?.[id] ?? 0;
   }
 
-  addPetTrainingXp(petId, amount = 25, skipSave = false) {
+  onHeroSwitch(listener) {
+    if (typeof listener !== 'function') return () => {};
+    this.heroSwitchListeners.add(listener);
+    return () => {
+      this.heroSwitchListeners.delete(listener);
+    };
+  }
+
+  _isHeroMismatch(heroId) {
+    if (!heroId) return false;
+    const activeHeroId = this.state.selectedHero?.id || null;
+    return Boolean(activeHeroId && String(heroId) !== String(activeHeroId));
+  }
+
+  addPetTrainingXp(petId, amount = 25, skipSave = false, heroId = null) {
+    if (this._isHeroMismatch(heroId)) return null;
     const id = petId !== undefined && petId !== null ? String(petId) : (this.state.selectedHero?.activePetId || '1');
     const hero = this.state.selectedHero;
     if (hero) {
@@ -8608,7 +8624,8 @@ class Store {
     };
   }
 
-  completeMovementRoutine(routineId, durationMinutes = 2, posesCompleted = 4, feverBursts = 1) {
+  completeMovementRoutine(routineId, durationMinutes = 2, posesCompleted = 4, feverBursts = 1, heroId = null) {
+    if (this._isHeroMismatch(heroId)) return null;
     const routine = getMovementRoutine(routineId);
     const currentHero = this.state.selectedHero;
     const activePet = this.getActivePet();
@@ -8792,6 +8809,7 @@ class Store {
   }
 
   switchHero(heroId) {
+    const prevHeroId = this.state.selectedHero?.id || null;
     // 1. Sync outgoing selectedHero state back into heroes array first
     this.syncSelectedHeroWithHeroes();
 
@@ -8908,6 +8926,15 @@ class Store {
       // Restore hero-specific AI Spark Quests & Hygiene Mirrors
       this.state.aiQuests = this.getAiQuests(hero.id);
       this.syncActiveHeroMirrorsToState();
+
+      // Synchronously reset transient per-hero sessions in all loaded views
+      for (const listener of this.heroSwitchListeners) {
+        try {
+          listener({ prevHeroId, nextHeroId: hero.id, reason: 'hero_switch' });
+        } catch (err) {
+          console.warn('Hero-switch teardown listener failed:', err);
+        }
+      }
 
       Sound.fanfare();
       this.saveState();
@@ -14241,7 +14268,8 @@ class Store {
   // PHASE 3: AUTHORITATIVE LEDGER & PER-KID HQ HELPERS
   // =========================================================================
 
-  awardDancePartyRewards(coins, sourceKey = 'dance_party') {
+  awardDancePartyRewards(coins, sourceKey = 'dance_party', heroId = null) {
+    if (this._isHeroMismatch(heroId)) return null;
     const amt = Math.trunc(Number(coins) || 0);
     if (amt <= 0) return null;
     const hero = this.getSelectedHero() || this.state.selectedHero;
@@ -14263,7 +14291,8 @@ class Store {
     });
   }
 
-  awardWorldMapRewards(coins, xp, sourceKey = 'world_map') {
+  awardWorldMapRewards(coins, xp, sourceKey = 'world_map', heroId = null) {
+    if (this._isHeroMismatch(heroId)) return null;
     const c = Math.trunc(Number(coins) || 0);
     const x = Math.trunc(Number(xp) || 0);
     const hero = this.getSelectedHero() || this.state.selectedHero;

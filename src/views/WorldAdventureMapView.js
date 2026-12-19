@@ -56,6 +56,34 @@ let activeChallengeSet = null;
 let activeAdaptiveSession = null;
 let selectedModalWaypoint = null;
 let selectedModalLandmark = null;
+let sessionHeroId = null;
+let quizAdvanceTimeout = null;
+
+function clearQuizAdvanceTimeout() {
+  if (quizAdvanceTimeout) {
+    clearTimeout(quizAdvanceTimeout);
+    quizAdvanceTimeout = null;
+  }
+}
+
+export function abandonSession() {
+  stopReadAlong();
+  clearQuizAdvanceTimeout();
+  activeMiniGame = null;
+  currentMiniGameIdx = 0;
+  activeChallengeSet = null;
+  activeAdaptiveSession = null;
+  selectedModalWaypoint = null;
+  selectedModalLandmark = null;
+  sessionHeroId = null;
+}
+
+export function resetSession(reason = 'reset') {
+  abandonSession();
+  if (reason === 'hero_switch' && store.state) {
+    store.state.selectedAdventureGameId = null;
+  }
+}
 
 export function renderWorldAdventureMapView() {
   const state = store.getState();
@@ -77,8 +105,11 @@ export function renderWorldAdventureMapView() {
     const requestedGame = ADVENTURE_GAMES.find((g) => g.id === state.selectedAdventureGameId);
     store.state.selectedAdventureGameId = null;
     if (requestedGame) {
+      stopReadAlong();
+      clearQuizAdvanceTimeout();
       activeMiniGame = requestedGame;
       currentMiniGameIdx = 0;
+      sessionHeroId = hero?.id || null;
       activeAdaptiveSession = createAdaptiveGameSession(
         requestedGame,
         kidDifficulty,
@@ -1121,10 +1152,13 @@ export function attachWorldAdventureMapListeners() {
       const game = ADVENTURE_GAMES.find(g => g.id === gId);
       if (game) {
         Sound.click();
+        stopReadAlong();
+        clearQuizAdvanceTimeout();
         const hero = store.getState().selectedHero;
         const kidDiff = hero?.gameDifficulty || 'medium';
         activeMiniGame = game;
         currentMiniGameIdx = 0;
+        sessionHeroId = hero?.id || null;
         activeAdaptiveSession = createAdaptiveGameSession(
           game,
           kidDiff,
@@ -1140,6 +1174,8 @@ export function attachWorldAdventureMapListeners() {
   // Read-Along: the child reads a sentence out loud; the panel calls back on misses and passes.
   if (activeMiniGame?.mode === 'read-along') {
     const hero = store.getState().selectedHero;
+    const lockedHeroId = sessionHeroId || hero?.id || null;
+    if (!sessionHeroId && lockedHeroId) sessionHeroId = lockedHeroId;
     const kidDiff = activeAdaptiveSession?.currentTier || hero?.gameDifficulty || 'medium';
     const currentChallenge = activeAdaptiveSession
       ? activeAdaptiveSession.getCurrentChallenge()
@@ -1149,26 +1185,30 @@ export function attachWorldAdventureMapListeners() {
       difficulty: kidDiff,
       onResult: (res) => {
         if (!activeMiniGame || !currentChallenge) return;
+        const activeHeroId = store.getState().selectedHero?.id || null;
+        if (lockedHeroId && activeHeroId && activeHeroId !== lockedHeroId) return;
         const skillKey = currentChallenge._skillKey || getSkillKey(activeMiniGame, currentChallenge);
         if (!res.passed) {
           activeAdaptiveSession?.recordWrongAnswer();
-          store.recordSkillAttempt({ skillKey, firstTryCorrect: false, missedCount: 1 });
+          store.recordSkillAttempt({ skillKey, firstTryCorrect: false, missedCount: 1, heroId: lockedHeroId });
         }
       },
       onPass: (passInfo = {}) => {
         if (!activeMiniGame) return;
+        const activeHeroId = store.getState().selectedHero?.id || null;
+        if (lockedHeroId && activeHeroId && activeHeroId !== lockedHeroId) return;
         const game = activeMiniGame;
         if (activeAdaptiveSession) {
           const outcome = activeAdaptiveSession.recordCorrectAnswer();
           if (outcome.firstTry || passInfo.firstTry) {
-            store.recordSkillAttempt({ skillKey: outcome.skillKey, firstTryCorrect: true });
+            store.recordSkillAttempt({ skillKey: outcome.skillKey, firstTryCorrect: true, heroId: lockedHeroId });
           }
           currentMiniGameIdx = activeAdaptiveSession.index;
           if (!outcome.done) {
             store.notify();
             return;
           }
-          store.recordAdventureGameMastery(game.id, outcome.score, outcome.maxScore);
+          store.recordAdventureGameMastery(game.id, outcome.score, outcome.maxScore, lockedHeroId);
         } else {
           const challenges = activeChallengeSet || getGameChallenges(game, kidDiff);
           if (currentMiniGameIdx + 1 < challenges.length) {
@@ -1176,14 +1216,17 @@ export function attachWorldAdventureMapListeners() {
             store.notify();
             return;
           }
-          store.recordAdventureGameMastery(game.id, challenges.length, challenges.length);
+          store.recordAdventureGameMastery(game.id, challenges.length, challenges.length, lockedHeroId);
         }
-        store.awardWorldMapRewards(25, 20, `world_read_along_${game.id || 'realm'}`);
+        const awarded = store.awardWorldMapRewards(25, 20, `world_read_along_${game.id || 'realm'}`, lockedHeroId);
         activeMiniGame = null;
         currentMiniGameIdx = 0;
         activeChallengeSet = null;
         activeAdaptiveSession = null;
-        store.showReward('Realm Challenge Cleared!', 'You earned +25 Coins & +20 XP!', 25, 10);
+        sessionHeroId = null;
+        if (awarded !== null) {
+          store.showReward('Realm Challenge Cleared!', 'You earned +25 Coins & +20 XP!', 25, 10);
+        }
       }
     });
   }
@@ -1191,11 +1234,7 @@ export function attachWorldAdventureMapListeners() {
   const exitMiniGameBtn = document.getElementById('world-game-exit-btn');
   if (exitMiniGameBtn) {
     exitMiniGameBtn.addEventListener('click', () => {
-      stopReadAlong();
-      activeMiniGame = null;
-      currentMiniGameIdx = 0;
-      activeChallengeSet = null;
-      activeAdaptiveSession = null;
+      abandonSession();
       store.notify();
     });
   }
@@ -1204,6 +1243,9 @@ export function attachWorldAdventureMapListeners() {
     btn.addEventListener('click', () => {
       if (!activeMiniGame) return;
       const hero = store.getState().selectedHero;
+      const lockedHeroId = sessionHeroId || hero?.id || null;
+      if (!sessionHeroId && lockedHeroId) sessionHeroId = lockedHeroId;
+      if (lockedHeroId && hero?.id && hero.id !== lockedHeroId) return;
       const kidDiff = hero?.gameDifficulty || 'medium';
       if (!activeAdaptiveSession) {
         activeAdaptiveSession = createAdaptiveGameSession(
@@ -1224,34 +1266,41 @@ export function attachWorldAdventureMapListeners() {
 
         const outcome = activeAdaptiveSession.recordCorrectAnswer();
         if (outcome.firstTry) {
-          store.recordSkillAttempt({ skillKey: outcome.skillKey, firstTryCorrect: true });
+          store.recordSkillAttempt({ skillKey: outcome.skillKey, firstTryCorrect: true, heroId: lockedHeroId });
         }
         currentMiniGameIdx = activeAdaptiveSession.index;
 
-        setTimeout(() => {
+        clearQuizAdvanceTimeout();
+        quizAdvanceTimeout = setTimeout(() => {
+          quizAdvanceTimeout = null;
           if (!activeMiniGame) return;
+          const activeHeroId = store.getState().selectedHero?.id || null;
+          if (lockedHeroId && activeHeroId && activeHeroId !== lockedHeroId) return;
           if (!outcome.done) {
             store.notify();
           } else {
             const gId = activeMiniGame.id || 'realm';
-            store.recordAdventureGameMastery(gId, outcome.score, outcome.maxScore);
-            store.awardWorldMapRewards(25, 20, `world_quiz_${gId}`);
+            store.recordAdventureGameMastery(gId, outcome.score, outcome.maxScore, lockedHeroId);
+            const awarded = store.awardWorldMapRewards(25, 20, `world_quiz_${gId}`, lockedHeroId);
             activeMiniGame = null;
             currentMiniGameIdx = 0;
             activeChallengeSet = null;
             activeAdaptiveSession = null;
-            store.showReward(
-              'Realm Challenge Cleared!',
-              `First-try score: ${outcome.score}/${outcome.maxScore}! You earned +25 Coins & +20 XP!`,
-              25,
-              10
-            );
+            sessionHeroId = null;
+            if (awarded !== null) {
+              store.showReward(
+                'Realm Challenge Cleared!',
+                `First-try score: ${outcome.score}/${outcome.maxScore}! You earned +25 Coins & +20 XP!`,
+                25,
+                10
+              );
+            }
           }
         }, 450);
       } else {
         Sound.wrongAnswer();
         const miss = activeAdaptiveSession.recordWrongAnswer();
-        store.recordSkillAttempt({ skillKey: miss.skillKey, firstTryCorrect: false, missedCount: 1 });
+        store.recordSkillAttempt({ skillKey: miss.skillKey, firstTryCorrect: false, missedCount: 1, heroId: lockedHeroId });
         btn.classList.add('border-amber-400', 'text-amber-300', 'animate-shake');
         if (miss?.hint) {
           announceStatus(`Rex's hint: ${miss.hint}`, { politeness: 'polite' });
