@@ -1,4 +1,5 @@
 """Unit tests for FastAPI W3C trace middleware and structured JSON logging in main.py."""
+
 from __future__ import annotations
 
 import asyncio
@@ -94,8 +95,17 @@ _install_stubs()
 import main  # noqa: E402
 
 
-async def _call_asgi(app, method: str, path: str, headers: dict[str, str] | None = None, body: bytes = b""):
-    raw_headers = [(k.lower().encode("latin-1"), v.encode("latin-1")) for k, v in (headers or {}).items()]
+async def _call_asgi(
+    app,
+    method: str,
+    path: str,
+    headers: dict[str, str] | None = None,
+    body: bytes = b"",
+):
+    raw_headers = [
+        (k.lower().encode("latin-1"), v.encode("latin-1"))
+        for k, v in (headers or {}).items()
+    ]
     scope = {
         "type": "http",
         "asgi": {"version": "3.0"},
@@ -136,7 +146,13 @@ async def _call_asgi(app, method: str, path: str, headers: dict[str, str] | None
     with contextlib.redirect_stdout(stdout_buf), contextlib.redirect_stderr(stderr_buf):
         await app(scope, receive, send)
 
-    return status_code, resp_headers, b"".join(chunks), stdout_buf.getvalue(), stderr_buf.getvalue()
+    return (
+        status_code,
+        resp_headers,
+        b"".join(chunks),
+        stdout_buf.getvalue(),
+        stderr_buf.getvalue(),
+    )
 
 
 class TraceMiddlewareTests(unittest.TestCase):
@@ -146,8 +162,11 @@ class TraceMiddlewareTests(unittest.TestCase):
 
     def setUp(self):
         import main as agy_main
+
         # Tracing is the point here, not sign-in (tests/test_auth_and_security.py covers that).
-        agy_main.app.dependency_overrides[agy_main.require_authenticated_uid] = lambda: "test_uid"
+        agy_main.app.dependency_overrides[agy_main.require_authenticated_uid] = lambda: (
+            "test_uid"
+        )
         self.addCleanup(agy_main.app.dependency_overrides.clear)
         self._orig_project = os.environ.get("GOOGLE_CLOUD_PROJECT")
         os.environ["GOOGLE_CLOUD_PROJECT"] = "little-heroes-quest-8842"
@@ -164,7 +183,10 @@ class TraceMiddlewareTests(unittest.TestCase):
                 main.app,
                 "GET",
                 "/health",
-                headers={"traceparent": self.VALID_TP, "X-Request-Id": self.VALID_REQ_ID},
+                headers={
+                    "traceparent": self.VALID_TP,
+                    "X-Request-Id": self.VALID_REQ_ID,
+                },
             )
         )
         self.assertEqual(status, 200)
@@ -172,8 +194,12 @@ class TraceMiddlewareTests(unittest.TestCase):
         self.assertEqual(headers.get("x-request-id"), self.VALID_REQ_ID)
         self.assertEqual(json.loads(body)["status"], "ok")
 
-        lines = [json.loads(line) for line in stdout_text.strip().splitlines() if line.strip()]
-        req_log = next(l for l in lines if l["event"] == "http_request")
+        lines = [
+            json.loads(line)
+            for line in stdout_text.strip().splitlines()
+            if line.strip()
+        ]
+        req_log = next(entry for entry in lines if entry["event"] == "http_request")
         self.assertEqual(req_log["traceId"], self.VALID_TRACE_ID)
         self.assertEqual(req_log["requestId"], self.VALID_REQ_ID)
         self.assertEqual(
@@ -188,22 +214,31 @@ class TraceMiddlewareTests(unittest.TestCase):
                 main.app,
                 "GET",
                 "/health",
-                headers={"traceparent": "bad\r\nX-Injected: 1", "X-Request-Id": "bad id\r\n"},
+                headers={
+                    "traceparent": "bad\r\nX-Injected: 1",
+                    "X-Request-Id": "bad id\r\n",
+                },
             )
         )
         self.assertEqual(status, 200)
-        self.assertRegex(headers["traceparent"], r"^00-[0-9a-f]{32}-[0-9a-f]{16}-[0-9a-f]{2}$")
+        self.assertRegex(
+            headers["traceparent"], r"^00-[0-9a-f]{32}-[0-9a-f]{16}-[0-9a-f]{2}$"
+        )
         self.assertRegex(headers["x-request-id"], r"^[A-Za-z0-9._-]{1,128}$")
 
     def test_cloud_trace_context_fallback(self):
-        ctx = main.parse_trace_context({"x-cloud-trace-context": f"{self.VALID_TRACE_ID}/999;o=1"})
+        ctx = main.parse_trace_context(
+            {"x-cloud-trace-context": f"{self.VALID_TRACE_ID}/999;o=1"}
+        )
         self.assertEqual(ctx["traceId"], self.VALID_TRACE_ID)
         self.assertRegex(ctx["traceparent"], r"^00-[0-9a-f]{32}-[0-9a-f]{16}-01$")
 
     def test_rex_chat_error_emits_correlated_json_and_preserves_503(self):
         payload = json.dumps({"message": "Hi Rex", "heroName": "Leo"}).encode("utf-8")
         with patch.object(
-            main, "chat_with_rex", new=AsyncMock(side_effect=RuntimeError("simulated gemini failure"))
+            main,
+            "chat_with_rex",
+            new=AsyncMock(side_effect=RuntimeError("simulated gemini failure")),
         ):
             status, headers, body, _, stderr_text = asyncio.run(
                 _call_asgi(
@@ -222,8 +257,14 @@ class TraceMiddlewareTests(unittest.TestCase):
         self.assertEqual(headers.get("x-request-id"), self.VALID_REQ_ID)
         self.assertIn("Rex companion service unavailable", json.loads(body)["detail"])
 
-        err_logs = [json.loads(line) for line in stderr_text.strip().splitlines() if line.strip()]
-        chat_err = next(l for l in err_logs if l["event"] == "rex_chat_error")
+        err_logs = [
+            json.loads(line)
+            for line in stderr_text.strip().splitlines()
+            if line.strip()
+        ]
+        chat_err = next(
+            entry for entry in err_logs if entry["event"] == "rex_chat_error"
+        )
         self.assertEqual(chat_err["severity"], "ERROR")
         self.assertEqual(chat_err["traceId"], self.VALID_TRACE_ID)
         self.assertEqual(chat_err["requestId"], self.VALID_REQ_ID)
@@ -237,17 +278,23 @@ class TraceMiddlewareTests(unittest.TestCase):
         boundary = "----TestBoundary123"
         secret_audio = b"CHILD_AUDIO_BYTES_DO_NOT_LOG"
         multipart_body = (
-            f"--{boundary}\r\n"
-            f'Content-Disposition: form-data; name="audio"; filename="clip.webm"\r\n'
-            f"Content-Type: audio/webm\r\n\r\n"
-        ).encode("utf-8") + secret_audio + (
-            f"\r\n--{boundary}\r\n"
-            f'Content-Disposition: form-data; name="heroName"\r\n\r\n'
-            f"Nova\r\n--{boundary}--\r\n"
-        ).encode("utf-8")
+            (
+                f"--{boundary}\r\n"
+                f'Content-Disposition: form-data; name="audio"; filename="clip.webm"\r\n'
+                f"Content-Type: audio/webm\r\n\r\n"
+            ).encode("utf-8")
+            + secret_audio
+            + (
+                f"\r\n--{boundary}\r\n"
+                f'Content-Disposition: form-data; name="heroName"\r\n\r\n'
+                f"Nova\r\n--{boundary}--\r\n"
+            ).encode("utf-8")
+        )
 
         with patch.object(
-            main, "chat_with_rex_audio", new=AsyncMock(side_effect=RuntimeError("simulated audio failure"))
+            main,
+            "chat_with_rex_audio",
+            new=AsyncMock(side_effect=RuntimeError("simulated audio failure")),
         ):
             status, headers, body, _, stderr_text = asyncio.run(
                 _call_asgi(
@@ -268,8 +315,14 @@ class TraceMiddlewareTests(unittest.TestCase):
         self.assertIn("Rex heard your super voice, Nova", data["reply"])
         self.assertEqual(data["userTranscript"], "[Spoken voice]")
 
-        err_logs = [json.loads(line) for line in stderr_text.strip().splitlines() if line.strip()]
-        audio_err = next(l for l in err_logs if l["event"] == "rex_audio_error")
+        err_logs = [
+            json.loads(line)
+            for line in stderr_text.strip().splitlines()
+            if line.strip()
+        ]
+        audio_err = next(
+            entry for entry in err_logs if entry["event"] == "rex_audio_error"
+        )
         self.assertEqual(audio_err["traceId"], self.VALID_TRACE_ID)
         self.assertEqual(audio_err["requestId"], self.VALID_REQ_ID)
         self.assertNotIn("CHILD_AUDIO_BYTES_DO_NOT_LOG", stderr_text)

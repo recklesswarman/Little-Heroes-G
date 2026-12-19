@@ -2,6 +2,7 @@
 Tests for little-heroes-agy-service health/readiness probes, global error handling,
 and 503 propagation across rex_audio, specialist agents, and proactive triggers.
 """
+
 from __future__ import annotations
 
 import os
@@ -93,7 +94,9 @@ class TestAgyHealthAndErrors(unittest.TestCase):
 
     def setUp(self):
         # These tests are about errors and health, not sign-in (tests/test_auth_and_security.py covers that).
-        agy_main.app.dependency_overrides[agy_main.require_authenticated_uid] = lambda: "test_uid"
+        agy_main.app.dependency_overrides[agy_main.require_authenticated_uid] = lambda: (
+            "test_uid"
+        )
         self.addCleanup(agy_main.app.dependency_overrides.clear)
         self._reset_ready_cache()
         self.addCleanup(self._reset_ready_cache)
@@ -106,8 +109,10 @@ class TestAgyHealthAndErrors(unittest.TestCase):
             self.assertEqual(res.json()["status"], "ok")
 
     def test_ready_returns_200_when_gemini_and_firestore_ok(self):
-        with patch.dict(os.environ, {"GEMINI_API_KEY": "test-key"}, clear=False), \
-             patch.object(agy_main, "_check_firestore_sync", return_value=None):
+        with (
+            patch.dict(os.environ, {"GEMINI_API_KEY": "test-key"}, clear=False),
+            patch.object(agy_main, "_check_firestore_sync", return_value=None),
+        ):
             for route in ("/ready", "/api/rex/ready"):
                 res = self.client.get(route)
                 self.assertEqual(res.status_code, 200)
@@ -117,9 +122,15 @@ class TestAgyHealthAndErrors(unittest.TestCase):
                 self.assertTrue(body["checks"]["firestore"]["ok"])
 
     def test_ready_returns_503_when_gemini_missing(self):
-        env = {k: v for k, v in os.environ.items() if k not in ("GEMINI_API_KEY", "USE_VERTEX")}
-        with patch.dict(os.environ, env, clear=True), \
-             patch.object(agy_main, "_check_firestore_sync", return_value=None):
+        env = {
+            k: v
+            for k, v in os.environ.items()
+            if k not in ("GEMINI_API_KEY", "USE_VERTEX")
+        }
+        with (
+            patch.dict(os.environ, env, clear=True),
+            patch.object(agy_main, "_check_firestore_sync", return_value=None),
+        ):
             res = self.client.get("/ready")
             self.assertEqual(res.status_code, 503)
             body = res.json()
@@ -127,8 +138,14 @@ class TestAgyHealthAndErrors(unittest.TestCase):
             self.assertFalse(body["checks"]["gemini"]["ok"])
 
     def test_ready_returns_503_when_firestore_fails_or_times_out(self):
-        with patch.dict(os.environ, {"GEMINI_API_KEY": "test-key"}, clear=False), \
-             patch.object(agy_main, "_check_firestore_sync", side_effect=RuntimeError("firestore unreachable")):
+        with (
+            patch.dict(os.environ, {"GEMINI_API_KEY": "test-key"}, clear=False),
+            patch.object(
+                agy_main,
+                "_check_firestore_sync",
+                side_effect=RuntimeError("firestore unreachable"),
+            ),
+        ):
             res = self.client.get("/api/rex/ready")
             self.assertEqual(res.status_code, 503)
             body = res.json()
@@ -139,22 +156,34 @@ class TestAgyHealthAndErrors(unittest.TestCase):
             time.sleep(0.2)
 
         self._reset_ready_cache()
-        with patch.dict(os.environ, {"GEMINI_API_KEY": "test-key"}, clear=False), \
-             patch.object(agy_main, "READINESS_TIMEOUT_SECONDS", 0.02), \
-             patch.object(agy_main, "_check_firestore_sync", side_effect=_slow):
+        with (
+            patch.dict(os.environ, {"GEMINI_API_KEY": "test-key"}, clear=False),
+            patch.object(agy_main, "READINESS_TIMEOUT_SECONDS", 0.02),
+            patch.object(agy_main, "_check_firestore_sync", side_effect=_slow),
+        ):
             res = self.client.get("/ready")
             self.assertEqual(res.status_code, 503)
             self.assertEqual(res.json()["checks"]["firestore"]["error"], "timeout")
 
     def test_global_exception_handler_returns_500_json_for_unguarded_routes(self):
-        with patch.object(agy_main, "get_quest_guidance", new=AsyncMock(side_effect=ValueError("unexpected bug"))):
-            res = self.client.post("/api/rex/quest-guide", json={"heroName": "Leo", "level": 2})
+        with patch.object(
+            agy_main,
+            "get_quest_guidance",
+            new=AsyncMock(side_effect=ValueError("unexpected bug")),
+        ):
+            res = self.client.post(
+                "/api/rex/quest-guide", json={"heroName": "Leo", "level": 2}
+            )
             self.assertEqual(res.status_code, 500)
             body = res.json()
             self.assertEqual(body["error"], "Internal server error")
 
     def test_rex_audio_returns_fallback_on_failure(self):
-        with patch.object(agy_main, "chat_with_rex_audio", new=AsyncMock(side_effect=RuntimeError("model down"))):
+        with patch.object(
+            agy_main,
+            "chat_with_rex_audio",
+            new=AsyncMock(side_effect=RuntimeError("model down")),
+        ):
             res = self.client.post(
                 "/api/rex/audio",
                 files={"audio": ("voice.webm", b"fake-audio-bytes", "audio/webm")},
@@ -165,19 +194,33 @@ class TestAgyHealthAndErrors(unittest.TestCase):
             self.assertIn("Rex heard your super voice, Leo", body["reply"])
             self.assertEqual(body["userTranscript"], "[Spoken voice]")
 
-    def test_specialist_agents_return_friendly_fallbacks_and_proactive_reports_degraded_on_error(self):
+    def test_specialist_agents_return_friendly_fallbacks_and_proactive_reports_degraded_on_error(
+        self,
+    ):
         # All 4 specialist agents use the stubbed Agent which raises RuntimeError ->
         # friendly HTTP 200 fallbacks so a brief model outage never shows the child an error.
         cases = [
-            ("/api/rex/battle-coach", {"bossId": "sugar_bandit", "heroName": "Leo"}, "coach_text"),
+            (
+                "/api/rex/battle-coach",
+                {"bossId": "sugar_bandit", "heroName": "Leo"},
+                "coach_text",
+            ),
             ("/api/rex/quest-guide", {"heroName": "Leo", "level": 2}, "guidance_text"),
             ("/api/rex/bedtime-story", {"heroName": "Leo", "actNumber": 1}, "title"),
-            ("/api/rex/parent-report", {"childName": "Leo", "weekLabel": "This Week"}, "executive_summary"),
+            (
+                "/api/rex/parent-report",
+                {"childName": "Leo", "weekLabel": "This Week"},
+                "executive_summary",
+            ),
         ]
         for path, payload, expected_key in cases:
             with self.subTest(path=path):
                 res = self.client.post(path, json=payload)
-                self.assertEqual(res.status_code, 200, f"Expected 200 fallback for {path}, got {res.status_code}: {res.text}")
+                self.assertEqual(
+                    res.status_code,
+                    200,
+                    f"Expected 200 fallback for {path}, got {res.status_code}: {res.text}",
+                )
                 self.assertIn(expected_key, res.json())
 
         # Explicit AgentUnavailableError is still mapped to HTTP 503 by the global handler.
@@ -186,18 +229,27 @@ class TestAgyHealthAndErrors(unittest.TestCase):
             "get_battle_coach_advice",
             new=AsyncMock(side_effect=agy_main.AgentUnavailableError("quota exceeded")),
         ):
-            res = self.client.post("/api/rex/battle-coach", json={"bossId": "sugar_bandit", "heroName": "Leo"})
+            res = self.client.post(
+                "/api/rex/battle-coach",
+                json={"bossId": "sugar_bandit", "heroName": "Leo"},
+            )
             self.assertEqual(res.status_code, 503)
             self.assertEqual(res.json()["detail"], "AI agent service unavailable")
 
         # Proactive triggers use explicit degraded telemetry (degraded=True + fallback_reason)
         # verified by scratch/verify_fail_closed_safety_telemetry.mjs.
         proactive_cases = [
-            {"triggerType": "bedtime_checkin", "heroName": "Leo", "brushedEveningToday": False},
+            {
+                "triggerType": "bedtime_checkin",
+                "heroName": "Leo",
+                "brushedEveningToday": False,
+            },
             {"triggerType": "morning_streak", "heroName": "Leo", "streak": 4},
         ]
         for payload in proactive_cases:
-            with self.subTest(path="/api/rex/proactive", trigger=payload["triggerType"]):
+            with self.subTest(
+                path="/api/rex/proactive", trigger=payload["triggerType"]
+            ):
                 res = self.client.post("/api/rex/proactive", json=payload)
                 self.assertEqual(res.status_code, 200)
                 body = res.json()

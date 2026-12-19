@@ -8,18 +8,18 @@ Long-term Rex memory tools. Facts are stored in two places:
 The hero_id, household_id and previously saved memory are seeded by the
 endpoint (see tools/request_state.py) before the agent turn begins.
 """
+
 from __future__ import annotations
 
 import asyncio
-import json
 import logging
-
-logger = logging.getLogger(__name__)
 
 from google.antigravity import ToolContext
 from persistence import get_persistence_executor, save_rex_fact
 
 from . import request_state
+
+logger = logging.getLogger(__name__)
 
 
 def _persist_rex_fact_safe(
@@ -37,7 +37,10 @@ def _persist_rex_fact_safe(
     except Exception as exc:  # noqa: BLE001
         logger.warning(
             "Rex could not persist memory fact",
-            extra={"event": "rex_memory_fact_save_error", "errorType": type(exc).__name__},
+            extra={
+                "event": "rex_memory_fact_save_error",
+                "errorType": type(exc).__name__,
+            },
         )
 
 
@@ -49,11 +52,15 @@ def _consume_future_exception(fut: asyncio.Future) -> None:
     if exc is not None:
         logger.warning(
             "Rex could not persist memory fact",
-            extra={"event": "rex_memory_fact_save_error", "errorType": type(exc).__name__},
+            extra={
+                "event": "rex_memory_fact_save_error",
+                "errorType": type(exc).__name__,
+            },
         )
 
 
 # ── Memory Tools ─────────────────────────────────────────────────────────────
+
 
 def remember_rex_fact(key: str, value: str, ctx: ToolContext) -> str:
     """Stores a named fact about this hero in Rex's long-term memory so it
@@ -98,7 +105,10 @@ def remember_rex_fact(key: str, value: str, ctx: ToolContext) -> str:
             except Exception as exc:  # noqa: BLE001
                 logger.warning(
                     "Rex could not persist memory fact",
-                    extra={"event": "rex_memory_fact_save_error", "errorType": type(exc).__name__},
+                    extra={
+                        "event": "rex_memory_fact_save_error",
+                        "errorType": type(exc).__name__,
+                    },
                 )
         else:
             _persist_rex_fact_safe(hero_id, household_id, key, value, uid)

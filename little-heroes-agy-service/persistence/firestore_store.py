@@ -15,6 +15,7 @@ If no householdId is known (anonymous / offline), falls back to a local
 JSON file at {save_dir_base}/{heroId}/conversation_id.txt so the app
 still works without Firestore connectivity.
 """
+
 from __future__ import annotations
 
 import asyncio
@@ -24,8 +25,6 @@ import itertools
 import json
 import logging
 import os
-
-logger = logging.getLogger(__name__)
 import re
 import tempfile
 import threading
@@ -36,6 +35,8 @@ from typing import Any, Callable, Optional, TypeVar
 
 import firebase_admin
 from firebase_admin import credentials, firestore
+
+logger = logging.getLogger(__name__)
 
 # ── Firebase Admin initialisation (idempotent, thread-safe) ────────────────
 _firebase_lock = threading.Lock()
@@ -60,7 +61,9 @@ def validate_hero_id(hero_id: str) -> str:
 
 
 def validate_household_id(household_id: str) -> str:
-    if not isinstance(household_id, str) or not _HOUSEHOLD_ID_PATTERN.fullmatch(household_id):
+    if not isinstance(household_id, str) or not _HOUSEHOLD_ID_PATTERN.fullmatch(
+        household_id
+    ):
         raise ValueError("Invalid household ID")
     return household_id
 
@@ -136,12 +139,7 @@ def _hero_doc_ref(db, hero_id: str, household_id: Optional[str], uid: Optional[s
             .document(hero_id)
         )
     uid = validate_uid(uid or "")
-    return (
-        db.collection("users")
-        .document(uid)
-        .collection("heroes")
-        .document(hero_id)
-    )
+    return db.collection("users").document(uid).collection("heroes").document(hero_id)
 
 
 def _resolve_safe_subpath(base_dir: str, *parts: str) -> Path:
@@ -153,7 +151,9 @@ def _resolve_safe_subpath(base_dir: str, *parts: str) -> Path:
     return Path(candidate)
 
 
-def _local_hero_dir(save_dir_base: str, hero_id: str, household_id: Optional[str], uid: Optional[str]) -> Path:
+def _local_hero_dir(
+    save_dir_base: str, hero_id: str, household_id: Optional[str], uid: Optional[str]
+) -> Path:
     hero_id = validate_hero_id(hero_id)
     if household_id is not None:
         household_id = validate_household_id(household_id)
@@ -243,11 +243,16 @@ async def run_in_persistence_executor(
 ) -> _T:
     """Execute a blocking persistence or disk helper on the bounded worker pool."""
     loop = asyncio.get_running_loop()
-    call = functools.partial(func, *args, **kwargs) if kwargs else functools.partial(func, *args)
+    call = (
+        functools.partial(func, *args, **kwargs)
+        if kwargs
+        else functools.partial(func, *args)
+    )
     return await loop.run_in_executor(get_persistence_executor(), call)
 
 
 # ── Public API ──────────────────────────────────────────────────────────────
+
 
 def load_conversation_id(
     hero_id: str,
@@ -276,11 +281,17 @@ def load_conversation_id(
     except Exception as exc:
         logger.warning(
             "Firestore read failed, using local fallback",
-            extra={"event": "persistence_firestore_read_error", "errorType": type(exc).__name__},
+            extra={
+                "event": "persistence_firestore_read_error",
+                "errorType": type(exc).__name__,
+            },
         )
 
     # 2. Local file fallback
-    local_path = _local_hero_dir(save_dir_base, hero_id, household_id, uid) / "conversation_id.txt"
+    local_path = (
+        _local_hero_dir(save_dir_base, hero_id, household_id, uid)
+        / "conversation_id.txt"
+    )
     if local_path.exists():
         return local_path.read_text().strip() or None
 
@@ -320,11 +331,17 @@ def save_conversation_id(
     except Exception as exc:
         logger.warning(
             "Firestore write failed, using local fallback",
-            extra={"event": "persistence_firestore_write_error", "errorType": type(exc).__name__},
+            extra={
+                "event": "persistence_firestore_write_error",
+                "errorType": type(exc).__name__,
+            },
         )
 
     # 2. Local file fallback (always write for offline support)
-    local_file = _local_hero_dir(save_dir_base, hero_id, household_id, uid) / "conversation_id.txt"
+    local_file = (
+        _local_hero_dir(save_dir_base, hero_id, household_id, uid)
+        / "conversation_id.txt"
+    )
     with _acquire_path_lock(local_file):
         _atomic_write_text(local_file, conversation_id)
 
@@ -359,8 +376,12 @@ def load_rex_memory(
     max_facts = max(1, int(REX_MEMORY_MAX_FACTS))
     try:
         db = _get_firestore_client()
-        collection_ref = _hero_doc_ref(db, hero_id, household_id, uid).collection("rexMemory")
-        direction = getattr(getattr(firestore, "Query", None), "DESCENDING", "DESCENDING")
+        collection_ref = _hero_doc_ref(db, hero_id, household_id, uid).collection(
+            "rexMemory"
+        )
+        direction = getattr(
+            getattr(firestore, "Query", None), "DESCENDING", "DESCENDING"
+        )
 
         docs: list[Any] = []
         if hasattr(collection_ref, "order_by") and hasattr(collection_ref, "limit"):
@@ -380,8 +401,7 @@ def load_rex_memory(
                 docs = list(itertools.islice(collection_ref.stream(), max_facts))
 
         memory: dict[str, Any] = {
-            doc.id: (doc.to_dict() or {}).get("value", "")
-            for doc in docs
+            doc.id: (doc.to_dict() or {}).get("value", "") for doc in docs
         }
 
         if "child_name" not in memory:
@@ -398,10 +418,18 @@ def load_rex_memory(
     except Exception as exc:
         logger.warning(
             "Rex memory read failed",
-            extra={"event": "persistence_rex_memory_read_error", "errorType": type(exc).__name__},
+            extra={
+                "event": "persistence_rex_memory_read_error",
+                "errorType": type(exc).__name__,
+            },
         )
         local_path = (
-            _local_hero_dir(os.environ.get("AGY_SAVE_DIR", "/tmp/agents"), hero_id, household_id, uid)
+            _local_hero_dir(
+                os.environ.get("AGY_SAVE_DIR", "/tmp/agents"),
+                hero_id,
+                household_id,
+                uid,
+            )
             / "rex_memory.json"
         )
         if local_path.exists():
@@ -434,17 +462,27 @@ def save_rex_fact(
             .collection("rexMemory")
             .document(key)
         )
-        doc_ref.set({"value": value, "updatedAt": datetime.now(timezone.utc)}, merge=True)
+        doc_ref.set(
+            {"value": value, "updatedAt": datetime.now(timezone.utc)}, merge=True
+        )
     except Exception as exc:
         logger.warning(
             "Rex fact save failed",
-            extra={"event": "persistence_rex_fact_save_error", "errorType": type(exc).__name__},
+            extra={
+                "event": "persistence_rex_fact_save_error",
+                "errorType": type(exc).__name__,
+            },
         )
 
     # Local file fallback (offline / demo resilience)
     try:
         local_file = (
-            _local_hero_dir(os.environ.get("AGY_SAVE_DIR", "/tmp/agents"), hero_id, household_id, uid)
+            _local_hero_dir(
+                os.environ.get("AGY_SAVE_DIR", "/tmp/agents"),
+                hero_id,
+                household_id,
+                uid,
+            )
             / "rex_memory.json"
         )
         with _acquire_path_lock(local_file):
@@ -459,11 +497,15 @@ def save_rex_fact(
     except Exception as exc:
         logger.warning(
             "Local memory write failed",
-            extra={"event": "persistence_local_memory_write_error", "errorType": type(exc).__name__},
+            extra={
+                "event": "persistence_local_memory_write_error",
+                "errorType": type(exc).__name__,
+            },
         )
 
 
 # ── Async wrappers (bounded worker thread pool) ─────────────────────────────
+
 
 async def load_conversation_id_async(
     hero_id: str,

@@ -2,6 +2,7 @@
 Tests for offloading Firestore I/O and local fallback disk I/O onto bounded
 worker threads in little-heroes-agy-service.
 """
+
 from __future__ import annotations
 
 import asyncio
@@ -16,6 +17,7 @@ import time
 import types as pytypes
 import unittest
 from pathlib import Path
+from typing import Any
 from unittest import mock
 
 # Ensure little-heroes-agy-service root is importable
@@ -31,7 +33,7 @@ def _install_test_stubs() -> None:
             import dotenv  # noqa: F401
         except ImportError:
             dotenv_mod = pytypes.ModuleType("dotenv")
-            dotenv_mod.load_dotenv = lambda *a, **kw: False
+            setattr(dotenv_mod, "load_dotenv", lambda *a, **kw: False)
             sys.modules["dotenv"] = dotenv_mod
 
     if "firebase_admin" not in sys.modules:
@@ -39,17 +41,17 @@ def _install_test_stubs() -> None:
             import firebase_admin  # noqa: F401
         except ImportError:
             fb_mod = pytypes.ModuleType("firebase_admin")
-            fb_mod._apps = {}
-            fb_mod.initialize_app = lambda *a, **kw: None
+            setattr(fb_mod, "_apps", {})
+            setattr(fb_mod, "initialize_app", lambda *a, **kw: None)
             auth_mod = pytypes.ModuleType("firebase_admin.auth")
-            auth_mod.verify_id_token = lambda token: {"uid": "stub_uid"}
+            setattr(auth_mod, "verify_id_token", lambda token: {"uid": "stub_uid"})
             cred_mod = pytypes.ModuleType("firebase_admin.credentials")
-            cred_mod.Certificate = lambda path: ("cert", path)
+            setattr(cred_mod, "Certificate", lambda path: ("cert", path))
             fs_mod = pytypes.ModuleType("firebase_admin.firestore")
-            fs_mod.client = lambda: None
-            fb_mod.auth = auth_mod
-            fb_mod.credentials = cred_mod
-            fb_mod.firestore = fs_mod
+            setattr(fs_mod, "client", lambda: None)
+            setattr(fb_mod, "auth", auth_mod)
+            setattr(fb_mod, "credentials", cred_mod)
+            setattr(fb_mod, "firestore", fs_mod)
             sys.modules["firebase_admin"] = fb_mod
             sys.modules["firebase_admin.auth"] = auth_mod
             sys.modules["firebase_admin.credentials"] = cred_mod
@@ -111,7 +113,7 @@ def _install_test_stubs() -> None:
             class _ToolContext:
                 def __init__(self, conversation_id: str = "conv-default"):
                     self.conversation_id = conversation_id
-                    self._state = {}
+                    self._state: dict[str, Any] = {}
 
                 def get_state(self, key, default=None):
                     return self._state.get(key, default)
@@ -150,11 +152,11 @@ def _install_test_stubs() -> None:
                     await asyncio.sleep(0.005)
                     return _StubResponse()
 
-            agy_mod.Agent = _StubAgent
-            agy_mod.LocalAgentConfig = _LocalAgentConfig
-            agy_mod.ToolContext = _ToolContext
-            agy_mod.types = agy_types
-            google_mod.antigravity = agy_mod
+            setattr(agy_mod, "Agent", _StubAgent)
+            setattr(agy_mod, "LocalAgentConfig", _LocalAgentConfig)
+            setattr(agy_mod, "ToolContext", _ToolContext)
+            setattr(agy_mod, "types", agy_types)
+            setattr(google_mod, "antigravity", agy_mod)
             sys.modules["google"] = google_mod
             sys.modules["google.antigravity"] = agy_mod
 
@@ -166,13 +168,9 @@ from persistence import (  # noqa: E402
     firestore_store,
     get_persistence_executor,
     load_conversation_id,
-    load_conversation_id_async,
     load_rex_memory,
-    load_rex_memory_async,
     save_conversation_id,
-    save_conversation_id_async,
     save_rex_fact,
-    save_rex_fact_async,
 )
 from agents import rex_companion  # noqa: E402
 from tools import memory_tools, request_state  # noqa: E402
@@ -199,7 +197,9 @@ class _MockRexResponse:
 class _MockRexAgent:
     def __init__(self, config):
         self.config = config
-        self.conversation_id = getattr(config, "conversation_id", None) or "conv-new-123"
+        self.conversation_id = (
+            getattr(config, "conversation_id", None) or "conv-new-123"
+        )
 
     async def __aenter__(self):
         return self
@@ -280,13 +280,15 @@ class _FakeQuery:
         items: list[tuple[str, dict]] = []
         for key, value in list(self._store.items()):
             if key.startswith(prefix):
-                remainder = key[len(prefix):]
+                remainder = key[len(prefix) :]
                 if "/" not in remainder:
                     items.append((remainder, value))
 
         if self._order_field is not None:
             # Mirror Firestore semantics: order_by excludes documents lacking the ordered field.
-            items = [(doc_id, data) for doc_id, data in items if self._order_field in data]
+            items = [
+                (doc_id, data) for doc_id, data in items if self._order_field in data
+            ]
             reverse = str(self._direction).upper() == "DESCENDING"
             items.sort(key=lambda pair: pair[1][self._order_field], reverse=reverse)
 
@@ -306,7 +308,9 @@ class _FakeCollectionRef:
         return _FakeDocumentRef(self._store, f"{self._path}/{doc_id}")
 
     def order_by(self, field: str, direction: str = "ASCENDING") -> _FakeQuery:
-        return _FakeQuery(self._store, self._path, order_field=field, direction=direction)
+        return _FakeQuery(
+            self._store, self._path, order_field=field, direction=direction
+        )
 
     def limit(self, n: int) -> _FakeQuery:
         return _FakeQuery(self._store, self._path, limit_n=n)
@@ -402,7 +406,14 @@ class TestFirestoreStoreThreadSafetyAndContracts(unittest.TestCase):
         )
         self.assertEqual(
             list(inspect.signature(save_conversation_id).parameters.keys()),
-            ["hero_id", "household_id", "conversation_id", "save_dir_base", "total_turns", "uid"],
+            [
+                "hero_id",
+                "household_id",
+                "conversation_id",
+                "save_dir_base",
+                "total_turns",
+                "uid",
+            ],
         )
         self.assertEqual(
             list(inspect.signature(load_rex_memory).parameters.keys()),
@@ -459,7 +470,9 @@ class TestFirestoreStoreThreadSafetyAndContracts(unittest.TestCase):
         with (
             mock.patch.object(firestore_store.firebase_admin, "_apps", {}, create=True),
             mock.patch.object(
-                firestore_store.firebase_admin, "initialize_app", side_effect=fake_initialize_app
+                firestore_store.firebase_admin,
+                "initialize_app",
+                side_effect=fake_initialize_app,
             ),
             mock.patch.object(
                 firestore_store.firestore, "client", side_effect=fake_firestore_client
@@ -483,11 +496,16 @@ class TestFirestoreStoreThreadSafetyAndContracts(unittest.TestCase):
         errors = []
 
         with tempfile.TemporaryDirectory() as tmpdir:
+
             def worker(idx: int):
                 try:
                     barrier.wait(timeout=5.0)
-                    save_rex_fact("hero_concurrent", "hh_1", f"fact_{idx}", f"val_{idx}")
-                    save_conversation_id("hero_concurrent", "hh_1", f"conv_{idx}", tmpdir)
+                    save_rex_fact(
+                        "hero_concurrent", "hh_1", f"fact_{idx}", f"val_{idx}"
+                    )
+                    save_conversation_id(
+                        "hero_concurrent", "hh_1", f"conv_{idx}", tmpdir
+                    )
                 except Exception as exc:  # noqa: BLE001
                     errors.append(exc)
 
@@ -499,7 +517,10 @@ class TestFirestoreStoreThreadSafetyAndContracts(unittest.TestCase):
                     side_effect=RuntimeError("offline"),
                 ),
             ):
-                threads = [threading.Thread(target=worker, args=(i,)) for i in range(num_threads)]
+                threads = [
+                    threading.Thread(target=worker, args=(i,))
+                    for i in range(num_threads)
+                ]
                 for t in threads:
                     t.start()
                 for t in threads:
@@ -528,9 +549,13 @@ class TestFirestoreStoreThreadSafetyAndContracts(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmpdir:
             with (
                 mock.patch.dict(os.environ, {"AGY_SAVE_DIR": tmpdir}),
-                mock.patch.object(firestore_store, "_get_firestore_client", return_value=fake_db),
+                mock.patch.object(
+                    firestore_store, "_get_firestore_client", return_value=fake_db
+                ),
             ):
-                save_conversation_id("hero_7", "hh_42", "conv-hh", tmpdir, total_turns=3)
+                save_conversation_id(
+                    "hero_7", "hh_42", "conv-hh", tmpdir, total_turns=3
+                )
                 save_rex_fact("hero_7", "hh_42", "favorite_dino", "T-Rex")
                 self.assertEqual(
                     load_conversation_id("hero_7", "hh_42", tmpdir),
@@ -541,7 +566,9 @@ class TestFirestoreStoreThreadSafetyAndContracts(unittest.TestCase):
                     {"favorite_dino": "T-Rex"},
                 )
 
-                save_conversation_id("hero_7", None, "conv-solo", tmpdir, uid="uid_solo")
+                save_conversation_id(
+                    "hero_7", None, "conv-solo", tmpdir, uid="uid_solo"
+                )
                 save_rex_fact("hero_7", None, "bedtime", "8pm", uid="uid_solo")
                 self.assertEqual(
                     load_conversation_id("hero_7", None, tmpdir, uid="uid_solo"),
@@ -553,7 +580,9 @@ class TestFirestoreStoreThreadSafetyAndContracts(unittest.TestCase):
                 )
 
         self.assertIn("households/hh_42/heroes/hero_7/rexAgent/state", fake_db.store)
-        self.assertIn("households/hh_42/heroes/hero_7/rexMemory/favorite_dino", fake_db.store)
+        self.assertIn(
+            "households/hh_42/heroes/hero_7/rexMemory/favorite_dino", fake_db.store
+        )
         self.assertIn("users/uid_solo/heroes/hero_7/rexAgent/state", fake_db.store)
         self.assertIn("users/uid_solo/heroes/hero_7/rexMemory/bedtime", fake_db.store)
 
@@ -574,7 +603,9 @@ class TestFirestoreStoreThreadSafetyAndContracts(unittest.TestCase):
                 "updatedAt": base_time + timedelta(minutes=idx),
             }
 
-        with mock.patch.object(firestore_store, "_get_firestore_client", return_value=fake_db):
+        with mock.patch.object(
+            firestore_store, "_get_firestore_client", return_value=fake_db
+        ):
             mem = load_rex_memory("hero_bound", "hh_bound")
 
         self.assertLessEqual(len(mem), firestore_store.REX_MEMORY_MAX_FACTS)
@@ -593,7 +624,9 @@ class TestFirestoreStoreThreadSafetyAndContracts(unittest.TestCase):
             fake_db.store[f"{prefix}/legacy_{idx:03d}"] = {"value": f"legacy_val_{idx}"}
         fake_db.store[f"{prefix}/child_name"] = {"value": "Maya"}
 
-        with mock.patch.object(firestore_store, "_get_firestore_client", return_value=fake_db):
+        with mock.patch.object(
+            firestore_store, "_get_firestore_client", return_value=fake_db
+        ):
             mem = load_rex_memory("hero_legacy", "hh_legacy")
 
         self.assertLessEqual(len(mem), firestore_store.REX_MEMORY_MAX_FACTS)
@@ -619,9 +652,12 @@ class TestFirestoreStoreThreadSafetyAndContracts(unittest.TestCase):
                     side_effect=RuntimeError("offline"),
                 ),
                 mock.patch.object(
-                    firestore_store, "_atomic_write_text", side_effect=barrier_atomic_write
+                    firestore_store,
+                    "_atomic_write_text",
+                    side_effect=barrier_atomic_write,
                 ),
             ):
+
                 def write_hero(hid: str):
                     try:
                         save_rex_fact(hid, "hh_par", "pet", f"dino_{hid}")
@@ -636,10 +672,24 @@ class TestFirestoreStoreThreadSafetyAndContracts(unittest.TestCase):
                 t2.join(timeout=5.0)
 
             self.assertEqual(different_hero_errors, [])
-            alpha_file = Path(tmpdir) / "households" / "hh_par" / "hero_alpha" / "rex_memory.json"
-            beta_file = Path(tmpdir) / "households" / "hh_par" / "hero_beta" / "rex_memory.json"
-            self.assertEqual(json.loads(alpha_file.read_text(encoding="utf-8")), {"pet": "dino_hero_alpha"})
-            self.assertEqual(json.loads(beta_file.read_text(encoding="utf-8")), {"pet": "dino_hero_beta"})
+            alpha_file = (
+                Path(tmpdir)
+                / "households"
+                / "hh_par"
+                / "hero_alpha"
+                / "rex_memory.json"
+            )
+            beta_file = (
+                Path(tmpdir) / "households" / "hh_par" / "hero_beta" / "rex_memory.json"
+            )
+            self.assertEqual(
+                json.loads(alpha_file.read_text(encoding="utf-8")),
+                {"pet": "dino_hero_alpha"},
+            )
+            self.assertEqual(
+                json.loads(beta_file.read_text(encoding="utf-8")),
+                {"pet": "dino_hero_beta"},
+            )
 
             # 2. Same-hero concurrent writes must preserve all keys with no stray .tmp files.
             num_writers = 16
@@ -661,7 +711,10 @@ class TestFirestoreStoreThreadSafetyAndContracts(unittest.TestCase):
                     side_effect=RuntimeError("offline"),
                 ),
             ):
-                threads = [threading.Thread(target=write_same_hero, args=(i,)) for i in range(num_writers)]
+                threads = [
+                    threading.Thread(target=write_same_hero, args=(i,))
+                    for i in range(num_writers)
+                ]
                 for t in threads:
                     t.start()
                 for t in threads:
@@ -669,7 +722,9 @@ class TestFirestoreStoreThreadSafetyAndContracts(unittest.TestCase):
 
             self.assertEqual(same_hero_errors, [])
             same_dir = Path(tmpdir) / "households" / "hh_par" / "hero_same"
-            saved = json.loads((same_dir / "rex_memory.json").read_text(encoding="utf-8"))
+            saved = json.loads(
+                (same_dir / "rex_memory.json").read_text(encoding="utf-8")
+            )
             self.assertEqual(len(saved), num_writers)
             for idx in range(num_writers):
                 self.assertEqual(saved.get(f"k_{idx}"), f"v_{idx}")
@@ -693,8 +748,12 @@ class TestRexCompanionAndMemoryToolsAsync(unittest.IsolatedAsyncioTestCase):
             return {"favorite_color": "green"}
 
         with (
-            mock.patch.object(firestore_store, "load_conversation_id", side_effect=fake_load_conv),
-            mock.patch.object(firestore_store, "load_rex_memory", side_effect=fake_load_mem),
+            mock.patch.object(
+                firestore_store, "load_conversation_id", side_effect=fake_load_conv
+            ),
+            mock.patch.object(
+                firestore_store, "load_rex_memory", side_effect=fake_load_mem
+            ),
             mock.patch.object(
                 rex_companion,
                 "_run_rex_turn",
@@ -726,15 +785,21 @@ class TestRexCompanionAndMemoryToolsAsync(unittest.IsolatedAsyncioTestCase):
             return {"pet": "Rex"}
 
         with (
-            mock.patch.object(firestore_store, "load_conversation_id", side_effect=fake_load_conv),
-            mock.patch.object(firestore_store, "load_rex_memory", side_effect=fake_load_mem),
+            mock.patch.object(
+                firestore_store, "load_conversation_id", side_effect=fake_load_conv
+            ),
+            mock.patch.object(
+                firestore_store, "load_rex_memory", side_effect=fake_load_mem
+            ),
             mock.patch.object(
                 rex_companion,
                 "_run_rex_turn",
                 new=mock.AsyncMock(return_value=rex_companion.FALLBACK_REPLY),
             ) as mock_run,
         ):
-            await rex_companion.chat_with_rex_audio(b"audio", "audio/webm", "hero_2", "hh_2", {})
+            await rex_companion.chat_with_rex_audio(
+                b"audio", "audio/webm", "hero_2", "hh_2", {}
+            )
 
         self.assertEqual(len(worker_threads), 2)
         self.assertTrue(all(tid != loop_thread_id for tid in worker_threads))
@@ -775,7 +840,9 @@ class TestRexCompanionAndMemoryToolsAsync(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(conv_id, "conv-ok")
         self.assertEqual(mem, {})
 
-    async def test_run_rex_turn_offloads_dir_creation_and_post_turn_saves_and_child_name(self):
+    async def test_run_rex_turn_offloads_dir_creation_and_post_turn_saves_and_child_name(
+        self,
+    ):
         loop_thread_id = threading.get_ident()
         observed_threads: dict[str, int] = {}
         saved_facts: list[tuple] = []
@@ -788,7 +855,9 @@ class TestRexCompanionAndMemoryToolsAsync(unittest.IsolatedAsyncioTestCase):
             observed_threads["dirs"] = threading.get_ident()
             return orig_ensure(hero_id, household_id=household_id, uid=uid)
 
-        def tracked_save_conv(hero_id, household_id, conversation_id, save_dir_base, total_turns=0):
+        def tracked_save_conv(
+            hero_id, household_id, conversation_id, save_dir_base, total_turns=0
+        ):
             observed_threads["save_conv"] = threading.get_ident()
             save_conv_done.set()
 
@@ -801,11 +870,17 @@ class TestRexCompanionAndMemoryToolsAsync(unittest.IsolatedAsyncioTestCase):
             with (
                 mock.patch.object(rex_companion, "Agent", _MockRexAgent),
                 mock.patch.object(rex_companion, "AGY_SAVE_DIR_BASE", tmpdir),
-                mock.patch.object(rex_companion, "_ensure_agent_dirs", side_effect=tracked_ensure),
                 mock.patch.object(
-                    firestore_store, "save_conversation_id", side_effect=tracked_save_conv
+                    rex_companion, "_ensure_agent_dirs", side_effect=tracked_ensure
                 ),
-                mock.patch.object(firestore_store, "save_rex_fact", side_effect=tracked_save_fact),
+                mock.patch.object(
+                    firestore_store,
+                    "save_conversation_id",
+                    side_effect=tracked_save_conv,
+                ),
+                mock.patch.object(
+                    firestore_store, "save_rex_fact", side_effect=tracked_save_fact
+                ),
             ):
                 res = await rex_companion._run_rex_turn(
                     message="Hello!",
@@ -819,7 +894,9 @@ class TestRexCompanionAndMemoryToolsAsync(unittest.IsolatedAsyncioTestCase):
                 self.assertTrue(await asyncio.to_thread(save_fact_done.wait, 2.0))
 
         self.assertEqual(res.emotion, "happy")
-        self.assertEqual(set(observed_threads.keys()), {"dirs", "save_conv", "save_fact"})
+        self.assertEqual(
+            set(observed_threads.keys()), {"dirs", "save_conv", "save_fact"}
+        )
         for op, tid in observed_threads.items():
             self.assertNotEqual(tid, loop_thread_id, f"{op} ran on event loop thread!")
         self.assertEqual(saved_facts, [("hero_leo", "hh_9", "child_name", "Leo")])
@@ -831,7 +908,9 @@ class TestRexCompanionAndMemoryToolsAsync(unittest.IsolatedAsyncioTestCase):
             mock.patch.object(rex_companion, "REX_PREAMBLE_MAX_FACTS", 10),
             mock.patch.object(rex_companion, "REX_PREAMBLE_MAX_CHARS", 250),
         ):
-            preamble = rex_companion._context_preamble({"hero": {"name": "Leo"}}, huge_memory)
+            preamble = rex_companion._context_preamble(
+                {"hero": {"name": "Leo"}}, huge_memory
+            )
 
         self.assertIn("child_name=Leo", preamble)
         marker = "remembered facts: "
@@ -851,7 +930,9 @@ class TestRexCompanionAndMemoryToolsAsync(unittest.IsolatedAsyncioTestCase):
                 mock.patch.object(rex_companion, "Agent", _MockRexAgent),
                 mock.patch.object(rex_companion, "AGY_SAVE_DIR_BASE", tmpdir),
                 mock.patch.object(
-                    firestore_store, "save_conversation_id", side_effect=tracked_save_conv
+                    firestore_store,
+                    "save_conversation_id",
+                    side_effect=tracked_save_conv,
                 ),
             ):
                 res = await rex_companion._run_rex_turn(
@@ -891,8 +972,12 @@ class TestRexCompanionAndMemoryToolsAsync(unittest.IsolatedAsyncioTestCase):
             with (
                 mock.patch.object(rex_companion, "Agent", _TimedMockAgent),
                 mock.patch.object(rex_companion, "AGY_SAVE_DIR_BASE", tmpdir),
-                mock.patch.object(firestore_store, "save_conversation_id", side_effect=slow_save_conv),
-                mock.patch.object(firestore_store, "save_rex_fact", side_effect=slow_save_fact),
+                mock.patch.object(
+                    firestore_store, "save_conversation_id", side_effect=slow_save_conv
+                ),
+                mock.patch.object(
+                    firestore_store, "save_rex_fact", side_effect=slow_save_fact
+                ),
             ):
                 res = await rex_companion._run_rex_turn(
                     message="Hi Rex!",
@@ -912,7 +997,9 @@ class TestRexCompanionAndMemoryToolsAsync(unittest.IsolatedAsyncioTestCase):
                 self.assertTrue(await asyncio.to_thread(conv_done.wait, 2.0))
                 self.assertTrue(await asyncio.to_thread(fact_done.wait, 2.0))
 
-    async def test_ensure_agent_dirs_parallel_on_first_turn_and_cached_on_warm_turns(self):
+    async def test_ensure_agent_dirs_parallel_on_first_turn_and_cached_on_warm_turns(
+        self,
+    ):
         barrier = threading.Barrier(3, timeout=2.0)
         makedirs_calls = 0
         orig_makedirs = os.makedirs
@@ -943,13 +1030,25 @@ class TestRexCompanionAndMemoryToolsAsync(unittest.IsolatedAsyncioTestCase):
         with tempfile.TemporaryDirectory() as tmpdir:
             with (
                 mock.patch.object(rex_companion, "AGY_SAVE_DIR_BASE", tmpdir),
-                mock.patch.object(rex_companion, "_ensure_agent_dirs", side_effect=barrier_ensure),
-                mock.patch.object(rex_companion.os, "makedirs", side_effect=counted_makedirs),
-                mock.patch.object(firestore_store, "load_conversation_id", side_effect=barrier_load_conv),
-                mock.patch.object(firestore_store, "load_rex_memory", side_effect=barrier_load_mem),
+                mock.patch.object(
+                    rex_companion, "_ensure_agent_dirs", side_effect=barrier_ensure
+                ),
+                mock.patch.object(
+                    rex_companion.os, "makedirs", side_effect=counted_makedirs
+                ),
+                mock.patch.object(
+                    firestore_store,
+                    "load_conversation_id",
+                    side_effect=barrier_load_conv,
+                ),
+                mock.patch.object(
+                    firestore_store, "load_rex_memory", side_effect=barrier_load_mem
+                ),
             ):
                 # First turn: all 3 pre-turn tasks (load_conv, load_mem, _ensure_agent_dirs) run in parallel
-                conv_id, mem = await rex_companion._load_pre_turn_state("hero_warm", "hh_warm")
+                conv_id, mem = await rex_companion._load_pre_turn_state(
+                    "hero_warm", "hh_warm"
+                )
                 self.assertEqual(conv_id, "conv-cached")
                 self.assertEqual(mem, {"child_name": "Leo"})
                 first_turn_makedirs_calls = makedirs_calls
@@ -957,7 +1056,9 @@ class TestRexCompanionAndMemoryToolsAsync(unittest.IsolatedAsyncioTestCase):
 
                 # Subsequent turn for the same hero: hits in-process cache and skips os.makedirs
                 first_turn = False
-                conv_id2, mem2 = await rex_companion._load_pre_turn_state("hero_warm", "hh_warm")
+                conv_id2, mem2 = await rex_companion._load_pre_turn_state(
+                    "hero_warm", "hh_warm"
+                )
                 self.assertEqual(conv_id2, "conv-cached")
                 self.assertEqual(mem2, {"child_name": "Leo"})
                 self.assertEqual(makedirs_calls, first_turn_makedirs_calls)
@@ -989,21 +1090,31 @@ class TestRexCompanionAndMemoryToolsAsync(unittest.IsolatedAsyncioTestCase):
             done_event.set()
 
         ctx = _FakeToolContext("conv-tool-1")
-        request_state.seed("conv-tool-1", hero_id="hero_1", household_id="hh_1", rex_memory={})
+        request_state.seed(
+            "conv-tool-1", hero_id="hero_1", household_id="hh_1", rex_memory={}
+        )
         try:
-            with mock.patch.object(memory_tools, "save_rex_fact", side_effect=slow_save_fact):
+            with mock.patch.object(
+                memory_tools, "save_rex_fact", side_effect=slow_save_fact
+            ):
                 start = time.perf_counter()
                 reply = memory_tools.remember_rex_fact("favorite_color", "blue", ctx)
                 elapsed_ms = (time.perf_counter() - start) * 1000.0
 
                 self.assertIn("favorite_color = blue", reply)
-                self.assertLess(elapsed_ms, 50.0, "remember_rex_fact blocked the event loop")
-                self.assertEqual(ctx.get_state("rex_memory"), {"favorite_color": "blue"})
+                self.assertLess(
+                    elapsed_ms, 50.0, "remember_rex_fact blocked the event loop"
+                )
+                self.assertEqual(
+                    ctx.get_state("rex_memory"), {"favorite_color": "blue"}
+                )
                 completed = await asyncio.to_thread(done_event.wait, 2.0)
                 self.assertTrue(completed, "Background save_rex_fact did not run")
             self.assertEqual(len(recorded), 1)
             self.assertNotEqual(recorded[0][0], loop_thread_id)
-            self.assertEqual(recorded[0][1:], ("hero_1", "hh_1", "favorite_color", "blue"))
+            self.assertEqual(
+                recorded[0][1:], ("hero_1", "hh_1", "favorite_color", "blue")
+            )
         finally:
             request_state.clear("conv-tool-1")
 
@@ -1015,9 +1126,13 @@ class TestRexCompanionAndMemoryToolsAsync(unittest.IsolatedAsyncioTestCase):
             raise RuntimeError("firestore down")
 
         ctx = _FakeToolContext("conv-tool-err")
-        request_state.seed("conv-tool-err", hero_id="hero_1", household_id="hh_1", rex_memory={})
+        request_state.seed(
+            "conv-tool-err", hero_id="hero_1", household_id="hh_1", rex_memory={}
+        )
         try:
-            with mock.patch.object(memory_tools, "save_rex_fact", side_effect=failing_save):
+            with mock.patch.object(
+                memory_tools, "save_rex_fact", side_effect=failing_save
+            ):
                 reply = memory_tools.remember_rex_fact("pet", "Rex", ctx)
                 self.assertIn("pet = Rex", reply)
                 self.assertEqual(ctx.get_state("rex_memory"), {"pet": "Rex"})
@@ -1030,8 +1145,12 @@ class TestRexCompanionAndMemoryToolsAsync(unittest.IsolatedAsyncioTestCase):
             base_real = os.path.realpath(tmpdir)
             with mock.patch.object(rex_companion, "AGY_SAVE_DIR_BASE", tmpdir):
                 save_dir, app_data_dir = rex_companion._ensure_agent_dirs("hero_safe-1")
-                self.assertEqual(save_dir, os.path.join(base_real, "hero_safe-1", "sessions"))
-                self.assertEqual(app_data_dir, os.path.join(base_real, "hero_safe-1", "artifacts"))
+                self.assertEqual(
+                    save_dir, os.path.join(base_real, "hero_safe-1", "sessions")
+                )
+                self.assertEqual(
+                    app_data_dir, os.path.join(base_real, "hero_safe-1", "artifacts")
+                )
                 self.assertTrue(os.path.isdir(save_dir))
                 self.assertTrue(os.path.isdir(app_data_dir))
                 self.assertEqual(
@@ -1046,8 +1165,14 @@ class TestRexCompanionAndMemoryToolsAsync(unittest.IsolatedAsyncioTestCase):
                         rex_companion._resolve_agent_dirs(bad_id)
 
                 # Defense in depth: even if validate_hero_id is bypassed, path containment blocks traversal.
-                with mock.patch.object(rex_companion, "validate_hero_id", side_effect=lambda x: x):
-                    for traversal in ("../escape", "../" + os.path.basename(base_real) + "_evil", "/tmp/outside"):
+                with mock.patch.object(
+                    rex_companion, "validate_hero_id", side_effect=lambda x: x
+                ):
+                    for traversal in (
+                        "../escape",
+                        "../" + os.path.basename(base_real) + "_evil",
+                        "/tmp/outside",
+                    ):
                         with self.assertRaises(ValueError):
                             rex_companion._ensure_agent_dirs(traversal)
                         with self.assertRaises(ValueError):
@@ -1062,9 +1187,13 @@ class TestRememberRexFactSyncFallback(unittest.TestCase):
             calls.append((hero_id, household_id, key, value))
 
         ctx = _FakeToolContext("conv-sync")
-        request_state.seed("conv-sync", hero_id="hero_sync", household_id="hh_sync", rex_memory={})
+        request_state.seed(
+            "conv-sync", hero_id="hero_sync", household_id="hh_sync", rex_memory={}
+        )
         try:
-            with mock.patch.object(memory_tools, "save_rex_fact", side_effect=fake_save):
+            with mock.patch.object(
+                memory_tools, "save_rex_fact", side_effect=fake_save
+            ):
                 reply = memory_tools.remember_rex_fact("food", "pizza", ctx)
             self.assertIn("food = pizza", reply)
             self.assertEqual(ctx.get_state("rex_memory"), {"food": "pizza"})
@@ -1090,7 +1219,7 @@ class TestConcurrencyBenchmarkAndHealthRegression(unittest.IsolatedAsyncioTestCa
             lifespan="off",
         )
         server = uvicorn.Server(config)
-        server.install_signal_handlers = lambda: None
+        setattr(server, "install_signal_handlers", lambda: None)
 
         def _serve_in_own_loop():
             asyncio.run(server.serve())
@@ -1117,7 +1246,14 @@ class TestConcurrencyBenchmarkAndHealthRegression(unittest.IsolatedAsyncioTestCa
             time.sleep(firestore_delay_s)
             return {"child_name": "Leo"}
 
-        def slow_save_conv(hero_id, household_id, conversation_id, save_dir_base, total_turns=0, uid=None):
+        def slow_save_conv(
+            hero_id,
+            household_id,
+            conversation_id,
+            save_dir_base,
+            total_turns=0,
+            uid=None,
+        ):
             time.sleep(firestore_delay_s)
 
         async def blocking_load_conv(hero_id, household_id, save_dir_base, uid=None):
@@ -1126,31 +1262,42 @@ class TestConcurrencyBenchmarkAndHealthRegression(unittest.IsolatedAsyncioTestCa
         async def blocking_load_mem(hero_id, household_id, uid=None):
             return slow_load_mem(hero_id, household_id, uid=uid)
 
-        async def blocking_save_conv(hero_id, household_id, conversation_id, save_dir_base, total_turns=0, uid=None):
-            slow_save_conv(hero_id, household_id, conversation_id, save_dir_base, total_turns, uid=uid)
-
         with tempfile.TemporaryDirectory() as tmpdir:
-            patches = [
+            patches: list[Any] = [
                 mock.patch.object(rex_companion, "Agent", _MockRexAgent),
                 mock.patch.object(rex_companion, "AGY_SAVE_DIR_BASE", tmpdir),
-                mock.patch.object(agy_main, "authorize_household_access", side_effect=lambda hh, _u: hh),
-                mock.patch("auth.firebase_auth.verify_id_token", return_value={"uid": "uid_bench"}),
+                mock.patch.object(
+                    agy_main,
+                    "authorize_household_access",
+                    side_effect=lambda hh, _u: hh,
+                ),
+                mock.patch(
+                    "auth.firebase_auth.verify_id_token",
+                    return_value={"uid": "uid_bench"},
+                ),
                 mock.patch("auth.ensure_firebase", return_value=None),
-                mock.patch.object(firestore_store, "load_conversation_id", side_effect=slow_load_conv),
-                mock.patch.object(firestore_store, "load_rex_memory", side_effect=slow_load_mem),
-                mock.patch.object(firestore_store, "save_conversation_id", side_effect=slow_save_conv),
+                mock.patch.object(
+                    firestore_store, "load_conversation_id", side_effect=slow_load_conv
+                ),
+                mock.patch.object(
+                    firestore_store, "load_rex_memory", side_effect=slow_load_mem
+                ),
+                mock.patch.object(
+                    firestore_store, "save_conversation_id", side_effect=slow_save_conv
+                ),
             ]
             if block_event_loop:
                 patches.extend(
                     [
                         mock.patch.object(
-                            rex_companion, "load_conversation_id_async", side_effect=blocking_load_conv
+                            rex_companion,
+                            "load_conversation_id_async",
+                            side_effect=blocking_load_conv,
                         ),
                         mock.patch.object(
-                            rex_companion, "load_rex_memory_async", side_effect=blocking_load_mem
-                        ),
-                        mock.patch.object(
-                            rex_companion, "save_conversation_id_async", side_effect=blocking_save_conv
+                            rex_companion,
+                            "load_rex_memory_async",
+                            side_effect=blocking_load_mem,
                         ),
                     ]
                 )
@@ -1164,7 +1311,9 @@ class TestConcurrencyBenchmarkAndHealthRegression(unittest.IsolatedAsyncioTestCa
 
                 async def probe_health():
                     while not stop_probes.is_set():
-                        status, _, elapsed_ms = await _http_request(port, "GET", "/health")
+                        status, _, elapsed_ms = await _http_request(
+                            port, "GET", "/health"
+                        )
                         self.assertEqual(status, 200)
                         health_latencies.append(elapsed_ms)
                         await asyncio.sleep(0.015)
@@ -1200,12 +1349,14 @@ class TestConcurrencyBenchmarkAndHealthRegression(unittest.IsolatedAsyncioTestCa
         return chat_statuses, health_latencies, batch_elapsed_s
 
     async def test_concurrent_chat_benchmark_keeps_health_p95_under_20ms(self):
-        chat_statuses, health_latencies, batch_elapsed_s = (
-            await self._run_benchmark_against_live_uvicorn(
-                firestore_delay_s=0.15,
-                num_chats=10,
-                block_event_loop=False,
-            )
+        (
+            chat_statuses,
+            health_latencies,
+            batch_elapsed_s,
+        ) = await self._run_benchmark_against_live_uvicorn(
+            firestore_delay_s=0.15,
+            num_chats=10,
+            block_event_loop=False,
         )
 
         self.assertEqual(chat_statuses, [200] * 10)
@@ -1228,12 +1379,14 @@ class TestConcurrencyBenchmarkAndHealthRegression(unittest.IsolatedAsyncioTestCa
         )
 
     async def test_regression_sync_persistence_on_event_loop_fails_health_check(self):
-        chat_statuses, health_latencies, batch_elapsed_s = (
-            await self._run_benchmark_against_live_uvicorn(
-                firestore_delay_s=0.15,
-                num_chats=4,
-                block_event_loop=True,
-            )
+        (
+            chat_statuses,
+            health_latencies,
+            batch_elapsed_s,
+        ) = await self._run_benchmark_against_live_uvicorn(
+            firestore_delay_s=0.15,
+            num_chats=4,
+            block_event_loop=True,
         )
 
         self.assertEqual(chat_statuses, [200] * 4)

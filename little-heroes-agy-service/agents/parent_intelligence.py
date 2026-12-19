@@ -14,18 +14,16 @@ and pet companion interactions to produce:
   • Standout Strengths & Recommended Micro-Challenges for next week
   • Milestone Badges unlocked
 """
+
 from __future__ import annotations
 
 import json
 import logging
 import os
-
-logger = logging.getLogger(__name__)
-from typing import Any, Optional
+from typing import Any
 from pydantic import BaseModel, Field
 
 from google.antigravity import Agent, LocalAgentConfig, types
-from schemas import AgentUnavailableError
 
 logger = logging.getLogger("little_heroes_agy.parent_intelligence")
 
@@ -68,12 +66,13 @@ Voice & Tone:
 
 
 async def generate_developmental_report(
-    child_name: str,
-    week_label: str,
-    metrics_summary: dict[str, Any]
+    child_name: str, week_label: str, metrics_summary: dict[str, Any]
 ) -> DevelopmentalReportResponse:
     """Synthesizes a 4-pillar developmental report via AGY."""
-    use_vertex = os.environ.get("USE_VERTEX", "false").lower() in ("true", "1") or not os.environ.get("GEMINI_API_KEY")
+    use_vertex = os.environ.get("USE_VERTEX", "false").lower() in (
+        "true",
+        "1",
+    ) or not os.environ.get("GEMINI_API_KEY")
     model_name = os.environ.get(
         "GEMINI_MODEL",
         "gemini-2.5-flash" if use_vertex else "gemini-3.8-flash",
@@ -81,7 +80,10 @@ async def generate_developmental_report(
     auth_kwargs = (
         {
             "vertex": True,
-            "project": os.environ.get("GOOGLE_CLOUD_PROJECT", os.environ.get("PROJECT_ID", "little-heroes-quest-8842")),
+            "project": os.environ.get(
+                "GOOGLE_CLOUD_PROJECT",
+                os.environ.get("PROJECT_ID", "little-heroes-quest-8842"),
+            ),
             "location": os.environ.get("GOOGLE_CLOUD_LOCATION", "us-central1"),
         }
         if use_vertex
@@ -116,7 +118,9 @@ Please synthesize the 4-Pillar Developmental Growth Report for this family.
             data = await resp.structured_output()
             if data:
                 return DevelopmentalReportResponse(**data)
-            raise RuntimeError("ParentIntelligence agent returned empty structured output")
+            raise RuntimeError(
+                "ParentIntelligence agent returned empty structured output"
+            )
     except Exception as exc:
         logger.warning(
             "ParentIntelligence fallback triggered",
@@ -133,29 +137,29 @@ Please synthesize the 4-Pillar Developmental Growth Report for this family.
             score=88,
             status="Thriving",
             key_achievement="Consistently engaged with morning & evening adventure tasks.",
-            actionable_tip="Celebrate their self-starter attitude with positive verbal praise!"
+            actionable_tip="Celebrate their self-starter attitude with positive verbal praise!",
         ),
         cognitive_pillar=PillarScore(
             title="Cognitive Focus & Learning Agility",
             score=82,
             status="Thriving",
             key_achievement="Explored phonics and puzzle adventure games.",
-            actionable_tip="Introduce 5 minutes of Math Mountain during weekend wind-down."
+            actionable_tip="Introduce 5 minutes of Math Mountain during weekend wind-down.",
         ),
         hygiene_pillar=PillarScore(
             title="Hygiene Defense & Physical Health",
             score=90,
             status="Thriving",
             key_achievement="Defeated sugar villains with strong brushing combos.",
-            actionable_tip="Keep maintaining the 2-minute cadence twice daily!"
+            actionable_tip="Keep maintaining the 2-minute cadence twice daily!",
         ),
         emotional_pillar=PillarScore(
             title="Emotional Resilience & Companion Empathy",
             score=85,
             status="Thriving",
             key_achievement="Cared for companion pet with regular treats and affection.",
-            actionable_tip="Ask them how their pet felt after being fed today."
+            actionable_tip="Ask them how their pet felt after being fed today.",
         ),
         standout_milestone="Master Defender of Pearly Whites",
-        coach_recommendation_for_next_week="Try letting them choose their morning adventure quest independently."
+        coach_recommendation_for_next_week="Try letting them choose their morning adventure quest independently.",
     )
