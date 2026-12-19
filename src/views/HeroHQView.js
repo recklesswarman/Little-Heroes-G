@@ -1,5 +1,3 @@
-import { renderPet3DViewer, initPet3DViewer } from '../components/Pet3DViewer.js';
-import { registerActiveCanvas } from '../utils/activeViewCanvasRegistry.js';
 import { store } from '../state/store.js';
 import { Sound } from '../audio/sfx.js';
 import { escapeHtml } from '../utils/escapeHtml.js';
@@ -33,37 +31,90 @@ import { resolvePublicAssetUrl } from '../utils/assetUrl.js';
 import { setExplicitBossSelection } from './BattleView.js';
 import { renderIcon, renderIconButton } from '../utils/icon.js';
 
-// Local UI state for live previewing and interactive widgets
-let activePreviewItem = null;
+// Local UI state for interactive widgets and modals
 let selectedTrophyForModal = null;
 let isWeaponModalOpen = false;
 let isAllTrophiesShowcaseOpen = false;
+let targetPinSlot = null;
 let isHologramActive = false;
 let isNapping = false;
 let isBouncing = false;
 let napTimeout = null;
 let bounceTimeout = null;
+let greetingTimeout = null;
 let hasSpokenHQGreeting = false;
+
+export function teardownHeroHQView() {
+  if (napTimeout) {
+    clearTimeout(napTimeout);
+    napTimeout = null;
+  }
+  if (bounceTimeout) {
+    clearTimeout(bounceTimeout);
+    bounceTimeout = null;
+  }
+  if (greetingTimeout) {
+    clearTimeout(greetingTimeout);
+    greetingTimeout = null;
+  }
+  isNapping = false;
+  isBouncing = false;
+  targetPinSlot = null;
+}
+
+export function resolveHeroHQViewModel(state = store.getState()) {
+  const safeState = state || {};
+  const hero = safeState.selectedHero || {};
+  const heroId = hero.id || null;
+  const defaultHQ = createDefaultHeroHQ();
+  const baseHQ = typeof store.getHeroHQ === 'function' ? store.getHeroHQ(heroId) : safeState.heroHQ;
+  const stateHQ = safeState.heroHQ || {};
+
+  const equippedFurniture = {
+    ...defaultHQ.equippedFurniture,
+    ...(baseHQ?.placedFurniture || baseHQ?.equippedFurniture || stateHQ.equippedFurniture || {})
+  };
+
+  const featuredTrophyIds = Array.isArray(hero.featuredTrophyIds)
+    ? hero.featuredTrophyIds
+    : (Array.isArray(baseHQ?.featuredTrophyIds)
+      ? baseHQ.featuredTrophyIds
+      : (Array.isArray(stateHQ.featuredTrophyIds) ? stateHQ.featuredTrophyIds : defaultHQ.featuredTrophyIds));
+
+  const heroHQ = {
+    ...defaultHQ,
+    ...stateHQ,
+    ...(baseHQ || {}),
+    themeId: baseHQ?.activeTheme || baseHQ?.themeId || stateHQ.themeId || defaultHQ.themeId,
+    isNightMode: baseHQ?.isNightMode !== undefined ? Boolean(baseHQ.isNightMode) : Boolean(stateHQ.isNightMode),
+    equippedFurniture,
+    featuredTrophyIds,
+    redecorateDrawerOpen: Boolean(stateHQ.redecorateDrawerOpen),
+    redecorateActiveCategory: stateHQ.redecorateActiveCategory || 'themes'
+  };
+
+  const rawBalance = typeof store.getHeroBalance === 'function'
+    ? store.getHeroBalance(heroId, 'HABIT_TOKENS')
+    : hero.coins;
+  const coins = Number(rawBalance ?? 0) || 0;
+
+  return {
+    hero,
+    heroId,
+    heroHQ,
+    coins,
+    equipped: equippedFurniture,
+    featuredTrophyIds
+  };
+}
 
 export function renderHeroHQView() {
   const state = store.getState();
-  const hero = state.selectedHero || {};
-  const baseHQ = store.getHeroHQ ? store.getHeroHQ(hero.id) : state.heroHQ;
-  const defaultHQ = createDefaultHeroHQ();
-  const heroHQ = {
-    ...defaultHQ,
-    ...(state.heroHQ || {}),
-    ...(baseHQ || {}),
-    equippedFurniture:
-      baseHQ?.placedFurniture ||
-      baseHQ?.equippedFurniture ||
-      state.heroHQ?.equippedFurniture ||
-      defaultHQ.equippedFurniture
-  };
+  const viewModel = resolveHeroHQViewModel(state);
+  const { hero, heroHQ, coins, equipped, featuredTrophyIds } = viewModel;
 
-  const currentTheme = getHQTheme(heroHQ.themeId || heroHQ.activeTheme);
+  const currentTheme = getHQTheme(heroHQ.themeId);
   const isNight = Boolean(heroHQ.isNightMode);
-  const coins = (store.getHeroBalance ? store.getHeroBalance(hero.id, 'HABIT_TOKENS') : hero.coins) ?? 0;
   const activePet = store.getActivePet ? store.getActivePet() : { id: '1', key: 'rex', name: 'Rex the T-Rex', shortName: 'Rex', avatar: 'assets/pets/rex.webp', emoji: '🦖' };
   const petLevel = store.getPetLevel ? store.getPetLevel(activePet.id) : 1;
   const petLevelData = getPetLevelData(petLevel);
@@ -81,12 +132,6 @@ export function renderHeroHQView() {
     return { ...slot, item, halo };
   });
 
-  // Resolve equipped items (applying live preview if active)
-  const equipped = { ...(heroHQ.equippedFurniture || {}) };
-  if (activePreviewItem && activePreviewItem.slot) {
-    equipped[activePreviewItem.slot] = activePreviewItem.id;
-  }
-
   const bedItem = getFurnitureItem(equipped.bed) || FURNITURE_ITEMS[0];
   const petLoungeItem = getFurnitureItem(equipped.petLounge) || FURNITURE_ITEMS[5];
   const deskItem = getFurnitureItem(equipped.desk) || FURNITURE_ITEMS[10];
@@ -94,11 +139,21 @@ export function renderHeroHQView() {
   const rugItem = getFurnitureItem(equipped.rug) || FURNITURE_ITEMS[20];
 
   const trophies = getTrophiesForDisplay(state);
-  const featuredTrophyIds = Array.isArray(heroHQ.featuredTrophyIds) ? heroHQ.featuredTrophyIds : ['rookie_hero_crest'];
   const featuredTrophies = [0, 1, 2, 3].map(slotIdx => {
     const tId = featuredTrophyIds[slotIdx];
     return tId ? trophies.find(t => t.id === tId) || null : null;
   });
+
+  const petReaction = isNapping ? 'napping' : (isBouncing ? 'bouncing' : 'idle');
+  const petReactionClass = isNapping ? 'hq-pet-napping' : (isBouncing ? 'hq-pet-bouncing' : '');
+  const petFigurineAnimClass = isNapping
+    ? 'hq-pet-napping'
+    : (isBouncing ? 'hq-pet-bouncing' : 'animate-float-gentle');
+  const petSpeechText = isNapping
+    ? 'Zzz... Power nap! 💤'
+    : (isBouncing
+      ? 'WHEEEE! Super bounce! ✨'
+      : (isNight ? 'Nighty night, Hero! 🌙' : `${escapeHtml(activePet.shortName || activePet.name)} is ready for action! ⚡`));
 
   const equippedWeapon = store.getEquippedHeroWeaponObject ? store.getEquippedHeroWeaponObject() : (store.getEquippedHeroWeapon ? store.getEquippedHeroWeapon(true) : null);
 
@@ -171,14 +226,6 @@ export function renderHeroHQView() {
         <div class="absolute -top-12 inset-x-0 h-40 bg-radial from-indigo-500/20 via-transparent to-transparent blur-xl"></div>
       </div>
 
-      <!-- Live Preview Banner if Active -->
-      ${activePreviewItem ? `
-        <div class="absolute top-3 left-1/2 -translate-x-1/2 z-40 bg-amber-400 text-slate-950 px-4 py-1.5 rounded-full font-headline text-xs font-black flex items-center gap-2 shadow-lg animate-bounce border-2 border-white">
-          <span>👀 Live Preview: ${activePreviewItem.name}</span>
-          <button id="hq-cancel-preview-btn" class="bg-black/20 hover:bg-black/40 text-black px-2 py-0.5 rounded-md text-[10px] uppercase font-black">Cancel</button>
-        </div>
-      ` : ''}
-
       <!-- Back Wall: 3D Trophy Showcase & Spotlights -->
       <div class="relative z-10 w-full px-4 pt-4 pb-2 flex flex-col gap-2">
         <div class="flex items-center justify-between border-b border-white/10 pb-1.5">
@@ -215,11 +262,11 @@ export function renderHeroHQView() {
               `;
             } else {
               return `
-                <button type="button" class="btn-reset no-squish flex flex-col items-center justify-center cursor-pointer opacity-70 hover:opacity-100 transition-opacity rounded-2xl" data-pin-slot="${idx}" aria-label="Empty trophy spotlight slot ${idx + 1}">
-                  <div class="w-11 h-11 sm:w-14 sm:h-14 rounded-2xl bg-white/5 border-2 border-dashed border-white/20 flex flex-col items-center justify-center text-white/50 hover:border-amber-400 hover:text-amber-300 transition-colors">
+                <button type="button" class="btn-reset no-squish flex flex-col items-center justify-center cursor-pointer opacity-80 hover:opacity-100 transition-opacity rounded-2xl min-w-[44px] min-h-[44px]" data-pin-slot="${idx}" aria-label="Pin a trophy to spotlight slot ${idx + 1}">
+                  <div class="w-11 h-11 sm:w-14 sm:h-14 rounded-2xl bg-amber-500/10 border-2 border-dashed border-amber-400/50 flex flex-col items-center justify-center text-amber-300/80 hover:border-amber-300 hover:bg-amber-500/20 hover:text-amber-200 transition-colors">
                     ${renderIcon('add', { className: 'text-base sm:text-xl' })}
                   </div>
-                  <span class="text-[8px] sm:text-[9px] text-white/40 font-black mt-1 uppercase">Trophy #${idx + 1}</span>
+                  <span class="text-[8px] sm:text-[9px] text-amber-200/80 font-black mt-1 uppercase">Trophy #${idx + 1}</span>
                 </button>
               `;
             }
@@ -272,24 +319,26 @@ export function renderHeroHQView() {
               ${renderGearSlotTile(gearSlotDefinitions[1])}
             </div>
 
-            <!-- Center: Elevated 3D Figurine Companion Pedestal -->
-            <button type="button" id="hq-roaming-pet" class="btn-reset no-squish flex flex-col items-center cursor-pointer transition-transform hover:scale-105 group select-none rounded-3xl" title="${escapeHtml(activePet.name)} - Tap to cuddle!" aria-label="${escapeHtml(activePet.name)} - Tap to cuddle">
+            <!-- Center: Elevated 2D Figurine Companion Pedestal -->
+            <button type="button" id="hq-roaming-pet" data-pet-reaction="${petReaction}" class="btn-reset no-squish flex flex-col items-center cursor-pointer transition-transform hover:scale-105 group select-none rounded-3xl ${petReactionClass}" title="${escapeHtml(activePet.name)} - Tap to cuddle!" aria-label="${escapeHtml(activePet.name)} - Tap to cuddle">
               <!-- Speech Bubble -->
-              <div class="mb-1.5 bg-surface-container-highest/95 backdrop-blur-md text-on-surface text-[10px] sm:text-xs font-black px-3 py-1 rounded-full shadow-lg border-2 border-emerald-400 animate-bounce flex items-center gap-1.5 z-10">
-                <span>🐾</span>
-                <span>${isNight ? 'Nighty night, Hero! 🌙' : `${escapeHtml(activePet.shortName || activePet.name)} is ready for action! ⚡`}</span>
+              <div class="mb-1.5 bg-surface-container-highest/95 backdrop-blur-md text-on-surface text-[10px] sm:text-xs font-black px-3 py-1 rounded-full shadow-lg border-2 ${isNapping ? 'border-indigo-400' : isBouncing ? 'border-amber-400' : 'border-emerald-400'} animate-bounce flex items-center gap-1.5 z-10">
+                <span>${isNapping ? '💤' : isBouncing ? '✨' : '🐾'}</span>
+                <span>${petSpeechText}</span>
               </div>
 
               <!-- Figurine & Pedestal Glow -->
               <div class="relative w-32 h-32 sm:w-40 sm:h-40 flex items-center justify-center">
                 <!-- Radial Pedestal Beam Aura -->
-                <div class="absolute inset-0 bg-radial from-emerald-400/30 via-cyan-400/10 to-transparent rounded-full blur-md animate-pulse"></div>
+                <div class="absolute inset-0 bg-radial ${isNapping ? 'from-indigo-400/35 via-purple-400/15' : isBouncing ? 'from-amber-400/40 via-emerald-400/20' : 'from-emerald-400/30 via-cyan-400/10'} to-transparent rounded-full blur-md animate-pulse"></div>
+                ${isNapping ? '<span class="absolute -top-2 right-1 text-lg animate-bounce pointer-events-none">💤</span>' : ''}
+                ${isBouncing ? '<span class="absolute -top-2 -left-1 text-lg animate-ping pointer-events-none">✨</span><span class="absolute top-2 -right-1 text-base animate-bounce pointer-events-none">⭐</span>' : ''}
                 
-                <!-- 3D Chunky Figurine Image -->
+                <!-- 2D Chunky Figurine Image -->
                 <img 
                   src="${resolvePublicAssetUrl(activePet.avatar || `assets/pets/${activePet.key || 'rex'}.webp`)}" 
                   alt="${escapeHtml(activePet.name)}"
-                  class="w-28 h-28 sm:w-36 sm:h-36 object-contain drop-shadow-[0_12px_24px_rgba(0,0,0,0.7)] animate-float-gentle transition-transform group-hover:scale-110"
+                  class="w-28 h-28 sm:w-36 sm:h-36 object-contain drop-shadow-[0_12px_24px_rgba(0,0,0,0.7)] ${petFigurineAnimClass} transition-transform group-hover:scale-110"
                 />
 
                 <!-- Pedestal Ring Base -->
@@ -560,11 +609,9 @@ function renderDentalBadgesAndCleanseAlbumSection(state, hero) {
 }
 
 function renderRedecorateDrawer(state) {
-  const heroHQ = state.heroHQ || {};
+  const viewModel = resolveHeroHQViewModel(state);
+  const { heroHQ, coins } = viewModel;
   const activeCategory = heroHQ.redecorateActiveCategory || 'themes';
-  const unlockedIds = new Set(heroHQ.unlockedFurnitureIds || []);
-  const equipped = heroHQ.equippedFurniture || {};
-  const coins = state.selectedHero?.coins || 0;
 
   return `
   <div id="hq-redecorate-backdrop" class="fixed inset-0 bg-black/60 backdrop-blur-xs z-50 flex flex-col justify-end animate-fade-in">
@@ -620,7 +667,7 @@ function renderRedecorateDrawer(state) {
 
       <!-- Items Grid -->
       <div id="hq-cat-tabpanel-${escapeHtml(activeCategory)}" role="tabpanel" aria-labelledby="hq-cat-tab-${escapeHtml(activeCategory)}" class="overflow-y-auto max-h-[50vh] pr-1 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
-        ${activeCategory === 'themes' ? renderThemesGrid(heroHQ) : renderFurnitureGrid(activeCategory, heroHQ, coins)}
+        ${activeCategory === 'themes' ? renderThemesGrid(heroHQ) : renderFurnitureGrid(activeCategory, viewModel)}
       </div>
 
     </div>
@@ -671,9 +718,12 @@ function renderThemesGrid(heroHQ) {
   }).join('');
 }
 
-function renderFurnitureGrid(slotId, heroHQ, userCoins) {
+function renderFurnitureGrid(slotId, viewModel) {
   const items = getFurnitureForSlot(slotId);
-  const selectedHeroId = store.getState().selectedHero?.id || null;
+  const resolved = viewModel && viewModel.heroHQ ? viewModel : resolveHeroHQViewModel(store.getState());
+  const selectedHeroId = resolved.heroId;
+  const heroHQ = resolved.heroHQ;
+  const userCoins = resolved.coins;
   const unlocked = new Set(heroHQ.unlockedFurnitureIds || []);
   const equippedId = heroHQ.equippedFurniture?.[slotId];
 
@@ -743,11 +793,12 @@ function renderFurnitureGrid(slotId, heroHQ, userCoins) {
 }
 
 function renderAllTrophiesShowcaseModal(state, equippedWeapon) {
-  const heroHQ = state.heroHQ || {};
+  const { featuredTrophyIds } = resolveHeroHQViewModel(state);
   const trophies = getTrophiesForDisplay(state);
-  const featuredIds = heroHQ.featuredTrophyIds || ['rookie_hero_crest'];
+  const featuredIds = featuredTrophyIds || ['rookie_hero_crest'];
   const defeatedBossIds = store.getBossColosseumState?.()?.bossesDefeated || [];
   const bossTrophyCaseCount = HYGIENE_BOSSES.filter((b) => defeatedBossIds.includes(b.id)).length;
+  const isTargetingSlot = targetPinSlot !== null && targetPinSlot >= 0 && targetPinSlot < 4;
 
   return `
   <div id="hq-all-trophies-modal-backdrop" class="fixed inset-0 bg-black/80 backdrop-blur-md z-50 flex items-center justify-center p-3 sm:p-5 animate-fade-in font-body">
@@ -761,7 +812,7 @@ function renderAllTrophiesShowcaseModal(state, equippedWeapon) {
           </div>
           <div>
             <h3 class="font-headline text-lg sm:text-xl font-black text-inverse-surface flex items-center gap-2">
-              <span>Trophy Showcase & Spotlights</span>
+              <span>All Trophies Showcase</span>
               <span class="text-xs bg-amber-400/20 text-amber-300 border border-amber-400/40 px-2 py-0.5 rounded-full font-bold">
                 ${trophies.length} Earned
               </span>
@@ -769,8 +820,19 @@ function renderAllTrophiesShowcaseModal(state, equippedWeapon) {
             <p class="text-xs text-on-surface-variant font-medium">Spotlight pedestals, battle weapon, and earned achievements!</p>
           </div>
         </div>
-        ${renderIconButton({ icon: 'close', label: 'Close All Trophies', id: 'hq-close-all-trophies-btn', className: 'w-9 h-9 rounded-xl bg-surface-container hover:bg-surface-bright flex items-center justify-center text-white/70 hover:text-white border border-white/20 transition-colors', iconClass: 'text-lg' })}
+        ${renderIconButton({ icon: 'close', label: 'Close All Trophies', id: 'hq-close-all-trophies-btn', className: 'min-w-[44px] min-h-[44px] rounded-xl bg-surface-container hover:bg-surface-bright flex items-center justify-center text-white/70 hover:text-white border border-white/20 transition-colors', iconClass: 'text-lg' })}
       </div>
+
+      ${isTargetingSlot ? `
+      <!-- Amber Target Slot Banner -->
+      <div id="hq-pin-target-banner" class="px-4 py-3 rounded-2xl bg-amber-500/15 border border-amber-400/50 flex flex-wrap items-center justify-between gap-2">
+        <div class="flex items-center gap-2 text-amber-300">
+          ${renderIcon('push_pin', { className: 'text-lg' })}
+          <span class="font-headline text-sm font-black">Pinning to Spotlight Trophy #${targetPinSlot + 1}</span>
+        </div>
+        <span class="text-xs font-bold text-amber-100">Tap any trophy below to display it!</span>
+      </div>
+      ` : ''}
 
       <!-- HIGHLIGHT SLOT: Dedicated Equipped Combat Weapon -->
       <div class="bg-linear-to-r from-cyan-950/90 via-slate-900 to-blue-950/90 rounded-2xl p-4 border-2 border-cyan-400 shadow-[0_0_20px_rgba(6,182,212,0.3)] flex flex-col sm:flex-row items-center justify-between gap-3">
@@ -851,10 +913,11 @@ function renderAllTrophiesShowcaseModal(state, equippedWeapon) {
                 </button>
               `;
             } else {
+              const isTargeted = isTargetingSlot && targetPinSlot === slotIdx;
               return `
-                <div class="flex flex-col items-center bg-white/5 border border-dashed border-white/20 rounded-xl p-1.5 justify-center">
-                  <span class="text-xs text-white/40 font-bold">Empty</span>
-                  <span class="text-[7px] text-white/40 mt-1">#${slotIdx + 1}</span>
+                <div class="flex flex-col items-center ${isTargeted ? 'bg-amber-500/15 border-2 border-dashed border-amber-400' : 'bg-white/5 border border-dashed border-white/20'} rounded-xl p-1.5 justify-center">
+                  <span class="text-xs ${isTargeted ? 'text-amber-300' : 'text-white/40'} font-bold">${isTargeted ? 'Target' : 'Empty'}</span>
+                  <span class="text-[7px] ${isTargeted ? 'text-amber-200' : 'text-white/40'} mt-1">#${slotIdx + 1}</span>
                 </div>
               `;
             }
@@ -885,10 +948,17 @@ function renderAllTrophiesShowcaseModal(state, equippedWeapon) {
                   <span class="text-[10px] text-amber-300/90 font-bold">${trophy.category} • ${trophy.dateEarned}</span>
                 </div>
               </button>
-              <button type="button" class="hq-showcase-inspect-btn bg-surface-bright hover:bg-amber-400 hover:text-slate-950 text-white text-[11px] font-black px-2.5 py-1.5 rounded-xl border border-white/20 transition-all flex items-center gap-1 shrink-0" data-trophy-id="${trophy.id}">
-                ${renderIcon('visibility', { className: 'text-sm' })}
-                <span>Inspect</span>
-              </button>
+              ${isTargetingSlot ? `
+                <button type="button" class="hq-showcase-direct-pin-btn min-h-[44px] bg-amber-500 hover:bg-amber-400 text-slate-950 font-headline text-xs font-black px-3.5 py-2 rounded-xl shadow-sm active:scale-95 transition-all flex items-center gap-1 shrink-0" data-pin-trophy-id="${trophy.id}" data-target-slot="${targetPinSlot}" aria-label="Pin ${escapeHtml(trophy.title)} to Spotlight #${targetPinSlot + 1}">
+                  ${renderIcon('push_pin', { className: 'text-sm' })}
+                  <span>Pin to #${targetPinSlot + 1}</span>
+                </button>
+              ` : `
+                <button type="button" class="hq-showcase-inspect-btn min-h-[44px] bg-surface-bright hover:bg-amber-400 hover:text-slate-950 text-white text-[11px] font-black px-2.5 py-1.5 rounded-xl border border-white/20 transition-all flex items-center gap-1 shrink-0" data-trophy-id="${trophy.id}">
+                  ${renderIcon('visibility', { className: 'text-sm' })}
+                  <span>Inspect</span>
+                </button>
+              `}
             </div>
           `).join('')}
         </div>
@@ -900,8 +970,8 @@ function renderAllTrophiesShowcaseModal(state, equippedWeapon) {
 }
 
 function renderTrophyModal(trophy, state) {
-  const heroHQ = state.heroHQ || {};
-  const featuredIds = heroHQ.featuredTrophyIds || [];
+  const { featuredTrophyIds } = resolveHeroHQViewModel(state);
+  const featuredIds = featuredTrophyIds || [];
 
   return `
   <div id="hq-trophy-modal-backdrop" class="fixed inset-0 bg-black/70 backdrop-blur-md z-50 flex items-center justify-center p-4 animate-fade-in">
@@ -1106,17 +1176,6 @@ function renderWeaponModal(state, equippedWeapon) {
 }
 
 export function attachHeroHQListeners() {
-  // Initialize 3D Roaming Companion Pet in Hero HQ
-  const activePetForViewer = store.getActivePet ? store.getActivePet() : null;
-  const hqPetController = initPet3DViewer('hq-roaming-pet-3d', {
-    petId: activePetForViewer?.key || 'rex',
-    stage: 1,
-    mode: 'hq'
-  });
-  // See src/utils/activeViewCanvasRegistry.js (registerActiveCanvas) for why this is needed --
-  // Pet3DViewer.js alone never stops this canvas's RAF loop on navigate-away.
-  if (hqPetController) registerActiveCanvas(hqPetController);
-
   // Cleanse Album Boss Rematch Buttons
   document.querySelectorAll('[data-rematch-boss-id]').forEach(btn => {
     btn.addEventListener('click', (e) => {
@@ -1142,11 +1201,11 @@ export function attachHeroHQListeners() {
   // Speak welcoming greeting once when entering HQ
   if (!hasSpokenHQGreeting) {
     hasSpokenHQGreeting = true;
-    const state = store.getState();
-    const hero = state.selectedHero || {};
-    const heroHQ = state.heroHQ || {};
+    const { hero, heroHQ } = resolveHeroHQViewModel(store.getState());
     const theme = getHQTheme(heroHQ.themeId);
-    setTimeout(() => {
+    if (greetingTimeout) clearTimeout(greetingTimeout);
+    greetingTimeout = setTimeout(() => {
+      greetingTimeout = null;
       speakRex(`Welcome to Hero HQ, ${hero.name || 'Hero'}! Your secret hideout is in ${theme.shortName} mode! Tap anywhere to explore!`);
     }, 600);
   }
@@ -1184,7 +1243,6 @@ export function attachHeroHQListeners() {
   if (closeRedecorateBtn) {
     closeRedecorateBtn.addEventListener('click', () => {
       Sound.pop();
-      activePreviewItem = null;
       store.setHQRedecorateDrawer(false);
     });
   }
@@ -1192,7 +1250,6 @@ export function attachHeroHQListeners() {
   if (redecorateBackdrop) {
     redecorateBackdrop.addEventListener('click', (e) => {
       if (e.target === redecorateBackdrop) {
-        activePreviewItem = null;
         store.setHQRedecorateDrawer(false);
       }
     });
@@ -1229,7 +1286,6 @@ export function attachHeroHQListeners() {
     btn.addEventListener('click', () => {
       const slot = btn.getAttribute('data-slot');
       const itemId = btn.getAttribute('data-item-id');
-      activePreviewItem = null;
       store.equipHQFurniture(slot, itemId);
       Sound.placeFurniture();
     });
@@ -1247,27 +1303,21 @@ export function attachHeroHQListeners() {
     });
   });
 
-  // 9. Cancel Live Preview
-  const cancelPreviewBtn = document.getElementById('hq-cancel-preview-btn');
-  if (cancelPreviewBtn) {
-    cancelPreviewBtn.addEventListener('click', () => {
-      activePreviewItem = null;
-      Sound.pop();
-      store.notify();
-    });
-  }
-
-  // 10. Interactive Furniture Slots
-  const currentEquippedFurniture = store.getState().heroHQ?.equippedFurniture || {};
+  // 9. Interactive Furniture Slots
+  const currentEquippedFurniture = resolveHeroHQViewModel(store.getState()).equipped || {};
 
   // A. Bed Nap
   const bedSlot = document.getElementById('hq-slot-bed');
   if (bedSlot) {
     bedSlot.addEventListener('click', () => {
       if (isNapping) return;
+      if (bounceTimeout) {
+        clearTimeout(bounceTimeout);
+        bounceTimeout = null;
+      }
+      isBouncing = false;
       isNapping = true;
       Sound.snore();
-      hqPetController?.triggerHeadScratch();
       const equippedBed = currentEquippedFurniture.bed;
       if (equippedBed && store.interactWithHQFurniture) {
         store.interactWithHQFurniture(equippedBed);
@@ -1277,6 +1327,7 @@ export function attachHeroHQListeners() {
       store.notify();
       if (napTimeout) clearTimeout(napTimeout);
       napTimeout = setTimeout(() => {
+        napTimeout = null;
         isNapping = false;
         store.notify();
       }, 3500);
@@ -1288,9 +1339,13 @@ export function attachHeroHQListeners() {
   if (loungeSlot) {
     loungeSlot.addEventListener('click', () => {
       if (isBouncing) return;
+      if (napTimeout) {
+        clearTimeout(napTimeout);
+        napTimeout = null;
+      }
+      isNapping = false;
       isBouncing = true;
       Sound.boing();
-      hqPetController?.triggerBellyTickle();
       const equippedLounge = currentEquippedFurniture.petLounge;
       if (equippedLounge && store.interactWithHQFurniture) {
         store.interactWithHQFurniture(equippedLounge);
@@ -1307,6 +1362,7 @@ export function attachHeroHQListeners() {
       store.notify();
       if (bounceTimeout) clearTimeout(bounceTimeout);
       bounceTimeout = setTimeout(() => {
+        bounceTimeout = null;
         isBouncing = false;
         store.notify();
       }, 2500);
@@ -1428,10 +1484,23 @@ export function attachHeroHQListeners() {
     });
   });
 
-  // 15. View All Trophies Showcase & Spotlights Gallery
+  // 15. Empty Trophy Spotlight Pedestal Buttons -> Open All Trophies Showcase targeting that slot
+  document.querySelectorAll('[data-pin-slot]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      const slotIdx = parseInt(btn.getAttribute('data-pin-slot'), 10);
+      if (Number.isNaN(slotIdx) || slotIdx < 0 || slotIdx > 3) return;
+      targetPinSlot = slotIdx;
+      isAllTrophiesShowcaseOpen = true;
+      Sound.bloop();
+      store.notify();
+    });
+  });
+
+  // 15a. View All Trophies Showcase & Spotlights Gallery
   const viewAllTrophiesBtn = document.getElementById('hq-view-all-trophies-btn');
   if (viewAllTrophiesBtn) {
     viewAllTrophiesBtn.addEventListener('click', () => {
+      targetPinSlot = null;
       isAllTrophiesShowcaseOpen = true;
       Sound.bloop();
       store.notify();
@@ -1442,6 +1511,7 @@ export function attachHeroHQListeners() {
   const closeAllTrophiesBtn = document.getElementById('hq-close-all-trophies-btn');
   if (closeAllTrophiesBtn) {
     closeAllTrophiesBtn.addEventListener('click', () => {
+      targetPinSlot = null;
       isAllTrophiesShowcaseOpen = false;
       Sound.pop();
       store.notify();
@@ -1451,6 +1521,7 @@ export function attachHeroHQListeners() {
   if (allTrophiesModalBackdrop) {
     allTrophiesModalBackdrop.addEventListener('click', (e) => {
       if (e.target === allTrophiesModalBackdrop) {
+        targetPinSlot = null;
         isAllTrophiesShowcaseOpen = false;
         Sound.pop();
         store.notify();
@@ -1458,10 +1529,26 @@ export function attachHeroHQListeners() {
     });
   }
 
+  // 15b2. One-Tap Pin from Showcase Modal (when opened via an empty spotlight pedestal)
+  document.querySelectorAll('.hq-showcase-direct-pin-btn').forEach(btn => {
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const trophyId = btn.getAttribute('data-pin-trophy-id');
+      const slotIdx = parseInt(btn.getAttribute('data-target-slot'), 10);
+      if (!trophyId || Number.isNaN(slotIdx) || slotIdx < 0 || slotIdx > 3) return;
+      targetPinSlot = null;
+      isAllTrophiesShowcaseOpen = false;
+      store.setFeaturedTrophy(slotIdx, trophyId);
+      Sound.fanfare();
+      speakRex(`Pinned to Spotlight #${slotIdx + 1}! It looks majestic up there!`);
+    });
+  });
+
   // 15c. Switch Weapon from Showcase Modal
   const switchWeaponFromShowcase = document.getElementById('hq-showcase-switch-weapon-btn');
   if (switchWeaponFromShowcase) {
     switchWeaponFromShowcase.addEventListener('click', () => {
+      targetPinSlot = null;
       isAllTrophiesShowcaseOpen = false;
       isWeaponModalOpen = true;
       Sound.bloop();
@@ -1471,6 +1558,7 @@ export function attachHeroHQListeners() {
   const showcaseWeaponPedestalSlot = document.getElementById('hq-showcase-weapon-pedestal-slot');
   if (showcaseWeaponPedestalSlot) {
     showcaseWeaponPedestalSlot.addEventListener('click', () => {
+      targetPinSlot = null;
       isAllTrophiesShowcaseOpen = false;
       isWeaponModalOpen = true;
       Sound.bloop();
@@ -1486,6 +1574,7 @@ export function attachHeroHQListeners() {
       const trophies = getTrophiesForDisplay(store.getState());
       const trophy = trophies.find(t => t.id === trophyId);
       if (trophy) {
+        targetPinSlot = null;
         isAllTrophiesShowcaseOpen = false;
         selectedTrophyForModal = trophy;
         Sound.bloop();

@@ -11568,14 +11568,30 @@ class Store {
     if (!this.state.heroHQ) {
       this.state.heroHQ = JSON.parse(JSON.stringify(defaultState.heroHQ));
     }
+    if (!this.state.heroHQ.equippedFurniture || typeof this.state.heroHQ.equippedFurniture !== 'object') {
+      this.state.heroHQ.equippedFurniture = {};
+    }
     const item = getFurnitureItem(furnitureId);
     if (!item) return false;
 
-    if (!this.state.heroHQ.unlockedFurnitureIds.includes(furnitureId)) {
+    const heroId = this.state.selectedHero?.id || this.state.heroes?.[0]?.id || null;
+    if (!this.isHQFurnitureOwnedByHero(heroId, furnitureId)) {
       return false;
     }
 
     this.state.heroHQ.equippedFurniture[slot] = furnitureId;
+    if (!isLegacyLedger() && heroId) {
+      const profile = walletService.getHeroProfile(heroId);
+      if (profile) {
+        if (!profile.hq || typeof profile.hq !== 'object') {
+          profile.hq = { activeTheme: this.state.heroHQ.themeId || DEFAULT_HQ_THEME_ID, placedFurniture: {} };
+        }
+        if (!profile.hq.placedFurniture || typeof profile.hq.placedFurniture !== 'object') {
+          profile.hq.placedFurniture = {};
+        }
+        profile.hq.placedFurniture[slot] = furnitureId;
+      }
+    }
     Sound.placeFurniture();
     this.saveState();
     return true;
@@ -11600,32 +11616,53 @@ class Store {
     if (!this.state.heroHQ) {
       this.state.heroHQ = JSON.parse(JSON.stringify(defaultState.heroHQ));
     }
+    if (!Array.isArray(this.state.heroHQ.unlockedFurnitureIds)) {
+      this.state.heroHQ.unlockedFurnitureIds = [];
+    }
+    if (!this.state.heroHQ.equippedFurniture || typeof this.state.heroHQ.equippedFurniture !== 'object') {
+      this.state.heroHQ.equippedFurniture = {};
+    }
     const item = getFurnitureItem(furnitureId);
     if (!item) return { success: false, reason: 'Item not found' };
 
-    if (this.state.heroHQ.unlockedFurnitureIds.includes(furnitureId)) {
+    const heroId = this.state.selectedHero?.id || this.state.heroes?.[0]?.id || null;
+    if (this.isHQFurnitureOwnedByHero(heroId, furnitureId)) {
       if (autoEquip && item.slot) {
         this.equipHQFurniture(item.slot, furnitureId);
       }
       return { success: true, reason: 'Already unlocked' };
     }
 
-    const currentCoins = this.state.selectedHero?.coins || 0;
-    const cost = item.costCoins || 0;
+    const currentCoins = Number(this.getHeroBalance(heroId, CURRENCIES.HABIT_TOKENS)) || 0;
+    const cost = Number(item.costCoins ?? item.cost ?? 0) || 0;
 
     if (cost > 0 && currentCoins < cost) {
       Sound.pop();
       return { success: false, reason: `Need ${cost - currentCoins} more Tokens 🪙` };
     }
 
-    if (cost > 0) {
+    if (cost > 0 && this.state.selectedHero) {
       this.state.selectedHero.coins = Math.max(0, currentCoins - cost);
     }
 
-    this.state.heroHQ.unlockedFurnitureIds.push(furnitureId);
-    this._recordFurnitureOwner(furnitureId, this.state.selectedHero?.id);
+    if (!this.state.heroHQ.unlockedFurnitureIds.includes(furnitureId)) {
+      this.state.heroHQ.unlockedFurnitureIds.push(furnitureId);
+    }
+    this._recordFurnitureOwner(furnitureId, heroId);
     if (autoEquip && item.slot) {
       this.state.heroHQ.equippedFurniture[item.slot] = furnitureId;
+      if (!isLegacyLedger() && heroId) {
+        const profile = walletService.getHeroProfile(heroId);
+        if (profile) {
+          if (!profile.hq || typeof profile.hq !== 'object') {
+            profile.hq = { activeTheme: this.state.heroHQ.themeId || DEFAULT_HQ_THEME_ID, placedFurniture: {} };
+          }
+          if (!profile.hq.placedFurniture || typeof profile.hq.placedFurniture !== 'object') {
+            profile.hq.placedFurniture = {};
+          }
+          profile.hq.placedFurniture[item.slot] = furnitureId;
+        }
+      }
     }
 
     Sound.fanfare();
@@ -14318,7 +14355,8 @@ class Store {
   isHQFurnitureOwnedByHero(heroId, itemId) {
     if (!itemId) return false;
     const item = getFurnitureItem(itemId);
-    if (item && (item.isStarter || (Number(item.cost) || 0) === 0)) {
+    const itemCost = item ? (Number(item.costCoins ?? item.cost ?? 0) || 0) : null;
+    if (item && (item.isStarter || item.unlockedByDefault || itemCost === 0)) {
       return true;
     }
     if (isLegacyLedger()) {

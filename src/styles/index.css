@@ -826,6 +826,45 @@ button:not(.no-squish):not(.stretched-action):not(:disabled):not([aria-disabled=
   animation: characterFootTap 4.5s ease-in-out infinite;
 }
 
+/* Hero HQ 2D companion figurine reactions (lightweight CSS, no WebGL/RAF) */
+@keyframes hqPetSleepSway {
+  0%, 100% {
+    transform: translateY(4px) rotate(-6deg) scale(0.98, 0.94);
+  }
+  50% {
+    transform: translateY(8px) rotate(6deg) scale(1.02, 0.9);
+  }
+}
+
+.hq-pet-napping {
+  animation: hqPetSleepSway 1.8s ease-in-out infinite;
+}
+
+@keyframes hqPetJumpFlip {
+  0% {
+    transform: translateY(0) rotate(0deg) scale(1);
+  }
+  25% {
+    transform: translateY(6px) rotate(0deg) scale(1.12, 0.86);
+  }
+  55% {
+    transform: translateY(-34px) rotate(-180deg) scale(1.14);
+  }
+  80% {
+    transform: translateY(-10px) rotate(-360deg) scale(1.06);
+  }
+  92% {
+    transform: translateY(4px) rotate(-360deg) scale(1.1, 0.9);
+  }
+  100% {
+    transform: translateY(0) rotate(-360deg) scale(1);
+  }
+}
+
+.hq-pet-bouncing {
+  animation: hqPetJumpFlip 0.85s cubic-bezier(0.34, 1.45, 0.64, 1) infinite;
+}
+
 
 
 
@@ -873,7 +912,7 @@ html.reduced-motion-mode {
   scroll-behavior: auto !important;
 }
 
-html.reduced-motion-mode :is(.animate-float, .animate-pulse-glow, .animate-bounce-slow, .animate-coin, .animate-bubble-float, .animate-idle-bob, .animate-butterfly, .animate-foot-tap, .glow-effect, .animate-bounce, .animate-ping) {
+html.reduced-motion-mode :is(.animate-float, .animate-pulse-glow, .animate-bounce-slow, .animate-coin, .animate-bubble-float, .animate-idle-bob, .animate-butterfly, .animate-foot-tap, .glow-effect, .animate-bounce, .animate-ping, .hq-pet-napping, .hq-pet-bouncing) {
   animation: none !important;
 }
 
@@ -890,7 +929,7 @@ html.reduced-motion-mode :is(.chunky-btn, .chunky-btn-sm, .chunky-btn-lg, .chunk
     scroll-behavior: auto !important;
   }
 
-  html:not(.motion-allowed) :is(.animate-float, .animate-pulse-glow, .animate-bounce-slow, .animate-coin, .animate-bubble-float, .animate-idle-bob, .animate-butterfly, .animate-foot-tap, .glow-effect, .animate-bounce, .animate-ping) {
+  html:not(.motion-allowed) :is(.animate-float, .animate-pulse-glow, .animate-bounce-slow, .animate-coin, .animate-bubble-float, .animate-idle-bob, .animate-butterfly, .animate-foot-tap, .glow-effect, .animate-bounce, .animate-ping, .hq-pet-napping, .hq-pet-bouncing) {
     animation: none !important;
   }
 
