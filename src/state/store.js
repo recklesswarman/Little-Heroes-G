@@ -188,6 +188,13 @@ const requestFromControls = (...args) => {
   const fn = getCatalog('storyControls')?.requestFromControls;
   return fn ? fn(...args) : {};
 };
+const cleanTopic = (raw) => {
+  const fn = getCatalog('storyControls')?.cleanTopic;
+  if (fn) return fn(raw);
+  if (typeof raw !== 'string') return '';
+  const t = raw.replace(/[^\p{L}\p{N} '’-]/gu, ' ').replace(/\s+/g, ' ').trim().toLowerCase().slice(0, 30).trim();
+  return t.length >= 2 ? t : '';
+};
 
 export const KID_AVATARS = [
   { id: 'avatar_dragon', label: 'Dragon Explorer', url: 'https://lh3.googleusercontent.com/aida-public/AB6AXuAZfP7_Cwlp4sz41asI8ymuapAKvjmqHtvI4zcMAF_XwUmibj8IheGrS5cA5QD5gmXgVxEkZM9FlWJPRZnct3x6-9SQB7zJKqkEDjJ3m95tAy3zRqS-PbmcQ4kv_9pmIfm2Py4mh3Fw083hkDookz1w4_r50SBA1jc9igDaAPFLYBFgSP2aQBz7Q4jVE-DwhMOyUEHlxDkQk6Gwc2EAFCSKs1c0QuhUOi3tkrk5MXRARKqZcYVzyJe6gA' },
@@ -1185,8 +1192,8 @@ class Store {
         // Overlay lightweight view-navigation state persisted by navigate()
         this._applyPersistedViewState(parsed);
 
-        // Never restore to parent_portal while locked on reload
-        if (parsed.activeView === 'parent_portal') {
+        // Never restore to parent_portal or parent_studio while locked on reload
+        if (parsed.activeView === 'parent_portal' || parsed.activeView === 'parent_studio') {
           parsed.activeView = 'dashboard';
         }
         parsed.parentUnlocked = false;
@@ -2684,14 +2691,17 @@ class Store {
     // there is no way back in without one. Keep it that way for the browser's Back and
     // Forward buttons (popstate, historyMode 'none') and for page-load deep links
     // ('replace'): only an in-app unlock (default 'push') may open the portal directly.
-    const enteringPortalFromHistory = canonicalTarget === 'parent_portal' &&
+    const isParentTarget = canonicalTarget === 'parent_portal' || canonicalTarget === 'parent_studio';
+    const currentCanonicalView = resolveCanonicalView(this.state.activeView);
+    const isInParentArea = currentCanonicalView === 'parent_portal' || currentCanonicalView === 'parent_studio';
+    const enteringPortalFromHistory = isParentTarget &&
       historyMode !== 'push' &&
-      resolveCanonicalView(this.state.activeView) !== 'parent_portal';
+      !isInParentArea;
     if (enteringPortalFromHistory && this.isParentUnlocked()) {
       this.lockParentSession();
     }
-    if (canonicalTarget === 'parent_portal' && !this.isParentUnlocked()) {
-      const wasChanged = resolveCanonicalView(this.state.activeView) !== 'dashboard';
+    if ((canonicalTarget === 'parent_portal' && !this.isParentUnlocked()) || (canonicalTarget === 'parent_studio' && !this.isParentUnlocked())) {
+      const wasChanged = currentCanonicalView !== 'dashboard';
       this.state.activeView = 'dashboard';
       this._syncBrowserRoute('dashboard', { historyMode: 'replace' });
       if (wasChanged) {
@@ -10087,7 +10097,7 @@ class Store {
     this.parentSessionExpiresAtMs = null;
     this.parentLockReason = null;
     this._stopParentSessionWatch();
-    if (this.state.activeView === 'parent_portal') {
+    if (this.state.activeView === 'parent_portal' || this.state.activeView === 'parent_studio') {
       this.navigate('dashboard');
     } else {
       this.notify();
@@ -14663,6 +14673,47 @@ class Store {
     const next = normalizeStoryControls({ ...this.getStoryControls(), ...(patch && typeof patch === 'object' ? patch : {}) });
     this.updateParentSettings({ storyControls: next });
     return next;
+  }
+
+  /** Unified household blocked topics across both Rex companion rules and bedtime story controls. */
+  getUnifiedBlockedTopics() {
+    const storyTopics = this.getStoryControls().avoidTopics || [];
+    const rexTopics = Array.isArray(this.state.parentSettings?.restrictedTopics)
+      ? this.state.parentSettings.restrictedTopics
+      : [];
+    const out = [];
+    const seen = new Set();
+    for (const raw of [...storyTopics, ...rexTopics]) {
+      const cleaned = cleanTopic(raw);
+      if (cleaned && !seen.has(cleaned)) {
+        seen.add(cleaned);
+        out.push(cleaned);
+      }
+    }
+    return out;
+  }
+
+  /** Persist a unified blocked topics list to both parentSettings.restrictedTopics and storyControls.avoidTopics. */
+  setUnifiedBlockedTopics(topics = []) {
+    const normalized = normalizeStoryControls({ ...this.getStoryControls(), avoidTopics: topics });
+    this.updateParentSettings({
+      restrictedTopics: [...normalized.avoidTopics],
+      storyControls: normalized
+    });
+    return normalized.avoidTopics;
+  }
+
+  addBlockedTopic(rawTopic) {
+    const topic = cleanTopic(rawTopic);
+    if (!topic) return this.getUnifiedBlockedTopics();
+    return this.setUnifiedBlockedTopics([...this.getUnifiedBlockedTopics(), topic]);
+  }
+
+  removeBlockedTopic(topic) {
+    const cleaned = cleanTopic(topic);
+    return this.setUnifiedBlockedTopics(
+      this.getUnifiedBlockedTopics().filter((t) => t !== cleaned && t !== topic)
+    );
   }
 
   getStorySafetyLog() {
