@@ -69,13 +69,19 @@ await test('the sanctuary preloads pet pictures when it is first drawn, not when
   } finally { globalThis.Image = RealImage; }
 });
 
-await test('the icon font is downloaded with only the icons the app uses, and the list is up to date', async () => {
-  const { build, scanIconNames } = await import('../scripts/build-icon-subset.mjs');
-  const { stale, names } = build({ check: true });
-  assert.equal(stale, false, 'run `node scripts/build-icon-subset.mjs` after adding an icon');
-  assert.ok(names.length > 100 && names.length < 300, `${names.length} icons`);
-  const html = readFileSync('index.html', 'utf8');
-  const link = html.match(/href="(https:\/\/fonts\.googleapis\.com\/css2\?family=Material\+Symbols\+Outlined[^"]*)"/)[1];
+await test('the icon font is subsetted at build time with only the icons the app uses', async () => {
+  const { scanIconNames, fontHref, ICON_FONT_HREF_PLACEHOLDER } = await import('../scripts/build-icon-subset.mjs');
+  const { materialIconSubsetPlugin } = await import('../vite.config.js');
+  const names = scanIconNames();
+  assert.ok(names.length > 100 && names.length < 400, `${names.length} icons`);
+  const rawHtml = readFileSync('index.html', 'utf8');
+  assert.equal(rawHtml.split(ICON_FONT_HREF_PLACEHOLDER).length - 1, 1, 'index.html uses static placeholder in Material Symbols stylesheet link');
+  assert.ok(!rawHtml.includes('icon_names='), 'index.html does not commit a hardcoded icon_names list');
+  const plugin = materialIconSubsetPlugin();
+  const transformedHtml = plugin.transformIndexHtml(rawHtml);
+  assert.ok(!transformedHtml.includes(ICON_FONT_HREF_PLACEHOLDER), 'Vite HTML transform replaces all icon font placeholders');
+  const link = transformedHtml.match(/href="(https:\/\/fonts\.googleapis\.com\/css2\?family=Material\+Symbols\+Outlined[^"]*)"/)[1];
+  assert.equal(link, fontHref(names), 'transformed HTML uses exact fontHref(scanIconNames())');
   assert.ok(link.includes('icon_names=') && link.includes('opsz,wght,FILL,GRAD@24,600,0..1,0'), link.slice(0, 120));
   assert.ok(link.includes('&display=swap'), 'icon font uses display=swap instead of display=block');
   assert.ok(!link.includes('&display=block'), 'icon font does not use display=block');
@@ -83,11 +89,19 @@ await test('the icon font is downloaded with only the icons the app uses, and th
   assert.deepEqual(listed, [...listed].sort(), 'Google needs the names sorted');
   for (const must of ['home', 'pets', 'auto_stories', 'shield', 'stars', 'volume_up', 'rocket_launch']) assert.ok(listed.includes(must), must);
   for (const excluded of ['function', 'http', 'input', '2d']) assert.ok(!listed.includes(excluded), `non-icon token "${excluded}" should be excluded`);
-  assert.deepEqual(scanIconNames(), names);
+  const injectedModule = plugin.load('src/data/materialIconSubset.js');
+  assert.ok(typeof injectedModule === 'string' && injectedModule.includes('export const MATERIAL_ICON_NAMES'), 'Vite plugin injects browser-safe materialIconSubset module');
+  assert.ok(!injectedModule.includes('build-icon-subset.mjs'), 'injected browser module has no Node script imports');
+  if (existsSync('dist/index.html')) {
+    const distHtml = readFileSync('dist/index.html', 'utf8');
+    assert.ok(!distHtml.includes(ICON_FONT_HREF_PLACEHOLDER), 'dist/index.html has no unreplaced icon placeholder');
+    assert.ok(distHtml.includes(fontHref(names)), 'dist/index.html contains the subsetted Material Symbols URL');
+  }
 });
 
-await test('Google Fonts links in index.html are non-blocking and optional reading fonts load on demand', () => {
-  const html = readFileSync('index.html', 'utf8');
+await test('Google Fonts links in index.html are non-blocking and optional reading fonts load on demand', async () => {
+  const { materialIconSubsetPlugin } = await import('../vite.config.js');
+  const html = materialIconSubsetPlugin().transformIndexHtml(readFileSync('index.html', 'utf8'));
   const headWithoutNoscript = html.replace(/<noscript>[\s\S]*?<\/noscript>/g, '');
   const fontLinks = [...headWithoutNoscript.matchAll(/<link\b[^>]*href="https:\/\/fonts\.googleapis\.com\/css2[^"]*"[^>]*>/g)].map((m) => m[0]);
   assert.equal(fontLinks.length, 2, 'two Google Fonts stylesheet links in <head>');
