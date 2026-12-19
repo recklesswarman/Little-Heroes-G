@@ -24,12 +24,12 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+import { PETS_DATABASE } from '../src/data/petsData.js';
 import {
-  PETS_DATABASE,
   CANONICAL_PET_COMPANIONS,
   LEGACY_PET_COMPANIONS,
   resolvePetCompanion
-} from '../src/data/petsData.js';
+} from '../shared/petCompanions.js';
 import {
   buildHeroContextPayload,
   sanitizeHeroContextPayload

@@ -16,7 +16,7 @@ import {
   PET_PERSONA_CATALOG,
   PET_VOICE_CATALOG,
   resolvePetCompanion
-} from '../src/data/petsData.js';
+} from '../shared/petCompanions.js';
 import { sanitizeHeroContextPayload } from '../shared/heroPersonalization.js';
 export { isRateLimited, getRequestIp };
 
@@ -155,7 +155,7 @@ export async function loadDependencies({ importFn = (spec) => import(spec), logg
 // Gemini Live voices a parent can choose for Rex (src/data/rexVoicePersonas.js).
 export const LIVE_REX_VOICES = ['Puck', 'Aoede', 'Charon', 'Fenrir', 'Kore'];
 
-// Canonical 24-pet voice & persona registries imported from src/data/petsData.js
+// Canonical 24-pet voice & persona registries imported from shared/petCompanions.js
 // (includes numeric IDs '1'..'24', string keys, and legacy aliases).
 export const PET_VOICE_MAP = { ...PET_VOICE_CATALOG };
 export const PET_PERSONAS = { ...PET_PERSONA_CATALOG };

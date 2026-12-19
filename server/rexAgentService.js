@@ -12,7 +12,7 @@
 // Works wherever server.js runs: the Pi and Firebase App Hosting serve it same-origin, and
 // GitHub Pages / classic Firebase Hosting reach App Hosting via VITE_SERVER_API_BASE.
 import { PET_PERSONAS, ensureGeminiClient, getRequestIp, isRateLimited } from './geminiService.js';
-import { resolvePetCompanion } from '../src/data/petsData.js';
+import { resolvePetCompanion } from '../shared/petCompanions.js';
 import { sanitizeAvoidTopics } from '../shared/heroPersonalization.js';
 import { logGeminiUsage } from '../shared/storyEngine/geminiUsage.js';
 import { logger } from './logger.js';
