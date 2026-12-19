@@ -18,13 +18,17 @@ This repository enforces local parity with GitHub Actions CI (`.github/workflows
 Running `npm install` / `npm ci` at the repository root installs the Git hook via Husky (`prepare` runs `scripts/install-git-hooks.mjs`). That script does nothing, and never fails the install, in CI (`CI` set), with `HUSKY=0`, without a `.git` directory (Firebase App Hosting's Cloud Build) or without husky (`npm ci --omit=dev`). On every `git commit`, `.husky/pre-commit` runs `npx --no -- lint-staged` (any non-zero exit code aborts the commit) with path-scoped checks defined in `lint-staged.config.js`.
 
 - **Root JavaScript files (`*.{js,mjs,cjs}`, excluding sub-packages)**: `node --check <file>` on each staged file
-- **`functions/**/*.{js,ts}`**: `npm --prefix functions run lint`
-- **`functions-ledger/**/*.{js,ts}`**: `npm --prefix functions-ledger run lint`
+- **GitHub Actions workflows (`.github/workflows/*.{yml,yaml}`)**: `node scripts/verify-workflow-action-pins.mjs` (blocks unpinned remote `uses:` references; run `npm run lint:workflows` locally before pushing to also run `actionlint`/`shellcheck`)
+- **Python files (`*.py`, excluding `.agents/`)**: `python3 -m py_compile <file>` on each staged file (verifies `python3` is on `PATH` and fails closed if missing)
+- **`functions/**/*.{js,ts}`**: `npm --prefix functions run lint` and `npm --prefix functions run typecheck` (`tsc --noEmit`, without emitting files into `functions/lib/`)
+- **`functions-ledger/**/*.{js,ts}`**: `npm --prefix functions-ledger run lint` and `npm --prefix functions-ledger run typecheck` (`tsc --noEmit`, without emitting files into `functions-ledger/lib/`)
 - **`cloudflare-worker/**/*`**: runs the three Worker verification scripts (`scratch/verify_worker_hardening.mjs`, `scratch/verify_worker_contract.mjs`, `scratch/verify_cloudflare_worker_origin.mjs`)
 
-If you stage changes in `functions/` or `functions-ledger/` without its `node_modules` installed, the hook fails with an explicit setup error instead of silently skipping ESLint. Install sub-package dependencies first (`npm --prefix functions ci` or `npm --prefix functions-ledger ci`).
+If you stage changes in `functions/` or `functions-ledger/` without its `node_modules` installed, or stage Python files without `python3` on `PATH`, the hook fails closed with an explicit setup error instead of silently skipping checks. Install sub-package dependencies (`npm --prefix functions ci` or `npm --prefix functions-ledger ci`) or Python 3.12 first.
 
-The pre-commit hook intentionally stays fast by running only staged lint/syntax/unit checks. Run the full verification commands below before pushing or opening a PR.
+To run these checks manually before committing: `node scripts/verify-workflow-action-pins.mjs`, `python3 -m py_compile <file>`, `npm --prefix functions run typecheck`, `npm --prefix functions-ledger run typecheck`, or `npx --no -- lint-staged` on staged files.
+
+The pre-commit hook intentionally stays fast by running only staged lint/syntax/typecheck/unit checks. Run the full verification commands below before pushing or opening a PR.
 
 ## Local CI Verification Commands
 

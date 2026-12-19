@@ -2,6 +2,7 @@
   "name": "functions-ledger",
   "scripts": {
     "lint": "eslint src",
+    "typecheck": "tsc --noEmit",
     "build": "tsc",
     "build:watch": "tsc --watch",
     "test": "node --test test/*.test.js"

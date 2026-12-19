@@ -2,6 +2,7 @@
   "name": "functions",
   "scripts": {
     "lint": "eslint .",
+    "typecheck": "tsc --noEmit",
     "build": "tsc",
     "test": "npm run build && node --test test/updateCompanionSettings.test.mjs test/petCompanion.test.mjs && node ../scratch/verify_subagents_auth_cooldown.mjs",
     "build:watch": "tsc --watch",
