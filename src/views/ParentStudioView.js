@@ -1,5 +1,7 @@
 import { store } from '../state/store.js';
 import { Sound } from '../audio/sfx.js';
+import { sensorPermissionService } from '../services/sensorPermissionService.js';
+import { renderPermissionPrimerCard } from '../components/PermissionPrimerCard.js';
 import { escapeHtml } from '../utils/escapeHtml.js';
 import { safeImageUrl } from '../utils/safeImageUrl.js';
 import { PetSkeletalBodyCanvas, RUNWAY_POSES } from '../services/petSkeletalBodyService.js';
@@ -16,7 +18,8 @@ import {
   BIOME_PLACEMENT_PRESETS
 } from '../data/worldMapData.js';
 import { renderIcon, renderIconButton } from '../utils/icon.js';
-import { announceStatus } from '../utils/ariaControls.js';
+import { announceStatus, renderToggleGroup } from '../utils/ariaControls.js';
+import { renderRadioCardGroup } from '../utils/formFieldHelpers.js';
 
 function flashFeedback(id, text, { error = false, ms = 3500 } = {}) {
   announceStatus(text, { politeness: error ? 'assertive' : 'polite' });
@@ -167,6 +170,8 @@ let isRecordingVoice = false;
 let studioUploadedImageBase64 = null;
 let isChildEyePreviewOpen = false;
 let studioSpeechRecognition = null;
+let studioVoicePermissionMode = null; // null | 'primer' | 'denied' | 'not_found' | 'busy' | 'unsupported'
+let studioVoicePermissionError = null;
 
 // World Stash & 3D Landmark Studio State
 let studioWorldStashMode = 'landmark'; // 'landmark', 'mystery_stash'
@@ -469,6 +474,44 @@ export function renderParentStudioContent() {
               </button>
 
             </div>
+            ${studioVoicePermissionMode ? (() => {
+              if (studioVoicePermissionMode === 'primer') {
+                return renderPermissionPrimerCard({
+                  id: 'studio-voice-permission-card',
+                  mode: 'primer',
+                  badgeIcon: 'mic',
+                  title: 'Use Microphone to Dictate Ideas?',
+                  description: 'Speak your prop idea out loud to fill the prompt box. Your family audio stays private.',
+                  compact: true,
+                  primaryAction: {
+                    id: 'studio-voice-allow-btn',
+                    label: 'Allow Microphone',
+                    icon: 'mic'
+                  },
+                  secondaryAction: {
+                    id: 'studio-voice-type-btn',
+                    label: 'Type idea instead',
+                    icon: 'edit'
+                  }
+                });
+              }
+              const copy = studioVoicePermissionError || sensorPermissionService.getSensorErrorCopy(studioVoicePermissionMode, 'Microphone');
+              return renderPermissionPrimerCard({
+                id: 'studio-voice-permission-card',
+                mode: copy.kind,
+                badgeIcon: copy.kind === 'denied' ? 'mic_off' : 'shield',
+                title: copy.title,
+                description: copy.steps && copy.steps.length > 0 ? '' : copy.message,
+                steps: copy.steps || [],
+                compact: true,
+                primaryAction: copy.canRetry
+                  ? { id: 'studio-voice-retry-btn', label: 'Try Again', icon: 'refresh' }
+                  : { id: 'studio-voice-type-btn', label: 'Type idea instead', icon: 'edit' },
+                secondaryAction: copy.canRetry
+                  ? { id: 'studio-voice-type-btn', label: 'Type idea instead', icon: 'edit' }
+                  : null
+              });
+            })() : ''}
             ${studioGenerateError ? `
               <div role="alert" class="flex items-center justify-between gap-2 text-xs font-bold text-error bg-error/10 border border-error/30 rounded-xl px-3 py-2">
                 <span>${escapeHtml(studioGenerateError)}</span>
@@ -627,8 +670,8 @@ export function renderParentStudioContent() {
                     <input id="studio-edit-art-input" type="text" maxlength="200" value="${escapeHtml(studioEditText)}" placeholder="make it blue, add stars, bigger handle…" class="flex-1 min-w-0 px-2.5 py-1.5 rounded-xl bg-slate-900 border border-slate-600 text-xs text-white" ${studioArtBusy ? 'disabled' : ''} />
                     <button type="button" id="studio-edit-art-btn" class="px-3 py-1.5 rounded-xl bg-amber-400 text-slate-950 text-xs font-black active:scale-95 ${studioArtBusy ? 'opacity-60 cursor-wait' : ''}" ${studioArtBusy ? 'disabled' : ''}>${studioArtBusy === 'edit' ? 'Changing…' : 'Change it'}</button>
                   </div>
-                  <div class="flex flex-wrap gap-1">
-                    ${['Make it blue', 'Add stars', 'Make it shinier', 'Make it bigger'].map(c => `<button type="button" class="studio-edit-chip px-2 py-0.5 rounded-lg bg-slate-700 text-[10px] font-bold text-slate-200 active:scale-95" data-chip="${escapeHtml(c)}" ${studioArtBusy ? 'disabled' : ''}>${escapeHtml(c)}</button>`).join('')}
+                  <div class="flex flex-wrap gap-2">
+                    ${['Make it blue', 'Add stars', 'Make it shinier', 'Make it bigger'].map(c => `<button type="button" class="studio-edit-chip touch-target-min px-2.5 py-1 rounded-lg bg-slate-700 text-[10px] font-bold text-slate-200 active:scale-95" data-chip="${escapeHtml(c)}" ${studioArtBusy ? 'disabled' : ''}>${escapeHtml(c)}</button>`).join('')}
                   </div>
                 ` : ''}
                 <div class="flex gap-1.5">
@@ -730,41 +773,46 @@ export function renderParentStudioContent() {
                 <!-- Lighting for 3D models -->
                 <div class="w-full p-2 bg-slate-800/60 rounded-xl border border-slate-700/60 flex items-center justify-between gap-2">
                   <span class="text-[10px] font-bold text-cyan-300 uppercase">Lighting:</span>
-                  <div class="flex items-center gap-1">
-                    ${Object.entries(LIGHTING_PRESETS).map(([key, p]) => `
-                      <button type="button" class="studio-lighting-btn px-2 py-1 min-h-[32px] rounded-lg text-[10px] font-black border ${studioLighting === key ? 'bg-amber-400 text-slate-950 border-amber-300' : 'bg-slate-900 text-slate-300 border-slate-700'}" data-lighting="${key}">${p.label}</button>
-                    `).join('')}
-                  </div>
+                  ${renderToggleGroup({
+                    ariaLabel: 'Studio lighting preset',
+                    className: 'flex items-center gap-1',
+                    items: Object.entries(LIGHTING_PRESETS).map(([key, p]) => ({
+                      pressed: studioLighting === key,
+                      className: `studio-lighting-btn px-2 py-1 min-h-[32px] rounded-lg text-[10px] font-black border ${studioLighting === key ? 'bg-amber-400 text-slate-950 border-amber-300' : 'bg-slate-900 text-slate-300 border-slate-700'}`,
+                      dataAttrs: { 'data-lighting': key },
+                      content: escapeHtml(p.label)
+                    }))
+                  })}
                 </div>
 
                 <!-- Superhero Dye Swatch -->
-                <div class="w-full p-2 bg-slate-800/60 rounded-xl border border-slate-700/60 flex items-center justify-between">
-                  <span class="text-[10px] font-bold text-cyan-300 uppercase">Dye Color:</span>
-                  <div class="flex flex-wrap items-center gap-1">
-                    ${COLOR_DYES.map(dye => {
+                <div class="w-full p-2.5 bg-slate-800/60 rounded-xl border border-slate-700/60 flex items-center justify-between gap-2">
+                  <span class="text-[10px] font-bold text-cyan-300 uppercase shrink-0">Dye Color:</span>
+                  ${renderToggleGroup({
+                    ariaLabel: 'Hero gear dye color',
+                    className: 'flex flex-wrap items-center gap-3.5 py-1',
+                    items: COLOR_DYES.map((dye) => {
                       const isDyeActive = studioSelectedDye === dye.hex;
-                      return `
-                      <button 
-                        type="button"
-                        class="studio-dye-btn w-5 h-5 rounded-full border transition-transform hover:scale-115 active:scale-95 shadow-sm flex items-center justify-center ${isDyeActive ? 'border-white ring-2 ring-cyan-400 scale-110' : 'border-white/30'}"
-                        style="background-color: ${dye.hex};"
-                        data-hex="${dye.hex}"
-                        title="${dye.name}"
-                      >
-                        ${isDyeActive ? '<span class="text-white text-[8px] font-black">✓</span>' : ''}
-                      </button>
-                      `;
-                    }).join('')}
-                  </div>
+                      return {
+                        pressed: isDyeActive,
+                        className: `studio-dye-btn touch-target-expand w-5 h-5 rounded-full border transition-transform hover:scale-110 active:scale-95 shadow-sm flex items-center justify-center ${isDyeActive ? 'border-white ring-2 ring-cyan-400 scale-110' : 'border-white/30'}`,
+                        style: `background-color: ${dye.hex};`,
+                        dataAttrs: { 'data-hex': dye.hex },
+                        ariaLabel: `${dye.name} dye color`,
+                        title: dye.name,
+                        content: isDyeActive ? '<span class="text-white text-[8px] font-black" aria-hidden="true">✓</span>' : ''
+                      };
+                    })
+                  })}
                 </div>
 
                 <!-- Poses -->
                 <div class="w-full">
                   <span class="text-[10px] font-bold text-cyan-300 uppercase tracking-wider mb-1 block">Poses</span>
-                  <div class="grid grid-cols-3 gap-1">
-                    <button type="button" class="studio-pose-btn p-1 rounded-lg bg-slate-800 hover:bg-cyan-500/20 border border-slate-700 text-[10px] font-bold text-slate-200 transition-all active:scale-95 flex items-center justify-center gap-1" data-pose="hero_landing"><span>🦸</span><span>Landing</span></button>
-                    <button type="button" class="studio-pose-btn p-1 rounded-lg bg-slate-800 hover:bg-cyan-500/20 border border-slate-700 text-[10px] font-bold text-slate-200 transition-all active:scale-95 flex items-center justify-center gap-1" data-pose="wing_flare"><span>✨</span><span>Flare</span></button>
-                    <button type="button" class="studio-pose-btn p-1 rounded-lg bg-slate-800 hover:bg-cyan-500/20 border border-slate-700 text-[10px] font-bold text-slate-200 transition-all active:scale-95 flex items-center justify-center gap-1" data-pose="spin_360"><span>🔄</span><span>Spin</span></button>
+                  <div class="grid grid-cols-3 gap-2">
+                    <button type="button" class="studio-pose-btn touch-target-min px-2 py-1 rounded-lg bg-slate-800 hover:bg-cyan-500/20 border border-slate-700 text-[10px] font-bold text-slate-200 transition-all active:scale-95 gap-1" data-pose="hero_landing"><span>🦸</span><span>Landing</span></button>
+                    <button type="button" class="studio-pose-btn touch-target-min px-2 py-1 rounded-lg bg-slate-800 hover:bg-cyan-500/20 border border-slate-700 text-[10px] font-bold text-slate-200 transition-all active:scale-95 gap-1" data-pose="wing_flare"><span>✨</span><span>Flare</span></button>
+                    <button type="button" class="studio-pose-btn touch-target-min px-2 py-1 rounded-lg bg-slate-800 hover:bg-cyan-500/20 border border-slate-700 text-[10px] font-bold text-slate-200 transition-all active:scale-95 gap-1" data-pose="spin_360"><span>🔄</span><span>Spin</span></button>
                   </div>
                 </div>
               ` : studioActiveCategory === 'furniture' ? `
@@ -871,15 +919,15 @@ export function renderParentStudioContent() {
                     <div class="mt-2.5 pt-2 border-t border-slate-700/60 flex flex-col gap-2">
                       <div class="flex items-center justify-between text-[10px] font-bold text-cyan-300">
                         <span>Timer:</span>
-                        <div class="flex gap-1">
-                          <button type="button" class="studio-boss-duration-btn px-2 py-0.5 rounded text-[10px] font-black border ${studioBossBattleDuration === 60 ? 'bg-cyan-500 text-slate-950' : 'bg-slate-800 text-slate-300 border-slate-700'}" data-duration="60">60s</button>
-                          <button type="button" class="studio-boss-duration-btn px-2 py-0.5 rounded text-[10px] font-black border ${studioBossBattleDuration === 120 ? 'bg-cyan-500 text-slate-950' : 'bg-slate-800 text-slate-300 border-slate-700'}" data-duration="120">120s</button>
-                          <button type="button" class="studio-boss-duration-btn px-2 py-0.5 rounded text-[10px] font-black border ${studioBossBattleDuration === 180 ? 'bg-cyan-500 text-slate-950' : 'bg-slate-800 text-slate-300 border-slate-700'}" data-duration="180">180s</button>
+                        <div class="flex gap-2">
+                          <button type="button" class="studio-boss-duration-btn touch-target-min px-2.5 py-1 rounded text-[10px] font-black border ${studioBossBattleDuration === 60 ? 'bg-cyan-500 text-slate-950' : 'bg-slate-800 text-slate-300 border-slate-700'}" data-duration="60">60s</button>
+                          <button type="button" class="studio-boss-duration-btn touch-target-min px-2.5 py-1 rounded text-[10px] font-black border ${studioBossBattleDuration === 120 ? 'bg-cyan-500 text-slate-950' : 'bg-slate-800 text-slate-300 border-slate-700'}" data-duration="120">120s</button>
+                          <button type="button" class="studio-boss-duration-btn touch-target-min px-2.5 py-1 rounded text-[10px] font-black border ${studioBossBattleDuration === 180 ? 'bg-cyan-500 text-slate-950' : 'bg-slate-800 text-slate-300 border-slate-700'}" data-duration="180">180s</button>
                         </div>
                       </div>
-                      <div class="grid grid-cols-2 gap-1">
-                        <button type="button" class="studio-boss-attack-btn p-1 rounded text-[10px] font-bold border flex items-center gap-1 ${studioBossAttackType === 'caramel_bomb' ? 'bg-amber-500 text-slate-950' : 'bg-slate-800 text-slate-300 border-slate-700'}" data-attack="caramel_bomb"><span>🍬</span><span>Caramel</span></button>
-                        <button type="button" class="studio-boss-attack-btn p-1 rounded text-[10px] font-bold border flex items-center gap-1 ${studioBossAttackType === 'plaque_slime' ? 'bg-emerald-500 text-slate-950' : 'bg-slate-800 text-slate-300 border-slate-700'}" data-attack="plaque_slime"><span>🦠</span><span>Slime</span></button>
+                      <div class="grid grid-cols-2 gap-2">
+                        <button type="button" class="studio-boss-attack-btn touch-target-min px-2 py-1 rounded text-[10px] font-bold border gap-1 ${studioBossAttackType === 'caramel_bomb' ? 'bg-amber-500 text-slate-950' : 'bg-slate-800 text-slate-300 border-slate-700'}" data-attack="caramel_bomb"><span>🍬</span><span>Caramel</span></button>
+                        <button type="button" class="studio-boss-attack-btn touch-target-min px-2 py-1 rounded text-[10px] font-bold border gap-1 ${studioBossAttackType === 'plaque_slime' ? 'bg-emerald-500 text-slate-950' : 'bg-slate-800 text-slate-300 border-slate-700'}" data-attack="plaque_slime"><span>🦠</span><span>Slime</span></button>
                       </div>
                     </div>
                   ` : ''}
@@ -1279,32 +1327,34 @@ export function renderParentStudioContent() {
 
               <!-- Delivery Channel & Child Target (Clean Card) -->
               <div class="bg-slate-800/80 p-3.5 rounded-2xl border border-cyan-400/30 flex flex-col gap-2.5 text-white">
-                <div class="flex items-center justify-between">
-                  <span class="text-xs font-headline font-black uppercase text-cyan-300 flex items-center gap-1.5">
-                    ${renderIcon('local_shipping', { className: 'text-sm' })}
-                    <span>Delivery Option & Child Profile</span>
-                  </span>
-                </div>
-
-                <div class="grid grid-cols-3 gap-2">
-                  <label class="flex flex-col items-center gap-0.5 p-2 rounded-xl border cursor-pointer text-center transition-all ${studioDeliveryMethod === 'instant_gift' ? 'bg-cyan-500/20 border-cyan-400 text-cyan-300 font-bold' : 'bg-slate-900/60 border-slate-700 text-slate-400'}">
-                    <input type="radio" name="studio-delivery-method" value="instant_gift" ${studioDeliveryMethod === 'instant_gift' ? 'checked' : ''} class="hidden studio-delivery-radio" />
-                    <span class="text-lg">🎁</span>
-                    <span class="text-[10px] font-black">Gift Crate</span>
-                  </label>
-
-                  <label class="flex flex-col items-center gap-0.5 p-2 rounded-xl border cursor-pointer text-center transition-all ${studioDeliveryMethod === 'hero_shop' ? 'bg-cyan-500/20 border-cyan-400 text-cyan-300 font-bold' : 'bg-slate-900/60 border-slate-700 text-slate-400'}">
-                    <input type="radio" name="studio-delivery-method" value="hero_shop" ${studioDeliveryMethod === 'hero_shop' ? 'checked' : ''} class="hidden studio-delivery-radio" />
-                    <span class="text-lg">🪙</span>
-                    <span class="text-[10px] font-black">Hero Shop</span>
-                  </label>
-
-                  <label class="flex flex-col items-center gap-0.5 p-2 rounded-xl border cursor-pointer text-center transition-all ${studioDeliveryMethod === 'habit_bounty' ? 'bg-cyan-500/20 border-cyan-400 text-cyan-300 font-bold' : 'bg-slate-900/60 border-slate-700 text-slate-400'}">
-                    <input type="radio" name="studio-delivery-method" value="habit_bounty" ${studioDeliveryMethod === 'habit_bounty' ? 'checked' : ''} class="hidden studio-delivery-radio" />
-                    <span class="text-lg">🎯</span>
-                    <span class="text-[10px] font-black">Habit Goal</span>
-                  </label>
-                </div>
+                ${renderRadioCardGroup({
+                  name: 'studio-delivery-method',
+                  legend: 'Delivery Option & Child Profile',
+                  legendPrefixHtml: renderIcon('local_shipping', { className: 'text-sm' }),
+                  legendClass: 'text-xs font-headline font-black uppercase text-cyan-300 mb-2.5',
+                  groupClass: 'grid grid-cols-3 gap-2',
+                  selectedValue: studioDeliveryMethod,
+                  options: [
+                    {
+                      value: 'instant_gift',
+                      inputClass: 'studio-delivery-radio',
+                      labelClass: `flex flex-col items-center gap-0.5 p-2 rounded-xl border cursor-pointer text-center transition-all ${studioDeliveryMethod === 'instant_gift' ? 'bg-cyan-500/20 border-cyan-400 text-cyan-300 font-bold' : 'bg-slate-900/60 border-slate-700 text-slate-400'}`,
+                      contentHtml: `<span class="text-lg" aria-hidden="true">🎁</span><span class="text-[10px] font-black">Gift Crate</span>`
+                    },
+                    {
+                      value: 'hero_shop',
+                      inputClass: 'studio-delivery-radio',
+                      labelClass: `flex flex-col items-center gap-0.5 p-2 rounded-xl border cursor-pointer text-center transition-all ${studioDeliveryMethod === 'hero_shop' ? 'bg-cyan-500/20 border-cyan-400 text-cyan-300 font-bold' : 'bg-slate-900/60 border-slate-700 text-slate-400'}`,
+                      contentHtml: `<span class="text-lg" aria-hidden="true">🪙</span><span class="text-[10px] font-black">Hero Shop</span>`
+                    },
+                    {
+                      value: 'habit_bounty',
+                      inputClass: 'studio-delivery-radio',
+                      labelClass: `flex flex-col items-center gap-0.5 p-2 rounded-xl border cursor-pointer text-center transition-all ${studioDeliveryMethod === 'habit_bounty' ? 'bg-cyan-500/20 border-cyan-400 text-cyan-300 font-bold' : 'bg-slate-900/60 border-slate-700 text-slate-400'}`,
+                      contentHtml: `<span class="text-lg" aria-hidden="true">🎯</span><span class="text-[10px] font-black">Habit Goal</span>`
+                    }
+                  ]
+                })}
 
                 <div class="flex items-center gap-2">
                   <label for="studio-target-child-select" class="text-xs text-slate-300 font-bold">Target Hero:</label>
@@ -2332,13 +2382,15 @@ export function attachParentStudioListeners() {
           activeStudioCanvasInstance.setGearColor(studioSelectedSocket, hex);
         }
         document.querySelectorAll('.studio-dye-btn').forEach(b => {
-          b.classList.remove('border-white', 'ring-2', 'ring-amber-400', 'scale-110');
+          b.setAttribute('aria-pressed', 'false');
+          b.classList.remove('border-white', 'ring-2', 'ring-cyan-400', 'ring-amber-400', 'scale-110');
           b.classList.add('border-white/30');
           b.innerHTML = '';
         });
+        btn.setAttribute('aria-pressed', 'true');
         btn.classList.remove('border-white/30');
         btn.classList.add('border-white', 'ring-2', 'ring-amber-400', 'scale-110');
-        btn.innerHTML = '<span class="text-white text-[10px] font-black drop-shadow-sm">✓</span>';
+        btn.innerHTML = '<span class="text-white text-[10px] font-black drop-shadow-sm" aria-hidden="true">✓</span>';
       });
     });
 
@@ -2663,9 +2715,20 @@ export function attachParentStudioListeners() {
     document.querySelectorAll('.studio-delivery-radio').forEach((r) => {
       r.addEventListener('change', () => {
         if (!r.checked) return;
-        studioDeliveryMethod = r.value;
+        const shouldRestoreFocus = typeof document !== 'undefined' && document.activeElement === r;
+        const radioName = r.name;
+        const radioValue = r.value;
+        studioDeliveryMethod = radioValue;
         Sound.click();
         store.notify();
+        if (shouldRestoreFocus) {
+          const nextRadio = [...document.querySelectorAll('.studio-delivery-radio')].find(
+            (el) => el.name === radioName && el.value === radioValue
+          );
+          if (nextRadio && typeof nextRadio.focus === 'function') {
+            nextRadio.focus();
+          }
+        }
       });
     });
     document.getElementById('studio-target-child-select')?.addEventListener('change', (e) => {
@@ -2888,6 +2951,65 @@ export function attachParentStudioListeners() {
     });
 
     // Say the idea out loud (button only exists when the browser supports it).
+    function startStudioVoiceRecognition() {
+      const Rec = typeof window !== 'undefined' ? (window.SpeechRecognition || window.webkitSpeechRecognition) : null;
+      if (!Rec) {
+        studioVoicePermissionMode = 'unsupported';
+        studioVoicePermissionError = sensorPermissionService.getSensorErrorCopy('unsupported', 'Microphone');
+        isRecordingVoice = false;
+        store.notify();
+        return;
+      }
+      studioVoicePermissionMode = null;
+      studioVoicePermissionError = null;
+      const rec = new Rec();
+      studioSpeechRecognition = rec;
+      rec.lang = 'en-US';
+      rec.interimResults = false;
+      rec.maxAlternatives = 1;
+      rec.onstart = () => {
+        sensorPermissionService.recordGrant('microphone');
+      };
+      rec.onresult = (ev) => {
+        sensorPermissionService.recordGrant('microphone');
+        const text = ev.results?.[0]?.[0]?.transcript;
+        if (text) studioPromptText = text.trim().slice(0, 200);
+      };
+      rec.onend = () => {
+        isRecordingVoice = false;
+        studioSpeechRecognition = null;
+        store.notify();
+      };
+      rec.onerror = (ev) => {
+        isRecordingVoice = false;
+        studioSpeechRecognition = null;
+        const errCode = String(ev?.error || '').toLowerCase();
+        if (errCode && errCode !== 'no-speech' && errCode !== 'aborted') {
+          const classified = sensorPermissionService.classifySensorError(errCode, 'Microphone');
+          if (classified.kind === 'denied') {
+            sensorPermissionService.recordDenial('microphone');
+          }
+          studioVoicePermissionMode = classified.kind;
+          studioVoicePermissionError = classified;
+        }
+        store.notify();
+      };
+      isRecordingVoice = true;
+      try {
+        rec.start();
+      } catch (err) {
+        isRecordingVoice = false;
+        studioSpeechRecognition = null;
+        const classified = sensorPermissionService.classifySensorError(err, 'Microphone');
+        if (classified.kind === 'denied') {
+          sensorPermissionService.recordDenial('microphone');
+        }
+        studioVoicePermissionMode = classified.kind;
+        studioVoicePermissionError = classified;
+      }
+      store.notify();
+    }
+
     document.getElementById('studio-voice-mic-btn')?.addEventListener('click', () => {
       const Rec = window.SpeechRecognition || window.webkitSpeechRecognition;
       if (!Rec) return;
@@ -2895,20 +3017,43 @@ export function attachParentStudioListeners() {
         try { studioSpeechRecognition.stop(); } catch { /* ignore */ }
         return;
       }
-      const rec = new Rec();
-      studioSpeechRecognition = rec;
-      rec.lang = 'en-US';
-      rec.interimResults = false;
-      rec.maxAlternatives = 1;
-      rec.onresult = (ev) => {
-        const text = ev.results?.[0]?.[0]?.transcript;
-        if (text) studioPromptText = text.trim().slice(0, 200);
-      };
-      rec.onend = () => { isRecordingVoice = false; studioSpeechRecognition = null; store.notify(); };
-      rec.onerror = () => { isRecordingVoice = false; studioSpeechRecognition = null; store.notify(); };
-      isRecordingVoice = true;
-      try { rec.start(); } catch { isRecordingVoice = false; }
+      sensorPermissionService.queryPermission('microphone').then((permState) => {
+        if (permState === 'granted') {
+          startStudioVoiceRecognition();
+          return;
+        }
+        if (permState === 'prompt') {
+          studioVoicePermissionMode = 'primer';
+          studioVoicePermissionError = null;
+          store.notify();
+          return;
+        }
+        studioVoicePermissionMode = permState;
+        studioVoicePermissionError = sensorPermissionService.getSensorErrorCopy(permState, 'Microphone');
+        store.notify();
+      }).catch(() => {
+        studioVoicePermissionMode = 'primer';
+        studioVoicePermissionError = null;
+        store.notify();
+      });
+    });
+
+    document.getElementById('studio-voice-allow-btn')?.addEventListener('click', () => {
+      // Runs directly inside click handler to preserve user-gesture activation on Safari/mobile.
+      startStudioVoiceRecognition();
+    });
+
+    document.getElementById('studio-voice-retry-btn')?.addEventListener('click', () => {
+      // Runs directly inside click handler to preserve user-gesture activation on Safari/mobile.
+      startStudioVoiceRecognition();
+    });
+
+    document.getElementById('studio-voice-type-btn')?.addEventListener('click', () => {
+      studioVoicePermissionMode = null;
+      studioVoicePermissionError = null;
+      Sound.click();
       store.notify();
+      document.getElementById('studio-ai-prompt')?.focus?.();
     });
 
     document.querySelectorAll('.studio-lighting-btn').forEach(btn => {
@@ -3177,7 +3322,12 @@ export function attachParentStudioListeners() {
               voiceLine: voiceVal.trim() || 'Welcome to our secret hero landmark!'
             };
             store.addCustomWorldLandmark(landmarkToPublish);
-            store.showReward('3D Landmark Placed on Island!', `Created ${landmarkToPublish.name} in ${preset.name}!`, 0, 0);
+            store.showNotice({
+              title: '3D Landmark Placed on Island!',
+              message: `Created ${landmarkToPublish.name} in ${preset.name}!`,
+              tone: 'success',
+              icon: 'check_circle'
+            });
           } else {
             const biomeSelect = document.getElementById('studio-stash-biome-select')?.value || 'whispering_meadows';
             const coinsVal = Number(document.getElementById('studio-stash-coins-slider')?.value) || studioItemPrice || 100;
@@ -3193,7 +3343,12 @@ export function attachParentStudioListeners() {
               coordinates: { x: (Math.random() - 0.5) * 36, y: 2, z: (Math.random() - 0.5) * 36 }
             };
             store.placeParentWorldChest(stashToPublish);
-            store.showReward('Secret Stash Placed on 3D Map!', `Hidden with a ${stashToPublish.requiredStreak}-day streak requirement!`, 0, 0);
+            store.showNotice({
+              title: 'Secret Stash Placed on 3D Map!',
+              message: `Hidden with a ${stashToPublish.requiredStreak}-day streak requirement!`,
+              tone: 'success',
+              icon: 'check_circle'
+            });
           }
         }
 

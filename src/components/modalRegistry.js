@@ -3,7 +3,7 @@
  *
  * Lazy modal & widget registry so closed modals (LandingAuthModal, RewardModal,
  * ParentLockModal, HouseholdLinkModal, PetSelectionModal, PetLockerModal,
- * MysterySurpriseModal, HygieneReminderModal, LiveRexWidget, GiftCrateModal)
+ * MysterySurpriseModal, LiveRexWidget, GiftCrateModal)
  * are code-split out of the cold-start main entry bundle and loaded only when
  * their open state or trigger event fires.
  */
@@ -11,18 +11,26 @@
 import { renderLiveRexShellPlaceholder, setLoadedLiveRexModule } from './liveRexShell.js';
 export { renderLiveRexShellPlaceholder };
 
+// CSS that only a modal/widget uses ships with its lazy chunk: the loader waits for the
+// stylesheet in parallel so the first open renders fully styled, while a failed CSS fetch
+// never blocks the modal. Plain Node tests have !import.meta.env and skip raw .css imports.
+function withModalStyles(loadModalMod, loadStyles) {
+  if (!import.meta.env) return loadModalMod();
+  return Promise.all([loadModalMod(), loadStyles().catch(() => {})]).then(([mod]) => mod);
+}
+
 const LOADERS = {
-  landing_auth: () => import('./LandingAuthModal.js'),
-  reward: () => import('./RewardModal.js'),
-  parent_lock: () => import('./ParentLockModal.js'),
-  household_link: () => import('./HouseholdLinkModal.js'),
-  pet_selection: () => import('./PetSelectionModal.js'),
-  onboarding_wizard: () => import('./OnboardingWizardModal.js'),
-  pet_locker: () => import('./PetLockerModal.js'),
-  mystery_surprise: () => import('./MysterySurpriseModal.js'),
-  hygiene_reminder: () => import('./HygieneReminderModal.js'),
-  live_rex: () => import('./LiveRexWidget.js'),
-  gift_crate: () => import('./GiftCrateModal.js')
+  landing_auth: () => withModalStyles(() => import('./LandingAuthModal.js'), () => import('../styles/landingAuthModal.css')),
+  reward: () => withModalStyles(() => import('./RewardModal.js'), () => import('../styles/rewardModal.css')),
+  feedback_notice: () => withModalStyles(() => import('./FeedbackNoticeModal.js'), () => import('../styles/feedbackNoticeModal.css')),
+  parent_lock: () => withModalStyles(() => import('./ParentLockModal.js'), () => import('../styles/parentLockModal.css')),
+  household_link: () => withModalStyles(() => import('./HouseholdLinkModal.js'), () => import('../styles/householdLinkModal.css')),
+  pet_selection: () => withModalStyles(() => import('./PetSelectionModal.js'), () => import('../styles/petSelectionModal.css')),
+  onboarding_wizard: () => withModalStyles(() => import('./OnboardingWizardModal.js'), () => import('../styles/onboardingWizardModal.css')),
+  pet_locker: () => withModalStyles(() => import('./PetLockerModal.js'), () => import('../styles/petLockerModal.css')),
+  mystery_surprise: () => withModalStyles(() => import('./MysterySurpriseModal.js'), () => import('../styles/mysterySurpriseModal.css')),
+  live_rex: () => withModalStyles(() => import('./LiveRexWidget.js'), () => import('../styles/liveRexWidget.css')),
+  gift_crate: () => withModalStyles(() => import('./GiftCrateModal.js'), () => import('../styles/giftCrateModal.css'))
 };
 
 export const LAZY_MODAL_KEYS = Object.freeze(Object.keys(LOADERS));

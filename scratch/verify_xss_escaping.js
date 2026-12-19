@@ -3,7 +3,8 @@ import { escapeHtml } from '../src/utils/escapeHtml.js';
 import { safeImageUrl } from '../src/utils/safeImageUrl.js';
 import { store, KID_AVATARS } from '../src/state/store.js';
 import { renderDashboardView, attachDashboardListeners } from '../src/views/DashboardView.js';
-import { renderProfileView } from '../src/views/ProfileView.js';
+import { renderProfileView, attachProfileListeners } from '../src/views/ProfileView.js';
+import { PROFILE_THEMES } from '../src/data/profileThemesData.js';
 import { renderTopHeader } from '../src/components/TopHeader.js';
 import { PET_GEAR_CATALOG } from '../src/data/petGearStudioData.js';
 import { renderLandingAuthModal, attachLandingAuthModalListeners } from '../src/components/LandingAuthModal.js';
@@ -15,6 +16,7 @@ import {
   setActiveAdminTab,
   setSelectedAnalyticsKidIdForTest
 } from '../src/views/ParentPortalView.js';
+import { renderAnalyticsChartsSection } from '../src/components/ParentAnalyticsCharts.js';
 import { renderGiftCrateWidget, renderGiftCrateModal, attachGiftCrateListeners } from '../src/components/GiftCrateModal.js';
 import { renderBedtimeStoryView, setupBedtimeStoryListeners } from '../src/views/BedtimeStoryView.js';
 import { bedtimeStoryService } from '../src/services/bedtimeStoryService.js';
@@ -1656,6 +1658,7 @@ assert(fullDashHtml.includes('+25 Tokens') && fullDashHtml.includes('+10 Points'
 
 // Verify starter dashboard mode also escapes habit/task ids, icons, coins, and points
 store.state.household = { ...(store.state.household || {}), onboardingStage: 'first_quest' };
+if (store.state.selectedHero) store.state.selectedHero.onboardingStage = 'first_quest';
 store.state.habitIslands = canaryCloudState.habitIslands;
 store.state.taskForest = canaryCloudState.taskForest;
 const starterDashHtml = renderDashboardView();
@@ -1675,7 +1678,7 @@ assert(!/\sonerror\s*=/i.test(starterDashHtml), 'Starter DashboardView has no in
 
 // Verify null/undefined fields retain safe fallback defaults
 store.state.household = { ...(store.state.household || {}), onboardingStage: 'completed' };
-store.state.selectedHero = { ...canaryHero, screenTimeLockMessage: undefined };
+store.state.selectedHero = { ...canaryHero, onboardingStage: 'completed', screenTimeLockMessage: undefined };
 store.state.habitIslands = [{ id: 'h_fallback', title: 'Fallback Habit', desc: 'Desc', icon: null, coins: undefined, points: 0 }];
 store.state.taskForest = [{ id: 't_fallback', title: 'Fallback Task', desc: 'Desc', icon: undefined, timeWindow: null, coins: 0, points: null }];
 store.state.heroAiQuestsMap = {
@@ -1784,6 +1787,225 @@ store.state.taskForest = snapshotBeforeDashXss.taskForest;
 store.state.aiQuests = snapshotBeforeDashXss.aiQuests;
 store.state.heroAiQuestsMap = snapshotBeforeDashXss.heroAiQuestsMap;
 store.state.household = snapshotBeforeDashXss.household;
+
+console.log('\n--- 17. ParentAnalyticsCharts escapes cloud-synced hero IDs in data-analytics-kid ---');
+{
+  const savedHeroes = store.state.heroes;
+  const savedSelectedHero = store.state.selectedHero;
+  const savedHouseholdCode = store.state.householdCode;
+  try {
+    const canaryId = 'hero1" data-xss-canary="analytics-breakout';
+    store.hydrateFromCloud({
+      householdCode: 'HERO-TEST1234',
+      heroes: [
+        { id: canaryId, name: 'Test Hero', avatar: 'https://example.com/avatar.png' },
+        { id: undefined, name: 'Missing ID Hero', avatar: 'https://example.com/avatar.png' },
+        { id: null, name: 'Null ID Hero', avatar: 'https://example.com/avatar.png' }
+      ]
+    });
+    const html = renderAnalyticsChartsSection('all', '7d');
+    assert(
+      !/data-analytics-kid="hero1"\s+data-xss-canary="analytics-breakout"/.test(html),
+      'ParentAnalyticsCharts does not allow quote breakout in data-analytics-kid attribute'
+    );
+    assert(
+      html.includes('data-analytics-kid="hero1&quot; data-xss-canary=&quot;analytics-breakout"'),
+      'ParentAnalyticsCharts escapes quotes in data-analytics-kid attribute'
+    );
+    assert(
+      !html.includes('data-analytics-kid="undefined"') && !html.includes('data-analytics-kid="null"'),
+      'ParentAnalyticsCharts renders empty string instead of "undefined"/"null" for missing hero IDs'
+    );
+  } finally {
+    store.state.heroes = savedHeroes;
+    store.state.selectedHero = savedSelectedHero;
+    store.state.householdCode = savedHouseholdCode;
+  }
+}
+
+console.log('\n--- 18. ProfileView escapes and validates cloud-synced theme, pet, and hero fields ---');
+{
+  const snapProfile = {
+    heroes: store.state.heroes,
+    selectedHero: store.state.selectedHero,
+    profileThemes: store.state.profileThemes,
+    customPets: store.state.customPets,
+    pets: store.state.pets
+  };
+
+  const markers = {
+    themeName: '<span data-canary="theme-name">CNRY_TNAME</span>',
+    themeDesc: '<span data-canary="theme-desc">CNRY_TDESC</span>',
+    themeBgGradient: '" data-canary="theme-bg" x="',
+    themePrimaryColor: 'red" data-canary="theme-color" x="',
+    themeBannerPattern: '<span data-canary="theme-banner">CNRY_TBANNER</span>',
+    themeId: 'theme_inert" data-canary="theme-id',
+    petAvatar: 'https://example.invalid/pet.png" data-canary="pet-avatar',
+    petElement: '<span data-canary="pet-element">CNRY_PELEM</span>',
+    petHabitBonus: '<span data-canary="pet-bonus">CNRY_PBONUS</span>',
+    heroId: 'hero_inert" data-canary="hero-id',
+    streak: '<span data-canary="hero-streak">9</span>',
+    level: '<span data-canary="hero-level">9</span>'
+  };
+
+  const equippedThemeId = 'theme_canary_equipped';
+  const canaryPetId = 'custom_pet_profile_canary';
+  const builtinTheme = PROFILE_THEMES[0];
+
+  const cloudData = {
+    heroes: [
+      {
+        id: markers.heroId,
+        name: 'Profile Canary Hero',
+        title: 'Brave Explorer',
+        role: 'Scout',
+        avatar: 'https://example.invalid/hero.png',
+        level: markers.level,
+        streak: markers.streak,
+        coins: 120,
+        points: 45,
+        equippedProfileTheme: equippedThemeId,
+        unlockedThemes: [equippedThemeId, markers.themeId, builtinTheme.id],
+        activePetId: canaryPetId,
+        unlockedPetIds: [canaryPetId]
+      }
+    ],
+    selectedHeroId: markers.heroId,
+    customPets: [
+      {
+        id: canaryPetId,
+        name: 'Canary Drake',
+        title: 'Spark Wing',
+        archetype: 'dino',
+        avatar: markers.petAvatar,
+        element: markers.petElement,
+        habitBonus: markers.petHabitBonus,
+        isCustom: true,
+        targetChildProfile: 'all'
+      }
+    ],
+    profileThemes: [
+      null,
+      'invalid-entry',
+      { name: 'Missing ID' },
+      {
+        id: builtinTheme.id,
+        bgGradient: markers.themeBgGradient,
+        primaryColor: markers.themePrimaryColor
+      },
+      {
+        id: equippedThemeId,
+        name: markers.themeName,
+        desc: markers.themeDesc,
+        bgGradient: markers.themeBgGradient,
+        primaryColor: markers.themePrimaryColor,
+        badgeIcon: 'shield',
+        bannerPattern: markers.themeBannerPattern
+      },
+      {
+        id: markers.themeId,
+        name: markers.themeName,
+        desc: markers.themeDesc,
+        bgGradient: markers.themeBgGradient,
+        primaryColor: markers.themePrimaryColor,
+        badgeIcon: 'stars',
+        bannerPattern: markers.themeBannerPattern
+      }
+    ]
+  };
+
+  store.hydrateFromCloud(cloudData);
+  store.state.selectedHero = store.state.heroes.find((h) => h.id === markers.heroId) || store.state.heroes[0];
+
+  // Verify hydrateFromCloud did not allow malformed styling fields to overwrite built-in catalog theme
+  const hydratedBuiltin = store.state.profileThemes.find((t) => t.id === builtinTheme.id);
+  assert(
+    hydratedBuiltin?.bgGradient === builtinTheme.bgGradient && hydratedBuiltin?.primaryColor === builtinTheme.primaryColor,
+    'hydrateFromCloud preserves built-in catalog bgGradient and primaryColor against malformed cloud overrides'
+  );
+  assert(
+    store.state.profileThemes.every((t) => t && typeof t === 'object' && typeof t.id === 'string' && t.id.trim().length > 0),
+    'hydrateFromCloud filters out null, primitive, and missing-id profileThemes entries'
+  );
+
+  const profileHtml = renderProfileView();
+
+  // Assert no raw markers or unescaped attribute breakouts appear anywhere in ProfileView HTML
+  assert(!profileHtml.includes(markers.themeName), 'ProfileView does not emit raw activeTheme.name / theme.name');
+  assert(!profileHtml.includes(markers.themeDesc), 'ProfileView does not emit raw theme.desc');
+  assert(!profileHtml.includes('data-canary="theme-bg"'), 'ProfileView rejects attribute breakout in bgGradient');
+  assert(!profileHtml.includes('data-canary="theme-color"'), 'ProfileView rejects attribute breakout in primaryColor');
+  assert(!profileHtml.includes(markers.themeBannerPattern), 'ProfileView does not emit raw bannerPattern');
+  assert(!profileHtml.includes('data-canary="theme-id"'), 'ProfileView escapes theme.id in data-equip-theme-id');
+  assert(!profileHtml.includes('data-canary="pet-avatar"'), 'ProfileView rejects attribute breakout in activePet.avatar');
+  assert(!profileHtml.includes(markers.petElement), 'ProfileView does not emit raw activePet.element');
+  assert(!profileHtml.includes(markers.petHabitBonus), 'ProfileView does not emit raw activePet.habitBonus');
+  assert(!profileHtml.includes('data-canary="hero-id"'), 'ProfileView escapes h.id in data-hero-id');
+  assert(!profileHtml.includes(markers.streak), 'ProfileView coerces non-numeric currentHero.streak');
+  assert(!profileHtml.includes(markers.level), 'ProfileView coerces non-numeric h.level');
+
+  // Assert escaped text & attributes and safe fallbacks are present
+  assert(profileHtml.includes(escapeHtml(markers.themeName)), 'ProfileView renders escaped theme name');
+  assert(profileHtml.includes(escapeHtml(markers.petElement)), 'ProfileView renders escaped activePet.element');
+  assert(profileHtml.includes(escapeHtml(markers.petHabitBonus)), 'ProfileView renders escaped activePet.habitBonus');
+  assert(profileHtml.includes(`data-hero-id="${escapeHtml(markers.heroId)}"`), 'ProfileView emits escaped data-hero-id');
+  assert(profileHtml.includes(`data-equip-theme-id="${escapeHtml(markers.themeId)}"`), 'ProfileView emits escaped data-equip-theme-id');
+  assert(profileHtml.includes('Start your streak!'), 'ProfileView falls back non-numeric streak to 0 ("Start your streak!")');
+  assert(profileHtml.includes('· Lvl 1'), 'ProfileView falls back non-numeric hero level to 1');
+  assert(profileHtml.includes(builtinTheme.bgGradient), 'ProfileView preserves legitimate bracketed Tailwind bgGradient');
+
+  // Defense-in-depth: direct state mutation bypassing hydrateFromCloud is still sanitized by renderProfileView
+  store.state.profileThemes.push({
+    id: 'theme_direct_mutation',
+    name: 'Direct Mutated Theme',
+    desc: 'Direct desc',
+    bgGradient: markers.themeBgGradient,
+    primaryColor: markers.themePrimaryColor,
+    badgeIcon: 'shield',
+    bannerPattern: '🐉'
+  });
+  store.state.selectedHero.equippedProfileTheme = 'theme_direct_mutation';
+  store.state.selectedHero.unlockedThemes = ['theme_direct_mutation', builtinTheme.id];
+  const directHtml = renderProfileView();
+  assert(!directHtml.includes('data-canary="theme-bg"'), 'ProfileView sanitizes bgGradient even on direct state mutation');
+  assert(!directHtml.includes('data-canary="theme-color"'), 'ProfileView sanitizes primaryColor even on direct state mutation');
+  assert(directHtml.includes(builtinTheme.bgGradient), 'ProfileView falls back invalid bgGradient to default theme gradient');
+
+  // Verify valid hero switching and theme equipping still round-trip through attachProfileListeners
+  const validHeroA = { ...store.state.selectedHero, id: 'hero_valid_a', equippedProfileTheme: builtinTheme.id, unlockedThemes: [builtinTheme.id, PROFILE_THEMES[1].id] };
+  const validHeroB = { ...store.state.selectedHero, id: 'hero_valid_b', name: 'Hero B', equippedProfileTheme: builtinTheme.id, unlockedThemes: [builtinTheme.id] };
+  store.state.heroes = [validHeroA, validHeroB];
+  store.state.selectedHero = validHeroA;
+  const validProfileHtml = renderProfileView();
+  assert(validProfileHtml.includes('data-hero-id="hero_valid_b"'), 'Valid hero IDs render unchanged in data-hero-id');
+  assert(validProfileHtml.includes(`data-equip-theme-id="${PROFILE_THEMES[1].id}"`), 'Valid theme IDs render unchanged in data-equip-theme-id');
+  document.body.setMockHtml(validProfileHtml);
+  let switchedTo = null;
+  let equippedTheme = null;
+  const origSwitchHero = store.switchHero;
+  const origEquipTheme = store.equipProfileTheme;
+  store.switchHero = (id) => { switchedTo = id; };
+  store.equipProfileTheme = (id) => { equippedTheme = id; };
+  try {
+    attachProfileListeners();
+    const heroBtn = Array.from(document.querySelectorAll('.select-hero-btn')).find((b) => b.getAttribute('data-hero-id') === 'hero_valid_b');
+    const equipBtn = Array.from(document.querySelectorAll('.profile-equip-theme-btn')).find((b) => b.getAttribute('data-equip-theme-id') === PROFILE_THEMES[1].id);
+    heroBtn?.click();
+    equipBtn?.click();
+    assert(switchedTo === 'hero_valid_b', 'attachProfileListeners switches hero using data-hero-id');
+    assert(equippedTheme === PROFILE_THEMES[1].id, 'attachProfileListeners equips theme using data-equip-theme-id');
+  } finally {
+    store.switchHero = origSwitchHero;
+    store.equipProfileTheme = origEquipTheme;
+  }
+
+  // Restore store state
+  store.state.heroes = snapProfile.heroes;
+  store.state.selectedHero = snapProfile.selectedHero;
+  store.state.profileThemes = snapProfile.profileThemes;
+  store.state.customPets = snapProfile.customPets;
+  store.state.pets = snapProfile.pets;
+}
 
 console.log('\n(ParentPortalView.js:3775 and ShopView.js:491 were fixed the same way -- verified by direct');
 console.log(' code inspection; not re-exercised here since both require simulating extra UI state/clicks.)');

@@ -1,4 +1,5 @@
 // Composable requestAnimationFrame lifecycle controller for canvas views.
+import { prefersReducedMotion, subscribeCalmMotion } from './reducedMotion.js';
 
 function defaultNow() {
   if (typeof performance !== 'undefined' && typeof performance.now === 'function') {
@@ -9,27 +10,75 @@ function defaultNow() {
 
 /**
  * Creates a composable animation loop controller encapsulating RAF scheduling,
- * cancellation, and clamped frame delta calculation.
+ * cancellation, clamped frame delta calculation, and optional reduced-motion pausing.
  *
  * @param {object} options
  * @param {(dt: number, timestamp: number) => void} options.onFrame - Called each frame with clamped dt and timestamp.
+ * @param {(timestamp: number) => void} [options.onStaticFrame] - Optional static resting frame renderer when paused for reduced motion.
  * @param {number} [options.maxDt=32] - Maximum clamped delta value in `unit` units.
  * @param {'ms'|'seconds'} [options.unit='ms'] - Delta time unit ('ms' or 'seconds').
  * @param {() => number} [options.now] - Optional timestamp provider (defaults to performance.now).
+ * @param {boolean} [options.pauseOnReducedMotion=false] - Pause continuous RAF and render a single static frame when Calm Motion / reduced motion is active.
  */
 export function createCanvasAnimationLoop({
   onFrame,
+  onStaticFrame,
   maxDt = 32,
   unit = 'ms',
-  now = defaultNow
+  now = defaultNow,
+  pauseOnReducedMotion = false
 } = {}) {
   let isRunning = false;
+  let wantsRunning = false;
   let rafId = null;
   let lastTimestamp = now();
+  let unsubscribeMotion = null;
+
+  function drawStaticFrame() {
+    const ts = now();
+    lastTimestamp = ts;
+    if (typeof onStaticFrame === 'function') {
+      onStaticFrame(ts);
+    } else if (typeof onFrame === 'function') {
+      onFrame(0, ts);
+    }
+  }
+
+  function cancelPendingFrame() {
+    if (rafId !== null && typeof cancelAnimationFrame !== 'undefined') {
+      cancelAnimationFrame(rafId);
+      rafId = null;
+    }
+  }
+
+  function scheduleNextFrame() {
+    if (typeof requestAnimationFrame !== 'undefined') {
+      rafId = requestAnimationFrame(tick);
+    }
+  }
+
+  function handleMotionChange(reduced) {
+    if (!wantsRunning) return;
+    if (reduced) {
+      isRunning = false;
+      cancelPendingFrame();
+      drawStaticFrame();
+    } else if (!isRunning) {
+      lastTimestamp = now();
+      isRunning = true;
+      scheduleNextFrame();
+    }
+  }
 
   function tick(timestamp) {
     if (!isRunning) return;
     rafId = null;
+
+    if (pauseOnReducedMotion && prefersReducedMotion()) {
+      isRunning = false;
+      drawStaticFrame();
+      return;
+    }
 
     const rawDelta = timestamp - lastTimestamp;
     const scaledDelta = unit === 'seconds' ? rawDelta / 1000 : rawDelta;
@@ -46,25 +95,40 @@ export function createCanvasAnimationLoop({
   }
 
   function start() {
+    wantsRunning = true;
+    if (pauseOnReducedMotion && !unsubscribeMotion) {
+      unsubscribeMotion = subscribeCalmMotion(handleMotionChange);
+    }
+    if (pauseOnReducedMotion && prefersReducedMotion()) {
+      isRunning = false;
+      cancelPendingFrame();
+      drawStaticFrame();
+      return;
+    }
     if (isRunning && rafId !== null) return;
     isRunning = true;
-    if (typeof requestAnimationFrame !== 'undefined') {
-      rafId = requestAnimationFrame(tick);
-    }
+    scheduleNextFrame();
   }
 
   function stop() {
+    wantsRunning = false;
     isRunning = false;
-    if (rafId !== null && typeof cancelAnimationFrame !== 'undefined') {
-      cancelAnimationFrame(rafId);
-      rafId = null;
+    cancelPendingFrame();
+    if (unsubscribeMotion) {
+      unsubscribeMotion();
+      unsubscribeMotion = null;
     }
+  }
+
+  function renderFrame() {
+    drawStaticFrame();
   }
 
   return {
     start,
     stop,
     tick,
+    renderFrame,
     get isRunning() {
       return isRunning;
     },
@@ -76,3 +140,53 @@ export function createCanvasAnimationLoop({
     }
   };
 }
+
+/**
+ * Base class for canvas controllers backed by createCanvasAnimationLoop.
+ * Provides null-safe forwarding getters and lifecycle methods so subclasses
+ * only supply loop options and class-specific destroy() cleanup.
+ */
+export class AnimatedCanvasBase {
+  constructor() {
+    this.animationLoop = null;
+  }
+
+  initAnimationLoop(options) {
+    if (this.animationLoop) {
+      this.animationLoop.stop();
+    }
+    this.animationLoop = createCanvasAnimationLoop(options);
+    return this.animationLoop;
+  }
+
+  get isRunning() {
+    return this.animationLoop ? this.animationLoop.isRunning : false;
+  }
+
+  get rafId() {
+    return this.animationLoop ? this.animationLoop.rafId : null;
+  }
+
+  get lastTimestamp() {
+    return this.animationLoop ? this.animationLoop.lastTimestamp : null;
+  }
+
+  start() {
+    if (this.animationLoop) {
+      this.animationLoop.start();
+    }
+  }
+
+  stop() {
+    if (this.animationLoop) {
+      this.animationLoop.stop();
+    }
+  }
+
+  loop(timestamp) {
+    if (this.animationLoop) {
+      this.animationLoop.tick(timestamp);
+    }
+  }
+}
+

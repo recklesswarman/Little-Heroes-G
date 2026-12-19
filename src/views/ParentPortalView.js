@@ -2,6 +2,7 @@ import { store, KID_AVATARS, UNLIMITED_COMPANION_TURNS, MAX_COMPANION_PHRASES } 
 import { Sound } from '../audio/sfx.js';
 import { processProfilePhoto } from '../utils/photoUploader.js';
 import { escapeHtml } from '../utils/escapeHtml.js';
+import { getScrollBehavior } from '../utils/reducedMotion.js';
 import {
   renderTabList,
   renderToggleButton,
@@ -12,7 +13,12 @@ import {
 import { getBuildLabel } from '../components/TopHeader.js';
 import { setFridgeMode } from '../services/fridgeModeService.js';
 import { safeImageUrl } from '../utils/safeImageUrl.js';
-import { renderFormField, renderAccessibleImage } from '../utils/formFieldHelpers.js';
+import {
+  renderFormField,
+  renderAccessibleImage,
+  renderRadioCardGroup,
+  setFieldError
+} from '../utils/formFieldHelpers.js';
 import {
   registerPasskey,
   removePasskey,
@@ -27,19 +33,27 @@ import { firestoreSync, getDeviceFriendlyName, getDeviceIcon } from '../services
 import { cloudFunctionsService } from '../services/cloudFunctionsService.js';
 import { aiDevelopmentalReportService } from '../services/aiDevelopmentalReportService.js';
 import {
-  HERO_FOCUS_HABIT_OPTIONS,
-  READING_LEVEL_OPTIONS,
   MAX_HERO_INTERESTS,
   MAX_HERO_INTEREST_LENGTH,
   MAX_HERO_FOCUS_HABITS,
+  mapDifficultyToReadingLevel,
   sanitizeInterests,
   sanitizeInterestTag,
   sanitizeReadingLevel,
   sanitizeFocusHabits,
-  mapSuggestedHabitToSlug,
-  formatFocusHabitLabel,
   resolveEffectiveFocusHabits
 } from '../../shared/heroPersonalization.js';
+import {
+  HERO_FOCUS_HABIT_OPTIONS,
+  READING_LEVEL_OPTIONS,
+  DEFAULT_STARTER_FOCUS_HABITS,
+  mapSuggestedHabitToSlug,
+  formatFocusHabitLabel
+} from '../../shared/heroPersonalizationPresets.js';
+import {
+  renderHeroPersonalizationPanel,
+  attachHeroPersonalizationPanelListeners
+} from '../components/HeroPersonalizationPanel.js';
 import { preserveScrollPosition as preserveScrollBarPosition } from '../utils/scrollPreserve.js';
 import { PETS_DATABASE } from '../data/petsData.js';
 import { renderSettingsTab, bindSettingsTab, scheduleRexRulesSync, describeLastSeen } from './SettingsTabPanel.js';
@@ -61,6 +75,74 @@ import {
 } from '../services/aiDataAssistantService.js';
 import { AVOID_MAX, cleanTopic } from '../../shared/storyEngine/controls.js';
 import { renderIcon, renderIconButton } from '../utils/icon.js';
+import { createAdjustableTimer } from '../utils/adjustableTimer.js';
+import {
+  getCharacterSheet,
+  getSavedSheetInfo,
+  ensureCharacterSheet,
+  checkCharacterSheet,
+  getSheetCheck,
+  sheetRefreshAdvice
+} from '../services/characterSheetService.js';
+import { storyPetFor, heroSheetLook, storyPetName } from '../services/storySheetLook.js';
+
+// Per-hero AI Story Look (character sheet) UI state inside the PIN-gated Parent Portal.
+const parentStorySheetState = new Map();
+function getParentStorySheetState(heroId) {
+  const key = String(heroId || '');
+  if (!parentStorySheetState.has(key)) {
+    parentStorySheetState.set(key, { drawing: false, failed: false, checking: false, checkFailed: false });
+  }
+  return parentStorySheetState.get(key);
+}
+
+function parentSheetCheckStatus(hero, look) {
+  const advice = sheetRefreshAdvice(look, { petName: storyPetName(hero) });
+  if (advice) return `Checked: ${advice.reasons.join(', and ')}. Tap "Draw it again" to fix it.`;
+  return getSheetCheck(look)?.ok ? 'Checked: this look is good. Every bedtime story picture uses it.' : '';
+}
+
+export function renderParentStorySheet(hero) {
+  if (!hero) return '';
+  const st = getParentStorySheetState(hero.id);
+  const look = heroSheetLook(hero, storyPetFor(hero));
+  const image = getCharacterSheet(look);
+  const old = !image && getSavedSheetInfo(hero?.id);
+  let status;
+  if (st.drawing) status = 'Drawing story look… this takes a few seconds.';
+  else if (st.failed) status = 'The picture maker is busy. Try again in a minute.';
+  else if (st.checking) status = 'Checking this look… a few seconds.';
+  else if (st.checkFailed) status = "The check couldn't run right now. Try again in a minute.";
+  else if (image) status = parentSheetCheckStatus(hero, look) || 'Every bedtime story picture uses this look, so your hero looks the same in every story.';
+  else if (old) status = 'Hero or companion changed, so the next story draws a new look.';
+  else status = 'The first bedtime story draws this look, or tap the button to draw it now.';
+
+  return `
+    <div class="flex flex-col gap-2.5 pt-2 border-t border-surface-container-highest" data-story-sheet data-story-sheet-hero="${escapeHtml(hero.id)}">
+      <div class="flex items-center justify-between gap-2">
+        <h4 class="text-xs font-black text-inverse-surface">📖 AI Story Look</h4>
+        <span class="text-[10px] font-bold text-tertiary">Parent QA</span>
+      </div>
+      <div class="rounded-2xl bg-surface-container-low border border-tertiary/35 p-3 flex flex-col sm:flex-row items-center gap-3">
+        <div class="w-full sm:w-28 aspect-[4/3] rounded-xl bg-surface-container-high border border-tertiary/40 overflow-hidden flex items-center justify-center shrink-0">
+          ${image
+            ? `<img src="${escapeHtml(safeImageUrl(image, ''))}" alt="Story look for ${escapeHtml(hero.name || 'Hero')}" class="w-full h-full object-cover" data-story-sheet-img />`
+            : '<span class="text-3xl" aria-hidden="true">🖍️</span>'}
+        </div>
+        <div class="flex flex-col gap-2 text-left flex-1 min-w-0 w-full">
+          <p class="text-[11px] font-bold text-on-surface-variant leading-snug" data-story-sheet-status>${escapeHtml(status)}</p>
+          <div class="flex flex-wrap items-center gap-2">
+            <button type="button" data-story-sheet-draw data-story-sheet-hero-id="${escapeHtml(hero.id)}" ${st.drawing ? 'disabled' : ''}
+              class="px-3.5 py-2 rounded-xl bg-tertiary text-on-tertiary font-black text-xs min-h-[44px] active:scale-95 disabled:opacity-60">
+              ${image ? '🔄 Draw it again' : '🖍️ Draw my story look'}</button>
+            ${image ? `<button type="button" data-story-sheet-check data-story-sheet-hero-id="${escapeHtml(hero.id)}" ${st.drawing || st.checking ? 'disabled' : ''}
+              class="px-3.5 py-2 rounded-xl bg-surface-container-high text-on-surface border border-tertiary/40 font-black text-xs min-h-[44px] active:scale-95 disabled:opacity-60">
+              🔍 Check this look</button>` : ''}
+          </div>
+        </div>
+      </div>
+    </div>`;
+}
 
 // The Portal re-renders on every change; the story-look checks only need starting once per app session (each sheet is checked once, ever).
 let storyLooksChecked = false;
@@ -95,6 +177,8 @@ let activeAdminTab = 'approvals'; // active sub-tab id (approvals, kids, tasks, 
 let isCurrencyPolicyOpen = false;
 let editingCompanionPhraseId = null;
 let isHouseholdDevicesExpanded = false;
+let newTaskHeroIds = [];
+let activeTaskFilterHeroId = 'all';
 export function setActiveAdminTab(tab) {
   const mapped = LEGACY_TAB_MAP[tab];
   if (mapped) {
@@ -106,9 +190,41 @@ export function setActiveAdminTab(tab) {
   }
 }
 
+function formatTaskHeroLabel(hero) {
+  const name = String(hero?.name || 'Hero').trim() || 'Hero';
+  const ageNum = Number(hero?.age);
+  return Number.isFinite(ageNum) && ageNum > 0 ? `${name} (${ageNum})` : name;
+}
+
+function isCalendarSyncedTask(task) {
+  return Boolean(task && (task.calendarShowOn || task.fromCalendar || String(task.id || '').startsWith('cal_')));
+}
+
+function computeNextTaskHeroSelection(currentIds, clickedHeroId, allHeroIds) {
+  if (clickedHeroId === 'all') return [];
+  const validSet = new Set(allHeroIds);
+  const current = (Array.isArray(currentIds) ? currentIds : []).filter((id) => validSet.has(id));
+  const isAll = current.length === 0 || (allHeroIds.length > 0 && current.length >= allHeroIds.length);
+  if (isAll) {
+    if (allHeroIds.length <= 1) return [];
+    return validSet.has(clickedHeroId) ? [clickedHeroId] : [];
+  }
+  if (current.includes(clickedHeroId)) {
+    const next = current.filter((id) => id !== clickedHeroId);
+    return next.length === 0 ? [] : next;
+  }
+  if (!validSet.has(clickedHeroId)) return current;
+  const next = [...current, clickedHeroId];
+  return allHeroIds.length > 0 && next.length >= allHeroIds.length ? [] : next;
+}
+
 // Every unlock of the Parent Panel opens on the Action Inbox.
 if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
-  window.addEventListener('parent-panel-unlocked', () => { setActiveAdminTab('approvals'); });
+  window.addEventListener('parent-panel-unlocked', () => {
+    setActiveAdminTab('approvals');
+    newTaskHeroIds = [];
+    activeTaskFilterHeroId = 'all';
+  });
 }
 
 // Resolve ParentStudioView synchronously ONLY in Node.js unit tests that call legacy setActiveAdminTab('studio')
@@ -162,18 +278,142 @@ export function savedLabel() {
 }
 
 // Show a short confirmation in an element looked up after any re-render.
-function flashFeedback(id, text, { error = false, ms = 3500 } = {}) {
+// Pauses auto-hide on focus or hover, respects household timerMode, and offers a manual Dismiss button.
+export function flashFeedback(id, text, { error = false, ms = 3500 } = {}) {
   announceStatus(text, { politeness: error ? 'assertive' : 'polite' });
   const el = document.getElementById(id);
   if (!el) return;
-  el.textContent = text;
+
+  if (typeof el._flashCleanup === 'function') {
+    el._flashCleanup();
+  }
+  clearTimeout(el._flashTimer);
+  el._flashTimer = null;
+
+  const timerMode = store.getTimerMode?.() || store.getParentSetting?.('timerMode') || 'standard';
+  let isHovered = false;
+  let isFocused = false;
+  let timer = null;
+
+  const dismiss = () => {
+    if (typeof el._flashCleanup === 'function') {
+      el._flashCleanup();
+    }
+    if (el.isConnected !== false && el.classList) {
+      el.classList.add('hidden');
+    }
+  };
+
+  if (typeof document !== 'undefined' && typeof document.createElement === 'function' && typeof el.appendChild === 'function') {
+    el.textContent = '';
+    const msgSpan = document.createElement('span');
+    msgSpan.textContent = text;
+    el.appendChild(msgSpan);
+
+    const dismissBtn = document.createElement('button');
+    dismissBtn.type = 'button';
+    dismissBtn.setAttribute('data-flash-dismiss', '1');
+    dismissBtn.setAttribute('aria-label', 'Dismiss message');
+    dismissBtn.className = 'ml-2 inline-flex items-center justify-center min-h-[44px] min-w-[44px] px-2.5 py-1 rounded-xl border border-current/30 text-xs font-headline font-black hover:bg-white/10 focus-visible:ring-2 focus-visible:ring-tertiary cursor-pointer';
+    dismissBtn.textContent = 'Dismiss';
+    dismissBtn.addEventListener('click', (e) => {
+      e?.preventDefault?.();
+      e?.stopPropagation?.();
+      dismiss();
+    });
+    el.appendChild(dismissBtn);
+  } else {
+    el.textContent = text;
+  }
+
   el.classList.remove('hidden', 'text-primary', 'text-error');
   el.classList.add(error ? 'text-error' : 'text-primary');
-  clearTimeout(el._flashTimer);
-  el._flashTimer = setTimeout(() => { if (el.isConnected) el.classList.add('hidden'); }, ms);
+
+  const onMouseEnter = () => {
+    isHovered = true;
+    timer?.pause();
+  };
+  const onMouseLeave = () => {
+    isHovered = false;
+    if (!isFocused) timer?.resume();
+  };
+  const onFocusIn = () => {
+    isFocused = true;
+    timer?.pause();
+  };
+  const onFocusOut = () => {
+    isFocused = false;
+    if (!isHovered) timer?.resume();
+  };
+
+  if (typeof el.addEventListener === 'function') {
+    el.addEventListener('mouseenter', onMouseEnter);
+    el.addEventListener('mouseleave', onMouseLeave);
+    el.addEventListener('focusin', onFocusIn);
+    el.addEventListener('focusout', onFocusOut);
+  }
+
+  timer = createAdjustableTimer({
+    durationMs: ms,
+    timerMode,
+    warnAtMs: 0,
+    tickMs: Math.min(1000, Math.max(100, ms)),
+    onExpire: () => {
+      if (el.isConnected !== false) {
+        dismiss();
+      }
+    }
+  });
+  timer.start();
+  el._flashTimer = timer;
+  el._flashCleanup = () => {
+    if (timer) {
+      timer.cancel();
+      timer = null;
+    }
+    el._flashTimer = null;
+    if (typeof el.removeEventListener === 'function') {
+      el.removeEventListener('mouseenter', onMouseEnter);
+      el.removeEventListener('mouseleave', onMouseLeave);
+      el.removeEventListener('focusin', onFocusIn);
+      el.removeEventListener('focusout', onFocusOut);
+    }
+    el._flashCleanup = null;
+  };
 }
 
 let isAddKidModalOpen = false;
+let addKidNameDraft = '';
+let addKidRoleDraft = 'Dragon Explorer';
+let addKidCoinsDraft = '50';
+let addKidPointsDraft = '0';
+let addKidPersonalizationDraft = createDefaultAddKidPersonalizationDraft();
+
+function createDefaultAddKidPersonalizationDraft() {
+  return {
+    gameDifficulty: 'medium',
+    readingLevel: mapDifficultyToReadingLevel('medium'),
+    readingLevelCustomized: false,
+    focusHabits: [...DEFAULT_STARTER_FOCUS_HABITS],
+    interests: [],
+    showCustomInterestInput: false,
+    customInterestDraft: ''
+  };
+}
+
+function resetAddKidDrafts() {
+  addKidNameDraft = '';
+  addKidRoleDraft = 'Dragon Explorer';
+  addKidCoinsDraft = '50';
+  addKidPointsDraft = '0';
+  selectedAvatarUrl = KID_AVATARS[0].url;
+  addKidPersonalizationDraft = createDefaultAddKidPersonalizationDraft();
+}
+
+export function openAddKidModalForTest() {
+  isAddKidModalOpen = true;
+  resetAddKidDrafts();
+}
 let isAddParentModalOpen = false;
 let addParentSubmitting = false;
 let addParentError = '';
@@ -379,13 +619,13 @@ export function renderParentPortalView() {
     <div class="max-w-6xl mx-auto px-4 pt-4 pb-32 flex flex-col gap-6 animate-fade-in">
       
       <!-- Top Title & Navigation -->
-      <div class="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3 border-b-2 border-surface-container-highest pb-3">
-        <div class="flex items-center gap-3">
+      <div class="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3 border-b-2 border-surface-container-highest pb-3 w-full min-w-0">
+        <div class="flex items-center gap-3 w-full min-w-0 sm:flex-1">
           <div class="w-12 h-12 rounded-full bg-secondary text-on-secondary flex items-center justify-center text-2xl shadow-md shrink-0">
             ${renderIcon('shield_person', { filled: true })}
           </div>
-          <div class="min-w-0">
-            <h1 class="font-headline text-2xl sm:text-3xl font-black text-secondary leading-tight">Parent Admin Portal</h1>
+          <div class="min-w-0 flex-1 reflow-shrink">
+            <h1 class="font-headline text-2xl sm:text-3xl font-black text-secondary leading-tight break-words">Parent Admin Portal</h1>
             <p class="text-xs text-on-surface-variant font-bold truncate">Household: ${escapeHtml(state.household.name)} • Code: ${escapeHtml(state.household.syncCode || 'not linked yet')}</p>
           </div>
         </div>
@@ -1343,13 +1583,13 @@ export function renderParentPortalView() {
                         <h4 class="text-xs font-black text-inverse-surface">Adventure Interests</h4>
                         <span class="text-[10px] font-bold text-on-surface-variant">${draft.interests.length}/${MAX_HERO_INTERESTS}</span>
                       </div>
-                      <div class="flex flex-wrap gap-2" id="steering-interests-container">
+                      <div class="flex flex-wrap gap-3" id="steering-interests-container">
                         ${draft.interests.length === 0
                           ? `<span class="text-[11px] text-on-surface-variant italic">No interests added yet (e.g. Dinosaurs, Space, Soccer)</span>`
                           : draft.interests.map((tag) => `
-                            <span class="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-surface-container-low border border-surface-container-highest text-xs font-bold text-inverse-surface">
+                            <span class="inline-flex items-center gap-1.5 pl-3 pr-1.5 py-1 rounded-full bg-surface-container-low border border-surface-container-highest text-xs font-bold text-inverse-surface">
                               <span>${escapeHtml(tag)}</span>
-                              <button type="button" class="steering-remove-interest-btn text-on-surface-variant hover:text-error leading-none" data-interest="${escapeHtml(tag)}" aria-label="Remove ${escapeHtml(tag)}">×</button>
+                              <button type="button" class="steering-remove-interest-btn touch-target-min touch-target-expand text-on-surface-variant hover:text-error leading-none rounded-full cursor-pointer" data-interest="${escapeHtml(tag)}" aria-label="Remove ${escapeHtml(tag)}">×</button>
                             </span>
                           `).join('')}
                       </div>
@@ -1371,6 +1611,9 @@ export function renderParentPortalView() {
                         >Add</button>
                       </div>
                     </div>
+
+                    <!-- 5. AI Story Look (Parent-gated character sheet & QA check) -->
+                    ${renderParentStorySheet(reportHero)}
 
                     <!-- Save & Sync CTA -->
                     <div class="flex flex-col gap-1.5 pt-1">
@@ -1850,50 +2093,148 @@ export function renderParentPortalView() {
               })}
             </div>
 
-            <button id="admin-create-task-btn" class="bg-primary text-on-primary font-headline text-xs font-black py-3.5 rounded-xl chunky-btn border-primary-container self-end px-8 mt-2 active:scale-95 hover:brightness-110">
-              + Add Task to Kid Dashboard
-            </button>
+            ${(() => {
+              const validHeroIds = heroes.map((h) => h.id).filter(Boolean);
+              const validHeroIdSet = new Set(validHeroIds);
+              const activeFormHeroIds = newTaskHeroIds.filter((id) => validHeroIdSet.has(id));
+              const formAllKids = activeFormHeroIds.length === 0 || (validHeroIds.length > 0 && activeFormHeroIds.length >= validHeroIds.length);
+              const activeChipClass = 'bg-primary text-on-primary border border-primary shadow-xs';
+              const inactiveChipClass = 'bg-surface-container-high border border-surface-container-highest text-on-surface-variant hover:text-inverse-surface hover:border-primary/40';
+              return `
+              <div class="pt-4 border-t border-surface-container-highest/60 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                <div class="flex flex-wrap items-center gap-2.5">
+                  <span class="text-[11px] uppercase font-black text-on-surface-variant tracking-wide">Assign to Kids:</span>
+                  <div id="new-task-hero-chips" role="group" aria-label="Assign new task to kids" class="flex flex-wrap items-center gap-2">
+                    <button type="button" data-new-task-hero-id="all" aria-pressed="${formAllKids ? 'true' : 'false'}" class="new-task-hero-chip min-h-[40px] px-3.5 py-2 rounded-full text-xs font-headline font-black inline-flex items-center gap-1.5 transition-colors cursor-pointer ${formAllKids ? activeChipClass : inactiveChipClass}">
+                      ${formAllKids ? renderIcon('check', { className: 'text-base' }) : ''}
+                      <span>All Kids</span>
+                    </button>
+                    ${heroes.map((h) => {
+                      const isSelected = !formAllKids && activeFormHeroIds.includes(h.id);
+                      const label = formatTaskHeroLabel(h);
+                      return `
+                      <button type="button" data-new-task-hero-id="${escapeHtml(h.id)}" aria-pressed="${isSelected ? 'true' : 'false'}" class="new-task-hero-chip min-h-[40px] px-3.5 py-2 rounded-full text-xs font-headline font-black inline-flex items-center gap-1.5 transition-colors cursor-pointer ${isSelected ? activeChipClass : inactiveChipClass}">
+                        ${isSelected ? renderIcon('check', { className: 'text-base' }) : ''}
+                        <span>${escapeHtml(label)}</span>
+                      </button>`;
+                    }).join('')}
+                  </div>
+                </div>
+
+                <button id="admin-create-task-btn" type="button" class="bg-primary text-on-primary font-headline text-xs font-black py-3.5 min-h-[44px] rounded-xl chunky-btn border-primary-container px-8 shrink-0 active:scale-95 hover:brightness-110">
+                  + Add Task to Kid Dashboard
+                </button>
+              </div>`;
+            })()}
           </div>
 
           <!-- Existing Active Tasks & Chores -->
+          ${(() => {
+            const validHeroIds = heroes.map((h) => h.id).filter(Boolean);
+            const validHeroIdSet = new Set(validHeroIds);
+            const heroById = new Map(heroes.map((h) => [h.id, h]));
+            const effectiveFilterHeroId = activeTaskFilterHeroId !== 'all' && validHeroIdSet.has(activeTaskFilterHeroId)
+              ? activeTaskFilterHeroId
+              : 'all';
+            const allActiveTasks = [...habitIslands, ...taskForest];
+            const visibleActiveTasks = effectiveFilterHeroId === 'all'
+              ? allActiveTasks
+              : allActiveTasks.filter((t) => !Array.isArray(t.heroIds) || t.heroIds.length === 0 || t.heroIds.includes(effectiveFilterHeroId));
+            const activePillClass = 'bg-primary text-on-primary shadow-xs';
+            const inactivePillClass = 'text-on-surface-variant hover:text-inverse-surface hover:bg-surface-container-high';
+            const activeCardChipClass = 'bg-primary text-on-primary border border-primary';
+            const inactiveCardChipClass = 'bg-surface-container-high border border-surface-container-highest text-on-surface-variant hover:text-inverse-surface hover:border-primary/40';
+            const countLabel = effectiveFilterHeroId === 'all'
+              ? `${allActiveTasks.length}`
+              : `${visibleActiveTasks.length} of ${allActiveTasks.length}`;
+
+            return `
           <div class="flex flex-col gap-3">
-            <h3 class="font-headline text-sm font-black text-inverse-surface">Currently Active Tasks (${habitIslands.length + taskForest.length})</h3>
-            
-            <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
-              ${[...habitIslands, ...taskForest]
-                .map((t) => {
+            <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <h3 class="font-headline text-sm font-black text-inverse-surface">Currently Active Tasks (${countLabel})</h3>
+
+              <div id="admin-task-filter-bar" role="group" aria-label="Filter active tasks by child" class="inline-flex flex-wrap items-center gap-1.5 bg-surface-container-low p-1 rounded-full border border-surface-container-highest self-start sm:self-auto">
+                <button type="button" data-task-filter-hero="all" aria-pressed="${effectiveFilterHeroId === 'all' ? 'true' : 'false'}" class="admin-task-filter-pill min-h-[40px] px-4 py-1.5 rounded-full text-xs font-headline font-black transition-colors cursor-pointer ${effectiveFilterHeroId === 'all' ? activePillClass : inactivePillClass}">
+                  All Kids
+                </button>
+                ${heroes.map((h) => {
+                  const isActiveFilter = effectiveFilterHeroId === h.id;
                   return `
-                  <div class="bg-surface-container rounded-2xl p-4 border border-surface-container-highest flex items-center justify-between card-shadow">
-                    <div class="flex items-center gap-3.5">
-                      <div class="flex items-center justify-center w-12 h-12 rounded-xl bg-slate-800 text-emerald-400 border border-slate-700/50 shadow-inner shrink-0">
-                        ${renderIcon(t.icon || 'star', { className: 'text-2xl select-none', filled: true })}
-                      </div>
-                      <div class="flex flex-col">
-                        <span class="text-xs font-black text-inverse-surface">${escapeHtml(t.title)}</span>
-                        <span class="text-[10px] text-on-surface-variant font-bold">${escapeHtml(t.zone)} • ${escapeHtml(t.timeWindow || 'All Day')}</span>
-                        ${t.calendarShowOn ? '' : `<button type="button" data-school-days-task-id="${escapeHtml(t.id)}" data-school-days-zone="${escapeHtml(t.zone || 'Task Forest')}" data-school-days-on="${t.schoolDaysOnly ? '1' : '0'}" class="admin-school-days-btn mt-1 self-start text-[10px] font-black px-2 py-0.5 rounded-lg border ${t.schoolDaysOnly ? 'bg-primary/20 border-primary text-primary' : 'border-surface-container-highest text-on-surface-variant'}" title="Rest this chore on weekends and no-school days">🏫 ${t.schoolDaysOnly ? 'School days only' : 'Every day'}</button>`}
-                        <div class="flex items-center gap-2 text-[11px] font-black mt-1.5 flex-wrap">
-                          <label class="flex items-center gap-1 bg-surface-container-high px-2 py-0.5 rounded-lg border border-surface-container-highest" title="Habit Token Reward (Auto-awarded)">
-                            <span class="text-secondary text-xs">🪙</span>
-                            <span class="text-[10px] text-on-surface-variant font-bold">Tokens:</span>
-                            <input type="number" min="0" max="500" value="${escapeHtml(t.id === 'toothbrush_adventure_battle' && state.parentSettings?.toothbrushBattleTokens !== undefined ? state.parentSettings.toothbrushBattleTokens : (t.coins || 0))}" data-task-id="${escapeHtml(t.id)}" data-task-zone="${escapeHtml(t.zone)}" class="task-tokens-input w-12 bg-transparent text-secondary font-black text-[11px] text-center border-b border-secondary/40 focus:border-secondary" />
-                          </label>
-                          <label class="flex items-center gap-1 bg-surface-container-high px-2 py-0.5 rounded-lg border border-surface-container-highest" title="Points (Requires Parent Approval)">
-                            <span class="text-tertiary text-xs">⭐</span>
-                            <span class="text-[10px] text-on-surface-variant font-bold">Points:</span>
-                            <input type="number" min="0" max="500" value="${escapeHtml(t.id === 'toothbrush_adventure_battle' && state.parentSettings?.toothbrushBattlePoints !== undefined ? state.parentSettings.toothbrushBattlePoints : (t.points || 0))}" data-task-id="${escapeHtml(t.id)}" data-task-zone="${escapeHtml(t.zone)}" class="task-points-input w-12 bg-transparent text-tertiary font-black text-[11px] text-center border-b border-tertiary/40 focus:border-tertiary" />
-                          </label>
+                  <button type="button" data-task-filter-hero="${escapeHtml(h.id)}" aria-pressed="${isActiveFilter ? 'true' : 'false'}" class="admin-task-filter-pill min-h-[40px] px-4 py-1.5 rounded-full text-xs font-headline font-black transition-colors cursor-pointer ${isActiveFilter ? activePillClass : inactivePillClass}">
+                    ${escapeHtml(formatTaskHeroLabel(h))}
+                  </button>`;
+                }).join('')}
+              </div>
+            </div>
+            
+            <div id="admin-active-tasks-grid" class="grid grid-cols-1 md:grid-cols-2 gap-4">
+              ${visibleActiveTasks
+                .map((t) => {
+                  const isCalendarTask = isCalendarSyncedTask(t);
+                  const assignedIds = Array.isArray(t.heroIds) ? t.heroIds.filter((id) => validHeroIdSet.has(id)) : [];
+                  const isAllKids = assignedIds.length === 0 || (validHeroIds.length > 0 && assignedIds.length >= validHeroIds.length);
+                  const calendarHeroLabel = assignedIds.length > 0
+                    ? assignedIds.map((id) => formatTaskHeroLabel(heroById.get(id))).join(', ')
+                    : 'All Kids';
+
+                  return `
+                  <div class="admin-task-card bg-surface-container rounded-2xl p-4 border border-surface-container-highest flex flex-col justify-between gap-3 card-shadow" data-task-card-id="${escapeHtml(t.id)}">
+                    <div class="flex items-start justify-between gap-3">
+                      <div class="flex items-start gap-3.5 min-w-0">
+                        <div class="flex items-center justify-center w-12 h-12 rounded-xl bg-slate-800 text-emerald-400 border border-slate-700/50 shadow-inner shrink-0">
+                          ${renderIcon(t.icon || 'star', { className: 'text-2xl select-none', filled: true })}
+                        </div>
+                        <div class="flex flex-col min-w-0">
+                          <span class="text-xs font-black text-inverse-surface">${escapeHtml(t.title)}</span>
+                          <span class="text-[10px] text-on-surface-variant font-bold">${escapeHtml(t.zone || 'Task Forest')} • ${escapeHtml(t.timeWindow || 'All Day')}</span>
+                          ${isCalendarTask ? '' : `<button type="button" data-school-days-task-id="${escapeHtml(t.id)}" data-school-days-zone="${escapeHtml(t.zone || 'Task Forest')}" data-school-days-on="${t.schoolDaysOnly ? '1' : '0'}" class="admin-school-days-btn touch-target-min mt-1.5 self-start text-[10px] font-black px-2.5 py-1 rounded-lg border gap-1 ${t.schoolDaysOnly ? 'bg-primary/20 border-primary text-primary' : 'border-surface-container-highest text-on-surface-variant'}" title="Rest this chore on weekends and no-school days">🏫 ${t.schoolDaysOnly ? 'School days only' : 'Every day'}</button>`}
                         </div>
                       </div>
+
+                      ${renderIconButton({ icon: 'delete', label: `Delete task: ${t.title || t.id}`, className: 'admin-delete-task-btn text-on-surface-variant hover:text-error p-2 rounded-xl border border-transparent hover:border-error/30 transition-colors shrink-0', attrs: { 'data-delete-task-id': t.id, 'data-delete-task-zone': t.zone || 'Task Forest' }, iconClass: 'text-lg' })}
                     </div>
 
-                    ${renderIconButton({ icon: 'delete', label: `Delete task: ${t.title || t.id}`, className: 'admin-delete-task-btn text-on-surface-variant hover:text-error p-2 rounded-xl border border-transparent hover:border-error/30 transition-colors', attrs: { 'data-delete-task-id': t.id, 'data-delete-task-zone': t.zone }, iconClass: 'text-lg' })}
+                    <div class="pt-3 border-t border-surface-container-highest/60 flex flex-wrap items-center justify-between gap-2.5">
+                      ${isCalendarTask
+                        ? `<span class="admin-calendar-hero-badge inline-flex items-center gap-1.5 px-3 py-1.5 min-h-[36px] rounded-full bg-tertiary/15 border border-tertiary/30 text-tertiary text-[11px] font-headline font-black" title="Assigned automatically by Calendar Sync">
+                            ${renderIcon('calendar_month', { className: 'text-sm' })}
+                            <span>Calendar Sync: ${escapeHtml(calendarHeroLabel)}</span>
+                          </span>`
+                        : `<div role="group" aria-label="Assign ${escapeHtml(t.title)} to kids" class="flex flex-wrap items-center gap-1.5">
+                            <button type="button" data-task-assign-id="${escapeHtml(t.id)}" data-task-assign-zone="${escapeHtml(t.zone || 'Task Forest')}" data-task-hero-id="all" aria-pressed="${isAllKids ? 'true' : 'false'}" class="admin-task-hero-chip min-h-[36px] px-3 py-1.5 rounded-full text-[11px] font-headline font-black inline-flex items-center gap-1 transition-colors cursor-pointer ${isAllKids ? activeCardChipClass : inactiveCardChipClass}">
+                              ${isAllKids ? renderIcon('check', { className: 'text-sm' }) : ''}
+                              <span>All Kids</span>
+                            </button>
+                            ${heroes.map((h) => {
+                              const isAssigned = !isAllKids && assignedIds.includes(h.id);
+                              return `
+                              <button type="button" data-task-assign-id="${escapeHtml(t.id)}" data-task-assign-zone="${escapeHtml(t.zone || 'Task Forest')}" data-task-hero-id="${escapeHtml(h.id)}" aria-pressed="${isAssigned ? 'true' : 'false'}" class="admin-task-hero-chip min-h-[36px] px-3 py-1.5 rounded-full text-[11px] font-headline font-black inline-flex items-center gap-1 transition-colors cursor-pointer ${isAssigned ? activeCardChipClass : inactiveCardChipClass}">
+                                ${isAssigned ? renderIcon('check', { className: 'text-sm' }) : ''}
+                                <span>${escapeHtml(formatTaskHeroLabel(h))}</span>
+                              </button>`;
+                            }).join('')}
+                          </div>`}
+
+                      <div class="flex items-center gap-2 text-[11px] font-black flex-wrap">
+                        <label class="flex items-center gap-1 bg-surface-container-high px-2 py-1 rounded-lg border border-surface-container-highest" title="Habit Token Reward (Auto-awarded)">
+                          <span class="text-secondary text-xs" aria-hidden="true">🪙</span>
+                          <span class="text-[10px] text-on-surface-variant font-bold"><span class="sr-only">${escapeHtml(t.title)} </span>Tokens:</span>
+                          <input type="number" min="0" max="500" value="${escapeHtml(t.id === 'toothbrush_adventure_battle' && state.parentSettings?.toothbrushBattleTokens !== undefined ? state.parentSettings.toothbrushBattleTokens : (t.coins || 0))}" data-task-id="${escapeHtml(t.id)}" data-task-zone="${escapeHtml(t.zone || 'Task Forest')}" class="task-tokens-input w-12 bg-transparent text-secondary font-black text-[11px] text-center border-b border-secondary/40 focus:border-secondary" />
+                        </label>
+                        <label class="flex items-center gap-1 bg-surface-container-high px-2 py-1 rounded-lg border border-surface-container-highest" title="Points (Requires Parent Approval)">
+                          <span class="text-tertiary text-xs" aria-hidden="true">⭐</span>
+                          <span class="text-[10px] text-on-surface-variant font-bold"><span class="sr-only">${escapeHtml(t.title)} </span>Points:</span>
+                          <input type="number" min="0" max="500" value="${escapeHtml(t.id === 'toothbrush_adventure_battle' && state.parentSettings?.toothbrushBattlePoints !== undefined ? state.parentSettings.toothbrushBattlePoints : (t.points || 0))}" data-task-id="${escapeHtml(t.id)}" data-task-zone="${escapeHtml(t.zone || 'Task Forest')}" class="task-points-input w-12 bg-transparent text-tertiary font-black text-[11px] text-center border-b border-tertiary/40 focus:border-tertiary" />
+                        </label>
+                      </div>
+                    </div>
                   </div>
                 `;
                 })
                 .join('')}
             </div>
-          </div>
+          </div>`;
+          })()}
         </section>
       `
           : ''
@@ -2312,7 +2653,7 @@ export function renderParentPortalView() {
                 aria-label="Ask AI Data Assistant"
                 autocomplete="off"
                 placeholder="Ask about routines, screen balance, streaks, or pending chores..."
-                class="flex-1 bg-surface-container-high border border-surface-container-highest focus:border-primary focus:ring-1 focus:ring-primary rounded-2xl px-4 py-3 text-xs sm:text-sm text-on-surface placeholder:text-on-surface-variant/60 font-semibold transition-all"
+                class="flex-1 bg-surface-container-high border border-surface-container-highest focus:border-primary focus:ring-1 focus:ring-primary rounded-2xl px-4 py-3 text-xs sm:text-sm text-on-surface placeholder-muted-accessible font-semibold transition-all"
               />
               <button
                 type="submit"
@@ -2733,9 +3074,13 @@ function renderAddParentModal() {
               label: 'Parent Email Address *',
               labelClass: 'block text-xs font-black text-on-surface-variant uppercase mb-1',
               wrapperClass: null,
-              controlHtml: `<input type="email" id="new-parent-email" placeholder="e.g. parent@family.com" class="w-full bg-surface-container-high border-2 border-surface-container-highest rounded-xl px-4 py-3 text-sm font-bold text-inverse-surface focus:border-secondary" />`
+              invalid: Boolean(addParentError),
+              errorId: 'add-parent-error',
+              describedBy: 'new-parent-email-hint',
+              required: true,
+              controlHtml: `<input type="email" id="new-parent-email" placeholder="e.g. parent@family.com" class="w-full bg-surface-container-high border-2 ${addParentError ? 'border-error' : 'border-surface-container-highest focus:border-secondary'} rounded-xl px-4 py-3 text-sm font-bold text-inverse-surface" />`
             })}
-            <span class="text-[10px] text-on-surface-variant font-medium mt-1 block">Used for automatic Google Sign-In discovery and adult authorization permissions</span>
+            <span id="new-parent-email-hint" class="text-[10px] text-on-surface-variant font-medium mt-1 block">Used for automatic Google Sign-In discovery and adult authorization permissions</span>
           </div>
 
           ${renderFormField({
@@ -2774,30 +3119,37 @@ function renderAddKidModal() {
   if (!isAddKidModalOpen) return '';
   return `
     <div id="add-kid-modal-backdrop" class="fixed inset-0 bg-[#09141e]/85 backdrop-blur-md z-50 flex items-center justify-center p-4 animate-fade-in select-none">
-      <div class="bg-surface-container border-4 border-primary rounded-4xl p-6 max-w-lg w-full card-shadow-lg flex flex-col gap-4 max-h-[90vh] overflow-y-auto">
+      <div class="bg-surface-container border-4 border-primary rounded-4xl p-6 max-w-2xl w-full card-shadow-lg flex flex-col gap-4 max-h-[90vh] overflow-y-auto">
         
         <div class="flex justify-between items-center border-b-2 border-surface-container-highest pb-3">
           <div class="flex items-center gap-2">
             ${renderIcon('person_add', { className: 'text-primary text-2xl' })}
             <h2 class="font-headline text-xl font-black text-inverse-surface">Add New Adventurer</h2>
           </div>
-          ${renderIconButton({ icon: 'close', label: 'Close Add Kid Modal', id: 'add-kid-modal-close-btn', className: 'text-on-surface-variant hover:text-error text-2xl p-1' })}
+          ${renderIconButton({ icon: 'close', label: 'Close Add New Adventurer modal', id: 'add-kid-modal-close-btn', className: 'text-on-surface-variant hover:text-error text-2xl p-1' })}
         </div>
 
         <div class="flex flex-col gap-4">
-          ${renderFormField({
-            id: 'new-kid-name',
-            label: "Child's Name",
-            labelClass: 'block text-xs font-black text-on-surface-variant uppercase mb-1',
-            controlHtml: `<input type="text" id="new-kid-name" placeholder="e.g. Liam, Leo, Noah" class="w-full bg-surface-container-high border-2 border-surface-container-highest rounded-xl px-4 py-3 text-sm font-bold text-inverse-surface focus:border-primary" />`
-          })}
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              ${renderFormField({
+                id: 'new-kid-name',
+                label: "Child's Name",
+                labelClass: 'block text-xs font-black text-on-surface-variant uppercase mb-1',
+                wrapperClass: null,
+                required: true,
+                controlHtml: `<input type="text" id="new-kid-name" value="${escapeHtml(addKidNameDraft)}" placeholder="e.g. Liam, Leo, Noah" class="w-full bg-surface-container-high border-2 border-surface-container-highest rounded-xl px-4 py-3 text-sm font-bold text-inverse-surface focus:border-primary" />`
+              })}
+              <p id="new-kid-name-error" role="alert" class="text-xs text-error font-bold mt-1 hidden"></p>
+            </div>
 
-          ${renderFormField({
-            id: 'new-kid-role',
-            label: 'Adventurer Title / Role',
-            labelClass: 'block text-xs font-black text-on-surface-variant uppercase mb-1',
-            controlHtml: `<input type="text" id="new-kid-role" placeholder="e.g. Dragon Explorer, Cyber Knight" value="Dragon Explorer" class="w-full bg-surface-container-high border-2 border-surface-container-highest rounded-xl px-4 py-3 text-sm font-bold text-inverse-surface focus:border-primary" />`
-          })}
+            ${renderFormField({
+              id: 'new-kid-role',
+              label: 'Adventurer Title / Role',
+              labelClass: 'block text-xs font-black text-on-surface-variant uppercase mb-1',
+              controlHtml: `<input type="text" id="new-kid-role" placeholder="e.g. Dragon Explorer, Cyber Knight" value="${escapeHtml(addKidRoleDraft)}" class="w-full bg-surface-container-high border-2 border-surface-container-highest rounded-xl px-4 py-3 text-sm font-bold text-inverse-surface focus:border-primary" />`
+            })}
+          </div>
 
           <!-- Photo Upload Option -->
           <div class="flex items-center gap-3 p-3 bg-surface-container-high rounded-2xl border-2 border-surface-container-highest">
@@ -2822,8 +3174,8 @@ function renderAddKidModal() {
           </div>
 
           <div>
-            <label class="block text-xs font-black text-on-surface-variant uppercase mb-1">Or Select 3D Preset Avatar</label>
-            <div class="grid grid-cols-4 gap-2.5">
+            <span class="block text-xs font-black text-on-surface-variant uppercase mb-1">Or Select 3D Preset Avatar</span>
+            <div class="grid grid-cols-4 sm:grid-cols-5 gap-2.5">
               ${KID_AVATARS.map((av) => `
                 <button type="button" data-avatar-id="${escapeHtml(av.id)}" data-avatar-url="${escapeHtml(safeImageUrl(av.url))}" class="new-kid-avatar-choice rounded-2xl p-1.5 border-3 transition-all flex flex-col items-center gap-1 ${selectedAvatarUrl === av.url ? 'border-primary bg-primary/20 scale-102 ring-2 ring-primary' : 'border-surface-container-highest bg-surface-container-high hover:border-primary/50'}">
                   ${renderAccessibleImage({
@@ -2838,25 +3190,20 @@ function renderAddKidModal() {
             <input type="hidden" id="new-kid-avatar-val" value="${escapeHtml(safeImageUrl(selectedAvatarUrl, KID_AVATARS[0].url))}" />
           </div>
 
-          <div>
-            <label class="block text-xs font-black text-on-surface-variant uppercase mb-1">Learning Difficulty Level (Quest Map Games)</label>
-            <div class="grid grid-cols-3 gap-2">
-              <label class="flex flex-col items-center justify-center p-2.5 rounded-xl border-2 border-surface-container-highest bg-surface-container-high cursor-pointer text-center new-diff-choice-label hover:border-primary/60">
-                <input type="radio" name="new-kid-diff" value="easy" class="hidden" />
-                <span class="text-xs font-black text-primary">🟢 Easy</span>
-                <span class="text-[9px] text-on-surface-variant font-bold">Age 3–4 (Voice)</span>
-              </label>
-              <label class="flex flex-col items-center justify-center p-2.5 rounded-xl border-2 border-secondary bg-secondary/15 cursor-pointer text-center new-diff-choice-label">
-                <input type="radio" name="new-kid-diff" value="medium" class="hidden" checked />
-                <span class="text-xs font-black text-secondary">🟡 Medium</span>
-                <span class="text-[9px] text-on-surface-variant font-bold">Age 5–6 (Reading)</span>
-              </label>
-              <label class="flex flex-col items-center justify-center p-2.5 rounded-xl border-2 border-surface-container-highest bg-surface-container-high cursor-pointer text-center new-diff-choice-label hover:border-error/60">
-                <input type="radio" name="new-kid-diff" value="hard" class="hidden" />
-                <span class="text-xs font-black text-error">🔵 Hard</span>
-                <span class="text-[9px] text-on-surface-variant font-bold">Age 7–9 (Math)</span>
-              </label>
-            </div>
+          <!-- Shared Hero Personalization Panel (Tier, Reading Level, Focus Habits, Interests) -->
+          <div class="p-4 rounded-2xl bg-surface-container-low/60 border border-outline-variant/60">
+            ${renderHeroPersonalizationPanel({
+              idPrefix: 'add-kid',
+              gameDifficulty: addKidPersonalizationDraft.gameDifficulty,
+              readingLevel: addKidPersonalizationDraft.readingLevel,
+              readingLevelCustomized: addKidPersonalizationDraft.readingLevelCustomized,
+              focusHabits: addKidPersonalizationDraft.focusHabits,
+              interests: addKidPersonalizationDraft.interests,
+              showCustomInterestInput: addKidPersonalizationDraft.showCustomInterestInput,
+              customInterestDraft: addKidPersonalizationDraft.customInterestDraft,
+              showStarterQuestsPreview: false,
+              layout: 'stacked'
+            })}
           </div>
 
           <div class="grid grid-cols-2 gap-3">
@@ -2864,22 +3211,22 @@ function renderAddKidModal() {
               id: 'new-kid-coins',
               label: 'Starting Tokens 🪙',
               labelClass: 'block text-xs font-black text-on-surface-variant uppercase mb-1',
-              controlHtml: `<input type="number" id="new-kid-coins" value="50" min="0" class="w-full bg-surface-container-high border-2 border-surface-container-highest rounded-xl px-4 py-2.5 text-sm font-bold text-secondary focus:border-secondary" />`
+              controlHtml: `<input type="number" id="new-kid-coins" value="${escapeHtml(addKidCoinsDraft)}" min="0" class="w-full bg-surface-container-high border-2 border-surface-container-highest rounded-xl px-4 py-2.5 text-sm font-bold text-secondary focus:border-secondary" />`
             })}
             ${renderFormField({
               id: 'new-kid-points',
               label: 'Starting Points ⭐',
               labelClass: 'block text-xs font-black text-on-surface-variant uppercase mb-1',
-              controlHtml: `<input type="number" id="new-kid-points" value="0" min="0" class="w-full bg-surface-container-high border-2 border-surface-container-highest rounded-xl px-4 py-2.5 text-sm font-bold text-tertiary focus:border-tertiary" />`
+              controlHtml: `<input type="number" id="new-kid-points" value="${escapeHtml(addKidPointsDraft)}" min="0" class="w-full bg-surface-container-high border-2 border-surface-container-highest rounded-xl px-4 py-2.5 text-sm font-bold text-tertiary focus:border-tertiary" />`
             })}
           </div>
         </div>
 
         <div class="flex gap-2.5 pt-3 border-t border-surface-container-highest">
-          <button id="add-kid-cancel-btn" class="flex-1 bg-surface-container-high hover:bg-surface-bright text-inverse-surface font-headline text-xs font-black py-3 rounded-xl border border-surface-container-highest chunky-btn-sm active:scale-95">
+          <button type="button" id="add-kid-cancel-btn" class="flex-1 bg-surface-container-high hover:bg-surface-bright text-inverse-surface font-headline text-xs font-black py-3 rounded-xl border border-surface-container-highest chunky-btn-sm active:scale-95">
             Cancel
           </button>
-          <button id="add-kid-submit-btn" class="flex-1 bg-primary text-on-primary font-headline text-xs font-black py-3 rounded-xl chunky-btn border-primary-container shadow-sm hover:brightness-110 active:scale-95">
+          <button type="button" id="add-kid-submit-btn" class="flex-1 bg-primary text-on-primary font-headline text-xs font-black py-3 rounded-xl chunky-btn border-primary-container shadow-sm hover:brightness-110 active:scale-95">
             Create Adventurer
           </button>
         </div>
@@ -2957,26 +3304,33 @@ function renderEditKidModal() {
             <input type="hidden" id="edit-kid-avatar-val" value="${escapeHtml(safeImageUrl(editingKid.avatar, KID_AVATARS[0].url))}" />
           </div>
 
-          <div>
-            <label class="block text-xs font-black text-on-surface-variant uppercase mb-1">Learning Difficulty Level</label>
-            <div class="grid grid-cols-3 gap-2">
-              <label class="flex flex-col items-center justify-center p-2.5 rounded-xl border-2 cursor-pointer text-center edit-diff-choice-label ${editingKid.gameDifficulty === 'easy' ? 'border-primary bg-primary/20 text-primary' : 'border-surface-container-highest bg-surface-container-high text-on-surface-variant'}">
-                <input type="radio" name="edit-kid-diff" value="easy" class="hidden" ${editingKid.gameDifficulty === 'easy' ? 'checked' : ''} />
-                <span class="text-xs font-black">🟢 Easy</span>
-                <span class="text-[9px] font-bold">Age 3–4 (Voice)</span>
-              </label>
-              <label class="flex flex-col items-center justify-center p-2.5 rounded-xl border-2 cursor-pointer text-center edit-diff-choice-label ${editingKid.gameDifficulty === 'medium' ? 'border-secondary bg-secondary/20 text-secondary' : 'border-surface-container-highest bg-surface-container-high text-on-surface-variant'}">
-                <input type="radio" name="edit-kid-diff" value="medium" class="hidden" ${editingKid.gameDifficulty === 'medium' ? 'checked' : ''} />
-                <span class="text-xs font-black">🟡 Medium</span>
-                <span class="text-[9px] font-bold">Age 5–6 (Reading)</span>
-              </label>
-              <label class="flex flex-col items-center justify-center p-2.5 rounded-xl border-2 cursor-pointer text-center edit-diff-choice-label ${editingKid.gameDifficulty === 'hard' ? 'border-error bg-error/20 text-error' : 'border-surface-container-highest bg-surface-container-high text-on-surface-variant'}">
-                <input type="radio" name="edit-kid-diff" value="hard" class="hidden" ${editingKid.gameDifficulty === 'hard' ? 'checked' : ''} />
-                <span class="text-xs font-black">🔵 Hard</span>
-                <span class="text-[9px] font-bold">Age 7–9 (Math)</span>
-              </label>
-            </div>
-          </div>
+          ${renderRadioCardGroup({
+            name: 'edit-kid-diff',
+            legend: 'Learning Difficulty Level',
+            legendClass: 'block text-xs font-black text-on-surface-variant uppercase mb-1',
+            groupClass: 'grid grid-cols-3 gap-2',
+            selectedValue: editingKid.gameDifficulty || 'medium',
+            options: [
+              {
+                value: 'easy',
+                checked: editingKid.gameDifficulty === 'easy',
+                labelClass: `flex flex-col items-center justify-center p-2.5 rounded-xl border-2 cursor-pointer text-center edit-diff-choice-label ${editingKid.gameDifficulty === 'easy' ? 'border-primary bg-primary/20 text-primary' : 'border-surface-container-highest bg-surface-container-high text-on-surface-variant'}`,
+                contentHtml: `<span class="text-xs font-black">🟢 Easy</span><span class="text-[9px] font-bold">Age 3–4 (Voice)</span>`
+              },
+              {
+                value: 'medium',
+                checked: editingKid.gameDifficulty === 'medium',
+                labelClass: `flex flex-col items-center justify-center p-2.5 rounded-xl border-2 cursor-pointer text-center edit-diff-choice-label ${editingKid.gameDifficulty === 'medium' ? 'border-secondary bg-secondary/20 text-secondary' : 'border-surface-container-highest bg-surface-container-high text-on-surface-variant'}`,
+                contentHtml: `<span class="text-xs font-black">🟡 Medium</span><span class="text-[9px] font-bold">Age 5–6 (Reading)</span>`
+              },
+              {
+                value: 'hard',
+                checked: editingKid.gameDifficulty === 'hard',
+                labelClass: `flex flex-col items-center justify-center p-2.5 rounded-xl border-2 cursor-pointer text-center edit-diff-choice-label ${editingKid.gameDifficulty === 'hard' ? 'border-error bg-error/20 text-error' : 'border-surface-container-highest bg-surface-container-high text-on-surface-variant'}`,
+                contentHtml: `<span class="text-xs font-black">🔵 Hard</span><span class="text-[9px] font-bold">Age 7–9 (Math)</span>`
+              }
+            ]
+          })}
 
           <div class="grid grid-cols-3 gap-3">
             ${renderFormField({
@@ -3000,22 +3354,25 @@ function renderEditKidModal() {
           </div>
 
           <!-- Per-Child Reading Level -->
-          <div>
-            <label class="block text-xs font-black text-on-surface-variant uppercase mb-1">Reading Level</label>
-            <div class="grid grid-cols-3 gap-2">
-              ${READING_LEVEL_OPTIONS.map((lvl) => {
-                const currentReading = sanitizeReadingLevel(editingKid.readingLevel);
+          ${(() => {
+            const currentReading = sanitizeReadingLevel(editingKid.readingLevel);
+            return renderRadioCardGroup({
+              name: 'edit-kid-reading',
+              legend: 'Reading Level',
+              legendClass: 'block text-xs font-black text-on-surface-variant uppercase mb-1',
+              groupClass: 'grid grid-cols-3 gap-2',
+              selectedValue: currentReading,
+              options: READING_LEVEL_OPTIONS.map((lvl) => {
                 const checked = currentReading === lvl.id;
-                return `
-                  <label class="flex flex-col items-center justify-center p-2.5 rounded-xl border-2 cursor-pointer text-center edit-reading-choice-label ${checked ? 'border-primary bg-primary/20 text-primary' : 'border-surface-container-highest bg-surface-container-high text-on-surface-variant'}">
-                    <input type="radio" name="edit-kid-reading" value="${lvl.id}" class="hidden" ${checked ? 'checked' : ''} />
-                    <span class="text-xs font-black">${lvl.label}</span>
-                    <span class="text-[9px] font-bold">${lvl.shortDesc}</span>
-                  </label>
-                `;
-              }).join('')}
-            </div>
-          </div>
+                return {
+                  value: lvl.id,
+                  checked,
+                  labelClass: `flex flex-col items-center justify-center p-2.5 rounded-xl border-2 cursor-pointer text-center edit-reading-choice-label ${checked ? 'border-primary bg-primary/20 text-primary' : 'border-surface-container-highest bg-surface-container-high text-on-surface-variant'}`,
+                  contentHtml: `<span class="text-xs font-black">${escapeHtml(lvl.label)}</span><span class="text-[9px] font-bold">${escapeHtml(lvl.shortDesc)}</span>`
+                };
+              })
+            });
+          })()}
 
           <!-- Per-Child Focus Habits (Rex Coaching) -->
           <div>
@@ -3049,11 +3406,11 @@ function renderEditKidModal() {
               <label for="edit-kid-add-interest-input" class="block text-xs font-black text-on-surface-variant uppercase">Adventure Interests</label>
               <span class="text-[10px] font-bold text-on-surface-variant">Max ${MAX_HERO_INTERESTS} tags (${MAX_HERO_INTEREST_LENGTH} chars)</span>
             </div>
-            <div class="flex flex-wrap gap-1.5 mb-2" id="edit-kid-interests-container">
+            <div class="flex flex-wrap gap-3 mb-2" id="edit-kid-interests-container">
               ${sanitizeInterests(editingKid.interests).map((tag) => `
-                <span class="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-surface-container-high border border-surface-container-highest text-xs font-bold text-inverse-surface">
+                <span class="inline-flex items-center gap-1 pl-2.5 pr-1 py-1 rounded-full bg-surface-container-high border border-surface-container-highest text-xs font-bold text-inverse-surface">
                   <span>${escapeHtml(tag)}</span>
-                  <button type="button" class="edit-kid-remove-interest-btn text-on-surface-variant hover:text-error leading-none" data-interest="${escapeHtml(tag)}" aria-label="Remove ${escapeHtml(tag)}">×</button>
+                  <button type="button" class="edit-kid-remove-interest-btn touch-target-min touch-target-expand text-on-surface-variant hover:text-error leading-none rounded-full cursor-pointer" data-interest="${escapeHtml(tag)}" aria-label="Remove ${escapeHtml(tag)}">×</button>
                 </span>
               `).join('')}
             </div>
@@ -3068,6 +3425,9 @@ function renderEditKidModal() {
               <button type="button" id="edit-kid-add-interest-btn" class="px-3.5 py-2 rounded-xl bg-surface-container-high hover:bg-surface-bright border border-surface-container-highest text-xs font-black text-inverse-surface">Add</button>
             </div>
           </div>
+
+          <!-- Per-Child AI Story Look (Character Sheet & QA Check) -->
+          ${renderParentStorySheet(editingKid)}
         </div>
 
         <div class="flex gap-2.5 pt-3 border-t border-surface-container-highest">
@@ -3215,20 +3575,25 @@ export function attachParentPortalListeners() {
         Sound.hit();
         const errMsg = res.error || 'Could not update PIN.';
         const errEl = document.getElementById('pin-save-error');
-        if (errEl) {
-          errEl.textContent = errMsg;
-          errEl.classList.remove('hidden');
-        }
+        setFieldError(settingPinInput, errEl, errMsg);
         announceStatus(errMsg, { politeness: 'assertive' });
         return;
       }
       Sound.fanfare();
       const input = document.getElementById('parent-setting-pin-input');
-      if (input) input.value = '';
+      if (input) {
+        input.value = '';
+        setFieldError(input, document.getElementById('pin-save-error'), '');
+      }
       // Saving may have re-rendered the panel: flashFeedback looks the element up again.
       flashFeedback('pin-save-feedback', `✓ PIN ${savedLabel()}`);
     };
     savePinBtn.addEventListener('click', submitPin);
+    settingPinInput.addEventListener('input', () => {
+      if (settingPinInput.getAttribute?.('aria-invalid') === 'true') {
+        setFieldError(settingPinInput, document.getElementById('pin-save-error'), '');
+      }
+    });
     settingPinInput.addEventListener('keydown', (e) => {
       if (e.key === 'Enter') {
         e.preventDefault();
@@ -3577,7 +3942,7 @@ export function attachParentPortalListeners() {
       setTimeout(() => {
         const input = document.getElementById('parent-setting-pin-input');
         if (input) {
-          input.scrollIntoView?.({ behavior: 'smooth', block: 'center' });
+          input.scrollIntoView?.({ behavior: getScrollBehavior(), block: 'center' });
           input.focus();
         }
       }, 60);
@@ -3589,7 +3954,7 @@ export function attachParentPortalListeners() {
     quickSetupAddKidBtn.addEventListener('click', () => {
       setActiveAdminTab('kids');
       isAddKidModalOpen = true;
-      selectedAvatarUrl = KID_AVATARS[0].url;
+      resetAddKidDrafts();
       Sound.click();
       store.notify();
     });
@@ -3953,6 +4318,48 @@ export function attachParentPortalListeners() {
     });
   }
 
+  // AI Story Look (Parent-gated character sheet generator & vision QA check)
+  document.querySelectorAll('[data-story-sheet-draw]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const heroId = btn.getAttribute('data-story-sheet-hero-id');
+      const state = store.getState();
+      const hero = (state.heroes || []).find((h) => h.id === heroId) || state.selectedHero;
+      if (!hero) return;
+      const st = getParentStorySheetState(hero.id);
+      if (st.drawing) return;
+      Sound.click();
+      const look = heroSheetLook(hero, storyPetFor(hero));
+      st.drawing = true;
+      st.failed = false;
+      st.checkFailed = false;
+      store.notify();
+      const image = await ensureCharacterSheet(look, { redraw: Boolean(getCharacterSheet(look)) });
+      st.drawing = false;
+      st.failed = !image;
+      if (image) Sound.fanfare();
+      store.notify();
+    });
+  });
+
+  document.querySelectorAll('[data-story-sheet-check]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const heroId = btn.getAttribute('data-story-sheet-hero-id');
+      const state = store.getState();
+      const hero = (state.heroes || []).find((h) => h.id === heroId) || state.selectedHero;
+      if (!hero) return;
+      const st = getParentStorySheetState(hero.id);
+      if (st.checking || st.drawing) return;
+      Sound.click();
+      st.checking = true;
+      st.checkFailed = false;
+      store.notify();
+      const check = await checkCharacterSheet(heroSheetLook(hero, storyPetFor(hero)), { force: true });
+      st.checking = false;
+      st.checkFailed = !check;
+      store.notify();
+    });
+  });
+
   // 4-PILLAR AI DEVELOPMENTAL REPORTS: Print / Export
   const reportPrintBtn = document.getElementById('report-print-btn');
   if (reportPrintBtn) {
@@ -3961,6 +4368,38 @@ export function attachParentPortalListeners() {
       window.print();
     });
   }
+
+  // TASKS TAB - Form "Assign to Kids" Chips (in-place DOM update to preserve typed draft fields)
+  const syncNewTaskHeroChipUI = () => {
+    const heroesNow = store.getState().heroes || [];
+    const validIds = heroesNow.map((h) => h.id).filter(Boolean);
+    const validSet = new Set(validIds);
+    const selected = newTaskHeroIds.filter((id) => validSet.has(id));
+    const isAll = selected.length === 0 || (validIds.length > 0 && selected.length >= validIds.length);
+    const baseClass = 'new-task-hero-chip min-h-[40px] px-3.5 py-2 rounded-full text-xs font-headline font-black inline-flex items-center gap-1.5 transition-colors cursor-pointer';
+    const activeClass = `${baseClass} bg-primary text-on-primary border border-primary shadow-xs`;
+    const inactiveClass = `${baseClass} bg-surface-container-high border border-surface-container-highest text-on-surface-variant hover:text-inverse-surface hover:border-primary/40`;
+    const heroById = new Map(heroesNow.map((h) => [h.id, h]));
+
+    document.querySelectorAll('.new-task-hero-chip').forEach((chip) => {
+      const chipId = chip.getAttribute('data-new-task-hero-id');
+      const pressed = chipId === 'all' ? isAll : (!isAll && selected.includes(chipId));
+      const label = chipId === 'all' ? 'All Kids' : formatTaskHeroLabel(heroById.get(chipId));
+      chip.setAttribute('aria-pressed', pressed ? 'true' : 'false');
+      chip.className = pressed ? activeClass : inactiveClass;
+      chip.innerHTML = `${pressed ? renderIcon('check', { className: 'text-base' }) : ''}<span>${escapeHtml(label)}</span>`;
+    });
+  };
+
+  document.querySelectorAll('.new-task-hero-chip').forEach((chip) => {
+    chip.addEventListener('click', () => {
+      Sound.click();
+      const clickedId = chip.getAttribute('data-new-task-hero-id');
+      const allHeroIds = (store.getState().heroes || []).map((h) => h.id).filter(Boolean);
+      newTaskHeroIds = computeNextTaskHeroSelection(newTaskHeroIds, clickedId, allHeroIds);
+      syncNewTaskHeroChipUI();
+    });
+  });
 
   // TASKS TAB - Create Task
   const createTaskBtn = document.getElementById('admin-create-task-btn');
@@ -3976,6 +4415,8 @@ export function attachParentPortalListeners() {
       const schoolDaysOnly = document.getElementById('new-task-school-days')?.checked === true;
 
       if (title && title.trim()) {
+        const selectedHeroIds = newTaskHeroIds.length > 0 ? [...newTaskHeroIds] : undefined;
+        newTaskHeroIds = [];
         store.addNewTask({
           title: title.trim(),
           zone: zone || 'Task Forest',
@@ -3984,11 +4425,38 @@ export function attachParentPortalListeners() {
           points: points || 10,
           desc: desc || '',
           icon: icon || 'checklist',
-          schoolDaysOnly
+          schoolDaysOnly,
+          heroIds: selectedHeroIds
         });
       }
     });
   }
+
+  // TASKS TAB - Child Filter Bar
+  document.querySelectorAll('.admin-task-filter-pill').forEach((pill) => {
+    pill.addEventListener('click', () => {
+      Sound.click();
+      activeTaskFilterHeroId = pill.getAttribute('data-task-filter-hero') || 'all';
+      store.notify();
+    });
+  });
+
+  // TASKS TAB - Inline Task Card Assignment Chips
+  document.querySelectorAll('.admin-task-hero-chip').forEach((chip) => {
+    chip.addEventListener('click', () => {
+      Sound.click();
+      const taskId = chip.getAttribute('data-task-assign-id');
+      const zone = chip.getAttribute('data-task-assign-zone') || 'Task Forest';
+      const clickedHeroId = chip.getAttribute('data-task-hero-id');
+      const currentState = store.getState();
+      const allHeroIds = (currentState.heroes || []).map((h) => h.id).filter(Boolean);
+      const list = zone === 'Habit Islands' ? currentState.habitIslands : currentState.taskForest;
+      const task = (Array.isArray(list) ? list : []).find((t) => t && t.id === taskId);
+      if (!task) return;
+      const nextHeroIds = computeNextTaskHeroSelection(task.heroIds || [], clickedHeroId, allHeroIds);
+      store.setTaskHeroIds(taskId, zone, nextHeroIds);
+    });
+  });
 
   document.querySelectorAll('.admin-school-days-btn').forEach((btn) => {
     btn.addEventListener('click', () => {
@@ -4151,7 +4619,7 @@ export function attachParentPortalListeners() {
   if (openAddKidBtn) {
     openAddKidBtn.addEventListener('click', () => {
       isAddKidModalOpen = true;
-      selectedAvatarUrl = KID_AVATARS[0].url;
+      resetAddKidDrafts();
       Sound.click();
       store.notify();
     });
@@ -4225,53 +4693,90 @@ export function attachParentPortalListeners() {
     });
   }
 
-  document.querySelectorAll('.new-diff-choice-label').forEach((label) => {
-    label.addEventListener('click', () => {
-      document.querySelectorAll('.new-diff-choice-label').forEach((l) => {
-        l.classList.remove('border-primary', 'bg-primary/15', 'border-secondary', 'bg-secondary/15', 'border-error', 'bg-error/15');
-        l.classList.add('border-surface-container-highest', 'bg-surface-container-high');
-      });
-      const input = label.querySelector('input');
-      if (input) {
-        input.checked = true;
-        if (input.value === 'easy') label.classList.add('border-primary', 'bg-primary/15');
-        else if (input.value === 'hard') label.classList.add('border-error', 'bg-error/15');
-        else label.classList.add('border-secondary', 'bg-secondary/15');
+  const newKidNameInput = document.getElementById('new-kid-name');
+  if (newKidNameInput) {
+    newKidNameInput.addEventListener('input', (e) => {
+      addKidNameDraft = e.target.value;
+      if (newKidNameInput.getAttribute?.('aria-invalid') === 'true') {
+        setFieldError(newKidNameInput, document.getElementById('new-kid-name-error'), '');
       }
-      Sound.click();
     });
-  });
+  }
+
+  const newKidRoleInput = document.getElementById('new-kid-role');
+  if (newKidRoleInput) {
+    newKidRoleInput.addEventListener('input', (e) => {
+      addKidRoleDraft = e.target.value;
+    });
+  }
+
+  const newKidCoinsInput = document.getElementById('new-kid-coins');
+  if (newKidCoinsInput) {
+    newKidCoinsInput.addEventListener('input', (e) => {
+      addKidCoinsDraft = e.target.value;
+    });
+  }
+
+  const newKidPointsInput = document.getElementById('new-kid-points');
+  if (newKidPointsInput) {
+    newKidPointsInput.addEventListener('input', (e) => {
+      addKidPointsDraft = e.target.value;
+    });
+  }
+
+  if (isAddKidModalOpen) {
+    attachHeroPersonalizationPanelListeners({
+      idPrefix: 'add-kid',
+      draft: addKidPersonalizationDraft,
+      onChange: () => store.notify()
+    });
+  }
 
   const submitAddKidBtn = document.getElementById('add-kid-submit-btn');
   if (submitAddKidBtn) {
     submitAddKidBtn.addEventListener('click', () => {
-      const name = document.getElementById('new-kid-name')?.value;
-      const role = document.getElementById('new-kid-role')?.value;
+      const name = document.getElementById('new-kid-name')?.value ?? addKidNameDraft;
+      const role = document.getElementById('new-kid-role')?.value ?? addKidRoleDraft;
       const avatar = safeImageUrl(document.getElementById('new-kid-avatar-val')?.value || selectedAvatarUrl, KID_AVATARS[0].url);
-      const diffInput = document.querySelector('input[name="new-kid-diff"]:checked');
-      const diff = diffInput ? diffInput.value : 'medium';
-      const coins = parseInt(document.getElementById('new-kid-coins')?.value || '50', 10);
-      const points = parseInt(document.getElementById('new-kid-points')?.value || '0', 10);
+      const diff = addKidPersonalizationDraft.gameDifficulty || 'medium';
+      const readingLevel = sanitizeReadingLevel(
+        addKidPersonalizationDraft.readingLevel,
+        mapDifficultyToReadingLevel(diff)
+      );
+      const focusHabits = sanitizeFocusHabits(addKidPersonalizationDraft.focusHabits);
+      const interests = sanitizeInterests(addKidPersonalizationDraft.interests);
+      const coins = parseInt(document.getElementById('new-kid-coins')?.value || addKidCoinsDraft || '50', 10);
+      const points = parseInt(document.getElementById('new-kid-points')?.value || addKidPointsDraft || '0', 10);
 
       if (!name || !name.trim()) {
         const input = document.getElementById('new-kid-name');
+        const errEl = document.getElementById('new-kid-name-error');
+        setFieldError(input, errEl, "Please enter your child's name.");
         if (input) {
-          input.classList.add('border-error');
           input.focus();
         }
         return;
       }
+
+      setFieldError(document.getElementById('new-kid-name'), document.getElementById('new-kid-name-error'), '');
 
       store.addHero({
         name: name.trim(),
         role: role ? role.trim() : 'Dragon Explorer',
         avatar,
         gameDifficulty: diff,
+        readingLevel,
+        focusHabits,
+        interests,
+        hasCompletedOnboarding: true,
         coins,
-        points
+        points,
+        onboardingStage: 'first_quest',
+        switchToHero: false
       });
 
       isAddKidModalOpen = false;
+      resetAddKidDrafts();
       store.notify();
     });
   }
@@ -4358,15 +4863,15 @@ export function attachParentPortalListeners() {
     });
   }
 
-  document.querySelectorAll('.edit-diff-choice-label').forEach((label) => {
-    label.addEventListener('click', () => {
+  document.querySelectorAll('input[name="edit-kid-diff"]').forEach((input) => {
+    input.addEventListener('change', () => {
+      if (!input.checked) return;
       document.querySelectorAll('.edit-diff-choice-label').forEach((l) => {
         l.classList.remove('border-primary', 'bg-primary/20', 'text-primary', 'border-secondary', 'bg-secondary/20', 'text-secondary', 'border-error', 'bg-error/20', 'text-error');
         l.classList.add('border-surface-container-highest', 'bg-surface-container-high', 'text-on-surface-variant');
       });
-      const input = label.querySelector('input');
-      if (input) {
-        input.checked = true;
+      const label = input.closest?.('.edit-diff-choice-label') || input.parentElement;
+      if (label?.classList) {
         if (input.value === 'easy') label.classList.add('border-primary', 'bg-primary/20', 'text-primary');
         else if (input.value === 'hard') label.classList.add('border-error', 'bg-error/20', 'text-error');
         else label.classList.add('border-secondary', 'bg-secondary/20', 'text-secondary');
@@ -4376,16 +4881,16 @@ export function attachParentPortalListeners() {
     });
   });
 
-  document.querySelectorAll('.edit-reading-choice-label').forEach((label) => {
-    label.addEventListener('click', () => {
+  document.querySelectorAll('input[name="edit-kid-reading"]').forEach((input) => {
+    input.addEventListener('change', () => {
+      if (!input.checked) return;
       document.querySelectorAll('.edit-reading-choice-label').forEach((l) => {
         l.classList.remove('border-primary', 'bg-primary/20', 'text-primary');
         l.classList.add('border-surface-container-highest', 'bg-surface-container-high', 'text-on-surface-variant');
       });
-      const input = label.querySelector('input');
-      if (input) {
-        input.checked = true;
-        if (editingKid) editingKid.readingLevel = sanitizeReadingLevel(input.value);
+      const label = input.closest?.('.edit-reading-choice-label') || input.parentElement;
+      if (editingKid) editingKid.readingLevel = sanitizeReadingLevel(input.value);
+      if (label?.classList) {
         label.classList.add('border-primary', 'bg-primary/20', 'text-primary');
         label.classList.remove('border-surface-container-highest', 'bg-surface-container-high', 'text-on-surface-variant');
       }
@@ -4594,7 +5099,7 @@ export function attachParentPortalListeners() {
         ${renderIcon('sync', { className: 'text-sm animate-spin' })}
         Verifying...
       `;
-      const res = await firestoreSync.syncNow();
+      const res = await firestoreSync.syncNow({ force: true });
       syncNowBtn.disabled = false;
 
       if (res && res.verified) {
@@ -4827,6 +5332,16 @@ export function attachParentPortalListeners() {
         }, 2000);
       }
       announceStatus('Instructions copied', { politeness: 'polite' });
+    });
+  }
+
+  const newParentEmailInput = document.getElementById('new-parent-email');
+  if (newParentEmailInput) {
+    newParentEmailInput.addEventListener('input', () => {
+      if (addParentError || newParentEmailInput.getAttribute?.('aria-invalid') === 'true') {
+        addParentError = '';
+        setFieldError(newParentEmailInput, document.getElementById('add-parent-error'), '');
+      }
     });
   }
 
@@ -5227,7 +5742,7 @@ export function attachParentPortalListeners() {
         setTimeout(() => {
           const target = document.querySelector(`[data-approve-id="${id}"]`)?.closest('.card-shadow') || document.querySelector(`[data-approve-id="${id}"]`);
           if (target) {
-            target.scrollIntoView({ behavior: 'smooth', block: 'center' });
+            target.scrollIntoView({ behavior: getScrollBehavior(), block: 'center' });
             target.classList.add('ring-4', 'ring-primary', 'bg-primary/20', 'animate-pulse');
             setTimeout(() => target.classList.remove('ring-4', 'ring-primary', 'bg-primary/20', 'animate-pulse'), 3000);
           }
@@ -5238,7 +5753,7 @@ export function attachParentPortalListeners() {
       if (type === 'habit' || type === 'task') {
         const inTable = document.querySelector(`[data-log-task-id="${id}"]`) || document.querySelector(`[data-log-id="${id}"]`);
         if (inTable) {
-          inTable.scrollIntoView({ behavior: 'smooth', block: 'center' });
+          inTable.scrollIntoView({ behavior: getScrollBehavior(), block: 'center' });
           inTable.classList.add('ring-4', 'ring-primary', 'bg-primary/20', 'animate-pulse');
           setTimeout(() => inTable.classList.remove('ring-4', 'ring-primary', 'bg-primary/20', 'animate-pulse'), 3000);
           return;
@@ -5248,7 +5763,7 @@ export function attachParentPortalListeners() {
         setTimeout(() => {
           const target = document.querySelector(`[data-task-id="${id}"]`) || document.getElementById(`task-card-${id}`);
           if (target) {
-            target.scrollIntoView({ behavior: 'smooth', block: 'center' });
+            target.scrollIntoView({ behavior: getScrollBehavior(), block: 'center' });
             target.classList.add('ring-4', 'ring-primary', 'bg-primary/20', 'animate-pulse');
             setTimeout(() => target.classList.remove('ring-4', 'ring-primary', 'bg-primary/20', 'animate-pulse'), 3000);
           }
@@ -5259,7 +5774,7 @@ export function attachParentPortalListeners() {
       if (type === 'log') {
         const inTable = document.getElementById(`log-row-${id}`) || document.querySelector(`[data-log-id="${id}"]`);
         if (inTable) {
-          inTable.scrollIntoView({ behavior: 'smooth', block: 'center' });
+          inTable.scrollIntoView({ behavior: getScrollBehavior(), block: 'center' });
           inTable.classList.add('ring-4', 'ring-primary', 'bg-primary/20', 'animate-pulse');
           setTimeout(() => inTable.classList.remove('ring-4', 'ring-primary', 'bg-primary/20', 'animate-pulse'), 3000);
         }
@@ -5314,7 +5829,8 @@ export function attachParentPortalListeners() {
 /**
  * Two-tap confirmation for destructive buttons (no browser dialogs). The
  * first tap arms the button and changes its label; a second tap within
- * `windowMs` runs the action. The button disarms itself after the window.
+ * the household-scaled window runs the action. Supports inline Cancel,
+ * Escape to disarm, Extended (10x), and Off (stays armed until confirmed/canceled).
  */
 export function attachTwoTapConfirm(btn, action, { windowMs = 4000, armedLabel = 'Tap again to confirm', armedHtml = null, armedTitle = null } = {}) {
   if (!btn) return;
@@ -5325,17 +5841,89 @@ export function attachTwoTapConfirm(btn, action, { windowMs = 4000, armedLabel =
   const originalHtml = armedHtml ? btn.innerHTML : null;
   const originalTitle = btn.getAttribute ? btn.getAttribute('title') : null;
   let timer = null;
+  let cancelBtn = null;
+  let escapeHandler = null;
+
   const setArmedView = (armed) => {
     if (labelEl) labelEl.textContent = armed ? armedLabel : originalLabel;
     else btn.innerHTML = armed ? armedHtml : originalHtml;
     if (armedTitle && btn.setAttribute) btn.setAttribute('title', armed ? armedTitle : (originalTitle || ''));
   };
-  const disarm = () => {
-    if (timer) clearTimeout(timer);
-    timer = null;
+
+  const removeCancelControl = () => {
+    if (cancelBtn) {
+      const cancelParent = cancelBtn.parentNode || cancelBtn.parentElement;
+      if (typeof cancelBtn.remove === 'function') {
+        cancelBtn.remove();
+      } else if (cancelParent && typeof cancelParent.removeChild === 'function') {
+        cancelParent.removeChild(cancelBtn);
+      }
+      cancelBtn = null;
+    }
+    if (escapeHandler) {
+      if (typeof document !== 'undefined' && typeof document.removeEventListener === 'function') {
+        document.removeEventListener('keydown', escapeHandler);
+      }
+      if (typeof btn.removeEventListener === 'function') {
+        btn.removeEventListener('keydown', escapeHandler);
+      }
+      escapeHandler = null;
+    }
+  };
+
+  const disarm = ({ canceled = false } = {}) => {
+    if (timer) {
+      timer.cancel();
+      timer = null;
+    }
+    removeCancelControl();
     delete btn.dataset.confirmArmed;
     setArmedView(false);
+    if (canceled) {
+      announceStatus('Confirmation canceled.', { politeness: 'polite' });
+      if (typeof btn.focus === 'function') btn.focus();
+    }
   };
+
+  const mountCancelControl = () => {
+    removeCancelControl();
+    escapeHandler = (e) => {
+      if (e && e.key === 'Escape' && btn.dataset.confirmArmed === '1') {
+        if (typeof e.preventDefault === 'function') e.preventDefault();
+        if (typeof e.stopPropagation === 'function') e.stopPropagation();
+        disarm({ canceled: true });
+      }
+    };
+    if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
+      document.addEventListener('keydown', escapeHandler);
+    }
+    if (typeof btn.addEventListener === 'function') {
+      btn.addEventListener('keydown', escapeHandler);
+    }
+
+    const parent = btn.parentNode || btn.parentElement;
+    if (typeof document !== 'undefined' && typeof document.createElement === 'function' && parent) {
+      cancelBtn = document.createElement('button');
+      cancelBtn.type = 'button';
+      cancelBtn.setAttribute('data-confirm-cancel', '1');
+      cancelBtn.setAttribute('aria-label', 'Cancel confirmation');
+      cancelBtn.className = 'inline-flex items-center justify-center min-h-[44px] min-w-[44px] px-3 py-1.5 rounded-xl bg-surface-container-highest hover:bg-surface-bright text-on-surface border border-outline-variant font-headline text-xs font-black focus-visible:ring-2 focus-visible:ring-tertiary cursor-pointer';
+      cancelBtn.textContent = 'Cancel';
+      cancelBtn.addEventListener('click', (e) => {
+        if (typeof e.preventDefault === 'function') e.preventDefault();
+        if (typeof e.stopPropagation === 'function') e.stopPropagation();
+        disarm({ canceled: true });
+      });
+      if (typeof btn.insertAdjacentElement === 'function') {
+        btn.insertAdjacentElement('afterend', cancelBtn);
+      } else if (typeof parent.insertBefore === 'function') {
+        parent.insertBefore(cancelBtn, btn.nextSibling || null);
+      } else if (typeof parent.appendChild === 'function') {
+        parent.appendChild(cancelBtn);
+      }
+    }
+  };
+
   btn.addEventListener('click', () => {
     if (btn.dataset.confirmArmed === '1') {
       disarm();
@@ -5344,7 +5932,17 @@ export function attachTwoTapConfirm(btn, action, { windowMs = 4000, armedLabel =
     }
     btn.dataset.confirmArmed = '1';
     setArmedView(true);
-    timer = setTimeout(disarm, windowMs);
+    mountCancelControl();
+    announceStatus('Action armed. Activate again to confirm, or press Cancel or Escape.', { politeness: 'polite' });
+
+    const timerMode = store.getTimerMode?.() || store.getParentSetting?.('timerMode') || 'standard';
+    timer = createAdjustableTimer({
+      durationMs: windowMs,
+      timerMode,
+      warnAtMs: 0,
+      onExpire: () => disarm()
+    });
+    timer.start();
   });
 }
 
