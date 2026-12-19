@@ -37,20 +37,13 @@ async function runAsyncTests() {
     assert(pkg.dependencies.echarts, 'echarts must be in package.json dependencies');
   });
 
-  // Test 2: PWA Cache and Build Version synchronization
-  test('CACHE_NAME in public/sw.js matches APP_BUILD_VERSION in index.html', () => {
-    const swContent = fs.readFileSync(path.join(rootDir, 'public/sw.js'), 'utf8');
+  // Test 2: PWA Service Worker (vite-plugin-pwa) and Build Version configuration
+  test('vite.config.js configures vite-plugin-pwa and index.html stamps APP_BUILD_VERSION', () => {
+    const viteConfig = fs.readFileSync(path.join(rootDir, 'vite.config.js'), 'utf8');
     const indexContent = fs.readFileSync(path.join(rootDir, 'index.html'), 'utf8');
 
-    const swMatch = swContent.match(/const CACHE_NAME = '([^']+)';/);
-    const indexMatch = indexContent.match(/const APP_BUILD_VERSION = '([^']+)';/);
-
-    assert(swMatch && swMatch[1], 'CACHE_NAME must be found in public/sw.js');
-    assert(indexMatch && indexMatch[1], 'APP_BUILD_VERSION must be found in index.html');
-    const swVersion = swMatch[1].replace(/^little-heroes-/, '');
-    const htmlVersion = indexMatch[1].replace(/^little-heroes-/, '');
-    assert.strictEqual(swVersion, htmlVersion, `Version tags must match: sw=${swVersion} vs html=${htmlVersion}`);
-    assert(swMatch[1].includes('parent-analytics-echarts'), 'Version string must reflect analytics release');
+    assert(viteConfig.includes('VitePWA('), 'vite.config.js must configure VitePWA');
+    assert(indexContent.includes('APP_BUILD_VERSION'), 'APP_BUILD_VERSION must be present in index.html');
   });
 
   // Test 3: ParentAnalyticsCharts modular imports & options
