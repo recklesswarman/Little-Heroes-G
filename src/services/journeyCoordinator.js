@@ -309,10 +309,21 @@ export function isJourneyWaypointCompletedToday(storeOrState, waypointId, heroId
   return rec.completedWaypointIds.includes(waypointId);
 }
 
-function isWaypointCompletedForHero(storeOrState, wp, heroId, todayStr) {
+function isWaypointCompletedForHero(storeOrState, wp, heroId, todayStr, todayStatus = null) {
   if (!wp) return false;
   if (isJourneyWaypointCompletedToday(storeOrState, wp.id, heroId, todayStr)) {
     return true;
+  }
+  if (
+    todayStatus &&
+    typeof todayStatus.getCompletionsToday === 'function' &&
+    (!todayStr || !todayStatus.todayStr || todayStatus.todayStr === todayStr) &&
+    (!heroId || !todayStatus.heroId || todayStatus.heroId === heroId)
+  ) {
+    return (
+      todayStatus.getCompletionsToday(wp.choreKey).length > 0 ||
+      (wp.id && wp.id !== wp.choreKey && todayStatus.getCompletionsToday(wp.id).length > 0)
+    );
   }
   if (storeOrState && typeof storeOrState.getTaskCompletionsToday === 'function') {
     if (storeOrState.getTaskCompletionsToday(wp.choreKey, heroId).length > 0) {
@@ -440,19 +451,43 @@ export function recordJourneyCompletion(storeInstance, event = {}) {
  * Returns hero-scoped daily story highlights (completed habits, AI Spark Quests,
  * learning games, and completed map stops) for bedtimeStoryService.buildChildStoryContext.
  */
-export function getDailyStoryHighlights(storeOrState, heroId = null, dayKeyStr = null) {
+export function getDailyStoryHighlights(storeOrState, heroId = null, dayKeyStr = null, todayStatus = null) {
   const state = resolveState(storeOrState);
   const hero = resolveHero(storeOrState, heroId);
   const effectiveHeroId = hero?.id || 'hero_1';
   const todayStr = dayKeyStr || getLocalDayKey(new Date(), storeOrState);
   const dayRec = getHeroJourneyDayRecord(storeOrState, effectiveHeroId, todayStr);
 
-  const logsToday = (state.taskCompletionLogs || []).filter((log) => {
-    if (!log || log.status === 'rejected') return false;
-    if (log.category === 'companion_exploration' || String(log.taskId || '').startsWith('expedition_')) return false;
-    if (effectiveHeroId && log.heroId !== effectiveHeroId) return false;
-    return getLocalDayKey(log.completedAt || log.timestamp, storeOrState) === todayStr;
-  });
+  const effectiveTodayStatus = (
+    todayStatus &&
+    typeof todayStatus.getCompletionsToday === 'function' &&
+    (!todayStr || !todayStatus.todayStr || todayStatus.todayStr === todayStr) &&
+    (!effectiveHeroId || !todayStatus.heroId || todayStatus.heroId === effectiveHeroId)
+  )
+    ? todayStatus
+    : (!dayKeyStr && typeof storeOrState?.getTodayTaskStatusSnapshot === 'function'
+        ? storeOrState.getTodayTaskStatusSnapshot(effectiveHeroId)
+        : null);
+
+  const useSnapshot = Boolean(
+    effectiveTodayStatus &&
+    typeof effectiveTodayStatus.getCompletionsToday === 'function' &&
+    (!todayStr || !effectiveTodayStatus.todayStr || effectiveTodayStatus.todayStr === todayStr) &&
+    (!effectiveHeroId || !effectiveTodayStatus.heroId || effectiveTodayStatus.heroId === effectiveHeroId)
+  );
+
+  const logsToday = useSnapshot
+    ? effectiveTodayStatus.getCompletionsToday().filter((log) => {
+        if (!log || log.status === 'rejected') return false;
+        if (log.category === 'companion_exploration' || String(log.taskId || '').startsWith('expedition_')) return false;
+        return true;
+      })
+    : (state.taskCompletionLogs || []).filter((log) => {
+        if (!log || log.status === 'rejected') return false;
+        if (log.category === 'companion_exploration' || String(log.taskId || '').startsWith('expedition_')) return false;
+        if (effectiveHeroId && log.heroId !== effectiveHeroId) return false;
+        return getLocalDayKey(log.completedAt || log.timestamp, storeOrState) === todayStr;
+      });
 
   const completedHabits = [];
   const aiSparkQuests = [];
@@ -482,7 +517,7 @@ export function getDailyStoryHighlights(storeOrState, heroId = null, dayKeyStr =
   });
 
   const completedMapStops = getPathOfValorWaypoints()
-    .filter((wp) => isWaypointCompletedForHero(storeOrState, wp, effectiveHeroId, todayStr))
+    .filter((wp) => isWaypointCompletedForHero(storeOrState, wp, effectiveHeroId, todayStr, useSnapshot ? effectiveTodayStatus : null))
     .map((wp) => wp.title);
 
   const allHighlights = Array.from(
@@ -821,13 +856,24 @@ export function getDailyJourneySnapshot(storeOrState, options = {}) {
   const todayStr = getLocalDayKey(now, storeOrState);
   const activePhase = getActiveTimePhase(now, options.phaseOverride || null);
   const activePet = resolveActivePet(storeOrState, hero);
+  const providedTodayStatus = options.todayStatus;
+  const todayStatus = (
+    providedTodayStatus &&
+    typeof providedTodayStatus.getCompletionsToday === 'function' &&
+    (!providedTodayStatus.todayStr || providedTodayStatus.todayStr === todayStr) &&
+    (!providedTodayStatus.heroId || providedTodayStatus.heroId === heroId)
+  )
+    ? providedTodayStatus
+    : (typeof storeOrState?.getTodayTaskStatusSnapshot === 'function'
+        ? storeOrState.getTodayTaskStatusSnapshot(heroId, now)
+        : null);
 
   const allWaypoints = getPathOfValorWaypoints();
   const phases = JOURNEY_PHASES.map((p) => {
     const biome = getBiomeForPhase(p.id);
     const waypoints = allWaypoints.filter((wp) => wp.category === p.id);
     const completedCount = waypoints.filter((wp) =>
-      isWaypointCompletedForHero(storeOrState, wp, heroId, todayStr)
+      isWaypointCompletedForHero(storeOrState, wp, heroId, todayStr, todayStatus)
     ).length;
     const isCompleted = waypoints.length > 0 && completedCount >= waypoints.length;
     const isActive = p.id === activePhase.id;
@@ -845,7 +891,7 @@ export function getDailyJourneySnapshot(storeOrState, options = {}) {
   // Determine the single primary Next Adventure for the active phase
   const phaseWaypoints = allWaypoints.filter((wp) => wp.category === activePhase.id);
   const nextPhaseWaypoint = phaseWaypoints.find(
-    (wp) => !isWaypointCompletedForHero(storeOrState, wp, heroId, todayStr)
+    (wp) => !isWaypointCompletedForHero(storeOrState, wp, heroId, todayStr, todayStatus)
   );
 
   const aiQuests = typeof storeOrState?.getAiQuests === 'function'
@@ -853,6 +899,9 @@ export function getDailyJourneySnapshot(storeOrState, options = {}) {
     : (state.heroAiQuestsMap?.[heroId] || state.aiQuests || []);
   const uncompletedAiQuest = aiQuests.find((q) => {
     if (!q || q.completed) return false;
+    if (todayStatus) {
+      return todayStatus.getCompletionsToday(q.id).length === 0;
+    }
     if (typeof storeOrState?.getTaskCompletionsToday === 'function') {
       return storeOrState.getTaskCompletionsToday(q.id, heroId).length === 0;
     }
@@ -956,7 +1005,7 @@ export function getDailyJourneySnapshot(storeOrState, options = {}) {
   }
 
   const completedStopsCount = allWaypoints.filter((wp) =>
-    isWaypointCompletedForHero(storeOrState, wp, heroId, todayStr)
+    isWaypointCompletedForHero(storeOrState, wp, heroId, todayStr, todayStatus)
   ).length;
 
   const currentPhaseInfo = phases.find((p) => p.isActive) || phases[0];
@@ -978,7 +1027,7 @@ export function getDailyJourneySnapshot(storeOrState, options = {}) {
     aiQuests,
     completedStopsCount,
     totalStopsCount: allWaypoints.length,
-    storyHighlights: getDailyStoryHighlights(storeOrState, heroId, todayStr)
+    storyHighlights: getDailyStoryHighlights(storeOrState, heroId, todayStr, todayStatus)
   };
 }
 
@@ -1212,12 +1261,18 @@ export function renderDashboardAiSparkQuestsSection({
   aiStatus = 'idle',
   hasOfflineAiQuests = false,
   isEveningOrBedtime = false,
-  recoveryBannerHtml = ''
+  recoveryBannerHtml = '',
+  todayStatus = null
 }) {
   const safeNum = (v) => {
     const n = Number(v);
     return Number.isFinite(n) ? n : 0;
   };
+  const effectiveTodayStatus = todayStatus || (
+    typeof store?.getTodayTaskStatusSnapshot === 'function'
+      ? store.getTodayTaskStatusSnapshot(hero?.id)
+      : null
+  );
   const isGeneratingAi = aiStatus === 'loading';
   const isAiError = aiStatus === 'error';
   return `
@@ -1256,8 +1311,8 @@ export function renderDashboardAiSparkQuestsSection({
         `) : `
           <div class="grid grid-cols-1 md:grid-cols-2 gap-3.5 w-full min-w-0">
             ${aiQuests.map((q) => {
-              const isPending = store.isTaskPendingApproval(q.id, hero.id);
-              const completionsToday = store.getTaskCompletionsToday(q.id, hero.id);
+              const isPending = effectiveTodayStatus ? effectiveTodayStatus.isPending(q.id) : store.isTaskPendingApproval(q.id, hero.id);
+              const completionsToday = effectiveTodayStatus ? effectiveTodayStatus.getCompletionsToday(q.id) : store.getTaskCompletionsToday(q.id, hero.id);
               const isCompleted = q.completed || completionsToday.length > 0;
 
               let btnClass = 'tactile-check-ready';

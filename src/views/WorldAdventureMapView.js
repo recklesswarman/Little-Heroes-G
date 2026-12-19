@@ -53,7 +53,7 @@ import { STANDARD_DESCRIPTIONS } from '../data/gradeLevelSkillsData.js';
 import { geminiLiveService } from '../services/geminiLiveService.js';
 import { renderRexAvatarSvg } from '../components/LiveRexWidget.js';
 import { voicePrompts } from '../utils/voicePrompts.js';
-import confetti from 'canvas-confetti';
+import { safeConfetti as confetti } from '../utils/safeConfetti.js';
 import { renderReadAlongPanel, attachReadAlongPanel, stopReadAlong } from './readAlongPanel.js';
 import { renderIcon, renderIconButton } from '../utils/icon.js';
 
@@ -64,16 +64,38 @@ let activeChallengeSet = null;
 let activeAdaptiveSession = null;
 let selectedModalWaypoint = null;
 let selectedModalLandmark = null;
+let sessionHeroId = null;
+let quizAdvanceTimeout = null;
+
+function clearQuizAdvanceTimeout() {
+  if (quizAdvanceTimeout) {
+    clearTimeout(quizAdvanceTimeout);
+    quizAdvanceTimeout = null;
+  }
+}
+
+export function abandonSession() {
+  stopReadAlong();
+  clearQuizAdvanceTimeout();
+  activeMiniGame = null;
+  currentMiniGameIdx = 0;
+  activeChallengeSet = null;
+  activeAdaptiveSession = null;
+  selectedModalWaypoint = null;
+  selectedModalLandmark = null;
+  sessionHeroId = null;
+}
+
+export function resetSession(reason = 'reset') {
+  abandonSession();
+  if (reason === 'hero_switch' && store.state) {
+    store.state.selectedAdventureGameId = null;
+  }
+}
 
 if (typeof store.onHeroSwitch === 'function') {
   store.onHeroSwitch(() => {
-    stopReadAlong();
-    activeMiniGame = null;
-    currentMiniGameIdx = 0;
-    activeChallengeSet = null;
-    activeAdaptiveSession = null;
-    selectedModalWaypoint = null;
-    selectedModalLandmark = null;
+    resetSession('hero_switch');
   });
 }
 
@@ -98,8 +120,11 @@ export function renderWorldAdventureMapView() {
     const requestedGame = ADVENTURE_GAMES.find((g) => g.id === state.selectedAdventureGameId);
     store.state.selectedAdventureGameId = null;
     if (requestedGame) {
+      stopReadAlong();
+      clearQuizAdvanceTimeout();
       activeMiniGame = requestedGame;
       currentMiniGameIdx = 0;
+      sessionHeroId = hero?.id || null;
       const effectiveDiff = store.getEffectiveDifficulty(hero?.id, getDomainForGame(requestedGame));
       activeAdaptiveSession = createAdaptiveGameSession(
         requestedGame,
@@ -195,6 +220,10 @@ export function renderWorldAdventureMapView() {
     `;
   }
 
+  const todayStatus = typeof store.getTodayTaskStatusSnapshot === 'function'
+    ? store.getTodayTaskStatusSnapshot(hero?.id)
+    : null;
+
   // 2. MASTER DUAL-TAB VIEW: Today's Path vs 3D Adventure Island
   return `
     <div class="max-w-5xl mx-auto px-4 pt-4 pb-32 flex flex-col gap-5 animate-fade-in select-none">
@@ -278,13 +307,13 @@ export function renderWorldAdventureMapView() {
       })}
 
       <!-- TAB 1: TODAY'S PATH (SEQUENTIAL ROUTINE TRAIL) -->
-      ${activeTab === 'path' ? renderTodaysPathTab(hero, activePet, mapState, dynamicWaypoints) : ''}
+      ${activeTab === 'path' ? renderTodaysPathTab(hero, activePet, mapState, dynamicWaypoints, todayStatus) : ''}
 
       <!-- TAB 2: 3D ADVENTURE ISLAND (360 TURNTABLE SANDBOX) -->
       ${activeTab === 'island' ? renderIslandSandboxTab(hero, activePet, mapState, timeOfDay) : ''}
 
       <!-- WAYPOINT DETAIL MODAL (WHEN A STOP IS CLICKED) -->
-      ${selectedModalWaypoint ? renderWaypointModal(selectedModalWaypoint, hero) : ''}
+      ${selectedModalWaypoint ? renderWaypointModal(selectedModalWaypoint, hero, todayStatus) : ''}
 
       <!-- CUSTOM LANDMARK DETAIL MODAL (WHEN A LANDMARK IS CLICKED) -->
       ${selectedModalLandmark ? renderLandmarkModal(selectedModalLandmark, hero) : ''}
@@ -522,11 +551,13 @@ function renderSourceTag(wp) {
   return tags.join(' ');
 }
 
-function renderTodaysPathTab(hero, activePet, mapState, waypoints = []) {
+function renderTodaysPathTab(hero, activePet, mapState, waypoints = [], todayStatus = null) {
   const totalStops = waypoints.length;
-  const nextWaypoint = waypoints.find(w => !isWaypointDone(w, hero)) || null;
+  const nextWaypoint = waypoints.find(w => !isWaypointDone(w, hero, todayStatus)) || null;
   const isAllClear = totalStops === 0 || !nextWaypoint;
-  const nextNeedsRedo = nextWaypoint && store.isTaskNeedsRedo ? store.isTaskNeedsRedo(nextWaypoint.choreKey, hero?.id) : false;
+  const nextNeedsRedo = nextWaypoint
+    ? (todayStatus ? todayStatus.isNeedsRedo(nextWaypoint.choreKey) : (store.isTaskNeedsRedo ? store.isTaskNeedsRedo(nextWaypoint.choreKey, hero?.id) : false))
+    : false;
 
   const bannerHtml = isAllClear
     ? `
@@ -624,8 +655,10 @@ function renderTodaysPathTab(hero, activePet, mapState, waypoints = []) {
       ${totalStops > 0 ? `
       <div class="grid grid-cols-1 md:grid-cols-2 gap-3.5">
         ${waypoints.map((wp) => {
-          const isDone = isWaypointDone(wp, hero);
-          const needsRedo = store.isTaskNeedsRedo ? store.isTaskNeedsRedo(wp.choreKey, hero?.id) : false;
+          const isDone = isWaypointDone(wp, hero, todayStatus);
+          const needsRedo = todayStatus
+            ? todayStatus.isNeedsRedo(wp.choreKey)
+            : (store.isTaskNeedsRedo ? store.isTaskNeedsRedo(wp.choreKey, hero?.id) : false);
           const rewards = (store.getWaypointRewards ? store.getWaypointRewards(wp.id, hero) : null) || {
             coins: wp.rewardCoins,
             points: wp.rewardPoints ?? Math.round(wp.rewardCoins / 2),
@@ -753,34 +786,71 @@ function renderIslandSandboxTab(hero, activePet, mapState, timeOfDay) {
       <!-- MAIN 3D FLOATING ISLAND CANVAS VIEWPORT -->
       <div class="relative bg-surface-container-lowest rounded-4xl border-4 border-surface-container-highest shadow-[0_16px_0_0_#030910] min-h-[560px] overflow-hidden flex flex-col justify-between">
         
-        <canvas id="world-adventure-canvas" class="w-full h-[560px] block cursor-grab active:cursor-grabbing touch-none select-none"></canvas>
+        <canvas id="world-adventure-canvas" tabindex="0" role="application" aria-label="3D Adventure Island map. Use Arrow keys to orbit and tilt, Plus and Minus to zoom, Bracket or N and P keys to cycle targets, Enter or Space to activate, and R or 0 to reset view." class="w-full h-[560px] block cursor-grab active:cursor-grabbing touch-none select-none focus-visible:ring-2 focus-visible:ring-cyan-400"></canvas>
 
         <!-- FLOATING OVERLAY HINTS -->
-        <div class="absolute top-4 left-4 pointer-events-none bg-[#09141e]/85 backdrop-blur-md px-3.5 py-2 rounded-2xl border border-surface-container-highest text-xs text-slate-300 font-bold flex items-center gap-2 shadow-sm">
-          <span class="text-primary-container animate-pulse">●</span>
-          <span>Drag to orbit 360° • Pinch to zoom • Tap landmarks & props!</span>
+        <div class="absolute top-4 left-4 pointer-events-none bg-[#0b1320]/90 backdrop-blur-md px-3.5 py-2 rounded-full border border-slate-700/80 text-xs text-slate-200 font-bold flex items-center gap-2 shadow-lg max-w-[calc(100%-240px)]">
+          <span class="w-2 h-2 rounded-full bg-emerald-400 shrink-0 animate-pulse"></span>
+          <span>Arrow keys or buttons to orbit • + / - to zoom • Pick props below</span>
         </div>
 
-        <!-- BOTTOM TOY-BOX STATS STRIP -->
-        <div class="absolute bottom-4 left-4 right-4 bg-[#09141e]/90 backdrop-blur-md p-3 rounded-2xl border-2 border-surface-container-highest flex flex-wrap items-center justify-between gap-3 shadow-lg">
-          <div class="flex items-center gap-3.5 text-xs font-black flex-wrap">
-            <span class="text-primary-container flex items-center gap-1">
-              🍎 ${interactions.applesHarvested} Apples
-            </span>
-            <span class="text-[#00d2d3] flex items-center gap-1">
-              🐟 ${interactions.waterfallSplashes} Splashes
-            </span>
-            <span class="text-[#ffb961] flex items-center gap-1">
-              🎵 ${interactions.chimesPlayed} Chimes
-            </span>
-            <span class="text-white flex items-center gap-1 bg-[#1a3850] px-2.5 py-0.5 rounded-lg border border-primary/40">
-              🏰 ${customLandmarks.length} Landmarks
-            </span>
+        <!-- DOCKED TOP-RIGHT 3D CAMERA CONTROL PAD (WCAG 2.2 SC 2.1.1, 2.5.1, 2.5.7) -->
+        <div id="island-camera-control-card" role="group" aria-label="3D island camera controls" class="absolute top-4 right-4 z-20 bg-[#0d1523]/95 border border-cyan-500/40 rounded-2xl p-2 backdrop-blur-md shadow-xl flex items-center gap-2">
+          <!-- Directional Orbit & Tilt Pad -->
+          <div class="grid grid-cols-3 gap-1">
+            <div></div>
+            <button id="island-cam-tilt-up" type="button" aria-label="Tilt Up" title="Tilt Up (Arrow Up)" class="min-w-[44px] min-h-[44px] rounded-lg bg-[#142033] hover:bg-[#1b2c45] border border-cyan-500/35 flex items-center justify-center text-cyan-300 transition-colors active:scale-95 focus-visible:ring-2 focus-visible:ring-cyan-400 focus-visible:ring-offset-1 focus-visible:ring-offset-[#0d1523] cursor-pointer">
+              <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2.4" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 15l7-7 7 7" stroke-linecap="round" stroke-linejoin="round"></path></svg>
+            </button>
+            <div></div>
+            <button id="island-cam-orbit-left" type="button" aria-label="Orbit Left" title="Orbit Left (Arrow Left)" class="min-w-[44px] min-h-[44px] rounded-lg bg-[#142033] hover:bg-[#1b2c45] border border-cyan-500/35 flex items-center justify-center text-cyan-300 transition-colors active:scale-95 focus-visible:ring-2 focus-visible:ring-cyan-400 focus-visible:ring-offset-1 focus-visible:ring-offset-[#0d1523] cursor-pointer">
+              <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2.4" viewBox="0 0 24 24" aria-hidden="true"><path d="M15 19l-7-7 7-7" stroke-linecap="round" stroke-linejoin="round"></path></svg>
+            </button>
+            <button id="island-cam-tilt-down" type="button" aria-label="Tilt Down" title="Tilt Down (Arrow Down)" class="min-w-[44px] min-h-[44px] rounded-lg bg-[#142033] hover:bg-[#1b2c45] border border-cyan-500/35 flex items-center justify-center text-cyan-300 transition-colors active:scale-95 focus-visible:ring-2 focus-visible:ring-cyan-400 focus-visible:ring-offset-1 focus-visible:ring-offset-[#0d1523] cursor-pointer">
+              <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2.4" viewBox="0 0 24 24" aria-hidden="true"><path d="M19 9l-7 7-7-7" stroke-linecap="round" stroke-linejoin="round"></path></svg>
+            </button>
+            <button id="island-cam-orbit-right" type="button" aria-label="Orbit Right" title="Orbit Right (Arrow Right)" class="min-w-[44px] min-h-[44px] rounded-lg bg-[#142033] hover:bg-[#1b2c45] border border-cyan-500/35 flex items-center justify-center text-cyan-300 transition-colors active:scale-95 focus-visible:ring-2 focus-visible:ring-cyan-400 focus-visible:ring-offset-1 focus-visible:ring-offset-[#0d1523] cursor-pointer">
+              <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2.4" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5l7 7-7 7" stroke-linecap="round" stroke-linejoin="round"></path></svg>
+            </button>
+          </div>
+          <!-- Vertical Divider -->
+          <div class="w-px h-20 bg-cyan-500/25" aria-hidden="true"></div>
+          <!-- Stacked Zoom In (+) and Zoom Out (-) -->
+          <div class="flex flex-col gap-1">
+            <button id="island-cam-zoom-in" type="button" aria-label="Zoom In" title="Zoom In (+)" class="min-w-[44px] min-h-[44px] rounded-lg bg-[#142033] hover:bg-[#1b2c45] border border-cyan-500/35 flex items-center justify-center text-cyan-300 font-black text-lg transition-colors active:scale-95 focus-visible:ring-2 focus-visible:ring-cyan-400 focus-visible:ring-offset-1 focus-visible:ring-offset-[#0d1523] cursor-pointer">
+              +
+            </button>
+            <button id="island-cam-zoom-out" type="button" aria-label="Zoom Out" title="Zoom Out (-)" class="min-w-[44px] min-h-[44px] rounded-lg bg-[#142033] hover:bg-[#1b2c45] border border-cyan-500/35 flex items-center justify-center text-cyan-300 font-black text-lg transition-colors active:scale-95 focus-visible:ring-2 focus-visible:ring-cyan-400 focus-visible:ring-offset-1 focus-visible:ring-offset-[#0d1523] cursor-pointer">
+              −
+            </button>
+          </div>
+        </div>
+
+        <!-- BOTTOM INLINE ISLAND PROP & LANDMARK QUICK-ACTION BAR -->
+        <div id="island-prop-action-bar" role="group" aria-label="Island props and landmarks" class="absolute bottom-3 left-3 right-3 z-20 bg-[#0b121e]/95 backdrop-blur-md px-3 py-2 rounded-2xl border border-slate-700/80 flex flex-wrap items-center justify-between gap-2 shadow-xl">
+          <div class="flex items-center gap-2 text-xs font-black flex-wrap">
+            <button id="island-action-shake-tree" type="button" class="min-h-[44px] inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-emerald-950/90 hover:bg-emerald-900 border border-emerald-500/60 text-emerald-300 transition-colors active:scale-95 focus-visible:ring-2 focus-visible:ring-cyan-400 cursor-pointer">
+              <span aria-hidden="true">🌳</span>
+              <span>Shake Tree · <span id="island-apples-count">${interactions.applesHarvested} Apples</span></span>
+            </button>
+            <button id="island-action-splash-falls" type="button" class="min-h-[44px] inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-cyan-950/90 hover:bg-cyan-900 border border-cyan-500/60 text-cyan-300 transition-colors active:scale-95 focus-visible:ring-2 focus-visible:ring-cyan-400 cursor-pointer">
+              <span aria-hidden="true">💧</span>
+              <span>Splash Falls · <span id="island-splashes-count">${interactions.waterfallSplashes} Splashes</span></span>
+            </button>
+            <button id="island-action-chime-rune" type="button" class="min-h-[44px] inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-amber-950/80 hover:bg-amber-900/90 border border-amber-500/60 text-amber-300 transition-colors active:scale-95 focus-visible:ring-2 focus-visible:ring-cyan-400 cursor-pointer">
+              <span aria-hidden="true">🔔</span>
+              <span>Chime Rune · <span id="island-chimes-count">${interactions.chimesPlayed} Chimes</span></span>
+            </button>
+            <button id="island-action-landmarks" type="button" class="min-h-[44px] inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-slate-800/90 hover:bg-slate-700 border border-emerald-500/60 text-slate-200 transition-colors active:scale-95 focus-visible:ring-2 focus-visible:ring-cyan-400 cursor-pointer">
+              <span aria-hidden="true">🏰</span>
+              <span>${customLandmarks.length} Landmarks</span>
+            </button>
           </div>
 
-          <div class="flex items-center gap-2">
-            <button id="island-inspect-secrets-btn" class="bg-primary/20 text-primary border border-primary/40 px-3 py-1 rounded-xl text-xs font-black hover:bg-primary/30 active:scale-95 transition-all">
-              ★ View 4 Shrines
+          <div class="flex items-center gap-2 ml-auto">
+            <button id="island-inspect-secrets-btn" type="button" class="min-h-[44px] inline-flex items-center gap-1.5 bg-[#131d2e] hover:bg-[#1a283f] text-cyan-300 border border-cyan-500/40 px-3.5 py-1.5 rounded-full text-xs font-black active:scale-95 transition-all focus-visible:ring-2 focus-visible:ring-cyan-400 cursor-pointer">
+              <span aria-hidden="true">★</span>
+              <span>View 4 Shrines</span>
             </button>
           </div>
         </div>
@@ -858,9 +928,11 @@ function renderLandmarkModal(landmark, hero) {
   `;
 }
 
-function renderWaypointModal(wp, hero) {
-  const isDone = isWaypointDone(wp, hero);
-  const needsRedo = store.isTaskNeedsRedo ? store.isTaskNeedsRedo(wp.choreKey, hero?.id) : false;
+function renderWaypointModal(wp, hero, todayStatus = null) {
+  const isDone = isWaypointDone(wp, hero, todayStatus);
+  const needsRedo = todayStatus
+    ? todayStatus.isNeedsRedo(wp.choreKey)
+    : (store.isTaskNeedsRedo ? store.isTaskNeedsRedo(wp.choreKey, hero?.id) : false);
   const rewards = (store.getWaypointRewards ? store.getWaypointRewards(wp.id) : null) || {
     coins: wp.rewardCoins,
     points: Math.round(wp.rewardCoins / 2),
@@ -950,14 +1022,18 @@ function renderWaypointModal(wp, hero) {
   `;
 }
 
-function isWaypointDone(wp, hero) {
+function isWaypointDone(wp, hero, todayStatus = null) {
   // Check if routine/chore for this waypoint is completed today. taskForest
   // is a shared household-level catalog, not per-kid, so its own r.completed
   // flag must never be read here -- it would mark this waypoint "done" for
   // every kid the moment ANY one of them finished it. getTaskCompletionsToday
   // and isJourneyWaypointCompletedToday are both scoped to this specific hero.
   const heroId = hero?.id || store.getState().selectedHero?.id;
-  if (store.getTaskCompletionsToday(wp.choreKey, heroId).length > 0) return true;
+  if (todayStatus) {
+    if (todayStatus.getCompletionsToday(wp.choreKey).length > 0) return true;
+  } else if (store.getTaskCompletionsToday(wp.choreKey, heroId).length > 0) {
+    return true;
+  }
   if (typeof store.isJourneyWaypointCompletedToday === 'function' && store.isJourneyWaypointCompletedToday(wp.id, heroId)) {
     return true;
   }
@@ -1040,6 +1116,51 @@ export function attachWorldAdventureMapListeners() {
       });
     }
 
+    // Docked 3D camera control pad (Orbit, Tilt, Zoom)
+    if (activeCanvasInstance) {
+      document.getElementById('island-cam-orbit-left')?.addEventListener('click', () => {
+        activeCanvasInstance.orbitBy(-0.22);
+      });
+      document.getElementById('island-cam-orbit-right')?.addEventListener('click', () => {
+        activeCanvasInstance.orbitBy(0.22);
+      });
+      document.getElementById('island-cam-tilt-up')?.addEventListener('click', () => {
+        activeCanvasInstance.tiltBy(-0.12);
+      });
+      document.getElementById('island-cam-tilt-down')?.addEventListener('click', () => {
+        activeCanvasInstance.tiltBy(0.12);
+      });
+      document.getElementById('island-cam-zoom-in')?.addEventListener('click', () => {
+        activeCanvasInstance.zoomBy(0.18);
+      });
+      document.getElementById('island-cam-zoom-out')?.addEventListener('click', () => {
+        activeCanvasInstance.zoomBy(-0.18);
+      });
+
+      // Bottom single-pointer prop & landmark action strip
+      document.getElementById('island-action-shake-tree')?.addEventListener('click', () => {
+        activeCanvasInstance.triggerQuickTreeShake();
+        const el = document.getElementById('island-apples-count');
+        const next = (store.getHeroWorldMapProgress?.() || store.getWorldAdventureMapState?.())?.toyBoxInteractions?.applesHarvested;
+        if (el && typeof next === 'number') el.textContent = `${next} Apples`;
+      });
+      document.getElementById('island-action-splash-falls')?.addEventListener('click', () => {
+        activeCanvasInstance.triggerQuickWaterfallSplash();
+        const el = document.getElementById('island-splashes-count');
+        const next = (store.getHeroWorldMapProgress?.() || store.getWorldAdventureMapState?.())?.toyBoxInteractions?.waterfallSplashes;
+        if (el && typeof next === 'number') el.textContent = `${next} Splashes`;
+      });
+      document.getElementById('island-action-chime-rune')?.addEventListener('click', () => {
+        activeCanvasInstance.triggerQuickRuneChime();
+        const el = document.getElementById('island-chimes-count');
+        const next = (store.getHeroWorldMapProgress?.() || store.getWorldAdventureMapState?.())?.toyBoxInteractions?.chimesPlayed;
+        if (el && typeof next === 'number') el.textContent = `${next} Chimes`;
+      });
+      document.getElementById('island-action-landmarks')?.addEventListener('click', () => {
+        activeCanvasInstance.triggerQuickLandmark();
+      });
+    }
+
     // Toggle lullaby button
     const lullabyBtn = document.getElementById('island-toggle-lullaby-btn');
     if (lullabyBtn) {
@@ -1118,7 +1239,10 @@ export function attachWorldAdventureMapListeners() {
       voicePrompts.speak("3, 2, 1, BRUSH!", null, null, { instant: true });
       const hero = store.getState().selectedHero;
       const waypoints = store.getDynamicWaypoints(hero);
-      const nextWaypoint = waypoints.find(w => !isWaypointDone(w, hero)) || waypoints[0];
+      const todayStatus = typeof store.getTodayTaskStatusSnapshot === 'function'
+        ? store.getTodayTaskStatusSnapshot(hero?.id)
+        : null;
+      const nextWaypoint = waypoints.find(w => !isWaypointDone(w, hero, todayStatus)) || waypoints[0];
       if (nextWaypoint?.linkedBossId) {
         store.setSelectedBossId(nextWaypoint.linkedBossId, true);
         store.state.activeWaypointChoreKey = nextWaypoint.choreKey;
@@ -1234,10 +1358,13 @@ export function attachWorldAdventureMapListeners() {
       const game = ADVENTURE_GAMES.find(g => g.id === gId);
       if (game) {
         Sound.click();
+        stopReadAlong();
+        clearQuizAdvanceTimeout();
         const hero = store.getState().selectedHero;
         const effectiveDiff = store.getEffectiveDifficulty(hero?.id, getDomainForGame(game));
         activeMiniGame = game;
         currentMiniGameIdx = 0;
+        sessionHeroId = hero?.id || null;
         activeAdaptiveSession = createAdaptiveGameSession(
           game,
           effectiveDiff,
@@ -1254,6 +1381,8 @@ export function attachWorldAdventureMapListeners() {
   // Read-Along: the child reads a sentence out loud; the panel calls back on misses and passes.
   if (activeMiniGame?.mode === 'read-along') {
     const hero = store.getState().selectedHero;
+    const lockedHeroId = sessionHeroId || hero?.id || null;
+    if (!sessionHeroId && lockedHeroId) sessionHeroId = lockedHeroId;
     const kidDiff = activeAdaptiveSession?.currentTier
       || store.getEffectiveDifficulty(hero?.id, getDomainForGame(activeMiniGame));
     const currentChallenge = activeAdaptiveSession
@@ -1264,34 +1393,38 @@ export function attachWorldAdventureMapListeners() {
       difficulty: kidDiff,
       onResult: (res) => {
         if (!activeMiniGame || !currentChallenge) return;
+        const activeHeroId = store.getState().selectedHero?.id || null;
+        if (lockedHeroId && activeHeroId && activeHeroId !== lockedHeroId) return;
         const skillKey = currentChallenge._skillKey || getSkillKey(activeMiniGame, currentChallenge);
-        const sessionHeroId = activeAdaptiveSession?.heroId || hero?.id || store.getState().selectedHero?.id || null;
+        const targetHeroId = lockedHeroId || activeAdaptiveSession?.heroId || hero?.id || activeHeroId || null;
         if (!res.passed) {
           const miss = activeAdaptiveSession?.recordWrongAnswer();
           if (miss?.steppedDown) {
-            store.recordDomainTierShift(sessionHeroId, getDomainForGame(activeMiniGame), activeAdaptiveSession.currentTier);
+            store.recordDomainTierShift(targetHeroId, getDomainForGame(activeMiniGame), activeAdaptiveSession.currentTier);
           }
-          store.recordSkillAttempt({ skillKey, firstTryCorrect: false, missedCount: 1, heroId: sessionHeroId });
+          store.recordSkillAttempt({ skillKey, firstTryCorrect: false, missedCount: 1, heroId: targetHeroId });
         }
       },
       onPass: (passInfo = {}) => {
         if (!activeMiniGame) return;
+        const activeHeroId = store.getState().selectedHero?.id || null;
+        if (lockedHeroId && activeHeroId && activeHeroId !== lockedHeroId) return;
         const game = activeMiniGame;
-        const sessionHeroId = activeAdaptiveSession?.heroId || hero?.id || store.getState().selectedHero?.id || null;
+        const targetHeroId = lockedHeroId || activeAdaptiveSession?.heroId || hero?.id || activeHeroId || null;
         if (activeAdaptiveSession) {
           const outcome = activeAdaptiveSession.recordCorrectAnswer();
           if (outcome.promoted) {
-            store.recordDomainTierShift(sessionHeroId, getDomainForGame(game), activeAdaptiveSession.currentTier);
+            store.recordDomainTierShift(targetHeroId, getDomainForGame(game), activeAdaptiveSession.currentTier);
           }
           if (outcome.firstTry || passInfo.firstTry) {
-            store.recordSkillAttempt({ skillKey: outcome.skillKey, firstTryCorrect: true, heroId: sessionHeroId });
+            store.recordSkillAttempt({ skillKey: outcome.skillKey, firstTryCorrect: true, heroId: targetHeroId });
           }
           currentMiniGameIdx = activeAdaptiveSession.index;
           if (!outcome.done) {
             store.notify();
             return;
           }
-          store.recordAdventureGameMastery(game.id, outcome.score, outcome.maxScore, sessionHeroId);
+          store.recordAdventureGameMastery(game.id, outcome.score, outcome.maxScore, targetHeroId);
         } else {
           const challenges = activeChallengeSet || getGameChallenges(game, kidDiff);
           if (currentMiniGameIdx + 1 < challenges.length) {
@@ -1299,14 +1432,17 @@ export function attachWorldAdventureMapListeners() {
             store.notify();
             return;
           }
-          store.recordAdventureGameMastery(game.id, challenges.length, challenges.length, sessionHeroId);
+          store.recordAdventureGameMastery(game.id, challenges.length, challenges.length, targetHeroId);
         }
-        store.awardWorldMapRewards(25, 20, `world_read_along_${game.id || 'realm'}`);
+        const awarded = store.awardWorldMapRewards(25, 20, `world_read_along_${game.id || 'realm'}`, targetHeroId);
         activeMiniGame = null;
         currentMiniGameIdx = 0;
         activeChallengeSet = null;
         activeAdaptiveSession = null;
-        store.showReward('Realm Challenge Cleared!', 'You earned +25 Coins & +20 XP!', 25, 10);
+        sessionHeroId = null;
+        if (awarded !== null) {
+          store.showReward('Realm Challenge Cleared!', 'You earned +25 Coins & +20 XP!', 25, 10);
+        }
       }
     });
   }
@@ -1314,11 +1450,7 @@ export function attachWorldAdventureMapListeners() {
   const exitMiniGameBtn = document.getElementById('world-game-exit-btn');
   if (exitMiniGameBtn) {
     exitMiniGameBtn.addEventListener('click', () => {
-      stopReadAlong();
-      activeMiniGame = null;
-      currentMiniGameIdx = 0;
-      activeChallengeSet = null;
-      activeAdaptiveSession = null;
+      abandonSession();
       store.notify();
     });
   }
@@ -1327,6 +1459,9 @@ export function attachWorldAdventureMapListeners() {
     btn.addEventListener('click', () => {
       if (!activeMiniGame) return;
       const hero = store.getState().selectedHero;
+      const lockedHeroId = sessionHeroId || hero?.id || null;
+      if (!sessionHeroId && lockedHeroId) sessionHeroId = lockedHeroId;
+      if (lockedHeroId && hero?.id && hero.id !== lockedHeroId) return;
       const effectiveDiff = store.getEffectiveDifficulty(hero?.id, getDomainForGame(activeMiniGame));
       if (!activeAdaptiveSession) {
         activeAdaptiveSession = createAdaptiveGameSession(
@@ -1339,7 +1474,7 @@ export function attachWorldAdventureMapListeners() {
         activeChallengeSet = activeAdaptiveSession.queue;
       }
       const sessionSnapshot = activeAdaptiveSession;
-      const sessionHeroId = sessionSnapshot?.heroId || hero?.id || store.getState().selectedHero?.id || null;
+      const targetHeroId = lockedHeroId || sessionSnapshot?.heroId || hero?.id || store.getState().selectedHero?.id || null;
       const challenge = activeAdaptiveSession.getCurrentChallenge();
       const optIdx = parseInt(btn.getAttribute('data-opt-idx'), 10);
       try { geminiLiveService.reportQuestAnswer?.(optIdx === challenge.answer); } catch {}
@@ -1351,40 +1486,47 @@ export function attachWorldAdventureMapListeners() {
 
         const outcome = activeAdaptiveSession.recordCorrectAnswer();
         if (outcome.promoted) {
-          store.recordDomainTierShift(sessionHeroId, getDomainForGame(activeMiniGame), activeAdaptiveSession.currentTier);
+          store.recordDomainTierShift(targetHeroId, getDomainForGame(activeMiniGame), activeAdaptiveSession.currentTier);
         }
         if (outcome.firstTry) {
-          store.recordSkillAttempt({ skillKey: outcome.skillKey, firstTryCorrect: true, heroId: sessionHeroId });
+          store.recordSkillAttempt({ skillKey: outcome.skillKey, firstTryCorrect: true, heroId: targetHeroId });
         }
         currentMiniGameIdx = activeAdaptiveSession.index;
 
-        setTimeout(() => {
+        clearQuizAdvanceTimeout();
+        quizAdvanceTimeout = setTimeout(() => {
+          quizAdvanceTimeout = null;
           if (!activeMiniGame || activeAdaptiveSession !== sessionSnapshot) return;
+          const activeHeroId = store.getState().selectedHero?.id || null;
+          if (targetHeroId && activeHeroId && activeHeroId !== targetHeroId) return;
           if (!outcome.done) {
             store.notify();
           } else {
             const gId = activeMiniGame.id || 'realm';
-            store.recordAdventureGameMastery(gId, outcome.score, outcome.maxScore, sessionHeroId);
-            store.awardWorldMapRewards(25, 20, `world_quiz_${gId}`);
+            store.recordAdventureGameMastery(gId, outcome.score, outcome.maxScore, targetHeroId);
+            const awarded = store.awardWorldMapRewards(25, 20, `world_quiz_${gId}`, targetHeroId);
             activeMiniGame = null;
             currentMiniGameIdx = 0;
             activeChallengeSet = null;
             activeAdaptiveSession = null;
-            store.showReward(
-              'Realm Challenge Cleared!',
-              `First-try score: ${outcome.score}/${outcome.maxScore}! You earned +25 Coins & +20 XP!`,
-              25,
-              10
-            );
+            sessionHeroId = null;
+            if (awarded !== null) {
+              store.showReward(
+                'Realm Challenge Cleared!',
+                `First-try score: ${outcome.score}/${outcome.maxScore}! You earned +25 Coins & +20 XP!`,
+                25,
+                10
+              );
+            }
           }
         }, 450);
       } else {
         Sound.wrongAnswer();
         const miss = activeAdaptiveSession.recordWrongAnswer();
         if (miss?.steppedDown) {
-          store.recordDomainTierShift(sessionHeroId, getDomainForGame(activeMiniGame), activeAdaptiveSession.currentTier);
+          store.recordDomainTierShift(targetHeroId, getDomainForGame(activeMiniGame), activeAdaptiveSession.currentTier);
         }
-        store.recordSkillAttempt({ skillKey: miss.skillKey, firstTryCorrect: false, missedCount: 1, heroId: sessionHeroId });
+        store.recordSkillAttempt({ skillKey: miss.skillKey, firstTryCorrect: false, missedCount: 1, heroId: targetHeroId });
         btn.classList.add('border-amber-400', 'text-amber-300', 'animate-shake');
         if (miss?.hint) {
           announceStatus(`Rex's hint: ${miss.hint}`, { politeness: 'polite' });

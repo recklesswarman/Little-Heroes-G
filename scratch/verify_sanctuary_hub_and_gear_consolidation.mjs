@@ -131,12 +131,14 @@ test('equipping gear in Sanctuary updates equippedPetGearMap with string IDs, re
 });
 
 console.log('\n--- 4. Retired standalone routes redirect to Sanctuary drawers ---');
-test('pet_bath, pet_roster, and pet_locker are retired from viewRegistry and redirect cleanly via store.navigate', () => {
+test('pet_bath, pet_roster, pet_detail, and pet_locker are retired from viewRegistry and redirect cleanly via store.navigate', () => {
   assert.ok(!LAZY_VIEW_KEYS.includes('pet_bath'), 'pet_bath removed from viewRegistry');
   assert.ok(!LAZY_VIEW_KEYS.includes('pet_roster'), 'pet_roster removed from viewRegistry');
+  assert.ok(!LAZY_VIEW_KEYS.includes('pet_detail'), 'pet_detail removed from viewRegistry');
   assert.ok(!LAZY_VIEW_KEYS.includes('pet_locker'), 'pet_locker removed from viewRegistry');
   assert.ok(!existsSync('src/views/PetBathView.js'), 'PetBathView.js deleted');
   assert.ok(!existsSync('src/views/PetRosterView.js'), 'PetRosterView.js deleted');
+  assert.ok(!existsSync('src/views/PetDetailView.js'), 'PetDetailView.js deleted');
   assert.ok(!existsSync('src/views/PetLockerView.js'), 'PetLockerView.js deleted');
 
   store.navigate('pet_bath');
@@ -150,6 +152,10 @@ test('pet_bath, pet_roster, and pet_locker are retired from viewRegistry and red
   store.navigate('pet_locker');
   assert.equal(store.state.activeView, 'pet_sanctuary', 'pet_locker redirects to pet_sanctuary');
   assert.equal(store.getPetSanctuaryState().activeDrawer, 'wardrobe', 'pet_locker opens wardrobe drawer');
+
+  store.navigate('pet_detail');
+  assert.equal(store.state.activeView, 'pet_sanctuary', 'pet_detail redirects to pet_sanctuary');
+  assert.equal(store.getPetSanctuaryState().activeDrawer, 'roster', 'pet_detail opens roster drawer');
 });
 
 console.log('\n--- 5. HeroHQView gear slot navigates directly to Sanctuary wardrobe ---');

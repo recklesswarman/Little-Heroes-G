@@ -203,6 +203,7 @@ async function run() {
     console.log('  ✅ setDoc failure retries with exponential backoff and succeeds');
 
     // 2.2: ensureAuthReady rejection is caught inside try, recorded, and retried
+    firestoreSync.resetSyncedBaseline();
     let authAttempts = 0;
     let setDocCalls = 0;
     firestoreSync.retryDelayMs = 40;
@@ -231,6 +232,7 @@ async function run() {
     console.log('  ✅ ensureAuthReady rejection caught inside try, recorded, and retried');
 
     // 2.3: Quota cooldown schedules automatic retry once cooldown expires
+    firestoreSync.resetSyncedBaseline();
     let quotaTriggered = false;
     let postQuotaPushes = 0;
     firestoreSync._ensureAuthReady = async () => ({ uid: 'test-uid' });
@@ -281,6 +283,7 @@ async function run() {
     const legacyStoredBytes = serializedBytes(legacyStoredDoc);
 
     // Push slimmed payload into the simulated Firestore doc
+    firestoreSync.resetSyncedBaseline();
     let storedDocAfterPush = legacyStoredDoc;
     let pushedPayload = null;
     firestoreSync._setDoc = async (_ref, payload) => {
