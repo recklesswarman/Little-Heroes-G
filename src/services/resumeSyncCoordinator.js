@@ -19,7 +19,7 @@ export function createResumeSyncHandler({
 
   const handleResume = (trigger = 'resume') => {
     const state = typeof getState === 'function' ? getState() : null;
-    if (!state?.isHouseholdConfigured) {
+    if (!state?.isHouseholdConfigured || state?.isPreviewMode) {
       return Promise.resolve(null);
     }
 

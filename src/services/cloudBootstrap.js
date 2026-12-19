@@ -42,7 +42,9 @@ function wireSyncLifecycleListeners(firestoreSync) {
 
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'hidden') {
-      firestoreSync.flushPendingPush();
+      if (!store.getState().isPreviewMode) {
+        firestoreSync.flushPendingPush();
+      }
       return;
     }
     if (document.visibilityState === 'visible') {
@@ -51,7 +53,9 @@ function wireSyncLifecycleListeners(firestoreSync) {
   });
 
   window.addEventListener('pagehide', () => {
-    firestoreSync.flushPendingPush();
+    if (!store.getState().isPreviewMode) {
+      firestoreSync.flushPendingPush();
+    }
   });
 
   window.addEventListener('focus', () => {
@@ -100,7 +104,7 @@ export function bootstrapCloudServices() {
       // Start Real-Time Live Multi-Device Sync ONLY if household is configured
       const state = store.getState();
       const activeHouseholdCode = state.household?.syncCode;
-      if (state.isHouseholdConfigured && activeHouseholdCode) {
+      if (state.isHouseholdConfigured && activeHouseholdCode && !state.isPreviewMode) {
         firestoreSync.startSync(activeHouseholdCode);
       }
 

@@ -3,6 +3,7 @@
 import './setup_mock_env.js';
 import assert from 'node:assert/strict';
 import { readFileSync, existsSync, statSync, readdirSync } from 'node:fs';
+import { gzipSync } from 'node:zlib';
 
 let failures = 0;
 async function test(name, fn) {
@@ -170,6 +171,31 @@ await test('chart options need no ECharts code (plain gradients), so they can be
   const echarts = await mod.loadEcharts();
   assert.equal(typeof echarts.init, 'function', 'the library still loads');
   assert.equal(await mod.loadEcharts(), echarts, 'once');
+});
+
+await test('entry CSS is scoped to startup files and loads without blocking render in dist/index.html', () => {
+  const indexCss = readFileSync('src/styles/index.css', 'utf8');
+  assert.ok(!/@source\s+['"]\.\.\/['"]\s*;/.test(indexCss), "src/styles/index.css must not scan all of src/ via @source '../'");
+  assert.ok(!/will-change:\s*transform/.test(indexCss), 'src/styles/index.css must not set global will-change: transform');
+  const viteCfg = readFileSync('vite.config.js', 'utf8');
+  assert.ok(viteCfg.includes('transformIndexHtml') && viteCfg.includes("order: 'post'"), 'vite.config.js configures post transformIndexHtml for non-blocking entry CSS');
+
+  if (existsSync('dist/index.html') && existsSync('dist/assets')) {
+    const cssFiles = readdirSync('dist/assets').filter((f) => /^index-[A-Za-z0-9_-]+\.css$/.test(f));
+    assert.ok(cssFiles.length >= 1, 'dist/assets/index-*.css exists');
+    const cssBuf = readFileSync(`dist/assets/${cssFiles[0]}`);
+    const gzKb = gzipSync(cssBuf).length / 1024;
+    assert.ok(gzKb <= 20, `dist/assets/${cssFiles[0]} is ${gzKb.toFixed(2)} kB gzip (budget <= 20 kB)`);
+
+    const distHtml = readFileSync('dist/index.html', 'utf8');
+    const withoutNoscript = distHtml.replace(/<noscript>[\s\S]*?<\/noscript>/g, '');
+    const entryLinks = [...withoutNoscript.matchAll(/<link\b[^>]*rel="stylesheet"[^>]*href="[^"]*assets\/index-[^"]+\.css"[^>]*>/g)].map((m) => m[0]);
+    assert.equal(entryLinks.length, 1, 'dist/index.html has one entry CSS link outside <noscript>');
+    assert.ok(entryLinks[0].includes('media="print"'), 'entry CSS link uses media="print"');
+    assert.ok(entryLinks[0].includes("onload=\"this.media='all'\""), 'entry CSS link swaps media on load');
+    assert.match(withoutNoscript, /<link\b[^>]*rel="preload"[^>]*as="style"[^>]*href="[^"]*assets\/index-[^"]+\.css"[^>]*>/, 'entry CSS has preload hint');
+    assert.match(distHtml, /<noscript>\s*<link\b[^>]*rel="stylesheet"[^>]*href="[^"]*assets\/index-[^"]+\.css"[^>]*>\s*<\/noscript>/, 'entry CSS has <noscript> fallback');
+  }
 });
 
 if (failures) { console.error(`\n❌ ${failures} page weight check(s) failed`); process.exit(1); }
