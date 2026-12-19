@@ -2,7 +2,7 @@
 // listeners still live in ParentPortalView.attachParentPortalListeners.
 import { store, KID_AVATARS, UNLIMITED_COMPANION_TURNS, MAX_COMPANION_PHRASES } from '../state/store.js';
 import { escapeHtml } from '../utils/escapeHtml.js';
-import { renderToggleButton, renderToggleGroup, renderTabList } from '../utils/ariaControls.js';
+import { renderToggleButton, renderToggleGroup, renderTabList, renderTabPanel, bindTabList } from '../utils/ariaControls.js';
 import { getBuildLabel } from '../components/TopHeader.js';
 import { renderFormField, renderAccessibleImage } from '../utils/formFieldHelpers.js';
 import { isPasskeySupported, getCurrentRpId } from '../services/passkeyClient.js';
@@ -80,9 +80,13 @@ export function renderSettingsTab({
               content: `${renderIcon(s.icon, { className: 'text-sm' })}${escapeHtml(s.label)}`
             }))
           })}
-          <div id="settings-section-panel" role="tabpanel" aria-labelledby="settings-section-tab-${section}" data-settings-section-panel="${section}" class="flex flex-col gap-6">
-            ${SECTION_RENDERERS[section](ctx)}
-          </div>
+          ${renderTabPanel({
+            id: 'settings-section-panel',
+            labelledBy: `settings-section-tab-${section}`,
+            dataAttrs: { 'data-settings-section-panel': section },
+            className: 'flex flex-col gap-6',
+            content: SECTION_RENDERERS[section](ctx)
+          })}
         </section>
   `;
 }
@@ -1110,18 +1114,16 @@ export function bindSettingsTab({ flashFeedback = null, savedLabel = null, onSec
   if (flashFeedback) feedbackFn = flashFeedback;
   if (savedLabel) savedLabelFn = savedLabel;
 
-  const tabs = document.getElementById('settings-section-tabs');
-  if (tabs) {
-    tabs.querySelectorAll('[data-settings-section]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        const id = btn.getAttribute('data-settings-section');
-        if (!id || id === activeSettingsSection) return;
-        Sound.click();
-        setActiveSettingsSection(id);
-        if (onSectionChange) onSectionChange(id); else store.notify();
-      });
-    });
-  }
+  bindTabList('settings-section-tabs', {
+    tabSelector: '[data-settings-section]',
+    onSelect: (btn) => {
+      const id = btn.getAttribute('data-settings-section');
+      if (!id || id === activeSettingsSection) return;
+      Sound.click();
+      setActiveSettingsSection(id);
+      if (onSectionChange) onSectionChange(id); else store.notify();
+    }
+  });
 
   const phrases = document.getElementById('companion-phrases-section');
   if (phrases) phrases.addEventListener('toggle', () => { phrasesSectionOpen = phrases.open; });
