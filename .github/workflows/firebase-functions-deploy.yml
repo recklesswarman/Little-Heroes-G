@@ -58,7 +58,7 @@ jobs:
 
       - name: Test functions
         working-directory: functions
-        run: npm test
+        run: npm run test:unit
 
       - name: Install ledger function dependencies
         working-directory: functions-ledger
