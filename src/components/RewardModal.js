@@ -5,12 +5,16 @@ import { triggerInteractiveCelebration, closeInteractiveCelebration } from './In
 import { escapeHtml } from '../utils/escapeHtml.js';
 import { safeImageUrl } from '../utils/safeImageUrl.js';
 import { resolvePublicAssetUrl } from '../utils/assetUrl.js';
+import { renderIcon } from '../utils/icon.js';
+import { modalDialogAttrs } from '../utils/modalDialogA11y.js';
+import { createAdjustableTimer, resolveTimerDurationMs } from '../utils/adjustableTimer.js';
+import { renderTimingControls, syncTimingControls, announceStatus } from '../utils/ariaControls.js';
 
 let shaderAnimationId = null;
 
 function generateCelebrationIcon(reward) {
   if (!reward) {
-    return `<span class="material-symbols-outlined text-6xl sm:text-7xl text-primary drop-shadow-[0_4px_12px_rgba(84,233,138,0.5)] z-10" style="font-variation-settings: 'FILL' 1;">military_tech</span>`;
+    return `${renderIcon('military_tech', { className: 'text-6xl sm:text-7xl text-primary drop-shadow-[0_4px_12px_rgba(84,233,138,0.5)] z-10', filled: true })}`;
   }
 
   // 1. If an explicit image URL is provided (e.g. task image, reward image, pet avatar)
@@ -29,9 +33,7 @@ function generateCelebrationIcon(reward) {
         onerror="this.style.display='none'; if(this.nextElementSibling) this.nextElementSibling.style.display='flex';"
       />
       <div class="hidden w-24 h-24 sm:w-28 sm:h-28 rounded-full bg-surface-container-highest/80 border-2 border-primary/40 items-center justify-center shadow-lg z-10 text-primary">
-        <span class="material-symbols-outlined text-6xl sm:text-7xl" style="font-variation-settings: 'FILL' 1;">
-          ${escapeHtml(reward.icon || 'military_tech')}
-        </span>
+        ${renderIcon(reward.icon || 'military_tech', { className: 'text-6xl sm:text-7xl', filled: true })}
       </div>
     `;
   }
@@ -73,9 +75,7 @@ function generateCelebrationIcon(reward) {
 
   return `
     <div class="w-24 h-24 sm:w-28 sm:h-28 rounded-full bg-surface-container-highest/75 border-2 ${isWarning ? 'border-secondary/50' : 'border-primary/50'} flex items-center justify-center shadow-inner z-10 ${iconColor}">
-      <span class="material-symbols-outlined text-5xl sm:text-6xl drop-shadow-[0_4px_16px_${glowColor}]" style="font-variation-settings: 'FILL' 1;">
-        ${escapeHtml(iconName)}
-      </span>
+      ${renderIcon(iconName, { className: `text-5xl sm:text-6xl drop-shadow-[0_4px_16px_${glowColor}]`, filled: true })}
     </div>
   `;
 }
@@ -84,7 +84,7 @@ export function renderRewardModal() {
   const state = store.getState();
   const reward = state.rewardModal;
   // Parent portal is for parents, so no celebration popups should ever appear there
-  if (!reward || state.activeView === 'parent_portal') return '';
+  if (!reward || state.activeView === 'parent_portal' || state.activeView === 'parent_studio') return '';
 
   const isEscaped = reward.title?.includes('Escaped');
   const isDeclined = reward.title?.includes('Declined') || reward.title?.includes('Rejected');
@@ -108,9 +108,26 @@ export function renderRewardModal() {
     : 'COOL!';
 
   const centerContentHtml = generateCelebrationIcon(reward);
+  const timerMode = store.getTimerMode?.() || store.getParentSetting?.('timerMode') || 'standard';
+  const initialDurationMs = resolveTimerDurationMs(REWARD_MODAL_AUTO_CLOSE_SEC * 1000, timerMode);
+  const initialSeconds = initialDurationMs === null ? null : Math.ceil(initialDurationMs / 1000);
+  const timingControlsHtml = initialSeconds !== null
+    ? renderTimingControls({
+        id: 'reward-timing-controls',
+        className: 'w-full grid grid-cols-2 gap-2.5',
+        ariaLabel: 'Reward celebration timer controls',
+        paused: false,
+        pauseId: 'reward-timer-pause-btn',
+        pauseLabel: 'Pause Timer',
+        resumeLabel: 'Resume Timer',
+        extendId: 'reward-timer-extend-btn',
+        extendLabel: '+30s More Time',
+        statusId: 'reward-timer-status'
+      })
+    : '';
 
   return `
-    <div id="reward-modal-backdrop" class="fixed inset-0 bg-background/90 backdrop-blur-md z-50 flex items-center justify-center p-4 animate-fade-in select-none overflow-hidden">
+    <div id="reward-modal-backdrop" class="fixed inset-0 bg-background/90 backdrop-blur-md z-[60] flex items-center justify-center p-4 animate-fade-in select-none overflow-hidden">
       
       <!-- Celebration Shader Background (Transparent WebGL Canvas Animation) -->
       <div class="absolute inset-0 z-0 pointer-events-none">
@@ -121,24 +138,24 @@ export function renderRewardModal() {
       <div class="relative z-10 w-full max-w-md px-margin-mobile flex flex-col items-center justify-center h-full">
         
         <!-- Reward Card Container (Stitch Design Specification) -->
-        <div class="bg-surface-container-high rounded-4xl p-6 sm:p-8 w-full max-h-[90vh] overflow-y-auto my-auto flex flex-col items-center justify-center shadow-[0_12px_0_0_#121d26] border-2 border-outline-variant relative text-center animate-scale-up">
+        <div ${modalDialogAttrs('reward', 'reward-modal-title')} class="bg-surface-container-high rounded-4xl p-6 sm:p-8 w-full max-h-[90vh] overflow-y-auto my-auto flex flex-col items-center justify-center shadow-[0_12px_0_0_#121d26] border-2 border-outline-variant relative text-center animate-scale-up">
           
           <!-- Confetti/Stars Decorative Elements (Purely CSS/HTML) -->
           <div class="absolute top-4 left-4 text-secondary rotate-12 pointer-events-none">
-            <span class="material-symbols-outlined" style="font-variation-settings: 'FILL' 1; font-size: 32px;">star</span>
+            ${renderIcon('star', { filled: true, style: 'font-size: 32px;' })}
           </div>
           <div class="absolute top-10 right-6 text-primary rotate-25 pointer-events-none">
-            <span class="material-symbols-outlined" style="font-variation-settings: 'FILL' 1; font-size: 24px;">arrow_back_ios_new</span>
+            ${renderIcon('arrow_back_ios_new', { filled: true, style: 'font-size: 24px;' })}
           </div>
           <div class="absolute bottom-20 left-6 text-tertiary -rotate-12 pointer-events-none">
-            <span class="material-symbols-outlined" style="font-variation-settings: 'FILL' 1; font-size: 28px;">auto_awesome</span>
+            ${renderIcon('auto_awesome', { filled: true, style: 'font-size: 28px;' })}
           </div>
           <div class="absolute bottom-24 right-5 text-secondary rotate-45 pointer-events-none">
-            <span class="material-symbols-outlined" style="font-variation-settings: 'FILL' 1; font-size: 22px;">star</span>
+            ${renderIcon('star', { filled: true, style: 'font-size: 22px;' })}
           </div>
 
           <!-- Headline -->
-          <h2 class="font-headline-lg-mobile text-2xl sm:text-3xl font-black ${titleColor} mb-6 text-center uppercase tracking-wide drop-shadow-lg">
+          <h2 id="reward-modal-title" class="font-headline-lg-mobile text-2xl sm:text-3xl font-black ${titleColor} mb-6 text-center uppercase tracking-wide drop-shadow-lg">
             ${escapeHtml(reward.title) || 'AWESOME JOB!'}
           </h2>
 
@@ -156,42 +173,54 @@ export function renderRewardModal() {
             ${escapeHtml(reward.message) || 'You completed an awesome heroic adventure! Keep up the great work!'}
           </p>
 
-          <!-- Reward Value / Habit Coins (Glass Pill) -->
-          ${
-            reward.coins > 0 || reward.xp > 0
-              ? `
+          <!-- Reward Value Pill -->
+          ${(() => {
+            const hasCoins =
+              reward.coins > 0 ||
+              (typeof reward.coins === 'string' && reward.coins.trim() !== '' && Number(reward.coins) !== 0);
+            const hasXp = reward.xp > 0;
+            if (!hasCoins && !hasXp) return '';
+            return `
             <div class="glass-pill rounded-full px-5 sm:px-6 py-2.5 flex items-center justify-center gap-3 mb-6 border border-secondary/30 shrink-0">
-              <div class="bg-secondary text-on-secondary rounded-full p-1 flex items-center justify-center shadow-inner">
-                <span class="material-symbols-outlined text-base sm:text-lg" style="font-variation-settings: 'FILL' 1;">generating_tokens</span>
-              </div>
-              <span class="font-headline text-xl sm:text-2xl text-secondary font-black">+${escapeHtml(reward.coins || 50)}</span>
-              <span class="font-headline text-xs sm:text-sm text-on-surface font-bold uppercase tracking-wider">Habit Coins</span>
               ${
-                reward.xp > 0
+                hasCoins
                   ? `
-                <div class="w-px h-5 bg-white/20"></div>
+                <div class="bg-secondary text-on-secondary rounded-full p-1 flex items-center justify-center shadow-inner">
+                  ${renderIcon('generating_tokens', { className: 'text-base sm:text-lg', filled: true })}
+                </div>
+                <span class="font-headline text-xl sm:text-2xl text-secondary font-black">+${escapeHtml(reward.coins)}</span>
+                <span class="font-headline text-xs sm:text-sm text-on-surface font-bold uppercase tracking-wider">Habit Coins</span>
+              `
+                  : ''
+              }
+              ${hasCoins && hasXp ? '<div class="w-px h-5 bg-white/20"></div>' : ''}
+              ${
+                hasXp
+                  ? `
                 <div class="flex items-center gap-1 text-primary font-headline text-xs sm:text-sm font-black">
-                  <span class="material-symbols-outlined text-base">bolt</span>
+                  ${renderIcon('bolt', { className: 'text-base' })}
                   +${escapeHtml(reward.xp)} XP
                 </div>
               `
                   : ''
               }
             </div>
-          `
-              : ''
-          }
+          `;
+          })()}
 
           <div class="flex flex-col gap-3 w-full">
             <!-- Interactive Celebration Star Popping Mini-Game -->
-            <button id="reward-modal-stars-btn" class="w-full bg-linear-to-r from-amber-400 to-amber-500 text-amber-950 font-headline text-xs sm:text-sm font-black rounded-xl py-2.5 min-h-[44px] uppercase tracking-wider flex items-center justify-center gap-1.5 chunky-btn-sm hover:brightness-110 active:scale-95 shadow-md">
-              <span>✨</span> Pop Floating Stars & Confetti! <span>✨</span>
+            <button type="button" id="reward-modal-stars-btn" class="w-full bg-linear-to-r from-amber-400 to-amber-500 text-amber-950 font-headline text-xs sm:text-sm font-black rounded-full py-3 min-h-[48px] uppercase tracking-wider flex items-center justify-center gap-2 chunky-btn-sm hover:brightness-110 active:scale-95 shadow-md focus-visible:ring-2 focus-visible:ring-amber-300 focus-visible:ring-offset-2 focus-visible:ring-offset-surface-container cursor-pointer">
+              ${renderIcon('auto_awesome', { className: 'text-lg', filled: true })}
+              <span>Pop Floating Stars & Confetti!</span>
             </button>
 
+            ${timingControlsHtml}
+
             <!-- Action Button (Chunky Button with Shine Sweep Effect) -->
-            <button id="reward-modal-cool-btn" class="w-full ${btnClass} font-headline-lg-mobile text-base sm:text-lg font-black rounded-xl py-3.5 min-h-[48px] uppercase tracking-widest relative overflow-hidden group hover:brightness-110 active:scale-98 transition-all flex items-center justify-center gap-2">
+            <button type="button" id="reward-modal-cool-btn" class="w-full ${btnClass} font-headline-lg-mobile text-base sm:text-lg font-black rounded-full py-3.5 min-h-[52px] uppercase tracking-widest relative overflow-hidden group hover:brightness-110 active:scale-98 transition-all flex items-center justify-center gap-2.5 focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2 focus-visible:ring-offset-surface-container cursor-pointer">
               <span class="relative z-10">${btnText}</span>
-              <span id="reward-timer-countdown" class="relative z-10 text-xs bg-black/25 px-2 py-0.5 rounded-full font-bold">15s</span>
+              ${initialSeconds !== null ? `<span id="reward-timer-countdown" class="relative z-10 text-xs bg-black/30 px-2.5 py-0.5 rounded-full font-bold min-w-[42px] text-center">${initialSeconds}s</span>` : ''}
               <!-- Button shine effect -->
               <div class="absolute top-0 -left-full w-1/2 h-full bg-white/20 skew-x-[-20deg] group-hover:left-[200%] transition-all duration-700 ease-in-out"></div>
             </button>
@@ -317,24 +346,29 @@ function initCelebrationShader(canvas) {
 }
 
 const REWARD_MODAL_AUTO_CLOSE_SEC = 15;
-let rewardAutoCloseTimeout = null;
-let rewardCountdownInterval = null;
-let rewardSecondsRemaining = REWARD_MODAL_AUTO_CLOSE_SEC;
+let rewardTimer = null;
 
 function clearRewardAutoCloseTimers() {
-  if (rewardAutoCloseTimeout) {
-    clearTimeout(rewardAutoCloseTimeout);
-    rewardAutoCloseTimeout = null;
+  if (rewardTimer) {
+    rewardTimer.cancel();
+    rewardTimer = null;
   }
-  if (rewardCountdownInterval) {
-    clearInterval(rewardCountdownInterval);
-    rewardCountdownInterval = null;
+}
+
+export function dismissRewardModal() {
+  clearRewardAutoCloseTimers();
+  if (shaderAnimationId) {
+    cancelAnimationFrame(shaderAnimationId);
+    shaderAnimationId = null;
   }
+  closeInteractiveCelebration();
+  store.closeReward();
+  return true;
 }
 
 export function attachRewardModalListeners() {
   const state = store.getState();
-  if (state.activeView === 'parent_portal') return;
+  if (state.activeView === 'parent_portal' || state.activeView === 'parent_studio') return;
 
   const backdrop = document.getElementById('reward-modal-backdrop');
   if (!backdrop) {
@@ -352,30 +386,84 @@ export function attachRewardModalListeners() {
     initCelebrationShader(canvas);
   }
 
-  // Start 15-second timed super hero celebration auto-close
+  // Start adjustable auto-close timer respecting household timerMode
   clearRewardAutoCloseTimers();
-  rewardSecondsRemaining = REWARD_MODAL_AUTO_CLOSE_SEC;
+  const timerMode = store.getTimerMode?.() || store.getParentSetting?.('timerMode') || 'standard';
+  const pauseBtn = document.getElementById('reward-timer-pause-btn');
+  const extendBtn = document.getElementById('reward-timer-extend-btn');
+  const statusEl = document.getElementById('reward-timer-status');
 
-  rewardCountdownInterval = setInterval(() => {
-    rewardSecondsRemaining--;
+  const updateTimerUi = (timerState, statusMessage = null) => {
     const timerElem = document.getElementById('reward-timer-countdown');
-    if (timerElem) {
-      timerElem.textContent = `${Math.max(0, rewardSecondsRemaining)}s`;
+    if (timerElem && timerState.remainingSeconds !== null) {
+      timerElem.textContent = timerState.paused
+        ? `Paused (${timerState.remainingSeconds}s)`
+        : `${timerState.remainingSeconds}s`;
     }
-    if (rewardSecondsRemaining <= 0) {
-      clearRewardAutoCloseTimers();
+    syncTimingControls({
+      pauseBtn: document.getElementById('reward-timer-pause-btn') || pauseBtn,
+      extendBtn: document.getElementById('reward-timer-extend-btn') || extendBtn,
+      statusEl: document.getElementById('reward-timer-status') || statusEl,
+      paused: timerState.paused,
+      canExtend: timerState.canExtend,
+      statusMessage
+    });
+    if (statusMessage) {
+      announceStatus(statusMessage, { politeness: 'polite' });
     }
-  }, 1000);
+  };
 
-  rewardAutoCloseTimeout = setTimeout(() => {
-    clearRewardAutoCloseTimers();
-    if (shaderAnimationId) {
-      cancelAnimationFrame(shaderAnimationId);
-      shaderAnimationId = null;
+  rewardTimer = createAdjustableTimer({
+    durationMs: REWARD_MODAL_AUTO_CLOSE_SEC * 1000,
+    timerMode,
+    extendMs: 30000,
+    maxExtensions: 10,
+    warnAtMs: 20000,
+    onTick: (remainingSeconds, timerState) => {
+      const timerElem = document.getElementById('reward-timer-countdown');
+      if (timerElem) {
+        timerElem.textContent = timerState.paused
+          ? `Paused (${remainingSeconds}s)`
+          : `${remainingSeconds}s`;
+      }
+    },
+    onWarn: (remainingSeconds, timerState) => {
+      updateTimerUi(timerState, `${remainingSeconds} seconds left before reward closes.`);
+    },
+    onPause: (timerState) => {
+      updateTimerUi(timerState, 'Reward timer paused.');
+    },
+    onResume: (timerState) => {
+      updateTimerUi(timerState, `Reward timer resumed. ${timerState.remainingSeconds} seconds remaining.`);
+    },
+    onExtend: (timerState) => {
+      updateTimerUi(timerState, `Added 30 seconds. ${timerState.remainingSeconds} seconds remaining.`);
+    },
+    onExpire: () => {
+      clearRewardAutoCloseTimers();
+      if (shaderAnimationId) {
+        cancelAnimationFrame(shaderAnimationId);
+        shaderAnimationId = null;
+      }
+      closeInteractiveCelebration();
+      store.closeReward();
     }
-    closeInteractiveCelebration();
-    store.closeReward();
-  }, REWARD_MODAL_AUTO_CLOSE_SEC * 1000);
+  });
+  rewardTimer.start();
+
+  if (pauseBtn) {
+    pauseBtn.addEventListener('click', () => {
+      Sound.click();
+      rewardTimer?.togglePause();
+    });
+  }
+
+  if (extendBtn) {
+    extendBtn.addEventListener('click', () => {
+      Sound.click();
+      rewardTimer?.extend(30000);
+    });
+  }
 
   // Trigger Rex's celebratory voice line & sparkles
   const reward = store.getState().rewardModal;
@@ -391,6 +479,12 @@ export function attachRewardModalListeners() {
   const starsBtn = document.getElementById('reward-modal-stars-btn');
   if (starsBtn) {
     starsBtn.addEventListener('click', () => {
+      // Stop the underlying modal timer so it never auto-closes behind the star celebration overlay
+      clearRewardAutoCloseTimers();
+      const timingRow = document.getElementById('reward-timing-controls');
+      if (timingRow) timingRow.classList.add('hidden');
+      const timerElem = document.getElementById('reward-timer-countdown');
+      if (timerElem) timerElem.classList.add('hidden');
       Sound.sparkle();
       triggerInteractiveCelebration(55);
     });

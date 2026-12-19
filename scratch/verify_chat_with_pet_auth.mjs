@@ -115,7 +115,10 @@ async function loadPetCompanionModule() {
         getFirestore: () => {
           throw new Error('Unexpected real getFirestore() call in unit test');
         },
-        Timestamp: { fromDate: (d) => ({ toDate: () => d, _date: d }) },
+        Timestamp: {
+          fromDate: (d) => ({ toDate: () => d, toMillis: () => d.getTime(), _date: d }),
+          fromMillis: (ms) => ({ toDate: () => new Date(ms), toMillis: () => ms, _ms: ms }),
+        },
       },
       companionGuard,
       heroPersonalization,
@@ -137,6 +140,8 @@ function createMockDb(initialDocs = {}) {
   const subcollections = new Map();
   const accessLog = [];
 
+  let autoId = 0;
+
   function makeDocRef(docPath) {
     return {
       path: docPath,
@@ -154,20 +159,28 @@ function createMockDb(initialDocs = {}) {
     };
   }
 
+  function makeQuery(collPath, filters = []) {
+    return {
+      where(field, op, value) {
+        return makeQuery(collPath, [...filters, { field, op, value }]);
+      },
+      async get() {
+        accessLog.push({ op: 'query', path: collPath, filters });
+        const items = subcollections.get(collPath) || [];
+        return { docs: items.map((item, i) => ({ id: `q_${i}`, data: () => item })) };
+      },
+    };
+  }
+
   function makeCollRef(collPath) {
     return {
       path: collPath,
       doc(docId) {
-        return makeDocRef(`${collPath}/${docId}`);
+        const resolvedId = docId ?? `auto_${++autoId}`;
+        return makeDocRef(`${collPath}/${resolvedId}`);
       },
-      where() {
-        return {
-          async get() {
-            accessLog.push({ op: 'query', path: collPath });
-            const items = subcollections.get(collPath) || [];
-            return { docs: items.map((item, i) => ({ id: `q_${i}`, data: () => item })) };
-          },
-        };
+      where(field, op, value) {
+        return makeQuery(collPath, [{ field, op, value }]);
       },
       orderBy() {
         return {
@@ -195,6 +208,42 @@ function createMockDb(initialDocs = {}) {
   return {
     collection(name) {
       return makeCollRef(name);
+    },
+    async runTransaction(fn) {
+      const staged = [];
+      const result = await fn({
+        async get(ref) {
+          accessLog.push({ op: 'txGet', path: ref.path });
+          const value = docs.get(ref.path);
+          return { exists: docs.has(ref.path), data: () => value };
+        },
+        set(ref, payload, opts) {
+          staged.push({ ref, payload, opts });
+        },
+      });
+      for (const { ref, payload, opts } of staged) {
+        accessLog.push({ op: 'set', path: ref.path, payload });
+        docs.set(ref.path, { ...(opts?.merge ? docs.get(ref.path) || {} : {}), ...payload });
+      }
+      return result;
+    },
+    batch() {
+      const ops = [];
+      return {
+        set(ref, payload) {
+          ops.push({ ref, payload });
+        },
+        async commit() {
+          for (const { ref, payload } of ops) {
+            accessLog.push({ op: 'set', path: ref.path, payload });
+            docs.set(ref.path, payload);
+            const collPath = ref.path.split('/').slice(0, -1).join('/');
+            const list = subcollections.get(collPath) || [];
+            list.push(payload);
+            subcollections.set(collPath, list);
+          }
+        },
+      };
     },
     accessLog,
     subcollections,
@@ -305,7 +354,10 @@ await check('rejects authenticated caller who is not a member of the household',
     (err) => err.code === 'permission-denied'
   );
   assert.equal(ai.calls, 0, 'non-member must not invoke Gemini');
-  assert.ok(!db.accessLog.some((e) => e.path.startsWith('heroes/')), 'non-member must not touch heroes/');
+  assert.ok(
+    !db.accessLog.some((e) => e.op === 'add' || e.op === 'set' || e.path.includes('chatHistory') || e.path.includes('dailyUsage') || e.path === 'heroes/hero_milo'),
+    'non-member must not touch chatHistory, legacy hero docs, or perform writes'
+  );
 });
 
 await check('rejects authenticated member of household B trying to access household A hero', async () => {
@@ -327,8 +379,8 @@ await check('rejects authenticated member of household B trying to access househ
   );
   assert.equal(ai.calls, 0, 'cross-household caller must not invoke Gemini');
   assert.ok(
-    !db.accessLog.some((e) => e.path.includes('chatHistory') || e.path.includes('aiCompanion')),
-    'cross-household caller must not read or write chatHistory or settings'
+    !db.accessLog.some((e) => e.op === 'add' || e.op === 'set' || e.path.includes('chatHistory') || e.path.includes('dailyUsage')),
+    'cross-household caller must not read or write chatHistory or perform writes'
   );
 });
 

@@ -4,14 +4,16 @@ import { sanitizeFocusHabits, sanitizeInterests } from '../shared/heroPersonaliz
 import { parentRulesPromptSuffix } from '../server/rexAgentService.js';
 
 // 1. Verify shared and functions/src copies are byte-for-byte identical
-const src = 'shared/heroPersonalization.js';
-const dest = 'functions/src/heroPersonalization.js';
+for (const file of ['heroPersonalization.js', 'heroPersonalizationPresets.js']) {
+  const src = `shared/${file}`;
+  const dest = `functions/src/${file}`;
 
-assert.strictEqual(
-  readFileSync(dest, 'utf8'),
-  readFileSync(src, 'utf8'),
-  'functions/src/heroPersonalization.js drifted from shared/heroPersonalization.js; run: node scripts/sync-hero-personalization.mjs'
-);
+  assert.strictEqual(
+    readFileSync(dest, 'utf8'),
+    readFileSync(src, 'utf8'),
+    `${dest} drifted from ${src}; run: node scripts/sync-hero-personalization.mjs`
+  );
+}
 
 // 2. Verify no duplicate sanitizers or validators remain in functions/src/ or server/rexAgentService.js
 const parentPortalTs = readFileSync('functions/src/parentPortal.ts', 'utf8');

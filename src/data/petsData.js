@@ -776,10 +776,19 @@ export const SANCTUARY_TREATS = [
   { id: 'moonlit_pear', name: 'Moonlit Silver Pear', emoji: '🍐', color: '#0ea5e9', hunger: 40, hungerFill: 40, energyFill: 25, joyBoost: 50, xpBoost: 60, costCoins: 30, quantityPerPurchase: 2, unlockedByDefault: true, lore: 'Only ripens under a full moon -- the rarest, happiest treat in the Sanctuary.' }
 ];
 
+export function normalizePetArchetype(archetype) {
+  const rawVal = (archetype && typeof archetype === 'object') ? archetype.archetype : archetype;
+  const raw = String(rawVal || 'dino').toLowerCase().trim();
+  if (raw === 'dragon' || raw === 'mystics') return 'mystic';
+  if (raw === 'robot') return 'mech';
+  if (raw === 'dinosaur') return 'dino';
+  return PET_ARCHETYPES[raw] ? raw : 'dino';
+}
+
 export function getPetArchetype(pet) {
   if (!pet) return PET_ARCHETYPES.dino;
-  const key = typeof pet === 'string' ? pet : (pet.archetype || 'dino');
-  return PET_ARCHETYPES[key] || PET_ARCHETYPES.dino;
+  const raw = typeof pet === 'string' ? pet : (pet.archetype || 'dino');
+  return PET_ARCHETYPES[normalizePetArchetype(raw)] || PET_ARCHETYPES.dino;
 }
 
 export function getPetLevelData(level = 1) {
@@ -829,7 +838,11 @@ export function getPetLevelData(level = 1) {
 export function calculatePetStatBonus(pet, level = 1) {
   if (!pet) return { bonusPercent: 0, label: '+0%' };
   const lvlData = getPetLevelData(level);
-  const base = pet.baseBonusPercent || 15;
+  const rawBase = pet.baseBonusPercent;
+  const parsedBase = rawBase === null || rawBase === undefined || rawBase === '' || typeof rawBase === 'boolean'
+    ? NaN
+    : Number(rawBase);
+  const base = Number.isFinite(parsedBase) ? parsedBase : 15;
   const totalPercent = base + lvlData.bonusPercent;
   return {
     bonusPercent: totalPercent,

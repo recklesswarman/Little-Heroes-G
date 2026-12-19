@@ -162,7 +162,7 @@ check('HouseholdLinkModal #household-copy-btn keeps text swap and announces Hous
   const { polite } = initLiveRegions();
   polite.textContent = '';
   const app = document.getElementById('app');
-  store.state.household.syncCode = 'HERO-8842';
+  store.state.household.syncCode = 'HERO-4321';
   store.unlockParentSession();
   setHouseholdLinkModalState({ isOpen: true });
   app.innerHTML = renderHouseholdLinkModal();
@@ -215,6 +215,12 @@ check('WorldAdventureMapView announces new quiz hint politely and marks [data-qu
   const launchBtn = document.querySelector('[data-launch-game="rex_word_wall"]')
     || document.querySelector('[data-launch-game]');
   assert.ok(launchBtn, 'Expected a mini-game launch button');
+  // The quiz shuffles its questions with Math.random. Seed it so the same question (one that
+  // has a hint) comes up on every run instead of failing whenever the shuffle picks one without.
+  const realRandom = Math.random;
+  let seed = 42;
+  Math.random = () => ((seed = (seed * 1103515245 + 12345) % 2147483648) / 2147483648);
+  try {
   launchBtn.click();
 
   app.innerHTML = renderWorldAdventureMapView();
@@ -235,6 +241,9 @@ check('WorldAdventureMapView announces new quiz hint politely and marks [data-qu
     }
   }
   assert.ok(announcedHint.startsWith("Rex's hint:"), 'Expected wrong quiz option to announce Rex hint politely');
+  } finally {
+    Math.random = realRandom;
+  }
 
   const hintHtml = renderWorldAdventureMapView();
   assert.ok(hintHtml.includes('data-quiz-hint-banner'));
@@ -368,9 +377,12 @@ check('Messages sent to the shared announcer are not also live regions on screen
     assert.ok(!/role="(status|alert)"|aria-live=/.test(tag), `${marker} must not be a live region: ${tag}`);
   };
   const portalSrc = readRepoFile('src/views/ParentPortalView.js');
-  for (const id of ['steering-save-feedback', 'coparent-authorized-banner', 'studio-spline-url-input-msg', 'add-parent-error', 'screentime-save-feedback']) {
+  for (const id of ['steering-save-feedback', 'coparent-authorized-banner', 'add-parent-error', 'screentime-save-feedback']) {
     noLive(portalSrc, `id="${id}"`);
   }
+  const studioSrc = readRepoFile('src/views/ParentStudioView.js');
+  noLive(studioSrc, 'id="studio-spline-url-input-msg"');
+  assert.ok(studioSrc.includes("announceStatus(text, { politeness: error ? 'assertive' : 'polite' });"));
   assert.ok(portalSrc.includes("announceStatus(text, { politeness: error ? 'assertive' : 'polite' });"));
   assert.ok(!portalSrc.includes("setAttribute('aria-live', 'off')"));
   assert.ok(portalSrc.includes("announceStatus(addParentError, { politeness: 'assertive' });"));

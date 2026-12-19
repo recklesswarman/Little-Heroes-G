@@ -1,9 +1,10 @@
 import './setup_mock_env.js';
 import { escapeHtml } from '../src/utils/escapeHtml.js';
 import { safeImageUrl } from '../src/utils/safeImageUrl.js';
-import { store } from '../src/state/store.js';
-import { renderDashboardView } from '../src/views/DashboardView.js';
-import { renderProfileView } from '../src/views/ProfileView.js';
+import { store, KID_AVATARS } from '../src/state/store.js';
+import { renderDashboardView, attachDashboardListeners } from '../src/views/DashboardView.js';
+import { renderProfileView, attachProfileListeners } from '../src/views/ProfileView.js';
+import { PROFILE_THEMES } from '../src/data/profileThemesData.js';
 import { renderTopHeader } from '../src/components/TopHeader.js';
 import { PET_GEAR_CATALOG } from '../src/data/petGearStudioData.js';
 import { renderLandingAuthModal, attachLandingAuthModalListeners } from '../src/components/LandingAuthModal.js';
@@ -15,6 +16,7 @@ import {
   setActiveAdminTab,
   setSelectedAnalyticsKidIdForTest
 } from '../src/views/ParentPortalView.js';
+import { renderAnalyticsChartsSection } from '../src/components/ParentAnalyticsCharts.js';
 import { renderGiftCrateWidget, renderGiftCrateModal, attachGiftCrateListeners } from '../src/components/GiftCrateModal.js';
 import { renderBedtimeStoryView, setupBedtimeStoryListeners } from '../src/views/BedtimeStoryView.js';
 import { bedtimeStoryService } from '../src/services/bedtimeStoryService.js';
@@ -360,7 +362,9 @@ assert(store.state.activeUnboxingCrateId === null, 'clicking close button closes
 {
   const { readFileSync } = await import('node:fs');
   const portal = readFileSync(new URL('../src/views/ParentPortalView.js', import.meta.url), 'utf8');
+  const studio = readFileSync(new URL('../src/views/ParentStudioView.js', import.meta.url), 'utf8');
   assert(!/\$\{item\.statRefillTarget/.test(portal) && !/data-toy-id="\$\{item\.id\}"/.test(portal), 'Parent Portal custom toy card escapes its refill target and id');
+  assert(!/\$\{item\.statRefillTarget/.test(studio) && !/data-toy-id="\$\{item\.id\}"/.test(studio), 'Parent Studio custom toy card escapes its refill target and id');
 }
 
 console.log('\n--- 9. PetSanctuaryView sanitizes custom pets, eggs, treats, gear, and roster images ---');
@@ -1079,7 +1083,8 @@ console.log('\n--- 13. ParentPortalView escapes synced hero ids/stats, sync code
   }
   const { readFileSync } = await import('node:fs');
   const portal = readFileSync(new URL('../src/views/ParentPortalView.js', import.meta.url), 'utf8');
-  assert(!/<option value="\$\{h\.id\}"/.test(portal), 'Studio target-hero select escapes hero id');
+  const studio = readFileSync(new URL('../src/views/ParentStudioView.js', import.meta.url), 'utf8');
+  assert(!/<option value="\$\{h\.id\}"/.test(portal) && !/<option value="\$\{h\.id\}"/.test(studio), 'Studio target-hero select escapes hero id');
   // The household devices card is collapsed by default, so its synced fields are checked in the source.
   assert(!/\$\{state\.household\.linkedDevices/.test(portal), 'Household card escapes household.linkedDevices');
   assert(!/>\$\{devIcon\}</.test(portal), 'Household devices card escapes synced device icon');
@@ -1087,14 +1092,14 @@ console.log('\n--- 13. ParentPortalView escapes synced hero ids/stats, sync code
   assert(!/value="\$\{editingKid\.(level|coins|points)/.test(portal), 'Edit Kid modal escapes level, coins and points input values');
   // Studio form values can be filled from AI generation output, so every one is escaped where it is drawn.
   {
-    const studioStart = portal.indexOf("activeAdminTab === 'studio'");
-    const studioEnd = portal.indexOf("activeAdminTab === 'analytics'", studioStart);
-    const studioSrc = portal.slice(studioStart, studioEnd);
+    const studioStart = studio.indexOf('export function renderParentStudioContent');
+    const studioEnd = studio.indexOf('export function attachParentStudioListeners', studioStart);
+    const studioSrc = studio.slice(studioStart, studioEnd);
     const rawStudioValue = /\$\{studio(ItemPrice|StatPercent|FurnitureComfort|ToyAmount|FoodHungerFill|FoodEnergyFill|FoodJoyBoost|FoodQuantity|LandmarkCoins|LandmarkSparks|BountyStreakDays|BossHp|BossCoins)( \|\| \d+)?\}/;
-    assert(studioStart > 0 && studioEnd > studioStart, 'Studio section found in ParentPortalView source');
+    assert(studioStart > 0 && studioEnd > studioStart, 'Studio render section found in ParentStudioView source');
     assert(!rawStudioValue.test(studioSrc), 'Studio escapes AI-filled price, stat, comfort, toy, food, landmark, bounty and boss values');
     assert(!/\$\{studioToyStat\.toUpperCase\(\)\}/.test(studioSrc), 'Studio escapes the AI-filled toy stat label');
-    assert(!/escapeHtml\(escapeHtml/.test(portal), 'ParentPortalView never escapes a value twice');
+    assert(!/escapeHtml\(escapeHtml/.test(portal) && !/escapeHtml\(escapeHtml/.test(studio), 'ParentPortalView and ParentStudioView never escape a value twice');
   }
 }
 
@@ -1469,6 +1474,537 @@ console.log('\n--- 15. BedtimeStoryView escapes synced fields, validates image U
   store.state.selectedHero = origHero;
   store.state.bedtimeStoryLibrary = origLibrary;
   store.notify = origNotify;
+}
+
+console.log('\n--- 16. DashboardView escapes all cloud-synced expedition, curfew, habit, task, and AI quest fields ---');
+const snapshotBeforeDashXss = {
+  heroes: store.state.heroes,
+  selectedHero: store.state.selectedHero,
+  activeExpeditions: store.state.activeExpeditions,
+  habitIslands: store.state.habitIslands,
+  taskForest: store.state.taskForest,
+  aiQuests: store.state.aiQuests,
+  heroAiQuestsMap: store.state.heroAiQuestsMap,
+  household: store.state.household ? { ...store.state.household } : store.state.household
+};
+
+const canaries = {
+  expPet: '<span data-xss-canary="exp-pet">Rex</span>',
+  expBiome: '<span data-xss-canary="exp-biome">Volcano</span>',
+  lockMsg: '<span data-xss-canary="lock-msg">Bedtime</span>',
+  habitId: 'h1" data-xss-canary="habit-id',
+  habitArId: 'brush_h2" data-xss-canary="habit-ar-id',
+  habitIcon: '<b data-xss-canary="habit-icon">star</b>',
+  habitCoins: '<i data-xss-canary="habit-coins">15</i>',
+  habitPoints: '<em data-xss-canary="habit-points">5</em>',
+  taskId: 't1" data-xss-canary="task-id',
+  taskArId: 't2" data-xss-canary="task-ar-id',
+  taskIcon: '<b data-xss-canary="task-icon">bolt</b>',
+  taskTw: '<u data-xss-canary="task-tw">Morning</u>',
+  taskCoins: '<i data-xss-canary="task-coins">20</i>',
+  taskPoints: '<em data-xss-canary="task-points">10</em>',
+  questId: 'q1" data-xss-canary="quest-id',
+  questIcon: '<b data-xss-canary="quest-icon">auto_awesome</b>',
+  questTw: '<u data-xss-canary="quest-tw">Afternoon</u>',
+  questCheer: '<s data-xss-canary="quest-cheer">Go!</s>',
+  questCoins: '<i data-xss-canary="quest-coins">25</i>',
+  questPoints: '<em data-xss-canary="quest-points">10</em>'
+};
+
+const canaryHero = {
+  id: 'hero_canary_1',
+  name: 'Sunny',
+  title: 'Brave Adventurer',
+  level: 2,
+  xp: 10,
+  xpNext: 100,
+  streak: 3,
+  coins: 50,
+  points: 20,
+  screenTimeMinutes: 30,
+  isScreenTimePaused: true,
+  screenTimeLockMessage: canaries.lockMsg,
+  avatar: 'https://example.invalid/avatar.png',
+  activeExpeditions: [
+    { id: 'exp_canary_1', petName: canaries.expPet, biomeName: canaries.expBiome }
+  ]
+};
+
+const canaryCloudState = {
+  heroes: [canaryHero],
+  selectedHero: canaryHero,
+  household: { ...(store.state.household || {}), onboardingStage: 'completed' },
+  activeExpeditions: [
+    { id: 'exp_canary_1', petName: canaries.expPet, biomeName: canaries.expBiome }
+  ],
+  habitIslands: [
+    {
+      id: canaries.habitId,
+      title: 'Drink Water',
+      desc: 'Stay hydrated',
+      icon: canaries.habitIcon,
+      coins: canaries.habitCoins,
+      points: canaries.habitPoints
+    },
+    {
+      id: canaries.habitArId,
+      title: 'Brush Teeth',
+      desc: 'Minty fresh',
+      icon: canaries.habitIcon,
+      coins: canaries.habitCoins,
+      points: canaries.habitPoints,
+      isAR: true
+    }
+  ],
+  taskForest: [
+    {
+      id: canaries.taskId,
+      title: 'Make Bed',
+      desc: 'Tidy sheets',
+      icon: canaries.taskIcon,
+      timeWindow: canaries.taskTw,
+      coins: canaries.taskCoins,
+      points: canaries.taskPoints
+    },
+    {
+      id: canaries.taskArId,
+      title: 'AR Brush',
+      desc: 'Defeat sugar bugs',
+      icon: canaries.taskIcon,
+      timeWindow: canaries.taskTw,
+      coins: canaries.taskCoins,
+      points: canaries.taskPoints,
+      isAR: true
+    }
+  ],
+  aiQuests: [
+    {
+      id: canaries.questId,
+      title: 'Kindness Spark',
+      description: 'Help a family member',
+      icon: canaries.questIcon,
+      timeWindow: canaries.questTw,
+      petCheer: canaries.questCheer,
+      coinReward: canaries.questCoins,
+      pointReward: canaries.questPoints
+    }
+  ],
+  heroAiQuestsMap: {
+    [canaryHero.id]: [
+      {
+        id: canaries.questId,
+        title: 'Kindness Spark',
+        description: 'Help a family member',
+        icon: canaries.questIcon,
+        timeWindow: canaries.questTw,
+        petCheer: canaries.questCheer,
+        coinReward: canaries.questCoins,
+        pointReward: canaries.questPoints
+      }
+    ]
+  }
+};
+
+const cloudPayload = JSON.parse(JSON.stringify(canaryCloudState));
+store.hydrateFromCloud({ stateSnapshot: cloudPayload, ...JSON.parse(JSON.stringify(canaryCloudState)) });
+store.state.selectedHero = store.state.heroes.find((h) => h.id === canaryHero.id) || canaryHero;
+store.state.household = { ...(store.state.household || {}), onboardingStage: 'completed' };
+
+const fullDashHtml = renderDashboardView();
+const rawCanaryChecks = [
+  ['expedition petName', canaries.expPet],
+  ['expedition biomeName', canaries.expBiome],
+  ['curfew screenTimeLockMessage', canaries.lockMsg],
+  ['habit card id attribute breakout', `data-habit-card-id="${canaries.habitId}"`],
+  ['habit check id attribute breakout', `data-habit-id="${canaries.habitId}"`],
+  ['habit proof id attribute breakout', `data-habit-proof-id="${canaries.habitId}"`],
+  ['habit AR id attribute breakout', `data-habit-ar-id="${canaries.habitArId}"`],
+  ['habit icon', canaries.habitIcon],
+  ['habit coins', canaries.habitCoins],
+  ['habit points', canaries.habitPoints],
+  ['task card id attribute breakout', `data-task-card-id="${canaries.taskId}"`],
+  ['task check id attribute breakout', `data-task-id="${canaries.taskId}"`],
+  ['task proof id attribute breakout', `data-task-proof-id="${canaries.taskId}"`],
+  ['task AR id attribute breakout', `data-task-ar-id="${canaries.taskArId}"`],
+  ['task icon', canaries.taskIcon],
+  ['task timeWindow', canaries.taskTw],
+  ['task coins', canaries.taskCoins],
+  ['task points', canaries.taskPoints],
+  ['AI quest card id attribute breakout', `data-ai-quest-card-id="${canaries.questId}"`],
+  ['AI quest check id attribute breakout', `data-ai-quest-id="${canaries.questId}"`],
+  ['AI quest icon', canaries.questIcon],
+  ['AI quest timeWindow', canaries.questTw],
+  ['AI quest petCheer', canaries.questCheer],
+  ['AI quest coinReward', canaries.questCoins],
+  ['AI quest pointReward', canaries.questPoints]
+];
+
+for (const [label, rawValue] of rawCanaryChecks) {
+  assert(!fullDashHtml.includes(rawValue), `DashboardView does not emit raw unescaped ${label}`);
+}
+
+// Reward amounts are numbers: a non-numeric synced value is replaced by the
+// default amount instead of being printed (escaped or not).
+const numericCanaryKeys = new Set(['habitCoins', 'habitPoints', 'taskCoins', 'taskPoints', 'questCoins', 'questPoints']);
+for (const [key, value] of Object.entries(canaries)) {
+  if (numericCanaryKeys.has(key)) {
+    assert(!fullDashHtml.includes(escapeHtml(value)), `DashboardView does not print non-numeric ${key} at all`);
+    continue;
+  }
+  assert(fullDashHtml.includes(escapeHtml(value)), `DashboardView emits escaped form for ${key}`);
+}
+assert(fullDashHtml.includes('+0 Tokens') && fullDashHtml.includes('+0 Points'), 'Non-numeric habit/task rewards show 0');
+assert(fullDashHtml.includes('+25 Tokens') && fullDashHtml.includes('+10 Points'), 'Non-numeric AI quest rewards show the 25/10 defaults');
+
+// Verify starter dashboard mode also escapes habit/task ids, icons, coins, and points
+store.state.household = { ...(store.state.household || {}), onboardingStage: 'first_quest' };
+if (store.state.selectedHero) store.state.selectedHero.onboardingStage = 'first_quest';
+store.state.habitIslands = canaryCloudState.habitIslands;
+store.state.taskForest = canaryCloudState.taskForest;
+const starterDashHtml = renderDashboardView();
+assert(starterDashHtml.includes('data-purpose="starter-quests-section"'), 'Starter DashboardView rendered in first_quest onboarding stage');
+assert(!starterDashHtml.includes(`data-habit-card-id="${canaries.habitId}"`), 'Starter DashboardView escapes habit card id');
+assert(!starterDashHtml.includes(`data-habit-id="${canaries.habitId}"`), 'Starter DashboardView escapes habit button id');
+assert(!starterDashHtml.includes(`data-habit-ar-id="${canaries.habitArId}"`), 'Starter DashboardView escapes habit AR button id');
+assert(!starterDashHtml.includes(`data-task-card-id="${canaries.taskId}"`), 'Starter DashboardView escapes task card id');
+assert(!starterDashHtml.includes(canaries.habitIcon), 'Starter DashboardView escapes habit icon');
+assert(!starterDashHtml.includes(canaries.habitCoins), 'Starter DashboardView escapes habit coins');
+assert(!starterDashHtml.includes(canaries.habitPoints), 'Starter DashboardView escapes habit points');
+assert(starterDashHtml.includes(escapeHtml(canaries.habitId)), 'Starter DashboardView emits escaped habit id');
+assert(starterDashHtml.includes(escapeHtml(canaries.habitArId)), 'Starter DashboardView emits escaped habit AR id');
+assert(starterDashHtml.includes(escapeHtml(canaries.taskId)), 'Starter DashboardView emits escaped task id');
+assert(starterDashHtml.includes('+15 Tokens') && starterDashHtml.includes('+5 Points'), 'Starter DashboardView shows default rewards for non-numeric coins/points');
+assert(!/\sonerror\s*=/i.test(starterDashHtml), 'Starter DashboardView has no inline onerror handler');
+
+// Verify null/undefined fields retain safe fallback defaults
+store.state.household = { ...(store.state.household || {}), onboardingStage: 'completed' };
+store.state.selectedHero = { ...canaryHero, onboardingStage: 'completed', screenTimeLockMessage: undefined };
+store.state.habitIslands = [{ id: 'h_fallback', title: 'Fallback Habit', desc: 'Desc', icon: null, coins: undefined, points: 0 }];
+store.state.taskForest = [{ id: 't_fallback', title: 'Fallback Task', desc: 'Desc', icon: undefined, timeWindow: null, coins: 0, points: null }];
+store.state.heroAiQuestsMap = {
+  [canaryHero.id]: [{ id: 'q_fallback', title: 'Fallback Quest', description: 'Desc', icon: null, timeWindow: undefined, petCheer: null, coinReward: undefined, pointReward: null }]
+};
+const fallbackDashHtml = renderDashboardView();
+assert(fallbackDashHtml.includes('Rex says: Great job today!'), 'Curfew lock message falls back cleanly when undefined');
+assert(fallbackDashHtml.includes('+0 Tokens') && fallbackDashHtml.includes('+0 Points'), 'Null/undefined habit & task coins/points fall back to 0');
+assert(fallbackDashHtml.includes('Daily') && fallbackDashHtml.includes('Let&#39;s do it!'), 'Null/undefined AI quest timeWindow & petCheer fall back cleanly');
+assert(fallbackDashHtml.includes('+25 Tokens') && fallbackDashHtml.includes('+10 Points'), 'Null/undefined AI quest rewards fall back to 25 and 10');
+
+console.log('\n--- 16b. DashboardView hero/pet images, hero numbers, and no double escaping ---');
+{
+  const origCustomPets = store.state.customPets;
+  const origNeeds = store.getPetNeedsWithDecay;
+  const levelCanary = '<b data-xss-canary="hero-level">9</b>';
+  const streakCanary = '<b data-xss-canary="hero-streak">4</b>';
+  const screenCanary = '<b data-xss-canary="hero-screen">30</b>';
+  const petAvatarCanary = 'https://example.invalid/p.png" data-xss-canary="pet-avatar';
+  store.state.customPets = [{
+    id: 'custom_dash_pet_1',
+    name: 'Pip & <Pals>',
+    title: '<i data-xss-canary="pet-title">Buddy</i>',
+    archetype: 'dino',
+    avatar: petAvatarCanary,
+    emoji: '<b data-xss-canary="pet-emoji">🐉</b>',
+    isCustom: true,
+    targetChildProfile: 'all'
+  }];
+  store.state.selectedHero = {
+    ...canaryHero,
+    name: 'Tom & Jerry',
+    avatar: 'javascript:alert(1)',
+    level: levelCanary,
+    streak: streakCanary,
+    screenTimeMinutes: screenCanary,
+    hasChosenStarterPet: true,
+    unlockedPetIds: ['custom_dash_pet_1'],
+    activePetId: 'custom_dash_pet_1'
+  };
+  store.getPetNeedsWithDecay = () => ({ hunger: 10, hygiene: 90, joy: 90, energy: 90 });
+  let html = '';
+  try {
+    html = renderDashboardView();
+  } finally {
+    store.getPetNeedsWithDecay = origNeeds;
+  }
+  assert(html.includes('Sanctuary Check-In'), 'Pet needs nudge rendered for the image checks');
+  assert(!html.includes('javascript:'), 'Unsafe hero avatar URL is not rendered');
+  assert(html.includes('src="https://lh3.googleusercontent.com/'), 'Unsafe hero avatar falls back to the default avatar');
+  assert(!html.includes('data-xss-canary="pet-avatar'), 'Pet avatar URL with a quote cannot break out of src');
+  assert(!html.includes(escapeHtml(petAvatarCanary)), 'Unsafe pet avatar URL is dropped, not just escaped');
+  assert(html.includes(escapeHtml('<b data-xss-canary="pet-emoji">🐉</b>')), 'Pet emoji fallback is escaped');
+  assert(html.includes(escapeHtml('<i data-xss-canary="pet-title">Buddy</i>')), 'Pet title is escaped');
+  for (const c of [levelCanary, streakCanary, screenCanary]) {
+    assert(!html.includes(c) && !html.includes(escapeHtml(c)), `Non-numeric hero value is not printed: ${c}`);
+  }
+  assert(html.includes('LV 1') && html.includes('🔥 0 Day Streak') && html.includes('<strong>0m</strong>'), 'Non-numeric hero level/streak/screen time fall back to numbers');
+  assert(html.includes('Tom &amp; Jerry') && !html.includes('&amp;amp;'), 'Hero name is escaped exactly once');
+  assert(html.includes('Pip &amp; &lt;Pals&gt;') && !html.includes('&amp;lt;'), 'Pet name is escaped exactly once');
+  assert(!/\sonerror\s*=/i.test(html), 'DashboardView has no inline onerror handler');
+  const { readFileSync } = await import('node:fs');
+  const dashSrc = readFileSync(new URL('../src/views/DashboardView.js', import.meta.url), 'utf8');
+  assert(!/onerror\s*=\s*"/i.test(dashSrc), 'DashboardView source has no inline onerror attribute');
+  assert(!dashSrc.includes('data-fallback-src'), 'DashboardView does not read image fallback URLs from DOM attributes');
+
+  // Verify hero avatar error listener falls back once to the bundled default avatar,
+  // ignoring any tampered DOM attribute on the <img> element.
+  const imgListeners = new Map();
+  const imgAttrs = {
+    src: 'https://example.invalid/broken.png',
+    'data-fallback-src': 'https://attacker.invalid/hijacked.png'
+  };
+  let setSrcCalls = 0;
+  const fakeHeroImg = {
+    getAttribute: (k) => imgAttrs[k] ?? null,
+    setAttribute: (k, v) => {
+      if (k === 'src') setSrcCalls++;
+      imgAttrs[k] = String(v);
+    },
+    addEventListener: (ev, fn) => { imgListeners.set(ev, fn); },
+    removeEventListener: (ev, fn) => { if (imgListeners.get(ev) === fn) imgListeners.delete(ev); }
+  };
+  const origQuerySelectorAll = document.querySelectorAll;
+  document.querySelectorAll = (sel) => (sel === '#dash-hero-avatar-img' ? [fakeHeroImg] : []);
+  try {
+    attachDashboardListeners();
+    assert(typeof imgListeners.get('error') === 'function', 'DashboardView attaches error listener to #dash-hero-avatar-img');
+    imgListeners.get('error')?.();
+    assert(imgAttrs.src === KID_AVATARS[0].url, 'Hero avatar error handler falls back to bundled KID_AVATARS[0].url, ignoring DOM attributes');
+    assert(!imgListeners.has('error'), 'Hero avatar error listener removes itself after firing once');
+    assert(setSrcCalls === 1, 'Hero avatar fallback updates src exactly once');
+  } finally {
+    document.querySelectorAll = origQuerySelectorAll;
+  }
+
+  store.state.customPets = origCustomPets;
+}
+
+// Restore store state
+store.state.heroes = snapshotBeforeDashXss.heroes;
+store.state.selectedHero = snapshotBeforeDashXss.selectedHero;
+store.state.activeExpeditions = snapshotBeforeDashXss.activeExpeditions;
+store.state.habitIslands = snapshotBeforeDashXss.habitIslands;
+store.state.taskForest = snapshotBeforeDashXss.taskForest;
+store.state.aiQuests = snapshotBeforeDashXss.aiQuests;
+store.state.heroAiQuestsMap = snapshotBeforeDashXss.heroAiQuestsMap;
+store.state.household = snapshotBeforeDashXss.household;
+
+console.log('\n--- 17. ParentAnalyticsCharts escapes cloud-synced hero IDs in data-analytics-kid ---');
+{
+  const savedHeroes = store.state.heroes;
+  const savedSelectedHero = store.state.selectedHero;
+  const savedHouseholdCode = store.state.householdCode;
+  try {
+    const canaryId = 'hero1" data-xss-canary="analytics-breakout';
+    store.hydrateFromCloud({
+      householdCode: 'HERO-TEST1234',
+      heroes: [
+        { id: canaryId, name: 'Test Hero', avatar: 'https://example.com/avatar.png' },
+        { id: undefined, name: 'Missing ID Hero', avatar: 'https://example.com/avatar.png' },
+        { id: null, name: 'Null ID Hero', avatar: 'https://example.com/avatar.png' }
+      ]
+    });
+    const html = renderAnalyticsChartsSection('all', '7d');
+    assert(
+      !/data-analytics-kid="hero1"\s+data-xss-canary="analytics-breakout"/.test(html),
+      'ParentAnalyticsCharts does not allow quote breakout in data-analytics-kid attribute'
+    );
+    assert(
+      html.includes('data-analytics-kid="hero1&quot; data-xss-canary=&quot;analytics-breakout"'),
+      'ParentAnalyticsCharts escapes quotes in data-analytics-kid attribute'
+    );
+    assert(
+      !html.includes('data-analytics-kid="undefined"') && !html.includes('data-analytics-kid="null"'),
+      'ParentAnalyticsCharts renders empty string instead of "undefined"/"null" for missing hero IDs'
+    );
+  } finally {
+    store.state.heroes = savedHeroes;
+    store.state.selectedHero = savedSelectedHero;
+    store.state.householdCode = savedHouseholdCode;
+  }
+}
+
+console.log('\n--- 18. ProfileView escapes and validates cloud-synced theme, pet, and hero fields ---');
+{
+  const snapProfile = {
+    heroes: store.state.heroes,
+    selectedHero: store.state.selectedHero,
+    profileThemes: store.state.profileThemes,
+    customPets: store.state.customPets,
+    pets: store.state.pets
+  };
+
+  const markers = {
+    themeName: '<span data-canary="theme-name">CNRY_TNAME</span>',
+    themeDesc: '<span data-canary="theme-desc">CNRY_TDESC</span>',
+    themeBgGradient: '" data-canary="theme-bg" x="',
+    themePrimaryColor: 'red" data-canary="theme-color" x="',
+    themeBannerPattern: '<span data-canary="theme-banner">CNRY_TBANNER</span>',
+    themeId: 'theme_inert" data-canary="theme-id',
+    petAvatar: 'https://example.invalid/pet.png" data-canary="pet-avatar',
+    petElement: '<span data-canary="pet-element">CNRY_PELEM</span>',
+    petHabitBonus: '<span data-canary="pet-bonus">CNRY_PBONUS</span>',
+    heroId: 'hero_inert" data-canary="hero-id',
+    streak: '<span data-canary="hero-streak">9</span>',
+    level: '<span data-canary="hero-level">9</span>'
+  };
+
+  const equippedThemeId = 'theme_canary_equipped';
+  const canaryPetId = 'custom_pet_profile_canary';
+  const builtinTheme = PROFILE_THEMES[0];
+
+  const cloudData = {
+    heroes: [
+      {
+        id: markers.heroId,
+        name: 'Profile Canary Hero',
+        title: 'Brave Explorer',
+        role: 'Scout',
+        avatar: 'https://example.invalid/hero.png',
+        level: markers.level,
+        streak: markers.streak,
+        coins: 120,
+        points: 45,
+        equippedProfileTheme: equippedThemeId,
+        unlockedThemes: [equippedThemeId, markers.themeId, builtinTheme.id],
+        activePetId: canaryPetId,
+        unlockedPetIds: [canaryPetId]
+      }
+    ],
+    selectedHeroId: markers.heroId,
+    customPets: [
+      {
+        id: canaryPetId,
+        name: 'Canary Drake',
+        title: 'Spark Wing',
+        archetype: 'dino',
+        avatar: markers.petAvatar,
+        element: markers.petElement,
+        habitBonus: markers.petHabitBonus,
+        isCustom: true,
+        targetChildProfile: 'all'
+      }
+    ],
+    profileThemes: [
+      null,
+      'invalid-entry',
+      { name: 'Missing ID' },
+      {
+        id: builtinTheme.id,
+        bgGradient: markers.themeBgGradient,
+        primaryColor: markers.themePrimaryColor
+      },
+      {
+        id: equippedThemeId,
+        name: markers.themeName,
+        desc: markers.themeDesc,
+        bgGradient: markers.themeBgGradient,
+        primaryColor: markers.themePrimaryColor,
+        badgeIcon: 'shield',
+        bannerPattern: markers.themeBannerPattern
+      },
+      {
+        id: markers.themeId,
+        name: markers.themeName,
+        desc: markers.themeDesc,
+        bgGradient: markers.themeBgGradient,
+        primaryColor: markers.themePrimaryColor,
+        badgeIcon: 'stars',
+        bannerPattern: markers.themeBannerPattern
+      }
+    ]
+  };
+
+  store.hydrateFromCloud(cloudData);
+  store.state.selectedHero = store.state.heroes.find((h) => h.id === markers.heroId) || store.state.heroes[0];
+
+  // Verify hydrateFromCloud did not allow malformed styling fields to overwrite built-in catalog theme
+  const hydratedBuiltin = store.state.profileThemes.find((t) => t.id === builtinTheme.id);
+  assert(
+    hydratedBuiltin?.bgGradient === builtinTheme.bgGradient && hydratedBuiltin?.primaryColor === builtinTheme.primaryColor,
+    'hydrateFromCloud preserves built-in catalog bgGradient and primaryColor against malformed cloud overrides'
+  );
+  assert(
+    store.state.profileThemes.every((t) => t && typeof t === 'object' && typeof t.id === 'string' && t.id.trim().length > 0),
+    'hydrateFromCloud filters out null, primitive, and missing-id profileThemes entries'
+  );
+
+  const profileHtml = renderProfileView();
+
+  // Assert no raw markers or unescaped attribute breakouts appear anywhere in ProfileView HTML
+  assert(!profileHtml.includes(markers.themeName), 'ProfileView does not emit raw activeTheme.name / theme.name');
+  assert(!profileHtml.includes(markers.themeDesc), 'ProfileView does not emit raw theme.desc');
+  assert(!profileHtml.includes('data-canary="theme-bg"'), 'ProfileView rejects attribute breakout in bgGradient');
+  assert(!profileHtml.includes('data-canary="theme-color"'), 'ProfileView rejects attribute breakout in primaryColor');
+  assert(!profileHtml.includes(markers.themeBannerPattern), 'ProfileView does not emit raw bannerPattern');
+  assert(!profileHtml.includes('data-canary="theme-id"'), 'ProfileView escapes theme.id in data-equip-theme-id');
+  assert(!profileHtml.includes('data-canary="pet-avatar"'), 'ProfileView rejects attribute breakout in activePet.avatar');
+  assert(!profileHtml.includes(markers.petElement), 'ProfileView does not emit raw activePet.element');
+  assert(!profileHtml.includes(markers.petHabitBonus), 'ProfileView does not emit raw activePet.habitBonus');
+  assert(!profileHtml.includes('data-canary="hero-id"'), 'ProfileView escapes h.id in data-hero-id');
+  assert(!profileHtml.includes(markers.streak), 'ProfileView coerces non-numeric currentHero.streak');
+  assert(!profileHtml.includes(markers.level), 'ProfileView coerces non-numeric h.level');
+
+  // Assert escaped text & attributes and safe fallbacks are present
+  assert(profileHtml.includes(escapeHtml(markers.themeName)), 'ProfileView renders escaped theme name');
+  assert(profileHtml.includes(escapeHtml(markers.petElement)), 'ProfileView renders escaped activePet.element');
+  assert(profileHtml.includes(escapeHtml(markers.petHabitBonus)), 'ProfileView renders escaped activePet.habitBonus');
+  assert(profileHtml.includes(`data-hero-id="${escapeHtml(markers.heroId)}"`), 'ProfileView emits escaped data-hero-id');
+  assert(profileHtml.includes(`data-equip-theme-id="${escapeHtml(markers.themeId)}"`), 'ProfileView emits escaped data-equip-theme-id');
+  assert(profileHtml.includes('Start your streak!'), 'ProfileView falls back non-numeric streak to 0 ("Start your streak!")');
+  assert(profileHtml.includes('· Lvl 1'), 'ProfileView falls back non-numeric hero level to 1');
+  assert(profileHtml.includes(builtinTheme.bgGradient), 'ProfileView preserves legitimate bracketed Tailwind bgGradient');
+
+  // Defense-in-depth: direct state mutation bypassing hydrateFromCloud is still sanitized by renderProfileView
+  store.state.profileThemes.push({
+    id: 'theme_direct_mutation',
+    name: 'Direct Mutated Theme',
+    desc: 'Direct desc',
+    bgGradient: markers.themeBgGradient,
+    primaryColor: markers.themePrimaryColor,
+    badgeIcon: 'shield',
+    bannerPattern: '🐉'
+  });
+  store.state.selectedHero.equippedProfileTheme = 'theme_direct_mutation';
+  store.state.selectedHero.unlockedThemes = ['theme_direct_mutation', builtinTheme.id];
+  const directHtml = renderProfileView();
+  assert(!directHtml.includes('data-canary="theme-bg"'), 'ProfileView sanitizes bgGradient even on direct state mutation');
+  assert(!directHtml.includes('data-canary="theme-color"'), 'ProfileView sanitizes primaryColor even on direct state mutation');
+  assert(directHtml.includes(builtinTheme.bgGradient), 'ProfileView falls back invalid bgGradient to default theme gradient');
+
+  // Verify valid hero switching and theme equipping still round-trip through attachProfileListeners
+  const validHeroA = { ...store.state.selectedHero, id: 'hero_valid_a', equippedProfileTheme: builtinTheme.id, unlockedThemes: [builtinTheme.id, PROFILE_THEMES[1].id] };
+  const validHeroB = { ...store.state.selectedHero, id: 'hero_valid_b', name: 'Hero B', equippedProfileTheme: builtinTheme.id, unlockedThemes: [builtinTheme.id] };
+  store.state.heroes = [validHeroA, validHeroB];
+  store.state.selectedHero = validHeroA;
+  const validProfileHtml = renderProfileView();
+  assert(validProfileHtml.includes('data-hero-id="hero_valid_b"'), 'Valid hero IDs render unchanged in data-hero-id');
+  assert(validProfileHtml.includes(`data-equip-theme-id="${PROFILE_THEMES[1].id}"`), 'Valid theme IDs render unchanged in data-equip-theme-id');
+  document.body.setMockHtml(validProfileHtml);
+  let switchedTo = null;
+  let equippedTheme = null;
+  const origSwitchHero = store.switchHero;
+  const origEquipTheme = store.equipProfileTheme;
+  store.switchHero = (id) => { switchedTo = id; };
+  store.equipProfileTheme = (id) => { equippedTheme = id; };
+  try {
+    attachProfileListeners();
+    const heroBtn = Array.from(document.querySelectorAll('.select-hero-btn')).find((b) => b.getAttribute('data-hero-id') === 'hero_valid_b');
+    const equipBtn = Array.from(document.querySelectorAll('.profile-equip-theme-btn')).find((b) => b.getAttribute('data-equip-theme-id') === PROFILE_THEMES[1].id);
+    heroBtn?.click();
+    equipBtn?.click();
+    assert(switchedTo === 'hero_valid_b', 'attachProfileListeners switches hero using data-hero-id');
+    assert(equippedTheme === PROFILE_THEMES[1].id, 'attachProfileListeners equips theme using data-equip-theme-id');
+  } finally {
+    store.switchHero = origSwitchHero;
+    store.equipProfileTheme = origEquipTheme;
+  }
+
+  // Restore store state
+  store.state.heroes = snapProfile.heroes;
+  store.state.selectedHero = snapProfile.selectedHero;
+  store.state.profileThemes = snapProfile.profileThemes;
+  store.state.customPets = snapProfile.customPets;
+  store.state.pets = snapProfile.pets;
 }
 
 console.log('\n(ParentPortalView.js:3775 and ShopView.js:491 were fixed the same way -- verified by direct');

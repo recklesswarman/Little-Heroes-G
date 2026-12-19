@@ -13,6 +13,7 @@ import {
 } from '../../shared/storyEngine/scenes.js';
 import { DEFAULT_HERO_LOOK_DETAILED } from '../../shared/storyEngine/avatarLook.js';
 import { checkPicturePose, shouldRedrawForPose, redrawLine, petColourMismatch, poseCheckEnabled } from './picturePoseCheck.js';
+import { ignoreExpectedError } from './telemetryService.js';
 
 const clientIllustrationCache = new Map();
 
@@ -187,11 +188,16 @@ export async function cropReferenceImage(url, fraction = SHEET_CROP_FRACTION) {
 }
 
 /** Up to 2 distinct, shrunk reference pictures for the Worker; undefined when there are none. */
-export async function prepareReferenceList(urls = []) {
+export async function prepareReferenceList(urls = [], prepareFn = prepareReferenceImage) {
+  const candidates = [];
+  for (const url of Array.isArray(urls) ? urls : []) {
+    if (url && !candidates.includes(url)) candidates.push(url);
+  }
+  if (!candidates.length) return undefined;
+  const prepared = await Promise.all(candidates.map((url) => prepareFn(url)));
   const out = [];
-  for (const url of urls) {
+  for (const small of prepared) {
     if (out.length >= 2) break;
-    const small = url ? await prepareReferenceImage(url) : '';
     if (small && !out.includes(small)) out.push(small);
   }
   return out.length ? out : undefined;
@@ -420,9 +426,7 @@ export class BedtimeIllustrationService {
                   imageUrl = data.imageUrl;
                 }
               }
-            } catch (proxyErr) {
-              // Ignored
-            }
+            } catch (proxyErr) { ignoreExpectedError('illustration proxy unavailable; keep the built-in picture', proxyErr); }
           }
           return imageUrl;
         };
@@ -457,8 +461,8 @@ export class BedtimeIllustrationService {
         if (imageUrl) {
           try {
             imageUrl = await compressStoryPicture(imageUrl);
-          } catch {
-            // keep the picture as drawn
+          } catch (compressErr) {
+            ignoreExpectedError('bedtimeIllustrationService_compress_fallback', compressErr);
           }
           clientIllustrationCache.set(cacheKey, imageUrl);
 

@@ -1,7 +1,14 @@
 import { Sound } from '../audio/sfx.js';
 import { speakRex } from '../services/voiceService.js';
 import { store } from '../state/store.js';
-import { announceStatus } from '../utils/ariaControls.js';
+import {
+  applyCanvasAccessibility,
+  bindCanvasKeydown,
+  focusCanvasSafely
+} from '../utils/canvasAccessibility.js';
+import { renderIcon } from '../utils/icon.js';
+import { announceStatus, renderTimingControls, syncTimingControls } from '../utils/ariaControls.js';
+import { createAdjustableTimer, resolveTimerDurationMs } from '../utils/adjustableTimer.js';
 
 let activeParticles = [];
 let animFrameId = null;
@@ -11,6 +18,7 @@ let isOverlayActive = false;
 let poppedStarsCount = 0;
 let lastPointerPos = null;
 let resizeHandler = null;
+let keydownCleanup = null;
 
 class InteractiveParticle {
   constructor(w, h) {
@@ -136,24 +144,21 @@ class InteractiveParticle {
 }
 
 const CELEBRATION_DURATION_SECONDS = 15;
-let celebrationTimerInterval = null;
-let celebrationAutoCloseTimeout = null;
-let celebrationSecondsRemaining = CELEBRATION_DURATION_SECONDS;
+let celebrationTimer = null;
 
 export function triggerInteractiveCelebration(particleCount = 50) {
   if (typeof document === 'undefined') return;
   isOverlayActive = true;
   poppedStarsCount = 0;
-  celebrationSecondsRemaining = CELEBRATION_DURATION_SECONDS;
 
-  if (celebrationTimerInterval) {
-    clearInterval(celebrationTimerInterval);
-    celebrationTimerInterval = null;
+  if (celebrationTimer) {
+    celebrationTimer.cancel();
+    celebrationTimer = null;
   }
-  if (celebrationAutoCloseTimeout) {
-    clearTimeout(celebrationAutoCloseTimeout);
-    celebrationAutoCloseTimeout = null;
-  }
+
+  const timerMode = store.getTimerMode?.() || store.getParentSetting?.('timerMode') || 'standard';
+  const initialDurationMs = resolveTimerDurationMs(CELEBRATION_DURATION_SECONDS * 1000, timerMode);
+  const initialSeconds = initialDurationMs === null ? null : Math.ceil(initialDurationMs / 1000);
 
   let overlay = document.getElementById('interactive-celebration-container');
   if (!overlay) {
@@ -163,34 +168,60 @@ export function triggerInteractiveCelebration(particleCount = 50) {
     document.body.appendChild(overlay);
   }
 
+  const timingControlsHtml = initialSeconds !== null
+    ? renderTimingControls({
+        id: 'celebration-timing-controls',
+        className: 'pointer-events-auto flex flex-wrap items-center gap-2',
+        ariaLabel: 'Celebration timer controls',
+        paused: false,
+        pauseId: 'celebration-timer-pause-btn',
+        pauseLabel: 'Pause',
+        resumeLabel: 'Resume',
+        extendId: 'celebration-timer-extend-btn',
+        extendLabel: '+30s',
+        statusId: 'celebration-timer-status',
+        pauseClassName: 'min-h-[44px] min-w-[44px] bg-surface-container/95 hover:bg-surface-container-highest text-on-surface border-2 border-tertiary rounded-full px-3 py-1.5 font-headline text-xs font-black flex items-center justify-center gap-1 active:scale-95 transition-all focus-visible:ring-2 focus-visible:ring-tertiary cursor-pointer shadow-md',
+        extendClassName: 'min-h-[44px] min-w-[44px] bg-surface-container/95 hover:bg-surface-container-highest text-on-surface border-2 border-tertiary rounded-full px-3 py-1.5 font-headline text-xs font-black flex items-center justify-center gap-1 active:scale-95 transition-all disabled:opacity-45 disabled:cursor-not-allowed focus-visible:ring-2 focus-visible:ring-tertiary cursor-pointer shadow-md',
+        iconClassName: 'text-tertiary text-base shrink-0'
+      })
+    : '';
+
   overlay.innerHTML = `
     <!-- Top Pop Counter & Encouragement -->
-    <div class="flex items-center justify-between pointer-events-none z-10 max-w-xl mx-auto w-full gap-2">
-      <div class="flex items-center gap-2">
+    <div class="flex flex-wrap items-center justify-between pointer-events-none z-10 max-w-2xl mx-auto w-full gap-2">
+      <div class="flex flex-wrap items-center gap-2">
         <div class="bg-surface-container/90 backdrop-blur-md border-2 border-primary/50 px-3.5 py-2 rounded-2xl shadow-xl flex items-center gap-2">
-          <span class="text-xl animate-bounce">✨</span>
+          <span class="text-xl animate-bounce" aria-hidden="true">✨</span>
           <span class="font-headline text-xs sm:text-sm font-black text-primary">
-            Swipe & Pop the Stars!
+            Tap, Press Space, or Click Pop Star!
           </span>
           <span id="pop-counter-badge" class="bg-primary text-on-primary font-black text-xs px-2 py-0.5 rounded-full shadow-sm">
             ${poppedStarsCount} Popped
           </span>
         </div>
 
-        <!-- 15-Second Timed Super Hero Celebration Countdown -->
-        <div class="bg-amber-400 text-amber-950 border-2 border-amber-300 font-headline text-xs sm:text-sm font-black px-3 py-2 rounded-2xl shadow-xl flex items-center gap-1">
-          <span class="material-symbols-outlined text-sm">timer</span>
-          <span id="celebration-timer-display">${celebrationSecondsRemaining}s</span>
-        </div>
+        ${initialSeconds !== null ? `
+          <!-- Timed Super Hero Celebration Countdown -->
+          <div class="bg-amber-400 text-amber-950 border-2 border-amber-300 font-headline text-xs sm:text-sm font-black px-3 py-2 rounded-2xl shadow-xl flex items-center gap-1">
+            ${renderIcon('timer', { className: 'text-sm' })}
+            <span id="celebration-timer-display">${initialSeconds}s</span>
+          </div>
+        ` : ''}
       </div>
 
-      <button id="interactive-celebration-close-btn" class="pointer-events-auto bg-surface-container-highest hover:bg-surface-bright text-on-surface font-headline text-xs font-black px-3.5 py-2 rounded-xl border border-surface-bright chunky-btn-sm active:scale-95 shadow-sm">
-        Done ✨
-      </button>
+      <div class="flex flex-wrap items-center gap-2 pointer-events-auto">
+        ${timingControlsHtml}
+        <button id="interactive-celebration-pop-btn" type="button" class="pointer-events-auto min-w-[44px] min-h-[44px] bg-emerald-500 hover:bg-emerald-400 text-[#09141e] font-headline text-xs sm:text-sm font-black px-4 py-2 rounded-xl border-2 border-cyan-300 chunky-btn-sm active:scale-95 shadow-lg focus-visible:ring-2 focus-visible:ring-cyan-400 cursor-pointer">
+          Pop Star ⭐
+        </button>
+        <button type="button" id="interactive-celebration-close-btn" class="pointer-events-auto min-w-[44px] min-h-[44px] bg-surface-container-highest hover:bg-surface-bright text-on-surface font-headline text-xs font-black px-4 py-2 rounded-xl border border-surface-bright chunky-btn-sm active:scale-95 shadow-sm focus-visible:ring-2 focus-visible:ring-cyan-400 cursor-pointer">
+          Done ✨
+        </button>
+      </div>
     </div>
 
     <!-- Interactive Canvas Layer -->
-    <canvas id="interactive-celebration-canvas" class="absolute inset-0 w-full h-full cursor-pointer touch-none"></canvas>
+    <canvas id="interactive-celebration-canvas" tabindex="0" role="application" aria-label="Interactive celebration stars. Press Space or Enter to pop a glowing star, or Escape to close." class="absolute inset-0 w-full h-full cursor-pointer touch-none focus-visible:ring-2 focus-visible:ring-cyan-400"></canvas>
 
     <!-- Floating pop popup layer -->
     <div id="interactive-pop-floating-layer" class="absolute inset-0 pointer-events-none overflow-hidden"></div>
@@ -198,6 +229,9 @@ export function triggerInteractiveCelebration(particleCount = 50) {
 
   canvas = document.getElementById('interactive-celebration-canvas');
   if (canvas) {
+    applyCanvasAccessibility(canvas, {
+      label: 'Interactive celebration stars. Press Space or Enter to pop a glowing star, or Escape to close.'
+    });
     canvas.width = window.innerWidth;
     canvas.height = window.innerHeight;
     ctx = canvas.getContext('2d');
@@ -209,37 +243,100 @@ export function triggerInteractiveCelebration(particleCount = 50) {
 
     startAnimationLoop();
     attachParticleInteractionListeners();
+    focusCanvasSafely(canvas);
   }
 
   // Announce celebration start milestone once (avoid announcing every 1s tick)
-  announceStatus(`Celebration started! ${CELEBRATION_DURATION_SECONDS} seconds to pop stars.`, { politeness: 'polite' });
+  if (initialSeconds !== null) {
+    announceStatus(`Celebration started! ${initialSeconds} seconds to pop stars.`, { politeness: 'polite' });
+  } else {
+    announceStatus('Celebration started! Pop stars as long as you like.', { politeness: 'polite' });
+  }
 
-  // Active 15-second countdown timer
-  celebrationTimerInterval = setInterval(() => {
-    celebrationSecondsRemaining--;
+  const updateControlsUi = (timerState, statusMessage = null) => {
     const timerElem = document.getElementById('celebration-timer-display');
-    if (timerElem) {
-      timerElem.textContent = `${Math.max(0, celebrationSecondsRemaining)}s`;
+    if (timerElem && timerState.remainingSeconds !== null) {
+      timerElem.textContent = timerState.paused
+        ? `Paused (${timerState.remainingSeconds}s)`
+        : `${timerState.remainingSeconds}s`;
     }
-    if (celebrationSecondsRemaining === 5) {
-      announceStatus('5 seconds left!', { politeness: 'polite' });
+    syncTimingControls({
+      pauseBtn: document.getElementById('celebration-timer-pause-btn'),
+      extendBtn: document.getElementById('celebration-timer-extend-btn'),
+      statusEl: document.getElementById('celebration-timer-status'),
+      paused: timerState.paused,
+      canExtend: timerState.canExtend,
+      statusMessage
+    });
+    if (statusMessage) {
+      announceStatus(statusMessage, { politeness: 'polite' });
     }
-    if (celebrationSecondsRemaining <= 0) {
+  };
+
+  let announcedFiveSec = false;
+  celebrationTimer = createAdjustableTimer({
+    durationMs: CELEBRATION_DURATION_SECONDS * 1000,
+    timerMode,
+    extendMs: 30000,
+    maxExtensions: 10,
+    warnAtMs: 20000,
+    onTick: (remainingSeconds, timerState) => {
+      const timerElem = document.getElementById('celebration-timer-display');
+      if (timerElem) {
+        timerElem.textContent = timerState.paused
+          ? `Paused (${remainingSeconds}s)`
+          : `${remainingSeconds}s`;
+      }
+      if (!announcedFiveSec && remainingSeconds === 5 && timerState.extensionsUsed === 0 && timerMode === 'standard') {
+        announcedFiveSec = true;
+        announceStatus('5 seconds left!', { politeness: 'polite' });
+      }
+    },
+    onWarn: (remainingSeconds, timerState) => {
+      updateControlsUi(timerState, `${remainingSeconds} seconds left!`);
+    },
+    onPause: (timerState) => {
+      updateControlsUi(timerState, 'Celebration timer paused.');
+    },
+    onResume: (timerState) => {
+      updateControlsUi(timerState, `Celebration timer resumed. ${timerState.remainingSeconds} seconds remaining.`);
+    },
+    onExtend: (timerState) => {
+      updateControlsUi(timerState, `Added 30 seconds. ${timerState.remainingSeconds} seconds remaining.`);
+    },
+    onExpire: () => {
       announceStatus(`Celebration complete! You popped ${poppedStarsCount} stars.`, { politeness: 'polite' });
-      if (celebrationTimerInterval) {
-        clearInterval(celebrationTimerInterval);
-        celebrationTimerInterval = null;
+      closeInteractiveCelebration();
+      if (store && store.getState().rewardModal) {
+        store.closeReward();
       }
     }
-  }, 1000);
+  });
+  celebrationTimer.start();
 
-  // Automatically close the popups after exactly 15 seconds
-  celebrationAutoCloseTimeout = setTimeout(() => {
-    closeInteractiveCelebration();
-    if (store && store.getState().rewardModal) {
-      store.closeReward();
-    }
-  }, CELEBRATION_DURATION_SECONDS * 1000);
+  const pauseBtn = document.getElementById('celebration-timer-pause-btn');
+  if (pauseBtn) {
+    pauseBtn.addEventListener('click', () => {
+      Sound.click();
+      celebrationTimer?.togglePause();
+    });
+  }
+
+  const extendBtn = document.getElementById('celebration-timer-extend-btn');
+  if (extendBtn) {
+    extendBtn.addEventListener('click', () => {
+      Sound.click();
+      celebrationTimer?.extend(30000);
+    });
+  }
+
+  // Pop Star button listener
+  const popBtn = document.getElementById('interactive-celebration-pop-btn');
+  if (popBtn) {
+    popBtn.addEventListener('click', () => {
+      popNextAvailableParticle();
+    });
+  }
 
   // Close button listener
   const closeBtn = document.getElementById('interactive-celebration-close-btn');
@@ -326,6 +423,35 @@ function attachParticleInteractionListeners() {
     }
   });
 
+  if (keydownCleanup) {
+    keydownCleanup();
+    keydownCleanup = null;
+  }
+  keydownCleanup = bindCanvasKeydown(
+    canvas,
+    (e) => {
+      if (!isOverlayActive) return;
+      const key = e.key;
+      const code = e.code;
+      if (key === 'Escape' || code === 'Escape') {
+        if (e.preventDefault) e.preventDefault();
+        Sound.pop();
+        closeInteractiveCelebration();
+        if (store && store.getState().rewardModal) {
+          store.closeReward();
+        }
+        return;
+      }
+      if (key === ' ' || code === 'Space' || key === 'Enter' || code === 'Enter') {
+        // Let focused buttons (like Done or Pop Star) handle their own Enter/Space activation
+        if (e.target && e.target.tagName === 'BUTTON') return;
+        if (e.preventDefault) e.preventDefault();
+        popNextAvailableParticle();
+      }
+    },
+    { target: typeof window !== 'undefined' ? window : canvas }
+  );
+
   if (resizeHandler) {
     window.removeEventListener('resize', resizeHandler);
   }
@@ -336,6 +462,14 @@ function attachParticleInteractionListeners() {
     }
   };
   window.addEventListener('resize', resizeHandler);
+}
+
+export function popNextAvailableParticle() {
+  if (!isOverlayActive || !activeParticles || activeParticles.length === 0) return false;
+  const candidate = activeParticles.find((p) => !p.isPopped);
+  if (!candidate) return false;
+  popParticle(candidate, candidate.x, candidate.y);
+  return true;
 }
 
 function popParticle(particle, clickX, clickY) {
@@ -399,17 +533,17 @@ function popParticle(particle, clickX, clickY) {
 
 export function closeInteractiveCelebration() {
   isOverlayActive = false;
-  if (celebrationTimerInterval) {
-    clearInterval(celebrationTimerInterval);
-    celebrationTimerInterval = null;
-  }
-  if (celebrationAutoCloseTimeout) {
-    clearTimeout(celebrationAutoCloseTimeout);
-    celebrationAutoCloseTimeout = null;
+  if (celebrationTimer) {
+    celebrationTimer.cancel();
+    celebrationTimer = null;
   }
   if (animFrameId) {
     cancelAnimationFrame(animFrameId);
     animFrameId = null;
+  }
+  if (keydownCleanup) {
+    keydownCleanup();
+    keydownCleanup = null;
   }
   if (resizeHandler) {
     window.removeEventListener('resize', resizeHandler);

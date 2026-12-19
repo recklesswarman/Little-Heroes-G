@@ -1,10 +1,12 @@
 import { store, ALL_24_PET_IDS } from '../state/store.js';
-import { PETS_DATABASE } from '../data/petsData.js';
 import { resolvePet } from '../state/customPets.js';
 import { Sound } from '../audio/sfx.js';
 import { speakRex } from '../services/voiceService.js';
 import { escapeHtml } from '../utils/escapeHtml.js';
+import { safeImageUrl } from '../utils/safeImageUrl.js';
 import { preserveScrollPosition } from '../utils/scrollPreserve.js';
+import { renderIcon, renderIconButton } from '../utils/icon.js';
+import { modalDialogAttrs } from '../utils/modalDialogA11y.js';
 
 export const PET_GEAR_CATALOG = {
   hat: [
@@ -125,8 +127,11 @@ export function renderPetLockerModal() {
     : ALL_24_PET_IDS;
 
   const petId = modal.petId || hero?.activePetId || unlockedIds[0] || '1';
-  const pet = resolvePet(state.customPets, petId);
-  const petImg = pet.avatar || `assets/pets/${pet.key || 'rex'}.webp`;
+  const allPets = typeof store.getAllPets === 'function' ? store.getAllPets() : (state.pets || state.customPets);
+  const pet = resolvePet(allPets, petId);
+  // Parent Studio pets are synced: their key and avatar URL are checked before use.
+  const petKey = /^[a-z0-9_-]{1,40}$/i.test(String(pet.key ?? '')) ? String(pet.key) : 'rex';
+  const petImg = safeImageUrl(pet.avatar, `assets/pets/${petKey}.webp`);
   const petLevel = store.getPetLevel ? store.getPetLevel(petId) : 1;
 
   const equipped = store.getEquippedPetGearSlots(petId);
@@ -134,16 +139,16 @@ export function renderPetLockerModal() {
 
   return `
     <div id="pet-locker-backdrop" class="fixed inset-0 bg-background/90 backdrop-blur-md z-50 flex items-center justify-center p-3 sm:p-5 animate-fade-in select-none">
-      <div class="bg-surface-container border-4 border-amber-500/50 rounded-3xl p-5 sm:p-6 max-w-3xl w-full max-h-[92vh] card-shadow-lg flex flex-col gap-4 relative overflow-hidden">
+      <div ${modalDialogAttrs('pet-locker', 'pet-locker-modal-title')} class="bg-surface-container border-4 border-amber-500/50 rounded-3xl p-5 sm:p-6 max-w-3xl w-full max-h-[92vh] card-shadow-lg flex flex-col gap-4 relative overflow-hidden">
         
         <!-- Header -->
         <div class="flex items-center justify-between border-b-2 border-surface-container-highest pb-3">
           <div class="flex items-center gap-3">
             <div class="w-12 h-12 rounded-2xl bg-linear-to-tr from-amber-500 to-amber-300 text-on-primary flex items-center justify-center text-2xl shadow-md shrink-0">
-              <span class="material-symbols-outlined text-3xl text-black">checkroom</span>
+              ${renderIcon('checkroom', { className: 'text-3xl text-black' })}
             </div>
             <div>
-              <h2 class="font-headline text-lg sm:text-xl font-black text-inverse-surface flex items-center gap-2">
+              <h2 id="pet-locker-modal-title" class="font-headline text-lg sm:text-xl font-black text-inverse-surface flex items-center gap-2">
                 Pet Dressing Room & Locker
                 <span class="bg-amber-500/20 text-amber-400 text-xs font-black uppercase px-2.5 py-0.5 rounded-full border border-amber-500/40">3-Slot Gear</span>
               </h2>
@@ -153,9 +158,7 @@ export function renderPetLockerModal() {
             </div>
           </div>
 
-          <button id="pet-locker-close-btn" class="w-10 h-10 rounded-2xl bg-surface-container-highest hover:bg-surface-bright text-on-surface flex items-center justify-center transition-colors">
-            <span class="material-symbols-outlined">close</span>
-          </button>
+          ${renderIconButton({ icon: 'close', label: 'Close Pet Dressing Room', id: 'pet-locker-close-btn', className: 'w-10 h-10 rounded-2xl bg-surface-container-highest hover:bg-surface-bright text-on-surface flex items-center justify-center transition-colors' })}
         </div>
 
         <!-- Companion Switcher (if child has multiple companions) -->
@@ -163,10 +166,10 @@ export function renderPetLockerModal() {
           <div id="pet-locker-companion-switcher" class="flex items-center gap-2 overflow-x-auto pb-1 scrollbar-none">
             <span class="text-xs font-black text-on-surface-variant uppercase tracking-wider whitespace-nowrap shrink-0">Companion:</span>
             ${unlockedIds.map(uId => {
-              const uPet = state.pets?.find(p => p.id === uId) || PETS_DATABASE.find(p => p.id === uId);
+              const uPet = resolvePet(allPets, uId);
               const isCurrent = String(uId) === String(petId);
               return `
-                <button data-switch-pet="${uId}" class="shrink-0 px-3 py-1.5 rounded-xl font-headline text-xs font-black flex items-center gap-1.5 transition-all ${
+                <button data-switch-pet="${escapeHtml(uId)}" class="shrink-0 px-3 py-1.5 rounded-xl font-headline text-xs font-black flex items-center gap-1.5 transition-all ${
                   isCurrent
                     ? 'bg-amber-500 text-black shadow-xs scale-105'
                     : 'bg-surface-container-high text-on-surface-variant hover:bg-surface-bright'
@@ -193,30 +196,30 @@ export function renderPetLockerModal() {
 
             <div class="w-full flex justify-between items-center z-10 text-[10px] font-black uppercase">
               <span class="text-amber-400 font-bold">${escapeHtml(pet.name)}</span>
-              <span class="text-secondary">Level ${petLevel}</span>
+              <span class="text-secondary">Level ${Number(petLevel) || 1}</span>
             </div>
 
             <!-- Pet Character & Gear Badges Overlay -->
             <div class="relative z-10 w-44 h-44 flex items-center justify-center animate-float my-1">
-              <img class="w-full h-full object-contain drop-shadow-[0_15px_20px_rgba(0,0,0,0.8)]" src="${petImg}" alt="${escapeHtml(pet.name)}" />
+              <img class="w-full h-full object-contain drop-shadow-[0_15px_20px_rgba(0,0,0,0.8)]" src="${escapeHtml(petImg)}" alt="${escapeHtml(pet.name)}" />
               
               <!-- Floating Hat Emoji Overlay -->
               ${equipped.hat ? `
-                <div class="absolute -top-1 text-3xl animate-bounce drop-shadow-sm" title="${equipped.hat}">
+                <div class="absolute -top-1 text-3xl animate-bounce drop-shadow-sm" title="${escapeHtml(equipped.hat)}">
                   ${(PET_GEAR_CATALOG.hat.find(h => h.title === equipped.hat)?.emoji) || '🎩'}
                 </div>
               ` : ''}
 
               <!-- Floating Cape Emoji Overlay -->
               ${equipped.cape ? `
-                <div class="absolute -right-2 top-10 text-3xl animate-pulse drop-shadow-sm" title="${equipped.cape}">
+                <div class="absolute -right-2 top-10 text-3xl animate-pulse drop-shadow-sm" title="${escapeHtml(equipped.cape)}">
                   ${(PET_GEAR_CATALOG.cape.find(c => c.title === equipped.cape)?.emoji) || '🦸'}
                 </div>
               ` : ''}
 
               <!-- Floating Aura Emoji Overlay -->
               ${equipped.aura ? `
-                <div class="absolute -left-2 top-10 text-3xl animate-spin-slow drop-shadow-sm" title="${equipped.aura}">
+                <div class="absolute -left-2 top-10 text-3xl animate-spin-slow drop-shadow-sm" title="${escapeHtml(equipped.aura)}">
                   ${(PET_GEAR_CATALOG.aura.find(a => a.title === equipped.aura)?.emoji) || '✨'}
                 </div>
               ` : ''}
@@ -229,15 +232,15 @@ export function renderPetLockerModal() {
             <div class="w-full grid grid-cols-3 gap-1.5 z-10 mt-2">
               <div class="bg-surface-container-highest/80 p-1.5 rounded-xl text-center flex flex-col items-center">
                 <span class="text-[9px] font-black text-on-surface-variant uppercase">Hat</span>
-                <span class="text-[10px] font-bold text-amber-300 truncate max-w-full">${equipped.hat ? '✓ ' + equipped.hat.split(' ')[0] : 'None'}</span>
+                <span class="text-[10px] font-bold text-amber-300 truncate max-w-full">${equipped.hat ? '✓ ' + escapeHtml(String(equipped.hat).split(' ')[0]) : 'None'}</span>
               </div>
               <div class="bg-surface-container-highest/80 p-1.5 rounded-xl text-center flex flex-col items-center">
                 <span class="text-[9px] font-black text-on-surface-variant uppercase">Cape</span>
-                <span class="text-[10px] font-bold text-secondary truncate max-w-full">${equipped.cape ? '✓ ' + equipped.cape.split(' ')[0] : 'None'}</span>
+                <span class="text-[10px] font-bold text-secondary truncate max-w-full">${equipped.cape ? '✓ ' + escapeHtml(String(equipped.cape).split(' ')[0]) : 'None'}</span>
               </div>
               <div class="bg-surface-container-highest/80 p-1.5 rounded-xl text-center flex flex-col items-center">
                 <span class="text-[9px] font-black text-on-surface-variant uppercase">Aura</span>
-                <span class="text-[10px] font-bold text-primary truncate max-w-full">${equipped.aura ? '✓ ' + equipped.aura.split(' ')[0] : 'None'}</span>
+                <span class="text-[10px] font-bold text-primary truncate max-w-full">${equipped.aura ? '✓ ' + escapeHtml(String(equipped.aura).split(' ')[0]) : 'None'}</span>
               </div>
             </div>
           </div>
@@ -252,21 +255,21 @@ export function renderPetLockerModal() {
                   ? 'bg-amber-500 text-black shadow-md'
                   : 'text-on-surface-variant hover:text-on-surface'
               }">
-                <span class="material-symbols-outlined text-base">auto_fix_high</span> Hats / Helms
+                ${renderIcon('auto_fix_high', { className: 'text-base' })} Hats / Helms
               </button>
               <button data-slot-tab="cape" class="py-2.5 rounded-xl font-headline text-xs font-black flex items-center justify-center gap-1.5 transition-all ${
                 activeTab === 'cape'
                   ? 'bg-amber-500 text-black shadow-md'
                   : 'text-on-surface-variant hover:text-on-surface'
               }">
-                <span class="material-symbols-outlined text-base">flight</span> Capes & Wings
+                ${renderIcon('flight', { className: 'text-base' })} Capes & Wings
               </button>
               <button data-slot-tab="aura" class="py-2.5 rounded-xl font-headline text-xs font-black flex items-center justify-center gap-1.5 transition-all ${
                 activeTab === 'aura'
                   ? 'bg-amber-500 text-black shadow-md'
                   : 'text-on-surface-variant hover:text-on-surface'
               }">
-                <span class="material-symbols-outlined text-base">stars</span> Glow Auras
+                ${renderIcon('stars', { className: 'text-base' })} Glow Auras
               </button>
             </div>
 

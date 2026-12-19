@@ -13,6 +13,7 @@
 import { isChoreForHeroToday, dayKey } from '../../shared/familyInsights.js';
 import { getTaskAliasGroup as canonicalTaskAliasGroup } from '../../shared/ledger/ids.js';
 import { BUNDLED_SCHOOL_CALENDAR } from '../../shared/schoolCalendar.js';
+import { resolveHeroPersonalization, matchFocusHabit } from '../../shared/heroPersonalization.js';
 import {
   WORLD_BIOMES,
   PATH_OF_VALOR_WAYPOINTS,
@@ -213,6 +214,10 @@ function findMatchingStaticTemplate(chore, getTaskAliasGroup, usedTemplateIds) {
   return null;
 }
 
+function matchFocusHabitForChore(chore, tpl, focusHabits, getTaskAliasGroup) {
+  return matchFocusHabit(chore, focusHabits, { template: tpl, getTaskAliasGroup });
+}
+
 /**
  * Build the ordered list of dynamic waypoints for `hero` on `todayKey`.
  */
@@ -220,12 +225,14 @@ export function buildDynamicWaypoints({
   habitIslands = [],
   taskForest = [],
   hero = null,
+  parentSettings = null,
   todayKey = dayKey(Date.now()),
   schoolCalendar = BUNDLED_SCHOOL_CALENDAR,
   getTaskAliasGroup = canonicalTaskAliasGroup,
   customLandmarks = []
 } = {}) {
   const heroId = hero?.id || null;
+  const { focusHabits } = resolveHeroPersonalization(hero, parentSettings);
   const choreOpts = { hero, schoolCalendar: schoolCalendar || BUNDLED_SCHOOL_CALENDAR };
 
   // Collect active chores from both zones, deduplicating by chore.id
@@ -270,6 +277,9 @@ export function buildDynamicWaypoints({
     const rewardXp = tpl.id === 'wp_bedtime' ? 20 : tpl.rewardXp;
     const rewardSparks = tpl.id === 'wp_bedtime' ? 15 : tpl.rewardSparks;
 
+    const matchedFocusHabit = matchFocusHabitForChore(chore, tpl, focusHabits, getTaskAliasGroup);
+    const isPriorityFocus = Boolean(matchedFocusHabit);
+
     rawWaypoints.push({
       id: tpl.id,
       staticTemplateId: tpl.id,
@@ -292,9 +302,13 @@ export function buildDynamicWaypoints({
       sourceType,
       isCustom,
       isCalendar,
+      isPriorityFocus,
+      focusHabitSlug: matchedFocusHabit,
+      focusBadgeLabel: isPriorityFocus ? 'Priority Focus' : null,
       schoolDaysOnly: Boolean(chore.schoolDaysOnly),
       zone: chore.zone || 'Task Forest',
       _phaseRank: PHASE_ORDER[tpl.category] ?? 1,
+      _focusRank: isPriorityFocus && tpl.id !== 'wp_bedtime' ? 0 : 1,
       _subRank: tpl.id === 'wp_bedtime' ? 999 : tpl.stepNumber,
       _origIdx: originalIdx
     });
@@ -314,6 +328,9 @@ export function buildDynamicWaypoints({
     const points = Number.isFinite(Number(chore.points)) && Number(chore.points) >= 0 ? Number(chore.points) : Math.round(coins / 2);
     const xp = Number.isFinite(Number(chore.xp)) && Number(chore.xp) > 0 ? Number(chore.xp) : 20;
     const sparks = Number.isFinite(Number(chore.sparks)) && Number(chore.sparks) > 0 ? Number(chore.sparks) : Math.max(5, Math.round(coins / 2));
+
+    const matchedFocusHabit = matchFocusHabitForChore(chore, null, focusHabits, getTaskAliasGroup);
+    const isPriorityFocus = Boolean(matchedFocusHabit);
 
     rawWaypoints.push({
       id,
@@ -337,9 +354,13 @@ export function buildDynamicWaypoints({
       sourceType,
       isCustom,
       isCalendar,
+      isPriorityFocus,
+      focusHabitSlug: matchedFocusHabit,
+      focusBadgeLabel: isPriorityFocus ? 'Priority Focus' : null,
       schoolDaysOnly: Boolean(chore.schoolDaysOnly),
       zone: chore.zone || 'Task Forest',
       _phaseRank: PHASE_ORDER[phase] ?? 1,
+      _focusRank: isPriorityFocus ? 0 : 1,
       _subRank: isCalendar ? 50 : 100 + originalIdx,
       _origIdx: originalIdx
     });
@@ -347,12 +368,13 @@ export function buildDynamicWaypoints({
 
   rawWaypoints.sort((a, b) => {
     if (a._phaseRank !== b._phaseRank) return a._phaseRank - b._phaseRank;
+    if (a._focusRank !== b._focusRank) return a._focusRank - b._focusRank;
     if (a._subRank !== b._subRank) return a._subRank - b._subRank;
     return a._origIdx - b._origIdx;
   });
 
   return rawWaypoints.map((wp, index) => {
-    const { _phaseRank, _subRank, _origIdx, ...clean } = wp;
+    const { _phaseRank, _focusRank, _subRank, _origIdx, ...clean } = wp;
     return {
       ...clean,
       stepNumber: index + 1

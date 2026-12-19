@@ -1,14 +1,53 @@
 import { store, KID_AVATARS } from '../state/store.js';
-import { PETS_DATABASE, getPetById } from '../data/petsData.js';
+import { PROFILE_THEMES } from '../data/profileThemesData.js';
+import { resolvePet } from '../state/customPets.js';
 import { Sound } from '../audio/sfx.js';
 import { processProfilePhoto } from '../utils/photoUploader.js';
 import { escapeHtml } from '../utils/escapeHtml.js';
 import { safeImageUrl } from '../utils/safeImageUrl.js';
-import { getCharacterSheet, getSavedSheetInfo, ensureCharacterSheet, checkCharacterSheet, getSheetCheck, sheetRefreshAdvice } from '../services/characterSheetService.js';
-import { storyPetFor, heroSheetLook, storyPetName } from '../services/storySheetLook.js';
+import { renderIcon, renderIconButton } from '../utils/icon.js';
+import { resolveHeroPersonalization } from '../../shared/heroPersonalization.js';
 
-// "Design your hero" panel state (this screen only).
+const DEFAULT_THEME_BG_GRADIENT =
+  PROFILE_THEMES[0]?.bgGradient || 'from-[#081c15] via-[#0d281e] to-[#040e0b]';
+
+function safeNumber(value, fallback = 0) {
+  if (value === null || value === undefined || value === '') return fallback;
+  const n = Number(value);
+  return Number.isFinite(n) ? n : fallback;
+}
+
+function sanitizeCssClassList(value, fallback = DEFAULT_THEME_BG_GRADIENT) {
+  if (typeof value !== 'string') return fallback;
+  const trimmed = value.trim();
+  if (!trimmed || !/^[a-zA-Z0-9_\-\/\[\]#:\s]+$/.test(trimmed)) {
+    return fallback;
+  }
+  return escapeHtml(trimmed);
+}
+
+// Module-level UI state (reset whenever the active hero switches).
 const designer = { open: false, style: '', roll: 0, loadFailed: false };
+const presetPicker = { open: false, pendingAvatar: null, notice: '' };
+let uploadError = '';
+let lastRenderedHeroId = null;
+
+export function resetProfileViewState() {
+  designer.open = false;
+  designer.style = '';
+  designer.roll = 0;
+  designer.loadFailed = false;
+  presetPicker.open = false;
+  presetPicker.pendingAvatar = null;
+  presetPicker.notice = '';
+  uploadError = '';
+}
+
+if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+  window.addEventListener('hero-switched', () => {
+    resetProfileViewState();
+  });
+}
 
 // The DiceBear avatar maker (about 0.5 MB of drawing code) is only needed while this panel is open, so it is
 // downloaded when the panel is first opened, not with the app.
@@ -24,6 +63,20 @@ function loadAvatarMaker() {
   return avatarMakerLoading;
 }
 
+function hasCustomPhoto(hero) {
+  const url = typeof hero?.avatar === 'string' ? hero.avatar.trim() : '';
+  if (!url) return false;
+  if (KID_AVATARS.some((av) => av.url === url)) return false;
+  if (url.startsWith('data:image/svg+xml') && hero?.avatarDesign) return false;
+  return true;
+}
+
+function formatDifficultyBadge(difficulty, variant = 'full') {
+  if (difficulty === 'easy') return variant === 'short' ? 'Easy' : 'Easy (3-4)';
+  if (difficulty === 'hard') return variant === 'short' ? 'Hard' : 'Hard (7-9)';
+  return variant === 'short' ? 'Medium' : 'Medium (5-6)';
+}
+
 function renderHeroDesigner(hero) {
   if (!designer.open) return '';
   if (!avatarMaker) {
@@ -31,9 +84,9 @@ function renderHeroDesigner(hero) {
     // After a failed download it waits for the panel to be opened again (no retry on every redraw).
     if (!designer.loadFailed) loadAvatarMaker().then(() => store.notify()).catch(() => { designer.loadFailed = true; store.notify(); });
     return `
-      <div class="bg-surface-container rounded-4xl p-5 border-3 border-primary/40 card-shadow" data-hero-designer data-hero-designer-loading>
+      <section class="bg-surface-container rounded-3xl p-5 border-2 border-primary/40 card-shadow" data-hero-designer data-hero-designer-loading>
         <p class="font-black text-sm text-on-surface-variant">${designer.loadFailed ? 'Could not load the hero designer. Check the connection and try again.' : '🎨 Getting the hero designer ready…'}</p>
-      </div>`;
+      </section>`;
   }
   designer.loadFailed = false;
   const { AVATAR_STYLES, avatarChoices } = avatarMaker;
@@ -41,77 +94,123 @@ function renderHeroDesigner(hero) {
   const choices = avatarChoices(hero.name || 'hero', style, designer.roll);
   const credit = AVATAR_STYLES.find((s) => s.id === style)?.credit || '';
   return `
-      <div class="bg-surface-container rounded-4xl p-5 border-3 border-primary/40 card-shadow flex flex-col gap-4" data-hero-designer>
+      <section class="bg-surface-container rounded-3xl p-5 sm:p-6 border-2 border-primary/40 card-shadow flex flex-col gap-4" data-hero-designer>
         <div class="flex items-center justify-between gap-2">
-          <h3 class="font-headline text-lg font-black text-inverse-surface">🎨 Design your hero</h3>
-          <button type="button" data-designer-roll class="px-3 py-2 rounded-xl bg-secondary/20 text-secondary font-black text-xs min-h-[44px] active:scale-95">🎲 New looks</button>
+          <h2 class="font-headline text-lg font-black text-inverse-surface">🎨 Design your hero</h2>
+          <div class="flex items-center gap-2">
+            <button type="button" data-designer-roll class="px-3.5 py-2 rounded-xl bg-secondary/20 text-secondary font-black text-xs min-h-[44px] active:scale-95">🎲 New looks</button>
+            ${renderIconButton({
+              icon: 'close',
+              label: 'Close hero designer',
+              id: 'profile-designer-close-btn',
+              className: 'w-11 h-11 min-w-[44px] min-h-[44px] rounded-xl bg-surface-container-high hover:bg-surface-bright text-on-surface-variant hover:text-on-surface flex items-center justify-center border border-outline-variant/60 active:scale-95'
+            })}
+          </div>
         </div>
         <div class="flex flex-wrap gap-2" role="group" aria-label="Avatar style">
           ${AVATAR_STYLES.map((s) => `<button type="button" data-designer-style="${s.id}" aria-pressed="${s.id === style}"
-            class="px-3 py-2 rounded-xl text-xs font-black min-h-[44px] border-2 ${s.id === style ? 'bg-primary text-on-primary border-primary' : 'bg-surface-container-high text-on-surface-variant border-surface-container-highest'}">${s.emoji} ${s.label}</button>`).join('')}
+            class="px-3.5 py-2 rounded-xl text-xs font-black min-h-[44px] border-2 ${s.id === style ? 'bg-primary text-on-primary border-primary' : 'bg-surface-container-high text-on-surface-variant border-surface-container-highest'}">${s.emoji} ${s.label}</button>`).join('')}
         </div>
         <div class="grid grid-cols-3 sm:grid-cols-6 gap-3">
           ${choices.map((c) => `<button type="button" data-designer-pick data-style="${c.style}" data-seed="${escapeHtml(c.seed)}" data-bg="${c.background}"
-            class="aspect-square rounded-full overflow-hidden border-3 border-surface-container-highest hover:border-primary active:scale-95 transition-transform" aria-label="Pick this look">
+            class="aspect-square min-w-[44px] min-h-[44px] rounded-full overflow-hidden border-3 border-surface-container-highest hover:border-primary active:scale-95 transition-transform" aria-label="Pick this look">
             <img src="${c.url}" alt="" class="w-full h-full" /></button>`).join('')}
         </div>
-        <p class="text-[10px] font-bold text-on-surface-variant">Tap a face to make it your hero picture. Art: ${escapeHtml(credit)}, made with DiceBear.</p>
-      </div>`;
+        <p class="text-[11px] font-bold text-on-surface-variant">Tap a face to make it your hero picture. Art: ${escapeHtml(credit)}, made with DiceBear.</p>
+      </section>`;
 }
 
-// "Story look" card: the kid's character sheet that keeps their hero the same in every story picture.
-// checking/checkFailed: the "Check this look" button (the same vision check new sheets get).
-const sheetState = { drawing: false, failed: false, checking: false, checkFailed: false };
+function renderPresetAvatarPicker(hero) {
+  if (!presetPicker.open) return '';
+  const pending = presetPicker.pendingAvatar;
+  const heroName = escapeHtml(hero.name || 'Hero');
+  const noteText = presetPicker.notice
+    ? presetPicker.notice
+    : `Tap any hero badge below to update ${hero.name || 'Hero'}'s passport!`;
 
-const storySheetLook = (hero, pet) => heroSheetLook(hero, pet);
-
-/** The status line after a check: what is off, or that the look is fine; '' when it was never checked. */
-function sheetCheckStatus(hero, look) {
-  const advice = sheetRefreshAdvice(look, { petName: storyPetName(hero) });
-  if (advice) return `Checked: ${advice.reasons.join(', and ')}. Tap "Draw it again" to fix it.`;
-  return getSheetCheck(look)?.ok ? 'Checked: this look is good. Every bedtime story picture uses it.' : '';
-}
-
-function renderStorySheet(hero, pet) {
-  const look = storySheetLook(hero, pet);
-  const image = getCharacterSheet(look);
-  const old = !image && getSavedSheetInfo(hero?.id);
-  let status;
-  if (sheetState.drawing) status = 'Drawing your story look… this takes a few seconds.';
-  else if (sheetState.failed) status = 'The picture maker is busy. Try again in a minute.';
-  else if (sheetState.checking) status = 'Checking this look… a few seconds.';
-  else if (sheetState.checkFailed) status = "The check couldn't run right now. Try again in a minute.";
-  else if (image) status = sheetCheckStatus(hero, look) || 'Every bedtime story picture uses this look, so your hero looks the same in every story.';
-  else if (old) status = 'Your hero or companion changed, so the next story draws a new look.';
-  else status = 'Your first bedtime story draws this look, or tap the button to draw it now.';
   return `
-      <div class="bg-surface-container rounded-4xl p-5 border-3 border-tertiary/40 card-shadow flex flex-col sm:flex-row items-center gap-4" data-story-sheet>
-        <div class="w-full sm:w-56 aspect-[4/3] rounded-3xl bg-surface-container-high border-2 border-tertiary/40 overflow-hidden flex items-center justify-center shrink-0">
-          ${image
-            ? `<img src="${safeImageUrl(image, '')}" alt="Story look: your hero and companion" class="w-full h-full object-cover" data-story-sheet-img />`
-            : '<span class="text-5xl" aria-hidden="true">🖍️</span>'}
+    <section id="preset-avatar-panel" data-preset-avatar-panel class="rounded-3xl bg-surface-container border-2 border-primary/40 p-5 sm:p-6 card-shadow flex flex-col gap-4">
+      <div class="flex items-center justify-between gap-3">
+        <div class="flex items-center gap-3 min-w-0">
+          <div class="w-11 h-11 rounded-xl bg-primary/15 border border-primary/30 flex items-center justify-center text-primary shrink-0">
+            ${renderIcon('grid_view', { className: 'text-xl' })}
+          </div>
+          <div class="min-w-0">
+            <h2 class="font-headline text-lg font-black text-inverse-surface">Choose a Preset Avatar</h2>
+            <p class="text-xs font-bold text-primary" id="preset-avatar-note">${escapeHtml(noteText)}</p>
+          </div>
         </div>
-        <div class="flex flex-col gap-2 text-left flex-1 min-w-0">
-          <h3 class="font-headline text-lg font-black text-inverse-surface">📖 Story look</h3>
-          <p class="text-xs font-bold text-on-surface-variant" data-story-sheet-status>${escapeHtml(status)}</p>
-          <button type="button" data-story-sheet-draw ${sheetState.drawing ? 'disabled' : ''}
-            class="self-start px-4 py-2 rounded-xl bg-tertiary text-on-tertiary font-black text-xs min-h-[44px] active:scale-95 disabled:opacity-60">
-            ${image ? '🔄 Draw it again' : '🖍️ Draw my story look'}</button>
-          ${image ? `<button type="button" data-story-sheet-check ${sheetState.drawing || sheetState.checking ? 'disabled' : ''}
-            class="self-start px-4 py-2 rounded-xl bg-surface-container-high text-on-surface border-2 border-tertiary/40 font-black text-xs min-h-[44px] active:scale-95 disabled:opacity-60">
-            🔍 Check this look</button>` : ''}
+        ${renderIconButton({
+          icon: 'close',
+          label: 'Close preset avatars',
+          id: 'close-preset-avatar-btn',
+          className: 'w-11 h-11 min-w-[44px] min-h-[44px] rounded-xl bg-surface-container-high hover:bg-surface-bright text-on-surface-variant hover:text-on-surface flex items-center justify-center border border-outline-variant/60 transition-colors active:scale-95 shrink-0'
+        })}
+      </div>
+
+      ${pending ? `
+        <div id="preset-avatar-confirm-bar" data-preset-confirm-bar role="status" class="rounded-2xl bg-secondary/15 border-2 border-secondary/50 p-4 flex flex-col sm:flex-row items-center justify-between gap-3">
+          <div class="flex items-center gap-3 min-w-0">
+            <img src="${escapeHtml(safeImageUrl(pending.url, KID_AVATARS[0].url))}" alt="" class="w-12 h-12 rounded-full object-cover border-2 border-secondary shrink-0" />
+            <div class="min-w-0 text-left">
+              <p class="font-headline text-sm font-black text-inverse-surface">Replace ${heroName}'s custom photo?</p>
+              <p class="text-xs font-bold text-on-surface-variant">Tap confirm to switch to ${escapeHtml(pending.label)}.</p>
+            </div>
+          </div>
+          <div class="flex items-center gap-2 shrink-0 w-full sm:w-auto">
+            <button type="button" id="preset-avatar-cancel-btn" data-cancel-preset-avatar="true" class="flex-1 sm:flex-initial min-h-[44px] px-4 py-2 rounded-xl bg-surface-container-high hover:bg-surface-bright text-on-surface border border-outline-variant text-xs font-black active:scale-95">
+              Keep Custom Photo
+            </button>
+            <button type="button" id="preset-avatar-confirm-btn" data-confirm-preset-avatar="${escapeHtml(pending.id)}" class="flex-1 sm:flex-initial min-h-[44px] px-4 py-2 rounded-xl bg-primary text-on-primary text-xs font-black chunky-btn-sm active:scale-95">
+              Yes, Use Preset
+            </button>
+          </div>
         </div>
-      </div>`;
+      ` : ''}
+
+      <div class="grid grid-cols-3 sm:grid-cols-5 lg:grid-cols-9 gap-3" role="group" aria-label="Preset avatars">
+        ${KID_AVATARS.map((av) => {
+          const isCurrent = hero.avatar === av.url;
+          const isPending = pending?.id === av.id;
+          return `
+            <button
+              type="button"
+              data-preset-avatar-id="${escapeHtml(av.id)}"
+              aria-pressed="${isCurrent ? 'true' : 'false'}"
+              class="preset-avatar-option min-h-[44px] min-w-[44px] flex flex-col items-center gap-2 p-2.5 rounded-2xl border-2 transition-all active:scale-95 ${
+                isCurrent || isPending
+                  ? 'bg-primary/15 border-primary shadow-sm'
+                  : 'bg-surface-container-high/70 hover:bg-surface-container-high border-transparent hover:border-tertiary/50'
+              }"
+            >
+              <img
+                src="${escapeHtml(safeImageUrl(av.url, KID_AVATARS[0].url))}"
+                alt="${escapeHtml(av.label)}"
+                class="w-14 h-14 sm:w-16 sm:h-16 rounded-full object-cover border-2 ${isCurrent || isPending ? 'border-primary' : 'border-outline-variant'}"
+              />
+              <span class="text-[11px] font-black text-center leading-tight ${isCurrent || isPending ? 'text-primary' : 'text-on-surface'}">${escapeHtml(av.label)}</span>
+            </button>
+          `;
+        }).join('')}
+      </div>
+    </section>
+  `;
 }
 
 export function renderProfileView() {
   const state = store.getState();
   const currentHero = state.selectedHero;
-  const heroes = state.heroes;
+  const heroes = state.heroes || [];
   const profileThemes = state.profileThemes || [];
 
-  // Find active profile theme object
-  const activeTheme = profileThemes.find(t => t.id === currentHero.equippedProfileTheme) || profileThemes[0] || {
+  // Reset module-level UI state whenever the rendered hero changes (covers programmatic store.switchHero calls).
+  if (lastRenderedHeroId !== null && lastRenderedHeroId !== currentHero?.id) {
+    resetProfileViewState();
+  }
+  lastRenderedHeroId = currentHero?.id ?? null;
+
+  // Active profile theme object
+  const activeTheme = profileThemes.find((t) => t.id === currentHero.equippedProfileTheme) || profileThemes[0] || {
     id: 'theme_dragon_emerald',
     name: 'Emerald Dragon Guardian',
     desc: 'Lush dragon scales with glowing emerald borders.',
@@ -123,352 +222,304 @@ export function renderProfileView() {
 
   const unlockedThemes = currentHero.unlockedThemes || [activeTheme.id];
 
-  // Active Companion Pet for this kid's profile
+  // Active Companion Pet for this hero
   const activePetId = String(currentHero.activePetId || currentHero.unlockedPetIds?.[0] || '1');
-  const allPets = state.pets || [];
-  const activePet = allPets.find(p => String(p.id) === activePetId || p.key === activePetId) || getPetById(activePetId) || PETS_DATABASE[0];
-  const petLevel = store.getPetLevel(activePet.id);
-  const unlockedPetsCount = (currentHero.unlockedPetIds || []).length;
-  const activeDifficulty = (currentHero.gameDifficulty || 'medium').toLowerCase();
-  const difficultyOptions = [
-    { id: 'easy', label: 'Easy (Toddler 3-4)' },
-    { id: 'medium', label: 'Medium (5-6)' },
-    { id: 'hard', label: 'Hard (7-9)' }
-  ];
+  const allPets = typeof store.getAllPets === 'function' ? store.getAllPets() : (state.pets || []);
+  const activePet = resolvePet(allPets, activePetId);
+  const petLevel = store.getPetLevel(activePet?.id ?? activePetId);
+  const petName = activePet?.name || 'Companion Pet';
+  const petAvatarUrl = safeImageUrl(activePet?.avatar, KID_AVATARS[0].url);
+  const petElement = activePet?.element || 'Explorer';
+  const petHabitBonus = activePet?.habitBonus || 'Cheerful Quest Buddy';
+  const petTitle = activePet?.title || '';
+
+  // Resolved learning tier via canonical resolver (agrees across Identity card and Switch Adventurer cards)
+  const personalization = resolveHeroPersonalization(currentHero, state.parentSettings);
+  const activeDifficultyLabel = formatDifficultyBadge(personalization.gameDifficulty, 'full');
+
+  // Honest streak display (no hardcoded || 5 fallback; coerces non-numeric values to 0)
+  const streakCount = Math.max(0, safeNumber(currentHero.streak, 0));
+  const streakLabel = streakCount > 0 ? `${streakCount} Day Streak!` : 'Start your streak!';
 
   return `
-    <div class="max-w-4xl mx-auto px-4 pt-4 pb-32 flex flex-col gap-6 animate-fade-in select-none">
-      
-      <!-- Top Navigation & Header -->
-      <div class="flex items-center justify-between">
-        <button id="profile-back-btn" class="bg-surface-container hover:bg-surface-bright text-on-surface-variant font-headline text-xs font-bold px-3.5 py-2.5 rounded-2xl border-2 border-surface-container-highest flex items-center gap-1.5 chunky-btn-sm active:scale-95 min-h-[44px]">
-          <span class="material-symbols-outlined text-base">arrow_back</span> Back to Quests
+    <div class="max-w-5xl mx-auto px-4 pt-4 pb-32 flex flex-col gap-6 animate-fade-in select-none w-full min-w-0">
+
+      <!-- Top Navigation Bar -->
+      <div class="reflow-toolbar gap-3">
+        <button id="profile-back-btn" type="button" class="bg-surface-container-high hover:bg-surface-bright text-on-surface font-headline text-xs sm:text-sm font-black px-4 py-2.5 rounded-xl border border-outline-variant/60 flex items-center gap-2 chunky-btn-sm active:scale-95 min-h-[48px] min-w-[44px] shrink-0">
+          ${renderIcon('arrow_back', { className: 'text-base text-primary' })}
+          <span>Back to Quests</span>
         </button>
-        <div class="flex items-center gap-2">
-          <span class="text-xs font-black uppercase text-secondary">Active Theme:</span>
-          <span class="bg-surface-container-high px-3 py-1 rounded-full text-xs font-bold text-inverse-surface border border-secondary/40">
-            ${activeTheme.name}
-          </span>
+        <div class="inline-flex items-center gap-2 px-4 py-2 min-h-[44px] rounded-full bg-primary/15 border border-primary/40 text-primary text-xs sm:text-sm font-black max-w-full min-w-0">
+          ${renderIcon('verified_user', { className: 'text-base text-primary shrink-0', filled: true })}
+          <span class="break-words min-w-0">${escapeHtml(activeTheme.name)}</span>
         </div>
       </div>
 
-      <!-- ACTIVE HERO IDENTITY CARD (Styled with Equipped Profile Theme) -->
-      <div class="bg-linear-to-br ${activeTheme.bgGradient} rounded-4xl p-6 sm:p-8 border-3 border-primary/50 shadow-[0_12px_24px_rgba(0,0,0,0.6)] flex flex-col sm:flex-row items-center justify-between gap-6 relative overflow-hidden">
-        <!-- Ambient Decorative Glow -->
-        <div class="absolute -top-10 -right-10 w-48 h-48 bg-primary/20 rounded-full blur-3xl pointer-events-none"></div>
-        <div class="absolute -bottom-10 -left-10 w-48 h-48 bg-secondary/20 rounded-full blur-3xl pointer-events-none"></div>
+      <!-- SECTION 1: HERO IDENTITY CARD -->
+      <section aria-label="Hero Identity" class="bg-linear-to-br ${sanitizeCssClassList(activeTheme.bgGradient)} rounded-3xl p-5 sm:p-8 border-2 border-primary/40 shadow-[0_12px_24px_rgba(0,0,0,0.55)] relative w-full min-w-0">
+        <!-- Ambient Decorative Glow (isolated inside its own overflow-hidden wrapper) -->
+        <div class="absolute inset-0 overflow-hidden rounded-3xl pointer-events-none" aria-hidden="true">
+          <div class="absolute -top-10 -right-10 w-48 h-48 bg-primary/15 rounded-full blur-3xl"></div>
+          <div class="absolute -bottom-10 -left-10 w-48 h-48 bg-tertiary/15 rounded-full blur-3xl"></div>
+        </div>
 
-        <div class="flex items-center gap-5 z-10">
+        <div class="relative z-10 flex flex-col lg:flex-row items-center lg:items-start gap-6 w-full min-w-0">
+          <!-- Hero Avatar + Floating Mint Camera Badge -->
           <div class="relative group shrink-0">
-            <div class="w-24 h-24 sm:w-28 sm:h-28 rounded-full border-4 border-primary overflow-hidden shadow-2xl relative bg-surface-container-high">
-              <img id="profile-avatar-display" class="w-full h-full object-cover" src="${escapeHtml(safeImageUrl(currentHero.avatar))}" alt="${escapeHtml(currentHero.name)}" />
-              
-              <!-- Hover/Tap Overlay -->
-              <label for="profile-avatar-file-input" class="absolute inset-0 bg-black/60 backdrop-blur-[2px] opacity-0 group-hover:opacity-100 transition-opacity flex flex-col items-center justify-center text-white cursor-pointer" title="Upload custom photo">
-                <span class="material-symbols-outlined text-2xl">photo_camera</span>
-                <span class="text-[9px] font-black uppercase tracking-wider mt-0.5">Upload</span>
-              </label>
+            <div class="w-28 h-28 sm:w-32 sm:h-32 rounded-full p-1 bg-linear-to-tr from-primary to-tertiary shadow-2xl">
+              <img
+                id="profile-avatar-display"
+                class="w-full h-full rounded-full object-cover bg-surface-container-lowest"
+                src="${escapeHtml(safeImageUrl(currentHero.avatar, KID_AVATARS[0].url))}"
+                alt="${escapeHtml(currentHero.name)}"
+              />
             </div>
 
-            <!-- Quick Action Floating Camera Button -->
-            <label for="profile-avatar-file-input" class="absolute -bottom-1 -right-1 w-11 h-11 min-w-[44px] min-h-[44px] rounded-full bg-primary text-on-primary border-2 border-surface-container-lowest flex items-center justify-center shadow-lg cursor-pointer hover:scale-110 active:scale-95 transition-transform" title="Upload child photo">
-              <span class="material-symbols-outlined text-lg">add_a_photo</span>
+            <label
+              for="profile-avatar-file-input"
+              aria-label="Upload custom photo"
+              title="Upload custom photo"
+              class="absolute bottom-0 right-0 w-11 h-11 min-w-[44px] min-h-[44px] rounded-full bg-primary text-on-primary border-2 border-surface-container flex items-center justify-center shadow-lg cursor-pointer hover:brightness-110 active:scale-95 transition-transform"
+            >
+              ${renderIcon('photo_camera', { className: 'text-lg', filled: true })}
             </label>
 
-            <!-- Hidden File Input -->
             <input type="file" id="profile-avatar-file-input" accept="image/*" class="hidden" />
           </div>
 
-          <div class="flex flex-col text-left">
-            <div class="flex items-center gap-2">
-              <h1 class="font-headline text-2xl sm:text-3xl font-black text-white">${escapeHtml(currentHero.name)}</h1>
-              <span class="bg-primary/25 text-primary text-[11px] font-black uppercase px-2.5 py-0.5 rounded-full border border-primary/40">
-                ${activeTheme.name}
-              </span>
-            </div>
-            <p class="text-xs text-white/80 font-bold">${escapeHtml(currentHero.title || 'Little Hero Adventurer')}</p>
-
-            <div class="flex items-center gap-3 mt-2 text-xs font-black">
-              <span class="text-secondary flex items-center gap-1">
-                <span class="material-symbols-outlined text-sm" style="font-variation-settings: 'FILL' 1;">monetization_on</span>
-                ${escapeHtml(currentHero.coins)} Tokens
-              </span>
-              <span class="text-tertiary flex items-center gap-1">
-                <span class="material-symbols-outlined text-sm">star</span>
-                ${escapeHtml(currentHero.points || 0)} Points
-              </span>
-              <span class="text-white/70 flex items-center gap-1">
-                <span class="material-symbols-outlined text-sm">school</span>
-                Level: ${currentHero.gameDifficulty === 'easy' ? 'Easy (Toddler 3-4)' : currentHero.gameDifficulty === 'hard' ? 'Hard (7-9)' : 'Medium (5-6)'}
-              </span>
-            </div>
-
-            <!-- Inline Hero Name & Learning Tier Personalization (No Parent PIN Required) -->
-            <div class="mt-3 flex flex-col gap-2.5 bg-slate-950/45 border border-white/15 rounded-2xl p-3 max-w-xl">
-              <div class="flex flex-col sm:flex-row sm:items-center gap-2">
-                <label for="profile-hero-name-input" class="text-[11px] font-black uppercase tracking-wider text-white/80 shrink-0">
-                  Hero Name
-                </label>
-                <div class="flex items-center gap-2 flex-1 min-w-0">
-                  <input
-                    id="profile-hero-name-input"
-                    type="text"
-                    maxlength="32"
-                    value="${escapeHtml(currentHero.name)}"
-                    placeholder="Enter hero name"
-                    class="flex-1 min-w-0 min-h-[44px] px-3.5 py-2 rounded-xl bg-slate-900/80 border-2 border-white/20 focus:border-primary text-sm font-bold text-white placeholder:text-white/40"
-                  />
-                  <button
-                    id="profile-save-name-btn"
-                    type="button"
-                    class="min-h-[44px] px-4 py-2 rounded-xl bg-primary text-on-primary font-headline text-xs font-black active:scale-95 transition-transform shrink-0 cursor-pointer"
-                  >
-                    Save
-                  </button>
-                </div>
+          <!-- Hero Info, Metrics & Chunky Kid Action Buttons -->
+          <div class="flex-1 w-full flex flex-col gap-4 text-center lg:text-left min-w-0 reflow-shrink">
+            <div class="flex flex-col lg:flex-row lg:items-start justify-between gap-3 w-full min-w-0">
+              <div class="min-w-0">
+                <h1 class="font-headline text-3xl sm:text-4xl font-black text-white break-words">${escapeHtml(currentHero.name)}</h1>
+                <p class="text-sm sm:text-base text-on-surface-variant font-bold mt-0.5 break-words">${escapeHtml(currentHero.title || 'Little Hero Adventurer')}</p>
               </div>
 
-              <div class="flex flex-col gap-1.5">
-                <span class="text-[11px] font-black uppercase tracking-wider text-white/80">
-                  Learning Tier
-                </span>
-                <div class="flex flex-wrap gap-2" role="group" aria-label="Learning Tier">
-                  ${difficultyOptions
-                    .map((opt) => {
-                      const isSelected = activeDifficulty === opt.id;
-                      return `
-                        <button
-                          type="button"
-                          data-profile-difficulty="${opt.id}"
-                          aria-pressed="${isSelected}"
-                          class="profile-difficulty-btn min-h-[44px] px-3.5 py-2 rounded-xl text-xs font-black border-2 transition-all active:scale-95 cursor-pointer ${
-                            isSelected
-                              ? 'bg-emerald-500 text-slate-950 border-emerald-400 shadow-sm'
-                              : 'bg-slate-900/70 text-white/85 border-white/20 hover:border-white/40'
-                          }"
-                        >
-                          ${opt.label}
-                        </button>
-                      `;
-                    })
-                    .join('')}
-                </div>
+              <!-- Honest Streak Pill -->
+              <div id="profile-streak-badge" class="inline-flex items-center self-center lg:self-start gap-2 px-4 py-2 min-h-[44px] rounded-full bg-secondary/15 border-2 border-secondary/50 text-secondary text-xs sm:text-sm font-black shadow-sm shrink-0">
+                ${renderIcon('local_fire_department', { className: 'text-secondary text-base', filled: true })}
+                <span>${escapeHtml(streakLabel)}</span>
               </div>
             </div>
 
-            <!-- Profile Photo Upload & Options Buttons -->
-            <div class="flex flex-wrap items-center gap-2 mt-3">
-              <label for="profile-avatar-file-input" class="bg-white/20 hover:bg-white/30 text-white text-xs font-black px-3.5 py-1.5 rounded-xl border border-white/30 inline-flex items-center gap-1.5 cursor-pointer active:scale-95 transition-all shadow-xs min-h-[44px]">
-                <span class="material-symbols-outlined text-sm">photo_camera</span>
+            <!-- Metric Row -->
+            <div class="reflow-row justify-center lg:justify-start gap-2.5">
+              <div class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full bg-secondary/15 border border-secondary/40 text-secondary text-xs sm:text-sm font-black">
+                ${renderIcon('stars', { className: 'text-base text-secondary', filled: true })}
+                <span>${escapeHtml(currentHero.coins ?? 0)} Tokens</span>
+              </div>
+              <div class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full bg-tertiary/15 border border-tertiary/40 text-tertiary text-xs sm:text-sm font-black">
+                ${renderIcon('bolt', { className: 'text-base text-tertiary', filled: true })}
+                <span>${escapeHtml(currentHero.points || 0)} Points</span>
+              </div>
+              <div id="profile-tier-badge" class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full bg-surface-container-highest/90 border border-outline-variant text-on-surface-variant text-xs sm:text-sm font-black">
+                ${renderIcon('military_tech', { className: 'text-base text-on-surface-variant' })}
+                <span>${escapeHtml(activeDifficultyLabel)}</span>
+              </div>
+            </div>
+
+            <!-- Inline Photo Upload Error Banner (replaces blocking window.alert) -->
+            ${uploadError ? `
+              <div id="profile-upload-error-banner" role="alert" class="rounded-2xl bg-error-container/90 border-2 border-error/60 px-4 py-3 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 text-left">
+                <div class="flex items-center gap-2.5 min-w-0">
+                  ${renderIcon('warning', { className: 'text-error text-xl shrink-0' })}
+                  <div class="min-w-0">
+                    <p class="text-xs font-black text-on-error-container break-words">${escapeHtml(uploadError)}</p>
+                    <p class="text-[11px] font-bold text-on-error-container/80">Try another image file or pick a preset avatar below.</p>
+                  </div>
+                </div>
+                <div class="flex items-center gap-2 shrink-0 self-end sm:self-center">
+                  <label for="profile-avatar-file-input" class="min-h-[44px] min-w-[44px] px-3.5 py-2 rounded-xl bg-surface-container-high hover:bg-surface-bright text-on-surface text-xs font-black inline-flex items-center justify-center cursor-pointer active:scale-95">
+                    Try Again
+                  </label>
+                  ${renderIconButton({
+                    icon: 'close',
+                    label: 'Dismiss photo upload error',
+                    id: 'profile-upload-error-dismiss-btn',
+                    className: 'w-11 h-11 min-w-[44px] min-h-[44px] rounded-xl bg-surface-container-high/80 hover:bg-surface-bright text-on-error-container flex items-center justify-center active:scale-95'
+                  })}
+                </div>
+              </div>
+            ` : ''}
+
+            <!-- Three Chunky Avatar Action Buttons -->
+            <div class="reflow-row justify-center lg:justify-start gap-3 pt-1">
+              <label for="profile-avatar-file-input" class="inline-flex items-center gap-2 min-h-[48px] min-w-[44px] px-5 rounded-xl bg-surface-container-high hover:bg-surface-bright text-on-surface text-xs sm:text-sm font-black border-2 border-tertiary/50 chunky-btn-sm cursor-pointer transition-all active:scale-95">
+                ${renderIcon('add_a_photo', { className: 'text-base text-tertiary' })}
                 <span>Upload Photo</span>
               </label>
 
-              <button id="profile-design-hero-btn" class="bg-white/20 hover:bg-white/30 text-white text-xs font-black px-3.5 py-1.5 rounded-xl border border-white/30 inline-flex items-center gap-1.5 active:scale-95 transition-all shadow-xs min-h-[44px]">
-                <span aria-hidden="true">🎨</span>
+              <button id="profile-design-hero-btn" type="button" aria-expanded="${designer.open ? 'true' : 'false'}" class="inline-flex items-center gap-2 min-h-[48px] min-w-[44px] px-5 rounded-xl bg-surface-container-high hover:bg-surface-bright text-on-surface text-xs sm:text-sm font-black border-2 border-tertiary/50 chunky-btn-sm transition-all active:scale-95">
+                ${renderIcon('palette', { className: 'text-base text-tertiary' })}
                 <span>Design your hero</span>
               </button>
 
-              <!-- Reset to Default 3D Avatar -->
-              <button id="profile-reset-avatar-btn" class="bg-surface-container/60 hover:bg-surface-container text-white/80 hover:text-white text-xs font-bold px-3 py-1.5 rounded-xl border border-white/20 inline-flex items-center gap-1 active:scale-95 transition-all min-h-[44px]" title="Reset to default 3D adventurer avatar">
-                <span class="material-symbols-outlined text-sm">replay</span>
+              <button id="profile-preset-avatars-btn" type="button" aria-expanded="${presetPicker.open ? 'true' : 'false'}" class="inline-flex items-center gap-2 min-h-[48px] min-w-[44px] px-5 rounded-xl bg-primary hover:brightness-110 text-on-primary text-xs sm:text-sm font-black chunky-btn-sm transition-all active:scale-95">
+                ${renderIcon('face', { className: 'text-base', filled: true })}
                 <span>Preset Avatars</span>
               </button>
             </div>
           </div>
         </div>
+      </section>
 
-        <div class="flex flex-col items-center sm:items-end gap-2 z-10">
-          <div class="bg-surface-container/60 backdrop-blur-md px-4 py-2 rounded-2xl border border-white/20 flex items-center gap-2">
-            <span class="material-symbols-outlined text-secondary text-base">local_fire_department</span>
-            <span class="text-xs font-black text-white">${currentHero.streak || 5} Day Streak!</span>
-          </div>
-          <span class="text-[11px] font-bold text-white/60">Theme: ${activeTheme.bannerPattern} ${activeTheme.name}</span>
-        </div>
-      </div>
-
+      <!-- Expandable Inline Panels (DiceBear Designer & 9-Avatar Preset Picker) -->
       ${renderHeroDesigner(currentHero)}
+      ${renderPresetAvatarPicker(currentHero)}
 
-      ${renderStorySheet(currentHero, storyPetFor(currentHero))}
-
-      <!-- ACTIVE COMPANION PET SHOWCASE (Saved to Kid's Profile) -->
-      <div class="bg-surface-container rounded-4xl p-5 sm:p-6 border-3 border-secondary/40 card-shadow flex flex-col sm:flex-row items-center justify-between gap-5 relative overflow-hidden">
-        <div class="flex items-center gap-4 z-10 w-full sm:w-auto">
-          <div class="w-20 h-20 sm:w-24 sm:h-24 rounded-3xl bg-surface-container-high border-3 border-secondary/50 flex items-center justify-center p-2 shadow-inner shrink-0 relative">
-            <img class="w-full h-full object-contain drop-shadow-md" src="${activePet.avatar}" alt="${escapeHtml(activePet.name)}" />
-            <span class="absolute -bottom-1 -right-1 bg-secondary text-on-secondary font-headline text-[10px] font-black px-2 py-0.5 rounded-full border border-surface-container-lowest shadow-sm">
-              Lvl ${petLevel}
+      <!-- SECTION 2: SWITCH ADVENTURER & ACTIVE COMPANION -->
+      <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
+        <!-- Left Column: Switch Adventurer -->
+        <section aria-label="Switch Adventurer" class="rounded-3xl bg-surface-container border border-outline-variant/40 p-5 sm:p-6 flex flex-col gap-4 card-shadow">
+          <div class="flex items-center justify-between gap-2">
+            <h2 class="font-headline text-lg sm:text-xl font-black text-inverse-surface">Switch Adventurer</h2>
+            <span class="text-xs font-black text-on-surface-variant px-3 py-1 rounded-full bg-surface-container-high">
+              ${heroes.length} ${heroes.length === 1 ? 'Hero' : 'Heroes'}
             </span>
           </div>
-          <div class="flex flex-col text-left min-w-0 flex-1">
-            <div class="flex items-center gap-2 flex-wrap">
-              <span class="text-[10px] font-black uppercase text-secondary tracking-wider bg-secondary/15 px-2.5 py-0.5 rounded-full border border-secondary/30">
-                Active Companion • ${activePet.element}
-              </span>
-              <span class="text-[10px] font-bold text-on-surface-variant">
-                ${unlockedPetsCount} Companions Unlocked
-              </span>
-            </div>
-            <h3 class="font-headline text-lg sm:text-xl font-black text-inverse-surface truncate mt-1">${escapeHtml(activePet.name)}</h3>
-            <p class="text-xs text-on-surface-variant line-clamp-1 italic">"${escapeHtml(activePet.title)}"</p>
-            <div class="mt-1 text-[11px] font-bold text-primary flex items-center gap-1">
-              <span>⚡</span>
-              <span>${activePet.habitBonus}</span>
-            </div>
-          </div>
-        </div>
 
-        <div class="flex items-center gap-2.5 w-full sm:w-auto shrink-0 z-10">
-          <button id="profile-choose-pet-btn" class="flex-1 sm:flex-initial bg-primary text-on-primary font-headline text-xs font-black px-4 py-2.5 rounded-xl chunky-btn-sm inline-flex items-center justify-center gap-1.5 active:scale-95 shadow-sm min-h-[44px]">
-            <span class="material-symbols-outlined text-sm">pets</span>
-            <span>Switch Pet</span>
-          </button>
-          <button id="profile-goto-sanctuary-btn" class="flex-1 sm:flex-initial bg-surface-container-high hover:bg-surface-bright text-on-surface font-headline text-xs font-black px-4 py-2.5 rounded-xl border border-surface-container-highest inline-flex items-center justify-center gap-1.5 active:scale-95 shadow-xs min-h-[44px]">
-            <span class="material-symbols-outlined text-sm">cabin</span>
-            <span>Pet Sanctuary</span>
-          </button>
-        </div>
-      </div>
-
-      <!-- HERO CHARACTERS GRID (Pick Adventurer) -->
-      <div class="flex flex-col gap-3">
-        <div class="flex items-center justify-between">
-          <h2 class="font-headline text-lg font-black text-inverse-surface flex items-center gap-2">
-            <span class="material-symbols-outlined text-secondary">group</span>
-            Switch Adventurer
-          </h2>
-          <span class="text-xs font-bold text-on-surface-variant">Tap to play as a different hero</span>
-        </div>
-
-        <div class="grid grid-cols-2 sm:grid-cols-4 gap-3.5">
-          ${heroes
-            .map((h) => {
+          <div class="flex flex-col gap-3">
+            ${heroes.map((h) => {
               const isSelected = currentHero.id === h.id;
-              const kidDiff = h.gameDifficulty || 'medium';
-              const hPetId = String(h.activePetId || (h.unlockedPetIds?.[0] || '1'));
-              const hPet = allPets.find((p) => String(p.id) === hPetId) || PETS_DATABASE[0];
+              const hPersonalization = resolveHeroPersonalization(h, state.parentSettings);
+              const hDiffLabel = formatDifficultyBadge(hPersonalization.gameDifficulty, 'short');
+              const hPetId = String(h.activePetId || h.unlockedPetIds?.[0] || '1');
+              const hPet = resolvePet(allPets, hPetId);
+              const hPetName = hPet?.name || 'Companion Pet';
 
               return `
-              <button data-hero-id="${h.id}" class="select-hero-btn bg-surface-container rounded-3xl p-4 border-3 ${
-                isSelected
-                  ? 'border-primary bg-surface-container-high shadow-[0_0_24px_rgba(84,233,138,0.35)] scale-102'
-                  : 'border-surface-container-highest hover:border-primary/50'
-              } card-shadow flex flex-col items-center justify-center gap-2 transition-all active:scale-95 group text-center">
-                
-                <div class="w-16 h-16 sm:w-20 sm:h-20 rounded-full flex items-center justify-center shadow-inner border-2 border-surface-container-highest overflow-hidden">
-                  <img class="w-full h-full object-cover group-hover:scale-110 transition-transform duration-300" src="${escapeHtml(safeImageUrl(h.avatar))}" alt="${escapeHtml(h.name)}" />
-                </div>
-
-                <div class="flex flex-col items-center">
-                  <h3 class="font-headline text-base font-black text-on-surface leading-tight">${escapeHtml(h.name)}</h3>
-                  <span class="text-[10px] text-on-surface-variant font-bold">${escapeHtml(h.role)}</span>
-                </div>
-
-                <div class="bg-surface-container-highest px-2.5 py-0.5 rounded-full flex items-center gap-1 border border-surface-container-low text-[10px] font-black text-secondary">
-                  <span>★ Lvl ${h.level}</span>
-                  <span>• ${kidDiff === 'easy' ? 'Toddler' : kidDiff === 'hard' ? 'Hard' : 'Med'}</span>
-                </div>
-
-                <!-- Assigned Companion Pet -->
-                <div class="bg-surface-container-highest/80 px-2 py-0.5 rounded-full flex items-center gap-1 text-[9px] font-black text-primary border border-primary/20 max-w-full truncate">
-                  <span>🐾</span>
-                  <span class="truncate">${escapeHtml(hPet.name)}</span>
-                </div>
-
-                ${
-                  isSelected
-                    ? `
-                  <div class="w-full bg-primary text-on-primary text-[10px] font-black uppercase py-1 rounded-xl mt-0.5">
-                    Active
+                <button
+                  type="button"
+                  data-hero-id="${escapeHtml(h.id)}"
+                  aria-current="${isSelected ? 'true' : 'false'}"
+                  class="select-hero-btn w-full min-h-[68px] flex items-center justify-between gap-3 p-3.5 rounded-2xl border-2 transition-all text-left active:scale-98 ${
+                    isSelected
+                      ? 'bg-surface-container-high border-primary shadow-[0_0_20px_rgba(78,222,163,0.2)]'
+                      : 'bg-surface-container-low hover:bg-surface-container-high border-outline-variant/40 hover:border-tertiary/50'
+                  }"
+                >
+                  <div class="flex items-center gap-3.5 min-w-0">
+                    <img
+                      class="w-14 h-14 rounded-full object-cover border-2 shrink-0 ${isSelected ? 'border-primary' : 'border-outline-variant'}"
+                      src="${escapeHtml(safeImageUrl(h.avatar, KID_AVATARS[0].url))}"
+                      alt="${escapeHtml(h.name)}"
+                    />
+                    <div class="min-w-0">
+                      <div class="flex items-center gap-2 flex-wrap">
+                        <h3 class="font-headline text-base font-black text-inverse-surface truncate">${escapeHtml(h.name)}</h3>
+                        ${isSelected ? `
+                          <span class="px-2.5 py-0.5 rounded-full bg-primary/20 text-primary text-[11px] font-black">Active</span>
+                        ` : ''}
+                      </div>
+                      <div class="flex flex-wrap items-center gap-2 mt-0.5">
+                        <span class="text-xs font-bold text-on-surface-variant" data-hero-tier-label>${escapeHtml(hDiffLabel)} · Lvl ${safeNumber(h.level, 1)}</span>
+                        <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-tertiary/15 text-tertiary text-[11px] font-black max-w-[160px] truncate">
+                          <span aria-hidden="true">🐾</span>
+                          <span class="truncate">${escapeHtml(hPetName)}</span>
+                        </span>
+                      </div>
+                    </div>
                   </div>
-                `
-                    : `
-                  <div class="w-full bg-surface-container-high text-on-surface-variant group-hover:text-primary text-[10px] font-black uppercase py-1 rounded-xl mt-0.5 transition-colors">
-                    Select
-                  </div>
-                `
-                }
-              </button>
-            `;
-            })
-            .join('')}
-        </div>
-      </div>
+                  ${isSelected
+                    ? renderIcon('check_circle', { className: 'text-primary text-2xl shrink-0', filled: true })
+                    : renderIcon('chevron_right', { className: 'text-on-surface-variant text-2xl shrink-0' })}
+                </button>
+              `;
+            }).join('')}
+          </div>
+        </section>
 
-      <!-- PROFILE THEMES WARDROBE SECTION -->
-      <div class="bg-surface-container rounded-4xl p-6 border-2 border-surface-container-highest card-shadow flex flex-col gap-4">
-        <div class="flex items-center justify-between">
-          <div class="flex items-center gap-2.5">
-            <span class="material-symbols-outlined text-primary text-2xl">palette</span>
-            <div>
-              <h2 class="font-headline text-lg font-black text-inverse-surface">Hero Profile Themes</h2>
-              <p class="text-xs text-on-surface-variant font-bold">Equip custom backgrounds and badge styles for ${escapeHtml(currentHero.name)}</p>
+        <!-- Right Column: Active Companion -->
+        <section aria-label="Active Companion" class="rounded-3xl bg-surface-container border border-outline-variant/40 p-5 sm:p-6 flex flex-col justify-between gap-4 card-shadow">
+          <div class="flex items-center justify-between gap-2">
+            <h2 class="font-headline text-lg sm:text-xl font-black text-inverse-surface">Active Companion</h2>
+            <span class="inline-flex items-center gap-1 px-3 py-1 rounded-full bg-secondary/20 border border-secondary/40 text-secondary text-xs font-black">
+              ${renderIcon('star', { className: 'text-sm text-secondary', filled: true })}
+              <span>Lvl ${escapeHtml(petLevel)}</span>
+            </span>
+          </div>
+
+          <div class="flex items-center gap-4 p-4 rounded-2xl bg-surface-container-low border border-outline-variant/40">
+            <img
+              class="w-20 h-20 rounded-full object-cover border-2 border-primary bg-surface-container-high shrink-0"
+              src="${escapeHtml(petAvatarUrl)}"
+              alt="${escapeHtml(petName)}"
+            />
+            <div class="min-w-0 flex-1 text-left">
+              <span class="inline-block text-[10px] font-black uppercase tracking-wider text-tertiary bg-tertiary/15 px-2.5 py-0.5 rounded-full border border-tertiary/30">
+                ${escapeHtml(petElement)} Companion
+              </span>
+              <h3 class="font-headline text-lg font-black text-inverse-surface truncate mt-1">${escapeHtml(petName)}</h3>
+              ${petTitle ? `<p class="text-xs text-on-surface-variant font-medium truncate">"${escapeHtml(petTitle)}"</p>` : ''}
+              <p class="text-xs font-bold text-primary mt-1 flex items-center gap-1">
+                <span aria-hidden="true">⚡</span>
+                <span>${escapeHtml(petHabitBonus)}</span>
+              </p>
             </div>
           </div>
 
-          <button id="profile-shop-themes-btn" class="bg-secondary text-on-secondary font-headline text-xs font-black px-4 py-2 rounded-xl chunky-btn-sm inline-flex items-center justify-center gap-1.5 active:scale-95 hover:brightness-110 shadow-sm min-h-[44px]">
-            <span class="material-symbols-outlined text-sm">storefront</span>
-            Shop Themes
-          </button>
+          <div class="grid grid-cols-2 gap-3">
+            <button id="profile-choose-pet-btn" type="button" class="inline-flex items-center justify-center gap-2 min-h-[48px] px-4 rounded-xl bg-surface-container-high hover:bg-surface-bright text-on-surface font-headline text-xs sm:text-sm font-black border-2 border-tertiary/50 chunky-btn-sm transition-all active:scale-95">
+              ${renderIcon('sync', { className: 'text-base text-tertiary' })}
+              <span>Switch Pet</span>
+            </button>
+            <button id="profile-goto-sanctuary-btn" type="button" class="inline-flex items-center justify-center gap-2 min-h-[48px] px-4 rounded-xl bg-primary hover:brightness-110 text-on-primary font-headline text-xs sm:text-sm font-black chunky-btn-sm transition-all active:scale-95">
+              ${renderIcon('pets', { className: 'text-base', filled: true })}
+              <span>Pet Sanctuary</span>
+            </button>
+          </div>
+        </section>
+      </div>
+
+      <!-- SECTION 3: HERO PROFILE THEMES WARDROBE -->
+      <section aria-label="Hero Profile Themes" class="rounded-3xl bg-surface-container border border-outline-variant/40 p-5 sm:p-6 flex flex-col lg:flex-row items-start lg:items-center justify-between gap-4 card-shadow">
+        <div class="flex items-center gap-2.5 shrink-0">
+          ${renderIcon('auto_awesome', { className: 'text-tertiary text-2xl' })}
+          <div>
+            <h2 class="font-headline text-base sm:text-lg font-black text-inverse-surface">Hero Profile Themes</h2>
+            <p class="text-xs font-bold text-on-surface-variant">Wardrobe for ${escapeHtml(currentHero.name)}</p>
+          </div>
         </div>
 
-        <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5 mt-1">
+        <div class="flex flex-wrap items-center gap-2.5">
           ${(() => {
-            const ownedThemes = profileThemes.filter(theme => unlockedThemes.includes(theme.id));
+            const ownedThemes = profileThemes.filter((theme) => unlockedThemes.includes(theme.id));
             const displayThemes = ownedThemes.length > 0
               ? ownedThemes
-              : profileThemes.filter(theme => theme.id === currentHero.equippedProfileTheme).slice(0, 1);
+              : profileThemes.filter((theme) => theme.id === currentHero.equippedProfileTheme).slice(0, 1);
 
-            return displayThemes.map(theme => {
+            return displayThemes.map((theme) => {
               const isEquipped = currentHero.equippedProfileTheme === theme.id;
-
+              if (isEquipped) {
+                return `
+                  <button type="button" aria-pressed="true" class="inline-flex items-center gap-2 min-h-[44px] px-4 py-2 rounded-full bg-primary/15 border-2 border-primary text-primary text-xs sm:text-sm font-black cursor-default">
+                    ${renderIcon('check_circle', { className: 'text-base text-primary', filled: true })}
+                    <span>${escapeHtml(theme.name)} (Equipped)</span>
+                  </button>
+                `;
+              }
               return `
-                <div class="bg-linear-to-br ${theme.bgGradient} rounded-3xl p-4 border-2 ${isEquipped ? 'border-primary shadow-[0_0_16px_rgba(46,204,113,0.5)] ring-2 ring-primary' : 'border-white/10'} flex flex-col justify-between gap-3 text-left">
-                  <div class="flex items-start justify-between">
-                    <div class="w-10 h-10 rounded-xl bg-surface-container/60 backdrop-blur-md flex items-center justify-center text-xl shadow-sm" style="color: ${theme.primaryColor};">
-                      <span class="material-symbols-outlined">${theme.badgeIcon}</span>
-                    </div>
-                    
-                    ${isEquipped ? `
-                      <span class="bg-primary text-on-primary font-headline text-[9px] font-black px-2 py-0.5 rounded-full uppercase shadow-sm">
-                        Active Theme
-                      </span>
-                    ` : `
-                      <span class="bg-white/20 text-white font-headline text-[9px] font-black px-2 py-0.5 rounded-full uppercase">
-                        Unlocked
-                      </span>
-                    `}
-                  </div>
-
-                  <div>
-                    <h3 class="font-headline text-sm font-black text-white">${theme.name}</h3>
-                    <p class="text-[11px] text-white/70 font-medium line-clamp-2">${theme.desc}</p>
-                  </div>
-
-                  <div class="pt-2 border-t border-white/15 flex items-center justify-between">
-                    <span class="text-[9px] font-black text-white/50 uppercase">${theme.bannerPattern} Skin</span>
-                    
-                    ${isEquipped ? `
-                      <button class="bg-surface-container/50 text-white/40 text-xs font-black px-3 py-1.5 rounded-xl cursor-default min-h-[44px] inline-flex items-center justify-center">
-                        Equipped
-                      </button>
-                    ` : `
-                      <button data-equip-theme-id="${theme.id}" class="profile-equip-theme-btn bg-primary text-on-primary font-headline text-xs font-black px-4 py-1.5 rounded-xl chunky-btn-sm hover:brightness-110 active:scale-95 shadow-sm min-h-[44px] inline-flex items-center justify-center">
-                        Equip
-                      </button>
-                    `}
-                  </div>
-                </div>
+                <button type="button" data-equip-theme-id="${escapeHtml(theme.id)}" class="profile-equip-theme-btn inline-flex items-center gap-2 min-h-[44px] px-4 py-2 rounded-full bg-surface-container-high hover:bg-surface-bright border border-outline-variant text-on-surface text-xs sm:text-sm font-black transition-colors active:scale-95">
+                  ${renderIcon(theme.badgeIcon || 'palette', { className: 'text-base text-tertiary', safe: true, fallback: 'palette' })}
+                  <span>${escapeHtml(theme.name)} (Equip)</span>
+                </button>
               `;
             }).join('');
           })()}
-        </div>
-      </div>
 
-      <!-- Quick Action: Open Parent Portal -->
-      <div class="flex justify-center pt-1">
-        <button id="profile-parent-portal-btn" class="bg-surface-container-high hover:bg-surface-bright text-on-surface-variant font-headline text-xs font-bold px-6 py-3.5 rounded-2xl border-2 border-dashed border-outline-variant flex items-center gap-2 chunky-btn-sm active:scale-95 min-h-[48px]">
-          <span class="material-symbols-outlined text-xl">shield_person</span>
-          <span>Open Parent Portal (Safety, Sliders & Learning Levels)</span>
+          <button id="profile-shop-themes-btn" type="button" class="inline-flex items-center gap-2 min-h-[44px] px-4 py-2 rounded-xl bg-secondary/20 hover:bg-secondary/30 border border-secondary/50 text-secondary text-xs sm:text-sm font-black transition-colors active:scale-95">
+            ${renderIcon('storefront', { className: 'text-base' })}
+            <span>Shop Themes</span>
+          </button>
+        </div>
+      </section>
+
+      <!-- FOOTER: PARENTS & SETTINGS LINK -->
+      <div class="flex justify-center sm:justify-end pt-1">
+        <button id="profile-parent-portal-btn" type="button" class="inline-flex items-center gap-2 min-h-[44px] px-5 py-2.5 rounded-xl bg-surface-container-high hover:bg-surface-bright border-2 border-dashed border-outline-variant hover:border-tertiary text-on-surface-variant hover:text-on-surface font-headline text-xs sm:text-sm font-black transition-colors active:scale-95">
+          ${renderIcon('shield', { className: 'text-tertiary text-lg' })}
+          <span>Parents &amp; Settings</span>
         </button>
       </div>
 
@@ -510,6 +561,7 @@ export function attachProfileListeners() {
     });
   }
 
+  // Parents & Settings (dispatches open-parent-modal -> ParentLockModal PIN gate)
   const parentBtn = document.getElementById('profile-parent-portal-btn');
   if (parentBtn) {
     parentBtn.addEventListener('click', () => {
@@ -518,11 +570,12 @@ export function attachProfileListeners() {
     });
   }
 
-  // Switch hero
+  // Switch hero (clears module-level UI state immediately)
   document.querySelectorAll('.select-hero-btn').forEach((btn) => {
     btn.addEventListener('click', () => {
       const hId = btn.getAttribute('data-hero-id');
       if (hId) {
+        resetProfileViewState();
         store.switchHero(hId);
       }
     });
@@ -538,7 +591,7 @@ export function attachProfileListeners() {
     });
   });
 
-  // Profile Photo Upload (Camera / File picker)
+  // Profile Photo Upload (inline role="alert" error banner instead of window.alert)
   const avatarFileInput = document.getElementById('profile-avatar-file-input');
   if (avatarFileInput) {
     avatarFileInput.addEventListener('change', async (e) => {
@@ -547,123 +600,131 @@ export function attachProfileListeners() {
       try {
         const compressedDataUrl = await processProfilePhoto(file);
         const hero = store.getState().selectedHero;
-        store.editHero(hero.id, { avatar: safeImageUrl(compressedDataUrl, KID_AVATARS[0].url) });
+        uploadError = '';
+        presetPicker.pendingAvatar = null;
+        store.editHero(hero.id, { avatar: safeImageUrl(compressedDataUrl, KID_AVATARS[0].url), avatarDesign: null });
         Sound.fanfare();
         store.notify();
       } catch (err) {
-        alert(err.message || 'Unable to upload photo.');
+        uploadError = err?.message || 'Unable to upload photo. Please try another image.';
+        store.notify();
+      } finally {
+        avatarFileInput.value = '';
       }
     });
   }
+
+  // Dismiss inline upload error banner
+  document.getElementById('profile-upload-error-dismiss-btn')?.addEventListener('click', () => {
+    Sound.click();
+    uploadError = '';
+    store.notify();
+  });
 
   // Design your hero (DiceBear avatars)
   document.getElementById('profile-design-hero-btn')?.addEventListener('click', () => {
     Sound.click();
     designer.open = !designer.open;
     designer.loadFailed = false;
+    if (designer.open) {
+      presetPicker.open = false;
+      presetPicker.pendingAvatar = null;
+    }
     store.notify();
   });
+
+  document.getElementById('profile-designer-close-btn')?.addEventListener('click', () => {
+    Sound.click();
+    designer.open = false;
+    store.notify();
+  });
+
   document.querySelectorAll('[data-designer-style]').forEach((btn) => btn.addEventListener('click', () => {
     Sound.click();
     designer.style = btn.getAttribute('data-designer-style');
     store.notify();
   }));
+
   document.querySelector('[data-designer-roll]')?.addEventListener('click', () => {
     Sound.whoosh?.();
     designer.roll += 1;
     store.notify();
   });
+
   document.querySelectorAll('[data-designer-pick]').forEach((btn) => btn.addEventListener('click', () => {
     const hero = store.getState().selectedHero;
     const design = { style: btn.getAttribute('data-style'), seed: btn.getAttribute('data-seed'), background: btn.getAttribute('data-bg') };
     if (!avatarMaker) return; // the faces are only on screen once the maker has loaded
+    uploadError = '';
     store.editHero(hero.id, { avatar: safeImageUrl(avatarMaker.heroAvatarDataUrl(design), KID_AVATARS[0].url), avatarDesign: design });
     Sound.fanfare();
     designer.open = false;
     store.notify();
   }));
 
-  // Story look: draw (or redraw) the kid's character sheet on the free image Worker.
-  document.querySelector('[data-story-sheet-draw]')?.addEventListener('click', async () => {
-    if (sheetState.drawing) return;
+  // Preset Avatars 9-avatar picker (with custom photo confirmation guard)
+  document.getElementById('profile-preset-avatars-btn')?.addEventListener('click', () => {
     Sound.click();
-    const state = store.getState();
-    const hero = state.selectedHero;
-    const look = storySheetLook(hero, storyPetFor(hero));
-    sheetState.drawing = true;
-    sheetState.failed = false;
-    sheetState.checkFailed = false;
-    store.notify();
-    const image = await ensureCharacterSheet(look, { redraw: Boolean(getCharacterSheet(look)) });
-    sheetState.drawing = false;
-    sheetState.failed = !image;
-    if (image) Sound.fanfare();
+    presetPicker.open = !presetPicker.open;
+    presetPicker.pendingAvatar = null;
+    presetPicker.notice = '';
+    if (presetPicker.open) {
+      designer.open = false;
+    }
     store.notify();
   });
 
-  // Story look: run the vision check on the saved sheet now (wrong pet colour, painted words, pink or purple).
-  document.querySelector('[data-story-sheet-check]')?.addEventListener('click', async () => {
-    if (sheetState.checking || sheetState.drawing) return;
+  document.getElementById('close-preset-avatar-btn')?.addEventListener('click', () => {
     Sound.click();
-    const hero = store.getState().selectedHero;
-    sheetState.checking = true;
-    sheetState.checkFailed = false;
-    store.notify();
-    const check = await checkCharacterSheet(storySheetLook(hero, storyPetFor(hero)), { force: true });
-    sheetState.checking = false;
-    sheetState.checkFailed = !check;
+    presetPicker.open = false;
+    presetPicker.pendingAvatar = null;
+    presetPicker.notice = '';
     store.notify();
   });
 
-  // Inline Hero Name Editing (updates selectedHero and heroes[0] immediately without Parent PIN)
-  const heroNameInput = document.getElementById('profile-hero-name-input');
-  const saveNameBtn = document.getElementById('profile-save-name-btn');
-  const commitHeroName = () => {
-    if (!heroNameInput) return;
-    const nextName = heroNameInput.value.trim();
-    const hero = store.getState().selectedHero;
-    if (!hero || !nextName || nextName === hero.name) return;
-    store.editHero(hero.id, { name: nextName });
-    store.notify();
-  };
-  if (saveNameBtn) {
-    saveNameBtn.addEventListener('click', () => {
-      Sound.click();
-      commitHeroName();
-    });
-  }
-  if (heroNameInput) {
-    heroNameInput.addEventListener('keydown', (e) => {
-      if (e.key === 'Enter') {
-        e.preventDefault();
-        commitHeroName();
-      }
-    });
-    heroNameInput.addEventListener('blur', () => {
-      commitHeroName();
-    });
-  }
-
-  // Inline Learning Tier Selector (updates selectedHero and heroes[0] immediately without Parent PIN)
-  document.querySelectorAll('.profile-difficulty-btn').forEach((btn) => {
+  document.querySelectorAll('[data-preset-avatar-id]').forEach((btn) => {
     btn.addEventListener('click', () => {
-      const nextTier = btn.getAttribute('data-profile-difficulty');
+      const avId = btn.getAttribute('data-preset-avatar-id');
+      const av = KID_AVATARS.find((item) => item.id === avId);
       const hero = store.getState().selectedHero;
-      if (!hero || !nextTier || !['easy', 'medium', 'hard'].includes(nextTier)) return;
-      Sound.click();
-      store.editHero(hero.id, { gameDifficulty: nextTier });
-      store.notify();
-    });
-  });
+      if (!av || !hero) return;
 
-  // Reset Photo to Default 3D Avatar
-  const resetAvatarBtn = document.getElementById('profile-reset-avatar-btn');
-  if (resetAvatarBtn) {
-    resetAvatarBtn.addEventListener('click', () => {
-      const hero = store.getState().selectedHero;
-      store.editHero(hero.id, { avatar: KID_AVATARS[0].url });
+      if (hasCustomPhoto(hero)) {
+        Sound.click();
+        presetPicker.pendingAvatar = av;
+        presetPicker.notice = `Confirm below to replace ${hero.name || 'Hero'}'s custom photo with "${av.label}".`;
+        store.notify();
+        return;
+      }
+
+      uploadError = '';
+      presetPicker.pendingAvatar = null;
+      presetPicker.notice = `Awesome! "${av.label}" is now selected for ${hero.name || 'Hero'}'s passport.`;
+      store.editHero(hero.id, { avatar: safeImageUrl(av.url, KID_AVATARS[0].url), avatarDesign: null });
       Sound.fanfare();
       store.notify();
     });
-  }
+  });
+
+  document.querySelector('[data-cancel-preset-avatar]')?.addEventListener('click', () => {
+    Sound.click();
+    presetPicker.pendingAvatar = null;
+    presetPicker.notice = '';
+    store.notify();
+  });
+
+  const confirmPresetBtn = document.querySelector('[data-confirm-preset-avatar]');
+  confirmPresetBtn?.addEventListener('click', () => {
+    const avId = confirmPresetBtn.getAttribute('data-confirm-preset-avatar');
+    const av = KID_AVATARS.find((item) => item.id === avId);
+    const hero = store.getState().selectedHero;
+    if (!av || !hero) return;
+
+    uploadError = '';
+    presetPicker.pendingAvatar = null;
+    presetPicker.notice = `Awesome! "${av.label}" is now selected for ${hero.name || 'Hero'}'s passport.`;
+    store.editHero(hero.id, { avatar: safeImageUrl(av.url, KID_AVATARS[0].url), avatarDesign: null });
+    Sound.fanfare();
+    store.notify();
+  });
 }
