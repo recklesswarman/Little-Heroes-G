@@ -24,10 +24,12 @@ const DIST_ASSETS = path.join(ROOT, 'dist', 'assets');
 // feature growth while still failing loudly if Firebase or the closed modals creep back in.
 const MAX_ENTRY_GZIP_KB = 240;
 
+let passed = 0;
 let failures = 0;
 async function test(name, fn) {
   try {
     await fn();
+    passed++;
     console.log(`  ✅ ${name}`);
   } catch (err) {
     failures++;
@@ -45,7 +47,7 @@ function findEntryChunk() {
 }
 
 function isDistFresh(entryPath) {
-  if (!entryPath || !existsSync(entryPath)) return false;
+  if (!entryPath || !existsSync(entryPath) || !existsSync(path.join(ROOT, 'dist', 'index.html'))) return false;
   const builtAt = statSync(entryPath).mtimeMs;
   const watchFiles = [
     'src/main.js',
@@ -53,6 +55,7 @@ function isDistFresh(entryPath) {
     'src/state/storeCatalogs.js',
     'src/config/firebase.js',
     'src/services/cloudBootstrap.js',
+    'src/services/familyCalendarService.js',
     'src/components/modalRegistry.js',
     'vite.config.js'
   ];
@@ -102,6 +105,42 @@ await test('deferred SDKs, AI services, and closed modals are excluded from the 
   for (const [label, pattern] of bodySignatures) {
     assert.ok(!pattern.test(code), `${label} must not be bundled inside the main entry chunk`);
   }
+});
+
+await test('deferred Firebase SDKs are not eagerly preloaded or statically imported by the entry chunk', () => {
+  const indexHtmlPath = path.join(ROOT, 'dist', 'index.html');
+  assert.ok(existsSync(indexHtmlPath), 'dist/index.html must exist');
+  const html = readFileSync(indexHtmlPath, 'utf8');
+  const eagerFirebasePreloads = [];
+  for (const tagMatch of html.matchAll(/<link\b[^>]*>/gi)) {
+    const tag = tagMatch[0];
+    if (!/\brel=["']modulepreload["']/i.test(tag)) continue;
+    const hrefMatch = tag.match(/\bhref=["']([^"']+)["']/i);
+    if (hrefMatch && /(?:^|\/)firebase-[^/"']+\.js(?:\?|$)/i.test(hrefMatch[1])) {
+      eagerFirebasePreloads.push(hrefMatch[1]);
+    }
+  }
+  assert.deepEqual(
+    eagerFirebasePreloads,
+    [],
+    `dist/index.html must not modulepreload Firebase SDK chunks before paint: ${eagerFirebasePreloads.join(', ')}`
+  );
+
+  const entryCode = readFileSync(entryPath, 'utf8');
+  const staticFirebaseImports = [
+    ...entryCode.matchAll(/\bimport(?:\s*[\w*{][^;\n()]*?\s*from\s*|\s*)["'][^"']*firebase-[^"']+\.js["']/g)
+  ].map((m) => m[0]);
+  assert.deepEqual(
+    staticFirebaseImports,
+    [],
+    `dist/assets/index-*.js must not statically import Firebase SDK chunks: ${staticFirebaseImports.join('; ')}`
+  );
+
+  const calendarSrc = readFileSync(path.join(ROOT, 'src/services/familyCalendarService.js'), 'utf8');
+  assert.ok(
+    !/^import [^;]*from ['"]\.\.\/config\/firebase\.js['"]/m.test(calendarSrc),
+    'familyCalendarService.js must lazy-load ../config/firebase.js instead of statically importing it'
+  );
 });
 
 await test('deferred Firebase SDKs are emitted as separate cacheable chunks', () => {
@@ -160,5 +199,5 @@ await test('lazy chunks that fail to load (offline, never cached) degrade gracef
   assert.ok(ledger.includes('_asUnavailable(err)'), 'a Firebase chunk load failure keeps ledger writes in the outbox');
 });
 
-console.log(`\nBUNDLE BUDGET RESULTS: ${6 - failures} PASSED, ${failures} FAILED`);
+console.log(`\nBUNDLE BUDGET RESULTS: ${passed} PASSED, ${failures} FAILED`);
 process.exit(failures ? 1 : 0);
