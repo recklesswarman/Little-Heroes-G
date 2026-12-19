@@ -177,6 +177,19 @@ if (hq.placedFurniture) {
 }
 state.heroHQ.equippedFurniture = { ...hq.equippedFurniture };
 state.heroHQ.unlockedFurnitureIds = (state.heroHQ.unlockedFurnitureIds || []).filter((id) => id !== CANARY_BED_LOCKED_ID);
+if (hero.heroHQ) {
+  hero.heroHQ.equippedFurniture = { ...hq.equippedFurniture };
+  if (hero.heroHQ.unlockedFurnitureIds) {
+    hero.heroHQ.unlockedFurnitureIds = hero.heroHQ.unlockedFurnitureIds.filter((id) => id !== CANARY_BED_LOCKED_ID);
+  }
+}
+const heroEntry = (state.heroes || []).find((h) => h && h.id === heroId);
+if (heroEntry && heroEntry !== hero && heroEntry.heroHQ) {
+  heroEntry.heroHQ.equippedFurniture = { ...hq.equippedFurniture };
+  if (heroEntry.heroHQ.unlockedFurnitureIds) {
+    heroEntry.heroHQ.unlockedFurnitureIds = heroEntry.heroHQ.unlockedFurnitureIds.filter((id) => id !== CANARY_BED_LOCKED_ID);
+  }
+}
 if (hq.unlockedFurnitureIds) {
   hq.unlockedFurnitureIds = hq.unlockedFurnitureIds.filter((id) => id !== CANARY_BED_LOCKED_ID);
 }
