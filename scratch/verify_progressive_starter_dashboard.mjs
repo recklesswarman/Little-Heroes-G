@@ -6,6 +6,7 @@ import { renderDashboardView, attachDashboardListeners } from '../src/views/Dash
 import { renderTopHeader } from '../src/components/TopHeader.js';
 import { renderBottomNav } from '../src/components/BottomNav.js';
 import { renderLiveRexWidget } from '../src/components/LiveRexWidget.js';
+import { renderOnboardingWizardModal } from '../src/components/OnboardingWizardModal.js';
 
 let failures = 0;
 async function test(name, fn) {
@@ -272,6 +273,76 @@ await test('legacy saved household with tokens instead of coins migrates cleanly
   assert.equal(cleanToys?.desc, 'Put toys away', 'Backfilled desc from legacy subtitle');
   assert.equal(store.getState().selectedHero.points, 12, 'Preserved hero Gold Points progress');
   assert.equal(store.getState().selectedHero.coins, 45, 'Preserved hero coins progress');
+});
+
+await test('multi-child household isolates onboardingStage per hero and Parent Portal addHero stays unobstructed', () => {
+  localStorage.clear();
+  store.reloadState();
+
+  // First child completes wizard -> still in starter dashboard
+  store.completeOnboarding({ name: 'Maya', gameDifficulty: 'medium', petId: '1' });
+  assert.equal(store.getOnboardingStage(), 'first_quest');
+  assert.equal(store.getState().selectedHero.hasCompletedOnboarding, true);
+
+  // First child completes a starter quest -> unlocks full dashboard for first child only
+  const firstHeroId = store.getState().selectedHero.id;
+  store.toggleHabitIsland('drink_water');
+  assert.equal(store.getOnboardingStage(), 'completed');
+
+  // Parent opens Parent Portal and adds a second child
+  store.getState().activeView = 'parent_portal';
+  const sibling = store.addHero({ name: 'Leo', gameDifficulty: 'easy', coins: 50, points: 0, switchToHero: false });
+  assert.equal(sibling.hasCompletedOnboarding, false);
+  assert.equal(sibling.onboardingStage, 'first_quest');
+  assert.equal(sibling.hasChosenStarterPet, false);
+  assert.equal(renderOnboardingWizardModal(), '', 'Wizard must not overlay Parent Portal after adding sibling');
+
+  // Exiting Parent Portal and switching to the new sibling -> completing companion picker hands off to starter dashboard with 3 tabs
+  store.getState().activeView = 'dashboard';
+  store.switchHero(sibling.id);
+  store.completeOnboarding({ petId: '2' });
+  assert.equal(store.getOnboardingStage(), 'first_quest');
+  const sibDash = renderDashboardView();
+  const sibNav = renderBottomNav();
+  assert.ok(sibDash.includes('data-purpose="starter-quests-section"'), 'New sibling sees starter dashboard');
+  assert.equal((sibNav.match(/class="nav-tab-btn/g) || []).length, 3, 'New sibling sees 3 starter nav tabs');
+
+  // Switching back to older sibling restores full dashboard + 5 tabs
+  store.switchHero(firstHeroId);
+  assert.equal(store.getOnboardingStage(), 'completed');
+  assert.ok(!renderDashboardView().includes('data-purpose="starter-quests-section"'), 'Older sibling keeps full dashboard');
+  assert.equal((renderBottomNav().match(/class="nav-tab-btn/g) || []).length, 5, 'Older sibling keeps 5 nav tabs');
+
+  // Reload preserves both siblings' independent stages
+  store.reloadState();
+  const reloadedOlder = store.getState().heroes.find((h) => h.id === firstHeroId);
+  const reloadedYounger = store.getState().heroes.find((h) => h.id === sibling.id);
+  assert.equal(reloadedOlder.onboardingStage, 'completed');
+  assert.equal(reloadedYounger.onboardingStage, 'first_quest');
+});
+
+await test('cloud snapshot merge migrates legacy heroes and monotonically preserves completed onboardingStage', () => {
+  localStorage.clear();
+  store.reloadState();
+
+  // Local hero already completed starter stage
+  store.completeOnboarding();
+  assert.equal(store.getOnboardingStage(), 'completed');
+
+  // Stale cloud snapshot says hero_1 is still first_quest, plus a legacy established sibling and a new first_quest sibling
+  store.hydrateFromCloud({
+    household: { onboardingStage: 'completed' },
+    heroes: [
+      { id: 'hero_1', name: 'Maya', onboardingStage: 'first_quest', hasCompletedOnboarding: true },
+      { id: 'hero_legacy', name: 'Alex', points: 40, coins: 20, level: 2 },
+      { id: 'hero_new_sib', name: 'Sam', coins: 50, onboardingStage: 'first_quest', hasCompletedOnboarding: true }
+    ]
+  });
+
+  const heroes = store.getState().heroes;
+  assert.equal(heroes.find((h) => h.id === 'hero_1')?.onboardingStage, 'completed', 'Local completed wins monotonically over stale cloud first_quest');
+  assert.equal(heroes.find((h) => h.id === 'hero_legacy')?.onboardingStage, 'completed', 'Legacy cloud hero with progress migrates to completed');
+  assert.equal(heroes.find((h) => h.id === 'hero_new_sib')?.onboardingStage, 'first_quest', 'Explicit cloud first_quest sibling stays in starter mode');
 });
 
 if (failures > 0) {
