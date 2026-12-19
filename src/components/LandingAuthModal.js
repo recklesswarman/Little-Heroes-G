@@ -93,18 +93,23 @@ export function setLandingAuthUiState(next = {}) {
   if (typeof next.authSuccessMessage === 'string') authSuccessMessage = next.authSuccessMessage;
   if (typeof next.draftEmail === 'string') draftEmail = next.draftEmail;
   if (typeof next.isAuthLoading === 'boolean') isAuthLoading = next.isAuthLoading;
+  if (typeof next.joinCodeDraft === 'string') joinCodeDraft = next.joinCodeDraft;
+  if (typeof next.joinErrorMessage === 'string') joinErrorMessage = next.joinErrorMessage;
   if (typeof next.createWizardStep === 'number' && [1, 2, 3].includes(next.createWizardStep)) {
     createWizardStep = next.createWizardStep;
   }
 }
 
-function resetOnboardingDrafts() {
+function resetOnboardingDrafts({ preserveRecovery = false } = {}) {
   familyNameDraft = null;
   draftChildren = [{ name: '', avatar: KID_AVATARS[0].url }];
   activeChildAvatarIndex = 0;
   joinCodeDraft = '';
   joinErrorMessage = '';
   isJoinLoading = false;
+  if (!preserveRecovery && typeof store.clearPendingJoinRecovery === 'function') {
+    store.clearPendingJoinRecovery();
+  }
   createWizardStep = 1;
   createSelectedPetId = String(PETS_DATABASE[0]?.id || '1');
   createPersonalizationDraft = createDefaultPersonalizationDraft();
@@ -122,9 +127,17 @@ export function renderLandingAuthModal() {
   const draftOwnerUid = state.household?.parentUser?.uid || null;
   if (lastDraftOwnerUid && draftOwnerUid !== lastDraftOwnerUid) {
     draftEmail = '';
-    resetOnboardingDrafts();
+    resetOnboardingDrafts({ preserveRecovery: true });
   }
   lastDraftOwnerUid = draftOwnerUid;
+  const pendingRecovery = typeof store.consumePendingJoinRecovery === 'function'
+    ? store.consumePendingJoinRecovery()
+    : null;
+  if (pendingRecovery) {
+    if (pendingRecovery.code) joinCodeDraft = pendingRecovery.code;
+    if (pendingRecovery.error) joinErrorMessage = pendingRecovery.error;
+    isJoinLoading = false;
+  }
   const step = (!state.isAuthenticated || !state.isHouseholdConfigured) && state.householdSetupStep === 'ready'
     ? 'auth'
     : (state.householdSetupStep || 'auth');
