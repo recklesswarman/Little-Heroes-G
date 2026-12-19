@@ -9,6 +9,7 @@ import { persistentLink } from '../services/persistentLinkService.js';
 import { renderIcon, renderIconButton } from '../utils/icon.js';
 import { modalDialogAttrs } from '../utils/modalDialogA11y.js';
 import { usableHouseholdCode } from '../utils/householdHeuristics.js';
+import { renderFormField, setFieldError } from '../utils/formFieldHelpers.js';
 
 let isHouseholdModalOpen = false;
 let householdAuthTab = 'google'; // 'google' | 'email'
@@ -128,7 +129,7 @@ export function renderHouseholdLinkModal() {
               </p>
 
               ${activeAuthError ? `
-                <div role="alert" class="bg-rose-500/20 border border-rose-500/50 rounded-xl p-2.5 text-rose-200 text-xs font-bold flex items-start gap-2">
+                <div id="household-auth-error" role="alert" class="bg-rose-500/20 border border-rose-500/50 rounded-xl p-2.5 text-rose-200 text-xs font-bold flex items-start gap-2">
                   ${renderIcon('warning', { className: 'text-base text-rose-300 shrink-0 mt-0.5' })}
                   <span data-household-auth-error="true" class="leading-snug"></span>
                 </div>
@@ -192,28 +193,44 @@ export function renderHouseholdLinkModal() {
                     </p>
                   ` : ''}
                   <div>
-                    <label for="household-email-input" class="sr-only">Parent email address</label>
-                    <input
+                    ${renderFormField({
+                      id: 'household-email-input',
+                      label: 'Parent email address',
+                      srOnlyLabel: true,
+                      wrapperClass: null,
+                      invalid: Boolean(activeAuthError),
+                      errorId: 'household-auth-error',
+                      required: true,
+                      controlHtml: `<input
                       id="household-email-input"
                       type="email"
                       autocomplete="email"
                       value="${escapeHtml(householdDraftEmail)}"
                       placeholder="Parent email address"
                       required
-                      class="w-full bg-surface-container-lowest border border-surface-container-highest focus:border-primary rounded-xl px-3.5 py-2.5 min-h-[48px] text-xs font-bold text-inverse-surface placeholder-on-surface-variant"
-                    />
+                      class="w-full bg-surface-container-lowest border ${activeAuthError ? 'border-error' : 'border-surface-container-highest focus:border-primary'} rounded-xl px-3.5 py-2.5 min-h-[48px] text-xs font-bold text-inverse-surface placeholder-on-surface-variant"
+                    />`
+                    })}
                   </div>
                   ${householdEmailMode !== 'reset' ? `
                     <div class="relative">
-                      <label for="household-password-input" class="sr-only">Password</label>
-                      <input
+                      ${renderFormField({
+                        id: 'household-password-input',
+                        label: 'Password',
+                        srOnlyLabel: true,
+                        wrapperClass: null,
+                        invalid: Boolean(activeAuthError),
+                        errorId: 'household-auth-error',
+                        required: true,
+                        controlHtml: `<input
                         id="household-password-input"
                         type="password"
                         autocomplete="${householdEmailMode === 'signup' ? 'new-password' : 'current-password'}"
                         placeholder="${householdEmailMode === 'signup' ? 'Create password (8+ characters)' : 'Password'}"
                         required
-                        class="w-full bg-surface-container-lowest border border-surface-container-highest focus:border-primary rounded-xl pl-3.5 pr-12 py-2.5 min-h-[48px] text-xs font-bold text-inverse-surface placeholder-on-surface-variant"
-                      />
+                        class="w-full bg-surface-container-lowest border ${activeAuthError ? 'border-error' : 'border-surface-container-highest focus:border-primary'} rounded-xl pl-3.5 pr-12 py-2.5 min-h-[48px] text-xs font-bold text-inverse-surface placeholder-on-surface-variant"
+                      />`
+                      })}
                       <button
                         id="household-toggle-password-btn"
                         type="button"
@@ -460,6 +477,20 @@ export function attachHouseholdLinkModalListeners() {
       if (eyeClosed) eyeClosed.classList.toggle('hidden', !isHidden);
     });
   }
+
+  const householdEmailInputEl = document.getElementById('household-email-input');
+  const householdPasswordInputEl = document.getElementById('household-password-input');
+  const clearHouseholdAuthFieldError = () => {
+    if (householdAuthError || store.getAuthError() || householdEmailInputEl?.getAttribute?.('aria-invalid') === 'true' || householdPasswordInputEl?.getAttribute?.('aria-invalid') === 'true') {
+      householdAuthError = '';
+      store.clearAuthError();
+      const bannerEl = document.getElementById('household-auth-error');
+      setFieldError(householdEmailInputEl, bannerEl, '');
+      setFieldError(householdPasswordInputEl, bannerEl, '');
+    }
+  };
+  householdEmailInputEl?.addEventListener('input', clearHouseholdAuthFieldError);
+  householdPasswordInputEl?.addEventListener('input', clearHouseholdAuthFieldError);
 
   const emailForm = document.getElementById('household-email-form');
   if (emailForm) {

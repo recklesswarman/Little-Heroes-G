@@ -7,6 +7,7 @@ import { renderIcon } from '../utils/icon.js';
 import { modalDialogAttrs } from '../utils/modalDialogA11y.js';
 import { escapeHtml } from '../utils/escapeHtml.js';
 import { usableHouseholdCode } from '../utils/householdHeuristics.js';
+import { renderFormField, setFieldError } from '../utils/formFieldHelpers.js';
 const AVATAR_BTN_BASE_CLASS = 'landing-avatar-btn relative rounded-2xl p-1 border-3 transition-all active:scale-95 min-h-xl flex items-center justify-center';
 const AVATAR_BTN_SELECTED_CLASS = 'border-primary bg-primary/20 scale-105 shadow-md ring-2 ring-primary/50';
 const AVATAR_BTN_UNSELECTED_CLASS = 'border-surface-container-highest bg-surface-container-high hover:border-surface-bright';
@@ -309,29 +310,45 @@ function renderWelcomeAuthScreen() {
             </p>
           ` : ''}
           <div>
-            <label for="auth-email-input" class="sr-only">Parent email address</label>
-            <input
+            ${renderFormField({
+              id: 'auth-email-input',
+              label: 'Parent email address',
+              srOnlyLabel: true,
+              wrapperClass: null,
+              invalid: Boolean(activeAuthError),
+              errorId: 'auth-error-banner',
+              required: true,
+              controlHtml: `<input
               id="auth-email-input"
               type="email"
               autocomplete="email"
               value="${escapeHtml(draftEmail)}"
               placeholder="Parent email address"
               required
-              class="w-full bg-surface-container-lowest border border-surface-container-highest focus:border-primary rounded-xl px-4 py-3 min-h-[48px] text-sm font-semibold text-white placeholder-slate-400 focus:ring-2 focus:ring-primary/30 transition-all"
-            />
+              class="w-full bg-surface-container-lowest border ${activeAuthError ? 'border-error' : 'border-surface-container-highest focus:border-primary'} rounded-xl px-4 py-3 min-h-[48px] text-sm font-semibold text-white placeholder-slate-400 focus:ring-2 focus:ring-primary/30 transition-all"
+            />`
+            })}
           </div>
 
           ${emailAuthMode !== 'reset' ? `
             <div class="relative">
-              <label for="auth-password-input" class="sr-only">Password</label>
-              <input
+              ${renderFormField({
+                id: 'auth-password-input',
+                label: 'Password',
+                srOnlyLabel: true,
+                wrapperClass: null,
+                invalid: Boolean(activeAuthError),
+                errorId: 'auth-error-banner',
+                required: true,
+                controlHtml: `<input
                 id="auth-password-input"
                 type="password"
                 autocomplete="${emailAuthMode === 'signup' ? 'new-password' : 'current-password'}"
                 placeholder="${emailAuthMode === 'signup' ? 'Create password (8+ characters)' : 'Password'}"
                 required
-                class="w-full bg-surface-container-lowest border border-surface-container-highest focus:border-primary rounded-xl pl-4 pr-12 py-3 min-h-[48px] text-sm font-semibold text-white placeholder-slate-400 focus:ring-2 focus:ring-primary/30 transition-all"
-              />
+                class="w-full bg-surface-container-lowest border ${activeAuthError ? 'border-error' : 'border-surface-container-highest focus:border-primary'} rounded-xl pl-4 pr-12 py-3 min-h-[48px] text-sm font-semibold text-white placeholder-slate-400 focus:ring-2 focus:ring-primary/30 transition-all"
+              />`
+              })}
               <button
                 id="auth-toggle-password-btn"
                 type="button"
@@ -606,10 +623,16 @@ function renderJoinHouseholdScreen() {
     <form id="join-household-form" class="flex flex-col gap-4 pt-2" novalidate>
       
       <div class="flex flex-col gap-2 text-left">
-        <label for="input-join-code" class="font-headline text-xs font-black text-slate-200">
-          Family Sync Code
-        </label>
-        <input 
+        ${renderFormField({
+          id: 'input-join-code',
+          label: 'Family Sync Code',
+          labelClass: 'font-headline text-xs font-black text-slate-200',
+          wrapperClass: null,
+          describedBy: 'input-join-code-hint',
+          invalid: Boolean(joinErrorMessage),
+          errorId: 'join-error-banner',
+          required: true,
+          controlHtml: `<input 
           id="input-join-code" 
           type="text" 
           value="${escapeHtml(joinCodeDraft)}"
@@ -618,9 +641,10 @@ function renderJoinHouseholdScreen() {
           maxlength="20"
           autocomplete="off"
           spellcheck="false"
-          class="bg-surface-container-lowest border-2 border-surface-container-highest focus:border-tertiary-container focus:ring-2 focus:ring-tertiary-container/25 rounded-2xl px-4 py-3 text-center text-xl sm:text-2xl font-headline tracking-widest font-black text-tertiary-container uppercase w-full transition-all shadow-inner min-h-[60px]"
-        />
-        <p class="text-xs text-slate-400 font-medium leading-relaxed">
+          class="bg-surface-container-lowest border-2 ${joinErrorMessage ? 'border-error' : 'border-surface-container-highest focus:border-tertiary-container'} focus:ring-2 focus:ring-tertiary-container/25 rounded-2xl px-4 py-3 text-center text-xl sm:text-2xl font-headline tracking-widest font-black text-tertiary-container uppercase w-full transition-all shadow-inner min-h-[60px]"
+        />`
+        })}
+        <p id="input-join-code-hint" class="text-xs text-slate-400 font-medium leading-relaxed">
           Supports 13-character codes (<span class="text-tertiary font-bold font-mono">HERO-8K4M9P2X</span>) and older short codes (<span class="text-tertiary font-bold font-mono">HERO-1234</span>).
         </p>
       </div>
@@ -715,6 +739,10 @@ export function attachLandingAuthModalListeners() {
   if (joinCodeInput) {
     joinCodeInput.addEventListener('input', (e) => {
       joinCodeDraft = e.target.value;
+      if (joinErrorMessage || joinCodeInput.getAttribute?.('aria-invalid') === 'true') {
+        joinErrorMessage = '';
+        setFieldError(joinCodeInput, document.getElementById('join-error-banner'), '');
+      }
     });
   }
   // 1. Resume Household Button (Instant 1-click restore)
@@ -857,6 +885,20 @@ export function attachLandingAuthModalListeners() {
   }
 
   // 2f. Email Sign-In / Sign-Up / Password Reset Form Submit
+  const authEmailInputEl = document.getElementById('auth-email-input');
+  const authPasswordInputEl = document.getElementById('auth-password-input');
+  const clearLandingAuthFieldError = () => {
+    if (authErrorMessage || store.getAuthError() || authEmailInputEl?.getAttribute?.('aria-invalid') === 'true' || authPasswordInputEl?.getAttribute?.('aria-invalid') === 'true') {
+      authErrorMessage = '';
+      store.clearAuthError();
+      const bannerEl = document.getElementById('auth-error-banner');
+      setFieldError(authEmailInputEl, bannerEl, '');
+      setFieldError(authPasswordInputEl, bannerEl, '');
+    }
+  };
+  authEmailInputEl?.addEventListener('input', clearLandingAuthFieldError);
+  authPasswordInputEl?.addEventListener('input', clearLandingAuthFieldError);
+
   const emailForm = document.getElementById('auth-email-form');
   if (emailForm) {
     emailForm.addEventListener('submit', async (e) => {
