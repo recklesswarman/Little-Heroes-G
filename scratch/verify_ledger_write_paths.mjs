@@ -249,16 +249,16 @@ console.log('  ✅ server errors are reported once and not queued');
 
 // 8. While migrating, nothing that moves balances is sent, and the kid sees a message
 const shown = [];
-const realShow = store.showReward;
-store.showReward = (title, message) => { shown.push({ title, message }); };
+const realShow = store.showNotice;
+store.showNotice = (opts) => { shown.push(opts || {}); };
 const migratingCalls = [];
 ledgerClient.setCallableForTest(async (payload) => { migratingCalls.push(payload); return { ok: true }; });
 walletService.setLedgerMode('migrating');
 const res = await store.buyPet('2');
 assert.equal(res?.error, 'ledger_migrating');
 assert.equal(migratingCalls.length, 0, 'no ledger call while migrating');
-assert.ok(shown.some((m) => /updated/i.test(m.message)), 'kid sees a "being updated" message');
-store.showReward = realShow;
+assert.ok(shown.some((m) => /updated/i.test(m.message || '')), 'kid sees a "being updated" message');
+store.showNotice = realShow;
 console.log('  ✅ migrating mode blocks balance changes with a message');
 
 ledgerClient.onRunError(null);

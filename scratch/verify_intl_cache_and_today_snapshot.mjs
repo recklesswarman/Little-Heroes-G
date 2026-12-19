@@ -61,15 +61,15 @@ function median(values) {
 }
 
 // ---------------------------------------------------------------------------
-// 1. Store schema key count guard (must remain exactly 76)
+// 1. Store schema key count guard (must remain exactly 77, including transient feedbackNotice)
 // ---------------------------------------------------------------------------
 const initialStateKeys = Object.keys(store.getState());
 assert.equal(
   initialStateKeys.length,
-  76,
-  `Expected store.getState() to have exactly 76 keys, got ${initialStateKeys.length}`
+  77,
+  `Expected store.getState() to have exactly 77 keys, got ${initialStateKeys.length}`
 );
-console.log('✅ Store state key count baseline: 76');
+console.log('✅ Store state key count baseline: 77');
 
 // ---------------------------------------------------------------------------
 // 2. Intl.DateTimeFormat caching in store.householdDayKey and familyInsights.dayKey
@@ -414,13 +414,13 @@ store.state.taskCompletionLogs = benchLogs;
 const bedtimeHtmlDone = renderBedtimeStoryView();
 assert.ok(bedtimeHtmlDone.includes('Sparkling Clean') || bedtimeHtmlDone.includes('check_circle'), 'BedtimeStoryView should reflect bedtime brush done via alias');
 
-// Re-verify store key count is still 76 after all renders and snapshots
+// Re-verify store key count is still 77 after all renders and snapshots
 assert.equal(
   Object.keys(store.getState()).length,
-  76,
-  `Expected store.getState() to keep 76 keys after renders, got ${Object.keys(store.getState()).length}`
+  77,
+  `Expected store.getState() to keep 77 keys after renders, got ${Object.keys(store.getState()).length}`
 );
-console.log('✅ View rendering parity, single-scan guards, and 76-key schema invariant verified');
+console.log('✅ View rendering parity, single-scan guards, and 77-key schema invariant verified');
 
 // ---------------------------------------------------------------------------
 // 5. Performance benchmark: 25 tasks & 200 logs
