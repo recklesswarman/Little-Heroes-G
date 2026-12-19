@@ -108,7 +108,7 @@ await test('AGY service never sends model or Firestore error text to the client 
   assert.ok(!/"detail": f"AI agent service unavailable: \{/.test(py), 'agent-unavailable detail must be generic');
   assert.ok(!/checks\["firestore"\] = \{"ok": False, "error": str\(exc\)/.test(py), 'readiness must not echo Firestore errors');
   assert.ok(!/traceback\.print_exc\(\)/.test(py), 'no plain-text tracebacks on stderr');
-  assert.ok(/Rex heard your super voice/.test(py), 'the audio route keeps its friendly fallback reply');
+  assert.ok(/(?:Rex|\{pet\['shortName'\]\}) heard your super voice/.test(py), 'the audio route keeps its friendly fallback reply');
   assert.ok(/_READY_TTL_SECONDS/.test(py), 'AGY readiness is cached');
 });
 
