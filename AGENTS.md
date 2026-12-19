@@ -46,7 +46,7 @@ Runs `node scripts/verify-workflow-action-pins.mjs` and `actionlint` (with `.git
   ```bash
   npm test
   ```
-  Runs all scripts registered in `scratch/run_all_tests.js` (180s timeout per script), prints a consolidated summary of passed, failed, and timed-out scripts, and exits with status `1` if any script fails or times out.
+  Automatically discovers and runs all `scratch/verify_*`, `scratch/test_*`, and `scratch/adversarial_*` scripts (`.js`, `.mjs`, `.cjs`) in deterministic sorted order—excluding emulator, Playwright, and live-endpoint scripts listed in `EXCLUDED_TEST_FILES`—with a 180s timeout per script, prints a consolidated summary of passed, failed, and timed-out scripts, and exits with status `1` if any script fails or times out.
 - **Fail-fast mode (stop on first failure for rapid local debugging)**:
   ```bash
   npm test -- --fail-fast
@@ -192,6 +192,6 @@ node scratch/verify_cloudflare_worker_origin.mjs
 
 ## Testing Conventions
 
-- Register any new `scratch/verify_*.js`, `scratch/verify_*.mjs`, or `scratch/test_*.cjs` script in `scratch/run_all_tests.js`.
+- `scratch/run_all_tests.js` automatically discovers any `scratch/verify_*`, `scratch/test_*`, or `scratch/adversarial_*` script (`.js`, `.mjs`, or `.cjs`) in deterministic sorted order—do **not** edit `scratch/run_all_tests.js` when adding a new default test. Only add an entry to `EXCLUDED_TEST_FILES` in `scratch/run_all_tests.js` if a new script requires Firebase emulators, Playwright/CDP, or live network endpoints.
 - Use `scratch/setup_mock_env.js` when writing view-rendering tests that need a mock DOM/`document`/`localStorage` under plain Node.
 - Keep `CLAUDE.md` aligned whenever CI or local testing commands change.
