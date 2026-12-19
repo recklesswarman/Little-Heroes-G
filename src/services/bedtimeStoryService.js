@@ -793,7 +793,6 @@ class BedtimeStoryService {
 
       if (!isStillActiveSession()) return;
 
-      const referenceImageUrls = this.storyReferenceImages(session, actNumber);
       const baseParams = {
         sessionId,
         chapterIndex: actNumber - 1,
@@ -805,15 +804,15 @@ class BedtimeStoryService {
         heroName,
         petName,
         petArchetype: session?.childContext?.activePet?.archetype || 'dino',
-        magicItem: session?.childContext?.gearAndChoices?.magicItem || 'Starlight Lantern',
-        referenceImageUrls
+        magicItem: session?.childContext?.gearAndChoices?.magicItem || 'Starlight Lantern'
       };
 
       const sceneATask = bedtimeIllustrationService.generateChapterIllustration({
         ...baseParams,
         seed: randomPictureSeed(),
         sceneType: 'scene_a',
-        ...this.scenePlanArgs(generatedAct, 'scene_a')
+        ...this.scenePlanArgs(generatedAct, 'scene_a'),
+        referenceImageUrls: this.storyReferenceImages(session, actNumber)
       }).then((illA) => {
         if (!isStillActiveSession()) return;
         if (illA && illA.imageUrl) {
@@ -838,7 +837,8 @@ class BedtimeStoryService {
         ...baseParams,
         seed: randomPictureSeed(),
         sceneType: 'scene_b',
-        ...this.scenePlanArgs(generatedAct, 'scene_b')
+        ...this.scenePlanArgs(generatedAct, 'scene_b'),
+        referenceImageUrls: this.storyReferenceImages(session, actNumber)
       }).then((illB) => {
         if (!isStillActiveSession()) return;
         if (illB && illB.imageUrl) {
