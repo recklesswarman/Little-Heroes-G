@@ -808,8 +808,8 @@ function renderStoryStage(session, pet, hero) {
 
         <!-- Dual Scene Toggle: Scene 1 (Journey) vs Scene 2 (Climax) -->
         ${activeIllustrationUrl ? `
-          <div id="dual-scene-toggle-pill" class="absolute bottom-2.5 sm:bottom-3 left-1/2 -translate-x-1/2 flex items-center gap-1 bg-[#09141e]/90 backdrop-blur-xs px-1.5 py-1 rounded-2xl border border-surface-container-highest shadow-lg z-10">
-            <button type="button" id="toggle-scene-a-btn" data-scene="scene_a" class="relative z-10 px-2.5 py-0.5 sm:py-1 rounded-xl text-[10px] sm:text-xs font-black transition-all flex items-center gap-1 cursor-pointer ${
+          <div id="dual-scene-toggle-pill" class="absolute bottom-2.5 sm:bottom-3 left-1/2 -translate-x-1/2 flex items-center gap-2 bg-[#09141e]/90 backdrop-blur-xs px-2 py-1.5 rounded-2xl border border-surface-container-highest shadow-lg z-10 max-w-[calc(100%-1rem)]">
+            <button type="button" id="toggle-scene-a-btn" data-scene="scene_a" class="touch-target-kid relative z-10 px-3 py-1.5 rounded-xl text-[10px] sm:text-xs font-black transition-all inline-flex items-center justify-center gap-1 whitespace-nowrap cursor-pointer ${
               (currentAct.activeScene !== 'scene_b')
                 ? 'bg-[#00d2d3] text-black shadow-sm'
                 : 'text-slate-400 hover:text-white'
@@ -817,7 +817,7 @@ function renderStoryStage(session, pet, hero) {
               <span>🌄</span>
               <span>Scene 1: Journey</span>
             </button>
-            <button type="button" id="toggle-scene-b-btn" data-scene="scene_b" class="relative z-10 px-2.5 py-0.5 sm:py-1 rounded-xl text-[10px] sm:text-xs font-black transition-all flex items-center gap-1 cursor-pointer ${
+            <button type="button" id="toggle-scene-b-btn" data-scene="scene_b" class="touch-target-kid relative z-10 px-3 py-1.5 rounded-xl text-[10px] sm:text-xs font-black transition-all inline-flex items-center justify-center gap-1 whitespace-nowrap cursor-pointer ${
               (currentAct.activeScene === 'scene_b')
                 ? 'bg-[#ffb961] text-black shadow-sm'
                 : 'text-slate-400 hover:text-white'
