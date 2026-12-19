@@ -4330,7 +4330,8 @@ export function attachParentPortalListeners() {
         interests,
         hasCompletedOnboarding: true,
         coins,
-        points
+        points,
+        switchToHero: false
       });
 
       isAddKidModalOpen = false;
