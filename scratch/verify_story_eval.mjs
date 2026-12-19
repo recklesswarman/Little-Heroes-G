@@ -182,7 +182,7 @@ await test('the run summary, the baseline comparison and the report', () => {
   assert.ok(md.includes('chapter 2: no text'), 'errors are shown');
 });
 
-await test('the workflow is started by hand only and the key reaches only the evaluation step', () => {
+await test('the workflow is started by hand only and the key reaches only the evaluation step', async () => {
   const wf = readFileSync('.github/workflows/story-eval.yml', 'utf8');
   assert.ok(/^on:\n  workflow_dispatch:/m.test(wf), 'workflow_dispatch only');
   assert.ok(!/schedule:|pull_request:|push:/.test(wf));
@@ -193,7 +193,8 @@ await test('the workflow is started by hand only and the key reaches only the ev
   const run = readFileSync('scripts/story-eval/run.mjs', 'utf8');
   assert.ok(run.includes('pictureStories: 3, maxPictures: 35'), 'the same defaults locally');
   assert.ok(run.includes('daily free allocation') && run.includes('if (quotaUsedUp) return'), 'stops drawing once the daily allowance is used up');
-  assert.ok(readFileSync('scratch/run_all_tests.js', 'utf8').includes("'scratch/verify_story_eval.mjs'"));
+  const { discoverTestFiles } = await import('./run_all_tests.js');
+  assert.ok(discoverTestFiles().includes('scratch/verify_story_eval.mjs'));
 });
 
 console.log(`\nTEST RESULTS: ${passed} PASSED, ${failures} FAILED`);
