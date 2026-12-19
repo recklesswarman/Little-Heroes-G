@@ -388,6 +388,7 @@ await test('quests: context goes as a quiet note, Rex is nudged after 2 misses (
   svc.isConnected = prevConnected;
   const server = readFileSync('server/geminiService.js', 'utf8');
   assert.ok(server.includes('[QUIET CONTEXT]') && server.includes('sendClientContent') && server.includes('proactive: liveFeatures.proactiveAudio'));
+  assert.ok(readFileSync('src/views/WorldAdventureMapView.js', 'utf8').includes('reportQuestAnswer'));
 });
 
 console.log('🧪 Story pictures: same characters on every page (Cloudflare Workers AI)');

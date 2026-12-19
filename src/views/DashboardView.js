@@ -1,5 +1,5 @@
 import { store, KID_AVATARS } from '../state/store.js';
-import { ensureCatalog } from '../state/storeCatalogs.js';
+import { getCatalog, ensureCatalog } from '../state/storeCatalogs.js';
 import { escapeHtml } from '../utils/escapeHtml.js';
 import { safeImageUrl } from '../utils/safeImageUrl.js';
 import { getTaskVisualSvg } from '../utils/taskVisuals.js';
@@ -263,6 +263,9 @@ function renderStarterDashboardView({ hero, starterQuests }) {
   `;
 }
 
+let dashboardExploreMoreOpen = false;
+let dashboardPhasePreview = null;
+
 // requestId ties the state to the request that set it: a reply that arrives after a
 // newer request (another hero, or a retry) never overwrites the newer state.
 let aiQuestGenState = { status: 'idle', heroId: null, requestId: 0 }; // 'idle' | 'loading' | 'error'
@@ -319,7 +322,7 @@ function renderProactiveCheckinContent(cached) {
   `;
 }
 
-export function renderDashboardView() {
+export function renderDashboardView(options = {}) {
   const state = store.getState();
   const hero = state.selectedHero;
   // Calendar "get ready" chores only show for their kids, on their evening, and
@@ -343,6 +346,23 @@ export function renderDashboardView() {
   const activePet = store.getActivePet();
   const pendingCount = state.pendingApprovals.filter(r => r.kidId === hero.id).length;
   const isEasyMode = store.isEasyMode();
+  const jc = getCatalog('journeyCoordinator');
+  const journey = jc?.getDailyJourneySnapshot
+    ? jc.getDailyJourneySnapshot(store, {
+        heroId: hero?.id,
+        now: options.now,
+        phaseOverride: options.phaseOverride ?? dashboardPhasePreview,
+        todayStatus
+      })
+    : null;
+  const fallbackHour = (options.now ? new Date(options.now) : new Date()).getHours();
+  const isEveningOrBedtime = journey
+    ? journey.isEveningOrBedtime
+    : (fallbackHour >= 17 || fallbackHour < 5);
+  const journeyMarkup = journey && jc?.renderDashboardJourneyMarkup
+    ? jc.renderDashboardJourneyMarkup(journey, hero)
+    : '';
+  const hasOfflineAiQuests = aiQuests.some((q) => q && q.source === 'offline');
 
   // Gentle Pet Needs Nudge: surfaces only when a need has quietly decayed
   // below a friendly threshold since the pet was last tended -- never
@@ -459,7 +479,6 @@ export function renderDashboardView() {
 
   return `
     <div class="max-w-5xl mx-auto px-3 sm:px-4 pt-3 sm:pt-4 pb-28 flex flex-col gap-4 sm:gap-5 animate-fade-in w-full max-w-full min-w-0 overflow-x-hidden">
-      
       <!-- SLIM HERO & COMPANION SUMMARY STRIP -->
       <section class="bg-surface-container rounded-2xl px-3.5 py-2.5 sm:px-4 sm:py-3 border-2 border-surface-bright card-shadow flex flex-col md:flex-row md:items-center justify-between gap-2.5 sm:gap-3 relative overflow-hidden w-full max-w-full min-w-0">
         <div class="absolute -right-8 -bottom-8 w-36 h-36 rounded-full bg-primary/10 blur-2xl pointer-events-none"></div>
@@ -563,6 +582,9 @@ export function renderDashboardView() {
 
       <!-- Rex AGY Proactive Check-In Nudge Container (fixed-height reserved slot to prevent layout shift) -->
       <div id="rex-proactive-container" class="min-h-[68px] w-full">${renderProactiveCheckinContent(proactiveCheckinCache.get(hero?.id || 'default'))}</div>
+
+      <!-- TODAY'S ADVENTURE ARC, AI SPARK SPOTLIGHT & EVENING SANCTUARY (lazy-hydrated via journeyCoordinator) -->
+      <div id="dash-journey-slot" class="flex flex-col gap-4 w-full max-w-full min-w-0">${journeyMarkup}</div>
 
       <!-- COMPACT NEXT LEARNING QUEST CARD (powered by adaptive mastery engine) -->
       <div id="dashboard-next-quest-slot" class="w-full">${renderDashboardNextLearningQuest(hero)}</div>
@@ -852,8 +874,8 @@ export function renderDashboardView() {
         </div>
       </section>
  
-      <!-- BONUS ACTIVITIES (Secondary Streaks, Challenges, Learning Labs & Quests) -->
-      <section class="flex flex-col gap-4 pt-2 border-t border-surface-container-highest/60 w-full max-w-full min-w-0" aria-label="Bonus Activities">
+      <!-- BONUS ACTIVITIES (Collapsible Explore More: Streaks, Challenges, Learning Labs & Quests) -->
+      <section class="flex flex-col gap-3.5 pt-2 border-t border-surface-container-highest/60 w-full max-w-full min-w-0" aria-label="Bonus Activities" data-purpose="explore-more-section">
         <div class="flex justify-between items-center px-1">
           <div class="flex items-center gap-2">
             <span class="text-xl leading-none select-none" aria-hidden="true">✨</span>
@@ -862,66 +884,23 @@ export function renderDashboardView() {
           <span class="text-xs font-bold text-on-surface-variant">Streaks, Challenges &amp; Learning Labs</span>
         </div>
 
-        <!-- Daily Brush Streak & Rotating Weekly Challenge -->
-        <div class="grid grid-cols-1 md:grid-cols-2 gap-3.5 w-full max-w-full min-w-0">
-          <!-- Daily Brush Streak Card -->
-          <div class="bg-surface-container rounded-2xl p-4 border-2 border-cyan-500/40 card-shadow flex items-center justify-between gap-3">
-            <div class="flex items-center gap-3 min-w-0">
-              <div class="w-12 h-12 rounded-2xl bg-cyan-950/80 border-2 border-cyan-400 flex items-center justify-center text-2xl shrink-0">
-                🪥🔥
-              </div>
-              <div class="flex flex-col min-w-0">
-                <span class="text-[10px] font-black uppercase tracking-wider text-cyan-300 font-headline">
-                  Daily Brush Streak
-                </span>
-                <span class="font-headline text-base sm:text-lg font-black text-inverse-surface truncate">
-                  ${safeNumber(dailyBrushStreakCount)} Day Brush Streak
-                </span>
-                <span class="text-[11px] font-bold text-emerald-400">
-                  ${brushStreakMultiplier.toFixed(2).replace(/0$/, '')}x Bonus Multiplier Active (+${Math.round((brushStreakMultiplier - 1) * 100)}%)
-                </span>
-              </div>
-            </div>
-            <span class="bg-cyan-500/20 text-cyan-300 border border-cyan-400/50 font-headline text-xs font-black px-3 py-1.5 rounded-xl shrink-0">
-              ${safeNumber(dailyBrushStreakCount)} 🔥
-            </span>
-          </div>
+        <button id="dash-explore-more-toggle" type="button" aria-expanded="${dashboardExploreMoreOpen ? 'true' : 'false'}" aria-controls="dash-explore-more-panel" class="w-full min-h-[48px] bg-slate-900/90 hover:bg-slate-800 border border-slate-700/80 rounded-2xl px-4 py-3 flex items-center justify-between gap-2 transition-colors cursor-pointer">
+          <span class="font-headline text-xs sm:text-sm font-bold text-slate-200 tracking-tight text-left">
+            Explore More · Brush Streak, Labs &amp; AI Spark Quests
+          </span>
+          ${renderIcon('chevron_right', { id: 'dash-explore-more-chevron', className: `text-slate-400 text-lg transition-transform ${dashboardExploreMoreOpen ? 'rotate-90' : ''}` })}
+        </button>
 
-          <!-- Rotating Weekly Challenge Card -->
-          <div class="bg-surface-container rounded-2xl p-4 border-2 border-amber-500/40 card-shadow flex items-center justify-between gap-3">
-            <div class="flex items-center gap-3 min-w-0">
-              <div class="w-12 h-12 rounded-2xl bg-amber-950/80 border-2 border-amber-400 flex items-center justify-center text-2xl shrink-0">
-                🏆⚡
-              </div>
-              <div class="flex flex-col min-w-0">
-                <span class="text-[10px] font-black uppercase tracking-wider text-amber-300 font-headline">
-                  Weekly Challenge • ${escapeHtml(activeWeeklyChallengeInfo?.weekKey || '')}
-                </span>
-                <span class="font-headline text-sm sm:text-base font-black text-inverse-surface truncate">
-                  ${escapeHtml(activeWeeklyChallenge?.title || 'Minty Shield Defender')}
-                </span>
-                <span class="text-[11px] text-on-surface-variant font-medium line-clamp-1">
-                  ${escapeHtml(activeWeeklyChallenge?.description || 'Complete toothbrush boss battles this week!')}
-                </span>
-              </div>
-            </div>
-            <div class="flex flex-col items-end shrink-0">
-              <span class="bg-amber-500/20 text-amber-300 border border-amber-400/50 font-headline text-xs font-black px-3 py-1 rounded-xl">
-                ${safeNumber(weeklyChallengeState.progress)} / ${safeNumber(weeklyChallengeState.target)}
-              </span>
-              <span class="text-[9px] font-black text-emerald-400 mt-1">
-                ${weeklyChallengeState.completed ? 'Completed ✓' : `+${safeNumber(activeWeeklyChallenge?.rewardCoins) || 75} 🪙`}
-              </span>
-            </div>
-          </div>
-        </div>
+        <div id="dash-explore-more-panel" class="${dashboardExploreMoreOpen ? 'flex' : 'hidden'} flex-col gap-4">
+        <!-- Daily Brush Streak & Rotating Weekly Challenge (lazy-hydrated via journeyCoordinator) -->
+        <div id="dash-bonus-streaks-slot" class="w-full max-w-full min-w-0">${jc?.renderDashboardBonusStreaksHtml ? jc.renderDashboardBonusStreaksHtml({ dailyBrushStreakCount, brushStreakMultiplier, activeWeeklyChallengeInfo, activeWeeklyChallenge, weeklyChallengeState }) : ''}</div>
 
         <!-- Learning Labs: Letter Sounds & Math Lab -->
         <div class="grid grid-cols-1 ${isEasyMode || Number(hero.age) <= 5 ? 'md:grid-cols-2' : ''} gap-3.5 w-full max-w-full min-w-0">
           ${isEasyMode || Number(hero.age) <= 5 ? `
-          <!-- Letter Sounds (Pre-K phonics pack) -->
-          <button id="dashboard-goto-letters-btn" class="w-full min-h-[64px] rounded-2xl p-4 flex items-center gap-3 bg-linear-to-r from-[#2a1d4a] to-[#3b1d3a] border-2 border-[#a78bfa]/60 text-left active:scale-[0.99] transition-transform card-shadow">
-            <span class="kid-read w-12 h-12 rounded-2xl bg-[#a78bfa] text-slate-950 flex items-center justify-center text-2xl font-black shrink-0">Aa</span>
+          <!-- Letter Sounds (Pre-K phonics pack - Explorer Palette) -->
+          <button id="dashboard-goto-letters-btn" class="w-full min-h-[64px] rounded-2xl p-4 flex items-center gap-3 bg-linear-to-r from-slate-900 to-cyan-950/90 border-2 border-cyan-400/55 text-left active:scale-[0.99] transition-transform card-shadow cursor-pointer">
+            <span class="kid-read w-12 h-12 rounded-2xl bg-cyan-400 text-slate-950 flex items-center justify-center text-2xl font-black shrink-0">Aa</span>
             <span class="flex-1 min-w-0">
               <span class="block font-headline text-sm font-black text-white">Letter Sounds with Rex</span>
               <span class="block text-[11px] text-slate-300">Tap a letter to hear its sound, then take Rex's quiz!</span>
@@ -930,7 +909,7 @@ export function renderDashboardView() {
           </button>` : ''}
 
           <!-- Math Lab (free PhET number games, Number Dash) -->
-          <button id="dashboard-goto-math-lab-btn" class="w-full min-h-[64px] rounded-2xl p-4 flex items-center gap-3 bg-linear-to-r from-[#0b2a24] to-[#0f2d40] border-2 border-[#34d399]/60 text-left active:scale-[0.99] transition-transform card-shadow">
+          <button id="dashboard-goto-math-lab-btn" class="w-full min-h-[64px] rounded-2xl p-4 flex items-center gap-3 bg-linear-to-r from-[#0b2a24] to-[#0f2d40] border-2 border-[#34d399]/60 text-left active:scale-[0.99] transition-transform card-shadow cursor-pointer">
             <span class="w-12 h-12 rounded-2xl bg-[#34d399] text-slate-950 flex items-center justify-center text-2xl font-black shrink-0">🧪</span>
             <span class="flex-1 min-w-0">
               <span class="block font-headline text-sm font-black text-white">Math Lab</span>
@@ -940,148 +919,20 @@ export function renderDashboardView() {
           </button>
         </div>
 
-        <!-- ZONE 3: AI Spark Quests (Rex's Quest Ideas) -->
-        ${(() => {
+        <!-- ZONE 3: Bedtime Sanctuary (daytime) & AI Spark Quests (lazy-hydrated via journeyCoordinator) -->
+        <div id="dash-ai-quests-slot" class="flex flex-col gap-4 w-full max-w-full min-w-0">${(() => {
           const aiStatus = aiQuestGenState.heroId === (hero?.id || 'hero_1') ? aiQuestGenState.status : 'idle';
-          const isGeneratingAi = aiStatus === 'loading';
-          const isAiError = aiStatus === 'error';
-          const recoveryBannerHtml = isAiError ? `
+          const recoveryBannerHtml = aiStatus === 'error' ? `
           <div id="dash-ai-quests-error-banner" class="bg-surface-container/90 border-2 border-dashed border-amber-500/60 rounded-3xl px-5 py-7 flex flex-col items-center text-center shadow-lg gap-1 w-full max-w-full min-w-0">
-            <div class="w-14 h-14 rounded-2xl bg-amber-500/15 border border-amber-400/35 flex items-center justify-center text-3xl mb-2">
-              🦕
-            </div>
-            <h4 class="font-headline text-base font-extrabold text-inverse-surface tracking-tight">
-              Rex couldn't fetch new quests
-            </h4>
-            <p class="text-xs text-on-surface-variant font-medium mt-1 mb-4 max-w-xs">
-              Check your connection and try again.
-            </p>
-            <button id="dash-retry-ai-quests-btn" type="button" class="w-full max-w-[220px] min-h-[44px] bg-secondary hover:brightness-110 active:scale-[0.98] text-on-secondary font-headline font-extrabold text-sm py-3 px-6 rounded-2xl chunky-btn border-secondary-container transition-all shadow-md">
-              Try Again
-            </button>
-          </div>
-        ` : '';
-          return `
-        <div class="flex flex-col gap-3.5 w-full max-w-full min-w-0" data-ai-quests-status="${aiStatus}">
-        <div class="flex flex-wrap justify-between items-center gap-2 px-1">
-          <div class="flex items-center flex-wrap gap-2 min-w-0">
-            ${renderIcon('auto_awesome', { className: 'text-tertiary text-2xl shrink-0', filled: true })}
-            <h2 class="font-headline text-xl font-black text-inverse-surface">AI Spark Quests</h2>
-            <span class="bg-tertiary/20 text-tertiary text-[9px] font-black uppercase px-2 py-0.5 rounded-full border border-tertiary/40 whitespace-nowrap">Rex's Quest Ideas</span>
-          </div>
-          <button id="dash-generate-ai-quests-btn" type="button" ${isGeneratingAi ? 'disabled' : ''} class="bg-linear-to-r from-tertiary to-amber-500 text-slate-900 font-headline text-xs font-black px-3.5 py-2 min-w-[44px] min-h-[44px] rounded-xl chunky-btn-sm border border-tertiary shadow-xs hover:brightness-110 active:scale-95 flex items-center gap-1.5 transition-transform shrink-0 max-w-full ${isGeneratingAi ? 'opacity-75 cursor-wait' : ''}" title="Get fun daily quest ideas from Rex tailored to your hero">
-            ${renderIcon('auto_awesome', { id: 'ai-quest-btn-icon', className: `text-sm ${isGeneratingAi ? 'animate-spin' : ''}` })}
-            <span id="ai-quest-btn-text">${isGeneratingAi ? 'Sparking...' : 'Generate Quests'}</span>
-          </button>
-        </div>
-
-        ${recoveryBannerHtml}
-
-        ${aiQuests.length === 0 ? (isAiError ? '' : `
-          <div class="bg-surface-container/60 border-2 border-dashed border-tertiary/30 rounded-3xl p-5 text-center flex flex-col items-center gap-2.5 w-full max-w-full min-w-0">
-            <div class="w-12 h-12 rounded-2xl bg-tertiary/20 text-tertiary flex items-center justify-center text-2xl">
-              ${renderIcon(isGeneratingAi ? 'progress_activity' : 'psychology', { className: `text-2xl ${isGeneratingAi ? 'animate-spin' : ''}`, filled: true })}
-            </div>
-            <h4 class="font-headline text-sm font-black text-inverse-surface">${isGeneratingAi ? 'Rex is crafting new Spark Quests...' : 'No Spark Quests Generated Yet'}</h4>
-            <p class="text-xs text-on-surface-variant max-w-md">${isGeneratingAi ? 'Hang tight! Rex is picking fun mini-missions for you.' : 'Tap "Generate Quests" above for Rex\'s Quest Ideas tailored to your hero\'s age and daily habits!'}</p>
-          </div>
-        `) : `
-          <div class="grid grid-cols-1 md:grid-cols-2 gap-3.5 w-full min-w-0">
-            ${aiQuests.map((q) => {
-              const isPending = todayStatus ? todayStatus.isPending(q.id) : store.isTaskPendingApproval(q.id, hero.id);
-              const completionsToday = todayStatus ? todayStatus.getCompletionsToday(q.id) : store.getTaskCompletionsToday(q.id, hero.id);
-              const isCompleted = q.completed || completionsToday.length > 0;
-
-              let btnClass = 'tactile-check-ready';
-              let statusBadge = '';
-              let btnTitle = 'Complete AI Quest';
-              let pendingBadgeHtml = '';
-
-              if (isPending) {
-                btnClass = 'tactile-check-pending animate-pulse';
-                btnTitle = 'Waiting for Parent Approval';
-                pendingBadgeHtml = `<span class="absolute -top-1.5 -right-1.5 bg-amber-400 text-slate-900 rounded-full w-5 h-5 flex items-center justify-center text-[10px] font-black shadow-sm border border-amber-200" title="Pending Parent Approval">⏳</span>`;
-                statusBadge = `
-                  <span class="text-[9px] font-black uppercase px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-300 border border-amber-500/40 flex items-center gap-1 shadow-xs whitespace-nowrap">
-                    ${renderIcon('hourglass_empty', { className: 'text-[11px] animate-spin' })} Pending Parent ⭐
-                  </span>
-                `;
-              } else if (isCompleted) {
-                btnClass = 'tactile-check-ready';
-                btnTitle = 'Completed today • Tap to log again';
-                pendingBadgeHtml = `<span class="absolute -top-1.5 -right-1.5 bg-primary text-slate-900 rounded-full w-5 h-5 flex items-center justify-center text-[10px] font-black shadow-sm border border-emerald-200" title="Completed Today">⭐</span>`;
-                statusBadge = `
-                  <span class="text-[9px] font-black uppercase px-2 py-0.5 rounded-full bg-primary/20 text-primary border border-primary/40 flex items-center gap-1 shadow-xs whitespace-nowrap">
-                    ${renderIcon('verified', { className: 'text-[11px]' })} Verified ⭐
-                  </span>
-                `;
-              }
-
-              const escapedQuestId = escapeHtml(q.id);
-              return `
-                <div data-ai-quest-card-id="${escapedQuestId}" class="ai-quest-card-item interactive-card tactile-card bg-surface-container rounded-3xl p-3.5 sm:p-4 flex items-center justify-between gap-2.5 sm:gap-3.5 border-2 ${
-                  isPending
-                    ? 'border-amber-500/50 bg-surface-container'
-                    : isCompleted
-                    ? 'border-primary/40 bg-surface-container'
-                    : 'border-tertiary/40 bg-surface-container'
-                } w-full max-w-full min-w-0 transition-all cursor-pointer">
-                  <div class="flex items-center gap-2.5 sm:gap-3 flex-1 min-w-0">
-                    <div class="relative shrink-0">
-                      <div class="flex items-center justify-center w-11 h-11 sm:w-12 sm:h-12 rounded-xl bg-slate-800 text-tertiary border border-slate-700/50 shadow-inner">
-                        ${renderIcon(q.icon || 'auto_awesome', { className: 'text-2xl select-none', filled: true })}
-                      </div>
-                      <span class="quest-speaker-badge absolute -bottom-1 -right-1 w-5 h-5 rounded-full bg-emerald-500 border-2 border-surface-container flex items-center justify-center text-[#062419] shadow-xs overflow-hidden" aria-hidden="true" title="Tap card to hear Rex">
-                        ${renderIcon('volume_up', { className: 'font-black leading-none select-none', style: 'font-size: 12px; line-height: 1;', filled: true })}
-                      </span>
-                    </div>
-                    <div class="flex flex-col min-w-0 flex-1">
-                      <div class="flex items-center gap-1.5 flex-wrap">
-                        <span class="text-[9px] font-black uppercase text-tertiary bg-tertiary/10 px-2 py-0.5 rounded-md border border-tertiary/20">${escapeHtml(q.timeWindow || 'Daily')}</span>
-                        <span class="text-[9px] font-bold text-on-surface-variant italic truncate max-w-[140px]">${escapeHtml(q.petCheer || "Let's do it!")}</span>
-                      </div>
-                      <div class="flex items-center gap-2 min-w-0 mt-0.5">
-                        <h3 class="font-headline text-sm sm:text-base font-bold text-inverse-surface leading-snug truncate min-w-0">
-                          <button type="button" data-ai-quest-card-id="${escapedQuestId}" aria-label="${escapeHtml(q.title)}, hear Rex explain" title="Tap card to hear Rex" class="stretched-action btn-reset ai-quest-card-primary-btn w-full truncate text-left">${escapeHtml(q.title)}</button>
-                        </h3>
-                        <span class="quest-speaking-pill hidden items-center gap-1 bg-emerald-500/20 border border-emerald-400/50 text-emerald-300 text-[10px] font-black px-2 py-0.5 rounded-full shrink-0 whitespace-nowrap" aria-hidden="true">
-                          <span aria-hidden="true" class="flex items-end gap-0.5 h-2.5">
-                            <span class="w-0.5 h-1.5 bg-emerald-400 rounded-full animate-pulse"></span>
-                            <span class="w-0.5 h-2.5 bg-emerald-400 rounded-full animate-pulse"></span>
-                            <span class="w-0.5 h-1 bg-emerald-400 rounded-full animate-pulse"></span>
-                          </span>
-                          <span>Rex is speaking...</span>
-                        </span>
-                      </div>
-                      <p class="text-xs text-on-surface-variant line-clamp-1 mt-0.5">${escapeHtml(q.description)}</p>
-                      
-                      <div class="flex items-center flex-wrap gap-1.5 sm:gap-2 text-[11px] sm:text-xs font-black mt-1">
-                        <span class="text-secondary flex items-center gap-0.5 whitespace-nowrap">
-                          ${renderIcon('monetization_on', { className: 'text-sm' })} +${safeNumber(q.coinReward) || 25} Tokens
-                        </span>
-                        <span class="text-tertiary flex items-center gap-0.5 whitespace-nowrap">
-                          ${renderIcon('star', { className: 'text-sm' })} +${safeNumber(q.pointReward) || 10} Points
-                        </span>
-                        ${statusBadge}
-                      </div>
-                    </div>
-                  </div>
-
-                  <div class="flex items-center justify-center shrink-0 pl-2.5 sm:pl-3 border-l border-slate-700/70">
-                    <button type="button" data-ai-quest-id="${escapedQuestId}" aria-label="${escapeHtml(buildLabelInName(isPending ? 'Pending' : 'Done', isPending ? `Waiting for parent approval on ${q.title}` : `Mark ${q.title} as Done`))}" class="ai-quest-check-btn tactile-check-btn ${btnClass} rounded-2xl w-14 h-14 min-w-[56px] min-h-[56px] sm:w-16 sm:h-16 sm:min-w-xl sm:min-h-xl flex flex-col items-center justify-center gap-0.5 shrink-0 active:scale-95 shadow-chunky-sm relative z-10" title="${btnTitle}">
-                      ${renderIcon(isPending ? 'hourglass_top' : 'check', { className: `text-xl sm:text-2xl font-black leading-none ${isPending ? 'text-slate-950' : 'text-white'}`, filled: true })}
-                      <span class="font-headline font-black uppercase leading-none ${isPending ? 'text-[8px] sm:text-[9px] tracking-tight text-slate-950' : 'text-[9px] sm:text-[10px] tracking-wider text-white'}">${isPending ? 'Pending' : 'Done'}</span>
-                      ${pendingBadgeHtml}
-                    </button>
-                  </div>
-                </div>
-              `;
-            }).join('')}
-          </div>
-        `}
-        </div>
-        `;
-        })()}
+            <div class="w-14 h-14 rounded-2xl bg-amber-500/15 border border-amber-400/35 flex items-center justify-center text-3xl mb-2">🦕</div>
+            <h4 class="font-headline text-base font-extrabold text-inverse-surface tracking-tight">Rex couldn't fetch new quests</h4>
+            <p class="text-xs text-on-surface-variant font-medium mt-1 mb-4 max-w-xs">Check your connection and try again.</p>
+            <button id="dash-retry-ai-quests-btn" type="button" class="w-full max-w-[220px] min-h-[44px] bg-secondary hover:brightness-110 active:scale-[0.98] text-on-secondary font-headline font-extrabold text-sm py-3 px-6 rounded-2xl chunky-btn border-secondary-container transition-all shadow-md">Try Again</button>
+          </div>` : '';
+          return jc?.renderDashboardAiSparkQuestsSection
+            ? jc.renderDashboardAiSparkQuestsSection({ store, hero, aiQuests, aiStatus, hasOfflineAiQuests, isEveningOrBedtime, recoveryBannerHtml, todayStatus })
+            : recoveryBannerHtml;
+        })()}</div>
 
         <!-- MINI ADVENTURE MAP QUICK LAUNCHER -->
         <div class="bg-linear-to-r from-surface-container to-surface-container-high rounded-3xl p-4 sm:p-5 border-2 border-secondary-container flex flex-col sm:flex-row items-center justify-between gap-4 card-shadow w-full max-w-full min-w-0">
@@ -1098,6 +949,7 @@ export function renderDashboardView() {
           <button id="dash-to-adventures-btn" class="w-full sm:w-auto bg-secondary text-on-secondary font-headline text-xs sm:text-sm font-black px-5 py-3 min-h-[48px] rounded-xl chunky-btn border-secondary-container shadow-chunky-sm hover:brightness-110 active:scale-95 shrink-0">
             Open Map
           </button>
+        </div>
         </div>
       </section>
 
@@ -1237,31 +1089,29 @@ export async function requestAiSparkQuests({ loadService = () => import('../serv
   if (aiQuestGenState.status === 'loading' && aiQuestGenState.heroId === heroKey) return;
 
   Sound.sparkle();
-  const activePet = store.getActivePet();
-  const isEasy = store.isEasyMode();
 
   const requestId = ++aiQuestRequestSeq;
   aiQuestGenState = { status: 'loading', heroId: heroKey, requestId };
   store.notify();
 
-  // Extract recently completed habit titles to inform personalized quest generation
-  const logs = store.getState().taskCompletionLogs || [];
-  const completedHabits = logs.slice(0, 10).map((l) => l.taskTitle).filter(Boolean);
+  // Build repaired hero-filtered payload with real age, pet archetype, focus areas, learning gaps, and time phase
+  const jcMod = await ensureCatalog('journeyCoordinator');
+  const payload = jcMod.buildAiMicroQuestPayload(store, {
+    heroId: hero?.id,
+    phaseOverride: dashboardPhasePreview
+  });
 
   const isLatest = () => aiQuestGenState.requestId === requestId;
   const stillSelected = () => (store.getState().selectedHero?.id || 'hero_1') === heroKey;
   let quests = null;
+  let source = 'cloud';
   try {
     const { cloudFunctionsService } = await loadService();
-    const res = await cloudFunctionsService.generateDailyMicroQuests({
-      heroId: heroKey,
-      heroName: hero?.name || 'Little Hero',
-      childAge: isEasy ? 3 : 6,
-      ageTier: isEasy ? 'toddler' : 'kid',
-      petId: activePet?.id || 'rex',
-      completedHabits
-    });
-    quests = Array.isArray(res?.quests) && res.quests.length > 0 ? res.quests : null;
+    const res = await cloudFunctionsService.generateDailyMicroQuests(payload);
+    if (Array.isArray(res?.quests) && res.quests.length > 0) {
+      source = res.source || 'cloud';
+      quests = res.quests.map((q) => ({ ...q, source: q.source || source }));
+    }
   } catch (err) {
     console.warn('Failed to generate AI quests:', err);
   }
@@ -1282,7 +1132,11 @@ export async function requestAiSparkQuests({ loadService = () => import('../serv
   }
   try {
     Sound.fanfare();
-    speakRex(`*Happy giggle!* Hooray! I created ${quests.length} new spark quests for you!`);
+    speakRex(
+      source === 'offline'
+        ? `*Happy giggle!* I crafted ${quests.length} local spark quests for you, ${payload.heroName}!`
+        : `*Happy giggle!* Hooray! I created ${quests.length} new spark quests for you, ${payload.heroName}!`
+    );
   } catch (err) {
     console.warn('AI quest celebration failed:', err);
   }
@@ -1314,6 +1168,38 @@ export function attachDashboardListeners() {
       Sound.whoosh();
       store.completeOnboarding();
     });
+  }
+
+  // ── Daily Journey Coordinator (lazy-hydrate Adventure Arc & AI Quests in-place without shell re-render) ─
+  const aiQuestListenerDeps = {
+    store,
+    Sound,
+    speakRex,
+    requestAiSparkQuests,
+    loadCloudFunctionsService: () => import('../services/cloudFunctionsService.js'),
+    aiQuestCompletionsInFlight,
+    clearSpeakingCardHighlight,
+    highlightSpeakingCard,
+    triggerQuestVoice
+  };
+  if (!getCatalog('journeyCoordinator')) {
+    const expectedHeroId = currentHeroId;
+    ensureCatalog('journeyCoordinator')
+      .then((mod) => mod?.hydrateDashboardJourneySlots?.({
+        ...aiQuestListenerDeps,
+        expectedHeroId,
+        dashboardPhasePreview,
+        aiQuestGenState,
+        launchToothbrushBattle,
+        onTogglePhasePreview: (p) => {
+          dashboardPhasePreview = dashboardPhasePreview === p ? null : p;
+        },
+        onToggleExploreMore: () => {
+          dashboardExploreMoreOpen = !dashboardExploreMoreOpen;
+          return dashboardExploreMoreOpen;
+        }
+      }))
+      .catch(() => {});
   }
 
   // ── Compact Next Learning Quest Card (lazy-hydrate catalogs on first load if needed) ─
@@ -1409,6 +1295,21 @@ export function attachDashboardListeners() {
     }
   }
 
+  // Adventure Arc Phase Stepper, Primary CTA & Explore More Toggle (delegated to lazy journeyCoordinator)
+  getCatalog('journeyCoordinator')?.attachDashboardJourneyListeners?.({
+    store,
+    Sound,
+    speakRex,
+    launchToothbrushBattle,
+    onTogglePhasePreview: (clickedPhase) => {
+      dashboardPhasePreview = dashboardPhasePreview === clickedPhase ? null : clickedPhase;
+    },
+    onToggleExploreMore: () => {
+      dashboardExploreMoreOpen = !dashboardExploreMoreOpen;
+      return dashboardExploreMoreOpen;
+    }
+  });
+
   document.getElementById('dashboard-goto-letters-btn')?.addEventListener('click', () => {
     Sound.bloop();
     store.navigate('letters');
@@ -1417,6 +1318,11 @@ export function attachDashboardListeners() {
   document.getElementById('dashboard-goto-math-lab-btn')?.addEventListener('click', () => {
     Sound.bloop();
     store.navigate('math_lab');
+  });
+
+  document.getElementById('dashboard-goto-bedtime-btn')?.addEventListener('click', () => {
+    Sound.bloop();
+    store.navigate('bedtime_sanctuary');
   });
 
   document.getElementById('dash-open-expeditions-btn')?.addEventListener('click', () => {
@@ -1590,71 +1496,8 @@ export function attachDashboardListeners() {
     toAdvBtn.addEventListener('click', () => store.navigate('quest_map'));
   }
 
-  // AI Spark Quests Generation & Retry Listener
-  const triggerAiQuestGeneration = () => requestAiSparkQuests();
-  const generateQuestsBtn = document.getElementById('dash-generate-ai-quests-btn');
-  if (generateQuestsBtn) {
-    generateQuestsBtn.addEventListener('click', triggerAiQuestGeneration);
-  }
-
-  const retryQuestsBtn = document.getElementById('dash-retry-ai-quests-btn');
-  if (retryQuestsBtn) {
-    retryQuestsBtn.addEventListener('click', triggerAiQuestGeneration);
-  }
-
-  // AI Spark Quest Completion Listener
-  document.querySelectorAll('.ai-quest-check-btn').forEach((btn) => {
-    btn.addEventListener('click', async (e) => {
-      e.stopPropagation();
-      const questId = btn.getAttribute('data-ai-quest-id');
-      const quest = (store.getAiQuests() || []).find((q) => q.id === questId);
-      if (!quest) return;
-      // Verification is awaited before the quest is completed, so a second tap in that
-      // window would complete it (and pay its coins) twice. One tap, one completion.
-      if (aiQuestCompletionsInFlight.has(questId)) return;
-      aiQuestCompletionsInFlight.add(questId);
-      btn.disabled = true;
-      clearSpeakingCardHighlight();
-
-      const hero = store.getState().selectedHero;
-      Sound.click();
-
-      // Submit to Gemini subagent verification pipeline
-      try {
-        const { cloudFunctionsService } = await import('../services/cloudFunctionsService.js');
-        const result = await cloudFunctionsService.verifyChoreSubmission({
-          heroId: hero?.id,
-          taskId: quest.id,
-          taskTitle: quest.title,
-          evidenceText: `Completed AI Spark Quest: ${quest.description}`,
-          petId: store.getActivePet()?.id || 'rex'
-        });
-        store.completeAiQuest(questId, result);
-        speakRex(result.feedbackForKid || quest.petCheer || "Super job on your spark quest!");
-      } catch (subagentErr) {
-        console.warn("Subagent verification fallback:", subagentErr);
-        store.completeAiQuest(questId);
-        speakRex(quest.petCheer || "Awesome work completing your spark quest!");
-      } finally {
-        aiQuestCompletionsInFlight.delete(questId);
-        btn.disabled = false;
-      }
-    });
-  });
-
-  // AI Spark Quest Card Voice Guidance on Click
-  document.querySelectorAll('.ai-quest-card-primary-btn').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      const questId = btn.getAttribute('data-ai-quest-card-id');
-      const quest = (store.getAiQuests() || []).find((q) => q.id === questId);
-      if (quest) {
-        const escapedId = questId ? (typeof CSS !== 'undefined' && typeof CSS.escape === 'function' ? CSS.escape(questId) : questId.replace(/["\\]/g, '\\$&')) : '';
-        const card = btn.closest?.('.ai-quest-card-item') || (escapedId ? document.querySelector(`.ai-quest-card-item[data-ai-quest-card-id="${escapedId}"]`) : null);
-        const onSpeechEnd = highlightSpeakingCard(card);
-        triggerQuestVoice(quest.title, quest.id, quest.description, onSpeechEnd);
-      }
-    });
-  });
+  // AI Spark Quests Generation, Completion & Voice Listeners (delegated to lazy journeyCoordinator)
+  getCatalog('journeyCoordinator')?.attachDashboardAiQuestListeners?.(aiQuestListenerDeps);
 
   // Chore Photo Proof Modal Triggers
   const openChorePhotoProof = (item) => {
