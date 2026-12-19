@@ -1,9 +1,41 @@
 import 'dotenv/config';
 import { execSync } from 'child_process';
 import { readFileSync } from 'fs';
+import path from 'path';
 import { fileURLToPath } from 'url';
 import { defineConfig } from 'vite';
 import { VitePWA } from 'vite-plugin-pwa';
+import { scanIconNames, moduleText, transformIconSubsetHtml } from './scripts/build-icon-subset.mjs';
+
+const MATERIAL_ICON_SUBSET_FILE = path.resolve(fileURLToPath(new URL('./src/data/materialIconSubset.js', import.meta.url)));
+const SRC_DIR = path.resolve(fileURLToPath(new URL('./src', import.meta.url)));
+
+// Generates the Material Symbols icon subset at dev/build time so contributors never
+// hand-regenerate index.html or src/data/materialIconSubset.js.
+export function materialIconSubsetPlugin() {
+  return {
+    name: 'material-icon-subset-plugin',
+    transformIndexHtml(html) {
+      return transformIconSubsetHtml(html, scanIconNames());
+    },
+    load(id) {
+      const cleanId = id.split('?')[0];
+      if (path.resolve(cleanId) === MATERIAL_ICON_SUBSET_FILE) {
+        return moduleText(scanIconNames());
+      }
+      return null;
+    },
+    handleHotUpdate({ file, server }) {
+      const resolved = path.resolve(file);
+      if (resolved.startsWith(SRC_DIR + path.sep) && resolved !== MATERIAL_ICON_SUBSET_FILE) {
+        const mod = server.moduleGraph.getModuleById(MATERIAL_ICON_SUBSET_FILE);
+        if (mod) {
+          server.moduleGraph.invalidateModule(mod);
+        }
+      }
+    }
+  };
+}
 
 // Build version is now generated automatically (package version + git commit),
 // replacing the hand-bumped APP_BUILD_VERSION / CACHE_NAME pair. index.html reads
@@ -460,7 +492,7 @@ const isGitHubActions = process.env.GITHUB_ACTIONS === 'true';
 const base = process.env.VITE_BASE_PATH || (process.env.TARGET_HOST === 'firebase' ? '/' : (isGitHubActions ? '/Little-Heroes-G/' : '/'));
 
 export default defineConfig({
-  plugins: [geminiServerPlugin(), pwaPlugin(), nonBlockingEntryCssPlugin()],
+  plugins: [materialIconSubsetPlugin(), geminiServerPlugin(), pwaPlugin(), nonBlockingEntryCssPlugin()],
   base,
   build: {
     // Keep AudioWorklet modules as standalone hashed files under dist/assets/

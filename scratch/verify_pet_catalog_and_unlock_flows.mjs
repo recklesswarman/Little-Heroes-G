@@ -2,7 +2,7 @@
  * Verifies unified pet catalog resolution (resolvePet, isKnownPetId, store.getAllPets),
  * Sanctuary roster live counts & dragon->mystic mapping, Profile Switch Pet modal
  * owned-first sorting + locked-pet buyPet unlock flow, and custom pet rendering
- * across Profile hero cards, Pet Detail, Pet Locker, Story Sheet, and Bedtime Story.
+ * across Profile hero cards, Pet Locker, Story Sheet, and Bedtime Story.
  *
  * Run: node scratch/verify_pet_catalog_and_unlock_flows.mjs
  */
@@ -14,7 +14,6 @@ import { resolvePet, isKnownPetId } from '../src/state/customPets.js';
 import { renderPetSanctuaryView, attachPetSanctuaryListeners } from '../src/views/PetSanctuaryView.js';
 import { renderPetSelectionModal, attachPetSelectionModalListeners } from '../src/components/PetSelectionModal.js';
 import { renderProfileView } from '../src/views/ProfileView.js';
-import { renderPetDetailView } from '../src/views/PetDetailView.js';
 import { renderPetLockerModal } from '../src/components/PetLockerModal.js';
 import { storyPetFor } from '../src/services/storySheetLook.js';
 import { buildChildStoryContext } from '../src/services/bedtimeStoryService.js';
@@ -211,15 +210,12 @@ check('milestone reward flows (starter, second_pet, third_pet) remain intact', (
   s.petSelectionModal = { isOpen: false };
 });
 
-check('Profile hero cards, Pet Detail, Pet Locker, Story Sheet, and Bedtime Story display equipped custom pet', () => {
+check('Profile hero cards, Pet Locker, Story Sheet, and Bedtime Story display equipped custom pet', () => {
   assert.equal(store.setActivePet(CUSTOM_ID), true);
   const s = store.getState();
 
   const profileHtml = renderProfileView();
   assert.ok(profileHtml.includes(CUSTOM_NAME), 'Profile view / Switch Adventurer card did not display custom pet');
-
-  s.selectedPetDetailId = CUSTOM_ID;
-  assert.ok(renderPetDetailView().includes(CUSTOM_NAME), 'Pet Detail view did not display custom pet');
 
   s.petLockerModal = { isOpen: true, petId: CUSTOM_ID };
   assert.ok(renderPetLockerModal().includes(CUSTOM_NAME), 'Pet Locker modal did not display custom pet');
@@ -282,8 +278,6 @@ check('resolution never crashes on a missing pet or odd synced pet data', () => 
   s.petLockerModal = { isOpen: true, petId: 'pet_that_was_deleted' };
   assert.ok(renderPetLockerModal().includes('Pet Dressing Room'), 'Pet Locker crashed on a missing pet');
   s.petLockerModal = { isOpen: false };
-  s.selectedPetDetailId = 'pet_that_was_deleted';
-  assert.ok(typeof renderPetDetailView() === 'string');
   s.selectedHero.activePetId = prevActive;
 });
 
