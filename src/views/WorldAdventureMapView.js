@@ -702,15 +702,15 @@ function renderIslandSandboxTab(hero, activePet, mapState, timeOfDay) {
           <div class="flex items-center gap-2 text-xs font-black flex-wrap">
             <button id="island-action-shake-tree" type="button" class="min-h-[44px] inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-emerald-950/90 hover:bg-emerald-900 border border-emerald-500/60 text-emerald-300 transition-colors active:scale-95 focus-visible:ring-2 focus-visible:ring-cyan-400 cursor-pointer">
               <span aria-hidden="true">🌳</span>
-              <span>Shake Tree · <span id="island-apples-count">${interactions.applesHarvested}</span> Apples</span>
+              <span>Shake Tree · <span id="island-apples-count">${interactions.applesHarvested} Apples</span></span>
             </button>
             <button id="island-action-splash-falls" type="button" class="min-h-[44px] inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-cyan-950/90 hover:bg-cyan-900 border border-cyan-500/60 text-cyan-300 transition-colors active:scale-95 focus-visible:ring-2 focus-visible:ring-cyan-400 cursor-pointer">
               <span aria-hidden="true">💧</span>
-              <span>Splash Falls · <span id="island-splashes-count">${interactions.waterfallSplashes}</span> Splashes</span>
+              <span>Splash Falls · <span id="island-splashes-count">${interactions.waterfallSplashes} Splashes</span></span>
             </button>
             <button id="island-action-chime-rune" type="button" class="min-h-[44px] inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-amber-950/80 hover:bg-amber-900/90 border border-amber-500/60 text-amber-300 transition-colors active:scale-95 focus-visible:ring-2 focus-visible:ring-cyan-400 cursor-pointer">
               <span aria-hidden="true">🔔</span>
-              <span>Chime Rune · <span id="island-chimes-count">${interactions.chimesPlayed}</span> Chimes</span>
+              <span>Chime Rune · <span id="island-chimes-count">${interactions.chimesPlayed} Chimes</span></span>
             </button>
             <button id="island-action-landmarks" type="button" class="min-h-[44px] inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-slate-800/90 hover:bg-slate-700 border border-emerald-500/60 text-slate-200 transition-colors active:scale-95 focus-visible:ring-2 focus-visible:ring-cyan-400 cursor-pointer">
               <span aria-hidden="true">🏰</span>
@@ -1002,20 +1002,20 @@ export function attachWorldAdventureMapListeners() {
       document.getElementById('island-action-shake-tree')?.addEventListener('click', () => {
         activeCanvasInstance.triggerQuickTreeShake();
         const el = document.getElementById('island-apples-count');
-        const next = store.getWorldAdventureMapState?.()?.toyBoxInteractions?.applesHarvested;
-        if (el && typeof next === 'number') el.textContent = String(next);
+        const next = (store.getHeroWorldMapProgress?.() || store.getWorldAdventureMapState?.())?.toyBoxInteractions?.applesHarvested;
+        if (el && typeof next === 'number') el.textContent = `${next} Apples`;
       });
       document.getElementById('island-action-splash-falls')?.addEventListener('click', () => {
         activeCanvasInstance.triggerQuickWaterfallSplash();
         const el = document.getElementById('island-splashes-count');
-        const next = store.getWorldAdventureMapState?.()?.toyBoxInteractions?.waterfallSplashes;
-        if (el && typeof next === 'number') el.textContent = String(next);
+        const next = (store.getHeroWorldMapProgress?.() || store.getWorldAdventureMapState?.())?.toyBoxInteractions?.waterfallSplashes;
+        if (el && typeof next === 'number') el.textContent = `${next} Splashes`;
       });
       document.getElementById('island-action-chime-rune')?.addEventListener('click', () => {
         activeCanvasInstance.triggerQuickRuneChime();
         const el = document.getElementById('island-chimes-count');
-        const next = store.getWorldAdventureMapState?.()?.toyBoxInteractions?.chimesPlayed;
-        if (el && typeof next === 'number') el.textContent = String(next);
+        const next = (store.getHeroWorldMapProgress?.() || store.getWorldAdventureMapState?.())?.toyBoxInteractions?.chimesPlayed;
+        if (el && typeof next === 'number') el.textContent = `${next} Chimes`;
       });
       document.getElementById('island-action-landmarks')?.addEventListener('click', () => {
         activeCanvasInstance.triggerQuickLandmark();
