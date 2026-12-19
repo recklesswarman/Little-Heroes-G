@@ -393,19 +393,18 @@ async function main() {
     }
   }
 
-  // 8. ParentPortalView: category groups, #admin-tab-bar, SettingsTabPanel 5-section keyboard nav, Studio toggles, HouseholdLinkModal
-  console.log('Checking ParentPortalView (#admin-tab-bar, SettingsTabPanel & Studio)...');
+  // 8. ParentPortalView: 5-domain nav, #admin-subtab-bar, SettingsTabPanel 5-section keyboard nav, ParentStudioView toggles, HouseholdLinkModal
+  console.log('Checking ParentPortalView (#admin-tab-bar, #admin-subtab-bar, SettingsTabPanel & ParentStudioView)...');
   const adminTabBar = page.locator('#admin-tab-bar');
-  assert.equal(await adminTabBar.getAttribute('role'), 'tablist');
-  const adminTabs = adminTabBar.locator('[role="tab"]');
-  assert.ok((await adminTabs.count()) >= 2, 'Expected >=2 tabs in active Parent Portal group');
-  assert.equal(await adminTabBar.locator('[role="tab"][aria-selected="true"][tabindex="0"]').count(), 1);
+  assert.equal(await adminTabBar.locator('.admin-tab-btn').count(), 5, 'Expected 5 Parent Portal domain buttons');
+  assert.equal(await adminTabBar.locator('.admin-tab-btn[aria-current="page"]').count(), 1);
 
-  // Keyboard ArrowRight -> screentime tab
-  await page.locator('#admin-tab-approvals').focus();
-  await page.keyboard.press('ArrowRight');
-  await page.waitForTimeout(250);
-  assert.equal(await page.evaluate(() => document.activeElement?.id), 'admin-tab-screentime', 'ArrowRight must focus screentime tab across re-render');
+  // Switch to Safety & Controls domain (#admin-domain-safety) -> #admin-subtab-bar (screentime, settings, story)
+  await page.click('#admin-domain-safety');
+  await page.waitForSelector('#admin-subtab-bar', { timeout: 10000 });
+  const adminSubTabBar = page.locator('#admin-subtab-bar');
+  assert.equal(await adminSubTabBar.getAttribute('role'), 'tablist');
+  assert.equal(await adminSubTabBar.locator('[role="tab"][aria-selected="true"][tabindex="0"]').count(), 1);
   assert.equal(await page.locator('#admin-tab-screentime').getAttribute('aria-selected'), 'true');
   assert.equal(await page.locator('#admin-tabpanel-screentime[role="tabpanel"]').getAttribute('aria-labelledby'), 'admin-tab-screentime');
 
@@ -417,9 +416,13 @@ async function main() {
   await page.waitForTimeout(200);
   assert.notEqual(await page.locator('.admin-screentime-toggle-btn').first().getAttribute('aria-pressed'), stBefore);
 
-  // Switch to Controls & AI group -> Settings tab (#settings-section-tabs)
-  await page.click('.admin-group-btn[data-admin-group="controls"]');
+  // Keyboard ArrowRight on #admin-subtab-bar -> Settings tab (#settings-section-tabs)
+  await page.locator('#admin-tab-screentime').focus();
+  await page.keyboard.press('ArrowRight');
   await page.waitForSelector('#settings-section-tabs', { timeout: 10000 });
+  assert.equal(await page.evaluate(() => document.activeElement?.id), 'admin-tab-settings', 'ArrowRight must focus settings sub-tab across re-render');
+  assert.equal(await page.locator('#admin-tab-settings').getAttribute('aria-selected'), 'true');
+  assert.equal(await page.locator('#admin-tabpanel-settings[role="tabpanel"]').getAttribute('aria-labelledby'), 'admin-tab-settings');
   assert.equal(await page.locator('#settings-section-tabs').getAttribute('role'), 'tablist');
   assert.equal(await page.locator('#settings-section-tabs [role="tab"]').count(), 5, 'Expected 5 SettingsTabPanel section tabs');
 
@@ -445,10 +448,8 @@ async function main() {
   await page.screenshot({ path: '/tmp/aria-settings-tabs.png', fullPage: false });
   console.log('  ✅ SettingsTabPanel 5-section keyboard navigation verified');
 
-  // Switch to Chores & Rewards group -> Studio tab (.studio-lighting-btn & .studio-dye-btn)
-  await page.click('.admin-group-btn[data-admin-group="chores"]');
-  await page.waitForSelector('#admin-tab-studio', { timeout: 10000 });
-  await page.click('#admin-tab-studio');
+  // Open lazy-loaded ParentStudioView via #admin-open-studio-header-btn (.studio-lighting-btn & .studio-dye-btn)
+  await page.click('#admin-open-studio-header-btn');
   await page.waitForSelector('.studio-lighting-btn', { timeout: 10000 });
 
   const lightingGroup = page.locator('[role="group"][aria-label="Studio lighting preset"]');
@@ -471,9 +472,9 @@ async function main() {
   await page.waitForTimeout(150);
   assert.equal(await dyeBtns.nth(1).getAttribute('aria-pressed'), 'true');
   assert.equal(await dyeGroup.locator('.studio-dye-btn[aria-pressed="true"]').count(), 1);
-  await assertNoConflictingAria(page, 'ParentPortalView-Studio');
+  await assertNoConflictingAria(page, 'ParentStudioView');
   await page.screenshot({ path: '/tmp/aria-studio-toggles.png', fullPage: false });
-  console.log('  ✅ ParentPortalView Studio lighting & dye toggles verified');
+  console.log('  ✅ ParentStudioView lighting & dye toggles verified');
 
   // 9. HouseholdLinkModal Google/Email tablist keyboard navigation
   console.log('Checking HouseholdLinkModal Google/Email tablist...');
