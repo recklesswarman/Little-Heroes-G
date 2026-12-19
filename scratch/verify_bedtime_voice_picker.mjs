@@ -43,19 +43,28 @@ async function run() {
     assert.strictEqual(sanctuary.bedtimeVoicePetId, null);
   });
 
-  check('resolveBedtimeNarratorPetId defaults to unified narrator (luna) when no override is set', () => {
+  check('resolveBedtimeNarratorPetId matches active companion (fallbackPetId) when no override is set', () => {
     store.updateBedtimeSanctuaryState({ bedtimeVoicePetId: null });
-    assert.strictEqual(resolveBedtimeNarratorPetId('raptor'), 'luna');
+    assert.strictEqual(resolveBedtimeNarratorPetId('raptor'), 'raptor');
+    assert.strictEqual(resolveBedtimeNarratorPetId('6'), '6');
+  });
+
+  check('resolveBedtimeNarratorPetId falls back to luna only when fallbackPetId is empty', () => {
+    store.updateBedtimeSanctuaryState({ bedtimeVoicePetId: null });
+    assert.strictEqual(resolveBedtimeNarratorPetId(''), 'luna');
+    assert.strictEqual(resolveBedtimeNarratorPetId(null), 'luna');
+    assert.strictEqual(resolveBedtimeNarratorPetId(), 'luna');
   });
 
   check('resolveBedtimeNarratorPetId prefers the parent-chosen override over the active companion', () => {
     store.updateBedtimeSanctuaryState({ bedtimeVoicePetId: 'stego' });
     assert.strictEqual(resolveBedtimeNarratorPetId('raptor'), 'stego');
+    assert.strictEqual(resolveBedtimeNarratorPetId('6'), 'stego');
   });
 
-  check('Clearing the override (back to null) restores default unified storyteller (luna)', () => {
+  check('Clearing the override (back to null) restores matching the active companion', () => {
     store.updateBedtimeSanctuaryState({ bedtimeVoicePetId: null });
-    assert.strictEqual(resolveBedtimeNarratorPetId('raptor'), 'luna');
+    assert.strictEqual(resolveBedtimeNarratorPetId('raptor'), 'raptor');
   });
 
   check('Parent Portal settings tab renders a selectable voice option for all 24 companion pets plus the default', () => {
