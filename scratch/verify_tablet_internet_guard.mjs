@@ -326,6 +326,9 @@ await test('requests need the family network (or relay token), a household code,
   assert.equal(res.statusCode, 403);
   res = fakeRes();
   await service.handleRequest(lanReq({ householdCode: 'hero42', action: 'status' }), res);
+  assert.equal(res.statusCode, 401, 'unauthenticated status without includeDevices must be rejected');
+  res = fakeRes();
+  await service.handleRequest({ ...lanReq({ householdCode: 'hero42', action: 'status' }), headers: { 'x-parent-id-token': 'valid-parent-token' } }, res);
   assert.equal(res.statusCode, 200);
   assert.equal(res.body.configured, true);
   assert.equal(res.body.devices, undefined);
@@ -356,12 +359,19 @@ await test('App Hosting verifies parent before relaying to Pi and forwards X-Par
   const nowRef = { t: at('16:00') };
   const admin = makeMockAdmin({
     tokens: {
-      'parent-tok-123': { uid: 'parent_1', firebase: { sign_in_provider: 'google.com' }, email: 'mom@example.com', email_verified: true }
+      'parent-tok-123': { uid: 'parent_1', firebase: { sign_in_provider: 'google.com' }, email: 'mom@example.com', email_verified: true },
+      'kid-member-tok': { uid: 'kid_device_1', firebase: { sign_in_provider: 'anonymous' } },
+      'outsider-tok': { uid: 'outsider_1', firebase: { sign_in_provider: 'anonymous' } },
+      'revoked-tok': { uid: 'revoked_1', firebase: { sign_in_provider: 'anonymous' } }
     },
     households: {
       HERO42: {
-        doc: { parentUids: ['parent_1'], parentEmails: ['mom@example.com'] },
-        members: { parent_1: { uid: 'parent_1', role: 'parent' } },
+        doc: { parentUids: ['parent_1'], parentEmails: ['mom@example.com'], revokedUids: ['revoked_1'] },
+        members: {
+          parent_1: { uid: 'parent_1', role: 'parent' },
+          kid_device_1: { uid: 'kid_device_1', role: 'device' },
+          revoked_1: { uid: 'revoked_1', role: 'device' }
+        },
         parent_sessions: { parent_1: { uid: 'parent_1', expiresAt: { toMillis: () => at('16:20') } } }
       }
     }
@@ -395,12 +405,38 @@ await test('App Hosting verifies parent before relaying to Pi and forwards X-Par
   assert.equal(body.action, 'off');
   assert.equal(body.junk, undefined);
   assert.equal(res.body.configured, true);
-  // Bedtime action relays without requiring a parent token
+  // Unauthenticated status (without includeDevices) and bedtime are rejected before relaying
+  const unauthStatusRes = fakeRes();
+  await hosted.handleRequest({ path: '/api/netguard', body: { householdCode: 'HERO42', action: 'status' }, headers: {}, socket: {} }, unauthStatusRes);
+  assert.equal(unauthStatusRes.statusCode, 401);
+  assert.equal(sent.length, 1, 'must not relay unauthenticated status requests');
+  const unauthBedRes = fakeRes();
+  await hosted.handleRequest({ path: '/api/netguard', body: { householdCode: 'HERO42', action: 'bedtime', heroId: 'h_nova' }, headers: {}, socket: {} }, unauthBedRes);
+  assert.equal(unauthBedRes.statusCode, 401);
+  assert.equal(sent.length, 1, 'must not relay unauthenticated bedtime requests');
+  // Non-member and revoked member bedtime calls are rejected with 403 before relaying
+  for (const badTok of ['outsider-tok', 'revoked-tok']) {
+    const badBedRes = fakeRes();
+    await hosted.handleRequest({
+      path: '/api/netguard',
+      body: { householdCode: 'HERO42', action: 'bedtime', heroId: 'h_nova' },
+      headers: { 'x-parent-id-token': badTok },
+      socket: {}
+    }, badBedRes);
+    assert.equal(badBedRes.statusCode, 403);
+    assert.equal(sent.length, 1, `must not relay bedtime for ${badTok}`);
+  }
+  // Verified household member (without parent session) relays bedtime with X-Parent-Id-Token
   const bedRes = fakeRes();
-  await hosted.handleRequest({ body: { householdCode: 'HERO42', action: 'bedtime', heroId: 'h_nova' }, headers: {}, socket: {} }, bedRes);
+  await hosted.handleRequest({
+    path: '/api/netguard',
+    body: { householdCode: 'HERO42', action: 'bedtime', heroId: 'h_nova' },
+    headers: { 'x-parent-id-token': 'kid-member-tok' },
+    socket: {}
+  }, bedRes);
   assert.equal(bedRes.statusCode, 200);
   assert.equal(sent.length, 2);
-  assert.equal(sent[1][1].headers['X-Parent-Id-Token'], undefined);
+  assert.equal(sent[1][1].headers['X-Parent-Id-Token'], 'kid-member-tok');
   const bare = createNetGuardService({ env: { NETGUARD_FILE: '/nonexistent/x.json' } });
   const res2 = fakeRes();
   await bare.handleRequest({ body: {}, headers: {}, socket: {} }, res2);
@@ -449,8 +485,10 @@ await test('parent authorization rejects all privileged actions without valid pa
   await service.act({ action: 'save', settings: {}, tablets: [TABLET] });
   const callsAfterSeed = pihole.db.calls.length;
 
-  // 1. All privileged actions fail with 401 when unauthenticated, with 0 Pi-hole mutations.
+  // 1. All privileged actions (including status without includeDevices) fail with 401 when unauthenticated, with 0 Pi-hole mutations.
   const privilegedPayloads = [
+    { householdCode: 'HERO42', action: 'status' },
+    { householdCode: 'HERO42', action: 'status', includeDevices: false },
     { householdCode: 'HERO42', action: 'status', includeDevices: true },
     { householdCode: 'HERO42', action: 'save', settings: {}, tablets: [] },
     { householdCode: 'HERO42', action: 'on', tabletId: 'nova-tab' },
@@ -529,10 +567,29 @@ await test('parent authorization rejects all privileged actions without valid pa
   assert.equal(ghostRes.statusCode, unknownRes.statusCode);
   assert.deepEqual(ghostRes.body, unknownRes.body, 'no household-existence oracle');
 
-  // 6. Bedtime action from child's device still works without parent token and never exposes devices
+  // 6. Bedtime action requires verified household membership (not parent PIN session) and never exposes devices
   assert.equal(requiresParentAuth({ action: 'bedtime', heroId: 'h_nova', includeDevices: true }), false);
+  // Missing token -> 401
   res = fakeRes();
   await service.handleRequest(lanReq({ householdCode: 'HERO42', action: 'bedtime', heroId: 'h_nova', includeDevices: true }), res);
+  assert.equal(res.statusCode, 401);
+  assert.equal(res.body.authRequired, true);
+  // Non-member and revoked member -> 403
+  for (const [token, label] of [['tok-non-member', 'non-member'], ['tok-revoked', 'revoked member']]) {
+    res = fakeRes();
+    await service.handleRequest({
+      ...lanReq({ householdCode: 'HERO42', action: 'bedtime', heroId: 'h_nova', includeDevices: true }),
+      headers: { 'x-parent-id-token': token }
+    }, res);
+    assert.equal(res.statusCode, 403, `expected 403 for bedtime from ${label}`);
+  }
+  assert.equal(pihole.db.calls.length, callsAfterSeed, '0 Pi-hole mutations on unauthorized bedtime requests');
+  // Verified household member without parent PIN session -> 200
+  res = fakeRes();
+  await service.handleRequest({
+    ...lanReq({ householdCode: 'HERO42', action: 'bedtime', heroId: 'h_nova', includeDevices: true }),
+    headers: { 'x-parent-id-token': 'tok-no-session' }
+  }, res);
   assert.equal(res.statusCode, 200);
   assert.deepEqual(res.body, { ok: true, started: ['nova-tab'] });
   assert.equal(res.body.devices, undefined);
@@ -545,14 +602,20 @@ await test('parent authorization rejects all privileged actions without valid pa
     getAdminAuthImpl: async () => null,
     getAdminDbImpl: async () => null
   });
-  res = fakeRes();
-  await noAdminService.handleRequest({
-    ...lanReq({ householdCode: 'HERO42', action: 'remove-all' }),
-    headers: { 'x-parent-id-token': 'tok-session-ok' }
-  }, res);
-  assert.equal(res.statusCode, 403);
-  assert.match(res.body.error, /Admin credentials/i);
-  assert.equal(res.body.authRequired, false);
+  for (const payload of [
+    { householdCode: 'HERO42', action: 'remove-all' },
+    { householdCode: 'HERO42', action: 'status' },
+    { householdCode: 'HERO42', action: 'bedtime', heroId: 'h_nova' }
+  ]) {
+    res = fakeRes();
+    await noAdminService.handleRequest({
+      ...lanReq(payload),
+      headers: { 'x-parent-id-token': 'tok-session-ok' }
+    }, res);
+    assert.equal(res.statusCode, 403, `expected fail-closed 403 for ${payload.action}`);
+    assert.match(res.body.error, /Admin credentials/i);
+    assert.equal(res.body.authRequired, false);
+  }
   assert.equal(noAdminPihole.db.calls.length, 0);
 
   // 8. extractParentIdToken ignores Authorization when it matches LOCAL_AI_RELAY_TOKEN or path is /api/local/netguard
@@ -706,17 +769,17 @@ await test('client needs the household code, attaches X-Parent-Id-Token, and pro
   assert.equal(seen[2]['X-Parent-Id-Token'], 'firebase-id-tok');
   assert.equal(data.ok, true);
 
-  // Bedtime does not send X-Parent-Id-Token
+  // Bedtime also attaches X-Parent-Id-Token for household membership verification
   let bedHeaders;
   await netGuardRequest('bedtime', { heroId: 'h_nova' }, {
     state: { household: { syncCode: 'hero42' } },
-    authImpl: { currentUser: { getIdToken: async () => 'should-not-send' } },
+    authImpl: { currentUser: { getIdToken: async () => 'kid-member-tok' } },
     fetchImpl: async (_url, init) => {
       bedHeaders = init.headers;
       return { status: 200, headers: { get: () => 'application/json' }, json: async () => ({ ok: true, started: [] }) };
     }
   });
-  assert.equal(bedHeaders['X-Parent-Id-Token'], undefined);
+  assert.equal(bedHeaders['X-Parent-Id-Token'], 'kid-member-tok');
 
   // 401/403 propagates authRequired and status
   const expired = await netGuardRequest('status', { includeDevices: true }, {
