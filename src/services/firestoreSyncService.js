@@ -1144,13 +1144,13 @@ class FirestoreSyncService {
       // devices never overwrite Firestore's parent claims with [] and authoritative/migrating
       // pushes never trip isAllowedAuthoritativeHouseholdUpdate in firestore.rules.
       if (!isAuthoritative) {
-        candidateTopLevel.parents = state.household?.parents || [];
         if (Array.isArray(state.household?.parentUids) && state.household.parentUids.length > 0) {
           candidateTopLevel.parentUids = state.household.parentUids;
         }
         if (Array.isArray(state.household?.parentEmails) && state.household.parentEmails.length > 0) {
           candidateTopLevel.parentEmails = state.household.parentEmails;
         }
+        candidateTopLevel.parents = state.household?.parents || [];
         candidateTopLevel.revokedDeviceIds = state.revokedDeviceIds || [];
         candidateTopLevel.pendingApprovals = state.pendingApprovals || [];
         candidateTopLevel.resolvedApprovals = (state.resolvedApprovals || []).slice(0, 200);
