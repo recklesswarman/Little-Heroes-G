@@ -29,7 +29,8 @@ const ONBOARDING_ROUTES = {
   auth: { path: '/onboarding/auth', title: 'Sign In - Little Hero Adventures' },
   choice: { path: '/onboarding/choice', title: 'Choose Setup - Little Hero Adventures' },
   create: { path: '/onboarding/create', title: 'Create Household - Little Hero Adventures' },
-  join: { path: '/onboarding/join', title: 'Join Household - Little Hero Adventures' }
+  join: { path: '/onboarding/join', title: 'Join Household - Little Hero Adventures' },
+  handoff: { path: '/onboarding/handoff', title: 'Family Handoff - Little Hero Adventures' }
 };
 
 const CANONICAL_VIEW_ROUTES = {

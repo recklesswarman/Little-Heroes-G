@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { isWebGLSupported } from '../src/utils/webglSupport.js';
-import { createCanvasAnimationLoop } from '../src/utils/canvasAnimationLoop.js';
+import { AnimatedCanvasBase, createCanvasAnimationLoop } from '../src/utils/canvasAnimationLoop.js';
 import {
   resolvePetSpriteKey,
   createPetSpriteCache,
@@ -207,6 +207,66 @@ await test('createCanvasAnimationLoop supports seconds unit clamping (maxDt: 0.0
   assert.equal(frames[1], 0.032);
 });
 
+await test('AnimatedCanvasBase guards null animationLoop and stops previous loop on re-init', () => {
+  const origRaf = globalThis.requestAnimationFrame;
+  const origCancel = globalThis.cancelAnimationFrame;
+  const cancelled = [];
+  let nextId = 50;
+
+  globalThis.requestAnimationFrame = () => nextId++;
+  globalThis.cancelAnimationFrame = (id) => { cancelled.push(id); };
+
+  try {
+    const base = new AnimatedCanvasBase();
+    assert.equal(base.animationLoop, null);
+    assert.equal(base.isRunning, false);
+    assert.equal(base.rafId, null);
+    assert.equal(base.lastTimestamp, null);
+
+    // Calling lifecycle methods before initAnimationLoop must not throw
+    base.start();
+    base.loop(100);
+    base.stop();
+    assert.equal(base.isRunning, false);
+
+    const firstFrames = [];
+    base.initAnimationLoop({
+      maxDt: 32,
+      unit: 'ms',
+      now: () => 200,
+      onFrame: (dt) => firstFrames.push(dt)
+    });
+    base.start();
+    const firstRaf = base.rafId;
+    assert.equal(base.isRunning, true);
+    assert.equal(firstRaf, 50);
+
+    // Re-initializing stops and cancels the active loop before replacing it
+    const secondFrames = [];
+    base.initAnimationLoop({
+      maxDt: 32,
+      unit: 'ms',
+      now: () => 300,
+      onFrame: (dt) => secondFrames.push(dt)
+    });
+    assert.deepEqual(cancelled, [firstRaf]);
+    assert.equal(base.isRunning, false);
+    assert.equal(base.rafId, null);
+    assert.equal(base.lastTimestamp, 300);
+
+    base.start();
+    base.loop(316);
+    assert.deepEqual(firstFrames, []);
+    assert.deepEqual(secondFrames, [16]);
+    base.stop();
+  } finally {
+    if (origRaf === undefined) delete globalThis.requestAnimationFrame;
+    else globalThis.requestAnimationFrame = origRaf;
+    if (origCancel === undefined) delete globalThis.cancelAnimationFrame;
+    else globalThis.cancelAnimationFrame = origCancel;
+  }
+});
+
 // ---------------------------------------------------------------------------
 // 3. createPetSpriteCache() & resolvePetSpriteKey()
 // ---------------------------------------------------------------------------
@@ -372,19 +432,29 @@ await test('PetSkeletalBodyCanvas, PetSkeletalFaceCanvas, and Dance3DInteractive
 
     // Body canvas: seconds unit, maxDt 0.032
     const body = new PetSkeletalBodyCanvas(stubCanvas, { petId: 'rex' });
+    assert.ok(body instanceof AnimatedCanvasBase);
     const bodyDts = [];
     body.update = (dt) => bodyDts.push(dt);
     body.render = noop;
     const bodyBaseTs = body.lastTimestamp;
     body.loop(bodyBaseTs + 1000);
     assert.equal(bodyDts[0], 0.032);
+    const bodyRafBeforeStop = body.rafId;
+    body.stop();
+    assert.equal(body.isRunning, false);
+    assert.equal(body.rafId, null);
+    assert.ok(cancelled.includes(bodyRafBeforeStop));
+    body.start();
+    assert.equal(body.isRunning, true);
     const bodyRaf = body.rafId;
+    assert.notEqual(bodyRaf, null);
     body.destroy();
     assert.equal(body.isRunning, false);
     assert.ok(cancelled.includes(bodyRaf));
 
     // Face canvas: ms unit, maxDt 32, time += dt * 0.002
     const face = new PetSkeletalFaceCanvas(stubCanvas, { petId: 'rex' });
+    assert.ok(face instanceof AnimatedCanvasBase);
     const faceDts = [];
     face.update = (dt) => faceDts.push(dt);
     face.render = noop;
@@ -392,13 +462,22 @@ await test('PetSkeletalBodyCanvas, PetSkeletalFaceCanvas, and Dance3DInteractive
     face.loop(faceBaseTs + 20);
     assert.ok(Math.abs(faceDts[0] - 20) < 1e-9);
     assert.ok(Math.abs(face.time - 20 * 0.002) < 1e-9);
+    const faceRafBeforeStop = face.rafId;
+    face.stop();
+    assert.equal(face.isRunning, false);
+    assert.equal(face.rafId, null);
+    assert.ok(cancelled.includes(faceRafBeforeStop));
+    face.start();
+    assert.equal(face.isRunning, true);
     const faceRaf = face.rafId;
+    assert.notEqual(faceRaf, null);
     face.destroy();
     assert.equal(face.isRunning, false);
     assert.ok(cancelled.includes(faceRaf));
 
     // Dance canvas: ms unit, maxDt 32, time += dt * 0.001
     const dance = new Dance3DInteractiveCanvas(stubCanvas, { petId: 'rex' });
+    assert.ok(dance instanceof AnimatedCanvasBase);
     const danceDts = [];
     dance.update = (dt) => danceDts.push(dt);
     dance.render = noop;
@@ -406,7 +485,15 @@ await test('PetSkeletalBodyCanvas, PetSkeletalFaceCanvas, and Dance3DInteractive
     dance.loop(danceBaseTs + 50); // clamped to 32ms
     assert.equal(danceDts[0], 32);
     assert.ok(Math.abs(dance.time - 32 * 0.001) < 1e-9);
+    const danceRafBeforeStop = dance.rafId;
+    dance.stop();
+    assert.equal(dance.isRunning, false);
+    assert.equal(dance.rafId, null);
+    assert.ok(cancelled.includes(danceRafBeforeStop));
+    dance.start();
+    assert.equal(dance.isRunning, true);
     const danceRaf = dance.rafId;
+    assert.notEqual(danceRaf, null);
     dance.destroy();
     assert.equal(dance.isRunning, false);
     assert.ok(cancelled.includes(danceRaf));

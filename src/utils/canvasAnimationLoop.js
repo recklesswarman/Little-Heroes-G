@@ -76,3 +76,53 @@ export function createCanvasAnimationLoop({
     }
   };
 }
+
+/**
+ * Base class for canvas controllers backed by createCanvasAnimationLoop.
+ * Provides null-safe forwarding getters and lifecycle methods so subclasses
+ * only supply loop options and class-specific destroy() cleanup.
+ */
+export class AnimatedCanvasBase {
+  constructor() {
+    this.animationLoop = null;
+  }
+
+  initAnimationLoop(options) {
+    if (this.animationLoop) {
+      this.animationLoop.stop();
+    }
+    this.animationLoop = createCanvasAnimationLoop(options);
+    return this.animationLoop;
+  }
+
+  get isRunning() {
+    return this.animationLoop ? this.animationLoop.isRunning : false;
+  }
+
+  get rafId() {
+    return this.animationLoop ? this.animationLoop.rafId : null;
+  }
+
+  get lastTimestamp() {
+    return this.animationLoop ? this.animationLoop.lastTimestamp : null;
+  }
+
+  start() {
+    if (this.animationLoop) {
+      this.animationLoop.start();
+    }
+  }
+
+  stop() {
+    if (this.animationLoop) {
+      this.animationLoop.stop();
+    }
+  }
+
+  loop(timestamp) {
+    if (this.animationLoop) {
+      this.animationLoop.tick(timestamp);
+    }
+  }
+}
+
