@@ -361,6 +361,8 @@ const testFiles = [
   'scratch/verify_reduced_motion.mjs',
   // Centralized hero-switch teardown hooks & explicit heroId attribution:
   'scratch/verify_hero_switch_teardown_and_attribution.mjs',
+  // Coalesced resume sync, 5-minute presence freshness guard, and walletService refresh guards:
+  'scratch/verify_resume_sync_guards.mjs',
   // Bedtime Storybook stage lifecycle guards, error recovery, auto-advance pill sync, and Bookshelf blocks:
   'scratch/verify_bedtime_stage_lifecycle_and_blocks.mjs',
   // Unified Hero HQ 2D figurine stage, empty pedestal pinning, timer teardown, and per-hero ledger parity:
