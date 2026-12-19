@@ -9,14 +9,17 @@ import { getCharacterSheet, getSavedSheetInfo, ensureCharacterSheet, checkCharac
 import { storyPetFor, heroSheetLook, storyPetName } from '../services/storySheetLook.js';
 import { renderIcon } from '../utils/icon.js';
 import {
-  HERO_INTEREST_QUICK_PICKS,
   MAX_HERO_INTERESTS,
   MAX_HERO_INTEREST_LENGTH,
-  READING_LEVEL_OPTIONS,
+  mapDifficultyToReadingLevel,
   sanitizeInterestTag,
   sanitizeInterests,
   resolveHeroPersonalization
 } from '../../shared/heroPersonalization.js';
+import {
+  HERO_INTEREST_QUICK_PICKS,
+  READING_LEVEL_OPTIONS
+} from '../../shared/heroPersonalizationPresets.js';
 
 const DEFAULT_THEME_BG_GRADIENT =
   PROFILE_THEMES[0]?.bgGradient || 'from-[#081c15] via-[#0d281e] to-[#040e0b]';
@@ -812,7 +815,13 @@ export function attachProfileListeners() {
       const hero = store.getState().selectedHero;
       if (!hero || !nextTier || !['easy', 'medium', 'hard'].includes(nextTier)) return;
       Sound.click();
-      store.editHero(hero.id, { gameDifficulty: nextTier });
+      const prevExpectedReading = mapDifficultyToReadingLevel(hero.gameDifficulty || 'medium');
+      const isReadingUncustomized = !hero.readingLevel || hero.readingLevel === prevExpectedReading;
+      const updates = {
+        gameDifficulty: nextTier,
+        readingLevel: isReadingUncustomized ? mapDifficultyToReadingLevel(nextTier) : hero.readingLevel
+      };
+      store.editHero(hero.id, updates);
       store.notify();
     });
   });
