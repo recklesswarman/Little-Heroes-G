@@ -66,8 +66,11 @@
 - A root `npm install` / `npm ci` on a developer checkout installs a Husky pre-commit hook (`.husky/pre-commit`, `lint-staged.config.js`) that runs quick checks on staged files only; it is skipped in CI and when `.git` or husky is missing (see `AGENTS.md`).
 - The regression suite lives in `scratch/` and is driven by `scratch/run_all_tests.js` (`npm test` automatically discovers and runs all `verify_*`, `test_*`, and `adversarial_*` `.js`/`.mjs`/`.cjs` scripts in deterministic sorted order—excluding emulator, Playwright, and live-endpoint scripts in `EXCLUDED_TEST_FILES`—and prints a consolidated failure summary; use `npm test -- --fail-fast` to stop on the first failure during local debugging). New default tests are picked up automatically without editing `scratch/run_all_tests.js`. Note that `scratch/verify_pi_voice_extras.mjs` requires Python 3.12 with `numpy`.
 - `scratch/setup_mock_env.js` provides a mock DOM/`document`/`localStorage` for running view-rendering tests under plain Node.
-- Always run the root and Firebase Functions checks matching `.github/workflows/ci.yml` (see `AGENTS.md`) prior to pushing:
+- Always run the checks matching `.github/workflows/ci.yml` and `.github/workflows/deploy-worker.yml` (see `AGENTS.md` for full local commands) prior to pushing:
   - Workflows: `npm run lint:workflows` (runs `scripts/verify-workflow-action-pins.mjs` and `actionlint`)
   - Root: `npm run lint`, `npm test`, and `npm run build`
-  - Functions: `cd functions && npm ci && npm run lint && npm run build`
-  - Ledger functions: `cd functions-ledger && npm ci && npm run lint && npm run build`
+  - Functions: `cd functions && npm ci && npm run lint && npm run build && npm test`
+  - Ledger functions: `cd functions-ledger && npm ci && npm run lint && npm run build && npm test`
+  - Ledger emulator (`ledger-emulator`, requires Java 21): run the Firestore and Storage emulator suites documented in `AGENTS.md`
+  - AGY Python microservice (`agy-service`, `little-heroes-agy-service/`): run Python bytecode compile, FastAPI `/health` smoke check, unit tests, and Docker build documented in `AGENTS.md`
+  - Cloudflare image Worker (`cloudflare-worker/`, `.github/workflows/deploy-worker.yml`): run `wrangler deploy --dry-run` and the Worker verification scripts documented in `AGENTS.md`
