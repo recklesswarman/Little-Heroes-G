@@ -24,6 +24,7 @@ import { Sound } from '../audio/sfx.js';
 import confetti from 'canvas-confetti';
 import { voicePrompts } from '../utils/voicePrompts.js';
 import { launchArcadeGame, closeActiveArcadeGame } from '../arcade/arcadeManager.js';
+import { buildLabelInName } from '../utils/ariaControls.js';
 import { renderIcon } from '../utils/icon.js';
 import { renderTimingControls, syncTimingControls, announceStatus } from '../utils/ariaControls.js';
 import { createAdjustableTimer } from '../utils/adjustableTimer.js';
@@ -266,15 +267,15 @@ export function renderDancePartyView() {
           })()}
 
           <!-- Pet Avatar Actor -->
-          <button type="button" id="arcade-pet-actor" class="btn-reset relative cursor-pointer group select-none rounded-full" aria-label="Tap ${petName} to warm up">
+          <button type="button" id="arcade-pet-actor" class="btn-reset relative cursor-pointer group select-none rounded-full" aria-label="${escapeHtml(buildLabelInName('Tap to Warm Up!', petName))}">
             <div class="w-32 h-32 sm:w-36 sm:h-36 rounded-full bg-linear-to-b from-primary/20 to-surface-container-highest/80 border-4 border-primary p-2 flex items-center justify-center shadow-[0_0_30px_rgba(46,204,113,0.35)] transition-transform group-hover:scale-105 active:scale-95 ${petAnimation}">
               <img src="${escapeHtml(petAvatarUrl)}" alt="${petName}" class="w-full h-full object-contain drop-shadow-xl" />
             </div>
 
             ${
               petHearts
-                ? `<div class="absolute -top-4 -right-2 text-2xl animate-bounce">💖</div>
-                   <div class="absolute -top-2 -left-2 text-xl animate-pulse">✨</div>`
+                ? `<div class="absolute -top-4 -right-2 text-2xl animate-bounce" aria-hidden="true">💖</div>
+                   <div class="absolute -top-2 -left-2 text-xl animate-pulse" aria-hidden="true">✨</div>`
                 : ''
             }
 
