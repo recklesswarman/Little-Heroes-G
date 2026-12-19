@@ -198,4 +198,120 @@ export class BaseArcadeGame {
     if (fill) ctx.fill();
     if (stroke) ctx.stroke();
   }
+
+  renderHudPill(ctx, {
+    x = 16,
+    y = 12,
+    width = 120,
+    height = 32,
+    radius = 10,
+    fillStyle = 'rgba(9, 20, 30, 0.8)',
+    strokeStyle = '#00d2d3',
+    lineWidth = 1.5,
+    text = '',
+    textX = null,
+    textY = null,
+    textColor = '#ffb961',
+    font = 'bold 14px "Plus Jakarta Sans", sans-serif',
+    textAlign = 'left'
+  } = {}) {
+    ctx.fillStyle = fillStyle;
+    ctx.strokeStyle = strokeStyle;
+    ctx.lineWidth = lineWidth;
+    this.roundRect(ctx, x, y, width, height, radius, true, true);
+
+    if (text !== '' && text !== null && text !== undefined) {
+      ctx.fillStyle = textColor;
+      ctx.font = font;
+      ctx.textAlign = textAlign;
+      ctx.textBaseline = 'middle';
+      const resolvedTextX = typeof textX === 'number'
+        ? textX
+        : (textAlign === 'center' ? x + width / 2 : (textAlign === 'right' ? x + width - 12 : x + 12));
+      const resolvedTextY = typeof textY === 'number' ? textY : y + height / 2;
+      ctx.fillText(text, resolvedTextX, resolvedTextY);
+    }
+  }
+
+  renderTopHud(ctx, {
+    scoreText,
+    scorePill = {},
+    centerPill = null,
+    centerLabel = null,
+    rightText = '',
+    rightColor = '#10b981',
+    rightFont = 'bold 12px "Plus Jakarta Sans", sans-serif',
+    rightY = null,
+    rightMargin = 20
+  } = {}) {
+    ctx.save();
+
+    const pillConfig = {
+      x: 16,
+      y: 12,
+      width: 120,
+      height: 32,
+      radius: 10,
+      fillStyle: 'rgba(9, 20, 30, 0.8)',
+      strokeStyle: '#00d2d3',
+      lineWidth: 1.5,
+      textColor: '#ffb961',
+      font: 'bold 14px "Plus Jakarta Sans", sans-serif',
+      textAlign: 'left',
+      ...scorePill
+    };
+
+    const resolvedScoreText = scoreText !== undefined
+      ? scoreText
+      : (pillConfig.text !== undefined ? pillConfig.text : `⭐ ${this.score ?? 0}`);
+    const defaultBaselineY = pillConfig.y + pillConfig.height / 2;
+
+    this.renderHudPill(ctx, {
+      ...pillConfig,
+      text: resolvedScoreText
+    });
+
+    if (centerPill) {
+      const centerWidth = centerPill.width ?? 110;
+      const centerHeight = centerPill.height ?? pillConfig.height;
+      this.renderHudPill(ctx, {
+        x: this.width / 2 - centerWidth / 2,
+        y: pillConfig.y,
+        width: centerWidth,
+        height: centerHeight,
+        radius: 10,
+        fillStyle: 'rgba(9, 20, 30, 0.8)',
+        strokeStyle: '#00d2d3',
+        lineWidth: 1.5,
+        textColor: '#00d2d3',
+        font: 'bold 15px "Plus Jakarta Sans", sans-serif',
+        textAlign: 'center',
+        ...centerPill
+      });
+    } else if (centerLabel && centerLabel.text) {
+      ctx.fillStyle = centerLabel.color || '#ffb961';
+      ctx.font = centerLabel.font || 'bold 12px "Plus Jakarta Sans", sans-serif';
+      ctx.textAlign = centerLabel.textAlign || 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(
+        centerLabel.text,
+        typeof centerLabel.x === 'number' ? centerLabel.x : this.width / 2,
+        typeof centerLabel.y === 'number' ? centerLabel.y : defaultBaselineY
+      );
+    }
+
+    if (rightText) {
+      ctx.fillStyle = rightColor;
+      ctx.font = rightFont;
+      ctx.textAlign = 'right';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(
+        rightText,
+        this.width - rightMargin,
+        typeof rightY === 'number' ? rightY : defaultBaselineY
+      );
+    }
+
+    ctx.restore();
+  }
 }
