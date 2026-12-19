@@ -146,7 +146,21 @@ assert.equal(store.state.activeView, 'dashboard');
 assert.equal(store.state.feedbackNotice, null, 'Navigating out of parent_portal must clear state.feedbackNotice');
 assert.equal(store.state.rewardModal, null, 'No stale rewardModal after exiting parent_portal');
 assert.equal(renderFeedbackNoticeModal(), '', 'No stale feedback modal HTML on dashboard');
-console.log('  ✅ Parent Portal publish banner clears cleanly when exiting to Dashboard');
+// Also verify parent_studio renders top banner and clears cleanly when exiting to dashboard
+store.state.activeView = 'parent_studio';
+store.state.rewardModal = null;
+store.showNotice({
+  title: 'Secret Stash Placed on 3D Map!',
+  message: 'Hidden with a 3-day streak requirement!',
+  tone: 'success',
+  icon: 'check_circle'
+});
+const studioBannerHtml = renderFeedbackNoticeModal();
+assert.ok(studioBannerHtml.includes('id="feedback-notice-banner"'), 'Publish confirmation must render top banner in parent_studio');
+store.navigate('dashboard');
+assert.equal(store.state.feedbackNotice, null, 'Navigating out of parent_studio to dashboard must clear state.feedbackNotice');
+assert.equal(store.state.rewardModal, null, 'No stale rewardModal after exiting parent_studio');
+console.log('  ✅ Parent Portal & Parent Studio publish banners clear cleanly when exiting to Dashboard');
 
 // 5. Zero-coin XP rewards render ONLY the XP pill with NO "+50 Habit Coins"
 store.state.activeView = 'dashboard';

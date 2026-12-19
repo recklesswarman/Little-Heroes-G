@@ -103,10 +103,11 @@ export function renderFeedbackNoticeModal() {
   const notice = state.feedbackNotice;
   if (!notice) return '';
 
-  const isParentPortal = state.activeView === 'parent_portal';
+  const isParentView = (view) => view === 'parent_portal' || view === 'parent_studio';
+  const isParentPortal = isParentView(state.activeView);
 
-  // Notices created inside Parent Portal must never leak into kid views.
-  if (!isParentPortal && notice.originView === 'parent_portal') {
+  // Notices created inside Parent Portal / Parent Studio must never leak into kid views.
+  if (!isParentPortal && isParentView(notice.originView)) {
     return '';
   }
 

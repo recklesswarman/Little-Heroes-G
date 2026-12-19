@@ -38,21 +38,21 @@ function check(name, fn) {
 console.log('🧭 Verifying Route Manifest, History Sync & Compact Mobile Chrome...\n');
 
 // 1. Manifest completeness
-check('ROUTE_MANIFEST covers dashboard and all 15 lazy views in viewRegistry.js', () => {
+check('ROUTE_MANIFEST covers dashboard and all 16 lazy views in viewRegistry.js', () => {
   const manifestIds = new Set(ROUTE_MANIFEST.map((r) => r.id));
-  assert.equal(ROUTE_MANIFEST.length, 16, 'Expected exactly 16 canonical views');
+  assert.equal(ROUTE_MANIFEST.length, 17, 'Expected exactly 17 canonical views');
   assert.ok(manifestIds.has('dashboard'), 'Manifest must include dashboard');
   for (const key of LAZY_VIEW_KEYS) {
     assert.ok(manifestIds.has(key), `Manifest missing lazy view "${key}"`);
   }
   const uniquePaths = new Set(ROUTE_MANIFEST.map((r) => r.path));
-  assert.equal(uniquePaths.size, 16, 'Every canonical view must have a unique path');
+  assert.equal(uniquePaths.size, 17, 'Every canonical view must have a unique path');
   const uniqueTitles = new Set(ROUTE_MANIFEST.map((r) => r.title));
-  assert.equal(uniqueTitles.size, 16, 'Every canonical view must have a distinct title');
+  assert.equal(uniqueTitles.size, 17, 'Every canonical view must have a distinct title');
 });
 
 // 2. Path & shortcut resolution (root + GH Pages + hash fallback)
-check('resolveRouteFromLocation resolves /, all 16 canonical paths, and all 5 legacy shortcuts', () => {
+check('resolveRouteFromLocation resolves /, all 17 canonical paths, and all 5 legacy shortcuts', () => {
   assert.equal(resolveRouteFromLocation('/', ''), 'dashboard');
   assert.equal(resolveRouteFromLocation('/index.html', ''), 'dashboard');
   assert.equal(resolveRouteFromLocation('/Little-Heroes-G/', ''), 'dashboard');

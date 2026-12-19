@@ -498,6 +498,15 @@ function _renderAppInternal({ isViewChange = false, deferRouteFocus = false } = 
         ({ mainContent, attachViewListeners } = lazyView('parent_portal', 'renderParentPortalView', 'attachParentPortalListeners'));
       }
       break;
+    case 'parent_studio':
+      if (!store.isParentUnlocked()) {
+        store.state.activeView = 'dashboard';
+        mainContent = renderDashboardView();
+        attachViewListeners = attachDashboardListeners;
+      } else {
+        ({ mainContent, attachViewListeners } = lazyView('parent_studio', 'renderParentStudioView', 'attachParentStudioListeners'));
+      }
+      break;
     case 'bedtime_sanctuary':
     case 'bedtime-sanctuary':
     case 'bedtime_story':
@@ -537,9 +546,10 @@ function _renderAppInternal({ isViewChange = false, deferRouteFocus = false } = 
     store.getGiftCratesForHero(currentHeroId).length > 0;
   const needsGiftCrate = hasPendingGiftCrate || Boolean(state.activeUnboxingCrateId);
 
-  const rewardModalHtml = renderLazyModal('reward', Boolean(state.rewardModal) && activeView !== 'parent_portal', 'renderRewardModal');
+  const isParentView = activeView === 'parent_portal' || activeView === 'parent_studio';
+  const rewardModalHtml = renderLazyModal('reward', Boolean(state.rewardModal) && !isParentView, 'renderRewardModal');
   const feedbackNoticeHtml = renderLazyModal('feedback_notice', Boolean(state.feedbackNotice), 'renderFeedbackNoticeModal');
-  const feedbackNoticeIsModal = activeView !== 'parent_portal' && typeof feedbackNoticeHtml === 'string' && feedbackNoticeHtml.trim() !== '';
+  const feedbackNoticeIsModal = !isParentView && typeof feedbackNoticeHtml === 'string' && feedbackNoticeHtml.trim() !== '';
   const parentLockHtml = loadedModal('parent_lock')?.renderParentLockModal() || '';
   const householdLinkHtml = loadedModal('household_link')?.renderHouseholdLinkModal() || '';
   const petSelectionHtml = renderLazyModal('pet_selection', Boolean(state.petSelectionModal?.isOpen), 'renderPetSelectionModal');
