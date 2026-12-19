@@ -17,10 +17,10 @@ let battleVideoCurrentId = null;
 let battleVideoPlayer = null;
 let isPipMounted = false;
 let isPipPlaying = false;
+let isPipLocalMuted = false;
 let musicEnabled = true;
 let userPausedPip = false;
 let isBattleActive = false;
-let isMuted = false;
 let youtubeApiLoadTimeoutId = null;
 let youtubeApiLoadAttemptId = 0;
 let activeFallbackCallback = null;
@@ -43,7 +43,7 @@ function getYtEndedState() {
 // muted by the user, or finished). The PiP's PLAYING event stops it again when
 // unmuted, so the two tracks never overlap.
 function startStandInRhythmIfWanted() {
-  if (isBattleActive && musicEnabled && !userPausedPip && (!isPipPlaying || isMuted)) {
+  if (isBattleActive && musicEnabled && !userPausedPip && (!isPipPlaying || isPipEffectivelyMuted())) {
     Sound.startBattleRhythm();
   }
 }
@@ -70,9 +70,73 @@ function syncPipToggleIcon(playing) {
   if (icon) icon.textContent = playing ? 'pause' : 'play_arrow';
   const btn = document.getElementById('battle-video-pip-toggle');
   if (btn && typeof btn.setAttribute === 'function') {
+    const label = playing ? 'Pause battle song' : 'Play battle song';
     btn.setAttribute('aria-pressed', playing ? 'true' : 'false');
-    btn.setAttribute('aria-label', playing ? 'Pause battle song' : 'Play battle song');
+    btn.setAttribute('aria-label', label);
+    btn.setAttribute('title', label);
   }
+}
+
+function isPipEffectivelyMuted() {
+  return Boolean(Sound?.isMuted?.() || isPipLocalMuted);
+}
+
+function syncBattleVideoIframeA11y() {
+  if (typeof document === 'undefined') return;
+  let iframe = null;
+  try {
+    iframe = typeof battleVideoPlayer?.getIframe === 'function' ? battleVideoPlayer.getIframe() : null;
+  } catch {
+    iframe = null;
+  }
+  if (!iframe) {
+    const root = document.getElementById('battle-video-pip-root');
+    iframe = root?.querySelector?.('iframe') || null;
+  }
+  if (iframe && typeof iframe.setAttribute === 'function') {
+    iframe.setAttribute('tabindex', '-1');
+    iframe.setAttribute('title', 'Battle song video');
+  }
+}
+
+function syncPipMuteButton() {
+  if (typeof document === 'undefined') return;
+  const muted = isPipEffectivelyMuted();
+  const muteBtn = document.getElementById('battle-video-pip-mute');
+  if (muteBtn && typeof muteBtn.setAttribute === 'function') {
+    const label = muted ? 'Unmute battle song' : 'Mute battle song';
+    muteBtn.setAttribute('aria-pressed', muted ? 'true' : 'false');
+    muteBtn.setAttribute('aria-label', label);
+    muteBtn.setAttribute('title', label);
+    if (muteBtn.classList) {
+      muteBtn.classList.toggle('border-amber-400/80', muted);
+      muteBtn.classList.toggle('text-amber-300', muted);
+      muteBtn.classList.toggle('border-cyan-400/80', !muted);
+      muteBtn.classList.toggle('text-cyan-300', !muted);
+    }
+  }
+  const icon = document.getElementById('battle-video-pip-mute-icon');
+  if (icon) icon.textContent = muted ? 'volume_off' : 'volume_up';
+}
+
+function applyPipMuteState(player = battleVideoPlayer) {
+  const muted = isPipEffectivelyMuted();
+  try {
+    if (muted) {
+      player?.mute?.();
+    } else {
+      player?.unMute?.();
+    }
+  } catch (err) {
+    ignoreExpectedError('battleMediaController.applyPipMuteState', err);
+  }
+  syncPipMuteButton();
+  syncMuteButtonUi();
+}
+
+function togglePipMute() {
+  setMuted(!isPipLocalMuted);
+  return isPipEffectivelyMuted();
 }
 
 function syncRhythmToggleIcon() {
@@ -88,15 +152,16 @@ function syncRhythmToggleIcon() {
 
 function syncMuteButtonUi() {
   if (typeof document === 'undefined') return;
+  const muted = isPipEffectivelyMuted();
   const muteBtn = document.getElementById('battle-video-mute-btn');
   if (muteBtn && typeof muteBtn.setAttribute === 'function') {
-    muteBtn.setAttribute('aria-pressed', String(isMuted));
-    muteBtn.setAttribute('aria-label', isMuted ? 'Unmute battle song video' : 'Mute battle song video');
-    muteBtn.title = isMuted ? 'Unmute video' : 'Mute video';
+    muteBtn.setAttribute('aria-pressed', String(muted));
+    muteBtn.setAttribute('aria-label', muted ? 'Unmute battle song video' : 'Mute battle song video');
+    muteBtn.title = muted ? 'Unmute video' : 'Mute video';
   }
   const muteIcon = document.getElementById('battle-video-mute-icon');
   if (muteIcon) {
-    muteIcon.textContent = isMuted ? 'volume_off' : 'volume_up';
+    muteIcon.textContent = muted ? 'volume_off' : 'volume_up';
   }
 }
 
@@ -124,18 +189,10 @@ function syncIntroControls({ pending = false, remainingSec = 0 } = {}) {
 }
 
 function setMuted(muted) {
-  isMuted = Boolean(muted);
-  try {
-    if (isMuted) {
-      battleVideoPlayer?.mute?.();
-    } else {
-      battleVideoPlayer?.unMute?.();
-    }
-  } catch (err) {
-    ignoreExpectedError('battleMediaController.setMuted', err);
-  }
-  syncMuteButtonUi();
-  if (isMuted) {
+  isPipLocalMuted = Boolean(muted);
+  applyPipMuteState();
+  const effectivelyMuted = isPipEffectivelyMuted();
+  if (effectivelyMuted) {
     startStandInRhythmIfWanted();
   } else {
     const playingState = getYtPlayingState();
@@ -166,7 +223,7 @@ function destroyBattleVideoPipDomAndPlayer() {
   battleVideoCurrentId = null;
   isPipMounted = false;
   isPipPlaying = false;
-  isMuted = false;
+  isPipLocalMuted = false;
   activeSkipIntroCallback = null;
   if (typeof document !== 'undefined') {
     const root = document.getElementById('battle-video-pip-root');
@@ -275,29 +332,24 @@ function createBattleVideoPlayer() {
     ignoreExpectedError('battleMediaController.destroyPreviousPlayer', err);
   }
   try {
+    const startMuted = isPipEffectivelyMuted();
     battleVideoPlayer = new window.YT.Player('battle-video-pip-player', {
       videoId: battleVideoCurrentId,
       playerVars: {
         autoplay: musicEnabled && !userPausedPip ? 1 : 0,
-        mute: isMuted ? 1 : 0,
+        mute: startMuted ? 1 : 0,
         controls: 0,
         playsinline: 1,
         modestbranding: 1,
-        rel: 0
+        rel: 0,
+        cc_load_policy: 1,
+        cc_lang_pref: 'en'
       },
       events: {
         onReady: (event) => {
           if (!isPipMounted || attemptId !== youtubeApiLoadAttemptId) return;
-          const player = event?.target || battleVideoPlayer;
-          try {
-            if (isMuted) {
-              player?.mute?.();
-            } else {
-              player?.unMute?.();
-            }
-          } catch (err) {
-            ignoreExpectedError('battleMediaController.applyInitialMute', err);
-          }
+          syncBattleVideoIframeA11y();
+          applyPipMuteState(event?.target || battleVideoPlayer);
         },
         onError: () => {
           if (!isPipMounted || attemptId !== youtubeApiLoadAttemptId) return;
@@ -311,7 +363,7 @@ function createBattleVideoPlayer() {
             isPipPlaying = true;
             musicEnabled = true;
             userPausedPip = false;
-            if (!isMuted) {
+            if (!isPipEffectivelyMuted()) {
               Sound.stopBattleRhythm();
             } else {
               startStandInRhythmIfWanted();
@@ -339,6 +391,8 @@ function createBattleVideoPlayer() {
         }
       }
     });
+    syncBattleVideoIframeA11y();
+    syncPipMuteButton();
   } catch {
     retryBattleVideoWithNextId();
   }
@@ -371,7 +425,7 @@ function ensureBattleVideoPipRoot() {
   if (!root) {
     root = document.createElement('div');
     root.id = 'battle-video-pip-root';
-    root.className = 'fixed z-30 w-28 h-20 sm:w-32 sm:h-24 rounded-xl overflow-hidden border-2 border-cyan-400/80 shadow-[0_0_16px_rgba(6,182,212,0.55)] bg-slate-950 pointer-events-none';
+    root.className = 'fixed z-30 w-28 h-20 sm:w-44 sm:h-28 rounded-xl overflow-hidden border-2 border-cyan-400/80 shadow-[0_0_16px_rgba(6,182,212,0.55)] bg-slate-950 pointer-events-none';
     root.style.right = '8px';
     root.style.top = '160px';
     document.body.appendChild(root);
@@ -418,14 +472,15 @@ function togglePipPlayback() {
 
 // Duck the PiP song's volume while a hype line speaks (announcerService.js's
 // 'battle-hype-start'/'-end' events) so the line is heard instead of buried
-// under, or talking over, the music. A no-op whenever no PiP song is playing.
+// under, or talking over, the music. A no-op whenever no PiP song is playing
+// or the PiP is currently muted.
 function duckBattleVideoForHype() {
-  if (isMuted) return;
+  if (isPipEffectivelyMuted()) return;
   try { battleVideoPlayer?.setVolume?.(BATTLE_VIDEO_DUCK_VOLUME); } catch (err) { ignoreExpectedError('battleMediaController.duckVolume', err); }
 }
 
 function restoreBattleVideoVolume() {
-  if (isMuted) return;
+  if (isPipEffectivelyMuted()) return;
   try { battleVideoPlayer?.setVolume?.(BATTLE_VIDEO_NORMAL_VOLUME); } catch (err) { ignoreExpectedError('battleMediaController.restoreVolume', err); }
 }
 
@@ -436,10 +491,15 @@ if (typeof window !== 'undefined' && typeof window.addEventListener === 'functio
   if (window._lhBattleMediaHypeEndHandler && typeof window.removeEventListener === 'function') {
     window.removeEventListener('battle-hype-end', window._lhBattleMediaHypeEndHandler);
   }
+  if (window._lhBattleMediaMuteChangedHandler && typeof window.removeEventListener === 'function') {
+    window.removeEventListener('sound-mute-changed', window._lhBattleMediaMuteChangedHandler);
+  }
   window._lhBattleMediaHypeStartHandler = duckBattleVideoForHype;
   window._lhBattleMediaHypeEndHandler = restoreBattleVideoVolume;
+  window._lhBattleMediaMuteChangedHandler = applyPipMuteState;
   window.addEventListener('battle-hype-start', window._lhBattleMediaHypeStartHandler);
   window.addEventListener('battle-hype-end', window._lhBattleMediaHypeEndHandler);
+  window.addEventListener('sound-mute-changed', window._lhBattleMediaMuteChangedHandler);
 }
 
 export const battleMediaController = {
@@ -456,15 +516,16 @@ export const battleMediaController = {
     if (!root) return;
     isPipMounted = true;
     isPipPlaying = false;
-    isMuted = false;
+    isPipLocalMuted = false;
     userPausedPip = !musicEnabled;
     battleVideoRemainingIds = [...BATTLE_VIDEO_IDS];
     battleVideoCurrentId = pickBattleVideoId();
 
-    // The control buttons are siblings of the player div, not children of it --
-    // YT.Player replaces its target element outright when the iframe mounts,
-    // so anything nested inside #battle-video-pip-player would be destroyed
-    // along with it.
+    const muted = isPipEffectivelyMuted();
+    // Primary PiP playback controls (#battle-video-pip-toggle and #battle-video-pip-mute)
+    // live inside #battle-top-hud for proper keyboard tab order. The body-level root hosts
+    // the non-interactive YouTube player container plus optional intro-skip and quick mute
+    // overlays (siblings of #battle-video-pip-player, since YT.Player replaces its target).
     root.innerHTML = `
       <div id="battle-video-pip-player" class="w-full h-full pointer-events-none"></div>
       <span id="battle-video-intro-label" class="${introPending && introRemainingSec > 0 ? '' : 'hidden'} absolute top-1 left-1 px-1.5 py-0.5 rounded-full bg-slate-950/85 border border-cyan-400/50 text-[9px] font-black text-cyan-200 tracking-wide pointer-events-none">Song Intro · ${introRemainingSec}s</span>
@@ -473,26 +534,15 @@ export const battleMediaController = {
         <span>Skip</span>
       </button>
       ${renderIconButton({
-        icon: isMuted ? 'volume_off' : 'volume_up',
-        label: isMuted ? 'Unmute battle song video' : 'Mute battle song video',
+        icon: muted ? 'volume_off' : 'volume_up',
+        label: muted ? 'Unmute battle song video' : 'Mute battle song video',
         id: 'battle-video-mute-btn',
-        title: isMuted ? 'Unmute video' : 'Mute video',
+        title: muted ? 'Unmute video' : 'Mute video',
         className: 'absolute bottom-1 left-1 w-8 h-8 rounded-full bg-slate-900/90 hover:bg-slate-800 border-2 border-cyan-400/80 text-cyan-300 flex items-center justify-center pointer-events-auto cursor-pointer active:scale-95 transition-all',
-        attrs: { 'aria-pressed': String(isMuted) },
+        attrs: { 'aria-pressed': String(muted) },
         iconOptions: { id: 'battle-video-mute-icon', className: 'text-sm leading-none' }
       })}
-      <button id="battle-video-pip-toggle" type="button" aria-label="Play or pause the battle song" aria-pressed="false" class="absolute bottom-1 right-1 min-w-[44px] min-h-[44px] rounded-full bg-slate-900/90 hover:bg-slate-800 border-2 border-cyan-400/80 text-amber-300 shadow-[0_0_10px_rgba(6,182,212,0.4)] flex items-center justify-center pointer-events-auto cursor-pointer active:scale-95 transition-all">
-        ${renderIcon('play_arrow', { id: 'battle-video-pip-toggle-icon', className: 'text-xl text-amber-300', filled: true })}
-      </button>
     `;
-    const toggleBtn = document.getElementById('battle-video-pip-toggle');
-    if (toggleBtn) {
-      if (typeof toggleBtn.addEventListener === 'function') {
-        toggleBtn.addEventListener('click', togglePipPlayback);
-      } else {
-        toggleBtn.onclick = togglePipPlayback;
-      }
-    }
     const skipBtn = document.getElementById('battle-video-skip-btn');
     if (skipBtn) {
       const handleSkip = () => {
@@ -510,7 +560,7 @@ export const battleMediaController = {
     if (muteBtn) {
       const handleMute = () => {
         Sound.click();
-        setMuted(!isMuted);
+        setMuted(!isPipLocalMuted);
       };
       if (typeof muteBtn.addEventListener === 'function') {
         muteBtn.addEventListener('click', handleMute);
@@ -518,6 +568,9 @@ export const battleMediaController = {
         muteBtn.onclick = handleMute;
       }
     }
+    syncPipToggleIcon(false);
+    syncPipMuteButton();
+    syncMuteButtonUi();
 
     if (typeof onPosition === 'function') {
       onPosition();
@@ -533,7 +586,7 @@ export const battleMediaController = {
     // sound, or never load offline. The rhythm stands in only until the PiP
     // reports PLAYING (which stops it when unmuted), so the two never play
     // together; a paused/disabled music setting gets silence.
-    if ((isPipPlaying && !isMuted) || userPausedPip || !musicEnabled) {
+    if ((isPipPlaying && !isPipEffectivelyMuted()) || userPausedPip || !musicEnabled) {
       Sound.stopBattleRhythm();
     } else {
       Sound.startBattleRhythm();
@@ -545,7 +598,7 @@ export const battleMediaController = {
     musicEnabled = !musicEnabled;
     if (musicEnabled) {
       userPausedPip = false;
-      if (isPipMounted && !isMuted && battleVideoPlayer && typeof battleVideoPlayer.playVideo === 'function') {
+      if (isPipMounted && !isPipEffectivelyMuted() && battleVideoPlayer && typeof battleVideoPlayer.playVideo === 'function') {
         Sound.stopBattleRhythm();
         try { battleVideoPlayer.playVideo(); } catch (err) { ignoreExpectedError('battleMediaController.togglePlayVideo', err); }
         syncPipToggleIcon(true);
@@ -568,11 +621,12 @@ export const battleMediaController = {
   },
 
   togglePipPlayback,
+  togglePipMute,
   setMuted,
   syncIntroControls,
 
   isMuted() {
-    return isMuted;
+    return isPipEffectivelyMuted();
   },
 
   isMusicEnabled() {
@@ -587,11 +641,16 @@ export const battleMediaController = {
     return isPipPlaying;
   },
 
+  isPipEffectivelyMuted,
+
   teardown() {
     youtubeApiLoadAttemptId++;
     activeFallbackCallback = null;
     isBattleActive = false;
+    isPipLocalMuted = false;
     destroyBattleVideoPipDomAndPlayer();
+    syncPipToggleIcon(false);
+    syncPipMuteButton();
     Sound.stopBattleRhythm();
   },
 
@@ -601,7 +660,10 @@ export const battleMediaController = {
     isBattleActive = false;
     musicEnabled = true;
     userPausedPip = false;
+    isPipLocalMuted = false;
     destroyBattleVideoPipDomAndPlayer();
+    syncPipToggleIcon(false);
+    syncPipMuteButton();
     Sound.stopBattleRhythm();
   }
 };

@@ -339,6 +339,8 @@ const testFiles = [
   'scratch/verify_app_shell_landmarks.mjs',
   // Battle media controller (immediate start, YouTube PiP offline fallback, audio arbitration, victory teardown):
   'scratch/verify_battle_media_controller.mjs',
+  // Unified household creation and child personalization setup flow:
+  'scratch/verify_unified_household_personalization.mjs',
   // Centralized route manifest, History API & title sync, and compact mobile chrome:
   'scratch/verify_route_manifest_and_mobile_chrome.mjs',
   // Unified pet catalog resolution, Sanctuary roster live counts, and switch-modal unlock flows:
@@ -371,10 +373,14 @@ const testFiles = [
   'scratch/verify_pet_detail_xss.mjs',
   // SettingsTabPanel Kids section hero ID HTML attribute escaping:
   'scratch/verify_kids_settings_hero_id_escaping.mjs',
+  // Inline per-child heroIds assignment chips in Task Manager and store:
+  'scratch/verify_task_hero_assignment_chips.mjs',
   // Dino Workout live DOM updates, phase hydration, paused 3D remounts, tier-scaled circuit rewards & auto-advancing water breaks:
   'scratch/verify_dino_workout_live_dom_and_circuit.mjs',
   // Docs vs CI parity guard (AGENTS.md and CLAUDE.md stay aligned with ci.yml and functions/package.json):
   'scratch/verify_docs_ci_parity.mjs',
+  // Accessible battle PiP controls, mute sync, and live announcer captions (WCAG 2.2 SC 1.4.2, 1.2.1, 1.2.2, 4.1.2):
+  'scratch/test_battle_audio_a11y.mjs',
   // Asynchronous bedtime character sheet + scene_a/scene_b hydration & sessionId guards:
   'scratch/verify_bedtime_async_hydration.mjs',
 ];
