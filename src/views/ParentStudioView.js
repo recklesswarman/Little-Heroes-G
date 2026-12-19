@@ -1,5 +1,7 @@
 import { store } from '../state/store.js';
 import { Sound } from '../audio/sfx.js';
+import { sensorPermissionService } from '../services/sensorPermissionService.js';
+import { renderPermissionPrimerCard } from '../components/PermissionPrimerCard.js';
 import { escapeHtml } from '../utils/escapeHtml.js';
 import { safeImageUrl } from '../utils/safeImageUrl.js';
 import { PetSkeletalBodyCanvas, RUNWAY_POSES } from '../services/petSkeletalBodyService.js';
@@ -16,7 +18,7 @@ import {
   BIOME_PLACEMENT_PRESETS
 } from '../data/worldMapData.js';
 import { renderIcon, renderIconButton } from '../utils/icon.js';
-import { announceStatus } from '../utils/ariaControls.js';
+import { announceStatus, renderToggleGroup } from '../utils/ariaControls.js';
 
 function flashFeedback(id, text, { error = false, ms = 3500 } = {}) {
   announceStatus(text, { politeness: error ? 'assertive' : 'polite' });
@@ -167,6 +169,8 @@ let isRecordingVoice = false;
 let studioUploadedImageBase64 = null;
 let isChildEyePreviewOpen = false;
 let studioSpeechRecognition = null;
+let studioVoicePermissionMode = null; // null | 'primer' | 'denied' | 'not_found' | 'busy' | 'unsupported'
+let studioVoicePermissionError = null;
 
 // World Stash & 3D Landmark Studio State
 let studioWorldStashMode = 'landmark'; // 'landmark', 'mystery_stash'
@@ -469,6 +473,44 @@ export function renderParentStudioContent() {
               </button>
 
             </div>
+            ${studioVoicePermissionMode ? (() => {
+              if (studioVoicePermissionMode === 'primer') {
+                return renderPermissionPrimerCard({
+                  id: 'studio-voice-permission-card',
+                  mode: 'primer',
+                  badgeIcon: 'mic',
+                  title: 'Use Microphone to Dictate Ideas?',
+                  description: 'Speak your prop idea out loud to fill the prompt box. Your family audio stays private.',
+                  compact: true,
+                  primaryAction: {
+                    id: 'studio-voice-allow-btn',
+                    label: 'Allow Microphone',
+                    icon: 'mic'
+                  },
+                  secondaryAction: {
+                    id: 'studio-voice-type-btn',
+                    label: 'Type idea instead',
+                    icon: 'edit'
+                  }
+                });
+              }
+              const copy = studioVoicePermissionError || sensorPermissionService.getSensorErrorCopy(studioVoicePermissionMode, 'Microphone');
+              return renderPermissionPrimerCard({
+                id: 'studio-voice-permission-card',
+                mode: copy.kind,
+                badgeIcon: copy.kind === 'denied' ? 'mic_off' : 'shield',
+                title: copy.title,
+                description: copy.steps && copy.steps.length > 0 ? '' : copy.message,
+                steps: copy.steps || [],
+                compact: true,
+                primaryAction: copy.canRetry
+                  ? { id: 'studio-voice-retry-btn', label: 'Try Again', icon: 'refresh' }
+                  : { id: 'studio-voice-type-btn', label: 'Type idea instead', icon: 'edit' },
+                secondaryAction: copy.canRetry
+                  ? { id: 'studio-voice-type-btn', label: 'Type idea instead', icon: 'edit' }
+                  : null
+              });
+            })() : ''}
             ${studioGenerateError ? `
               <div role="alert" class="flex items-center justify-between gap-2 text-xs font-bold text-error bg-error/10 border border-error/30 rounded-xl px-3 py-2">
                 <span>${escapeHtml(studioGenerateError)}</span>
@@ -730,32 +772,37 @@ export function renderParentStudioContent() {
                 <!-- Lighting for 3D models -->
                 <div class="w-full p-2 bg-slate-800/60 rounded-xl border border-slate-700/60 flex items-center justify-between gap-2">
                   <span class="text-[10px] font-bold text-cyan-300 uppercase">Lighting:</span>
-                  <div class="flex items-center gap-1">
-                    ${Object.entries(LIGHTING_PRESETS).map(([key, p]) => `
-                      <button type="button" class="studio-lighting-btn px-2 py-1 min-h-[32px] rounded-lg text-[10px] font-black border ${studioLighting === key ? 'bg-amber-400 text-slate-950 border-amber-300' : 'bg-slate-900 text-slate-300 border-slate-700'}" data-lighting="${key}">${p.label}</button>
-                    `).join('')}
-                  </div>
+                  ${renderToggleGroup({
+                    ariaLabel: 'Studio lighting preset',
+                    className: 'flex items-center gap-1',
+                    items: Object.entries(LIGHTING_PRESETS).map(([key, p]) => ({
+                      pressed: studioLighting === key,
+                      className: `studio-lighting-btn px-2 py-1 min-h-[32px] rounded-lg text-[10px] font-black border ${studioLighting === key ? 'bg-amber-400 text-slate-950 border-amber-300' : 'bg-slate-900 text-slate-300 border-slate-700'}`,
+                      dataAttrs: { 'data-lighting': key },
+                      content: escapeHtml(p.label)
+                    }))
+                  })}
                 </div>
 
                 <!-- Superhero Dye Swatch -->
                 <div class="w-full p-2 bg-slate-800/60 rounded-xl border border-slate-700/60 flex items-center justify-between">
                   <span class="text-[10px] font-bold text-cyan-300 uppercase">Dye Color:</span>
-                  <div class="flex flex-wrap items-center gap-1">
-                    ${COLOR_DYES.map(dye => {
+                  ${renderToggleGroup({
+                    ariaLabel: 'Hero gear dye color',
+                    className: 'flex flex-wrap items-center gap-1',
+                    items: COLOR_DYES.map((dye) => {
                       const isDyeActive = studioSelectedDye === dye.hex;
-                      return `
-                      <button 
-                        type="button"
-                        class="studio-dye-btn w-5 h-5 rounded-full border transition-transform hover:scale-115 active:scale-95 shadow-sm flex items-center justify-center ${isDyeActive ? 'border-white ring-2 ring-cyan-400 scale-110' : 'border-white/30'}"
-                        style="background-color: ${dye.hex};"
-                        data-hex="${dye.hex}"
-                        title="${dye.name}"
-                      >
-                        ${isDyeActive ? '<span class="text-white text-[8px] font-black">✓</span>' : ''}
-                      </button>
-                      `;
-                    }).join('')}
-                  </div>
+                      return {
+                        pressed: isDyeActive,
+                        className: `studio-dye-btn w-5 h-5 rounded-full border transition-transform hover:scale-115 active:scale-95 shadow-sm flex items-center justify-center ${isDyeActive ? 'border-white ring-2 ring-cyan-400 scale-110' : 'border-white/30'}`,
+                        style: `background-color: ${dye.hex};`,
+                        dataAttrs: { 'data-hex': dye.hex },
+                        ariaLabel: `${dye.name} dye color`,
+                        title: dye.name,
+                        content: isDyeActive ? '<span class="text-white text-[8px] font-black" aria-hidden="true">✓</span>' : ''
+                      };
+                    })
+                  })}
                 </div>
 
                 <!-- Poses -->
@@ -2332,13 +2379,15 @@ export function attachParentStudioListeners() {
           activeStudioCanvasInstance.setGearColor(studioSelectedSocket, hex);
         }
         document.querySelectorAll('.studio-dye-btn').forEach(b => {
-          b.classList.remove('border-white', 'ring-2', 'ring-amber-400', 'scale-110');
+          b.setAttribute('aria-pressed', 'false');
+          b.classList.remove('border-white', 'ring-2', 'ring-cyan-400', 'ring-amber-400', 'scale-110');
           b.classList.add('border-white/30');
           b.innerHTML = '';
         });
+        btn.setAttribute('aria-pressed', 'true');
         btn.classList.remove('border-white/30');
         btn.classList.add('border-white', 'ring-2', 'ring-amber-400', 'scale-110');
-        btn.innerHTML = '<span class="text-white text-[10px] font-black drop-shadow-sm">✓</span>';
+        btn.innerHTML = '<span class="text-white text-[10px] font-black drop-shadow-sm" aria-hidden="true">✓</span>';
       });
     });
 
@@ -2888,6 +2937,65 @@ export function attachParentStudioListeners() {
     });
 
     // Say the idea out loud (button only exists when the browser supports it).
+    function startStudioVoiceRecognition() {
+      const Rec = typeof window !== 'undefined' ? (window.SpeechRecognition || window.webkitSpeechRecognition) : null;
+      if (!Rec) {
+        studioVoicePermissionMode = 'unsupported';
+        studioVoicePermissionError = sensorPermissionService.getSensorErrorCopy('unsupported', 'Microphone');
+        isRecordingVoice = false;
+        store.notify();
+        return;
+      }
+      studioVoicePermissionMode = null;
+      studioVoicePermissionError = null;
+      const rec = new Rec();
+      studioSpeechRecognition = rec;
+      rec.lang = 'en-US';
+      rec.interimResults = false;
+      rec.maxAlternatives = 1;
+      rec.onstart = () => {
+        sensorPermissionService.recordGrant('microphone');
+      };
+      rec.onresult = (ev) => {
+        sensorPermissionService.recordGrant('microphone');
+        const text = ev.results?.[0]?.[0]?.transcript;
+        if (text) studioPromptText = text.trim().slice(0, 200);
+      };
+      rec.onend = () => {
+        isRecordingVoice = false;
+        studioSpeechRecognition = null;
+        store.notify();
+      };
+      rec.onerror = (ev) => {
+        isRecordingVoice = false;
+        studioSpeechRecognition = null;
+        const errCode = String(ev?.error || '').toLowerCase();
+        if (errCode && errCode !== 'no-speech' && errCode !== 'aborted') {
+          const classified = sensorPermissionService.classifySensorError(errCode, 'Microphone');
+          if (classified.kind === 'denied') {
+            sensorPermissionService.recordDenial('microphone');
+          }
+          studioVoicePermissionMode = classified.kind;
+          studioVoicePermissionError = classified;
+        }
+        store.notify();
+      };
+      isRecordingVoice = true;
+      try {
+        rec.start();
+      } catch (err) {
+        isRecordingVoice = false;
+        studioSpeechRecognition = null;
+        const classified = sensorPermissionService.classifySensorError(err, 'Microphone');
+        if (classified.kind === 'denied') {
+          sensorPermissionService.recordDenial('microphone');
+        }
+        studioVoicePermissionMode = classified.kind;
+        studioVoicePermissionError = classified;
+      }
+      store.notify();
+    }
+
     document.getElementById('studio-voice-mic-btn')?.addEventListener('click', () => {
       const Rec = window.SpeechRecognition || window.webkitSpeechRecognition;
       if (!Rec) return;
@@ -2895,20 +3003,43 @@ export function attachParentStudioListeners() {
         try { studioSpeechRecognition.stop(); } catch { /* ignore */ }
         return;
       }
-      const rec = new Rec();
-      studioSpeechRecognition = rec;
-      rec.lang = 'en-US';
-      rec.interimResults = false;
-      rec.maxAlternatives = 1;
-      rec.onresult = (ev) => {
-        const text = ev.results?.[0]?.[0]?.transcript;
-        if (text) studioPromptText = text.trim().slice(0, 200);
-      };
-      rec.onend = () => { isRecordingVoice = false; studioSpeechRecognition = null; store.notify(); };
-      rec.onerror = () => { isRecordingVoice = false; studioSpeechRecognition = null; store.notify(); };
-      isRecordingVoice = true;
-      try { rec.start(); } catch { isRecordingVoice = false; }
+      sensorPermissionService.queryPermission('microphone').then((permState) => {
+        if (permState === 'granted') {
+          startStudioVoiceRecognition();
+          return;
+        }
+        if (permState === 'prompt') {
+          studioVoicePermissionMode = 'primer';
+          studioVoicePermissionError = null;
+          store.notify();
+          return;
+        }
+        studioVoicePermissionMode = permState;
+        studioVoicePermissionError = sensorPermissionService.getSensorErrorCopy(permState, 'Microphone');
+        store.notify();
+      }).catch(() => {
+        studioVoicePermissionMode = 'primer';
+        studioVoicePermissionError = null;
+        store.notify();
+      });
+    });
+
+    document.getElementById('studio-voice-allow-btn')?.addEventListener('click', () => {
+      // Runs directly inside click handler to preserve user-gesture activation on Safari/mobile.
+      startStudioVoiceRecognition();
+    });
+
+    document.getElementById('studio-voice-retry-btn')?.addEventListener('click', () => {
+      // Runs directly inside click handler to preserve user-gesture activation on Safari/mobile.
+      startStudioVoiceRecognition();
+    });
+
+    document.getElementById('studio-voice-type-btn')?.addEventListener('click', () => {
+      studioVoicePermissionMode = null;
+      studioVoicePermissionError = null;
+      Sound.click();
       store.notify();
+      document.getElementById('studio-ai-prompt')?.focus?.();
     });
 
     document.querySelectorAll('.studio-lighting-btn').forEach(btn => {
