@@ -19,6 +19,9 @@ globalThis.window.dispatchEvent = (evt) => { (listeners[evt.type] || []).forEach
 globalThis.window.addEventListener('bedtime-story-word', (e) => words.push([e.detail.index, e.detail.word]));
 
 const audios = [];
+const wavFetches = [];
+const createdUrls = [];
+const revokedUrls = [];
 let playResult = () => Promise.resolve();
 class FakeAudio {
   constructor(src) {
@@ -34,10 +37,26 @@ class FakeAudio {
   pause() { this.paused = true; }
 }
 globalThis.Audio = FakeAudio;
+globalThis.fetch = async (url, init) => {
+  wavFetches.push({ url, headers: init?.headers || {} });
+  return { ok: true, status: 200, blob: async () => new Blob([new Uint8Array([82, 73, 70, 70])], { type: 'audio/wav' }) };
+};
+let blobSeq = 0;
+URL.createObjectURL = () => {
+  const url = `blob:kokoro-test-${++blobSeq}`;
+  createdUrls.push(url);
+  return url;
+};
+URL.revokeObjectURL = (url) => { revokedUrls.push(url); };
 
 const story = await import('../src/services/storyAudioService.js');
 const hype = await import('../src/services/battleHypeAudioService.js');
-const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
+const waitFor = async (predicate, timeoutMs = 1000) => {
+  const deadline = Date.now() + timeoutMs;
+  while (!predicate() && Date.now() < deadline) {
+    await new Promise((resolve) => setTimeout(resolve, 5));
+  }
+};
 
 const readyFetch = (id, extra = {}) => async (url, init) => {
   readyFetch.calls.push({ url, body: JSON.parse(init.body), headers: init.headers, hasSignal: Boolean(init.signal) });
@@ -59,16 +78,22 @@ await test('requests keep the same route, headers, timeout signal and voice fiel
   assert.ok(s.hasSignal && h.hasSignal, 'requests carry the 15 s timeout signal');
 });
 
-await test('story: plays the clip, follows the words, ends with onEnded and a cleared highlight', async () => {
+await test('story: plays the clip via authenticated fetch + object URL, follows the words, ends with onEnded and a cleared highlight', async () => {
   story._resetStoryAudio();
   audios.length = 0;
+  wavFetches.length = 0;
+  revokedUrls.length = 0;
   words.length = 0;
   const fetchImpl = readyFetch('c'.repeat(24), { words: [['Once', 0.1, 0.3], ['upon', 0.3, 0.6]], duration: 1 });
   await story.prepareStoryAudio('Once upon', { fetchImpl });
   let ended = 0;
   assert.equal(story.playStoryAudio('Once upon', { onEnded: () => ended++, rate: 0.94 }), true);
+  await waitFor(() => audios.length >= 1);
+  assert.equal(wavFetches.length, 1);
+  assert.ok(wavFetches[0].url.endsWith(`/api/local/story-audio/${'c'.repeat(24)}.wav`));
+  assert.ok(!wavFetches[0].url.includes('?'), 'never leaks credentials in query strings');
   const audio = audios[0];
-  assert.ok(audio.src.endsWith(`/api/local/story-audio/${'c'.repeat(24)}.wav`));
+  assert.ok(audio.src.startsWith('blob:kokoro-test-'), 'Audio receives object URL from authenticated fetch');
   assert.equal(audio.preservesPitch, true);
   assert.equal(audio.playbackRate, 1);
   audio.currentTime = 0.35;
@@ -78,6 +103,7 @@ await test('story: plays the clip, follows the words, ends with onEnded and a cl
   audio.fire('ended');
   audio.fire('error');
   assert.equal(ended, 1, 'onEnded runs once');
+  assert.equal(revokedUrls.at(-1), audio.src, 'object URL is revoked when playback finishes');
   assert.deepEqual(words.at(-1), [-1, '']);
   assert.equal(story.playStoryAudio('not ready yet'), false, 'falls back when the clip is not ready');
 });
@@ -87,10 +113,11 @@ await test('story: stopping clears the highlight without calling onEnded', async
   words.length = 0;
   let ended = 0;
   assert.equal(story.playStoryAudio('Once upon', { onEnded: () => ended++ }), true);
+  await waitFor(() => audios.length >= 1);
   story.stopStoryAudio();
   assert.equal(audios[0].paused, true);
   audios[0].fire('ended');
-  await tick();
+  await new Promise((resolve) => setTimeout(resolve, 10));
   assert.equal(ended, 0);
   assert.deepEqual(words, [[-1, '']]);
 });
@@ -98,24 +125,27 @@ await test('story: stopping clears the highlight without calling onEnded', async
 await test('hype: onStart after play starts, onEnded on end, error or a refused play', async () => {
   hype._resetHypeAudio();
   audios.length = 0;
+  wavFetches.length = 0;
   await hype.prepareHypeAudio('Boom!', { fetchImpl: readyFetch('d'.repeat(24)) });
   const events = [];
   assert.equal(hype.playHypeAudio('Boom!', { onStart: () => events.push('start'), onEnded: () => events.push('end') }), true);
-  assert.ok(audios[0].src.endsWith(`/api/local/story-audio/${'d'.repeat(24)}.wav`));
-  await tick();
+  await waitFor(() => audios.length >= 1 && events.includes('start'));
+  assert.ok(wavFetches[0].url.endsWith(`/api/local/story-audio/${'d'.repeat(24)}.wav`));
+  assert.ok(audios[0].src.startsWith('blob:kokoro-test-'));
   audios[0].fire('ended');
   assert.deepEqual(events, ['start', 'end']);
 
   playResult = () => Promise.reject(new Error('autoplay blocked'));
   events.length = 0;
   assert.equal(hype.playHypeAudio('Boom!', { onStart: () => events.push('start'), onEnded: () => events.push('end') }), true);
-  await tick();
+  await waitFor(() => events.includes('end'));
   assert.deepEqual(events, ['end'], 'a refused play ends the line so the PiP song is restored');
   playResult = () => Promise.resolve();
 
   events.length = 0;
   playResult = () => undefined; // older browsers: play() returns nothing
   assert.equal(hype.playHypeAudio('Boom!', { onStart: () => events.push('start') }), true);
+  await waitFor(() => events.includes('start'));
   assert.deepEqual(events, ['start']);
   playResult = () => Promise.resolve();
   assert.equal(hype.playHypeAudio('Quiet line'), false);
@@ -125,6 +155,7 @@ await test('story and hype clients are separate: stopping one leaves the other p
   audios.length = 0;
   assert.equal(story.playStoryAudio('Once upon'), true);
   assert.equal(hype.playHypeAudio('Boom!'), true);
+  await waitFor(() => audios.length >= 2);
   const [storyAudio, hypeAudio] = audios;
   hype.stopHypeAudio();
   assert.equal(hypeAudio.paused, true);
@@ -169,10 +200,15 @@ await test('kokoroAudioClient: per-call voice override, constructor fallback, an
 
   // Playback selects the exact (voice, text) audio clip
   audios.length = 0;
+  wavFetches.length = 0;
   assert.equal(client.play('Hello hero', { voice: 'bm_george' }), true);
-  assert.ok(audios[0].src.endsWith(`/api/local/story-audio/${'1'.repeat(24)}.wav`));
+  await waitFor(() => audios.length >= 1);
+  assert.ok(wavFetches[0].url.endsWith(`/api/local/story-audio/${'1'.repeat(24)}.wav`));
+  assert.ok(audios[0].src.startsWith('blob:kokoro-test-'));
   assert.equal(client.play('Hello hero'), true);
-  assert.ok(audios[1].src.endsWith(`/api/local/story-audio/${'2'.repeat(24)}.wav`));
+  await waitFor(() => audios.length >= 2);
+  assert.ok(wavFetches[1].url.endsWith(`/api/local/story-audio/${'2'.repeat(24)}.wav`));
+  assert.ok(audios[1].src.startsWith('blob:kokoro-test-'));
   client.stop();
 });
 
@@ -213,8 +249,11 @@ await test('storyAudioService: prepare/ready/play/speakStoryChapter pass mapped 
   assert.equal(story.readyStoryAudio('Starlight chapter', { petId: '23' })?.id, 'e'.repeat(24), 'numeric id 23 normalizes to barnaby');
   assert.equal(story.readyStoryAudio('Starlight chapter', { petId: 'luna' }), null, 'different narrator voice is isolated');
   assert.equal(story.playStoryAudio('Starlight chapter', { petId: 'luna' }), false, 'does not play cached audio from another voice');
+  wavFetches.length = 0;
   assert.equal(story.playStoryAudio('Starlight chapter', { petId: 'barnaby' }), true);
-  assert.ok(audios[0].src.endsWith(`/api/local/story-audio/${'e'.repeat(24)}.wav`));
+  await waitFor(() => audios.length >= 1);
+  assert.ok(wavFetches[0].url.endsWith(`/api/local/story-audio/${'e'.repeat(24)}.wav`));
+  assert.ok(audios[0].src.startsWith('blob:kokoro-test-'));
   story.stopStoryAudio();
 
   // speakStoryChapter uses Kokoro when the exact narrator voice is cached
@@ -230,7 +269,7 @@ await test('storyAudioService: prepare/ready/play/speakStoryChapter pass mapped 
   };
   try {
     assert.equal(story.speakStoryChapter('Starlight chapter', 'luna', null, { rate: 0.94 }), 'voice');
-    await tick();
+    await waitFor(() => speakFetchCalls.length >= 1 && story.readyStoryAudio('Starlight chapter', { petId: 'luna' })?.id === '9'.repeat(24));
     assert.deepEqual(speakFetchCalls[0], { text: 'Starlight chapter', voice: 'af_heart' });
     assert.equal(story.readyStoryAudio('Starlight chapter', { petId: 'luna' })?.id, '9'.repeat(24));
   } finally {

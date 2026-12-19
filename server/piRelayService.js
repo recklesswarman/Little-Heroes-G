@@ -62,6 +62,7 @@ function audioType(req) {
 // of it, on top of the per-IP limit in server.js.
 const RELAY_BUDGET_PER_HOUR = 300;
 const RELAY_MAX_CONCURRENT = 2;
+const STORY_AUDIO_HOUSEHOLD_BUDGET_PER_HOUR = 120;
 
 export function createPiRelayHandlers({ env = process.env, fetchImpl = globalThis.fetch, now = () => Date.now(), logger = null } = {}) {
   const cfg = () => getPiRelayConfig(env);
@@ -69,9 +70,19 @@ export function createPiRelayHandlers({ env = process.env, fetchImpl = globalThi
   let windowStart = now();
   let usedThisHour = 0;
   let inFlight = 0;
-  function takeSlot() {
-    if (now() - windowStart > 3600000) { windowStart = now(); usedThisHour = 0; }
+  const storyAudioUsedByHousehold = new Map();
+  function takeSlot(householdCode = '') {
+    if (now() - windowStart > 3600000) {
+      windowStart = now();
+      usedThisHour = 0;
+      storyAudioUsedByHousehold.clear();
+    }
     if (usedThisHour >= RELAY_BUDGET_PER_HOUR || inFlight >= RELAY_MAX_CONCURRENT) return false;
+    if (householdCode) {
+      const usedForHousehold = storyAudioUsedByHousehold.get(householdCode) || 0;
+      if (usedForHousehold >= STORY_AUDIO_HOUSEHOLD_BUDGET_PER_HOUR) return false;
+      storyAudioUsedByHousehold.set(householdCode, usedForHousehold + 1);
+    }
     usedThisHour++; inFlight++;
     return true;
   }
@@ -152,8 +163,9 @@ export function createPiRelayHandlers({ env = process.env, fetchImpl = globalThi
     return res.json({ text: out.text });
   }
 
-  // Kokoro bedtime story audio (server/storyAudioService.js on the Pi). Asking is cheap (no slot);
-  // fetching the audio file takes one.
+  // Kokoro bedtime story audio (server/storyAudioService.js on the Pi). Both queuing a render
+  // and fetching the audio file take a slot so even authenticated callers cannot queue unbounded
+  // Kokoro background work on the Pi.
   async function handleStoryAudio(req, res) {
     res.setHeader('Cache-Control', 'no-store');
     const c = cfg();
@@ -161,6 +173,8 @@ export function createPiRelayHandlers({ env = process.env, fetchImpl = globalThi
     const voice = typeof req.body?.voice === 'string' ? req.body.voice : undefined;
     if (!c) return res.json({ status: 'off' });
     if (!text.trim() || text.length > STORY_AUDIO_MAX_CHARS) return res.status(400).json({ status: 'bad' });
+    const householdCode = typeof req.householdAuth?.householdCode === 'string' ? req.householdAuth.householdCode : '';
+    if (!takeSlot(householdCode)) return res.status(429).json({ status: 'off', error: 'Busy', fallback: 'web-speech' });
     try {
       const { res: up, data } = await relayFetch(c, '/story-audio', {
         method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text, voice })
@@ -172,6 +186,8 @@ export function createPiRelayHandlers({ env = process.env, fetchImpl = globalThi
       return res.status(status === 'rendering' ? 202 : 200).json({ status, id, words: Array.isArray(out.words) ? out.words : undefined, duration: Number(out.duration) || undefined });
     } catch {
       return res.json({ status: 'off' });
+    } finally {
+      releaseSlot();
     }
   }
 
