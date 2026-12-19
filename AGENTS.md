@@ -179,6 +179,12 @@ node scratch/verify_cloudflare_worker_origin.mjs
 - Self-hosted (Pi) jobs never run for pull requests.
 - Local check (also part of `npm test`): `node scratch/verify_workflow_permissions.mjs`.
 
+## Raspberry Pi Atomic Releases, Rollback & Voice Pinning
+
+- `.github/workflows/deploy-pi.yml` passes `DEPLOY_SHA: ${{ github.sha }}` and runs `scripts/pi/update-little-heroes.sh` directly from `${{ github.sha }}` via `git show`. Releases are built in isolated `~/apps/little-heroes/releases/<sha>` directories (migrating legacy in-place checkouts to `~/apps/little-heroes/repo` on first run), swapped atomically onto `~/apps/little-heroes/current` via `mv -Tf`, health-checked on `/healthz` with automatic rollback + ntfy alerting on failure, and pruned to the 3 most recent releases.
+- `scripts/pi/setup-voice-extras.sh` installs pinned Python packages (`scripts/pi/voice-extras/requirements.txt`), a SHA-pinned `useful-moonshine-onnx` commit, verifies Kokoro model files against `scripts/pi/voice-extras/SHA256SUMS`, and writes progress/exit status to `~/apps/voice-extras/setup.status` (with ntfy failure alerts from `scripts/pi/install-extras.sh`).
+- Local check (also part of `npm test`): `node scratch/verify_pi_atomic_releases.mjs`.
+
 ## Household Codes (no shared default)
 
 - A device with no household code has **no household**: it never gets a default code and never joins, syncs to or links to one. With local heroes/progress it runs local-only (`syncCode` is `''`); otherwise it shows the sign-in wall, or the create-or-join choice for a signed-in parent. It reaches the cloud only after the parent creates a household (fresh `HERO-XXXXXXXX` from `generateHouseholdCode()`) or joins one by code.
