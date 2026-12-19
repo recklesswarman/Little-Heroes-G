@@ -21,6 +21,7 @@ const testFiles = [
   'scratch/verify_toothbrush_revamp.js',
   'scratch/verify_battle_duration_and_hygiene_reminders.js',
   'scratch/verify_xss_escaping.js',
+  'scratch/verify_hero_hq_xss.mjs',
   'scratch/verify_single_notify_per_action.js',
   'scratch/verify_waypoint_breadcrumb_cleared_on_abandon.js',
   'scratch/verify_waypoint_breadcrumb_survives_retry.js',
