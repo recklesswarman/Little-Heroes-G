@@ -9,6 +9,7 @@
 
 import { store } from '../state/store.js';
 import { preloadStoryEngineHelpers, storyEngineHelpersReady } from '../state/storeCatalogs.js';
+import { createResumeSyncHandler } from './resumeSyncCoordinator.js';
 import { reportError } from './telemetryService.js';
 import { markPerformance, measurePerformance, queueRumEvent, queueRumMetric } from '../utils/rumQueue.js';
 
@@ -44,6 +45,14 @@ function wireSyncLifecycleListeners(firestoreSync) {
   if (listenersWired || typeof window === 'undefined' || typeof document === 'undefined') return;
   listenersWired = true;
 
+  const handleCoalescedResumeSync = createResumeSyncHandler({
+    getState: () => store.getState(),
+    syncNow: (opts) => firestoreSync.syncNow(opts).catch((err) => {
+      reportError(err, { service: 'cloudBootstrap', op: 'firestoreSync.syncNow', trigger: opts?.trigger || 'resume' });
+      return null;
+    })
+  });
+
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'hidden') {
       if (!store.getState().isPreviewMode) {
@@ -51,8 +60,8 @@ function wireSyncLifecycleListeners(firestoreSync) {
       }
       return;
     }
-    if (document.visibilityState === 'visible' && store.getState().isHouseholdConfigured && !store.getState().isPreviewMode) {
-      firestoreSync.syncNow().catch((err) => reportError(err, { service: 'cloudBootstrap', op: 'firestoreSync.syncNow', trigger: 'visibilitychange' }));
+    if (document.visibilityState === 'visible') {
+      handleCoalescedResumeSync('visibilitychange');
     }
   });
 
@@ -63,17 +72,11 @@ function wireSyncLifecycleListeners(firestoreSync) {
   });
 
   window.addEventListener('focus', () => {
-    if (store.getState().isHouseholdConfigured && !store.getState().isPreviewMode) {
-      firestoreSync.syncNow().catch((err) => reportError(err, { service: 'cloudBootstrap', op: 'firestoreSync.syncNow', trigger: 'focus' }));
-    }
+    handleCoalescedResumeSync('focus');
   });
 
   window.addEventListener('online', () => {
-    const code = store.getState().household.syncCode;
-    if (store.getState().isHouseholdConfigured && code && !store.getState().isPreviewMode) {
-      firestoreSync.startSync(code);
-      firestoreSync.syncNow().catch((err) => reportError(err, { service: 'cloudBootstrap', op: 'firestoreSync.syncNow', trigger: 'online' }));
-    }
+    handleCoalescedResumeSync('online');
   });
 }
 
