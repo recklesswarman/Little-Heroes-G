@@ -23,7 +23,7 @@
     "prepare": "node scripts/install-git-hooks.mjs"
   },
   "dependencies": {
-    "@dicebear/adventurer": "^9.4.2",
+    "@dicebear/adventurer": "^9.4.3",
     "@dicebear/big-smile": "^9.4.3",
     "@dicebear/bottts": "^9.4.3",
     "@dicebear/core": "^9.4.2",
