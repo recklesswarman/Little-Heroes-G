@@ -245,7 +245,7 @@ function _renderAppInternal({ isViewChange = false, deferRouteFocus = false } = 
   // Centralized leave-view cleanup: whenever the canonical view changes,
   // tear down timers, microphones, speech audio, and active mini-games for the
   // outgoing screen (covers world_map, dance_party, math_lab, letter_sounds,
-  // battle, dino_workout, and pet_sanctuary).
+  // battle, dino_workout, pet_sanctuary, and hero_hq).
   const canonicalActiveView = resolveCanonicalView(activeView);
   if (lastCanonicalView && lastCanonicalView !== canonicalActiveView) {
     abandonViewSession(lastCanonicalView);
