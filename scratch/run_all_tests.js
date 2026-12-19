@@ -365,6 +365,8 @@ const testFiles = [
   'scratch/verify_pet_detail_xss.mjs',
   // SettingsTabPanel Kids section hero ID HTML attribute escaping:
   'scratch/verify_kids_settings_hero_id_escaping.mjs',
+  // Dino Workout live DOM updates, phase hydration, paused 3D remounts, tier-scaled circuit rewards & auto-advancing water breaks:
+  'scratch/verify_dino_workout_live_dom_and_circuit.mjs',
 ];
 
 const TIMEOUT_MS = 180000;
