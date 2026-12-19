@@ -6,6 +6,8 @@
  * sensor requests across Toothbrush Battle and Chore Photo Proof.
  */
 
+import { ignoreExpectedError } from './telemetryService.js';
+
 const STORAGE_KEY = 'little_heroes_sensor_grants_v1';
 
 const memoryStates = {
@@ -35,8 +37,8 @@ function writeStoredGrant(kind, value) {
       delete current[kind];
     }
     localStorage.setItem(STORAGE_KEY, JSON.stringify(current));
-  } catch {
-    // Ignore storage quota or private-mode errors
+  } catch (err) {
+    ignoreExpectedError('sensor_permission_write_storage', err);
   }
 }
 
@@ -190,9 +192,10 @@ async function queryPermission(kind = 'camera') {
         }
         return state;
       }
-    } catch {
+    } catch (err) {
       // Safari / Firefox may throw TypeError for 'camera' or 'microphone' descriptors;
       // fall through to safe cached fallback below.
+      ignoreExpectedError('sensor_permission_query_fallback', err);
     }
   }
 
@@ -243,8 +246,8 @@ function resetCache() {
     if (typeof localStorage !== 'undefined' && localStorage) {
       localStorage.removeItem(STORAGE_KEY);
     }
-  } catch {
-    // Ignore
+  } catch (err) {
+    ignoreExpectedError('sensor_permission_reset_storage', err);
   }
 }
 

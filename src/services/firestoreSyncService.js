@@ -15,6 +15,7 @@ import { walletService } from "./walletService.js";
 import { ledgerClient } from "./ledgerClient.js";
 import { domainSyncService, isSplitHousehold, DOMAIN_STATE_KEY_SET } from "./domainSyncService.js";
 import { stripStoryImages, stripHeroStoryImages } from "../../shared/domainSync.js";
+import { reportError, ignoreExpectedError } from "./telemetryService.js";
 import { sendThrottledOpsAlert } from "./parentNotifyService.js";
 import { streamLifecycleMonitor } from "./streamLifecycleMonitor.js";
 import { usableHouseholdCode, isRetiredSharedHouseholdCode } from "../utils/householdHeuristics.js";
@@ -32,6 +33,8 @@ const ALWAYS_PUSHED_DOMAINS = Object.freeze(['tasks', 'habits']);
 const LOCAL_ONLY_STATE_KEYS = new Set([
   'isAuthenticated',
   'isAuthReady',
+  'isPreviewMode',
+  'previewSignUpPrompt',
   'householdSetupStep',
   'activeView',
   'previousView',
@@ -200,8 +203,8 @@ export function isQuotaExhaustedGlobal() {
       }
       localStorage.removeItem(QUOTA_EXHAUSTED_KEY);
     }
-  } catch {
-    // Ignore storage errors
+  } catch (err) {
+    ignoreExpectedError('quota_storage_read', err);
   }
   return false;
 }
@@ -216,8 +219,8 @@ export function markQuotaExhaustedGlobal(cooldownMs) {
     const until = Date.now() + duration;
     localStorage.setItem(QUOTA_EXHAUSTED_KEY, String(until));
     console.info(`🛡️ Firestore write quota protected until ${new Date(until).toLocaleTimeString()}. Using local-first storage.`);
-  } catch {
-    // Ignore storage errors
+  } catch (err) {
+    ignoreExpectedError('quota_storage_write', err);
   }
 }
 
@@ -377,8 +380,8 @@ class FirestoreSyncService {
         const remaining = Number(raw) - Date.now();
         if (remaining > 0) delay = remaining + 50;
       }
-    } catch {
-      // ignore storage errors
+    } catch (err) {
+      ignoreExpectedError('quota_retry_storage_read', err);
     }
     this.quotaRetryTimer = setTimeout(() => {
       this.quotaRetryTimer = null;
@@ -452,13 +455,13 @@ class FirestoreSyncService {
         errorCode,
         cooldownMs
       }));
-    } catch {
-      // non-blocking telemetry
+    } catch (logErr) {
+      ignoreExpectedError('firestore_quota_cooldown_log', logErr);
     }
     // Never put the household code in an alert: it is the join credential, and ntfy shows it on lock screens.
     sendThrottledOpsAlert('firestore_quota_cooldown', {
       title: `${errorCode}, ${Math.round(cooldownMs / 1000)}s cooldown`
-    }).catch(() => {});
+    }).catch((alertErr) => ignoreExpectedError('firestore_quota_cooldown_alert', alertErr));
 
     try {
       const state = store.getState();
@@ -466,8 +469,8 @@ class FirestoreSyncService {
         state.household.lastSync = "Live Read-Only (Write Quota Paused)";
         store.notify();
       }
-    } catch {
-      // store update fallback
+    } catch (err) {
+      ignoreExpectedError('quota_store_notify_fallback', err);
     }
   }
 
@@ -583,7 +586,7 @@ class FirestoreSyncService {
 
           // Slide the persistent link window forward (RFC 6749 Section 6)
           if (!this.isQuotaExhausted()) {
-            persistentLink.slideWindow().catch(() => {});
+            persistentLink.slideWindow().catch((err) => reportError(err, { service: 'firestoreSyncService', op: 'persistentLink.slideWindow.snapshot' }));
           }
 
           if (isFirstSnapshot) {
@@ -750,9 +753,9 @@ class FirestoreSyncService {
         [`devices.${this.deviceId}.name`]: this.getDeviceName(),
         [`devices.${this.deviceId}.deviceId`]: this.deviceId,
         revokedDeviceIds: arrayRemove(this.deviceId)
-      }).catch(() => {});
-    } catch {
-      // Ignore updateDoc error if write fails; read subscription still proceeds
+      }).catch((err) => ignoreExpectedError('initial_join_doc_not_found', err));
+    } catch (err) {
+      ignoreExpectedError('initial_join_update_doc', err);
     }
 
     this.stopSync();
@@ -940,6 +943,60 @@ class FirestoreSyncService {
             hazardRotationQueue: Array.isArray(h.hazardRotationQueue) ? [...h.hazardRotationQueue] : [],
             lastHazardId: h.lastHazardId || null,
             flawlessZonesBest: Number(h.flawlessZonesBest) || 0,
+            worldMapProgress: (h.worldMapProgress && typeof h.worldMapProgress === 'object' && !Array.isArray(h.worldMapProgress))
+              ? {
+                  discoveredSecrets: Array.isArray(h.worldMapProgress.discoveredSecrets) ? [...h.worldMapProgress.discoveredSecrets] : [],
+                  unlockedChestIds: Array.isArray(h.worldMapProgress.unlockedChestIds) ? [...h.worldMapProgress.unlockedChestIds] : [],
+                  claimedLandmarkIds: Array.isArray(h.worldMapProgress.claimedLandmarkIds) ? [...h.worldMapProgress.claimedLandmarkIds] : [],
+                  landmarkInteractionCounts: (h.worldMapProgress.landmarkInteractionCounts && typeof h.worldMapProgress.landmarkInteractionCounts === 'object')
+                    ? { ...h.worldMapProgress.landmarkInteractionCounts }
+                    : {},
+                  season: h.worldMapProgress.season || 'auto',
+                  islandTimeOverride: h.worldMapProgress.islandTimeOverride ?? null,
+                  bedtimeLullabyActive: Boolean(h.worldMapProgress.bedtimeLullabyActive),
+                  toyBoxInteractions: (h.worldMapProgress.toyBoxInteractions && typeof h.worldMapProgress.toyBoxInteractions === 'object')
+                    ? {
+                        applesHarvested: Number(h.worldMapProgress.toyBoxInteractions.applesHarvested) || 0,
+                        waterfallSplashes: Number(h.worldMapProgress.toyBoxInteractions.waterfallSplashes) || 0,
+                        chimesPlayed: Number(h.worldMapProgress.toyBoxInteractions.chimesPlayed) || 0
+                      }
+                    : { applesHarvested: 0, waterfallSplashes: 0, chimesPlayed: 0 }
+                }
+              : {
+                  discoveredSecrets: [],
+                  unlockedChestIds: [],
+                  claimedLandmarkIds: [],
+                  landmarkInteractionCounts: {},
+                  season: 'auto',
+                  islandTimeOverride: null,
+                  bedtimeLullabyActive: false,
+                  toyBoxInteractions: { applesHarvested: 0, waterfallSplashes: 0, chimesPlayed: 0 }
+                },
+            heroHQ: (h.heroHQ && typeof h.heroHQ === 'object' && !Array.isArray(h.heroHQ))
+              ? {
+                  themeId: h.heroHQ.themeId || 'dino_treehouse',
+                  isNightMode: Boolean(h.heroHQ.isNightMode),
+                  equippedFurniture: (h.heroHQ.equippedFurniture && typeof h.heroHQ.equippedFurniture === 'object')
+                    ? { ...h.heroHQ.equippedFurniture }
+                    : {},
+                  unlockedFurnitureIds: Array.isArray(h.heroHQ.unlockedFurnitureIds) ? [...h.heroHQ.unlockedFurnitureIds] : [],
+                  featuredTrophyIds: Array.isArray(h.heroHQ.featuredTrophyIds)
+                    ? [...h.heroHQ.featuredTrophyIds]
+                    : (Array.isArray(h.featuredTrophyIds) ? [...h.featuredTrophyIds] : ['rookie_hero_crest'])
+                }
+              : {
+                  themeId: 'dino_treehouse',
+                  isNightMode: false,
+                  equippedFurniture: {},
+                  unlockedFurnitureIds: [],
+                  featuredTrophyIds: Array.isArray(h.featuredTrophyIds) ? [...h.featuredTrophyIds] : ['rookie_hero_crest']
+                },
+            activeExpeditions: Array.isArray(h.activeExpeditions) ? [...h.activeExpeditions] : [],
+            expeditionHistory: Array.isArray(h.expeditionHistory) ? h.expeditionHistory.slice(0, 50) : [],
+            unlockedArtifacts: Array.isArray(h.unlockedArtifacts) ? [...h.unlockedArtifacts] : [],
+            gameMasteryMap: (h.gameMasteryMap && typeof h.gameMasteryMap === 'object' && !Array.isArray(h.gameMasteryMap))
+              ? { ...h.gameMasteryMap }
+              : {},
             // Every stamped field is always written (0 = never stamped): the
             // doc is written with {merge:true}, which deep-merges nested maps,
             // so a partial map would leave another device's newer stamp next
@@ -955,8 +1012,8 @@ class FirestoreSyncService {
         if (deletedId) {
           try {
             heroesMap[deletedId] = deleteField();
-          } catch {
-            // fallback
+          } catch (err) {
+            ignoreExpectedError('firestore_delete_field_fallback', err);
           }
         }
       });
@@ -1113,17 +1170,18 @@ class FirestoreSyncService {
           const trimmedKb = Math.round(trimmedBytes / 1024);
           sendThrottledOpsAlert('firestore_size_warning', {
             title: trimmed ? `${sizeKb} KB (trimmed to ${trimmedKb} KB)` : `${sizeKb} KB`
-          }).catch(() => {});
+          }).catch((err) => ignoreExpectedError('firestore_size_warning_alert', err));
         }
       } catch (guardErr) {
+        reportError(guardErr, { service: 'firestoreSyncService', op: 'payloadSizeCheck', severity: 'warning' });
         try {
           console.warn(JSON.stringify({
             event: 'firestore_size_guard_error',
             householdCode: this.currentCode || 'unknown',
             message: String(guardErr?.message || guardErr || 'unknown').slice(0, 120)
           }));
-        } catch {
-          // non-blocking telemetry
+        } catch (logErr) {
+          ignoreExpectedError('firestore_size_guard_log', logErr);
         }
       }
 
@@ -1156,7 +1214,7 @@ class FirestoreSyncService {
       this._clearRetryTimer();
 
       // Slide persistent link window forward (RFC 6749 Section 6)
-      persistentLink.slideWindow().catch(() => {});
+      persistentLink.slideWindow().catch((err) => reportError(err, { service: 'firestoreSyncService', op: 'persistentLink.slideWindow.push' }));
     } catch (error) {
       if (isQuotaError(error)) {
         this.lastPushError = 'quota';
@@ -1508,7 +1566,7 @@ class FirestoreSyncService {
     };
 
     // Launch membership join in the background so returning devices hydrate wallets immediately.
-    ensureSharedJoin().catch(() => {});
+    ensureSharedJoin().catch((err) => ignoreExpectedError('background_household_join', err));
 
     walletService.start(code, {
       onBeforeReconnect: async () => {
@@ -1566,8 +1624,8 @@ class FirestoreSyncService {
     if (this.unsubscribe) {
       try {
         this.unsubscribe();
-      } catch {
-        // Safe unsubscribe
+      } catch (err) {
+        ignoreExpectedError('firestore_unsubscribe', err);
       }
       this.unsubscribe = null;
       this._householdStreamHandle = null;

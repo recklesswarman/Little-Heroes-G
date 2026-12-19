@@ -20,6 +20,7 @@
 
 import * as firestoreMod from 'firebase/firestore';
 import { db, isFirebaseAvailable } from '../config/firebase.js';
+import { reportError, ignoreExpectedError } from './telemetryService.js';
 import { streamLifecycleMonitor } from './streamLifecycleMonitor.js';
 import {
   DOMAIN_SYNC_MODE_FIELD,
@@ -30,6 +31,8 @@ import {
   NON_CURRENCY_SUBCOLLECTIONS,
   ORDERED_DOMAINS,
   LOG_LIMIT,
+  STORY_LIMIT,
+  SORT_FIELD,
   STAMP_FIELD,
   isSplitHousehold,
   contentKey,
@@ -38,6 +41,9 @@ import {
 } from '../../shared/domainSync.js';
 
 export * from '../../shared/domainSync.js';
+
+// Subcollections attached on demand instead of at app boot.
+export const LAZY_DOMAIN_SUBCOLLECTIONS = new Set(['bedtime_stories']);
 
 // ---------------------------------------------------------------------------------------
 // Live sync
@@ -69,13 +75,18 @@ export function subscribe(fn) {
 
 function _attach(sub, gen = _generation) {
   const colRef = _fs.collection(_db, 'households', _code, sub);
-  const target =
-    sub === 'task_logs' &&
+  const hasQueryHelpers =
     typeof _fs.query === 'function' &&
     typeof _fs.orderBy === 'function' &&
-    typeof _fs.limit === 'function'
-      ? _fs.query(colRef, _fs.orderBy('completedAt', 'desc'), _fs.limit(LOG_LIMIT))
-      : colRef;
+    typeof _fs.limit === 'function';
+  let target = colRef;
+  if (hasQueryHelpers) {
+    if (sub === 'task_logs') {
+      target = _fs.query(colRef, _fs.orderBy('completedAt', 'desc'), _fs.limit(LOG_LIMIT));
+    } else if (sub === 'bedtime_stories') {
+      target = _fs.query(colRef, _fs.orderBy(SORT_FIELD, 'asc'), _fs.limit(STORY_LIMIT));
+    }
+  }
   const supervisorOptions = {
     attach: (onData, onErr) => _fs.onSnapshot(target, onData, onErr),
     onSnapshot: (snap) => {
@@ -103,7 +114,7 @@ function _attach(sub, gen = _generation) {
   const handle = streamLifecycleMonitor.superviseSnapshot(sub, supervisorOptions);
   const stopHandle = () => handle.stop();
   if (!_active || gen !== _generation) {
-    try { stopHandle(); } catch { /* ignore */ }
+    try { stopHandle(); } catch (err) { ignoreExpectedError('domain_sync_stale_stop', err); }
     if (_unsubs[sub] === stopHandle) _unsubs[sub] = null;
   } else {
     _unsubs[sub] = stopHandle;
@@ -130,15 +141,30 @@ export function start(code, firestoreOverride = null, { getState = null, firesto
   _getState = getState;
   _active = true;
   const gen = ++_generation;
-  for (const sub of DOMAIN_SUBCOLLECTIONS) _attach(sub, gen);
+  for (const sub of DOMAIN_SUBCOLLECTIONS) {
+    if (LAZY_DOMAIN_SUBCOLLECTIONS.has(sub)) continue;
+    _attach(sub, gen);
+  }
   return true;
+}
+
+/**
+ * Attach a lazy domain subcollection listener on demand (idempotent).
+ * Returns true if the subcollection is attached (already or just attached), false otherwise.
+ */
+export function ensureDomainAttached(sub) {
+  if (!_active || !_db || !_code) return false;
+  if (!DOMAIN_SUBCOLLECTIONS.includes(sub)) return false;
+  if (_unsubs[sub]) return true;
+  _attach(sub, _generation);
+  return Boolean(_unsubs[sub]);
 }
 
 export function stop() {
   _generation++;
   for (const sub of DOMAIN_SUBCOLLECTIONS) {
     if (_unsubs[sub]) {
-      try { _unsubs[sub](); } catch { /* ignore */ }
+      try { _unsubs[sub](); } catch (err) { ignoreExpectedError('domain_sync_unsubscribe', err); }
       _unsubs[sub] = null;
     }
     _seen[sub] = false;
@@ -208,7 +234,7 @@ export function pushDomains(state, options = {}) {
     return { written, deleted };
   };
   const next = _writing.then(run, run);
-  _writing = next.catch(() => {});
+  _writing = next.catch((err) => reportError(err, { service: 'domainSyncService', op: 'pushDomains' }));
   return next;
 }
 
@@ -219,9 +245,12 @@ export const domainSyncService = {
   DOMAIN_SUBCOLLECTIONS,
   DOMAIN_STATE_KEY_SET,
   NON_CURRENCY_SUBCOLLECTIONS,
+  LAZY_DOMAIN_SUBCOLLECTIONS,
   LOG_LIMIT,
+  STORY_LIMIT,
   isSplitHousehold,
   isDomainSyncActive,
+  ensureDomainAttached,
   subscribe,
   start,
   stop,
