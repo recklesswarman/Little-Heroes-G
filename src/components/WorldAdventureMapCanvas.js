@@ -538,12 +538,12 @@ export class WorldAdventureMapCanvas {
         Math.round(chestData.rewardCoins / 2)
       );
     } else {
-      store.showReward(
-        'Locked Secret Stash 🔒',
-        res.reason || `Requires a ${chestData.requiredStreak}-day streak to open! Keep going!`,
-        0,
-        0
-      );
+      store.showNotice({
+        title: 'Locked Secret Stash',
+        message: res.reason || `Requires a ${chestData.requiredStreak}-day streak to open! Keep going!`,
+        tone: 'warning',
+        icon: 'lock'
+      });
     }
   }
 

@@ -308,17 +308,17 @@ export function renderShopView() {
       }
 
       <!-- Granular Category Filter Pills & Sort Bar -->
-      <div class="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3 pt-2">
+      <div class="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3 sm:gap-5 pt-2">
         
         <!-- Filter Pills Bar -->
         ${renderToggleGroup({
           id: 'shop-category-pill-bar',
           ariaLabel: 'Shop categories',
-          className: 'flex overflow-x-auto gap-2 pb-1 hide-scrollbar w-full sm:w-auto -mx-4 px-4 sm:mx-0 sm:px-0',
+          className: 'flex overflow-x-auto gap-2 py-1 hide-scrollbar w-full sm:flex-1 sm:min-w-0 -mx-4 px-4 sm:mx-0 sm:px-0',
           items: CATEGORY_TABS.map((tab) => ({
             pressed: selectedCategory === tab.id,
             dataAttrs: { 'data-cat': tab.id },
-            className: `cat-pill-btn shrink-0 font-headline text-xs font-black px-4 py-2 rounded-full border transition-all min-h-[44px] inline-flex items-center justify-center ${
+            className: `cat-pill-btn touch-target-kid shrink-0 font-headline text-xs font-black px-4 py-2 rounded-full border transition-all inline-flex items-center justify-center ${
               selectedCategory === tab.id
                 ? tab.id === 'real_life'
                   ? 'bg-tertiary text-on-tertiary border-tertiary-container shadow-md'
@@ -330,12 +330,13 @@ export function renderShopView() {
         })}
 
         <!-- Sort Control -->
-        <div class="flex items-center gap-2 bg-surface-container-low px-3 py-1.5 rounded-2xl border-2 border-surface-container self-end sm:self-auto min-h-[44px]">
-          ${renderIcon('sort', { className: 'text-on-surface-variant text-sm' })}
-          <select id="shop-sort-select" aria-label="Sort rewards" class="bg-transparent text-xs font-black text-inverse-surface cursor-pointer">
-            <option value="cheapest" ${selectedSort === 'cheapest' ? 'selected' : ''}>Cheapest</option>
-            <option value="expensive" ${selectedSort === 'expensive' ? 'selected' : ''}>Most Expensive</option>
+        <div class="relative shrink-0 bg-surface-container-low border border-emerald-500/40 hover:border-emerald-400 focus-within:border-emerald-400 rounded-full flex items-center transition-colors self-end sm:self-auto">
+          ${renderIcon('sort', { className: 'text-on-surface-variant text-base absolute left-3.5 pointer-events-none' })}
+          <select id="shop-sort-select" aria-label="Sort rewards" class="touch-target-kid appearance-none h-full w-full bg-transparent border-0 text-xs font-black text-inverse-surface pl-10 pr-9 py-2.5 rounded-full cursor-pointer">
+            <option class="bg-surface-container-low text-inverse-surface" value="cheapest" ${selectedSort === 'cheapest' ? 'selected' : ''}>Cheapest</option>
+            <option class="bg-surface-container-low text-inverse-surface" value="expensive" ${selectedSort === 'expensive' ? 'selected' : ''}>Most Expensive</option>
           </select>
+          ${renderIcon('expand_more', { className: 'text-on-surface-variant text-base absolute right-3 pointer-events-none' })}
         </div>
 
       </div>
@@ -819,7 +820,7 @@ function renderShopItemInspectModal(item, hero, state) {
           <span class="text-xs font-headline font-black text-cyan-300 flex items-center gap-1">
             <span>🦖</span> Rex Voice Companion
           </span>
-          <button id="shop-replay-voice-btn" class="text-[10px] font-bold text-amber-300 hover:text-amber-200 flex items-center gap-0.5">
+          <button id="shop-replay-voice-btn" type="button" class="touch-target-min px-2 py-1 rounded-lg text-[10px] font-bold text-amber-300 hover:text-amber-200 gap-1">
             ${renderIcon('volume_up', { className: 'text-xs' })} Speak
           </button>
         </div>

@@ -1580,13 +1580,13 @@ export function renderParentPortalView() {
                         <h4 class="text-xs font-black text-inverse-surface">Adventure Interests</h4>
                         <span class="text-[10px] font-bold text-on-surface-variant">${draft.interests.length}/${MAX_HERO_INTERESTS}</span>
                       </div>
-                      <div class="flex flex-wrap gap-2" id="steering-interests-container">
+                      <div class="flex flex-wrap gap-3" id="steering-interests-container">
                         ${draft.interests.length === 0
                           ? `<span class="text-[11px] text-on-surface-variant italic">No interests added yet (e.g. Dinosaurs, Space, Soccer)</span>`
                           : draft.interests.map((tag) => `
-                            <span class="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-surface-container-low border border-surface-container-highest text-xs font-bold text-inverse-surface">
+                            <span class="inline-flex items-center gap-1.5 pl-3 pr-1.5 py-1 rounded-full bg-surface-container-low border border-surface-container-highest text-xs font-bold text-inverse-surface">
                               <span>${escapeHtml(tag)}</span>
-                              <button type="button" class="steering-remove-interest-btn text-on-surface-variant hover:text-error leading-none" data-interest="${escapeHtml(tag)}" aria-label="Remove ${escapeHtml(tag)}">×</button>
+                              <button type="button" class="steering-remove-interest-btn touch-target-min touch-target-expand text-on-surface-variant hover:text-error leading-none rounded-full cursor-pointer" data-interest="${escapeHtml(tag)}" aria-label="Remove ${escapeHtml(tag)}">×</button>
                             </span>
                           `).join('')}
                       </div>
@@ -2184,7 +2184,7 @@ export function renderParentPortalView() {
                         <div class="flex flex-col min-w-0">
                           <span class="text-xs font-black text-inverse-surface">${escapeHtml(t.title)}</span>
                           <span class="text-[10px] text-on-surface-variant font-bold">${escapeHtml(t.zone || 'Task Forest')} • ${escapeHtml(t.timeWindow || 'All Day')}</span>
-                          ${isCalendarTask ? '' : `<button type="button" data-school-days-task-id="${escapeHtml(t.id)}" data-school-days-zone="${escapeHtml(t.zone || 'Task Forest')}" data-school-days-on="${t.schoolDaysOnly ? '1' : '0'}" class="admin-school-days-btn mt-1.5 self-start text-[10px] font-black px-2 py-0.5 rounded-lg border ${t.schoolDaysOnly ? 'bg-primary/20 border-primary text-primary' : 'border-surface-container-highest text-on-surface-variant'}" title="Rest this chore on weekends and no-school days">🏫 ${t.schoolDaysOnly ? 'School days only' : 'Every day'}</button>`}
+                          ${isCalendarTask ? '' : `<button type="button" data-school-days-task-id="${escapeHtml(t.id)}" data-school-days-zone="${escapeHtml(t.zone || 'Task Forest')}" data-school-days-on="${t.schoolDaysOnly ? '1' : '0'}" class="admin-school-days-btn touch-target-min mt-1.5 self-start text-[10px] font-black px-2.5 py-1 rounded-lg border gap-1 ${t.schoolDaysOnly ? 'bg-primary/20 border-primary text-primary' : 'border-surface-container-highest text-on-surface-variant'}" title="Rest this chore on weekends and no-school days">🏫 ${t.schoolDaysOnly ? 'School days only' : 'Every day'}</button>`}
                         </div>
                       </div>
 
@@ -3403,11 +3403,11 @@ function renderEditKidModal() {
               <label for="edit-kid-add-interest-input" class="block text-xs font-black text-on-surface-variant uppercase">Adventure Interests</label>
               <span class="text-[10px] font-bold text-on-surface-variant">Max ${MAX_HERO_INTERESTS} tags (${MAX_HERO_INTEREST_LENGTH} chars)</span>
             </div>
-            <div class="flex flex-wrap gap-1.5 mb-2" id="edit-kid-interests-container">
+            <div class="flex flex-wrap gap-3 mb-2" id="edit-kid-interests-container">
               ${sanitizeInterests(editingKid.interests).map((tag) => `
-                <span class="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-surface-container-high border border-surface-container-highest text-xs font-bold text-inverse-surface">
+                <span class="inline-flex items-center gap-1 pl-2.5 pr-1 py-1 rounded-full bg-surface-container-high border border-surface-container-highest text-xs font-bold text-inverse-surface">
                   <span>${escapeHtml(tag)}</span>
-                  <button type="button" class="edit-kid-remove-interest-btn text-on-surface-variant hover:text-error leading-none" data-interest="${escapeHtml(tag)}" aria-label="Remove ${escapeHtml(tag)}">×</button>
+                  <button type="button" class="edit-kid-remove-interest-btn touch-target-min touch-target-expand text-on-surface-variant hover:text-error leading-none rounded-full cursor-pointer" data-interest="${escapeHtml(tag)}" aria-label="Remove ${escapeHtml(tag)}">×</button>
                 </span>
               `).join('')}
             </div>
