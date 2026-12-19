@@ -182,6 +182,7 @@ const testFiles = [
   // Phonics pack: letter sounds, Dolch words, rhymes/syllables (CMU-checked), sound it out, Andika:
   'scratch/verify_phonics_pack.mjs',
   'scratch/verify_learning_views_fixes.mjs',
+  'scratch/verify_hero_switch_and_view_lifecycle.mjs',
   // "Design your hero" DiceBear avatars on the Profile screen:
   'scratch/verify_hero_avatar_maker.mjs',
   // Fridge extras: NASA space picture, On this day, sunset evening look, bedtime countdown:
@@ -333,6 +334,8 @@ const testFiles = [
   'scratch/verify_security_remediate_audit.mjs',
   // Accessibility: shared semantic accent button & badge contrast utilities (WCAG 2.2 SC 1.4.3):
   'scratch/verify_accent_button_contrast.mjs',
+  // Accessibility: semantic muted text, placeholder, and empty-slot contrast utilities & guard (WCAG 2.2 SC 1.4.3, 1.4.11):
+  'scratch/verify_muted_contrast.mjs',
   // Authoritative household bootstrap & full passkey lifecycle:
   'scratch/verify_passkey_lifecycle.mjs',
   // Shared AppShell wrapper, skip-link, route announcer, and main/h1 DOM invariants:
@@ -381,6 +384,8 @@ const testFiles = [
   'scratch/verify_dino_workout_live_dom_and_circuit.mjs',
   // Docs vs CI parity guard (AGENTS.md and CLAUDE.md stay aligned with ci.yml and functions/package.json):
   'scratch/verify_docs_ci_parity.mjs',
+  // Accessible battle PiP controls, mute sync, and live announcer captions (WCAG 2.2 SC 1.4.2, 1.2.1, 1.2.2, 4.1.2):
+  'scratch/test_battle_audio_a11y.mjs',
 ];
 
 const TIMEOUT_MS = 180000;
