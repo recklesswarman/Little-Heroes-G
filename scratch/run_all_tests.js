@@ -341,6 +341,8 @@ const testFiles = [
   'scratch/verify_shell_a11y_and_docked_companion.mjs',
   // In-app Calm Motion / reduced-motion toggle, CSS rules, and shared utility:
   'scratch/verify_reduced_motion.mjs',
+  // Field-diffed parent patch with split-domain bypass, authoritative heroesMap skip, and catalog memoization:
+  'scratch/verify_parent_patch_diff_and_split_bypass.mjs',
 ];
 
 const TIMEOUT_MS = 180000;
