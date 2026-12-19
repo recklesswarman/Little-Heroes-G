@@ -3,6 +3,7 @@
 import { encodeWav, resampleMono, toMono } from './wav.js';
 import { serverApiUrl } from '../services/serverApi.js';
 import { getMemberAuthHeaders } from '../services/memberAuthClient.js';
+import { getScrollBehavior } from '../utils/reducedMotion.js';
 
 const $ = id => document.getElementById(id);
 const history = [];
@@ -45,7 +46,7 @@ function addMessage(who, text, note = '') {
     div.appendChild(small);
   }
   log.appendChild(div);
-  div.scrollIntoView({ behavior: 'smooth', block: 'end' });
+  div.scrollIntoView({ behavior: getScrollBehavior(), block: 'end' });
   return div;
 }
 
