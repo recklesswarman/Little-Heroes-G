@@ -21,6 +21,7 @@ const testFiles = [
   'scratch/verify_toothbrush_revamp.js',
   'scratch/verify_battle_duration_and_hygiene_reminders.js',
   'scratch/verify_xss_escaping.js',
+  'scratch/verify_hero_hq_xss.mjs',
   'scratch/verify_single_notify_per_action.js',
   'scratch/verify_waypoint_breadcrumb_cleared_on_abandon.js',
   'scratch/verify_waypoint_breadcrumb_survives_retry.js',
@@ -63,6 +64,7 @@ const testFiles = [
   'scratch/verify_per_hero_journey_records.mjs',
   'scratch/verify_custom_pets_persist.mjs',
   'scratch/verify_custom_pet_lookups.mjs',
+  'scratch/verify_custom_pet_profile_resolver.mjs',
   'scratch/test_world_adventure_map.cjs',
   'scratch/verify_dynamic_chore_waypoints.mjs',
   'scratch/test_bedtime_storybook.cjs',
@@ -227,6 +229,8 @@ const testFiles = [
   'scratch/verify_ledger_parity.mjs',
   // Phase 6: One canonical App Hosting link, retired-host redirects, Pi kiosk URL & cache headers:
   'scratch/verify_phase6_one_link.mjs',
+  // Guest preview mode, multi-child household setup, and post-setup Family Handoff wizard:
+  'scratch/verify_guest_preview_and_handoff.mjs',
   // Shared ARIA dialog controller & 10 modal WCAG 2.2 Level A checks:
   'scratch/verify_modal_dialog_a11y.mjs',
   // Progressive quest-first starter dashboard & milestone-gated unlock:
@@ -343,6 +347,10 @@ const testFiles = [
   'scratch/verify_shell_a11y_and_docked_companion.mjs',
   // In-app Calm Motion / reduced-motion toggle, CSS rules, and shared utility:
   'scratch/verify_reduced_motion.mjs',
+  // Bedtime Storybook stage lifecycle guards, error recovery, auto-advance pill sync, and Bookshelf blocks:
+  'scratch/verify_bedtime_stage_lifecycle_and_blocks.mjs',
+  // Pet Detail XSS sanitization, safe image URL fallback, and numeric vital/bonus coercion:
+  'scratch/verify_pet_detail_xss.mjs',
   // Accessible battle PiP controls, mute sync, and live announcer captions (WCAG 2.2 SC 1.4.2, 1.2.1, 1.2.2, 4.1.2):
   'scratch/test_battle_audio_a11y.mjs',
 ];
