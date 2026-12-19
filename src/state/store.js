@@ -188,6 +188,13 @@ const requestFromControls = (...args) => {
   const fn = getCatalog('storyControls')?.requestFromControls;
   return fn ? fn(...args) : {};
 };
+const cleanTopic = (raw) => {
+  const fn = getCatalog('storyControls')?.cleanTopic;
+  if (fn) return fn(raw);
+  if (typeof raw !== 'string') return '';
+  const t = raw.replace(/[^\p{L}\p{N} '’-]/gu, ' ').replace(/\s+/g, ' ').trim().toLowerCase().slice(0, 30).trim();
+  return t.length >= 2 ? t : '';
+};
 
 export const KID_AVATARS = [
   { id: 'avatar_dragon', label: 'Dragon Explorer', url: 'https://lh3.googleusercontent.com/aida-public/AB6AXuAZfP7_Cwlp4sz41asI8ymuapAKvjmqHtvI4zcMAF_XwUmibj8IheGrS5cA5QD5gmXgVxEkZM9FlWJPRZnct3x6-9SQB7zJKqkEDjJ3m95tAy3zRqS-PbmcQ4kv_9pmIfm2Py4mh3Fw083hkDookz1w4_r50SBA1jc9igDaAPFLYBFgSP2aQBz7Q4jVE-DwhMOyUEHlxDkQk6Gwc2EAFCSKs1c0QuhUOi3tkrk5MXRARKqZcYVzyJe6gA' },
@@ -369,7 +376,7 @@ const defaultState = {
   isAuthenticated: false,
   isAuthReady: false,
   isHouseholdConfigured: false,
-  householdSetupStep: 'auth', // 'auth' | 'choice' | 'create' | 'join' | 'ready'
+  householdSetupStep: 'auth', // 'auth' | 'choice' | 'create' | 'join' | 'handoff' | 'ready'
   isDeviceRevoked: false,
   revokedDeviceIds: [],
   activeView: 'dashboard', // dashboard, quest_map, pet_pen, pet_roster, pet_detail, pet_bath, shop, ar_battle, evolution, dance_party, profile, parent_portal, adventures_map, adventure_game
@@ -837,6 +844,8 @@ class Store {
   constructor() {
     this.subscribers = new Set();
     this.isParentSessionUnlocked = false;
+    this._isPreviewMode = false;
+    this._previewSignUpPrompt = null;
     this.syncService = null;
     this._dirtyDomains = new Map();
     this._dirtyDomainSeq = 0;
@@ -1185,8 +1194,8 @@ class Store {
         // Overlay lightweight view-navigation state persisted by navigate()
         this._applyPersistedViewState(parsed);
 
-        // Never restore to parent_portal while locked on reload
-        if (parsed.activeView === 'parent_portal') {
+        // Never restore to parent_portal or parent_studio while locked on reload
+        if (parsed.activeView === 'parent_portal' || parsed.activeView === 'parent_studio') {
           parsed.activeView = 'dashboard';
         }
         parsed.parentUnlocked = false;
@@ -1579,7 +1588,7 @@ class Store {
           parsed.household.onboardingStage = (hasTaskHistory || hasHeroProgress) ? 'completed' : 'first_quest';
         }
 
-        const loaded = { ...defaultState, ...parsed };
+        const loaded = this._attachEphemeralPreviewAccessors({ ...defaultState, ...parsed });
         this.state = loaded;
         this.reconcileCatalogsAndHeroFields(this.state);
         this.migrateLegacyPetGearState(this.state);
@@ -1588,7 +1597,7 @@ class Store {
     } catch (e) {
       console.warn('Failed to load store state', e);
     }
-    const fallback = JSON.parse(JSON.stringify(defaultState));
+    const fallback = this._attachEphemeralPreviewAccessors(JSON.parse(JSON.stringify(defaultState)));
     this._applyPersistedViewState(fallback);
     if (fallback.activeView === 'parent_portal') {
       fallback.activeView = 'dashboard';
@@ -1596,6 +1605,31 @@ class Store {
     this.state = fallback;
     this.reconcileCatalogsAndHeroFields(this.state);
     return this.state;
+  }
+
+  _attachEphemeralPreviewAccessors(stateObj) {
+    if (!stateObj || typeof stateObj !== 'object') return stateObj;
+    delete stateObj.isPreviewMode;
+    delete stateObj.previewSignUpPrompt;
+    Object.defineProperties(stateObj, {
+      isPreviewMode: {
+        enumerable: false,
+        configurable: true,
+        get: () => Boolean(this._isPreviewMode),
+        set: (val) => {
+          this._isPreviewMode = Boolean(val);
+        }
+      },
+      previewSignUpPrompt: {
+        enumerable: false,
+        configurable: true,
+        get: () => this._previewSignUpPrompt || null,
+        set: (val) => {
+          this._previewSignUpPrompt = val || null;
+        }
+      }
+    });
+    return stateObj;
   }
 
   reloadState() {
@@ -2443,6 +2477,11 @@ class Store {
   }
 
   saveState(immediate = false, skipNotify = false) {
+    // Guest preview is strictly read-only: never write to localStorage or Firestore.
+    if (this.isGuestPreviewActive()) {
+      if (!skipNotify) this.notify();
+      return;
+    }
     try {
       this.syncSelectedHeroWithHeroes();
       this.stampHeroFieldChanges();
@@ -2632,18 +2671,52 @@ class Store {
       }
     }
 
+    if (this.isGuestPreviewActive()) {
+      if (targetView === 'quest_map' || targetView === 'world_map' || targetView === 'adventure_map') {
+        targetView = 'adventures_map';
+      }
+      const previewableTargets = [
+        'adventures_map',
+        'battle',
+        'ar_battle',
+        'dental_battle',
+        'dance_party',
+        'teamwork-preview',
+        'teamwork_preview',
+        '/teamwork-preview',
+        '/teamwork_preview'
+      ];
+      if (!previewableTargets.includes(targetView)) {
+        const featureLabels = {
+          dashboard: 'Quests',
+          pet_sanctuary: 'Pet Sanctuary',
+          pet_pen: 'Pet Sanctuary',
+          shop: 'Reward Shop',
+          profile: 'Hero Profile',
+          hero_hq: 'Hero HQ',
+          bedtime_sanctuary: 'Bedtime Sanctuary',
+          parent_portal: 'Parent Portal'
+        };
+        this.openPreviewSignUpPrompt(featureLabels[targetView] || 'Full Family HQ');
+        return;
+      }
+    }
+
     // The header gear always asks for a fresh PIN, so once a parent leaves the portal
     // there is no way back in without one. Keep it that way for the browser's Back and
     // Forward buttons (popstate, historyMode 'none') and for page-load deep links
     // ('replace'): only an in-app unlock (default 'push') may open the portal directly.
-    const enteringPortalFromHistory = canonicalTarget === 'parent_portal' &&
+    const isParentTarget = canonicalTarget === 'parent_portal' || canonicalTarget === 'parent_studio';
+    const currentCanonicalView = resolveCanonicalView(this.state.activeView);
+    const isInParentArea = currentCanonicalView === 'parent_portal' || currentCanonicalView === 'parent_studio';
+    const enteringPortalFromHistory = isParentTarget &&
       historyMode !== 'push' &&
-      resolveCanonicalView(this.state.activeView) !== 'parent_portal';
+      !isInParentArea;
     if (enteringPortalFromHistory && this.isParentUnlocked()) {
       this.lockParentSession();
     }
-    if (canonicalTarget === 'parent_portal' && !this.isParentUnlocked()) {
-      const wasChanged = resolveCanonicalView(this.state.activeView) !== 'dashboard';
+    if ((canonicalTarget === 'parent_portal' && !this.isParentUnlocked()) || (canonicalTarget === 'parent_studio' && !this.isParentUnlocked())) {
+      const wasChanged = currentCanonicalView !== 'dashboard';
       this.state.activeView = 'dashboard';
       this._syncBrowserRoute('dashboard', { historyMode: 'replace' });
       if (wasChanged) {
@@ -10039,7 +10112,7 @@ class Store {
     this.parentSessionExpiresAtMs = null;
     this.parentLockReason = null;
     this._stopParentSessionWatch();
-    if (this.state.activeView === 'parent_portal') {
+    if (this.state.activeView === 'parent_portal' || this.state.activeView === 'parent_studio') {
       this.navigate('dashboard');
     } else {
       this.notify();
@@ -10253,48 +10326,65 @@ class Store {
     }
   }
 
-  /**
-   * Initialize a fresh, isolated household for a verified parent user.
-   * Generates a unique 13-character sync code (HERO-XXXXXXXX) and starter habits.
-   */
-  async initNewHousehold({ familyName, childName, avatar, parentUser }) {
-    const randomCode = generateHouseholdCode(8);
-    const user = parentUser || this.state.household?.parentUser;
+  isGuestPreviewActive() {
+    return Boolean(
+      this.state?.isPreviewMode === true &&
+      (!this.state?.isAuthenticated || !this.state?.isHouseholdConfigured)
+    );
+  }
 
-    const ownerRecord = user ? {
-      uid: user.uid,
-      email: user.email || '',
-      displayName: user.displayName || 'Parent Admin',
-      role: 'owner',
-      addedAt: new Date().toISOString()
-    } : {
-      uid: 'parent_' + Date.now(),
-      email: '',
-      displayName: 'Parent Admin',
-      role: 'owner',
-      addedAt: new Date().toISOString()
-    };
+  enterPreviewMode(targetView = 'adventures_map') {
+    const allowedViews = ['adventures_map', 'battle', 'dance_party'];
+    const resolvedView = allowedViews.includes(targetView) ? targetView : 'adventures_map';
+    this.state.isPreviewMode = true;
+    this.state.previewSignUpPrompt = null;
+    this.state.previousView = this.state.activeView || 'adventures_map';
+    this.state.activeView = resolvedView;
+    this.notify();
+  }
 
-    this.state.household = {
-      syncCode: randomCode,
-      name: (familyName || `The ${childName || 'Hero'} Family`).trim(),
-      linkedDevices: 1,
-      lastSync: 'Cloud Connected',
-      parents: [ownerRecord],
-      parentUids: [ownerRecord.uid],
-      parentEmails: ownerRecord.email ? [ownerRecord.email] : [],
-      parentUser: user || ownerRecord
-    };
+  exitPreviewMode(targetStep = 'auth') {
+    this.state.isPreviewMode = false;
+    this.state.previewSignUpPrompt = null;
+    this.state.householdSetupStep = targetStep || 'auth';
+    this.state.activeView = 'dashboard';
+    this.notify();
+  }
 
-    const starterAvatar = avatar || KID_AVATARS[0].url;
-    const heroName = (childName || 'Little Hero').trim();
+  openPreviewSignUpPrompt(feature = 'Full Family HQ') {
+    this.state.previewSignUpPrompt = { feature: String(feature || 'Full Family HQ') };
+    this.notify();
+  }
 
-    const starterHero = {
-      id: 'hero_1',
-      name: heroName,
+  closePreviewSignUpPrompt() {
+    if (!this.state.previewSignUpPrompt) return;
+    this.state.previewSignUpPrompt = null;
+    this.notify();
+  }
+
+  completeHouseholdHandoff(destination = 'dashboard') {
+    this.state.isPreviewMode = false;
+    this.state.previewSignUpPrompt = null;
+    this.state.householdSetupStep = 'ready';
+    if (destination === 'parent_portal') {
+      this.isParentSessionUnlocked = true;
+      this.state.activeView = 'parent_portal';
+      this.saveState();
+      return;
+    }
+    this.isParentSessionUnlocked = false;
+    this.parentSessionExpiresAtMs = null;
+    this.state.activeView = 'dashboard';
+    this.saveState();
+  }
+
+  _buildStarterHero({ id, name, avatar, color = '#2ecc71' }) {
+    return {
+      id,
+      name: (name || 'Little Hero').trim() || 'Little Hero',
       title: 'Brave Adventurer',
-      avatar: starterAvatar,
-      color: '#2ecc71',
+      avatar: avatar || KID_AVATARS[0].url,
+      color,
       level: 1,
       xp: 0,
       xpNext: 100,
@@ -10351,9 +10441,76 @@ class Store {
       lastHazardId: null,
       flawlessZonesBest: 0
     };
+  }
 
-    this.state.selectedHero = starterHero;
-    this.state.heroes = [starterHero];
+  /**
+   * Initialize a fresh, isolated household for a verified parent user.
+   * Accepts either `children` (1 to 4 child profile objects `{ name, avatar }`)
+   * or legacy single-child `{ childName, avatar }`. Generates a unique 13-char
+   * sync code (HERO-XXXXXXXX) and transitions to the post-setup `handoff` step.
+   */
+  async initNewHousehold({ familyName, childName, avatar, children, parentUser }) {
+    const randomCode = generateHouseholdCode(8);
+    const user = parentUser || this.state.household?.parentUser;
+
+    const ownerRecord = user ? {
+      uid: user.uid,
+      email: user.email || '',
+      displayName: user.displayName || 'Parent Admin',
+      role: 'owner',
+      addedAt: new Date().toISOString()
+    } : {
+      uid: 'parent_' + Date.now(),
+      email: '',
+      displayName: 'Parent Admin',
+      role: 'owner',
+      addedAt: new Date().toISOString()
+    };
+
+    const rawChildren = Array.isArray(children) && children.length > 0
+      ? children.slice(0, 4)
+      : [{ name: childName || 'Little Hero', avatar: avatar || KID_AVATARS[0].url }];
+
+    const normalizedChildren = rawChildren
+      .map((entry, idx) => ({
+        name: String(entry?.name || '').trim(),
+        avatar: entry?.avatar || KID_AVATARS[idx % KID_AVATARS.length].url
+      }))
+      .filter((entry) => entry.name.length > 0);
+
+    if (normalizedChildren.length === 0) {
+      normalizedChildren.push({
+        name: (childName || 'Little Hero').trim() || 'Little Hero',
+        avatar: avatar || KID_AVATARS[0].url
+      });
+    }
+
+    const heroPalette = ['#2ecc71', '#38bdf8', '#f59e0b', '#a855f7'];
+    const createdHeroes = normalizedChildren.slice(0, 4).map((child, idx) =>
+      this._buildStarterHero({
+        id: `hero_${idx + 1}`,
+        name: child.name,
+        avatar: child.avatar,
+        color: heroPalette[idx % heroPalette.length]
+      })
+    );
+
+    const primaryChildName = createdHeroes[0]?.name || 'Hero';
+
+    this.state.household = {
+      syncCode: randomCode,
+      name: (familyName || `The ${primaryChildName} Family`).trim(),
+      linkedDevices: 1,
+      lastSync: 'Cloud Connected',
+      parents: [ownerRecord],
+      parentUids: [ownerRecord.uid],
+      parentEmails: ownerRecord.email ? [ownerRecord.email] : [],
+      parentUser: user || ownerRecord
+    };
+
+    this.state.selectedHero = createdHeroes[0];
+    this.state.selectedKidId = createdHeroes[0].id;
+    this.state.heroes = createdHeroes;
     this.state.deletedHeroIds = [];
     this.state.pendingApprovals = [];
     this.state.taskCompletionLogs = [];
@@ -10413,9 +10570,11 @@ class Store {
       }
     ];
 
+    this.state.isPreviewMode = false;
+    this.state.previewSignUpPrompt = null;
     this.state.isAuthenticated = true;
     this.state.isHouseholdConfigured = true;
-    this.state.householdSetupStep = 'ready';
+    this.state.householdSetupStep = 'handoff';
     this.state.activeView = 'dashboard';
     if (this.state.parentSettings) {
       this.state.parentSettings.biometricsEnabled = false;
@@ -10445,6 +10604,7 @@ class Store {
       const deviceLabel = this.syncService?.getDeviceName
         ? this.syncService.getDeviceName()
         : 'Parent Device';
+      const starterHero = createdHeroes[0];
       const firstHeroPayload = {
         id: starterHero.id,
         name: starterHero.name,
@@ -10578,6 +10738,9 @@ class Store {
       }
     }
 
+    this.state.isPreviewMode = false;
+    this.state.previewSignUpPrompt = null;
+
     // Reconcile server-side household membership and co-parent role immediately on manual code entry
     const deviceLabel = this.syncService?.getDeviceName ? this.syncService.getDeviceName() : 'Hero Device';
     Promise.resolve()
@@ -10585,7 +10748,6 @@ class Store {
       .catch((err) => {
         console.warn('Could not reconcile ledger membership on join:', err?.message || err);
       });
-
     this.state.isAuthenticated = true;
     this.state.isHouseholdConfigured = true;
     this.state.householdSetupStep = 'ready';
@@ -10789,7 +10951,9 @@ class Store {
 
     this.state.isAuthenticated = true;
     this.state.isHouseholdConfigured = true;
-    this.state.householdSetupStep = 'ready';
+    if (this.state.householdSetupStep !== 'handoff') {
+      this.state.householdSetupStep = 'ready';
+    }
     this.state.isDeviceRevoked = false;
 
     // Apply the generic mutable snapshot first so newly added state fields
@@ -10799,6 +10963,8 @@ class Store {
       const localOnlyKeys = new Set([
         'isAuthenticated',
         'isAuthReady',
+        'isPreviewMode',
+        'previewSignUpPrompt',
         'householdSetupStep',
         'activeView',
         'previousView',
@@ -14650,6 +14816,47 @@ class Store {
     return next;
   }
 
+  /** Unified household blocked topics across both Rex companion rules and bedtime story controls. */
+  getUnifiedBlockedTopics() {
+    const storyTopics = this.getStoryControls().avoidTopics || [];
+    const rexTopics = Array.isArray(this.state.parentSettings?.restrictedTopics)
+      ? this.state.parentSettings.restrictedTopics
+      : [];
+    const out = [];
+    const seen = new Set();
+    for (const raw of [...storyTopics, ...rexTopics]) {
+      const cleaned = cleanTopic(raw);
+      if (cleaned && !seen.has(cleaned)) {
+        seen.add(cleaned);
+        out.push(cleaned);
+      }
+    }
+    return out;
+  }
+
+  /** Persist a unified blocked topics list to both parentSettings.restrictedTopics and storyControls.avoidTopics. */
+  setUnifiedBlockedTopics(topics = []) {
+    const normalized = normalizeStoryControls({ ...this.getStoryControls(), avoidTopics: topics });
+    this.updateParentSettings({
+      restrictedTopics: [...normalized.avoidTopics],
+      storyControls: normalized
+    });
+    return normalized.avoidTopics;
+  }
+
+  addBlockedTopic(rawTopic) {
+    const topic = cleanTopic(rawTopic);
+    if (!topic) return this.getUnifiedBlockedTopics();
+    return this.setUnifiedBlockedTopics([...this.getUnifiedBlockedTopics(), topic]);
+  }
+
+  removeBlockedTopic(topic) {
+    const cleaned = cleanTopic(topic);
+    return this.setUnifiedBlockedTopics(
+      this.getUnifiedBlockedTopics().filter((t) => t !== cleaned && t !== topic)
+    );
+  }
+
   getStorySafetyLog() {
     return normalizeSafetyLog(this.state.parentSettings?.storySafetyLog);
   }
@@ -15172,7 +15379,12 @@ class Store {
   }
 
   resetAllProgress() {
-    this.state = JSON.parse(JSON.stringify(defaultState));
+    this._isPreviewMode = false;
+    this._previewSignUpPrompt = null;
+    const freshState = JSON.parse(JSON.stringify(defaultState));
+    this.state = typeof this._attachEphemeralPreviewAccessors === 'function'
+      ? this._attachEphemeralPreviewAccessors(freshState)
+      : freshState;
     ['tasks', 'habits', 'task_logs', 'bedtime_stories'].forEach((d) => this.markDomainDirty(d));
     this.saveState(true);
   }
