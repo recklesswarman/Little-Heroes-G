@@ -1,10 +1,35 @@
-import { spawnSync } from 'child_process';
-import path from 'path';
+import { spawn } from 'child_process';
+import os from 'os';
 
 const failFast = process.argv.includes('--fail-fast');
 
+function parsePositiveInt(raw) {
+  if (raw === undefined || raw === null || raw === '') return null;
+  const parsed = Number.parseInt(String(raw), 10);
+  return Number.isInteger(parsed) && parsed >= 1 ? parsed : null;
+}
+
+function resolveConcurrency(argv, env) {
+  const defaultConcurrency = Math.max(1, Math.min(4, os.availableParallelism()));
+  for (let i = 0; i < argv.length; i += 1) {
+    const arg = argv[i];
+    if (arg.startsWith('--concurrency=')) {
+      const value = parsePositiveInt(arg.slice('--concurrency='.length));
+      if (value !== null) return value;
+    } else if (arg === '--concurrency' && i + 1 < argv.length) {
+      const value = parsePositiveInt(argv[i + 1]);
+      if (value !== null) return value;
+    }
+  }
+  const envValue = parsePositiveInt(env.TEST_CONCURRENCY);
+  if (envValue !== null) return envValue;
+  return defaultConcurrency;
+}
+
+const concurrency = resolveConcurrency(process.argv.slice(2), process.env);
+
 console.log(
-  `🚀 Running Full Little Hero Adventures Test Suite${failFast ? ' (--fail-fast)' : ''}...\n`
+  `🚀 Running Full Little Hero Adventures Test Suite (concurrency=${concurrency}${failFast ? ', --fail-fast' : ''})...\n`
 );
 
 const testFiles = [
@@ -344,6 +369,15 @@ const testFiles = [
 ];
 
 const TIMEOUT_MS = 180000;
+const KILL_GRACE_MS = 5000;
+
+// Scripts that share mutable workspace state (such as rebuilding/inspecting dist/)
+// run sequentially after the parallel worker pool to prevent cross-test races.
+const serialTests = new Set([
+  'scratch/verify_bundle_budget.mjs',
+  'scratch/verify_perf_revalidation_and_hydration.mjs',
+  'scratch/verify_pwa_shell_precache.mjs',
+]);
 
 // No test may reach the live Firebase project: src/config/firebase.js skips the web SDK
 // when this is set (it ignores FIRESTORE_EMULATOR_HOST otherwise). The live opt-in is
@@ -352,47 +386,125 @@ const childEnv = { ...process.env, LITTLE_HEROES_OFFLINE_TESTS: '1' };
 delete childEnv.LITTLE_HEROES_LIVE_FIREBASE;
 const formatDuration = (ms) => (ms >= 1000 ? `${(ms / 1000).toFixed(2)}s` : `${ms}ms`);
 
+function runTestScript(file) {
+  return new Promise((resolve) => {
+    const startMs = Date.now();
+    const stdoutChunks = [];
+    const stderrChunks = [];
+    let settled = false;
+    let timedOut = false;
+    let killTimer = null;
+
+    const child = spawn('node', [file], {
+      stdio: ['ignore', 'pipe', 'pipe'],
+      env: childEnv,
+    });
+
+    child.stdout.on('data', (chunk) => stdoutChunks.push(chunk));
+    child.stderr.on('data', (chunk) => stderrChunks.push(chunk));
+
+    const timeoutTimer = setTimeout(() => {
+      timedOut = true;
+      child.kill('SIGTERM');
+      killTimer = setTimeout(() => {
+        if (!settled) {
+          child.kill('SIGKILL');
+        }
+      }, KILL_GRACE_MS);
+      killTimer.unref();
+    }, TIMEOUT_MS);
+    timeoutTimer.unref();
+
+    const finish = (result) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timeoutTimer);
+      if (killTimer) clearTimeout(killTimer);
+      resolve({
+        file,
+        durationMs: Date.now() - startMs,
+        stdout: Buffer.concat(stdoutChunks),
+        stderr: Buffer.concat(stderrChunks),
+        timedOut,
+        ...result,
+      });
+    };
+
+    child.on('error', (error) => {
+      finish({ exitCode: null, signal: null, error });
+    });
+
+    child.on('close', (code, signal) => {
+      finish({ exitCode: code, signal, error: null });
+    });
+  });
+}
+
 let passedCount = 0;
 const failedTests = [];
 const timedOutTests = [];
 const suiteStartMs = Date.now();
+let stopScheduling = false;
 
-for (const file of testFiles) {
-  console.log(`\n▶️  Executing: ${file}`);
-  const startMs = Date.now();
-  const result = spawnSync('node', [file], { stdio: 'inherit', timeout: TIMEOUT_MS, env: childEnv });
-  const durationMs = Date.now() - startMs;
+function recordAndFlushResult(result) {
+  const { file, durationMs, stdout, stderr, timedOut, exitCode, signal, error } = result;
+  console.log(`\n▶️  Executing: ${file} (${formatDuration(durationMs)})`);
+  if (stdout.length > 0) {
+    process.stdout.write(stdout);
+    if (stdout[stdout.length - 1] !== 0x0a) process.stdout.write('\n');
+  }
+  if (stderr.length > 0) {
+    process.stderr.write(stderr);
+    if (stderr[stderr.length - 1] !== 0x0a) process.stderr.write('\n');
+  }
 
-  if (result.error?.code === 'ETIMEDOUT') {
+  if (timedOut) {
     console.error(`❌ Test timed out after 180s: ${file} (${formatDuration(durationMs)})`);
     timedOutTests.push({ file, error: 'ETIMEDOUT', durationMs });
-    if (failFast) {
-      break;
-    }
-    continue;
+    if (failFast) stopScheduling = true;
+    return;
   }
 
-  if (result.error) {
-    const errorCode = result.error.code || result.error.message;
+  if (error) {
+    const errorCode = error.code || error.message;
     console.error(`❌ Test failed to execute: ${file} (Error: ${errorCode}, ${formatDuration(durationMs)})`);
-    failedTests.push({ file, exitCode: result.status, error: errorCode, durationMs });
-    if (failFast) {
-      break;
-    }
-    continue;
+    failedTests.push({ file, exitCode, error: errorCode, durationMs });
+    if (failFast) stopScheduling = true;
+    return;
   }
 
-  if (result.status !== 0) {
-    const reason = result.signal ? `Signal: ${result.signal}` : `Exit code: ${result.status}`;
+  if (exitCode !== 0) {
+    const reason = signal ? `Signal: ${signal}` : `Exit code: ${exitCode}`;
     console.error(`❌ Test failed: ${file} (${reason}, ${formatDuration(durationMs)})`);
-    failedTests.push({ file, exitCode: result.status, signal: result.signal, durationMs });
-    if (failFast) {
-      break;
-    }
-    continue;
+    failedTests.push({ file, exitCode, signal, durationMs });
+    if (failFast) stopScheduling = true;
+    return;
   }
 
   passedCount += 1;
+}
+
+const parallelQueue = testFiles.filter((file) => !serialTests.has(file));
+const serialQueue = testFiles.filter((file) => serialTests.has(file));
+
+let nextParallelIndex = 0;
+async function worker() {
+  while (!stopScheduling && nextParallelIndex < parallelQueue.length) {
+    const index = nextParallelIndex;
+    nextParallelIndex += 1;
+    const file = parallelQueue[index];
+    const result = await runTestScript(file);
+    recordAndFlushResult(result);
+  }
+}
+
+const workerCount = Math.min(concurrency, parallelQueue.length);
+await Promise.all(Array.from({ length: workerCount }, () => worker()));
+
+for (const file of serialQueue) {
+  if (stopScheduling) break;
+  const result = await runTestScript(file);
+  recordAndFlushResult(result);
 }
 
 const totalCount = testFiles.length;
