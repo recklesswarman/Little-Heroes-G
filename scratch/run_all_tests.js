@@ -229,6 +229,8 @@ const testFiles = [
   'scratch/verify_modal_dialog_a11y.mjs',
   // Progressive quest-first starter dashboard & milestone-gated unlock:
   'scratch/verify_progressive_starter_dashboard.mjs',
+  // Consolidated first-run setup & starter quest state:
+  'scratch/verify_first_run_setup_and_starter_quests.mjs',
   // Backend health probes (/readyz, /health) and global error boundaries:
   'scratch/verify_backend_health_and_errors.mjs',
   // Native JSON structured logging across Express, Functions, Ledger, Worker, and Python AGY:

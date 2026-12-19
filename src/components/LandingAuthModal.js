@@ -13,7 +13,20 @@ const AVATAR_BTN_UNSELECTED_CLASS = 'border-surface-container-highest bg-surface
 const SELECTED_AVATAR_CLASSES = AVATAR_BTN_SELECTED_CLASS.split(' ');
 const UNSELECTED_AVATAR_CLASSES = AVATAR_BTN_UNSELECTED_CLASS.split(' ');
 
+const TIER_BTN_BASE_CLASS = 'landing-tier-btn relative rounded-2xl px-2.5 py-2.5 min-h-[44px] border-2 transition-all active:scale-95 flex flex-col items-center justify-center text-center cursor-pointer';
+const TIER_BTN_SELECTED_CLASS = 'border-primary bg-primary/20 text-white shadow-md ring-2 ring-primary/50';
+const TIER_BTN_UNSELECTED_CLASS = 'border-surface-container-highest bg-surface-container-high text-slate-300 hover:border-surface-bright';
+const SELECTED_TIER_CLASSES = TIER_BTN_SELECTED_CLASS.split(' ');
+const UNSELECTED_TIER_CLASSES = TIER_BTN_UNSELECTED_CLASS.split(' ');
+
+const LANDING_LEARNING_TIERS = [
+  { id: 'easy', label: 'Easy', ages: 'Ages 3-4' },
+  { id: 'medium', label: 'Medium', ages: 'Ages 5-6' },
+  { id: 'hard', label: 'Hard', ages: 'Ages 7-9' }
+];
+
 let selectedAvatar = KID_AVATARS[0].url;
+let selectedDifficulty = 'medium';
 let authErrorMessage = '';
 let authSuccessMessage = '';
 let isAuthLoading = false;
@@ -38,6 +51,7 @@ export function setLandingAuthUiState(next = {}) {
 function resetOnboardingDrafts() {
   familyNameDraft = null;
   childNameDraft = '';
+  selectedDifficulty = 'medium';
   joinCodeDraft = '';
   joinErrorMessage = '';
   isJoinLoading = false;
@@ -54,6 +68,7 @@ export function renderLandingAuthModal() {
     joinCodeDraft = '';
     childNameDraft = '';
     familyNameDraft = null;
+    selectedDifficulty = 'medium';
     joinErrorMessage = '';
   }
   lastDraftOwnerUid = draftOwnerUid;
@@ -552,6 +567,31 @@ function renderCreateHouseholdScreen(parentDisplayName) {
         })}
       </div>
 
+      <!-- Field 4: Learning Tier Selection -->
+      <div class="flex flex-col gap-2 text-left">
+        <label class="font-headline text-xs font-black text-slate-200">
+          Learning Tier:
+        </label>
+        ${renderToggleGroup({
+          ariaLabel: 'Choose learning tier',
+          className: 'grid grid-cols-3 gap-2',
+          items: LANDING_LEARNING_TIERS.map((tier) => {
+            const isSelected = selectedDifficulty === tier.id;
+            return {
+              pressed: isSelected,
+              dataAttrs: { 'data-tier-id': tier.id },
+              title: `${tier.label} (${tier.ages})`,
+              ariaLabel: `${tier.label} (${tier.ages})`,
+              className: `${TIER_BTN_BASE_CLASS} ${isSelected ? TIER_BTN_SELECTED_CLASS : TIER_BTN_UNSELECTED_CLASS}`,
+              content: `
+                <span class="font-headline text-xs sm:text-sm font-black leading-tight">${tier.label}</span>
+                <span class="text-[10px] font-bold text-slate-300 leading-tight mt-0.5">${tier.ages}</span>
+              `
+            };
+          })
+        })}
+      </div>
+
       <!-- Included Starter Pack Preview -->
       <div class="bg-primary/10 border border-primary/30 rounded-2xl p-3 text-left flex flex-col gap-1 text-[11px] font-bold text-slate-300">
         <span class="text-primary font-black uppercase text-[10px] tracking-wider">🌟 Included Starter Habits:</span>
@@ -1000,6 +1040,35 @@ export function attachLandingAuthModalListeners() {
     });
   });
 
+  // 6b. Learning Tier Picker in Create Form (direct DOM update without store.notify() to preserve typed drafts)
+  const tierButtons = document.querySelectorAll('.landing-tier-btn');
+  tierButtons.forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const nextTier = btn.getAttribute('data-tier-id');
+      if (!nextTier || !['easy', 'medium', 'hard'].includes(nextTier)) return;
+      Sound.click();
+      selectedDifficulty = nextTier;
+      tierButtons.forEach((otherBtn) => {
+        const isNowSelected = otherBtn.getAttribute('data-tier-id') === selectedDifficulty;
+        if (typeof otherBtn.setAttribute === 'function') {
+          otherBtn.setAttribute('aria-pressed', isNowSelected ? 'true' : 'false');
+        }
+        if (otherBtn.classList && typeof otherBtn.classList.add === 'function' && typeof otherBtn.classList.remove === 'function') {
+          if (isNowSelected) {
+            otherBtn.classList.remove(...UNSELECTED_TIER_CLASSES);
+            otherBtn.classList.add(...SELECTED_TIER_CLASSES);
+          } else {
+            otherBtn.classList.remove(...SELECTED_TIER_CLASSES);
+            otherBtn.classList.add(...UNSELECTED_TIER_CLASSES);
+          }
+        }
+        if (typeof otherBtn.className === 'string') {
+          otherBtn.className = `${TIER_BTN_BASE_CLASS} ${isNowSelected ? TIER_BTN_SELECTED_CLASS : TIER_BTN_UNSELECTED_CLASS}`;
+        }
+      });
+    });
+  });
+
   // 7. Create New Household Form Submit
   const newHouseholdForm = document.getElementById('new-household-form');
   if (newHouseholdForm) {
@@ -1012,6 +1081,7 @@ export function attachLandingAuthModalListeners() {
 
       const familyName = famInput?.value?.trim() || 'The Hero Family';
       const childName = kidInput?.value?.trim() || 'Little Hero';
+      const gameDifficulty = selectedDifficulty || 'medium';
 
       newHouseholdForm.dataset.submitting = '1';
       if (submitBtn) submitBtn.disabled = true;
@@ -1020,7 +1090,8 @@ export function attachLandingAuthModalListeners() {
         await store.initNewHousehold({
           familyName,
           childName,
-          avatar: selectedAvatar
+          avatar: selectedAvatar,
+          gameDifficulty
         });
         Sound.fanfare();
         speakRex(`*Happy roar!* Welcome to Little Hero Adventures, ${childName}! Let's be great heroes together!`);

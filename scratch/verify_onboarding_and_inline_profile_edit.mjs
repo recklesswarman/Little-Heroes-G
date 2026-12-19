@@ -79,9 +79,11 @@ assert.strictEqual(state.selectedHero.hasChosenStarterPet, true, 'hasChosenStart
 assert.strictEqual(state.selectedHero.activePetId, '2', 'activePetId set to 2');
 assert.ok(state.selectedHero.unlockedPetIds.includes('2'), 'unlockedPetIds includes chosen starter pet');
 assert.strictEqual(state.selectedHero.hasCompletedOnboarding, true, 'hasCompletedOnboarding set to true');
+assert.strictEqual(store.getOnboardingStage(), 'first_quest', 'Completing hero wizard does not bypass household first_quest stage');
 assert.strictEqual(renderOnboardingWizardModal(), '', 'Wizard closes once hasCompletedOnboarding is true');
 
-// DashboardView Easy Mode unlocks Rex Spoken Voice Guide & Letter Sounds
+// Unlock full dashboard stage to verify Easy Mode unlocks Rex Spoken Voice Guide & Letter Sounds
+store.completeOnboarding({ save: false });
 const dashHtml = renderDashboardView();
 assert.ok(dashHtml.includes('Rex Spoken Voice Guide Active (Age 3-4)'), 'DashboardView must show Rex Spoken Voice Guide Active (Age 3-4) in Easy Mode');
 assert.ok(dashHtml.includes('id="dashboard-goto-letters-btn"'), 'DashboardView must show #dashboard-goto-letters-btn in Easy Mode');

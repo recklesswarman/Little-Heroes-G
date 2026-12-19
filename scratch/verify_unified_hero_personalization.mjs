@@ -191,15 +191,15 @@ test('OnboardingWizardModal Step 2 and ProfileView render unified personalizatio
     focusHabits: ['brushing_teeth']
   });
 
-  // Render Onboarding Step 2 directly
+  // Render Onboarding Step 2 directly: optional interest/focus chips were moved out of the wizard into Profile & Parent Portal
   const leoHero = store.getSelectedHero();
   leoHero.hasCompletedOnboarding = false;
   resetOnboardingWizardDraft();
   setOnboardingWizardStepForTest(2);
   const onboardingHtml = renderOnboardingWizardModal();
-  assert.ok(onboardingHtml.includes('onboarding-interest-chip'), 'Step 2 renders optional interest quick-pick chips');
-  assert.ok(onboardingHtml.includes('onboarding-habit-chip'), 'Step 2 renders optional focus habit chips');
-  assert.ok(onboardingHtml.includes('Optional'), 'Step 2 marks interests/focus as optional');
+  assert.ok(!onboardingHtml.includes('onboarding-interest-chip'), 'Step 2 omits optional interest quick-pick chips');
+  assert.ok(!onboardingHtml.includes('onboarding-habit-chip'), 'Step 2 omits optional focus habit chips');
+  assert.ok(onboardingHtml.includes('onboarding-tier-card'), 'Step 2 renders Learning Tier cards');
   leoHero.hasCompletedOnboarding = true;
 
   const profileHtml = renderProfileView();

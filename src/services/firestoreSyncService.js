@@ -986,6 +986,7 @@ class FirestoreSyncService {
         // without duplicating large top-level fields (heroes, digitalGear, pets, heroHQ, logs, cards).
         stateSnapshot: buildCloudStateSnapshot(state, { includeDeletes: !isAuthoritative, authoritative: isAuthoritative }),
         householdName: state.household?.name || 'The Hero Family',
+        onboardingStage: state.household?.onboardingStage === 'completed' ? 'completed' : 'first_quest',
         syncCode: householdCode,
         deletedHeroIds: state.deletedHeroIds || [],
         deletedCustomItemIds: state.deletedCustomItemIds || [],
