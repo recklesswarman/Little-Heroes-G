@@ -34,8 +34,9 @@ export function orderedSims(hero, options = {}) {
   const autoAdaptive = options.autoAdaptive !== undefined
     ? Boolean(options.autoAdaptive)
     : (hasId ? store.isHeroAutoAdaptive(hero.id) : true);
+  const fallbackDifficulty = hero?.gameDifficulty === 'easy' ? 'easy' : (hero?.gameDifficulty || 'medium');
   const effectiveDifficulty = options.effectiveDifficulty
-    || (hasId ? store.getEffectiveDifficulty(hero.id, 'math') : (hero?.gameDifficulty || 'medium'));
+    || (hasId ? store.getEffectiveDifficulty(hero.id, 'math') : fallbackDifficulty);
   const progress = options.progress
     || (hasId ? store.getHeroGameProgress(hero.id) : createEmptyHeroProgress());
   return rankMathSims(PHET_SIMS, progress, effectiveDifficulty, {
