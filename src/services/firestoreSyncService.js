@@ -23,6 +23,7 @@ import { usableHouseholdCode, isRetiredSharedHouseholdCode } from "../utils/hous
 const DEVICE_ID_KEY = 'stitch_device_id';
 const QUOTA_EXHAUSTED_KEY = 'firestore_quota_exhausted_until';
 const CLOUD_SYNC_DEBOUNCE_MS = 350;
+const PRESENCE_HEARTBEAT_INTERVAL_MS = 5 * 60 * 1000;
 const PUSH_FAILURE_RING_MAX = 20;
 const RETRY_BASE_DELAY_MS = 2000;
 const RETRY_MAX_DELAY_MS = 60000;
@@ -45,7 +46,6 @@ const LOCAL_ONLY_STATE_KEYS = new Set([
   'mysterySurprise',
   'activeUnboxingCrateId',
   'activeDrawer',
-  'activeHygieneReminder',
   'bossColosseum',
   'aiQuests',
   'heroAiQuestsMap',
@@ -310,6 +310,13 @@ class FirestoreSyncService {
     this.lastKnownDevices = {};
     this.initialSyncCallbacks = [];
     this.presenceInterval = null;
+    this.lastPresencePingAt = 0;
+    this.lastPresencePingCode = null;
+    this._presencePingInFlight = null;
+    this._presencePingInFlightCode = null;
+    this._syncNowInFlight = null;
+    this._syncNowInFlightForce = false;
+    this._now = () => Date.now();
     this.pushInFlight = false;
     this.pushPending = false;
     // Phase 0: ring buffer of last 20 push failures ({code, at}) and exponential backoff retry
@@ -491,7 +498,7 @@ class FirestoreSyncService {
       if (this.currentCode && this.unsubscribe && isFirebaseAvailable && db && !this.isQuotaExhausted()) {
         this.pingDevicePresence(this.currentCode);
       }
-    }, 5 * 60 * 1000);
+    }, PRESENCE_HEARTBEAT_INTERVAL_MS);
   }
 
   /**
@@ -1390,10 +1397,22 @@ class FirestoreSyncService {
     return { success: true };
   }
 
+  isPresenceFresh(code, nowMs = this._now()) {
+    const cleanCode = String(code || '').trim().toUpperCase();
+    if (!cleanCode || !this.lastPresencePingAt || this.lastPresencePingCode !== cleanCode) {
+      return false;
+    }
+    return (nowMs - this.lastPresencePingAt) < PRESENCE_HEARTBEAT_INTERVAL_MS;
+  }
+
   /**
    * Ensure active real-time subscription is healthy and verify device data is in sync
    */
-  async syncNow() {
+  async syncNow(options = {}) {
+    const opts = options && typeof options === 'object' ? options : {};
+    const force = Boolean(opts.force);
+    const isResume = opts.reason === 'resume' && !force;
+
     if (typeof navigator !== 'undefined' && navigator.onLine === false) {
       store.notify();
       return {
@@ -1404,25 +1423,37 @@ class FirestoreSyncService {
       };
     }
 
+    if (this._syncNowInFlight && (!force || this._syncNowInFlightForce)) {
+      return this._syncNowInFlight;
+    }
+
     if (this.isQuotaExhausted()) {
-      const code = (store.getState().household?.syncCode || this.currentCode || '').trim().toUpperCase();
+      const state = store.getState();
+      const code = (state.household?.syncCode || this.currentCode || '').trim().toUpperCase();
       if (code && (!this.unsubscribe || this.currentCode !== code)) {
         this.stopSync();
         this.startSync(code);
       }
-      store.getState().household.lastSync = "Live Read-Only (Write Quota Paused)";
-      store.notify();
-      return { 
-        success: true, 
-        verified: true, 
+      const nextLastSync = "Live Read-Only (Write Quota Paused)";
+      if (state.household && (!isResume || state.household.lastSync !== nextLastSync)) {
+        state.household.lastSync = nextLastSync;
+        store.notify();
+      }
+      return {
+        success: true,
+        verified: true,
         mode: 'read-only',
         message: "Live cloud updates remain active. Writes are paused until Firestore quota resets."
       };
     }
 
     if (!isFirebaseAvailable || !db) {
-      store.getState().household.lastSync = "Local Mode Active";
-      store.notify();
+      const state = store.getState();
+      const nextLastSync = "Local Mode Active";
+      if (state.household && (!isResume || state.household.lastSync !== nextLastSync)) {
+        state.household.lastSync = nextLastSync;
+        store.notify();
+      }
       return { success: true, verified: true, mode: 'local', message: "Running in local resilient mode" };
     }
 
@@ -1432,89 +1463,158 @@ class FirestoreSyncService {
       return { success: true, verified: true, mode: 'local', message: "Household ready in local mode" };
     }
 
-    console.log(`🔄 Sync Now: Ensuring active real-time subscription for household ${code}...`);
+    const runSync = (async () => {
+      console.log(`🔄 Sync Now: Ensuring active real-time subscription for household ${code}...`);
 
-    try {
-      // 1. Ensure live real-time onSnapshot listener is connected and healthy
-      if (!this.unsubscribe || this.currentCode !== code) {
-        this.stopSync();
-        this.startSync(code);
-      }
+      try {
+        // 1. Ensure live real-time onSnapshot listener is connected and healthy
+        let listenerReattached = false;
+        if (!this.unsubscribe || this.currentCode !== code) {
+          this.stopSync();
+          this.startSync(code);
+          listenerReattached = true;
+        } else if (this._householdStreamHandle) {
+          const st = this._householdStreamHandle.getState?.();
+          if (st && (st.status === 'circuit_open' || st.status === 'reconnecting')) {
+            this._householdStreamHandle.reconnectNow({ resetCircuit: true, trigger: isResume ? 'resume' : 'manual' }).catch((err) => reportError(err, { service: 'firestoreSyncService', op: 'householdStream.reconnectNow' }));
+          }
+        }
 
-      // 2. Update this device's presence and slide token window
-      await this.pingDevicePresence(code);
-      if (this.lastPushError && !this.isQuotaExhausted()) {
-        await this._doPush();
-      }
-      await persistentLink.slideWindow();
+        // 2. Update this device's presence (respecting 5-minute heartbeat on automatic resume), retry failed push, and slide token window
+        let didPingPresence = false;
+        if (force || !this.isPresenceFresh(code)) {
+          didPingPresence = Boolean(await this.pingDevicePresence(code, { force }));
+        }
+        if (this.lastPushError && !this.isQuotaExhausted()) {
+          await this._doPush();
+        }
+        await persistentLink.slideWindow();
 
-      const currentHeroes = state.heroes || [];
-      const kidCount = currentHeroes.length;
-      const deviceCount = state.household?.linkedDevices || 1;
-      const householdName = state.household?.name || 'The Hero Family';
+        const currentHeroes = state.heroes || [];
+        const kidCount = currentHeroes.length;
+        const deviceCount = state.household?.linkedDevices || 1;
+        const householdName = state.household?.name || 'The Hero Family';
 
-      state.household.lastSync = "Verified In Sync Just Now";
-      store.notify();
+        const prevLastSync = state.household?.lastSync;
+        const needsLastSyncUpdate =
+          !isResume ||
+          listenerReattached ||
+          didPingPresence ||
+          !prevLastSync ||
+          prevLastSync === 'Not connected' ||
+          prevLastSync === 'Local Mode Active' ||
+          prevLastSync === 'Live Read-Only (Write Quota Paused)';
 
-      return {
-        success: true,
-        verified: true,
-        householdName,
-        code,
-        kidCount,
-        deviceCount,
-        kids: currentHeroes.map(h => h.name),
-        updatedAt: this.lastCloudTimestamp || new Date().toISOString(),
-        message: `Verified in sync with ${householdName} (${code}): ${kidCount} kid(s) on ${deviceCount} device(s).`
-      };
+        if (state.household && needsLastSyncUpdate) {
+          const nextLastSync = "Verified In Sync Just Now";
+          if (!isResume || prevLastSync !== nextLastSync) {
+            state.household.lastSync = nextLastSync;
+            if (!isResume || state.household.lastSync !== prevLastSync) {
+              store.notify();
+            }
+          }
+        }
 
-    } catch (e) {
-      if (isQuotaError(e)) {
-        this.markQuotaExhausted(e);
-        return { 
-          success: true, 
-          verified: true, 
-          mode: 'local', 
-          message: "Data preserved locally. Cloud sync temporarily paused due to free quota limits." 
+        return {
+          success: true,
+          verified: true,
+          householdName,
+          code,
+          kidCount,
+          deviceCount,
+          kids: currentHeroes.map(h => h.name),
+          updatedAt: this.lastCloudTimestamp || new Date().toISOString(),
+          message: `Verified in sync with ${householdName} (${code}): ${kidCount} kid(s) on ${deviceCount} device(s).`
         };
+
+      } catch (e) {
+        if (isQuotaError(e)) {
+          this.markQuotaExhausted(e);
+          return {
+            success: true,
+            verified: true,
+            mode: 'local',
+            message: "Data preserved locally. Cloud sync temporarily paused due to free quota limits."
+          };
+        }
+        console.warn("Sync Now error:", e.message);
+        return { success: false, verified: false, error: e.message };
+      } finally {
+        if (this._syncNowInFlight === runSync) {
+          this._syncNowInFlight = null;
+          this._syncNowInFlightForce = false;
+        }
       }
-      console.warn("Sync Now error:", e.message);
-      return { success: false, verified: false, error: e.message };
-    }
+    })();
+
+    this._syncNowInFlight = runSync;
+    this._syncNowInFlightForce = force;
+    return runSync;
   }
 
   /**
    * Ping this device's presence to track connected household devices
    */
   async pingDevicePresence(code) {
-    if (!isFirebaseAvailable || !db || this.isQuotaExhausted() || !code) return;
-    if (store.getState().isDeviceRevoked) return; // Never ping presence while revoked
-    await ensureAuthReady();
-    try {
-      const docRef = doc(db, "households", code);
-      const timestamp = new Date().toISOString();
-      await updateDoc(docRef, {
-        [`devices.${this.deviceId}.lastSeen`]: timestamp,
-        [`devices.${this.deviceId}.name`]: this.getDeviceName(),
-        [`devices.${this.deviceId}.deviceId`]: this.deviceId,
-        [`devices.${this.deviceId}.revoked`]: false
-      });
-    } catch (err) {
-      if (isQuotaError(err)) {
-        this.markQuotaExhausted(err);
-        return;
-      }
-      // If doc simply doesn't exist yet, attempt full push only if not quota error
-      if (err?.code === 'not-found') {
-        try {
-          await this._doPush();
-        } catch (pushErr) {
-          if (isQuotaError(pushErr)) {
-            this.markQuotaExhausted(pushErr);
+    const options = arguments.length > 1 && arguments[1] && typeof arguments[1] === 'object'
+      ? arguments[1]
+      : {};
+    const force = Boolean(options.force);
+    const cleanCode = String(code || '').trim().toUpperCase();
+
+    if (!isFirebaseAvailable || !db || this.isQuotaExhausted() || !cleanCode) return false;
+    if (store.getState().isDeviceRevoked) return false; // Never ping presence while revoked
+
+    if (!force && this.isPresenceFresh(cleanCode)) {
+      return false;
+    }
+
+    if (this._presencePingInFlight && this._presencePingInFlightCode === cleanCode) {
+      return this._presencePingInFlight;
+    }
+
+    const pingPromise = (async () => {
+      await this._ensureAuthReady();
+      try {
+        const docRef = this._doc(db, "households", cleanCode);
+        const timestamp = new Date(this._now()).toISOString();
+        await this._updateDoc(docRef, {
+          [`devices.${this.deviceId}.lastSeen`]: timestamp,
+          [`devices.${this.deviceId}.name`]: this.getDeviceName(),
+          [`devices.${this.deviceId}.deviceId`]: this.deviceId,
+          [`devices.${this.deviceId}.revoked`]: false,
+          lastWriterSessionId: this.sessionId
+        });
+        this.lastPresencePingAt = this._now();
+        this.lastPresencePingCode = cleanCode;
+        return true;
+      } catch (err) {
+        if (isQuotaError(err)) {
+          this.markQuotaExhausted(err);
+          return false;
+        }
+        // If doc simply doesn't exist yet, attempt full push only if not quota error
+        if (err?.code === 'not-found') {
+          try {
+            await this._doPush();
+          } catch (pushErr) {
+            if (isQuotaError(pushErr)) {
+              this.markQuotaExhausted(pushErr);
+            }
           }
         }
+        return false;
+      } finally {
+        if (this._presencePingInFlight === pingPromise) {
+          this._presencePingInFlight = null;
+          this._presencePingInFlightCode = null;
+        }
       }
-    }
+    })();
+
+    this._presencePingInFlight = pingPromise;
+    this._presencePingInFlightCode = cleanCode;
+    return pingPromise;
   }
 
   /**

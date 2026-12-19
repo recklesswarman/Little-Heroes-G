@@ -182,6 +182,7 @@ const testFiles = [
   // Phonics pack: letter sounds, Dolch words, rhymes/syllables (CMU-checked), sound it out, Andika:
   'scratch/verify_phonics_pack.mjs',
   'scratch/verify_learning_views_fixes.mjs',
+  'scratch/verify_hero_switch_and_view_lifecycle.mjs',
   // "Design your hero" DiceBear avatars on the Profile screen:
   'scratch/verify_hero_avatar_maker.mjs',
   // Fridge extras: NASA space picture, On this day, sunset evening look, bedtime countdown:
@@ -290,6 +291,8 @@ const testFiles = [
   'scratch/verify_form_field_and_image_helpers.mjs',
   // Shared vanilla JS ARIA primitives with roving tabindex:
   'scratch/verify_aria_controls.mjs',
+  // Shared adjustable timer controller & WCAG 2.2.1 timing controls across 5 flows:
+  'scratch/verify_adjustable_timers.mjs',
   // Shared persistent live-region announcer (WCAG 2.2 SC 4.1.3):
   'scratch/verify_aria_live_regions.mjs',
   // Per-hero personalization profile & closed-loop report steering:
@@ -333,12 +336,16 @@ const testFiles = [
   'scratch/verify_security_remediate_audit.mjs',
   // Accessibility: shared semantic accent button & badge contrast utilities (WCAG 2.2 SC 1.4.3):
   'scratch/verify_accent_button_contrast.mjs',
+  // Accessibility: semantic muted text, placeholder, and empty-slot contrast utilities & guard (WCAG 2.2 SC 1.4.3, 1.4.11):
+  'scratch/verify_muted_contrast.mjs',
   // Authoritative household bootstrap & full passkey lifecycle:
   'scratch/verify_passkey_lifecycle.mjs',
   // Shared AppShell wrapper, skip-link, route announcer, and main/h1 DOM invariants:
   'scratch/verify_app_shell_landmarks.mjs',
   // Battle media controller (immediate start, YouTube PiP offline fallback, audio arbitration, victory teardown):
   'scratch/verify_battle_media_controller.mjs',
+  // Unified household creation and child personalization setup flow:
+  'scratch/verify_unified_household_personalization.mjs',
   // Centralized route manifest, History API & title sync, and compact mobile chrome:
   'scratch/verify_route_manifest_and_mobile_chrome.mjs',
   // Unified pet catalog resolution, Sanctuary roster live counts, and switch-modal unlock flows:
@@ -361,14 +368,24 @@ const testFiles = [
   'scratch/verify_reduced_motion.mjs',
   // Centralized hero-switch teardown hooks & explicit heroId attribution:
   'scratch/verify_hero_switch_teardown_and_attribution.mjs',
+  // Coalesced resume sync, 5-minute presence freshness guard, and walletService refresh guards:
+  'scratch/verify_resume_sync_guards.mjs',
   // Bedtime Storybook stage lifecycle guards, error recovery, auto-advance pill sync, and Bookshelf blocks:
   'scratch/verify_bedtime_stage_lifecycle_and_blocks.mjs',
+  // Unified Hero HQ 2D figurine stage, empty pedestal pinning, timer teardown, and per-hero ledger parity:
+  'scratch/verify_hero_hq_stage_and_state.mjs',
   // Pet Detail XSS sanitization, safe image URL fallback, and numeric vital/bonus coercion:
   'scratch/verify_pet_detail_xss.mjs',
   // SettingsTabPanel Kids section hero ID HTML attribute escaping:
   'scratch/verify_kids_settings_hero_id_escaping.mjs',
+  // Inline per-child heroIds assignment chips in Task Manager and store:
+  'scratch/verify_task_hero_assignment_chips.mjs',
   // Dino Workout live DOM updates, phase hydration, paused 3D remounts, tier-scaled circuit rewards & auto-advancing water breaks:
   'scratch/verify_dino_workout_live_dom_and_circuit.mjs',
+  // Docs vs CI parity guard (AGENTS.md and CLAUDE.md stay aligned with ci.yml and functions/package.json):
+  'scratch/verify_docs_ci_parity.mjs',
+  // Accessible battle PiP controls, mute sync, and live announcer captions (WCAG 2.2 SC 1.4.2, 1.2.1, 1.2.2, 4.1.2):
+  'scratch/test_battle_audio_a11y.mjs',
 ];
 
 const TIMEOUT_MS = 180000;
