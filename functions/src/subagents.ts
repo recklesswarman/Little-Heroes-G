@@ -12,7 +12,7 @@ import * as logger from "firebase-functions/logger";
 import { GoogleGenAI, Type } from "@google/genai";
 import { getApps, initializeApp } from "firebase-admin/app";
 import { FieldValue, Firestore, Timestamp, getFirestore } from "firebase-admin/firestore";
-import { logError, logWarn } from "./logging";
+import { logError, logSecurityEvent, logWarn } from "./logging";
 import { logGeminiUsage } from "./storyEngine/geminiUsage";
 import { buildFallbackMicroQuests, isToddlerProfile } from "./fallbackMicroQuests";
 
@@ -166,6 +166,12 @@ function normalizeOptionalHouseholdCode(raw: unknown): string | null {
 
 function requireAuth(auth: SubagentAuthContext | undefined | null): SubagentAuthContext {
   if (!auth || typeof auth.uid !== "string" || !auth.uid.trim()) {
+    logSecurityEvent({
+      event: "auth_unauthenticated",
+      errorCode: "unauthenticated",
+      functionName: "subagents",
+      reason: "missing_auth",
+    });
     throw new HttpsError("unauthenticated", "Authentication is required.");
   }
   return auth;
@@ -315,6 +321,14 @@ async function authorizeHeroAccess(
         }
       }
 
+      logSecurityEvent({
+        event: "auth_denied",
+        errorCode: "permission-denied",
+        functionName: "subagents",
+        reason: "hero_not_authorized",
+        householdCode: docHouseholdCode || explicitCode,
+        uid: auth.uid,
+      });
       throw new HttpsError("permission-denied", "Caller is not authorized for this hero.");
     }
   }
@@ -323,16 +337,40 @@ async function authorizeHeroAccess(
   // require verified household membership AND hero presence in that household.
   const candidateCode = await resolveCandidateHouseholdCode(db, auth.uid, explicitCode);
   if (!candidateCode) {
+    logSecurityEvent({
+      event: "auth_denied",
+      errorCode: "permission-denied",
+      functionName: "subagents",
+      reason: "no_household_link",
+      householdCode: explicitCode,
+      uid: auth.uid,
+    });
     throw new HttpsError("permission-denied", "Caller is not authorized for this hero.");
   }
 
   const { authorized, householdData } = await isAuthorizedHouseholdMember(db, candidateCode, auth);
   if (!authorized) {
+    logSecurityEvent({
+      event: "auth_denied",
+      errorCode: "permission-denied",
+      functionName: "subagents",
+      reason: "not_household_member",
+      householdCode: candidateCode,
+      uid: auth.uid,
+    });
     throw new HttpsError("permission-denied", "Caller is not a member of this household.");
   }
 
   const hasHero = await householdContainsHero(db, candidateCode, heroId, householdData);
   if (!hasHero) {
+    logSecurityEvent({
+      event: "auth_denied",
+      errorCode: "permission-denied",
+      functionName: "subagents",
+      reason: "hero_not_in_household",
+      householdCode: candidateCode,
+      uid: auth.uid,
+    });
     throw new HttpsError("permission-denied", "Hero does not belong to caller's household.");
   }
 

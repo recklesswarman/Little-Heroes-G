@@ -1,4 +1,5 @@
 import { timingSafeEqual } from 'node:crypto';
+import { getClientIp, logSecurityEvent, shouldLogSecurityEvent } from './securityLogger.js';
 
 // Rex's everyday offline voice on the family Raspberry Pi (/api/local/*).
 //
@@ -107,6 +108,18 @@ export function isAllowedLocalCaller(req, env = process.env) {
 
 function rejectOutsideFamilyNetwork(req, res, env) {
   if (isAllowedCaller(req, env)) return false;
+  const ip = getClientIp(req);
+  if (shouldLogSecurityEvent(`local_ai|off_family_network|${ip}`)) {
+    logSecurityEvent({
+      service: 'local-ai',
+      event: 'local_ai_access_rejected',
+      route: req?.originalUrl || req?.url || '/api/local',
+      method: req?.method || 'POST',
+      statusCode: 403,
+      ip,
+      reason: 'off_family_network'
+    });
+  }
   res.status(403).json({ error: 'Local Pi services are only available on the family network', fallback: 'web-speech' });
   return true;
 }

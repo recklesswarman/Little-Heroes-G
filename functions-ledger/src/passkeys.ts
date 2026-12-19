@@ -463,6 +463,7 @@ export async function handlePasskeyAuthFinish(
   // A passkey from before owners were recorded gets its owner from the user handle it signs with.
   const handleOwner = stored.ownerUid ? "" : ownerUidFromUserHandle(code, response.response?.userHandle);
 
+  let cloneRaceCurrentCounter: number | null = null;
   await db.runTransaction(async (tx) => {
     const snap = await tx.get(passkeysRef);
     const creds: Record<string, StoredCredential> = snap.data()?.credentials || {};
@@ -471,7 +472,8 @@ export async function handlePasskeyAuthFinish(
       // Another sign-in with this credential landed since we read it: never move the counter back.
       const currentCounter = Number(current.counter) || 0;
       if ((newCounter > 0 || currentCounter > 0) && newCounter <= currentCounter) {
-        throw new HttpsError("permission-denied", "Passkey counter did not increase (possible clone)");
+        cloneRaceCurrentCounter = currentCounter;
+        return;
       }
       creds[stored.id] = {
         ...current,
@@ -481,6 +483,15 @@ export async function handlePasskeyAuthFinish(
     }
     tx.set(passkeysRef, { credentials: creds, failedAttempts: 0, lockedUntil: null }, { merge: true });
   });
+
+  if (cloneRaceCurrentCounter !== null) {
+    await recordPasskeyFailure(
+      "clone_counter_race",
+      { credentialId: stored.id, storedCounter: cloneRaceCurrentCounter, newCounter },
+      { event: "passkey_clone_detected", outcome: "clone_detected", severity: "ERROR" }
+    );
+    throw markSecurityAudited(new HttpsError("permission-denied", "Passkey counter did not increase (possible clone)"));
+  }
 
   const session = await issueParentSession(db, code, auth.uid, nowMs);
   await recordSecurityEvent(db, code, auth, {
