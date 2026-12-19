@@ -35,12 +35,14 @@ export function cleanupPetSkeletalInstances() {
 export function renderPetSkeletalFaceViewer({
   canvasId = 'mascot-skeletal-face-canvas',
   petId = 'rex',
+  pet = null,
   width = 120,
   height = 120,
   isInteractive = true,
   className = ''
 } = {}) {
-  const profile = getPetFaceProfile(petId);
+  const resolvedPetId = (pet && pet.id !== undefined && pet.id !== null) ? String(pet.id) : String(petId || 'rex');
+  const profile = getPetFaceProfile(pet || resolvedPetId);
 
   return `
   <div class="pet-skeletal-face-wrapper relative flex items-center justify-center select-none ${escapeHtml(className)}" data-canvas-id="${escapeHtml(canvasId)}">
@@ -49,7 +51,7 @@ export function renderPetSkeletalFaceViewer({
       width="${Number(width) || 120}" 
       height="${Number(height) || 120}" 
       class="pet-skeletal-face-canvas w-full h-full object-contain touch-none cursor-pointer rounded-full transition-transform active:scale-95"
-      data-pet-id="${escapeHtml(petId)}"
+      data-pet-id="${escapeHtml(resolvedPetId)}"
       data-interactive="${Boolean(isInteractive)}"
       aria-label="${escapeHtml(profile.name)} animated face"
       role="img"
@@ -76,7 +78,8 @@ export function initPetSkeletalFaceViewer(canvasId, options = {}) {
     activeInstances.delete(canvasId);
   }
 
-  const petId = options.petId || canvas.getAttribute('data-pet-id') || 'rex';
+  const pet = options.pet || null;
+  const petId = options.petId || (pet && pet.id) || canvas.getAttribute('data-pet-id') || 'rex';
   const isInteractive = options.isInteractive !== undefined 
     ? options.isInteractive 
     : (canvas.getAttribute('data-interactive') !== 'false');
@@ -84,6 +87,7 @@ export function initPetSkeletalFaceViewer(canvasId, options = {}) {
   let instance;
   try {
     instance = new PetSkeletalFaceCanvas(canvas, {
+      pet,
       petId,
       isInteractive,
       ...options
