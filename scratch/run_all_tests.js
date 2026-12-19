@@ -296,6 +296,8 @@ const testFiles = [
   'scratch/verify_per_hero_personalization_and_steering.mjs',
   // Shared sensor permission service with pre-flight primers & recovery (Toothbrush Battle + Chore Photo Proof):
   'scratch/verify_sensor_permission_primers.mjs',
+  // Shared microphone helper & inline permission primers (Read-Along + Parent Portal Studio + BrushAudioAnalyzer):
+  'scratch/verify_mic_permission_primers.mjs',
   // PWA app-shell precaching, runtime chunk/Lottie caching, and deferred SW registration:
   'scratch/verify_pwa_shell_precache.mjs',
   // WCAG 2.2 SC 2.5.3 Label in Name regression checks:
@@ -308,6 +310,7 @@ const testFiles = [
   'scratch/verify_sanctuary_hub_and_gear_consolidation.mjs',
   // Client-side per-child adaptive mastery engine and spaced-repetition router:
   'scratch/verify_adaptive_mastery_engine.mjs',
+  'scratch/verify_adaptive_tiers_persistence.mjs',
   // Unified async state, Shop catalog lookup & affordability, & Fridge Display resilience:
   'scratch/verify_unified_async_catalog_feedback.mjs',
   // Habit-first dashboard reorder, duplicate removal, and mobile Hero HQ header button:
@@ -322,6 +325,8 @@ const testFiles = [
   'scratch/verify_pr_preview_opt_in.mjs',
   // Read-only workflow token defaults; write access only in the jobs that publish:
   'scratch/verify_workflow_permissions.mjs',
+  // Unified shell sync status pill/popover, safe offline recovery, and prompted PWA updates:
+  'scratch/verify_shell_sync_offline_updates.mjs',
   // Nightly security fix only reports alerts as fixed once npm audit agrees:
   'scratch/verify_security_remediate_audit.mjs',
   // Accessibility: shared semantic accent button & badge contrast utilities (WCAG 2.2 SC 1.4.3):
