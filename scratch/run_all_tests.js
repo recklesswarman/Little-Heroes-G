@@ -341,6 +341,8 @@ const testFiles = [
   'scratch/verify_shell_a11y_and_docked_companion.mjs',
   // In-app Calm Motion / reduced-motion toggle, CSS rules, and shared utility:
   'scratch/verify_reduced_motion.mjs',
+  // Trusted proxy IP derivation, express-rate-limit validation, and bounded rateLimitHits storage:
+  'scratch/verify_trusted_proxy_and_rate_limits.mjs',
 ];
 
 const TIMEOUT_MS = 180000;

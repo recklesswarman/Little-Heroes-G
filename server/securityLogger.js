@@ -6,11 +6,10 @@ const SENSITIVE_KEY_PATTERN = /(^|[_-])(pin|newpin|pinhash|pinsalt|token|secret|
 const MAX_STRING_LEN = 160;
 
 export function getClientIp(req) {
-  const forwarded = req?.headers?.['x-forwarded-for'];
-  if (typeof forwarded === 'string' && forwarded.trim()) {
-    return forwarded.split(',')[0].trim();
+  if (typeof req?.ip === 'string' && req.ip.trim()) {
+    return req.ip.trim();
   }
-  return req?.socket?.remoteAddress || req?.ip || 'unknown';
+  return req?.socket?.remoteAddress || 'unknown';
 }
 
 // The network (IPv4 /24, IPv6 /48) is hashed, not the address: a hash of a

@@ -79,5 +79,10 @@ env:
     value: https://little-heroes-free-image-api.recklesswarman.workers.dev
     availability:
       - RUNTIME
+  # Explicit reverse-proxy hop count for Express trust proxy (App Hosting sits behind 1 managed proxy hop)
+  - variable: TRUST_PROXY_HOPS
+    value: "1"
+    availability:
+      - RUNTIME
 
 
