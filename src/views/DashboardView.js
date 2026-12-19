@@ -15,6 +15,56 @@ import { announceStatus } from '../utils/ariaControls.js';
 import { renderDockedCompanion } from '../components/liveRexShell.js';
 import { getGoldPointsDisplay } from '../components/TopHeader.js';
 
+function renderDashboardNextLearningQuest(hero) {
+  if (!hero) return '';
+  const recData = store.getRecommendedQuestForHero(hero.id);
+  const rec = recData?.recommended;
+  if (!rec) return '';
+
+  const autoAdaptive = store.isHeroAutoAdaptive(hero.id);
+  const domain = rec.domain || 'general';
+  const domainLabel = domain === 'math' ? 'MATH TIER' : domain === 'reading' ? 'READING TIER' : 'QUEST TIER';
+  const tierLabel = String(rec.effectiveTier || store.getEffectiveDifficulty(hero.id, domain)).toUpperCase();
+  const pct = Math.max(0, Math.min(100, Math.round(Number(rec.masteryPercent) || 0)));
+  const circumference = 125.66;
+  const dashOffset = (circumference * (1 - pct / 100)).toFixed(2);
+
+  return `
+    <section data-purpose="dashboard-next-learning-quest" class="w-full rounded-2xl sm:rounded-3xl bg-[#121c2e] border-2 border-emerald-500/45 px-4 py-3.5 sm:px-5 sm:py-4 shadow-[0_0_20px_-6px_rgba(34,197,94,0.22)] flex flex-col sm:flex-row sm:items-center justify-between gap-3.5 min-w-0">
+      <div class="flex items-center gap-3.5 min-w-0">
+        <div class="w-12 h-12 rounded-2xl bg-cyan-500/15 border border-cyan-400/40 flex items-center justify-center text-cyan-300 shrink-0">
+          ${renderIcon(rec.icon || 'school', { className: 'text-2xl' })}
+        </div>
+        <div class="min-w-0">
+          <div class="flex flex-wrap items-center gap-1.5">
+            <span class="text-[10px] font-extrabold uppercase tracking-wider text-emerald-400">Next Learning Quest</span>
+            <span data-dash-tier-badge class="text-[9px] font-black uppercase px-2 py-0.5 rounded-full bg-amber-500/15 text-amber-300 border border-amber-400/40">
+              ${domainLabel}: ${escapeHtml(tierLabel)}
+            </span>
+            ${rec.isDue ? `<span class="text-[9px] font-black uppercase px-2 py-0.5 rounded-full bg-amber-500/15 text-amber-300 border border-amber-400/40">Due Review</span>` : `<span class="text-[9px] font-black uppercase px-2 py-0.5 rounded-full bg-cyan-500/15 text-cyan-300 border border-cyan-400/40">${autoAdaptive ? 'Auto-Adaptive' : 'Manual'}</span>`}
+          </div>
+          <h3 class="font-headline text-base sm:text-lg font-black text-white leading-tight truncate mt-0.5">${escapeHtml(rec.title)}</h3>
+          <p class="text-xs font-bold text-slate-300 truncate">Focus: <span class="text-cyan-300">${escapeHtml(rec.focusLabel)}</span></p>
+        </div>
+      </div>
+
+      <div class="flex items-center justify-between sm:justify-end gap-3.5 shrink-0">
+        <div aria-label="${pct} percent mastery" class="relative w-12 h-12 flex items-center justify-center shrink-0">
+          <svg class="w-12 h-12 -rotate-90" viewBox="0 0 48 48">
+            <circle cx="24" cy="24" fill="none" r="20" stroke="#1e293b" stroke-width="5"></circle>
+            <circle cx="24" cy="24" fill="none" r="20" stroke="#22c55e" stroke-dasharray="${circumference}" stroke-dashoffset="${dashOffset}" stroke-linecap="round" stroke-width="5"></circle>
+          </svg>
+          <span class="absolute text-[11px] font-extrabold text-emerald-300">${pct}%</span>
+        </div>
+        <button type="button" id="dash-next-quest-play-btn" data-launch-dashboard-quest="${escapeHtml(rec.gameId)}" class="min-h-[44px] inline-flex items-center justify-center gap-1.5 bg-[#22c55e] hover:bg-[#16a34a] active:scale-95 text-[#052e16] font-headline font-black text-sm px-4 py-2.5 rounded-xl shadow-md shadow-emerald-500/20 transition-all cursor-pointer">
+          ${renderIcon('play_circle', { className: 'text-lg', filled: true })}
+          <span>Play</span>
+        </button>
+      </div>
+    </section>
+  `;
+}
+
 // Counts and rewards can arrive from cloud-synced household data, so they are
 // coerced to finite numbers before they reach the page (same helper as the Shop
 // and Pet Sanctuary views); a non-numeric value shows the fallback instead.
@@ -440,6 +490,9 @@ export function renderDashboardView() {
 
       <!-- Rex AGY Proactive Check-In Nudge Container (fixed-height reserved slot to prevent layout shift) -->
       <div id="rex-proactive-container" class="min-h-[68px] w-full">${renderProactiveCheckinContent(proactiveCheckinCache.get(hero?.id || 'default'))}</div>
+
+      <!-- COMPACT NEXT LEARNING QUEST CARD (powered by adaptive mastery engine) -->
+      <div id="dashboard-next-quest-slot" class="w-full">${renderDashboardNextLearningQuest(hero)}</div>
 
       <!-- ZONE 1: Habit Islands (Preset Positive Behaviors) -->
       <section class="flex flex-col gap-3.5">
@@ -1178,6 +1231,38 @@ export function attachDashboardListeners() {
       Sound.whoosh();
       store.completeOnboarding();
     });
+  }
+
+  // ── Compact Next Learning Quest Card (lazy-hydrate catalogs on first load if needed) ─
+  const bindDashboardNextQuestBtn = () => {
+    const playBtn = document.getElementById('dash-next-quest-play-btn');
+    if (!playBtn || playBtn.dataset.bound === '1') return;
+    playBtn.dataset.bound = '1';
+    playBtn.addEventListener('click', () => {
+      const gameId = playBtn.getAttribute('data-launch-dashboard-quest');
+      Sound.click();
+      if (gameId) {
+        store.navigate('world_map', { gameId });
+      } else {
+        store.navigate('world_map');
+      }
+    });
+  };
+  bindDashboardNextQuestBtn();
+  const nextQuestSlot = document.getElementById('dashboard-next-quest-slot');
+  if (nextQuestSlot && !nextQuestSlot.innerHTML.trim()) {
+    const expectedHeroId = currentHeroId;
+    Promise.all([ensureCatalog('adaptiveMastery'), ensureCatalog('learningGames')])
+      .then(() => {
+        const activeHero = store.getState().selectedHero;
+        if (!activeHero || (expectedHeroId && activeHero.id !== expectedHeroId)) return;
+        const slot = document.getElementById('dashboard-next-quest-slot');
+        if (slot) {
+          slot.innerHTML = renderDashboardNextLearningQuest(activeHero);
+          bindDashboardNextQuestBtn();
+        }
+      })
+      .catch(() => {});
   }
 
   // ── Proactive AGY Companion Check-In Nudge (session-cached per hero, deferred) ─
