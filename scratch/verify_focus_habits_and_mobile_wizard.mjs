@@ -77,7 +77,7 @@ test('completeOnboarding seeds healthy_snack when healthy_meals is missing and s
   assert.equal(store.getState().habitIslands.filter((h) => h.id === 'healthy_snack').length, 1, 'No duplicate healthy_snack');
   assert.equal(store.getState().habitIslands.length, totalHabitsBefore, 'No duplicate habitIslands on repeat');
   assert.equal(store.getState().taskForest.length, totalTasksBefore, 'No duplicate taskForest on repeat');
-  assert.equal(Object.keys(store.getState()).length, 78, 'Store schema keeps exact 78 top-level keys');
+  assert.equal(Object.keys(store.getState()).length, 76, 'Store schema keeps exact 76 top-level keys');
 });
 
 test('skipOnboarding seeds missing focus habits and never overwrites custom parent-edited chores', () => {

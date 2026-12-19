@@ -8,7 +8,7 @@ import { isGuestPreviewSession } from './PreviewOverlay.js';
 import { renderDockedCompanion } from './liveRexShell.js';
 import { osPrefersReducedMotion, prefersReducedMotion, getCalmMotionPreference, toggleCalmMotion } from '../utils/reducedMotion.js';
 import { renderIcon } from '../utils/icon.js';
-import { renderToggleButton } from '../utils/ariaControls.js';
+import { renderToggleButton, renderDecorativeIcon } from '../utils/ariaControls.js';
 import { getActiveNavTarget } from '../routing/routeManifest.js';
 
 let syncStatusPopoverOpen = false;
@@ -314,7 +314,7 @@ export function renderTopHeader({ viewportWidth } = {}) {
             ? 'bg-[#ffb961]/20 text-[#ffb961] border-[#ffb961] ring-2 ring-[#ffb961]/80 ring-offset-1 ring-offset-surface'
             : 'bg-surface-container hover:bg-surface-bright text-[#ffb961] border-[#ffb961]/45'
         }">
-          <span class="text-sm sm:text-base leading-none" aria-hidden="true">🌙</span>
+          ${renderDecorativeIcon('🌙', { className: 'text-sm sm:text-base leading-none' })}
           <span class="font-headline text-xs font-black text-[#ffb961] hidden sm:inline">Bedtime</span>
         </button>
 
