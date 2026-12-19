@@ -207,41 +207,43 @@ export function renderDancePartyView() {
     <div class="max-w-4xl mx-auto px-4 pt-4 pb-28 flex flex-col gap-6 animate-fade-in select-none">
       
       <!-- Top Navigation Header -->
-      <div class="flex items-center justify-between">
-        <button id="arcade-back-dash-btn" class="bg-surface-container hover:bg-surface-bright text-on-surface-variant font-headline text-xs font-black px-3.5 py-2.5 min-h-[44px] rounded-2xl border-2 border-surface-container-highest flex items-center gap-1.5 chunky-btn-sm active:scale-95">
+      <div class="reflow-toolbar gap-2.5">
+        <button id="arcade-back-dash-btn" class="order-1 bg-surface-container hover:bg-surface-bright text-on-surface-variant font-headline text-xs font-black px-3.5 py-2.5 min-h-[44px] min-w-[44px] rounded-2xl border-2 border-surface-container-highest flex items-center gap-1.5 chunky-btn-sm active:scale-95 shrink-0">
           ${renderIcon('arrow_back', { className: 'text-base' })} Quests
         </button>
 
-        <div class="flex items-center gap-2">
-          <div class="bg-surface-container-high px-4 py-1.5 rounded-full border-2 border-primary-container text-xs font-black text-primary flex items-center gap-1.5 shadow-xs">
-            ${renderIcon('fitness_center', { className: 'text-base animate-pulse' })}
-            <span>HERO MOVEMENT & DANCE</span>
+        <div class="order-3 sm:order-2 w-full sm:w-auto flex items-center justify-center min-w-0">
+          <div class="w-full sm:w-auto justify-center bg-surface-container-high px-4 py-2 sm:py-1.5 rounded-full border-2 border-primary-container text-xs font-black text-primary flex items-center gap-1.5 shadow-xs min-w-0">
+            ${renderIcon('fitness_center', { className: 'text-base animate-pulse shrink-0' })}
+            <span class="truncate">HERO MOVEMENT &amp; DANCE</span>
           </div>
         </div>
 
-        <div class="flex items-center gap-2 bg-surface-container-high px-3.5 py-1.5 rounded-full border-2 border-secondary-container shadow-xs">
+        <div class="order-2 sm:order-3 flex items-center gap-2 bg-surface-container-high px-3.5 py-1.5 min-h-[44px] rounded-full border-2 border-secondary-container shadow-xs shrink-0">
           ${renderIcon('monetization_on', { className: 'text-secondary text-base animate-coin', filled: true })}
           <span class="font-headline text-xs font-black text-secondary">${(hero.coins || 0).toLocaleString()} 🪙</span>
         </div>
       </div>
 
       <!-- PET DANCE PARTNER SPOTLIGHT -->
-      <section class="relative bg-linear-to-b from-[#152233] via-[#0f1b29] to-[#07111b] rounded-3xl p-5 sm:p-6 border-3 border-secondary/40 card-shadow flex flex-col items-center gap-5 overflow-hidden">
+      <section class="relative bg-linear-to-b from-[#152233] via-[#0f1b29] to-[#07111b] rounded-3xl p-4 sm:p-6 border-3 border-secondary/40 card-shadow flex flex-col items-center gap-5 w-full min-w-0">
         
-        <!-- Glowing Background -->
-        <div class="absolute inset-0 bg-linear-to-t from-primary/10 via-transparent to-secondary/15 pointer-events-none"></div>
-        <div class="absolute -top-12 left-1/2 -translate-x-1/2 w-64 h-32 bg-primary/20 blur-3xl pointer-events-none"></div>
+        <!-- Glowing Background (isolated inside its own overflow-hidden wrapper) -->
+        <div class="absolute inset-0 overflow-hidden rounded-3xl pointer-events-none" aria-hidden="true">
+          <div class="absolute inset-0 bg-linear-to-t from-primary/10 via-transparent to-secondary/15"></div>
+          <div class="absolute -top-12 left-1/2 -translate-x-1/2 w-64 h-32 bg-primary/20 blur-3xl"></div>
+        </div>
 
         <!-- Header Badges -->
-        <div class="w-full flex justify-between items-center z-10">
-          <div class="flex items-center gap-2 bg-surface-container-highest/80 backdrop-blur-md px-3 py-1 rounded-full text-xs font-black text-primary border border-primary/30">
-            ${renderIcon('pets', { className: 'text-sm' })}
-            <span>${petName}</span>
-            <span class="text-secondary text-[10px] uppercase font-bold">• Dance Duo</span>
+        <div class="reflow-toolbar gap-2 z-10">
+          <div class="flex items-center gap-1.5 bg-surface-container-highest/80 backdrop-blur-md px-3 py-1 rounded-full text-xs font-black text-primary border border-primary/30 min-w-0 max-w-full">
+            ${renderIcon('pets', { className: 'text-sm shrink-0' })}
+            <span class="truncate">${petName}</span>
+            <span class="text-secondary text-[10px] uppercase font-bold shrink-0">• Dance Duo</span>
           </div>
 
-          <div class="flex items-center gap-1.5 bg-surface-container-highest/80 backdrop-blur-md px-3 py-1 rounded-full text-xs font-bold text-amber-400 border border-amber-500/30">
-            ${renderIcon('bolt', { className: 'text-sm text-amber-400', filled: true })}
+          <div class="flex items-center gap-1.5 bg-surface-container-highest/80 backdrop-blur-md px-3 py-1 rounded-full text-xs font-bold text-amber-400 border border-amber-500/30 shrink-0">
+            ${renderIcon('bolt', { className: 'text-sm text-amber-400 shrink-0', filled: true })}
             <span class="font-black text-on-surface">Active Play: ${movementStats.totalMinutes} Mins</span>
           </div>
         </div>
