@@ -179,11 +179,20 @@ async function run() {
       'bounded query returns the exact same newest 300 items in exact order as unbounded merge'
     );
 
-    // Other subcollections stay raw collection refs
-    for (const sub of ['tasks', 'habits', 'bedtime_stories']) {
+    // Non-bounded eager subcollections stay raw collection refs; bedtime_stories is deferred until requested
+    for (const sub of ['tasks', 'habits']) {
       const call = mockFull.calls.find((c) => c.sub === sub);
       assert.equal(call.target.kind, 'collection', `${sub} uses raw collection reference`);
     }
+    assert.equal(
+      mockFull.calls.find((c) => c.sub === 'bedtime_stories'),
+      undefined,
+      'bedtime_stories is deferred on boot until ensureDomainAttached is called'
+    );
+    assert.equal(domainSync.ensureDomainAttached('bedtime_stories'), true, 'ensureDomainAttached attaches bedtime_stories on demand');
+    const storyCall = mockFull.calls.find((c) => c.sub === 'bedtime_stories');
+    assert.ok(storyCall, 'bedtime_stories listener attached on demand');
+    assert.equal(storyCall.target.kind, 'query', 'bedtime_stories uses bounded firestore query(...)');
     console.log(`  ✅ bounded query: 1,000-doc fixture reads ${logCall.docsRead} docs (70% reduction) with 100% parity`);
 
     // 4. Offline parent approval preserved with bounded snapshots
