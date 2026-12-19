@@ -341,6 +341,8 @@ const testFiles = [
   'scratch/verify_shell_a11y_and_docked_companion.mjs',
   // In-app Calm Motion / reduced-motion toggle, CSS rules, and shared utility:
   'scratch/verify_reduced_motion.mjs',
+  // SettingsTabPanel Kids section hero ID HTML attribute escaping:
+  'scratch/verify_kids_settings_hero_id_escaping.mjs',
 ];
 
 const TIMEOUT_MS = 180000;
