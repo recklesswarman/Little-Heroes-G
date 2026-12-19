@@ -24,20 +24,20 @@ function withViewStyles(loadScreen, loadStyles) {
 }
 
 const LOADERS = {
-  world_map: () => import('./WorldAdventureMapView.js'),
-  pet_sanctuary: () => import('./PetSanctuaryView.js'),
-  dino_workout: () => import('./DinoWorkoutView.js'),
-  pet_detail: () => import('./PetDetailView.js'),
-  shop: () => import('./ShopView.js'),
-  battle: () => import('./BattleView.js'),
-  dance_party: () => import('./DancePartyView.js'),
-  profile: () => import('./ProfileView.js'),
-  hero_hq: () => import('./HeroHQView.js'),
-  parent_portal: () => import('./ParentPortalView.js'),
+  world_map: () => withViewStyles(() => import('./WorldAdventureMapView.js'), () => import('../styles/worldMap.css')),
+  pet_sanctuary: () => withViewStyles(() => import('./PetSanctuaryView.js'), () => import('../styles/petSanctuary.css')),
+  dino_workout: () => withViewStyles(() => import('./DinoWorkoutView.js'), () => import('../styles/dinoWorkout.css')),
+  pet_detail: () => withViewStyles(() => import('./PetDetailView.js'), () => import('../styles/petDetail.css')),
+  shop: () => withViewStyles(() => import('./ShopView.js'), () => import('../styles/shop.css')),
+  battle: () => withViewStyles(() => import('./BattleView.js'), () => import('../styles/battle.css')),
+  dance_party: () => withViewStyles(() => import('./DancePartyView.js'), () => import('../styles/danceParty.css')),
+  profile: () => withViewStyles(() => import('./ProfileView.js'), () => import('../styles/profile.css')),
+  hero_hq: () => withViewStyles(() => import('./HeroHQView.js'), () => import('../styles/heroHQ.css')),
+  parent_portal: () => withViewStyles(() => import('./ParentPortalView.js'), () => import('../styles/parentPortal.css')),
   bedtime_story: () => withViewStyles(() => import('./BedtimeStoryView.js'), () => import('../styles/bedtimeStory.css')),
-  letter_sounds: () => import('./LetterSoundsView.js'),
-  math_lab: () => import('./MathLabView.js'),
-  story_library: () => import('./StoryLibraryView.js'),
+  letter_sounds: () => withViewStyles(() => import('./LetterSoundsView.js'), () => import('../styles/letterSounds.css')),
+  math_lab: () => withViewStyles(() => import('./MathLabView.js'), () => import('../styles/mathLab.css')),
+  story_library: () => withViewStyles(() => import('./StoryLibraryView.js'), () => import('../styles/storyLibrary.css')),
   fridge: () => withViewStyles(() => import('./FridgeDisplayView.js'), () => import('../styles/fridgeDisplay.css'))
 };
 
