@@ -9,6 +9,7 @@
 
 import { store } from '../state/store.js';
 import { preloadStoryEngineHelpers, storyEngineHelpersReady } from '../state/storeCatalogs.js';
+import { reportError } from './telemetryService.js';
 
 let bootstrapPromise = null;
 let cloudServices = null;
@@ -32,29 +33,33 @@ function wireSyncLifecycleListeners(firestoreSync) {
 
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'hidden') {
-      firestoreSync.flushPendingPush();
+      if (!store.getState().isPreviewMode) {
+        firestoreSync.flushPendingPush();
+      }
       return;
     }
-    if (document.visibilityState === 'visible' && store.getState().isHouseholdConfigured) {
-      firestoreSync.syncNow().catch(() => {});
+    if (document.visibilityState === 'visible' && store.getState().isHouseholdConfigured && !store.getState().isPreviewMode) {
+      firestoreSync.syncNow().catch((err) => reportError(err, { service: 'cloudBootstrap', op: 'firestoreSync.syncNow', trigger: 'visibilitychange' }));
     }
   });
 
   window.addEventListener('pagehide', () => {
-    firestoreSync.flushPendingPush();
+    if (!store.getState().isPreviewMode) {
+      firestoreSync.flushPendingPush();
+    }
   });
 
   window.addEventListener('focus', () => {
-    if (store.getState().isHouseholdConfigured) {
-      firestoreSync.syncNow().catch(() => {});
+    if (store.getState().isHouseholdConfigured && !store.getState().isPreviewMode) {
+      firestoreSync.syncNow().catch((err) => reportError(err, { service: 'cloudBootstrap', op: 'firestoreSync.syncNow', trigger: 'focus' }));
     }
   });
 
   window.addEventListener('online', () => {
     const code = store.getState().household.syncCode;
-    if (store.getState().isHouseholdConfigured && code) {
+    if (store.getState().isHouseholdConfigured && code && !store.getState().isPreviewMode) {
       firestoreSync.startSync(code);
-      firestoreSync.syncNow().catch(() => {});
+      firestoreSync.syncNow().catch((err) => reportError(err, { service: 'cloudBootstrap', op: 'firestoreSync.syncNow', trigger: 'online' }));
     }
   });
 }
@@ -96,7 +101,7 @@ export function bootstrapCloudServices() {
       // Start Real-Time Live Multi-Device Sync ONLY if household is configured
       const state = store.getState();
       const activeHouseholdCode = state.household?.syncCode;
-      if (state.isHouseholdConfigured && activeHouseholdCode) {
+      if (state.isHouseholdConfigured && activeHouseholdCode && !state.isPreviewMode) {
         firestoreSync.startSync(activeHouseholdCode);
       }
 
