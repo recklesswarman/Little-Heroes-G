@@ -474,7 +474,7 @@ export async function runPlaywrightTargetSizeAudit(options = {}) {
       }
 
       // 3. Hero Profile (/profile)
-      await openRoute(page, server.baseUrl, '/profile', '#profile-interests-list');
+      await openRoute(page, server.baseUrl, '/profile', '#profile-design-hero-btn');
       const profileRes = await auditScreen(page, `${vp.name}: /profile`, allFailures);
       summary.push({ label: `${vp.name}: /profile`, ...profileRes });
       if (screenshotsDir && vp.name === 'desktop') {

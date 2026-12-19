@@ -55,18 +55,6 @@ assert.match(
   'ShopView.js must apply .touch-target-min to #shop-replay-voice-btn'
 );
 
-const profileSrc = read('src/views/ProfileView.js');
-assert.match(
-  profileSrc,
-  /class="[^"]*\bprofile-remove-interest-btn\b[^"]*\btouch-target-expand\b/,
-  'ProfileView.js must apply .touch-target-expand to .profile-remove-interest-btn'
-);
-assert.match(
-  profileSrc,
-  /class="[^"]*\bgap-(?:2\.5|3|4)\b[^"]*"\s+id="profile-interests-list"/,
-  'ProfileView.js must increase chip spacing on #profile-interests-list'
-);
-
 const bedtimeSrc = read('src/views/BedtimeStoryView.js');
 assert.match(
   bedtimeSrc,
@@ -89,6 +77,26 @@ assert.match(
   parentSrc,
   /class="[^"]*\badmin-school-days-btn\b[^"]*\btouch-target-min\b/,
   'ParentPortalView.js must apply .touch-target-min to .admin-school-days-btn'
+);
+assert.match(
+  parentSrc,
+  /class="[^"]*\bsteering-remove-interest-btn\b[^"]*\btouch-target-expand\b/,
+  'ParentPortalView.js must apply .touch-target-expand to .steering-remove-interest-btn'
+);
+assert.match(
+  parentSrc,
+  /class="[^"]*\bgap-(?:2\.5|3|4)\b[^"]*"\s+id="steering-interests-container"/,
+  'ParentPortalView.js must increase chip spacing on #steering-interests-container'
+);
+assert.match(
+  parentSrc,
+  /class="[^"]*\bedit-kid-remove-interest-btn\b[^"]*\btouch-target-expand\b/,
+  'ParentPortalView.js must apply .touch-target-expand to .edit-kid-remove-interest-btn'
+);
+assert.match(
+  parentSrc,
+  /class="[^"]*\bgap-(?:2\.5|3|4)\b[^"]*"\s+id="edit-kid-interests-container"/,
+  'ParentPortalView.js must increase chip spacing on #edit-kid-interests-container'
 );
 
 const studioSrc = read('src/views/ParentStudioView.js');
