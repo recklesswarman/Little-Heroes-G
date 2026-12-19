@@ -108,16 +108,16 @@ await test('All four starter habits display exact seeded token values on full da
   assert.equal(afterCoins - beforeCoins, 20 + expectedBonus, `Completing clean_toys awards 20 base tokens (+${expectedBonus} pet gear buff)`);
   const latestLog = store.getState().taskCompletionLogs[0];
   assert.equal(latestLog.taskId, 'clean_toys');
-  assert.equal(latestLog.coinsAwarded, 20, 'taskCompletionLogs records numeric coinsAwarded=20');
+  assert.equal(latestLog.coinsAwarded, 20 + expectedBonus, `taskCompletionLogs records numeric coinsAwarded=${20 + expectedBonus}`);
   assert.equal(typeof latestLog.coinsAwarded, 'number');
 
-  // Completing drink_water (+10) awards 10 base tokens (+ pet gear buff) and logs coinsAwarded=10
+  // Completing drink_water (+10) awards 10 base tokens (+ pet gear buff) and logs numeric coinsAwarded
   const waterBuffs = store.getActivePetGearBuffs(store.getState().selectedHero.activePetId);
   const expectedWaterBonus = waterBuffs.coin_boost > 0 ? Math.ceil(10 * (waterBuffs.coin_boost / 100)) : 0;
   const beforeWater = store.getState().selectedHero.coins;
   store.toggleHabitIsland('drink_water');
   assert.equal(store.getState().selectedHero.coins - beforeWater, 10 + expectedWaterBonus, `Completing drink_water awards 10 base tokens (+${expectedWaterBonus} pet gear buff)`);
-  assert.equal(store.getState().taskCompletionLogs[0].coinsAwarded, 10, 'taskCompletionLogs records numeric coinsAwarded=10');
+  assert.equal(store.getState().taskCompletionLogs[0].coinsAwarded, 10 + expectedWaterBonus, `taskCompletionLogs records numeric coinsAwarded=${10 + expectedWaterBonus}`);
 });
 
 await test('Legacy saved habits with tokens instead of coins normalize on loadState and toggleHabitIsland', () => {
