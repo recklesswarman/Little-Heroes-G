@@ -11,11 +11,24 @@ import { store } from '../state/store.js';
 import { preloadStoryEngineHelpers, storyEngineHelpersReady } from '../state/storeCatalogs.js';
 import { createResumeSyncHandler } from './resumeSyncCoordinator.js';
 import { reportError } from './telemetryService.js';
+import { markPerformance, measurePerformance, queueRumEvent, queueRumMetric } from '../utils/rumQueue.js';
 
 let bootstrapPromise = null;
 let cloudServices = null;
 let listenersWired = false;
 let retryWired = false;
+let connectivityListenersWired = false;
+
+function wireConnectivityTelemetry() {
+  if (connectivityListenersWired || typeof window === 'undefined' || typeof window.addEventListener !== 'function') return;
+  connectivityListenersWired = true;
+  window.addEventListener('offline', () => {
+    queueRumEvent('network_offline');
+  });
+  window.addEventListener('online', () => {
+    queueRumEvent('network_online');
+  });
+}
 
 // A bootstrap that failed (offline before the Firebase chunks were ever cached)
 // must not stay failed for the whole session: retry once the device is back online.
@@ -72,7 +85,27 @@ function wireSyncLifecycleListeners(firestoreSync) {
  * the store singleton, and establishes real-time onSnapshot sync for configured households.
  */
 export function bootstrapCloudServices() {
+  wireConnectivityTelemetry();
   if (bootstrapPromise) return bootstrapPromise;
+
+  const bootstrapStartMs = typeof performance !== 'undefined' && typeof performance.now === 'function'
+    ? performance.now()
+    : Date.now();
+  markPerformance('lh:stage2_bootstrap_start');
+
+  const recordBootstrapDuration = (outcome) => {
+    markPerformance('lh:stage2_bootstrap_end');
+    const measured = measurePerformance(
+      'lh:stage2_cloud_bootstrap',
+      'lh:stage2_bootstrap_start',
+      'lh:stage2_bootstrap_end'
+    );
+    const nowMs = typeof performance !== 'undefined' && typeof performance.now === 'function'
+      ? performance.now()
+      : Date.now();
+    const durationMs = measured !== null ? measured : Math.max(0, nowMs - bootstrapStartMs);
+    queueRumMetric('stage2_cloud_bootstrap_ms', durationMs, { outcome });
+  };
 
   bootstrapPromise = (async () => {
     try {
@@ -116,9 +149,16 @@ export function bootstrapCloudServices() {
         store.notify();
       }
 
+      recordBootstrapDuration(firebaseCfg.isFirebaseAvailable ? 'success' : 'fallback');
+      if (!firebaseCfg.isFirebaseAvailable) {
+        queueRumEvent('cloud_local_first_fallback', { outcome: 'fallback' });
+      }
+
       return cloudServices;
     } catch (err) {
       console.warn('[cloudBootstrap] Cloud services load notice (running local-first):', err?.message || err);
+      recordBootstrapDuration('fallback');
+      queueRumEvent('cloud_local_first_fallback', { outcome: 'fallback' });
       bootstrapPromise = null;
       retryBootstrapWhenOnline();
       const state = store.getState();

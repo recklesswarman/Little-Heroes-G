@@ -239,6 +239,83 @@
     window.addEventListener('error', handleChunkOrCacheError);
     window.addEventListener('unhandledrejection', handleChunkOrCacheError);
   </script>
+  <script id="lh-rum-watchdog">
+    // Unconditional cold-start boot watchdog: fires even when zero JS errors are thrown
+    // so silent pre-hydration stalls emit a first-party boot_stall beacon to /api/telemetry/rum.
+    (function() {
+      var BOOT_STALL_THRESHOLD_MS = 6000;
+      var bootStartMs = Date.now();
+      window.__lhBootStartMs = bootStartMs;
+      window.__lhBootStallSent = false;
+      try {
+        if (typeof performance !== 'undefined' && typeof performance.mark === 'function') {
+          performance.mark('lh:boot_start');
+        }
+      } catch (e) {
+        // Ignore if performance.mark is unavailable.
+      }
+
+      function sendBootStallBeacon(durationMs) {
+        if (window.__lhBootStallSent) return false;
+        window.__lhBootStallSent = true;
+        if (typeof navigator !== 'undefined' && navigator.onLine === false) return false;
+        try {
+          var url = '/api/telemetry/rum';
+          var body = JSON.stringify({
+            schema: 1,
+            type: 'boot_stall',
+            release: window.__LITTLE_HEROES_VERSION__ || 'unknown',
+            route: (window.location && window.location.pathname) ? window.location.pathname : '/',
+            durationMs: Math.max(0, Math.round(durationMs))
+          });
+          if (typeof navigator !== 'undefined' && typeof navigator.sendBeacon === 'function') {
+            var blob = typeof Blob !== 'undefined' ? new Blob([body], { type: 'text/plain' }) : body;
+            if (navigator.sendBeacon(url, blob)) return true;
+          }
+          if (typeof fetch === 'function') {
+            fetch(url, {
+              method: 'POST',
+              headers: { 'Content-Type': 'text/plain' },
+              body: body,
+              keepalive: true,
+              credentials: 'omit'
+            }).catch(function() {});
+            return true;
+          }
+        } catch (e) {
+          // Never block recovery UI if telemetry transport fails.
+        }
+        return false;
+      }
+
+      setTimeout(function() {
+        if (window.__lhAppMounted) return;
+        var elapsed = Math.max(0, Date.now() - bootStartMs);
+        sendBootStallBeacon(elapsed);
+        var currentAppEl = document.getElementById('app');
+        if (
+          currentAppEl &&
+          currentAppEl.innerHTML.indexOf('Loading your hero headquarters...') !== -1 &&
+          !document.getElementById('lh-startup-err') &&
+          currentAppEl.firstElementChild
+        ) {
+          var ver = String(window.__LITTLE_HEROES_VERSION__ || 'unknown')
+            .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+          var card = document.createElement('div');
+          card.id = 'lh-startup-err';
+          card.style.cssText = 'margin-top:16px;padding:14px 16px;background:#1e1b4b;border:1px solid #6366f1;border-radius:12px;color:#c7d2fe;font-size:12px;max-width:360px;text-align:center;box-shadow:0 4px 12px rgba(0,0,0,0.5);';
+          card.innerHTML = '<p style="margin:0 0 6px 0;font-weight:700;color:#fecaca;">⚠️ Startup is taking longer than expected</p>' +
+            '<p style="margin:0 0 8px 0;color:#cbd5e1;font-size:11px;">Startup timed out before the app finished loading.</p>' +
+            '<p style="margin:0 0 10px 0;color:#94a3b8;font-size:10px;">Build: ' + ver + '</p>' +
+            '<div style="display:flex;gap:8px;justify-content:center;">' +
+            '<button onclick="window.location.reload()" style="background:#10b981;color:#020617;border:none;padding:8px 14px;border-radius:8px;font-weight:800;font-size:12px;cursor:pointer;">Reload</button>' +
+            '<button onclick="window.forceAppHardRefresh()" style="background:#334155;color:#e2e8f0;border:1px solid #475569;padding:8px 14px;border-radius:8px;font-weight:700;font-size:12px;cursor:pointer;">Clear Cache &amp; Reset</button>' +
+            '</div>';
+          currentAppEl.firstElementChild.appendChild(card);
+        }
+      }, BOOT_STALL_THRESHOLD_MS);
+    })();
+  </script>
 </head>
 <body class="bg-background text-on-background font-body select-none min-h-screen antialiased" style="background-color: #0b0f19; color: #f8fafc;">
   <div id="app" class="relative min-h-screen flex flex-col justify-between">

@@ -43,6 +43,7 @@ import { startFamilyCalendarSync } from './services/familyCalendarService.js';
 import { registerServiceWorker } from './pwa/registerServiceWorker.js';
 import { initInstallPromptCapture } from './pwa/installPrompt.js';
 import { reportError, flushQueuedErrors, ignoreExpectedError } from './services/telemetryService.js';
+import { markPerformance, measurePerformance, queueRumMetric, queueRumEvent } from './utils/rumQueue.js';
 import { destroyActiveCanvas } from './utils/activeViewCanvasRegistry.js';
 import { isExistingActiveHousehold, usableHouseholdCode } from './utils/householdHeuristics.js';
 import {
@@ -140,11 +141,37 @@ function focusMainContentAndAnnounce(pageTitle) {
   focusMainHeading(document);
 }
 
+let authReadyMetricRecorded = false;
+
+function recordAuthReadyMetric(timedOut = false) {
+  if (authReadyMetricRecorded) return;
+  authReadyMetricRecorded = true;
+  const endMark = timedOut ? 'lh:auth_timeout' : 'lh:auth_ready';
+  markPerformance(endMark);
+  const measured = measurePerformance('lh:auth_readiness', 'lh:boot_start', endMark);
+  const durationMs = measured !== null
+    ? measured
+    : (typeof performance !== 'undefined' && typeof performance.now === 'function' ? performance.now() : 0);
+  queueRumMetric('auth_ready_ms', durationMs, { outcome: timedOut ? 'timeout' : 'success' });
+  if (timedOut) {
+    queueRumEvent('auth_timeout_hit', { outcome: 'timeout' });
+  }
+}
+
 function renderApp(options = {}) {
   try {
     _renderAppInternal(options);
     if (typeof window !== 'undefined') {
+      const wasMounted = Boolean(window.__lhAppMounted);
       window.__lhAppMounted = true;
+      if (!wasMounted) {
+        markPerformance('lh:stage1_mounted');
+        const measured = measurePerformance('lh:stage1_mount', 'lh:boot_start', 'lh:stage1_mounted');
+        const durationMs = measured !== null
+          ? measured
+          : (typeof performance !== 'undefined' && typeof performance.now === 'function' ? performance.now() : 0);
+        queueRumMetric('stage1_mount_ms', durationMs, { outcome: 'success' });
+      }
     }
     syncUrlAndTitleWithView();
   } catch (renderErr) {
@@ -708,6 +735,9 @@ function flushStateUpdate() {
 let entryStylesReady = true;
 
 function handleStateUpdate() {
+  if (!authReadyMetricRecorded && store.getState().isAuthReady) {
+    recordAuthReadyMetric(false);
+  }
   if (!entryStylesReady) return;
   if (typeof requestAnimationFrame !== 'function') {
     flushStateUpdate();
@@ -809,6 +839,7 @@ let isCloudAuthExpected = true;
 setTimeout(() => {
   const state = store.getState();
   if (!state.isAuthReady) {
+    recordAuthReadyMetric(true);
     state.isAuthReady = true;
     store.notify();
   }
@@ -839,7 +870,8 @@ window.addEventListener('online', () => {
 Promise.all([
   import('./services/rewardAnimationService.js').then(({ initRewardAnimations }) => initRewardAnimations()),
   import('./services/parentNotifyService.js').then(({ initParentNotifications }) => initParentNotifications()),
-  import('./services/analyticsService.js').then(({ initAnalytics }) => initAnalytics())
+  import('./services/analyticsService.js').then(({ initAnalytics }) => initAnalytics()),
+  import('./services/rumService.js').then(({ initRum }) => initRum())
 ]).catch(() => {});
 
 // Some flows set store.state.activeView directly (sign-out, household setup, the locked
