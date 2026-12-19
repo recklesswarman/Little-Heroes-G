@@ -21,6 +21,7 @@ const testFiles = [
   'scratch/verify_toothbrush_revamp.js',
   'scratch/verify_battle_duration_and_hygiene_reminders.js',
   'scratch/verify_xss_escaping.js',
+  'scratch/verify_hero_hq_xss.mjs',
   'scratch/verify_single_notify_per_action.js',
   'scratch/verify_waypoint_breadcrumb_cleared_on_abandon.js',
   'scratch/verify_waypoint_breadcrumb_survives_retry.js',
@@ -227,6 +228,8 @@ const testFiles = [
   'scratch/verify_ledger_parity.mjs',
   // Phase 6: One canonical App Hosting link, retired-host redirects, Pi kiosk URL & cache headers:
   'scratch/verify_phase6_one_link.mjs',
+  // Guest preview mode, multi-child household setup, and post-setup Family Handoff wizard:
+  'scratch/verify_guest_preview_and_handoff.mjs',
   // Shared ARIA dialog controller & 10 modal WCAG 2.2 Level A checks:
   'scratch/verify_modal_dialog_a11y.mjs',
   // Progressive quest-first starter dashboard & milestone-gated unlock:
@@ -343,6 +346,8 @@ const testFiles = [
   'scratch/verify_shell_a11y_and_docked_companion.mjs',
   // In-app Calm Motion / reduced-motion toggle, CSS rules, and shared utility:
   'scratch/verify_reduced_motion.mjs',
+  // Bedtime Storybook stage lifecycle guards, error recovery, auto-advance pill sync, and Bookshelf blocks:
+  'scratch/verify_bedtime_stage_lifecycle_and_blocks.mjs',
   // Inline per-child heroIds assignment chips in Task Manager and store:
   'scratch/verify_task_hero_assignment_chips.mjs',
 ];
