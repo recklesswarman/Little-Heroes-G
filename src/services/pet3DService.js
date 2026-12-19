@@ -2,6 +2,7 @@
 // Manages 3D companion profile metadata and WebGL support detection for all 5 companion pets.
 
 import { isWebGLSupported } from '../utils/webglSupport.js';
+import { resolveCustomPet, buildCustomPet3DProfile } from '../state/petProfileResolver.js';
 
 export { isWebGLSupported };
 
@@ -198,8 +199,13 @@ export const PETS_3D_CATALOG = {
   }
 };
 
-export function getPet3DProfile(petId) {
-  const normId = String(petId || 'rex').toLowerCase();
+export function getPet3DProfile(petOrId, customPets = null) {
+  const customPet = resolveCustomPet(petOrId, customPets);
+  if (customPet) {
+    return buildCustomPet3DProfile(customPet);
+  }
+  const rawId = (petOrId && typeof petOrId === 'object') ? (petOrId.id ?? petOrId.key ?? 'rex') : petOrId;
+  const normId = String(rawId || 'rex').toLowerCase();
   if (normId.includes('aqua') || normId.includes('drake')) return PETS_3D_CATALOG.aqua;
   if (normId.includes('bella') || normId.includes('bunny')) return PETS_3D_CATALOG.bella;
   if (normId.includes('barnaby') || normId.includes('bear')) return PETS_3D_CATALOG.barnaby;
