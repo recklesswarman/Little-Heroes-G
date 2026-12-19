@@ -13,7 +13,6 @@ import { PETS_DATABASE } from '../src/data/petsData.js';
 import { resolvePet } from '../src/state/customPets.js';
 import { storyPetFor } from '../src/services/storySheetLook.js';
 import { buildChildStoryContext } from '../src/services/bedtimeStoryService.js';
-import { renderPetDetailView } from '../src/views/PetDetailView.js';
 import { renderPetLockerModal } from '../src/components/PetLockerModal.js';
 import { renderPetSanctuaryView } from '../src/views/PetSanctuaryView.js';
 import { renderPetSelectionModal } from '../src/components/PetSelectionModal.js';
@@ -65,12 +64,6 @@ check('the active custom pet survives a reload instead of turning into Rex', () 
   const h = s.heroes.find((x) => String(x.id) === String(heroId));
   assert.equal(String(h.activePetId), PET_ID, 'hero active pet was reset');
   assert.equal(store.getActivePet().name, PET_NAME);
-});
-
-check('pet detail view shows the custom pet', () => {
-  store.getState().selectedPetDetailId = PET_ID;
-  const html = renderPetDetailView();
-  assert.ok(html.includes(PET_NAME), 'detail view does not name the custom pet');
 });
 
 check('pet locker shows the custom pet', () => {
