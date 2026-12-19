@@ -40,8 +40,6 @@ import { FRIDGE_VIEW_NAMES } from './views/fridgeViewNames.js';
 import { resolveRouteFromLocation, resolveCanonicalView, formatDocumentTitle } from './routing/routeManifest.js';
 import { isFridgeMode } from './services/fridgeModeService.js';
 import { startFamilyCalendarSync } from './services/familyCalendarService.js';
-import { registerServiceWorker } from './pwa/registerServiceWorker.js';
-import { initInstallPromptCapture } from './pwa/installPrompt.js';
 import { reportError, flushQueuedErrors, ignoreExpectedError } from './services/telemetryService.js';
 import { destroyActiveCanvas } from './utils/activeViewCanvasRegistry.js';
 import { isExistingActiveHousehold, usableHouseholdCode } from './utils/householdHeuristics.js';
@@ -855,7 +853,9 @@ setTimeout(() => {
 }, 1200);
 
 // Initial Listeners & Store Subscription
-initInstallPromptCapture();
+import('./pwa/installPrompt.js')
+  .then(({ initInstallPromptCapture }) => initInstallPromptCapture())
+  .catch((err) => ignoreExpectedError('pwa_install_prompt_lazy_load_failed', err));
 flushQueuedErrors();
 initTactileSoundEngine();
 let analyticsModulePromise = null;
@@ -1024,7 +1024,9 @@ Promise.resolve().then(() => {
 });
 
 // Offline support: vite-plugin-pwa service worker (see vite.config.js).
-registerServiceWorker();
+import('./pwa/registerServiceWorker.js')
+  .then(({ registerServiceWorker }) => registerServiceWorker())
+  .catch((err) => ignoreExpectedError('pwa_sw_register_lazy_load_failed', err));
 
 // Family calendar "get ready" chores (shared/calendarPrep.js), refreshed every 30 minutes.
 startFamilyCalendarSync();
