@@ -90,6 +90,7 @@ console.log('🧪 Running boot coalesce, sync dedup, and storage trim checks...'
 // 2. applyDomainList debounced idle batching & immediate flush
 // ---------------------------------------------------------------------------
 {
+  store.state.household.onboardingStage = 'completed';
   let setItemCalls = 0;
   const origSetItem = localStorage.setItem.bind(localStorage);
   localStorage.setItem = (k, v) => {
