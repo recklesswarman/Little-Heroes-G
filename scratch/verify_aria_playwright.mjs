@@ -20,6 +20,7 @@ async function main() {
 
   const context = await browser.newContext({ viewport: { width: 1280, height: 860 } });
   const page = await context.newPage();
+  await page.clock.install({ time: new Date('2026-06-15T18:00:00Z') });
 
   // Seed initialized household + parent unlocked PIN so we can exercise all views cleanly
   await page.addInitScript(() => {
@@ -34,9 +35,41 @@ async function main() {
   // Wait for initial render (either landing modal or dashboard)
   await page.waitForTimeout(800);
 
-  // 1. Check LandingAuthModal if shown (or trigger create step)
-  const hasLanding = await page.locator('#landing-auth-modal, #choice-create-new-btn, #btn-guest-continue, .landing-avatar-btn').first().isVisible().catch(() => false);
+  // 1. Check LandingAuthModal Google/Email tablist & avatar picker if shown
+  const hasLanding = await page.locator('#landing-auth-modal, #auth-method-tablist, #choice-create-new-btn, #btn-guest-continue, .landing-avatar-btn').first().isVisible().catch(() => false);
   if (hasLanding) {
+    const authTablist = page.locator('#auth-method-tablist');
+    if (await authTablist.isVisible().catch(() => false)) {
+      console.log('Checking LandingAuthModal Google/Email tablist...');
+      assert.equal(await authTablist.getAttribute('role'), 'tablist');
+      assert.equal(await page.locator('#auth-tab-google').getAttribute('aria-selected'), 'true');
+      assert.equal(await page.locator('#auth-tab-google').getAttribute('tabindex'), '0');
+      assert.equal(await page.locator('#auth-tab-google').getAttribute('aria-controls'), 'auth-tabpanel-google');
+      assert.equal(await page.locator('#auth-tab-email').getAttribute('tabindex'), '-1');
+      assert.equal(await page.locator('#auth-tab-email').getAttribute('aria-controls'), 'auth-tabpanel-email');
+      assert.equal(await page.locator('#auth-tabpanel-google[role="tabpanel"]').getAttribute('aria-labelledby'), 'auth-tab-google');
+
+      await page.locator('#auth-tab-google').focus();
+      await page.keyboard.press('ArrowRight');
+      await page.waitForTimeout(200);
+      assert.equal(await page.evaluate(() => document.activeElement?.id), 'auth-tab-email', 'ArrowRight must focus #auth-tab-email across re-render');
+      assert.equal(await page.locator('#auth-tab-email').getAttribute('aria-selected'), 'true');
+      assert.equal(await page.locator('#auth-tabpanel-email[role="tabpanel"]').getAttribute('aria-labelledby'), 'auth-tab-email');
+      await page.screenshot({ path: '/tmp/aria-landing-auth.png', fullPage: false });
+
+      await page.keyboard.press('Home');
+      await page.waitForTimeout(200);
+      assert.equal(await page.evaluate(() => document.activeElement?.id), 'auth-tab-google', 'Home must focus #auth-tab-google');
+      await page.keyboard.press('End');
+      await page.waitForTimeout(200);
+      assert.equal(await page.evaluate(() => document.activeElement?.id), 'auth-tab-email', 'End must focus #auth-tab-email');
+      await page.keyboard.press('ArrowLeft');
+      await page.waitForTimeout(200);
+      assert.equal(await page.evaluate(() => document.activeElement?.id), 'auth-tab-google', 'ArrowLeft must focus #auth-tab-google');
+      await assertNoConflictingAria(page, 'LandingAuthModal-tablist');
+      console.log('  ✅ LandingAuthModal Google/Email tablist verified');
+    }
+
     console.log('Checking LandingAuthModal avatar picker...');
     const createBtn = page.locator('#choice-create-new-btn');
     if (await createBtn.isVisible().catch(() => false)) {
@@ -74,7 +107,8 @@ async function main() {
 
   // Ensure we are past onboarding by seeding localStorage if still on landing modal
   const stillHasNav = await page.locator('nav[aria-label="Primary navigation"]').isVisible().catch(() => false);
-  if (!stillHasNav) {
+  const stillHasModal = await page.locator('[role="dialog"][aria-modal="true"]').first().isVisible().catch(() => false);
+  if (!stillHasNav || stillHasModal) {
     await page.evaluate(() => {
       const storageKey = 'little_heroes_adventure_master_v10';
       const raw = localStorage.getItem(storageKey);
@@ -83,14 +117,43 @@ async function main() {
         ...(st.household || {}),
         isInitialized: true,
         name: 'Test Hero Family',
-        syncCode: 'HERO-1234',
-        setupStep: 'done'
+        syncCode: '',
+        setupStep: 'done',
+        onboardingStage: 'completed'
       };
       st.activeView = 'dashboard';
+      st.settings = { ...(st.settings || {}), bedtimeCurfewEnabled: false };
+      if (Array.isArray(st.heroes) && st.heroes.length > 0) {
+        st.heroes = st.heroes.map((h) => ({ ...h, hasCompletedOnboarding: true }));
+      } else {
+        st.heroes = [{ id: 'hero_1', name: 'Leo', xp: 120, coins: 50, level: 2, hasCompletedOnboarding: true }];
+      }
+      st.selectedHeroId = st.heroes[0].id;
+      st.selectedHero = { ...(st.selectedHero || st.heroes[0]), hasCompletedOnboarding: true };
+      st.bedtimeStoryLibrary = [
+        {
+          id: 'pw-story-1',
+          heroId: st.heroes[0].id,
+          title: 'Moonbeam Explorer',
+          realmName: 'Starlight Valley',
+          realmEmoji: '🌌',
+          isFavorite: false,
+          savedAt: Date.now(),
+          acts: [{ title: 'Chapter 1', text: 'A peaceful journey across the stars.' }]
+        }
+      ];
       localStorage.setItem(storageKey, JSON.stringify(st));
     });
     await page.reload({ waitUntil: 'domcontentloaded' });
     await page.waitForSelector('nav[aria-label="Primary navigation"]', { timeout: 15000 });
+    await page.waitForTimeout(400);
+    // Dismiss any incidental welcome/modal overlay if open
+    for (let i = 0; i < 3; i++) {
+      const openDialog = page.locator('[role="dialog"][aria-modal="true"]');
+      if (await openDialog.count() === 0) break;
+      await page.keyboard.press('Escape');
+      await page.waitForTimeout(200);
+    }
   }
 
   // 2. Dashboard: BottomNav & TopHeader sound toggle
@@ -215,7 +278,7 @@ async function main() {
   await page.screenshot({ path: '/tmp/aria-world-map.png', fullPage: false });
   console.log('  ✅ WorldAdventureMapView verified');
 
-  // 6. BedtimeStoryView: #toggle-story-lullaby-btn & #view-bookshelf-tab-btn
+  // 6. BedtimeStoryView: toggles (lullaby, narration, realm, moral, bookshelf filters, favorites)
   console.log('Checking BedtimeStoryView toggles...');
   await page.click('#header-bedtime-btn');
   await page.waitForSelector('#toggle-story-lullaby-btn', { timeout: 15000 });
@@ -226,12 +289,52 @@ async function main() {
   assert.notEqual(await page.locator('#toggle-story-lullaby-btn').getAttribute('aria-pressed'), lullabyBefore);
   assert.equal(await page.evaluate(() => document.activeElement?.id), 'toggle-story-lullaby-btn');
 
+  // Narration mode toggle group
+  await page.click('#toggle-narration-parent');
+  await page.waitForTimeout(200);
+  assert.equal(await page.locator('#toggle-narration-parent').getAttribute('aria-pressed'), 'true');
+  assert.equal(await page.locator('#toggle-narration-rex').getAttribute('aria-pressed'), 'false');
+  assert.equal(await page.evaluate(() => document.activeElement?.id), 'toggle-narration-parent');
+
+  // Realm & moral toggle groups
+  const secondRealm = page.locator('[data-select-realm]').nth(1);
+  const secondRealmId = await secondRealm.getAttribute('data-select-realm');
+  await secondRealm.click();
+  await page.waitForTimeout(200);
+  assert.equal(await page.locator(`[data-select-realm="${secondRealmId}"]`).getAttribute('aria-pressed'), 'true');
+  assert.equal(await page.evaluate(() => document.activeElement?.getAttribute('data-select-realm')), secondRealmId);
+
+  const secondMoral = page.locator('[data-select-moral]').nth(1);
+  const secondMoralId = await secondMoral.getAttribute('data-select-moral');
+  await secondMoral.click();
+  await page.waitForTimeout(200);
+  assert.equal(await page.locator(`[data-select-moral="${secondMoralId}"]`).getAttribute('aria-pressed'), 'true');
+  assert.equal(await page.evaluate(() => document.activeElement?.getAttribute('data-select-moral')), secondMoralId);
+  await page.screenshot({ path: '/tmp/aria-bedtime.png', fullPage: false });
+
+  // Bookshelf filters & icon-only favorite toggle
   const shelfBefore = await page.locator('#view-bookshelf-tab-btn').getAttribute('aria-pressed');
   assert.equal(shelfBefore, 'false');
   await page.click('#view-bookshelf-tab-btn');
   await page.waitForTimeout(200);
   assert.equal(await page.locator('#view-bookshelf-tab-btn').getAttribute('aria-pressed'), 'true');
   assert.equal(await page.evaluate(() => document.activeElement?.id), 'view-bookshelf-tab-btn');
+
+  assert.equal(await page.locator('#filter-bookshelf-all').getAttribute('aria-pressed'), 'true');
+  assert.equal(await page.locator('#filter-bookshelf-favs').getAttribute('aria-pressed'), 'false');
+  const favBtn = page.locator('[data-toggle-fav="pw-story-1"]');
+  const favLabelBefore = await favBtn.getAttribute('aria-label');
+  assert.ok(favLabelBefore && favLabelBefore.includes('Moonbeam Explorer'), `Expected descriptive aria-label on fav button, got ${favLabelBefore}`);
+  assert.equal(await favBtn.getAttribute('aria-pressed'), 'false');
+  await favBtn.click();
+  await page.waitForTimeout(200);
+  assert.equal(await page.locator('[data-toggle-fav="pw-story-1"]').getAttribute('aria-pressed'), 'true');
+  assert.equal(await page.evaluate(() => document.activeElement?.getAttribute('data-toggle-fav')), 'pw-story-1');
+
+  await page.click('#filter-bookshelf-favs');
+  await page.waitForTimeout(200);
+  assert.equal(await page.locator('#filter-bookshelf-favs').getAttribute('aria-pressed'), 'true');
+  assert.equal(await page.locator('#filter-bookshelf-all').getAttribute('aria-pressed'), 'false');
   await assertNoConflictingAria(page, 'BedtimeStoryView');
   console.log('  ✅ BedtimeStoryView verified');
 
@@ -263,9 +366,13 @@ async function main() {
     console.log('  ℹ️ ParentLockModal single-tab mode (no passkey on HTTP)');
   }
 
-  // Unlock Parent Portal with default PIN 1234
+  // Unlock Parent Portal with default PIN 1234 (or first-time setup "Use Default" button)
+  const useDefaultBtn = page.locator('#parent-pin-use-default-btn');
   const pinInput = page.locator('#parent-pin-input');
-  if (await pinInput.isVisible().catch(() => false)) {
+  if (await useDefaultBtn.isVisible().catch(() => false)) {
+    await useDefaultBtn.click();
+    await page.waitForSelector('#admin-tab-bar', { timeout: 15000 });
+  } else if (await pinInput.isVisible().catch(() => false)) {
     await pinInput.fill('1234');
     await page.click('#parent-pin-submit');
     await page.waitForSelector('#admin-tab-bar', { timeout: 15000 });
@@ -274,27 +381,30 @@ async function main() {
     const pinTab = page.locator('#parent-auth-tab-pin');
     if (await pinTab.isVisible().catch(() => false)) {
       await pinTab.click();
-      await page.waitForSelector('#parent-pin-input', { timeout: 5000 });
-      await page.fill('#parent-pin-input', '1234');
-      await page.click('#parent-pin-submit');
+      await page.waitForTimeout(200);
+      if (await useDefaultBtn.isVisible().catch(() => false)) {
+        await useDefaultBtn.click();
+      } else {
+        await page.waitForSelector('#parent-pin-input', { timeout: 5000 });
+        await page.fill('#parent-pin-input', '1234');
+        await page.click('#parent-pin-submit');
+      }
       await page.waitForSelector('#admin-tab-bar', { timeout: 15000 });
     }
   }
 
-  // 8. ParentPortalView: #admin-tab-bar (12 tabs + keyboard roving tabindex), screentime toggle, settings groups & toggles
-  console.log('Checking ParentPortalView (#admin-tab-bar & settings controls)...');
+  // 8. ParentPortalView: 5-domain nav, #admin-subtab-bar, SettingsTabPanel 5-section keyboard nav, ParentStudioView toggles, HouseholdLinkModal
+  console.log('Checking ParentPortalView (#admin-tab-bar, #admin-subtab-bar, SettingsTabPanel & ParentStudioView)...');
   const adminTabBar = page.locator('#admin-tab-bar');
-  assert.equal(await adminTabBar.getAttribute('role'), 'tablist');
-  const adminTabs = adminTabBar.locator('[role="tab"]');
-  assert.equal(await adminTabs.count(), 12, 'Expected 12 Parent Portal admin tabs');
-  assert.equal(await adminTabBar.locator('[role="tab"][aria-selected="true"][tabindex="0"]').count(), 1);
-  assert.equal(await adminTabBar.locator('[role="tab"][aria-selected="false"][tabindex="-1"]').count(), 11);
+  assert.equal(await adminTabBar.locator('.admin-tab-btn').count(), 5, 'Expected 5 Parent Portal domain buttons');
+  assert.equal(await adminTabBar.locator('.admin-tab-btn[aria-current="page"]').count(), 1);
 
-  // Keyboard ArrowRight -> screentime tab
-  await page.locator('#admin-tab-approvals').focus();
-  await page.keyboard.press('ArrowRight');
-  await page.waitForTimeout(250);
-  assert.equal(await page.evaluate(() => document.activeElement?.id), 'admin-tab-screentime', 'ArrowRight must focus screentime tab across re-render');
+  // Switch to Safety & Controls domain (#admin-domain-safety) -> #admin-subtab-bar (screentime, settings, story)
+  await page.click('#admin-domain-safety');
+  await page.waitForSelector('#admin-subtab-bar', { timeout: 10000 });
+  const adminSubTabBar = page.locator('#admin-subtab-bar');
+  assert.equal(await adminSubTabBar.getAttribute('role'), 'tablist');
+  assert.equal(await adminSubTabBar.locator('[role="tab"][aria-selected="true"][tabindex="0"]').count(), 1);
   assert.equal(await page.locator('#admin-tab-screentime').getAttribute('aria-selected'), 'true');
   assert.equal(await page.locator('#admin-tabpanel-screentime[role="tabpanel"]').getAttribute('aria-labelledby'), 'admin-tab-screentime');
 
@@ -306,58 +416,88 @@ async function main() {
   await page.waitForTimeout(200);
   assert.notEqual(await page.locator('.admin-screentime-toggle-btn').first().getAttribute('aria-pressed'), stBefore);
 
-  // Keyboard End -> settings tab (last tab)
+  // Keyboard ArrowRight on #admin-subtab-bar -> Settings tab (#settings-section-tabs)
   await page.locator('#admin-tab-screentime').focus();
-  await page.keyboard.press('End');
-  await page.waitForTimeout(300);
-  assert.equal(await page.evaluate(() => document.activeElement?.id), 'admin-tab-settings', 'End key must jump to settings tab');
+  await page.keyboard.press('ArrowRight');
+  await page.waitForSelector('#settings-section-tabs', { timeout: 10000 });
+  assert.equal(await page.evaluate(() => document.activeElement?.id), 'admin-tab-settings', 'ArrowRight must focus settings sub-tab across re-render');
+  assert.equal(await page.locator('#admin-tab-settings').getAttribute('aria-selected'), 'true');
   assert.equal(await page.locator('#admin-tabpanel-settings[role="tabpanel"]').getAttribute('aria-labelledby'), 'admin-tab-settings');
+  assert.equal(await page.locator('#settings-section-tabs').getAttribute('role'), 'tablist');
+  assert.equal(await page.locator('#settings-section-tabs [role="tab"]').count(), 5, 'Expected 5 SettingsTabPanel section tabs');
 
-  // Check .kid-diff-btn toggle group
-  const diffBtn = page.locator('.kid-diff-btn').first();
-  const diffGroup = page.locator('[role="group"]:has(.kid-diff-btn)').first();
-  assert.ok(await diffGroup.getAttribute('aria-label'), 'Difficulty group needs aria-label');
-  const diffBefore = await diffBtn.getAttribute('aria-pressed');
-  assert.ok(diffBefore === 'true' || diffBefore === 'false');
-
-  // Check .ar-duration-btn toggle group
-  const durGroup = page.locator('[role="group"][aria-label="Toothbrush battle length"]');
-  assert.equal(await durGroup.locator('.ar-duration-btn').count(), 3);
-  assert.equal(await durGroup.locator('.ar-duration-btn[aria-pressed="true"]').count(), 1);
-  await durGroup.locator('.ar-duration-btn[data-duration="180"]').click();
+  // Cycle all 5 sections via ArrowRight, ArrowLeft, Home, End with wrapping and focus retention
+  await page.locator('#settings-section-tab-security').focus();
+  const expectedOrder = ['kids', 'rex', 'routines', 'maintenance', 'security'];
+  for (const nextId of expectedOrder) {
+    await page.keyboard.press('ArrowRight');
+    await page.waitForTimeout(200);
+    assert.equal(await page.evaluate(() => document.activeElement?.id), `settings-section-tab-${nextId}`, `ArrowRight must focus ${nextId}`);
+    assert.equal(await page.locator(`#settings-section-tab-${nextId}`).getAttribute('aria-selected'), 'true');
+    assert.equal(await page.locator('#settings-section-panel[role="tabpanel"]').getAttribute('aria-labelledby'), `settings-section-tab-${nextId}`);
+  }
+  await page.keyboard.press('ArrowLeft');
   await page.waitForTimeout(200);
-  assert.equal(await page.locator('.ar-duration-btn[data-duration="180"]').getAttribute('aria-pressed'), 'true');
-
-  // Check .hygiene-reminder-toggle-btn
-  const hygBtn = page.locator('.hygiene-reminder-toggle-btn').first();
-  const hygBefore = await hygBtn.getAttribute('aria-pressed');
-  assert.ok(hygBefore === 'true' || hygBefore === 'false');
-  await hygBtn.click();
+  assert.equal(await page.evaluate(() => document.activeElement?.id), 'settings-section-tab-maintenance', 'ArrowLeft must wrap to maintenance');
+  await page.keyboard.press('Home');
   await page.waitForTimeout(200);
-  assert.notEqual(await page.locator('.hygiene-reminder-toggle-btn').first().getAttribute('aria-pressed'), hygBefore);
-
-  // Check .lock-option-toggle-btn (biometrics switch)
-  const bioSwitch = page.locator('.lock-option-toggle-btn[data-lock-toggle="biometrics"]');
-  assert.equal(await bioSwitch.getAttribute('role'), 'switch');
-  const bioBefore = await bioSwitch.getAttribute('aria-checked');
-  assert.ok(bioBefore === 'true' || bioBefore === 'false');
-  await bioSwitch.click();
+  assert.equal(await page.evaluate(() => document.activeElement?.id), 'settings-section-tab-security', 'Home must jump to security');
+  await page.keyboard.press('End');
   await page.waitForTimeout(200);
-  assert.notEqual(await page.locator('.lock-option-toggle-btn[data-lock-toggle="biometrics"]').getAttribute('aria-checked'), bioBefore);
+  assert.equal(await page.evaluate(() => document.activeElement?.id), 'settings-section-tab-maintenance', 'End must jump to maintenance');
+  await page.screenshot({ path: '/tmp/aria-settings-tabs.png', fullPage: false });
+  console.log('  ✅ SettingsTabPanel 5-section keyboard navigation verified');
 
-  // Check #admin-rex-autolisten-toggle (Rex auto-wake switch)
-  const rexSwitch = page.locator('#admin-rex-autolisten-toggle');
-  assert.equal(await rexSwitch.getAttribute('role'), 'switch');
-  const rexBefore = await rexSwitch.getAttribute('aria-checked');
-  assert.ok(rexBefore === 'true' || rexBefore === 'false');
-  await rexSwitch.click();
+  // Open lazy-loaded ParentStudioView via #admin-open-studio-header-btn (.studio-lighting-btn & .studio-dye-btn)
+  await page.click('#admin-open-studio-header-btn');
+  await page.waitForSelector('.studio-lighting-btn', { timeout: 10000 });
+
+  const lightingGroup = page.locator('[role="group"][aria-label="Studio lighting preset"]');
+  assert.equal(await lightingGroup.count(), 1);
+  const secondLight = lightingGroup.locator('.studio-lighting-btn').nth(1);
+  const secondLightKey = await secondLight.getAttribute('data-lighting');
+  await secondLight.click();
   await page.waitForTimeout(200);
-  assert.notEqual(await page.locator('#admin-rex-autolisten-toggle').getAttribute('aria-checked'), rexBefore);
-  assert.equal(await page.evaluate(() => document.activeElement?.id), 'admin-rex-autolisten-toggle');
+  assert.equal(await page.locator(`.studio-lighting-btn[data-lighting="${secondLightKey}"]`).getAttribute('aria-pressed'), 'true');
+  assert.equal(await page.evaluate(() => document.activeElement?.getAttribute('data-lighting')), secondLightKey);
 
-  await assertNoConflictingAria(page, 'ParentPortalView');
-  await page.screenshot({ path: '/tmp/aria-parent-portal.png', fullPage: false });
-  console.log('  ✅ ParentPortalView verified');
+  const dyeGroup = page.locator('[role="group"][aria-label="Hero gear dye color"]');
+  assert.equal(await dyeGroup.count(), 1);
+  const dyeBtns = dyeGroup.locator('.studio-dye-btn');
+  const dyeCount = await dyeBtns.count();
+  assert.ok(dyeCount >= 4, `Expected >=4 dye swatches, got ${dyeCount}`);
+  const dyeLabel = await dyeBtns.nth(1).getAttribute('aria-label');
+  assert.ok(dyeLabel && dyeLabel.includes('dye color'), `Expected aria-label on dye swatch, got ${dyeLabel}`);
+  await dyeBtns.nth(1).click();
+  await page.waitForTimeout(150);
+  assert.equal(await dyeBtns.nth(1).getAttribute('aria-pressed'), 'true');
+  assert.equal(await dyeGroup.locator('.studio-dye-btn[aria-pressed="true"]').count(), 1);
+  await assertNoConflictingAria(page, 'ParentStudioView');
+  await page.screenshot({ path: '/tmp/aria-studio-toggles.png', fullPage: false });
+  console.log('  ✅ ParentStudioView lighting & dye toggles verified');
+
+  // 9. HouseholdLinkModal Google/Email tablist keyboard navigation
+  console.log('Checking HouseholdLinkModal Google/Email tablist...');
+  await page.evaluate(() => window.dispatchEvent(new CustomEvent('open-household-modal')));
+  await page.waitForSelector('#household-auth-tablist', { timeout: 10000 });
+  assert.equal(await page.locator('#household-auth-tablist').getAttribute('role'), 'tablist');
+  assert.equal(await page.locator('#household-tab-google').getAttribute('aria-selected'), 'true');
+  assert.equal(await page.locator('#household-tab-google').getAttribute('aria-controls'), 'household-tabpanel-google');
+  assert.equal(await page.locator('#household-tabpanel-google[role="tabpanel"]').getAttribute('aria-labelledby'), 'household-tab-google');
+
+  await page.locator('#household-tab-google').focus();
+  await page.keyboard.press('ArrowRight');
+  await page.waitForTimeout(200);
+  assert.equal(await page.evaluate(() => document.activeElement?.id), 'household-tab-email', 'ArrowRight must focus #household-tab-email across re-render');
+  assert.equal(await page.locator('#household-tab-email').getAttribute('aria-selected'), 'true');
+  assert.equal(await page.locator('#household-tabpanel-email[role="tabpanel"]').getAttribute('aria-labelledby'), 'household-tab-email');
+  await page.screenshot({ path: '/tmp/aria-household-modal.png', fullPage: false });
+
+  await page.keyboard.press('ArrowLeft');
+  await page.waitForTimeout(200);
+  assert.equal(await page.evaluate(() => document.activeElement?.id), 'household-tab-google', 'ArrowLeft must focus #household-tab-google across re-render');
+  await assertNoConflictingAria(page, 'HouseholdLinkModal');
+  console.log('  ✅ HouseholdLinkModal verified');
 
   await browser.close();
   console.log('\n🎉 ALL PLAYWRIGHT ARIA & ROVING TABINDEX CHECKS PASSED!\n');
