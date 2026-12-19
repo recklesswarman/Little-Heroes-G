@@ -7,7 +7,7 @@ import { renderIcon } from '../utils/icon.js';
 import { speakCompanion } from '../services/voiceService.js';
 import { Sound } from '../audio/sfx.js';
 import { LETTER_SOUNDS, letterSpeech } from '../../shared/phonics.js';
-import { LETTER_SOUNDS_STANDARDS } from '../services/adaptiveMasteryEngine.js';
+import { LETTER_SOUNDS_STANDARDS, getSkillRecord } from '../services/adaptiveMasteryEngine.js';
 import { announceStatus } from '../utils/ariaControls.js';
 
 // Explorer Palette accents: aero cyan, emerald, solar amber, quantum mint, oceanic cobalt, thunder gold (zero pink/purple)
@@ -23,6 +23,27 @@ if (typeof store.onHeroSwitch === 'function') {
 export function renderLetterSoundsView() {
   const hero = store.getState().selectedHero || {};
   const practiced = new Set(Array.isArray(hero.practicedLetters) ? hero.practicedLetters : []);
+  const progress = store.getHeroGameProgress(hero?.id);
+  const autoAdaptive = store.isHeroAutoAdaptive(hero?.id);
+  const readingTier = store.getEffectiveDifficulty(hero?.id, 'reading');
+  const now = Date.now();
+
+  const letterNamesRec = getSkillRecord(progress, 'RF.K.1.d');
+  const letterSoundsRec = getSkillRecord(progress, 'RF.K.3.a');
+  const isDue = (rec) => (rec.nr > 0 && rec.nr <= now) || (rec.a > 0 && rec.m < 65);
+  const rf1Due = isDue(letterNamesRec);
+  const rf3Due = isDue(letterSoundsRec);
+  const phonicsNeedsFocus = autoAdaptive && (rf1Due || rf3Due || letterNamesRec.m < 65 || letterSoundsRec.m < 65);
+  const phonicsAvgMastery = Math.round((letterNamesRec.m + letterSoundsRec.m) / 2);
+
+  // When Auto-Adaptive is enabled and some letters are already practiced, surface unpracticed letters first
+  const orderedCards = autoAdaptive && practiced.size > 0 && practiced.size < LETTER_SOUNDS.length
+    ? [
+        ...LETTER_SOUNDS.filter((c) => !practiced.has(c.letter)),
+        ...LETTER_SOUNDS.filter((c) => practiced.has(c.letter))
+      ]
+    : LETTER_SOUNDS;
+
   const card = LETTER_SOUNDS.find((c) => c.letter === selected) || null;
   return `
     <div class="p-4 sm:p-6 flex flex-col gap-4" data-letter-sounds>
@@ -34,11 +55,38 @@ export function renderLetterSoundsView() {
               ${renderIcon('check_circle', { className: 'text-sm', filled: true })}
               ${practiced.size} / 26 practiced
             </span>
+            <span data-letters-tier class="inline-flex items-center rounded-full bg-amber-500/15 text-amber-300 border border-amber-400/40 px-2.5 py-0.5 text-[10px] font-black uppercase">
+              READING TIER: ${escapeHtml(readingTier.toUpperCase())}
+            </span>
           </div>
           <p class="text-sm font-bold text-slate-300 mt-0.5">Tap a letter, ${escapeHtml(hero.name || 'hero')}! Rex will say its sound.</p>
         </div>
-        <button type="button" data-letters-quiz class="px-5 py-2.5 rounded-xl bg-linear-to-r from-[#00d2ff] to-[#2ecc71] text-slate-950 font-headline font-black text-sm shrink-0 shadow-lg border-b-4 border-[#00677f]/50 active:scale-95 transition-transform">Quiz me! 🦖</button>
+        <button type="button" data-letters-quiz class="min-h-[44px] px-5 py-2.5 rounded-xl bg-linear-to-r from-[#00d2ff] to-[#2ecc71] text-slate-950 font-headline font-black text-sm shrink-0 shadow-lg border-b-4 border-[#00677f]/50 active:scale-95 transition-transform cursor-pointer">Quiz me! 🦖</button>
       </div>
+      ${phonicsNeedsFocus ? `
+      <div data-phonics-focus-banner class="rounded-2xl bg-[#0f2334] border-2 ${rf1Due || rf3Due ? 'border-amber-400/60' : 'border-cyan-400/50'} px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+        <div class="flex items-center gap-3 min-w-0">
+          <div class="w-10 h-10 rounded-xl ${rf1Due || rf3Due ? 'bg-amber-500/15 text-amber-300 border-amber-400/40' : 'bg-cyan-500/15 text-cyan-300 border-cyan-400/40'} border flex items-center justify-center shrink-0">
+            ${renderIcon('school', { className: 'text-xl' })}
+          </div>
+          <div class="min-w-0">
+            <div class="flex flex-wrap items-center gap-2">
+              <span class="text-[10px] font-black uppercase tracking-wider ${rf1Due || rf3Due ? 'text-amber-300' : 'text-cyan-300'}">
+                ${rf1Due || rf3Due ? 'Phonics Due for Review' : 'Phonics Focus'}
+              </span>
+              <span class="text-[10px] font-extrabold px-2 py-0.5 rounded-full bg-slate-800 text-emerald-300 border border-emerald-500/30">
+                RF.K.1.d &amp; RF.K.3.a · ${phonicsAvgMastery}%
+              </span>
+            </div>
+            <p class="text-xs font-bold text-slate-300 mt-0.5">
+              ${practiced.size < 26 ? `${26 - practiced.size} unpracticed letters highlighted first — tap a letter or jump into a phonics quiz!` : 'All 26 letters explored — take a quick phonics quiz to boost mastery!'}
+            </p>
+          </div>
+        </div>
+        <button type="button" data-letters-quiz class="min-h-[44px] px-4 py-2 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 font-headline font-black text-xs shrink-0 active:scale-95 transition-transform cursor-pointer">
+          Targeted Phonics Quiz
+        </button>
+      </div>` : ''}
       ${card ? `
       <div class="rounded-3xl bg-slate-900/80 border-2 border-[#f39c12]/80 p-5 flex flex-wrap items-center justify-between gap-5 shadow-md" data-letter-focus="${card.letter}">
         <div class="flex items-center gap-5">
@@ -57,17 +105,19 @@ export function renderLetterSoundsView() {
         </button>
       </div>` : ''}
       <div class="grid grid-cols-4 sm:grid-cols-6 lg:grid-cols-9 gap-2.5">
-        ${LETTER_SOUNDS.map((c, i) => {
+        ${orderedCards.map((c, i) => {
           const isPracticed = practiced.has(c.letter);
+          const isHighlighted = autoAdaptive && !isPracticed && practiced.size > 0;
           const color = COLORS[i % COLORS.length];
           return `
-        <button type="button" data-letter="${c.letter}"
-          class="relative kid-read min-h-[88px] rounded-2xl border-2 p-2 flex flex-col items-center justify-center gap-0.5 active:scale-95 transition-transform ${c.letter === selected ? 'ring-3 ring-white shadow-lg scale-[1.02]' : ''}"
+        <button type="button" data-letter="${c.letter}" ${!isPracticed ? 'data-letter-unpracticed="true"' : ''}
+          class="relative kid-read min-h-[88px] rounded-2xl border-2 p-2 flex flex-col items-center justify-center gap-0.5 active:scale-95 transition-transform ${c.letter === selected ? 'ring-3 ring-white shadow-lg scale-[1.02]' : isHighlighted ? 'ring-2 ring-amber-400/70' : ''}"
           style="background:${color}1f;border-color:${color}99">
           ${isPracticed ? `
           <span data-letter-practiced="${c.letter}" class="absolute top-1.5 right-1.5 w-4 h-4 rounded-full bg-[#2ecc71] text-slate-950 flex items-center justify-center shadow-xs" aria-hidden="true">
             <svg viewBox="0 0 16 16" class="w-3 h-3" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 8.5 6.5 11.5 12.5 4.5"/></svg>
-          </span>` : ''}
+          </span>` : isHighlighted ? `
+          <span class="absolute top-1.5 right-1.5 w-2.5 h-2.5 rounded-full bg-amber-400 shadow-xs" aria-hidden="true"></span>` : ''}
           <span class="text-3xl sm:text-4xl font-black text-white leading-none">${c.letter}<span class="text-2xl sm:text-3xl">${c.letter.toLowerCase()}</span></span>
           <span class="text-lg leading-none mt-0.5" aria-hidden="true">${c.emoji}</span>
           <span class="text-[11px] font-bold text-slate-300 leading-tight">${escapeHtml(c.word)}</span>${isPracticed ? '<span class="sr-only">, practiced</span>' : ''}
@@ -105,8 +155,10 @@ export function attachLetterSoundsListeners() {
     speakCompanion(speech, { petId: 'rex' });
     announceStatus(speech, { politeness: 'polite' });
   });
-  document.querySelector('[data-letters-quiz]')?.addEventListener('click', () => {
-    Sound.click?.();
-    store.navigate('world_map', { gameId: 'rex_word_wall' });
+  document.querySelectorAll('[data-letters-quiz]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      Sound.click?.();
+      store.navigate('world_map', { gameId: 'rex_word_wall' });
+    });
   });
 }
