@@ -5,9 +5,9 @@ import { summarizeHeroWeek, listHeroes, isCountedLog, recordTime } from '../../s
 import {
   sanitizeInterests,
   sanitizeReadingLevel,
-  sanitizeFocusHabits,
-  mapSuggestedHabitToSlug
+  sanitizeFocusHabits
 } from '../../shared/heroPersonalization.js';
+import { mapSuggestedHabitToSlug } from '../../shared/heroPersonalizationPresets.js';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 

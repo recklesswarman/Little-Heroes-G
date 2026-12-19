@@ -75,7 +75,11 @@ function safeNumber(value, fallback = 0) {
   return Number.isFinite(n) ? n : fallback;
 }
 
-const PREFERRED_STARTER_IDS = ['drink_water', 'gentle_words', 'toothbrush_adventure_battle'];
+const PREFERRED_STARTER_IDS = ['drink_water', 'clean_toys', 'brush_teeth_am', 'gentle_words', 'toothbrush_adventure_battle'];
+
+function isToothbrushQuestItem(item) {
+  return Boolean(item && (item.isAR || item.id?.includes('brush') || item.id === 'toothbrush_adventure_battle'));
+}
 
 function renderFocusBadge(matchedFocus, size = 'sm') {
   if (!matchedFocus) return '';
@@ -103,10 +107,14 @@ function sortQuestsByFocusHabits(items = [], focusHabits = []) {
 function selectStarterQuests(habitIslands = [], taskForest = [], focusHabits = []) {
   const picked = [];
   const seen = new Set();
+  let hasToothbrush = false;
 
   const tryAdd = (item, source, matchedFocus = null) => {
     if (!item || !item.id || seen.has(item.id) || picked.length >= 3) return;
+    const isToothbrush = isToothbrushQuestItem(item);
+    if (isToothbrush && hasToothbrush) return;
     seen.add(item.id);
+    if (isToothbrush) hasToothbrush = true;
     const resolvedFocus =
       matchedFocus || matchFocusHabit(item, focusHabits, { getTaskAliasGroup });
     picked.push({ item, source, matchedFocus: resolvedFocus });
@@ -161,6 +169,11 @@ function renderStarterDashboardView({ hero, starterQuests }) {
           <div class="min-w-0">
             <h1 class="font-headline text-base sm:text-lg font-black text-inverse-surface leading-tight truncate">${escapeHtml(hero.name)}</h1>
             <p class="text-xs font-bold text-on-surface-variant truncate">Level ${safeNumber(hero.level, 1) || 1} • ${escapeHtml(hero.title || 'Brave Adventurer')}</p>
+            <!-- Phone-only Gold Points chip: TopHeader hides its Points pill below sm to prevent overflow -->
+            <span id="dash-mobile-points" title="Gold Points: Used for Real-Life Rewards (Needs Parent Approval)" class="sm:hidden inline-flex items-center gap-1 mt-1.5 text-[11px] font-bold text-tertiary bg-tertiary/15 border border-tertiary/30 px-2.5 py-0.5 rounded-full whitespace-nowrap">
+              ${renderIcon('star', { className: 'text-xs', filled: true })}
+              <span>Gold Points: <strong>${escapeHtml(getGoldPointsDisplay(hero))}</strong></span>
+            </span>
           </div>
         </div>
 
@@ -185,7 +198,7 @@ function renderStarterDashboardView({ hero, starterQuests }) {
           ${starterQuests
             .map(({ item, source, matchedFocus }) => {
               const isHabit = source === 'habit';
-              const isToothbrushQuest = Boolean(item.isAR || item.id?.includes('brush') || item.id === 'toothbrush_adventure_battle');
+              const isToothbrushQuest = isToothbrushQuestItem(item);
               const isWater = item.id === 'drink_water';
 
               const iconBoxClass = isToothbrushQuest
@@ -197,31 +210,36 @@ function renderStarterDashboardView({ hero, starterQuests }) {
               const escapedItemId = escapeHtml(item.id);
               const cardAttr = isHabit ? `data-habit-card-id="${escapedItemId}"` : `data-task-card-id="${escapedItemId}"`;
               const cardClass = isHabit ? 'habit-card-item' : 'task-card-item';
+              const primaryBtnClass = isHabit ? 'habit-card-primary-btn' : 'task-card-primary-btn';
+              const displayCoins = safeNumber(item.coins ?? item.tokens) || 15;
+              const displayPoints = safeNumber(item.points) || 5;
 
               const actionBtnHtml = isToothbrushQuest
-                ? `<button ${isHabit ? `data-habit-ar-id="${escapedItemId}"` : `data-task-ar-id="${escapedItemId}"`} type="button" class="${isHabit ? 'habit-ar-launch-btn' : 'task-ar-launch-btn'} min-w-[84px] md:w-full min-h-[44px] px-4 py-2 rounded-full btn-accent-action font-headline font-black text-xs sm:text-sm flex items-center justify-center gap-1.5 shrink-0 transition-all active:scale-95 shadow-sm cursor-pointer" title="Launch Toothbrush AR Battle">
+                ? `<button ${isHabit ? `data-habit-ar-id="${escapedItemId}"` : `data-task-ar-id="${escapedItemId}"`} type="button" class="${isHabit ? 'habit-ar-launch-btn' : 'task-ar-launch-btn'} relative z-10 min-w-[84px] md:w-full min-h-[44px] px-4 py-2 rounded-full btn-accent-action font-headline font-black text-xs sm:text-sm flex items-center justify-center gap-1.5 shrink-0 transition-all active:scale-95 shadow-sm cursor-pointer" title="Launch Toothbrush AR Battle">
                     ${renderIcon('bolt', { className: 'text-base' })}
                     <span>Battle</span>
                   </button>`
-                : `<button ${isHabit ? `data-habit-id="${escapedItemId}"` : `data-task-id="${escapedItemId}"`} type="button" aria-label="Complete ${escapeHtml(item.title)}" class="${isHabit ? 'habit-check-btn' : 'task-check-btn'} w-12 h-12 md:w-full min-w-[48px] min-h-[44px] md:px-4 rounded-full bg-primary hover:brightness-110 text-on-primary font-headline font-black text-sm flex items-center justify-center gap-1.5 shrink-0 transition-all active:scale-95 shadow-sm cursor-pointer" title="Complete Quest">
+                : `<button ${isHabit ? `data-habit-id="${escapedItemId}"` : `data-task-id="${escapedItemId}"`} type="button" aria-label="Complete ${escapeHtml(item.title)}" class="${isHabit ? 'habit-check-btn' : 'task-check-btn'} relative z-10 w-12 h-12 md:w-full min-w-[48px] min-h-[44px] md:px-4 rounded-full bg-primary hover:brightness-110 text-on-primary font-headline font-black text-sm flex items-center justify-center gap-1.5 shrink-0 transition-all active:scale-95 shadow-sm cursor-pointer" title="Complete Quest">
                     ${renderIcon('check', { className: 'text-xl font-black', filled: true })}
                     <span class="hidden md:inline">Complete</span>
                   </button>`;
 
               return `
-                <article ${cardAttr} class="${cardClass} rounded-2xl bg-surface-container border-2 border-surface-container-highest hover:border-primary/50 p-3.5 sm:p-5 flex flex-row md:flex-col items-center md:items-stretch justify-between gap-3 md:gap-5 transition-all card-shadow cursor-pointer min-w-0">
+                <article ${cardAttr} class="${cardClass} interactive-card rounded-2xl bg-surface-container border-2 border-surface-container-highest hover:border-primary/50 p-3.5 sm:p-5 flex flex-row md:flex-col items-center md:items-stretch justify-between gap-3 md:gap-5 transition-all card-shadow cursor-pointer min-w-0">
                   <div class="flex flex-col gap-2 md:gap-3.5 min-w-0 flex-1">
                     <div class="flex items-center gap-3 min-w-0">
                       <div class="w-11 h-11 sm:w-12 sm:h-12 rounded-xl border ${iconBoxClass} flex items-center justify-center shrink-0">
                         ${renderIcon(item.icon || 'star', { className: 'text-2xl select-none', filled: true })}
                       </div>
-                      <h3 class="font-headline text-sm sm:text-base md:text-lg font-black text-inverse-surface leading-snug line-clamp-2">${escapeHtml(item.title)}</h3>
+                      <h3 class="font-headline text-sm sm:text-base md:text-lg font-black text-inverse-surface leading-snug line-clamp-2 min-w-0">
+                        <button type="button" ${cardAttr} data-is-ar="${isToothbrushQuest ? 'true' : 'false'}" data-starter-card="true" aria-label="${isToothbrushQuest ? `Start ${escapeHtml(item.title)} AR Battle` : `Complete ${escapeHtml(item.title)}`}" class="stretched-action btn-reset ${primaryBtnClass} w-full text-left">${escapeHtml(item.title)}</button>
+                      </h3>
                     </div>
 
                     <div class="flex flex-wrap items-center gap-1.5 sm:gap-2">
                       ${renderFocusBadge(matchedFocus)}
-                      <span class="px-2.5 py-0.5 rounded-full bg-amber-500/15 border border-amber-500/30 text-secondary text-[11px] sm:text-xs font-black whitespace-nowrap">+${safeNumber(item.coins) || 15} Tokens</span>
-                      <span class="px-2.5 py-0.5 rounded-full bg-sky-500/15 border border-sky-500/30 text-tertiary text-[11px] sm:text-xs font-black whitespace-nowrap">+${safeNumber(item.points) || 5} Points</span>
+                      <span class="px-2.5 py-0.5 rounded-full bg-amber-500/15 border border-amber-500/30 text-secondary text-[11px] sm:text-xs font-black whitespace-nowrap">+${displayCoins} Tokens</span>
+                      <span class="px-2.5 py-0.5 rounded-full bg-sky-500/15 border border-sky-500/30 text-tertiary text-[11px] sm:text-xs font-black whitespace-nowrap">+${displayPoints} Points</span>
                     </div>
                   </div>
 
@@ -319,6 +337,9 @@ export function renderDashboardView() {
   const orderedHabitIslands = sortQuestsByFocusHabits(habitIslands, effectiveFocusHabits);
   const orderedTaskForest = sortQuestsByFocusHabits(taskForest, effectiveFocusHabits);
   const aiQuests = store.getAiQuests(hero?.id);
+  const todayStatus = typeof store.getTodayTaskStatusSnapshot === 'function'
+    ? store.getTodayTaskStatusSnapshot(hero?.id)
+    : null;
   const activePet = store.getActivePet();
   const pendingCount = state.pendingApprovals.filter(r => r.kidId === hero.id).length;
   const isEasyMode = store.isEasyMode();
@@ -560,10 +581,10 @@ export function renderDashboardView() {
           ${orderedHabitIslands
             .map((h) => {
               const matchedFocus = matchFocusHabit(h, effectiveFocusHabits, { getTaskAliasGroup });
-              const isPending = store.isTaskPendingApproval(h.id, hero.id);
-              const completionsToday = store.getTaskCompletionsToday(h.id, hero.id);
+              const isPending = todayStatus ? todayStatus.isPending(h.id) : store.isTaskPendingApproval(h.id, hero.id);
+              const completionsToday = todayStatus ? todayStatus.getCompletionsToday(h.id) : store.getTaskCompletionsToday(h.id, hero.id);
               const completedTodayCount = completionsToday.length;
-              const isNeedsRedo = store.isTaskNeedsRedo ? store.isTaskNeedsRedo(h.id, hero.id) : false;
+              const isNeedsRedo = todayStatus ? todayStatus.isNeedsRedo(h.id) : (store.isTaskNeedsRedo ? store.isTaskNeedsRedo(h.id, hero.id) : false);
 
               let btnClass = 'tactile-check-ready';
               let statusBadge = '';
@@ -646,7 +667,7 @@ export function renderDashboardView() {
                     
                     <div class="flex items-center flex-wrap gap-1.5 sm:gap-2 text-[11px] sm:text-xs font-black mt-1">
                       <span class="text-secondary flex items-center gap-0.5 whitespace-nowrap">
-                        ${renderIcon('monetization_on', { className: 'text-sm' })} +${safeNumber(h.coins)} Tokens
+                        ${renderIcon('monetization_on', { className: 'text-sm' })} +${safeNumber(h.coins ?? h.tokens ?? 10, 10)} Tokens
                       </span>
                       <span class="text-tertiary flex items-center gap-0.5 whitespace-nowrap">
                         ${renderIcon('star', { className: 'text-sm' })} +${safeNumber(h.points)} Points
@@ -701,10 +722,10 @@ export function renderDashboardView() {
           ${orderedTaskForest
             .map((t) => {
               const matchedFocus = matchFocusHabit(t, effectiveFocusHabits, { getTaskAliasGroup });
-              const isPending = store.isTaskPendingApproval(t.id, hero.id);
-              const completionsToday = store.getTaskCompletionsToday(t.id, hero.id);
+              const isPending = todayStatus ? todayStatus.isPending(t.id) : store.isTaskPendingApproval(t.id, hero.id);
+              const completionsToday = todayStatus ? todayStatus.getCompletionsToday(t.id) : store.getTaskCompletionsToday(t.id, hero.id);
               const completedTodayCount = completionsToday.length;
-              const isNeedsRedo = store.isTaskNeedsRedo ? store.isTaskNeedsRedo(t.id, hero.id) : false;
+              const isNeedsRedo = todayStatus ? todayStatus.isNeedsRedo(t.id) : (store.isTaskNeedsRedo ? store.isTaskNeedsRedo(t.id, hero.id) : false);
 
               let btnClass = 'tactile-check-ready';
               let statusBadge = '';
@@ -967,8 +988,8 @@ export function renderDashboardView() {
         `) : `
           <div class="grid grid-cols-1 md:grid-cols-2 gap-3.5 w-full min-w-0">
             ${aiQuests.map((q) => {
-              const isPending = store.isTaskPendingApproval(q.id, hero.id);
-              const completionsToday = store.getTaskCompletionsToday(q.id, hero.id);
+              const isPending = todayStatus ? todayStatus.isPending(q.id) : store.isTaskPendingApproval(q.id, hero.id);
+              const completionsToday = todayStatus ? todayStatus.getCompletionsToday(q.id) : store.getTaskCompletionsToday(q.id, hero.id);
               const isCompleted = q.completed || completionsToday.length > 0;
 
               let btnClass = 'tactile-check-ready';
@@ -1185,8 +1206,14 @@ export function buildProactiveCheckinPayload(state = store.getState(), now = new
   const lastBrushedEvening = heroObj.lastBrushedEvening !== undefined ? heroObj.lastBrushedEvening : state?.lastBrushedEvening;
   const lastBrushedMorning = heroObj.lastBrushedMorning !== undefined ? heroObj.lastBrushedMorning : state?.lastBrushedMorning;
   const waypoints = store.getDynamicWaypoints?.(heroObj) || [];
+  const todayStatus = typeof store.getTodayTaskStatusSnapshot === 'function'
+    ? store.getTodayTaskStatusSnapshot(heroObj.id, now)
+    : null;
   const completedQuestsCount = waypoints.filter(
-    (wp) => (store.getTaskCompletionsToday?.(wp.choreId || wp.choreKey, heroObj.id) || []).length > 0
+    (wp) => (todayStatus
+      ? todayStatus.getCompletionsToday(wp.choreId || wp.choreKey)
+      : (store.getTaskCompletionsToday?.(wp.choreId || wp.choreKey, heroObj.id) || [])
+    ).length > 0
   ).length;
   return {
     triggerType: 'bedtime_checkin',
@@ -1414,7 +1441,14 @@ export function attachDashboardListeners() {
       const escapedId = habitId ? (typeof CSS !== 'undefined' && typeof CSS.escape === 'function' ? CSS.escape(habitId) : habitId.replace(/["\\]/g, '\\$&')) : '';
       const card = btn.closest?.('.habit-card-item') || (escapedId ? document.querySelector(`.habit-card-item[data-habit-card-id="${escapedId}"]`) : null);
       const onSpeechEnd = highlightSpeakingCard(card);
-      triggerQuestVoice(habit?.title || '', habitId || '', habit?.desc || '', onSpeechEnd);
+      triggerQuestVoice(habit?.title || '', habitId || '', habit?.desc || habit?.subtitle || '', onSpeechEnd);
+      if (btn.getAttribute('data-starter-card') === 'true') {
+        if (btn.getAttribute('data-is-ar') === 'true') {
+          launchToothbrushBattle();
+        } else if (habitId) {
+          store.toggleHabitIsland(habitId);
+        }
+      }
     });
   });
 
@@ -1440,7 +1474,14 @@ export function attachDashboardListeners() {
       const escapedId = taskId ? (typeof CSS !== 'undefined' && typeof CSS.escape === 'function' ? CSS.escape(taskId) : taskId.replace(/["\\]/g, '\\$&')) : '';
       const card = btn.closest?.('.task-card-item') || (escapedId ? document.querySelector(`.task-card-item[data-task-card-id="${escapedId}"]`) : null);
       const onSpeechEnd = highlightSpeakingCard(card);
-      triggerQuestVoice(task?.title || '', taskId || '', task?.desc || '', onSpeechEnd);
+      triggerQuestVoice(task?.title || '', taskId || '', task?.desc || task?.subtitle || '', onSpeechEnd);
+      if (btn.getAttribute('data-starter-card') === 'true') {
+        if (btn.getAttribute('data-is-ar') === 'true') {
+          launchToothbrushBattle();
+        } else if (taskId) {
+          store.toggleTaskForest(taskId);
+        }
+      }
     });
   });
 
