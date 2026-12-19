@@ -19,7 +19,9 @@ still works without Firestore connectivity.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import functools
+import itertools
 import json
 import logging
 import os
@@ -38,12 +40,14 @@ logger = logging.getLogger(__name__)
 
 # ── Firebase Admin initialisation (idempotent, thread-safe) ────────────────
 _firebase_lock = threading.Lock()
-_local_file_lock = threading.Lock()
+_path_locks_guard = threading.Lock()
+_path_locks: dict[str, tuple[threading.Lock, int]] = {}
 _executor_lock = threading.Lock()
 _admin_initialised = False
 _firestore_client = None
 _PERSISTENCE_EXECUTOR: Optional[ThreadPoolExecutor] = None
 PERSISTENCE_MAX_WORKERS = max(1, int(os.environ.get("PERSISTENCE_MAX_WORKERS", "16")))
+REX_MEMORY_MAX_FACTS = max(1, int(os.environ.get("REX_MEMORY_MAX_FACTS", "30")))
 _HERO_ID_PATTERN = re.compile(r"[A-Za-z0-9_-]{1,128}")
 _HOUSEHOLD_ID_PATTERN = re.compile(r"^[A-Za-z0-9_-]{4,32}$")
 _UID_PATTERN = re.compile(r"^[A-Za-z0-9_-]{1,128}$")
@@ -158,6 +162,31 @@ def _local_hero_dir(
     return _resolve_safe_subpath(save_dir_base, "users", uid, hero_id)
 
 
+@contextlib.contextmanager
+def _acquire_path_lock(target_path: Path):
+    """Acquire a reference-counted per-path lock so different heroes write in parallel."""
+    key = os.path.normpath(os.path.abspath(str(target_path)))
+    with _path_locks_guard:
+        entry = _path_locks.get(key)
+        if entry is None:
+            lock = threading.Lock()
+            _path_locks[key] = (lock, 1)
+        else:
+            lock, count = entry
+            _path_locks[key] = (lock, count + 1)
+    lock.acquire()
+    try:
+        yield
+    finally:
+        lock.release()
+        with _path_locks_guard:
+            cur_lock, count = _path_locks[key]
+            if count <= 1:
+                del _path_locks[key]
+            else:
+                _path_locks[key] = (cur_lock, count - 1)
+
+
 def _atomic_write_text(target_path: Path, content: str) -> None:
     """Atomically replace target_path using a sibling temp file."""
     target_path.parent.mkdir(parents=True, exist_ok=True)
@@ -195,6 +224,16 @@ def get_persistence_executor() -> ThreadPoolExecutor:
                     thread_name_prefix="persistence-io",
                 )
     return _PERSISTENCE_EXECUTOR
+
+
+def shutdown_persistence_executor(wait: bool = True) -> None:
+    """Flush and shut down the shared persistence executor on graceful shutdown."""
+    global _PERSISTENCE_EXECUTOR
+    with _executor_lock:
+        executor = _PERSISTENCE_EXECUTOR
+        _PERSISTENCE_EXECUTOR = None
+    if executor is not None:
+        executor.shutdown(wait=wait)
 
 
 async def run_in_persistence_executor(
@@ -303,8 +342,24 @@ def save_conversation_id(
         _local_hero_dir(save_dir_base, hero_id, household_id, uid)
         / "conversation_id.txt"
     )
-    with _local_file_lock:
+    with _acquire_path_lock(local_file):
         _atomic_write_text(local_file, conversation_id)
+
+
+def _bound_memory_dict(memory: dict[str, Any], max_facts: int) -> dict[str, Any]:
+    """Ensure a memory dict has at most max_facts entries while preserving child_name."""
+    if len(memory) <= max_facts:
+        return memory
+    bounded: dict[str, Any] = {}
+    if "child_name" in memory:
+        bounded["child_name"] = memory["child_name"]
+    for key, value in memory.items():
+        if len(bounded) >= max_facts:
+            break
+        if key == "child_name":
+            continue
+        bounded[key] = value
+    return bounded
 
 
 def load_rex_memory(
@@ -312,20 +367,54 @@ def load_rex_memory(
     household_id: Optional[str],
     uid: Optional[str] = None,
 ) -> dict:
-    """Load all long-term Rex facts for this hero from Firestore."""
+    """Load a bounded set of recent long-term Rex facts for this hero from Firestore."""
     hero_id = validate_hero_id(hero_id)
     if household_id is not None:
         household_id = validate_household_id(household_id)
     else:
         uid = validate_uid(uid or "")
+    max_facts = max(1, int(REX_MEMORY_MAX_FACTS))
     try:
         db = _get_firestore_client()
-        docs = (
-            _hero_doc_ref(db, hero_id, household_id, uid)
-            .collection("rexMemory")
-            .stream()
+        collection_ref = _hero_doc_ref(db, hero_id, household_id, uid).collection(
+            "rexMemory"
         )
-        return {doc.id: doc.to_dict().get("value", "") for doc in docs}
+        direction = getattr(
+            getattr(firestore, "Query", None), "DESCENDING", "DESCENDING"
+        )
+
+        docs: list[Any] = []
+        if hasattr(collection_ref, "order_by") and hasattr(collection_ref, "limit"):
+            try:
+                docs = list(
+                    collection_ref.order_by("updatedAt", direction=direction)
+                    .limit(max_facts)
+                    .stream()
+                )
+            except Exception:
+                docs = []
+
+        if not docs:
+            if hasattr(collection_ref, "limit"):
+                docs = list(collection_ref.limit(max_facts).stream())
+            else:
+                docs = list(itertools.islice(collection_ref.stream(), max_facts))
+
+        memory: dict[str, Any] = {
+            doc.id: (doc.to_dict() or {}).get("value", "") for doc in docs
+        }
+
+        if "child_name" not in memory:
+            child_name_doc = collection_ref.document("child_name").get()
+            if getattr(child_name_doc, "exists", False):
+                child_name_val = (child_name_doc.to_dict() or {}).get("value", "")
+                if child_name_val:
+                    if len(memory) >= max_facts:
+                        oldest_key = next(reversed(memory))
+                        del memory[oldest_key]
+                    memory["child_name"] = child_name_val
+
+        return memory
     except Exception as exc:
         logger.warning(
             "Rex memory read failed",
@@ -345,7 +434,9 @@ def load_rex_memory(
         )
         if local_path.exists():
             try:
-                return json.loads(local_path.read_text())
+                local_mem = json.loads(local_path.read_text())
+                if isinstance(local_mem, dict):
+                    return _bound_memory_dict(local_mem, max_facts)
             except Exception:
                 pass
         return {}
@@ -394,7 +485,7 @@ def save_rex_fact(
             )
             / "rex_memory.json"
         )
-        with _local_file_lock:
+        with _acquire_path_lock(local_file):
             mem = {}
             if local_file.exists():
                 try:

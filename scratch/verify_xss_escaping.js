@@ -1519,7 +1519,10 @@ const canaryHero = {
   screenTimeMinutes: 30,
   isScreenTimePaused: true,
   screenTimeLockMessage: canaries.lockMsg,
-  avatar: 'https://example.invalid/avatar.png'
+  avatar: 'https://example.invalid/avatar.png',
+  activeExpeditions: [
+    { id: 'exp_canary_1', petName: canaries.expPet, biomeName: canaries.expBiome }
+  ]
 };
 
 const canaryCloudState = {
@@ -1527,7 +1530,7 @@ const canaryCloudState = {
   selectedHero: canaryHero,
   household: { ...(store.state.household || {}), onboardingStage: 'completed' },
   activeExpeditions: [
-    { petName: canaries.expPet, biomeName: canaries.expBiome }
+    { id: 'exp_canary_1', petName: canaries.expPet, biomeName: canaries.expBiome }
   ],
   habitIslands: [
     {
