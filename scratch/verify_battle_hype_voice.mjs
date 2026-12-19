@@ -91,25 +91,44 @@ await test('speakHype: plays the Kokoro clip instead of the browser voice once i
   hypeAudio._resetHypeAudio();
   spoken.length = 0;
   const audioCalls = [];
+  const wavFetches = [];
   globalThis.Audio = class {
     constructor(url) { audioCalls.push(url); this.listeners = {}; }
     addEventListener(name, fn) { this.listeners[name] = fn; }
     play() { return Promise.resolve(); }
     pause() {}
   };
-  const fetchImpl = async () => ({
-    headers: { get: () => 'application/json' },
-    json: async () => ({ status: 'ready', id: 'c'.repeat(24) })
-  });
-  // Pre-warm every hit line, like resetAnnouncerHitCounter() does at battle start,
-  // so whichever one the shuffle-bag hands back is already cached and ready.
-  for (const line of announcer.HYPE_LINES.hit) {
-    await hypeAudio.prepareHypeAudio(line, { fetchImpl });
+  const origFetch = globalThis.fetch;
+  const origCreateUrl = URL.createObjectURL;
+  const origRevokeUrl = URL.revokeObjectURL;
+  globalThis.fetch = async (url) => {
+    wavFetches.push(url);
+    return { ok: true, status: 200, blob: async () => new Blob([new Uint8Array([82, 73, 70, 70])], { type: 'audio/wav' }) };
+  };
+  URL.createObjectURL = () => 'blob:hype-test-1';
+  URL.revokeObjectURL = () => {};
+  try {
+    const fetchImpl = async () => ({
+      headers: { get: () => 'application/json' },
+      json: async () => ({ status: 'ready', id: 'c'.repeat(24) })
+    });
+    // Pre-warm every hit line, like resetAnnouncerHitCounter() does at battle start,
+    // so whichever one the shuffle-bag hands back is already cached and ready.
+    for (const line of announcer.HYPE_LINES.hit) {
+      await hypeAudio.prepareHypeAudio(line, { fetchImpl });
+    }
+    for (let i = 0; i < 6; i++) announcer.speakHype('hit', 20000 + i * 3000); // HIT_HYPE_EVERY_N gate
+    await new Promise((r) => setTimeout(r, 10));
+    assert.equal(spoken.length, 0, 'the hit line played through Kokoro, not the browser voice');
+    assert.equal(wavFetches.length, 1);
+    assert.ok(wavFetches[0].includes('c'.repeat(24)));
+    assert.equal(audioCalls.length, 1);
+    assert.equal(audioCalls[0], 'blob:hype-test-1');
+  } finally {
+    globalThis.fetch = origFetch;
+    URL.createObjectURL = origCreateUrl;
+    URL.revokeObjectURL = origRevokeUrl;
   }
-  for (let i = 0; i < 6; i++) announcer.speakHype('hit', 20000 + i * 3000); // HIT_HYPE_EVERY_N gate
-  assert.equal(spoken.length, 0, 'the hit line played through Kokoro, not the browser voice');
-  assert.equal(audioCalls.length, 1);
-  assert.ok(audioCalls[0].includes('c'.repeat(24)));
 });
 
 await test('battleHypeAudioService: caches by text, serves a ready clip, never throws when offline', async () => {

@@ -337,6 +337,8 @@ const testFiles = [
   'scratch/verify_no_live_firebase_in_tests.mjs',
   // Firebase ID token & household membership auth on POST /api/calendar/plan and Pi relay isolation:
   'scratch/verify_calendar_plan_auth.mjs',
+  // Firebase ID token & household membership auth on all nine hosted Pi voice relay routes:
+  'scratch/verify_pi_voice_relay_auth.mjs',
   // Docked companion cheer in TopHeader & shell accessibility guards:
   'scratch/verify_shell_a11y_and_docked_companion.mjs',
   // In-app Calm Motion / reduced-motion toggle, CSS rules, and shared utility:
