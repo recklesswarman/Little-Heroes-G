@@ -58,7 +58,7 @@ export class WorkoutHeroDuoCanvas {
     this.clock = 0;
     this.lastTimestamp = (typeof performance !== 'undefined' && performance.now) ? performance.now() : Date.now();
     this.isAnimating = true;
-    this.isPaused = false;
+    this.isPaused = Boolean(options.initialPaused);
     this.workoutTimeRemaining = options.totalDuration || 60;
     this.totalDuration = options.totalDuration || 60;
     this.isHalfwayFlipped = false;
