@@ -4,6 +4,8 @@
 // 100% Client-side & Private - Zero audio is stored or transmitted
 // -------------------------------------------------------------
 
+import { sensorPermissionService } from '../services/sensorPermissionService.js';
+
 class BrushAudioAnalyzer {
   constructor() {
     this.audioCtx = null;
@@ -35,18 +37,21 @@ class BrushAudioAnalyzer {
         this.stream = existingStream;
         this.isExternalStream = true;
       } else {
-        if (typeof window === 'undefined' || !navigator?.mediaDevices?.getUserMedia) {
-          console.warn('Microphone access not supported in this environment.');
+        if (typeof window === 'undefined') {
           return false;
         }
 
-        this.stream = await navigator.mediaDevices.getUserMedia({
+        const micResult = await sensorPermissionService.requestMicrophone({
           audio: {
             echoCancellation: false,
             noiseSuppression: false,
             autoGainControl: false
           }
-        });
+        }, 'Microphone');
+        if (!micResult.stream) {
+          return false;
+        }
+        this.stream = micResult.stream;
         this.isExternalStream = false;
       }
 

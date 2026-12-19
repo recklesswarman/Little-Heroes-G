@@ -10,6 +10,7 @@ class MovementAudioSynthesizer {
     this.activeTheme = null;
     this.isPlayingMusic = false;
     this.isFrozen = false;
+    this.isPaused = false;
     this.timerId = null;
     this.currentStep = 0;
     this.bpm = 120;
@@ -43,11 +44,12 @@ class MovementAudioSynthesizer {
     this.bpm = bpm;
     this.isPlayingMusic = true;
     this.isFrozen = false;
+    this.isPaused = false;
     this.currentStep = 0;
 
     const intervalMs = (60 / this.bpm / 2) * 1000; // 8th notes
     this.timerId = setInterval(() => {
-      if (!this.isPlayingMusic || this.isFrozen) return;
+      if (!this.isPlayingMusic || this.isFrozen || this.isPaused) return;
       this._playStep(this.activeTheme, this.currentStep);
       this.currentStep = (this.currentStep + 1) % 16;
     }, intervalMs);
@@ -60,7 +62,30 @@ class MovementAudioSynthesizer {
     }
     this.isPlayingMusic = false;
     this.isFrozen = false;
+    this.isPaused = false;
     this.currentStep = 0;
+  }
+
+  pauseMusic() {
+    this.isPaused = true;
+    if (this.audioCtx && this.audioCtx.state === 'running' && typeof this.audioCtx.suspend === 'function') {
+      try {
+        this.audioCtx.suspend();
+      } catch (e) {
+        console.warn('Could not suspend movement audio context:', e.message);
+      }
+    }
+  }
+
+  resumeMusic() {
+    this.isPaused = false;
+    if (this.audioCtx && this.audioCtx.state === 'suspended' && typeof this.audioCtx.resume === 'function') {
+      try {
+        this.audioCtx.resume();
+      } catch (e) {
+        console.warn('Could not resume movement audio context:', e.message);
+      }
+    }
   }
 
   freezeMusic() {

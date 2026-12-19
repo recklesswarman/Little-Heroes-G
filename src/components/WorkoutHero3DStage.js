@@ -150,7 +150,7 @@ export class WorkoutHero3DStage {
 
     this.animId = null;
     this.isAnimating = true;
-    this.isPaused = false;
+    this.isPaused = Boolean(options.initialPaused);
     this.isDestroyed = false;
 
     this.clock = 0;
@@ -242,7 +242,8 @@ export class WorkoutHero3DStage {
         workoutId: this.workoutId,
         coachId: this.coachId,
         tempoBpm: this.tempoBpm,
-        totalDuration: this.totalDuration
+        totalDuration: this.totalDuration,
+        initialPaused: this.isPaused
       });
       this.fallbackCanvas.setTotalDuration(this.totalDuration);
       this.fallbackCanvas.setTimeRemaining(this.workoutTimeRemaining);

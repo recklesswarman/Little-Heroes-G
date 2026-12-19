@@ -84,6 +84,24 @@ function resetLivePagination() {
   libraryState.error = '';
 }
 
+function tierToBookLevel(tier) {
+  if (tier === 'easy') return 1;
+  if (tier === 'hard') return 3;
+  return 2;
+}
+
+export function resolveAdaptiveReadingLevel(hero) {
+  const heroId = hero?.id;
+  if (heroId && store.isHeroAutoAdaptive(heroId)) {
+    const progress = store.getHeroGameProgress(heroId);
+    const persistedReadingTier = progress?.tiers?.reading;
+    if (persistedReadingTier === 'easy' || persistedReadingTier === 'medium' || persistedReadingTier === 'hard') {
+      return tierToBookLevel(persistedReadingTier);
+    }
+  }
+  return defaultReadingLevelForHero(hero);
+}
+
 function syncLibraryWithActiveHero() {
   const hero = store.getState()?.selectedHero || null;
   const heroId = hero?.id || '';
@@ -92,8 +110,18 @@ function syncLibraryWithActiveHero() {
     libraryState.interestFilterOnly = false;
     resetLivePagination();
   }
-  const prefs = store.getPictureBookLibrary(heroId);
-  return { hero, heroId, prefs };
+  const basePrefs = store.getPictureBookLibrary(heroId);
+  const heroTier = resolveAdaptiveReadingLevel(hero);
+  const hasManualLevel = Boolean(hero?.pictureBookLibrary?.preferredLevel);
+  const hasManualReadAlong = typeof hero?.pictureBookLibrary?.readAlongOnly === 'boolean';
+  const prefs = !hasManualLevel
+    ? {
+        ...basePrefs,
+        preferredLevel: String(heroTier),
+        readAlongOnly: hasManualReadAlong ? basePrefs.readAlongOnly : heroTier === 1
+      }
+    : basePrefs;
+  return { hero, heroId, prefs, heroTier };
 }
 
 function allCatalogBooks() {
@@ -284,9 +312,8 @@ function renderBookCard(book, isSaved, isInterestMatch = false) {
 }
 
 export function renderStoryLibraryView() {
-  const { hero, prefs } = syncLibraryWithActiveHero();
+  const { hero, prefs, heroTier } = syncLibraryWithActiveHero();
   const heroName = hero?.name || 'Little Hero';
-  const heroTier = defaultReadingLevelForHero(hero);
   const personalization = resolveHeroPersonalization(hero, store.getState()?.parentSettings);
   const heroInterests = personalization.interests;
   const catalog = allCatalogBooks();
