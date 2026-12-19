@@ -33,7 +33,6 @@ store.state.parentSettings.arBattleDuration = 60;
 
 // Daytime test (no floss)
 store.state.hygieneReminders = {};
-store.state.activeHygieneReminder = null;
 store.state.selectedHero = kidEasy;
 store.setSelectedBossId('sugar_bandit');
 store.initColosseumBattle('sugar_bandit', 60);
@@ -72,7 +71,6 @@ store.setSelectedBossId('sugar_bandit');
 console.log('\n--- 3. Nighttime 2-Minute Floss Battle phase & early advance to Toothbrush Battle ---');
 
 store.state.hygieneReminders = {};
-store.state.activeHygieneReminder = null;
 store.state.activeView = 'bedtime_story'; // triggers nighttime battle condition
 store.state.selectedHero = kidEasy;
 
