@@ -24,6 +24,45 @@ function serializeOptionalAttrs({ id, className, style, ariaLabel, title, disabl
 }
 
 /**
+ * Renders a decorative icon (Material Symbols ligature or emoji/symbol)
+ * hidden from assistive technology via aria-hidden="true".
+ *
+ * Accepts either `(icon, { className, style, material })` or
+ * `({ icon, className, style, material })`.
+ */
+export function renderDecorativeIcon(iconOrOptions, maybeOptions = {}) {
+  const opts =
+    iconOrOptions && typeof iconOrOptions === 'object'
+      ? iconOrOptions
+      : { ...maybeOptions, icon: iconOrOptions };
+  const { icon = '', className = '', style = '', material = false } = opts;
+  const trimmedClass = String(className || '').trim();
+  if (material) {
+    return renderIcon(icon, { className: trimmedClass, style });
+  }
+  const classAttr = trimmedClass ? ` class="${escapeHtml(trimmedClass)}"` : '';
+  const styleAttr = style ? ` style="${escapeHtml(style)}"` : '';
+  return `<span${classAttr}${styleAttr} aria-hidden="true">${escapeHtml(icon)}</span>`;
+}
+
+/**
+ * Builds an accessible name that satisfies WCAG 2.2 SC 2.5.3 (Label in Name)
+ * via Technique G208 by placing the exact visible label at the start of the
+ * computed `aria-label` string, followed by concise additional context.
+ */
+export function buildLabelInName(visibleLabel, context = '') {
+  const visible = String(visibleLabel ?? '').replace(/\s+/g, ' ').trim();
+  const extra = String(context ?? '').replace(/\s+/g, ' ').trim();
+  if (!visible) return extra;
+  if (!extra) return visible;
+  if (extra.toLowerCase().startsWith(visible.toLowerCase())) {
+    return extra;
+  }
+  const sep = /[.!?:,\-—]$/.test(visible) ? ' ' : ', ';
+  return `${visible}${sep}${extra}`;
+}
+
+/**
  * Renders a native <button type="button"> navigation item.
  * Sets aria-current="page" only when active is truthy.
  */
