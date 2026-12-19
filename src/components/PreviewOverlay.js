@@ -4,34 +4,8 @@ import { escapeHtml } from '../utils/escapeHtml.js';
 import { modalDialogAttrs } from '../utils/modalDialogA11y.js';
 import { renderIcon } from '../utils/icon.js';
 
-export const PREVIEWABLE_VIEWS = [
-  'adventures_map',
-  'quest_map',
-  'world_map',
-  'adventure_map',
-  'learn',
-  '/learn',
-  'battle',
-  'ar_battle',
-  'dental_battle',
-  'boost',
-  '/boost',
-  'dance_party',
-  'teamwork-preview',
-  'teamwork_preview',
-  '/teamwork-preview',
-  '/teamwork_preview'
-];
-
-export function isPreviewableView(viewName) {
-  return PREVIEWABLE_VIEWS.includes(viewName);
-}
-
-export function isGuestPreviewSession(state = store.getState()) {
-  if (!state) return false;
-  if (state.isAuthenticated && state.isHouseholdConfigured) return false;
-  return Boolean(state.isPreviewMode || isPreviewableView(state.activeView));
-}
+import { PREVIEWABLE_VIEWS, isPreviewableView, isGuestPreviewSession } from './previewableViews.js';
+export { PREVIEWABLE_VIEWS, isPreviewableView, isGuestPreviewSession };
 
 /**
  * Sticky top banner shown during Guest Preview mode so visitors can switch

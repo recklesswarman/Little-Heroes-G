@@ -1,4 +1,5 @@
 import { Sound } from '../audio/sfx.js';
+import { trackEventLazy, trackViewPageViewLazy, syncOnboardingRouteLazy } from '../services/analyticsLazy.js';
 import {
   resolveRouteEntry,
   resolveCanonicalView,
@@ -3085,6 +3086,12 @@ class Store {
       Sound.click();
       this._persistViewState();
       this.notify();
+      if (
+        (this.state.isAuthenticated && this.state.isHouseholdConfigured) ||
+        ['dance_party', 'battle', 'adventures_map', 'fridge'].includes(targetView)
+      ) {
+        trackViewPageViewLazy(targetView);
+      }
       if (typeof window !== 'undefined' && typeof window.scrollTo === 'function') {
         window.scrollTo({ top: 0, behavior: getScrollBehavior() });
       }
@@ -10937,7 +10944,17 @@ class Store {
   }
 
   setHouseholdSetupStep(step) {
+    const previousStep = this.state.householdSetupStep || 'auth';
     this.state.householdSetupStep = step;
+    if (previousStep !== step) {
+      trackEventLazy('onboarding_step_changed', {
+        step,
+        previous_step: previousStep
+      });
+    }
+    if (step && step !== 'ready') {
+      syncOnboardingRouteLazy(step);
+    }
     this.notify();
   }
 
@@ -11338,6 +11355,15 @@ class Store {
       this.syncService.pushStateToCloud(true);
     }
 
+    trackEventLazy('onboarding_completed', {
+      step: 'ready',
+      previous_step: 'create',
+      method: 'create_household',
+      outcome: 'success',
+      view: 'dashboard'
+    });
+    trackViewPageViewLazy('dashboard');
+
     this.notify();
     return {
       success: true,
@@ -11354,6 +11380,12 @@ class Store {
   async joinExistingHousehold(syncCode) {
     const cleanCode = (syncCode || '').trim().replace(/\s+/g, '').toUpperCase();
     if (!cleanCode || cleanCode.length < 4) {
+      trackEventLazy('onboarding_join_failed', {
+        step: 'join',
+        method: 'sync_code',
+        outcome: 'error',
+        error_code: 'invalid_sync_code'
+      });
       return {
         success: false,
         code: 'INVALID_CODE',
@@ -11370,6 +11402,12 @@ class Store {
     }
 
     if (!this.syncService || typeof this.syncService.joinHousehold !== 'function') {
+      trackEventLazy('onboarding_join_failed', {
+        step: 'join',
+        method: 'sync_code',
+        outcome: 'error',
+        error_code: 'sync_service_unavailable'
+      });
       return {
         success: false,
         code: 'OFFLINE',
@@ -11379,6 +11417,12 @@ class Store {
 
     const joinRes = await this.syncService.joinHousehold(cleanCode, { requireExisting: true });
     if (!joinRes || joinRes.success !== true || joinRes.isNew === true) {
+      trackEventLazy('onboarding_join_failed', {
+        step: 'join',
+        method: 'sync_code',
+        outcome: 'error',
+        error_code: joinRes?.errorCode || joinRes?.code || 'household_not_found'
+      });
       return {
         success: false,
         code: joinRes?.code || ((joinRes?.notFound || joinRes?.isNew) ? 'NOT_FOUND' : 'JOIN_FAILED'),
@@ -11432,6 +11476,14 @@ class Store {
     }
 
     this.saveState(true);
+    trackEventLazy('onboarding_completed', {
+      step: 'ready',
+      previous_step: 'join',
+      method: 'sync_code',
+      outcome: 'success',
+      view: 'dashboard'
+    });
+    trackViewPageViewLazy('dashboard');
     this.notify();
     return { success: true, householdName: joinRes.householdName || this.state.household.name || cleanCode };
   }

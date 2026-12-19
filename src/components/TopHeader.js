@@ -4,7 +4,7 @@ import { escapeHtml } from '../utils/escapeHtml.js';
 import { safeImageUrl } from '../utils/safeImageUrl.js';
 import { walletService } from '../services/walletService.js';
 import { CURRENCIES } from '../../shared/ledger/currencies.js';
-import { isGuestPreviewSession } from './PreviewOverlay.js';
+import { isGuestPreviewSession } from './previewableViews.js';
 import { renderDockedCompanion } from './liveRexShell.js';
 import { osPrefersReducedMotion, prefersReducedMotion, getCalmMotionPreference, toggleCalmMotion } from '../utils/reducedMotion.js';
 import { renderIcon } from '../utils/icon.js';
