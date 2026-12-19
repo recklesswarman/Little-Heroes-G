@@ -89,6 +89,17 @@ let selectedRealmId = 'space';
 let activeBookshelfFilter = 'all'; // 'all' | 'favorites'
 const deselectedAdventureChips = new Set();
 
+if (typeof store.onHeroSwitch === 'function') {
+  store.onHeroSwitch(() => {
+    activeViewMode = 'sanctuary';
+    isMicListening = false;
+    isGeneratingScene = false;
+    readingSavedStory = null;
+    currentSavedActIndex = 0;
+    autoAdvanceActive = false;
+  });
+}
+
 function adventureChipStateKey(heroId, chipId) {
   const dayKey = typeof store.householdDayKey === 'function' ? store.householdDayKey() : '';
   return `${heroId || 'hero_1'}:${dayKey}:${chipId}`;
@@ -171,8 +182,9 @@ export function renderBedtimeStoryView() {
   const hero = store.getState().selectedHero;
   const petId = String(hero.activePetId || '1');
   const pet = (store.getState().pets || []).find(p => String(p.id) === petId) || { name: 'Rex the Dino', avatar: '🦖' };
-  const library = store.getBedtimeStoryLibrary();
-  const session = bedtimeStoryService.getActiveSession();
+  const library = store.getBedtimeStoryLibrary(hero?.id);
+  const rawSession = bedtimeStoryService.getActiveSession();
+  const session = rawSession && (!rawSession.heroId || !hero?.id || rawSession.heroId === hero.id) ? rawSession : null;
   const mapState = store.getWorldAdventureMapState();
   const isLullabyOn = Boolean(mapState.bedtimeLullabyActive);
   const sanctuary = store.getBedtimeSanctuaryState();
@@ -572,7 +584,7 @@ function renderSanctuaryHub(library, sanctuary, hero, pet, availableMorals) {
  * Screen 2: 4-Chapter Interactive Storybook Cinema
  */
 function renderStoryStage(session, pet, hero) {
-  if (!session) return '';
+  if (!session || (session.heroId && hero?.id && session.heroId !== hero.id)) return '';
   const currentActNumber = Math.max(1, Math.floor(safeNumber(session.actNumber, 1)));
   const currentAct = (session.acts && session.acts[currentActNumber - 1]) || (session.acts && session.acts[0]) || {};
   const totalActs = 4; // Canonical 4-chapter narrative arc
@@ -1411,7 +1423,8 @@ export function setupBedtimeStoryListeners() {
   document.querySelectorAll('[data-open-saved-story]').forEach(btn => {
     btn.addEventListener('click', () => {
       const storyId = btn.getAttribute('data-open-saved-story');
-      const library = store.getBedtimeStoryLibrary();
+      const hero = store.getState().selectedHero;
+      const library = store.getBedtimeStoryLibrary(hero?.id);
       const story = library.find(s => s.id === storyId);
       if (story) {
         Sound.bloop();

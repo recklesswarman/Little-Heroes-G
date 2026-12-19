@@ -10,6 +10,12 @@ import { MATH_SIM_STANDARDS } from '../services/adaptiveMasteryEngine.js';
 
 const lab = { open: '', localIds: [], checked: false };
 
+if (typeof store.onHeroSwitch === 'function') {
+  store.onHeroSwitch(() => {
+    lab.open = '';
+  });
+}
+
 async function checkLocalSims() {
   if (lab.checked) return;
   lab.checked = true;

@@ -341,6 +341,8 @@ const testFiles = [
   'scratch/verify_shell_a11y_and_docked_companion.mjs',
   // In-app Calm Motion / reduced-motion toggle, CSS rules, and shared utility:
   'scratch/verify_reduced_motion.mjs',
+  // Centralized hero-switch teardown hooks & explicit heroId attribution:
+  'scratch/verify_hero_switch_teardown_and_attribution.mjs',
 ];
 
 const TIMEOUT_MS = 180000;

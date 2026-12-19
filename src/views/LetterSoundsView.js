@@ -14,6 +14,12 @@ import { announceStatus } from '../utils/ariaControls.js';
 const COLORS = ['#00d2ff', '#2ecc71', '#f39c12', '#00f5d4', '#2980b9', '#f1c40f'];
 let selected = null;
 
+if (typeof store.onHeroSwitch === 'function') {
+  store.onHeroSwitch(() => {
+    selected = null;
+  });
+}
+
 export function renderLetterSoundsView() {
   const hero = store.getState().selectedHero || {};
   const practiced = new Set(Array.isArray(hero.practicedLetters) ? hero.practicedLetters : []);
