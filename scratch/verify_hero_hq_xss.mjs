@@ -164,7 +164,9 @@ state.equippedPetGearMap = { ...(state.equippedPetGearMap || {}), [CANARY_PET_ID
 hero.equippedPetGearMap = { ...(hero.equippedPetGearMap || {}), [CANARY_PET_ID]: { masks: CANARY_GEAR_ID } };
 
 // Equip canary furniture in all 4 slots, and ensure CANARY_BED_LOCKED_ID is NOT owned so reqLabel + Unlock button render
-if (store.getHeroHQ) store.getHeroHQ(heroId);
+if (store.getHeroHQ) {
+  store.getHeroHQ(heroId);
+}
 const hq = hero.heroHQ || state.heroHQ;
 hq.equippedFurniture = {
   ...(hq.equippedFurniture || {}),
@@ -186,6 +188,9 @@ if (hero.heroHQ) {
   }
 }
 state.heroHQ.equippedFurniture = { ...hq.equippedFurniture };
+if (state.heroHQ.placedFurniture) {
+  state.heroHQ.placedFurniture = { ...hq.equippedFurniture };
+}
 state.heroHQ.unlockedFurnitureIds = (state.heroHQ.unlockedFurnitureIds || []).filter((id) => id !== CANARY_BED_LOCKED_ID);
 if (hero.heroHQ) {
   hero.heroHQ.equippedFurniture = { ...hq.equippedFurniture };
