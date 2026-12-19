@@ -227,6 +227,8 @@ const testFiles = [
   'scratch/verify_ledger_parity.mjs',
   // Phase 6: One canonical App Hosting link, retired-host redirects, Pi kiosk URL & cache headers:
   'scratch/verify_phase6_one_link.mjs',
+  // Guest preview mode, multi-child household setup, and post-setup Family Handoff wizard:
+  'scratch/verify_guest_preview_and_handoff.mjs',
   // Shared ARIA dialog controller & 10 modal WCAG 2.2 Level A checks:
   'scratch/verify_modal_dialog_a11y.mjs',
   // Progressive quest-first starter dashboard & milestone-gated unlock:
@@ -343,6 +345,8 @@ const testFiles = [
   'scratch/verify_shell_a11y_and_docked_companion.mjs',
   // In-app Calm Motion / reduced-motion toggle, CSS rules, and shared utility:
   'scratch/verify_reduced_motion.mjs',
+  // Bedtime Storybook stage lifecycle guards, error recovery, auto-advance pill sync, and Bookshelf blocks:
+  'scratch/verify_bedtime_stage_lifecycle_and_blocks.mjs',
   // Shared WCAG 2.2 SC 2.5.8 / SC 2.5.5 touch target utilities and Playwright target size check:
   'scratch/verify_touch_targets.mjs',
 ];
