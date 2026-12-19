@@ -581,7 +581,11 @@ export function renderDashboardView() {
           ${orderedHabitIslands
             .map((h) => {
               const matchedFocus = matchFocusHabit(h, effectiveFocusHabits, { getTaskAliasGroup });
-              const isPending = todayStatus ? todayStatus.isPending(h.id) : store.isTaskPendingApproval(h.id, hero.id);
+              const pendingApproval = todayStatus && typeof todayStatus.getPendingApproval === 'function'
+                ? todayStatus.getPendingApproval(h.id)
+                : (typeof store.getPendingTaskApproval === 'function' ? store.getPendingTaskApproval(h.id, hero.id) : null);
+              const isPending = Boolean(pendingApproval) || (todayStatus ? todayStatus.isPending(h.id) : store.isTaskPendingApproval(h.id, hero.id));
+              const hasPendingPhoto = Boolean(pendingApproval && (pendingApproval.hasPhotoProof || pendingApproval.photoUrl));
               const completionsToday = todayStatus ? todayStatus.getCompletionsToday(h.id) : store.getTaskCompletionsToday(h.id, hero.id);
               const completedTodayCount = completionsToday.length;
               const isNeedsRedo = todayStatus ? todayStatus.isNeedsRedo(h.id) : (store.isTaskNeedsRedo ? store.isTaskNeedsRedo(h.id, hero.id) : false);
@@ -672,9 +676,9 @@ export function renderDashboardView() {
                       <span class="text-tertiary flex items-center gap-0.5 whitespace-nowrap">
                         ${renderIcon('star', { className: 'text-sm' })} +${safeNumber(h.points)} Points
                       </span>
-                      <button type="button" data-habit-proof-id="${escapedHabitId}" aria-label="${escapeHtml(buildLabelInName(isPending ? 'Photo Added' : 'Photo +5', `Add photo proof for ${h.title}`))}" class="habit-proof-btn relative z-10 inline-flex items-center gap-1 ${isPending ? 'bg-amber-500/25 border-amber-500/50 text-amber-300' : 'bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 border-amber-500/40'} border font-headline text-[10px] sm:text-xs font-bold px-3 py-1.5 rounded-xl min-w-[44px] min-h-[44px] active:scale-95 shadow-xs transition-all shrink-0" title="Snap photo proof for +5 bonus tokens!">
-                        ${renderIcon('photo_camera', { className: 'text-sm' })}
-                        <span>${isPending ? `Photo Added ${renderDecorativeIcon('📸')}` : `Photo +5${renderDecorativeIcon('🪙')}`}</span>
+                      <button type="button" data-habit-proof-id="${escapedHabitId}"${isPending ? ' disabled aria-disabled="true"' : ''} aria-label="${escapeHtml(buildLabelInName(isPending ? (hasPendingPhoto ? 'Photo Sent' : 'Pending Review') : 'Photo +5', isPending ? (hasPendingPhoto ? `Photo proof sent for ${h.title}` : `${h.title} is pending parent review`) : `Add photo proof for ${h.title}`))}" class="habit-proof-btn relative z-10 inline-flex items-center gap-1 ${isPending ? (hasPendingPhoto ? 'bg-emerald-500/15 border-emerald-400/40 text-emerald-300 cursor-default opacity-90' : 'bg-surface-container-high border-slate-600/60 text-on-surface-variant cursor-default opacity-80') : 'bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 border-amber-500/40 active:scale-95'} border font-headline text-[10px] sm:text-xs font-bold px-3 py-1.5 rounded-xl min-w-[44px] min-h-[44px] shadow-xs transition-all shrink-0" title="${isPending ? (hasPendingPhoto ? 'Photo proof sent — waiting for parent review' : 'Waiting for parent review') : 'Snap photo proof for +5 bonus tokens!'}">
+                        ${isPending ? (hasPendingPhoto ? `${renderIcon('photo_camera', { className: 'text-sm' })}${renderIcon('check_circle', { className: 'text-xs -ml-0.5', filled: true })}` : renderIcon('schedule', { className: 'text-sm' })) : renderIcon('photo_camera', { className: 'text-sm' })}
+                        <span>${isPending ? (hasPendingPhoto ? 'Photo Sent' : 'Pending Review') : 'Photo +5'}</span>
                       </button>
                       ${statusBadge}
                     </div>
@@ -722,7 +726,11 @@ export function renderDashboardView() {
           ${orderedTaskForest
             .map((t) => {
               const matchedFocus = matchFocusHabit(t, effectiveFocusHabits, { getTaskAliasGroup });
-              const isPending = todayStatus ? todayStatus.isPending(t.id) : store.isTaskPendingApproval(t.id, hero.id);
+              const pendingApproval = todayStatus && typeof todayStatus.getPendingApproval === 'function'
+                ? todayStatus.getPendingApproval(t.id)
+                : (typeof store.getPendingTaskApproval === 'function' ? store.getPendingTaskApproval(t.id, hero.id) : null);
+              const isPending = Boolean(pendingApproval) || (todayStatus ? todayStatus.isPending(t.id) : store.isTaskPendingApproval(t.id, hero.id));
+              const hasPendingPhoto = Boolean(pendingApproval && (pendingApproval.hasPhotoProof || pendingApproval.photoUrl));
               const completionsToday = todayStatus ? todayStatus.getCompletionsToday(t.id) : store.getTaskCompletionsToday(t.id, hero.id);
               const completedTodayCount = completionsToday.length;
               const isNeedsRedo = todayStatus ? todayStatus.isNeedsRedo(t.id) : (store.isTaskNeedsRedo ? store.isTaskNeedsRedo(t.id, hero.id) : false);
@@ -815,9 +823,9 @@ export function renderDashboardView() {
                         ${renderIcon('star', { className: 'text-sm' })} +${safeNumber(t.points)} Points
                       </span>
                       ${!t.isAR ? `
-                        <button type="button" data-task-proof-id="${escapedTaskId}" aria-label="${escapeHtml(buildLabelInName(isPending ? 'Photo Added' : 'Photo +5', `Add photo proof for ${t.title}`))}" class="task-proof-btn relative z-10 inline-flex items-center gap-1 ${isPending ? 'bg-amber-500/25 border-amber-500/50 text-amber-300' : 'bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 border-amber-500/40'} border font-headline text-[10px] sm:text-xs font-bold px-3 py-1.5 rounded-xl min-w-[44px] min-h-[44px] active:scale-95 shadow-xs transition-all shrink-0" title="Snap photo proof for +5 bonus tokens!">
-                          ${renderIcon('photo_camera', { className: 'text-sm' })}
-                          <span>${isPending ? `Photo Added ${renderDecorativeIcon('📸')}` : `Photo +5${renderDecorativeIcon('🪙')}`}</span>
+                        <button type="button" data-task-proof-id="${escapedTaskId}"${isPending ? ' disabled aria-disabled="true"' : ''} aria-label="${escapeHtml(buildLabelInName(isPending ? (hasPendingPhoto ? 'Photo Sent' : 'Pending Review') : 'Photo +5', isPending ? (hasPendingPhoto ? `Photo proof sent for ${t.title}` : `${t.title} is pending parent review`) : `Add photo proof for ${t.title}`))}" class="task-proof-btn relative z-10 inline-flex items-center gap-1 ${isPending ? (hasPendingPhoto ? 'bg-emerald-500/15 border-emerald-400/40 text-emerald-300 cursor-default opacity-90' : 'bg-surface-container-high border-slate-600/60 text-on-surface-variant cursor-default opacity-80') : 'bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 border-amber-500/40 active:scale-95'} border font-headline text-[10px] sm:text-xs font-bold px-3 py-1.5 rounded-xl min-w-[44px] min-h-[44px] shadow-xs transition-all shrink-0" title="${isPending ? (hasPendingPhoto ? 'Photo proof sent — waiting for parent review' : 'Waiting for parent review') : 'Snap photo proof for +5 bonus tokens!'}">
+                          ${isPending ? (hasPendingPhoto ? `${renderIcon('photo_camera', { className: 'text-sm' })}${renderIcon('check_circle', { className: 'text-xs -ml-0.5', filled: true })}` : renderIcon('schedule', { className: 'text-sm' })) : renderIcon('photo_camera', { className: 'text-sm' })}
+                          <span>${isPending ? (hasPendingPhoto ? 'Photo Sent' : 'Pending Review') : 'Photo +5'}</span>
                         </button>
                       ` : ''}
                       ${statusBadge}
@@ -1670,7 +1678,10 @@ export function attachDashboardListeners() {
   document.querySelectorAll('.task-proof-btn').forEach((btn) => {
     btn.addEventListener('click', (e) => {
       e.stopPropagation();
+      if (btn.disabled || btn.getAttribute('aria-disabled') === 'true') return;
       const taskId = btn.getAttribute('data-task-proof-id');
+      const heroId = store.getSelectedHero?.()?.id || store.getState().selectedHero?.id;
+      if (taskId && store.isTaskPendingApproval?.(taskId, heroId)) return;
       const task = store.getState().taskForest.find((t) => t.id === taskId);
       if (task) {
         Sound.click();
@@ -1682,7 +1693,10 @@ export function attachDashboardListeners() {
   document.querySelectorAll('.habit-proof-btn').forEach((btn) => {
     btn.addEventListener('click', (e) => {
       e.stopPropagation();
+      if (btn.disabled || btn.getAttribute('aria-disabled') === 'true') return;
       const habitId = btn.getAttribute('data-habit-proof-id');
+      const heroId = store.getSelectedHero?.()?.id || store.getState().selectedHero?.id;
+      if (habitId && store.isTaskPendingApproval?.(habitId, heroId)) return;
       const habit = store.getState().habitIslands.find((h) => h.id === habitId);
       if (habit) {
         Sound.click();

@@ -84,13 +84,34 @@ export function legacyApprovalFromServer(req = {}, store = null) {
   const isReward = _isRewardRequest(req);
   const amount = Number(req.amount ?? req.points ?? 0) || 0;
   const kid = (store?.state?.heroes || []).find((h) => h && h.id === kidId);
+  const photoProof = req.photoProof && typeof req.photoProof === 'object' ? req.photoProof : null;
+  const photoUrl = String(req.photoUrl ?? photoProof?.photoUrl ?? '').trim();
+  const hasPhotoProof = Boolean(req.hasPhotoProof ?? photoProof?.hasPhotoProof ?? photoUrl);
+  const aiConfidence = Number(req.aiConfidence ?? photoProof?.aiConfidence ?? 0) || 0;
+  const aiFeedback = String(req.aiFeedback ?? photoProof?.aiFeedback ?? '');
+  const badgeEarned = String(req.badgeEarned ?? photoProof?.badgeEarned ?? '');
+  let displayDate = req.date;
+  if (!displayDate && req.createdAt) {
+    const parsed = new Date(req.createdAt);
+    if (!Number.isNaN(parsed.getTime())) {
+      displayDate = parsed.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+    }
+  }
   return {
     ...req,
     kidId,
     kidName: req.kidName || kid?.name || '',
+    date: displayDate || '',
     type: req.type || (isReward ? 'reward' : 'task_point_approval'),
     rewardPoints: req.rewardPoints ?? (isReward ? 0 : amount),
-    ...(isReward ? { costPoints: req.costPoints ?? amount } : {})
+    ...(isReward ? { costPoints: req.costPoints ?? amount } : {}),
+    ...(hasPhotoProof ? {
+      hasPhotoProof: true,
+      photoUrl,
+      aiConfidence,
+      aiFeedback,
+      badgeEarned
+    } : { hasPhotoProof: false })
   };
 }
 
@@ -479,6 +500,99 @@ export function attachLedgerBridge(store) {
           [CURRENCIES.HERO_XP]: Number(task.xp) || 0
         }
       } : undefined
+    });
+  });
+
+  _wrapShadow(store, 'submitChoreWithPhoto', function (shadow, payload = {}) {
+    const {
+      task,
+      photoUrl = '',
+      aiConfidence = 92,
+      aiFeedback = '',
+      badgeEarned = 'Photo Master'
+    } = payload || {};
+    if (!task || !task.id || shadow.result?.alreadyDone) return null;
+    const heroId = _heroId(this);
+    const petId = _activePetId(this);
+    const isHabit = (this.state.habitIslands || []).some((h) => h && h.id === task.id) || task.zone === 'Habit Islands';
+    const activityType = isHabit ? 'habit' : 'task';
+    const actKey = String(task.id);
+    const actCycle = isHabit ? String(_today(this)) : _choreCycle(this, heroId, task.id);
+    const actId = makeActivityId(activityType, heroId, canonicalTaskId(actKey), actCycle);
+
+    // Exclude the local +5 tokens / +15 XP photo bonus from observed amounts so the server
+    // does not double-count them as a buff before adding the server-validated photo bonus.
+    const obs = _observed(shadow, heroId);
+    const observedTokens = Math.max(0, (obs.observedTokens || 0) - 5);
+    const observedXp = Math.max(0, (obs.observedXp || 0) - 15);
+
+    const optimisticTokens = (Number(task.coins) || 15) + 5;
+    const optimisticXp = (Number(task.xp) || 20) + 15;
+    const optimisticSparks = petId ? 15 : 0;
+    const optimisticDeltas = {
+      [CURRENCIES.HABIT_TOKENS]: optimisticTokens,
+      [CURRENCIES.HERO_XP]: optimisticXp,
+      ...(petId ? {
+        [`${CURRENCIES.PET_SPARKS}:${petId}`]: optimisticSparks,
+        [`${CURRENCIES.PET_XP}:${petId}`]: optimisticSparks * 2
+      } : {})
+    };
+
+    const nowIso = new Date().toISOString();
+    walletService.applyOptimisticApproval({
+      id: `req_${actId}`,
+      requestId: `req_${actId}`,
+      kind: 'task_points',
+      type: 'task_point_approval',
+      heroId,
+      kidId: heroId,
+      kidName: this.getSelectedHero?.()?.name || this.state?.selectedHero?.name || '',
+      taskId: task.id,
+      lockKey: canonicalTaskId(task.id),
+      title: task.title || task.name || actKey,
+      taskTitle: task.title || task.name || actKey,
+      amount: Number(task.points) || 10,
+      rewardPoints: Number(task.points) || 10,
+      pendingPoints: Number(task.points) || 10,
+      tokensAwarded: optimisticTokens,
+      xpAwarded: optimisticXp,
+      sparksAwarded: optimisticSparks,
+      earnTxnId: actId,
+      cycleId: actCycle,
+      status: 'pending',
+      hasPhotoProof: true,
+      photoUrl: String(photoUrl || ''),
+      aiConfidence: Number(aiConfidence) || 0,
+      aiFeedback: String(aiFeedback || ''),
+      badgeEarned: String(badgeEarned || ''),
+      createdAt: nowIso,
+      date: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+    }, actId);
+
+    return ledgerClient.run('recordActivity', {
+      heroId,
+      observedTokens,
+      observedXp,
+      activityType,
+      activityId: actKey,
+      cycleId: actCycle,
+      taskId: task.id,
+      title: task.title || task.name || actKey,
+      petId,
+      photoProof: {
+        hasPhotoProof: true,
+        photoUrl: String(photoUrl || ''),
+        aiConfidence: Number(aiConfidence) || 0,
+        aiFeedback: String(aiFeedback || ''),
+        badgeEarned: String(badgeEarned || '')
+      }
+    }, {
+      idemId: actId,
+      optimistic: {
+        heroId,
+        txnId: actId,
+        deltas: optimisticDeltas
+      }
     });
   });
 
