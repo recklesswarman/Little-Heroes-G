@@ -1,5 +1,3 @@
-import { renderPet3DViewer, initPet3DViewer } from '../components/Pet3DViewer.js';
-import { registerActiveCanvas } from '../utils/activeViewCanvasRegistry.js';
 import { store } from '../state/store.js';
 import { Sound } from '../audio/sfx.js';
 import { escapeHtml } from '../utils/escapeHtml.js';
@@ -1106,17 +1104,6 @@ function renderWeaponModal(state, equippedWeapon) {
 }
 
 export function attachHeroHQListeners() {
-  // Initialize 3D Roaming Companion Pet in Hero HQ
-  const activePetForViewer = store.getActivePet ? store.getActivePet() : null;
-  const hqPetController = initPet3DViewer('hq-roaming-pet-3d', {
-    petId: activePetForViewer?.key || 'rex',
-    stage: 1,
-    mode: 'hq'
-  });
-  // See src/utils/activeViewCanvasRegistry.js (registerActiveCanvas) for why this is needed --
-  // Pet3DViewer.js alone never stops this canvas's RAF loop on navigate-away.
-  if (hqPetController) registerActiveCanvas(hqPetController);
-
   // Cleanse Album Boss Rematch Buttons
   document.querySelectorAll('[data-rematch-boss-id]').forEach(btn => {
     btn.addEventListener('click', (e) => {
@@ -1267,7 +1254,6 @@ export function attachHeroHQListeners() {
       if (isNapping) return;
       isNapping = true;
       Sound.snore();
-      hqPetController?.triggerHeadScratch();
       const equippedBed = currentEquippedFurniture.bed;
       if (equippedBed && store.interactWithHQFurniture) {
         store.interactWithHQFurniture(equippedBed);
@@ -1290,7 +1276,6 @@ export function attachHeroHQListeners() {
       if (isBouncing) return;
       isBouncing = true;
       Sound.boing();
-      hqPetController?.triggerBellyTickle();
       const equippedLounge = currentEquippedFurniture.petLounge;
       if (equippedLounge && store.interactWithHQFurniture) {
         store.interactWithHQFurniture(equippedLounge);
