@@ -1827,8 +1827,8 @@ class Store {
     if (habit.xp === undefined || habit.xp === null || !Number.isFinite(Number(habit.xp))) {
       habit.xp = 15;
     }
-    if (habit.sparks === undefined || habit.sparks === null || !Number.isFinite(Number(habit.sparks))) {
-      habit.sparks = 15;
+    if (habit.sparks !== undefined && habit.sparks !== null && Number.isFinite(Number(habit.sparks))) {
+      habit.sparks = Number(habit.sparks);
     }
     if (!habit.desc && habit.subtitle) {
       habit.desc = habit.subtitle;
@@ -3529,8 +3529,8 @@ class Store {
 
     this.normalizeHabitIsland(habit);
     const baseCoins = this.resolveHabitCoins(habit, 10);
-    const baseXP = Number.isFinite(Number(habit.xp)) ? Number(habit.xp) : 15;
-    const sparksEarned = Number.isFinite(Number(habit.sparks)) ? Number(habit.sparks) : 15;
+    const baseXP = habit.xp !== undefined && habit.xp !== null && Number.isFinite(Number(habit.xp)) ? Number(habit.xp) : 15;
+    const sparksEarned = habit.sparks !== undefined && habit.sparks !== null && Number.isFinite(Number(habit.sparks)) ? Number(habit.sparks) : 15;
     const completionLog = {
       id: logId,
       taskId: habit.id,
