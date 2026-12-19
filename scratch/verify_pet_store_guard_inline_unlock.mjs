@@ -1,5 +1,5 @@
 // Regression test: Store guard on setActivePet + inline Habit Coin unlock
-// on PetDetailView and PetSanctuaryView Roster drawer.
+// on PetSanctuaryView Roster drawer.
 import vm from 'node:vm';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -21,10 +21,9 @@ const stubs = {
   'sanctuary-canvas.js': `export class PetSanctuaryCanvas { constructor() {} destroy() {} triggerInteraction() {} }`,
   'entry.js': `
     import { store, PET_PRICE_COINS } from '${REPO}/src/state/store.js';
-    import { renderPetDetailView } from '${REPO}/src/views/PetDetailView.js';
     import { renderPetSanctuaryView } from '${REPO}/src/views/PetSanctuaryView.js';
     import { soundCalls } from './sound.js';
-    export { store, PET_PRICE_COINS, renderPetDetailView, renderPetSanctuaryView, soundCalls };
+    export { store, PET_PRICE_COINS, renderPetSanctuaryView, soundCalls };
   `,
 };
 
@@ -120,7 +119,7 @@ ctx.crypto = globalThis.crypto;
 vm.createContext(ctx);
 vm.runInContext(bundle, ctx);
 
-const { store, PET_PRICE_COINS, renderPetDetailView, renderPetSanctuaryView, soundCalls } = ctx.App;
+const { store, PET_PRICE_COINS, renderPetSanctuaryView, soundCalls } = ctx.App;
 store.setSyncService({ pushStateToCloud: () => {}, broadcastState: () => {} });
 
 let failed = 0;
@@ -161,15 +160,7 @@ check('setActivePet(unownedId) plays Sound.hit()', soundCalls.includes('hit'));
 check('setActivePet(unownedId) does not change activePetId', String(store.getState().selectedHero.activePetId) === '1');
 check('setActivePet(unownedId) does not mutate unlockedPetIds', store.getState().selectedHero.unlockedPetIds.length === 1 && !store.isPetUnlocked('7'));
 
-// 3. PetDetailView renders locked state for unowned pet
-state.selectedPetDetailId = '7';
-const lockedDetailHtml = renderPetDetailView();
-check('PetDetailView shows Locked badge for unowned pet', lockedDetailHtml.includes(`Locked • ${PET_PRICE_COINS} 🪙`) && !lockedDetailHtml.includes('✓ Available'));
-check('PetDetailView shows UNLOCK button instead of EQUIP AS COMPANION', lockedDetailHtml.includes('id="pet-detail-unlock-btn"') && lockedDetailHtml.includes(`UNLOCK: ${PET_PRICE_COINS} 🪙`) && !lockedDetailHtml.includes('EQUIP AS COMPANION'));
-check('PetDetailView mutes figurine and renders lock overlay', lockedDetailHtml.includes('grayscale opacity-60') && lockedDetailHtml.includes('>lock<'));
-check('PetDetailView keeps backstory, habit bonus, vitals, and exclusive gear viewable', lockedDetailHtml.includes('Whimsical Backstory') && lockedDetailHtml.includes('Unique Habit Buff') && lockedDetailHtml.includes('Companion Base Vitals') && lockedDetailHtml.includes('Exclusive Gear Sets'));
-
-// 4. PetSanctuaryView Roster drawer shows coin balance, SELECT only for owned inactive, UNLOCK for locked
+// 3. PetSanctuaryView Roster drawer shows coin balance, SELECT only for owned inactive, UNLOCK for locked
 state.selectedHero.unlockedPetIds = ['1', '2'];
 if (matchingHero) matchingHero.unlockedPetIds = ['1', '2'];
 store.openSanctuaryDrawer('roster');
@@ -184,7 +175,7 @@ const buyFail = store.buyPet('7');
 check('buyPet with < 150 coins returns false', buyFail === false);
 check('buyPet with < 150 coins keeps pet locked', !store.isPetUnlocked('7'));
 check('buyPet with < 150 coins keeps activePetId unchanged', String(store.getState().selectedHero.activePetId) === '1');
-check('buyPet with < 150 coins shows insufficient-coins reward modal', Boolean(store.getState().rewardModal) && String(store.getState().rewardModal?.title || '').includes('Need More Habit Coins'));
+check('buyPet with < 150 coins shows insufficient-coins feedback notice and leaves rewardModal null', store.getState().rewardModal === null && Boolean(store.getState().feedbackNotice) && String(store.getState().feedbackNotice?.title || '').includes('Need More Habit Coins'));
 
 // 6. buyPet with >= 150 coins deducts 150 coins, unlocks, and equips
 state.selectedHero.coins = 200;
@@ -195,9 +186,13 @@ check('buyPet deducts 150 Habit Coins (200 -> 50)', store.getState().selectedHer
 check('buyPet adds pet to unlockedPetIds', store.isPetUnlocked('7') === true);
 check('buyPet equips unlocked pet immediately', String(store.getState().selectedHero.activePetId) === '7');
 
-// 7. PetDetailView now shows CURRENT COMPANION for newly unlocked pet 7
-const unlockedDetailHtml = renderPetDetailView();
-check('PetDetailView shows Available badge and CURRENT COMPANION after unlock', unlockedDetailHtml.includes('✓ Available') && unlockedDetailHtml.includes('CURRENT COMPANION'));
+// 6. PetSanctuaryView Roster drawer now shows newly unlocked pet 7 as ACTIVE and updates balance
+store.openSanctuaryDrawer('roster');
+const unlockedSanctuaryHtml = renderPetSanctuaryView();
+const postUnlockSelectMatches = unlockedSanctuaryHtml.match(/class="switch-pet-btn[^"]*"\s+data-pet-id="(\d+)"/g) || [];
+check('Sanctuary Roster drawer updates Habit Coin balance to 50 Coins after unlock', unlockedSanctuaryHtml.includes('sanctuary-roster-coin-balance') && unlockedSanctuaryHtml.includes('50 Coins'));
+check('Sanctuary Roster drawer removes UNLOCK button for newly unlocked pet 7', !/unlock-sanctuary-pet-btn[^>]*data-pet-id="7"/.test(unlockedSanctuaryHtml));
+check('Sanctuary Roster drawer shows ACTIVE badge and SELECT for owned inactive pets (1 and 2)', unlockedSanctuaryHtml.includes('<span>ACTIVE</span>') && postUnlockSelectMatches.length === 2 && postUnlockSelectMatches.some((m) => m.includes('data-pet-id="1"')) && postUnlockSelectMatches.some((m) => m.includes('data-pet-id="2"')), `(got ${postUnlockSelectMatches.length})`);
 
 // 8. Starter pet selection via choosePet continues to unlock and equip
 const newHero = store.addHero({ name: 'StarterKid' });
