@@ -22,6 +22,7 @@ import { getApps, initializeApp } from "firebase-admin/app";
 import { getAuth } from "firebase-admin/auth";
 import { getFirestore } from "firebase-admin/firestore";
 import express, { NextFunction, Request, Response } from "express";
+import { ipKeyGenerator, rateLimit } from "express-rate-limit";
 import { cleanName } from "./storyEngine/safety";
 import { buildRequest, generateBedtimeChapter, generateBedtimeStory } from "./storyEngine/engine";
 import { makeGeminiGenerate } from "./storyEngine/gemini";
@@ -36,12 +37,20 @@ const DEFAULT_ALLOWED_ORIGINS = [
 
 const HOUSEHOLD_CODE_RE = /^[A-Z0-9_-]{4,32}$/;
 
+function stripTrailingSlashes(value: string): string {
+  let end = value.length;
+  while (end > 0 && value.charCodeAt(end - 1) === 47) {
+    end -= 1;
+  }
+  return value.slice(0, end);
+}
+
 export function getAllowedOrigins(env: NodeJS.ProcessEnv = process.env): Set<string> {
   const raw = String(env.CORS_ALLOWED_ORIGINS || "").trim();
   const list = raw ? raw.split(",") : DEFAULT_ALLOWED_ORIGINS;
   return new Set(
     list
-      .map((o) => o.trim().replace(/\/+$/, ""))
+      .map((o) => stripTrailingSlashes(o.trim()))
       .filter((o) => /^https:\/\/[^/]+$/i.test(o))
   );
 }
@@ -317,7 +326,7 @@ export function createVoiceApiApp(deps: VoiceApiDeps = {}) {
 
   app.use(createRequestLoggingMiddleware());
   app.use((req: Request, res: Response, next) => {
-    const origin = typeof req.headers.origin === "string" ? req.headers.origin.trim().replace(/\/+$/, "") : "";
+    const origin = typeof req.headers.origin === "string" ? stripTrailingSlashes(req.headers.origin.trim()) : "";
     const ok = Boolean(origin) && allowedOrigins.has(origin);
     res.setHeader("Vary", "Origin");
     if (ok) {
@@ -346,9 +355,29 @@ export function createVoiceApiApp(deps: VoiceApiDeps = {}) {
     });
   });
 
+  const pictureCheckLimiter = rateLimit({
+    windowMs: 60_000,
+    limit: 90,
+    standardHeaders: true,
+    legacyHeaders: false,
+    keyGenerator: (req) => ipKeyGenerator(getRequestIp(req)),
+    message: { error: "Too many requests, please slow down.", verdict: null },
+    validate: { xForwardedForHeader: false },
+  });
+
+  const bedtimeStoryLimiter = rateLimit({
+    windowMs: 60_000,
+    limit: 20,
+    standardHeaders: true,
+    legacyHeaders: false,
+    keyGenerator: (req) => ipKeyGenerator(getRequestIp(req)),
+    message: { error: "Too many requests, please slow down." },
+    validate: { xForwardedForHeader: false },
+  });
+
   // POST /api/gemini/picture-check { image } -> { verdict, reason }: a vision model looks at one story picture (characters standing in a
   // row facing the viewer? lettering painted in?). verdict is null when there is nothing to say; the app then keeps the picture.
-  app.post("/api/gemini/picture-check", async (req: Request, res: Response) => {
+  app.post("/api/gemini/picture-check", pictureCheckLimiter, async (req: Request, res: Response) => {
     const auth = await verifyVoiceApiMemberRequest(req, deps);
     if (!auth.ok || !auth.uid) {
       res.status(auth.status || 401).json({ error: auth.error || "Authentication required", verdict: null });
@@ -381,7 +410,7 @@ export function createVoiceApiApp(deps: VoiceApiDeps = {}) {
     }
   });
 
-  app.post(["/api/rex/bedtime-story", "/api/gemini/bedtime-story"], async (req: Request, res: Response) => {
+  app.post(["/api/rex/bedtime-story", "/api/gemini/bedtime-story"], bedtimeStoryLimiter, async (req: Request, res: Response) => {
     const auth = await verifyVoiceApiMemberRequest(req, deps);
     if (!auth.ok || !auth.uid) {
       res.status(auth.status || 401).json({ error: auth.error || "Authentication required" });

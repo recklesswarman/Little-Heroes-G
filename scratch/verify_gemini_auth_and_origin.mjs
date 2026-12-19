@@ -400,6 +400,47 @@ await test('functions/src/voiceApi.ts enforces exact-origin CORS allowlist and F
     assert.equal(memberRes.status, 200);
     const memberJson = await memberRes.json();
     assert.equal(memberJson.reason, 'no-key');
+
+    // Adversarial Origin header with many '/' characters must reject in linear time (no ReDoS)
+    const t0 = performance.now();
+    const slashCors = await fetch(`${baseUrl}/api/gemini/picture-check`, {
+      method: 'OPTIONS',
+      headers: { Origin: `https://untrusted.invalid${'/'.repeat(4000)}a` }
+    });
+    const elapsedMs = performance.now() - t0;
+    assert.equal(slashCors.status, 403);
+    assert.ok(elapsedMs < 500, `Expected linear-time Origin check, took ${elapsedMs.toFixed(1)}ms`);
+
+    // Pre-auth express-rate-limit middleware throttles repeated unauthenticated requests (429)
+    let verifyCalls = 0;
+    const rlApp = createVoiceApiApp({
+      verifyMember: async () => {
+        verifyCalls += 1;
+        return { ok: false, status: 401, error: 'Authentication required' };
+      }
+    });
+    const rlSrv = http.createServer(rlApp);
+    await new Promise((resolve) => rlSrv.listen(0, '127.0.0.1', resolve));
+    try {
+      const rlUrl = `http://127.0.0.1:${rlSrv.address().port}/api/rex/bedtime-story`;
+      for (let i = 0; i < 20; i += 1) {
+        const res = await fetch(rlUrl, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: '{}'
+        });
+        assert.equal(res.status, 401);
+      }
+      const throttled = await fetch(rlUrl, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: '{}'
+      });
+      assert.equal(throttled.status, 429, '21st unauthenticated bedtime-story request must be rate-limited before auth');
+      assert.equal(verifyCalls, 20, 'rate limiter must block before invoking verifyMember');
+    } finally {
+      await new Promise((resolve) => rlSrv.close(resolve));
+    }
   } finally {
     if (prevKey !== undefined) process.env.GEMINI_API_KEY = prevKey;
     await new Promise((resolve) => srv.close(resolve));
