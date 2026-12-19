@@ -341,6 +341,8 @@ const testFiles = [
   'scratch/verify_shell_a11y_and_docked_companion.mjs',
   // In-app Calm Motion / reduced-motion toggle, CSS rules, and shared utility:
   'scratch/verify_reduced_motion.mjs',
+  // First-party RUM beacon, Web Vitals observers, unconditional boot watchdog, and /api/health/rum:
+  'scratch/verify_rum_telemetry.mjs',
 ];
 
 const TIMEOUT_MS = 180000;

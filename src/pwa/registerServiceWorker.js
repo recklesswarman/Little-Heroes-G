@@ -4,6 +4,7 @@
 // clientsClaim, and the page reloads itself once onto the new build.
 import { registerSW } from 'virtual:pwa-register';
 import { reportError } from '../services/telemetryService.js';
+import { queueRumEvent } from '../utils/rumQueue.js';
 
 // Caches made by the old hand-written worker were named "little-heroes-<version>".
 // Workbox only cleans up its own precaches, so remove the legacy ones once.
@@ -18,6 +19,18 @@ async function deleteLegacyCaches() {
 }
 
 let registrationScheduled = false;
+let installListenersWired = false;
+
+function wireInstallLifecycleTelemetry() {
+  if (installListenersWired || typeof window === 'undefined' || typeof window.addEventListener !== 'function') return;
+  installListenersWired = true;
+  window.addEventListener('beforeinstallprompt', () => {
+    queueRumEvent('pwa_install_prompt');
+  });
+  window.addEventListener('appinstalled', () => {
+    queueRumEvent('pwa_installed', { outcome: 'success' });
+  });
+}
 
 function scheduleOnIdle(fn) {
   if (typeof window.requestIdleCallback === 'function') {
@@ -28,7 +41,9 @@ function scheduleOnIdle(fn) {
 }
 
 export function registerServiceWorker() {
-  if (typeof window === 'undefined' || !('serviceWorker' in navigator)) return;
+  if (typeof window === 'undefined') return;
+  wireInstallLifecycleTelemetry();
+  if (!('serviceWorker' in navigator)) return;
   if (registrationScheduled) return;
   registrationScheduled = true;
 
@@ -38,12 +53,24 @@ export function registerServiceWorker() {
       immediate: true,
       onOfflineReady() {
         console.log('[PWA] Ready to work offline.');
+        queueRumEvent('sw_offline_ready', { outcome: 'success' });
+      },
+      onNeedRefresh() {
+        queueRumEvent('sw_update_found');
       },
       onRegisteredSW(swUrl, registration) {
         // Check for a fresh build every hour while the app stays open on a tablet.
         if (registration) {
+          if (typeof registration.addEventListener === 'function') {
+            registration.addEventListener('updatefound', () => {
+              queueRumEvent('sw_update_found');
+            });
+          }
           setInterval(
-            () => registration.update().catch((err) => reportError(err, { service: 'pwa', op: 'serviceWorker.update' })),
+            () => {
+              queueRumEvent('sw_update_check');
+              registration.update().catch((err) => reportError(err, { service: 'pwa', op: 'serviceWorker.update' }));
+            },
             60 * 60 * 1000
           );
         }
