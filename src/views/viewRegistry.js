@@ -58,6 +58,7 @@ const VIEW_CATALOGS = {
   bedtime_story: ['bedtimeStory', 'storyMemory', 'storyControls'],
   letter_sounds: ['adaptiveMastery'],
   math_lab: ['adaptiveMastery'],
+  story_library: ['adaptiveMastery'],
   fridge: ['mealPlan']
 };
 

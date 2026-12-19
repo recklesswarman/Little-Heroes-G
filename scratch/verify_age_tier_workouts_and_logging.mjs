@@ -153,8 +153,8 @@ async function main() {
   assert(
     overriddenHtml.includes('4-Min Circuit') &&
     overriddenHtml.includes('START 4-MIN CIRCUIT') &&
-    overriddenHtml.includes('+10 Sparks') &&
-    overriddenHtml.includes('+40 Coins') &&
+    overriddenHtml.includes('+80 Sparks') &&
+    overriddenHtml.includes('+320 Coins') &&
     titan.gameDifficulty === 'hard',
     'Clicking 30s Toddler Hop pill in Circuit idle updates labels and rewards without mutating hero.gameDifficulty'
   );
