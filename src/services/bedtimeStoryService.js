@@ -33,6 +33,7 @@ import { sheetLook, sheetPromptFields, getCharacterReference, waitForCharacterSh
 import { scenePromptFromPlan } from '../../shared/storyEngine/scenes.js';
 import { getServerApiBase } from './serverApi.js';
 import { getDailyStoryHighlights } from './journeyCoordinator.js';
+import { domainSyncService } from './domainSyncService.js';
 import { resolveHeroPersonalization } from '../../shared/heroPersonalization.js';
 
 /**
@@ -682,6 +683,7 @@ class BedtimeStoryService {
    * Generate an Act: server route -> the same story engine in the browser (Firebase AI Logic, or its offline weaver) -> offline act
    */
   async generateAct(actNumber, previousChoice) {
+    domainSyncService.ensureDomainAttached('bedtime_stories');
     const session = this.activeSession;
     const realm = getBedtimeRealm(session.realmId);
     const moral = BEDTIME_MORALS.find(m => m.id === session.moralId) || BEDTIME_MORALS[0];

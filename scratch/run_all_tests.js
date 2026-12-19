@@ -59,6 +59,7 @@ const testFiles = [
   'scratch/verify_two_kids_same_task.mjs',
   'scratch/verify_pending_approval_repair_push.mjs',
   'scratch/verify_pet_stats_isolated_per_kid.mjs',
+  'scratch/verify_per_hero_journey_records.mjs',
   'scratch/verify_custom_pets_persist.mjs',
   'scratch/verify_custom_pet_lookups.mjs',
   'scratch/test_world_adventure_map.cjs',
@@ -339,6 +340,8 @@ const testFiles = [
   'scratch/verify_no_live_firebase_in_tests.mjs',
   // Firebase ID token & household membership auth on POST /api/calendar/plan and Pi relay isolation:
   'scratch/verify_calendar_plan_auth.mjs',
+  // Docked companion cheer in TopHeader & shell accessibility guards:
+  'scratch/verify_shell_a11y_and_docked_companion.mjs',
   // In-app Calm Motion / reduced-motion toggle, CSS rules, and shared utility:
   'scratch/verify_reduced_motion.mjs',
 ];

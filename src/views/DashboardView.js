@@ -13,7 +13,7 @@ import { BUNDLED_SCHOOL_CALENDAR } from '../../shared/schoolCalendar.js';
 import { getDailyJourneySnapshot, buildAiMicroQuestPayload } from '../services/journeyCoordinator.js';
 import { renderIcon } from '../utils/icon.js';
 import { announceStatus } from '../utils/ariaControls.js';
-import { getLoadedLiveRexModule, renderLiveRexShellPlaceholder } from '../components/liveRexShell.js';
+import { renderDockedCompanion } from '../components/liveRexShell.js';
 import { getGoldPointsDisplay } from '../components/TopHeader.js';
 
 // Counts and rewards can arrive from cloud-synced household data, so they are
@@ -69,7 +69,7 @@ function renderStarterDashboardView({ hero, starterQuests }) {
 
         <!-- Right: Docked Companion Cheer Button (zero floating overlap) -->
         <div class="order-2 lg:order-3 flex items-center gap-2 shrink-0">
-          ${getLoadedLiveRexModule()?.renderLiveRexWidget ? getLoadedLiveRexModule().renderLiveRexWidget({ docked: true }) : renderLiveRexShellPlaceholder({ docked: true })}
+          ${renderDockedCompanion('dashboard')}
         </div>
 
         <!-- Center/Inline: Plain-Language Tokens & Points Guide -->
@@ -256,7 +256,7 @@ export function renderDashboardView(options = {}) {
   const xpCurrent = Number(hero?.xp) || 0;
   const xpNext = Number(hero?.xpNext) || 100;
   const xpPercent = Math.min(100, Math.max(0, (xpCurrent / xpNext) * 100));
-  const activeExpeditions = state.activeExpeditions || [];
+  const activeExpeditions = Array.isArray(hero?.activeExpeditions) ? hero.activeExpeditions : (state.activeExpeditions || []);
 
   // Consolidated contextual alerts (rendered only when at least one alert is active)
   const activeAlerts = [];
