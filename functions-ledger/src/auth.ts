@@ -182,13 +182,19 @@ export async function requireLedgerAccess(
   const memRef = hRef.collection("members").doc(auth.uid);
   if (requireParent) {
     const sessRef = hRef.collection("parent_sessions").doc(auth.uid);
-    const [hSnap, memSnap, sessSnap] = await db.getAll(hRef, memRef, sessRef);
+    const [[hSnap], [memSnap, sessSnap]] = await Promise.all([
+      db.getAll(hRef, { fieldMask: ["ledgerMode"] }),
+      db.getAll(memRef, sessRef)
+    ]);
     assertAuthoritativeLedgerMode(hSnap);
     const memData = assertMemberSnapshot(memSnap);
     assertParentSessionSnapshot(sessSnap, nowMs);
     return memData;
   }
-  const [hSnap, memSnap] = await db.getAll(hRef, memRef);
+  const [[hSnap], memSnap] = await Promise.all([
+    db.getAll(hRef, { fieldMask: ["ledgerMode"] }),
+    memRef.get()
+  ]);
   assertAuthoritativeLedgerMode(hSnap);
   return assertMemberSnapshot(memSnap);
 }

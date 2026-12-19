@@ -390,6 +390,7 @@ await test('functions-ledger dispatchLedgerAction & runNightlyReconcile emit str
     const hhQuery = {
       where: () => hhQuery,
       orderBy: () => hhQuery,
+      select: () => hhQuery,
       limit: () => hhQuery,
       startAfter: () => hhQuery,
       get: async () => ({
