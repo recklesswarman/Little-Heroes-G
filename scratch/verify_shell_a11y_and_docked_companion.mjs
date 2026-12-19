@@ -40,7 +40,8 @@ const savedLiveRexMod = getLoadedLiveRexModule();
 setLoadedLiveRexModule(null);
 
 function checkDockedHeader(label) {
-  const header = renderTopHeader();
+  // Wide viewport (>= 428px): companion docked inside <header>
+  const header = renderTopHeader({ viewportWidth: 428 });
   assert.ok(header.includes('id="live-rex-floating-btn"'), `${label}: TopHeader renders the docked companion button on dashboard`);
   assert.ok(!header.includes('id="live-rex-container"'), `${label}: no fixed live-rex-container`);
   assert.ok(!/class="[^"]*\bfixed\b[^"]*"[^>]*id="live-rex|id="live-rex-floating-btn"[^>]*class="[^"]*\bfixed\b/.test(header), `${label}: docked button is not fixed-positioned`);
@@ -48,12 +49,10 @@ function checkDockedHeader(label) {
   const rexIdx = header.indexOf('id="live-rex-floating-btn"');
   const coinsIdx = header.indexOf('id="header-coins"');
   assert.ok(moonIdx > 0 && rexIdx > moonIdx && coinsIdx > rexIdx, `${label}: companion sits between the Bedtime button and the coins`);
-  // Small phones: the header already holds profile, HQ, Bedtime, coins, sound and parent
-  // buttons (plus #259's Calm Motion toggle), so the companion is only shown from 428px
-  // up (measured with the built CSS), at the header's 44px size.
   const dock = header.match(/<div id="header-companion-dock" class="([^"]*)">/);
-  assert.ok(dock, `${label}: companion wrapped in #header-companion-dock`);
-  assert.ok(/(^|\s)hidden(\s|$)/.test(dock[1]) && dock[1].includes('min-[428px]:flex'), `${label}: hidden below 428px`);
+  assert.ok(dock, `${label}: companion wrapped in #header-companion-dock at >= 428px`);
+  assert.ok(/(^|\s)hidden(\s|$)/.test(dock[1]) && dock[1].includes('min-[428px]:flex'), `${label}: header dock shown from 428px up`);
+  assert.ok(!header.includes('id="narrow-companion-strip"'), `${label}: no duplicate narrow companion strip at >= 428px`);
   // The left group scrolls on its own instead of ever painting over the coins and gear.
   const leftGroup = header.match(/<div id="header-left-group" class="([^"]*)">/);
   assert.ok(leftGroup && leftGroup[1].includes('min-w-0') && leftGroup[1].includes('overflow-x-auto') && leftGroup[1].includes('no-scrollbar'),
@@ -62,7 +61,22 @@ function checkDockedHeader(label) {
   const btnClass = header.match(/id="live-rex-floating-btn"[\s\S]*?class="([^"]*)"/)[1];
   assert.ok(btnClass.includes('w-11 h-11 min-w-[44px] min-h-[44px]'), `${label}: 44x44 tap target like the other header buttons`);
   assert.ok(!/\bmin-[wh]-lg\b/.test(header), `${label}: no container-size min-w-lg/min-h-lg (32rem) classes`);
-  return header;
+
+  // Narrow viewport (< 428px, e.g., 320px / 390px): companion moves to in-flow strip directly under </header>
+  const narrowHeader = renderTopHeader({ viewportWidth: 320 });
+  assert.ok(!narrowHeader.includes('id="header-companion-dock"'), `${label} (320px): header dock omitted below 428px to prevent duplicate IDs`);
+  const stripMatch = narrowHeader.match(/<div id="narrow-companion-strip" class="([^"]*)">/);
+  assert.ok(stripMatch, `${label} (320px): companion rendered in #narrow-companion-strip below <header>`);
+  assert.ok(stripMatch[1].includes('min-[428px]:hidden') && !/\bfixed\b/.test(stripMatch[1]), `${label} (320px): narrow strip is in-flow and hidden at >= 428px`);
+  const headerEndIdx = narrowHeader.indexOf('</header>');
+  const stripIdx = narrowHeader.indexOf('id="narrow-companion-strip"');
+  const narrowRexIdx = narrowHeader.indexOf('id="live-rex-floating-btn"');
+  assert.ok(headerEndIdx > 0 && stripIdx > headerEndIdx && narrowRexIdx > stripIdx, `${label} (320px): narrow companion strip appears directly after </header>`);
+  assert.strictEqual((narrowHeader.match(/id="live-rex-floating-btn"/g) || []).length, 1, `${label} (320px): exactly one #live-rex-floating-btn in DOM`);
+  const narrowBtnClass = narrowHeader.match(/id="live-rex-floating-btn"[\s\S]*?class="([^"]*)"/)[1];
+  assert.ok(narrowBtnClass.includes('w-11 h-11 min-w-[44px] min-h-[44px]'), `${label} (320px): 44x44 tap target preserved in narrow strip`);
+
+  return { header, narrowHeader };
 }
 function extractDockedButtonDetails(html) {
   const btnStart = html.indexOf('id="live-rex-floating-btn"');
@@ -104,13 +118,15 @@ function extractDockedButtonDetails(html) {
   };
 }
 
-const placeholderHeader = checkDockedHeader('placeholder');
+const { header: placeholderHeader, narrowHeader: placeholderNarrowHeader } = checkDockedHeader('placeholder');
 assert.ok(!placeholderHeader.includes('floating-mascot-skeletal-canvas'), 'before LiveRexWidget.js loads, the header shows the light placeholder');
+assert.ok(!placeholderNarrowHeader.includes('floating-mascot-skeletal-canvas'), 'before LiveRexWidget.js loads, the narrow strip shows the light placeholder');
 
 const liveRexModule = await import('../src/components/LiveRexWidget.js');
 setLoadedLiveRexModule(liveRexModule);
-const loadedHeader = checkDockedHeader('loaded');
+const { header: loadedHeader, narrowHeader: loadedNarrowHeader } = checkDockedHeader('loaded');
 assert.ok(loadedHeader.includes('floating-mascot-skeletal-canvas'), 'after it loads, the header shows the skeletal companion face');
+assert.ok(loadedNarrowHeader.includes('floating-mascot-skeletal-canvas'), 'after it loads, the narrow strip shows the skeletal companion face');
 
 // Parity between placeholder and loaded idle button outputs
 const placeholderBtn = extractDockedButtonDetails(placeholderHeader);
@@ -168,7 +184,7 @@ assert.strictEqual(
   'Tap Rex &lt;&quot;Dino&quot;&gt; &amp; Co',
   'petName HTML characters must be escaped in title'
 );
-console.log('  ✅ 2. Companion cheer docked in TopHeader (lazy placeholder, then loaded widget), 44px, hidden below 428px, left group scrolls instead of overlapping');
+console.log('  ✅ 2. Companion cheer docked in TopHeader (>=428px) and in-flow #narrow-companion-strip (<428px), lazy placeholder -> loaded widget, 44px');
 
 // 3. Hidden on battle and parent_portal views, and on the first-quest dashboard (DashboardView docks it there)
 const hiddenViews = ['parent_portal', 'battle', 'ar_battle', 'dental_battle', 'boost', '/boost'];
@@ -178,12 +194,14 @@ for (const view of hiddenViews) {
   store.state.activeView = view;
   assert.strictEqual(liveRexModule.renderLiveRexWidget(), '', `renderLiveRexWidget() must return empty string on ${view}`);
   assert.ok(!renderTopHeader().includes('id="live-rex-floating-btn"'), `TopHeader must hide companion button on ${view}`);
+  assert.ok(!renderTopHeader({ viewportWidth: 320 }).includes('id="narrow-companion-strip"'), `Narrow companion strip must be hidden on ${view}`);
 }
 store.state.activeView = 'dashboard';
 const origFirstQuest = store.isOnboardingFirstQuest;
 store.isOnboardingFirstQuest = () => true;
 try {
   assert.ok(!renderTopHeader().includes('id="live-rex-floating-btn"'), 'first-quest dashboard: header leaves the companion to DashboardView');
+  assert.ok(!renderTopHeader({ viewportWidth: 320 }).includes('id="narrow-companion-strip"'), 'first-quest dashboard: narrow strip leaves the companion to DashboardView');
 } finally {
   store.isOnboardingFirstQuest = origFirstQuest;
 }

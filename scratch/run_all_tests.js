@@ -56,6 +56,7 @@ const testFiles = [
   'scratch/verify_battle_stops_on_navigation.js',
   'scratch/verify_battle_survives_cloud_sync.js',
   'scratch/verify_battle_timer_completes_on_screen.js',
+  'scratch/verify_battle_hud_and_notifications.mjs',
   'scratch/verify_parent_portal_shows_battle_approval.js',
   'scratch/verify_chore_photo_preserves_aspect_ratio.js',
   'scratch/verify_multi_kid_hygiene_isolation.js',
@@ -89,6 +90,7 @@ const testFiles = [
   'scratch/verify_per_hero_journey_records.mjs',
   'scratch/verify_custom_pets_persist.mjs',
   'scratch/verify_custom_pet_lookups.mjs',
+  'scratch/verify_custom_pet_profile_resolver.mjs',
   'scratch/test_world_adventure_map.cjs',
   'scratch/verify_dynamic_chore_waypoints.mjs',
   'scratch/test_bedtime_storybook.cjs',
@@ -259,6 +261,8 @@ const testFiles = [
   'scratch/verify_modal_dialog_a11y.mjs',
   // Progressive quest-first starter dashboard & milestone-gated unlock:
   'scratch/verify_progressive_starter_dashboard.mjs',
+  // Monotonic onboarding reconciliation across local boot, cloud hydration, domain lists, and authoritative wallets:
+  'scratch/verify_monotonic_onboarding_reconciliation.mjs',
   // Backend health probes (/readyz, /health) and global error boundaries:
   'scratch/verify_backend_health_and_errors.mjs',
   // Native JSON structured logging across Express, Functions, Ledger, Worker, and Python AGY:
@@ -373,6 +377,8 @@ const testFiles = [
   'scratch/verify_reduced_motion.mjs',
   // Bedtime Storybook stage lifecycle guards, error recovery, auto-advance pill sync, and Bookshelf blocks:
   'scratch/verify_bedtime_stage_lifecycle_and_blocks.mjs',
+  // Pet Detail XSS sanitization, safe image URL fallback, and numeric vital/bonus coercion:
+  'scratch/verify_pet_detail_xss.mjs',
 ];
 
 const TIMEOUT_MS = 180000;
