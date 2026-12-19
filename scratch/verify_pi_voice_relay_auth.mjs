@@ -478,7 +478,9 @@ await test('frontend clients attach Authorization + X-Household-Code and fall ba
     assert.equal(kokoroSeen[0].headers.Authorization, 'Bearer fb-token-123');
     assert.equal(kokoroSeen[0].headers['X-Household-Code'], 'HERO-ABCD1234');
     assert.equal(client.play('Bedtime story line', { fetchImpl: kokoroFetch, authImpl: fakeAuth, householdCode: 'HERO-ABCD1234' }), true);
-    await new Promise((r) => setTimeout(r, 10));
+    for (let t = 0; t < 200 && (kokoroSeen.length < 2 || audioSrcs.length < 1); t++) {
+      await new Promise((r) => setTimeout(r, 5));
+    }
     assert.equal(kokoroSeen.length, 2);
     assert.ok(kokoroSeen[1].url.endsWith(`/api/local/story-audio/${VALID_STORY_ID}.wav`));
     assert.ok(!kokoroSeen[1].url.includes('?'), 'never puts token in query string');

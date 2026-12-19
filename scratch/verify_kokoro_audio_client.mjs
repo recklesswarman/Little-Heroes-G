@@ -51,7 +51,12 @@ URL.revokeObjectURL = (url) => { revokedUrls.push(url); };
 
 const story = await import('../src/services/storyAudioService.js');
 const hype = await import('../src/services/battleHypeAudioService.js');
-const tick = () => new Promise((resolve) => setTimeout(resolve, 10));
+const waitFor = async (predicate, timeoutMs = 1000) => {
+  const deadline = Date.now() + timeoutMs;
+  while (!predicate() && Date.now() < deadline) {
+    await new Promise((resolve) => setTimeout(resolve, 5));
+  }
+};
 
 const readyFetch = (id, extra = {}) => async (url, init) => {
   readyFetch.calls.push({ url, body: JSON.parse(init.body), headers: init.headers, hasSignal: Boolean(init.signal) });
@@ -83,7 +88,7 @@ await test('story: plays the clip via authenticated fetch + object URL, follows 
   await story.prepareStoryAudio('Once upon', { fetchImpl });
   let ended = 0;
   assert.equal(story.playStoryAudio('Once upon', { onEnded: () => ended++, rate: 0.94 }), true);
-  await tick();
+  await waitFor(() => audios.length >= 1);
   assert.equal(wavFetches.length, 1);
   assert.ok(wavFetches[0].url.endsWith(`/api/local/story-audio/${'c'.repeat(24)}.wav`));
   assert.ok(!wavFetches[0].url.includes('?'), 'never leaks credentials in query strings');
@@ -108,11 +113,11 @@ await test('story: stopping clears the highlight without calling onEnded', async
   words.length = 0;
   let ended = 0;
   assert.equal(story.playStoryAudio('Once upon', { onEnded: () => ended++ }), true);
-  await tick();
+  await waitFor(() => audios.length >= 1);
   story.stopStoryAudio();
   assert.equal(audios[0].paused, true);
   audios[0].fire('ended');
-  await tick();
+  await new Promise((resolve) => setTimeout(resolve, 10));
   assert.equal(ended, 0);
   assert.deepEqual(words, [[-1, '']]);
 });
@@ -124,7 +129,7 @@ await test('hype: onStart after play starts, onEnded on end, error or a refused 
   await hype.prepareHypeAudio('Boom!', { fetchImpl: readyFetch('d'.repeat(24)) });
   const events = [];
   assert.equal(hype.playHypeAudio('Boom!', { onStart: () => events.push('start'), onEnded: () => events.push('end') }), true);
-  await tick();
+  await waitFor(() => audios.length >= 1 && events.includes('start'));
   assert.ok(wavFetches[0].url.endsWith(`/api/local/story-audio/${'d'.repeat(24)}.wav`));
   assert.ok(audios[0].src.startsWith('blob:kokoro-test-'));
   audios[0].fire('ended');
@@ -133,14 +138,14 @@ await test('hype: onStart after play starts, onEnded on end, error or a refused 
   playResult = () => Promise.reject(new Error('autoplay blocked'));
   events.length = 0;
   assert.equal(hype.playHypeAudio('Boom!', { onStart: () => events.push('start'), onEnded: () => events.push('end') }), true);
-  await tick();
+  await waitFor(() => events.includes('end'));
   assert.deepEqual(events, ['end'], 'a refused play ends the line so the PiP song is restored');
   playResult = () => Promise.resolve();
 
   events.length = 0;
   playResult = () => undefined; // older browsers: play() returns nothing
   assert.equal(hype.playHypeAudio('Boom!', { onStart: () => events.push('start') }), true);
-  await tick();
+  await waitFor(() => events.includes('start'));
   assert.deepEqual(events, ['start']);
   playResult = () => Promise.resolve();
   assert.equal(hype.playHypeAudio('Quiet line'), false);
@@ -150,7 +155,7 @@ await test('story and hype clients are separate: stopping one leaves the other p
   audios.length = 0;
   assert.equal(story.playStoryAudio('Once upon'), true);
   assert.equal(hype.playHypeAudio('Boom!'), true);
-  await tick();
+  await waitFor(() => audios.length >= 2);
   const [storyAudio, hypeAudio] = audios;
   hype.stopHypeAudio();
   assert.equal(hypeAudio.paused, true);
@@ -197,11 +202,11 @@ await test('kokoroAudioClient: per-call voice override, constructor fallback, an
   audios.length = 0;
   wavFetches.length = 0;
   assert.equal(client.play('Hello hero', { voice: 'bm_george' }), true);
-  await tick();
+  await waitFor(() => audios.length >= 1);
   assert.ok(wavFetches[0].url.endsWith(`/api/local/story-audio/${'1'.repeat(24)}.wav`));
   assert.ok(audios[0].src.startsWith('blob:kokoro-test-'));
   assert.equal(client.play('Hello hero'), true);
-  await tick();
+  await waitFor(() => audios.length >= 2);
   assert.ok(wavFetches[1].url.endsWith(`/api/local/story-audio/${'2'.repeat(24)}.wav`));
   assert.ok(audios[1].src.startsWith('blob:kokoro-test-'));
   client.stop();
@@ -246,7 +251,7 @@ await test('storyAudioService: prepare/ready/play/speakStoryChapter pass mapped 
   assert.equal(story.playStoryAudio('Starlight chapter', { petId: 'luna' }), false, 'does not play cached audio from another voice');
   wavFetches.length = 0;
   assert.equal(story.playStoryAudio('Starlight chapter', { petId: 'barnaby' }), true);
-  await tick();
+  await waitFor(() => audios.length >= 1);
   assert.ok(wavFetches[0].url.endsWith(`/api/local/story-audio/${'e'.repeat(24)}.wav`));
   assert.ok(audios[0].src.startsWith('blob:kokoro-test-'));
   story.stopStoryAudio();
@@ -264,7 +269,7 @@ await test('storyAudioService: prepare/ready/play/speakStoryChapter pass mapped 
   };
   try {
     assert.equal(story.speakStoryChapter('Starlight chapter', 'luna', null, { rate: 0.94 }), 'voice');
-    await tick();
+    await waitFor(() => speakFetchCalls.length >= 1 && story.readyStoryAudio('Starlight chapter', { petId: 'luna' })?.id === '9'.repeat(24));
     assert.deepEqual(speakFetchCalls[0], { text: 'Starlight chapter', voice: 'af_heart' });
     assert.equal(story.readyStoryAudio('Starlight chapter', { petId: 'luna' })?.id, '9'.repeat(24));
   } finally {

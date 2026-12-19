@@ -99,7 +99,9 @@ await test('battleHypeAudioService gates playHypeAudio() on Sound.isMuted() and 
     // While unmuted, plays audio, and muting via Sound.setMute(true) stops it immediately
     Sound.setMute(false);
     assert.equal(hypeAudio.playHypeAudio('Boom!'), true);
-    await new Promise((r) => setTimeout(r, 10));
+    for (let t = 0; t < 200 && audioConstructed < 1; t++) {
+      await new Promise((r) => setTimeout(r, 5));
+    }
     assert.equal(audioConstructed, 1);
     Sound.setMute(true);
     assert.equal(pausedCount, 1, 'sound-mute-changed(true) must pause active hype audio');

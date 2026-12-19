@@ -120,7 +120,9 @@ await test('speakHype: plays the Kokoro clip instead of the browser voice once i
       await hypeAudio.prepareHypeAudio(line, { fetchImpl });
     }
     for (let i = 0; i < 6; i++) announcer.speakHype('hit', 20000 + i * 3000); // HIT_HYPE_EVERY_N gate
-    await new Promise((r) => setTimeout(r, 10));
+    for (let t = 0; t < 200 && audioCalls.length < 1; t++) {
+      await new Promise((r) => setTimeout(r, 5));
+    }
     assert.equal(spoken.length, 0, 'the hit line played through Kokoro, not the browser voice');
     assert.equal(wavFetches.length, 1);
     assert.ok(wavFetches[0].includes('c'.repeat(24)));
@@ -281,11 +283,13 @@ await test('prewarmHypeLines deduplicates, skips ready clips, caps at 18 per cal
       };
     };
     hypeAudio.prewarmHypeLines(['Line A', 'Line B', 'Line C']);
-    await new Promise((r) => setTimeout(r, 5));
+    for (let t = 0; t < 200 && (resetCalls < 1 || typeof releaseFirst !== 'function'); t++) {
+      await new Promise((r) => setTimeout(r, 5));
+    }
     assert.equal(resetCalls, 1, 'only first line started before reset');
     hypeAudio._resetHypeAudio();
     releaseFirst();
-    await new Promise((r) => setTimeout(r, 10));
+    await hypeAudio._waitForPrewarmForTest();
     assert.equal(resetCalls, 1, '_resetHypeAudio cleared pending queued lines so Line B/C were never requested');
   } finally {
     globalThis.fetch = origFetch;
