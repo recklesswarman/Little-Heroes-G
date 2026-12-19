@@ -709,6 +709,10 @@ function renderRoutinesSection({ heroes, settings, editingCompanionPhraseId, phr
               ${renderSettingControl('motionSensitivity', settings)}
             </div>
 
+            <div class="pt-3 border-t border-surface-container-highest">
+              ${renderSettingControl('timerMode', settings)}
+            </div>
+
             <div class="pt-3 border-t border-surface-container-highest flex flex-col gap-4">
               ${renderSettingControl('battleVideoEnabled', settings)}
               ${renderSettingControl('battleVideoIntroDelaySec', settings)}
