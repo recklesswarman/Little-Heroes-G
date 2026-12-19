@@ -390,6 +390,14 @@ suite('Tier 1 - F3, F4: Apache ECharts Option Structure & Theme Tokens');
     assert(jsonStr.includes('#54e98a') || jsonStr.includes('54e98a'), 'ECharts options use Little Heroes primary mint token (#54e98a)');
     assert(jsonStr.includes('#ffb961') || jsonStr.includes('ffb961'), 'ECharts options use Little Heroes warm amber token (#ffb961)');
     assert(jsonStr.includes('#f43f5e') || jsonStr.includes('f43f5e'), 'ECharts options use Little Heroes coral/rose token (#f43f5e)');
+
+    // WCAG 1.1.1 ECharts ARIA configuration verification
+    const chartSrc = fs.readFileSync(path.join(projectRoot, 'src/components/ParentAnalyticsCharts.js'), 'utf8');
+    assert(chartSrc.includes('components.AriaComponent'), 'loadEcharts registers components.AriaComponent');
+    assert(routineOpt.aria && routineOpt.aria.enabled === true && routineOpt.aria.label?.enabled === true, 'Routine option enables ECharts ARIA label');
+    assert(typeof routineOpt.aria?.label?.description === 'string' && routineOpt.aria.label.description.includes('7-day'), 'Routine ARIA description summarizes 7-day metrics');
+    assert(screenOpt.aria && screenOpt.aria.enabled === true && screenOpt.aria.label?.enabled === true, 'Screen time option enables ECharts ARIA label');
+    assert(typeof screenOpt.aria?.label?.description === 'string' && screenOpt.aria.label.description.includes('Daily cap: 60m'), 'Screen time ARIA description summarizes daily cap');
   } finally {
     testHousehold.restore();
   }
@@ -409,6 +417,14 @@ suite('Tier 1 - F5: Chart DOM Lifecycle, ResizeObserver & Safe Cleanup');
     assert(html.includes('id="analytics-timeframe-bar"'), 'Markup includes #analytics-timeframe-bar container');
     assert(html.includes('data-analytics-timeframe="7d"'), 'Markup includes 7d timeframe button');
     assert(html.includes('data-analytics-timeframe="30d"'), 'Markup includes 30d timeframe button');
+    assert(html.includes('role="region" aria-labelledby="analytics-routine-heading"'), 'Routine chart card has region landmark');
+    assert(html.includes('role="region" aria-labelledby="analytics-screentime-heading"'), 'Screen time chart card has region landmark');
+    assert(html.includes('aria-describedby="routine-data-table-summary"'), 'Routine chart links aria-describedby to its data table summary');
+    assert(html.includes('aria-describedby="screentime-data-table-summary"'), 'Screen time chart links aria-describedby to its data table summary');
+    assert(html.includes('id="routine-daily-data-table"') && html.includes('id="screentime-daily-data-table"'), 'Markup includes daily data tables inside disclosures');
+    const html30d = parentAnalyticsCharts.renderAnalyticsChartsSection('hero_test_leo', '30d');
+    const rows30d = html30d.match(/id="screentime-daily-data-table"[\s\S]*?<tbody[^>]*>([\s\S]*?)<\/tbody>/)?.[1]?.match(/<tr\b/g) || [];
+    assert(rows30d.length === 30, `30-day screen time data table renders 30 daily rows (got ${rows30d.length})`);
 
     // 2. DOM mount and chart initialization
     const wrapper = document.createElement('div');
