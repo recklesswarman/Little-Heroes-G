@@ -361,10 +361,14 @@ const testFiles = [
   'scratch/verify_hero_switch_teardown_and_attribution.mjs',
   // Bedtime Storybook stage lifecycle guards, error recovery, auto-advance pill sync, and Bookshelf blocks:
   'scratch/verify_bedtime_stage_lifecycle_and_blocks.mjs',
+  // Unified Hero HQ 2D figurine stage, empty pedestal pinning, timer teardown, and per-hero ledger parity:
+  'scratch/verify_hero_hq_stage_and_state.mjs',
   // Pet Detail XSS sanitization, safe image URL fallback, and numeric vital/bonus coercion:
   'scratch/verify_pet_detail_xss.mjs',
   // SettingsTabPanel Kids section hero ID HTML attribute escaping:
   'scratch/verify_kids_settings_hero_id_escaping.mjs',
+  // Dino Workout live DOM updates, phase hydration, paused 3D remounts, tier-scaled circuit rewards & auto-advancing water breaks:
+  'scratch/verify_dino_workout_live_dom_and_circuit.mjs',
   // Spline iframe URL allowlist, iframe sandboxing, and cloud hydration sanitization:
   'scratch/verify_spline_iframe_sandbox.mjs',
 ];
