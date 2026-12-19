@@ -101,5 +101,30 @@ for (const [f, writer, writes] of [
   check(`${f}: only ${writer} has write access`, jobNames(wf).filter((j) => j !== writer).every((j) => !Object.values(permsOf(jobBlock(wf, j)) || {}).includes('write')));
 }
 
+// AGY Cloud Run service: verify (read-only) -> deploy (read-only token, GCP auth) -> smoke-check (read-only).
+{
+  const wf = read('deploy-agy-service.yml');
+  const verify = jobBlock(wf, 'verify');
+  const deploy = jobBlock(wf, 'deploy');
+  const smoke = jobBlock(wf, 'smoke-check');
+  const vp = permsOf(verify) || {};
+  const dp = permsOf(deploy) || {};
+  const sp = permsOf(smoke) || {};
+  check('deploy-agy-service.yml: verify is read-only and has explicit timeout',
+    JSON.stringify(vp) === JSON.stringify({ contents: 'read' }) && timeoutOf(verify) > 0);
+  check('deploy-agy-service.yml: deploy waits for verify, is read-only, and has explicit timeout',
+    /(?:^|\n)    needs: verify\n/.test(deploy) && JSON.stringify(dp) === JSON.stringify({ contents: 'read' }) && timeoutOf(deploy) > 0);
+  const deployNoComments = deploy.replace(/^\s*#.*$/gm, '');
+  check('deploy-agy-service.yml: deploy authenticates to GCP and pushes digest-pinned image without overwriting env/secrets',
+    deploy.includes('google-github-actions/auth@')
+    && deploy.includes('docker/build-push-action@')
+    && deploy.includes('IMAGE_DIGEST: ${{ steps.build.outputs.digest }}')
+    && !/--(?:set|clear)-(?:env-vars|secrets)\b/.test(deployNoComments));
+  check('deploy-agy-service.yml: smoke-check runs after deploy, is read-only, and has explicit timeout',
+    /(?:^|\n)    needs: deploy\n/.test(smoke) && JSON.stringify(sp) === JSON.stringify({ contents: 'read' }) && timeoutOf(smoke) > 0);
+  check('deploy-agy-service.yml: one deploy at a time',
+    /^concurrency:\n  group: "deploy-agy-service"\n  cancel-in-progress: false/m.test(wf));
+}
+
 if (failed) { console.error(`\n${failed} check(s) failed`); process.exit(1); }
 console.log('\nAll workflow permission checks passed.');
