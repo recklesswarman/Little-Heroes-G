@@ -9989,6 +9989,9 @@ class Store {
       }
 
       Sound.fanfare();
+      if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function' && typeof CustomEvent === 'function') {
+        window.dispatchEvent(new CustomEvent('hero-switched', { detail: { heroId: hero.id } }));
+      }
       this.saveState();
     }
   }
