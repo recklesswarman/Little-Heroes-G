@@ -842,6 +842,18 @@ Promise.all([
   import('./services/analyticsService.js').then(({ initAnalytics }) => initAnalytics())
 ]).catch(() => {});
 
+// Flush any coalesced localStorage write immediately on tab backgrounding/unload,
+// even if Stage-2 cloudBootstrap has not finished loading yet or the device is offline.
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'hidden') {
+    store.flushPendingLocalSave();
+  }
+});
+
+window.addEventListener('pagehide', () => {
+  store.flushPendingLocalSave();
+});
+
 // Some flows set store.state.activeView directly (sign-out, household setup, the locked
 // portal fallback in the render switch) instead of calling store.navigate(). After each
 // render, bring the address bar and document.title back in line with the screen shown,
