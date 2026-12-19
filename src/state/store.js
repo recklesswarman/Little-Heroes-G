@@ -1,5 +1,5 @@
 import { Sound } from '../audio/sfx.js';
-import { trackEvent, trackPageView, syncVirtualRoute, getOnboardingRoute, getCanonicalViewRoute } from '../services/analyticsService.js';
+import { trackEventLazy, trackViewPageViewLazy, syncOnboardingRouteLazy } from '../services/analyticsLazy.js';
 import {
   resolveRouteEntry,
   resolveCanonicalView,
@@ -3012,8 +3012,7 @@ class Store {
         (this.state.isAuthenticated && this.state.isHouseholdConfigured) ||
         ['dance_party', 'battle', 'adventures_map', 'fridge'].includes(targetView)
       ) {
-        const analyticsRoute = getCanonicalViewRoute(targetView);
-        trackPageView(analyticsRoute.path, analyticsRoute.title);
+        trackViewPageViewLazy(targetView);
       }
       if (typeof window !== 'undefined' && typeof window.scrollTo === 'function') {
         window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -10699,13 +10698,13 @@ class Store {
     const previousStep = this.state.householdSetupStep || 'auth';
     this.state.householdSetupStep = step;
     if (previousStep !== step) {
-      trackEvent('onboarding_step_changed', {
+      trackEventLazy('onboarding_step_changed', {
         step,
         previous_step: previousStep
       });
     }
     if (step && step !== 'ready') {
-      syncVirtualRoute(getOnboardingRoute(step));
+      syncOnboardingRouteLazy(step);
     }
     this.notify();
   }
@@ -11080,15 +11079,14 @@ class Store {
       this.syncService.pushStateToCloud(true);
     }
 
-    trackEvent('onboarding_completed', {
+    trackEventLazy('onboarding_completed', {
       step: 'ready',
       previous_step: 'create',
       method: 'create_household',
       outcome: 'success',
       view: 'dashboard'
     });
-    const dashboardRoute = getCanonicalViewRoute('dashboard');
-    trackPageView(dashboardRoute.path, dashboardRoute.title);
+    trackViewPageViewLazy('dashboard');
 
     this.notify();
     return {
@@ -11106,7 +11104,7 @@ class Store {
   async joinExistingHousehold(syncCode) {
     const cleanCode = (syncCode || '').trim().replace(/\s+/g, '').toUpperCase();
     if (!cleanCode || cleanCode.length < 4) {
-      trackEvent('onboarding_join_failed', {
+      trackEventLazy('onboarding_join_failed', {
         step: 'join',
         method: 'sync_code',
         outcome: 'error',
@@ -11128,7 +11126,7 @@ class Store {
     }
 
     if (!this.syncService || typeof this.syncService.joinHousehold !== 'function') {
-      trackEvent('onboarding_join_failed', {
+      trackEventLazy('onboarding_join_failed', {
         step: 'join',
         method: 'sync_code',
         outcome: 'error',
@@ -11143,7 +11141,7 @@ class Store {
 
     const joinRes = await this.syncService.joinHousehold(cleanCode, { requireExisting: true });
     if (!joinRes || joinRes.success !== true || joinRes.isNew === true) {
-      trackEvent('onboarding_join_failed', {
+      trackEventLazy('onboarding_join_failed', {
         step: 'join',
         method: 'sync_code',
         outcome: 'error',
@@ -11202,15 +11200,14 @@ class Store {
     }
 
     this.saveState(true);
-    trackEvent('onboarding_completed', {
+    trackEventLazy('onboarding_completed', {
       step: 'ready',
       previous_step: 'join',
       method: 'sync_code',
       outcome: 'success',
       view: 'dashboard'
     });
-    const dashboardRoute = getCanonicalViewRoute('dashboard');
-    trackPageView(dashboardRoute.path, dashboardRoute.title);
+    trackViewPageViewLazy('dashboard');
     this.notify();
     return { success: true, householdName: joinRes.householdName || this.state.household.name || cleanCode };
   }

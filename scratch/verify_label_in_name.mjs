@@ -274,11 +274,13 @@ check('TopHeader: #header-lock-btn hides settings icon and names the button "Par
 check('DashboardView: full dashboard avatar/pet triggers start accessible names with visible level badges', () => {
   const prevStage = store.state.household?.onboardingStage;
   const hero = store.state.selectedHero;
+  const prevHeroStage = hero?.onboardingStage;
   const prevStarter = hero?.hasChosenStarterPet;
   const prevUnlocked = Array.isArray(hero?.unlockedPetIds) ? [...hero.unlockedPetIds] : [];
   try {
     if (store.state.household) store.state.household.onboardingStage = 'completed';
     if (hero) {
+      hero.onboardingStage = 'completed';
       hero.hasChosenStarterPet = true;
       hero.unlockedPetIds = hero.unlockedPetIds?.length ? hero.unlockedPetIds : ['1'];
     }
@@ -307,6 +309,7 @@ check('DashboardView: full dashboard avatar/pet triggers start accessible names 
   } finally {
     if (store.state.household) store.state.household.onboardingStage = prevStage;
     if (hero) {
+      hero.onboardingStage = prevHeroStage;
       hero.hasChosenStarterPet = prevStarter;
       hero.unlockedPetIds = prevUnlocked;
     }

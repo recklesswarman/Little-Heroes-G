@@ -8,16 +8,9 @@ import { preloadDeferredCatalogs } from './state/storeCatalogs.js';
 // Layout Components (always-visible shell only; modals & widgets load lazily via modalRegistry)
 import { renderAppShell, attachAppShellListeners, announceRouteChange, focusMainHeading, ensureRouteAnnouncer } from './components/AppShell.js';
 import { renderTopHeader, attachTopHeaderListeners, closeSyncStatusPopover } from './components/TopHeader.js';
-import { renderUpdateReadyPrompt, attachUpdateReadyPromptListeners } from './components/UpdateReadyPrompt.js';
-import { subscribePwaUpdate } from './pwa/pwaUpdateState.js';
+import { subscribePwaUpdate, isPwaUpdatePromptVisible } from './pwa/pwaUpdateState.js';
 import { renderBottomNav, attachBottomNavListeners } from './components/BottomNav.js';
-import {
-  renderPreviewBanner,
-  attachPreviewBannerListeners,
-  renderPreviewSignUpSheet,
-  attachPreviewSignUpSheetListeners,
-  isPreviewableView
-} from './components/PreviewOverlay.js';
+import { isPreviewableView } from './components/previewableViews.js';
 import {
   loadedModal,
   loadModal,
@@ -41,7 +34,7 @@ import { resolveRouteFromLocation, resolveCanonicalView, formatDocumentTitle } f
 import { isFridgeMode } from './services/fridgeModeService.js';
 import { startFamilyCalendarSync } from './services/familyCalendarService.js';
 import { registerServiceWorker } from './pwa/registerServiceWorker.js';
-import { trackPageView, syncVirtualRoute, getOnboardingRoute, getCanonicalViewRoute } from './services/analyticsService.js';
+import { trackViewPageViewLazy, syncOnboardingRouteLazy } from './services/analyticsLazy.js';
 import { initInstallPromptCapture } from './pwa/installPrompt.js';
 import { reportError, flushQueuedErrors, ignoreExpectedError } from './services/telemetryService.js';
 import { destroyActiveCanvas } from './utils/activeViewCanvasRegistry.js';
@@ -228,8 +221,7 @@ function _renderAppInternal({ isViewChange = false, deferRouteFocus = false } = 
   // needs no sign-in on the Pi (it reads /api/fridge/snapshot), so it comes before the
   // auth wall, and it is not rebuilt on every store change.
   if (FRIDGE_VIEW_NAMES.includes(activeView)) {
-    const fridgeRoute = getCanonicalViewRoute('fridge');
-    trackPageView(fridgeRoute.path, fridgeRoute.title);
+    trackViewPageViewLazy('fridge');
     const fridge = loadedView('fridge');
     const fridgeTitle = getViewTitle('fridge');
     if (!fridge) {
@@ -393,7 +385,7 @@ function _renderAppInternal({ isViewChange = false, deferRouteFocus = false } = 
       : (((!state.isAuthenticated || !state.isHouseholdConfigured) && state.householdSetupStep === 'ready')
         ? 'auth'
         : (state.householdSetupStep || 'auth'));
-    syncVirtualRoute(getOnboardingRoute(onboardingStep), { replace: isHandlingPopState });
+    syncOnboardingRouteLazy(onboardingStep, { replace: isHandlingPopState });
     const landingAuth = loadedModal('landing_auth');
     if (!landingAuth) {
       // The sign-in screen is its own file. If it can't be fetched (offline on a device
@@ -562,8 +554,7 @@ function _renderAppInternal({ isViewChange = false, deferRouteFocus = false } = 
   }
 
   // Emit virtual page view for the active app view (browser URL & title are synced by routeManifest)
-  const activeRoute = getCanonicalViewRoute(state.activeView);
-  trackPageView(activeRoute.path, activeRoute.title);
+  trackViewPageViewLazy(state.activeView);
 
   // Lazy Modal & Widget Resolution (load each modal chunk only when open or triggered)
   const renderLazyModal = (key, isNeeded, renderFnName) => {
@@ -606,7 +597,21 @@ function _renderAppInternal({ isViewChange = false, deferRouteFocus = false } = 
   }
   const giftCrateWidgetHtml = giftCrateMod ? giftCrateMod.renderGiftCrateWidget() : '';
   const giftCrateModalHtml = giftCrateMod ? giftCrateMod.renderGiftCrateModal() : '';
-  const previewSignUpSheetHtml = renderPreviewSignUpSheet();
+  const needsPreviewOverlay = Boolean(
+    state.previewSignUpPrompt ||
+    ((!state.isAuthenticated || !state.isHouseholdConfigured) && (state.isPreviewMode || isPreviewableView(activeView)))
+  );
+  const previewOverlayMod = loadedModal('preview_overlay');
+  if (!previewOverlayMod && needsPreviewOverlay) {
+    requestModal('preview_overlay', renderApp);
+  }
+  const previewBannerHtml = previewOverlayMod ? previewOverlayMod.renderPreviewBanner() : '';
+  const previewSignUpSheetHtml = previewOverlayMod ? previewOverlayMod.renderPreviewSignUpSheet() : '';
+  const updateReadyPromptMod = loadedModal('update_ready_prompt');
+  if (!updateReadyPromptMod && isPwaUpdatePromptVisible()) {
+    requestModal('update_ready_prompt', renderApp);
+  }
+  const updateReadyPromptHtml = updateReadyPromptMod ? updateReadyPromptMod.renderUpdateReadyPrompt() : '';
   modalOpenInLastRender =
     [previewSignUpSheetHtml, rewardModalHtml, parentLockHtml, householdLinkHtml, petSelectionHtml, onboardingWizardHtml,
       petLockerHtml, mysterySurpriseHtml, hygieneReminderHtml, giftCrateModalHtml]
@@ -623,7 +628,7 @@ function _renderAppInternal({ isViewChange = false, deferRouteFocus = false } = 
     content: mainContent,
     pageTitle,
     srOnlyHeading: needsSrOnlyHeading ? true : 'auto',
-    headerHtml: `${renderPreviewBanner()}${renderTopHeader()}${renderUpdateReadyPrompt()}`,
+    headerHtml: `${previewBannerHtml}${renderTopHeader()}${updateReadyPromptHtml}`,
     navHtml: renderBottomNav(),
     modalsHtml: `
       ${previewSignUpSheetHtml}
@@ -642,11 +647,17 @@ function _renderAppInternal({ isViewChange = false, deferRouteFocus = false } = 
 
   // Attach All Component Listeners (only for loaded modals)
   attachAppShellListeners(app);
-  attachPreviewBannerListeners();
+  if (previewOverlayMod) {
+    previewOverlayMod.attachPreviewBannerListeners();
+  }
   attachTopHeaderListeners();
-  attachUpdateReadyPromptListeners();
+  if (updateReadyPromptMod) {
+    updateReadyPromptMod.attachUpdateReadyPromptListeners();
+  }
   attachBottomNavListeners();
-  attachPreviewSignUpSheetListeners();
+  if (previewOverlayMod) {
+    previewOverlayMod.attachPreviewSignUpSheetListeners();
+  }
   loadedModal('reward')?.attachRewardModalListeners();
   loadedModal('parent_lock')?.attachParentLockListeners();
   loadedModal('household_link')?.attachHouseholdLinkModalListeners();
@@ -904,17 +915,7 @@ function syncUrlAndTitleWithView() {
   if (typeof window === 'undefined' || typeof document === 'undefined') return;
   const state = store.getState();
   const activeView = state.activeView;
-  const isDirectPreview = Boolean(
-    activeView === 'dance_party' ||
-    activeView === 'battle' ||
-    activeView === 'boost' ||
-    activeView === '/boost' ||
-    activeView === 'adventures_map' ||
-    activeView === 'world_map' ||
-    activeView === 'learn' ||
-    activeView === '/learn' ||
-    DANCE_PARTY_VIEW_NAMES.includes(activeView)
-  );
+  const isDirectPreview = isPreviewableView(activeView) || DANCE_PARTY_VIEW_NAMES.includes(activeView);
   if ((!state.isAuthenticated || !state.isHouseholdConfigured) && !FRIDGE_VIEW_NAMES.includes(activeView) && !isDirectPreview) {
     return;
   }
