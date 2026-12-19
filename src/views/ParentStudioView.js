@@ -1,5 +1,7 @@
 import { store } from '../state/store.js';
 import { Sound } from '../audio/sfx.js';
+import { sensorPermissionService } from '../services/sensorPermissionService.js';
+import { renderPermissionPrimerCard } from '../components/PermissionPrimerCard.js';
 import { escapeHtml } from '../utils/escapeHtml.js';
 import { safeImageUrl } from '../utils/safeImageUrl.js';
 import { PetSkeletalBodyCanvas, RUNWAY_POSES } from '../services/petSkeletalBodyService.js';
@@ -17,6 +19,7 @@ import {
 } from '../data/worldMapData.js';
 import { renderIcon, renderIconButton } from '../utils/icon.js';
 import { announceStatus, renderToggleGroup } from '../utils/ariaControls.js';
+import { renderRadioCardGroup } from '../utils/formFieldHelpers.js';
 
 function flashFeedback(id, text, { error = false, ms = 3500 } = {}) {
   announceStatus(text, { politeness: error ? 'assertive' : 'polite' });
@@ -167,6 +170,8 @@ let isRecordingVoice = false;
 let studioUploadedImageBase64 = null;
 let isChildEyePreviewOpen = false;
 let studioSpeechRecognition = null;
+let studioVoicePermissionMode = null; // null | 'primer' | 'denied' | 'not_found' | 'busy' | 'unsupported'
+let studioVoicePermissionError = null;
 
 // World Stash & 3D Landmark Studio State
 let studioWorldStashMode = 'landmark'; // 'landmark', 'mystery_stash'
@@ -469,6 +474,44 @@ export function renderParentStudioContent() {
               </button>
 
             </div>
+            ${studioVoicePermissionMode ? (() => {
+              if (studioVoicePermissionMode === 'primer') {
+                return renderPermissionPrimerCard({
+                  id: 'studio-voice-permission-card',
+                  mode: 'primer',
+                  badgeIcon: 'mic',
+                  title: 'Use Microphone to Dictate Ideas?',
+                  description: 'Speak your prop idea out loud to fill the prompt box. Your family audio stays private.',
+                  compact: true,
+                  primaryAction: {
+                    id: 'studio-voice-allow-btn',
+                    label: 'Allow Microphone',
+                    icon: 'mic'
+                  },
+                  secondaryAction: {
+                    id: 'studio-voice-type-btn',
+                    label: 'Type idea instead',
+                    icon: 'edit'
+                  }
+                });
+              }
+              const copy = studioVoicePermissionError || sensorPermissionService.getSensorErrorCopy(studioVoicePermissionMode, 'Microphone');
+              return renderPermissionPrimerCard({
+                id: 'studio-voice-permission-card',
+                mode: copy.kind,
+                badgeIcon: copy.kind === 'denied' ? 'mic_off' : 'shield',
+                title: copy.title,
+                description: copy.steps && copy.steps.length > 0 ? '' : copy.message,
+                steps: copy.steps || [],
+                compact: true,
+                primaryAction: copy.canRetry
+                  ? { id: 'studio-voice-retry-btn', label: 'Try Again', icon: 'refresh' }
+                  : { id: 'studio-voice-type-btn', label: 'Type idea instead', icon: 'edit' },
+                secondaryAction: copy.canRetry
+                  ? { id: 'studio-voice-type-btn', label: 'Type idea instead', icon: 'edit' }
+                  : null
+              });
+            })() : ''}
             ${studioGenerateError ? `
               <div role="alert" class="flex items-center justify-between gap-2 text-xs font-bold text-error bg-error/10 border border-error/30 rounded-xl px-3 py-2">
                 <span>${escapeHtml(studioGenerateError)}</span>
@@ -1284,32 +1327,34 @@ export function renderParentStudioContent() {
 
               <!-- Delivery Channel & Child Target (Clean Card) -->
               <div class="bg-slate-800/80 p-3.5 rounded-2xl border border-cyan-400/30 flex flex-col gap-2.5 text-white">
-                <div class="flex items-center justify-between">
-                  <span class="text-xs font-headline font-black uppercase text-cyan-300 flex items-center gap-1.5">
-                    ${renderIcon('local_shipping', { className: 'text-sm' })}
-                    <span>Delivery Option & Child Profile</span>
-                  </span>
-                </div>
-
-                <div class="grid grid-cols-3 gap-2">
-                  <label class="flex flex-col items-center gap-0.5 p-2 rounded-xl border cursor-pointer text-center transition-all ${studioDeliveryMethod === 'instant_gift' ? 'bg-cyan-500/20 border-cyan-400 text-cyan-300 font-bold' : 'bg-slate-900/60 border-slate-700 text-slate-400'}">
-                    <input type="radio" name="studio-delivery-method" value="instant_gift" ${studioDeliveryMethod === 'instant_gift' ? 'checked' : ''} class="hidden studio-delivery-radio" />
-                    <span class="text-lg">🎁</span>
-                    <span class="text-[10px] font-black">Gift Crate</span>
-                  </label>
-
-                  <label class="flex flex-col items-center gap-0.5 p-2 rounded-xl border cursor-pointer text-center transition-all ${studioDeliveryMethod === 'hero_shop' ? 'bg-cyan-500/20 border-cyan-400 text-cyan-300 font-bold' : 'bg-slate-900/60 border-slate-700 text-slate-400'}">
-                    <input type="radio" name="studio-delivery-method" value="hero_shop" ${studioDeliveryMethod === 'hero_shop' ? 'checked' : ''} class="hidden studio-delivery-radio" />
-                    <span class="text-lg">🪙</span>
-                    <span class="text-[10px] font-black">Hero Shop</span>
-                  </label>
-
-                  <label class="flex flex-col items-center gap-0.5 p-2 rounded-xl border cursor-pointer text-center transition-all ${studioDeliveryMethod === 'habit_bounty' ? 'bg-cyan-500/20 border-cyan-400 text-cyan-300 font-bold' : 'bg-slate-900/60 border-slate-700 text-slate-400'}">
-                    <input type="radio" name="studio-delivery-method" value="habit_bounty" ${studioDeliveryMethod === 'habit_bounty' ? 'checked' : ''} class="hidden studio-delivery-radio" />
-                    <span class="text-lg">🎯</span>
-                    <span class="text-[10px] font-black">Habit Goal</span>
-                  </label>
-                </div>
+                ${renderRadioCardGroup({
+                  name: 'studio-delivery-method',
+                  legend: 'Delivery Option & Child Profile',
+                  legendPrefixHtml: renderIcon('local_shipping', { className: 'text-sm' }),
+                  legendClass: 'text-xs font-headline font-black uppercase text-cyan-300 mb-2.5',
+                  groupClass: 'grid grid-cols-3 gap-2',
+                  selectedValue: studioDeliveryMethod,
+                  options: [
+                    {
+                      value: 'instant_gift',
+                      inputClass: 'studio-delivery-radio',
+                      labelClass: `flex flex-col items-center gap-0.5 p-2 rounded-xl border cursor-pointer text-center transition-all ${studioDeliveryMethod === 'instant_gift' ? 'bg-cyan-500/20 border-cyan-400 text-cyan-300 font-bold' : 'bg-slate-900/60 border-slate-700 text-slate-400'}`,
+                      contentHtml: `<span class="text-lg" aria-hidden="true">🎁</span><span class="text-[10px] font-black">Gift Crate</span>`
+                    },
+                    {
+                      value: 'hero_shop',
+                      inputClass: 'studio-delivery-radio',
+                      labelClass: `flex flex-col items-center gap-0.5 p-2 rounded-xl border cursor-pointer text-center transition-all ${studioDeliveryMethod === 'hero_shop' ? 'bg-cyan-500/20 border-cyan-400 text-cyan-300 font-bold' : 'bg-slate-900/60 border-slate-700 text-slate-400'}`,
+                      contentHtml: `<span class="text-lg" aria-hidden="true">🪙</span><span class="text-[10px] font-black">Hero Shop</span>`
+                    },
+                    {
+                      value: 'habit_bounty',
+                      inputClass: 'studio-delivery-radio',
+                      labelClass: `flex flex-col items-center gap-0.5 p-2 rounded-xl border cursor-pointer text-center transition-all ${studioDeliveryMethod === 'habit_bounty' ? 'bg-cyan-500/20 border-cyan-400 text-cyan-300 font-bold' : 'bg-slate-900/60 border-slate-700 text-slate-400'}`,
+                      contentHtml: `<span class="text-lg" aria-hidden="true">🎯</span><span class="text-[10px] font-black">Habit Goal</span>`
+                    }
+                  ]
+                })}
 
                 <div class="flex items-center gap-2">
                   <label for="studio-target-child-select" class="text-xs text-slate-300 font-bold">Target Hero:</label>
@@ -2670,9 +2715,20 @@ export function attachParentStudioListeners() {
     document.querySelectorAll('.studio-delivery-radio').forEach((r) => {
       r.addEventListener('change', () => {
         if (!r.checked) return;
-        studioDeliveryMethod = r.value;
+        const shouldRestoreFocus = typeof document !== 'undefined' && document.activeElement === r;
+        const radioName = r.name;
+        const radioValue = r.value;
+        studioDeliveryMethod = radioValue;
         Sound.click();
         store.notify();
+        if (shouldRestoreFocus) {
+          const nextRadio = [...document.querySelectorAll('.studio-delivery-radio')].find(
+            (el) => el.name === radioName && el.value === radioValue
+          );
+          if (nextRadio && typeof nextRadio.focus === 'function') {
+            nextRadio.focus();
+          }
+        }
       });
     });
     document.getElementById('studio-target-child-select')?.addEventListener('change', (e) => {
@@ -2895,6 +2951,65 @@ export function attachParentStudioListeners() {
     });
 
     // Say the idea out loud (button only exists when the browser supports it).
+    function startStudioVoiceRecognition() {
+      const Rec = typeof window !== 'undefined' ? (window.SpeechRecognition || window.webkitSpeechRecognition) : null;
+      if (!Rec) {
+        studioVoicePermissionMode = 'unsupported';
+        studioVoicePermissionError = sensorPermissionService.getSensorErrorCopy('unsupported', 'Microphone');
+        isRecordingVoice = false;
+        store.notify();
+        return;
+      }
+      studioVoicePermissionMode = null;
+      studioVoicePermissionError = null;
+      const rec = new Rec();
+      studioSpeechRecognition = rec;
+      rec.lang = 'en-US';
+      rec.interimResults = false;
+      rec.maxAlternatives = 1;
+      rec.onstart = () => {
+        sensorPermissionService.recordGrant('microphone');
+      };
+      rec.onresult = (ev) => {
+        sensorPermissionService.recordGrant('microphone');
+        const text = ev.results?.[0]?.[0]?.transcript;
+        if (text) studioPromptText = text.trim().slice(0, 200);
+      };
+      rec.onend = () => {
+        isRecordingVoice = false;
+        studioSpeechRecognition = null;
+        store.notify();
+      };
+      rec.onerror = (ev) => {
+        isRecordingVoice = false;
+        studioSpeechRecognition = null;
+        const errCode = String(ev?.error || '').toLowerCase();
+        if (errCode && errCode !== 'no-speech' && errCode !== 'aborted') {
+          const classified = sensorPermissionService.classifySensorError(errCode, 'Microphone');
+          if (classified.kind === 'denied') {
+            sensorPermissionService.recordDenial('microphone');
+          }
+          studioVoicePermissionMode = classified.kind;
+          studioVoicePermissionError = classified;
+        }
+        store.notify();
+      };
+      isRecordingVoice = true;
+      try {
+        rec.start();
+      } catch (err) {
+        isRecordingVoice = false;
+        studioSpeechRecognition = null;
+        const classified = sensorPermissionService.classifySensorError(err, 'Microphone');
+        if (classified.kind === 'denied') {
+          sensorPermissionService.recordDenial('microphone');
+        }
+        studioVoicePermissionMode = classified.kind;
+        studioVoicePermissionError = classified;
+      }
+      store.notify();
+    }
+
     document.getElementById('studio-voice-mic-btn')?.addEventListener('click', () => {
       const Rec = window.SpeechRecognition || window.webkitSpeechRecognition;
       if (!Rec) return;
@@ -2902,20 +3017,43 @@ export function attachParentStudioListeners() {
         try { studioSpeechRecognition.stop(); } catch { /* ignore */ }
         return;
       }
-      const rec = new Rec();
-      studioSpeechRecognition = rec;
-      rec.lang = 'en-US';
-      rec.interimResults = false;
-      rec.maxAlternatives = 1;
-      rec.onresult = (ev) => {
-        const text = ev.results?.[0]?.[0]?.transcript;
-        if (text) studioPromptText = text.trim().slice(0, 200);
-      };
-      rec.onend = () => { isRecordingVoice = false; studioSpeechRecognition = null; store.notify(); };
-      rec.onerror = () => { isRecordingVoice = false; studioSpeechRecognition = null; store.notify(); };
-      isRecordingVoice = true;
-      try { rec.start(); } catch { isRecordingVoice = false; }
+      sensorPermissionService.queryPermission('microphone').then((permState) => {
+        if (permState === 'granted') {
+          startStudioVoiceRecognition();
+          return;
+        }
+        if (permState === 'prompt') {
+          studioVoicePermissionMode = 'primer';
+          studioVoicePermissionError = null;
+          store.notify();
+          return;
+        }
+        studioVoicePermissionMode = permState;
+        studioVoicePermissionError = sensorPermissionService.getSensorErrorCopy(permState, 'Microphone');
+        store.notify();
+      }).catch(() => {
+        studioVoicePermissionMode = 'primer';
+        studioVoicePermissionError = null;
+        store.notify();
+      });
+    });
+
+    document.getElementById('studio-voice-allow-btn')?.addEventListener('click', () => {
+      // Runs directly inside click handler to preserve user-gesture activation on Safari/mobile.
+      startStudioVoiceRecognition();
+    });
+
+    document.getElementById('studio-voice-retry-btn')?.addEventListener('click', () => {
+      // Runs directly inside click handler to preserve user-gesture activation on Safari/mobile.
+      startStudioVoiceRecognition();
+    });
+
+    document.getElementById('studio-voice-type-btn')?.addEventListener('click', () => {
+      studioVoicePermissionMode = null;
+      studioVoicePermissionError = null;
+      Sound.click();
       store.notify();
+      document.getElementById('studio-ai-prompt')?.focus?.();
     });
 
     document.querySelectorAll('.studio-lighting-btn').forEach(btn => {
