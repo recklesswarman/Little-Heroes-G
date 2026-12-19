@@ -280,22 +280,25 @@ async function runViewportSuite(browser, baseUrl, vp) {
   }
   console.log(`  ✅ Dashboard (${vp.name}): 0px overflow, Live Rex strip visible & focusable`);
 
-  // 2. Profile
+  // 2. Profile (Kid-Only Hero Passport)
   await page.goto(`${baseUrl}/profile`, { waitUntil: 'domcontentloaded' });
-  await page.waitForSelector('#profile-save-name-btn', { timeout: 15000 });
+  await page.waitForSelector('#profile-design-hero-btn', { timeout: 15000 });
   await page.waitForTimeout(350);
   await assertNoHorizontalOverflow(page, `${vp.name} Profile`);
   await assertNarrowCompanionVisibleAndInFlow(page, `${vp.name} Profile`);
-  await assertBoxInViewport(page, '#profile-save-name-btn', `${vp.name} Profile Save`);
-  await assertBoxInViewport(page, '.profile-difficulty-btn', `${vp.name} Profile Difficulty`, { checkAll: true });
+  await assertBoxInViewport(page, '#profile-back-btn', `${vp.name} Profile Back`);
   await assertBoxInViewport(page, '#profile-design-hero-btn', `${vp.name} Profile Design Hero`);
-  await assertBoxInViewport(page, '.profile-quick-pick-btn', `${vp.name} Profile Quick Picks`, { checkAll: true });
+  await assertBoxInViewport(page, '#profile-preset-avatars-btn', `${vp.name} Profile Preset Avatars`);
+  await assertBoxInViewport(page, '.select-hero-btn', `${vp.name} Profile Switch Adventurer`, { checkAll: true });
+  await assertBoxInViewport(page, '#profile-choose-pet-btn', `${vp.name} Profile Switch Pet`);
+  await assertBoxInViewport(page, '#profile-goto-sanctuary-btn', `${vp.name} Profile Pet Sanctuary`);
+  await assertBoxInViewport(page, '#profile-parent-portal-btn', `${vp.name} Profile Parents & Settings`);
   if (SAVE_SCREENSHOTS) {
     await page.evaluate(() => window.scrollTo(0, 0));
     await page.waitForTimeout(100);
     await page.screenshot({ path: `/tmp/reflow-${vp.width}-profile.png`, fullPage: false });
   }
-  console.log(`  ✅ Profile (${vp.name}): 0px overflow, all identity controls inside bounds (>=44x44px)`);
+  console.log(`  ✅ Profile (${vp.name}): 0px overflow, all Hero Passport controls inside bounds (>=44x44px)`);
 
   // 3. Dino Workout
   await page.goto(`${baseUrl}/workout`, { waitUntil: 'domcontentloaded' });
