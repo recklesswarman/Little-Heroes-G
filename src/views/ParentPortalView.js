@@ -5844,7 +5844,9 @@ export function attachParentPortalListeners() {
         avatar,
         gameDifficulty: diff,
         coins,
-        points
+        points,
+        hasCompletedOnboarding: true,
+        onboardingStage: 'first_quest'
       });
 
       isAddKidModalOpen = false;

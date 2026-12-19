@@ -422,6 +422,7 @@ function renderStep3StarterCompanion() {
 
 export function renderOnboardingWizardModal() {
   const state = store.getState();
+  if (state.activeView === 'parent_portal') return '';
   const hero = state.selectedHero;
   if (!hero || hero.hasCompletedOnboarding === true) return '';
 

@@ -541,7 +541,7 @@ function _renderAppInternal({ isViewChange = false, deferRouteFocus = false } = 
   const parentLockHtml = loadedModal('parent_lock')?.renderParentLockModal() || '';
   const householdLinkHtml = loadedModal('household_link')?.renderHouseholdLinkModal() || '';
   const petSelectionHtml = renderLazyModal('pet_selection', Boolean(state.petSelectionModal?.isOpen), 'renderPetSelectionModal');
-  const needsOnboardingWizard = !isDirectPreview && Boolean(state.selectedHero) && state.selectedHero.hasCompletedOnboarding !== true;
+  const needsOnboardingWizard = !isDirectPreview && activeView !== 'parent_portal' && Boolean(state.selectedHero) && state.selectedHero.hasCompletedOnboarding !== true;
   const onboardingWizardHtml = isDirectPreview
     ? ''
     : renderLazyModal('onboarding_wizard', needsOnboardingWizard, 'renderOnboardingWizardModal');
