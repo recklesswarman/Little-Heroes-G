@@ -12,6 +12,7 @@ export const EXCLUDED_TEST_FILES = new Set([
   // Firestore & Storage emulator suites (run by .github/workflows/ci.yml `ledger-emulator` job)
   'scratch/verify_domain_split_emulator.mjs',
   'scratch/verify_household_admin_reader.mjs',
+  'scratch/verify_household_auth_rules_emulator.mjs',
   'scratch/verify_household_copy_emulator.mjs',
   'scratch/verify_ledger_backfill_rollback.mjs',
   'scratch/verify_ledger_bridge_contract.mjs',
