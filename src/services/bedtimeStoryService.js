@@ -522,7 +522,11 @@ class BedtimeStoryService {
       // 4 chapters total
       if (currentActNumber >= 4 || this.activeSession.completed) {
         this.activeSession.completed = true;
-        store.completeBedtimeStory(this.activeSession);
+        try {
+          store.completeBedtimeStory(this.activeSession);
+        } catch (err) {
+          console.warn('Bedtime story completion sync error:', err);
+        }
         store.notify();
         return this.activeSession.acts[this.activeSession.acts.length - 1];
       }
@@ -549,7 +553,11 @@ class BedtimeStoryService {
           this.activeSession.archetypeId = nextAct.archetypeId;
         }
         // Complete bedtime story quietly per guidelines (attributes bedtimeHistory & rewards via session.heroId)
-        store.completeBedtimeStory(this.activeSession);
+        try {
+          store.completeBedtimeStory(this.activeSession);
+        } catch (err) {
+          console.warn('Bedtime story completion sync error:', err);
+        }
       }
 
       const activeHeroId = store.getState().selectedHero?.id;
@@ -577,6 +585,7 @@ class BedtimeStoryService {
       Sound.duckLullaby(false);
       // In Parent Mode, do NOT auto-advance; let the parent manually turn the page
       if (typeof window !== 'undefined') {
+        window.dispatchEvent(new CustomEvent('bedtime-story-autoadvance-tick', { detail: { secondsRemaining: 0, active: false } }));
         window.dispatchEvent(new CustomEvent('bedtime-story-speech-finished'));
       }
       return;
