@@ -116,7 +116,7 @@ async function setupGeminiMiddleware(server) {
       }
     }
 
-    if ((url === '/api/rex/bedtime-story' || url === '/api/gemini/bedtime-story') && req.method === 'POST') {
+    if (url === '/api/gemini/bedtime-story' && req.method === 'POST') {
       try {
         req.body = await parseJsonBody(req);
         res.json = (data) => {
