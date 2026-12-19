@@ -4,7 +4,7 @@
  * Comprehensive Automated Verification Suite for:
  * 1. Multi-database configuration targeting (default) and default Firestore instances in firebase.json
  * 2. Silent device authentication initialization and ensureAuthReady()
- * 3. 77-key store state snapshot schema compliance and packager
+ * 3. 76-key store state snapshot schema compliance and packager
  * 4. Kid task/habit submissions & pendingApprovals delta integrity
  * 5. Parent approval & denial lifecycle (reversible currency clawback, floor 0, needs-redo prompt)
  * 6. Security rule negative attack rejection (anti-enumeration, takeover, deletion, revocation, owner-only, schema poisoning)
@@ -140,7 +140,7 @@ check(stateKeys.length === 77, `Store state contains exactly 77 schema keys (fou
 const requiredKeys = [
   'isAuthenticated', 'isAuthReady', 'isHouseholdConfigured', 'householdSetupStep',
   'isDeviceRevoked', 'revokedDeviceIds', 'activeView', 'previousView',
-  'selectedPetDetailId', 'selectedAdventureGameId', 'parentCustomWeapons',
+  'selectedAdventureGameId', 'parentCustomWeapons',
   'parentCustomGear', 'parentCustomFurniture', 'parentCustomToys', 'parentCustomFood',
   'parentCustomBosses', 'selectedBossId', 'pendingGiftCrates', 'pendingBounties',
   'activeUnboxingCrateId', 'heroForge', 'bossColosseum', 'petSanctuary',
@@ -154,7 +154,7 @@ const requiredKeys = [
   'lastBrushedMorning', 'lastBrushedEvening', 'heroHQ', 'activeExpeditions',
   'expeditionHistory', 'unlockedArtifacts', 'expeditionModal', 'pendingApprovals',
   'resolvedApprovals', 'taskCompletionLogs', 'taskLedgerLogs', 'parentSettings',
-  'rewardModal', 'mysterySurprise', 'hygieneReminders',
+  'rewardModal', 'feedbackNotice', 'mysterySurprise', 'hygieneReminders',
   'liveRex', 'worldAdventureMap', 'bedtimeStoryLibrary', 'activeBedtimeStory',
   'bedtimeSanctuaryState', 'deletedHeroIds', 'deletedCustomItemIds', 'devices',
   // Meal planner (shared/mealPlan.js), synced in stateSnapshot.mealPlan
@@ -177,7 +177,7 @@ check(allRequiredPresent, `All 77 required schema keys are present in store.stat
 const transientKeys = [
   'isAuthenticated', 'isAuthReady', 'householdSetupStep', 'activeView',
   'previousView', 'selectedPetDetailId', 'selectedAdventureGameId',
-  'petSelectionModal', 'rewardModal', 'mysterySurprise', 'activeUnboxingCrateId',
+  'petSelectionModal', 'rewardModal', 'feedbackNotice', 'mysterySurprise', 'activeUnboxingCrateId',
   'activeDrawer', 'bossColosseum', 'aiQuests', 'heroAiQuestsMap'
 ];
 

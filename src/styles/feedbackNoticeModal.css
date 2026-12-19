@@ -3,4 +3,4 @@
 @import 'tailwindcss/utilities' layer(utilities) source(none);
 @reference './theme.css';
 
-@source '../views/PetDetailView.js';
+@source '../components/FeedbackNoticeModal.js';
