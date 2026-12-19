@@ -175,6 +175,13 @@ hq.equippedFurniture = {
 if (hq.placedFurniture) {
   hq.placedFurniture = { ...hq.equippedFurniture };
 }
+if (hero.heroHQ) {
+  hero.heroHQ.equippedFurniture = { ...hq.equippedFurniture };
+  if (hero.heroHQ.placedFurniture) {
+    hero.heroHQ.placedFurniture = { ...hq.equippedFurniture };
+  }
+  hero.heroHQ.unlockedFurnitureIds = (hero.heroHQ.unlockedFurnitureIds || []).filter((id) => id !== CANARY_BED_LOCKED_ID);
+}
 state.heroHQ.equippedFurniture = { ...hq.equippedFurniture };
 state.heroHQ.unlockedFurnitureIds = (state.heroHQ.unlockedFurnitureIds || []).filter((id) => id !== CANARY_BED_LOCKED_ID);
 if (hq.unlockedFurnitureIds) {
