@@ -497,7 +497,7 @@ async function testParentPortalOnlineLegacyAndOfflineFallbackUI() {
       const openBtn = makeBtn('admin-add-parent-btn');
       const submitBtn = makeBtn('add-parent-submit-btn');
       const closeBtn = makeBtn('add-parent-modal-close-btn');
-      const emailInput = { value: email };
+      const emailInput = { value: email, addEventListener: () => {}, getAttribute: () => null };
       const nameInput = { value: 'Partner' };
       const roleInput = { value: 'admin' };
 
