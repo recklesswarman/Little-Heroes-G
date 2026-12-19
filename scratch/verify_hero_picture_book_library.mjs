@@ -1,6 +1,6 @@
 // Verifies hero-scoped Picture Book Library: reading tier mapping, Read-along filter,
 // per-hero bookmarks & recent history isolation, pagination reset on hero switch,
-// homework readingSessions exclusion, audioOnly=1 proxy filtering, and 77-key invariant.
+// homework readingSessions exclusion, audioOnly=1 proxy filtering, and 76-key invariant.
 // Run: node scratch/verify_hero_picture_book_library.mjs
 import './setup_mock_env.js';
 import assert from 'assert';
