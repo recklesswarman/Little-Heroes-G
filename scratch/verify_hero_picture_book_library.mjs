@@ -36,9 +36,9 @@ const {
 
 console.log('\n--- Hero-Scoped Picture Book Library ---');
 
-await test('preserves exact 76 top-level keys on initial store.getState() and adds zero new top-level keys', () => {
+await test('preserves exact 77 top-level keys on initial store.getState() and adds zero new top-level keys', () => {
   const initialKeys = Object.keys(store.getState());
-  assert.equal(initialKeys.length, 76);
+  assert.equal(initialKeys.length, 77);
   store.setPictureBookLibraryPrefs(store.state.selectedHero.id, { preferredLevel: '2', readAlongOnly: true });
   store.toggleSavedPictureBook('10118-ammachi-s-amazing-machines');
   store.recordPictureBookOpen({
@@ -48,7 +48,7 @@ await test('preserves exact 76 top-level keys on initial store.getState() and ad
     cover: '',
     hasAudio: true
   });
-  assert.equal(Object.keys(store.getState()).length, 76);
+  assert.equal(Object.keys(store.getState()).length, 77);
 });
 
 await test('maps reading tier from storyProfile.ageBand with fallback to gameDifficulty', () => {
