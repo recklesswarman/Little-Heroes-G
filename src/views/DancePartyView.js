@@ -683,6 +683,7 @@ function renderMovementSession(hero, activePet, petAvatarUrl, petName) {
             ${renderDance3DViewer({
               canvasId: 'dance-coach-3d-canvas',
               petId: activePet?.id || 'rex',
+              pet: activePet,
               stage: 1,
               width: 220,
               height: 220,
@@ -1073,8 +1074,10 @@ export function attachDancePartyEvents() {
   if (arcadeMode === 'movement_session') {
     // See src/utils/activeViewCanvasRegistry.js (registerActiveCanvas) for why this is needed --
     // Dance3DViewer.js alone never stops this canvas's RAF loop on navigate-away.
+    const activePet = store.getActivePet();
     const danceCoachController = initDance3DViewer('dance-coach-3d-canvas', {
-      petId: store.getActivePet()?.id || 'rex',
+      pet: activePet,
+      petId: activePet?.id || 'rex',
       stage: 1,
       currentMove: getMoveForPose(activeRoutine?.poses?.[currentPoseIdx]),
       bpm: activeRoutine?.bpm || 118
