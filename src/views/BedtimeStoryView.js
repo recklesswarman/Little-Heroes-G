@@ -100,6 +100,15 @@ function resetBedtimeViewState() {
   readingSavedStory = null;
 }
 
+if (typeof store.onHeroSwitch === 'function') {
+  store.onHeroSwitch(() => {
+    resetBedtimeViewState();
+    activeViewMode = 'sanctuary';
+    isMicListening = false;
+    currentSavedActIndex = 0;
+  });
+}
+
 function renderStoryRecoveryBanner(error) {
   if (!error) return '';
   const message = escapeHtml(error.message || 'Rex paused while painting the next page. Try again or return to the Sanctuary.');
@@ -207,8 +216,9 @@ export function renderBedtimeStoryView() {
   const hero = store.getState().selectedHero;
   const petId = String(hero.activePetId || '1');
   const pet = (store.getState().pets || []).find(p => String(p.id) === petId) || { name: 'Rex the Dino', avatar: '🦖' };
-  const library = store.getBedtimeStoryLibrary();
-  const session = bedtimeStoryService.getActiveSession();
+  const library = store.getBedtimeStoryLibrary(hero?.id);
+  const rawSession = bedtimeStoryService.getActiveSession();
+  const session = rawSession && (!rawSession.heroId || !hero?.id || rawSession.heroId === hero.id) ? rawSession : null;
   const mapState = store.getWorldAdventureMapState();
   const isLullabyOn = Boolean(mapState.bedtimeLullabyActive);
   const sanctuary = store.getBedtimeSanctuaryState();
@@ -789,6 +799,9 @@ function hydrateStageIllustration(currentAct, rawImageUrl) {
  * Screen 2: 4-Chapter Interactive Storybook Cinema
  */
 function renderStoryStage(session, pet, hero) {
+  if (session && session.heroId && hero?.id && session.heroId !== hero.id) {
+    return '';
+  }
   if (!session) {
     if (isGeneratingScene) {
       const petName = escapeHtml(pet?.name || 'Rex');
@@ -1675,7 +1688,8 @@ export function setupBedtimeStoryListeners() {
   document.querySelectorAll('[data-open-saved-story]').forEach(btn => {
     btn.addEventListener('click', () => {
       const storyId = btn.getAttribute('data-open-saved-story');
-      const library = store.getBedtimeStoryLibrary();
+      const hero = store.getState().selectedHero;
+      const library = store.getBedtimeStoryLibrary(hero?.id);
       const story = library.find(s => s.id === storyId);
       if (story) {
         Sound.bloop();
