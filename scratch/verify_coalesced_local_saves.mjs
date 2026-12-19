@@ -20,6 +20,7 @@ import { performance } from 'node:perf_hooks';
 
 import { store, STORAGE_KEY } from '../src/state/store.js';
 import { firestoreSync } from '../src/services/firestoreSyncService.js';
+import { firebaseAuth } from '../src/services/firebaseAuthService.js';
 
 function resetClean() {
   localStorage.clear();
@@ -50,7 +51,9 @@ async function run() {
     store.setSyncService(firestoreSync);
 
     // Track how many times digitalGear is iterated during a single save flush.
-    // buildSlimDigitalGear loops i = 0..length-1 and reads digitalGear[i].
+    // Warm memoizeCatalogSlimmer on the Proxy first so the one-time snapshot-capture
+    // pass does not double-count; each subsequent slimCatalogsForPersistence(state)
+    // call reads digitalGear[0..length-1] exactly once.
     let itemReads = 0;
     const realGear = store.state.digitalGear;
     const gearLen = realGear.length;
@@ -62,6 +65,8 @@ async function run() {
         return Reflect.get(target, prop, receiver);
       }
     });
+    store._serializeStateForLocalStorage(store.state);
+    itemReads = 0;
 
     try {
       store.saveState();
@@ -366,8 +371,20 @@ async function run() {
       null,
       'Stale queued microtask from before signOutHousehold() must not resurrect STORAGE_KEY'
     );
+
+    // Queue save then call firebaseAuth.signOut() directly (flushes via store.lockParentSession())
+    resetClean();
+    store.setSyncService(null);
+    store.addCoins(33);
+    await firebaseAuth.signOut();
+    await Promise.resolve();
+    assert.equal(
+      localStorage.getItem(STORAGE_KEY),
+      null,
+      'Stale queued microtask from before direct firebaseAuth.signOut() must not resurrect STORAGE_KEY'
+    );
     store.setSyncService(savedSyncService);
-    console.log('  ✅ 6. Stale queued callbacks safely cancelled/flushed across init() and signOutHousehold()');
+    console.log('  ✅ 6. Stale queued callbacks safely cancelled/flushed across init(), signOutHousehold(), and firebaseAuth.signOut()');
   }
 
   // -------------------------------------------------------------------------

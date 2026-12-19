@@ -10897,6 +10897,8 @@ class Store {
   }
 
   lockParentSession() {
+    // Flush any coalesced local save before locking or auth sign-out clears STORAGE_KEY.
+    this.flushPendingLocalSave();
     this.isParentSessionUnlocked = false;
     this.parentSessionExpiresAtMs = null;
     this.parentLockReason = null;
