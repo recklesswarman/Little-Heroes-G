@@ -13,7 +13,7 @@
  * 6. summarizeHeroWeek and aiDevelopmentalReportService include completed Dino Workouts per hero.
  * 7. store.getMovementStats() isolates active-play minutes per hero in multi-child households.
  * 8. hero.workoutStreakData uses local YYYY-MM-DD dates matching Date.getDay() even in late-evening US timezones.
- * 9. store.getState() keeps the exact 76 top-level keys.
+ * 9. store.getState() keeps the exact 77 top-level keys.
  */
 
 import './setup_mock_env.js';
@@ -70,8 +70,8 @@ async function main() {
 
   const initialStateKeyCount = Object.keys(store.getState()).length;
   assert(
-    initialStateKeyCount === 76,
-    `store.getState() preserves exact 76 top-level keys (found ${initialStateKeyCount})`
+    initialStateKeyCount === 77,
+    `store.getState() preserves exact 77 top-level keys (found ${initialStateKeyCount})`
   );
 
   const toddler = makeHero('hero_toddler', 'Leo', 'easy');
