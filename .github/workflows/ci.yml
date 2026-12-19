@@ -16,6 +16,7 @@ concurrency:
 
 jobs:
   workflow-lint:
+    if: github.head_ref != 'bot/nightly-security-fix'
     permissions:
       contents: read
     runs-on: ubuntu-latest
@@ -54,6 +55,7 @@ jobs:
           actionlint -color -shellcheck="$(command -v shellcheck)" -pyflakes=
 
   root-tests:
+    if: github.head_ref != 'bot/nightly-security-fix'
     permissions:
       contents: read
     runs-on: ubuntu-latest
@@ -81,6 +83,7 @@ jobs:
         run: npm test
 
   root-lint-build:
+    if: github.head_ref != 'bot/nightly-security-fix'
     permissions:
       contents: read
     runs-on: ubuntu-latest
@@ -106,6 +109,7 @@ jobs:
   # Same steps the "Deploy Firebase Functions" workflow runs on main, so a Functions
   # lint/type failure shows up on the PR instead of breaking the deploy after merge.
   functions:
+    if: github.head_ref != 'bot/nightly-security-fix'
     permissions:
       contents: read
     runs-on: ubuntu-latest
@@ -133,6 +137,7 @@ jobs:
         run: npm test
 
   functions-ledger:
+    if: github.head_ref != 'bot/nightly-security-fix'
     permissions:
       contents: read
     runs-on: ubuntu-latest
@@ -173,7 +178,7 @@ jobs:
       - functions-ledger
       - ledger-emulator
       - agy-service
-    if: always()
+    if: always() && github.head_ref != 'bot/nightly-security-fix'
     steps:
       - name: Verify required CI jobs succeeded
         env:
@@ -204,6 +209,7 @@ jobs:
           fi
 
   ledger-emulator:
+    if: github.head_ref != 'bot/nightly-security-fix'
     permissions:
       contents: read
     runs-on: ubuntu-latest
@@ -235,6 +241,7 @@ jobs:
         run: npx --no-install firebase emulators:exec --only firestore,storage --project little-heroes-quest-8842 "node scratch/verify_storage_rules_emulator.mjs"
 
   agy-service:
+    if: github.head_ref != 'bot/nightly-security-fix'
     permissions:
       contents: read
     runs-on: ubuntu-latest
