@@ -2,12 +2,92 @@
 // so they are easy to review or remove. Art comes from OpenMoji (emoji) and game-icons (iconId); there is no
 // placeholder 3D model. Palette rule: no pink or purple. Snacks are healthy.
 
-import { THREE_D_ASSETS } from './threeDAssetCatalog.js';
 import { REWARD_ASSET_MAP } from '../utils/rewardGraphics.js';
+
+// Real 3D models for the Shop (CC0, Kenney). Kept inline here rather than statically
+// importing the full threeDAssetCatalog.js so the cold-start entry bundle stays lean.
+const KENNEY_CREDIT = { author: 'Kenney', license: 'CC0', sourceUrl: 'https://kenney.nl' };
+const BLASTER_VOICE = 'Rex says: Pop pop pop! Those plaque bubbles never stood a chance!';
+const SNACK_VOICE = 'Rex says: Yum! Healthy food makes a big, strong hero!';
+
+const SEED_3D_ASSETS = {
+  weapon_foam_blaster_h: {
+    name: 'Mini Foam Blaster',
+    description: 'Small, quick and easy to carry on any quest.',
+    emoji: '🔫',
+    modelUrl: '/models/kenney/blasters/blaster-h.glb',
+    thumbnail: '/assets/rewards/seed/models/kenney/blasters/blaster-h.webp',
+    credit: KENNEY_CREDIT,
+    defaultVoiceLine: BLASTER_VOICE
+  },
+  weapon_foam_blaster_a: {
+    name: 'Splash Foam Blaster',
+    description: 'A cyan foam-dart blaster. Safe, loud and very splashy.',
+    emoji: '🔫',
+    modelUrl: '/models/kenney/blasters/blaster-a.glb',
+    thumbnail: '/assets/rewards/seed/models/kenney/blasters/blaster-a.webp',
+    credit: KENNEY_CREDIT,
+    defaultVoiceLine: BLASTER_VOICE
+  },
+  weapon_foam_blaster_d: {
+    name: 'Turbo Foam Blaster',
+    description: 'Rapid-fire foam darts that pop plaque bubbles.',
+    emoji: '🔫',
+    modelUrl: '/models/kenney/blasters/blaster-d.glb',
+    thumbnail: '/assets/rewards/seed/models/kenney/blasters/blaster-d.webp',
+    credit: KENNEY_CREDIT,
+    defaultVoiceLine: BLASTER_VOICE
+  },
+  weapon_foam_blaster_o: {
+    name: 'Mega Foam Blaster',
+    description: 'The biggest foam blaster in the hero toy box.',
+    emoji: '🔫',
+    modelUrl: '/models/kenney/blasters/blaster-o.glb',
+    thumbnail: '/assets/rewards/seed/models/kenney/blasters/blaster-o.webp',
+    credit: KENNEY_CREDIT,
+    defaultVoiceLine: BLASTER_VOICE
+  },
+  food_banana: {
+    name: 'Sunny Banana',
+    description: 'Soft and sweet, a perfect energy snack.',
+    emoji: '🍌',
+    modelUrl: '/models/kenney/food/banana.glb',
+    thumbnail: '/assets/rewards/seed/models/kenney/food/banana.webp',
+    credit: KENNEY_CREDIT,
+    defaultVoiceLine: SNACK_VOICE
+  },
+  food_broccoli: {
+    name: 'Tiny Tree Broccoli',
+    description: 'Little green trees full of hero vitamins.',
+    emoji: '🥦',
+    modelUrl: '/models/kenney/food/broccoli.glb',
+    thumbnail: '/assets/rewards/seed/models/kenney/food/broccoli.webp',
+    credit: KENNEY_CREDIT,
+    defaultVoiceLine: SNACK_VOICE
+  },
+  food_grapes: {
+    name: 'Grape Bunch',
+    description: 'A juicy bunch of grapes for a happy tummy.',
+    emoji: '🍇',
+    modelUrl: '/models/kenney/food/grapes.glb',
+    thumbnail: '/assets/rewards/seed/models/kenney/food/grapes.webp',
+    credit: KENNEY_CREDIT,
+    defaultVoiceLine: SNACK_VOICE
+  },
+  food_corn: {
+    name: 'Golden Corn',
+    description: 'Sweet golden corn straight from the field.',
+    emoji: '🌽',
+    modelUrl: '/models/kenney/food/corn.glb',
+    thumbnail: '/assets/rewards/seed/models/kenney/food/corn.webp',
+    credit: KENNEY_CREDIT,
+    defaultVoiceLine: SNACK_VOICE
+  }
+};
 
 // Real 3D models for the Shop. The picture on the card is the model's rendered thumbnail; the detail view spins the model.
 const realWeapon = (assetId, rarity, price, percent) => {
-  const a = THREE_D_ASSETS.find((x) => x.id === assetId);
+  const a = SEED_3D_ASSETS[assetId];
   return base(`weapons_${assetId.replace('weapon_', '')}`, {
     name: a.name, desc: a.description, category: 'Weapons', subCategory: 'weapon', equipSlot: 'weapon', rarity, price,
     statBonusType: 'damage_boost', statBonusPercent: percent, statBonusLabel: `+${percent}% Sugar Bug Damage`,
@@ -15,7 +95,7 @@ const realWeapon = (assetId, rarity, price, percent) => {
   });
 };
 const realSnack = (assetId, price, joy) => {
-  const a = THREE_D_ASSETS.find((x) => x.id === assetId);
+  const a = SEED_3D_ASSETS[assetId];
   return base(`snacks_${assetId.replace('food_', '')}`, {
     name: a.name, desc: a.description, category: 'Snacks', subCategory: 'food', rarity: 'common', price,
     statBonusType: 'joy_boost', statBonusPercent: joy, statBonusLabel: `+${joy} Joy`, usageType: 'multi_use', servingsMax: 3, maxServings: 3,
