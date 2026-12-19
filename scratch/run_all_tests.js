@@ -46,6 +46,7 @@ const testFiles = [
   'scratch/verify_rex_voice_persona.mjs',
   'scratch/verify_companion_rules_gate.mjs',
   'scratch/verify_parent_panel_tabs_render.js',
+  'scratch/verify_parent_portal_domains.mjs',
   'scratch/verify_parent_panel_pr1.mjs',
   'scratch/verify_parent_panel_pr2.mjs',
   'scratch/verify_sync_payload_size.mjs',
@@ -226,6 +227,8 @@ const testFiles = [
   'scratch/verify_ledger_parity.mjs',
   // Phase 6: One canonical App Hosting link, retired-host redirects, Pi kiosk URL & cache headers:
   'scratch/verify_phase6_one_link.mjs',
+  // Guest preview mode, multi-child household setup, and post-setup Family Handoff wizard:
+  'scratch/verify_guest_preview_and_handoff.mjs',
   // Shared ARIA dialog controller & 10 modal WCAG 2.2 Level A checks:
   'scratch/verify_modal_dialog_a11y.mjs',
   // Progressive quest-first starter dashboard & milestone-gated unlock:
@@ -342,6 +345,8 @@ const testFiles = [
   'scratch/verify_shell_a11y_and_docked_companion.mjs',
   // In-app Calm Motion / reduced-motion toggle, CSS rules, and shared utility:
   'scratch/verify_reduced_motion.mjs',
+  // Bedtime Storybook stage lifecycle guards, error recovery, auto-advance pill sync, and Bookshelf blocks:
+  'scratch/verify_bedtime_stage_lifecycle_and_blocks.mjs',
   // Unified async household creation, parent preservation, persistent linking, and inline modal:
   'scratch/verify_unified_household_creation.mjs',
 ];

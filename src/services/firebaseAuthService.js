@@ -366,7 +366,9 @@ class FirebaseAuthService {
         state.household.syncCode = '';
         state.isAuthenticated = true;
         state.isHouseholdConfigured = true;
-        state.householdSetupStep = 'ready';
+        if (state.householdSetupStep !== 'handoff') {
+          state.householdSetupStep = 'ready';
+        }
         state.household.lastSync = "This device only";
       } else if (hasConfiguredHousehold) {
         const resolvedCode = activeHouseholdCode;
@@ -374,7 +376,9 @@ class FirebaseAuthService {
         state.household.syncCode = resolvedCode;
         state.isAuthenticated = true;
         state.isHouseholdConfigured = true;
-        state.householdSetupStep = 'ready';
+        if (state.householdSetupStep !== 'handoff') {
+          state.householdSetupStep = 'ready';
+        }
         if (!state.household.lastSync || state.household.lastSync === "Not connected") {
           state.household.lastSync = persistentLink.isLinked() ? "Persistent Link Active" : "Household Active";
         }
