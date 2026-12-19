@@ -1,4 +1,5 @@
 import { store, KID_AVATARS } from '../state/store.js';
+import { PROFILE_THEMES } from '../data/profileThemesData.js';
 import { resolvePet } from '../state/customPets.js';
 import { Sound } from '../audio/sfx.js';
 import { processProfilePhoto } from '../utils/photoUploader.js';
@@ -6,6 +7,24 @@ import { escapeHtml } from '../utils/escapeHtml.js';
 import { safeImageUrl } from '../utils/safeImageUrl.js';
 import { renderIcon, renderIconButton } from '../utils/icon.js';
 import { resolveHeroPersonalization } from '../../shared/heroPersonalization.js';
+
+const DEFAULT_THEME_BG_GRADIENT =
+  PROFILE_THEMES[0]?.bgGradient || 'from-[#081c15] via-[#0d281e] to-[#040e0b]';
+
+function safeNumber(value, fallback = 0) {
+  if (value === null || value === undefined || value === '') return fallback;
+  const n = Number(value);
+  return Number.isFinite(n) ? n : fallback;
+}
+
+function sanitizeCssClassList(value, fallback = DEFAULT_THEME_BG_GRADIENT) {
+  if (typeof value !== 'string') return fallback;
+  const trimmed = value.trim();
+  if (!trimmed || !/^[a-zA-Z0-9_\-\/\[\]#:\s]+$/.test(trimmed)) {
+    return fallback;
+  }
+  return escapeHtml(trimmed);
+}
 
 // Module-level UI state (reset whenever the active hero switches).
 const designer = { open: false, style: '', roll: 0, loadFailed: false };
@@ -218,8 +237,8 @@ export function renderProfileView() {
   const personalization = resolveHeroPersonalization(currentHero, state.parentSettings);
   const activeDifficultyLabel = formatDifficultyBadge(personalization.gameDifficulty, 'full');
 
-  // Honest streak display (no hardcoded || 5 fallback)
-  const streakCount = Math.max(0, Number(currentHero.streak) || 0);
+  // Honest streak display (no hardcoded || 5 fallback; coerces non-numeric values to 0)
+  const streakCount = Math.max(0, safeNumber(currentHero.streak, 0));
   const streakLabel = streakCount > 0 ? `${streakCount} Day Streak!` : 'Start your streak!';
 
   return `
@@ -231,7 +250,6 @@ export function renderProfileView() {
           ${renderIcon('arrow_back', { className: 'text-base text-primary' })}
           <span>Back to Quests</span>
         </button>
-
         <div class="inline-flex items-center gap-2 px-4 py-2 min-h-[44px] rounded-full bg-primary/15 border border-primary/40 text-primary text-xs sm:text-sm font-black max-w-full min-w-0">
           ${renderIcon('verified_user', { className: 'text-base text-primary shrink-0', filled: true })}
           <span class="break-words min-w-0">${escapeHtml(activeTheme.name)}</span>
@@ -239,7 +257,7 @@ export function renderProfileView() {
       </div>
 
       <!-- SECTION 1: HERO IDENTITY CARD -->
-      <section aria-label="Hero Identity" class="bg-linear-to-br ${activeTheme.bgGradient} rounded-3xl p-5 sm:p-8 border-2 border-primary/40 shadow-[0_12px_24px_rgba(0,0,0,0.55)] relative w-full min-w-0">
+      <section aria-label="Hero Identity" class="bg-linear-to-br ${sanitizeCssClassList(activeTheme.bgGradient)} rounded-3xl p-5 sm:p-8 border-2 border-primary/40 shadow-[0_12px_24px_rgba(0,0,0,0.55)] relative w-full min-w-0">
         <!-- Ambient Decorative Glow (isolated inside its own overflow-hidden wrapper) -->
         <div class="absolute inset-0 overflow-hidden rounded-3xl pointer-events-none" aria-hidden="true">
           <div class="absolute -top-10 -right-10 w-48 h-48 bg-primary/15 rounded-full blur-3xl"></div>
@@ -395,7 +413,7 @@ export function renderProfileView() {
                         ` : ''}
                       </div>
                       <div class="flex flex-wrap items-center gap-2 mt-0.5">
-                        <span class="text-xs font-bold text-on-surface-variant" data-hero-tier-label>${escapeHtml(hDiffLabel)} · Lvl ${escapeHtml(h.level || 1)}</span>
+                        <span class="text-xs font-bold text-on-surface-variant" data-hero-tier-label>${escapeHtml(hDiffLabel)} · Lvl ${safeNumber(h.level, 1)}</span>
                         <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-tertiary/15 text-tertiary text-[11px] font-black max-w-[160px] truncate">
                           <span aria-hidden="true">🐾</span>
                           <span class="truncate">${escapeHtml(hPetName)}</span>
