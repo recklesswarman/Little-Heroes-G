@@ -12,10 +12,11 @@ function serializeDataAttrs(dataAttrs) {
     .join('');
 }
 
-function serializeOptionalAttrs({ id, className, ariaLabel, title, disabled }) {
+function serializeOptionalAttrs({ id, className, style, ariaLabel, title, disabled }) {
   let attrs = '';
   if (id) attrs += ` id="${escapeHtml(id)}"`;
   if (className) attrs += ` class="${escapeHtml(className)}"`;
+  if (style) attrs += ` style="${escapeHtml(style)}"`;
   if (ariaLabel) attrs += ` aria-label="${escapeHtml(ariaLabel)}"`;
   if (title) attrs += ` title="${escapeHtml(title)}"`;
   if (disabled) attrs += ' disabled';
@@ -76,6 +77,19 @@ export function renderTabList({
   return `<div${idAttr} role="tablist"${labelAttr}${classAttr}>${buttonsHtml}</div>`;
 }
 
+export function renderTabPanel({
+  id,
+  labelledBy,
+  className = '',
+  dataAttrs,
+  content = ''
+} = {}) {
+  const idAttr = id ? ` id="${escapeHtml(id)}"` : '';
+  const labelledByAttr = labelledBy ? ` aria-labelledby="${escapeHtml(labelledBy)}"` : '';
+  const classAttr = className ? ` class="${escapeHtml(className)}"` : '';
+  return `<div${idAttr} role="tabpanel"${labelledByAttr}${classAttr}${serializeDataAttrs(dataAttrs)}>${content}</div>`;
+}
+
 /**
  * Renders a native <button type="button"> toggle button or switch.
  * Uses role="switch" + aria-checked when role === 'switch', otherwise aria-pressed.
@@ -84,6 +98,7 @@ export function renderTabList({
 export function renderToggleButton({
   id,
   className = '',
+  style,
   pressed = false,
   checked,
   role,
@@ -101,7 +116,7 @@ export function renderToggleButton({
     ? ` role="switch" aria-checked="${stateValue ? 'true' : 'false'}"`
     : ` aria-pressed="${stateValue ? 'true' : 'false'}"`;
 
-  return `<button type="button"${serializeOptionalAttrs({ id, className, ariaLabel, title, disabled })}${serializeDataAttrs(dataAttrs)}${stateAttrs}>${content}</button>`;
+  return `<button type="button"${serializeOptionalAttrs({ id, className, style, ariaLabel, title, disabled })}${serializeDataAttrs(dataAttrs)}${stateAttrs}>${content}</button>`;
 }
 
 /**
@@ -175,6 +190,30 @@ export function attachTabListKeyboard(containerId, onSelect) {
       onSelect(targetTab, nextIndex);
     }
   });
+}
+
+/**
+ * Binds both click selection and roving-tabindex keyboard navigation
+ * (ArrowLeft, ArrowRight, Home, End) to a role="tablist" container by ID.
+ */
+export function bindTabList(containerId, { tabSelector = '[role="tab"]', onSelect } = {}) {
+  const container = document.getElementById(containerId);
+  if (!container) return;
+
+  if (!container.dataset || container.dataset.ariaTabClickBound !== '1') {
+    if (container.dataset) container.dataset.ariaTabClickBound = '1';
+    const tabs = Array.from(container.querySelectorAll(tabSelector));
+    tabs.forEach((tabEl, idx) => {
+      tabEl.addEventListener('click', () => {
+        if (tabEl.disabled) return;
+        if (typeof onSelect === 'function') {
+          onSelect(tabEl, idx);
+        }
+      });
+    });
+  }
+
+  attachTabListKeyboard(containerId, onSelect);
 }
 
 /**
