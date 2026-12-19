@@ -165,20 +165,22 @@ hero.equippedPetGearMap = { ...(hero.equippedPetGearMap || {}), [CANARY_PET_ID]:
 
 // Equip canary furniture in all 4 slots, and ensure CANARY_BED_LOCKED_ID is NOT owned so reqLabel + Unlock button render
 const hq = store.getHeroHQ ? store.getHeroHQ(heroId) : state.heroHQ;
-hq.equippedFurniture = {
+const canaryEquippedFurniture = {
   ...(hq.equippedFurniture || {}),
   bed: CANARY_BED_EQUIPPED_ID,
   petLounge: CANARY_LOUNGE_ID,
   desk: CANARY_DESK_ID,
   decor: CANARY_DECOR_ID
 };
-if (hq.placedFurniture) {
-  hq.placedFurniture = { ...hq.equippedFurniture };
-}
-state.heroHQ.equippedFurniture = { ...hq.equippedFurniture };
-state.heroHQ.unlockedFurnitureIds = (state.heroHQ.unlockedFurnitureIds || []).filter((id) => id !== CANARY_BED_LOCKED_ID);
-if (hq.unlockedFurnitureIds) {
-  hq.unlockedFurnitureIds = hq.unlockedFurnitureIds.filter((id) => id !== CANARY_BED_LOCKED_ID);
+for (const targetHq of [hq, hero.heroHQ, state.heroHQ]) {
+  if (!targetHq || typeof targetHq !== 'object') continue;
+  targetHq.equippedFurniture = { ...canaryEquippedFurniture };
+  if (targetHq.placedFurniture) {
+    targetHq.placedFurniture = { ...canaryEquippedFurniture };
+  }
+  if (targetHq.unlockedFurnitureIds) {
+    targetHq.unlockedFurnitureIds = targetHq.unlockedFurnitureIds.filter((id) => id !== CANARY_BED_LOCKED_ID);
+  }
 }
 if (state.hqFurnitureOwners && state.hqFurnitureOwners[CANARY_BED_LOCKED_ID]) {
   delete state.hqFurnitureOwners[CANARY_BED_LOCKED_ID];
