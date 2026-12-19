@@ -1,5 +1,5 @@
 // Checks how .github/scripts/security-remediate.mjs decides an alert is fixed, using fixture
-// `npm audit --json` output (npm itself is never run here).
+// `npm audit --json` and `pip-audit --format json` output (neither tool is run live here).
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -10,9 +10,15 @@ import {
   auditCountOf,
   dependentsOf,
   parseAudit,
+  parsePipAudit,
+  patchPipRequirement,
+  pipAuditAlertsFrom,
   remainingAdvisoriesOf,
+  remainingPipAdvisoriesOf,
+  remediatePipManifest,
   unhandledAlerts,
   verifyAttempts,
+  verifyPipAttempts,
 } from '../.github/scripts/security-remediate.mjs';
 
 const SCRIPT = resolve('.github/scripts/security-remediate.mjs');
@@ -141,6 +147,345 @@ check('the script lists unmanaged alerts and exits 0 when there is nothing to fi
     assert.match(report, /#7 tar .*not in a package root this script fixes/);
   } finally {
     rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+check('parsePipAudit parses valid JSON reports and rejects invalid or error output', () => {
+  const valid = JSON.stringify({
+    dependencies: [
+      {
+        name: 'fastapi',
+        version: '0.168.0',
+        vulns: [{ id: 'PYSEC-2026-100', fix_versions: ['0.168.3'], aliases: ['GHSA-1111-2222-3333'] }],
+      },
+    ],
+    fixes: [],
+  });
+  const parsed = parsePipAudit(valid);
+  assert.ok(parsed);
+  assert.equal(parsed.dependencies.length, 1);
+  assert.equal(parsePipAudit(JSON.stringify({ error: 'network failure' })), null);
+  assert.equal(parsePipAudit('ERROR: pip failed'), null);
+  assert.equal(parsePipAudit(''), null);
+  assert.equal(parsePipAudit(undefined), null);
+});
+
+check('pipAuditAlertsFrom converts pip-audit JSON and prefers same-major fix versions', () => {
+  const report = parsePipAudit(JSON.stringify({
+    dependencies: [
+      {
+        name: 'pydantic',
+        version: '2.14.0',
+        vulns: [
+          {
+            id: 'PYSEC-2026-200',
+            fix_versions: ['3.0.0', '2.14.4'],
+            aliases: ['CVE-2026-0001', 'GHSA-abcd-efgh-ijkl'],
+          },
+        ],
+      },
+      {
+        name: 'httpx',
+        version: '0.28.1',
+        vulns: [{ id: 'PYSEC-2026-201', fix_versions: [], aliases: [] }],
+      },
+      { name: 'local-pkg', skip_reason: 'not on PyPI' },
+    ],
+  }));
+  const alerts = pipAuditAlertsFrom(report, 'little-heroes-agy-service/requirements.txt');
+  assert.equal(alerts.length, 2);
+  assert.equal(alerts[0].dependency.package.ecosystem, 'pip');
+  assert.equal(alerts[0].dependency.package.name, 'pydantic');
+  assert.equal(alerts[0].security_advisory.ghsa_id, 'GHSA-abcd-efgh-ijkl');
+  assert.equal(alerts[0].security_vulnerability.first_patched_version.identifier, '2.14.4');
+  assert.equal(alerts[1].dependency.package.name, 'httpx');
+  assert.equal(alerts[1].security_vulnerability.first_patched_version, null);
+});
+
+check('pipAuditAlertsFrom filters fix_versions strictly above dep.version and sorts ascending before selecting', () => {
+  const report = parsePipAudit(JSON.stringify({
+    dependencies: [
+      {
+        name: 'pydantic',
+        version: '2.14.0',
+        vulns: [
+          {
+            id: 'PYSEC-2026-210',
+            fix_versions: ['2.12.9', '3.0.0', '2.15.0', '2.14.4'],
+            aliases: [],
+          },
+        ],
+      },
+      {
+        name: 'urllib3',
+        version: '2.14.0',
+        vulns: [
+          {
+            id: 'PYSEC-2026-211',
+            fix_versions: ['2.12.9', '3.1.0', '3.0.2'],
+            aliases: [],
+          },
+        ],
+      },
+      {
+        name: 'starlette',
+        version: '2.14.0',
+        vulns: [
+          {
+            id: 'PYSEC-2026-212',
+            fix_versions: ['2.12.9', '2.14.0'],
+            aliases: [],
+          },
+        ],
+      },
+    ],
+  }));
+  const alerts = pipAuditAlertsFrom(report, 'little-heroes-agy-service/requirements.txt');
+  assert.equal(alerts.length, 3);
+  assert.equal(alerts[0].security_vulnerability.first_patched_version.identifier, '2.14.4');
+  assert.equal(alerts[1].security_vulnerability.first_patched_version.identifier, '3.0.2');
+  assert.equal(alerts[2].security_vulnerability.first_patched_version, null);
+});
+
+check('patchPipRequirement updates exact == pins, >= bounds, extras, and PEP 503 names while skipping majors', () => {
+  const reqs = [
+    'fastapi==0.168.0',
+    'uvicorn[standard]==0.57.0',
+    'firebase-admin==7.7.0',
+    'pydantic>=2.14.0',
+    'httpx',
+  ].join('\n');
+
+  // Exact == pin
+  const r1 = patchPipRequirement(reqs, 'fastapi', '0.168.3');
+  assert.equal(r1.status, 'patched');
+  assert.equal(r1.changed, true);
+  assert.match(r1.text, /^fastapi==0\.168\.3$/m);
+
+  // Extras preservation
+  const r2 = patchPipRequirement(r1.text, 'uvicorn', '0.58.0');
+  assert.equal(r2.status, 'patched');
+  assert.match(r2.text, /^uvicorn\[standard\]==0\.58\.0$/m);
+
+  // PEP 503 name normalization (underscore vs hyphen)
+  const r3 = patchPipRequirement(r2.text, 'firebase_admin', '7.8.0');
+  assert.equal(r3.status, 'patched');
+  assert.match(r3.text, /^firebase-admin==7\.8\.0$/m);
+
+  // >= lower bound
+  const r4 = patchPipRequirement(r3.text, 'pydantic', '2.14.4');
+  assert.equal(r4.status, 'patched');
+  assert.match(r4.text, /^pydantic>=2\.14\.4$/m);
+
+  // No-downgrade protection
+  const rDowngrade = patchPipRequirement(r4.text, 'pydantic', '2.14.2');
+  assert.equal(rDowngrade.status, 'patched');
+  assert.equal(rDowngrade.changed, false);
+  assert.match(rDowngrade.text, /^pydantic>=2\.14\.4$/m);
+
+  // Major-version skip
+  const rMajor = patchPipRequirement(r4.text, 'pydantic', '3.0.0');
+  assert.equal(rMajor.status, 'major-upgrade');
+  assert.equal(rMajor.changed, false);
+  assert.equal(rMajor.text, r4.text);
+
+  // Unpinned / unmatched
+  const rUnmatched = patchPipRequirement(r4.text, 'httpx', '0.28.2');
+  assert.equal(rUnmatched.status, 'unmatched');
+
+  // Missing patch version
+  const rNoPatch = patchPipRequirement(r4.text, 'fastapi', null);
+  assert.equal(rNoPatch.status, 'no-patch');
+
+  // Dotted PEP 503 package names (e.g. zope.interface)
+  const dottedReqs = [
+    'zope.interface==6.0.0',
+    'zope-event==5.0.0',
+    'zopeXinterface==6.0.0',
+  ].join('\n');
+  const rDotExact = patchPipRequirement(dottedReqs, 'zope.interface', '6.1.0');
+  assert.equal(rDotExact.status, 'patched');
+  assert.equal(rDotExact.changed, true);
+  assert.match(rDotExact.text, /^zope\.interface==6\.1\.0$/m);
+  assert.match(rDotExact.text, /^zopeXinterface==6\.0\.0$/m);
+
+  const rDotCross = patchPipRequirement(rDotExact.text, 'zope.event', '5.1.0');
+  assert.equal(rDotCross.status, 'patched');
+  assert.equal(rDotCross.changed, true);
+  assert.match(rDotCross.text, /^zope-event==5\.1\.0$/m);
+});
+
+check('verifyPipAttempts checks post-edit pip-audit reports by GHSA alias, PYSEC ID, and missing report', () => {
+  const a1 = alert(11, 'fastapi', 'GHSA-1111-2222-3333', 'little-heroes-agy-service/requirements.txt', 'pip');
+  const a2 = alert(12, 'setuptools', 'GHSA-5RJG-FVGR-3XXF', 'little-heroes-agy-service/requirements.txt', 'pip');
+  const stillVulnReport = parsePipAudit(JSON.stringify({
+    dependencies: [
+      { name: 'fastapi', version: '0.168.3', vulns: [] },
+      {
+        name: 'setuptools',
+        version: '84.2.0',
+        vulns: [{ id: 'PYSEC-2025-49', fix_versions: ['84.2.1'], aliases: ['GHSA-5rjg-fvgr-3xxf'] }],
+      },
+    ],
+  }));
+
+  const res = verifyPipAttempts(
+    [
+      { a: a1, note: ' -> 0.168.3' },
+      { a: a2, note: ' -> 84.2.0' },
+    ],
+    remainingPipAdvisoriesOf(stillVulnReport),
+  );
+  assert.equal(res.fixed.length, 1);
+  assert.match(res.fixed[0], /^#11 fastapi .* -> 0\.168\.3$/);
+  assert.equal(res.skipped.length, 1);
+  assert.match(res.skipped[0], /^#12 setuptools .*still vulnerable/);
+
+  const unverified = verifyPipAttempts([{ a: a1, note: ' -> 0.168.3' }], remainingPipAdvisoriesOf(null));
+  assert.deepEqual(unverified.fixed, []);
+  assert.equal(unverified.skipped.length, 1);
+  assert.match(unverified.skipped[0], /`pip-audit` did not run, so it is unverified/);
+
+  // Dependabot alert matched via security_advisory.cve_id or security_advisory.identifiers[].value
+  const aCve = {
+    number: 13,
+    state: 'open',
+    dependency: { package: { name: 'urllib3', ecosystem: 'pip' }, manifest_path: 'little-heroes-agy-service/requirements.txt' },
+    security_advisory: { ghsa_id: 'GHSA-only-in-dependabot', cve_id: 'CVE-2026-3333', severity: 'high' },
+    security_vulnerability: { first_patched_version: { identifier: '2.2.3' } },
+  };
+  const aIdentifier = {
+    number: 14,
+    state: 'open',
+    dependency: { package: { name: 'starlette', ecosystem: 'pip' }, manifest_path: 'little-heroes-agy-service/requirements.txt' },
+    security_advisory: {
+      ghsa_id: 'GHSA-other-only-in-dependabot',
+      cve_id: null,
+      identifiers: [
+        { type: 'GHSA', value: 'GHSA-other-only-in-dependabot' },
+        { type: 'CVE', value: 'CVE-2026-4444' },
+      ],
+      severity: 'high',
+    },
+    security_vulnerability: { first_patched_version: { identifier: '0.41.0' } },
+  };
+  const cveReport = parsePipAudit(JSON.stringify({
+    dependencies: [
+      {
+        name: 'urllib3',
+        version: '2.2.3',
+        vulns: [{ id: 'PYSEC-2026-333', fix_versions: ['2.2.4'], aliases: ['cve-2026-3333'] }],
+      },
+      {
+        name: 'starlette',
+        version: '0.41.0',
+        vulns: [{ id: 'CVE-2026-4444', fix_versions: ['0.41.1'], aliases: [] }],
+      },
+    ],
+  }));
+  const cveRes = verifyPipAttempts(
+    [
+      { a: aCve, note: ' -> 2.2.3' },
+      { a: aIdentifier, note: ' -> 0.41.0' },
+    ],
+    remainingPipAdvisoriesOf(cveReport),
+  );
+  assert.deepEqual(cveRes.fixed, []);
+  assert.equal(cveRes.skipped.length, 2);
+  assert.match(cveRes.skipped[0], /^#13 urllib3 .*still vulnerable/);
+  assert.match(cveRes.skipped[1], /^#14 starlette .*still vulnerable/);
+});
+
+check('remediatePipManifest falls back to pip-audit when alerts are empty, patches non-breaking, and verifies', () => {
+  const manifest = 'little-heroes-agy-service/requirements.txt';
+  const initialText = [
+    'uvicorn[standard]==0.57.0',
+    'pydantic>=2.14.0',
+    'firebase-admin==7.8.0',
+  ].join('\n');
+
+  let written = null;
+  let calls = 0;
+  const runPipAudit = () => {
+    calls += 1;
+    if (calls === 1) {
+      return {
+        dependencies: [
+          {
+            name: 'uvicorn',
+            version: '0.57.0',
+            vulns: [{ id: 'PYSEC-2026-300', fix_versions: ['0.58.0'], aliases: ['GHSA-uvic-0001-0001'] }],
+          },
+          {
+            name: 'pydantic',
+            version: '2.14.0',
+            vulns: [{ id: 'PYSEC-2026-301', fix_versions: ['2.14.4'], aliases: [] }],
+          },
+          {
+            name: 'firebase-admin',
+            version: '7.8.0',
+            vulns: [{ id: 'PYSEC-2026-302', fix_versions: ['8.0.0'], aliases: [] }],
+          },
+        ],
+      };
+    }
+    // Second call (post-edit verification): uvicorn & pydantic are clean, firebase-admin still reported.
+    return {
+      dependencies: [
+        { name: 'uvicorn', version: '0.58.0', vulns: [] },
+        { name: 'pydantic', version: '2.14.4', vulns: [] },
+        {
+          name: 'firebase-admin',
+          version: '7.8.0',
+          vulns: [{ id: 'PYSEC-2026-302', fix_versions: ['8.0.0'], aliases: [] }],
+        },
+      ],
+    };
+  };
+
+  const result = remediatePipManifest({
+    file: manifest,
+    text: initialText,
+    alerts: [],
+    runPipAudit,
+    writeManifest: (_file, content) => { written = content; },
+  });
+
+  assert.equal(calls, 2);
+  assert.equal(result.changed, true);
+  assert.ok(written);
+  assert.match(written, /^uvicorn\[standard\]==0\.58\.0$/m);
+  assert.match(written, /^pydantic>=2\.14\.4$/m);
+  assert.match(written, /^firebase-admin==7\.8\.0$/m);
+  assert.equal(result.fixed.length, 2);
+  assert.match(result.fixed[0], /uvicorn .*GHSA-uvic-0001-0001.* -> 0\.58\.0/);
+  assert.match(result.fixed[1], /pydantic .*PYSEC-2026-301.* -> 2\.14\.4/);
+  assert.equal(result.skipped.length, 1);
+  assert.match(result.skipped[0], /firebase-admin .*major upgrade from 7\.8\.0/);
+});
+
+check('remediatePipManifest reports when pip-audit fallback fails to run instead of silently dropping', () => {
+  const result = remediatePipManifest({
+    file: 'little-heroes-agy-service/requirements.txt',
+    text: 'fastapi==0.168.3\n',
+    alerts: [],
+    runPipAudit: () => null,
+    writeManifest: () => { throw new Error('should not write when pip-audit fails'); },
+  });
+  assert.equal(result.changed, false);
+  assert.deepEqual(result.fixed, []);
+  assert.equal(result.skipped.length, 1);
+  assert.match(result.skipped[0], /`pip-audit` did not run/);
+});
+
+check('little-heroes-agy-service/requirements.txt pins every package with exact == syntax', () => {
+  const lines = readFileSync(resolve('little-heroes-agy-service/requirements.txt'), 'utf8')
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter((line) => line && !line.startsWith('#'));
+  assert.equal(lines.length, 8);
+  for (const line of lines) {
+    assert.match(line, /^[A-Za-z0-9_.-]+(?:\[[^\]]+\])?==[^\s;#]+$/, `Expected exact == pin: ${line}`);
   }
 });
 

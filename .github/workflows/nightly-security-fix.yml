@@ -48,11 +48,19 @@ jobs:
         with:
           node-version: 22
 
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+
+      - name: Install pip-audit
+        run: python -m pip install --quiet pip-audit==2.10.1
+
       # GITHUB_TOKEN cannot read the Dependabot alerts API (HTTP 403). Add a fine-grained
       # token with read-only "Dependabot alerts" permission on this repository as the
-      # DEPENDABOT_ALERTS_TOKEN secret to target alerts directly (and cover pip pins).
-      # Without it this step warns and the fixer falls back to `npm audit fix`, which uses
-      # the same GitHub Advisory Database for the npm lockfiles.
+      # DEPENDABOT_ALERTS_TOKEN secret to target alerts directly.
+      # Without it this step warns and the fixer falls back to `npm audit fix` (for npm
+      # lockfiles) and `pip-audit` (for Python requirements files).
       - name: Read open Dependabot alerts
         env:
           GH_TOKEN: ${{ secrets.DEPENDABOT_ALERTS_TOKEN || github.token }}
@@ -61,7 +69,7 @@ jobs:
           if gh api --paginate "repos/${GITHUB_REPOSITORY}/dependabot/alerts?state=open&per_page=100" > "${RUNNER_TEMP}/alerts.json"; then
             echo "Open alerts: $(jq -s 'add | length' "${RUNNER_TEMP}/alerts.json")"
           else
-            echo "::warning::Could not read Dependabot alerts (add the DEPENDABOT_ALERTS_TOKEN secret); falling back to npm audit only."
+            echo "::warning::Could not read Dependabot alerts (add the DEPENDABOT_ALERTS_TOKEN secret); falling back to npm audit and pip-audit."
             echo "[]" > "${RUNNER_TEMP}/alerts.json"
           fi
 
