@@ -7,12 +7,14 @@ import { speakRex } from '../services/voiceService.js';
 import { modalDialogAttrs } from '../utils/modalDialogA11y.js';
 import { isOnboardingWizardAllowedView } from './onboardingWizardViews.js';
 import {
-  DEFAULT_STARTER_FOCUS_HABITS,
   mapDifficultyToReadingLevel,
   sanitizeReadingLevel,
   sanitizeFocusHabits,
   sanitizeInterests
 } from '../../shared/heroPersonalization.js';
+import {
+  DEFAULT_STARTER_FOCUS_HABITS
+} from '../../shared/heroPersonalizationPresets.js';
 import {
   renderHeroPersonalizationPanel,
   attachHeroPersonalizationPanelListeners

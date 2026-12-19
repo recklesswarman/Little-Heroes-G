@@ -1,8 +1,4 @@
 import {
-  HERO_LEARNING_TIERS,
-  HERO_FOCUS_HABIT_OPTIONS,
-  READING_LEVEL_OPTIONS,
-  STARTER_INTEREST_SUGGESTIONS,
   MAX_HERO_INTERESTS,
   MAX_HERO_INTEREST_LENGTH,
   MAX_HERO_FOCUS_HABITS,
@@ -10,9 +6,15 @@ import {
   sanitizeReadingLevel,
   sanitizeFocusHabits,
   sanitizeInterests,
-  sanitizeInterestTag,
-  buildStarterHabitIslands
+  sanitizeInterestTag
 } from '../../shared/heroPersonalization.js';
+import {
+  HERO_FOCUS_HABIT_OPTIONS,
+  READING_LEVEL_OPTIONS,
+  HERO_LEARNING_TIERS,
+  STARTER_INTEREST_SUGGESTIONS,
+  buildStarterHabitIslands
+} from '../../shared/heroPersonalizationPresets.js';
 import { escapeHtml } from '../utils/escapeHtml.js';
 import { renderFormField } from '../utils/formFieldHelpers.js';
 import { renderIcon } from '../utils/icon.js';

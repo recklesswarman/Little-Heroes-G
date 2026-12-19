@@ -8,14 +8,16 @@ import { renderIcon } from '../utils/icon.js';
 import { modalDialogAttrs } from '../utils/modalDialogA11y.js';
 import { escapeHtml } from '../utils/escapeHtml.js';
 import {
-  DEFAULT_STARTER_FOCUS_HABITS,
-  HERO_LEARNING_TIERS,
-  READING_LEVEL_OPTIONS,
   mapDifficultyToReadingLevel,
   sanitizeReadingLevel,
   sanitizeFocusHabits,
   sanitizeInterests
 } from '../../shared/heroPersonalization.js';
+import {
+  DEFAULT_STARTER_FOCUS_HABITS,
+  HERO_LEARNING_TIERS,
+  READING_LEVEL_OPTIONS
+} from '../../shared/heroPersonalizationPresets.js';
 import {
   renderHeroPersonalizationPanel,
   attachHeroPersonalizationPanelListeners
