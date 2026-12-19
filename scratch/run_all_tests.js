@@ -341,6 +341,8 @@ const testFiles = [
   'scratch/verify_shell_a11y_and_docked_companion.mjs',
   // In-app Calm Motion / reduced-motion toggle, CSS rules, and shared utility:
   'scratch/verify_reduced_motion.mjs',
+  // Pre-commit lint-staged rules (workflows, Python py_compile, Functions tsc --noEmit, fail-closed guards):
+  'scratch/verify_lint_staged_config.mjs',
 ];
 
 const TIMEOUT_MS = 180000;

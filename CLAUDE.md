@@ -63,7 +63,7 @@
 
 ## Testing & Verification
 
-- A root `npm install` / `npm ci` on a developer checkout installs a Husky pre-commit hook (`.husky/pre-commit`, `lint-staged.config.js`) that runs quick checks on staged files only; it is skipped in CI and when `.git` or husky is missing (see `AGENTS.md`).
+- A root `npm install` / `npm ci` on a developer checkout installs a Husky pre-commit hook (`.husky/pre-commit`, `lint-staged.config.js`) that runs quick fail-closed checks on staged files only: root JS `node --check`, `.github/workflows/*.{yml,yaml}` action-pin checks (`node scripts/verify-workflow-action-pins.mjs`), first-party `*.py` syntax checks (`python3 -m py_compile`, excluding `.agents/`), `functions/` and `functions-ledger/` ESLint + `tsc --noEmit` (`npm --prefix <pkg> run typecheck`), and `cloudflare-worker/` unit checks. It is skipped in CI and when `.git` or husky is missing (see `AGENTS.md`).
 - The regression suite lives in `scratch/` and is driven by `scratch/run_all_tests.js` (`npm test` runs all registered scripts and prints a consolidated failure summary; use `npm test -- --fail-fast` to stop on the first failure during local debugging). Register any new `verify_*.js`/`verify_*.mjs`/`test_*.cjs` test file added there. Note that `scratch/verify_pi_voice_extras.mjs` requires Python 3.12 with `numpy`.
 - `scratch/setup_mock_env.js` provides a mock DOM/`document`/`localStorage` for running view-rendering tests under plain Node.
 - Always run the root and Firebase Functions checks matching `.github/workflows/ci.yml` (see `AGENTS.md`) prior to pushing:
