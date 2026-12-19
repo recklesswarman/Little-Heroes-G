@@ -17,10 +17,14 @@ export async function provisionHousehold(store, {
   parentUser = null,
   allowFallbackOwnerRecord = false,
   playFanfare = false,
-  lastSyncLabel = 'Cloud Connected'
+  lastSyncLabel = 'Cloud Connected',
+  onboardingStage = undefined
 } = {}) {
   const randomCode = generateHouseholdCode(8);
   const user = parentUser || store.state.household?.parentUser || null;
+  const resolvedOnboardingStage = onboardingStage !== undefined
+    ? onboardingStage
+    : store.state.household?.onboardingStage;
   const isOffline = typeof navigator !== 'undefined' && navigator.onLine === false;
 
   const ownerRecord = user
@@ -49,7 +53,8 @@ export async function provisionHousehold(store, {
     parents: ownerRecord ? [ownerRecord] : [],
     parentUids: ownerRecord?.uid ? [ownerRecord.uid] : [],
     parentEmails: ownerRecord?.email ? [ownerRecord.email] : [],
-    parentUser: user || (allowFallbackOwnerRecord ? ownerRecord : null)
+    parentUser: user || (allowFallbackOwnerRecord ? ownerRecord : null),
+    ...(resolvedOnboardingStage !== undefined ? { onboardingStage: resolvedOnboardingStage } : {})
   };
 
   // Bootstrap new households directly in authoritative ledger mode when online, signed in
