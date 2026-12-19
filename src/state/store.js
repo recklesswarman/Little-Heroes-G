@@ -434,9 +434,8 @@ const defaultState = {
   householdSetupStep: 'auth', // 'auth' | 'choice' | 'create' | 'join' | 'handoff' | 'ready'
   isDeviceRevoked: false,
   revokedDeviceIds: [],
-  activeView: 'dashboard', // dashboard, quest_map, pet_pen, pet_roster, pet_detail, pet_bath, shop, ar_battle, evolution, dance_party, profile, parent_portal, adventures_map, adventure_game
+  activeView: 'dashboard', // dashboard, quest_map, pet_pen, pet_roster, pet_bath, shop, ar_battle, evolution, dance_party, profile, parent_portal, adventures_map, adventure_game
   previousView: 'dashboard',
-  selectedPetDetailId: 1,
   selectedAdventureGameId: null,
   parentCustomWeapons: [],
   parentCustomGear: [],
@@ -2666,7 +2665,6 @@ class Store {
     try {
       localStorage.setItem(VIEW_STATE_STORAGE_KEY, JSON.stringify({
         activeView: this.state?.activeView || 'dashboard',
-        selectedPetDetailId: this.state?.selectedPetDetailId ?? null,
         selectedAdventureGameId: this.state?.selectedAdventureGameId ?? null
       }));
     } catch (e) {}
@@ -2681,9 +2679,6 @@ class Store {
       if (!viewState || typeof viewState !== 'object') return;
       if (typeof viewState.activeView === 'string' && viewState.activeView) {
         targetState.activeView = viewState.activeView;
-      }
-      if ('selectedPetDetailId' in viewState) {
-        targetState.selectedPetDetailId = viewState.selectedPetDetailId;
       }
       if ('selectedAdventureGameId' in viewState) {
         targetState.selectedAdventureGameId = viewState.selectedAdventureGameId;
@@ -2918,6 +2913,7 @@ class Store {
     const legacySanctuaryDrawers = {
       pet_bath: 'bath',
       pet_roster: 'roster',
+      pet_detail: 'roster',
       pet_locker: 'wardrobe'
     };
 
@@ -3031,7 +3027,6 @@ class Store {
       }
       this.state.previousView = this.state.activeView;
       this.state.activeView = targetView;
-      if (params.petId) this.state.selectedPetDetailId = params.petId;
       if (params.gameId) this.state.selectedAdventureGameId = params.gameId;
       this._syncBrowserRoute(canonicalTarget, { historyMode });
       Sound.click();
@@ -3184,7 +3179,14 @@ class Store {
     return hero?.petXpMap?.[id] ?? this.state.petXpMap?.[id] ?? 0;
   }
 
-  addPetTrainingXp(petId, amount = 25, skipSave = false) {
+  _isHeroMismatch(heroId) {
+    if (!heroId) return false;
+    const activeHeroId = this.state.selectedHero?.id || null;
+    return Boolean(activeHeroId && String(heroId) !== String(activeHeroId));
+  }
+
+  addPetTrainingXp(petId, amount = 25, skipSave = false, heroId = null) {
+    if (this._isHeroMismatch(heroId)) return null;
     const id = petId !== undefined && petId !== null ? String(petId) : (this.state.selectedHero?.activePetId || '1');
     const hero = this.state.selectedHero;
     if (hero) {
@@ -9477,7 +9479,8 @@ class Store {
     };
   }
 
-  completeMovementRoutine(routineId, durationMinutes = 2, posesCompleted = 4, feverBursts = 1) {
+  completeMovementRoutine(routineId, durationMinutes = 2, posesCompleted = 4, feverBursts = 1, heroId = null) {
+    if (this._isHeroMismatch(heroId)) return null;
     const routine = getMovementRoutine(routineId);
     const currentHero = this.state.selectedHero;
     const activePet = this.getActivePet();
@@ -9809,7 +9812,13 @@ class Store {
         this.state.activeBedtimeStory = null;
         for (const listener of this.heroSwitchListeners) {
           try {
-            listener({ previousHeroId, nextHeroId: hero.id, hero });
+            listener({
+              previousHeroId,
+              prevHeroId: previousHeroId,
+              nextHeroId: hero.id,
+              hero,
+              reason: 'hero_switch'
+            });
           } catch (e) {
             console.error('Hero switch listener error', e);
           }
@@ -15787,7 +15796,8 @@ class Store {
   // PHASE 3: AUTHORITATIVE LEDGER & PER-KID HQ HELPERS
   // =========================================================================
 
-  awardDancePartyRewards(coins, sourceKey = 'dance_party') {
+  awardDancePartyRewards(coins, sourceKey = 'dance_party', heroId = null) {
+    if (this._isHeroMismatch(heroId)) return null;
     const amt = Math.trunc(Number(coins) || 0);
     if (amt <= 0) return null;
     const hero = this.getSelectedHero() || this.state.selectedHero;
@@ -15809,7 +15819,8 @@ class Store {
     });
   }
 
-  awardWorldMapRewards(coins, xp, sourceKey = 'world_map') {
+  awardWorldMapRewards(coins, xp, sourceKey = 'world_map', heroId = null) {
+    if (this._isHeroMismatch(heroId)) return null;
     const c = Math.trunc(Number(coins) || 0);
     const x = Math.trunc(Number(xp) || 0);
     const hero = this.getSelectedHero() || this.state.selectedHero;
