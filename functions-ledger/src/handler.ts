@@ -10,6 +10,7 @@ import {
   handleAddParent,
   handleRemoveParent,
   handleRevokeDevice,
+  handleGetParentPinStatus,
   handleVerifyParentPin,
   handleSetParentPin,
   isRetiredSharedHouseholdCode,
@@ -399,7 +400,7 @@ const LEDGER_MONEY_ACTIONS = new Set([
 ]);
 
 const LEDGER_AUTH_ACTIONS = new Set([
-  "joinHousehold", "addParent", "removeParent", "revokeDevice", "verifyParentPin", "setParentPin",
+  "joinHousehold", "addParent", "removeParent", "revokeDevice", "getParentPinStatus", "verifyParentPin", "setParentPin",
   "passkeyRegisterBegin", "passkeyRegisterFinish", "passkeyAuthBegin", "passkeyAuthFinish", "removePasskey"
 ]);
 
@@ -568,6 +569,9 @@ async function dispatchLedgerActionInner(
   }
   if (action === "revokeDevice") {
     return handleRevokeDevice(db, code, auth, args, nowMs);
+  }
+  if (action === "getParentPinStatus") {
+    return handleGetParentPinStatus(db, code, auth);
   }
   if (action === "verifyParentPin") {
     return handleVerifyParentPin(db, code, auth, args, nowMs);

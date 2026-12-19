@@ -25,6 +25,7 @@ let isVerifying = false;
 // Ledger mode with no PIN saved yet: the PIN tab asks for a new PIN instead.
 let needsFirstPin = false;
 let lockNotice = '';
+let openRequestSeq = 0;
 
 const LOCK_NOTICES = {
   idle: 'Locked after 10 minutes without use. Enter your PIN to continue.',
@@ -185,7 +186,7 @@ export function renderParentLockModal() {
               <h3 class="font-headline text-base font-black text-inverse-surface">${needsFirstPin ? 'Create a Parent PIN' : 'Set Your Parent PIN'}</h3>
               <p class="text-xs text-on-surface-variant mt-1">${
                 needsFirstPin
-                  ? "Your family doesn't have a parent PIN yet. Choose 4 to 8 digits."
+                  ? "Your family doesn't have a parent PIN yet. Choose 4 to 8 digits to protect chores, rewards, and parent settings across all devices."
                   : 'Choose a 4 to 8 digit PIN to secure parent settings, or continue with the default PIN below.'
               }</p>
             </div>
@@ -281,6 +282,7 @@ export function renderParentLockModal() {
 }
 
 export function closeParentModal() {
+  openRequestSeq++;
   isOpen = false;
   pinErrorMsg = '';
   passkeyStatusMsg = '';
@@ -296,38 +298,108 @@ export function closeParentModal() {
 
 export function initParentLockModal() {
   window.addEventListener('open-parent-modal', async () => {
+    const reqId = ++openRequestSeq;
     const settings = store.getState().parentSettings || {};
     const isAuthoritative = !isLegacyLedger();
     const biometricsOn = Boolean(settings.biometricsEnabled);
-    hasPasskey = isAuthoritative && biometricsOn ? await isPlatformPasskeyAvailable() : false;
-    hasEnrolledPasskey = false;
+    const householdCode = String(
+      store.getState().household?.syncCode || ledgerClient.getActiveHouseholdCode() || ''
+    ).trim().toUpperCase();
 
-    if (isAuthoritative && biometricsOn && hasPasskey) {
-      const householdCode = String(
-        store.getState().household?.syncCode || ledgerClient.getActiveHouseholdCode() || ''
-      ).trim().toUpperCase();
-      try {
-        // Any parent's passkey for this site can unlock here (not only this device user's own).
-        const { householdPasskeyCount } = await fetchPasskeys({ rpId: getCurrentRpId(), code: householdCode || undefined });
-        hasEnrolledPasskey = householdPasskeyCount > 0;
-      } catch {
-        hasEnrolledPasskey = false;
+    hasPasskey = false;
+    hasEnrolledPasskey = false;
+    let serverPinConfigured = null;
+
+    if (isAuthoritative) {
+      const pinStatusPromise = (async () => {
+        try {
+          let res;
+          try {
+            res = await ledgerClient.run('getParentPinStatus', {}, {
+              code: householdCode || undefined,
+              queueOnNetworkError: false,
+              silent: true
+            });
+          } catch (firstErr) {
+            const msg = String(firstErr?.message || '').toLowerCase();
+            if (
+              householdCode &&
+              typeof ledgerClient.joinHouseholdOnStart === 'function' &&
+              (msg.includes('not a household member') || msg.includes('household member'))
+            ) {
+              await ledgerClient.joinHouseholdOnStart(householdCode);
+              res = await ledgerClient.run('getParentPinStatus', {}, {
+                code: householdCode,
+                queueOnNetworkError: false,
+                silent: true
+              });
+            } else {
+              throw firstErr;
+            }
+          }
+          return typeof res?.pinConfigured === 'boolean' ? res.pinConfigured : null;
+        } catch {
+          return null;
+        }
+      })();
+
+      const passkeyPromise = biometricsOn
+        ? (async () => {
+            const platformAvail = await isPlatformPasskeyAvailable();
+            if (!platformAvail) return { platformAvail: false, enrolled: false };
+            try {
+              // Any parent's passkey for this site can unlock here (not only this device user's own).
+              const { householdPasskeyCount } = await fetchPasskeys({
+                rpId: getCurrentRpId(),
+                code: householdCode || undefined
+              });
+              return { platformAvail: true, enrolled: householdPasskeyCount > 0 };
+            } catch {
+              return { platformAvail: true, enrolled: false };
+            }
+          })()
+        : Promise.resolve({ platformAvail: false, enrolled: false });
+
+      const [pinStatus, passkeyStatus] = await Promise.all([pinStatusPromise, passkeyPromise]);
+      if (reqId !== openRequestSeq) return;
+
+      serverPinConfigured = pinStatus;
+      hasPasskey = passkeyStatus.platformAvail;
+      hasEnrolledPasskey = passkeyStatus.enrolled;
+
+      if (
+        serverPinConfigured === true &&
+        settings.pinConfigured !== true &&
+        typeof store.updateParentSettings === 'function'
+      ) {
+        store.updateParentSettings({ pinConfigured: true });
       }
     }
 
-    const { allowFingerprint, allowPin } = resolveParentLockGates(settings, isAuthoritative && hasPasskey && hasEnrolledPasskey);
-    const firstTimeSetup = isFirstTimePinSetup(settings);
+    if (reqId !== openRequestSeq) return;
 
-    activeAuthTab = firstTimeSetup && allowPin ? 'pin' : (allowFingerprint ? 'fingerprint' : 'pin');
+    const latestSettings = store.getState().parentSettings || settings;
+    const { allowFingerprint, allowPin } = resolveParentLockGates(
+      latestSettings,
+      isAuthoritative && hasPasskey && hasEnrolledPasskey
+    );
+    const firstTimeSetup = isFirstTimePinSetup(latestSettings);
+    needsFirstPin = isAuthoritative && serverPinConfigured === false;
+    const showPinSetup = firstTimeSetup || needsFirstPin;
+
+    activeAuthTab = showPinSetup && allowPin ? 'pin' : (allowFingerprint ? 'fingerprint' : 'pin');
     isOpen = true;
     pinErrorMsg = '';
     passkeyStatusMsg = '';
     isVerifying = false;
-    needsFirstPin = false;
     lockNotice = LOCK_NOTICES[store.parentLockReason] || '';
     store.parentLockReason = null;
     // Neutral wording: it's usually the grown-up opening this, not a kid.
-    speakRex(lockNotice ? 'The Parent Panel locked itself. Enter the parent PIN to keep going.' : 'Parent Panel. Enter the parent PIN to continue.');
+    if (showPinSetup && allowPin) {
+      speakRex('Parent Portal Setup. Create a parent PIN to protect adult controls.');
+    } else {
+      speakRex(lockNotice ? 'The Parent Panel locked itself. Enter the parent PIN to keep going.' : 'Parent Panel. Enter the parent PIN to continue.');
+    }
     store.notify();
   });
 

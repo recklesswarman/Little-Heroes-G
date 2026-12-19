@@ -659,6 +659,17 @@ export async function handleRevokeDevice(
   return { revoked: true };
 }
 
+export async function handleGetParentPinStatus(
+  db: Firestore,
+  code: string,
+  auth: AuthContext
+): Promise<{ pinConfigured: boolean }> {
+  await requireMember(db, code, auth);
+  const authSnap = await householdRef(db, code).collection("private").doc("parentAuth").get();
+  const pinHash = authSnap.exists ? String(authSnap.data()?.pinHash || "").trim() : "";
+  return { pinConfigured: pinHash.length > 0 };
+}
+
 export async function handleVerifyParentPin(
   db: Firestore,
   code: string,
