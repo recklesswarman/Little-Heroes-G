@@ -40,6 +40,8 @@ app.use((req: Request, res: Response, next) => {
 });
 app.use(express.json({ limit: "2mb" }));
 
+// Zero-quota health check for direct Cloud Function probes (/health) and
+// Firebase Hosting rewrites (/api/gemini/health).
 app.get(["/health", "/api/gemini/health"], (_req: Request, res: Response) => {
   const geminiConfigured = Boolean(process.env.GEMINI_API_KEY && process.env.GEMINI_API_KEY.trim());
   res.setHeader("Cache-Control", "no-store");
