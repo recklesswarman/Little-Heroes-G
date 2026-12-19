@@ -28,29 +28,73 @@ class MockContext2D {
     this.textBaseline = 'top';
     this.shadowColor = '';
     this.shadowBlur = 0;
+    this.resetRecords();
+  }
+  resetRecords() {
+    this.saveCount = 0;
+    this.restoreCount = 0;
+    this.fillTextCalls = [];
+    this.pathCalls = [];
+    this.fillCalls = [];
+    this.strokeCalls = [];
   }
   clearRect() {}
   fillRect() {}
   strokeRect() {}
-  beginPath() {}
-  closePath() {}
-  moveTo() {}
-  lineTo() {}
+  beginPath() {
+    this.pathCalls.push({ op: 'beginPath' });
+  }
+  closePath() {
+    this.pathCalls.push({ op: 'closePath' });
+  }
+  moveTo(x, y) {
+    this.pathCalls.push({ op: 'moveTo', x, y });
+  }
+  lineTo(x, y) {
+    this.pathCalls.push({ op: 'lineTo', x, y });
+  }
   arc() {}
   ellipse() {}
-  stroke() {}
-  fill() {}
-  save() {}
-  restore() {}
+  stroke() {
+    this.strokeCalls.push({
+      strokeStyle: this.strokeStyle,
+      lineWidth: this.lineWidth
+    });
+    this.pathCalls.push({ op: 'stroke', strokeStyle: this.strokeStyle, lineWidth: this.lineWidth });
+  }
+  fill() {
+    this.fillCalls.push({
+      fillStyle: this.fillStyle
+    });
+    this.pathCalls.push({ op: 'fill', fillStyle: this.fillStyle });
+  }
+  save() {
+    this.saveCount++;
+  }
+  restore() {
+    this.restoreCount++;
+  }
   translate() {}
   rotate() {}
   scale() {}
   clip() {}
   setLineDash() {}
-  fillText() {}
+  fillText(text, x, y) {
+    this.fillTextCalls.push({
+      text,
+      x,
+      y,
+      fillStyle: this.fillStyle,
+      font: this.font,
+      textAlign: this.textAlign,
+      textBaseline: this.textBaseline
+    });
+  }
   strokeText() {}
   drawImage() {}
-  quadraticCurveTo() {}
+  quadraticCurveTo(cpx, cpy, x, y) {
+    this.pathCalls.push({ op: 'quadraticCurveTo', cpx, cpy, x, y });
+  }
   roundRect() {}
   createLinearGradient() {
     return { addColorStop() {} };
@@ -508,6 +552,221 @@ assert.ok(typeof store.state.selectedHero.arcadeHighScores === 'object', 'arcade
 assert.ok(typeof store.state.selectedHero.arcadeCoinsEarnedToday === 'number', 'arcadeCoinsEarnedToday present on hero');
 assert.ok(typeof store.state.selectedHero.arcadeCoinsLastDate === 'string', 'arcadeCoinsLastDate present on hero');
 pass('Store selectedHero and heroes catalog consistently contain arcade persistence fields');
+
+// -------------------------------------------------------------
+// 13. SHARED BASEARCADEGAME HUD RENDERING TESTS
+// -------------------------------------------------------------
+console.log('\n--- 13. Shared BaseArcadeGame HUD Rendering Tests ---');
+
+// 13.1 BubbleCannonGame HUD (Big Kid, Combo, and Toddler modes)
+const hudBubbleBig = new BubbleCannonGame(new MockCanvas(640, 400), { toddlerMode: false });
+hudBubbleBig.score = 120;
+hudBubbleBig.shotsFired = 7;
+hudBubbleBig.streak = 0;
+hudBubbleBig.ctx.resetRecords();
+hudBubbleBig.renderHUD(hudBubbleBig.ctx);
+assert.strictEqual(hudBubbleBig.ctx.saveCount, 1, 'BubbleCannon Big Kid HUD must call save() once');
+assert.strictEqual(hudBubbleBig.ctx.restoreCount, 1, 'BubbleCannon Big Kid HUD must balance restore()');
+assert.strictEqual(hudBubbleBig.ctx.fillCalls.length, 1, 'BubbleCannon HUD draws 1 score pill fill');
+assert.strictEqual(hudBubbleBig.ctx.fillCalls[0].fillStyle, 'rgba(9, 20, 30, 0.8)', 'BubbleCannon score pill fillStyle');
+assert.strictEqual(hudBubbleBig.ctx.strokeCalls[0].strokeStyle, '#00d2d3', 'BubbleCannon score pill strokeStyle');
+assert.strictEqual(hudBubbleBig.ctx.pathCalls.some(c => c.op === 'moveTo' && c.x === 26 && c.y === 12), true, 'BubbleCannon score pill starts at (16+10, 12)');
+assert.strictEqual(hudBubbleBig.ctx.fillTextCalls.length, 2, 'BubbleCannon HUD renders score and right label');
+assert.deepStrictEqual(hudBubbleBig.ctx.fillTextCalls[0], {
+  text: '⭐ 120',
+  x: 28,
+  y: 28,
+  fillStyle: '#ffb961',
+  font: 'bold 14px "Plus Jakarta Sans", sans-serif',
+  textAlign: 'left',
+  textBaseline: 'middle'
+});
+assert.deepStrictEqual(hudBubbleBig.ctx.fillTextCalls[1], {
+  text: 'Shots: 7',
+  x: 620,
+  y: 28,
+  fillStyle: '#10b981',
+  font: 'bold 12px "Plus Jakarta Sans", sans-serif',
+  textAlign: 'right',
+  textBaseline: 'middle'
+});
+
+hudBubbleBig.streak = 3;
+hudBubbleBig.ctx.resetRecords();
+hudBubbleBig.renderHUD(hudBubbleBig.ctx);
+assert.strictEqual(hudBubbleBig.ctx.fillTextCalls[1].text, '🔥 3x Combo!', 'BubbleCannon combo label');
+assert.strictEqual(hudBubbleBig.ctx.fillTextCalls[1].fillStyle, '#f59e0b', 'BubbleCannon combo color');
+hudBubbleBig.destroy();
+
+const hudBubbleToddler = new BubbleCannonGame(new MockCanvas(640, 400), { toddlerMode: true });
+hudBubbleToddler.score = 40;
+hudBubbleToddler.streak = 0;
+hudBubbleToddler.ctx.resetRecords();
+hudBubbleToddler.renderHUD(hudBubbleToddler.ctx);
+assert.strictEqual(hudBubbleToddler.ctx.saveCount, hudBubbleToddler.ctx.restoreCount, 'BubbleCannon Toddler save/restore balanced');
+assert.strictEqual(hudBubbleToddler.ctx.fillTextCalls[1].text, '👶 Toddler Laser', 'BubbleCannon Toddler label');
+assert.strictEqual(hudBubbleToddler.ctx.fillTextCalls[1].fillStyle, '#10b981', 'BubbleCannon Toddler color');
+hudBubbleToddler.destroy();
+pass('BubbleCannonGame.renderHUD delegates to BaseArcadeGame.renderTopHud in Big Kid, Combo, and Toddler modes');
+
+// 13.2 MazeExplorerGame HUD (Big Kid and Toddler modes)
+for (const toddlerMode of [false, true]) {
+  const hudMaze = new MazeExplorerGame(new MockCanvas(640, 400), { toddlerMode });
+  hudMaze.score = 90;
+  hudMaze.gemsCollected = 2;
+  const totalGems = hudMaze.gems.length;
+  hudMaze.ctx.resetRecords();
+  hudMaze.renderHUD(hudMaze.ctx);
+  assert.strictEqual(hudMaze.ctx.saveCount, 1, `MazeExplorer (toddler=${toddlerMode}) save() called once`);
+  assert.strictEqual(hudMaze.ctx.restoreCount, 1, `MazeExplorer (toddler=${toddlerMode}) restore() balanced`);
+  assert.strictEqual(hudMaze.ctx.fillCalls.length, 1, 'MazeExplorer HUD draws 1 score pill');
+  assert.strictEqual(hudMaze.ctx.fillCalls[0].fillStyle, 'rgba(9, 20, 30, 0.8)', 'MazeExplorer score pill fillStyle');
+  assert.deepStrictEqual(hudMaze.ctx.fillTextCalls[0], {
+    text: '⭐ 90',
+    x: 28,
+    y: 28,
+    fillStyle: '#ffb961',
+    font: 'bold 14px "Plus Jakarta Sans", sans-serif',
+    textAlign: 'left',
+    textBaseline: 'middle'
+  });
+  assert.deepStrictEqual(hudMaze.ctx.fillTextCalls[1], {
+    text: `💎 2/${totalGems} Gems`,
+    x: 620,
+    y: 28,
+    fillStyle: '#10b981',
+    font: 'bold 12px "Plus Jakarta Sans", sans-serif',
+    textAlign: 'right',
+    textBaseline: 'middle'
+  });
+  hudMaze.destroy();
+}
+pass('MazeExplorerGame.renderHUD delegates to BaseArcadeGame.renderTopHud in Big Kid and Toddler modes');
+
+// 13.3 StarlightRunnerGame HUD (Big Kid with streak + Toddler mode)
+const hudRunnerBig = new StarlightRunnerGame(new MockCanvas(640, 400), { toddlerMode: false });
+hudRunnerBig.score = 250;
+hudRunnerBig.hearts = 2;
+hudRunnerBig.streak = 4;
+hudRunnerBig.ctx.resetRecords();
+hudRunnerBig.renderHUD(hudRunnerBig.ctx);
+assert.strictEqual(hudRunnerBig.ctx.saveCount, 1, 'StarlightRunner Big Kid save() once');
+assert.strictEqual(hudRunnerBig.ctx.restoreCount, 1, 'StarlightRunner Big Kid restore() balanced');
+assert.strictEqual(hudRunnerBig.ctx.fillCalls[0].fillStyle, 'rgba(9, 20, 30, 0.75)', 'StarlightRunner preserves 0.75 pill alpha');
+assert.strictEqual(hudRunnerBig.ctx.pathCalls.some(c => c.op === 'moveTo' && c.x === 22 && c.y === 12), true, 'StarlightRunner pill starts at (12+10, 12)');
+assert.strictEqual(hudRunnerBig.ctx.fillTextCalls.length, 3, 'StarlightRunner renders score, center streak, and hearts');
+assert.deepStrictEqual(hudRunnerBig.ctx.fillTextCalls[0], {
+  text: '⭐ 250',
+  x: 22,
+  y: 29,
+  fillStyle: '#ffb961',
+  font: 'bold 14px "Plus Jakarta Sans", sans-serif',
+  textAlign: 'left',
+  textBaseline: 'middle'
+});
+assert.deepStrictEqual(hudRunnerBig.ctx.fillTextCalls[1], {
+  text: '🔥 4x Combo!',
+  x: 320,
+  y: 29,
+  fillStyle: '#f59e0b',
+  font: 'bold 12px "Plus Jakarta Sans", sans-serif',
+  textAlign: 'center',
+  textBaseline: 'middle'
+});
+assert.deepStrictEqual(hudRunnerBig.ctx.fillTextCalls[2], {
+  text: '⚡⚡⚪',
+  x: 620,
+  y: 29,
+  fillStyle: '#10b981',
+  font: '14px sans-serif',
+  textAlign: 'right',
+  textBaseline: 'middle'
+});
+hudRunnerBig.destroy();
+
+const hudRunnerToddler = new StarlightRunnerGame(new MockCanvas(640, 400), { toddlerMode: true });
+hudRunnerToddler.score = 75;
+hudRunnerToddler.streak = 0;
+hudRunnerToddler.ctx.resetRecords();
+hudRunnerToddler.renderHUD(hudRunnerToddler.ctx);
+assert.strictEqual(hudRunnerToddler.ctx.saveCount, 1, 'StarlightRunner Toddler save() once');
+assert.strictEqual(hudRunnerToddler.ctx.restoreCount, 1, 'StarlightRunner Toddler restore() balanced');
+assert.strictEqual(hudRunnerToddler.ctx.fillTextCalls.length, 2, 'StarlightRunner Toddler without streak renders 2 labels');
+assert.deepStrictEqual(hudRunnerToddler.ctx.fillTextCalls[1], {
+  text: '👶 Toddler Practice Mode',
+  x: 620,
+  y: 29,
+  fillStyle: '#10b981',
+  font: 'bold 11px "Plus Jakarta Sans", sans-serif',
+  textAlign: 'right',
+  textBaseline: 'middle'
+});
+hudRunnerToddler.destroy();
+pass('StarlightRunnerGame.renderHUD preserves 140x34 pill, streak badge, hearts, and Toddler label');
+
+// 13.4 GermBustersGame HUD (Big Kid low-timer + Toddler mode + consecutive pill fill safety)
+const hudGermBig = new GermBustersGame(new MockCanvas(640, 400), { toddlerMode: false });
+hudGermBig.score = 160;
+hudGermBig.timeLeft = 4.2;
+hudGermBig.streak = 0;
+hudGermBig.ctx.resetRecords();
+hudGermBig.renderHUD(hudGermBig.ctx);
+assert.strictEqual(hudGermBig.ctx.saveCount, 1, 'GermBusters Big Kid save() once');
+assert.strictEqual(hudGermBig.ctx.restoreCount, 1, 'GermBusters Big Kid restore() balanced');
+assert.strictEqual(hudGermBig.ctx.fillCalls.length, 2, 'GermBusters HUD draws 2 pills (score + center timer)');
+assert.strictEqual(hudGermBig.ctx.fillCalls[0].fillStyle, 'rgba(9, 20, 30, 0.8)', 'GermBusters score pill fillStyle');
+assert.strictEqual(hudGermBig.ctx.fillCalls[1].fillStyle, 'rgba(9, 20, 30, 0.8)', 'GermBusters center timer pill resets fillStyle instead of inheriting stale text color');
+assert.strictEqual(hudGermBig.ctx.strokeCalls[0].strokeStyle, '#00d2d3', 'GermBusters score pill strokeStyle');
+assert.strictEqual(hudGermBig.ctx.strokeCalls[1].strokeStyle, '#00d2d3', 'GermBusters timer pill strokeStyle');
+assert.strictEqual(hudGermBig.ctx.fillTextCalls.length, 3, 'GermBusters HUD renders score, timer, and mode label');
+assert.deepStrictEqual(hudGermBig.ctx.fillTextCalls[0], {
+  text: '⭐ 160',
+  x: 28,
+  y: 29,
+  fillStyle: '#ffb961',
+  font: 'bold 14px "Plus Jakarta Sans", sans-serif',
+  textAlign: 'left',
+  textBaseline: 'middle'
+});
+assert.deepStrictEqual(hudGermBig.ctx.fillTextCalls[1], {
+  text: '⏱️ 5s',
+  x: 320,
+  y: 29,
+  fillStyle: '#f59e0b',
+  font: 'bold 15px "Plus Jakarta Sans", sans-serif',
+  textAlign: 'center',
+  textBaseline: 'middle'
+});
+assert.deepStrictEqual(hudGermBig.ctx.fillTextCalls[2], {
+  text: '🚀 Big Kid',
+  x: 620,
+  y: 29,
+  fillStyle: '#00d2d3',
+  font: 'bold 12px "Plus Jakarta Sans", sans-serif',
+  textAlign: 'right',
+  textBaseline: 'middle'
+});
+hudGermBig.destroy();
+
+const hudGermToddler = new GermBustersGame(new MockCanvas(640, 400), { toddlerMode: true });
+hudGermToddler.score = 60;
+hudGermToddler.timeLeft = 20;
+hudGermToddler.streak = 0;
+hudGermToddler.ctx.resetRecords();
+hudGermToddler.renderHUD(hudGermToddler.ctx);
+assert.strictEqual(hudGermToddler.ctx.saveCount, 1, 'GermBusters Toddler save() once');
+assert.strictEqual(hudGermToddler.ctx.restoreCount, 1, 'GermBusters Toddler restore() balanced');
+assert.strictEqual(hudGermToddler.ctx.fillTextCalls[1].text, '⏱️ 20s', 'GermBusters Toddler timer text');
+assert.strictEqual(hudGermToddler.ctx.fillTextCalls[1].fillStyle, '#00d2d3', 'GermBusters normal timer color');
+assert.strictEqual(hudGermToddler.ctx.fillTextCalls[2].text, '👶 Toddler Mode', 'GermBusters Toddler mode label');
+
+hudGermToddler.streak = 3;
+hudGermToddler.ctx.resetRecords();
+hudGermToddler.renderHUD(hudGermToddler.ctx);
+assert.strictEqual(hudGermToddler.ctx.fillTextCalls[2].text, '🔥 3x Combo!', 'GermBusters combo label');
+assert.strictEqual(hudGermToddler.ctx.fillTextCalls[2].fillStyle, '#10b981', 'GermBusters combo color');
+hudGermToddler.destroy();
+pass('GermBustersGame.renderHUD renders consecutive pills without stale fill colors in Big Kid, Combo, and Toddler modes');
 
 console.log(`\n=============================================================`);
 console.log(`ALL ${testsPassed} ARCADE EXPANSION TESTS PASSED!`);
