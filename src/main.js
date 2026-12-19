@@ -60,6 +60,7 @@ let lastActiveViewForBattleCleanup = null;
 let lastActiveViewForDancePartyCleanup = null;
 let lastActiveViewForDinoWorkoutCleanup = null;
 let lastActiveViewForPetSanctuaryCleanup = null;
+let lastActiveViewForHeroHQCleanup = null;
 
 // 'pet_sanctuary' is reached under several aliases (see the view switch below) --
 // keep this list in sync with that case so the leave-check doesn't false-positive.
@@ -287,6 +288,12 @@ function _renderAppInternal({ isViewChange = false, deferRouteFocus = false } = 
     loadedView('pet_sanctuary')?.abandonPetSanctuaryExpeditionIfRunning();
   }
   lastActiveViewForPetSanctuaryCleanup = activeView;
+
+  const isLeavingHeroHQView = lastActiveViewForHeroHQCleanup === 'hero_hq' && activeView !== 'hero_hq';
+  if (isLeavingHeroHQView) {
+    loadedView('hero_hq')?.teardownHeroHQView?.();
+  }
+  lastActiveViewForHeroHQCleanup = activeView;
 
   // Check if this device has been revoked by a household parent
   const myDeviceId = (typeof localStorage !== 'undefined') ? localStorage.getItem('stitch_device_id') : null;
